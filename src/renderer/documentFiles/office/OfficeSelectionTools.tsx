@@ -24,7 +24,7 @@ export interface OfficeSelection {
   validatePrepared?(binding: FileArtifactBinding): void
 }
 
-function useSelectionPlace(active: boolean, view: () => HTMLElement | null, measure: () => QuickBarRect | null, identity: string) {
+function useSelectionPlace(active: boolean, view: () => HTMLElement | null, measure: () => QuickBarRect | null, identity: string, placementKey?: string | number) {
   const latest = useRef({ view, measure }); latest.current = { view, measure }
   const [place, setPlace] = useState<{ identity: string; anchor: QuickBarRect; bounds: QuickBarBounds } | null>(null)
   useLayoutEffect(() => {
@@ -47,17 +47,19 @@ function useSelectionPlace(active: boolean, view: () => HTMLElement | null, meas
     window.addEventListener('scroll', update, true)
     window.addEventListener('resize', update)
     return () => { cancelAnimationFrame(frame); resize?.disconnect(); window.removeEventListener('scroll', update, true); window.removeEventListener('resize', update) }
-  }, [active, identity])
+  }, [active, identity, placementKey])
   // A new selection must never borrow the preceding selection's anchor while
   // its own client rectangle is waiting for the next animation frame.
   return active && place?.identity === identity ? place : null
 }
 
 /** Keeps a card bound to its opening selection while the canvas moves or focus enters its input. */
-export function OfficeSelectionTools({ active, selection, selectionKey, measure, viewport, children, suspended = false, aboveOffset }: {
+export function OfficeSelectionTools({ active, selection, selectionKey, placementKey, measure, viewport, children, suspended = false, aboveOffset }: {
   active: boolean
   selection: OfficeSelection | null
   selectionKey: string
+  /** Re-measure changed geometry without unmounting inputs for the same selection. */
+  placementKey?: string | number
   measure(): QuickBarRect | null
   viewport(): HTMLElement | null
   suspended?: boolean
@@ -67,7 +69,7 @@ export function OfficeSelectionTools({ active, selection, selectionKey, measure,
   const host = useContext(OfficeSelectionHost)
   const latestHost = useRef(host); latestHost.current = host
   const visible = active && !host?.closing
-  const place = useSelectionPlace(visible, viewport, measure, selectionKey)
+  const place = useSelectionPlace(visible, viewport, measure, selectionKey, placementKey)
   const pointerGesture = usePointerGesture(visible ? viewport() : null)
   const [opening, setOpening] = useState<{ key: string; anchor: QuickBarRect; previousFocus: HTMLElement | null; canRestrict: boolean } | null>(null)
   const opened = useRef(opening); opened.current = opening

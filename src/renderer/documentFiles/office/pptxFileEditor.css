@@ -15,6 +15,7 @@
 .pptx-editor button[aria-pressed="true"]{background:#e8efff;border-color:#557ad8;color:#1f489e}
 .pptx-editor button[aria-pressed="mixed"]{background:repeating-linear-gradient(135deg,#edf1f7,#edf1f7 4px,#fff 4px,#fff 8px)}
 .pptx-editor__color{display:flex;align-items:center;gap:4px;font-size:11px;white-space:nowrap}.pptx-editor__color input{padding:1px;width:27px;height:26px;border:1px solid var(--border,#ddd);border-radius:4px;background:transparent;cursor:pointer}
+.pptx-editor__dimension{display:flex;align-items:center;gap:4px;font-size:11px;white-space:nowrap}.pptx-editor__dimension input{width:66px;padding:4px;border:1px solid var(--border,#ddd);border-radius:4px;background:var(--panel,#fff);color:inherit;font:inherit}
 .pptx-editor__body{display:flex;flex:1;min-height:0;overflow:hidden}
 .pptx-editor__pages{width:172px;flex:none;display:flex;flex-direction:column;padding:8px;background:var(--panel,#fff);border-right:1px solid var(--border,#ddd)}
 .pptx-editor__pages ol{list-style:none;padding:0;margin:8px 0;overflow:auto;flex:1}.pptx-editor__pages li{margin:0 0 9px}

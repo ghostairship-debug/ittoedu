@@ -1,5 +1,5 @@
 import { copyElements, isElementDescendantOf, outermostSelectedElementIds, queryRunProps, queryTableGrid, slideOfElement, writableLayerSiblingIds } from '@web-ppt/edit-core'
-import type { AlignEdge, Command, Editor, ElementClipboardPayload, ElementId, ElementLayerTarget, ParagraphPropertyInput, RunPropertiesState, RunPropertyOverrides, Selection, SlideId, TextRange } from '@web-ppt/edit-core'
+import type { AlignEdge, Command, Editor, ElementClipboardPayload, ElementId, ElementLayerTarget, ParagraphPropertyInput, RunPropertiesState, RunPropertyOverrides, Selection, SetCellPropsCommand, SlideId, TableCellRef, TextRange } from '@web-ppt/edit-core'
 import type { TableRow } from '@web-ppt/core'
 
 /** These helpers only compose SDK commands; the existing File owner still commits bytes/history. */
@@ -191,6 +191,62 @@ export function insertPptxShape(editor: Editor, slideId: SlideId, preset: string
 }
 
 export type PptxTableAction = 'addRow' | 'addColumn' | 'removeRow' | 'removeColumn' | 'merge' | 'split'
+
+/** Resolve visible selection indices to stable grid identities before issuing commands. */
+export function queryPptxTableSelection(editor: Editor, slideId: SlideId) {
+  const ids = pptxSelectionIds(editor, slideId), id = ids[0], selection = editor.selection
+  if (ids.length !== 1 || editor.doc.elements[id]?.src.kind !== 'table' || !writable(editor, id)) return null
+  const grid = queryTableGrid(editor.doc, id), element = editor.effectiveElement(id)
+  if (element.kind !== 'table') return null
+  const selected = selection.kind === 'table' ? selection.cells : selection.kind === 'text' && selection.cell ? [selection.cell] : []
+  const indices = selected.length ? selected : grid.rows.flatMap((_, r) => grid.columns.map((_, c) => ({ r, c })))
+  if (indices.some(({ r, c }) => !Number.isInteger(r) || !Number.isInteger(c) || !grid.rows[r] || !grid.columns[c])) return null
+  const merges = grid.merges.map(merge => ({
+    fromRow: grid.rows.findIndex(row => row.id === merge.from.row), toRow: grid.rows.findIndex(row => row.id === merge.to.row),
+    fromColumn: grid.columns.findIndex(column => column.id === merge.from.column), toColumn: grid.columns.findIndex(column => column.id === merge.to.column),
+  }))
+  const cells = new Map<string, { ref: TableCellRef; r: number; c: number }>(), rows = new Set<number>(), columns = new Set<number>()
+  for (const point of indices) {
+    const merge = merges.find(value => point.r >= value.fromRow && point.r <= value.toRow && point.c >= value.fromColumn && point.c <= value.toColumn)
+    const r = merge?.fromRow ?? point.r, c = merge?.fromColumn ?? point.c
+    // A merged cell's placeholder cannot be formatted on its own. Target its
+    // anchor once, and use the complete visible cell for row/column sizing.
+    for (let row = r; row <= (merge?.toRow ?? r); row++) rows.add(row)
+    for (let column = c; column <= (merge?.toColumn ?? c); column++) columns.add(column)
+    cells.set(r + ':' + c, { ref: { row: grid.rows[r].id, column: grid.columns[c].id }, r, c })
+  }
+  const values = [...cells.values()].map(({ r, c }) => element.rows[r]?.cells[c])
+  const common = <T,>(items: T[]): T | null => items.length && items.every(value => value === items[0]) ? items[0] : null
+  const heightScale = element.rows.reduce((total, row) => total + row.height, 0) / grid.rows.reduce((total, row) => total + row.height, 0)
+  const widthScale = element.colWidths.reduce((total, width) => total + width, 0) / grid.columns.reduce((total, column) => total + column.width, 0)
+  return { id, cells: [...cells.values()].map(cell => cell.ref), wholeTable: !selected.length,
+    heightScale, widthScale,
+    rows: [...rows].sort((a, b) => a - b).map(row => ({ ...grid.rows[row], height: element.rows[row].height })),
+    columns: [...columns].sort((a, b) => a - b).map(column => ({ ...grid.columns[column], width: element.colWidths[column] })),
+    fill: common(values.map(cell => cell?.fill?.type === 'solid' ? cell.fill.color : null)),
+    vAlign: common(values.map(cell => cell?.vAlign ?? 'top')),
+  }
+}
+
+export type PptxTableFormat = { kind: 'cells'; props: SetCellPropsCommand['props'] }
+  | { kind: 'rowHeight' | 'columnWidth'; value: number } | { kind: 'equalRows' | 'equalColumns' }
+
+export function formatPptxTable(editor: Editor, slideId: SlideId, format: PptxTableFormat): void {
+  const selected = queryPptxTableSelection(editor, slideId)
+  if (!selected) return
+  const { id, cells, rows, columns } = selected
+  let commands: Command[]
+  if (format.kind === 'cells') commands = cells.map(cell => ({ type: 'SetCellProps', id, cell, props: format.props }))
+  else if (format.kind === 'rowHeight' || format.kind === 'equalRows') {
+    const height = format.kind === 'rowHeight' ? format.value : rows.reduce((total, row) => total + row.height, 0) / rows.length
+    commands = rows.map(row => ({ type: 'SetRowHeight', id, row: row.id, height: height / selected.heightScale }))
+  } else {
+    const width = format.kind === 'columnWidth' ? format.value : columns.reduce((total, column) => total + column.width, 0) / columns.length
+    commands = columns.map(column => ({ type: 'SetColumnWidth', id, column: column.id, width: width / selected.widthScale }))
+  }
+  if (commands.length) editor.transaction(tx => tx.exec(...commands), '设置表格格式')
+}
+
 export function editPptxTable(editor: Editor, slideId: SlideId, action: PptxTableAction): void {
   const selection = editor.selection, [id] = pptxSelectionIds(editor, slideId)
   if (!id || editor.doc.elements[id]?.src.kind !== 'table') return

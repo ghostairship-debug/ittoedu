@@ -10,6 +10,12 @@ export interface PptxFilePreviewProps {
   bytes: Uint8Array
   name: string
   active?: boolean
+  /** Initial playback position. Subsequent viewer navigation remains local UI state. */
+  initialSlide?: number
+  startPlaying?: boolean
+  /** Playback is hosted by the editable original document. */
+  editorPlayback?: boolean
+  onPageChange?(index: number): void
   onOpenExternal?(): Promise<void> | void
   onImportToCourse?(): Promise<void> | void
   onReload?(): Promise<void> | void
@@ -86,14 +92,15 @@ async function missingLocalFonts(families: string[], embeddedFamilies: Set<strin
   return missing.filter((family): family is string => family !== null)
 }
 
-export function PptxFilePreview({ bytes, name, active = true, onOpenExternal, onImportToCourse, onReload, inspection, history, onEdit, onUndo, onRedo, onDraftDirtyChange }: PptxFilePreviewProps) {
+export function PptxFilePreview({ bytes, name, active = true, initialSlide = 0, startPlaying = false, editorPlayback = false, onPageChange, onOpenExternal, onImportToCourse, onReload, inspection, history, onEdit, onUndo, onRedo, onDraftDirtyChange }: PptxFilePreviewProps) {
   const viewport = useRef<HTMLDivElement>(null)
   const surface = useRef<HTMLDivElement>(null)
   const viewer = useRef<Viewer | null>(null)
-  const rememberedIndex = useRef(0)
+  const rememberedIndex = useRef(Math.max(0, Math.trunc(initialSlide) || 0))
+  const pageListener = useRef(onPageChange); pageListener.current = onPageChange
   const [loaded, setLoaded] = useState<LoadedPresentation | null>(null)
   const [page, setPage] = useState(emptyPage)
-  const [playing, setPlaying] = useState(false)
+  const [playing, setPlaying] = useState(startPlaying)
   const [retry, setRetry] = useState(0)
   const [error, setError] = useState<string | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
@@ -178,6 +185,7 @@ export function PptxFilePreview({ bytes, name, active = true, onOpenExternal, on
       setPage({ index: current.index, count: current.count, done: current.animationDone,
         total: current.animationTotal, pending: current.hasPendingAnimation })
       rememberedIndex.current = current.index
+      pageListener.current?.(current.index)
       setLinkNotice(null)
       if (fontPage === current.index) return
       for (const media of previousMedia) media.pause()
@@ -356,9 +364,9 @@ export function PptxFilePreview({ bytes, name, active = true, onOpenExternal, on
   }
   const ready = loaded?.bytes === bytes && page.count > 0 && !error
   const notice = ready && loaded ? loaded.notices.get(page.index) : undefined
-  return <section className="pptx-file-preview" aria-label={`${name} PPTX ${editing ? '对象共编' : '只读预览'}`} hidden={!active} onKeyDown={keydown}>
+  return <section className="pptx-file-preview" aria-label={`${name} PPTX ${editing ? '对象共编' : editorPlayback ? '播放' : '只读预览'}`} hidden={!active} onKeyDown={keydown}>
     <header className="pptx-file-preview__toolbar">
-      <span className="pptx-file-preview__identity"><strong title={name}>{name}</strong><span>{editing ? busy ? '正在保存…' : fieldDirty ? '有未应用输入' : '原演示文稿 · 已自动保存' : '原演示文稿 · 只读'}</span></span>
+      <span className="pptx-file-preview__identity"><strong title={name}>{name}</strong><span>{editing ? busy ? '正在保存…' : fieldDirty ? '有未应用输入' : '原演示文稿 · 已自动保存' : editorPlayback ? '原演示文稿 · 播放' : '原演示文稿 · 只读'}</span></span>
       <div className="pptx-file-preview__actions">
         {editing && <><button type="button" disabled={busy || fieldDirty || !history?.undoDepth || !onUndo} onClick={() => onUndo && void runAction(onUndo)}>撤销</button><button type="button" disabled={busy || fieldDirty || !history?.redoDepth || !onRedo} onClick={() => onRedo && void runAction(onRedo)}>重做</button></>}
         {onImportToCourse && <button type="button" disabled={busy} onClick={() => void runAction(onImportToCourse)}>导入为果铃作品</button>}
@@ -375,7 +383,7 @@ export function PptxFilePreview({ bytes, name, active = true, onOpenExternal, on
       {editing && !playing && <label className="pptx-file-preview__object-picker">当前对象 <select aria-label="选择幻灯片对象" disabled={!ready || busy} value={selected?.shapeId ?? ''} onChange={event => { if (event.target.value) selectObject(event.target.value); else if (!fieldDirty) setSelection(null) }}><option value="">点击画面或从此选择</option>{currentSlide?.shapes.map((object, index) => <option key={object.shapeId} value={object.shapeId}>{object.name || `对象 ${index + 1}`}</option>)}</select></label>}
     </div>
     <div className="pptx-file-preview__messages">
-      <p>{editing ? '可选择原件对象修改。应用与拖动结束后自动保存；人工与 AI 修改共用撤销历史。' : '修改内容请导入为果铃作品，或用系统应用编辑原件。'} 复杂对象与动画可能与 PowerPoint 不同。</p>
+      <p>{editing ? '可选择原件对象修改。应用与拖动结束后自动保存；人工与 AI 修改共用撤销历史。' : editorPlayback ? '点击“返回编辑”可继续修改当前演示文稿。播放时按空格推进动画。' : '修改内容请导入为果铃作品，或用系统应用编辑原件。'} 复杂对象与动画可能与 PowerPoint 不同。</p>
       {notice?.unsupported.length ? <p role="status">本页包含受限对象：{[...new Set(notice.unsupported)].join('、')}。请在原应用核对显示。</p> : null}
       {notice?.externalAssets ? <p role="status">本页有 {notice.externalAssets} 处外链资源未加载，原文件保持不变。</p> : null}
       {notice?.media ? <p role="status">本页音视频可用播放器控件播放；无法解码的媒体可用系统应用核对。</p> : null}

@@ -7,9 +7,10 @@ import type { PptxPreviewSnapshot } from '../../../shared/workbench/officePrevie
 import type { OfficeEditorHandle } from './officeEditorHandle'
 import { PptxFilePreview } from './PptxFilePreview'
 import { PptxObjectPanel } from './PptxObjectPanel'
+import { PptxTableTools } from './PptxTableTools'
 import { localOfficeProjection } from './localOfficeProjection'
 import type { PptxObjectEdit } from '../../../shared/workbench/officeFiles'
-import { arrangePptxObjects, copyPptxObjects, deletePptxObjects, editPptxTable, formatPptxObjectText, insertPptxShape, pastePptxObjects, pptxClipboardNeedsTableProjection, pptxFocus, pptxObjectSelection, pptxSelectionIds, queryPptxObjectRunProps, restorePptxSelection, selectAllPptxObjects, selectPptxContextTarget } from './pptxCanvasCommands'
+import { arrangePptxObjects, copyPptxObjects, deletePptxObjects, editPptxTable, formatPptxObjectText, formatPptxTable, insertPptxShape, pastePptxObjects, pptxClipboardNeedsTableProjection, pptxFocus, pptxObjectSelection, pptxSelectionIds, queryPptxObjectRunProps, queryPptxTableSelection, restorePptxSelection, selectAllPptxObjects, selectPptxContextTarget } from './pptxCanvasCommands'
 import type { PptxTableAction, PptxTextFormat } from './pptxCanvasCommands'
 import { QuickBarButton, QuickBarPopoverButton } from '../../editing/quickbar/SelectionQuickBar'
 import { unionBoxes } from '../../editing/quickbar/placeQuickBar'
@@ -87,6 +88,7 @@ export const PptxFileEditor = forwardRef<OfficeEditorHandle, PptxFileEditorProps
   const [ready, setReady] = useState(0), [slides, setSlides] = useState<SlideId[]>([])
   const [page, setPage] = useState<SlideId | null>(null), [selection, setSelection] = useState<Selection>({ kind: 'none' })
   const [dirty, setDirty] = useState(false), [saving, setSaving] = useState(false), [playing, setPlaying] = useState(false)
+  const [playbackStart, setPlaybackStart] = useState(0)
   const [error, setError] = useState<string | null>(null), [openError, setOpenError] = useState<string | null>(null)
   const [reload, setReload] = useState(0)
   const [propertyTarget, setPropertyTarget] = useState<{ part: string; shapeId: string } | null>(null)
@@ -256,6 +258,7 @@ export const PptxFileEditor = forwardRef<OfficeEditorHandle, PptxFileEditorProps
       onError: reason => setError(message(reason)),
     })
     view.current = mounted
+    setPage(mounted.slideId)
     const unregister = toolbar.current ? mounted.registerTextUi(toolbar.current) : () => {}
     const fit = () => {
       const { width, height } = current.editor.doc.meta
@@ -446,6 +449,7 @@ export const PptxFileEditor = forwardRef<OfficeEditorHandle, PptxFileEditorProps
   const textColor = runProps?.color.value?.match(/^#?([a-f\d]{6})$/i)?.[1]
     ?? rgb?.map(value => Number(value).toString(16).padStart(2, '0')).join('') ?? '000000'
   const tableHasCell = selection.kind === 'table' && selection.cells.length > 0 || selection.kind === 'text' && Boolean(selection.cell)
+  const tableProperties = session.current && page ? queryPptxTableSelection(session.current.editor, page) : null
   const index = page ? slides.indexOf(page) : 0
   const button = (label: string, title: string, action: () => void, disabled = false) =>
     <button type="button" title={title} aria-label={title} disabled={!canEdit || disabled} onClick={action}>{label}</button>
@@ -557,7 +561,7 @@ export const PptxFileEditor = forwardRef<OfficeEditorHandle, PptxFileEditorProps
       <span className="pptx-editor__status" role="status">{saving ? '正在处理…' : hasUnsavedChanges ? '未保存' : '已保存'}</span>
       <button type="button" disabled={saving || !ready} onClick={() => { void (async () => {
         if (playing) setPlaying(false)
-        else if (await flushRef.current()) setPlaying(true)
+        else if (await flushRef.current()) { setPlaybackStart(rememberedIndex.current); setPlaying(true) }
       })() }}>{playing ? '返回编辑' : '播放'}</button>
     </div>
     {error && <div className="pptx-editor__notice" role="alert">{error}</div>}
@@ -565,7 +569,12 @@ export const PptxFileEditor = forwardRef<OfficeEditorHandle, PptxFileEditorProps
       <PptxFilePreview bytes={props.snapshot.bytes} name={props.name} active={props.active}
         onOpenExternal={props.onOpenExternal} onImportToCourse={props.onImportToCourse}
         onReload={async () => { await props.onReload(); setReload(n => n + 1) }} /></>
-      : playing ? <PptxFilePreview bytes={props.snapshot.bytes} name={props.name} active={props.active}
+      : playing ? <PptxFilePreview bytes={source.current.bytes} name={props.name} active={props.active} initialSlide={playbackStart} startPlaying editorPlayback
+        onPageChange={at => {
+          rememberedIndex.current = at
+          const editor = session.current?.editor, slideId = editor?.doc.slideOrder[at]
+          rememberedPart.current = slideId ? editor?.doc.slides[slideId]?.origin?.part : undefined
+        }}
         onOpenExternal={props.onOpenExternal} onImportToCourse={props.onImportToCourse} />
       : <div className="pptx-editor__body">
         <aside className="pptx-editor__pages" aria-label="幻灯片页面栏">
@@ -613,7 +622,7 @@ export const PptxFileEditor = forwardRef<OfficeEditorHandle, PptxFileEditorProps
           }} />}
       </div>}
     <OfficeSelectionTools active={props.active !== false && !playing}
-      viewport={() => viewport.current} measure={measureSelection} aboveOffset={32} selectionKey={JSON.stringify([page, selection, sequence.current])}
+      viewport={() => viewport.current} measure={measureSelection} aboveOffset={32} selectionKey={JSON.stringify([page, selection])} placementKey={sequence.current}
       suspended={!canEdit || Boolean(contextMenu) || composing.current}
       selection={officeSelection}>
       {runProps && (['b','i','u'] as const).map((flag, at) => <QuickBarButton key={flag} label={['加粗','斜体','下划线'][at]}
@@ -678,6 +687,8 @@ export const PptxFileEditor = forwardRef<OfficeEditorHandle, PptxFileEditorProps
         {button('合并', '合并所选单元格', () => tableAction('merge'), selection.kind !== 'table' || selection.cells.length < 2)}
         {button('拆分', '拆分所选单元格', () => tableAction('split'), !tableHasCell)}
       </div>}
+      {canEdit && tableProperties && <PptxTableTools key={tableProperties.id} selection={tableProperties}
+        onFormat={format => canvas((editor, slideId) => formatPptxTable(editor, slideId, format))} />}
       </div>}</QuickBarPopoverButton>
       <span ref={registerSelectionUi} />
     </OfficeSelectionTools>

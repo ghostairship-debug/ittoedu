@@ -8,9 +8,11 @@ import type { PptxPreviewSnapshot } from '../../src/shared/workbench/officePrevi
 import type { OfficeEditorHandle } from '../../src/renderer/documentFiles/office/officeEditorHandle'
 import { inspectOfficeContent } from '../../src/main/workbench/office/OfficeContentService'
 import { PptxFileEditor } from '../../src/renderer/documentFiles/office/PptxFileEditor'
-import { copyPptxObjects } from '../../src/renderer/documentFiles/office/pptxCanvasCommands'
+import { copyPptxObjects, queryPptxTableSelection } from '../../src/renderer/documentFiles/office/pptxCanvasCommands'
+import type { PptxFilePreviewProps } from '../../src/renderer/documentFiles/office/PptxFilePreview'
 
 const opened = vi.hoisted(() => [] as EditorSession[])
+const playback = vi.hoisted(() => ({ props: null as PptxFilePreviewProps | null }))
 vi.mock('@web-ppt/editor', async original => {
   const actual = await original<typeof import('@web-ppt/editor')>()
   return { ...actual, openEditor: vi.fn(async (...args: Parameters<typeof actual.openEditor>) => {
@@ -30,7 +32,7 @@ vi.mock('@web-ppt/editor', async original => {
     return session
   }) }
 })
-vi.mock('../../src/renderer/documentFiles/office/PptxFilePreview', () => ({ PptxFilePreview: () => null }))
+vi.mock('../../src/renderer/documentFiles/office/PptxFilePreview', () => ({ PptxFilePreview: (props: PptxFilePreviewProps) => { playback.props = props; return null } }))
 let original: PptxPreviewSnapshot, changed: PptxPreviewSnapshot, removed: PptxPreviewSnapshot
 beforeAll(async () => {
   async function fixture(title: string, version: string, keepSecond = true): Promise<PptxPreviewSnapshot> {
@@ -45,6 +47,7 @@ beforeAll(async () => {
 })
 beforeEach(() => {
   opened.length = 0
+  playback.props = null
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
 })
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks() })
@@ -64,6 +67,50 @@ async function ready() {
 }
 
 describe('PPT host draft, clipboard and focus boundaries', () => {
+  it('keeps the same quick-tool input focused during successive table size and cell-format commands', async () => {
+    const callbacks = props(), ref = createRef<OfficeEditorHandle>(); render(<PptxFileEditor ref={ref} {...callbacks} />)
+    const editor = await ready(), slideId = editor.doc.slideOrder[0]
+    act(() => {
+      editor.exec({ type: 'AddTable', slideId, rows: 2, cols: 2, rect: { x: 60, y: 200, w: 400, h: 150 } })
+      if (editor.selection.kind !== 'elements') throw new Error('table selection expected')
+      editor.select({ kind: 'table', id: editor.selection.ids[0], cells: [{ r: 0, c: 0 }] })
+    })
+    fireEvent.click(await screen.findByRole('button', { name: '更多对象与文字操作' }))
+    const height = screen.getByRole('spinbutton', { name: '所选表格行高（厘米）' })
+    height.focus()
+    fireEvent.change(height, { target: { value: '2' } })
+    expect(document.activeElement).toBe(height)
+    expect(screen.getByRole('spinbutton', { name: '所选表格行高（厘米）' })).toBe(height)
+    fireEvent.change(height, { target: { value: '2.5' } })
+    expect(document.activeElement).toBe(height)
+    expect(queryPptxTableSelection(editor, slideId)?.rows[0].height).toBeCloseTo(2.5 * 96 / 2.54)
+    fireEvent.change(screen.getByLabelText('单元格填充颜色'), { target: { value: '#147d91' } })
+    expect(screen.getByLabelText('单元格填充颜色')).toHaveValue('#147d91')
+    fireEvent.change(screen.getByRole('combobox', { name: '单元格垂直对齐' }), { target: { value: 'middle' } })
+    expect(queryPptxTableSelection(editor, slideId)?.vAlign).toBe('middle')
+    await act(async () => { expect(await ref.current!.flush()).toBe(true) })
+    expect(callbacks.onCommit).toHaveBeenCalledTimes(1)
+    expect(editor.history.undoCount).toBe(0)
+  })
+
+  it('flushes the current draft before playing the selected page and returns to the page reached during playback', async () => {
+    const callbacks = props(); render(<PptxFileEditor {...callbacks} />)
+    const editor = await ready()
+    fireEvent.click(screen.getByRole('button', { name: '新增幻灯片' }))
+    expect(editor.doc.slideOrder).toHaveLength(2)
+    expect(screen.getByRole('button', { name: '幻灯片 2' })).toHaveAttribute('aria-current', 'page')
+    fireEvent.click(screen.getByRole('button', { name: '播放' }))
+    await waitFor(() => expect(playback.props).toMatchObject({ initialSlide: 1, startPlaying: true }))
+    expect(callbacks.onCommit).toHaveBeenCalledTimes(1)
+    expect(playback.props?.bytes).toBe(callbacks.onCommit.mock.calls[0][1])
+    act(() => playback.props?.onPageChange?.(0))
+    fireEvent.click(screen.getByRole('button', { name: '返回编辑' }))
+    await waitFor(() => expect(screen.getByRole('button', { name: '幻灯片 1' })).toHaveAttribute('aria-current', 'page'))
+    expect(callbacks.onCommit).toHaveBeenCalledTimes(1)
+    expect(callbacks.onUndo).not.toHaveBeenCalled()
+    expect(editor.history.undoCount).toBe(0)
+  })
+
   it('preserves a property draft across refresh, refuses a stale apply and loads the new content after cancel', async () => {
     const callbacks = props(), rendered = render(<PptxFileEditor {...callbacks} />), editor = await ready()
     const id = editor.doc.slides[editor.doc.slideOrder[0]].children[1]
