@@ -1,9 +1,15 @@
 import { z } from 'zod'
+import { MAX_XLSX_SELECTION_AREAS, parseXlsxSelectionRange } from './xlsxSelection'
+
+const xlsxAreaSchema = z.string().min(1).max(32).refine(value => {
+  try { parseXlsxSelectionRange(value); return true } catch { return false }
+}, '无效或越界的 Excel 选区。')
 
 /** Discovery and reference metadata. No field here is a write grant. */
 export const fileFocusSchema = z.object({
   page: z.number().int().nonnegative().optional(), part: z.string().min(1).optional(),
   shapeIds: z.array(z.string().min(1)).optional(), sheet: z.string().min(1).optional(), range: z.string().min(1).optional(),
+  ranges: z.array(xlsxAreaSchema).min(1).max(MAX_XLSX_SELECTION_AREAS).optional(),
   paragraphId: z.string().min(1).optional(), paragraph: z.number().int().nonnegative().optional(),
   image: z.number().int().nonnegative().optional(), imageName: z.string().min(1).optional(),
 }).strict()
@@ -28,11 +34,16 @@ const officeCardSchema = z.object({
   selection: z.discriminatedUnion('format', [
     z.object({ format: z.literal('docx'), start: textPosition, end: textPosition,
       wholeParagraphs: z.array(index).optional() }).strict(),
-    z.object({ format: z.literal('xlsx'), sheet: z.string().min(1), range: z.string().min(1) }).strict(),
+    z.object({ format: z.literal('xlsx'), sheet: z.string().min(1), range: xlsxAreaSchema.optional(),
+      ranges: z.array(xlsxAreaSchema).min(1).max(MAX_XLSX_SELECTION_AREAS).optional() }).strict(),
     z.object({ format: z.literal('pptx'), page: index, part: z.string().min(1), shapeIds: z.array(z.string().min(1)).min(1),
       text: z.array(z.object({ paragraph: index, run: index, from: index, to: index, prefix: z.string(), suffix: z.string() }).strict()).min(1).optional() }).strict(),
   ]).optional(),
-}).strict()
+}).strict().superRefine((value, context) => {
+  const selection = value.selection
+  if (selection?.format === 'xlsx' && (selection.range === undefined) === (selection.ranges === undefined))
+    context.addIssue({ code: 'custom', path: ['selection'], message: 'Excel 选区必须且只能提供 range 或 ranges。' })
+})
 export const executionFileContextSchema = z.object({
   openFiles: z.array(openWorkbenchFileSchema), references: z.array(executionFileReferenceSchema),
   officeCard: officeCardSchema.optional(),
@@ -48,6 +59,7 @@ export function formatExecutionFileContext(context: ExecutionFileContext | undef
     '已打开文件与本次引用（定位元数据，不包含文件内容，也不授予写入权限）：',
     '用户在当前消息中明确指定的目标优先；否则优先采用 pinned=true 的固定引用，再采用自动焦点引用。打开文件清单仅用于发现，不代表都被引用。',
     '元数据的 page、paragraph、image 使用从 0 开始的索引；用户界面的序号从 1 开始。图片 image 是选择时版本的绘图索引，结构变化后需结合所属 paragraph、媒体 part 与 imageName 重新核实；part 与 shapeIds 是保存时的 OOXML 身份，修改前仍需核实。',
+    'Excel focus.ranges 或 selection.ranges 表示同一工作表内多个独立矩形，区域之间的空隙不属于选区；不能用外接矩形代替。',
     '按需用 office.inspect 读取 PPTX/DOCX/XLSX 的目标页、对象、段落或单元格，其他格式使用现有文件/文档读取工具。写入仍遵守当前任务原有权限、文件版本及对象前置条件；不要把发现或读取范围当作写入授权。',
     JSON.stringify(context),
     ...(context.officeCard ? ['这是当前 Office 文件的临时 AI 编辑卡。选区是起始上下文。根据用户指令修改同一文件内必要的对象，保留其余内容。可按本任务已有授权读取其他文件和引用资料、进行计算并在冻结副本中准备候选。复杂整包修改用 office.acceptCandidate 接受已就绪的 source，不能通过本地代码或其他写入工具覆盖原件。用户明确要求只改选区时，每次修改都设置 onlySelection=true。若用户已启用仅修改此选区，工具会强制限制范围，且不提供能任意写入本地文件的 native compute/local；可用受控 Office 修改和只读材料工具。结果直接应用到当前草稿，请勿另行保存。'] : []),

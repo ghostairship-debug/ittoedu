@@ -109,6 +109,26 @@ it('recalculates candidate Excel inputs before accepting them while retaining th
   expect(inspectOfficeContent(result.bytes, 'xlsx')).toMatchObject({ sheets: [{ cells: [{ value: 9 }, { formula: 'A1*2', value: 18 }] }] })
 })
 
+it('validates disjoint Excel candidate cells from package bytes and rejects a change in the gap', async () => {
+  const original = (await applyOfficeContent(undefined, { format: 'xlsx', operation: 'create', sheets: [{ name: 'Data', rows: [[1, 2, 3], [4, 5, 6]] }] })).bytes
+  const sheet = 'xl/worksheets/sheet1.xml', content = plan(original, 'xlsx', [sheet])
+  const selection = { format: 'xlsx' as const, sheet: 'Data', ranges: ['A1:A2', 'C1:C2'] }
+  const candidate = (edits: Record<string, string>) => {
+    const pkg = new OfficePackage(original)
+    for (const [address, value] of Object.entries(edits)) {
+      const cell = descendants(pkg.xml(sheet), NS.sheet, 'c').find(node => node.getAttribute('r') === address)!
+      children(cell, NS.sheet, 'v')[0]!.textContent = value
+    }
+    pkg.write(sheet); return pkg.save()
+  }
+  const accepted = validateOfficeFileCandidate(original, candidate({ A1: '10', C2: '60' }), content, selection)
+  expect(inspectOfficeContent(accepted.bytes, 'xlsx')).toMatchObject({ sheets: [{ cells: [
+    { cell: 'A1', value: 10 }, { cell: 'B1', value: 2 }, { cell: 'C1', value: 3 },
+    { cell: 'A2', value: 4 }, { cell: 'B2', value: 5 }, { cell: 'C2', value: 60 },
+  ] }] })
+  expect(() => validateOfficeFileCandidate(original, candidate({ A1: '10', B2: '50', C2: '60' }), content, selection)).toThrow('所选单元格之外')
+})
+
 it('rechecks the physical version before acknowledging a closed-file candidate no-op', async () => {
   const original = await word(), root = await fs.mkdtemp(path.join(os.tmpdir(), 'office-candidate-noop-')); roots.push(root)
   const filename = path.join(root, 'closed.docx'), host = new DocumentHostService(path.join(root, 'owner'))

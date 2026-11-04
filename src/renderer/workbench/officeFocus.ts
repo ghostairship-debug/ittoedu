@@ -5,6 +5,7 @@ export interface OfficeFocusLocation {
   shapeIds?: string[]
   sheet?: string
   range?: string
+  ranges?: string[]
   paragraphId?: string
   paragraph?: number
   image?: number

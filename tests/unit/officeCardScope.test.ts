@@ -52,6 +52,26 @@ describe('Office AI card write scope', () => {
     expect(() => bindOfficeCardEdit(target, edit('Other', 'AB3'))).toThrow('选区')
   })
 
+  it('preserves the holes between disjoint Excel selections for values, ranges and native edits', () => {
+    const target = bind({ format: 'xlsx', sheet: 'Data', ranges: ['A1:A3', '$C$1:$C$3'] })
+    const edit = (edits: unknown[]) => ({ name: 'office.edit', input: { path: target.path, content: { format: 'xlsx', edits } } })
+    expect(() => bindOfficeCardEdit(target, edit([{ sheet: 'Data', cell: 'A2', value: 3 }, { sheet: 'Data', cell: 'C2', value: 5 }]))).not.toThrow()
+    expect(() => bindOfficeCardEdit(target, edit([{ sheet: 'Data', cell: 'B2', value: 4 }]))).toThrow('选区')
+    expect(() => bindOfficeCardEdit(target, edit([{ type: 'rangeStyle', sheet: 'Data', range: 'A1:C3', style: { bold: true } }]))).toThrow('选区')
+    expect(() => bindOfficeCardEdit(target, edit([{ type: 'rangeTransfer', mode: 'copy', sheet: 'Other', range: 'A1:C3', targetSheet: 'Data', targetCell: 'A1', sourceVersion: target.fileVersion }]))).toThrow('选区')
+    const deep = (cell: string) => ({ name: 'office.deepEdit', input: { path: target.path, content: { format: 'xlsx', target: { sheet: 'Data', cell }, style: { numberFormat: '0.0' } } } })
+    expect(() => bindOfficeCardEdit(target, deep('C2'))).not.toThrow()
+    expect(() => bindOfficeCardEdit(target, deep('B2'))).toThrow('所选范围')
+  })
+
+  it('accepts a rectangle only when its entire area is covered by the selected union', () => {
+    const edit = { name: 'office.edit', input: { path: 'workspace/selection.xlsx', content: { format: 'xlsx', edits: [
+      { type: 'rangeStyle', sheet: 'Data', range: 'A1:C3', style: { bold: true } },
+    ] } } }
+    expect(() => bindOfficeCardEdit(bind({ format: 'xlsx', sheet: 'Data', ranges: ['A1:B3', 'C1:C3'] }), edit)).not.toThrow()
+    expect(() => bindOfficeCardEdit(bind({ format: 'xlsx', sheet: 'Data', ranges: ['A1:C1', 'A3:C3', 'A2', 'C2'] }), edit)).toThrow('选区')
+  })
+
   it('preserves PowerPoint text outside the captured substring', () => {
     const target = bind({ format: 'pptx', page: 1, part: 'ppt/slides/slide2.xml', shapeIds: ['5'],
       text: [{ paragraph: 0, run: 1, from: 7, to: 10, prefix: 'before ', suffix: ' after' }] })

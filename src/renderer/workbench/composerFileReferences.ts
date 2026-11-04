@@ -9,11 +9,11 @@ const pinnedImage = (reference: ExecutionFileReference) => reference.pinned && r
 
 export function fileFocusReference(file: FocusedWorkbenchFile | undefined, choice: FileReferenceChoice = 'focus', pinned = false): ExecutionFileReference | undefined {
   if (!file) return undefined
-  const focus = file.focus ?? {}
-  const scope = choice === 'focus' ? focus.shapeIds?.length || focus.image !== undefined ? 'object' : focus.range ? 'range'
+  const focus = file.focus ?? {}, hasRange = Boolean(focus.range || focus.ranges?.length)
+  const scope = choice === 'focus' ? focus.shapeIds?.length || focus.image !== undefined ? 'object' : hasRange ? 'range'
     : focus.paragraphId !== undefined || focus.paragraph !== undefined ? 'paragraph' : focus.page !== undefined ? 'page' : focus.sheet ? 'sheet' : 'file' : choice
   if (scope === 'object' && !focus.shapeIds?.length && focus.image === undefined || scope === 'page' && focus.page === undefined
-    || scope === 'range' && !focus.range || scope === 'sheet' && !focus.sheet
+    || scope === 'range' && !hasRange || scope === 'sheet' && !focus.sheet
     || scope === 'paragraph' && focus.paragraphId === undefined && focus.paragraph === undefined) return undefined
   const location = scope === 'file' ? undefined : scope === 'page' ? { page: focus.page, ...(focus.part ? { part: focus.part } : {}) }
     : scope === 'sheet' ? { sheet: focus.sheet }
@@ -61,7 +61,7 @@ export function fileReferenceLabel(reference: ExecutionFileReference): string {
   if (reference.scope === 'object' && focus?.image !== undefined) return `图片 ${focus.image + 1}${focus.imageName ? ` · ${focus.imageName}` : ''}`
   if (reference.scope === 'object') return `第 ${focus?.page !== undefined ? focus.page + 1 : '?'} 页 · ${focus?.shapeIds?.length ?? 0} 个对象`
   if (reference.scope === 'page') return `第 ${focus?.page !== undefined ? focus.page + 1 : '?'} 页`
-  if (reference.scope === 'range') return `单元格 ${focus?.range ?? ''}`
+  if (reference.scope === 'range') return `单元格 ${focus?.ranges?.join('、') ?? focus?.range ?? ''}`
   if (reference.scope === 'sheet') return focus?.sheet ? `工作表 · ${focus.sheet}` : '工作表'
   if (reference.scope === 'paragraph') return focus?.paragraph !== undefined ? `第 ${focus.paragraph + 1} 段` : '段落'
   return /\.xlsx$/i.test(reference.path) ? '整个工作簿' : '整个文档'
@@ -71,7 +71,7 @@ export function fileReferenceLocation(reference: ExecutionFileReference): string
   const focus = reference.focus
   if (reference.scope === 'object' && focus?.image !== undefined) return `${fileReferenceLabel(reference)}${focus.paragraph !== undefined ? `（第 ${focus.paragraph + 1} 段${focus.part ? `，${focus.part}` : ''}）` : focus.part ? `（${focus.part}）` : ''}`
   if (reference.scope === 'object' && focus?.shapeIds?.length) return `${fileReferenceLabel(reference)}（对象 ID ${focus.shapeIds.join('、')}）`
-  if (reference.scope === 'range' && focus?.sheet) return `${focus.sheet}!${focus.range}`
+  if (reference.scope === 'range' && focus?.sheet) return `${focus.sheet}!${focus.ranges?.join('、') ?? focus.range}`
   if (reference.scope === 'paragraph' && focus?.paragraph === undefined && focus?.paragraphId) return `段落 ${focus.paragraphId}`
   return fileReferenceLabel(reference)
 }

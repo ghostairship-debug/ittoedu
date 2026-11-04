@@ -5,7 +5,8 @@ import type { OfficeCardTarget } from '../../../shared/workbench/fileContext'
 import type { PptxObjectPathStep } from '../../../shared/workbench/officeObjectEdit'
 import { children, descendants, NS, OfficePackage } from './officePackage'
 import { validateOfficePackageChanges } from './officeNativeDependencies'
-import { address, sheets } from './xlsxContent'
+import { sheets } from './xlsxContent'
+import { xlsxSelectionContains, xlsxSelectionRectangles } from '../../../shared/workbench/xlsxSelection'
 import type { OfficeContentResult } from '../../../shared/workbench/officeFiles'
 import { recalculateXlsx } from './xlsxContent'
 import { assertXlsxValidationChanges } from './xlsxRuleEngine'
@@ -109,9 +110,8 @@ function assertSelection(before: OfficePackage, after: OfficePackage, parts: rea
   } else if (selection.format === 'xlsx') {
     const oldSheet = sheets(before).find(sheet => sheet.name === selection.sheet), newSheet = sheets(after).find(sheet => sheet.name === selection.sheet)
     if (!oldSheet || !newSheet || oldSheet.part !== newSheet.part || parts.some(part => part !== oldSheet.part)) fail('候选改变了所选工作表之外的结构')
-    const [first, last = first] = selection.range.split(':'), start = address(first!), end = address(last!)
-    const inside = (node: Element) => { const point = address(node.getAttribute('r') ?? ''); return point.row >= Math.min(start.row, end.row)
-      && point.row <= Math.max(start.row, end.row) && point.column >= Math.min(start.column, end.column) && point.column <= Math.max(start.column, end.column) }
+    const areas = xlsxSelectionRectangles(selection)
+    const inside = (node: Element) => xlsxSelectionContains(areas, node.getAttribute('r') ?? '')
     const normalize = (pkg: OfficePackage, part: string) => {
       const root = pkg.xml(part).documentElement.cloneNode(true) as Element
       for (const node of descendants(root, NS.sheet, 'c')) if (inside(node)) node.parentNode!.removeChild(node)
