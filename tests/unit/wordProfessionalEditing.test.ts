@@ -208,6 +208,27 @@ describe('Professional Word editing through the original OOXML owner', () => {
     for (const part of Object.keys(before.parts).filter(part => part !== before.main())) expect(after.parts[part]).toEqual(before.parts[part])
   })
 
+  it('preserves native image precision for alt-only edits and changes only explicitly resized axes', async () => {
+    const inserted = await applyOfficeContent(await fixture(), { format: 'docx', operation: 'edit', edits: [{ type: 'insertImage', after: 0, name: 'precise.png', mime: 'image/png', base64: png, width: 40, height: 20 }] })
+    const before = new OfficePackage(inserted.bytes), wp = 'http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing'
+    const xml = before.xml(before.main()), outer = descendants(xml, wp, 'extent')[0], inner = descendants(xml, NS.drawing, 'ext')[0]
+    outer.setAttribute('cx', '1714500'); outer.setAttribute('cy', '857249')
+    inner.setAttribute('cx', '1714001'); inner.setAttribute('cy', '857001'); before.write(before.main())
+    const original = before.save(), image = inspect(original).paragraphs[1].images![0]
+    expect(image).toMatchObject({ width: 47.63, height: 23.81 })
+    const alt = await applyOfficeContent(original, { format: 'docx', operation: 'edit', edits: [{ type: 'imageSize', image: image.index, width: image.width, height: image.height, alt: 'Only alternative text' }] })
+    const expected = new OfficePackage(original), expectedXml = expected.xml(expected.main())
+    descendants(expectedXml, wp, 'docPr')[0].setAttribute('descr', 'Only alternative text')
+    const after = new OfficePackage(alt.bytes), serialize = (node: Node) => new XMLSerializer().serializeToString(node)
+    expect(serialize(after.xml(after.main()))).toBe(serialize(expectedXml))
+    for (const part of Object.keys(before.parts).filter(part => part !== before.main())) expect(after.parts[part], part).toEqual(before.parts[part])
+    const exact = await applyOfficeContent(original, { format: 'docx', operation: 'edit', edits: [{ type: 'imageSize', image: image.index, width: 1714500 / 36000, height: 857249 / 36000, alt: 'Only alternative text' }] })
+    expect(serialize(new OfficePackage(exact.bytes).xml(before.main()))).toBe(serialize(expectedXml))
+    const resized = await applyOfficeContent(alt.bytes, { format: 'docx', operation: 'edit', edits: [{ type: 'imageSize', image: image.index, width: 47.631, height: image.height }] })
+    for (const extent of [descendants(expectedXml, wp, 'extent')[0], descendants(expectedXml, NS.drawing, 'ext')[0]]) extent.setAttribute('cx', '1714716')
+    expect(serialize(new OfficePackage(resized.bytes).xml(before.main()))).toBe(serialize(expectedXml))
+  })
+
   it('keeps a picture outside text hyperlinks and maps its exact text offset during edits', async () => {
     let bytes = (await applyOfficeContent(await fixture(), { format: 'docx', operation: 'edit', edits: [
       { type: 'insertImage', after: 0, name: 'middle.png', mime: 'image/png', base64: png, width: 10, height: 10 },

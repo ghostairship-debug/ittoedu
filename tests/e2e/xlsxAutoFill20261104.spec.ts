@@ -2,8 +2,9 @@ import { test, expect, type ElectronApplication, type Locator } from '@playwrigh
 import { createHash } from 'node:crypto'
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { unzipSync, zipSync } from 'fflate'
+import { unzipSync } from 'fflate'
 import { applyOfficeContent, inspectOfficeContent } from '../../src/main/workbench/office/OfficeContentService'
+import { OfficePackage } from '../../src/main/workbench/office/officePackage'
 import { launchM20, chooseM20Workspace, m20Row, closeM20, m20Evidence } from './helpers/g20M20Harness'
 
 const sha256 = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex')
@@ -34,8 +35,11 @@ test('real numeric fill-handle series retain copy semantics, atomic validation, 
     { type: 'rangeStyle', sheet: 'Dates', range: 'A2:A5', style: { numberFormat: 'yyyy-mm-dd' } },
     { type: 'dataValidation', sheet: 'Data', range: 'C4:C5', rule: { kind: 'number', minimum: 0, maximum: 3, allowBlank: true } },
   ] })
-  const parts = unzipSync(styled.bytes); parts['customXml/autofill-opaque.bin'] = Uint8Array.of(0, 41, 255, 8)
-  writeFileSync(filename, zipSync(parts)); const original = readFileSync(filename), originalParts = unzipSync(original)
+  const fixture = new OfficePackage(styled.bytes); fixture.setBinary('customXml/autofill-opaque.bin', Uint8Array.of(0, 41, 255, 8))
+  const contentTypes = fixture.xml('[Content_Types].xml'), opaqueType = contentTypes.createElementNS(contentTypes.documentElement.namespaceURI!, 'Override')
+  opaqueType.setAttribute('PartName', '/customXml/autofill-opaque.bin'); opaqueType.setAttribute('ContentType', 'application/octet-stream')
+  contentTypes.documentElement.appendChild(opaqueType); fixture.write('[Content_Types].xml')
+  writeFileSync(filename, fixture.save()); const original = readFileSync(filename), originalParts = unzipSync(original)
   const baseline = join(directory, 'baseline.xlsx'); writeFileSync(baseline, original)
   const facts: Record<string, unknown> = { directory, filename, baseline, originalHash: sha256(original), phase: 'open', status: 'running' }, errors: string[] = []
   let { app, page } = await launchM20(f, { visible: true }); page.on('pageerror', error => errors.push(error.message))

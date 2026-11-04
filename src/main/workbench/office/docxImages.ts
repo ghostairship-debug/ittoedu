@@ -92,7 +92,12 @@ export function resizeDocxImage(body: Element, edit: Extract<DocxAdvancedEdit, {
   if (!picture) throw docxEditError('此图片不是可调整的行内图片，原有浮动或复合结构已保留。')
   const extent = descendants(picture.inline, WP, 'extent')[0], transform = descendants(picture.picture, NS.drawing, 'xfrm')[0], imageExtent = transform && children(transform, NS.drawing, 'ext')[0]
   if (!extent || !imageExtent) throw docxEditError('图片尺寸结构不完整，原件已保留。')
-  const cx = String(Math.round(edit.width * 36000)), cy = String(Math.round(edit.height * 36000))
-  for (const target of [extent, imageExtent]) { target.setAttribute('cx', cx); target.setAttribute('cy', cy) }
+  for (const [attribute, millimeters] of [['cx', edit.width], ['cy', edit.height]] as const) {
+    const current = Number(extent.getAttribute(attribute)), requested = Math.round(millimeters * 36000)
+    // Inspection/UI display two decimals. Reusing that current value for an alt
+    // edit must preserve original EMU precision and any distinct inner geometry.
+    if (requested === current || millimeters === Math.round(current / 36000 * 100) / 100) continue
+    for (const target of [extent, imageExtent]) target.setAttribute(attribute, String(requested))
+  }
   if (edit.alt !== undefined) { const properties = descendants(picture.inline, WP, 'docPr')[0]; if (properties) properties.setAttribute('descr', edit.alt) }
 }

@@ -280,7 +280,8 @@ function applyRangeStyle(pkg: OfficePackage, sheet: Sheet, edit: Extract<XlsxEdi
   const range = checkedRange(edit.range), input = edit.style
   const rgb = (value: string) => (value.length === 6 ? 'FF' + value : value).toUpperCase()
   const attribute = (value: string) => { if (/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uD800-\uDFFF\uFFFE\uFFFF]/u.test(value)) throw new Error('字体名称包含不能写入 Office XML 的字符。'); return value.replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('<', '&lt;').replaceAll('>', '&gt;') }
-  const font = [input.fontFamily === undefined ? '' : `<name val="${attribute(input.fontFamily)}"/>`, input.fontSize === undefined ? '' : `<sz val="${input.fontSize}"/>`,
+  // Explicit font names must opt out of the inherited theme scheme in native Excel.
+  const font = [input.fontFamily === undefined ? '' : `<name val="${attribute(input.fontFamily)}"/><scheme val="none"/>`, input.fontSize === undefined ? '' : `<sz val="${input.fontSize}"/>`,
     input.bold === undefined ? '' : `<b val="${input.bold ? 1 : 0}"/>`, input.italic === undefined ? '' : `<i val="${input.italic ? 1 : 0}"/>`, input.underline === undefined ? '' : `<u val="${input.underline ? 'single' : 'none'}"/>`, input.fontColor ? `<color rgb="${rgb(input.fontColor)}"/>` : ''].join('')
   const style = { ...(font ? { font: `<font>${font}</font>` } : {}), ...(input.fillColor ? { fill: `<fill><patternFill patternType="solid"><fgColor rgb="${rgb(input.fillColor)}"/><bgColor indexed="64"/></patternFill></fill>` } : {}),
     ...(input.horizontal ? { alignment: `<alignment horizontal="${input.horizontal}"/>` } : {}), ...(input.numberFormat !== undefined ? { numberFormat: input.numberFormat } : {}) }

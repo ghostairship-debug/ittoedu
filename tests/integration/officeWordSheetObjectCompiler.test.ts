@@ -7,6 +7,30 @@ import { editXlsxObject } from '../../src/main/workbench/office/xlsxObjectCompil
 import { children, descendants, NS, OfficePackage } from '../../src/main/workbench/office/officePackage'
 import { Document, Header, Packer, Paragraph } from 'docx'
 import { applyOfficeObjectEdit, inspectOfficeObjectSource } from '../../src/main/workbench/office/officeObjectCompiler'
+import { applyOfficeContent, inspectOfficeContent } from '../../src/main/workbench/office/OfficeContentService'
+
+it('reads the selected paragraph image with its global edit identity and current dimensions without duplicating binary data', async () => {
+  const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+cLZsAAAAASUVORK5CYII='
+  let bytes = await createDocx({ format: 'docx', operation: 'create', blocks: [{ type: 'paragraph', text: 'Keep' }] })
+  bytes = (await applyOfficeContent(bytes, { format: 'docx', operation: 'edit', edits: [
+    { type: 'insertImage', after: 0, name: 'earlier.png', mime: 'image/png', base64: png, width: 10, height: 10 },
+    { type: 'insertImage', after: 1, name: 'selected.png', mime: 'image/png', base64: png, width: 47.63, height: 23.82, alt: 'Current description' },
+  ] })).bytes
+  const pkg = new OfficePackage(bytes), wp = 'http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing'
+  const inline = descendants(pkg.xml(pkg.main()), wp, 'inline')[0], anchor = inline.ownerDocument.createElementNS(wp, 'wp:anchor')
+  while (inline.firstChild) anchor.appendChild(inline.firstChild)
+  inline.parentNode!.replaceChild(anchor, inline); pkg.write(pkg.main()); bytes = pkg.save()
+  const before = Uint8Array.from(bytes), inspection = inspectOfficeContent(bytes, 'docx')
+  if (inspection.format !== 'docx') throw new Error('Expected Word')
+  const { dataUrl: _dataUrl, ...image } = inspection.paragraphs[2].images![0]
+  expect(image).toMatchObject({ index: 1, width: 47.63, height: 23.82, alt: 'Current description' })
+  const source = inspectOfficeObjectSource(bytes, { format: 'docx', target: { kind: 'paragraph', paragraph: 2 } })
+  expect(source).toMatchObject({ images: [image] })
+  expect(JSON.stringify(source)).not.toContain(png)
+  expect(inspectOfficeObjectSource(bytes, { format: 'docx', target: { kind: 'paragraph', paragraph: 1 } })).not.toHaveProperty('images')
+  expect(inspectOfficeObjectSource(bytes, { format: 'docx', target: { kind: 'paragraph', paragraph: 0 } })).not.toHaveProperty('images')
+  expect(bytes).toEqual(before)
+})
 
 it('finds and edits a raw Word header part while keeping the document body unchanged', async () => {
   const bytes = new Uint8Array(await Packer.toBuffer(new Document({ sections: [{
@@ -87,8 +111,9 @@ it('uses a private style for the edited Excel cell while preserving shared style
   expect(sibling.font).toEqual({ name: 'Arial', italic: true })
   expect(sibling.numFmt).toBeUndefined()
   expect(inspectXlsx(new OfficePackage(output)).sheets[0]!.cells).toEqual([
-    { cell: 'A1', formula: '1+2', value: 3, numberFormat: '0.00', display: '3.00' },
-    { cell: 'B1', value: 4 },
+    { cell: 'A1', formula: '1+2', value: 3, numberFormat: '0.00', numberFormatId: 164, display: '3.00',
+      style: { fontFamily: 'Arial', italic: true, bold: true, horizontal: 'right', border: { bottom: { style: 'thin', color: '#008800' } } } },
+    { cell: 'B1', value: 4, numberFormatId: 0, style: { fontFamily: 'Arial', italic: true } },
   ])
 })
 
@@ -100,5 +125,5 @@ it('styles an empty Excel cell and rejects an imported relationship in a style f
   } })).toThrow(/不支持 alignment 的属性/)
   editXlsxObject(pkg, { format: 'xlsx', target: { sheet: '表', cell: 'C3' }, style: { numberFormat: '0%' } })
   const inspect = inspectXlsx(new OfficePackage(pkg.save()))
-  expect(inspect.sheets[0]!.cells).toContainEqual({ cell: 'C3', value: null, numberFormat: '0%' })
+  expect(inspect.sheets[0]!.cells).toContainEqual({ cell: 'C3', value: null, numberFormat: '0%', numberFormatId: 164 })
 })

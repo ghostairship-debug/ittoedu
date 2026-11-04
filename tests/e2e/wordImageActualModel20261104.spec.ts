@@ -53,7 +53,7 @@ test('actual model uses the selected Word image reference, changes only its alte
     originalInlineDrawingCount: 1, expectedInlineDrawingCount: 1, originalFloatingDrawingCount: 1, expectedFloatingDrawingCount: 1,
     onlyMainPartChanged: true, imageMediaUnchanged: true, imagePositionUnchanged: true,
   }
-  const facts: Record<string, unknown> = { directory, workspace, file, source, sourceSha256: fixedSourceHash, sourceReceipt: receiptPath, sourceReceiptSha256: fixedReceiptHash,
+  const facts: Record<string, unknown> = { directory, workspace, file, format: 'docx', source, sourceSha256: fixedSourceHash, sourceReceipt: receiptPath, sourceReceiptSha256: fixedReceiptHash,
     provider: 'openai', model: 'gpt-6-luna', oauth: true, reasoningEffort: 'low', prompt, expected, runs: [], status: 'running', phase: 'launch', modelRequestSent: false }
   const redact = (value: unknown) => JSON.stringify(value, null, 2)
   const evidencePath = join(directory, 'model-evidence.json'), persist = () => writeFileSync(evidencePath, redact(facts) + '\n', 'utf8')

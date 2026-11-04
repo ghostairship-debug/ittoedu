@@ -203,7 +203,8 @@ test('G15 actual main assistant creates a weighted water-saving GLX and survives
   }
   try {
     persist(); ({ app, page } = await launch()); facts.pids.push(app.process().pid); page.on('pageerror', error => facts.errors.push(error.message))
-    facts.runtime = await runtimeIdentity(app); expect(facts.runtime.buildInfo.buildId).not.toBe('source-unbuilt'); expect(resolve(facts.runtime.userData).toLowerCase()).toBe(resolve(profile).toLowerCase()); persist()
+    facts.runtime = await runtimeIdentity(app); expect(facts.runtime.buildInfo.buildId).not.toBe('source-unbuilt'); expect(resolve(facts.runtime.userData).toLowerCase()).toBe(resolve(profile).toLowerCase())
+    facts.processMetrics = { atStart: await app.evaluate(({ app }) => app.getAppMetrics().map(value => ({ pid: value.pid, type: value.type, memory: value.memory, cpu: value.cpu }))) }; persist()
     facts.modelConfiguration = await configureActualOfficeModel(page, 'high'); settingsClosed = true; await chooseM20Workspace(app, page, workspace)
     const assistant = page.getByRole('region', { name: '创作助手', exact: true })
     await assistant.getByRole('button', { name: /^权限：/ }).click(); await assistant.getByRole('menuitemradio', { name: /^完全访问（工作空间）/ }).click()
@@ -216,7 +217,8 @@ test('G15 actual main assistant creates a weighted water-saving GLX and survives
     try {
       await expect.poll(async () => { const run = await page!.evaluate(id => window.desktopAPI.execution!.run(id), runId); return run && terminal.has(run.status) ? run.status : null }, { timeout: 900000, intervals: [1000, 2000] }).not.toBeNull()
     } finally { try { await captureRun() } catch (error) { facts.captureFailure = error instanceof Error ? error.message : String(error); persist() } }
-    facts.finishedAt = new Date().toISOString(); facts.artifacts = inventory(workspace); persist()
+    facts.finishedAt = new Date().toISOString(); facts.artifacts = inventory(workspace)
+    facts.processMetrics.afterCreation = await app.evaluate(({ app }) => app.getAppMetrics().map(value => ({ pid: value.pid, type: value.type, memory: value.memory, cpu: value.cpu }))); persist()
     const main = facts.runs.find((run: any) => run.runId === runId), tools = facts.runs.flatMap((run: any) => run.tools)
     expect.soft(main?.status, 'main assistant terminal status; retain any partial artifacts for a real follow-up').toBe('completed')
     expect.soft(main?.input.permission).toBe('workspace'); expect.soft(main?.input.fileContext?.officeCard).toBeUndefined()
@@ -329,6 +331,7 @@ test('G15 actual main assistant creates a weighted water-saving GLX and survives
     const coldAfter = await readAuthor(page, coldId!)
     expect(coldAfter.dirty).toBe(false); expect(coldAfter.revision).toBe(cold.revision); expect(coldAfter.project).toEqual(cold.project); expect(coldAfter.resources).toEqual(cold.resources)
     expect(sha256(readFileSync(filename))).toBe(facts.saved.sha256); expect(sha256(readFileSync(sourcePath))).toBe(sourceHash); expect(facts.errors).toEqual([])
+    facts.processMetrics.afterColdInteraction = await app.evaluate(({ app }) => app.getAppMetrics().map(value => ({ pid: value.pid, type: value.type, memory: value.memory, cpu: value.cpu })))
     facts.status = info.errors.length ? 'failed' : 'structural-numeric-interaction-save-cold-passed'; facts.phase = 'complete'; persist()
   } catch (error) {
     facts.status = 'failed'; facts.failure = error instanceof Error ? error.stack ?? error.message : String(error)

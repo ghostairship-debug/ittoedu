@@ -3,6 +3,8 @@ import { officeObjectEditSchema, officeObjectSourceTargetSchema, type OfficeObje
 import type { OfficeContentResult } from '../../../shared/workbench/officeFiles'
 import { XMLSerializer } from '@xmldom/xmldom'
 import { editDocxObject, inspectDocxObjectProperties, locateDocxObject } from './docxObjectCompiler'
+import { wordBody } from './docxContent'
+import { inspectDocxImages } from './docxImages'
 import { editPptxObject, inspectPptxObjectSource } from './pptxObjectCompiler'
 import { editXlsxObject, inspectXlsxObjectProperties } from './xlsxObjectCompiler'
 import { address, cellAt, recalculateXlsx, sheets, updateDimension, xlsxStylePart } from './xlsxContent'
@@ -90,7 +92,12 @@ export function inspectOfficeObjectSource(bytes: Uint8Array, input: OfficeObject
     packageParts: Object.keys(pkg.parts).filter(part => !part.endsWith('/')).map(part => describeNativePart(pkg, part)) }
   if (request.format === 'docx') {
     const { main, object } = locateDocxObject(pkg, request.target)
+    // Keep the ordinary edit identity available alongside native XML. Binary
+    // content belongs to the explicit dependency read, not this metadata.
+    const images = request.target.kind === 'paragraph' && descendants(object, NS.word, 'drawing').length
+      ? inspectDocxImages(pkg, wordBody(pkg).body).get(object)?.map(({ dataUrl: _dataUrl, ...image }) => image) : undefined
     return { format: request.format, target: request.target, properties: inspectDocxObjectProperties(pkg, request.target),
+      ...(images?.length ? { images } : {}),
       xml: serializer.serializeToString(object), ...inspectNativeDependencies(pkg, main, object, request.dependency) }
   }
   if (request.format === 'xlsx') {

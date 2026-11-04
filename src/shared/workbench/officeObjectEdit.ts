@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { docxObjectEditSchema, xlsxObjectEditSchema } from './officeWordSheetObjects'
+import type { DocxInlineImage } from './docxAdvancedEditing'
 
 const pptxObjectTargetSchema = z.object({
   slide: z.number().int().nonnegative(),
@@ -86,7 +87,7 @@ interface OfficeNativeDependencyInspection {
   }
 }
 export type OfficeScopedObjectSourceInspection = (PptxObjectSourceInspection
-  | (Pick<z.infer<typeof docxObjectEditSchema>, 'format' | 'target' | 'properties'> & { xml: string })
+  | (Pick<z.infer<typeof docxObjectEditSchema>, 'format' | 'target' | 'properties'> & { xml: string; images?: Array<Omit<DocxInlineImage, 'dataUrl'>> })
   | (Pick<z.infer<typeof xlsxObjectEditSchema>, 'format' | 'target' | 'style'> & { xml?: string })) & OfficeNativeDependencyInspection
 export type OfficeObjectSourceInspection = OfficeScopedObjectSourceInspection
   | { format: z.infer<typeof nativeFormat>; packageParts: Array<{ part: string; partVersion: string; contentType?: string }> }

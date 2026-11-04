@@ -12,6 +12,7 @@ import { applyOfficeContent, inspectOfficeContent } from '../../src/main/workben
 import { prepareOfficeFileCandidate, validateOfficeFileCandidate } from '../../src/main/workbench/office/officeFileCandidate'
 import { children, descendants, NS, OfficePackage } from '../../src/main/workbench/office/officePackage'
 import type { OfficeCandidateContent } from '../../src/shared/workbench/officeCandidate'
+import { DOMParser } from '@xmldom/xmldom'
 
 const roots: string[] = []
 afterEach(async () => { for (const root of roots.splice(0)) await fs.rm(root, { recursive: true, force: true }) })
@@ -70,6 +71,32 @@ it('proves XML subtrees and frozen selections from actual bytes, not the candida
   expect(() => validateOfficeFileCandidate(hasPart, removed.save(), deletion)).toThrow('不能删除整个部件')
   expect(validateOfficeFileCandidate(hasPart, removed.save(), { ...deletion, changes: [{ ...deletion.changes[0]!, paths: [[]] }] }).changedParts)
     .toEqual(['customXml/range.xml'])
+})
+
+it('explains a wrong animation path without accepting a broader scope or changing the ready candidate', async () => {
+  const created = await applyOfficeContent(undefined, { format: 'pptx', operation: 'create', slides: [{ title: 'Keep title' }] })
+  const pkg = new OfficePackage(created.bytes), part = 'ppt/slides/slide1.xml', xml = pkg.xml(part)
+  const timing = new DOMParser().parseFromString(`<p:timing xmlns:p="${NS.slide}"><p:tnLst><p:par><p:cTn id="1"><p:childTnLst><p:seq><p:cTn id="2"><p:childTnLst><p:par><p:cTn id="3"><p:childTnLst><p:animEffect><p:cBhvr><p:cTn id="7" dur="500"/></p:cBhvr></p:animEffect></p:childTnLst></p:cTn></p:par></p:childTnLst></p:cTn></p:seq><p:animEffect><p:cBhvr><p:cTn id="8" dur="500"/></p:cBhvr></p:animEffect></p:childTnLst></p:cTn></p:par></p:tnLst></p:timing>`, 'text/xml').documentElement
+  xml.documentElement.appendChild(xml.importNode(timing, true)); pkg.write(part)
+  const original = pkg.save(), next = new OfficePackage(original)
+  for (const node of descendants(next.xml(part), NS.slide, 'cTn').filter(node => ['7', '8'].includes(node.getAttribute('id')!))) node.setAttribute('dur', '1250')
+  next.write(part); const candidate = next.save(), frozen = Uint8Array.from(candidate)
+  const steps = (names: string) => names.split('/').map(name => ({ name: `p:${name}`, index: 0 }))
+  const prefix = 'timing/tnLst/par/cTn/childTnLst/'
+  const correct = [steps(prefix + 'seq/cTn/childTnLst/par/cTn/childTnLst/animEffect/cBhvr/cTn'), steps(prefix + 'animEffect/cBhvr/cTn')]
+  const content: OfficeCandidateContent = { format: 'pptx', changes: [{ part, partVersion: pkg.partVersion(part), paths: correct }] }
+  const wrong = { ...content, changes: [{ ...content.changes[0]!, paths: [correct[0], steps(prefix + 'seq/cTn/childTnLst/animEffect/cBhvr/cTn')] }] }
+  let message = ''
+  try { validateOfficeFileCandidate(original, candidate, wrong) } catch (error) { message = String(error) }
+  expect(message).toContain('无法证明 XML 修改范围：p:animEffect[0]')
+  expect(message).toContain(`${part} paths[1] 原稿，step[8]`)
+  expect(message).toContain('已解析父路径 /p:sld/p:timing[0]/p:tnLst[0]/p:par[0]/p:cTn[0]/p:childTnLst[0]/p:seq[0]/p:cTn[0]/p:childTnLst[0]')
+  expect(message).toContain('实际直接子级及数量：p:par (1)')
+  expect(message).toContain('重试同一ready候选'); expect(message).toContain('原件与当前草稿未修改')
+  expect(candidate).toEqual(frozen)
+  expect(validateOfficeFileCandidate(original, candidate, content).changedParts).toEqual([part])
+  const outside = new OfficePackage(candidate); descendants(outside.xml(part), NS.drawing, 't')[0]!.textContent = 'Unrequested title'; outside.write(part)
+  expect(() => validateOfficeFileCandidate(original, outside.save(), content)).toThrow('子树范围外')
 })
 
 it('merges a delayed candidate with human work, shares undo/redo and saves through the existing owner', async () => {

@@ -63,17 +63,28 @@ function contentTypes(pkg: OfficePackage): Map<string, string> {
   return result
 }
 
-function at(root: Element, steps: readonly PptxObjectPathStep[]): Element {
+function at(root: Element, steps: readonly PptxObjectPathStep[], location: string): Element {
   let node = root
-  for (const step of steps) {
+  const resolved = [root.nodeName]
+  for (const [stepIndex, step] of steps.entries()) {
     const [prefix, name] = step.name.includes(':') ? step.name.split(':') : ['', step.name]
     const namespace = prefix ? node.lookupNamespaceURI(prefix!) ?? ({ w: NS.word, x: NS.sheet, p: NS.slide, a: NS.drawing, r: NS.officeRelationship } as Record<string, string>)[prefix!]
       : node.namespaceURI
     const next = children(node, namespace ?? '', name!).at(step.index)
-    if (!next) fail('无法证明 XML 修改范围：' + step.name + '[' + step.index + ']'
-      + (node === root && name === root.localName && namespace === root.namespaceURI
-        ? '。路径相对于部件根，请从根的直接子级开始，不要重复根元素名称。' : ''))
+    if (!next) {
+      const direct = new Map<string, number>()
+      for (const child of Array.from(node.childNodes)) if (child.nodeType === 1)
+        direct.set(child.nodeName, (direct.get(child.nodeName) ?? 0) + 1)
+      const names = ([...direct].slice(0, 12).map(([name, count]) => `${name} (${count})`).join('、') || '无元素子级').slice(0, 1000)
+      const parent = resolved.join('/'), parentLabel = parent.length > 2000 ? '…/' + parent.slice(-2000) : parent
+      fail(`无法证明 XML 修改范围：${step.name.slice(0, 256)}[${step.index}]；${location.slice(0, 512)}，step[${stepIndex}]。`
+        + `已解析父路径 /${parentLabel}；实际直接子级及数量：${names}${direct.size > 12 ? '…' : ''}。`
+        + (node === root && name === root.localName && namespace === root.namespaceURI
+          ? '路径相对于部件根，请从根的直接子级开始，不要重复根元素名称。' : '每一步只匹配直接子级。')
+        + '请根据office.inspect的当前XML纠正paths后重试同一ready候选，不要扩大修改范围。')
+    }
     node = next!
+    resolved.push(`${step.name}[${step.index}]`)
   }
   return node
 }
@@ -91,7 +102,8 @@ function masked(root: Element, targets: readonly Element[]): string {
 
 function assertXmlRanges(before: OfficePackage, after: OfficePackage, part: string, paths: readonly PptxObjectPathStep[][]) {
   const oldRoot = before.xml(part).documentElement, newRoot = after.xml(part).documentElement
-  const oldTargets = paths.map(steps => at(oldRoot, steps)), newTargets = paths.map(steps => at(newRoot, steps))
+  const oldTargets = paths.map((steps, index) => at(oldRoot, steps, `${part} paths[${index}] 原稿`))
+  const newTargets = paths.map((steps, index) => at(newRoot, steps, `${part} paths[${index}] 候选`))
   for (let i = 0; i < oldTargets.length; i++) if (oldTargets[i]!.namespaceURI !== newTargets[i]!.namespaceURI
     || oldTargets[i]!.localName !== newTargets[i]!.localName) fail('目标根类型改变：' + part)
   if (masked(oldRoot, oldTargets) !== masked(newRoot, newTargets)) fail('XML 子树范围外发生变化：' + part)
