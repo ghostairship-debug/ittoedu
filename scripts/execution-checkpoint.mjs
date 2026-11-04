@@ -29,7 +29,15 @@ function atomicJson(file, value) {
     fs.writeFileSync(fd, JSON.stringify(value, null, 2) + '\n')
     fs.fsyncSync(fd)
     fs.closeSync(fd); fd = undefined
-    fs.renameSync(temporary, file)
+    // Windows can briefly deny replacement while another reader holds the file.
+    // Retry only the same flushed temporary file, never the state change or command.
+    for (let attempt = 0; ; attempt++) {
+      try { fs.renameSync(temporary, file); break }
+      catch (error) {
+        if (process.platform !== 'win32' || error.code !== 'EPERM' || attempt >= 5) throw error
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50 * (attempt + 1))
+      }
+    }
     if (process.platform !== 'win32') {
       const dir = fs.openSync(path.dirname(file), 'r')
       try { fs.fsyncSync(dir) } finally { fs.closeSync(dir) }
@@ -140,10 +148,15 @@ async function supervise(specFile) {
     child = spawn(spec.command[0], spec.command.slice(1), { cwd: path.resolve(root, spec.cwd ?? '.'), stdio: ['ignore', log, log], windowsHide: true, detached: process.platform !== 'win32', shell: false })
     child.once('error', error => { void finish(null, null, error).catch(e => { fs.writeSync(log, `\nSupervisor: ${e.stack}\n`); process.exitCode = 1 }) })
     child.once('exit', (code, signal) => { void finish(code, signal).catch(e => { fs.writeSync(log, `\nSupervisor: ${e.stack}\n`); process.exitCode = 1 }) })
-    await update(state => {
-      if (!terminal) Object.assign(state.runs[spec.jobId], { supervisorPid: process.pid, childPid: child.pid, status: 'running', startedAt: now(), lastHeartbeatAt: now() })
-      return state
-    })
+    try {
+      await update(state => {
+        if (!terminal) Object.assign(state.runs[spec.jobId], { supervisorPid: process.pid, childPid: child.pid, status: 'running', startedAt: now(), lastHeartbeatAt: now() })
+        return state
+      })
+    } catch (error) {
+      // The child already owns the command outcome; metadata failure cannot finish it.
+      fs.writeSync(log, `\nCheckpoint start metadata: ${error.message}; continuing to observe child ${child.pid}.\n`)
+    }
     heartbeat = setInterval(() => {
       void update(state => { if (!terminal) state.runs[spec.jobId].lastHeartbeatAt = now(); return state }).catch(e => fs.writeSync(log, `\nCheckpoint heartbeat: ${e.message}\n`))
     }, 10000)

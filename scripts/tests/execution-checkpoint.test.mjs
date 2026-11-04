@@ -4,22 +4,48 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { spawn, spawnSync } from 'node:child_process'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const script = fileURLToPath(new URL('../execution-checkpoint.mjs', import.meta.url))
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms))
 function fixture() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'guoling-checkpoint-'))
   const file = path.join(root, 'docs/development-plan/EXECUTION_CHECKPOINT.json')
-  const invoke = (...args) => {
-    const result = spawnSync(process.execPath, [script, '--root', root, ...args], { encoding: 'utf8', timeout: 15000, windowsHide: true })
+  const execute = (env, ...args) => spawnSync(process.execPath, [script, '--root', root, ...args], { env, encoding: 'utf8', timeout: 15000, windowsHide: true })
+  const invokeWithEnv = (env, ...args) => {
+    const result = execute(env, ...args)
     assert.ifError(result.error)
     assert.equal(result.status, 0, result.stderr || result.error?.message)
     return JSON.parse(result.stdout.trim())
   }
+  const invoke = (...args) => invokeWithEnv(process.env, ...args)
   const write = (name, value) => { const file = path.join(root, name); fs.writeFileSync(file, JSON.stringify(value)); return name }
   invoke('init', 'recovery-smoke')
-  return { root, file, invoke, write, state: () => JSON.parse(fs.readFileSync(file, 'utf8')) }
+  return { root, file, execute, invoke, invokeWithEnv, write, state: () => JSON.parse(fs.readFileSync(file, 'utf8')) }
+}
+
+function renameFault(f, { failures, supervisorOnly = false, code = 'EPERM' }) {
+  const preload = path.join(f.root, 'rename-fault.mjs')
+  const faultLog = path.join(f.root, 'rename-faults.txt')
+  fs.writeFileSync(preload, `
+import fs from 'node:fs'
+if (!${supervisorOnly} || process.argv.includes('_supervise')) {
+  Object.defineProperty(process, 'platform', { value: 'win32' })
+  const rename = fs.renameSync
+  let remaining = ${failures}
+  fs.renameSync = function (source, destination) {
+    if (destination === ${JSON.stringify(f.file)} && remaining-- > 0) {
+      fs.appendFileSync(${JSON.stringify(faultLog)}, 'fault\\n')
+      throw Object.assign(new Error('injected checkpoint rename ${code}'), { code: '${code}' })
+    }
+    return rename.call(this, source, destination)
+  }
+}
+`)
+  return {
+    env: { ...process.env, NODE_OPTIONS: [process.env.NODE_OPTIONS, '--import=' + pathToFileURL(preload).href].filter(Boolean).join(' ') },
+    faults: () => fs.readFileSync(faultLog, 'utf8').trim().split('\n').length,
+  }
 }
 async function awaitRun(f, jobId) {
   const deadline = Date.now() + 18000
@@ -45,6 +71,48 @@ test('detached command finishes after launch client exits; recovery never replay
   assert.equal(fs.readFileSync(path.join(f.root, 'effects.txt'), 'utf8'), 'once\n')
   f.invoke('task', f.write('done.json', { id: 'success', status: 'verified', evidence: [run.statusFile] }))
   assert.equal(f.state().tasks.success.status, 'verified')
+})
+
+test('transient Windows checkpoint rename EPERM retries the same atomic write', () => {
+  const f = fixture()
+  const fault = renameFault(f, { failures: 2 })
+  f.invokeWithEnv(fault.env, 'task', f.write('patch.json', { id: 'retained', status: 'pending' }))
+  assert.equal(fault.faults(), 2)
+  assert.equal(f.state().tasks.retained.status, 'pending')
+})
+
+test('post-spawn checkpoint failure preserves the actual child exit without replay', async () => {
+  const f = fixture()
+  // Exhaust all rename attempts for the initial running metadata, then allow final persistence.
+  const fault = renameFault(f, { failures: 6, supervisorOnly: true })
+  const spec = f.write('run.json', { taskId: 'metadata', command: [process.execPath, '-e', "require('fs').appendFileSync('effects.txt','once\\n');setTimeout(()=>console.log('real child completed'),1200)"], timeoutMs: 10000 })
+  const launch = f.invokeWithEnv(fault.env, 'run', spec)
+  const run = await awaitRun(f, launch.jobId)
+  assert.equal(fault.faults(), 6)
+  assert.equal(run.status, 'passed')
+  assert.equal(run.exitCode, 0)
+  assert.equal(run.error, undefined)
+  const log = fs.readFileSync(path.join(f.root, run.log), 'utf8')
+  assert.match(log, /Checkpoint start metadata: injected checkpoint rename EPERM; continuing to observe child/)
+  assert.match(log, /real child completed/)
+  assert.equal(fs.readFileSync(path.join(f.root, 'effects.txt'), 'utf8'), 'once\n')
+  assert.equal(JSON.parse(fs.readFileSync(path.join(f.root, run.statusFile), 'utf8')).exitCode, 0)
+})
+
+test('checkpoint failure before spawn prevents the command and keeps prior state', () => {
+  for (const code of ['EPERM', 'EIO']) {
+    const f = fixture()
+    const before = f.state()
+    const fault = renameFault(f, { failures: 100, code })
+    const spec = f.write('run.json', { taskId: 'blocked', command: [process.execPath, '-e', "require('fs').appendFileSync('effects.txt','unexpected\\n')"], timeoutMs: 1000 })
+    const result = f.execute(fault.env, 'run', spec)
+    assert.ifError(result.error)
+    assert.notEqual(result.status, 0)
+    assert.match(result.stderr, new RegExp('injected checkpoint rename ' + code))
+    assert.equal(fault.faults(), code === 'EPERM' ? 6 : 1)
+    assert.deepEqual(f.state(), before)
+    assert.equal(fs.existsSync(path.join(f.root, 'effects.txt')), false)
+  }
 })
 
 test('nonzero exit and bounded timeout are persisted as failures', async () => {
