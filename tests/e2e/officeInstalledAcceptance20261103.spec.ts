@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test'
+import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import PptxGenJS from 'pptxgenjs'
@@ -26,11 +27,18 @@ test('installed NSIS application edits, saves and cold reopens an original PPT w
   if (!(bytes instanceof Uint8Array)) throw new Error('Fixture bytes expected')
   writeFileSync(filename, bytes)
   const content = () => { const value = inspectOfficeContent(readFileSync(filename), 'pptx'); if (value.format !== 'pptx') throw new Error('PPT expected'); return value }
+  const diskHash = () => createHash('sha256').update(readFileSync(filename)).digest('hex')
   const facts: Record<string, unknown> = { status: 'running', phase: 'open', directory, executable,
     boundary: 'Real installed NSIS application and clean explicit profile; direct text input, shared history and saved original OOXML. No native IME or independent-device claim.' }
   const errors: string[] = []
   let { app, page } = await launchM20(fixture, { visible: true })
   page.on('pageerror', error => errors.push(error.message))
+  const draft = () => page.evaluate(async path => {
+    const snapshot = await window.desktopAPI.pptxPreview!({ type: 'pptx-preview.open', path, draft: true })
+    if (!snapshot?.inspection || snapshot.inspection.format !== 'pptx') throw new Error('Current PPT draft expected')
+    return { title: snapshot.inspection.slides[0].shapes.find(shape => shape.name === 'installed-title')?.text,
+      preserved: snapshot.inspection.slides[0].shapes.find(shape => shape.name === 'preserved')?.text, dirty: snapshot.draftDirty }
+  }, filename)
   try {
     facts.runtime = await app.evaluate(({ app }) => ({ packaged: app.isPackaged, appPath: app.getAppPath(), userData: app.getPath('userData'), execPath: process.execPath }))
     expect((facts.runtime as any).packaged).toBe(true)
@@ -46,10 +54,32 @@ test('installed NSIS application edits, saves and cold reopens an original PPT w
     await editor.getByRole('button', { name: '保存', exact: true }).click()
     await expect.poll(() => content().slides[0].shapes.find(shape => shape.name === 'installed-title')?.text).toBe('真实安装后保存的中文标题')
     expect(content().slides[0].shapes.find(shape => shape.name === 'preserved')?.text).toBe('范围外内容保留')
+    await expect(editor.locator('.pptx-editor__status')).toHaveText('已保存')
+    const editedHash = diskHash()
+    facts.phase = 'undo-draft-and-explicit-save'
     await editor.getByRole('button', { name: '撤销', exact: true }).click()
+    await expect(stage).toContainText('安装后原始标题')
+    await expect(editor.locator('.pptx-editor__status')).toHaveText('未保存')
+    await expect(editor.getByRole('button', { name: '保存', exact: true })).toBeEnabled()
+    await expect.poll(draft).toEqual({ title: '安装后原始标题', preserved: '范围外内容保留', dirty: true })
+    expect(diskHash()).toBe(editedHash)
+    await editor.getByRole('button', { name: '保存', exact: true }).click()
     await expect.poll(() => content().slides[0].shapes.find(shape => shape.name === 'installed-title')?.text).toBe('安装后原始标题')
+    await expect(editor.locator('.pptx-editor__status')).toHaveText('已保存')
+    const undoSavedHash = diskHash()
+    facts.phase = 'redo-draft-and-explicit-save'
     await editor.getByRole('button', { name: '重做', exact: true }).click()
+    await expect(stage).toContainText('真实安装后保存的中文标题')
+    await expect(editor.locator('.pptx-editor__status')).toHaveText('未保存')
+    await expect(editor.getByRole('button', { name: '保存', exact: true })).toBeEnabled()
+    await expect.poll(draft).toEqual({ title: '真实安装后保存的中文标题', preserved: '范围外内容保留', dirty: true })
+    expect(diskHash()).toBe(undoSavedHash)
+    await editor.getByRole('button', { name: '保存', exact: true }).click()
     await expect.poll(() => content().slides[0].shapes.find(shape => shape.name === 'installed-title')?.text).toBe('真实安装后保存的中文标题')
+    await expect(editor.locator('.pptx-editor__status')).toHaveText('已保存')
+    expect(content().slides[0].shapes.find(shape => shape.name === 'preserved')?.text).toBe('范围外内容保留')
+    facts.explicitSaveHistory = { editedSha256: editedHash, undoSavedSha256: undoSavedHash, redoSavedSha256: diskHash(),
+      undoPreservedDiskBeforeSave: true, redoPreservedDiskBeforeSave: true }
     await page.screenshot({ path: join(directory, 'installed-edited.png'), fullPage: true })
     const previousPid = app.process().pid
     facts.phase = 'cold-reopen'; await closeM20(app); ({ app, page } = await launchM20(fixture, { visible: true }))

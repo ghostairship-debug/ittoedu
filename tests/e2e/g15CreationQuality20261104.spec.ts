@@ -109,7 +109,8 @@ async function readAuthor(page: Page, id: string) {
     const hash = async (bytes: Uint8Array) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', Uint8Array.from(bytes)))].map(value => value.toString(16).padStart(2, '0')).join('')
     const assets = Object.fromEntries(await Promise.all(Object.entries(snapshot.model.resources.assets).map(async ([id, bytes]) => [id, await hash(bytes)])))
     const components = Object.fromEntries(await Promise.all(Object.entries(snapshot.model.resources.components).map(async ([id, files]) => [id, Object.fromEntries(await Promise.all(Object.entries(files).map(async ([name, bytes]) => [name, await hash(bytes)])))])))
-    return { project: snapshot.model.project, resources: { assets, components }, revision: snapshot.revision, dirty: snapshot.dirty, saving: snapshot.saving }
+    return { project: snapshot.model.project, resources: { assets, components }, revision: snapshot.revision, dirty: snapshot.dirty, saving: snapshot.saving, recovered: snapshot.recovered,
+      history: { undoDepth: snapshot.undoDepth, redoDepth: snapshot.redoDepth, undoHead: snapshot.undoHead } }
   }, id)
 }
 async function runtimeIdentity(app: ElectronApplication) {
@@ -171,44 +172,140 @@ test('G15 actual main assistant creates a weighted water-saving GLX and survives
   test.skip(process.platform !== 'win32' || process.env.GUOLING_G15_REAL_API !== '1', 'Explicit actual-provider acceptance')
   test.setTimeout(1200000)
   const base = resolve('output/office-complete-20261104/G15'); mkdirSync(base, { recursive: true })
-  const resume = process.env.GUOLING_G15_RESUME_DIRECTORY?.trim(), followup = process.env.GUOLING_G15_FOLLOWUP?.trim()
+  const resume = process.env.GUOLING_G15_RESUME_DIRECTORY?.trim(), followup = process.env.GUOLING_G15_FOLLOWUP?.trim(), humanTitle = process.env.GUOLING_G15_HUMAN_TITLE?.trim()
   if (resume && !followup) throw new Error('A retained G15 workspace requires an explicit real user follow-up instruction')
   const directory = resume ? resolve(resume) : mkdtempSync(join(base, 'run-')), workspace = join(directory, 'workspace'), profile = join(directory, 'profile')
   if (!resume) { mkdirSync(workspace); writeFileSync(join(workspace, sourceName), csv, 'utf8') }
   const sourcePath = join(workspace, sourceName), filename = join(workspace, outputName), sourceNote = join(workspace, sourceNoteName)
   expect(readFileSync(sourcePath)).toEqual(Buffer.from(csv, 'utf8'))
   const sourceHash = sha256(readFileSync(sourcePath)), attempt = mkdtempSync(join(directory, 'attempt-')), prompt = followup ?? instruction
+  const priorEvidence = resume ? readdirSync(directory).filter(name => name.startsWith('attempt-')).map(name => join(directory, name, 'evidence.json'))
+    .filter(path => path !== join(attempt, 'evidence.json') && existsSync(path)).map(path => ({ path, bytes: readFileSync(path) }))
+    .map(({ path, bytes }) => ({ path, sha256: sha256(bytes), value: JSON.parse(bytes.toString('utf8')) }))
+    .filter(({ value }) => value.sourceSha256 === sourceHash && resolve(value.workspace) === resolve(workspace) && resolve(value.filename) === resolve(filename)) : []
   const facts: Record<string, any> = { status: 'running', phase: 'configure', directory, attempt, workspace, filename, sourcePath, sourceSha256: sourceHash, fictionalData: true,
     oracle: { before: 9000, after: 7740, saved: 1260, rate: 14, incorrectUnweightedMean: 15 }, prompt, provider: 'openai', model: 'gpt-6-luna', oauth: true, reasoningEffort: 'high',
-    visualAssessment: { status: 'pending-human-review', score: null }, runs: [], screenshots: [], pids: [], errors: [] }
+    visualAssessment: { status: 'pending-human-review', score: null }, runs: [], screenshots: [], pids: [], errors: [], timings: {} }
+  facts.priorEvidence = priorEvidence.map(({ path, sha256 }) => ({ path, sha256 }))
   const redact = (value: unknown) => JSON.stringify(value, null, 2)
   const persist = () => writeFileSync(join(attempt, 'evidence.json'), redact(facts) + '\n', 'utf8')
+  let launchCount = 0
   const launch = async () => {
+    const started = Date.now(), timing = launchCount++ ? 'coldLaunchMs' : 'launchMs'
     const names = ['TEAMOROUTER_API_KEY', 'DEEPSEEK_API_KEY', 'ELECTRON_RUN_AS_NODE'], withheld = names.map(name => [name, process.env[name]] as const)
     for (const name of names) delete process.env[name]
     try { return await launchM20({ directory, workspace, profile }, { visible: true, oauthEffort: 'high' }) }
-    finally { for (const [name, value] of withheld) if (value !== undefined) process.env[name] = value }
+    finally { facts.timings[timing] = Date.now() - started; persist(); for (const [name, value] of withheld) if (value !== undefined) process.env[name] = value }
   }
   let app: ElectronApplication | undefined, page: Page | undefined, settingsClosed = false, runId = ''
   const captureRun = async () => {
     if (!page || !runId) return
     const ids = await page.evaluate(id => [...new Set([id, ...((window as any).__g15RunEvents ?? []).map((event: any) => event.runId).filter(Boolean)])] as string[], runId)
     const records = await page.evaluate(async ids => Promise.all(ids.map(id => window.desktopAPI.execution!.run(id))), ids)
-    facts.runs = records.filter((run): run is ExecutionRunRecord => !!run).map(run => ({ runId: run.runId, delegatedBy: run.delegatedBy, status: run.status, createdAt: run.createdAt, updatedAt: run.updatedAt, elapsedMs: run.updatedAt - run.createdAt,
+    const currentRuns = records.filter((run): run is ExecutionRunRecord => !!run).map(run => ({ runId: run.runId, delegatedBy: run.delegatedBy, status: run.status, createdAt: run.createdAt, updatedAt: run.updatedAt, elapsedMs: run.updatedAt - run.createdAt,
       input: { instruction: run.input.instruction, permission: run.input.permission, workspaceRoot: run.input.workspaceRoot, advancementMode: run.input.advancementMode, fileContext: run.input.fileContext,
         selection: { provider: run.input.selection.connection.provider, protocol: run.input.selection.connection.protocol, oauth: run.input.selection.connection.auth.kind === 'oauth', baseURL: run.input.selection.connection.baseURL, model: run.input.selection.model, parameters: run.input.selection.parameters } },
       requests: run.requests, tools: run.tools.map(tool => ({ callId: tool.callId, requestId: tool.requestId, name: tool.call.name, input: tool.call.input, state: tool.state, receiptTime: tool.receiptTime, result: tool.result })), failure: run.failure,
       finalMessages: run.messages.filter(message => message.role === 'assistant' && typeof message.content === 'string').slice(-2).map(message => message.content) }))
+    // A continuation inherits the actual creation receipts for this unchanged CSV
+    // and workspace. It must not repeat successful reads/computation to satisfy
+    // an oracle that accidentally treats a follow-up as a fresh creation.
+    facts.runs = [...new Map([...priorEvidence.flatMap(({ value }) => value.runs ?? []), ...currentRuns].map(run => [run.runId, run])).values()]
     facts.events = await page.evaluate(() => (window as any).__g15RunEvents ?? []); persist()
   }
   try {
     persist(); ({ app, page } = await launch()); facts.pids.push(app.process().pid); page.on('pageerror', error => facts.errors.push(error.message))
     facts.runtime = await runtimeIdentity(app); expect(facts.runtime.buildInfo.buildId).not.toBe('source-unbuilt'); expect(resolve(facts.runtime.userData).toLowerCase()).toBe(resolve(profile).toLowerCase())
     facts.processMetrics = { atStart: await app.evaluate(({ app }) => app.getAppMetrics().map(value => ({ pid: value.pid, type: value.type, memory: value.memory, cpu: value.cpu }))) }; persist()
-    facts.modelConfiguration = await configureActualOfficeModel(page, 'high'); settingsClosed = true; await chooseM20Workspace(app, page, workspace)
+    facts.modelConfiguration = await configureActualOfficeModel(page, 'high')
+    facts.modelConfiguration.accountId = await page.evaluate(async connectionId => (await window.desktopAPI.executionSettings!.read()).connections.find(entry => entry.connection.id === connectionId)?.connection.accountId ?? null, facts.modelConfiguration.connectionId)
+    settingsClosed = true; await chooseM20Workspace(app, page, workspace)
     const assistant = page.getByRole('region', { name: '创作助手', exact: true })
     await assistant.getByRole('button', { name: /^权限：/ }).click(); await assistant.getByRole('menuitemradio', { name: /^完全访问（工作空间）/ }).click()
     facts.permissionSelection = await assistant.getByRole('button', { name: /^权限：/ }).getAttribute('aria-label'); persist()
+    if (resume && humanTitle) {
+      facts.phase = 'human-continuation-ui'
+      const openStarted = Date.now()
+      facts.humanContinuation = { document: filename, afterTitle: humanTitle, status: 'opening' }; persist()
+      const recoveryCandidates = await page.evaluate(async filename => {
+        const api = window.desktopAPI.documents!, entries = api.recoverySummaries ? await api.recoverySummaries() : await api.recoverable()
+        const samePath = (value: string) => value.replace(/\\/g, '/').toLowerCase() === filename.replace(/\\/g, '/').toLowerCase()
+        return entries.filter(entry => entry.binding.kind === 'file' && samePath(entry.binding.path)).map(entry => ({ documentId: entry.documentId,
+          path: entry.binding.kind === 'file' ? entry.binding.path : '', revision: entry.revision, recoveryUnavailable: entry.recoveryUnavailable }))
+      }, filename)
+      facts.humanContinuation.recoveryCandidates = recoveryCandidates; persist()
+      if (recoveryCandidates.length) {
+        // Restore the retained draft before a disk open can claim its binding.
+        await page.locator('.lesson-workspace-toolbar').getByRole('button', { name: /^恢复稿（\d+）$/ }).click()
+        const recovery = page.getByRole('complementary', { name: '未保存文档的恢复稿', exact: true })
+        const row = recovery.locator('li').filter({ has: page.locator(`small[title=${JSON.stringify(recoveryCandidates[0].path)}]`) })
+        await row.getByRole('button', { name: '恢复并打开', exact: true }).click()
+        facts.humanContinuation.openedThrough = 'recovery-panel'
+      } else {
+        await m20Row(page, outputName).dblclick()
+        facts.humanContinuation.openedThrough = 'workspace-file'
+      }
+      const humanEditor = page.locator('.course-editor-frame').filter({ visible: true })
+      await expect(humanEditor).toBeVisible({ timeout: 45000 })
+      if (await humanEditor.getAttribute('data-editor-mode') !== 'deep') await humanEditor.getByRole('button', { name: '在编辑器中打开', exact: true }).click()
+      await expect(humanEditor).toHaveAttribute('data-editor-mode', 'deep')
+      const humanId = await humanEditor.getAttribute('data-document-id'); expect(humanId).toBeTruthy()
+      // The formal UI open owns recovery. Its live draft can be newer
+      // than the saved GLX; identify the human target from that actual session.
+      const before = await readAuthor(page, humanId!), firstPage = nativeFacts(before.project).pages[0]
+      const titles = firstPage.textIds.map(id => ({ id, name: before.project.instances[id].name,
+        data: textComponentDataSchema.parse(before.project.instances[id].data), frame: before.project.instances[id].frame }))
+      const title = titles.find(item => /title|标题/i.test(item.name ?? ''))
+        ?? titles.find(item => plainDocumentText(item.data.content).trim() === '校园节水行动')
+        ?? titles.sort((a, b) => b.data.appearance.fontSize - a.data.appearance.fontSize || (a.frame?.transform[5] ?? 0) - (b.frame?.transform[5] ?? 0))[0]
+      expect(title, 'the current UI draft has a native editable first-page title').toBeDefined()
+      const beforeTitle = plainDocumentText(title!.data.content), titleId = title!.id
+      Object.assign(facts.humanContinuation, { documentId: humanId, pageId: firstPage.id, titleId, beforeTitle, baseline: 'current-ui-document-session', recovered: before.recovered }); persist()
+      const firstButton = humanEditor.getByTestId(`scene-item-${firstPage.id}`)
+      await firstButton.click(); await expect(firstButton).toHaveAttribute('aria-current', 'page')
+      const titleObject = humanEditor.locator(`.canvas-stage--authoring [data-component-instance=${JSON.stringify(titleId)}] [data-text-component-content]`).filter({ visible: true }).first()
+      await expect(titleObject).toBeVisible(); facts.timings.humanOpenMs = Date.now() - openStarted
+      const titleText = (project: CourseProjectV10) => plainDocumentText(textComponentDataSchema.parse(project.instances[titleId].data).content)
+      expect(titleText(before.project)).toBe(beforeTitle); expect(beforeTitle).not.toBe(humanTitle)
+      const bounds = await titleObject.boundingBox(); if (!bounds) throw new Error('The retained native title has no real painted bounds')
+      facts.humanContinuation.before = { revision: before.revision, dirty: before.dirty, history: before.history, title: beforeTitle, bounds }; persist()
+      await page.mouse.dblclick(bounds.x + Math.min(60, bounds.width / 2), bounds.y + bounds.height / 2)
+      const textEditor = page.locator('[data-component-professional-editor] [contenteditable="true"]').filter({ visible: true }).first()
+      await expect(textEditor).toBeVisible(); await textEditor.click(); await page.keyboard.press('Control+a')
+      await page.keyboard.insertText(humanTitle); await page.keyboard.press('Control+Enter')
+      await expect.poll(async () => titleText((await readAuthor(page!, humanId!)).project)).toBe(humanTitle)
+      await expect(textEditor).toBeHidden()
+      const edited = await readAuthor(page, humanId!)
+      await page.keyboard.press('Control+z')
+      await expect.poll(async () => titleText((await readAuthor(page!, humanId!)).project)).toBe(beforeTitle)
+      const undone = await readAuthor(page, humanId!)
+      await page.keyboard.press('Control+Shift+z')
+      await expect.poll(async () => titleText((await readAuthor(page!, humanId!)).project)).toBe(humanTitle)
+      const redone = await readAuthor(page, humanId!)
+      facts.humanContinuation.history = { before: before.history, edited: edited.history, undone: undone.history, redone: redone.history }
+      facts.humanContinuation.revisions = { before: before.revision, edited: edited.revision, undone: undone.revision, redone: redone.revision }
+      facts.humanContinuation.status = 'edited-undone-redone'; persist()
+      await app.evaluate(({ app }, id) => {
+        const load = process.getBuiltinModule('node:module').createRequire(`${app.getAppPath()}/package.json`), owner = load('./dist-electron/main/workbench/documentHost.js').documentHost()
+        ;(globalThis as any).__g15SaveUnsubscribe?.(); (globalThis as any).__g15SaveFacts = []
+        ;(globalThis as any).__g15SaveUnsubscribe = owner.subscribeSaves((fact: any) => { if (fact.documentId === id) (globalThis as any).__g15SaveFacts.push(structuredClone(fact)) })
+      }, humanId!)
+      const saveStarted = Date.now()
+      await humanEditor.getByRole('button', { name: '保存', exact: true }).click()
+      await expect.poll(async () => app!.evaluate(() => (globalThis as any).__g15SaveFacts.findLast((fact: any) => fact.status === 'saved' || fact.status === 'failed')?.status ?? null)).not.toBeNull()
+      facts.humanContinuation.saveFacts = await app.evaluate(() => (globalThis as any).__g15SaveFacts)
+      expect(facts.humanContinuation.saveFacts.map((fact: any) => fact.status)).toEqual(['saving', 'saved'])
+      expect(facts.humanContinuation.saveFacts[1].saveId).toBe(facts.humanContinuation.saveFacts[0].saveId)
+      await expect.poll(async () => { const state = await readAuthor(page!, humanId!); return !state.dirty && !state.saving }).toBe(true)
+      const humanSaved = await readAuthor(page, humanId!), humanDisk = openCourseProjectArchive(new Uint8Array(readFileSync(filename)))
+      expect(titleText(humanDisk.project)).toBe(humanTitle); expect(humanDisk.project).toEqual(humanSaved.project)
+      facts.timings.humanSaveMs = Date.now() - saveStarted
+      const screenshot = join(attempt, 'human-title-saved.png'); await humanEditor.screenshot({ path: screenshot })
+      facts.humanContinuation.saved = { title: titleText(humanDisk.project), revision: humanSaved.revision, dirty: humanSaved.dirty, saving: humanSaved.saving, history: humanSaved.history, screenshot }
+      facts.humanContinuation.status = 'saved-before-ai-followup'; persist()
+      await page.getByRole('button', { name: '返回工作台', exact: true }).click()
+      await expect(assistant.getByRole('textbox', { name: '给果铃AI发消息', exact: true })).toBeVisible()
+    }
     await page.evaluate(() => { (window as any).__g15RunUnsubscribe?.(); (window as any).__g15RunEvents = []; (window as any).__g15RunUnsubscribe = window.desktopAPI.execution!.subscribe(event => (window as any).__g15RunEvents.push({ runId: event.runId, conversationId: event.conversationId, type: event.type, time: event.time })) })
     facts.phase = 'main-assistant-real-request'; facts.startedAt = new Date().toISOString(); persist()
     await assistant.getByRole('textbox', { name: '给果铃AI发消息', exact: true }).fill(prompt); await assistant.getByRole('button', { name: '发送', exact: true }).click()
@@ -244,10 +341,12 @@ test('G15 actual main assistant creates a weighted water-saving GLX and survives
     writeFileSync(join(attempt, 'generated-original.glx'), readFileSync(filename))
     facts.generated = { bytes: statSync(filename).size, sha256: sha256(readFileSync(filename)), project: archive.project, resources: resourceHashes(archive.resources), native }; persist()
     facts.phase = 'gui-open-and-page-capture'
+    const openStarted = Date.now()
     await m20Row(page, outputName).dblclick()
     const editor = () => page!.locator('.course-editor-frame').filter({ visible: true })
     await expect(editor()).toBeVisible({ timeout: 45000 })
     const documentId = await editor().getAttribute('data-document-id'); expect(documentId).toBeTruthy()
+    facts.timings.openMs = Date.now() - openStarted
     const author = async () => readAuthor(page!, documentId!)
     const goPage = async (id: string) => { const button = editor().getByTestId(`bottom-scene-${id}`).locator('.bottom-scene-card__main'); await button.click(); await expect(button).toHaveAttribute('aria-current', 'page') }
     const photographPages = async (phase: string, project: CourseProjectV10) => {
@@ -271,6 +370,7 @@ test('G15 actual main assistant creates a weighted water-saving GLX and survives
         if (fact.documentId === id) (globalThis as any).__g15SaveFacts.push(structuredClone(fact))
       })
     }, documentId!)
+    const saveStarted = Date.now()
     await editor().getByRole('button', { name: '保存', exact: true }).click()
     await expect.poll(async () => app!.evaluate(() => (globalThis as any).__g15SaveFacts.findLast((fact: any) => fact.status === 'saved' || fact.status === 'failed')?.status ?? null)).not.toBeNull()
     facts.guiSaveFacts = await app.evaluate(() => (globalThis as any).__g15SaveFacts)
@@ -279,10 +379,12 @@ test('G15 actual main assistant creates a weighted water-saving GLX and survives
     expect(facts.guiSaveFacts[1].saveId).toBe(facts.guiSaveFacts[0].saveId)
     await expect.poll(async () => { const state = await author(); return !state.dirty && !state.saving }).toBe(true)
     const hot = await author(), savedBytes = readFileSync(filename), saved = openCourseProjectArchive(new Uint8Array(savedBytes))
+    facts.timings.saveMs = Date.now() - saveStarted
     writeFileSync(join(attempt, 'explicitly-saved.glx'), savedBytes)
     expect(hot.project).toEqual(saved.project); expect(hot.resources).toEqual(resourceHashes(saved.resources))
     facts.saved = { sha256: sha256(savedBytes), bytes: savedBytes.length, revision: hot.revision, dirty: hot.dirty, native: nativeFacts(saved.project), resources: resourceHashes(saved.resources) }; persist()
     const exercise = async (phase: string) => {
+      const interactionStarted = Date.now()
       await goPage(saved.project.rootIds[2]); const chrome = editor().getByTestId('course-try-run-chrome'); await chrome.getByRole('button', { name: '试运行', exact: true }).click()
       await expect.poll(async () => !!await visibleInFrames(page!, 'button[aria-label="14%"]'), { timeout: 15000 }).toBe(true)
       const found = await visibleInFrames(page!, 'button[aria-label="14%"]'); if (!found) throw new Error('The authored answer button disappeared before the real click')
@@ -301,6 +403,7 @@ test('G15 actual main assistant creates a weighted water-saving GLX and survives
       writeFileSync(join(attempt, `${phase}-after-interaction.glx`), readFileSync(filename))
       expect(await app!.evaluate(() => (globalThis as any).__g15SaveFacts)).toEqual(facts.guiSaveFacts)
       expect(sha256(readFileSync(filename))).toBe(facts.saved.sha256)
+      facts.timings[`${phase}InteractionMs`] = Date.now() - interactionStarted; persist()
     }
     facts.phase = 'hot-real-interaction'; await exercise('hot')
     await page.getByRole('button', { name: `关闭 ${outputName}`, exact: true }).click(); await expect(page.locator('.workspace-document-tabs').getByRole('tab', { name: new RegExp('^校园节水行动\\.glx') })).toHaveCount(0)
@@ -309,15 +412,18 @@ test('G15 actual main assistant creates a weighted water-saving GLX and survives
     facts.coldRuntime = await runtimeIdentity(app)
     for (const property of ['packaged', 'execPath', 'appPath', 'userData', 'buildInfo', 'buildInfoPath', 'buildInfoSha256']) expect(facts.coldRuntime[property], `same runtime build on cold PID: ${property}`).toEqual(facts.runtime[property])
     persist()
-    await chooseM20Workspace(app, page, workspace); await m20Row(page, outputName).dblclick(); await expect(editor()).toBeVisible({ timeout: 45000 })
+    await chooseM20Workspace(app, page, workspace); const coldOpenStarted = Date.now()
+    await m20Row(page, outputName).dblclick(); await expect(editor()).toBeVisible({ timeout: 45000 })
     const coldId = await editor().getAttribute('data-document-id'); expect(coldId).toBeTruthy()
     // Document sessions have new IDs in the cold process; the public author
     // comparison resolves the current visible editor for this phase.
     const cold = await readAuthor(page, coldId!)
+    facts.timings.coldOpenMs = Date.now() - coldOpenStarted
     expect(cold.project).toEqual(saved.project); expect(cold.dirty).toBe(false); expect(cold.resources).toEqual(resourceHashes(saved.resources))
     facts.cold = { documentId: coldId, revision: cold.revision, dirty: cold.dirty, sha256: sha256(readFileSync(filename)), resources: cold.resources }
     await photographPages('cold', cold.project)
     // Run the same actual interaction with the cold document's owner ID.
+    const coldInteractionStarted = Date.now()
     await goPage(saved.project.rootIds[2]); const coldChrome = editor().getByTestId('course-try-run-chrome'); await coldChrome.getByRole('button', { name: '试运行', exact: true }).click()
     await expect.poll(async () => !!await visibleInFrames(page!, 'button[aria-label="14%"]'), { timeout: 15000 }).toBe(true)
     const coldFound = await visibleInFrames(page!, 'button[aria-label="14%"]'); if (!coldFound) throw new Error('The cold authored answer button disappeared before the real click')
@@ -331,6 +437,13 @@ test('G15 actual main assistant creates a weighted water-saving GLX and survives
     const coldAfter = await readAuthor(page, coldId!)
     expect(coldAfter.dirty).toBe(false); expect(coldAfter.revision).toBe(cold.revision); expect(coldAfter.project).toEqual(cold.project); expect(coldAfter.resources).toEqual(cold.resources)
     expect(sha256(readFileSync(filename))).toBe(facts.saved.sha256); expect(sha256(readFileSync(sourcePath))).toBe(sourceHash); expect(facts.errors).toEqual([])
+    facts.timings.coldInteractionMs = Date.now() - coldInteractionStarted
+    if (facts.humanContinuation) {
+      const titleAfterAi = plainDocumentText(textComponentDataSchema.parse(coldAfter.project.instances[facts.humanContinuation.titleId].data).content)
+      expect(titleAfterAi, 'the real AI continuation and cold save preserve the human native title').toBe(humanTitle)
+      facts.humanContinuation.afterAiColdOpen = { title: titleAfterAi, revision: coldAfter.revision, dirty: coldAfter.dirty, history: coldAfter.history }
+      facts.humanContinuation.status = 'human-title-preserved-after-ai-and-cold-open'
+    }
     facts.processMetrics.afterColdInteraction = await app.evaluate(({ app }) => app.getAppMetrics().map(value => ({ pid: value.pid, type: value.type, memory: value.memory, cpu: value.cpu })))
     facts.status = info.errors.length ? 'failed' : 'structural-numeric-interaction-save-cold-passed'; facts.phase = 'complete'; persist()
   } catch (error) {

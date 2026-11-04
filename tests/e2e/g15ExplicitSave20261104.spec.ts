@@ -10,9 +10,13 @@ import { launchM20, chooseM20Workspace, m20Row, closeM20 } from './helpers/g20M2
 // author mutation, alternate writer, or semantic substitute for file-byte checks.
 test.use({ trace: 'off', video: 'off', screenshot: 'off' })
 const outputName = '校园节水行动.glx'
-const sourcePath = resolve('output/office-complete-20261104/G15/run-5BEMKb/workspace', outputName)
-const sourceSha256 = '972069a0bd1b76ca576c252123013a91cc7e090d4855bfc14c0cbff021aac6fd'
+const replaySource = process.env.GUOLING_G15_REPLAY_SOURCE?.trim() || undefined
+const replaySha256 = process.env.GUOLING_G15_REPLAY_SHA256?.trim() || undefined
+if (!!replaySource !== !!replaySha256) throw new Error('GUOLING_G15_REPLAY_SOURCE and GUOLING_G15_REPLAY_SHA256 must be provided together')
+const sourcePath = replaySource ? resolve(replaySource) : resolve('output/office-complete-20261104/G15/run-5BEMKb/workspace', outputName)
+const sourceSha256 = replaySha256?.toLowerCase() ?? '972069a0bd1b76ca576c252123013a91cc7e090d4855bfc14c0cbff021aac6fd'
 const sha256 = (bytes: Uint8Array | string) => createHash('sha256').update(bytes).digest('hex')
+const stageTiming = (startedAtMs: number) => { const completedAtMs = Date.now(); return { startedAtMs, completedAtMs, durationMs: completedAtMs - startedAtMs } }
 type SaveObservation = { observedAtMs: number; fact: DocumentSaveFact }
 type ProbeGlobal = typeof globalThis & {
   __g15ExplicitSaveProbe?: { events: SaveObservation[]; stop?: () => void }
@@ -127,24 +131,28 @@ test('G15 retained GLX explicit clean save reaches saved before byte baselining;
   copyFileSync(sourcePath, filename)
   const original = openCourseProjectArchive(new Uint8Array(readFileSync(filename)))
   const facts: Record<string, any> = { status: 'running', phase: 'launch', directory, workspace, filename,
-    startedAt: new Date().toISOString(), modelInvoked: false, source: { path: sourcePath, before: sourceBefore },
-    pids: [], screenshots: [], errors: [] }
+    startedAt: new Date().toISOString(), modelInvoked: false, source: { path: sourcePath, expectedSha256: sourceSha256, before: sourceBefore },
+    pids: [], screenshots: [], errors: [], timings: {} }
   const persist = () => writeFileSync(join(directory, 'evidence.json'), JSON.stringify(facts, null, 2) + '\n')
   let app: ElectronApplication | undefined, page: Page | undefined
   const editor = () => page!.locator('.course-editor-frame').filter({ visible: true })
-  const launch = async () => {
+  const launch = async (phase: 'hot' | 'cold') => {
+    const startedAtMs = Date.now()
     const launched = await launchM20({ directory, workspace, profile }, { visible: true })
+    facts.timings[phase + 'LaunchShell'] = stageTiming(startedAtMs)
     app = launched.app; page = launched.page
     facts.pids.push(app.process().pid)
     page.on('pageerror', error => facts.errors.push(error.message))
     await subscribeSaves(app)
     return runtimeIdentity(app)
   }
-  const open = async () => {
+  const open = async (phase: 'hot' | 'cold') => {
+    const startedAtMs = Date.now()
     await chooseM20Workspace(app!, page!, workspace)
     await m20Row(page!, outputName).dblclick()
     await expect(editor()).toBeVisible({ timeout: 45000 })
     const id = await editor().getAttribute('data-document-id'); expect(id).toBeTruthy()
+    facts.timings[phase + 'Open'] = stageTiming(startedAtMs)
     return id!
   }
   const photograph = async (name: string) => {
@@ -157,10 +165,10 @@ test('G15 retained GLX explicit clean save reaches saved before byte baselining;
   }
   try {
     persist()
-    facts.runtime = await launch()
+    facts.runtime = await launch('hot')
     expect(facts.runtime.buildInfo.buildId).not.toBe('source-unbuilt')
     expect(resolve(facts.runtime.userData).toLowerCase()).toBe(resolve(profile).toLowerCase())
-    const hotId = await open(), initial = await readAuthor(page!, hotId)
+    const hotId = await open('hot'), initial = await readAuthor(page!, hotId)
     expect(initial.dirty).toBe(false); expect(initial.saving).toBe(false)
     expect(initial.project).toEqual(original.project); expect(initial.resources).toEqual(resourceHashes(original.resources))
     expect(await saveFacts(app!)).toEqual([])
@@ -199,6 +207,7 @@ test('G15 retained GLX explicit clean save reaches saved before byte baselining;
     expect(baseline.sampledAtMs).toBeGreaterThanOrEqual(terminalObservedAtMs)
     facts.baseline = { establishedAtMs: Date.now(), author: authorEvidence(hot), file: baseline,
       explicitSaveChangedBytes: baseline.sha256 !== facts.beforeSave.file.sha256 }
+    facts.timings.explicitSave = stageTiming(clickStartedAtMs)
     // ZIP timestamps may legitimately change on this explicit save. Every later
     // assertion compares full file bytes against this real saved baseline.
     persist(); await photograph('explicitly-saved')
@@ -211,6 +220,7 @@ test('G15 retained GLX explicit clean save reaches saved before byte baselining;
       return observed
     }
     const exercise = async (phase: 'hot' | 'cold', id: string, authorBefore: Author, expectedSaves: SaveObservation[]) => {
+      const startedAtMs = Date.now()
       facts.phase = phase + '-interaction'; persist()
       const scene = editor().getByTestId('bottom-scene-' + authorBefore.project.rootIds[2]).locator('.bottom-scene-card__main')
       await scene.click(); await expect(scene).toHaveAttribute('aria-current', 'page')
@@ -239,6 +249,7 @@ test('G15 retained GLX explicit clean save reaches saved before byte baselining;
       facts[phase] = { documentId: id, actualPointer: true, pointerChain, beforeFeedback, feedback: text,
         beforeAuthor: authorEvidence(authorBefore), duringAuthor: authorEvidence(during), afterAuthor: authorEvidence(after),
         duringFile, afterFile: assertBytes(), saveFactsBefore: expectedSaves, saveFactsAfter: afterSaves }
+      facts.timings[phase + 'Interaction'] = stageTiming(startedAtMs)
       persist()
     }
     await exercise('hot', hotId, hot, terminalFacts)
@@ -247,14 +258,16 @@ test('G15 retained GLX explicit clean save reaches saved before byte baselining;
     facts.afterHotClose = assertBytes()
     await closeM20(app!); app = undefined
     facts.afterHotExit = assertBytes(); facts.phase = 'cold-process'; persist()
-    facts.coldRuntime = await launch()
+    const coldOpenStartedAtMs = Date.now()
+    facts.coldRuntime = await launch('cold')
     expect(facts.pids[1]).not.toBe(facts.pids[0])
     for (const property of ['packaged', 'execPath', 'appPath', 'userData', 'buildInfo', 'buildInfoSha256']) expect(facts.coldRuntime[property], 'same runtime on new PID: ' + property).toEqual(facts.runtime[property])
-    const coldId = await open(), cold = await readAuthor(page!, coldId)
+    const coldId = await open('cold'), cold = await readAuthor(page!, coldId)
     expect(cold.project).toEqual(hot.project); expect(cold.resources).toEqual(hot.resources)
     expect(cold.dirty).toBe(false); expect(cold.saving).toBe(false)
     expect(await saveFacts(app!)).toEqual([])
     facts.coldOpen = { documentId: coldId, author: authorEvidence(cold), file: assertBytes(), saveFacts: [] }
+    facts.timings.coldLaunchAndOpen = stageTiming(coldOpenStartedAtMs)
     await exercise('cold', coldId, cold, [])
     await closeDocument()
     expect(await saveFacts(app!)).toEqual([])

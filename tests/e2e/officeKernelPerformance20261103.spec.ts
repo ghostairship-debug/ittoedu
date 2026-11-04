@@ -43,6 +43,12 @@ async function clean(editor: Locator, format: Format) {
 function editorOf(page: Page, format: Format) {
   return page.locator(format === 'docx' ? '.office-word-editor' : format === 'xlsx' ? '.office-sheet-editor' : '.pptx-editor').filter({ visible: true })
 }
+async function pptFontControl(page: Page, editor: Locator) {
+  await editor.getByTestId('pptx-edit-surface').locator('[data-edit-id]').first().click()
+  const control = page.getByRole('combobox', { name: '字号', exact: true }).filter({ visible: true })
+  if (!await control.isVisible()) await page.getByRole('button', { name: '更多对象与文字操作', exact: true }).click()
+  return control
+}
 
 test('records real visible Electron Office startup, opening, save, undo and memory observations', async ({}, info) => {
   test.skip(process.platform !== 'win32')
@@ -179,13 +185,12 @@ test('records real visible Electron Office startup, opening, save, undo and memo
 
         facts.phase = 'trial-' + trial + '-' + format + '-edit-save'; persist()
         if (format === 'pptx') {
-          await editor.getByTestId('pptx-edit-surface').locator('[data-edit-id]').first().click()
-          await expect(editor.getByRole('combobox', { name: '字号', exact: true })).toHaveValue('28')
+          await expect(await pptFontControl(page, editor)).toHaveValue('28')
         }
         const editStart = performance.now(), newText = '性能试验 ' + trial + '：保存后应可撤销', newNumber = 100 + trial, newFont = [32, 40, 48, 60, 72][trial - 1]
         if (format === 'docx') await editor.getByRole('textbox', { name: '第 1 段', exact: true }).fill(newText)
         else if (format === 'xlsx') await editor.getByRole('textbox', { name: '预算!B2', exact: true }).fill(String(newNumber))
-        else await editor.getByRole('combobox', { name: '字号', exact: true }).selectOption(String(newFont))
+        else await page.getByRole('combobox', { name: '字号', exact: true }).filter({ visible: true }).selectOption(String(newFont))
         const statusBeforeSave = await editor.locator(format === 'pptx' ? '.pptx-editor__status' : '.office-leaf-status').textContent()
         const saveStart = performance.now()
         await save.click()
@@ -205,19 +210,22 @@ test('records real visible Electron Office startup, opening, save, undo and memo
         const savedHash = sha(readFileSync(files[format]))
         const undoStart = performance.now()
         await editor.getByRole('button', { name: '撤销', exact: true }).click()
+        await expect(editor.locator(format === 'pptx' ? '.pptx-editor__status' : '.office-leaf-status')).toHaveText(format === 'pptx' ? '未保存' : '有未保存修改')
+        await expect(save).toBeEnabled()
         if (format === 'docx') {
           await expect(editor.getByRole('textbox', { name: '第 1 段', exact: true })).toHaveText(firstWord)
         } else if (format === 'xlsx') {
           await expect(editor.getByRole('textbox', { name: '预算!B2', exact: true })).toHaveValue('2')
         } else {
-          await expect(editor.getByRole('combobox', { name: '字号', exact: true })).toHaveValue('28')
+          await expect(await pptFontControl(page, editor)).toHaveValue('28')
         }
-        await expect(editor.locator(format === 'pptx' ? '.pptx-editor__status' : '.office-leaf-status')).toHaveText('有未保存修改')
-        const working = await page.evaluate(async filename => {
-          const value = await window.desktopAPI.officeDocument!({ type: 'office-document.open', path: filename, draft: true })
-          if (!value) throw new Error('The common Office draft is unavailable after Undo')
+        const working = await page.evaluate(async ({ filename, format }) => {
+          const value = format === 'pptx'
+            ? await window.desktopAPI.pptxPreview!({ type: 'pptx-preview.open', path: filename, draft: true })
+            : await window.desktopAPI.officeDocument!({ type: 'office-document.open', path: filename, draft: true })
+          if (!value?.inspection) throw new Error('The common Office draft is unavailable after Undo')
           return { inspection: value.inspection, dirty: value.draftDirty }
-        }, files[format])
+        }, { filename: files[format], format })
         expect(working.dirty).toBe(true)
         const current = working.inspection
         if (format === 'docx') expect(current.format === 'docx' && current.paragraphs[0].text).toBe(firstWord)
