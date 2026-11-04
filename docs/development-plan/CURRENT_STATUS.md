@@ -1,53 +1,29 @@
 # 当前状态
 
-## 2026-11-04 工作区审查
+## 最终交付（2026-11-05，Asia/Shanghai）
 
-已对 `ebc4fe6d` 之后的工作区开发进行三路原生子智能体审查，修复 Excel 数值/深改重算、Office 恢复稿路径迁移、关闭尾稿、重复保存及 PPT History 时序、选区工具条截获双击、Flow 边框变换问题。接手时 142 份改动已完整保全，未知文件未动。具体复现、回归结果和后续实施顺序见[本轮审查与实施方案](../../果铃工作台-Codex多轮开发审查与后续实施方案-2026-11-04.md)。
+已完成本轮可执行的正式交付；不将阶段结束登记为全部产品目标完成。完整交付、准确SHA和所有失败边界见[最终报告](../../output/office-complete-20261104/FINAL_DELIVERY.md)与[制品清单](../../output/office-complete-20261104/delivery-manifest.json)。
 
-最终源码构建 `1793732527869-17887ec5`、三目标类型 `1793732528812-2499aa57`、真实 Electron 四例 `1793732565370-072e3eb8` 及六项精确竞态回归 `1793732566328-70b450ed` 全部通过。旧 PPT 共享 History 首例的 5 秒门槛仍超时，保留失败及计时优化事项，不声称全部测试首跑全绿。
-
-旧验收中 6 份可变源码/测试引用已定位到 `ae808e8e` 的同 SHA 历史快照，完整 goal-audit 复核通过；没有将旧包成绩升级为当前工作区或新包验收。
-
-当前继续 G14：先接 Excel 无界面单一计算权威，再补通用候选产物的校验、合并与唯一提交链；Univer 1.3.1 无 DOM 的计算原型已实测，但尚未接入正式产品。G14、G09、G13 的未验范围仍保留。下文是 **11/03 已验生产包基线**，不代表本轮工作区已有新包验收。
-
-## 11/03 生产包记录
-
-更新：2026-11-03 10:56 UTC。本轮代码与现有环境可执行的验收已完成，产品级验收仍有下述未验边界。项目 `D:\果铃工作台`；接续起点 `aee79d66`，核心集成 `885f18d2`，最终生产提交 `ae808e8ea842fe00d7482e3b529edfc96e6b9e4e`，未 push。72 项继承成果已备份至 `output/office-coedit-20261103/continuation-baseline-1793687259969/`。未知文件、用户原件和所有历史失败保留。
-
-## 正式实现
-
-| 主线 | 已实施与实际边界 |
-|---|---|
-| PPT | Web-PPT 0.5.0 原生命令接对象/多选/移动/缩放/旋转/剪贴板/组合/层级/对齐/文字格式、页面及图形表格工具；统一选区引用、CAS 与共同 History。固定 42px 上下文行和不占流保存提示，修复编辑期间画布位移；真实精确旋转与几何验证通过。原生中文 IME 仍未验。 |
-| Word | 正式复用已有 ProseMirror，薄 DOCX schema/事务映射受控 OOXML；正文格式、拆合段、富文本粘贴、表格输入。普通保存期间继续输入，回执仅消费已提交前缀，保留尾稿/旧绑定保护；分页排版独立，非完整 Word 排版引擎。 |
-| Excel | 正式接入 MIT React Data Grid 7.0.0-beta.63 + xlsx-calc；公式草稿替换、范围/TSV/键盘/列宽/工作表/History 已落地。工作表结构修改进入重算；三维引用危险重排拒绝。正式公式仅 8 函数白名单，不支持公式时清缓存并要求原生重算，不丢公式原文。 |
-| 长期内核 | Univer 1.3.1 免费核心的离线实际原型通过，不需 Pro/Exchange。其完整迁移须完成原件投影、命令、History、计算、输入五类适配；本轮正式收益由 RDG 提供，不把 Univer 原型算作已迁移。 |
-| 跨格式 | 修复多文件 admission/focus 竞态及旧 GLX 夹具；发送前按捕获文件身份 flush 并最终核对全部草稿/版本。默认/固定/@/+ 引用、删除本次自动引用后恢复、四文件发现及自然语言定位通过。默认仅文件元数据，inspect 尚无通用局部读取参数。 |
-| 唯一保存链 | 人工/AI 均交既有 FileArtifactService：版本/CAS、原子提交、正式回执、持久 History。unknown 回执不得错误报成功或以新调用号重放。复杂 OOXML 走受控定点操作，非目标部件保全，不重建第二个 writer。 |
+产品源码冻结1875316f8222111017d61dfdf31a26ab627773ee，buildId 2026-11-04T13-39-35-821Z-1875316f8222，版本0.0.1。后续仅开发协调脚本、验收与状态提交；1880份应用输入未变，不用新开发脚本冒充新产品构建。NSIS、Portable和目录版三载荷相同，185文件/312条runtime记录，83个Office依赖及必需peer许可随包。未push，三个未知未跟踪文件原样保留。
 
 ## 当前正式包验收
 
-下列相对证据路径均在 `output/office-coedit-20261103/`；各 job 的 result/log 在 `output/execution-checkpoints/`。
+证据根output/office-complete-20261104/；durable原始结果在output/execution-checkpoints/。最新三目标类型1793809181667-772dd45f PASS；继承41项Office回归，本轮11项开发检查点回归PASS。新包package-current-20261104-final-1875316f静态身份与许可独审PASS。
 
-| 验收层级 | 当前正式产物的实际结果 |
-|---|---|
-| 类型 / 回归 / 构建 | 三目标类型 `1793699159023-b94c00c7`，22 文件 123/123 `1793699187255-b4297fae`，build `1793699419384-e7fb32f2`，三目标 package `1793699478261-b6e0dafb` 均通过。生产文件构建前后相同。 |
-| 真实模型 | `1793700151704-189bcfdb` / `real-model/run-aYX3Zg`：新 profile 通过真实 UI 配置已有授权连接、AI 创建、四标签发现、三格式人工未保存稿→真实 inspect/edit→人工接续→共同 History/新进程冷开通过。不是新 OAuth 注册；7 条实际工具回执，不用模拟替代。 |
-| 包版 UI | `1793700274424-1dcbdc29` 为 5 PASS / 1 截图超时 FAIL。产品、原 spec、断言及 15s 截图 timeout 不变，完整 WordExcel 一次定向复验 `1793700659549-42d449fe` PASS，补齐 Excel 及冷开，形成六条覆盖；原失败保留，不能称首跑六条全绿。 |
-| 原生 Office | 当期 PowerPoint16 `1793700430085-009f8e7d` 真实打开/回存/重开通过：用户接续标题、图表 97、主动画 1.25s、原生表格稳定。Word/Excel16 复杂样本 `native-word-excel/run-4HTfqE` 已过；当前 writer 重放 `1793698411793-2744324f` 的 DOCX25/25、XLSX17/17 OPC 部件相同，不冒充新跑 GUI 或 ZIP 整文件同 hash。 |
-| 既有格式 | `1793700771890-c5c7d4aa` / `non-office/run-Tjx61N`：GLX/Flow/HTML/Markdown 快速打开、编辑、保存、其他文件不变、关闭和反向冷开通过。独立应用会话离线，不声称主机 OS 断网。 |
-| 性能 | `1793700832631-e86f9ce1` / `performance/packaged-bvYDIS`：3 轮新进程 shell 中位 1.863s；Word/Excel/PPT 打开 0.434/0.903/0.892s，保存 1.122/1.723/1.199s。WorkingSet 进程求和就绪 722–728MiB、观测最高 1055.5MiB，可能重复共享页；不是 OS 冷机、p95、无泄漏或低内存声明。 |
-| 真实安装 | 同包短目录 `1793702155860-2be10d4f` 全程 PASS：NSIS、182 文件核对、实际已安装 EXE 编辑/History/冷开、原生卸载与原配置/注册/关联恢复。最长载荷路径 228 字符，未手工补删应用载荷。只能证明同机安装，非独立设备。 |
+Word富粘贴/基础分页/图片/导航及Excel自动填充/多区域严格写界/Arial修复的现成UI回执已领取。Word/PPT实际OAuth Luna最新构建回执通过；Excel Low复用未受影响的955b6a1b COUNTIF证据，字体/填充/多区域另有1875316f UI与原生证据。没有替代模型、重复登录或改日常模型角色。
+
+两组7件原生回存通过，三格式进一步原生修改/SaveAs/关闭重开语义通过。新增Excel10秒退出门未过，随后只读确认三个自有PID均已退出；原失败保持，详见finalization/native-edit-completion-review.json。
+
+G15最终作品delivery/校园节水行动.glx（20977B），完整hash ef78afd849d3935bd32a49db1413278129b8c6cc6ea7d2f23bbf337667c8115d。实际Luna High始创、人工标题/共同History/正式保存、AI接续及定点源码修复后，三页原生图表表格/加权计算/冷热真实点击/完整保存hash均通过。最终截图G15/run-Pg86LO/attempt-CwdwoP/；新目录包离线重放G15-explicit-save/run-ZHyhGY通过。首次15分钟超时、88请求/136工具/4521146已记录token及所需技术指导均保留，首次独立完成与效率FAIL，G15保持partial。
+
+NSIS标准安装/实际编辑保存/冷开/原生卸载PASS（installed-acceptance/run-1793807973759-iaRCgs）；真实304字符载荷长路径完整往返PASS（run-1793808339783-DJ5eIK）。注册/关联/快捷方式/默认profile与旧更新缓存均恢复，无强删。旧observer、时序和协调失败均保留，不因它们重放未知安装。
+
+Portable五轮真实启动/Main PNG解码/退出PASS。目录版实际GLX保存冷热交互PASS；旧专项目录PNG因观察器CP936错误未执行，现已修UTF8，不补称该项PASS。新包三轮性能PASS：外壳1.514s中位、Word/Excel/PPT打开0.230/0.299/0.284s、保存1.133/2.233/1.131s；GLX单次冷启动加打开2.120s。进程WorkingSet求和约0.73–1.15GiB，非独占物理内存；无长期/泄漏结论。Excel1000行保存较旧样本增加约0.5s，记录为当前代价，不外推统计结论。
 
 ## 交付身份与明确未验
 
-正式目录：`package-current-20261103T094904-ae808e8e/`；buildId `2026-11-03T09-50-47-002Z-ae808e8ea842`；ASAR SHA256 `a1e745c1449acd4cbf73739d75a1ccebd5c2862af552f7f5f560ad058e64880c`。NSIS 125493930B、Portable 125331604B、目录版 555931275B；三载荷 182 文件相同。Portable 比 11 月 2 日实物增 687819B（0.5518%）。22 个 Office 依赖许可随包分发；无重型 Office 或 Univer 实验依赖混入。详见包内 `evidence/FINAL_DELIVERY_FACTS.json`。
+正式目录output/office-complete-20261104/package-current-20261104-final-1875316f/。NSIS130563439B，Portable130399657B，目录642576307B。全部SHA、构建身份及逐文件清单见delivery-manifest.json。实际作品/CSV/来源说明在同证据根delivery/。
 
-- **G09 / 原生 IME：未验。** 最后 `1793702451329-927770ac` 在发送拼音前发现自有前台转回既有 Chrome，立即停止；中文输入和候选提交均为 0，PPT 分支未启动。未证明产品缺陷或确定性脚本缺陷，不能猜测用户行为。自有应用已关闭、原前台/HKL 相同；所有失败保留，不再盲重试。详见 `final-native-ime-review-ae808e8e.json`。
-- **G13 / 独立设备：未验。** 最后 live RDC 清单仍只有 magicbook0923，不能用本机隔离 profile 或实际安装核销。
-- **安装长路径限制：** 首次 `1793701186581-c7ec4731` 保持 FAILED：原生卸载 exit0 后遗留 285 字符路径的 1 个 3635B 资源。经独审的唯一归属恢复 `1793701950250-ea3a911c` 完成；所有原 profile/注册/快捷方式/关联/身份/cache 恢复。恢复成功不等于原生长路径卸载通过，详见包内 `evidence/INSTALL_ACCEPTANCE_FINAL.json`。
-- SmartArtLayouts 本机返回 null，两次建样失败；无 SmartArt 原生编辑通过声明。隐藏 COM 的 Word PAGE 缓存不等于 GUI 分页视觉通过。原型公式成绩不计入正式 Excel 能力。
+G14有14项verified；原生IME与Word跨引擎复杂版式仍pending。G09原生中文IME焦点条件未满足；G13缺独立第二设备；SmartArt无实际样本；完整Word复杂排版、长期稳定未验。上述不阻断本轮正常安装/编辑/保存/冷开交付，也不标成通过。
 
-DevSpace 内部错误期间已用 RDC 完成工作，不盲重放未知结果。阶段交付与产品 achieved 分开登记；具体目标合同、任务与 stage 审计以检查点为准。2026-11-04 确认[通用办公 Agent 定位](../../README.md)，当前先完成 [Office 接入](NEXT_EXECUTION.md#当前批次office-接完整)。上表是 11/03 已验生产包基线。
-
-恢复入口：[NEXT](NEXT_EXECUTION.md)、[检查点](EXECUTION_CHECKPOINT.json)。详细历史留在证据目录，任务板由现有任务卡生成。
+本轮无待执行模型/UI/COM/安装任务，无需用户决策。下一步仅保留上述真实边界与G15效率改善，不自动开启新一轮功能攻坚；接续规则见NEXT_EXECUTION。历史CURRENT/NEXT在finalization/*.before-final.md保留，原件与所有失败证据不动。
