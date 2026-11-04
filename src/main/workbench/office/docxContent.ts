@@ -8,6 +8,7 @@ import { applyDocxHyperlink, applyDocxPageSetup, readDocxHyperlink, readDocxSect
 import { editDocxTableStructure, insertDocxTable, readDocxTableLayout, styleDocxTableCells } from './docxTableEditing'
 import { readDocxTableColumnSizing, resizeDocxTableColumns } from './docxTableSizing'
 import { inspectDocxImages, insertDocxImage, resizeDocxImage } from './docxImages'
+import { moveDocxImage } from './docxImageMove'
 import { applyDocxSectionColumns, applyDocxSectionStory, readDocxPageFurniture } from './docxPageFurniture'
 import { readDocxOutline } from './docxOutline'
 import { insertDocxBreak } from './docxBreaks'
@@ -364,6 +365,7 @@ export function editDocx(pkg: OfficePackage, request: OfficeRequest<'docx', 'edi
       applyDocxHyperlink(pkg, target, edit.from, edit.to, edit.url)
     } else if (edit.type === 'insertImage') insertDocxImage(pkg, body, edit)
     else if (edit.type === 'imageSize') resizeDocxImage(body, edit)
+    else if (edit.type === 'moveImage') moveDocxImage(pkg, body, edit)
     else if (edit.type === 'insertTable') insertDocxTable(body, edit)
     else if (edit.type === 'tableColumnWidths') resizeDocxTableColumns(body, edit)
     else if (edit.type === 'tableStructure') editDocxTableStructure(body, edit)

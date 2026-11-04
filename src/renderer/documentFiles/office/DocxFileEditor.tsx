@@ -9,7 +9,7 @@ import { createWordEditor } from './wordEditorKernel'
 import { captureWordSaveFocus } from './wordSaveFocus'
 import { wordEditorSchema, wordFormatting, wordParagraphs, wordSelectedParagraphs, type WordEdit } from './wordEditorModel'
 import { QuickBarButton, QuickBarPopoverButton } from '../../editing/quickbar/SelectionQuickBar'
-import { OfficeSelectionHost, OfficeSelectionTools } from './OfficeSelectionTools'
+import { OfficeSelectionHost, OfficeSelectionTools, type OfficeSelection } from './OfficeSelectionTools'
 import { WordParagraphControls, WordTextControls } from './WordFormattingControls'
 import { wordFindMatches } from './wordFindReplace'
 import { wordTableContext } from './wordTableContext'
@@ -21,6 +21,8 @@ import { applyWordCopiedFormat, copyWordFormat, type WordCopiedFormat } from './
 import { WordPageFurnitureControls, WordPageStoryField, type WordStoryEdit } from './WordPageFurniture'
 import { WordBreakControls, WordDocumentOutline } from './WordDocumentNavigation'
 import { wordDocumentOutline } from './wordDocumentOutline'
+import { clearWordImageSelection, selectWordImage } from './wordImagePlugin'
+import { wordImageContext } from './wordImageContext'
 import './officeLeafEditor.css'
 import './wordEditorKernel.css'
 
@@ -45,6 +47,7 @@ export const DocxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
   const pending = useRef<WordEdit[]>([]), baseline = useRef<OfficeDocumentSnapshot | null>(null)
   const storyDrafts = useRef(new Map<string, WordStoryEdit>())
   const source = useRef(snapshot)
+  const incoming = useRef(snapshot); incoming.current = snapshot
   const displayedBinding = useRef(JSON.stringify(snapshot.binding))
   const composing = useRef(false), inFlight = useRef<Promise<boolean> | null>(null), domInputPending = useRef(false)
   const commandLock = useRef(false)
@@ -55,7 +58,8 @@ export const DocxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
   const [outlineOpen, setOutlineOpen] = useState(true)
   const [copiedFormat, setCopiedFormat] = useState<WordCopiedFormat | null>(null)
   const [pageSectionIndex, setPageSectionIndex] = useState(0), [storyVariant, setStoryVariant] = useState<DocxSectionStory['variant']>('default'), [showStories, setShowStories] = useState(true)
-  const [selectedImage, setSelectedImage] = useState<number | null>(null), [zoom, setZoom] = useState<number | 'fit'>('fit'), [fitZoom, setFitZoom] = useState(100), [pageGuides, setPageGuides] = useState(true)
+  const [imageSelection, setImageSelection] = useState<OfficeSelection | null>(null), [zoom, setZoom] = useState<number | 'fit'>('fit'), [fitZoom, setFitZoom] = useState(100), [pageGuides, setPageGuides] = useState(true)
+  const selectedImage = imageSelection?.focus.image ?? null
   const [findOpen, setFindOpen] = useState(false), [findText, setFindText] = useState(''), [replacement, setReplacement] = useState(''), [matchCase, setMatchCase] = useState(false)
   const findInput = useRef<HTMLInputElement>(null)
   const dirty = pending.current.length > 0 || storyDrafts.current.size > 0 || domInputPending.current || composing.current
@@ -63,11 +67,19 @@ export const DocxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
   const callbacks = useRef({ active, onDirtyChange, onFocusChange, stage: commit, save: onSave ?? commit, history, resizeImage, insertBreak, resizeTableColumns, readVersion })
   callbacks.current = { active, onDirtyChange, onFocusChange, stage: commit, save: onSave ?? commit, history, resizeImage, insertBreak, resizeTableColumns, readVersion }
   function readVersion() { return `${JSON.stringify(snapshot.binding)}:${JSON.stringify(source.current.binding)}:${editVersion.current}` }
+  function imageVersionCurrent() {
+    const shown = source.current.binding, latest = incoming.current.binding
+    return shown.path === latest.path && (shown.bindingVersion > latest.bindingVersion || shown.bindingVersion === latest.bindingVersion && shown.fileVersion === latest.fileVersion)
+  }
 
   function selectionChanged(state: EditorState) {
     const paragraphs = wordSelectedParagraphs(state)
     const paragraph = paragraphs[0] ?? wordParagraphs(state.doc)[0], last = paragraphs.at(-1) ?? paragraph
     const { from, to } = state.selection
+    // Image indices belong to the inspected version. A delayed parent render
+    // may lag our own receipt, but a newer external version cannot reuse them.
+    const image = imageVersionCurrent() ? wordImageContext(state) : null
+    setImageSelection(image)
     const editScope = paragraph && last && state.selection.ranges.length === 1 && paragraphs.every(value => value.node.attrs.editable !== false)
       ? { format: 'docx' as const, start: { paragraph: paragraph.index, offset: from === to ? 0 : Math.max(0, from - paragraph.from) },
         end: { paragraph: last.index, offset: from === to ? paragraph.to - paragraph.from : Math.min(last.to, to) - last.from },
@@ -75,7 +87,10 @@ export const DocxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
       : null
     setSelection(paragraph ? { index: paragraph.index, from, to, text: state.doc.textBetween(from, to, '\n'),
       style: paragraph.node.attrs.style, flags: wordFormatting(state), editScope } : null)
-    if (paragraph && callbacks.current.active) callbacks.current.onFocusChange?.({ paragraph: paragraph.index })
+    if (callbacks.current.active) {
+      if (image) callbacks.current.onFocusChange?.(image.focus)
+      else if (paragraph) callbacks.current.onFocusChange?.({ paragraph: paragraph.index })
+    }
   }
   useLayoutEffect(() => {
     if (!host.current || source.current.inspection.format !== 'docx') return
@@ -101,7 +116,7 @@ export const DocxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
       stage() { void callbacks.current.stage() },
       save() { void callbacks.current.save() },
       history(redo) { void callbacks.current.history(redo) },
-      selectImage: setSelectedImage,
+      selectImage() { const view = kernel.current?.view; if (view && !imageVersionCurrent()) clearWordImageSelection(view) },
       resizeImage: (image, width, height) => callbacks.current.resizeImage(image, width, height),
       insertPageBreak: () => void callbacks.current.insertBreak('page'),
       resizeTableColumns: (table, widths, version) => callbacks.current.resizeTableColumns(table, widths, version),
@@ -110,7 +125,7 @@ export const DocxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
     selectionChanged(kernel.current.view.state)
     return () => { saveFocus.current?.(false); saveFocus.current = null; kernel.current?.destroy(); kernel.current = null }
   }, [])
-  useEffect(() => { kernel.current?.cancelTableResize() }, [JSON.stringify(snapshot.binding)])
+  useEffect(() => { const current = kernel.current; current?.cancelTableResize(); if (current) clearWordImageSelection(current.view) }, [JSON.stringify(snapshot.binding)])
   useEffect(() => {
     if (pending.current.length || storyDrafts.current.size || domInputPending.current || composing.current || kernel.current?.view.composing || inFlight.current || commandLock.current || snapshot.inspection.format !== 'docx') return
     if (snapshot.binding.path === source.current.binding.path && snapshot.binding.bindingVersion < source.current.binding.bindingVersion) return
@@ -118,7 +133,7 @@ export const DocxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
     const binding = JSON.stringify(snapshot.binding)
     if (binding !== displayedBinding.current) { kernel.current?.reset(snapshot.inspection); displayedBinding.current = binding }
   }, [snapshot, busy, dirty])
-  useEffect(() => { if (active && selection) onFocusChange?.({ paragraph: selection.index }) }, [active, selection?.index])
+  useEffect(() => { const state = kernel.current?.view.state; if (active && state) selectionChanged(state) }, [active])
 
   function setSaving(value: boolean, lockInput = false) {
     // Body transactions are already projected in PM and can accept a suffix
@@ -139,13 +154,13 @@ export const DocxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
   function hasDraft() {
     return pending.current.length > 0 || storyDrafts.current.size > 0 || domInputPending.current || composing.current || !!kernel.current?.view.composing
   }
-  async function commit(extra: WordEdit[] = [], stillCurrent?: () => boolean): Promise<boolean> {
+  async function commit(extra: WordEdit[] = [], stillCurrent?: () => boolean, staleMessage = '文档已更新，本次列宽调整已取消；请重新拖动。'): Promise<boolean> {
     // Native DOM input is observed by PM in a microtask. Capture its original
     // binding synchronously above, then drain that observation before saving.
     await Promise.resolve()
     const previous = inFlight.current
     if (previous && !await previous) return false
-    if (stillCurrent && !stillCurrent()) { setError('文档已更新，本次列宽调整已取消；请重新拖动。'); return false }
+    if (stillCurrent && !stillCurrent()) { setError(staleMessage); return false }
     // Another waiter may already have captured this suffix. Do not create a
     // second writer or an unbounded drain loop; a caller can retry stable flush.
     if (inFlight.current) return false
@@ -301,6 +316,24 @@ export const DocxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
     if (applied) selectImage(image)
     return applied
   }
+  async function moveImage(direction: 'up' | 'down') {
+    const target = imageSelection, version = readVersion()
+    if (!target || !imageVersionCurrent()) { setError('请重新选择当前版本中的图片。'); return }
+    // A body flush may change paragraph positions. Never reuse a captured image
+    // index across that update; the user can select its new inspected identity.
+    if (!await commit()) return
+    if (readVersion() !== version || !imageVersionCurrent()) { setError('文档已更新，请重新选择图片后移动。'); return }
+    const image = target.focus.image
+    if (image === undefined) return
+    const applied = await commit([{ type: 'moveImage', image, direction }], () => readVersion() === version && imageVersionCurrent(), '文档已更新，图片移动已取消；请重新选择图片后重试。')
+    if (applied) {
+      const current = source.current.inspection
+      const moved = current.format === 'docx' ? current.paragraphs.flatMap(paragraph => paragraph.images ?? []).find(value => value.index === image) : undefined
+      // The writer refuses crossing another drawing. Confirm the inspected
+      // identity before restoring the quick bar after the document reset.
+      if (moved && moved.part === target.focus.part && moved.name === target.focus.imageName) selectImage(image)
+    }
+  }
   async function resizeTableColumns(table: number, widths: number[], version: string, fixed = false) {
     return commit([{ type: 'tableColumnWidths', table, widths, ...(fixed ? { fixed: true } : {}) }], () => readVersion() === version)
   }
@@ -311,8 +344,8 @@ export const DocxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
     if (context?.columnSizing?.convertible) void resizeTableColumns(context.table, context.columnSizing.widths, readVersion(), true)
   }
   function selectImage(image: number) {
-    setSelectedImage(image)
-    kernel.current?.focusImage(image)
+    const view = kernel.current?.view
+    if (view) { if (imageVersionCurrent()) selectWordImage(view, image); else clearWordImageSelection(view) }
   }
   function captureToolbarSelection(event: { target: EventTarget | null }) {
     if (event.target instanceof Node && host.current?.contains(event.target)) return
@@ -343,6 +376,7 @@ export const DocxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
   function measureSelection() {
     const view = kernel.current?.view
     if (!view || !selection) return null
+    if (imageSelection) return host.current?.querySelector(`[data-word-image-index="${imageSelection.focus.image}"] img`)?.getBoundingClientRect() ?? null
     const { from, to } = view.state.selection
     const native = window.getSelection()
     if (from !== to && native?.rangeCount && !native.isCollapsed && host.current?.contains(native.anchorNode)) {
@@ -366,6 +400,16 @@ export const DocxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
   const headings = kernel.current ? wordParagraphs(kernel.current.view.state.doc).filter(paragraph => paragraph.node.attrs.style.heading && paragraph.node.attrs.style.heading !== 'Normal' || paragraph.node.attrs.style.pageBreakBefore).map(paragraph => ({ index: paragraph.index, text: paragraph.node.textContent })) : []
   const page = inspection?.sections?.find(section => section.index === pageSectionIndex) ?? inspection?.sections?.[0]
   const images = inspection?.paragraphs.flatMap(paragraph => paragraph.images ?? []) ?? []
+  function canMoveImage(direction: 'up' | 'down') {
+    if (busy || selectedImage === null || !inspection || !imageVersionCurrent()) return false
+    const paragraph = inspection.paragraphs.find(value => value.images?.some(image => image.index === selectedImage))
+    if (!paragraph || paragraph.text !== '' || paragraph.images?.length !== 1 || paragraph.images[0].offset !== 0) return false
+    const position = inspection.body?.findIndex(block => block.type === 'paragraph' && block.index === paragraph.index) ?? -1
+    if (position < 0) return false
+    const adjacent = inspection.body?.[position + (direction === 'up' ? -1 : 1)]
+    if (!adjacent || adjacent.type === 'container') return false
+    return adjacent.type === 'table' || !inspection.paragraphs.find(value => value.index === adjacent.index)?.images?.length
+  }
   useLayoutEffect(() => {
     const measure = () => {
       const element = viewport.current
@@ -443,11 +487,16 @@ export const DocxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
         onChange={value => changeStory(page.index, story, value)} onCommit={() => void commit()} onCancel={() => cancelStory(page.index, story)} onFocus={() => setEngaged(false)} onComposition={storyComposition} />)}
     </article></div></div>
     <OfficeSelectionTools active={active && engaged} viewport={() => viewport.current} measure={measureSelection}
-      suspended={busy || composing.current} selectionKey={selection ? `${selection.from}:${selection.to}` : ''}
-      selection={selection ? { scope: 'paragraph', focus: { paragraph: selection.index }, text: selection.text, editScope: selection.editScope ?? undefined,
+      suspended={busy || composing.current} selectionKey={imageSelection ? `image:${imageSelection.focus.image}:${imageSelection.focus.part ?? ''}` : selection ? `${selection.from}:${selection.to}` : ''}
+      placementKey={`${zoom}:${fitZoom}:${displayedBinding.current}`}
+      selection={imageSelection ? { ...imageSelection, readEditVersion: () => editVersion.current } : selection ? { scope: 'paragraph', focus: { paragraph: selection.index }, text: selection.text, editScope: selection.editScope ?? undefined,
         label: `第 ${selection.index + 1}${selection.editScope && selection.editScope.end.paragraph !== selection.index ? `–${selection.editScope.end.paragraph + 1}` : ''} 段${selection.text ? ' · 所选文字' : ''}`,
         readEditVersion: () => editVersion.current } : null}>
-      {wordInlineFormats.map(({ flag, label, icon }) => <QuickBarButton key={flag} label={label} icon={icon}
+      {imageSelection ? <>
+        <QuickBarButton label="上移图片" text="上移" disabled={!canMoveImage('up')} onClick={() => void moveImage('up')} />
+        <QuickBarButton label="下移图片" text="下移" disabled={!canMoveImage('down')} onClick={() => void moveImage('down')} />
+        <QuickBarButton label="图片尺寸" text="图片尺寸" onClick={() => host.current?.closest('section')?.querySelector<HTMLInputElement>('input[aria-label="图片宽（毫米）"]')?.focus()} />
+      </> : <>{wordInlineFormats.map(({ flag, label, icon }) => <QuickBarButton key={flag} label={label} icon={icon}
         pressed={!!selection?.flags[flag]} onClick={() => toggleFormat(flag)} />)}
       <QuickBarPopoverButton label="段落格式与操作" text="段落">{close => <div className="office-selection-options">
         <select aria-label="段落样式" disabled={busy || !selection} value={selection?.style.heading ?? 'Normal'} onChange={event => { format({ heading: event.target.value as DocxParagraphStyle['heading'] }); close() }}>
@@ -458,7 +507,7 @@ export const DocxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
         </select>
         <button type="button" disabled={busy} onClick={() => { void insert(); close() }}>新增段落</button>
         <button type="button" disabled={busy || !selection} onClick={() => { if (selection) void commit([{ type: 'deleteParagraph', index: selection.index }]); close() }}>删除段落</button>
-      </div>}</QuickBarPopoverButton>
+      </div>}</QuickBarPopoverButton></>}
     </OfficeSelectionTools>
   </section>
 })

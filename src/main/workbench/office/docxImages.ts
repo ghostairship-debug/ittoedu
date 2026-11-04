@@ -46,7 +46,7 @@ export function inspectDocxImages(pkg: OfficePackage, body: Element) {
     const extent = descendants(picture.inline, WP, 'extent')[0], docPr = descendants(picture.inline, WP, 'docPr')[0]
     const width = Number(extent?.getAttribute('cx')) / 36000, height = Number(extent?.getAttribute('cy')) / 36000
     if (!bytes || !mime || !Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) continue
-    const image: DocxInlineImage = { index, name: docPr?.getAttribute('name') || path.posix.basename(part!), width: Math.round(width * 100) / 100, height: Math.round(height * 100) / 100,
+    const image: DocxInlineImage = { index, name: docPr?.getAttribute('name') || path.posix.basename(part!), part, width: Math.round(width * 100) / 100, height: Math.round(height * 100) / 100,
       offset: offsetOf(paragraph, drawing), dataUrl: `data:${mime};base64,${Buffer.from(bytes).toString('base64')}`, ...(docPr?.getAttribute('descr') ? { alt: docPr.getAttribute('descr')! } : {}) }
     result.set(paragraph, [...result.get(paragraph) ?? [], image])
   }

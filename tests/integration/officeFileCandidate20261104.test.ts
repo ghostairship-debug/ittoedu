@@ -53,6 +53,8 @@ it('proves XML subtrees and frozen selections from actual bytes, not the candida
   const content: OfficeCandidateContent = { format: 'docx', changes: [{ part: main, partVersion: source.partVersion(main),
     paths: [[{ name: 'w:body', index: 0 }, { name: 'w:p', index: 0 }]] }] }
   expect(validateOfficeFileCandidate(original, first.bytes, content).changedParts).toEqual([main])
+  expect(() => validateOfficeFileCandidate(original, first.bytes, { ...content, changes: [{ ...content.changes[0]!,
+    paths: [[{ name: 'w:document', index: 0 }, ...content.changes[0]!.paths![0]!]] }] })).toThrow('不要重复根元素名称')
   const both = await applyOfficeContent(first.bytes, { format: 'docx', operation: 'edit', edits: [{ type: 'paragraph', index: 1, text: 'Changed neighbor' }] })
   expect(() => validateOfficeFileCandidate(original, both.bytes, content)).toThrow('子树范围外')
   const selection = { format: 'docx' as const, start: { paragraph: 0, offset: 0 }, end: { paragraph: 0, offset: 15 }, wholeParagraphs: [0] }

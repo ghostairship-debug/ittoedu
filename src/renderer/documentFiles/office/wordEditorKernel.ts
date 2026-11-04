@@ -3,11 +3,12 @@ import { EditorState, Selection, TextSelection } from 'prosemirror-state'
 import { EditorView } from 'prosemirror-view'
 import { baseKeymap, splitBlock, toggleMark } from 'prosemirror-commands'
 import { keymap } from 'prosemirror-keymap'
-import { goToNextCell, tableEditing } from 'prosemirror-tables'
+import { tableEditing } from 'prosemirror-tables'
 import { toWordEditorDocument, wordEditorSchema, wordParagraphs, wordTransactionEdits, type WordEdit, type WordInspection } from './wordEditorModel'
 import { wordImagePlugin, wordImagePosition } from './wordImagePlugin'
 import { captureWordToolbarSelection } from './wordToolbarSelection'
 import { wordTableResizing } from './wordTableResizing'
+import { wordListKeyboard } from './wordListKeyboard'
 
 export interface WordKernelOptions {
   changed(edits: WordEdit[]): void
@@ -29,11 +30,11 @@ export interface WordKernelOptions {
 export function createWordEditor(element: HTMLElement, inspection: WordInspection, options: WordKernelOptions) {
   let editable = true
   const tableResize = wordTableResizing({ resize: (table, widths, version) => options.resizeTableColumns?.(table, widths, version) ?? Promise.resolve(false), version: () => options.readVersion?.() ?? '', error: options.error })
-  const plugins = [keymap({
+  const plugins = [wordListKeyboard(options.error), keymap({
     'Mod-s': () => { options.save(); return true },
     'Mod-z': () => { options.history(false); return true }, 'Mod-y': () => { options.history(true); return true }, 'Shift-Mod-z': () => { options.history(true); return true },
     'Mod-b': toggleMark(wordEditorSchema.marks.bold), 'Mod-i': toggleMark(wordEditorSchema.marks.italic), 'Mod-u': toggleMark(wordEditorSchema.marks.underline),
-    'Shift-Enter': splitBlock, Tab: goToNextCell(1), 'Shift-Tab': goToNextCell(-1),
+    'Shift-Enter': splitBlock,
     'Mod-Enter': () => { if (!options.insertPageBreak) return false; options.insertPageBreak(); return true },
   }), keymap(baseKeymap), ...tableResize.plugins, tableEditing(), wordImagePlugin({ select: options.selectImage, resize: options.resizeImage, editable: () => editable })]
   const state = (document: ReturnType<typeof toWordEditorDocument>, selection?: Selection) => EditorState.create({ schema: wordEditorSchema, doc: document, selection, plugins })
@@ -46,6 +47,9 @@ export function createWordEditor(element: HTMLElement, inspection: WordInspectio
       return new Slice(Fragment.from(paragraphs), 1, 1)
     },
     handleDOMEvents: {
+      // Leave composition confirmation to the browser, without preventDefault
+      // or falling through to Enter/Tab commands when legacy IMEs report 229.
+      keydown: (_current, event) => event.isComposing || event.keyCode === 229,
       compositionstart: () => { options.composition(true); return false },
       compositionend: () => { options.composition(false); return false },
       input: () => { options.input?.(true); queueMicrotask(() => options.input?.(false)); return false },

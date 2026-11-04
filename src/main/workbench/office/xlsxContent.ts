@@ -8,6 +8,7 @@ import { shiftA1Range, shiftAxisInterval, shiftFormulaReferences, type XlsxAxisC
 import { editXlsxRules, inspectXlsxRules } from './xlsxRuleEngine'
 import { xlsxConditionalStyle, xlsxRuleContains, xlsxValidationFeedback } from '../../../shared/workbench/xlsxRules'
 import { transferXlsxRange } from './xlsxRangeTransfer'
+import { inspectXlsxCharts } from './xlsxChartInspection'
 
 export async function createXlsx(request: OfficeRequest<'xlsx', 'create'>): Promise<Uint8Array> {
   const { default: ExcelJS } = await import('exceljs')
@@ -633,6 +634,7 @@ function basicNumberDisplay(value: number, code: string, date1904 = false): stri
 
 export function inspectXlsx(pkg: OfficePackage): Extract<OfficeContentInspection, { format: 'xlsx' }> {
   const strings = sharedStrings(pkg)
+  const workbookSheets = sheets(pkg)
   const styles = xlsxStylePart(pkg)
   const styleRoot = styles && pkg.parts[styles] ? pkg.xml(styles).documentElement : undefined
   const formats = styleRoot && children(styleRoot, NS.sheet, 'cellXfs')[0]
@@ -644,7 +646,8 @@ export function inspectXlsx(pkg: OfficePackage): Extract<OfficeContentInspection
   const fonts = fontList ? children(fontList, NS.sheet, 'font') : [], fills = fillList ? children(fillList, NS.sheet, 'fill') : []
   const borderList = styleRoot && children(styleRoot, NS.sheet, 'borders')[0], borders = borderList ? children(borderList, NS.sheet, 'border') : []
   const date1904 = ['1', 'true', 'on'].includes(children(pkg.xml(pkg.main()).documentElement, NS.sheet, 'workbookPr')[0]?.getAttribute('date1904') ?? '')
-  return { format: 'xlsx', sheets: sheets(pkg).map(sheet => { const rules = inspectXlsxRules(pkg, sheet); return { name: sheet.name, part: sheet.part, sheetId: sheet.sheetId,
+  return { format: 'xlsx', sheets: workbookSheets.map(sheet => { const rules = inspectXlsxRules(pkg, sheet), charts = inspectXlsxCharts(pkg, sheet, workbookSheets, cell => cellScalar(cell, strings)); return { name: sheet.name, part: sheet.part, sheetId: sheet.sheetId,
+    ...(charts.length ? { charts } : {}),
     ...(rules.dataValidations.length ? { dataValidations: rules.dataValidations } : {}), ...(rules.conditionalFormats.length ? { conditionalFormats: rules.conditionalFormats } : {}),
     columnWidths: descendants(sheet.xml, NS.sheet, 'col').filter(node => node.hasAttribute('width')).map(node => ({ min: Number(node.getAttribute('min')), max: Number(node.getAttribute('max')), width: Number(node.getAttribute('width')) })).filter(value => Number.isInteger(value.min) && Number.isInteger(value.max) && value.min >= 1 && value.max <= 16384 && value.max >= value.min && Number.isFinite(value.width) && value.width >= 0),
     mergedRanges: descendants(sheet.xml, NS.sheet, 'mergeCell').map(node => node.getAttribute('ref') ?? '').filter(Boolean),

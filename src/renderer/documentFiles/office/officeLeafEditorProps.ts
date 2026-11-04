@@ -14,5 +14,5 @@ export interface OfficeLeafEditorProps {
   onUndo(): Promise<void>
   onRedo(): Promise<void>
   onDirtyChange?(dirty: boolean): void
-  onFocusChange?(focus: { paragraph?: number; sheet?: string; cell?: string; part?: string }): void
+  onFocusChange?(focus: { paragraph?: number; image?: number; imageName?: string; sheet?: string; cell?: string; part?: string }): void
 }

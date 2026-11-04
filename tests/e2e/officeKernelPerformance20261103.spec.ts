@@ -102,7 +102,8 @@ test('records real visible Electron Office startup, opening, save, undo and memo
       openReady: 'Before file-tree double click to correct editable first paragraph/cell/canvas text, live input controls and saved status.',
       save: 'From Save click invocation through correct disk content and visible saved/ready state. Includes Playwright actionability, IPC and validation polling at 25/50 ms; not an isolated engine microbenchmark.',
       editCommit: 'From actual fill/select command invocation through the same verified save completion; selection before mutation is outside this duration.',
-      undo: 'From shared Undo click invocation through original disk content and ready UI, with byte-for-byte original verification outside the timer.',
+      undo: 'From shared Undo click invocation through the original content in the common draft and ready UI. The saved disk bytes must remain unchanged until a separate explicit Save.',
+      undoSave: 'A separate explicit Save after Undo through byte-for-byte restoration of the original disk file; reported independently from Undo latency.',
       memory: 'Electron app.getAppMetrics memory values are reported in KB; renderer Runtime.getHeapUsage and main process.memoryUsage are bytes. No forced GC. Summed WorkingSet is a sum of process reports, not unique physical RAM. Per-file snapshots include shared modules and caches from previously opened formats; they are not exclusive memory costs for a format.',
       interpretation: 'Three trials by default with rotated format order. Report every observation plus min/median/max only; no p95, statistical significance or leak claim.',
       providerRequests: 0,
@@ -201,21 +202,41 @@ test('records real visible Electron Office startup, opening, save, undo and memo
         await takeMemory('after-save', format)
 
         facts.phase = 'trial-' + trial + '-' + format + '-undo'; persist()
+        const savedHash = sha(readFileSync(files[format]))
         const undoStart = performance.now()
         await editor.getByRole('button', { name: '撤销', exact: true }).click()
         if (format === 'docx') {
-          await expect.poll(() => wordText(files.docx), poll).toBe(firstWord)
           await expect(editor.getByRole('textbox', { name: '第 1 段', exact: true })).toHaveText(firstWord)
         } else if (format === 'xlsx') {
-          await expect.poll(() => excelValue(files.xlsx, 'B2'), poll).toBe(2)
           await expect(editor.getByRole('textbox', { name: '预算!B2', exact: true })).toHaveValue('2')
         } else {
-          await expect.poll(() => pptFont(files.pptx), poll).toBe(28)
           await expect(editor.getByRole('combobox', { name: '字号', exact: true })).toHaveValue('28')
         }
-        await clean(editor, format); add(trial, format + '.undoVerified', undoStart, format)
+        await expect(editor.locator(format === 'pptx' ? '.pptx-editor__status' : '.office-leaf-status')).toHaveText('有未保存修改')
+        const working = await page.evaluate(async filename => {
+          const value = await window.desktopAPI.officeDocument!({ type: 'office-document.open', path: filename, draft: true })
+          if (!value) throw new Error('The common Office draft is unavailable after Undo')
+          return { inspection: value.inspection, dirty: value.draftDirty }
+        }, files[format])
+        expect(working.dirty).toBe(true)
+        const current = working.inspection
+        if (format === 'docx') expect(current.format === 'docx' && current.paragraphs[0].text).toBe(firstWord)
+        else if (format === 'xlsx') {
+          if (current.format !== 'xlsx') throw new Error('Expected current XLSX draft')
+          const cell = (address: string) => current.sheets[0].cells.find(value => value.cell === address)?.value
+          expect(cell('B2')).toBe(2); expect(cell('D2')).toBe(22); expect(cell('F2')).toBe(21)
+        } else expect(current.format === 'pptx' && current.slides[0].shapes.find(shape => shape.name === 'perf-title-1')?.runs[0]?.[0]?.style.fontSize).toBe(28)
+        expect(sha(readFileSync(files[format]))).toBe(savedHash)
+        add(trial, format + '.undoVerified', undoStart, format)
+        await takeMemory('after-undo-draft', format)
+        const undoSaveStart = performance.now()
+        await save.click()
+        if (format === 'docx') await expect.poll(() => wordText(files.docx), poll).toBe(firstWord)
+        else if (format === 'xlsx') await expect.poll(() => excelValue(files.xlsx, 'B2'), poll).toBe(2)
+        else await expect.poll(() => pptFont(files.pptx), poll).toBe(28)
+        await clean(editor, format); add(trial, format + '.undoSaveVerified', undoSaveStart, format)
         expect(sha(readFileSync(files[format]))).toBe(originals[format])
-        await takeMemory('after-undo', format)
+        await takeMemory('after-undo-save', format)
         if (trial === 1) {
           const shot = join(directory, format + '-ready.png'); await page.screenshot({ path: shot, fullPage: true })
           await info.attach(format + ' real product', { path: shot, contentType: 'image/png' })

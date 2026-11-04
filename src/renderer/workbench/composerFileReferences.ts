@@ -5,25 +5,29 @@ export type FileReferenceChoice = ExecutionFileReference['scope'] | 'focus'
 export type ExplicitFileReferenceScope = ExecutionFileReference['scope']
 export const fileReferenceIdentity = (reference: ExecutionFileReference): string =>
   `${focusPathKey(reference.path)}:${reference.scope}:${JSON.stringify(reference.focus ?? {})}`
+const pinnedImage = (reference: ExecutionFileReference) => reference.pinned && reference.scope === 'object' && reference.focus?.image !== undefined
 
 export function fileFocusReference(file: FocusedWorkbenchFile | undefined, choice: FileReferenceChoice = 'focus', pinned = false): ExecutionFileReference | undefined {
   if (!file) return undefined
   const focus = file.focus ?? {}
-  const scope = choice === 'focus' ? focus.shapeIds?.length ? 'object' : focus.range ? 'range'
+  const scope = choice === 'focus' ? focus.shapeIds?.length || focus.image !== undefined ? 'object' : focus.range ? 'range'
     : focus.paragraphId !== undefined || focus.paragraph !== undefined ? 'paragraph' : focus.page !== undefined ? 'page' : focus.sheet ? 'sheet' : 'file' : choice
-  if (scope === 'object' && !focus.shapeIds?.length || scope === 'page' && focus.page === undefined
+  if (scope === 'object' && !focus.shapeIds?.length && focus.image === undefined || scope === 'page' && focus.page === undefined
     || scope === 'range' && !focus.range || scope === 'sheet' && !focus.sheet
     || scope === 'paragraph' && focus.paragraphId === undefined && focus.paragraph === undefined) return undefined
   const location = scope === 'file' ? undefined : scope === 'page' ? { page: focus.page, ...(focus.part ? { part: focus.part } : {}) }
-    : scope === 'sheet' ? { sheet: focus.sheet } : structuredClone(focus)
+    : scope === 'sheet' ? { sheet: focus.sheet }
+    : scope === 'paragraph' ? { ...(focus.paragraph !== undefined ? { paragraph: focus.paragraph } : {}), ...(focus.paragraphId !== undefined ? { paragraphId: focus.paragraphId } : {}) }
+    : structuredClone(focus)
   return { path: file.path, scope, ...(location ? { focus: location } : {}), pinned,
     ...(file.fileVersion ? { fileVersion: file.fileVersion } : {}), ...(file.bindingVersion ? { bindingVersion: file.bindingVersion } : {}) }
 }
 
 export function captureFileContext(files: readonly FocusedWorkbenchFile[], pinned: readonly ExecutionFileReference[], removed: ReadonlySet<string>): ExecutionFileContext {
-  // A pin retains its target while version metadata follows the open file. Closed pins
-  // remain explicit references and must be revalidated by the normal file service.
+  // Image indices are version-local: a fixed image keeps its selection-time
+  // version until explicitly reselected. Other pins retain their existing rules.
   const pins = pinned.map(reference => {
+    if (pinnedImage(reference)) return structuredClone(reference)
     const file = files.find(value => focusPathKey(value.path) === focusPathKey(reference.path))
     return { ...structuredClone(reference), ...(file?.fileVersion ? { fileVersion: file.fileVersion } : {}),
       ...(file?.bindingVersion ? { bindingVersion: file.bindingVersion } : {}) }
@@ -44,12 +48,17 @@ export function refreshFileContextVersions(captured: ExecutionFileContext, curre
     const file = current.find(value => focusPathKey(value.path) === focusPathKey(path))
     return { ...(file?.fileVersion ? { fileVersion: file.fileVersion } : {}), ...(file?.bindingVersion ? { bindingVersion: file.bindingVersion } : {}) }
   }
-  return { openFiles: captured.openFiles.map(file => ({ ...structuredClone(file), ...version(file.path) })),
-    references: captured.references.map(reference => ({ ...structuredClone(reference), ...version(reference.path) })) }
+  return { openFiles: captured.openFiles.map(file => {
+    const next = { ...structuredClone(file), ...version(file.path) }
+    if (file.focus?.image !== undefined && (next.fileVersion !== file.fileVersion || next.bindingVersion !== file.bindingVersion)) delete next.focus
+    return next
+  }),
+    references: captured.references.map(reference => pinnedImage(reference) ? structuredClone(reference) : ({ ...structuredClone(reference), ...version(reference.path) })) }
 }
 
 export function fileReferenceLabel(reference: ExecutionFileReference): string {
   const focus = reference.focus
+  if (reference.scope === 'object' && focus?.image !== undefined) return `图片 ${focus.image + 1}${focus.imageName ? ` · ${focus.imageName}` : ''}`
   if (reference.scope === 'object') return `第 ${focus?.page !== undefined ? focus.page + 1 : '?'} 页 · ${focus?.shapeIds?.length ?? 0} 个对象`
   if (reference.scope === 'page') return `第 ${focus?.page !== undefined ? focus.page + 1 : '?'} 页`
   if (reference.scope === 'range') return `单元格 ${focus?.range ?? ''}`
@@ -60,6 +69,7 @@ export function fileReferenceLabel(reference: ExecutionFileReference): string {
 
 export function fileReferenceLocation(reference: ExecutionFileReference): string {
   const focus = reference.focus
+  if (reference.scope === 'object' && focus?.image !== undefined) return `${fileReferenceLabel(reference)}${focus.paragraph !== undefined ? `（第 ${focus.paragraph + 1} 段${focus.part ? `，${focus.part}` : ''}）` : focus.part ? `（${focus.part}）` : ''}`
   if (reference.scope === 'object' && focus?.shapeIds?.length) return `${fileReferenceLabel(reference)}（对象 ID ${focus.shapeIds.join('、')}）`
   if (reference.scope === 'range' && focus?.sheet) return `${focus.sheet}!${focus.range}`
   if (reference.scope === 'paragraph' && focus?.paragraph === undefined && focus?.paragraphId) return `段落 ${focus.paragraphId}`
@@ -76,6 +86,7 @@ export function fileScopeOptions(path: string, current?: FocusedWorkbenchFile) {
   if (format === 'docx') {
     if (current?.focus?.page !== undefined) options.push({ id: 'page', label: '当前页' })
     options.push({ id: 'paragraph', label: '当前段落' })
+    options.push({ id: 'object', label: '当前图片' })
   }
   return options.map(option => ({ ...option, available: option.id === 'file' || Boolean(fileFocusReference(current, option.id)) }))
 }

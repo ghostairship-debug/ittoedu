@@ -63,7 +63,13 @@ test('real Excel mouse drag previews and commits bounded fill once, cancels safe
     facts.phase = 'ctrl-multiple-and-outside-cancel'
     await cell('F1').click({ modifiers: ['Control'] }); await expect(editor().getByText(/多区域选择尚未支持/)).toBeVisible(); await expect(status()).toContainText('B2:C5')
     await start(fillHandle()); await move(cell('C6')); await expect(status()).toContainText('填充预览')
-    await move(editor().locator('.office-sheet-formula')); await page.mouse.up(); await expect(editor().getByText(/超出当前可见网格/)).toBeVisible()
+    const outsideFrom = await center(cell('C6')), outsideTo = await center(editor().locator('.office-sheet-formula'))
+    const gridBounds = await editor().getByRole('grid', { name: 'Data', exact: true }).boundingBox(); expect(gridBounds).not.toBeNull()
+    expect(outsideTo.y).toBeLessThan(gridBounds!.y)
+    facts.outsideTrajectory = { from: outsideFrom, to: outsideTo, steps: 1 }
+    // Interpolating through cells above the source cancels the unsupported
+    // upward fill first. Send one real pointer event to the outside hit target.
+    await page.mouse.move(outsideTo.x, outsideTo.y); await page.mouse.up(); await expect(editor().getByText(/超出当前可见网格/)).toBeVisible()
     await expect(status()).toContainText('B2:C5'); expect((await snapshot()).inspection).toEqual(filled.inspection); expect((await snapshot()).history.undoDepth).toBe(beforeDepth + 1)
 
     facts.phase = 'editing-boundary-rejection'

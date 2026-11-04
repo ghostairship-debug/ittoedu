@@ -6,6 +6,8 @@ import { docxParagraphPropertyKeys, docxTextStyleKeys } from '../../../shared/wo
 
 export type WordInspection = Extract<OfficeContentInspection, { format: 'docx' }>
 export type WordEdit = Extract<OfficeEditContent, { format: 'docx' }>['edits'][number]
+/** The indicated, validated pure split inherits the original OOXML pPr. */
+export const wordParagraphSplitMeta = 'word-preserved-paragraph-split'
 const flags = ['bold', 'italic', 'underline', 'strike'] as const
 const valueKeys = ['fontFamily', 'fontSize', 'color', 'highlight', 'verticalAlign'] as const
 const resetTextValues = { fontFamily: 'Arial', fontSize: 11, color: 'auto', highlight: 'none', verticalAlign: 'baseline' } as const
@@ -212,7 +214,14 @@ export function wordTransactionEdits(transaction: Transaction): WordEdit[] {
       const selected = oldParagraphs.slice(firstOrdinal, lastOrdinal + 1)
       if (selected.some(paragraph => !paragraph.node.attrs.editable)) throw new Error('此范围包含只读的域、修订或复杂文字结构，尚未应用。')
       if ((start.index !== end.index || paragraphs.length > 1) && (start.parent !== end.parent || selected.some(paragraph => !paragraph.node.attrs.structureEditable))) throw new Error('此范围含受保护结构或跨越表格单元格；可修改段内文字，不能直接合并或拆分。')
-      edits.push({ type: 'replaceRange', start: { paragraph: start.index, offset: start.offset }, end: { paragraph: end.index, offset: end.offset }, paragraphs })
+      let replacement = paragraphs
+      if (transaction.getMeta(wordParagraphSplitMeta) === stepIndex) {
+        if (data.from !== data.to || start.index !== end.index || paragraphs.length !== 2 || paragraphs.some(paragraph => paragraph.runs.length || JSON.stringify(paragraph.style) !== JSON.stringify(start.node.attrs.style))) {
+          throw new Error('列表续写无法安全映射到原件段落，尚未应用。')
+        }
+        replacement = paragraphs.map(paragraph => ({ runs: paragraph.runs }))
+      }
+      edits.push({ type: 'replaceRange', start: { paragraph: start.index, offset: start.offset }, end: { paragraph: end.index, offset: end.offset }, paragraphs: replacement })
       matched = true
     }
     if (!matched) throw new Error('此次编辑无法安全映射到原件段落，尚未应用。')

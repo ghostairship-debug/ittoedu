@@ -9,6 +9,7 @@ export const docxAdvancedEditSchema = z.union([
   z.object({ type: z.literal('sectionColumns'), section: index, count: z.number().int().min(1).max(3), space: z.number().min(0).max(50).optional(), separator: z.boolean().optional() }),
   z.object({ type: z.literal('insertImage'), after: z.number().int().min(-1), name: z.string().min(1).max(200), mime: z.enum(['image/png', 'image/jpeg']), base64: z.string().min(4).max(7 * 1024 * 1024).regex(/^[A-Za-z0-9+/]*={0,2}$/), width: z.number().min(1).max(558.8), height: z.number().min(1).max(558.8), alt: z.string().max(1000).optional() }),
   z.object({ type: z.literal('imageSize'), image: index, width: z.number().min(1).max(558.8), height: z.number().min(1).max(558.8), alt: z.string().max(1000).optional() }),
+  z.object({ type: z.literal('moveImage'), image: index, direction: z.enum(['up', 'down']) }),
   z.object({ type: z.literal('hyperlink'), index, from: index, to: index, url: z.string().max(2048).regex(/^(?:https?:\/\/|mailto:)[^\s]+$/i).nullable() }).refine(edit => edit.to > edit.from, '请选择链接文字范围'),
   z.object({ type: z.literal('insertTable'), after: z.number().int().min(-1), rows: z.number().int().min(1).max(50), columns: z.number().int().min(1).max(20) }),
   z.object({ type: z.literal('tableColumnWidths'), table: index, widths: z.array(z.number().finite().min(5).max(558.8)).min(1).max(20), fixed: z.boolean().optional() }).refine(edit => edit.widths.reduce((total, width) => total + width, 0) <= 558.8, '表格总宽不能超过 558.8 毫米'),
@@ -23,4 +24,4 @@ export type DocxTableColumnSizing = { widths: number[]; editable: boolean; conve
 export type DocxSectionStory = { kind: 'header' | 'footer'; variant: 'default' | 'first' | 'even'; text: string; pageNumber: boolean; present: boolean; inherited: boolean; editable: boolean; active: boolean; message?: string }
 export type DocxSectionColumns = { count: number; space: number; separator: boolean; editable: boolean; message?: string }
 export type DocxSectionSettings = { index: number; width: number; height: number; orientation: 'portrait' | 'landscape'; margins: { top: number; bottom: number; left: number; right: number }; columns?: DocxSectionColumns; stories?: DocxSectionStory[]; startParagraph?: number; endParagraph?: number; startType?: string }
-export type DocxInlineImage = { index: number; name: string; alt?: string; width: number; height: number; offset: number; dataUrl: string }
+export type DocxInlineImage = { index: number; name: string; part?: string; alt?: string; width: number; height: number; offset: number; dataUrl: string }

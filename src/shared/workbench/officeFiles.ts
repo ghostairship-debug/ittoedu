@@ -6,6 +6,7 @@ import type { DocxParagraphStyle, DocxTextStyle } from './docxFormatting'
 import { xlsxRuleEditSchema } from './xlsxRules'
 import { xlsxRangeTransferEditSchema } from './xlsxRangeTransfer'
 import type { XlsxValidationInspection, XlsxConditionalInspection, XlsxCellValidationFeedback } from './xlsxRules'
+import type { XlsxChartInspection } from './xlsxCharts'
 export { docxParagraphStyleSchema, docxTextStyleSchema }
 export type { DocxParagraphStyle, DocxTextStyle }
 export type { DocxTableColumnSizing } from './docxAdvancedEditing'
@@ -196,6 +197,7 @@ export type OfficeContentInspection =
       hiddenRows?: number[]; hiddenColumns?: Array<{ min: number; max: number }>;
       autoFilter?: { range: string; columns: Array<{ column: number; values: string[] }> };
       dataValidations?: XlsxValidationInspection[]; conditionalFormats?: XlsxConditionalInspection[];
+      charts?: XlsxChartInspection[];
       cells: Array<{ cell: string; value: string | number | boolean | null; formula?: string; numberFormat?: string; display?: string;
         validation?: XlsxCellValidationFeedback; conditionalStyle?: { color?: string; background?: string };
         style?: { bold?: boolean; italic?: boolean; color?: string; background?: string; horizontal?: 'left' | 'center' | 'right';

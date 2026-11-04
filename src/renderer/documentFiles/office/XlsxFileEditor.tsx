@@ -9,6 +9,7 @@ import { cellName, columnName, columnWidthCharacters, columnWidthPixels, fillRan
 import { createXlsxClipboard, planXlsxClipboardPaste, readXlsxClipboard, settleXlsxClipboardCut, type XlsxPendingCut } from './xlsxClipboardModel'
 import { QuickBarButton } from '../../editing/quickbar/SelectionQuickBar'
 import { OfficeSelectionTools } from './OfficeSelectionTools'
+import { XlsxChartPanel } from './XlsxChartPanel'
 import './officeLeafEditor.css'
 
 type Edit = Extract<OfficeEditContent, { format: 'xlsx' }>['edits'][number]
@@ -30,6 +31,7 @@ export const XlsxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
   const [selectedRange, setSelectedRange] = useState<string | null>(null)
   const [cutMarker, setCutMarker] = useState<{ sheet: string; range: string } | null>(null), [clipboardStatus, setClipboardStatus] = useState('')
   const [gestureStatus, setGestureStatus] = useState('')
+  const [showCharts, setShowCharts] = useState(false)
   const [rowHeightInput, setRowHeightInput] = useState('22.5'), [columnWidthInput, setColumnWidthInput] = useState('18')
   const [sortHeader, setSortHeader] = useState(true), [filterValue, setFilterValue] = useState('')
   const [fontSizeInput, setFontSizeInput] = useState('11'), [borderColor, setBorderColor] = useState('#000000')
@@ -41,6 +43,7 @@ export const XlsxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
   const view = baseline.current ?? snapshot
   const sheets = view.inspection.format === 'xlsx' ? view.inspection.sheets : []
   const sheet = sheets.find(value => value.name === sheetName) ?? (selectedSheetPart.current ? sheets.find(value => value.part === selectedSheetPart.current) : undefined) ?? sheets[0]
+  const chartSheet = snapshot.inspection.format === 'xlsx' ? snapshot.inspection.sheets.find(value => sheet?.part ? value.part === sheet.part : value.name === sheet?.name) : undefined
   if (sheet) selectedSheetPart.current = sheet.part
   const cells = new Map(sheet?.cells.map(cell => [cell.cell, cell]) ?? [])
   const dirty = drafts.current.size > 0 || columnDrafts.current.size > 0
@@ -336,6 +339,7 @@ export const XlsxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
       {onAutoSaveChange && <label className="office-autosave-toggle"><input type="checkbox" role="switch" checked={autoSave ?? false} onChange={event => onAutoSaveChange(event.target.checked)} />自动保存</label>}
       <button type="button" disabled={busy || (!dirty && !snapshot.history.undoDepth)} onClick={() => void history(onUndo)}>撤销</button>
       <button type="button" disabled={busy || dirty || !snapshot.history.redoDepth} onClick={() => void history(onRedo)}>重做</button>
+      <button type="button" disabled={!sheet} aria-expanded={showCharts} onClick={() => setShowCharts(value => !value)}>工作表图表{chartSheet?.charts?.length ? ` (${chartSheet.charts.length})` : ''}</button>
     </header>
     <div className="office-xlsx-commandbar" role="toolbar" aria-label="单元格与范围操作">
       <span className="office-xlsx-command-target">{rangeRef}</span>
@@ -402,11 +406,12 @@ export const XlsxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
     {gestureStatus && <p className="office-xlsx-rule-summary" role="status">{gestureStatus}</p>}
     {snapshot.diagnostics?.length ? <p className="office-leaf-message" role="status">{snapshot.diagnostics.map(value => value.message).filter((value, index, all) => all.indexOf(value) === index).join(' ')}</p> : null}
     {mergedRanges.length > 0 && <p className="office-leaf-message">合并单元格请在左上角主单元格编辑。</p>}
-    <XlsxCellGrid key={sheet?.part ?? sheet?.name ?? ''} ref={grid} sheetName={sheet?.name ?? ''} selectedCell={selectedCell} rowCount={rowCount} columnCount={columnCount} busy={busy} gestureVersion={`${JSON.stringify(snapshot.binding)}:${editVersion.current}`}
+    <div className="office-xlsx-workarea"><XlsxCellGrid key={sheet?.part ?? sheet?.name ?? ''} ref={grid} sheetName={sheet?.name ?? ''} selectedCell={selectedCell} rowCount={rowCount} columnCount={columnCount} busy={busy} gestureVersion={`${JSON.stringify(snapshot.binding)}:${editVersion.current}`}
       mergedRanges={sheet?.mergedRanges} cutRange={cutMarker?.sheet === sheet?.name ? cutMarker?.range : undefined} columnWidth={columnWidth} onColumnWidth={setColumnWidth} hiddenRows={sheet?.hiddenRows} hiddenColumns={sheet?.hiddenColumns}
       rowHeight={row => { const height = sheet?.rowHeights?.find(value => value.row === row)?.height; return height === undefined ? autoRowHeights.get(row) ?? 30 : height * 4 / 3 }}
       cell={cellPresentation}
       onFocus={focus} onSelection={setSelectedRange} onDraft={setDraft} onCopy={copyCells} onCancelCut={cancelCut} onPaste={(text, cell, data) => { void paste(text, cell, data) }} onCommit={() => commit()} onComposition={value => { composing.current = value }} onFill={dragFill} onNotice={setGestureStatus} />
+    {showCharts && <XlsxChartPanel sheetName={chartSheet?.name ?? sheet?.name ?? ''} charts={chartSheet?.charts ?? []} pendingInput={dirty} onClose={() => setShowCharts(false)} />}</div>
     <nav className="office-sheet-tabs" aria-label="工作表"><span className="office-leaf-hint">{selectedCell}</span>{sheets.map(value => <button type="button" key={value.part ?? value.name} aria-pressed={value.name === sheet?.name} disabled={busy} onClick={() => void chooseSheet(value.name)}>{value.name}</button>)}
       <select aria-label="工作表操作" value="" disabled={busy} onChange={event => sheetCommand(event.target.value)}>
         <option value="">工作表操作</option><option value="add">新增工作表</option><option value="rename" disabled={!sheet}>重命名工作表</option>

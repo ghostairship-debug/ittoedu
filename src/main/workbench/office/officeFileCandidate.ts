@@ -69,7 +69,9 @@ function at(root: Element, steps: readonly PptxObjectPathStep[]): Element {
     const namespace = prefix ? node.lookupNamespaceURI(prefix!) ?? ({ w: NS.word, x: NS.sheet, p: NS.slide, a: NS.drawing, r: NS.officeRelationship } as Record<string, string>)[prefix!]
       : node.namespaceURI
     const next = children(node, namespace ?? '', name!).at(step.index)
-    if (!next) fail('无法证明 XML 修改范围：' + step.name + '[' + step.index + ']')
+    if (!next) fail('无法证明 XML 修改范围：' + step.name + '[' + step.index + ']'
+      + (node === root && name === root.localName && namespace === root.namespaceURI
+        ? '。路径相对于部件根，请从根的直接子级开始，不要重复根元素名称。' : ''))
     node = next!
   }
   return node

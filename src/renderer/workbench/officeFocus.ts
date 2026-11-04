@@ -7,6 +7,8 @@ export interface OfficeFocusLocation {
   range?: string
   paragraphId?: string
   paragraph?: number
+  image?: number
+  imageName?: string
 }
 
 export interface OpenWorkbenchFile {
@@ -45,6 +47,10 @@ export class OfficeFocusController {
     })
     const active = activePath && next.some(file => focusPathKey(file.path) === focusPathKey(activePath)) ? activePath : null
     if (JSON.stringify(this.files) === JSON.stringify(next) && this.activePath === active) return
+    for (const file of next) {
+      const key = focusPathKey(file.path), previous = this.files.find(value => focusPathKey(value.path) === key)
+      if (this.locations.get(key)?.image !== undefined && (previous?.fileVersion !== file.fileVersion || previous?.bindingVersion !== file.bindingVersion)) this.locations.delete(key)
+    }
     this.files = next; this.activePath = active
     const open = new Set(next.map(file => focusPathKey(file.path)))
     for (const key of this.locations.keys()) if (!open.has(key)) this.locations.delete(key)
@@ -52,7 +58,7 @@ export class OfficeFocusController {
   }
 
   /** Publish a successful save synchronously before its flush promise resolves.
-   * Only bytes/version change here; page/object focus and active file stay fixed. */
+   * Version-local Word image indices require fresh inspection; other focus stays fixed. */
   updateBinding = (path: string, binding: { path: string; fileVersion: string; bindingVersion: number }): boolean => {
     const key = focusPathKey(path)
     if (focusPathKey(binding.path) !== key || !binding.fileVersion
@@ -62,6 +68,7 @@ export class OfficeFocusController {
     if (!current || current.bindingVersion !== undefined && current.bindingVersion > binding.bindingVersion) return false
     if (current.bindingVersion === binding.bindingVersion) return current.fileVersion === binding.fileVersion
     this.files[index] = { ...current, fileVersion: binding.fileVersion, bindingVersion: binding.bindingVersion }
+    if (this.locations.get(key)?.image !== undefined) this.locations.delete(key)
     this.changed()
     return true
   }

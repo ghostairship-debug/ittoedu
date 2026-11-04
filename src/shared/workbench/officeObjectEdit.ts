@@ -23,7 +23,7 @@ const nativePart = z.strictObject({
   relationships: z.array(nativeRelationship).optional(),
 }).refine(part => (part.xml !== undefined) !== (part.base64 !== undefined), '新增部件须指定 xml 或 base64 之一')
 export const officeNativeObjectEditSchema = z.strictObject({
-  path: z.array(nativeObjectPathStepSchema).describe('从对象根逐级定位现有原生节点。空数组定位对象根。替换父节点即可新增或调整其子节点。'),
+  path: z.array(nativeObjectPathStepSchema).describe('相对于对象或部件根元素逐级定位现有节点：第一步是根的直接子级，不重复写根元素名称；空数组定位根本身。替换父节点即可新增或调整其子节点。'),
   xml: z.string().min(1).nullable().describe('原生 XML 替换内容。null 删除目标节点。'),
   insert: z.enum(['before', 'after']).optional().describe('在定位节点前或后插入 XML。省略时替换或删除定位节点。'),
   dependencies: z.strictObject({
