@@ -85,23 +85,57 @@ test('Word picture click and list selection provide image context, explicit refe
     expect(readFileSync(file)).toEqual(sourceBytes)
     facts.referenceActionsCreatedNoEdits = true
 
-    facts.phase = 'save-version-and-reselect'
+    facts.phase = 'resize-inspect-and-save'
     const width = Math.round((image.width + 1) * 100) / 100
     await editor.getByLabel('图片宽（毫米）', { exact: true }).fill(String(width))
     await editor.getByRole('button', { name: '应用图片尺寸', exact: true }).click()
     await expect(editor).toHaveAttribute('aria-busy', 'false')
     await expect.poll(async () => (await current()).inspection.paragraphs.flatMap(paragraph => paragraph.images ?? []).find(value => value.name === imageName)?.width).toBe(width)
+    const resized = await current(), resizedOwner = resized.inspection.paragraphs.find(paragraph => paragraph.images?.some(value => value.name === imageName))!
+    const resizedImage = resizedOwner.images!.find(value => value.name === imageName)!
+    expect(resized.binding.fileVersion).not.toBe(initial.binding.fileVersion)
+    expect(resized.binding.bindingVersion).toBeGreaterThan(initial.binding.bindingVersion)
+    expect(resizedImage.part).toBe(image.part)
+    await expect(editor.getByLabel('文档图片', { exact: true })).toHaveValue(String(resizedImage.index))
+    await expect(refs).toContainText(`图片 ${resizedImage.index + 1} · ${resizedImage.name}`)
+    expect(readFileSync(file)).toEqual(sourceBytes)
     await editor.getByRole('button', { name: '保存', exact: true }).click()
     await expect(editor.locator('.office-leaf-status')).toHaveText('已保存')
+    const saved = await current(), savedBytes = readFileSync(file)
+    // resizeImage deliberately selects again from the acknowledged inspection.
+    // Saving that same draft updates its physical base, not its selection identity.
+    expect(saved.binding).toEqual(resized.binding)
+    expect(saved.inspection).toEqual(resized.inspection)
+    await expect(editor.getByLabel('文档图片', { exact: true })).toHaveValue(String(resizedImage.index))
+    await expect(refs).toContainText(`图片 ${resizedImage.index + 1} · ${resizedImage.name}`)
+
+    facts.phase = 'history-version-reset-and-reselect'
+    // Real History operations advance the binding without explicitly reselecting
+    // the image. These are the version changes that must clear an old index.
+    await editor.getByRole('button', { name: '撤销', exact: true }).click()
+    await expect(editor.getByRole('button', { name: '重做', exact: true })).toBeEnabled()
+    await expect(editor).toHaveAttribute('aria-busy', 'false')
+    await expect.poll(async () => (await current()).binding.fileVersion).not.toBe(saved.binding.fileVersion)
+    const undone = await current()
+    expect(undone.inspection.paragraphs.flatMap(paragraph => paragraph.images ?? []).find(value => value.name === imageName)?.width).toBe(image.width)
     await expect(editor.getByLabel('文档图片', { exact: true })).toHaveValue('')
     await expect(refs).not.toContainText(imageLabel)
-    const saved = await current(), savedOwner = saved.inspection.paragraphs.find(paragraph => paragraph.images?.some(value => value.name === imageName))!
-    const savedImage = savedOwner.images!.find(value => value.name === imageName)!
-    expect(saved.binding.fileVersion).not.toBe(initial.binding.fileVersion)
-    expect(savedImage.part).toBe(image.part)
-    await editor.getByLabel('文档图片', { exact: true }).selectOption(String(savedImage.index))
-    await expect(refs).toContainText(`图片 ${savedImage.index + 1} · ${savedImage.name}`)
-    facts.version = { before: initial.binding, after: saved.binding, resetClearedImageContext: true, reselected: { image: savedImage.index, paragraph: savedOwner.index, part: savedImage.part, imageName: savedImage.name } }
+    expect(readFileSync(file)).toEqual(savedBytes)
+    await editor.getByRole('button', { name: '重做', exact: true }).click()
+    await expect(editor.getByRole('button', { name: '重做', exact: true })).toBeDisabled()
+    await expect(editor).toHaveAttribute('aria-busy', 'false')
+    await expect.poll(async () => (await current()).binding.fileVersion).not.toBe(undone.binding.fileVersion)
+    const redone = await current(), redoneOwner = redone.inspection.paragraphs.find(paragraph => paragraph.images?.some(value => value.name === imageName))!
+    const redoneImage = redoneOwner.images!.find(value => value.name === imageName)!
+    expect(redoneImage.width).toBe(width); expect(redoneImage.part).toBe(image.part)
+    await expect(editor.getByLabel('文档图片', { exact: true })).toHaveValue('')
+    await expect(refs).not.toContainText(imageLabel)
+    await editor.getByLabel('文档图片', { exact: true }).selectOption(String(redoneImage.index))
+    await expect(refs).toContainText(`图片 ${redoneImage.index + 1} · ${redoneImage.name}`)
+    expect(readFileSync(file)).toEqual(savedBytes)
+    facts.version = { before: initial.binding, resized: resized.binding, saved: saved.binding, undone: undone.binding, redone: redone.binding,
+      saveRetainedCurrentImageContext: true, historyVersionChangesClearedImageContext: true,
+      reselected: { image: redoneImage.index, paragraph: redoneOwner.index, part: redoneImage.part, imageName: redoneImage.name } }
     expect(hash(readFileSync(source))).toBe(sourceSha256)
     expect(errors).toEqual([])
     facts.status = 'passed'; facts.phase = 'complete'; facts.errors = errors

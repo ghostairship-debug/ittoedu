@@ -54,8 +54,12 @@ test('native Excel column chart displays current source data across edits, share
     const before = await snapshot(), beforeDepth = before.history.undoDepth
     const beforeData = before.inspection.sheets.find(sheet => sheet.name === 'Data')!
     expect(beforeData.mergedRanges).toContain('D1:E1'); expect(beforeData.cells.find(cell => cell.cell === 'B2')).toMatchObject({ value: 10, numberFormat: '0.00', style: { bold: true } })
-    expect(beforeData.columnWidths?.find(width => width.min <= 1 && width.max >= 1)?.width).toBe(20)
-    expect(beforeData.columnWidths?.find(width => width.min <= 2 && width.max >= 2)?.width).toBe(16)
+    // This fixed-hash native workbook stores these exact OOXML col/@width
+    // values. COM ColumnWidth=20/16 is a displayed character metric with
+    // font/padding conversion; inspectXlsx exposes the serialized width.
+    expect(beforeData.columnWidths?.find(width => width.min <= 1 && width.max >= 1)?.width).toBe(20.59765625)
+    expect(beforeData.columnWidths?.find(width => width.min <= 2 && width.max >= 2)?.width).toBe(16.59765625)
+    facts.columnWidthOracle = { part: originalSheet.part, serializedOOXML: { A: 20.59765625, B: 16.59765625 }, nativeCOMColumnWidth: { A: 20, B: 16 }, sourceHash }
     await page.screenshot({ path: join(directory, 'grid-formats-before.png'), fullPage: true })
     facts.phase = 'native-chart-visible'; await showChart()
     await expect(data('Base')).toHaveText('10'); await expect(data('Result')).toHaveText('15')

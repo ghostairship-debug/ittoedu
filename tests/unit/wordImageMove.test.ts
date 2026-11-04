@@ -27,6 +27,16 @@ async function fixture() {
   const pPr = element(paragraph, 'pPr'); paragraph.insertBefore(pPr, run); element(pPr, 'jc', 'center')
   const rPr = element(run, 'rPr'); run.insertBefore(rPr, run.firstChild); element(rPr, 'noProof'); element(rPr, 'color', '336699')
   paragraph.setAttributeNS('http://schemas.microsoft.com/office/word/2010/wordml', 'w14:paraId', '1A2B3C4D')
+  // Excel/Word COM fixture run-HnhEkK uses these exact native row metadata
+  // fields and per-row cell margins; moving across it must preserve them.
+  for (const row of children(descendants(bodyOf(pkg), NS.word, 'tbl')[0], NS.word, 'tr')) {
+    row.setAttributeNS(NS.word, 'w:rsidR', '00EB2927'); row.setAttributeNS(NS.word, 'w:rsidTr', '00EB2927')
+    row.setAttributeNS('http://schemas.microsoft.com/office/word/2010/wordml', 'w14:paraId', '5209424C')
+    row.setAttributeNS('http://schemas.microsoft.com/office/word/2010/wordml', 'w14:textId', '77777777')
+    const override = element(row, 'tblPrEx'); row.insertBefore(override, row.firstChild)
+    const margins = element(override, 'tblCellMar')
+    for (const name of ['top', 'bottom']) { const margin = element(margins, name); margin.setAttributeNS(NS.word, 'w:w', '0'); margin.setAttributeNS(NS.word, 'w:type', 'dxa') }
+  }
   pkg.setBinary('customXml/preserved.bin', Uint8Array.of(0, 255, 7, 42)); pkg.write(pkg.main()); return pkg.save()
 }
 function checkRefusal(pkg: OfficePackage, direction: 'up' | 'down' = 'down', image = 0) {
@@ -95,6 +105,15 @@ describe('Word original standalone inline image movement', () => {
       ['body marker', (pkg, target) => { bodyOf(pkg).insertBefore(target.ownerDocument.createElementNS(NS.word, 'w:bookmarkStart'), target) }],
     ]
     for (const [label, change] of changes) { const pkg = new OfficePackage(bytes), target = imageParagraph(pkg).nextSibling as Element; change(pkg, target); try { checkRefusal(pkg) } catch (error) { throw new Error(`${label}: ${String(error)}`) } }
+  })
+
+  it('only accepts native hexadecimal rsidTr on table rows, not on an image paragraph or as unknown row metadata', async () => {
+    const bytes = await fixture(), paragraph = new OfficePackage(bytes)
+    imageParagraph(paragraph).setAttributeNS(NS.word, 'w:rsidTr', '00EB2927'); checkRefusal(paragraph)
+    for (const [name, value] of [['rsidTr', 'not-a-save-id'], ['futureRowMetadata', '00EB2927']]) {
+      const pkg = new OfficePackage(bytes); moveDocxImage(pkg, bodyOf(pkg), { type: 'moveImage', image: 0, direction: 'down' })
+      descendants(bodyOf(pkg), NS.word, 'tr')[0].setAttributeNS(NS.word, `w:${name}`, value); checkRefusal(pkg)
+    }
   })
 
   it('refuses to cross another inline or floating drawing and leaves missing/stale indices and outer boundaries unchanged', async () => {

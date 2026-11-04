@@ -27,7 +27,8 @@ function elements(node: Element): Element[] | undefined {
 }
 function metadata(node: Element) {
   return Array.from(node.attributes).every(attr => attr.namespaceURI === XMLNS ||
-    attr.namespaceURI === NS.word && ['rsidR', 'rsidRDefault', 'rsidRPr', 'rsidP', 'rsidDel'].includes(attr.localName) ||
+    attr.namespaceURI === NS.word && (['rsidR', 'rsidRDefault', 'rsidRPr', 'rsidP', 'rsidDel'].includes(attr.localName) ||
+      node.localName === 'tr' && attr.localName === 'rsidTr' && /^[0-9a-f]{8}$/i.test(attr.value)) ||
     attr.namespaceURI === W14 && ['paraId', 'textId'].includes(attr.localName))
 }
 function properties(node: Element, allowed: Set<string>): boolean {

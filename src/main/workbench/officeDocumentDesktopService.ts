@@ -3,6 +3,7 @@ import { documentHost } from './documentHost'
 import { assertAuthorizedWorkspacePath } from './workspaceFilesDesktopService'
 import { officeDocumentRequestSchema, type OfficeDocumentRequest, type OfficeDocumentSnapshot } from '../../shared/workbench/officeDocument'
 import { OfficeFileService } from './office/OfficeFileService'
+import { OfficeDraftUpdatedError } from './office/OfficeDrafts'
 import type { OfficeFormat } from '../../shared/workbench/officeFiles'
 import type { FileArtifactBinding } from '../../shared/workbench/mediaFiles'
 
@@ -34,10 +35,23 @@ export async function operateOfficeDocument(request: OfficeDocumentRequest): Pro
   } else if (input.type === 'office-document.save') {
     committed = await service.saveWorking(input.binding)
   }
-  const binding = committed ?? await service.bindWorking(authorized, input.type === 'office-document.open' && input.draft)
-  const bytes = await service.readWorking(binding)
-  inspection ??= (await service.inspect(binding, format)).inspection
-  const history = await service.history(binding)
-  await service.readWorking(binding)
-  return { binding, bytes, inspection, history, draftDirty: service.isDraftDirty(binding.path), ...(diagnostics ? { diagnostics } : {}) }
+  let binding = committed ?? await service.bindWorking(authorized, input.type === 'office-document.open' && input.draft)
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const bytes = await service.readWorking(binding)
+      const currentInspection = inspection ?? (await service.inspect(binding, format)).inspection
+      const history = await service.history(binding)
+      await service.readWorking(binding)
+      return { binding, bytes, inspection: currentInspection, history, draftDirty: service.isDraftDirty(binding.path), ...(diagnostics ? { diagnostics } : {}) }
+    } catch (error) {
+      // A read can overlap an edit while its worker inspects the captured bytes.
+      // Refresh only read-only opens in that same draft session. Mutation receipts
+      // must remain pinned to what they committed; never replay a write or reopen a
+      // closed/replaced session to make its receipt appear successful.
+      if (input.type !== 'office-document.open' || !(error instanceof OfficeDraftUpdatedError) || attempt >= 2) throw error
+      const latest = await service.bindWorking(authorized)
+      service.verifyDraftSession(binding)
+      binding = latest
+    }
+  }
 }
