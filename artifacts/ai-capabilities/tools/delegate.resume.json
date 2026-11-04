@@ -91,6 +91,7 @@
         "type": "object"
       },
       "outputs": {
+        "description": "候选工作空间内必须实际保存的相对文件路径，如report.md、widget/index.html；不是成果内容描述。原生分析任务也应保存报告；无工具的纯分析可用delegate.readonly。",
         "items": {
           "$ref": "#/$defs/__schema1"
         },

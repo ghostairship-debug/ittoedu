@@ -840,16 +840,34 @@ export class DelegationJobService {
   }
 
   private async snapshotArtifact(jobId: string, copyRoot: string, name: string, allowEmpty = false): Promise<DelegationJobArtifact> {
-    const source = await fs.realpath(path.join(copyRoot, ...name.split('/')))
-    if (!inside(copyRoot, source)) throw new DelegationJobError('artifact-outside', '委派成果离开批准副本')
-    const stat = await fs.stat(source)
-    if (!stat.isFile() || !stat.size && !allowEmpty) throw new DelegationJobError('artifact-invalid', '委派成果为空或类型无效')
-    const bytes = await fs.readFile(source)
-    if (bytes.byteLength !== stat.size) throw new DelegationJobError('artifact-changed', '委派成果读取期间发生变化')
+    let bytes: Buffer
+    try {
+      const source = await fs.realpath(path.join(copyRoot, ...name.split('/')))
+      if (!inside(copyRoot, source)) throw new DelegationJobError('artifact-outside', '委派成果离开批准副本')
+      const stat = await fs.stat(source)
+      if (!stat.isFile() || !stat.size && !allowEmpty) throw new DelegationJobError('artifact-invalid', '委派成果为空或类型无效')
+      bytes = await fs.readFile(source)
+      if (bytes.byteLength !== stat.size) throw new DelegationJobError('artifact-changed', '委派成果读取期间发生变化')
+    } catch (error) {
+      if (['ENOENT', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code ?? ''))
+        throw new DelegationJobError('artifact-missing', `未找到${allowEmpty ? '成果依赖' : '声明成果'}文件“${name}”，无法封存。outputs 必须填写子任务实际保存的相对文件路径；可检查或续接原子任务补全。`)
+      throw error
+    }
     const output = path.join(this.folder(jobId), 'artifacts', digest(name))
     await fs.mkdir(path.dirname(output), { recursive: true, mode: 0o700 })
     await fs.writeFile(output, bytes, { flag: 'wx', mode: 0o600 })
     return { name, digest: digest(bytes), byteLength: bytes.byteLength }
+  }
+
+  /** Executor facts survive a later artifact failure; they do not make the job ready. */
+  private recordExecutionResult(job: Stored, result: DelegationExecutionResult): void {
+    job.account = result.account; job.cliVersion = result.cliVersion; job.threadId = result.threadId
+    if (result.configuredModel) job.configuredModel = result.configuredModel
+    if (result.configuredSpeed) job.configuredSpeed = result.configuredSpeed
+    job.actualModel = result.actualModel; job.connectionId = result.connectionId; job.usage = result.usage
+    job.requestId = result.requestId; job.candidateComplete = result.candidateComplete
+    if (result.childRunId !== undefined) job.childRunId = result.childRunId
+    job.exitCode = result.exitCode; job.summary = result.summary?.slice(0, 8000)
   }
 
   private async execute(jobId: string, input: DelegationJobInput, active: Active, prepare: TaskPreparation, execute: TaskExecution): Promise<void> {
@@ -888,12 +906,7 @@ export class DelegationJobService {
         }
       }
       await this.update(jobId, job => {
-        job.account = result!.account; job.cliVersion = result!.cliVersion; job.threadId = result!.threadId
-        if (result!.configuredModel) job.configuredModel = result!.configuredModel
-        if (result!.configuredSpeed) job.configuredSpeed = result!.configuredSpeed
-        job.actualModel = result!.actualModel; job.connectionId = result!.connectionId; job.usage = result!.usage
-        job.requestId = result!.requestId; job.candidateComplete = result!.candidateComplete; job.childRunId = result!.childRunId
-        job.exitCode = result!.exitCode; job.summary = result!.summary?.slice(0, 8000)
+        this.recordExecutionResult(job, result!)
         job.reason = result!.reason.slice(0, 1000); job.artifacts = artifacts
         if (result!.reason.length > 1000) job.logs = [...job.logs, { cursor: ++job.nextLogCursor,
           time: Date.now(), kind: 'system' as const, message: result!.reason }]
@@ -912,6 +925,7 @@ export class DelegationJobService {
       const message = active.kind === 'native' && !executionStarted && !active.controller.signal.aborted
         ? `原生子任务准备失败，尚未启动子运行：${detail}` : detail
       await this.update(jobId, job => {
+        if (result) this.recordExecutionResult(job, result)
         job.stopped ||= active.controller.signal.aborted
         job.status = active.controller.signal.aborted
           ? !executionStarted || result?.status === 'verified' || result?.status === 'cancelled' ? 'cancelled' : 'unknown'
