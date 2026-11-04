@@ -1,5 +1,4 @@
 import { test, expect, type ElectronApplication, type Page } from '@playwright/test'
-import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
@@ -54,16 +53,14 @@ test('actual model uses the selected Word image reference, changes only its alte
     originalInlineDrawingCount: 1, expectedInlineDrawingCount: 1, originalFloatingDrawingCount: 1, expectedFloatingDrawingCount: 1,
     onlyMainPartChanged: true, imageMediaUnchanged: true, imagePositionUnchanged: true,
   }
-  const key = process.env.TEAMOROUTER_API_KEY || execFileSync('powershell.exe', ['-NoProfile', '-Command', "[Environment]::GetEnvironmentVariable('TEAMOROUTER_API_KEY','User')"], { encoding: 'utf8' }).trim()
-  if (!key) throw new Error('Authorized test provider credential unavailable')
   const facts: Record<string, unknown> = { directory, workspace, file, source, sourceSha256: fixedSourceHash, sourceReceipt: receiptPath, sourceReceiptSha256: fixedReceiptHash,
-    provider: 'teamorouter', model: 'deepseek-flash', prompt, expected, runs: [], status: 'running', phase: 'launch', modelRequestSent: false }
-  const redact = (value: unknown) => JSON.stringify(value, (_name, value: unknown) => typeof value === 'string' ? value.split(key).join('[REDACTED]') : value, 2)
+    provider: 'openai', model: 'gpt-6-luna', oauth: true, reasoningEffort: 'low', prompt, expected, runs: [], status: 'running', phase: 'launch', modelRequestSent: false }
+  const redact = (value: unknown) => JSON.stringify(value, null, 2)
   const evidencePath = join(directory, 'model-evidence.json'), persist = () => writeFileSync(evidencePath, redact(facts) + '\n', 'utf8')
   const launch = async () => {
     const names = ['TEAMOROUTER_API_KEY', 'DEEPSEEK_API_KEY', 'ELECTRON_RUN_AS_NODE'], withheld = names.map(name => [name, process.env[name]] as const)
     for (const name of names) delete process.env[name]
-    try { return await launchM20(fixture, { visible: true }) }
+    try { return await launchM20(fixture, { visible: true, oauthEffort: 'low' }) }
     finally { for (const [name, value] of withheld) if (value !== undefined) process.env[name] = value }
   }
   let app: ElectronApplication | undefined, page: Page | undefined, settingsClosed = false, runId = ''
@@ -123,7 +120,7 @@ test('actual model uses the selected Word image reference, changes only its alte
   try {
     persist(); ({ app, page } = await launch()); page.on('pageerror', error => errors.push(error.message))
     const runtime = await runtimeIdentity(app); facts.runtime = runtime; expect(runtime.buildInfo.buildId).not.toBe('source-unbuilt'); persist()
-    await configureActualOfficeModel(page, key); settingsClosed = true
+    facts.modelConfiguration = await configureActualOfficeModel(page, 'low'); settingsClosed = true
     await chooseM20Workspace(app, page, workspace)
     const assistant = page.getByRole('region', { name: '创作助手', exact: true })
     await assistant.getByRole('button', { name: /^权限：/ }).click(); await assistant.getByRole('menuitemradio', { name: /^完全访问（工作空间）/ }).click()
@@ -154,7 +151,9 @@ test('actual model uses the selected Word image reference, changes only its alte
     const run: ExecutionRunRecord | undefined = await captureRun()
     if (!run) throw new Error('Actual model run receipt missing')
     expect(run.status).toBe('completed'); expect(run.input.permission).toBe('workspace'); expect(run.requests.length).toBeGreaterThan(0)
-    expect(run.input.selection.connection.provider).toBe('teamorouter'); expect(run.input.selection.model).toBe('deepseek-flash')
+    expect(run.input.selection.connection).toMatchObject({ provider: 'openai', protocol: 'chatgpt-responses', auth: { kind: 'oauth' } }); expect(run.input.selection.model).toBe('gpt-6-luna')
+    expect(run.input.selection.parameters).toEqual({ reasoning: { effort: 'low' } })
+    expect(run.requests.every(request => !request.actualModel || /^gpt-6-luna(?:-|$)/.test(request.actualModel))).toBe(true)
     const context = run.input.fileContext, reference = context?.references.find(reference => resolve(reference.path) === file)
     expect(reference).toMatchObject({ scope: 'object', pinned: true, fileVersion: before.binding.fileVersion, bindingVersion: before.binding.bindingVersion,
       focus: { image: 1, paragraph: 5, part: imagePart, imageName } })
@@ -220,8 +219,8 @@ test('actual model uses the selected Word image reference, changes only its alte
     await m20Evidence(info, fixture, page, JSON.parse(redact(facts)) as Record<string, unknown>)
   } catch (error) {
     await captureRun().catch(() => undefined)
-    const safe = new Error((error instanceof Error ? error.message : String(error)).split(key).join('[REDACTED]'))
-    facts.status = 'failed'; facts.failure = safe.message; facts.failureStack = (error instanceof Error ? error.stack : String(error))?.split(key).join('[REDACTED]'); facts.errors = errors.map(error => error.split(key).join('[REDACTED]')); facts.sourceUnchanged = hash(readFileSync(source)) === fixedSourceHash; persist()
+    const safe = new Error(error instanceof Error ? error.message : String(error))
+    facts.status = 'failed'; facts.failure = safe.message; facts.failureStack = error instanceof Error ? error.stack : String(error); facts.errors = errors; facts.sourceUnchanged = hash(readFileSync(source)) === fixedSourceHash; persist()
     if (page && settingsClosed) await m20Evidence(info, fixture, page, JSON.parse(redact(facts)) as Record<string, unknown>, safe)
     await info.attach('Word image actual model evidence (redacted)', { path: evidencePath, contentType: 'application/json' })
     throw safe

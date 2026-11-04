@@ -1,5 +1,4 @@
 import { test, expect, type ElectronApplication, type Frame, type Locator, type Page } from '@playwright/test'
-import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
@@ -14,8 +13,8 @@ import type { ExecutionRunRecord } from '../../src/shared/workbench/execution'
 import { configureActualOfficeModel } from './helpers/actualOfficeModel'
 import { launchM20, chooseM20Workspace, m20Row, closeM20 } from './helpers/g20M20Harness'
 
-// The real credential is entered through the settings UI. Never retain a trace,
-// video, automatic failure screenshot or environment dump around that step.
+// Existing OAuth credentials stay in their owner; isolated roles select Luna High.
+// Never retain credential material, automatic traces or environment dumps.
 test.use({ trace: 'off', video: 'off', screenshot: 'off' })
 const sourceName = '用水.csv', outputName = '校园节水行动.glx', sourceNoteName = '来源说明.md'
 const sourceRows = [
@@ -110,7 +109,7 @@ async function readAuthor(page: Page, id: string) {
     const hash = async (bytes: Uint8Array) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', Uint8Array.from(bytes)))].map(value => value.toString(16).padStart(2, '0')).join('')
     const assets = Object.fromEntries(await Promise.all(Object.entries(snapshot.model.resources.assets).map(async ([id, bytes]) => [id, await hash(bytes)])))
     const components = Object.fromEntries(await Promise.all(Object.entries(snapshot.model.resources.components).map(async ([id, files]) => [id, Object.fromEntries(await Promise.all(Object.entries(files).map(async ([name, bytes]) => [name, await hash(bytes)])))])))
-    return { project: snapshot.model.project, resources: { assets, components }, revision: snapshot.revision, dirty: snapshot.dirty }
+    return { project: snapshot.model.project, resources: { assets, components }, revision: snapshot.revision, dirty: snapshot.dirty, saving: snapshot.saving }
   }, id)
 }
 async function runtimeIdentity(app: ElectronApplication) {
@@ -171,8 +170,6 @@ async function clickAuthored(page: Page, frame: Frame, locator: Locator) {
 test('G15 actual main assistant creates a weighted water-saving GLX and survives GUI save, real interaction and a cold PID', async ({}, info) => {
   test.skip(process.platform !== 'win32' || process.env.GUOLING_G15_REAL_API !== '1', 'Explicit actual-provider acceptance')
   test.setTimeout(1200000)
-  const key = process.env.TEAMOROUTER_API_KEY || execFileSync('powershell.exe', ['-NoProfile', '-Command', "[Environment]::GetEnvironmentVariable('TEAMOROUTER_API_KEY','User')"], { encoding: 'utf8' }).trim()
-  if (!key) throw new Error('Authorized test provider credential unavailable')
   const base = resolve('output/office-complete-20261104/G15'); mkdirSync(base, { recursive: true })
   const resume = process.env.GUOLING_G15_RESUME_DIRECTORY?.trim(), followup = process.env.GUOLING_G15_FOLLOWUP?.trim()
   if (resume && !followup) throw new Error('A retained G15 workspace requires an explicit real user follow-up instruction')
@@ -182,14 +179,14 @@ test('G15 actual main assistant creates a weighted water-saving GLX and survives
   expect(readFileSync(sourcePath)).toEqual(Buffer.from(csv, 'utf8'))
   const sourceHash = sha256(readFileSync(sourcePath)), attempt = mkdtempSync(join(directory, 'attempt-')), prompt = followup ?? instruction
   const facts: Record<string, any> = { status: 'running', phase: 'configure', directory, attempt, workspace, filename, sourcePath, sourceSha256: sourceHash, fictionalData: true,
-    oracle: { before: 9000, after: 7740, saved: 1260, rate: 14, incorrectUnweightedMean: 15 }, prompt, provider: 'teamorouter', model: 'deepseek-flash',
+    oracle: { before: 9000, after: 7740, saved: 1260, rate: 14, incorrectUnweightedMean: 15 }, prompt, provider: 'openai', model: 'gpt-6-luna', oauth: true, reasoningEffort: 'high',
     visualAssessment: { status: 'pending-human-review', score: null }, runs: [], screenshots: [], pids: [], errors: [] }
-  const redact = (value: unknown) => JSON.stringify(value, (_key, value) => typeof value === 'string' ? value.split(key).join('[REDACTED]') : value, 2)
+  const redact = (value: unknown) => JSON.stringify(value, null, 2)
   const persist = () => writeFileSync(join(attempt, 'evidence.json'), redact(facts) + '\n', 'utf8')
   const launch = async () => {
     const names = ['TEAMOROUTER_API_KEY', 'DEEPSEEK_API_KEY', 'ELECTRON_RUN_AS_NODE'], withheld = names.map(name => [name, process.env[name]] as const)
     for (const name of names) delete process.env[name]
-    try { return await launchM20({ directory, workspace, profile }, { visible: true }) }
+    try { return await launchM20({ directory, workspace, profile }, { visible: true, oauthEffort: 'high' }) }
     finally { for (const [name, value] of withheld) if (value !== undefined) process.env[name] = value }
   }
   let app: ElectronApplication | undefined, page: Page | undefined, settingsClosed = false, runId = ''
@@ -199,7 +196,7 @@ test('G15 actual main assistant creates a weighted water-saving GLX and survives
     const records = await page.evaluate(async ids => Promise.all(ids.map(id => window.desktopAPI.execution!.run(id))), ids)
     facts.runs = records.filter((run): run is ExecutionRunRecord => !!run).map(run => ({ runId: run.runId, delegatedBy: run.delegatedBy, status: run.status, createdAt: run.createdAt, updatedAt: run.updatedAt, elapsedMs: run.updatedAt - run.createdAt,
       input: { instruction: run.input.instruction, permission: run.input.permission, workspaceRoot: run.input.workspaceRoot, advancementMode: run.input.advancementMode, fileContext: run.input.fileContext,
-        selection: { provider: run.input.selection.connection.provider, baseURL: run.input.selection.connection.baseURL, model: run.input.selection.model } },
+        selection: { provider: run.input.selection.connection.provider, protocol: run.input.selection.connection.protocol, oauth: run.input.selection.connection.auth.kind === 'oauth', baseURL: run.input.selection.connection.baseURL, model: run.input.selection.model, parameters: run.input.selection.parameters } },
       requests: run.requests, tools: run.tools.map(tool => ({ callId: tool.callId, requestId: tool.requestId, name: tool.call.name, input: tool.call.input, state: tool.state, receiptTime: tool.receiptTime, result: tool.result })), failure: run.failure,
       finalMessages: run.messages.filter(message => message.role === 'assistant' && typeof message.content === 'string').slice(-2).map(message => message.content) }))
     facts.events = await page.evaluate(() => (window as any).__g15RunEvents ?? []); persist()
@@ -207,13 +204,13 @@ test('G15 actual main assistant creates a weighted water-saving GLX and survives
   try {
     persist(); ({ app, page } = await launch()); facts.pids.push(app.process().pid); page.on('pageerror', error => facts.errors.push(error.message))
     facts.runtime = await runtimeIdentity(app); expect(facts.runtime.buildInfo.buildId).not.toBe('source-unbuilt'); expect(resolve(facts.runtime.userData).toLowerCase()).toBe(resolve(profile).toLowerCase()); persist()
-    await configureActualOfficeModel(page, key); settingsClosed = true; await chooseM20Workspace(app, page, workspace)
+    facts.modelConfiguration = await configureActualOfficeModel(page, 'high'); settingsClosed = true; await chooseM20Workspace(app, page, workspace)
     const assistant = page.getByRole('region', { name: '创作助手', exact: true })
     await assistant.getByRole('button', { name: /^权限：/ }).click(); await assistant.getByRole('menuitemradio', { name: /^完全访问（工作空间）/ }).click()
     facts.permissionSelection = await assistant.getByRole('button', { name: /^权限：/ }).getAttribute('aria-label'); persist()
     await page.evaluate(() => { (window as any).__g15RunUnsubscribe?.(); (window as any).__g15RunEvents = []; (window as any).__g15RunUnsubscribe = window.desktopAPI.execution!.subscribe(event => (window as any).__g15RunEvents.push({ runId: event.runId, conversationId: event.conversationId, type: event.type, time: event.time })) })
     facts.phase = 'main-assistant-real-request'; facts.startedAt = new Date().toISOString(); persist()
-    await page.getByLabel('给创作助手发消息', { exact: true }).fill(prompt); await page.getByRole('button', { name: '发送', exact: true }).click()
+    await assistant.getByRole('textbox', { name: '给果铃AI发消息', exact: true }).fill(prompt); await assistant.getByRole('button', { name: '发送', exact: true }).click()
     await expect.poll(async () => runId = await page!.evaluate(() => (window as any).__g15RunEvents.find((event: any) => event.runId)?.runId ?? ''), { timeout: 45000 }).not.toBe('')
     facts.runId = runId; persist()
     try {
@@ -223,9 +220,10 @@ test('G15 actual main assistant creates a weighted water-saving GLX and survives
     const main = facts.runs.find((run: any) => run.runId === runId), tools = facts.runs.flatMap((run: any) => run.tools)
     expect.soft(main?.status, 'main assistant terminal status; retain any partial artifacts for a real follow-up').toBe('completed')
     expect.soft(main?.input.permission).toBe('workspace'); expect.soft(main?.input.fileContext?.officeCard).toBeUndefined()
-    expect.soft(facts.runs.every((run: any) => run.input.selection.provider === 'teamorouter' && run.input.selection.baseURL === 'https://api.teamorouter.com/v1')).toBe(true)
+    expect(facts.runs.every((run: any) => run.input.selection.provider === 'openai' && run.input.selection.protocol === 'chatgpt-responses' && run.input.selection.oauth === true && run.input.selection.model === 'gpt-6-luna')).toBe(true)
+    expect(main.input.selection.parameters).toEqual({ reasoning: { effort: 'high' } })
     expect.soft(facts.runs.flatMap((run: any) => run.requests).length).toBeGreaterThan(0)
-    expect.soft(facts.runs.flatMap((run: any) => run.requests).every((request: any) => !request.selection || request.selection.provider === 'teamorouter')).toBe(true)
+    expect(facts.runs.flatMap((run: any) => run.requests).every((request: any) => (!request.selection || request.selection.provider === 'openai' && request.selection.model === 'gpt-6-luna') && (!request.actualModel || /^gpt-6-luna(?:-|$)/.test(request.actualModel)))).toBe(true)
     expect.soft(tools.some((tool: any) => tool.name === 'skills.read' && tool.result?.kind === 'read')).toBe(true)
     expect.soft(tools.some((tool: any) => tool.name === 'file.read' && JSON.stringify(tool.input).includes(sourceName) && tool.result?.kind === 'read')).toBe(true)
     expect.soft(tools.some((tool: any) => tool.name === 'compute.run' && tool.result?.kind === 'read')).toBe(true)
@@ -241,6 +239,7 @@ test('G15 actual main assistant creates a weighted water-saving GLX and survives
     expect.soft(tools.filter((tool: any) => ['image.generate', 'image.edit', 'local.run', 'delegate.start', 'delegate.agent', 'delegate.readonly', 'delegate.resume', 'ask_user'].includes(tool.name))).toHaveLength(0)
     expect(readFileSync(sourcePath)).toEqual(Buffer.from(csv, 'utf8')); expect(existsSync(filename), 'the actual model must create the requested GLX; the harness never authors a replacement').toBe(true)
     const archive = openCourseProjectArchive(new Uint8Array(readFileSync(filename))), native = nativeFacts(archive.project)
+    writeFileSync(join(attempt, 'generated-original.glx'), readFileSync(filename))
     facts.generated = { bytes: statSync(filename).size, sha256: sha256(readFileSync(filename)), project: archive.project, resources: resourceHashes(archive.resources), native }; persist()
     facts.phase = 'gui-open-and-page-capture'
     await m20Row(page, outputName).dblclick()
@@ -259,8 +258,26 @@ test('G15 actual main assistant creates a weighted water-saving GLX and survives
     await goPage(archive.project.rootIds[1])
     for (const [kind, id] of [['chart', required.chartId], ['table', required.tableId]]) await expect.poll(async () => !!await visibleInFrames(page!, `svg[data-native-${kind}-id="${id}"]`), { timeout: 15000 }).toBe(true)
     facts.phase = 'gui-save'
-    await editor().getByRole('button', { name: '保存', exact: true }).click(); await expect.poll(async () => (await author()).dirty).toBe(false)
+    // A clean document is already dirty=false before its explicit Save starts.
+    // Observe that real writer's terminal receipt before freezing disk bytes.
+    await app.evaluate(({ app }, id) => {
+      const load = process.getBuiltinModule('node:module').createRequire(`${app.getAppPath()}/package.json`)
+      const owner = load('./dist-electron/main/workbench/documentHost.js').documentHost()
+      ;(globalThis as any).__g15SaveFacts = []
+      ;(globalThis as any).__g15SaveUnsubscribe?.()
+      ;(globalThis as any).__g15SaveUnsubscribe = owner.subscribeSaves((fact: any) => {
+        if (fact.documentId === id) (globalThis as any).__g15SaveFacts.push(structuredClone(fact))
+      })
+    }, documentId!)
+    await editor().getByRole('button', { name: '保存', exact: true }).click()
+    await expect.poll(async () => app!.evaluate(() => (globalThis as any).__g15SaveFacts.findLast((fact: any) => fact.status === 'saved' || fact.status === 'failed')?.status ?? null)).not.toBeNull()
+    facts.guiSaveFacts = await app.evaluate(() => (globalThis as any).__g15SaveFacts)
+    expect(facts.guiSaveFacts.map((fact: any) => fact.status)).toEqual(['saving', 'saved'])
+    expect(facts.guiSaveFacts.at(-1)?.status).toBe('saved')
+    expect(facts.guiSaveFacts[1].saveId).toBe(facts.guiSaveFacts[0].saveId)
+    await expect.poll(async () => { const state = await author(); return !state.dirty && !state.saving }).toBe(true)
     const hot = await author(), savedBytes = readFileSync(filename), saved = openCourseProjectArchive(new Uint8Array(savedBytes))
+    writeFileSync(join(attempt, 'explicitly-saved.glx'), savedBytes)
     expect(hot.project).toEqual(saved.project); expect(hot.resources).toEqual(resourceHashes(saved.resources))
     facts.saved = { sha256: sha256(savedBytes), bytes: savedBytes.length, revision: hot.revision, dirty: hot.dirty, native: nativeFacts(saved.project), resources: resourceHashes(saved.resources) }; persist()
     const exercise = async (phase: string) => {
@@ -279,6 +296,8 @@ test('G15 actual main assistant creates a weighted water-saving GLX and survives
       facts[`${phase}Interaction`] = { actualPointer: true, pointerChain, beforeFeedback, feedback: text }; persist()
       await chrome.getByRole('button', { name: '编辑', exact: true }).click()
       const after = await author(); expect(after.project).toEqual(hot.project); expect(after.revision).toBe(hot.revision); expect(after.dirty).toBe(false); expect(after.resources).toEqual(hot.resources)
+      writeFileSync(join(attempt, `${phase}-after-interaction.glx`), readFileSync(filename))
+      expect(await app!.evaluate(() => (globalThis as any).__g15SaveFacts)).toEqual(facts.guiSaveFacts)
       expect(sha256(readFileSync(filename))).toBe(facts.saved.sha256)
     }
     facts.phase = 'hot-real-interaction'; await exercise('hot')

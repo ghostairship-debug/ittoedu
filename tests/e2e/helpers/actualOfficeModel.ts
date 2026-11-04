@@ -1,26 +1,20 @@
 import { expect, type Page } from '@playwright/test'
+import type { LunaAcceptanceEffort } from './oauthLunaLaunch'
 
 const terminal = new Set(['completed', 'partial', 'failed', 'stopped', 'interrupted'])
-export async function configureActualOfficeModel(page: Page, key: string) {
-  await page.getByRole('button', { name: '切换模型', exact: true }).click()
-  await page.getByRole('button', { name: '管理模型与连接…', exact: true }).click()
-  await page.getByText('连接详情', { exact: true }).click()
-  await page.getByLabel('供应商标识', { exact: true }).fill('teamorouter')
-  await page.getByLabel('账号标识', { exact: true }).fill('office-professional-acceptance')
-  await page.getByLabel('API 地址', { exact: true }).fill('https://api.teamorouter.com/v1')
-  await page.getByLabel('API Key', { exact: true }).fill(key)
-  await page.getByRole('button', { name: '保存连接', exact: true }).click()
-  await expect(page.getByRole('status').filter({ hasText: '连接设置已保存' })).toBeVisible()
+export async function configureActualOfficeModel(page: Page, effort: LunaAcceptanceEffort = 'low') {
   const settings = await page.evaluate(() => window.desktopAPI.executionSettings!.read())
-  const connection = settings.connections.find(entry => entry.connection.accountId === 'office-professional-acceptance')!
+  const selection = settings.profile.roles.conversation
+  expect(selection?.model, 'GPT-6 Luna is mandatory; there is no alternate provider fallback').toBe('gpt-6-luna')
+  expect(selection?.parameters).toEqual({ reasoning: { effort } })
+  const connection = settings.connections.find(entry => entry.connection.id === selection?.connectionId)!
   expect(connection.hasCredential).toBe(true)
-  await page.getByRole('button', { name: '读取模型目录', exact: true }).click()
-  await page.getByLabel('主力模型连接', { exact: true }).selectOption(connection.connection.id)
-  await expect(page.getByLabel('主力模型', { exact: true }).locator('option[value="deepseek-flash"]')).toHaveCount(1, { timeout: 45000 })
-  await page.getByLabel('主力模型', { exact: true }).selectOption('deepseek-flash')
-  await page.getByRole('button', { name: '保存模型角色', exact: true }).click()
-  await expect(page.getByRole('status').filter({ hasText: '模型角色已保存' })).toBeVisible()
-  await page.getByRole('button', { name: '关闭模型连接设置', exact: true }).click()
+  expect(connection.revoked).toBe(false)
+  expect(connection.connection).toMatchObject({ provider: 'openai', protocol: 'chatgpt-responses', auth: { kind: 'oauth' } })
+  const catalog = await page.evaluate(({ id, revision }) => window.desktopAPI.executionSettings!.discoverModels(id, revision), connection.connection)
+  expect(catalog.models.some(model => model.id === 'gpt-6-luna')).toBe(true)
+  return { provider: 'openai', model: 'gpt-6-luna', protocol: 'chatgpt-responses', oauth: true, effort, catalogSource: catalog.source,
+    connectionId: connection.connection.id, connectionRevision: connection.connection.revision, isolatedRoleOverride: true }
 }
 export async function runActualOfficeCard(page: Page, prompt: string, expectedTool: string, facts: Record<string, any>, persist: () => void) {
     await page.evaluate(() => {
@@ -43,6 +37,8 @@ export async function runActualOfficeCard(page: Page, prompt: string, expectedTo
       Object.assign(evidence, { status: run?.status, input: run?.input, tools: run?.tools.map(tool => ({ name: tool.call.name, input: tool.call.input, state: tool.state, result: tool.result })), requests: run?.requests, failure: run?.failure, finishedAt: new Date().toISOString() }); persist()
     }
     expect(evidence.status).toBe('completed')
+    expect(evidence.input.selection).toMatchObject({ model: 'gpt-6-luna', connection: { provider: 'openai', protocol: 'chatgpt-responses', auth: { kind: 'oauth' } } })
+    expect(evidence.requests.every((request: any) => !request.actualModel || /^gpt-6-luna(?:-|$)/.test(request.actualModel))).toBe(true)
     expect(evidence.input.permission).toBe('workspace')
     expect(evidence.input.fileContext.officeCard.restrictToSelection).toBe(false)
     expect(evidence.tools.some((tool: any) => tool.name === expectedTool && tool.result?.kind === 'read')).toBe(true)

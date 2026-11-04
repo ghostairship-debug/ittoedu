@@ -2,8 +2,10 @@ import { _electron as electron, expect, type ElectronApplication, type Page, typ
 import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { BACKGROUND_E2E_ENV } from '../../../src/main/windowVisibility'
+import { oauthLunaLaunch, type LunaAcceptanceEffort } from './oauthLunaLaunch'
 
 const root = resolve(__dirname, '../../..')
+const oauthApplications = new WeakSet<ElectronApplication>()
 
 export function m20Fixture() {
   const base = join(root, 'output/g20/m20/files'); mkdirSync(base, { recursive: true })
@@ -12,15 +14,18 @@ export function m20Fixture() {
   return { directory, workspace, profile: join(directory, 'profile') }
 }
 
-export async function launchM20(fixture: ReturnType<typeof m20Fixture>, options?: { visible?: boolean }) {
+export async function launchM20(fixture: ReturnType<typeof m20Fixture>, options?: { visible?: boolean; oauthEffort?: LunaAcceptanceEffort }) {
   const packagedPath = process.env.COURSEWARE_E2E_PACKAGED_EXECUTABLE?.trim()
   const executablePath = packagedPath ? resolve(packagedPath) : undefined
   if (executablePath && !existsSync(executablePath)) throw new Error(`Packaged executable does not exist: ${executablePath}`)
+  if (executablePath && options?.oauthEffort) throw new Error('OAuth owner bootstrap is a source acceptance setup; packaged UI must use the ordinary executable launch')
+  const oauth = options?.oauthEffort ? oauthLunaLaunch(root, fixture.directory, fixture.profile, options.oauthEffort) : undefined
   const env = Object.fromEntries(Object.entries(process.env)
     .filter((entry): entry is [string, string] => typeof entry[1] === 'string'))
   // Packaged acceptance runs on-screen; an off-screen Windows compositor can
   // stall screenshot capture while the actual document is already ready.
   Object.assign(env, { VITE_DEV_SERVER_URL: '', [BACKGROUND_E2E_ENV]: executablePath || options?.visible ? '0' : '1' })
+  if (oauth) for (const name of ['TEAMOROUTER_API_KEY', 'DEEPSEEK_API_KEY', 'OPENAI_API_KEY']) delete env[name]
   if (executablePath) {
     delete env.ELECTRON_RUN_AS_NODE
     // As in the existing portability consumer, prove packaged resources work
@@ -28,8 +33,9 @@ export async function launchM20(fixture: ReturnType<typeof m20Fixture>, options?
     env.COURSEWARE_COMPONENTS_DIR = join(fixture.directory, 'missing-packaged-components')
   }
   const app = await electron.launch({ cwd: executablePath ? fixture.directory : root,
-    args: [...(executablePath ? [] : ['.']), `--user-data-dir=${fixture.profile}`], env,
+    args: oauth?.args ?? [...(executablePath ? [] : ['.']), `--user-data-dir=${fixture.profile}`], env,
     ...(executablePath ? { executablePath, timeout: 45_000 } : {}) })
+  if (oauth) oauthApplications.add(app)
   let page: Page
   try {
     page = await app.firstWindow(executablePath ? { timeout: 45_000 } : undefined)
@@ -93,6 +99,14 @@ export async function m20Evidence(info: TestInfo, fixture: ReturnType<typeof m20
 }
 
 export async function closeM20(app: ElectronApplication) {
+  let ownerError: unknown
+  if (oauthApplications.has(app)) try {
+    await app.evaluate(async () => {
+      const verify = (globalThis as typeof globalThis & { __guolingVerifyOAuthAcceptanceOwner?: () => Promise<unknown> }).__guolingVerifyOAuthAcceptanceOwner
+      if (verify) await verify()
+    })
+  } catch (error) { if (app.process().exitCode === null) ownerError = error }
   await app.evaluate(({ app, BrowserWindow }) => { BrowserWindow.getAllWindows().forEach(window => window.destroy()); app.exit(0) }).catch(() => undefined)
   await app.close().catch(() => undefined)
+  if (ownerError) throw ownerError
 }

@@ -1,5 +1,4 @@
 import { test, expect } from '@playwright/test'
-import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
@@ -35,16 +34,15 @@ function canonical(node: Node): unknown {
 for (const format of ['docx', 'xlsx'] as const) test(`actual model extension ${format}: ${format === 'docx' ? 'native comment after manual page furniture' : 'COUNTIF with human and AI dependencies'}`, async ({}, info) => {
   test.skip(process.platform !== 'win32' || process.env.GUOLING_OFFICE_REAL_API !== '1')
   test.setTimeout(600000)
-  const key = process.env.TEAMOROUTER_API_KEY || execFileSync('powershell.exe', ['-NoProfile', '-Command', "[Environment]::GetEnvironmentVariable('TEAMOROUTER_API_KEY','User')"], { encoding: 'utf8' }).trim()
-  if (!key) throw new Error('Authorized test provider credential unavailable')
   const root = resolve('output/office-complete-20261104/actual-model-extended'); mkdirSync(root, { recursive: true })
   const directory = mkdtempSync(join(root, format + '-')), workspace = join(directory, 'workspace'); mkdirSync(workspace)
   const f = { directory, workspace, profile: join(directory, 'profile') }, name = format === 'docx' ? '批注复核.docx' : '条件统计预算.xlsx', file = join(workspace, name)
   copyFileSync(resolve(sources[format]), file)
   const original = readFileSync(file), originalParts = unzipSync(original)
-  const facts: Record<string, any> = { directory, workspace, file, format, source: resolve(sources[format]), sourceSha256: createHash('sha256').update(original).digest('hex'), status: 'running', phase: 'launch', provider: 'teamorouter', model: 'deepseek-flash', runs: [] }
+  const effort = format === 'docx' ? 'medium' : 'low'
+  const facts: Record<string, any> = { directory, workspace, file, format, source: resolve(sources[format]), sourceSha256: createHash('sha256').update(original).digest('hex'), status: 'running', phase: 'launch', provider: 'openai', model: 'gpt-6-luna', oauth: true, reasoningEffort: effort, runs: [] }
   const persist = () => writeFileSync(join(directory, 'model-evidence.json'), JSON.stringify(facts, null, 2))
-  let { app, page } = await launchM20(f, { visible: true }); page.setDefaultTimeout(20000)
+  let { app, page } = await launchM20(f, { visible: true, oauthEffort: effort }); page.setDefaultTimeout(20000)
   const errors: string[] = []; page.on('pageerror', error => errors.push(error.message))
   const snapshot = async () => {
     const result = await page.evaluate(async path => window.desktopAPI.officeDocument!({ type: 'office-document.open', path, draft: true }), file)
@@ -58,7 +56,7 @@ for (const format of ['docx', 'xlsx'] as const) test(`actual model extension ${f
       const fs = process.getBuiltinModule('node:fs'), path = process.getBuiltinModule('node:path')
       return { pid: process.pid, packaged: app.isPackaged, execPath: process.execPath, appPath: app.getAppPath(), userData: app.getPath('userData'), buildInfo: JSON.parse(fs.readFileSync(path.join(app.getAppPath(), 'dist-electron/main/build-info.json'), 'utf8')) }
     }); persist()
-    await configureActualOfficeModel(page, key); await chooseM20Workspace(app, page, workspace)
+    facts.modelConfiguration = await configureActualOfficeModel(page, effort); await chooseM20Workspace(app, page, workspace)
     const assistant = page.getByRole('region', { name: '创作助手', exact: true })
     await assistant.getByRole('button', { name: /^权限：/ }).click(); await assistant.getByRole('menuitemradio', { name: /^完全访问（工作空间）/ }).click()
     await m20Row(page, name).dblclick()
@@ -121,6 +119,6 @@ for (const format of ['docx', 'xlsx'] as const) test(`actual model extension ${f
     await expect.poll(async () => (await snapshot()).inspection).toEqual(saved.inspection)
     expect((await snapshot()).history.undoDepth).toBeGreaterThan(0); expect(readFileSync(file)).toEqual(bytes); expect(errors).toEqual([])
     facts.status = 'passed'; facts.phase = 'complete'; facts.errors = errors; persist(); await m20Evidence(info, f, page, facts)
-  } catch (error) { const safe = new Error((error instanceof Error ? error.message : String(error)).replaceAll(key, '[redacted]')); facts.status = 'failed'; facts.failure = safe.message; facts.errors = errors.map(value => value.replaceAll(key, '[redacted]')); persist(); await m20Evidence(info, f, page, facts, safe); throw safe }
+  } catch (error) { const safe = new Error(error instanceof Error ? error.message : String(error)); facts.status = 'failed'; facts.failure = safe.message; facts.errors = errors; persist(); await m20Evidence(info, f, page, facts, safe); throw safe }
   finally { await closeM20(app) }
 })

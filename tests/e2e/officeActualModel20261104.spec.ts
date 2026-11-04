@@ -1,11 +1,9 @@
-import { _electron as electron, test, expect, type Page, type Locator } from '@playwright/test'
-import { execFileSync } from 'node:child_process'
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { test, expect, type Page, type Locator } from '@playwright/test'
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { strFromU8, unzipSync } from 'fflate'
 import { inspectOfficeContent } from '../../src/main/workbench/office/OfficeContentService'
-import { chooseM20Workspace, m20Row, closeM20, m20Evidence } from './helpers/g20M20Harness'
-import { BACKGROUND_E2E_ENV } from '../../src/main/windowVisibility'
+import { launchM20, chooseM20Workspace, m20Row, closeM20, m20Evidence } from './helpers/g20M20Harness'
 import { expectXlsxPreservedParts } from './helpers/xlsxPreservation'
 import { configureActualOfficeModel as configure, runActualOfficeCard } from './helpers/actualOfficeModel'
 
@@ -31,22 +29,15 @@ async function selectWord(page: Page, editor: Locator) {
 for (const format of ['docx', 'xlsx', 'pptx'] as const) test(`actual model ${format}: human → AI → human → candidate → shared History → save → cold process`, async ({}, info) => {
   test.skip(process.platform !== 'win32' || process.env.GUOLING_OFFICE_REAL_API !== '1', 'Explicit actual-provider acceptance')
   test.setTimeout(900000)
-  const key = process.env.TEAMOROUTER_API_KEY || execFileSync('powershell.exe', ['-NoProfile', '-Command', "[Environment]::GetEnvironmentVariable('TEAMOROUTER_API_KEY','User')"], { encoding: 'utf8' }).trim()
-  if (!key) throw new Error('Authorized test provider credential unavailable')
   const base = resolve('output/office-complete-20261104/actual-model'); mkdirSync(base, { recursive: true })
   const directory = mkdtempSync(join(base, format + '-')), workspace = join(directory, 'workspace'); mkdirSync(workspace)
   const f = { directory, workspace, profile: join(directory, 'profile') }, name = names[format], file = join(workspace, name)
   copyFileSync(resolve(originals[format]), file)
   writeFileSync(join(workspace, '参考要求.txt'), '本轮参考要求：Word 第一段写“AI整理年度计划”，页眉写“年度执行计划 · AI复核”；Excel Data!B2 改为25，深改新增名称 ReviewBudget=Data!$B$2 以及 F5:F10 的0至100数值验证；PPT 第一页标题写“AI阶段标题”，Revenue图表第二个数值改为97，深改将标题现有两个animEffect的cTn.dur均改为1250，保持触发关系。其他原件内容保留。', 'utf8')
   const originalBytes = readFileSync(file), originalParts = unzipSync(originalBytes)
-  const facts: Record<string, any> = { directory, workspace, file, format, status: 'running', phase: 'launch', provider: 'teamorouter', model: 'deepseek-flash', nativeOriginal: originals[format], runs: [] }
+  const facts: Record<string, any> = { directory, workspace, file, format, status: 'running', phase: 'launch', provider: 'openai', model: 'gpt-6-luna', oauth: true, reasoningEffort: 'medium', nativeOriginal: originals[format], runs: [] }
   const persist = () => writeFileSync(join(directory, 'model-evidence.json'), JSON.stringify(facts, null, 2))
-  const childEnv = Object.fromEntries(Object.entries(process.env).filter(([name, value]) => typeof value === 'string' && !['TEAMOROUTER_API_KEY', 'DEEPSEEK_API_KEY', 'ELECTRON_RUN_AS_NODE'].includes(name.toUpperCase())))
-  const executable = process.env.COURSEWARE_E2E_PACKAGED_EXECUTABLE?.trim()
-  if (executable && !existsSync(executable)) throw new Error('Requested executable absent')
-  const launch = () => electron.launch({ cwd: executable ? directory : resolve('.'), args: [...(executable ? [] : ['.']), '--user-data-dir=' + f.profile],
-    env: { ...childEnv, VITE_DEV_SERVER_URL: '', [BACKGROUND_E2E_ENV]: '0', ...(executable ? { COURSEWARE_COMPONENTS_DIR: join(directory, 'missing-components') } : {}) },
-    ...(executable ? { executablePath: resolve(executable), timeout: 45000 } : {}) })
+  const launch = async () => (await launchM20(f, { visible: true, oauthEffort: 'medium' })).app
   let app = await launch(), page = await app.firstWindow(); page.setDefaultTimeout(20000)
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(1600, 1000))
   const errors: string[] = []; page.on('pageerror', error => errors.push(error.message))
@@ -67,7 +58,7 @@ for (const format of ['docx', 'xlsx', 'pptx'] as const) test(`actual model ${for
   const sendCard = (prompt: string, expectedTool: string) => runActualOfficeCard(page, prompt, expectedTool, facts, persist)
   try {
     facts.runtime = await app.evaluate(({ app }) => ({ pid: process.pid, packaged: app.isPackaged, appPath: app.getAppPath(), execPath: process.execPath, userData: app.getPath('userData') })); persist()
-    await configure(page, key); await chooseM20Workspace(app, page, workspace)
+    facts.modelConfiguration = await configure(page, 'medium'); await chooseM20Workspace(app, page, workspace)
     const assistant = page.getByRole('region', { name: '创作助手', exact: true })
     await assistant.getByRole('button', { name: /^权限：/ }).click()
     await assistant.getByRole('menuitemradio', { name: /^完全访问（工作空间）/ }).click()
@@ -168,9 +159,9 @@ for (const format of ['docx', 'xlsx', 'pptx'] as const) test(`actual model ${for
     expect(errors).toEqual([]); facts.errors = errors; facts.status = 'passed'; facts.phase = 'complete'; persist()
     await m20Evidence(info, f, page, facts)
   } catch (error) {
-    const safe = new Error((error instanceof Error ? error.message : String(error)).replaceAll(key, '[redacted]'))
-    facts.status = 'failed'; facts.errors = errors.map(s => s.replaceAll(key, '[redacted]')); facts.failure = safe.message
-    facts.failureStack = (error instanceof Error ? error.stack : String(error))?.replaceAll(key, '[redacted]'); persist()
+    const safe = new Error(error instanceof Error ? error.message : String(error))
+    facts.status = 'failed'; facts.errors = errors; facts.failure = safe.message
+    facts.failureStack = error instanceof Error ? error.stack : String(error); persist()
     await m20Evidence(info, f, page, facts, safe); throw safe
   } finally { await closeM20(app) }
 })
