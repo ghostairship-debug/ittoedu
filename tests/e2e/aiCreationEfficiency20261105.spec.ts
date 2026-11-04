@@ -10,6 +10,7 @@ import { plainDocumentText } from '../../src/shared/document/content'
 import { resolveJobArtifactSource } from '../../src/core/tools/HostArtifactTools'
 import type { CourseProjectV10 } from '../../src/shared/contracts/component-platform/project'
 import type { ExecutionRunRecord, ExecutionModelRecord } from '../../src/shared/workbench/execution'
+import type { DocumentResources } from '../../src/shared/workbench/document'
 import { configureActualOfficeModel } from './helpers/actualOfficeModel'
 import { launchM20, chooseM20Workspace, m20Row, closeM20 } from './helpers/g20M20Harness'
 import { openM23Html } from './helpers/g20M23Harness'
@@ -97,6 +98,33 @@ function assertNative(project: CourseProjectV10) {
   }
   const table = facts.tables.find(value => facts.pages[1].ids.includes(value.id)); expect(table).toBeDefined(); assertTable(table!.rows)
   return facts
+}
+function protectedPageState(project: CourseProjectV10, resources: DocumentResources) {
+  // Include hidden descendants, attached behavior and shared definitions. A
+  // correct chart after a source edit does not prove the rest of a page survived.
+  const ids = new Set<string>(), definitions = new Set<string>(), owners = new Set<string>()
+  const implementation = (value: CourseProjectV10['definitions'][string]['implementation'] | undefined) => {
+    if (value?.kind !== 'source') return
+    if (value.workspace) owners.add(value.workspace.ownerId)
+    for (const id of [...(value.dependencies ?? []), ...Object.values(value.moduleBindings ?? {})]) definition(id)
+  }
+  const definition = (id: string) => {
+    if (definitions.has(id)) return
+    definitions.add(id); implementation(project.definitions[id]?.implementation)
+  }
+  const visit = (id: string) => {
+    if (ids.has(id)) return
+    const value = project.instances[id]; if (!value) throw new Error('Missing protected instance: ' + id)
+    ids.add(id); definition(value.definitionId); implementation(value.implementationOverride)
+    value.childIds?.forEach(visit); value.attachments?.forEach(item => visit(item.instanceId))
+  }
+  [...project.rootIds.slice(0, 2), ...project.global.underlay, ...project.global.overlay].forEach(visit)
+  const { revision: _revision, instances: _instances, definitions: _definitions, logic: _logic, ...metadata } = project
+  return { metadata,
+    instances: Object.fromEntries([...ids].sort().map(id => [id, project.instances[id]])),
+    definitions: Object.fromEntries([...definitions].sort().map(id => [id, project.definitions[id]])),
+    assets: Object.fromEntries(Object.entries(resources.assets).sort(([a], [b]) => a.localeCompare(b)).map(([id, bytes]) => [id, sha(bytes)])),
+    sources: Object.fromEntries([...owners].sort().map(id => [id, Object.fromEntries(Object.entries(resources.components[id] ?? {}).sort(([a], [b]) => a.localeCompare(b)).map(([path, bytes]) => [path, sha(bytes)]))])) }
 }
 function sum(values: Array<number | undefined>) { return values.reduce<number>((total, value) => total + (value ?? 0), 0) }
 function intervalUnion(intervals: number[][]) {
@@ -241,6 +269,19 @@ async function interaction(page: Page) {
   expect(text).toMatch(/总量|加权|权重|基数不同/); expect(text).toMatch(/平均/)
   return { actualPointer: true, before, feedback: text }
 }
+async function counterInteraction(page: Page) {
+  const first = await interaction(page)
+  expect(first.feedback.replace(/\s/g, '')).toContain('已答对次数：1')
+  const correct = (await visibleButton(page, '14%'))!
+  const feedback = correct.frame.getByRole('status').filter({ hasText: /14\s*[%％]/ }).filter({ hasText: /已答对次数[：:]/ })
+  await expect(feedback).toHaveCount(1)
+  await pointerClick(page, correct); await expect(feedback).toContainText(/已答对次数[：:]\s*2/)
+  const secondCorrect = await feedback.innerText()
+  await pointerClick(page, (await visibleButton(page, '15%'))!)
+  await pointerClick(page, (await visibleButton(page, '14%'))!)
+  await expect(feedback).toContainText(/已答对次数[：:]\s*3/)
+  return { interaction: first, secondCorrect, afterWrongThenCorrect: await feedback.innerText() }
+}
 async function subscribeSave(app: ElectronApplication, documentId: string) {
   await app.evaluate(({ app }, id) => {
     const load = process.getBuiltinModule('node:module').createRequire(app.getAppPath() + '/package.json')
@@ -318,6 +359,7 @@ for (const route of ['html', 'single', 'collaborative', 'multi'] as const) test(
   if ([replayPath, repairPath, handoffPath].filter(Boolean).length > 1) throw new Error('Choose one retained-artifact mode')
   const priorPath = repairPath ?? handoffPath ?? replayPath
   const prior = priorPath ? JSON.parse(readFileSync(resolve(priorPath), 'utf8')) : undefined
+  const replaySourceEdit = !!prior?.localSourceEdit?.artifact && !isContinuation
   if (prior && prior.route !== route) throw new Error('Replay must match the retained actual-model route')
   if (isHandoff && route === 'html') throw new Error('Native human/AI handoff requires an independently reviewed GLX creation')
   const repairPromptFile = process.env.GUOLING_AI_EFFICIENCY_REPAIR_PROMPT_FILE?.trim()
@@ -327,8 +369,8 @@ for (const route of ['html', 'single', 'collaborative', 'multi'] as const) test(
   if (!isContinuation) { mkdirSync(workspace); writeFileSync(join(workspace, sourceName), csv, 'utf8') }
   const outputName = '校园节水行动.' + (route === 'html' ? 'html' : 'glx'), filename = join(workspace, outputName)
   if (prior) {
-    const retained = join(prior.directory, 'generated-original.' + (route === 'html' ? 'html' : 'glx'))
-    expect(sha(readFileSync(retained))).toBe(prior.generated.sha256)
+    const retained = replaySourceEdit ? prior.localSourceEdit.artifact.path : join(prior.directory, 'generated-original.' + (route === 'html' ? 'html' : 'glx'))
+    expect(sha(readFileSync(retained))).toBe(replaySourceEdit ? prior.localSourceEdit.artifact.sha256 : prior.generated.sha256)
     if (isContinuation) { expect(sha(readFileSync(filename))).toBe(prior.saved?.sha256 ?? prior.generated.sha256); copyFileSync(filename, join(directory, 'before-' + (isRepair ? 'repair' : 'handoff') + '.' + (route === 'html' ? 'html' : 'glx'))) }
     else { copyFileSync(retained, filename); copyFileSync(join(prior.workspace, '来源说明.md'), join(workspace, '来源说明.md')) }
   }
@@ -348,6 +390,11 @@ for (const route of ['html', 'single', 'collaborative', 'multi'] as const) test(
     if (prior.layoutRepair) facts.layoutRepair = prior.layoutRepair
     if (prior.qualityRepair) facts.qualityRepair = prior.qualityRepair
     if (prior.activeModelWallToQualifiedMs) facts.activeModelWallToQualifiedMs = prior.activeModelWallToQualifiedMs
+    if (replaySourceEdit) {
+      facts.human = prior.human; facts.localSourceEdit = prior.localSourceEdit
+      facts.retainedSourceReplay = { artifact: prior.localSourceEdit.artifact, originalFailurePreserved: prior.failure ?? null, modelRequestsInThisReplay: 0 }
+      facts.replayOf.retainedArtifactSha256 = prior.localSourceEdit.artifact.sha256
+    }
   }
   facts.acceptanceStartedAt = Date.now()
   const evidencePath = join(directory, 'evidence.json'), persist = () => writeFileSync(evidencePath, JSON.stringify(facts, null, 2) + '\n', 'utf8')
@@ -571,6 +618,12 @@ for (const route of ['html', 'single', 'collaborative', 'multi'] as const) test(
       expect(sha(readFileSync(filename))).toBe(facts.saved.sha256)
     } else {
       const original = openCourseProjectArchive(new Uint8Array(originalBytes)); facts.native = assertNative(original.project)
+      if (replaySourceEdit) {
+        const human = JSON.parse(readFileSync(join(prior.directory, 'human-author-state.json'), 'utf8'))
+        expect(protectedPageState(original.project, original.resources)).toEqual(human.protectedState)
+        expect(original.project.instances[facts.human.titleId].frame).toEqual(facts.human.frame)
+        facts.retainedSourceReplay.protectedHumanPagesVerified = true
+      }
       await m20Row(page!, outputName).dblclick()
       const editor = () => page!.locator('.course-editor-frame').filter({ visible: true })
       await expect(editor()).toBeVisible({ timeout: 45000 })
@@ -589,7 +642,9 @@ for (const route of ['html', 'single', 'collaborative', 'multi'] as const) test(
         await shot('hot-page-' + (index + 1), editor())
       }
       await editor().getByTestId('course-try-run-chrome').getByRole('button', { name: '试运行', exact: true }).click()
-      facts.hotInteraction = await interaction(page!); await shot('hot-answer', editor())
+      if (replaySourceEdit) { facts.replayedSourceEdit = await counterInteraction(page!); facts.hotInteraction = facts.replayedSourceEdit.interaction }
+      else facts.hotInteraction = await interaction(page!)
+      await shot('hot-answer', editor())
       await editor().getByTestId('course-try-run-chrome').getByRole('button', { name: '编辑', exact: true }).click()
       expect((await readAuthor(page!, id!)).project).toEqual(before.project)
       facts.creationHotAcceptedAt = Date.now(); facts.creationToHotAcceptanceMs = facts.creationHotAcceptedAt - facts.creation.startedAt
@@ -621,14 +676,35 @@ for (const route of ['html', 'single', 'collaborative', 'multi'] as const) test(
         const edited = await readAuthor(page!, id!)
         await page!.keyboard.press('Control+z'); await expect.poll(async () => titleOf((await readAuthor(page!, id!)).project)).toBe(oldTitle)
         await page!.keyboard.press('Control+Shift+z'); await expect.poll(async () => titleOf((await readAuthor(page!, id!)).project)).toBe(humanTitle)
+        const textRedone = await readAuthor(page!, id!), frameBeforeMove = textRedone.project.instances[title.id].frame
+        expect(frameBeforeMove).toBeDefined()
+        // Ctrl-click explicitly chooses the complete canvas object. The normal
+        // keyboard router then moves that object by ten design units.
+        await page!.keyboard.press('Escape')
+        const moveBounds = await titleNode.boundingBox(); expect(moveBounds).toBeTruthy()
+        await page!.keyboard.down('Control')
+        try { await page!.mouse.click(moveBounds!.x + Math.min(60, moveBounds!.width / 2), moveBounds!.y + moveBounds!.height / 2) }
+        finally { await page!.keyboard.up('Control') }
+        const moveStartedAt = Date.now(); await page!.keyboard.press('Shift+ArrowRight')
+        await expect.poll(async () => (await readAuthor(page!, id!)).project.instances[title.id].frame).not.toEqual(frameBeforeMove)
         const human = await readAuthor(page!, id!)
+        expect(human.project.instances[title.id].frame?.width).toBe(frameBeforeMove!.width)
+        expect(human.project.instances[title.id].frame?.height).toBe(frameBeforeMove!.height)
+        expect({ ...human.project.instances[title.id], frame: frameBeforeMove }).toEqual(textRedone.project.instances[title.id])
+        expect(titleOf(human.project)).toBe(humanTitle)
         facts.human = { titleId: title.id, before: oldTitle, after: humanTitle, frame: human.project.instances[title.id].frame,
           frameBeforeTextEdit: title.instance.frame,
-          startedAt: handoffStartedAt, editedRevision: edited.revision, redoneRevision: human.revision, undoRedo: true }
+          movement: { throughUi: true, input: 'canvas Ctrl-click then Shift+ArrowRight', startedAt: moveStartedAt, finishedAt: Date.now(),
+            before: frameBeforeMove, after: human.project.instances[title.id].frame, revisionBefore: textRedone.revision, revisionAfter: human.revision },
+          startedAt: handoffStartedAt, editedRevision: edited.revision, redoneRevision: textRedone.revision, undoRedo: true }
         await subscribeSave(app!, id!); await editor().getByRole('button', { name: '保存', exact: true }).click()
         facts.human.saveFacts = await awaitSave(app!); facts.human.savedAt = Date.now(); await shot('human-title', editor())
+        const humanArchive = openCourseProjectArchive(new Uint8Array(readFileSync(filename)))
+        expect(humanArchive.project).toEqual(human.project)
+        const protectedBefore = protectedPageState(human.project, humanArchive.resources)
+        writeFileSync(join(directory, 'human-author-state.json'), JSON.stringify({ project: human.project, protectedState: protectedBefore }, null, 2))
         await page!.getByRole('button', { name: '返回工作台', exact: true }).click()
-        const followup = '我已把首页标题改为“校园节水行动 · 人工修订”。请完整保留这个标题、位置以及其他页面内容和版式。只修改第三页互动题的业务逻辑：增加本次打开期间的正确作答计数，初值0，每次点击正确选项增加1，错误选项不增加；在正确反馈末尾显示“已答对次数：N”，N为实际次数。不要改题目、选项、正确比例和原解释。请直接修改可编辑源码并保存“校园节水行动.glx”。'
+        const followup = '我已把首页标题改为“校园节水行动 · 人工修订”，并在画布中向右移动了这个标题。请完整保留这个人工标题及其现在的位置，以及其他页面的所有内容、对象和版式。只修改第三页互动题的业务逻辑：增加本次打开期间的正确作答计数，初值0，每次点击正确选项增加1，错误选项不增加；在正确反馈末尾显示“已答对次数：N”，N为实际次数。不要改题目、选项、正确比例和原解释。请直接修改可编辑源码并保存“校园节水行动.glx”。'
         const local = await runPrompt(followup, 'localSourceEdit')
         expect(local.status).toBe('completed')
         facts.localSourceEdit.stats = local.stats
@@ -636,24 +712,26 @@ for (const route of ['html', 'single', 'collaborative', 'multi'] as const) test(
         const changed = await readAuthor(page!, id!)
         expect(changed.project.instances[title.id]).toEqual(human.project.instances[title.id])
         expect(changed.project.rootIds).toEqual(human.project.rootIds)
+        const changedArchive = openCourseProjectArchive(new Uint8Array(readFileSync(filename)))
+        expect(changedArchive.project).toEqual(changed.project)
+        const sourceArtifactPath = join(directory, 'source-edit-original.glx'), sourceArtifactBytes = readFileSync(filename)
+        writeFileSync(sourceArtifactPath, sourceArtifactBytes)
+        facts.localSourceEdit.artifact = { path: sourceArtifactPath, sha256: sha(sourceArtifactBytes), bytes: sourceArtifactBytes.length }
+        persist()
+        const protectedAfter = protectedPageState(changed.project, changedArchive.resources)
+        expect(protectedAfter, 'all page 1/2 objects, frames, content, definitions, global objects and their Source resources').toEqual(protectedBefore)
+        facts.human.protectedPages = { rootIds: human.project.rootIds.slice(0, 2), instanceIds: Object.keys(protectedBefore.instances),
+          definitionIds: Object.keys(protectedBefore.definitions), beforeSha256: sha(JSON.stringify(protectedBefore)), afterSha256: sha(JSON.stringify(protectedAfter)), unchanged: true }
+        facts.localSourceEdit.changedInstances = Object.keys(changed.project.instances).filter(instanceId => JSON.stringify(changed.project.instances[instanceId]) !== JSON.stringify(human.project.instances[instanceId]))
+        facts.localSourceEdit.removedInstances = Object.keys(human.project.instances).filter(instanceId => !changed.project.instances[instanceId])
+        writeFileSync(join(directory, 'after-ai-author-state.json'), JSON.stringify({ project: changed.project, protectedState: protectedAfter }, null, 2))
         facts.human.preservedAfterAi = true
         facts.nativeAfterLocalEdit = assertNative(changed.project)
         await m20Row(page!, outputName).dblclick(); await expect(editor()).toBeVisible()
         await go(changed.project.rootIds[2])
         const chrome = editor().getByTestId('course-try-run-chrome')
         await chrome.getByRole('button', { name: '试运行', exact: true }).click()
-        facts.localSourceEdit.interaction = await interaction(page!)
-        expect(facts.localSourceEdit.interaction.feedback.replace(/\s/g, '')).toContain('已答对次数：1')
-        const correct = (await visibleButton(page!, '14%'))!
-        const counterFeedback = correct.frame.getByRole('status').filter({ hasText: /14\s*[%％]/ }).filter({ hasText: /已答对次数[：:]/ })
-        await expect(counterFeedback).toHaveCount(1)
-        await pointerClick(page!, correct)
-        await expect(counterFeedback).toContainText(/已答对次数[：:]\s*2/)
-        facts.localSourceEdit.secondCorrect = await counterFeedback.innerText()
-        await pointerClick(page!, (await visibleButton(page!, '15%'))!)
-        await pointerClick(page!, (await visibleButton(page!, '14%'))!)
-        await expect(counterFeedback).toContainText(/已答对次数[：:]\s*3/)
-        facts.localSourceEdit.afterWrongThenCorrect = await counterFeedback.innerText()
+        Object.assign(facts.localSourceEdit, await counterInteraction(page!))
         await shot('local-source-logic', editor())
         await chrome.getByRole('button', { name: '编辑', exact: true }).click()
       }
@@ -691,4 +769,79 @@ for (const route of ['html', 'single', 'collaborative', 'multi'] as const) test(
     persist(); await info.attach('actual-model efficiency evidence', { path: evidencePath, contentType: 'application/json' })
     if (app) await closeM20(app)
   }
+})
+
+test('AI efficiency retained navigation probe: no model', async ({}, info) => {
+  const priorPath = process.env.GUOLING_AI_EFFICIENCY_NAVIGATION_PROBE?.trim()
+  test.skip(process.platform !== 'win32' || !priorPath, 'Explicit retained-artifact UI probe only')
+  test.setTimeout(120000)
+  const prior = JSON.parse(readFileSync(resolve(priorPath!), 'utf8'))
+  const bytes = readFileSync(prior.localSourceEdit.artifact.path)
+  expect(sha(bytes)).toBe(prior.localSourceEdit.artifact.sha256)
+  const directory = mkdtempSync(resolve('output/ai-creation-efficiency-20261105/navigation-probe-'))
+  const workspace = join(directory, 'workspace'), profile = join(directory, 'profile'); mkdirSync(workspace)
+  const filename = join(workspace, '校园节水行动.glx'); writeFileSync(filename, bytes)
+  const facts: Record<string, any> = { status: 'running', directory, sourceArtifactSha256: sha(bytes), modelCalls: 0, attempts: [], errors: [] }
+  const persist = () => writeFileSync(join(directory, 'evidence.json'), JSON.stringify(facts, null, 2) + '\n')
+  let app: ElectronApplication | undefined, page: Page | undefined
+  try {
+    process.env.GUOLING_OFFICE_OFFLINE_ACCEPTANCE = '1'
+    ;({ app, page } = await launchM20({ directory, workspace, profile }, { visible: true }))
+    facts.runtime = await identity(app)
+    expect(facts.runtime.buildInfo.buildId).toBe(process.env.GUOLING_AI_EFFICIENCY_EXPECTED_BUILD_ID)
+    page.on('pageerror', error => { facts.errors.push(error.message); persist() })
+    await chooseM20Workspace(app, page, workspace)
+    await m20Row(page, '校园节水行动.glx').dblclick()
+    const editor = () => page!.locator('.course-editor-frame').filter({ visible: true })
+    await expect(editor()).toBeVisible()
+    const documentId = await editor().getAttribute('data-document-id'); expect(documentId).toBeTruthy()
+    const author = await readAuthor(page, documentId!), roots = author.project.rootIds
+    const pageButton = (id: string) => editor().getByTestId('bottom-scene-' + id).locator('.bottom-scene-card__main')
+    await page.evaluate(() => {
+      const probe: { clicks: unknown[]; documents: unknown[]; executions: unknown[] } = (window as any).__navigationProbe = { clicks: [], documents: [], executions: [] }
+      const describe = (node: EventTarget) => node instanceof Element ? { tag: node.tagName, testId: node.getAttribute('data-testid'),
+        label: node.getAttribute('aria-label'), current: node.getAttribute('aria-current'), classes: node.className } : { tag: 'non-element' }
+      const view = () => ({ at: Date.now(), activeCards: [...document.querySelectorAll('.bottom-scene-card__main[aria-current="page"]')].map(node => node.getAttribute('aria-label')),
+        editorMode: document.querySelector('.course-editor-frame')?.getAttribute('data-editor-mode'),
+        documentId: document.querySelector('.course-editor-frame')?.getAttribute('data-document-id') })
+      for (const type of ['pointerdown', 'pointerup', 'click', 'dblclick']) document.addEventListener(type, event => {
+        probe.clicks.push({ type, ...view(), path: event.composedPath().slice(0, 9).map(describe) })
+      }, { capture: true })
+      window.desktopAPI.documents!.subscribe(event => { const head = 'snapshot' in event ? event.snapshot : 'head' in event ? event.head : undefined
+        probe.documents.push({ at: Date.now(), type: event.type, documentId: head?.documentId, epoch: head?.epoch, revision: head?.revision }) })
+      window.desktopAPI.execution!.subscribe(event => probe.executions.push({ at: Date.now(), type: event.type, runId: event.runId }))
+    })
+    for (let index = 0; index < 5; index++) {
+      await pageButton(roots[0]).click(); await expect(pageButton(roots[0])).toHaveAttribute('aria-current', 'page')
+      const title = editor().locator('.canvas-stage--authoring [data-component-instance="' + prior.human.titleId + '"] [data-text-component-content]').filter({ visible: true }).first()
+      const bounds = await title.boundingBox(); expect(bounds).toBeTruthy()
+      await page.keyboard.press('Escape'); await page.keyboard.down('Control')
+      try { await page.mouse.click(bounds!.x + Math.min(60, bounds!.width / 2), bounds!.y + bounds!.height / 2) }
+      finally { await page.keyboard.up('Control') }
+      const attempt: Record<string, any> = { index, startedAt: Date.now(), initialPage: roots[0] }; facts.attempts.push(attempt); persist()
+      await m20Row(page, '校园节水行动.glx').dblclick()
+      await expect(editor()).toBeVisible() // Exact original await: already visible does not prove reopen settled.
+      attempt.reopenDblclickReturnedAt = Date.now()
+      await pageButton(roots[2]).click(); attempt.pageClickReturnedAt = Date.now()
+      try { await expect(pageButton(roots[2])).toHaveAttribute('aria-current', 'page', { timeout: 10000 }); attempt.activated = true }
+      catch (error) { attempt.activated = false; attempt.failure = (error as Error).message }
+      attempt.observedAt = Date.now()
+      attempt.active = await editor().locator('.bottom-scene-card__main[aria-current="page"]').getAttribute('aria-label')
+      facts.observed = await page.evaluate(() => (window as any).__navigationProbe)
+      expect((await readAuthor(page, documentId!)).project).toEqual(author.project)
+      if (!attempt.activated) {
+        await page.screenshot({ path: join(directory, 'navigation-failure.png') })
+        await pageButton(roots[2]).click()
+        await expect(pageButton(roots[2])).toHaveAttribute('aria-current', 'page')
+        attempt.recoveredByAnotherOrdinaryClick = true
+        await page.screenshot({ path: join(directory, 'navigation-recovered.png') }); persist(); break
+      }
+      persist()
+    }
+    facts.observed = await page.evaluate(() => (window as any).__navigationProbe)
+    expect(facts.observed.executions).toHaveLength(0)
+    expect(sha(readFileSync(filename))).toBe(sha(bytes))
+    facts.status = facts.attempts.some((attempt: any) => !attempt.activated) ? 'navigation-failure-reproduced' : 'not-reproduced-in-five-attempts'
+  } catch (error) { facts.status = 'probe-error'; facts.failure = (error as Error).stack; throw error }
+  finally { facts.finishedAt = Date.now(); persist(); if (app) await closeM20(app); await info.attach('retained navigation probe', { path: join(directory, 'evidence.json'), contentType: 'application/json' }) }
 })
