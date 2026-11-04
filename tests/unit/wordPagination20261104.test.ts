@@ -8,6 +8,7 @@ import { createDocx, editDocx, inspectDocx } from '../../src/main/workbench/offi
 import { toWordEditorDocument, wordEditorSchema } from '../../src/renderer/documentFiles/office/wordEditorModel'
 import { planWordPages, wordPaginationSettings, type WordPageGeometry, type WordPaginationInspection, type WordPaginationLayout } from '../../src/renderer/documentFiles/office/wordPaginationModel'
 import { refreshWordPagination, wordPagination, wordPaginationKey } from '../../src/renderer/documentFiles/office/wordPaginationPlugin'
+import { wordImagePlugin } from '../../src/renderer/documentFiles/office/wordImagePlugin'
 
 const geometry: WordPageGeometry = { width: 200, height: 140, top: 20, bottom: 20, left: 20, right: 20, contentWidth: 160, contentHeight: 100, gap: 24 }
 const block = (from: number, height: number, before = 0, after = 0) => ({ from, to: from + 10, height, before, after })
@@ -20,15 +21,16 @@ function inspection(): WordPaginationInspection {
     body: [0, 1, 2].map(index => ({ type: 'paragraph' as const, index })),
     sections: [{ index: 0, width: mm(200), height: mm(140), orientation: 'portrait', margins: { top: mm(20), bottom: mm(20), left: mm(20), right: mm(20) }, columns: { count: 1, space: 10, separator: false, editable: true } }] }
 }
-function fixture() {
+function fixture(withImage = false) {
   const frames = new Map<number, FrameRequestCallback>(); let frameId = 0, version = 'v1', enabled = true, suspended = false, scale = 1
   vi.spyOn(window, 'requestAnimationFrame').mockImplementation(callback => { frames.set(++frameId, callback); return frameId })
   vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(id => { frames.delete(id) })
   const value = inspection(), layouts: WordPaginationLayout[] = [], transactions: Transaction[] = [], heights = [40, 40, 40]
+  if (withImage) value.paragraphs[1].images = [{ index: 0, name: 'inline.png', part: 'word/media/inline.png', width: 20, height: 10, offset: 4, dataUrl: 'data:image/png;base64,AA==' }]
   const host = document.createElement('div'); document.body.appendChild(host)
   const plugin = wordPagination({ read: () => ({ enabled, version, inspection: value, suspended }), changed: layout => layouts.push(layout) })
   let view!: EditorView
-  const state = EditorState.create({ schema: wordEditorSchema, doc: toWordEditorDocument(value), plugins: [plugin] })
+  const state = EditorState.create({ schema: wordEditorSchema, doc: toWordEditorDocument(value), plugins: [...(withImage ? [wordImagePlugin({})] : []), plugin] })
   view = new EditorView(host, { state, handleScrollToSelection: () => true, dispatchTransaction(transaction) { transactions.push(transaction); view.updateState(view.state.apply(transaction)) } }); editors.push(view)
   let duringMeasure: (() => void) | undefined
   const boxes = () => {
@@ -99,6 +101,33 @@ describe('bounded Word editing pagination', () => {
     const f = fixture(); f.drain(); const initial = wordPaginationKey.getState(f.view.state)!.layout, document = f.view.state.doc
     f.setScale(2); f.refresh(); f.drain(); expect(wordPaginationKey.getState(f.view.state)!.layout).toEqual(initial); expect(f.view.state.doc).toBe(document)
     f.setScale(.75); f.refresh(); f.drain(); expect(wordPaginationKey.getState(f.view.state)!.layout).toEqual(initial)
+  })
+  it('ignores PM source-less cursor separators while measuring a decoded real inline image', () => {
+    const f = fixture(true), document = f.view.state.doc
+    const image = f.view.dom.querySelector<HTMLImageElement>('.office-word-inline-image img')!
+    Object.defineProperties(image, { complete: { value: true }, naturalWidth: { value: 80 } })
+    // JSDOM has no Chrome cursor hack. Reproduce the source-less PM auxiliary
+    // image observed beside the real widget in the failed Electron trace.
+    const separator = window.document.createElement('img'); separator.className = 'ProseMirror-separator'; separator.alt = ''
+    image.closest('p')!.appendChild(separator)
+    expect(separator.complete).toBe(true); expect(separator.naturalWidth).toBe(0)
+    f.drain()
+    expect(f.layouts.some(layout => layout.status === 'continuous')).toBe(false)
+    expect(wordPaginationKey.getState(f.view.state)!.layout.status).toBe('paginated')
+    expect(f.view.state.doc).toBe(document)
+    expect(f.transactions.every(transaction => transaction.steps.length === 0)).toBe(true)
+  })
+  it('remeasures real image load/error events without accepting an undecoded or broken image', () => {
+    const f = fixture(true), image = f.view.dom.querySelector<HTMLImageElement>('.office-word-inline-image img')!
+    let complete = false, naturalWidth = 0
+    Object.defineProperties(image, { complete: { get: () => complete }, naturalWidth: { get: () => naturalWidth } })
+    f.drain(); expect(wordPaginationKey.getState(f.view.state)!.layout.status).toBe('waiting')
+    complete = true; image.dispatchEvent(new Event('error')); f.drain()
+    expect(wordPaginationKey.getState(f.view.state)!.layout.status).toBe('continuous')
+    expect(wordPaginationKey.getState(f.view.state)!.layout.reason).toContain('图片暂未能完整显示')
+    naturalWidth = 80; image.dispatchEvent(new Event('load')); f.drain()
+    expect(wordPaginationKey.getState(f.view.state)!.layout.status).toBe('paginated')
+    expect(f.transactions.every(transaction => transaction.steps.length === 0)).toBe(true)
   })
   it.each(['composition', 'pointer', 'busy'] as const)('defers %s reflow and applies one fresh layout after the operation', mode => {
     const f = fixture(); f.drain(); const count = f.transactions.length

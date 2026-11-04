@@ -5,6 +5,7 @@ import { XlsxCellGrid, type XlsxCellGridHandle } from '../../src/renderer/docume
 import { XlsxFileEditor } from '../../src/renderer/documentFiles/office/XlsxFileEditor'
 import { cellName, fillRange, position, rangeBetween } from '../../src/renderer/documentFiles/office/xlsxGridModel'
 import type { OfficeLeafEditorProps } from '../../src/renderer/documentFiles/office/officeLeafEditorProps'
+import type { OfficeEditorHandle } from '../../src/renderer/documentFiles/office/officeEditorHandle'
 import type { OfficeDocumentSnapshot } from '../../src/shared/workbench/officeDocument'
 import type { OfficeCellValue } from '../../src/shared/workbench/officeFiles'
 
@@ -182,6 +183,19 @@ describe('Excel mouse selection and fill gestures', () => {
     expect(onRedo).not.toHaveBeenCalled(); expect(onEdit).not.toHaveBeenCalled()
     await act(async () => { settle(); await Promise.resolve() })
     expect(editor).toHaveAttribute('aria-busy', 'false')
+  })
+
+  it('allows the shared History owner to drain an already committed editor while keeping its command locked', async () => {
+    const ref = createRef<OfficeEditorHandle>(), onEdit = vi.fn<OfficeLeafEditorProps['onEdit']>(async () => snapshot(2))
+    const onUndo = vi.fn(async () => {
+      expect(await ref.current!.flush()).toBe(true)
+      expect(screen.getByRole('region', { name: 'gestures.xlsx Excel 编辑器' })).toHaveAttribute('aria-busy', 'true')
+    })
+    render(<XlsxFileEditor ref={ref} snapshot={snapshot(2)} name="gestures.xlsx" onEdit={onEdit} onUndo={onUndo} onRedo={vi.fn()} />)
+    fireEvent.click(screen.getByRole('button', { name: /^撤销$/ }))
+    await waitFor(() => expect(onUndo).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(screen.getByRole('region', { name: 'gestures.xlsx Excel 编辑器' })).toHaveAttribute('aria-busy', 'false'))
+    expect(onEdit).not.toHaveBeenCalled()
   })
 
   it('submits a repeated rectangle as one shared-owner transaction with relative formulas and no format writes', async () => {

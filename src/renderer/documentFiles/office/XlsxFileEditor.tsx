@@ -134,12 +134,12 @@ export const XlsxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
     setSelectedCell(cell); setAddressInput(cell)
   }
   async function commit(extra: Edit[] = [], expectedBinding?: OfficeDocumentSnapshot['binding']): Promise<boolean> {
-    if (busyRef.current) return false
     if (composing.current) { setError('请先完成当前输入，再保存或切换。'); return false }
     const edits: Edit[] = [...drafts.current.values()].map(value => ({ sheet: value.sheet, cell: value.cell, value: inputValue(value.text) }))
     edits.push(...columnDrafts.current.values())
     edits.push(...extra)
     if (!edits.length) { setError(null); return true }
+    if (busyRef.current) return false
     busyRef.current = true; setBusy(true); setError(null)
     try {
       await onEdit(expectedBinding ?? (baseline.current ?? latest.current).binding, { format: 'xlsx', edits })
@@ -150,7 +150,9 @@ export const XlsxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
   }
   useImperativeHandle(ref, () => ({ flush: () => commit() }))
   async function history(action: () => Promise<void>) {
-    if (!await commit() || busyRef.current) return
+    // The shared History owner drains this editor once more before publishing.
+    // Its empty flush must succeed; this gate owns shortcut reentrancy instead.
+    if (busyRef.current || !await commit() || busyRef.current) return
     busyRef.current = true; setBusy(true); setError(null)
     try { await action() } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)) }
     finally { busyRef.current = false; setBusy(false) }

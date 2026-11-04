@@ -36,7 +36,8 @@ test('real numeric fill-handle series retain copy semantics, atomic validation, 
   ] })
   const parts = unzipSync(styled.bytes); parts['customXml/autofill-opaque.bin'] = Uint8Array.of(0, 41, 255, 8)
   writeFileSync(filename, zipSync(parts)); const original = readFileSync(filename), originalParts = unzipSync(original)
-  const facts: Record<string, unknown> = { directory, filename, originalHash: sha256(original), phase: 'open', status: 'running' }, errors: string[] = []
+  const baseline = join(directory, 'baseline.xlsx'); writeFileSync(baseline, original)
+  const facts: Record<string, unknown> = { directory, filename, baseline, originalHash: sha256(original), phase: 'open', status: 'running' }, errors: string[] = []
   let { app, page } = await launchM20(f, { visible: true }); page.on('pageerror', error => errors.push(error.message))
   let activeSheet = 'Data'
   const editor = () => page.locator('.office-sheet-editor').filter({ visible: true })

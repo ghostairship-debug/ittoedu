@@ -36,11 +36,14 @@ function measure(view: EditorView, request: ReturnType<WordPaginationOptions['re
     const dom = view.nodeDOM(from)
     if (!(dom instanceof view.dom.ownerDocument.defaultView!.HTMLElement)) { reason = '正在等待正文节点显示后计算分页。'; waiting = true; return }
     const box = dom.getBoundingClientRect(), style = win.getComputedStyle(dom)
+    // Chrome's PM cursor workaround appends a source-less IMG after an inline
+    // widget. It is editor chrome, not a document image awaiting decoding.
+    const images = [...dom.querySelectorAll('img')].filter(image => !image.classList.contains('ProseMirror-separator'))
     if (!box.height) { reason = '正在等待正文尺寸稳定后计算分页。'; waiting = true; return }
-    if (box.left < rectangle.left - scale || box.right > rectangle.right + scale || [...dom.querySelectorAll('img,table')].some(child => { const bounds = child.getBoundingClientRect(); return bounds.width / scale > geometry.contentWidth + 1 })) {
+    if (box.left < rectangle.left - scale || box.right > rectangle.right + scale || [...images, ...dom.querySelectorAll('table')].some(child => { const bounds = child.getBoundingClientRect(); return bounds.width / scale > geometry.contentWidth + 1 })) {
       reason = '有图片或表格超过一页正文宽度，继续连续编辑；可使用版式预览。'; return
     }
-    for (const image of dom.querySelectorAll('img')) {
+    for (const image of images) {
       if (!image.complete) { reason = '正在等待行内图片载入后计算分页。'; waiting = true; return }
       if (!image.naturalWidth) { reason = '行内图片暂未能完整显示，继续连续编辑。'; return }
     }
