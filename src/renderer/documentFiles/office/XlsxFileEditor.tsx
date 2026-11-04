@@ -10,6 +10,8 @@ import { createXlsxClipboard, planXlsxClipboardPaste, readXlsxClipboard, settleX
 import { QuickBarButton } from '../../editing/quickbar/SelectionQuickBar'
 import { OfficeSelectionTools } from './OfficeSelectionTools'
 import { XlsxChartPanel } from './XlsxChartPanel'
+import { planXlsxAutoFill } from './xlsxAutoFill'
+import { xlsxGridSelectionLabel } from './xlsxGridSelection'
 import './officeLeafEditor.css'
 
 type Edit = Extract<OfficeEditContent, { format: 'xlsx' }>['edits'][number]
@@ -28,7 +30,8 @@ export const XlsxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
   const [busy, setBusy] = useState(false), [, update] = useState(0), [error, setError] = useState<string | null>(null)
   const [sheetName, setSheetName] = useState(''), [selectedCell, setSelectedCell] = useState('A1'), [addressInput, setAddressInput] = useState('A1')
   const [sheetAction, setSheetAction] = useState<'add' | 'rename' | null>(null), [sheetInput, setSheetInput] = useState('')
-  const [selectedRange, setSelectedRange] = useState<string | null>(null)
+  const [selectedRanges, setSelectedRanges] = useState<readonly string[] | null>(null)
+  const selectedRange = selectedRanges?.length === 1 ? selectedRanges[0] : null, multipleRanges = (selectedRanges?.length ?? 0) > 1
   const [cutMarker, setCutMarker] = useState<{ sheet: string; range: string } | null>(null), [clipboardStatus, setClipboardStatus] = useState('')
   const [gestureStatus, setGestureStatus] = useState('')
   const [showCharts, setShowCharts] = useState(false)
@@ -49,6 +52,8 @@ export const XlsxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
   const dirty = drafts.current.size > 0 || columnDrafts.current.size > 0
   const selected = position(selectedCell) ?? { row: 1, column: 1 }
   const rangeRef = selectedRange ?? selectedCell, selectedBounds = parsedMergedRanges([rangeRef])[0] ?? rangeBetween(selectedCell)
+  const actionRanges = selectedRanges?.length ? selectedRanges : [selectedCell], rangeLabel = xlsxGridSelectionLabel(actionRanges)
+  const singleRangeDisabled = busy || !sheet || multipleRanges
   let rowCount = Math.max(100, selected.row + 30), columnCount = Math.max(26, selected.column + 8)
   const autoRowHeights = new Map<number, number>()
   for (const cell of sheet?.cells ?? []) { const pos = position(cell.cell); if (pos) { rowCount = Math.max(rowCount, pos.row + 30); columnCount = Math.max(columnCount, pos.column + 8); if (cell.style?.fontSize) autoRowHeights.set(pos.row, Math.max(autoRowHeights.get(pos.row) ?? 30, Math.ceil(cell.style.fontSize * 4 / 3 * 1.35 + 6))) } }
@@ -99,11 +104,16 @@ export const XlsxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
   const changedOutside = dirty && JSON.stringify(snapshot.binding) !== JSON.stringify(view.binding)
   useEffect(() => { setRowHeightInput(String(sheet?.rowHeights?.find(value => value.row === selected.row)?.height ?? 22.5)); setColumnWidthInput(String(sheet?.columnWidths?.find(value => selected.column >= value.min && selected.column <= value.max)?.width ?? 18)) }, [sheet?.name, sheet?.rowHeights, sheet?.columnWidths, selected.row, selected.column])
   useEffect(() => {
-    if (active && sheet) focusCallback.current?.({ sheet: sheet.name, cell: selectedRange ?? selectedCell, part: sheet.part })
-  }, [active, sheet?.name, sheet?.part, selectedCell, selectedRange])
+    if (active && sheet) focusCallback.current?.({ sheet: sheet.name, part: sheet.part, ...(multipleRanges ? { ranges: [...selectedRanges!] } : { cell: selectedRange ?? selectedCell }) })
+  }, [active, sheet?.name, sheet?.part, selectedCell, selectedRanges])
 
+  function requireSingleArea(action: string): boolean {
+    if (!multipleRanges) return true
+    setError(`多区域选择暂不支持${action}；请先普通单击或输入地址，选择一个连续区域。`)
+    return false
+  }
   function setDraft(cell: string, text: string) {
-    if (!sheet || busyRef.current) return
+    if (!sheet || busyRef.current || !requireSingleArea('编辑单元格内容')) return
     editVersion.current++
     baseline.current ??= latest.current
     const key = draftKey(sheet.name, cell)
@@ -112,7 +122,7 @@ export const XlsxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
   }
   function notifyDrafts() { const pending = drafts.current.size > 0 || columnDrafts.current.size > 0; if (!pending) baseline.current = null; onDirtyChange?.(pending); update(value => value + 1) }
   function setColumnWidth(column: number, pixels: number) {
-    if (!sheet || busyRef.current) return
+    if (!sheet || busyRef.current || !requireSingleArea('调整列宽')) return
     editVersion.current++
     baseline.current ??= latest.current
     const key = draftKey(sheet.name, String(column))
@@ -124,12 +134,12 @@ export const XlsxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
     setSelectedCell(cell); setAddressInput(cell)
   }
   async function commit(extra: Edit[] = [], expectedBinding?: OfficeDocumentSnapshot['binding']): Promise<boolean> {
+    if (busyRef.current) return false
     if (composing.current) { setError('请先完成当前输入，再保存或切换。'); return false }
     const edits: Edit[] = [...drafts.current.values()].map(value => ({ sheet: value.sheet, cell: value.cell, value: inputValue(value.text) }))
     edits.push(...columnDrafts.current.values())
     edits.push(...extra)
     if (!edits.length) { setError(null); return true }
-    if (busyRef.current) return false
     busyRef.current = true; setBusy(true); setError(null)
     try {
       await onEdit(expectedBinding ?? (baseline.current ?? latest.current).binding, { format: 'xlsx', edits })
@@ -140,7 +150,7 @@ export const XlsxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
   }
   useImperativeHandle(ref, () => ({ flush: () => commit() }))
   async function history(action: () => Promise<void>) {
-    if (!await commit()) return
+    if (!await commit() || busyRef.current) return
     busyRef.current = true; setBusy(true); setError(null)
     try { await action() } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)) }
     finally { busyRef.current = false; setBusy(false) }
@@ -157,20 +167,21 @@ export const XlsxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
       const range = parsedMergedRanges([cell])[0]
       if (!range) { setError('请输入有效范围，例如 A1:C10。'); return }
       const normalized = `${cellName(range.first)}:${cellName(range.last)}`
-      setSelectedRange(normalized); focus(cellName(range.last)); requestAnimationFrame(() => grid.current?.selectRange(normalized)); return
+      setSelectedRanges([normalized]); focus(cellName(range.last)); requestAnimationFrame(() => grid.current?.selectRange(normalized)); return
     }
     const pos = position(cell)
     if (!pos) { setError('请输入有效单元格地址，例如 A1 或 XFD1048576。'); return }
     const merge = mergedRanges.find(value => rangeContains(value, pos)), target = merge ? cellName(merge.first) : cellName(pos)
-    focus(target)
+    setSelectedRanges(null); focus(target)
     requestAnimationFrame(() => grid.current?.jump(target))
   }
   async function chooseSheet(name: string) {
     if (!await commit()) return
-    setSheetName(name); setSelectedCell('A1'); setAddressInput('A1')
+    setSheetName(name); setSelectedRanges(null); setSelectedCell('A1'); setAddressInput('A1')
     const target = sheets.find(value => value.name === name); onFocusChange?.({ sheet: name, cell: 'A1', part: target?.part })
   }
   async function applySheetAction() {
+    if (!requireSingleArea('工作表结构调整')) return
     const target = sheetInput.trim()
     if (!target || !sheetAction) return
     if (await commit([sheetAction === 'add' ? { type: 'sheetAdd', name: target } : { type: 'sheetRename', sheet: sheet!.name, name: target }])) {
@@ -179,7 +190,7 @@ export const XlsxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
   }
   function cancelCut() { pendingCut.current = null; setCutMarker(null); setClipboardStatus('') }
   function copyCells(range: CellRange, mode: 'copy' | 'cut') {
-    if (!sheet || busyRef.current) return null
+    if (!sheet || busyRef.current || !requireSingleArea('复制或剪切')) return null
     if (drafts.current.size || columnDrafts.current.size || composing.current) { setError('请先按 Enter 确认当前输入，再复制或剪切区域。'); return null }
     if ((range.last.row - range.first.row + 1) * (range.last.column - range.first.column + 1) > 20000) { setError('单次复制或剪切最多支持 20,000 个单元格。'); return null }
     try {
@@ -197,7 +208,7 @@ export const XlsxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
     } catch { setError('当前区域无法生成完整复制内容，请缩小范围并确认公式已输入。'); return null }
   }
   async function paste(text: string, startCell: string, internalData?: string) {
-    if (!sheet) return
+    if (!sheet || !requireSingleArea('粘贴')) return
     const copied = readXlsxClipboard(internalData)
     if (copied.status === 'invalid') { setError(copied.message); return }
     if (copied.status === 'internal') {
@@ -222,6 +233,7 @@ export const XlsxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
   const hasUnsavedChanges = dirty || snapshot.draftDirty
   const sheetIndex = sheet ? sheets.indexOf(sheet) : -1
   function sheetCommand(command: string) {
+    if (!requireSingleArea('工作表结构调整')) return
     if (command === 'add' || command === 'rename') {
       setSheetAction(command); setSheetInput(command === 'add' ? '新工作表' : sheet?.name ?? '')
     } else if (sheet) {
@@ -232,7 +244,7 @@ export const XlsxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
     }
   }
   async function fill(direction: 'down' | 'right') {
-    if (!sheet || busyRef.current) return
+    if (!sheet || busyRef.current || !requireSingleArea('向下或向右填充')) return
     try {
       const edits = fillRange(selectedBounds, direction, cell => {
         const pending = drafts.current.get(draftKey(sheet.name, cell))
@@ -244,22 +256,25 @@ export const XlsxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
     } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)) }
   }
   async function dragFill(source: CellRange, target: CellRange, direction: 'down' | 'right'): Promise<boolean> {
-    if (!sheet || busyRef.current) return false
+    if (!sheet || busyRef.current || !requireSingleArea('拖拽填充')) return false
     if (drafts.current.size || columnDrafts.current.size || composing.current) { setError('请先按 Enter 确认当前输入，再拖拽填充。'); return false }
     if ((sheet.hiddenRows ?? []).some(row => row >= target.first.row && row <= target.last.row)
       || (sheet.hiddenColumns ?? []).some(columns => columns.min <= target.last.column && columns.max >= target.first.column)) { setError('拖拽填充范围包含隐藏行或列，请先取消隐藏。'); return false }
     if (mergedRanges.some(merge => merge.first.row <= target.last.row && merge.last.row >= target.first.row && merge.first.column <= target.last.column && merge.last.column >= target.first.column)) { setError('拖拽填充范围包含合并单元格，请先取消合并。'); return false }
     try {
-      const edits = fillRange(target, direction, cell => { const original = cells.get(cell); return original?.formula !== undefined ? { formula: original.formula } : original?.value ?? null }, source)
-      if (!edits.length) return false
-      const accepted = await commit(edits.map(edit => ({ ...edit, sheet: sheet.name })))
-      if (accepted) setGestureStatus(`已填充 ${cellName(target.first)}:${cellName(target.last)} 的内容与公式；保留目标格式，不推算数列。`)
+      const plan = planXlsxAutoFill(target, direction, cell => { const original = cells.get(cell); return {
+        value: original?.formula !== undefined ? { formula: original.formula } : original?.value ?? null,
+        numberFormat: original?.numberFormat, numberFormatId: original?.numberFormatId,
+      } }, source)
+      if (!plan.edits.length) return false
+      const accepted = await commit(plan.edits.map(edit => ({ ...edit, sheet: sheet.name })))
+      if (accepted) setGestureStatus(`已填充 ${cellName(target.first)}:${cellName(target.last)}；${plan.message}${plan.mode === 'copy' ? ' 保留目标格式。' : ''}`)
       return accepted
     } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); return false }
   }
-  function styleSelection(style: Extract<Edit, { type: 'rangeStyle' }>['style']) { if (sheet) void commit([{ type: 'rangeStyle', sheet: sheet.name, range: rangeRef, style }]) }
+  function styleSelection(style: Extract<Edit, { type: 'rangeStyle' }>['style']) { if (sheet) void commit(actionRanges.map(range => ({ type: 'rangeStyle' as const, sheet: sheet.name, range, style }))) }
   async function rangeCommand(type: 'mergeCells' | 'unmergeCells' | 'clear' | 'asc' | 'desc') {
-    if (!sheet) return
+    if (!sheet || !requireSingleArea('合并、排序或清空内容')) return
     if (type === 'mergeCells' || type === 'unmergeCells') { await commit([{ type, sheet: sheet.name, range: rangeRef }]); return }
     if (type === 'asc' || type === 'desc') { await commit([{ type: 'sortRange', sheet: sheet.name, range: rangeRef, column: selected.column, direction: type, header: sortHeader }]); return }
     const { first, last } = selectedBounds
@@ -273,7 +288,7 @@ export const XlsxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
     await commit(edits)
   }
   function layoutCommand(action: 'rowHeight' | 'columnWidth' | 'hideRows' | 'hideColumns' | 'showAll') {
-    if (!sheet) return
+    if (!sheet || !requireSingleArea('行列尺寸或隐藏调整')) return
     const { first, last } = selectedBounds, edits: Edit[] = []
     if (last.row - first.row > 20000) { setError('单次行操作最多支持 20,000 行。'); return }
     if (action === 'rowHeight') {
@@ -293,14 +308,14 @@ export const XlsxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
     void commit(edits)
   }
   function filterSelection(apply: boolean) {
-    if (!sheet) return
+    if (!sheet || !requireSingleArea('筛选')) return
     const range = sheet.autoFilter?.range ?? rangeRef
     if (!apply) { void commit([{ type: 'autoFilter', sheet: sheet.name, range: null }]); return }
     if (!range.includes(':')) { setError('请选择包含标题行与数据行的范围，再设置筛选。'); return }
     void commit([{ type: 'autoFilter', sheet: sheet.name, range, column: selected.column, values: filterValue.split('\n') }])
   }
   function axisCommand(type: 'insertRows' | 'deleteRows' | 'insertColumns' | 'deleteColumns') {
-    if (!sheet) return
+    if (!sheet || !requireSingleArea('插入或删除行列')) return
     const axis = type.endsWith('Rows') ? 'row' : 'column', index = selectedBounds.first[axis], count = selectedBounds.last[axis] - index + 1
     if (count > 20000) { setError('单次操作最多支持 20,000 行，请缩小选择范围。'); return }
     void commit([{ type, sheet: sheet.name, index, count }])
@@ -313,7 +328,7 @@ export const XlsxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
     styleSelection({ fontSize })
   }
   function applyValidation(clear = false) {
-    if (!sheet) return
+    if (!sheet || !requireSingleArea('设置或清除数据验证')) return
     if (clear) { void commit([{ type: 'dataValidation', sheet: sheet.name, range: rangeRef, rule: null }]); return }
     const rule = xlsxDataValidationRuleSchema.safeParse(validationKind === 'list' ? { kind: 'list', values: validationList.split(/\r?\n/), allowBlank: validationBlank }
       : { kind: 'number', minimum: validationMinimum.trim() ? Number(validationMinimum) : NaN, maximum: validationMaximum.trim() ? Number(validationMaximum) : NaN, whole: validationWhole, allowBlank: validationBlank })
@@ -321,7 +336,7 @@ export const XlsxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
     void commit([{ type: 'dataValidation', sheet: sheet.name, range: rangeRef, rule: rule.data }])
   }
   function applyCondition(clear = false) {
-    if (!sheet) return
+    if (!sheet || !requireSingleArea('设置或清除条件格式')) return
     if (clear) { void commit([{ type: 'conditionalFormat', sheet: sheet.name, range: rangeRef, rule: null }]); return }
     const rule = xlsxConditionalFormatRuleSchema.safeParse({ operator: conditionOperator, value: conditionValue.trim() ? Number(conditionValue) : NaN,
       ...(conditionOperator === 'between' ? { maximum: conditionMaximum.trim() ? Number(conditionMaximum) : NaN } : {}),
@@ -342,10 +357,10 @@ export const XlsxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
       <button type="button" disabled={!sheet} aria-expanded={showCharts} onClick={() => setShowCharts(value => !value)}>工作表图表{chartSheet?.charts?.length ? ` (${chartSheet.charts.length})` : ''}</button>
     </header>
     <div className="office-xlsx-commandbar" role="toolbar" aria-label="单元格与范围操作">
-      <span className="office-xlsx-command-target">{rangeRef}</span>
-      <button type="button" disabled={busy || !sheet} onClick={() => void fill('down')} title="Ctrl+D">向下填充</button>
-      <button type="button" disabled={busy || !sheet} onClick={() => void fill('right')} title="Ctrl+R">向右填充</button>
-      <button type="button" disabled={busy || !sheet} onClick={() => void rangeCommand('clear')}>清空内容</button>
+      <span className="office-xlsx-command-target" title={actionRanges.join('；')}>{rangeLabel}</span>
+      <button type="button" disabled={singleRangeDisabled} onClick={() => void fill('down')} title="Ctrl+D">向下填充</button>
+      <button type="button" disabled={singleRangeDisabled} onClick={() => void fill('right')} title="Ctrl+R">向右填充</button>
+      <button type="button" disabled={singleRangeDisabled} onClick={() => void rangeCommand('clear')}>清空内容</button>
       <select aria-label="字体" disabled={busy || !sheet} value={selectedStyle?.fontFamily ?? 'Calibri'} onChange={event => styleSelection({ fontFamily: event.target.value })}>
         {['Calibri', 'Arial', '微软雅黑', '宋体', 'Times New Roman'].map(value => <option key={value} value={value}>{value}</option>)}
         {selectedStyle?.fontFamily && !['Calibri', 'Arial', '微软雅黑', '宋体', 'Times New Roman'].includes(selectedStyle.fontFamily) && <option value={selectedStyle.fontFamily}>{selectedStyle.fontFamily}</option>}
@@ -364,15 +379,15 @@ export const XlsxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
       <label>边框色<input aria-label="边框颜色" type="color" disabled={busy || !sheet} value={borderColor} onChange={event => setBorderColor(event.target.value)} /></label>
       <select aria-label="边框线型" disabled={busy || !sheet} value={borderLine} onChange={event => setBorderLine(event.target.value as typeof borderLine)}><option value="thin">细线</option><option value="medium">中线</option><option value="thick">粗线</option><option value="dashed">虚线</option><option value="dotted">点线</option></select>
       <select aria-label="单元格边框" disabled={busy || !sheet} value="" onChange={event => styleSelection({ border: { preset: event.target.value as 'all' | 'outside' | 'none', color: borderColor.slice(1), line: borderLine } })}><option value="">边框</option><option value="all">所有框线</option><option value="outside">外侧框线</option><option value="none">无框线</option></select>
-      <button type="button" disabled={busy || !sheet} onClick={() => void rangeCommand('mergeCells')}>合并</button><button type="button" disabled={busy || !sheet} onClick={() => void rangeCommand('unmergeCells')}>取消合并</button>
+      <button type="button" disabled={singleRangeDisabled} onClick={() => void rangeCommand('mergeCells')}>合并</button><button type="button" disabled={singleRangeDisabled} onClick={() => void rangeCommand('unmergeCells')}>取消合并</button>
     </div>
     <details className="office-xlsx-layout-tools"><summary>行列、排序与筛选</summary><div className="office-xlsx-commandbar">
-      <label>行高（磅）<input aria-label="行高" type="number" min="0" max="409" step="0.5" value={rowHeightInput} onChange={event => setRowHeightInput(event.target.value)} /></label><button type="button" disabled={busy || !sheet} onClick={() => layoutCommand('rowHeight')}>设置行高</button>
-      <label>列宽<input aria-label="列宽" type="number" min="0" max="255" step="0.5" value={columnWidthInput} onChange={event => setColumnWidthInput(event.target.value)} /></label><button type="button" disabled={busy || !sheet} onClick={() => layoutCommand('columnWidth')}>设置列宽</button>
-      <button type="button" disabled={busy || !sheet} onClick={() => layoutCommand('hideRows')}>隐藏所选行</button><button type="button" disabled={busy || !sheet} onClick={() => layoutCommand('hideColumns')}>隐藏所选列</button><button type="button" disabled={busy || !sheet} onClick={() => layoutCommand('showAll')}>显示所有行列</button>
-      <select aria-label="插入或删除行列" value="" disabled={busy || !sheet} onChange={event => axisCommand(event.target.value as 'insertRows' | 'deleteRows' | 'insertColumns' | 'deleteColumns')}><option value="">插入或删除行列</option><option value="insertRows">在所选行前插入</option><option value="deleteRows">删除所选行</option><option value="insertColumns">在所选列前插入</option><option value="deleteColumns">删除所选列</option></select>
-      <label><input type="checkbox" checked={sortHeader} onChange={event => setSortHeader(event.target.checked)} />首行为标题</label><button type="button" disabled={busy || !sheet} onClick={() => void rangeCommand('asc')}>按当前列升序</button><button type="button" disabled={busy || !sheet} onClick={() => void rangeCommand('desc')}>按当前列降序</button>
-      <label>筛选值<input aria-label="筛选匹配值" value={filterValue} onChange={event => setFilterValue(event.target.value)} placeholder="当前列精确匹配（空白可留空）" /></label><button type="button" disabled={busy || !sheet} onClick={() => filterSelection(true)}>筛选当前列</button><button type="button" disabled={busy || !sheet?.autoFilter} onClick={() => filterSelection(false)}>清除筛选</button>
+      <label>行高（磅）<input aria-label="行高" type="number" min="0" max="409" step="0.5" value={rowHeightInput} onChange={event => setRowHeightInput(event.target.value)} /></label><button type="button" disabled={singleRangeDisabled} onClick={() => layoutCommand('rowHeight')}>设置行高</button>
+      <label>列宽<input aria-label="列宽" type="number" min="0" max="255" step="0.5" value={columnWidthInput} onChange={event => setColumnWidthInput(event.target.value)} /></label><button type="button" disabled={singleRangeDisabled} onClick={() => layoutCommand('columnWidth')}>设置列宽</button>
+      <button type="button" disabled={singleRangeDisabled} onClick={() => layoutCommand('hideRows')}>隐藏所选行</button><button type="button" disabled={singleRangeDisabled} onClick={() => layoutCommand('hideColumns')}>隐藏所选列</button><button type="button" disabled={singleRangeDisabled} onClick={() => layoutCommand('showAll')}>显示所有行列</button>
+      <select aria-label="插入或删除行列" value="" disabled={singleRangeDisabled} onChange={event => axisCommand(event.target.value as 'insertRows' | 'deleteRows' | 'insertColumns' | 'deleteColumns')}><option value="">插入或删除行列</option><option value="insertRows">在所选行前插入</option><option value="deleteRows">删除所选行</option><option value="insertColumns">在所选列前插入</option><option value="deleteColumns">删除所选列</option></select>
+      <label><input type="checkbox" checked={sortHeader} onChange={event => setSortHeader(event.target.checked)} />首行为标题</label><button type="button" disabled={singleRangeDisabled} onClick={() => void rangeCommand('asc')}>按当前列升序</button><button type="button" disabled={singleRangeDisabled} onClick={() => void rangeCommand('desc')}>按当前列降序</button>
+      <label>筛选值<input aria-label="筛选匹配值" value={filterValue} onChange={event => setFilterValue(event.target.value)} placeholder="当前列精确匹配（空白可留空）" /></label><button type="button" disabled={singleRangeDisabled} onClick={() => filterSelection(true)}>筛选当前列</button><button type="button" disabled={singleRangeDisabled || !sheet?.autoFilter} onClick={() => filterSelection(false)}>清除筛选</button>
     </div></details>
     <details className="office-xlsx-layout-tools office-xlsx-rules"><summary>数据验证与条件格式</summary>
       <div className="office-xlsx-commandbar" role="group" aria-label="数据验证设置"><strong>数据验证 · {rangeRef}</strong>
@@ -380,7 +395,7 @@ export const XlsxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
         {validationKind === 'list' ? <label>每行一个选项<textarea aria-label="数据验证列表选项" rows={3} value={validationList} disabled={busy || !sheet} onChange={event => setValidationList(event.target.value)} /></label>
           : <><label>最小值<input aria-label="数据验证最小值" type="number" step="any" value={validationMinimum} disabled={busy || !sheet} onChange={event => setValidationMinimum(event.target.value)} /></label><label>最大值<input aria-label="数据验证最大值" type="number" step="any" value={validationMaximum} disabled={busy || !sheet} onChange={event => setValidationMaximum(event.target.value)} /></label><label><input type="checkbox" checked={validationWhole} disabled={busy || !sheet} onChange={event => setValidationWhole(event.target.checked)} />仅限整数</label></>}
         <label><input type="checkbox" checked={validationBlank} disabled={busy || !sheet} onChange={event => setValidationBlank(event.target.checked)} />允许留空</label>
-        <button type="button" disabled={busy || !sheet} onClick={() => applyValidation()}>设置数据验证</button><button type="button" disabled={busy || !sheet} onClick={() => applyValidation(true)}>清除所选数据验证</button>
+        <button type="button" disabled={singleRangeDisabled} onClick={() => applyValidation()}>设置数据验证</button><button type="button" disabled={singleRangeDisabled} onClick={() => applyValidation(true)}>清除所选数据验证</button>
       </div>
       <div className="office-xlsx-commandbar" role="group" aria-label="条件格式设置"><strong>条件格式 · {rangeRef}</strong>
         <select aria-label="条件格式条件" disabled={busy || !sheet} value={conditionOperator} onChange={event => setConditionOperator(event.target.value as typeof conditionOperator)}><option value="greaterThan">数值大于</option><option value="lessThan">数值小于</option><option value="equal">数值等于</option><option value="between">数值介于</option></select>
@@ -388,14 +403,14 @@ export const XlsxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
         {conditionOperator === 'between' && <label>至<input aria-label="条件格式上限" type="number" step="any" value={conditionMaximum} disabled={busy || !sheet} onChange={event => setConditionMaximum(event.target.value)} /></label>}
         <label><input type="checkbox" checked={conditionUseFill} disabled={busy || !sheet} onChange={event => setConditionUseFill(event.target.checked)} />底纹<input type="color" aria-label="条件格式底纹颜色" disabled={busy || !sheet || !conditionUseFill} value={conditionFill} onChange={event => setConditionFill(event.target.value)} /></label>
         <label><input type="checkbox" checked={conditionUseText} disabled={busy || !sheet} onChange={event => setConditionUseText(event.target.checked)} />文字色<input type="color" aria-label="条件格式文字颜色" disabled={busy || !sheet || !conditionUseText} value={conditionText} onChange={event => setConditionText(event.target.value)} /></label>
-        <button type="button" disabled={busy || !sheet} onClick={() => applyCondition()}>设置条件格式</button><button type="button" disabled={busy || !sheet} onClick={() => applyCondition(true)}>清除所选条件格式</button>
+        <button type="button" disabled={singleRangeDisabled} onClick={() => applyCondition()}>设置条件格式</button><button type="button" disabled={singleRangeDisabled} onClick={() => applyCondition(true)}>清除所选条件格式</button>
       </div>
       {(selectedValidation || selectedCondition) && <p className="office-xlsx-rule-summary">{selectedValidation && `数据验证 ${selectedValidation.ranges.join('、')}：${selectedValidation.message} `}{selectedCondition && `条件格式 ${selectedCondition.ranges.join('、')}：${selectedCondition.message}`}</p>}
     </details>
-    {sheetAction && <form className="office-leaf-toolbar" onSubmit={event => { event.preventDefault(); void applySheetAction() }}><label>工作表名称 <input autoFocus aria-label="工作表名称" value={sheetInput} onChange={event => setSheetInput(event.target.value)} /></label><button type="submit" disabled={busy}>确定</button><button type="button" onClick={() => setSheetAction(null)}>取消</button></form>}
+    {sheetAction && <form className="office-leaf-toolbar" onSubmit={event => { event.preventDefault(); void applySheetAction() }}><label>工作表名称 <input autoFocus aria-label="工作表名称" value={sheetInput} onChange={event => setSheetInput(event.target.value)} /></label><button type="submit" disabled={singleRangeDisabled}>确定</button><button type="button" onClick={() => setSheetAction(null)}>取消</button></form>}
     <div className="office-sheet-formula"><input aria-label="转到单元格" value={addressInput} onChange={event => setAddressInput(event.target.value)} onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); jump(addressInput) } }} /><span aria-hidden="true">fx</span>
-      <input aria-label="单元格内容或公式" disabled={busy || !sheet} readOnly={selectedSubordinate} aria-invalid={selectedFeedback?.state === 'invalid' || undefined} title={selectedSubordinate ? `合并单元格，请编辑 ${cellName(selectedMerge!.first)}` : selectedFeedback?.message} value={editorText(selectedCell)} onChange={event => setDraft(selectedCell, event.target.value)} onCompositionStart={() => { composing.current = true }} onCompositionEnd={() => { composing.current = false }} onKeyDown={event => { if (event.key === 'Enter' && !event.nativeEvent.isComposing) { event.preventDefault(); void commit() } }} />
-      {listChoices && <select aria-label="当前单元格列表选项" value="" disabled={busy || !sheet || selectedSubordinate} onChange={event => { if (sheet && event.target.value !== '') void commit([{ sheet: sheet.name, cell: selectedCell, value: event.target.value === '-1' ? null : listChoices[Number(event.target.value)] }]) }}><option value="">选择列表值…</option>{selectedValidation?.rule?.allowBlank !== false && <option value="-1">留空</option>}{listChoices.map((value, index) => <option key={index} value={index}>{value}</option>)}</select>}
+      <input aria-label="单元格内容或公式" disabled={busy || !sheet} readOnly={selectedSubordinate || multipleRanges} aria-invalid={selectedFeedback?.state === 'invalid' || undefined} title={multipleRanges ? '多区域仅批量设置格式；请先恢复单区再编辑内容。' : selectedSubordinate ? `合并单元格，请编辑 ${cellName(selectedMerge!.first)}` : selectedFeedback?.message} value={editorText(selectedCell)} onChange={event => setDraft(selectedCell, event.target.value)} onCompositionStart={() => { composing.current = true }} onCompositionEnd={() => { composing.current = false }} onKeyDown={event => { if (event.key === 'Enter' && !event.nativeEvent.isComposing) { event.preventDefault(); void commit() } }} />
+      {listChoices && <select aria-label="当前单元格列表选项" value="" disabled={singleRangeDisabled || selectedSubordinate} onChange={event => { if (sheet && requireSingleArea('修改列表值') && event.target.value !== '') void commit([{ sheet: sheet.name, cell: selectedCell, value: event.target.value === '-1' ? null : listChoices[Number(event.target.value)] }]) }}><option value="">选择列表值…</option>{selectedValidation?.rule?.allowBlank !== false && <option value="-1">留空</option>}{listChoices.map((value, index) => <option key={index} value={index}>{value}</option>)}</select>}
     </div>
     {selectedFeedback && <p className="office-xlsx-validation-feedback" data-state={selectedFeedback.state} role="status">{selectedCell} · {selectedFeedback.state === 'invalid' ? '输入不符合规则：' : selectedFeedback.state === 'unsupported' ? '验证提示：' : '数据验证：'}{selectedFeedback.message}</p>}
     {invalidCells.length > 0 && <p className="office-xlsx-rule-summary">已存单元格中有 {invalidCells.length} 个值不符合数据验证，原值已保留。<button type="button" disabled={busy} onClick={() => jump(invalidCells[0].cell)}>查看首个：{invalidCells[0].cell}</button></p>}
@@ -403,6 +418,7 @@ export const XlsxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
     {changedOutside && <p className="office-leaf-message" role="alert">文件已被其他操作更新。当前输入已保留；保存会检查原版本。</p>}
     {error && <p className="office-leaf-message" role="alert">{error}</p>}
     {clipboardStatus && <p className="office-xlsx-rule-summary" role="status">{clipboardStatus}</p>}
+    {multipleRanges && <p className="office-xlsx-rule-summary office-xlsx-multi-selection" role="status">多区域模式：格式修改同时应用于各区；复制、剪切、粘贴、填充、合并、排序、筛选、规则和结构调整暂不支持。</p>}
     {gestureStatus && <p className="office-xlsx-rule-summary" role="status">{gestureStatus}</p>}
     {snapshot.diagnostics?.length ? <p className="office-leaf-message" role="status">{snapshot.diagnostics.map(value => value.message).filter((value, index, all) => all.indexOf(value) === index).join(' ')}</p> : null}
     {mergedRanges.length > 0 && <p className="office-leaf-message">合并单元格请在左上角主单元格编辑。</p>}
@@ -410,20 +426,20 @@ export const XlsxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
       mergedRanges={sheet?.mergedRanges} cutRange={cutMarker?.sheet === sheet?.name ? cutMarker?.range : undefined} columnWidth={columnWidth} onColumnWidth={setColumnWidth} hiddenRows={sheet?.hiddenRows} hiddenColumns={sheet?.hiddenColumns}
       rowHeight={row => { const height = sheet?.rowHeights?.find(value => value.row === row)?.height; return height === undefined ? autoRowHeights.get(row) ?? 30 : height * 4 / 3 }}
       cell={cellPresentation}
-      onFocus={focus} onSelection={setSelectedRange} onDraft={setDraft} onCopy={copyCells} onCancelCut={cancelCut} onPaste={(text, cell, data) => { void paste(text, cell, data) }} onCommit={() => commit()} onComposition={value => { composing.current = value }} onFill={dragFill} onNotice={setGestureStatus} />
+      onFocus={focus} onSelection={setSelectedRanges} onDraft={setDraft} onCopy={copyCells} onCancelCut={cancelCut} onPaste={(text, cell, data) => { void paste(text, cell, data) }} onCommit={() => commit()} onComposition={value => { composing.current = value }} onFill={dragFill} onNotice={setGestureStatus} />
     {showCharts && <XlsxChartPanel sheetName={chartSheet?.name ?? sheet?.name ?? ''} charts={chartSheet?.charts ?? []} pendingInput={dirty} onClose={() => setShowCharts(false)} />}</div>
     <nav className="office-sheet-tabs" aria-label="工作表"><span className="office-leaf-hint">{selectedCell}</span>{sheets.map(value => <button type="button" key={value.part ?? value.name} aria-pressed={value.name === sheet?.name} disabled={busy} onClick={() => void chooseSheet(value.name)}>{value.name}</button>)}
-      <select aria-label="工作表操作" value="" disabled={busy} onChange={event => sheetCommand(event.target.value)}>
+      <select aria-label="工作表操作" value="" disabled={singleRangeDisabled} onChange={event => sheetCommand(event.target.value)}>
         <option value="">工作表操作</option><option value="add">新增工作表</option><option value="rename" disabled={!sheet}>重命名工作表</option>
         <option value="delete" disabled={!sheet || sheets.length < 2}>删除工作表</option>
         <option value="left" disabled={sheetIndex <= 0}>工作表左移</option>
         <option value="right" disabled={sheetIndex < 0 || sheetIndex >= sheets.length - 1}>工作表右移</option>
       </select>
     </nav>
-    <OfficeSelectionTools active={active} selectionKey={`${sheet?.name ?? ''}:${selectedRange ?? ''}`}
-      viewport={() => grid.current?.viewport() ?? null} measure={() => selectedRange ? grid.current?.selectionRect() ?? null : null}
-      suspended={busy} selection={sheet && selectedRange ? { scope: 'range', focus: { sheet: sheet.name, part: sheet.part, range: selectedRange },
-        label: `${sheet.name}!${selectedRange}`, editScope: { format: 'xlsx', sheet: sheet.name, range: selectedRange },
+    <OfficeSelectionTools active={active} selectionKey={`${sheet?.name ?? ''}:${JSON.stringify(selectedRanges)}`}
+      viewport={() => grid.current?.viewport() ?? null} measure={() => selectedRanges?.length ? grid.current?.selectionRect() ?? null : null}
+      suspended={busy} selection={sheet && selectedRanges?.length ? { scope: 'range', focus: { sheet: sheet.name, part: sheet.part, ...(multipleRanges ? { ranges: [...selectedRanges] } : { range: selectedRanges[0] }) },
+        label: `${sheet.name}!${selectedRanges.join('、')}`, editScope: { format: 'xlsx', sheet: sheet.name, ...(multipleRanges ? { ranges: [...selectedRanges] } : { range: selectedRanges[0] }) },
         readEditVersion: () => editVersion.current } : null}>
       {selectedRange && !selectedRange.includes(':') && <QuickBarButton label="编辑单元格" text="编辑单元格" disabled={selectedSubordinate} onClick={() => grid.current?.editCell()} />}
     </OfficeSelectionTools>

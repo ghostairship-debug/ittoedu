@@ -23,8 +23,11 @@ import { WordBreakControls, WordDocumentOutline } from './WordDocumentNavigation
 import { wordDocumentOutline } from './wordDocumentOutline'
 import { clearWordImageSelection, selectWordImage } from './wordImagePlugin'
 import { wordImageContext } from './wordImageContext'
+import { refreshWordPagination } from './wordPaginationPlugin'
+import type { WordPaginationLayout } from './wordPaginationModel'
 import './officeLeafEditor.css'
 import './wordEditorKernel.css'
+import './wordPagination.css'
 
 type WordPoint = { paragraph: number; offset: number }
 type SelectionSummary = { index: number; from: number; to: number; text: string; style: DocxParagraphStyle; flags: DocxTextStyle;
@@ -59,6 +62,9 @@ export const DocxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
   const [copiedFormat, setCopiedFormat] = useState<WordCopiedFormat | null>(null)
   const [pageSectionIndex, setPageSectionIndex] = useState(0), [storyVariant, setStoryVariant] = useState<DocxSectionStory['variant']>('default'), [showStories, setShowStories] = useState(true)
   const [imageSelection, setImageSelection] = useState<OfficeSelection | null>(null), [zoom, setZoom] = useState<number | 'fit'>('fit'), [fitZoom, setFitZoom] = useState(100), [pageGuides, setPageGuides] = useState(true)
+  const [pageLayout, setPageLayout] = useState<WordPaginationLayout>({ status: 'waiting', version: '', pages: [], spaces: [] })
+  const [visiblePage, setVisiblePage] = useState(0), paper = useRef<HTMLElement>(null)
+  const paginationPreferences = useRef({ enabled: pageGuides, active }); paginationPreferences.current = { enabled: pageGuides, active }
   const selectedImage = imageSelection?.focus.image ?? null
   const [findOpen, setFindOpen] = useState(false), [findText, setFindText] = useState(''), [replacement, setReplacement] = useState(''), [matchCase, setMatchCase] = useState(false)
   const findInput = useRef<HTMLInputElement>(null)
@@ -121,6 +127,12 @@ export const DocxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
       insertPageBreak: () => void callbacks.current.insertBreak('page'),
       resizeTableColumns: (table, widths, version) => callbacks.current.resizeTableColumns(table, widths, version),
       readVersion: () => callbacks.current.readVersion(),
+      pagination: {
+        read: () => ({ enabled: paginationPreferences.current.enabled && paginationPreferences.current.active, version: callbacks.current.readVersion(),
+          inspection: source.current.inspection.format === 'docx' ? source.current.inspection : null,
+          suspended: composing.current || domInputPending.current || !!inFlight.current || commandLock.current }),
+        changed: setPageLayout,
+      },
     })
     selectionChanged(kernel.current.view.state)
     return () => { saveFocus.current?.(false); saveFocus.current = null; kernel.current?.destroy(); kernel.current = null }
@@ -134,6 +146,7 @@ export const DocxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
     if (binding !== displayedBinding.current) { kernel.current?.reset(snapshot.inspection); displayedBinding.current = binding }
   }, [snapshot, busy, dirty])
   useEffect(() => { const state = kernel.current?.view.state; if (active && state) selectionChanged(state) }, [active])
+  useLayoutEffect(() => { refreshWordPagination(kernel.current?.view) })
 
   function setSaving(value: boolean, lockInput = false) {
     // Body transactions are already projected in PM and can accept a suffix
@@ -399,6 +412,27 @@ export const DocxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
   const canBreak = !busy && !!kernel.current?.view.state.selection.empty && !!breakParagraph?.node.attrs.structureEditable && breakParagraph.parent === ''
   const headings = kernel.current ? wordParagraphs(kernel.current.view.state.doc).filter(paragraph => paragraph.node.attrs.style.heading && paragraph.node.attrs.style.heading !== 'Normal' || paragraph.node.attrs.style.pageBreakBefore).map(paragraph => ({ index: paragraph.index, text: paragraph.node.textContent })) : []
   const page = inspection?.sections?.find(section => section.index === pageSectionIndex) ?? inspection?.sections?.[0]
+  const paginated = pageLayout.status === 'paginated' && !!pageLayout.geometry
+  const paginationPending = pageLayout.pending || pageLayout.version !== readVersion()
+  const currentPage = Math.max(0, Math.min(visiblePage, pageLayout.pages.length - 1))
+  function navigatePage(index: number) {
+    if (!paginated || paginationPending || !viewport.current || !paper.current) return
+    const target = paper.current.querySelector<HTMLElement>(`[data-word-editing-page="${index + 1}"]`)
+    if (!target) return
+    viewport.current.scrollTop += target.getBoundingClientRect().top - viewport.current.getBoundingClientRect().top - 12
+  }
+  useLayoutEffect(() => {
+    const scroll = viewport.current, element = paper.current
+    if (!scroll || !element || !paginated) return
+    const updatePage = () => {
+      const top = scroll.getBoundingClientRect().top + Math.min(scroll.clientHeight / 3, 100)
+      const pages = [...element.querySelectorAll<HTMLElement>('[data-word-editing-page]')]
+      const index = pages.findIndex(page => page.getBoundingClientRect().bottom > top)
+      setVisiblePage(index < 0 ? Math.max(0, pages.length - 1) : index)
+    }
+    updatePage(); scroll.addEventListener('scroll', updatePage, { passive: true })
+    return () => scroll.removeEventListener('scroll', updatePage)
+  }, [paginated, pageLayout, zoom, fitZoom, active])
   const images = inspection?.paragraphs.flatMap(paragraph => paragraph.images ?? []) ?? []
   function canMoveImage(direction: 'up' | 'down') {
     if (busy || selectedImage === null || !inspection || !imageVersionCurrent()) return false
@@ -435,7 +469,7 @@ export const DocxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
       <button type="button" disabled={busy || (!dirty && !snapshot.history.undoDepth)} onClick={() => void history(false)}>撤销</button>
       <button type="button" disabled={busy || dirty || !snapshot.history.redoDepth} onClick={() => void history(true)}>重做</button>
       <select aria-label="页面缩放" value={zoom} onChange={event => setZoom(event.target.value === 'fit' ? 'fit' : Number(event.target.value))}><option value="fit">适合宽度</option>{[50, 75, 100, 125, 150, 200].map(value => <option key={value} value={value}>{value}%</option>)}</select>
-      <label className="office-word-page-guide-toggle"><input type="checkbox" checked={pageGuides} onChange={event => setPageGuides(event.target.checked)} />分页参考线</label>
+      <label className="office-word-page-guide-toggle"><input type="checkbox" checked={pageGuides} disabled={busy || composing.current} onChange={event => setPageGuides(event.target.checked)} />分页编辑</label>
       <button type="button" aria-expanded={outlineOpen} onClick={() => setOutlineOpen(value => !value)}>文档大纲</button>
       {officeHost?.toolbarTrailing}
     </header>
@@ -474,18 +508,28 @@ export const DocxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
     </div>}
     {changedOutside && <p className="office-leaf-message" role="alert">文件已被其他操作更新。当前输入已保留；保存时将检查原版本，避免覆盖新内容。</p>}
     {error && <p className="office-leaf-message" role="alert">{error}</p>}
+    <nav className="office-word-page-navigation" aria-label="Word 编辑页导航" aria-busy={!!paginationPending}>
+      <button type="button" disabled={!paginated || paginationPending || currentPage === 0} onClick={() => navigatePage(currentPage - 1)}>上一编辑页</button>
+      <span aria-live="polite" data-word-page-count={paginated ? pageLayout.pages.length : 0}>{paginated ? `${paginationPending ? '分页更新中 · ' : ''}第 ${currentPage + 1} / ${pageLayout.pages.length} 编辑页` : pageLayout.reason ?? '正在计算编辑分页。'}</span>
+      <button type="button" disabled={!paginated || paginationPending || currentPage >= pageLayout.pages.length - 1} onClick={() => navigatePage(currentPage + 1)}>下一编辑页</button>
+      {paginated && <label>转到<input aria-label="转到编辑页" type="number" min={1} max={pageLayout.pages.length} value={currentPage + 1} disabled={!!paginationPending}
+        onChange={event => { const index = Number(event.target.value) - 1; if (Number.isInteger(index) && index >= 0 && index < pageLayout.pages.length) navigatePage(index) }} />页</label>}
+    </nav>
     <div className="office-word-workspace">
     {outlineOpen && <WordDocumentOutline entries={outline} sections={inspection?.sections ?? []} paragraph={selection?.index} onNavigate={index => kernel.current?.focusParagraph(index)} onSection={(section, paragraph) => { setPageSectionIndex(section); kernel.current?.focusParagraph(paragraph) }} onClose={() => setOutlineOpen(false)} />}
-    <div ref={viewport} className="office-leaf-scroll"><article className="office-word-paper" aria-label="Word 正文" style={{ zoom: (zoom === 'fit' ? fitZoom : zoom) / 100, ...(page ? { width: `${page.width}mm`, minHeight: `${page.height}mm`, maxWidth: 'none', paddingTop: `${page.margins.top}mm`, paddingBottom: `${page.margins.bottom}mm`, paddingLeft: `${page.margins.left}mm`, paddingRight: `${page.margins.right}mm`, boxSizing: 'border-box' as const,
-      ...(pageGuides ? { backgroundImage: 'linear-gradient(to bottom, transparent calc(100% - 2px), #c3ccd9 calc(100% - 2px))', backgroundSize: `100% ${page.height}mm`, backgroundOrigin: 'border-box' as const } : {}) } : {}) }}>
-      <p className="office-leaf-hint">连续正文编辑 · 参考线依据纸张高度显示；分栏与页码按原件设置保留</p>
+    <div ref={viewport} className="office-leaf-scroll"><div className="office-word-pagination-canvas" style={{ zoom: (zoom === 'fit' ? fitZoom : zoom) / 100, width: page ? `${page.width}mm` : undefined }}>
+      <p className="office-leaf-hint">{paginated ? '按完整段落与表格分页编辑 · 原件排版与实际页码可查看版式预览' : '连续正文编辑 · 原件分栏、分页与页码设置保留'}</p>
       {showStories && page?.stories?.filter(story => story.kind === 'header' && story.variant === storyVariant).map(story => <WordPageStoryField key={`${page.index}:${story.kind}:${story.variant}`} section={page.index} story={story} draft={storyDrafts.current.get(storyKey(page.index, story))} busy={busy}
         onChange={value => changeStory(page.index, story, value)} onCommit={() => void commit()} onCancel={() => cancelStory(page.index, story)} onFocus={() => setEngaged(false)} onComposition={storyComposition} />)}
-      <div ref={host} onFocusCapture={() => setEngaged(true)} onBlurCapture={() => { const view = kernel.current?.view; if (view) captureWordToolbarSelection(view) }} />
+      <article ref={paper} className={`office-word-paper${paginated ? ' office-word-paper--paged' : ''}`} aria-label="Word 正文" data-word-pagination={paginated ? 'paginated' : pageLayout.status}
+        style={{ ...(page ? { width: '100%', minHeight: paginated ? pageLayout.pages.length * pageLayout.geometry!.height + Math.max(0, pageLayout.pages.length - 1) * pageLayout.geometry!.gap : `${page.height}mm`, maxWidth: 'none', paddingTop: `${page.margins.top}mm`, paddingBottom: `${page.margins.bottom}mm`, paddingLeft: `${page.margins.left}mm`, paddingRight: `${page.margins.right}mm` } : {}) }}>
+      {paginated && <div className="office-word-page-shells" aria-hidden="true">{pageLayout.pages.map(value => <div key={value.index} className="office-word-page-shell" data-word-editing-page={value.index + 1} style={{ top: value.top, height: pageLayout.geometry!.height }}><span>第 {value.index + 1} 页 · 编辑视图</span></div>)}</div>}
+      <div ref={host} className="office-word-pagination-host" onFocusCapture={() => setEngaged(true)} onBlurCapture={() => { const view = kernel.current?.view; if (view) captureWordToolbarSelection(view) }} />
       {!selection && <button type="button" disabled={busy} onClick={() => void insert()}>添加第一段</button>}
+      </article>
       {showStories && page?.stories?.filter(story => story.kind === 'footer' && story.variant === storyVariant).map(story => <WordPageStoryField key={`${page.index}:${story.kind}:${story.variant}`} section={page.index} story={story} draft={storyDrafts.current.get(storyKey(page.index, story))} busy={busy}
         onChange={value => changeStory(page.index, story, value)} onCommit={() => void commit()} onCancel={() => cancelStory(page.index, story)} onFocus={() => setEngaged(false)} onComposition={storyComposition} />)}
-    </article></div></div>
+    </div></div></div>
     <OfficeSelectionTools active={active && engaged} viewport={() => viewport.current} measure={measureSelection}
       suspended={busy || composing.current} selectionKey={imageSelection ? `image:${imageSelection.focus.image}:${imageSelection.focus.part ?? ''}` : selection ? `${selection.from}:${selection.to}` : ''}
       placementKey={`${zoom}:${fitZoom}:${displayedBinding.current}`}

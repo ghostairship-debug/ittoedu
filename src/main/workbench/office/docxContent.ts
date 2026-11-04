@@ -12,6 +12,7 @@ import { moveDocxImage } from './docxImageMove'
 import { applyDocxSectionColumns, applyDocxSectionStory, readDocxPageFurniture } from './docxPageFurniture'
 import { readDocxOutline } from './docxOutline'
 import { insertDocxBreak } from './docxBreaks'
+import { readDocxPaginationSafety } from './docxPaginationSafety'
 
 export async function createDocx(request: OfficeRequest<'docx', 'create'>): Promise<Uint8Array> {
   const { Document: WordDocument, HeadingLevel, Packer, Paragraph, Table, TableCell, TableRow, TextRun, WidthType } = await import('docx')
@@ -434,13 +435,14 @@ export function editDocx(pkg: OfficePackage, request: OfficeRequest<'docx', 'edi
 export function inspectDocx(pkg: OfficePackage): Extract<OfficeContentInspection, { format: 'docx' }> {
   const { body } = wordBody(pkg)
   const paragraphs = descendants(body, NS.word, 'p'), tables = descendants(body, NS.word, 'tbl'), images = inspectDocxImages(pkg, body)
+  const pagination = readDocxPaginationSafety(body, images, pkg)
   const defaultStyle = readDefaultParagraphStyle(pkg)
   const furniture = readDocxPageFurniture(pkg, body)
   return {
     format: 'docx', outline: readDocxOutline(pkg, paragraphs),
     paragraphs: paragraphs.map((paragraph, index) => {
       const notice = editNotice(paragraph)
-      return { index, text: textOf(paragraph, NS.word), style: paragraphStyle(pkg, paragraph, defaultStyle), editable: !notice, structureEditable: structureEditable(paragraph), ...(images.has(paragraph) ? { images: images.get(paragraph) } : {}),
+      return { index, text: textOf(paragraph, NS.word), style: paragraphStyle(pkg, paragraph, defaultStyle), editable: !notice, structureEditable: structureEditable(paragraph), paginationSafe: pagination.get(paragraph) === true, ...(images.has(paragraph) ? { images: images.get(paragraph) } : {}),
         runs: descendants(paragraph, NS.word, 'r').map(run => ({ text: textOf(run, NS.word), style: runStyle(run), ...(readDocxHyperlink(pkg, run) ? { hyperlink: readDocxHyperlink(pkg, run) } : {}) })), ...(notice ? { notice } : {}) }
     }),
     tables: tables.map(table => children(table, NS.word, 'tr').map(row => children(row, NS.word, 'tc').map(cell => textOf(cell, NS.word)))),

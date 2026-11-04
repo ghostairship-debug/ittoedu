@@ -61,7 +61,9 @@ test('real Excel mouse drag previews and commits bounded fill once, cancels safe
     await editor().getByRole('button', { name: '重做', exact: true }).click(); await expect(cell('C5')).toHaveValue('14'); await idle(); expect((await snapshot()).inspection).toEqual(filled.inspection)
 
     facts.phase = 'ctrl-multiple-and-outside-cancel'
-    await cell('F1').click({ modifiers: ['Control'] }); await expect(editor().getByText(/多区域选择尚未支持/)).toBeVisible(); await expect(status()).toContainText('B2:C5')
+    await cell('F1').click({ modifiers: ['Control'] }); await expect(status()).toContainText('2 个区域'); await expect(status()).toContainText('B2:C5'); await expect(status()).toContainText('F1')
+    await expect(fillHandle()).toHaveCount(0); expect((await snapshot()).history.undoDepth).toBe(beforeDepth + 1)
+    await cell('F1').click({ modifiers: ['Control'] }); await expect(status()).toContainText('B2:C5'); await expect(status()).not.toContainText('2 个区域')
     await start(fillHandle()); await move(cell('C6')); await expect(status()).toContainText('填充预览')
     const outsideFrom = await center(cell('C6')), outsideTo = await center(editor().locator('.office-sheet-formula'))
     const gridBounds = await editor().getByRole('grid', { name: 'Data', exact: true }).boundingBox(); expect(gridBounds).not.toBeNull()

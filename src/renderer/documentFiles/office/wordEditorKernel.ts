@@ -4,11 +4,13 @@ import { EditorView } from 'prosemirror-view'
 import { baseKeymap, splitBlock, toggleMark } from 'prosemirror-commands'
 import { keymap } from 'prosemirror-keymap'
 import { tableEditing } from 'prosemirror-tables'
-import { toWordEditorDocument, wordEditorSchema, wordParagraphs, wordTransactionEdits, type WordEdit, type WordInspection } from './wordEditorModel'
+import { toWordEditorDocument, wordEditorSchema, wordParagraphs, wordTransactionEdits, wordHtmlPasteTransaction, wordHtmlPasteMeta, type WordEdit, type WordInspection } from './wordEditorModel'
 import { wordImagePlugin, wordImagePosition } from './wordImagePlugin'
 import { captureWordToolbarSelection } from './wordToolbarSelection'
 import { wordTableResizing } from './wordTableResizing'
 import { wordListKeyboard } from './wordListKeyboard'
+import { normalizeWordClipboardHtml } from './wordHtmlFormatting'
+import { wordPagination, type WordPaginationOptions } from './wordPaginationPlugin'
 
 export interface WordKernelOptions {
   changed(edits: WordEdit[]): void
@@ -24,11 +26,13 @@ export interface WordKernelOptions {
   insertPageBreak?(): void
   resizeTableColumns?(table: number, widths: number[], version: string): Promise<boolean>
   readVersion?(): string
+  pagination?: WordPaginationOptions
 }
 
 /** Input/selection belongs to ProseMirror; persistence and history remain in the Office file owner. */
 export function createWordEditor(element: HTMLElement, inspection: WordInspection, options: WordKernelOptions) {
   let editable = true
+  let pendingHtmlPaste: { error?: string } | undefined
   const tableResize = wordTableResizing({ resize: (table, widths, version) => options.resizeTableColumns?.(table, widths, version) ?? Promise.resolve(false), version: () => options.readVersion?.() ?? '', error: options.error })
   const plugins = [wordListKeyboard(options.error), keymap({
     'Mod-s': () => { options.save(); return true },
@@ -36,12 +40,28 @@ export function createWordEditor(element: HTMLElement, inspection: WordInspectio
     'Mod-b': toggleMark(wordEditorSchema.marks.bold), 'Mod-i': toggleMark(wordEditorSchema.marks.italic), 'Mod-u': toggleMark(wordEditorSchema.marks.underline),
     'Shift-Enter': splitBlock,
     'Mod-Enter': () => { if (!options.insertPageBreak) return false; options.insertPageBreak(); return true },
-  }), keymap(baseKeymap), ...tableResize.plugins, tableEditing(), wordImagePlugin({ select: options.selectImage, resize: options.resizeImage, editable: () => editable })]
+  }), keymap(baseKeymap), ...tableResize.plugins, tableEditing(), wordImagePlugin({ select: options.selectImage, resize: options.resizeImage, editable: () => editable }), ...(options.pagination ? [wordPagination(options.pagination)] : [])]
   const state = (document: ReturnType<typeof toWordEditorDocument>, selection?: Selection) => EditorState.create({ schema: wordEditorSchema, doc: document, selection, plugins })
   const view = new EditorView(element, {
     state: state(toWordEditorDocument(inspection)), editable: () => editable,
     attributes: { class: 'office-word-prosemirror', 'aria-label': 'Word 正文输入区', 'data-word-kernel': 'prosemirror' },
+    transformPastedHTML(html) {
+      const normalized = normalizeWordClipboardHtml(html)
+      pendingHtmlPaste = normalized
+      return normalized.html
+    },
+    handlePaste(current, _event, slice) {
+      const html = pendingHtmlPaste; pendingHtmlPaste = undefined
+      if (!html) return false
+      if (!editable) return true
+      try {
+        if (html.error) throw new Error(html.error)
+        current.dispatch(wordHtmlPasteTransaction(current.state, slice))
+      } catch (error) { options.error(error instanceof Error ? error.message : String(error)) }
+      return true
+    },
     clipboardTextParser(text, context) {
+      pendingHtmlPaste = undefined
       const style = context.parent.type === wordEditorSchema.nodes.paragraph ? context.parent.attrs.style : {}
       const paragraphs = text.replace(/\r\n?/g, '\n').split('\n').map(line => wordEditorSchema.nodes.paragraph.create({ style }, line ? wordEditorSchema.text(line, context.marks()) : undefined))
       return new Slice(Fragment.from(paragraphs), 1, 1)
@@ -69,7 +89,7 @@ export function createWordEditor(element: HTMLElement, inspection: WordInspectio
         view.updateState(next)
         if (edits.length) options.changed(edits)
         options.selection(next)
-        if (edits.some(edit => edit.type === 'textStyle' || edit.type === 'paragraphStyle' || edit.type === 'replaceRange' && (edit.paragraphs.length > 1 || edit.start.paragraph !== edit.end.paragraph))) queueMicrotask(() => { if (!view.composing) options.stage() })
+        if (edits.length && (transaction.getMeta(wordHtmlPasteMeta) !== undefined || edits.some(edit => edit.type === 'textStyle' || edit.type === 'paragraphStyle' || edit.type === 'replaceRange' && (edit.paragraphs.length > 1 || edit.start.paragraph !== edit.end.paragraph)))) queueMicrotask(() => { if (!view.composing) options.stage() })
       } catch (error) {
         view.updateState(view.state)
         options.error(error instanceof Error ? error.message : String(error))

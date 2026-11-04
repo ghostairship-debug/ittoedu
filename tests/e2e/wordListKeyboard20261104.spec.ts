@@ -128,11 +128,37 @@ test('Word list keyboard preserves table Tab, changes levels, continues committe
       }
     }
     const body = (pkg: OfficePackage) => children(pkg.xml(pkg.main()).documentElement, NS.word, 'body')[0]
-    const oldBody = elements(body(oldPackage)), newBody = elements(body(newPackage))
+    const oldBody = Array.from(body(oldPackage).childNodes), newBody = Array.from(body(newPackage).childNodes)
+    // Inspection indices omit body-level markers (this original has a standalone
+    // bookmarkEnd). Locate the original paragraph, then preserve every other node.
+    const targets = oldBody.filter((node): node is Element => node.nodeType === 1
+      && (node as Element).namespaceURI === NS.word && (node as Element).localName === 'p' && node.textContent === before.inspection.paragraphs[4].text)
+    expect(targets).toHaveLength(1)
+    const originalParagraph = targets[0], targetIndex = oldBody.indexOf(originalParagraph)
+    expect(originalParagraph.textContent).toBe('Table below.')
+    const word2010 = 'http://schemas.microsoft.com/office/word/2010/wordml'
+    const originalParagraphId = originalParagraph.getAttributeNS(word2010, 'paraId')
+    expect(originalParagraphId).toBeTruthy()
     expect(newBody).toHaveLength(oldBody.length + 1)
-    oldBody.forEach((node, index) => { if (index !== 4) expect(serializer.serializeToString(newBody[index > 4 ? index + 1 : index])).toBe(serializer.serializeToString(node)) })
+    const updatedParagraph = newBody[targetIndex] as Element, insertedParagraph = newBody[targetIndex + 1] as Element
+    for (const paragraph of [updatedParagraph, insertedParagraph]) {
+      expect(paragraph.nodeType).toBe(1); expect(paragraph.namespaceURI).toBe(NS.word); expect(paragraph.localName).toBe('p')
+    }
+    expect(updatedParagraph.getAttributeNS(word2010, 'paraId')).toBe(originalParagraphId)
+    expect(updatedParagraph.textContent).toBe('Table below. 中文已提交')
+    expect(insertedParagraph.textContent).toBe('普通中文正文')
+    oldBody.forEach((node, index) => {
+      if (node !== originalParagraph) expect(serializer.serializeToString(newBody[index > targetIndex ? index + 1 : index]),
+        `Original body child ${index} (${node.nodeName}) retained`).toBe(serializer.serializeToString(node))
+    })
+    const attributes = (node: Element) => Array.from(node.attributes).map(attribute => [attribute.namespaceURI ?? '', attribute.localName ?? attribute.name, attribute.value])
+      .sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)))
+    expect(attributes(updatedParagraph)).toEqual(attributes(originalParagraph))
     const properties = (paragraph: Element) => children(paragraph, NS.word, 'pPr').flatMap(pPr => elements(pPr).filter(node => node.namespaceURI !== NS.word || node.localName !== 'numPr').map(node => serializer.serializeToString(node)))
-    expect(properties(newBody[4])).toEqual(properties(oldBody[4]))
+    expect(properties(updatedParagraph)).toEqual(properties(originalParagraph))
+    expect(properties(insertedParagraph)).toEqual(properties(originalParagraph))
+    facts.originalBodyPreservation = { targetInspectionIndex: 4, targetBodyChildIndex: targetIndex, originalParagraphId,
+      insertedBodyChildIndex: targetIndex + 1, unchangedBodyChildren: oldBody.length - 1, includesNonElementNodes: true }
     facts.savedInspection = saved; facts.savedHistory = (await current()).history; facts.originalPartsPreserved = Object.keys(originalParts).filter(part => !mutable.has(part))
     await page.screenshot({ path: join(directory, 'list-keyboard-saved.png'), fullPage: true })
 

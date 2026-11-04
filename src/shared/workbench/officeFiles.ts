@@ -191,14 +191,14 @@ export interface PptxObjectInspection {
   editable: Array<'text' | 'runText' | 'transform' | 'textStyle' | 'shapeStyle' | 'layer' | 'replaceImage' | 'imageCrop' | 'tableCell'>
 }
 export type OfficeContentInspection =
-  | { format: 'docx'; paragraphs: Array<{ index: number; text: string; style?: DocxParagraphStyle; runs?: Array<{ text: string; style: DocxTextStyle; hyperlink?: string }>; images?: DocxInlineImage[]; editable?: boolean; structureEditable?: boolean; notice?: string }>; tables: string[][][]; body?: DocxBodyBlock[]; sections?: DocxSectionSettings[]; outline?: Array<{ index: number; level: number }> }
+  | { format: 'docx'; paragraphs: Array<{ index: number; text: string; style?: DocxParagraphStyle; runs?: Array<{ text: string; style: DocxTextStyle; hyperlink?: string }>; images?: DocxInlineImage[]; editable?: boolean; structureEditable?: boolean; paginationSafe?: boolean; notice?: string }>; tables: string[][][]; body?: DocxBodyBlock[]; sections?: DocxSectionSettings[]; outline?: Array<{ index: number; level: number }> }
   | { format: 'xlsx'; sheets: Array<{ name: string; part?: string; sheetId?: string; mergedRanges?: string[];
       columnWidths?: Array<{ min: number; max: number; width: number }>; rowHeights?: Array<{ row: number; height: number }>;
       hiddenRows?: number[]; hiddenColumns?: Array<{ min: number; max: number }>;
       autoFilter?: { range: string; columns: Array<{ column: number; values: string[] }> };
       dataValidations?: XlsxValidationInspection[]; conditionalFormats?: XlsxConditionalInspection[];
       charts?: XlsxChartInspection[];
-      cells: Array<{ cell: string; value: string | number | boolean | null; formula?: string; numberFormat?: string; display?: string;
+      cells: Array<{ cell: string; value: string | number | boolean | null; formula?: string; numberFormat?: string; numberFormatId?: number; display?: string;
         validation?: XlsxCellValidationFeedback; conditionalStyle?: { color?: string; background?: string };
         style?: { bold?: boolean; italic?: boolean; color?: string; background?: string; horizontal?: 'left' | 'center' | 'right';
           fontFamily?: string; fontSize?: number; underline?: boolean; border?: Partial<Record<'left' | 'right' | 'top' | 'bottom', { style: string; color?: string }>> } }> }> }

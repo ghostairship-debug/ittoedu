@@ -1,22 +1,18 @@
-import { Fragment, Schema, type Node as ProseMirrorNode } from 'prosemirror-model'
-import type { EditorState, Transaction } from 'prosemirror-state'
+import { Fragment, Schema, type Node as ProseMirrorNode, type Slice } from 'prosemirror-model'
+import { TextSelection, type EditorState, type Transaction } from 'prosemirror-state'
 import { tableNodes } from 'prosemirror-tables'
 import type { DocxParagraphStyle, DocxTextStyle, OfficeContentInspection, OfficeEditContent } from '../../../shared/workbench/officeFiles'
 import { docxParagraphPropertyKeys, docxTextStyleKeys } from '../../../shared/workbench/docxFormatting'
+import { readWordHtmlColor, readWordHtmlFontFamily, readWordHtmlFontSize, readWordHtmlHighlight, readWordHtmlHyperlink, readWordHtmlParagraph, wordHighlightColors } from './wordHtmlFormatting'
 
 export type WordInspection = Extract<OfficeContentInspection, { format: 'docx' }>
 export type WordEdit = Extract<OfficeEditContent, { format: 'docx' }>['edits'][number]
 /** The indicated, validated pure split inherits the original OOXML pPr. */
 export const wordParagraphSplitMeta = 'word-preserved-paragraph-split'
+export const wordHtmlPasteMeta = 'word-controlled-html-paste'
 const flags = ['bold', 'italic', 'underline', 'strike'] as const
 const valueKeys = ['fontFamily', 'fontSize', 'color', 'highlight', 'verticalAlign'] as const
 const resetTextValues = { fontFamily: 'Arial', fontSize: 11, color: 'auto', highlight: 'none', verticalAlign: 'baseline' } as const
-const highlightColors: Record<string, string> = { yellow: '#ffff00', green: '#00ff00', cyan: '#00ffff', magenta: '#ff00ff', blue: '#0000ff', red: '#ff0000', darkBlue: '#000080', darkCyan: '#008080', darkGreen: '#008000', darkMagenta: '#800080', darkRed: '#800000', darkYellow: '#808000', darkGray: '#808080', lightGray: '#c0c0c0', black: '#000000', white: '#ffffff' }
-function readFontFamily(value: string) {
-  const match = value.trim().match(/^(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'|([^,]+))/)
-  const family = (match?.[1] ?? match?.[2] ?? match?.[3] ?? '').replace(/\\(["'\\])/g, '$1').trim()
-  return family ? { value: family } : false
-}
 function paragraphCSS(style: DocxParagraphStyle) {
   return [`text-align:${style.alignment === 'both' ? 'justify' : style.alignment ?? 'left'}`,
     style.indentLeft !== undefined ? `margin-left:${style.indentLeft}pt` : style.list && style.list !== 'none' ? `margin-left:${((style.listLevel ?? 0) + 1) * 36}pt` : '',
@@ -36,11 +32,7 @@ function marksStyle(marks: readonly { type: { name: string }; attrs: Record<stri
   return Object.fromEntries([...flags.map(key => [key, marks.some(mark => mark.type.name === key)]),
     ...valueKeys.flatMap(key => { const mark = marks.find(item => item.type.name === key); return mark ? [[key, mark.attrs.value]] : [] })]) as DocxTextStyle
 }
-const paragraphAttrs = { index: { default: 0 }, style: { default: {} }, images: { default: [] }, outlineLevel: { default: null }, sectionBreakAfter: { default: null }, editable: { default: true }, structureEditable: { default: true }, notice: { default: null } }
-const readParagraphStyle = (element: HTMLElement) => ({ style: {
-  ...(/^H[1-3]$/.test(element.tagName) ? { heading: `Heading${element.tagName.slice(1)}` } : {}),
-  ...(['left', 'center', 'right', 'justify'].includes(element.style.textAlign) ? { alignment: element.style.textAlign === 'justify' ? 'both' : element.style.textAlign } : {}),
-} })
+const paragraphAttrs = { index: { default: 0 }, style: { default: {} }, images: { default: [] }, outlineLevel: { default: null }, sectionBreakAfter: { default: null }, paginationSafe: { default: false }, editable: { default: true }, structureEditable: { default: true }, notice: { default: null } }
 const wordTableNodes = tableNodes({ tableGroup: 'block', cellContent: 'paragraph+', cellAttributes: {
   hiddenParagraphsBefore: { default: 0 },
   fill: { default: null, setDOMAttr: (value, attrs) => { if (value && /^[0-9a-fA-F]{6}$/.test(String(value))) attrs.style = `${attrs.style ?? ''};background-color:#${value}` } },
@@ -52,7 +44,7 @@ export const wordEditorSchema = new Schema({
   nodes: {
     doc: { content: 'block*' }, text: { group: 'inline' },
     paragraph: { group: 'block', content: 'text*', attrs: paragraphAttrs,
-      parseDOM: ['p', 'div', 'h1', 'h2', 'h3'].map(tag => ({ tag, getAttrs: element => readParagraphStyle(element as HTMLElement) })),
+      parseDOM: ['p', 'div', 'h1', 'h2', 'h3'].map(tag => ({ tag, getAttrs: element => tag === 'div' && (element as HTMLElement).querySelector('p,div,h1,h2,h3,ul,ol,table,blockquote,section,article') ? false : readWordHtmlParagraph(element as HTMLElement) })),
       toDOM(node) {
         const style = node.attrs.style as DocxParagraphStyle, heading = style.heading
         const tag = heading === 'Title' || heading === 'Heading1' ? 'h1' : heading === 'Heading2' ? 'h2' : heading === 'Heading3' ? 'h3' : 'p'
@@ -74,12 +66,12 @@ export const wordEditorSchema = new Schema({
     italic: { parseDOM: [{ tag: 'em' }, { tag: 'i' }, { style: 'font-style=italic' }], toDOM: () => ['em', 0] },
     underline: { parseDOM: [{ tag: 'u' }, { style: 'text-decoration', getAttrs: value => (value as string).includes('underline') && null }], toDOM: () => ['u', 0] },
     strike: { parseDOM: [{ tag: 's' }, { tag: 'del' }, { style: 'text-decoration', getAttrs: value => (value as string).includes('line-through') && null }], toDOM: () => ['s', 0] },
-    fontFamily: { attrs: { value: {} }, parseDOM: [{ style: 'font-family', getAttrs: value => readFontFamily(String(value)) }], toDOM: mark => ['span', { style: `font-family:${JSON.stringify(String(mark.attrs.value))}` }, 0] },
-    fontSize: { attrs: { value: {} }, parseDOM: [{ style: 'font-size', getAttrs: value => { const text = String(value), size = Number.parseFloat(text) * (text.endsWith('px') ? 0.75 : 1); return Number.isFinite(size) && size >= 1 && size <= 400 ? { value: size } : false } }], toDOM: mark => ['span', { style: `font-size:${mark.attrs.value}pt` }, 0] },
-    color: { attrs: { value: {} }, toDOM: mark => ['span', { style: `color:${mark.attrs.value === 'auto' ? 'inherit' : `#${mark.attrs.value}`}` }, 0] },
-    highlight: { attrs: { value: {} }, toDOM: mark => ['span', { style: `background-color:${highlightColors[mark.attrs.value] ?? 'transparent'}` }, 0] },
+    fontFamily: { attrs: { value: {} }, parseDOM: [{ style: 'font-family', getAttrs: value => readWordHtmlFontFamily(String(value)) }], toDOM: mark => ['span', { style: `font-family:${JSON.stringify(String(mark.attrs.value))}` }, 0] },
+    fontSize: { attrs: { value: {} }, parseDOM: [{ style: 'font-size', getAttrs: value => readWordHtmlFontSize(String(value)) }], toDOM: mark => ['span', { style: `font-size:${mark.attrs.value}pt` }, 0] },
+    color: { attrs: { value: {} }, parseDOM: [{ style: 'color', getAttrs: value => { const color = readWordHtmlColor(String(value)); return color ? { value: color } : false } }, { tag: 'font[color]', getAttrs: element => { const color = readWordHtmlColor((element as HTMLElement).getAttribute('color') ?? ''); return color ? { value: color } : false } }], toDOM: mark => ['span', { style: `color:${mark.attrs.value === 'auto' ? 'inherit' : `#${mark.attrs.value}`}` }, 0] },
+    highlight: { attrs: { value: {} }, parseDOM: [{ style: 'background-color', getAttrs: value => readWordHtmlHighlight(String(value)) }, { tag: 'mark', getAttrs: element => (element as HTMLElement).style.backgroundColor ? readWordHtmlHighlight((element as HTMLElement).style.backgroundColor) : { value: 'yellow' } }], toDOM: mark => ['span', { style: `background-color:${wordHighlightColors[mark.attrs.value] ?? 'transparent'}` }, 0] },
     verticalAlign: { attrs: { value: {} }, parseDOM: [{ tag: 'sup', getAttrs: () => ({ value: 'superscript' }) }, { tag: 'sub', getAttrs: () => ({ value: 'subscript' }) }], toDOM: mark => [mark.attrs.value === 'superscript' ? 'sup' : mark.attrs.value === 'subscript' ? 'sub' : 'span', 0] },
-    hyperlink: { attrs: { href: {} }, inclusive: false, toDOM: mark => ['span', { class: 'office-word-hyperlink', title: mark.attrs.href, 'data-hyperlink': mark.attrs.href }, 0] },
+    hyperlink: { attrs: { href: {} }, inclusive: false, parseDOM: ['a[href]', 'span[data-hyperlink]'].map(tag => ({ tag, getAttrs: element => { const node = element as HTMLElement, href = readWordHtmlHyperlink(node.getAttribute('href') ?? node.getAttribute('data-hyperlink')); return href ? { href } : false } })), toDOM: mark => ['span', { class: 'office-word-hyperlink', title: mark.attrs.href, 'data-hyperlink': mark.attrs.href }, 0] },
   },
 })
 
@@ -91,7 +83,7 @@ export function toWordEditorDocument(inspection: WordInspection): ProseMirrorNod
     if (!value) throw new Error(`Word 段落投影不存在：${index}`)
     const runs = value.runs ?? [{ text: value.text, style: value.style ?? {} }]
     return wordEditorSchema.nodes.paragraph.create({ index, style: Object.fromEntries(docxParagraphPropertyKeys.filter(key => value.style?.[key] !== undefined).map(key => [key, value.style![key]])),
-      images: value.images ?? [], outlineLevel: outline.get(index) ?? null, sectionBreakAfter: sectionEnds.get(index) ?? null, editable: value.editable !== false, structureEditable: value.structureEditable === true, notice: value.notice ?? null },
+      images: value.images ?? [], outlineLevel: outline.get(index) ?? null, sectionBreakAfter: sectionEnds.get(index) ?? null, paginationSafe: value.paginationSafe === true, editable: value.editable !== false, structureEditable: value.structureEditable === true, notice: value.notice ?? null },
     runs.filter(run => run.text.length).map(run => wordEditorSchema.text(run.text, [...textMarks(run.style), ...('hyperlink' in run && run.hyperlink ? [wordEditorSchema.marks.hyperlink.create({ href: run.hyperlink })] : [])])))
   }
   const blocks = (inspection.body ?? inspection.paragraphs.map(item => ({ type: 'paragraph' as const, index: item.index }))).map(block => {
@@ -167,6 +159,53 @@ function skeleton(node: ProseMirrorNode): unknown {
   return [node.type.name, node.attrs, children]
 }
 
+/** HTML adopts supported source paragraph properties only where no original prefix/tail remains. */
+export function wordHtmlPasteTransaction(state: EditorState, slice: Slice): Transaction {
+  if (!(state.selection instanceof TextSelection)) throw new Error('请把光标或文字选区放入同一正文区域，再粘贴富文本。')
+  const source: Array<{ style?: DocxParagraphStyle }> = []
+  if (slice.content.firstChild?.isInline) source.push({})
+  else slice.content.forEach(node => {
+    if (node.type !== wordEditorSchema.nodes.paragraph) throw new Error('此次粘贴包含表格或复杂对象，尚未应用；请粘贴段落文字。')
+    source.push({ style: node.attrs.style })
+  })
+  if (!source.length || !slice.content.textBetween(0, slice.content.size).length) throw new Error('此次粘贴没有可编辑的正文文字，当前文稿保持不变。')
+  const paragraphs = wordParagraphs(state.doc), from = state.selection.from, to = state.selection.to
+  const firstOrdinal = paragraphs.findIndex(paragraph => from >= paragraph.from && from <= paragraph.to), lastOrdinal = paragraphs.findIndex(paragraph => to >= paragraph.from && to <= paragraph.to)
+  const first = paragraphs[firstOrdinal], last = paragraphs[lastOrdinal]
+  if (!first || !last) throw new Error('请先选择可编辑的正文文字，再粘贴富文本。')
+  const transaction = state.tr.replaceSelection(slice), next = wordParagraphs(transaction.doc)
+  if (transaction.steps.length !== 1 || transaction.steps[0].toJSON().stepType !== 'replace' || next.length !== paragraphs.length - (lastOrdinal - firstOrdinal) + source.length - 1) throw new Error('此次粘贴无法安全映射到原件段落，尚未应用。')
+  let firstStyle = first.node.attrs.style as DocxParagraphStyle
+  source.forEach((paragraph, index) => {
+    const base = index === 0 ? first.node.attrs.style : index === source.length - 1 ? last.node.attrs.style : firstStyle
+    const retained = index === 0 && from > first.from || index === source.length - 1 && to < last.to
+    const style = retained ? base : { ...base, ...paragraph.style }
+    if (index === 0) firstStyle = style
+    const target = next[firstOrdinal + index]
+    if (JSON.stringify(target.node.attrs.style) !== JSON.stringify(style)) transaction.setNodeMarkup(target.pos, undefined, { ...target.node.attrs, style })
+  })
+  return transaction.setMeta(wordHtmlPasteMeta, 0).setMeta('paste', true).setMeta('uiEvent', 'paste').scrollIntoView()
+}
+function paragraphDifference(previous: DocxParagraphStyle, next: DocxParagraphStyle): DocxParagraphStyle {
+  return Object.fromEntries(docxParagraphPropertyKeys.filter(key => next[key] !== undefined && next[key] !== previous[key]).map(key => [key, next[key]])) as DocxParagraphStyle
+}
+function pastedHyperlinks(content: Fragment) {
+  const paragraphs: Array<Array<{ from: number; to: number; url: string | null }>> = []
+  const collect = (fragment: Fragment) => {
+    const ranges: Array<{ from: number; to: number; url: string | null }> = []; let offset = 0
+    fragment.forEach(node => {
+      const text = node.text ?? '', href = node.marks.find(mark => mark.type.name === 'hyperlink')?.attrs.href
+      const url = readWordHtmlHyperlink(typeof href === 'string' ? href : null) ?? null, last = ranges[ranges.length - 1]
+      if (text.length) { if (last?.url === url) last.to += text.length; else ranges.push({ from: offset, to: offset + text.length, url }) }
+      offset += text.length
+    })
+    paragraphs.push(ranges)
+  }
+  if (!content.size || content.firstChild?.isInline) collect(content)
+  else content.forEach(node => collect(node.content))
+  return paragraphs
+}
+
 /** Translate each PM step against its own before-document, keeping sequential OOXML indices exact. */
 export function wordTransactionEdits(transaction: Transaction): WordEdit[] {
   const edits: WordEdit[] = []
@@ -199,7 +238,8 @@ export function wordTransactionEdits(transaction: Transaction): WordEdit[] {
       return
     }
     if (data.stepType !== 'replace') throw new Error('此次结构操作尚未支持，当前输入仍保留。')
-    const paragraphs = replacementParagraphs(Fragment.fromJSON(wordEditorSchema, data.slice?.content ?? []))
+    const content = Fragment.fromJSON(wordEditorSchema, data.slice?.content ?? [])
+    const paragraphs = replacementParagraphs(content)
     const candidates = (position: number) => oldParagraphs.filter(paragraph => position >= paragraph.pos && position <= paragraph.to + 1)
       .map(paragraph => ({ ...paragraph, offset: Math.max(0, Math.min(paragraph.node.content.size, position - paragraph.from)) }))
     let matched = false
@@ -215,6 +255,17 @@ export function wordTransactionEdits(transaction: Transaction): WordEdit[] {
       if (selected.some(paragraph => !paragraph.node.attrs.editable)) throw new Error('此范围包含只读的域、修订或复杂文字结构，尚未应用。')
       if ((start.index !== end.index || paragraphs.length > 1) && (start.parent !== end.parent || selected.some(paragraph => !paragraph.node.attrs.structureEditable))) throw new Error('此范围含受保护结构或跨越表格单元格；可修改段内文字，不能直接合并或拆分。')
       let replacement = paragraphs
+      const htmlPaste = transaction.getMeta(wordHtmlPasteMeta) === stepIndex
+      if (htmlPaste) {
+        const final = wordParagraphs(transaction.doc)
+        if (final.length !== newParagraphs.length || final.some((paragraph, index) => paragraph.node.textContent !== newParagraphs[index].node.textContent)) throw new Error('粘贴事务含其他文字变更，尚未应用。')
+        const firstStyle = final[firstOrdinal].node.attrs.style as DocxParagraphStyle
+        replacement = paragraphs.map((paragraph, index) => {
+          const inherited = index === 0 ? start.node.attrs.style : index === paragraphs.length - 1 ? end.node.attrs.style : firstStyle
+          const style = paragraphDifference(inherited, final[firstOrdinal + index].node.attrs.style)
+          return { runs: paragraph.runs.map(run => ({ ...run, style: { color: 'auto', highlight: 'none', ...run.style } })), ...(Object.keys(style).length ? { style } : {}) }
+        })
+      }
       if (transaction.getMeta(wordParagraphSplitMeta) === stepIndex) {
         if (data.from !== data.to || start.index !== end.index || paragraphs.length !== 2 || paragraphs.some(paragraph => paragraph.runs.length || JSON.stringify(paragraph.style) !== JSON.stringify(start.node.attrs.style))) {
           throw new Error('列表续写无法安全映射到原件段落，尚未应用。')
@@ -222,6 +273,10 @@ export function wordTransactionEdits(transaction: Transaction): WordEdit[] {
         replacement = paragraphs.map(paragraph => ({ runs: paragraph.runs }))
       }
       edits.push({ type: 'replaceRange', start: { paragraph: start.index, offset: start.offset }, end: { paragraph: end.index, offset: end.offset }, paragraphs: replacement })
+      if (htmlPaste) for (const [index, ranges] of pastedHyperlinks(content).entries()) for (const range of ranges) {
+        const offset = index === 0 ? start.offset : 0
+        edits.push({ type: 'hyperlink', index: start.index + index, from: offset + range.from, to: offset + range.to, url: range.url })
+      }
       matched = true
     }
     if (!matched) throw new Error('此次编辑无法安全映射到原件段落，尚未应用。')

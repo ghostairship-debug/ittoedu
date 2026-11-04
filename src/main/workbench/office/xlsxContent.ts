@@ -660,6 +660,7 @@ export function inspectXlsx(pkg: OfficePackage): Extract<OfficeContentInspection
     const point = address(cell.getAttribute('r') ?? '')
     const styleId = Number(cell.getAttribute('s') || 0)
     const value = cellScalar(cell, strings), numberFormat = styleCodes[styleId], xf = xfs[styleId]
+    const numberFormatId = xf ? Number(xf.getAttribute('numFmtId') || 0) : styleId === 0 && !xfs.length ? 0 : undefined
     const feedback = rules.dataValidations.filter(rule => xlsxRuleContains(rule.ranges, point.name)).map(rule => xlsxValidationFeedback(value, rule, !!formula && (!children(cell, NS.sheet, 'v').length || cell.getAttribute('t') === 'e')))
     const validation = feedback.find(value => value.state === 'invalid') ?? feedback.find(value => value.state === 'unsupported') ?? feedback[0]
     const conditionalStyle = xlsxConditionalStyle(value, rules.conditionalFormats, point.name)
@@ -683,6 +684,7 @@ export function inspectXlsx(pkg: OfficePackage): Extract<OfficeContentInspection
       ...(horizontal && ['left', 'center', 'right'].includes(horizontal) ? { horizontal: horizontal as 'left' | 'center' | 'right' } : {}) }
     return { cell: cell.getAttribute('r') ?? '', value, ...(formula ? { formula: formula.textContent ?? '' } : {}),
       ...(validation ? { validation } : {}), ...(conditionalStyle ? { conditionalStyle } : {}),
-      ...(numberFormat ? { numberFormat } : {}), ...(display !== undefined ? { display } : {}), ...(Object.keys(style).length ? { style } : {}) }
+      ...(numberFormat ? { numberFormat } : {}), ...(numberFormatId !== undefined && Number.isInteger(numberFormatId) && numberFormatId >= 0 ? { numberFormatId } : {}),
+      ...(display !== undefined ? { display } : {}), ...(Object.keys(style).length ? { style } : {}) }
   }) } }) }
 }

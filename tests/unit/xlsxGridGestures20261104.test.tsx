@@ -67,7 +67,7 @@ describe('Excel mouse selection and fill gestures', () => {
     down('A1'); move('C3')
     expect(status()).toHaveTextContent('A1:C3 · 选择预览'); expect(props.onSelection).toHaveBeenLastCalledWith(null); expect(props.onFill).not.toHaveBeenCalled(); expect(props.onCommit).not.toHaveBeenCalled()
     up('D3')
-    expect(status()).toHaveTextContent('A1:D3'); expect(status()).not.toHaveTextContent('预览'); expect(props.onSelection).toHaveBeenLastCalledWith('A1:D3')
+    expect(status()).toHaveTextContent('A1:D3'); expect(status()).not.toHaveTextContent('预览'); expect(props.onSelection).toHaveBeenLastCalledWith(['A1:D3'])
   })
 
   it('waits for the owner after release, ignores a duplicate release and retains the original selection on rejection', async () => {
@@ -91,11 +91,11 @@ describe('Excel mouse selection and fill gestures', () => {
     expect(props.onNotice).toHaveBeenLastCalledWith(expect.stringContaining('工作簿已变化')); expect(props.onFill).not.toHaveBeenCalled(); expect(props.onCommit).not.toHaveBeenCalled()
   })
 
-  it('preserves the existing selection for Ctrl multi-region attempts and leaves text drag selection to the active input', () => {
+  it('adds Ctrl multi-regions without writing and leaves text drag selection to the active input', () => {
     const props = gridProps(), ref = createRef<XlsxCellGridHandle>(); render(<XlsxCellGrid {...props} ref={ref} />)
     act(() => ref.current!.selectRange('A1:B1'))
     fireEvent.mouseDown(cell('C3'), { ...coordinates('C3'), button: 0, buttons: 1, ctrlKey: true }); up('C3')
-    expect(status()).toHaveTextContent('A1:B1'); expect(props.onNotice).toHaveBeenLastCalledWith(expect.stringContaining('多区域选择尚未支持'))
+    expect(status()).toHaveTextContent('2 个区域'); expect(props.onSelection).toHaveBeenLastCalledWith(['A1:B1', 'C3']); expect(props.onCommit).not.toHaveBeenCalled()
     act(() => ref.current!.jump('A1')); fireEvent.doubleClick(cell('A1')); down('A1'); move('C3'); up('C3')
     expect(status()).toHaveTextContent('A1'); expect(status()).not.toHaveTextContent('A1:C3'); expect(props.onFill).not.toHaveBeenCalled(); expect(props.onCommit).not.toHaveBeenCalled()
   })
@@ -109,6 +109,19 @@ describe('Excel mouse selection and fill gestures', () => {
     doubleClickSequence('A1'); await nextFrame()
     expect(cell('A1')).toHaveValue('=5+5'); expect(cell('A1')).toHaveFocus()
     expect(props.onCommit).not.toHaveBeenCalled(); expect(props.onFill).not.toHaveBeenCalled()
+  })
+
+  it('keeps Shift plus arrows inside raw input without changing the grid selection or committing', async () => {
+    const props = gridProps(); props.cell = () => ({ display: '10', editor: '=5+5', formula: true })
+    render(<XlsxCellGrid {...props} />)
+    doubleClickSequence('A1'); await nextFrame(); props.onFocus.mockClear()
+    cell('A1').setSelectionRange(1, 3)
+    for (const key of ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown']) {
+      expect(fireEvent.keyDown(cell('A1'), { key, shiftKey: true })).toBe(true)
+      expect(cell('A1')).toHaveValue('=5+5'); expect(cell('A1')).toHaveFocus()
+      expect(status()).toHaveTextContent('A1'); expect(status()).not.toHaveTextContent('A1:')
+    }
+    expect(props.onFocus).not.toHaveBeenCalled(); expect(props.onCommit).not.toHaveBeenCalled(); expect(props.onFill).not.toHaveBeenCalled()
   })
 
   it('does not let the later double-click event bypass an active input composition', async () => {
@@ -141,6 +154,34 @@ describe('Excel mouse selection and fill gestures', () => {
     expect(props.onCommit).toHaveBeenCalledTimes(3); expect(cell('A1')).toHaveFocus()
     expect(cell('A1')).toHaveValue('=5+5'); expect(cell('B2')).toHaveValue('10'); expect(status()).toHaveTextContent('A1')
     expect(props.onFill).not.toHaveBeenCalled()
+  })
+
+  it('does not start history while a style-only transaction is pending', async () => {
+    let settle!: (value: OfficeDocumentSnapshot) => void
+    const onEdit = vi.fn<OfficeLeafEditorProps['onEdit']>(() => new Promise(resolve => { settle = resolve }))
+    const onUndo = vi.fn(async () => {}), onRedo = vi.fn(async () => {})
+    render(<XlsxFileEditor snapshot={snapshot(2)} name="gestures.xlsx" onEdit={onEdit} onUndo={onUndo} onRedo={onRedo} />)
+    const editor = screen.getByRole('region', { name: 'gestures.xlsx Excel 编辑器' })
+    fireEvent.click(screen.getByRole('button', { name: /^加粗$/ }))
+    expect(onEdit).toHaveBeenCalledTimes(1); expect(editor).toHaveAttribute('aria-busy', 'true')
+    await act(async () => { fireEvent.keyDown(editor, { key: 'z', ctrlKey: true }); fireEvent.keyDown(editor, { key: 'y', ctrlKey: true }); await Promise.resolve() })
+    expect(onUndo).not.toHaveBeenCalled(); expect(onRedo).not.toHaveBeenCalled(); expect(editor).toHaveAttribute('aria-busy', 'true')
+    await act(async () => { settle(snapshot(3)); await Promise.resolve() })
+    expect(editor).toHaveAttribute('aria-busy', 'false')
+  })
+
+  it('serializes repeated history shortcuts before and during the pending owner acknowledgement', async () => {
+    let settle!: () => void
+    const onEdit = vi.fn<OfficeLeafEditorProps['onEdit']>(async () => snapshot(2))
+    const onUndo = vi.fn(() => new Promise<void>(resolve => { settle = resolve })), onRedo = vi.fn(async () => {})
+    render(<XlsxFileEditor snapshot={snapshot(2)} name="gestures.xlsx" onEdit={onEdit} onUndo={onUndo} onRedo={onRedo} />)
+    const editor = screen.getByRole('region', { name: 'gestures.xlsx Excel 编辑器' })
+    await act(async () => { fireEvent.keyDown(editor, { key: 'z', ctrlKey: true }); fireEvent.keyDown(editor, { key: 'z', ctrlKey: true }); await Promise.resolve() })
+    expect(onUndo).toHaveBeenCalledTimes(1); expect(editor).toHaveAttribute('aria-busy', 'true')
+    await act(async () => { fireEvent.keyDown(editor, { key: 'y', ctrlKey: true }); await Promise.resolve() })
+    expect(onRedo).not.toHaveBeenCalled(); expect(onEdit).not.toHaveBeenCalled()
+    await act(async () => { settle(); await Promise.resolve() })
+    expect(editor).toHaveAttribute('aria-busy', 'false')
   })
 
   it('submits a repeated rectangle as one shared-owner transaction with relative formulas and no format writes', async () => {
