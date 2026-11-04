@@ -5,6 +5,9 @@ import { baseKeymap, splitBlock, toggleMark } from 'prosemirror-commands'
 import { keymap } from 'prosemirror-keymap'
 import { goToNextCell, tableEditing } from 'prosemirror-tables'
 import { toWordEditorDocument, wordEditorSchema, wordParagraphs, wordTransactionEdits, type WordEdit, type WordInspection } from './wordEditorModel'
+import { wordImagePlugin, wordImagePosition } from './wordImagePlugin'
+import { captureWordToolbarSelection } from './wordToolbarSelection'
+import { wordTableResizing } from './wordTableResizing'
 
 export interface WordKernelOptions {
   changed(edits: WordEdit[]): void
@@ -15,17 +18,24 @@ export interface WordKernelOptions {
   stage(): void
   save(): void
   history(redo: boolean): void
+  selectImage?(image: number): void
+  resizeImage?(image: number, width: number, height: number): Promise<boolean>
+  insertPageBreak?(): void
+  resizeTableColumns?(table: number, widths: number[], version: string): Promise<boolean>
+  readVersion?(): string
 }
 
 /** Input/selection belongs to ProseMirror; persistence and history remain in the Office file owner. */
 export function createWordEditor(element: HTMLElement, inspection: WordInspection, options: WordKernelOptions) {
   let editable = true
+  const tableResize = wordTableResizing({ resize: (table, widths, version) => options.resizeTableColumns?.(table, widths, version) ?? Promise.resolve(false), version: () => options.readVersion?.() ?? '', error: options.error })
   const plugins = [keymap({
     'Mod-s': () => { options.save(); return true },
     'Mod-z': () => { options.history(false); return true }, 'Mod-y': () => { options.history(true); return true }, 'Shift-Mod-z': () => { options.history(true); return true },
     'Mod-b': toggleMark(wordEditorSchema.marks.bold), 'Mod-i': toggleMark(wordEditorSchema.marks.italic), 'Mod-u': toggleMark(wordEditorSchema.marks.underline),
     'Shift-Enter': splitBlock, Tab: goToNextCell(1), 'Shift-Tab': goToNextCell(-1),
-  }), keymap(baseKeymap), tableEditing()]
+    'Mod-Enter': () => { if (!options.insertPageBreak) return false; options.insertPageBreak(); return true },
+  }), keymap(baseKeymap), ...tableResize.plugins, tableEditing(), wordImagePlugin({ select: options.selectImage, resize: options.resizeImage, editable: () => editable })]
   const state = (document: ReturnType<typeof toWordEditorDocument>, selection?: Selection) => EditorState.create({ schema: wordEditorSchema, doc: document, selection, plugins })
   const view = new EditorView(element, {
     state: state(toWordEditorDocument(inspection)), editable: () => editable,
@@ -39,6 +49,10 @@ export function createWordEditor(element: HTMLElement, inspection: WordInspectio
       compositionstart: () => { options.composition(true); return false },
       compositionend: () => { options.composition(false); return false },
       input: () => { options.input?.(true); queueMicrotask(() => options.input?.(false)); return false },
+      keyup: (current, event) => {
+        if (editable && current.hasFocus() && !event.isComposing && ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) captureWordToolbarSelection(current)
+        return false
+      },
     },
     dispatchTransaction(transaction) {
       if (transaction.docChanged && !editable) return
@@ -60,6 +74,7 @@ export function createWordEditor(element: HTMLElement, inspection: WordInspectio
   })
   return {
     view,
+    cancelTableResize() { tableResize.cancel() },
     setEditable(value: boolean) { editable = value; view.setProps({ editable: () => editable }) },
     reset(value: WordInspection) {
       const document = toWordEditorDocument(value)
@@ -69,10 +84,17 @@ export function createWordEditor(element: HTMLElement, inspection: WordInspectio
       view.updateState(state(document, selection)); options.selection(view.state)
     },
     focusParagraph(index: number, offset = 0) {
-      const paragraph = wordParagraphs(view.state.doc)[index]
+      const paragraph = wordParagraphs(view.state.doc).find(paragraph => paragraph.index === index)
       if (!paragraph) return
-      view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, paragraph.from + Math.min(offset, paragraph.node.content.size))))
+      view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, paragraph.from + Math.min(offset, paragraph.node.content.size))).scrollIntoView())
       view.focus()
+    },
+    focusImage(index: number) {
+      const position = wordImagePosition(view.state, index)
+      if (position === undefined) return
+      for (const element of view.dom.querySelectorAll('.office-word-inline-image[data-selected]')) element.removeAttribute('data-selected')
+      view.dom.querySelector<HTMLElement>(`[data-word-image-index="${index}"]`)?.setAttribute('data-selected', 'true')
+      view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, position)).scrollIntoView()); view.focus()
     },
     destroy() { view.destroy() },
   }

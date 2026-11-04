@@ -11,7 +11,7 @@ import { AgentFileMissingParent, AgentFileOutcomeUnknown, agentFileSchemas } fro
 import { officeContentSchemas, type OfficeContentToolName } from '../../../core/tools/OfficeContentTools'
 import type { FileArtifactBinding } from '../../../shared/workbench/mediaFiles'
 import type { ExecutionFileContext } from '../../../shared/workbench/fileContext'
-import type { OfficeFormat } from '../../../shared/workbench/officeFiles'
+import type { OfficeContentInspection, OfficeFormat } from '../../../shared/workbench/officeFiles'
 import type { OfficeFileService } from '../office/OfficeFileService'
 import { officeDraftSession } from '../office/OfficeDrafts'
 import { isSourceDocumentModel, type DocumentSnapshot } from '../../../shared/workbench/document'
@@ -58,6 +58,7 @@ export class AgentFileService implements AgentFilePort {
     observed: Map<string, { binding: FileArtifactBinding; bytes: Uint8Array }>
   }>>()
   private readonly capturedOfficeDrafts = new Map<string, Map<string, string>>()
+  private readonly officeCards = new Map<string, NonNullable<ExecutionFileContext['officeCard']>>()
   /** Only the tuple from an explicit comparison is retained, never a second disk model. */
   private readonly fileObservations = new Map<string, Map<string, { documentId: string; epoch: string; baseRevision: number; bindingVersion: number; version: string | null }>>()
   private readonly hostReadOnlyRoots: readonly string[]
@@ -73,9 +74,11 @@ export class AgentFileService implements AgentFilePort {
   releaseRun(runId: string): void {
     this.pages.releaseRun(runId); this.grepPages.releaseRun(runId); this.text.releaseRun(runId)
     this.officeBindings.delete(runId); this.capturedOfficeDrafts.delete(runId); this.fileObservations.delete(runId)
+    this.officeCards.delete(runId)
   }
   captureOfficeDraftTargets(runId: string, fileContext: ExecutionFileContext | undefined): void {
     if (!fileContext) return
+    if (fileContext.officeCard) this.officeCards.set(runId, structuredClone(fileContext.officeCard))
     const targets = new Map<string, string>()
     for (const target of [...fileContext.references, ...fileContext.openFiles]) {
       const session = officeDraftSession(target.fileVersion), key = this.officeKey(path.normalize(target.path))
@@ -93,7 +96,7 @@ export class AgentFileService implements AgentFilePort {
     if (!bindings) { bindings = new Map(); this.officeBindings.set(runId, bindings) }
     const key = this.officeKey(binding.path)
     const observed = bindings.get(key)?.observed ?? new Map()
-    if (bytes && officeDraftSession(binding.fileVersion)) observed.set(binding.fileVersion, { binding, bytes })
+    if (bytes) observed.set(binding.fileVersion, { binding, bytes })
     bindings.set(key, { latest: binding, observed })
   }
   private capturedOfficeSession(runId: string, filename: string): string | undefined {
@@ -396,10 +399,22 @@ export class AgentFileService implements AgentFilePort {
       && isInsideRoot(context.assemblyRoot, data.path)
       ? { ...outcome, data: { ...data, purpose: 'assembly' as const } } : outcome
   }
-  async executeOffice(context: AgentFileContext, name: OfficeContentToolName, raw: unknown, operationId: string): Promise<AgentFileOutcome> {
-    return this.assemblyOutcome(context, await this.executeOfficeWithinScope(context, name, raw, operationId))
+  async executeOffice(context: AgentFileContext, name: OfficeContentToolName, raw: unknown, operationId: string, candidateBytes?: Uint8Array): Promise<AgentFileOutcome> {
+    const outcome = this.assemblyOutcome(context, await this.executeOfficeWithinScope(context, name, raw, operationId, candidateBytes))
+    // Inline image bytes belong to the renderer snapshot, not the model's text
+    // context or repeated tool journal. Keep their original identity and geometry.
+    const data = outcome.data
+    if (data && typeof data === 'object' && 'inspection' in data) {
+      const inspection = data.inspection as OfficeContentInspection | undefined
+      if (inspection?.format === 'docx') return { ...outcome, data: { ...data, inspection: { ...inspection,
+        paragraphs: inspection.paragraphs.map(paragraph => ({ ...paragraph, ...(paragraph.images ? {
+          images: paragraph.images.map(({ dataUrl: _pixels, ...metadata }) => metadata),
+        } : {}) })),
+      } } }
+    }
+    return outcome
   }
-  private async executeOfficeWithinScope(context: AgentFileContext, name: OfficeContentToolName, raw: unknown, operationId: string): Promise<AgentFileOutcome> {
+  private async executeOfficeWithinScope(context: AgentFileContext, name: OfficeContentToolName, raw: unknown, operationId: string, candidateBytes?: Uint8Array): Promise<AgentFileOutcome> {
     if (!context.workspaceRoot || !path.isAbsolute(context.workspaceRoot)) throw new Error('任务缺少已冻结的工作空间位置')
     context.assertActive?.()
     const scope = await this.preflightOffice(context, name, raw)
@@ -439,6 +454,17 @@ export class AgentFileService implements AgentFilePort {
     const binding = observed?.binding ?? (input.expectedVersion ? current! : known!.latest)
     const editContext = { assertActive: context.assertActive, expectedVersion: input.expectedVersion, observedBytes: observed?.bytes,
       actor: 'ai' as const, operationId, historyGroup: context.runId }
+    if (name === 'office.acceptCandidate') {
+      const candidate = officeContentSchemas[name].parse(raw), card = this.officeCards.get(context.runId)
+      if (!candidateBytes || !observed) throw new Error('候选缺少已授权成果或本任务观察过的原件版本；请先 office.inspect')
+      const restricted = card?.restrictToSelection || candidate.onlySelection
+      if (restricted && !card?.selection) throw new Error('候选缺少可证明的冻结选区')
+      const { observedBytes, ...saved } = await service.acceptFileCandidate(binding, candidateBytes, candidate.content,
+        { ...editContext, ...(restricted ? { selection: card!.selection } : {}) })
+      this.rememberOfficeBinding(context.runId, saved.binding, observedBytes)
+      return { data: { ...saved, path: saved.binding.path, saved: saved.status === 'saved',
+        applied: saved.applied ?? saved.binding.fileVersion !== binding.fileVersion } }
+    }
     const { observedBytes, ...saved } = name === 'office.deepEdit'
       ? await service.editObject(binding, officeContentSchemas[name].parse(raw).content, editContext)
       : await service.edit(binding, { ...officeContentSchemas[name].parse(raw).content, operation: 'edit' }, editContext)

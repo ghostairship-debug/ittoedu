@@ -6,6 +6,8 @@ import type { OfficeContentInspection, OfficeContentRequest, OfficeContentResult
 import type { OfficeObjectEdit, OfficeObjectSourceInspection, OfficeObjectSourceTarget,
   OfficeScopedObjectSourceInspection, OfficeScopedObjectSourceTarget } from '../../../shared/workbench/officeObjectEdit'
 import { OfficeDraftMergeConflict } from './officeDraftMergeError'
+import type { OfficeCandidateContent } from '../../../shared/workbench/officeCandidate'
+import type { OfficeCardTarget } from '../../../shared/workbench/fileContext'
 
 export type OfficeContentWorkerRequest =
   | { type: 'apply'; bytes?: Uint8Array; request: OfficeContentRequest }
@@ -13,6 +15,7 @@ export type OfficeContentWorkerRequest =
   | { type: 'inspectObject'; bytes: Uint8Array; request: OfficeObjectSourceTarget }
   | { type: 'inspect'; bytes: Uint8Array; format: OfficeFormat }
   | { type: 'merge'; base: Uint8Array; proposed: OfficeContentResult; latest: Uint8Array; objectEdit?: OfficeObjectEdit }
+  | { type: 'candidate'; base: Uint8Array; bytes: Uint8Array; plan: OfficeCandidateContent; selection?: OfficeCardTarget['selection'] }
 export interface OfficeContentWorkerError {
   name: string; message: string; stack?: string; issues?: ZodIssue[]; title?: string; suggestion?: string
   mergeConflict?: { location: string; reason: string }
@@ -89,4 +92,8 @@ export function inspectOfficeContentOffThread(bytes: Uint8Array, format: OfficeF
 export function mergeOfficeDraftOffThread(base: Uint8Array, proposed: OfficeContentResult, latest: Uint8Array,
   signal?: AbortSignal, objectEdit?: OfficeObjectEdit): Promise<OfficeContentResult> {
   return run<OfficeContentResult>({ type: 'merge', base, proposed, latest, objectEdit }, signal)
+}
+export function prepareOfficeFileCandidateOffThread(base: Uint8Array, bytes: Uint8Array, plan: OfficeCandidateContent,
+  signal?: AbortSignal, selection?: OfficeCardTarget['selection']): Promise<OfficeContentResult> {
+  return run<OfficeContentResult>({ type: 'candidate', base, bytes, plan, selection }, signal)
 }

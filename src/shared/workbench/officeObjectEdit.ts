@@ -8,7 +8,7 @@ const pptxObjectTargetSchema = z.object({
   shapeId: z.string().min(1),
 }).strict().describe('原样沿用当前检查回执中的页索引、部件、部件版本和形状 ID')
 
-const nativeObjectPathStepSchema = z.object({
+export const nativeObjectPathStepSchema = z.object({
   name: z.string().regex(/^(?:[a-zA-Z_][a-zA-Z_0-9.-]*:)?[a-zA-Z_][a-zA-Z_0-9.-]*$/).describe('原生 XML 直接子级的限定名称，沿用读取时的命名空间前缀'),
   index: z.number().int().nonnegative().default(0).describe('同命名空间且同名的直接子级中的零基序号'),
 }).strict()

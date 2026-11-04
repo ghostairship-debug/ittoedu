@@ -1,0 +1,108 @@
+import { useState } from 'react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { XlsxFileEditor } from '../../src/renderer/documentFiles/office/XlsxFileEditor'
+import type { OfficeLeafEditorProps } from '../../src/renderer/documentFiles/office/officeLeafEditorProps'
+import type { OfficeDocumentSnapshot } from '../../src/shared/workbench/officeDocument'
+import { XLSX_CLIPBOARD_MIME } from '../../src/renderer/documentFiles/office/xlsxClipboardModel'
+
+const previousScroll = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollIntoView')
+Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { configurable: true, value: vi.fn() })
+beforeEach(() => { vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(900); vi.spyOn(Element.prototype, 'clientHeight', 'get').mockReturnValue(350) })
+afterEach(() => { cleanup(); vi.restoreAllMocks() })
+afterAll(() => { if (previousScroll) Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', previousScroll); else delete (HTMLElement.prototype as { scrollIntoView?: unknown }).scrollIntoView })
+function snapshot(value = 5, version = 1): OfficeDocumentSnapshot {
+  return { binding: { path: 'C:/rules.xlsx', fileVersion: `file-${version}`, bindingVersion: version }, bytes: new Uint8Array(), history: { undoDepth: version - 1, redoDepth: 0, entries: [] },
+    inspection: { format: 'xlsx', sheets: [{ name: 'Data', part: 'xl/worksheets/sheet1.xml', cells: [{ cell: 'A1', value }, { cell: 'B1', value: value * 2, formula: 'A1*2' }],
+      dataValidations: [{ id: 'rule', ranges: ['A1:A3'], supported: true, enforce: true, message: '请输入 0 至 10 之间的数值', rule: { kind: 'number', minimum: 0, maximum: 10, allowBlank: true } }] }] } }
+}
+function Harness({ onEdit, initial }: { onEdit: OfficeLeafEditorProps['onEdit']; initial?: OfficeDocumentSnapshot }) {
+  const [current, setCurrent] = useState(initial ?? snapshot())
+  return <XlsxFileEditor snapshot={current} name="rules.xlsx" onEdit={async (...args) => { const result = await onEdit(...args); setCurrent(result); return result }} onUndo={vi.fn()} onRedo={vi.fn()} />
+}
+function field(ref = 'A1') { return screen.getByRole('textbox', { name: new RegExp(`^Data!${ref}$`) }) as HTMLInputElement }
+function input(value: string) { const target = field(); fireEvent.mouseDown(target); target.focus(); fireEvent.change(target, { target: { value } }); return target }
+function clipboard() { const values = new Map<string, string>(); return { getData: (type: string) => values.get(type) ?? '', setData: (type: string, value: string) => { values.set(type, value) }, types: [] } }
+async function select(ref: string) { const address = screen.getByRole('textbox', { name: '转到单元格' }); fireEvent.change(address, { target: { value: ref } }); fireEvent.keyDown(address, { key: 'Enter' }); await waitFor(() => expect(screen.getByText(/Shift \+ 单击/).parentElement).toHaveTextContent(ref)) }
+
+describe('Excel grid validation and commit navigation', () => {
+  it('waits for the owner before Enter navigation, ignores duplicate Enter and displays the acknowledged dependent value', async () => {
+    let resolve!: (value: OfficeDocumentSnapshot) => void
+    const onEdit = vi.fn<OfficeLeafEditorProps['onEdit']>(() => new Promise(done => { resolve = done }))
+    render(<Harness onEdit={onEdit} />)
+    const target = input('7'); fireEvent.keyDown(target, { key: 'Enter' }); fireEvent.keyDown(target, { key: 'Enter' })
+    await waitFor(() => expect(onEdit).toHaveBeenCalledTimes(1))
+    expect(onEdit.mock.calls[0][1]).toEqual({ format: 'xlsx', edits: [{ sheet: 'Data', cell: 'A1', value: 7 }] })
+    expect(screen.getByText(/Shift \+ 单击/).parentElement).toHaveTextContent('A1')
+    await act(async () => { resolve(snapshot(7, 2)); await Promise.resolve() })
+    await waitFor(() => expect(screen.getByText(/Shift \+ 单击/).parentElement).toHaveTextContent('A2'))
+    expect(field('B1')).toHaveValue('14')
+  })
+
+  it('keeps invalid text and focus on rejection and clears the old error when corrected back to the source', async () => {
+    const onEdit = vi.fn<OfficeLeafEditorProps['onEdit']>(async () => { throw new Error('Data!A1：请输入 0 至 10 之间的数值。当前修改未应用。') })
+    render(<Harness onEdit={onEdit} />)
+    const target = input('150'); expect(target).toHaveAttribute('aria-invalid', 'true'); fireEvent.keyDown(target, { key: 'Tab' })
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('0 至 10'))
+    await waitFor(() => expect(field()).toHaveFocus()); expect(field()).toHaveValue('150')
+    fireEvent.change(field(), { target: { value: '5' } }); fireEvent.keyDown(field(), { key: 'Enter' })
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
+    expect(onEdit).toHaveBeenCalledTimes(1)
+    await waitFor(() => expect(screen.getByText(/Shift \+ 单击/).parentElement).toHaveTextContent('A2'))
+  })
+
+  it('does not commit IME confirmation and submits one transaction before Tab navigation', async () => {
+    const onEdit = vi.fn<OfficeLeafEditorProps['onEdit']>(async () => snapshot(8, 2))
+    render(<Harness onEdit={onEdit} />)
+    const target = input('8'); fireEvent.compositionStart(target); fireEvent.keyDown(target, { key: 'Enter', isComposing: true, keyCode: 229 })
+    expect(onEdit).not.toHaveBeenCalled(); fireEvent.compositionEnd(target)
+    fireEvent.keyDown(target, { key: 'Tab' })
+    await waitFor(() => expect(onEdit).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(screen.getByText(/Shift \+ 单击/).parentElement).toHaveTextContent('B1'))
+  })
+})
+
+describe('Excel internal clipboard bridge', () => {
+  it('copies formula identity and sends one native range transfer instead of pasting its displayed cached value', async () => {
+    const onEdit = vi.fn<OfficeLeafEditorProps['onEdit']>(async () => snapshot(5, 2))
+    render(<Harness onEdit={onEdit} />)
+    await select('B1'); const data = clipboard(); fireEvent.copy(screen.getByRole('grid'), { clipboardData: data })
+    expect(JSON.parse(data.getData(XLSX_CLIPBOARD_MIME)).cells[0][0]).toEqual({ value: { formula: 'A1*2' }, display: '10' })
+    await select('C2'); fireEvent.paste(screen.getByRole('grid'), { clipboardData: data })
+    await waitFor(() => expect(onEdit).toHaveBeenCalledTimes(1))
+    expect(onEdit.mock.calls[0]).toEqual([snapshot().binding, { format: 'xlsx', edits: [{ type: 'rangeTransfer', mode: 'copy', sheet: 'Data', range: 'B1', targetSheet: 'Data', targetCell: 'C2', sourceVersion: 'file-1' }] }])
+    await waitFor(() => expect(screen.getByText(/已粘贴到/)).toBeInTheDocument())
+    fireEvent.paste(screen.getByRole('grid'), { clipboardData: data }); await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('复制后已变化'))
+    expect(onEdit).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not silently capture an uncommitted display under an older source binding', async () => {
+    const onEdit = vi.fn<OfficeLeafEditorProps['onEdit']>()
+    render(<Harness onEdit={onEdit} />); input('9')
+    const data = clipboard(); fireEvent.copy(screen.getByRole('grid'), { clipboardData: data })
+    expect(data.getData(XLSX_CLIPBOARD_MIME)).toBe(''); expect(data.getData('text/plain')).toBe('')
+    expect(screen.getByRole('alert')).toHaveTextContent('先按 Enter'); expect(onEdit).not.toHaveBeenCalled()
+  })
+
+  it('keeps a cut pending after rejection and consumes it only after the shared owner accepts the move', async () => {
+    const initial = snapshot(); initial.inspection = { format: 'xlsx', sheets: [{ name: 'Data', part: 'xl/worksheets/sheet1.xml', cells: [{ cell: 'A1', value: 5 }] }] }
+    const moved = snapshot(5, 2); moved.inspection = { format: 'xlsx', sheets: [{ name: 'Data', part: 'xl/worksheets/sheet1.xml', cells: [{ cell: 'C1', value: 5 }] }] }
+    const onEdit = vi.fn<OfficeLeafEditorProps['onEdit']>().mockRejectedValueOnce(new Error('本次未移动，请重试。')).mockResolvedValueOnce(moved)
+    render(<Harness initial={initial} onEdit={onEdit} />)
+    const data = clipboard(); fireEvent.cut(screen.getByRole('grid'), { clipboardData: data })
+    expect(onEdit).not.toHaveBeenCalled(); expect(field()).toHaveValue('5'); expect(document.querySelectorAll('.office-xlsx-cell--cut')).toHaveLength(1)
+    await select('C1'); fireEvent.paste(screen.getByRole('grid'), { clipboardData: data })
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('未移动')); expect(field()).toHaveValue('5'); expect(document.querySelectorAll('.office-xlsx-cell--cut')).toHaveLength(1)
+    fireEvent.paste(screen.getByRole('grid'), { clipboardData: data }); await waitFor(() => expect(onEdit).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(document.querySelectorAll('.office-xlsx-cell--cut')).toHaveLength(0)); expect(field()).toHaveValue(''); expect(field('C1')).toHaveValue('5')
+  })
+
+  it('uses the plain text path only when Ctrl+Shift+V is explicitly selected', async () => {
+    const onEdit = vi.fn<OfficeLeafEditorProps['onEdit']>(async () => snapshot(5, 2)); render(<Harness onEdit={onEdit} />)
+    const data = clipboard(); await select('B1'); fireEvent.copy(screen.getByRole('grid'), { clipboardData: data }); await select('C2')
+    fireEvent.keyDown(screen.getByRole('grid'), { key: 'v', ctrlKey: true, shiftKey: true }); fireEvent.paste(screen.getByRole('grid'), { clipboardData: data })
+    expect(onEdit).not.toHaveBeenCalled(); expect(field('C2')).toHaveValue('10')
+    fireEvent.keyDown(field('C2'), { key: 'Enter' }); await waitFor(() => expect(onEdit).toHaveBeenCalledTimes(1))
+    expect(onEdit.mock.calls[0][1]).toEqual({ format: 'xlsx', edits: [{ sheet: 'Data', cell: 'C2', value: 10 }] })
+  })
+})

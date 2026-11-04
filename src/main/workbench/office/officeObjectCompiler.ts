@@ -5,11 +5,14 @@ import { XMLSerializer } from '@xmldom/xmldom'
 import { editDocxObject, inspectDocxObjectProperties, locateDocxObject } from './docxObjectCompiler'
 import { editPptxObject, inspectPptxObjectSource } from './pptxObjectCompiler'
 import { editXlsxObject, inspectXlsxObjectProperties } from './xlsxObjectCompiler'
-import { children, descendants, NS, OfficePackage } from './officePackage'
 import { address, cellAt, recalculateXlsx, sheets, updateDimension, xlsxStylePart } from './xlsxContent'
+import { objects } from './pptxContent'
+import { xlsxCalculationInputs } from './xlsxCalculationInputs'
+import { assertXlsxValidationChanges } from './xlsxRuleEngine'
+export { xlsxCalculationInputs } from './xlsxCalculationInputs'
+import { children, descendants, NS, OfficePackage } from './officePackage'
 import { attachNativeDependencies, describeNativePart, inspectNativeDependencies, inspectPartRelationships, readNativePart, validateOfficePackageChanges } from './officeNativeDependencies'
 import { prepareNativeObjectEdit, replaceNativeObjectNode } from './officeObjectXml'
-import { objects } from './pptxContent'
 
 export type OfficeObjectEditResult = OfficeContentResult
 
@@ -17,35 +20,6 @@ const wordNamespaces = { w: NS.word, a: NS.drawing, r: NS.officeRelationship }
 const sheetNamespaces = { '': NS.sheet, x: NS.sheet, r: NS.officeRelationship }
 const serializer = new XMLSerializer()
 
-/** Compare calculation inputs, excluding styles and cached formula results. */
-function xlsxCalculationInputs(pkg: OfficePackage): string {
-  const main = pkg.main(), workbook = pkg.xml(main).documentElement
-  const relevantWorkbookNodes = ['definedNames', 'externalReferences'].flatMap(name =>
-    children(workbook, NS.sheet, name).map(node => serializer.serializeToString(node)))
-  const strings = [...pkg.relationships(main).values()].find(part => part.endsWith('/sharedStrings.xml'))
-  const shared = strings && pkg.parts[strings] ? serializer.serializeToString(pkg.xml(strings)) : ''
-  const allSheets = sheets(pkg)
-  // External-link and table definitions can change the meaning of formulas even
-  // when no cell XML changes. Follow their internal relationships as well.
-  const pending = [main, ...allSheets.map(sheet => sheet.part)].flatMap(owner => inspectPartRelationships(pkg, owner)
-    .filter(relation => relation.part && /\/(externalLink|table)$/.test(relation.type)).map(relation => relation.part!))
-  const visited = new Set<string>(), dependencies: Array<[string, string]> = []
-  for (const part of pending) {
-    if (visited.has(part) || !pkg.parts[part]) continue
-    visited.add(part)
-    const value = /\.(xml|rels)$/i.test(part) ? serializer.serializeToString(pkg.xml(part)) : pkg.partVersion(part)
-    dependencies.push([part, value])
-    for (const relation of inspectPartRelationships(pkg, part)) if (relation.part) pending.push(relation.part)
-  }
-  const grid = allSheets.map(sheet => ({ name: sheet.name, part: sheet.part, id: sheet.sheetId,
-    cells: descendants(sheet.xml, NS.sheet, 'c').flatMap(cell => {
-      const formula = children(cell, NS.sheet, 'f')[0]
-      const values = formula ? [formula] : [...children(cell, NS.sheet, 'v'), ...children(cell, NS.sheet, 'is')]
-      return values.length ? [{ ref: cell.getAttribute('r'), type: formula ? '' : cell.getAttribute('t'),
-        values: values.map(node => serializer.serializeToString(node)) }] : []
-    }) }))
-  return JSON.stringify({ relevantWorkbookNodes, shared, dependencies, grid })
-}
 
 function locateXlsxCell(pkg: OfficePackage, target: Extract<OfficeScopedObjectSourceTarget, { format: 'xlsx' }>['target']) {
   const sheet = sheets(pkg).find(item => item.name === target.sheet)
@@ -58,10 +32,11 @@ function locateXlsxCell(pkg: OfficePackage, target: Extract<OfficeScopedObjectSo
 }
 
 /** Compile against the observed working bytes. Publication stays with OfficeFileService. */
-export function applyOfficeObjectEdit(bytes: Uint8Array, input: OfficeObjectEdit): OfficeObjectEditResult {
+export async function applyOfficeObjectEdit(bytes: Uint8Array, input: OfficeObjectEdit): Promise<OfficeObjectEditResult> {
   const request = officeObjectEditSchema.parse(input)
   const pkg = new OfficePackage(bytes)
-  const calculateInputs = request.format === 'xlsx' && 'native' in request ? xlsxCalculationInputs(pkg) : undefined
+  const previous = request.format === 'xlsx' ? new OfficePackage(bytes) : undefined
+  const calculateInputs = previous ? xlsxCalculationInputs(pkg) : undefined
   if ('packagePart' in request) {
     const { part, partVersion } = request.packagePart
     if (pkg.partVersion(part) !== partVersion) throw new Error(`原生部件版本已改变，请重新检查：${part}`)
@@ -97,7 +72,8 @@ export function applyOfficeObjectEdit(bytes: Uint8Array, input: OfficeObjectEdit
     attachNativeDependencies(pkg, sheet.part, node, replacement, request.native.dependencies)
   }
   const calculation = calculateInputs !== undefined && calculateInputs !== xlsxCalculationInputs(pkg)
-    ? recalculateXlsx(pkg) : undefined
+    ? await recalculateXlsx(pkg) : undefined
+  if (previous) assertXlsxValidationChanges(previous, pkg)
   const output = pkg.save(), changedParts = [...pkg.changed]
   if (changedParts.length) validateOfficePackageChanges(bytes, output, changedParts)
   return { format: request.format, bytes: output, changedParts, diagnostics: calculation?.diagnostics ?? [],

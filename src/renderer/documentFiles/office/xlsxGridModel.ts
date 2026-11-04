@@ -1,4 +1,6 @@
 import type { OfficeCellValue } from '../../../shared/workbench/officeFiles'
+import { translateFormula } from '../../../shared/workbench/xlsxRelativeReferences'
+export { translateFormula } from '../../../shared/workbench/xlsxRelativeReferences'
 
 export const XLSX_ROW_LIMIT = 1048576, XLSX_COLUMN_LIMIT = 16384, XLSX_DEFAULT_COLUMN_PIXELS = 128
 export interface CellPosition { row: number; column: number }
@@ -52,3 +54,20 @@ export function serializeTsv(rows: readonly (readonly string[])[]): string { ret
 // The grid uses a 7px digit and Excel's 5px cell padding; OOXML retains character units.
 export function columnWidthPixels(width: number): number { return Math.max(0, Math.round(width * 7 + 5)) }
 export function columnWidthCharacters(pixels: number): number { return Math.max(0, Math.min(255, Math.round((pixels - 5) / 7 * 256) / 256)) }
+
+export function fillRange(range: CellRange, direction: 'down' | 'right', read: (cell: string) => OfficeCellValue, source?: CellRange): { cell: string; value: OfficeCellValue }[] {
+  if ((range.last.row - range.first.row + 1) * (range.last.column - range.first.column + 1) > 20000) throw new Error('单次填充最多支持 20,000 个单元格，请缩小选择范围。')
+  const seed = source ?? { first: range.first, last: { row: direction === 'down' ? range.first.row : range.last.row, column: direction === 'right' ? range.first.column : range.last.column } }
+  if (seed.first.row !== range.first.row || seed.first.column !== range.first.column || !rangeContains(range, seed.last)
+    || (direction === 'down' ? seed.last.column !== range.last.column : seed.last.row !== range.last.row)) throw new Error('填充只能沿来源区域向下或向右延伸。')
+  const height = seed.last.row - seed.first.row + 1, width = seed.last.column - seed.first.column + 1
+  if (height < 1 || width < 1) throw new Error('填充来源范围无效。')
+  const result: { cell: string; value: OfficeCellValue }[] = []
+  for (let row = range.first.row; row <= range.last.row; row++) for (let column = range.first.column; column <= range.last.column; column++) {
+    if (rangeContains(seed, { row, column })) continue
+    const origin = { row: seed.first.row + (row - seed.first.row) % height, column: seed.first.column + (column - seed.first.column) % width }
+    const value = read(cellName(origin))
+    result.push({ cell: cellName({ row, column }), value: typeof value === 'object' && value !== null ? { formula: translateFormula(value.formula, row - origin.row, column - origin.column) } : value })
+  }
+  return result
+}

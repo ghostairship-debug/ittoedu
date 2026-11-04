@@ -5,6 +5,7 @@ import { NS, OfficePackage } from './officePackage'
 import { OfficeDraftMergeConflict } from './officeDraftMergeError'
 import { inspectPartRelationships, validateOfficePackageChanges } from './officeNativeDependencies'
 import { address, recalculateXlsx, sheets, updateDimension } from './xlsxContent'
+import { assertXlsxValidationChanges } from './xlsxRuleEngine'
 import type { OfficeContentResult } from '../../../shared/workbench/officeFiles'
 import { mergedDocumentSource, planDocumentSourceMerge } from '../../../shared/document/sourceMerge'
 import type { OfficeObjectEdit } from '../../../shared/workbench/officeObjectEdit'
@@ -297,7 +298,7 @@ export function mergeOfficeDraft(baseBytes: Uint8Array, proposedBytes: Uint8Arra
   return { bytes: latest.save(), changedParts: [...latest.changed] }
 }
 
-export function mergeOfficeContent(base: Uint8Array, proposed: OfficeContentResult, latest: Uint8Array, objectEdit?: OfficeObjectEdit): OfficeContentResult {
+export async function mergeOfficeContent(base: Uint8Array, proposed: OfficeContentResult, latest: Uint8Array, objectEdit?: OfficeObjectEdit): Promise<OfficeContentResult> {
   const unchanged = () => ({ ...proposed, bytes: latest, changedParts: [], calculation: undefined })
   if (equalBytes(base, proposed.bytes) || equalBytes(latest, proposed.bytes)) return unchanged()
   if (objectEdit?.format === 'xlsx' && 'style' in objectEdit) {
@@ -306,6 +307,7 @@ export function mergeOfficeContent(base: Uint8Array, proposed: OfficeContentResu
     if (conflicts.length) conflict(`${objectEdit.target.sheet}!${objectEdit.target.cell}/${conflicts.join('、')}`, '同一单元格样式已修改')
     if (!changed.length) return unchanged()
     editXlsxObject(pkg, objectEdit)
+    assertXlsxValidationChanges(new OfficePackage(latest), pkg)
     const bytes = pkg.save(), changedParts = [...pkg.changed]
     validateOfficePackageChanges(latest, bytes, changedParts)
     return { ...proposed, bytes, changedParts }
@@ -321,7 +323,8 @@ export function mergeOfficeContent(base: Uint8Array, proposed: OfficeContentResu
     updateDimension(sheet)
     pkg.write(sheet.part)
   }
-  const calculated = recalculate ? recalculateXlsx(pkg) : undefined
+  const calculated = recalculate ? await recalculateXlsx(pkg) : undefined
+  assertXlsxValidationChanges(new OfficePackage(latest), pkg)
   return { ...proposed, bytes: pkg.save(), changedParts: [...new Set([...merged.changedParts, ...pkg.changed])],
     ...(calculated ?? {}) }
 }

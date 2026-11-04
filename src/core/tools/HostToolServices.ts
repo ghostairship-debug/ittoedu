@@ -19,7 +19,7 @@ import { documentDeliveryReceiptResult, executeDocumentDeliveryTool, executeTask
 import { executeViewObserveTool, type ViewObserveToolContext } from './ViewObserveTools'
 import type { DocumentDeliveryServicePort, ObservationServicePort } from '../../shared/workbench/toolPorts'
 import { handleToolTarget, hasRunWrite, toolRegistrationFor, type ToolSupportContext } from './ToolRegistration'
-import type { OfficeContentToolName } from './OfficeContentTools'
+import { officeContentSchemas, type OfficeContentToolName } from './OfficeContentTools'
 import { computeArtifactSource, delegationArtifactSource, resolveArtifactSource, resolveJobArtifactSource, type HostArtifactSaveInput, type HostArtifactResolvedSource } from './HostArtifactTools'
 import { artifactGroupInput } from './artifactGroup'
 import type { MaterialToolName } from './MaterialTools'
@@ -43,7 +43,7 @@ export interface HostToolServices {
   }
   office?: {
     execute(input: { grant: ToolRunGrant; operationId: string; name: OfficeContentToolName; input: unknown;
-      approvedPaths?: readonly string[]; assertActive(): void }): Promise<ToolResult>
+      candidateBytes?: Uint8Array; approvedPaths?: readonly string[]; assertActive(): void }): Promise<ToolResult>
   }
   pptxImport?: {
     import(input: { grant: ToolRunGrant; operationId: string; requestDigest: string; path: string; destination?: string; assertActive(): void }): Promise<ToolResult>
@@ -289,8 +289,21 @@ export class HostToolCoordinator {
   async executeOffice(runId: string, operationId: string, name: OfficeContentToolName, input: unknown): Promise<ToolResult> {
     const run = name === 'office.inspect' ? this.serviceRun(runId) : this.writableRun(runId)
     if (!this.services.office) return this.serviceUnavailable('Office 原格式服务尚未接入')
-    const execute = () => this.services.office!.execute({ grant: run.grant, operationId, name, input,
-      approvedPaths: this.approvedPaths.get(operationId)?.paths, assertActive: () => { this.serviceRun(runId) } })
+    const execute = async () => {
+      let candidateBytes: Uint8Array | undefined
+      if (name === 'office.acceptCandidate') {
+        const candidate = officeContentSchemas[name].parse(input)
+        const source = resolveJobArtifactSource(candidate.source)
+        if (!source) throw new Error('Office 候选必须来自本任务已授权且就绪的计算或委派成果')
+        const artifact = source.kind === 'compute' ? await this.readComputeArtifact(runId, source.job, source.name)
+          : await this.readDelegationArtifact(runId, source.job, source.name)
+        candidateBytes = artifact.bytes
+        this.writableRun(runId)
+      }
+      return this.services.office!.execute({ grant: run.grant, operationId, name, input,
+        ...(candidateBytes ? { candidateBytes } : {}),
+        approvedPaths: this.approvedPaths.get(operationId)?.paths, assertActive: () => { this.serviceRun(runId) } })
+    }
     if (name === 'office.inspect') return execute()
     const previous = this.results.get(operationId)
     if (previous) return structuredClone(await previous.promise)
@@ -1158,13 +1171,18 @@ export class HostToolCoordinator {
   }
   /** Recovery queries only; no registration of edit authority or reconstruction of a task. */
   async lookup(runId: string, operationId: string, requestDigest: string, name: string): Promise<ToolResult | null> {
-    if ((name === 'local.run' || name === 'delegate.readonly' || name === 'delegate.agent' || name === 'delegate.resume') && this.services.jobs) {
-      const identity = this.delegationIdentity(runId, operationId)
+    if ((name === 'compute.run' || name === 'delegate.start' || name === 'local.run' || name === 'delegate.readonly'
+      || name === 'delegate.agent' || name === 'delegate.resume') && this.services.jobs) {
+      if (!operationId || operationId.length > 512) throw new Error('任务操作身份无效')
+      const kind = name === 'compute.run' ? 'compute' : 'delegation'
+      // Exactly the identity used by runCompute/runDelegate/delegationIdentity.
+      // Query the existing owner even after stop; never start or resume work.
+      const jobId = `${kind === 'compute' ? 'compute' : 'delegate'}-${documentDigest([runId, operationId])}`
       let view: HostJobView
-      try { view = await this.services.jobs.status({ runId, kind: 'delegation', jobId: identity.jobId }) }
+      try { view = await this.services.jobs.status({ runId, kind, jobId }) }
       catch (error) { if ((error as { code?: string }).code === 'unknown-job') return null; throw error }
-      const snapshot = this.jobResult(view).snapshot as HostDelegationSnapshot
-      return { kind: 'read', data: { ...snapshot, job: identity.jobId } }
+      const snapshot = this.jobResult(view).snapshot as ComputeJobSnapshot | HostDelegationSnapshot
+      return { kind: 'read', data: { ...snapshot, job: jobId } }
     }
     if ((name === 'image.generate' || name === 'image.edit') && this.services.images) {
       const jobId = `image-${operationId}`

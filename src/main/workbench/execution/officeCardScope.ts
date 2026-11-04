@@ -2,6 +2,19 @@ import path from 'node:path'
 import { officeContentSchemas } from '../../../core/tools/OfficeContentTools'
 import type { OfficeCardTarget } from '../../../shared/workbench/fileContext'
 import type { ModelToolCall } from '../../../shared/workbench/tools'
+import { toolRegistration } from '../../../core/tools/ToolCatalog'
+import { xlsxRangeTransferBounds } from '../../../shared/workbench/xlsxRangeTransfer'
+
+/** Auxiliary tools use the main run's grants; a strict selection cannot use another writer. */
+export function officeCardAuxiliaryAllowed(name: string): boolean {
+  // Native Python/local programs run with current-user OS rights. Frozen inputs
+  // are not a filesystem sandbox, so these cannot enforce a strict selection.
+  if (['office.inspect', 'office.edit', 'office.deepEdit', 'office.acceptCandidate',
+    'tools.load', 'context.read', 'task.note', 'ask_user', 'task.setMode'].includes(name)) return true
+  const registration = toolRegistration(name)
+  return registration?.capability === 'read' && (!registration.effect || typeof registration.effect === 'string'
+    && ['job-cancel', 'delegation-job'].includes(registration.effect))
+}
 
 function coordinates(cell: string) {
   const match = /^([A-Z]{1,3})([1-9][0-9]*)$/i.exec(cell)
@@ -26,6 +39,12 @@ export function validateOfficeCardPath(target: OfficeCardTarget, filename: strin
 }
 
 export function bindOfficeCardEdit(target: OfficeCardTarget, call: ModelToolCall): ModelToolCall {
+  if (call.name === 'office.acceptCandidate') {
+    if (!target.selection) throw new Error('当前引用没有可精确限定的选区。')
+    // Actual candidate bytes are checked by the package owner against this frozen selection.
+    officeContentSchemas[call.name].parse(call.input)
+    return call
+  }
   if (call.name === 'office.deepEdit') {
     const { content } = officeContentSchemas[call.name].parse(call.input)
     if ('packagePart' in content) throw new Error('此选区需要使用明确的对象目标，不能直接改整个原生部件。')
@@ -52,11 +71,30 @@ export function bindOfficeCardEdit(target: OfficeCardTarget, call: ModelToolCall
     matches = content.edits.every(edit => {
       if (edit.type === 'replaceRange') return content.edits.length === 1 && at(edit.start, edit.end) <= 0
         && at(edit.start, selection.start) >= 0 && at(edit.end, selection.end) <= 0
-      return edit.type === 'textStyle' && at({ paragraph: edit.index, offset: edit.from }, selection.start) >= 0
+      if (edit.type === 'paragraphStyle' || edit.type === 'paragraph') return selection.wholeParagraphs?.includes(edit.index) === true
+      return (edit.type === 'textStyle' || edit.type === 'hyperlink') && at({ paragraph: edit.index, offset: edit.from }, selection.start) >= 0
         && at({ paragraph: edit.index, offset: edit.to }, selection.end) <= 0
     })
   } else if (selection.format === 'xlsx' && content.format === 'xlsx') {
-    matches = content.edits.every(edit => 'cell' in edit && edit.sheet === selection.sheet && inRange(edit.cell, selection.range))
+    matches = content.edits.every(edit => {
+      if ('type' in edit && edit.type === 'rangeTransfer') {
+        const { source, target } = xlsxRangeTransferBounds(edit)
+        const [first, last = first] = selection.range.split(':')
+        const start = coordinates(first ?? ''), end = coordinates(last ?? '')
+        const inside = (area: typeof source) => Boolean(start && end
+          && area.first.column >= Math.min(start.column, end.column) && area.last.column <= Math.max(start.column, end.column)
+          && area.first.row >= Math.min(start.row, end.row) && area.last.row <= Math.max(start.row, end.row))
+        return edit.targetSheet === selection.sheet && inside(target)
+          && (edit.mode === 'copy' || edit.sheet === selection.sheet && inside(source))
+      }
+      if (!('sheet' in edit) || edit.sheet !== selection.sheet) return false
+      if ('cell' in edit) return inRange(edit.cell, selection.range)
+      if (edit.type === 'rangeStyle' || edit.type === 'mergeCells' || edit.type === 'unmergeCells' || edit.type === 'sortRange'
+        || edit.type === 'dataValidation' || edit.type === 'conditionalFormat')
+        return edit.range.split(':').every(cell => inRange(cell, selection.range))
+      // Row/column size, hiding and filtering change cells beyond a bounded cell selection.
+      return false
+    })
   } else if (selection.format === 'pptx' && content.format === 'pptx') {
     matches = content.edits.every(edit => {
       if (edit.part !== selection.part || !('shapeId' in edit)

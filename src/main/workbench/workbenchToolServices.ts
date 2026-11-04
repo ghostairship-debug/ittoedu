@@ -424,8 +424,8 @@ export function installWorkbenchToolServices(context: { getMainWindow(): Browser
     } },
     htmlActions: { execute: (runId, document, action) => workbenchHtmlActions().executeDocumentAction(runId, document, action),
       readResource: (runId, resourceId) => workbenchHtmlActions().readResource(runId, resourceId) },
-    office: { execute: async ({ grant, operationId, name, input, approvedPaths, assertActive }) => {
-      const result = await host.agentFiles.executeOffice(fileContext(grant.runId, approvedPaths, assertActive), name, input, operationId)
+    office: { execute: async ({ grant, operationId, name, input, candidateBytes, approvedPaths, assertActive }) => {
+      const result = await host.agentFiles.executeOffice(fileContext(grant.runId, approvedPaths, assertActive), name, input, operationId, candidateBytes)
       return { kind: 'read', data: result.data }
     } },
     artifacts: {

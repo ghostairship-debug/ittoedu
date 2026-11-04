@@ -47,7 +47,7 @@ describe('Office draft merge', () => {
       sheets: [{ name: 'Sheet1', rows: [[1, 2, { formula: 'SUM(A1:B1)' }]] }] })).bytes
     const edit = (cell: string, value: number) => applyOfficeContent(base, { operation: 'edit', format: 'xlsx', edits: [{ sheet: 'Sheet1', cell, value }] })
     const proposed = await edit('A1', 10), latest = await edit('B1', 20)
-    const merged = mergeOfficeContent(base, proposed, latest.bytes)
+    const merged = await mergeOfficeContent(base, proposed, latest.bytes)
     expect(inspectOfficeContent(merged.bytes, 'xlsx')).toMatchObject({ sheets: [{ cells: [
       { cell: 'A1', value: 10 }, { cell: 'B1', value: 20 }, { cell: 'C1', formula: 'SUM(A1:B1)', value: 30 },
     ] }] })
@@ -58,7 +58,7 @@ describe('Office draft merge', () => {
       blocks: [{ type: 'paragraph', text: 'Same' }, { type: 'paragraph', text: 'Same' }] })).bytes
     const edit = (index: number) => applyOfficeContent(base, { operation: 'edit', format: 'docx', edits: [{ type: 'paragraph', index, text: 'New' }] })
     const proposed = await edit(0), latest = await edit(1)
-    const merged = mergeOfficeContent(base, proposed, latest.bytes)
+    const merged = await mergeOfficeContent(base, proposed, latest.bytes)
     expect(inspectOfficeContent(merged.bytes, 'docx')).toMatchObject({ paragraphs: [{ text: 'New' }, { text: 'New' }] })
   })
 
@@ -76,21 +76,21 @@ describe('Office draft merge', () => {
     values[0]!.textContent = 'Other series'
     latest.write(relation.part!)
     const newReference = proposal.save(), changedChart = latest.save()
-    expect(() => mergeOfficeContent(base, { format: 'pptx', bytes: newReference, changedParts: [part], diagnostics: [] }, changedChart))
-      .toThrow(`${part}#${relation.id}。 新引用的依赖部件已修改：${relation.part}`)
-    expect(() => mergeOfficeContent(base, { format: 'pptx', bytes: changedChart, changedParts: [relation.part!], diagnostics: [] }, newReference))
-      .toThrow(`${part}#${relation.id}。 新引用的依赖部件已修改：${relation.part}`)
+    await expect(mergeOfficeContent(base, { format: 'pptx', bytes: newReference, changedParts: [part], diagnostics: [] }, changedChart))
+      .rejects.toThrow(`${part}#${relation.id}。 新引用的依赖部件已修改：${relation.part}`)
+    await expect(mergeOfficeContent(base, { format: 'pptx', bytes: changedChart, changedParts: [relation.part!], diagnostics: [] }, newReference))
+      .rejects.toThrow(`${part}#${relation.id}。 新引用的依赖部件已修改：${relation.part}`)
   })
 
   it('reallocates Excel shared style indices while preserving both independently formatted cells', async () => {
     const base = (await applyOfficeContent(undefined, { operation: 'create', format: 'xlsx',
       sheets: [{ name: 'Sheet1', rows: [[1, 2]] }] })).bytes
     const proposed = { format: 'xlsx' as const, target: { sheet: 'Sheet1', cell: 'A1' }, style: { numberFormat: '0.00' } }
-    const latest = applyOfficeObjectEdit(base, { format: 'xlsx', target: { sheet: 'Sheet1', cell: 'B1' }, style: { numberFormat: '0.000' } })
-    const merged = mergeOfficeContent(base, applyOfficeObjectEdit(base, proposed), latest.bytes, proposed)
+    const latest = await applyOfficeObjectEdit(base, { format: 'xlsx', target: { sheet: 'Sheet1', cell: 'B1' }, style: { numberFormat: '0.000' } })
+    const merged = await mergeOfficeContent(base, await applyOfficeObjectEdit(base, proposed), latest.bytes, proposed)
     expect(inspectOfficeContent(merged.bytes, 'xlsx')).toMatchObject({ sheets: [{ cells: [
       { cell: 'A1', value: 1, display: '1.00' }, { cell: 'B1', value: 2, display: '2.000' },
     ] }] })
-    expect(mergeOfficeContent(base, applyOfficeObjectEdit(base, proposed), merged.bytes, proposed).changedParts).toEqual([])
+    expect((await mergeOfficeContent(base, await applyOfficeObjectEdit(base, proposed), merged.bytes, proposed)).changedParts).toEqual([])
   })
 })

@@ -47,7 +47,7 @@ function editorOf(page: Page, format: Format) {
 test('records real visible Electron Office startup, opening, save, undo and memory observations', async ({}, info) => {
   test.skip(process.platform !== 'win32')
   test.setTimeout(600000)
-  const base = resolve('output/office-coedit-20261103/performance'); mkdirSync(base, { recursive: true })
+  const base = resolve(process.env.OFFICE_PERF_OUTPUT_ROOT || 'output/office-coedit-20261103/performance'); mkdirSync(base, { recursive: true })
   const directory = mkdtempSync(join(base, process.env.COURSEWARE_E2E_PACKAGED_EXECUTABLE ? 'packaged-' : 'source-'))
   const workspace = join(directory, 'workspace'); mkdirSync(workspace)
   const names: Record<Format, string> = { docx: '性能样本-200段.docx', xlsx: '性能样本-1000行.xlsx', pptx: '性能样本-20页.pptx' }

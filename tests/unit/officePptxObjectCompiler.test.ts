@@ -49,30 +49,30 @@ it('round-trips an existing auto field that the structured text path cannot edit
   for (const name of Object.keys(beforeParts).filter(name => name !== slide)) expect(afterParts[name], name).toEqual(beforeParts[name])
 }, 25_000)
 
-it('refuses stale slides and genuinely broken shape or relationship references', () => {
+it('refuses stale slides and genuinely broken shape or relationship references', async () => {
   const deck = inspectOfficeContent(original, 'pptx')
   if (deck.format !== 'pptx') throw new Error('wrong fixture format')
   const page = deck.slides[0]!, title = page.shapes.find(shape => shape.name === 'title')!, field = title.autoFields![0]!
   const target = { slide: 0, part: page.part, partVersion: page.partVersion, shapeId: title.shapeId }
-  expect(() => applyOfficeObjectEdit(original, { format: 'pptx', target: { ...target, partVersion: '0'.repeat(64) },
-    edit: { path: field.path, xml: field.xml } })).toThrow('位置或版本已改变')
-  expect(() => applyOfficeObjectEdit(original, { format: 'pptx', target,
-    edit: { path: [], xml: null } })).toThrow('引用了不存在的形状')
-  expect(() => applyOfficeObjectEdit(original, { format: 'pptx', target,
-    edit: { path: [], insert: 'after', xml: '<p:sp/>' } })).toThrow('缺少 nvSpPr/cNvPr')
+  await expect(applyOfficeObjectEdit(original, { format: 'pptx', target: { ...target, partVersion: '0'.repeat(64) },
+    edit: { path: field.path, xml: field.xml } })).rejects.toThrow('位置或版本已改变')
+  await expect(applyOfficeObjectEdit(original, { format: 'pptx', target,
+    edit: { path: [], xml: null } })).rejects.toThrow('引用了不存在的形状')
+  await expect(applyOfficeObjectEdit(original, { format: 'pptx', target,
+    edit: { path: [], insert: 'after', xml: '<p:sp/>' } })).rejects.toThrow('缺少 nvSpPr/cNvPr')
   const shapeId = page.shapes.find(shape => shape.name === 'revenue-chart')!.shapeId
-  expect(() => applyOfficeObjectEdit(original, { format: 'pptx', target: { ...target, shapeId },
+  await expect(applyOfficeObjectEdit(original, { format: 'pptx', target: { ...target, shapeId },
     edit: { path: [{ name: 'a:graphic', index: 0 }, { name: 'a:graphicData', index: 0 }],
-      xml: '<a:graphicData r:id="missingLink" />' } })).toThrow('不存在的关系')
+      xml: '<a:graphicData r:id="missingLink" />' } })).rejects.toThrow('不存在的关系')
 })
 
-it('adds and reorders target child nodes and attaches a hyperlink without replacing another shape', () => {
+it('adds and reorders target child nodes and attaches a hyperlink without replacing another shape', async () => {
   const source = new OfficePackage(original)
   const shape = objects(source, slide).find(value => value.name === 'title')!
   const observed = inspectOfficeObjectSource(original, { format: 'pptx', target: { slide: 0, shapeId: shape.shapeId } })
   if (observed.format !== 'pptx') throw new Error('wrong source format')
   const rid = 'rIdNewObjectLink'
-  const edited = applyOfficeObjectEdit(original, { format: 'pptx', target: observed.target, edit: {
+  const edited = await applyOfficeObjectEdit(original, { format: 'pptx', target: observed.target, edit: {
     path: [{ name: 'p:txBody', index: 0 }, { name: 'a:p', index: 0 }],
     xml: `<a:p><a:r><a:rPr><a:hlinkClick r:id="${rid}"/></a:rPr><a:t>New link</a:t></a:r><a:r><a:t> second run</a:t></a:r></a:p>`,
     dependencies: { relationships: [{ id: rid, type: NS.officeRelationship + '/hyperlink', target: 'https://example.com/', targetMode: 'External' }] },
@@ -87,7 +87,7 @@ it('adds and reorders target child nodes and attaches a hyperlink without replac
   expect(result.parts['ppt/charts/chart1.xml']).toEqual(source.parts['ppt/charts/chart1.xml'])
   const reorderedSource = inspectOfficeObjectSource(edited.bytes, { format: 'pptx', target: { slide: 0, shapeId: shape.shapeId } })
   if (reorderedSource.format !== 'pptx') throw new Error('wrong source format')
-  const reordered = applyOfficeObjectEdit(edited.bytes, { format: 'pptx', target: reorderedSource.target, edit: {
+  const reordered = await applyOfficeObjectEdit(edited.bytes, { format: 'pptx', target: reorderedSource.target, edit: {
     path: [{ name: 'p:txBody', index: 0 }, { name: 'a:p', index: 0 }],
     xml: `<a:p><a:r><a:t> second run</a:t></a:r><a:r><a:rPr><a:hlinkClick r:id="${rid}"/></a:rPr><a:t>New link</a:t></a:r></a:p>`,
   } })
@@ -95,7 +95,7 @@ it('adds and reorders target child nodes and attaches a hyperlink without replac
   expect(children(reorderedRuns, NS.drawing, 'r').map(node => node.textContent)).toEqual([' second run', 'New link'])
 })
 
-it('edits a chart dependency by retargeting a private copy and preserves its embedded workbook', () => {
+it('edits a chart dependency by retargeting a private copy and preserves its embedded workbook', async () => {
   const originalPkg = new OfficePackage(original)
   const shape = objects(originalPkg, slide).find(value => value.name === 'revenue-chart')!
   const sibling = shape.node.cloneNode(true) as Element
@@ -113,7 +113,7 @@ it('edits a chart dependency by retargeting a private copy and preserves its emb
   if (!chart?.xml) throw new Error('missing chart XML')
   expect(chart.relationships.some(relation => relation.part?.endsWith('.xlsx'))).toBe(true)
   const privateChart = 'ppt/charts/chartPrivate.xml', rid = 'rIdPrivateChart'
-  const edited = applyOfficeObjectEdit(baseline, { format: 'pptx', target: observed.target, edit: {
+  const edited = await applyOfficeObjectEdit(baseline, { format: 'pptx', target: observed.target, edit: {
     path: ['a:graphic', 'a:graphicData', 'c:chart'].map(name => ({ name, index: 0 })),
     xml: `<c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" r:id="${rid}"/>`,
     dependencies: {
@@ -133,7 +133,7 @@ it('edits a chart dependency by retargeting a private copy and preserves its emb
   expect(inspectOfficeContent(edited.bytes, 'pptx')).toMatchObject({ format: 'pptx' })
   const changed = inspectOfficeObjectSource(edited.bytes, { format: 'pptx', target })
   if (changed.format !== 'pptx') throw new Error('wrong source format')
-  const cleanup = applyOfficeObjectEdit(edited.bytes, { format: 'pptx', target: changed.target, edit: {
+  const cleanup = await applyOfficeObjectEdit(edited.bytes, { format: 'pptx', target: changed.target, edit: {
     path: [{ name: 'a:graphic', index: 0 }, { name: 'a:graphicData', index: 0 }],
     xml: `<a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" r:id="${existing.id}"/></a:graphicData>`,
     dependencies: { removeRelationships: [rid], removeParts: [privateChart] },

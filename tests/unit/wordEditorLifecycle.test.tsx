@@ -86,7 +86,7 @@ describe('Word leaf editor lifecycle', () => {
     await act(async () => { flushed = ref.current!.flush(); await Promise.resolve() })
     await waitFor(() => expect(onEdit).toHaveBeenCalledTimes(2))
     expect(onEdit.mock.calls[1][0]).toEqual(savedPrefix.binding)
-    expect(onEdit.mock.calls[1][1].edits).toEqual([{ type: 'replaceRange', start: { paragraph: 1, offset: 0 }, end: { paragraph: 1, offset: 0 }, paragraphs: [{ runs: [{ text: 'Second', style: { bold: false, italic: false, underline: false } }] }] }])
+    expect(onEdit.mock.calls[1][1].edits).toEqual([{ type: 'replaceRange', start: { paragraph: 1, offset: 0 }, end: { paragraph: 1, offset: 0 }, paragraphs: [{ runs: [{ text: 'Second', style: { bold: false, italic: false, underline: false, strike: false } }] }] }])
     const savedAll = paragraphsSnapshot(['First', 'Second'], 3)
     await act(async () => { rendered.rerender(<DocxFileEditor ref={ref} snapshot={savedAll} {...props} />); complete(savedAll); expect(await flushed).toBe(true) })
     expect(screen.getByRole('status')).toHaveTextContent('已保存')
@@ -167,7 +167,7 @@ describe('Word leaf editor lifecycle', () => {
     await waitFor(() => expect(onEdit).toHaveBeenCalledTimes(2)); expect(onEdit.mock.calls[1][0]).toEqual(prefix.binding)
     const final = paragraphsSnapshot(['A', '', ''], 3)
     await act(async () => { rendered.rerender(<DocxFileEditor snapshot={final} {...props} />); second.resolve(final) })
-    expect(screen.getAllByRole('textbox')).toHaveLength(3); expect(screen.getByRole('status')).toHaveTextContent('已保存')
+    expect(screen.getAllByRole('textbox', { name: /^第 \d+ 段$/ })).toHaveLength(3); expect(screen.getByRole('status')).toHaveTextContent('已保存')
   })
 
   it('waits for the in-flight prefix but refuses to call a moving suffix clean during send preparation', async () => {

@@ -41,25 +41,25 @@ describe('Excel structural operations preserve formula meaning and invalidate st
 
   it.each([
     { label: 'adding a worksheet changes SHEETS', edit: { type: 'sheetAdd', name: 'New' } as const,
-      summary: formulaCell('A1', 'SHEETS()', 4) + formulaCell('B1', 'A1+1', 5) },
+      summary: formulaCell('A1', 'SHEETS()', 4) + formulaCell('B1', 'A1+1', 5), expected: [5, 6] },
     { label: 'deleting a worksheet changes SHEETS', edit: { type: 'sheetDelete', sheet: 'Feb' } as const,
-      summary: formulaCell('A1', 'SHEETS()', 4) + formulaCell('B1', 'A1+1', 5) },
+      summary: formulaCell('A1', 'SHEETS()', 4) + formulaCell('B1', 'A1+1', 5), expected: [3, 4] },
     { label: 'moving a worksheet changes SHEET', edit: { type: 'sheetMove', sheet: 'Feb', index: 3 } as const,
-      summary: formulaCell('A1', 'SHEET()', 4) + formulaCell('B1', 'A1+1', 5) },
+      summary: formulaCell('A1', 'SHEET()', 4) + formulaCell('B1', 'A1+1', 5), expected: [3, 4] },
     { label: 'renaming leaves a dynamic INDIRECT string unresolved', edit: { type: 'sheetRename', sheet: 'Feb', name: 'Renamed' } as const,
-      summary: '<c r="A1" t="inlineStr"><is><t>Feb!A1</t></is></c>' + formulaCell('B1', 'INDIRECT(A1)', 20) + formulaCell('C1', 'B1+1', 21) },
-  ])('reports partial and clears the entire formula chain when $label', async ({ edit, summary }) => {
+      summary: '<c r="A1" t="inlineStr"><is><t>Feb!A1</t></is></c>' + formulaCell('B1', 'INDIRECT(A1)', 20) + formulaCell('C1', 'B1+1', 21), expected: ['#REF!', '#REF!'] },
+  ])('recalculates the entire formula chain when $label', async ({ edit, summary, expected }) => {
     const source = workbook(summary), before = unzipSync(source)
     const original = inspectOfficeContent(source, 'xlsx')
     if (original.format !== 'xlsx') throw new Error('Expected XLSX')
     const formulas = original.sheets.find(sheet => sheet.name === 'Total')!.cells.filter(cell => cell.formula !== undefined)
     const result = await applyOfficeContent(source, { format: 'xlsx', operation: 'edit', edits: [edit] })
-    expect(result.calculation).toEqual({ engine: 'xlsx-calc', status: 'partial', values: [] })
-    expect(result.diagnostics.map(value => value.code)).toEqual(['formula-not-supported', 'formula-caches-cleared'])
+    expect(result.calculation).toMatchObject({ engine: 'univer', status: 'complete' })
+    expect(result.diagnostics).toEqual([])
     const inspection = inspectOfficeContent(result.bytes, 'xlsx')
     if (inspection.format !== 'xlsx') throw new Error('Expected XLSX')
     expect(inspection.sheets.find(sheet => sheet.name === 'Total')!.cells.filter(cell => cell.formula !== undefined))
-      .toEqual(formulas.map(cell => ({ ...cell, value: null })))
+      .toEqual(formulas.map((cell, index) => ({ ...cell, value: expected[index] })))
     const after = new OfficePackage(result.bytes), calc = children(after.xml(after.main()).documentElement, NS.sheet, 'calcPr')[0]
     expect(calc.getAttribute('calcMode')).toBe('auto')
     expect(calc.getAttribute('fullCalcOnLoad')).toBe('1')

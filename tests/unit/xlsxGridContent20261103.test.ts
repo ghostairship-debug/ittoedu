@@ -33,11 +33,11 @@ describe('XLSX grid edits retain the original package and calculation owner', ()
   })
 
   it('preserves unsupported formulas without claiming a completed recalculation', async () => {
-    const initial = await applyOfficeContent(undefined, { format: 'xlsx', operation: 'create', sheets: [{ name: 'Data', rows: [[1, { formula: 'XLOOKUP(A1,A1:A2,A1:A2)' }]] }] })
+    const initial = await applyOfficeContent(undefined, { format: 'xlsx', operation: 'create', sheets: [{ name: 'Data', rows: [[1, { formula: 'UNKNOWN_LOOKUP(A1,A1:A2,A1:A2)' }]] }] })
     const edited = await applyOfficeContent(initial.bytes, { format: 'xlsx', operation: 'edit', edits: [{ sheet: 'Data', cell: 'A1', value: 2 }] })
     const inspection = inspectOfficeContent(edited.bytes, 'xlsx')
     expect(edited.calculation?.status).toBe('partial')
-    expect(inspection.format === 'xlsx' && inspection.sheets[0].cells.find(cell => cell.cell === 'B1')).toMatchObject({ formula: 'XLOOKUP(A1,A1:A2,A1:A2)', value: null })
+    expect(inspection.format === 'xlsx' && inspection.sheets[0].cells.find(cell => cell.cell === 'B1')).toMatchObject({ formula: 'UNKNOWN_LOOKUP(A1,A1:A2,A1:A2)', value: null })
   })
 
   it('roundtrips quoted spreadsheet clipboard fields and leading-zero identifiers', () => {

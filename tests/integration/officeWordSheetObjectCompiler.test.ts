@@ -19,22 +19,22 @@ it('finds and edits a raw Word header part while keeping the document body uncha
   const observed = inspectOfficeObjectSource(bytes, { format: 'docx', packagePart: header.part })
   if (!('packagePart' in observed) || !observed.xml) throw new Error('missing header XML')
   const target = { part: observed.packagePart.part, partVersion: observed.packagePart.partVersion }
-  const result = applyOfficeObjectEdit(bytes, { format: 'docx', packagePart: target,
+  const result = await applyOfficeObjectEdit(bytes, { format: 'docx', packagePart: target,
     native: { path: [], xml: observed.xml.replace('Existing header', 'Native header update') } })
   expect(result.changedParts).toEqual([header.part])
   const pkg = new OfficePackage(result.bytes)
   expect(pkg.xml(header.part).documentElement.textContent).toBe('Native header update')
   expect(pkg.parts[pkg.main()]).toEqual(new OfficePackage(bytes).parts[pkg.main()])
-  expect(() => applyOfficeObjectEdit(result.bytes, { format: 'docx', packagePart: target, native: { path: [], xml: observed.xml! } }))
-    .toThrow('原生部件版本已改变')
+  await expect(applyOfficeObjectEdit(result.bytes, { format: 'docx', packagePart: target, native: { path: [], xml: observed.xml! } }))
+    .rejects.toThrow('原生部件版本已改变')
 })
 
 it('adds a native peer paragraph and refuses a table cell outside a row', async () => {
   const bytes = await createDocx({ format: 'docx', operation: 'create', blocks: [{ type: 'paragraph', text: '保留' }] })
   const target = { kind: 'paragraph' as const, paragraph: 0 }
   const edit = (xml: string) => applyOfficeObjectEdit(bytes, { format: 'docx', target, native: { path: [], insert: 'after', xml } })
-  expect(() => edit('<w:tc/>')).toThrow('正文不能直接包含')
-  const result = wordBody(new OfficePackage(edit('<w:p><w:r><w:t>新增</w:t></w:r></w:p>').bytes)).body
+  await expect(edit('<w:tc/>')).rejects.toThrow('正文不能直接包含')
+  const result = wordBody(new OfficePackage((await edit('<w:p><w:r><w:t>新增</w:t></w:r></w:p>')).bytes)).body
   expect(children(result, NS.word, 'p').map(node => node.textContent)).toEqual(['保留', '新增'])
 })
 

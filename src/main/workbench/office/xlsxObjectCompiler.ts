@@ -60,13 +60,17 @@ function setStyleChild(target: Element, patch: Element, orderedNames: string[]) 
 }
 
 function appendRecord(list: Element, record: Element): number {
-  const count = children(list, NS.sheet, record.localName).length
+  const existing = children(list, NS.sheet, record.localName), serializer = new XMLSerializer(), source = serializer.serializeToString(record)
+  const reused = existing.findIndex(value => serializer.serializeToString(value) === source)
+  if (reused >= 0) return reused
+  const count = existing.length
   list.appendChild(record)
   list.setAttribute('count', String(count + 1))
   return count
 }
 
 function numberFormat(styleSheet: Element, code: string): string {
+  if (/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uD800-\uDFFF\uFFFE\uFFFF]/u.test(code)) throw new Error('数字格式包含不能写入 Office XML 的字符。')
   let formats = children(styleSheet, NS.sheet, 'numFmts')[0]
   if (!formats) {
     formats = styleSheet.ownerDocument.createElementNS(NS.sheet, 'numFmts')
@@ -98,8 +102,8 @@ function resolve(pkg: OfficePackage, target: XlsxObjectPropertyEdit['target']) {
   const row = data && children(data, NS.sheet, 'row').find(node => Number(node.getAttribute('r')) === point.row)
   const cell = row && children(row, NS.sheet, 'c').find(node => node.getAttribute('r') === point.name)
   const column = descendants(sheet.xml, NS.sheet, 'col').find(node => Number(node.getAttribute('min')) <= point.column && Number(node.getAttribute('max')) >= point.column)
-  const inherited = row?.hasAttribute('s') ? row.getAttribute('s') : column?.getAttribute('style')
-  const index = Number(cell?.getAttribute('s') || inherited || 0)
+  const inherited = row?.hasAttribute('s') && ['1', 'true', 'on'].includes(row.getAttribute('customFormat') ?? '') ? row.getAttribute('s') : column?.getAttribute('style')
+  const index = Number(cell ? cell.getAttribute('s') || 0 : inherited || 0)
   const current = children(cellFormats, NS.sheet, 'xf')[index]
   if (!current) throw new Error('目标单元格的样式引用不存在。')
   return { sheet, cell, styleSheet, stylePart, cellFormats, current }

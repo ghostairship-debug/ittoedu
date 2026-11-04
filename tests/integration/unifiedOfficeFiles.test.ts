@@ -112,8 +112,8 @@ describe('native Office content operations', () => {
     sheet.getCell('B1').value = { formula: 'UNSUPPORTED(A1)', result: 123 }
     sheet.getCell('C1').value = { formula: 'B1+1', result: 124 }
     const edited = await applyOfficeContent(new Uint8Array(await existing.xlsx.writeBuffer()), { format: 'xlsx', operation: 'edit', edits: [{ sheet: 'Sheet1', cell: 'A1', value: 9 }] })
-    expect(edited.calculation).toEqual({ engine: 'xlsx-calc', status: 'partial', values: [] })
-    expect(edited.diagnostics.map(value => value.code)).toEqual(['formula-not-supported', 'formula-caches-cleared'])
+    expect(edited.calculation).toEqual({ engine: 'univer', status: 'partial', values: [] })
+    expect(edited.diagnostics.map(value => value.code)).toEqual(['formula-function-not-supported', 'formula-caches-cleared'])
     const reopened = inspectOfficeContent(edited.bytes, 'xlsx')
     if (reopened.format !== 'xlsx') throw new Error('wrong format')
     expect(reopened.sheets[0].cells).toEqual(expect.arrayContaining([

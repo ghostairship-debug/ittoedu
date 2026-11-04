@@ -1,4 +1,4 @@
-import { executionFileContextSchema, formatExecutionFileContext } from '../../../shared/workbench/fileContext'
+import { executionFileContextSchema, formatExecutionFileContext, type OfficeCardTarget } from '../../../shared/workbench/fileContext'
 import { componentContainers } from '../../../shared/contracts/component-platform/project'
 import { estimateSerializedTokens, isContextLengthFailure, modelContextBudget, PreparedPayloadTokenEstimator } from '../../../core/execution/modelContextBudget'
 import { createHash, randomUUID } from 'node:crypto'
@@ -47,7 +47,7 @@ import { USER_QUESTION_TOOL, USER_QUESTION_USAGE_GUIDANCE, answerForModel, answe
 import { DEFAULT_PERMISSION_MODE, recordedPermissionMode, isInsideRoot, type ApprovalDecision, type ApprovalView, type ExecutionPermissionMode } from '../../../shared/workbench/executionPermission'
 import { modelGenerationRetry, waitForGenerationRetry } from './modelGenerationRetry'
 import { AgentFileMissingParent, AgentFileOutcomeUnknown, agentFileRegistration, agentFileTools, agentFileMutationNames, isAgentFileTool, type AgentFileService } from '../../../core/tools/AgentFileTools'
-import { isOfficeContentTool, officeContentSchemas } from '../../../core/tools/OfficeContentTools'
+import { isOfficeContentTool, officeCardMutationSchema, officeContentSchemas } from '../../../core/tools/OfficeContentTools'
 import { taskNoteTool, taskNoteInputSchema, initialWorkingNote, continuedWorkingNote, prepareTaskNote } from '../../../core/tools/TaskNoteTools'
 import { hostArtifactSaveSchema, hostArtifactSaveTool } from '../../../core/tools/HostArtifactTools'
 import { isHtmlActionTool } from '../../../core/tools/HtmlActionTools'
@@ -68,7 +68,8 @@ import { programmaticTools } from '../../../core/tools/ProgrammaticTools'
 import type { NativeCollaborationPeer, NativeDelegationMessage, NativeRunIdentity } from '../../../shared/workbench/delegation'
 import { hostWorkFactSignature } from './hostWorkFacts'
 import { ExecutionModelImageProjection } from './ExecutionModelImageProjection'
-import { bindOfficeCardEdit, officeCardProposal, validateOfficeCardPath } from './officeCardScope'
+import { bindOfficeCardEdit, officeCardAuxiliaryAllowed, officeCardProposal, validateOfficeCardPath } from './officeCardScope'
+import { discloseProducedJobTools } from './jobToolDiscovery'
 
 interface EditProjectionPort {
   begin(input: { runId: string; editId: string; toolCallId?: string; targetHandle: string }): Promise<unknown>
@@ -474,32 +475,31 @@ export class ExecutionEngine {
     return { ready, unavailable }
   }
   private async runTools(runId: string, permission: ExecutionPermissionMode, workspaceRoot?: string | null,
-    narrow = false, loadedHostFamilies?: ReadonlySet<string>, loadedHostNames?: ReadonlySet<string>, officeCard = false): Promise<ModelToolDefinition[]> {
-    if (officeCard) {
-      const names = permission === 'read-only' ? ['office.inspect'] : ['office.inspect', 'office.edit', 'office.deepEdit']
-      const tools: ModelToolDefinition[] = [structuredClone(userQuestionToolDefinition)]
-      for (const name of names) {
-        const tool = await this.options.gateway.resolveRunTool(runId, name)
-        if (tool) tools.push({ name, description: tool.description,
-          inputSchema: tool.schema as ModelJsonObject })
-      }
-      return tools
+    narrow = false, loadedHostFamilies?: ReadonlySet<string>, loadedHostNames?: ReadonlySet<string>, officeCard?: OfficeCardTarget): Promise<ModelToolDefinition[]> {
+    const definitions = [...await this.options.gateway.describeRun(runId)]
+    if (officeCard) for (const name of permission === 'read-only' ? ['office.inspect']
+      : ['office.inspect', 'office.edit', 'office.deepEdit', 'office.acceptCandidate']) {
+      if (definitions.some(tool => tool.name === name)) continue
+      const tool = await this.options.gateway.resolveRunTool(runId, name)
+      if (tool) definitions.push(tool)
     }
-    const definitions = await this.options.gateway.describeRun(runId)
     const hostVisible = (name: string) => !narrow || loadedHostNames?.has(name)
       || !!familyOfTool(name) && !!loadedHostFamilies?.has(familyOfTool(name)!)
-    return [...definitions.map(tool => ({ name: tool.name, description: tool.description, inputSchema: tool.schema as ModelJsonObject })),
+    const cardFormat = officeCard ? path.extname(officeCard.path).slice(1).toLowerCase() : undefined
+    return [...definitions.map(tool => ({ name: tool.name, description: tool.description,
+      inputSchema: officeCardMutationSchema(tool.name, cardFormat) ?? tool.schema as ModelJsonObject })),
       ...programmaticTools.filter(tool => hostVisible(tool.name)),
       ...(this.options.files && workspaceRoot ? agentFileTools.filter(tool => hostVisible(tool.name) && (permission !== 'read-only' || !fileMutationNames.has(tool.name))).map(tool => ({ ...tool, inputSchema: tool.inputSchema as ModelJsonObject })) : []),
       ...(this.options.files && workspaceRoot && permission !== 'read-only' && hostVisible(createCourseFromHtmlTool.name)
         ? [{ name: createCourseFromHtmlTool.name, description: createCourseFromHtmlTool.description, inputSchema: z.toJSONSchema(createCourseFromHtmlInputSchema) as ModelJsonObject }] : []),
       structuredClone(loadToolsDefinition),
       structuredClone(contextReadTool), structuredClone(taskNoteTool), structuredClone(userQuestionToolDefinition), structuredClone(taskModeTool)]
+      .filter(tool => !officeCard?.restrictToSelection || officeCardAuxiliaryAllowed(tool.name))
       .sort((a, b) => a.name.localeCompare(b.name))
   }
   private async refreshTools(active: ActiveRun): Promise<void> {
     const next = await this.runTools(active.record.runId, active.permission, active.record.input.workspaceRoot,
-      executionContextToolProfile(active.record.input) !== 'general', active.loadedHostFamilies, active.loadedHostNames, Boolean(active.record.input.fileContext?.officeCard))
+      executionContextToolProfile(active.record.input) !== 'general', active.loadedHostFamilies, active.loadedHostNames, active.record.input.fileContext?.officeCard)
     const current = new Map(next.map(tool => [tool.name, tool]))
     const previousNames = new Set(active.tools.map(tool => tool.name))
     // Refresh definitions and authorization from the current catalog while keeping
@@ -1106,10 +1106,10 @@ export class ExecutionEngine {
       if (fileContext) automatic.push({ role: 'system', content: fileContext })
       automatic.push({ role: 'system', content: `根据当前任务和用户最新原话持续完成已授权目标。创作默认迅速交付可继续编辑的可用首版；达到当前要求后直接报告成果，不默认导出、全路径验用、复位、逐页观察或反复精修。已知严重运行、数据或核心功能错误仍须修复；用户明确要求终稿、导出或完整验用时，完成其要求再交付。不要询问用户选择自动或逐步模式，不为开始工作先调用 task.setMode。用户正文明确要求先审阅、逐步确认或在某个阶段停下时，遵从该要求；否则仅在影响结果且无法合理推断的取舍、必要输入或权限决定处用 ask_user。不要逐页或逐工具确认。推进方式不扩大权限，不把只读讨论变成创作；必要工作未完成或存在真实阻断时如实说明。` })
       automatic.push({ role: 'system', content: '用户本次请求明确继续先前目标时，先用 task.note 的 continuationRunId 指向已提供历史的 runId，宿主承接原目标和最近工作笔记；短词“继续”不替换原完整目标。只要求阶段成果、新讨论或新任务不冒充旧目标续作。笔记 remaining 只包含达到用户当前要求仍必需的未完成事项；可选精修、额外验用和未要求的导出写入 followUps，不因此继续执行。可用首版已达到当前要求或旧必需项已解决、取消、不属本次范围时，可明确更新 remaining=[]。笔记不是完成证据，不能抵消真实未结算操作或保存失败；无需机械创建或清空所有任务笔记。' })
-      if (!frozen.contentOutput && !frozen.fileContext?.officeCard) automatic.push({ role: 'system', content: '本次冻结授权内可用能力族与结果用途（不是新增权限，缺少具体工具时按需展开）：\n'
+      if (!frozen.contentOutput) automatic.push({ role: 'system', content: '本次冻结授权内可用能力族与结果用途（不是新增权限，缺少具体工具时按需展开）：\n'
         + JSON.stringify(await this.options.gateway.availableToolFamilies(runId)) })
       // The question tool belongs to this loop, not to the shared document catalog that external MCP also sees.
-      const tools = await this.runTools(runId, permission, frozen.workspaceRoot, toolProfile !== 'general', undefined, undefined, Boolean(frozen.fileContext?.officeCard))
+      const tools = await this.runTools(runId, permission, frozen.workspaceRoot, toolProfile !== 'general', undefined, undefined, frozen.fileContext?.officeCard)
       if (frozen.inputContext?.attachments.length && !this.options.initialCompiler) throw new Error('附件输入编译器尚未配置')
       let compiled: Awaited<ReturnType<PayloadCompiler['compile']>> | undefined
       if (this.options.initialCompiler) {
@@ -1868,7 +1868,7 @@ export class ExecutionEngine {
   }
   /** Direct and batch mutations share their canonical mutation names for the no-replay guard. */
   private effectNames(call: ExecutionToolRecord['call']): string[] {
-    if (isOfficeContentTool(call.name) && call.name !== 'office.inspect') return ['office.create', 'office.edit', 'office.deepEdit']
+    if (isOfficeContentTool(call.name) && call.name !== 'office.inspect') return ['office.create', 'office.edit', 'office.deepEdit', 'office.acceptCandidate']
     if (call.name === 'task.delivery') return toolEffectNames({ name: call.input && typeof call.input === 'object'
       && 'format' in call.input && call.input.format ? 'document.export' : 'file.save', input: call.input })
     return toolEffectNames(call)
@@ -2344,12 +2344,15 @@ export class ExecutionEngine {
     const officeCard = record.input.fileContext?.officeCard
     let filePreflightError: string | undefined
     if (officeCard && tool.state !== 'returned') try {
-      if (tool.call.name === 'office.edit' || tool.call.name === 'office.deepEdit') {
+      const priorOfficeEdits = record.tools.slice(0, record.tools.indexOf(tool))
+        .filter(prior => ['office.edit', 'office.deepEdit', 'office.acceptCandidate'].includes(prior.call.name))
+      const alreadyRestricted = officeCard.restrictToSelection || priorOfficeEdits.some(prior =>
+        (prior.call.input as { onlySelection?: boolean } | null)?.onlySelection === true)
+      if (alreadyRestricted && !officeCardAuxiliaryAllowed(tool.call.name)) throw new Error('仅修改选区任务不能通过其他文件或文档写入工具绕过范围限制。')
+      if (tool.call.name === 'office.edit' || tool.call.name === 'office.deepEdit' || tool.call.name === 'office.acceptCandidate') {
         const input = officeContentSchemas[tool.call.name].parse(tool.call.input)
-        const previousEdits = record.tools.slice(0, record.tools.indexOf(tool))
-          .filter(prior => prior.call.name === 'office.edit' || prior.call.name === 'office.deepEdit')
-        const restricted = officeCard.restrictToSelection || input.onlySelection || previousEdits.some(prior =>
-          (prior.call.input as { onlySelection?: boolean } | null)?.onlySelection === true)
+        const previousEdits = priorOfficeEdits
+        const restricted = alreadyRestricted || input.onlySelection
         if (restricted) {
           bindOfficeCardEdit(officeCard, tool.call)
           const selection = officeCard.selection
@@ -2363,7 +2366,7 @@ export class ExecutionEngine {
           if (input.expectedVersion && input.expectedVersion !== expectedVersion) throw new Error('精确文字选区已变化。请核对原文字范围，避免覆盖其他输入。')
           tool.call = { ...tool.call, input: { ...input, onlySelection: true, expectedVersion } }
         }
-      } else if (tool.call.name !== 'office.inspect') throw new Error('此编辑卡只支持读取和修改当前 Office 文件。')
+      }
     } catch (error) { filePreflightError = error instanceof Error ? error.message : String(error) }
     let webSource: { url: string; version?: string } | undefined
     this.options.gateway.captureHostOperation(record.runId, this.options.gateway.operationIdentity(record.runId, tool.callId), tool.call)
@@ -2392,11 +2395,11 @@ export class ExecutionEngine {
         conversationHomeRoot: record.input.conversationHomeRoot, conversationHome: record.input.conversationHome,
         permission: active.permission, boundPaths: active.boundPaths }, tool.call.name, tool.call.input)
       if (tool.call.name !== 'office.inspect') tool.effectPaths = filePreflight.paths
-      if (officeCard) {
+      if (officeCard && tool.call.name !== 'office.inspect') {
         validateOfficeCardPath(officeCard, filePreflight.paths[0]!)
       }
     } catch (error) { filePreflightError = error instanceof Error ? error.message : String(error) }
-    else if (officeCard && !filePreflightError && tool.state !== 'returned') filePreflightError = 'Office 文件服务尚未就绪。'
+    else if (officeCard && isOfficeContentTool(tool.call.name) && !filePreflightError && tool.state !== 'returned') filePreflightError = 'Office 文件服务尚未就绪。'
     // Resolve only the writable text target. Keep the full source local until the
     // canonical receipt proves which revision was changed; never publish the document.
     let beforeEdit: { documentId: string; revision: number; from: number; to: number; source: string } | undefined
@@ -2786,6 +2789,7 @@ export class ExecutionEngine {
         })
       tool.state = 'returned'; tool.receiptTime = this.now(); await this.checkpoint(record)
     }
+    if (!active.stopped) await discloseProducedJobTools(this.options.gateway, record.runId, tool)
     if (tool.result?.kind === 'document-operation') this.options.edits?.finish(tool.callId, tool.result.result)
     else this.options.edits?.abort(tool.callId, tool.result?.kind === 'error' ? tool.result.message : '工具已结束')
     const serviceOutcome = serviceToolOutcome(tool.call.name, tool.result)

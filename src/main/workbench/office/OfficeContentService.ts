@@ -1,6 +1,8 @@
 import { createDocx, editDocx, inspectDocx } from './docxContent'
 import { createPptx, editPptx, inspectPptx } from './pptxContent'
 import { createXlsx, editXlsx, inspectXlsx, recalculateXlsx } from './xlsxContent'
+import { xlsxCalculationInputs } from './xlsxCalculationInputs'
+import { assertXlsxValidationChanges } from './xlsxRuleEngine'
 import { OfficePackage } from './officePackage'
 import { officeContentRequestSchema, type OfficeContentInspection, type OfficeContentRequest, type OfficeContentResult, type OfficeFormat } from '../../../shared/workbench/officeFiles'
 
@@ -18,15 +20,19 @@ export async function applyOfficeContent(bytes: Uint8Array | undefined, input: O
     created = true
   }
   const pkg = new OfficePackage(bytes!)
+  const previous = request.format === 'xlsx' && !created ? new OfficePackage(bytes!) : undefined
+  const inputProjection = request.format === 'xlsx' ? xlsxCalculationInputs : undefined
+  const previousInputs = inputProjection && !created ? inputProjection(pkg) : undefined
   if (request.operation === 'edit') {
     if (request.format === 'docx') editDocx(pkg, request)
     else if (request.format === 'xlsx') editXlsx(pkg, request)
     else editPptx(pkg, request)
   }
-  // Sheet structure also changes formula meaning (SHEET/SHEETS, dynamic references).
-  // Width-only edits retain the existing formatting/cache preservation contract.
-  const calculation = request.format === 'xlsx' && (request.operation === 'create' || request.edits.some(edit => !('type' in edit) || edit.type !== 'columnWidth'))
-    ? recalculateXlsx(pkg) : undefined
+  // Human, semantic AI, native edits and candidates use the same calculation
+  // inputs. Direct formatting and dimensions keep their existing cached values.
+  const calculation = request.format === 'xlsx' && (created || previousInputs !== inputProjection!(pkg))
+    ? await recalculateXlsx(pkg) : undefined
+  if (previous) assertXlsxValidationChanges(previous, pkg)
   return {
     format: request.format, bytes: pkg.save(), changedParts: created ? Object.keys(pkg.parts) : [...pkg.changed],
     diagnostics: calculation?.diagnostics ?? [], ...(calculation ? { calculation: calculation.calculation } : {}),

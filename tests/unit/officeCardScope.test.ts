@@ -10,6 +10,17 @@ const bind = (selection: NonNullable<OfficeCardTarget['selection']>) => ({
 })
 
 describe('Office AI card write scope', () => {
+  it('checks every destination cell of a range copy and both written areas of a cut', () => {
+    const target = bind({ format: 'xlsx', sheet: 'Data', range: 'C3:E6' })
+    const edit = (mode: 'copy' | 'cut', sheet: string, range: string, targetCell: string, targetSheet = 'Data') => ({ name: 'office.edit', input: { path: target.path,
+      content: { format: 'xlsx', edits: [{ type: 'rangeTransfer', mode, sheet, range, targetSheet, targetCell, sourceVersion: target.fileVersion }] } } })
+    expect(() => bindOfficeCardEdit(target, edit('copy', 'Other', 'A1:B2', 'C3'))).not.toThrow()
+    expect(() => bindOfficeCardEdit(target, edit('copy', 'Other', 'A1:C2', 'D3'))).toThrow('选区')
+    expect(() => bindOfficeCardEdit(target, edit('copy', 'Data', 'C3', 'C3', 'Other'))).toThrow('选区')
+    expect(() => bindOfficeCardEdit(target, edit('cut', 'Other', 'A1:B2', 'C3'))).toThrow('选区')
+    expect(() => bindOfficeCardEdit(target, edit('cut', 'Data', 'C3:D3', 'C5'))).not.toThrow()
+    expect(() => bindOfficeCardEdit(target, edit('cut', 'Data', 'B3:C3', 'C5'))).toThrow('选区')
+  })
   it('allows native insertion inside the selected shape and rejects an insertion beside it', () => {
     const target = bind({ format: 'pptx', page: 0, part: 'ppt/slides/slide1.xml', shapeIds: ['1'] })
     const insert = (steps: { name: string; index: number }[]) => ({ name: 'office.deepEdit', input: { path: target.path, content: {
@@ -50,6 +61,21 @@ describe('Office AI card write scope', () => {
     expect(() => bindOfficeCardEdit(target, edit('before new after'))).not.toThrow()
     expect(() => bindOfficeCardEdit(target, edit('before new'))).toThrow('选区')
     expect(() => bindOfficeCardEdit(target, edit('before new after', '6'))).toThrow('选区')
+  })
+
+  it('allows range formatting within a cell selection and whole-paragraph layout without opening another write boundary', () => {
+    const sheet = bind({ format: 'xlsx', sheet: 'Data', range: 'B2:D5' })
+    const cellFormat = (range: string) => ({ name: 'office.edit', input: { path: sheet.path,
+      content: { format: 'xlsx', edits: [{ type: 'rangeStyle', sheet: 'Data', range, style: { bold: true, numberFormat: '0.00%' } }] } } })
+    expect(() => bindOfficeCardEdit(sheet, cellFormat('B2:C4'))).not.toThrow()
+    expect(() => bindOfficeCardEdit(sheet, cellFormat('A2:C4'))).toThrow('选区')
+    expect(() => bindOfficeCardEdit(sheet, { name: 'office.edit', input: { path: sheet.path,
+      content: { format: 'xlsx', edits: [{ type: 'rowHidden', sheet: 'Data', row: 3, hidden: true }] } } })).toThrow('选区')
+    const paragraph = bind({ format: 'docx', start: { paragraph: 1, offset: 0 }, end: { paragraph: 1, offset: 8 }, wholeParagraphs: [1] })
+    const style = { name: 'office.edit', input: { path: paragraph.path,
+      content: { format: 'docx', edits: [{ type: 'paragraphStyle', index: 1, style: { alignment: 'center', spaceAfter: 12 } }] } } }
+    expect(() => bindOfficeCardEdit(paragraph, style)).not.toThrow()
+    expect(() => bindOfficeCardEdit({ ...paragraph, selection: { format: 'docx', start: { paragraph: 1, offset: 0 }, end: { paragraph: 1, offset: 8 }, wholeParagraphs: [] } }, style)).toThrow('选区')
   })
 
   it('can replace text spanning multiple PowerPoint runs without writing a neighboring run', () => {

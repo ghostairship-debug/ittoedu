@@ -1,11 +1,14 @@
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { Buffer } from 'node:buffer'
+import { UserFacingError } from '../../../shared/errors'
 import type { FileArtifactBinding } from '../../../shared/workbench/mediaFiles'
 import type { WorkspaceOperationResult } from '../../../shared/workbench/workspaceFiles'
 import { validateWorkspaceEntryName } from '../WorkspaceFiles'
 import { AgentFileOutcomeUnknown } from '../../../core/tools/AgentFileTools'
-import { applyOfficeContentOffThread, applyOfficeObjectEditOffThread, inspectOfficeContentOffThread, mergeOfficeDraftOffThread } from './officeContentWorker'
+import { applyOfficeContentOffThread, applyOfficeObjectEditOffThread, inspectOfficeContentOffThread, mergeOfficeDraftOffThread, prepareOfficeFileCandidateOffThread } from './officeContentWorker'
+import type { OfficeCandidateContent } from '../../../shared/workbench/officeCandidate'
+import type { OfficeCardTarget } from '../../../shared/workbench/fileContext'
 import { officeContentRequestSchema, type OfficeCalculation, type OfficeContentInspection, type OfficeContentRequest, type OfficeContentResult, type OfficeDiagnostic, type OfficeFormat, type OfficeHistoryEntry, type OfficeHistorySnapshot } from '../../../shared/workbench/officeFiles'
 import type { OfficeObjectEdit } from '../../../shared/workbench/officeObjectEdit'
 import { validateOfficeCandidate } from './officeCandidate'
@@ -39,6 +42,8 @@ export interface OfficeFileResult {
   inspection: OfficeContentInspection
   diagnostics: OfficeDiagnostic[]
   calculation?: OfficeCalculation
+  /** Computed by the package owner, never trusted from a model declaration. */
+  changedParts?: string[]
   /** Main-only exact receipt snapshot. Never publish to the model or persist it as tool data. */
   observedBytes?: Uint8Array
   /** Whether this operation changed the staged bytes. */
@@ -288,11 +293,19 @@ export class OfficeFileService {
     if (context.expectedVersion !== undefined && context.expectedVersion !== binding.fileVersion) throw new Error('Office 文件版本已改变，请读取当前内容后修改')
     this.active(context)
     const draft = this.draft(binding.path)
+    const transfer = request.format === 'xlsx' ? request.edits.find(edit => 'type' in edit && edit.type === 'rangeTransfer') : undefined
+    if (transfer && 'sourceVersion' in transfer) {
+      if (transfer.sourceVersion !== binding.fileVersion) throw this.staleRangeTransfer()
+      if (draft) {
+        assertOfficeDraftSession(this.host.artifacts, draft, binding)
+        if (binding.fileVersion !== draft.binding.fileVersion || binding.bindingVersion !== draft.binding.bindingVersion) throw this.staleRangeTransfer()
+      }
+    }
     const current = await this.readMutationBase(draft, binding, context)
     this.active(context)
     const prepared = await applyOfficeContentOffThread(current, request, context.signal)
     this.active(context)
-    if (draft) return this.stageContent(draft, binding, current, prepared, request.format, context)
+    if (draft) return this.stageContent(draft, binding, current, prepared, request.format, context, undefined, Boolean(transfer))
     if (Buffer.from(current).equals(prepared.bytes)) {
       // Revalidate through the physical owner, but do not manufacture a new file version for a no-op.
       const { inspection } = await this.inspect(binding, request.format, context)
@@ -322,14 +335,20 @@ export class OfficeFileService {
     const prepared = await applyOfficeObjectEditOffThread(current, input, context.signal)
     return this.stageContent(draft, binding, current, prepared, input.format, context, input)
   }
+  private staleRangeTransfer() {
+    return new UserFacingError('复制来源已改变', '复制或剪切后共同草稿发生了变化，当前粘贴未应用，源单元格仍保留。', '请重新复制或剪切所需区域后再粘贴。')
+  }
   private async stageContent(draft: OfficeDraft, binding: FileArtifactBinding, original: Uint8Array, prepared: OfficeContentResult,
-    format: OfficeFormat, context: OfficeFileContext, objectEdit?: OfficeObjectEdit): Promise<OfficeFileResult> {
+    format: OfficeFormat, context: OfficeFileContext, objectEdit?: OfficeObjectEdit, requireUnchangedVersion = false): Promise<OfficeFileResult> {
     // Rebase the original intent against the latest draft every time. An intervening
     // edit during off-thread inspection or merge must also be retained on undo.
     for (;;) {
       this.active(context); assertOfficeDraftSession(this.host.artifacts, draft, binding)
       if (draft.saveOutcomeUnknown) throw new Error('上次保存结果待确认，请重新载入原件。')
       const latest = draft.binding
+      // A transfer reads a rectangular source as well as writing its target. A
+      // three-way merge cannot prove that copied cells and dependencies stayed current.
+      if (requireUnchangedVersion && (binding.fileVersion !== latest.fileVersion || binding.bindingVersion !== latest.bindingVersion)) throw this.staleRangeTransfer()
       try {
         const current = draft.bytes ?? await this.readWorking(latest, context)
         const result = binding.fileVersion === latest.fileVersion ? prepared
@@ -339,6 +358,7 @@ export class OfficeFileService {
         const unchanged = Buffer.from(current).equals(result.bytes)
         const accepted = unchanged ? latest : await this.recordDraft(draft, latest, current, result.bytes, context)
         return { status: 'draft', binding: accepted, inspection, diagnostics: result.diagnostics, observedBytes: result.bytes, applied: !unchanged,
+          changedParts: unchanged ? [] : result.changedParts,
           ...(result.calculation ? { calculation: result.calculation } : {}) }
       } catch (error) {
         if (latest === draft.binding || !(error instanceof OfficeDraftUpdatedError || error instanceof OfficeDraftMergeConflict)) throw error
@@ -346,6 +366,36 @@ export class OfficeFileService {
     }
   }
   /** Editor bytes are candidates, never a second physical save path. */
+  async acceptFileCandidate(binding: FileArtifactBinding, bytes: Uint8Array, plan: OfficeCandidateContent,
+    context: OfficeFileContext & { selection?: OfficeCardTarget['selection'] }): Promise<OfficeFileResult> {
+    this.active(context)
+    if (!context.operationId || !context.observedBytes || context.expectedVersion !== binding.fileVersion)
+      throw new Error('AI 候选须绑定已观察的原件版本与操作身份')
+    if (path.extname(binding.path).toLowerCase() !== '.' + plan.format) throw new Error('候选格式与原件不一致')
+    const draft = this.draft(binding.path)
+    const original = await this.readMutationBase(draft, binding, context)
+    const prepared = await prepareOfficeFileCandidateOffThread(original, bytes, plan, context.signal, context.selection)
+    this.active(context)
+    if (draft) return this.stageContent(draft, binding, original, prepared, plan.format, context)
+    const inspection = await inspectOfficeContentOffThread(prepared.bytes, plan.format, context.signal)
+    this.active(context)
+    if (Buffer.from(original).equals(prepared.bytes)) {
+      // Even a no-op must not acknowledge an obsolete physical file version.
+      await this.host.artifacts.read(binding); this.active(context)
+      return { status: 'saved', binding, inspection, diagnostics: prepared.diagnostics, applied: false, changedParts: [] }
+    }
+    const saved = await this.host.artifacts.replace(binding, prepared.bytes, context.signal, () => this.beforeDirectWrite(binding, context), {
+      actor: 'ai', label: context.historyLabel ?? 'AI 接受 Office 候选', operationId: context.operationId,
+      ...(context.historyGroup ? { historyGroup: context.historyGroup } : {}),
+    })
+    try {
+      const observedBytes = await this.host.artifacts.read(saved)
+      const actual = await inspectOfficeContentOffThread(observedBytes, plan.format)
+      return { status: 'saved', binding: saved, inspection: actual, observedBytes, diagnostics: prepared.diagnostics, applied: true, changedParts: prepared.changedParts,
+        ...(prepared.calculation ? { calculation: prepared.calculation } : {}) }
+    } catch (cause) { throw new AgentFileOutcomeUnknown(`Office 候选已写入，但回读未确认；请核对原操作，不要重复接受：${cause instanceof Error ? cause.message : String(cause)}`) }
+  }
+  /** Ordinary canvas policy stays narrower than the explicit AI candidate protocol. */
   async commitCandidate(binding: FileArtifactBinding, bytes: Uint8Array, format: OfficeFormat, context: OfficeFileContext = {}): Promise<OfficeFileResult> {
     this.active(context)
     if (context.expectedVersion !== binding.fileVersion) throw new Error('候选文件须绑定当前原件版本')

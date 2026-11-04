@@ -1,0 +1,131 @@
+import { randomUUID } from 'node:crypto'
+import type {} from '@univerjs/engine-formula/facade'
+import type {} from '@univerjs/sheets/facade'
+import type {} from '@univerjs/sheets-formula/facade'
+
+export type XlsxScalar = string | number | boolean | null
+export interface XlsxCalculationCell { row: number; column: number; value: XlsxScalar; formula?: string; error?: boolean }
+export interface XlsxCalculationSheet { id: string; name: string; cells: XlsxCalculationCell[]; hiddenRows?: number[]; filteredRows?: number[]; visibilityUnsupported?: boolean }
+export interface XlsxCalculationName { name: string; formula: string; sheetId?: string }
+export interface XlsxCalculationInput { sheets: XlsxCalculationSheet[]; names: XlsxCalculationName[]; date1904: boolean }
+export interface XlsxCalculationIssue { location?: string; code: string; message: string }
+export interface XlsxCalculatedCell { sheetId: string; row: number; column: number; value: Exclude<XlsxScalar, null>; error: boolean }
+
+const excelErrors = new Set(['#NULL!', '#DIV/0!', '#VALUE!', '#REF!', '#NAME?', '#NUM!', '#N/A', '#SPILL!', '#CALC!', '#GETTING_DATA'])
+// This adapter intentionally projects calculation data, not file-system identity,
+// full styling or pivot definitions. A registered executor alone cannot supply it.
+const requiresUnprojectedContext = new Set(['CELL', 'INFO', 'GETPIVOTDATA'])
+
+/** Strip strings and quoted sheet names before checking functions. Quoted text can
+ * contain function-looking words, and doubled quotes are literal characters. */
+export function formulaCode(formula: string): string {
+  return formula.replace(/"(?:[^"]|"")*"|'(?:[^']|'')*'/g, ' ')
+}
+function calculationFormula(formula: string): string {
+  return formula.replace(/"(?:[^"]|"")*"|'(?:[^']|'')*'|\b_xlfn\.(?:_xlws\.)?([A-Za-z_][A-Za-z_0-9.]*)(?=\s*\()/gi,
+    (match, functionName: string | undefined) => functionName ?? match)
+}
+
+/** Only an in-memory calculation projection crosses this boundary. The result is
+ * returned after its own instance finishes; no callback owns an OfficePackage. */
+export async function calculateXlsxHeadless(input: XlsxCalculationInput): Promise<{ cells: XlsxCalculatedCell[]; issues: XlsxCalculationIssue[] }> {
+  // Keep the CommonJS boundary used by the verified Node-only runtime. No render,
+  // browser, network workbook loader, or commercial import/export plugin is loaded.
+  const { Univer, LocaleType, DateSystem, CellValueType } = require('@univerjs/core') as typeof import('@univerjs/core')
+  const { FUniver } = require('@univerjs/core/facade') as typeof import('@univerjs/core/facade')
+  const { UniverFormulaEnginePlugin, IFunctionService, IDefinedNamesService, ISheetRowFilteredService, ICalculateFormulaService } = require('@univerjs/engine-formula') as typeof import('@univerjs/engine-formula')
+  const { UniverDocsPlugin } = require('@univerjs/docs') as typeof import('@univerjs/docs')
+  const { UniverSheetsPlugin } = require('@univerjs/sheets') as typeof import('@univerjs/sheets')
+  const { UniverSheetsFormulaPlugin } = require('@univerjs/sheets-formula') as typeof import('@univerjs/sheets-formula')
+  require('@univerjs/engine-formula/facade')
+  require('@univerjs/sheets/facade')
+  require('@univerjs/sheets-formula/facade')
+  const univer = new Univer({ locale: LocaleType.EN_US, locales: {} })
+  const issues: XlsxCalculationIssue[] = []
+  let stop: (() => void) | undefined, calculationEnd: { unsubscribe(): void } | undefined
+  try {
+    univer.registerPlugin(UniverFormulaEnginePlugin)
+    univer.registerPlugin(UniverDocsPlugin)
+    univer.registerPlugin(UniverSheetsPlugin)
+    univer.registerPlugin(UniverSheetsFormulaPlugin)
+    const api = FUniver.newAPI(univer)
+    const unitId = `office-calc-${randomUUID()}`
+    const data: Record<string, Partial<import('@univerjs/core').IWorksheetData>> = {}
+    for (const sheet of input.sheets) {
+      const cellData: Record<number, Record<number, import('@univerjs/core').ICellData>> = {}
+      for (const cell of sheet.cells) {
+        const row = cellData[cell.row - 1] ??= {}
+        row[cell.column - 1] = cell.formula !== undefined ? { f: '=' + calculationFormula(cell.formula.replace(/^=/, '')) }
+          : { v: cell.value, ...(typeof cell.value === 'number' ? { t: CellValueType.NUMBER }
+            : typeof cell.value === 'boolean' ? { t: CellValueType.BOOLEAN } : { t: typeof cell.value === 'string' && excelErrors.has(cell.value) && !cell.error ? CellValueType.FORCE_STRING : CellValueType.STRING }) }
+      }
+      data[sheet.id] = { id: sheet.id, name: sheet.name, rowCount: 1048576, columnCount: 16384, cellData,
+        rowData: Object.fromEntries((sheet.hiddenRows ?? []).map(row => [row - 1, { hd: 1 as const }])) }
+    }
+    const workbook = api.createWorkbook({ id: unitId, name: 'Office calculation', sheetOrder: input.sheets.map(sheet => sheet.id),
+      dateSystem: input.date1904 ? DateSystem.Date1904 : DateSystem.Date1900, sheets: data })
+    const injector = univer.__getInjector()
+    const filteredRows = new Map(input.sheets.map(sheet => [sheet.id, new Set((sheet.filteredRows ?? []).map(row => row - 1))]))
+    injector.get(ISheetRowFilteredService).register((unit, sheet, row) => unit === unitId && (filteredRows.get(sheet)?.has(row) ?? false))
+    const functions = injector.get(IFunctionService)
+    function preflight(formula: string, location: string) {
+      const code = formulaCode(formula)
+      if (/[\[\]{}]/.test(code)) issues.push({ location, code: 'formula-reference-not-supported', message: '保留原公式：当前计算路径不支持外部、结构化或数组引用。' })
+      for (const match of code.matchAll(/(?<![\w.])([A-Za-z_][A-Za-z_0-9.]*)\s*\(/g)) {
+        const token = match[1].replace(/^_xlfn\.(?:_xlws\.)?/i, '').toUpperCase()
+        if (!functions.hasExecutor(token)) issues.push({ location, code: 'formula-function-not-supported', message: `保留原公式：计算引擎不支持函数 ${match[1]}。` })
+        else if (requiresUnprojectedContext.has(token)) issues.push({ location, code: 'formula-context-not-supported', message: `保留原公式：函数 ${match[1]} 依赖尚未完整投影的文件、样式或透视表上下文。` })
+        if (['SUBTOTAL', 'AGGREGATE'].includes(token) && input.sheets.some(sheet => sheet.visibilityUnsupported)) issues.push({ location, code: 'formula-filter-not-supported', message: '保留原公式：当前筛选规则不能可靠投影到隐藏行敏感的计算。' })
+      }
+    }
+    for (const sheet of input.sheets) for (const cell of sheet.cells) if (cell.formula !== undefined) preflight(cell.formula, `${sheet.name}!R${cell.row}C${cell.column}`)
+    const names = injector.get(IDefinedNamesService)
+    for (let index = 0; index < input.names.length; index++) {
+      const item = input.names[index]
+      // Excel's print/filter names are metadata, not user formula definitions.
+      if (/^_xlnm\./i.test(item.name)) continue
+      preflight(item.formula, `名称 ${item.name}`)
+      names.registerDefinedName(unitId, { id: `name-${index}`, name: item.name,
+        formulaOrRefString: calculationFormula(item.formula.replace(/^=/, '')), ...(item.sheetId ? { localSheetId: item.sheetId } : {}) })
+    }
+    // A nested unknown function still matters when IFERROR would hide #NAME?.
+    // Do not certify a workbook whose unsupported branch happened not to run.
+    if (issues.length) return { cells: [], issues }
+    const formula = api.getFormula()
+    stop = () => formula.stopCalculation()
+    // The engine clears its runtime snapshot immediately after this event. Keep
+    // only this run's semantic diagnostics before waiting for cache application.
+    calculationEnd = injector.get(ICalculateFormulaService).executionCompleteListener$.subscribe(runtime => {
+      if (runtime.circularReferences?.some(cell => cell.unitId === unitId)) issues.push({ code: 'formula-circular-not-supported', message: '保留原公式：检测到循环依赖，当前计算路径不支持工作簿迭代计算设置。' })
+      for (const [sheetId, ranges] of Object.entries(runtime.arrayFormulaRange[unitId] ?? {})) {
+        const matrix = ranges as Record<string, Record<string, import('@univerjs/core').IRange | null | undefined>>
+        for (const columns of Object.values(matrix)) for (const range of Object.values(columns ?? {})) if (range && (range.startRow !== range.endRow || range.startColumn !== range.endColumn))
+          issues.push({ location: input.sheets.find(sheet => sheet.id === sheetId)?.name, code: 'formula-spill-not-supported', message: '保留原公式：当前保存路径不能安全维护动态数组的完整溢出区域。' })
+      }
+    })
+    const applied = formula.onCalculationResultApplied(15000)
+    formula.executeCalculation()
+    await applied
+    calculationEnd.unsubscribe(); calculationEnd = undefined
+    const result = workbook.save()
+    const cells: XlsxCalculatedCell[] = []
+    for (const sheet of input.sheets) {
+      const originals = new Map(sheet.cells.map(cell => [`${cell.row - 1}:${cell.column - 1}`, cell]))
+      const output = (result.sheets[sheet.id]?.cellData ?? {}) as Record<string, Record<string, import('@univerjs/core').ICellData | null | undefined>>
+      for (const [row, columns] of Object.entries(output)) for (const [column, value] of Object.entries(columns ?? {})) {
+        const original = originals.get(`${row}:${column}`)
+        if ((!original || original.formula === undefined) && value?.v !== undefined && value.v !== null && value.v !== original?.value)
+          issues.push({ location: `${sheet.name}!R${Number(row) + 1}C${Number(column) + 1}`, code: 'formula-spill-not-supported', message: '保留原公式：该计算产生动态数组结果，当前保存路径不能安全维护溢出区域。' })
+      }
+      for (const cell of sheet.cells) {
+        if (cell.formula === undefined) continue
+        const calculated = output[cell.row - 1]?.[cell.column - 1]
+        const value = calculated?.t === CellValueType.BOOLEAN && calculated.v !== null && calculated.v !== undefined ? Boolean(calculated.v) : calculated?.v
+        if (!['number', 'string', 'boolean'].includes(typeof value) || typeof value === 'number' && !Number.isFinite(value))
+          issues.push({ location: `${sheet.name}!R${cell.row}C${cell.column}`, code: 'formula-result-incomplete', message: '公式未返回可保存的标量结果。' })
+        else cells.push({ sheetId: sheet.id, row: cell.row, column: cell.column, value: value as Exclude<XlsxScalar, null>, error: typeof value === 'string' && excelErrors.has(value) && calculated?.t !== CellValueType.FORCE_STRING })
+      }
+    }
+    return { cells: issues.length ? [] : cells, issues }
+  } finally { calculationEnd?.unsubscribe(); try { stop?.() } finally { univer.dispose() } }
+}

@@ -2,6 +2,15 @@ import path from 'node:path'
 import { strToU8 } from 'fflate'
 import { children, descendants, NS, OfficePackage, replaceTextRange, textOf } from './officePackage'
 import type { DocxBodyBlock, DocxParagraphStyle, DocxTextStyle, OfficeContentInspection, OfficeRequest } from '../../../shared/workbench/officeFiles'
+import { docxTextStyleKeys } from '../../../shared/workbench/docxFormatting'
+import { applyDocxParagraphFormatting, applyDocxRunStyle, readDocxParagraphFormatting, readDocxRunStyle } from './docxDirectFormatting'
+import { applyDocxHyperlink, applyDocxPageSetup, readDocxHyperlink, readDocxSections } from './docxLinksAndPages'
+import { editDocxTableStructure, insertDocxTable, readDocxTableLayout, styleDocxTableCells } from './docxTableEditing'
+import { readDocxTableColumnSizing, resizeDocxTableColumns } from './docxTableSizing'
+import { inspectDocxImages, insertDocxImage, resizeDocxImage } from './docxImages'
+import { applyDocxSectionColumns, applyDocxSectionStory, readDocxPageFurniture } from './docxPageFurniture'
+import { readDocxOutline } from './docxOutline'
+import { insertDocxBreak } from './docxBreaks'
 
 export async function createDocx(request: OfficeRequest<'docx', 'create'>): Promise<Uint8Array> {
   const { Document: WordDocument, HeadingLevel, Packer, Paragraph, Table, TableCell, TableRow, TextRun, WidthType } = await import('docx')
@@ -81,11 +90,12 @@ function valueOf(container: Element | undefined, name: string): string | undefin
   const node = container && children(container, NS.word, name)[0]
   return node ? node.getAttributeNS(NS.word, 'val') ?? 'true' : undefined
 }
-function paragraphStyle(paragraph: Element): DocxParagraphStyle {
+function paragraphStyle(pkg: OfficePackage, paragraph: Element, defaultStyle?: string): DocxParagraphStyle {
   const pPr = children(paragraph, NS.word, 'pPr')[0], runs = descendants(paragraph, NS.word, 'r')
-  const style: DocxParagraphStyle = {}
+  const style: DocxParagraphStyle = readDocxParagraphFormatting(pkg, paragraph)
   const heading = valueOf(pPr, 'pStyle'), alignment = valueOf(pPr, 'jc')
-  if (heading && ['Normal', 'Title', 'Heading1', 'Heading2', 'Heading3'].includes(heading)) style.heading = heading as DocxParagraphStyle['heading']
+  if (heading && heading === defaultStyle) style.heading = 'Normal'
+  else if (heading && ['Normal', 'Title', 'Heading1', 'Heading2', 'Heading3'].includes(heading)) style.heading = heading as DocxParagraphStyle['heading']
   if (alignment && ['left', 'center', 'right', 'both'].includes(alignment)) style.alignment = alignment as DocxParagraphStyle['alignment']
   for (const [name, key] of [['b', 'bold'], ['i', 'italic'], ['u', 'underline']] as const) {
     const values = runs.map(run => valueOf(children(run, NS.word, 'rPr')[0], name)).filter(value => value !== undefined)
@@ -93,18 +103,23 @@ function paragraphStyle(paragraph: Element): DocxParagraphStyle {
   }
   return style
 }
-function applyParagraphStyle(paragraph: Element, style: DocxParagraphStyle) {
+function applyParagraphStyle(pkg: OfficePackage, paragraph: Element, style: DocxParagraphStyle) {
   const pPr = property(paragraph, 'pPr')
-  if (style.heading !== undefined) setProperty(pPr, 'pStyle', style.heading)
+  if (style.heading !== undefined) setProperty(pPr, 'pStyle', ensureParagraphStyle(pkg, style.heading))
   if (style.alignment !== undefined) setProperty(pPr, 'jc', style.alignment)
-  for (const [name, key] of [['b', 'bold'], ['i', 'italic'], ['u', 'underline']] as const) {
-    if (style[key] === undefined) continue
-    const value = key === 'underline' ? style[key] ? 'single' : 'none' : style[key] ? '1' : '0'
-    setProperty(property(pPr, 'rPr'), name, value)
-    for (const run of descendants(paragraph, NS.word, 'r')) setProperty(property(run, 'rPr'), name, value)
-  }
+  applyDocxParagraphFormatting(pkg, paragraph, style)
 }
-function ensureParagraphStyle(pkg: OfficePackage, heading: NonNullable<DocxParagraphStyle['heading']>) {
+function defaultParagraphStyleId(styles: Document): string | undefined {
+  return descendants(styles, NS.word, 'style').find(style => style.getAttributeNS(NS.word, 'type') === 'paragraph' && style.hasAttributeNS(NS.word, 'default') && !['0', 'false', 'off'].includes(style.getAttributeNS(NS.word, 'default') ?? ''))?.getAttributeNS(NS.word, 'styleId') ?? undefined
+}
+function readDefaultParagraphStyle(pkg: OfficePackage): string | undefined {
+  const main = pkg.main(), relName = path.posix.join(path.posix.dirname(main), '_rels', path.posix.basename(main) + '.rels')
+  if (!pkg.parts[relName]) return undefined
+  const relation = descendants(pkg.xml(relName), NS.relationship, 'Relationship').find(value => value.getAttribute('Type')?.endsWith('/styles'))
+  const part = relation && pkg.relationships(main).get(relation.getAttribute('Id') ?? '')
+  return part && pkg.parts[part] ? defaultParagraphStyleId(pkg.xml(part)) : undefined
+}
+function ensureParagraphStyle(pkg: OfficePackage, heading: NonNullable<DocxParagraphStyle['heading']>): string {
   const main = pkg.main(), relName = path.posix.join(path.posix.dirname(main), '_rels', path.posix.basename(main) + '.rels')
   if (!pkg.parts[relName]) pkg.setBinary(relName, strToU8(`<Relationships xmlns="${NS.relationship}"/>`))
   const rels = pkg.xml(relName), relations = descendants(rels, NS.relationship, 'Relationship')
@@ -124,11 +139,17 @@ function ensureParagraphStyle(pkg: OfficePackage, heading: NonNullable<DocxParag
     types.documentElement.appendChild(type); pkg.write('[Content_Types].xml')
   }
   const styles = pkg.xml(part)
-  if (descendants(styles, NS.word, 'style').some(value => value.getAttributeNS(NS.word, 'styleId') === heading)) return
-  if (heading !== 'Normal') ensureParagraphStyle(pkg, 'Normal')
+  const defaultStyle = defaultParagraphStyleId(styles)
+  if (heading === 'Normal' && defaultStyle) return defaultStyle
+  const existing = descendants(styles, NS.word, 'style').find(value => value.getAttributeNS(NS.word, 'styleId') === heading)
+  if (existing) {
+    if (existing.getAttributeNS(NS.word, 'type') !== 'paragraph') throw new Error('原件中此样式编号用于其他类型，原样式已保留。')
+    return heading
+  }
+  const base = heading !== 'Normal' ? ensureParagraphStyle(pkg, 'Normal') : undefined
   const style = wordElement(styles, 'style'); style.setAttributeNS(NS.word, 'w:type', 'paragraph'); style.setAttributeNS(NS.word, 'w:styleId', heading)
   style.appendChild(wordElement(styles, 'name', heading === 'Normal' ? 'Normal' : heading === 'Title' ? 'Title' : `heading ${heading.slice(-1)}`))
-  if (heading !== 'Normal') { style.appendChild(wordElement(styles, 'basedOn', 'Normal')); style.appendChild(wordElement(styles, 'next', 'Normal')) }
+  if (base) { style.appendChild(wordElement(styles, 'basedOn', base)); style.appendChild(wordElement(styles, 'next', base)) }
   else style.setAttributeNS(NS.word, 'w:default', '1')
   style.appendChild(wordElement(styles, 'qFormat'))
   if (heading.startsWith('Heading')) {
@@ -138,6 +159,7 @@ function ensureParagraphStyle(pkg: OfficePackage, heading: NonNullable<DocxParag
   if (heading !== 'Normal') run.appendChild(wordElement(styles, 'b', '1'))
   run.appendChild(wordElement(styles, 'sz', heading === 'Title' ? '44' : heading === 'Heading1' ? '36' : heading === 'Heading2' ? '30' : heading === 'Heading3' ? '26' : '22'))
   style.appendChild(run); styles.documentElement.appendChild(style); pkg.write(part)
+  return heading
 }
 /** Change only the text range that differs so untouched runs keep their formatting. */
 function replaceParagraph(paragraph: Element, text: string) {
@@ -156,17 +178,10 @@ function editNotice(paragraph: Element): string | undefined {
 }
 
 function runStyle(run: Element): DocxTextStyle {
-  const properties = children(run, NS.word, 'rPr')[0], style: DocxTextStyle = {}
-  for (const [name, key] of [['b', 'bold'], ['i', 'italic'], ['u', 'underline']] as const) {
-    const value = valueOf(properties, name)
-    if (value !== undefined) style[key] = !['0', 'false', 'off', 'none'].includes(value)
-  }
-  return style
+  return readDocxRunStyle(run)
 }
 function applyRunStyle(run: Element, style: DocxTextStyle) {
-  for (const [name, key] of [['b', 'bold'], ['i', 'italic'], ['u', 'underline']] as const) {
-    if (style[key] !== undefined) setProperty(property(run, 'rPr'), name, key === 'underline' ? style[key] ? 'single' : 'none' : style[key] ? '1' : '0')
-  }
+  applyDocxRunStyle(run, style)
 }
 /** Inline edits may retain opaque siblings; paragraph removal must not remove them. */
 function structureEditable(paragraph: Element): boolean {
@@ -270,7 +285,7 @@ function splitParagraph(paragraph: Element, offset: number): Element {
   }
   return right
 }
-function replaceRange(body: Element, edit: WordReplacement) {
+function replaceRange(pkg: OfficePackage, body: Element, edit: WordReplacement) {
   const paragraphs = descendants(body, NS.word, 'p'), first = paragraphs[edit.start.paragraph], last = paragraphs[edit.end.paragraph]
   if (!first || !last || edit.start.paragraph > edit.end.paragraph || edit.start.paragraph === edit.end.paragraph && edit.start.offset > edit.end.offset) throw new Error('Word 文字范围不存在。')
   if (edit.start.offset > textOf(first, NS.word).length || edit.end.offset > textOf(last, NS.word).length) throw new Error('Word 文字位置已失效。')
@@ -278,7 +293,7 @@ function replaceRange(body: Element, edit: WordReplacement) {
   for (const paragraph of selected) if (editNotice(paragraph)) throw new Error(editNotice(paragraph))
   if (first === last && edit.paragraphs.length === 1) {
     replaceInlineRange(first, edit.start.offset, edit.end.offset, edit.paragraphs[0].runs)
-    if (edit.paragraphs[0].style) applyParagraphStyle(first, edit.paragraphs[0].style)
+    if (edit.paragraphs[0].style) applyParagraphStyle(pkg, first, edit.paragraphs[0].style)
     return
   }
   const parent = first.parentNode as Element
@@ -291,7 +306,7 @@ function replaceRange(body: Element, edit: WordReplacement) {
   splitParagraph(first, edit.start.offset)
   for (const paragraph of selected.slice(1)) parent.removeChild(paragraph)
   for (const run of styledRuns(first, edit.paragraphs[0].runs, template)) first.appendChild(run)
-  if (edit.paragraphs[0].style) applyParagraphStyle(first, edit.paragraphs[0].style)
+  if (edit.paragraphs[0].style) applyParagraphStyle(pkg, first, edit.paragraphs[0].style)
   if (edit.paragraphs.length === 1) {
     for (const run of children(tail, NS.word, 'r')) first.appendChild(run)
     return
@@ -301,7 +316,7 @@ function replaceRange(body: Element, edit: WordReplacement) {
     if (paragraph !== tail) { const properties = children(first, NS.word, 'pPr')[0]; if (properties) paragraph.appendChild(properties.cloneNode(true)) }
     const before = children(paragraph, NS.word, 'r')[0] ?? null
     for (const run of styledRuns(paragraph, fragment.runs, template)) paragraph.insertBefore(run, before)
-    if (fragment.style) applyParagraphStyle(paragraph, fragment.style)
+    if (fragment.style) applyParagraphStyle(pkg, paragraph, fragment.style)
     parent.insertBefore(paragraph, after)
   }
 }
@@ -327,13 +342,8 @@ function inspectBody(body: Element, paragraphs: Element[], tables: Element[]): D
     if (element.namespaceURI === NS.word && element.localName === 'p' && !descendants(element, NS.word, 'p').length) return [{ type: 'paragraph', index: paragraphs.indexOf(element) }]
     if (element.namespaceURI === NS.word && element.localName === 'tbl') {
       const rows = children(element, NS.word, 'tr').map(row => children(row, NS.word, 'tc').map(indexes))
-      const simple = rows.length > 0 && rows[0].length > 0 && rows.every(row => row.length === rows[0].length) &&
-        !descendants(element, NS.word, 'tbl').length && !descendants(element, NS.word, 'vMerge').length &&
-        descendants(element, NS.word, 'gridSpan').every(span => span.getAttributeNS(NS.word, 'val') === '1') &&
-        descendants(element, NS.word, 'tc').every(cell => children(cell, NS.word, '*').every(child => ['tcPr', 'p'].includes(child.localName)) &&
-          children(cell, NS.word, 'p').length > 0 && children(cell, NS.word, 'p').every(paragraph => !descendants(paragraph, NS.word, 'p').length)) &&
-        rows.flat(2).length === indexes(element).length
-      return [{ type: 'table', index: tables.indexOf(element), rows, paragraphs: indexes(element), simple }]
+      const layout = readDocxTableLayout(element), simple = layout.simple && !descendants(element, NS.word, 'tbl').length && rows.flat(2).length === indexes(element).length
+      return [{ type: 'table', index: tables.indexOf(element), rows, paragraphs: indexes(element), simple, cellProperties: layout.properties, columnSizing: readDocxTableColumnSizing(element) }]
     }
     return [{ type: 'container', paragraphs: element.namespaceURI === NS.word && element.localName === 'p' ? [paragraphs.indexOf(element), ...indexes(element)] : indexes(element), notice: '复杂原件结构保留；可在下方修改受支持的文字。' }]
   })
@@ -342,10 +352,26 @@ function inspectBody(body: Element, paragraphs: Element[], tables: Element[]): D
 export function editDocx(pkg: OfficePackage, request: OfficeRequest<'docx', 'edit'>) {
   const { main, body } = wordBody(pkg)
   for (const edit of request.edits) {
-    if (edit.type === 'replaceRange') {
-      for (const paragraph of edit.paragraphs) if (paragraph.style?.heading) ensureParagraphStyle(pkg, paragraph.style.heading)
-      replaceRange(body, edit)
-    } else if (edit.type === 'textStyle') {
+    if (edit.type === 'insertBreak') insertDocxBreak(body, edit, splitParagraph)
+    else if (edit.type === 'replaceRange') {
+      replaceRange(pkg, body, edit)
+    } else if (edit.type === 'hyperlink') {
+      const target = descendants(body, NS.word, 'p')[edit.index]
+      if (!target || edit.from < 0 || edit.to <= edit.from || edit.to > textOf(target, NS.word).length) throw new Error('链接文字范围不存在。')
+      if (editNotice(target)) throw new Error(editNotice(target))
+      if (splitsCharacter(textOf(target, NS.word), edit.from) || splitsCharacter(textOf(target, NS.word), edit.to)) throw new Error('链接范围必须落在完整字符的边界。')
+      splitRunsAt(target, edit.to); splitRunsAt(target, edit.from)
+      applyDocxHyperlink(pkg, target, edit.from, edit.to, edit.url)
+    } else if (edit.type === 'insertImage') insertDocxImage(pkg, body, edit)
+    else if (edit.type === 'imageSize') resizeDocxImage(body, edit)
+    else if (edit.type === 'insertTable') insertDocxTable(body, edit)
+    else if (edit.type === 'tableColumnWidths') resizeDocxTableColumns(body, edit)
+    else if (edit.type === 'tableStructure') editDocxTableStructure(body, edit)
+    else if (edit.type === 'tableCellStyle') styleDocxTableCells(body, edit)
+    else if (edit.type === 'pageSetup') applyDocxPageSetup(body, edit)
+    else if (edit.type === 'sectionStory') applyDocxSectionStory(pkg, body, edit)
+    else if (edit.type === 'sectionColumns') applyDocxSectionColumns(body, edit)
+    else if (edit.type === 'textStyle') {
       const target = descendants(body, NS.word, 'p')[edit.index]
       if (!target) throw new Error(`Word 段落不存在：${edit.index}`)
       formatRange(target, edit.from, edit.to, edit.style)
@@ -357,11 +383,10 @@ export function editDocx(pkg: OfficePackage, request: OfficeRequest<'docx', 'edi
     } else if (edit.type === 'paragraphStyle') {
       const target = descendants(body, NS.word, 'p')[edit.index]
       if (!target) throw new Error(`Word 段落不存在：${edit.index}`)
-      if (descendants(target, NS.word, 'p').length && ['bold', 'italic', 'underline'].some(key => edit.style[key as keyof DocxParagraphStyle] !== undefined)) {
+      if (descendants(target, NS.word, 'p').length && docxTextStyleKeys.some(key => edit.style[key] !== undefined)) {
         throw new Error('此段包含嵌套文本框；请定位文本框内的段落设置文字格式，避免扩大修改范围。')
       }
-      if (edit.style.heading) ensureParagraphStyle(pkg, edit.style.heading)
-      applyParagraphStyle(target, edit.style)
+      applyParagraphStyle(pkg, target, edit.style)
     } else if (edit.type === 'insertParagraph') {
       const target = edit.after < 0 ? undefined : descendants(body, NS.word, 'p')[edit.after]
       if (edit.after >= 0 && (!target || target.parentNode !== body)) throw new Error('新增段落目前仅支持正文段落；表格和嵌套内容请使用对应结构操作。')
@@ -406,15 +431,17 @@ export function editDocx(pkg: OfficePackage, request: OfficeRequest<'docx', 'edi
 
 export function inspectDocx(pkg: OfficePackage): Extract<OfficeContentInspection, { format: 'docx' }> {
   const { body } = wordBody(pkg)
-  const paragraphs = descendants(body, NS.word, 'p'), tables = descendants(body, NS.word, 'tbl')
+  const paragraphs = descendants(body, NS.word, 'p'), tables = descendants(body, NS.word, 'tbl'), images = inspectDocxImages(pkg, body)
+  const defaultStyle = readDefaultParagraphStyle(pkg)
+  const furniture = readDocxPageFurniture(pkg, body)
   return {
-    format: 'docx',
+    format: 'docx', outline: readDocxOutline(pkg, paragraphs),
     paragraphs: paragraphs.map((paragraph, index) => {
       const notice = editNotice(paragraph)
-      return { index, text: textOf(paragraph, NS.word), style: paragraphStyle(paragraph), editable: !notice, structureEditable: structureEditable(paragraph),
-        runs: descendants(paragraph, NS.word, 'r').map(run => ({ text: textOf(run, NS.word), style: runStyle(run) })), ...(notice ? { notice } : {}) }
+      return { index, text: textOf(paragraph, NS.word), style: paragraphStyle(pkg, paragraph, defaultStyle), editable: !notice, structureEditable: structureEditable(paragraph), ...(images.has(paragraph) ? { images: images.get(paragraph) } : {}),
+        runs: descendants(paragraph, NS.word, 'r').map(run => ({ text: textOf(run, NS.word), style: runStyle(run), ...(readDocxHyperlink(pkg, run) ? { hyperlink: readDocxHyperlink(pkg, run) } : {}) })), ...(notice ? { notice } : {}) }
     }),
     tables: tables.map(table => children(table, NS.word, 'tr').map(row => children(row, NS.word, 'tc').map(cell => textOf(cell, NS.word)))),
-    body: inspectBody(body, paragraphs, tables),
+    body: inspectBody(body, paragraphs, tables), sections: readDocxSections(body).map((section, index) => ({ ...section, ...furniture[index] })),
   }
 }

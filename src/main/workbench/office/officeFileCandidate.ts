@@ -1,0 +1,189 @@
+import path from 'node:path'
+import { unzipSync } from 'fflate'
+import type { OfficeCandidateContent } from '../../../shared/workbench/officeCandidate'
+import type { OfficeCardTarget } from '../../../shared/workbench/fileContext'
+import type { PptxObjectPathStep } from '../../../shared/workbench/officeObjectEdit'
+import { children, descendants, NS, OfficePackage } from './officePackage'
+import { validateOfficePackageChanges } from './officeNativeDependencies'
+import { address, sheets } from './xlsxContent'
+import type { OfficeContentResult } from '../../../shared/workbench/officeFiles'
+import { recalculateXlsx } from './xlsxContent'
+import { assertXlsxValidationChanges } from './xlsxRuleEngine'
+import { xlsxCalculationInputs } from './xlsxCalculationInputs'
+
+const typeNs = 'http://schemas.openxmlformats.org/package/2006/content-types'
+const equal = (a: Uint8Array | undefined, b: Uint8Array | undefined) => a === b || !!a && !!b
+  && a.length === b.length && a.every((value, index) => value === b[index])
+const changed = (before: OfficePackage, after: OfficePackage) => [...new Set([...Object.keys(before.parts), ...Object.keys(after.parts)])]
+  .filter(part => !equal(before.parts[part], after.parts[part]))
+const fail = (message: string): never => { throw new Error('Office 候选未接受：' + message + '；原件与当前草稿未修改。') }
+
+function canonical(node: Node): unknown {
+  if (node.nodeType !== 1) return [node.nodeType, node.nodeValue]
+  const element = node as Element
+  const attributes = Array.from(element.attributes).filter(attr => attr.namespaceURI !== 'http://www.w3.org/2000/xmlns/')
+    .map(attr => [attr.namespaceURI ?? '', attr.localName ?? attr.name, attr.value])
+    .sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)))
+  return [element.namespaceURI, element.localName, attributes, Array.from(element.childNodes).map(canonical)]
+}
+const signature = (node: Node) => JSON.stringify(canonical(node))
+
+function verifyZip(bytes: Uint8Array): void {
+  const names = new Set<string>()
+  unzipSync(bytes, { filter: file => {
+    const name = file.name, key = name.toLowerCase()
+    if (!name || name.includes('\\') || name.startsWith('/') || name.split('/').some(segment => segment === '.' || segment === '..')
+      || /[:?#\u0000]/.test(name) || names.has(key)) fail('ZIP 部件路径无效或重复：' + name)
+    names.add(key)
+    return false
+  } })
+}
+
+function contentTypes(pkg: OfficePackage): Map<string, string> {
+  const root = pkg.xml('[Content_Types].xml').documentElement
+  if (root.namespaceURI !== typeNs || root.localName !== 'Types') fail('内容类型目录无效')
+  const defaults = new Map<string, string>(), overrides = new Map<string, string>()
+  for (const node of children(root, typeNs, '*')) {
+    if (!['Default', 'Override'].includes(node.localName)) continue
+    const isDefault = node.localName === 'Default', map = isDefault ? defaults : overrides
+    const key = isDefault ? (node.getAttribute('Extension') ?? '').toLowerCase() : (node.getAttribute('PartName') ?? '').replace(/^\//, '')
+    const value = node.getAttribute('ContentType') ?? ''
+    if (!key || !value || map.has(key)) fail('内容类型缺失或重复：' + key)
+    map.set(key, value)
+  }
+  const result = new Map<string, string>()
+  for (const part of Object.keys(pkg.parts)) {
+    if (part === '[Content_Types].xml' || part.endsWith('/')) continue
+    const value = overrides.get(part) ?? defaults.get(part.endsWith('.rels') ? 'rels' : path.posix.extname(part).slice(1).toLowerCase())
+    if (!value) fail('部件缺少内容类型：' + part)
+    result.set(part, value!)
+  }
+  for (const part of overrides.keys()) if (!pkg.parts[part]) fail('内容类型指向不存在的部件：' + part)
+  return result
+}
+
+function at(root: Element, steps: readonly PptxObjectPathStep[]): Element {
+  let node = root
+  for (const step of steps) {
+    const [prefix, name] = step.name.includes(':') ? step.name.split(':') : ['', step.name]
+    const namespace = prefix ? node.lookupNamespaceURI(prefix!) ?? ({ w: NS.word, x: NS.sheet, p: NS.slide, a: NS.drawing, r: NS.officeRelationship } as Record<string, string>)[prefix!]
+      : node.namespaceURI
+    const next = children(node, namespace ?? '', name!).at(step.index)
+    if (!next) fail('无法证明 XML 修改范围：' + step.name + '[' + step.index + ']')
+    node = next!
+  }
+  return node
+}
+
+function masked(root: Element, targets: readonly Element[]): string {
+  const selected = new Set(targets)
+  const walk = (node: Node): unknown => {
+    if (node.nodeType !== 1) return canonical(node)
+    if (selected.has(node as Element)) return ['OfficeCandidateTarget']
+    const own = canonical(node) as unknown[]
+    return [...own.slice(0, 3), Array.from(node.childNodes).map(walk)]
+  }
+  return JSON.stringify(walk(root))
+}
+
+function assertXmlRanges(before: OfficePackage, after: OfficePackage, part: string, paths: readonly PptxObjectPathStep[][]) {
+  const oldRoot = before.xml(part).documentElement, newRoot = after.xml(part).documentElement
+  const oldTargets = paths.map(steps => at(oldRoot, steps)), newTargets = paths.map(steps => at(newRoot, steps))
+  for (let i = 0; i < oldTargets.length; i++) if (oldTargets[i]!.namespaceURI !== newTargets[i]!.namespaceURI
+    || oldTargets[i]!.localName !== newTargets[i]!.localName) fail('目标根类型改变：' + part)
+  if (masked(oldRoot, oldTargets) !== masked(newRoot, newTargets)) fail('XML 子树范围外发生变化：' + part)
+}
+
+function assertSelection(before: OfficePackage, after: OfficePackage, parts: readonly string[], selection: NonNullable<OfficeCardTarget['selection']>) {
+  if (selection.format === 'docx') {
+    if (!selection.wholeParagraphs?.length) fail('整包候选不能证明精确文字选区；请用 office.edit 修改文字范围')
+    const main = before.main()
+    if (parts.some(part => part !== main)) fail('候选改变了所选段落之外的部件')
+    const roots = [before.xml(main).documentElement, after.xml(main).documentElement]
+    const all = roots.map(root => descendants(root, NS.word, 'p'))
+    if (all[0]!.length !== all[1]!.length) fail('仅段落选区的候选不能重排段落结构')
+    const masks = roots.map((root, side) => masked(root, selection.wholeParagraphs!.map(index => all[side]![index] ?? fail('所选段落不存在'))))
+    if (masks[0] !== masks[1]) fail('候选改变了所选段落之外的内容')
+  } else if (selection.format === 'xlsx') {
+    const oldSheet = sheets(before).find(sheet => sheet.name === selection.sheet), newSheet = sheets(after).find(sheet => sheet.name === selection.sheet)
+    if (!oldSheet || !newSheet || oldSheet.part !== newSheet.part || parts.some(part => part !== oldSheet.part)) fail('候选改变了所选工作表之外的结构')
+    const [first, last = first] = selection.range.split(':'), start = address(first!), end = address(last!)
+    const inside = (node: Element) => { const point = address(node.getAttribute('r') ?? ''); return point.row >= Math.min(start.row, end.row)
+      && point.row <= Math.max(start.row, end.row) && point.column >= Math.min(start.column, end.column) && point.column <= Math.max(start.column, end.column) }
+    const normalize = (pkg: OfficePackage, part: string) => {
+      const root = pkg.xml(part).documentElement.cloneNode(true) as Element
+      for (const node of descendants(root, NS.sheet, 'c')) if (inside(node)) node.parentNode!.removeChild(node)
+      for (const node of descendants(root, NS.sheet, 'row')) if (!children(node, NS.sheet, 'c').length
+        && Array.from(node.attributes).every(attr => attr.name === 'r')) node.parentNode!.removeChild(node)
+      for (const node of children(root, NS.sheet, 'dimension')) node.parentNode!.removeChild(node)
+      return signature(root)
+    }
+    if (normalize(before, oldSheet!.part) !== normalize(after, newSheet!.part)) fail('候选改变了所选单元格之外的内容或格式')
+  } else {
+    if (selection.text) fail('整包候选不能证明精确 PPT 文字选区；请用 office.edit 修改文字范围')
+    if (parts.some(part => part !== selection.part)) fail('候选改变了所选 PPT 对象之外的部件')
+    const roots = [before.xml(selection.part).documentElement, after.xml(selection.part).documentElement]
+    const masks = roots.map(root => {
+      const targets = selection.shapeIds.map(id => {
+        const properties = descendants(root, NS.slide, 'cNvPr').filter(node => node.getAttribute('id') === id)
+        if (properties.length !== 1 || !properties[0]!.parentNode?.parentNode) return fail('无法唯一定位所选 PPT 对象：' + id)
+        return properties[0]!.parentNode!.parentNode as Element
+      })
+      return masked(root, targets)
+    })
+    if (masks[0] !== masks[1]) fail('候选改变了所选 PPT 对象之外的内容')
+  }
+}
+
+/** General AI candidate policy is independent of the ordinary PPT canvas whitelist. */
+export function validateOfficeFileCandidate(original: Uint8Array, bytes: Uint8Array, plan: OfficeCandidateContent,
+  selection?: OfficeCardTarget['selection']): { bytes: Uint8Array; changedParts: string[] } {
+  verifyZip(bytes)
+  const before = new OfficePackage(original), after = new OfficePackage(bytes), main = before.main()
+  const namespace = plan.format === 'docx' ? NS.word : plan.format === 'xlsx' ? NS.sheet : NS.slide
+  const rootName = plan.format === 'docx' ? 'document' : plan.format === 'xlsx' ? 'workbook' : 'presentation'
+  if (after.main() !== main || before.xml(main).documentElement.namespaceURI !== namespace
+    || after.xml(main).documentElement.namespaceURI !== namespace || after.xml(main).documentElement.localName !== rootName) fail('主文档身份或专业格式改变')
+  const typesBefore = contentTypes(before), typesAfter = contentTypes(after)
+  for (const [part, value] of typesBefore) if (after.parts[part] && typesAfter.get(part) !== value) fail('既有部件类型改变：' + part)
+  const declarations = new Map<string, OfficeCandidateContent['changes'][number]>()
+  for (const change of plan.changes) {
+    if (declarations.has(change.part)) fail('重复的修改声明：' + change.part)
+    if (before.parts[change.part] ? before.partVersion(change.part) !== change.partVersion : change.partVersion !== null) fail('修改声明与已观察的部件版本不符：' + change.part)
+    declarations.set(change.part, change)
+  }
+  for (const part of changed(before, after)) {
+    const xml = /(?:\/xml|\+xml)$/i.test(typesAfter.get(part) ?? typesBefore.get(part) ?? '') || /\.(xml|rels)$/i.test(part)
+    if (xml && after.parts[part]) after.xml(part)
+    if (xml && before.parts[part] && after.parts[part]
+      && signature(before.xml(part).documentElement) === signature(after.xml(part).documentElement)) {
+      after.setBinary(part, before.parts[part]!); continue
+    }
+    const declaration = declarations.get(part) ?? fail('未声明的部件变化：' + part)
+    if (declaration.paths && before.parts[part] && !after.parts[part]
+      && !declaration.paths.some(steps => steps.length === 0)) fail('XML 子树范围声明不能删除整个部件：' + part)
+    if (declaration.paths && before.parts[part] && after.parts[part]) {
+      if (!xml) fail('二进制部件不能使用 XML 子树范围：' + part)
+      assertXmlRanges(before, after, part, declaration.paths)
+    }
+  }
+  const output = after.save(), parts = changed(before, after)
+  validateOfficePackageChanges(original, output, [...new Set([...Object.keys(before.parts), ...Object.keys(after.parts)])])
+  if (selection) {
+    if (selection.format !== plan.format) fail('选区与候选格式不符')
+    assertSelection(before, after, parts, selection)
+  }
+  return { bytes: parts.length ? output : original, changedParts: parts }
+}
+
+export async function prepareOfficeFileCandidate(original: Uint8Array, bytes: Uint8Array, plan: OfficeCandidateContent,
+  selection?: OfficeCardTarget['selection']): Promise<OfficeContentResult> {
+  const validated = validateOfficeFileCandidate(original, bytes, plan, selection)
+  const pkg = new OfficePackage(validated.bytes)
+  const previous = plan.format === 'xlsx' ? new OfficePackage(original) : undefined
+  const calculation = previous && xlsxCalculationInputs(previous) !== xlsxCalculationInputs(pkg)
+    ? await recalculateXlsx(pkg) : undefined
+  if (previous) assertXlsxValidationChanges(previous, pkg)
+  return { format: plan.format, bytes: pkg.save(), changedParts: [...new Set([...validated.changedParts, ...pkg.changed])],
+    diagnostics: calculation?.diagnostics ?? [], ...(calculation ? { calculation: calculation.calculation } : {}) }
+}

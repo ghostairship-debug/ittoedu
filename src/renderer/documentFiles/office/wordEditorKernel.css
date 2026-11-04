@@ -6,8 +6,52 @@
 .office-word-prosemirror td,.office-word-prosemirror th{border:1px solid #c9d2de;min-width:50px;vertical-align:top;box-sizing:border-box;padding:7px;position:relative}
 .office-word-prosemirror td>.office-word-paragraph:last-child,.office-word-prosemirror th>.office-word-paragraph:last-child{margin-bottom:0}
 .office-word-prosemirror .selectedCell:after{position:absolute;inset:0;background:#94bff547;content:'';pointer-events:none}
+.office-word-prosemirror .tableWrapper{position:relative;max-width:100%;overflow:visible}
+.office-word-prosemirror table[data-word-table-index] td,.office-word-prosemirror table[data-word-table-index] th{min-width:0}
+.office-word-prosemirror .column-resize-handle{position:absolute;right:-3px;top:0;bottom:0;width:6px;background:#4383c788;pointer-events:none;z-index:2}
+.office-word-prosemirror.resize-cursor,.office-word-prosemirror.resize-cursor *{cursor:col-resize!important}
+.office-word-prosemirror .column-resize-dragging{user-select:none}
 .office-word-prosemirror .ProseMirror-selectednode{outline:2px solid #68a0da}
 .office-word-prosemirror .office-word-preserved{border:1px dashed #c9d2de;padding:10px;margin:12px 0;background:#f9fafc}
 .office-word-preserved>small{display:block;color:#657488;margin-bottom:9px}
 .office-word-prosemirror [contenteditable=false]{cursor:default}
 .office-word-prosemirror.ProseMirror-hideselection *::selection{background:transparent}
+.office-word-prosemirror{counter-reset:word-list}
+.office-word-list-bullet,.office-word-list-decimal{position:relative}
+.office-word-list-bullet::before{content:'•';position:absolute;right:calc(100% + 8px)}
+.office-word-list-decimal{counter-increment:word-list}
+.office-word-list-decimal::before{content:counter(word-list) '.';position:absolute;right:calc(100% + 8px)}
+.office-word-page-break{border-top:1px dashed #aebacc!important;padding-top:18px!important}
+.office-word-number-field,.office-word-color-field{display:inline-flex;align-items:center;gap:5px;white-space:nowrap;font-size:12px}
+.office-word-number-field input{width:64px;min-width:0}
+.office-word-color-field input{width:30px;height:28px;padding:2px;min-width:0}
+.office-word-format-details{border-bottom:1px solid #e2e7ee;background:#fafbfd}
+.office-word-format-details summary{cursor:pointer;padding:7px 14px;font-size:12px;color:#485d74}
+.office-word-find input:not([type=checkbox]){min-width:100px;width:160px}
+.office-word-hyperlink{color:#1665ac;text-decoration:underline;text-underline-offset:2px}
+.office-word-editor>.office-leaf-toolbar{flex-wrap:wrap}
+.office-word-editor .office-word-format-details .office-leaf-toolbar{flex-wrap:wrap}
+.office-word-inline-image{display:inline-block;position:relative;vertical-align:middle;line-height:0;max-width:100%;margin:4px 2px;cursor:pointer}
+.office-word-inline-image img{display:block;object-fit:contain;max-width:none;user-select:none}
+.office-word-inline-image[data-selected]{outline:2px solid #2d73bf;outline-offset:2px}
+.office-word-image-resize-handle{position:absolute;right:-5px;bottom:-5px;width:12px!important;height:12px!important;min-width:0!important;padding:0!important;border:1px solid #fff!important;background:#2d73bf!important;border-radius:1px;cursor:nwse-resize;opacity:0}
+.office-word-inline-image:hover .office-word-image-resize-handle,.office-word-inline-image[data-selected] .office-word-image-resize-handle,.office-word-image-resize-handle:focus-visible{opacity:1}
+.office-word-page-guide-toggle{font-size:12px;white-space:nowrap}
+.office-word-story{border:1px dashed #c8d1df;border-radius:4px;padding:8px 10px;margin:0 0 18px;background:#fbfcfe;color:#506177}
+.office-word-story-footer{margin:22px 0 0}
+.office-word-story:focus-within{border-color:#5289c2;background:#fff}
+.office-word-story-caption{display:flex;justify-content:space-between;gap:12px;font-size:10px;margin-bottom:5px}
+.office-word-story-line{display:flex;align-items:center;gap:8px}
+.office-word-story-line>input{flex:1;min-width:0;width:100%;border:0;border-bottom:1px solid transparent;background:transparent;outline:none;color:inherit;font:inherit;padding:5px 0}
+.office-word-story-line>input:focus{border-bottom-color:#8baed3}
+.office-word-page-field{padding:2px 7px;background:#eaf0f7;border:1px solid #c6d6e8;border-radius:3px;font-size:11px;white-space:nowrap}
+.office-word-story-actions{display:flex;align-items:center;justify-content:flex-end;gap:9px;font-size:11px;margin-top:4px}
+.office-word-story-actions>label{display:flex;align-items:center;gap:4px}.office-word-story-actions>button{font-size:11px;padding:3px 8px}
+.office-word-workspace{display:flex;flex:1;min-height:0}.office-word-workspace>.office-leaf-scroll{flex:1;min-width:0}
+.office-word-outline{flex:0 0 210px;max-width:32%;min-width:140px;overflow:auto;border-right:1px solid #dce3ec;padding:12px;background:#f7f9fc;font-size:12px}
+.office-word-outline-title{display:flex;align-items:center;justify-content:space-between;margin-bottom:10px}.office-word-outline-title>button{font-size:11px;border:0;background:transparent;color:#536a85;cursor:pointer}
+.office-word-outline>input{width:100%;box-sizing:border-box;min-width:0;margin-bottom:10px;padding:6px;border:1px solid #ccd6e3;border-radius:4px}
+.office-word-outline ol{list-style:none;margin:0;padding:0}.office-word-outline li{margin:2px 0}.office-word-outline li button{display:flex;align-items:center;gap:7px;width:100%;padding:7px 6px;text-align:left;border:1px solid transparent;border-radius:4px;background:transparent;color:#41546d;cursor:pointer}
+.office-word-outline li button:hover{background:#eaf0f8}.office-word-outline li button[aria-current=location]{background:#e0ebf9;border-color:#bfd3ec;color:#215c99}.office-word-outline li small{opacity:.6;font-size:10px}.office-word-outline li span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.office-word-outline-sections{display:flex;flex-direction:column;gap:5px;margin-top:18px;border-top:1px solid #dce3ec;padding-top:12px}.office-word-outline-sections>button{text-align:left;font-size:11px;padding:6px;border:0;background:transparent;color:#536a85;cursor:pointer}
+.office-word-paragraph[data-section-break]::after{content:attr(data-section-break);display:block;border-bottom:1px dashed #8cabc9;margin-top:12px;padding:4px;color:#607c98;font:11px sans-serif;text-align:center;user-select:none;pointer-events:none}

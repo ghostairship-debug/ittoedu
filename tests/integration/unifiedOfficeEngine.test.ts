@@ -12,6 +12,7 @@ import { OfficeFileService } from '../../src/main/workbench/office/OfficeFileSer
 import { descendants, NS, OfficePackage } from '../../src/main/workbench/office/officePackage'
 import type { ModelEvent, ModelProvider, ModelRequest, ModelSelection } from '../../src/shared/workbench/modelProvider'
 import { complexPptxFixture } from '../helpers/officeComplexFixture20261103'
+import type { HostToolServices } from '../../src/core/tools/HostToolServices'
 
 const roots: string[] = []
 afterEach(async () => {
@@ -33,15 +34,15 @@ function complete(request: ModelRequest, id?: string, name?: string, input?: unk
     finishReason: calls.length ? 'tool_calls' : 'stop', toolCalls: calls.map(call => ({ id: call.id, name: call.function.name, argumentsText: call.function.arguments })),
     assistant: { role: 'assistant', content: calls.length ? '' : '已完成。', ...(calls.length ? { tool_calls: calls } : {}) } }
 }
-async function fixture(provider: ModelProvider) {
+async function fixture(provider: ModelProvider, auxiliary: Pick<HostToolServices, 'compute'> = {}) {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'unified-office-engine-')); roots.push(directory)
   const workspace = path.join(directory, 'workspace'), lesson = path.join(workspace, 'lesson'); await fs.mkdir(lesson, { recursive: true })
   const host = new DocumentHostService(path.join(directory, 'owner'))
-  host.tools.configureHostServices({ office: { execute: async ({ grant, operationId, name, input, approvedPaths, assertActive }) => {
+  host.tools.configureHostServices({ ...auxiliary, office: { execute: async ({ grant, operationId, name, input, candidateBytes, approvedPaths, assertActive }) => {
     const access = grant.fileAccess!
     const result = await host.agentFiles.executeOffice({ runId: grant.runId, workspaceRoot: access.workspaceRoot!,
       permission: access.permission, conversationHome: access.conversationHome, conversationHomeRoot: access.conversationHomeRoot,
-      boundPaths: Object.values(access.boundPaths ?? {}), approvedOutsidePaths: approvedPaths, assertActive }, name, input, operationId)
+      boundPaths: Object.values(access.boundPaths ?? {}), approvedOutsidePaths: approvedPaths, assertActive }, name, input, operationId, candidateBytes)
     return { kind: 'read', data: result.data }
   } } })
   const engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, files: host.agentFiles, provider,
@@ -50,6 +51,93 @@ async function fixture(provider: ModelProvider) {
 }
 
 describe('Office content tools in the general execution engine', () => {
+  it('uses authorized reference reads and compute candidates in ordinary Office cards while strict cards reject native writers', async () => {
+    const original = await applyOfficeContent(undefined, { format: 'docx', operation: 'create', blocks: [
+      { type: 'paragraph', text: 'Original' }, { type: 'paragraph', text: 'Keep neighbor' },
+    ] })
+    const candidate = await applyOfficeContent(original.bytes, { format: 'docx', operation: 'edit', edits: [
+      { type: 'paragraph', index: 0, text: 'From authorized material' },
+    ] })
+    const pkg = new OfficePackage(original.bytes), main = pkg.main()
+    let turn = 0, strict = false, filename = '', version = '', source = '', computeOwner = '', computeJob = ''
+    const artifact = { name: 'candidate.docx', digest: 'fixture-candidate-digest', byteLength: candidate.bytes.length,
+      mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' }
+    const provider: ModelProvider = { async *stream(request) {
+      turn++
+      const names = request.tools?.map(tool => tool.name) ?? []
+      if (strict) {
+        for (const name of ['file.write', 'compute.run', 'local.run']) expect(names).not.toContain(name)
+        if (turn === 1) yield complete(request, 'load-strict-jobs', 'tools.load', { families: ['jobs'] })
+        else if (turn === 2) yield complete(request, 'forbidden-compute', 'compute.run', { code: 'write_original()', outputNames: [] })
+        else if (turn === 3) {
+          expect(JSON.stringify(request.messages)).toContain('绕过范围限制')
+          yield complete(request)
+        } else throw new Error('unexpected strict continuation')
+        return
+      }
+      if (turn === 1) {
+        expect(names).toContain('file.read')
+        const editSchema = request.tools!.find(tool => tool.name === 'office.edit')!.inputSchema as any
+        const deepSchema = request.tools!.find(tool => tool.name === 'office.deepEdit')!.inputSchema as any
+        expect(editSchema.properties.content.properties.format.const).toBe('docx')
+        expect(deepSchema.properties.content.anyOf.every((branch: any) => branch.properties.format.const === 'docx')).toBe(true)
+        expect(names).toEqual(expect.arrayContaining(['office.inspect', 'office.acceptCandidate', 'tools.load']))
+        yield complete(request, 'read-reference', 'file.read', { path: 'reference.txt' })
+      } else if (turn === 2) {
+        expect(JSON.stringify(request.messages)).toContain('authorized material')
+        yield complete(request, 'observe-target', 'office.inspect', { path: filename })
+      } else if (turn === 3) yield complete(request, 'load-compute', 'tools.load', { families: ['jobs'] })
+      else if (turn === 4) {
+        expect(names).toContain('compute.run')
+        yield complete(request, 'prepare-candidate', 'compute.run', { code: 'prepare_copy()', outputNames: ['candidate.docx'] })
+      } else if (turn === 5) {
+        const receipt = request.messages.findLast(message => message.role === 'tool')
+        const value = JSON.parse(String(receipt?.content)).data
+        expect(value?.artifacts, String(receipt?.content)).toBeDefined()
+        source = value.artifacts[0].source
+        yield complete(request, 'accept-candidate', 'office.acceptCandidate', { path: filename, expectedVersion: version,
+          source, content: { format: 'docx', changes: [{ part: main, partVersion: pkg.partVersion(main) }] } })
+      } else if (turn === 6) yield complete(request)
+      else throw new Error('unexpected continuation')
+    } }
+    const f = await fixture(provider, { compute: {
+      start: async input => {
+        computeOwner = input.runId; computeJob = input.jobId
+        return { runId: input.runId, jobId: input.jobId, requestDigest: 'fixture-request', status: 'ready', stopped: false,
+          createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), outputNames: ['candidate.docx'], artifacts: [artifact] }
+      },
+      readArtifact: async (runId, jobId, name) => {
+        expect([runId, jobId, name]).toEqual([computeOwner, computeJob, 'candidate.docx'])
+        return { artifact, bytes: candidate.bytes }
+      },
+      cancel: async () => { throw new Error('unused cancel') }, cancelRun: async () => {},
+    } })
+    filename = path.join(f.lesson, 'candidate.docx')
+    await fs.writeFile(filename, original.bytes); await fs.writeFile(path.join(f.workspace, 'reference.txt'), 'authorized material')
+    const office = new OfficeFileService(f.host), opened = await office.bindWorking(filename, true); version = opened.fileVersion
+    const run = await f.engine.start({ conversationId: 'candidate-conversation', taskId: 'candidate-card',
+      instruction: '读取参考材料，只修改第一段，保留其他内容。', documents: [], workspaceRoot: f.workspace, permission: 'workspace', selection,
+      fileContext: { openFiles: [], references: [], officeCard: { ...opened,
+        selection: { format: 'docx', start: { paragraph: 0, offset: 0 }, end: { paragraph: 0, offset: 8 }, wholeParagraphs: [0] } } } })
+    const final = await f.engine.wait(run.runId)
+    expect(turn, JSON.stringify({ failure: final.failure, tools: final.tools })).toBe(6)
+    expect(final.tools.find(tool => tool.providerCallId === 'accept-candidate')?.result, JSON.stringify(final.tools))
+      .toMatchObject({ kind: 'read', data: { status: 'draft', applied: true, saved: false } })
+    expect(await fs.readFile(filename)).toEqual(Buffer.from(original.bytes))
+    expect((await office.inspect(await office.bindWorking(filename), 'docx')).inspection).toMatchObject({ paragraphs: [
+      { text: 'From authorized material' }, { text: 'Keep neighbor' },
+    ] })
+    strict = true; turn = 0
+    const strictRun = await f.engine.start({ conversationId: 'strict-candidate-conversation', taskId: 'strict-candidate-card',
+      instruction: '仅修改第一段。', documents: [], workspaceRoot: f.workspace, permission: 'workspace', selection,
+      fileContext: { openFiles: [], references: [], officeCard: { ...await office.bindWorking(filename), restrictToSelection: true,
+        selection: { format: 'docx', start: { paragraph: 0, offset: 0 }, end: { paragraph: 0, offset: 24 }, wholeParagraphs: [0] } } } })
+    const strictFinal = await f.engine.wait(strictRun.runId)
+    expect(strictFinal.tools.find(tool => tool.providerCallId === 'forbidden-compute')?.result).toMatchObject({ kind: 'error', code: 'office-selection' })
+    expect(computeOwner).toBe(run.runId)
+    expect(await fs.readFile(filename)).toEqual(Buffer.from(original.bytes))
+  }, 25_000)
+
   it('merges a neighboring human edit and lets the same AI task reread and resolve a real Office conflict', async () => {
     let turn = 0, filename = '', office: OfficeFileService
     let observedVersion = ''
@@ -258,7 +346,9 @@ describe('Office content tools in the general execution engine', () => {
     const provider: ModelProvider = { async *stream(request) {
       turn++
       const names = request.tools?.map(tool => tool.name) ?? []
-      expect(names).toEqual(['ask_user', 'office.inspect', 'office.edit', 'office.deepEdit'])
+      expect(names).toEqual(expect.arrayContaining(['ask_user', 'office.inspect', 'office.edit', 'office.deepEdit', 'office.acceptCandidate', 'file.read', 'tools.load']))
+      expect(names).not.toContain('file.write')
+      expect(names).not.toContain('programmatic.execute')
       if (turn === 1) yield complete(request, 'inspect-draft', 'office.inspect', { path: filename })
       else if (turn === 2) {
         expect(JSON.stringify(request.messages)).toContain('Before word after')

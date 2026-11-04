@@ -48,7 +48,7 @@ function types(pkg: OfficePackage) {
   if (root.namespaceURI !== contentTypeNs || root.localName !== 'Types') throw new Error('Office 内容类型目录无效')
   const defaults = new Map(descendants(root, contentTypeNs, 'Default').map(node => [node.getAttribute('Extension')?.toLowerCase(), node.getAttribute('ContentType')]))
   const overrides = new Map(descendants(root, contentTypeNs, 'Override').map(node => [node.getAttribute('PartName')?.replace(/^\//, ''), node.getAttribute('ContentType')]))
-  return { document, root, get: (part: string) => overrides.get(part) ?? defaults.get(path.posix.extname(part).slice(1).toLowerCase()) }
+  return { document, root, get: (part: string) => overrides.get(part) ?? defaults.get(part.endsWith('.rels') ? 'rels' : path.posix.extname(part).slice(1).toLowerCase()) }
 }
 
 function registerType(pkg: OfficePackage, name: string, contentType: string): void {

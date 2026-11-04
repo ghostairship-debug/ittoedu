@@ -25,7 +25,7 @@ function contentTypes(pkg: OfficePackage): (part: string) => string | undefined 
     if (!key || !value || map.has(key)) fail('内容类型缺失或重复：' + key)
     map.set(key, value)
   }
-  return part => overrides.get(part) ?? defaults.get(path.posix.extname(part).slice(1).toLowerCase())
+  return part => overrides.get(part) ?? defaults.get(part.endsWith('.rels') ? 'rels' : path.posix.extname(part).slice(1).toLowerCase())
 }
 
 function slideParts(pkg: OfficePackage): Set<string> {
