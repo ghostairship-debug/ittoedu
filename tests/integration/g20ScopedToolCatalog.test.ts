@@ -125,10 +125,17 @@ it('loads library maintenance from a focused catalog through the real Engine wit
       const loader = tools.find(tool => tool.name === 'tools.load')!
       for (const name of maintenance) expect(loader.description).toContain(name)
     }
+    const catalog = request.messages.filter(message => message.role === 'tool' && typeof message.content === 'string')
+      .flatMap(message => { try { const value = JSON.parse(String(message.content)); return value?.data?.catalogSource ? [value.data] : [] } catch { return [] } }).at(-1)
+    if (index === 5) {
+      expect(catalog).toMatchObject({ available: [], unavailable: [{ name: 'not.a.tool', code: 'unknown-tool' }] })
+      expect(catalog.catalogSource.read).toMatchObject({ tool: 'context.read', input: { sourceId: catalog.catalogSource.sourceId } })
+    }
     const call = index === 0 || index === 4 ? { name: 'tools.load', input: { names: [...maintenance, 'not.a.tool'] } }
       : index === 1 ? { name: 'asset.save', input: { title: '存入测试库' } }
       : index === 2 ? { name: 'asset.import', input: { file: incoming } }
-      : index === 3 ? { name: 'asset.delete', input: { packageId: 'selected', version: '1.0.0' } } : undefined
+      : index === 3 ? { name: 'asset.delete', input: { packageId: 'selected', version: '1.0.0' } }
+      : index === 5 ? { name: 'context.read', input: { sourceId: catalog.catalogSource.sourceId, maxChars: 12000 } } : undefined
     const toolCalls = call ? [{ id: `library-${index}`, name: call.name, argumentsText: JSON.stringify(call.input) }] : []
     yield { type: 'response.completed', requestId: request.requestId, sequence: 1, actualModel: 'fixture', responseId: `library-${index}`,
       nativeResponse: {}, finishReason: call ? 'tool_calls' : 'stop', toolCalls,
@@ -148,13 +155,13 @@ it('loads library maintenance from a focused catalog through the real Engine wit
   expect(result.status, JSON.stringify(result.failure)).toBe('completed')
   expect(result.input.documents).toEqual(documents)
   expect(result.input.permission).toBe('workspace')
-  expect(observed).toHaveLength(6)
+  expect(observed).toHaveLength(7)
   expect(observed[0].names).toEqual(expect.arrayContaining(['read', 'inspect', 'text.replace', 'project.apply', 'tools.load']))
   expect(observed[0].names).not.toContain('object.update')
   for (const name of maintenance) expect(observed[0].names).not.toContain(name)
   expect(observed[1].names.filter(name => !observed[0].names.includes(name)).sort()).toEqual([...maintenance].sort())
   expect(observed[1].names.slice(0, observed[0].names.length)).toEqual(observed[0].names)
-  expect(observed.slice(1).map(value => value.names)).toEqual(Array(5).fill(observed[1].names))
+  expect(observed.slice(1).map(value => value.names)).toEqual(Array(6).fill(observed[1].names))
   expect(new Set(observed[1].names).size).toBe(observed[1].names.length)
   expect(observed[1].definitionBytes).toBeGreaterThan(observed[0].definitionBytes)
   expect(calls).toEqual(maintenance)
@@ -172,6 +179,11 @@ it('loads library maintenance from a focused catalog through the real Engine wit
     expect(receipt.tools).toEqual([...maintenance].sort().map(name => ({ name })))
     expect(JSON.stringify(receipt)).not.toContain('inputSchema')
   }
+  const originalCatalog = result.tools.filter(tool => tool.call.name === 'tools.load').at(-1)!.result
+  const fullCatalog = result.tools.find(tool => tool.call.name === 'context.read')!.result
+  expect(fullCatalog).toMatchObject({ kind: 'read', data: { truncated: false } })
+  if (fullCatalog?.kind !== 'read') throw new Error('Missing original catalog read')
+  expect(JSON.parse((fullCatalog.data as { text: string }).text)).toEqual(originalCatalog)
   await host.tools.beginRun({ runId: 'library-readonly', actor: 'agent', documents: [{ documentId: initial.documentId, writable: [] }],
     fileAccess: { workspaceRoot: directory, permission: 'read-only' } })
   await host.tools.loadToolFamilies('library-readonly', [], maintenance)

@@ -13,14 +13,26 @@ import {webProgramRequiresNativeDocument} from '../../src/core/publish/component
 import {InMemoryComponentCompilation} from '../../src/core/components/compilation/InMemoryComponentCompilation'
 import {createEsbuildComponentCompiler} from '../../src/main/workbench/contentApply/compilation/esbuildComponentCompiler'
 import {buildPublishedCourseV3} from '../../src/core/publish/componentPlatform/buildPublishedCourseV3'
-import recipe from '../../src/core/course/courseRecipeRuntimeSource'
+import {createSortComponentPackage} from '../../src/core/course/courseRecipeEdits'
+import {componentCompilationInput} from '../../src/core/components/compilation/componentCompilationInput'
 const output='output/repair-fine-routing-20261013'
 const ordinary='<style>#x{color:rgb(20,60,90)}</style><button id="x" onclick="this.textContent=String(Number(this.textContent)+1)">0</button>'
 const source=`let mounts=0;export function mount({root,scope,instance,resources}){mounts++;let count=0;root.innerHTML='<button id="x">0</button><output id="mounts"></output>';root.querySelector('#mounts').textContent=String(mounts);const button=root.querySelector('#x');const click=()=>{button.textContent=String(++count);scope.state.set('clicked:'+instance.id,count)};button.addEventListener('click',click);return{update(){},dispose(){button.removeEventListener('click',click)}}}`
 
+async function compiledRecipeSource(){
+ const entry=createSortComponentPackage(),project=createBlankCourseProjectV10('compiled recipe closure');Object.assign(project.definitions,entry.definitions)
+ const implementation=entry.definitions[entry.example.instances.example.definitionId].implementation;if(implementation.kind!=='source')throw new Error('Expected editable recipe Source')
+ const compiled=await createEsbuildComponentCompiler().compile(componentCompilationInput(project,implementation,{assets:{},components:{}}));if(compiled.status!=='ready')throw new Error(JSON.stringify(compiled.diagnostics))
+ return compiled.artifact.code
+}
+
+it('keeps the closed recipe source on the supported local publication carrier',async()=>{
+ const preset=compilePublishedScriptModule(await compiledRecipeSource());expect(preset.nativeReasons).toEqual([]);expect(preset.factorySource).not.toBe('')
+})
+
 it('selects covered local programs from converter facts for every effective version without executing them',async()=>{
  const local=compilePublishedScriptModule(source);expect(local.nativeReasons).toEqual([]);expect(local.factorySource).not.toBe('')
- const preset=compilePublishedScriptModule(recipe);expect(preset.nativeReasons).toEqual([])
+ const preset=compilePublishedScriptModule(await compiledRecipeSource());expect(preset.nativeReasons).toEqual([])
  for(const code of [`export function mount({root}){root.innerHTML='<style>.card{height:100vh}</style>'}`,`export function mount({root}){root.style.height='100vh'}`])expect(compilePublishedScriptModule(code).nativeReasons).toContain(code.includes('innerHTML')?'dynamic-markup':'document-style')
  const html=compilePublishedWebProgram({html:ordinary});expect(html.nativeReasons).toEqual([]);expect(webProgramRequiresNativeDocument({html:ordinary},html)).toBe(false)
  // These legal programs have no compile error, but require an environment outside local coverage.

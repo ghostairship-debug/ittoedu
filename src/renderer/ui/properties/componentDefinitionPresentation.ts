@@ -98,7 +98,7 @@ export function componentFieldPresentation(definition: ComponentDefinition, path
   return {
     label: typeof schema.title === 'string' ? schema.title : path.at(-1) ?? '组件数据',
     description: typeof schema.description === 'string' ? schema.description : undefined,
-    properties, choices,
+    properties, choices, items: object(schema.items),
     type: typeof schema.type === 'string' ? schema.type : undefined,
     defaultValue: schema.default,
     image: schema.format === 'image' || schema.format === 'image-asset',

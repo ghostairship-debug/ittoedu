@@ -364,7 +364,8 @@ export class ViewObservationDesktopService implements PublishedActionPreviewPort
           const bitmap = await contents.capturePage(rect ? { x: Math.floor(rect.x), y: Math.floor(rect.y), width: Math.ceil(rect.width), height: Math.ceil(rect.height) } : undefined)
           const size = bitmap.getSize()
           if (size.width < 1 || size.height < 1 || bitmap.isEmpty()) throw new Error('观察宿主未生成真实画面')
-          return { png: new Uint8Array(bitmap.toPNG()), width: size.width, height: size.height, structure: current.structure, diagnostics: current.diagnostics }
+          return { png: new Uint8Array(bitmap.toPNG()), width: size.width, height: size.height, structure: current.structure, diagnostics: current.diagnostics,
+            ...(current.runtimeDiagnostics ? { runtimeDiagnostics: current.runtimeDiagnostics } : {}) }
         }, '观察宿主准备或截图无响应') }
     } catch (error) { await close(); throw error }
   }

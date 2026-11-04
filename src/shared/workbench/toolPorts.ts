@@ -189,6 +189,7 @@ export type ObservationResult = {
     clip?: ObservationClip; scale?: { x: number; y: number }; coordinateSpace?: 'preview-viewport-css-pixels' }
   structure: readonly string[]
   diagnostics: readonly string[]
+  runtimeDiagnostics?: import('../componentRuntimeObservation').ComponentRuntimeObservation[]
   image: ObservationImageResource
   /** The unmodified captured PNG stays in the same resource owner when image is cropped. */
   originalImage?: ObservationImageResource

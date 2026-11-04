@@ -198,3 +198,18 @@ it('keeps a required action image failure unfinished and never settles an unknow
   expect(hasUnresolvedToolFailure(run(unknown, tool('view.observe', pixels('one'), 3)))).toBe(true)
   expect(executionExitDecision(run(unknown, tool('view.observe', pixels('one'), 3)))).toMatchObject({ status: 'continue' })
 })
+
+it('does not call known current runtime failures complete, and requires same-target runtime recovery facts', () => {
+  const observed = (locationId: string, issues: boolean): ToolResult => ({ kind: 'read', data: {
+    identity: { documentId: 'course', epoch: 'epoch', revision: 2, locationId }, image: { resourceId: 'real-image' },
+    runtimeDiagnostics: issues ? [{ runScopeId: 'view', instanceId: 'quiz', inputId: 2, appliedInputId: 1,
+      generation: 1, status: 'failed', issues: [{ phase: 'update', impact: 'instance', inputId: 2, message: 'invalid options' }] }] : [],
+  } })
+  const failed = tool('view.observe', observed('one', true), 0)
+  expect(executionExitDecision(run(failed)).remaining).toEqual(expect.arrayContaining([expect.objectContaining({ name: '组件运行', status: 'unverified' })]))
+  expect(executionExitDecision(run(failed, tool('view.observe', observed('two', false), 1))).remaining).toHaveLength(1)
+  expect(executionExitDecision(run(failed, tool('view.observe', pixels('one'), 1))).remaining).toHaveLength(1)
+  expect(executionExitDecision(run(failed, tool('view.observe', observed('one', false), 1))).remaining).toHaveLength(0)
+  const optional = { ...failed, call: { ...failed.call, input: { purpose: 'diagnostic' } } }
+  expect(executionExitDecision(run(optional))).toMatchObject({ remaining: [], warnings: [expect.objectContaining({ name: '组件运行' })] })
+})

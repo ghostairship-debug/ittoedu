@@ -15,13 +15,15 @@ export interface ComponentEnhancementContext extends ComponentRuntimeContext {
 }
 export type ComponentEnhancement = (context: ComponentEnhancementContext) => void | (() => void) | { dispose(): void | Promise<void> } | Promise<void | (() => void) | { dispose(): void | Promise<void> }>
 
+export const componentEnhancementContract = '局部增强模块必须导出函数；优先使用非空 default，仅 default 缺失、null 或 undefined 时使用 enhance(context)'
+
 /** Ordinary JavaScript Source, kept literal so host bundling cannot rename functions or inject free helpers. */
 export const componentEnhancementRuntimeSource = String.raw`
 export function composeComponentEnhancement(baseModule, enhancementModule) {
   const base = (baseModule.default ?? baseModule.implementation ?? baseModule)
   const enhance = (enhancementModule.default ?? enhancementModule.enhance)
   if (typeof base.mount !== 'function') throw new TypeError('增强的原组件缺少 mount(context)')
-  if (typeof enhance !== 'function') throw new TypeError('局部增强模块需要导出 default 函数或 enhance(context)')
+  if (typeof enhance !== 'function') throw new TypeError('${componentEnhancementContract}')
   return {
     ...base,
     ...(base.document === 'web' ? { document: 'web' } : {}),

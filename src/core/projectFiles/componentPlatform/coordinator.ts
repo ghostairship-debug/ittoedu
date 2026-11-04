@@ -27,6 +27,7 @@ import { bindMarkdownIdentities } from '../../../shared/document/markdownIdentit
 import { alignFlowBlocks, parseFlowHtml } from '../../../shared/document/html'
 import { componentSourceAuthoringEdits } from '../../components/source/sourceAuthoringEdits'
 import { componentAuthorSourceEdits, componentAuthorEnhancementEdits } from '../../components/source/componentAuthorSource'
+import { ComponentEnhancementContractError } from '../../components/source/componentEnhancementContract'
 import { courseConfigureInputSchema } from '../../tools/toolSchemas'
 import { courseSettingsEdits } from '../../course/courseSemanticEdits'
 import { owningContainer, componentDefinitionBuiltinKey, isComponentVisibleAtSurface } from '../../../shared/contracts/component-platform'
@@ -67,6 +68,10 @@ export interface ComponentProjectFileHost {
   rebaseTarget?(runId: string, context: unknown): Promise<{ snapshot: ComponentProjectSnapshot; project: string;
     target: ContentApplyTarget; fileKind?: string; region?: ComponentFrame }>
   scope?(runId: string, selector: string | undefined, snapshot: ComponentProjectSnapshot): ComponentProjectFileScope
+  /** Prepare a native owner handle from this exact observation; publish only when its receipt is delivered. */
+  target?(runId: string, snapshot: ComponentProjectSnapshot, file: ComponentProjectFile, selector?: string): { target: string; publish(): void } | undefined
+  /** Complete this exact file observation before its native handle becomes callable. */
+  didRead?(runId: string, snapshot: ComponentProjectSnapshot, file: ComponentProjectFile): void
   /** I binds this baseline to L19 planning and dispatches through the current canonical Session. */
   apply(runId: string, operationId: string, requestDigest: string, baseline: ComponentProjectSnapshot,
     request: ContentApplyRequest): Promise<ContentApplyResult>
@@ -407,7 +412,7 @@ export class ComponentProjectFileCoordinator {
   }
 
   /** Ordinary target reads and project.list introduce paths through this existing observation owner. */
-  listScope(runId: string, current: ComponentProjectSnapshot, scope: ComponentProjectFileScope, offset = 0, limit = 100) {
+  listScope(runId: string, current: ComponentProjectSnapshot, scope: ComponentProjectFileScope, offset = 0, limit = 100, selector?: string) {
     const listingKey = key(current.documentId, JSON.stringify(scope))
     const listings = this.listings.get(runId) ?? new Map()
     let captured = offset ? listings.get(listingKey) : undefined
@@ -422,23 +427,28 @@ export class ComponentProjectFileCoordinator {
       basis: scope.state ? 'state-data-style-and-base-source' : 'base',
       note: `${scope.state ? 'data/style 为所选展示状态的有效内容；组件源码仍是基态。HTML/页面结构的状态修改使用该状态目标的 object.update、presentation.update。' : '这些工程文件是基础作者内容。'}limit 是目录项数上限，交付容量可能提前分页；续页把返回的 nextOffset 传给 project.list 的 offset，并沿用 project。` }
     const requestedEnd = Math.min(captured.files.length, offset + Math.min(limit, 1000))
-    const files: ReturnType<typeof listedFiles> = []
+    const files: Array<ReturnType<typeof listedFiles>[number] & { target?: string }> = []
+    const publishTargets: Array<() => void> = []
     let end = Math.min(offset, captured.files.length)
     // Page complete directory records before the generic public preview can
     // shorten their paths or replace items with null. Reserve the same envelope
     // headroom as project.read; the largest possible cursor is counted upfront.
     let used = modelJsonBytes({ kind: 'read', data: { files, ...metadata, nextOffset: captured.files.length } })
     while (end < requestedEnd) {
-      const entry = listedFiles([captured.files[end]!])[0]!
+      const file = captured.files[end]!, target = this.host.target?.(runId, captured.snapshot, file, selector)
+      const entry = { ...listedFiles([file])[0]!, ...(target ? { target: target.target } : {}) }
       const bytes = modelJsonBytes(entry) + (files.length ? 1 : 0)
       if (used + bytes > MODEL_DELIVERY_BYTES - 1024) {
         if (!files.length) throw new Error('单个目录项超出本次交付容量；请按已知路径 project.read，或用已观察的页面/对象 target 限定 project。')
         break
       }
       files.push(entry); used += bytes; end++
+      if (target) publishTargets.push(target.publish)
     }
+    const result = { files, ...metadata, ...(end < captured.files.length ? { nextOffset: end } : {}) }
     this.remember(runId, captured.snapshot, captured.files.slice(offset, end), true, scope)
-    return { files, ...metadata, ...(end < captured.files.length ? { nextOffset: end } : {}) }
+    publishTargets.forEach(publish => publish())
+    return result
   }
 
   private remember(runId: string, snapshot: ComponentProjectSnapshot, files: ComponentProjectFile[], captured = true, scope: ComponentProjectFileScope = { kind: 'document' }): void {
@@ -989,7 +999,7 @@ export class ComponentProjectFileCoordinator {
           for (const [savedKey, seen] of reads ?? []) if (savedKey.startsWith(prefix)
             && (seen.snapshot.epoch !== snapshot.epoch || seen.snapshot.revision !== snapshot.revision)) reads!.delete(savedKey)
         }
-        return { kind: 'read', data: this.listScope(runId, snapshot, scope, input.offset, input.limit) }
+        return { kind: 'read', data: this.listScope(runId, snapshot, scope, input.offset, input.limit, input.project) }
       }
       if (name === 'project.read') {
         const input = componentProjectFileSchemas[name].parse(raw)
@@ -1019,15 +1029,27 @@ export class ComponentProjectFileCoordinator {
         const version = { documentId: snapshot.documentId, epoch: snapshot.epoch, revision: snapshot.revision, currentRevision: current.revision,
           basis: captured ? 'captured' : 'current',
           ...(snapshot.revision !== current.revision ? { staleSnapshot: true, refresh: reread, next: '正在续读固定来源；用 refresh 入口可局部读取当前稿。' } : {}) }
-        const metadata = { path: file.path, type: file.kind, ...layoutContext(file), ...version,
+        const target = this.host.target?.(runId, snapshot, file, input.project)
+        const readResult = (data: Record<string, unknown>): ToolResult => {
+          const result = { kind: 'read' as const, data }
+          this.host.didRead?.(runId, snapshot, file)
+          target?.publish()
+          return result
+        }
+        const metadata = { path: file.path, type: file.kind, ...(target ? { target: target.target } : {}), ...layoutContext(file), ...version,
           ...(file.imports ? { imports: file.imports } : {}),
           ...(file.summary ? { summary: file.summary } : {}), ...(file.references ? { references: file.references } : {}) }
-        if (file.content === undefined) return { kind: 'read', data: { ...metadata, mimeType: file.mimeType, byteLength: file.bytes?.byteLength ?? 0 } }
+        if (file.content === undefined) return readResult({ ...metadata, mimeType: file.mimeType, byteLength: file.bytes?.byteLength ?? 0 })
         if (input.query) {
           const found = literalTextMatches(file.content, input.query, { offset,
             limit: Math.min(input.limit ?? 20, Math.max(1, Math.floor(MODEL_DELIVERY_BYTES / 512))) })
-          return { kind: 'read', data: { ...metadata, query: input.query, matches: found.matches, offset, total: file.content.length, hasMore: found.truncated,
-            ...(found.truncated ? { nextOffset: found.offset } : {}) } }
+          const matches = found.matches.map(match => ({ ...match, read: { tool: 'project.read', input: {
+            ...(input.project ? { project: input.project } : {}), path: input.path, offset: match.excerptOffset,
+            limit: Math.max(1200, match.excerpt.length), refresh: true,
+          } } }))
+          return readResult({ ...metadata, query: input.query, matches, offset, total: file.content.length, hasMore: found.truncated,
+            next: 'matches中的excerpt属于上述版本，可直接用于唯一命中的局部edits；read入口读取调用时的当前正文，以其返回版本为准。nextOffset仅继续同一查询，不是正文续页。',
+            ...(found.truncated ? { nextOffset: found.offset } : {}) })
         }
         const requestedEnd = Math.min(file.content.length, offset + (input.limit ?? file.content.length))
         let end = modelTextEnd(file.content, offset, requestedEnd, Math.max(1024, MODEL_DELIVERY_BYTES - modelJsonBytes(metadata) - 1024))
@@ -1051,12 +1073,12 @@ export class ComponentProjectFileCoordinator {
               && !reads.has(fileKey(snapshot.documentId, child.path, scope))), true, scope)
           }
         }
-        return { kind: 'read', data: { ...metadata, content: file.content.slice(offset, end),
+        return readResult({ ...metadata, content: file.content.slice(offset, end),
           complete: offset === 0 && end === file.content.length, hasMore: end < file.content.length,
           ...(input.full && end < file.content.length ? { requestedFull: true,
             next: '本次容量内仅交付此页；nextOffset继续同一固定版本，完整内容仍在原工程文件。' } : {}),
           ...(file.note ? { note: file.note } : {}), ...(offset || end < file.content.length ? { offset, total: file.content.length } : {}),
-          ...(end < file.content.length ? { nextOffset: end } : {}) } }
+          ...(end < file.content.length ? { nextOffset: end } : {}) })
       }
       const parsedInput = componentProjectFileSchemas['project.apply'].parse(raw)
       if ('operations' in parsedInput) return this.applyFiles(runId, operationId, requestDigest, parsedInput)
@@ -1271,8 +1293,11 @@ export class ComponentProjectFileCoordinator {
         const source = actual && this.host.prepareSource ? await this.host.prepareSource(actual, fresh, 'content', runId)
           : content !== undefined ? componentFileContentSource(fresh, content, actual) : undefined
         if (source?.kind !== 'data' || source.implementation?.kind !== 'source') throw new Error('局部增强需要普通 JavaScript/TypeScript 业务模块')
+        const enhancementResources = { ...baseline.model.resources, components: { ...baseline.model.resources.components } }
+        for (const edit of source.componentFiles ?? []) if (edit.type === 'component.files.set' && edit.files)
+          enhancementResources.components[edit.ownerId] = edit.files
         const edits = [...actual?.resourceEdits ?? [], ...source.componentFiles ?? [],
-          ...componentAuthorEnhancementEdits(baseline.model.project, baseline.model.resources, file.binding.instanceId, source.implementation)]
+          ...componentAuthorEnhancementEdits(baseline.model.project, enhancementResources, file.binding.instanceId, source.implementation)]
         const instanceId = file.binding.instanceId
         const id = edits.filter(edit => edit.type === 'implementation.set' && edit.instanceId === instanceId).at(-1)
         const enhancementId = id?.type === 'implementation.set' && id.implementation?.kind === 'source' ? id.implementation.moduleBindings?.['./enhancement'] : undefined
@@ -1378,6 +1403,11 @@ export class ComponentProjectFileCoordinator {
         : this.contentReceipt(runId, input.project, input.path, baseline, file, result, scope)
     } catch (error) {
       if (error instanceof ToolError) throw error
+      if (error instanceof ComponentEnhancementContractError) return failure(error.code, error.message, {
+        commit: 'not_committed', input: raw, diagnostics: [{ level: 'error', code: error.code, stage: error.stage,
+          file: error.file, line: error.line, column: error.column, lineText: error.lineText, message: error.message, repairable: true }],
+        ...(repairContext ? this.repairDetails(runId, repairContext.snapshot, repairContext.file, repairContext.path, repairContext.project) : {}),
+      })
       if (error instanceof z.ZodError) {
         const detail = compactToolInputError(error, { name, input: raw as Record<string, unknown> })
         return { ...detail, data: { ...(detail.data as object), commit: 'not_committed',

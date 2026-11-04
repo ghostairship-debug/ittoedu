@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "semanticVersion": "d3920584f00760053aeca64ed9696a03b7809b82100c47256674f76195d684e7",
+  "semanticVersion": "f0b7af981d3b1532bf01b09e6ffb204cc81e246477dc4e1d736c0e04b4c85243",
   "entries": [
     {
       "id": "artifact.save",
@@ -468,7 +468,7 @@
       "carriers": [
         "component"
       ],
-      "summary": "启动一个复用当前执行引擎的自主子任务，默认沿父任务冻结模型；model 可显式选择已配置连接、模型和参数，由宿主冻结并校验费用授权。子任务自行取材、调用获授权工具、修订并交付候选文件。sources点名已授权来源，默认取当前打开稿及资源；sourceVersion=disk显式选磁盘版。可选target沿已观察project/path及region准备当前目标的源码、必要依赖和API参考，并传frame、局部viewport及相关外围事实；子任务通过上下文inputs中的file.read路径读取冻结副本，纯素材任务可省略target；sharedBrief提供必要共同约定和用户已有费用意愿，role仅为专业偏好，outputs点名相对成果。宿主授予独立候选空间，不提供主文档写权。先返回job，来源准备成功后才有真实childRunId；用job.wait等待、delegate.read回读，返回source直接交project.apply from一次采用同组依赖与当前region，无需逐文件保存或父模型重写长源码。只拆出能独立交付且预计节省关键路径的单元；短小修改或强依赖工作直接完成，不需固定作者数量或角色流水线。原生协作树默认并发上限 10，可在设置调整；超限按原作业排队，不要重复派工。"
+      "summary": "尽早把能独立交付、可与主线重叠的工作交给原生子任务，发出后继续独立主线。默认继承父任务冻结模型；model 可选已配置且获费用授权的模型。goal/outputs 指定目标与相对成果，sharedBrief 给必要共同约定；sources 冻结已授权来源（默认当前稿，sourceVersion=disk 取磁盘），target 可按已观察 project/path/region 准备源码、依赖及局部尺寸，纯素材可省略。子任务只写隔离候选，先返回 job，准备后才有 childRunId。用 job.wait 等待、delegate.read 回读，source 直接交 project.apply from 一次采用依赖，无需父模型重抄源码。单步或强依赖修改直接完成；并发用本次实际容量，排队时不重复派工。"
     },
     {
       "id": "delegate.message",
@@ -1851,6 +1851,29 @@
       "summary": "修改获授权整对象的公开属性。使用 target 句柄，或使用 project.list/read 返回的对象 path；project 可选。复制 A 的颜色或阴影到 B 时优先 properties.appearanceFrom:{target:已观察来源整对象只读句柄,fields:[\"color\",\"shadows\"]}，软件确定性读取指定字段，此例保留正文、字号和位置。properties.appearance 直接修改专业外观，显式字段覆盖来源同名字段；文字阴影 shadows 是对象数组，每项 x/y/blur/color。不需要猜 data.appearance，不补省略项默认值。data/style 保留高级局部路径，数组和正文仍使用该字段完整值。implementation 是实例源码覆盖或 null 恢复默认，不能充当专业类型转换；frame 可局部调位置尺寸。文字范围格式使用 text.format，不能扩大为整对象。"
     },
     {
+      "id": "office.acceptCandidate",
+      "kind": "tool",
+      "label": "office.acceptCandidate",
+      "path": "tools/office.acceptCandidate.json",
+      "scopes": [
+        "slide:surface",
+        "slide:global",
+        "slide:instance",
+        "flow:surface",
+        "flow:global",
+        "flow:instance",
+        "spatial:surface",
+        "spatial:global",
+        "spatial:instance",
+        "program:global",
+        "program:instance"
+      ],
+      "carriers": [
+        "component"
+      ],
+      "summary": "接受本任务已就绪的完整 DOCX/XLSX/PPTX 候选。先 office.inspect 读取原件版本及将修改的原生部件；用 compute.run 等既有工具在冻结输入副本上生成候选，原样传回 source。content.changes 声明目标部件、原部件版本和可选 XML 子树，未声明结构必须保全。软件校验实际差异、关系和选区，合并无关人工草稿，对最终 Excel 重算，并进入共同 History；打开的文件保持未保存。不要另行覆盖原件。冲突或无法证明保全时拒绝。路径声明错误且回执确认未修改时，按当前XML纠正声明后可重试同一ready候选；不得扩大目标范围或把拒绝回执报告为修改成功。"
+    },
+    {
       "id": "office.create",
       "kind": "tool",
       "label": "office.create",
@@ -1917,7 +1940,7 @@
       "carriers": [
         "component"
       ],
-      "summary": "局部修改 Office 内容，保全非目标结构，进入统一撤销历史。已打开的文件修改进入可编辑草稿，是否已写入原件以 saved 回执为准。先 office.inspect：DOCX支持正文、段落和基础样式；XLSX支持单元格/公式及工作表管理，复杂依赖无法安全维护时拒绝；PPTX对象沿用零基slide、shapeId、part/partVersion。chartValue还须沿用chartPart/chartVersion及系列/点index，同步数值缓存和内嵌工作簿；animationTiming只修改inspect标为editable的已有行为时长。软件沿用本次读取的文件版本；不支持的公式保留并报告计算范围。不扩大文件写入授权。"
+      "summary": "局部修改 Office 内容，保全非目标结构，进入统一撤销历史。已打开的文件修改进入可编辑草稿，是否已写入原件以 saved 回执为准。先 office.inspect：DOCX支持正文、段落/字符格式、列表、表格、行内图片和页面设置。图片替代文字使用imageSize的alt，image沿用images[].index；只改alt时width/height沿用该图片的当前毫米值，不要改所在段落文字。XLSX支持单元格/公式及工作表管理，复杂依赖无法安全维护时拒绝；PPTX对象沿用零基slide、shapeId、part/partVersion。chartValue还须沿用chartPart/chartVersion及系列/点index，同步数值缓存和内嵌工作簿；animationTiming只修改inspect标为editable的已有行为时长。软件沿用本次读取的文件版本；不支持的公式保留并报告计算范围。不扩大文件写入授权。"
     },
     {
       "id": "office.inspect",
@@ -1940,7 +1963,7 @@
       "carriers": [
         "component"
       ],
-      "summary": "读取当前 DOCX、XLSX 或 PPTX 的正文、表格、工作表、幻灯片对象、图表和动画。可按 object 读取原生 XML 和依赖。对页眉、工作簿等需要直接定位的结构，可列出包内部件或按部件路径读取。按返回的文件版本、部件版本及对象身份修改。"
+      "summary": "读取当前 DOCX、XLSX 或 PPTX 的共同草稿、表格、工作表、幻灯片对象、图表和动画。仅传path读取内容；列部件用object:{format:\"xlsx\",packageParts:true}，读取单个部件用object:{format:\"xlsx\",packagePart:\"xl/workbook.xml\"}，format须与文件一致。packageParts/packagePart放在object内。按返回的binding.fileVersion、部件版本及对象身份修改；Office修改后的回读继续使用本工具。"
     },
     {
       "id": "presentation.update",
@@ -2032,7 +2055,7 @@
       "carriers": [
         "component"
       ],
-      "summary": "修改已读工程路径，由唯一正式事务提交，可撤销并进入恢复稿，不自动存盘。content/from/edits三选一；edits.old须在当前已读源文唯一命中，全部成功才提交。普通content保留原对象frame、顺序及邻居；style改外观/CSS，redo重做明确范围。insert向页面或容器添加HTML/CSS/SVG，或对象草稿JSON {kind:\"objects\",objects:[{definitionId,data,...}或{builtinKey,data?,...}]}；builtinKey支持guoling.text/formula/shape/table/chart/input并由软件提供专业默认，已有definitionId须配data；身份由软件维护。children为子稿，无frame原生group可用grid/flex及普通CSS，文字随列宽增高。完整程序用entry.html + intent:program.set，后续仍沿同一根实例增改；主Source enhance可追加JS/TS模块；.modules/路径直接局改一个Web作者模块，保留其他模块与组件实现。operations在同工程成批准备已有路径并一次提交；pages+surface.add支持各页首稿。from可直接采用计算或子任务同组来源，软件收齐依赖、资源和已有assetId；局部region/frame/viewport保人工定位。源码实例覆盖只作用当前实例，共享定义作用全部引用。project.json改作品设置，theme.css改主题，body改连续正文，spatial.json改旅程，container.json改容器；按需读取references中的布局/API示例。成功files给后续路径与提交版本，complete区分实际全文和目录；失败保留输入并给局部修复入口，staleSnapshot重读当前稿，unknown先查原操作。 source.imports 用 imports:{源码import名称:已读components共享Source主入口路径或null}连接/解除一个既有共享定义；仅改指定绑定，保留源码、资源与人工字段，真实编译和并发检查随同次事务完成。 project省略时使用本任务当前课件；明确file.create/file.open后接续该课件。显式project可参考或修改另一课，不改变当前课件。"
+      "summary": "修改已读工程路径，由唯一正式事务提交，可撤销并进入恢复稿，不自动存盘。content/from/edits三选一；edits.old须在当前已读源文唯一命中，全部成功才提交。普通content保留原对象frame、顺序及邻居；style改外观/CSS，redo重做明确范围。insert向页面或容器添加HTML/CSS/SVG，或对象草稿JSON {kind:\"objects\",objects:[{definitionId,data,...}或{builtinKey,data?,...}]}；builtinKey支持guoling.text/formula/shape/table/chart/input，仅省略data时生成专业默认；提供的data须是完整正式结构，已有definitionId须配data。草稿frame为{width,height,transform}；常规文字、外观与坐标批量创建用batch内object.insert。身份由软件维护。children为子稿，无frame原生group可用grid/flex及普通CSS，文字随列宽增高。完整程序用entry.html + intent:program.set，后续仍沿同一根实例增改；主Source enhance追加导出函数的JS/TS模块（如export default context=>{}），完整组件用content；.modules/路径直接局改一个Web作者模块，保留其他模块与组件实现。operations在同工程成批准备已有路径并一次提交；pages+surface.add支持各页首稿。from可直接采用计算或子任务同组来源，软件收齐依赖、资源和已有assetId；局部region/frame/viewport保人工定位。源码实例覆盖只作用当前实例，共享定义作用全部引用。project.json改作品设置，theme.css改主题，body改连续正文，spatial.json改旅程，container.json改容器；按需读取references中的布局/API示例。成功files给后续路径与提交版本，complete区分实际全文和目录；失败保留输入并给局部修复入口，staleSnapshot重读当前稿，unknown先查原操作。 source.imports 用 imports:{源码import名称:已读components共享Source主入口路径或null}连接/解除一个既有共享定义；仅改指定绑定，保留源码、资源与人工字段，真实编译和并发检查随同次事务完成。 project省略时使用本任务当前课件；明确file.create/file.open后接续该课件。显式project可参考或修改另一课，不改变当前课件。"
     },
     {
       "id": "project.list",
@@ -2055,7 +2078,7 @@
       "carriers": [
         "component"
       ],
-      "summary": "在需要内容地图时列出当前工程虚拟路径、语义摘要、typed入口与正式frame。已有精确目标可直接project.read，无需先列目录。project可用已读文档/页面/对象/空间关系target限定范围。共享API是单独reference路径，按需读取；Source和原始工作区文件完整可读。nextOffset配原project续读固定目录。 project省略时使用本任务当前课件；明确file.create/file.open后接续该课件。显式project可参考或修改另一课，不改变当前课件。"
+      "summary": "在需要内容地图时列出当前工程虚拟路径、语义摘要、typed入口与正式frame。project.list/read返回的target是所属页面或对象的已观察句柄，可直接供原生工具使用；path继续用于project工具。已有精确目标可直接project.read，无需先列目录。project可用已读文档/页面/对象/空间关系target限定范围。共享API是单独reference路径，按需读取；Source和原始工作区文件完整可读。nextOffset配原project续读固定目录。 project省略时使用本任务当前课件；明确file.create/file.open后接续该课件。显式project可参考或修改另一课，不改变当前课件。"
     },
     {
       "id": "project.read",
@@ -3151,7 +3174,7 @@
       "carriers": [
         "component"
       ],
-      "summary": "应用 course.recipes 实际返回的可深改预置。选择反馈含单选/多选，揭示分步，拖拽匹配/排序，continuous-variable-v1连续变量联动；内容配方在已观察页后创建可编辑页面。static-background-v1/dynamic-background-v1仅添加单份全局底层，不新建页，可选current/include/exclude/all范围、图像/颜色/运动强度与内容联动，不抢前景输入。软件装配正式组件、配置、依赖和身份，一次撤销；需要整课写入授权。"
+      "summary": "应用 course.recipes 实际返回的可深改预置。选择反馈、分步揭示、拖拽分类/匹配/排序、continuous-variable-v1连续变量可用placement=current-page插入已观察基础演示/空间页：独立题干和完整可编辑互动Source，保留旧对象、页面及布局；可给x/y/width/height组合区域。省略placement仍在原页后新建配方页。static-background-v1/dynamic-background-v1保持添加单份全局底层，不新建页，省略placement，用slots.scope选择current/include/exclude/all范围。软件装配组件、依赖和身份，一次撤销；局部插入需页面写授权，新增共享状态、新页及全局背景仍需整课授权。"
     },
     {
       "id": "surface.remix",
@@ -3508,6 +3531,7 @@
     "tools/object.place.json",
     "tools/object.structure.json",
     "tools/object.update.json",
+    "tools/office.acceptCandidate.json",
     "tools/office.create.json",
     "tools/office.deepEdit.json",
     "tools/office.edit.json",

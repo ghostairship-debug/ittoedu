@@ -33,7 +33,12 @@ export const objectLayoutInputSchema = z.object({ targets: z.array(semanticId).m
 ]) }).strict()
 export const teacherEnsureInputSchema = z.object({target:semanticId,placement:z.enum(['global','content']).optional(),presentation:z.enum(['console','directory','top','side','progress']).optional()}).strict()
 export const surfaceRecipeInputSchema = z.object({ target: semanticId, recipeId: z.enum(RECIPE_CATALOG.map(recipe => recipe.id)),
-  slots: z.record(z.string(), z.string()), accentTokenId: semanticId.optional() }).strict()
+  slots: z.record(z.string(), z.string()), accentTokenId: semanticId.optional(),
+  placement: z.enum(['new-page', 'current-page']).optional().describe('内容配方省略或new-page时新建页；current-page把独立题干与完整互动插入当前基础演示/空间页，保留已有内容，仅支持选择、揭示、分类排序、连续变量。背景必须省略placement，适用范围用slots.scope。'),
+  x: z.number().finite().optional(), y: z.number().finite().optional(),
+  width: z.number().finite().positive().optional().describe('current-page的题干与互动组合区域宽度；省略用页面比例默认。'),
+  height: z.number().finite().positive().optional().describe('current-page的题干与互动组合区域高度；x/y是区域左上角，省略沿已有插入默认。'),
+}).strict()
 export const courseProductivityInputSchema = z.object({ target: semanticId, request: z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('text'), scope: z.enum(['page', 'surface', 'course']), find: z.string().min(1), replacement: z.string() }).strict(),
   z.object({ kind: z.literal('color'), scope: z.enum(['page', 'surface', 'course']), tokenId: semanticId,
@@ -49,7 +54,7 @@ const objectInsertOptionsSchema = z.object({ kind: z.enum(['text', 'formula', 's
   text: z.string().optional(), shapeType: shapeDataSchema.shape.shapeType.optional(), chartType: z.enum(['bar', 'line', 'area', 'pie', 'donut']).optional(),
   table: tableContentInputSchema.optional().describe('表格的完整可见文字矩阵 {rows:[[...]],headerRowCount?}；软件分配行列/单元格身份，仅 kind=table 使用。'),
   chart: chartTableDataSchema.optional().describe('图表分类与系列数值；软件分配分类、系列和点身份，仅 kind=chart 使用。'),
-  appearance: professionalAppearanceInputSchema.optional().describe('可选初始专业外观，和 object.update 的 appearance 同义；只覆盖提供字段，省略时保留人工插入默认。文字/公式支持 fontSize、color、bold、lineHeight、shadows 等；图形、表格、图表使用其公开专业 style 字段，图形使用 fillColor、borderColor 等实际字段。input 当前不支持 appearance。'),
+  appearance: professionalAppearanceInputSchema.optional().describe('可选初始专业外观，字段与 object.update 的 appearance 相同；只覆盖提供字段，省略时保留人工插入默认。新建文字、公式、图表提供 backgroundColor 且省略 backgroundOpacity 时按 1 显示背景，显式 0 保持透明；既有对象编辑不改变未提供的不透明度。文字/公式支持 fontSize、color、bold、lineHeight、shadows 等；图形、表格、图表使用其公开专业 style 字段，图形使用 fillColor、borderColor 等实际字段。input 当前不支持 appearance。'),
   x: z.number().finite().optional(), y: z.number().finite().optional(), width: z.number().positive().optional(), height: z.number().positive().optional(),
   center: z.object({ x: z.number().finite(), y: z.number().finite() }).strict().optional(), index: z.number().int().nonnegative().optional(),
   after: semanticId.optional().describe('同一插入容器内已观察的整对象句柄，在该对象之后插入。'),

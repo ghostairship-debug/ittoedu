@@ -87,7 +87,7 @@ function contentRealmBridge(nonce: string, fragmentBox: { navigationBinder: type
       else await mounted.suspend?.()
     }).catch(error => {
       if (active) send({ type: 'event.emit', name: 'component.diagnostic', value: { instanceId: instance.id,
-        message: `组件局部暂停／恢复失败：${error instanceof Error ? error.message : String(error)}；原实例仍保留` } })
+        severity: 'error', message: `组件局部暂停／恢复失败：${error instanceof Error ? error.message : String(error)}；原实例仍保留` } })
     })
     return activityTail
   }
@@ -291,7 +291,20 @@ function contentRealmBridge(nonce: string, fragmentBox: { navigationBinder: type
     })
   }
   installInput()
-  const nativeDiagnostics: string[] = []
+  const nativeDiagnostics: Array<{ message: string; severity?: 'error' }> = []
+  const reportRuntimeDiagnostic = (message: string, severity?: 'error') => {
+    if (active) send({ type: 'event.emit', name: 'component.diagnostic', value: { instanceId: instance.id, ...(severity ? { severity } : {}), message } })
+    else nativeDiagnostics.push({ message, ...(severity ? { severity } : {}) })
+  }
+  const runtimeError = (event: Event) => reportRuntimeDiagnostic(event instanceof ErrorEvent
+    ? `组件脚本错误：${event.message}；原源码已保留` : '组件文档资源加载失败；原源码和其余内容已保留', 'error')
+  const runtimeRejection = (event: PromiseRejectionEvent) => reportRuntimeDiagnostic(`组件程序错误：${String(event.reason)}；原源码已保留`, 'error')
+  const removeRuntimeDiagnostics = () => { window.removeEventListener('error', runtimeError, true); window.removeEventListener('unhandledrejection', runtimeRejection) }
+  const installRuntimeDiagnostics = () => {
+    window.addEventListener('error', runtimeError, true); window.addEventListener('unhandledrejection', runtimeRejection)
+    cleanups.add(removeRuntimeDiagnostics)
+  }
+  installRuntimeDiagnostics()
   const adoptDocument = (next: NonNullable<typeof authoredDocument>) => {
     if (next.resourceLease && next.resourceLease !== resourceLease) {
       // Source can request a parser document after preparation. Its asset URLs
@@ -306,16 +319,11 @@ function contentRealmBridge(nonce: string, fragmentBox: { navigationBinder: type
     installInput()
     document.head.append(courseStyle)
     if (sourceStyle) document.head.append(sourceStyle)
-    const report = (message: string) => {
-      if (active) send({ type: 'event.emit', name: 'component.diagnostic', value: { instanceId: instance.id, message } })
-      else nativeDiagnostics.push(message)
-    }
-    const offDiagnostic = authoredDocument.onDiagnostic?.(report)
+    const offDiagnostic = authoredDocument.onDiagnostic?.(reportRuntimeDiagnostic)
     if (offDiagnostic) cleanups.add(offDiagnostic)
-    const error = (event: Event) => report(event instanceof ErrorEvent ? `HTML脚本错误：${event.message}；原源码已保留` : 'HTML文档资源加载失败；原源码和其余内容已保留')
-    const rejection = (event: PromiseRejectionEvent) => report(`HTML程序错误：${String(event.reason)}；原源码已保留`)
-    window.addEventListener('error', error, true); window.addEventListener('unhandledrejection', rejection)
-    cleanups.add(() => { window.removeEventListener('error', error, true); window.removeEventListener('unhandledrejection', rejection) })
+    // document.open clears window listeners; reattach the same generation's
+    // handlers without treating Web documents as the only executable Source.
+    installRuntimeDiagnostics()
   }
   if (authoredDocument) adoptDocument(authoredDocument)
   const subscribe = (kind: string, name: string, listener: (value: unknown) => void) => {
@@ -480,7 +488,7 @@ function contentRealmBridge(nonce: string, fragmentBox: { navigationBinder: type
         states = message.state as Record<string, JsonValue>; targets = message.targets as RuntimeTargetSnapshot[]
         controller = new AbortController(); active = true
         setActivity(message.activity)
-        for (const message of nativeDiagnostics.splice(0)) send({ type: 'event.emit', name: 'component.diagnostic', value: { instanceId: instance.id, message } })
+        for (const diagnostic of nativeDiagnostics.splice(0)) send({ type: 'event.emit', name: 'component.diagnostic', value: { instanceId: instance.id, ...diagnostic } })
         teacher = message.teacher as typeof teacher
         interaction = message.interaction as typeof interaction
         const progress: ComponentProgressPort | undefined = message.progress ? {

@@ -8,7 +8,10 @@ function valueAt(input: unknown, path: readonly PropertyKey[]): unknown {
 /** Prefer errors in supplied fields over an unrelated union branch's missing fields. */
 function localIssues(issues: readonly z.ZodIssue[], input: unknown, prefix: PropertyKey[] = []): z.ZodIssue[] {
   const cost = (issues: z.ZodIssue[]) => issues.reduce((sum, issue) => sum + (issue.code === 'unrecognized_keys' ? issue.keys.length * 2
-    : valueAt(input, issue.path) === undefined ? 3 : issue.code === 'invalid_value' ? 4 : 1), 0)
+    : valueAt(input, issue.path) === undefined ? 3
+      // A mismatched literal helps distinguish union shapes. A supplied enum
+      // error belongs to that shape and should beat an unrelated missing field.
+      : issue.code === 'invalid_value' && issue.values.length === 1 ? 4 : 1), 0)
   return issues.flatMap(issue => {
     const path = [...prefix, ...issue.path]
     if (issue.code !== 'invalid_union' || !issue.errors.length) return [{ ...issue, path }]

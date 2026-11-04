@@ -2,7 +2,7 @@ import { _electron as electron, expect, type ElectronApplication, type Page, typ
 import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { BACKGROUND_E2E_ENV } from '../../../src/main/windowVisibility'
-import { oauthLunaLaunch, type LunaAcceptanceEffort } from './oauthLunaLaunch'
+import { oauthLunaLaunch, type LunaAcceptanceEffort, type LunaAcceptanceConcurrency } from './oauthLunaLaunch'
 
 const root = resolve(__dirname, '../../..')
 const oauthApplications = new WeakSet<ElectronApplication>()
@@ -14,12 +14,12 @@ export function m20Fixture() {
   return { directory, workspace, profile: join(directory, 'profile') }
 }
 
-export async function launchM20(fixture: ReturnType<typeof m20Fixture>, options?: { visible?: boolean; oauthEffort?: LunaAcceptanceEffort }) {
+export async function launchM20(fixture: ReturnType<typeof m20Fixture>, options?: { visible?: boolean; oauthEffort?: LunaAcceptanceEffort; oauthNativeConcurrency?: LunaAcceptanceConcurrency }) {
   const packagedPath = process.env.COURSEWARE_E2E_PACKAGED_EXECUTABLE?.trim()
   const executablePath = packagedPath ? resolve(packagedPath) : undefined
   if (executablePath && !existsSync(executablePath)) throw new Error(`Packaged executable does not exist: ${executablePath}`)
   if (executablePath && options?.oauthEffort) throw new Error('OAuth owner bootstrap is a source acceptance setup; packaged UI must use the ordinary executable launch')
-  const oauth = options?.oauthEffort ? oauthLunaLaunch(root, fixture.directory, fixture.profile, options.oauthEffort) : undefined
+  const oauth = options?.oauthEffort ? oauthLunaLaunch(root, fixture.directory, fixture.profile, options.oauthEffort, options.oauthNativeConcurrency) : undefined
   const env = Object.fromEntries(Object.entries(process.env)
     .filter((entry): entry is [string, string] => typeof entry[1] === 'string'))
   // Packaged acceptance runs on-screen; an off-screen Windows compositor can

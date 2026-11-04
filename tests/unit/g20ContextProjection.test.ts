@@ -2,7 +2,7 @@
 import { expect, it, vi } from 'vitest'
 import { createHash } from 'node:crypto'
 import type { ModelChatMessage } from '../../src/shared/workbench/modelProvider'
-import { contextMessageId, contextSourceIndex, projectExecutionContext, initialHistorySources, ContextProjectionMetadata } from '../../src/main/workbench/execution/ExecutionContextProjection'
+import { contextMessageId, contextSourceIndex, projectExecutionContext, initialHistorySources, ContextProjectionMetadata, projectCurrentToolResult } from '../../src/main/workbench/execution/ExecutionContextProjection'
 import { contextReadSchema, readContextMessage } from '../../src/main/workbench/execution/ContextReadTool'
 import { modelToolWireName } from '../../src/main/workbench/providers/OpenAIChatProvider'
 import { CHATGPT_RESPONSES_BASE_URL, serializeChatGPTResponsesRequest } from '../../src/main/workbench/providers/ChatGPTResponsesProvider'
@@ -10,6 +10,32 @@ import type { ModelSelection } from '../../src/shared/workbench/modelProvider'
 const pixels = (id: number) => `data:image/png;base64,${Buffer.from(`purpose-created-image-${id}`).toString('base64')}`
 const picture = (id: number): ModelChatMessage => ({ role: 'user', content: [{ type: 'text', text: `capture ${id}` }, { type: 'image_url', image_url: { url: pixels(id) } }] })
 const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex')
+
+it('projects catalog discovery as a source-backed delta while retaining current outcomes and full original receipts', () => {
+  const available = [
+    { family: 'layout', description: '布局合同与真实工具。'.repeat(80), count: 12 },
+    { family: 'jobs', description: '独立协作及实际作业状态。'.repeat(80), count: 8 },
+  ]
+  const first = { callId: 'first', call: { name: 'tools.load', input: { names: ['object.layout', 'not.a.tool'] } },
+    result: { kind: 'read' as const, data: { loaded: [], tools: [{ name: 'object.layout' }],
+      unavailable: [{ name: 'not.a.tool', code: 'unknown-tool' }], available } } }
+  const repeat = { ...structuredClone(first), callId: 'repeat' }
+  const changed = { callId: 'changed', call: { name: 'tools.load', input: { families: ['layout'], names: ['delegate.agent'] } },
+    result: { kind: 'read' as const, data: { loaded: ['layout'], tools: [],
+      unavailable: [{ name: 'delegate.agent', code: 'service-unavailable' }],
+      available: [{ ...available[0]!, description: '更新后的实际布局合同', count: 13 }] } } }
+  const records = [first, repeat, changed], originals = structuredClone(records)
+  const project = (tool: typeof records[number]) => projectCurrentToolResult(tool, records, `run:r:tool:${tool.callId}`)!
+  expect(project(first)).toMatchObject({ kind: 'read', data: { ...first.result.data, available: [available[0]],
+    catalogSource: { sourceId: 'run:r:tool:first', read: { tool: 'context.read', input: { sourceId: 'run:r:tool:first' } } } } })
+  expect(project(repeat)).toMatchObject({ kind: 'read', data: { ...repeat.result.data, available: [],
+    availableFamilies: [{ family: 'layout', count: 12 }, { family: 'jobs', count: 8 }] } })
+  expect(project(changed)).toMatchObject({ kind: 'read', data: { ...changed.result.data, unavailableFamilies: ['jobs'] } })
+  expect(JSON.stringify(project(repeat)).length).toBeLessThan(JSON.stringify(repeat.result).length / 3)
+  expect(records).toEqual(originals)
+  const failure = { ...first, result: { kind: 'error' as const, code: 'unknown', message: '原始错误' } }
+  expect(projectCurrentToolResult(failure, [failure], 'run:r:tool:failed')).toEqual(failure.result)
+})
 
 it('reuses immutable receipt and image metadata without retaining old projection policy', () => {
   const urls = [0, 1, 2].map(index => `data:image/png;base64,${String(index).repeat(30_000)}`)

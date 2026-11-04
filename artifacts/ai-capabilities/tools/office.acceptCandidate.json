@@ -1,0 +1,140 @@
+{
+  "description": "接受本任务已就绪的完整 DOCX/XLSX/PPTX 候选。先 office.inspect 读取原件版本及将修改的原生部件；用 compute.run 等既有工具在冻结输入副本上生成候选，原样传回 source。content.changes 声明目标部件、原部件版本和可选 XML 子树，未声明结构必须保全。软件校验实际差异、关系和选区，合并无关人工草稿，对最终 Excel 重算，并进入共同 History；打开的文件保持未保存。不要另行覆盖原件。冲突或无法证明保全时拒绝。路径声明错误且回执确认未修改时，按当前XML纠正声明后可重试同一ready候选；不得扩大目标范围或把拒绝回执报告为修改成功。",
+  "inputSchema": {
+    "$defs": {
+      "__schema0": {
+        "type": "boolean"
+      },
+      "__schema1": {
+        "additionalProperties": false,
+        "properties": {
+          "part": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "partVersion": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/__schema2"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "沿用 office.inspect 原生部件的版本；仅新增部件使用 null。"
+          },
+          "paths": {
+            "$ref": "#/$defs/__schema3",
+            "description": "允许改变的现有 XML 子树，路径相对于部件根元素：第一步是根的直接子级，不包含根本身。例如 word/comments.xml 的首条批注为 [[{\"name\":\"w:comment\",\"index\":0}]]，不要先写 w:comments。整部件修改省略 paths 或写 paths:[[]]；paths:[] 无效。范围外内容必须保全。"
+          }
+        },
+        "required": [
+          "part",
+          "partVersion"
+        ],
+        "type": "object"
+      },
+      "__schema2": {
+        "pattern": "^[a-f0-9]{64}$",
+        "type": "string"
+      },
+      "__schema3": {
+        "items": {
+          "$ref": "#/$defs/__schema4"
+        },
+        "minItems": 1,
+        "type": "array"
+      },
+      "__schema4": {
+        "items": {
+          "additionalProperties": false,
+          "properties": {
+            "index": {
+              "$ref": "#/$defs/__schema5",
+              "default": 0,
+              "description": "同命名空间且同名的直接子级中的零基序号"
+            },
+            "name": {
+              "description": "原生 XML 直接子级的限定名称，沿用读取时的命名空间前缀",
+              "pattern": "^(?:[a-zA-Z_][a-zA-Z_0-9.-]*:)?[a-zA-Z_][a-zA-Z_0-9.-]*$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "name"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "__schema5": {
+        "maximum": 9007199254740991,
+        "minimum": 0,
+        "type": "integer"
+      }
+    },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "properties": {
+      "content": {
+        "additionalProperties": false,
+        "properties": {
+          "changes": {
+            "items": {
+              "$ref": "#/$defs/__schema1"
+            },
+            "minItems": 1,
+            "type": "array"
+          },
+          "format": {
+            "enum": [
+              "docx",
+              "xlsx",
+              "pptx"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "format",
+          "changes"
+        ],
+        "type": "object"
+      },
+      "expectedVersion": {
+        "maxLength": 256,
+        "minLength": 1,
+        "type": "string"
+      },
+      "onlySelection": {
+        "$ref": "#/$defs/__schema0",
+        "description": "用户明确要求只改选区时设为 true。"
+      },
+      "path": {
+        "maxLength": 32767,
+        "minLength": 1,
+        "type": "string"
+      },
+      "source": {
+        "description": "原样采用本任务 compute/local/delegate 返回的 ready 成果 source；不能提供磁盘路径或自行拼接身份。",
+        "minLength": 1,
+        "type": "string"
+      }
+    },
+    "required": [
+      "path",
+      "expectedVersion",
+      "source",
+      "content"
+    ],
+    "type": "object"
+  },
+  "invocation": "静态目录只说明已登记接口；当前运行是否可调用、文档范围、写权限、短句柄和服务配置，以宿主本轮发现与实际回执为准。",
+  "manual": {
+    "group": "edit",
+    "label": "office.acceptCandidate",
+    "targetKinds": []
+  },
+  "name": "office.acceptCandidate",
+  "version": 1
+}

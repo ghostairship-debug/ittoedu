@@ -90,6 +90,8 @@ export interface HostToolServices {
   }
   delegation?: {
     availability(): { ready: boolean; reason: string }
+    /** The native Engine route is independent of legacy local/Codex availability. */
+    nativeAvailable?(): boolean
     localAvailability?(): Promise<{ available: boolean; reason?: string }>
     models?(runId: string): unknown | Promise<unknown>
     prepareLocal?(input: { runId: string; jobId: string; taskId: string; intent: LocalToolRunIntent } & HostTaskSourcePreparation): Promise<LocalToolRunPreview>
@@ -371,6 +373,7 @@ export class HostToolCoordinator {
       viewActions: !!(this.services.observations?.actionIdentity && this.services.observations.click && this.services.observations.input),
       projectFiles: !!this.services.projectFiles, jobs: !!this.services.jobs,
       compute: !!this.services.compute, delegation: !!this.services.delegation, web: !!this.services.web,
+      nativeDelegation: !!this.services.delegation?.startNative && (this.services.delegation.nativeAvailable?.() ?? true),
       localTools: !!this.services.delegation?.prepareLocal && this.localToolsAvailable !== false,
       mcp: !!this.services.mcp, media: !!this.services.media, openImages: !!this.services.openImages, assetLibrary: !!this.services.assetLibrary }
   }

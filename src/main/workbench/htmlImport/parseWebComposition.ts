@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { parse, type DefaultTreeAdapterTypes } from 'parse5'
 import { parse as parseJavaScript } from 'acorn'
-import { z } from 'zod'
+import { chartExpressionSchema } from '../../../components/chart/data'
 import { createChartNode } from '../../../core/tools/nativeNodeFactories'
 import { nativeElementContentSchema } from '../../../shared/contracts/course-project-v9/schema'
 import { documentContentSchema } from '../../../shared/document/content'
@@ -135,14 +135,6 @@ function programReason(nodes: readonly HtmlNode[], isolateEmbeddedDocuments = fa
   }
   return undefined
 }
-
-const chartExpressionSchema = z.object({
-  chartType: z.enum(['bar', 'line', 'area', 'pie', 'donut']).optional(),
-  title: z.string().optional(),
-  categories: z.array(z.string()).min(1),
-  series: z.array(z.object({ name: z.string(), color: z.string().optional(), values: z.array(z.number().finite()) }).strict()).min(1),
-  style: z.record(z.string(), z.unknown()).optional(),
-}).strict()
 
 /** The short chart expression contains data, never category/series/point bookkeeping. */
 function chartContent(value: unknown, allocateId: () => string) {

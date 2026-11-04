@@ -62,6 +62,7 @@ async function fixture(provider: ModelProvider, resolveSelection?: ConstructorPa
       return { source, name: file.name, bytes: file.bytes, mimeType: 'text/plain', version: 'fixture-source-v1' }
     })) },
     delegation: { availability: () => ({ ready: false, reason: 'No Codex model calls in this fixture' }),
+      nativeAvailable: () => delegation.nativeAvailable(),
       startManaged: input => delegation.startManaged(input), startNative: input => delegation.startNative(input),
       resumeNative: input => delegation.resumeNative(input), message: (...args) => delegation.message(...args),
       readArtifact: (...args) => delegation.readArtifact(...args), cancel: (...args) => delegation.cancel(...args), cancelRun: runId => delegation.cancelRun(runId) },
@@ -93,6 +94,8 @@ it('uses the same Engine for a complete tool loop, source reading, revision, sea
   let childTurns = 0, job = '', parentRunId = '', childRunId = ''
   const provider: ModelProvider = { async *stream(request) {
     expect(request.selection).toEqual(selection)
+    expect(request.tools?.some(tool => tool.name === 'delegate.agent')).toBe(true)
+    expect(body(request)).toContain('"maxConcurrentNative":2')
     if (childRequest(request)) {
       expect(body(request)).not.toContain('PRIVATE_PARENT_HISTORY_MUST_NOT_BE_FORKED')
       const parentJob = /"replyToParentJob":"([^"]+)"/.exec(body(request))?.[1]
@@ -129,7 +132,7 @@ it('uses the same Engine for a complete tool loop, source reading, revision, sea
   } }
   const h = await fixture(provider)
   const opened = await h.engine.start({ conversationId: 'parent-conversation', taskId: 'parent-task', instruction: '父任务：创作并保存成果',
-    selection, permission: 'workspace', workspaceRoot: h.workspaceRoot, documents: [],
+    selection, permission: 'workspace', workspaceRoot: h.workspaceRoot, documents: [], nativeConcurrencyLimit: 2,
     context: [{ role: 'assistant', content: 'PRIVATE_PARENT_HISTORY_MUST_NOT_BE_FORKED' }] }, undefined,
   async record => { parentRunId = record.runId })
   const parent = await h.engine.wait(opened.runId), child = await h.engine.read(childRunId)

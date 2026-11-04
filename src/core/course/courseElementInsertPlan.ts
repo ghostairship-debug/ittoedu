@@ -59,7 +59,12 @@ export function planCourseElementInsertion(project: CourseProjectV10, request: C
     working = applyComponentOperation(working, captureComponentOperation(working, prepared.edits, [], { deferTextRelationships: true }))
     const insertedTarget = { surfaceId, instanceId: prepared.instanceIds[0]!, stateId: request.stateId }
     if (request.appearance !== undefined) {
-      const appearance = componentAppearanceEdits(working, insertedTarget, request.appearance)
+      // A supplied initial background is visible unless its opacity is explicitly chosen.
+      // Keep transparent insertion defaults and all existing-object edits unchanged.
+      const initialAppearance = ['text', 'formula', 'chart'].includes(request.kind)
+        && Object.hasOwn(request.appearance, 'backgroundColor') && !Object.hasOwn(request.appearance, 'backgroundOpacity')
+        ? { ...request.appearance, backgroundOpacity: 1 } : request.appearance
+      const appearance = componentAppearanceEdits(working, insertedTarget, initialAppearance)
       append(appearance)
       if (appearance.length && request.click) working = applyComponentOperation(working, captureComponentOperation(working, appearance, [], { deferTextRelationships: true }))
     }

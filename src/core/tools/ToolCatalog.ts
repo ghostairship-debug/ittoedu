@@ -121,9 +121,9 @@ export const canonicalMutationTools = [
     inputSchema: surfaceDuplicateInputSchema, manual: { label: '复制页面', group: 'edit', targetKinds: ['course-surface'] } },
   { capability: 'write', effect: 'document-edit', family: 'navigation', supports: context => hasRunWrite(context, ['document'], 'course-v10'), targets: handleToolTarget,
     handler: (context, input) => context.mutate({ name: 'surface.duplicate', input }) }),
-  registerCanonical({ name: 'surface.recipe', description: '应用 course.recipes 实际返回的可深改预置。选择反馈含单选/多选，揭示分步，拖拽匹配/排序，continuous-variable-v1连续变量联动；内容配方在已观察页后创建可编辑页面。static-background-v1/dynamic-background-v1仅添加单份全局底层，不新建页，可选current/include/exclude/all范围、图像/颜色/运动强度与内容联动，不抢前景输入。软件装配正式组件、配置、依赖和身份，一次撤销；需要整课写入授权。',
+  registerCanonical({ name: 'surface.recipe', description: '应用 course.recipes 实际返回的可深改预置。选择反馈、分步揭示、拖拽分类/匹配/排序、continuous-variable-v1连续变量可用placement=current-page插入已观察基础演示/空间页：独立题干和完整可编辑互动Source，保留旧对象、页面及布局；可给x/y/width/height组合区域。省略placement仍在原页后新建配方页。static-background-v1/dynamic-background-v1保持添加单份全局底层，不新建页，省略placement，用slots.scope选择current/include/exclude/all范围。软件装配组件、依赖和身份，一次撤销；局部插入需页面写授权，新增共享状态、新页及全局背景仍需整课授权。',
     inputSchema: surfaceRecipeInputSchema, manual: { label: '应用互动预置', group: 'edit', targetKinds: ['course-surface'] } },
-  { capability: 'write', effect: 'document-edit', family: 'content', supports: context => hasRunWrite(context, ['document'], 'course-v10'), targets: handleToolTarget,
+  { capability: 'write', effect: 'document-edit', family: 'content', supports: context => hasRunWrite(context, ['course-surface'], 'course-v10'), targets: handleToolTarget,
     handler: (context, input) => context.mutate({ name: 'surface.recipe', input }) }),
   registerCanonical({ name: 'course.productivity', description: '按普通查找替换或项目颜色意图修改内容，软件扫描并复用人工批量编辑算法；无需逐字段生成补丁。target 是已观察页面；page 只改本页，surface 包含全局层，course 扫描整课。后两种范围需要整课授权。',
     inputSchema: courseProductivityInputSchema, manual: { label: '批量内容与颜色', group: 'edit', targetKinds: ['course-surface'] } },
@@ -214,7 +214,7 @@ export const toolFamilyDescriptions: Record<ToolFamily, string> = {
 export function describeToolFamily(family: ToolFamily, allowedNames: readonly string[], _scopes: readonly RunToolScope[] = []): string {
   const names = allowedNames.filter(name => toolRegistration(name)?.family === family)
   const collaboration = family === 'jobs' && names.includes('delegate.agent')
-    ? ' 可独立交付、只需少量共同约定的创作单元可用 delegate.agent 并行；子任务在隔离副本产出，父任务审阅封存成果后采用。短小修改或相互强依赖的工作直接完成，无需固定作者数量。' : ''
+    ? ' 能独立交付、可与主线重叠的工作优先尽早用 delegate.agent；父任务继续独立主线并审阅采用封存成果。单步或强依赖修改直接完成。' : ''
   return `${toolFamilyDescriptions[family]}。可用工具：${names.join('、')}。${collaboration}具体参数见已加载的工具定义，所需正文、Source与共享API可直接按实际路径读取。`
 }
 export function familyOfTool(name: string): ToolFamily | null { return toolRegistration(name)?.family ?? null }

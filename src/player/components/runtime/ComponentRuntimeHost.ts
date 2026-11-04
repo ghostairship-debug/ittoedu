@@ -6,6 +6,7 @@ import type {
   ComponentRuntimeContext, ComponentLayoutPort,
 } from '../../../shared/contracts/component-platform'
 import type { WebModuleGraph } from '../../../components/web/moduleGraph'
+import type { ComponentRuntimeIssue, ComponentRuntimeObservation } from '../../../shared/componentRuntimeObservation'
 
 export type ComponentRuntimePorts = Pick<ComponentRuntimeScope, 'target' | 'events' | 'state' | 'measure' | 'progress'>
 
@@ -15,6 +16,7 @@ export interface ComponentRuntimeCapabilities {
   generation?: number
   document?: 'web'
   html?: string
+  projection?: ComponentRuntimeObservation
 }
 
 export interface ComponentRuntimeNavigationPort {
@@ -53,7 +55,7 @@ export interface ComponentRuntimeHostOptions {
   /** A carrier may materialize compact delivery data through its existing reader. */
   documentHtml?(instance: ComponentInstance): string | undefined
   capabilitiesChanged?(runScopeId: string, instanceId: string): void
-  reportError?(error: unknown, phase: 'prepare' | 'update' | 'dispose', runScopeId: string, instanceId: string): void
+  reportError?(error: unknown, phase: 'prepare' | 'update' | 'dispose', runScopeId: string, instanceId: string, issue?: ComponentRuntimeIssue): void
 }
 
 export interface ComponentRuntimeRequest {
@@ -76,6 +78,9 @@ export interface ComponentRuntimeHandle {
 }
 
 interface RuntimeRecord extends ComponentRuntimeHandle {
+  inputId: number
+  localIssues: Map<string, ComponentRuntimeIssue>
+  updateFailed?: boolean
   mount?: Promise<MountedComponent | null>
   mounted?: MountedComponent
   request: ComponentRuntimeRequest
@@ -105,6 +110,8 @@ interface RuntimeSlot {
   retiring: Promise<void>
   signatureInput?: { metadata: string; source?: string; html?: string; signature: string }
   queuedRequest?: ComponentRuntimeRequest
+  input?: { id: number; request: ComponentRuntimeRequest; signature: string }
+  failure?: ComponentRuntimeIssue
 }
 
 function webSource(request: ComponentRuntimeRequest, preparing = true, sourceWeb = false): unknown {
@@ -175,19 +182,44 @@ function requestSignature(request: ComponentRuntimeRequest, slot: RuntimeSlot): 
 export class ComponentRuntimeHost {
   private readonly scopes = new Map<string, Map<string, RuntimeSlot>>()
   private generation = 0
+  private inputSequence = 0
+  private readonly requestInputs = new WeakMap<ComponentRuntimeRequest, number>()
 
   constructor(private readonly options: ComponentRuntimeHostOptions) {}
 
   capabilities(runScopeId: string, instanceId: string): ComponentRuntimeCapabilities {
     const slot = this.scopes.get(runScopeId)?.get(instanceId)
     const active = slot?.active
+    const projection = this.projection(runScopeId, instanceId)
     // Preparation may retain the current executable generation. Its capability
     // remains factual until that generation is actually retired.
-    if (active?.scope.isActive()) return { status: slot?.preparing ? 'preparing' : 'ready', generation: active.scope.generation,
+    if (active?.scope.isActive()) return { status: slot?.preparing ? 'preparing' : 'ready', generation: active.scope.generation, projection,
       ...(active.webDocument ? { document: 'web', html: this.documentHtml(active.request.instance) } : {}) }
-    if (slot?.preparing) return { status: 'preparing', generation: slot.preparing.record?.scope.generation,
+    if (slot?.preparing) return { status: 'preparing', generation: slot.preparing.record?.scope.generation, projection,
       html: this.documentHtml(slot.preparing.request.instance) }
-    return { status: slot?.failed ? 'failed' : 'unprepared' }
+    return { status: slot?.failed ? 'failed' : 'unprepared', ...(projection ? { projection } : {}) }
+  }
+
+  projection(runScopeId: string, instanceId: string): ComponentRuntimeObservation | undefined {
+    const slot = this.scopes.get(runScopeId)?.get(instanceId)
+    if (!slot?.input) return undefined
+    const active = slot.active?.scope.isActive() ? slot.active : undefined
+    const issues = [...(slot.failure ? [slot.failure] : []), ...active?.localIssues.values() ?? []].map(issue => ({ ...issue }))
+    return { runScopeId, instanceId, inputId: slot.input.id,
+      ...(active ? { appliedInputId: active.inputId, generation: active.scope.generation } : {}),
+      status: slot.failed || slot.failure ? 'failed' : issues.length ? 'partial'
+        : active?.inputId === slot.input.id ? 'applied' : 'pending', issues }
+  }
+
+  observations(runScopeId: string): ComponentRuntimeObservation[] {
+    return [...this.scopes.get(runScopeId)?.keys() ?? []].flatMap(id => this.projection(runScopeId, id) ?? [])
+  }
+
+  private applied(record: RuntimeRecord, request: ComponentRuntimeRequest): void {
+    record.inputId = this.requestInputs.get(request) ?? record.inputId
+    const slot = this.scopes.get(request.runScopeId)?.get(request.instance.id)
+    if (slot?.input?.id === record.inputId) { slot.failure = undefined; slot.failed = false }
+    this.notifyCapabilities(request)
   }
 
   private documentHtml(instance: ComponentInstance): string | undefined {
@@ -218,6 +250,13 @@ export class ComponentRuntimeHost {
       instances.set(request.instance.id, slot)
     }
     const signature = requestSignature(request, slot)
+    const priorInput = slot.input
+    const sameInput = priorInput?.signature === signature && (priorInput.request.instance === request.instance
+      || sameContentFields(priorInput.request.instance, request.instance)
+      || contentSignature(priorInput.request.instance) === contentSignature(request.instance))
+    const inputId = sameInput ? priorInput!.id : ++this.inputSequence
+    slot.input = { id: inputId, request, signature }; this.requestInputs.set(request, inputId)
+    if (!sameInput) slot.failure = undefined
     const previous = slot.active
     // Known permissions/bindings/root changes revoke immediately, even before preparation settles.
     if (previous && (environmentIdentity(previous.request) !== environmentIdentity(request) || previous.request.root !== request.root)) {
@@ -239,7 +278,8 @@ export class ComponentRuntimeHost {
       // Exact duplicate observations cannot invoke update in the original
       // content comparison either. Share their wait instead of adding another
       // link to the active queue; distinct author updates remain ordered.
-      if ((slot.queuedRequest ?? active.request).instance === request.instance) return active.updates.then(() => active.scope.isActive() ? active : null)
+      if (!active.updateFailed && active.inputId === inputId && (slot.queuedRequest ?? active.request).instance === request.instance)
+        return active.updates.then(() => active.scope.isActive() ? active : null)
       slot.queuedRequest = request
       // A failed update is reported to its caller without poisoning subsequent corrected data.
       active.updates = active.updates.catch(() => {}).then(() => this.update(active, request)).finally(() => {
@@ -268,6 +308,7 @@ export class ComponentRuntimeHost {
     const active = slot.active
     slot.active = undefined
     slot.failed = false
+    slot.failure = undefined
     active?.cancel()
     this.notifyCapabilities({ runScopeId, instance: { id: instanceId } })
     // A resolver still in flight releases its returned module when it observes cancellation.
@@ -290,7 +331,7 @@ export class ComponentRuntimeHost {
     const record = this.scopes.get(runScopeId)?.get(instanceId)?.active
     if (!record) return Promise.resolve()
     record.updates = record.updates.catch(() => {}).then(async () => {
-      if (record.scope.isActive() && (canProject?.() ?? true)) await record.mounted?.update(record.request.instance)
+      if (record.scope.isActive() && (canProject?.() ?? true)) await this.update(record, record.request, record.request.instance, true)
     })
     return record.updates
   }
@@ -299,6 +340,7 @@ export class ComponentRuntimeHost {
     const { controller } = pending
     let record: RuntimeRecord | undefined
     let releasePrepared: (() => Promise<void>) | undefined
+    let attemptedRequest = pending.request
     try {
       const request = pending.request
       const implementation = request.instance.implementationOverride ?? request.definition.implementation
@@ -359,6 +401,7 @@ export class ComponentRuntimeHost {
       }
 
       const mountRequest = pending.request, readyRequest = runtimeRequest(mountRequest)
+      attemptedRequest = mountRequest
       // Record the author input actually supplied to mount. Later same-source
       // input remains distinguishable after an asynchronous mount completes.
       record = this.record(mountRequest, pending.signature, readySignature, controller, releasePrepared)
@@ -429,6 +472,7 @@ export class ComponentRuntimeHost {
       // Same-source changes during asynchronous mounting reuse this mounted generation.
       while (record.request !== pending.request && pending.request.canProject?.() !== false) {
         const request = pending.request
+        attemptedRequest = request
         record.updates = record.updates.catch(() => {}).then(() => this.update(record!, request, runtimeRequest(request).instance))
         await record.updates
         if (controller.signal.aborted || slot.preparing !== pending) {
@@ -438,6 +482,7 @@ export class ComponentRuntimeHost {
       }
       slot.active = record
       slot.preparing = undefined
+      this.applied(record, record.request)
       this.notifyCapabilities(pending.request)
       return record
     } catch (error) {
@@ -451,7 +496,7 @@ export class ComponentRuntimeHost {
         this.notifyCapabilities(pending.request)
       }
       if (cancelled) return null
-      this.report(error, 'prepare', pending.request)
+      if (!slot.failure || slot.failure.phase !== 'update') this.report(error, 'prepare', attemptedRequest)
       throw error
     }
   }
@@ -473,10 +518,10 @@ export class ComponentRuntimeHost {
     }
   }
 
-  private async update(record: RuntimeRecord, request: ComponentRuntimeRequest, preparedInstance = request.instance): Promise<void> {
+  private async update(record: RuntimeRecord, request: ComponentRuntimeRequest, preparedInstance = request.instance, force = false): Promise<void> {
     if (!record.scope.isActive() || !record.mounted || request.canProject?.() === false) return
     try {
-      if (!sameContentFields(record.request.instance, request.instance)
+      if (force || record.updateFailed || !sameContentFields(record.request.instance, request.instance)
         && contentSignature(record.request.instance) !== contentSignature(request.instance)) {
         await record.mounted.update(preparedInstance)
       }
@@ -487,8 +532,11 @@ export class ComponentRuntimeHost {
       }
       const oldHtml = record.webDocument && hasWebContentData(record.request.instance.data) ? record.request.instance.data.html : undefined
       record.request = request
+      record.updateFailed = false
+      this.applied(record, request)
       if (record.webDocument && hasWebContentData(request.instance.data) && oldHtml !== request.instance.data.html) this.notifyCapabilities(request)
     } catch (error) {
+      record.updateFailed = true
       this.report(error, 'update', request)
       throw error
     }
@@ -580,7 +628,17 @@ export class ComponentRuntimeHost {
         return scoped
       },
       events: {
-        emit: (name, value) => { if (canAct()) ports.events.emit(name, value) },
+        emit: (name, value) => {
+          if (!canAct()) return
+          if (name === 'component.diagnostic' && value && typeof value === 'object' && !Array.isArray(value)
+            && (value.severity === 'error' || value.level === 'error') && typeof value.message === 'string') {
+            // Event failures belong to this live generation. Do not label a late
+            // event as the latest data revision when its originating input is unknown.
+            record.localIssues.set(value.message, { phase: 'event', impact: 'local', generation: scope.generation, message: value.message })
+            this.notifyCapabilities(record.request)
+          }
+          ports.events.emit(name, value)
+        },
         subscribe: (name, listener) => subscribe<JsonValue>(next => ports.events.subscribe(name, next), listener),
       },
       state: {
@@ -596,7 +654,7 @@ export class ComponentRuntimeHost {
       root.style.height = '100%'
     }
     const record: RuntimeRecord = {
-      scope, root, request, signature, generationSignature, updates: Promise.resolve(), cancel, removeCleanup: dispose => { cleanups.delete(dispose) },
+      scope, root, request, inputId: this.requestInputs.get(request)!, localIssues: new Map(), signature, generationSignature, updates: Promise.resolve(), cancel, removeCleanup: dispose => { cleanups.delete(dispose) },
       activityRunning: true, appliedActivityRunning: true,
       release: () => release ??= (async () => {
         cancel()
@@ -621,7 +679,15 @@ export class ComponentRuntimeHost {
   }
 
   private report(error: unknown, phase: 'prepare' | 'update' | 'dispose', request: ComponentRuntimeRequest): void {
-    try { this.options.reportError?.(error, phase, request.runScopeId, request.instance.id) }
+    const slot = this.scopes.get(request.runScopeId)?.get(request.instance.id)
+    const issue: ComponentRuntimeIssue = { phase, impact: phase === 'dispose' ? 'local' : 'instance',
+      inputId: this.requestInputs.get(request), generation: slot?.active?.scope.generation,
+      message: error instanceof Error ? error.message : String(error) }
+    if (phase !== 'dispose' && slot && (slot.input?.id === issue.inputId || phase === 'prepare' && slot.failed)) {
+      slot.failure = issue
+      this.notifyCapabilities(request)
+    }
+    try { this.options.reportError?.(error, phase, request.runScopeId, request.instance.id, issue) }
     catch { /* Diagnostics cannot prevent cancellation and cleanup. */ }
   }
 }

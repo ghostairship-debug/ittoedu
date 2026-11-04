@@ -27,6 +27,7 @@ import { instanceContainerId, instanceWorkRootId, isWithinContainer, runtimeInst
 import { measureComponentGeometry } from './runtime/componentGeometry'
 import { isContentProgramImplementation } from '../../shared/contentProgramImplementation'
 import { ComponentProgressStore } from './runtime/ComponentProgressStore'
+import type { ComponentRuntimeObservation } from '../../shared/componentRuntimeObservation'
 
 type Listener = (value: JsonValue | undefined) => void
 const snapshotValue = <Value extends JsonValue | undefined>(value: Value): Value => value !== null && typeof value === 'object' ? structuredClone(value) : value
@@ -108,6 +109,7 @@ export class ComponentRuntimeWorld {
   private targetProject?: CourseProjectV10
   private readonly activities = new Map<string, ComponentRuntimeActivity>()
   private readonly observed = new Map<string, HTMLElement>()
+  private readonly diagnosticViews = new Map<string, HTMLDetailsElement>()
   private readonly visibilityIds = new WeakMap<Element, string>()
   private readonly intersections = new Map<string, boolean>()
   private visibilityObserver?: IntersectionObserver
@@ -181,6 +183,7 @@ export class ComponentRuntimeWorld {
     this.host = new ComponentRuntimeHost({
       documentHtml: instance => { const data = this.readInstanceData?.(instance) ?? instance.data; return hasWebContentData(data) ? data.html : undefined },
       capabilitiesChanged: (_scope, id) => {
+        this.renderRuntimeDiagnostic(id)
         if (options.studentNavigation?.runtimeCapabilitiesChanged) options.studentNavigation.runtimeCapabilitiesChanged(id)
         else options.studentNavigation?.changed?.()
       },
@@ -654,7 +657,12 @@ export class ComponentRuntimeWorld {
           if (!instanceId || this.observed.get(instanceId) !== entry.target) continue
           this.intersections.set(instanceId, entry.isIntersecting)
           this.refreshActivity(instanceId)
-          if (entry.isIntersecting && (!this.synced.has(instanceId) || this.pendingSync.has(instanceId))) void this.syncInstance(instanceId).catch(error => this.report(String(error)))
+          if (entry.isIntersecting && (!this.synced.has(instanceId) || this.pendingSync.has(instanceId))) {
+            // Lazy visible Source is part of the same ModelPlayer readiness as
+            // a normal projection commit; captures must not outrun its mount.
+            if (this.projectionManaged && this.onProjectionCommit) this.onProjectionCommit()
+            else void this.syncInstance(instanceId).catch(error => this.report(String(error)))
+          }
         }
       })
       this.observed.set(id, element); this.visibilityIds.set(element, id); this.visibilityObserver.observe(element)
@@ -701,6 +709,37 @@ export class ComponentRuntimeWorld {
     else this.defaultProjectionRoots.delete(instanceId)
     if (!this.inlineBindings.has(instanceId)) this.bindProjection(instanceId, element)
   }
+  /** Same slot observations feed the editor badge and model-facing captures. */
+  runtimeDiagnostics(): ComponentRuntimeObservation[] {
+    return this.host.observations(this.runScopeId).filter(value => value.status === 'failed' || value.status === 'partial')
+  }
+  private renderRuntimeDiagnostic(id: string): void {
+    const state = this.host.projection(this.runScopeId, id), root = this.roots.get(id)
+    let view = this.diagnosticViews.get(id)
+    if (!root || !state || !state.issues.length) {
+      view?.remove(); this.diagnosticViews.delete(id); return
+    }
+    if (!view) {
+      view = root.ownerDocument.createElement('details')
+      view.dataset.componentRuntimeDiagnostic = id
+      view.setAttribute('role', 'status')
+      view.style.cssText = 'position:absolute;z-index:20;top:4px;right:4px;max-width:min(360px,100%);max-height:80%;overflow:auto;background:#fff5f2;color:#8c2418;border:1px solid #d99386;border-radius:5px;padding:4px 7px;font:12px/1.5 sans-serif;text-align:left;pointer-events:auto;box-sizing:border-box'
+      view.addEventListener('pointerdown', event => event.stopPropagation())
+      view.addEventListener('click', event => event.stopPropagation())
+      this.diagnosticViews.set(id, view)
+    }
+    const opened = view.open, summary = root.ownerDocument.createElement('summary'), detail = root.ownerDocument.createElement('div')
+    summary.textContent = state.status === 'failed' ? state.appliedInputId === undefined ? '组件未能运行' : '当前修改未生效' : '局部运行异常'
+    detail.style.whiteSpace = 'pre-wrap'
+    detail.textContent = [`对象 ${id} · 当前输入 ${state.inputId}`,
+      ...(state.appliedInputId === undefined ? [] : [`画面使用输入 ${state.appliedInputId} · 运行代 ${state.generation}`]),
+      ...state.issues.map(issue => `${issue.phase}${issue.inputId === undefined ? '（运行代内事件，输入归属未确认）' : ` · 输入 ${issue.inputId}`}：${issue.message}`),
+      state.issues.some(issue => issue.phase === 'update') ? '更新可能已部分改变局部内容；修正数据或源码后可继续。' : '源码和其余内容保留；可选中对象从源码入口修复或撤销。',
+    ].join('\n')
+    view.replaceChildren(summary, detail); view.open = opened
+    root.style.position ||= 'relative'
+    if (view.parentElement !== root) root.append(view)
+  }
   private bindProjection(instanceId: string, element: HTMLElement | null): void {
     const previous = this.projectionRoots.get(instanceId) ?? null
     let moved = false
@@ -725,6 +764,7 @@ export class ComponentRuntimeWorld {
       this.projectionRoots.delete(instanceId)
     }
     if (element && this.project && !this.projectionManaged) void this.syncInstance(instanceId).catch(() => {})
+    this.renderRuntimeDiagnostic(instanceId)
     if (element?.isConnected && this.projectionManaged) this.onProjectionCommit?.()
     const layout = this.layouts.get(instanceId)
     if (previous !== element || moved) layout?.notify()

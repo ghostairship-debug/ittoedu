@@ -152,7 +152,7 @@ function hasStackingContext(element: MeasuredHtmlElement): boolean {
 }
 
 /** Shared decomposition decision; self-contained so the passive browser worker can use it too. */
-export function measuredHtmlKind(elements: readonly MeasuredHtmlElement[], index: number, retainedScope = false): { kind: HtmlAssemblyObject['kind'] | 'decoration'; programReason?: string } {
+export function measuredHtmlKind(elements: readonly MeasuredHtmlElement[], index: number, retainedScope = false): { kind: HtmlAssemblyObject['kind'] | 'decoration'; programReason?: string; dataReason?: 'typed-content' | 'inert-data' } {
   const inlineTags = new Set(['a', 'abbr', 'b', 'bdi', 'bdo', 'br', 'cite', 'code', 'del', 'dfn', 'em', 'i', 'ins', 'kbd', 'mark', 'q', 'ruby', 'rp', 'rt', 's', 'samp', 'small', 'span', 'strong', 'sub', 'sup', 'time', 'u', 'var', 'wbr'])
   const nonContent = new Set(['base', 'head', 'link', 'meta', 'script', 'style', 'template', 'title'])
   const programReason = (value: MeasuredHtmlElement): string | undefined => {
@@ -176,10 +176,17 @@ export function measuredHtmlKind(elements: readonly MeasuredHtmlElement[], index
       || elements[at]!.children.some(child => child.kind === 'element' && containsProgram(child.index))
     return containsProgram(index) ? { kind: 'program', programReason: 'embedded-program-context' } : { kind: 'web' }
   }
+  // Explicit professional declarations carry author data even when their JSON
+  // payload has no paint. Keep one measured object for the existing adapter.
+  if ((!value.namespace || value.namespace === 'http://www.w3.org/1999/xhtml')
+    && ['guoling-chart', 'guoling-native', 'guoling-document'].includes(value.tagName)) return { kind: 'web', dataReason: 'typed-content' }
   if (['img', 'picture'].includes(value.tagName)) return { kind: 'image' }
   if (value.tagName === 'svg') return { kind: 'svg' }
   if (['table', 'video', 'audio', 'input', 'select', 'textarea', 'button', 'details'].includes(value.tagName)) return { kind: 'web' }
   const children = value.children.filter((child): child is Extract<MeasuredHtmlChild, { kind: 'element' }> => child.kind === 'element' && !nonContent.has(elements[child.index]!.tagName))
+  if (!children.length && value.children.some(child => child.kind === 'element'
+    && elements[child.index]!.tagName === 'script'
+    && /^application\/(?:ld\+)?json(?:\s*;|\s*$)/i.test(elements[child.index]!.attributes.type ?? ''))) return { kind: 'web', dataReason: 'inert-data' }
   if (textOf(index).trim() && children.every(child => inline(child.index))) return { kind: 'text' }
   if (value.children.some(child => child.kind === 'text' && child.text.trim())) return { kind: 'web' }
   return { kind: children.length ? 'group' : 'decoration' }
@@ -208,7 +215,6 @@ export function assembleMeasuredHtml(capture: HtmlDesignCapture, source: HtmlAss
       style: outer ? htmlObjectStyle(value.style) : { ...value.style }, pseudoElements: value.pseudoElements,
       children: value.children.map(child => child.kind === 'element' ? contentOf(child.index) : { ...child }) }
   }
-  const kindOf = (index: number) => measuredHtmlKind(capture.elements, index, sourceScopes.has(index)).kind
   const bounds = framing === 'content' ? capture.contentBounds : undefined
   const rootFrame: AffineFrame = bounds && bounds.width > 0 && bounds.height > 0
     ? { width: bounds.width, height: bounds.height, transform: [1, 0, 0, 1, bounds.x, bounds.y] }
@@ -232,12 +238,16 @@ export function assembleMeasuredHtml(capture: HtmlDesignCapture, source: HtmlAss
       return
     }
     if (NON_CONTENT.has(value.tagName)) return
+    const classification = measuredHtmlKind(capture.elements, index, sourceScopes.has(index)), kind = classification.kind
     if (!value.frame || value.geometryIssue) {
       parent.sourceRegions.push({ sourcePath: value.sourcePath, html: value.sourceHtml, reason: value.geometryIssue ?? 'not-laid-out' })
       if (value.geometryIssue) diagnostics.push({ level: 'warning', code: 'html-source-region', message: `局部 ${value.tagName} 保留源码：${value.geometryIssue}`, sourcePath: value.sourcePath })
+      else if (classification.dataReason) diagnostics.push({ level: 'info', code: 'html-data-source-region',
+        message: `${value.tagName} 的作者数据没有可用的独立测量框，已保留原始源码。`, sourcePath: value.sourcePath })
       return
     }
-    const kind = kindOf(index)
+    if (classification.dataReason === 'inert-data') diagnostics.push({ level: 'info', code: 'html-inert-data-retained',
+      message: '局部 JSON 作者数据保留在原 HTML 元素内，未作为空装饰丢弃。', sourcePath: value.sourcePath })
     // Layout-only wrappers disappear after measurement; their children keep exact parent coordinates.
     if (kind === 'group' && !SEMANTIC_GROUP.has(value.tagName) && !hasPaint(value) && !hasStackingContext(value)
       && !value.attributes.id && !value.attributes['aria-label'] && !value.attributes.title

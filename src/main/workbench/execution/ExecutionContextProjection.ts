@@ -11,6 +11,7 @@ import { retireSupersededObservationMessages } from './observationModelInput'
 import { boundedModelValue, MODEL_DELIVERY_BYTES, modelJsonBytes, modelJsonFits } from '../../../core/tools/modelDeliveryBudget'
 import { isViewObservationTool } from '../../../shared/workbench/viewObservation'
 import { projectProgrammaticModelResult } from './ProgrammaticToolRunner'
+import { familyOfTool } from '../../../core/tools/ToolCatalog'
 
 /** Initial disclosure follows the captured focus, independently of write grants.
  * Default page/document references and multiple independent targets keep the general profile;
@@ -78,11 +79,45 @@ export function projectContentApplyNavigation(result: ToolResult, sourceId: stri
     read: { tool: 'context.read', input: { sourceId } }, notice: '保留所有实际文件路径；源码/样式的重复目录元数据按需回读，正文未因列出路径而视为已读取。' } } } : result
 }
 
+/** Catalog replies retain the actual request outcome while the full directory stays
+ * in the original tool receipt. Compare registered family snapshots, not prose. */
+export function projectToolCatalogResult(tool: ProgrammaticJournalEntry, records: readonly ProgrammaticJournalEntry[], sourceId: string): ToolResult | undefined {
+  const result = tool.result
+  if (tool.call.name !== 'tools.load' || result?.kind !== 'read' || !result.data || typeof result.data !== 'object'
+    || Array.isArray(result.data)) return result
+  type Family = { family: string; description: string; count: number }
+  const directory = (value: unknown): value is Family[] => Array.isArray(value) && value.every(item => item && typeof item === 'object'
+    && typeof item.family === 'string' && typeof item.description === 'string' && typeof item.count === 'number')
+  const data = result.data as Record<string, unknown>
+  if (!directory(data.available)) return result
+  const current = data.available
+  const position = records.findIndex(record => record.callId === tool.callId)
+  const prior = (position < 0 ? records : records.slice(0, position)).findLast(record => record.call.name === 'tools.load'
+    && record.result?.kind === 'read' && record.result.data && typeof record.result.data === 'object'
+    && directory((record.result.data as Record<string, unknown>).available))
+  const previous = prior?.result?.kind === 'read' ? (prior.result.data as { available: Family[] }).available : undefined
+  const input = tool.call.input as { families?: unknown; names?: unknown }
+  const requested = new Set([
+    ...(Array.isArray(input?.families) ? input.families.filter((value): value is string => typeof value === 'string') : []),
+    ...(Array.isArray(input?.names) ? input.names.flatMap(value => typeof value === 'string' && familyOfTool(value) ? [familyOfTool(value)!] : []) : []),
+  ])
+  const old = new Map(previous?.map(item => [item.family, item]))
+  const available = current.filter(item => previous
+    ? JSON.stringify(old.get(item.family)) !== JSON.stringify(item) : requested.has(item.family))
+  const removed = previous?.filter(item => !current.some(value => value.family === item.family)).map(item => item.family) ?? []
+  return { ...result, data: { ...data, available, availableFamilies: current.map(({ family, count }) => ({ family, count })),
+    ...(removed.length ? { unavailableFamilies: removed } : {}),
+    catalogSource: { sourceId, read: { tool: 'context.read', input: { sourceId } },
+      notice: previous ? 'available 仅含目录变化；loaded、tools、unavailable 保留本次实际结果，完整目录可按来源回读。'
+        : 'available 仅含本次涉及能力族；完整目录可按来源回读，已加载工具参数见本轮定义。' } } }
+}
+
 export function projectCurrentToolResult(tool: ProgrammaticJournalEntry, records: readonly ProgrammaticJournalEntry[], sourceId: string): ToolResult | undefined {
   if (!tool.result) return tool.result
   let projected = modelToolResult(tool.call.name, tool.call.name === 'programmatic.execute'
     ? projectProgrammaticModelResult(tool, records)! : tool.call.name === 'project.apply'
-      ? projectContentApplyNavigation(tool.result, sourceId) : tool.result, { sourceId })
+      ? projectContentApplyNavigation(tool.result, sourceId) : tool.call.name === 'tools.load'
+        ? projectToolCatalogResult(tool, records, sourceId)! : tool.result, { sourceId })
   if (projected.kind === 'read' && projected.data && typeof projected.data === 'object'
     && (isViewObservationTool(tool.call.name) || isHtmlActionTool(tool.call.name)))
     projected = { ...projected, data: { ...projected.data, fullObservationSource: { sourceId,

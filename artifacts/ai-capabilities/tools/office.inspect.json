@@ -1,5 +1,5 @@
 {
-  "description": "读取当前 DOCX、XLSX 或 PPTX 的正文、表格、工作表、幻灯片对象、图表和动画。可按 object 读取原生 XML 和依赖。对页眉、工作簿等需要直接定位的结构，可列出包内部件或按部件路径读取。按返回的文件版本、部件版本及对象身份修改。",
+  "description": "读取当前 DOCX、XLSX 或 PPTX 的共同草稿、表格、工作表、幻灯片对象、图表和动画。仅传path读取内容；列部件用object:{format:\"xlsx\",packageParts:true}，读取单个部件用object:{format:\"xlsx\",packagePart:\"xl/workbook.xml\"}，format须与文件一致。packageParts/packagePart放在object内。按返回的binding.fileVersion、部件版本及对象身份修改；Office修改后的回读继续使用本工具。",
   "inputSchema": {
     "$defs": {
       "__schema0": {

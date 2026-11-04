@@ -11,10 +11,10 @@ import type { ExecutionPermissionMode } from '../../src/shared/workbench/executi
 import { canonicalToolRegistration, describeTools } from '../../src/core/tools/ToolCatalog'
 import { objectUpdateInputSchema } from '../../src/core/tools/toolSchemas'
 
-const jobs = ['job.status', 'job.wait', 'job.logs', 'job.cancel', 'compute.run', 'delegate.start', 'local.run', 'delegate.readonly',
-  'delegate.agent', 'delegate.models', 'delegate.resume', 'delegate.message', 'delegate.read']
+const jobs = ['job.status', 'job.wait', 'job.logs', 'job.cancel', 'compute.run', 'delegate.start', 'delegate.readonly',
+  'delegate.models', 'delegate.resume', 'delegate.message', 'delegate.read']
 const media = ['media.start', 'media.apply', 'media.insert', 'course.media']
-const baseline = ['media.discover', 'asset.search']
+const baseline = ['media.discover', 'image.preview', 'asset.search']
 const serviceNames = new Set<string>(workbenchServiceToolCatalog.map(tool => tool.name))
 
 it('projects observed appearance copying with distinct read-source fields and no invented HTML range formatting', () => {
@@ -84,7 +84,7 @@ function fixture(external = false) {
     runId, actor: 'agent', documents: [], fileAccess: { permission, workspaceRoot: 'D:/catalog-fixture' },
   })
   const names = async (runId: string) => (await gateway.describeRun(runId)).map(tool => tool.name)
-  return { driver, registry, gateway, calls, begin, names }
+  return { driver, registry, gateway, calls, begin, names, services }
 }
 
 it('discovers authorized services in empty and Markdown runs while keeping long-tail schemas deferred and unavailable routes absent', async () => {
@@ -97,7 +97,7 @@ it('discovers authorized services in empty and Markdown runs while keeping long-
   for (const runId of ['empty', 'markdown']) {
     expect((await h.names(runId)).filter(name => serviceNames.has(name))).toEqual(baseline)
     expect(await h.gateway.availableToolFamilies(runId)).toEqual(expect.arrayContaining([
-      expect.objectContaining({ family: 'jobs', count: 13 }), expect.objectContaining({ family: 'media', count: 4 }),
+      expect.objectContaining({ family: 'jobs', count: 11 }), expect.objectContaining({ family: 'media', count: 4 }),
     ]))
     const available = await h.gateway.availableToolFamilies(runId)
     expect(available.find(item => item.family === 'jobs')!.description).toContain(`可用工具：${jobs.join('、')}。`)
@@ -154,6 +154,33 @@ it('one jobs load exposes working compute, delegation and all job management rou
     input: { job: (delegated.data as { job: string }).job, name: 'answer.txt' } }))
     .toMatchObject({ kind: 'read', data: { status: 'read', text: 'done' } })
   expect(h.calls).toEqual(['compute.run', 'job.status', 'job.wait', 'job.logs', 'job.cancel', 'delegate.start', 'delegate.read'])
+})
+
+it('directly exposes the connected native route in general work, while precise focus, read-only and missing Engines remain honest', async () => {
+  const h = fixture()
+  let available = true
+  h.services.delegation!.availability = () => ({ ready: false, reason: 'Legacy executable is unavailable' })
+  h.services.delegation!.nativeAvailable = () => available
+  h.services.delegation!.startNative = async input => {
+    h.calls.push('delegate.agent')
+    return { jobId: input.jobId, status: 'running', terminal: false, stopped: false, artifacts: [] }
+  }
+  await h.begin('native')
+  const initial = await h.names('native')
+  expect(initial).toContain('delegate.agent')
+  expect(initial.filter(name => jobs.includes(name))).toEqual([])
+  expect(await h.gateway.execute('native', 'child', { name: 'delegate.agent', input: { goal: '独立交付一份素材', outputs: ['asset.svg'] } }))
+    .toMatchObject({ kind: 'read', data: { status: 'running' } })
+  await h.begin('focused')
+  h.gateway.setInitialToolProfile('focused', 'content-edit')
+  expect(await h.names('focused')).not.toContain('delegate.agent')
+  expect(await h.gateway.resolveRunTool('focused', 'delegate.agent')).toMatchObject({ name: 'delegate.agent' })
+  await h.begin('native-readonly', 'read-only')
+  expect(await h.gateway.resolveRunTool('native-readonly', 'delegate.agent')).toBeNull()
+  available = false
+  await h.begin('disconnected')
+  expect(await h.gateway.resolveRunTool('disconnected', 'delegate.agent')).toBeNull()
+  expect(h.calls).toEqual(['delegate.agent'])
 })
 
 it('loading jobs and media never grants permission to submit write jobs in a read-only run', async () => {

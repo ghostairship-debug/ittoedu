@@ -2,9 +2,10 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { join, resolve } from 'node:path'
 
 export type LunaAcceptanceEffort = 'none' | 'low' | 'medium' | 'high'
+export type LunaAcceptanceConcurrency = number | 'owner'
 
 /** Keep the original encrypted credential owner; only nonsecret role choices are isolated. */
-export function oauthLunaLaunch(root: string, directory: string, profile: string, effort: LunaAcceptanceEffort) {
+export function oauthLunaLaunch(root: string, directory: string, profile: string, effort: LunaAcceptanceEffort, nativeConcurrency: LunaAcceptanceConcurrency = 1) {
   const owner = process.env.GUOLING_GPT_OAUTH_OWNER_PROFILE?.trim()
   if (!owner) throw new Error('Set GUOLING_GPT_OAUTH_OWNER_PROFILE to the existing authorized GPT OAuth profile. No API/provider fallback is allowed.')
   if (resolve(owner).toLowerCase() === resolve(profile).toLowerCase()) throw new Error('Acceptance documents must use an isolated profile')
@@ -14,6 +15,6 @@ export function oauthLunaLaunch(root: string, directory: string, profile: string
   const source = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as { name: string; version: string }
   writeFileSync(join(bootstrap, 'package.json'), JSON.stringify({ name: source.name, version: source.version, main: join(root, 'tests/e2e/helpers/oauthLunaMain.cjs') }))
   const config = join(bootstrap, 'config.json')
-  writeFileSync(config, JSON.stringify({ root, owner: resolve(owner), profile: resolve(profile), evidence, effort }))
+  writeFileSync(config, JSON.stringify({ root, owner: resolve(owner), profile: resolve(profile), evidence, effort, nativeConcurrency }))
   return { args: [bootstrap, `--user-data-dir=${resolve(owner)}`, `--luna-config=${config}`], evidence }
 }

@@ -92,6 +92,59 @@ it('applies business-only enhancement with a compact receipt and an explicitly r
   expect(h.model().project.definitions).toEqual(h.project.definitions)
 })
 
+it.each([
+  'export default { mount() { return { update() {}, dispose() {} }; } };',
+  'export default { mount() {} }; export function enhance() {}',
+  'const component = { mount() {} }; export { component as default };',
+  'export default null; export const enhance = 42;',
+  'export default ({ mount() {} } satisfies Record<string, unknown>);',
+])('rejects a provably wrong enhancement role before changing dependencies, history or instances: %s', async business => {
+  const h = await fixture(), before = h.session.read()
+  await h.call('project.read', { path: h.file.path })
+  const result = await h.call('project.apply', { path: h.file.path, intent: 'enhance', content: business })
+  expect(result).toMatchObject({ kind: 'error', code: 'enhancement-export-role', data: {
+    commit: 'not_committed', input: { content: business }, diagnostics: [{ stage: 'contract', line: 1, repairable: true }],
+  } })
+  expect(h.commands).toHaveLength(0)
+  expect(h.session.read()).toEqual(before)
+})
+
+it.each([
+  'export default async context => () => {};',
+  'export function enhance(context) { return { async dispose() {} }; }',
+  'export default null; export const enhance = context => {};',
+  'export default undefined; export function enhance() {}',
+  'const make = () => () => {}; export default make();',
+])('preserves valid and dynamic enhancement exports: %s', async business => {
+  const h = await fixture()
+  await h.call('project.read', { path: h.file.path })
+  receipt(await h.call('project.apply', { path: h.file.path, intent: 'enhance', content: business }))
+  expect(h.commands).toHaveLength(1)
+})
+
+it('keeps ordinary broken Source editable and committed instead of applying enhancement admission to content', async () => {
+  const h = await fixture(), before = h.session.read()
+  await h.call('project.read', { path: h.file.path })
+  const broken = 'export default { mount( {'
+  const result = await h.call('project.apply', { path: h.file.path, intent: 'content', content: broken })
+  expect(result).toMatchObject({ kind: 'read', data: { commit: 'committed', usability: 'unusable' } })
+  expect(h.model().project.instances.a.implementationOverride).toMatchObject({ source: broken })
+  expect(h.session.read().undoDepth).toBe(before.undoDepth + 1)
+})
+
+it('hands a query hit to a real current-body read and a localized edit without confusing query pagination', async () => {
+  const h = await fixture()
+  const located = await h.call('project.read', { path: h.file.path, query: 'update' })
+  expect(located).toMatchObject({ kind: 'read', data: { basis: 'current', matches: [{ read: {
+    tool: 'project.read', input: { path: h.file.path, refresh: true },
+  } }] } })
+  const data = (located as Extract<ToolResult, { kind: 'read' }>).data as { matches: Array<{ read: { tool: string; input: Record<string, unknown> } }> }
+  const body = await h.call(data.matches[0].read.tool, data.matches[0].read.input)
+  expect(body).toMatchObject({ kind: 'read', data: { basis: 'current', content: expect.stringContaining('update()') } })
+  receipt(await h.call('project.apply', { path: h.file.path, edits: [{ old: 'update() {}', new: 'update() { /* localized */ }' }] }))
+  expect(h.model().project.instances.a.implementationOverride).toMatchObject({ source: expect.stringContaining('localized') })
+})
+
 it('admits an enhancement from a real module/resource closure and compiles its preserved ordinary imports', async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'guoling-behavior-'))
   try {

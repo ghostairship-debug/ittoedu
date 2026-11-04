@@ -10,6 +10,14 @@ export const chartTableDataSchema = z.object({
   categories: z.array(z.object({ id: id.optional(), label: z.string() }).strict()).min(1),
   series: z.array(z.object({ id: id.optional(), name: z.string(), color: z.string().optional(), values: z.array(finite).min(1) }).strict()).min(1),
 }).strict()
+/** Existing typed-HTML expression; identity allocation stays with the chart owner. */
+export const chartExpressionSchema = z.object({
+  chartType: z.enum(['bar', 'line', 'area', 'pie', 'donut']).optional(),
+  title: z.string().optional(),
+  categories: z.array(z.string()).min(1),
+  series: z.array(z.object({ name: z.string(), color: z.string().optional(), values: z.array(finite) }).strict()).min(1),
+  style: z.record(z.string(), z.unknown()).optional(),
+}).strict()
 const commonStyle = z.object({
   backgroundColor: z.string(), backgroundOpacity: finite.min(0).max(1),
   fontFamily: z.string().min(1), fontSize: finite.positive(), textColor: z.string(),

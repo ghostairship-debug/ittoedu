@@ -1,5 +1,5 @@
 {
-  "description": "在需要内容地图时列出当前工程虚拟路径、语义摘要、typed入口与正式frame。已有精确目标可直接project.read，无需先列目录。project可用已读文档/页面/对象/空间关系target限定范围。共享API是单独reference路径，按需读取；Source和原始工作区文件完整可读。nextOffset配原project续读固定目录。 project省略时使用本任务当前课件；明确file.create/file.open后接续该课件。显式project可参考或修改另一课，不改变当前课件。",
+  "description": "在需要内容地图时列出当前工程虚拟路径、语义摘要、typed入口与正式frame。project.list/read返回的target是所属页面或对象的已观察句柄，可直接供原生工具使用；path继续用于project工具。已有精确目标可直接project.read，无需先列目录。project可用已读文档/页面/对象/空间关系target限定范围。共享API是单独reference路径，按需读取；Source和原始工作区文件完整可读。nextOffset配原project续读固定目录。 project省略时使用本任务当前课件；明确file.create/file.open后接续该课件。显式project可参考或修改另一课，不改变当前课件。",
   "inputSchema": {
     "$defs": {
       "__schema0": {

@@ -26,6 +26,11 @@ app.whenReady().then(async () => {
   const { createElectronCredentialEncryption } = require(path.join(root, 'dist-electron/main/workbench/providers/providerCredentials.js'));
   const ownerStore = new ExecutionSettingsStore({ directory: path.join(owner, 'workbench-v2/settings'), encryption: await createElectronCredentialEncryption() });
   const original = await ownerStore.read(), originalRolesHash = digest(original.profile.roles);
+  const nativeConcurrencyLimit = config.nativeConcurrency === 'owner' ? original.profile.nativeConcurrencyLimit : (config.nativeConcurrency ?? 1);
+  assert(Number.isSafeInteger(nativeConcurrencyLimit) && nativeConcurrencyLimit >= 1, 'Acceptance needs a valid explicit or owner native concurrency limit');
+  facts.nativeConcurrencySource = config.nativeConcurrency === 'owner' ? 'owner-snapshot' : 'explicit-acceptance';
+  facts.nativeConcurrencyLimit = nativeConcurrencyLimit;
+  facts.ownerNativeConcurrencyLimit = original.profile.nativeConcurrencyLimit;
   const candidates = original.connections.filter(value => value.hasCredential && !value.revoked && value.connection.provider === 'openai'
     && value.connection.protocol === 'chatgpt-responses' && value.connection.auth.kind === 'oauth');
   const selected = candidates.find(value => value.connection.id === original.profile.roles.conversation?.connectionId)
@@ -33,13 +38,13 @@ app.whenReady().then(async () => {
   assert(selected, 'An unambiguous existing GPT OAuth login is required; no alternative provider is allowed');
   assert(await ownerStore.readOAuthCredential(selected.connection.auth.credentialRef).then(value => Boolean(value.credential)), 'Existing OAuth credential is unavailable');
   const role = strength => ({ connectionId: selected.connection.id, model: 'gpt-6-luna', parameters: { reasoning: { effort: strength } } });
-  const isolatedProfile = { revision: 1, updatedAt: new Date().toISOString(), nativeConcurrencyLimit: 1,
+  const isolatedProfile = { revision: 1, updatedAt: new Date().toISOString(), nativeConcurrencyLimit,
     roles: { conversation: role(effort), compression: role('low'), vision: null, imageGenerate: null, imageEdit: null } };
   const parent = { connection: selected.connection, model: 'gpt-6-luna', parameters: role(effort).parameters };
   const frozen = {};
   for (const name of ['conversation', 'compression']) frozen[name] = Object.freeze({
     ...(await ownerStore.captureDelegationSelection(isolatedProfile.roles[name], parent)), role: name,
-    profileRevision: isolatedProfile.revision, profileUpdatedAt: isolatedProfile.updatedAt, nativeConcurrencyLimit: 1,
+    profileRevision: isolatedProfile.revision, profileUpdatedAt: isolatedProfile.updatedAt, nativeConcurrencyLimit,
   });
   const blocked = () => { throw new ExecutionSettingsError('acceptance-settings-frozen', '验收使用隔离的 GPT OAuth / GPT-6 Luna 设置，不修改日常模型角色。'); };
   const settings = new Proxy(ownerStore, { get(target, name) {
@@ -72,6 +77,21 @@ app.whenReady().then(async () => {
   };
   facts.status = 'ready'; facts.connectionId = selected.connection.id; facts.connectionRevision = selected.connection.revision;
   facts.originalProfileRevision = original.profile.revision; facts.originalRolesHash = originalRolesHash; facts.userData = profile; persist();
+  // Preserve the actual startup failure before the production message box can
+  // block a private acceptance process indefinitely. No model request is retried.
+  const originalConsoleError = console.error;
+  console.error = (...args) => {
+    if (args[0] === '应用启动失败') {
+      const error = args[1];
+      facts.status = 'blocked';
+      facts.startupFailure = { name: error?.name, code: error?.code ?? null, message: error?.message, stack: error?.stack };
+      persist();
+    }
+    originalConsoleError(...args);
+  };
+  require('electron').dialog.showErrorBox = (title, message) => {
+    facts.status = 'blocked'; facts.startupDialog = { title, message }; persist();
+  };
   require(path.join(root, 'dist-electron/main/index.js'));
 }).catch(error => {
   facts.status = 'blocked'; facts.failure = { name: error?.name, code: error?.code ?? null, message: error?.message };

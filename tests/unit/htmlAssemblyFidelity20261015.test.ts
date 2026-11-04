@@ -22,6 +22,9 @@ import { resolve } from 'node:path'
 import type { ComponentInstance } from '../../src/shared/contracts/component-platform'
 import type { DocumentCommand } from '../../src/shared/workbench/document'
 import type { PublishedCourseV3 } from '../../src/shared/contracts/component-platform/published'
+import { componentProjectFiles } from '../../src/core/projectFiles/componentPlatform/projection'
+import { chartDataSchema } from '../../src/components/chart/data'
+import { parseTableData } from '../../src/components/table/data'
 
 function htmlOf(instance: ComponentInstance | undefined): string {
   const data = instance?.data
@@ -220,3 +223,117 @@ it('keeps text formatting independent and closes only the actual selector/contai
     }
   } finally { await browser.close() }
 }, 20000)
+
+it('applies measured professional declarations and retains unconsumed JSON through the public project tool and cold open', async () => {
+  const folder = 'output/ai-creation-20261105/typed-measurement'
+  await mkdir(folder, { recursive: true })
+  const expression = { title: '用水比较', chartType: 'bar', categories: ['修复前', '修复后'],
+    series: [{ name: '每日升数', color: '#168071', values: [30, 18] }] }
+  const encoded = (value: unknown) => `<script type="application/json">${JSON.stringify(value)}</script>`
+  const html = `<style>html,body{margin:0;width:1280px;height:720px;font:20px/1.4 Arial}h1{font-size:32px;margin:20px 30px}.grid{display:grid;grid-template-columns:1fr 1fr;gap:20px;padding:0 30px}.grid>*,guoling-chart,guoling-native{display:block;height:180px;min-width:0}.ordinary{border-collapse:collapse}</style>
+    <h1>测量与专业内容</h1><div class="grid">
+    <guoling-chart id="measured-chart">${encoded(expression)}</guoling-chart>
+    <guoling-native id="measured-table">${encoded({ nativeType: 'table', data: { rows: [['方案', '每日升数'], ['修复前', '30'], ['修复后', '18']], headerRowCount: 1 } })}</guoling-native>
+    <div id="data-only">${encoded({ marker: 'independent-json-kept', values: [1, 2] })}</div>
+    <guoling-native id="unsupported">${encoded({ nativeType: 'unknown', marker: 'unsupported-data-kept' })}</guoling-native>
+    <table class="ordinary" id="ordinary-table"><tbody><tr><td>普通 HTML 表格保持 Web</td></tr></tbody></table>
+    <guoling-chart id="invalid-chart">${encoded({ ...expression, title: 'invalid-series-kept', series: [{ name: '不完整', values: [1] }] })}</guoling-chart>
+    </div><guoling-chart style="display:none">${encoded({ ...expression, title: 'hidden-declaration-kept' })}</guoling-chart>`
+  const bundle = await build({ stdin: { contents: `export {captureHtmlDesignViewport} from './src/main/workbench/contentApply/measurement/browserCapture';export {cssUsesViewport} from './src/components/web/measuredFragmentBox';export {compileCoursePlayback} from './src/core/publish/componentPlatform/compileCoursePlayback';export {renderCompiledBuiltin} from './src/renderer/export/componentPlatform/renderCompiledBuiltin';export {mountCompiledCourse} from './src/player/componentPlatform/compiledPlayer';`, resolveDir: process.cwd(), loader: 'ts' }, bundle: true, write: false, platform: 'browser', format: 'iife', globalName: 'TypedMeasurement', target: 'es2022' })
+  const browser = await chromium.launch({ headless: true })
+  const facts: { result?: unknown; frames?: unknown; pass?: boolean; failure?: string } = {}
+  try {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 720 } })
+    await page.setContent('<!doctype html><body></body>')
+    await page.addScriptTag({ content: bundle.outputFiles[0]!.text })
+    const initial = createBlankCourseProjectV10('Measured professional content'), driver = new CourseV10Driver()
+    const registryOptions = { drivers: [driver], createId: randomUUID, bindingKey: (binding: { path: string }) => binding.path,
+      persistence: { async append() {}, async save(input: { binding: { kind: string; path?: string }; bytes: Uint8Array; revision: number }) {
+        if (input.binding.kind !== 'file' || !input.binding.path) throw new Error('File binding required')
+        await writeFile(input.binding.path, input.bytes)
+        return { kind: 'file' as const, path: input.binding.path, version: `revision-${input.revision}`, bindingVersion: 0 }
+      } } }
+    let registry = new DocumentRegistry(registryOptions)
+    let session = await registry.create({ kind: 'course-v10', project: initial, resources: { assets: {}, components: {} } }, 'measured.glx')
+    const model = () => { const value = session.read().model; if (value.kind !== 'course-v10') throw new Error('Expected course'); return value }
+    const compilation = new InMemoryComponentCompilation(createEsbuildComponentCompiler())
+    let capture: HtmlDesignCapture | undefined, measurements = 0
+    const gateway = new DocumentToolGateway(registry, [driver], randomUUID, { componentContent: {
+      async source() { throw new Error('Inline input only') },
+      async apply() { throw new Error('The public batch must use one final Session command') },
+      async plan(input, options) {
+        return new ContentApplyService({ compilation,
+          session: { project: () => input.baseline.model.project, resources: () => input.baseline.model.resources,
+            async dispatch() { throw new Error('An item cannot commit outside its batch') } },
+          async measure(request) {
+            measurements++
+            await page.setViewportSize(request.viewport)
+            const prepared = prepareMeasurementDocument(request)
+            await page.setContent(prepared.html)
+            capture = await page.evaluate(() => { const api = (window as any).TypedMeasurement; return api.captureHtmlDesignViewport(200, api.cssUsesViewport) }) as HtmlDesignCapture
+            for (const element of capture.elements) {
+              const original = prepared.originalElements.get(element.sourcePath.join('/'))
+              if (original) { element.attributes = original.attributes; element.sourceHtml = original.sourceHtml }
+            }
+            for (const scope of capture.sourceScopes ?? []) scope.html = retainedMeasurementScopeHtml(request, capture.elements[scope.index]!.sourcePath)
+            return assembleMeasuredHtml(capture, request, request.framing)
+          },
+        }).plan(input.request, undefined, options)
+      },
+    } })
+    const runId = 'typed-measured'
+    await gateway.beginRun({ runId, actor: 'agent', documents: [{ documentId: session.documentId, writable: [{ kind: 'document' }] }] })
+    await gateway.execute(runId, randomUUID(), { name: 'project.list', input: { limit: 1000 } })
+    const target = componentProjectFiles(initial, { assets: {}, components: {} }).find(file => file.kind === 'structure')!
+    const result = await gateway.execute(runId, randomUUID(), { name: 'project.apply', input: { operations: [
+      { path: target.path, intent: 'insert', content: html },
+    ] } })
+    facts.result = result
+    expect(result, JSON.stringify(result)).toMatchObject({ kind: 'read', data: { commit: 'committed', receipt: { status: 'applied' } } })
+    expect(measurements).toBe(1)
+    expect(session.read().undoDepth).toBe(1)
+    const current = model(), instances = Object.values(current.project.instances)
+    const chart = instances.find(value => value.definitionId === 'guoling.chart')!, table = instances.find(value => value.definitionId === 'guoling.table')!
+    expect(chartDataSchema.parse(chart.data)).toMatchObject({ title: expression.title, categories: [{ label: '修复前' }, { label: '修复后' }],
+      series: [{ name: '每日升数', color: '#168071', points: [{ value: 30 }, { value: 18 }] }] })
+    expect(parseTableData(table.data)).toMatchObject({ headerRowCount: 1, rows: [
+      { cells: [{ text: '方案' }, { text: '每日升数' }] }, { cells: [{ text: '修复前' }, { text: '30' }] }, { cells: [{ text: '修复后' }, { text: '18' }] },
+    ] })
+    const chartFrame = capture!.elements.find(value => value.attributes.id === 'measured-chart')!.frame!
+    const tableFrame = capture!.elements.find(value => value.attributes.id === 'measured-table')!.frame!
+    expect(chart.frame).toEqual(chartFrame)
+    expect(table.frame).toEqual(tableFrame)
+    facts.frames = { chart: chart.frame, table: table.frame }
+    const retained = JSON.stringify(instances.filter(value => value.definitionId === 'guoling.web').map(value => value.data))
+    for (const marker of ['independent-json-kept', 'unsupported-data-kept', 'invalid-series-kept', 'hidden-declaration-kept', '普通 HTML 表格保持 Web']) expect(retained).toContain(marker)
+    expect(JSON.stringify(result)).toContain('html-professional-declaration-retained')
+    expect(JSON.stringify(result)).toContain('html-inert-data-retained')
+    expect(JSON.stringify(result)).toContain('html-data-source-region')
+    const history = async (type: 'undo' | 'redo') => { const before = session.read(); return session.execute({ documentId: before.documentId, epoch: before.epoch,
+      baseRevision: before.revision, operationId: randomUUID(), actor: 'human', mutation: { type } }) }
+    expect((await history('undo')).status).toBe('applied')
+    expect(model().project.instances).toEqual(initial.instances)
+    expect((await history('redo')).status).toBe('applied')
+    const filename = resolve(folder, 'measured-professional.glx'), binding = { kind: 'file' as const, path: filename, version: null, bindingVersion: 0 }
+    await registry.save(session.documentId, binding)
+    registry = new DocumentRegistry(registryOptions)
+    session = await registry.open(binding, async () => driver.load(new Uint8Array(await readFile(filename))))
+    expect(model().project.instances).toEqual(current.project.instances)
+    expect(session.read().dirty).toBe(false)
+    const published = await buildPublishedCourseV3({ project: model().project, assetBytes: {} }, { compilation })
+    await page.goto('about:blank')
+    await page.setContent('<!doctype html><style>html,body{margin:0;width:100%;height:100%}#root{width:1280px;height:720px}</style><div id="root"></div>')
+    await page.addScriptTag({ content: bundle.outputFiles[0]!.text })
+    await page.evaluate<void, unknown>(async value => {
+      const api = (window as any).TypedMeasurement
+      const artifact = await api.compileCoursePlayback(value as PublishedCourseV3, { document, renderBuiltin: (instance: any, key: string, value: any) => api.renderCompiledBuiltin(instance, key, value, document) })
+      ;(window as any).typedPlayer = await api.mountCompiledCourse(artifact, document.getElementById('root'))
+    }, published.payload)
+    await page.screenshot({ path: `${folder}/published.png` })
+    expect(await page.locator(`[data-compiled-runtime-root="${chart.id}"]`).count()).toBe(1)
+    expect(await page.locator(`[data-compiled-runtime-root="${table.id}"]`).count()).toBe(1)
+    await page.evaluate(() => (window as any).typedPlayer.dispose())
+    facts.pass = true
+  } catch (error) { facts.failure = String(error); throw error }
+  finally { await writeFile(`${folder}/facts.json`, JSON.stringify(facts, null, 2)); await browser.close() }
+}, 45000)

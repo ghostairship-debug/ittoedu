@@ -27,6 +27,7 @@ import { buildFlowPropertiesOwner } from '../../src/renderer/ui/properties/FlowP
 import { CommonNodeProperties, type SlideNativePropertiesContext } from '../../src/renderer/ui/properties/SlideNativePropertiesPanel'
 import { useState } from 'react'
 import { ComponentPropertiesEditor } from '../../src/renderer/ui/ComponentPropertiesEditor'
+import { createSortComponentPackage } from '../../src/core/course/courseRecipeEdits'
 import { TEACHER_CONTROLLER_DEFINITION, createTeacherControllerData } from '../../src/components/teacher-controller/data'
 import { AUDIO_DEFINITION } from '../../src/components/media/adapters'
 import { createAudioData } from '../../src/components/media/data'
@@ -79,6 +80,35 @@ it('R4 honors an explicit project enum instead of the builtin oneOf choices',()=
   const choices=screen.getByRole('combobox',{name:'声音角色'}) as HTMLSelectElement
   expect(Array.from(choices.options).map(option=>option.value)).toEqual(['music'])
   expect(choices).toHaveValue('music')
+})
+it('edits primitive recipe array values without changing order or answer identities and retains full JSON access',()=>{
+  const entry=createSortComponentPackage({mode:'choice',options:['早晨','傍晚','夜间'],selectionMode:'multiple',correctIndices:[1,2],success:'正确',failure:'继续'})
+  const node=entry.example.instances.example,definition=entry.definitions[node.definitionId],commit=vi.fn()
+  function Form(){const [data,setData]=useState(node.data);return <ComponentPropertiesEditor definition={definition} node={{...node,data}} onChange={next=>{commit(next);setData(next)}}/>}
+  render(<Form/>)
+  expect(commit).not.toHaveBeenCalled()
+  const option=screen.getByLabelText('选项 · 2')
+  fireEvent.focus(option);fireEvent.change(option,{target:{value:'黄昏'}});fireEvent.blur(option)
+  expect(commit).toHaveBeenLastCalledWith({...node.data as object,options:['早晨','黄昏','夜间']})
+  expect(screen.getByLabelText('选项 · 1')).toHaveValue('早晨')
+  expect(screen.getByLabelText('选项 · 3')).toHaveValue('夜间')
+  expect(screen.getByLabelText('多选正确序号（从 0 开始） · 1')).toHaveValue('1')
+  expect(screen.getByLabelText('多选正确序号（从 0 开始） · 2')).toHaveValue('2')
+  expect(screen.getByLabelText('选项 JSON')).toHaveValue(JSON.stringify(['早晨','黄昏','夜间'],null,2))
+  const answer=screen.getByLabelText('多选正确序号（从 0 开始） · 1')
+  fireEvent.focus(answer);fireEvent.change(answer,{target:{value:'0.5'}});fireEvent.blur(answer)
+  expect(commit).toHaveBeenCalledTimes(1)
+  expect(screen.getByRole('alert')).toHaveTextContent('请输入整数')
+  fireEvent.keyDown(answer,{key:'Escape'})
+})
+it('retains JSON editing for object arrays and mismatched primitive arrays',()=>{
+  const entry=createSortComponentPackage(),node=entry.example.instances.example,definition=entry.definitions[node.definitionId]
+  const view=render(<ComponentPropertiesEditor definition={definition} node={node} onChange={()=>{}}/>)
+  expect(screen.getByLabelText('项目').tagName).toBe('TEXTAREA')
+  expect(screen.queryByLabelText('项目 · 1')).toBeNull()
+  view.rerender(<ComponentPropertiesEditor definition={definition} node={{...node,data:{...node.data as object,correctOrder:[{id:'a'}]}}} onChange={()=>{}}/>)
+  expect(screen.getByLabelText('正确顺序').tagName).toBe('TEXTAREA')
+  expect(screen.queryByLabelText('正确顺序 · 1')).toBeNull()
 })
 it('R4 delegates rich table cell undo and redo to the document owner',async()=>{
   const data=createTableData({rows:1,columns:1}),first=data.rows[0].cells[0]

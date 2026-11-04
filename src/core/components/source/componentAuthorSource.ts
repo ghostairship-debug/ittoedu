@@ -2,7 +2,9 @@ import type { ComponentDefinition, ComponentEdit, ComponentImplementation, Cours
 import type { DocumentResources } from '../../../shared/workbench/document'
 import { getBuiltinComponentSource } from './builtinSources'
 import { componentSourceAuthoringEdits, type ComponentSourceEditTarget } from './sourceAuthoringEdits'
-import { componentEnhancementRuntimeSource, componentEnhancementWrapperSource } from './componentEnhancement'
+import { componentEnhancementContract, componentEnhancementRuntimeSource, componentEnhancementWrapperSource } from './componentEnhancement'
+import { componentModuleSource } from '../compilation/componentCompilationInput'
+import { validateComponentEnhancementExport } from './componentEnhancementContract'
 
 type Source = Extract<ComponentImplementation, { kind: 'source' }>
 export interface ComponentAuthorSource {
@@ -18,7 +20,7 @@ export const componentAuthorSourceRuntimeNote = [
   '导航使用可选的 const tc = context.teacherController：tc.read().scenes 返回实际 {id,name,targets?}，tc.read().locationId 是当前页；用实际 scene.id 执行 await tc.execute({type:"scene.go",sceneId:scene.id}, context.scope.signal)，也支持 {type:"scene.next"}/{type:"scene.previous"}。tc.canExecute(action) 返回当前能否执行；tc.subscribe(listener) 返回退订函数并自动随挂载清理。',
   '给当前实例追加业务行为时，用 project.apply {path:主Source路径,intent:"enhance",content:业务模块}，或 from 提供普通 JS/TS 文件及相对依赖。软件在原实现挂载后执行增强，接力 update/dispose，保留 frame、HTML/专业数据与其他实例；回执 enhancementPath 指向实际业务模块，继续编辑它即可。共享定义和依赖仍用 content 深改。',
   '多个 Source 共享一个业务模块时，先读取 components 下既有共享 Source 主入口，让它通过普通 export 暴露业务常量/函数；再读取使用方主入口，用 project.apply {path:使用方主入口,intent:"source.imports",imports:{"源码中的import名称":"已读components共享Source主入口路径"}} 显式连接。此后共用者都引用这一正式定义，继续在 components 共享路径改业务源码；实例依赖路径用于有意局部改写，会保留其他实例。project.read 的 imports 给出当前连接路径；null 只解除指定连接。原 workspace 文件不因连接而删除或重写，导出是否存在由同一编译器核查。',
-  '增强模块导出 default 函数或 enhance(context)。context 提供原 API5 端口及 listen(type,selector,handler) 的根节点委托监听、observe(key,paint) 的首次读取和订阅；重绘后继续使用这些受管监听/显示，更新时先清理增强再执行原 update 并重新接入。可返回清理函数或含 dispose() 的对象，异步 dispose 会等待。scope.cleanup 用于计时器、Observer 和外部资源。',
+  `${componentEnhancementContract}，例如 export default context => {}。context 提供原 API5 端口及 listen(type,selector,handler) 的根节点委托监听、observe(key,paint) 的首次读取和订阅；重绘后继续使用这些受管监听/显示，更新时先清理增强再执行原 update 并重新接入。可返回清理函数或含 dispose() 的对象，异步 dispose 会等待。scope.cleanup 用于计时器、Observer 和外部资源。`,
   '显式连接由 object.update.properties.stateBindings 提供 alias→已声明的 courseState.key；增强用 bindings.get/set/observe(alias)，observe 同时首显与订阅。软件维护这些声明引用的改名与复制映射，不改写业务 JS 字符串。scope.state 的普通 JSON 业务仍可直接使用。',
   'scope.state/events.subscribe 和 tc.subscribe 已自动随挂载清理，无需重复登记；state.subscribe 不回放当前值，直接使用时首显另读 get。scope.signal 随该次挂载结束而取消，scope.isActive() 表示挂载仍存活；普通暂停、离屏和跨页保留沿原生命周期。',
   '跨对象位置用 await context.scope.measure?.([{kind:"instance",instanceId:实际目标ID}, ...]) 批量取同一时刻的几何；返回 {sampleTime,targets}，sampleTime 是宿主 performance.timeOrigin+performance.now() 毫秒。每项 viewportFrame={width,height,transform} 将目标局部边框像素映射到调用者视口；不可测/未挂载时为 null，已挂载离屏目标仍可测。Flow 项另有 flow.containerId/contentFrame/contentToViewport/viewport/scrollSize；contentFrame 位于实际滚动 owner 未缩放内容坐标，viewport 的 x/y 是同批 scrollLeft/scrollTop，contentToViewport 映射该内容坐标到调用者视口。仿射矩阵 [a,b,c,d,e,f] 作用于点为 {x:a*x+c*y+e,y:b*x+d*y+f}。一次动画计算只用同一批返回值，不混用历史视口 rect 和异步导航快照；布局变化后重测，挂载取消后返回 null，不写作者工程或 scope.state。',
@@ -65,6 +67,8 @@ export function componentAuthorEnhancementEdits(project: CourseProjectV10, resou
   if (!prepared) throw new Error('当前组件没有可增强的 Source 实现')
   const target = { kind: 'instance' as const, instanceId }, root = prepared.implementation
   const replacement: Source = typeof content === 'string' ? { kind: 'source', language, source: content } : content
+  const module = componentModuleSource(replacement, resources)
+  validateComponentEnhancementExport(module.files[module.entry] ?? '', module.entry)
   const enhancementId = root.moduleBindings?.['./enhancement']
   if (enhancementId && root.moduleBindings?.['./implementation'] && root.moduleBindings?.['./enhancement-runtime']) {
     if (root.workspace || root.source !== componentEnhancementWrapperSource)

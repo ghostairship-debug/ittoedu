@@ -32,6 +32,7 @@ export interface ViewObservationCapture {
   height: number
   structure: readonly string[]
   diagnostics: readonly string[]
+  runtimeDiagnostics?: import('../componentRuntimeObservation').ComponentRuntimeObservation[]
 }
 
 export function sameObservationTarget(a: ViewObservationIdentity, b: ViewObservationIdentity): boolean {

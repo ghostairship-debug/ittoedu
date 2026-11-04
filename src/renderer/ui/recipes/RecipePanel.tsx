@@ -1,8 +1,8 @@
-import { componentSurfaces } from '../../../shared/contracts/component-platform/project'
+import { componentSurface, componentSurfaces } from '../../../shared/contracts/component-platform/project'
 import { useState } from 'react'
 import type { CourseProjectV10 } from '../../../shared/contracts/component-platform/project'
 import type { CapturedCourseTarget } from '../../documents/CourseV10DocumentBridge'
-import { RECIPE_CATALOG, recipeDefaults, type RecipeId, type RecipeInput } from '../../recipes/recipeCatalog'
+import { RECIPE_CATALOG, recipeDefaults, recipeSupportsCurrentPage, type RecipeId, type RecipeInput } from '../../recipes/recipeCatalog'
 
 export interface RecipePanelProps {
   project: CourseProjectV10
@@ -20,14 +20,22 @@ export function RecipePanel({ project, locationId, sessionGeneration, captureTar
   const [recipeId, setRecipeId] = useState<RecipeId>('cover-v1')
   const [slots, setSlots] = useState<Record<string, string>>(() => recipeDefaults('cover-v1'))
   const [accentTokenId, setAccentTokenId] = useState('')
+  const [placement, setPlacement] = useState<'new-page' | 'current-page'>('new-page')
   const definition = RECIPE_CATALOG.find(entry => entry.id === recipeId)!
   const background = recipeId === 'static-background-v1' || recipeId === 'dynamic-background-v1'
+  const interactive = recipeSupportsCurrentPage(recipeId)
+  const host = target.surfaceId ? componentSurface(target.project, target.surfaceId) : undefined
+  const currentPageAvailable = !target.activeStateId && (host?.kind === 'slide' || host?.kind === 'spatial')
   const stale = target.project.id !== project.id || target.surfaceId !== locationId
   return <section aria-label="页面配方" style={{ display: 'grid', gap: 12, padding: 12, minWidth: 0 }}>
-    <p>{background ? '在正式全局底层添加一个可继续编辑的背景；按所选页面范围应用，保留前景内容。' : '新建一张可继续编辑的演示页。使用原生文字与可修改参数和源码的互动机制。'}</p>
+    <p>{background ? '在正式全局底层添加一个可继续编辑的背景；按所选页面范围应用，保留前景内容。' : placement === 'current-page' ? '在当前页面添加独立题干和可修改参数、源码的互动，保留已有内容。插入后可自由调整位置和尺寸。' : '新建一张可继续编辑的演示页。使用原生文字与可修改参数和源码的互动机制。'}</p>
     <label>配方<select aria-label="选择配方" value={recipeId} onChange={event => {
       const next = event.target.value as RecipeId; setRecipeId(next); setSlots(recipeDefaults(next))
+      if (!recipeSupportsCurrentPage(next)) setPlacement('new-page')
     }}>{RECIPE_CATALOG.map(entry => <option key={entry.id} value={entry.id}>{entry.label}</option>)}</select></label>
+    {interactive && <label>放置<select aria-label="配方放置" value={placement} onChange={event => setPlacement(event.target.value as typeof placement)}>
+      <option value="new-page">新建页面</option><option value="current-page" disabled={!currentPageAvailable}>插入当前页面</option>
+    </select>{!currentPageAvailable && <span>局部插入需要基础演示页或空间页面。</span>}</label>}
     {definition.fields.filter(field => !(recipeId === 'classify-sort-v1' && (field.key === 'groups' && slots.mode === 'sort' || field.key === 'correctOrder' && slots.mode !== 'sort')) && !(field.key === 'pages' && !['include', 'exclude'].includes(slots.scope))).map(field => <label key={field.key} style={{ display: 'grid', gap: 5, minWidth: 0 }}>{field.key === 'mode' ? '互动方式' : field.label}
       {field.key === 'mode' ? <select aria-label="互动方式" value={slots.mode ?? 'classify'} onChange={event => setSlots(current => ({ ...current, mode: event.target.value }))}>
         <option value="classify">拖拽分类</option><option value="match">拖拽匹配</option><option value="sort">拖拽排序</option>
@@ -44,6 +52,6 @@ export function RecipePanel({ project, locationId, sessionGeneration, captureTar
     </select></label>
     {stale && <p role="status">工程或页面已改变。保留输入并刷新目标后再应用。<button type="button" onClick={() => setTarget(capture())}>刷新目标</button></p>}
     {error && <p role="alert">{error}</p>}
-    <button type="button" disabled={stale} onClick={() => onApply({ recipeId, target, slots, ...(accentTokenId ? { accentTokenId } : {}) })}>{background ? '添加底层背景' : '新建配方页'}</button>
+    <button type="button" disabled={stale || placement === 'current-page' && !currentPageAvailable} onClick={() => onApply({ recipeId, target, slots, ...(placement === 'current-page' ? { placement } : {}), ...(accentTokenId ? { accentTokenId } : {}) })}>{background ? '添加底层背景' : placement === 'current-page' ? '插入当前页面' : '新建配方页'}</button>
   </section>
 }

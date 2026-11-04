@@ -455,6 +455,37 @@ export interface ExecutionCompletionIssue {
   job?: string; kind?: 'image' | 'compute' | 'delegation'
 }
 
+/** Only the latest actual observation of the same document/location can replace
+ * a runtime failure. A later write or a screenshot with no runtime facts cannot. */
+function runtimeObservationIssues(record: ExecutionRunRecord, diagnosticOnly: boolean): ExecutionCompletionIssue[] {
+  type Observation = import('../../../shared/workbench/toolPorts').ObservationResult
+  const latest = new Map<string, { tool: ExecutionToolRecord; data: Observation; required: boolean }>()
+  const hasFailure = (data: Observation) => data.runtimeDiagnostics?.some(value => value.status === 'failed' || value.status === 'partial') === true
+  for (const tool of record.tools) {
+    if (!isViewObservationTool(tool.call.name) || tool.state !== 'returned' || tool.result?.kind !== 'read') continue
+    const data = tool.result.data as Observation | null
+    if (!data?.identity || !Array.isArray(data.runtimeDiagnostics)) continue
+    const key = JSON.stringify([data.identity.documentId, data.identity.epoch, data.identity.locationId, data.identity.stateId ?? null])
+    const previous = latest.get(key)
+    // Delivery order is not author revision order. An old observation cannot
+    // erase a newer failure or resurrect one after a verified repair.
+    if (previous && data.identity.revision < previous.data.identity.revision) continue
+    const optional = (tool.call.input as { purpose?: unknown } | null)?.purpose === 'diagnostic'
+    // Changing the observation's purpose does not resolve an existing required
+    // failure. A real healthy observation of this target does.
+    const required = !optional || !!(previous?.required && hasFailure(previous.data))
+    latest.set(key, { tool, data, required })
+  }
+  return [...latest.values()].flatMap(({ tool, data, required }) => {
+    if (!required !== diagnosticOnly) return []
+    return (data.runtimeDiagnostics ?? []).filter(value => value.status === 'failed' || value.status === 'partial').map(value => ({
+      name: '组件运行', status: 'unverified' as const, callId: tool.callId, receiptCallId: tool.callId,
+      requestId: tool.requestId, documentId: data.identity.documentId,
+      message: `文档版本 ${data.identity.revision} 的对象 ${value.instanceId} ${value.status === 'failed' ? '当前输入未成功运行' : '存在局部运行失败'}：${value.issues.map(issue => issue.message).join('；')}。源码和已提交结果保留，需修正后重新观察对应内容。`,
+    }))
+  })
+}
+
 /** Known failures are warnings; they never erase or rewrite the original records. */
 export function executionAuditWarnings(record:ExecutionRunRecord):ExecutionCompletionIssue[] {
   const unresolved=new Set(unresolvedToolFailures(record))
@@ -472,6 +503,7 @@ export function executionAuditWarnings(record:ExecutionRunRecord):ExecutionCompl
   for(const analysis of latestVisual.values())if(analysis.status==='vision-unavailable')
     warnings.push({name:'视觉分析',status:'unverified',message:analysis.source+'：'+(analysis.reason??'原来源尚未完成视觉分析')})
   if(record.failure?.code==='vision-unavailable')warnings.push({name:'视觉分析',status:'unverified',message:record.failure.message})
+  warnings.push(...runtimeObservationIssues(record, true))
   return warnings
 }
 export function executionExitDecision(record:ExecutionRunRecord):{
@@ -575,6 +607,7 @@ export function executionCompletionIssues(record: ExecutionRunRecord): Execution
       message: `${fact.label} 的文档版本 ${fact.revision} 尚未确认保存到目标文件` })
   }
   issues.push(...deliveryCompletionIssues(record))
+  issues.push(...runtimeObservationIssues(record, false))
   return issues
 }
 

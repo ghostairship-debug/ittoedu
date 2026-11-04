@@ -20,7 +20,9 @@ export interface ObservationWorkerInput {
   /** A task's persistent test run uses ordinary playback; export snapshots retain capture mode. */
   interactive?: true
 }
-export interface ObservationWorkerResult { locationId: string; stateId: string | null; structure: string[]; diagnostics: string[]; rect?: { x: number; y: number; width: number; height: number } }
+export interface ObservationWorkerResult { locationId: string; stateId: string | null; structure: string[]; diagnostics: string[];
+  runtimeDiagnostics?: import('../../../shared/componentRuntimeObservation').ComponentRuntimeObservation[];
+  rect?: { x: number; y: number; width: number; height: number } }
 let interactive: { input: ObservationWorkerInput; player: Awaited<ReturnType<typeof mountPublishedCourseV3>>; root: HTMLElement; diagnostics: string[] } | undefined
 let mountedPlayer: Awaited<ReturnType<typeof mountPublishedCourseV3>> | undefined
 
@@ -55,7 +57,7 @@ async function readInteractiveObservation(): Promise<ObservationWorkerResult> {
   const locationId = player.navigation.read().locationId
   if (!locationId) throw new Error('课件运行位置不存在')
   return { locationId, stateId: player.navigation.currentStateId(),
-    structure: observationStructure(input.published, locationId), diagnostics: [...diagnostics] }
+    structure: observationStructure(input.published, locationId), diagnostics: [...diagnostics], runtimeDiagnostics: player.runtime.runtimeDiagnostics() }
 }
 
 async function selectInteractiveObservation(locationId: string, stateId: string | null,
@@ -125,7 +127,7 @@ export async function renderObservationSnapshot(input: ObservationWorkerInput): 
     const structure = observationStructure(input.published, input.locationId)
     // Keep this world mounted until Main reads its pixels. The next target
     // disposes it before remounting; job close destroys the isolated window.
-    return { locationId: actual, stateId, structure, diagnostics, ...(input.instanceId ? { rect } : {}) }
+    return { locationId: actual, stateId, structure, diagnostics, runtimeDiagnostics: player.runtime.runtimeDiagnostics(), ...(input.instanceId ? { rect } : {}) }
   } catch (error) {
     if (mountedPlayer === player) { mountedPlayer = undefined; interactive = undefined }
     await player.dispose(); throw error

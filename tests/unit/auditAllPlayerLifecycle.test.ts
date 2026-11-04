@@ -8,7 +8,11 @@ import { ComponentWorldInteractions } from '../../src/player/components/runtime/
 import { createComponentInteractionRuntime } from '../../src/renderer/interactions/componentInteractionRuntime'
 import { mountPublishedCourseV3 } from '../../src/player/componentPlatform/publishedPlayer'
 import { createComponentSpatialCameraPort } from '../../src/player/surfaces/spatial/componentSpatialAdapter'
-import recipeSource from '../../src/core/course/courseRecipeRuntimeSource'
+import { compileFunction, constants } from 'node:vm'
+import { TextEncoder as NodeTextEncoder } from 'node:util'
+import { createSortComponentPackage } from '../../src/core/course/courseRecipeEdits'
+import { componentCompilationInput } from '../../src/core/components/compilation/componentCompilationInput'
+import { createEsbuildComponentCompiler } from '../../src/main/workbench/contentApply/compilation/esbuildComponentCompiler'
 import type { ComponentRuntimeContext, CourseProjectV10, JsonValue } from '../../src/shared/contracts/component-platform'
 import type { InteractionRule, InteractionTrigger } from '../../src/shared/interactionTypes'
 
@@ -170,13 +174,21 @@ it('CA130 a healthy target capture ignores a failed or pending sibling asset, wh
 })
 
 it('CA181 reveal recipes keep progress by instance, reset it consistently, and only the owning surface consumes entry', async () => {
+  vi.stubGlobal('Uint8Array', new NodeTextEncoder().encode('').constructor)
   const project = fixture(), a = context(project, 'recipeA'), b = context(project, 'recipeB')
   project.global.underlay = []; testContainerInstance(project, 0).childIds.push('recipeA'); testContainerInstance(project, 1).childIds.push('recipeB')
   project.definitions.recipeA.role = project.definitions.recipeB.role = 'content'
   a.instance.data = { mode: 'reveal', initialStep: 0, steps: ['one', 'two'], items: [] }; b.instance.data = { mode: 'reveal', initialStep: 2, steps: ['one', 'two'], items: [] }
   let surfaceId = 'A'; const nav = new ComponentNavigationOwner({ project: () => project, surfaceId: () => surfaceId, select() {} })
   const world = new ComponentWorldInteractions({ project: () => project, element: () => undefined, audio: () => undefined, document: () => document, active: () => true, playback: () => true, report() {}, navigation: nav })
-  const source = new Function(recipeSource.replace('export default', 'return'))() as { mount(context: unknown): { dispose(): void } }
+  const entry = createSortComponentPackage({ mode: 'reveal', initialStep: 0, steps: ['one', 'two'] })
+  Object.assign(project.definitions, entry.definitions)
+  const implementation = entry.definitions[entry.example.instances.example.definitionId].implementation
+  if (implementation.kind !== 'source') throw new Error('Expected editable recipe Source')
+  const compiled = await createEsbuildComponentCompiler().compile(componentCompilationInput(project, implementation, { assets: {}, components: {} }))
+  if (compiled.status !== 'ready') throw new Error(JSON.stringify(compiled.diagnostics))
+  const load = compileFunction('return import(url)', ['url'], { importModuleDynamically: constants.USE_MAIN_CONTEXT_DEFAULT_LOADER })
+  const source = (await load('data:text/javascript;base64,' + Buffer.from(compiled.artifact.code).toString('base64'))).default as { mount(context: unknown): { dispose(): void } }
   const shared = new Map<string, JsonValue>()
   a.scope.state = b.scope.state = { get: key => shared.get(key), set: (key, value) => { shared.set(key, value) }, subscribe: () => () => {} }
   const aRoot = root(), bRoot = root(), mountedA = source.mount({ ...a, root: aRoot, interactions: world.ports(a) }), mountedB = source.mount({ ...b, root: bRoot, interactions: world.ports(b) })

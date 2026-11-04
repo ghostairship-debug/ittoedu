@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { BufferedInput, PropertyDraftFieldBoundary, usePropertyDraftBindingKey, usePropertyDraftFlush, type PropertyCommitFailure } from './properties/PropertyControls'
 import { isCourseComponentInputFailure, settleCourseComponentInput } from '../documents/CourseV10DocumentBridge'
 import { SlidersHorizontal } from 'lucide-react'
-import type { ComponentAsset, ComponentDefinition, ComponentInstance, JsonValue } from '../../shared/contracts/component-platform/project'
+import type { ComponentAsset, ComponentDefinition, ComponentInstance, JsonObject, JsonValue } from '../../shared/contracts/component-platform/project'
 import { componentDefinitionPresentation, componentFieldPresentation, componentEditorPresentation } from './properties/componentDefinitionPresentation'
 import { ColorInput } from './ColorInput'
 export interface ComponentPropertiesEditorProps {
@@ -107,6 +107,24 @@ function StructuredField({label,value,onChange,structured=true,maxLength,placeho
   })
   return <><textarea aria-label={label} rows={structured?5:draft.includes('\n')?4:2} maxLength={maxLength} placeholder={placeholder} value={draft} onFocus={()=>{if(!session.current.dirty)session.current=fresh()}} onChange={event=>{resumeRequired.current=false;session.current.dirty=true;session.current.serial++;edit(event.currentTarget.value)}} onBlur={()=>{if(session.current.composing)session.current.blurPending=true;else commit()}} onCompositionStart={()=>{resumeRequired.current=false;session.current.composing=true;setInputEpoch(epoch=>epoch+1)}} onCompositionEnd={event=>{session.current.composing=false;edit(event.currentTarget.value);setInputEpoch(epoch=>epoch+1);if(session.current.blurPending){session.current.blurPending=false;commit(event.currentTarget.value)}}} onKeyDown={event=>{if(event.nativeEvent.isComposing||session.current.composing)return;if(event.key==='Escape'){event.preventDefault();reset()}if((event.ctrlKey||event.metaKey)&&event.key==='Enter'){event.preventDefault();void commit(undefined,true)}}}/>{error&&<small role="alert" className="component-property-description">{error}</small>}</>
 }
+/** Value-only edits preserve array order, cardinality and any related answer/index fields. */
+function PrimitiveArrayField({label,value,item,onChange}:{label:string;value:JsonValue[];item:JsonObject;onChange(value:JsonValue):void|Promise<void>}) {
+  const replace = (index:number, next:JsonValue) => onChange(value.map((current, at) => at === index ? next : current))
+  return <div className="component-property-array" style={{gridColumn:'1 / -1'}}>
+    {value.map((current,index) => <PropertyDraftFieldBoundary key={index} fieldKey={[String(index)]}>
+      <label className="property-row"><span>{index+1}</span>{typeof current==='boolean'
+        ? <input aria-label={`${label} · ${index+1}`} type="checkbox" checked={current} onChange={event=>replace(index,event.currentTarget.checked)}/>
+        : typeof current==='number'
+          ? <BufferedInput label={`${label} · ${index+1}`} type="number" value={current}
+            min={typeof item.minimum==='number'?item.minimum:undefined} max={typeof item.maximum==='number'?item.maximum:undefined}
+            step={item.type==='integer'?1:undefined} validate={next=>item.type==='integer'&&!Number.isInteger(Number(next))?'请输入整数；输入已保留。':null}
+            onCommit={next=>{const number=Number(next);if(Number.isFinite(number))return replace(index,number)}}/>
+          : <StructuredField label={`${label} · ${index+1}`} value={current} structured={false} onChange={next=>replace(index,next)}/>
+      }</label>
+    </PropertyDraftFieldBoundary>)}
+    <details><summary>JSON</summary><PropertyDraftFieldBoundary fieldKey={['json']}><StructuredField label={`${label} JSON`} value={value} onChange={onChange}/></PropertyDraftFieldBoundary></details>
+  </div>
+}
 /** The original properties panel now edits the definition's formal author data. */
 export function ComponentPropertiesEditor({definition,node,assets={},onChange,onPreview,title,groups}:ComponentPropertiesEditorProps){
   const data=node.data
@@ -166,6 +184,9 @@ export function ComponentPropertiesEditor({definition,node,assets={},onChange,on
         {typeof displayed==='string'&&!metadata.choices.some(option=>option.value===displayed)&&<option value={displayed}>{displayed}</option>}
         {metadata.choices.map(option=><option key={option.value} value={option.value}>{option.label}</option>)}
       </select>
+      :Array.isArray(displayed)&&['string','number','integer','boolean'].includes(String(metadata.items.type))
+        &&displayed.every(item=>typeof item===(metadata.items.type==='integer'?'number':metadata.items.type))
+        ?<PrimitiveArrayField label={label} value={displayed} item={metadata.items} onChange={change}/>
       :typeof displayed==='string'||metadata.type==='string'?<StructuredField label={label} value={typeof displayed==='string'?displayed:''} structured={false} maxLength={metadata.maxLength} placeholder={metadata.placeholder} onChange={change}/>
       :displayed===undefined?<BufferedInput label={label} value="" placeholder={metadata.placeholder??'未设置'} allowEmpty onCommit={next=>change(next||undefined)}/>
       :<StructuredField label={label} value={displayed} onChange={change}/>

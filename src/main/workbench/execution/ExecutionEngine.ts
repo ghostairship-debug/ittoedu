@@ -1110,6 +1110,10 @@ export class ExecutionEngine {
         + JSON.stringify(await this.options.gateway.availableToolFamilies(runId)) })
       // The question tool belongs to this loop, not to the shared document catalog that external MCP also sees.
       const tools = await this.runTools(runId, permission, frozen.workspaceRoot, toolProfile !== 'general', undefined, undefined, frozen.fileContext?.officeCard)
+      if (tools.some(tool => tool.name === 'delegate.agent')) automatic.push({ role: 'system', content:
+        '原生子任务已接通；默认继承父任务冻结模型，容量由整棵协作树共享，根父任务不占子槽。配置事实（不代表调用成功）：'
+        + JSON.stringify({ inheritedModel: frozen.selection.model, maxConcurrentNative: frozen.nativeConcurrencyLimit ?? null,
+          ...(frozen.nativeConcurrencyLimit === undefined ? { capacity: '本次未提供冻结容量，实际作业回执为准' } : {}) }) })
       if (frozen.inputContext?.attachments.length && !this.options.initialCompiler) throw new Error('附件输入编译器尚未配置')
       let compiled: Awaited<ReturnType<PayloadCompiler['compile']>> | undefined
       if (this.options.initialCompiler) {

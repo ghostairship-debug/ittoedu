@@ -3,7 +3,10 @@ import { componentSurfaces } from '../../src/shared/contracts/component-platform
 // @vitest-environment node
 import { expect, it } from 'vitest'
 import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
-import { planCourseRecipeEdits, recipeDefaults } from '../../src/core/course/courseRecipeEdits'
+import { planCourseRecipeEdits, recipeDefaults, createSortComponentPackage } from '../../src/core/course/courseRecipeEdits'
+import { extractComponentLibraryEntry, prepareComponentLibraryInsertion } from '../../src/core/components/library'
+import { componentCompilationInput } from '../../src/core/components/compilation/componentCompilationInput'
+import { createEsbuildComponentCompiler } from '../../src/main/workbench/contentApply/compilation/esbuildComponentCompiler'
 import { createCourseProductivityPreview, inspectCourseRemixSlots, previewCourseStyleRemix, planCourseProductivityEdits, planCourseStyleRemixEdits, prepareCourseReferenceClone } from '../../src/core/course/courseProductivityEdits'
 import { CourseV10Driver } from '../../src/core/drivers/CourseV10Driver'
 import { DocumentSession } from '../../src/core/documents/DocumentSession'
@@ -88,6 +91,56 @@ it('rejects partially matching numeric recipe text instead of silently guessing 
     slots: { ...recipeDefaults('classify-sort-v1'), mode: 'sort', items: '2\n3\n4', correctOrder: '1,2,3' } })
   expect(plan).toMatchObject({ ok: false, kind: 'invalid', reason: expect.stringContaining('序号：') })
   expect(project).toEqual(before)
+})
+
+it.each(['continuous-variable-v1', 'dynamic-background-v1'] as const)('binds %s to an explicit numeric state and copies its closed component independently', async recipeId => {
+  const project = createBlankCourseProjectV10('共享与独立复用'), surfaceId = componentSurfaces(project)[0].id
+  project.logic = { courseState: [{ key: 'shared-strength', valueType: 'number', defaultValue: .6 }], navigationGuards: [] }
+  const plan = planCourseRecipeEdits(project, { recipeId, surfaceId, slots: { ...recipeDefaults(recipeId), stateKey: 'shared-strength' } })
+  if (!plan.ok) throw new Error(plan.reason)
+  const original = await sessionPlan(project, plan.edits)
+  const instance = Object.values(original.project.instances).find(value => Object.values(value.stateBindings ?? {}).includes('shared-strength'))!
+  expect(instance).toBeTruthy()
+  expect(instance.data).not.toHaveProperty('stateKey')
+  expect(original.project.logic?.courseState).toEqual(project.logic.courseState)
+  const extracted = extractComponentLibraryEntry(original.project, original.resources, { id: 'reusable-recipe', title: '可独立复用', rootIds: [instance.id] })
+  expect(extracted.diagnostics).toEqual(recipeId === 'dynamic-background-v1' ? [expect.objectContaining({ code: 'target-binding-required' })] : [])
+  expect(Object.keys(extracted.entry.definitions)).toHaveLength(2)
+  const insertion = prepareComponentLibraryInsertion(original.project, extracted.entry, { container: { kind: 'surface', surfaceId }, index: 0, surfaceBindings: { [surfaceId]: surfaceId } })
+  expect(insertion.diagnostics).toEqual([])
+  const copied = await sessionPlan(original.project, insertion.command.edits, original.resources)
+  const copy = copied.project.instances[insertion.rootIds[0]], alias = recipeId === 'continuous-variable-v1' ? 'value' : 'intensity'
+  expect(copy.stateBindings?.[alias]).toBeTruthy()
+  expect(copy.stateBindings?.[alias]).not.toBe('shared-strength')
+  expect(copied.project.instances[instance.id].stateBindings?.[alias]).toBe('shared-strength')
+  expect(copied.project.logic?.courseState.find(value => value.key === copy.stateBindings?.[alias])).toMatchObject({ valueType: 'number', defaultValue: .6 })
+  const implementation = copied.project.definitions[copy.definitionId].implementation
+  if (implementation.kind !== 'source') throw new Error('Expected saved recipe Source')
+  const input = componentCompilationInput(copied.project, implementation, copied.resources)
+  expect(Object.values(input.dependencies ?? {}).flatMap(value => Object.values(value.files)).join('\n')).toContain('export const parseRecipeData')
+  expect((await createEsbuildComponentCompiler().compile(input)).status).toBe('ready')
+})
+
+it('rejects incompatible explicit shared state without changing the project', () => {
+  const project = createBlankCourseProjectV10('状态类型检查')
+  project.logic = { courseState: [{ key: 'named-value', valueType: 'string', defaultValue: '原字符串' }], navigationGuards: [] }
+  const before = structuredClone(project)
+  expect(planCourseRecipeEdits(project, { recipeId: 'continuous-variable-v1', surfaceId: componentSurfaces(project)[0].id,
+    slots: { ...recipeDefaults('continuous-variable-v1'), stateKey: 'named-value' } })).toMatchObject({ ok: false, kind: 'invalid', reason: expect.stringContaining('不是数值') })
+  expect(project).toEqual(before)
+})
+
+it('creates one readable mechanism with relevant fields and diagnoses its actual data consumer', () => {
+  const choice = createSortComponentPackage({ mode: 'choice', options: ['A', 'B'], selectionMode: 'single', correct: 1 })
+  const definition = choice.definitions[choice.example.instances.example.definitionId]
+  expect(Object.keys((definition.dataSchema?.properties ?? {}) as object)).toEqual(['mode', 'options', 'selectionMode', 'correct', 'correctIndices', 'success', 'failure'])
+  expect(definition.implementation).toMatchObject({ kind: 'source', source: expect.stringContaining('data.options.forEach') })
+  expect(definition.implementation).not.toMatchObject({ source: expect.stringContaining('data.items') })
+  expect(definition.implementation).not.toMatchObject({ source: expect.stringContaining('variableChanged') })
+  expect(createSortComponentPackage().definitions['com.ittoedu.teaching.sort-order'].dataSchema?.properties).not.toHaveProperty('options')
+  expect(() => createSortComponentPackage({ mode: 'choice', options: 'A\nB', correct: 0 })).toThrow('data.options 应为数组')
+  expect(() => createSortComponentPackage({ mode: 'choice', options: ['A', 2], correct: 0 })).toThrow('data.options[1] 应为字符串')
+  expect(() => createSortComponentPackage({ mode: 'choice', options: ['A', 'B'], correct: 4 })).toThrow('data.correct 应为0—1 的整数')
 })
 
 function reference() {

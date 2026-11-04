@@ -203,7 +203,7 @@
       },
       "__schema22": {
         "$ref": "#/$defs/__schema23",
-        "description": "可选初始专业外观，和 object.update 的 appearance 同义；只覆盖提供字段，省略时保留人工插入默认。文字/公式支持 fontSize、color、bold、lineHeight、shadows 等；图形、表格、图表使用其公开专业 style 字段，图形使用 fillColor、borderColor 等实际字段。input 当前不支持 appearance。"
+        "description": "可选初始专业外观，字段与 object.update 的 appearance 相同；只覆盖提供字段，省略时保留人工插入默认。新建文字、公式、图表提供 backgroundColor 且省略 backgroundOpacity 时按 1 显示背景，显式 0 保持透明；既有对象编辑不改变未提供的不透明度。文字/公式支持 fontSize、color、bold、lineHeight、shadows 等；图形、表格、图表使用其公开专业 style 字段，图形使用 fillColor、borderColor 等实际字段。input 当前不支持 appearance。"
       },
       "__schema23": {
         "additionalProperties": {

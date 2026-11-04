@@ -110,7 +110,9 @@ it('queues directed messages before a child starts and sends them to its actual 
     expect(message).not.toHaveBeenCalled()
     release()
     expect(await service.wait('root', 'two', 3000)).toMatchObject({ status: 'ready' })
-    expect(message).toHaveBeenCalledWith('run-two', 'delegation:two:root:update', { senderRunId: 'root', text: 'Use this shared constraint' })
+    expect(message).toHaveBeenCalledWith('run-two', 'delegation:two:root:update', {
+      senderRunId: 'root', text: 'Use this shared constraint', replyJob: 'two', senderRole: '父任务',
+    })
   } finally {
     await service.cancelRun('root')
     await fs.rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })

@@ -8,6 +8,7 @@ import { jsonValueSchema, type ComponentDefinition, type ComponentFrame } from '
 import type { HtmlAssemblyObject, HtmlObjectContent } from '../../../../core/contentApply/assembly/htmlAssembly'
 import type { ContentApplyDiagnostic, ContentObjectDraft } from './types'
 import { professionalGraphicDraft, type ProfessionalGraphicResult } from './professionalGraphics'
+import { typedProfessionalHtmlDraft } from './typedProfessionalHtml'
 
 export type ProfessionalHtmlResult =
   | Extract<ProfessionalGraphicResult, { kind: 'native' }>
@@ -134,6 +135,8 @@ function textReason(content: Extract<HtmlObjectContent, { kind: 'element' }>): s
 /** Converts only an already measured, independent object. Identity/resource admission/history stay with the host. */
 export function professionalHtmlDraft(object: HtmlAssemblyObject, resourceBindings: Readonly<Record<string, string>>,
   createFormulaId: () => string, supportCss = ''): ProfessionalHtmlResult | undefined {
+  const declaration = typedProfessionalHtmlDraft(object)
+  if (declaration) return declaration
   const graphic = professionalGraphicDraft(object, supportCss, resourceBindings)
   if (graphic) return graphic
   if (object.kind !== 'text' && object.kind !== 'image') return undefined

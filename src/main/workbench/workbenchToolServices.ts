@@ -547,6 +547,7 @@ export function installWorkbenchToolServices(context: { getMainWindow(): Browser
     ...(compute ? { compute } : {}),
     delegation: {
       localAvailability: () => delegation.localAvailability(),
+      nativeAvailable: () => delegation.nativeAvailable(),
       models: () => executionSettingsStore().then(store => store.availableDelegationModels()),
       availability: () => ({ ready: delegationWriteVerified,
         reason: delegationWriteVerified ? 'Codex Luna Fast 委派连接已显式验证可写'
