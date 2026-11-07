@@ -134,6 +134,7 @@ export function assemblyContentDraft(assembly: HtmlAssembly, resourceBindings: R
         definitionId: definitionIds.get(value.definitionId) ?? value.definitionId,
         ...(value.children ? { children: value.children.map(remap) } : {}) })
       const converted = remap(professional.draft)
+      converted.name ??= object.label
       if (professional.diagnostics) diagnostics.push(...professional.diagnostics)
       if (object.kind === 'group') {
         const background = object.decorations.filter(value => !value.interleaves).map<HtmlAssemblyObject>(value => ({
@@ -179,7 +180,7 @@ export function assemblyContentDraft(assembly: HtmlAssembly, resourceBindings: R
     const data: JsonObject = { html, ...(supportCss ? { css: supportCss } : {}),
       ...(object.kind === 'program' && options.modules ? { modules: options.modules } : {}),
       ...(Object.keys(resourceBindings).length ? { resourceBindings } : {}) }
-    return { definitionId: definition.id, data,
+    return { definitionId: definition.id, name: object.label, data,
       frame: { width: object.frame.width, height: object.frame.height, transform: [...object.frame.transform] } as ComponentFrame,
       style: object.retainedSource || sourceScope ? {} : object.kind === 'program' ? htmlObjectStyle(object.style, false) : measuredStyle,
       ...(object.kind === 'group' ? { children: orderedChildren(object).map(draft) } : {}) }

@@ -125,6 +125,8 @@ it('assembles one CSS title/table/chart/choice composition and executes the form
   expect(chartInstance.frame).toEqual(localFrames.chart)
   expect(h.activity.frame).toEqual(localFrames.choice)
   const parent = h.inserted.find(instance => instance.childIds?.includes(h.activity.id))!
+  expect(parent.name).toBe('节水探究')
+  expect(title.name).toBe('节水探究')
   expect(parent.frame).toEqual({ width: 1120, height: 440, transform: [1, 0, 0, 1, 40, 30] })
   expect(h.activity.data).toMatchObject({ contractVersion: 3, correctOptionIds: [expect.any(String)], options: [
     { id: expect.any(String), text: '减少40%' }, { id: expect.any(String), text: '减少60%' },
