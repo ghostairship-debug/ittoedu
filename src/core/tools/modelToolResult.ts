@@ -149,8 +149,11 @@ function legacyModelToolResult(toolName: string, result: ToolResult): ToolResult
         const item = modelToolResult(toolName, operation as ToolResult)
         if (item.kind !== 'read' || !record(item.data)) return item
         // All committed items share the top-level receipt; do not repeat its full change list per file.
-        const { receipt: _receipt, ...data } = item.data
-        return { ...item, data }
+        const { receipt, ...data } = item.data
+        // Keep settlement identity on each item when removing the shared change
+        // list, including old retained receipts without an explicit operationId.
+        return { ...item, data: { ...data, ...(typeof data.operationId !== 'string' && record(receipt)
+          && typeof receipt.operationId === 'string' ? { operationId: receipt.operationId } : {}) } }
       }),
       ...(operationReceipt(result.data.receipt) ? { receipt: projectReceipt(result.data.receipt) } : {}) } }
   }

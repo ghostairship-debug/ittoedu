@@ -52,7 +52,7 @@ export interface DelegationTarget {
   region?: ComponentFrame
 }
 /** One autonomous task. The host supplies its workspace, model and source versions. */
-export interface NativeDelegationIntent {
+interface NativeDelegationTask {
   goal: string
   sources?: string[]
   sourceVersion?: 'current' | 'disk'
@@ -62,10 +62,14 @@ export interface NativeDelegationIntent {
   role?: string
   /** Omit to inherit the parent's frozen selection. Main resolves only configured connections. */
   model?: import('./executionSettings').ExecutionRoleSelection
-  outputs: string[]
 }
+/** File delivery remains the default. Text delivery is explicit and is sealed by the host. */
+export type NativeDelegationIntent = NativeDelegationTask & (
+  | { delivery?: 'files'; outputs: string[] }
+  | { delivery: 'text'; outputs?: never }
+)
 /** Explicit continuation uses the child's own history; the job owner is resolved by the host. */
-export interface NativeDelegationResumeIntent extends NativeDelegationIntent { job: string }
+export type NativeDelegationResumeIntent = NativeDelegationIntent & { job: string }
 export interface NativeDelegationMessageIntent { job: string; text: string }
 /** Host-produced snapshot. A source reference or version is never a writer grant. */
 export interface PreparedTaskSource {

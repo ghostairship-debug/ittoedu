@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "semanticVersion": "73ac9ac3c167aa2ca947f6e6eaaf5fcc105521f9b999530743a17e51d4b19861",
+  "semanticVersion": "df74e42d08ef9d1b5215cd0e207ffe20d629b9344d36e6fca2a0d78b7e65ae37",
   "entries": [
     {
       "id": "artifact.save",
@@ -161,7 +161,7 @@
       "carriers": [
         "component"
       ],
-      "summary": "把检索到的 Component API 5 对象、页面模板或结构及实际依赖插入工程。path 用 project.list/read 返回的页面或对象路径；页面表示末尾插入，对象表示其后。可用条目实际 rootIds 选择对象子树，省略完整插入；软件生成身份并映射内部导航、状态和资源，一次撤销恢复，保留原人工内容及主题。未确认信任的目录需在组件库面板确认。"
+      "summary": "把已找到的 API5 资产及实际依赖插入工程。path用project.list/read路径；默认页面末尾或对象其后，placement:local把页面/结构嵌入目标容器，root保留资产根用途。rootIds可选子树；inputs按检索返回的声明一次提供业务值，普通文字不猜成引用。stateBindings仅在有意共享时将来源状态键绑定已有目的声明，省略独立复制并保持副本内部关系。软件维护身份、引用、闭包和一次撤销；真正局部只需容器授权，现有共享定义/全局/新根修改仍需相应范围。ACK返回新根target直接续改。未确认目录信任需在组件库面板确认。"
     },
     {
       "id": "batch",
@@ -184,7 +184,7 @@
       "carriers": [
         "component"
       ],
-      "summary": "同一文档多项普通编辑可用 batch；课件已确定的跨页布局和对象插入成批提交，软件维护身份并一次校验提交与撤销。operations使用当前各工具的实际输入和已观察目标，目标沿本任务ACK续用，不逐对象重新遍历。单项正文直接调用 text.replace 可逐步显示生成内容。条目的 name 使用下列规范工具名，input 使用该工具定义的实际参数；执行时每项仍经规范解析器校验。跨文档须分别调用。"
+      "summary": "同一文档多项普通编辑可用 batch；可给公共 target、dependsOn。项级target/path优先，targets数组不继承标量；公共依赖与支持dependsOn的项级依赖取并集，空数组不清除公共依赖。展开后每项仍按原工具合同、权限和观察事实规划，规划失败全部不提交；一次提交与撤销。目标沿本任务ACK续用，不逐对象重新遍历。单项正文直接调用 text.replace 可逐步显示生成内容。条目的 name 使用下列规范工具名，input 使用该工具定义的实际参数；执行时每项仍经规范解析器校验。跨文档须分别调用。"
     },
     {
       "id": "component-api5",
@@ -468,7 +468,7 @@
       "carriers": [
         "component"
       ],
-      "summary": "尽早把能独立交付、可与主线重叠的工作交给原生子任务，发出后继续独立主线。默认继承父任务冻结模型；model 可选已配置且获费用授权的模型。goal/outputs 指定目标与相对成果，sharedBrief 给必要共同约定；sources 冻结已授权来源（默认当前稿，sourceVersion=disk 取磁盘），target 可按已观察 project/path/region 准备源码、依赖及局部尺寸，纯素材可省略。子任务只写隔离候选，先返回 job，准备后才有 childRunId。用 job.wait 等待、delegate.read 回读，source 直接交 project.apply from 一次采用依赖，无需父模型重抄源码。单步或强依赖修改直接完成；并发用本次实际容量，排队时不重复派工。"
+      "summary": "把当前必需、能独立交付且可与主线重叠的工作交给原生子任务，发出后继续独立主线。默认继承父任务冻结模型；model 可选已配置且获费用授权的模型。goal 指定目标，sharedBrief 给必要共同约定；文件/源码交付用 outputs 声明实际相对文件，需工具但只交文字时显式传 delivery:text 并省略 outputs，宿主将完整最终正文封存为 report.md，标明完整程度；无需模型写报告文件。无工具纯分析用 delegate.readonly。sources 冻结已授权来源（默认当前稿，sourceVersion=disk 取磁盘），target 可按已观察 project/path/region 准备源码、依赖及局部尺寸，纯素材可省略。子任务只写隔离候选，先返回 job，准备后才有 childRunId。用 job.wait 等待、delegate.read 回读；文件 source 直接交 project.apply from 一次采用依赖，无需父模型重抄源码。ready 不代表正式采用，缺失声明文件不会降级为文字成功。单步或强依赖修改直接完成；并发用本次实际容量，排队时不重复派工。"
     },
     {
       "id": "delegate.message",
@@ -583,7 +583,7 @@
       "carriers": [
         "component"
       ],
-      "summary": "续接已结束的原生子任务。job 是原返回引用，goal/sharedBrief 说明这次修订；outputs 声明所需相对成果。已有子运行时，宿主核验原 owner，在新候选目录续接其自身历史并冻结新 sources；若原作业明确在来源准备阶段失败、尚未启动子运行，可提供当前 sources 重新准备并新建首个子运行。返回当前父运行拥有的新 job，提交回执不代表子运行已启动或成果已完成。原封存成果保持可读，不恢复旧目录、主文档写权或旧任务取消权；未知执行结果不能自动重跑。"
+      "summary": "续接已结束的原生子任务。job 是原返回引用，goal/sharedBrief 说明这次修订；文件交付用 outputs 声明实际相对成果，需工具的文字交付显式用 delivery:text 并省略 outputs，宿主封存完整最终正文为 report.md 并标明完整程度。已有子运行时，宿主核验原 owner，在新候选目录续接其自身历史并冻结新 sources；若原作业明确在来源准备阶段失败、尚未启动子运行，可提供当前 sources 重新准备并新建首个子运行。返回当前父运行拥有的新 job，提交回执不代表子运行已启动或成果已完成。原封存成果保持可读，不恢复旧目录、主文档写权或旧任务取消权；未知执行结果不能自动重跑。"
     },
     {
       "id": "delegate.start",
@@ -1756,7 +1756,7 @@
       "carriers": [
         "component"
       ],
-      "summary": "向已观察页面或容器插入文字、公式、图形、表格、图表或填空。target用句柄，也可用project.list/read的页面path。软件准备专业默认、身份和正式事务；table/chart接受业务数据，显式width/height保留。index指定同容器顺序，after用已观察整对象句柄，at用Flow已观察正文光标/选区句柄，三者择一；at保留原文并在逻辑末端拆段插入，一次撤销。Flow destination=document为正文，paper为浮层。appearance同object.update，填空暂不支持；click:{action,value}可同次绑定点击规则，目的页/声音用已观察引用。可续接本任务已回执目标，无需逐个遍历页面。"
+      "summary": "向已观察页面或容器插入专业元素或独立choice/reveal/sort/variable互动，不新建页面或额外标题。target用句柄或project.list/read页面path。choice:{options:[{text,correct:true?}],prompt?,feedback?}只表达一次答案，非评分用graded:false；其余互动用同名业务字段，细节见schema。table/chart用短业务数据，软件生成身份、默认样式和无坐标放置，空间不足明确诊断。ACK products返回可续改target。显式尺寸/位置保持；index/after/at择一，Flow at为正文光标，destination=document正文、paper浮层。appearance用实际专业样式字段，互动通过Source/style调整。click可同次绑定正式规则；沿ACK接续，无需整页遍历。"
     },
     {
       "id": "object.layout",
@@ -2055,7 +2055,7 @@
       "carriers": [
         "component"
       ],
-      "summary": "修改已读工程路径，由唯一正式事务提交，可撤销并进入恢复稿，不自动存盘。content/from/edits三选一；edits.old须在当前已读源文唯一命中，全部成功才提交。普通content保留原对象frame、顺序及邻居；style改外观/CSS，redo重做明确范围。insert向页面或容器添加HTML/CSS/SVG，或对象草稿JSON {kind:\"objects\",objects:[{definitionId,data,...}或{builtinKey,data?,...}]}；builtinKey支持guoling.text/formula/shape/table/chart/input，仅省略data时生成专业默认；提供的data须是完整正式结构，已有definitionId须配data。草稿frame为{width,height,transform}；常规文字、外观与坐标批量创建用batch内object.insert。身份由软件维护。children为子稿，无frame原生group可用grid/flex及普通CSS，文字随列宽增高。完整程序用entry.html + intent:program.set，后续仍沿同一根实例增改；主Source enhance追加导出函数的JS/TS模块（如export default context=>{}），完整组件用content；.modules/路径直接局改一个Web作者模块，保留其他模块与组件实现。operations在同工程成批准备已有路径并一次提交；pages+surface.add支持各页首稿。from可直接采用计算或子任务同组来源，软件收齐依赖、资源和已有assetId；局部region/frame/viewport保人工定位。源码实例覆盖只作用当前实例，共享定义作用全部引用。project.json改作品设置，theme.css改主题，body改连续正文，spatial.json改旅程，container.json改容器；按需读取references中的布局/API示例。成功files给后续路径与提交版本，complete区分实际全文和目录；失败保留输入并给局部修复入口，staleSnapshot重读当前稿，unknown先查原操作。 source.imports 用 imports:{源码import名称:已读components共享Source主入口路径或null}连接/解除一个既有共享定义；仅改指定绑定，保留源码、资源与人工字段，真实编译和并发检查随同次事务完成。 project省略时使用本任务当前课件；明确file.create/file.open后接续该课件。显式project可参考或修改另一课，不改变当前课件。"
+      "summary": "修改已读工程路径，由唯一正式事务提交，可撤销并进入恢复稿，不自动存盘。content/from/edits三选一；edits.old须在当前已读源文唯一命中，同项全部替换成功才提交。普通content保留原对象frame、顺序及邻居；style改外观/CSS，redo重做明确范围。insert向页面或容器添加HTML/CSS/SVG，或对象草稿JSON {kind:\"objects\",objects:[{definitionId,data,...}或{builtinKey,data?,...}]}；builtinKey支持guoling.text/formula/shape/table/chart/input，仅省略data时生成专业默认；提供的data须是完整正式结构，已有definitionId须配data。草稿frame为{width,height,transform}；常规文字、外观与坐标批量创建用batch内object.insert。身份由软件维护。children为子稿，无frame原生group可用grid/flex及普通CSS，文字随列宽增高。完整程序用entry.html + intent:program.set，后续仍沿同一根实例增改；主Source enhance追加导出函数的JS/TS模块（如export default context=>{}），完整组件用content；.modules/路径直接局改一个Web作者模块，保留其他模块与组件实现。operations在同工程成批准备已有路径，可用项一次提交并一次撤销；普通失败保留可用兄弟项，必要候选链失败不提交该链。operations逐项返回operationIndex与committed/not_committed/unknown，只修失败项；unknown沿原operationId结算，不重放。canonical batch规划失败则全批不提交。批量新页使用顶层pages+surface.add，支持各页首稿。from可直接采用计算或子任务同组来源，软件收齐依赖、资源和已有assetId；局部region/frame/viewport保人工定位。源码实例覆盖只作用当前实例，共享定义作用全部引用。project.json改作品设置，theme.css改主题，body改连续正文，spatial.json改旅程，container.json改容器；按需读取references中的布局/API示例。成功files给后续路径与提交版本，complete区分实际全文和目录；失败保留输入并给局部修复入口，staleSnapshot重读当前稿，unknown先查原操作。 source.imports 用 imports:{源码import名称:已读components共享Source主入口路径或null}连接/解除一个既有共享定义；仅改指定绑定，保留源码、资源与人工字段，真实编译和并发检查随同次事务完成。 project省略时使用本任务当前课件；明确file.create/file.open后接续该课件。显式project可参考或修改另一课，不改变当前课件。"
     },
     {
       "id": "project.list",

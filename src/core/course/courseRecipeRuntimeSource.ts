@@ -29,6 +29,7 @@ export default {
     function shell(extraCss = '') {
       const style = make('style', ${JSON.stringify(interactionStyle)} + extraCss);
       const node = make('div'); node.className = 'teaching-interaction';
+      if (typeof data.prompt === 'string' && data.prompt) node.append(make('p', data.prompt));
       root.replaceChildren(style, node); return node;
     }
     function status(node, reset) {
@@ -70,6 +71,51 @@ const choiceBody = String.raw`
           const correct = data.correctIndices || [data.correct];
           answer(chosen.size === correct.length && correct.every(index => chosen.has(index)));
         });
+        submit.disabled = !chosen.size; node.append(submit);
+      }
+      status(node, reset);
+    }`
+
+/** Versioned Source for new choices. Historical recipe Source keeps its index/answer contract. */
+const stableChoiceBody = String.raw`
+    if (data.contractVersion !== 3) throw new Error('data.contractVersion 应为当前选择题源码对应的 3；请修改该字段或同步修改组件源码。');
+    const choiceKey = 'component:' + instance.id + ':choice';
+    let chosen = new Set(), submitted = false;
+    function result() {
+      const optionIds = data.options.filter(option => chosen.has(option.id)).map(option => option.id);
+      const correct = !submitted || !data.graded ? null : optionIds.length === data.correctOptionIds.length && data.correctOptionIds.every(id => chosen.has(id));
+      return { instanceId: instance.id, optionIds, submitted, correct, progress: submitted && (correct === true || !data.graded) ? 1 : 0 };
+    }
+    function retain(emit = false) {
+      const next = result();
+      feedback = !submitted ? '' : !data.graded ? '已提交选择' : next.correct ? data.success : data.failure;
+      scope.state.set(choiceKey, next); scope.state.set(progressKey, next.progress);
+      if (emit) scope.events.emit('choice.change', next);
+    }
+    function reset(emit = true) { chosen = new Set(); submitted = false; retain(emit); }
+    function restore() {
+      const saved = scope.state.get(choiceKey);
+      if (saved && typeof saved === 'object' && Array.isArray(saved.optionIds)
+        && saved.optionIds.every(id => data.options.some(option => option.id === id))
+        && (data.selectionMode === 'multiple' || saved.optionIds.length <= 1)) {
+        chosen = new Set(saved.optionIds); submitted = saved.submitted === true && chosen.size > 0;
+      }
+      retain();
+    }
+    function render() {
+      if (!active()) return;
+      const node = shell('.teaching-interaction button[aria-pressed=true]{background:#dbeafe;border-color:#2563eb}');
+      const multiple = data.selectionMode === 'multiple';
+      data.options.forEach((option, index) => {
+        const control = button(String.fromCharCode(65 + index) + '. ' + option.text, () => {
+          if (multiple) { chosen.has(option.id) ? chosen.delete(option.id) : chosen.add(option.id); submitted = false; }
+          else { chosen = new Set([option.id]); submitted = true; }
+          retain(true);
+        });
+        control.dataset.optionId = option.id; control.setAttribute('aria-pressed', String(chosen.has(option.id))); node.append(control);
+      });
+      if (multiple) {
+        const submit = button('提交选择', () => { submitted = true; retain(true); });
         submit.disabled = !chosen.size; node.append(submit);
       }
       status(node, reset);
@@ -263,7 +309,13 @@ export default { mount({ root, instance, scope }) {
 } };`
 }
 
-export function recipeRuntimeSource(mechanism: RecipeMechanism): string {
+export function recipeRuntimeSource(mechanism: RecipeMechanism, canonicalChoice = false, legacyAnswer = false): string {
+  if (mechanism === 'choice' && canonicalChoice) return interactiveSource(mechanism,
+    legacyAnswer ? stableChoiceBody.replace("if (emit) scope.events.emit('choice.change', next);", "if (emit && next.submitted) scope.events.emit('answer', { correct: next.correct, progress: next.progress });") : stableChoiceBody,
+    'restore(); render();',
+    `if (nextData.contractVersion !== 3) throw new Error('data.contractVersion 应为当前选择题源码对应的 3；请修改该字段或同步修改组件源码。');
+      const incompatible = nextData.selectionMode !== data.selectionMode || [...chosen].some(id => !nextData.options.some(option => option.id === id));
+      current = next; data = nextData; if (incompatible) { chosen = new Set(); submitted = false; } retain(); render();`)
   if (mechanism === 'background') return backgroundSource()
   if (mechanism === 'choice') return interactiveSource(mechanism, choiceBody, 'reset(); render();', 'current = next; data = nextData; reset(); render();')
   if (mechanism === 'reveal') return interactiveSource(mechanism, revealBody, "reset(); render(); offEnter = interactions?.subscribeTrigger({type:'scene.enter'}, () => { if (active()) { reset(); render(); } }) || (() => {});", 'current = next; data = nextData; reset(); render();', 'offEnter();')

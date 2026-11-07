@@ -25,6 +25,7 @@ import { readHtmlDocumentText, type DocumentHtmlNode } from '../../../shared/doc
 import { adoptFormulas } from '../../../shared/document/html'
 import { courseThemeStyleText } from '../../../shared/contracts/design-v1/theme'
 import { contentPlacementRegion } from '../../../core/contentApply/planning/placement'
+import { courseInsertionUsesFlowBody } from '../../../core/course/courseInsertionGeometry'
 
 export type { ContentApplyRequest, ContentApplyResult, ContentApplyPlan, ContentApplyPlanOptions, ContentApplySessionPort } from './application/types'
 
@@ -683,14 +684,7 @@ export class ContentApplyService {
     return { width: Math.ceil(size.width), height: Math.ceil(size.height) }
   }
   private flowBodyTarget(project: CourseProjectV10, request: ContentChangeRequest): boolean {
-    let container: ComponentContainer | undefined = request.target.kind === 'instance'
-      ? owningContainer(project, request.target.instanceId) ?? undefined : request.target.container
-    while (container?.kind === 'instance') {
-      const parent = project.instances[container.instanceId], definition = parent && project.definitions[parent.definitionId]
-      if (parent?.container) return parent.container.kind === 'flow'
-      if (definition?.implementation.kind !== 'builtin' || definition.implementation.key !== 'guoling.document-block') return false
-      container = owningContainer(project, container.instanceId) ?? undefined
-    }
-    return container?.kind === 'surface' && componentSurface(project, container.surfaceId)?.kind === 'flow'
+    const container = request.target.kind === 'instance' ? owningContainer(project, request.target.instanceId) : request.target.container
+    return Boolean(container && courseInsertionUsesFlowBody(project, container))
   }
 }

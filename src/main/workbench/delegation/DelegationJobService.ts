@@ -11,6 +11,7 @@ import type { ReadonlyTaskRunner } from './ReadonlyTaskRunner'
 import type { NativeTaskRunner, NativeTaskRequest } from './NativeTaskRunner'
 import type { LocalToolRunIntent, LocalToolRunPreview, ReadonlyDelegationIntent, NativeDelegationIntent, PreparedTaskSource } from '../../../shared/workbench/toolPorts'
 import { documentDigest } from '../../../core/documents/documentDigest'
+import { delegationArtifactSource } from '../../../core/tools/HostArtifactTools'
 import { delegationArtifactClosure } from './delegationArtifactClosure'
 import { taskTargetDeclaration } from '../../../shared/workbench/taskTargetContext'
 import { DEFAULT_NATIVE_CONCURRENCY_LIMIT, MAX_NATIVE_CONCURRENCY_LIMIT } from '../../../shared/workbench/executionSettings'
@@ -446,11 +447,14 @@ export class DelegationJobService {
     if (!['workspace', 'full'].includes(input.permission)) throw new DelegationJobError('native-not-authorized', '原生子任务没有获准的候选写入范围')
     if (!this.nativeRunner) throw new DelegationJobError('unconfigured', '原生子任务尚未接入现有执行引擎')
     input = { ...input, intent: structuredClone(input.intent) }
+    const textDelivery = input.intent.delivery === 'text'
+    if (textDelivery && input.intent.outputs !== undefined)
+      throw new DelegationJobError('invalid-input', '文字交付不声明 outputs；已有文件交付不能自动降级为文字成功')
     const prepareSources = this.sourcePreparation(input)
     let sources: readonly PreparedTaskSource[] = []
     const copyRoot = this.plannedCopy(input)
     const task = this.taskInput({ runId: input.runId, jobId: input.jobId, taskId: input.taskId, goal: input.intent.goal,
-      permission: input.permission, copyRoot, expectedArtifacts: input.intent.outputs })
+      permission: input.permission, copyRoot, expectedArtifacts: textDelivery ? ['report.md'] : input.intent.outputs! })
     const requestDigest = documentDigest({ ...task, intent: input.intent, from })
     const context = await this.nativeRunner.context?.(input.runId)
     const nativeScope = { rootRunId: context?.rootRunId ?? input.runId,
@@ -461,7 +465,8 @@ export class DelegationJobService {
       // Preserve the request even when its source owner fails before a child exists.
       await this.update(input.jobId, job => { job.nativeIntent = input.intent; job.goal = input.intent.goal;
         job.target = input.intent.target; job.role = input.intent.role })
-      sources = this.nativeTaskSources(await prepareSources(signal), task.expectedArtifacts)
+      const prepared = await prepareSources(signal)
+      sources = textDelivery ? prepared : this.nativeTaskSources(prepared, task.expectedArtifacts)
       const targetSource = sources.find(source => source.source.startsWith('task-target:'))
       const targetContext = targetSource ? JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(targetSource.bytes)) as unknown : undefined
       await this.update(input.jobId, job => { job.nativeIntent = input.intent; job.goal = input.intent.goal;
@@ -535,7 +540,7 @@ export class DelegationJobService {
             }
           }
         } })
-    }, userInitiatedResume, nativeScope)
+    }, userInitiatedResume, nativeScope, textDelivery)
   }
 
   /** Only a quiescent child's own files are copied. No links, shared writers or provider replay. */
@@ -797,7 +802,8 @@ export class DelegationJobService {
   }
 
   private async startExecution(input: DelegationJobInput, requestDigest: string, executionKind: NonNullable<DelegationJobSnapshot['executionKind']>,
-    prepare: TaskPreparation, execute: TaskExecution, userInitiatedResume = false, nativeScope?: NativeScope): Promise<DelegationJobSnapshot> {
+    prepare: TaskPreparation, execute: TaskExecution, userInitiatedResume = false, nativeScope?: NativeScope,
+    textDelivery = false): Promise<DelegationJobSnapshot> {
     return this.serial(input.jobId, async () => {
       if (!userInitiatedResume) this.assertRunning(input.runId)
       const prior = await this.load(input.jobId)
@@ -829,7 +835,7 @@ export class DelegationJobService {
         ...(nativeScope ? { native: { ...nativeScope, waits: 0, ready: false } } : {}) }
       this.active.set(input.jobId, active)
       const persisted = this.save(job)
-      active.work = persisted.then(() => this.execute(input.jobId, input, active, prepare, execute)).finally(() => {
+      active.work = persisted.then(() => this.execute(input.jobId, input, active, prepare, execute, textDelivery)).finally(() => {
         active.native?.release?.()
         if (this.active.get(input.jobId) === active) this.active.delete(input.jobId)
       })
@@ -853,6 +859,10 @@ export class DelegationJobService {
         throw new DelegationJobError('artifact-missing', `未找到${allowEmpty ? '成果依赖' : '声明成果'}文件“${name}”，无法封存。outputs 必须填写子任务实际保存的相对文件路径；可检查或续接原子任务补全。`)
       throw error
     }
+    return this.snapshotArtifactBytes(jobId, name, bytes)
+  }
+
+  private async snapshotArtifactBytes(jobId: string, name: string, bytes: Uint8Array): Promise<DelegationJobArtifact> {
     const output = path.join(this.folder(jobId), 'artifacts', digest(name))
     await fs.mkdir(path.dirname(output), { recursive: true, mode: 0o700 })
     await fs.writeFile(output, bytes, { flag: 'wx', mode: 0o600 })
@@ -867,10 +877,18 @@ export class DelegationJobService {
     job.actualModel = result.actualModel; job.connectionId = result.connectionId; job.usage = result.usage
     job.requestId = result.requestId; job.candidateComplete = result.candidateComplete
     if (result.childRunId !== undefined) job.childRunId = result.childRunId
-    job.exitCode = result.exitCode; job.summary = result.summary?.slice(0, 8000)
+    job.exitCode = result.exitCode
+    if (job.executionKind === 'native' && job.nativeIntent?.delivery === 'text') {
+      const completeness = result.candidateComplete === true ? '完整' : result.candidateComplete === false ? '不完整' : '完整程度未确认'
+      const report = job.status === 'ready' && !job.stopped ? job.artifacts.find(artifact => artifact.name === 'report.md') : undefined
+      job.summary = report
+        ? `文字成果已封存（${completeness}）；正文按需读取 source=${delegationArtifactSource(job.jobId, report.name)}。`
+        : `文字交付 ${job.status}；候选${completeness}；无可交付的封存正文。`
+    } else job.summary = result.summary?.slice(0, 8000)
   }
 
-  private async execute(jobId: string, input: DelegationJobInput, active: Active, prepare: TaskPreparation, execute: TaskExecution): Promise<void> {
+  private async execute(jobId: string, input: DelegationJobInput, active: Active, prepare: TaskPreparation, execute: TaskExecution,
+    textDelivery: boolean): Promise<void> {
     let result: DelegationExecutionResult | undefined
     let executionStarted = false
     try {
@@ -893,7 +911,15 @@ export class DelegationJobService {
       }, copyRoot)
       const artifacts: DelegationJobArtifact[] = []
       const artifactDiagnostics: string[] = []
-      if (result.status === 'verified' && !active.controller.signal.aborted) {
+      if (result.status === 'verified' && !active.controller.signal.aborted && textDelivery) {
+        // The native runner supplies the authoritative final body separately from
+        // its compact summary. Seal directly, without writing into the child's
+        // workspace or following report links as candidate file dependencies.
+        if (!result.textDelivery?.text.trim())
+          throw new DelegationJobError('text-delivery-missing', '原生文字子任务没有可封存的最终正文；未采用进度消息或摘要代替成果')
+        result.candidateComplete = result.textDelivery.complete
+        artifacts.push(await this.snapshotArtifactBytes(jobId, 'report.md', new TextEncoder().encode(result.textDelivery.text)))
+      } else if (result.status === 'verified' && !active.controller.signal.aborted) {
         const closure = await delegationArtifactClosure(copyRoot, input.expectedArtifacts, active.controller.signal)
         artifactDiagnostics.push(...closure.diagnostics)
         for (const name of closure.names) {
@@ -906,7 +932,6 @@ export class DelegationJobService {
         }
       }
       await this.update(jobId, job => {
-        this.recordExecutionResult(job, result!)
         job.reason = result!.reason.slice(0, 1000); job.artifacts = artifacts
         if (result!.reason.length > 1000) job.logs = [...job.logs, { cursor: ++job.nextLogCursor,
           time: Date.now(), kind: 'system' as const, message: result!.reason }]
@@ -919,19 +944,20 @@ export class DelegationJobService {
           ? result!.status === 'cancelled' || result!.status === 'verified' ? 'cancelled' : 'unknown'
           : result!.status === 'verified' ? 'ready' : result!.status
         if (job.stopped && result!.status === 'verified') job.reason = '作业已停止；执行已结束，迟到候选未采用'
+        this.recordExecutionResult(job, result!)
       })
     } catch (error) {
       const detail = error instanceof Error ? error.message : '委派作业失败'
       const message = active.kind === 'native' && !executionStarted && !active.controller.signal.aborted
         ? `原生子任务准备失败，尚未启动子运行：${detail}` : detail
       await this.update(jobId, job => {
-        if (result) this.recordExecutionResult(job, result)
         job.stopped ||= active.controller.signal.aborted
         job.status = active.controller.signal.aborted
           ? !executionStarted || result?.status === 'verified' || result?.status === 'cancelled' ? 'cancelled' : 'unknown'
           : 'failed'
         job.reason = message.slice(0, 1000)
         job.logs = [...job.logs, { cursor: ++job.nextLogCursor, time: Date.now(), kind: 'system' as const, message }]
+        if (result) this.recordExecutionResult(job, result)
       }).catch(() => undefined)
     }
   }

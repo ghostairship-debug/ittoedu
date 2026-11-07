@@ -156,6 +156,52 @@ it('uses the same Engine for a complete tool loop, source reading, revision, sea
   expect(child?.requests).toHaveLength(6)
 }, 30_000)
 
+it('delivers tool-assisted text through the host without asking the child to write a report file', async () => {
+  const finalText = '完整分析：' + '依照冻结来源核算并保留推断边界。'.repeat(620) + '\n最终结论：source = 7。'
+  let childTurns = 0, job = ''
+  const provider: ModelProvider = { async *stream(request) {
+    if (childRequest(request)) {
+      expect(body(request)).toContain('"delivery":"text"')
+      expect(body(request)).not.toContain('"outputs":')
+      expect(body(request)).toContain('无需填写报告文件名或调用写文件')
+      yield childTurns++ === 0
+        ? completed(request, [{ name: 'file.read', input: { path: 'input.txt' } }], '正在核对来源，不是最终交付')
+        : completed(request, [], finalText)
+      return
+    }
+    const receipts = data(request)
+    const submitted = receipts.find(value => typeof value.job === 'string' && !value.kind)
+    if (!submitted) yield completed(request, [{ name: 'delegate.agent', input: {
+      goal: '读取来源后只返回完整分析，不创建文件', sources: ['input.txt'], delivery: 'text',
+    } }])
+    else if (!receipts.some(value => value.kind === 'delegation' && value.status === 'ready')) {
+      job = String(submitted.job)
+      yield completed(request, [{ name: 'job.wait', input: { job, milliseconds: 30_000 } }])
+    } else if (!receipts.some(value => value.status === 'read' && value.verifiedBytes === true)) {
+      expect(JSON.stringify(receipts.find(value => value.kind === 'delegation' && value.status === 'ready'))).not.toContain('完整分析：')
+      yield completed(request, [{ name: 'delegate.read', input: { job, name: 'report.md' } }])
+    } else {
+      expect(receipts.find(value => value.status === 'read')).toMatchObject({ candidateComplete: true,
+        name: 'report.md', verifiedBytes: true, source: expect.stringContaining('report.md') })
+      yield completed(request, [], '已回读并消费子任务文字意见')
+    }
+  } }
+  const h = await fixture(provider), opened = await h.start('读取来源并消费一个需要工具的文字咨询')
+  const parent = await h.engine.wait(opened.runId)
+  expect(parent.status, JSON.stringify(parent.failure)).toBe('completed')
+  const ready = await h.delegation.status(parent.runId, job)
+  expect(ready).toMatchObject({ status: 'ready', candidateComplete: true, artifacts: [{ name: 'report.md' }] })
+  expect(ready.summary).toContain('文字成果已封存（完整）')
+  expect(ready.summary).toContain(`${job}@report.md`)
+  expect(ready.summary).not.toContain('完整分析：')
+  expect(Buffer.from((await h.delegation.readArtifact(parent.runId, job, 'report.md')).bytes).toString()).toBe(finalText)
+  const child = (await h.engine.read(ready.childRunId!))!
+  expect(child.status).toBe('completed')
+  expect(child.tools.map(tool => tool.call.name)).toEqual(['file.read'])
+  await expect(fs.access(path.join(child.input.workspaceRoot!, 'report.md'))).rejects.toMatchObject({ code: 'ENOENT' })
+  expect(parent.tools.some(tool => ['file.write', 'file.patch', 'project.apply'].includes(tool.call.name))).toBe(false)
+}, 30_000)
+
 it('resumes the child history in a new candidate directory, keeps intermediate files, and does not inherit old writer or cancel authority', async () => {
   const releaseParent = deferred(), childEntered = deferred(), releaseChild = deferred()
   let initialTurns = 0, resumedTurns = 0, historySource = ''

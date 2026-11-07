@@ -133,7 +133,7 @@ export const canonicalMutationTools = [
     inputSchema: surfaceRemixInputSchema, manual: { label: '参考页面改写', group: 'edit', targetKinds: ['course-surface'] } },
   { capability: 'write', effect: 'document-edit', family: 'content', supports: context => hasRunWrite(context, ['document'], 'course-v10'), targets: handleToolTarget,
     handler: (context, input) => context.mutate({ name: 'surface.remix', input }) }),
-  registerCanonical({ name: 'object.insert', description: '向已观察页面或容器插入文字、公式、图形、表格、图表或填空。target用句柄，也可用project.list/read的页面path。软件准备专业默认、身份和正式事务；table/chart接受业务数据，显式width/height保留。index指定同容器顺序，after用已观察整对象句柄，at用Flow已观察正文光标/选区句柄，三者择一；at保留原文并在逻辑末端拆段插入，一次撤销。Flow destination=document为正文，paper为浮层。appearance同object.update，填空暂不支持；click:{action,value}可同次绑定点击规则，目的页/声音用已观察引用。可续接本任务已回执目标，无需逐个遍历页面。',
+  registerCanonical({ name: 'object.insert', description: '向已观察页面或容器插入专业元素或独立choice/reveal/sort/variable互动，不新建页面或额外标题。target用句柄或project.list/read页面path。choice:{options:[{text,correct:true?}],prompt?,feedback?}只表达一次答案，非评分用graded:false；其余互动用同名业务字段，细节见schema。table/chart用短业务数据，软件生成身份、默认样式和无坐标放置，空间不足明确诊断。ACK products返回可续改target。显式尺寸/位置保持；index/after/at择一，Flow at为正文光标，destination=document正文、paper浮层。appearance用实际专业样式字段，互动通过Source/style调整。click可同次绑定正式规则；沿ACK接续，无需整页遍历。',
     inputSchema: objectInsertInputSchema, manual: { label: '插入专业元素', group: 'edit', targetKinds: ['course-surface', 'course-instance'] } },
   { capability: 'write', effect: 'document-edit', exposure: 'direct', family: 'content', supports: context => hasRunWrite(context, ['course-surface', 'course-instance'], 'course-v10'),
     targets: (input, resolver) => 'target' in input ? handleToolTarget(input, resolver) ?? projectToolTarget({ path: input.target }, resolver) : projectToolTarget(input, resolver),
@@ -157,8 +157,36 @@ export const mutationCallSchema = z.discriminatedUnion('name', mutationSchemas)
 export type MutationCall = z.infer<typeof mutationCallSchema>
 export const batchMutationCallSchema = mutationCallSchema
 export type BatchMutationCall = z.infer<typeof batchMutationCallSchema>
-export const batchInputSchema = z.object({ operations: z.array(batchMutationCallSchema).min(1) }).strict()
-const batchDescription = '同一文档多项普通编辑可用 batch；课件已确定的跨页布局和对象插入成批提交，软件维护身份并一次校验提交与撤销。operations使用当前各工具的实际输入和已观察目标，目标沿本任务ACK续用，不逐对象重新遍历。单项正文直接调用 text.replace 可逐步显示生成内容。'
+function inputAccepts(schema: z.ZodType, key: string): boolean {
+  if (schema instanceof z.ZodObject) return key in schema.shape
+  if (schema instanceof z.ZodUnion) return schema.options.some(option => inputAccepts(option as z.ZodType, key))
+  return false
+}
+/** Expand only fields owned by the selected canonical parser; paths and plural targets keep their meaning. */
+function batchSchema(operation: z.ZodType<MutationCall>) {
+  return z.object({ target: target.optional(), dependsOn: contentDependenciesSchema,
+    operations: z.array(z.object({ name: z.string(), input: z.record(z.string(), z.unknown()) }).strict()).min(1),
+  }).strict().transform((input, context) => {
+    const expanded = { operations: input.operations.map(call => {
+    const schema = canonicalToolRegistration(call.name)?.inputSchema
+    if (!schema) return call
+    const fields = { ...call.input }
+    if (input.target !== undefined && !Object.hasOwn(fields, 'target') && !Object.hasOwn(fields, 'path')
+      && inputAccepts(schema, 'target') && !inputAccepts(schema, 'targets')) fields.target = input.target
+    if (input.dependsOn !== undefined && inputAccepts(schema, 'dependsOn')) {
+      // Invalid item dependencies still reach the canonical parser unchanged.
+      if (fields.dependsOn === undefined || Array.isArray(fields.dependsOn))
+        fields.dependsOn = [...new Set([...input.dependsOn, ...(fields.dependsOn as unknown[] | undefined ?? [])])]
+    }
+    return { ...call, input: fields }
+    }) }
+    const parsed = z.object({ operations: z.array(operation).min(1) }).strict().safeParse(expanded)
+    if (!parsed.success) { for (const issue of parsed.error.issues) context.addIssue({ ...issue }); return z.NEVER }
+    return parsed.data
+  })
+}
+export const batchInputSchema = batchSchema(batchMutationCallSchema)
+const batchDescription = '同一文档多项普通编辑可用 batch；可给公共 target、dependsOn。项级target/path优先，targets数组不继承标量；公共依赖与支持dependsOn的项级依赖取并集，空数组不清除公共依赖。展开后每项仍按原工具合同、权限和观察事实规划，规划失败全部不提交；一次提交与撤销。目标沿本任务ACK续用，不逐对象重新遍历。单项正文直接调用 text.replace 可逐步显示生成内容。'
 const batchEndDescription = '跨文档须分别调用。'
 
 /** A run projects its batch from the same canonical mutation parsers. */
@@ -166,7 +194,7 @@ export function batchInputSchemaFor(mutationNames: readonly string[]): z.ZodType
   const selected = mutationSchemas.filter(schema => mutationNames.includes(schema.shape.name.value))
   if (!selected.length) throw new Error('批量工具至少需要一项可用修改')
   const operation = selected.length === 1 ? selected[0] : z.union(selected as unknown as [z.ZodType, z.ZodType, ...z.ZodType[]])
-  return z.object({ operations: z.array(operation).min(1) }).strict()
+  return batchSchema(operation as z.ZodType<MutationCall>)
 }
 export function mutationNamesIn(names: readonly string[]): string[] {
   return mutationSchemas.map(schema => schema.shape.name.value).filter(name => names.includes(name))
@@ -337,7 +365,8 @@ export function describeTools(names?: readonly string[], options?: { batchMutati
   return toolCatalog.filter(tool => !names || names.includes(tool.name)).map(tool => ({
     name: tool.name, description: tool.name === 'batch' ? batchDescription + '条目的 name 使用下列规范工具名，input 使用该工具定义的实际参数；执行时每项仍经规范解析器校验。' + batchEndDescription : tool.description,
     schema: tool.name === 'batch' ? {
-      type: 'object', properties: { operations: { type: 'array', minItems: 1, items: {
+      type: 'object', properties: { target: { type: 'string', description: '仅补充未提供target/path的标量目标项。' },
+        dependsOn: { type: 'array', items: { type: 'string' }, description: '与支持依赖的项级dependsOn去重取并集。' }, operations: { type: 'array', minItems: 1, items: {
         type: 'object', properties: {
           name: { type: 'string', enum: options?.batchMutationNames ?? mutationNamesIn(toolCatalog.map(tool => tool.name)) },
           input: { type: 'object', additionalProperties: true, description: '对应 name 的规范工具输入。' },

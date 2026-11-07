@@ -1,6 +1,6 @@
 import type { ComponentLibraryEntry } from '../../shared/contracts/component-platform/library'
 import { containerChildIds, type CourseProjectV10 } from '../../shared/contracts/component-platform/project'
-import { extractComponentLibraryEntry, prepareComponentLibraryInsertion, type InsertLibraryOptions, type LibraryDiagnostic } from '../../core/components/library'
+import { componentLibraryLocalContainer, extractComponentLibraryEntry, prepareComponentLibraryInsertion, type InsertLibraryOptions, type LibraryDiagnostic } from '../../core/components/library'
 import { applyComponentOperation } from '../../core/drivers/courseV10Operations'
 import type { ComponentEdit } from '../../shared/contracts/component-platform/operations'
 import type { EditorStoreKernel } from '../store/editorStoreKernel'
@@ -16,9 +16,10 @@ import { prepareCourseTeacherControllerEdits } from '../../core/course/courseEle
 import { prepareCourseInsertion, resolveCourseInsertionPlacement, type CourseInsertionOptions } from '../media/commitCourseMediaAuthoring'
 
 export type ComponentInsertionTarget = CapturedCourseTarget
-export type ComponentPackageInsertionOptions = CourseInsertionOptions & Pick<InsertLibraryOptions, 'targetBindings' | 'surfaceBindings' | 'placement'> & { includeTeacherController?: boolean }
+export type ComponentPackageInsertionOptions = CourseInsertionOptions & Pick<InsertLibraryOptions, 'targetBindings' | 'surfaceBindings' | 'stateBindings' | 'inputs' | 'rootIds' | 'placement'> & { includeTeacherController?: boolean }
 export interface ComponentLibraryAddOptions {
-  builtInAssetIds?: readonly string[]; placement?: 'local'; includeTeacherController?: boolean
+  builtInAssetIds?: readonly string[]; placement?: 'root' | 'local'; includeTeacherController?: boolean
+  inputs?: InsertLibraryOptions['inputs']; rootIds?: InsertLibraryOptions['rootIds']; stateBindings?: InsertLibraryOptions['stateBindings']
   /** Transient UI submission identity; retries keep it, a new choice creates another. Never persisted. */
   attemptId?: string
 }
@@ -41,6 +42,8 @@ export async function insertComponentPackagesAtTarget(kernel: EditorStoreKernel,
   entries: readonly ComponentLibraryEntry[], options: ComponentPackageInsertionOptions = {}): Promise<{ ok: boolean; reason?: string; inputFailure?: unknown; targetInvalid?: boolean; layerItemIds?: string[]; diagnostics?: LibraryDiagnostic[] }> {
   try {
     if (!entries.length && !options.includeTeacherController) throw new Error('未选择组件。')
+    const localContainer = options.placement === 'local' && !options.container ? componentLibraryLocalContainer(target.project, target.instanceId) : undefined
+    if (localContainer) options = { ...options, container: localContainer, flowSelection: undefined }
     const prepared = entries.length ? prepareCourseInsertion(target, options) : { target, options, edits: [] }, workingTarget = prepared.target
     const includeTeacherController = options.includeTeacherController
     options = prepared.options
@@ -52,7 +55,8 @@ export async function insertComponentPackagesAtTarget(kernel: EditorStoreKernel,
       const children = containerChildIds(working, owner)
       if (!children) throw new Error('组件放置目标已不存在。')
       const insertion = prepareComponentLibraryInsertion(working, entry, { container: owner, index: nextIndex,
-        targetBindings: options.targetBindings, surfaceBindings: options.surfaceBindings, placement: options.placement })
+        targetBindings: options.targetBindings, surfaceBindings: options.surfaceBindings, stateBindings: options.stateBindings,
+        inputs: options.inputs, rootIds: options.rootIds, placement: options.placement })
       diagnostics.push(...insertion.diagnostics)
       const roots = new Set(insertion.rootIds)
       const inserted = insertion.command.edits.find(edit => edit.type === 'instance.insert')
@@ -80,7 +84,8 @@ export async function insertComponentPackagesAtTarget(kernel: EditorStoreKernel,
       if (!insertsRoots) nextIndex += insertion.rootIds.length
       working = applyComponentOperation(working, insertion.command)
     }
-    if (rootIds.length) edits.push(...resolveCourseInsertionPlacement(workingTarget, options, rootIds).edits)
+    if (rootIds.length) edits.push(...resolveCourseInsertionPlacement(workingTarget, options, rootIds.filter(id => !working.rootIds.includes(id)
+      && !working.global.underlay.includes(id) && !working.global.overlay.includes(id) && !working.instances[id]?.flowPlacement)).edits)
     const teacherIds = includeTeacherController
       ? (() => {
         const teacher = prepareCourseTeacherControllerEdits(working, target.surfaceId, 'slide-authoring', target.instanceId)

@@ -6,6 +6,7 @@ import { componentInteractionDataSchema, remapComponentInteractionData } from '.
 import type { LibraryIdentityMap } from './types'
 import { isWebDocumentDeclaration } from '../source/sourceDocumentDeclaration'
 import { componentBackgroundAssetIds } from '../../../shared/componentBackgroundPaint'
+import { feedbackDataSchema, visibilityDataSchema } from '../../../components/input/behaviors'
 
 type SourceResources = { assetIds: string[]; dynamic: boolean }
 type ResourceSyntax = { names: string[]; dynamic: boolean }
@@ -200,7 +201,12 @@ export function componentAssetIds(instance: ComponentInstance, definition: Compo
 
 /** Declared native interaction fields use the professional rule parser, never string substitution. */
 export function interactionReferenceTargets(instance: ComponentInstance, definition: ComponentDefinition): ReturnType<typeof declaredTargets> {
-  if (componentDefinitionBuiltinKey(definition) !== 'guoling.interactions') return []
+  const key = componentDefinitionBuiltinKey(definition)
+  if (key === 'guoling.feedback' || key === 'guoling.visibility') {
+    const data = (key === 'guoling.feedback' ? feedbackDataSchema : visibilityDataSchema).parse(instance.data)
+    return data.target.kind === 'project' ? [] : [data.target]
+  }
+  if (key !== 'guoling.interactions') return []
   const targets: ReturnType<typeof declaredTargets> = []
   for (const rule of componentInteractionDataSchema.parse(instance.data).rules) {
     if ('nodeId' in rule.trigger) targets.push({ kind: 'instance', instanceId: rule.trigger.nodeId })
@@ -219,7 +225,14 @@ export function interactionReferenceTargets(instance: ComponentInstance, definit
 export function rebindInteractionReferences(instance: ComponentInstance, definition: ComponentDefinition,
   instanceTarget: (id: string) => string, surfaceTarget: (id: string) => string,
   ruleIdentities?: { rules?: ReadonlyMap<string, string>; actions?: ReadonlyMap<string, string>; stateKeys?: ReadonlyMap<string, string> }): ComponentInstance {
-  if (componentDefinitionBuiltinKey(definition) !== 'guoling.interactions') return instance
+  const key = componentDefinitionBuiltinKey(definition)
+  if (key === 'guoling.feedback' || key === 'guoling.visibility') {
+    const data = (key === 'guoling.feedback' ? feedbackDataSchema : visibilityDataSchema).parse(instance.data)
+    const target = data.target.kind === 'instance' ? { ...data.target, instanceId: instanceTarget(data.target.instanceId) }
+      : data.target.kind === 'surface' ? { ...data.target, surfaceId: surfaceTarget(data.target.surfaceId) } : data.target
+    return { ...instance, data: { ...data, target, stateKey: ruleIdentities?.stateKeys?.get(data.stateKey) ?? data.stateKey } }
+  }
+  if (key !== 'guoling.interactions') return instance
   const references = interactionReferenceTargets(instance, definition)
   const instances = new Map(references.filter(target => target.kind === 'instance').map(target => [target.instanceId, instanceTarget(target.instanceId)]))
   const surfaces = new Map(references.filter(target => target.kind === 'surface').map(target => [target.surfaceId, surfaceTarget(target.surfaceId)]))

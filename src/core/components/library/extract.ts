@@ -2,12 +2,12 @@ import type { ComponentLibraryEntry } from '../../../shared/contracts/component-
 import type { BehaviorAttachment, ComponentDefinition, ComponentImplementation, ComponentInstance, ComponentSurface, CourseProjectV10 } from '../../../shared/contracts/component-platform/project'
 import { createComponentReferenceCapture, interactionReferenceTargets, sourceModuleBindings, type ComponentReferenceCapture } from './references'
 import { componentDefinitionBuiltinKey, componentSurface } from '../../../shared/contracts/component-platform/project'
-import { associatedComponentInteractionRules, componentInteractionDataSchema } from '../../../shared/componentInteractionData'
+import { associatedComponentInteractionRules } from '../../../shared/componentInteractionData'
 import type { LibraryDiagnostic, LibraryExtractResult, LibraryReferenceAdapter } from './types'
 import { resolveComponentBackground, resolveComponentPresentation, isComponentVisibleAtSurface, owningContainer } from '../../../shared/contracts/component-platform/project'
 import { courseThemeStyleText, courseThemeVariables } from '../../../shared/contracts/design-v1/theme'
 import { componentBackgroundAssetIds, mergeComponentBackground } from '../../../shared/componentBackgroundPaint'
-import { componentInputStateReferences } from '../../../components/input/authoring'
+import { componentLibraryStateReferences } from './stateReferences'
 import { documentComponentDataVersions, documentRangeAt } from '../../../shared/document/textInteraction'
 
 export interface ExtractLibraryOptions {
@@ -210,14 +210,9 @@ export function extractComponentLibraryEntry(project: CourseProjectV10, resource
   for (const input of options.inputs ?? []) if (!instances[input.instanceId]) throw new Error(`输入角色不属于提炼对象：${input.instanceId}`)
   const referencedStateKeys = new Set<string>()
   for (const instance of Object.values(instances)) {
-    Object.values(instance.stateBindings ?? {}).forEach(key => referencedStateKeys.add(key))
-    const key = componentDefinitionBuiltinKey(definitions[instance.definitionId])
-    if (key === 'guoling.input') {
-      for (const reference of componentInputStateReferences(instance.data)) referencedStateKeys.add(reference.key)
-    } else if (key === 'guoling.interactions') for (const rule of componentInteractionDataSchema.parse(instance.data).rules) {
-      for (const condition of rule.conditions) if (condition.type === 'course-state.exists' || condition.type === 'course-state.compare') referencedStateKeys.add(condition.key)
-      for (const { action } of rule.actions) if (action.type === 'course-state.set') referencedStateKeys.add(action.key)
-    }
+    for (const key of componentLibraryStateReferences(instance, definitions[instance.definitionId])) referencedStateKeys.add(key)
+    for (const surface of surfaces) for (const state of surface.presentation?.states ?? []) if (state.overrides[instance.id]?.data !== undefined)
+      for (const key of componentLibraryStateReferences({ ...instance, data: state.overrides[instance.id]!.data! }, definitions[instance.definitionId])) referencedStateKeys.add(key)
   }
   const declarations = project.logic?.courseState.filter(state => referencedStateKeys.has(state.key)) ?? []
   const logic = surfaces.length ? project.logic && structuredClone(project.logic)

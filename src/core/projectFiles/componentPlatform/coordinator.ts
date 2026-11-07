@@ -388,7 +388,9 @@ export class ComponentProjectFileCoordinator {
     const definitionId = binding?.kind === 'definition' || binding?.kind === 'definition-source' ? binding.definitionId : undefined
     const scoped = target ? componentProjectScopeFiles(snapshot.model.project, all, scope) : all.filter(file => sameFile(original, file)
       || definitionId && (file.binding?.kind === 'definition' || file.binding?.kind === 'definition-source') && file.binding.definitionId === definitionId)
-    const candidates = scoped.filter(file => ['html', 'data', 'style', 'source'].includes(file.kind) || file.binding?.kind === 'flow' || sameFile(original, file))
+    const candidates = scoped.filter(file => sameFile(original, file)
+      || (original.kind === 'structure' || original.contentEditUnavailable)
+        && (['html', 'data'].includes(file.kind) || file.binding?.kind === 'flow'))
     const observationScope = this.host.scope?.(runId, selector, snapshot) ?? { kind: 'document' }
     const prefix = fileKey(snapshot.documentId, '', observationScope), reads = this.reads.get(runId)
     const observations = [...(reads?.entries() ?? [])].filter(([savedKey, seen]) => savedKey.startsWith(prefix)
@@ -405,7 +407,7 @@ export class ComponentProjectFileCoordinator {
     })
     return { path: inputPath, currentRevision: snapshot.revision, ...layoutContext(current),
       files: listedFiles(files), ...(refreshPaths.length ? { refreshPaths, next: '部分当前路径与旧观察别名重名；按 repair.read 用 project.read refresh:true 局部刷新该文件。' } : {}),
-      repair: { read: files.map(file => ({ tool: 'project.read', input: { ...(selector ? { project: selector } : {}), path: file.path, ...(refreshPaths.includes(file.path) ? { refresh: true } : {}) } })),
+      repair: { read: files.filter(file => sameFile(original, file)).map(file => ({ tool: 'project.read', input: { ...(selector ? { project: selector } : {}), path: file.path, ...(refreshPaths.includes(file.path) ? { refresh: true } : {}) } })),
         write: '读取对应当前源文后，用 project.apply 的 content/from/edits 修改同一路径；.content.html 可直接改 HTML/CSS/页内脚本，.data.json 需保留专业数据合同，主 Source 及依赖可完整续读和改写。',
         ...(current?.frame ? { geometry: { tool: 'object.update', properties: ['frame', 'rotation'],
           next: '用该对象已观察的 target 显式修改 properties.frame；内容改写保留当前正式 frame。' } } : {}) } }
@@ -711,6 +713,11 @@ export class ComponentProjectFileCoordinator {
     committedSnapshot?: ComponentProjectSnapshot): Promise<ToolResult> {
     const data = { path: inputPath, ...publicContentApplyReceipt(result) }
     if (result.commit !== 'committed' && result.commit !== 'unchanged') {
+      const needsObservation = result.receipt?.status === 'conflict'
+        || result.diagnostics.some(item => /(?:stale|conflict|read-basis|project-changed|target-not-found|not-observed)/.test(item.code))
+      if (result.commit === 'not_committed' && !needsObservation) return { kind: 'read', data: { ...data,
+        diagnostics: result.diagnostics.map(item => ({ ...item, file: item.file ?? inputPath, repairable: item.repairable ?? true })),
+        repair: { kind: 'input', next: '仅修正本项诊断指出的输入；本批已提交项保留，不重新应用成功项。' } } }
       let repair = this.repairDetails(runId, baseline, original, inputPath, selector)
       try { repair = this.repairDetails(runId, committedSnapshot ?? await this.host.document(runId, selector, 'read'), original, inputPath, selector) } catch { /* captured paths remain readable repair context */ }
       if (result.commit === 'unknown') return { kind: 'read', data: { ...data, ...repair,
@@ -818,12 +825,23 @@ export class ComponentProjectFileCoordinator {
     const prepared: { baseline: ComponentProjectSnapshot; request: ContentApplyRequest; path: string; file: ComponentProjectFile }[] = []
     const outcomes: ToolResult[] = []
     const positions: number[] = []
+    const itemOutcome = (result: ToolResult, operationIndex: number, phase: string): ToolResult => {
+      if (result.kind !== 'error' && result.kind !== 'read') return result
+      const data = result.data && typeof result.data === 'object' ? result.data as Record<string, unknown> : {}
+      const facts = { operationIndex, tool: 'project.apply', path: input.operations[operationIndex]!.path, operationId,
+        phase: typeof data.phase === 'string' ? data.phase : phase }
+      const diagnostics = Array.isArray(data.diagnostics) ? data.diagnostics.map(item => item && typeof item === 'object'
+        ? { ...facts, ...item, operationIndex } : item) : []
+      return { ...result, ...(result.kind === 'error' ? { message: `operations[${operationIndex}] ${result.message}` } : {}),
+        data: { ...(result.kind === 'error' ? { commit: 'not_committed', usability: 'unusable', delivery: 'not_requested', insertedIds: [] } : {}),
+          ...data, ...facts, ...(diagnostics.length ? { diagnostics } : {}) } }
+    }
     const current = await this.host.document(runId, input.project, 'write')
     for (const [operationIndex, operation] of input.operations.entries()) {
       let captured: ReturnType<ComponentProjectFileCoordinator['captureFile']>
       try { captured = this.captureFile(runId, current, operation.path, false, input.project) }
-      catch (error) { outcomes.push(failure('target-not-found', `operations[${operationIndex}] ${error instanceof Error ? error.message : String(error)}`,
-        { operationIndex, path: operation.path, repair: { read: [{ tool: 'project.read', input: { ...(input.project ? { project: input.project } : {}), path: operation.path, refresh: true } }] } })); continue }
+      catch (error) { outcomes.push(itemOutcome(failure('target-not-found', error instanceof Error ? error.message : String(error),
+        { inputField: 'path', repair: { read: [{ tool: 'project.read', input: { ...(input.project ? { project: input.project } : {}), path: operation.path, refresh: true } }] } }), operationIndex, 'preparation')); continue }
       let item: typeof prepared[number] | undefined
       const result = await this.execute(runId, operationId, requestDigest, 'project.apply', { ...operation, project: input.project },
         async (_run, _operation, _digest, baseline, request) => {
@@ -831,14 +849,15 @@ export class ComponentProjectFileCoordinator {
           return { commit: 'not_committed', usability: 'unverified', delivery: 'not_requested', diagnostics: [], insertedIds: [], input: request }
         }, current)
       positions.push(outcomes.length)
-      outcomes.push(result.kind === 'error' ? { ...result, message: `operations[${operationIndex}] ${result.message}`,
-        data: { ...(result.data && typeof result.data === 'object' ? result.data : {}), operationIndex, path: operation.path } } : result)
+      outcomes.push(itemOutcome(result, operationIndex, 'preparation'))
       if (item) prepared.push(item)
       else positions.pop()
     }
     const preparationDiagnostics = outcomes.flatMap(result => result.kind === 'error'
-      ? [{ level: 'error' as const, code: result.code, message: result.message, repairable: true }] : [])
-    if (!prepared.length) return { kind: 'read', data: { commit: 'not_committed', usability: 'unusable', delivery: 'not_requested',
+      ? [{ level: 'error' as const, code: result.code, message: result.message, repairable: true,
+        ...(result.data && typeof result.data === 'object' ? Object.fromEntries(Object.entries(result.data)
+          .filter(([key]) => ['operationIndex', 'tool', 'path', 'inputField', 'phase'].includes(key))) : {}) }] : [])
+    if (!prepared.length) return { kind: 'read', data: { commit: 'not_committed', operationId, usability: 'unusable', delivery: 'not_requested',
       diagnostics: preparationDiagnostics, insertedIds: [], operations: outcomes } }
     // Project only this batch's successful edits onto old observations; current unread human values stay unread.
     const planning = new ComponentProjectFileCoordinator(this.host)
@@ -865,14 +884,16 @@ export class ComponentProjectFileCoordinator {
       const outcome = await this.contentReceipt(runId, input.project, item.path, item.baseline, item.file, results[index]!, scope, undefined, committedSnapshot)
       if (outcome.kind === 'read' && outcome.data && typeof outcome.data === 'object') {
         const { receipt: _commonReceipt, ...local } = outcome.data as Record<string, unknown>
-        outcomes[positions[index]!] = { ...outcome, data: { ...local, operationIndex: positions[index] } }
+        outcomes[positions[index]!] = itemOutcome({ ...outcome, data: local }, positions[index]!,
+          results[index]!.commit === 'unknown' ? 'settlement' : results[index]!.commit === 'not_committed' ? 'planning' : 'commit')
       } else outcomes[positions[index]!] = outcome
     }
     const first = results.find(result => result.receipt || result.commit === 'unknown') ?? results[0]!
-    return { kind: 'read', data: { commit: first.commit, ...(first.receipt ? { receipt: publicOperationReceipt(first.receipt) } : {}), delivery: 'not_requested',
+    return { kind: 'read', data: { commit: first.commit, operationId, ...(first.receipt ? { receipt: publicOperationReceipt(first.receipt) } : {}), delivery: 'not_requested',
       usability: outcomes.some(result => result.kind === 'error') || results.some(result => result.usability === 'partial' || result.usability === 'unusable')
         ? 'partial' : results.some(result => result.usability === 'unverified') ? 'unverified' : 'usable',
-      diagnostics: [...preparationDiagnostics, ...results.flatMap(result => result.diagnostics)],
+      diagnostics: [...preparationDiagnostics, ...outcomes.flatMap(result => result.kind === 'read' && result.data && typeof result.data === 'object'
+        && 'diagnostics' in result.data && Array.isArray(result.data.diagnostics) ? result.data.diagnostics : [])],
       insertedIds: results.flatMap(result => result.insertedIds), operations: outcomes } }
   }
 
@@ -1409,12 +1430,15 @@ export class ComponentProjectFileCoordinator {
         ...(repairContext ? this.repairDetails(runId, repairContext.snapshot, repairContext.file, repairContext.path, repairContext.project) : {}),
       })
       if (error instanceof z.ZodError) {
-        const detail = compactToolInputError(error, { name, input: raw as Record<string, unknown> })
+        const detail = compactToolInputError(error, { name, input: raw as Record<string, unknown> },
+          repairContext ? { phase: 'preparation', inputFieldPrefix: 'content' } : {})
         return { ...detail, data: { ...(detail.data as object), commit: 'not_committed',
-          ...(repairContext ? this.repairDetails(runId, repairContext.snapshot, repairContext.file, repairContext.path, repairContext.project) : {}) } }
+          ...(repairContext ? { path: repairContext.path, currentRevision: repairContext.snapshot.revision } : {}) } }
       }
       return failure('project-file-unresolved', error instanceof Error ? error.message : String(error),
-        { commit: 'not_committed', ...(repairContext ? this.repairDetails(runId, repairContext.snapshot, repairContext.file, repairContext.path, repairContext.project) : {}) })
+        { commit: 'not_committed', tool: name, phase: repairContext ? 'preparation' : 'admission',
+          ...(repairContext ? { path: repairContext.path, inputField: raw && typeof raw === 'object' && 'from' in raw ? 'from' : 'content',
+            repair: { kind: 'input', next: '按本项诊断修正所提供的内容；当前已观察路径无需重复读取。' } } : {}) })
     }
   }
 }

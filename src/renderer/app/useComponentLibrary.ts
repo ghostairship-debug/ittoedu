@@ -5,7 +5,7 @@ import type { DesktopAPI, OpenBinaryFileResult, SelectedBinaryBatchFile, Selecte
 import type { EditorStoreKernel } from '../store/editorStoreKernel'
 import type { CapturedCourseTarget } from '../documents/CourseV10DocumentBridge'
 import { settleCourseComponentInput } from '../documents/CourseV10DocumentBridge'
-import { extractComponentLibraryEntry } from '../../core/components/library'
+import { componentLibraryLocalContainer, extractComponentLibraryEntry } from '../../core/components/library'
 import { exportComponentLibraryArchive, importComponentLibraryArchive } from '../../core/components/library/archive'
 import { captureComponentPackageReplacementTarget, commitComponentReplacementAtTarget, type ComponentPackageReplacementTarget } from '../components/commitComponentPackageAuthoring'
 import { insertComponentPackagesAtTarget, type ComponentLibraryAddOptions } from '../components/insertComponentPackages'
@@ -71,6 +71,7 @@ function captureLibraryInsertion(ports: ComponentLibraryPorts) {
       target.rootInstanceId, target.editingContainerId, target.activation, target.selectionIdentity, target.instanceIds]),
     release: () => { if (flow) releaseFlowMenuTarget(flow) },
     async prepare(entries: readonly ComponentLibraryEntry[], options: ComponentLibraryAddOptions = {}) {
+      if (options.placement === 'local' && !placement.container && componentLibraryLocalContainer(target.project, target.instanceId)) return { target, placement }
       if (!flow || !entries.some(entry => entry.kind !== 'page' && entry.kind !== 'structure' || options.placement === 'local')) return { target, placement }
       const refreshed = await refreshFlowMenuTarget(ports.kernel, flow)
       return { target: refreshed, placement: resolveFlowMenuInsertionOptions(refreshed,
@@ -142,6 +143,9 @@ export function useComponentLibrary(ports: ComponentLibraryPorts): ComponentLibr
       const result = await insertComponentPackagesAtTarget(current.current.kernel, target, prepared, {
         ...placement,
         ...(options.placement ? { placement: options.placement } : {}),
+        ...(options.inputs ? { inputs: options.inputs } : {}),
+        ...(options.rootIds ? { rootIds: options.rootIds } : {}),
+        ...(options.stateBindings ? { stateBindings: options.stateBindings } : {}),
         ...(options.includeTeacherController ? { includeTeacherController: true } : {}),
         ...(target.instanceId ? { targetBindings: { navigation: target.instanceId } } : {}),
       })

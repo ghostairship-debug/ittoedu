@@ -56,6 +56,8 @@ export interface DelegationExecutionResult {
   exitCode?: number | null
   artifacts: DelegationArtifact[]
   summary?: string
+  /** Native terminal reply only; progress and compact summaries are not a text deliverable. */
+  textDelivery?: { text: string; complete: boolean }
   verification?: DelegationVerification
   reason: string
   /** Bounded local diagnostic only; never part of an agent prompt or success claim. */

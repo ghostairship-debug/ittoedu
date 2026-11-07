@@ -30,6 +30,8 @@
 
 长文本分页规则不同：`file.read` 将回执 `nextCursor` 传给 `cursor`；`project.read` 将回执 `nextOffset` 传给 `offset`，可设 `limit`。工程续页读取固定来源；省略offset新读当前稿，`refresh:true`可在指定offset局部刷新当前稿，按回执basis/revision/currentRevision区分。`project.read {path,query:"字面内容"}`直接搜索当前未保存文件，返回命中附近、行列、offset和版本；此时limit为命中数。`full:true`请求完整来源，超过实际交付容量仍返回 `complete:false/nextOffset`，可续读全部，不表示文件受大小限制或模型已读完整内容。不要混用游标和偏移。写结果只给最小提交/目标/版本事实，已提交 Source 正文不默认回显；`complete:true`才表示所附短入口全文实际交付，元数据不升级未读人工值。内置大结果按 context/programmatic 原引用续读；外部 MCP 大结果可用回执的 `operation.read {ticket,path,offset,limit}` 读取同连接当前授权范围的冻结原值，不重放原调用。
 
+`read` 使用已观察的 `target` 读取语义正文，需完整对象时可传 `detail:"object"`；`project.read` 使用工程虚拟 `path` 读取源文、正式数据或结构，不接收 `detail`。`project.list/read` 回报的 `target` 可按其权限供原生工具接续，观察不额外授予写权；源文分页、字面查询和路径刷新仍使用 `project.read` 的参数，不把两种读取的选项混传。
+
 修改先读目标，再调用 `project.apply {path,content}`；`content` 是该文件的完整新文本，软件只提交实际改变的正式字段。也可用 `project.apply {path,from}` 读取已授权源文件或本任务成果来源及实际相对资源闭包。当前打开的Source是当前稿，尚未保存或原磁盘文件移动/删除时仍可沿其已绑定来源采用；单独导入新文件以实际文件为准。计算/委派回执的 `source` 可直接用作 `from`，软件采用入口和同组相对依赖，无需先逐文件落盘。读取后若人工修改与本次改动冲突，保留输入并重新读取目标，不覆盖教师的新改。
 
 只改已知的一小段源文时，使用 `project.apply {path,edits:[{old:"当前原文",new:"修改后原文"}]}`，不必重抄整份源码。路径仍须先观察，每处 `old` 在已观察文本中必须唯一；多处按顺序替换，全部成功才一次提交。它处理字面文本，不是正则或模糊查找；未命中或多处命中时按诊断重读并给出准确范围。局部替换用于 `content` 或 `style`，不能借它 `insert`、`redo` 或 `enhance`；`content`、`from`、`edits` 三种输入择一，人工修改保护、源码消费与保存语义保持。
@@ -38,7 +40,7 @@
 
 按实际回执判断结果：`commit:"committed"` 表示已提交，`unchanged` 表示内容等价；同时读取 `usability` 和具体诊断。`not_committed` 或 `unknown` 不能宣称已应用，未知结果沿原操作查证，不重新提交同一修改。工具传输成功不代替提交回执，已提交也不代替实际画面或互动检查。
 
-插入、源码定制或定义改名后，回执 `files` 给出实际当前文件路径；可直接使用已回报的 `path` 继续。若返回 `readPaths`，先读相应文件；若返回 `refreshPaths`，说明与旧观察重名，先 `project.list` 刷新目录。`currentPath` 仅说明当前位置，不代表旧句柄或旧内容已经更新。路径读取失败的诊断不撤销已经提交的修改。
+插入、源码定制或定义改名后，回执 `files` 给出实际当前文件路径；可直接使用已回报的 `path` 继续。若返回 `readPaths`，先读相应文件；若返回 `refreshPaths`，说明与旧观察重名，用 `project.read {path:相应路径,refresh:true}` 局部绑定当前文件。`currentPath` 仅说明当前位置，不代表旧句柄或旧内容已经更新。路径读取失败的诊断不撤销已经提交的修改。
 
 已确定页面可通过同一入口批量建立：
 
@@ -50,15 +52,33 @@
 
 `content` 修改已观察对象的内容，保留其他对象、顺序和人工位置；它不是向已有页面追加内容。向页面结构路径添加内容用 `intent:"insert"`，用户明确整页重做时用 `intent:"redo"`。普通局部修改用对象文件或已有 HTML 投影，不用重做覆盖人工位置。页面内容可以使用普通 HTML/CSS；简单示意图可内联 SVG，实际图片和组件引用沿用读取内容与当前工具返回的路径。
 
-同一工程已观察路径的多项内容、样式、HTML插入/重做或Source修改，可用 `project.apply {operations:[{path:"实际路径",content:"本项内容"},…]}`。各项沿用单项 content/from/edits/intent，软件逐项准备并汇总为一次正式提交和撤销，回传逐项诊断及路径。此批引用已有路径；新页面的已确定首稿随 `surface.add` 提交，后续需要新页路径的部分沿建页回执接续。
+同一工程已观察路径的多项内容、样式、HTML插入/重做或Source修改，可用 `project.apply {operations:[{path:"实际路径",content:"本项内容"},…]}`。各项沿用单项 content/from/edits/intent。普通项失败时，可用兄弟项仍可汇总为一次正式提交和撤销；建立源根及其首稿等必要候选链失败时，该链不提交。一次撤销不表示全部请求项成功。回执 `operations` 逐项给出 `operationIndex`、`tool`、`path`、`phase`、提交状态和诊断；只修 `not_committed` 项，保留 `committed` 项；`unknown` 沿原 `operationId` 结算，不能从头重放。字段合同错误按 `inputField` 修正输入，缺少事实才局部读，事实过期才刷新。此批引用已有路径，不接收 `surface.add`；批量新页走顶层 `path:"pages",intent:"surface.add",pages:[…]`，后续沿建页回执接续。
+
+原生 `batch` 与上述内容批量不同：各项按原工具合同规划，任一规划失败则全部不提交。可在顶层提供公共 `target` 与 `dependsOn`；项级 `target/path` 优先，`targets` 数组不继承标量。公共依赖只传给支持 `dependsOn` 的工具，并与项级依赖取并集，项级空数组不清除公共依赖。它不提供临时身份或任意步骤依赖；同任务已确认目标沿 ACK 续用，不逐对象重读。
+
+页/对象授权可完成实际影响闭包内的插入与内容批量，包括随新对象建立的局部定义和资源；软件在规划、提交及续接时核对真实影响。修改已有共享定义、共享状态或全局内容仍需相应整课授权，不能用局部路径或批量绕过范围。
 
 新片段可选 `region:{width,height,transform:[1,0,0,1,x,y]}` 表达设计区域，单项、`operations` 中各项和 `surface.add` 的页首稿均可携带。软件以width/height建立局部测量视口，将transform交给新内容的正式frame；区域不另存为一套布局。委派时在target中声明一次明确区域，冻结事实贯穿子任务、候选预览和同目标成果采用，采用时无须重复填尺寸，显式新region可覆盖本次选择。区域未确定时按回执澄清实际范围，不能把默认预览大小当成已决定的构图。内容可使用百分比和 `vw/vh`，无须固定像素根。省略区域仍可采用整页内容及有意重叠；按实际诊断判断结果。已有对象的 `content/redo` 保留当前frame，即使传入不同区域也不会顺带重排；明确移动和缩放使用 `object.update`。
 
 插入普通专业元素可直接用 `object.insert`，指定已观察的页面 `path`，或页面/容器句柄 `target`、类型和正文，以及用户需要的位置尺寸；路径入口可选实际 `project`。软件沿用人工插入默认，准备专业数据、容器与身份。Flow 的 `destination:"document"` 表示正文，`"paper"` 表示纸张浮层，无需先创建内部专业对象。
 
-新表在插入时可带 `kind:"table",table:{rows:[["项目","数量"],["甲类","20"]],headerRowCount:1}`；省略 `table` 保留默认。明确替换已有整表内容时，`object.update.properties.data` 或当前 `.data.json` 接受 `{rows:[[...]],headerRowCount?}` 完整可见文字矩阵。软件维护行列/单元格身份，保留对应外观、未变富文与有效合并，也处理已有合成列头；输入覆盖格新正文时只解除相关合并，保内容可见。局部改格继续用 `object.author` 的专业单元格操作或已读专业数据，已有显式身份格式保持有效。
+独立互动也用 `object.insert`：`kind:"choice"` 配 `choice`，`reveal` 配 `reveal`，`sort` 配 `sort`，`variable` 配 `variable`。不要求新页或无关标题，已有外部题干可省略互动 `prompt`。例如：
 
-需要现有配方时用 `course.recipes` 取得配方及正文槽位，再用 `surface.recipe` 提供选定配方和文案；参考页改写用 `surface.remix.inspect` 取得可替换槽位，再由 `surface.remix` 完整复制并改文案。用户决定内容、项目正确顺序和设计，软件保留或装配布局、规则、展示状态与内部引用；这两类新页操作需要整课授权。批量查找替换或项目颜色调整使用 `course.productivity` 的普通意图，选择本页、含全局层的表面或整课范围，不逐字段拼补丁；后两种范围需要整课授权。具体输入取当前工具定义，不另外维护模板或对象登记表。
+```json
+{"path":"本次读取的页面结构路径","kind":"choice","choice":{"options":[{"text":"3"},{"text":"8","correct":true}],"feedback":{"success":"8 是偶数","failure":"再看能否被 2 整除"}}}
+```
+
+评分选择必须明确正确项；无正确答案的调查用 `graded:false`，不填 `correct:true`。省略 `selectionMode` 时按答案数推导单/多选。揭示提供 `steps`；排序提供 `items`，默认该顺序正确，或用从 1 开始的 `correctOrder` 序号数组；连续变量提供真实 `min/max/multiplier`，结果为变量乘倍数，软件不补业务关系。身份和正式数据由同一互动工厂构造。新独立选择题使用稳定选项身份及 `choice.change`；新选择配方沿同一 v3 数据合同，但为兼容旧调用仅在提交时发 `answer`，不双发事件。已有选择组件和已保存 Source 继续按各自实际合同编辑，不套用另一种答案字段。
+
+新表在插入时可带 `kind:"table",table:{rows:[["项目","数量"],["甲类","20"]],headerRowCount:1}`；省略 `table` 保留空白表格起点。省略图表 `chart` 或公式 `text` 时仍可得到可编辑的作者示例，但回执明确标记 `contentOrigin:"authoring-example"` 和缺失业务字段；它不是本任务的业务事实，沿该 ACK 补真实内容，不重复插入。对象草稿的同类缺省也给出局部示例诊断。明确替换已有整表内容时，`object.update.properties.data` 或当前 `.data.json` 接受 `{rows:[[...]],headerRowCount?}` 完整可见文字矩阵。软件维护行列/单元格身份，保留对应外观、未变富文与有效合并，也处理已有合成列头；输入覆盖格新正文时只解除相关合并，保内容可见。局部改格继续用 `object.author` 的专业单元格操作或已读专业数据，已有显式身份格式保持有效。
+
+需要把专业对象和其他内容一起装配时，`project.apply` 的对象草稿显式使用 `inputs`，例如 `{"kind":"objects","objects":[{"builtinKey":"guoling.table","inputs":{"table":{"rows":[["项目","数量"],["甲类","20"]],"headerRowCount":1}}}]}`。文字/公式用 `inputs:{text}`，图表用 `inputs:{chart,chartType?}`；与原生插入共用业务规范化。`data` 仍是完整正式数据，不能与 `inputs` 同时提供，也不从任意 `data` 猜短输入。已有 `definitionId` 继续配完整 `data`。typed HTML 的显式 `<guoling-native>` JSON 声明可用 `{nativeType:"table"或"chart",inputs:{…}}` 走同一规范化；原有完整 `data` 和既有表格声明兼容读取。普通 HTML 不被猜成声明，局部不能等价转换时保留原 HTML/JSON 并诊断。
+
+已保存资产用 `asset.search` 取得条目实际输入，再 `asset.use {packageId,path,inputs?,placement?,stateBindings?}`。`inputs` 只填写该条目声明的业务输入；软件处理依赖、身份、引用及资源。`placement:"root"` 放作品根，`"local"` 将页面/结构资产保留在选定局部容器内；选中实际容器时可进入其子级，普通对象仍作为同级插入位置。省略 placement 时沿条目种类和用途处理，背景/转场继续遵守其用途合同。`rootIds` 只在明确裁剪时传实际根；完整根选择等同不裁剪，子树裁剪保留适用用途并诊断失效部分。库复制默认独立映射已知状态闭包；有意共享时用 `stateBindings:{资产原状态键:目标已有状态键}` 明确连接，不扫描任意 Source 字符串猜绑定。插入回执中的新对象 target 可直接继续局改。
+
+声明输入若包含正式对象/页面引用，目的引用使用本任务已观察的 `target` 句柄，例如已声明的 `target` 业务值可为 `{kind:"instance",instanceId:"已观察句柄"}`；软件解析为当前正式身份。源条目的原始 ID 仍表示源内关系并随副本重绑定；目的对象恰好同名时也须用句柄消歧。普通文字不因看起来像 ID 或路径而变成引用。
+
+需要题干＋互动等组合时用 `course.recipes` 取得配方及正文槽位，再用 `surface.recipe` 提供选定配方和文案。省略 `placement` 默认新页；选择、揭示、分类/匹配/排序和连续变量可用 `placement:"current-page"` 在已观察的基础演示/空间页插入独立题干与完整互动，保留旧对象和布局，只需实际局部写权限。背景配方省略 placement，仍建立全局底层，适用范围用 `slots.scope`，不能借此新建页面。参考页改写用 `surface.remix.inspect` 取得可替换槽位，再由 `surface.remix` 完整复制并改文案；新增页、remix 及全局背景需整课授权。用户决定内容、项目正确顺序和设计，软件装配身份、布局、展示状态与内部引用。批量查找替换或项目颜色调整使用 `course.productivity` 的普通意图，选择本页、含全局层的表面或整课范围，不逐字段拼补丁；后两种范围需要整课授权。具体输入取当前工具定义，不另外维护模板或对象登记表。
 
 移动或缩放已有自由对象，使用 `object.update` 的路径入口，不改整页 HTML 来重新排版。`path` 使用本次 `project.list/read` 返回的对象 `.data.json`、`.style.json`、`.content.html` 或实例源码路径；页面结构、主题、共享定义和连续正文路径不代表单个自由对象。例如：
 

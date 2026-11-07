@@ -23,14 +23,19 @@ export interface ContentObjectDraft {
   authoring?: import('../../../shared/contracts/component-platform').ComponentAuthoring
   style?: JsonObject
   frame?: ComponentFrame
+  /** Transient default frame, eligible for placement; never written to the author instance. */
+  automaticPlacement?: true
+  /** Admission fact for the current ACK, never persisted on an author instance. */
+  authoringExample?: 'chart' | 'formula'
   implementationOverride?: ComponentImplementation
   children?: ContentObjectDraft[]
 }
 
 /** Public input may select a built-in; software resolves its formal definition and defaults. */
 export type ContentObjectInput =
-  | (Omit<ContentObjectDraft, 'children'> & { children?: ContentObjectInput[] })
-  | (Omit<ContentObjectDraft, 'definitionId' | 'data' | 'children'> & { builtinKey: string; data?: JsonValue; children?: ContentObjectInput[] })
+  | (Omit<ContentObjectDraft, 'children' | 'automaticPlacement' | 'authoringExample'> & { children?: ContentObjectInput[] })
+  | (Omit<ContentObjectDraft, 'definitionId' | 'data' | 'children' | 'automaticPlacement' | 'authoringExample'> & { builtinKey: string; data?: JsonValue;
+      inputs?: import('./professionalInputs').ProfessionalContentInputs; children?: ContentObjectInput[] })
 
 export type ContentApplySource =
   | { kind: 'html'; html: string; scope?: 'target' | 'projection'; themeCss?: string; siblingFiles?: ReadonlyMap<string, Uint8Array>;

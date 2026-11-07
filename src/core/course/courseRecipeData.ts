@@ -17,11 +17,29 @@ export function parseRecipeData(value: unknown, mechanism: RecipeMechanism): Jso
   }
   const array = (key: string): unknown[] => Array.isArray(data[key]) ? data[key] as unknown[] : fail(`data.${key}`, '数组')
   const strings = (key: string): string[] => array(key).map((item, index) => typeof item === 'string' ? item : fail(`data.${key}[${index}]`, '字符串'))
-  for (const key of ['success', 'failure', 'stateKey']) text(key)
+  for (const key of ['success', 'failure', 'stateKey', 'prompt']) text(key)
   if (mechanism === 'reveal') {
     const steps = strings('steps'), initial = number('initialStep', 0)
     if (!Number.isInteger(initial) || initial < 0 || initial > steps.length) fail('data.initialStep', `0—${steps.length} 的整数`)
   } else if (mechanism === 'choice') {
+    if (data.contractVersion === 3) {
+      const options = array('options').map((item, index) => {
+        if (!item || typeof item !== 'object' || Array.isArray(item)) return fail(`data.options[${index}]`, '含 id、text 的对象')
+        const option = item as Record<string, unknown>
+        if (typeof option.id !== 'string' || !option.id) fail(`data.options[${index}].id`, '非空字符串')
+        if (typeof option.text !== 'string') fail(`data.options[${index}].text`, '字符串')
+        return option
+      })
+      const ids = options.map(option => option.id), answers = strings('correctOptionIds')
+      if (options.length < 2 || new Set(ids).size !== ids.length) fail('data.options', '至少两个身份不重复的选项')
+      if (!['single', 'multiple'].includes(String(data.selectionMode))) fail('data.selectionMode', 'single 或 multiple')
+      if (typeof data.graded !== 'boolean') fail('data.graded', '布尔值')
+      if (new Set(answers).size !== answers.length || answers.some(id => !ids.includes(id))) fail('data.correctOptionIds', '不重复且指向现有选项身份的答案集合')
+      if (data.graded && !answers.length) fail('data.correctOptionIds', '评分题的非空答案集合')
+      if (!data.graded && answers.length) fail('data.correctOptionIds', '非评分选择的空答案集合')
+      if (data.selectionMode === 'single' && answers.length > 1) fail('data.correctOptionIds', '单选题的一个答案身份')
+      return data
+    }
     const options = strings('options'), multiple = data.selectionMode === 'multiple'
     if (data.selectionMode !== undefined && !['single', 'multiple'].includes(String(data.selectionMode))) fail('data.selectionMode', 'single 或 multiple')
     const answers = multiple && data.correctIndices !== undefined ? array('correctIndices') : [number('correct')]
@@ -66,12 +84,18 @@ export function parseRecipeData(value: unknown, mechanism: RecipeMechanism): Jso
 }
 
 /** Presentation metadata describes only this mechanism; author Source remains the actual consumer. */
-export function recipeDataSchema(mechanism: RecipeMechanism): JsonObject {
+export function recipeDataSchema(mechanism: RecipeMechanism, canonicalChoice = false): JsonObject {
   const string = (title: string): JsonObject => ({ title, type: 'string' })
   const number = (title: string): JsonObject => ({ title, type: 'number' })
   const strings = (title: string): JsonObject => ({ title, type: 'array', items: { type: 'string' } })
   const properties: JsonObject = { mode: { title: '机制类型', type: 'string', enum: [mechanism] } }
   if (mechanism === 'reveal') Object.assign(properties, { steps: strings('步骤'), initialStep: { title: '初始显示步数', type: 'integer', minimum: 0 } })
+  else if (mechanism === 'choice' && canonicalChoice) Object.assign(properties, {
+    contractVersion: { title: '互动合同', type: 'integer', enum: [3] }, prompt: string('题干'),
+    options: { title: '选项', type: 'array', items: { type: 'object', properties: { id: string('稳定身份'), text: string('文字') }, required: ['id', 'text'] } },
+    selectionMode: { title: '单选 / 多选', type: 'string', enum: ['single', 'multiple'] }, graded: { title: '评分', type: 'boolean' },
+    correctOptionIds: strings('正确答案身份'),
+  })
   else if (mechanism === 'choice') Object.assign(properties, { options: strings('选项'), selectionMode: { title: '单选 / 多选', type: 'string', enum: ['single', 'multiple'] },
     correct: { title: '单选正确序号（从 0 开始）', type: 'integer', minimum: 0 }, correctIndices: { title: '多选正确序号（从 0 开始）', type: 'array', items: { type: 'integer', minimum: 0 } } })
   else if (['sort', 'classify', 'match'].includes(mechanism)) {

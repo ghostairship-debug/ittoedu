@@ -25,6 +25,12 @@ export interface ProfessionalElementOptions {
   lineGeometry?: NativeLineGeometry
 }
 
+/** Authoring examples remain useful starting points; they are not supplied business facts. */
+export function professionalAuthoringExample(kind: string, options: Pick<ProfessionalElementOptions, 'chart' | 'text'>, hasData = false): 'chart' | 'formula' | undefined {
+  return !hasData && (kind === 'chart' && options.chart === undefined || kind === 'formula' && options.text === undefined)
+    ? kind as 'chart' | 'formula' : undefined
+}
+
 /** Existing carrier profiles share content defaults while retaining their authored size choices. */
 export function professionalElementDefaultSize(kind: CourseElementKind, origin?: ProfessionalElementOrigin): { width: number; height: number } {
   const slide = origin === 'slide-authoring'

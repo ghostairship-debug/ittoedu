@@ -7,6 +7,12 @@ import type { InsertLibraryOptions } from './insert'
 const record = (value: JsonValue | undefined): value is Record<string, JsonValue> => !!value && typeof value === 'object' && !Array.isArray(value)
 const navigationTypes = new Set(['scene.go', 'location.go', 'presentation.set', 'step.next', 'step.previous', 'scene.next', 'scene.previous', 'scene.replay', 'course.restart'])
 
+/** Explicit local placement may enter an actual selected owner; a plain object keeps sibling insertion. */
+export function componentLibraryLocalContainer(project: CourseProjectV10, instanceId?: string | null): ComponentContainer | undefined {
+  const instance = instanceId ? project.instances[instanceId] : undefined
+  return instance && (instance.container || instance.childIds) ? { kind: 'instance', instanceId: instance.id } : undefined
+}
+
 export function componentLibraryHost(project: CourseProjectV10, container: ComponentContainer) {
   let owner: ComponentContainer | null = container
   while (owner?.kind === 'instance') {

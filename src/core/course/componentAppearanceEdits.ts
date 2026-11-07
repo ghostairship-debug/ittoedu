@@ -5,6 +5,9 @@ import { equalComponentValue } from '../../shared/componentValue'
 import { documentTextStyleSchema } from '../../shared/document/content'
 import { formulaComponentDataSchema, textAppearanceSchema, textComponentDataSchema, type FormulaComponentData, type TextComponentData, type TextAppearance } from '../../components/text/data'
 import { componentDataEdits, componentDataPropertyFields, type ComponentDataField, type ComponentDataTarget } from './componentDataEdits'
+import { tableDataSchema } from '../../components/table/data'
+import { chartDataSchema } from '../../components/chart/data'
+import { shapeStyleSchema } from '../../components/shape/data'
 
 /** Absolute whole-object size/color keep existing local fields, links and identities. */
 export function wholeTextAppearanceFields(data: TextComponentData | FormulaComponentData,
@@ -54,6 +57,10 @@ export function componentAppearanceEdits(project: CourseProjectV10, target: Comp
       if (combinedFields.length) edits.push(...componentDataEdits(project, target, { kind: 'fields', fields: combinedFields }))
     }
   } else if (['guoling.table', 'guoling.chart', 'guoling.shape'].includes(builtin ?? '')) {
+    const style = builtin === 'guoling.table' ? tableDataSchema.shape.style
+      : builtin === 'guoling.shape' ? shapeStyleSchema
+        : chartDataSchema.options.find(option => option.shape.chartType.safeParse((instance.data as { chartType?: unknown }).chartType).success)!.shape.style
+    style.partial().strict().parse(fields)
     edits.push(...componentDataEdits(project, target, { kind: 'patch', data: { style: fields } }))
   } else if (builtin === 'guoling.image') {
     const forbidden = ['assetId', 'originalAssetId', 'alt'].filter(key => Object.hasOwn(fields, key))

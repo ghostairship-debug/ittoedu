@@ -68,7 +68,7 @@ export interface ToolDefinition {
   manual: { label: string; group: 'read' | 'edit'; targetKinds: readonly ToolTarget['kind'][] }
 }
 /** Non-blocking feedback about the committed result; it never changes the receipt status. */
-export interface ToolAdvisory { step: number; code: 'native-text-shrink' | 'native-text-transparent-background' | 'native-text-low-contrast' | 'html-import-warning' | 'authoring-preserved'; message: string }
+export interface ToolAdvisory { step: number; code: 'native-text-shrink' | 'native-text-transparent-background' | 'native-text-low-contrast' | 'html-import-warning' | 'authoring-preserved'; message: string; inputField?: string }
 /** Host-owned image references; transports prepare these through the resource owner. */
 export interface ToolResultImage {
   kind: 'image'
@@ -89,7 +89,10 @@ export interface PreparedToolImage {
   detail?: 'auto' | 'low' | 'high'
 }
 export type ToolResult =
-  | { kind: 'document-operation'; result: DocumentOperationResult; affected: readonly string[]; advisories?: readonly ToolAdvisory[] }
+  | { kind: 'document-operation'; result: DocumentOperationResult; affected: readonly string[]; advisories?: readonly ToolAdvisory[];
+      products?: { operationIndex: number; tool?: string; target: string; instanceId: string; name: string; role: string;
+        contentOrigin?: 'provided' | 'blank' | 'default' | 'authoring-example';
+        container: import('../contracts/component-platform/project').ComponentContainer | null; commit: 'committed' }[] }
   | { kind: 'read'; data: unknown; nextCursor?: string; images?: readonly ToolResultImage[] }
   | { kind: 'error'; code: string; message: string; data?: unknown }
 

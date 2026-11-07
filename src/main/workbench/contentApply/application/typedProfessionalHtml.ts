@@ -4,12 +4,16 @@ import { CHART_DEFINITION } from '../../../../components/chart'
 import { parseTableData, tableContentInputSchema } from '../../../../components/table/data'
 import { TABLE_DEFINITION } from '../../../../components/table/adapters'
 import { prepareProfessionalElement } from '../../../../core/course/professionalElementDefaults'
+import { parseProfessionalContentInputs, professionalContentInputsSchema } from '../../../../core/contentApply/planning/professionalInputs'
 import type { HtmlAssemblyObject, HtmlObjectContent } from '../../../../core/contentApply/assembly/htmlAssembly'
 import { jsonValueSchema } from '../../../../shared/contracts/component-platform'
 import type { ProfessionalGraphicResult } from './professionalGraphics'
 
 type ElementContent = Extract<HtmlObjectContent, { kind: 'element' }>
-const nativeDeclaration = z.object({ nativeType: z.enum(['chart', 'table']), data: z.unknown() }).strict()
+const nativeDeclaration = z.union([
+  z.object({ nativeType: z.enum(['chart', 'table']), inputs: professionalContentInputsSchema }).strict(),
+  z.object({ nativeType: z.enum(['chart', 'table']), data: z.unknown() }).strict(),
+])
 
 /** Read data only. Author code and ordinary HTML tables are never inferred as declarations. */
 function declarationValue(content: ElementContent): unknown {
@@ -48,7 +52,11 @@ export function typedProfessionalHtmlDraft(object: HtmlAssemblyObject): Professi
       }))
     } else {
       const declaration = nativeDeclaration.parse(value)
-      if (declaration.nativeType === 'table') {
+      if ('inputs' in declaration) prepared = prepareProfessionalElement(declaration.nativeType,
+        parseProfessionalContentInputs(declaration.nativeType, declaration.inputs))
+      else if (declaration.nativeType === 'table') {
+        // Compatibility for the already supported explicit native-table declaration.
+        // New short inputs use the branch above; arbitrary object data is never inferred.
         const content = tableContentInputSchema.safeParse(declaration.data)
         prepared = content.success ? prepareProfessionalElement('table', { table: content.data })
           : { definition: TABLE_DEFINITION, data: jsonValueSchema.parse(parseTableData(declaration.data)) }

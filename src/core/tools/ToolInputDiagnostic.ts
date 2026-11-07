@@ -15,15 +15,31 @@ function localIssues(issues: readonly z.ZodIssue[], input: unknown, prefix: Prop
   return issues.flatMap(issue => {
     const path = [...prefix, ...issue.path]
     if (issue.code !== 'invalid_union' || !issue.errors.length) return [{ ...issue, path }]
-    const branches = issue.errors.map(branch => localIssues(branch, input, path))
+    // An explicit batch is a shape choice, independent of how many children fail.
+    // Comparing its total error cost with a scalar call invents a missing path.
+    const value = valueAt(input, path)
+    const explicit = value && typeof value === 'object' && Object.hasOwn(value, 'operations')
+      ? issue.errors.filter(branch => branch.some(item => item.path[0] === 'operations')) : []
+    const branches = (explicit.length ? explicit : issue.errors).map(branch => localIssues(branch, input, path))
     return branches.reduce((nearest, branch) => cost(branch) < cost(nearest) ? branch : nearest)
   })
 }
 
-/** One actionable schema error, tied to the original operation and observed target. */
-export function compactToolInputError(error: z.ZodError, call?: Pick<ModelToolCall, 'name' | 'input'>): Extract<ToolResult, { kind: 'error' }> {
-  const issue = localIssues(error.issues, error.issues[0]?.path[0] === 'input' ? call : call?.input)[0]
-  const issuePath = issue?.path ?? []
+export interface ToolInputDiagnosticContext {
+  phase?: string
+  /** The public field enclosing a domain parser's input. */
+  inputFieldPrefix?: string | readonly PropertyKey[]
+  /** Rename normalized domain paths back to public input paths, longest prefix first. */
+  inputFieldMap?: Readonly<Record<string, string>>
+}
+
+/** A bounded set of related contract errors, tied to one original operation. */
+export function compactToolInputError(error: z.ZodError, call?: Pick<ModelToolCall, 'name' | 'input'>,
+  context: ToolInputDiagnosticContext = {}): Extract<ToolResult, { kind: 'error' }> {
+  const issues = localIssues(error.issues, error.issues[0]?.path[0] === 'input' ? call : call?.input)
+  const normalize = (path: readonly PropertyKey[]) => path[0] === 'input' ? path.slice(1) : [...path]
+  const issue = issues[0]
+  const issuePath = normalize(issue?.path ?? [])
   const operationIndex = issuePath[0] === 'operations' && typeof issuePath[1] === 'number' ? issuePath[1] : undefined
   const root = call?.input && typeof call.input === 'object' ? call.input as Record<string, unknown> : undefined
   const operation = operationIndex !== undefined && Array.isArray(root?.operations) ? root.operations[operationIndex] as Record<string, unknown> | undefined : call
@@ -31,17 +47,40 @@ export function compactToolInputError(error: z.ZodError, call?: Pick<ModelToolCa
     : operationIndex !== undefined ? operation as Record<string, unknown> | undefined : root
   const tool = typeof operation?.name === 'string' ? operation.name : call?.name
   const target = typeof input?.target === 'string' ? input.target : typeof input?.path === 'string' ? input.path : undefined
-  const fieldPath = operationIndex === undefined ? [...issuePath] : issuePath.slice(2)
-  if (fieldPath[0] === 'input') fieldPath.shift()
-  if (issue?.code === 'unrecognized_keys' && issue.keys.length) fieldPath.push(issue.keys[0]!)
-  const field = fieldPath.map(String).join('.') || 'input'
-  const expected = issue?.message ?? '参数需符合工具支持的形状'
-  const read = typeof input?.target === 'string' ? { name: 'read', input: { target: input.target, ...(tool?.startsWith('text.') ? {} : { detail: 'object' }) } }
-    : typeof input?.path === 'string' ? tool?.startsWith('office.')
-      ? { name: 'office.inspect', input: { path: input.path } }
-      : { name: 'project.read', input: { ...(typeof (input.project ?? root?.project) === 'string' ? { project: input.project ?? root?.project } : {}), path: input.path } } : undefined
+  const publicField = (path: readonly PropertyKey[]) => {
+    const fieldPath = operationIndex === undefined ? normalize(path) : normalize(path).slice(2)
+    if (fieldPath[0] === 'input') fieldPath.shift()
+    const field = fieldPath.map(String).join('.')
+    const mapped = Object.entries(context.inputFieldMap ?? {}).sort(([a], [b]) => b.length - a.length)
+      .find(([key]) => field === key || field.startsWith(`${key}.`))
+    if (mapped) return mapped[1] + field.slice(mapped[0].length)
+    const prefix = typeof context.inputFieldPrefix === 'string' ? context.inputFieldPrefix
+      : context.inputFieldPrefix?.map(String).join('.')
+    return [prefix, field].filter(Boolean).join('.') || 'input'
+  }
+  const related = issues.filter(item => {
+    const path = normalize(item.path)
+    return operationIndex === undefined ? path[0] !== 'operations' : path[0] === 'operations' && path[1] === operationIndex
+  }).flatMap(item => (item.code === 'unrecognized_keys' ? item.keys : [undefined]).map(key => ({
+    inputField: publicField(key === undefined ? item.path : [...item.path, key]), expected: item.message,
+  }))).slice(0, 6)
+  const field = related[0]?.inputField ?? publicField(issuePath)
+  const expected = related[0]?.expected ?? '参数需符合工具支持的形状'
+  // Missing Office object identity is an actual observation gap. A supplied
+  // invalid value or unsupported field is repaired from its contract, not a reread.
+  const read = tool?.startsWith('office.') && typeof input?.path === 'string'
+    && valueAt(input, field.split('.')) === undefined && /(?:^|\.)(?:slide|sheet|address|range)$/.test(field)
+    ? { name: 'office.inspect', input: { path: input.path } } : undefined
+  const project = input?.project ?? root?.project
+  const example = tool === 'project.apply' && operationIndex !== undefined && input?.intent === 'surface.add'
+    ? { name: 'project.apply', input: { ...(typeof project === 'string' ? { project } : {}), path: 'pages', intent: 'surface.add',
+      ...(Array.isArray(input.pages) ? { pages: input.pages } : { kind: input.kind ?? 'slide' }) } } : undefined
+  const next = example ? '批量新页使用顶层 path:pages、intent:surface.add 与 pages；operations 只修改已有内容路径。'
+    : '按公开字段合同修正本项输入；已确认的目标和内容无需重新读取。'
   const label = `${operationIndex === undefined ? '' : `operations[${operationIndex}] `}${tool ?? '工具'}`
   return { kind: 'error', code: 'invalid-input',
-    message: `${label}${target ? ` target=${target}` : ''} ${field}: ${expected}${read ? `；局部读取 ${read.name} ${JSON.stringify(read.input)}` : ''}`,
-    data: { ...(tool ? { tool } : {}), ...(operationIndex === undefined ? {} : { operationIndex }), ...(target ? { target } : {}), field, expected, ...(read ? { read } : {}) } }
+    message: `${label}${target ? ` target=${target}` : ''} ${field}: ${expected}；${read ? `局部读取 ${read.name} ${JSON.stringify(read.input)}` : next}`,
+    data: { ...(tool ? { tool } : {}), ...(operationIndex === undefined ? {} : { operationIndex }), ...(target ? { target } : {}),
+      ...(typeof input?.path === 'string' ? { path: input.path } : {}), field, inputField: field, phase: context.phase ?? 'admission', expected,
+      diagnostics: related, ...(read ? { read } : {}), repair: { kind: read ? 'observation' : 'input', next, ...(example ? { example } : {}) } } }
 }

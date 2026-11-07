@@ -8,7 +8,9 @@ import { authoringAssetIds, componentAssetIds, rebindAuthoringAssets, rebindInte
 import type { LibraryDiagnostic, LibraryIdentityMap, LibraryInputValues, LibraryReferenceAdapter } from './types'
 import { rebindComponentLibraryImplementation } from './rebindSource'
 import { createProfessionalDocumentIdentityCopy } from './professionalCopy'
-import { extractComponentLibraryEntry } from './extract'
+import { selectComponentLibraryRoots } from './select'
+import { applyComponentLibraryInputs, retainResolvedLibraryInputReferences, validateComponentLibraryInput, type LibraryInputReferenceResolver } from './inputs'
+import { componentLibraryStateReferences, remapLegacyChoiceState } from './stateReferences'
 import { componentInteractionDataSchema, createComponentInteractionCopyIdentities } from '../../../shared/componentInteractionData'
 import { remapComponentInputData } from '../../../components/input/authoring'
 import { componentBackgroundAssetIds, rebindComponentBackground } from '../../../shared/componentBackgroundPaint'
@@ -23,7 +25,11 @@ export interface InsertLibraryOptions {
   definitionBindings?: Readonly<Record<string, string>>
   targetBindings?: Readonly<Record<string, string>>
   surfaceBindings?: Readonly<Record<string, string>>
+  /** Explicit reuse of a destination state; omitted bindings create an independent copied closure. */
+  stateBindings?: Readonly<Record<string, string>>
   inputs?: LibraryInputValues
+  /** The calling input owner resolves observed handles; the library still checks actual destination references. */
+  resolveInputReference?: LibraryInputReferenceResolver
   adapters?: Readonly<Record<string, LibraryReferenceAdapter>>
   definitionsOnly?:boolean
   /** Explicit selection of reusable object roots; descendants and behavior/resource closure follow. */
@@ -34,27 +40,19 @@ export interface InsertLibraryOptions {
 }
 export interface LibraryInsertion { command: ComponentOperationBatch; rootIds: string[]; identities: LibraryIdentityMap; diagnostics: LibraryDiagnostic[] }
 
-function setInput(data: JsonValue, path: string[], value: JsonValue): JsonValue {
-  if (!path.length) return structuredClone(value)
-  let target: JsonValue = data
-  for (const part of path.slice(0, -1)) {
-    if (!target || typeof target !== 'object' || !Object.hasOwn(target, part)) throw new Error('库输入字段已不存在')
-    target = (target as Record<string, JsonValue>)[part]
-  }
-  if (!target || typeof target !== 'object') throw new Error('库输入字段无效')
-  Object.defineProperty(target, path.at(-1)!, { value: structuredClone(value), configurable: true, writable: true, enumerable: true })
-  return data
-}
-
 /** Produces a single canonical batch. It never writes a project or owns history. */
 export function prepareComponentLibraryInsertion(project: CourseProjectV10, input: ComponentLibraryInput, options: InsertLibraryOptions): LibraryInsertion {
   let entry = normalizeComponentLibraryEntry(input)
+  const selectionDiagnostics: LibraryDiagnostic[] = []
   if (options.rootIds) {
-    const source = componentLibraryProject(entry)
-    entry = extractComponentLibraryEntry(source, entry.resources, { id: entry.id, title: entry.title, rootIds: [...options.rootIds], adapters: options.adapters }).entry
+    const selection = selectComponentLibraryRoots(entry, options.rootIds, options.adapters)
+    entry = selection.entry; selectionDiagnostics.push(...selection.diagnostics)
   }
+  const supplied = applyComponentLibraryInputs(project, entry, options.inputs, options.resolveInputReference)
+  entry = supplied.entry
+  for (const id of supplied.bindings.changed) validateComponentLibraryInput(entry.example.instances[id], entry.definitions[entry.example.instances[id].definitionId])
   const usage = options.definitionsOnly ? undefined : planComponentLibraryUsage(project, entry, options)
-  if (usage?.attachmentOnly) return { command: captureComponentOperation(project, usage.edits), rootIds: [], diagnostics: [],
+  if (usage?.attachmentOnly) return { command: captureComponentOperation(project, usage.edits), rootIds: [], diagnostics: selectionDiagnostics,
     identities: { instances: new Map(), definitions: new Map(), assets: new Map(), components: new Map(), surfaces: new Map() } }
   const entryProject = componentLibraryProject(entry)
   const containers = componentContainers(entryProject)
@@ -84,8 +82,8 @@ export function prepareComponentLibraryInsertion(project: CourseProjectV10, inpu
       }
     }
   }
-  const diagnostics: LibraryDiagnostic[] = [...assetIds].filter(id => !entry.assets[id] || !entry.resources.assets[id])
-    .map(id => ({ code: 'missing-asset', message: `保留了待修复的素材引用：${id}` }))
+  const diagnostics: LibraryDiagnostic[] = [...selectionDiagnostics, ...[...assetIds].filter(id => (!supplied.bindings.assets.has(id) || Object.hasOwn(entry.assets, id)) && (!entry.assets[id] || !entry.resources.assets[id]))
+    .map(id => ({ code: 'missing-asset', message: `保留了待修复的素材引用：${id}` }))]
   const occupied = new Set([...Object.keys(project.instances), ...Object.keys(project.definitions), ...Object.keys(project.assets),
     ...(project.logic?.courseState ?? []).map(state => state.key), ...(entry.logic?.courseState ?? []).map(state => state.key)])
   for (const implementation of [...Object.values(project.definitions).map(value => value.implementation),
@@ -121,14 +119,20 @@ export function prepareComponentLibraryInsertion(project: CourseProjectV10, inpu
       return [id, !Object.hasOwn(project.definitions,id) || !ownsReboundReferences
         && equalComponentValue(existingComparable, comparable) ? id : allocate('definition')]
     }) as [string,string][],...missingDependencies.map(id=>[id,allocate('definition')] as [string,string])]),
-    assets: new Map([...assetIds].map(id => [id, allocate('asset')])),
+    assets: new Map([...assetIds].map(id => [id, supplied.bindings.assets.has(id) && !Object.hasOwn(entry.assets, id) ? id : allocate('asset')])),
     components: new Map(Object.keys(entry.resources.components).map(id => [id, allocate('component')])),
-    surfaces: new Map([...Object.entries(options.surfaceBindings ?? {}), ...(options.definitionsOnly ? [] : containers).map(surface => [surface.id, '' ] as [string, string])]),
+    surfaces: new Map([...Object.entries(options.surfaceBindings ?? {}), ...[...supplied.bindings.surfaces].map(id => [id, id] as [string, string]), ...(options.definitionsOnly ? [] : containers).map(surface => [surface.id, '' ] as [string, string])]),
   }
   for (const surface of containers) if (identities.instances.has(surface.id)) (identities.surfaces as Map<string, string>).set(surface.id, identities.instances.get(surface.id)!)
   // State and camera-frame identities are local to their copied container. Remap the container, retain its local IDs.
   const stateId = (id: string) => id
   const rules = new Map<string, string>(), actions = new Map<string, string>(), stateKeys = new Map<string, string>()
+  const destinationStateKeys = new Set([...(project.logic?.courseState ?? []).map(state => state.key), ...Object.values(project.instances)
+    .flatMap(instance => componentLibraryStateReferences(instance, project.definitions[instance.definitionId]))])
+  for (const [from, to] of Object.entries(options.stateBindings ?? {})) {
+    if (!destinationStateKeys.has(to)) throw new Error(`共享状态目标不存在：${to}`)
+    stateKeys.set(from, to)
+  }
   const collectRules = (data: JsonValue) => {
     const copy = createComponentInteractionCopyIdentities(data)
     for (const [id, next] of copy.rules) if (!rules.has(id)) rules.set(id, next)
@@ -145,10 +149,19 @@ export function prepareComponentLibraryInsertion(project: CourseProjectV10, inpu
     for (const surface of containers) for (const state of surface.presentation?.states ?? []) if (state.overrides[original.id]?.data !== undefined)
       remapComponentInputData(state.overrides[original.id]!.data!, inputCopy)
   }
+  for (const original of Object.values(entry.example.instances)) {
+    const key = componentDefinitionBuiltinKey(entry.definitions[original.definitionId])
+    if (key !== 'guoling.choice' && key !== 'guoling.input') continue
+    for (const data of [original.data, ...containers.flatMap(surface => (surface.presentation?.states ?? []).flatMap(state => state.overrides[original.id]?.data === undefined ? [] : [state.overrides[original.id]!.data!]))]) {
+      for (const stateKey of componentLibraryStateReferences({ ...original, data }, entry.definitions[original.definitionId])) if (!stateKeys.has(stateKey))
+        stateKeys.set(stateKey, stateKey === `interaction:${original.id}` || data && typeof data === 'object' && !Array.isArray(data) && data.stateKey === stateKey
+          ? `interaction:${identities.instances.get(original.id)!}` : allocate('instance'))
+    }
+  }
   for (const declaration of entry.logic?.courseState ?? []) if (!stateKeys.has(declaration.key)) stateKeys.set(declaration.key,
     project.logic?.courseState.some(existing => existing.key === declaration.key) ? allocate('instance') : declaration.key)
-  for (const original of Object.values(entry.example.instances)) for (const key of Object.values(original.stateBindings ?? {})) {
-    if (stateKeys.has(key) || !project.logic?.courseState.some(existing => existing.key === key)) continue
+  for (const original of Object.values(entry.example.instances)) for (const key of componentLibraryStateReferences(original, entry.definitions[original.definitionId])) {
+    if (stateKeys.has(key) || !destinationStateKeys.has(key)) continue
     stateKeys.set(key, allocate('instance'))
     diagnostics.push({ code: 'state-binding-required', instanceId: original.id,
       message: `显式状态“${key}”没有随来源提供声明，已保留未绑定引用，未连接目标工程同名状态。` })
@@ -189,7 +202,7 @@ export function prepareComponentLibraryInsertion(project: CourseProjectV10, inpu
     edits.push({ type: 'asset.add', asset: { ...structuredClone(original), id, path: `assets/${encodeURIComponent(id)}${extension}` }, bytes: Uint8Array.from(bytes) })
   }
   const instanceTarget = (id: string) => {
-    const mapped = identities.instances.get(id) ?? options.targetBindings?.[id]
+    const mapped = identities.instances.get(id) ?? options.targetBindings?.[id] ?? (supplied.bindings.instances.has(id) ? id : undefined)
     if (!mapped || !identities.instances.has(id) && !project.instances[mapped]) throw new Error(`请绑定实际行为目标：${id}`)
     return mapped
   }
@@ -216,6 +229,7 @@ export function prepareComponentLibraryInsertion(project: CourseProjectV10, inpu
   }
   const rebindData = (original: ComponentInstance): JsonValue => {
     const key = componentDefinitionBuiltinKey(entry.definitions[original.definitionId])
+    if (key === 'guoling.choice') return remapLegacyChoiceState(original.data, original.id, stateKeys)
     if (key === 'guoling.input') return remapComponentInputData(original.data, { fromInstanceId: original.id, toInstanceId: identities.instances.get(original.id)!, rules, stateKeys })
     if (key === 'guoling.navigation' && original.data && typeof original.data === 'object' && !Array.isArray(original.data) && Array.isArray(original.data.buttons)) {
       return { ...original.data, buttons: original.data.buttons.map(button => {
@@ -259,7 +273,7 @@ export function prepareComponentLibraryInsertion(project: CourseProjectV10, inpu
     if(key)instance.data = rebindProfessionalAssets(instance.data, identities,key)
     instance.data=professionalCopy(instance.data,key,original.id)
     instance = rebindInteractionReferences(instance, entry.definitions[original.definitionId], id => {
-      if (identities.instances.has(id) || options.targetBindings?.[id]) return instanceTarget(id)
+      if (identities.instances.has(id) || options.targetBindings?.[id] || supplied.bindings.instances.has(id)) return instanceTarget(id)
       diagnostics.push({ code: 'target-binding-required', instanceId: instance.id, message: `互动尚未绑定目标对象：${id}` })
       return externalInstance(id)
     }, id => {
@@ -351,7 +365,8 @@ export function prepareComponentLibraryInsertion(project: CourseProjectV10, inpu
     }))
     // Definition-specific source/data references remain under their real consumer's adapter.
     instance = options.adapters?.[original.definitionId]?.rebind(instance, identities) ?? instance
-    for (const input of entry.inputs ?? []) if (input.instanceId === original.id && options.inputs && Object.hasOwn(options.inputs, input.role)) instance.data = setInput(instance.data, input.path, options.inputs[input.role])
+    instance = retainResolvedLibraryInputReferences(instance, supplied.bindings.references.get(original.id))
+    if (supplied.bindings.changed.has(original.id)) validateComponentLibraryInput(instance, entry.definitions[original.definitionId])
     return instance
   }
   const instances: ComponentInstance[] = (options.definitionsOnly ? [] : Object.values(entry.example.instances)).map(copyInstance)
@@ -387,7 +402,12 @@ export function prepareComponentLibraryInsertion(project: CourseProjectV10, inpu
   }
   if (!options.definitionsOnly && entry.logic) {
     const logic = structuredClone(project.logic ?? { courseState: [], navigationGuards: [] })
-    logic.courseState.push(...entry.logic.courseState.map(declaration => ({ ...declaration, key: stateKeys.get(declaration.key)! })))
+    for (const declaration of entry.logic.courseState) {
+      const key = stateKeys.get(declaration.key)!, existing = logic.courseState.find(state => state.key === key)
+      if (existing) {
+        if (existing.valueType !== declaration.valueType) throw new Error(`共享状态类型不一致：${key}`)
+      } else logic.courseState.push({ ...declaration, key })
+    }
     for (const guard of entry.logic.navigationGuards) {
       if (!guard.toSurfaceIds.every(id => identities.surfaces.has(id)) || guard.fromSurfaceIds?.some(id => !identities.surfaces.has(id))) {
         diagnostics.push({ code: 'surface-binding-required', message: `导航条件“${guard.message}”包含未绑定页面，未将其指向目标工程同名页面。` }); continue

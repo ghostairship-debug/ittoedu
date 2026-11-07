@@ -123,7 +123,7 @@ it('edits the independent question and full Source, undoes the insertion atomica
   applied(await h.call('text.replace', { target: await instanceTarget(titleId), content: '独立题干：总体节水率是多少？' }))
   const interactive = h.model().project.instances[interactiveId], originalSource = h.model().project.definitions[interactive.definitionId].implementation
   if (originalSource.kind !== 'source' || typeof originalSource.source !== 'string') throw new Error('Expected editable recipe Source')
-  const source = originalSource.source.replace('correct ? data.success : data.failure', 'correct ? data.success + "（源码深改）" : data.failure')
+  const source = originalSource.source.replace('next.correct ? data.success : data.failure', 'next.correct ? data.success + "（源码深改）" : data.failure')
   expect(source).not.toBe(originalSource.source)
   applied(await h.call('object.update', { target: await instanceTarget(interactiveId), properties: { implementation: { kind: 'source', language: 'javascript', source } } }))
   const authored = h.model()

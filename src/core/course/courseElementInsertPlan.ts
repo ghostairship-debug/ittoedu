@@ -28,7 +28,8 @@ export interface CourseElementInsertRequest {
 /** Plans one professional insertion against the caller's current working presentation.
  * Handles, grants, CAS, batch scheduling and History stay with the caller/Session. */
 export function planCourseElementInsertion(project: CourseProjectV10, request: CourseElementInsertRequest): {
-  edits: ComponentEdit[]; stages: ComponentEdit[][]; instanceIds: string[]; container: ComponentContainer; bodyContainer?: ComponentContainer
+  edits: ComponentEdit[]; stages: ComponentEdit[][]; instanceIds: string[]; container: ComponentContainer; bodyContainer?: ComponentContainer;
+  diagnostics: import('./courseInsertionGeometry').CourseInsertionDiagnostic[]
 } {
   const { surfaceId, selectedInstanceId = null } = request
   let options = { ...request.options }
@@ -74,5 +75,5 @@ export function planCourseElementInsertion(project: CourseProjectV10, request: C
         instanceId: insertedTarget.instanceId }, request.click.action, request.click.value, request.references))
     }
   }
-  return { edits, stages, instanceIds: prepared.instanceIds, container, ...(bodyContainer ? { bodyContainer } : {}) }
+  return { edits, stages, instanceIds: prepared.instanceIds, container, diagnostics: prepared.diagnostics, ...(bodyContainer ? { bodyContainer } : {}) }
 }

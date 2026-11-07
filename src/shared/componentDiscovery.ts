@@ -49,6 +49,8 @@ const ALIASES: Readonly<Record<string, readonly string[]>> = {
   'chart:line': ['折线图', '线图', '趋势图', 'line', '趋势'], 'chart:area': ['面积图', '区域图', 'area'],
   'chart:pie': ['饼图', '饼状图', '占比图', '比例图', 'pie'], 'chart:donut': ['环形图', '甜甜圈图', '环状图', 'donut'],
   input: ['填空题', '输入', '答案', 'input'], navigation: ['全局控制台', '目录', '顶部导航','侧边导航','进度导航','教师控制器', '教师控制台', '控制台', '翻页', '导航', 'navigation'],
+  choice: ['选择题', '单选', '多选', '反馈', 'quiz'], reveal: ['揭示', '分步', '逐步'],
+  sort: ['排序', '拖拽', 'sort'], variable: ['滑杆', '变量', '联动', '参数'],
   heading: ['标题', 'heading'], quote: ['引用', 'quote'], list: ['列表', 'list'], code: ['代码', 'code'],
   divider: ['分隔线', 'divider'], callout: ['提示框', 'callout'], section: ['折叠节', '章节', 'section'],
   layout_group: ['两列', '双列', '分栏', '图文并排', '并排', 'columns', 'two columns'],
@@ -77,6 +79,13 @@ export const BUILTIN_DISCOVERY_ENTRIES: readonly ComponentDiscoveryEntry[] = [
     .map(([kind, title]) => facts(kind, title, `新建可编辑${title}，使用正式插入服务。`, { kind: 'create', label: `新建${title}`, tool: 'object.insert', input: { kind } })),
   ...(['bar', 'line', 'area', 'pie', 'donut'] as const).map(chartType => facts(`chart:${chartType}`, discoveryAliases(`chart:${chartType}`)[0]!, '使用可编辑图表比较数据、显示趋势或占比。',
     { kind: 'create', label: '新建图表', tool: 'object.insert', input: { kind: 'chart', chartType } })),
+  ...([
+    ['choice', '独立选择题', 'options:[{text,correct:true?}]；评分须给出正确答案，无评分选择用graded:false；题干可省略。'],
+    ['reveal', '独立逐步揭示', 'steps:[步骤文字]；初始显示步数默认0。'],
+    ['sort', '独立排序', 'items:[项目文字]；默认数组顺序为正确顺序，可显式提供correctOrder序号数组。'],
+    ['variable', '独立连续变量', 'min、max、multiplier为业务数值；初始值默认min，步长默认范围的1/100。'],
+  ] as const).map(([kind, title, description]) => facts(kind, title, `在已观察容器插入可独立编辑的互动，不新增页面或标题。${description}`,
+    { kind: 'create', label: `新建${title}`, tool: 'object.insert', input: { kind }, requires: [`${kind}：该互动的真实业务输入`, 'target 或 path：已观察页面或容器'] })),
   ...(['image', 'video', 'audio'] as const).map(kind => facts(kind, discoveryAliases(kind)[0]!, '选择工程已有素材；图片也可通过 image.search/fetch 获取。',
     { kind: 'create', label: '插入媒体', tool: 'media.insert', requires: ['source：所需媒体的已有素材或来源引用', 'target 或 path：已观察页面'] })),
   { ...facts('navigation', '全局控制台与导航', '整课控制台或内容内目录/顶部/侧边/进度导航；共用正式导航状态与动作。已有全局控制台复用，不占用内容导航实例。', { kind: 'create', label: '添加导航', tool: 'teacher.ensure' }),
@@ -164,8 +173,8 @@ export function createWorkAssetDiscoveryEntry(entry: Pick<ComponentLibraryEntry,
 
 export function createRecipeDiscoveryEntries(entries: readonly { id: string; label: string; fields: readonly { key: string; label: string; value: string }[] }[]): ComponentDiscoveryEntry[] {
   return entries.map(entry => ({ id: entry.id, title: entry.label, aliases: discoveryAliases(entry.id),
-    description: entry.fields.map(field => field.label).join('、'), source: { kind: 'recipe', reference: entry.id },
-    action: { kind: 'template', label: '应用预置', tool: 'surface.recipe', input: { recipeId: entry.id, slots: Object.fromEntries(entry.fields.map(field => [field.key, field.value])) } },
+    description: entry.fields.map(field => field.label).join('、') + '；目录例文仅展示输入方式，业务内容由本任务提供，配置可省略。', source: { kind: 'recipe', reference: entry.id },
+    action: { kind: 'template', label: '应用预置', tool: 'surface.recipe', input: { recipeId: entry.id }, requires: ['slots：本任务真实题干、答案、步骤或数值；不要原样采用目录例文'] },
     availability: { available: true } }))
 }
 

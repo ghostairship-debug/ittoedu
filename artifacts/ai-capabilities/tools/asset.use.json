@@ -1,15 +1,55 @@
 {
-  "description": "把检索到的 Component API 5 对象、页面模板或结构及实际依赖插入工程。path 用 project.list/read 返回的页面或对象路径；页面表示末尾插入，对象表示其后。可用条目实际 rootIds 选择对象子树，省略完整插入；软件生成身份并映射内部导航、状态和资源，一次撤销恢复，保留原人工内容及主题。未确认信任的目录需在组件库面板确认。",
+  "description": "把已找到的 API5 资产及实际依赖插入工程。path用project.list/read路径；默认页面末尾或对象其后，placement:local把页面/结构嵌入目标容器，root保留资产根用途。rootIds可选子树；inputs按检索返回的声明一次提供业务值，普通文字不猜成引用。stateBindings仅在有意共享时将来源状态键绑定已有目的声明，省略独立复制并保持副本内部关系。软件维护身份、引用、闭包和一次撤销；真正局部只需容器授权，现有共享定义/全局/新根修改仍需相应范围。ACK返回新根target直接续改。未确认目录信任需在组件库面板确认。",
   "inputSchema": {
     "$defs": {
       "__schema0": {
-        "minLength": 1,
-        "type": "string"
+        "additionalProperties": {
+          "$ref": "#/$defs/__schema1"
+        },
+        "propertyNames": {
+          "type": "string"
+        },
+        "type": "object"
+      },
+      "__schema1": {
+        "anyOf": [
+          {
+            "type": "null"
+          },
+          {
+            "type": "boolean"
+          },
+          {
+            "type": "number"
+          },
+          {
+            "type": "string"
+          },
+          {
+            "items": {
+              "$ref": "#/$defs/__schema1"
+            },
+            "type": "array"
+          },
+          {
+            "additionalProperties": {
+              "$ref": "#/$defs/__schema1"
+            },
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
+          }
+        ]
       }
     },
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "additionalProperties": false,
     "properties": {
+      "inputs": {
+        "$ref": "#/$defs/__schema0",
+        "description": "按条目声明填写业务值。正式目的对象/页面引用用本任务已观察句柄；源条目原始ID仍表示源内关系并重绑定，目的同名时也用句柄消歧；普通文字不转换。"
+      },
       "packageId": {
         "minLength": 1,
         "type": "string"
@@ -18,20 +58,37 @@
         "minLength": 1,
         "type": "string"
       },
+      "placement": {
+        "enum": [
+          "root",
+          "local"
+        ],
+        "type": "string"
+      },
       "project": {
         "minLength": 1,
         "type": "string"
       },
       "rootIds": {
         "items": {
-          "$ref": "#/$defs/__schema0"
+          "minLength": 1,
+          "type": "string"
         },
-        "minItems": 1,
         "type": "array"
       },
       "sourceId": {
         "minLength": 1,
         "type": "string"
+      },
+      "stateBindings": {
+        "additionalProperties": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "propertyNames": {
+          "type": "string"
+        },
+        "type": "object"
       },
       "version": {
         "minLength": 1,

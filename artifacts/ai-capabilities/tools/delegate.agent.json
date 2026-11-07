@@ -1,5 +1,5 @@
 {
-  "description": "尽早把能独立交付、可与主线重叠的工作交给原生子任务，发出后继续独立主线。默认继承父任务冻结模型；model 可选已配置且获费用授权的模型。goal/outputs 指定目标与相对成果，sharedBrief 给必要共同约定；sources 冻结已授权来源（默认当前稿，sourceVersion=disk 取磁盘），target 可按已观察 project/path/region 准备源码、依赖及局部尺寸，纯素材可省略。子任务只写隔离候选，先返回 job，准备后才有 childRunId。用 job.wait 等待、delegate.read 回读，source 直接交 project.apply from 一次采用依赖，无需父模型重抄源码。单步或强依赖修改直接完成；并发用本次实际容量，排队时不重复派工。",
+  "description": "把当前必需、能独立交付且可与主线重叠的工作交给原生子任务，发出后继续独立主线。默认继承父任务冻结模型；model 可选已配置且获费用授权的模型。goal 指定目标，sharedBrief 给必要共同约定；文件/源码交付用 outputs 声明实际相对文件，需工具但只交文字时显式传 delivery:text 并省略 outputs，宿主将完整最终正文封存为 report.md，标明完整程度；无需模型写报告文件。无工具纯分析用 delegate.readonly。sources 冻结已授权来源（默认当前稿，sourceVersion=disk 取磁盘），target 可按已观察 project/path/region 准备源码、依赖及局部尺寸，纯素材可省略。子任务只写隔离候选，先返回 job，准备后才有 childRunId。用 job.wait 等待、delegate.read 回读；文件 source 直接交 project.apply from 一次采用依赖，无需父模型重抄源码。ready 不代表正式采用，缺失声明文件不会降级为文字成功。单步或强依赖修改直接完成；并发用本次实际容量，排队时不重复派工。",
   "inputSchema": {
     "$defs": {
       "__schema0": {
@@ -7,21 +7,15 @@
         "type": "string"
       },
       "__schema1": {
-        "minLength": 1,
+        "items": {
+          "$ref": "#/$defs/__schema2"
+        },
+        "type": "array"
+      },
+      "__schema10": {
         "type": "string"
       },
-      "__schema2": {
-        "type": "number"
-      },
-      "__schema3": {
-        "maxLength": 512,
-        "minLength": 1,
-        "type": "string"
-      },
-      "__schema4": {
-        "type": "string"
-      },
-      "__schema5": {
+      "__schema11": {
         "anyOf": [
           {
             "type": "null"
@@ -37,13 +31,13 @@
           },
           {
             "items": {
-              "$ref": "#/$defs/__schema5"
+              "$ref": "#/$defs/__schema11"
             },
             "type": "array"
           },
           {
             "additionalProperties": {
-              "$ref": "#/$defs/__schema5"
+              "$ref": "#/$defs/__schema11"
             },
             "propertyNames": {
               "type": "string"
@@ -51,110 +45,62 @@
             "type": "object"
           }
         ]
-      }
-    },
-    "$schema": "https://json-schema.org/draft/2020-12/schema",
-    "additionalProperties": false,
-    "properties": {
-      "goal": {
+      },
+      "__schema2": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "__schema3": {
         "$ref": "#/$defs/__schema0"
       },
-      "model": {
-        "additionalProperties": false,
-        "properties": {
-          "capabilityModel": {
-            "$ref": "#/$defs/__schema3"
-          },
-          "connectionId": {
-            "$ref": "#/$defs/__schema3"
-          },
-          "model": {
-            "$ref": "#/$defs/__schema3"
-          },
-          "parameters": {
-            "additionalProperties": {
-              "$ref": "#/$defs/__schema5"
-            },
-            "propertyNames": {
-              "$ref": "#/$defs/__schema4"
-            },
-            "type": "object"
-          }
-        },
-        "required": [
-          "connectionId",
-          "model"
-        ],
-        "type": "object"
-      },
-      "outputs": {
-        "description": "候选工作空间内必须实际保存的相对文件路径，如report.md、widget/index.html；不是成果内容描述。原生分析任务也应保存报告；无工具的纯分析可用delegate.readonly。",
-        "items": {
-          "$ref": "#/$defs/__schema1"
-        },
-        "minItems": 1,
-        "type": "array"
-      },
-      "role": {
-        "$ref": "#/$defs/__schema0"
-      },
-      "sharedBrief": {
-        "$ref": "#/$defs/__schema0"
-      },
-      "sources": {
-        "items": {
-          "$ref": "#/$defs/__schema1"
-        },
-        "type": "array"
-      },
-      "sourceVersion": {
+      "__schema4": {
         "enum": [
           "current",
           "disk"
         ],
         "type": "string"
       },
-      "target": {
+      "__schema5": {
         "additionalProperties": false,
         "properties": {
           "path": {
-            "$ref": "#/$defs/__schema1"
+            "$ref": "#/$defs/__schema2"
           },
           "project": {
-            "$ref": "#/$defs/__schema1"
+            "$ref": "#/$defs/__schema2"
           },
           "region": {
             "additionalProperties": false,
             "properties": {
               "height": {
-                "$ref": "#/$defs/__schema2",
+                "$ref": "#/$defs/__schema6",
                 "exclusiveMinimum": 0
               },
               "transform": {
                 "prefixItems": [
                   {
-                    "$ref": "#/$defs/__schema2"
+                    "$ref": "#/$defs/__schema6"
                   },
                   {
-                    "$ref": "#/$defs/__schema2"
+                    "$ref": "#/$defs/__schema6"
                   },
                   {
-                    "$ref": "#/$defs/__schema2"
+                    "$ref": "#/$defs/__schema6"
                   },
                   {
-                    "$ref": "#/$defs/__schema2"
+                    "$ref": "#/$defs/__schema6"
                   },
                   {
-                    "$ref": "#/$defs/__schema2"
+                    "$ref": "#/$defs/__schema6"
                   },
                   {
-                    "$ref": "#/$defs/__schema2"
+                    "$ref": "#/$defs/__schema6"
                   }
                 ],
                 "type": "array"
               },
               "width": {
-                "$ref": "#/$defs/__schema2",
+                "$ref": "#/$defs/__schema6",
                 "exclusiveMinimum": 0
               }
             },
@@ -170,11 +116,128 @@
           "path"
         ],
         "type": "object"
+      },
+      "__schema6": {
+        "type": "number"
+      },
+      "__schema7": {
+        "$ref": "#/$defs/__schema0"
+      },
+      "__schema8": {
+        "additionalProperties": false,
+        "properties": {
+          "capabilityModel": {
+            "$ref": "#/$defs/__schema9"
+          },
+          "connectionId": {
+            "$ref": "#/$defs/__schema9"
+          },
+          "model": {
+            "$ref": "#/$defs/__schema9"
+          },
+          "parameters": {
+            "additionalProperties": {
+              "$ref": "#/$defs/__schema11"
+            },
+            "propertyNames": {
+              "$ref": "#/$defs/__schema10"
+            },
+            "type": "object"
+          }
+        },
+        "required": [
+          "connectionId",
+          "model"
+        ],
+        "type": "object"
+      },
+      "__schema9": {
+        "maxLength": 512,
+        "minLength": 1,
+        "type": "string"
       }
     },
-    "required": [
-      "goal",
-      "outputs"
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "anyOf": [
+      {
+        "additionalProperties": false,
+        "properties": {
+          "delivery": {
+            "const": "files",
+            "type": "string"
+          },
+          "goal": {
+            "$ref": "#/$defs/__schema0"
+          },
+          "model": {
+            "$ref": "#/$defs/__schema8"
+          },
+          "outputs": {
+            "description": "候选工作空间内必须实际保存的相对文件路径，如widget/index.html；不是成果内容描述。",
+            "items": {
+              "$ref": "#/$defs/__schema2"
+            },
+            "minItems": 1,
+            "type": "array"
+          },
+          "role": {
+            "$ref": "#/$defs/__schema7"
+          },
+          "sharedBrief": {
+            "$ref": "#/$defs/__schema3"
+          },
+          "sources": {
+            "$ref": "#/$defs/__schema1"
+          },
+          "sourceVersion": {
+            "$ref": "#/$defs/__schema4"
+          },
+          "target": {
+            "$ref": "#/$defs/__schema5"
+          }
+        },
+        "required": [
+          "goal",
+          "outputs"
+        ],
+        "type": "object"
+      },
+      {
+        "additionalProperties": false,
+        "properties": {
+          "delivery": {
+            "const": "text",
+            "description": "需要工具但只交付文字时显式选择；宿主封存完整最终正文和完整程度，无需 outputs 或模型写报告文件。无工具纯分析用 delegate.readonly。",
+            "type": "string"
+          },
+          "goal": {
+            "$ref": "#/$defs/__schema0"
+          },
+          "model": {
+            "$ref": "#/$defs/__schema8"
+          },
+          "role": {
+            "$ref": "#/$defs/__schema7"
+          },
+          "sharedBrief": {
+            "$ref": "#/$defs/__schema3"
+          },
+          "sources": {
+            "$ref": "#/$defs/__schema1"
+          },
+          "sourceVersion": {
+            "$ref": "#/$defs/__schema4"
+          },
+          "target": {
+            "$ref": "#/$defs/__schema5"
+          }
+        },
+        "required": [
+          "goal",
+          "delivery"
+        ],
+        "type": "object"
+      }
     ],
     "type": "object"
   },

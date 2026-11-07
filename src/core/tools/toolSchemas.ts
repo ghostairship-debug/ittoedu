@@ -12,6 +12,7 @@ import { courseProjectAudioSettingsSchema, courseProjectSoundDefinitionSchema } 
 import { RECIPE_CATALOG } from '../course/courseRecipeEdits'
 import { shapeDataSchema } from '../../components/shape/data'
 import { tableContentInputSchema } from '../../components/table/data'
+import { interactionBusinessInputSchemas, isInteractionKind } from '../course/interactionComponentFactory'
 
 const semanticId = z.string().min(1)
 const clickInteractionInputSchema = z.object({
@@ -49,11 +50,15 @@ export const surfaceDuplicateInputSchema = z.object({ target: semanticId,
   placement: z.enum(['after-reference', 'end']).optional().describe('默认在参考页后插入；end 放到参考页所在容器末尾，保持其他页面顺序。'),
 }).strict()
 export const surfaceRemixInputSchema = surfaceDuplicateInputSchema.extend({ replacements: z.record(z.string(), z.string()) })
-const objectInsertOptionsSchema = z.object({ kind: z.enum(['text', 'formula', 'shape', 'table', 'chart', 'input']),
+const objectInsertOptionsSchema = z.object({ kind: z.enum(['text', 'formula', 'shape', 'table', 'chart', 'input', 'choice', 'reveal', 'sort', 'variable']),
   click: clickInteractionInputSchema.optional().describe('同次绑定正式点击规则；location-go 的 value 使用已观察目的页面句柄或路径；scene.next/scene.previous无需value，audio-play 使用已配置声音。'),
   text: z.string().optional(), shapeType: shapeDataSchema.shape.shapeType.optional(), chartType: z.enum(['bar', 'line', 'area', 'pie', 'donut']).optional(),
   table: tableContentInputSchema.optional().describe('表格的完整可见文字矩阵 {rows:[[...]],headerRowCount?}；软件分配行列/单元格身份，仅 kind=table 使用。'),
   chart: chartTableDataSchema.optional().describe('图表分类与系列数值；软件分配分类、系列和点身份，仅 kind=chart 使用。'),
+  choice: interactionBusinessInputSchemas.choice.optional().describe('独立选择题：options:[{text,correct:true?}]；评分答案必须明确。prompt可省略以复用外部题干；软件生成选项身份并推导单/多选。'),
+  reveal: interactionBusinessInputSchemas.reveal.optional().describe('独立逐步揭示：steps为真实步骤数组，initialStep默认0。'),
+  sort: interactionBusinessInputSchemas.sort.optional().describe('独立排序：items为项目文字数组；默认其顺序就是正确顺序，也可用correctOrder序号数组明确。'),
+  variable: interactionBusinessInputSchemas.variable.optional().describe('独立连续变量：min、max、multiplier为业务事实；value默认min，step默认范围的1/100。'),
   appearance: professionalAppearanceInputSchema.optional().describe('可选初始专业外观，字段与 object.update 的 appearance 相同；只覆盖提供字段，省略时保留人工插入默认。新建文字、公式、图表提供 backgroundColor 且省略 backgroundOpacity 时按 1 显示背景，显式 0 保持透明；既有对象编辑不改变未提供的不透明度。文字/公式支持 fontSize、color、bold、lineHeight、shadows 等；图形、表格、图表使用其公开专业 style 字段，图形使用 fillColor、borderColor 等实际字段。input 当前不支持 appearance。'),
   x: z.number().finite().optional(), y: z.number().finite().optional(), width: z.number().positive().optional(), height: z.number().positive().optional(),
   center: z.object({ x: z.number().finite(), y: z.number().finite() }).strict().optional(), index: z.number().int().nonnegative().optional(),
@@ -67,6 +72,12 @@ export const objectInsertInputSchema = z.union([
 ]).superRefine((value, context) => {
   if (value.table && value.kind !== 'table') context.addIssue({ code: 'custom', path: ['table'], message: 'table 内容仅用于插入表格' })
   if (value.chart && value.kind !== 'chart') context.addIssue({ code: 'custom', path: ['chart'], message: 'chart 内容仅用于插入图表' })
+  for (const kind of ['choice', 'reveal', 'sort', 'variable'] as const) {
+    if (value[kind] && value.kind !== kind) context.addIssue({ code: 'custom', path: [kind], message: `${kind} 内容仅用于插入对应互动` })
+    if (value.kind === kind && !value[kind]) context.addIssue({ code: 'custom', path: [kind], message: `请提供 ${kind} 的真实业务输入` })
+  }
+  if (isInteractionKind(value.kind) && value.appearance !== undefined)
+    context.addIssue({ code: 'custom', path: ['appearance'], message: '互动外观通过创建后的局部 Source 或 style 调整；不使用专业元素 appearance。' })
   if ([value.index, value.after, value.at].filter(value => value !== undefined).length > 1)
     context.addIssue({ code: 'custom', message: 'index、after、at 只能指定一种插入位置' })
   if (value.at && value.destination === 'paper') context.addIssue({ code: 'custom', path: ['at'], message: '正文光标只能用于正文插入' })

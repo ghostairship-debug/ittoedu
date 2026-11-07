@@ -1,5 +1,5 @@
 import type {NavigationPresentation} from '../../shared/teacherControllerConfig'
-import { courseInsertionFrame } from './courseInsertionGeometry'
+import { courseInsertionFrame, courseInsertionUsesFlowBody, hasExplicitCourseInsertionPosition, placeCourseInsertionFrames, type CourseInsertionDiagnostic } from './courseInsertionGeometry'
 import { componentSurface } from '../../shared/contracts/component-platform/project'
 import { nanoid } from 'nanoid'
 import type { ComponentContainer, ComponentDefinition, ComponentInstance, CourseProjectV10, JsonValue } from '../../shared/contracts/component-platform/project'
@@ -67,14 +67,18 @@ export function resolveCourseInsertionPlacement(target: CourseInsertionTarget, o
 }
 /** The original professional insertion algorithm; the caller retains capture, CAS and History. */
 export function prepareCourseElementEdits(project: CourseProjectV10, surfaceId: string | null, selectedInstanceId: string | null,
-  kind: CourseElementKind, options: CourseInsertionOptions = {}): { edits: ComponentEdit[]; instanceIds: string[] } {
+  kind: CourseElementKind, options: CourseInsertionOptions = {}): { edits: ComponentEdit[]; instanceIds: string[]; diagnostics: CourseInsertionDiagnostic[] } {
   if (surfaceId && !componentSurface(project, surfaceId)) throw new Error('插入的原页面已不存在')
   const target = { project, surfaceId, instanceId: selectedInstanceId }
   const { definition, data, width, height } = prepareProfessionalElement(kind, options)
   const instance: ComponentInstance = { id: `instance_${nanoid()}`, definitionId: definition.id,
     ...(!options.origin ? { name: definition.title } : {}), data: courseAuthorData(data), frame: courseInsertionFrame(target, width, height, options) }
   const instanceIds = [instance.id], placement = resolveCourseInsertionPlacement(target, options, instanceIds)
-  return { instanceIds, edits: [...definitionInsertionEdits(target, definition),
+  const flowBody = options.destination !== 'paper' && courseInsertionUsesFlowBody(project, placement.container)
+  const positioned = placeCourseInsertionFrames(project, placement.container,
+    [{ frame: instance.frame, automatic: !flowBody && !hasExplicitCourseInsertionPosition(options) }], { flowPaper: options.destination === 'paper' })
+  instance.frame = positioned.frames[0]
+  return { instanceIds, diagnostics: positioned.diagnostics, edits: [...definitionInsertionEdits(target, definition),
     { type: 'instance.insert', container: placement.container, index: placement.index, instances: [instance], rootIds: instanceIds }, ...placement.edits] }
 }
 

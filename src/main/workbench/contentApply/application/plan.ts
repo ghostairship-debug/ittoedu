@@ -3,7 +3,7 @@ import { componentSurface } from '../../../../shared/contracts/component-platfor
 import { captureComponentOperation, presentationComponentEdits } from '../../../../core/drivers/courseV10Operations'
 import { equalComponentValue } from '../../../../shared/componentValue'
 import { componentDataEdits } from '../../../../core/course/componentDataEdits'
-import { frameCorners, multiplyMatrices, translateFrame } from '../../../../core/components/geometry'
+import { frameCorners, multiplyMatrices } from '../../../../core/components/geometry'
 import { contentPlacementRegion } from '../../../../core/contentApply/planning/placement'
 import { containerChildIds, owningContainer, resolveComponentPresentation, type ComponentContainer, type ComponentDefinition, type ComponentEdit, type ComponentFrame, type ComponentInstance, type CourseProjectV10, type JsonObject, type JsonValue } from '../../../../shared/contracts/component-platform'
 import type { ContentApplyDiagnostic, ContentApplyPlan, ContentApplyPlanOptions, ContentChangeRequest, ContentObjectDraft } from './types'
@@ -11,6 +11,7 @@ import { applyComponentStylePatch, cssStyleName, isOuterGeometryStyle } from '..
 import { GROUP_DEFINITION } from './professionalGraphics'
 import { normalizeContentObjectSource } from '../../../../core/contentApply/planning/objectSource'
 import { professionalElementDefaultSize, professionalElementKind } from '../../../../core/course/professionalElementDefaults'
+import { courseInsertionFrame, courseInsertionUsesFlowBody, placeCourseInsertionFrames } from '../../../../core/course/courseInsertionGeometry'
 export { cssStyleName, isOuterGeometryStyle } from '../../../../shared/componentStylePatch'
 
 /** The outer frame remains the sole geometry owner. Internal Web CSS is handled by its component. */
@@ -101,25 +102,13 @@ function flowBodyDraft(draft: ContentObjectDraft, definitions: Readonly<Record<s
 function placeNewRoots(project: CourseProjectV10, container: ComponentContainer, drafts: ContentObjectDraft[], diagnostics: ContentApplyDiagnostic[], definitions: Readonly<Record<string, ComponentDefinition>>): ContentObjectDraft[] {
   const surface = layoutContainer(project, container)
   if (surface?.kind === 'flow') return drafts.map(draft => flowBodyDraft(draft, definitions))
-  const size = surface?.designSize ?? (container.kind === 'instance' ? project.instances[container.instanceId]?.frame : undefined)
-  const occupied = containerChildIds(project, container).flatMap(id => project.instances[id]?.frame ? [bounds(project.instances[id]!.frame!)] : [])
-  return drafts.map(draft => {
-    if (!draft.frame) return draft
-    const proposed = bounds(draft.frame)
-    const width = proposed.right - proposed.left, height = proposed.bottom - proposed.top
-    const clear = (left: number, top: number) => (!size || left >= 0 && top >= 0 && left + width <= size.width && top + height <= size.height)
-      && occupied.every(box => left + width <= box.left || left >= box.right || top + height <= box.top || top >= box.bottom)
-    const xs = [...new Set([proposed.left, 0, ...occupied.map(box => box.right)])]
-    const ys = [...new Set([proposed.top, 0, ...occupied.map(box => box.bottom)])]
-    const candidates = xs.flatMap(left => ys.map(top => ({ left, top })))
-      .sort((a, b) => Math.hypot(a.left - proposed.left, a.top - proposed.top) - Math.hypot(b.left - proposed.left, b.top - proposed.top))
-    const position = candidates.find(candidate => clear(candidate.left, candidate.top))
-    if (!position) diagnostics.push({ level: 'warning', code: 'insertion-overlap',
-      message: `当前容器${size ? ` (0,0)–(${size.width},${size.height})` : ''}没有可用空位；新内容边界 ${boxText(proposed)} 保留输入位置，原对象未移动。可保留有意重叠，或用 object.update 调整正式 frame。`, repairable: true })
-    const frame = position ? translateFrame(draft.frame, { x: position.left - proposed.left, y: position.top - proposed.top }) : draft.frame
-    occupied.push(bounds(frame))
-    return { ...draft, frame }
-  })
+  const placement = placeCourseInsertionFrames(project, container, drafts.map(draft => ({
+    frame: draft.automaticPlacement && draft.frame ? courseInsertionFrame({ project, surfaceId: surface?.id ?? null },
+      draft.frame.width, draft.frame.height, { container }) : draft.frame,
+    automatic: draft.automaticPlacement === true,
+  })))
+  diagnostics.push(...placement.diagnostics)
+  return drafts.map((draft, index) => ({ ...draft, ...(placement.frames[index] ? { frame: placement.frames[index] } : {}) }))
 }
 
 export interface PlanContentApplyInput {
@@ -187,9 +176,11 @@ export function planContentApply(input: PlanContentApplyInput, options: ContentA
         ...(draft.implementationOverride ? { implementationOverride: structuredClone(draft.implementationOverride) } : {}),
         ...(children ? { childIds: children } : {}) })
       insertedIds.push(id)
+      if (draft.authoringExample) diagnostics.push({ level: 'warning', code: 'authoring-example', instanceId: id, repairable: true,
+        message: `新对象为作者示例${draft.authoringExample === 'chart' ? '图表（示例数值）' : '公式'}，不是本任务的业务事实；请沿回执补充真实内容，不必重复插入。` })
       return id
     }
-    const flow = layoutContainer(project, container)?.kind === 'flow'
+    const flow = courseInsertionUsesFlowBody(project, container)
     const parent = container.kind === 'instance' ? project.instances[container.instanceId] : undefined
     const nativeParent = Boolean(parent && isNativeFlowLayoutGroup(parent, project.definitions[parent.definitionId]))
     const definitions = { ...project.definitions, ...(request.source.kind === 'objects'
