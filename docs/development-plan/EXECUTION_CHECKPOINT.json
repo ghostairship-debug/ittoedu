@@ -15647,6 +15647,331 @@
         "output/execution-checkpoints/1794086951958-4dfe598b/result.json",
         "output/creation-architecture-20261108/FINAL_REPORT.md"
       ]
+    },
+    "LOCAL-EDIT-REPAIR-20261108": {
+      "id": "LOCAL-EDIT-REPAIR-20261108",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [
+        "用户授权修复局改invalid intent返工及整份数据重抄；复用既有edits与DocumentSession，不新增writer。",
+        "限定修复已完成。原failed命令保留，当前后续通过结算；不修改原结果、不升级总体产品目标。"
+      ],
+      "tests": [],
+      "blockers": [],
+      "nextAction": "无待执行模型/UI命令。保留单样本、clean快照与原失败范围；稳定效率/自动布局真实采用仍属后续条件，不自动重放。",
+      "owner": "root",
+      "goalRefs": [
+        "G05",
+        "G15"
+      ],
+      "evidence": [
+        "output/creation-architecture-20261108/model-metrics.json",
+        "output/local-edit-repair-20261108/FINAL_REPORT.md",
+        "output/local-edit-repair-20261108/comparison.json",
+        "output/local-edit-repair-20261108/independent-review.json",
+        "output/local-edit-repair-20261108/visual-review.json"
+      ],
+      "updatedAt": "2026-11-07T21:51:37.367Z"
+    },
+    "LOCAL-EDIT-REPAIR-UNIT-20261108": {
+      "id": "LOCAL-EDIT-REPAIR-UNIT-20261108",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [
+        "限定修复已完成。原failed命令保留，当前后续通过结算；不修改原结果、不升级总体产品目标。"
+      ],
+      "tests": [
+        {
+          "jobId": "1794087736190-345367a4",
+          "taskId": "LOCAL-EDIT-REPAIR-UNIT-20261108",
+          "label": "差异编辑与原失败的定点修复行为",
+          "status": "failed",
+          "exitCode": 1,
+          "signal": null,
+          "finishedAt": "2026-11-07T21:42:23.243Z",
+          "log": "output/execution-checkpoints/1794087736190-345367a4/command.log"
+        },
+        {
+          "jobId": "1794087810376-83e3049a",
+          "taskId": "LOCAL-EDIT-REPAIR-UNIT-20261108",
+          "label": "差异编辑与原失败的定点修复行为",
+          "status": "failed",
+          "exitCode": 1,
+          "signal": null,
+          "finishedAt": "2026-11-07T21:43:35.227Z",
+          "log": "output/execution-checkpoints/1794087810376-83e3049a/command.log"
+        },
+        {
+          "jobId": "1794087836899-3afe7e38",
+          "taskId": "LOCAL-EDIT-REPAIR-UNIT-20261108",
+          "label": "差异编辑与原失败的定点修复行为",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-11-07T21:44:03.575Z",
+          "log": "output/execution-checkpoints/1794087836899-3afe7e38/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "无待执行模型/UI命令。保留单样本、clean快照与原失败范围；稳定效率/自动布局真实采用仍属后续条件，不自动重放。",
+      "updatedAt": "2026-11-07T21:51:38.762Z",
+      "owner": "root",
+      "supportOnly": true,
+      "evidence": [
+        "output/execution-checkpoints/1794087736190-345367a4/result.json",
+        "output/execution-checkpoints/1794087810376-83e3049a/result.json",
+        "output/execution-checkpoints/1794087836899-3afe7e38/result.json",
+        "output/local-edit-repair-20261108/FINAL_REPORT.md",
+        "output/local-edit-repair-20261108/comparison.json",
+        "output/local-edit-repair-20261108/independent-review.json",
+        "output/local-edit-repair-20261108/visual-review.json"
+      ]
+    },
+    "LOCAL-EDIT-REPAIR-REAL-BASELINE-20261108": {
+      "id": "LOCAL-EDIT-REPAIR-REAL-BASELINE-20261108",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [
+        "限定修复已完成。原failed命令保留，当前后续通过结算；不修改原结果、不升级总体产品目标。"
+      ],
+      "tests": [
+        {
+          "jobId": "1794087810226-988150f7",
+          "taskId": "LOCAL-EDIT-REPAIR-REAL-BASELINE-20261108",
+          "label": "同一人工稿快照旧构建真实Luna局改",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-11-07T21:44:05.213Z",
+          "log": "output/execution-checkpoints/1794087810226-988150f7/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "无待执行模型/UI命令。保留单样本、clean快照与原失败范围；稳定效率/自动布局真实采用仍属后续条件，不自动重放。",
+      "updatedAt": "2026-11-07T21:51:38.042Z",
+      "owner": "root",
+      "supportOnly": true,
+      "evidence": [
+        "output/execution-checkpoints/1794087810226-988150f7/result.json",
+        "output/local-edit-repair-20261108/FINAL_REPORT.md",
+        "output/local-edit-repair-20261108/comparison.json",
+        "output/local-edit-repair-20261108/independent-review.json",
+        "output/local-edit-repair-20261108/visual-review.json"
+      ]
+    },
+    "LOCAL-EDIT-REPAIR-GENERATE-20261108": {
+      "id": "LOCAL-EDIT-REPAIR-GENERATE-20261108",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [
+        "限定修复已完成。原failed命令保留，当前后续通过结算；不修改原结果、不升级总体产品目标。"
+      ],
+      "tests": [
+        {
+          "jobId": "1794087875221-19074593",
+          "taskId": "LOCAL-EDIT-REPAIR-GENERATE-20261108",
+          "label": "同步正式工具Schema与Skill目录",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-11-07T21:44:37.607Z",
+          "log": "output/execution-checkpoints/1794087875221-19074593/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "无待执行模型/UI命令。保留单样本、clean快照与原失败范围；稳定效率/自动布局真实采用仍属后续条件，不自动重放。",
+      "updatedAt": "2026-11-07T21:51:37.875Z",
+      "owner": "root",
+      "supportOnly": true,
+      "evidence": [
+        "output/execution-checkpoints/1794087875221-19074593/result.json",
+        "output/local-edit-repair-20261108/FINAL_REPORT.md",
+        "output/local-edit-repair-20261108/comparison.json",
+        "output/local-edit-repair-20261108/independent-review.json",
+        "output/local-edit-repair-20261108/visual-review.json"
+      ]
+    },
+    "LOCAL-EDIT-REPAIR-TYPES-20261108": {
+      "id": "LOCAL-EDIT-REPAIR-TYPES-20261108",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [
+        "限定修复已完成。原failed命令保留，当前后续通过结算；不修改原结果、不升级总体产品目标。"
+      ],
+      "tests": [
+        {
+          "jobId": "1794087898182-764872b7",
+          "taskId": "LOCAL-EDIT-REPAIR-TYPES-20261108",
+          "label": "局改合同及新验收器完整类型检查",
+          "status": "failed",
+          "exitCode": 1,
+          "signal": null,
+          "finishedAt": "2026-11-07T21:45:15.252Z",
+          "log": "output/execution-checkpoints/1794087898182-764872b7/command.log"
+        },
+        {
+          "jobId": "1794087937422-620d41a2",
+          "taskId": "LOCAL-EDIT-REPAIR-TYPES-20261108",
+          "label": "局改合同及新验收器完整类型检查",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-11-07T21:45:51.866Z",
+          "log": "output/execution-checkpoints/1794087937422-620d41a2/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "无待执行模型/UI命令。保留单样本、clean快照与原失败范围；稳定效率/自动布局真实采用仍属后续条件，不自动重放。",
+      "updatedAt": "2026-11-07T21:51:38.585Z",
+      "owner": "root",
+      "supportOnly": true,
+      "evidence": [
+        "output/execution-checkpoints/1794087898182-764872b7/result.json",
+        "output/execution-checkpoints/1794087937422-620d41a2/result.json",
+        "output/local-edit-repair-20261108/FINAL_REPORT.md",
+        "output/local-edit-repair-20261108/comparison.json",
+        "output/local-edit-repair-20261108/independent-review.json",
+        "output/local-edit-repair-20261108/visual-review.json"
+      ]
+    },
+    "LOCAL-EDIT-REPAIR-CHECK-20261108": {
+      "id": "LOCAL-EDIT-REPAIR-CHECK-20261108",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [
+        "限定修复已完成。原failed命令保留，当前后续通过结算；不修改原结果、不升级总体产品目标。"
+      ],
+      "tests": [
+        {
+          "jobId": "1794087898208-f71fc715",
+          "taskId": "LOCAL-EDIT-REPAIR-CHECK-20261108",
+          "label": "局改能力目录一致性核对",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-11-07T21:45:02.647Z",
+          "log": "output/execution-checkpoints/1794087898208-f71fc715/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "无待执行模型/UI命令。保留单样本、clean快照与原失败范围；稳定效率/自动布局真实采用仍属后续条件，不自动重放。",
+      "updatedAt": "2026-11-07T21:51:37.720Z",
+      "owner": "root",
+      "supportOnly": true,
+      "evidence": [
+        "output/execution-checkpoints/1794087898208-f71fc715/result.json",
+        "output/local-edit-repair-20261108/FINAL_REPORT.md",
+        "output/local-edit-repair-20261108/comparison.json",
+        "output/local-edit-repair-20261108/independent-review.json",
+        "output/local-edit-repair-20261108/visual-review.json"
+      ]
+    },
+    "LOCAL-EDIT-REPAIR-BUILD-20261108": {
+      "id": "LOCAL-EDIT-REPAIR-BUILD-20261108",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [
+        "限定修复已完成。原failed命令保留，当前后续通过结算；不修改原结果、不升级总体产品目标。"
+      ],
+      "tests": [
+        {
+          "jobId": "1794087967528-546e15ba",
+          "taskId": "LOCAL-EDIT-REPAIR-BUILD-20261108",
+          "label": "局改合同修复正式source-launch构建",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-11-07T21:46:39.830Z",
+          "log": "output/execution-checkpoints/1794087967528-546e15ba/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "无待执行模型/UI命令。保留单样本、clean快照与原失败范围；稳定效率/自动布局真实采用仍属后续条件，不自动重放。",
+      "updatedAt": "2026-11-07T21:51:37.542Z",
+      "owner": "root",
+      "supportOnly": true,
+      "evidence": [
+        "output/execution-checkpoints/1794087967528-546e15ba/result.json",
+        "output/local-edit-repair-20261108/FINAL_REPORT.md",
+        "output/local-edit-repair-20261108/comparison.json",
+        "output/local-edit-repair-20261108/independent-review.json",
+        "output/local-edit-repair-20261108/visual-review.json"
+      ]
+    },
+    "LOCAL-EDIT-REPAIR-REAL-FIXED-20261108": {
+      "id": "LOCAL-EDIT-REPAIR-REAL-FIXED-20261108",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [
+        "限定修复已完成。原failed命令保留，当前后续通过结算；不修改原结果、不升级总体产品目标。"
+      ],
+      "tests": [
+        {
+          "jobId": "1794088032790-9b7ac1c1",
+          "taskId": "LOCAL-EDIT-REPAIR-REAL-FIXED-20261108",
+          "label": "同一人工稿快照修复构建真实Luna局改",
+          "status": "failed",
+          "exitCode": 1,
+          "signal": null,
+          "finishedAt": "2026-11-07T21:47:14.384Z",
+          "log": "output/execution-checkpoints/1794088032790-9b7ac1c1/command.log"
+        },
+        {
+          "jobId": "1794088051055-32d0638c",
+          "taskId": "LOCAL-EDIT-REPAIR-REAL-FIXED-20261108",
+          "label": "同一人工稿快照修复构建真实Luna局改",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-11-07T21:48:02.956Z",
+          "log": "output/execution-checkpoints/1794088051055-32d0638c/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "无待执行模型/UI命令。保留单样本、clean快照与原失败范围；稳定效率/自动布局真实采用仍属后续条件，不自动重放。",
+      "updatedAt": "2026-11-07T21:51:38.200Z",
+      "owner": "root",
+      "supportOnly": true,
+      "evidence": [
+        "output/execution-checkpoints/1794088032790-9b7ac1c1/result.json",
+        "output/execution-checkpoints/1794088051055-32d0638c/result.json",
+        "output/local-edit-repair-20261108/FINAL_REPORT.md",
+        "output/local-edit-repair-20261108/comparison.json",
+        "output/local-edit-repair-20261108/independent-review.json",
+        "output/local-edit-repair-20261108/visual-review.json"
+      ]
+    },
+    "LOCAL-EDIT-REPAIR-RETAINED-VISUAL-20261108": {
+      "id": "LOCAL-EDIT-REPAIR-RETAINED-VISUAL-20261108",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [
+        "限定修复已完成。原failed命令保留，当前后续通过结算；不修改原结果、不升级总体产品目标。"
+      ],
+      "tests": [
+        {
+          "jobId": "1794088115021-1938b8b2",
+          "taskId": "LOCAL-EDIT-REPAIR-RETAINED-VISUAL-20261108",
+          "label": "局改保存结果零模型滚动显示完整追加反馈",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-11-07T21:48:39.896Z",
+          "log": "output/execution-checkpoints/1794088115021-1938b8b2/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "无待执行模型/UI命令。保留单样本、clean快照与原失败范围；稳定效率/自动布局真实采用仍属后续条件，不自动重放。",
+      "updatedAt": "2026-11-07T21:51:38.417Z",
+      "owner": "root",
+      "supportOnly": true,
+      "evidence": [
+        "output/execution-checkpoints/1794088115021-1938b8b2/result.json",
+        "output/local-edit-repair-20261108/FINAL_REPORT.md",
+        "output/local-edit-repair-20261108/comparison.json",
+        "output/local-edit-repair-20261108/independent-review.json",
+        "output/local-edit-repair-20261108/visual-review.json"
+      ]
     }
   },
   "runs": {
@@ -30146,40 +30471,233 @@
       "exitCode": 0,
       "signal": null,
       "finishedAt": "2026-11-07T21:29:16.528Z"
+    },
+    "1794087736190-345367a4": {
+      "jobId": "1794087736190-345367a4",
+      "taskId": "LOCAL-EDIT-REPAIR-UNIT-20261108",
+      "label": "差异编辑与原失败的定点修复行为",
+      "status": "failed",
+      "requestedAt": "2026-11-07T21:42:16.217Z",
+      "specFile": "output/execution-checkpoints/1794087736190-345367a4/spec.json",
+      "log": "output/execution-checkpoints/1794087736190-345367a4/command.log",
+      "statusFile": "output/execution-checkpoints/1794087736190-345367a4/result.json",
+      "supervisorPid": 8824,
+      "childPid": 25280,
+      "startedAt": "2026-11-07T21:42:16.331Z",
+      "lastHeartbeatAt": "2026-11-07T21:42:23.265Z",
+      "exitCode": 1,
+      "signal": null,
+      "finishedAt": "2026-11-07T21:42:23.243Z"
+    },
+    "1794087810226-988150f7": {
+      "jobId": "1794087810226-988150f7",
+      "taskId": "LOCAL-EDIT-REPAIR-REAL-BASELINE-20261108",
+      "label": "同一人工稿快照旧构建真实Luna局改",
+      "status": "passed",
+      "requestedAt": "2026-11-07T21:43:30.252Z",
+      "specFile": "output/execution-checkpoints/1794087810226-988150f7/spec.json",
+      "log": "output/execution-checkpoints/1794087810226-988150f7/command.log",
+      "statusFile": "output/execution-checkpoints/1794087810226-988150f7/result.json",
+      "supervisorPid": 29584,
+      "childPid": 27628,
+      "startedAt": "2026-11-07T21:43:30.346Z",
+      "lastHeartbeatAt": "2026-11-07T21:44:05.239Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-11-07T21:44:05.213Z"
+    },
+    "1794087810376-83e3049a": {
+      "jobId": "1794087810376-83e3049a",
+      "taskId": "LOCAL-EDIT-REPAIR-UNIT-20261108",
+      "label": "差异编辑与原失败的定点修复行为",
+      "status": "failed",
+      "requestedAt": "2026-11-07T21:43:30.401Z",
+      "specFile": "output/execution-checkpoints/1794087810376-83e3049a/spec.json",
+      "log": "output/execution-checkpoints/1794087810376-83e3049a/command.log",
+      "statusFile": "output/execution-checkpoints/1794087810376-83e3049a/result.json",
+      "supervisorPid": 25084,
+      "childPid": 20652,
+      "startedAt": "2026-11-07T21:43:30.490Z",
+      "lastHeartbeatAt": "2026-11-07T21:43:35.256Z",
+      "exitCode": 1,
+      "signal": null,
+      "finishedAt": "2026-11-07T21:43:35.227Z"
+    },
+    "1794087836899-3afe7e38": {
+      "jobId": "1794087836899-3afe7e38",
+      "taskId": "LOCAL-EDIT-REPAIR-UNIT-20261108",
+      "label": "差异编辑与原失败的定点修复行为",
+      "status": "passed",
+      "requestedAt": "2026-11-07T21:43:56.923Z",
+      "specFile": "output/execution-checkpoints/1794087836899-3afe7e38/spec.json",
+      "log": "output/execution-checkpoints/1794087836899-3afe7e38/command.log",
+      "statusFile": "output/execution-checkpoints/1794087836899-3afe7e38/result.json",
+      "supervisorPid": 25932,
+      "childPid": 28076,
+      "startedAt": "2026-11-07T21:43:57.016Z",
+      "lastHeartbeatAt": "2026-11-07T21:44:03.601Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-11-07T21:44:03.575Z"
+    },
+    "1794087875221-19074593": {
+      "jobId": "1794087875221-19074593",
+      "taskId": "LOCAL-EDIT-REPAIR-GENERATE-20261108",
+      "label": "同步正式工具Schema与Skill目录",
+      "status": "passed",
+      "requestedAt": "2026-11-07T21:44:35.249Z",
+      "specFile": "output/execution-checkpoints/1794087875221-19074593/spec.json",
+      "log": "output/execution-checkpoints/1794087875221-19074593/command.log",
+      "statusFile": "output/execution-checkpoints/1794087875221-19074593/result.json",
+      "supervisorPid": 28276,
+      "childPid": 12056,
+      "startedAt": "2026-11-07T21:44:35.361Z",
+      "lastHeartbeatAt": "2026-11-07T21:44:37.624Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-11-07T21:44:37.607Z"
+    },
+    "1794087898182-764872b7": {
+      "jobId": "1794087898182-764872b7",
+      "taskId": "LOCAL-EDIT-REPAIR-TYPES-20261108",
+      "label": "局改合同及新验收器完整类型检查",
+      "status": "failed",
+      "requestedAt": "2026-11-07T21:44:58.210Z",
+      "specFile": "output/execution-checkpoints/1794087898182-764872b7/spec.json",
+      "log": "output/execution-checkpoints/1794087898182-764872b7/command.log",
+      "statusFile": "output/execution-checkpoints/1794087898182-764872b7/result.json",
+      "supervisorPid": 27392,
+      "childPid": 28900,
+      "startedAt": "2026-11-07T21:44:58.324Z",
+      "lastHeartbeatAt": "2026-11-07T21:45:15.272Z",
+      "exitCode": 1,
+      "signal": null,
+      "finishedAt": "2026-11-07T21:45:15.252Z"
+    },
+    "1794087898208-f71fc715": {
+      "jobId": "1794087898208-f71fc715",
+      "taskId": "LOCAL-EDIT-REPAIR-CHECK-20261108",
+      "label": "局改能力目录一致性核对",
+      "status": "passed",
+      "requestedAt": "2026-11-07T21:44:58.386Z",
+      "specFile": "output/execution-checkpoints/1794087898208-f71fc715/spec.json",
+      "log": "output/execution-checkpoints/1794087898208-f71fc715/command.log",
+      "statusFile": "output/execution-checkpoints/1794087898208-f71fc715/result.json",
+      "supervisorPid": 6824,
+      "childPid": 28576,
+      "startedAt": "2026-11-07T21:44:58.505Z",
+      "lastHeartbeatAt": "2026-11-07T21:45:02.666Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-11-07T21:45:02.647Z"
+    },
+    "1794087937422-620d41a2": {
+      "jobId": "1794087937422-620d41a2",
+      "taskId": "LOCAL-EDIT-REPAIR-TYPES-20261108",
+      "label": "局改合同及新验收器完整类型检查",
+      "status": "passed",
+      "requestedAt": "2026-11-07T21:45:37.459Z",
+      "specFile": "output/execution-checkpoints/1794087937422-620d41a2/spec.json",
+      "log": "output/execution-checkpoints/1794087937422-620d41a2/command.log",
+      "statusFile": "output/execution-checkpoints/1794087937422-620d41a2/result.json",
+      "supervisorPid": 29080,
+      "childPid": 12480,
+      "startedAt": "2026-11-07T21:45:37.610Z",
+      "lastHeartbeatAt": "2026-11-07T21:45:51.885Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-11-07T21:45:51.866Z"
+    },
+    "1794087967528-546e15ba": {
+      "jobId": "1794087967528-546e15ba",
+      "taskId": "LOCAL-EDIT-REPAIR-BUILD-20261108",
+      "label": "局改合同修复正式source-launch构建",
+      "status": "passed",
+      "requestedAt": "2026-11-07T21:46:07.559Z",
+      "specFile": "output/execution-checkpoints/1794087967528-546e15ba/spec.json",
+      "log": "output/execution-checkpoints/1794087967528-546e15ba/command.log",
+      "statusFile": "output/execution-checkpoints/1794087967528-546e15ba/result.json",
+      "supervisorPid": 25464,
+      "childPid": 5476,
+      "startedAt": "2026-11-07T21:46:07.695Z",
+      "lastHeartbeatAt": "2026-11-07T21:46:39.851Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-11-07T21:46:39.830Z"
+    },
+    "1794088032790-9b7ac1c1": {
+      "jobId": "1794088032790-9b7ac1c1",
+      "taskId": "LOCAL-EDIT-REPAIR-REAL-FIXED-20261108",
+      "label": "同一人工稿快照修复构建真实Luna局改",
+      "status": "failed",
+      "requestedAt": "2026-11-07T21:47:12.815Z",
+      "specFile": "output/execution-checkpoints/1794088032790-9b7ac1c1/spec.json",
+      "log": "output/execution-checkpoints/1794088032790-9b7ac1c1/command.log",
+      "statusFile": "output/execution-checkpoints/1794088032790-9b7ac1c1/result.json",
+      "supervisorPid": 20348,
+      "childPid": 21776,
+      "startedAt": "2026-11-07T21:47:12.953Z",
+      "lastHeartbeatAt": "2026-11-07T21:47:14.404Z",
+      "exitCode": 1,
+      "signal": null,
+      "finishedAt": "2026-11-07T21:47:14.384Z"
+    },
+    "1794088051055-32d0638c": {
+      "jobId": "1794088051055-32d0638c",
+      "taskId": "LOCAL-EDIT-REPAIR-REAL-FIXED-20261108",
+      "label": "同一人工稿快照修复构建真实Luna局改",
+      "status": "passed",
+      "requestedAt": "2026-11-07T21:47:31.077Z",
+      "specFile": "output/execution-checkpoints/1794088051055-32d0638c/spec.json",
+      "log": "output/execution-checkpoints/1794088051055-32d0638c/command.log",
+      "statusFile": "output/execution-checkpoints/1794088051055-32d0638c/result.json",
+      "supervisorPid": 8656,
+      "childPid": 27016,
+      "startedAt": "2026-11-07T21:47:31.179Z",
+      "lastHeartbeatAt": "2026-11-07T21:48:02.976Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-11-07T21:48:02.956Z"
+    },
+    "1794088115021-1938b8b2": {
+      "jobId": "1794088115021-1938b8b2",
+      "taskId": "LOCAL-EDIT-REPAIR-RETAINED-VISUAL-20261108",
+      "label": "局改保存结果零模型滚动显示完整追加反馈",
+      "status": "passed",
+      "requestedAt": "2026-11-07T21:48:35.107Z",
+      "specFile": "output/execution-checkpoints/1794088115021-1938b8b2/spec.json",
+      "log": "output/execution-checkpoints/1794088115021-1938b8b2/command.log",
+      "statusFile": "output/execution-checkpoints/1794088115021-1938b8b2/result.json",
+      "supervisorPid": 23576,
+      "childPid": 23176,
+      "startedAt": "2026-11-07T21:48:35.200Z",
+      "lastHeartbeatAt": "2026-11-07T21:48:39.919Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-11-07T21:48:39.896Z"
     }
   },
   "lastSuccessfulOperation": {
-    "taskId": "CREATION-ARCHITECTURE-FINAL-HARNESS-TYPES",
+    "taskId": "LOCAL-EDIT-REPAIR-UNIT-20261108",
     "status": "verified",
-    "at": "2026-11-07T21:29:50.798Z",
+    "at": "2026-11-07T21:51:38.829Z",
     "evidence": [
-      "output/execution-checkpoints/1794086951958-4dfe598b/result.json",
-      "output/creation-architecture-20261108/FINAL_REPORT.md"
+      "output/execution-checkpoints/1794087736190-345367a4/result.json",
+      "output/execution-checkpoints/1794087810376-83e3049a/result.json",
+      "output/execution-checkpoints/1794087836899-3afe7e38/result.json",
+      "output/local-edit-repair-20261108/FINAL_REPORT.md",
+      "output/local-edit-repair-20261108/comparison.json",
+      "output/local-edit-repair-20261108/independent-review.json",
+      "output/local-edit-repair-20261108/visual-review.json"
     ]
   },
   "workspace": {
-    "checkedAt": "2026-11-07T21:29:55.043Z",
-    "head": "ec0560e0f718c45d37af33e02ae567aa48a8c051",
+    "checkedAt": "2026-11-07T21:51:47.698Z",
+    "head": "0063c9835bf4dd136487d61b8f4d274f2aeeb876",
     "status": [
-      "M  docs/development-plan/CURRENT_STATUS.md",
-      "MM docs/development-plan/EXECUTION_CHECKPOINT.json",
-      "M  docs/development-plan/NEXT_EXECUTION.md",
-      "AM output/creation-architecture-20261108/FINAL_REPORT.md",
-      "A  output/creation-architecture-20261108/acceptance-matrix-review.json",
-      "A  output/creation-architecture-20261108/build-info-final.json",
-      "A  output/creation-architecture-20261108/build-info-stage1.json",
-      "AM output/creation-architecture-20261108/closeout-stage.json",
-      "A  output/creation-architecture-20261108/goal-audit-final.json",
-      "A  output/creation-architecture-20261108/independent-acceptance.json",
-      "A  output/creation-architecture-20261108/measure-model-metrics.cjs",
-      "A  output/creation-architecture-20261108/model-metrics.json",
-      "A  output/creation-architecture-20261108/prepare-closeout.cjs",
-      "A  output/creation-architecture-20261108/record-independent-acceptance.cjs",
-      "A  output/creation-architecture-20261108/source-launch-state-final.json",
-      "A  output/creation-architecture-20261108/source-launch-state-stage1.json",
-      "M  tests/e2e/creationArchitecture20261108.spec.ts",
-      "A  tests/unit/interactionLegacyConsumers20261108.test.ts",
-      "A  果铃工作台-创作架构与模型减负完整修复方案-2026-11-05.md",
+      " M docs/development-plan/CURRENT_STATUS.md",
+      " M docs/development-plan/EXECUTION_CHECKPOINT.json",
+      " M docs/development-plan/NEXT_EXECUTION.md",
       "?? $null",
       "?? 'src",
       "?? docs/development-plan/EXECUTION_CHECKPOINT.json.lock",
@@ -30188,7 +30706,7 @@
       "?? 果铃工作台-AI创作链路与组件体系优化实施方案-2026-11-05.md"
     ]
   },
-  "lastSavedAt": "2026-11-07T21:29:55.109Z",
+  "lastSavedAt": "2026-11-07T21:51:47.760Z",
   "goals": {
     "G01": {
       "id": "G01",
@@ -36804,7 +37322,7 @@
   },
   "goalSetHash": "439b223d46afcabd981d28af3c1377f756d4d7dc7a401f4c7b9530efd3267a84",
   "lastCloseout": {
-    "at": "2026-11-07T21:29:55.043Z",
+    "at": "2026-11-07T21:51:47.698Z",
     "mode": "stage",
     "incompleteGoalIds": [
       "G02",

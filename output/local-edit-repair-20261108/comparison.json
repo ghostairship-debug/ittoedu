@@ -1,0 +1,324 @@
+{
+  "generatedAt": "2026-11-07T21:48:35.224Z",
+  "script": "measure-comparison.cjs",
+  "samples": [
+    {
+      "label": "baseline",
+      "directory": "D:\\果铃工作台\\output\\local-edit-efficiency-20261108\\baseline-uV6hUb",
+      "evidence": "D:\\果铃工作台\\output\\local-edit-efficiency-20261108\\baseline-uV6hUb\\evidence.json",
+      "status": "local-edit-save-cold-mechanical-pass",
+      "failure": null,
+      "runId": "11d6c311-54f9-46cd-b8b3-08d62fbcebbc",
+      "build": {
+        "buildId": "2026-11-07T21-08-14-010Z-ec0560e0f718",
+        "builtAt": "2026-11-07T21:08:14.010Z",
+        "revision": "ec0560e0f718"
+      },
+      "fixture": "D:\\果铃工作台\\output\\creation-architecture-20261108\\ordinary-E7VJa2\\humanCandidate.glx",
+      "replay": {
+        "source": "retained real human author snapshot",
+        "freshWorkspace": true,
+        "freshProfile": true,
+        "freshConversation": true,
+        "startsAsCleanCopy": true,
+        "originalLocalPromptUnchanged": true,
+        "newCreationModelCalls": 0,
+        "limitation": "The retained human snapshot starts clean in this independent replay; this is not a repeated live-unsaved-human-edit acceptance."
+      },
+      "model": {
+        "status": "completed",
+        "createdAt": 1794087815635,
+        "terminalAt": 1794087837695,
+        "terminalObservedAt": 1794087838194,
+        "modelWallMs": 22060,
+        "requests": 4,
+        "tools": 3,
+        "failedRequests": 0,
+        "failedTools": 0,
+        "inputBytesKnown": 541389,
+        "requestsMissingInputBytes": 0
+      },
+      "toolInputUtf8Bytes": 833,
+      "tools": [
+        {
+          "name": "project.list",
+          "failed": false,
+          "inputUtf8Bytes": 13,
+          "fields": [
+            "limit"
+          ],
+          "intent": null,
+          "fullContentCharacters": 0
+        },
+        {
+          "name": "project.read",
+          "failed": false,
+          "inputUtf8Bytes": 88,
+          "fields": [
+            "path",
+            "full"
+          ],
+          "intent": null,
+          "fullContentCharacters": 0
+        },
+        {
+          "name": "project.apply",
+          "failed": false,
+          "inputUtf8Bytes": 732,
+          "fields": [
+            "path",
+            "edits"
+          ],
+          "intent": null,
+          "edits": [
+            {
+              "oldCharacters": 134,
+              "newCharacters": 142
+            }
+          ],
+          "fullContentCharacters": 0
+        }
+      ],
+      "tokens": {
+        "input": 110047,
+        "cachedInput": 74752,
+        "output": 764
+      },
+      "stageProviderMs": {
+        "readingRequests": 9541,
+        "writingRequests": 7207,
+        "finalReply": 4503
+      },
+      "authorPreserved": true,
+      "humanTitle": "校园节电观察 · 人工修订",
+      "humanFrame": {
+        "width": 1150,
+        "height": 56,
+        "transform": [
+          1,
+          0,
+          0,
+          1,
+          62,
+          28
+        ]
+      },
+      "separateUiSave": true,
+      "independentCold": {
+        "newPid": true,
+        "privateElectronHttpAndHttpsBlocked": true,
+        "chromiumOffline": true,
+        "hostNetworkDisabled": false,
+        "noModelCalls": true
+      },
+      "screenshots": [
+        {
+          "name": "before-human-title",
+          "path": "D:\\果铃工作台\\output\\local-edit-efficiency-20261108\\baseline-uV6hUb\\before-human-title.png",
+          "at": 1794087815358
+        },
+        {
+          "name": "after-human-title",
+          "path": "D:\\果铃工作台\\output\\local-edit-efficiency-20261108\\baseline-uV6hUb\\after-human-title.png",
+          "at": 1794087838542
+        },
+        {
+          "name": "hot-correct",
+          "path": "D:\\果铃工作台\\output\\local-edit-efficiency-20261108\\baseline-uV6hUb\\hot-correct.png",
+          "at": 1794087839437
+        },
+        {
+          "name": "cold-human-title",
+          "path": "D:\\果铃工作台\\output\\local-edit-efficiency-20261108\\baseline-uV6hUb\\cold-human-title.png",
+          "at": 1794087843749
+        },
+        {
+          "name": "cold-correct",
+          "path": "D:\\果铃工作台\\output\\local-edit-efficiency-20261108\\baseline-uV6hUb\\cold-correct.png",
+          "at": 1794087844565
+        }
+      ],
+      "errors": [],
+      "hotInteraction": {
+        "actualPointer": true,
+        "before": [
+          ""
+        ],
+        "correct": "答对了！行动前总用电量 600 千瓦时，行动后 510 千瓦时，共节省 90 千瓦时。总体节电率 = 90 ÷ 600 = 15%。应按总节省量除以行动前总量计算；不能把各场所节电率（20%、20%、10%）简单平均，因为各场所用电基数不同。先查漏，再节电。",
+        "wrong": "还不正确。请回到第一页，先求行动前后总用电量之差，再用节省总量除以行动前总量计算总体节电率。",
+        "at": 1794087839582
+      },
+      "coldInteraction": {
+        "actualPointer": true,
+        "before": [
+          ""
+        ],
+        "correct": "答对了！行动前总用电量 600 千瓦时，行动后 510 千瓦时，共节省 90 千瓦时。总体节电率 = 90 ÷ 600 = 15%。应按总节省量除以行动前总量计算；不能把各场所节电率（20%、20%、10%）简单平均，因为各场所用电基数不同。先查漏，再节电。",
+        "wrong": "还不正确。请回到第一页，先求行动前后总用电量之差，再用节省总量除以行动前总量计算总体节电率。",
+        "at": 1794087844735
+      }
+    },
+    {
+      "label": "fixed",
+      "directory": "D:\\果铃工作台\\output\\local-edit-efficiency-20261108\\fixed-PetIGs",
+      "evidence": "D:\\果铃工作台\\output\\local-edit-efficiency-20261108\\fixed-PetIGs\\evidence.json",
+      "status": "local-edit-save-cold-mechanical-pass",
+      "failure": null,
+      "runId": "19fc1196-0e25-4a4b-82a0-7ad8652be54e",
+      "build": {
+        "buildId": "2026-11-07T21-46-39-602Z-0063c9835bf4",
+        "builtAt": "2026-11-07T21:46:39.602Z",
+        "revision": "0063c9835bf4"
+      },
+      "fixture": "D:\\果铃工作台\\output\\creation-architecture-20261108\\ordinary-E7VJa2\\humanCandidate.glx",
+      "replay": {
+        "source": "retained real human author snapshot",
+        "freshWorkspace": true,
+        "freshProfile": true,
+        "freshConversation": true,
+        "startsAsCleanCopy": true,
+        "originalLocalPromptUnchanged": true,
+        "newCreationModelCalls": 0,
+        "limitation": "The retained human snapshot starts clean in this independent replay; this is not a repeated live-unsaved-human-edit acceptance."
+      },
+      "model": {
+        "status": "completed",
+        "createdAt": 1794088056819,
+        "terminalAt": 1794088075956,
+        "terminalObservedAt": 1794088077311,
+        "modelWallMs": 19137,
+        "requests": 4,
+        "tools": 3,
+        "failedRequests": 0,
+        "failedTools": 0,
+        "inputBytesKnown": 540924,
+        "requestsMissingInputBytes": 0
+      },
+      "toolInputUtf8Bytes": 411,
+      "tools": [
+        {
+          "name": "project.list",
+          "failed": false,
+          "inputUtf8Bytes": 49,
+          "fields": [
+            "project",
+            "limit"
+          ],
+          "intent": null,
+          "fullContentCharacters": 0
+        },
+        {
+          "name": "project.read",
+          "failed": false,
+          "inputUtf8Bytes": 124,
+          "fields": [
+            "project",
+            "path",
+            "full"
+          ],
+          "intent": null,
+          "fullContentCharacters": 0
+        },
+        {
+          "name": "project.apply",
+          "failed": false,
+          "inputUtf8Bytes": 238,
+          "fields": [
+            "project",
+            "path",
+            "edits"
+          ],
+          "intent": null,
+          "edits": [
+            {
+              "oldCharacters": 12,
+              "newCharacters": 20
+            }
+          ],
+          "fullContentCharacters": 0
+        }
+      ],
+      "tokens": {
+        "input": 110646,
+        "cachedInput": 75520,
+        "output": 596
+      },
+      "stageProviderMs": {
+        "readingRequests": 8772,
+        "writingRequests": 4665,
+        "finalReply": 4821
+      },
+      "authorPreserved": true,
+      "humanTitle": "校园节电观察 · 人工修订",
+      "humanFrame": {
+        "width": 1150,
+        "height": 56,
+        "transform": [
+          1,
+          0,
+          0,
+          1,
+          62,
+          28
+        ]
+      },
+      "separateUiSave": true,
+      "independentCold": {
+        "newPid": true,
+        "privateElectronHttpAndHttpsBlocked": true,
+        "chromiumOffline": true,
+        "hostNetworkDisabled": false,
+        "noModelCalls": true
+      },
+      "screenshots": [
+        {
+          "name": "before-human-title",
+          "path": "D:\\果铃工作台\\output\\local-edit-efficiency-20261108\\fixed-PetIGs\\before-human-title.png",
+          "at": 1794088056605
+        },
+        {
+          "name": "after-human-title",
+          "path": "D:\\果铃工作台\\output\\local-edit-efficiency-20261108\\fixed-PetIGs\\after-human-title.png",
+          "at": 1794088077614
+        },
+        {
+          "name": "hot-correct",
+          "path": "D:\\果铃工作台\\output\\local-edit-efficiency-20261108\\fixed-PetIGs\\hot-correct.png",
+          "at": 1794088078315
+        },
+        {
+          "name": "cold-human-title",
+          "path": "D:\\果铃工作台\\output\\local-edit-efficiency-20261108\\fixed-PetIGs\\cold-human-title.png",
+          "at": 1794088081791
+        },
+        {
+          "name": "cold-correct",
+          "path": "D:\\果铃工作台\\output\\local-edit-efficiency-20261108\\fixed-PetIGs\\cold-correct.png",
+          "at": 1794088082465
+        }
+      ],
+      "errors": [],
+      "hotInteraction": {
+        "actualPointer": true,
+        "before": [
+          ""
+        ],
+        "correct": "答对了！行动前总用电量 600 千瓦时，行动后 510 千瓦时，共节省 90 千瓦时。总体节电率 = 90 ÷ 600 = 15%。应按总节省量除以行动前总量计算；不能把各场所节电率（20%、20%、10%）简单平均，因为各场所用电基数不同。先查漏，再节电。",
+        "wrong": "还不正确。请回到第一页，先求行动前后总用电量之差，再用节省总量除以行动前总量计算总体节电率。",
+        "at": 1794088078459
+      },
+      "coldInteraction": {
+        "actualPointer": true,
+        "before": [
+          ""
+        ],
+        "correct": "答对了！行动前总用电量 600 千瓦时，行动后 510 千瓦时，共节省 90 千瓦时。总体节电率 = 90 ÷ 600 = 15%。应按总节省量除以行动前总量计算；不能把各场所节电率（20%、20%、10%）简单平均，因为各场所用电基数不同。先查漏，再节电。",
+        "wrong": "还不正确。请回到第一页，先求行动前后总用电量之差，再用节省总量除以行动前总量计算总体节电率。",
+        "at": 1794088082589
+      }
+    }
+  ],
+  "accounting": "Every baseline/fixed evidence directory is retained; no passed-only selection. UTF-8 tool inputs include failed attempts. Model time uses createdAt→terminal, not later UI/save/cold checks. Request payload bytes are separate from tool parameter bytes.",
+  "attribution": "One same-fixture fresh-conversation run per build; clean retained human snapshot, not repeated live unsaved UI. Baseline may already choose edits correctly. No stable speed conclusion; previous 32.380s run had inherited creation context and is only root-cause evidence, not the matched control.",
+  "implementation": "Canonical edits writer/CAS unchanged. Shared schema descriptions expose short edits without intent; invalid intent:edits returns a field-only repair inputChanges, preserving original path/edits."
+}
