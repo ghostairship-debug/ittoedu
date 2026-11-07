@@ -55,6 +55,19 @@ it('inserts one independent choice and continues from its ACK without reading th
   expect(h.snapshot().model.project.instances.neighbor).toEqual(before.model.project.instances.neighbor)
 })
 
+it('keeps the real overlap code in the public ACK instead of reporting ordinary authoring preservation', async () => {
+  const h = await fixture()
+  const manual = await h.call('object.insert', { target: h.target, kind: 'text', text: '已有内容', x: 0, y: 0, width: 1280, height: 720 })
+  applied(manual)
+  const before = h.snapshot(), oldId = manual.products![0].instanceId
+  const result = await h.call('object.insert', { target: h.target, kind: 'choice', choice: {
+    options: [{ text: '正确', correct: true }, { text: '其他' }],
+  } })
+  applied(result)
+  expect(result.advisories).toContainEqual({ step: 1, code: 'insertion-overlap', message: expect.stringContaining('布局待修') })
+  expect(h.snapshot().model.project.instances[oldId]).toEqual(before.model.project.instances[oldId])
+})
+
 it('recipe ACK exposes its separate prompt and interaction roots', async () => {
   const h = await fixture()
   const result = await h.call('surface.recipe', { target: h.target, recipeId: 'choice-feedback-v1', placement: 'current-page',

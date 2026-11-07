@@ -57,6 +57,21 @@ it.each(['table', 'chart'] as const)('shares %s business input across native ins
   expect(JSON.stringify(source.objects[0].data)).toContain('id')
 })
 
+it('normalizes the real chart.type business input across all three creation carriers without storing an alias field', () => {
+  const { project, surfaceId } = fixture(), inputs = { chart: { ...chart, type: 'line' as const } }
+  const native = prepareCourseElementEdits(project, surfaceId, null, 'chart', inputs)
+  const data = applyComponentOperation(project, captureComponentOperation(project, native.edits)).instances[native.instanceIds[0]].data
+  const object = parseContentObjectSource({ kind: 'objects', objects: [{ builtinKey: 'guoling.chart', inputs }] })
+  const html = typedProfessionalHtmlDraft(declaration({ nativeType: 'chart', inputs }))
+  if (html?.kind !== 'native') throw new Error('Expected a measured native chart')
+  for (const candidate of [data, object.objects[0].data, html.draft.data]) {
+    expect(professional('chart', candidate)).toEqual(professional('chart', data))
+    expect(candidate).toMatchObject({ chartType: 'line' }); expect(candidate).not.toHaveProperty('type')
+  }
+  const overridden = typedProfessionalHtmlDraft(declaration({ nativeType: 'chart', inputs: { ...inputs, chartType: 'bar' } }))
+  expect(overridden).toMatchObject({ kind: 'native', draft: { data: { chartType: 'bar' } } })
+})
+
 it('keeps complete data explicit, rejects contradictory business branches and retains the supported old typed-table expression', () => {
   const data = { rows: [['Only supplied data']] }
   expect(parseContentObjectSource({ kind: 'objects', objects: [{ builtinKey: 'guoling.table', data }] }).objects[0].data).toEqual(data)

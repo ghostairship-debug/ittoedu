@@ -2935,7 +2935,7 @@ export class DocumentToolGateway implements ToolGateway {
             flowSelection = flowInsertionSelection(model, target.surfaceId, mapExternalCourseTextTarget(snapshot.model, model, observed), target.stateId)
           }
           let prepared: { edits: ComponentEdit[]; stages?: ComponentEdit[][]; instanceIds: string[]; bodyContainer?: ComponentContainer;
-            diagnostics?: { message: string }[] }
+            diagnostics?: { code?: string; message: string }[] }
           try {
             if (mutation.name === 'object.insert' && isInteractionKind(mutation.input.kind)) {
               if (target.stateId) throw new ToolError('state-placement-unsupported', '独立互动插入基础内容；请选择基础页面或容器')
@@ -2956,7 +2956,7 @@ export class DocumentToolGateway implements ToolGateway {
                 prepared.edits.push(...componentClickInteractionEdits({ project: next, surfaceId: target.surfaceId,
                   activeStateId: null, instanceId: insertion.rootIds[0]! }, mutation.input.click.action, mutation.input.click.value, references))
               }
-              advisories.push(...placement.diagnostics.map(value => ({ step: i + 1, code: 'authoring-preserved' as const, message: value.message })))
+              advisories.push(...placement.diagnostics.map(value => ({ step: i + 1, code: value.code, message: value.message })))
               for (const path of insertion.readPaths) componentReadPaths.set(JSON.stringify(path), path)
             } else prepared = mutation.name === 'teacher.ensure' ? prepareCourseTeacherControllerEdits(project, target.surfaceId,undefined,null,mutation.input)
               : planCourseElementInsertion(project, { surfaceId: target.surfaceId, stateId: target.stateId, kind: mutation.input.kind as import('../course/courseElementInsertion').CourseElementKind,
@@ -2980,7 +2980,8 @@ export class DocumentToolGateway implements ToolGateway {
               : { kind: 'course-instance', surfaceId: target.surfaceId, instanceId: edit.container.instanceId, stateId: target.stateId }
             if (!this.canWrite(run, snapshot, owner)) throw new ToolError('not-authorized', '插入容器不属于本次授权范围')
           }
-          advisories.push(...(prepared.diagnostics ?? []).map(value => ({ step: i + 1, code: 'authoring-preserved' as const, message: value.message })))
+          advisories.push(...(prepared.diagnostics ?? []).map(value => ({ step: i + 1,
+            code: value.code === 'insertion-overlap' ? 'insertion-overlap' as const : 'authoring-preserved' as const, message: value.message })))
           if (mutation.name === 'object.insert') {
             const example = professionalAuthoringExample(mutation.input.kind, mutation.input)
             if (example) advisories.push({ step: i + 1, code: 'authoring-preserved', inputField: example === 'chart' ? 'chart' : 'text',

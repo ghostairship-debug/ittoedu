@@ -5,14 +5,16 @@ const id = z.string().min(1)
 const category = z.object({ id, label: z.string() }).strict()
 const point = z.object({ id, categoryId: id, value: finite }).strict()
 const series = z.object({ id, name: z.string(), color: z.string(), points: z.array(point).min(1) }).strict()
+const inputChartType = z.enum(['bar', 'line', 'area', 'pie', 'donut'])
 /** Author table values; optional identities select already observed categories/series. */
 export const chartTableDataSchema = z.object({
+  type: inputChartType.optional().describe('短业务输入中的图表类型；显式外层chartType优先。类型仅用于准备正式chartType，不作为额外作者字段保存。'),
   categories: z.array(z.object({ id: id.optional(), label: z.string() }).strict()).min(1),
   series: z.array(z.object({ id: id.optional(), name: z.string(), color: z.string().optional(), values: z.array(finite).min(1) }).strict()).min(1),
 }).strict()
 /** Existing typed-HTML expression; identity allocation stays with the chart owner. */
 export const chartExpressionSchema = z.object({
-  chartType: z.enum(['bar', 'line', 'area', 'pie', 'donut']).optional(),
+  chartType: inputChartType.optional(),
   title: z.string().optional(),
   categories: z.array(z.string()).min(1),
   series: z.array(z.object({ name: z.string(), color: z.string().optional(), values: z.array(finite) }).strict()).min(1),

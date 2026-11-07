@@ -80,7 +80,7 @@ export function placeCourseInsertionFrames(project: CourseProjectV10, container:
       .sort((a, b) => Math.hypot(a.left - proposed.left, a.top - proposed.top) - Math.hypot(b.left - proposed.left, b.top - proposed.top))
     const position = candidates.find(candidate => clear(candidate.left, candidate.top))
     if (!position) diagnostics.push({ level: 'warning', code: 'insertion-overlap', repairable: true,
-      message: `当前容器${size ? ` (0,0)–(${size.width},${size.height})` : ''}没有可用空位；新内容边界 (${proposed.left},${proposed.top})–(${proposed.right},${proposed.bottom}) 保留默认位置，原对象未移动。可保留有意重叠，或用 object.update 调整正式 frame。` })
+      message: `当前容器${size ? ` (0,0)–(${size.width},${size.height})` : ''}没有可用空位；新内容边界 (${proposed.left},${proposed.top})–(${proposed.right},${proposed.bottom}) 暂留默认位置，可能遮挡原内容，布局待修。原对象未移动；请按本次构图调整新对象的 frame 或在原范围重新装配，不能把本回执当成自动排版已完成。` })
     const frame = position ? translateFrame(item.frame, { x: position.left - proposed.left, y: position.top - proposed.top }) : item.frame
     occupied.push(bounds(frame))
     return frame

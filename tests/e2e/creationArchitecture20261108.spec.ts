@@ -6,6 +6,7 @@ import { chartDataSchema } from '../../src/components/chart/data'
 import { parseTableData, tableCellContent } from '../../src/components/table/data'
 import { textComponentDataSchema } from '../../src/components/text/data'
 import { plainDocumentText } from '../../src/shared/document/content'
+import { parse, type DefaultTreeAdapterTypes } from 'parse5'
 import type { CourseProjectV10 } from '../../src/shared/contracts/component-platform/project'
 import type { DocumentResources } from '../../src/shared/workbench/document'
 import type { ExecutionRunRecord } from '../../src/shared/workbench/execution'
@@ -44,6 +45,14 @@ const revive = (_key: string, value: any) => value?.__bytes ? new Uint8Array(Buf
 const readJson = (filename: string) => JSON.parse(readFileSync(filename, 'utf8'), revive)
 
 function nativeFacts(project: CourseProjectV10) {
+  const htmlText = (html: string) => {
+    const visit = (node: DefaultTreeAdapterTypes.Node): string => {
+      if ('tagName' in node && ['script', 'style', 'template'].includes(node.tagName)) return ''
+      if ('value' in node && typeof node.value === 'string') return node.value
+      return 'childNodes' in node ? node.childNodes.map(visit).join(' ') : ''
+    }
+    return visit(parse(html))
+  }
   const key = (id: string) => {
     const instance = project.instances[id], definition = project.definitions[instance.definitionId]
     const implementation = instance.implementationOverride ?? definition?.implementation
@@ -56,8 +65,13 @@ function nativeFacts(project: CourseProjectV10) {
   }
   const pages = project.rootIds.map(id => {
     const ids = descend(id), texts = ids.filter(id => key(id) === 'guoling.text')
+    const text = texts.map(id => plainDocumentText(textComponentDataSchema.parse(project.instances[id].data).content)).join('\n')
+    const html = ids.filter(id => ['guoling.web', 'guoling.html-program'].includes(key(id) ?? '')).flatMap(id => {
+      const data = project.instances[id].data
+      return data && typeof data === 'object' && !Array.isArray(data) && typeof data.html === 'string' ? [htmlText(data.html)] : []
+    })
     return { id, ids, texts, kind: project.instances[id].container?.kind,
-      text: texts.map(id => plainDocumentText(textComponentDataSchema.parse(project.instances[id].data).content)).join('\n') }
+      text, authoredText: [text, ...html].join('\n') }
   })
   const charts = Object.keys(project.instances).filter(id => key(id) === 'guoling.chart').map(id => ({ id, data: chartDataSchema.parse(project.instances[id].data) }))
   const tables = Object.keys(project.instances).filter(id => key(id) === 'guoling.table').map(id => {
@@ -76,8 +90,10 @@ function assertNative(project: CourseProjectV10) {
   expect(facts.pages).toHaveLength(2)
   expect(facts.pages.map(page => page.kind)).toEqual(['slide', 'slide'])
   for (const page of facts.pages) expect(page.texts.length, 'independent native title on ' + page.id).toBeGreaterThan(0)
-  for (const number of ['600', '510', '90', '15%']) expect(clean(facts.pages[0].text)).toContain(number)
-  expect(facts.pages.map(page => page.text).join('\n')).toMatch(/虚构.*样例|样例.*虚构/)
+  // The brief requires native titles/table/chart, not native rendering of every
+  // KPI or badge. Static Web content stays valid; visual fit is reviewed apart.
+  for (const number of ['600', '510', '90', '15%']) expect(clean(facts.pages[0].authoredText)).toContain(number)
+  expect(facts.pages.map(page => page.authoredText).join('\n')).toMatch(/虚构.*样例|样例.*虚构/)
   const chart = facts.charts.find(chart => facts.pages[0].ids.includes(chart.id))
   expect(chart, 'page 1 native chart').toBeDefined(); expect(chart!.data.chartType).toBe('bar')
   for (const phase of ['前', '后'] as const) {
@@ -270,7 +286,7 @@ for (const scenario of ['ordinary', 'final', 'retained'] as const) test('Creatio
     ...(prior ? { resumedFrom: { path: resolve(resumePath!), status: prior.status, failure: prior.failure ?? null, originalEvidencePreserved: true } } : {}),
     ...(scenario === 'retained' ? { retainedCandidate: resolve(candidateInput!), modelRequestsInThisRun: 0 } : {}),
   }
-  if (prior && scenario !== 'retained') for (const key of ['human', 'creationCandidate', 'localCandidate', 'finalCandidate', 'hotInteraction', 'localInteraction', 'creationMechanicalPassedAt']) if (prior[key]) facts[key] = prior[key]
+  if (prior && scenario !== 'retained') for (const key of ['human', 'creationCandidate', 'localCandidate', 'repairCandidate', 'finalCandidate', 'hotInteraction', 'localInteraction', 'creationMechanicalPassedAt']) if (prior[key]) facts[key] = prior[key]
   const evidence = join(directory, 'evidence.json'), persist = () => json(evidence, facts)
   const editor = () => page!.locator('.course-editor-frame').filter({ visible: true })
   let app: ElectronApplication | undefined, page: Page | undefined, offlineWindow: Page | undefined
@@ -440,6 +456,32 @@ for (const scenario of ['ordinary', 'final', 'retained'] as const) test('Creatio
       const id = await open(!!prior); await hot(id, 'hot'); facts.creationMechanicalPassedAt = Date.now(); persist()
     }
     if (scenario === 'ordinary') {
+      const repairPrompt = process.env.GUOLING_CREATION_ARCH_REPAIR_PROMPT?.trim()
+      if (repairPrompt) {
+        const id = await open(!!prior), before = await author(page!, id)
+        facts.repairProtectedFirstPage = protectedFirstPage(before)
+        await runPrompt(repairPrompt, 'repair')
+        const after = await author(page!, id)
+        expect(protectedFirstPage(after), 'layout repair keeps the first page and its source/resources').toEqual(facts.repairProtectedFirstPage)
+        await checkpoint('repairCandidate', after); await hot(id, 'repair')
+        facts.repairMechanicalPassedAt = Date.now()
+        if (process.env.GUOLING_CREATION_ARCH_REPAIR_SAVE_COLD === '1') {
+          const startedAt = Date.now()
+          await editor().getByRole('button', { name: '保存', exact: true }).click()
+          await expect.poll(async () => (await author(page!, id)).dirty).toBe(false)
+          const archive = openCourseProjectV10Archive(new Uint8Array(readFileSync(filename)))
+          expect(archive.project).toEqual(after.project); expect(resourceJSON(archive.resources)).toEqual(resourceJSON(after.resources))
+          facts.repairSeparateUiSave = { startedAt, savedAt: Date.now(), filename, revision: after.revision }; await capture()
+          collecting = false; await closeM20(app!); app = undefined
+          facts.repairColdRuntime = await launch(false, true)
+          expect(facts.repairColdRuntime.pid).not.toBe(facts.runtime.pid)
+          await chooseM20Workspace(app!, page!, workspace)
+          const coldId = await open(), cold = await author(page!, coldId)
+          expect(cold.project).toEqual(after.project); expect(resourceJSON(cold.resources)).toEqual(resourceJSON(after.resources))
+          await hot(coldId, 'repair-cold'); facts.repairSaveColdPassedAt = Date.now()
+        }
+        facts.status = 'repair-observed-visual-review-pending'; facts.phase = 'repair-checkpoint'; persist(); return
+      }
       if (stopAfter === 'creation') { facts.status = 'creation-observed-visual-review-pending'; facts.phase = 'creation-checkpoint'; persist(); return }
       const id = await open(!!prior), current = await author(page!, id)
       if (facts.human?.completedAt) {
@@ -585,7 +627,7 @@ for (const scenario of ['ordinary', 'final', 'retained'] as const) test('Creatio
     await capture().catch(() => undefined)
     facts.finishedAt = Date.now(); facts.sourceUnchanged = readFileSync(join(workspace, sourceName), 'utf8') === csv
     for (const [label, phase] of Object.entries(facts.phases) as Array<[string, any]>) {
-      const candidate = label === 'creation' ? facts.creationCandidate : facts.localCandidate
+      const candidate = label === 'creation' ? facts.creationCandidate : label === 'repair' ? facts.repairCandidate : facts.localCandidate
       if (candidate) phase.handoffToWritingStop = { candidateObservedAt: candidate.observedAt, candidateRevision: candidate.revision,
         lastAppliedCommitAt: phase.lastCommitAt, lastWriteReceiptAt: phase.lastWriteReceiptAt,
         settledObservedAt: phase.activeWritingSettledObservedAt,

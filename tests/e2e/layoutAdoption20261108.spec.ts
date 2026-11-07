@@ -64,10 +64,17 @@ function inspect(project: CourseProjectV10) {
   expect(tables, 'native data table').toHaveLength(1)
   const header = tables[0].rows.find(row => row.some(cell => /前/.test(cell)) && row.some(cell => /后/.test(cell))); expect(header).toBeDefined()
   const beforeColumn = header!.findIndex(cell => /前/.test(cell)), afterColumn = header!.findIndex(cell => /后/.test(cell))
-  for (const expected of [...expectedRows, { name: '总计', before: 8, after: 12 }]) {
-    const row = tables[0].rows.find(row => row.some(cell => expected.name === '总计' ? /^(总计|合计|总体|总量)$/.test(cell) : cell === expected.name))
+  let beforeTotal = 0, afterTotal = 0
+  for (const expected of expectedRows) {
+    const row = tables[0].rows.find(row => row.some(cell => cell === expected.name))
     expect(row, expected.name).toBeDefined(); expect(number(row![beforeColumn])).toBe(expected.before); expect(number(row![afterColumn])).toBe(expected.after)
+    beforeTotal += number(row![beforeColumn]); afterTotal += number(row![afterColumn])
   }
+  expect(beforeTotal).toBe(8); expect(afterTotal).toBe(12)
+  // The brief permits the total conclusion in a KPI, rather than requiring an
+  // extra table row. If a total row is authored, its values must still be right.
+  const totalRow = tables[0].rows.find(row => row.some(cell => /^(总计|合计|总体|总量)$/.test(cell)))
+  if (totalRow) { expect(number(totalRow[beforeColumn])).toBe(8); expect(number(totalRow[afterColumn])).toBe(12) }
   const quizzes = [...ids].filter(id => (project.instances[id].data as any)?.mode === 'choice')
   expect(quizzes, 'one choice interaction').toHaveLength(1)
   const quiz = parseRecipeData(project.instances[quizzes[0]].data, 'choice') as any

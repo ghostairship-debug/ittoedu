@@ -12,6 +12,7 @@ export class ChartContentError extends Error {
   constructor(readonly reason: string, message: string) { super(message) }
 }
 export interface ChartCandidateData {
+  readonly type?: ChartType
   readonly categories: readonly { readonly id?: string; readonly label: string }[]
   readonly series: readonly {
     readonly id?: string
@@ -138,7 +139,7 @@ function convertedChartType(chart: { chartType: ChartType; title: string; catego
 return chartDataSchema.parse(candidateChart)
 }
 export function replaceChartTableData(chart: ChartData, candidateData: ChartCandidateData, idFactory: () => string = nanoid,
-  targetType: ChartType = chart.chartType): ChartData {
+  targetType: ChartType = candidateData.type ?? chart.chartType): ChartData {
   if (!candidateData.categories || candidateData.categories.length === 0) {
     throw new ChartContentError('invalid-data', '数据表格至少需要包含一个分类')
   }

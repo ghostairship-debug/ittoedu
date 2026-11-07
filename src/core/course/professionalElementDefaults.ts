@@ -69,8 +69,9 @@ export function prepareProfessionalElement(kind: CourseElementKind, options: Pro
   else if (kind === 'input') { definition = INPUT_DEFINITION; data = createInputData() }
   else {
     definition = CHART_DEFINITION
-    const chart = createChartData(), type = options.chartType ?? chart.chartType
-    data = options.chart ? replaceChartTableData(chart, chartTableDataSchema.parse(options.chart), nanoid, type) : changeChartType(chart, type)
+    const chart = createChartData()
+    data = options.chart ? replaceChartTableData(chart, chartTableDataSchema.parse(options.chart), nanoid, options.chartType)
+      : changeChartType(chart, options.chartType ?? chart.chartType)
   }
   return { definition, data: JSON.parse(JSON.stringify(data)) as JsonValue, ...professionalElementDefaultSize(kind, options.origin) }
 }

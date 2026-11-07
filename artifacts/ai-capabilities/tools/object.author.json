@@ -1615,9 +1615,9 @@
                       }
                     },
                     "required": [
+                      "type",
                       "categories",
-                      "series",
-                      "type"
+                      "series"
                     ],
                     "type": "object"
                   },
