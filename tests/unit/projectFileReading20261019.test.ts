@@ -8,7 +8,7 @@ import { CourseV10Driver } from '../../src/core/drivers/CourseV10Driver'
 import { captureComponentOperation } from '../../src/core/drivers/courseV10Operations'
 import { WEB_DEFINITION } from '../../src/components/web/data'
 import { componentProjectFiles } from '../../src/core/projectFiles/componentPlatform/projection'
-import { ComponentProjectFileCoordinator, type ComponentProjectSnapshot } from '../../src/core/projectFiles/componentPlatform/coordinator'
+import { ComponentProjectFileCoordinator, componentProjectFileSchemas, type ComponentProjectSnapshot } from '../../src/core/projectFiles/componentPlatform/coordinator'
 import { planContentApply } from '../../src/main/workbench/contentApply/application/plan'
 import type { ComponentEdit } from '../../src/shared/contracts/component-platform'
 it('introduces only delivered structure object addresses and keeps Session conflict protection', async () => {
@@ -288,6 +288,25 @@ it('reports the concrete batch item and local path when content preparation fail
     { kind: 'error', data: { operationIndex: 0, path } }, { kind: 'error', data: { operationIndex: 1, path } },
   ] } })
   expect(h.snapshot().revision).toBe(0)
+})
+
+it.each(['project.read', 'project.apply'] as const)('%s repairs a nonexistent path through the current scoped directory', async name => {
+  const h = await fixture(undefined, 'a'), project = 'only-a', path = 'pages/01-第 1 页'
+  const result = await h.coordinator.execute('run', 'missing-file', 'missing-file', name, name === 'project.read'
+    ? { project, path, full: true } : { project, operations: [{ path, content: '<p>Do not guess a target</p>' }] })
+  const failure = name === 'project.read' ? result
+    : result.kind === 'read' ? (result.data as { operations: { kind: string; data: unknown }[] }).operations[0] : undefined
+  expect(failure).toMatchObject({ kind: 'error', data: { repair: { read: [{ tool: 'project.list', input: { project } }] } } })
+  if (failure?.kind !== 'error') throw new Error('Expected a missing-path diagnostic')
+  const repair = (failure.data as { repair: { read: { tool: string; input: Record<string, unknown> }[] } }).repair.read
+  expect(repair).toHaveLength(1)
+  expect(componentProjectFileSchemas['project.list'].safeParse(repair[0]!.input).success).toBe(true)
+  expect(repair[0]!.input).not.toHaveProperty('path')
+  expect(repair[0]!.input).not.toHaveProperty('refresh')
+  const located = await h.coordinator.execute('run', 'locate-file', 'locate-file', 'project.list', repair[0]!.input)
+  expect(located).toMatchObject({ kind: 'read', data: { files: expect.arrayContaining([expect.objectContaining({ path: h.path })]) } })
+  expect(JSON.stringify(located)).not.toContain('其他对象')
+  expect(h.snapshot()).toMatchObject({ revision: 0, undoDepth: 0 })
 })
 
 

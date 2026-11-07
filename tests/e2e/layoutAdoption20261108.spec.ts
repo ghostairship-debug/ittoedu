@@ -138,6 +138,10 @@ async function pointer(page: Page, found: { frame: Frame; locator: Locator }) {
 
 test('Layout adoption 20261108: recycling dashboard', async ({}, info) => {
   const retained = process.env.GUOLING_LAYOUT_ADOPTION_RETAINED?.trim()
+  const repairFrom = process.env.GUOLING_LAYOUT_ADOPTION_REPAIR_FROM?.trim()
+  if (retained && repairFrom) throw new Error('Select either zero-model posterior or an actual model repair')
+  const repairPrompt = process.env.GUOLING_LAYOUT_ADOPTION_REPAIR_PROMPT?.trim()
+  const modelPrompt = repairFrom ? repairPrompt || '请修复工作空间中已有的“回收观察看板.glx”，不要另建作品。当前主标题仍是Web内容，未满足独立原生可编辑文字的要求；请改为独立原生可编辑标题，避免重复叠印。概览卡片底部说明、测验选项和完整作答反馈有裁切，请调整本页版式，使三类数据、总量、四个选项与作答后的完整解释都清楚可读、可操作，不互相遮挡。保留所有原始数据、虚构标注、题目、正确答案和完整解释内容，表格、图表和测验继续可独立编辑。' : prompt
   test.skip(process.platform !== 'win32' || (!retained && process.env.GUOLING_LAYOUT_ADOPTION_REAL !== '1'), 'Explicit real creation or zero-model retained posterior only')
   test.setTimeout(1500000)
   const expectedBuild = process.env.GUOLING_LAYOUT_ADOPTION_EXPECTED_BUILD_ID?.trim(), label = process.env.GUOLING_LAYOUT_ADOPTION_LABEL?.trim()
@@ -146,12 +150,15 @@ test('Layout adoption 20261108: recycling dashboard', async ({}, info) => {
   const directory = mkdtempSync(join(base, label + '-')), workspace = join(directory, 'workspace'), profile = join(directory, 'profile')
   mkdirSync(workspace); const filename = join(workspace, filenameOnly)
   if (retained) copyFileSync(resolve(retained), filename)
+  if (repairFrom) copyFileSync(resolve(repairFrom), filename)
   const posterior = !!retained || process.env.GUOLING_LAYOUT_ADOPTION_COLD === '1'
-  const facts: Record<string, any> = { status: 'running', phase: 'launch', directory, workspace, profile, filename, label, prompt,
+  const facts: Record<string, any> = { status: 'running', phase: 'launch', directory, workspace, profile, filename, label, prompt: modelPrompt,
     expectedBuildId: expectedBuild, startedAt: Date.now(), runs: [], events: [], screenshots: [], errors: [],
     freshProfile: true, freshConversation: true, independentVisual: 'pending root screenshot review',
     modelPromptRequestsSaveReopenOrExport: false, posteriorSaveCold: posterior,
     ...(retained ? { retained: resolve(retained), modelCallsThisRun: 0 } : {}) }
+  if (repairFrom) facts.repairFrom = resolve(repairFrom)
+  if (repairFrom && repairPrompt) facts.explicitRepairGuidance = true
   const evidence = join(directory, 'evidence.json'), persist = () => json(evidence, facts)
   let app: ElectronApplication | undefined, page: Page | undefined, documentId = '', runId = '', capturing = true
   const editor = () => page!.locator('.course-editor-frame').filter({ visible: true })
@@ -205,8 +212,8 @@ test('Layout adoption 20261108: recycling dashboard', async ({}, info) => {
       facts.modelConfiguration = await configureActualOfficeModel(page!, 'high')
       const assistant = page!.getByRole('region', { name: '创作助手', exact: true })
       await assistant.getByRole('button', { name: /^权限：/ }).click(); await assistant.getByRole('menuitemradio', { name: /^完全访问（工作空间）/ }).click()
-      await assistant.getByRole('textbox', { name: '给果铃AI发消息', exact: true }).fill(prompt)
-      facts.phase = 'real-creation'; facts.submissionAttemptedAt = Date.now(); persist(); await assistant.getByRole('button', { name: '发送', exact: true }).click()
+      await assistant.getByRole('textbox', { name: '给果铃AI发消息', exact: true }).fill(modelPrompt)
+      facts.phase = repairFrom ? 'real-necessary-repair' : 'real-creation'; facts.submissionAttemptedAt = Date.now(); persist(); await assistant.getByRole('button', { name: '发送', exact: true }).click()
       await expect.poll(async () => runId = await page!.evaluate(() => (window as any).__layoutAdoptionEvents.find((event: any) => event.runId)?.runId ?? ''), { timeout: 45000 }).not.toBe('')
       facts.runId = runId; persist()
       await expect.poll(async () => {

@@ -130,6 +130,10 @@ export const componentProjectFileSchemas = {
 } as const
 export type ComponentProjectFileToolName = keyof typeof componentProjectFileSchemas
 const failure = (code: string, message: string, data?: unknown): ToolResult => ({ kind: 'error', code, message, ...(data !== undefined ? { data } : {}) })
+const projectDirectoryRepair = (project?: string) => ({
+  read: [{ tool: 'project.list', input: { ...(project ? { project } : {}) } }],
+  next: '该路径当前不存在；先从当前工程目录取得实际路径，再读取所需文件，不刷新或猜测原路径。',
+})
 const key = (documentId: string, path: string) => `${documentId}\u0000${path}`
 const fileKey = (documentId: string, path: string, scope: ComponentProjectFileScope = { kind: 'document' }) => key(documentId, `${JSON.stringify(scope)}\u0000${path}`)
 const surfaceIdOf = (file: ComponentProjectFile | undefined): string | undefined => file?.target?.kind === 'container'
@@ -843,8 +847,13 @@ export class ComponentProjectFileCoordinator {
     for (const [operationIndex, operation] of input.operations.entries()) {
       let captured: ReturnType<ComponentProjectFileCoordinator['captureFile']>
       try { captured = this.captureFile(runId, current, operation.path, false, input.project) }
-      catch (error) { outcomes.push(itemOutcome(failure('target-not-found', error instanceof Error ? error.message : String(error),
-        { inputField: 'path', repair: { read: [{ tool: 'project.read', input: { ...(input.project ? { project: input.project } : {}), path: operation.path, refresh: true } }] } }), operationIndex, 'preparation')); continue }
+      catch (error) {
+        const seen = this.reads.get(runId)?.get(fileKey(current.documentId, operation.path, this.host.scope?.(runId, input.project, current)))
+        const repair = seen ? { read: [{ tool: 'project.read', input: { ...(input.project ? { project: input.project } : {}), path: operation.path, refresh: true } }] }
+          : projectDirectoryRepair(input.project)
+        outcomes.push(itemOutcome(failure('target-not-found', error instanceof Error ? error.message : String(error),
+          { inputField: 'path', repair }), operationIndex, 'preparation')); continue
+      }
       let item: typeof prepared[number] | undefined
       const result = await this.execute(runId, operationId, requestDigest, 'project.apply', { ...operation, project: input.project },
         async (_run, _operation, _digest, baseline, request) => {
@@ -1045,7 +1054,7 @@ export class ComponentProjectFileCoordinator {
           ? projected.find(file => sameFile(seen.file, file)) : projected.find(file => file.path === input.path)
         await prepareComponentProjectFileSource(currentFile)
         const file = captured?.file ?? (currentFile ? { ...currentFile, path: input.path } : undefined)
-        if (!file) return failure('not-found', `没有这个工程文件：${input.path}`, { repair: { read: [reread] } })
+        if (!file) return failure('not-found', `没有这个工程文件：${input.path}`, { repair: projectDirectoryRepair(input.project) })
         this.remember(runId, snapshot, [file], true, scope)
         if (file.target) this.focusedTargets.set(runId, { path: input.path, ...(input.project ? { project: input.project } : {}) })
         const saved = this.reads.get(runId)!.get(fileKey(current.documentId, input.path, scope))!
