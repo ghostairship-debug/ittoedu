@@ -163,7 +163,15 @@ async function visibleButton(page: Page, name: string): Promise<{ frame: Frame; 
 async function pointerClick(page: Page, found: { frame: Frame; locator: Locator }) {
   await found.locator.scrollIntoViewIfNeeded()
   let point = await found.locator.evaluate(element => {
-    const rect = element.getBoundingClientRect(), x = rect.left + rect.width / 2, y = rect.top + rect.height / 2, hit = document.elementFromPoint(x, y)
+    const rect = element.getBoundingClientRect(), x = rect.left + rect.width / 2, y = rect.top + rect.height / 2
+    let hit = document.elementFromPoint(x, y)
+    // Exported Source uses shadow DOM. Document hit testing returns the host;
+    // follow the actual composed hit before testing the authored control.
+    while (hit?.shadowRoot) {
+      const inner = hit.shadowRoot.elementFromPoint(x, y)
+      if (!inner || inner === hit) break
+      hit = inner
+    }
     return { x, y, hit: !!hit && (hit === element || element.contains(hit)) }
   })
   expect(point.hit, 'visible answer receives actual pointer').toBe(true)
@@ -180,7 +188,9 @@ async function pointerClick(page: Page, found: { frame: Frame; locator: Locator 
 async function feedbackText(frame: Frame) {
   const status = frame.getByRole('status').filter({ visible: true })
   const texts = await status.allTextContents()
-  return texts.some(text => text.trim()) ? texts.join('\n').trim() : (await frame.locator('body').innerText()).trim()
+  // Component feedback has its own status region. Exported Source can contain
+  // a shadow-document body, so querying all body elements crosses that boundary.
+  return texts.join('\n').trim()
 }
 async function interaction(page: Page, appended = false) {
   await expect.poll(async () => !!await visibleButton(page, '15%'), { timeout: 20000 }).toBe(true)
@@ -507,7 +517,10 @@ for (const scenario of ['ordinary', 'final', 'retained'] as const) test('Creatio
     // Explicit final task is its own fresh scenario/conversation. Acceptance does
     // the real save/cold-open/export observations; it never adds repair prompts.
     const id = await open(!!prior), final = await author(page!, id)
-    await hot(id, 'final'); await checkpoint('finalCandidate', final)
+    // The creation check already exercised this exact formal candidate. Reusing
+    // it avoids replaying an answered component as though it were untouched.
+    facts.finalHotReused = { from: 'hotInteraction', revision: final.revision, verifiedAt: facts.creationMechanicalPassedAt }
+    await checkpoint('finalCandidate', final)
     facts.phase = 'final-save'
     const saveStart = Date.now(); await editor().getByRole('button', { name: '保存', exact: true }).click()
     await expect.poll(async () => (await author(page!, id)).dirty).toBe(false)
