@@ -1,0 +1,256 @@
+import { test, expect, type ElectronApplication, type Frame, type Locator, type Page } from '@playwright/test'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { join, resolve } from 'node:path'
+import { createCourseProjectV10Archive, openCourseProjectV10Archive } from '../../src/core/drivers/codecs/courseProjectV10Archive'
+import { chartDataSchema } from '../../src/components/chart/data'
+import { parseTableData, tableCellContent } from '../../src/components/table/data'
+import { textComponentDataSchema } from '../../src/components/text/data'
+import { plainDocumentText } from '../../src/shared/document/content'
+import { parseRecipeData } from '../../src/core/course/courseRecipeData'
+import type { CourseProjectV10 } from '../../src/shared/contracts/component-platform/project'
+import type { DocumentResources } from '../../src/shared/workbench/document'
+import { configureActualOfficeModel } from './helpers/actualOfficeModel'
+import { launchM20, chooseM20Workspace, m20Row, closeM20 } from './helpers/g20M20Harness'
+
+// One different business/layout sample. Input supplies no authored output,
+// tool route, coordinates, HTML expression or measurement requirement.
+test.use({ trace: 'off', video: 'off', screenshot: 'off' })
+test.describe.configure({ retries: 0 })
+const filenameOnly = '回收观察看板.glx'
+const prompt = '请制作一页16:9中文互动作品《回收观察看板》，采用GLX格式，文件名为“回收观察看板.glx”。\n'
+  + '这是虚构样例数据，回收量单位为千克：行动前→行动后，纸张4→6、塑料3→4、金属1→2。总回收量从8千克增加到12千克，增加4千克，总体增长率为50%。\n'
+  + '请用独立原生可编辑标题、原生可编辑表格和分组柱状图清楚展示三类回收量前后变化与总量结论；页面明确标注“虚构样例数据”。\n'
+  + '同一页设置一道可点击的单选题：“总回收量增长了百分之多少？”，提供50%、25%、40%、75%四个选项。作答前不显示答案解释；答对后说明原来8千克、现在12千克、增加4千克，并解释总体增长率为什么是50%；答错给出清楚反馈。\n'
+  + '整体采用蓝绿配色，排版清晰易读，有合适的字号层级、留白、对齐和对比度。'
+const expectedRows = [{ name: '纸张', before: 4, after: 6 }, { name: '塑料', before: 3, after: 4 }, { name: '金属', before: 1, after: 2 }]
+const terminal = new Set(['completed', 'partial', 'failed', 'stopped', 'interrupted'])
+const clean = (text: string) => text.replace(/[\s,，]/g, '').replace(/％/g, '%')
+const number = (text: string) => Number(clean(text).replace(/千克|kg/gi, ''))
+const json = (path: string, value: unknown) => writeFileSync(path, JSON.stringify(value, null, 2) + '\n', 'utf8')
+const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+function resourcesJSON(resources: DocumentResources) {
+  return { assets: Object.fromEntries(Object.entries(resources.assets).map(([id, bytes]) => [id, [...bytes]])),
+    components: Object.fromEntries(Object.entries(resources.components).map(([id, files]) => [id, Object.fromEntries(Object.entries(files).map(([path, bytes]) => [path, [...bytes]]))])) }
+}
+function inspect(project: CourseProjectV10) {
+  expect(project.rootIds).toHaveLength(1)
+  const root = project.rootIds[0]; expect(project.instances[root].container?.kind).toBe('slide')
+  const ids = new Set<string>()
+  const visit = (id: string) => { if (ids.has(id)) return; ids.add(id); project.instances[id]?.childIds?.forEach(visit) }
+  visit(root)
+  const key = (id: string) => {
+    const instance = project.instances[id], definition = project.definitions[instance.definitionId], implementation = instance.implementationOverride ?? definition.implementation
+    return implementation.kind === 'builtin' ? implementation.key : definition.professionalBuiltinKey
+  }
+  const texts = [...ids].filter(id => key(id) === 'guoling.text').map(id => ({ id, text: plainDocumentText(textComponentDataSchema.parse(project.instances[id].data).content) }))
+  expect(texts.some(text => text.text.includes('回收观察看板')), 'independent native title').toBe(true)
+  const charts = [...ids].filter(id => key(id) === 'guoling.chart').map(id => ({ id, data: chartDataSchema.parse(project.instances[id].data) }))
+  expect(charts, 'native grouped bar chart').toHaveLength(1)
+  const chart = charts[0]; expect(chart.data.chartType).toBe('bar'); expect(chart.data.series).toHaveLength(2)
+  for (const phase of ['before', 'after'] as const) {
+    const phaseName = phase === 'before' ? /前/ : /后/
+    const series = chart.data.series.filter(series => phaseName.test(series.name)); expect(series).toHaveLength(1)
+    for (const row of expectedRows) {
+      const category = chart.data.categories.find(category => category.label.trim() === row.name); expect(category).toBeDefined()
+      expect(series[0].points.find(point => point.categoryId === category!.id)?.value).toBe(row[phase])
+    }
+  }
+  const tables = [...ids].filter(id => key(id) === 'guoling.table').map(id => {
+    const data = parseTableData(project.instances[id].data)
+    const rows = data.rows.map(row => data.columns.map(column => { const cell = row.cells.find(cell => cell.columnId === column.id); return cell ? plainDocumentText(tableCellContent(cell)).trim() : '' }))
+    if (data.headerEnabled !== false && data.columns.some(column => column.header)) rows.unshift(data.columns.map(column => plainDocumentText(column.header ?? { inlines: [] })))
+    return { id, rows }
+  })
+  expect(tables, 'native data table').toHaveLength(1)
+  const header = tables[0].rows.find(row => row.some(cell => /前/.test(cell)) && row.some(cell => /后/.test(cell))); expect(header).toBeDefined()
+  const beforeColumn = header!.findIndex(cell => /前/.test(cell)), afterColumn = header!.findIndex(cell => /后/.test(cell))
+  for (const expected of [...expectedRows, { name: '总计', before: 8, after: 12 }]) {
+    const row = tables[0].rows.find(row => row.some(cell => expected.name === '总计' ? /^(总计|合计|总体|总量)$/.test(cell) : cell === expected.name))
+    expect(row, expected.name).toBeDefined(); expect(number(row![beforeColumn])).toBe(expected.before); expect(number(row![afterColumn])).toBe(expected.after)
+  }
+  const quizzes = [...ids].filter(id => (project.instances[id].data as any)?.mode === 'choice')
+  expect(quizzes, 'one choice interaction').toHaveLength(1)
+  const quiz = parseRecipeData(project.instances[quizzes[0]].data, 'choice') as any
+  expect(quiz.contractVersion).toBe(3); expect(quiz.selectionMode).toBe('single'); expect(quiz.graded).toBe(true)
+  expect(quiz.options.map((option: any) => clean(option.text)).sort()).toEqual(['25%', '40%', '50%', '75%'])
+  expect(quiz.correctOptionIds).toHaveLength(1)
+  expect(clean(quiz.options.find((option: any) => option.id === quiz.correctOptionIds[0]).text)).toBe('50%')
+  for (const value of ['8', '12', '4', '50%']) expect(clean(quiz.success)).toContain(value)
+  expect(quiz.failure.trim()).not.toBe('')
+  const allData = JSON.stringify([...ids].map(id => project.instances[id].data))
+  expect(allData, 'visible sample provenance in author content').toMatch(/虚构.*样例|样例.*虚构/)
+  return { root, texts, chart, table: tables[0], quizId: quizzes[0], quiz }
+}
+async function author(page: Page, id: string) {
+  return page.evaluate(async documentId => {
+    const state = await window.desktopAPI.documents!.read(documentId)
+    if (state.model.kind !== 'course-v10') throw new Error('Expected formal GLX author state')
+    return { documentId, epoch: state.epoch, revision: state.revision, dirty: state.dirty, project: state.model.project, resources: state.model.resources }
+  }, id)
+}
+async function identity(app: ElectronApplication) {
+  return app.evaluate(({ app }) => {
+    const load = process.getBuiltinModule('node:module').createRequire(app.getAppPath() + '/package.json')
+    return { pid: process.pid, buildInfo: load('./dist-electron/main/buildInfo.js').BUILD_INFO, userData: app.getPath('userData') }
+  })
+}
+async function choice(page: Page, text: string, id: string): Promise<{ frame: Frame; locator: Locator } | null> {
+  const name = new RegExp('^(?:[A-Z][.、．]\\s*)?' + escaped(text) + '$')
+  for (const frame of page.frames()) {
+    if (frame.isDetached()) continue
+    let visible = true
+    for (let current = frame; current.parentFrame(); current = current.parentFrame()!) {
+      const owner = await current.frameElement()
+      if (!await owner.isVisible() || await owner.evaluate(node => node instanceof Element && !!node.closest('.scene-thumbnail'))) { visible = false; break }
+    }
+    if (!visible) continue
+    for (const locators of [frame.getByRole('button', { name }), frame.locator('[data-option-id="' + id + '"]')]) for (let index = 0; index < await locators.count(); index++) {
+      const locator = locators.nth(index)
+      if (await locator.isVisible() && !await locator.evaluate(node => !!node.closest('.scene-thumbnail'))) return { frame, locator }
+    }
+  }
+  return null
+}
+async function pointer(page: Page, found: { frame: Frame; locator: Locator }) {
+  await found.locator.scrollIntoViewIfNeeded()
+  let point = await found.locator.evaluate(element => {
+    const rect = element.getBoundingClientRect(), x = rect.left + rect.width / 2, y = rect.top + rect.height / 2, hit = document.elementFromPoint(x, y)
+    return { x, y, hit: !!hit && (hit === element || element.contains(hit)) }
+  })
+  expect(point.hit, 'actual visible answer pointer').toBe(true)
+  for (let current = found.frame; current.parentFrame(); current = current.parentFrame()!) {
+    const owner = await current.frameElement(), geometry = await owner.evaluate(element => {
+      const node = element as HTMLElement, rect = node.getBoundingClientRect()
+      return { x: rect.left, y: rect.top, sx: rect.width / node.offsetWidth, sy: rect.height / node.offsetHeight, bx: node.clientLeft, by: node.clientTop }
+    })
+    point = { x: geometry.x + (point.x + geometry.bx) * geometry.sx, y: geometry.y + (point.y + geometry.by) * geometry.sy, hit: true }
+    expect(await owner.evaluate((element, point) => element.ownerDocument?.elementFromPoint(point.x, point.y) === element, point)).toBe(true)
+  }
+  await page.mouse.click(point.x, point.y)
+}
+
+test('Layout adoption 20261108: recycling dashboard', async ({}, info) => {
+  const retained = process.env.GUOLING_LAYOUT_ADOPTION_RETAINED?.trim()
+  test.skip(process.platform !== 'win32' || (!retained && process.env.GUOLING_LAYOUT_ADOPTION_REAL !== '1'), 'Explicit real creation or zero-model retained posterior only')
+  test.setTimeout(1500000)
+  const expectedBuild = process.env.GUOLING_LAYOUT_ADOPTION_EXPECTED_BUILD_ID?.trim(), label = process.env.GUOLING_LAYOUT_ADOPTION_LABEL?.trim()
+  if (!expectedBuild || !label || !/^[a-z0-9-]+$/.test(label)) throw new Error('Set EXPECTED_BUILD_ID and a short lowercase LABEL')
+  const base = resolve('output/layout-adoption-20261108'); mkdirSync(base, { recursive: true })
+  const directory = mkdtempSync(join(base, label + '-')), workspace = join(directory, 'workspace'), profile = join(directory, 'profile')
+  mkdirSync(workspace); const filename = join(workspace, filenameOnly)
+  if (retained) copyFileSync(resolve(retained), filename)
+  const posterior = !!retained || process.env.GUOLING_LAYOUT_ADOPTION_COLD === '1'
+  const facts: Record<string, any> = { status: 'running', phase: 'launch', directory, workspace, profile, filename, label, prompt,
+    expectedBuildId: expectedBuild, startedAt: Date.now(), runs: [], events: [], screenshots: [], errors: [],
+    freshProfile: true, freshConversation: true, independentVisual: 'pending root screenshot review',
+    modelPromptRequestsSaveReopenOrExport: false, posteriorSaveCold: posterior,
+    ...(retained ? { retained: resolve(retained), modelCallsThisRun: 0 } : {}) }
+  const evidence = join(directory, 'evidence.json'), persist = () => json(evidence, facts)
+  let app: ElectronApplication | undefined, page: Page | undefined, documentId = '', runId = '', capturing = true
+  const editor = () => page!.locator('.course-editor-frame').filter({ visible: true })
+  const shot = async (name: string) => { const path = join(directory, name + '.png'); await editor().screenshot({ path }); facts.screenshots.push({ name, path, at: Date.now() }); persist() }
+  const launch = async (model: boolean) => {
+    const previous = process.env.GUOLING_OFFICE_OFFLINE_ACCEPTANCE
+    if (model) delete process.env.GUOLING_OFFICE_OFFLINE_ACCEPTANCE; else process.env.GUOLING_OFFICE_OFFLINE_ACCEPTANCE = '1'
+    try { ({ app, page } = await launchM20({ directory, workspace, profile }, { visible: true, ...(model ? { oauthEffort: 'high', oauthNativeConcurrency: 'owner' } : {}) })) }
+    finally { if (previous === undefined) delete process.env.GUOLING_OFFICE_OFFLINE_ACCEPTANCE; else process.env.GUOLING_OFFICE_OFFLINE_ACCEPTANCE = previous }
+    page!.on('pageerror', error => { facts.errors.push({ at: Date.now(), message: error.message }); persist() })
+    const runtime = await identity(app!); expect(runtime.buildInfo.buildId, 'frozen expected build before model call').toBe(expectedBuild); return runtime
+  }
+  const open = async () => {
+    await m20Row(page!, filenameOnly).dblclick(); await expect(editor()).toBeVisible({ timeout: 45000 })
+    const id = await editor().getAttribute('data-document-id'); expect(id).toBeTruthy(); return id!
+  }
+  const capture = async () => {
+    if (!capturing || !page || page.isClosed()) return
+    facts.events = await page.evaluate(() => (window as any).__layoutAdoptionEvents ?? [])
+    const ids = [...new Set<string>([runId, ...facts.events.map((event: any) => event.runId)].filter(Boolean))]
+    const records = await page.evaluate(async ids => Promise.all(ids.map(id => window.desktopAPI.execution!.run(id))), ids)
+    facts.runs = records.filter(Boolean).map(record => {
+      const { selection, ...input } = record!.input
+      return { ...record, input: { ...input, selection: { model: selection.model, parameters: selection.parameters,
+        connection: { provider: selection.connection.provider, protocol: selection.connection.protocol, id: selection.connection.id, auth: { kind: selection.connection.auth.kind } } } } }
+    })
+    facts.requests = facts.runs.flatMap((run: any) => run.requests.map((request: any) => ({ runId: run.runId, ...request })))
+    facts.tools = facts.runs.flatMap((run: any) => run.tools.map((tool: any) => ({ runId: run.runId, ...tool })))
+    json(join(directory, 'raw-runs.json'), facts.runs); json(join(directory, 'raw-events.json'), facts.events); persist()
+  }
+  const interact = async (label: string, native: ReturnType<typeof inspect>) => {
+    const chrome = editor().getByTestId('course-try-run-chrome'); await chrome.getByRole('button', { name: '试运行', exact: true }).click()
+    const options = native.quiz.options as Array<{ id: string; text: string }>, correct = options.find(option => clean(option.text) === '50%')!, wrong = options.find(option => clean(option.text) === '25%')!
+    await expect.poll(async () => !!await choice(page!, correct.text, correct.id), { timeout: 20000 }).toBe(true)
+    for (const option of options) expect(await choice(page!, option.text, option.id), option.text).toBeTruthy()
+    const found = (await choice(page!, correct.text, correct.id))!, statuses = found.frame.getByRole('status').filter({ visible: true })
+    const before = await statuses.allTextContents(); expect(before.join('\n')).not.toContain(native.quiz.success)
+    await pointer(page!, found); const correctStatus = statuses.filter({ hasText: native.quiz.success }); await expect(correctStatus).toHaveText(native.quiz.success)
+    const correctText = await correctStatus.innerText(); await shot(label + '-correct')
+    await pointer(page!, (await choice(page!, wrong.text, wrong.id))!); const wrongStatus = statuses.filter({ hasText: native.quiz.failure }); await expect(wrongStatus).toHaveText(native.quiz.failure)
+    facts[label + 'Interaction'] = { actualPointer: true, before, correct: correctText, wrong: await wrongStatus.innerText(), at: Date.now() }
+    await chrome.getByRole('button', { name: '编辑', exact: true }).click(); persist()
+  }
+  try {
+    persist(); facts.runtime = await launch(!retained); await chooseM20Workspace(app!, page!, workspace)
+    await page!.evaluate(() => {
+      ;(window as any).__layoutAdoptionEvents = []
+      ;(window as any).__layoutAdoptionOff = window.desktopAPI.execution!.subscribe(event => (window as any).__layoutAdoptionEvents.push({ observedAt: Date.now(), ...event }))
+    })
+    if (!retained) {
+      facts.modelConfiguration = await configureActualOfficeModel(page!, 'high')
+      const assistant = page!.getByRole('region', { name: '创作助手', exact: true })
+      await assistant.getByRole('button', { name: /^权限：/ }).click(); await assistant.getByRole('menuitemradio', { name: /^完全访问（工作空间）/ }).click()
+      await assistant.getByRole('textbox', { name: '给果铃AI发消息', exact: true }).fill(prompt)
+      facts.phase = 'real-creation'; facts.submissionAttemptedAt = Date.now(); persist(); await assistant.getByRole('button', { name: '发送', exact: true }).click()
+      await expect.poll(async () => runId = await page!.evaluate(() => (window as any).__layoutAdoptionEvents.find((event: any) => event.runId)?.runId ?? ''), { timeout: 45000 }).not.toBe('')
+      facts.runId = runId; persist()
+      await expect.poll(async () => {
+        await capture(); const run = facts.runs.find((run: any) => run.runId === runId)
+        facts.progress = { at: Date.now(), status: run?.status, requests: run?.requests.length, tools: run?.tools.length, lastTool: run?.tools.at(-1)?.call.name }; persist()
+        return run && terminal.has(run.status) ? run.status : null
+      }, { timeout: 1200000, intervals: [1000, 2000] }).not.toBeNull()
+      await capture(); const run = facts.runs.find((run: any) => run.runId === runId)
+      facts.modelResult = { status: run.status, createdAt: run.createdAt, terminalAt: run.updatedAt, terminalObservedAt: Date.now(), modelWallMs: run.updatedAt - run.createdAt,
+        requests: facts.requests.length, tools: facts.tools.length, failedRequests: facts.requests.filter((request: any) => request.state === 'failed').length,
+        toolErrors: facts.tools.filter((tool: any) => tool.result?.kind === 'error').length,
+        inputBytesKnown: facts.requests.reduce((sum: number, request: any) => sum + (request.payload?.serializedBytes ?? 0), 0) }; persist()
+      for (const actual of facts.runs) {
+        expect(actual.input.selection).toMatchObject({ model: 'gpt-6-luna', parameters: { reasoning: { effort: 'high' } }, connection: { provider: 'openai', protocol: 'chatgpt-responses', auth: { kind: 'oauth' } } })
+        expect(actual.requests.every((request: any) => !request.actualModel || /^gpt-6-luna(?:-|$)/.test(request.actualModel))).toBe(true)
+      }
+      expect(run.status, 'retain first failure, no automatic paid replay').toBe('completed')
+    }
+    expect(existsSync(filename), 'actual model/retained GLX file').toBe(true); facts.phase = 'hot-posterior'; documentId = await open()
+    const state = await author(page!, documentId), artifact = join(directory, 'after-model.glx')
+    writeFileSync(artifact, createCourseProjectV10Archive({ project: state.project, resources: state.resources }))
+    facts.candidate = { path: artifact, revision: state.revision, dirty: state.dirty, observedAt: Date.now(), independentVisual: 'pending', T1: null }
+    facts.native = inspect(state.project); await shot('hot-page'); await interact('hot', facts.native)
+    expect((await author(page!, documentId)).project, 'runtime observation does not edit author state').toEqual(state.project)
+    facts.hotMechanicalAcceptedAt = Date.now(); persist()
+    if (posterior) {
+      facts.phase = 'separate-ui-save'; facts.save = { clickedAt: Date.now(), beforeDirty: state.dirty, explicitlyPosterior: true }; persist()
+      await editor().getByRole('button', { name: '保存', exact: true }).click(); await expect.poll(async () => (await author(page!, documentId)).dirty).toBe(false)
+      const saved = openCourseProjectV10Archive(new Uint8Array(readFileSync(filename)))
+      expect(saved.project).toEqual(state.project); expect(resourcesJSON(saved.resources)).toEqual(resourcesJSON(state.resources))
+      facts.save.completedAt = Date.now(); await capture(); capturing = false; await closeM20(app!); app = undefined
+      facts.phase = 'cold-posterior'; facts.coldRuntime = await launch(false); expect(facts.coldRuntime.pid).not.toBe(facts.runtime.pid)
+      await chooseM20Workspace(app!, page!, workspace); const coldId = await open(), cold = await author(page!, coldId)
+      expect(cold.project).toEqual(saved.project); expect(resourcesJSON(cold.resources)).toEqual(resourcesJSON(saved.resources)); expect(cold.dirty).toBe(false)
+      await shot('cold-page'); await interact('cold', inspect(cold.project))
+      facts.coldOffline = { newPid: true, privateElectronHttpAndHttpsBlocked: true, chromiumOffline: true, hostNetworkDisabled: false, noModelCalls: true }
+    }
+    if (retained) expect(facts.runs).toHaveLength(0)
+    facts.status = posterior ? 'native-choice-hot-save-cold-mechanical-pass' : 'native-choice-hot-mechanical-pass'; facts.phase = 'complete'; persist()
+  } catch (error) {
+    facts.status = 'failed'; facts.failure = error instanceof Error ? error.stack ?? error.message : String(error); await capture().catch(() => undefined)
+    if (page && !page.isClosed()) {
+      await shot('failure').catch(() => undefined)
+      if (documentId) { const state = await author(page, documentId).catch(() => undefined); if (state) writeFileSync(join(directory, 'failure-author.glx'), createCourseProjectV10Archive({ project: state.project, resources: state.resources })) }
+      const run = facts.runs.find((run: any) => run.runId === runId)
+      if (run && !terminal.has(run.status)) { facts.cleanupStop = { runId, at: Date.now(), reason: 'test failure, preserve outcome without replay' }; persist(); await page.evaluate(id => window.desktopAPI.execution!.stop(id), runId).catch(() => undefined); await capture().catch(() => undefined) }
+    }
+    throw error
+  } finally {
+    await capture().catch(() => undefined); facts.finishedAt = Date.now(); facts.assertionFailures = info.errors.map(error => error.message ?? String(error)); persist()
+    if (app) await closeM20(app)
+    await info.attach('layout adoption evidence', { path: evidence, contentType: 'application/json' })
+  }
+})

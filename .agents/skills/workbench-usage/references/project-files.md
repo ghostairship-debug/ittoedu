@@ -78,7 +78,7 @@
 
 ### 共同排版的原生组合
 
-对已观察页面用 `project.apply {path,intent:"insert",content:下列HTML}`，可一次表达设计与业务内容。grid/flex负责构图，软件测量实际盒几何并生成独立原生标题、表格、图表与选择题；表、图、互动占位标签须设置可见CSS盒尺寸，JSON本身不是排版正文。设计尺寸仍按内容需要给出，测量不代替视觉判断。已有内容不会因insert被重新排版；明确整页重做才用redo。
+对已观察页面用 `project.apply {path,intent:"insert",content:下列HTML}`，可一次表达设计与业务内容。grid/flex负责构图，软件测量实际盒几何并生成独立原生标题、表格、图表与选择题；表、图、互动占位标签须设置可见CSS盒尺寸，JSON本身不是排版正文。JSON可写在标签正文、application/json脚本或data-native属性；评分选择题必须明确正确选项correct:true，不从解释猜答案。设计尺寸仍按内容需要给出，测量不代替视觉判断。已有内容不会因insert被重新排版；明确整页重做才用redo。
 
 ```html
 <style>

@@ -68,6 +68,24 @@ it('keeps complete data explicit, rejects contradictory business branches and re
   expect(invalid).toMatchObject({ kind: 'web', diagnostic: { code: 'html-professional-declaration-retained' } })
 })
 
+it('normalizes explicit data-native JSON through the same business owners and retains a choice without a supplied answer', () => {
+  for (const value of [
+    { nativeType: 'table', inputs: { table } },
+    { nativeType: 'chart', inputs: { chart } },
+    { nativeType: 'choice', inputs: { choice: { options: [{ text: '甲', correct: true }, { text: '乙' }] } } },
+  ]) {
+    const object = declaration(value)
+    if (object.content?.kind !== 'element') throw new Error('Expected an explicit declaration')
+    object.content.attributes['data-native'] = JSON.stringify(value)
+    object.content.children = []
+    expect(typedProfessionalHtmlDraft(object)).toMatchObject({ kind: 'native', draft: { frame: frame(30, 40) } })
+  }
+  const invalid = declaration({ nativeType: 'choice', inputs: { choice: { options: [{ text: '甲' }, { text: '乙' }] } } })
+  expect(typedProfessionalHtmlDraft(invalid)).toMatchObject({ kind: 'web', diagnostic: {
+    code: 'html-professional-declaration-retained', message: expect.stringContaining('correct:true'),
+  } })
+})
+
 const overlaps = (a: ComponentFrame, b: ComponentFrame) => a.transform[4] < b.transform[4] + b.width && a.transform[4] + a.width > b.transform[4]
   && a.transform[5] < b.transform[5] + b.height && a.transform[5] + a.height > b.transform[5]
 

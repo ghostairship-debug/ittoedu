@@ -2,6 +2,7 @@
 import { describe, expect, it } from 'vitest'
 import { createHash } from 'node:crypto'
 import { BundledSkillService, type BundledSkillBundle } from '../../src/main/workbench/skills/BundledSkillService'
+import bundledSkills from '../../src/shared/generated/bundledSkills.json'
 
 const bundle: BundledSkillBundle = {
   manifest: { skills: [{
@@ -36,11 +37,43 @@ describe('BundledSkillService', () => {
     ])
     expect(await service.read({ skill: 'orchestrate-courseware', path: 'references/guide.md', offset: 0, limit: 100 }))
       .toEqual({ status: 'read', skill: 'orchestrate-courseware', path: 'references/guide.md', version: `sha256:${createHash('sha256').update('skills/orchestrate-courseware/references/guide.md').update('direct reference').digest('hex')}`, content: 'direct reference', truncated: false })
-    for (const path of ['references/not-listed.md', '../build-courseware-project/SKILL.md', '/etc/passwd', 'C:/secret', 'references\\guide.md', 'references/./guide.md', 'references//guide.md', 'references/../references/guide.md']) {
+    for (const path of ['references/not-listed.md', '../missing/SKILL.md', '/etc/passwd', 'C:/secret', 'references\\guide.md', 'references/./guide.md', 'references//guide.md', 'references/../references/guide.md']) {
       expect(await service.read({ skill: 'orchestrate-courseware', path, offset: 0, limit: 1 }))
         .toEqual({ status: 'unknown-path', skill: 'orchestrate-courseware', path })
     }
     expect(await service.read({ skill: 'missing', path: 'SKILL.md', offset: 0, limit: 1 }))
+      .toEqual({ status: 'unknown-skill', skill: 'missing' })
+  })
+
+  it('resolves the real registered sibling reference and pages its canonical target without OS lookup', async () => {
+    const service = new BundledSkillService(bundledSkills)
+    const source = { skill: 'orchestrate-courseware', path: '../workbench-usage/references/project-files.md', offset: 0, limit: 30 }
+    const linked = await service.read(source)
+    expect(linked).toMatchObject({ status: 'read', skill: 'workbench-usage', path: 'references/project-files.md', truncated: true })
+    if (linked.status !== 'read') throw new Error('Registered sibling reference must be readable')
+    const canonical = { skill: linked.skill, path: linked.path, offset: 0, limit: 30 }
+    expect(linked).toEqual(await service.read(canonical))
+    expect(await service.read({ ...source, path: source.path + '#共同排版的原生组合', version: linked.version }))
+      .toEqual(linked)
+    const continuation = { offset: linked.nextOffset!, limit: 30, version: linked.version }
+    expect(await service.read({ ...source, ...continuation })).toEqual(await service.read({ ...canonical, ...continuation }))
+    await expect(service.read({ ...source, version: 'old-source-version' })).rejects.toMatchObject({ code: 'skill-file-changed' })
+  })
+
+  it('keeps sibling resolution within registered Skills/files and preserves literal hash filenames', async () => {
+    const fixture: BundledSkillBundle = { manifest: { skills: [...bundle.manifest.skills, {
+      name: 'sibling', description: 'Sibling', version: 'one', path: 'skills/sibling/SKILL.md',
+      references: ['skills/sibling/references/hash#name.md'],
+    }] }, files: { ...bundle.files, 'skills/sibling/SKILL.md': 'Sibling body',
+      'skills/sibling/references/hash#name.md': 'Exact hash file', 'skills/sibling/references/not-listed.md': 'Unregistered bytes' } }
+    const service = new BundledSkillService(fixture)
+    const input = { skill: 'orchestrate-courseware', offset: 0, limit: 100 }
+    expect(await service.read({ ...input, path: '../sibling/references/hash#name.md' }))
+      .toMatchObject({ status: 'read', skill: 'sibling', path: 'references/hash#name.md', content: 'Exact hash file' })
+    for (const path of ['../sibling/references/not-listed.md', '../missing/SKILL.md', '../../sibling/SKILL.md',
+      '../sibling/../build-courseware-project/SKILL.md', '../sibling//SKILL.md', '../sibling/C:/secret', '../sibling/references\\hash#name.md'])
+      expect(await service.read({ ...input, path })).toEqual({ status: 'unknown-path', skill: input.skill, path })
+    expect(await service.read({ ...input, skill: 'missing', path: '../sibling/SKILL.md' }))
       .toEqual({ status: 'unknown-skill', skill: 'missing' })
   })
 

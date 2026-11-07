@@ -54,19 +54,33 @@ export class BundledSkillService implements SkillServicePort {
   }
 
   async read(input: { skill: string; path: string; offset: number; limit: number; version?: string }): Promise<SkillReadResult> {
-    const entry = this.entries.get(input.skill)
+    let entry = this.entries.get(input.skill), skill = input.skill, filePath = input.path
     if (!entry) return { status: 'unknown-skill', skill: input.skill }
-    if (!validRelativePath(input.path) || !entry.readable.has(input.path))
+    if (!entry.readable.has(filePath)) {
+      // SKILL.md links may name a sibling Skill. Resolve only this registered
+      // namespace, never a filesystem path or a guessed authoring directory.
+      const sibling = /^\.\.\/([^/]+)\/(.+)$/.exec(filePath)
+      const target = sibling && this.entries.get(sibling[1]!)
+      if (target) {
+        const exact = sibling[2]!
+        // A literal registered '#' filename wins over Markdown fragment syntax.
+        const relative = target.readable.has(exact) ? exact : exact.split('#', 1)[0]!
+        if (validRelativePath(relative) && target.readable.has(relative)) {
+          skill = sibling[1]!; filePath = relative; entry = target
+        }
+      }
+    }
+    if (!validRelativePath(filePath) || !entry.readable.has(filePath))
       return { status: 'unknown-path', skill: input.skill, path: input.path }
     if (!Number.isSafeInteger(input.offset) || input.offset < 0 || !Number.isSafeInteger(input.limit)
       || input.limit < 1 || input.limit > 64_000) throw new RangeError('Invalid Skill page range')
-    const { source, version } = entry.readable.get(input.path)!
+    const { source, version } = entry.readable.get(filePath)!
     if (input.version && input.version !== version) throw Object.assign(new Error('当前 Skill 文件已改变，请重新读取，不能拼接旧页'), { code: 'skill-file-changed' })
     const characters = Array.from(new Intl.Segmenter('und', { granularity: 'grapheme' }).segment(source), item => item.segment)
     const end = Math.min(characters.length, input.offset + input.limit)
     const truncated = end < characters.length
     return {
-      status: 'read', skill: input.skill, path: input.path, version,
+      status: 'read', skill, path: filePath, version,
       content: characters.slice(input.offset, end).join(''),
       ...(truncated ? { nextOffset: end } : {}), truncated,
     }

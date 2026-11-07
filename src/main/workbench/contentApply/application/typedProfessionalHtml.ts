@@ -21,6 +21,7 @@ const nativeDeclaration = z.union([
 /** Read data only. Author code and ordinary HTML tables are never inferred as declarations. */
 function declarationValue(content: ElementContent): unknown {
   const children = content.children.filter(child => child.kind !== 'comment' && !(child.kind === 'text' && !child.text.trim()))
+  if (!children.length && content.attributes['data-native'] !== undefined) return JSON.parse(content.attributes['data-native'])
   if (children.length === 1 && children[0]!.kind === 'element' && children[0]!.tagName === 'script'
     && /^application\/json(?:\s*;|\s*$)/i.test(children[0]!.attributes.type?.trim() ?? '')) {
     return JSON.parse(children[0]!.children.map(child => child.kind === 'text' ? child.text : '').join(''))
