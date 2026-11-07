@@ -75,12 +75,16 @@ export function compactToolInputError(error: z.ZodError, call?: Pick<ModelToolCa
   const example = tool === 'project.apply' && operationIndex !== undefined && input?.intent === 'surface.add'
     ? { name: 'project.apply', input: { ...(typeof project === 'string' ? { project } : {}), path: 'pages', intent: 'surface.add',
       ...(Array.isArray(input.pages) ? { pages: input.pages } : { kind: input.kind ?? 'slide' }) } } : undefined
-  const next = example ? '批量新页使用顶层 path:pages、intent:surface.add 与 pages；operations 只修改已有内容路径。'
+  const inputChanges = tool === 'project.apply' && field === 'intent' && input?.intent === 'edits' && Array.isArray(input.edits)
+    ? { intent: 'content' } : undefined
+  const next = inputChanges ? '保留原path和edits，只将intent改为content或省略；无需改为完整content，也无需重读已确认内容。'
+    : example ? '批量新页使用顶层 path:pages、intent:surface.add 与 pages；operations 只修改已有内容路径。'
     : '按公开字段合同修正本项输入；已确认的目标和内容无需重新读取。'
   const label = `${operationIndex === undefined ? '' : `operations[${operationIndex}] `}${tool ?? '工具'}`
   return { kind: 'error', code: 'invalid-input',
     message: `${label}${target ? ` target=${target}` : ''} ${field}: ${expected}；${read ? `局部读取 ${read.name} ${JSON.stringify(read.input)}` : next}`,
     data: { ...(tool ? { tool } : {}), ...(operationIndex === undefined ? {} : { operationIndex }), ...(target ? { target } : {}),
       ...(typeof input?.path === 'string' ? { path: input.path } : {}), field, inputField: field, phase: context.phase ?? 'admission', expected,
-      diagnostics: related, ...(read ? { read } : {}), repair: { kind: read ? 'observation' : 'input', next, ...(example ? { example } : {}) } } }
+      diagnostics: related, ...(read ? { read } : {}), repair: { kind: read ? 'observation' : 'input', next,
+        ...(inputChanges ? { inputChanges } : {}), ...(example ? { example } : {}) } } }
 }

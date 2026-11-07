@@ -94,13 +94,17 @@ export interface ComponentProjectFileBatchItem {
   acknowledge?(command: ComponentOperationBatch): void
 }
 const selector = z.string().min(1).optional(), path = z.string().min(1)
+const textEdits = z.array(z.object({
+  old: z.string().min(1).describe('已读内容中唯一命中的最短充分原文；无需复制整个JSON字段或文件。'),
+  new: z.string().describe('该段原文的替换内容；未改字段和内部身份由软件保留。'),
+}).strict()).min(1).describe('局部文字或JSON改动用edits；省略intent即修改内容。只传变化片段，不重抄完整data及选项ID；edits不是intent值。')
+const textEditIntent = z.enum(['content', 'style']).optional().describe('edits局改通常省略本字段，默认修改内容；修改样式才用style。')
 const region = componentFrameSchema.optional().describe('一次新内容放置范围；width/height 是局部测量视口，transform 将局部坐标映射到父容器。采用后由正式 frame 持有；已有对象 content/redo 保当前外框，改变外框用 object.update。省略时沿用当前目标和默认视口。')
 const common = { project: selector, path, region, intent: z.enum(['content', 'insert', 'style', 'redo', 'enhance']).optional() }
 const batchFileCommon = { path, region, intent: common.intent }
 const contentApplyFileSchema = z.union([
   z.object({ ...batchFileCommon, content: z.string() }).strict(), z.object({ ...batchFileCommon, from: z.string().min(1), content: z.string().optional() }).strict(),
-  z.object({ path, region, intent: z.enum(['content', 'style']).optional(),
-    edits: z.array(z.object({ old: z.string().min(1), new: z.string() }).strict()).min(1) }).strict(),
+  z.object({ path, region, intent: textEditIntent, edits: textEdits }).strict(),
 ])
 export const componentProjectFileSchemas = {
   'project.list': z.object({ project: selector, offset: z.number().int().nonnegative().optional().describe('续页传入上一页 nextOffset，并沿用 project。'), limit: z.number().int().positive().optional().describe('最多返回的目录项数；交付容量可能提前分页，以返回的 nextOffset 为准。') }).strict(),
@@ -114,8 +118,7 @@ export const componentProjectFileSchemas = {
         '至少提供一个模块连接').describe('局部连接：键为源码中 import 的原始名称，值为已读取的 components 共享 Source 主入口路径；null 解除该名称的显式连接，恢复原工作区解析。由软件维护身份，不接收 definitionId/ownerId。'),
     }).strict(),
     z.object({ ...common, content: z.string() }).strict(), z.object({ ...common, from: z.string().min(1), content: z.string().optional() }).strict(),
-    z.object({ project: selector, path, region, intent: z.enum(['content', 'style']).optional(),
-      edits: z.array(z.object({ old: z.string().min(1), new: z.string() }).strict()).min(1) }).strict(),
+    z.object({ project: selector, path, region, intent: textEditIntent, edits: textEdits }).strict(),
     z.object({ project: selector, path: z.literal('pages'), intent: z.literal('surface.add'),
       kind: z.enum(['slide', 'flow', 'spatial']), title: z.string().optional(), before: path.optional(), content: z.string().optional(), from: z.string().min(1).optional(), region }).strict(),
     z.object({ project: selector, path: z.literal('pages'), intent: z.literal('surface.add'),

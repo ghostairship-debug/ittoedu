@@ -3,6 +3,20 @@ import { z } from 'zod'
 import { projectFileToolSchemas } from '../../src/core/tools/ProjectFileTools'
 import { compactToolInputError } from '../../src/core/tools/ToolInputDiagnostic'
 
+it.each([false, true])('repairs the mistaken edits intent in place, batched=%s', batched => {
+  const patch = { path: 'pages/02/choice.data.json', intent: 'edits', edits: [{ old: '基数不同。', new: '基数不同。先查漏，再节电。' }] }
+  const input = batched ? { operations: [patch] } : patch, call = { name: 'project.apply', input }
+  const parsed = projectFileToolSchemas['project.apply'].safeParse(input)
+  if (parsed.success) throw new Error('Unknown intent remains a contract error')
+  const result = compactToolInputError(parsed.error, call)
+  expect(result.data).toMatchObject({ inputField: 'intent', ...(batched ? { operationIndex: 0 } : {}),
+    repair: { kind: 'input', inputChanges: { intent: 'content' } } })
+  expect(result.message).toContain('保留原path和edits')
+  expect(result.data).not.toHaveProperty('read')
+  const fixed = { ...patch, intent: 'content' }
+  expect(projectFileToolSchemas['project.apply'].safeParse(batched ? { operations: [fixed] } : fixed).success).toBe(true)
+})
+
 it.each([1, 3, 10])('locates an unsupported intent in %i content operations without inventing a top-level path', count => {
   const call = { name: 'project.apply', input: { operations: Array.from({ length: count }, () => ({ path: 'pages', intent: 'surface.add',
     pages: [{ kind: 'slide', title: 'Observed task' }] })) } }

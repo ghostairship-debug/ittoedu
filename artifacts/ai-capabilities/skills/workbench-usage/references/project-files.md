@@ -52,6 +52,8 @@
 
 `content` 修改已观察对象的内容，保留其他对象、顺序和人工位置；它不是向已有页面追加内容。向页面结构路径添加内容用 `intent:"insert"`，用户明确整页重做时用 `intent:"redo"`。普通局部修改用对象文件或已有 HTML 投影，不用重做覆盖人工位置。页面内容可以使用普通 HTML/CSS；简单示意图可内联 SVG，实际图片和组件引用沿用读取内容与当前工具返回的路径。
 
+只改一句文字或JSON字段中的局部文字，用 `project.apply {path,edits:[{old:"已读且唯一命中的短原文",new:"替换后的短原文"}]}`；省略intent即修改内容。old只需足够唯一，不必复制整段反馈；软件在当前已读版本上替换并保留选项ID、答案集合及其他字段。`edits`是输入字段，不是intent值；若误填 `intent:"edits"`，按回执 `repair.inputChanges` 只修该字段，沿用原path和edits，不退回整份data重写。原文不匹配、重复或真实并发冲突时按对应诊断局部处理。
+
 同一工程已观察路径的多项内容、样式、HTML插入/重做或Source修改，可用 `project.apply {operations:[{path:"实际路径",content:"本项内容"},…]}`。各项沿用单项 content/from/edits/intent。普通项失败时，可用兄弟项仍可汇总为一次正式提交和撤销；建立源根及其首稿等必要候选链失败时，该链不提交。一次撤销不表示全部请求项成功。回执 `operations` 逐项给出 `operationIndex`、`tool`、`path`、`phase`、提交状态和诊断；只修 `not_committed` 项，保留 `committed` 项；`unknown` 沿原 `operationId` 结算，不能从头重放。字段合同错误按 `inputField` 修正输入，缺少事实才局部读，事实过期才刷新。此批引用已有路径，不接收 `surface.add`；批量新页走顶层 `path:"pages",intent:"surface.add",pages:[…]`，后续沿建页回执接续。
 
 原生 `batch` 与上述内容批量不同：各项按原工具合同规划，任一规划失败则全部不提交。可在顶层提供公共 `target` 与 `dependsOn`；项级 `target/path` 优先，`targets` 数组不继承标量。公共依赖只传给支持 `dependsOn` 的工具，并与项级依赖取并集，项级空数组不清除公共依赖。它不提供临时身份或任意步骤依赖；同任务已确认目标沿 ACK 续用，不逐对象重读。
