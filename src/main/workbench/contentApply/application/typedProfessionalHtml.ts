@@ -6,13 +6,16 @@ import { TABLE_DEFINITION } from '../../../../components/table/adapters'
 import { prepareProfessionalElement } from '../../../../core/course/professionalElementDefaults'
 import { parseProfessionalContentInputs, professionalContentInputsSchema } from '../../../../core/contentApply/planning/professionalInputs'
 import type { HtmlAssemblyObject, HtmlObjectContent } from '../../../../core/contentApply/assembly/htmlAssembly'
-import { jsonValueSchema } from '../../../../shared/contracts/component-platform'
+import { jsonValueSchema, type ComponentDefinition } from '../../../../shared/contracts/component-platform'
 import type { ProfessionalGraphicResult } from './professionalGraphics'
+import { choiceInputSchema, normalizeInteractionInput, createInteractionComponentPackage } from '../../../../core/course/interactionComponentFactory'
+import { RECIPE_SUPPORT_ID } from '../../../../core/course/courseRecipeRuntimeSource'
 
 type ElementContent = Extract<HtmlObjectContent, { kind: 'element' }>
 const nativeDeclaration = z.union([
   z.object({ nativeType: z.enum(['chart', 'table']), inputs: professionalContentInputsSchema }).strict(),
   z.object({ nativeType: z.enum(['chart', 'table']), data: z.unknown() }).strict(),
+  z.object({ nativeType: z.literal('choice'), inputs: z.object({ choice: choiceInputSchema }).strict() }).strict(),
 ])
 
 /** Read data only. Author code and ordinary HTML tables are never inferred as declarations. */
@@ -41,6 +44,7 @@ export function typedProfessionalHtmlDraft(object: HtmlAssemblyObject): Professi
   try {
     const value = declarationValue(content)
     let prepared: Pick<ReturnType<typeof prepareProfessionalElement>, 'definition' | 'data'>
+    let definitions: ComponentDefinition[] | undefined
     if (content.tagName === 'guoling-chart') {
       const expression = chartExpressionSchema.parse(value)
       prepared = prepareProfessionalElement('chart', { chartType: expression.chartType,
@@ -52,7 +56,13 @@ export function typedProfessionalHtmlDraft(object: HtmlAssemblyObject): Professi
       }))
     } else {
       const declaration = nativeDeclaration.parse(value)
-      if ('inputs' in declaration) prepared = prepareProfessionalElement(declaration.nativeType,
+      if (declaration.nativeType === 'choice') {
+        const entry = createInteractionComponentPackage(normalizeInteractionInput('choice', declaration.inputs.choice))
+        const example = entry.example.instances[entry.example.rootIds[0]!]!
+        prepared = { definition: entry.definitions[example.definitionId]!, data: example.data }
+        // Dependency definitions precede consumers for the assembly identity map.
+        definitions = [entry.definitions[RECIPE_SUPPORT_ID]!, prepared.definition]
+      } else if ('inputs' in declaration) prepared = prepareProfessionalElement(declaration.nativeType,
         parseProfessionalContentInputs(declaration.nativeType, declaration.inputs))
       else if (declaration.nativeType === 'table') {
         // Compatibility for the already supported explicit native-table declaration.
@@ -62,7 +72,7 @@ export function typedProfessionalHtmlDraft(object: HtmlAssemblyObject): Professi
           : { definition: TABLE_DEFINITION, data: jsonValueSchema.parse(parseTableData(declaration.data)) }
       } else prepared = { definition: CHART_DEFINITION, data: jsonValueSchema.parse(chartDataSchema.parse(declaration.data)) }
     }
-    return { kind: 'native', definition: prepared.definition, draft: { definitionId: prepared.definition.id,
+    return { kind: 'native', definition: prepared.definition, ...(definitions ? { definitions } : {}), draft: { definitionId: prepared.definition.id,
       name: object.label, data: prepared.data, frame: { ...object.frame, transform: [...object.frame.transform] },
       style: structuredClone(object.style),
     } }

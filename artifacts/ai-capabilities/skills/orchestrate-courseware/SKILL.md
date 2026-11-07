@@ -7,7 +7,7 @@ description: 使用果铃正式工程创建和续写可编辑作品；说明内�
 
 本入口说明果铃能力及使用边界。需要策划、视觉、素材、互动或质量判断时，按需读取[创作方法](references/creation-method.md)及其中所需参考；不先通读全部资料。已有成熟策划直接采用，工具参数以宿主当前发现结果为准。
 
-普通构图可用整段 HTML/CSS；局部互动放同目录 iframe/srcdoc，或用 `project.apply.operations` 同批表达普通片段与程序片段。外层可执行脚本会使共同范围整体保源，普通 Next 用正式对象的 `click:{action:"scene.next"}`，不必给正文附公共脚本。按需见[实际装配入口](references/material-assembly.md)。具有共同排版关系的局部可用 `data-gl-layout="stage"` 声明软件适配，示意和限制见[局部布局](references/web-composition-examples.md)；不声明的内容仍正常采用。
+共同构图可用整段HTML/CSS交 `project.apply {path,intent:"insert",content}` 一次测量装配，软件生成各对象frame和身份。标题用普通h1/h2；原生表格、图表和独立选择题用有CSS尺寸的 `<guoling-native>` 数据块，JSON为 `{nativeType:"table"或"chart"或"choice",inputs:{table:…或chart:…或choice:…}}`，与object.insert同一业务输入，得到可分别编辑的对象，不逐对象手算坐标。实际组合例见[工程文件](../workbench-usage/references/project-files.md#共同排版的原生组合)。局部程序可放同目录iframe/srcdoc，或用operations同批表达。外层可执行脚本会使共同范围整体保源，普通Next用正式对象的 `click:{action:"scene.next"}`。按需见[实际装配入口](references/material-assembly.md)。具有共同排版关系的局部可用 `data-gl-layout="stage"` 声明软件适配，示意和限制见[局部布局](references/web-composition-examples.md)；不声明的内容仍正常采用。
 
 写回执保提交、路径、版本和诊断，完整正文与资源留在原 owner；只有实际交付的短软件入口可有 `content/complete:true`。大查询按回执 `nextOffset` 或原来源继续，`full:true` 超本轮容量时仍会分页，不表示已看过完整文件。媒体沿成果 `source` 或同目录资源采用，无需搬音频 Base64。
 

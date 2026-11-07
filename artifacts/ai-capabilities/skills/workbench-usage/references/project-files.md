@@ -74,7 +74,26 @@
 
 新表在插入时可带 `kind:"table",table:{rows:[["项目","数量"],["甲类","20"]],headerRowCount:1}`；省略 `table` 保留空白表格起点。省略图表 `chart` 或公式 `text` 时仍可得到可编辑的作者示例，但回执明确标记 `contentOrigin:"authoring-example"` 和缺失业务字段；它不是本任务的业务事实，沿该 ACK 补真实内容，不重复插入。对象草稿的同类缺省也给出局部示例诊断。明确替换已有整表内容时，`object.update.properties.data` 或当前 `.data.json` 接受 `{rows:[[...]],headerRowCount?}` 完整可见文字矩阵。软件维护行列/单元格身份，保留对应外观、未变富文与有效合并，也处理已有合成列头；输入覆盖格新正文时只解除相关合并，保内容可见。局部改格继续用 `object.author` 的专业单元格操作或已读专业数据，已有显式身份格式保持有效。
 
-需要把专业对象和其他内容一起装配时，`project.apply` 的对象草稿显式使用 `inputs`，例如 `{"kind":"objects","objects":[{"builtinKey":"guoling.table","inputs":{"table":{"rows":[["项目","数量"],["甲类","20"]],"headerRowCount":1}}}]}`。文字/公式用 `inputs:{text}`，图表用 `inputs:{chart,chartType?}`；与原生插入共用业务规范化。`data` 仍是完整正式数据，不能与 `inputs` 同时提供，也不从任意 `data` 猜短输入。已有 `definitionId` 继续配完整 `data`。typed HTML 的显式 `<guoling-native>` JSON 声明可用 `{nativeType:"table"或"chart",inputs:{…}}` 走同一规范化；原有完整 `data` 和既有表格声明兼容读取。普通 HTML 不被猜成声明，局部不能等价转换时保留原 HTML/JSON 并诊断。
+需要把专业对象和其他内容一起装配时，`project.apply` 的对象草稿显式使用 `inputs`，例如 `{"kind":"objects","objects":[{"builtinKey":"guoling.table","inputs":{"table":{"rows":[["项目","数量"],["甲类","20"]],"headerRowCount":1}}}]}`。文字/公式用 `inputs:{text}`，图表用 `inputs:{chart,chartType?}`；与原生插入共用业务规范化。`data` 仍是完整正式数据，不能与 `inputs` 同时提供，也不从任意 `data` 猜短输入。已有 `definitionId` 继续配完整 `data`。typed HTML 的显式 `<guoling-native>` JSON 声明支持 `nativeType:"table"或"chart"或"choice"`，对应 `inputs:{table:…}`、`{chart:…}`、`{choice:…}`；选择题沿相同工厂生成稳定选项身份、Source及依赖，随本次装配一次提交。原有完整table/chart data兼容。普通HTML不被猜成声明，局部不能等价转换时保留原HTML/JSON并诊断。
+
+### 共同排版的原生组合
+
+对已观察页面用 `project.apply {path,intent:"insert",content:下列HTML}`，可一次表达设计与业务内容。grid/flex负责构图，软件测量实际盒几何并生成独立原生标题、表格、图表与选择题；表、图、互动占位标签须设置可见CSS盒尺寸，JSON本身不是排版正文。设计尺寸仍按内容需要给出，测量不代替视觉判断。已有内容不会因insert被重新排版；明确整页重做才用redo。
+
+```html
+<style>
+  .row { display:grid; grid-template-columns:1fr 1fr; gap:24px }
+  guoling-native { display:block; height:260px }
+</style>
+<h2>分类观察</h2>
+<div class="row">
+  <guoling-native><script type="application/json">{"nativeType":"table","inputs":{"table":{"rows":[["类别","数量"],["甲","4"],["乙","6"]],"headerRowCount":1}}}</script></guoling-native>
+  <guoling-native><script type="application/json">{"nativeType":"chart","inputs":{"chart":{"categories":[{"label":"甲"},{"label":"乙"}],"series":[{"name":"数量","values":[4,6]}]}}}</script></guoling-native>
+</div>
+<guoling-native><script type="application/json">{"nativeType":"choice","inputs":{"choice":{"prompt":"哪类较多？","options":[{"text":"甲"},{"text":"乙","correct":true}],"feedback":{"success":"乙为6，多于甲的4。"}}}}</script></guoling-native>
+```
+
+选择题Source与支持模块保持正式依赖闭包；目的已有同名人工实现时，新装配使用自己的定义，旧实现和旧实例不变。后续局改沿ACK或实际对象文件进行，不必重做整组。
 
 已保存资产用 `asset.search` 取得条目实际输入，再 `asset.use {packageId,path,inputs?,placement?,stateBindings?}`。`inputs` 只填写该条目声明的业务输入；软件处理依赖、身份、引用及资源。`placement:"root"` 放作品根，`"local"` 将页面/结构资产保留在选定局部容器内；选中实际容器时可进入其子级，普通对象仍作为同级插入位置。省略 placement 时沿条目种类和用途处理，背景/转场继续遵守其用途合同。`rootIds` 只在明确裁剪时传实际根；完整根选择等同不裁剪，子树裁剪保留适用用途并诊断失效部分。库复制默认独立映射已知状态闭包；有意共享时用 `stateBindings:{资产原状态键:目标已有状态键}` 明确连接，不扫描任意 Source 字符串猜绑定。插入回执中的新对象 target 可直接继续局改。
 

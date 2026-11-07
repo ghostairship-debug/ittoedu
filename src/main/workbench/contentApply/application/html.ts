@@ -9,6 +9,7 @@ import { HTML_PROGRAM_DEFINITION, WEB_DEFINITION } from '../../../../components/
 import { retainedMeasurementScopeHtml } from '../measurement/prepareMeasurementDocument'
 import { htmlDocumentKind } from '../../../../shared/html/documentKind'
 import { pageHtmlAssembly, type HtmlPageTarget } from './pageHtmlAssembly'
+import { equalComponentValue } from '../../../../shared/componentValue'
 
 type Element = DefaultTreeAdapterTypes.Element
 type Node = DefaultTreeAdapterTypes.ChildNode
@@ -94,8 +95,9 @@ export function assemblyContentDraft(assembly: HtmlAssembly, resourceBindings: R
   const definitions = new Map<string, ComponentDefinition>(), diagnostics: ContentApplyDiagnostic[] = []
   const serialization: HtmlSerialization = { nextPseudo: 0 }
   const isDefaultImplementation = (existing: ComponentDefinition, expected: ComponentDefinition) =>
-    existing.role === expected.role && existing.implementation.kind === 'builtin'
+    existing.role === expected.role && (existing.implementation.kind === 'builtin'
       && expected.implementation.kind === 'builtin' && existing.implementation.key === expected.implementation.key
+      || equalComponentValue({ ...existing, id: expected.id }, expected))
   const definitionFor = (expected: ComponentDefinition): ComponentDefinition => {
     const existing = definitions.get(expected.id) ?? options.definitions[expected.id]
     if (!existing) { definitions.set(expected.id, expected); return expected }
@@ -115,9 +117,21 @@ export function assemblyContentDraft(assembly: HtmlAssembly, resourceBindings: R
     const professionalObject = object.kind === 'group' && !object.sourceRegions.length ? { ...object, decorations: [] } : object
     const professional = object.retainedSource ? undefined : professionalHtmlDraft(professionalObject, options.admittedResourceBindings ?? resourceBindings, options.createFormulaId, assembly.supportCss)
     if (professional?.kind === 'native') {
-      const ownDefinitions = new Map([professional.definition, ...(professional.definitions ?? [])].map(value => [value.id, value]))
+      const ownDefinitions = new Map([...(professional.definitions ?? []), professional.definition].map(value => [value.id, value]))
+      const definitionIds = new Map<string, string>()
+      // Adapters return dependency definitions before their consumers. Register
+      // the entire closure, including behaviors without a visible instance.
+      for (const [id, definition] of ownDefinitions) {
+        const implementation = definition.implementation
+        const rebound = implementation.kind !== 'source' ? implementation : { ...implementation,
+          ...(implementation.moduleBindings ? { moduleBindings: Object.fromEntries(Object.entries(implementation.moduleBindings)
+            .map(([name, dependency]) => [name, definitionIds.get(dependency) ?? dependency])) } : {}),
+          ...(implementation.dependencies ? { dependencies: implementation.dependencies.map(dependency => definitionIds.get(dependency) ?? dependency) } : {}),
+        }
+        definitionIds.set(id, definitionFor({ ...definition, implementation: rebound }).id)
+      }
       const remap = (value: ContentObjectDraft): ContentObjectDraft => ({ ...value,
-        definitionId: ownDefinitions.has(value.definitionId) ? definitionFor(ownDefinitions.get(value.definitionId)!).id : value.definitionId,
+        definitionId: definitionIds.get(value.definitionId) ?? value.definitionId,
         ...(value.children ? { children: value.children.map(remap) } : {}) })
       const converted = remap(professional.draft)
       if (professional.diagnostics) diagnostics.push(...professional.diagnostics)
