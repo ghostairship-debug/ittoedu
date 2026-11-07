@@ -1,6 +1,7 @@
 import { test, expect, type ElectronApplication, type Frame, type Locator, type Page } from '@playwright/test'
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
+import { parse, type DefaultTreeAdapterTypes } from 'parse5'
 import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
 import { createCourseProjectV10Archive, openCourseProjectV10Archive } from '../../src/core/drivers/codecs/courseProjectV10Archive'
 import { chartDataSchema } from '../../src/components/chart/data'
@@ -37,7 +38,17 @@ function inspect(project: CourseProjectV10) {
   }
   const texts = [...ids].filter(id => key(id) === 'guoling.text').map(id => ({ id, text: plainDocumentText(textComponentDataSchema.parse(project.instances[id].data).content) }))
   const title = texts.find(text => text.text.trim() === '回收观察看板'); expect(title, 'independent native title from retained HTML').toBeDefined()
-  expect(texts.map(text => text.text).join('\n')).toMatch(/虚构.*样例|样例.*虚构/)
+  const htmlText = (node: DefaultTreeAdapterTypes.Node): string => {
+    if ('tagName' in node && ['script', 'style', 'template'].includes(node.tagName)) return ''
+    if ('value' in node && typeof node.value === 'string') return node.value
+    return 'childNodes' in node ? node.childNodes.map(htmlText).join(' ') : ''
+  }
+  const webText = [...ids].filter(id => ['guoling.web', 'guoling.html-program'].includes(key(id) ?? '')).flatMap(id => {
+    const data = project.instances[id].data
+    return data && typeof data === 'object' && !Array.isArray(data) && typeof data.html === 'string' ? [htmlText(parse(data.html))] : []
+  })
+  // The label must be visible content; only the title/table/chart are required native.
+  expect([...texts.map(text => text.text), ...webText].join('\n')).toMatch(/虚构.*样例|样例.*虚构/)
   const tableIds = [...ids].filter(id => key(id) === 'guoling.table'), chartIds = [...ids].filter(id => key(id) === 'guoling.chart')
   expect(tableIds, 'typed HTML adopted one native table').toHaveLength(1); expect(chartIds, 'original chart input adopted natively').toHaveLength(1)
   const chart = chartDataSchema.parse(project.instances[chartIds[0]].data)
@@ -133,9 +144,11 @@ test('Layout adoption replay 20261108: original committed HTML through singleton
   if (!expectedBuild || !evidenceValue || !/^[a-z0-9-]+$/.test(label)) throw new Error('Set EXPECTED_BUILD_ID, EVIDENCE and optionally a short lowercase LABEL')
   const sourceEvidence = resolve(evidenceValue), prior = JSON.parse(readFileSync(sourceEvidence, 'utf8'))
   const tools: any[] = Array.isArray(prior.tools) ? prior.tools : prior.runs.flatMap((run: any) => run.tools)
-  const selected = tools.filter(tool => tool.call?.name === 'project.apply' && tool.call.input?.intent === 'redo'
+  const sourceIntent = process.env.GUOLING_LAYOUT_REPLAY_SOURCE_INTENT?.trim() || 'redo'
+  if (!['insert', 'redo'].includes(sourceIntent)) throw new Error('Source intent must select an original insert or redo')
+  const selected = tools.filter(tool => tool.call?.name === 'project.apply' && tool.call.input?.intent === sourceIntent
     && typeof tool.call.input.content === 'string' && tool.result?.kind === 'read' && tool.result.data?.commit === 'committed').at(-1)
-  if (!selected) throw new Error('No successful retained project.apply redo HTML content found; do not substitute a different source')
+  if (!selected) throw new Error('No successful retained project.apply ' + sourceIntent + ' HTML content found; do not substitute a different source')
   const content: string = selected.call.input.content
   const base = resolve('output/layout-adoption-replay-20261108'); mkdirSync(base, { recursive: true })
   const directory = mkdtempSync(join(base, label + '-')), workspace = join(directory, 'workspace'), profile = join(directory, 'profile')

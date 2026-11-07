@@ -315,9 +315,15 @@ export async function captureHtmlDesignViewport(resourceWaitMs: number, viewport
   for (const node of nodes) {
     const style = styles.get(node)!, measured = elements[indices.get(node)!]!
     if (style.display === 'none' || ['hidden', 'collapse'].includes(style.visibility)) continue
-    // Declared local adaptation needs its live subtree and CSS in one Web
-    // document. This is a layout owner, not executable-program evidence.
-    if (node.getAttribute('data-gl-layout') === 'stage') retain([node], 'declared-stage-layout')
+    // Real local-adaptation slots/variants need one live Web subtree. A plain
+    // CSS layout containing explicit native declarations instead transfers its
+    // measured placement to the native objects; the marker alone cannot hide them.
+    if (node.getAttribute('data-gl-layout') === 'stage') {
+      const nativeLayout = node.querySelector('guoling-native,guoling-chart')
+        && !node.hasAttribute('data-gl-variants') && !node.querySelector('[data-gl-slot],[data-gl-scroll],[data-gl-variants]')
+        && !['--gl-gap-min', '--gl-gap-max', '--gl-padding-min', '--gl-font-min'].some(name => style.getPropertyValue(name).trim())
+      if (!nativeLayout) retain([node], 'declared-stage-layout')
+    }
     if (style.position === 'fixed') retain([body], 'viewport-layout')
     if (style.display === 'list-item' && (style.listStyleType !== 'none' || style.listStyleImage !== 'none')) {
       retain([node.closest('ol,ul') ?? node.parentElement ?? body], 'list-marker')
