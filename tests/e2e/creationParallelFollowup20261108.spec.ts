@@ -211,7 +211,7 @@ async function resultText(page: Page, name: string, labels: string[]) {
 }
 const sharedReductionLabel = '相(?:对|较)(?:全部|全)未修复(?:状态)?减少(?:[（(]30日漏量[／/]费用[）)])?'
 const reducedVolumeLabel = '(?:减少(?:的)?30日漏量|30日(?:减少|节省)(?:的)?漏量|(?:减少|节省)(?:的)?漏量|' + sharedReductionLabel + ')'
-const reducedFeeLabel = '(?:减少(?:的)?(?:30日)?费用|30日(?:减少|节省)(?:的)?费用|(?:减少|节省)(?:的)?费用)'
+const reducedFeeLabel = '(?:减少(?:的)?(?:30日)?费用|30日(?:减少|节省)(?:的)?费用|(?:减少|节省)(?:的)?费用|(?:30日)?费用(?:减少|节省))'
 const metricLabels: Record<string, string[]> = {
   预算实验结果: ['总成本', '每日节水', '行动后(?:每日)?用水', '总体节水率', '回本天数'],
   漏损实验结果: ['每日总漏量', '30日总漏量', '30日费用', reducedVolumeLabel, reducedFeeLabel],

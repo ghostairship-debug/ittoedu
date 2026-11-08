@@ -21,6 +21,15 @@ export function observedMetricCard(root: Element, input: ObservedMetricCardInput
     return new Set(hits.filter(hit => !hits.some(other => other.start <= hit.start && other.end >= hit.end
       && other.end - other.start > hit.end - hit.start)).map(hit => hit.pattern))
   }
+  const hasMetricLabel = (text: string) => [...text.matchAll(new RegExp(input.labelPattern, 'g'))].some(match => {
+    if (!match[0] || /[。！？!?；;]/.test(text.slice(0, match.index))) return false
+    const tail = text.slice(match.index! + match[0].length).replace(/[。！？!?；;]+$/, '')
+    // A label may stand alone, carry a unit, or directly state a quantity.
+    // “预算余量1200元。总成本未超过...” is prose, not another cost card.
+    return /^[:：=]?$/.test(tail) || /^[（(][^（）()]*[）)][:：]?$/.test(tail)
+      || /^(?:[（(][^（）()]*[）)])?[:：=]?(?:(?:为|是|约为|约|共计|合计|共)[:：=]?)?[¥￥+-]?(?:\d|\.\d)/.test(tail)
+      || /^(?:元|升(?:\/(?:日|小时|30日))?|天|[%％])[:：]?$/.test(tail)
+  })
   const visible = (element: Element) => {
     for (let node: Element | null = element; node; node = node.parentElement) {
       const style = view.getComputedStyle(node)
@@ -42,7 +51,8 @@ export function observedMetricCard(root: Element, input: ObservedMetricCardInput
   let labelFound = false, ambiguous = false
   while (walker.nextNode()) {
     const text = walker.currentNode, parent = text.parentElement
-    if (!parent || !visible(parent) || !labelsIn(normalize(text.nodeValue ?? '')).has(input.labelPattern)) continue
+    const labelText = normalize(text.nodeValue ?? '')
+    if (!parent || !visible(parent) || !labelsIn(labelText).has(input.labelPattern) || !hasMetricLabel(labelText)) continue
     labelFound = true
     for (let card: Element | null = parent; card && root.contains(card) && !['BODY', 'HTML'].includes(card.tagName); card = card.parentElement) {
       if (!visible(card)) continue

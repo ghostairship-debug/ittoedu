@@ -13,6 +13,29 @@ const read = (html: string, labelPattern = '总成本', value = '1800', unitPatt
     otherLabelPatterns: ['总成本', '每日节水'].filter(label => label !== labelPattern) })
 }
 
+// Exact rendered budget result from metric-read-failure-1794156557332.json.
+// The status sentence mentions the metric but its 1200 is the budget remainder.
+const finalBudgetResult = '<h3>预算实验结果</h3><div id="status" class="status" style="background: rgb(221, 244, 236); color: rgb(20, 125, 101);">可行</div>'
+  + '<div class="kpis"><div class="kpi"><div class="l">总成本</div><div class="v" id="cost">1,800 元</div></div>'
+  + '<div class="kpi"><div class="l">每日节水</div><div class="v" id="save">420 升/日</div></div>'
+  + '<div class="kpi"><div class="l">行动后每日用水</div><div class="v" id="after">8,580 升/日</div></div>'
+  + '<div class="kpi"><div class="l">总体节水率</div><div class="v" id="rate">4.67%</div></div>'
+  + '<div class="kpi"><div class="l">估算回本天数</div><div class="v" id="payback">857.14 天</div></div></div>'
+  + '<div id="feedback" class="hint">预算余量 1,200 元。总成本未超过可用预算。</div>'
+  + '<div class="small">教学假设用于练习预算推理；不代表真实成本、节水效果或工程预测。</div>'
+
+it('reads the final budget cost card without treating its remainder feedback sentence as another metric label', () => {
+  expect(read(finalBudgetResult)).toMatchObject({ matched: true, cards: [{ text: '总成本1,800 元', valueMatched: true, unitMatched: true }] })
+})
+
+it.each([
+  ['<div>总成本：999元</div>', 'value-mismatch'],
+  ['<div>总成本为999元</div>', 'value-mismatch'],
+  ['<div>总成本（升）：1800</div>', 'unit-mismatch'],
+])('still rejects an explicit wrong inline card alongside the correct card and explanatory feedback: %s', (card, reason) => {
+  expect(read(finalBudgetResult + card)).toMatchObject({ matched: false, reason })
+})
+
 it.each([
   '<div><small>总成本</small><strong>1,800 元</strong></div>',
   '<div><span>1,800</span><small> 元总成本</small></div>',
@@ -81,4 +104,26 @@ it('reads a shared fee statement separately from a liters-only reduction card an
   }
   expect(observe(96)).toMatchObject({ matched: true })
   expect(observe(95)).toMatchObject({ matched: false, reason: 'value-mismatch' })
+})
+
+it.each([
+  ['96.00', '元', true, 'matched'],
+  ['95.00', '元', false, 'value-mismatch'],
+  ['96.00', '升', false, 'unit-mismatch'],
+])('reads the actual monthly fee-first reduction label without borrowing value/unit: %s %s', (fee, unit, matched, reason) => {
+  // Actual metric-read-failure-1794156975828.json result HTML; only the fee/unit
+  // parameters vary in the two negative cases. Monthly cost is a separate card.
+  document.body.innerHTML = '<section><h2>漏损实验结果</h2><div class="big">随输入与修复状态即时更新 · 30日总量按每日×30计算</div>'
+    + '<div class="metrics"><div class="metric"><span>每日总漏量</span><b id="mDaily">1,000</b> <small>升/日</small></div>'
+    + '<div class="metric"><span>30日总漏量</span><b id="m30">30,000</b> <small>升/30日</small></div>'
+    + '<div class="metric"><span>30日费用</span><b id="mCost">150.00</b> <small>元/30日</small></div>'
+    + '<div class="metric"><span>相对全未修复减少</span><b id="mSaved">19,200</b> <small>升/30日</small></div></div>'
+    + '<div class="delta">相对全未修复状态，30日费用减少 <b id="mSavedCost">' + fee + '</b> ' + unit + '。</div>'
+    + '<div class="formula">计算：场所日漏量=max(0,实测−正常)×持续小时；修复选中时该处漏量=0。30日费用=30日总漏量×单位水费。</div>'
+    + '<div class="actions"><button class="reset" id="reset" type="button">重置漏损实验</button>'
+    + '<span class="status" id="status" role="status">已修复 1 处 · 保留原输入用于比较</span></div></section>'
+  const labelPattern = '(?:减少(?:的)?(?:30日)?费用|30日(?:减少|节省)(?:的)?费用|(?:减少|节省)(?:的)?费用|(?:30日)?费用(?:减少|节省))'
+  expect(observedMetricCard(document.querySelector('section')!, { labelPattern, value: '96', unitPattern: '(?:元|[¥￥])',
+    otherLabelPatterns: ['每日总漏量', '30日总漏量', '30日费用', '相对(?:全部|全)未修复减少'] }))
+    .toMatchObject({ matched, reason })
 })
