@@ -112,7 +112,7 @@ test('current Word GUI preserves the exact two-page source through common draft,
     expect(fileHash(resolve(entry.word.referencePdf))).toBe(entry.word.referencePdfSha256)
     expect(reference.images.map(fileHash)).toEqual([entry.word.referencePage1Sha256, entry.word.referencePage2Sha256])
     facts.reference = { factsPath: referencePath, factsSha256: fileHash(referencePath), sourceSha256: reference.sourceSha256, pdfPath: resolve(entry.word.referencePdf), pdfSha256: entry.word.referencePdfSha256,
-      pages: reference.images.map((path, index) => ({ page: index + 1, path, sha256: fileHash(path) })), comparison: 'separate LibreOffice process/profile; same renderer family, not a Microsoft Word cross-engine oracle' }
+      pages: reference.images.map((path, index) => ({ page: index + 1, path, sha256: fileHash(path) })), comparison: 'Historical independent LibreOffice output; actual product engine is recorded per capture. The trusted native Word output and current visual qualification are reviewed separately.' }
     const before = packageFacts(original)
     expect(before.pkg.main()).toBe('word/document.xml'); expect(before.firstText).toBe(originalTitle)
     expect(before.features.tables).toHaveLength(1); expect(before.features.drawingCount).toBe(1)
