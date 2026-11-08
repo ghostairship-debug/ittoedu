@@ -20,7 +20,7 @@ export function groupPaintSplit(project:CourseProjectV10,group:ComponentInstance
  const data=defaultShapeData();data.style.fillColor='transparent';data.style.fillOpacity=0;data.style.borderWidth=0;data.style.cornerRadius=0
  return {definition,remainingStyle,instance:{id:allocate(),definitionId:existing?.id??definition!.id,name:'组合背景',data:JSON.parse(JSON.stringify(data)),frame:{width:group.frame!.width,height:group.frame!.height,transform:[1,0,0,1,0,0]},style:paint,...(group.visible===false?{visible:false}:{})}}
 }
-export function groupCompositeBoundary(group:ComponentInstance):string|null {
+export function groupCompositeBoundary(group:ComponentInstance,options:{retainsParent?:boolean}={}):string|null {
  for(const [raw,value] of Object.entries(group.style??{})){
   const key=css(raw),s=String(value).trim()
   if(/^(filter|backdrop-filter|clip-path|mask(?:-image)?|perspective|transform|translate|rotate|scale)$/.test(key)&&!['none',''].includes(s)
@@ -29,9 +29,11 @@ export function groupCompositeBoundary(group:ComponentInstance):string|null {
    ||/^overflow(?:-[xy]|-inline|-block)?$/.test(key)&&!['visible',''].includes(s)
    ||key==='position'&&['sticky','fixed'].includes(s)||key==='animation-name'&&s!=='none'
    ||key==='contain'&&/paint|layout|strict|content/.test(s)
-   ||/^(border(?:-(?:top|right|bottom|left))?|outline)$/.test(key)&&!['none','0','0px',''].includes(s)
+   // Frame-only reflow keeps the ancestor and its own stroke. Ungroup and
+   // automatic group-bound expansion still need the original paint boundary.
+   ||!options.retainsParent&&(/^(border(?:-(?:top|right|bottom|left))?|outline)$/.test(key)&&!['none','0','0px',''].includes(s)
    ||/^border(?:-(top|right|bottom|left))?-style$/.test(key)&&!['none','hidden',''].includes(s)
-   ||key==='outline-style'&&!['none','hidden',''].includes(s))return key
+   ||key==='outline-style'&&!['none','hidden',''].includes(s)))return key
  }
  return null
 }

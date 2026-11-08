@@ -28,7 +28,7 @@ export const objectLayoutInputSchema = z.object({ targets: z.array(semanticId).m
   z.object({ kind: z.literal('distribute'), axis: z.enum(['horizontal', 'vertical']) }).strict(),
   z.object({ kind: z.literal('group') }).strict(),
   z.object({ kind: z.literal('ungroup') }).strict(),
-  z.object({kind:z.literal('reflow'),html:z.string().min(1).describe('临时HTML/CSS构图，按targets顺序使用空div data-layout-ref="0"、"1"等，每个恰好一次。软件注入当前内容，只应用几何，不保存包装、不改正文。'),viewport:z.object({width:z.number().int().positive(),height:z.number().int().positive()}).strict().optional()}).strict(),
+  z.object({kind:z.literal('reflow'),html:z.string().min(1).describe('临时HTML/CSS构图，按targets顺序使用空div data-layout-ref="0"、"1"等，每个恰好一次。文字/公式注入当前正文，其余按现有外框测量；只应用几何，不保存包装或改业务。父子对象分层选择，卡片尺寸不自动调整子对象。'),viewport:z.object({width:z.number().int().positive(),height:z.number().int().positive()}).strict().optional()}).strict(),
   z.object({ kind: z.literal('columns'), columns: z.array(z.array(semanticId)).min(2).optional(),
     ratios: z.array(z.number().positive()).min(2).optional(), gap: z.number().nonnegative().optional() }).strict(),
 ]) }).strict()

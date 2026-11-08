@@ -41,7 +41,7 @@ export function prepareExistingObjectLayout(project:CourseProjectV10,resources:D
    if(visited.has(owner.instanceId))throw new Error('对象层级循环');visited.add(owner.instanceId)
    const parent=project.instances[owner.instanceId]
    if(selected.has(parent.id))throw new Error('父组与其成员请择一重排，避免重复变换')
-   if(!parent.frame||groupCompositeBoundary(parent)||/^(inline-)?(flex|grid)$/.test(String(parent.style?.display??'')))throw new Error('此父级仍承担持续布局或共同合成，请对整个组件重排：'+parent.id)
+   if(!parent.frame||groupCompositeBoundary(parent,{retainsParent:true})||/^(inline-)?(flex|grid)$/.test(String(parent.style?.display??'')))throw new Error('此父级仍承担持续布局或共同合成，请对整个组件重排：'+parent.id)
    geometryReads.push(['instances',parent.id,'frame'],['instances',parent.id,'childIds'],['instances',parent.id,'style'])
    currentId=parent.id;owner=owningContainer(project,currentId)
   }
