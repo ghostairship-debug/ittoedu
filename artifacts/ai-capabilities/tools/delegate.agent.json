@@ -1,5 +1,5 @@
 {
-  "description": "把当前必需、能独立交付且可与主线重叠的工作交给原生子任务，发出后继续独立主线。默认继承父任务冻结模型；model 可选已配置且获费用授权的模型。goal 指定目标，sharedBrief 给必要共同约定；文件/源码交付用 outputs 声明实际相对文件，需工具但只交文字时显式传 delivery:text 并省略 outputs，宿主将完整最终正文封存为 report.md，标明完整程度；无需模型写报告文件。无工具纯分析用 delegate.readonly。sources 冻结已授权来源（默认当前稿，sourceVersion=disk 取磁盘），target 可按已观察 project/path/region 准备源码、依赖及局部尺寸，纯素材可省略。子任务只写隔离候选，先返回 job，准备后才有 childRunId。用 job.wait 等待、delegate.read 回读；文件 source 直接交 project.apply from 一次采用依赖，无需父模型重抄源码。ready 不代表正式采用，缺失声明文件不会降级为文字成功。单步或强依赖修改直接完成；并发用本次实际容量，排队时不重复派工。",
+  "description": "把当前必需、能独立交付且可与主线重叠的工作交给原生子任务，发出后继续独立主线。默认继承父任务冻结模型；model 可选已配置且获费用授权的模型。goal 指定目标，sharedBrief 给必要共同约定；文件/源码交付用 outputs 声明实际相对文件，需工具但只交文字时显式传 delivery:text 并省略 outputs，宿主将完整最终正文封存为 report.md，标明完整程度；无需模型写报告文件。无工具纯分析用 delegate.readonly。sources 冻结已授权来源（默认当前稿，sourceVersion=disk 取磁盘），target 可按已观察 project/path/region 准备源码、依赖及局部尺寸，纯素材可省略。子任务只写隔离候选，先返回 job，准备后才有 childRunId。用 job.wait 等待、delegate.read 回读；文件 source 直接交 project.apply from 一次采用依赖，无需父模型重抄源码。ready 不代表正式采用，缺失声明文件不会降级为文字成功。单步或强依赖修改直接完成；并发用本次实际容量，排队时不重复派工。独立正式页生产可显式用delivery:document及已观察target，省略outputs；宿主只派生此页权限，子任务自行原生制作与必要验用并提交共同草稿，父继续其他分工和整体验收，不再重抄或重做此页。原始业务要求与已应用用户调整由宿主保真提供，sharedBrief只补局部差异。",
   "inputSchema": {
     "$defs": {
       "__schema0": {
@@ -45,6 +45,9 @@
             "type": "object"
           }
         ]
+      },
+      "__schema12": {
+        "$ref": "#/$defs/__schema2"
       },
       "__schema2": {
         "minLength": 1,
@@ -234,6 +237,56 @@
         },
         "required": [
           "goal",
+          "delivery"
+        ],
+        "type": "object"
+      },
+      {
+        "additionalProperties": false,
+        "properties": {
+          "delivery": {
+            "const": "document",
+            "description": "独立正式页面生产：子任务在已授权目标页直接制作、观察和修正，通过同一文档事务提交；不声明文件outputs，无需父模型再次装配。",
+            "type": "string"
+          },
+          "goal": {
+            "$ref": "#/$defs/__schema0"
+          },
+          "model": {
+            "$ref": "#/$defs/__schema8"
+          },
+          "role": {
+            "$ref": "#/$defs/__schema7"
+          },
+          "sharedBrief": {
+            "$ref": "#/$defs/__schema3"
+          },
+          "sources": {
+            "$ref": "#/$defs/__schema1"
+          },
+          "sourceVersion": {
+            "$ref": "#/$defs/__schema4"
+          },
+          "target": {
+            "additionalProperties": false,
+            "description": "已创建并观察到的正式页面路径；宿主从父任务权限派生该页范围，不授予整份工程或别页写权。",
+            "properties": {
+              "path": {
+                "$ref": "#/$defs/__schema2"
+              },
+              "project": {
+                "$ref": "#/$defs/__schema12"
+              }
+            },
+            "required": [
+              "path"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "goal",
+          "target",
           "delivery"
         ],
         "type": "object"

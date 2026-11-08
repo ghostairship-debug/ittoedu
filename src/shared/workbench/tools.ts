@@ -36,6 +36,10 @@ export type TextFragmentTarget = Extract<ToolTarget, { kind: 'markdown-range' }>
   | (Extract<ToolTarget, { kind: 'course-instance' }> & { dataPath: string[]; from: number; to: number })
 
 export interface ToolRunGrant {
+  /** Main-only page delegation, resolved against the live parent authority. */
+  delegatedDocument?: import('./toolPorts').NativeDocumentGrant
+  /** A real user starts a new isolated files/text candidate after the old parent ended. */
+  userInitiatedCandidate?: boolean
   /** Host-owned native task lineage; reuses the parent's frozen services. */
   delegatedBy?: { runId: string; jobId: string }
   runId: string

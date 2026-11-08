@@ -642,8 +642,10 @@ export function installWorkbenchToolServices(context: { getMainWindow(): Browser
       frozenSkillRoots.delete(runId)
       search.endRun(runId)
       runGrants.delete(runId); speechSelections.delete(runId); materialIds.delete(runId); host.agentFiles.releaseRun(runId)
+      const stoppedJobs = Promise.allSettled([delegation.cancelRun(runId), ...(compute ? [compute.cancelRun(runId)] : []),
+        web.stopRun(runId), mcp.stopRun(runId), media.stopRun(runId)])
       await host.artifactDeliveries.stopRun(runId)
-      await Promise.allSettled([web.stopRun(runId), mcp.stopRun(runId), media.stopRun(runId), delegation.cancelRun(runId), ...(compute ? [compute.cancelRun(runId)] : [])])
+      await stoppedJobs
     },
     images: { describe: runId => roles.describe(runId),
       selection: (runId, _documentId, operation) => roles.selection(runId, operation),

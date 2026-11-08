@@ -1460,11 +1460,16 @@ export class ExecutionDesktopService {
           return this.delegationView(await owner.messageFromUser(input.parentRunId, input.jobId, input.submissionId, input.text))
         }
         case 'delegation-resume': {
-          const { owner, parent } = await this.delegationSource(input)
+          const { owner, parent, job } = await this.delegationSource(input)
           const permission = recordedPermissionMode(parent.input.permission)
           if (permission !== 'workspace' && permission !== 'full') throw refused('原任务未授权独立候选写入')
+          const formalPage = job.delivery === 'document'
+          if (formalPage && (!['queued', 'running'].includes(parent.status) || !job.documentDelivery))
+            throw refused('父任务已结束或原页面交付身份不完整，请在当前页面由父任务重新委派；未恢复旧子任务写权')
+          const documentGrant = formalPage
+            ? await this.options.documents.tools.prepareNativeDocumentResume(parent.runId, job.documentDelivery!) : undefined
           return this.delegationView(await owner.resumeFromUser({ runId: input.parentRunId, jobId: input.jobId,
-            submissionId: input.submissionId, text: input.text, permission }))
+            submissionId: input.submissionId, text: input.text, permission, documentGrant }))
         }
         case 'change-review': {
           const { run } = await this.changeReviewSource(input)

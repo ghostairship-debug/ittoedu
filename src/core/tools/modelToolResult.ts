@@ -15,7 +15,7 @@ export function projectModelJobSnapshot(value: unknown, options: { includeTaskCo
   if (!record(value)) return value
   const projected: Record<string, unknown> = {}
   for (const key of ['job', 'jobId', 'runId', 'requestDigest', 'status', 'terminal', 'stopped', 'executionKind', 'executionStarted', 'childRunId',
-    'candidateComplete', 'resumedFrom', 'summary', 'reason', 'failure', 'error', 'exitCode', 'artifacts', 'resources',
+    'candidateComplete', 'resumedFrom', 'summary', 'reason', 'failure', 'error', 'exitCode', 'artifacts', 'resources', 'documentDelivery',
     'goal', 'target', 'targetContext', 'role', 'nextCursor', 'read', 'source', 'outputNames', 'outputDiagnostics',
     'locations', 'inputs', 'documentId', 'operation', 'retryAt'] as const)
     if (Object.hasOwn(value, key) && (options.includeTaskContext !== false || key !== 'goal' && key !== 'targetContext'))
@@ -120,6 +120,31 @@ function projectInput(input: ContentApplyRequest): unknown {
     ...(projection ? { projection: { entries: projection.entries } } : {}) }
 }
 
+/** Keep usable data addresses ahead of large diagnostics and Source metadata.
+ * These are paths already published by the content receipt, not fresh reads or
+ * inferred component types. A batch keeps the producer's operation/surface owner. */
+function contentApplyFileNavigation(result: ToolResult): Record<string, unknown>[] {
+  const navigation: Record<string, unknown>[] = []
+  const visit = (value: unknown, owner: { operationIndex?: number; surfaceId?: string } = {}) => {
+    if (!record(value) || !['committed', 'unchanged'].includes(String(value.commit)) || !Array.isArray(value.insertedIds)) return
+    const scope = { ...owner,
+      ...(typeof value.operationIndex === 'number' ? { operationIndex: value.operationIndex } : {}),
+      ...(typeof value.surfaceId === 'string' ? { surfaceId: value.surfaceId } : {}) }
+    const files = Array.isArray(value.files) ? value.files.flatMap(file => record(file) && file.type === 'data' && typeof file.path === 'string'
+      ? [{ path: file.path, type: file.type, ...(typeof file.target === 'string' ? { target: file.target } : {}),
+        ...(typeof file.writable === 'boolean' ? { writable: file.writable } : {}) }] : []) : []
+    if (files.length) navigation.push({ ...scope,
+      ...(typeof value.path === 'string' ? { path: value.path } : {}),
+      ...(typeof value.currentPath === 'string' ? { currentPath: value.currentPath } : {}), commit: value.commit, files })
+    if (Array.isArray(value.operations)) value.operations.forEach((operation, operationIndex) => {
+      if (record(operation) && operation.kind === 'read') visit(operation.data, { ...scope, operationIndex })
+    })
+    if (Array.isArray(value.contents)) value.contents.forEach(content => visit(content, scope))
+  }
+  if (result.kind === 'read') visit(result.data)
+  return navigation
+}
+
 /** Model replies describe committed paths; normalized document values stay in the host receipt. */
 function legacyModelToolResult(toolName: string, result: ToolResult): ToolResult {
   result = publicWriteToolResult(toolName, result)
@@ -149,7 +174,7 @@ function legacyModelToolResult(toolName: string, result: ToolResult): ToolResult
         const item = modelToolResult(toolName, operation as ToolResult)
         if (item.kind !== 'read' || !record(item.data)) return item
         // All committed items share the top-level receipt; do not repeat its full change list per file.
-        const { receipt, ...data } = item.data
+        const { receipt, fileNavigation: _navigation, ...data } = item.data
         // Keep settlement identity on each item when removing the shared change
         // list, including old retained receipts without an explicit operationId.
         return { ...item, data: { ...data, ...(typeof data.operationId !== 'string' && record(receipt)
@@ -170,8 +195,18 @@ function legacyModelToolResult(toolName: string, result: ToolResult): ToolResult
 
 /** Legacy journal projection and all current public consumers share one delivery ceiling. */
 export function modelToolResult(toolName: string, result: ToolResult, origin?: Parameters<typeof boundedToolResult>[2]): ToolResult {
-  const value = legacyModelToolResult(toolName, result)
-  const data = value.kind === 'read' && record(value.data) ? value.data : undefined
+  let value = legacyModelToolResult(toolName, result)
+  let data = value.kind === 'read' && record(value.data) ? value.data : undefined
+  if (toolName === 'project.apply' && data) {
+    // Build from the original operations before their individual bounds can
+    // erase later files. Preserve this same index on subsequent projections.
+    const navigation = Array.isArray(data.fileNavigation) ? data.fileNavigation : contentApplyFileNavigation(result)
+    if (navigation.length) {
+      const { fileNavigation: _previous, ...rest } = data
+      data = { fileNavigation: navigation, ...rest }
+      value = { ...value, data } as ToolResult
+    }
+  }
   const source = origin ?? (['project.apply', 'project.read'].includes(toolName) && typeof data?.path === 'string'
     ? { tool: 'project.read', input: { path: data.path } } : undefined)
   return boundedToolResult(toolName, value, source)

@@ -167,7 +167,8 @@ export interface HostToolServices {
 export type HostJobRef = { runId: string; kind: 'image' | 'compute' | 'delegation'; jobId: string; callerRunId?: string }
 export type HostJobView = { kind: HostJobRef['kind']; jobId: string; status: string; terminal: boolean; snapshot: unknown }
 export type ComputeRunInput = Omit<ComputeJobInput, 'runId' | 'jobId'> & { sources?: readonly string[] }
-export interface HostTaskSourcePreparation { sources?: readonly PreparedTaskSource[]; prepareSources?(signal: AbortSignal): Promise<readonly PreparedTaskSource[]> }
+export interface HostTaskSourcePreparation { sources?: readonly PreparedTaskSource[]; prepareSources?(signal: AbortSignal): Promise<readonly PreparedTaskSource[]>;
+  documentGrant?: import('../../shared/workbench/toolPorts').NativeDocumentGrant }
 export type DelegationRunInput = { goal: string; materials?: readonly string[]; sourceVersion?: 'current' | 'disk'; expectedArtifacts: readonly string[] }
 export type DelegationReadInput = { job: string; name: string; offset?: number; limit?: number; version?: string }
 type HostDelegationSnapshot = { jobId: string; status: string; terminal: boolean; stopped: boolean;
@@ -207,6 +208,7 @@ export const hostToolCatalog = (Object.keys(schema) as HostToolName[]).map(name 
 export function hostToolRegistration(name: string) { return hostToolCatalog.find(tool => tool.name === name) }
 export const isHostToolName = (name: string): name is HostToolName => Object.hasOwn(schema, name)
 interface HostAuthority {
+  prepareNativeDocument?(runId: string, target: DelegationTarget): Promise<import('../../shared/workbench/toolPorts').NativeDocumentGrant>
   /** Only the Gateway may project current project facts through this run's actual readable scope. */
   projectDiscovery?(runId: string): Promise<readonly ComponentDiscoveryEntry[]>
   /** Current file/selection projection, resolved by the existing Gateway owner. */
@@ -730,7 +732,12 @@ export class HostToolCoordinator {
     const permission = this.nativePermission(runId, operationId)
     if (!this.services.delegation?.startNative) return this.serviceUnavailable('原生子任务尚未接入现有执行引擎')
     if (intent.sources?.length && !this.services.taskInputs) return this.serviceUnavailable('任务输入读取服务尚未接入')
-    return this.startTaskJob(runId, this.services.delegation.startNative({ ...this.delegationIdentity(runId, operationId), permission, intent,
+    const documentGrant = intent.delivery === 'document'
+      ? await this.authority.prepareNativeDocument?.(runId, intent.target) : undefined
+    if (intent.delivery === 'document' && !documentGrant) return this.serviceUnavailable('正式页面委派尚未接通')
+    this.writableRun(runId)
+    return this.startTaskJob(runId, this.services.delegation.startNative({ ...this.delegationIdentity(runId, operationId),
+      permission: documentGrant ? 'workspace' : permission, intent, ...(documentGrant ? { documentGrant } : {}),
       prepareSources: this.taskSourcePreparation(runId, intent.sources ?? [], intent.sourceVersion, intent.target) }))
   }
   async delegationModels(runId: string): Promise<ToolResult> {
@@ -754,7 +761,12 @@ export class HostToolCoordinator {
     const resumeContext = !requested.target && !inheritedTarget
       ? taskTargetDeclaration(previous.targetContext) ? previous.targetContext : null : undefined
     if (intent.sources?.length && !this.services.taskInputs) return this.serviceUnavailable('任务输入读取服务尚未接入')
-    return this.startTaskJob(runId, this.services.delegation.resumeNative({ ...this.delegationIdentity(runId, operationId), permission,
+    const documentGrant = intent.delivery === 'document'
+      ? await this.authority.prepareNativeDocument?.(runId, intent.target!) : undefined
+    if (intent.delivery === 'document' && !documentGrant) return this.serviceUnavailable('正式页面委派尚未接通')
+    this.writableRun(runId)
+    return this.startTaskJob(runId, this.services.delegation.resumeNative({ ...this.delegationIdentity(runId, operationId),
+      permission: documentGrant ? 'workspace' : permission, ...(documentGrant ? { documentGrant } : {}),
       sourceRunId: source.runId, sourceJobId: source.jobId, intent,
       prepareSources: this.taskSourcePreparation(runId, intent.sources ?? [], intent.sourceVersion, intent.target, resumeContext) }))
   }

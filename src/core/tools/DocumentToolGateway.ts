@@ -80,6 +80,8 @@ import type { ComponentProjectFileBatchItem } from '../projectFiles/componentPla
 
 interface Run {
   grant: ToolRunGrant
+  stopBarrier?: Promise<void>
+  stopCleanup?: Promise<void>
   toolScopes: RunToolScope[]
   /** Frozen authorization categories; target continuity may suspend a range, never revoke a grant. */
   authorizedTargets: Map<string, readonly ToolTarget[]>
@@ -198,7 +200,8 @@ export class DocumentToolGateway implements ToolGateway {
   private readonly images = new Map<string, { runId: string; documentId: string; epoch: string; asset: ImageAssetResource; source?: AssetSource }>()
   private readonly imageApplications = new Map<string, ImageApplicationCapture>()
   private readonly runs = new Map<string, Run>()
-  private readonly startingRuns = new Set<string>()
+  private readonly startingRuns = new Map<string, string | undefined>()
+  private readonly revokedRuns = new Set<string>()
   private readonly operationLeases = new Map<string, { runId: string; leases: ReadonlyMap<string, string>; generations: ReadonlyMap<string, number> }>()
   private readonly writeTaskBarriers = new Map<string, number>()
   private readonly writeTaskGenerations = new Map<string, number>()
@@ -241,11 +244,12 @@ export class DocumentToolGateway implements ToolGateway {
         if (!this.canWrite(run, snapshot, target)) throw new ToolError('not-authorized', '图片目标不在本次任务的可写范围')
         return { snapshot, target }
       },
-      active: (runId, documentId, epoch) => { const run = this.run(runId); if (run.stopped) throw new ToolError('run-stopped', '任务已停止'); const current = this.registry.get(documentId).readIdentity(); this.authorizeDocument(run, current); if (current.epoch !== epoch) throw new ToolError('stale-epoch', '文档会话已改变') },
+      active: (runId, documentId, epoch) => { const run = this.run(runId); if (run.stopped) throw new ToolError('run-stopped', '任务已停止'); this.assertNativeDocumentAuthority(run.grant); const current = this.registry.get(documentId).readIdentity(); this.authorizeDocument(run, current); if (current.epoch !== epoch) throw new ToolError('stale-epoch', '文档会话已改变') },
       ownsDocument: (runId, documentId) => this.run(runId).grant.documents.some(document => document.documentId === documentId),
       documentIds: runId => this.run(runId).grant.documents.map(document => document.documentId),
       projectDiscovery: runId => this.projectDiscovery(runId),
       taskTargetContext: (runId, target, resumeContext) => this.taskTargetContext(runId, target, resumeContext),
+      prepareNativeDocument: (runId, target) => this.prepareNativeDocument(runId, target),
       prepareTaskTargetInputs: (runId, target, resumeContext, sources) => this.componentProjectFiles.prepareTaskTargetInputs(runId, target, resumeContext, sources),
       ownsReceiptDocument: (runId, documentId) => {
         const run = this.run(runId)
@@ -341,6 +345,7 @@ export class DocumentToolGateway implements ToolGateway {
           && isSpatialGraphScopedEdit(baseline.model.project, target, request.edits[0])) ?? [] : []
     const assertActive = () => {
       if (run.stopped) throw new ToolError('run-stopped', '任务已停止')
+      this.assertNativeDocumentAuthority(run.grant)
       const session = this.registry.get(baseline.documentId), identity = session.readIdentity()
       this.authorizeDocument(run, identity)
       if (identity.epoch !== baseline.epoch) throw new ToolError('not-authorized', '工程身份已变化')
@@ -661,10 +666,12 @@ export class DocumentToolGateway implements ToolGateway {
 
   async beginRun(input: ToolRunGrant): Promise<void> {
     if (!input.runId || this.runs.has(input.runId) || this.startingRuns.has(input.runId)) throw new Error('任务编号已存在或无效')
-    this.startingRuns.add(input.runId)
+    if (this.revokedRuns.has(input.runId)) throw new ToolError('run-stopped', '任务已停止，未发布新写权限')
+    this.startingRuns.set(input.runId, input.delegatedBy?.runId)
     let preparedRun: Run | undefined, hostAttempted = false
     try {
       const grant = structuredClone(input)
+      this.assertNativeDocumentAuthority(grant, true)
       this.assertWriteTasksAllowed(grant)
       const generations = new Map(grant.documents.map(doc => [doc.documentId, this.writeTaskGenerations.get(doc.documentId) ?? 0]))
       const epochs = new Map<string, string>()
@@ -710,8 +717,13 @@ export class DocumentToolGateway implements ToolGateway {
         if (!this.canWrite(run, snapshot, binding.target)) throw new ToolError('not-authorized', '默认文字目标不属于本次已授权范围')
         readTarget(snapshot.model, binding.target)
         run.contentTarget = this.capturePrepared(run, snapshot, binding.target, true)
+      } else if (grant.delegatedDocument) {
+        const snapshot = this.registry.get(grant.delegatedDocument.documentId).read()
+        run.contentTarget = this.capturePrepared(run, snapshot, grant.delegatedDocument.target, true)
       }
       this.assertWriteTasksAllowed(grant, generations)
+      if (this.revokedRuns.has(grant.runId)) throw new ToolError('run-stopped', '任务准备期间已停止')
+      this.assertNativeDocumentAuthority(grant, true)
       this.runs.set(grant.runId, run)
       for (const doc of grant.documents) this.watchDocument(grant.runId, doc.documentId)
     } catch (error) {
@@ -1218,18 +1230,41 @@ export class DocumentToolGateway implements ToolGateway {
   }
 
   async stop(runId: string): Promise<void> {
-    const run = this.run(runId)
-    run.stopped = true
+    const ids = new Set([runId])
+    let changed = true
+    while (changed) {
+      changed = false
+      for (const [id, run] of this.runs) if (run.grant.delegatedBy && ids.has(run.grant.delegatedBy.runId) && !ids.has(id)) { ids.add(id); changed = true }
+      for (const [id, parent] of this.startingRuns) if (parent && ids.has(parent) && !ids.has(id)) { ids.add(id); changed = true }
+    }
+    const liveIds = new Set(this.registry.listIdentities().map(document => document.documentId))
+    // Revoke the complete tree before invoking any asynchronous cleanup. Canonical
+    // commits already queued ahead of these Session markers retain their result.
+    for (const id of ids) {
+      this.revokedRuns.add(id)
+      const run = this.runs.get(id)
+      if (!run || run.stopBarrier) continue
+      run.stopped = true
+      const leases = [...run.documentLeases]
+      run.documentLeases.clear()
+      run.stopBarrier = Promise.all(leases.filter(([documentId]) => liveIds.has(documentId))
+        .map(([documentId, lease]) => this.registry.get(documentId).stopRun(lease))).then(() => undefined)
+    }
+    await Promise.all([...ids].map(id => {
+      const run = this.runs.get(id)
+      return run ? run.stopCleanup ??= this.cleanupStoppedRun(id, run) : Promise.resolve()
+    }))
+  }
+
+  private async cleanupStoppedRun(runId: string, run: Run): Promise<void> {
     for (const unwatch of run.watches.values()) unwatch()
     run.watches.clear()
     for (const [id, resource] of this.images) if (resource.runId === runId) this.images.delete(id)
     for (const [id, capture] of this.imageApplications) if (capture.runId === runId) this.imageApplications.delete(id)
     for (const [id, cursor] of this.cursors) if (cursor.runId === runId) this.cursors.delete(id)
     this.componentProjectFiles.stopRun(runId)
-    // Already queued canonical commits finish; later requests cannot cross the barrier.
-    const liveIds = new Set(this.registry.listIdentities().map(document => document.documentId))
     try {
-      await Promise.all([this.hostTools.stop(runId), ...run.grant.documents.filter(doc => liveIds.has(doc.documentId)).map(doc => this.registry.get(doc.documentId).stopRun(run.documentLeases.get(doc.documentId) ?? runId))])
+      await Promise.all([this.hostTools.stop(runId), run.stopBarrier])
     } finally {
       for (const [id, handle] of this.handles) if (handle.runId === runId) this.handles.delete(id)
       for (const [id, entry] of this.operationLeases) if (entry.runId === runId) this.operationLeases.delete(id)
@@ -1263,6 +1298,7 @@ export class DocumentToolGateway implements ToolGateway {
     const run = this.run(runId)
     if (!run.epochs.has(documentId)) return
     const lease = run.documentLeases.get(documentId) ?? runId
+    run.documentLeases.delete(documentId)
     this.writeTaskGenerations.set(documentId, (this.writeTaskGenerations.get(documentId) ?? 0) + 1)
     run.watches.get(documentId)?.(); run.watches.delete(documentId)
     ;(run.detachedDocuments ??= new Set()).add(documentId)
@@ -1744,6 +1780,8 @@ export class DocumentToolGateway implements ToolGateway {
   }
   private operationLease(runId: string, operationId: string, documentId: string): string {
     const run = this.run(runId)
+    if (run.stopped || this.revokedRuns.has(runId)) throw new ToolError('run-stopped', '任务已停止，未进入后续提交')
+    this.assertNativeDocumentAuthority(run.grant)
     const captured = this.operationLeases.get(operationId)
     if (captured && (captured.generations.get(documentId) ?? 0) !== (this.writeTaskGenerations.get(documentId) ?? 0))
       throw new ToolError('run-stopped', '此操作开始后文档授权已停止，请重新发起操作')
@@ -2305,6 +2343,57 @@ export class DocumentToolGateway implements ToolGateway {
         : foreign?.actionReceipt ? { data: { actionReceipt: foreign.actionReceipt } } : {}) }
   }
 
+  /** Main derives a single formal page from the parent's current authority. */
+  async prepareNativeDocument(runId: string, target: import('../../shared/workbench/toolPorts').DelegationTarget): Promise<import('../../shared/workbench/toolPorts').NativeDocumentGrant> {
+    if (!target || target.region) throw new ToolError('invalid-target', '正式页面交付须指定已观察的整页，不把区域上下文扩大为整页写权')
+    const context = await this.taskTargetContext(runId, target)
+    const current = await this.rebaseTaskTargetContext(runId, context)
+    const run = this.run(runId)
+    const page = this.resolve(this.handle(runId, current.project), current.snapshot, true)
+    if (page.kind !== 'course-surface') throw new ToolError('invalid-target', '正式页面交付只接受已存在的页面目标')
+    return this.nativeDocumentGrant(run, current.snapshot, page)
+  }
+
+  /** A child-view continuation reissues current authority from the owner's receipt, never old handles. */
+  async prepareNativeDocumentResume(runId: string, delivery: import('../../shared/workbench/toolPorts').NativeDocumentDelivery): Promise<import('../../shared/workbench/toolPorts').NativeDocumentGrant> {
+    const run = this.run(runId)
+    const snapshot = await this.registry.get(delivery.documentId).drain()
+    this.authorizeDocument(run, snapshot)
+    if (snapshot.epoch !== delivery.epoch) throw new ToolError('stale-epoch', '原工程会话已重开；请由父任务在当前页面重新委派')
+    if (snapshot.model.kind !== 'course-v10') throw new ToolError('unsupported-document', '原页面工程格式已变化')
+    readTarget(snapshot.model, delivery.target)
+    return this.nativeDocumentGrant(run, snapshot, delivery.target)
+  }
+
+  private nativeDocumentGrant(run: Run, snapshot: DocumentSnapshot, page: Extract<ToolTarget, { kind: 'course-surface' }>): import('../../shared/workbench/toolPorts').NativeDocumentGrant {
+    this.assertNativeDocumentAuthority(run.grant)
+    if (run.stopped || !this.canWrite(run, snapshot, page)) throw new ToolError('not-authorized', '父任务没有此页面的当前可委派写权；请由父任务在当前页面重新委派')
+    const parentLease = run.documentLeases.get(snapshot.documentId)
+    if (!parentLease) throw new ToolError('run-stopped', '父页面写权限已结束')
+    return { documentId: snapshot.documentId, epoch: snapshot.epoch, revision: snapshot.revision,
+      target: structuredClone(page), parentLease }
+  }
+
+  private assertNativeDocumentAuthority(grant: ToolRunGrant, initial = false): void {
+    if (grant.userInitiatedCandidate && (grant.delegatedDocument || initial && grant.documents.length))
+      throw new ToolError('not-authorized', '用户续接隔离候选不能携带正式文档写权')
+    if (!grant.userInitiatedCandidate && grant.delegatedBy && (this.revokedRuns.has(grant.delegatedBy.runId) || this.runs.get(grant.delegatedBy.runId)?.stopped))
+      throw new ToolError('run-stopped', '父任务已停止，子任务不能发布迟到权限')
+    const delegated = grant.delegatedDocument
+    if (!delegated) return
+    const parent = grant.delegatedBy && this.runs.get(grant.delegatedBy.runId)
+    if (!parent || parent.stopped || parent.documentLeases.get(delegated.documentId) !== delegated.parentLease)
+      throw new ToolError('run-stopped', '父页面的原写权限已结束，未恢复旧子任务写权')
+    this.assertNativeDocumentAuthority(parent.grant)
+    const snapshot = this.registry.get(delegated.documentId).read()
+    if (snapshot.epoch !== delegated.epoch || !this.canWrite(parent, snapshot, delegated.target))
+      throw new ToolError('not-authorized', '子页面已超出父任务当前授权')
+    const doc = grant.documents.find(document => document.documentId === delegated.documentId)
+    if (initial && grant.documents.length !== 1 || !doc || doc.writable.length !== 1
+      || !containsTarget(delegated.target, doc.writable[0]!, snapshot.model) || !containsTarget(doc.writable[0]!, delegated.target, snapshot.model))
+      throw new ToolError('not-authorized', '子任务必须沿派生的单页范围提交')
+  }
+
   /** Host-only task facts; old task handles are never reused as current authorization. */
   taskTargetContext(runId: string, target?: { project?: string; path: string; region?: import('../../shared/contracts/component-platform').ComponentFrame }, resumeContext?: unknown) {
     return this.componentProjectFiles.taskTargetContext(runId, target, resumeContext)
@@ -2392,6 +2481,8 @@ export class DocumentToolGateway implements ToolGateway {
   }
 
   private componentProjectScope(runId: string, selector: string | undefined, snapshot: ComponentProjectSnapshot): ComponentProjectFileScope {
+    const run = this.run(runId)
+    if (!selector && run.grant.delegatedDocument?.documentId === snapshot.documentId) selector = run.contentTarget
     if (!selector || !this.handles.has(selector)) return { kind: 'document' }
     const target = this.resolve(this.handle(runId, selector), snapshot, false)
     const state = (target.kind === 'course-instance' || target.kind === 'course-surface') && target.stateId

@@ -36,6 +36,7 @@ export interface DelegationVerification {
 
 /** One runner receipt; local work must not inherit the CLI's model/account claims. */
 export interface DelegationExecutionResult {
+  documentDelivery?: import('../../../shared/workbench/toolPorts').NativeDocumentDelivery
   taskId: string
   status: 'unconfigured' | 'verified' | 'failed' | 'cancelled' | 'unknown'
   /** Model and speed requested from the installed CLI, not an assertion about provider billing. */

@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "semanticVersion": "95eaa906831633fcd0e0a7a1c35e146eacf46111f206a80303ad052cd16cf678",
+  "semanticVersion": "f085ab3ce7a4dc3af842c26d5b775f497e5cc57c223c5809642987ad2a0414b9",
   "entries": [
     {
       "id": "artifact.save",
@@ -468,7 +468,7 @@
       "carriers": [
         "component"
       ],
-      "summary": "把当前必需、能独立交付且可与主线重叠的工作交给原生子任务，发出后继续独立主线。默认继承父任务冻结模型；model 可选已配置且获费用授权的模型。goal 指定目标，sharedBrief 给必要共同约定；文件/源码交付用 outputs 声明实际相对文件，需工具但只交文字时显式传 delivery:text 并省略 outputs，宿主将完整最终正文封存为 report.md，标明完整程度；无需模型写报告文件。无工具纯分析用 delegate.readonly。sources 冻结已授权来源（默认当前稿，sourceVersion=disk 取磁盘），target 可按已观察 project/path/region 准备源码、依赖及局部尺寸，纯素材可省略。子任务只写隔离候选，先返回 job，准备后才有 childRunId。用 job.wait 等待、delegate.read 回读；文件 source 直接交 project.apply from 一次采用依赖，无需父模型重抄源码。ready 不代表正式采用，缺失声明文件不会降级为文字成功。单步或强依赖修改直接完成；并发用本次实际容量，排队时不重复派工。"
+      "summary": "把当前必需、能独立交付且可与主线重叠的工作交给原生子任务，发出后继续独立主线。默认继承父任务冻结模型；model 可选已配置且获费用授权的模型。goal 指定目标，sharedBrief 给必要共同约定；文件/源码交付用 outputs 声明实际相对文件，需工具但只交文字时显式传 delivery:text 并省略 outputs，宿主将完整最终正文封存为 report.md，标明完整程度；无需模型写报告文件。无工具纯分析用 delegate.readonly。sources 冻结已授权来源（默认当前稿，sourceVersion=disk 取磁盘），target 可按已观察 project/path/region 准备源码、依赖及局部尺寸，纯素材可省略。子任务只写隔离候选，先返回 job，准备后才有 childRunId。用 job.wait 等待、delegate.read 回读；文件 source 直接交 project.apply from 一次采用依赖，无需父模型重抄源码。ready 不代表正式采用，缺失声明文件不会降级为文字成功。单步或强依赖修改直接完成；并发用本次实际容量，排队时不重复派工。独立正式页生产可显式用delivery:document及已观察target，省略outputs；宿主只派生此页权限，子任务自行原生制作与必要验用并提交共同草稿，父继续其他分工和整体验收，不再重抄或重做此页。原始业务要求与已应用用户调整由宿主保真提供，sharedBrief只补局部差异。"
     },
     {
       "id": "delegate.message",

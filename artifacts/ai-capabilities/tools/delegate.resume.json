@@ -46,6 +46,9 @@
           }
         ]
       },
+      "__schema12": {
+        "$ref": "#/$defs/__schema2"
+      },
       "__schema2": {
         "minLength": 1,
         "type": "string"
@@ -241,6 +244,60 @@
         },
         "required": [
           "goal",
+          "delivery",
+          "job"
+        ],
+        "type": "object"
+      },
+      {
+        "additionalProperties": false,
+        "properties": {
+          "delivery": {
+            "const": "document",
+            "description": "独立正式页面生产：子任务在已授权目标页直接制作、观察和修正，通过同一文档事务提交；不声明文件outputs，无需父模型再次装配。",
+            "type": "string"
+          },
+          "goal": {
+            "$ref": "#/$defs/__schema0"
+          },
+          "job": {
+            "$ref": "#/$defs/__schema2"
+          },
+          "model": {
+            "$ref": "#/$defs/__schema8"
+          },
+          "role": {
+            "$ref": "#/$defs/__schema7"
+          },
+          "sharedBrief": {
+            "$ref": "#/$defs/__schema3"
+          },
+          "sources": {
+            "$ref": "#/$defs/__schema1"
+          },
+          "sourceVersion": {
+            "$ref": "#/$defs/__schema4"
+          },
+          "target": {
+            "additionalProperties": false,
+            "description": "已创建并观察到的正式页面路径；宿主从父任务权限派生该页范围，不授予整份工程或别页写权。",
+            "properties": {
+              "path": {
+                "$ref": "#/$defs/__schema2"
+              },
+              "project": {
+                "$ref": "#/$defs/__schema12"
+              }
+            },
+            "required": [
+              "path"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "goal",
+          "target",
           "delivery",
           "job"
         ],

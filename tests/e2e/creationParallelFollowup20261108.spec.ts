@@ -1,12 +1,14 @@
 import { test, expect, type ElectronApplication, type Frame, type Locator, type Page } from '@playwright/test'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 import { createCourseProjectV10Archive, openCourseProjectV10Archive } from '../../src/core/drivers/codecs/courseProjectV10Archive'
 import { chartDataSchema } from '../../src/components/chart/data'
 import { parseTableData, tableCellContent } from '../../src/components/table/data'
 import { textComponentDataSchema } from '../../src/components/text/data'
 import { plainDocumentText } from '../../src/shared/document/content'
 import { resolveJobArtifactSource } from '../../src/core/tools/HostArtifactTools'
+import { committedFact } from '../../src/core/tools/modelToolResult'
 import type { CourseProjectV10 } from '../../src/shared/contracts/component-platform/project'
 import type { DocumentResources } from '../../src/shared/workbench/document'
 import { configureActualOfficeModel } from './helpers/actualOfficeModel'
@@ -18,7 +20,7 @@ import { observedMetricCard } from './helpers/observedMetricCard20261108'
 // every deliverable. Collaboration is audited separately from identical quality checks.
 test.use({ trace: 'off', video: 'off', screenshot: 'off' })
 test.describe.configure({ retries: 0 })
-type Route = 'single' | 'collaborative'
+type Route = 'single' | 'collaborative' | 'scoped'
 const terminal = new Set(['completed', 'partial', 'failed', 'stopped', 'interrupted'])
 const outputName = '校园节水决策实验室.glx'
 const sourceName = '用水.csv'
@@ -43,6 +45,8 @@ export const parallelFollowupBusinessBrief = `请根据工作空间里的“用�
 另保存简短“来源说明.md”，说明CSV和两个实验的虚构性质、单位、公式及彼此独立的边界。`
 export const parallelFollowupPrompt = (route: Route) => parallelFollowupBusinessBrief + (route === 'single'
   ? '\n本轮由主助手独立完成全部四页，不使用委派智能体。'
+  : route === 'scoped'
+    ? '\n本轮让主助手与最多一个果铃原生子助手直接协作同一份正式作品：子助手独立负责正式第4页“夜间漏损实验”的完整内容，包含本页独立原生可编辑标题、全部控件、计算、动态图、反馈、重置和完整源码。主助手在它执行期间同时完成第1至3页和其余交付，负责整体一致性、检查与保存。第4页由子助手在这份作品里完成，主助手不要同时另做或重做这一页。不要把子任务降为只分析、只写文案或交回供主助手重新制作的草稿。'
   : '\n本轮明确使用且最多使用一个果铃原生子智能体，独立完成第4页完整夜间漏损实验，包含本页所有控件、计算、动态图、反馈、重置和完整源码，交付实际保存的文件“leak-lab.html”，文件交付声明填写这个实际相对文件名。主助手在它执行期间并行完成第1至3页和其余交付，最后检查并把子智能体的实际成果直接采用到第4页，由主助手负责四页成品的一致性与完整保存。不要把任务降为只分析、只写文案或复述子任务结果。')
 
 const clean = (value: string) => value.replace(/[,，\s]/g, '')
@@ -248,7 +252,7 @@ async function budgetInteraction(page: Page, shot: (suffix: string) => Promise<v
   const reset = await expectMetrics(page, '预算实验结果', { 总成本: '0', 每日节水: '0', '行动后(?:每日)?用水': '9000' })
   return { feasible, over, reset, actualPointer: true, at: Date.now() }
 }
-async function leakInteraction(page: Page, shot: (suffix: string) => Promise<void>) {
+async function leakInteraction(page: Page, shot: (suffix: string) => Promise<void>, scopedComparison = false) {
   const defaults = { 图书馆: ['120', '40', '8'], 食堂: ['90', '30', '6'], 宿舍: ['160', '80', '8'] }
   const assertDefaults = async () => {
     for (const [site, values] of Object.entries(defaults)) {
@@ -273,7 +277,47 @@ async function leakInteraction(page: Page, shot: (suffix: string) => Promise<voi
   await (await needControl(page, 'input', '单位水费（元/升）')).locator.fill('0.01')
   await click(page, await needControl(page, 'button', '重置漏损实验')); await assertDefaults()
   const reset = await expectMetrics(page, '漏损实验结果', { 每日总漏量: '1640', '30日总漏量': '49200', '30日费用': '246' })
-  return { baseline, repaired, reset, actualPointer: true, at: Date.now() }
+  let parameterChanges: Record<string, unknown> | undefined
+  if (scopedComparison) {
+    await (await needControl(page, 'input', '图书馆持续小时')).locator.fill('4')
+    const hours = await expectMetrics(page, '漏损实验结果', { 每日总漏量: '1320', '30日总漏量': '39600', '30日费用': '198' })
+    await (await needControl(page, 'input', '单位水费（元/升）')).locator.fill('0.01')
+    const price = await expectMetrics(page, '漏损实验结果', { 每日总漏量: '1320', '30日总漏量': '39600', '30日费用': '396' })
+    await (await needControl(page, 'input', '图书馆实测流量（升/小时）')).locator.fill('20')
+    const nonnegative = await expectMetrics(page, '漏损实验结果', { 每日总漏量: '1000', '30日总漏量': '30000', '30日费用': '300' })
+    await shot('leak-hours-price-and-zero-floor')
+    await click(page, await needControl(page, 'button', '重置漏损实验')); await assertDefaults()
+    const restored = await expectMetrics(page, '漏损实验结果', { 每日总漏量: '1640', '30日总漏量': '49200', '30日费用': '246' })
+    parameterChanges = { hours, price, nonnegative, restored, actualInputs: true }
+  }
+  return { baseline, repaired, reset, ...(parameterChanges ? { parameterChanges } : {}), actualPointer: true, at: Date.now() }
+}
+
+function pageProjection(project: CourseProjectV10, surfaceId: string, resources?: DocumentResources) {
+  if (!project.instances[surfaceId]) return null
+  const ids = new Set<string>()
+  const visit = (id: string) => { if (ids.has(id)) return; ids.add(id); project.instances[id]?.childIds?.forEach(visit) }
+  visit(surfaceId)
+  const instances = [...ids].sort().map(id => project.instances[id])
+  const definitions = [...new Set(instances.map(instance => instance.definitionId))].sort().map(id => project.definitions[id])
+  const ownerIds = new Set(instances.map(instance => instance.implementationOverride ?? project.definitions[instance.definitionId]?.implementation)
+    .flatMap(implementation => implementation?.kind === 'source' && implementation.workspace ? [implementation.workspace.ownerId] : []))
+  return { instances, definitions, sourceFiles: [...ownerIds].sort().map(ownerId => ({ ownerId,
+    files: Object.fromEntries(Object.entries(resources?.components[ownerId] ?? {}).map(([name, bytes]) => [name, [...bytes]])) })) }
+}
+function pageSourceFacts(project: CourseProjectV10, resources: DocumentResources, surfaceId: string) {
+  const page = pageProjection(project, surfaceId, resources)
+  return (page?.instances ?? []).flatMap((instance): any[] => {
+    const definition = project.definitions[instance.definitionId], implementation = instance.implementationOverride ?? definition?.implementation
+    const data = instance.data as Record<string, any>
+    if (typeof data.html === 'string' && data.html.trim()) return [{ id: instance.id, kind: 'editable-web-source',
+      htmlCharacters: data.html.length, cssCharacters: typeof data.css === 'string' ? data.css.length : 0,
+      modules: Object.fromEntries(Object.entries(data.modules ?? {}).map(([name, source]) => [name, String(source).length])) }]
+    if (implementation?.kind !== 'source') return []
+    const files = implementation.workspace ? resources.components[implementation.workspace.ownerId] ?? {} : {}
+    return [{ id: instance.id, kind: 'editable-component-source', sourceCharacters: implementation.source?.length ?? 0,
+      workspace: implementation.workspace, files: Object.fromEntries(Object.entries(files).map(([name, bytes]) => [name, bytes.length])) }]
+  })
 }
 function union(intervals: number[][]) {
   let result = 0, start = 0, end = 0
@@ -342,12 +386,141 @@ function collaborationAudit(runs: any[], jobs: any[], events: any[], root: strin
     netBenefit: 'pending paired equal-quality result; failures and necessary repairs must remain cumulative' }
 }
 
+function scopedProductionAudit(runs: any[], jobs: any[], candidates: any[], rootRunId: string, project: CourseProjectV10) {
+  const parent = runs.find(run => run.runId === rootRunId), children = runs.filter(run => run.delegatedBy?.runId === rootRunId)
+  const surfaceId = project.rootIds[3]
+  const snapshots = candidates.map(candidate => {
+    const observed = JSON.parse(readFileSync(candidate.path, 'utf8'), (_key, value) => value?.__bytes ? new Uint8Array(Buffer.from(value.__bytes, 'base64')) : value)
+    return { ...candidate, snapshot: observed.snapshot }
+  }).filter(candidate => candidate.snapshot.model.kind === 'course-v10' && candidate.snapshot.model.project.id === project.id)
+    .sort((a, b) => a.observedAt - b.observedAt || a.revision - b.revision)
+  const masterDocuments = [...new Set(snapshots.map(candidate => candidate.documentId))]
+  const receipts = runs.flatMap(run => run.tools.flatMap((tool: any) => {
+    const receipt = committedFact(tool.call.name, tool.result)
+    return receipt?.status === 'applied' ? [{ runId: run.runId, callId: tool.callId, tool: tool.call.name,
+      receiptTime: tool.receiptTime, receipt, effectTargets: tool.effectTargets, writeScopes: tool.writeScopes }] : []
+  }))
+  const mutations: any[] = [], otherPageMutations: any[] = []
+  const previousByDocument = new Map<string, any>()
+  for (const candidate of snapshots) {
+    const key = candidate.documentId + '/' + candidate.epoch, previous = previousByDocument.get(key)
+    previousByDocument.set(key, candidate)
+    if (!previous) continue
+    const owners = receipts.filter(receipt => receipt.receipt.operationId === candidate.operationId)
+    const changedOtherSurfaces = project.rootIds.slice(0, 3).filter(surface => {
+      const before = pageProjection(previous.snapshot.model.project, surface, previous.snapshot.model.resources)
+      const after = pageProjection(candidate.snapshot.model.project, surface, candidate.snapshot.model.resources)
+      return after && !isDeepStrictEqual(before, after)
+    })
+    if (changedOtherSurfaces.length) otherPageMutations.push({ operationId: candidate.operationId, surfaceIds: changedOtherSurfaces,
+      observedAt: candidate.observedAt, receiptTime: owners[0]?.receiptTime ?? null, runIds: owners.map(receipt => receipt.runId), snapshotPath: candidate.path })
+    const before = pageProjection(previous.snapshot.model.project, surfaceId, previous.snapshot.model.resources)
+    const after = pageProjection(candidate.snapshot.model.project, surfaceId, candidate.snapshot.model.resources)
+    if (!before || !after || isDeepStrictEqual(before, after)) continue
+    mutations.push({ operationId: candidate.operationId, documentId: candidate.documentId, epoch: candidate.epoch, revision: candidate.revision,
+      observedAt: candidate.observedAt, snapshotPath: candidate.path, runIds: owners.map(receipt => receipt.runId),
+      receiptTime: owners[0]?.receiptTime ?? null, callIds: owners.map(receipt => receipt.callId) })
+  }
+  const child = children[0], job = child ? jobs.find(job => job.jobId === child.delegatedBy.jobId) : undefined
+  const delegateCall = (parent?.tools ?? []).find((tool: any) => tool.call.name === 'delegate.agent')
+  const grants = child?.input.documents ?? []
+  const writable = grants.flatMap((grant: any) => grant.writable.map((target: any) => ({ documentId: grant.documentId, epoch: grant.epoch, revision: grant.revision, target })))
+  const pageGrant = grants.find((grant: any) => masterDocuments.includes(grant.documentId)
+    && grant.writable.some((target: any) => target.kind === 'course-surface' && target.surfaceId === surfaceId))
+  const observedBeforeChild = pageGrant && snapshots.findLast(candidate => candidate.documentId === pageGrant.documentId
+    && candidate.epoch === pageGrant.epoch && candidate.revision <= pageGrant.revision && candidate.observedAt <= child.createdAt
+    && candidate.snapshot.model.project.rootIds.includes(surfaceId))
+  const duringChild = (mutation: any) => child && (mutation.receiptTime ?? mutation.observedAt) >= child.createdAt
+    && (mutation.receiptTime ?? mutation.observedAt) <= child.updatedAt
+  const childMutations = mutations.filter(mutation => mutation.runIds.includes(child?.runId))
+  const parentDuringChild = mutations.filter(mutation => mutation.runIds.includes(rootRunId) && duringChild(mutation))
+  const unownedDuringChild = mutations.filter(mutation => !mutation.runIds.length && duringChild(mutation))
+  const parentDuringOtherPages = receipts.filter(receipt => receipt.runId === rootRunId && child
+    && receipt.receiptTime >= child.createdAt && receipt.receiptTime <= child.updatedAt
+    && masterDocuments.includes(receipt.receipt.documentId)
+    && otherPageMutations.some(mutation => mutation.operationId === receipt.receipt.operationId))
+  // Link generated tool payloads to their actual provider request, independently
+  // of when a later tool batch commits. No business-keyword guess assigns a page.
+  const page4InstanceIds = new Set<string>([...(pageProjection(project, surfaceId)?.instances ?? []).map(instance => instance.id),
+    ...snapshots.flatMap(candidate => (pageProjection(candidate.snapshot.model.project, surfaceId)?.instances ?? []).map(instance => instance.id))])
+  const childProvider = providerIntervals(children)
+  const overlap = (intervals: number[][]) => union(intervals) + union(childProvider) - union([...intervals, ...childProvider])
+  const authoringTools = new Set(['project.apply', 'object.insert', 'object.update', 'batch', 'surface.recipe', 'surface.add', 'file.write'])
+  const parentContentGeneration = (parent?.tools ?? []).filter((tool: any) => authoringTools.has(tool.call.name)).map((tool: any) => {
+    const request = parent.requests.find((request: any) => request.requestId === tool.requestId)
+    const time = request?.timing?.provider
+    const intervals = Number.isFinite(time?.startedAt) && Number.isFinite(time?.terminalEventAt) ? [[time.startedAt, time.terminalEventAt]] : []
+    const receipt = receipts.find(receipt => receipt.runId === rootRunId && receipt.callId === tool.callId)
+    const formalPage4Changes = mutations.filter(mutation => receipt && mutation.operationId === receipt.receipt.operationId)
+    const formalOtherPageChanges = otherPageMutations.filter(mutation => receipt && mutation.operationId === receipt.receipt.operationId)
+    const hostPage4Targets = (tool.effectTargets ?? []).filter((effect: any) => masterDocuments.includes(effect.documentId)
+      && (effect.target?.surfaceId === surfaceId || effect.target?.instanceId && page4InstanceIds.has(effect.target.instanceId)))
+    const hostPage4Fields = (tool.writeScopes ?? []).flatMap((scope: any) => !masterDocuments.includes(scope.documentId) ? []
+      : scope.paths.filter((path: string[]) => path[0] === '@surface' && path[1] === surfaceId
+        || path[0] === 'instances' && page4InstanceIds.has(path[1])).map((path: string[]) => ({ documentId: scope.documentId, path })))
+    return { callId: tool.callId, requestId: tool.requestId, providerCallId: tool.providerCallId, tool: tool.call.name,
+      input: tool.call.input, result: tool.result, requestState: request?.state ?? null, providerTiming: time ?? null,
+      providerWindowOverlapWithChildMs: intervals.length ? overlap(intervals) : null,
+      receiptTime: tool.receiptTime ?? null, committedAfterChildFinished: child && Number.isFinite(tool.receiptTime) ? tool.receiptTime > child.updatedAt : null,
+      formalPage4Changes, formalOtherPageChanges, hostPage4Targets, hostPage4Fields,
+      page4Attribution: formalPage4Changes.length ? 'formal-author-diff-attributed-to-this-call'
+        : hostPage4Targets.length || hostPage4Fields.length ? 'host-resolved-page4-intent' : 'not-resolved-to-page4',
+      meaning: 'Actual payload generated by the linked request. Provider-window overlap is observable; exact token production time and whether a later page-4 edit is duplicate production or necessary integration require manual review.' }
+  })
+  const contentRequestIds = new Set(parentContentGeneration.map((call: any) => call.requestId))
+  const parentContentIntervals = providerIntervals(parent ? [{ ...parent, requests: parent.requests.filter((request: any) => contentRequestIds.has(request.requestId)) }] : [])
+  const frozenChildInput = child ? { instruction: child.input.instruction, context: child.input.context,
+    initialUserMessage: child.messages?.[child.initialUserMessageIndex] } : null
+  const frozenTexts: string[] = []
+  const collectText = (value: any) => {
+    if (typeof value === 'string') frozenTexts.push(value)
+    else if (Array.isArray(value)) value.forEach(collectText)
+    else if (value && typeof value === 'object') Object.values(value).forEach(collectText)
+  }
+  collectText(frozenChildInput)
+  const requirementSource = 'task-requirements:' + rootRunId
+  const originalInstruction = parent?.input.instruction ?? ''
+  const originalRequirementPresent = Boolean(originalInstruction) && frozenTexts.some(text => text.includes(requirementSource)
+    && (text.includes(originalInstruction) || text.includes(JSON.stringify(originalInstruction).slice(1, -1))))
+  const checks = {
+    oneNativeChild: children.length === 1 && (parent?.tools ?? []).filter((tool: any) => tool.call.name === 'delegate.agent').length === 1,
+    explicitDocumentDelivery: delegateCall?.call.input.delivery === 'document',
+    originalRequirementsPreserved: originalRequirementPresent,
+    onlyFormalPage4Writable: writable.length === 1 && writable[0].target.kind === 'course-surface'
+      && writable[0].target.surfaceId === surfaceId && masterDocuments.includes(writable[0].documentId),
+    pageExistedAtFrozenGrant: Boolean(observedBeforeChild),
+    childDirectMasterCommit: childMutations.length > 0 && receipts.some(receipt => receipt.runId === child?.runId && masterDocuments.includes(receipt.receipt.documentId)),
+  }
+  return { status: Object.values(checks).every(Boolean) ? 'formal-scoped-production-evidenced' : 'scoped-route-not-proven', checks,
+    surfaceId, masterDocuments, childRunId: child?.runId ?? null, childJobId: job?.jobId ?? null,
+    childGrants: grants, delegateCall: delegateCall ? { callId: delegateCall.callId, input: delegateCall.call.input, result: delegateCall.result } : null,
+    targetContext: job?.targetContext ?? null, requirementSource, originalRequirementPresent,
+    frozenChildInput, frozenJobSources: job?.sources ?? null,
+    page4AtGrant: observedBeforeChild ? { documentId: observedBeforeChild.documentId, epoch: observedBeforeChild.epoch,
+      revision: observedBeforeChild.revision, snapshotPath: observedBeforeChild.path } : null,
+    page4Mutations: mutations, childMasterReceipts: receipts.filter(receipt => receipt.runId === child?.runId),
+    childPage4Mutations: childMutations, parentPage4MutationsDuringChild: parentDuringChild, unownedPage4MutationsDuringChild: unownedDuringChild,
+    parentOtherMasterReceiptsDuringChild: parentDuringOtherPages,
+    otherPageMutations,
+    diagnostics: {
+      parentProducedMasterContentDuringChild: parentDuringOtherPages.length > 0,
+      parentDidNotConcurrentlyAuthorPage4: 'manual-audit-required; commit timestamps alone cannot decide production timing',
+      page4CommitTiming: { parentAppliedDuringChild: parentDuringChild.length, unownedChangesDuringChild: unownedDuringChild.length },
+      parentProviderOverlapWithChildMs: overlap(providerIntervals(parent ? [parent] : [])),
+      parentAuthoringRequestOverlapWithChildMs: overlap(parentContentIntervals), parentContentGeneration,
+      possibleDuplicateProductionEvidence: parentContentGeneration.filter((call: any) => call.page4Attribution !== 'not-resolved-to-page4'
+        && call.providerWindowOverlapWithChildMs > 0),
+      automaticDuplicateProductionVerdict: null,
+      rule: 'Preserve request/payload/host-target/formal-diff links, including late commits. Do not require microtransactions while a child runs; unresolved page attribution or provider timing is unknown, not a keyword-based failure or proof of absence.' },
+    boundary: 'Formal route checks use frozen page grants, actual child master commits and original requirements. Parallel production and duplication are separately audited diagnostics; identical quality, saved Source and independent visual acceptance remain separate.' }
+}
+
 test('Creation parallel followup 20261108: selected actual route', async ({}, info) => {
   const selected = process.env.GUOLING_CREATION_PARALLEL_ROUTE?.trim()
   const retainedPath = process.env.GUOLING_CREATION_PARALLEL_RETAINED_EVIDENCE?.trim()
   test.skip(process.platform !== 'win32' || (!retainedPath && process.env.GUOLING_CREATION_PARALLEL_REAL !== '1') || !selected,
     'Explicit actual-provider opt-in and one selected route are required')
-  if (selected !== 'single' && selected !== 'collaborative') throw new Error('GUOLING_CREATION_PARALLEL_ROUTE must be single or collaborative')
+  if (selected !== 'single' && selected !== 'collaborative' && selected !== 'scoped') throw new Error('GUOLING_CREATION_PARALLEL_ROUTE must be single, collaborative or scoped')
   const route: Route = selected
   const resumePath = process.env.GUOLING_CREATION_PARALLEL_RESUME_EVIDENCE?.trim()
   const repairPrompt = process.env.GUOLING_CREATION_PARALLEL_REPAIR_PROMPT?.trim()
@@ -355,7 +528,7 @@ test('Creation parallel followup 20261108: selected actual route', async ({}, in
   if (!!resumePath !== !!repairPrompt) throw new Error('An explicit repair requires both RESUME_EVIDENCE and REPAIR_PROMPT; the original task is never resubmitted')
   const priorPath = retainedPath ?? resumePath
   const prior = priorPath ? JSON.parse(readFileSync(resolve(priorPath), 'utf8')) : undefined
-  if (prior && prior.route !== route) throw new Error('Repair must retain the original single/collaborative route')
+  if (prior && prior.route !== route) throw new Error('Repair must retain the original selected route')
   const originalCandidate = prior ? openCourseProjectV10Archive(new Uint8Array(readFileSync(prior.finalCandidate.path))) : undefined
   if (prior) {
     const disk = openCourseProjectV10Archive(new Uint8Array(readFileSync(prior.filename)))
@@ -365,17 +538,21 @@ test('Creation parallel followup 20261108: selected actual route', async ({}, in
   const excludedRunIds = new Set<string>(prior ? [...(prior.repairOf?.excludedRunIds ?? prior.retainedOf?.excludedRunIds ?? []), ...prior.runs.map((run: any) => run.runId)] : [])
   const originalParent = prior?.runs.find((run: any) => run.runId === prior.rootRunId)
   test.setTimeout(2400000)
-  const base = resolve('output/creation-followup-20261108'); mkdirSync(base, { recursive: true })
+  const scopedComparison = route === 'scoped' || process.env.GUOLING_CREATION_PARALLEL_SUITE === 'scoped' || prior?.comparisonSuite === 'scoped-page-production'
+  const base = resolve(process.env.GUOLING_CREATION_PARALLEL_OUTPUT_BASE?.trim()
+    || (scopedComparison ? 'output/scoped-page-production-20261108' : 'output/creation-followup-20261108')); mkdirSync(base, { recursive: true })
   const directory = mkdtempSync(join(base, 'parallel-' + route + (retainedPath ? '-posterior-' : prior ? '-repair-' : '-')))
   const workspace = prior?.workspace ?? join(directory, 'workspace'), profile = prior?.profile ?? join(directory, 'profile')
   if (!prior) { mkdirSync(workspace); writeFileSync(join(workspace, sourceName), csv, 'utf8') }
   const filename = prior?.filename ?? join(workspace, outputName), evidence = join(directory, 'evidence.json')
   const facts: Record<string, any> = { status: 'running', route, directory, workspace, profile, filename,
+    comparisonSuite: scopedComparison ? 'scoped-page-production' : 'historical-file-delegation',
     businessBrief: prior?.businessBrief ?? parallelFollowupBusinessBrief, prompt: retainedPath ? null : prior ? repairPrompt : parallelFollowupPrompt(route),
     model: retainedPath ? null : 'gpt-6-luna', effort: retainedPath ? null : 'high', nativeConcurrency: retainedPath ? null : 'owner-snapshot',
     automaticRetry: false, submittedPrompts: 0, startedAt: Date.now(), runs: [], jobs: [], events: [], candidates: [], screenshots: [], errors: [],
     independentAcceptance: { T1: null, T3: null, visual: 'pending independent screenshot review',
       rule: 'Only an independently accepted exact candidate supplies its observed appearance time; run.end is never quality acceptance.' } }
+  if (scopedComparison) facts.appearanceSamples = []
   if (prior) facts[retainedPath ? 'retainedOf' : 'repairOf'] = { evidencePath: resolve(priorPath!), originalEvidencePreserved: true, status: prior.status, failure: prior.failure ?? null,
     rootRunId: prior.rootRunId, excludedRunIds: [...excludedRunIds], candidate: prior.finalCandidate, originalAccounting: prior.accounting,
     originalTiming: prior.timing, originalCollaboration: prior.collaboration, originalRouteAdherence: prior.routeAdherence,
@@ -485,6 +662,36 @@ test('Creation parallel followup 20261108: selected actual route', async ({}, in
     facts.accounting = { tree: totals(facts.runs), parent: totals(parent), children: totals(children), usageBoundary: 'Provider-reported counters only; missing values stay unknown. No monetary cost inferred.' }
     facts.collaboration = collaborationAudit(facts.runs, facts.jobs, events, currentRunId); persist()
   }
+  const sampleAppearance = async () => {
+    if (!scopedComparison || !page || page.isClosed()) return
+    try {
+    const frame = editor().first()
+    if (!await frame.count() || !await frame.isVisible()) return
+    const stage = frame.locator('[data-observation-source="authoring"][data-observation-project-id][data-observation-revision]').filter({ visible: true }).first()
+    if (!await stage.count()) return
+    const documentId = await frame.getAttribute('data-document-id')
+    if (!documentId) return
+    const state = await author(page, documentId)
+    const candidate = facts.candidates.findLast((candidate: any) => candidate.documentId === documentId && candidate.epoch === state.epoch && candidate.revision === state.revision)
+    if (!candidate || facts.appearanceSamples.some((sample: any) => sample.documentId === documentId && sample.epoch === state.epoch && sample.revision === state.revision)) return
+    const sample: any = { documentId, epoch: state.epoch, revision: state.revision, formalObservedAt: candidate.observedAt,
+      snapshotPath: candidate.path, startedAt: Date.now(), independentlyQualifiedAt: null, continuousFirstPixelClaim: false }
+    try {
+      await stage.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
+      const projection = () => stage.evaluate(element => ({ projectId: element.getAttribute('data-observation-project-id'), revision: Number(element.getAttribute('data-observation-revision')),
+        surfaceId: element.getAttribute('data-observation-surface-id') }))
+      sample.before = await projection(); sample.path = join(directory, `appearance-${documentId}-r${state.revision}.png`)
+      sample.screenshotStartedAt = Date.now(); await frame.screenshot({ path: sample.path }); sample.screenshotFinishedAt = Date.now()
+      sample.after = await projection()
+      sample.identityBracketed = sample.before.projectId === state.project.id && sample.after.projectId === state.project.id
+        && sample.before.revision === state.revision && sample.after.revision === state.revision && sample.before.surfaceId === sample.after.surfaceId
+      sample.meaning = 'Read-only sampled render opportunity for this exact candidate; independent visual confirmation and first-qualified time remain unset.'
+    } catch (error) { sample.error = String(error) }
+    facts.appearanceSamples.push(sample); persist()
+    } catch (error) {
+      facts.appearanceSamples.push({ startedAt: Date.now(), error: String(error), identityBracketed: false, independentlyQualifiedAt: null }); persist()
+    }
+  }
   const open = async () => {
     await m20Row(page!, outputName).dblclick(); await expect(editor()).toBeVisible({ timeout: 45000 })
     const id = await editor().getAttribute('data-document-id'); expect(id).toBeTruthy(); return id!
@@ -498,16 +705,19 @@ test('Creation parallel followup 20261108: selected actual route', async ({}, in
     for (const [index, root] of before.project.rootIds.entries()) { await go(root); await shot(label + '-page-' + (index + 1)) }
     const chrome = editor().getByTestId('course-try-run-chrome'); await chrome.getByRole('button', { name: '试运行', exact: true }).click()
     await go(before.project.rootIds[2]); const budget = await budgetInteraction(page!, suffix => shot(label + '-' + suffix)); await shot(label + '-budget-reset')
-    await go(before.project.rootIds[3]); const leak = await leakInteraction(page!, suffix => shot(label + '-' + suffix)); await shot(label + '-leak-reset')
+    await go(before.project.rootIds[3]); const leak = await leakInteraction(page!, suffix => shot(label + '-' + suffix), scopedComparison); await shot(label + '-leak-reset')
     await chrome.getByRole('button', { name: '编辑', exact: true }).click()
     const after = await author(page!, id)
     expect(after.project, 'runtime tests retain author state').toEqual(before.project)
     expect(resourceJSON(after.resources)).toEqual(resourceJSON(before.resources))
-    facts[label] = { native, budget, leak, at: Date.now() }; persist(); return after
+    const source = scopedComparison ? pageSourceFacts(after.project, after.resources, after.project.rootIds[3]) : undefined
+    if (scopedComparison) expect(source!.length, 'page 4 retains editable authored Source alongside actual runtime behavior').toBeGreaterThan(0)
+    facts[label] = { native, budget, leak, ...(source ? { page4AuthorSource: source } : {}), at: Date.now() }; persist(); return after
   }
   try {
     persist(); facts.runtime = await launch(!retainedPath, retainedPath ? 'posteriorStartup' : 'modelStartup')
     const expectedBuild = process.env.GUOLING_CREATION_PARALLEL_EXPECTED_BUILD_ID?.trim()
+    if (scopedComparison) expect(expectedBuild, 'new matched scoped/single comparison fixes its source build explicitly').toBeTruthy()
     expect(facts.runtime.buildInfo.buildId).not.toBe('source-unbuilt')
     if (expectedBuild) expect(facts.runtime.buildInfo.buildId).toBe(expectedBuild)
     const carrierCheck = process.env.GUOLING_CREATION_PARALLEL_CARRIER_CHECK === '1'
@@ -556,14 +766,14 @@ test('Creation parallel followup 20261108: selected actual route', async ({}, in
       await assistant.getByRole('button', { name: '发送', exact: true }).click()
       await expect.poll(async () => currentRunId = await page!.evaluate(excluded => (window as any).__parallelEvents.find((event: any) => event.runId && !excluded.includes(event.runId))?.runId ?? '', [...excludedRunIds]), { timeout: 45000 }).not.toBe('')
       facts.rootRunId = currentRunId; persist()
-      await expect.poll(async () => { await capture(); const run = facts.runs.find((run: any) => run.runId === currentRunId); return run && terminal.has(run.status) ? run.status : null }, { timeout: 1800000, intervals: [1000, 2000] }).not.toBeNull()
+      await expect.poll(async () => { await capture(); await sampleAppearance(); const run = facts.runs.find((run: any) => run.runId === currentRunId); return run && terminal.has(run.status) ? run.status : null }, { timeout: 1800000, intervals: [1000, 2000] }).not.toBeNull()
       facts.parentTerminalObservedAt = Date.now(); persist()
       await expect.poll(async () => {
         await capture()
         return facts.runs.every((run: any) => terminal.has(run.status) && run.requests.every((request: any) => request.state !== 'sending')
           && run.tools.every((tool: any) => !['pending', 'executing'].includes(tool.state))) && facts.jobs.every((job: any) => job.terminal)
       }, { timeout: 60000, intervals: [500, 1000] }).toBe(true)
-      facts.treeSettledObservedAt = Date.now()
+      facts.treeSettledObservedAt = Date.now(); await sampleAppearance()
       const parent = facts.runs.find((run: any) => run.runId === currentRunId)
       if (prior) expect(parent.input.conversationId, 'new necessary repair continues the selected original conversation').toBe(originalParent.input.conversationId)
       facts.timing = { parentWallMs: parent.updatedAt - parent.createdAt,
@@ -592,6 +802,16 @@ test('Creation parallel followup 20261108: selected actual route', async ({}, in
     const candidatePath = join(directory, 'candidate.glx'); writeFileSync(candidatePath, createCourseProjectV10Archive({ project: initial.project, resources: initial.resources }))
     facts.finalCandidate = { path: candidatePath, documentId: id, epoch: initial.epoch, revision: initial.revision,
       observedAt: candidate?.observedAt ?? null, observationPath: candidate?.path ?? null, qualifiedAt: null }; persist()
+    if (scopedComparison) {
+      facts.finalCandidate.appearanceSamples = facts.appearanceSamples.filter((sample: any) => sample.documentId === id && sample.epoch === initial.epoch && sample.revision === initial.revision)
+      facts.firstFormalCandidate = facts.candidates[0] ?? null
+      facts.stageTimeline = { submittedAt: facts.submissionAttemptedAt ?? null, firstFormalCandidateAt: facts.candidates[0]?.observedAt ?? null,
+        parentTerminalObservedAt: facts.parentTerminalObservedAt ?? null, treeSettledObservedAt: facts.treeSettledObservedAt ?? null,
+        independentQualification: 'pending; no candidate appearance or run end is promoted to accepted T1' }
+      if (route === 'scoped' && !prior) facts.scopedProduction = scopedProductionAudit(facts.runs, facts.jobs, facts.candidates, currentRunId, initial.project)
+      else if (route === 'scoped') facts.scopedProduction = { status: 'linked-original-stage-not-repeated', evidencePath: resolve(priorPath!), original: prior.scopedProduction ?? null }
+      persist()
+    }
     await exercise(id, 'hot'); facts.hotMechanicalPassedAt = Date.now()
     facts.phase = 'save'; facts.saveStartedAt = Date.now(); await editor().getByRole('button', { name: '保存', exact: true }).click()
     await expect.poll(async () => (await author(page!, id)).dirty).toBe(false)
@@ -606,6 +826,12 @@ test('Creation parallel followup 20261108: selected actual route', async ({}, in
     const coldId = await open(), cold = await author(page!, coldId)
     expect(cold.dirty).toBe(false); expect(cold.project).toEqual(saved.project); expect(resourceJSON(cold.resources)).toEqual(resourceJSON(saved.resources))
     await exercise(coldId, 'cold'); facts.coldMechanicalPassedAt = Date.now()
+    if (route === 'scoped' && !prior) {
+      persist()
+      expect(facts.scopedProduction.checks, 'formal page collaboration is a separate measured route contract after identical quality/save/cold checks')
+        .toEqual(Object.fromEntries(Object.keys(facts.scopedProduction.checks).map(key => [key, true])))
+      facts.routeAdherence.status = 'formal-scoped-production-evidenced-quality-mechanical-pass-visual-pending'
+    }
     facts.status = 'same-quality-mechanical-pass-visual-and-collaboration-audit-pending'; facts.phase = 'complete'
     if (retainedPath) facts.timing.posteriorToMechanicalAcceptanceMs = facts.coldMechanicalPassedAt - facts.posteriorStartedAt
     else facts.timing.submissionToMechanicalAcceptanceMs = facts.coldMechanicalPassedAt - facts.submissionStartedAt

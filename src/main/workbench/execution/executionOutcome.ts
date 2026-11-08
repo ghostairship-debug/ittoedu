@@ -166,9 +166,29 @@ function delegationArtifactApplied(input: unknown, result: ToolResult | undefine
   })
 }
 
+function formalDocumentJobReceipt(tool: ExecutionToolRecord, pending: PendingJob): boolean {
+  if (pending.kind !== 'delegation' || tool.state !== 'returned' || tool.result?.kind !== 'read') return false
+  const data = tool.result.data as { job?: unknown; jobId?: unknown; kind?: unknown; status?: unknown; terminal?: unknown;
+    snapshot?: unknown; documentDelivery?: unknown } | null
+  const documentJobView = ['job.wait', 'job.status'].includes(tool.call.name) && data?.kind === 'delegation'
+  const documentDelegate = ['delegate.agent', 'delegate.resume'].includes(tool.call.name)
+    && (data?.kind === undefined || data.kind === 'delegation')
+  if ((documentJobView || documentDelegate)
+    && data && (data.job ?? data.jobId) === pending.id && data.status === 'ready'
+    && data.terminal === true) {
+    // HostJobView keeps its owner snapshot nested; direct delegate replies are flat.
+    const owner = documentJobView && jobArtifactRecord(data.snapshot) ? data.snapshot : documentDelegate ? data : undefined
+    const delivery = owner?.documentDelivery
+    if (jobArtifactRecord(delivery) && typeof delivery.documentId === 'string' && typeof delivery.epoch === 'string'
+      && ['committed', 'no-change'].includes(String(delivery.status)) && Array.isArray(delivery.commits)) return true
+  }
+  return false
+}
+
 const terminalJobReceipt = (tool: ExecutionToolRecord, pending: PendingJob): boolean => {
   if (tool.state !== 'returned' || tool.result?.kind !== 'read') return false
   if (tool.call.name === 'project.apply' && delegationArtifactApplied(tool.call.input, tool.result, pending)) return true
+  if (formalDocumentJobReceipt(tool, pending)) return true
   if (toolFailed(tool.call.name, tool.result)) return false
   const data = tool.result.data as { job?: unknown; jobId?: unknown; kind?: unknown; status?: unknown; terminal?: unknown;
     sourceKind?: unknown; sourceId?: unknown; verifiedBytes?: unknown } | null
@@ -262,6 +282,7 @@ function unresolvedToolFailures(record: ExecutionRunRecord): ExecutionToolRecord
       &&!optionalObservationFailure(tool)&&!record.tools.slice(index+1).some(later=>sameObservedTarget(tool,later)))return true
     const pending=pendingJob(tool)
     if(pending){
+      if(formalDocumentJobReceipt(tool,pending))return false
       const later=record.tools.slice(index+1)
       if(later.some(receipt=>terminalJobReceipt(receipt,pending)))return false
       const observation=later.slice().reverse().flatMap(receipt=>{
@@ -356,7 +377,8 @@ function hasConfirmedOutput(record:ExecutionRunRecord):boolean {
     ||toolRegistration(tool.call.name)?.capability==='resource'&&delivered(tool))
     ||record.tools.some((tool,index)=>{
       const pending=pendingJob(tool)
-      return !!pending&&record.tools.slice(index+1).some(receipt=>terminalJobReceipt(receipt,pending))
+      return !!pending&&(formalDocumentJobReceipt(tool,pending)
+        ||record.tools.slice(index+1).some(receipt=>terminalJobReceipt(receipt,pending)))
     })
 }
 export function hasConfirmedWork(record: ExecutionRunRecord): boolean {
@@ -523,8 +545,12 @@ function runtimeObservationIssues(record: ExecutionRunRecord, diagnosticOnly: bo
 /** Known failures are warnings; they never erase or rewrite the original records. */
 export function executionAuditWarnings(record:ExecutionRunRecord):ExecutionCompletionIssue[] {
   const unresolved=new Set(unresolvedToolFailures(record))
-  const warnings=record.tools.filter(tool=>tool.state==='returned'&&!unresolved.has(tool)&&failedTool(tool)
-    &&tool.call.name!==USER_QUESTION_TOOL&&tool.call.name!=='task.finish').map((tool):ExecutionCompletionIssue=>({
+  const warnings=record.tools.filter((tool,index)=>{
+    if(tool.state!=='returned'||unresolved.has(tool)||!failedTool(tool)
+      ||tool.call.name===USER_QUESTION_TOOL||tool.call.name==='task.finish')return false
+    const pending=pendingJob(tool)
+    return !pending||!record.tools.slice(index).some(receipt=>formalDocumentJobReceipt(receipt,pending))
+  }).map((tool):ExecutionCompletionIssue=>({
       name:tool.call.name,status:'failed',callId:tool.callId,requestId:tool.requestId,receiptCallId:tool.callId,
       message:tool.observationFailure?.message??(tool.result?.kind==='error'?tool.result.message:serviceToolOutcome(tool.call.name,tool.result)?.message??'中间操作未成功；原回执保留')
     }))

@@ -163,7 +163,7 @@ it('retains ordinary source paths and chooses a free namespace when both inputs 
       expect(request.sources.map(file => file.source)).toEqual(['answer.md', 'inputs/notes.md'])
       for (const file of request.sources) expect(decode(await fs.readFile(path.join(request.copyRoot, file.name)))).toBe('frozen input')
     }
-    if (request.intent.delivery === 'text') throw new Error('This namespace fixture requires file delivery')
+    if (request.intent.delivery === 'text' || request.intent.delivery === 'document') throw new Error('This namespace fixture requires file delivery')
     for (const name of request.intent.outputs) {
       await fs.mkdir(path.dirname(path.join(request.copyRoot, name)), { recursive: true })
       await fs.writeFile(path.join(request.copyRoot, name), 'new candidate')

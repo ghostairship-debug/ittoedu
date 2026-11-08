@@ -821,7 +821,7 @@ export class ExecutionEngine {
     }
     return ids
   }
-  async start(input: ExecutionStart, continuation?: { runId: string; facts: string; sameTask?: boolean; unresolvedToolNames?: readonly string[]; unresolvedEffects?: UnresolvedEffect[] }, onPrepared?: (record: ExecutionRunRecord) => Promise<void>, options?: { signal?: AbortSignal; continuationReads?: 'same-workspace' | 'none'; delegatedBy?: ExecutionRunRecord['delegatedBy'] }): Promise<ExecutionRunRecord> {
+  async start(input: ExecutionStart, continuation?: { runId: string; facts: string; sameTask?: boolean; unresolvedToolNames?: readonly string[]; unresolvedEffects?: UnresolvedEffect[] }, onPrepared?: (record: ExecutionRunRecord) => Promise<void>, options?: { signal?: AbortSignal; continuationReads?: 'same-workspace' | 'none'; delegatedBy?: ExecutionRunRecord['delegatedBy']; documentGrant?: import('../../../shared/workbench/toolPorts').NativeDocumentGrant; userInitiatedCandidate?: boolean }): Promise<ExecutionRunRecord> {
     options?.signal?.throwIfAborted()
     if (this.closing) throw new Error('应用正在关闭；输入与已有回执保留，未启动新任务')
     const frozen = structuredClone(input)
@@ -964,6 +964,8 @@ export class ExecutionEngine {
       await this.options.gateway.beginRun({ runId, actor: 'agent', documents: frozen.documents, searchSelection: frozen.selection,
         speechSelection: structuredClone(frozen.speechSelection),
         ...(options?.delegatedBy ? { delegatedBy: structuredClone(options.delegatedBy) } : {}),
+        ...(options?.documentGrant ? { delegatedDocument: structuredClone(options.documentGrant) } : {}),
+        ...(options?.userInitiatedCandidate ? { userInitiatedCandidate: true } : {}),
         ...(frozen.contentOutput ? { contentOutput: frozen.contentOutput } : {}),
         ...(frozen.webAuthorization ? { webAuthorization: frozen.webAuthorization } : {}),
         ...(frozen.inputContext?.attachments.length ? { materialIds: frozen.inputContext.attachments.map(item => item.attachmentId) } : {}),
@@ -1204,7 +1206,7 @@ export class ExecutionEngine {
     }
   }
   /** No automatic paid retry: an explicit continue starts a new run with freshly frozen user authority. */
-  async resume(runId: string, input: ExecutionStart, onPrepared?: (record: ExecutionRunRecord) => Promise<void>, options?: { signal?: AbortSignal; continuationReads?: 'same-workspace' | 'none'; delegatedBy?: ExecutionRunRecord['delegatedBy'] }): Promise<ExecutionRunRecord> {
+  async resume(runId: string, input: ExecutionStart, onPrepared?: (record: ExecutionRunRecord) => Promise<void>, options?: { signal?: AbortSignal; continuationReads?: 'same-workspace' | 'none'; delegatedBy?: ExecutionRunRecord['delegatedBy']; documentGrant?: import('../../../shared/workbench/toolPorts').NativeDocumentGrant; userInitiatedCandidate?: boolean }): Promise<ExecutionRunRecord> {
     const previous = await this.read(runId)
     if (!previous || !terminal(previous.status)) throw new Error('请先停止当前运行')
     if (previous.input.conversationId !== input.conversationId) throw new Error('只能在原会话继续运行')

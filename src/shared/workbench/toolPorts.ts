@@ -16,6 +16,7 @@
 import type { DocumentOperationResult, DocumentSnapshot } from './document'
 import type { ModelChatMessage, ModelFailure, ModelUsage } from './modelProvider'
 import type { ComponentFrame } from '../contracts/component-platform'
+import type { ToolTarget } from './tools'
 
 /** Task-frozen image configuration only; configured does not prove provider execution succeeds. */
 export type ImageRoleAvailability = { status: 'configured' } | { status: 'unavailable'; reason: string }
@@ -67,7 +68,22 @@ interface NativeDelegationTask {
 export type NativeDelegationIntent = NativeDelegationTask & (
   | { delivery?: 'files'; outputs: string[] }
   | { delivery: 'text'; outputs?: never }
+  | { delivery: 'document'; target: DelegationTarget; outputs?: never }
 )
+/** Main derives this from the parent's live page authority; it is never model input. */
+export interface NativeDocumentGrant {
+  documentId: string
+  epoch: string
+  revision: number
+  target: Extract<ToolTarget, { kind: 'course-surface' }>
+  /** The parent's captured authority generation, not a reusable model handle. */
+  parentLease: string
+}
+/** Actual canonical receipts from the child run, not a candidate completion assertion. */
+export interface NativeDocumentDelivery extends Omit<NativeDocumentGrant, 'parentLease'> {
+  status: 'committed' | 'no-change'
+  commits: readonly { operationId: string; revision: number; status: 'applied' | 'unchanged' }[]
+}
 /** Explicit continuation uses the child's own history; the job owner is resolved by the host. */
 export type NativeDelegationResumeIntent = NativeDelegationIntent & { job: string }
 export interface NativeDelegationMessageIntent { job: string; text: string }
