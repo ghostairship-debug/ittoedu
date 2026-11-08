@@ -209,7 +209,7 @@ async function resultText(page: Page, name: string, labels: string[]) {
   const area = await resultArea(page, name, labels)
   return area ? clean(await area.locator.innerText()) : ''
 }
-const sharedReductionLabel = '相对(?:全部|全)未修复(?:状态)?减少(?:[（(]30日漏量[／/]费用[）)])?'
+const sharedReductionLabel = '相(?:对|较)(?:全部|全)未修复(?:状态)?减少(?:[（(]30日漏量[／/]费用[）)])?'
 const reducedVolumeLabel = '(?:减少(?:的)?30日漏量|30日(?:减少|节省)(?:的)?漏量|(?:减少|节省)(?:的)?漏量|' + sharedReductionLabel + ')'
 const reducedFeeLabel = '(?:减少(?:的)?(?:30日)?费用|30日(?:减少|节省)(?:的)?费用|(?:减少|节省)(?:的)?费用)'
 const metricLabels: Record<string, string[]> = {
@@ -231,7 +231,7 @@ async function expectMetrics(page: Page, region: string, expected: Record<string
       // The collaborative artifact presents both reduction quantities in one
       // labelled row. An existing, wrong fee card must never use this fallback.
       if (label === reducedFeeLabel && observed.reason === 'label-not-found') return lastObservation = await area.locator.evaluate(observedMetricCard,
-        { labelPattern: sharedReductionLabel, otherLabelPatterns: labels.filter(other => other !== reducedFeeLabel && other !== reducedVolumeLabel), value, unitPattern })
+        { labelPattern: sharedReductionLabel, otherLabelPatterns: labels.filter(other => other !== reducedFeeLabel && other !== reducedVolumeLabel), value, unitPattern, sharedRow: true })
       return lastObservation = observed
     }, { message: region + ': same visible metric card ' + label + '=' + number }).toMatchObject({ matched: true })
     } catch (error) {

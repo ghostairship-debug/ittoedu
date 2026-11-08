@@ -3,6 +3,7 @@ export interface ObservedMetricCardInput {
   otherLabelPatterns: string[]
   value: string
   unitPattern: string
+  sharedRow?: boolean
 }
 
 /** Read-only and self-contained so the exact function runs in locator.evaluate. */
@@ -50,6 +51,10 @@ export function observedMetricCard(root: Element, input: ObservedMetricCardInput
       if ([...labels].some(label => label !== input.labelPattern)) { ambiguous = true; break }
       const valueText = normalized.replace(new RegExp(input.labelPattern, 'g'), '')
       if (!/\d/.test(valueText.replace(/\/\d+(?:日|天|月|年)/g, ''))) continue
+      // A shared reduction statement may have a liters-only card and a separate
+      // liters/yuan sentence. Select rows declaring this unit before checking
+      // its number; an explicit wrong number/unit never borrows a neighbour.
+      if (input.sharedRow && !new RegExp(input.unitPattern).test(valueText)) continue
       // Pick the closest numeric field BEFORE checking its expected value.
       // A wrong value must not make the search climb into another card.
       cards.set(card, { text: actualText, valueMatched: valuePattern.test(valueText), unitMatched: quantityPattern.test(valueText) })

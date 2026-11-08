@@ -71,3 +71,14 @@ it('reads the actual reduction row with a period qualifier and slash-separated q
   expect(observedMetricCard(swapped, { labelPattern, otherLabelPatterns: ['30日费用'], value: '19200', unitPattern: '升' })).toMatchObject({ matched: false })
   expect(observedMetricCard(swapped, { labelPattern, otherLabelPatterns: ['30日费用'], value: '96', unitPattern: '元' })).toMatchObject({ matched: false })
 })
+
+it('reads a shared fee statement separately from a liters-only reduction card and rejects the wrong fee', () => {
+  const labelPattern = '相(?:对|较)(?:全部|全)未修复(?:状态)?减少'
+  const observe = (fee: number) => {
+    document.body.innerHTML = '<section><div><span>相对全部未修复减少</span><b>19,200 升/30日</b></div>'
+      + '<div><span>30日费用</span><b>96元</b></div><div>相较全部未修复，减少 19,200 升 / ' + fee + '.00 元（30日）。</div></section>'
+    return observedMetricCard(document.querySelector('section')!, { labelPattern, otherLabelPatterns: ['30日费用'], value: '96', unitPattern: '元', sharedRow: true })
+  }
+  expect(observe(96)).toMatchObject({ matched: true })
+  expect(observe(95)).toMatchObject({ matched: false, reason: 'value-mismatch' })
+})
