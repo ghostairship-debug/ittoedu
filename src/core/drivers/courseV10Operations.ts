@@ -532,11 +532,13 @@ export function checkComponentExpectations(project: CourseProjectV10, command: C
       const id = expected.path[1]
       const introductions = command.edits.filter((edit): edit is Extract<ComponentEdit, { type: 'definition.set' }> =>
         edit.type === 'definition.set' && edit.definition.id === id)
-      // Independent pages may first introduce the same static builtin together.
-      // Only an identical pure registration is already satisfied; authored
-      // differences, removal and every other captured dependency still conflict.
+      // Independent pages may first introduce the same complete definition.
+      // Inline Source is part of that value; workspace-backed Source has separate
+      // mutable bytes and keeps its original conflict boundary. Only an identical
+      // pure registration is satisfied; updates and other dependencies still conflict.
       if (introductions.length && introductions.every(edit => !edit.sourceOriginId
-        && edit.definition.implementation.kind === 'builtin' && equalComponentValue(actual.value, edit.definition))
+        && (edit.definition.implementation.kind === 'builtin' || !edit.definition.implementation.workspace)
+        && equalComponentValue(actual.value, edit.definition))
         && !command.edits.some(edit => edit.type === 'definition.remove' && edit.definitionId === id)) continue
     }
     if (actual.exists !== expected.exists || actual.exists && !equalComponentValue(actual.value, expected.value)) throw new ComponentOperationConflict(expected.path)
