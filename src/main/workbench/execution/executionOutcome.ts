@@ -5,6 +5,7 @@ import type { DocumentToolGateway } from '../../../core/tools/DocumentToolGatewa
 import { USER_QUESTION_TOOL } from '../../../shared/workbench/userQuestion'
 import { isViewObservationTool } from '../../../shared/workbench/viewObservation'
 import { agentFileMutationNames } from '../../../core/tools/AgentFileTools'
+import { resolveJobArtifactSource } from '../../../core/tools/HostArtifactTools'
 import path from 'node:path'
 import { toolRegistration } from '../../../core/tools/ToolCatalog'
 import { committedFact, contentApplyFact, currentExport, currentSave, exportFact, knownApplication, operationFact, saveFact, serviceToolOutcome, toolFailed } from '../../../core/tools/modelToolResult'
@@ -134,14 +135,47 @@ const pendingJob = (tool: ExecutionToolRecord): PendingJob | null => {
       : delegation ? 'delegation' : 'image', id: data.job,
       ...(tool.call.name === 'local.run' ? { requiresArtifactRead: !!(tool.call.input as { outputs?: string[] })?.outputs?.length } : {}) } : null
 }
+const jobArtifactRecord = (value: unknown): value is Record<string, unknown> =>
+  !!value && typeof value === 'object' && !Array.isArray(value)
+
+/** Derive adoption from the existing owner receipt, never from a mentioned URI
+ * or the parent's claim that it used the child output. */
+function delegationArtifactApplied(input: unknown, result: ToolResult | undefined, pending: PendingJob): boolean {
+  if (pending.kind !== 'delegation' || !jobArtifactRecord(input)) return false
+  const data = result?.kind === 'read' && jobArtifactRecord(result.data) ? result.data : undefined
+  if (Array.isArray(input.operations)) {
+    const outcomes = Array.isArray(data?.operations) ? data.operations : []
+    return input.operations.some((operation, index) =>
+      delegationArtifactApplied(operation, outcomes[index] as ToolResult | undefined, pending))
+  }
+  if (!knownApplication('project.apply', result)) return false
+  if (typeof input.from === 'string') {
+    try {
+      const source = resolveJobArtifactSource(input.from)
+      if (source?.kind === pending.kind && source.job === pending.id) return true
+    } catch { /* A malformed source is not adoption evidence. */ }
+  }
+  const targets = Array.isArray(data?.targets) ? data.targets : undefined
+  const contents = Array.isArray(data?.contents) ? data.contents : undefined
+  if (!Array.isArray(input.pages) || !targets || !contents) return false
+  return input.pages.some((page, index) => {
+    const target = targets[index]
+    if (!jobArtifactRecord(target) || typeof target.surfaceId !== 'string') return false
+    const content = contents.find(value => jobArtifactRecord(value) && value.surfaceId === target.surfaceId)
+    return jobArtifactRecord(content) && delegationArtifactApplied(page, { kind: 'read', data: content }, pending)
+  })
+}
+
 const terminalJobReceipt = (tool: ExecutionToolRecord, pending: PendingJob): boolean => {
-  if (tool.result?.kind !== 'read' || toolFailed(tool.call.name, tool.result)) return false
+  if (tool.state !== 'returned' || tool.result?.kind !== 'read') return false
+  if (tool.call.name === 'project.apply' && delegationArtifactApplied(tool.call.input, tool.result, pending)) return true
+  if (toolFailed(tool.call.name, tool.result)) return false
   const data = tool.result.data as { job?: unknown; jobId?: unknown; kind?: unknown; status?: unknown; terminal?: unknown;
     sourceKind?: unknown; sourceId?: unknown; verifiedBytes?: unknown } | null
-  if (pending.kind === 'delegation' && pending.requiresArtifactRead !== false) return tool.call.name === 'delegate.read' && data?.job === pending.id
-    && data.status === 'read' && data.verifiedBytes === true
   if (tool.call.name === 'artifact.save') return data?.status === 'written' && data.sourceKind === pending.kind
     && typeof data.sourceId === 'string' && data.sourceId.startsWith(`${pending.id}@`)
+  if (pending.kind === 'delegation' && pending.requiresArtifactRead !== false) return tool.call.name === 'delegate.read' && data?.job === pending.id
+    && data.status === 'read' && data.verifiedBytes === true
   if (!data || (data.job ?? data.jobId) !== pending.id) return false
   if (tool.call.name === 'image.status') return pending.kind === 'image' && data.status === 'ready'
   if (tool.call.name !== 'job.wait' && tool.call.name !== 'job.status') return false
