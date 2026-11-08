@@ -16283,11 +16283,21 @@
           "signal": null,
           "finishedAt": "2026-11-08T01:28:46.838Z",
           "log": "output/execution-checkpoints/1794101324085-a45daaaa/command.log"
+        },
+        {
+          "jobId": "1794119720604-91bf7150",
+          "taskId": "LAYOUT-ADOPTION-TYPES-20261108",
+          "label": "测量互动及闭包集成完整类型检查",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-11-08T06:35:45.211Z",
+          "log": "output/execution-checkpoints/1794119720604-91bf7150/command.log"
         }
       ],
       "blockers": [],
       "nextAction": "Review command evidence, then verify the task or continue its next unit.",
-      "updatedAt": "2026-11-08T01:28:46.863Z"
+      "updatedAt": "2026-11-08T06:35:45.246Z"
     },
     "LAYOUT-ADOPTION-CHECK-20261108": {
       "id": "LAYOUT-ADOPTION-CHECK-20261108",
@@ -17169,6 +17179,392 @@
       "blockers": [],
       "nextAction": "Review command evidence, then verify the task or continue its next unit.",
       "updatedAt": "2026-11-08T01:12:25.611Z"
+    },
+    "LAYOUT-NAME-OBSERVATION-20261108": {
+      "id": "LAYOUT-NAME-OBSERVATION-20261108",
+      "status": "verified",
+      "modifiedFiles": [
+        "src/core/projectFiles/componentPlatform/projection.ts",
+        "src/core/projectFiles/componentPlatform/coordinator.ts"
+      ],
+      "changes": [
+        "实际模型目录仍把已命名分组显示为空数据字段；贯通现有instance.name到主内容/容器元数据与page/global结构观察，不改变路径、target或正式作者数据。"
+      ],
+      "tests": [],
+      "blockers": [],
+      "nextAction": "名称观察消费者已贯通并验收；不领取AI稳定效率结论。相关指定重排及图表修复另有独立任务与计量。",
+      "owner": "root",
+      "goalRefs": [
+        "G02",
+        "G05",
+        "G15"
+      ],
+      "evidence": [
+        "output/layout-names-20261108/FINAL_REPORT.md",
+        "output/layout-names-20261108/unit-review.json",
+        "output/layout-names-20261108/build-info.json",
+        "output/layout-adoption-replay-20261108/name-observation-final-umtsFg/evidence.json"
+      ],
+      "updatedAt": "2026-11-08T07:36:15.199Z",
+      "implementationStatus": "verified"
+    },
+    "LAYOUT-NAME-BUILD-20261108": {
+      "id": "LAYOUT-NAME-BUILD-20261108",
+      "status": "in_progress",
+      "modifiedFiles": [],
+      "changes": [],
+      "tests": [
+        {
+          "jobId": "1794119995040-23fa05cd",
+          "taskId": "LAYOUT-NAME-BUILD-20261108",
+          "label": "对象名称观察接力最终source-launch构建",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-11-08T06:40:16.297Z",
+          "log": "output/execution-checkpoints/1794119995040-23fa05cd/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "Review command evidence, then verify the task or continue its next unit.",
+      "updatedAt": "2026-11-08T06:40:16.347Z"
+    },
+    "LAYOUT-NAME-PRODUCT-20261108": {
+      "id": "LAYOUT-NAME-PRODUCT-20261108",
+      "status": "in_progress",
+      "modifiedFiles": [],
+      "changes": [],
+      "tests": [
+        {
+          "jobId": "1794120062189-5d37c274",
+          "taskId": "LAYOUT-NAME-PRODUCT-20261108",
+          "label": "实际Gateway目录及页面结构名称与保存冷开",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-11-08T06:41:35.120Z",
+          "log": "output/execution-checkpoints/1794120062189-5d37c274/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "Review command evidence, then verify the task or continue its next unit.",
+      "updatedAt": "2026-11-08T06:41:35.156Z"
+    },
+    "LAYOUT-NAME-REFLOW-TYPES-20261108": {
+      "id": "LAYOUT-NAME-REFLOW-TYPES-20261108",
+      "status": "in_progress",
+      "modifiedFiles": [],
+      "changes": [],
+      "tests": [
+        {
+          "jobId": "1794120761240-7883582d",
+          "taskId": "LAYOUT-NAME-REFLOW-TYPES-20261108",
+          "label": "业务重排验收器类型检查",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-11-08T06:52:42.076Z",
+          "log": "output/execution-checkpoints/1794120761240-7883582d/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "Review command evidence, then verify the task or continue its next unit.",
+      "updatedAt": "2026-11-08T06:52:42.101Z"
+    },
+    "LAYOUT-NAME-BUSINESS-REFLOW-20261108": {
+      "id": "LAYOUT-NAME-BUSINESS-REFLOW-20261108",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [
+        "指定业务重排412.105秒完成，真实name送达并区分正确对象；原生内容实例及完整业务事实保持，1次非普通组件解组被准确拒绝。",
+        "原候选机械通过但图表轴刻度视觉待修；605共享renderer修复后同一r9保存稿零模型冷热/保存/滚动及root视觉通过，未回填旧T1。",
+        "本次27次frame输入/91几何数值，未采用测量式reflow；不同任务条件不与旧失败链作速度倍率。"
+      ],
+      "tests": [
+        {
+          "jobId": "1794120854505-32fa031d",
+          "taskId": "LAYOUT-NAME-BUSINESS-REFLOW-20261108",
+          "label": "真实模型已命名作品原画幅业务重排与保存冷开",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-11-08T07:01:27.619Z",
+          "log": "output/execution-checkpoints/1794120854505-32fa031d/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "本次指定布局能力收口。剩余效率沿G02/G05/G15保留；下一步仅用本案例离线查既有测量重排的实际采用阻力，不重发本次或历史run。",
+      "owner": "root",
+      "goalRefs": [
+        "G02",
+        "G05",
+        "G15"
+      ],
+      "evidence": [
+        "output/layout-names-20261108/FINAL_REPORT.md",
+        "output/layout-names-20261108/business-reflow-review.json",
+        "output/layout-names-20261108/business-reflow-timing.json",
+        "output/layout-names-20261108/visual-review.json",
+        "output/layout-names-20261108/postfix-author-preservation.json",
+        "output/layout-adoption-20261108/named-business-reflow-LzXPIl/evidence.json",
+        "output/layout-adoption-20261108/chart-ticks-corrected-p8FoDc/evidence.json"
+      ],
+      "updatedAt": "2026-11-08T07:36:15.358Z",
+      "implementationStatus": "verified",
+      "effectStatus": "single-case-capability-only"
+    },
+    "NATIVE-CHART-TICK-DENSITY-20261108": {
+      "id": "NATIVE-CHART-TICK-DENSITY-20261108",
+      "status": "verified",
+      "modifiedFiles": [
+        "src/shared/nativeChartView.ts"
+      ],
+      "changes": [
+        "共享NativeChart View按轴长和当前标签尺寸选择旧刻度子集；不改作者数据、域、字体、plotArea和点/条几何，完整Source同步。",
+        "旧真实Chrome2fail/2pass→新4pass；正常大图5tick保持，相关旧3项通过；最终605构建同一保存稿真实UI/离线冷开/正误/滚动及root画面通过。"
+      ],
+      "tests": [],
+      "blockers": [],
+      "nextAction": "当前刻度重叠真实缺陷修复并验收，无待执行命令；稳定效果未由本任务证明，保留在上级目标。",
+      "owner": "root",
+      "goalRefs": [
+        "G02",
+        "G05",
+        "G15"
+      ],
+      "evidence": [
+        "output/layout-names-20261108/FINAL_REPORT.md",
+        "output/layout-names-20261108/native-chart-tick-summary.json",
+        "output/layout-names-20261108/native-chart-tick-method.json",
+        "output/layout-names-20261108/native-chart-ticks-before.log",
+        "output/layout-names-20261108/native-chart-ticks-after.log",
+        "output/layout-names-20261108/business-reflow-review.json",
+        "output/layout-names-20261108/visual-review.json",
+        "output/layout-names-20261108/postfix-author-preservation.json",
+        "output/layout-names-20261108/build-info-chart-final.json",
+        "output/execution-checkpoints/1794122583801-38a33cae/result.json"
+      ],
+      "updatedAt": "2026-11-08T07:36:15.514Z",
+      "implementationStatus": "verified"
+    },
+    "NATIVE-CHART-SOURCES-20261108": {
+      "id": "NATIVE-CHART-SOURCES-20261108",
+      "status": "in_progress",
+      "modifiedFiles": [],
+      "changes": [],
+      "tests": [
+        {
+          "jobId": "1794122264527-b6ddab44",
+          "taskId": "NATIVE-CHART-SOURCES-20261108",
+          "label": "完整chart Source按共享刻度布局再生成",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-11-08T07:17:45.634Z",
+          "log": "output/execution-checkpoints/1794122264527-b6ddab44/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "Review command evidence, then verify the task or continue its next unit.",
+      "updatedAt": "2026-11-08T07:17:45.652Z"
+    },
+    "NATIVE-CHART-BUILD-20261108": {
+      "id": "NATIVE-CHART-BUILD-20261108",
+      "status": "in_progress",
+      "modifiedFiles": [],
+      "changes": [],
+      "tests": [
+        {
+          "jobId": "1794122406501-61e9185e",
+          "taskId": "NATIVE-CHART-BUILD-20261108",
+          "label": "刻度密度修复后的最终source-launch构建",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-11-08T07:20:22.223Z",
+          "log": "output/execution-checkpoints/1794122406501-61e9185e/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "Review command evidence, then verify the task or continue its next unit.",
+      "updatedAt": "2026-11-08T07:20:22.252Z"
+    },
+    "NATIVE-CHART-RETAINED-20261108": {
+      "id": "NATIVE-CHART-RETAINED-20261108",
+      "status": "in_progress",
+      "modifiedFiles": [],
+      "changes": [],
+      "tests": [
+        {
+          "jobId": "1794122583801-38a33cae",
+          "taskId": "NATIVE-CHART-RETAINED-20261108",
+          "label": "原业务重排保存稿在刻度修复构建零模型保存冷开",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-11-08T07:23:15.440Z",
+          "log": "output/execution-checkpoints/1794122583801-38a33cae/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "Review command evidence, then verify the task or continue its next unit.",
+      "updatedAt": "2026-11-08T07:23:15.470Z"
+    },
+    "PAINTED-PARENT-REFLOW-20261108": {
+      "id": "PAINTED-PARENT-REFLOW-20261108",
+      "status": "verified",
+      "modifiedFiles": [
+        "src/core/course/courseGroupDecoration.ts",
+        "src/core/course/existingObjectLayout.ts",
+        "src/core/tools/ToolCatalog.ts",
+        "src/core/tools/toolSchemas.ts"
+      ],
+      "changes": [
+        "离线审计定位真实r5卡内native reflow被solid border祖先拒绝；Gateway旧正例invalid-operation且measureCalls=0已复现。",
+        "同一边界owner区分保留父级与拆分父绘制：reflow仅跳过自身border/outline项，ungroup/freeGroupBounds默认原守卫、复杂效果/几何/持续布局/CAS不变。",
+        "公开说明修正为文字/公式正文注入、其他仅外框；说明卡内分层重排，无新mode/DSL或强制路线。"
+      ],
+      "tests": [
+        {
+          "kind": "real-browser-gateway-session",
+          "passed": 2,
+          "failed": 0,
+          "originalFailureRetained": true
+        }
+      ],
+      "blockers": [],
+      "nextAction": "已确认描边祖先误拒绝修复。无待执行命令，不以能力恢复推断自然采用/效率；后续仅随新任务或新可归因轨迹继续减少机械输入。",
+      "owner": "root",
+      "goalRefs": [
+        "G02",
+        "G05",
+        "G15"
+      ],
+      "evidence": [
+        "output/layout-names-20261108/FINAL_REPORT.md",
+        "output/layout-names-20261108/measurement-adoption-audit.json",
+        "output/layout-names-20261108/painted-parent-reflow-before.log",
+        "output/layout-names-20261108/painted-parent-reflow-after-acceptance.json",
+        "output/layout-names-20261108/painted-parent-reflow-after.log",
+        "output/layout-names-20261108/painted-parent-review.json",
+        "output/layout-names-20261108/build-info-reflow-final.json"
+      ],
+      "updatedAt": "2026-11-08T08:03:04.288Z",
+      "implementationStatus": "verified"
+    },
+    "PAINTED-PARENT-TYPES-20261108": {
+      "id": "PAINTED-PARENT-TYPES-20261108",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [],
+      "tests": [
+        {
+          "jobId": "1794124599539-b6a8c501",
+          "taskId": "PAINTED-PARENT-TYPES-20261108",
+          "label": "保留父卡描边重排完整类型检查",
+          "status": "failed",
+          "exitCode": 1,
+          "signal": null,
+          "finishedAt": "2026-11-08T07:56:53.704Z",
+          "log": "output/execution-checkpoints/1794124599539-b6a8c501/command.log"
+        },
+        {
+          "jobId": "1794124656812-5c394e23",
+          "taskId": "PAINTED-PARENT-TYPES-20261108",
+          "label": "保留父卡描边重排完整类型检查",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-11-08T07:57:46.926Z",
+          "log": "output/execution-checkpoints/1794124656812-5c394e23/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "已核对实际通过回执。无需重复执行。",
+      "updatedAt": "2026-11-08T08:03:04.448Z",
+      "supportOnly": true,
+      "evidence": [
+        "output/execution-checkpoints/1794124656812-5c394e23/result.json",
+        "output/execution-checkpoints/1794124656812-5c394e23/command.log"
+      ]
+    },
+    "PAINTED-PARENT-CAPABILITIES-GENERATE-20261108": {
+      "id": "PAINTED-PARENT-CAPABILITIES-GENERATE-20261108",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [],
+      "tests": [
+        {
+          "jobId": "1794124695438-4a602018",
+          "taskId": "PAINTED-PARENT-CAPABILITIES-GENERATE-20261108",
+          "label": "同步保父级重排公开工具说明",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-11-08T07:58:16.852Z",
+          "log": "output/execution-checkpoints/1794124695438-4a602018/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "已核对实际通过回执。无需重复执行。",
+      "updatedAt": "2026-11-08T08:03:04.608Z",
+      "supportOnly": true,
+      "evidence": [
+        "output/execution-checkpoints/1794124695438-4a602018/result.json",
+        "output/execution-checkpoints/1794124695438-4a602018/command.log"
+      ]
+    },
+    "PAINTED-PARENT-CAPABILITIES-CHECK-20261108": {
+      "id": "PAINTED-PARENT-CAPABILITIES-CHECK-20261108",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [],
+      "tests": [
+        {
+          "jobId": "1794124716562-98c5cc75",
+          "taskId": "PAINTED-PARENT-CAPABILITIES-CHECK-20261108",
+          "label": "保父级重排能力目录一致性",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-11-08T07:58:37.927Z",
+          "log": "output/execution-checkpoints/1794124716562-98c5cc75/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "已核对实际通过回执。无需重复执行。",
+      "updatedAt": "2026-11-08T08:03:04.772Z",
+      "supportOnly": true,
+      "evidence": [
+        "output/execution-checkpoints/1794124716562-98c5cc75/result.json",
+        "output/execution-checkpoints/1794124716562-98c5cc75/command.log"
+      ]
+    },
+    "PAINTED-PARENT-BUILD-20261108": {
+      "id": "PAINTED-PARENT-BUILD-20261108",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [],
+      "tests": [
+        {
+          "jobId": "1794124738473-59279346",
+          "taskId": "PAINTED-PARENT-BUILD-20261108",
+          "label": "保父级重排修复source-launch构建",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-11-08T07:59:14.064Z",
+          "log": "output/execution-checkpoints/1794124738473-59279346/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "已核对实际通过回执。无需重复执行。",
+      "updatedAt": "2026-11-08T08:03:04.931Z",
+      "supportOnly": true,
+      "evidence": [
+        "output/execution-checkpoints/1794124738473-59279346/result.json",
+        "output/execution-checkpoints/1794124738473-59279346/command.log"
+      ]
     }
   },
   "runs": {
@@ -33232,32 +33628,241 @@
       "exitCode": 0,
       "signal": null,
       "finishedAt": "2026-11-08T01:31:20.184Z"
+    },
+    "1794119720604-91bf7150": {
+      "jobId": "1794119720604-91bf7150",
+      "taskId": "LAYOUT-ADOPTION-TYPES-20261108",
+      "label": "测量互动及闭包集成完整类型检查",
+      "status": "passed",
+      "requestedAt": "2026-11-08T06:35:20.627Z",
+      "specFile": "output/execution-checkpoints/1794119720604-91bf7150/spec.json",
+      "log": "output/execution-checkpoints/1794119720604-91bf7150/command.log",
+      "statusFile": "output/execution-checkpoints/1794119720604-91bf7150/result.json",
+      "supervisorPid": 33184,
+      "childPid": 25360,
+      "startedAt": "2026-11-08T06:35:20.722Z",
+      "lastHeartbeatAt": "2026-11-08T06:35:45.246Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-11-08T06:35:45.211Z"
+    },
+    "1794119995040-23fa05cd": {
+      "jobId": "1794119995040-23fa05cd",
+      "taskId": "LAYOUT-NAME-BUILD-20261108",
+      "label": "对象名称观察接力最终source-launch构建",
+      "status": "passed",
+      "requestedAt": "2026-11-08T06:39:55.065Z",
+      "specFile": "output/execution-checkpoints/1794119995040-23fa05cd/spec.json",
+      "log": "output/execution-checkpoints/1794119995040-23fa05cd/command.log",
+      "statusFile": "output/execution-checkpoints/1794119995040-23fa05cd/result.json",
+      "supervisorPid": 7760,
+      "childPid": 31232,
+      "startedAt": "2026-11-08T06:39:55.161Z",
+      "lastHeartbeatAt": "2026-11-08T06:40:16.347Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-11-08T06:40:16.297Z"
+    },
+    "1794120062189-5d37c274": {
+      "jobId": "1794120062189-5d37c274",
+      "taskId": "LAYOUT-NAME-PRODUCT-20261108",
+      "label": "实际Gateway目录及页面结构名称与保存冷开",
+      "status": "passed",
+      "requestedAt": "2026-11-08T06:41:02.215Z",
+      "specFile": "output/execution-checkpoints/1794120062189-5d37c274/spec.json",
+      "log": "output/execution-checkpoints/1794120062189-5d37c274/command.log",
+      "statusFile": "output/execution-checkpoints/1794120062189-5d37c274/result.json",
+      "supervisorPid": 18436,
+      "childPid": 5096,
+      "startedAt": "2026-11-08T06:41:02.309Z",
+      "lastHeartbeatAt": "2026-11-08T06:41:35.156Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-11-08T06:41:35.120Z"
+    },
+    "1794120761240-7883582d": {
+      "jobId": "1794120761240-7883582d",
+      "taskId": "LAYOUT-NAME-REFLOW-TYPES-20261108",
+      "label": "业务重排验收器类型检查",
+      "status": "passed",
+      "requestedAt": "2026-11-08T06:52:41.264Z",
+      "specFile": "output/execution-checkpoints/1794120761240-7883582d/spec.json",
+      "log": "output/execution-checkpoints/1794120761240-7883582d/command.log",
+      "statusFile": "output/execution-checkpoints/1794120761240-7883582d/result.json",
+      "supervisorPid": 30076,
+      "childPid": 22996,
+      "startedAt": "2026-11-08T06:52:41.362Z",
+      "lastHeartbeatAt": "2026-11-08T06:52:42.101Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-11-08T06:52:42.076Z"
+    },
+    "1794120854505-32fa031d": {
+      "jobId": "1794120854505-32fa031d",
+      "taskId": "LAYOUT-NAME-BUSINESS-REFLOW-20261108",
+      "label": "真实模型已命名作品原画幅业务重排与保存冷开",
+      "status": "passed",
+      "requestedAt": "2026-11-08T06:54:14.529Z",
+      "specFile": "output/execution-checkpoints/1794120854505-32fa031d/spec.json",
+      "log": "output/execution-checkpoints/1794120854505-32fa031d/command.log",
+      "statusFile": "output/execution-checkpoints/1794120854505-32fa031d/result.json",
+      "supervisorPid": 29320,
+      "childPid": 32028,
+      "startedAt": "2026-11-08T06:54:14.624Z",
+      "lastHeartbeatAt": "2026-11-08T07:01:27.650Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-11-08T07:01:27.619Z"
+    },
+    "1794122264527-b6ddab44": {
+      "jobId": "1794122264527-b6ddab44",
+      "taskId": "NATIVE-CHART-SOURCES-20261108",
+      "label": "完整chart Source按共享刻度布局再生成",
+      "status": "passed",
+      "requestedAt": "2026-11-08T07:17:44.553Z",
+      "specFile": "output/execution-checkpoints/1794122264527-b6ddab44/spec.json",
+      "log": "output/execution-checkpoints/1794122264527-b6ddab44/command.log",
+      "statusFile": "output/execution-checkpoints/1794122264527-b6ddab44/result.json",
+      "supervisorPid": 3680,
+      "childPid": 8384,
+      "startedAt": "2026-11-08T07:17:44.644Z",
+      "lastHeartbeatAt": "2026-11-08T07:17:45.651Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-11-08T07:17:45.634Z"
+    },
+    "1794122406501-61e9185e": {
+      "jobId": "1794122406501-61e9185e",
+      "taskId": "NATIVE-CHART-BUILD-20261108",
+      "label": "刻度密度修复后的最终source-launch构建",
+      "status": "passed",
+      "requestedAt": "2026-11-08T07:20:06.525Z",
+      "specFile": "output/execution-checkpoints/1794122406501-61e9185e/spec.json",
+      "log": "output/execution-checkpoints/1794122406501-61e9185e/command.log",
+      "statusFile": "output/execution-checkpoints/1794122406501-61e9185e/result.json",
+      "supervisorPid": 29060,
+      "childPid": 28536,
+      "startedAt": "2026-11-08T07:20:06.618Z",
+      "lastHeartbeatAt": "2026-11-08T07:20:22.252Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-11-08T07:20:22.223Z"
+    },
+    "1794122583801-38a33cae": {
+      "jobId": "1794122583801-38a33cae",
+      "taskId": "NATIVE-CHART-RETAINED-20261108",
+      "label": "原业务重排保存稿在刻度修复构建零模型保存冷开",
+      "status": "passed",
+      "requestedAt": "2026-11-08T07:23:03.827Z",
+      "specFile": "output/execution-checkpoints/1794122583801-38a33cae/spec.json",
+      "log": "output/execution-checkpoints/1794122583801-38a33cae/command.log",
+      "statusFile": "output/execution-checkpoints/1794122583801-38a33cae/result.json",
+      "supervisorPid": 35104,
+      "childPid": 35696,
+      "startedAt": "2026-11-08T07:23:03.922Z",
+      "lastHeartbeatAt": "2026-11-08T07:23:15.470Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-11-08T07:23:15.440Z"
+    },
+    "1794124599539-b6a8c501": {
+      "jobId": "1794124599539-b6a8c501",
+      "taskId": "PAINTED-PARENT-TYPES-20261108",
+      "label": "保留父卡描边重排完整类型检查",
+      "status": "failed",
+      "requestedAt": "2026-11-08T07:56:39.564Z",
+      "specFile": "output/execution-checkpoints/1794124599539-b6a8c501/spec.json",
+      "log": "output/execution-checkpoints/1794124599539-b6a8c501/command.log",
+      "statusFile": "output/execution-checkpoints/1794124599539-b6a8c501/result.json",
+      "supervisorPid": 32936,
+      "childPid": 8212,
+      "startedAt": "2026-11-08T07:56:39.656Z",
+      "lastHeartbeatAt": "2026-11-08T07:56:53.741Z",
+      "exitCode": 1,
+      "signal": null,
+      "finishedAt": "2026-11-08T07:56:53.704Z"
+    },
+    "1794124656812-5c394e23": {
+      "jobId": "1794124656812-5c394e23",
+      "taskId": "PAINTED-PARENT-TYPES-20261108",
+      "label": "保留父卡描边重排完整类型检查",
+      "status": "passed",
+      "requestedAt": "2026-11-08T07:57:36.836Z",
+      "specFile": "output/execution-checkpoints/1794124656812-5c394e23/spec.json",
+      "log": "output/execution-checkpoints/1794124656812-5c394e23/command.log",
+      "statusFile": "output/execution-checkpoints/1794124656812-5c394e23/result.json",
+      "supervisorPid": 31784,
+      "childPid": 18584,
+      "startedAt": "2026-11-08T07:57:36.933Z",
+      "lastHeartbeatAt": "2026-11-08T07:57:46.980Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-11-08T07:57:46.926Z"
+    },
+    "1794124695438-4a602018": {
+      "jobId": "1794124695438-4a602018",
+      "taskId": "PAINTED-PARENT-CAPABILITIES-GENERATE-20261108",
+      "label": "同步保父级重排公开工具说明",
+      "status": "passed",
+      "requestedAt": "2026-11-08T07:58:15.462Z",
+      "specFile": "output/execution-checkpoints/1794124695438-4a602018/spec.json",
+      "log": "output/execution-checkpoints/1794124695438-4a602018/command.log",
+      "statusFile": "output/execution-checkpoints/1794124695438-4a602018/result.json",
+      "supervisorPid": 32480,
+      "childPid": 29728,
+      "startedAt": "2026-11-08T07:58:15.562Z",
+      "lastHeartbeatAt": "2026-11-08T07:58:16.869Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-11-08T07:58:16.852Z"
+    },
+    "1794124716562-98c5cc75": {
+      "jobId": "1794124716562-98c5cc75",
+      "taskId": "PAINTED-PARENT-CAPABILITIES-CHECK-20261108",
+      "label": "保父级重排能力目录一致性",
+      "status": "passed",
+      "requestedAt": "2026-11-08T07:58:36.588Z",
+      "specFile": "output/execution-checkpoints/1794124716562-98c5cc75/spec.json",
+      "log": "output/execution-checkpoints/1794124716562-98c5cc75/command.log",
+      "statusFile": "output/execution-checkpoints/1794124716562-98c5cc75/result.json",
+      "supervisorPid": 25372,
+      "childPid": 29428,
+      "startedAt": "2026-11-08T07:58:36.682Z",
+      "lastHeartbeatAt": "2026-11-08T07:58:37.943Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-11-08T07:58:37.927Z"
+    },
+    "1794124738473-59279346": {
+      "jobId": "1794124738473-59279346",
+      "taskId": "PAINTED-PARENT-BUILD-20261108",
+      "label": "保父级重排修复source-launch构建",
+      "status": "passed",
+      "requestedAt": "2026-11-08T07:58:58.498Z",
+      "specFile": "output/execution-checkpoints/1794124738473-59279346/spec.json",
+      "log": "output/execution-checkpoints/1794124738473-59279346/command.log",
+      "statusFile": "output/execution-checkpoints/1794124738473-59279346/result.json",
+      "supervisorPid": 35464,
+      "childPid": 19348,
+      "startedAt": "2026-11-08T07:58:58.590Z",
+      "lastHeartbeatAt": "2026-11-08T07:59:14.105Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-11-08T07:59:14.064Z"
     }
   },
   "lastSuccessfulOperation": {
-    "taskId": "LAYOUT-ADOPTION-SOFTWARE-FIXES-20261108",
+    "taskId": "PAINTED-PARENT-BUILD-20261108",
     "status": "verified",
-    "at": "2026-11-08T01:36:38.134Z",
+    "at": "2026-11-08T08:03:04.995Z",
     "evidence": [
-      "output/layout-adoption-20261108/FINAL_REPORT.md",
-      "output/layout-adoption-20261108/visual-review.json",
-      "output/layout-adoption-20261108/path-recovery-review.json",
-      "output/execution-checkpoints/1794096029787-e3155aa4/result.json",
-      "output/execution-checkpoints/1794097031578-2b3d0e4d/result.json",
-      "output/execution-checkpoints/1794097082351-7740c051/result.json",
-      "output/execution-checkpoints/1794097084270-7390b4d9/result.json",
-      "output/execution-checkpoints/1794097131745-9c6ebb7e/result.json",
-      "output/layout-adoption-20261108/comparison.json",
-      "output/layout-adoption-20261108/style-transfer-review.json",
-      "output/layout-adoption-20261108/local-edit-evidence-mapping.json",
-      "output/layout-adoption-replay-20261108/author-style-transfer-final-p4bABm/evidence.json",
-      "output/layout-adoption-20261108/measured-style-transfer-final.log",
-      "output/layout-adoption-20261108/measured-style-transfer-metrics.json"
+      "output/execution-checkpoints/1794124738473-59279346/result.json",
+      "output/execution-checkpoints/1794124738473-59279346/command.log"
     ]
   },
   "workspace": {
-    "checkedAt": "2026-11-08T01:36:48.827Z",
-    "head": "c764897b670dbc1062bb582df62544c7fda3e98c",
+    "checkedAt": "2026-11-08T08:03:17.292Z",
+    "head": "375dac37687292189f24d4a6877a4b5de2b782f2",
     "status": [
       " M docs/development-plan/CURRENT_STATUS.md",
       " M docs/development-plan/EXECUTION_CHECKPOINT.json",
@@ -33270,7 +33875,7 @@
       "?? 果铃工作台-AI创作链路与组件体系优化实施方案-2026-11-05.md"
     ]
   },
-  "lastSavedAt": "2026-11-08T01:36:48.899Z",
+  "lastSavedAt": "2026-11-08T08:03:17.361Z",
   "goals": {
     "G01": {
       "id": "G01",
@@ -33926,13 +34531,15 @@
         "taskIds": [
           "AI-SOURCE-EVIDENCE-REVALIDATION-20261105"
         ],
-        "action": "现有短编辑匹配对照已完成并独审；先登记与映射这份证据，不因旧指纹或整体partial重复付费。仍保留首版同质量效果、精确T1和有效并行净收益等原条件，单次22.060→19.137秒不作稳定承诺；仅相关owner变化或新失败触发针对验证。"
+        "action": "本案例离线测量采用审计已完成，保留父卡绘制的solid border/outline误拒绝由375dac376872修复，真实Chrome→Gateway→Session的单History/保存重开及完整类型/能力生成/check/构建通过。实际模型仍未用reflow，412.105秒/27次frame/91数值不改写。当前无新确定根因、无待领取进程/待用户决定项；仅随新业务任务或可归因轨迹推进机械减负，不重发旧run或为确定能力追加付费反事实。精确T1、同质量稳定效果、有效并行及历史未完目标保持原条件。"
       },
       "notes": [
         "初始化依据为2026-11-02主审覆盖核查；历史已验范围保留，新增实现尚未验收。",
         "D4效果核查已结算：首次合格637934ms未达600000；真实局改/人改保全/成本记录完成，但同质量持续改善未证。三页/单对象样本不适用并行，适用条件保留。证据：output/goal-correction-20261102/d4-effects-review-0740.json",
         "2026-11-02本轮直接续接最终审阅：587211ms新题首次合格、旧平均数637934ms同质量记录、围栏1325663ms失败保留；真实局改22193ms及同输入首轮上下文因果通过，原并行不适用分支保留。按现有合同achieved，不宣称普遍SLA。 证据：output/product-goals-20261102/product-final-review.json",
-        "2026-11-08：同人工快照、同提示与等价授权的短编辑匹配对照已独审。首轮上下文、一次目录发现/一次目标扩读、正式提交与完整非目标保全已核；全部工具参数833→411B，首轮上下文与总输入token未缩小。clean快照不替代live未保存人工接手；旧回执压缩消费链独立保留。见output/layout-adoption-20261108/local-edit-evidence-mapping.json。"
+        "2026-11-08：同人工快照、同提示与等价授权的短编辑匹配对照已独审。首轮上下文、一次目录发现/一次目标扩读、正式提交与完整非目标保全已核；全部工具参数833→411B，首轮上下文与总输入token未缩小。clean快照不替代live未保存人工接手；旧回执压缩消费链独立保留。见output/layout-adoption-20261108/local-edit-evidence-mapping.json。",
+        "2026-11-08续进：名称观察接力39995f22已真实送达模型；指定16:9重排412.105秒完成但有1次拒绝，原r9轴tick视觉缺陷由605294dc共享renderer修复，同稿0模型保存冷开/交互/视觉通过，作者project/资源不变。提交至修复冷确认1732.269秒含开发等待，不回填T1。27次frame/91数值、未自然采用测量式reflow，稳定效率不领结论。详见output/layout-names-20261108/FINAL_REPORT.md。",
+        "2026-11-08续进：本案例离线测量采用审计已完成，保留父卡绘制的solid border/outline误拒绝由375dac376872修复，真实Chrome→Gateway→Session的单History/保存重开及完整类型/能力生成/check/构建通过。实际模型仍未用reflow，412.105秒/27次frame/91数值不改写。当前无新确定根因、无待领取进程/待用户决定项；仅随新业务任务或可归因轨迹推进机械减负，不重发旧run或为确定能力追加付费反事实。精确T1、同质量稳定效果、有效并行及历史未完目标保持原条件。 证据output/layout-names-20261108/FINAL_REPORT.md。"
       ],
       "authorizationRef": "果铃工作台-目标偏移审计与开发纠偏方案-2026-11-02.md#五、重新收敛的下一阶段开发任务、优先级与验收条件",
       "contractHash": "1abe6e6b5e2e4bc1296ea6bb11bd6aefa3b43c02bec777daa63b53c2e0264413",
@@ -34888,14 +35495,16 @@
         "taskIds": [
           "AI-SOURCE-EVIDENCE-REVALIDATION-20261105"
         ],
-        "action": "现有短编辑对照已核首轮target/context、必要扩读、正式apply及完整非目标保全，认可本次833→411B机械输入减负。首轮payload/总输入token未下降，clean快照和旧回执压缩消费链的边界保持；不为旧指纹自动付费重验。新测量样式转移已真实浏览器/实际Electron零模型验证，尚无新模型速度结论。"
+        "action": "本案例离线测量采用审计已完成，保留父卡绘制的solid border/outline误拒绝由375dac376872修复，真实Chrome→Gateway→Session的单History/保存重开及完整类型/能力生成/check/构建通过。实际模型仍未用reflow，412.105秒/27次frame/91数值不改写。当前无新确定根因、无待领取进程/待用户决定项；仅随新业务任务或可归因轨迹推进机械减负，不重发旧run或为确定能力追加付费反事实。精确T1、同质量稳定效果、有效并行及历史未完目标保持原条件。"
       },
       "notes": [
         "初始化依据为2026-11-02主审覆盖核查；历史已验范围保留，新增实现尚未验收。",
         "首轮实际选中P2标题、host稳定target、正式text.replace与非目标保全已核；iframe观察与精确历史回读修复均有实际消费者，但不能推定净context/roundtrip/time下降。证据：output/goal-correction-20261102/d4-effects-review-0740.json",
         "2026-11-02本轮直接续接最终审阅：同输入工具63→14、87551→24242字节；实际首轮schema归因4611tokens，按需加载/正式应用/人改非目标保全/保存冷开通过。因果仅限定初始工具载荷。 证据：output/product-goals-20261102/product-final-review.json",
         "2026-11-04：可变工作树中的历史验收源码/测试引用已迁至验收提交 ae808e8e 的逐字节快照；原 SHA、目标内容、断言、review、承诺和状态不变。该证据仍属于原验收源码/包，不代表当前工作树或新包验收。映射见 output/codex-review-20261104/historical-subject-map.json。",
-        "2026-11-08：同人工快照、同提示与等价授权的短编辑匹配对照已独审。首轮上下文、一次目录发现/一次目标扩读、正式提交与完整非目标保全已核；全部工具参数833→411B，首轮上下文与总输入token未缩小。clean快照不替代live未保存人工接手；旧回执压缩消费链独立保留。见output/layout-adoption-20261108/local-edit-evidence-mapping.json。"
+        "2026-11-08：同人工快照、同提示与等价授权的短编辑匹配对照已独审。首轮上下文、一次目录发现/一次目标扩读、正式提交与完整非目标保全已核；全部工具参数833→411B，首轮上下文与总输入token未缩小。clean快照不替代live未保存人工接手；旧回执压缩消费链独立保留。见output/layout-adoption-20261108/local-edit-evidence-mapping.json。",
+        "2026-11-08续进：名称观察接力39995f22已真实送达模型；指定16:9重排412.105秒完成但有1次拒绝，原r9轴tick视觉缺陷由605294dc共享renderer修复，同稿0模型保存冷开/交互/视觉通过，作者project/资源不变。提交至修复冷确认1732.269秒含开发等待，不回填T1。27次frame/91数值、未自然采用测量式reflow，稳定效率不领结论。详见output/layout-names-20261108/FINAL_REPORT.md。",
+        "2026-11-08续进：本案例离线测量采用审计已完成，保留父卡绘制的solid border/outline误拒绝由375dac376872修复，真实Chrome→Gateway→Session的单History/保存重开及完整类型/能力生成/check/构建通过。实际模型仍未用reflow，412.105秒/27次frame/91数值不改写。当前无新确定根因、无待领取进程/待用户决定项；仅随新业务任务或可归因轨迹推进机械减负，不重发旧run或为确定能力追加付费反事实。精确T1、同质量稳定效果、有效并行及历史未完目标保持原条件。 证据output/layout-names-20261108/FINAL_REPORT.md。"
       ],
       "authorizationRef": "果铃工作台-目标偏移审计与开发纠偏方案-2026-11-02.md#五、重新收敛的下一阶段开发任务、优先级与验收条件",
       "contractHash": "cd365be071b32fc4e432ef60766692de617b79314c8a5d0207802f934fa125c7",
@@ -39860,7 +40469,7 @@
         "taskIds": [
           "AI-CREATION-FOLLOWUP-20261105"
         ],
-        "action": "独立新作231.358秒首版、真实保存冷开交互通过；已有源采用84.074秒分列，失败链1644.419秒保留。新测量外层样式投影48599→14282字符已验证，但不代表模型稳定提速。按现有证据和具体新根因续进，保留同质量稳定效果、有效并行净收益及精确T1，不机械扩样或重放旧停止/超时任务。"
+        "action": "本案例离线测量采用审计已完成，保留父卡绘制的solid border/outline误拒绝由375dac376872修复，真实Chrome→Gateway→Session的单History/保存重开及完整类型/能力生成/check/构建通过。实际模型仍未用reflow，412.105秒/27次frame/91数值不改写。当前无新确定根因、无待领取进程/待用户决定项；仅随新业务任务或可归因轨迹推进机械减负，不重发旧run或为确定能力追加付费反事实。精确T1、同质量稳定效果、有效并行及历史未完目标保持原条件。"
       },
       "criteria": [
         {
@@ -39885,13 +40494,15 @@
         "priorReview": "output/office-complete-20261104/finalization/g15-product-review.json"
       },
       "notes": [
-        "2026-11-08进展及未完成效果以output/layout-adoption-20261108/FINAL_REPORT.md为准；阶段/首版成功不替代产品目标达成。"
+        "2026-11-08进展及未完成效果以output/layout-adoption-20261108/FINAL_REPORT.md为准；阶段/首版成功不替代产品目标达成。",
+        "2026-11-08续进：名称观察接力39995f22已真实送达模型；指定16:9重排412.105秒完成但有1次拒绝，原r9轴tick视觉缺陷由605294dc共享renderer修复，同稿0模型保存冷开/交互/视觉通过，作者project/资源不变。提交至修复冷确认1732.269秒含开发等待，不回填T1。27次frame/91数值、未自然采用测量式reflow，稳定效率不领结论。详见output/layout-names-20261108/FINAL_REPORT.md。",
+        "2026-11-08续进：本案例离线测量采用审计已完成，保留父卡绘制的solid border/outline误拒绝由375dac376872修复，真实Chrome→Gateway→Session的单History/保存重开及完整类型/能力生成/check/构建通过。实际模型仍未用reflow，412.105秒/27次frame/91数值不改写。当前无新确定根因、无待领取进程/待用户决定项；仅随新业务任务或可归因轨迹推进机械减负，不重发旧run或为确定能力追加付费反事实。精确T1、同质量稳定效果、有效并行及历史未完目标保持原条件。 证据output/layout-names-20261108/FINAL_REPORT.md。"
       ]
     }
   },
   "goalSetHash": "439b223d46afcabd981d28af3c1377f756d4d7dc7a401f4c7b9530efd3267a84",
   "lastCloseout": {
-    "at": "2026-11-08T01:36:48.827Z",
+    "at": "2026-11-08T08:03:17.292Z",
     "mode": "stage",
     "incompleteGoalIds": [
       "G02",
