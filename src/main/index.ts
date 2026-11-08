@@ -3,7 +3,7 @@ import { configureApplicationStorage } from './applicationIdentity'
 import { launchFileArguments } from './launchFileArguments'
 import { AppState } from './appState'
 import { createMainWindow } from './createWindow'
-import { registerIpcHandlers, unregisterIpcHandlers } from './ipc'
+import { registerIpcHandlers, shutdownDocxPreviews, unregisterIpcHandlers } from './ipc'
 import { startExternalMcpService, externalMcpService, closeExternalMcpService,
   configureHeadlessExternalMcp, bindHeadlessMcpWorkspace } from './workbench/external/externalDesktopService'
 import { installWorkbenchToolServices, disposeHeadlessWorkbenchWorkers } from './workbench/workbenchToolServices'
@@ -107,7 +107,7 @@ function stopHeadlessHost(): Promise<void> {
   return stopping ??= (async () => {
     const execution = await executionDesktopService()
     lifecycle?.recordingState(execution.events.getPendingState())
-    await Promise.all([execution.shutdown(), closeExternalMcpService()])
+    await Promise.all([execution.shutdown(), closeExternalMcpService(), shutdownDocxPreviews()])
     lifecycle?.recordingState(execution.events.getPendingState())
     await execution.events.flushPending()
     const recording = execution.events.getPendingState()

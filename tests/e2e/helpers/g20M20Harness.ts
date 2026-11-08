@@ -106,7 +106,13 @@ export async function closeM20(app: ElectronApplication) {
       if (verify) await verify()
     })
   } catch (error) { if (app.process().exitCode === null) ownerError = error }
-  await app.evaluate(({ app, BrowserWindow }) => { BrowserWindow.getAllWindows().forEach(window => window.destroy()); app.exit(0) }).catch(() => undefined)
+  await app.evaluate(async ({ app, BrowserWindow }) => {
+    const load = process.getBuiltinModule('node:module').createRequire(app.getAppPath() + '/package.json')
+    // Old frozen carriers lack this lifecycle addition; their historical runs
+    // remain valid within scope. Current carriers settle their actual native jobs.
+    await load('./dist-electron/main/ipc.js').shutdownDocxPreviews?.()
+    BrowserWindow.getAllWindows().forEach(window => window.destroy()); app.exit(0)
+  }).catch(() => undefined)
   await app.close().catch(() => undefined)
   if (ownerError) throw ownerError
 }

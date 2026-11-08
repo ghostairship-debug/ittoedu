@@ -327,7 +327,15 @@ let workspaceFileEventGeneration = 0
 let stopExportBuildListeners: (() => void) | undefined
 let frozenDeliveryBuilds: FrozenDocumentExportService | undefined
 const pptxImportJobs = new Map<string, AbortController>()
-const docxPreviewJobs = new Map<string, AbortController>()
+const docxPreviewJobs = new Map<string, { controller: AbortController; settled: Promise<void> }>()
+let docxPreviewsStopping = false
+/** Native Word is a DCOM server, so host exit must await its existing request cleanup. */
+export async function shutdownDocxPreviews(): Promise<void> {
+  docxPreviewsStopping = true
+  const jobs = [...docxPreviewJobs.values()]
+  for (const job of jobs) job.controller.abort(new Error('Word 预览服务正在退出'))
+  await Promise.all(jobs.map(job => job.settled))
+}
 const pdfExportJobs = new Map<string, AbortController>()
 let htmlPreview: HtmlPreviewService | undefined
 let htmlPreviewClosedCleanup: (() => void) | undefined
@@ -670,11 +678,14 @@ export function registerIpcHandlers(context: IpcContext): void {
     code: 'DOCX_PREVIEW_FAILED', title: 'Word 分页预览未完成',
     message: '原件保持不变。', suggestion: '请查看具体原因后重新载入。',
   }, async (event, args) => {
+    if (docxPreviewsStopping) throw new Error('Word 预览服务正在退出')
     const input = docxPreviewRequestSchema.parse(requireSingleArgument(args)), requestId = input.requestId ?? randomUUID()
     const key = `${event.sender.id}:${requestId}`
     if (docxPreviewJobs.has(key)) throw new Error('Word 预览请求编号重复')
     const controller = new AbortController(), destroyed = () => controller.abort(new Error('Word 预览窗口已关闭'))
-    docxPreviewJobs.set(key, controller); event.sender.once('destroyed', destroyed)
+    let settle!: () => void
+    const job = { controller, settled: new Promise<void>(resolve => { settle = resolve }) }
+    docxPreviewJobs.set(key, job); event.sender.once('destroyed', destroyed)
     if (event.sender.isDestroyed()) destroyed()
     try {
       return await readDocxPreview(input, { signal: controller.signal, log: message => {
@@ -685,7 +696,8 @@ export function registerIpcHandlers(context: IpcContext): void {
       throw error
     } finally {
       event.sender.removeListener('destroyed', destroyed)
-      if (docxPreviewJobs.get(key) === controller) docxPreviewJobs.delete(key)
+      if (docxPreviewJobs.get(key) === job) docxPreviewJobs.delete(key)
+      settle()
     }
   })
   registerSafeHandler(IPC_CHANNELS.docxPreviewCancel, context, {
@@ -693,7 +705,7 @@ export function registerIpcHandlers(context: IpcContext): void {
     message: '原件保持不变。', suggestion: '请查看具体原因。',
   }, async (event, args) => {
     const input = docxPreviewCancelSchema.parse(requireSingleArgument(args))
-    docxPreviewJobs.get(`${event.sender.id}:${input.requestId}`)?.abort(new Error('Word 预览已取消'))
+    docxPreviewJobs.get(`${event.sender.id}:${input.requestId}`)?.controller.abort(new Error('Word 预览已取消'))
   })
   registerSafeHandler(IPC_CHANNELS.mediaFiles, context, {
     code: 'MEDIA_FILE_OPERATION_FAILED', title: '媒体文件操作未完成',
@@ -1342,7 +1354,7 @@ export function unregisterIpcHandlers(): void {
   frozenDeliveryBuilds?.dispose(); frozenDeliveryBuilds = undefined
   for (const controller of pptxImportJobs.values()) controller.abort(new Error('PPTX 导入服务已关闭'))
   pptxImportJobs.clear()
-  for (const controller of docxPreviewJobs.values()) controller.abort(new Error('Word 预览服务已关闭'))
+  for (const job of docxPreviewJobs.values()) job.controller.abort(new Error('Word 预览服务已关闭'))
   docxPreviewJobs.clear()
   for (const controller of pdfExportJobs.values()) controller.abort(new Error('PDF 导出服务已关闭'))
   pdfExportJobs.clear()
