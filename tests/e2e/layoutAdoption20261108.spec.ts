@@ -35,6 +35,9 @@ function resourcesJSON(resources: DocumentResources) {
 function inspect(project: CourseProjectV10) {
   expect(project.rootIds).toHaveLength(1)
   const root = project.rootIds[0]; expect(project.instances[root].container?.kind).toBe('slide')
+  const designSize = project.instances[root].container?.designSize
+  expect(designSize, 'one 16:9 slide retains the business format').toBeDefined()
+  expect(designSize!.width / designSize!.height, '16:9, without requiring a particular resolution').toBeCloseTo(16 / 9, 6)
   const ids = new Set<string>()
   const visit = (id: string) => { if (ids.has(id)) return; ids.add(id); project.instances[id]?.childIds?.forEach(visit) }
   visit(root)
@@ -139,9 +142,13 @@ async function pointer(page: Page, found: { frame: Frame; locator: Locator }) {
 test('Layout adoption 20261108: recycling dashboard', async ({}, info) => {
   const retained = process.env.GUOLING_LAYOUT_ADOPTION_RETAINED?.trim()
   const repairFrom = process.env.GUOLING_LAYOUT_ADOPTION_REPAIR_FROM?.trim()
+  const sourceHtml = process.env.GUOLING_LAYOUT_ADOPTION_SOURCE_HTML?.trim()
   if (retained && repairFrom) throw new Error('Select either zero-model posterior or an actual model repair')
+  if (sourceHtml && (retained || repairFrom)) throw new Error('Source adoption is a separate actual model task')
   const repairPrompt = process.env.GUOLING_LAYOUT_ADOPTION_REPAIR_PROMPT?.trim()
-  const modelPrompt = repairFrom ? repairPrompt || '请修复工作空间中已有的“回收观察看板.glx”，不要另建作品。当前主标题仍是Web内容，未满足独立原生可编辑文字的要求；请改为独立原生可编辑标题，避免重复叠印。概览卡片底部说明、测验选项和完整作答反馈有裁切，请调整本页版式，使三类数据、总量、四个选项与作答后的完整解释都清楚可读、可操作，不互相遮挡。保留所有原始数据、虚构标注、题目、正确答案和完整解释内容，表格、图表和测验继续可独立编辑。' : prompt
+  const modelPrompt = repairFrom ? (repairPrompt || '请修复工作空间中已有的“回收观察看板.glx”，不要另建作品。当前主标题仍是Web内容，未满足独立原生可编辑文字的要求；请改为独立原生可编辑标题，避免重复叠印。概览卡片底部说明、测验选项和完整作答反馈有裁切，请调整本页版式，使三类数据、总量、四个选项与作答后的完整解释都清楚可读、可操作，不互相遮挡。保留所有原始数据、虚构标注、题目、正确答案和完整解释内容，表格、图表和测验继续可独立编辑。')
+    + '\n原始任务格式仍是一页16:9；请保留这个比例，不能通过改成长画布掩盖遮挡。可选择适合的16:9分辨率，所有内容与完整反馈仍须清楚易读。' : sourceHtml
+      ? '工作空间“参考设计.html”是已经完成的真实模型设计，请保留该设计，导入为“回收观察看板.glx”的可用首版，不另行重新设计。保持一页16:9，标题、数据表、分组柱状图和测验均为独立可编辑对象，反馈与全部原始内容保留。答对50%后应完整解释8千克到12千克、增加4千克及总体增长率；四个选项可操作。请采用、保存，确认可用后直接交棒。' : prompt
   test.skip(process.platform !== 'win32' || (!retained && process.env.GUOLING_LAYOUT_ADOPTION_REAL !== '1'), 'Explicit real creation or zero-model retained posterior only')
   test.setTimeout(1500000)
   const expectedBuild = process.env.GUOLING_LAYOUT_ADOPTION_EXPECTED_BUILD_ID?.trim(), label = process.env.GUOLING_LAYOUT_ADOPTION_LABEL?.trim()
@@ -151,6 +158,7 @@ test('Layout adoption 20261108: recycling dashboard', async ({}, info) => {
   mkdirSync(workspace); const filename = join(workspace, filenameOnly)
   if (retained) copyFileSync(resolve(retained), filename)
   if (repairFrom) copyFileSync(resolve(repairFrom), filename)
+  if (sourceHtml) copyFileSync(resolve(sourceHtml), join(workspace, '参考设计.html'))
   const posterior = !!retained || process.env.GUOLING_LAYOUT_ADOPTION_COLD === '1'
   const facts: Record<string, any> = { status: 'running', phase: 'launch', directory, workspace, profile, filename, label, prompt: modelPrompt,
     expectedBuildId: expectedBuild, startedAt: Date.now(), runs: [], events: [], screenshots: [], errors: [],
@@ -159,6 +167,7 @@ test('Layout adoption 20261108: recycling dashboard', async ({}, info) => {
     ...(retained ? { retained: resolve(retained), modelCallsThisRun: 0 } : {}) }
   if (repairFrom) facts.repairFrom = resolve(repairFrom)
   if (repairFrom && repairPrompt) facts.explicitRepairGuidance = true
+  if (sourceHtml) facts.sourceAdoption = { path: resolve(sourceHtml), copiedTo: join(workspace, '参考设计.html'), independentlyCreatedThisRun: false }
   const evidence = join(directory, 'evidence.json'), persist = () => json(evidence, facts)
   let app: ElectronApplication | undefined, page: Page | undefined, documentId = '', runId = '', capturing = true
   const editor = () => page!.locator('.course-editor-frame').filter({ visible: true })
@@ -208,6 +217,7 @@ test('Layout adoption 20261108: recycling dashboard', async ({}, info) => {
       ;(window as any).__layoutAdoptionEvents = []
       ;(window as any).__layoutAdoptionOff = window.desktopAPI.execution!.subscribe(event => (window as any).__layoutAdoptionEvents.push({ observedAt: Date.now(), ...event }))
     })
+    if (repairFrom) { documentId = await open(); facts.repairOpenedInUiBeforePrompt = true; persist() }
     if (!retained) {
       facts.modelConfiguration = await configureActualOfficeModel(page!, 'high')
       const assistant = page!.getByRole('region', { name: '创作助手', exact: true })
