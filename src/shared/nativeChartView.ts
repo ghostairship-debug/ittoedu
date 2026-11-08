@@ -189,8 +189,9 @@ export function buildNativeChartView(
     maxVal = chart.style.valueMax !== undefined ? chart.style.valueMax : Math.max(1, ...values)
     if (minVal >= maxVal) maxVal = minVal + 1
   }
-  const valueLabelWidth = Math.max(...Array.from({ length: 5 }, (_, index) =>
-    String(Math.round((minVal + (maxVal - minVal) * index / 4) * 100) / 100).length * fonts.label * 0.65))
+  const valueLabelWidths = Array.from({ length: 5 }, (_, index) =>
+    String(Math.round((minVal + (maxVal - minVal) * index / 4) * 100) / 100).length * fonts.label * 0.65)
+  const valueLabelWidth = Math.max(...valueLabelWidths)
   const valueAxis = 'showValueAxis' in chart.style && chart.style.showValueAxis
   const legendColumnWidth = Math.max(80, fonts.legend * 6 + 18)
 
@@ -340,13 +341,17 @@ export function buildNativeChartView(
   // Cartesian Chart (bar, line, area)
   const valRange = maxVal - minVal
 
-  // Grid lines (4 intervals, 5 lines)
+  // Keep the existing ticks when their labels fit. Compact plots use a subset
+  // of those same values; neither the data domain nor point/bar geometry changes.
   const gridLines: NativeChartGridLineView[] = []
-  const steps = 4
-  for (let i = 0; i <= steps; i++) {
-    const val = minVal + (valRange * i) / steps
+  const tickIndices = !valueAxis ? [0, 1, 2, 3, 4] : [[0, 1, 2, 3, 4], [0, 2, 4], [0, 4]].find(indices => {
+    const spacing = horizontal ? Math.max(...indices.map(index => valueLabelWidths[index]!)) + fonts.label : fonts.label * 1.5
+    return (horizontal ? plotW : plotH) / (indices.length - 1) >= spacing
+  }) ?? [0]
+  for (const i of tickIndices) {
+    const val = minVal + (valRange * i) / 4
     const y = plotY + plotH - (plotH * (val - minVal)) / valRange
-    gridLines.push({ x: plotX + plotW * i / steps, y, value: Math.round(val * 100) / 100 })
+    gridLines.push({ x: plotX + plotW * i / 4, y, value: Math.round(val * 100) / 100 })
   }
 
   // Category slots

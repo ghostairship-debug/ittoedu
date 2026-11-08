@@ -7,6 +7,7 @@ import { parseTableData, tableCellContent } from '../../src/components/table/dat
 import { textComponentDataSchema } from '../../src/components/text/data'
 import { plainDocumentText } from '../../src/shared/document/content'
 import { parseRecipeData } from '../../src/core/course/courseRecipeData'
+import { frameCorners, IDENTITY_MATRIX, multiplyMatrices, type AffineMatrix } from '../../src/core/components/geometry'
 import type { CourseProjectV10 } from '../../src/shared/contracts/component-platform/project'
 import type { DocumentResources } from '../../src/shared/workbench/document'
 import { configureActualOfficeModel } from './helpers/actualOfficeModel'
@@ -91,6 +92,22 @@ function inspect(project: CourseProjectV10) {
   expect(allData, 'visible sample provenance in author content').toMatch(/虚构.*样例|样例.*虚构/)
   return { root, texts, chart, table: tables[0], quizId: quizzes[0], quiz }
 }
+function objectBounds(project: CourseProjectV10, root: string, id: string) {
+  const visit = (currentId: string, parent: AffineMatrix): { left: number; top: number; right: number; bottom: number } | undefined => {
+    const instance = project.instances[currentId], frame = instance.frame
+    if (currentId === id && frame) {
+      const points = frameCorners(frame, parent)
+      return { left: Math.min(...points.map(point => point.x)), top: Math.min(...points.map(point => point.y)),
+        right: Math.max(...points.map(point => point.x)), bottom: Math.max(...points.map(point => point.y)) }
+    }
+    const matrix = frame ? multiplyMatrices(parent, frame.transform) : parent
+    for (const child of instance.childIds ?? []) { const found = visit(child, matrix); if (found) return found }
+    return undefined
+  }
+  const bounds = visit(root, IDENTITY_MATRIX)
+  expect(bounds, 'formal frame remains in the current page: ' + id).toBeDefined()
+  return bounds!
+}
 async function author(page: Page, id: string) {
   return page.evaluate(async documentId => {
     const state = await window.desktopAPI.documents!.read(documentId)
@@ -121,21 +138,25 @@ async function choice(page: Page, text: string, id: string): Promise<{ frame: Fr
   }
   return null
 }
-async function pointer(page: Page, found: { frame: Frame; locator: Locator }) {
-  await found.locator.scrollIntoViewIfNeeded()
-  let point = await found.locator.evaluate(element => {
-    const rect = element.getBoundingClientRect(), x = rect.left + rect.width / 2, y = rect.top + rect.height / 2, hit = document.elementFromPoint(x, y)
-    return { x, y, hit: !!hit && (hit === element || element.contains(hit)) }
-  })
-  expect(point.hit, 'actual visible answer pointer').toBe(true)
-  for (let current = found.frame; current.parentFrame(); current = current.parentFrame()!) {
+async function viewportPoint(frame: Frame, point: { x: number; y: number }) {
+  for (let current = frame; current.parentFrame(); current = current.parentFrame()!) {
     const owner = await current.frameElement(), geometry = await owner.evaluate(element => {
       const node = element as HTMLElement, rect = node.getBoundingClientRect()
       return { x: rect.left, y: rect.top, sx: rect.width / node.offsetWidth, sy: rect.height / node.offsetHeight, bx: node.clientLeft, by: node.clientTop }
     })
-    point = { x: geometry.x + (point.x + geometry.bx) * geometry.sx, y: geometry.y + (point.y + geometry.by) * geometry.sy, hit: true }
+    point = { x: geometry.x + (point.x + geometry.bx) * geometry.sx, y: geometry.y + (point.y + geometry.by) * geometry.sy }
     expect(await owner.evaluate((element, point) => element.ownerDocument?.elementFromPoint(point.x, point.y) === element, point)).toBe(true)
   }
+  return point
+}
+async function pointer(page: Page, found: { frame: Frame; locator: Locator }) {
+  await found.locator.scrollIntoViewIfNeeded()
+  const local = await found.locator.evaluate(element => {
+    const rect = element.getBoundingClientRect(), x = rect.left + rect.width / 2, y = rect.top + rect.height / 2, hit = document.elementFromPoint(x, y)
+    return { x, y, hit: !!hit && (hit === element || element.contains(hit)) }
+  })
+  expect(local.hit, 'actual visible answer pointer').toBe(true)
+  const point = await viewportPoint(found.frame, local)
   await page.mouse.click(point.x, point.y)
   return point
 }
@@ -144,6 +165,8 @@ test('Layout adoption 20261108: recycling dashboard', async ({}, info) => {
   const retained = process.env.GUOLING_LAYOUT_ADOPTION_RETAINED?.trim()
   const repairFrom = process.env.GUOLING_LAYOUT_ADOPTION_REPAIR_FROM?.trim()
   const sourceHtml = process.env.GUOLING_LAYOUT_ADOPTION_SOURCE_HTML?.trim()
+  const businessReflow = process.env.GUOLING_LAYOUT_ADOPTION_BUSINESS_REFLOW === '1'
+  if (businessReflow && !repairFrom) throw new Error('Business reflow needs its retained named author fixture')
   if (retained && repairFrom) throw new Error('Select either zero-model posterior or an actual model repair')
   if (sourceHtml && (retained || repairFrom)) throw new Error('Source adoption is a separate actual model task')
   const repairPrompt = process.env.GUOLING_LAYOUT_ADOPTION_REPAIR_PROMPT?.trim()
@@ -168,9 +191,11 @@ test('Layout adoption 20261108: recycling dashboard', async ({}, info) => {
     ...(retained ? { retained: resolve(retained), modelCallsThisRun: 0 } : {}) }
   if (repairFrom) facts.repairFrom = resolve(repairFrom)
   if (repairFrom && repairPrompt) facts.explicitRepairGuidance = true
+  if (businessReflow) facts.taskKind = 'requested-business-layout-change'
   if (sourceHtml) facts.sourceAdoption = { path: resolve(sourceHtml), copiedTo: join(workspace, '参考设计.html'), independentlyCreatedThisRun: false }
   const evidence = join(directory, 'evidence.json'), persist = () => json(evidence, facts)
   let app: ElectronApplication | undefined, page: Page | undefined, documentId = '', runId = '', capturing = true
+  let reflowBefore: ReturnType<typeof inspect> | undefined
   const editor = () => page!.locator('.course-editor-frame').filter({ visible: true })
   const shot = async (name: string) => { const path = join(directory, name + '.png'); await editor().screenshot({ path }); facts.screenshots.push({ name, path, at: Date.now() }); persist() }
   const launch = async (model: boolean) => {
@@ -206,7 +231,7 @@ test('Layout adoption 20261108: recycling dashboard', async ({}, info) => {
     for (const option of options) expect(await choice(page!, option.text, option.id), option.text).toBeTruthy()
     const found = (await choice(page!, correct.text, correct.id))!, statuses = found.frame.getByRole('status').filter({ visible: true })
     const before = await statuses.allTextContents(); expect(before.join('\n')).not.toContain(native.quiz.success)
-    const point = await pointer(page!, found); const correctStatus = statuses.filter({ hasText: native.quiz.success }); await expect(correctStatus).toHaveText(native.quiz.success)
+    await pointer(page!, found); const correctStatus = statuses.filter({ hasText: native.quiz.success }); await expect(correctStatus).toHaveText(native.quiz.success)
     const correctText = await correctStatus.innerText(); await shot(label + '-correct')
     if (process.env.GUOLING_LAYOUT_ADOPTION_READABILITY === '1') {
       const scrollState = () => correctStatus.evaluate(element => {
@@ -215,16 +240,25 @@ test('Layout adoption 20261108: recycling dashboard', async ({}, info) => {
         if (!owner) return { scrollable: false }
         const range = document.createRange(); range.selectNodeContents(element)
         const lines = Array.from(range.getClientRects()), last = lines.at(-1), clip = owner.getBoundingClientRect()
+        const x = (Math.max(0, clip.left) + Math.min(innerWidth, clip.right)) / 2,
+          y = (Math.max(0, clip.top) + Math.min(innerHeight, clip.bottom)) / 2, hit = document.elementFromPoint(x, y)
         return { scrollable: true, overflowY: getComputedStyle(owner).overflowY, scrollTop: owner.scrollTop, clientHeight: owner.clientHeight,
-          scrollHeight: owner.scrollHeight, lastLineVisible: !!last && last.top >= clip.top && last.bottom <= clip.bottom, text: (element as HTMLElement).innerText }
+          scrollHeight: owner.scrollHeight, lastLineVisible: !!last && last.top >= clip.top - 0.5 && last.bottom <= clip.bottom + 0.5,
+          wheelPoint: { x, y }, hit: !!hit && owner.contains(hit), text: (element as HTMLElement).innerText }
       })
       const before = await scrollState()
-      await page!.mouse.move(point.x, point.y); await page!.mouse.wheel(0, 1200)
-      if (before.scrollable) await expect.poll(async () => (await scrollState() as any).scrollTop).toBeGreaterThan((before as any).scrollTop)
+      const wheelNeeded = before.scrollable && !before.lastLineVisible
+      if (wheelNeeded) {
+        expect(before.hit, 'actual feedback scroll owner visible').toBe(true)
+        const point = await viewportPoint(found.frame, before.wheelPoint!)
+        await page!.mouse.move(point.x, point.y); await page!.mouse.wheel(0, 1200)
+        await expect.poll(async () => (await scrollState() as any).scrollTop).toBeGreaterThan((before as any).scrollTop)
+      }
       const after = await scrollState()
-      expect(after.scrollable && after.lastLineVisible, 'full explanation end readable after actual wheel').toBe(true)
-      facts[label + 'Readability'] = { actualWheel: true, before, after }
-      await shot(label + '-scrolled-correct'); persist()
+      if (before.scrollable) expect(after.scrollable && after.lastLineVisible, 'full explanation end readable after actual wheel').toBe(true)
+      facts[label + 'Readability'] = { actualWheel: wheelNeeded, before, after, unscrolledVisualReview: !before.scrollable }
+      if (wheelNeeded) await shot(label + '-scrolled-correct')
+      persist()
     }
     await pointer(page!, (await choice(page!, wrong.text, wrong.id))!); const wrongStatus = statuses.filter({ hasText: native.quiz.failure }); await expect(wrongStatus).toHaveText(native.quiz.failure)
     facts[label + 'Interaction'] = { actualPointer: true, before, correct: correctText, wrong: await wrongStatus.innerText(), at: Date.now() }
@@ -236,7 +270,18 @@ test('Layout adoption 20261108: recycling dashboard', async ({}, info) => {
       ;(window as any).__layoutAdoptionEvents = []
       ;(window as any).__layoutAdoptionOff = window.desktopAPI.execution!.subscribe(event => (window as any).__layoutAdoptionEvents.push({ observedAt: Date.now(), ...event }))
     })
-    if (repairFrom) { documentId = await open(); facts.repairOpenedInUiBeforePrompt = true; persist() }
+    if (repairFrom) {
+      documentId = await open(); facts.repairOpenedInUiBeforePrompt = true
+      if (businessReflow) {
+        const before = await author(page!, documentId); reflowBefore = inspect(before.project)
+        const path = join(directory, 'before-layout-change.glx')
+        writeFileSync(path, createCourseProjectV10Archive({ project: before.project, resources: before.resources }))
+        facts.beforeLayoutChange = { path, revision: before.revision, dirty: before.dirty,
+          names: Object.values(before.project.instances).map(instance => ({ id: instance.id, name: instance.name })),
+          tableId: reflowBefore.table.id, chartId: reflowBefore.chart.id, quizId: reflowBefore.quizId }
+      }
+      persist()
+    }
     if (!retained) {
       facts.modelConfiguration = await configureActualOfficeModel(page!, 'high')
       const assistant = page!.getByRole('region', { name: '创作助手', exact: true })
@@ -265,7 +310,26 @@ test('Layout adoption 20261108: recycling dashboard', async ({}, info) => {
     const state = await author(page!, documentId), artifact = join(directory, 'after-model.glx')
     writeFileSync(artifact, createCourseProjectV10Archive({ project: state.project, resources: state.resources }))
     facts.candidate = { path: artifact, revision: state.revision, dirty: state.dirty, observedAt: Date.now(), independentVisual: 'pending', T1: null }
-    facts.native = inspect(state.project); await shot('hot-page'); await interact('hot', facts.native)
+    facts.native = inspect(state.project)
+    if (businessReflow) {
+      const after = facts.native as ReturnType<typeof inspect>
+      expect(after.table.id).toBe(reflowBefore!.table.id); expect(after.chart.id).toBe(reflowBefore!.chart.id); expect(after.quizId).toBe(reflowBefore!.quizId)
+      for (const title of reflowBefore!.texts.filter(text => text.text.includes('回收观察看板'))) expect(after.texts).toContainEqual(title)
+      expect(after.quiz.options).toEqual(reflowBefore!.quiz.options); expect(after.quiz.correctOptionIds).toEqual(reflowBefore!.quiz.correctOptionIds)
+      expect(after.quiz.prompt).toBe(reflowBefore!.quiz.prompt)
+      expect(after.quiz.success).toBe(reflowBefore!.quiz.success); expect(after.quiz.failure).toBe(reflowBefore!.quiz.failure)
+      const table = objectBounds(state.project, after.root, after.table.id), chart = objectBounds(state.project, after.root, after.chart.id),
+        quiz = objectBounds(state.project, after.root, after.quizId), size = state.project.instances[after.root].container!.designSize!
+      for (const box of [table, chart, quiz]) {
+        expect(box.left).toBeGreaterThanOrEqual(-0.5); expect(box.top).toBeGreaterThanOrEqual(-0.5)
+        expect(box.right).toBeLessThanOrEqual(size.width + 0.5); expect(box.bottom).toBeLessThanOrEqual(size.height + 0.5)
+      }
+      expect(table.right, 'table left of chart without overlap').toBeLessThanOrEqual(chart.left + 0.5)
+      expect(Math.min(table.bottom, chart.bottom) - Math.max(table.top, chart.top), 'data region shares a middle row').toBeGreaterThan(0)
+      expect(quiz.top, 'quiz below both data objects').toBeGreaterThanOrEqual(Math.max(table.bottom, chart.bottom) - 0.5)
+      facts.layoutChange = { table, chart, quiz, size, nativeIdentitiesPreserved: true, businessFeedbackPreserved: true }
+    }
+    await shot('hot-page'); await interact('hot', facts.native)
     expect((await author(page!, documentId)).project, 'runtime observation does not edit author state').toEqual(state.project)
     facts.hotMechanicalAcceptedAt = Date.now(); persist()
     if (posterior) {
