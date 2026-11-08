@@ -115,8 +115,35 @@ describe('local Word layout runtime boundary', () => {
       expect(profile).toMatch(/Office.Writer\/Content\/Update[^]*?oor:name="Link"[^]*?<value>0<\/value>/)
       return { code: 0, stdout: '', stderr: '' }
     }
-    await expect(createWordPreviewConverter(runtime, { run })({ sourcePath, outputDirectory, profileDirectory, signal }))
-      .resolves.toEqual({ engine: { name: 'LibreOffice', version: '26.2.4.2' } })
+    const nativeConverter = vi.fn(async () => null)
+    await expect(createWordPreviewConverter(runtime, { run, nativeConverter })({ sourcePath, outputDirectory, profileDirectory, signal }))
+      .resolves.toMatchObject({ engine: { name: 'LibreOffice', version: '26.2.4.2' }, notices: [expect.stringContaining('复杂表格')] })
+    expect(nativeConverter).toHaveBeenCalledOnce()
+  })
+
+  it('prefers available native Word without preparing or downloading the compatible runtime', async () => {
+    const directory = await root(), run = vi.fn<typeof runPythonProcess>(), download = vi.fn()
+    const runtime = new WordLayoutRuntime({ directory, download, run })
+    const ensure = vi.spyOn(runtime, 'ensure'), converted = { engine: { name: 'Microsoft Word', version: '16.0' } }
+    const nativeConverter = vi.fn(async () => converted)
+    const input = { sourcePath: path.join(directory, 'document.docx'), outputDirectory: directory, profileDirectory: path.join(directory, 'profile') }
+    await expect(createWordPreviewConverter(runtime, { nativeConverter })(input)).resolves.toBe(converted)
+    expect(nativeConverter).toHaveBeenCalledOnce(); expect(ensure).not.toHaveBeenCalled()
+    expect(run).not.toHaveBeenCalled(); expect(download).not.toHaveBeenCalled()
+    expect(await fs.readdir(directory)).toEqual([])
+  })
+
+  it('preserves native Word conversion failure and cancellation without silently switching renderers', async () => {
+    const directory = await root(), runtime = new WordLayoutRuntime({ directory }), ensure = vi.spyOn(runtime, 'ensure')
+    const input = { sourcePath: path.join(directory, 'document.docx'), outputDirectory: directory, profileDirectory: directory }
+    const nativeConverter = vi.fn(async () => { throw new Error('private/path native failure') })
+    const failure = await createWordPreviewConverter(runtime, { nativeConverter })(input).catch(error => error)
+    expect(failure).toBeInstanceOf(WordPreviewError); expect(failure.code).toBe('conversion')
+    expect(failure.message).not.toContain('private/path')
+    const controller = new AbortController(), reason = new Error('native preview closed')
+    const cancelled = async () => { controller.abort(reason); throw reason }
+    await expect(createWordPreviewConverter(runtime, { nativeConverter: cancelled })({ ...input, signal: controller.signal })).rejects.toBe(reason)
+    expect(ensure).not.toHaveBeenCalled()
   })
 
   it('reports conversion failure without leaking process output and preserves cancellation', async () => {
@@ -125,13 +152,13 @@ describe('local Word layout runtime boundary', () => {
     const runtime = new WordLayoutRuntime({ directory, candidates: ['existing-soffice'], run: async () => success })
     const sourcePath = path.join(directory, 'document.docx'); await fs.writeFile(sourcePath, snapshotDocx())
     const input = { sourcePath, outputDirectory: directory, profileDirectory }
-    const convert = createWordPreviewConverter(runtime, { run: async () => ({ code: 1, stdout: '', stderr: 'private/path secret' }) })
+    const convert = createWordPreviewConverter(runtime, { nativeConverter: null, run: async () => ({ code: 1, stdout: '', stderr: 'private/path secret' }) })
     const failure = await convert(input).catch(error => error)
     expect(failure).toBeInstanceOf(WordPreviewError)
     expect(failure.code).toBe('conversion')
     expect(failure.message).not.toContain('private/path')
     const controller = new AbortController(), reason = new Error('cancel reason')
-    const cancelled = createWordPreviewConverter(runtime, { run: async () => { controller.abort(reason); throw new Error('process ended') } })
+    const cancelled = createWordPreviewConverter(runtime, { nativeConverter: null, run: async () => { controller.abort(reason); throw new Error('process ended') } })
     await expect(cancelled({ ...input, signal: controller.signal })).rejects.toBe(reason)
   })
 

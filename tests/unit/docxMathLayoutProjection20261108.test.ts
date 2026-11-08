@@ -116,7 +116,7 @@ it.each([true, false])('converter uses a service-side projection only when stand
     expect(new Uint8Array(await fs.readFile(sourcePath))).toEqual(source)
     return { code: 0, stdout: '', stderr: '' }
   }
-  await expect(createWordPreviewConverter(runtime, { run })(input)).resolves.toMatchObject({ engine: { name: 'LibreOffice', version: '26.2.4.2' } })
+  await expect(createWordPreviewConverter(runtime, { run, nativeConverter: null })(input)).resolves.toMatchObject({ engine: { name: 'LibreOffice', version: '26.2.4.2' } })
   expect(conversionCalls).toBe(1); expect(input).toEqual(beforeInput)
   expect(new Uint8Array(await fs.readFile(sourcePath))).toEqual(source)
   if (!math) await expect(fs.stat(path.join(directory, 'projection'))).rejects.toMatchObject({ code: 'ENOENT' })

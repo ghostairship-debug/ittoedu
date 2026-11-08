@@ -6,6 +6,7 @@ import { runPythonProcess } from '../compute/nativePythonProcess'
 import type { WordPreviewConverter } from './WordPreviewService'
 import { WordPreviewError, throwWordPreviewError } from './WordPreviewError'
 import { projectDocxDisplayMath } from './docxMathLayoutProjection'
+import { tryNativeWordPreview } from './nativeWordPreview'
 
 // Published by TDF and PortableApps. Standard includes Simplified/Traditional Chinese.
 // https://bn.libreoffice.org/download/portable-versions/
@@ -187,9 +188,16 @@ const PREVIEW_PROFILE = `<?xml version="1.0" encoding="UTF-8"?>
 export function createWordPreviewConverter(runtime: WordLayoutRuntime, options: {
   log?(line: string): void
   run?: typeof runPythonProcess
+  nativeConverter?: typeof tryNativeWordPreview | null
 } = {}): WordPreviewConverter {
   return async input => {
     const signal = input.signal ?? new AbortController().signal
+    signal.throwIfAborted()
+    const native = options.nativeConverter === undefined ? tryNativeWordPreview : options.nativeConverter
+    try {
+      const converted = native && await native(input, { run: options.run, log: options.log })
+      if (converted) return converted
+    } catch { throwWordPreviewError(signal, 'conversion') }
     const info = await runtime.ensure(signal, options.log)
     const userProfile = path.join(input.profileDirectory, 'user')
     await fs.mkdir(userProfile, { recursive: true })
@@ -213,6 +221,8 @@ export function createWordPreviewConverter(runtime: WordLayoutRuntime, options: 
     catch { throwWordPreviewError(signal, 'conversion') }
     signal.throwIfAborted()
     if (result.code !== 0) throw new WordPreviewError('conversion')
-    return { engine: { name: 'LibreOffice', version: info.version } }
+    return { engine: { name: 'LibreOffice', version: info.version }, notices: [
+      '当前使用兼容排版预览；复杂表格、公式等版式可能与 Microsoft Word 存在差异。',
+    ] }
   }
 }
