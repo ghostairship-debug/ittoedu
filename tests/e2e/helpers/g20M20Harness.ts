@@ -14,7 +14,7 @@ export function m20Fixture() {
   return { directory, workspace, profile: join(directory, 'profile') }
 }
 
-export async function launchM20(fixture: ReturnType<typeof m20Fixture>, options?: { visible?: boolean; oauthEffort?: LunaAcceptanceEffort; oauthNativeConcurrency?: LunaAcceptanceConcurrency }) {
+export async function launchM20(fixture: ReturnType<typeof m20Fixture>, options?: { visible?: boolean; oauthEffort?: LunaAcceptanceEffort; oauthNativeConcurrency?: LunaAcceptanceConcurrency; windowTimeoutMs?: number }) {
   const packagedPath = process.env.COURSEWARE_E2E_PACKAGED_EXECUTABLE?.trim()
   const executablePath = packagedPath ? resolve(packagedPath) : undefined
   if (executablePath && !existsSync(executablePath)) throw new Error(`Packaged executable does not exist: ${executablePath}`)
@@ -38,7 +38,7 @@ export async function launchM20(fixture: ReturnType<typeof m20Fixture>, options?
   if (oauth) oauthApplications.add(app)
   let page: Page
   try {
-    page = await app.firstWindow(executablePath ? { timeout: 45_000 } : undefined)
+    page = await app.firstWindow(options?.windowTimeoutMs ? { timeout: options.windowTimeoutMs } : executablePath ? { timeout: 45_000 } : undefined)
     if (executablePath) {
       const identity = await app.evaluate(({ app }) => ({ packaged: app.isPackaged, appPath: app.getAppPath(),
         execPath: process.execPath, cwd: process.cwd(), userData: app.getPath('userData'),

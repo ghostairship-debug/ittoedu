@@ -166,6 +166,9 @@ test('Layout adoption 20261108: recycling dashboard', async ({}, info) => {
   const repairFrom = process.env.GUOLING_LAYOUT_ADOPTION_REPAIR_FROM?.trim()
   const sourceHtml = process.env.GUOLING_LAYOUT_ADOPTION_SOURCE_HTML?.trim()
   const businessReflow = process.env.GUOLING_LAYOUT_ADOPTION_BUSINESS_REFLOW === '1'
+  const chartFirst = process.env.GUOLING_LAYOUT_ADOPTION_CHART_FIRST === '1'
+  const timedHandoff = process.env.GUOLING_LAYOUT_ADOPTION_TIMED_HANDOFF === '1'
+  if (timedHandoff && !businessReflow) throw new Error('Timed handoff uses an existing named business fixture')
   if (businessReflow && !repairFrom) throw new Error('Business reflow needs its retained named author fixture')
   if (retained && repairFrom) throw new Error('Select either zero-model posterior or an actual model repair')
   if (sourceHtml && (retained || repairFrom)) throw new Error('Source adoption is a separate actual model task')
@@ -201,10 +204,12 @@ test('Layout adoption 20261108: recycling dashboard', async ({}, info) => {
   const launch = async (model: boolean) => {
     const previous = process.env.GUOLING_OFFICE_OFFLINE_ACCEPTANCE
     if (model) delete process.env.GUOLING_OFFICE_OFFLINE_ACCEPTANCE; else process.env.GUOLING_OFFICE_OFFLINE_ACCEPTANCE = '1'
-    try { ({ app, page } = await launchM20({ directory, workspace, profile }, { visible: true, ...(model ? { oauthEffort: 'high', oauthNativeConcurrency: 'owner' } : {}) })) }
+    const launchStartedAt = Date.now()
+    try { ({ app, page } = await launchM20({ directory, workspace, profile }, { visible: true, ...(timedHandoff ? { windowTimeoutMs: 90000 } : {}), ...(model ? { oauthEffort: 'high', oauthNativeConcurrency: 'owner' } : {}) })) }
     finally { if (previous === undefined) delete process.env.GUOLING_OFFICE_OFFLINE_ACCEPTANCE; else process.env.GUOLING_OFFICE_OFFLINE_ACCEPTANCE = previous }
     page!.on('pageerror', error => { facts.errors.push({ at: Date.now(), message: error.message }); persist() })
-    const runtime = await identity(app!); expect(runtime.buildInfo.buildId, 'frozen expected build before model call').toBe(expectedBuild); return runtime
+    const runtime = await identity(app!); expect(runtime.buildInfo.buildId, 'frozen expected build before model call').toBe(expectedBuild)
+    ;(facts.launches ??= []).push({ model, startedAt: launchStartedAt, readyAt: Date.now(), pid: runtime.pid }); persist(); return runtime
   }
   const open = async () => {
     await m20Row(page!, filenameOnly).dblclick(); await expect(editor()).toBeVisible({ timeout: 45000 })
@@ -223,6 +228,41 @@ test('Layout adoption 20261108: recycling dashboard', async ({}, info) => {
     facts.requests = facts.runs.flatMap((run: any) => run.requests.map((request: any) => ({ runId: run.runId, ...request })))
     facts.tools = facts.runs.flatMap((run: any) => run.tools.map((tool: any) => ({ runId: run.runId, ...tool })))
     json(join(directory, 'raw-runs.json'), facts.runs); json(join(directory, 'raw-events.json'), facts.events); persist()
+  }
+  const layoutBoxes = (project: CourseProjectV10, native: ReturnType<typeof inspect>) => {
+    const table = objectBounds(project, native.root, native.table.id), chart = objectBounds(project, native.root, native.chart.id),
+      quiz = objectBounds(project, native.root, native.quizId), size = project.instances[native.root].container!.designSize!
+    for (const box of [table, chart, quiz]) {
+      expect(box.left).toBeGreaterThanOrEqual(-0.5); expect(box.top).toBeGreaterThanOrEqual(-0.5)
+      expect(box.right).toBeLessThanOrEqual(size.width + 0.5); expect(box.bottom).toBeLessThanOrEqual(size.height + 0.5)
+    }
+    expect(chartFirst ? chart.right : table.right, 'requested data object order without overlap').toBeLessThanOrEqual((chartFirst ? table.left : chart.left) + 0.5)
+    expect(Math.min(table.bottom, chart.bottom) - Math.max(table.top, chart.top), 'data region shares a middle row').toBeGreaterThan(0)
+    expect(quiz.top, 'quiz below both data objects').toBeGreaterThanOrEqual(Math.max(table.bottom, chart.bottom) - 0.5)
+    return { table, chart, quiz, size }
+  }
+  const observeCandidate = async () => {
+    if (!timedHandoff || !documentId) return
+    const state = await author(page!, documentId)
+    const observations = facts.candidateObservations ??= []
+    if (observations.at(-1)?.revision === state.revision) return
+    const observation: Record<string, any> = { revision: state.revision, authorObservedAt: Date.now(), dirty: state.dirty }
+    observations.push(observation)
+    try {
+      const native = inspect(state.project)
+      observation.layout = layoutBoxes(state.project, native)
+      await editor().evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
+      observation.renderOpportunityAt = Date.now()
+      const name = 'candidate-r' + state.revision
+      await shot(name)
+      const current = await author(page!, documentId)
+      observation.sameRevisionAfterScreenshot = current.revision === state.revision
+      observation.path = join(directory, name + '.glx')
+      writeFileSync(observation.path, createCourseProjectV10Archive({ project: state.project, resources: state.resources }))
+      observation.geometryAndBusinessPassed = true
+      observation.visualQualification = 'pending independent review'
+    } catch (error) { observation.geometryAndBusinessPassed = false; observation.reason = error instanceof Error ? error.message : String(error) }
+    observation.finishedAt = Date.now(); persist()
   }
   const interact = async (label: string, native: ReturnType<typeof inspect>) => {
     const chrome = editor().getByTestId('course-try-run-chrome'); await chrome.getByRole('button', { name: '试运行', exact: true }).click()
@@ -292,6 +332,7 @@ test('Layout adoption 20261108: recycling dashboard', async ({}, info) => {
       facts.runId = runId; persist()
       await expect.poll(async () => {
         await capture(); const run = facts.runs.find((run: any) => run.runId === runId)
+        await observeCandidate()
         facts.progress = { at: Date.now(), status: run?.status, requests: run?.requests.length, tools: run?.tools.length, lastTool: run?.tools.at(-1)?.call.name }; persist()
         return run && terminal.has(run.status) ? run.status : null
       }, { timeout: 1200000, intervals: [1000, 2000] }).not.toBeNull()
@@ -307,7 +348,8 @@ test('Layout adoption 20261108: recycling dashboard', async ({}, info) => {
       expect(run.status, 'retain first failure, no automatic paid replay').toBe('completed')
     }
     expect(existsSync(filename), 'actual model/retained GLX file').toBe(true); facts.phase = 'hot-posterior'; documentId = await open()
-    const state = await author(page!, documentId), artifact = join(directory, 'after-model.glx')
+    let state = await author(page!, documentId)
+    const artifact = join(directory, 'after-model.glx')
     writeFileSync(artifact, createCourseProjectV10Archive({ project: state.project, resources: state.resources }))
     facts.candidate = { path: artifact, revision: state.revision, dirty: state.dirty, observedAt: Date.now(), independentVisual: 'pending', T1: null }
     facts.native = inspect(state.project)
@@ -318,20 +360,71 @@ test('Layout adoption 20261108: recycling dashboard', async ({}, info) => {
       expect(after.quiz.options).toEqual(reflowBefore!.quiz.options); expect(after.quiz.correctOptionIds).toEqual(reflowBefore!.quiz.correctOptionIds)
       expect(after.quiz.prompt).toBe(reflowBefore!.quiz.prompt)
       expect(after.quiz.success).toBe(reflowBefore!.quiz.success); expect(after.quiz.failure).toBe(reflowBefore!.quiz.failure)
-      const table = objectBounds(state.project, after.root, after.table.id), chart = objectBounds(state.project, after.root, after.chart.id),
-        quiz = objectBounds(state.project, after.root, after.quizId), size = state.project.instances[after.root].container!.designSize!
-      for (const box of [table, chart, quiz]) {
-        expect(box.left).toBeGreaterThanOrEqual(-0.5); expect(box.top).toBeGreaterThanOrEqual(-0.5)
-        expect(box.right).toBeLessThanOrEqual(size.width + 0.5); expect(box.bottom).toBeLessThanOrEqual(size.height + 0.5)
-      }
-      expect(table.right, 'table left of chart without overlap').toBeLessThanOrEqual(chart.left + 0.5)
-      expect(Math.min(table.bottom, chart.bottom) - Math.max(table.top, chart.top), 'data region shares a middle row').toBeGreaterThan(0)
-      expect(quiz.top, 'quiz below both data objects').toBeGreaterThanOrEqual(Math.max(table.bottom, chart.bottom) - 0.5)
-      facts.layoutChange = { table, chart, quiz, size, nativeIdentitiesPreserved: true, businessFeedbackPreserved: true }
+      facts.layoutChange = { ...layoutBoxes(state.project, after), nativeIdentitiesPreserved: true, businessFeedbackPreserved: true }
     }
     await shot('hot-page'); await interact('hot', facts.native)
     expect((await author(page!, documentId)).project, 'runtime observation does not edit author state').toEqual(state.project)
     facts.hotMechanicalAcceptedAt = Date.now(); persist()
+    if (timedHandoff) {
+      facts.phase = 'real-ui-handoff'; facts.human = { startedAt: Date.now() }; persist()
+      const before = state, native = facts.native as ReturnType<typeof inspect>, title = native.texts.find(text => text.text.includes('回收观察看板'))!
+      const humanTitle = '回收观察看板 · 人工校订', appended = '按总量计算，不能把各类百分比直接相加。'
+      const diskBefore = openCourseProjectV10Archive(new Uint8Array(readFileSync(filename)))
+      if (await editor().getAttribute('data-editor-mode') !== 'deep') await editor().getByRole('button', { name: '在编辑器中打开', exact: true }).click()
+      await expect(editor()).toHaveAttribute('data-editor-mode', 'deep')
+      await editor().getByTestId('scene-item-' + native.root).click()
+      const node = editor().locator('.canvas-stage--authoring [data-component-instance="' + title.id + '"] [data-text-component-content]').filter({ visible: true }).first()
+      const box = await node.boundingBox(); expect(box).toBeTruthy()
+      await page!.mouse.dblclick(box!.x + Math.min(60, box!.width / 2), box!.y + box!.height / 2)
+      const input = page!.locator('[data-component-professional-editor] [contenteditable="true"]').filter({ visible: true }).first()
+      await expect(input).toBeVisible(); await input.click(); await page!.keyboard.press('Control+a'); await page!.keyboard.insertText(humanTitle); await page!.keyboard.press('Control+Enter')
+      await expect.poll(async () => plainDocumentText(textComponentDataSchema.parse((await author(page!, documentId)).project.instances[title.id].data).content)).toBe(humanTitle)
+      await expect(input).toBeHidden()
+      const edited = await author(page!, documentId), oldFrame = edited.project.instances[title.id].frame!
+      facts.human.textCommittedAt = Date.now()
+      await page!.keyboard.press('Escape'); const moveBox = await node.boundingBox(); expect(moveBox).toBeTruthy()
+      await page!.keyboard.down('Control')
+      try { await page!.mouse.click(moveBox!.x + Math.min(60, moveBox!.width / 2), moveBox!.y + moveBox!.height / 2) } finally { await page!.keyboard.up('Control') }
+      await page!.keyboard.press('Shift+ArrowRight')
+      await expect.poll(async () => (await author(page!, documentId)).project.instances[title.id].frame?.transform[4]).toBe(oldFrame.transform[4] + 10)
+      const human = await author(page!, documentId)
+      expect(human.dirty).toBe(true)
+      expect(openCourseProjectV10Archive(new Uint8Array(readFileSync(filename))).project).toEqual(diskBefore.project)
+      expect(human.project.instances[title.id].frame).toEqual({ ...oldFrame, transform: oldFrame.transform.map((value, index) => index === 4 ? value + 10 : value) })
+      facts.human.completedAt = Date.now(); facts.human.titleId = title.id; facts.human.unsaved = true
+      facts.human.path = join(directory, 'human-unsaved.glx')
+      writeFileSync(facts.human.path, createCourseProjectV10Archive({ project: human.project, resources: human.resources }))
+      await shot('human-unsaved-title')
+      await page!.getByRole('button', { name: '返回工作台', exact: true }).click()
+      const assistant = page!.getByRole('region', { name: '创作助手', exact: true })
+      const localPrompt = '我已在画布把标题改为“' + humanTitle + '”并向右移动，这些人工修改尚未保存。请保留当前标题、位置和其他全部内容、数据、对象与版式。只在这页小测答对反馈原解释末尾追加一句“' + appended + '”，原解释保留。完成这处修改即可交棒。'
+      const oldRunIds = facts.runs.map((run: any) => run.runId)
+      await assistant.getByRole('textbox', { name: '给果铃AI发消息', exact: true }).fill(localPrompt)
+      facts.phase = 'real-precise-local-edit'; facts.local = { prompt: localPrompt, submittedAt: Date.now() }; persist()
+      await assistant.getByRole('button', { name: '发送', exact: true }).click()
+      let localRunId = ''
+      await expect.poll(async () => localRunId = await page!.evaluate(old => (window as any).__layoutAdoptionEvents.find((event: any) => event.runId && !old.includes(event.runId))?.runId ?? '', oldRunIds), { timeout: 45000 }).not.toBe('')
+      facts.local.runId = localRunId; persist()
+      await expect.poll(async () => { await capture(); const run = facts.runs.find((run: any) => run.runId === localRunId); return run && terminal.has(run.status) ? run.status : null }, { timeout: 300000, intervals: [1000, 2000] }).not.toBeNull()
+      await capture()
+      const local = facts.runs.find((run: any) => run.runId === localRunId)
+      expect(local.status).toBe('completed')
+      expect(local.input.selection).toMatchObject({ model: 'gpt-6-luna', parameters: { reasoning: { effort: 'high' } } })
+      state = await author(page!, documentId)
+      const expected = structuredClone(human.project)
+      expect((state.project.instances[native.quizId].data as any).success).toMatch(new RegExp(escaped(native.quiz.success) + '\\s*' + escaped(appended) + '$'))
+      ;(expected.instances[native.quizId].data as any).success = (state.project.instances[native.quizId].data as any).success
+      expect(state.project.revision, 'one successful local apply advances the formal author revision').toBe(human.project.revision + 1)
+      expected.revision = state.project.revision
+      expect(state.project, 'only feedback append, preserving unsaved human title and geometry').toEqual(expected)
+      expect(resourcesJSON(state.resources)).toEqual(resourcesJSON(human.resources))
+      facts.local = { ...facts.local, completedAt: Date.now(), modelWallMs: local.updatedAt - local.createdAt, requests: local.requests.length, tools: local.tools.length,
+        failedTools: local.tools.filter((tool: any) => tool.result?.kind === 'error').length, allNonTargetPreserved: true }
+      facts.native = inspect(state.project)
+      writeFileSync(join(directory, 'after-local-edit.glx'), createCourseProjectV10Archive({ project: state.project, resources: state.resources }))
+      documentId = await open(); await interact('local', facts.native); persist()
+      expect(before.project.instances[title.id].data).not.toEqual(state.project.instances[title.id].data)
+    }
     if (posterior) {
       facts.phase = 'separate-ui-save'; facts.save = { clickedAt: Date.now(), beforeDirty: state.dirty, explicitlyPosterior: true }; persist()
       await editor().getByRole('button', { name: '保存', exact: true }).click(); await expect.poll(async () => (await author(page!, documentId)).dirty).toBe(false)
@@ -353,6 +446,14 @@ test('Layout adoption 20261108: recycling dashboard', async ({}, info) => {
       if (documentId) { const state = await author(page, documentId).catch(() => undefined); if (state) writeFileSync(join(directory, 'failure-author.glx'), createCourseProjectV10Archive({ project: state.project, resources: state.resources })) }
       const run = facts.runs.find((run: any) => run.runId === runId)
       if (run && !terminal.has(run.status)) { facts.cleanupStop = { runId, at: Date.now(), reason: 'test failure, preserve outcome without replay' }; persist(); await page.evaluate(id => window.desktopAPI.execution!.stop(id), runId).catch(() => undefined); await capture().catch(() => undefined) }
+      if (facts.local?.runId) {
+        const local = facts.runs.find((run: any) => run.runId === facts.local.runId)
+        if (local && !terminal.has(local.status)) {
+          facts.local.cleanupStop = { at: Date.now(), reason: 'local acceptance failure; preserve outcome, no paid replay' }; persist()
+          await page.evaluate(id => window.desktopAPI.execution!.stop(id), facts.local.runId).catch(() => undefined)
+          await capture().catch(() => undefined)
+        }
+      }
     }
     throw error
   } finally {
