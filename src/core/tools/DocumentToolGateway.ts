@@ -1487,7 +1487,8 @@ export class DocumentToolGateway implements ToolGateway {
     const captured = cacheKey && this.mutationCaptures.get(cacheKey)
     if (captured && captured.runId === runId && captured.digest === digest) return captured.handles
     const references = new Map<string, CourseAuthoringReference>()
-    const handles = Promise.all(mutations.map(async mutation => {
+    const handles = Promise.all(mutations.map(async (mutation, operationIndex) => {
+      try {
       if (mutation.name === 'object.layout') return this.handle(runId, mutation.input.targets[0])
       if (mutation.name === 'text.replace') {
         const target = mutation.input.target ?? this.run(runId).contentTarget
@@ -1513,6 +1514,22 @@ export class DocumentToolGateway implements ToolGateway {
       const target = this.componentAssetPlacement(snapshot, file).target
       const readOnly = project && this.handles.has(project) ? this.handle(runId, project).readOnly : false
       return this.capturedHandle(runId, snapshot, target, !readOnly && this.canWrite(this.run(runId), current, target), readOnly || undefined)
+      } catch (error) {
+        const diagnostic = this.error(error, mutation)
+        if (diagnostic.kind !== 'error') throw error
+        const details = diagnostic.data && typeof diagnostic.data === 'object' ? diagnostic.data : {}
+        const field = mutation.name === 'object.layout' ? ['targets', 0] : 'target' in mutation.input ? ['target'] : 'path' in mutation.input ? ['path'] : []
+        const supplied = input && typeof input === 'object' ? input as Record<string, unknown> : undefined
+        const operations = supplied?.operations
+        const operation = Array.isArray(operations) ? operations[operationIndex] as { input?: Record<string, unknown> } | undefined : undefined
+        const inheritedTarget = field[0] === 'target' && supplied && Object.hasOwn(supplied, 'target') && !Object.hasOwn(operation?.input ?? {}, 'target')
+        const inputPath = Array.isArray(operations) && !inheritedTarget ? ['operations', operationIndex, 'input', ...field] : field
+        throw new ToolError(diagnostic.code, diagnostic.message, { ...details, operationIndex, tool: mutation.name,
+          ...('target' in mutation.input ? { target: mutation.input.target } : 'path' in mutation.input ? { path: mutation.input.path } : {}),
+          ...(field.length ? { inputField: field.join('.'), inputPath } : {}),
+          phase: 'target-resolution', commit: 'not_committed',
+          hint: '本次尚未提交；请修正这一项的定位字段，保留原补丁和其余项后重试。' })
+      }
     })).then(async handles => {
       for (const [index, mutation] of mutations.entries()) {
         const click = mutation.name === 'object.insert' ? mutation.input.click
