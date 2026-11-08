@@ -12,8 +12,9 @@ import { applyComponentOperation, captureComponentOperation } from '../../src/co
 import { ContentApplyService } from '../../src/main/workbench/contentApply/applyService'
 import { planContentApply } from '../../src/main/workbench/contentApply/application/plan'
 import { typedProfessionalHtmlDraft } from '../../src/main/workbench/contentApply/application/typedProfessionalHtml'
-import type { ComponentFrame, ComponentInstance } from '../../src/shared/contracts/component-platform'
+import type { ComponentFrame, ComponentInstance, JsonValue } from '../../src/shared/contracts/component-platform'
 import { testContainerInstance } from '../helpers/glxWorkFixture'
+import { planCourseElementInsertion } from '../../src/core/course/courseElementInsertPlan'
 
 const table = { rows: [['时段', '人数'], ['上午', '7'], ['下午', '11']], headerRowCount: 1 }
 const chart = { categories: [{ label: '上午' }, { label: '下午' }], series: [{ name: '人数', values: [7, 11] }] }
@@ -40,6 +41,17 @@ function declaration(value: unknown, at = frame(30, 40)): HtmlAssemblyObject {
     children: [], decorations: [], sourceRegions: [], content: { kind: 'element', tagName: 'guoling-native', attributes: {},
       style: {}, pseudoElements: {}, children: [{ kind: 'text', text: JSON.stringify(value) }] } }
 }
+
+it.each<Record<string, JsonValue>>([{ fontSize: 34, bold: true, color: '#123b56', fontFamily: 'Arial' }, { backgroundColor: '#dbeafe' }])('shares explicit native title content and appearance %j without relying on equivalent CSS typography', appearance => {
+  const { project, surfaceId } = fixture(), inputs = { text: '回收观察看板', appearance }
+  const native = planCourseElementInsertion(project, { surfaceId, kind: 'text', options: { text: inputs.text }, appearance: inputs.appearance })
+  const inserted = applyComponentOperation(project, captureComponentOperation(project, native.edits)).instances[native.instanceIds[0]]
+  const object = parseContentObjectSource({ kind: 'objects', objects: [{ builtinKey: 'guoling.text', inputs }] })
+  const html = typedProfessionalHtmlDraft(declaration({ nativeType: 'text', inputs }))
+  expect(html).toMatchObject({ kind: 'native', draft: { definitionId: 'guoling.text', frame: frame(30, 40) } })
+  if (html?.kind !== 'native') throw new Error('Expected an explicit native title')
+  for (const data of [object.objects[0].data, html.draft.data]) expect(data).toEqual(inserted.data)
+})
 
 it.each(['table', 'chart'] as const)('shares %s business input across native insertion, object draft and measured explicit HTML', kind => {
   const { project, surfaceId } = fixture()

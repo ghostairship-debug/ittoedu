@@ -74,7 +74,7 @@
 
 新表在插入时可带 `kind:"table",table:{rows:[["项目","数量"],["甲类","20"]],headerRowCount:1}`；省略 `table` 保留空白表格起点。省略图表 `chart` 或公式 `text` 时仍可得到可编辑的作者示例，但回执明确标记 `contentOrigin:"authoring-example"` 和缺失业务字段；它不是本任务的业务事实，沿该 ACK 补真实内容，不重复插入。对象草稿的同类缺省也给出局部示例诊断。明确替换已有整表内容时，`object.update.properties.data` 或当前 `.data.json` 接受 `{rows:[[...]],headerRowCount?}` 完整可见文字矩阵。软件维护行列/单元格身份，保留对应外观、未变富文与有效合并，也处理已有合成列头；输入覆盖格新正文时只解除相关合并，保内容可见。局部改格继续用 `object.author` 的专业单元格操作或已读专业数据，已有显式身份格式保持有效。
 
-需要把专业对象和其他内容一起装配时，`project.apply` 的对象草稿显式使用 `inputs`，例如 `{"kind":"objects","objects":[{"builtinKey":"guoling.table","inputs":{"table":{"rows":[["项目","数量"],["甲类","20"]],"headerRowCount":1}}}]}`。文字/公式用 `inputs:{text}`，图表用 `inputs:{chart,chartType?}`；与原生插入共用业务规范化。`data` 仍是完整正式数据，不能与 `inputs` 同时提供，也不从任意 `data` 猜短输入。已有 `definitionId` 继续配完整 `data`。typed HTML 的显式 `<guoling-native>` JSON 声明支持 `nativeType:"table"或"chart"或"choice"`，对应 `inputs:{table:…}`、`{chart:…}`、`{choice:…}`；选择题沿相同工厂生成稳定选项身份、Source及依赖，随本次装配一次提交。原有完整table/chart data兼容。普通HTML不被猜成声明，局部不能等价转换时保留原HTML/JSON并诊断。
+需要把专业对象和其他内容一起装配时，`project.apply` 的对象草稿显式使用 `inputs`，例如 `{"kind":"objects","objects":[{"builtinKey":"guoling.table","inputs":{"table":{"rows":[["项目","数量"],["甲类","20"]],"headerRowCount":1}}}]}`。文字/公式用 `inputs:{text}`，图表用 `inputs:{chart,chartType?}`；与原生插入共用业务规范化。`data` 仍是完整正式数据，不能与 `inputs` 同时提供，也不从任意 `data` 猜短输入。已有 `definitionId` 继续配完整 `data`。typed HTML 的显式 `<guoling-native>` JSON 声明支持 `nativeType:"text"或"table"或"chart"或"choice"`，对应 `inputs:{text:…}`、`{table:…}`、`{chart:…}`、`{choice:…}`；文字inputs可带appearance:{fontSize,bold,color}，复用原生文字外观，必须原生的标题不依赖CSS等价猜测；选择题沿相同工厂生成稳定选项身份、Source及依赖，随本次装配一次提交。原有完整table/chart data兼容。普通HTML不被猜成声明，局部不能等价转换时保留原HTML/JSON并诊断。
 
 ### 共同排版的原生组合
 
@@ -85,7 +85,7 @@
   .row { display:grid; grid-template-columns:1fr 1fr; gap:24px }
   guoling-native { display:block; height:260px }
 </style>
-<h2>分类观察</h2>
+<guoling-native aria-label="分类观察标题" style="height:48px"><script type="application/json">{"nativeType":"text","inputs":{"text":"分类观察","appearance":{"fontSize":28,"bold":true,"color":"#18324a"}}}</script></guoling-native>
 <div class="row">
   <guoling-native><script type="application/json">{"nativeType":"table","inputs":{"table":{"rows":[["类别","数量"],["甲","4"],["乙","6"]],"headerRowCount":1}}}</script></guoling-native>
   <guoling-native><script type="application/json">{"nativeType":"chart","inputs":{"chart":{"categories":[{"label":"甲"},{"label":"乙"}],"series":[{"name":"数量","values":[4,6]}]}}}</script></guoling-native>

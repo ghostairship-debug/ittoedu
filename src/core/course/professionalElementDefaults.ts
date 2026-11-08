@@ -2,7 +2,7 @@ import { nanoid } from 'nanoid'
 import type { ComponentDefinition, JsonValue } from '../../shared/contracts/component-platform/project'
 import type { NativeLineGeometry } from '../../shared/contracts/native-v1/types'
 import { TEXT_DEFINITION, FORMULA_DEFINITION } from '../../components/text/adapters'
-import { createTextComponentData, createFormulaComponentData } from '../../components/text/data'
+import { createTextComponentData, createFormulaComponentData, textComponentDataSchema, formulaComponentDataSchema, type TextAppearance } from '../../components/text/data'
 import { SHAPE_DEFINITION, defaultShapeData } from '../../components/shape/authoring'
 import { shapeDataSchema, type ShapeData } from '../../components/shape/data'
 import { TABLE_DEFINITION } from '../../components/table/adapters'
@@ -20,9 +20,16 @@ export interface ProfessionalElementOptions {
   shapeType?: ShapeData['shapeType']
   chartType?: ChartData['chartType']
   text?: string
+  textAppearance?: Partial<TextAppearance>
   table?: TableContentInput
   chart?: ChartCandidateData
   lineGeometry?: NativeLineGeometry
+}
+
+/** Initial native/short-input appearance shares the same visible-background rule. */
+export function initialProfessionalAppearance(kind: string, appearance: Record<string, JsonValue>): Record<string, JsonValue> {
+  return ['text', 'formula', 'chart'].includes(kind) && Object.hasOwn(appearance, 'backgroundColor') && !Object.hasOwn(appearance, 'backgroundOpacity')
+    ? { ...appearance, backgroundOpacity: 1 } : appearance
 }
 
 /** Authoring examples remain useful starting points; they are not supplied business facts. */
@@ -72,6 +79,11 @@ export function prepareProfessionalElement(kind: CourseElementKind, options: Pro
     const chart = createChartData()
     data = options.chart ? replaceChartTableData(chart, chartTableDataSchema.parse(options.chart), nanoid, options.chartType)
       : changeChartType(chart, options.chartType ?? chart.chartType)
+  }
+  if ((kind === 'text' || kind === 'formula') && options.textAppearance) {
+    const current = data as { appearance: TextAppearance }
+    data = (kind === 'text' ? textComponentDataSchema : formulaComponentDataSchema).parse({ ...current,
+      appearance: { ...current.appearance, ...options.textAppearance } })
   }
   return { definition, data: JSON.parse(JSON.stringify(data)) as JsonValue, ...professionalElementDefaultSize(kind, options.origin) }
 }

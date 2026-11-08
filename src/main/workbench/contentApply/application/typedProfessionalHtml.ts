@@ -13,7 +13,7 @@ import { RECIPE_SUPPORT_ID } from '../../../../core/course/courseRecipeRuntimeSo
 
 type ElementContent = Extract<HtmlObjectContent, { kind: 'element' }>
 const nativeDeclaration = z.union([
-  z.object({ nativeType: z.enum(['chart', 'table']), inputs: professionalContentInputsSchema }).strict(),
+  z.object({ nativeType: z.enum(['text', 'chart', 'table']), inputs: professionalContentInputsSchema }).strict(),
   z.object({ nativeType: z.enum(['chart', 'table']), data: z.unknown() }).strict(),
   z.object({ nativeType: z.literal('choice'), inputs: z.object({ choice: choiceInputSchema }).strict() }).strict(),
 ])

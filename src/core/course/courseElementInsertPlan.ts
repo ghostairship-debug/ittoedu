@@ -7,6 +7,7 @@ import { prepareCourseElementEdits, insertionContainer, type CourseInsertionOpti
 import { prepareFlowBodyInsertion } from './courseFlowInsertion'
 import { componentAppearanceEdits } from './componentAppearanceEdits'
 import type { CourseAuthoringReferences } from './courseAuthoringReferences'
+import { initialProfessionalAppearance } from './professionalElementDefaults'
 
 export class CourseInsertionError extends Error {
   constructor(readonly code: 'invalid-target' | 'locked-target', message: string) { super(message) }
@@ -62,9 +63,7 @@ export function planCourseElementInsertion(project: CourseProjectV10, request: C
     if (request.appearance !== undefined) {
       // A supplied initial background is visible unless its opacity is explicitly chosen.
       // Keep transparent insertion defaults and all existing-object edits unchanged.
-      const initialAppearance = ['text', 'formula', 'chart'].includes(request.kind)
-        && Object.hasOwn(request.appearance, 'backgroundColor') && !Object.hasOwn(request.appearance, 'backgroundOpacity')
-        ? { ...request.appearance, backgroundOpacity: 1 } : request.appearance
+      const initialAppearance = initialProfessionalAppearance(request.kind, request.appearance)
       const appearance = componentAppearanceEdits(working, insertedTarget, initialAppearance)
       append(appearance)
       if (appearance.length && request.click) working = applyComponentOperation(working, captureComponentOperation(working, appearance, [], { deferTextRelationships: true }))
