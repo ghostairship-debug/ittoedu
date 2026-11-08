@@ -72,12 +72,17 @@ export function compactToolInputError(error: z.ZodError, call?: Pick<ModelToolCa
     && valueAt(input, field.split('.')) === undefined && /(?:^|\.)(?:slide|sheet|address|range)$/.test(field)
     ? { name: 'office.inspect', input: { path: input.path } } : undefined
   const project = input?.project ?? root?.project
+  const titleExample = tool === 'project.apply' && operationIndex !== undefined && input?.intent === 'surface.title'
+    && typeof input.path === 'string' && typeof input.title === 'string'
+    ? { name: 'project.apply', input: { ...(typeof project === 'string' ? { project } : {}),
+      path: input.path, intent: 'surface.title', title: input.title } } : undefined
   const example = tool === 'project.apply' && operationIndex !== undefined && input?.intent === 'surface.add'
     ? { name: 'project.apply', input: { ...(typeof project === 'string' ? { project } : {}), path: 'pages', intent: 'surface.add',
-      ...(Array.isArray(input.pages) ? { pages: input.pages } : { kind: input.kind ?? 'slide' }) } } : undefined
+      ...(Array.isArray(input.pages) ? { pages: input.pages } : { kind: input.kind ?? 'slide' }) } } : titleExample
   const inputChanges = tool === 'project.apply' && field === 'intent' && input?.intent === 'edits' && Array.isArray(input.edits)
     ? { intent: 'content' } : undefined
   const next = inputChanges ? '保留原path和edits，只将intent改为content或省略；无需改为完整content，也无需重读已确认内容。'
+    : titleExample ? '页面改名单独使用顶层 project.apply，保留原 path 和 title；operations 只修改已有内容路径，不接收 surface.title。无需重新读取已确认目标。'
     : example ? '批量新页使用顶层 path:pages、intent:surface.add 与 pages；operations 只修改已有内容路径。'
     : '按公开字段合同修正本项输入；已确认的目标和内容无需重新读取。'
   const label = `${operationIndex === undefined ? '' : `operations[${operationIndex}] `}${tool ?? '工具'}`

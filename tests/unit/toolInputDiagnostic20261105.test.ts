@@ -32,6 +32,25 @@ it.each([1, 3, 10])('locates an unsupported intent in %i content operations with
   expect(error.message).toContain('insert')
 })
 
+it.each([undefined, 'observed-document'])('relays a rejected batched surface.title to its exact top-level call, project=%s', project => {
+  // Real tools[4] shape in independent-native-text-final-86sCMT: a page rename
+  // was placed beside an HTML insert in the content-only operations array.
+  const title = { path: 'pages', intent: 'surface.title', title: '回收观察看板' }
+  const call = { name: 'project.apply', input: { ...(project ? { project } : {}), operations: [title,
+    { path: 'pages/01-第 1 页.html', intent: 'insert', content: '<div>保留原内容输入</div>' }] } }
+  const original = structuredClone(call)
+  const parsed = projectFileToolSchemas['project.apply'].safeParse(call.input)
+  if (parsed.success) throw new Error('Structure intent must remain rejected by content batch admission')
+  const result = compactToolInputError(parsed.error, call)
+  const example = { name: 'project.apply', input: { ...(project ? { project } : {}), ...title } }
+  expect(result.data).toMatchObject({ operationIndex: 0, tool: 'project.apply', path: 'pages', inputField: 'intent', phase: 'admission',
+    repair: { kind: 'input', example } })
+  expect(result.message).toContain('页面改名单独使用顶层 project.apply')
+  expect(result.data).not.toHaveProperty('read')
+  expect(projectFileToolSchemas['project.apply'].safeParse(example.input).success).toBe(true)
+  expect(call).toEqual(original)
+})
+
 it('keeps related public fields and child identity through a wrapped batch admission error', () => {
   const schema = z.object({ name: z.literal('batch'), input: z.object({ operations: z.array(z.object({
     name: z.literal('object.update'), input: z.object({ target: z.string(), properties: z.object({ opacity: z.number() }).strict(),
