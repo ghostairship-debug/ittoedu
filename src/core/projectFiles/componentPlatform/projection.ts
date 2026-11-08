@@ -70,6 +70,8 @@ export interface ComponentProjectFile {
   contentEditUnavailable?: string
   /** Directory context only. Explicit file reads retain their complete author content. */
   summary?: string
+  /** Current author-assigned object name; observation only, never part of its address. */
+  name?: string
   /** Shared explanations are read once on demand, rather than copied into every file. */
   references?: Array<{ path: string; type: 'reference' }>
   /** Observation-only context; source implementations remain base author content. */
@@ -475,9 +477,11 @@ export function componentProjectFiles(project: CourseProjectV10, resources: Docu
     } else files.push(deferredFile({ path: `${base}.data.json`, kind: 'data', target },
       { content: () => json(instance.data), summary: () => dataSummary(instance.data) }))
     const entry = files[firstFile]!
+    if (instance.name) entry.name = instance.name
     objectEntries.set(id, entry)
     if (instance.container) containerBases.set(instance.id, base)
     if (instance.container) files.push(deferredFile({ path: `${base}.container.json`, kind: 'structure',
+      ...(instance.name ? { name: instance.name } : {}),
       target: { kind: 'container', container: { kind: 'instance', instanceId: id } }, programViewport,
       note: '当前嵌套容器及其直接子对象；可在此 insert 内容，保留容器外的作品与人工布局。' },
       { content: () => json({ title: instance.name, ...instance.container, childIds: instance.childIds ?? [] }) }))
@@ -517,6 +521,7 @@ export function componentProjectFiles(project: CourseProjectV10, resources: Docu
       designSize: surface.designSize, ...(surface.flow ? { flowLayout: surface.flow.layout } : {}), objects: surface.childIds.map((id, order) => {
         const entry = objectEntries.get(id)!
         return { order: order + 1, type: project.definitions[project.instances[id]!.definitionId]!.title ?? project.instances[id]!.definitionId,
+          ...(entry.name ? { name: entry.name } : {}),
           path: entry.path, kind: entry.kind, summary: entry.summary, frame: project.instances[id]!.frame }
       }) }) })
 
@@ -538,7 +543,8 @@ export function componentProjectFiles(project: CourseProjectV10, resources: Docu
     objects(project.global[plane], base, defaultViewport)
     deferredFile(structure, { content: () => json({ plane, objects: project.global[plane].map((id, order) => {
       const entry = objectEntries.get(id)!
-      return { order: order + 1, path: entry.path, kind: entry.kind, summary: entry.summary, frame: project.instances[id]!.frame }
+      return { order: order + 1, ...(entry.name ? { name: entry.name } : {}),
+        path: entry.path, kind: entry.kind, summary: entry.summary, frame: project.instances[id]!.frame }
     }) }) })
   }
   for (const surface of componentContainers(project)) {

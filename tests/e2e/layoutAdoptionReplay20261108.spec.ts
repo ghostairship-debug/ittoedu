@@ -230,8 +230,26 @@ test('Layout adoption replay 20261108: original committed HTML through singleton
     const result = await page!.evaluate(({ runId, input }) => window.g20HostTool({ kind: 'call', runId, call: { name: 'project.apply', input } }), { runId, input })
     facts.gatewayCalls.push({ name: 'project.apply', startedAt, finishedAt: Date.now(), input, result }); persist()
     expect(result).toMatchObject({ kind: 'read', data: { commit: 'committed' } })
+    const after = await author(page!, documentId)
+    facts.native = inspect(after.project)
+    if (process.env.GUOLING_LAYOUT_REPLAY_NAMES === '1') {
+      const directory: any = await page!.evaluate(({ runId, project }) => window.g20HostTool({ kind: 'call', runId,
+        call: { name: 'project.list', input: { project, limit: 100 } } }), { runId, project: handle as string })
+      expect(directory.kind).toBe('read')
+      const named = directory.data.files.filter((file: any) => file.name !== undefined)
+      expect(named.length).toBeGreaterThan(0)
+      const actualNames = new Set(Object.values(after.project.instances).map(instance => instance.name))
+      for (const file of named) expect(actualNames.has(file.name), 'current canonical object name at ' + file.path).toBe(true)
+      const structure: any = await page!.evaluate(({ runId, project, path }) => window.g20HostTool({ kind: 'call', runId,
+        call: { name: 'project.read', input: { project, path, full: true } } }), { runId, project: handle as string, path: pages[0].path })
+      expect(structure.kind).toBe('read')
+      expect(structure.data.complete).toBe(true)
+      const objects = JSON.parse(structure.data.content).objects
+      expect(objects.length).toBeGreaterThan(0)
+      expect(objects.map((object: any) => object.name)).toEqual(after.project.instances[facts.native.root]!.childIds!.map(id => after.project.instances[id]!.name))
+      facts.nameObservation = { named, structure: objects, modelCalls: 0 }; persist()
+    }
     await page!.evaluate(runId => window.g20HostTool({ kind: 'stop', runId }), runId); grantActive = false
-    const after = await author(page!, documentId); facts.native = inspect(after.project)
     const artifact = join(directory, 'after-single-insert.glx'); writeFileSync(artifact, createCourseProjectV10Archive({ project: after.project, resources: after.resources }))
     facts.candidate = { path: artifact, revision: after.revision, dirty: after.dirty, observedAt: Date.now() }; await ui('hot', facts.native)
     expect((await author(page!, documentId)).project).toEqual(after.project)

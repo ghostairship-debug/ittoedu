@@ -158,6 +158,7 @@ function projectAssetContext(snapshot: ComponentProjectSnapshot, file: Component
   return { assets: project.assets, bytes: snapshot.model.resources.assets, ...(references ? { references } : {}) }
 }
 const listedFiles = (files: ComponentProjectFile[]) => files.map(file => ({ path: file.path, type: file.kind,
+  ...(file.name ? { name: file.name } : {}),
   ...layoutContext(file), ...(file.summary ? { summary: file.summary } : {}), ...(file.references ? { references: file.references } : {}), ...(file.note ? { note: file.note } : {}) }))
 
 const fileCaptures = new WeakMap<ComponentProjectSnapshot, Map<string, ComponentProjectFile[]>>()
@@ -1070,6 +1071,7 @@ export class ComponentProjectFileCoordinator {
           return result
         }
         const metadata = { path: file.path, type: file.kind, ...(target ? { target: target.target } : {}), ...layoutContext(file), ...version,
+          ...(file.name ? { name: file.name } : {}),
           ...(file.imports ? { imports: file.imports } : {}),
           ...(file.summary ? { summary: file.summary } : {}), ...(file.references ? { references: file.references } : {}) }
         if (file.content === undefined) return readResult({ ...metadata, mimeType: file.mimeType, byteLength: file.bytes?.byteLength ?? 0 })
