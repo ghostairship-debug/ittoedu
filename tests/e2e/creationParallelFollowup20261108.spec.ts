@@ -503,7 +503,13 @@ test('Creation parallel followup 20261108: selected actual route', async ({}, in
     const expectedBuild = process.env.GUOLING_CREATION_PARALLEL_EXPECTED_BUILD_ID?.trim()
     expect(facts.runtime.buildInfo.buildId).not.toBe('source-unbuilt')
     if (expectedBuild) expect(facts.runtime.buildInfo.buildId).toBe(expectedBuild)
-    if (prior) expect(facts.runtime.buildInfo, 'continuation observes the exact original build').toEqual(prior.runtime.buildInfo)
+    const carrierCheck = process.env.GUOLING_CREATION_PARALLEL_CARRIER_CHECK === '1'
+    if (carrierCheck) {
+      expect(retainedPath, 'carrier check is zero-model retained-artifact verification only').toBeTruthy()
+      expect(expectedBuild, 'a carrier check pins its new build explicitly').toBeTruthy()
+      facts.carrierCheck = { originalBuild: prior.runtime.buildInfo, currentBuild: facts.runtime.buildInfo,
+        boundary: 'Final carrier compatibility only; never a new model timing or matched-route comparison.' }
+    } else if (prior) expect(facts.runtime.buildInfo, 'continuation observes the exact original build').toEqual(prior.runtime.buildInfo)
     if (!retainedPath) {
       facts.modelConfiguration = await configureActualOfficeModel(page!, 'high')
       facts.nativeConcurrencyLimit = await page!.evaluate(async () => (await window.desktopAPI.executionSettings!.read()).profile.nativeConcurrencyLimit)
