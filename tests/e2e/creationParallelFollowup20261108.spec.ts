@@ -119,7 +119,9 @@ async function control(page: Page, kind: 'button' | 'checkbox' | 'input' | 'regi
       if (!await owner.isVisible() || await owner.evaluate(element => element instanceof Element && !!element.closest('.scene-thumbnail'))) { visible = false; break }
     }
     if (!visible) continue
-    const matches = kind === 'input' ? frame.getByLabel(name, { exact: true }) : frame.getByRole(kind, { name, exact: true })
+    const matches = kind === 'input' ? frame.getByLabel(name, { exact: true }) : kind === 'checkbox'
+      ? frame.getByRole('checkbox', { name: new RegExp('^' + name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')) })
+      : frame.getByRole(kind, { name, exact: true })
     for (let i = 0; i < await matches.count(); i++) if (await matches.nth(i).isVisible()
       && !await matches.nth(i).evaluate(element => element instanceof Element && !!element.closest('.scene-thumbnail'))) return { frame, locator: matches.nth(i) }
   }
@@ -229,9 +231,13 @@ async function leakInteraction(page: Page, shot: (suffix: string) => Promise<voi
   const baseline = await expectMetrics(page, '漏损实验结果', { 每日总漏量: '1640', '30日总漏量': '49200', '30日费用': '246' })
   await shot('leak-baseline')
   await click(page, await needControl(page, 'checkbox', '已修复图书馆'))
+  const reducedVolumeLabel = '(?:减少(?:的)?30日漏量|30日(?:减少|节省)(?:的)?漏量|(?:减少|节省)(?:的)?漏量|相对(?:全部|全)未修复减少)'
   const repaired = await expectMetrics(page, '漏损实验结果', { 每日总漏量: '1000', '30日总漏量': '30000', '30日费用': '150',
-    '(?:减少(?:的)?30日漏量|30日(?:减少|节省)(?:的)?漏量|(?:减少|节省)(?:的)?漏量)': '19200',
+    [reducedVolumeLabel]: '19200',
     '(?:减少(?:的)?(?:30日)?费用|30日(?:减少|节省)(?:的)?费用|(?:减少|节省)(?:的)?费用)': '96' })
+  expect(repaired, 'reduced volume remains 19200 liters in the 30-day results context').toMatch(new RegExp(reducedVolumeLabel + '[^0-9]{0,30}19200(?:\\.0+)?升'))
+  expect(repaired, 'the reduction is explicitly in the visible 30-day context').toContain('30日')
+  expect(repaired, 'reduced fee remains 96 yuan').toMatch(/(?:减少(?:的)?(?:30日)?费用|30日(?:减少|节省)(?:的)?费用|(?:减少|节省)(?:的)?费用)[^0-9]{0,30}96(?:\.0+)?元/)
   await shot('leak-repaired')
   // Reset must restore edited inputs as well as repair switches.
   await (await needControl(page, 'input', '图书馆实测流量（升/小时）')).locator.fill('100')
@@ -309,27 +315,61 @@ function collaborationAudit(runs: any[], jobs: any[], events: any[], root: strin
 
 test('Creation parallel followup 20261108: selected actual route', async ({}, info) => {
   const selected = process.env.GUOLING_CREATION_PARALLEL_ROUTE?.trim()
-  test.skip(process.platform !== 'win32' || process.env.GUOLING_CREATION_PARALLEL_REAL !== '1' || !selected,
+  const retainedPath = process.env.GUOLING_CREATION_PARALLEL_RETAINED_EVIDENCE?.trim()
+  test.skip(process.platform !== 'win32' || (!retainedPath && process.env.GUOLING_CREATION_PARALLEL_REAL !== '1') || !selected,
     'Explicit actual-provider opt-in and one selected route are required')
   if (selected !== 'single' && selected !== 'collaborative') throw new Error('GUOLING_CREATION_PARALLEL_ROUTE must be single or collaborative')
   const route: Route = selected
+  const resumePath = process.env.GUOLING_CREATION_PARALLEL_RESUME_EVIDENCE?.trim()
+  const repairPrompt = process.env.GUOLING_CREATION_PARALLEL_REPAIR_PROMPT?.trim()
+  if (retainedPath && (resumePath || repairPrompt)) throw new Error('RETAINED_EVIDENCE is a zero-model observation and cannot be combined with real repair parameters')
+  if (!!resumePath !== !!repairPrompt) throw new Error('An explicit repair requires both RESUME_EVIDENCE and REPAIR_PROMPT; the original task is never resubmitted')
+  const priorPath = retainedPath ?? resumePath
+  const prior = priorPath ? JSON.parse(readFileSync(resolve(priorPath), 'utf8')) : undefined
+  if (prior && prior.route !== route) throw new Error('Repair must retain the original single/collaborative route')
+  const originalCandidate = prior ? openCourseProjectV10Archive(new Uint8Array(readFileSync(prior.finalCandidate.path))) : undefined
+  if (prior) {
+    const disk = openCourseProjectV10Archive(new Uint8Array(readFileSync(prior.filename)))
+    expect(disk.project, 'original saved project must equal its retained candidate before repair').toEqual(originalCandidate!.project)
+    expect(resourceJSON(disk.resources), 'original saved resources must equal its retained candidate before repair').toEqual(resourceJSON(originalCandidate!.resources))
+  }
+  const excludedRunIds = new Set<string>(prior ? [...(prior.repairOf?.excludedRunIds ?? prior.retainedOf?.excludedRunIds ?? []), ...prior.runs.map((run: any) => run.runId)] : [])
+  const originalParent = prior?.runs.find((run: any) => run.runId === prior.rootRunId)
   test.setTimeout(2400000)
   const base = resolve('output/creation-followup-20261108'); mkdirSync(base, { recursive: true })
-  const directory = mkdtempSync(join(base, 'parallel-' + route + '-')), workspace = join(directory, 'workspace'), profile = join(directory, 'profile')
-  mkdirSync(workspace); writeFileSync(join(workspace, sourceName), csv, 'utf8')
-  const filename = join(workspace, outputName), evidence = join(directory, 'evidence.json')
+  const directory = mkdtempSync(join(base, 'parallel-' + route + (retainedPath ? '-posterior-' : prior ? '-repair-' : '-')))
+  const workspace = prior?.workspace ?? join(directory, 'workspace'), profile = prior?.profile ?? join(directory, 'profile')
+  if (!prior) { mkdirSync(workspace); writeFileSync(join(workspace, sourceName), csv, 'utf8') }
+  const filename = prior?.filename ?? join(workspace, outputName), evidence = join(directory, 'evidence.json')
   const facts: Record<string, any> = { status: 'running', route, directory, workspace, profile, filename,
-    businessBrief: parallelFollowupBusinessBrief, prompt: parallelFollowupPrompt(route), model: 'gpt-6-luna', effort: 'high', nativeConcurrency: 'owner-snapshot',
+    businessBrief: prior?.businessBrief ?? parallelFollowupBusinessBrief, prompt: retainedPath ? null : prior ? repairPrompt : parallelFollowupPrompt(route),
+    model: retainedPath ? null : 'gpt-6-luna', effort: retainedPath ? null : 'high', nativeConcurrency: retainedPath ? null : 'owner-snapshot',
     automaticRetry: false, submittedPrompts: 0, startedAt: Date.now(), runs: [], jobs: [], events: [], candidates: [], screenshots: [], errors: [],
     independentAcceptance: { T1: null, T3: null, visual: 'pending independent screenshot review',
       rule: 'Only an independently accepted exact candidate supplies its observed appearance time; run.end is never quality acceptance.' } }
+  if (prior) facts[retainedPath ? 'retainedOf' : 'repairOf'] = { evidencePath: resolve(priorPath!), originalEvidencePreserved: true, status: prior.status, failure: prior.failure ?? null,
+    rootRunId: prior.rootRunId, excludedRunIds: [...excludedRunIds], candidate: prior.finalCandidate, originalAccounting: prior.accounting,
+    originalTiming: prior.timing, originalCollaboration: prior.collaboration, originalRouteAdherence: prior.routeAdherence,
+    originalRuns: prior.runs.map((run: any) => ({ runId: run.runId, delegatedBy: run.delegatedBy, status: run.status, path: join(prior.directory, 'run-' + run.runId + '.json') })),
+    earlierRepair: prior.repairOf ?? prior.retainedOf ?? null, sameWorkspaceAndProfile: true, newDelegationRequested: false,
+    accountingBoundary: retainedPath ? 'Zero-model posterior observation only; its elapsed time is not model repair. Original creation/repair costs and failures remain linked.'
+      : 'This evidence accounts only for the new repair stage. Original parent/child costs and failures remain in the linked evidence and must be accumulated.' }
+  if (retainedPath) {
+    // Preserve provenance by link, without copying prior raw collaboration
+    // receipts into this zero-model stage's observations.
+    delete facts.retainedOf.originalCollaboration
+    delete facts.retainedOf.earlierRepair
+    facts.retainedOf.earlierEvidencePath = prior.repairOf?.evidencePath ?? prior.retainedOf?.evidencePath ?? null
+    facts.zeroModelPosterior = { modelRequests: 0, submittedPrompts: 0, modelCallsPermitted: false, notModelRepair: true }
+    facts.accounting = { tree: totals([]), parent: totals([]), children: totals([]), usageBoundary: 'No model is invoked in this offline posterior observation.' }
+    facts.collaboration = { status: 'not-run-zero-model-posterior', actualChildren: [], jobs: [], delegateAgentCalls: 0 }
+  }
   const persist = () => json(evidence, facts)
   let app: ElectronApplication | undefined, page: Page | undefined, currentRunId = '', collecting = true
   const editor = () => page!.locator('.course-editor-frame').filter({ visible: true })
   const shot = async (name: string) => { const path = join(directory, name + '.png'); await editor().screenshot({ path }); facts.screenshots.push({ name, path, at: Date.now() }); persist() }
-  const launch = async (model: boolean) => {
+  const launch = async (model: boolean, startupKey = model ? 'modelStartup' : 'coldStartup') => {
     const startupStartedAt = Date.now()
-    const startupKey = model ? 'modelStartup' : 'coldStartup'
     facts[startupKey] = { startedAt: startupStartedAt, status: 'starting', modelTimingIncluded: false }; persist()
     const previous = process.env.GUOLING_OFFICE_OFFLINE_ACCEPTANCE
     if (model) delete process.env.GUOLING_OFFICE_OFFLINE_ACCEPTANCE; else process.env.GUOLING_OFFICE_OFFLINE_ACCEPTANCE = '1'
@@ -363,14 +403,23 @@ test('Creation parallel followup 20261108: selected actual route', async ({}, in
       })
       state.__parallelSaveOff = host.subscribeSaves((fact: any) => { state.__parallelSaves.push(fact); fs.appendFileSync(path.join(directory, 'save-events.ndjson'), JSON.stringify(fact) + '\n') })
     }, candidateDirectory)
-    await page!.evaluate(() => {
+    if (!retainedPath) await page!.evaluate(() => {
       const state = window as any; state.__parallelEvents = []
       state.__parallelExecutionOff = window.desktopAPI.execution!.subscribe(event => state.__parallelEvents.push({ observedAt: Date.now(), ...event }))
     })
   }
   const capture = async () => {
     if (!collecting || !app || !page || page.isClosed()) return
-    const events = await page.evaluate(() => (window as any).__parallelEvents ?? [])
+    if (retainedPath) {
+      const observations = await app.evaluate(() => ({ candidates: (globalThis as any).__parallelCandidates ?? [], saves: (globalThis as any).__parallelSaves ?? [], errors: (globalThis as any).__parallelObservationErrors ?? [] }))
+      facts.candidates = observations.candidates; facts.saveEvents = observations.saves; facts.observerErrors = observations.errors
+      // Deliberately do not read old conversations, runs or delegation jobs.
+      // The immutable prior evidence remains the owner of their model costs.
+      persist(); return
+    }
+    const receivedEvents = await page.evaluate(() => (window as any).__parallelEvents ?? [])
+    const events = receivedEvents.filter((event: any) => !excludedRunIds.has(event.runId))
+    facts.excludedPriorEventRunIds = [...new Set(receivedEvents.filter((event: any) => excludedRunIds.has(event.runId)).map((event: any) => event.runId))]
     const ids = new Set<string>([currentRunId, ...facts.runs.map((run: any) => run.runId), ...events.map((event: any) => event.runId)].filter(Boolean))
     // Read the existing durable owner as well as UI events, including jobs that
     // failed before a child started. Recursion preserves all descendant requests.
@@ -421,46 +470,82 @@ test('Creation parallel followup 20261108: selected actual route', async ({}, in
     facts[label] = { native, budget, leak, at: Date.now() }; persist(); return after
   }
   try {
-    persist(); facts.runtime = await launch(true)
+    persist(); facts.runtime = await launch(!retainedPath, retainedPath ? 'posteriorStartup' : 'modelStartup')
     const expectedBuild = process.env.GUOLING_CREATION_PARALLEL_EXPECTED_BUILD_ID?.trim()
     expect(facts.runtime.buildInfo.buildId).not.toBe('source-unbuilt')
     if (expectedBuild) expect(facts.runtime.buildInfo.buildId).toBe(expectedBuild)
-    facts.modelConfiguration = await configureActualOfficeModel(page!, 'high')
-    facts.nativeConcurrencyLimit = await page!.evaluate(async () => (await window.desktopAPI.executionSettings!.read()).profile.nativeConcurrencyLimit)
+    if (prior) expect(facts.runtime.buildInfo, 'continuation observes the exact original build').toEqual(prior.runtime.buildInfo)
+    if (!retainedPath) {
+      facts.modelConfiguration = await configureActualOfficeModel(page!, 'high')
+      facts.nativeConcurrencyLimit = await page!.evaluate(async () => (await window.desktopAPI.executionSettings!.read()).profile.nativeConcurrencyLimit)
+    } else {
+      facts.posteriorSessionOffline = { privateElectronHttpAndHttpsBlocked: true, chromiumOffline: true, ordinaryAppLaunch: true, oauthBootstrapUsed: false }
+      facts.posteriorStartedAt = Date.now()
+      facts.timing = { phase: 'zero-model-posterior-not-model-repair', modelWallMs: 0, modelRequests: 0 }
+    }
     await chooseM20Workspace(app!, page!, workspace); await observe()
     const assistant = page!.getByRole('region', { name: '创作助手', exact: true })
-    await assistant.getByRole('button', { name: /^权限：/ }).click(); await assistant.getByRole('menuitemradio', { name: /^完全访问（工作空间）/ }).click()
-    facts.phase = 'creation'; facts.submissionStartedAt = Date.now(); persist()
-    await assistant.getByRole('textbox', { name: '给果铃AI发消息', exact: true }).fill(facts.prompt)
-    facts.submissionAttemptedAt = Date.now(); facts.submittedPrompts = 1; persist()
-    await assistant.getByRole('button', { name: '发送', exact: true }).click()
-    await expect.poll(async () => currentRunId = await page!.evaluate(() => (window as any).__parallelEvents.find((event: any) => event.runId)?.runId ?? ''), { timeout: 45000 }).not.toBe('')
-    facts.rootRunId = currentRunId; persist()
-    await expect.poll(async () => { await capture(); const run = facts.runs.find((run: any) => run.runId === currentRunId); return run && terminal.has(run.status) ? run.status : null }, { timeout: 1800000, intervals: [1000, 2000] }).not.toBeNull()
-    facts.parentTerminalObservedAt = Date.now(); persist()
-    await expect.poll(async () => {
-      await capture()
-      return facts.runs.every((run: any) => terminal.has(run.status) && run.requests.every((request: any) => request.state !== 'sending')
-        && run.tools.every((tool: any) => !['pending', 'executing'].includes(tool.state))) && facts.jobs.every((job: any) => job.terminal)
-    }, { timeout: 60000, intervals: [500, 1000] }).toBe(true)
-    facts.treeSettledObservedAt = Date.now()
-    const parent = facts.runs.find((run: any) => run.runId === currentRunId)
-    facts.timing = { parentWallMs: parent.updatedAt - parent.createdAt,
-      treeSettledWallMs: Math.max(...facts.runs.map((run: any) => run.updatedAt)) - parent.createdAt,
-      submissionToTreeSettledObservationMs: facts.treeSettledObservedAt - facts.submissionStartedAt,
-      firstCandidateIsNotQualified: true }
-    for (const run of facts.runs) {
-      expect(run.input.selection).toMatchObject({ model: 'gpt-6-luna', parameters: { reasoning: { effort: 'high' } }, connection: { provider: 'openai', protocol: 'chatgpt-responses', auth: { kind: 'oauth' } } })
-      expect(run.requests.every((request: any) => !request.actualModel || /^gpt-6-luna(?:-|$)/.test(request.actualModel))).toBe(true)
+    if (prior && !retainedPath) {
+      expect(readFileSync(join(workspace, sourceName), 'utf8'), 'repair never rewrites the retained CSV').toBe(csv)
+      const id = await open(), before = await author(page!, id)
+      expect(before.project, 'actual reopened author project matches the original candidate before any model repair').toEqual(originalCandidate!.project)
+      expect(resourceJSON(before.resources), 'actual reopened author resources match the original candidate before any model repair').toEqual(resourceJSON(originalCandidate!.resources))
+      facts.repairBefore = { documentId: id, epoch: before.epoch, revision: before.revision, dirty: before.dirty, checkedAt: Date.now() }; persist()
+      for (const [index, root] of before.project.rootIds.entries()) { await go(root); await shot('repair-before-page-' + (index + 1)) }
+      const afterObservation = await author(page!, id)
+      expect(afterObservation.project, 'repair-before screenshots never edit the author project').toEqual(before.project)
+      expect(resourceJSON(afterObservation.resources)).toEqual(resourceJSON(before.resources))
+      const disk = openCourseProjectV10Archive(new Uint8Array(readFileSync(filename)))
+      expect(disk.project).toEqual(originalCandidate!.project); expect(resourceJSON(disk.resources)).toEqual(resourceJSON(originalCandidate!.resources))
+      const back = page!.getByRole('button', { name: '返回工作台', exact: true })
+      if (await back.isVisible()) await back.click()
+      const space = await page!.evaluate(root => window.desktopAPI.execution!.workspace(root), workspace)
+      const conversation = space.conversations.find(conversation => conversation.conversationId === originalParent?.input.conversationId)
+      expect(conversation, 'the original conversation still owns this repair').toBeDefined()
+      const conversationButton = page!.getByRole('navigation', { name: '工作空间会话', exact: true }).getByRole('button', { name: conversation!.title || '新会话', exact: true })
+      await expect(conversationButton).toHaveCount(1); await conversationButton.click(); await expect(conversationButton).toHaveAttribute('aria-current', 'page')
+      facts.repairBefore.conversationId = conversation!.conversationId; facts.repairBefore.screenshotsFinishedAt = Date.now(); persist()
     }
-    // No adoption-count gate is substituted for the actual four-page quality
-    // contract. The independent audit can reject a claimed collaborative route.
-    facts.routeAdherence = { requested: route, actualNativeChildren: facts.runs.length - 1, actualDelegateAgentCalls: facts.collaboration.delegateAgentCalls, status: 'pending audit' }
-    persist(); expect(parent.status, 'failed/partial first attempt is retained without resubmission').toBe('completed')
+    if (!retainedPath) {
+      await assistant.getByRole('button', { name: /^权限：/ }).click(); await assistant.getByRole('menuitemradio', { name: /^完全访问（工作空间）/ }).click()
+      facts.phase = prior ? 'necessary-repair' : 'creation'; facts.submissionStartedAt = Date.now(); persist()
+      await assistant.getByRole('textbox', { name: '给果铃AI发消息', exact: true }).fill(facts.prompt)
+      facts.submissionAttemptedAt = Date.now(); facts.submittedPrompts = 1; persist()
+      await assistant.getByRole('button', { name: '发送', exact: true }).click()
+      await expect.poll(async () => currentRunId = await page!.evaluate(excluded => (window as any).__parallelEvents.find((event: any) => event.runId && !excluded.includes(event.runId))?.runId ?? '', [...excludedRunIds]), { timeout: 45000 }).not.toBe('')
+      facts.rootRunId = currentRunId; persist()
+      await expect.poll(async () => { await capture(); const run = facts.runs.find((run: any) => run.runId === currentRunId); return run && terminal.has(run.status) ? run.status : null }, { timeout: 1800000, intervals: [1000, 2000] }).not.toBeNull()
+      facts.parentTerminalObservedAt = Date.now(); persist()
+      await expect.poll(async () => {
+        await capture()
+        return facts.runs.every((run: any) => terminal.has(run.status) && run.requests.every((request: any) => request.state !== 'sending')
+          && run.tools.every((tool: any) => !['pending', 'executing'].includes(tool.state))) && facts.jobs.every((job: any) => job.terminal)
+      }, { timeout: 60000, intervals: [500, 1000] }).toBe(true)
+      facts.treeSettledObservedAt = Date.now()
+      const parent = facts.runs.find((run: any) => run.runId === currentRunId)
+      if (prior) expect(parent.input.conversationId, 'new necessary repair continues the selected original conversation').toBe(originalParent.input.conversationId)
+      facts.timing = { parentWallMs: parent.updatedAt - parent.createdAt,
+        treeSettledWallMs: Math.max(...facts.runs.map((run: any) => run.updatedAt)) - parent.createdAt,
+        submissionToTreeSettledObservationMs: facts.treeSettledObservedAt - facts.submissionStartedAt,
+        firstCandidateIsNotQualified: true, phase: prior ? 'necessary-repair-only-original-costs-excluded' : 'initial-creation' }
+      for (const run of facts.runs) {
+        expect(run.input.selection).toMatchObject({ model: 'gpt-6-luna', parameters: { reasoning: { effort: 'high' } }, connection: { provider: 'openai', protocol: 'chatgpt-responses', auth: { kind: 'oauth' } } })
+        expect(run.requests.every((request: any) => !request.actualModel || /^gpt-6-luna(?:-|$)/.test(request.actualModel))).toBe(true)
+      }
+      // No adoption-count gate is substituted for the actual four-page quality
+      // contract. The independent audit can reject a claimed collaborative route.
+      facts.routeAdherence = { requested: prior ? 'necessary-repair-without-new-delegation' : route, actualNativeChildren: facts.runs.length - 1, actualDelegateAgentCalls: facts.collaboration.delegateAgentCalls, status: 'pending audit' }
+      persist(); expect(parent.status, 'failed/partial first attempt is retained without resubmission').toBe('completed')
+    }
     expect(readFileSync(join(workspace, sourceName), 'utf8'), 'the actual source CSV remains unchanged').toBe(csv)
     expect(existsSync(filename), 'only the real assistant creates the delivered GLX').toBe(true)
     facts.sourceNote = readFileSync(join(workspace, '来源说明.md'), 'utf8'); expect(facts.sourceNote).toMatch(/虚构/)
     const id = await open(), initial = await author(page!, id)
+    if (retainedPath) {
+      expect(initial.project, 'posterior observes the exact retained project before interacting').toEqual(originalCandidate!.project)
+      expect(resourceJSON(initial.resources), 'posterior observes the exact retained Source/resources before interacting').toEqual(resourceJSON(originalCandidate!.resources))
+      facts.posteriorBefore = { documentId: id, epoch: initial.epoch, revision: initial.revision, dirty: initial.dirty, checkedAt: Date.now() }
+    }
     const candidate = facts.candidates.findLast((candidate: any) => candidate.documentId === id && candidate.epoch === initial.epoch && candidate.revision === initial.revision)
     const candidatePath = join(directory, 'candidate.glx'); writeFileSync(candidatePath, createCourseProjectV10Archive({ project: initial.project, resources: initial.resources }))
     facts.finalCandidate = { path: candidatePath, documentId: id, epoch: initial.epoch, revision: initial.revision,
@@ -480,7 +565,8 @@ test('Creation parallel followup 20261108: selected actual route', async ({}, in
     expect(cold.dirty).toBe(false); expect(cold.project).toEqual(saved.project); expect(resourceJSON(cold.resources)).toEqual(resourceJSON(saved.resources))
     await exercise(coldId, 'cold'); facts.coldMechanicalPassedAt = Date.now()
     facts.status = 'same-quality-mechanical-pass-visual-and-collaboration-audit-pending'; facts.phase = 'complete'
-    facts.timing.submissionToMechanicalAcceptanceMs = facts.coldMechanicalPassedAt - facts.submissionStartedAt
+    if (retainedPath) facts.timing.posteriorToMechanicalAcceptanceMs = facts.coldMechanicalPassedAt - facts.posteriorStartedAt
+    else facts.timing.submissionToMechanicalAcceptanceMs = facts.coldMechanicalPassedAt - facts.submissionStartedAt
   } catch (error) {
     facts.status = 'failed'; facts.failure = error instanceof Error ? error.stack ?? error.message : String(error)
     await capture().catch(() => undefined)
