@@ -913,13 +913,17 @@ export class ComponentProjectFileCoordinator {
   /** New-page identities stay inside the existing sequential candidate batch. */
   private async addSurfaceDrafts(runId: string, operationId: string, requestDigest: string,
     baseline: ComponentProjectSnapshot, request: Extract<SurfaceApplyRequest, { intent: 'surface.add' }>,
-    drafts: { content?: string; from?: string; region?: ComponentFrame }[]): Promise<ContentApplyResult> {
+    drafts: { content?: string; from?: string; region?: ComponentFrame }[]): Promise<ContentApplyResult & {
+      draftResults: { surfaceId: string; result: ContentApplyResult }[]
+    }> {
     if (!this.host.applyBatch) throw new Error('当前宿主没有同批工程内容规划服务。')
     let surfaceIds: string[] = []
+    const draftIndices: number[] = []
     const operations: ComponentProjectFileBatchItem[] = [{ baseline, request,
       acknowledge: command => { surfaceIds = command.edits.flatMap(edit => edit.type === 'surface.insert' ? [edit.surface.id] : []) } }]
     for (const [index, draft] of drafts.entries()) {
       if (draft.content === undefined && draft.from === undefined) continue
+      draftIndices.push(index)
       operations.push({ baseline, request: { intent: 'canonical', edits: [] }, candidateTarget: true,
         reprepare: async candidate => {
           const surfaceId = surfaceIds[index]
@@ -940,6 +944,7 @@ export class ComponentProjectFileCoordinator {
     const results = await this.host.applyBatch(runId, operationId, requestDigest, operations)
     const first = results[0]!
     return { ...first, diagnostics: results.flatMap(result => result.diagnostics),
+      draftResults: results.slice(1).map((result, index) => ({ surfaceId: surfaceIds[draftIndices[index]!]!, result })),
       usability: results.some(result => result.usability === 'unusable' || result.usability === 'partial') ? 'partial'
         : results.some(result => result.usability === 'unverified') ? 'unverified' : 'usable' }
   }
@@ -1265,7 +1270,8 @@ export class ComponentProjectFileCoordinator {
               : { intent: input.intent, surfaceId }
         }
         const drafts = input.intent === 'surface.add' ? ('pages' in input ? input.pages : [input]) : []
-        const result = request.intent === 'surface.add' && drafts.some(draft => draft.content !== undefined || draft.from !== undefined)
+        const result: ContentApplyResult & { draftResults?: { surfaceId: string; result: ContentApplyResult }[] } =
+          request.intent === 'surface.add' && drafts.some(draft => draft.content !== undefined || draft.from !== undefined)
           ? await this.addSurfaceDrafts(runId, operationId, requestDigest, baseline, request, drafts)
           : await apply(runId, operationId, requestDigest, baseline, request)
         if (result.commit !== 'committed' && result.commit !== 'unchanged') return { kind: 'read', data: { path: input.path, ...publicContentApplyReceipt(result) } }
@@ -1274,6 +1280,7 @@ export class ComponentProjectFileCoordinator {
           const files = componentProjectFiles(after.model.project, after.model.resources)
           if (request.intent === 'surface.add') {
             const observations = this.reads.get(runId)
+            const targetFiles: ComponentProjectFile[] = []
             const targets = result.insertedIds.map(surfaceId => {
               const nextFile = files.find(value => value.kind === 'structure' && surfaceIdOf(value) === surfaceId)
               if (!nextFile) throw new Error(`新页面没有正式文件路径：${surfaceId}`)
@@ -1282,12 +1289,28 @@ export class ComponentProjectFileCoordinator {
                 && !sameFile(observations.get(fileKey(current.documentId, resolvedPath, scope))!.file, nextFile)) {
                 resolvedPath = nextFile.path.replace(/\.json$/, '') + `-${suffix++}.json`
               }
-              this.remember(runId, after, [{ ...nextFile, path: resolvedPath }], true, scope)
+              targetFiles.push({ ...nextFile, path: resolvedPath })
               const surface = componentContainers(after.model.project).find(value => value.id === surfaceId)!
               return { surfaceId, path: resolvedPath, kind: surface.kind, title: surface.title,
                 order: componentSurfaces(after.model.project).findIndex(value => value.id === surface.id) }
             })
-            return { kind: 'read', data: { path: targets[0]?.path ?? input.path, ...publicContentApplyReceipt(result), targets } }
+            const contents = await Promise.all((result.draftResults ?? []).map(async draft => {
+              const nextFile = files.find(value => value.kind === 'structure' && surfaceIdOf(value) === draft.surfaceId)
+              if (!nextFile) throw new Error('首稿内容没有所属页面文件：' + draft.surfaceId)
+              const path = targets.find(target => target.surfaceId === draft.surfaceId)?.path ?? nextFile.path
+              const content = await this.contentReceipt(runId, input.project, path, baseline, nextFile, draft.result, scope, undefined, after)
+              if (content.kind !== 'read' || !content.data || typeof content.data !== 'object' || Array.isArray(content.data))
+                throw new Error('首稿内容没有正式回执')
+              // The single batch receipt above remains the transaction owner.
+              // Child facts add their actual result files, not another copy of it.
+              const { receipt: _receipt, ...facts } = content.data as Record<string, unknown>
+              return { surfaceId: draft.surfaceId, ...facts }
+            }))
+            // A later page observation must not become evidence for unseen child
+            // values when the original command ACK could not project them.
+            this.remember(runId, after, targetFiles, true, scope)
+            return { kind: 'read', data: { path: targets[0]?.path ?? input.path, ...publicContentApplyReceipt(result), targets,
+              ...(contents.length ? { contents } : {}) } }
           }
           const surfaceId = request.intent === 'surface.remove' ? undefined : request.surfaceId
           const nextFile = files.find(value => value.kind === 'structure' && surfaceIdOf(value) === surfaceId)
