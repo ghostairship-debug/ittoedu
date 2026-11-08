@@ -46,7 +46,7 @@ function checkEvidence(root, goal, criterion, evidence) {
     if (!evidence.subjects.some(subject => subject.path === expected.path && subject.sha256 === expected.sha256)) fail(name + ': evidence belongs to a different acceptance target')
   }
   const requiredChecks = (criterion.assertions ?? []).filter(check => evidence.kinds.includes(check.kind))
-  if (criterion.reviewRequired) {
+  if (criterion.reviewRequired || evidence.review !== undefined) {
     if (!evidence.review?.path || !evidence.review.sha256 || digest(fs.readFileSync(file(root, evidence.review.path))) !== evidence.review.sha256) fail(name + ': independent acceptance review is missing or changed')
   }
   const checks = [...requiredChecks, ...(evidence.checks ?? [])]
@@ -63,7 +63,7 @@ function checkEvidence(root, goal, criterion, evidence) {
     }
   }
   if (evidence.kinds.includes('test') && !checks.length) fail(name + ': automated test evidence needs actual result assertions')
-  return evidence.kinds
+  return { kinds: evidence.kinds, reviewed: evidence.review !== undefined }
 }
 
 export function goalSummary(state) {
@@ -99,12 +99,15 @@ export function validateGoals(state, root, options = {}) {
       if (c.purpose !== undefined && !purposes.has(c.purpose)) fail(id + '.' + c.id + ': invalid acceptance purpose')
       if (c.status === 'verified') {
         if (!Array.isArray(c.evidence) || !c.evidence.length) fail(id + '.' + c.id + ': verified condition needs evidence')
-        if (!c.assertions?.length && !c.reviewRequired) fail(id + '.' + c.id + ': acceptance contract needs fixed assertions or an independent review')
         const strict = options.evidence !== false && (!options.only || options.only.includes(id))
-        const kinds = new Set(c.evidence.flatMap(e => strict ? checkEvidence(root, goal, c, e) : e.kinds ?? []))
+        const evidence = c.evidence.map(e => strict ? checkEvidence(root, goal, c, e)
+          : { kinds: e.kinds ?? [], reviewed: Boolean(e.review?.path && e.review?.sha256) })
+        const kinds = new Set(evidence.flatMap(e => e.kinds))
+        const reviewedKinds = new Set(evidence.filter(e => e.reviewed).flatMap(e => e.kinds))
+        if (!c.assertions?.length && !c.reviewRequired && !reviewedKinds.size) fail(id + '.' + c.id + ': acceptance contract needs fixed assertions or an independent review')
         for (const kind of c.requires) {
           if (!kinds.has(kind)) fail(id + '.' + c.id + ': missing ' + kind + ' acceptance evidence')
-          if (!c.reviewRequired && !c.assertions.some(check => check.kind === kind)) fail(id + '.' + c.id + ': required evidence kind has no fixed acceptance predicate: ' + kind)
+          if (!c.reviewRequired && !c.assertions?.some(check => check.kind === kind) && !reviewedKinds.has(kind)) fail(id + '.' + c.id + ': required evidence kind has no fixed acceptance predicate: ' + kind)
         }
       }
     }

@@ -175,3 +175,73 @@ test('ordinary task progress is not blocked by unrelated historical evidence bec
   f.ok('task', f.write('continue-word.json', { id: 'word', status: 'in_progress' }))
   f.reject(/subject changed/, 'goal-audit')
 })
+
+function legacyReviewFixture(t) {
+  const f = fixture(t)
+  const criterion = { id: 'manual', text: 'Actual manual editing in the formal UI', status: 'pending',
+    requires: ['ui', 'human-edit'], target: [{ path: 'artifact.pptx', sha256: hash('current original package') }] }
+  const goal = { id: 'LEGACY', source: 'plan.md', promise: 'Actual manual editing remains required', kind: 'capability', status: 'unmet',
+    criteria: [criterion], continuation: { disposition: 'blocked', reason: 'The actual manual acceptance is not recorded yet.', action: 'Record actual independently reviewed manual evidence.' } }
+  f.ok('goals', f.write('legacy-seed.json', { authorizationRef: 'existing-authorized-manual-acceptance', goals: [goal] }))
+  const reviewText = 'Independent reviewer checked the actual formal UI and manual editing receipt and the tested artifact.'
+  f.write('independent-review.md', reviewText)
+  const review = { path: 'independent-review.md', sha256: hash(reviewText) }
+  const evidence = (kinds = criterion.requires) => ({ ...f.evidence('LEGACY.manual', kinds), review })
+  const patch = evidence => f.write('legacy-completion.json', { goals: [{ id: 'LEGACY', status: 'achieved',
+    criteria: [{ ...criterion, status: 'verified', evidence }] }] })
+  return { ...f, criterion, review, evidence, patch }
+}
+
+test('legacy acceptance uses actually provided independent reviews without changing its contract', t => {
+  const f = legacyReviewFixture(t), before = f.state().goals.LEGACY
+  f.ok('goals', f.patch([f.evidence(['ui']), f.evidence(['human-edit'])]))
+  const after = f.state().goals.LEGACY
+  assert.equal(after.status, 'achieved')
+  assert.equal(after.contractHash, before.contractHash)
+  for (const key of ['text', 'requires', 'required', 'assertions', 'reviewRequired'])
+    assert.deepEqual(after.criteria[0][key], before.criteria[0][key])
+  f.ok('goal-audit')
+})
+
+test('legacy acceptance still rejects evidence without an actual independent review', t => {
+  const f = legacyReviewFixture(t), before = f.state()
+  const { review: _review, ...unreviewed } = f.evidence()
+  f.reject(/fixed assertions or an independent review/, 'goals', f.patch([unreviewed]))
+  assert.deepEqual(f.state(), before)
+})
+
+test('a provided independent review is checked even when the contract already has fixed assertions', t => {
+  const f = fixture(t), before = f.state()
+  const reviewText = 'Independent acceptance review of the existing receipt.'
+  f.write('optional-review.md', reviewText)
+  for (const review of [
+    { path: 'missing-review.md', sha256: hash(reviewText) },
+    { path: 'optional-review.md' },
+    { path: 'optional-review.md', sha256: hash('older review content') },
+  ]) {
+    const ev = { ...f.evidence('PPT.preview'), review }
+    f.reject(/missing evidence\/source file|independent acceptance review is missing or changed/, 'goals',
+      f.write('invalid-optional-review.json', { goals: [{ id: 'PPT', criteria: [
+        { ...f.ppt.criteria[0], status: 'verified', evidence: [ev] }, f.ppt.criteria[1],
+      ] }] }))
+    assert.deepEqual(f.state(), before)
+  }
+})
+
+test('a legacy independent review must cover each required kind', t => {
+  const f = legacyReviewFixture(t), before = f.state()
+  const { review: _review, ...unreviewedHuman } = f.evidence(['human-edit'])
+  f.reject(/required evidence kind has no fixed acceptance predicate: human-edit/, 'goals',
+    f.patch([f.evidence(['ui']), unreviewedHuman]))
+  assert.deepEqual(f.state(), before)
+})
+
+test('a valid provided review cannot replace an existing fixed acceptance predicate', t => {
+  const f = fixture(t), before = f.state(), reviewText = 'Independent review does not remove the preserved object-coediting predicate.'
+  f.write('review.md', reviewText)
+  const ev = { ...f.evidence('PPT.coedit', ['human-ai', 'save-cold']), review: { path: 'review.md', sha256: hash(reviewText) } }
+  f.reject(/result assertion failed: \/objectCoediting/, 'goals', f.write('review-with-failed-predicate.json', { goals: [{ id: 'PPT', criteria: [
+    f.ppt.criteria[0], { ...f.ppt.criteria[1], status: 'verified', evidence: [ev] },
+  ] }] }))
+  assert.deepEqual(f.state(), before)
+})
