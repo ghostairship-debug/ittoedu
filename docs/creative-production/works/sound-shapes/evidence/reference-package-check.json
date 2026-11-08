@@ -1,0 +1,87 @@
+{
+  "checkedAt": "2026-11-08T19:08:35.419Z",
+  "links": [
+    {
+      "from": "creative-reference/README.md",
+      "target": "docs/creative-production/works/sound-shapes/assets/paired-trace/README.md",
+      "exists": true,
+      "included": true
+    },
+    {
+      "from": "creative-reference/README.md",
+      "target": "docs/creative-production/works/sound-shapes/README.md",
+      "exists": true,
+      "included": true
+    },
+    {
+      "from": "docs/creative-production/works/sound-shapes/README.md",
+      "target": "docs/creative-production/works/sound-shapes/听见形状.glx",
+      "exists": true,
+      "included": true
+    },
+    {
+      "from": "docs/creative-production/works/sound-shapes/README.md",
+      "target": "docs/creative-production/works/sound-shapes/听见形状.html",
+      "exists": true,
+      "included": true
+    },
+    {
+      "from": "docs/creative-production/works/sound-shapes/README.md",
+      "target": "docs/creative-production/works/sound-shapes/热浪中的一间房.glx",
+      "exists": true,
+      "included": true
+    },
+    {
+      "from": "docs/creative-production/works/sound-shapes/README.md",
+      "target": "docs/creative-production/works/sound-shapes/热浪中的一间房.html",
+      "exists": true,
+      "included": true
+    },
+    {
+      "from": "docs/creative-production/works/sound-shapes/README.md",
+      "target": "docs/creative-production/works/sound-shapes/同轴读数器-创作母稿.glx",
+      "exists": true,
+      "included": true
+    },
+    {
+      "from": "docs/creative-production/works/sound-shapes/README.md",
+      "target": "docs/creative-production/works/sound-shapes/assets/paired-trace/README.md",
+      "exists": true,
+      "included": true
+    },
+    {
+      "from": "docs/creative-production/works/sound-shapes/README.md",
+      "target": "docs/creative-production/works/sound-shapes/DELIVERY.json",
+      "exists": true,
+      "included": true
+    },
+    {
+      "from": "docs/creative-production/works/sound-shapes/assets/paired-trace/README.md",
+      "target": "docs/creative-production/works/sound-shapes/assets/paired-trace/library_38d6d6ee-f23b-43ed-874d-d2e76eb385c4@1.0.0.h5component",
+      "exists": true,
+      "included": true
+    },
+    {
+      "from": "docs/creative-production/works/sound-shapes/assets/paired-trace/README.md",
+      "target": "docs/creative-production/works/sound-shapes/同轴读数器-创作母稿.glx",
+      "exists": true,
+      "included": true
+    },
+    {
+      "from": "docs/creative-production/works/sound-shapes/assets/paired-trace/README.md",
+      "target": "docs/creative-production/works/sound-shapes/热浪中的一间房.glx",
+      "exists": true,
+      "included": true
+    },
+    {
+      "from": "docs/creative-production/works/sound-shapes/assets/paired-trace/README.md",
+      "target": "docs/creative-production/works/sound-shapes/DELIVERY.json",
+      "exists": true,
+      "included": true
+    }
+  ],
+  "deliverablesIncluded": 6,
+  "previewOmitted": true,
+  "developmentEvidenceOmitted": true,
+  "installerBuilt": false
+}

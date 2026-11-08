@@ -1,0 +1,67 @@
+{
+  "tool": "project.apply",
+  "startedAt": "2026-11-08T18:51:51.116Z",
+  "elapsedMs": 78.80030000000261,
+  "result": {
+    "result": {
+      "kind": "read",
+      "data": {
+        "path": "pages/01-热浪中的一间房/14-HTML 程序.modules/scenario.js",
+        "commit": "committed",
+        "usability": "unverified",
+        "delivery": "not_requested",
+        "diagnostics": [],
+        "insertedIds": [],
+        "receipt": {
+          "status": "applied",
+          "documentId": "0945a85b-4024-49c7-9291-ddcbb116b787",
+          "operationId": "tool:9de90bbf8669af015a0b7658250935b6048effec592159d3d75be9535eb9749a",
+          "beforeRevision": 5,
+          "revision": 6,
+          "persistence": "recoverable",
+          "appliedChanges": {
+            "affectedTargets": [
+              "instance_1c8843e0-fe02-4ab3-a115-a222ecaca135"
+            ],
+            "changes": [
+              {
+                "path": [
+                  "instances",
+                  "instance_1c8843e0-fe02-4ab3-a115-a222ecaca135",
+                  "data",
+                  "modules",
+                  "scenario.js"
+                ],
+                "exists": true
+              }
+            ]
+          }
+        },
+        "frame": {
+          "width": 1280,
+          "height": 900,
+          "transform": [
+            1,
+            0,
+            0,
+            1,
+            0,
+            0
+          ]
+        },
+        "viewport": {
+          "width": 1280,
+          "height": 900
+        }
+      }
+    },
+    "ticket": "b21dd4eb-3ca7-4c30-bc5e-e545b4af1bd9",
+    "operationScope": {
+      "runId": "fa6d9f5a-8125-4c12-a5a1-434f93231aa5",
+      "workspaceId": "4a3e72b4-0418-480d-8ed2-f3bbfb373b46",
+      "workspaceRoot": "D:\\果铃工作台\\docs\\creative-production\\works\\sound-shapes"
+    },
+    "isError": false,
+    "images": []
+  }
+}

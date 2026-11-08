@@ -121,6 +121,8 @@ Flow 连续正文首稿及续改使用实际 `.body.html` 或 `.body.md`，保�
 
 复杂实验、模拟和游戏可以作为独立内容程序插入；需要继续改源码时读取对象实际的源码文件。共享定义源码与实例独立源码是两种明确范围，按用户意图选择。默认实现、专业数据与外部资源保持可编辑；局部无法处理的内容保留原文并报告诊断，不把静态截图当成功。
 
+Flow 中由内置 `guoling.html-program` 承载、尚未定制 Source 实现的局部 HTML，若需要按正文宽度重新排版，可在已观察对象上用 `object.update.properties.implementation:{kind:"builtin",key:"guoling.web"}` 选择成熟 Web 内容实现；保留对象身份、frame、脚本和模块。已有 Source 或增强实现先确认其职责，不用切换内置实现覆盖定制功能。带 frame 的 `guoling.html-program` 按设计视口整体适配，适合固定构图，不能据此声称内部手机断点已生效。自然排版源码还应避免把 html/body 的百分比最小高度、视口高度或固定定位误当内容高度。分别检查实际窄屏控件尺寸和正式导出。主题选择器按实际渲染节点核对；现有 Flow 的编辑/连续正文与编译发布正文可用 `:is(.flow-body-content,[data-compiled-flow-body])` 共同定位，原生表格的列宽仍需实际验证。
+
 内置组件默认给出短作者入口，通过普通 import 引用工程内的真实 Source 依赖；读取不会把内置对象改成源码，首次应用时软件一并保存所需实现。局部增强可向当前实例主 `.view.js/.view.ts` 或 workspace 入口用 `project.apply {path,intent:"enhance",content}`，也可沿授权 `from` 提供业务模块。模块导出 default 函数或具名 `enhance(context)`；软件等待原实现挂载并组合其更新、销毁生命周期。回执 `enhancementPath` 给实际业务模块，后续沿该路径以普通 `content` 或局部 `edits` 修改业务。确需完整深改时，主入口的普通 `content` 编辑与 `.dependencies/` 继续有效。实例入口的依赖修改只影响当前实例；`components/` 共享定义入口影响使用该定义的实例。HTML、专业数据、作者记录和资源仍沿原文件继续修改。
 
 工程内已保存的 Source 共享依赖是快照，不随软件升级静默替换。发现仍使用旧共享实现而需要更新时，先读取对应定义与当前 Source，确认目标及作用范围，再沿已观察的定义路径用 `project.apply` 显式更新。使用 `{path,from}` 导入实现会形成显式 workspace Source；后续沿回执给出的实际文件续改。

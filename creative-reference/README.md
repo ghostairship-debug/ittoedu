@@ -6,6 +6,8 @@
 
 | 当前需要 | 参考入口 | 可以复用什么 | 适用边界与已有证据 |
 |---|---|---|---|
+| 在同一位置比较两条数列，并解释当前差值 | [同轴双曲线读数器](../docs/creative-production/works/sound-shapes/assets/paired-trace/README.md) | 独立情景模块、线性插值、同轴读数、差值及自然宽度绘制 | 从声学作品提取，已在温度叙事中换数据、单位、配色并正式保存；仅两组同轴数列，不承担拟合、物理预测或累计计算。 |
+| 用原生正文串联各自独立的科学实验 | [听见形状](../docs/creative-production/works/sound-shapes/README.md) | 预测—操作—解释的内容组织、图形语义边界、原生正文与局部程序分工 | 完整正式 GLX、离线 HTML、五个独立可编辑程序；实际三宽呈现及编辑/撤销重做/保存/冷开有证据。完整声学内容是作品参考，只有读数器作为通用组件入库。 |
 | 连续滚动或数值变化时，背景色保持连续且能反向变化 | [连续阶段背景](../docs/creative-production/works/coffee-journey/runtime-first-system-20261025/assets/continuous-background/README.md) | 零主题素材的 API5 组件，或其中的 `runtime-core.js` 插值与事件绘制函数 | 正式检索、跨工程插入、参数及源码依赖迁移、滑杆联动和离线运行已验。它只绘制背景，不负责正文对比、章节或布局；静态图文和硬切场景可以不用。 |
 | 判断正文、图片和共享动态效果怎样分工 | [Runtime-first 方法](../docs/creative-production/works/coffee-journey/runtime-first-system-20261025/METHOD.md) | 状态归属、响应式构图、生命周期及视觉连续性的判断方法 | 来自特定作品的实证。高频共享状态可放在同一程序，独立文字、图像与参数按实际编辑需要保留边界；不规定原生比例或 Runtime 比例。 |
 | 观察整篇内容、持续主体、章节导航和局部实验的组织 | [咖啡冻结案例 r264](../docs/creative-production/works/coffee-journey/design/v08-runtime-first/final-20261025/README.md) | 设计关系、必要连续状态和可编辑结构的参考 | 正式保存、独立冷开、七章桌面/390px 视口与离线互动已有证据。七章结构、咖啡素材和完整场景源码属于该主题，不能默认当成通用模板；研究时用副本。 |

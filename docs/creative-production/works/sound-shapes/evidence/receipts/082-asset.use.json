@@ -1,0 +1,73 @@
+{
+  "tool": "asset.use",
+  "startedAt": "2026-11-08T18:51:26.459Z",
+  "elapsedMs": 123.23760000010952,
+  "result": {
+    "result": {
+      "kind": "document-operation",
+      "result": {
+        "status": "applied",
+        "documentId": "0945a85b-4024-49c7-9291-ddcbb116b787",
+        "operationId": "tool:bb9caca2dc7f37b364214184f0edd8348b85a80a57652d89ce87ac1ceee69f07",
+        "beforeRevision": 4,
+        "revision": 5,
+        "persistence": "recoverable",
+        "appliedChanges": {
+          "affectedTargets": [
+            "ba2fb93e-e892-480d-8598-1353277ff95e",
+            "instance_1c8843e0-fe02-4ab3-a115-a222ecaca135"
+          ],
+          "changes": [
+            {
+              "path": [
+                "instances",
+                "ba2fb93e-e892-480d-8598-1353277ff95e",
+                "childIds"
+              ],
+              "exists": true
+            },
+            {
+              "path": [
+                "instances",
+                "instance_1c8843e0-fe02-4ab3-a115-a222ecaca135"
+              ],
+              "exists": true
+            },
+            {
+              "path": [
+                "definitions"
+              ],
+              "exists": true
+            }
+          ]
+        }
+      },
+      "affected": [
+        "tS5ryfpGCShC7g1I6RZz-Nw"
+      ],
+      "products": [
+        {
+          "operationIndex": 0,
+          "tool": "asset.use",
+          "target": "tS5ryfpGCShC7g1I6RZz-Nw",
+          "instanceId": "instance_1c8843e0-fe02-4ab3-a115-a222ecaca135",
+          "name": "同轴双曲线读数器",
+          "role": "mixed",
+          "container": {
+            "kind": "instance",
+            "instanceId": "ba2fb93e-e892-480d-8598-1353277ff95e"
+          },
+          "commit": "committed"
+        }
+      ]
+    },
+    "ticket": "d63218dd-ffb4-43d2-9711-4179313da38e",
+    "operationScope": {
+      "runId": "fa6d9f5a-8125-4c12-a5a1-434f93231aa5",
+      "workspaceId": "4a3e72b4-0418-480d-8ed2-f3bbfb373b46",
+      "workspaceRoot": "D:\\果铃工作台\\docs\\creative-production\\works\\sound-shapes"
+    },
+    "isError": false,
+    "images": []
+  }
+}

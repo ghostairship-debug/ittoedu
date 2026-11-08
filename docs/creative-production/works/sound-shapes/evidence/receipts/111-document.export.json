@@ -1,0 +1,29 @@
+{
+  "tool": "document.export",
+  "startedAt": "2026-11-08T18:59:11.024Z",
+  "elapsedMs": 2637.9876999999397,
+  "result": {
+    "result": {
+      "kind": "read",
+      "data": {
+        "status": "written",
+        "documentId": "0945a85b-4024-49c7-9291-ddcbb116b787",
+        "epoch": "fca7b620-d6cd-485f-a89b-70cc8edfd018",
+        "format": "html-offline",
+        "exportedRevision": 9,
+        "currentRevision": 9,
+        "warnings": [],
+        "path": "D:\\果铃工作台\\docs\\creative-production\\works\\sound-shapes\\热浪中的一间房.html",
+        "fileVersion": "12b0392b58b1f59be8a8e213f01376a9f76c489a45cedabf1c15dd71d34a4942"
+      }
+    },
+    "ticket": "6f19feb3-3f71-4cc9-b1da-9583b9099c8c",
+    "operationScope": {
+      "runId": "fa6d9f5a-8125-4c12-a5a1-434f93231aa5",
+      "workspaceId": "4a3e72b4-0418-480d-8ed2-f3bbfb373b46",
+      "workspaceRoot": "D:\\果铃工作台\\docs\\creative-production\\works\\sound-shapes"
+    },
+    "isError": false,
+    "images": []
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "title": "同轴双曲线读数器",
+  "packageId": "library_38d6d6ee-f23b-43ed-874d-d2e76eb385c4",
+  "version": "1.0.0",
+  "rendererSha256": "640e1d97307305caba26cfe251115db4dc7cebfe14072ad4cd85d853ef8a0eef",
+  "archiveMotherAndReuseRendererEqual": true,
+  "neutralScenarioUnchanged": true,
+  "installedIntoDailyUserCatalog": true,
+  "supersededCandidateAbsent": true,
+  "catalogReceipt": "evidence/production-catalog-install.json",
+  "motherRevision": 6,
+  "reuseRevision": 9,
+  "reuseAppPid": 48892,
+  "scenario": "明确标注的人为温度序列，不是测量或预测"
+}

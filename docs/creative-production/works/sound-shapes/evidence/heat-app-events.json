@@ -1,0 +1,61 @@
+[
+  {
+    "at": "2026-11-08T18:59:55.194Z",
+    "action": "main-save-fidelity",
+    "onlyProjectDifference": "revision 17 -> 21",
+    "archiveResourceFilesEqual": [
+      "resource-index.json",
+      "resources/sha256/9cdbe21d797be65712767005fed9e5b8e89eb86eb4d6f62e1fbefe916274fea3",
+      "resources/sha256/da1346f921ad87063b93beede081edba59e6cb57604e1e6934b38c8971cee93f",
+      "resources/sha256/79e900791e615ae8a7b62c67b1317a66830fd2925388bc3f89a2d3f3e13e0079",
+      "resources/sha256/235ff6ec1585de4a7dc6696f88bbc11d9297df8321713fea74ce27d56d74240b",
+      "resources/sha256/1d11abc21d9f0c1ce4d051e99fb1c6be8453a09a7f8564bdd9364fb51a33b8d8"
+    ],
+    "resourcesEqual": true
+  },
+  {
+    "at": "2026-11-08T18:59:56.527Z",
+    "action": "offline-visible-launch",
+    "pid": 48892,
+    "userData": "D:\\果铃工作台\\output\\sound-shapes-20261109\\app-validation\\heat-cold-2026-11-08T18-59-55-170Z\\profile",
+    "visible": true,
+    "buildInfo": {
+      "buildId": "2026-11-08T17-58-00-504Z-65ab34b275b9",
+      "builtAt": "2026-11-08T17:58:00.504Z",
+      "revision": "65ab34b275b9"
+    },
+    "sourceHash": "5f533f5788a7bd42a64e0185c92aa32ce25a4c57d5e1f6d49a70e6c82867219d",
+    "hostNetworkChanged": false
+  },
+  {
+    "at": "2026-11-08T18:59:57.502Z",
+    "action": "opened-via-file-tree",
+    "documentId": "a96ca33f-aca5-4dc9-a90c-885eee572901",
+    "revision": 9,
+    "dirty": false,
+    "title": "热浪中的一间房"
+  },
+  {
+    "at": "2026-11-08T18:59:58.839Z",
+    "action": "heat-16h-observed",
+    "props": {
+      "min": "12",
+      "max": "20",
+      "step": "0.1",
+      "value": "16"
+    },
+    "sliderValue": "16",
+    "outputs": [
+      "36.0 °C",
+      "32.0 °C",
+      "+4.0 °C"
+    ],
+    "bodyText": "一整个下午的温度\n\n人为示意序列 · 两方案从相同读数开始\n\n方案 A（实线）\n方案 B（虚线）\n26.0\n29.0\n32.0\n35.0\n38.0\n12.0\n14.0\n16.0\n18.0\n20.0\n温度 / °C\n时\n方案 A（实线）\n36.0 °C\n方案 B（虚线）\n32.0 °C\n差值 A − B\n+4.0 °C\n选择同一时刻 · 16.0 时\n\n示意数据，不是测量或预测。相邻整点之间线性插值。"
+  },
+  {
+    "at": "2026-11-08T18:59:59.996Z",
+    "action": "passed-normal-quit",
+    "sourceUnchanged": true,
+    "evidenceDirectory": "D:\\果铃工作台\\output\\sound-shapes-20261109\\app-validation\\heat-cold-2026-11-08T18-59-55-170Z"
+  }
+]

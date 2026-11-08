@@ -1,0 +1,91 @@
+{
+  "tool": "asset.search",
+  "startedAt": "2026-11-08T19:01:35.728Z",
+  "elapsedMs": 62.35759999975562,
+  "result": {
+    "result": {
+      "kind": "read",
+      "data": {
+        "status": "results",
+        "query": "同轴双曲线读数器",
+        "candidates": [
+          {
+            "kind": "component-package",
+            "packageId": "library_38d6d6ee-f23b-43ed-874d-d2e76eb385c4",
+            "version": "1.0.0",
+            "name": "同轴双曲线读数器",
+            "description": "两组同轴数列、当前读数与A−B差值。scenario独立改数据、单位、配色、标题；通用渲染与线性插值分离。自然Flow排版、键盘滑杆、数据缺口拒绝、游标按实际步长同步。声学→温度叙事跨题材使用及离线冷开已验；不是拟合、预测或累计计算。",
+            "subject": [
+              "通用"
+            ],
+            "tags": [
+              "同轴比较",
+              "双曲线",
+              "交互读数",
+              "差值",
+              "数据叙事",
+              "响应式"
+            ],
+            "sourceCourse": "同轴读数器-创作母稿.glx",
+            "quality": "experimental",
+            "source": "component-library",
+            "sourceId": "component-catalog:cf6d201b267b738391d86bad",
+            "removable": true,
+            "trust": "trusted"
+          }
+        ],
+        "libraryEntries": 5,
+        "entries": [
+          {
+            "id": "library_38d6d6ee-f23b-43ed-874d-d2e76eb385c4",
+            "title": "同轴双曲线读数器",
+            "description": "两组同轴数列、当前读数与A−B差值。scenario独立改数据、单位、配色、标题；通用渲染与线性插值分离。自然Flow排版、键盘滑杆、数据缺口拒绝、游标按实际步长同步。声学→温度叙事跨题材使用及离线冷开已验；不是拟合、预测或累计计算。",
+            "aliases": [
+              "同轴比较",
+              "双曲线",
+              "交互读数",
+              "差值",
+              "数据叙事",
+              "响应式",
+              "通用",
+              ""
+            ],
+            "source": {
+              "kind": "catalog",
+              "reference": "component-catalog:cf6d201b267b738391d86bad:library_38d6d6ee-f23b-43ed-874d-d2e76eb385c4@1.0.0"
+            },
+            "action": {
+              "kind": "template",
+              "label": "从库条目新建",
+              "tool": "asset.use",
+              "input": {
+                "packageId": "library_38d6d6ee-f23b-43ed-874d-d2e76eb385c4",
+                "version": "1.0.0",
+                "sourceId": "component-catalog:cf6d201b267b738391d86bad"
+              }
+            },
+            "library": {
+              "category": "content",
+              "itemType": "component",
+              "subjects": [
+                "通用"
+              ],
+              "schoolStages": [],
+              "editable": [
+                "parameters",
+                "source"
+              ],
+              "version": "1.0.0"
+            },
+            "availability": {
+              "available": true
+            }
+          }
+        ]
+      }
+    },
+    "ticket": "da53f8d2-c242-47a0-bd49-6db6d159b533",
+    "isError": false,
+    "images": []
+  }
+}

@@ -1,0 +1,2416 @@
+{
+  "metadata": {
+    "reuse": {
+      "path": "D:\\果铃工作台\\docs\\creative-production\\works\\sound-shapes\\热浪中的一间房.html",
+      "mtime": "2026-11-08T18:59:11.498Z",
+      "sha256": "12b0392b58b1f59be8a8e213f01376a9f76c489a45cedabf1c15dd71d34a4942"
+    },
+    "glx": {
+      "path": "D:\\果铃工作台\\docs\\creative-production\\works\\sound-shapes\\热浪中的一间房.glx",
+      "mtime": "2026-11-08T18:59:10.561Z",
+      "sha256": "5f533f5788a7bd42a64e0185c92aa32ce25a4c57d5e1f6d49a70e6c82867219d"
+    },
+    "neutral": {
+      "path": "D:\\果铃工作台\\docs\\creative-production\\works\\sound-shapes\\assets\\paired-trace\\paired-trace-preview.html",
+      "mtime": "2026-11-08T18:59:10.994Z",
+      "sha256": "3c9a47692aa05b62938de06f3d49da848926e90cb20e62cb63bb65c1c9434e1d"
+    },
+    "renderer": {
+      "path": "D:\\果铃工作台\\docs\\creative-production\\works\\sound-shapes\\assets\\paired-trace\\trace-inspector.js",
+      "mtime": "2026-11-08T18:58:53.746Z",
+      "sha256": "640e1d97307305caba26cfe251115db4dc7cebfe14072ad4cd85d853ef8a0eef"
+    },
+    "scenario": {
+      "path": "D:\\果铃工作台\\docs\\creative-production\\works\\sound-shapes\\assets\\paired-trace\\scenario.js",
+      "mtime": "2026-11-08T18:48:53.538Z",
+      "sha256": "bc6fc5ec76e5f823ebe027332bb4e6ee2792bd556fe2c7ba6181995a95b90dc3"
+    }
+  },
+  "moduleIsolation": {
+    "instanceId": "instance_1c8843e0-fe02-4ab3-a115-a222ecaca135",
+    "moduleNames": [
+      "trace-inspector.js",
+      "scenario.js"
+    ],
+    "rendererByteEqual": true,
+    "rendererFromReuseHash": "640e1d97307305caba26cfe251115db4dc7cebfe14072ad4cd85d853ef8a0eef",
+    "rendererMotherHash": "640e1d97307305caba26cfe251115db4dc7cebfe14072ad4cd85d853ef8a0eef",
+    "reuseScenario": "// Synthetic teaching data. No thermal prediction or measured building performance.\nexport default {\n title:'一整个下午的温度', subtitle:'人为示意序列 · 两方案从相同读数开始',\n x:[12,13,14,15,16,17,18,19,20],\n series:[\n  {label:'方案 A（实线）',color:'#ad5139',values:[28,30,33,35,36,35,33,31,30]},\n  {label:'方案 B（虚线）',color:'#16747d',values:[28,29,30,31,32,32,31,30,29]}\n ],\n yDomain:[26,38], yLabel:'温度 / °C', xUnit:'时', yUnit:'°C',\n precision:1, step:0.1, initialProbe:16, probeLabel:'选择同一时刻',\n note:'示意数据，不是测量或预测。相邻整点之间线性插值。',\n description:'12至20时两个示意房间方案的温度曲线，以及同一时刻的温度差。',\n theme:{paper:'#f0e8d9',ink:'#253e42',muted:'#6a7775',grid:'#cdd3c9',accent:'#16747d'}\n};\n\n",
+    "motherScenario": "// Editable scenario; the renderer contains no subject-specific calculation.\nexport default {\n title:'在同一位置，看两条曲线', subtitle:'示例数据 · 拖动游标或用方向键逐步读数',\n x:[0,1,2,3,4], series:[\n  {label:'曲线 A',color:'#007f83',values:[1,3,2,4,3]},\n  {label:'曲线 B',color:'#bd5d37',values:[2,2,3,1,2]}\n ], yDomain:[0,5], yLabel:'相对量', xUnit:'位置', yUnit:'',\n precision:1, step:0.05, initialProbe:2,\n probeLabel:'移动读数游标', note:'游标在相邻采样点之间做线性插值；差值始终为 A − B。',\n description:'两条示例曲线在同一位置的读数与差值。',\n theme:{paper:'#f6f1e7',ink:'#203b42',muted:'#66746d',grid:'#d6dbd2',accent:'#007f83'}\n};\n"
+  },
+  "after": {
+    "reuse": "12b0392b58b1f59be8a8e213f01376a9f76c489a45cedabf1c15dd71d34a4942",
+    "glx": "5f533f5788a7bd42a64e0185c92aa32ce25a4c57d5e1f6d49a70e6c82867219d",
+    "neutral": "3c9a47692aa05b62938de06f3d49da848926e90cb20e62cb63bb65c1c9434e1d",
+    "renderer": "640e1d97307305caba26cfe251115db4dc7cebfe14072ad4cd85d853ef8a0eef",
+    "scenario": "bc6fc5ec76e5f823ebe027332bb4e6ee2792bd556fe2c7ba6181995a95b90dc3"
+  },
+  "originalsUnchanged": true,
+  "boundary": "Final rerun after sparse-array/step hardening (reuse r9, mother r6). Same 38 checks. Read-only snapshots of official cross-topic export and neutral preview; original GLX/source/export untouched. Local installed Chrome; all outside-origin network blocked, then actual page reload.",
+  "results": [
+    {
+      "width": 390,
+      "height": 844,
+      "errors": [],
+      "consoleErrors": [],
+      "blocked": [],
+      "requestsFailed": [],
+      "checks": [
+        {
+          "label": "probe 16",
+          "pass": true,
+          "actual": {
+            "title": "一整个下午的温度",
+            "subtitle": "人为示意序列 · 两方案从相同读数开始",
+            "legend": [
+              "方案 A（实线）",
+              "方案 B（虚线）"
+            ],
+            "x": 16,
+            "values": [
+              36,
+              32
+            ],
+            "labels": [
+              "方案 A（实线）",
+              "方案 B（虚线）"
+            ],
+            "readings": [
+              "36.0 °C",
+              "32.0 °C",
+              "+4.0 °C"
+            ],
+            "input": {
+              "min": "12",
+              "max": "20",
+              "step": "0.1",
+              "value": "16",
+              "height": 40
+            },
+            "geometry": {
+              "innerWidth": 286,
+              "innerHeight": 608,
+              "scrollWidth": 286,
+              "scrollHeight": 608,
+              "bodyHeight": 607.5625,
+              "svgWidth": 258,
+              "svgHeight": 225,
+              "viewBox": "0 0 258 225",
+              "scaleX": 1,
+              "scaleY": 1,
+              "axisFont": "11px"
+            },
+            "text": "一整个下午的温度\n\n人为示意序列 · 两方案从相同读数开始\n\n方案 A（实线）\n方案 B（虚线）\n26.0\n29.0\n32.0\n35.0\n38.0\n12.0\n14.0\n16.0\n18.0\n20.0\n温度 / °C\n时\n方案 A（实线）\n36.0 °C\n方案 B（虚线）\n32.0 °C\n差值 A − B\n+4.0 °C\n选择同一时刻 · 16.0 时\n\n示意数据，不是测量或预测。相邻整点之间线性插值。"
+          }
+        },
+        {
+          "label": "probe 19",
+          "pass": true,
+          "actual": {
+            "title": "一整个下午的温度",
+            "subtitle": "人为示意序列 · 两方案从相同读数开始",
+            "legend": [
+              "方案 A（实线）",
+              "方案 B（虚线）"
+            ],
+            "x": 19,
+            "values": [
+              31,
+              30
+            ],
+            "labels": [
+              "方案 A（实线）",
+              "方案 B（虚线）"
+            ],
+            "readings": [
+              "31.0 °C",
+              "30.0 °C",
+              "+1.0 °C"
+            ],
+            "input": {
+              "min": "12",
+              "max": "20",
+              "step": "0.1",
+              "value": "19",
+              "height": 40
+            },
+            "geometry": {
+              "innerWidth": 286,
+              "innerHeight": 608,
+              "scrollWidth": 286,
+              "scrollHeight": 608,
+              "bodyHeight": 607.5625,
+              "svgWidth": 258,
+              "svgHeight": 225,
+              "viewBox": "0 0 258 225",
+              "scaleX": 1,
+              "scaleY": 1,
+              "axisFont": "11px"
+            },
+            "text": "一整个下午的温度\n\n人为示意序列 · 两方案从相同读数开始\n\n方案 A（实线）\n方案 B（虚线）\n26.0\n29.0\n32.0\n35.0\n38.0\n12.0\n14.0\n16.0\n18.0\n20.0\n温度 / °C\n时\n方案 A（实线）\n31.0 °C\n方案 B（虚线）\n30.0 °C\n差值 A − B\n+1.0 °C\n选择同一时刻 · 19.0 时\n\n示意数据，不是测量或预测。相邻整点之间线性插值。"
+          }
+        },
+        {
+          "label": "probe 12",
+          "pass": true,
+          "actual": {
+            "title": "一整个下午的温度",
+            "subtitle": "人为示意序列 · 两方案从相同读数开始",
+            "legend": [
+              "方案 A（实线）",
+              "方案 B（虚线）"
+            ],
+            "x": 12,
+            "values": [
+              28,
+              28
+            ],
+            "labels": [
+              "方案 A（实线）",
+              "方案 B（虚线）"
+            ],
+            "readings": [
+              "28.0 °C",
+              "28.0 °C",
+              "0.0 °C"
+            ],
+            "input": {
+              "min": "12",
+              "max": "20",
+              "step": "0.1",
+              "value": "12",
+              "height": 40
+            },
+            "geometry": {
+              "innerWidth": 286,
+              "innerHeight": 608,
+              "scrollWidth": 286,
+              "scrollHeight": 608,
+              "bodyHeight": 607.5625,
+              "svgWidth": 258,
+              "svgHeight": 225,
+              "viewBox": "0 0 258 225",
+              "scaleX": 1,
+              "scaleY": 1,
+              "axisFont": "11px"
+            },
+            "text": "一整个下午的温度\n\n人为示意序列 · 两方案从相同读数开始\n\n方案 A（实线）\n方案 B（虚线）\n26.0\n29.0\n32.0\n35.0\n38.0\n12.0\n14.0\n16.0\n18.0\n20.0\n温度 / °C\n时\n方案 A（实线）\n28.0 °C\n方案 B（虚线）\n28.0 °C\n差值 A − B\n0.0 °C\n选择同一时刻 · 12.0 时\n\n示意数据，不是测量或预测。相邻整点之间线性插值。"
+          }
+        },
+        {
+          "label": "probe 15.5",
+          "pass": true,
+          "actual": {
+            "title": "一整个下午的温度",
+            "subtitle": "人为示意序列 · 两方案从相同读数开始",
+            "legend": [
+              "方案 A（实线）",
+              "方案 B（虚线）"
+            ],
+            "x": 15.5,
+            "values": [
+              35.5,
+              31.5
+            ],
+            "labels": [
+              "方案 A（实线）",
+              "方案 B（虚线）"
+            ],
+            "readings": [
+              "35.5 °C",
+              "31.5 °C",
+              "+4.0 °C"
+            ],
+            "input": {
+              "min": "12",
+              "max": "20",
+              "step": "0.1",
+              "value": "15.5",
+              "height": 40
+            },
+            "geometry": {
+              "innerWidth": 286,
+              "innerHeight": 608,
+              "scrollWidth": 286,
+              "scrollHeight": 608,
+              "bodyHeight": 607.5625,
+              "svgWidth": 258,
+              "svgHeight": 225,
+              "viewBox": "0 0 258 225",
+              "scaleX": 1,
+              "scaleY": 1,
+              "axisFont": "11px"
+            },
+            "text": "一整个下午的温度\n\n人为示意序列 · 两方案从相同读数开始\n\n方案 A（实线）\n方案 B（虚线）\n26.0\n29.0\n32.0\n35.0\n38.0\n12.0\n14.0\n16.0\n18.0\n20.0\n温度 / °C\n时\n方案 A（实线）\n35.5 °C\n方案 B（虚线）\n31.5 °C\n差值 A − B\n+4.0 °C\n选择同一时刻 · 15.5 时\n\n示意数据，不是测量或预测。相邻整点之间线性插值。"
+          }
+        },
+        {
+          "label": "keyboard Home 12",
+          "pass": true,
+          "actual": {
+            "title": "一整个下午的温度",
+            "subtitle": "人为示意序列 · 两方案从相同读数开始",
+            "legend": [
+              "方案 A（实线）",
+              "方案 B（虚线）"
+            ],
+            "x": 12,
+            "values": [
+              28,
+              28
+            ],
+            "labels": [
+              "方案 A（实线）",
+              "方案 B（虚线）"
+            ],
+            "readings": [
+              "28.0 °C",
+              "28.0 °C",
+              "0.0 °C"
+            ],
+            "input": {
+              "min": "12",
+              "max": "20",
+              "step": "0.1",
+              "value": "12",
+              "height": 40
+            },
+            "geometry": {
+              "innerWidth": 286,
+              "innerHeight": 608,
+              "scrollWidth": 286,
+              "scrollHeight": 608,
+              "bodyHeight": 607.5625,
+              "svgWidth": 258,
+              "svgHeight": 225,
+              "viewBox": "0 0 258 225",
+              "scaleX": 1,
+              "scaleY": 1,
+              "axisFont": "11px"
+            },
+            "text": "一整个下午的温度\n\n人为示意序列 · 两方案从相同读数开始\n\n方案 A（实线）\n方案 B（虚线）\n26.0\n29.0\n32.0\n35.0\n38.0\n12.0\n14.0\n16.0\n18.0\n20.0\n温度 / °C\n时\n方案 A（实线）\n28.0 °C\n方案 B（虚线）\n28.0 °C\n差值 A − B\n0.0 °C\n选择同一时刻 · 12.0 时\n\n示意数据，不是测量或预测。相邻整点之间线性插值。"
+          }
+        },
+        {
+          "label": "keyboard Right 12.1",
+          "pass": true,
+          "actual": {
+            "title": "一整个下午的温度",
+            "subtitle": "人为示意序列 · 两方案从相同读数开始",
+            "legend": [
+              "方案 A（实线）",
+              "方案 B（虚线）"
+            ],
+            "x": 12.1,
+            "values": [
+              28.2,
+              28.1
+            ],
+            "labels": [
+              "方案 A（实线）",
+              "方案 B（虚线）"
+            ],
+            "readings": [
+              "28.2 °C",
+              "28.1 °C",
+              "+0.1 °C"
+            ],
+            "input": {
+              "min": "12",
+              "max": "20",
+              "step": "0.1",
+              "value": "12.1",
+              "height": 40
+            },
+            "geometry": {
+              "innerWidth": 286,
+              "innerHeight": 608,
+              "scrollWidth": 286,
+              "scrollHeight": 608,
+              "bodyHeight": 607.5625,
+              "svgWidth": 258,
+              "svgHeight": 225,
+              "viewBox": "0 0 258 225",
+              "scaleX": 1,
+              "scaleY": 1,
+              "axisFont": "11px"
+            },
+            "text": "一整个下午的温度\n\n人为示意序列 · 两方案从相同读数开始\n\n方案 A（实线）\n方案 B（虚线）\n26.0\n29.0\n32.0\n35.0\n38.0\n12.0\n14.0\n16.0\n18.0\n20.0\n温度 / °C\n时\n方案 A（实线）\n28.2 °C\n方案 B（虚线）\n28.1 °C\n差值 A − B\n+0.1 °C\n选择同一时刻 · 12.1 时\n\n示意数据，不是测量或预测。相邻整点之间线性插值。"
+          }
+        },
+        {
+          "label": "keyboard End 20",
+          "pass": true,
+          "actual": {
+            "title": "一整个下午的温度",
+            "subtitle": "人为示意序列 · 两方案从相同读数开始",
+            "legend": [
+              "方案 A（实线）",
+              "方案 B（虚线）"
+            ],
+            "x": 20,
+            "values": [
+              30,
+              29
+            ],
+            "labels": [
+              "方案 A（实线）",
+              "方案 B（虚线）"
+            ],
+            "readings": [
+              "30.0 °C",
+              "29.0 °C",
+              "+1.0 °C"
+            ],
+            "input": {
+              "min": "12",
+              "max": "20",
+              "step": "0.1",
+              "value": "20",
+              "height": 40
+            },
+            "geometry": {
+              "innerWidth": 286,
+              "innerHeight": 608,
+              "scrollWidth": 286,
+              "scrollHeight": 608,
+              "bodyHeight": 607.5625,
+              "svgWidth": 258,
+              "svgHeight": 225,
+              "viewBox": "0 0 258 225",
+              "scaleX": 1,
+              "scaleY": 1,
+              "axisFont": "11px"
+            },
+            "text": "一整个下午的温度\n\n人为示意序列 · 两方案从相同读数开始\n\n方案 A（实线）\n方案 B（虚线）\n26.0\n29.0\n32.0\n35.0\n38.0\n12.0\n14.0\n16.0\n18.0\n20.0\n温度 / °C\n时\n方案 A（实线）\n30.0 °C\n方案 B（虚线）\n29.0 °C\n差值 A − B\n+1.0 °C\n选择同一时刻 · 20.0 时\n\n示意数据，不是测量或预测。相邻整点之间线性插值。"
+          }
+        },
+        {
+          "label": "keyboard Left 19.9",
+          "pass": true,
+          "actual": {
+            "title": "一整个下午的温度",
+            "subtitle": "人为示意序列 · 两方案从相同读数开始",
+            "legend": [
+              "方案 A（实线）",
+              "方案 B（虚线）"
+            ],
+            "x": 19.9,
+            "values": [
+              30.1,
+              29.1
+            ],
+            "labels": [
+              "方案 A（实线）",
+              "方案 B（虚线）"
+            ],
+            "readings": [
+              "30.1 °C",
+              "29.1 °C",
+              "+1.0 °C"
+            ],
+            "input": {
+              "min": "12",
+              "max": "20",
+              "step": "0.1",
+              "value": "19.9",
+              "height": 40
+            },
+            "geometry": {
+              "innerWidth": 286,
+              "innerHeight": 608,
+              "scrollWidth": 286,
+              "scrollHeight": 608,
+              "bodyHeight": 607.5625,
+              "svgWidth": 258,
+              "svgHeight": 225,
+              "viewBox": "0 0 258 225",
+              "scaleX": 1,
+              "scaleY": 1,
+              "axisFont": "11px"
+            },
+            "text": "一整个下午的温度\n\n人为示意序列 · 两方案从相同读数开始\n\n方案 A（实线）\n方案 B（虚线）\n26.0\n29.0\n32.0\n35.0\n38.0\n12.0\n14.0\n16.0\n18.0\n20.0\n温度 / °C\n时\n方案 A（实线）\n30.1 °C\n方案 B（虚线）\n29.1 °C\n差值 A − B\n+1.0 °C\n选择同一时刻 · 19.9 时\n\n示意数据，不是测量或预测。相邻整点之间线性插值。"
+          }
+        },
+        {
+          "label": "natural responsive view",
+          "pass": true,
+          "actual": {
+            "geometry": {
+              "innerWidth": 286,
+              "innerHeight": 608,
+              "scrollWidth": 286,
+              "scrollHeight": 608,
+              "bodyHeight": 607.5625,
+              "svgWidth": 258,
+              "svgHeight": 225,
+              "viewBox": "0 0 258 225",
+              "scaleX": 1,
+              "scaleY": 1,
+              "axisFont": "11px"
+            },
+            "inputHeight": 40
+          }
+        },
+        {
+          "label": "host no horizontal overflow",
+          "pass": true,
+          "actual": {
+            "clientWidth": 390,
+            "scrollWidth": 390,
+            "flowWidth": 286,
+            "flowScrollWidth": 286,
+            "headings": [
+              {
+                "text": "热浪中的一间房",
+                "width": 286,
+                "height": 112.3125
+              },
+              {
+                "text": "先看同一刻",
+                "width": 286,
+                "height": 36.390625
+              },
+              {
+                "text": "再问一个更好的问题",
+                "width": 286,
+                "height": 36.390625
+              }
+            ]
+          }
+        },
+        {
+          "label": "blocked network reload fully restores scenario",
+          "pass": true,
+          "actual": {
+            "title": "一整个下午的温度",
+            "subtitle": "人为示意序列 · 两方案从相同读数开始",
+            "legend": [
+              "方案 A（实线）",
+              "方案 B（虚线）"
+            ],
+            "x": 16,
+            "values": [
+              36,
+              32
+            ],
+            "labels": [
+              "方案 A（实线）",
+              "方案 B（虚线）"
+            ],
+            "readings": [
+              "36.0 °C",
+              "32.0 °C",
+              "+4.0 °C"
+            ],
+            "input": {
+              "min": "12",
+              "max": "20",
+              "step": "0.1",
+              "value": "16",
+              "height": 40
+            },
+            "geometry": {
+              "innerWidth": 286,
+              "innerHeight": 608,
+              "scrollWidth": 286,
+              "scrollHeight": 608,
+              "bodyHeight": 607.5625,
+              "svgWidth": 258,
+              "svgHeight": 225,
+              "viewBox": "0 0 258 225",
+              "scaleX": 1,
+              "scaleY": 1,
+              "axisFont": "11px"
+            },
+            "text": "一整个下午的温度\n\n人为示意序列 · 两方案从相同读数开始\n\n方案 A（实线）\n方案 B（虚线）\n26.0\n29.0\n32.0\n35.0\n38.0\n12.0\n14.0\n16.0\n18.0\n20.0\n温度 / °C\n时\n方案 A（实线）\n36.0 °C\n方案 B（虚线）\n32.0 °C\n差值 A − B\n+4.0 °C\n选择同一时刻 · 16.0 时\n\n示意数据，不是测量或预测。相邻整点之间线性插值。"
+          }
+        },
+        {
+          "label": "mother remains neutral A/B",
+          "pass": true,
+          "actual": {
+            "title": "在同一位置，看两条曲线",
+            "subtitle": "示例数据 · 拖动游标或用方向键逐步读数",
+            "legend": [
+              "曲线 A",
+              "曲线 B"
+            ],
+            "x": 2,
+            "values": [
+              2,
+              3
+            ],
+            "labels": [
+              "曲线 A",
+              "曲线 B"
+            ],
+            "readings": [
+              "2.0",
+              "3.0",
+              "-1.0"
+            ],
+            "input": {
+              "min": "0",
+              "max": "4",
+              "step": "0.05",
+              "value": "2",
+              "height": 40
+            },
+            "geometry": {
+              "innerWidth": 286,
+              "innerHeight": 589,
+              "scrollWidth": 286,
+              "scrollHeight": 589,
+              "bodyHeight": 588.375,
+              "svgWidth": 258,
+              "svgHeight": 225,
+              "viewBox": "0 0 258 225",
+              "scaleX": 1,
+              "scaleY": 1,
+              "axisFont": "11px"
+            },
+            "text": "在同一位置，看两条曲线\n\n示例数据 · 拖动游标或用方向键逐步读数\n\n曲线 A\n曲线 B\n0.0\n1.3\n2.5\n3.8\n5.0\n0.0\n1.0\n2.0\n3.0\n4.0\n相对量\n位置\n曲线 A\n2.0\n曲线 B\n3.0\n差值 A − B\n-1.0\n移动读数游标 · 2.0 位置\n\n游标在相邻采样点之间做线性插值；差值始终为 A − B。"
+          }
+        },
+        {
+          "label": "mother original point 0",
+          "pass": true,
+          "actual": [
+            "1.0",
+            "2.0",
+            "-1.0"
+          ]
+        },
+        {
+          "label": "mother original point 1",
+          "pass": true,
+          "actual": [
+            "3.0",
+            "2.0",
+            "+1.0"
+          ]
+        },
+        {
+          "label": "mother original point 2",
+          "pass": true,
+          "actual": [
+            "2.0",
+            "3.0",
+            "-1.0"
+          ]
+        },
+        {
+          "label": "mother original point 3",
+          "pass": true,
+          "actual": [
+            "4.0",
+            "1.0",
+            "+3.0"
+          ]
+        },
+        {
+          "label": "mother original point 4",
+          "pass": true,
+          "actual": [
+            "3.0",
+            "2.0",
+            "+1.0"
+          ]
+        },
+        {
+          "label": "mother original point 2.5",
+          "pass": true,
+          "actual": [
+            "3.0",
+            "2.0",
+            "+1.0"
+          ]
+        },
+        {
+          "label": "mother keyboard uses original step",
+          "pass": true,
+          "actual": {
+            "title": "在同一位置，看两条曲线",
+            "subtitle": "示例数据 · 拖动游标或用方向键逐步读数",
+            "legend": [
+              "曲线 A",
+              "曲线 B"
+            ],
+            "x": 0.05,
+            "values": [
+              1.1,
+              2
+            ],
+            "labels": [
+              "曲线 A",
+              "曲线 B"
+            ],
+            "readings": [
+              "1.1",
+              "2.0",
+              "-0.9"
+            ],
+            "input": {
+              "min": "0",
+              "max": "4",
+              "step": "0.05",
+              "value": "0.05",
+              "height": 40
+            },
+            "geometry": {
+              "innerWidth": 286,
+              "innerHeight": 589,
+              "scrollWidth": 286,
+              "scrollHeight": 589,
+              "bodyHeight": 588.375,
+              "svgWidth": 258,
+              "svgHeight": 225,
+              "viewBox": "0 0 258 225",
+              "scaleX": 1,
+              "scaleY": 1,
+              "axisFont": "11px"
+            },
+            "text": "在同一位置，看两条曲线\n\n示例数据 · 拖动游标或用方向键逐步读数\n\n曲线 A\n曲线 B\n0.0\n1.3\n2.5\n3.8\n5.0\n0.0\n1.0\n2.0\n3.0\n4.0\n相对量\n位置\n曲线 A\n1.1\n曲线 B\n2.0\n差值 A − B\n-0.9\n移动读数游标 · 0.1 位置\n\n游标在相邻采样点之间做线性插值；差值始终为 A − B。"
+          }
+        }
+      ],
+      "samples": [
+        {
+          "title": "一整个下午的温度",
+          "subtitle": "人为示意序列 · 两方案从相同读数开始",
+          "legend": [
+            "方案 A（实线）",
+            "方案 B（虚线）"
+          ],
+          "x": 16,
+          "values": [
+            36,
+            32
+          ],
+          "labels": [
+            "方案 A（实线）",
+            "方案 B（虚线）"
+          ],
+          "readings": [
+            "36.0 °C",
+            "32.0 °C",
+            "+4.0 °C"
+          ],
+          "input": {
+            "min": "12",
+            "max": "20",
+            "step": "0.1",
+            "value": "16",
+            "height": 40
+          },
+          "geometry": {
+            "innerWidth": 286,
+            "innerHeight": 608,
+            "scrollWidth": 286,
+            "scrollHeight": 608,
+            "bodyHeight": 607.5625,
+            "svgWidth": 258,
+            "svgHeight": 225,
+            "viewBox": "0 0 258 225",
+            "scaleX": 1,
+            "scaleY": 1,
+            "axisFont": "11px"
+          },
+          "text": "一整个下午的温度\n\n人为示意序列 · 两方案从相同读数开始\n\n方案 A（实线）\n方案 B（虚线）\n26.0\n29.0\n32.0\n35.0\n38.0\n12.0\n14.0\n16.0\n18.0\n20.0\n温度 / °C\n时\n方案 A（实线）\n36.0 °C\n方案 B（虚线）\n32.0 °C\n差值 A − B\n+4.0 °C\n选择同一时刻 · 16.0 时\n\n示意数据，不是测量或预测。相邻整点之间线性插值。"
+        },
+        {
+          "title": "一整个下午的温度",
+          "subtitle": "人为示意序列 · 两方案从相同读数开始",
+          "legend": [
+            "方案 A（实线）",
+            "方案 B（虚线）"
+          ],
+          "x": 19,
+          "values": [
+            31,
+            30
+          ],
+          "labels": [
+            "方案 A（实线）",
+            "方案 B（虚线）"
+          ],
+          "readings": [
+            "31.0 °C",
+            "30.0 °C",
+            "+1.0 °C"
+          ],
+          "input": {
+            "min": "12",
+            "max": "20",
+            "step": "0.1",
+            "value": "19",
+            "height": 40
+          },
+          "geometry": {
+            "innerWidth": 286,
+            "innerHeight": 608,
+            "scrollWidth": 286,
+            "scrollHeight": 608,
+            "bodyHeight": 607.5625,
+            "svgWidth": 258,
+            "svgHeight": 225,
+            "viewBox": "0 0 258 225",
+            "scaleX": 1,
+            "scaleY": 1,
+            "axisFont": "11px"
+          },
+          "text": "一整个下午的温度\n\n人为示意序列 · 两方案从相同读数开始\n\n方案 A（实线）\n方案 B（虚线）\n26.0\n29.0\n32.0\n35.0\n38.0\n12.0\n14.0\n16.0\n18.0\n20.0\n温度 / °C\n时\n方案 A（实线）\n31.0 °C\n方案 B（虚线）\n30.0 °C\n差值 A − B\n+1.0 °C\n选择同一时刻 · 19.0 时\n\n示意数据，不是测量或预测。相邻整点之间线性插值。"
+        },
+        {
+          "title": "一整个下午的温度",
+          "subtitle": "人为示意序列 · 两方案从相同读数开始",
+          "legend": [
+            "方案 A（实线）",
+            "方案 B（虚线）"
+          ],
+          "x": 12,
+          "values": [
+            28,
+            28
+          ],
+          "labels": [
+            "方案 A（实线）",
+            "方案 B（虚线）"
+          ],
+          "readings": [
+            "28.0 °C",
+            "28.0 °C",
+            "0.0 °C"
+          ],
+          "input": {
+            "min": "12",
+            "max": "20",
+            "step": "0.1",
+            "value": "12",
+            "height": 40
+          },
+          "geometry": {
+            "innerWidth": 286,
+            "innerHeight": 608,
+            "scrollWidth": 286,
+            "scrollHeight": 608,
+            "bodyHeight": 607.5625,
+            "svgWidth": 258,
+            "svgHeight": 225,
+            "viewBox": "0 0 258 225",
+            "scaleX": 1,
+            "scaleY": 1,
+            "axisFont": "11px"
+          },
+          "text": "一整个下午的温度\n\n人为示意序列 · 两方案从相同读数开始\n\n方案 A（实线）\n方案 B（虚线）\n26.0\n29.0\n32.0\n35.0\n38.0\n12.0\n14.0\n16.0\n18.0\n20.0\n温度 / °C\n时\n方案 A（实线）\n28.0 °C\n方案 B（虚线）\n28.0 °C\n差值 A − B\n0.0 °C\n选择同一时刻 · 12.0 时\n\n示意数据，不是测量或预测。相邻整点之间线性插值。"
+        },
+        {
+          "title": "一整个下午的温度",
+          "subtitle": "人为示意序列 · 两方案从相同读数开始",
+          "legend": [
+            "方案 A（实线）",
+            "方案 B（虚线）"
+          ],
+          "x": 15.5,
+          "values": [
+            35.5,
+            31.5
+          ],
+          "labels": [
+            "方案 A（实线）",
+            "方案 B（虚线）"
+          ],
+          "readings": [
+            "35.5 °C",
+            "31.5 °C",
+            "+4.0 °C"
+          ],
+          "input": {
+            "min": "12",
+            "max": "20",
+            "step": "0.1",
+            "value": "15.5",
+            "height": 40
+          },
+          "geometry": {
+            "innerWidth": 286,
+            "innerHeight": 608,
+            "scrollWidth": 286,
+            "scrollHeight": 608,
+            "bodyHeight": 607.5625,
+            "svgWidth": 258,
+            "svgHeight": 225,
+            "viewBox": "0 0 258 225",
+            "scaleX": 1,
+            "scaleY": 1,
+            "axisFont": "11px"
+          },
+          "text": "一整个下午的温度\n\n人为示意序列 · 两方案从相同读数开始\n\n方案 A（实线）\n方案 B（虚线）\n26.0\n29.0\n32.0\n35.0\n38.0\n12.0\n14.0\n16.0\n18.0\n20.0\n温度 / °C\n时\n方案 A（实线）\n35.5 °C\n方案 B（虚线）\n31.5 °C\n差值 A − B\n+4.0 °C\n选择同一时刻 · 15.5 时\n\n示意数据，不是测量或预测。相邻整点之间线性插值。"
+        }
+      ],
+      "screenshots": [
+        "D:\\果铃工作台\\output\\sound-shapes-20261109\\independent\\reuse-final-390-cover.png",
+        "D:\\果铃工作台\\output\\sound-shapes-20261109\\independent\\reuse-final-390-probe-16.png",
+        "D:\\果铃工作台\\output\\sound-shapes-20261109\\independent\\reuse-final-390-probe-19.png",
+        "D:\\果铃工作台\\output\\sound-shapes-20261109\\independent\\reuse-final-390-probe-12.png",
+        "D:\\果铃工作台\\output\\sound-shapes-20261109\\independent\\reuse-final-390-probe-15_5.png",
+        "D:\\果铃工作台\\output\\sound-shapes-20261109\\independent\\reuse-final-390-keyboard.png",
+        "D:\\果铃工作台\\output\\sound-shapes-20261109\\independent\\reuse-final-390-reload.png",
+        "D:\\果铃工作台\\output\\sound-shapes-20261109\\independent\\reuse-final-390-neutral-original.png",
+        "D:\\果铃工作台\\output\\sound-shapes-20261109\\independent\\reuse-final-390-neutral-restored.png"
+      ],
+      "host": {
+        "clientWidth": 390,
+        "scrollWidth": 390,
+        "flowWidth": 286,
+        "flowScrollWidth": 286,
+        "headings": [
+          {
+            "text": "热浪中的一间房",
+            "width": 286,
+            "height": 112.3125
+          },
+          {
+            "text": "先看同一刻",
+            "width": 286,
+            "height": 36.390625
+          },
+          {
+            "text": "再问一个更好的问题",
+            "width": 286,
+            "height": 36.390625
+          }
+        ]
+      },
+      "afterReload": {
+        "title": "一整个下午的温度",
+        "subtitle": "人为示意序列 · 两方案从相同读数开始",
+        "legend": [
+          "方案 A（实线）",
+          "方案 B（虚线）"
+        ],
+        "x": 16,
+        "values": [
+          36,
+          32
+        ],
+        "labels": [
+          "方案 A（实线）",
+          "方案 B（虚线）"
+        ],
+        "readings": [
+          "36.0 °C",
+          "32.0 °C",
+          "+4.0 °C"
+        ],
+        "input": {
+          "min": "12",
+          "max": "20",
+          "step": "0.1",
+          "value": "16",
+          "height": 40
+        },
+        "geometry": {
+          "innerWidth": 286,
+          "innerHeight": 608,
+          "scrollWidth": 286,
+          "scrollHeight": 608,
+          "bodyHeight": 607.5625,
+          "svgWidth": 258,
+          "svgHeight": 225,
+          "viewBox": "0 0 258 225",
+          "scaleX": 1,
+          "scaleY": 1,
+          "axisFont": "11px"
+        },
+        "text": "一整个下午的温度\n\n人为示意序列 · 两方案从相同读数开始\n\n方案 A（实线）\n方案 B（虚线）\n26.0\n29.0\n32.0\n35.0\n38.0\n12.0\n14.0\n16.0\n18.0\n20.0\n温度 / °C\n时\n方案 A（实线）\n36.0 °C\n方案 B（虚线）\n32.0 °C\n差值 A − B\n+4.0 °C\n选择同一时刻 · 16.0 时\n\n示意数据，不是测量或预测。相邻整点之间线性插值。"
+      },
+      "neutralInitial": {
+        "title": "在同一位置，看两条曲线",
+        "subtitle": "示例数据 · 拖动游标或用方向键逐步读数",
+        "legend": [
+          "曲线 A",
+          "曲线 B"
+        ],
+        "x": 2,
+        "values": [
+          2,
+          3
+        ],
+        "labels": [
+          "曲线 A",
+          "曲线 B"
+        ],
+        "readings": [
+          "2.0",
+          "3.0",
+          "-1.0"
+        ],
+        "input": {
+          "min": "0",
+          "max": "4",
+          "step": "0.05",
+          "value": "2",
+          "height": 40
+        },
+        "geometry": {
+          "innerWidth": 286,
+          "innerHeight": 589,
+          "scrollWidth": 286,
+          "scrollHeight": 589,
+          "bodyHeight": 588.375,
+          "svgWidth": 258,
+          "svgHeight": 225,
+          "viewBox": "0 0 258 225",
+          "scaleX": 1,
+          "scaleY": 1,
+          "axisFont": "11px"
+        },
+        "text": "在同一位置，看两条曲线\n\n示例数据 · 拖动游标或用方向键逐步读数\n\n曲线 A\n曲线 B\n0.0\n1.3\n2.5\n3.8\n5.0\n0.0\n1.0\n2.0\n3.0\n4.0\n相对量\n位置\n曲线 A\n2.0\n曲线 B\n3.0\n差值 A − B\n-1.0\n移动读数游标 · 2.0 位置\n\n游标在相邻采样点之间做线性插值；差值始终为 A − B。"
+      },
+      "neutralSamples": [
+        {
+          "title": "在同一位置，看两条曲线",
+          "subtitle": "示例数据 · 拖动游标或用方向键逐步读数",
+          "legend": [
+            "曲线 A",
+            "曲线 B"
+          ],
+          "x": 0,
+          "values": [
+            1,
+            2
+          ],
+          "labels": [
+            "曲线 A",
+            "曲线 B"
+          ],
+          "readings": [
+            "1.0",
+            "2.0",
+            "-1.0"
+          ],
+          "input": {
+            "min": "0",
+            "max": "4",
+            "step": "0.05",
+            "value": "0",
+            "height": 40
+          },
+          "geometry": {
+            "innerWidth": 286,
+            "innerHeight": 589,
+            "scrollWidth": 286,
+            "scrollHeight": 589,
+            "bodyHeight": 588.375,
+            "svgWidth": 258,
+            "svgHeight": 225,
+            "viewBox": "0 0 258 225",
+            "scaleX": 1,
+            "scaleY": 1,
+            "axisFont": "11px"
+          },
+          "text": "在同一位置，看两条曲线\n\n示例数据 · 拖动游标或用方向键逐步读数\n\n曲线 A\n曲线 B\n0.0\n1.3\n2.5\n3.8\n5.0\n0.0\n1.0\n2.0\n3.0\n4.0\n相对量\n位置\n曲线 A\n1.0\n曲线 B\n2.0\n差值 A − B\n-1.0\n移动读数游标 · 0.0 位置\n\n游标在相邻采样点之间做线性插值；差值始终为 A − B。"
+        },
+        {
+          "title": "在同一位置，看两条曲线",
+          "subtitle": "示例数据 · 拖动游标或用方向键逐步读数",
+          "legend": [
+            "曲线 A",
+            "曲线 B"
+          ],
+          "x": 1,
+          "values": [
+            3,
+            2
+          ],
+          "labels": [
+            "曲线 A",
+            "曲线 B"
+          ],
+          "readings": [
+            "3.0",
+            "2.0",
+            "+1.0"
+          ],
+          "input": {
+            "min": "0",
+            "max": "4",
+            "step": "0.05",
+            "value": "1",
+            "height": 40
+          },
+          "geometry": {
+            "innerWidth": 286,
+            "innerHeight": 589,
+            "scrollWidth": 286,
+            "scrollHeight": 589,
+            "bodyHeight": 588.375,
+            "svgWidth": 258,
+            "svgHeight": 225,
+            "viewBox": "0 0 258 225",
+            "scaleX": 1,
+            "scaleY": 1,
+            "axisFont": "11px"
+          },
+          "text": "在同一位置，看两条曲线\n\n示例数据 · 拖动游标或用方向键逐步读数\n\n曲线 A\n曲线 B\n0.0\n1.3\n2.5\n3.8\n5.0\n0.0\n1.0\n2.0\n3.0\n4.0\n相对量\n位置\n曲线 A\n3.0\n曲线 B\n2.0\n差值 A − B\n+1.0\n移动读数游标 · 1.0 位置\n\n游标在相邻采样点之间做线性插值；差值始终为 A − B。"
+        },
+        {
+          "title": "在同一位置，看两条曲线",
+          "subtitle": "示例数据 · 拖动游标或用方向键逐步读数",
+          "legend": [
+            "曲线 A",
+            "曲线 B"
+          ],
+          "x": 2,
+          "values": [
+            2,
+            3
+          ],
+          "labels": [
+            "曲线 A",
+            "曲线 B"
+          ],
+          "readings": [
+            "2.0",
+            "3.0",
+            "-1.0"
+          ],
+          "input": {
+            "min": "0",
+            "max": "4",
+            "step": "0.05",
+            "value": "2",
+            "height": 40
+          },
+          "geometry": {
+            "innerWidth": 286,
+            "innerHeight": 589,
+            "scrollWidth": 286,
+            "scrollHeight": 589,
+            "bodyHeight": 588.375,
+            "svgWidth": 258,
+            "svgHeight": 225,
+            "viewBox": "0 0 258 225",
+            "scaleX": 1,
+            "scaleY": 1,
+            "axisFont": "11px"
+          },
+          "text": "在同一位置，看两条曲线\n\n示例数据 · 拖动游标或用方向键逐步读数\n\n曲线 A\n曲线 B\n0.0\n1.3\n2.5\n3.8\n5.0\n0.0\n1.0\n2.0\n3.0\n4.0\n相对量\n位置\n曲线 A\n2.0\n曲线 B\n3.0\n差值 A − B\n-1.0\n移动读数游标 · 2.0 位置\n\n游标在相邻采样点之间做线性插值；差值始终为 A − B。"
+        },
+        {
+          "title": "在同一位置，看两条曲线",
+          "subtitle": "示例数据 · 拖动游标或用方向键逐步读数",
+          "legend": [
+            "曲线 A",
+            "曲线 B"
+          ],
+          "x": 3,
+          "values": [
+            4,
+            1
+          ],
+          "labels": [
+            "曲线 A",
+            "曲线 B"
+          ],
+          "readings": [
+            "4.0",
+            "1.0",
+            "+3.0"
+          ],
+          "input": {
+            "min": "0",
+            "max": "4",
+            "step": "0.05",
+            "value": "3",
+            "height": 40
+          },
+          "geometry": {
+            "innerWidth": 286,
+            "innerHeight": 589,
+            "scrollWidth": 286,
+            "scrollHeight": 589,
+            "bodyHeight": 588.375,
+            "svgWidth": 258,
+            "svgHeight": 225,
+            "viewBox": "0 0 258 225",
+            "scaleX": 1,
+            "scaleY": 1,
+            "axisFont": "11px"
+          },
+          "text": "在同一位置，看两条曲线\n\n示例数据 · 拖动游标或用方向键逐步读数\n\n曲线 A\n曲线 B\n0.0\n1.3\n2.5\n3.8\n5.0\n0.0\n1.0\n2.0\n3.0\n4.0\n相对量\n位置\n曲线 A\n4.0\n曲线 B\n1.0\n差值 A − B\n+3.0\n移动读数游标 · 3.0 位置\n\n游标在相邻采样点之间做线性插值；差值始终为 A − B。"
+        },
+        {
+          "title": "在同一位置，看两条曲线",
+          "subtitle": "示例数据 · 拖动游标或用方向键逐步读数",
+          "legend": [
+            "曲线 A",
+            "曲线 B"
+          ],
+          "x": 4,
+          "values": [
+            3,
+            2
+          ],
+          "labels": [
+            "曲线 A",
+            "曲线 B"
+          ],
+          "readings": [
+            "3.0",
+            "2.0",
+            "+1.0"
+          ],
+          "input": {
+            "min": "0",
+            "max": "4",
+            "step": "0.05",
+            "value": "4",
+            "height": 40
+          },
+          "geometry": {
+            "innerWidth": 286,
+            "innerHeight": 589,
+            "scrollWidth": 286,
+            "scrollHeight": 589,
+            "bodyHeight": 588.375,
+            "svgWidth": 258,
+            "svgHeight": 225,
+            "viewBox": "0 0 258 225",
+            "scaleX": 1,
+            "scaleY": 1,
+            "axisFont": "11px"
+          },
+          "text": "在同一位置，看两条曲线\n\n示例数据 · 拖动游标或用方向键逐步读数\n\n曲线 A\n曲线 B\n0.0\n1.3\n2.5\n3.8\n5.0\n0.0\n1.0\n2.0\n3.0\n4.0\n相对量\n位置\n曲线 A\n3.0\n曲线 B\n2.0\n差值 A − B\n+1.0\n移动读数游标 · 4.0 位置\n\n游标在相邻采样点之间做线性插值；差值始终为 A − B。"
+        },
+        {
+          "title": "在同一位置，看两条曲线",
+          "subtitle": "示例数据 · 拖动游标或用方向键逐步读数",
+          "legend": [
+            "曲线 A",
+            "曲线 B"
+          ],
+          "x": 2.5,
+          "values": [
+            3,
+            2
+          ],
+          "labels": [
+            "曲线 A",
+            "曲线 B"
+          ],
+          "readings": [
+            "3.0",
+            "2.0",
+            "+1.0"
+          ],
+          "input": {
+            "min": "0",
+            "max": "4",
+            "step": "0.05",
+            "value": "2.5",
+            "height": 40
+          },
+          "geometry": {
+            "innerWidth": 286,
+            "innerHeight": 589,
+            "scrollWidth": 286,
+            "scrollHeight": 589,
+            "bodyHeight": 588.375,
+            "svgWidth": 258,
+            "svgHeight": 225,
+            "viewBox": "0 0 258 225",
+            "scaleX": 1,
+            "scaleY": 1,
+            "axisFont": "11px"
+          },
+          "text": "在同一位置，看两条曲线\n\n示例数据 · 拖动游标或用方向键逐步读数\n\n曲线 A\n曲线 B\n0.0\n1.3\n2.5\n3.8\n5.0\n0.0\n1.0\n2.0\n3.0\n4.0\n相对量\n位置\n曲线 A\n3.0\n曲线 B\n2.0\n差值 A − B\n+1.0\n移动读数游标 · 2.5 位置\n\n游标在相邻采样点之间做线性插值；差值始终为 A − B。"
+        }
+      ]
+    },
+    {
+      "width": 1440,
+      "height": 1000,
+      "errors": [],
+      "consoleErrors": [],
+      "blocked": [],
+      "requestsFailed": [],
+      "checks": [
+        {
+          "label": "probe 16",
+          "pass": true,
+          "actual": {
+            "title": "一整个下午的温度",
+            "subtitle": "人为示意序列 · 两方案从相同读数开始",
+            "legend": [
+              "方案 A（实线）",
+              "方案 B（虚线）"
+            ],
+            "x": 16,
+            "values": [
+              36,
+              32
+            ],
+            "labels": [
+              "方案 A（实线）",
+              "方案 B（虚线）"
+            ],
+            "readings": [
+              "36.0 °C",
+              "32.0 °C",
+              "+4.0 °C"
+            ],
+            "input": {
+              "min": "12",
+              "max": "20",
+              "step": "0.1",
+              "value": "16",
+              "height": 40
+            },
+            "geometry": {
+              "innerWidth": 828,
+              "innerHeight": 625,
+              "scrollWidth": 828,
+              "scrollHeight": 625,
+              "bodyHeight": 624.390625,
+              "svgWidth": 772,
+              "svgHeight": 250,
+              "viewBox": "0 0 772 250",
+              "scaleX": 1,
+              "scaleY": 1,
+              "axisFont": "11px"
+            },
+            "text": "一整个下午的温度\n\n人为示意序列 · 两方案从相同读数开始\n\n方案 A（实线）\n方案 B（虚线）\n26.0\n29.0\n32.0\n35.0\n38.0\n12.0\n14.0\n16.0\n18.0\n20.0\n温度 / °C\n时\n方案 A（实线）\n36.0 °C\n方案 B（虚线）\n32.0 °C\n差值 A − B\n+4.0 °C\n选择同一时刻 · 16.0 时\n\n示意数据，不是测量或预测。相邻整点之间线性插值。"
+          }
+        },
+        {
+          "label": "probe 19",
+          "pass": true,
+          "actual": {
+            "title": "一整个下午的温度",
+            "subtitle": "人为示意序列 · 两方案从相同读数开始",
+            "legend": [
+              "方案 A（实线）",
+              "方案 B（虚线）"
+            ],
+            "x": 19,
+            "values": [
+              31,
+              30
+            ],
+            "labels": [
+              "方案 A（实线）",
+              "方案 B（虚线）"
+            ],
+            "readings": [
+              "31.0 °C",
+              "30.0 °C",
+              "+1.0 °C"
+            ],
+            "input": {
+              "min": "12",
+              "max": "20",
+              "step": "0.1",
+              "value": "19",
+              "height": 40
+            },
+            "geometry": {
+              "innerWidth": 828,
+              "innerHeight": 625,
+              "scrollWidth": 828,
+              "scrollHeight": 625,
+              "bodyHeight": 624.390625,
+              "svgWidth": 772,
+              "svgHeight": 250,
+              "viewBox": "0 0 772 250",
+              "scaleX": 1,
+              "scaleY": 1,
+              "axisFont": "11px"
+            },
+            "text": "一整个下午的温度\n\n人为示意序列 · 两方案从相同读数开始\n\n方案 A（实线）\n方案 B（虚线）\n26.0\n29.0\n32.0\n35.0\n38.0\n12.0\n14.0\n16.0\n18.0\n20.0\n温度 / °C\n时\n方案 A（实线）\n31.0 °C\n方案 B（虚线）\n30.0 °C\n差值 A − B\n+1.0 °C\n选择同一时刻 · 19.0 时\n\n示意数据，不是测量或预测。相邻整点之间线性插值。"
+          }
+        },
+        {
+          "label": "probe 12",
+          "pass": true,
+          "actual": {
+            "title": "一整个下午的温度",
+            "subtitle": "人为示意序列 · 两方案从相同读数开始",
+            "legend": [
+              "方案 A（实线）",
+              "方案 B（虚线）"
+            ],
+            "x": 12,
+            "values": [
+              28,
+              28
+            ],
+            "labels": [
+              "方案 A（实线）",
+              "方案 B（虚线）"
+            ],
+            "readings": [
+              "28.0 °C",
+              "28.0 °C",
+              "0.0 °C"
+            ],
+            "input": {
+              "min": "12",
+              "max": "20",
+              "step": "0.1",
+              "value": "12",
+              "height": 40
+            },
+            "geometry": {
+              "innerWidth": 828,
+              "innerHeight": 625,
+              "scrollWidth": 828,
+              "scrollHeight": 625,
+              "bodyHeight": 624.390625,
+              "svgWidth": 772,
+              "svgHeight": 250,
+              "viewBox": "0 0 772 250",
+              "scaleX": 1,
+              "scaleY": 1,
+              "axisFont": "11px"
+            },
+            "text": "一整个下午的温度\n\n人为示意序列 · 两方案从相同读数开始\n\n方案 A（实线）\n方案 B（虚线）\n26.0\n29.0\n32.0\n35.0\n38.0\n12.0\n14.0\n16.0\n18.0\n20.0\n温度 / °C\n时\n方案 A（实线）\n28.0 °C\n方案 B（虚线）\n28.0 °C\n差值 A − B\n0.0 °C\n选择同一时刻 · 12.0 时\n\n示意数据，不是测量或预测。相邻整点之间线性插值。"
+          }
+        },
+        {
+          "label": "probe 15.5",
+          "pass": true,
+          "actual": {
+            "title": "一整个下午的温度",
+            "subtitle": "人为示意序列 · 两方案从相同读数开始",
+            "legend": [
+              "方案 A（实线）",
+              "方案 B（虚线）"
+            ],
+            "x": 15.5,
+            "values": [
+              35.5,
+              31.5
+            ],
+            "labels": [
+              "方案 A（实线）",
+              "方案 B（虚线）"
+            ],
+            "readings": [
+              "35.5 °C",
+              "31.5 °C",
+              "+4.0 °C"
+            ],
+            "input": {
+              "min": "12",
+              "max": "20",
+              "step": "0.1",
+              "value": "15.5",
+              "height": 40
+            },
+            "geometry": {
+              "innerWidth": 828,
+              "innerHeight": 625,
+              "scrollWidth": 828,
+              "scrollHeight": 625,
+              "bodyHeight": 624.390625,
+              "svgWidth": 772,
+              "svgHeight": 250,
+              "viewBox": "0 0 772 250",
+              "scaleX": 1,
+              "scaleY": 1,
+              "axisFont": "11px"
+            },
+            "text": "一整个下午的温度\n\n人为示意序列 · 两方案从相同读数开始\n\n方案 A（实线）\n方案 B（虚线）\n26.0\n29.0\n32.0\n35.0\n38.0\n12.0\n14.0\n16.0\n18.0\n20.0\n温度 / °C\n时\n方案 A（实线）\n35.5 °C\n方案 B（虚线）\n31.5 °C\n差值 A − B\n+4.0 °C\n选择同一时刻 · 15.5 时\n\n示意数据，不是测量或预测。相邻整点之间线性插值。"
+          }
+        },
+        {
+          "label": "keyboard Home 12",
+          "pass": true,
+          "actual": {
+            "title": "一整个下午的温度",
+            "subtitle": "人为示意序列 · 两方案从相同读数开始",
+            "legend": [
+              "方案 A（实线）",
+              "方案 B（虚线）"
+            ],
+            "x": 12,
+            "values": [
+              28,
+              28
+            ],
+            "labels": [
+              "方案 A（实线）",
+              "方案 B（虚线）"
+            ],
+            "readings": [
+              "28.0 °C",
+              "28.0 °C",
+              "0.0 °C"
+            ],
+            "input": {
+              "min": "12",
+              "max": "20",
+              "step": "0.1",
+              "value": "12",
+              "height": 40
+            },
+            "geometry": {
+              "innerWidth": 828,
+              "innerHeight": 625,
+              "scrollWidth": 828,
+              "scrollHeight": 625,
+              "bodyHeight": 624.390625,
+              "svgWidth": 772,
+              "svgHeight": 250,
+              "viewBox": "0 0 772 250",
+              "scaleX": 1,
+              "scaleY": 1,
+              "axisFont": "11px"
+            },
+            "text": "一整个下午的温度\n\n人为示意序列 · 两方案从相同读数开始\n\n方案 A（实线）\n方案 B（虚线）\n26.0\n29.0\n32.0\n35.0\n38.0\n12.0\n14.0\n16.0\n18.0\n20.0\n温度 / °C\n时\n方案 A（实线）\n28.0 °C\n方案 B（虚线）\n28.0 °C\n差值 A − B\n0.0 °C\n选择同一时刻 · 12.0 时\n\n示意数据，不是测量或预测。相邻整点之间线性插值。"
+          }
+        },
+        {
+          "label": "keyboard Right 12.1",
+          "pass": true,
+          "actual": {
+            "title": "一整个下午的温度",
+            "subtitle": "人为示意序列 · 两方案从相同读数开始",
+            "legend": [
+              "方案 A（实线）",
+              "方案 B（虚线）"
+            ],
+            "x": 12.1,
+            "values": [
+              28.2,
+              28.1
+            ],
+            "labels": [
+              "方案 A（实线）",
+              "方案 B（虚线）"
+            ],
+            "readings": [
+              "28.2 °C",
+              "28.1 °C",
+              "+0.1 °C"
+            ],
+            "input": {
+              "min": "12",
+              "max": "20",
+              "step": "0.1",
+              "value": "12.1",
+              "height": 40
+            },
+            "geometry": {
+              "innerWidth": 828,
+              "innerHeight": 625,
+              "scrollWidth": 828,
+              "scrollHeight": 625,
+              "bodyHeight": 624.390625,
+              "svgWidth": 772,
+              "svgHeight": 250,
+              "viewBox": "0 0 772 250",
+              "scaleX": 1,
+              "scaleY": 1,
+              "axisFont": "11px"
+            },
+            "text": "一整个下午的温度\n\n人为示意序列 · 两方案从相同读数开始\n\n方案 A（实线）\n方案 B（虚线）\n26.0\n29.0\n32.0\n35.0\n38.0\n12.0\n14.0\n16.0\n18.0\n20.0\n温度 / °C\n时\n方案 A（实线）\n28.2 °C\n方案 B（虚线）\n28.1 °C\n差值 A − B\n+0.1 °C\n选择同一时刻 · 12.1 时\n\n示意数据，不是测量或预测。相邻整点之间线性插值。"
+          }
+        },
+        {
+          "label": "keyboard End 20",
+          "pass": true,
+          "actual": {
+            "title": "一整个下午的温度",
+            "subtitle": "人为示意序列 · 两方案从相同读数开始",
+            "legend": [
+              "方案 A（实线）",
+              "方案 B（虚线）"
+            ],
+            "x": 20,
+            "values": [
+              30,
+              29
+            ],
+            "labels": [
+              "方案 A（实线）",
+              "方案 B（虚线）"
+            ],
+            "readings": [
+              "30.0 °C",
+              "29.0 °C",
+              "+1.0 °C"
+            ],
+            "input": {
+              "min": "12",
+              "max": "20",
+              "step": "0.1",
+              "value": "20",
+              "height": 40
+            },
+            "geometry": {
+              "innerWidth": 828,
+              "innerHeight": 625,
+              "scrollWidth": 828,
+              "scrollHeight": 625,
+              "bodyHeight": 624.390625,
+              "svgWidth": 772,
+              "svgHeight": 250,
+              "viewBox": "0 0 772 250",
+              "scaleX": 1,
+              "scaleY": 1,
+              "axisFont": "11px"
+            },
+            "text": "一整个下午的温度\n\n人为示意序列 · 两方案从相同读数开始\n\n方案 A（实线）\n方案 B（虚线）\n26.0\n29.0\n32.0\n35.0\n38.0\n12.0\n14.0\n16.0\n18.0\n20.0\n温度 / °C\n时\n方案 A（实线）\n30.0 °C\n方案 B（虚线）\n29.0 °C\n差值 A − B\n+1.0 °C\n选择同一时刻 · 20.0 时\n\n示意数据，不是测量或预测。相邻整点之间线性插值。"
+          }
+        },
+        {
+          "label": "keyboard Left 19.9",
+          "pass": true,
+          "actual": {
+            "title": "一整个下午的温度",
+            "subtitle": "人为示意序列 · 两方案从相同读数开始",
+            "legend": [
+              "方案 A（实线）",
+              "方案 B（虚线）"
+            ],
+            "x": 19.9,
+            "values": [
+              30.1,
+              29.1
+            ],
+            "labels": [
+              "方案 A（实线）",
+              "方案 B（虚线）"
+            ],
+            "readings": [
+              "30.1 °C",
+              "29.1 °C",
+              "+1.0 °C"
+            ],
+            "input": {
+              "min": "12",
+              "max": "20",
+              "step": "0.1",
+              "value": "19.9",
+              "height": 40
+            },
+            "geometry": {
+              "innerWidth": 828,
+              "innerHeight": 625,
+              "scrollWidth": 828,
+              "scrollHeight": 625,
+              "bodyHeight": 624.390625,
+              "svgWidth": 772,
+              "svgHeight": 250,
+              "viewBox": "0 0 772 250",
+              "scaleX": 1,
+              "scaleY": 1,
+              "axisFont": "11px"
+            },
+            "text": "一整个下午的温度\n\n人为示意序列 · 两方案从相同读数开始\n\n方案 A（实线）\n方案 B（虚线）\n26.0\n29.0\n32.0\n35.0\n38.0\n12.0\n14.0\n16.0\n18.0\n20.0\n温度 / °C\n时\n方案 A（实线）\n30.1 °C\n方案 B（虚线）\n29.1 °C\n差值 A − B\n+1.0 °C\n选择同一时刻 · 19.9 时\n\n示意数据，不是测量或预测。相邻整点之间线性插值。"
+          }
+        },
+        {
+          "label": "natural responsive view",
+          "pass": true,
+          "actual": {
+            "geometry": {
+              "innerWidth": 828,
+              "innerHeight": 625,
+              "scrollWidth": 828,
+              "scrollHeight": 625,
+              "bodyHeight": 624.390625,
+              "svgWidth": 772,
+              "svgHeight": 250,
+              "viewBox": "0 0 772 250",
+              "scaleX": 1,
+              "scaleY": 1,
+              "axisFont": "11px"
+            },
+            "inputHeight": 40
+          }
+        },
+        {
+          "label": "host no horizontal overflow",
+          "pass": true,
+          "actual": {
+            "clientWidth": 1440,
+            "scrollWidth": 1440,
+            "flowWidth": 828,
+            "flowScrollWidth": 828,
+            "headings": [
+              {
+                "text": "热浪中的一间房",
+                "width": 828,
+                "height": 120.9375
+              },
+              {
+                "text": "先看同一刻",
+                "width": 828,
+                "height": 36.390625
+              },
+              {
+                "text": "再问一个更好的问题",
+                "width": 828,
+                "height": 36.390625
+              }
+            ]
+          }
+        },
+        {
+          "label": "blocked network reload fully restores scenario",
+          "pass": true,
+          "actual": {
+            "title": "一整个下午的温度",
+            "subtitle": "人为示意序列 · 两方案从相同读数开始",
+            "legend": [
+              "方案 A（实线）",
+              "方案 B（虚线）"
+            ],
+            "x": 16,
+            "values": [
+              36,
+              32
+            ],
+            "labels": [
+              "方案 A（实线）",
+              "方案 B（虚线）"
+            ],
+            "readings": [
+              "36.0 °C",
+              "32.0 °C",
+              "+4.0 °C"
+            ],
+            "input": {
+              "min": "12",
+              "max": "20",
+              "step": "0.1",
+              "value": "16",
+              "height": 40
+            },
+            "geometry": {
+              "innerWidth": 828,
+              "innerHeight": 625,
+              "scrollWidth": 828,
+              "scrollHeight": 625,
+              "bodyHeight": 624.390625,
+              "svgWidth": 772,
+              "svgHeight": 250,
+              "viewBox": "0 0 772 250",
+              "scaleX": 1,
+              "scaleY": 1,
+              "axisFont": "11px"
+            },
+            "text": "一整个下午的温度\n\n人为示意序列 · 两方案从相同读数开始\n\n方案 A（实线）\n方案 B（虚线）\n26.0\n29.0\n32.0\n35.0\n38.0\n12.0\n14.0\n16.0\n18.0\n20.0\n温度 / °C\n时\n方案 A（实线）\n36.0 °C\n方案 B（虚线）\n32.0 °C\n差值 A − B\n+4.0 °C\n选择同一时刻 · 16.0 时\n\n示意数据，不是测量或预测。相邻整点之间线性插值。"
+          }
+        },
+        {
+          "label": "mother remains neutral A/B",
+          "pass": true,
+          "actual": {
+            "title": "在同一位置，看两条曲线",
+            "subtitle": "示例数据 · 拖动游标或用方向键逐步读数",
+            "legend": [
+              "曲线 A",
+              "曲线 B"
+            ],
+            "x": 2,
+            "values": [
+              2,
+              3
+            ],
+            "labels": [
+              "曲线 A",
+              "曲线 B"
+            ],
+            "readings": [
+              "2.0",
+              "3.0",
+              "-1.0"
+            ],
+            "input": {
+              "min": "0",
+              "max": "4",
+              "step": "0.05",
+              "value": "2",
+              "height": 40
+            },
+            "geometry": {
+              "innerWidth": 828,
+              "innerHeight": 625,
+              "scrollWidth": 828,
+              "scrollHeight": 625,
+              "bodyHeight": 624.390625,
+              "svgWidth": 772,
+              "svgHeight": 250,
+              "viewBox": "0 0 772 250",
+              "scaleX": 1,
+              "scaleY": 1,
+              "axisFont": "11px"
+            },
+            "text": "在同一位置，看两条曲线\n\n示例数据 · 拖动游标或用方向键逐步读数\n\n曲线 A\n曲线 B\n0.0\n1.3\n2.5\n3.8\n5.0\n0.0\n1.0\n2.0\n3.0\n4.0\n相对量\n位置\n曲线 A\n2.0\n曲线 B\n3.0\n差值 A − B\n-1.0\n移动读数游标 · 2.0 位置\n\n游标在相邻采样点之间做线性插值；差值始终为 A − B。"
+          }
+        },
+        {
+          "label": "mother original point 0",
+          "pass": true,
+          "actual": [
+            "1.0",
+            "2.0",
+            "-1.0"
+          ]
+        },
+        {
+          "label": "mother original point 1",
+          "pass": true,
+          "actual": [
+            "3.0",
+            "2.0",
+            "+1.0"
+          ]
+        },
+        {
+          "label": "mother original point 2",
+          "pass": true,
+          "actual": [
+            "2.0",
+            "3.0",
+            "-1.0"
+          ]
+        },
+        {
+          "label": "mother original point 3",
+          "pass": true,
+          "actual": [
+            "4.0",
+            "1.0",
+            "+3.0"
+          ]
+        },
+        {
+          "label": "mother original point 4",
+          "pass": true,
+          "actual": [
+            "3.0",
+            "2.0",
+            "+1.0"
+          ]
+        },
+        {
+          "label": "mother original point 2.5",
+          "pass": true,
+          "actual": [
+            "3.0",
+            "2.0",
+            "+1.0"
+          ]
+        },
+        {
+          "label": "mother keyboard uses original step",
+          "pass": true,
+          "actual": {
+            "title": "在同一位置，看两条曲线",
+            "subtitle": "示例数据 · 拖动游标或用方向键逐步读数",
+            "legend": [
+              "曲线 A",
+              "曲线 B"
+            ],
+            "x": 0.05,
+            "values": [
+              1.1,
+              2
+            ],
+            "labels": [
+              "曲线 A",
+              "曲线 B"
+            ],
+            "readings": [
+              "1.1",
+              "2.0",
+              "-0.9"
+            ],
+            "input": {
+              "min": "0",
+              "max": "4",
+              "step": "0.05",
+              "value": "0.05",
+              "height": 40
+            },
+            "geometry": {
+              "innerWidth": 828,
+              "innerHeight": 625,
+              "scrollWidth": 828,
+              "scrollHeight": 625,
+              "bodyHeight": 624.390625,
+              "svgWidth": 772,
+              "svgHeight": 250,
+              "viewBox": "0 0 772 250",
+              "scaleX": 1,
+              "scaleY": 1,
+              "axisFont": "11px"
+            },
+            "text": "在同一位置，看两条曲线\n\n示例数据 · 拖动游标或用方向键逐步读数\n\n曲线 A\n曲线 B\n0.0\n1.3\n2.5\n3.8\n5.0\n0.0\n1.0\n2.0\n3.0\n4.0\n相对量\n位置\n曲线 A\n1.1\n曲线 B\n2.0\n差值 A − B\n-0.9\n移动读数游标 · 0.1 位置\n\n游标在相邻采样点之间做线性插值；差值始终为 A − B。"
+          }
+        }
+      ],
+      "samples": [
+        {
+          "title": "一整个下午的温度",
+          "subtitle": "人为示意序列 · 两方案从相同读数开始",
+          "legend": [
+            "方案 A（实线）",
+            "方案 B（虚线）"
+          ],
+          "x": 16,
+          "values": [
+            36,
+            32
+          ],
+          "labels": [
+            "方案 A（实线）",
+            "方案 B（虚线）"
+          ],
+          "readings": [
+            "36.0 °C",
+            "32.0 °C",
+            "+4.0 °C"
+          ],
+          "input": {
+            "min": "12",
+            "max": "20",
+            "step": "0.1",
+            "value": "16",
+            "height": 40
+          },
+          "geometry": {
+            "innerWidth": 828,
+            "innerHeight": 625,
+            "scrollWidth": 828,
+            "scrollHeight": 625,
+            "bodyHeight": 624.390625,
+            "svgWidth": 772,
+            "svgHeight": 250,
+            "viewBox": "0 0 772 250",
+            "scaleX": 1,
+            "scaleY": 1,
+            "axisFont": "11px"
+          },
+          "text": "一整个下午的温度\n\n人为示意序列 · 两方案从相同读数开始\n\n方案 A（实线）\n方案 B（虚线）\n26.0\n29.0\n32.0\n35.0\n38.0\n12.0\n14.0\n16.0\n18.0\n20.0\n温度 / °C\n时\n方案 A（实线）\n36.0 °C\n方案 B（虚线）\n32.0 °C\n差值 A − B\n+4.0 °C\n选择同一时刻 · 16.0 时\n\n示意数据，不是测量或预测。相邻整点之间线性插值。"
+        },
+        {
+          "title": "一整个下午的温度",
+          "subtitle": "人为示意序列 · 两方案从相同读数开始",
+          "legend": [
+            "方案 A（实线）",
+            "方案 B（虚线）"
+          ],
+          "x": 19,
+          "values": [
+            31,
+            30
+          ],
+          "labels": [
+            "方案 A（实线）",
+            "方案 B（虚线）"
+          ],
+          "readings": [
+            "31.0 °C",
+            "30.0 °C",
+            "+1.0 °C"
+          ],
+          "input": {
+            "min": "12",
+            "max": "20",
+            "step": "0.1",
+            "value": "19",
+            "height": 40
+          },
+          "geometry": {
+            "innerWidth": 828,
+            "innerHeight": 625,
+            "scrollWidth": 828,
+            "scrollHeight": 625,
+            "bodyHeight": 624.390625,
+            "svgWidth": 772,
+            "svgHeight": 250,
+            "viewBox": "0 0 772 250",
+            "scaleX": 1,
+            "scaleY": 1,
+            "axisFont": "11px"
+          },
+          "text": "一整个下午的温度\n\n人为示意序列 · 两方案从相同读数开始\n\n方案 A（实线）\n方案 B（虚线）\n26.0\n29.0\n32.0\n35.0\n38.0\n12.0\n14.0\n16.0\n18.0\n20.0\n温度 / °C\n时\n方案 A（实线）\n31.0 °C\n方案 B（虚线）\n30.0 °C\n差值 A − B\n+1.0 °C\n选择同一时刻 · 19.0 时\n\n示意数据，不是测量或预测。相邻整点之间线性插值。"
+        },
+        {
+          "title": "一整个下午的温度",
+          "subtitle": "人为示意序列 · 两方案从相同读数开始",
+          "legend": [
+            "方案 A（实线）",
+            "方案 B（虚线）"
+          ],
+          "x": 12,
+          "values": [
+            28,
+            28
+          ],
+          "labels": [
+            "方案 A（实线）",
+            "方案 B（虚线）"
+          ],
+          "readings": [
+            "28.0 °C",
+            "28.0 °C",
+            "0.0 °C"
+          ],
+          "input": {
+            "min": "12",
+            "max": "20",
+            "step": "0.1",
+            "value": "12",
+            "height": 40
+          },
+          "geometry": {
+            "innerWidth": 828,
+            "innerHeight": 625,
+            "scrollWidth": 828,
+            "scrollHeight": 625,
+            "bodyHeight": 624.390625,
+            "svgWidth": 772,
+            "svgHeight": 250,
+            "viewBox": "0 0 772 250",
+            "scaleX": 1,
+            "scaleY": 1,
+            "axisFont": "11px"
+          },
+          "text": "一整个下午的温度\n\n人为示意序列 · 两方案从相同读数开始\n\n方案 A（实线）\n方案 B（虚线）\n26.0\n29.0\n32.0\n35.0\n38.0\n12.0\n14.0\n16.0\n18.0\n20.0\n温度 / °C\n时\n方案 A（实线）\n28.0 °C\n方案 B（虚线）\n28.0 °C\n差值 A − B\n0.0 °C\n选择同一时刻 · 12.0 时\n\n示意数据，不是测量或预测。相邻整点之间线性插值。"
+        },
+        {
+          "title": "一整个下午的温度",
+          "subtitle": "人为示意序列 · 两方案从相同读数开始",
+          "legend": [
+            "方案 A（实线）",
+            "方案 B（虚线）"
+          ],
+          "x": 15.5,
+          "values": [
+            35.5,
+            31.5
+          ],
+          "labels": [
+            "方案 A（实线）",
+            "方案 B（虚线）"
+          ],
+          "readings": [
+            "35.5 °C",
+            "31.5 °C",
+            "+4.0 °C"
+          ],
+          "input": {
+            "min": "12",
+            "max": "20",
+            "step": "0.1",
+            "value": "15.5",
+            "height": 40
+          },
+          "geometry": {
+            "innerWidth": 828,
+            "innerHeight": 625,
+            "scrollWidth": 828,
+            "scrollHeight": 625,
+            "bodyHeight": 624.390625,
+            "svgWidth": 772,
+            "svgHeight": 250,
+            "viewBox": "0 0 772 250",
+            "scaleX": 1,
+            "scaleY": 1,
+            "axisFont": "11px"
+          },
+          "text": "一整个下午的温度\n\n人为示意序列 · 两方案从相同读数开始\n\n方案 A（实线）\n方案 B（虚线）\n26.0\n29.0\n32.0\n35.0\n38.0\n12.0\n14.0\n16.0\n18.0\n20.0\n温度 / °C\n时\n方案 A（实线）\n35.5 °C\n方案 B（虚线）\n31.5 °C\n差值 A − B\n+4.0 °C\n选择同一时刻 · 15.5 时\n\n示意数据，不是测量或预测。相邻整点之间线性插值。"
+        }
+      ],
+      "screenshots": [
+        "D:\\果铃工作台\\output\\sound-shapes-20261109\\independent\\reuse-final-1440-cover.png",
+        "D:\\果铃工作台\\output\\sound-shapes-20261109\\independent\\reuse-final-1440-probe-16.png",
+        "D:\\果铃工作台\\output\\sound-shapes-20261109\\independent\\reuse-final-1440-probe-19.png",
+        "D:\\果铃工作台\\output\\sound-shapes-20261109\\independent\\reuse-final-1440-probe-12.png",
+        "D:\\果铃工作台\\output\\sound-shapes-20261109\\independent\\reuse-final-1440-probe-15_5.png",
+        "D:\\果铃工作台\\output\\sound-shapes-20261109\\independent\\reuse-final-1440-keyboard.png",
+        "D:\\果铃工作台\\output\\sound-shapes-20261109\\independent\\reuse-final-1440-reload.png",
+        "D:\\果铃工作台\\output\\sound-shapes-20261109\\independent\\reuse-final-1440-neutral-original.png",
+        "D:\\果铃工作台\\output\\sound-shapes-20261109\\independent\\reuse-final-1440-neutral-restored.png"
+      ],
+      "host": {
+        "clientWidth": 1440,
+        "scrollWidth": 1440,
+        "flowWidth": 828,
+        "flowScrollWidth": 828,
+        "headings": [
+          {
+            "text": "热浪中的一间房",
+            "width": 828,
+            "height": 120.9375
+          },
+          {
+            "text": "先看同一刻",
+            "width": 828,
+            "height": 36.390625
+          },
+          {
+            "text": "再问一个更好的问题",
+            "width": 828,
+            "height": 36.390625
+          }
+        ]
+      },
+      "afterReload": {
+        "title": "一整个下午的温度",
+        "subtitle": "人为示意序列 · 两方案从相同读数开始",
+        "legend": [
+          "方案 A（实线）",
+          "方案 B（虚线）"
+        ],
+        "x": 16,
+        "values": [
+          36,
+          32
+        ],
+        "labels": [
+          "方案 A（实线）",
+          "方案 B（虚线）"
+        ],
+        "readings": [
+          "36.0 °C",
+          "32.0 °C",
+          "+4.0 °C"
+        ],
+        "input": {
+          "min": "12",
+          "max": "20",
+          "step": "0.1",
+          "value": "16",
+          "height": 40
+        },
+        "geometry": {
+          "innerWidth": 828,
+          "innerHeight": 625,
+          "scrollWidth": 828,
+          "scrollHeight": 625,
+          "bodyHeight": 624.390625,
+          "svgWidth": 772,
+          "svgHeight": 250,
+          "viewBox": "0 0 772 250",
+          "scaleX": 1,
+          "scaleY": 1,
+          "axisFont": "11px"
+        },
+        "text": "一整个下午的温度\n\n人为示意序列 · 两方案从相同读数开始\n\n方案 A（实线）\n方案 B（虚线）\n26.0\n29.0\n32.0\n35.0\n38.0\n12.0\n14.0\n16.0\n18.0\n20.0\n温度 / °C\n时\n方案 A（实线）\n36.0 °C\n方案 B（虚线）\n32.0 °C\n差值 A − B\n+4.0 °C\n选择同一时刻 · 16.0 时\n\n示意数据，不是测量或预测。相邻整点之间线性插值。"
+      },
+      "neutralInitial": {
+        "title": "在同一位置，看两条曲线",
+        "subtitle": "示例数据 · 拖动游标或用方向键逐步读数",
+        "legend": [
+          "曲线 A",
+          "曲线 B"
+        ],
+        "x": 2,
+        "values": [
+          2,
+          3
+        ],
+        "labels": [
+          "曲线 A",
+          "曲线 B"
+        ],
+        "readings": [
+          "2.0",
+          "3.0",
+          "-1.0"
+        ],
+        "input": {
+          "min": "0",
+          "max": "4",
+          "step": "0.05",
+          "value": "2",
+          "height": 40
+        },
+        "geometry": {
+          "innerWidth": 828,
+          "innerHeight": 625,
+          "scrollWidth": 828,
+          "scrollHeight": 625,
+          "bodyHeight": 624.390625,
+          "svgWidth": 772,
+          "svgHeight": 250,
+          "viewBox": "0 0 772 250",
+          "scaleX": 1,
+          "scaleY": 1,
+          "axisFont": "11px"
+        },
+        "text": "在同一位置，看两条曲线\n\n示例数据 · 拖动游标或用方向键逐步读数\n\n曲线 A\n曲线 B\n0.0\n1.3\n2.5\n3.8\n5.0\n0.0\n1.0\n2.0\n3.0\n4.0\n相对量\n位置\n曲线 A\n2.0\n曲线 B\n3.0\n差值 A − B\n-1.0\n移动读数游标 · 2.0 位置\n\n游标在相邻采样点之间做线性插值；差值始终为 A − B。"
+      },
+      "neutralSamples": [
+        {
+          "title": "在同一位置，看两条曲线",
+          "subtitle": "示例数据 · 拖动游标或用方向键逐步读数",
+          "legend": [
+            "曲线 A",
+            "曲线 B"
+          ],
+          "x": 0,
+          "values": [
+            1,
+            2
+          ],
+          "labels": [
+            "曲线 A",
+            "曲线 B"
+          ],
+          "readings": [
+            "1.0",
+            "2.0",
+            "-1.0"
+          ],
+          "input": {
+            "min": "0",
+            "max": "4",
+            "step": "0.05",
+            "value": "0",
+            "height": 40
+          },
+          "geometry": {
+            "innerWidth": 828,
+            "innerHeight": 625,
+            "scrollWidth": 828,
+            "scrollHeight": 625,
+            "bodyHeight": 624.390625,
+            "svgWidth": 772,
+            "svgHeight": 250,
+            "viewBox": "0 0 772 250",
+            "scaleX": 1,
+            "scaleY": 1,
+            "axisFont": "11px"
+          },
+          "text": "在同一位置，看两条曲线\n\n示例数据 · 拖动游标或用方向键逐步读数\n\n曲线 A\n曲线 B\n0.0\n1.3\n2.5\n3.8\n5.0\n0.0\n1.0\n2.0\n3.0\n4.0\n相对量\n位置\n曲线 A\n1.0\n曲线 B\n2.0\n差值 A − B\n-1.0\n移动读数游标 · 0.0 位置\n\n游标在相邻采样点之间做线性插值；差值始终为 A − B。"
+        },
+        {
+          "title": "在同一位置，看两条曲线",
+          "subtitle": "示例数据 · 拖动游标或用方向键逐步读数",
+          "legend": [
+            "曲线 A",
+            "曲线 B"
+          ],
+          "x": 1,
+          "values": [
+            3,
+            2
+          ],
+          "labels": [
+            "曲线 A",
+            "曲线 B"
+          ],
+          "readings": [
+            "3.0",
+            "2.0",
+            "+1.0"
+          ],
+          "input": {
+            "min": "0",
+            "max": "4",
+            "step": "0.05",
+            "value": "1",
+            "height": 40
+          },
+          "geometry": {
+            "innerWidth": 828,
+            "innerHeight": 625,
+            "scrollWidth": 828,
+            "scrollHeight": 625,
+            "bodyHeight": 624.390625,
+            "svgWidth": 772,
+            "svgHeight": 250,
+            "viewBox": "0 0 772 250",
+            "scaleX": 1,
+            "scaleY": 1,
+            "axisFont": "11px"
+          },
+          "text": "在同一位置，看两条曲线\n\n示例数据 · 拖动游标或用方向键逐步读数\n\n曲线 A\n曲线 B\n0.0\n1.3\n2.5\n3.8\n5.0\n0.0\n1.0\n2.0\n3.0\n4.0\n相对量\n位置\n曲线 A\n3.0\n曲线 B\n2.0\n差值 A − B\n+1.0\n移动读数游标 · 1.0 位置\n\n游标在相邻采样点之间做线性插值；差值始终为 A − B。"
+        },
+        {
+          "title": "在同一位置，看两条曲线",
+          "subtitle": "示例数据 · 拖动游标或用方向键逐步读数",
+          "legend": [
+            "曲线 A",
+            "曲线 B"
+          ],
+          "x": 2,
+          "values": [
+            2,
+            3
+          ],
+          "labels": [
+            "曲线 A",
+            "曲线 B"
+          ],
+          "readings": [
+            "2.0",
+            "3.0",
+            "-1.0"
+          ],
+          "input": {
+            "min": "0",
+            "max": "4",
+            "step": "0.05",
+            "value": "2",
+            "height": 40
+          },
+          "geometry": {
+            "innerWidth": 828,
+            "innerHeight": 625,
+            "scrollWidth": 828,
+            "scrollHeight": 625,
+            "bodyHeight": 624.390625,
+            "svgWidth": 772,
+            "svgHeight": 250,
+            "viewBox": "0 0 772 250",
+            "scaleX": 1,
+            "scaleY": 1,
+            "axisFont": "11px"
+          },
+          "text": "在同一位置，看两条曲线\n\n示例数据 · 拖动游标或用方向键逐步读数\n\n曲线 A\n曲线 B\n0.0\n1.3\n2.5\n3.8\n5.0\n0.0\n1.0\n2.0\n3.0\n4.0\n相对量\n位置\n曲线 A\n2.0\n曲线 B\n3.0\n差值 A − B\n-1.0\n移动读数游标 · 2.0 位置\n\n游标在相邻采样点之间做线性插值；差值始终为 A − B。"
+        },
+        {
+          "title": "在同一位置，看两条曲线",
+          "subtitle": "示例数据 · 拖动游标或用方向键逐步读数",
+          "legend": [
+            "曲线 A",
+            "曲线 B"
+          ],
+          "x": 3,
+          "values": [
+            4,
+            1
+          ],
+          "labels": [
+            "曲线 A",
+            "曲线 B"
+          ],
+          "readings": [
+            "4.0",
+            "1.0",
+            "+3.0"
+          ],
+          "input": {
+            "min": "0",
+            "max": "4",
+            "step": "0.05",
+            "value": "3",
+            "height": 40
+          },
+          "geometry": {
+            "innerWidth": 828,
+            "innerHeight": 625,
+            "scrollWidth": 828,
+            "scrollHeight": 625,
+            "bodyHeight": 624.390625,
+            "svgWidth": 772,
+            "svgHeight": 250,
+            "viewBox": "0 0 772 250",
+            "scaleX": 1,
+            "scaleY": 1,
+            "axisFont": "11px"
+          },
+          "text": "在同一位置，看两条曲线\n\n示例数据 · 拖动游标或用方向键逐步读数\n\n曲线 A\n曲线 B\n0.0\n1.3\n2.5\n3.8\n5.0\n0.0\n1.0\n2.0\n3.0\n4.0\n相对量\n位置\n曲线 A\n4.0\n曲线 B\n1.0\n差值 A − B\n+3.0\n移动读数游标 · 3.0 位置\n\n游标在相邻采样点之间做线性插值；差值始终为 A − B。"
+        },
+        {
+          "title": "在同一位置，看两条曲线",
+          "subtitle": "示例数据 · 拖动游标或用方向键逐步读数",
+          "legend": [
+            "曲线 A",
+            "曲线 B"
+          ],
+          "x": 4,
+          "values": [
+            3,
+            2
+          ],
+          "labels": [
+            "曲线 A",
+            "曲线 B"
+          ],
+          "readings": [
+            "3.0",
+            "2.0",
+            "+1.0"
+          ],
+          "input": {
+            "min": "0",
+            "max": "4",
+            "step": "0.05",
+            "value": "4",
+            "height": 40
+          },
+          "geometry": {
+            "innerWidth": 828,
+            "innerHeight": 625,
+            "scrollWidth": 828,
+            "scrollHeight": 625,
+            "bodyHeight": 624.390625,
+            "svgWidth": 772,
+            "svgHeight": 250,
+            "viewBox": "0 0 772 250",
+            "scaleX": 1,
+            "scaleY": 1,
+            "axisFont": "11px"
+          },
+          "text": "在同一位置，看两条曲线\n\n示例数据 · 拖动游标或用方向键逐步读数\n\n曲线 A\n曲线 B\n0.0\n1.3\n2.5\n3.8\n5.0\n0.0\n1.0\n2.0\n3.0\n4.0\n相对量\n位置\n曲线 A\n3.0\n曲线 B\n2.0\n差值 A − B\n+1.0\n移动读数游标 · 4.0 位置\n\n游标在相邻采样点之间做线性插值；差值始终为 A − B。"
+        },
+        {
+          "title": "在同一位置，看两条曲线",
+          "subtitle": "示例数据 · 拖动游标或用方向键逐步读数",
+          "legend": [
+            "曲线 A",
+            "曲线 B"
+          ],
+          "x": 2.5,
+          "values": [
+            3,
+            2
+          ],
+          "labels": [
+            "曲线 A",
+            "曲线 B"
+          ],
+          "readings": [
+            "3.0",
+            "2.0",
+            "+1.0"
+          ],
+          "input": {
+            "min": "0",
+            "max": "4",
+            "step": "0.05",
+            "value": "2.5",
+            "height": 40
+          },
+          "geometry": {
+            "innerWidth": 828,
+            "innerHeight": 625,
+            "scrollWidth": 828,
+            "scrollHeight": 625,
+            "bodyHeight": 624.390625,
+            "svgWidth": 772,
+            "svgHeight": 250,
+            "viewBox": "0 0 772 250",
+            "scaleX": 1,
+            "scaleY": 1,
+            "axisFont": "11px"
+          },
+          "text": "在同一位置，看两条曲线\n\n示例数据 · 拖动游标或用方向键逐步读数\n\n曲线 A\n曲线 B\n0.0\n1.3\n2.5\n3.8\n5.0\n0.0\n1.0\n2.0\n3.0\n4.0\n相对量\n位置\n曲线 A\n3.0\n曲线 B\n2.0\n差值 A − B\n+1.0\n移动读数游标 · 2.5 位置\n\n游标在相邻采样点之间做线性插值；差值始终为 A − B。"
+        }
+      ]
+    }
+  ]
+}

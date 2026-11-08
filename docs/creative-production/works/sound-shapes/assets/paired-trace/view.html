@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+*{box-sizing:border-box}html,body{margin:0;min-height:0;background:var(--paper,#f6f1e7);color:var(--ink,#203b42)}
+body{font-family:"Segoe UI","Microsoft YaHei",sans-serif;padding:28px;line-height:1.6}
+header{display:flex;justify-content:space-between;gap:20px;align-items:flex-start;margin-bottom:20px}
+h2{font-size:25px;line-height:1.35;margin:0;font-weight:600;letter-spacing:-.03em}header p{font-size:12px;margin:6px 0;color:var(--muted,#66746d)}
+.legend{display:flex;gap:15px;flex-wrap:wrap;font-size:12px;margin:8px 0 20px}.legend span::before{content:"";display:inline-block;width:16px;height:3px;background:var(--series);margin:0 7px 3px 0}
+.trace-probe svg{display:block;width:100%;height:250px;overflow:visible}.probe-readings{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:12px 0 24px}
+.probe-readings span{display:block;font-size:12px;color:var(--muted)}output{display:block;font-size:25px;font-variant-numeric:tabular-nums;line-height:1.5}
+label{display:block;font-size:14px;margin-bottom:6px}input[type=range]{display:block;width:100%;min-height:40px;margin:0;accent-color:var(--accent,#007f83);cursor:pointer}
+.hint{font-size:12px;color:var(--muted);margin:14px 0 0}input:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+@media(max-width:480px){body{padding:18px 14px}h2{font-size:23px}.trace-probe svg{height:225px}.probe-readings{gap:8px}output{font-size:20px}.legend{gap:10px}}
+</style>
+<header><div><h2 id="title"></h2><p id="subtitle"></p></div></header>
+<div class="legend" aria-label="曲线图例"></div><div id="inspector"></div>
+<script type="module">
+import {createTraceInspector} from './trace-inspector.js';
+import config from './scenario.js';
+const theme=config.theme||{};
+for(const key of ['paper','ink','muted','accent'])if(theme[key])document.documentElement.style.setProperty('--'+key,theme[key]);
+document.querySelector('#title').textContent=config.title||'同轴双曲线';
+document.querySelector('#subtitle').textContent=config.subtitle||'';
+for(const series of config.series){const label=document.createElement('span');label.style.setProperty('--series',series.color);label.textContent=series.label;document.querySelector('.legend').append(label);}
+const inspector=createTraceInspector(document.querySelector('#inspector'),config);
+addEventListener('pagehide',()=>inspector.dispose(),{once:true});
+</script></html>

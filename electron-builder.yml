@@ -31,6 +31,18 @@ extraResources:
     to: reference-library
     filter:
       - creative-reference/README.md
+      - docs/creative-production/works/sound-shapes/README.md
+      - docs/creative-production/works/sound-shapes/DELIVERY.json
+      - docs/creative-production/works/sound-shapes/听见形状.glx
+      - docs/creative-production/works/sound-shapes/听见形状.html
+      - docs/creative-production/works/sound-shapes/热浪中的一间房.glx
+      - docs/creative-production/works/sound-shapes/热浪中的一间房.html
+      - docs/creative-production/works/sound-shapes/同轴读数器-创作母稿.glx
+      - docs/creative-production/works/sound-shapes/source/*
+      - docs/creative-production/works/sound-shapes/assets/paired-trace/README.md
+      - docs/creative-production/works/sound-shapes/assets/paired-trace/*.js
+      - docs/creative-production/works/sound-shapes/assets/paired-trace/view.html
+      - docs/creative-production/works/sound-shapes/assets/paired-trace/*.h5component
       - docs/creative-production/works/coffee-journey/runtime-first-system-20261025/METHOD.md
       - docs/creative-production/works/coffee-journey/runtime-first-system-20261025/ASSET_INDEX.md
       - docs/creative-production/works/coffee-journey/runtime-first-system-20261025/FEEDBACK.md

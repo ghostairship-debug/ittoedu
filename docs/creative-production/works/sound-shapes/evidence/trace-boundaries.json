@@ -1,0 +1,321 @@
+{
+  "review": "paired-trace prior-boundary rerun",
+  "createdAt": "2026-11-08T19:01:02.581Z",
+  "scope": "Requested source files only; repeats previously identified failures and normal checks. No formal project or product source modified.",
+  "node": "v24.14.0",
+  "sources": [
+    {
+      "path": "docs/creative-production/works/sound-shapes/assets/paired-trace/trace-inspector.js",
+      "sha256": "640e1d97307305caba26cfe251115db4dc7cebfe14072ad4cd85d853ef8a0eef"
+    },
+    {
+      "path": "docs/creative-production/works/sound-shapes/assets/paired-trace/scenario.js",
+      "sha256": "bc6fc5ec76e5f823ebe027332bb4e6ee2792bd556fe2c7ba6181995a95b90dc3"
+    },
+    {
+      "path": "docs/creative-production/works/sound-shapes/reuse/heat-scenario.js",
+      "sha256": "9eb76fed750a241b361c9f8df9b4f7d03d0e9e20b7606b65f77ef533d6c9da66"
+    }
+  ],
+  "checks": [
+    {
+      "id": "normal-default-initial",
+      "passed": true,
+      "actual": {
+        "x": 2,
+        "values": [
+          2,
+          3
+        ]
+      },
+      "expected": {
+        "x": 2,
+        "values": [
+          2,
+          3
+        ]
+      }
+    },
+    {
+      "id": "normal-heat-initial",
+      "passed": true,
+      "actual": {
+        "x": 16,
+        "values": [
+          36,
+          32
+        ]
+      },
+      "expected": {
+        "x": 16,
+        "values": [
+          36,
+          32
+        ]
+      }
+    },
+    {
+      "id": "normal-default-interpolation",
+      "passed": true,
+      "actual": {
+        "x": 2.5,
+        "values": [
+          3,
+          2
+        ]
+      },
+      "expected": {
+        "x": 2.5,
+        "values": [
+          3,
+          2
+        ]
+      }
+    },
+    {
+      "id": "normal-instance-isolation",
+      "passed": true,
+      "actual": {
+        "x": 16,
+        "values": [
+          36,
+          32
+        ]
+      },
+      "expected": {
+        "x": 16,
+        "values": [
+          36,
+          32
+        ]
+      }
+    },
+    {
+      "id": "normal-heat-interpolation",
+      "passed": true,
+      "actual": {
+        "x": 15.5,
+        "values": [
+          35.5,
+          31.5
+        ]
+      },
+      "expected": {
+        "x": 15.5,
+        "values": [
+          35.5,
+          31.5
+        ]
+      }
+    },
+    {
+      "id": "normal-lower-clamp",
+      "passed": true,
+      "actual": {
+        "x": 0,
+        "values": [
+          1,
+          2
+        ]
+      },
+      "expected": {
+        "x": 0,
+        "values": [
+          1,
+          2
+        ]
+      }
+    },
+    {
+      "id": "normal-upper-clamp",
+      "passed": true,
+      "actual": {
+        "x": 4,
+        "values": [
+          3,
+          2
+        ]
+      },
+      "expected": {
+        "x": 4,
+        "values": [
+          3,
+          2
+        ]
+      }
+    },
+    {
+      "id": "duplicate-x-rejected",
+      "passed": true,
+      "actual": {
+        "rejected": true
+      },
+      "expected": {
+        "rejected": true
+      },
+      "error": "需要2—2000个递增x和两组等长有限数值"
+    },
+    {
+      "id": "sparse-values-rejected",
+      "passed": true,
+      "actual": {
+        "rejected": true
+      },
+      "expected": {
+        "rejected": true
+      },
+      "error": "需要2—2000个递增x和两组等长有限数值"
+    },
+    {
+      "id": "sparse-x-rejected",
+      "passed": true,
+      "actual": {
+        "rejected": true
+      },
+      "expected": {
+        "rejected": true
+      },
+      "error": "需要2—2000个递增x和两组等长有限数值"
+    },
+    {
+      "id": "normal-dispose-idempotent-and-isolated",
+      "passed": true,
+      "actual": {
+        "aChildren": 0,
+        "observerActive": false,
+        "bRetained": true,
+        "bState": {
+          "x": 15.5,
+          "values": [
+            35.5,
+            31.5
+          ]
+        }
+      },
+      "expected": {
+        "aChildren": 0,
+        "observerActive": false,
+        "bRetained": true,
+        "bState": {
+          "x": 15.5,
+          "values": [
+            35.5,
+            31.5
+          ]
+        }
+      }
+    },
+    {
+      "id": "step-initial-probe-consistency",
+      "passed": true,
+      "actual": {
+        "state": {
+          "x": 2.05,
+          "values": [
+            2.0999999999999996,
+            2.9000000000000004
+          ]
+        },
+        "rangeValue": 2.05,
+        "dataX": 2.05,
+        "dataA": 2.0999999999999996,
+        "dataB": 2.9000000000000004
+      },
+      "expected": {
+        "state": {
+          "x": 2.05,
+          "values": [
+            2.1,
+            2.9
+          ]
+        },
+        "rangeValue": 2.05,
+        "dataX": 2.05,
+        "dataA": 2.1,
+        "dataB": 2.9
+      },
+      "request": {
+        "step": 0.05,
+        "initialProbe": 2.03
+      }
+    },
+    {
+      "id": "step-setProbe-consistency",
+      "passed": true,
+      "actual": {
+        "state": {
+          "x": 1.25,
+          "values": [
+            2.75,
+            2.25
+          ]
+        },
+        "rangeValue": 1.25,
+        "dataX": 1.25,
+        "dataA": 2.75,
+        "dataB": 2.25
+      },
+      "expected": {
+        "state": {
+          "x": 1.25,
+          "values": [
+            2.75,
+            2.25
+          ]
+        },
+        "rangeValue": 1.25,
+        "dataX": 1.25,
+        "dataA": 2.75,
+        "dataB": 2.25
+      },
+      "request": {
+        "step": 0.05,
+        "setProbe": 1.234
+      }
+    },
+    {
+      "id": "step-endpoint-consistency",
+      "passed": true,
+      "actual": {
+        "state": {
+          "x": 0.9,
+          "values": [
+            0.9,
+            0.09999999999999998
+          ]
+        },
+        "rangeValue": 0.9,
+        "dataX": 0.9,
+        "dataA": 0.9,
+        "dataB": 0.09999999999999998
+      },
+      "expected": {
+        "state": {
+          "x": 0.9,
+          "values": [
+            0.9,
+            0.1
+          ]
+        },
+        "rangeValue": 0.9,
+        "dataX": 0.9,
+        "dataA": 0.9,
+        "dataB": 0.1
+      },
+      "request": {
+        "x": [
+          0,
+          1
+        ],
+        "step": 0.3,
+        "initialProbe": 1
+      }
+    }
+  ],
+  "browser": "157.0.4341.42",
+  "summary": {
+    "passed": 14,
+    "total": 14,
+    "status": "passed"
+  }
+}

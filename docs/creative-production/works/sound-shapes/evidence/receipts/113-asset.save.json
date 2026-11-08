@@ -1,0 +1,25 @@
+{
+  "tool": "asset.save",
+  "startedAt": "2026-11-08T19:00:43.968Z",
+  "elapsedMs": 78.74890000000596,
+  "result": {
+    "result": {
+      "kind": "read",
+      "data": {
+        "status": "saved",
+        "packageId": "library_38d6d6ee-f23b-43ed-874d-d2e76eb385c4",
+        "version": "1.0.0",
+        "name": "同轴双曲线读数器",
+        "library": "我的资产库"
+      }
+    },
+    "ticket": "ed4bccb9-0614-4d48-9e17-586f8f73506e",
+    "operationScope": {
+      "runId": "fa6d9f5a-8125-4c12-a5a1-434f93231aa5",
+      "workspaceId": "4a3e72b4-0418-480d-8ed2-f3bbfb373b46",
+      "workspaceRoot": "D:\\果铃工作台\\docs\\creative-production\\works\\sound-shapes"
+    },
+    "isError": false,
+    "images": []
+  }
+}

@@ -1,0 +1,104 @@
+{
+  "status": "delivered-and-installed",
+  "createdAtUtc": "2026-11-08T19:07:24.041806+00:00",
+  "host": "magicbook0923",
+  "workspace": "ws_96838155f7",
+  "repository": "D:/果铃工作台",
+  "work": {
+    "title": "听见形状",
+    "revision": 17,
+    "editableNativeTextAndTable": true,
+    "independentPrograms": 5,
+    "firstCreateUtc": "2026-11-08T18:21:12.424Z",
+    "firstCompleteRevision": 7,
+    "firstCompleteReceipt": "evidence/receipts/018-file.save.json",
+    "firstQualityJudgement": "2026-11-08约18:47 UTC，主创实图复核及独立三宽交互通过",
+    "appAcceptanceUtc": "2026-11-08T18:57:49Z",
+    "appPids": [
+      47380,
+      45060
+    ],
+    "saveRoundtripRevision": 21,
+    "originalUnchanged": true,
+    "offlineScope": "Chromium offline + isolated Electron session HTTP(S) blocked; not host-wide disconnection",
+    "audioScope": "User-initiated synthesis and stop/state verified with muted output; no subjective listening claim"
+  },
+  "asset": {
+    "title": "同轴双曲线读数器",
+    "packageId": "library_38d6d6ee-f23b-43ed-874d-d2e76eb385c4",
+    "version": "1.0.0",
+    "rendererSha256": "640e1d97307305caba26cfe251115db4dc7cebfe14072ad4cd85d853ef8a0eef",
+    "archiveMotherAndReuseRendererEqual": true,
+    "neutralScenarioUnchanged": true,
+    "installedIntoDailyUserCatalog": true,
+    "supersededCandidateAbsent": true,
+    "catalogReceipt": "evidence/production-catalog-install.json",
+    "motherRevision": 6,
+    "reuseRevision": 9,
+    "reuseAppPid": 48892,
+    "scenario": "明确标注的人为温度序列，不是测量或预测"
+  },
+  "verification": {
+    "soundViewportWidths": [
+      390,
+      768,
+      1440
+    ],
+    "soundCombinations": 15,
+    "soundInteractionChecks": 70,
+    "reuseViewportWidths": [
+      390,
+      1440
+    ],
+    "reuseChecks": 38,
+    "boundaryChecks": 14,
+    "externalResourceRequests": 0,
+    "javascriptErrors": 0,
+    "visualJudgement": "主创与独立验收者查看关键完整截图后冻结",
+    "formalMcpReceipts": 107,
+    "productRuntimeChanges": 0
+  },
+  "files": [
+    {
+      "path": "听见形状.glx",
+      "bytes": 31993,
+      "sha256": "3d397aebe2bbc37b4dd8e83f032e72a97afaedab71388b0fbe38b78f0a63ec36"
+    },
+    {
+      "path": "听见形状.html",
+      "bytes": 4140918,
+      "sha256": "20e1867a32fa3a34dba669c77ebb1e55f96c29a721578e333d4fa56048806f17"
+    },
+    {
+      "path": "热浪中的一间房.glx",
+      "bytes": 7099,
+      "sha256": "5f533f5788a7bd42a64e0185c92aa32ce25a4c57d5e1f6d49a70e6c82867219d"
+    },
+    {
+      "path": "热浪中的一间房.html",
+      "bytes": 2867759,
+      "sha256": "12b0392b58b1f59be8a8e213f01376a9f76c489a45cedabf1c15dd71d34a4942"
+    },
+    {
+      "path": "同轴读数器-创作母稿.glx",
+      "bytes": 6774,
+      "sha256": "d897760db6f75942318683298c15a8a790a33c03ba77ef10f98bc47b118f8776"
+    },
+    {
+      "path": "assets/paired-trace/library_38d6d6ee-f23b-43ed-874d-d2e76eb385c4@1.0.0.h5component",
+      "bytes": 4963,
+      "sha256": "97a8c395456aa870db9befbf9e233a8a8f3e5f36a359fb7638f902e51a77da19"
+    }
+  ],
+  "evidence": {
+    "fullRawLog": "output/sound-shapes-20261109",
+    "selected": "evidence/",
+    "originalSources": "output/sound-shapes-20261109/drafts/original-source",
+    "sourceExport": "source/ contains exact project.read r17 source files"
+  },
+  "limits": [
+    "实体手机触控未验",
+    "扬声器主观听感未验",
+    "安装包资源白名单已更新，未重新构建或发布整套Windows安装包"
+  ]
+}
