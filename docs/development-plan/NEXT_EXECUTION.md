@@ -1,14 +1,14 @@
 # 接续入口
 
-## 最新授权：正式页协作实现与真实对照（2026-11-08）
+## 最新批次已收口：正式页协作实现与真实对照（2026-11-09）
 
-最新接续：975单路r7已通过0模型完整后验/冷态视觉，模型630.464秒，无付费返修；`matched-final/parallel-single-AeVl1r`与`parallel-single-posterior-5El4Cm`分别持有模型和合格证据。975 scoped因outside-workspace重复审批已真实UI Stop，590.490秒不能隐藏或重放；对应`parallel-scoped-BvLzXb`。当前补Gateway当前页授权查询→Engine审批衔接，随后冻结新build并用`run-comparison.ps1 -Route scoped -Approved`全新实测。该变更仅作用于host正式子页授权，单路证据继续有效；按实际两个build报告参考对照，不称严格同版本或稳定提速。
+`SCOPED-PAGE-PRODUCTION-20261108`及两个支持测试写域已完成。应用`f630ad592718`/build`2026-11-08T16-38-19-978Z-f630ad592718`接通正式单页host授权、完整需求/回执/子报告及停止/续接；实际模型与实际目录包的同稿冷热/保存/离线及生产/视觉/载荷独审通过。完整结果只维护在[最终报告](../../output/scoped-page-production-20261108/FINAL_REPORT.md)，阶段耗时和全部失败成本见[汇总](../../output/scoped-page-production-20261108/FINAL_METRICS.json)。
 
-3177诊断模型已结束，首轮缺原生项、返修由observer临时读取失败停止；不能把它当新版本匹配基线。接续先完成project.list观察连续性的真实Gateway before/after、验收器临时读取处理，再冻结构建；`run-comparison.ps1`全新路线输出到 `output/scoped-page-production-20261108/matched-final/`，必要返修单列累计，不跨版本拼速度。旧证据见同目录上级diagnostic-runs.json。
+当前没有待领取进程、付费续跑或新产品决策。不得为最优时间或上下文变化重复付费，不重放旧失败/停止run；只据新增业务任务或明确可归因的新失败开启下一增量。单路630.464秒、最终协作551.931秒为跨构建参考，不推导稳定/普遍提速。主路径已移除强制父装配，父3页制作和整体检查仍是实际关键路径；不因“多智能体”预设协作必然最简。
 
-本批 `SCOPED-PAGE-PRODUCTION-20261108` 进行中。完成正式页派生授权、子视图新授权续接、树停止撤权、原需求传递和批量 ACK 导航后，冻结新 source-launch；同一构建、Luna high、owner 日常并发分别全新运行 single/scoped 四页业务。继续使用既有完整功能/视觉/保存/离线冷开标准，保留所有失败与必要返修成本，审计实际正式页贡献和父重复生产，不把 spawn、provider 重叠或 run completed 当质量/效率成功。当前不重放旧 run、不修改 owner 设置、不 push/发布/安装。原 G13 第二台实际设备分支保持未满足。
+唯一既有外部未完条件仍为G13第二台已授权实际设备，继续沿原固定制品/断言执行；同机新profile、新PID或本轮目录包不能替代。未安装、覆盖日常应用、push或公开发行。以下旧进行中内容只供历史追溯，不自动形成任务或授权。
 
-## 当前接续边界（2026-11-08 收口）
+## 前批接续边界（历史，2026-11-08 收口）
 
 本机已授权工作已完成，当前没有模型或UI任务运行，不自动重放旧run或为稳定速度扩大可选模型样本。应用1e1be840/build2026-11-08T12-20-07-595Z-1e1be840a062及目录/便携试用交付已生成；实际正常Word active-preview退出结算与新Portable启动通过。普通首版r5含必要返修、实际人改/AI局改、明确四页终版同质量对照和各自保存/离线冷开已结算；负并行结果保留。
 
