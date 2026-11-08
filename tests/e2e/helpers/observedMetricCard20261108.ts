@@ -11,7 +11,9 @@ export function observedMetricCard(root: Element, input: ObservedMetricCardInput
   const view = root.ownerDocument.defaultView
   const empty = { matched: false, reason: 'label-not-found', cards: [] as Array<{ text: string; valueMatched: boolean; unitMatched: boolean }> }
   if (!view) return empty
-  const normalize = (text: string) => text.replace(/[,，\s]/g, '')
+  // Keep the sign next to its digits even when it precedes a currency symbol.
+  const normalize = (text: string) => text.replace(/[,，\s]/g, '').replace(/−/g, '-')
+    .replace(/([+-])([¥￥])(?=\d|\.\d)/g, '$2$1')
   const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
   const patterns = [...new Set([input.labelPattern, ...input.otherLabelPatterns])]
   const labelsIn = (text: string) => {
@@ -27,7 +29,7 @@ export function observedMetricCard(root: Element, input: ObservedMetricCardInput
     // A label may stand alone, carry a unit, or directly state a quantity.
     // “预算余量1200元。总成本未超过...” is prose, not another cost card.
     return /^[:：=]?$/.test(tail) || /^[（(][^（）()]*[）)][:：]?$/.test(tail)
-      || /^(?:[（(][^（）()]*[）)])?[:：=]?(?:(?:为|是|约为|约|共计|合计|共)[:：=]?)?[¥￥+-]?(?:\d|\.\d)/.test(tail)
+      || /^(?:[（(][^（）()]*[）)])?[:：=]?(?:(?:为|是|约为|约|共计|合计|共)[:：=]?)?[¥￥]?[+-]?(?:\d|\.\d)/.test(tail)
       || /^(?:元|升(?:\/(?:日|小时|30日))?|天|[%％])[:：]?$/.test(tail)
   })
   const visible = (element: Element) => {
@@ -39,7 +41,11 @@ export function observedMetricCard(root: Element, input: ObservedMetricCardInput
     return element.getClientRects().length > 0 || view.getComputedStyle(element).display === 'contents'
   }
   const textOf = (element: Element) => element instanceof view.HTMLElement ? element.innerText ?? element.textContent ?? '' : element.textContent ?? ''
-  const valueSource = '(?<![\\d.])' + escape(input.value) + (input.value.includes('.') ? '' : '(?:\\.0+)?') + '(?![\\d.])'
+  const expectedValue = normalize(input.value).replace(/^\+/, '')
+  // Match the whole signed number: a positive expectation must not match the
+  // digits within a negative quantity, including a Unicode mathematical minus.
+  const valueSource = '(?<![\\d.+-])' + (expectedValue.startsWith('-') ? '' : '\\+?')
+    + escape(expectedValue) + (expectedValue.includes('.') ? '' : '(?:\\.0+)?') + '(?![\\d.])'
   const valuePattern = new RegExp(valueSource)
   // A shared reduction row can contain both liters and yuan. Keep the observed
   // number paired with its own unit rather than borrowing the row's other unit.

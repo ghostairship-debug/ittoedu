@@ -13,6 +13,46 @@ const read = (html: string, labelPattern = '总成本', value = '1800', unitPatt
     otherLabelPatterns: ['总成本', '每日节水'].filter(label => label !== labelPattern) })
 }
 
+it.each(['-96', '−96', '-96.00', '− 96.00', '196', '96.5', '0.96'])('rejects %s when the expected quantity is positive 96', display => {
+  const result = read('<div><span>预算余量</span><b>' + display + '元</b></div>', '预算余量', '96')
+  expect(result.matched).toBe(false)
+  expect(result.reason).toBe('value-mismatch')
+})
+
+it.each([
+  ['96', '96'], ['+96', '96'], ['96.00', '96'],
+  ['-96', '-96'], ['−96', '-96'], ['-96.00', '-96'], ['−96', '−96'],
+])('matches the signed quantity %s against %s', (display, expected) => {
+  expect(read('<div>预算余量：' + display + '元</div>', '预算余量', expected).matched).toBe(true)
+})
+
+it.each(['96', '+96', '-196', '−96.5'])('rejects %s when the expected quantity is negative 96', display => {
+  const result = read('<div><span>预算余量</span><b>' + display + '元</b></div>', '预算余量', '-96')
+  expect(result.matched).toBe(false)
+  expect(result.reason).toBe('value-mismatch')
+})
+
+it.each(['-￥96', '−¥96', '￥-96', '¥−96', '-￥96.00', '−¥ 96.00'])('rejects the negative currency prefix %s for positive 96', display => {
+  for (const html of ['<div>预算余量：' + display + '</div>', '<div><span>预算余量</span><b>' + display + '</b></div>']) {
+    expect(read(html, '预算余量', '+96', '(?:元|[¥￥])'))
+      .toMatchObject({ matched: false, reason: 'value-mismatch' })
+  }
+})
+
+it.each([
+  ['￥96', '96'], ['+￥96', '96'], ['￥+96', '96'],
+  ['-￥96', '-96'], ['−¥96', '-96'], ['￥-96', '-96'], ['¥−96', '-96'], ['-￥96.00', '-96'],
+])('matches currency prefix %s with the signed expectation %s', (display, expected) => {
+  for (const html of ['<div>预算余量：' + display + '</div>', '<div><span>预算余量</span><b>' + display + '</b></div>']) {
+    expect(read(html, '预算余量', expected, '(?:元|[¥￥])').matched).toBe(true)
+  }
+})
+
+it.each(['￥96', '+￥96', '￥+96'])('rejects the positive currency prefix %s for negative 96', display => {
+  expect(read('<div>预算余量：' + display + '</div>', '预算余量', '-96', '(?:元|[¥￥])'))
+    .toMatchObject({ matched: false, reason: 'value-mismatch' })
+})
+
 // Exact rendered budget result from metric-read-failure-1794156557332.json.
 // The status sentence mentions the metric but its 1200 is the budget remainder.
 const finalBudgetResult = '<h3>预算实验结果</h3><div id="status" class="status" style="background: rgb(221, 244, 236); color: rgb(20, 125, 101);">可行</div>'
