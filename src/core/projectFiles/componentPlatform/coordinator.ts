@@ -119,9 +119,9 @@ export const componentProjectFileSchemas = {
     }).strict(),
     z.object({ ...common, content: z.string() }).strict(), z.object({ ...common, from: z.string().min(1), content: z.string().optional() }).strict(),
     z.object({ project: selector, path, region, intent: textEditIntent, edits: textEdits }).strict(),
-    z.object({ project: selector, path: z.literal('pages'), intent: z.literal('surface.add'),
+    z.object({ project: selector, path: z.literal('pages'), intent: z.literal('surface.add').describe('总是新增页面，不替换同名页；续改使用回执中的现有内容路径。'),
       kind: z.enum(['slide', 'flow', 'spatial']), title: z.string().optional(), before: path.optional(), content: z.string().optional(), from: z.string().min(1).optional(), region }).strict(),
-    z.object({ project: selector, path: z.literal('pages'), intent: z.literal('surface.add'),
+    z.object({ project: selector, path: z.literal('pages'), intent: z.literal('surface.add').describe('总是新增页面，不替换同名页；续改使用回执中的现有内容路径。'),
       pages: z.array(z.object({ kind: z.enum(['slide', 'flow', 'spatial']), title: z.string().optional(), before: path.optional(), content: z.string().optional(), from: z.string().min(1).optional(), region }).strict()).min(1) }).strict(),
     z.object({ project: selector, path, intent: z.literal('surface.move'), before: path.optional() }).strict(),
     z.object({ project: selector, path, intent: z.literal('surface.remove') }).strict(),
@@ -705,7 +705,7 @@ export class ComponentProjectFileCoordinator {
       context: { ...context, inputs: {
         entry: { ...entryInput, read: { tool: 'file.read', path: entryInput.path } },
         files, access: 'frozen-input',
-        note: '这些路径属于当前独立候选工作空间，用 file.read 读取；它们不是可写父工程。按声明 outputs 另存候选，由父任务正式采用。',
+        note: '这些路径是任务工作空间内的冻结来源，用 file.read 读取；材料副本不是正式工程写入。实际交付方式和可写目标以本次宿主授权为准。',
       } },
       sources: reuseAll ? [] : captures.map(({ file, bytes }, index) => ({
         source: `project:${documentId}#project:${file.path}`, name: files[index]!.path,

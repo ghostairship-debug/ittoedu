@@ -902,6 +902,7 @@ export class DelegationJobService {
         : `文字交付 ${job.status}；候选${completeness}；无可交付的封存正文。`
     } else if (job.nativeIntent?.delivery === 'document' && job.documentDelivery) {
       job.summary = `正式页${job.documentDelivery.target.surfaceId}：${job.documentDelivery.status}，已记录${job.documentDelivery.commits.length}项真实事务回执；工程保存和整体验收分别以实际结果为准。`
+        + (result.summary ? `\n子助手最终报告（作者陈述，不替代宿主事务或独立验收）：\n${result.summary}` : '')
     } else job.summary = result.summary?.slice(0, 8000)
   }
 

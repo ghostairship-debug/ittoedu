@@ -337,6 +337,7 @@ function union(intervals: number[][]) {
 }
 const providerIntervals = (runs: any[]) => runs.flatMap(run => run.requests).map(request => request.timing?.provider)
   .filter(time => time?.terminalEventAt !== undefined).map(time => [time.startedAt, time.terminalEventAt])
+const runEndedAt = (run: any, events: any[]) => events.findLast(event => event.runId === run.runId && event.type === 'run.end')?.time ?? run.updatedAt
 function totals(runs: any[]) {
   const requests = runs.flatMap(run => run.requests), tools = runs.flatMap(run => run.tools)
   const usage = Object.fromEntries(['inputTokens', 'cachedInputTokens', 'outputTokens', 'reasoningTokens'].map(field => {
@@ -381,7 +382,7 @@ function collaborationAudit(runs: any[], jobs: any[], events: any[], root: strin
     }
   }
   const parentIntervals = providerIntervals(parent ? [parent] : []), childIntervals = providerIntervals(children)
-  const duringChild = (time: number) => children.some(child => time >= child.createdAt && time <= child.updatedAt)
+  const duringChild = (time: number) => children.some(child => time >= child.createdAt && time <= runEndedAt(child, events))
   return { actualChildren: children.map(child => ({ runId: child.runId, delegatedBy: child.delegatedBy, status: child.status })), jobs,
     delegateAgentCalls: (parent?.tools ?? []).filter((tool: any) => tool.call.name === 'delegate.agent').length,
     providerOverlapMs: union(parentIntervals) + union(childIntervals) - union([...parentIntervals, ...childIntervals]),
@@ -395,7 +396,7 @@ function collaborationAudit(runs: any[], jobs: any[], events: any[], root: strin
     netBenefit: 'pending paired equal-quality result; failures and necessary repairs must remain cumulative' }
 }
 
-function scopedProductionAudit(runs: any[], jobs: any[], candidates: any[], rootRunId: string, project: CourseProjectV10) {
+function scopedProductionAudit(runs: any[], jobs: any[], candidates: any[], rootRunId: string, project: CourseProjectV10, events: any[]) {
   const parent = runs.find(run => run.runId === rootRunId), children = runs.filter(run => run.delegatedBy?.runId === rootRunId)
   const surfaceId = project.rootIds[3]
   const snapshots = candidates.map(candidate => {
@@ -431,6 +432,7 @@ function scopedProductionAudit(runs: any[], jobs: any[], candidates: any[], root
       receiptTime: owners[0]?.receiptTime ?? null, callIds: owners.map(receipt => receipt.callId) })
   }
   const child = children[0], job = child ? jobs.find(job => job.jobId === child.delegatedBy.jobId) : undefined
+  const childEndedAt = child ? runEndedAt(child, events) : null
   const delegateCall = (parent?.tools ?? []).find((tool: any) => tool.call.name === 'delegate.agent')
   const grants = child?.input.documents ?? []
   const writable = grants.flatMap((grant: any) => grant.writable.map((target: any) => ({ documentId: grant.documentId, epoch: grant.epoch, revision: grant.revision, target })))
@@ -440,12 +442,12 @@ function scopedProductionAudit(runs: any[], jobs: any[], candidates: any[], root
     && candidate.epoch === pageGrant.epoch && candidate.revision <= pageGrant.revision && candidate.observedAt <= child.createdAt
     && candidate.snapshot.model.project.rootIds.includes(surfaceId))
   const duringChild = (mutation: any) => child && (mutation.receiptTime ?? mutation.observedAt) >= child.createdAt
-    && (mutation.receiptTime ?? mutation.observedAt) <= child.updatedAt
+    && (mutation.receiptTime ?? mutation.observedAt) <= childEndedAt
   const childMutations = mutations.filter(mutation => mutation.runIds.includes(child?.runId))
   const parentDuringChild = mutations.filter(mutation => mutation.runIds.includes(rootRunId) && duringChild(mutation))
   const unownedDuringChild = mutations.filter(mutation => !mutation.runIds.length && duringChild(mutation))
   const parentDuringOtherPages = receipts.filter(receipt => receipt.runId === rootRunId && child
-    && receipt.receiptTime >= child.createdAt && receipt.receiptTime <= child.updatedAt
+    && receipt.receiptTime >= child.createdAt && receipt.receiptTime <= childEndedAt
     && masterDocuments.includes(receipt.receipt.documentId)
     && otherPageMutations.some(mutation => mutation.operationId === receipt.receipt.operationId))
   // Link generated tool payloads to their actual provider request, independently
@@ -470,7 +472,7 @@ function scopedProductionAudit(runs: any[], jobs: any[], candidates: any[], root
     return { callId: tool.callId, requestId: tool.requestId, providerCallId: tool.providerCallId, tool: tool.call.name,
       input: tool.call.input, result: tool.result, requestState: request?.state ?? null, providerTiming: time ?? null,
       providerWindowOverlapWithChildMs: intervals.length ? overlap(intervals) : null,
-      receiptTime: tool.receiptTime ?? null, committedAfterChildFinished: child && Number.isFinite(tool.receiptTime) ? tool.receiptTime > child.updatedAt : null,
+      receiptTime: tool.receiptTime ?? null, committedAfterChildFinished: child && Number.isFinite(tool.receiptTime) ? tool.receiptTime > childEndedAt : null,
       formalPage4Changes, formalOtherPageChanges, hostPage4Targets, hostPage4Fields,
       page4Attribution: formalPage4Changes.length ? 'formal-author-diff-attributed-to-this-call'
         : hostPage4Targets.length || hostPage4Fields.length ? 'host-resolved-page4-intent' : 'not-resolved-to-page4',
@@ -830,7 +832,7 @@ test('Creation parallel followup 20261108: selected actual route', async ({}, in
       facts.stageTimeline = { submittedAt: facts.submissionAttemptedAt ?? null, firstFormalCandidateAt: facts.candidates[0]?.observedAt ?? null,
         parentTerminalObservedAt: facts.parentTerminalObservedAt ?? null, treeSettledObservedAt: facts.treeSettledObservedAt ?? null,
         independentQualification: 'pending; no candidate appearance or run end is promoted to accepted T1' }
-      if (route === 'scoped' && !prior) facts.scopedProduction = scopedProductionAudit(facts.runs, facts.jobs, facts.candidates, currentRunId, initial.project)
+      if (route === 'scoped' && !prior) facts.scopedProduction = scopedProductionAudit(facts.runs, facts.jobs, facts.candidates, currentRunId, initial.project, facts.events)
       else if (route === 'scoped') facts.scopedProduction = { status: 'linked-original-stage-not-repeated', evidencePath: resolve(priorPath!), original: prior.scopedProduction ?? null }
       persist()
     }

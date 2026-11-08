@@ -430,6 +430,7 @@
           },
           "intent": {
             "const": "surface.add",
+            "description": "总是新增页面，不替换同名页；续改使用回执中的现有内容路径。",
             "type": "string"
           },
           "kind": {
@@ -466,6 +467,7 @@
         "properties": {
           "intent": {
             "const": "surface.add",
+            "description": "总是新增页面，不替换同名页；续改使用回执中的现有内容路径。",
             "type": "string"
           },
           "pages": {

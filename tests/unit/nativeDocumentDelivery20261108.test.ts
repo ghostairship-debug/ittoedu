@@ -5,6 +5,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { DelegationJobService } from '../../src/main/workbench/delegation/DelegationJobService'
 import { NativeTaskRunner, type NativeExecutionEnginePort, type NativeExecutionStartOptions } from '../../src/main/workbench/delegation/NativeTaskRunner'
 import { executionCompletionIssues } from '../../src/main/workbench/execution/executionOutcome'
+import { modelToolResult } from '../../src/core/tools/modelToolResult'
 import type { ExecutionRunRecord, ExecutionStart, ExecutionToolRecord } from '../../src/shared/workbench/execution'
 import type { ModelSelection } from '../../src/shared/workbench/modelProvider'
 import type { NativeDocumentGrant, NativeDelegationIntent } from '../../src/shared/workbench/toolPorts'
@@ -30,7 +31,7 @@ const tool = (index: number, name: string, result: ToolResult): ExecutionToolRec
   call: { name, input: name === 'project.read' ? { path: 'pages/04-夜间漏损实验.json' }
     : { target: 'child-page-handle', kind: 'text', text: '本页标题' } }, state: 'returned', result, receiptTime: index + 10,
 })
-type Finished = { tools: ExecutionToolRecord[]; status?: 'completed' | 'failed' }
+type Finished = { tools: ExecutionToolRecord[]; status?: 'completed' | 'failed'; finalReply?: string }
 async function fixture(finished: Finished = { tools: [tool(1, 'object.insert', receipt('applied', 5, 'actual-page-insert'))] }) {
   await fs.mkdir(evidenceBase, { recursive: true })
   const root = await fs.mkdtemp(path.join(evidenceBase, 'native-document-unit-'))
@@ -59,9 +60,12 @@ async function fixture(finished: Finished = { tools: [tool(1, 'object.insert', r
     const ended: ExecutionRunRecord = { ...opened, status: nextFinished.status ?? 'completed', updatedAt: 20,
       ...(nextFinished.status === 'failed' ? { failure: { code: 'fixture-later-failure', message: '子任务提交后遇到其他真实未完项' } } : {}),
       tools: nextFinished.tools,
-      requests: [{ requestId: 'child-request', state: 'completed', finishReason: 'stop', assistantMessageIndex: 0,
+      requests: [{ requestId: 'child-request', state: 'completed', finishReason: 'tool_calls',
+        usage: { inputTokens: 100, cachedInputTokens: 25, outputTokens: 20, reasoningTokens: 3, raw: { fixture: true } } },
+      { requestId: 'child-final-request', state: 'completed', finishReason: 'stop', assistantMessageIndex: 0,
         usage: { inputTokens: 100, cachedInputTokens: 25, outputTokens: 20, reasoningTokens: 3, raw: { fixture: true } } }],
-      messages: [{ role: 'assistant', content: '已说明本页实际修改；未保存整工程，也未宣称整体质量合格。' }] }
+      messages: [{ role: 'assistant', content: nextFinished.finalReply
+        ?? '已说明本页实际修改；未保存整工程，也未宣称整体质量合格。' }] }
     records.set(runId, ended)
     return opened
   }
@@ -142,6 +146,24 @@ it('automatically materializes the exact original and applied user requirements 
   await h.audit('requirements-source-and-inline', { requirements, onDisk, artifactCount: ready.artifacts.length })
 })
 
+it('preserves the natural child report and its unchecked tail through job reload and nested model job.wait projection', async () => {
+  const finalReply = '已核对默认每日1640升、30日49200升、费用246元。\n'
+    + '只修复图书馆后为每日1000升、30日30000升、费用150元，减少19200升和96元。\n'
+    + '未验事实：尚未独立核查离线静态依赖闭包；没有替父任务保存或确认整份工程。'
+  const h = await fixture({ tools: [tool(1, 'object.insert', receipt('applied', 5, 'checked-page-commit'))], finalReply })
+  const ready = await h.start(), reloaded = await new DelegationJobService(h.options).status('parent', ready.jobId)
+  expect(ready.summary).toContain(finalReply)
+  expect(ready.summary).toContain('作者陈述，不替代宿主事务或独立验收')
+  expect(reloaded.summary).toBe(ready.summary)
+  const projected = modelToolResult('job.wait', { kind: 'read', data: { kind: 'delegation', jobId: ready.jobId,
+    status: reloaded.status, terminal: reloaded.terminal, snapshot: reloaded } })
+  expect(projected).toMatchObject({ kind: 'read', data: { snapshot: {
+    summary: expect.stringContaining(finalReply), documentDelivery: { status: 'committed' },
+  } } })
+  await h.audit('natural-final-report-parent-projection', { finalReply, readySummary: ready.summary,
+    reloadedSummary: reloaded.summary, projected })
+})
+
 it('settles zero canonical commits as no-change rather than trusting a prose committed claim', async () => {
   const h = await fixture({ tools: [tool(1, 'project.read', { kind: 'read', data: { status: 'read',
     summary: '文本声称committed，不能代替正式事务回执' } })] })
@@ -155,11 +177,14 @@ it('settles zero canonical commits as no-change rather than trusting a prose com
 })
 
 it('preserves an accepted page receipt when the child later fails instead of fabricating a ready complete result', async () => {
-  const h = await fixture({ tools: [tool(1, 'object.insert', receipt('applied', 5, 'accepted-before-failure'))], status: 'failed' })
+  const h = await fixture({ tools: [tool(1, 'object.insert', receipt('applied', 5, 'accepted-before-failure'))],
+    status: 'failed', finalReply: '' })
   const failed = await h.start()
   expect(failed).toMatchObject({ status: 'failed', candidateComplete: false, artifacts: [], documentDelivery: {
     status: 'committed', commits: [{ operationId: 'accepted-before-failure', revision: 5, status: 'applied' }],
   } })
+  expect(failed.summary).not.toContain('子助手最终报告')
+  expect(failed.summary).not.toContain('已说明本页实际修改')
   await h.audit('accepted-receipt-with-child-failure', failed)
 })
 
@@ -238,7 +263,7 @@ it('settles the parent job without requiring an artifact read for an already del
     call: { name: 'delegate.agent', input: intent }, state: 'returned', result: { kind: 'read', data: { job: ready.jobId, status: 'running' } } }
   const observed: ExecutionToolRecord = { callId: 'parent-status', providerCallId: 'parent-status', requestId: 'parent-status-request',
     call: { name: 'job.status', input: { job: ready.jobId } }, state: 'returned', result: { kind: 'read', data: {
-      kind: 'delegation', jobId: ready.jobId, status: ready.status, terminal: ready.terminal, documentDelivery: ready.documentDelivery,
+      kind: 'delegation', jobId: ready.jobId, status: ready.status, terminal: ready.terminal, snapshot: ready,
     } } }
   const record = { ...h.parent, tools: [pending, observed] }
   expect(executionCompletionIssues(record).filter(issue => issue.kind === 'delegation' && issue.job === ready.jobId)).toEqual([])
