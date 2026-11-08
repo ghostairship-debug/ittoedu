@@ -22,7 +22,9 @@ export async function installExistingLayoutSlots(slots:readonly ExistingLayoutSl
   }else{
    // Bounded Runtime/table/chart geometry is known; no script is invoked just to learn its author box.
    content.style.aspectRatio=slot.width+'/'+slot.height;content.style.minHeight='1px'
-   if(!host.style.height)host.style.aspectRatio=slot.width+'/'+slot.height
+   // A stylesheet/grid-owned height already defines the target box. Intrinsic
+   // ratio is only a fallback when layout has not supplied a positive height.
+   if(!(parseFloat(style.height)>0))host.style.aspectRatio=slot.width+'/'+slot.height
   }
   shadow.append(content)
  }
