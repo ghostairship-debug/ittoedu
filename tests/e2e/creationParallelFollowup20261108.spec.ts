@@ -440,8 +440,15 @@ test('Creation parallel followup 20261108: selected actual route', async ({}, in
   const capture = async () => {
     if (!collecting || !app || !page || page.isClosed()) return
     if (retainedPath) {
-      const observations = await app.evaluate(() => ({ candidates: (globalThis as any).__parallelCandidates ?? [], saves: (globalThis as any).__parallelSaves ?? [], errors: (globalThis as any).__parallelObservationErrors ?? [] }))
-      facts.candidates = observations.candidates; facts.saveEvents = observations.saves; facts.observerErrors = observations.errors
+      try {
+        const observations = await app.evaluate(() => ({ candidates: (globalThis as any).__parallelCandidates ?? [], saves: (globalThis as any).__parallelSaves ?? [], errors: (globalThis as any).__parallelObservationErrors ?? [] }))
+        facts.candidates = observations.candidates; facts.saveEvents = observations.saves; facts.observerErrors = observations.errors
+      } catch (error) {
+        // This optional zero-model observer does not own the actual UI, archive
+        // equality, Save or cold-interaction assertions below. Keep its failure
+        // without preventing those direct checks from deciding the result.
+        ;(facts.observerReadErrors ??= []).push({ at: Date.now(), message: String(error) })
+      }
       // Deliberately do not read old conversations, runs or delegation jobs.
       // The immutable prior evidence remains the owner of their model costs.
       persist(); return

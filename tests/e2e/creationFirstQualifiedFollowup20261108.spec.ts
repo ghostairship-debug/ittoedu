@@ -1,11 +1,12 @@
 import { test, expect, type ElectronApplication, type Page } from '@playwright/test'
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { createCourseProjectV10Archive } from '../../src/core/drivers/codecs/courseProjectV10Archive'
+import { createCourseProjectV10Archive, openCourseProjectV10Archive } from '../../src/core/drivers/codecs/courseProjectV10Archive'
 import { configureActualOfficeModel } from './helpers/actualOfficeModel'
-import { chooseM20Workspace, closeM20, launchM20 } from './helpers/g20M20Harness'
+import { chooseM20Workspace, closeM20, launchM20, m20Row } from './helpers/g20M20Harness'
 
-// Ordinary creation only. Existing layoutAdoption's RETAINED mode owns the
+// Ordinary creation or an explicitly requested same-author-snapshot repair.
+// Existing layoutAdoption's RETAINED mode owns the
 // unchanged native/data/quiz/readability/UI Save/offline-cold quality checks.
 // This observer never stops the model at an apparently usable first draft.
 test.use({ trace: 'off', video: 'off', screenshot: 'off' })
@@ -37,20 +38,57 @@ function modelTotals(runs: any[]) {
     monetaryCost: null, boundary: 'All observed parent/child requests, failures and internal retries remain in raw records; absent provider counters are unknown.' }
 }
 
+function repairAncestry(filename: string) {
+  const chain: Array<{ path: string; evidence: any }> = []
+  let current: string | undefined = resolve(filename)
+  while (current) {
+    if (chain.some(entry => samePath(entry.path, current!))) throw new Error('Repair evidence contains a parent cycle')
+    const evidence = JSON.parse(readFileSync(current, 'utf8'))
+    chain.push({ path: current, evidence })
+    current = typeof evidence.parentEvidence === 'string' ? resolve(evidence.parentEvidence) : undefined
+  }
+  return chain.reverse()
+}
+
+function businessSnapshot(project: any) {
+  const instances = Object.values(project.instances) as any[]
+  return { projectId: project.id, title: project.title, rootIds: project.rootIds,
+    pages: project.rootIds.map((id: string) => ({ id, designSize: project.instances[id].container?.designSize })),
+    displayedLabels: instances.map(instance => instance.name).filter(Boolean),
+    nativeObjects: instances.filter(instance => ['guoling.text', 'guoling.table', 'guoling.chart', 'com.ittoedu.teaching.choice.v3'].includes(instance.definitionId))
+      .map(instance => ({ id: instance.id, definitionId: instance.definitionId, name: instance.name, data: instance.data })) }
+}
+
 test('First qualified followup 20261108: ordinary one-page creation, read-only candidate observations', async ({}, info) => {
   test.skip(process.platform !== 'win32' || process.env.GUOLING_FIRST_QUALIFIED_REAL !== '1', 'One explicitly authorized ordinary source-model observation')
   test.setTimeout(2400000)
   const expectedBuild = process.env.GUOLING_FIRST_QUALIFIED_EXPECTED_BUILD_ID?.trim()
   if (!expectedBuild) throw new Error('Set the frozen final-source expected build before this one model submission')
+  const repairFrom = process.env.GUOLING_FIRST_QUALIFIED_REPAIR_FROM?.trim()
+  const repairPrompt = process.env.GUOLING_FIRST_QUALIFIED_REPAIR_PROMPT?.trim()
+  if (Boolean(repairFrom) !== Boolean(repairPrompt)) throw new Error('Explicit same-draft repair requires both REPAIR_FROM evidence.json and REPAIR_PROMPT')
+  const ancestry = repairFrom ? repairAncestry(repairFrom) : []
+  const parent = ancestry.at(-1)?.evidence, sourceCandidate = parent?.finalCandidate
+  if (repairFrom && (!sourceCandidate?.archivePath || !sourceCandidate?.snapshotPath)) throw new Error('Repair source needs an immutable final candidate archive and author snapshot')
+  const sourceArchive = sourceCandidate ? openCourseProjectV10Archive(new Uint8Array(readFileSync(sourceCandidate.archivePath))) : undefined
+  const sourceSnapshot = sourceCandidate ? JSON.parse(readFileSync(sourceCandidate.snapshotPath, 'utf8'), revive).snapshot : undefined
+  if (sourceArchive) {
+    expect(sourceArchive.project, 'retained archive contains the source candidate author project').toEqual(sourceSnapshot.model.project)
+    expect(sourceArchive.resources, 'retained archive contains the source candidate author resources').toEqual(sourceSnapshot.model.resources)
+  }
+  const inheritedRuns = [...new Map(ancestry.flatMap(entry => entry.evidence.runs ?? []).map((run: any) => [run.runId, run])).values()]
+  const modelPrompt = repairPrompt ?? firstQualifiedBusinessBrief
   expect(process.env.COURSEWARE_E2E_PACKAGED_EXECUTABLE, 'This fresh model task targets the source build').toBeFalsy()
   const base = resolve('output/creation-followup-20261108'); mkdirSync(base, { recursive: true })
-  const directory = mkdtempSync(join(base, 'first-qualified-')), workspace = join(directory, 'workspace'), profile = join(directory, 'profile')
+  const directory = mkdtempSync(join(base, repairFrom ? 'first-qualified-repair-' : 'first-qualified-')), workspace = join(directory, 'workspace'), profile = join(directory, 'profile')
   const candidateDirectory = join(directory, 'candidates'); mkdirSync(workspace); mkdirSync(candidateDirectory)
   const filename = join(workspace, filenameOnly), evidence = join(directory, 'evidence.json')
+  if (sourceCandidate) copyFileSync(sourceCandidate.archivePath, filename)
   const facts: Record<string, any> = { status: 'running', phase: 'launch', directory, workspace, profile, filename, expectedBuild,
-    prompt: firstQualifiedBusinessBrief, promptOrigin: 'layoutAdoption20261108 ordinary ef955 business brief; clarifies native editable quiz already required by its quality check',
+    taskKind: repairFrom ? 'explicit-necessary-same-draft-repair' : 'ordinary-creation',
+    prompt: modelPrompt, promptOrigin: repairFrom ? 'explicit user-level narrow repair prompt' : 'layoutAdoption20261108 ordinary ef955 business brief; clarifies native editable quiz already required by its quality check',
     promptRequestsSaveReopenExport: false, promptRequestsToolsCoordinatesOrQuickStop: false,
-    startedAt: Date.now(), submittedPrompts: 0, automaticRetry: false, freshProfile: true, freshWorkspace: true,
+    startedAt: Date.now(), submittedPrompts: 0, automaticRetry: false, freshProfile: true, freshWorkspace: true, freshConversation: true,
     model: 'gpt-6-luna', effort: 'high', nativeConcurrency: 'owner-snapshot', runs: [], jobs: [], events: [], candidates: [], samples: [], errors: [],
     independentQualification: { earliestQualifiedCandidateKey: null, candidateAppearanceInterval: null, confirmationAt: null, evidencePath: null,
       status: 'pending separate zero-model quality and independent screenshot review',
@@ -60,6 +98,20 @@ test('First qualified followup 20261108: ordinary one-page creation, read-only c
       rule: 'UI revision attributes bracket screenshots. Two animation frames are a render opportunity, not a quality or first-pixel claim. Fast revisions may have no independent visible sample.' },
     posterior: { modelCallsInQualityAcceptance: 0, sameNativeDataQuizReadabilityChecks: 'tests/e2e/layoutAdoption20261108.spec.ts RETAINED + READABILITY=1',
       saveAndColdAreSeparate: true, humanHandoffAndLocalEditNotRepeated: true } }
+  if (repairFrom) {
+    facts.parentEvidence = resolve(repairFrom)
+    facts.sourceCandidate = sourceCandidate
+    facts.repairPrompt = repairPrompt
+    facts.conversationContinuity = { mode: 'fresh-conversation-same-author-snapshot',
+      reason: 'The source final candidate is an unsaved draft; a private copy of its exact retained archive avoids relying on recovery state or writing the original profile/workspace.',
+      sourceWorkspace: parent.workspace, sourceProfile: parent.profile,
+      parentConversationIds: [...new Set(inheritedRuns.map((run: any) => run.input?.conversationId).filter(Boolean))] }
+    facts.costChain = { priorEvidence: ancestry.map(entry => ({ evidencePath: entry.path, runIds: (entry.evidence.runs ?? []).map((run: any) => run.runId),
+      modelResult: entry.evidence.modelResult, accounting: entry.evidence.accounting })),
+      originalSubmissionAt: ancestry[0].evidence.submissionAttemptedAt,
+      priorAccounting: modelTotals(inheritedRuns), cumulativeAccounting: modelTotals(inheritedRuns),
+      boundary: 'Necessary repair costs accumulate with the original attempt. Repair-only duration is not first-qualified creation time. Original rejected candidates and independent qualification remain unchanged; any accepted appearance must name its new exact candidate.' }
+  }
   const persist = () => json(evidence, facts)
   let app: ElectronApplication | undefined, page: Page | undefined, runId = '', previousSampleAt: number | null = null
   const exportCandidates = () => {
@@ -97,7 +149,9 @@ test('First qualified followup 20261108: ordinary one-page creation, read-only c
     const old = new Map(facts.candidates.map((candidate: any) => [candidate.key, candidate]))
     facts.candidates = observed.candidates.map((candidate: any) => ({ firstVisibleOpportunity: null, appearanceSamples: [], independentlyQualifiedAt: null,
       ...candidate, ...(old.get(candidate.key) as any ?? {}) }))
-    facts.observerErrors = observed.errors; facts.events = events; facts.accounting = modelTotals(facts.runs); persist()
+    facts.observerErrors = observed.errors; facts.events = events; facts.accounting = modelTotals(facts.runs)
+    if (facts.costChain) facts.costChain.cumulativeAccounting = modelTotals([...inheritedRuns, ...facts.runs])
+    persist()
   }
   const sampleAppearance = async (final = false) => {
     if (!page || page.isClosed()) return
@@ -146,10 +200,11 @@ test('First qualified followup 20261108: ordinary one-page creation, read-only c
     expect(facts.runtime.buildInfo.buildId, 'exact final source before a model call').toBe(expectedBuild)
     page.on('pageerror', error => { facts.errors.push({ at: Date.now(), message: error.message }); persist() })
     facts.modelConfiguration = await configureActualOfficeModel(page, 'high'); await chooseM20Workspace(app, page, workspace)
-    await app.evaluate(({ app }, directory) => {
+    await app.evaluate(({ app }, { directory, repair }) => {
       const load = process.getBuiltinModule('node:module').createRequire(app.getAppPath() + '/package.json'), fs = load('node:fs'), path = load('node:path')
       const host = load('./dist-electron/main/workbench/documentHost.js').documentHost(), state: any = globalThis
       state.__firstQualifiedCandidates = []; state.__firstQualifiedObserverErrors = []
+      state.__firstQualifiedObserverStage = repair ? 'repair-source-open' : 'ordinary-model'
       const encode = (_key: string, value: unknown) => value instanceof Uint8Array ? { __bytes: Buffer.from(value).toString('base64') } : value
       state.__firstQualifiedOff = host.subscribeEvents((event: any) => {
         try {
@@ -164,18 +219,41 @@ test('First qualified followup 20261108: ordinary one-page creation, read-only c
           if (state.__firstQualifiedCandidates.some((candidate: any) => candidate.key === key)) return
           state.__firstQualifiedCandidates.push({ key, snapshotPath, formalObservedAt: observedAt, operationId: event.operationId, documentId: snapshot.documentId,
             epoch: snapshot.epoch, revision: snapshot.revision, sequence: snapshot.sequence, binding: snapshot.binding, dirty: snapshot.dirty,
+            observationStage: state.__firstQualifiedObserverStage,
             projectId: project.id, projectTitle: project.title, rootIds: project.rootIds, instanceCount: Object.keys(project.instances).length })
         } catch (error) { state.__firstQualifiedObserverErrors.push({ at: Date.now(), message: String(error) }) }
       })
-    }, candidateDirectory)
+    }, { directory: candidateDirectory, repair: Boolean(repairFrom) })
     await page.evaluate(() => {
       const state = window as any; state.__firstQualifiedEvents = []
       state.__firstQualifiedExecutionOff = window.desktopAPI.execution!.subscribe(event => state.__firstQualifiedEvents.push({ observedAt: Date.now(), ...event }))
     })
     const assistant = page.getByRole('region', { name: '创作助手', exact: true })
+    if (sourceArchive) {
+      facts.phase = 'repair-source-ui-open'; persist()
+      await m20Row(page, filenameOnly).dblclick()
+      const editor = page.locator('.course-editor-frame').filter({ visible: true }).first()
+      await expect(editor).toBeVisible({ timeout: 45000 })
+      const documentId = await editor.getAttribute('data-document-id'); expect(documentId).toBeTruthy()
+      const opened = await page.evaluate(async id => {
+        const snapshot = await window.desktopAPI.documents!.read(id)
+        if (snapshot.model.kind !== 'course-v10') throw new Error('Repair requires the actual GLX author document')
+        return { documentId: snapshot.documentId, epoch: snapshot.epoch, revision: snapshot.revision, dirty: snapshot.dirty, binding: snapshot.binding,
+          project: snapshot.model.project, resources: snapshot.model.resources }
+      }, documentId!)
+      expect(opened.project, 'UI-opened project is exactly the retained source draft before any model prompt').toEqual(sourceArchive.project)
+      expect(opened.resources, 'UI-opened resources preserve the retained source draft').toEqual(sourceArchive.resources)
+      const snapshotPath = join(directory, 'repair-source-opened.json')
+      writeFileSync(snapshotPath, JSON.stringify(opened, (_key, value) => value instanceof Uint8Array ? { __bytes: Buffer.from(value).toString('base64') } : value))
+      const screenshot = join(directory, 'repair-source-before.png'); await editor.screenshot({ path: screenshot })
+      facts.repairSourceVerified = { at: Date.now(), documentId, snapshotPath, screenshot, binding: opened.binding,
+        sourceCandidateKey: sourceCandidate.key, exactAuthorProjectAndResources: true, business: businessSnapshot(opened.project) }
+      await capture(); persist()
+    }
     await assistant.getByRole('button', { name: /^权限：/ }).click(); await assistant.getByRole('menuitemradio', { name: /^完全访问（工作空间）/ }).click()
-    await assistant.getByRole('textbox', { name: '给果铃AI发消息', exact: true }).fill(firstQualifiedBusinessBrief)
-    facts.phase = 'ordinary-creation'; facts.submissionAttemptedAt = Date.now(); facts.submittedPrompts = 1; persist()
+    await assistant.getByRole('textbox', { name: '给果铃AI发消息', exact: true }).fill(modelPrompt)
+    await app.evaluate(() => { (globalThis as any).__firstQualifiedObserverStage = 'model-writing' })
+    facts.phase = repairFrom ? 'explicit-same-draft-repair' : 'ordinary-creation'; facts.submissionAttemptedAt = Date.now(); facts.submittedPrompts = 1; persist()
     await assistant.getByRole('button', { name: '发送', exact: true }).click()
     await expect.poll(async () => runId = await page!.evaluate(() => (window as any).__firstQualifiedEvents.find((event: any) => event.runId)?.runId ?? ''), { timeout: 45000 }).not.toBe('')
     facts.runId = runId; persist()
@@ -197,7 +275,17 @@ test('First qualified followup 20261108: ordinary one-page creation, read-only c
     facts.modelResult = { status: run.status, createdAt: run.createdAt, terminalAt: run.updatedAt, modelWallMs: run.updatedAt - run.createdAt,
       treeWallMs: Math.max(...facts.runs.map((run: any) => run.updatedAt)) - run.createdAt,
       lastFormalCommitAt: facts.events.filter((event: any) => event.type === 'document.commit' && event.data.applicationStatus === 'applied').at(-1)?.time ?? null }
-    const targetCandidates = facts.candidates.filter((candidate: any) => samePath(candidate.binding?.path, filename) || candidate.projectTitle === '回收观察看板')
+    if (facts.costChain) {
+      facts.costChain.repairModelWallMs = facts.modelResult.modelWallMs
+      facts.costChain.cumulativeStageTreeWallMs = ancestry.every(entry => Number.isFinite(entry.evidence.modelResult?.treeWallMs))
+        ? ancestry.reduce((sum, entry) => sum + entry.evidence.modelResult.treeWallMs, facts.modelResult.treeWallMs) : null
+      facts.costChain.elapsedSinceOriginalSubmissionToRepairSettledMs = facts.treeSettledObservedAt - facts.costChain.originalSubmissionAt
+      facts.costChain.elapsedIncludesHumanReviewAndIdleGaps = true
+      facts.conversationContinuity.repairConversationId = run.input.conversationId
+      expect(facts.conversationContinuity.parentConversationIds).not.toContain(run.input.conversationId)
+    }
+    const targetCandidates = facts.candidates.filter((candidate: any) => (!repairFrom || candidate.observationStage === 'model-writing')
+      && (samePath(candidate.binding?.path, filename) || candidate.projectTitle === '回收观察看板'))
     facts.finalCandidate = targetCandidates.at(-1) ?? null
     if (facts.finalCandidate) facts.posterior.command = { executable: 'npx', args: ['playwright', 'test', 'tests/e2e/layoutAdoption20261108.spec.ts', '--workers=1'], env: {
       GUOLING_LAYOUT_ADOPTION_RETAINED: facts.finalCandidate.archivePath, GUOLING_LAYOUT_ADOPTION_EXPECTED_BUILD_ID: expectedBuild,
@@ -210,7 +298,7 @@ test('First qualified followup 20261108: ordinary one-page creation, read-only c
     }
     persist(); expect(run.status, 'natural outcome retained; no automatic repair').toBe('completed')
     expect(facts.finalCandidate, 'real formal candidate exists; quality remains separately unconfirmed').toBeTruthy()
-    facts.status = 'ordinary-model-ended-candidates-observed-independent-quality-pending'; facts.phase = 'awaiting-independent-posterior'
+    facts.status = repairFrom ? 'explicit-repair-model-ended-candidates-observed-independent-quality-pending' : 'ordinary-model-ended-candidates-observed-independent-quality-pending'; facts.phase = 'awaiting-independent-posterior'
   } catch (error) {
     if (facts.launchStartedAt && !facts.launchReadyAt) facts.startupWallMs = Date.now() - facts.launchStartedAt
     facts.status = 'failed'; facts.failurePhase = facts.phase; facts.failure = error instanceof Error ? error.stack ?? error.message : String(error)
@@ -231,6 +319,6 @@ test('First qualified followup 20261108: ordinary one-page creation, read-only c
     json(join(directory, 'execution-events.json'), facts.events)
     facts.finishedAt = Date.now(); facts.assertionFailures = info.errors.map(error => error.message ?? String(error)); persist()
     if (app) await closeM20(app)
-    await info.attach('ordinary first-qualified observation evidence', { path: evidence, contentType: 'application/json' })
+    await info.attach(repairFrom ? 'same-draft repair observation evidence' : 'ordinary first-qualified observation evidence', { path: evidence, contentType: 'application/json' })
   }
 })
