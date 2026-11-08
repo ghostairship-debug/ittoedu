@@ -1,0 +1,63 @@
+export interface ObservedMetricCardInput {
+  labelPattern: string
+  otherLabelPatterns: string[]
+  value: string
+  unitPattern: string
+}
+
+/** Read-only and self-contained so the exact function runs in locator.evaluate. */
+export function observedMetricCard(root: Element, input: ObservedMetricCardInput) {
+  const view = root.ownerDocument.defaultView
+  const empty = { matched: false, reason: 'label-not-found', cards: [] as Array<{ text: string; valueMatched: boolean; unitMatched: boolean }> }
+  if (!view) return empty
+  const normalize = (text: string) => text.replace(/[,，\s]/g, '')
+  const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const patterns = [...new Set([input.labelPattern, ...input.otherLabelPatterns])]
+  const labelsIn = (text: string) => {
+    const hits = patterns.flatMap(pattern => [...text.matchAll(new RegExp(pattern, 'g'))].filter(match => match[0]).map(match =>
+      ({ pattern, start: match.index!, end: match.index! + match[0].length })))
+    // E.g. “30日费用” inside “减少30日费用” belongs to the longer label.
+    return new Set(hits.filter(hit => !hits.some(other => other.start <= hit.start && other.end >= hit.end
+      && other.end - other.start > hit.end - hit.start)).map(hit => hit.pattern))
+  }
+  const visible = (element: Element) => {
+    for (let node: Element | null = element; node; node = node.parentElement) {
+      const style = view.getComputedStyle(node)
+      if (node.hasAttribute('hidden') || style.display === 'none' || style.visibility === 'hidden' || style.visibility === 'collapse') return false
+      if (node === root) break
+    }
+    return element.getClientRects().length > 0 || view.getComputedStyle(element).display === 'contents'
+  }
+  const textOf = (element: Element) => element instanceof view.HTMLElement ? element.innerText ?? element.textContent ?? '' : element.textContent ?? ''
+  const valueSource = '(?<![\\d./])' + escape(input.value) + (input.value.includes('.') ? '' : '(?:\\.0+)?') + '(?![\\d.])'
+  const valuePattern = new RegExp(valueSource)
+  // A shared reduction row can contain both liters and yuan. Keep the observed
+  // number paired with its own unit rather than borrowing the row's other unit.
+  const currencyPrefix = /元|¥|￥/.test(input.unitPattern) ? '|[¥￥]' + valueSource : ''
+  const quantityPattern = new RegExp('(?:' + valueSource + '(?:' + input.unitPattern + ')|(?:'
+    + input.unitPattern + ')[）)][:：]?' + valueSource + currencyPrefix + ')')
+  const cards = new Map<Element, { text: string; valueMatched: boolean; unitMatched: boolean }>()
+  const walker = root.ownerDocument.createTreeWalker(root, view.NodeFilter.SHOW_TEXT)
+  let labelFound = false, ambiguous = false
+  while (walker.nextNode()) {
+    const text = walker.currentNode, parent = text.parentElement
+    if (!parent || !visible(parent) || !labelsIn(normalize(text.nodeValue ?? '')).has(input.labelPattern)) continue
+    labelFound = true
+    for (let card: Element | null = parent; card && root.contains(card) && !['BODY', 'HTML'].includes(card.tagName); card = card.parentElement) {
+      if (!visible(card)) continue
+      const actualText = textOf(card), normalized = normalize(actualText), labels = labelsIn(normalized)
+      // Stop before a neighbouring metric can supply this label's value.
+      if ([...labels].some(label => label !== input.labelPattern)) { ambiguous = true; break }
+      const valueText = normalized.replace(new RegExp(input.labelPattern, 'g'), '')
+      if (!/\d/.test(valueText.replace(/\/\d+(?:日|天|月|年)/g, ''))) continue
+      // Pick the closest numeric field BEFORE checking its expected value.
+      // A wrong value must not make the search climb into another card.
+      cards.set(card, { text: actualText, valueMatched: valuePattern.test(valueText), unitMatched: quantityPattern.test(valueText) })
+      break
+    }
+  }
+  const observations = [...cards.values()]
+  const matched = observations.length > 0 && observations.every(card => card.valueMatched && card.unitMatched)
+  return { matched, reason: matched ? 'matched' : observations.some(card => !card.valueMatched) ? 'value-mismatch'
+    : observations.some(card => !card.unitMatched) ? 'unit-mismatch' : ambiguous ? 'multiple-metrics-in-container' : labelFound ? 'value-not-found' : 'label-not-found', cards: observations }
+}

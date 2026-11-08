@@ -11,6 +11,7 @@ import type { CourseProjectV10 } from '../../src/shared/contracts/component-plat
 import type { DocumentResources } from '../../src/shared/workbench/document'
 import { configureActualOfficeModel } from './helpers/actualOfficeModel'
 import { launchM20, chooseM20Workspace, m20Row, closeM20 } from './helpers/g20M20Harness'
+import { observedMetricCard } from './helpers/observedMetricCard20261108'
 
 // One explicitly selected route, one fresh submission, no automatic model retry.
 // The fixture supplies business inputs only. The real product assistant authors
@@ -150,9 +151,9 @@ async function click(page: Page, found: Control) {
   }
   await page.mouse.click(point.x, point.y)
 }
-async function resultText(page: Page, name: string, labels: string[]) {
+async function resultArea(page: Page, name: string, labels: string[]): Promise<Control | null> {
   const named = await control(page, 'region', name)
-  if (named) return clean(await named.locator.innerText())
+  if (named) return named
   // The business brief names a visible results area, not an ARIA implementation.
   // Read its actual heading's nearest results container in the same real frame.
   for (const frame of page.frames()) {
@@ -167,7 +168,7 @@ async function resultText(page: Page, name: string, labels: string[]) {
       for (let index = 0; index < await matches.count(); index++) {
         const heading = matches.nth(index)
         if (!await heading.isVisible()) continue
-        const text = await heading.evaluate((element, labels) => {
+        const distance = await heading.evaluate((element, labels) => {
           if (!(element instanceof HTMLElement) || element.closest('.scene-thumbnail')) return null
           const visible = (node: Element) => {
             const style = getComputedStyle(node)
@@ -180,25 +181,54 @@ async function resultText(page: Page, name: string, labels: string[]) {
             }
             return false
           }
+          let distance = 0
           for (let node = element.parentElement; node && !['BODY', 'HTML'].includes(node.tagName); node = node.parentElement) {
+            distance++
             if (!visible(node) || !hasOutsideContent(node)) continue
             const text = node.innerText
-            if (labels.every(label => new RegExp(label).test(text.replace(/[,，\s]/g, '')))) return text
+            if (labels.every(label => new RegExp(label).test(text.replace(/[,，\s]/g, '')))) return distance
           }
           return null
         }, labels)
-        if (text !== null) return clean(text)
+        if (distance !== null) {
+          let container = heading
+          for (let step = 0; step < distance; step++) container = container.locator('xpath=..')
+          return { frame, locator: container }
+        }
       }
     }
   }
-  return ''
+  return null
+}
+async function resultText(page: Page, name: string, labels: string[]) {
+  const area = await resultArea(page, name, labels)
+  return area ? clean(await area.locator.innerText()) : ''
+}
+const sharedReductionLabel = '相对(?:全部|全)未修复减少'
+const reducedVolumeLabel = '(?:减少(?:的)?30日漏量|30日(?:减少|节省)(?:的)?漏量|(?:减少|节省)(?:的)?漏量|' + sharedReductionLabel + ')'
+const reducedFeeLabel = '(?:减少(?:的)?(?:30日)?费用|30日(?:减少|节省)(?:的)?费用|(?:减少|节省)(?:的)?费用)'
+const metricLabels: Record<string, string[]> = {
+  预算实验结果: ['总成本', '每日节水', '行动后(?:每日)?用水', '总体节水率', '回本天数'],
+  漏损实验结果: ['每日总漏量', '30日总漏量', '30日费用', reducedVolumeLabel, reducedFeeLabel],
 }
 async function expectMetrics(page: Page, region: string, expected: Record<string, string>) {
+  const labels = [...new Set([...(metricLabels[region] ?? []), ...Object.keys(expected)])]
+  const areaLabels = labels.map(label => label === reducedFeeLabel ? '(?:' + label + '|' + sharedReductionLabel + ')' : label)
   for (const [label, number] of Object.entries(expected)) {
-    const pattern = new RegExp(label + '[^0-9\\-]{0,30}' + number.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?![0-9])')
-    await expect.poll(async () => await resultText(page, region, Object.keys(expected)), { message: region + ': ' + label + '=' + number }).toMatch(pattern)
+    const unitPattern = /费用|成本/.test(label) ? '(?:元|[¥￥])' : /率/.test(label) ? '[%％]' : /回本/.test(label) ? '天' : '升'
+    await expect.poll(async () => {
+      const area = await resultArea(page, region, areaLabels)
+      if (!area) return null
+      const value = number.replace(/[%％]$/, '')
+      const observed = await area.locator.evaluate(observedMetricCard, { labelPattern: label, otherLabelPatterns: labels.filter(other => other !== label), value, unitPattern })
+      // The collaborative artifact presents both reduction quantities in one
+      // labelled row. An existing, wrong fee card must never use this fallback.
+      if (label === reducedFeeLabel && observed.reason === 'label-not-found') return area.locator.evaluate(observedMetricCard,
+        { labelPattern: sharedReductionLabel, otherLabelPatterns: labels.filter(other => other !== reducedFeeLabel && other !== reducedVolumeLabel), value, unitPattern })
+      return observed
+    }, { message: region + ': same visible metric card ' + label + '=' + number }).toMatchObject({ matched: true })
   }
-  return resultText(page, region, Object.keys(expected))
+  return resultText(page, region, areaLabels)
 }
 async function budgetInteraction(page: Page, shot: (suffix: string) => Promise<void>) {
   const budget = await needControl(page, 'input', '可用预算（元）'); await expect(budget.locator).toHaveValue('3000')
@@ -231,13 +261,12 @@ async function leakInteraction(page: Page, shot: (suffix: string) => Promise<voi
   const baseline = await expectMetrics(page, '漏损实验结果', { 每日总漏量: '1640', '30日总漏量': '49200', '30日费用': '246' })
   await shot('leak-baseline')
   await click(page, await needControl(page, 'checkbox', '已修复图书馆'))
-  const reducedVolumeLabel = '(?:减少(?:的)?30日漏量|30日(?:减少|节省)(?:的)?漏量|(?:减少|节省)(?:的)?漏量|相对(?:全部|全)未修复减少)'
   const repaired = await expectMetrics(page, '漏损实验结果', { 每日总漏量: '1000', '30日总漏量': '30000', '30日费用': '150',
     [reducedVolumeLabel]: '19200',
-    '(?:减少(?:的)?(?:30日)?费用|30日(?:减少|节省)(?:的)?费用|(?:减少|节省)(?:的)?费用)': '96' })
-  expect(repaired, 'reduced volume remains 19200 liters in the 30-day results context').toMatch(new RegExp(reducedVolumeLabel + '[^0-9]{0,30}19200(?:\\.0+)?升'))
+    [reducedFeeLabel]: '96' })
+  // Exact 19200 liters and 96 yuan are checked in their own cards above,
+  // independently of whether labels precede or follow their values.
   expect(repaired, 'the reduction is explicitly in the visible 30-day context').toContain('30日')
-  expect(repaired, 'reduced fee remains 96 yuan').toMatch(/(?:减少(?:的)?(?:30日)?费用|30日(?:减少|节省)(?:的)?费用|(?:减少|节省)(?:的)?费用)[^0-9]{0,30}96(?:\.0+)?元/)
   await shot('leak-repaired')
   // Reset must restore edited inputs as well as repair switches.
   await (await needControl(page, 'input', '图书馆实测流量（升/小时）')).locator.fill('100')
