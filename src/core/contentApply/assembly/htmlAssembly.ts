@@ -23,6 +23,8 @@ export interface MeasuredHtmlElement {
   sourceStyle?: Record<string, string>
   inheritedStyle?: Record<string, string>
   style: Record<string, string>
+  /** Resolved author declarations/inheritance to transfer; full style remains the measurement input. */
+  paintStyle?: Record<string, string>
   /** Measured parent layout, needed to distinguish flex/grid z-index and order. */
   parentDisplay?: string
   pseudoElements: Record<string, Record<string, string>>
@@ -63,6 +65,7 @@ export type HtmlObjectContent =
   | { kind: 'element'; tagName: string; namespace?: string; attributes: Record<string, string>;
       sourceStyle?: Record<string, string>
   inheritedStyle?: Record<string, string>
+  paintStyle?: Record<string, string>
   style: Record<string, string>; pseudoElements: Record<string, Record<string, string>>; children: HtmlObjectContent[] }
 
 export interface HtmlSourceRegion {
@@ -80,6 +83,7 @@ export interface HtmlAssemblyObject {
   sourceStyle?: Record<string, string>
   inheritedStyle?: Record<string, string>
   style: Record<string, string>
+  paintStyle?: Record<string, string>
   pseudoElements: Record<string, Record<string, string>>
   /** Browser ordering inputs for L19 to assign one formal parent order. */
   stacking?: { zIndex: string; layoutOrder: string; positioned?: boolean }
@@ -118,6 +122,11 @@ const GROUP_LAYOUT_STYLE = /^(?:display|padding(?:-.+)?|gap|row-gap|column-gap|a
 /** Retains paint, clipping, inherited fonts and effects, without another outer layout owner. */
 export function htmlObjectStyle(style: Readonly<Record<string, string>>, group = false): Record<string, string> {
   return Object.fromEntries(Object.entries(style).filter(([name]) => !POSITION_STYLE.test(name) && !(group && GROUP_LAYOUT_STYLE.test(name))))
+}
+
+/** Old/fixed captures without declaration provenance keep their complete snapshot. */
+export function htmlObjectPaintStyle(object: HtmlAssemblyObject): Record<string, string> {
+  return object.paintStyle ?? object.style
 }
 
 function hasPaint(element: MeasuredHtmlElement): boolean {
@@ -212,6 +221,7 @@ export function assembleMeasuredHtml(capture: HtmlDesignCapture, source: HtmlAss
     const attributes = Object.fromEntries(Object.entries(value.attributes).filter(([name]) => name !== 'style'))
     return { kind: 'element', tagName: value.tagName, namespace: value.namespace, attributes,
       sourceStyle: value.sourceStyle && (outer ? htmlObjectStyle(value.sourceStyle) : { ...value.sourceStyle }), inheritedStyle: outer ? value.inheritedStyle : undefined,
+      ...(value.paintStyle ? { paintStyle: outer ? htmlObjectStyle(value.paintStyle) : { ...value.paintStyle } } : {}),
       style: outer ? htmlObjectStyle(value.style) : { ...value.style }, pseudoElements: value.pseudoElements,
       children: value.children.map(child => child.kind === 'element' ? contentOf(child.index) : { ...child }) }
   }
@@ -272,6 +282,7 @@ export function assembleMeasuredHtml(capture: HtmlDesignCapture, source: HtmlAss
     const object: HtmlAssemblyObject = { kind, label, sourcePath: value.sourcePath, frame,
       sourceStyle: value.sourceStyle && htmlObjectStyle(value.sourceStyle, kind === 'group'), inheritedStyle: value.inheritedStyle,
       style: htmlObjectStyle(value.style, kind === 'group'), pseudoElements: value.pseudoElements,
+      ...(value.paintStyle ? { paintStyle: htmlObjectStyle(value.paintStyle, kind === 'group') } : {}),
       stacking: { ...stackingOf(value), positioned: hasStackingContext(value) || ['relative', 'absolute', 'fixed', 'sticky'].includes(value.style.position ?? '') },
       children: [], decorations: [], sourceRegions: [] }
     parent.children.push(object)
@@ -280,6 +291,7 @@ export function assembleMeasuredHtml(capture: HtmlDesignCapture, source: HtmlAss
       object.retainedSource = { html: scope.html ?? value.sourceHtml, reason: scope.reason }
       // The retained document paints its own root. Its formal frame alone owns external placement.
       object.style = {}
+      object.paintStyle = {}
       object.pseudoElements = {}
       diagnostics.push({ level: 'info', code: 'html-semantic-source-scope', message: `关联的 ${scope.reason} 保留在同一 Web 文档，后代不再拆分。`, sourcePath: value.sourcePath })
     } else if (kind === 'group') {

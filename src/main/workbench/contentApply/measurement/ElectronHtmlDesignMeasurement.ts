@@ -124,6 +124,7 @@ export async function measureHtmlAtDesignViewport(request: HtmlDesignMeasurement
       const original = prepared.originalElements.get(element.sourcePath.join('/'))
       if (original) { element.attributes = original.attributes; element.sourceHtml = original.sourceHtml }
       restoreStyles(element.style)
+      if (element.paintStyle) restoreStyles(element.paintStyle)
       if(element.sourceStyle)restoreStyles(element.sourceStyle)
       if(element.inheritedStyle)restoreStyles(element.inheritedStyle)
       Object.values(element.pseudoElements).forEach(restoreStyles)

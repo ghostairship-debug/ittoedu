@@ -5,7 +5,7 @@ import { createImageData, imageDataSchema } from '../../../../components/image/d
 import { htmlDeclarations, readHtmlDocumentText, type DocumentHtmlNode } from '../../../../shared/document/htmlText'
 import { normalizeDocumentColor } from '../../../../shared/document/color'
 import { jsonValueSchema, type ComponentDefinition, type ComponentFrame } from '../../../../shared/contracts/component-platform'
-import type { HtmlAssemblyObject, HtmlObjectContent } from '../../../../core/contentApply/assembly/htmlAssembly'
+import { htmlObjectPaintStyle, type HtmlAssemblyObject, type HtmlObjectContent } from '../../../../core/contentApply/assembly/htmlAssembly'
 import type { ContentApplyDiagnostic, ContentObjectDraft } from './types'
 import { professionalGraphicDraft, type ProfessionalGraphicResult } from './professionalGraphics'
 import { typedProfessionalHtmlDraft } from './typedProfessionalHtml'
@@ -146,7 +146,7 @@ export function professionalHtmlDraft(object: HtmlAssemblyObject, resourceBindin
   }
   const content = object.content
   const frame: ComponentFrame = { width: object.frame.width, height: object.frame.height, transform: [...object.frame.transform] }
-  const style = structuredClone(object.style)
+  const style = structuredClone(htmlObjectPaintStyle(object))
   if (object.kind === 'text') {
     const customFaces = fontFaceFamilies(supportCss)
     const usedFace = elements(content).flatMap(node => fontFamilies(node.style['font-family'] || '')).find(family => customFaces.has(family))

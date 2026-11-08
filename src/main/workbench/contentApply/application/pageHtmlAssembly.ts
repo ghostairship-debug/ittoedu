@@ -99,7 +99,7 @@ export function pageHtmlAssembly(assembly: HtmlAssembly, page: HtmlPageTarget,
   const retained = (object: HtmlAssemblyObject): HtmlAssemblyObject => ({ ...object, kind: 'web',
     frame: { ...object.frame, transform: multiplyMatrices(parentTransform, object.frame.transform) },
     retainedSource: { html: retainedMeasurementScopeHtml(assembly.source, object.sourcePath), reason: 'page-background-context' },
-    content: undefined, style: {}, pseudoElements: {}, children: [], decorations: [], sourceRegions: [] })
+    content: undefined, style: {}, paintStyle: {}, pseudoElements: {}, children: [], decorations: [], sourceRegions: [] })
   while (ordinaryShell(current) && pageSized(current, page)) {
     const paint = backgroundOf(current, bindings)
     if (hasBackground(current) && !paint) {
@@ -133,6 +133,7 @@ export function pageHtmlAssembly(assembly: HtmlAssembly, page: HtmlPageTarget,
     const decorations = current.decorations.map<HtmlAssemblyObject>(value => ({ kind: 'web', label: '装饰',
       sourcePath: value.sourcePath, frame: value.frame,
       style: value.content.kind === 'element' ? value.content.style : {},
+      paintStyle: value.content.kind === 'element' ? value.content.paintStyle : undefined,
       sourceStyle: value.content.kind === 'element' ? value.content.sourceStyle : undefined,
       content: value.content, pseudoElements: value.content.kind === 'element' ? value.content.pseudoElements : {},
       stacking: value.interleaves ? value.stacking : { zIndex: '-1', layoutOrder: '0' },

@@ -204,6 +204,7 @@ export async function captureHtmlDesignViewport(resourceWaitMs: number, viewport
   const sourceRules:string[]=[]
   const supportRules: string[] = []
   const selectors: string[] = []
+  const authorRules: CSSStyleRule[] = []
   const mediaQueries = new Set<string>()
   let unreadableStylesheet = false
   const collectRules = (rules: CSSRuleList, sourceOwned = true): void => {
@@ -220,6 +221,7 @@ export async function captureHtmlDesignViewport(resourceWaitMs: number, viewport
       } else if ('cssRules' in rule) collectRules((rule as CSSGroupingRule).cssRules, sourceOwned)
       if (rule.type === CSSRule.STYLE_RULE) {
         const styled = rule as CSSStyleRule
+        authorRules.push(styled)
         // Cursor feedback cannot couple content or geometry. Keep its CSS in
         // the cascade/source, while real author and theme state rules still
         // participate in the shared document ownership check below.
@@ -238,6 +240,38 @@ export async function captureHtmlDesignViewport(resourceWaitMs: number, viewport
       collectRules(sheet.cssRules, sourceOwned)
     }
     catch { unreadableStylesheet = true; diagnostics.push({ level: 'warning', code: 'html-stylesheet-read', message: '样式表可用于当前排版，但浏览器未开放其字体/动效规则读取。', reference: sheet.href ?? undefined }) }
+  }
+  // The complete computed snapshot is needed for geometry and professional conversion,
+  // but hundreds of UA defaults are not author declarations for a new outer carrier.
+  // Resolve matched declarations while the same reserved layout is still active.
+  const declarationNames = new Map<Element, Set<string> | undefined>()
+  const namesFor = (node: Element): Set<string> | undefined => {
+    if (declarationNames.has(node)) return declarationNames.get(node)
+    const parent = node.parentElement && namesFor(node.parentElement)
+    if (node.parentElement && !parent) { declarationNames.set(node, undefined); return undefined }
+    // Resolve ancestor declarations against this element too: this retains inherited
+    // effects such as pointer-events/text-shadow without a second inherited-property list.
+    const names = new Set(parent ?? [])
+    try {
+      for (const rule of authorRules) if (node.matches(rule.selectorText)) for (const name of Array.from(rule.style)) names.add(name)
+      if ('style' in node) for (const name of Array.from((node as HTMLElement).style)) names.add(name)
+    } catch { declarationNames.set(node, undefined); return undefined }
+    declarationNames.set(node, names)
+    return names
+  }
+  if (!unreadableStylesheet) for (const [index, node] of nodes.entries()) {
+    const computed = styles.get(node) ?? getComputedStyle(node)
+    if (computed.animationName !== 'none' || computed.transitionDuration.split(',').some(value => parseFloat(value) > 0)) continue
+    const names = namesFor(node)
+    if (!names) continue
+    let complete = true
+    const paint = inheritedOf(computed)
+    for (const name of names) {
+      const value = computed.getPropertyValue(name)
+      if (name === 'all' || !value) { complete = false; break }
+      paint[name] = value
+    }
+    if (complete) elements[index]!.paintStyle = paint
   }
   for (const { element, open } of disclosures) element.open = open
   // Geometry/styles came from the reserved copy. HTML/state always comes from

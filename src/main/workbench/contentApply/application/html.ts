@@ -1,5 +1,5 @@
 import { parse, serialize, serializeOuter, type DefaultTreeAdapterTypes } from 'parse5'
-import { htmlObjectStyle, type HtmlAssembly, type HtmlAssemblyObject, type HtmlObjectContent } from '../../../../core/contentApply/assembly/htmlAssembly'
+import { htmlObjectPaintStyle, htmlObjectStyle, type HtmlAssembly, type HtmlAssemblyObject, type HtmlObjectContent } from '../../../../core/contentApply/assembly/htmlAssembly'
 import { componentDefinitionBuiltinKey, containerChildIds, type ComponentDefinition, type ComponentFrame, type CourseProjectV10, type JsonObject } from '../../../../shared/contracts/component-platform'
 import { htmlContentTargetIds } from './plan'
 import type { ContentApplyDiagnostic, ContentChangeRequest, ContentObjectDraft, HtmlContentProjection } from './types'
@@ -51,6 +51,7 @@ function orderedChildren(object: HtmlAssemblyObject): HtmlAssemblyObject[] {
   const children = [...object.children, ...object.decorations.filter(value => value.interleaves).map<HtmlAssemblyObject>(decoration => ({
     kind: 'web', label: '装饰', sourcePath: decoration.sourcePath, frame: decoration.frame,
     style: decoration.content.kind === 'element' ? decoration.content.style : {},
+    paintStyle: decoration.content.kind === 'element' ? decoration.content.paintStyle : undefined,
     sourceStyle: decoration.content.kind === 'element' ? decoration.content.sourceStyle : undefined,
     inheritedStyle: decoration.content.kind === 'element' ? decoration.content.inheritedStyle : undefined,
     pseudoElements: decoration.content.kind === 'element' ? decoration.content.pseudoElements : {},
@@ -140,6 +141,7 @@ export function assemblyContentDraft(assembly: HtmlAssembly, resourceBindings: R
         const background = object.decorations.filter(value => !value.interleaves).map<HtmlAssemblyObject>(value => ({
           kind: 'web', label: '装饰', sourcePath: value.sourcePath, frame: value.frame,
           style: value.content.kind === 'element' ? value.content.style : {}, content: value.content,
+          paintStyle: value.content.kind === 'element' ? value.content.paintStyle : undefined,
           pseudoElements: value.content.kind === 'element' ? value.content.pseudoElements : {},
           children: [], decorations: [], sourceRegions: [],
         }))
@@ -150,8 +152,8 @@ export function assemblyContentDraft(assembly: HtmlAssembly, resourceBindings: R
     const definition = definitionFor(WEB_DEFINITIONS.find(value => value.id === (object.kind === 'program' ? 'guoling.html-program' : 'guoling.web'))!)
     const originalContent = object.content?.kind === 'element' && object.content.tagName === 'body'
       ? { ...object.content, tagName: 'div' } : object.content
-    const measuredStyle = object.kind === 'group' ? htmlObjectStyle(object.style, true) : object.kind === 'program' ? object.style : object.sourceStyle === undefined
-      ? measuredFragmentBoxStyle(object.style) : htmlObjectStyle({ ...object.inheritedStyle, ...object.sourceStyle })
+    const measuredStyle = object.kind === 'group' ? htmlObjectStyle(htmlObjectPaintStyle(object), true) : object.kind === 'program' ? object.style : object.sourceStyle === undefined
+      ? measuredFragmentBoxStyle(htmlObjectPaintStyle(object)) : htmlObjectStyle({ ...object.inheritedStyle, ...object.sourceStyle })
     const content = object.kind !== 'program' && originalContent?.kind === 'element'
       ? { ...originalContent, attributes: { ...originalContent.attributes, ...(originalContent.sourceStyle !== undefined ? { 'data-guoling-measured-root': '', ...(object.kind === 'group' ? { 'data-guoling-measured-group': '' } : {}) } : {}) },
         ...(object.kind === 'group' && originalContent.sourceStyle !== undefined ? { sourceStyle: measuredStyle } : {}),

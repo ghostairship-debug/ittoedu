@@ -137,6 +137,7 @@ async function pointer(page: Page, found: { frame: Frame; locator: Locator }) {
     expect(await owner.evaluate((element, point) => element.ownerDocument?.elementFromPoint(point.x, point.y) === element, point)).toBe(true)
   }
   await page.mouse.click(point.x, point.y)
+  return point
 }
 
 test('Layout adoption 20261108: recycling dashboard', async ({}, info) => {
@@ -205,8 +206,26 @@ test('Layout adoption 20261108: recycling dashboard', async ({}, info) => {
     for (const option of options) expect(await choice(page!, option.text, option.id), option.text).toBeTruthy()
     const found = (await choice(page!, correct.text, correct.id))!, statuses = found.frame.getByRole('status').filter({ visible: true })
     const before = await statuses.allTextContents(); expect(before.join('\n')).not.toContain(native.quiz.success)
-    await pointer(page!, found); const correctStatus = statuses.filter({ hasText: native.quiz.success }); await expect(correctStatus).toHaveText(native.quiz.success)
+    const point = await pointer(page!, found); const correctStatus = statuses.filter({ hasText: native.quiz.success }); await expect(correctStatus).toHaveText(native.quiz.success)
     const correctText = await correctStatus.innerText(); await shot(label + '-correct')
+    if (process.env.GUOLING_LAYOUT_ADOPTION_READABILITY === '1') {
+      const scrollState = () => correctStatus.evaluate(element => {
+        let owner: HTMLElement | null = element as HTMLElement
+        while (owner && !(owner.scrollHeight > owner.clientHeight && /auto|scroll/.test(getComputedStyle(owner).overflowY))) owner = owner.parentElement
+        if (!owner) return { scrollable: false }
+        const range = document.createRange(); range.selectNodeContents(element)
+        const lines = Array.from(range.getClientRects()), last = lines.at(-1), clip = owner.getBoundingClientRect()
+        return { scrollable: true, overflowY: getComputedStyle(owner).overflowY, scrollTop: owner.scrollTop, clientHeight: owner.clientHeight,
+          scrollHeight: owner.scrollHeight, lastLineVisible: !!last && last.top >= clip.top && last.bottom <= clip.bottom, text: (element as HTMLElement).innerText }
+      })
+      const before = await scrollState()
+      await page!.mouse.move(point.x, point.y); await page!.mouse.wheel(0, 1200)
+      if (before.scrollable) await expect.poll(async () => (await scrollState() as any).scrollTop).toBeGreaterThan((before as any).scrollTop)
+      const after = await scrollState()
+      expect(after.scrollable && after.lastLineVisible, 'full explanation end readable after actual wheel').toBe(true)
+      facts[label + 'Readability'] = { actualWheel: true, before, after }
+      await shot(label + '-scrolled-correct'); persist()
+    }
     await pointer(page!, (await choice(page!, wrong.text, wrong.id))!); const wrongStatus = statuses.filter({ hasText: native.quiz.failure }); await expect(wrongStatus).toHaveText(native.quiz.failure)
     facts[label + 'Interaction'] = { actualPointer: true, before, correct: correctText, wrong: await wrongStatus.innerText(), at: Date.now() }
     await chrome.getByRole('button', { name: '编辑', exact: true }).click(); persist()

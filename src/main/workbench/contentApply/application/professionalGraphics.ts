@@ -3,7 +3,7 @@ import { defaultShapeData, shapeDataSchema, type ShapeData, type ShapePath } fro
 import { WEB_DEFINITION } from '../../../../components/web/data'
 import { documentColorChannels } from '../../../../shared/document/color'
 import { jsonValueSchema, type ComponentDefinition, type ComponentFrame } from '../../../../shared/contracts/component-platform'
-import type { HtmlAssemblyObject, HtmlObjectContent } from '../../../../core/contentApply/assembly/htmlAssembly'
+import { htmlObjectPaintStyle, type HtmlAssemblyObject, type HtmlObjectContent } from '../../../../core/contentApply/assembly/htmlAssembly'
 import type { ContentApplyDiagnostic, ContentObjectDraft } from './types'
 
 type ElementContent = Extract<HtmlObjectContent, { kind: 'element' }>
@@ -62,7 +62,7 @@ function boxDraft(object: HtmlAssemblyObject, content: ElementContent): ContentO
     data.pathGeometry = roundedBoxPath(inset, inset, width - borderWidth, height - borderWidth,
       Math.max(0, Math.min(radius, width / 2, height / 2) - inset), width, height)
   }
-  const wrapper = Object.fromEntries(Object.entries(object.style).filter(([name]) =>
+  const wrapper = Object.fromEntries(Object.entries(htmlObjectPaintStyle(object)).filter(([name]) =>
     !/^(?:background(?:-.+)?|border(?:-.+)?|padding(?:-.+)?|display|gap|row-gap|column-gap|align-items|align-content|justify-items|justify-content)$/.test(name)))
   return { definitionId: SHAPE_DEFINITION.id, data: jsonValueSchema.parse(shapeDataSchema.parse(data)), frame: frameOf(object), style: wrapper }
 }
@@ -223,7 +223,7 @@ function svgDraft(object: HtmlAssemblyObject, root: ElementContent, supportCss: 
   }
   const children = root.children.flatMap(child => child.kind === 'element' ? convert(child) : [])
   return { kind: 'native', definition: GROUP_DEFINITION, definitions: [SHAPE_DEFINITION, WEB_DEFINITION], diagnostics,
-    draft: { definitionId: GROUP_DEFINITION.id, data: {}, frame: frameOf(object), style: { ...object.style }, children } }
+    draft: { definitionId: GROUP_DEFINITION.id, data: {}, frame: frameOf(object), style: { ...htmlObjectPaintStyle(object) }, children } }
 }
 
 /** Ordinary measured containers keep their author children; their host owns all placement. */

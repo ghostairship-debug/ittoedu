@@ -5,7 +5,7 @@ import { parseTableData, tableContentInputSchema } from '../../../../components/
 import { TABLE_DEFINITION } from '../../../../components/table/adapters'
 import { prepareProfessionalElement } from '../../../../core/course/professionalElementDefaults'
 import { parseProfessionalContentInputs, professionalContentInputsSchema } from '../../../../core/contentApply/planning/professionalInputs'
-import type { HtmlAssemblyObject, HtmlObjectContent } from '../../../../core/contentApply/assembly/htmlAssembly'
+import { htmlObjectPaintStyle, type HtmlAssemblyObject, type HtmlObjectContent } from '../../../../core/contentApply/assembly/htmlAssembly'
 import { jsonValueSchema, type ComponentDefinition } from '../../../../shared/contracts/component-platform'
 import type { ProfessionalGraphicResult } from './professionalGraphics'
 import { choiceInputSchema, normalizeInteractionInput, createInteractionComponentPackage } from '../../../../core/course/interactionComponentFactory'
@@ -75,7 +75,7 @@ export function typedProfessionalHtmlDraft(object: HtmlAssemblyObject): Professi
     }
     return { kind: 'native', definition: prepared.definition, ...(definitions ? { definitions } : {}), draft: { definitionId: prepared.definition.id,
       name: object.label, data: prepared.data, frame: { ...object.frame, transform: [...object.frame.transform] },
-      style: structuredClone(object.style),
+      style: structuredClone(htmlObjectPaintStyle(object)),
     } }
   } catch (error) { return preserve(error instanceof Error ? error.message : String(error)) }
 }
