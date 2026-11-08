@@ -132,9 +132,10 @@ async function control(page: Page, kind: 'button' | 'checkbox' | 'input' | 'regi
   }
   return null
 }
-async function needControl(page: Page, kind: Parameters<typeof control>[1], name: string) {
-  await expect.poll(async () => !!await control(page, kind, name), { timeout: 20000 }).toBe(true)
-  return (await control(page, kind, name))!
+async function needControl(page: Page, kind: Parameters<typeof control>[1], name: string): Promise<Control> {
+  let found: Control | null = null
+  await expect.poll(async () => !!(found = await control(page, kind, name)), { timeout: 20000 }).toBe(true)
+  return found!
 }
 async function click(page: Page, found: Control) {
   await found.locator.scrollIntoViewIfNeeded()
@@ -208,7 +209,7 @@ async function resultText(page: Page, name: string, labels: string[]) {
   const area = await resultArea(page, name, labels)
   return area ? clean(await area.locator.innerText()) : ''
 }
-const sharedReductionLabel = '相对(?:全部|全)未修复减少'
+const sharedReductionLabel = '相对(?:全部|全)未修复(?:状态)?减少(?:[（(]30日漏量[／/]费用[）)])?'
 const reducedVolumeLabel = '(?:减少(?:的)?30日漏量|30日(?:减少|节省)(?:的)?漏量|(?:减少|节省)(?:的)?漏量|' + sharedReductionLabel + ')'
 const reducedFeeLabel = '(?:减少(?:的)?(?:30日)?费用|30日(?:减少|节省)(?:的)?费用|(?:减少|节省)(?:的)?费用)'
 const metricLabels: Record<string, string[]> = {
@@ -219,7 +220,9 @@ async function expectMetrics(page: Page, region: string, expected: Record<string
   const labels = [...new Set([...(metricLabels[region] ?? []), ...Object.keys(expected)])]
   const areaLabels = labels.map(label => label === reducedFeeLabel ? '(?:' + label + '|' + sharedReductionLabel + ')' : label)
   for (const [label, number] of Object.entries(expected)) {
-    const unitPattern = /费用|成本/.test(label) ? '(?:元|[¥￥])' : /率/.test(label) ? '[%％]' : /回本/.test(label) ? '天' : '升'
+    const unitPattern = label === reducedVolumeLabel ? '升' : /费用|成本/.test(label) ? '(?:元|[¥￥])' : /率/.test(label) ? '[%％]' : /回本/.test(label) ? '天' : '升'
+    let lastObservation: unknown
+    try {
     await expect.poll(async () => {
       const area = await resultArea(page, region, areaLabels)
       if (!area) return null
@@ -227,10 +230,16 @@ async function expectMetrics(page: Page, region: string, expected: Record<string
       const observed = await area.locator.evaluate(observedMetricCard, { labelPattern: label, otherLabelPatterns: labels.filter(other => other !== label), value, unitPattern })
       // The collaborative artifact presents both reduction quantities in one
       // labelled row. An existing, wrong fee card must never use this fallback.
-      if (label === reducedFeeLabel && observed.reason === 'label-not-found') return area.locator.evaluate(observedMetricCard,
+      if (label === reducedFeeLabel && observed.reason === 'label-not-found') return lastObservation = await area.locator.evaluate(observedMetricCard,
         { labelPattern: sharedReductionLabel, otherLabelPatterns: labels.filter(other => other !== reducedFeeLabel && other !== reducedVolumeLabel), value, unitPattern })
-      return observed
+      return lastObservation = observed
     }, { message: region + ': same visible metric card ' + label + '=' + number }).toMatchObject({ matched: true })
+    } catch (error) {
+      const area = await resultArea(page, region, areaLabels)
+      const diagnostic = join(resolve(process.env.GUOLING_CREATION_PARALLEL_OUTPUT_BASE || 'output/creation-followup-20261108'), 'metric-read-failure-' + Date.now() + '.json')
+      json(diagnostic, { region, label, number, unitPattern, lastObservation, html: area ? await area.locator.innerHTML() : null })
+      throw error
+    }
   }
   return resultText(page, region, areaLabels)
 }
@@ -591,6 +600,10 @@ test('Creation parallel followup 20261108: selected actual route', async ({}, in
     })
   }
   const observe = async () => {
+    if (retainedPath) {
+      facts.posteriorObserver = 'Actual renderer IPC author reads, real UI and archive round-trip only; no optional Main-debugger event sampler.'
+      persist(); return
+    }
     const candidateDirectory = join(directory, 'candidates'); mkdirSync(candidateDirectory)
     await app!.evaluate(({ app }, directory) => {
       const load = process.getBuiltinModule('node:module').createRequire(app.getAppPath() + '/package.json'), fs = load('node:fs'), path = load('node:path')
@@ -620,8 +633,6 @@ test('Creation parallel followup 20261108: selected actual route', async ({}, in
     if (child.exitCode !== null || child.signalCode !== null) throw new Error('Parallel observer: Electron process exited')
     if (page.isClosed()) throw new Error('Parallel observer: observed page closed')
     if (retainedPath) {
-      const observations = await app.evaluate(() => ({ candidates: (globalThis as any).__parallelCandidates ?? [], saves: (globalThis as any).__parallelSaves ?? [], errors: (globalThis as any).__parallelObservationErrors ?? [] }))
-      facts.candidates = observations.candidates; facts.saveEvents = observations.saves; facts.observerErrors = observations.errors
       // Deliberately do not read old conversations, runs or delegation jobs.
       // The immutable prior evidence remains the owner of their model costs.
       persist(); return

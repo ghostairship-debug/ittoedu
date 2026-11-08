@@ -1126,6 +1126,38 @@ export class DocumentToolGateway implements ToolGateway {
     return [...found]
   }
 
+  /** An explicit live page grant already authorizes its document edits and local
+   * preview controls, even though the formal file is outside the child's copy.
+   * Effect targets locate work only; current Gateway authority decides here. */
+  nativeDocumentActionAuthorized(runId: string, callId: string, call: ModelToolCall,
+    effects?: readonly { documentId: string; epoch?: string; target: ToolTarget }[]): boolean {
+    const run = this.runs.get(runId), delegated = run?.grant.delegatedDocument
+    if (!run || !delegated) return false
+    try {
+      this.operationLease(runId, this.operationIdentity(runId, callId), delegated.documentId)
+      const snapshot = this.registry.get(delegated.documentId).read()
+      this.authorizeDocument(run, snapshot)
+      let targets = effects
+      if (call.name === 'view.click' || call.name === 'view.input') {
+        if (run.currentHtmlDocumentId && run.currentObservationCarrier === 'html') return false
+        const identity = this.hostTools.viewActionIdentity(runId)
+        if (!identity || identity.documentId !== snapshot.documentId || identity.epoch !== snapshot.epoch
+          || snapshot.model.kind !== 'course-v10') return false
+        targets = [{ documentId: identity.documentId, epoch: identity.epoch,
+          target: snapshot.model.project.rootIds.includes(identity.locationId)
+            ? { kind: 'course-surface', surfaceId: identity.locationId }
+            : { kind: 'course-instance', surfaceId: delegated.target.surfaceId, instanceId: identity.locationId } }]
+      } else {
+        const registration = toolRegistration(call.name)
+        const effect = typeof registration?.effect === 'function' ? registration.effect(call.input) : registration?.effect
+        if (registration?.capability === 'save' || effect !== 'document-edit') return false
+      }
+      return !!targets?.length && targets.every(value => value.documentId === snapshot.documentId
+        && (value.epoch === undefined || value.epoch === snapshot.epoch)
+        && containsTarget(delegated.target, value.target, snapshot.model) && this.canWrite(run, snapshot, value.target))
+    } catch { return false }
+  }
+
   /** Host-only admitted bytes port. The model receives only the resulting run/document-bound resource handle. */
   async provideImage(runId: string, documentId: string, input: HostImageInput): Promise<string> {
     const run = this.run(runId)

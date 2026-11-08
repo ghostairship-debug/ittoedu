@@ -29,7 +29,7 @@ export function observedMetricCard(root: Element, input: ObservedMetricCardInput
     return element.getClientRects().length > 0 || view.getComputedStyle(element).display === 'contents'
   }
   const textOf = (element: Element) => element instanceof view.HTMLElement ? element.innerText ?? element.textContent ?? '' : element.textContent ?? ''
-  const valueSource = '(?<![\\d./])' + escape(input.value) + (input.value.includes('.') ? '' : '(?:\\.0+)?') + '(?![\\d.])'
+  const valueSource = '(?<![\\d.])' + escape(input.value) + (input.value.includes('.') ? '' : '(?:\\.0+)?') + '(?![\\d.])'
   const valuePattern = new RegExp(valueSource)
   // A shared reduction row can contain both liters and yuan. Keep the observed
   // number paired with its own unit rather than borrowing the row's other unit.

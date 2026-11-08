@@ -56,3 +56,18 @@ it('does not swap units or borrow a reduction quantity from a neighbouring card'
   expect(observedMetricCard(root, { labelPattern, otherLabelPatterns: ['30日费用'], value: '19200', unitPattern: '升' })).toMatchObject({ matched: false, reason: 'unit-mismatch' })
   expect(observedMetricCard(root, { labelPattern, otherLabelPatterns: ['30日费用'], value: '96', unitPattern: '元' })).toMatchObject({ matched: false, reason: 'unit-mismatch' })
 })
+
+it('reads the actual reduction row with a period qualifier and slash-separated quantities without swapping units', () => {
+  const labelPattern = '相对(?:全部|全)未修复(?:状态)?减少(?:[（(]30日漏量[／/]费用[）)])?'
+  const row = (value: string) => {
+    document.body.innerHTML = '<section><div><small>30日费用</small><b>96元</b></div><div><b>' + value
+      + '</b><small>相对全部未修复状态减少（30日漏量 / 费用）</small></div></section>'
+    return document.querySelector('section')!
+  }
+  const actual = row('19,200 升 / 96.00 元')
+  expect(observedMetricCard(actual, { labelPattern, otherLabelPatterns: ['30日费用'], value: '19200', unitPattern: '升' })).toMatchObject({ matched: true })
+  expect(observedMetricCard(actual, { labelPattern, otherLabelPatterns: ['30日费用'], value: '96', unitPattern: '元' })).toMatchObject({ matched: true })
+  const swapped = row('19,200 元 / 96.00 升')
+  expect(observedMetricCard(swapped, { labelPattern, otherLabelPatterns: ['30日费用'], value: '19200', unitPattern: '升' })).toMatchObject({ matched: false })
+  expect(observedMetricCard(swapped, { labelPattern, otherLabelPatterns: ['30日费用'], value: '96', unitPattern: '元' })).toMatchObject({ matched: false })
+})

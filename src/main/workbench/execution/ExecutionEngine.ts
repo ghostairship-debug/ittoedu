@@ -1475,6 +1475,7 @@ export class ExecutionEngine {
     if (active.permission === 'ask') return 'ask'
     if (fileMutationNames.has(name) || isOfficeContentTool(name)) return null
     if (active.permission === 'workspace' && active.outsideDocuments.size) {
+      if (this.options.gateway.nativeDocumentActionAuthorized?.(active.record.runId, tool.callId, tool.call, tool.effectTargets)) return null
       const touched = this.options.gateway.documentsOfHandles(active.record.runId, stringsIn(tool.call.input))
       // Unknown targets are treated as possibly outside: the user decides, never a guess.
       if (!touched.length || touched.some(id => active.outsideDocuments.has(id))) return 'outside-workspace'

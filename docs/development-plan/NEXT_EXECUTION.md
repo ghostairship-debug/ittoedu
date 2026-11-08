@@ -2,6 +2,8 @@
 
 ## 最新授权：正式页协作实现与真实对照（2026-11-08）
 
+最新接续：975单路r7已通过0模型完整后验/冷态视觉，模型630.464秒，无付费返修；`matched-final/parallel-single-AeVl1r`与`parallel-single-posterior-5El4Cm`分别持有模型和合格证据。975 scoped因outside-workspace重复审批已真实UI Stop，590.490秒不能隐藏或重放；对应`parallel-scoped-BvLzXb`。当前补Gateway当前页授权查询→Engine审批衔接，随后冻结新build并用`run-comparison.ps1 -Route scoped -Approved`全新实测。该变更仅作用于host正式子页授权，单路证据继续有效；按实际两个build报告参考对照，不称严格同版本或稳定提速。
+
 3177诊断模型已结束，首轮缺原生项、返修由observer临时读取失败停止；不能把它当新版本匹配基线。接续先完成project.list观察连续性的真实Gateway before/after、验收器临时读取处理，再冻结构建；`run-comparison.ps1`全新路线输出到 `output/scoped-page-production-20261108/matched-final/`，必要返修单列累计，不跨版本拼速度。旧证据见同目录上级diagnostic-runs.json。
 
 本批 `SCOPED-PAGE-PRODUCTION-20261108` 进行中。完成正式页派生授权、子视图新授权续接、树停止撤权、原需求传递和批量 ACK 导航后，冻结新 source-launch；同一构建、Luna high、owner 日常并发分别全新运行 single/scoped 四页业务。继续使用既有完整功能/视觉/保存/离线冷开标准，保留所有失败与必要返修成本，审计实际正式页贡献和父重复生产，不把 spawn、provider 重叠或 run completed 当质量/效率成功。当前不重放旧 run、不修改 owner 设置、不 push/发布/安装。原 G13 第二台实际设备分支保持未满足。
