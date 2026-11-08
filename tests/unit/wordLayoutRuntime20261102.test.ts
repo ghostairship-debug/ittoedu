@@ -7,9 +7,15 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { WordLayoutRuntime, WORD_LAYOUT_RELEASE, createWordPreviewConverter } from '../../src/main/workbench/office/WordLayoutRuntime'
 import type { runPythonProcess } from '../../src/main/workbench/compute/nativePythonProcess'
 import { WordPreviewError } from '../../src/main/workbench/office/WordPreviewError'
+import { strToU8, zipSync } from 'fflate'
 
 const roots: string[] = []
 const success = { code: 0, stdout: 'LibreOffice 26.2.4.2 example-build\n', stderr: '' }
+const snapshotDocx = () => zipSync({
+  '[Content_Types].xml': strToU8('<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>'),
+  '_rels/.rels': strToU8('<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="main" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>'),
+  'word/document.xml': strToU8('<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>真实预览快照</w:t></w:r></w:p></w:body></w:document>'),
+})
 async function root() {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'guoling-word-runtime-test-'))
   roots.push(directory)
@@ -93,6 +99,7 @@ describe('local Word layout runtime boundary', () => {
     const directory = await root(), sourcePath = path.join(directory, '临时 原件.docx')
     const outputDirectory = path.join(directory, '渲染 输出'), profileDirectory = path.join(directory, '隔离 profile')
     await fs.mkdir(outputDirectory); await fs.mkdir(profileDirectory)
+    await fs.writeFile(sourcePath, snapshotDocx())
     const runtime = new WordLayoutRuntime({ directory, candidates: ['existing-soffice'], run: async () => success })
     const signal = new AbortController().signal
     const run: typeof runPythonProcess = async (executable, args, options) => {
@@ -116,7 +123,8 @@ describe('local Word layout runtime boundary', () => {
     const directory = await root(), profileDirectory = path.join(directory, 'profile')
     await fs.mkdir(profileDirectory)
     const runtime = new WordLayoutRuntime({ directory, candidates: ['existing-soffice'], run: async () => success })
-    const input = { sourcePath: 'document.docx', outputDirectory: directory, profileDirectory }
+    const sourcePath = path.join(directory, 'document.docx'); await fs.writeFile(sourcePath, snapshotDocx())
+    const input = { sourcePath, outputDirectory: directory, profileDirectory }
     const convert = createWordPreviewConverter(runtime, { run: async () => ({ code: 1, stdout: '', stderr: 'private/path secret' }) })
     const failure = await convert(input).catch(error => error)
     expect(failure).toBeInstanceOf(WordPreviewError)

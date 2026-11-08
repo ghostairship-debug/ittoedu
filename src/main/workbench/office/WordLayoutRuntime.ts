@@ -5,6 +5,7 @@ import { pathToFileURL } from 'node:url'
 import { runPythonProcess } from '../compute/nativePythonProcess'
 import type { WordPreviewConverter } from './WordPreviewService'
 import { WordPreviewError, throwWordPreviewError } from './WordPreviewError'
+import { projectDocxDisplayMath } from './docxMathLayoutProjection'
 
 // Published by TDF and PortableApps. Standard includes Simplified/Traditional Chinese.
 // https://bn.libreoffice.org/download/portable-versions/
@@ -194,10 +195,20 @@ export function createWordPreviewConverter(runtime: WordLayoutRuntime, options: 
     await fs.mkdir(userProfile, { recursive: true })
     await fs.writeFile(path.join(userProfile, 'registrymodifications.xcu'), PREVIEW_PROFILE)
     let result: Awaited<ReturnType<typeof runPythonProcess>>
-    try { result = await (options.run ?? runPythonProcess)(info.executable, [
+    try {
+      const snapshot = await fs.readFile(input.sourcePath), projection = projectDocxDisplayMath(snapshot)
+      let conversionPath = input.sourcePath
+      if (projection !== snapshot) {
+        const directory = path.join(path.dirname(input.sourcePath), 'projection')
+        await fs.mkdir(directory, { recursive: true })
+        conversionPath = path.join(directory, path.basename(input.sourcePath))
+        await fs.writeFile(conversionPath, projection)
+      }
+      signal.throwIfAborted()
+      result = await (options.run ?? runPythonProcess)(info.executable, [
       `-env:UserInstallation=${pathToFileURL(input.profileDirectory).href}`,
       '--headless', '--nologo', '--nodefault', '--norestore',
-      '--convert-to', 'pdf:writer_pdf_Export', '--outdir', input.outputDirectory, input.sourcePath,
+      '--convert-to', 'pdf:writer_pdf_Export', '--outdir', input.outputDirectory, conversionPath,
     ], { cwd: input.outputDirectory, signal }) }
     catch { throwWordPreviewError(signal, 'conversion') }
     signal.throwIfAborted()
