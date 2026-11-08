@@ -326,11 +326,22 @@ export const PptxFileEditor = forwardRef<OfficeEditorHandle, PptxFileEditorProps
         void historyRef.current(input.inputType === 'historyUndo' ? 'undo' : 'redo')
       }
     }
+    // SDK compositionend may synchronously replace its text editor node.
+    // Observe the native capture phase while the event target still belongs
+    // to this surface, before React's delegated composition handlers run.
+    const compositionStart = (event: Event) => {
+      if (surface.current?.contains(event.target as Node)) { composing.current = true; reportDirty() }
+    }
+    const compositionEnd = (event: Event) => {
+      if (surface.current?.contains(event.target as Node)) { composing.current = false; reportDirty() }
+    }
     const endPointer = () => { if (pointerDown.current) { pointerDown.current = false; reportDirty() } }
     element.addEventListener('keydown', keydown, true); element.addEventListener('beforeinput', beforeinput, true)
+    element.addEventListener('compositionstart', compositionStart, true); element.addEventListener('compositionend', compositionEnd, true)
     window.addEventListener('pointerup', endPointer); window.addEventListener('pointercancel', endPointer)
     return () => {
       element.removeEventListener('keydown', keydown, true); element.removeEventListener('beforeinput', beforeinput, true)
+      element.removeEventListener('compositionstart', compositionStart, true); element.removeEventListener('compositionend', compositionEnd, true)
       window.removeEventListener('pointerup', endPointer); window.removeEventListener('pointercancel', endPointer)
     }
   }, [props.active])
@@ -510,8 +521,6 @@ export const PptxFileEditor = forwardRef<OfficeEditorHandle, PptxFileEditorProps
       } } : null
   const hasUnsavedChanges = dirty || props.snapshot.draftDirty
   return <div className="pptx-editor" ref={root} aria-label="PPT 原件编辑器"
-    onCompositionStartCapture={event => { if (surface.current?.contains(event.target as Node)) { composing.current = true; reportDirty() } }}
-    onCompositionEndCapture={event => { if (surface.current?.contains(event.target as Node)) { composing.current = false; reportDirty() } }}
     onPointerDownCapture={event => { if (surface.current?.contains(event.target as Node)) pointerDown.current = true }}>
     <div className="pptx-editor__toolbar" ref={toolbar} role="toolbar" aria-label="演示文稿编辑工具">
       <strong title={props.name}>{props.name}</strong>

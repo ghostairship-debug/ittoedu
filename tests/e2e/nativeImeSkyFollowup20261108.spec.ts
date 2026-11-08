@@ -80,10 +80,17 @@ async function nativeProbe(page: Page): Promise<Probe> {
 
 async function runtime(app: ElectronApplication) {
   return app.evaluate(({ app, BrowserWindow }) => {
+    const load = process.getBuiltinModule('node:module').createRequire(app.getAppPath() + '/package.json')
+    const fs = load('node:fs') as typeof import('node:fs'), path = load('node:path') as typeof import('node:path'), crypto = load('node:crypto') as typeof import('node:crypto')
+    const renderer = fs.readFileSync(path.join(app.getAppPath(), 'dist-renderer/index.html'), 'utf8')
+    const entries = [...renderer.matchAll(/<script\b[^>]*\bsrc="([^"]+\.js)"/g)].map(match => 'dist-renderer/' + match[1].replace(/^\.?\//, ''))
+    const rendererIdentity = Object.fromEntries(['dist-renderer/index.html', ...entries].map(file => [file,
+      crypto.createHash('sha256').update(fs.readFileSync(path.join(app.getAppPath(), file))).digest('hex')]))
     const window = BrowserWindow.getAllWindows().find(window => !window.isDestroyed())
     if (!window) throw new Error('The owned Electron window is absent')
     return { pid: process.pid, packaged: app.isPackaged, executable: process.execPath, appPath: app.getAppPath(),
       profile: app.getPath('userData'), hwnd: Number(window.getNativeWindowHandle().readBigUInt64LE()),
+      mainBuildInfo: load('./dist-electron/main/buildInfo.js').BUILD_INFO, rendererIdentity,
       title: window.getTitle(), visible: window.isVisible(), focused: window.isFocused() }
   })
 }
@@ -121,8 +128,12 @@ test('root SKY native IME in Word then PPT retains one History change, saves and
   let app: ElectronApplication | undefined, page: Page | undefined
   const previousOffline = process.env.GUOLING_OFFICE_OFFLINE_ACCEPTANCE
   process.env.GUOLING_OFFICE_OFFLINE_ACCEPTANCE = '1'
+  const selectedPhase = process.env.GUOLING_IME_SKY_PHASE?.trim()
+  if (selectedPhase && !['word', 'ppt'].includes(selectedPhase)) throw new Error('Select word or ppt explicitly, or omit for both')
+  const formats: Format[] = selectedPhase === 'ppt' ? ['pptx'] : selectedPhase === 'word' ? ['docx'] : ['docx', 'pptx']
+  facts.selectedFormats = formats
   try {
-    for (const format of ['docx', 'pptx'] as const) {
+    for (const format of formats) {
       const phase: Phase = format === 'docx' ? 'word' : 'ppt'
       const stageDirectory = join(directory, phase), workspace = join(stageDirectory, 'workspace'), profile = join(stageDirectory, 'profile')
       mkdirSync(workspace, { recursive: true })
@@ -141,7 +152,7 @@ test('root SKY native IME in Word then PPT retains one History change, saves and
       }
       const fixture = { directory: stageDirectory, workspace, profile }
       const disk = () => inspectedTarget(inspectOfficeContent(readFileSync(file), format), format)
-      const original = disk(), stage: Record<string, any> = { format, phase, status: 'running', file, workspace, profile, original }
+      const original = disk(), stage: Record<string, any> = { format, phase, status: 'running', startedAt: Date.now(), file, workspace, profile, original }
       facts.formats.push(stage); facts.phase = `${phase}-launch`; save()
       ;({ app, page } = await launchM20(fixture, { visible: true }))
       const errors: string[] = []; page.on('pageerror', error => errors.push(error.message))
@@ -162,7 +173,7 @@ test('root SKY native IME in Word then PPT retains one History change, saves and
       stage.before = await current(page, file, format)
       const screenshot = join(stageDirectory, 'ready.png'); await page.screenshot({ path: screenshot })
       const marker = join(directory, `continue-${phase}.json`)
-      const ready = { status: 'waiting-for-root-sky', phase, directory, workspace, profile, file, marker, screenshot,
+      const ready = { status: 'waiting-for-root-sky', readyAt: Date.now(), phase, directory, workspace, profile, file, marker, screenshot,
         runtime: await runtime(app), originalText: original.text,
         focus: await body.evaluate(element => ({ active: document.activeElement?.getAttribute('contenteditable'),
           activeTag: document.activeElement?.tagName, text: element.textContent, selection: document.getSelection()?.toString() })),
@@ -175,6 +186,7 @@ test('root SKY native IME in Word then PPT retains one History change, saves and
       json(join(directory, `ready-${phase}.json`), ready); json(join(directory, 'ready.json'), ready)
       console.log(JSON.stringify({ status: ready.status, phase, ready: join(directory, 'ready.json'), marker }))
       stage.continuation = await waitForMarker(marker, app, waitMs)
+      stage.continuedAt = Date.now()
       stage.native = await nativeProbe(page)
       const events = stage.native.events as InputEventFact[]
       stage.compositionProof = {
@@ -201,6 +213,7 @@ test('root SKY native IME in Word then PPT retains one History change, saves and
       expect(committed.preserved).toEqual(original.preserved)
       expect(committed.targetId).toBe(original.targetId)
       stage.committedTarget = committed
+      stage.nativeVerifiedAt = Date.now()
       const saveExpected = async (text: string) => {
         const button = editor.getByRole('button', { name: '保存', exact: true })
         if (await button.isEnabled()) await button.click()
@@ -223,6 +236,7 @@ test('root SKY native IME in Word then PPT retains one History change, saves and
       expect(disk().preserved).toEqual(original.preserved)
       stage.sharedHistory = { oneUndoEntry: true, beforeDepth: stage.before.history.undoDepth,
         committedDepth: stage.committed.history.undoDepth, undoneDepth: undone.history.undoDepth, redoneDepth: stage.redone.history.undoDepth }
+      stage.savedAt = Date.now()
       await page.screenshot({ path: join(stageDirectory, 'saved.png') })
       facts.phase = `${phase}-cold-reopen`; save()
       const oldPid = stage.runtime.pid
@@ -238,7 +252,7 @@ test('root SKY native IME in Word then PPT retains one History change, saves and
       expect(stage.cold.history.undoDepth).toBe(stage.before.history.undoDepth + 1)
       expect(stage.cold.draftDirty).not.toBe(true)
       expect(errors).toEqual([])
-      stage.errors = errors; stage.status = 'passed'
+      stage.errors = errors; stage.status = 'passed'; stage.finishedAt = Date.now()
       await page.screenshot({ path: join(stageDirectory, 'cold-reopened.png') })
       await closeM20(app); app = undefined; page = undefined
       save()
