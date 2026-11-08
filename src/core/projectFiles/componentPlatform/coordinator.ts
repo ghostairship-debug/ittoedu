@@ -1033,11 +1033,9 @@ export class ComponentProjectFileCoordinator {
         const input = componentProjectFileSchemas[name].parse(raw)
         const snapshot = await this.host.document(runId, input.project, 'read')
         const scope = this.host.scope?.(runId, input.project, snapshot) ?? { kind: 'document' }
-        if (!input.offset && scope.kind === 'document') {
-          const reads = this.reads.get(runId), prefix = fileKey(snapshot.documentId, '', scope)
-          for (const [savedKey, seen] of reads ?? []) if (savedKey.startsWith(prefix)
-            && (seen.snapshot.epoch !== snapshot.epoch || seen.snapshot.revision !== snapshot.revision)) reads!.delete(savedKey)
-        }
+        // A partial listing observes only its delivered entries. Unrelated
+        // revisions must not erase previously published path identities; the
+        // existing identity, epoch and command checks still govern their use.
         return { kind: 'read', data: this.listScope(runId, snapshot, scope, input.offset, input.limit, input.project) }
       }
       if (name === 'project.read') {

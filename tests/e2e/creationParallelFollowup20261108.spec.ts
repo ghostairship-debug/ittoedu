@@ -614,18 +614,14 @@ test('Creation parallel followup 20261108: selected actual route', async ({}, in
       state.__parallelExecutionOff = window.desktopAPI.execution!.subscribe(event => state.__parallelEvents.push({ observedAt: Date.now(), ...event }))
     })
   }
-  const capture = async () => {
-    if (!collecting || !app || !page || page.isClosed()) return
+  const captureOnce = async () => {
+    if (!collecting || !app || !page) return
+    const child = app.process()
+    if (child.exitCode !== null || child.signalCode !== null) throw new Error('Parallel observer: Electron process exited')
+    if (page.isClosed()) throw new Error('Parallel observer: observed page closed')
     if (retainedPath) {
-      try {
-        const observations = await app.evaluate(() => ({ candidates: (globalThis as any).__parallelCandidates ?? [], saves: (globalThis as any).__parallelSaves ?? [], errors: (globalThis as any).__parallelObservationErrors ?? [] }))
-        facts.candidates = observations.candidates; facts.saveEvents = observations.saves; facts.observerErrors = observations.errors
-      } catch (error) {
-        // This optional zero-model observer does not own the actual UI, archive
-        // equality, Save or cold-interaction assertions below. Keep its failure
-        // without preventing those direct checks from deciding the result.
-        ;(facts.observerReadErrors ??= []).push({ at: Date.now(), message: String(error) })
-      }
+      const observations = await app.evaluate(() => ({ candidates: (globalThis as any).__parallelCandidates ?? [], saves: (globalThis as any).__parallelSaves ?? [], errors: (globalThis as any).__parallelObservationErrors ?? [] }))
+      facts.candidates = observations.candidates; facts.saveEvents = observations.saves; facts.observerErrors = observations.errors
       // Deliberately do not read old conversations, runs or delegation jobs.
       // The immutable prior evidence remains the owner of their model costs.
       persist(); return
@@ -661,6 +657,21 @@ test('Creation parallel followup 20261108: selected actual route', async ({}, in
     const parent = facts.runs.filter((run: any) => run.runId === currentRunId), children = facts.runs.filter((run: any) => run.runId !== currentRunId)
     facts.accounting = { tree: totals(facts.runs), parent: totals(parent), children: totals(children), usageBoundary: 'Provider-reported counters only; missing values stay unknown. No monetary cost inferred.' }
     facts.collaboration = collaborationAudit(facts.runs, facts.jobs, events, currentRunId); persist()
+  }
+  const capture = async () => {
+    try { await captureOnce() }
+    catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      const preciseTransient = /^(?:(?:electronApplication|page)\.evaluate: )?Execution context was destroyed(?:, most likely because of a navigation\.)?$/.test(message.split('\n')[0])
+      const child = app?.process()
+      if (!preciseTransient || !collecting || !app || !page || page.isClosed() || !child?.pid
+        || child.exitCode !== null || child.signalCode !== null) throw error
+      try { process.kill(child.pid, 0) } catch { throw error }
+      ;(facts.observerReadErrors ??= []).push({ at: Date.now(), message, action: 'skip-this-capture-only',
+        pid: child.pid, processExitCode: child.exitCode, processSignalCode: child.signalCode, pageClosed: false, processAliveConfirmed: true })
+      persist()
+      // No model or tool is retried. The next ordinary poll reads current state.
+    }
   }
   const sampleAppearance = async () => {
     if (!scopedComparison || !page || page.isClosed()) return

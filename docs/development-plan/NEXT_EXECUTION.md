@@ -2,6 +2,8 @@
 
 ## 最新授权：正式页协作实现与真实对照（2026-11-08）
 
+3177诊断模型已结束，首轮缺原生项、返修由observer临时读取失败停止；不能把它当新版本匹配基线。接续先完成project.list观察连续性的真实Gateway before/after、验收器临时读取处理，再冻结构建；`run-comparison.ps1`全新路线输出到 `output/scoped-page-production-20261108/matched-final/`，必要返修单列累计，不跨版本拼速度。旧证据见同目录上级diagnostic-runs.json。
+
 本批 `SCOPED-PAGE-PRODUCTION-20261108` 进行中。完成正式页派生授权、子视图新授权续接、树停止撤权、原需求传递和批量 ACK 导航后，冻结新 source-launch；同一构建、Luna high、owner 日常并发分别全新运行 single/scoped 四页业务。继续使用既有完整功能/视觉/保存/离线冷开标准，保留所有失败与必要返修成本，审计实际正式页贡献和父重复生产，不把 spawn、provider 重叠或 run completed 当质量/效率成功。当前不重放旧 run、不修改 owner 设置、不 push/发布/安装。原 G13 第二台实际设备分支保持未满足。
 
 ## 当前接续边界（2026-11-08 收口）
