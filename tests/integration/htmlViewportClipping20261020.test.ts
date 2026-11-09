@@ -1,10 +1,10 @@
 // @vitest-environment node
 import { chromium } from 'playwright'
 import { expect, it } from 'vitest'
-import { htmlActionScript, type HtmlPageState } from '../../src/main/workbench/observation/HtmlActionPageScript'
+import { htmlActionScript, type HtmlPageActionResult, type HtmlPageState } from '../../src/main/workbench/observation/HtmlActionPageScript'
 
 it('observes and acts on viewport-propagated body overflow while retaining ordinary zero-height clipping', async () => {
-  const browser = await chromium.launch({ headless: true })
+  const browser = await chromium.launch({ headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH })
   try {
     const page = await browser.newPage({ viewport: { width: 640, height: 480 } })
     await page.setContent(`<!doctype html><style>
@@ -42,5 +42,62 @@ it('observes and acts on viewport-propagated body overflow while retaining ordin
     const target = nested.elements.find(element => element.text === 'Nested viewport button')!
     expect(target).toBeDefined()
     expect(await page.evaluate(htmlActionScript({ type: 'click', path: target.path, fingerprint: target.fingerprint }))).toMatchObject({ applied: true })
+  } finally { await browser.close() }
+})
+
+it('observes and inputs into a textarea under contents overflow without bypassing a real clipping container', async () => {
+  const browser = await chromium.launch({ headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH })
+  try {
+    const page = await browser.newPage({ viewport: { width: 640, height: 480 } })
+    await page.setContent(`<!doctype html><style>
+      body { margin:24px }
+      .source { width:1280px; height:720px; padding:42px 64px; overflow:hidden }
+      [data-guoling-source-ancestor] { display:contents!important }
+      textarea { display:block; box-sizing:border-box; width:360px; height:96px; margin:0 0 16px; padding:12px }
+      #real-clip { width:400px; height:112px; overflow:hidden }
+      </style><div class="source" data-guoling-source-ancestor>
+        <textarea id="advice" aria-label="课堂建议"></textarea>
+      </div><div id="real-clip"><div class="source" data-guoling-source-ancestor>
+        <textarea id="clipped" aria-label="容器内建议"></textarea>
+      </div></div><output id="feedback"></output>`)
+    await page.evaluate(() => {
+      document.querySelector('#advice')!.addEventListener('input', event => {
+        document.querySelector('#feedback')!.textContent = event.isTrusted
+          ? '真实输入：' + (event.target as HTMLTextAreaElement).value : '非真实输入'
+      })
+    })
+    expect(await page.locator('.source').first().evaluate(element => ({
+      display: getComputedStyle(element).display,
+      overflow: getComputedStyle(element).overflow,
+      width: element.getBoundingClientRect().width,
+      height: element.getBoundingClientRect().height,
+    }))).toEqual({ display: 'contents', overflow: 'hidden', width: 0, height: 0 })
+    expect(await page.evaluate(() => document.elementFromPoint(60, 60)?.id)).toBe('advice')
+    const observed = await page.evaluate(htmlActionScript({ type: 'observe' })) as HtmlPageState
+    const advice = observed.elements.find(element => element.label === '课堂建议')!
+    const clipped = observed.elements.find(element => element.label === '容器内建议')!
+    expect(advice).toMatchObject({ tag: 'textarea', editable: true, value: '' })
+    expect(clipped).toMatchObject({ tag: 'textarea', editable: true, value: '' })
+    const value = '步行区采用透水砖，绿化区保留草地。'
+    const input = await page.evaluate(htmlActionScript({ type: 'input', path: advice.path,
+      fingerprint: advice.fingerprint, value })) as HtmlPageActionResult
+    expect(input.applied).toBe(true)
+    await page.mouse.click(input.point!.x, input.point!.y)
+    expect(await page.evaluate(htmlActionScript({ type: 'input', path: advice.path,
+      fingerprint: advice.fingerprint, value, requireFocus: true }))).toMatchObject({ applied: true })
+    await page.keyboard.insertText(value)
+    expect(await page.locator('#advice').inputValue()).toBe(value)
+    expect(await page.locator('#feedback').textContent()).toBe('真实输入：' + value)
+    expect((await page.evaluate(htmlActionScript({ type: 'observe' })) as HtmlPageState)
+      .elements.find(element => element.label === '课堂建议')?.value).toBe(value)
+    // The same no-box ancestor inside a real zero-height clip must not make
+    // the previously captured control observable or actionable.
+    await page.addStyleTag({ content: '#real-clip { height:0 }' })
+    const afterClip = await page.evaluate(htmlActionScript({ type: 'observe' })) as HtmlPageState
+    expect(afterClip.elements.some(element => element.label === '容器内建议')).toBe(false)
+    expect(afterClip.elements.find(element => element.label === '课堂建议')?.value).toBe(value)
+    expect(await page.evaluate(htmlActionScript({ type: 'input', path: clipped.path,
+      fingerprint: clipped.fingerprint, value: '不得输入' }))).toMatchObject({ applied: false, reason: 'not-visible' })
+    expect(await page.locator('#clipped').inputValue()).toBe('')
   } finally { await browser.close() }
 })

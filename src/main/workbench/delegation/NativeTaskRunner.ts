@@ -120,7 +120,8 @@ export class NativeTaskRunner {
         // Native reads the complete frozen path with its tools; an unsent excerpt has no continuation cursor here.
         ...(modelRepresentation ? { representation: { mimeType: modelRepresentation.mimeType } } : {}) }))
     const brief = JSON.stringify({ goal: request.intent.goal, sharedBrief: request.intent.sharedBrief,
-      requirements: request.sources.filter(source => source.source.startsWith('task-requirements:')).map(nativeTaskRequirementsContext),
+      requirements: request.sources.filter(source => source.source.startsWith('task-requirements:'))
+        .map(source => nativeTaskRequirementsContext(source, request.documentGrant?.documentId)),
       rolePreference: request.intent.role, replyToParentJob: request.jobId, sources, outputs: request.intent.outputs,
       ...(request.intent.delivery ? { delivery: request.intent.delivery } : {}),
       ...(request.documentGrant ? { formalPage: { documentId: request.documentGrant.documentId,

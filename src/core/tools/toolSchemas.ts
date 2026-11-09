@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { componentBackgroundSchema, componentFlowAuthoringSchema, componentFlowBodyLayoutSchema, componentFlowPlacementSchema, componentFrameSchema, componentVisibilitySchema, componentBuiltinImplementationSchema, jsonValueSchema } from '../../shared/contracts/component-platform/schema'
 import { courseProjectDesignTokensSchema } from '../../shared/contracts/design-v1/schema'
-import { projectPresenterSettingsSchema } from '../../shared/contracts/playback-v1/schema'
+import { projectHostNavigationSchema, projectPresenterSettingsSchema } from '../../shared/contracts/playback-v1/schema'
 import { tableNativeContentObjectSchema } from '../../shared/contracts/native-v1/schema'
 import { documentTextContentSchema, documentTextStyleSchema } from '../../shared/document/content'
 import { chartDataSchema, chartTableDataSchema } from '../../components/chart/data'
@@ -161,6 +161,7 @@ export const courseConfigureInputSchema = z.object({ target: z.string().min(1), 
   title: z.string().optional(), background: backgroundInputSchema.nullable().optional(),
   designTokens: courseProjectDesignTokensSchema.nullable().optional(),
   playback: z.object({ controls: z.enum(['canvas', 'none']).optional(), keyboardNavigation: z.boolean().optional(),
+    hostNavigation: projectHostNavigationSchema.optional().describe('宿主补充导航策略：intentionally-hidden 明确关闭，auto 恢复自动补充；保留已有作者导航。'),
     presenter: projectPresenterSettingsSchema.optional() }).strict().nullable().optional(),
 }).strict() }).strict()
 export const surfaceConfigureInputSchema = z.object({ target: z.string().min(1), settings: z.object({

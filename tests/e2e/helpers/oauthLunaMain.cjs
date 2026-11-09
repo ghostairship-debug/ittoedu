@@ -4,11 +4,19 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { createHash } = require('node:crypto');
-const { app } = require('electron');
+const { resolveOAuthAcceptanceSelection, resolveOAuthAcceptanceConcurrency, assertIsolatedAcceptanceProfile } = require('./oauthAcceptanceConfig.cjs');
 const configPath = process.argv.find(value => value.startsWith('--luna-config='))?.slice(14);
 const config = JSON.parse(fs.readFileSync(configPath, 'utf8'));
-const { root, owner, profile, evidence, effort } = config;
-const facts = { status: 'starting', provider: 'openai', protocol: 'chatgpt-responses', model: 'gpt-6-luna', effort,
+const { root, owner, profile, evidence } = config;
+// Validate the serialized boundary again before Electron or credential services
+// are loaded; a hand-edited bootstrap cannot bypass the launcher allowlist.
+const { model, effort } = resolveOAuthAcceptanceSelection(config.model, config.effort);
+const nativeConcurrency = resolveOAuthAcceptanceConcurrency(config.nativeConcurrency);
+assertIsolatedAcceptanceProfile(owner, profile);
+const { app } = require('electron');
+const facts = { status: 'starting', provider: 'openai', protocol: 'chatgpt-responses', model, effort,
+  runtimeRoot: root, harnessRoot: config.harnessRoot ?? root, delegationPolicy: 'same-model-and-effort',
+  compression: { model: 'gpt-6-luna', effort: 'low' },
   oauth: true, credentialCopied: false, loginStarted: false, isolatedRoleOverride: true, originalRolesUnchanged: null };
 const persist = () => fs.writeFileSync(evidence, JSON.stringify(facts, null, 2));
 const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
@@ -26,9 +34,9 @@ app.whenReady().then(async () => {
   const { createElectronCredentialEncryption } = require(path.join(root, 'dist-electron/main/workbench/providers/providerCredentials.js'));
   const ownerStore = new ExecutionSettingsStore({ directory: path.join(owner, 'workbench-v2/settings'), encryption: await createElectronCredentialEncryption() });
   const original = await ownerStore.read(), originalRolesHash = digest(original.profile.roles);
-  const nativeConcurrencyLimit = config.nativeConcurrency === 'owner' ? original.profile.nativeConcurrencyLimit : (config.nativeConcurrency ?? 1);
+  const nativeConcurrencyLimit = nativeConcurrency === 'owner' ? original.profile.nativeConcurrencyLimit : nativeConcurrency;
   assert(Number.isSafeInteger(nativeConcurrencyLimit) && nativeConcurrencyLimit >= 1, 'Acceptance needs a valid explicit or owner native concurrency limit');
-  facts.nativeConcurrencySource = config.nativeConcurrency === 'owner' ? 'owner-snapshot' : 'explicit-acceptance';
+  facts.nativeConcurrencySource = nativeConcurrency === 'owner' ? 'owner-snapshot' : 'explicit-acceptance';
   facts.nativeConcurrencyLimit = nativeConcurrencyLimit;
   facts.ownerNativeConcurrencyLimit = original.profile.nativeConcurrencyLimit;
   const candidates = original.connections.filter(value => value.hasCredential && !value.revoked && value.connection.provider === 'openai'
@@ -37,24 +45,29 @@ app.whenReady().then(async () => {
     ?? (candidates.length === 1 ? candidates[0] : undefined);
   assert(selected, 'An unambiguous existing GPT OAuth login is required; no alternative provider is allowed');
   assert(await ownerStore.readOAuthCredential(selected.connection.auth.credentialRef).then(value => Boolean(value.credential)), 'Existing OAuth credential is unavailable');
-  const role = strength => ({ connectionId: selected.connection.id, model: 'gpt-6-luna', parameters: { reasoning: { effort: strength } } });
+  const role = (selectedModel, strength) => ({ connectionId: selected.connection.id, model: selectedModel, parameters: { reasoning: { effort: strength } } });
   const isolatedProfile = { revision: 1, updatedAt: new Date().toISOString(), nativeConcurrencyLimit,
-    roles: { conversation: role(effort), compression: role('low'), vision: null, imageGenerate: null, imageEdit: null } };
-  const parent = { connection: selected.connection, model: 'gpt-6-luna', parameters: role(effort).parameters };
+    roles: { conversation: role(model, effort), compression: role('gpt-6-luna', 'low'), vision: null, imageGenerate: null, imageEdit: null } };
+  const parent = { connection: selected.connection, model, parameters: role(model, effort).parameters };
   const frozen = {};
   for (const name of ['conversation', 'compression']) frozen[name] = Object.freeze({
     ...(await ownerStore.captureDelegationSelection(isolatedProfile.roles[name], parent)), role: name,
     profileRevision: isolatedProfile.revision, profileUpdatedAt: isolatedProfile.updatedAt, nativeConcurrencyLimit,
   });
-  const blocked = () => { throw new ExecutionSettingsError('acceptance-settings-frozen', '验收使用隔离的 GPT OAuth / GPT-6 Luna 设置，不修改日常模型角色。'); };
+  const blocked = () => { throw new ExecutionSettingsError('acceptance-settings-frozen', '验收使用隔离的 GPT OAuth 模型设置，不修改日常模型角色。'); };
   const settings = new Proxy(ownerStore, { get(target, name) {
     if (name === 'read') return async () => ({ ...(await target.read()), connections: [selected], profile: structuredClone(isolatedProfile) });
     if (name === 'snapshot') return async roleName => { if (!frozen[roleName]) throw new ExecutionSettingsError('role-unconfigured', 'This acceptance role is unconfigured'); return frozen[roleName]; };
     if (['saveProfile', 'saveConnection', 'revokeConnection', 'reserveOAuthLogin', 'applyOAuthModelDefaults'].includes(name)) return blocked;
-    if (name === 'availableDelegationModels') return async () => [{ ...role(effort), provider: 'openai', protocol: 'chatgpt-responses' }];
+    if (name === 'availableDelegationModels') return async () => [{ ...role(model, effort), provider: 'openai', protocol: 'chatgpt-responses' }];
     if (name === 'captureDelegationSelection') return async (input, inherited) => {
-      if (input) assert(input.connectionId === selected.connection.id && input.model === 'gpt-6-luna', 'Other models are forbidden in this acceptance');
-      assert(inherited.connection.id === selected.connection.id && inherited.model === 'gpt-6-luna', 'Other inherited models are forbidden');
+      if (input) {
+        assert(input.connectionId === selected.connection.id && input.model === model, 'Other models are forbidden in this acceptance');
+        if (input.parameters !== undefined) assert.deepEqual(input.parameters, parent.parameters, 'Other child parameters are forbidden in this acceptance');
+        input = { ...input, parameters: parent.parameters };
+      }
+      assert(inherited.connection.id === selected.connection.id && inherited.model === model, 'Other inherited models are forbidden');
+      assert.deepEqual(inherited.parameters, parent.parameters, 'Other inherited parameters are forbidden');
       return target.captureDelegationSelection(input, inherited);
     };
     const value = target[name]; return typeof value === 'function' ? value.bind(target) : value;

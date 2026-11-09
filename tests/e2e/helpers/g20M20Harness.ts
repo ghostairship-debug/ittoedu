@@ -2,7 +2,7 @@ import { _electron as electron, expect, type ElectronApplication, type Page, typ
 import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { BACKGROUND_E2E_ENV } from '../../../src/main/windowVisibility'
-import { oauthLunaLaunch, type LunaAcceptanceEffort, type LunaAcceptanceConcurrency } from './oauthLunaLaunch'
+import { oauthLunaLaunch, type OAuthAcceptanceEffort, type OAuthAcceptanceModel, type LunaAcceptanceConcurrency } from './oauthLunaLaunch'
 
 const root = resolve(__dirname, '../../..')
 const oauthApplications = new WeakSet<ElectronApplication>()
@@ -14,12 +14,20 @@ export function m20Fixture() {
   return { directory, workspace, profile: join(directory, 'profile') }
 }
 
-export async function launchM20(fixture: ReturnType<typeof m20Fixture>, options?: { visible?: boolean; oauthEffort?: LunaAcceptanceEffort; oauthNativeConcurrency?: LunaAcceptanceConcurrency; windowTimeoutMs?: number }) {
+export async function launchM20(fixture: ReturnType<typeof m20Fixture>, options?: { visible?: boolean; oauthEffort?: OAuthAcceptanceEffort;
+  oauthModel?: OAuthAcceptanceModel; oauthNativeConcurrency?: LunaAcceptanceConcurrency; runtimeRoot?: string; windowTimeoutMs?: number }) {
+  const runtimeRoot = resolve(options?.runtimeRoot ?? root)
   const packagedPath = process.env.COURSEWARE_E2E_PACKAGED_EXECUTABLE?.trim()
   const executablePath = packagedPath ? resolve(packagedPath) : undefined
   if (executablePath && !existsSync(executablePath)) throw new Error(`Packaged executable does not exist: ${executablePath}`)
+  if (executablePath && options?.runtimeRoot) throw new Error('Choose either a built runtime root or a packaged executable')
+  if (options?.oauthModel && !options.oauthEffort) throw new Error('An explicit OAuth model requires an explicit effort')
   if (executablePath && options?.oauthEffort) throw new Error('OAuth owner bootstrap is a source acceptance setup; packaged UI must use the ordinary executable launch')
-  const oauth = options?.oauthEffort ? oauthLunaLaunch(root, fixture.directory, fixture.profile, options.oauthEffort, options.oauthNativeConcurrency) : undefined
+  if (options?.runtimeRoot) for (const file of ['package.json', 'dist-electron/main/index.js', 'dist-renderer/index.html']) {
+    if (!existsSync(join(runtimeRoot, file))) throw new Error(`Built runtime root is incomplete: ${join(runtimeRoot, file)}`)
+  }
+  const oauth = options?.oauthEffort ? oauthLunaLaunch(root, fixture.directory, fixture.profile, options.oauthEffort,
+    options.oauthNativeConcurrency, { model: options.oauthModel, runtimeRoot }) : undefined
   const env = Object.fromEntries(Object.entries(process.env)
     .filter((entry): entry is [string, string] => typeof entry[1] === 'string'))
   // Packaged acceptance runs on-screen; an off-screen Windows compositor can
@@ -32,8 +40,8 @@ export async function launchM20(fixture: ReturnType<typeof m20Fixture>, options?
     // without inheriting a development catalog or the repository cwd.
     env.COURSEWARE_COMPONENTS_DIR = join(fixture.directory, 'missing-packaged-components')
   }
-  const app = await electron.launch({ cwd: executablePath ? fixture.directory : root,
-    args: oauth?.args ?? [...(executablePath ? [] : ['.']), `--user-data-dir=${fixture.profile}`], env,
+  const app = await electron.launch({ cwd: executablePath ? fixture.directory : runtimeRoot,
+    args: oauth?.args ?? [...(executablePath ? [] : [runtimeRoot]), `--user-data-dir=${fixture.profile}`], env,
     ...(executablePath ? { executablePath, timeout: 45_000 } : {}) })
   if (oauth) oauthApplications.add(app)
   let page: Page

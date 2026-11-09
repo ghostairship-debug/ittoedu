@@ -100,6 +100,8 @@ export function unrecoveredReconcileRuntimeFailure(record: ExecutionRunRecord): 
 
 /** Main's current settlement view; never changes or replaces the original receipt. */
 export type SettledExecutionTool = ExecutionToolRecord & {
+  /** Original journal owner when explicit task continuation combines receipts. */
+  sourceRunId?: string
   /** A terminated ancestor's read will never finish; this is not a successful read. */
   retiredReadAttempt?: { verificationRequired: boolean }
   currentContentVerification?: { sourceDocumentId: string;
@@ -390,9 +392,10 @@ export function hasUnresolvedToolFailure(record: ExecutionRunRecord): boolean {
   return executionCompletionIssues(record).length > 0
 }
 
-/** Current Session facts are an ephemeral settlement view, never model input or a grant. */
+/** Current Session facts are an ephemeral host view, never a new grant or receipt. */
 export interface SettledExecutionRun extends ExecutionRunRecord {
-  /** Proved by the existing saved-V10 owner; only delivery settlement consumes these aliases. */
+  tools: SettledExecutionTool[]
+  /** Proved by the existing saved-V10 owner for settlement and advisory document binding. */
   continuationDocumentIds?: ReadonlyMap<string, string>
   currentDocuments?: Record<string,{epoch:string;revision:number;dirty:boolean}>
 }

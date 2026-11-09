@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "semanticVersion": "899dca49e89f34f68423cbb3efccaee750634a3731e39b496191aa4880fa8f10",
+  "semanticVersion": "f0efaaff63b604060ba076a64318bf26ccd3e4710ac97d8218c3a8a25519959d",
   "entries": [
     {
       "id": "artifact.save",
@@ -307,7 +307,7 @@
       "carriers": [
         "component"
       ],
-      "summary": "修改整课名称、背景、设计主题参数或播放与翻页笔设置。target 使用整文档句柄，settings 只更改提供的字段；背景和播放可用 null 恢复默认。人工设置与此工具使用同一语义规划和一次可撤销事务。"
+      "summary": "修改整课名称、背景、设计主题参数或播放与翻页笔设置。target 使用整文档句柄，settings 只更改提供的字段；背景和播放可用 null 恢复默认。playback.controls 控制作者控制台显示；playback.hostNavigation=intentionally-hidden 明确关闭宿主补充导航，auto 恢复自动补充，已有内容与导航保持。人工设置与此工具使用同一语义规划和一次可撤销事务。"
     },
     {
       "id": "course.createFromHtml",
@@ -2435,7 +2435,7 @@
         "component"
       ],
       "summary": "把整作主线写成观众经历",
-      "keywords": "# 把整作主线写成观众经历 # 《作品名》创作策划 ## 整作设计 ## 视觉与素材 ## 场景：……"
+      "keywords": "# 把整作主线写成观众经历 # 《作品名》创作策划 ## 整作设计 ## 视觉与素材 ## 场景：…… ## 实现与验用重点"
     },
     {
       "id": "reference:orchestrate-courseware/creative-reference",

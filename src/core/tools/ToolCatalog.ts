@@ -85,7 +85,7 @@ export const canonicalMutationTools = [
     inputSchema: coursePresentationInputSchema, manual: { label: '修改演示状态', group: 'edit', targetKinds: ['course-surface'] } },
   { capability: 'write', effect: 'document-edit', family: 'navigation', supports: context => hasRunWrite(context, ['course-surface'], 'course-v10'), targets: handleToolTarget,
     handler: (context, input) => context.mutate({ name: 'presentation.update', input }) }),
-  registerCanonical({ name: 'course.configure', description: '修改整课名称、背景、设计主题参数或播放与翻页笔设置。target 使用整文档句柄，settings 只更改提供的字段；背景和播放可用 null 恢复默认。人工设置与此工具使用同一语义规划和一次可撤销事务。',
+  registerCanonical({ name: 'course.configure', description: '修改整课名称、背景、设计主题参数或播放与翻页笔设置。target 使用整文档句柄，settings 只更改提供的字段；背景和播放可用 null 恢复默认。playback.controls 控制作者控制台显示；playback.hostNavigation=intentionally-hidden 明确关闭宿主补充导航，auto 恢复自动补充，已有内容与导航保持。人工设置与此工具使用同一语义规划和一次可撤销事务。',
     inputSchema: courseConfigureInputSchema, manual: { label: '整课设置', group: 'edit', targetKinds: ['document'] } },
   { capability: 'write', effect: 'document-edit', family: 'layout', supports: context => hasRunWrite(context, ['document'], 'course-v10'), targets: handleToolTarget,
     handler: (context, input) => context.mutate({ name: 'course.configure', input }) }),

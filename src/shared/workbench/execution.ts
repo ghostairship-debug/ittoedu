@@ -119,6 +119,14 @@ export interface ExecutionModelRecord {
   inputTokens?: number
   outputTokens?: number
 }
+/** A model-authored use/progression choice bound by the host to one real work. */
+export interface ExperienceFlowDecision {
+  documentId: string
+  /** Designed flow includes in-content actions; open works need no explicit progression. */
+  mode: 'designed' | 'existing' | 'open'
+  summary: string
+  sourceRefs?: string[]
+}
 /** Advisory task memory. The frozen input, host receipts and grants remain authoritative. */
 export interface WorkingNote {
   /** A short host-derived pointer to the user's original instruction, not a replacement for it. */
@@ -127,6 +135,8 @@ export interface WorkingNote {
   userConstraints: string[]
   /** Model working choices. A sourceRef identifies an existing host input or returned tool call, not proof of the claim. */
   decisions: Array<{ text: string; reason?: string; sourceRefs?: string[] }>
+  /** Host-bound choices per work, never a navigation requirement, completion proof or permission. */
+  experienceFlows?: ExperienceFlowDecision[]
   /** Required work for the user's current requested result; optional improvements belong in followUps. */
   remaining: string[]
   /** Advisory optional improvements. Never completion evidence or an unfinished-operation obligation. */

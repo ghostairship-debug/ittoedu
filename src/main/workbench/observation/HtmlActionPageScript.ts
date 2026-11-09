@@ -168,7 +168,8 @@ export function htmlActionPageOperation(input: HtmlPageOperation): HtmlPageState
     for (let parent: Element | null = element; parent; parent = parentOf(parent)) {
       const style = getComputedStyle(parent)
       if (style.visibility === 'hidden' || style.display === 'none') return null
-      if (parent === element) continue
+      // A contents ancestor has no box, so its zero rect cannot clip children.
+      if (parent === element || style.display === 'contents') continue
       const clip = overflowRect(parent, element)
       if (/(hidden|clip|scroll|auto)/.test(style.overflowX)) { left = Math.max(left, clip.left); right = Math.min(right, clip.right) }
       if (/(hidden|clip|scroll|auto)/.test(style.overflowY)) { top = Math.max(top, clip.top); bottom = Math.min(bottom, clip.bottom) }
@@ -266,6 +267,7 @@ export function htmlActionPageOperation(input: HtmlPageOperation): HtmlPageState
     for (let parent: Element | null = element; parent; parent = parentOf(parent)) {
       const style = getComputedStyle(parent)
       if (style.display === 'none' || style.opacity === '0' || style.contentVisibility === 'hidden') return null
+      if (style.display === 'contents') continue
       const clip = overflowRect(parent, element)
       if (/(hidden|clip|scroll|auto)/.test(style.overflowX)) { left = Math.max(left, clip.left); right = Math.min(right, clip.right) }
       if (/(hidden|clip|scroll|auto)/.test(style.overflowY)) { top = Math.max(top, clip.top); bottom = Math.min(bottom, clip.bottom) }

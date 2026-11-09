@@ -5,8 +5,10 @@ import { basename, join, resolve } from 'node:path'
 import { createCourseProjectV10Archive, openCourseProjectV10Archive } from '../../src/core/drivers/codecs/courseProjectV10Archive'
 import { unzipFlatArchive } from '../../src/core/drivers/codecs/flatArchive'
 import type { DocumentResources } from '../../src/shared/workbench/document'
-import { configureActualOfficeModel } from './helpers/actualOfficeModel'
+import { assertActualOfficeRunModel, configureActualOfficeModel } from './helpers/actualOfficeModel'
 import { launchM20, chooseM20Workspace, m20Row, closeM20 } from './helpers/g20M20Harness'
+import { resolveOAuthAcceptanceConcurrency, resolveOAuthAcceptanceSelection } from './helpers/oauthLunaLaunch'
+import { navigationPosteriorRequirements, readNavigationPosteriorPlan, type NavigationPosteriorMatch as Match } from './helpers/navigationPosteriorPlan'
 
 // Explicitly selected real creation/repair, then zero-model observation.
 // Only the product assistant authors the work. A posterior plan contains real
@@ -23,9 +25,6 @@ export const navigationCreationBusinessBrief = '请完成三页中文互动课�
   + '第3页“我的建议”：帮助学生结合径流、预算、校园实际用途做出建议，说明草地在本例中径流更少但不能代替所有通行路面，透水砖成本更高但适合步行通行；给一个可输入的“我的建议”文本区供课堂记录，不把某个方案宣称为普遍最优。\n'
   + '所有数据均为虚构教学样例，明确标注，不能包装成真实工程测算。只完成这三页，不生成图片、不联网取材，不调用本机外部Agent或本服务之外的模型。完成可交付版本，保存为“雨水去哪儿.glx”，并交付同版自包含离线HTML“雨水去哪儿.html”。'
 
-type Match = { role?: 'button' | 'link' | 'textbox' | 'checkbox' | 'radio' | 'combobox'; name?: string; label?: string; text?: string; selector?: string }
-type Step = { label: string; target?: Match; action?: 'click' | 'fill' | 'check' | 'uncheck' | 'select'; value?: string; expectRootIndex?: number; expectText?: string[]; expectTarget?: Match }
-type Plan = { description: string; steps: Step[]; requireFallbackAbsent?: boolean }
 type CreationCase = { prompt: string; outputName: string; htmlName: string; expectedRootCount: number }
 const defaultCreationCase: CreationCase = { prompt: navigationCreationBusinessBrief, outputName, htmlName, expectedRootCount: 3 }
 function readCreationCase(value: unknown): CreationCase {
@@ -106,10 +105,10 @@ async function need(page: Page, match: Match) {
   return found!
 }
 async function visibleRoots(page: Page, rootIds: string[]) {
-  return page.locator('[data-compiled-surface]').evaluateAll((elements, ids) => elements
-    .filter(element => ids.includes(element.getAttribute('data-compiled-surface') ?? '') && element.getClientRects().length
+  return page.locator('[data-compiled-surface],[data-compiled-program-root]').evaluateAll((elements, ids) => elements
+    .filter(element => ids.includes(element.getAttribute('data-compiled-surface') ?? element.getAttribute('data-compiled-program-root') ?? '') && element.getClientRects().length
       && getComputedStyle(element).display !== 'none' && getComputedStyle(element).visibility !== 'hidden')
-    .map(element => element.getAttribute('data-compiled-surface')!), rootIds)
+    .map(element => (element.getAttribute('data-compiled-surface') ?? element.getAttribute('data-compiled-program-root'))!), rootIds)
 }
 async function inventory(page: Page) {
   const result: any[] = []
@@ -137,6 +136,13 @@ test('Creation navigation 20261109: actual work and authored export path', async
   if (mode !== 'creation' && !priorPath) throw new Error('Repair/posterior requires the exact prior evidence path')
   if (mode === 'creation' && priorPath) throw new Error('Fresh creation must use a new workspace and cannot reuse prior evidence')
   const prior = priorPath ? JSON.parse(readFileSync(resolve(priorPath), 'utf8')) : undefined
+  const selectedModel = process.env.GUOLING_NAVIGATION_MODEL?.trim() || prior?.modelConfiguration?.model || 'gpt-6-luna'
+  const selection = resolveOAuthAcceptanceSelection(selectedModel, process.env.GUOLING_NAVIGATION_EFFORT?.trim()
+    || prior?.modelConfiguration?.effort || (selectedModel === 'gpt-6.1-sol' ? 'xhigh' : 'high'))
+  const capacity = process.env.GUOLING_NAVIGATION_NATIVE_CONCURRENCY?.trim() || 'owner'
+  const nativeConcurrency = resolveOAuthAcceptanceConcurrency(capacity === 'owner' ? capacity : Number(capacity))
+  const runtimeRoot = resolve(process.env.GUOLING_NAVIGATION_BUILT_ROOT?.trim()
+    || prior?.runtimeRoot || prior?.runtime?.appPath || resolve(__dirname, '../..'))
   const casePath = mode === 'creation' ? process.env.GUOLING_NAVIGATION_CASE?.trim() : undefined
   const creationCase = readCreationCase(prior?.creationCase
     ?? (casePath ? JSON.parse(readFileSync(resolve(casePath), 'utf8')) : defaultCreationCase))
@@ -145,7 +151,7 @@ test('Creation navigation 20261109: actual work and authored export path', async
   const repair = process.env.GUOLING_NAVIGATION_REPAIR_PROMPT?.trim()
   if (mode === 'repair' && !repair) throw new Error('Repair requires its separately chosen business correction')
   const planPath = process.env.GUOLING_NAVIGATION_PLAN?.trim()
-  const plan: Plan | undefined = planPath ? JSON.parse(readFileSync(resolve(planPath), 'utf8')) : undefined
+  const plan = planPath ? readNavigationPosteriorPlan(JSON.parse(readFileSync(resolve(planPath), 'utf8')), creationCase.expectedRootCount) : undefined
   if (model && plan) throw new Error('Observe the finished work first; a navigation plan is only used in zero-model posterior mode')
   const modelTimeoutMs = Number(process.env.GUOLING_NAVIGATION_MODEL_TIMEOUT_MS?.trim() || 1800000)
   if (!Number.isSafeInteger(modelTimeoutMs) || modelTimeoutMs < 1000) throw new Error('Model timeout must be a positive integer of at least 1000ms')
@@ -156,13 +162,17 @@ test('Creation navigation 20261109: actual work and authored export path', async
     profile = prior?.profile ?? join(directory, 'profile'), evidence = join(directory, 'evidence.json')
   mkdirSync(workspace, { recursive: true })
   const filename = prior?.filename ?? join(workspace, creationCase.outputName), html = prior?.html ?? join(workspace, creationCase.htmlName)
-  const entry = readFileSync(resolve('.agents/skills/orchestrate-courseware/SKILL.md'), 'utf8')
-  const facts: any = { mode, status: 'preparing', directory, workspace, profile, filename, html,
+  const entryPath = join(runtimeRoot, '.agents/skills/orchestrate-courseware/SKILL.md')
+  const entry = readFileSync(entryPath, 'utf8')
+  const prompt = model ? (mode === 'repair' ? repair : creationCase.prompt) : null
+  const facts: any = { mode, status: 'preparing', directory, workspace, profile, filename, html, runtimeRoot,
     priorEvidence: priorPath ? resolve(priorPath) : null, previousStatus: prior?.status ?? null, previousFailure: prior?.failure ?? null,
     creationCase, caseFile: casePath ? { path: resolve(casePath), sha256: sha(readFileSync(resolve(casePath))) } : null,
-    prompt: model ? (mode === 'repair' ? repair : creationCase.prompt) : null, modelTimeoutMs: model ? modelTimeoutMs : null,
+    prompt, promptSha256: prompt ? sha(prompt) : null, businessPromptSha256: sha(creationCase.prompt), modelTimeoutMs: model ? modelTimeoutMs : null,
+    acceptanceConfiguration: { ...selection, nativeConcurrency, delegationPolicy: 'same-model-and-effort',
+      compression: { model: 'gpt-6-luna', effort: 'low' } },
     startedAt: Date.now(), submittedPrompts: 0, automaticModelRetry: false, runs: [], jobs: [], events: [], screenshots: [],
-    skillEntry: { path: '.agents/skills/orchestrate-courseware/SKILL.md', sha256: sha(entry), source: entry },
+    skillEntry: { path: '.agents/skills/orchestrate-courseware/SKILL.md', absolutePath: entryPath, sha256: sha(entry), source: entry },
     phases: {}, independentVisualAcceptance: 'pending actual screenshot review',
     acceptanceBoundary: 'Model terminal state, saved files, authored path and independent visual quality are distinct facts.' }
   const persist = () => json(evidence, facts)
@@ -177,7 +187,8 @@ test('Creation navigation 20261109: actual work and authored export path', async
     if (useModel) delete process.env.GUOLING_OFFICE_OFFLINE_ACCEPTANCE
     else process.env.GUOLING_OFFICE_OFFLINE_ACCEPTANCE = '1'
     try { ({ app, page } = await launchM20({ directory, workspace, profile },
-      { visible: true, windowTimeoutMs: 90000, ...(useModel ? { oauthEffort: 'high', oauthNativeConcurrency: 'owner' } : {}) })) }
+      { visible: true, runtimeRoot, windowTimeoutMs: 90000,
+        ...(useModel ? { oauthModel: selection.model, oauthEffort: selection.effort, oauthNativeConcurrency: nativeConcurrency } : {}) })) }
     finally { if (previous === undefined) delete process.env.GUOLING_OFFICE_OFFLINE_ACCEPTANCE; else process.env.GUOLING_OFFICE_OFFLINE_ACCEPTANCE = previous }
     return app!.evaluate(({ app }) => {
       const load = process.getBuiltinModule('node:module').createRequire(app.getAppPath() + '/package.json')
@@ -253,12 +264,15 @@ test('Creation navigation 20261109: actual work and authored export path', async
       }
     }
     facts.runtime = await launch(model)
+    const canonical = (value: string) => process.platform === 'win32' ? resolve(value).toLowerCase() : resolve(value)
+    expect(canonical(facts.runtime.appPath), 'The selected frozen application supplies the running code and resources').toBe(canonical(runtimeRoot))
     expect(facts.runtime.buildInfo.buildId).not.toBe('source-unbuilt')
     const expectedBuild = process.env.GUOLING_NAVIGATION_EXPECTED_BUILD_ID?.trim()
     if (expectedBuild) expect(facts.runtime.buildInfo.buildId).toBe(expectedBuild)
     await chooseM20Workspace(app!, page!, workspace)
     if (model) {
-      facts.modelConfiguration = await configureActualOfficeModel(page!, 'high')
+      facts.modelConfiguration = await configureActualOfficeModel(page!, selection.effort, selection.model)
+      if (nativeConcurrency !== 'owner') expect(facts.modelConfiguration.nativeConcurrencyLimit).toBe(nativeConcurrency)
       await page!.evaluate(() => { (window as any).__navigationEvents = []
         window.desktopAPI.execution!.subscribe(event => (window as any).__navigationEvents.push({ observedAt: Date.now(), ...event })) })
       const assistant = page!.getByRole('region', { name: '创作助手', exact: true })
@@ -310,16 +324,15 @@ test('Creation navigation 20261109: actual work and authored export path', async
       facts.phases[mode!] = { runId: rootRunId, createdAt: run.createdAt, endedAt: run.updatedAt, observedSettledAt: Date.now(),
         modelWallMs: run.updatedAt - run.createdAt, treeWallMs: Math.max(...facts.runs.map((run: any) => run.updatedAt)) - run.createdAt }
       for (const record of facts.runs) {
-        expect(record.input.selection).toMatchObject({ model: 'gpt-6-luna', parameters: { reasoning: { effort: 'high' } },
-          connection: { provider: 'openai', protocol: 'chatgpt-responses', auth: { kind: 'oauth' } } })
-        expect(record.requests.every((request: any) => !request.actualModel || /^gpt-6-luna(?:-|$)/.test(request.actualModel))).toBe(true)
+        assertActualOfficeRunModel(record, selection)
+        expect(record.input.nativeConcurrencyLimit).toBe(facts.modelConfiguration.nativeConcurrencyLimit)
       }
       persist(); expect(run.status, 'Original outcome retained; no automatic model retry').toBe('completed')
     } else facts.phases.posterior = { startedAt: Date.now(), modelCalls: 0 }
     expect(existsSync(filename), 'Actual model delivered GLX').toBe(true)
     const id = await open(), before = await author(page!, id)
     expect(before.project.rootIds).toHaveLength(creationCase.expectedRootCount)
-    facts.author = { id: before.project.id, revision: before.revision, rootIds: before.project.rootIds,
+    facts.author = { id: before.project.id, revision: before.revision, rootIds: before.project.rootIds, entry: before.project.entry,
       global: before.project.global, playback: before.project.playback }
     const candidatePath = join(directory, 'candidate.glx')
     writeFileSync(candidatePath, createCourseProjectV10Archive({ project: before.project, resources: before.resources }))
@@ -393,16 +406,24 @@ test('Creation navigation 20261109: actual work and authored export path', async
     exported = await opened
     await exported.context().setOffline(true)
     await exported.waitForLoadState('load')
-    await expect(exported.locator('#course-root')).not.toBeEmpty()
-    await expect.poll(() => visibleRoots(exported!, saved.project.rootIds)).toEqual([saved.project.rootIds[0]])
+    // A program root may render entirely inside an iframe; parent text is not
+    // a readiness signal. The exact visible authored root is checked below.
+    await expect(exported.locator('#course-root')).toBeVisible()
+    const entryRootId = saved.project.entry?.rootInstanceId ?? saved.project.rootIds[0]
+    expect(saved.project.rootIds, 'The formal playback entry belongs to this work').toContain(entryRootId)
+    await expect.poll(() => visibleRoots(exported!, saved.project.rootIds)).toEqual([entryRootId])
     facts.entry = { at: Date.now(), roots: await visibleRoots(exported, saved.project.rootIds), controls: await inventory(exported) }
     await shot(exported, 'offline-entry')
     if (plan) {
-      facts.plan = { path: resolve(planPath!), sha256: sha(readFileSync(resolve(planPath!))), description: plan.description }
-      facts.path = { startedAt: Date.now(), steps: [], visited: [saved.project.rootIds[0]], returnedToVisitedPage: false,
+      const requirements = navigationPosteriorRequirements(plan, saved.project.rootIds)
+      facts.plan = { path: resolve(planPath!), sha256: sha(readFileSync(resolve(planPath!))), description: plan.description,
+        terminal: plan.terminal ?? null, requirements }
+      if (requirements.hostNavigation !== undefined) {
+        expect(saved.project.playback?.hostNavigation, 'The declared author host-navigation choice is saved explicitly').toBe(requirements.hostNavigation)
+      }
+      facts.path = { startedAt: Date.now(), steps: [], visited: [entryRootId], returnedToVisitedPage: false,
         fallbackObservations: [], fallbackObservationReuses: [] }
       const observeFallback = async (label: string) => {
-        if (plan.requireFallbackAbsent === false) return
         const roots = await visibleRoots(exported!, saved.project.rootIds)
         expect(roots, 'One actual authored root owns the fallback observation').toHaveLength(1)
         const rootId = roots[0]
@@ -411,7 +432,7 @@ test('Creation navigation 20261109: actual work and authored export path', async
           const count = await exported!.locator('[data-playback-chrome="navigation"]').count()
           facts.path.fallbackObservationReuses.push({ label, rootId, originalLabel: previous.label, observedAt: Date.now(), currentCount: count })
           persist()
-          expect(count, 'Previously verified unchanged authored root still yields fallback').toBe(0)
+          if (requirements.requireFallbackAbsent) expect(count, 'The declared absence requirement still holds on this observed root').toBe(0)
           return
         }
         const observation = await exported!.evaluate(({ rootIds, rootId, durationMs }) => new Promise<any>(resolve => {
@@ -420,10 +441,10 @@ test('Creation navigation 20261109: actual work and authored export path', async
           const sample = (kind: string) => {
             const count = document.querySelectorAll('[data-playback-chrome="navigation"]').length
             maxCount = Math.max(maxCount, count)
-            const visible = [...document.querySelectorAll('[data-compiled-surface]')].filter(element =>
-              rootIds.includes(element.getAttribute('data-compiled-surface') ?? '') && element.getClientRects().length
+            const visible = [...document.querySelectorAll('[data-compiled-surface],[data-compiled-program-root]')].filter(element =>
+              rootIds.includes(element.getAttribute('data-compiled-surface') ?? element.getAttribute('data-compiled-program-root') ?? '') && element.getClientRects().length
               && getComputedStyle(element).display !== 'none' && getComputedStyle(element).visibility !== 'hidden')
-              .map(element => element.getAttribute('data-compiled-surface'))
+              .map(element => element.getAttribute('data-compiled-surface') ?? element.getAttribute('data-compiled-program-root'))
             if (visible.length !== 1 || visible[0] !== rootId) rootChanged = true
             samples.push({ elapsedMs: performance.now() - start, kind, count })
           }
@@ -450,8 +471,10 @@ test('Creation navigation 20261109: actual work and authored export path', async
         expect(observation.elapsedMs, 'Observe beyond the default two-second registration grace').toBeGreaterThanOrEqual(2200)
         expect(observation.frames, 'Continuous browser frame observation').toBeGreaterThan(1)
         expect(observation.rootChanged, 'Observation remains attributed to the same authored root').toBe(false)
-        expect(observation.everSawFallback, 'Complete authored navigation yields fallback for the whole observation').toBe(false)
-        expect(observation.maxCount).toBe(0)
+        if (requirements.requireFallbackAbsent) {
+          expect(observation.everSawFallback, 'The declared absence requirement holds throughout the observation').toBe(false)
+          expect(observation.maxCount).toBe(0)
+        }
       }
       await observeFallback('entry-before-actions')
       for (const [index, step] of plan.steps.entries()) {
@@ -480,8 +503,8 @@ test('Creation navigation 20261109: actual work and authored export path', async
         facts.path.steps.push({ ...step, startedAt, finishedAt: Date.now(), beforeRoots, afterRoots, controls })
         await shot(exported, 'offline-step-' + String(index + 1).padStart(2, '0')); persist()
       }
-      expect(new Set(facts.path.visited)).toEqual(new Set(saved.project.rootIds))
-      expect(facts.path.returnedToVisitedPage, 'Authored return path exercised').toBe(true)
+      for (const rootId of requirements.requiredVisited) expect(facts.path.visited, 'Each explicitly required authored root was visited').toContain(rootId)
+      if (requirements.requireReturn) expect(facts.path.returnedToVisitedPage, 'The declared authored return path was exercised').toBe(true)
       facts.path.finishedAt = Date.now(); facts.path.wallMs = facts.path.finishedAt - facts.path.startedAt
       facts.status = 'authored-path-save-cold-offline-passed-visual-review-pending'
     } else facts.status = 'saved-cold-export-entry-observed-authored-path-pending'

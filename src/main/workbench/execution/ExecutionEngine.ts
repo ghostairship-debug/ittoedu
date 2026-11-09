@@ -1,5 +1,5 @@
 import { executionFileContextSchema, formatExecutionFileContext, type OfficeCardTarget } from '../../../shared/workbench/fileContext'
-import { componentContainers } from '../../../shared/contracts/component-platform/project'
+import { componentContainers, componentRootInstance } from '../../../shared/contracts/component-platform/project'
 import { estimateSerializedTokens, isContextLengthFailure, modelContextBudget, PreparedPayloadTokenEstimator } from '../../../core/execution/modelContextBudget'
 import { createHash, randomUUID } from 'node:crypto'
 import path from 'node:path'
@@ -70,6 +70,7 @@ import { hostWorkFactSignature } from './hostWorkFacts'
 import { ExecutionModelImageProjection } from './ExecutionModelImageProjection'
 import { bindOfficeCardEdit, officeCardAuxiliaryAllowed, officeCardProposal, validateOfficeCardPath } from './officeCardScope'
 import { discloseProducedJobTools } from './jobToolDiscovery'
+import { creationExperienceFlowFacts, mergeExperienceFlowDecisions, rebindExperienceFlowDecisions } from './creationExperienceFlow'
 
 interface EditProjectionPort {
   begin(input: { runId: string; editId: string; toolCallId?: string; targetHandle: string }): Promise<unknown>
@@ -1108,6 +1109,8 @@ export class ExecutionEngine {
       if (fileContext) automatic.push({ role: 'system', content: fileContext })
       automatic.push({ role: 'system', content: `根据当前任务和用户最新原话持续完成已授权目标。创作默认迅速交付可继续编辑的可用首版；达到当前要求后直接报告成果，不默认导出、全路径验用、复位、逐页观察或反复精修。已知严重运行、数据或核心功能错误仍须修复；用户明确要求终稿、导出或完整验用时，完成其要求再交付。不要询问用户选择自动或逐步模式，不为开始工作先调用 task.setMode。用户正文明确要求先审阅、逐步确认或在某个阶段停下时，遵从该要求；否则仅在影响结果且无法合理推断的取舍、必要输入或权限决定处用 ask_user。不要逐页或逐工具确认。推进方式不扩大权限，不把只读讨论变成创作；必要工作未完成或存在真实阻断时如实说明。` })
       automatic.push({ role: 'system', content: '用户本次请求明确继续先前目标时，先用 task.note 的 continuationRunId 指向已提供历史的 runId，宿主承接原目标和最近工作笔记；短词“继续”不替换原完整目标。只要求阶段成果、新讨论或新任务不冒充旧目标续作。笔记 remaining 只包含达到用户当前要求仍必需的未完成事项；可选精修、额外验用和未要求的导出写入 followUps，不因此继续执行。可用首版已达到当前要求或旧必需项已解决、取消、不属本次范围时，可明确更新 remaining=[]。笔记不是完成证据，不能抵消真实未结算操作或保存失败；无需机械创建或清空所有任务笔记。' })
+      if (!frozen.contentOutput && !options?.delegatedBy) automatic.push({ role: 'system', content:
+        '新建正式作品时，由主任务先判断作品怎样被使用，再让内容与实现承接这一判断。currentWork.experienceFlows 的 decision=null 仅表示新作尚无已记录判断；用 task.note.experienceFlow 简述整体结构、主要动作到结果的关系与必要衔接，可与创作同轮完成。mode=designed 包含显式导航或沉浸式内容推进；existing 表示采用已检查的模板或当前路径，无需重新设计；open 表示自由探索或静态使用，无需导航。无导航体验需要关闭宿主补充时，用整文档 course.configure 的 playback.hostNavigation=intentionally-hidden；笔记本身不改播放设置。短作无需完整 MD，复杂且需审阅或交接的策划按需成文。主任务维护整体与跨页关系，独立子任务沿用已冻结的约定；集成时以真实提交和代表性主要操作核对内容、结果与衔接，sourceRefs 可关联相应回执。判断和计划不代表已实现或已验用，不因页数强制目录、逐页按钮、返回或终点。' })
       if (!frozen.contentOutput) automatic.push({ role: 'system', content: '本次冻结授权内可用能力族与结果用途（不是新增权限，缺少具体工具时按需展开）：\n'
         + JSON.stringify(await this.options.gateway.availableToolFamilies(runId)) })
       // The question tool belongs to this loop, not to the shared document catalog that external MCP also sees.
@@ -1152,6 +1155,8 @@ export class ExecutionEngine {
         ...(compiled ? { initialPayload: compiled.manifest, initialUserMessageIndex: compiled.manifest.userMessageIndex } : {}), ...(continuation ? { continuedFrom: continuation.runId } : {}),
         ...(continuation?.sameTask ? { taskContinuedFrom: continuation.runId } : {}),
         ...(hostContinuationImages.length ? { hostContinuationImages } : {}) }
+      if (record.workingNote?.experienceFlows && verifiedLineage) record.workingNote.experienceFlows = rebindExperienceFlowDecisions(
+        record.workingNote.experienceFlows, continuationDocumentIds([...verifiedLineage, record], this.options.registry.list()))
       if (compiled) {
         const userIndex = compiled.manifest.userMessageIndex ?? compiled.manifest.userText?.messageIndex
         const sources = compiled.manifest.explicitAttachments.filter(item => item.delivery !== 'source' && item.mediaType.startsWith('image/'))
@@ -1616,6 +1621,7 @@ export class ExecutionEngine {
   private async goalNote(record: ExecutionRunRecord) {
     if (record.workingNoteRemainingUpdated || record.workingNote?.remaining.length) return record.workingNote
     let followUps = record.workingNote?.followUps
+    let experienceFlows = record.workingNote?.experienceFlows
     // Only explicit same-task continuation inherits an untouched note. Other conversation history is advisory.
     let parent = record.goalContinuationRunId ?? record.taskContinuedFrom
     const seen = new Set<string>()
@@ -1624,11 +1630,14 @@ export class ExecutionEngine {
       const prior = await this.options.runs.read(parent)
       if (!prior || prior.input.conversationId !== record.input.conversationId) break
       followUps ??= prior.workingNote?.followUps
+      experienceFlows = mergeExperienceFlowDecisions(prior.workingNote?.experienceFlows, experienceFlows)
       if (prior.workingNoteRemainingUpdated || prior.workingNote?.remaining.length)
-        return prior.workingNote && { ...prior.workingNote, ...(followUps !== undefined ? { followUps } : {}) }
+        return prior.workingNote && { ...prior.workingNote, ...(followUps !== undefined ? { followUps } : {}),
+          ...(experienceFlows ? { experienceFlows } : {}) }
       parent = prior.goalContinuationRunId ?? prior.taskContinuedFrom
     }
-    return record.workingNote && { ...record.workingNote, ...(followUps !== undefined ? { followUps } : {}) }
+    return record.workingNote && { ...record.workingNote, ...(followUps !== undefined ? { followUps } : {}),
+      ...(experienceFlows ? { experienceFlows } : {}) }
   }
   private async continueGoalNote(active: ActiveRun, historyReference: string, inFlightCallId: string): Promise<void> {
     // History already supplies opaque source references. Resolve their existing
@@ -1645,11 +1654,14 @@ export class ExecutionEngine {
       throw new Error('目标续作来源必须是本会话已提供的历史运行；continuationRunId 可使用历史 runId 或已返回的 run:<runId>:<消息序号> sourceId。未承接其他会话或未知来源。')
     const note = await this.goalNote(source) ?? initialWorkingNote(source.input)
     const current = record.workingNote ?? initialWorkingNote(record.input)
+    const currentIds = continuationDocumentIds(await this.continuationLineage(source, true), this.options.registry.list())
+    const experienceFlows = mergeExperienceFlowDecisions(rebindExperienceFlowDecisions(note.experienceFlows, currentIds), current.experienceFlows)
     record.goalContinuationRunId = source.runId
     record.workingNote = { ...note, goal: note.goal,
       userConstraints: [...new Set([...note.userConstraints, ...(source.steering ?? []).filter(value => !value.senderRunId).map(value => value.text), ...current.userConstraints])],
       ...(current.decisions.length ? { decisions: current.decisions } : {}),
       ...(current.followUps !== undefined ? { followUps: current.followUps } : {}),
+      ...(experienceFlows ? { experienceFlows } : {}),
       ...(record.workingNoteRemainingUpdated ? { remaining: current.remaining } : {}) }
     // Same-goal receipts may restrict replay; they never add read, write, file or delivery authority.
     await this.refreshUnresolvedEffects(active, inFlightCallId)
@@ -2076,9 +2088,21 @@ export class ExecutionEngine {
     const { record } = active, force = active.forceCompaction
     active.forceCompaction = false
     const currentDocuments = await this.options.gateway.currentDocumentFacts(record.runId)
-    const remaining = executionCompletionIssues(await this.settlementRecord(record))
+    const settled = await this.settlementRecord(record)
+    const remaining = executionCompletionIssues(settled)
     const remainingSignature = completionIssueSignature(remaining)
+    // Persist only proved identity rebinding in the existing note before a new
+    // model turn can delegate it. A reopened Session is not a fresh design task.
+    if (record.workingNote?.experienceFlows) record.workingNote.experienceFlows = rebindExperienceFlowDecisions(
+      record.workingNote.experienceFlows, settled.continuationDocumentIds)
     const note = await this.goalNote(record)
+    const created = settled.tools.flatMap(tool => {
+      if (tool.state !== 'returned' || !fileCreated(tool.call.name, tool.result) || tool.result?.kind !== 'read') return []
+      const data = tool.result.data as { documentId?: unknown }
+      return typeof data.documentId === 'string' ? [{ documentId: data.documentId,
+        sourceId: toolResultSourceId(tool.sourceRunId ?? record.runId, tool.callId) }] : []
+    })
+    const experienceFlows = creationExperienceFlowFacts(currentDocuments, created, note?.experienceFlows, settled.continuationDocumentIds)
     const { goal: _goal, userConstraints: _constraints, ...workingNote } = note ?? initialWorkingNote(record.input)
     const lastGeneration = record.requests.filter(request => request.kind === undefined).at(-1)
     const generationContinuation = lastGeneration?.finishReason === 'length' ? {
@@ -2096,6 +2120,7 @@ export class ExecutionEngine {
       record.initialUserMessageIndex ?? record.initialPayload?.userMessageIndex ?? record.initialMessageCount - 1),
       workingNoteSource: noteTool ? toolResultSourceId(record.runId, noteTool.callId) : null, workingNote: noteTool ? null : workingNote,
       remainingOperations: remaining, generationContinuation: generationContinuation ?? null,
+      ...(experienceFlows.length || active.currentWorkFacts?.experienceFlows ? { experienceFlows } : {}),
       ...(this.options.collaborationPeers ? { collaborators } : {}),
       ...(record.delegatedBy ? { delegatedBy: { parentRunId: record.delegatedBy.runId, replyToParentJob: record.delegatedBy.jobId } } : {}),
       ...(active.assemblyRoot ? { assembly: { directory: active.assemblyRoot, readOnlyPrevious: active.assemblyReadRoots,
@@ -2658,7 +2683,20 @@ export class ExecutionEngine {
             } else if (tool.call.name === TASK_NOTE) {
               const input = taskNoteInputSchema.parse(tool.call.input)
               if (input.continuationRunId) await this.continueGoalNote(active, input.continuationRunId, tool.callId)
-              const prepared = prepareTaskNote(record, tool.call.input, record.version)
+              let experienceFlowDocumentId: string | undefined
+              if (input.experienceFlow) {
+                let target = input.experienceFlow.target
+                if (!target) {
+                  const documents = (await this.options.gateway.currentDocumentFacts(record.runId)).filter(document => document.kind === 'course-v10')
+                  if (documents.length !== 1) throw new Error('体验方式需绑定当前正式作品；只有一个 GLX 时可省略 target，否则提供该作品的整文档句柄。')
+                  target = documents[0]!.target
+                }
+                const resolved = await this.options.gateway.resolveEditTarget(record.runId, target)
+                if (resolved.model.kind !== 'course-v10' || resolved.target.kind !== 'document')
+                  throw new Error('整作体验方式使用已授权 GLX 的整文档句柄；局部任务沿用主任务约定，不扩大页面或对象权限。')
+                experienceFlowDocumentId = resolved.documentId
+              }
+              const prepared = prepareTaskNote(record, tool.call.input, record.version, { experienceFlowDocumentId })
               if (active.stopped) throw new Error('任务已停止；工作笔记未更新')
               record.workingNote = prepared.note
               if (Object.prototype.hasOwnProperty.call(tool.call.input, 'remaining')) record.workingNoteRemainingUpdated = true
@@ -2794,7 +2832,27 @@ export class ExecutionEngine {
           requestId: tool.requestId, toolCallId: tool.callId,
           detail: { documentId: applied.documentId, operationId: applied.operationId, outcome: 'applied' },
         })
-      tool.state = 'returned'; tool.receiptTime = this.now(); await this.checkpoint(record)
+      tool.state = 'returned'; tool.receiptTime = this.now()
+      if ((tool.call.name === 'file.open' || fileCreated(tool.call.name, tool.result)) && tool.result?.kind === 'read') {
+        const documentId = (tool.result.data as { documentId?: unknown })?.documentId
+        if (typeof documentId === 'string' && this.options.registry.has(documentId)) {
+          const snapshot = this.options.registry.get(documentId).read()
+          if (snapshot.model.kind === 'course-v10') {
+            const binding = savedDocumentBinding(snapshot)
+            if (binding) await this.recordDocumentBinding(record.runId, documentId, binding)
+            // A following tool may delegate immediately, before prepareContext.
+            // Only this advisory lookup is optional; persistence failures remain real.
+            if (record.workingNote?.experienceFlows) try {
+              record.workingNote.experienceFlows = rebindExperienceFlowDecisions(record.workingNote.experienceFlows,
+                continuationDocumentIds(await this.continuationLineage(record, true), this.options.registry.list()))
+            } catch {
+              tool.result = { ...tool.result, data: { ...tool.result.data as object,
+                experienceFlowNotice: '原体验判断保留；旧任务身份来源暂不可读，尚未绑定到当前会话。可基于当前作品重新确认判断，文件打开本身已成功。' } }
+            }
+          }
+        }
+      }
+      await this.checkpoint(record)
     }
     if (!active.stopped) await discloseProducedJobTools(this.options.gateway, record.runId, tool)
     if (tool.result?.kind === 'document-operation') this.options.edits?.finish(tool.callId, tool.result.result)
@@ -2965,7 +3023,8 @@ export class ExecutionEngine {
         const current = await this.options.registry.get(identity.documentId).drain()
         fresh = current.epoch === identity.epoch && current.revision === identity.revision
           && current.model.kind === 'course-v10'
-          && componentContainers(current.model.project).some(surface => surface.id === identity.locationId)
+          && (Boolean(componentRootInstance(current.model.project, identity.locationId))
+            || componentContainers(current.model.project).some(surface => surface.id === identity.locationId))
       } catch { /* Closed documents cannot supply a current picture. */ }
       const target = tool.call.input && typeof tool.call.input === 'object'
         ? (tool.call.input as { target?: unknown }).target : undefined

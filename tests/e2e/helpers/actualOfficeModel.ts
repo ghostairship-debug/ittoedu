@@ -1,22 +1,44 @@
 import { expect, type Page } from '@playwright/test'
-import type { LunaAcceptanceEffort } from './oauthLunaLaunch'
+import { acceptanceRequestModel, matchesAcceptanceModel, resolveOAuthAcceptanceSelection,
+  type OAuthAcceptanceEffort, type OAuthAcceptanceModel } from './oauthLunaLaunch'
 
 const terminal = new Set(['completed', 'partial', 'failed', 'stopped', 'interrupted'])
-export async function configureActualOfficeModel(page: Page, effort: LunaAcceptanceEffort = 'low') {
+export async function configureActualOfficeModel(page: Page, effort: OAuthAcceptanceEffort = 'low', model: OAuthAcceptanceModel = 'gpt-6-luna') {
+  resolveOAuthAcceptanceSelection(model, effort)
   const settings = await page.evaluate(() => window.desktopAPI.executionSettings!.read())
   const selection = settings.profile.roles.conversation
-  expect(selection?.model, 'GPT-6 Luna is mandatory; there is no alternate provider fallback').toBe('gpt-6-luna')
+  expect(selection?.model, 'The selected OAuth acceptance model is mandatory; there is no alternate provider fallback').toBe(model)
   expect(selection?.parameters).toEqual({ reasoning: { effort } })
   const connection = settings.connections.find(entry => entry.connection.id === selection?.connectionId)!
   expect(connection.hasCredential).toBe(true)
   expect(connection.revoked).toBe(false)
   expect(connection.connection).toMatchObject({ provider: 'openai', protocol: 'chatgpt-responses', auth: { kind: 'oauth' } })
+  expect(settings.profile.roles.compression).toEqual({ connectionId: connection.connection.id, model: 'gpt-6-luna', parameters: { reasoning: { effort: 'low' } } })
+  for (const role of ['vision', 'imageGenerate', 'imageEdit'] as const) expect(settings.profile.roles[role]).toBeNull()
   const catalog = await page.evaluate(({ id, revision }) => window.desktopAPI.executionSettings!.discoverModels(id, revision), connection.connection)
-  expect(catalog.models.some(model => model.id === 'gpt-6-luna')).toBe(true)
-  return { provider: 'openai', model: 'gpt-6-luna', protocol: 'chatgpt-responses', oauth: true, effort, catalogSource: catalog.source,
+  expect(catalog.models.some(entry => entry.id === model)).toBe(true)
+  return { provider: 'openai', model, protocol: 'chatgpt-responses', oauth: true, effort, catalogSource: catalog.source,
+    compression: { model: 'gpt-6-luna', effort: 'low' }, nativeConcurrencyLimit: settings.profile.nativeConcurrencyLimit,
     connectionId: connection.connection.id, connectionRevision: connection.connection.revision, isolatedRoleOverride: true }
 }
-export async function runActualOfficeCard(page: Page, prompt: string, expectedTool: string, facts: Record<string, any>, persist: () => void) {
+
+export function assertActualOfficeRunModel(record: any, expected: { model: OAuthAcceptanceModel; effort?: OAuthAcceptanceEffort }) {
+  expect(record.input.selection).toMatchObject({ model: expected.model,
+    ...(expected.effort ? { parameters: { reasoning: { effort: expected.effort } } } : {}),
+    connection: { provider: 'openai', protocol: 'chatgpt-responses', auth: { kind: 'oauth' } } })
+  expect(record.input.compressionSelection).toMatchObject({ model: 'gpt-6-luna', parameters: { reasoning: { effort: 'low' } },
+    connection: { id: record.input.selection.connection.id, provider: 'openai', protocol: 'chatgpt-responses', auth: { kind: 'oauth' } } })
+  expect(record.input.visionSelection).toBeUndefined()
+  for (const request of record.requests) {
+    const requestModel = acceptanceRequestModel(request.kind, expected.model)
+    if (request.selection) expect(request.selection).toMatchObject({ model: requestModel, provider: 'openai', connectionId: record.input.selection.connection.id })
+    if (request.actualModel) expect(matchesAcceptanceModel(request.actualModel, requestModel),
+      `Actual model for ${request.kind ?? 'conversation'} request ${request.requestId}`).toBe(true)
+  }
+}
+
+export async function runActualOfficeCard(page: Page, prompt: string, expectedTool: string, facts: Record<string, any>, persist: () => void,
+  selection: { model: OAuthAcceptanceModel; effort?: OAuthAcceptanceEffort } = { model: 'gpt-6-luna' }) {
     await page.evaluate(() => {
       (window as any).__officeRunUnsubscribe?.(); (window as any).__officeRunEvents = []
       ;(window as any).__officeRunUnsubscribe = window.desktopAPI.execution!.subscribe(event => (window as any).__officeRunEvents.push({ runId: event.runId, conversationId: event.conversationId, type: event.type, time: event.time }))
@@ -37,8 +59,7 @@ export async function runActualOfficeCard(page: Page, prompt: string, expectedTo
       Object.assign(evidence, { status: run?.status, input: run?.input, tools: run?.tools.map(tool => ({ name: tool.call.name, input: tool.call.input, state: tool.state, result: tool.result })), requests: run?.requests, failure: run?.failure, finishedAt: new Date().toISOString() }); persist()
     }
     expect(evidence.status).toBe('completed')
-    expect(evidence.input.selection).toMatchObject({ model: 'gpt-6-luna', connection: { provider: 'openai', protocol: 'chatgpt-responses', auth: { kind: 'oauth' } } })
-    expect(evidence.requests.every((request: any) => !request.actualModel || /^gpt-6-luna(?:-|$)/.test(request.actualModel))).toBe(true)
+    assertActualOfficeRunModel(evidence, selection)
     expect(evidence.input.permission).toBe('workspace')
     expect(evidence.input.fileContext.officeCard.restrictToSelection).toBe(false)
     expect(evidence.tools.some((tool: any) => tool.name === expectedTool && tool.result?.kind === 'read')).toBe(true)

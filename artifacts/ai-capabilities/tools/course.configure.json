@@ -1,5 +1,5 @@
 {
-  "description": "修改整课名称、背景、设计主题参数或播放与翻页笔设置。target 使用整文档句柄，settings 只更改提供的字段；背景和播放可用 null 恢复默认。人工设置与此工具使用同一语义规划和一次可撤销事务。",
+  "description": "修改整课名称、背景、设计主题参数或播放与翻页笔设置。target 使用整文档句柄，settings 只更改提供的字段；背景和播放可用 null 恢复默认。playback.controls 控制作者控制台显示；playback.hostNavigation=intentionally-hidden 明确关闭宿主补充导航，auto 恢复自动补充，已有内容与导航保持。人工设置与此工具使用同一语义规划和一次可撤销事务。",
   "inputSchema": {
     "$defs": {
       "__schema0": {
@@ -59,6 +59,50 @@
         ],
         "type": "object"
       },
+      "__schema10": {
+        "additionalProperties": false,
+        "properties": {
+          "altKey": {
+            "type": "boolean"
+          },
+          "command": {
+            "enum": [
+              "next",
+              "previous"
+            ],
+            "type": "string"
+          },
+          "ctrlKey": {
+            "type": "boolean"
+          },
+          "id": {
+            "maxLength": 200,
+            "minLength": 1,
+            "type": "string"
+          },
+          "key": {
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string"
+          },
+          "metaKey": {
+            "type": "boolean"
+          },
+          "shiftKey": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "command",
+          "key",
+          "altKey",
+          "ctrlKey",
+          "shiftKey",
+          "metaKey"
+        ],
+        "type": "object"
+      },
       "__schema2": {
         "minLength": 1,
         "type": "string"
@@ -115,65 +159,28 @@
         "type": "object"
       },
       "__schema6": {
-        "type": "boolean"
+        "enum": [
+          "auto",
+          "intentionally-hidden"
+        ],
+        "type": "string"
       },
       "__schema7": {
+        "type": "boolean"
+      },
+      "__schema8": {
         "enum": [
           "scene-navigation",
           "authored-command"
         ],
         "type": "string"
       },
-      "__schema8": {
+      "__schema9": {
         "items": {
-          "$ref": "#/$defs/__schema9"
+          "$ref": "#/$defs/__schema10"
         },
         "maxItems": 32,
         "type": "array"
-      },
-      "__schema9": {
-        "additionalProperties": false,
-        "properties": {
-          "altKey": {
-            "type": "boolean"
-          },
-          "command": {
-            "enum": [
-              "next",
-              "previous"
-            ],
-            "type": "string"
-          },
-          "ctrlKey": {
-            "type": "boolean"
-          },
-          "id": {
-            "maxLength": 200,
-            "minLength": 1,
-            "type": "string"
-          },
-          "key": {
-            "maxLength": 64,
-            "minLength": 1,
-            "type": "string"
-          },
-          "metaKey": {
-            "type": "boolean"
-          },
-          "shiftKey": {
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "id",
-          "command",
-          "key",
-          "altKey",
-          "ctrlKey",
-          "shiftKey",
-          "metaKey"
-        ],
-        "type": "object"
       }
     },
     "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -293,6 +300,10 @@
                     ],
                     "type": "string"
                   },
+                  "hostNavigation": {
+                    "$ref": "#/$defs/__schema6",
+                    "description": "宿主补充导航策略：intentionally-hidden 明确关闭，auto 恢复自动补充；保留已有作者导航。"
+                  },
                   "keyboardNavigation": {
                     "type": "boolean"
                   },
@@ -300,13 +311,13 @@
                     "additionalProperties": false,
                     "properties": {
                       "additionalBindings": {
-                        "$ref": "#/$defs/__schema8"
+                        "$ref": "#/$defs/__schema9"
                       },
                       "enabled": {
-                        "$ref": "#/$defs/__schema6"
+                        "$ref": "#/$defs/__schema7"
                       },
                       "strategy": {
-                        "$ref": "#/$defs/__schema7"
+                        "$ref": "#/$defs/__schema8"
                       }
                     },
                     "required": [
