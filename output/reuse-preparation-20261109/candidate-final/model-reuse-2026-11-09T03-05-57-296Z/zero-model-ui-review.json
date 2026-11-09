@@ -1,0 +1,291 @@
+{
+  "mode": "verify-ui",
+  "modelCalls": 0,
+  "startedAt": 1794193989189,
+  "originalEvidence": "D:\\果铃工作台\\output\\reuse-preparation-20261109\\candidate-final\\model-reuse-2026-11-09T03-05-57-296Z\\evidence.json",
+  "status": "observed-without-model-or-artifact-edit",
+  "artifactSha256Before": "abfc583c51829c0bc01bf858d9e7434777acc587b57b6109b79a496a6c2641a3",
+  "runtime": {
+    "pid": 9548,
+    "build": {
+      "buildId": "2026-11-09T02-58-20-210Z-2e036feeea2d",
+      "builtAt": "2026-11-09T02:58:20.210Z",
+      "revision": "2e036feeea2d"
+    },
+    "userData": "D:\\果铃工作台\\output\\reuse-preparation-20261109\\candidate-final\\model-reuse-2026-11-09T03-05-57-296Z\\profile"
+  },
+  "document": {
+    "modelSha256": "0cd4bc5ce15b119c610a49a67a69392162cf516957008aae60b18ab845b53b8b",
+    "dirty": false,
+    "revision": 1
+  },
+  "editorRunMode": {
+    "ariaPressed": "true",
+    "authorHitPlanes": 0
+  },
+  "keyboardMiddle": {
+    "observedAt": 1794193992276,
+    "value": "2",
+    "text": "DAILY TEMPERATURE · 12:00–17:00\n午后室内外温度\n同一时间轴 · 摄氏度（°C）\n室内\n室外\n温度（°C）\n36°\n33°\n30°\n27°\n12时\n13时\n14时\n15时\n16时\n17时\n选择时间\n拖动滑块同步查看两组读数\n室内\n14时 · 29°C\n室外\n14时 · 35°C\n室外 − 室内\n+6°C",
+    "geometry": {
+      "viewport": {
+        "width": 1280,
+        "height": 720
+      },
+      "scroll": {
+        "width": 1265,
+        "height": 755
+      },
+      "readouts": [
+        {
+          "text": "14时 · 29°C",
+          "rect": {
+            "x": 82,
+            "y": 712.5,
+            "width": 130.890625,
+            "height": 28,
+            "top": 712.5,
+            "right": 212.890625,
+            "bottom": 740.5,
+            "left": 82
+          },
+          "fullyWithinSourceViewport": false
+        },
+        {
+          "text": "14时 · 35°C",
+          "rect": {
+            "x": 465.6640625,
+            "y": 712.5,
+            "width": 130.890625,
+            "height": 28,
+            "top": 712.5,
+            "right": 596.5546875,
+            "bottom": 740.5,
+            "left": 465.6640625
+          },
+          "fullyWithinSourceViewport": false
+        },
+        {
+          "text": "+6°C",
+          "rect": {
+            "x": 849.328125,
+            "y": 709,
+            "width": 56.5625,
+            "height": 28,
+            "top": 709,
+            "right": 905.890625,
+            "bottom": 737,
+            "left": 849.328125
+          },
+          "fullyWithinSourceViewport": false
+        }
+      ],
+      "cursor": [
+        {
+          "id": "dotIn",
+          "cx": "426",
+          "cy": "230"
+        },
+        {
+          "id": "dotOut",
+          "cx": "426",
+          "cy": "110"
+        }
+      ]
+    }
+  },
+  "pointerMiddle": {
+    "from": {
+      "x": 657.0890625,
+      "y": 882.082758755154
+    },
+    "to": {
+      "x": 928.16953125,
+      "y": 882.082758755154
+    },
+    "actual": {
+      "observedAt": 1794193992586,
+      "value": "3",
+      "text": "DAILY TEMPERATURE · 12:00–17:00\n午后室内外温度\n同一时间轴 · 摄氏度（°C）\n室内\n室外\n温度（°C）\n36°\n33°\n30°\n27°\n12时\n13时\n14时\n15时\n16时\n17时\n选择时间\n拖动滑块同步查看两组读数\n室内\n15时 · 29°C\n室外\n15时 · 34°C\n室外 − 室内\n+5°C",
+      "geometry": {
+        "viewport": {
+          "width": 1280,
+          "height": 720
+        },
+        "scroll": {
+          "width": 1265,
+          "height": 755
+        },
+        "readouts": [
+          {
+            "text": "15时 · 29°C",
+            "rect": {
+              "x": 82,
+              "y": 712.5,
+              "width": 130.890625,
+              "height": 28,
+              "top": 712.5,
+              "right": 212.890625,
+              "bottom": 740.5,
+              "left": 82
+            },
+            "fullyWithinSourceViewport": false
+          },
+          {
+            "text": "15时 · 34°C",
+            "rect": {
+              "x": 465.6640625,
+              "y": 712.5,
+              "width": 130.890625,
+              "height": 28,
+              "top": 712.5,
+              "right": 596.5546875,
+              "bottom": 740.5,
+              "left": 465.6640625
+            },
+            "fullyWithinSourceViewport": false
+          },
+          {
+            "text": "+5°C",
+            "rect": {
+              "x": 849.328125,
+              "y": 709,
+              "width": 56.5625,
+              "height": 28,
+              "top": 709,
+              "right": 905.890625,
+              "bottom": 737,
+              "left": 849.328125
+            },
+            "fullyWithinSourceViewport": false
+          }
+        ],
+        "cursor": [
+          {
+            "id": "dotIn",
+            "cx": "600",
+            "cy": "230"
+          },
+          {
+            "id": "dotOut",
+            "cx": "600",
+            "cy": "130"
+          }
+        ]
+      }
+    },
+    "events": [
+      {
+        "type": "pointermove",
+        "isTrusted": true,
+        "value": "2",
+        "clientX": 526
+      },
+      {
+        "type": "pointerdown",
+        "isTrusted": true,
+        "value": "2",
+        "clientX": 526
+      },
+      {
+        "type": "pointermove",
+        "isTrusted": true,
+        "value": "2",
+        "clientX": 544.078125
+      },
+      {
+        "type": "pointermove",
+        "isTrusted": true,
+        "value": "2",
+        "clientX": 562.1640625
+      },
+      {
+        "type": "pointermove",
+        "isTrusted": true,
+        "value": "2",
+        "clientX": 580.25
+      },
+      {
+        "type": "pointermove",
+        "isTrusted": true,
+        "value": "2",
+        "clientX": 598.328125
+      },
+      {
+        "type": "pointermove",
+        "isTrusted": true,
+        "value": "2",
+        "clientX": 616.4140625
+      },
+      {
+        "type": "pointermove",
+        "isTrusted": true,
+        "value": "2",
+        "clientX": 634.5
+      },
+      {
+        "type": "input",
+        "isTrusted": true,
+        "value": "3",
+        "clientX": null
+      },
+      {
+        "type": "pointermove",
+        "isTrusted": true,
+        "value": "3",
+        "clientX": 652.578125
+      },
+      {
+        "type": "pointermove",
+        "isTrusted": true,
+        "value": "3",
+        "clientX": 670.6640625
+      },
+      {
+        "type": "pointermove",
+        "isTrusted": true,
+        "value": "3",
+        "clientX": 688.75
+      },
+      {
+        "type": "pointermove",
+        "isTrusted": true,
+        "value": "3",
+        "clientX": 706.828125
+      },
+      {
+        "type": "pointermove",
+        "isTrusted": true,
+        "value": "3",
+        "clientX": 724.9140625
+      },
+      {
+        "type": "pointermove",
+        "isTrusted": true,
+        "value": "3",
+        "clientX": 743
+      },
+      {
+        "type": "pointerup",
+        "isTrusted": true,
+        "value": "3",
+        "clientX": 743
+      },
+      {
+        "type": "change",
+        "isTrusted": true,
+        "value": "3",
+        "clientX": null
+      }
+    ],
+    "passed": true
+  },
+  "screenshot": {
+    "path": "D:\\果铃工作台\\output\\reuse-preparation-20261109\\candidate-final\\model-reuse-2026-11-09T03-05-57-296Z\\cold-full-preview.png",
+    "observedAt": 1794193992885,
+    "sourceUnmodified": true
+  },
+  "sourceFrameScreenshot": "D:\\果铃工作台\\output\\reuse-preparation-20261109\\candidate-final\\model-reuse-2026-11-09T03-05-57-296Z\\cold-source-frame.png",
+  "artifactSha256After": "abfc583c51829c0bc01bf858d9e7434777acc587b57b6109b79a496a6c2641a3",
+  "finishedAt": 1794193993727
+}

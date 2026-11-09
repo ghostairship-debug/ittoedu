@@ -1,0 +1,47 @@
+{
+  "head": "2e036feeea2d84404c70227a7f580b0156553964",
+  "uncommittedCandidate": true,
+  "capturedAt": "2026-11-09T02:59:55.515Z",
+  "files": [
+    {
+      "path": "src/shared/componentDiscovery.ts",
+      "sha256": "f7c48482e49097f62f198c7f7eeeb8b3d6a5bfb2fb610a83581bc36d8dafe11d",
+      "bytes": 22411
+    },
+    {
+      "path": "src/main/workbench/assetSources/componentLibrarySearch.ts",
+      "sha256": "50ac0785f5069c34fc261978224b43b5a667e1e8ca08181561b3077f4161bb83",
+      "bytes": 8909
+    },
+    {
+      "path": "src/core/tools/HostToolServices.ts",
+      "sha256": "94b5cb1b00ebf8cb84dbc72b0090c277d5470c08c74770afac1e70a3c714aee8",
+      "bytes": 100397
+    },
+    {
+      "path": "src/shared/contracts/component-platform/library.ts",
+      "sha256": "866bbd75f9d512cd7fa3cfd4a7ede90cf5bd638dc12e3fc4afda57332eff8e38",
+      "bytes": 1893
+    },
+    {
+      "path": "src/core/tools/AssetSourceTools.ts",
+      "sha256": "6490ed7159039d29ac7748e72b4abbb603bed97691a17d0422a13f988bd5dcc3",
+      "bytes": 12918
+    },
+    {
+      "path": "docs/creative-production/README.md",
+      "sha256": "7fc313082ae5b1af315fcce34a594e94967ef737e7a67154bc508ca25ca983f5",
+      "bytes": 4534
+    },
+    {
+      "path": "creative-reference/README.md",
+      "sha256": "e019f26ca453d8b13578436b329ab0f951d95405bdd1a75eb5a549a2d80c60d2",
+      "bytes": 6581
+    },
+    {
+      "path": "dist-electron/main/build-info.json",
+      "sha256": "2b512159dca94ba8600660b0d99eb8769b6856fc1ad66d14f1f5919ce3e3ef40",
+      "bytes": 114
+    }
+  ]
+}

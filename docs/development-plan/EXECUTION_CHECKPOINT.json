@@ -20424,6 +20424,395 @@
         "output/review-20261109/word-exit-review.json",
         "output/execution-checkpoints/1794160690363-e08fb225/result.json"
       ]
+    },
+    "reuse-preparation-baseline-model": {
+      "id": "reuse-preparation-baseline-model",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [],
+      "tests": [
+        {
+          "jobId": "1794192231921-0fd71ee5",
+          "taskId": "reuse-preparation-baseline-model",
+          "label": "Frozen baseline GPT OAuth Luna low reuse preparation sample",
+          "status": "timed_out",
+          "exitCode": 1,
+          "signal": null,
+          "finishedAt": "2026-11-09T03:03:52.738Z",
+          "log": "output/execution-checkpoints/1794192231921-0fd71ee5/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "测量、视觉结论与原结果已复核：样片未合格；此支持实验已结束，不自动续修或重发。baseline观察器超时与Main自然completed分别保留，真实成本见COMPARISON.json。",
+      "updatedAt": "2026-11-09T03:20:12.366Z",
+      "supportOnly": true,
+      "evidence": [
+        "output/reuse-preparation-20261109/COMPARISON.json",
+        "output/reuse-preparation-20261109/baseline/model-reuse-2026-11-09T02-43-52-572Z/main-recovered-evidence.json"
+      ]
+    },
+    "REUSE-PREP-20261109-CHECKS": {
+      "id": "REUSE-PREP-20261109-CHECKS",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [],
+      "tests": [
+        {
+          "jobId": "1794192239464-09f8affa",
+          "taskId": "REUSE-PREP-20261109-CHECKS",
+          "label": "参考复用相关定向回归",
+          "status": "failed",
+          "exitCode": 1,
+          "signal": null,
+          "finishedAt": "2026-11-09T02:44:11.369Z",
+          "log": "output/execution-checkpoints/1794192239464-09f8affa/command.log"
+        },
+        {
+          "jobId": "1794192280776-f8f1471f",
+          "taskId": "REUSE-PREP-20261109-CHECKS",
+          "label": "参考复用相关定向回归",
+          "status": "failed",
+          "exitCode": 1,
+          "signal": null,
+          "finishedAt": "2026-11-09T02:44:53.104Z",
+          "log": "output/execution-checkpoints/1794192280776-f8f1471f/command.log"
+        },
+        {
+          "jobId": "1794192464597-2f116a96",
+          "taskId": "REUSE-PREP-20261109-CHECKS",
+          "label": "参考复用相关定向回归",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-11-09T02:47:56.537Z",
+          "log": "output/execution-checkpoints/1794192464597-2f116a96/command.log"
+        },
+        {
+          "jobId": "1794192562190-4b25fe23",
+          "taskId": "REUSE-PREP-20261109-CHECKS",
+          "label": "参考复用相关定向回归",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-11-09T02:49:33.453Z",
+          "log": "output/execution-checkpoints/1794192562190-4b25fe23/command.log"
+        },
+        {
+          "jobId": "1794192917708-2c413a75",
+          "taskId": "REUSE-PREP-20261109-CHECKS",
+          "label": "参考复用相关定向回归",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-11-09T02:55:28.885Z",
+          "log": "output/execution-checkpoints/1794192917708-2c413a75/command.log"
+        },
+        {
+          "jobId": "1794193072120-640a3b1a",
+          "taskId": "REUSE-PREP-20261109-CHECKS",
+          "label": "参考复用相关定向回归",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-11-09T02:58:04.799Z",
+          "log": "output/execution-checkpoints/1794193072120-640a3b1a/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "本轮确定性准备及有限验证已收口，细节见output/reuse-preparation-20261109/RESULT.md；下一轮按新创作授权开展内容与艺术设计，不重放验证或扩长期基础设施。",
+      "updatedAt": "2026-11-09T03:20:12.538Z",
+      "supportOnly": true,
+      "evidence": [
+        "output/execution-checkpoints/1794193072120-640a3b1a/result.json",
+        "output/reuse-preparation-20261109/RESULT.md"
+      ]
+    },
+    "REUSE-PREP-20261109": {
+      "id": "REUSE-PREP-20261109",
+      "status": "verified",
+      "modifiedFiles": [
+        "src/shared/componentDiscovery.ts",
+        "src/core/tools/HostToolServices.ts",
+        "src/core/tools/AssetSourceTools.ts",
+        "src/main/componentCatalogScanner.ts",
+        "src/shared/componentCatalog.ts",
+        "src/main/workbench/assetSources/componentLibrarySearch.ts",
+        "docs/creative-production/README.md",
+        "creative-reference/README.md"
+      ],
+      "changes": [
+        "按2026-11-09用户授权收敛精品前置：中文用途发现、单一短候选、按需完整详情、归档事实与证据投影、作品导航；不制作正式精品。"
+      ],
+      "tests": [],
+      "blockers": [],
+      "nextAction": "本轮确定性准备及有限验证已收口，细节见output/reuse-preparation-20261109/RESULT.md；下一轮按新创作授权开展内容与艺术设计，不重放验证或扩长期基础设施。",
+      "supportOnly": true,
+      "updatedAt": "2026-11-09T03:20:12.708Z",
+      "evidence": [
+        "output/reuse-preparation-20261109/RESULT.md",
+        "output/reuse-preparation-20261109/COMPARISON.json",
+        "output/reuse-preparation-20261109/deliverable/gateway-2026-11-09T03-15-51-879Z/evidence.json"
+      ]
+    },
+    "REUSE-PREP-20261109-GENERATE": {
+      "id": "REUSE-PREP-20261109-GENERATE",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [],
+      "tests": [
+        {
+          "jobId": "1794192314238-98a959a6",
+          "taskId": "REUSE-PREP-20261109-GENERATE",
+          "label": "同源工具与参考入口生成",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-11-09T02:45:24.607Z",
+          "log": "output/execution-checkpoints/1794192314238-98a959a6/command.log"
+        },
+        {
+          "jobId": "1794192991346-af1fea43",
+          "taskId": "REUSE-PREP-20261109-GENERATE",
+          "label": "同源工具与参考入口生成",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-11-09T02:56:32.941Z",
+          "log": "output/execution-checkpoints/1794192991346-af1fea43/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "本轮确定性准备及有限验证已收口，细节见output/reuse-preparation-20261109/RESULT.md；下一轮按新创作授权开展内容与艺术设计，不重放验证或扩长期基础设施。",
+      "updatedAt": "2026-11-09T03:20:12.887Z",
+      "supportOnly": true,
+      "evidence": [
+        "output/execution-checkpoints/1794192991346-af1fea43/result.json"
+      ]
+    },
+    "REUSE-PREP-20261109-TYPES": {
+      "id": "REUSE-PREP-20261109-TYPES",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [],
+      "tests": [
+        {
+          "jobId": "1794192315280-a29c2879",
+          "taskId": "REUSE-PREP-20261109-TYPES",
+          "label": "受影响主工程类型",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-11-09T02:45:41.456Z",
+          "log": "output/execution-checkpoints/1794192315280-a29c2879/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "本轮确定性准备及有限验证已收口，细节见output/reuse-preparation-20261109/RESULT.md；下一轮按新创作授权开展内容与艺术设计，不重放验证或扩长期基础设施。",
+      "updatedAt": "2026-11-09T03:20:13.079Z",
+      "supportOnly": true,
+      "evidence": [
+        "output/execution-checkpoints/1794192315280-a29c2879/result.json"
+      ]
+    },
+    "REUSE-PREP-20261109-ELECTRON-TYPES": {
+      "id": "REUSE-PREP-20261109-ELECTRON-TYPES",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [],
+      "tests": [
+        {
+          "jobId": "1794192317065-8390cc04",
+          "taskId": "REUSE-PREP-20261109-ELECTRON-TYPES",
+          "label": "归档扫描与宿主类型",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-11-09T02:45:32.297Z",
+          "log": "output/execution-checkpoints/1794192317065-8390cc04/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "本轮确定性准备及有限验证已收口，细节见output/reuse-preparation-20261109/RESULT.md；下一轮按新创作授权开展内容与艺术设计，不重放验证或扩长期基础设施。",
+      "updatedAt": "2026-11-09T03:20:13.257Z",
+      "supportOnly": true,
+      "evidence": [
+        "output/execution-checkpoints/1794192317065-8390cc04/result.json"
+      ]
+    },
+    "REUSE-PREP-20261109-BUILD": {
+      "id": "REUSE-PREP-20261109-BUILD",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [],
+      "tests": [
+        {
+          "jobId": "1794192631780-a9bc1fea",
+          "taskId": "REUSE-PREP-20261109-BUILD",
+          "label": "当前源码运行构建",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-11-09T02:51:23.717Z",
+          "log": "output/execution-checkpoints/1794192631780-a9bc1fea/command.log"
+        },
+        {
+          "jobId": "1794193073358-9d8d1ae3",
+          "taskId": "REUSE-PREP-20261109-BUILD",
+          "label": "当前源码运行构建",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-11-09T02:58:20.739Z",
+          "log": "output/execution-checkpoints/1794193073358-9d8d1ae3/command.log"
+        },
+        {
+          "jobId": "1794194076588-0c76479d",
+          "taskId": "REUSE-PREP-20261109-BUILD",
+          "label": "当前源码运行构建",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-11-09T03:15:06.272Z",
+          "log": "output/execution-checkpoints/1794194076588-0c76479d/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "本轮确定性准备及有限验证已收口，细节见output/reuse-preparation-20261109/RESULT.md；下一轮按新创作授权开展内容与艺术设计，不重放验证或扩长期基础设施。",
+      "updatedAt": "2026-11-09T03:20:13.423Z",
+      "supportOnly": true,
+      "evidence": [
+        "output/execution-checkpoints/1794194076588-0c76479d/result.json",
+        "output/reuse-preparation-20261109/deliverable/gateway-2026-11-09T03-15-51-879Z/evidence.json"
+      ]
+    },
+    "REUSE-PREP-20261109-REFERENCES": {
+      "id": "REUSE-PREP-20261109-REFERENCES",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [],
+      "tests": [
+        {
+          "jobId": "1794192760286-17270fca",
+          "taskId": "REUSE-PREP-20261109-REFERENCES",
+          "label": "既有随附参考与Skill真实消费者",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-11-09T02:52:48.678Z",
+          "log": "output/execution-checkpoints/1794192760286-17270fca/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "本轮确定性准备及有限验证已收口，细节见output/reuse-preparation-20261109/RESULT.md；下一轮按新创作授权开展内容与艺术设计，不重放验证或扩长期基础设施。",
+      "updatedAt": "2026-11-09T03:20:13.597Z",
+      "supportOnly": true,
+      "evidence": [
+        "output/execution-checkpoints/1794192760286-17270fca/result.json"
+      ]
+    },
+    "reuse-preparation-candidate-model": {
+      "id": "reuse-preparation-candidate-model",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [],
+      "tests": [
+        {
+          "jobId": "1794193556666-e6bafb88",
+          "taskId": "reuse-preparation-candidate-model",
+          "label": "Final current GPT OAuth Luna low reuse preparation sample",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-11-09T03:08:00.400Z",
+          "log": "output/execution-checkpoints/1794193556666-e6bafb88/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "测量、视觉结论与原结果已复核：样片未合格；此支持实验已结束，不自动续修或重发。baseline观察器超时与Main自然completed分别保留，真实成本见COMPARISON.json。",
+      "updatedAt": "2026-11-09T03:20:13.761Z",
+      "supportOnly": true,
+      "evidence": [
+        "output/reuse-preparation-20261109/COMPARISON.json",
+        "output/reuse-preparation-20261109/candidate-final/model-reuse-2026-11-09T03-05-57-296Z/zero-model-ui-review.json"
+      ]
+    },
+    "REUSE-PREP-20261109-CATALOG-CHECKS": {
+      "id": "REUSE-PREP-20261109-CATALOG-CHECKS",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [],
+      "tests": [
+        {
+          "jobId": "1794193731742-c87a7324",
+          "taskId": "REUSE-PREP-20261109-CATALOG-CHECKS",
+          "label": "已审官方目录摘要与默认采用信任边界",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-11-09T03:08:54.615Z",
+          "log": "output/execution-checkpoints/1794193731742-c87a7324/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "本轮确定性准备及有限验证已收口，细节见output/reuse-preparation-20261109/RESULT.md；下一轮按新创作授权开展内容与艺术设计，不重放验证或扩长期基础设施。",
+      "updatedAt": "2026-11-09T03:20:13.936Z",
+      "supportOnly": true,
+      "evidence": [
+        "output/execution-checkpoints/1794193731742-c87a7324/result.json",
+        "output/reuse-preparation-20261109/deliverable/gateway-2026-11-09T03-15-51-879Z/evidence.json"
+      ]
+    },
+    "reuse-preparation-candidate-ui-review": {
+      "id": "reuse-preparation-candidate-ui-review",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [],
+      "tests": [
+        {
+          "jobId": "1794193988650-f8c7f687",
+          "taskId": "reuse-preparation-candidate-ui-review",
+          "label": "Zero-model exact cold artifact pointer and viewport review",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-11-09T03:13:13.772Z",
+          "log": "output/execution-checkpoints/1794193988650-f8c7f687/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "测量、视觉结论与原结果已复核：样片未合格；此支持实验已结束，不自动续修或重发。baseline观察器超时与Main自然completed分别保留，真实成本见COMPARISON.json。",
+      "updatedAt": "2026-11-09T03:20:14.111Z",
+      "supportOnly": true,
+      "evidence": [
+        "output/reuse-preparation-20261109/candidate-final/model-reuse-2026-11-09T03-05-57-296Z/zero-model-ui-review.json",
+        "output/reuse-preparation-20261109/COMPARISON.json"
+      ]
+    },
+    "reuse-preparation-deliverable-gateway": {
+      "id": "reuse-preparation-deliverable-gateway",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [],
+      "tests": [
+        {
+          "jobId": "1794194151373-00e5e7ab",
+          "taskId": "reuse-preparation-deliverable-gateway",
+          "label": "Final catalog pin runtime seven fixed queries and official adoption",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-11-09T03:15:56.917Z",
+          "log": "output/execution-checkpoints/1794194151373-00e5e7ab/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "本轮确定性准备及有限验证已收口，细节见output/reuse-preparation-20261109/RESULT.md；下一轮按新创作授权开展内容与艺术设计，不重放验证或扩长期基础设施。",
+      "updatedAt": "2026-11-09T03:20:14.299Z",
+      "supportOnly": true,
+      "evidence": [
+        "output/reuse-preparation-20261109/deliverable/gateway-2026-11-09T03-15-51-879Z/evidence.json",
+        "output/reuse-preparation-20261109/COMPARISON.json"
+      ]
     }
   },
   "runs": {
@@ -39343,28 +39732,343 @@
       "exitCode": 0,
       "signal": null,
       "finishedAt": "2026-11-08T17:58:20.975Z"
+    },
+    "1794192231921-0fd71ee5": {
+      "jobId": "1794192231921-0fd71ee5",
+      "taskId": "reuse-preparation-baseline-model",
+      "label": "Frozen baseline GPT OAuth Luna low reuse preparation sample",
+      "status": "timed_out",
+      "requestedAt": "2026-11-09T02:43:51.950Z",
+      "specFile": "output/execution-checkpoints/1794192231921-0fd71ee5/spec.json",
+      "log": "output/execution-checkpoints/1794192231921-0fd71ee5/command.log",
+      "statusFile": "output/execution-checkpoints/1794192231921-0fd71ee5/result.json",
+      "supervisorPid": 40844,
+      "childPid": 21788,
+      "startedAt": "2026-11-09T02:43:52.108Z",
+      "lastHeartbeatAt": "2026-11-09T03:03:52.777Z",
+      "exitCode": 1,
+      "signal": null,
+      "finishedAt": "2026-11-09T03:03:52.738Z"
+    },
+    "1794192239464-09f8affa": {
+      "jobId": "1794192239464-09f8affa",
+      "taskId": "REUSE-PREP-20261109-CHECKS",
+      "label": "参考复用相关定向回归",
+      "status": "failed",
+      "requestedAt": "2026-11-09T02:43:59.494Z",
+      "specFile": "output/execution-checkpoints/1794192239464-09f8affa/spec.json",
+      "log": "output/execution-checkpoints/1794192239464-09f8affa/command.log",
+      "statusFile": "output/execution-checkpoints/1794192239464-09f8affa/result.json",
+      "supervisorPid": 35820,
+      "childPid": 28028,
+      "startedAt": "2026-11-09T02:43:59.679Z",
+      "lastHeartbeatAt": "2026-11-09T02:44:11.412Z",
+      "exitCode": 1,
+      "signal": null,
+      "finishedAt": "2026-11-09T02:44:11.369Z"
+    },
+    "1794192280776-f8f1471f": {
+      "jobId": "1794192280776-f8f1471f",
+      "taskId": "REUSE-PREP-20261109-CHECKS",
+      "label": "参考复用相关定向回归",
+      "status": "failed",
+      "requestedAt": "2026-11-09T02:44:40.804Z",
+      "specFile": "output/execution-checkpoints/1794192280776-f8f1471f/spec.json",
+      "log": "output/execution-checkpoints/1794192280776-f8f1471f/command.log",
+      "statusFile": "output/execution-checkpoints/1794192280776-f8f1471f/result.json",
+      "supervisorPid": 46316,
+      "childPid": 47276,
+      "startedAt": "2026-11-09T02:44:40.983Z",
+      "lastHeartbeatAt": "2026-11-09T02:44:53.149Z",
+      "exitCode": 1,
+      "signal": null,
+      "finishedAt": "2026-11-09T02:44:53.104Z"
+    },
+    "1794192314238-98a959a6": {
+      "jobId": "1794192314238-98a959a6",
+      "taskId": "REUSE-PREP-20261109-GENERATE",
+      "label": "同源工具与参考入口生成",
+      "status": "passed",
+      "requestedAt": "2026-11-09T02:45:14.267Z",
+      "specFile": "output/execution-checkpoints/1794192314238-98a959a6/spec.json",
+      "log": "output/execution-checkpoints/1794192314238-98a959a6/command.log",
+      "statusFile": "output/execution-checkpoints/1794192314238-98a959a6/result.json",
+      "supervisorPid": 44428,
+      "childPid": 38168,
+      "startedAt": "2026-11-09T02:45:14.424Z",
+      "lastHeartbeatAt": "2026-11-09T02:45:24.642Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-11-09T02:45:24.607Z"
+    },
+    "1794192315280-a29c2879": {
+      "jobId": "1794192315280-a29c2879",
+      "taskId": "REUSE-PREP-20261109-TYPES",
+      "label": "受影响主工程类型",
+      "status": "passed",
+      "requestedAt": "2026-11-09T02:45:15.343Z",
+      "specFile": "output/execution-checkpoints/1794192315280-a29c2879/spec.json",
+      "log": "output/execution-checkpoints/1794192315280-a29c2879/command.log",
+      "statusFile": "output/execution-checkpoints/1794192315280-a29c2879/result.json",
+      "supervisorPid": 12856,
+      "childPid": 36800,
+      "startedAt": "2026-11-09T02:45:15.502Z",
+      "lastHeartbeatAt": "2026-11-09T02:45:41.507Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-11-09T02:45:41.456Z"
+    },
+    "1794192317065-8390cc04": {
+      "jobId": "1794192317065-8390cc04",
+      "taskId": "REUSE-PREP-20261109-ELECTRON-TYPES",
+      "label": "归档扫描与宿主类型",
+      "status": "passed",
+      "requestedAt": "2026-11-09T02:45:17.206Z",
+      "specFile": "output/execution-checkpoints/1794192317065-8390cc04/spec.json",
+      "log": "output/execution-checkpoints/1794192317065-8390cc04/command.log",
+      "statusFile": "output/execution-checkpoints/1794192317065-8390cc04/result.json",
+      "supervisorPid": 39148,
+      "childPid": 47264,
+      "startedAt": "2026-11-09T02:45:21.445Z",
+      "lastHeartbeatAt": "2026-11-09T02:45:32.437Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-11-09T02:45:32.297Z"
+    },
+    "1794192464597-2f116a96": {
+      "jobId": "1794192464597-2f116a96",
+      "taskId": "REUSE-PREP-20261109-CHECKS",
+      "label": "参考复用相关定向回归",
+      "status": "passed",
+      "requestedAt": "2026-11-09T02:47:44.628Z",
+      "specFile": "output/execution-checkpoints/1794192464597-2f116a96/spec.json",
+      "log": "output/execution-checkpoints/1794192464597-2f116a96/command.log",
+      "statusFile": "output/execution-checkpoints/1794192464597-2f116a96/result.json",
+      "supervisorPid": 37880,
+      "childPid": 40520,
+      "startedAt": "2026-11-09T02:47:44.804Z",
+      "lastHeartbeatAt": "2026-11-09T02:47:56.574Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-11-09T02:47:56.537Z"
+    },
+    "1794192562190-4b25fe23": {
+      "jobId": "1794192562190-4b25fe23",
+      "taskId": "REUSE-PREP-20261109-CHECKS",
+      "label": "参考复用相关定向回归",
+      "status": "passed",
+      "requestedAt": "2026-11-09T02:49:22.218Z",
+      "specFile": "output/execution-checkpoints/1794192562190-4b25fe23/spec.json",
+      "log": "output/execution-checkpoints/1794192562190-4b25fe23/command.log",
+      "statusFile": "output/execution-checkpoints/1794192562190-4b25fe23/result.json",
+      "supervisorPid": 48340,
+      "childPid": 36448,
+      "startedAt": "2026-11-09T02:49:22.375Z",
+      "lastHeartbeatAt": "2026-11-09T02:49:33.501Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-11-09T02:49:33.453Z"
+    },
+    "1794192631780-a9bc1fea": {
+      "jobId": "1794192631780-a9bc1fea",
+      "taskId": "REUSE-PREP-20261109-BUILD",
+      "label": "当前源码运行构建",
+      "status": "passed",
+      "requestedAt": "2026-11-09T02:50:31.809Z",
+      "specFile": "output/execution-checkpoints/1794192631780-a9bc1fea/spec.json",
+      "log": "output/execution-checkpoints/1794192631780-a9bc1fea/command.log",
+      "statusFile": "output/execution-checkpoints/1794192631780-a9bc1fea/result.json",
+      "supervisorPid": 45508,
+      "childPid": 37588,
+      "startedAt": "2026-11-09T02:50:31.962Z",
+      "lastHeartbeatAt": "2026-11-09T02:51:23.849Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-11-09T02:51:23.717Z"
+    },
+    "1794192760286-17270fca": {
+      "jobId": "1794192760286-17270fca",
+      "taskId": "REUSE-PREP-20261109-REFERENCES",
+      "label": "既有随附参考与Skill真实消费者",
+      "status": "passed",
+      "requestedAt": "2026-11-09T02:52:40.318Z",
+      "specFile": "output/execution-checkpoints/1794192760286-17270fca/spec.json",
+      "log": "output/execution-checkpoints/1794192760286-17270fca/command.log",
+      "statusFile": "output/execution-checkpoints/1794192760286-17270fca/result.json",
+      "supervisorPid": 34304,
+      "childPid": 40924,
+      "startedAt": "2026-11-09T02:52:40.482Z",
+      "lastHeartbeatAt": "2026-11-09T02:52:48.734Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-11-09T02:52:48.678Z"
+    },
+    "1794192917708-2c413a75": {
+      "jobId": "1794192917708-2c413a75",
+      "taskId": "REUSE-PREP-20261109-CHECKS",
+      "label": "参考复用相关定向回归",
+      "status": "passed",
+      "requestedAt": "2026-11-09T02:55:17.738Z",
+      "specFile": "output/execution-checkpoints/1794192917708-2c413a75/spec.json",
+      "log": "output/execution-checkpoints/1794192917708-2c413a75/command.log",
+      "statusFile": "output/execution-checkpoints/1794192917708-2c413a75/result.json",
+      "supervisorPid": 45988,
+      "childPid": 29168,
+      "startedAt": "2026-11-09T02:55:17.894Z",
+      "lastHeartbeatAt": "2026-11-09T02:55:28.921Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-11-09T02:55:28.885Z"
+    },
+    "1794192991346-af1fea43": {
+      "jobId": "1794192991346-af1fea43",
+      "taskId": "REUSE-PREP-20261109-GENERATE",
+      "label": "同源工具与参考入口生成",
+      "status": "passed",
+      "requestedAt": "2026-11-09T02:56:31.377Z",
+      "specFile": "output/execution-checkpoints/1794192991346-af1fea43/spec.json",
+      "log": "output/execution-checkpoints/1794192991346-af1fea43/command.log",
+      "statusFile": "output/execution-checkpoints/1794192991346-af1fea43/result.json",
+      "supervisorPid": 44912,
+      "childPid": 36180,
+      "startedAt": "2026-11-09T02:56:31.532Z",
+      "lastHeartbeatAt": "2026-11-09T02:56:32.965Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-11-09T02:56:32.941Z"
+    },
+    "1794193072120-640a3b1a": {
+      "jobId": "1794193072120-640a3b1a",
+      "taskId": "REUSE-PREP-20261109-CHECKS",
+      "label": "参考复用相关定向回归",
+      "status": "passed",
+      "requestedAt": "2026-11-09T02:57:52.154Z",
+      "specFile": "output/execution-checkpoints/1794193072120-640a3b1a/spec.json",
+      "log": "output/execution-checkpoints/1794193072120-640a3b1a/command.log",
+      "statusFile": "output/execution-checkpoints/1794193072120-640a3b1a/result.json",
+      "supervisorPid": 33696,
+      "childPid": 3552,
+      "startedAt": "2026-11-09T02:57:52.308Z",
+      "lastHeartbeatAt": "2026-11-09T02:58:04.840Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-11-09T02:58:04.799Z"
+    },
+    "1794193073358-9d8d1ae3": {
+      "jobId": "1794193073358-9d8d1ae3",
+      "taskId": "REUSE-PREP-20261109-BUILD",
+      "label": "当前源码运行构建",
+      "status": "passed",
+      "requestedAt": "2026-11-09T02:57:53.403Z",
+      "specFile": "output/execution-checkpoints/1794193073358-9d8d1ae3/spec.json",
+      "log": "output/execution-checkpoints/1794193073358-9d8d1ae3/command.log",
+      "statusFile": "output/execution-checkpoints/1794193073358-9d8d1ae3/result.json",
+      "supervisorPid": 34648,
+      "childPid": 41044,
+      "startedAt": "2026-11-09T02:57:53.611Z",
+      "lastHeartbeatAt": "2026-11-09T02:58:21.178Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-11-09T02:58:20.739Z"
+    },
+    "1794193556666-e6bafb88": {
+      "jobId": "1794193556666-e6bafb88",
+      "taskId": "reuse-preparation-candidate-model",
+      "label": "Final current GPT OAuth Luna low reuse preparation sample",
+      "status": "passed",
+      "requestedAt": "2026-11-09T03:05:56.698Z",
+      "specFile": "output/execution-checkpoints/1794193556666-e6bafb88/spec.json",
+      "log": "output/execution-checkpoints/1794193556666-e6bafb88/command.log",
+      "statusFile": "output/execution-checkpoints/1794193556666-e6bafb88/result.json",
+      "supervisorPid": 47608,
+      "childPid": 25396,
+      "startedAt": "2026-11-09T03:05:56.985Z",
+      "lastHeartbeatAt": "2026-11-09T03:08:00.436Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-11-09T03:08:00.400Z"
+    },
+    "1794193731742-c87a7324": {
+      "jobId": "1794193731742-c87a7324",
+      "taskId": "REUSE-PREP-20261109-CATALOG-CHECKS",
+      "label": "已审官方目录摘要与默认采用信任边界",
+      "status": "passed",
+      "requestedAt": "2026-11-09T03:08:51.771Z",
+      "specFile": "output/execution-checkpoints/1794193731742-c87a7324/spec.json",
+      "log": "output/execution-checkpoints/1794193731742-c87a7324/command.log",
+      "statusFile": "output/execution-checkpoints/1794193731742-c87a7324/result.json",
+      "supervisorPid": 36496,
+      "childPid": 38212,
+      "startedAt": "2026-11-09T03:08:51.935Z",
+      "lastHeartbeatAt": "2026-11-09T03:08:54.641Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-11-09T03:08:54.615Z"
+    },
+    "1794193988650-f8c7f687": {
+      "jobId": "1794193988650-f8c7f687",
+      "taskId": "reuse-preparation-candidate-ui-review",
+      "label": "Zero-model exact cold artifact pointer and viewport review",
+      "status": "passed",
+      "requestedAt": "2026-11-09T03:13:08.679Z",
+      "specFile": "output/execution-checkpoints/1794193988650-f8c7f687/spec.json",
+      "log": "output/execution-checkpoints/1794193988650-f8c7f687/command.log",
+      "statusFile": "output/execution-checkpoints/1794193988650-f8c7f687/result.json",
+      "supervisorPid": 41276,
+      "childPid": 46924,
+      "startedAt": "2026-11-09T03:13:08.833Z",
+      "lastHeartbeatAt": "2026-11-09T03:13:13.826Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-11-09T03:13:13.772Z"
+    },
+    "1794194076588-0c76479d": {
+      "jobId": "1794194076588-0c76479d",
+      "taskId": "REUSE-PREP-20261109-BUILD",
+      "label": "当前源码运行构建",
+      "status": "passed",
+      "requestedAt": "2026-11-09T03:14:36.619Z",
+      "specFile": "output/execution-checkpoints/1794194076588-0c76479d/spec.json",
+      "log": "output/execution-checkpoints/1794194076588-0c76479d/command.log",
+      "statusFile": "output/execution-checkpoints/1794194076588-0c76479d/result.json",
+      "supervisorPid": 33328,
+      "childPid": 49012,
+      "startedAt": "2026-11-09T03:14:36.782Z",
+      "lastHeartbeatAt": "2026-11-09T03:15:06.333Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-11-09T03:15:06.272Z"
+    },
+    "1794194151373-00e5e7ab": {
+      "jobId": "1794194151373-00e5e7ab",
+      "taskId": "reuse-preparation-deliverable-gateway",
+      "label": "Final catalog pin runtime seven fixed queries and official adoption",
+      "status": "passed",
+      "requestedAt": "2026-11-09T03:15:51.403Z",
+      "specFile": "output/execution-checkpoints/1794194151373-00e5e7ab/spec.json",
+      "log": "output/execution-checkpoints/1794194151373-00e5e7ab/command.log",
+      "statusFile": "output/execution-checkpoints/1794194151373-00e5e7ab/result.json",
+      "supervisorPid": 30360,
+      "childPid": 22004,
+      "startedAt": "2026-11-09T03:15:51.564Z",
+      "lastHeartbeatAt": "2026-11-09T03:15:56.971Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-11-09T03:15:56.917Z"
     }
   },
   "lastSuccessfulOperation": {
-    "taskId": "SCOPED-PAGE-PRODUCTION-20261108",
+    "taskId": "reuse-preparation-deliverable-gateway",
     "status": "verified",
-    "at": "2026-11-08T18:01:09.983Z",
+    "at": "2026-11-09T03:20:14.370Z",
     "evidence": [
-      "output/scoped-page-production-20261108/FINAL_REPORT.md",
-      "output/scoped-page-production-20261108/FINAL_METRICS.json",
-      "output/scoped-page-production-20261108/scoped-final-production-review.json",
-      "output/scoped-page-production-20261108/scoped-final-qualified-review.json",
-      "output/scoped-page-production-20261108/package-review.json",
-      "output/execution-checkpoints/1794155768151-1f56dacd/result.json",
-      "output/execution-checkpoints/1794155883883-0456247e/result.json",
-      "output/execution-checkpoints/1794157136669-8424ac16/result.json",
-      "output/review-20261109/FINAL_REPORT.md",
-      "output/execution-checkpoints/1794160509552-2900acd5/result.json"
+      "output/reuse-preparation-20261109/deliverable/gateway-2026-11-09T03-15-51-879Z/evidence.json",
+      "output/reuse-preparation-20261109/COMPARISON.json"
     ]
   },
   "workspace": {
-    "checkedAt": "2026-11-08T18:01:35.636Z",
-    "head": "65ab34b275b9bb3a151d848951bedba7ca0627a0",
+    "checkedAt": "2026-11-09T03:20:14.301Z",
+    "head": "bdfa0f650c0460016e5d3b62cef1c9180e9e5967",
     "status": [
       " M docs/development-plan/CURRENT_STATUS.md",
       " M docs/development-plan/EXECUTION_CHECKPOINT.json",
@@ -39373,11 +40077,13 @@
       "?? 'src",
       "?? docs/development-plan/EXECUTION_CHECKPOINT.json.lock",
       "?? docs/development-plan/G14_OFFICE_EXECUTION_20261104.md",
+      "?? scripts/experiments/reuse-preparation-20261109.mjs",
       "?? sim.locator('#orders').innerText()",
-      "?? 果铃工作台-AI创作链路与组件体系优化实施方案-2026-11-05.md"
+      "?? 果铃工作台-AI创作链路与组件体系优化实施方案-2026-11-05.md",
+      "?? 果铃工作台-创作体系与参考复用重构及后续安排-2026-11-09.md"
     ]
   },
-  "lastSavedAt": "2026-11-08T18:01:35.716Z",
+  "lastSavedAt": "2026-11-09T03:20:14.370Z",
   "goals": {
     "G01": {
       "id": "G01",

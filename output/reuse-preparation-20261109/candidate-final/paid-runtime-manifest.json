@@ -1,0 +1,70 @@
+{
+  "capturedAt": "2026-11-09T03:13:36.048Z",
+  "build": {
+    "buildId": "2026-11-09T02-58-20-210Z-2e036feeea2d",
+    "builtAt": "2026-11-09T02:58:20.210Z",
+    "revision": "2e036feeea2d"
+  },
+  "sourceManifest": "candidate-final/source-manifest.json",
+  "productCommit": "2d93c184",
+  "sourceBinding": [
+    {
+      "path": "src/shared/componentDiscovery.ts",
+      "sha256": "f7c48482e49097f62f198c7f7eeeb8b3d6a5bfb2fb610a83581bc36d8dafe11d",
+      "matchesProductCommit": true
+    },
+    {
+      "path": "src/main/workbench/assetSources/componentLibrarySearch.ts",
+      "sha256": "50ac0785f5069c34fc261978224b43b5a667e1e8ca08181561b3077f4161bb83",
+      "matchesProductCommit": true
+    },
+    {
+      "path": "src/core/tools/HostToolServices.ts",
+      "sha256": "94b5cb1b00ebf8cb84dbc72b0090c277d5470c08c74770afac1e70a3c714aee8",
+      "matchesProductCommit": true
+    },
+    {
+      "path": "src/shared/contracts/component-platform/library.ts",
+      "sha256": "866bbd75f9d512cd7fa3cfd4a7ede90cf5bd638dc12e3fc4afda57332eff8e38",
+      "matchesProductCommit": true
+    },
+    {
+      "path": "src/core/tools/AssetSourceTools.ts",
+      "sha256": "6490ed7159039d29ac7748e72b4abbb603bed97691a17d0422a13f988bd5dcc3",
+      "matchesProductCommit": true
+    }
+  ],
+  "files": [
+    {
+      "path": "dist-electron/main/build-info.json",
+      "sha256": "2b512159dca94ba8600660b0d99eb8769b6856fc1ad66d14f1f5919ce3e3ef40",
+      "bytes": 114
+    },
+    {
+      "path": "dist-electron/shared/builtInComponentCatalog.js",
+      "sha256": "1d70545c8402963d9d595931fa6f89181a3c4a1f84f177aedd734872fa098983",
+      "bytes": 837
+    },
+    {
+      "path": "dist-electron/shared/componentDiscovery.js",
+      "sha256": "6ea243f15f030a0c9eb36bfcf5df6275fa47a855c37c91d91ac7a95745c4b810",
+      "bytes": 20323
+    },
+    {
+      "path": "dist-electron/core/tools/HostToolServices.js",
+      "sha256": "bc1bacfeebec7805fed92ed88511229879f2b6b73bd68bfc876a5af3d18ced1e",
+      "bytes": 86778
+    },
+    {
+      "path": "dist-electron/core/tools/AssetSourceTools.js",
+      "sha256": "a0e100e85975a1990f1916550b01858b9ef1d10b38fc627b23c3d7d65a89d309",
+      "bytes": 12979
+    },
+    {
+      "path": "dist-electron/main/workbench/assetSources/componentLibrarySearch.js",
+      "sha256": "81798e2b64d66e8176a292608e8c2091201c164325e2bbaaf71bc3e91ed20447",
+      "bytes": 7041
+    }
+  ],
+  "boundary": "Captured after this exact model finished and before subsequent catalog-pin rebuild. No claim that later current source was compiled into this paid run."
+}

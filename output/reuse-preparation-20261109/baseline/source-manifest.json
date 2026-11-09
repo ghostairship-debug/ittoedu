@@ -1,0 +1,40 @@
+{
+  "head": "2e036feeea2d84404c70227a7f580b0156553964",
+  "capturedAt": "2026-11-09T02:35:42.570Z",
+  "files": [
+    {
+      "path": "src/shared/componentDiscovery.ts",
+      "sha256": "0bc70b5982b6a3a8d6e42875d98f82f63c1649a17d5b7b2b98ef4b4bb136fe92",
+      "bytes": 17549
+    },
+    {
+      "path": "src/main/workbench/assetSources/componentLibrarySearch.ts",
+      "sha256": "6e39f1c25c830090951d5e56e01609e5880482bb6a1144fedc6117981193b345",
+      "bytes": 8831
+    },
+    {
+      "path": "src/core/tools/HostToolServices.ts",
+      "sha256": "db695fe463ec2b9d7d4f1018e569a58fb1ad2c4652f33e4eb75df9f65dbbd9e8",
+      "bytes": 98411
+    },
+    {
+      "path": "src/shared/contracts/component-platform/library.ts",
+      "sha256": "866bbd75f9d512cd7fa3cfd4a7ede90cf5bd638dc12e3fc4afda57332eff8e38",
+      "bytes": 1893
+    },
+    {
+      "path": "src/core/tools/AssetSourceTools.ts",
+      "sha256": "748631aa9d645be8f1cc3edb2a987e73f20be700ed8bfc33c1666479a3fdae0d",
+      "bytes": 12917
+    },
+    {
+      "path": "src/core/agent/ExecutionContextProjection.ts",
+      "exists": false
+    },
+    {
+      "path": "dist-electron/main/build-info.json",
+      "sha256": "3cc53e1a6453b145a77404aee0832964f6a2aee7fa740265ba69574a7304051e",
+      "bytes": 114
+    }
+  ]
+}
