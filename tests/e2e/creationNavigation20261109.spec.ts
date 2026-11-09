@@ -26,6 +26,18 @@ export const navigationCreationBusinessBrief = '请完成三页中文互动课�
 type Match = { role?: 'button' | 'link' | 'textbox' | 'checkbox' | 'radio' | 'combobox'; name?: string; label?: string; text?: string; selector?: string }
 type Step = { label: string; target?: Match; action?: 'click' | 'fill' | 'check' | 'uncheck' | 'select'; value?: string; expectRootIndex?: number; expectText?: string[]; expectTarget?: Match }
 type Plan = { description: string; steps: Step[]; requireFallbackAbsent?: boolean }
+type CreationCase = { prompt: string; outputName: string; htmlName: string; expectedRootCount: number }
+const defaultCreationCase: CreationCase = { prompt: navigationCreationBusinessBrief, outputName, htmlName, expectedRootCount: 3 }
+function readCreationCase(value: unknown): CreationCase {
+  const input = value as Partial<CreationCase> | null
+  if (!input || typeof input.prompt !== 'string' || !input.prompt.trim()
+    || typeof input.outputName !== 'string' || basename(input.outputName) !== input.outputName || !input.outputName.endsWith('.glx')
+    || typeof input.htmlName !== 'string' || basename(input.htmlName) !== input.htmlName || !input.htmlName.endsWith('.html')
+    || !Number.isSafeInteger(input.expectedRootCount) || input.expectedRootCount! < 1) {
+    throw new Error('Creation case requires a business prompt, simple .glx/.html filenames and a positive expectedRootCount')
+  }
+  return { prompt: input.prompt, outputName: input.outputName, htmlName: input.htmlName, expectedRootCount: input.expectedRootCount! }
+}
 const json = (filename: string, value: unknown) => writeFileSync(filename, JSON.stringify(value, null, 2) + '\n', 'utf8')
 const sha = (value: string | Uint8Array) => createHash('sha256').update(value).digest('hex')
 function archiveMembers(bytes: Uint8Array) {
@@ -123,7 +135,11 @@ test('Creation navigation 20261109: actual work and authored export path', async
   const model = mode !== 'posterior', priorPath = process.env.GUOLING_NAVIGATION_PRIOR?.trim()
   if (model && process.env.GUOLING_NAVIGATION_ALLOW_MODEL !== '1') throw new Error('Real model opt-in is required')
   if (mode !== 'creation' && !priorPath) throw new Error('Repair/posterior requires the exact prior evidence path')
+  if (mode === 'creation' && priorPath) throw new Error('Fresh creation must use a new workspace and cannot reuse prior evidence')
   const prior = priorPath ? JSON.parse(readFileSync(resolve(priorPath), 'utf8')) : undefined
+  const casePath = mode === 'creation' ? process.env.GUOLING_NAVIGATION_CASE?.trim() : undefined
+  const creationCase = readCreationCase(prior?.creationCase
+    ?? (casePath ? JSON.parse(readFileSync(resolve(casePath), 'utf8')) : defaultCreationCase))
   const originalParent = prior?.runs?.find((run: any) => run.runId === prior.rootRunId)
   const priorRunIds: string[] = prior?.runs?.map((run: any) => run.runId) ?? []
   const repair = process.env.GUOLING_NAVIGATION_REPAIR_PROMPT?.trim()
@@ -131,17 +147,20 @@ test('Creation navigation 20261109: actual work and authored export path', async
   const planPath = process.env.GUOLING_NAVIGATION_PLAN?.trim()
   const plan: Plan | undefined = planPath ? JSON.parse(readFileSync(resolve(planPath), 'utf8')) : undefined
   if (model && plan) throw new Error('Observe the finished work first; a navigation plan is only used in zero-model posterior mode')
-  test.setTimeout(model ? 2400000 : 300000)
+  const modelTimeoutMs = Number(process.env.GUOLING_NAVIGATION_MODEL_TIMEOUT_MS?.trim() || 1800000)
+  if (!Number.isSafeInteger(modelTimeoutMs) || modelTimeoutMs < 1000) throw new Error('Model timeout must be a positive integer of at least 1000ms')
+  test.setTimeout(model ? modelTimeoutMs + 600000 : 300000)
   const base = resolve(process.env.GUOLING_NAVIGATION_OUTPUT_BASE || 'output/navigation-repair-20261109')
   mkdirSync(base, { recursive: true })
   const directory = mkdtempSync(join(base, mode + '-')), workspace = prior?.workspace ?? join(directory, 'workspace'),
     profile = prior?.profile ?? join(directory, 'profile'), evidence = join(directory, 'evidence.json')
   mkdirSync(workspace, { recursive: true })
-  const filename = prior?.filename ?? join(workspace, outputName), html = prior?.html ?? join(workspace, htmlName)
+  const filename = prior?.filename ?? join(workspace, creationCase.outputName), html = prior?.html ?? join(workspace, creationCase.htmlName)
   const entry = readFileSync(resolve('.agents/skills/orchestrate-courseware/SKILL.md'), 'utf8')
   const facts: any = { mode, status: 'preparing', directory, workspace, profile, filename, html,
     priorEvidence: priorPath ? resolve(priorPath) : null, previousStatus: prior?.status ?? null, previousFailure: prior?.failure ?? null,
-    prompt: model ? (mode === 'repair' ? repair : navigationCreationBusinessBrief) : null,
+    creationCase, caseFile: casePath ? { path: resolve(casePath), sha256: sha(readFileSync(resolve(casePath))) } : null,
+    prompt: model ? (mode === 'repair' ? repair : creationCase.prompt) : null, modelTimeoutMs: model ? modelTimeoutMs : null,
     startedAt: Date.now(), submittedPrompts: 0, automaticModelRetry: false, runs: [], jobs: [], events: [], screenshots: [],
     skillEntry: { path: '.agents/skills/orchestrate-courseware/SKILL.md', sha256: sha(entry), source: entry },
     phases: {}, independentVisualAcceptance: 'pending actual screenshot review',
@@ -281,7 +300,7 @@ test('Creation navigation 20261109: actual work and authored export path', async
         { timeout: 45000 }).not.toBe('')
       facts.rootRunId = rootRunId; persist()
       await expect.poll(async () => { await capture(); const run = facts.runs.find((run: any) => run.runId === rootRunId)
-        return run && terminal.has(run.status) ? run.status : null }, { timeout: 1800000, intervals: [1000, 2000] }).not.toBeNull()
+        return run && terminal.has(run.status) ? run.status : null }, { timeout: modelTimeoutMs, intervals: [1000, 2000] }).not.toBeNull()
       await expect.poll(async () => { await capture()
         return facts.runs.every((run: any) => terminal.has(run.status) && run.requests.every((request: any) => request.state !== 'sending')
           && run.tools.every((tool: any) => !['pending', 'executing'].includes(tool.state))) && facts.jobs.every((job: any) => job.terminal)
@@ -299,7 +318,7 @@ test('Creation navigation 20261109: actual work and authored export path', async
     } else facts.phases.posterior = { startedAt: Date.now(), modelCalls: 0 }
     expect(existsSync(filename), 'Actual model delivered GLX').toBe(true)
     const id = await open(), before = await author(page!, id)
-    expect(before.project.rootIds).toHaveLength(3)
+    expect(before.project.rootIds).toHaveLength(creationCase.expectedRootCount)
     facts.author = { id: before.project.id, revision: before.revision, rootIds: before.project.rootIds,
       global: before.project.global, playback: before.project.playback }
     const candidatePath = join(directory, 'candidate.glx')

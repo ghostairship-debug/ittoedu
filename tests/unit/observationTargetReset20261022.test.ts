@@ -42,20 +42,33 @@ it('reports current mounted author-navigation gaps and clears them after real bi
     surfaces: [{ id: 'first', kind: 'slide', title: 'First', childIds: [] }, { id: 'second', kind: 'slide', title: 'Second', childIds: [] }],
     global: { underlay: [], overlay: [] } })
   let actions: TeacherControllerAction[] = []
+  let locationId = 'first'
   observed.mounts.mockImplementationOnce(async () => ({
-    navigation: { read: () => ({ locationId: 'first', interactive: true, scenes: [{ id: 'first', name: 'First' }, { id: 'second', name: 'Second' }],
-      progress: { sceneIndex: 0, sceneCount: 2, sceneName: 'First', stepIndex: 0, stepCount: 1, stepName: '' } }),
+    navigation: { read: () => ({ locationId, interactive: true, scenes: [{ id: 'first', name: 'First' }, { id: 'second', name: 'Second' }],
+      progress: { sceneIndex: locationId === 'first' ? 0 : 1, sceneCount: 2, sceneName: locationId, stepIndex: 0, stepCount: 1, stepName: '' } }),
       readControls: () => ({ actions }), currentStateId: () => null },
     runtime: { runtimeDiagnostics: () => [], readPresenterCommands: () => [] }, waitForCaptureReady: async () => {}, dispose: async () => {},
   }))
   const before = await renderObservationSnapshot({ published, locationId: 'first', interactive: true })
   expect(before.diagnostics).toEqual([expect.stringContaining('正式作者导航覆盖')])
+  expect(before.diagnostics[0]).toContain('宿主当前会补的入口：next、directory')
+  expect(before.diagnostics[0]).toContain('不是作品必备按钮清单')
+  expect(before.diagnostics[0]).toContain('window.courseNavigationReady.then(nav =>')
+  expect(before.diagnostics[0]).toContain('nav.bindControl(element, action)')
+  expect(before.diagnostics[0]).toContain('context.teacherController.bindControl(element, action)')
+  expect(before.diagnostics[0]).toContain('skills.read({skill:"orchestrate-courseware",path:"references/teacher-controller.md"})')
   const read = Reflect.get(window, '__COURSEWARE_OBSERVATION_READ__') as () => Promise<ObservationWorkerResult>
   // A visible conditional/disabled control still registers its legitimate action.
   actions = [{ type: 'scene.next' }]
   expect((await read()).diagnostics).toEqual([])
   actions = []
-  expect((await read()).diagnostics).toHaveLength(1)
+  locationId = 'second'
+  const second = await read()
+  expect(second.locationId).toBe('second')
+  expect(second.diagnostics).toEqual([expect.stringContaining('宿主当前会补的入口：previous、directory')])
+  actions = [{ type: 'scene.previous' }]
+  expect((await read()).diagnostics).toEqual([])
+  actions = []
   published.playback = { controls: 'none', keyboardNavigation: false, presenter: { enabled: true, strategy: 'scene-navigation', additionalBindings: [] },
     hostNavigation: 'intentionally-hidden' }
   expect((await read()).diagnostics).toEqual([])

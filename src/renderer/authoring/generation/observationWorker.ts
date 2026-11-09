@@ -64,7 +64,10 @@ async function readInteractiveObservation(): Promise<ObservationWorkerResult> {
   // Recompute from the current mounted owner; do not retain a warning after
   // late author registration, or turn host coverage into a content completion gate.
   const navigationDiagnostics = missing.length
-    ? ['当前页未观察到完整的正式作者导航覆盖；宿主兜底不代表作品主要使用路径已完成。按内容设计并实际验证必要的进入、推进及返回，不要求固定按钮或目录。'] : []
+    ? [`当前页正式作者导航覆盖未齐；宿主当前会补的入口：${missing.join('、')}；这是当前覆盖事实，不是作品必备按钮清单。`
+      + '普通 HTML 用 window.courseNavigationReady.then(nav => nav.bindControl(element, action))；'
+      + 'API5 Source 用 context.teacherController.bindControl(element, action)。'
+      + '参数与示例：skills.read({skill:"orchestrate-courseware",path:"references/teacher-controller.md"})。'] : []
   return { locationId, stateId: player.navigation.currentStateId(),
     structure: observationStructure(input.published, locationId), diagnostics: [...diagnostics, ...navigationDiagnostics], runtimeDiagnostics: player.runtime.runtimeDiagnostics() }
 }
