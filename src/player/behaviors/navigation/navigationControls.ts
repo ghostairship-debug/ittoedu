@@ -78,6 +78,19 @@ export function navigationCoverage(state: TeacherControllerSnapshot, facts: Navi
   return {previous,next,directory,needsPrevious,needsNext,needsDirectory}
 }
 
+/** The fallback and runtime observations share these live coverage facts. They
+ * describe host navigation needs, not a prescribed design or a journey test. */
+export function missingNavigationControls(state: TeacherControllerSnapshot, facts: NavigationControlFacts,
+  authoredCommands?: readonly ('next' | 'previous')[]): ('previous' | 'next' | 'directory')[] {
+  const coverage = navigationCoverage(state, facts)
+  const missing = {
+    previous: (authoredCommands ? authoredCommands.includes('previous') : coverage.needsPrevious) && !coverage.previous,
+    next: (authoredCommands ? authoredCommands.includes('next') : coverage.needsNext) && !coverage.next,
+    directory: coverage.needsDirectory && !coverage.directory && !state.reading,
+  }
+  return (['previous', 'next', 'directory'] as const).filter(kind => missing[kind])
+}
+
 /** DOM.contains excludes ShadowRoot descendants. Keep the same component ownership across its local content realm. */
 export function navigationControlOwnedBy(root:HTMLElement|undefined,element:HTMLElement):boolean {
  if(!root)return false

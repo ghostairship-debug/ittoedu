@@ -281,6 +281,9 @@ for (const scenario of ['ordinary', 'final', 'retained'] as const) test('Creatio
     prompts: { creation: scenario === 'final' ? finalCreationPrompt : ordinaryCreationPrompt, local: localPrompt },
     phases: prior && scenario !== 'retained' ? structuredClone(prior.phases) : {},
     runs: prior && scenario !== 'retained' ? structuredClone(prior.runs ?? []) : [], screenshots: [], errors: [], candidates: [],
+    acceptanceScope: { checks: ['native-content', 'human-edit', 'local-interaction', 'save', 'cold-reopen'],
+      authorNavigation: { status: 'not-verified', reason: 'Page changes use editor tabs and offline interaction may use the host fallback; the authored journey is not exercised.' },
+      fullDelivery: 'not-established' },
     independentAcceptance: { T1: null, T3: null, visual: 'pending independent screenshot review',
       rule: 'Only an independently accepted exact candidate may supply its own observed appearance time; rejected earlier candidates stay rejected. run.end is never T1 or T3.' },
     ...(prior ? { resumedFrom: { path: resolve(resumePath!), status: prior.status, failure: prior.failure ?? null, originalEvidencePreserved: true } } : {}),
@@ -399,6 +402,7 @@ for (const scenario of ['ordinary', 'final', 'retained'] as const) test('Creatio
     facts.phases[label].runId = currentRunId; persist(); return settledRun(label)
   }
   const go = async (id: string) => {
+    // Locate content for its behavior checks; editor tabs do not verify an authored navigation path.
     const button = editor().getByTestId('bottom-scene-' + id).locator('.bottom-scene-card__main')
     await button.click(); await expect(button).toHaveAttribute('aria-current', 'page')
   }
@@ -596,20 +600,20 @@ for (const scenario of ['ordinary', 'final', 'retained'] as const) test('Creatio
     offline.on('pageerror', error => errors.push(error.message))
     await offline.context().setOffline(true); await offline.waitForLoadState('load'); await expect(offline.locator('#course-root')).not.toBeEmpty()
     await shot('offline-page-1', offline)
-    // Use the delivered navigation/control, including the official fallback.
+    // Reach the offline interaction, allowing the host fallback. This does not verify the authored journey.
     let next = await visibleButton(offline, '下一页') ?? await visibleButton(offline, '下一步')
     if (!next) {
       await expect.poll(async () => !!await visibleButton(offline, '展开全局控制台'), { timeout: 15000 }).toBe(true)
       await pointerClick(offline, (await visibleButton(offline, '展开全局控制台'))!)
       next = await visibleButton(offline, '下一步') ?? await visibleButton(offline, '下一页')
     }
-    expect(next, 'real offline navigation').toBeTruthy(); await pointerClick(offline, next!)
+    expect(next, 'offline next control available (author or fallback); authored journey not assessed').toBeTruthy(); await pointerClick(offline, next!)
     facts.offlineInteraction = await interaction(offline); await shot('offline-answer', offline)
     facts.offline = { externalRequests: external, pageErrors: errors, observedAt: Date.now() }
     expect(errors).toEqual([])
     facts.finalMechanicalAcceptedAt = Date.now()
     facts.finalWallToMechanicalAcceptanceMs = facts.finalMechanicalAcceptedAt - facts.phases.creation.startedAt
-    facts.status = 'final-save-cold-offline-mechanical-pass-visual-review-pending'; facts.phase = 'complete'; persist()
+    facts.status = 'final-save-cold-offline-mechanical-pass-author-navigation-and-visual-review-pending'; facts.phase = 'complete'; persist()
   } catch (error) {
     facts.status = 'failed'; facts.failure = error instanceof Error ? error.stack ?? error.message : String(error)
     if (page && !page.isClosed()) {

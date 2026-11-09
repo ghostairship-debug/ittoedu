@@ -56,6 +56,46 @@ it('explicit opt-out stays hidden and authored-command fallback dispatches conte
  ;(h.root.querySelector('[data-control="next"]') as HTMLButtonElement).click();await Promise.resolve()
  expect(h.authored).toHaveBeenCalledWith('next');expect(h.execute).not.toHaveBeenCalled();h.chrome.destroy()
 })
+it('keeps the mounted expanded fallback and current progress through consecutive location grace periods',async()=>{
+ vi.useFakeTimers();const h=mounted();await vi.advanceTimersByTimeAsync(21)
+ const chrome=h.root.querySelector<HTMLElement>('[data-playback-chrome="navigation"]')!
+ ;(chrome.querySelector('[data-control="collapse"]') as HTMLButtonElement).click()
+ const width=chrome.style.width
+ const next=snapshot();next.locationId='b';next.progress={sceneIndex:1,sceneCount:2,sceneName:'B',stepIndex:0,stepCount:1,stepName:''}
+ h.set(next)
+ expect(h.root.querySelector('[data-playback-chrome]')).toBe(chrome)
+ expect(chrome.querySelector('[data-control="collapse"]')?.getAttribute('aria-expanded')).toBe('true')
+ expect(chrome.style.width).toBe(width)
+ expect(chrome.querySelector('.progress')?.textContent).toContain('2 / 2')
+ await vi.advanceTimersByTimeAsync(10);h.set(snapshot())
+ expect(h.root.querySelector('[data-playback-chrome]')).toBe(chrome)
+ expect(chrome.querySelector('.progress')?.textContent).toContain('1 / 2')
+ await vi.advanceTimersByTimeAsync(21)
+ expect(h.root.querySelector('[data-playback-chrome]')).toBe(chrome)
+ expect(chrome.querySelector('[data-control="collapse"]')?.getAttribute('aria-expanded')).toBe('true')
+ h.chrome.destroy()
+})
+it('waits for new-page author bindings without flashing and retires an existing fallback as soon as coverage is complete',async()=>{
+ vi.useFakeTimers();const h=mounted();await vi.advanceTimersByTimeAsync(21)
+ const chrome=h.root.querySelector<HTMLElement>('[data-playback-chrome="navigation"]')!
+ ;(chrome.querySelector('[data-control="collapse"]') as HTMLButtonElement).click()
+ const next=snapshot();next.locationId='b';next.progress={sceneIndex:1,sceneCount:2,sceneName:'B',stepIndex:0,stepCount:1,stepName:''}
+ h.set(next)
+ const offB=h.bindings.register({actions:[{type:'step.previous'}],present:()=>true},()=> 'b');await Promise.resolve()
+ expect(h.root.querySelector('[data-playback-chrome]')).toBeNull()
+ h.set(snapshot());offB();await Promise.resolve()
+ expect(h.root.querySelector('[data-playback-chrome]')).toBeNull()
+ await vi.advanceTimersByTimeAsync(10)
+ const offA=h.bindings.register({actions:[{type:'step.next'}],present:()=>true},()=> 'a');await Promise.resolve()
+ await vi.advanceTimersByTimeAsync(21)
+ expect(h.root.querySelector('[data-playback-chrome]')).toBeNull()
+ offA();await Promise.resolve()
+ expect(h.root.querySelector('[data-control="collapse"]')?.getAttribute('aria-expanded')).toBe('true')
+ h.set({...snapshot(),interactive:false})
+ expect(h.root.querySelector('[data-playback-chrome]')).toBeNull()
+ h.chrome.destroy();await vi.runOnlyPendingTimersAsync()
+ expect(h.root.querySelector('[data-playback-chrome]')).toBeNull()
+})
 it('a full-size authored iframe still gets only a folded controller and produces no placement diagnostic',async()=>{
  vi.useFakeTimers();const h=mounted(),iframe=document.createElement('iframe');h.content.append(iframe)
  vi.spyOn(iframe,'getBoundingClientRect').mockReturnValue(h.root.getBoundingClientRect())

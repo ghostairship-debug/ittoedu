@@ -4,7 +4,7 @@ import type { TeacherControllerData } from '../../components/teacher-controller/
 import { defaultTeacherControllerConfig } from '../../shared/teacherControllerConfig'
 import { teacherControllerLayout } from '../../shared/teacherControllerLayout'
 import { hostNavigationExplicitlyHidden,type ProjectPlaybackSettings } from '../../shared/contracts/playback-v1'
-import { navigationCoverage } from '../behaviors/navigation/navigationControls'
+import { missingNavigationControls } from '../behaviors/navigation/navigationControls'
 import { navigationFallbackRect,navigationProtectedRects } from './navigationFallbackPlacement'
 
 /** Full-size author viewport. Missing navigation never changes this rectangle. */
@@ -23,7 +23,7 @@ export function mountPlaybackNavigationChrome(root:HTMLElement,navigation:Teache
  if(hostNavigationExplicitlyHidden(options.playback))return {sync(){},destroy(){}}
  const dom=root.ownerDocument,win=dom.defaultView!,container=options.slot??root
  if(win.getComputedStyle(container).position==='static')container.style.position='relative'
- let disposed=false,scope='',settled=false,timer:ReturnType<typeof setTimeout>|undefined,frame=0
+ let disposed=false,scope:string|undefined,settled=false,timer:ReturnType<typeof setTimeout>|undefined,frame=0
  let chrome:HTMLElement|undefined,controller:ReturnType<typeof mountTeacherController>|undefined,abort:AbortController|undefined
  let collapsed=true,anchor:{x:number;y:number}|undefined
  const localListeners=new Set<()=>void>(),cleanups=new Set<()=>void>()
@@ -68,7 +68,9 @@ export function mountPlaybackNavigationChrome(root:HTMLElement,navigation:Teache
  const remove=()=>{
    abort?.abort();abort=undefined
    for(const cleanup of cleanups)cleanup();cleanups.clear();controller=undefined
-   chrome?.remove();chrome=undefined;localListeners.clear();collapsed=true
+   // Collapse and placement belong to this playback session, not to a page
+   // or a temporary hand-off to complete authored navigation.
+   chrome?.remove();chrome=undefined;localListeners.clear()
  }
  const show=()=>{
    if(!chrome){
@@ -87,15 +89,13 @@ export function mountPlaybackNavigationChrome(root:HTMLElement,navigation:Teache
  const sync=()=>{
    if(disposed)return
    const state=navigation.read(),nextScope=state.locationId??''
-   if(nextScope!==scope||!timer&&!settled){scope=nextScope;settled=false;clearTimeout(timer);remove();timer=setTimeout(()=>{timer=undefined;settled=true;sync()},options.graceMs??2000)}
-   if(!settled||options.active?.()===false||state.interactive===false){remove();return}
-   const coverage=navigationCoverage(state,navigation.readControls?.()??{actions:[]})
-   const commands=authored?options.authoredCommands?.()??[]:[]
-   const missing={previous:(authored?commands.includes('previous'):coverage.needsPrevious)&&!coverage.previous,
-     next:(authored?commands.includes('next'):coverage.needsNext)&&!coverage.next,
-     directory:coverage.needsDirectory&&!coverage.directory&&!state.reading}
-   const kinds=(['previous','next','directory'] as const).filter(kind=>missing[kind])
+   // Give the current page time to register its authored controls. An already
+   // needed fallback remains mounted and reads the new formal navigation state.
+   if(nextScope!==scope){scope=nextScope;settled=false;clearTimeout(timer);timer=setTimeout(()=>{timer=undefined;settled=true;sync()},options.graceMs??2000)}
+   if(options.active?.()===false||state.interactive===false){remove();return}
+   const kinds=missingNavigationControls(state,navigation.readControls?.()??{actions:[]},authored?options.authoredCommands?.()??[]:undefined)
    if(!kinds.length){remove();return}
+   if(!chrome&&!settled)return
    show()
  }
  const off=navigation.subscribe(sync),offControls=navigation.subscribeControls?.(sync)

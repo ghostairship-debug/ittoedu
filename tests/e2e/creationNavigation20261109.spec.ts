@@ -1,0 +1,504 @@
+import { test, expect, type ElectronApplication, type ElementHandle, type Frame, type Locator, type Page } from '@playwright/test'
+import { createHash } from 'node:crypto'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { basename, join, resolve } from 'node:path'
+import { createCourseProjectV10Archive, openCourseProjectV10Archive } from '../../src/core/drivers/codecs/courseProjectV10Archive'
+import { unzipFlatArchive } from '../../src/core/drivers/codecs/flatArchive'
+import type { DocumentResources } from '../../src/shared/workbench/document'
+import { configureActualOfficeModel } from './helpers/actualOfficeModel'
+import { launchM20, chooseM20Workspace, m20Row, closeM20 } from './helpers/g20M20Harness'
+
+// Explicitly selected real creation/repair, then zero-model observation.
+// Only the product assistant authors the work. A posterior plan contains real
+// pointer/input actions selected from its observed UI; no navigation API or
+// project mutation is available to the plan.
+test.use({ trace: 'off', video: 'off', screenshot: 'off' })
+test.describe.configure({ retries: 0 })
+const terminal = new Set(['completed', 'partial', 'failed', 'stopped', 'interrupted'])
+const outputName = '雨水去哪儿.glx'
+const htmlName = '雨水去哪儿.html'
+export const navigationCreationBusinessBrief = '请完成三页中文互动课件《雨水去哪儿》，用于教师在桌面投屏上带领初中生比较校园地面改造方案。采用精致清晰的16:9设计，标题、重点数字和操作区在1280×720内可读、可用，各页标题为独立原生可编辑对象，互动程序保留可编辑完整源码。\n'
+  + '第1页“一场雨之后”：介绍相同100平方米地面经历10毫米降雨的情境，总降水1000升；现状硬地有900升形成地表径流。说明径流与下渗的区别，提出校园应当如何改造地面的问题。\n'
+  + '第2页“方案比较”：让学生选择“保留硬地”“改成草地”“铺透水砖”三种方案，并立即比较一次改造成本和这场雨的地表径流。三方案成本分别为0、6000、9000元；径流分别为900、200、400升。提供一个清楚的可编辑预算输入，默认8000元。选择方案或修改预算后，显示该方案成本、径流、比现状减少的径流，以及预算内或超预算的清楚反馈。不要把超预算方案悄悄替换成别的方案。给简短的单位与计算说明。\n'
+  + '第3页“我的建议”：帮助学生结合径流、预算、校园实际用途做出建议，说明草地在本例中径流更少但不能代替所有通行路面，透水砖成本更高但适合步行通行；给一个可输入的“我的建议”文本区供课堂记录，不把某个方案宣称为普遍最优。\n'
+  + '所有数据均为虚构教学样例，明确标注，不能包装成真实工程测算。只完成这三页，不生成图片、不联网取材，不调用本机外部Agent或本服务之外的模型。完成可交付版本，保存为“雨水去哪儿.glx”，并交付同版自包含离线HTML“雨水去哪儿.html”。'
+
+type Match = { role?: 'button' | 'link' | 'textbox' | 'checkbox' | 'radio' | 'combobox'; name?: string; label?: string; text?: string; selector?: string }
+type Step = { label: string; target?: Match; action?: 'click' | 'fill' | 'check' | 'uncheck' | 'select'; value?: string; expectRootIndex?: number; expectText?: string[]; expectTarget?: Match }
+type Plan = { description: string; steps: Step[]; requireFallbackAbsent?: boolean }
+const json = (filename: string, value: unknown) => writeFileSync(filename, JSON.stringify(value, null, 2) + '\n', 'utf8')
+const sha = (value: string | Uint8Array) => createHash('sha256').update(value).digest('hex')
+function archiveMembers(bytes: Uint8Array) {
+  return Object.entries(unzipFlatArchive(bytes)).sort(([a], [b]) => a.localeCompare(b))
+    .map(([path, content]) => ({ path, bytes: content.byteLength, sha256: sha(content) }))
+}
+function resources(resources: DocumentResources) {
+  return { assets: Object.fromEntries(Object.entries(resources.assets).map(([id, bytes]) => [id, [...bytes]])),
+    components: Object.fromEntries(Object.entries(resources.components).map(([id, files]) => [id, Object.fromEntries(Object.entries(files).map(([name, bytes]) => [name, [...bytes]]))])) }
+}
+async function author(page: Page, documentId: string) {
+  return page.evaluate(async id => {
+    const state = await window.desktopAPI.documents!.read(id)
+    if (state.model.kind !== 'course-v10') throw new Error('Expected formal GLX')
+    return { documentId: state.documentId, epoch: state.epoch, revision: state.revision, dirty: state.dirty,
+      saving: state.saving, saveError: state.saveError ?? null,
+      project: state.model.project, resources: state.model.resources }
+  }, documentId)
+}
+function stringLeaves(value: unknown): string[] {
+  if (typeof value === 'string') return [value]
+  if (!value || typeof value !== 'object') return []
+  return Object.values(value).flatMap(stringLeaves)
+}
+function safeSelection(selection: any) {
+  return selection && { model: selection.model, parameters: selection.parameters,
+    connection: { id: selection.connection.id, revision: selection.connection.revision, provider: selection.connection.provider,
+      protocol: selection.connection.protocol, auth: { kind: selection.connection.auth.kind } } }
+}
+function authoredNode(element: Node) {
+    for (let node: Element | null = element instanceof Element ? element : null; node;) {
+      if (node.matches('[data-playback-chrome],.scene-thumbnail,[data-testid^="bottom-scene-"],.bottom-scene-card,.workspace-document-tabs')) return false
+      node = node.parentElement ?? ((node.getRootNode() as ShadowRoot).host || null)
+    }
+    return true
+}
+async function authored(element: Locator | ElementHandle<Node>) {
+  return 'all' in element ? element.evaluate(authoredNode) : element.evaluate(authoredNode)
+}
+async function visibleFrame(frame: Frame) {
+  for (let current = frame; current.parentFrame(); current = current.parentFrame()!) {
+    const owner = await current.frameElement()
+    if (!await owner.isVisible() || !await authored(owner)) return false
+  }
+  return !frame.isDetached()
+}
+async function find(page: Page, match: Match): Promise<Locator | null> {
+  for (const frame of page.frames()) {
+    if (!await visibleFrame(frame)) continue
+    const list = match.selector ? frame.locator(match.selector)
+      : match.label ? frame.getByLabel(match.label, { exact: true })
+      : match.role ? frame.getByRole(match.role, { name: match.name, exact: true })
+      : match.text ? frame.getByText(match.text, { exact: true }) : null
+    if (!list) throw new Error('Plan target requires an observed selector, role/name, label or text')
+    for (let index = 0; index < await list.count(); index++) {
+      const candidate = list.nth(index)
+      if (await candidate.isVisible() && await authored(candidate)) return candidate
+    }
+  }
+  return null
+}
+async function need(page: Page, match: Match) {
+  let found: Locator | null = null
+  await expect.poll(async () => !!(found = await find(page, match)), { timeout: 15000,
+    message: 'Actual authored target: ' + JSON.stringify(match) }).toBe(true)
+  return found!
+}
+async function visibleRoots(page: Page, rootIds: string[]) {
+  return page.locator('[data-compiled-surface]').evaluateAll((elements, ids) => elements
+    .filter(element => ids.includes(element.getAttribute('data-compiled-surface') ?? '') && element.getClientRects().length
+      && getComputedStyle(element).display !== 'none' && getComputedStyle(element).visibility !== 'hidden')
+    .map(element => element.getAttribute('data-compiled-surface')!), rootIds)
+}
+async function inventory(page: Page) {
+  const result: any[] = []
+  for (const frame of page.frames()) {
+    if (!await visibleFrame(frame)) continue
+    const candidates = frame.locator('button,a,input,select,textarea,[role="button"],[role="link"],[tabindex],[data-navigation]')
+    for (let index = 0; index < await candidates.count(); index++) {
+      const item = candidates.nth(index)
+      if (!await item.isVisible() || !await authored(item)) continue
+      result.push(await item.evaluate(element => ({ tag: element.tagName, id: element.id, role: element.getAttribute('role'),
+        text: (element.textContent ?? '').trim().slice(0, 220), label: element.getAttribute('aria-label'),
+        title: element.getAttribute('title'), type: element.getAttribute('type'), name: element.getAttribute('name'),
+        testId: element.getAttribute('data-testid') })))
+    }
+  }
+  return result
+}
+
+test('Creation navigation 20261109: actual work and authored export path', async ({}, info) => {
+  const mode = process.env.GUOLING_NAVIGATION_MODE?.trim()
+  test.skip(process.platform !== 'win32' || !mode, 'Explicit creation, repair or posterior mode is required')
+  if (!['creation', 'repair', 'posterior'].includes(mode!)) throw new Error('Unknown GUOLING_NAVIGATION_MODE')
+  const model = mode !== 'posterior', priorPath = process.env.GUOLING_NAVIGATION_PRIOR?.trim()
+  if (model && process.env.GUOLING_NAVIGATION_ALLOW_MODEL !== '1') throw new Error('Real model opt-in is required')
+  if (mode !== 'creation' && !priorPath) throw new Error('Repair/posterior requires the exact prior evidence path')
+  const prior = priorPath ? JSON.parse(readFileSync(resolve(priorPath), 'utf8')) : undefined
+  const originalParent = prior?.runs?.find((run: any) => run.runId === prior.rootRunId)
+  const priorRunIds: string[] = prior?.runs?.map((run: any) => run.runId) ?? []
+  const repair = process.env.GUOLING_NAVIGATION_REPAIR_PROMPT?.trim()
+  if (mode === 'repair' && !repair) throw new Error('Repair requires its separately chosen business correction')
+  const planPath = process.env.GUOLING_NAVIGATION_PLAN?.trim()
+  const plan: Plan | undefined = planPath ? JSON.parse(readFileSync(resolve(planPath), 'utf8')) : undefined
+  if (model && plan) throw new Error('Observe the finished work first; a navigation plan is only used in zero-model posterior mode')
+  test.setTimeout(model ? 2400000 : 300000)
+  const base = resolve(process.env.GUOLING_NAVIGATION_OUTPUT_BASE || 'output/navigation-repair-20261109')
+  mkdirSync(base, { recursive: true })
+  const directory = mkdtempSync(join(base, mode + '-')), workspace = prior?.workspace ?? join(directory, 'workspace'),
+    profile = prior?.profile ?? join(directory, 'profile'), evidence = join(directory, 'evidence.json')
+  mkdirSync(workspace, { recursive: true })
+  const filename = prior?.filename ?? join(workspace, outputName), html = prior?.html ?? join(workspace, htmlName)
+  const entry = readFileSync(resolve('.agents/skills/orchestrate-courseware/SKILL.md'), 'utf8')
+  const facts: any = { mode, status: 'preparing', directory, workspace, profile, filename, html,
+    priorEvidence: priorPath ? resolve(priorPath) : null, previousStatus: prior?.status ?? null, previousFailure: prior?.failure ?? null,
+    prompt: model ? (mode === 'repair' ? repair : navigationCreationBusinessBrief) : null,
+    startedAt: Date.now(), submittedPrompts: 0, automaticModelRetry: false, runs: [], jobs: [], events: [], screenshots: [],
+    skillEntry: { path: '.agents/skills/orchestrate-courseware/SKILL.md', sha256: sha(entry), source: entry },
+    phases: {}, independentVisualAcceptance: 'pending actual screenshot review',
+    acceptanceBoundary: 'Model terminal state, saved files, authored path and independent visual quality are distinct facts.' }
+  const persist = () => json(evidence, facts)
+  let app: ElectronApplication | undefined, page: Page | undefined, exported: Page | undefined, rootRunId = '', collecting = model
+  const editor = () => page!.locator('.course-editor-frame').filter({ visible: true })
+  const shot = async (target: Page | Locator, label: string) => {
+    const path = join(directory, label + '.png')
+    await target.screenshot({ path }); facts.screenshots.push({ label, path, at: Date.now() }); persist()
+  }
+  const launch = async (useModel: boolean) => {
+    const previous = process.env.GUOLING_OFFICE_OFFLINE_ACCEPTANCE
+    if (useModel) delete process.env.GUOLING_OFFICE_OFFLINE_ACCEPTANCE
+    else process.env.GUOLING_OFFICE_OFFLINE_ACCEPTANCE = '1'
+    try { ({ app, page } = await launchM20({ directory, workspace, profile },
+      { visible: true, windowTimeoutMs: 90000, ...(useModel ? { oauthEffort: 'high', oauthNativeConcurrency: 'owner' } : {}) })) }
+    finally { if (previous === undefined) delete process.env.GUOLING_OFFICE_OFFLINE_ACCEPTANCE; else process.env.GUOLING_OFFICE_OFFLINE_ACCEPTANCE = previous }
+    return app!.evaluate(({ app }) => {
+      const load = process.getBuiltinModule('node:module').createRequire(app.getAppPath() + '/package.json')
+      return { pid: process.pid, buildInfo: load('./dist-electron/main/buildInfo.js').BUILD_INFO, userData: app.getPath('userData'), appPath: app.getAppPath() }
+    })
+  }
+  const capture = async () => {
+    if (!collecting || !app || !page || page.isClosed()) return
+    facts.events = (await page.evaluate(() => (window as any).__navigationEvents ?? []))
+      .filter((event: any) => !priorRunIds.includes(event.runId))
+    const ids = new Set<string>([rootRunId, ...facts.runs.map((run: any) => run.runId), ...facts.events.map((event: any) => event.runId)].filter(Boolean))
+    let changed = true
+    while (changed) {
+      const jobs = await app.evaluate(async ({ app }, ids) => {
+        const load = process.getBuiltinModule('node:module').createRequire(app.getAppPath() + '/package.json')
+        return load('./dist-electron/main/workbench/workbenchToolServices.js').workbenchDelegationService().listNative(ids)
+      }, [...ids])
+      facts.jobs = [...new Map([...facts.jobs, ...jobs].map((job: any) => [job.jobId, job])).values()]
+      changed = false
+      for (const job of jobs) if (job.childRunId && !ids.has(job.childRunId)) { ids.add(job.childRunId); changed = true }
+    }
+    const runs = await page.evaluate(async ids => Promise.all(ids.map(runId => window.desktopAPI.execution!.run(runId))), [...ids])
+    facts.runs = runs.filter(Boolean).map((run: any) => ({ ...run, input: { ...run.input,
+      selection: safeSelection(run.input.selection), visionSelection: safeSelection(run.input.visionSelection),
+      compressionSelection: safeSelection(run.input.compressionSelection) } }))
+    for (const run of facts.runs) json(join(directory, 'run-' + run.runId + '.json'), run)
+    const reads = facts.runs.flatMap((run: any) => run.tools.filter((tool: any) => tool.call.name === 'skills.read')
+      .map((tool: any) => ({ runId: run.runId, callId: tool.callId, receiptTime: tool.receiptTime, input: tool.call.input, result: tool.result })))
+    facts.skillConsumption = { reads, exactCurrentEntryReturned: reads.some((read: any) =>
+      stringLeaves(read.result).some(value => value.replace(/\r\n/g, '\n').includes(entry.trim().replace(/\r\n/g, '\n')))) }
+    facts.modelTotals = { requests: facts.runs.reduce((sum: number, run: any) => sum + run.requests.length, 0),
+      tools: facts.runs.reduce((sum: number, run: any) => sum + run.tools.length, 0),
+      actualModels: [...new Set(facts.runs.flatMap((run: any) => run.requests.map((request: any) => request.actualModel).filter(Boolean)))] }
+    persist()
+  }
+  const open = async () => {
+    await m20Row(page!, basename(filename)).dblclick()
+    await expect(editor()).toBeVisible({ timeout: 45000 })
+    const id = await editor().getAttribute('data-document-id'); expect(id).toBeTruthy(); return id!
+  }
+  try {
+    persist()
+    if (prior) {
+      expect(existsSync(filename), 'Prior real model work is preserved').toBe(true)
+      facts.priorBytes = { glxSha256: sha(readFileSync(filename)), htmlSha256: existsSync(html) ? sha(readFileSync(html)) : null }
+      if (mode === 'posterior' || mode === 'repair') {
+        expect(prior.candidate?.path, 'Posterior requires the retained exact author candidate').toBeTruthy()
+        const expectedBytes = readFileSync(prior.candidate.path), actualBytes = readFileSync(filename)
+        const expected = openCourseProjectV10Archive(new Uint8Array(expectedBytes)), actual = openCourseProjectV10Archive(new Uint8Array(actualBytes))
+        facts.priorIntegrity = { recordedSaveSha256: prior.saved?.sha256 ?? null, currentSha256: sha(actualBytes),
+          recordedSaveByteIdentity: prior.saved ? prior.saved.sha256 === sha(actualBytes) : null,
+          expectedMembers: prior.saved?.archiveMembers ?? archiveMembers(expectedBytes), actualMembers: archiveMembers(actualBytes),
+          boundary: 'Exact author data, resources and uncompressed ZIP members; ZIP timestamps are recorded separately.' }
+        persist()
+        expect(actual.project, 'Retained author project is unchanged').toEqual(expected.project)
+        expect(resources(actual.resources), 'Retained complete resources are unchanged').toEqual(resources(expected.resources))
+        expect(facts.priorIntegrity.actualMembers, 'Every retained ZIP member is unchanged').toEqual(facts.priorIntegrity.expectedMembers)
+      }
+      if (mode === 'repair') {
+        const snapshotDirectory = join(directory, 'before-repair')
+        mkdirSync(snapshotDirectory)
+        facts.beforeRepair = { preservedAt: Date.now(), originalEvidence: resolve(priorPath!), files: [] }
+        for (const sourcePath of [filename, html]) {
+          expect(existsSync(sourcePath), 'Preserve each original model deliverable before repair').toBe(true)
+          const bytes = readFileSync(sourcePath), snapshotPath = join(snapshotDirectory, basename(sourcePath))
+          writeFileSync(snapshotPath, bytes, { flag: 'wx' })
+          const digest = sha(bytes)
+          expect(sha(readFileSync(snapshotPath)), 'Original bytes preserved in immutable repair snapshot').toBe(digest)
+          expect(sha(readFileSync(sourcePath)), 'Backing up does not modify the original work').toBe(digest)
+          facts.beforeRepair.files.push({ sourcePath, snapshotPath, bytes: bytes.length, sha256: digest })
+        }
+        persist()
+      }
+    }
+    facts.runtime = await launch(model)
+    expect(facts.runtime.buildInfo.buildId).not.toBe('source-unbuilt')
+    const expectedBuild = process.env.GUOLING_NAVIGATION_EXPECTED_BUILD_ID?.trim()
+    if (expectedBuild) expect(facts.runtime.buildInfo.buildId).toBe(expectedBuild)
+    await chooseM20Workspace(app!, page!, workspace)
+    if (model) {
+      facts.modelConfiguration = await configureActualOfficeModel(page!, 'high')
+      await page!.evaluate(() => { (window as any).__navigationEvents = []
+        window.desktopAPI.execution!.subscribe(event => (window as any).__navigationEvents.push({ observedAt: Date.now(), ...event })) })
+      const assistant = page!.getByRole('region', { name: '创作助手', exact: true })
+      await assistant.getByRole('button', { name: /^权限：/ }).click()
+      await assistant.getByRole('menuitemradio', { name: /^完全访问（工作空间）/ }).click()
+      if (mode === 'repair') {
+        expect(originalParent?.input.conversationId, 'Repair must identify the original conversation before sending').toBeTruthy()
+        await open()
+        const back = page!.getByRole('button', { name: '返回工作台', exact: true })
+        if (await back.isVisible()) await back.click()
+        const space = await page!.evaluate(root => window.desktopAPI.execution!.workspace(root), workspace)
+        const original = await page!.evaluate(({ workspaceId, conversationId }) =>
+          window.desktopAPI.execution!.conversation(workspaceId, conversationId),
+        { workspaceId: space.workspace.workspaceId, conversationId: originalParent.input.conversationId })
+        expect(original, 'The original persisted conversation is recoverable; no fresh conversation fallback').toBeTruthy()
+        expect(original!.runIndex.builtinRunIds, 'The recovered conversation owns the original creation').toContain(prior.rootRunId)
+        const conversationButton = page!.getByRole('navigation', { name: '工作空间会话', exact: true })
+          .getByRole('button', { name: original!.title || '新会话', exact: true })
+        await expect(conversationButton, 'Unambiguous original conversation UI').toHaveCount(1)
+        await conversationButton.click()
+        await expect(conversationButton).toHaveAttribute('aria-current', 'page')
+        facts.repairConversation = { workspaceId: original!.workspaceId, conversationId: original!.conversationId,
+          title: original!.title, originalRunId: prior.rootRunId, selectedAt: Date.now() }
+        persist()
+      }
+      await assistant.getByRole('textbox', { name: '给果铃AI发消息', exact: true }).fill(facts.prompt)
+      if (mode === 'repair') {
+        await assistant.getByRole('textbox', { name: '给果铃AI发消息', exact: true }).blur()
+        await expect.poll(async () => {
+          const owner = await page!.evaluate(({ workspaceId, conversationId }) =>
+            window.desktopAPI.execution!.conversation(workspaceId, conversationId), facts.repairConversation)
+          return owner?.inputDraft
+        }, { message: 'The repair draft belongs to the exact original conversation before any model call' }).toBe(facts.prompt)
+      }
+      facts.submissionAttemptedAt = Date.now(); facts.submittedPrompts = 1; facts.status = 'model-running'; persist()
+      await assistant.getByRole('button', { name: '发送', exact: true }).click()
+      await expect.poll(async () => rootRunId = await page!.evaluate(excluded =>
+        (window as any).__navigationEvents.find((event: any) => event.runId && !excluded.includes(event.runId))?.runId ?? '', priorRunIds),
+        { timeout: 45000 }).not.toBe('')
+      facts.rootRunId = rootRunId; persist()
+      await expect.poll(async () => { await capture(); const run = facts.runs.find((run: any) => run.runId === rootRunId)
+        return run && terminal.has(run.status) ? run.status : null }, { timeout: 1800000, intervals: [1000, 2000] }).not.toBeNull()
+      await expect.poll(async () => { await capture()
+        return facts.runs.every((run: any) => terminal.has(run.status) && run.requests.every((request: any) => request.state !== 'sending')
+          && run.tools.every((tool: any) => !['pending', 'executing'].includes(tool.state))) && facts.jobs.every((job: any) => job.terminal)
+      }, { timeout: 60000, intervals: [500, 1000] }).toBe(true)
+      const run = facts.runs.find((run: any) => run.runId === rootRunId)
+      if (mode === 'repair') expect(run.input.conversationId, 'Necessary repair remains in its original conversation').toBe(facts.repairConversation.conversationId)
+      facts.phases[mode!] = { runId: rootRunId, createdAt: run.createdAt, endedAt: run.updatedAt, observedSettledAt: Date.now(),
+        modelWallMs: run.updatedAt - run.createdAt, treeWallMs: Math.max(...facts.runs.map((run: any) => run.updatedAt)) - run.createdAt }
+      for (const record of facts.runs) {
+        expect(record.input.selection).toMatchObject({ model: 'gpt-6-luna', parameters: { reasoning: { effort: 'high' } },
+          connection: { provider: 'openai', protocol: 'chatgpt-responses', auth: { kind: 'oauth' } } })
+        expect(record.requests.every((request: any) => !request.actualModel || /^gpt-6-luna(?:-|$)/.test(request.actualModel))).toBe(true)
+      }
+      persist(); expect(run.status, 'Original outcome retained; no automatic model retry').toBe('completed')
+    } else facts.phases.posterior = { startedAt: Date.now(), modelCalls: 0 }
+    expect(existsSync(filename), 'Actual model delivered GLX').toBe(true)
+    const id = await open(), before = await author(page!, id)
+    expect(before.project.rootIds).toHaveLength(3)
+    facts.author = { id: before.project.id, revision: before.revision, rootIds: before.project.rootIds,
+      global: before.project.global, playback: before.project.playback }
+    const candidatePath = join(directory, 'candidate.glx')
+    writeFileSync(candidatePath, createCourseProjectV10Archive({ project: before.project, resources: before.resources }))
+    facts.candidate = { path: candidatePath, sha256: sha(readFileSync(candidatePath)), revision: before.revision,
+      archiveMembers: archiveMembers(readFileSync(candidatePath)),
+      documentId: before.documentId, capturedAt: Date.now(), qualityAccepted: false }; persist()
+    await shot(editor(), 'hot-editor-entry')
+    // A clean document may already report dirty=false while a newly clicked UI
+    // save is still pending. Observe this save's owner-issued identity and terminal
+    // receipt instead of treating the pre-existing clean state as completion.
+    await app!.evaluate(({ app }, identity) => {
+      const load = process.getBuiltinModule('node:module').createRequire(app.getAppPath() + '/package.json')
+      const state: any = globalThis
+      state.__navigationSaveOff?.(); state.__navigationSaveFacts = []
+      state.__navigationSaveOff = load('./dist-electron/main/workbench/documentHost.js').documentHost().subscribeSaves((fact: any) => {
+        if (fact.documentId === identity.documentId && fact.epoch === identity.epoch) state.__navigationSaveFacts.push(fact)
+      })
+    }, { documentId: id, epoch: before.epoch })
+    const saveStartedAt = Date.now()
+    await editor().getByRole('button', { name: '保存', exact: true }).click()
+    let saveStart: any, saveReceipt: any
+    await expect.poll(async () => {
+      facts.explicitSaveEvents = await app!.evaluate(() => (globalThis as any).__navigationSaveFacts ?? [])
+      const fresh = facts.explicitSaveEvents.filter((fact: any) => fact.time >= saveStartedAt)
+      saveStart = fresh.find((fact: any) => fact.status === 'saving')
+      const failure = fresh.find((fact: any) => fact.status === 'failed' && (!saveStart || fact.saveId === saveStart.saveId))
+      persist()
+      if (failure) throw new Error('Explicit UI save failed: ' + failure.error)
+      saveReceipt = saveStart && fresh.find((fact: any) => fact.saveId === saveStart.saveId && fact.status === 'saved')
+      return saveReceipt ?? null
+    }, { timeout: 30000, message: 'This explicit UI save produces its own completed persistence receipt' }).not.toBeNull()
+    await expect.poll(async () => { const state = await author(page!, id)
+      return { dirty: state.dirty, saving: state.saving, saveError: state.saveError }
+    }).toEqual({ dirty: false, saving: false, saveError: null })
+    await app!.evaluate(() => { (globalThis as any).__navigationSaveOff?.(); (globalThis as any).__navigationSaveOff = undefined })
+    const saved = await author(page!, id), savedBytes = readFileSync(filename), disk = openCourseProjectV10Archive(new Uint8Array(savedBytes))
+    expect(saveReceipt.savedRevision).toBe(before.revision)
+    expect(saveReceipt.savedBinding?.fileVersion, 'Completed save receipt identifies actual published bytes').toBe(sha(savedBytes))
+    expect(saved.project).toEqual(before.project); expect(disk.project).toEqual(saved.project)
+    expect(resources(disk.resources)).toEqual(resources(saved.resources))
+    expect(archiveMembers(savedBytes), 'Explicit save preserves every author candidate ZIP member').toEqual(facts.candidate.archiveMembers)
+    facts.saved = { path: filename, revision: saved.revision, startedAt: saveStartedAt, finishedAt: saveReceipt.time,
+      observedCompletedAt: Date.now(), wallMs: saveReceipt.time - saveStartedAt, persistenceWallMs: saveReceipt.time - saveStart.time,
+      completionBasis: 'matching owner-issued saving/saved receipt, settled session and actual published fileVersion',
+      saveId: saveReceipt.saveId, receipt: saveReceipt, sha256: sha(savedBytes), archiveMembers: archiveMembers(savedBytes) }
+    expect(existsSync(html), 'Actual model delivered requested HTML; observer never exports or rewrites it').toBe(true)
+    facts.exportedHtml = { path: html, bytes: readFileSync(html).length, sha256: sha(readFileSync(html)) }
+    await capture(); collecting = false
+    facts.phases.save = facts.saved; persist()
+    await closeM20(app!); app = undefined
+    const posteriorStartedAt = Date.now()
+    facts.coldRuntime = await launch(false)
+    expect(facts.coldRuntime.pid).not.toBe(facts.runtime.pid)
+    expect(facts.coldRuntime.buildInfo).toEqual(facts.runtime.buildInfo)
+    await chooseM20Workspace(app!, page!, workspace)
+    const coldId = await open(), cold = await author(page!, coldId)
+    expect(cold.project).toEqual(saved.project); expect(resources(cold.resources)).toEqual(resources(saved.resources))
+    expect(cold.dirty).toBe(false); await shot(editor(), 'cold-editor-entry')
+    facts.cold = { documentId: coldId, revision: cold.revision, privateSessionOffline: true, checkedAt: Date.now() }
+    const pageErrors: string[] = []
+    const opened = app!.waitForEvent('window').then(window => {
+      window.on('pageerror', error => pageErrors.push(error.message))
+      return window
+    })
+    await app!.evaluate(async ({ BrowserWindow }, filename) => {
+      const window = new BrowserWindow({ width: 1280, height: 720, useContentSize: true, show: true,
+        webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true, partition: 'navigation-offline-' + Date.now() } })
+      window.webContents.session.webRequest.onBeforeRequest({ urls: ['http://*/*', 'https://*/*'] }, (_request, callback) => callback({ cancel: true }))
+      await window.loadFile(filename)
+    }, html)
+    exported = await opened
+    await exported.context().setOffline(true)
+    await exported.waitForLoadState('load')
+    await expect(exported.locator('#course-root')).not.toBeEmpty()
+    await expect.poll(() => visibleRoots(exported!, saved.project.rootIds)).toEqual([saved.project.rootIds[0]])
+    facts.entry = { at: Date.now(), roots: await visibleRoots(exported, saved.project.rootIds), controls: await inventory(exported) }
+    await shot(exported, 'offline-entry')
+    if (plan) {
+      facts.plan = { path: resolve(planPath!), sha256: sha(readFileSync(resolve(planPath!))), description: plan.description }
+      facts.path = { startedAt: Date.now(), steps: [], visited: [saved.project.rootIds[0]], returnedToVisitedPage: false,
+        fallbackObservations: [], fallbackObservationReuses: [] }
+      const observeFallback = async (label: string) => {
+        if (plan.requireFallbackAbsent === false) return
+        const roots = await visibleRoots(exported!, saved.project.rootIds)
+        expect(roots, 'One actual authored root owns the fallback observation').toHaveLength(1)
+        const rootId = roots[0]
+        const previous = facts.path.fallbackObservations.find((item: any) => item.rootId === rootId)
+        if (previous) {
+          const count = await exported!.locator('[data-playback-chrome="navigation"]').count()
+          facts.path.fallbackObservationReuses.push({ label, rootId, originalLabel: previous.label, observedAt: Date.now(), currentCount: count })
+          persist()
+          expect(count, 'Previously verified unchanged authored root still yields fallback').toBe(0)
+          return
+        }
+        const observation = await exported!.evaluate(({ rootIds, rootId, durationMs }) => new Promise<any>(resolve => {
+          const startedAt = Date.now(), start = performance.now(), samples: Array<{ elapsedMs: number; kind: string; count: number }> = []
+          let frames = 0, maxCount = 0, addedFallbackNodes = 0, rootChanged = false
+          const sample = (kind: string) => {
+            const count = document.querySelectorAll('[data-playback-chrome="navigation"]').length
+            maxCount = Math.max(maxCount, count)
+            const visible = [...document.querySelectorAll('[data-compiled-surface]')].filter(element =>
+              rootIds.includes(element.getAttribute('data-compiled-surface') ?? '') && element.getClientRects().length
+              && getComputedStyle(element).display !== 'none' && getComputedStyle(element).visibility !== 'hidden')
+              .map(element => element.getAttribute('data-compiled-surface'))
+            if (visible.length !== 1 || visible[0] !== rootId) rootChanged = true
+            samples.push({ elapsedMs: performance.now() - start, kind, count })
+          }
+          const observer = new MutationObserver(records => {
+            for (const record of records) for (const node of record.addedNodes) if (node instanceof Element) {
+              addedFallbackNodes += Number(node.matches('[data-playback-chrome="navigation"]')) + node.querySelectorAll('[data-playback-chrome="navigation"]').length
+            }
+            sample('mutation')
+          })
+          observer.observe(document.documentElement, { childList: true, subtree: true })
+          sample('start')
+          const frame = () => {
+            frames++; sample('animation-frame')
+            if (performance.now() - start < durationMs) { requestAnimationFrame(frame); return }
+            observer.disconnect()
+            resolve({ startedAt, finishedAt: Date.now(), requiredMs: durationMs, elapsedMs: performance.now() - start,
+              frames, sampleCount: samples.length, maxCount, addedFallbackNodes, everSawFallback: maxCount > 0 || addedFallbackNodes > 0,
+              rootChanged, samples })
+          }
+          requestAnimationFrame(frame)
+        }), { rootIds: saved.project.rootIds, rootId, durationMs: 2200 })
+        facts.path.fallbackObservations.push({ label, rootId, ...observation })
+        persist() // Preserve the full observation before any absence assertion can fail.
+        expect(observation.elapsedMs, 'Observe beyond the default two-second registration grace').toBeGreaterThanOrEqual(2200)
+        expect(observation.frames, 'Continuous browser frame observation').toBeGreaterThan(1)
+        expect(observation.rootChanged, 'Observation remains attributed to the same authored root').toBe(false)
+        expect(observation.everSawFallback, 'Complete authored navigation yields fallback for the whole observation').toBe(false)
+        expect(observation.maxCount).toBe(0)
+      }
+      await observeFallback('entry-before-actions')
+      for (const [index, step] of plan.steps.entries()) {
+        const beforeRoots = await visibleRoots(exported, saved.project.rootIds), startedAt = Date.now()
+        if (step.action) {
+          if (!step.target) throw new Error('Action requires an observed authored target')
+          const target = await need(exported, step.target)
+          if (step.action === 'click') await target.click()
+          else if (step.action === 'fill') await target.fill(step.value ?? '')
+          else if (step.action === 'select') await target.selectOption(step.value ?? '')
+          else if (step.action === 'check') await target.check()
+          else await target.uncheck()
+        }
+        if (step.expectRootIndex !== undefined) {
+          const expected = saved.project.rootIds[step.expectRootIndex]
+          expect(expected, 'Expected actual root index').toBeTruthy()
+          await expect.poll(() => visibleRoots(exported!, saved.project.rootIds)).toEqual([expected])
+        }
+        for (const text of step.expectText ?? []) await need(exported, { text })
+        if (step.expectTarget) await need(exported, step.expectTarget)
+        await observeFallback('step-' + (index + 1) + ': ' + step.label)
+        const afterRoots = await visibleRoots(exported, saved.project.rootIds)
+        if (afterRoots[0] !== beforeRoots[0] && facts.path.visited.includes(afterRoots[0])) facts.path.returnedToVisitedPage = true
+        for (const root of afterRoots) if (!facts.path.visited.includes(root)) facts.path.visited.push(root)
+        const controls = await inventory(exported)
+        facts.path.steps.push({ ...step, startedAt, finishedAt: Date.now(), beforeRoots, afterRoots, controls })
+        await shot(exported, 'offline-step-' + String(index + 1).padStart(2, '0')); persist()
+      }
+      expect(new Set(facts.path.visited)).toEqual(new Set(saved.project.rootIds))
+      expect(facts.path.returnedToVisitedPage, 'Authored return path exercised').toBe(true)
+      facts.path.finishedAt = Date.now(); facts.path.wallMs = facts.path.finishedAt - facts.path.startedAt
+      facts.status = 'authored-path-save-cold-offline-passed-visual-review-pending'
+    } else facts.status = 'saved-cold-export-entry-observed-authored-path-pending'
+    facts.offline = { privateElectronHttpAndHttpsBlocked: true, chromiumOffline: true, hostNetworkDisabled: false, pageErrors }
+    expect(pageErrors).toEqual([])
+    const finalBytes = readFileSync(filename), finalArchive = openCourseProjectV10Archive(new Uint8Array(finalBytes))
+    facts.finalDiskIntegrity = { savedSha256: facts.saved.sha256, currentSha256: sha(finalBytes),
+      archiveByteIdentical: facts.saved.sha256 === sha(finalBytes), savedMembers: facts.saved.archiveMembers,
+      currentMembers: archiveMembers(finalBytes), boundary: 'Complete project/resources and every uncompressed ZIP member must remain identical; archive envelope identity is a separate recorded fact.' }
+    persist()
+    expect(finalArchive.project, 'Posterior leaves the complete author project unchanged').toEqual(saved.project)
+    expect(resources(finalArchive.resources), 'Posterior leaves every author resource unchanged').toEqual(resources(saved.resources))
+    expect(facts.finalDiskIntegrity.currentMembers, 'Posterior leaves every ZIP member unchanged').toEqual(facts.saved.archiveMembers)
+    expect(sha(readFileSync(html)), 'Posterior leaves delivered HTML unchanged').toBe(facts.exportedHtml.sha256)
+    facts.phases.posterior = { ...(facts.phases.posterior ?? {}), coldExportStartedAt: posteriorStartedAt,
+      finishedAt: Date.now(), coldExportWallMs: Date.now() - posteriorStartedAt, modelCalls: 0 }
+    persist()
+  } catch (error) {
+    facts.status = 'failed'; facts.failure = error instanceof Error ? error.stack ?? error.message : String(error)
+    await capture().catch(() => undefined)
+    if (page && !page.isClosed()) await shot(page, 'failure-editor').catch(() => undefined)
+    if (exported && !exported.isClosed()) {
+      facts.failedControls = await inventory(exported).catch(() => [])
+      await shot(exported, 'failure-offline').catch(() => undefined)
+    }
+    if (rootRunId && facts.runs.some((run: any) => run.runId === rootRunId && !terminal.has(run.status))) {
+      facts.cleanupStop = { runId: rootRunId, requestedAt: Date.now(), reason: 'Observer failed; stop owned run, retain outcome, never replay' }
+      await page?.evaluate(id => window.desktopAPI.execution!.stop(id), rootRunId).catch(() => undefined)
+      await capture().catch(() => undefined)
+    }
+    throw error
+  } finally {
+    await capture().catch(() => undefined)
+    facts.finishedAt = Date.now(); facts.assertionFailures = info.errors.map(error => error.message ?? String(error)); persist()
+    if (exported) await exported.close().catch(() => undefined)
+    if (app) await closeM20(app)
+    await info.attach('navigation creation evidence', { path: evidence, contentType: 'application/json' })
+  }
+})

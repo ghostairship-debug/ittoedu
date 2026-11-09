@@ -11,10 +11,12 @@ vi.mock('../../src/player/componentPlatform/publishedPlayer', () => ({
     const location = options.initialSurfaceId
     observed.order.push(`mount:${location}`)
     return { navigation: { read: () => ({ locationId: location }), currentStateId: () => options.initialStateId },
+      runtime: { runtimeDiagnostics: () => [] },
       dispose: async () => { observed.order.push(`dispose:${location}`) } }
   }),
 }))
-import { renderObservationSnapshot } from '../../src/renderer/authoring/generation/observationWorker'
+import { renderObservationSnapshot, type ObservationWorkerResult } from '../../src/renderer/authoring/generation/observationWorker'
+import type { TeacherControllerAction } from '../../src/shared/contracts/component-platform/teacherController'
 
 it('disposes the previous noninteractive Player before remounting each requested output target', async () => {
   const published = createTestPublishedFromLegacy({ schemaVersion: 3, id: 'reset-course', title: 'Reset', definitions: {}, instances: {}, assets: {},
@@ -33,4 +35,28 @@ it('disposes the previous noninteractive Player before remounting each requested
   expect(observed.prepare.mock.calls.map(([input]) => [input.surfaceId, input.instanceId, input.spatialFrameId, input.staticExport])).toEqual([
     ['first', 'local-object', undefined, true], ['second', undefined, 'camera', true],
   ])
+})
+
+it('reports current mounted author-navigation gaps and clears them after real binding facts change', async () => {
+  const published = createTestPublishedFromLegacy({ schemaVersion: 3, id: 'navigation-course', title: 'Navigation', definitions: {}, instances: {}, assets: {},
+    surfaces: [{ id: 'first', kind: 'slide', title: 'First', childIds: [] }, { id: 'second', kind: 'slide', title: 'Second', childIds: [] }],
+    global: { underlay: [], overlay: [] } })
+  let actions: TeacherControllerAction[] = []
+  observed.mounts.mockImplementationOnce(async () => ({
+    navigation: { read: () => ({ locationId: 'first', interactive: true, scenes: [{ id: 'first', name: 'First' }, { id: 'second', name: 'Second' }],
+      progress: { sceneIndex: 0, sceneCount: 2, sceneName: 'First', stepIndex: 0, stepCount: 1, stepName: '' } }),
+      readControls: () => ({ actions }), currentStateId: () => null },
+    runtime: { runtimeDiagnostics: () => [], readPresenterCommands: () => [] }, waitForCaptureReady: async () => {}, dispose: async () => {},
+  }))
+  const before = await renderObservationSnapshot({ published, locationId: 'first', interactive: true })
+  expect(before.diagnostics).toEqual([expect.stringContaining('正式作者导航覆盖')])
+  const read = Reflect.get(window, '__COURSEWARE_OBSERVATION_READ__') as () => Promise<ObservationWorkerResult>
+  // A visible conditional/disabled control still registers its legitimate action.
+  actions = [{ type: 'scene.next' }]
+  expect((await read()).diagnostics).toEqual([])
+  actions = []
+  expect((await read()).diagnostics).toHaveLength(1)
+  published.playback = { controls: 'none', keyboardNavigation: false, presenter: { enabled: true, strategy: 'scene-navigation', additionalBindings: [] },
+    hostNavigation: 'intentionally-hidden' }
+  expect((await read()).diagnostics).toEqual([])
 })

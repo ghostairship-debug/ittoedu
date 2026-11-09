@@ -84,7 +84,7 @@ const authoredNavigation = `export function mount({root,scope,teacherController:
 }`
 
 it('uses real authored bindings without extra chrome and restores only genuinely missing navigation independently of playback config', async () => {
-  const output = 'output/repair-visual-interactive-20261015/run-db19oE/navigation'
+  const output = 'output/navigation-repair-20261109/presentation-' + new Date().toISOString().replace(/[:.]/g, '-')
   await mkdir(output, { recursive: true })
   const project = createBlankCourseProjectV10('内容导航')
   setRootContainers(project, [{ id: 'observe', kind: 'slide', title: '观察', childIds: [], designSize: { width: 1280, height: 720 },
@@ -100,7 +100,7 @@ it('uses real authored bindings without extra chrome and restores only genuinely
   expect(artifact.diagnostics).toEqual([])
   const bundle = await build({ stdin: { contents: "export {mountCompiledCourse} from './src/player/componentPlatform/compiledPlayer'", resolveDir: process.cwd(), loader: 'ts' },
     bundle: true, write: false, format: 'iife', globalName: 'NavigationPresentation', platform: 'browser', target: 'es2022' })
-  const browser = await chromium.launch({ headless: true }), errors: string[] = [], network: string[] = [], actual: Record<string, unknown> = {}
+  const browser = await chromium.launch({ headless: true, channel: process.env.GUOLING_TEST_BROWSER_CHANNEL || undefined }), errors: string[] = [], network: string[] = [], actual: Record<string, unknown> = {}
   try {
     const page = await browser.newPage({ viewport: { width: 1280, height: 720 } })
     page.on('pageerror', error => errors.push(error.message))
@@ -155,13 +155,15 @@ it('uses real authored bindings without extra chrome and restores only genuinely
     await expect.poll(()=>fallback.isVisible(),{timeout:5000}).toBe(true)
     expect(await fallback.locator('button').count()).toBe(1)
     await fallback.getByRole('button', { name: '展开全局控制台', exact: true }).click()
+    const fallbackElement = await fallback.elementHandle()
+    if (!fallbackElement) throw new Error('Expected mounted fallback before navigation')
     await fallback.getByRole('button', { name: '下一步', exact: true }).click()
     await expect.poll(async () => (await read()).progress?.stepIndex).toBe(1)
     await fallback.getByRole('button', { name: '下一步', exact: true }).click()
     await expect.poll(async () => (await read()).locationId).toBe('verify')
     actual.legacy = { snapshot: await read(), chrome: 1 }
-    await expect.poll(()=>fallback.getByRole('button', { name: '展开全局控制台', exact: true }).isVisible(),{timeout:5000}).toBe(true)
-    await fallback.getByRole('button', { name: '展开全局控制台', exact: true }).click()
+    expect(await page.evaluate(element => element === document.querySelector('[data-playback-chrome="navigation"]'), fallbackElement)).toBe(true)
+    expect(await fallback.getByRole('button', { name: '收起全局控制台', exact: true }).isVisible()).toBe(true)
     expect(await fallback.getByRole('button', { name: '下一步', exact: true }).count()===0 || await fallback.getByRole('button', { name: '下一步', exact: true }).isDisabled()).toBe(true)
     actual.reports = await page.evaluate(() => window.navigationPresentationReports ?? [])
     expect(actual.reports).toEqual([])

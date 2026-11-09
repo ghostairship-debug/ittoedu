@@ -561,6 +561,9 @@ test('Creation parallel followup 20261108: selected actual route', async ({}, in
     businessBrief: prior?.businessBrief ?? parallelFollowupBusinessBrief, prompt: retainedPath ? null : prior ? repairPrompt : parallelFollowupPrompt(route),
     model: retainedPath ? null : 'gpt-6-luna', effort: retainedPath ? null : 'high', nativeConcurrency: retainedPath ? null : 'owner-snapshot',
     automaticRetry: false, submittedPrompts: 0, startedAt: Date.now(), runs: [], jobs: [], events: [], candidates: [], screenshots: [], errors: [],
+    acceptanceScope: { checks: ['content', 'experiment-interaction', 'save', 'cold-reopen'],
+      authorNavigation: { status: 'not-verified', reason: 'Page changes use editor tabs; authored entry, progression, choice and return paths are not exercised.' },
+      fullDelivery: 'not-established' },
     independentAcceptance: { T1: null, T3: null, visual: 'pending independent screenshot review',
       rule: 'Only an independently accepted exact candidate supplies its observed appearance time; run.end is never quality acceptance.' } }
   if (scopedComparison) facts.appearanceSamples = []
@@ -721,6 +724,7 @@ test('Creation parallel followup 20261108: selected actual route', async ({}, in
     const id = await editor().getAttribute('data-document-id'); expect(id).toBeTruthy(); return id!
   }
   const go = async (id: string) => {
+    // Locate content for its behavior checks; editor tabs do not verify an authored navigation path.
     const button = editor().getByTestId('bottom-scene-' + id).locator('.bottom-scene-card__main')
     await button.click(); await expect(button).toHaveAttribute('aria-current', 'page')
   }
@@ -854,9 +858,9 @@ test('Creation parallel followup 20261108: selected actual route', async ({}, in
       persist()
       expect(facts.scopedProduction.checks, 'formal page collaboration is a separate measured route contract after identical quality/save/cold checks')
         .toEqual(Object.fromEntries(Object.keys(facts.scopedProduction.checks).map(key => [key, true])))
-      facts.routeAdherence.status = 'formal-scoped-production-evidenced-quality-mechanical-pass-visual-pending'
+      facts.routeAdherence.status = 'formal-scoped-production-evidenced-content-mechanical-pass-author-navigation-and-visual-pending'
     }
-    facts.status = 'same-quality-mechanical-pass-visual-and-collaboration-audit-pending'; facts.phase = 'complete'
+    facts.status = 'content-interaction-save-cold-pass-author-navigation-visual-and-collaboration-audit-pending'; facts.phase = 'complete'
     if (retainedPath) facts.timing.posteriorToMechanicalAcceptanceMs = facts.coldMechanicalPassedAt - facts.posteriorStartedAt
     else facts.timing.submissionToMechanicalAcceptanceMs = facts.coldMechanicalPassedAt - facts.submissionStartedAt
   } catch (error) {

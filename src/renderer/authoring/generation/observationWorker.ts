@@ -4,6 +4,8 @@ import { mountPublishedCourseV3 } from '../../../player/componentPlatform/publis
 import { prepareComponentOutputRegion } from '../../../player/componentPlatform/outputCapture'
 import { installBundledFontFaces } from '../../../shared/fonts/installBundledFontFaces'
 import { installedBundledFontFaceCss } from '../../../shared/fonts/installedBundledFontFaceCss'
+import { missingNavigationControls } from '../../../player/behaviors/navigation/navigationControls'
+import { hostNavigationExplicitlyHidden } from '../../../shared/contracts/playback-v1'
 
 export interface ObservationWorkerInput {
   published: PublishedCourseV3
@@ -54,10 +56,17 @@ async function readInteractiveObservation(): Promise<ObservationWorkerResult> {
   if (!interactive) throw new Error('课件运行观察尚未建立')
   const { input, player, root, diagnostics } = interactive
   await player.waitForCaptureReady(root)
-  const locationId = player.navigation.read().locationId
+  const state = player.navigation.read(), locationId = state.locationId
   if (!locationId) throw new Error('课件运行位置不存在')
+  const missing = hostNavigationExplicitlyHidden(input.published.playback) || state.interactive === false ? []
+    : missingNavigationControls(state, player.navigation.readControls(), input.published.playback?.presenter.strategy === 'authored-command'
+      ? player.runtime.readPresenterCommands() : undefined)
+  // Recompute from the current mounted owner; do not retain a warning after
+  // late author registration, or turn host coverage into a content completion gate.
+  const navigationDiagnostics = missing.length
+    ? ['当前页未观察到完整的正式作者导航覆盖；宿主兜底不代表作品主要使用路径已完成。按内容设计并实际验证必要的进入、推进及返回，不要求固定按钮或目录。'] : []
   return { locationId, stateId: player.navigation.currentStateId(),
-    structure: observationStructure(input.published, locationId), diagnostics: [...diagnostics], runtimeDiagnostics: player.runtime.runtimeDiagnostics() }
+    structure: observationStructure(input.published, locationId), diagnostics: [...diagnostics, ...navigationDiagnostics], runtimeDiagnostics: player.runtime.runtimeDiagnostics() }
 }
 
 async function selectInteractiveObservation(locationId: string, stateId: string | null,

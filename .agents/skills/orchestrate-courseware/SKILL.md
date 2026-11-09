@@ -7,12 +7,14 @@ description: 使用果铃正式工程创建和续写可编辑作品；说明内�
 
 本入口说明果铃能力及使用边界。需要策划、视觉、素材、互动或质量判断时，按需读取[创作方法](references/creation-method.md)及其中所需参考；不先通读全部资料。已有成熟策划直接采用，工具参数以宿主当前发现结果为准。
 
+新作把使用路径与内容一起设计：按实际用途提供可发现的进入、继续、选择及必要返回，让导航与主题、构图和主要动作相协调。可用自然滚动、内容动作、标签或翻页，不固定每页按钮、统一底栏、闯关模板或完整教师台；保留用户明确要求、人工添加及已有作品的合法导航和控制台。自定义作者控件用 `bindControl(element, action)` 同时接通点击与导航覆盖事实；程序化动作仍可用 `execute(action)`，执行本身不代表已有导航控件。跨页使用正式导航，接线细节按需读[导航与控制](references/teacher-controller.md)。
+
 共同构图可用整段HTML/CSS交 `project.apply {path,intent:"insert",content}` 一次测量装配，软件生成各对象frame和身份。普通标题可用h1/h2测量；必须为原生的标题可用nativeType:"text"及inputs:{text,appearance?:{fontSize,bold,color}}，避免不等价CSS字体导致保留Web。原生文字、表格、图表和独立选择题用有CSS尺寸的 `<guoling-native>` 数据块，JSON为 `{nativeType:"text"或"table"或"chart"或"choice",inputs:{text:…或table:…或chart:…或choice:…}}`，JSON放在标签正文、application/json脚本或data-native属性中；选择题评分选项明确correct:true。与object.insert同一业务输入，得到可分别编辑的对象，不逐对象手算坐标。实际组合例见[工程文件](../workbench-usage/references/project-files.md#共同排版的原生组合)。局部程序可放同目录iframe/srcdoc，或用operations同批表达。外层可执行脚本会使共同范围整体保源，普通Next用正式对象的 `click:{action:"scene.next"}`。按需见[实际装配入口](references/material-assembly.md)。具有共同排版关系的局部可用 `data-gl-layout="stage"` 声明软件适配，示意和限制见[局部布局](references/web-composition-examples.md)；不声明的内容仍正常采用。
 
 写回执保提交、路径、版本和诊断，完整正文与资源留在原 owner；只有实际交付的短软件入口可有 `content/complete:true`。大查询按回执 `nextOffset` 或原来源继续，`full:true` 超本轮容量时仍会分页，不表示已看过完整文件。媒体沿成果 `source` 或同目录资源采用，无需搬音频 Base64。
 
 模型负责内容、构图、视觉、操作反馈与所需局部程序；软件负责身份、正式目标、资源、测量装配、事务、History及保存。从第一个正式片段起沿同一工程推进，人和AI读取当前内容、数据及源码，保留人工位置和修改。新建或明确重做的自由范围可用普通HTML/CSS整体表达构图，由现工程入口测量并装配可保真独立内容，不要求逐对象手写坐标或维护身份。局部内容可随采用传入设计区域，软件把区域尺寸用于测量视口、位置交给正式frame；已有对象续改保留当前外框。共享计算、控制和排版关系的局部实验保合理整体，独立讲解和素材不被脚本吞并；复杂表达不为可抽取而降级。分素材可批量生成与装配，子任务返回的成果来源可直接采用并由软件收齐依赖；首段入工程后续改当前工程内容，不另写整课HTML反复重导覆盖。
 
-普通修改通过当前正式目标及事务提交，保留范围外内容、人工布局和已有资源；不覆盖外部整作再重导。读取当前稿，不要求先保存来同步人工与 AI 上下文。首次生成文件沿宿主既有初次保存流程，后续落盘按用户要求与实际回执；恢复稿、GLX 保存和 HTML 导出分别说明，不能相互替代。用户要求保存重开、预览或离线交付时，沿相应真实入口验证承诺的编辑和交付能力。按需见共享[工程文件](../workbench-usage/references/project-files.md)、[运行与观察](../workbench-usage/references/observation.md)与[文件及保存](../workbench-usage/references/files-and-delivery.md)。
+普通修改通过当前正式目标及事务提交，保留范围外内容、人工布局和已有资源；不覆盖外部整作再重导。读取当前稿，不要求先保存来同步人工与 AI 上下文。首次生成文件沿宿主既有初次保存流程，后续落盘按用户要求与实际回执；恢复稿、GLX 保存和 HTML 导出分别说明，不能相互替代。用户要求保存重开、预览或离线交付时，沿相应真实入口验证承诺的编辑和交付能力；导出验收从作品实际入口走通作者设计的主要路径，编辑器页签或软件兜底能翻页不能作为作者导航完成的证据。按需见共享[工程文件](../workbench-usage/references/project-files.md)、[运行与观察](../workbench-usage/references/observation.md)与[文件及保存](../workbench-usage/references/files-and-delivery.md)。
 
 续作读当前有关对象及资源，内容程序优先改实际 `.content.html`／`.data.json`，复用成熟实现的更新与清理。只有需要宿主端口或改变实现时才读 `.view.*`／`.source/…`；短入口保留真实 import、`...implementation` 和原 `mount` 返回的实例，不为普通正文、样式或脚本重写完整 API5 实现。已知源文短改用已有 `project.apply.edits`，不为改一句话重抄长源码。普通短修改走 `edit-content`，已有第三方HTML保真导入走 `build-courseware-project`。完整局部机制参考见[表达范例](references/web-composition-examples.md)，用于理解操作、反馈与构图，不是所有作品必套模板。

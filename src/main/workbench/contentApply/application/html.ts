@@ -392,5 +392,9 @@ export function preserveHtmlOuterStyle(previous: string, next: string): string {
     if (head && newHead) for (const node of newHead.childNodes) { node.parentNode = head; head.childNodes.push(node) }
     return serialize(oldDocument)
   }
-  return body.childNodes.map(node => isElement(node) ? serializeOuter(node) : node.nodeName === '#text' ? escape((node as DefaultTreeAdapterTypes.TextNode).value) : '').join('')
+  // parse() moves leading fragment styles and resource declarations into head.
+  // Keep both parts without promoting a local edit to a full document.
+  const head = nextDocument.childNodes.find(isElement)?.childNodes
+    .find((node): node is Element => isElement(node) && node.tagName === 'head')
+  return (head ? serialize(head) : '') + serialize(body)
 }

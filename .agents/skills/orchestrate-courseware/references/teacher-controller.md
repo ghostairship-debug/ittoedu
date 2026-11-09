@@ -26,8 +26,20 @@
 
 先用 `project.list` 找到目标实例主 `.view.js/.view.ts` 或 workspace 入口，再以 `project.apply {path:实际主入口,intent:"enhance",content:增强模块}` 提交。软件保留原内容、几何和实现，回执返回可继续局改的 `enhancementPath`。已有增强模块后续用普通 `content/edits` 更新该实际路径，不反复包一层完整组件。
 
+增强同样用 `teacherController.bindControl` 绑定实际导航控件；不要再为同一控件另绑一次 `listen → execute`。以下节点已由本地内容渲染；`findLocal` 只查当前根内的普通 DOM 和开放 Shadow DOM，不跨 iframe 或关闭的 Shadow DOM。自建控件可直接保留元素引用；跨边界内容沿自己的实际实现接线，不把外层猜到的节点交给当前端口。
+
 ```js
 export default ({ root, scope, listen, observe, bindings, teacherController }) => {
+  const findLocal = selector => {
+    const roots = root ? [root] : [];
+    for (const current of roots) {
+      const found = current.matches?.(selector) ? current : current.querySelector(selector);
+      if (found) return found;
+      for (const node of [current, ...current.querySelectorAll('*')])
+        if (node.shadowRoot) roots.push(node.shadowRoot);
+    }
+    return null;
+  };
   // 此例的实例已声明 complete 状态别名；导航守卫使用同一个正式标量。
   listen('click', '[data-run]', () => {
     const result = { choice: 'sample-a', measured: 24 };
@@ -36,15 +48,16 @@ export default ({ root, scope, listen, observe, bindings, teacherController }) =
   });
   // 同一次 render 消费首次值与后续值，不另维护结果副本。
   observe('experiment.result', result => {
-    const output = root.querySelector('[data-result]');
+    const output = findLocal('[data-result]');
     if (output) output.textContent = result ? String(result.measured) : '等待实验';
   });
-  listen('click', '[data-next]', () =>
-    teacherController?.execute({ type: 'scene.next' }, scope.signal));
+  const next = findLocal('[data-next]');
+  if (next && teacherController?.bindControl)
+    scope.cleanup(teacherController.bindControl(next, { type: 'scene.next' }));
 };
 ```
 
-`listen` 在稳定局部根上委托事件，支持经过该根的开放 Shadow DOM 组合事件；不会穿越关闭的 Shadow DOM 或凭空产生未组合事件。`observe(key,render)` 包含首次渲染和后续订阅；`bindings.get/set/observe` 使用当前实例已声明别名。这些监听、订阅与 `scope.cleanup` 随更新/销毁清理，不需要手写第二套生命周期包装。动态替换的输出节点可在 render 中重新查询。
+`listen` 在稳定局部根上委托事件，支持经过该根的开放 Shadow DOM 组合事件；不会穿越关闭的 Shadow DOM 或凭空产生未组合事件。`observe(key,render)` 包含首次渲染和后续订阅；`bindings.get/set/observe` 使用当前实例已声明别名。这些监听、订阅与 `scope.cleanup` 随更新/销毁清理，不需要手写第二套生命周期包装。动态替换的输出节点可在 render 中重新查询；增强自己替换导航节点时，先取消旧绑定，再绑定新节点。`execute` 仍用于程序化动作，其调用不登记可见控件。
 
 运行中的 JSON 结果沿 `scope.state` 共享，影响正式导航守卫的完成字段用声明状态/别名；两者都由既有课程运行 owner 管理，不读另页 DOM 或猜全局变量。共享常量和计算逻辑用同一个 Source 依赖引用；实际引用入口由工程回执给出。持续存档另见[本设备学习进度](learning-progress.md)，不能把共享运行状态的存在当作关闭后已保存。
 
@@ -57,6 +70,7 @@ export default ({ root, scope, listen, observe, bindings, teacherController }) =
 | `readLocation()` | 返回当前正式位置的 `string \| null`，不是包含 `sceneId` 的对象；与 `read().scenes` 及其真实 `targets` 对应，不从字符串猜内部字段 |
 | `subscribe(render)` | 状态变化时刷新；返回取消订阅函数，销毁时调用 |
 | `canExecute(action)` | 按当前状态决定按钮可用性 |
+| `bindControl(element, action)` | 为当前组件的实际控件绑定点击与可见导航覆盖，返回取消函数；增强用 `scope.cleanup` 接管本次绑定 |
 | `execute(action, signal?)` | 执行正式动作，返回 `Promise<boolean>`；可用 `AbortSignal` 取消本次请求 |
 | `setCollapsed(value)` | 设置当前绑定实例的会话收展；自定义界面按 `read().collapsed` 呈现 |
 | `moveBy(dx,dy)` | 调整当前绑定界面的会话位移，宿主换算坐标；不写正式 frame、不移动其他实例 |

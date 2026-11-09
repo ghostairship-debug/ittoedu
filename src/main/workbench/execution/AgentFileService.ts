@@ -592,7 +592,7 @@ export class AgentFileService implements AgentFilePort {
       openError: '文件已创建，但暂时无法打开；请检查目录后用 file.open 重试' } }
     const course = snapshot.model.kind === 'course-v10' ? { surfaceCount: componentSurfaces(snapshot.model.project).length,
       surfaces: componentSurfaces(snapshot.model.project).map(surface => ({ title: surface.title, kind: surface.kind, childCount: surface.childIds.length })),
-      note: '这些页面已在新建工程内；用 project.list/read 接续其实际内容，已有空白页可以命名和填入框架。教师控制台由宿主管理。' } : undefined
+      note: '这些页面已在新建工程内；用 project.list/read 接续其实际内容，已有空白页可以命名和填入框架。作品导航随内容设计；宿主控制台只提供缺失时的兜底，不代替作者使用路径。' } : undefined
     return { data: { operation: receipt, path: created.targetPath, homeMissingFallback: fallback, documentId: snapshot.documentId,
       ...(course ? { course } : {}) }, opened: {
       documentId: snapshot.documentId, kind: snapshot.model.kind, name: created.targetPath,
