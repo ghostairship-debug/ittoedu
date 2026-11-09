@@ -31,6 +31,10 @@ extraResources:
     to: reference-library
     filter:
       - creative-reference/README.md
+      - docs/creative-production/README.md
+      - docs/creative-production/METHODOLOGY-2026-10-20.md
+      - output/audit-remediation-20261027/benchmark/brief-story.md
+      - output/audit-remediation-20261027/benchmark/brief-market.md
       - docs/creative-production/works/sound-shapes/README.md
       - docs/creative-production/works/sound-shapes/DELIVERY.json
       - docs/creative-production/works/sound-shapes/听见形状.glx

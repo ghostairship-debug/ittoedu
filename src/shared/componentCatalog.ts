@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import type { ComponentLibraryEntry, ComponentLibraryUsage } from './contracts/component-platform/library'
 
 export const COMPONENT_CATALOG_VERSION = 1 as const
 
@@ -60,6 +61,19 @@ export interface ComponentCatalogSourceSnapshot {
 }
 
 export interface AvailableComponentCatalogPackage extends ComponentCatalogPackage {
+  /** Rebuilt from the current archive, never persisted as a second catalog contract. */
+  library?: {
+    kind: 'objects' | 'page' | 'structure'
+    usage?: ComponentLibraryUsage
+    inputs: NonNullable<ComponentLibraryEntry['inputs']>
+    counts: {
+      objects: number
+      definitions: number
+      assets: number
+      /** Files in resources.components; inline Source/HTML data can still be editable when zero. */
+      sourceFiles: number
+    }
+  }
   /** Source location is independent from the trust required for automatic agent use. */
   sourceKind?: 'built-in' | 'personal' | 'external'
   sourceId: string

@@ -39,7 +39,8 @@ export interface AssetSearchResult {
 }
 const trustRank: Record<ComponentCatalogTrust, number> = { 'built-in': 3, trusted: 2, prompt: 1 }
 const usablePackages = (snapshot: ComponentLibrarySnapshot) => snapshot.packages.filter(entry => entry.componentSchemaVersion === 2 && entry.runtimeApiVersion === 5 && entry.quality !== 'deprecated')
-const newer = (left: AvailableComponentCatalogPackage, right: AvailableComponentCatalogPackage) => compareVersions(left.version, right.version) || trustRank[left.sourceTrust] - trustRank[right.sourceTrust]
+const newer = (left: AvailableComponentCatalogPackage, right: AvailableComponentCatalogPackage) => Number(left.sourceTrust !== 'prompt') - Number(right.sourceTrust !== 'prompt')
+  || compareVersions(left.version, right.version) || trustRank[left.sourceTrust] - trustRank[right.sourceTrust]
 
 /** Discover the same current API 5 entries offered by the component panel. */
 export function searchComponentLibrary(snapshot: ComponentLibrarySnapshot, query: string, limit: number): AssetSearchResult {
@@ -60,7 +61,7 @@ export function searchComponentLibrary(snapshot: ComponentLibrarySnapshot, query
   return { status: 'results', query, candidates, entries, libraryEntries: current.size,
     ...(snapshot.issues.length ? { unreadable: snapshot.issues.length } : {}),
     ...(snapshot.htmlComponents?.length ? { note: '目录内的旧 HTML 条目未列为 Component API 5 可插入条目；原文件保留。' } : {}),
-    ...(candidates.length ? {} : { hint: '资产库中没有匹配的条目；可换用更通用的词，或按需新建组件' }) }
+    ...(candidates.length ? {} : { hint: '资产库中没有匹配的条目；可直接使用现有基础能力或原创' }) }
 }
 export type LibraryComponentFiles =
   | { status: 'ready'; packageId: string; version: string; name: string; entry: ComponentLibraryEntry }

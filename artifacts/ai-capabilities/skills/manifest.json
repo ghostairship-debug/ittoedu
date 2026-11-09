@@ -20,7 +20,7 @@
         "skills/orchestrate-courseware/references/web-composition-examples.md",
         "skills/orchestrate-courseware/scripts/assemble-html.mjs"
       ],
-      "version": "cecaded9ad74597181d562b0106b113eddab0a4bb4746bd55ed6d956d2a4a786"
+      "version": "a2fca41bd0ca13df5334cc811fcb99a5ba0d51ea693ded9f72ec267295f64a23"
     },
     {
       "description": "将已有第三方或外来 HTML 保真导入可编辑课件；适用于 HTML 转课件，不承担新课创作与已有工程续改。",
@@ -81,7 +81,7 @@
         "skills/workbench-usage/references/selection-and-editing.md",
         "skills/workbench-usage/references/sources-and-continuation.md"
       ],
-      "version": "edf1d2218f10b8cd0022696966ba7795be9833583ded55606b43b7364b121c62"
+      "version": "d96b76933a50336f2f2d0c4db52ec8a5030da08edca5f494104bd6f13a891a4f"
     }
   ]
 }

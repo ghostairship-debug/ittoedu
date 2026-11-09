@@ -1032,17 +1032,29 @@ export class HostToolCoordinator {
     this.builtInRun(runId)
     return resource
   }
-  async assetSearch(runId: string, input: { query: string; limit?: number } | { packageId: string; version?: string; sourceId?: string }): Promise<ToolResult> {
+  async assetSearch(runId: string, input: { query: string; limit?: number } | { packageId: string; version?: string; sourceId?: string; detail?: 'summary' | 'full' }): Promise<ToolResult> {
     const run = this.serviceRun(runId)
     if ('query' in input) {
       const directory = this.services.assetLibrary && run.grant.fileAccess
         ? await this.services.assetLibrary.search({ runId, ...input }) : undefined
       const result = directory && typeof directory === 'object' && !Array.isArray(directory) ? directory as Record<string, unknown> : {}
       const catalog = Array.isArray(result.entries) ? result.entries as ComponentDiscoveryEntry[] : []
-      const entries = searchDiscoveryEntries([...BUILTIN_DISCOVERY_ENTRIES, ...createRecipeDiscoveryEntries(RECIPE_CATALOG),
-        ...builtInWorkAssetMetadata().map(createWorkAssetDiscoveryEntry), ...(await this.authority.projectDiscovery?.(runId) ?? []), ...catalog], input.query, input.limit ?? 8)
-      return { kind: 'read', data: { status: 'results', query: input.query, candidates: [], libraryEntries: 0, ...result, entries,
-        ...(entries.length ? { hint: undefined } : {}),
+      const matches = searchDiscoveryEntries([...BUILTIN_DISCOVERY_ENTRIES, ...createRecipeDiscoveryEntries(RECIPE_CATALOG),
+        ...builtInWorkAssetMetadata().map(createWorkAssetDiscoveryEntry), ...(await this.authority.projectDiscovery?.(runId) ?? []), ...catalog], input.query, input.limit ?? 3,
+        { precise: true, preferBuiltins: true })
+      // A direct native action needs no second page/template suggestion. Explicit limits still allow inspection.
+      const selected = input.limit === undefined && matches[0]?.source.kind === 'builtin' ? matches.slice(0, 1) : matches
+      const entries = selected.map(({ aliases: _aliases, preview: _preview, ...entry }) => entry)
+      // Compatibility locators follow the final shortlist; never expose a second independently ranked candidate stream.
+      const directoryCandidates = Array.isArray(result.candidates) ? result.candidates as Array<Record<string, unknown>> : []
+      const candidates = selected.flatMap(entry => {
+        if (entry.source.kind !== 'catalog') return []
+        const input = entry.action.input
+        const candidate = directoryCandidates.find(value => value.packageId === input?.packageId && value.version === input?.version && value.sourceId === input?.sourceId)
+        return candidate ? [{ packageId: candidate.packageId, version: candidate.version, sourceId: candidate.sourceId, removable: candidate.removable }] : []
+      })
+      return { kind: 'read', data: { status: 'results', query: input.query, libraryEntries: 0, ...result, candidates, entries,
+        hint: entries.length ? undefined : '没有确定匹配；直接使用现有基础能力或原创即可，无需反复检索。',
         ...(!this.services.assetLibrary ? { directory: { available: false, reason: '资产目录服务尚未配置；内置能力仍可查询。' } }
           : !run.grant.fileAccess ? { directory: { available: false, reason: '当前任务未授权读取资产目录；内置与已授权工程能力仍可查询。' } } : {}) } }
     }
@@ -1057,11 +1069,16 @@ export class HostToolCoordinator {
     if (result.status !== 'ready') return { kind: 'read', data: result }
     const { entry } = result
     return { kind: 'read', data: { status: 'entry', packageId: result.packageId, version: result.version, title: entry.title,
-      kind: entry.kind ?? 'objects', ...(entry.usage ? { usage: entry.usage } : {}), rootIds: entry.example.rootIds, objects: Object.values(entry.example.instances).map(instance => ({
+      kind: entry.kind ?? 'objects', detail: input.detail ?? 'summary', ...(entry.usage ? { usage: entry.usage } : {}), rootIds: entry.example.rootIds,
+      counts: { objects: Object.keys(entry.example.instances).length, definitions: Object.keys(entry.definitions).length, assets: Object.keys(entry.assets).length,
+        sourceFiles: Object.values(entry.resources.components).reduce((count, files) => count + Object.keys(files).length, 0) },
+      objects: Object.values(entry.example.instances).map(instance => ({
         id: instance.id, title: instance.name ?? entry.definitions[instance.definitionId]?.title, definitionId: instance.definitionId,
-        childIds: instance.childIds ?? [], ...(instance.container ? { container: instance.container } : {}), data: instance.data })),
+        childIds: instance.childIds ?? [], ...(instance.container ? { container: { kind: instance.container.kind } } : {}),
+        ...(input.detail === 'full' ? { data: instance.data, ...(instance.container ? { container: instance.container } : {}) } : {}) })),
       pages: entry.example.rootIds.flatMap(id => { const instance = entry.example.instances[id]; return instance?.container ? [{ id, kind: instance.container.kind,
-        title: instance.name ?? entry.definitions[instance.definitionId]?.title, childIds: instance.childIds ?? [] }] : [] }), inputs: entry.inputs ?? [] } }
+        title: instance.name ?? entry.definitions[instance.definitionId]?.title, childIds: instance.childIds ?? [] }] : [] }), inputs: entry.inputs ?? [],
+      ...(input.detail !== 'full' ? { hint: `${entry.inputs?.length ? 'inputs 可直接填写声明的业务值。' : '未声明 asset.use.inputs；采用后可通过当前对象数据、结构与 Source 继续深改。'}需要原示例值时用相同 packageId 加 detail:full 读取。` } : {}) } }
   }
   /** One complete API 5 example for the canonical project writer. */
   async libraryComponent(runId: string, packageId: string, version?: string, sourceId?: string) {

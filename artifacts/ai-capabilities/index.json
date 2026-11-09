@@ -22,7 +22,7 @@
     }
   },
   "scope": "静态目录只说明已登记接口；当前运行是否可调用、文档范围、写权限、短句柄和服务配置，以宿主本轮发现与实际回执为准。",
-  "semanticVersion": "6ce7c0727dd040c3b0aff1b30286d9fbe4129075328eb2531f5c1eb0565112f2",
+  "semanticVersion": "7023c487df6a0be68e359af77d032ea846d42f27c9a50bba6a970da9737d4846",
   "skills": "skills/manifest.json",
   "surfaces": [
     "slide",

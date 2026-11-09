@@ -48,7 +48,7 @@ it('queries builtin and recipe facts and reads the real builtin asset without an
   await coordinator.beginRun({ runId: 'run', actor: 'agent', documents: [] })
   expect(assetSourceRegistration('asset.search')!.supports({ assetLibrary: false, workbenchServices: false })).toBe(true)
   expect(read(await coordinator.assetSearch('run', { query: '柱形图' })).entries[0].action).toMatchObject({ tool: 'object.insert', input: { kind: 'chart', chartType: 'bar' } })
-  expect(read(await coordinator.assetSearch('run', { query: '滑杆 联动' })).entries[0].action).toMatchObject({ tool: 'surface.recipe', input: { recipeId: 'continuous-variable-v1' } })
+  expect(read(await coordinator.assetSearch('run', { query: '滑杆 联动' })).entries[0].action).toMatchObject({ tool: 'object.insert', input: { kind: 'variable' } })
   expect(read(await coordinator.assetSearch('run', { packageId: 'guoling.work.program' }))).toMatchObject({ status: 'entry', usage: { kind: 'program' }, rootIds: ['program'] })
   expect(await coordinator.libraryComponent('run', 'guoling.work.program')).toMatchObject({ status: 'ready', entry: { usage: { kind: 'program' } } })
 })

@@ -1,5 +1,5 @@
 {
-  "description": "query 按用途检索同源内置元素、互动配方、作品资产、当前可读工程实例和组件目录，entries 返回来源、真实动作及限制。基础元素用 object.insert，配方用 surface.recipe，库条目用 asset.use；工程复用需选择现有来源再复制。旧 HTML 如实标不可插入。或传已找到的 packageId、可选 version/sourceId，读取真实 rootIds、对象子树、页面、适用条件及可改输入。内置查询不依赖资产目录服务，真实目录读取沿当前授权。",
+  "description": "query 按用途查找已有能力，entries 返回少量真实动作、条件与证据；已知原生能力直接用，零结果可直接原创。整作模板仅在查找模板或指定ID/标题时给出；实验候选和技术示例不等于精品。packageId（可选version/sourceId）默认读取结构、依赖数量与实际inputs，detail:full展开完整示例数据。无inputs的条目采用后仍可改数据、结构、样式、交互与Source。目录读取沿当前授权。",
   "inputSchema": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "anyOf": [
@@ -24,6 +24,13 @@
       {
         "additionalProperties": false,
         "properties": {
+          "detail": {
+            "enum": [
+              "summary",
+              "full"
+            ],
+            "type": "string"
+          },
           "packageId": {
             "minLength": 1,
             "type": "string"
