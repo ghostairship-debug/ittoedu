@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "semanticVersion": "f0efaaff63b604060ba076a64318bf26ccd3e4710ac97d8218c3a8a25519959d",
+  "semanticVersion": "20de34556bdfa466652dd033ffe12c311afbfde60328cf7362050a59380a53e8",
   "entries": [
     {
       "id": "artifact.save",
@@ -3014,6 +3014,30 @@
       "keywords": "# 创建与续写正式作品\r"
     },
     {
+      "id": "skill:orchestrate-workflow",
+      "kind": "skill",
+      "label": "按任务需要组织 Workflow",
+      "path": "skills/orchestrate-workflow/SKILL.md",
+      "scopes": [
+        "slide:surface",
+        "slide:global",
+        "slide:instance",
+        "flow:surface",
+        "flow:global",
+        "flow:instance",
+        "spatial:surface",
+        "spatial:global",
+        "spatial:instance",
+        "program:global",
+        "program:instance"
+      ],
+      "carriers": [
+        "component"
+      ],
+      "summary": "按需组织跨阶段、跨文件或多成果的复杂任务，复用创作、修改、研究预设或自定依赖图，交接成果并按实际结果调整后续工作。",
+      "keywords": "# 按任务需要组织 Workflow"
+    },
+    {
       "id": "skill:research-and-report",
       "kind": "skill",
       "label": "从来源到报告",
@@ -3105,7 +3129,7 @@
       "carriers": [
         "component"
       ],
-      "summary": "按需读取随附或已授权用户/工作区 Skill 的 SKILL.md、references/assets/scripts 文本；不执行脚本，读取不扩大权限，也不撤下已有授权能力。skills.list 可刷新目录；拼接同一文件的分页时带返回的 version，该文件变化时重新读取。其他资料变更不使当前文件失效。不自动加载正文。可用 Skill：orchestrate-courseware：使用果铃正式工程创建和续写可编辑作品；说明内容采用、组件与 Runtime 组合、局部修改、保存和交付的已有能力与边界。；build-courseware-project：将已有第三方或外来 HTML 保真导入可编辑课件；适用于 HTML 转课件，不承担新课创作与已有工程续改。；edit-content：修改已有课件、文档或 HTML 的局部文字、图表、布局与互动；保留未选内容、人工调整和既有设计。；office-content：新建或局部修改 Word、Excel、PowerPoint 原格式文件；适用于 DOCX 报告与表格、XLSX 数据与公式、PPTX 幻灯片文字，不用于课件导入或软件代码开发。；research-and-report：多来源研究并创作有可追溯引用的报告，支持材料阅读、网页核实和已有报告续写。；data-and-report：读取数据、原生 Python 计算并交付真实图表与报告，保证数值可核查、结果资源实际保存。；workbench-usage：果铃工作台的共享操作指南；在需要理解当前编辑、来源、资源、保存或观察语义时按主题读取，不替代内容方法或实际工具目录。"
+      "summary": "按需读取随附或已授权用户/工作区 Skill 的 SKILL.md、references/assets/scripts 文本；不执行脚本，读取不扩大权限，也不撤下已有授权能力。skills.list 可刷新目录；拼接同一文件的分页时带返回的 version，该文件变化时重新读取。其他资料变更不使当前文件失效。不自动加载正文。可用 Skill：orchestrate-workflow：按需组织跨阶段、跨文件或多成果的复杂任务，复用创作、修改、研究预设或自定依赖图，交接成果并按实际结果调整后续工作。；orchestrate-courseware：使用果铃正式工程创建和续写可编辑作品；说明内容采用、组件与 Runtime 组合、局部修改、保存和交付的已有能力与边界。；build-courseware-project：将已有第三方或外来 HTML 保真导入可编辑课件；适用于 HTML 转课件，不承担新课创作与已有工程续改。；edit-content：修改已有课件、文档或 HTML 的局部文字、图表、布局与互动；保留未选内容、人工调整和既有设计。；office-content：新建或局部修改 Word、Excel、PowerPoint 原格式文件；适用于 DOCX 报告与表格、XLSX 数据与公式、PPTX 幻灯片文字，不用于课件导入或软件代码开发。；research-and-report：多来源研究并创作有可追溯引用的报告，支持材料阅读、网页核实和已有报告续写。；data-and-report：读取数据、原生 Python 计算并交付真实图表与报告，保证数值可核查、结果资源实际保存。；workbench-usage：果铃工作台的共享操作指南；在需要理解当前编辑、来源、资源、保存或观察语义时按主题读取，不替代内容方法或实际工具目录。"
     },
     {
       "id": "surface.configure",
@@ -3405,6 +3429,29 @@
         "component"
       ],
       "summary": "使用已授权搜索连接查询公开网页；未配置连接时明确反馈，不编造搜索结果。"
+    },
+    {
+      "id": "workflow",
+      "kind": "tool",
+      "label": "workflow",
+      "path": "tools/workflow.json",
+      "scopes": [
+        "slide:surface",
+        "slide:global",
+        "slide:instance",
+        "flow:surface",
+        "flow:global",
+        "flow:instance",
+        "spatial:surface",
+        "spatial:global",
+        "spatial:instance",
+        "program:global",
+        "program:instance"
+      ],
+      "carriers": [
+        "component"
+      ],
+      "summary": "为需要持续推进的复杂任务建立、查看或调整短阶段流程；简单任务默认直接完成。最短调用：{\"action\":\"start\",\"preset\":\"create\"}，也可选择 change/research，或用 definition 自定依赖图（与 preset 二选一）。agent 节点的 task 由当前主助手使用本任务原模型继续执行；只有显式 delegate 工具才派发子任务。tool 节点写正式工具的 call；needs 声明前置阶段，when 可按其输出选择分支，工具参数中的 {$ref:{node:\"id\",path:[\"字段\"]}} 由软件解析并传递。当前阶段由宿主给出，正常回复默认完成该阶段并推进，无需强制调用 complete；需要结构化输出或明确失败/跳过时才用 complete。status 查看当前图与 revision；revise 带最新 revision、definition、reason 自主修改待执行部分；pause 说明原因，resume 继续。retry 带 node、reason，仅重试已确认失败的助手阶段或纯读取节点；结果未知的操作及写入不自动重放。阶段输出是交接信息，不代替真实工具回执或作品验收。流程动作不提升权限，不创建文档或保存门禁；检查深度服从用户当前首版/终版要求，达到要求及时交付。"
     }
   ],
   "resourcePaths": [
@@ -3445,6 +3492,7 @@
     "skills/orchestrate-courseware/references/visual-design.md",
     "skills/orchestrate-courseware/references/web-composition-examples.md",
     "skills/orchestrate-courseware/scripts/assemble-html.mjs",
+    "skills/orchestrate-workflow/SKILL.md",
     "skills/research-and-report/SKILL.md",
     "skills/workbench-usage/SKILL.md",
     "skills/workbench-usage/references/discovery.md",
@@ -3557,6 +3605,7 @@
     "tools/view.input.json",
     "tools/view.observe.json",
     "tools/web.open.json",
-    "tools/web.search.json"
+    "tools/web.search.json",
+    "tools/workflow.json"
   ]
 }

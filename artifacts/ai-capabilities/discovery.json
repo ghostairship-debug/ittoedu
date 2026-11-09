@@ -23,7 +23,7 @@
   ],
   "query": "query.mjs",
   "scope": "静态目录只说明已登记接口；当前运行是否可调用、文档范围、写权限、短句柄和服务配置，以宿主本轮发现与实际回执为准。",
-  "semanticVersion": "f0efaaff63b604060ba076a64318bf26ccd3e4710ac97d8218c3a8a25519959d",
+  "semanticVersion": "20de34556bdfa466652dd033ffe12c311afbfde60328cf7362050a59380a53e8",
   "tools": [
     {
       "id": "artifact.save",
@@ -440,6 +440,10 @@
     {
       "id": "web.search",
       "path": "tools/web.search.json"
+    },
+    {
+      "id": "workflow",
+      "path": "tools/workflow.json"
     }
   ],
   "usage": "保持原生工作目录；node \"<query.mjs绝对路径>\" [--help] [--id <能力ID> | --query <关键词>] [--operation <操作>] [--mode <模式>] [--nativeType <类型>] [--surface <slide|flow|spatial|program>] [--owner <global|surface|instance>] [--carrier <component>] [--kind <种类>] [--task <create|edit|repair|design>] [--limit <1..100>] [--semanticVersion <当前版本>] [--summary]。program 查询根 Source 程序能力，不是第四种容器。无参数返回精简发现入口；定向查询默认返回完整卡片，--summary 只返回索引。",

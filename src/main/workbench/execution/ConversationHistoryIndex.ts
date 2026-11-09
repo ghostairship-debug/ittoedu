@@ -55,7 +55,7 @@ export async function conversationHistoryIndex(conversation: ConversationRecord,
       workingNote: run.workingNote, contentSummary: run.compacted?.summary,
       summaryThroughMessage: run.compacted?.summaryThroughMessage,
       completedOperations: (run.tools ?? []).flatMap(tool => {
-        if (tool.notInvokedReason === 'steering' || tool.state !== 'returned' || !tool.result) return []
+        if (tool.notInvokedReason || tool.state !== 'returned' || !tool.result) return []
         const status = serviceToolOutcome(tool.call.name, tool.result)?.status
         if (!knownApplication(tool.call.name, tool.result) && status !== 'saved' && status !== 'written' && status !== 'pending' && status !== 'unknown') return []
         const position = run.messages.findIndex(message => message.role === 'tool' && message.tool_call_id === tool.providerCallId)

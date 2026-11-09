@@ -1,0 +1,10 @@
+{
+  "id": "WORKFLOW-ACCEPTANCE-EVIDENCE-20261109",
+  "status": "pending",
+  "owner": "root",
+  "goalRefs": ["G16"],
+  "modifiedFiles": [],
+  "changes": ["通用图调度、跨任务集成与本批有界实验已完成；Luna GLX仍未落实作者选择的整体方式，原失败和成本保留"],
+  "nextAction": "下一增量先在现有观察/结果owner内做少量验用义务、成果版本与真实动作回执关联的技术原型；软件能区分直接定位内部片段和从实际入口使用关系后，再进行有区分度的有限产品验证。不重放本批模型请求，不仅增加同义阶段或升级模型。",
+  "evidence": ["output/workflow-20261109/RESULT.md", "output/workflow-20261109/glx-review.json", "output/workflow-20261109/metrics.json"]
+}

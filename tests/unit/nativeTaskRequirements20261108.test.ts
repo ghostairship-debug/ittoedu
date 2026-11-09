@@ -79,3 +79,35 @@ it('freezes requirements at preparation instead of observing later parent mutati
   expect(nativeTaskRequirementsContext(source)).toMatchObject({ text: original,
     userAdjustments: [{ submissionId: 'user-1', text: '保留此版原话', acceptedAt: 1, appliedAt: 2 }] })
 })
+
+it('freezes complete workflow results before projecting a brief with a child-local file continuation', () => {
+  const text = '开始\n' + '阶段原结果'.repeat(12000) + '\nTAIL_SENTINEL'
+  const workflow = { name: '完整交接', revision: 2, status: 'running', current: { id: 'author', task: '消费原始结果', inputs: {
+    prior: { status: 'succeeded', sourceId: 'run:parent-run-1:tool:original-call', output: { text, rows: Array.from({ length: 900 }, (_, index) => ({ index })) } },
+  } }, nodes: [{ id: 'prior', kind: 'agent', status: 'succeeded' }, { id: 'author', kind: 'agent', status: 'running' }] }
+  const source = createNativeTaskRequirementsSource(parent(), workflow)
+  const frozenWorkflow = structuredClone(workflow)
+  workflow.current.inputs.prior.output.text = 'later parent mutation'
+  expect(content(source).advisory.workflow).toEqual(frozenWorkflow)
+  expect(content(source).advisory.workflow.current.inputs.prior.output.text).toBe(text)
+  expect(source.version).toBe('sha256:' + createHash('sha256').update(source.bytes).digest('hex'))
+  const context = nativeTaskRequirementsContext({ ...source, name: 'inputs/__task_requirements-2.json' })
+  const advisory = context.advisory as any
+  expect(advisory.workflowSource).toMatchObject({ path: 'inputs/__task_requirements-2.json', version: source.version,
+    jsonPath: ['advisory', 'workflow'], read: { tool: 'file.read', input: { path: 'inputs/__task_requirements-2.json' } } })
+  expect(advisory.workflow.modelDelivery).toMatchObject({ complete: false, sourceId: source.source,
+    read: { tool: 'file.read', input: { path: 'inputs/__task_requirements-2.json' } } })
+  expect(JSON.stringify(advisory.workflow)).not.toContain('TAIL_SENTINEL')
+  expect(JSON.stringify(advisory.workflow)).not.toContain('"tool":"context.read"')
+  expect(Buffer.byteLength(JSON.stringify(advisory.workflow), 'utf8')).toBeLessThan(14000)
+  expect(content(source).advisory.workflow).toEqual(frozenWorkflow)
+})
+
+it('keeps a small workflow brief intact while identifying its own complete frozen file', () => {
+  const workflow = { name: '短交接', current: { id: 'next', inputs: { prior: { output: { count: 3 } } } } }
+  const source = createNativeTaskRequirementsSource(parent(), workflow)
+  const context = nativeTaskRequirementsContext(source)
+  expect(context.advisory).toMatchObject({ workflow, workflowSource: {
+    source: source.source, path: source.name, read: { tool: 'file.read', input: { path: source.name } },
+  } })
+})

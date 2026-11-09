@@ -102,6 +102,7 @@ type LocalPlan = TaskIdentity & { intentDigest: string; command: PreparedLocalCo
 type LocalPreparation = TaskIdentity & { intentDigest: string; preview: Promise<LocalToolRunPreview>; start(): void }
 type TaskPreparation = (signal: AbortSignal) => Promise<string>
 type TaskExecution = (active: Active, onEvent: (event: DelegationEvent) => void, copyRoot: string) => Promise<DelegationExecutionResult>
+type NativeAcceptance = { intent: NativeDelegationIntent; capture(signal: AbortSignal): Promise<void> }
 
 const digest = (value: string | Uint8Array) => createHash('sha256').update(value).digest('hex')
 const terminal = (status: Stored['status']) => !['preparing', 'running'].includes(status)
@@ -457,6 +458,11 @@ export class DelegationJobService {
     if ((textDelivery || documentDelivery) && input.intent.outputs !== undefined)
       throw new DelegationJobError('invalid-input', '文字或正式页交付不声明 outputs；已有文件交付不能自动降级为成功')
     const prepareSources = this.sourcePreparation(input)
+    const captureRequirements = this.nativeRunner.requirements ? this.sourcePreparation({ prepareSources: async () => {
+      const source = await this.nativeRunner!.requirements!(input.runId)
+      return [source]
+    } }) : undefined
+    let requirements: PreparedTaskSource | undefined
     let sources: readonly PreparedTaskSource[] = []
     const copyRoot = this.plannedCopy(input)
     const task = this.taskInput({ runId: input.runId, jobId: input.jobId, taskId: input.taskId, goal: input.intent.goal,
@@ -472,7 +478,6 @@ export class DelegationJobService {
       await this.update(input.jobId, job => { job.nativeIntent = input.intent; job.goal = input.intent.goal;
         job.target = input.intent.target; job.role = input.intent.role })
       const prepared = await prepareSources(signal)
-      const requirements = await this.nativeRunner!.requirements?.(input.runId)
       signal.throwIfAborted()
       const allSources = [...prepared]
       if (requirements) {
@@ -555,7 +560,10 @@ export class DelegationJobService {
             }
           }
         } })
-    }, userInitiatedResume, nativeScope, textDelivery)
+    }, userInitiatedResume, nativeScope, textDelivery, captureRequirements ? {
+      intent: input.intent,
+      capture: async signal => { [requirements] = await captureRequirements(signal) },
+    } : undefined)
   }
 
   /** Only a quiescent child's own files are copied. No links, shared writers or provider replay. */
@@ -818,7 +826,7 @@ export class DelegationJobService {
 
   private async startExecution(input: DelegationJobInput, requestDigest: string, executionKind: NonNullable<DelegationJobSnapshot['executionKind']>,
     prepare: TaskPreparation, execute: TaskExecution, userInitiatedResume = false, nativeScope?: NativeScope,
-    textDelivery = false): Promise<DelegationJobSnapshot> {
+    textDelivery = false, nativeAcceptance?: NativeAcceptance): Promise<DelegationJobSnapshot> {
     return this.serial(input.jobId, async () => {
       if (!userInitiatedResume) this.assertRunning(input.runId)
       const prior = await this.load(input.jobId)
@@ -844,18 +852,27 @@ export class DelegationJobService {
         status: 'preparing', terminal: false, stopped: false, goal: input.goal, createdAt: time, updatedAt: time,
         executionKind, ...(executionKind === 'codex' ? { configuredModel: 'gpt-6-luna', configuredSpeed: 'priority' } : {}), billedAmount: null,
         ...(executionKind === 'native' ? { executionStarted: false } : {}),
+        ...(nativeAcceptance ? { nativeIntent: structuredClone(nativeAcceptance.intent),
+          target: nativeAcceptance.intent.target, role: nativeAcceptance.intent.role } : {}),
         ...(nativeScope ? { nativeTreeRoot: nativeScope.rootRunId, nativeConcurrencyLimit: nativeScope.limit, scheduling: 'queued' as const } : {}),
         copyRoot: input.copyRoot, expectedArtifacts: input.expectedArtifacts, artifacts: [], logs: [], nextLogCursor: 0 }
       const active: Active = { runId: input.runId, kind: executionKind, controller: new AbortController(), work: Promise.resolve(),
         ...(nativeScope ? { native: { ...nativeScope, waits: 0, ready: false } } : {}) }
       this.active.set(input.jobId, active)
       const persisted = this.save(job)
-      active.work = persisted.then(() => this.execute(input.jobId, input, active, prepare, execute, textDelivery)).finally(() => {
+      // Admission owns the current parent stage. Capture while its delegate call
+      // is still pending, before returning a queued receipt or acquiring capacity.
+      // The existing source wrapper races Stop; late read completion cannot start work.
+      const captured = persisted.then(async () => {
+        try { await nativeAcceptance?.capture(active.controller.signal); return undefined }
+        catch (reason) { return { reason } }
+      })
+      active.work = captured.then(failure => this.execute(input.jobId, input, active, prepare, execute, textDelivery, failure)).finally(() => {
         active.native?.release?.()
         if (this.active.get(input.jobId) === active) this.active.delete(input.jobId)
       })
       void active.work.catch(() => undefined)
-      await persisted
+      await captured
       return this.expose(job)
     })
   }
@@ -907,11 +924,12 @@ export class DelegationJobService {
   }
 
   private async execute(jobId: string, input: DelegationJobInput, active: Active, prepare: TaskPreparation, execute: TaskExecution,
-    textDelivery: boolean): Promise<void> {
+    textDelivery: boolean, captureFailure?: { reason: unknown }): Promise<void> {
     let result: DelegationExecutionResult | undefined
     let executionStarted = false
     try {
       active.controller.signal.throwIfAborted()
+      if (captureFailure) throw captureFailure.reason
       if (active.native) {
         active.native.release = await this.nativeCapacity.acquire(active.native.rootRunId, active.native.limit, active.controller.signal)
         await this.update(jobId, job => { job.scheduling = 'executing' })

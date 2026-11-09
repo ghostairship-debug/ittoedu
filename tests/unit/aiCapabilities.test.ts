@@ -10,6 +10,7 @@ import { AI_CAPABILITY_INDEX_RECOMMENDED_BYTES, checkAiCapabilityArtifacts, gene
 import { describeTools } from '../../src/core/tools/ToolCatalog'
 import { agentFileTools } from '../../src/core/tools/AgentFileTools'
 import { programmaticTools } from '../../src/core/tools/ProgrammaticTools'
+import { workflowTool } from '../../src/core/tools/WorkflowTools'
 import { createCourseFromHtmlInputSchema, createCourseFromHtmlTool } from '../../src/core/tools/HtmlImportTools'
 import { courseProjectV10Schema } from '../../src/shared/contracts/component-platform/schema'
 import { publishedCourseV3Schema } from '../../src/shared/contracts/component-platform/published'
@@ -31,6 +32,7 @@ it('publishes complete current public tool schemas and V11/V4/API5 contracts rea
   const read = (location: string): unknown => JSON.parse(nativeRead(generated.files.get(location)!))
   const tools = [
     ...describeTools().map(tool => ({ name: tool.name, inputSchema: tool.schema })), ...agentFileTools, ...programmaticTools,
+    workflowTool,
     { ...createCourseFromHtmlTool, inputSchema: z.toJSONSchema(createCourseFromHtmlInputSchema) },
   ]
   for (const tool of tools) expect(read(`tools/${tool.name}.json`)).toMatchObject({ name: tool.name, inputSchema: tool.inputSchema })

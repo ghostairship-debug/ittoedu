@@ -7,6 +7,7 @@ import { z } from 'zod'
 import { describeTools } from '../src/core/tools/ToolCatalog'
 import { agentFileTools } from '../src/core/tools/AgentFileTools'
 import { programmaticTools } from '../src/core/tools/ProgrammaticTools'
+import { workflowTool } from '../src/core/tools/WorkflowTools'
 import { skillReadTool } from '../src/core/tools/SkillTools'
 import { createCourseFromHtmlInputSchema, createCourseFromHtmlTool } from '../src/core/tools/HtmlImportTools'
 import { builtinComponentSourceKeys } from '../src/core/components/source/builtinSources'
@@ -130,6 +131,7 @@ export async function generateAiCapabilityArtifacts(
       inputSchema: tool.schema, manual: tool.manual })),
     ...agentFileTools,
     ...programmaticTools,
+    workflowTool,
     // ExecutionEngine exposes this host composite directly from its canonical
     // definition rather than the document-scoped ToolCatalog.
     { ...createCourseFromHtmlTool, inputSchema: z.toJSONSchema(createCourseFromHtmlInputSchema) },

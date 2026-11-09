@@ -5,6 +5,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import type { ExecutionRunRecord } from '../../../shared/workbench/execution'
 import { restoreStoredContentOutput } from './storedContentOutput'
 import { trustedRunDocumentIds } from './executionOutcome'
+import { validateWorkflowState } from './workflowGraph'
 import { captureRunRecord, decodeRunCheckpoint, diffRunRecords, encodeRunChange, encodeRunCheckpoint, restoreRunChanges } from './executionRunCheckpoint'
 
 const writes = new Map<string, Promise<unknown>>()
@@ -75,6 +76,7 @@ export class ExecutionRunStore {
       || !Array.isArray(value.messages) || !Array.isArray(value.tools) || !Array.isArray(value.requests)
       || path.basename(this.file(value.runId)) !== path.basename(filename)) throw new Error('运行恢复记录无效')
     if (value.input.contentOutput) value.input.contentOutput = restoreStoredContentOutput(value.input.contentOutput)
+    if (value.workflow !== undefined) value.workflow = validateWorkflowState(value.workflow)
     return value
   }
   private observe(record: ExecutionRunRecord): void {

@@ -107,9 +107,11 @@ async function runObservation(kind: 'program' | 'nested-container', boundary: Bo
       : { kind: 'course-surface', surfaceId: locationId })
   })
   const result = await engine.wait(started.runId)
-  const images = requests[1]?.messages.flatMap(message => Array.isArray(message.content) ? message.content.filter(part => part.type === 'image_url') : []) ?? []
+  const images = requests[1]?.messages.flatMap(message => Array.isArray(message.content) ? message.content.filter(part =>
+    part !== null && typeof part === 'object' && !Array.isArray(part) && part.type === 'image_url') : []) ?? []
   const imageText = requests[1]?.messages.flatMap(message => Array.isArray(message.content)
-    ? message.content.filter(part => part.type === 'text').map(part => part.text) : []) ?? []
+    ? message.content.flatMap(part => part !== null && typeof part === 'object' && !Array.isArray(part)
+      && part.type === 'text' && typeof part.text === 'string' ? [part.text] : []) : []) ?? []
   expect(observe).toHaveBeenCalledOnce()
   expect(capture).toHaveBeenCalledOnce()
   expect(requests).toHaveLength(2)

@@ -67,7 +67,7 @@ function optionalObservationFailure(tool: ExecutionToolRecord): boolean {
   if (tool.observationFailure) return tool.observationFailure.outcome !== 'unknown'
   return tool.result?.kind === 'error' && ['observation-failed', 'service-unavailable', 'html-action-failed'].includes(tool.result.code)
 }
-const failedTool = (tool: ExecutionToolRecord) => tool.notInvokedReason !== 'steering' && (!!tool.observationFailure || toolFailed(tool.call.name, tool.result))
+const failedTool = (tool: ExecutionToolRecord) => !tool.notInvokedReason && (!!tool.observationFailure || toolFailed(tool.call.name, tool.result))
 const unknownToolOutcome = (tool: ExecutionToolRecord) => tool.observationFailure?.outcome === 'unknown'
   || serviceToolOutcome(tool.call.name, tool.result)?.status === 'unknown'
   || tool.result?.kind === 'error' && /outcome-unknown/.test(tool.result.code)
@@ -94,7 +94,7 @@ function unrecoveredRuntimeFailure(record: ExecutionRunRecord, tool: ExecutionTo
 /** A receipt-backed clue for the existing remaining-goal reminder, not a new
  * permanent obligation. The author still judges which goal work is current. */
 export function unrecoveredReconcileRuntimeFailure(record: ExecutionRunRecord): ExecutionToolRecord | undefined {
-  return record.tools.findLast((tool, index) => tool.notInvokedReason !== 'steering' && tool.call.name === 'file.reconcile'
+  return record.tools.findLast((tool, index) => !tool.notInvokedReason && tool.call.name === 'file.reconcile'
     && unrecoveredRuntimeFailure(record, tool, index))
 }
 
@@ -276,8 +276,8 @@ function unresolvedToolFailures(record: ExecutionRunRecord): ExecutionToolRecord
   return record.tools.filter((tool,index)=>{
     const retired = (tool as SettledExecutionTool).retiredReadAttempt
     if (retired) return retired.verificationRequired && !record.tools.slice(index+1).some(later=>sameObservedTarget(tool,later))
-    if(tool.call.name===USER_QUESTION_TOOL||tool.call.name==='task.note'||tool.call.name==='task.finish') return false
-    if(tool.notInvokedReason==='steering')return false
+    if(tool.call.name===USER_QUESTION_TOOL||tool.call.name==='task.note'||tool.call.name==='task.finish'||tool.call.name==='workflow') return false
+    if(tool.notInvokedReason)return false
     if(tool.state!=='returned'||unknownToolOutcome(tool))return true
     // Required visual verification remains unfinished until the same displayed state is observed successfully.
     if(tool.observationFailure&&(isViewObservationTool(tool.call.name)||tool.call.name==='html.observe')
@@ -650,10 +650,10 @@ export function executionCompletionIssues(record: ExecutionRunRecord): Execution
     currentJobs.add(key)
     return true
   })
-  const attemptedOutput=record.tools.some(tool=>tool.notInvokedReason!=='steering'
+  const attemptedOutput=record.tools.some(tool=>!tool.notInvokedReason
     &&tool.call.name!=='programmatic.execute'
     &&['write','save'].includes(toolRegistration(tool.call.name)?.capability??''))
-  const attemptedResource=record.tools.some(tool=>tool.notInvokedReason!=='steering'
+  const attemptedResource=record.tools.some(tool=>!tool.notInvokedReason
     &&tool.call.name!=='programmatic.execute'
     &&toolRegistration(tool.call.name)?.capability==='resource')
   if((attemptedOutput||attemptedResource)&&!hasConfirmedOutput(record))

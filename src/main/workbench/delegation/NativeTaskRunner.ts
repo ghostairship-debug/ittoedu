@@ -19,6 +19,7 @@ export interface NativeExecutionEnginePort {
     options?: NativeExecutionStartOptions): Promise<ExecutionRunRecord>
   read(runId: string): Promise<ExecutionRunRecord | null>
   delegationIdentity?(runId: string): Promise<NativeRunIdentity | null>
+  workflowHandoff?(runId: string): Promise<unknown>
   wait(runId: string): Promise<ExecutionRunRecord>
   stop(runId: string): Promise<ExecutionRunRecord | null>
   subscribe(listener: (event: ExecutionEvent) => void): () => void
@@ -84,10 +85,15 @@ export class NativeTaskRunner {
 
   available(): boolean { return !!this.options.engine() }
 
+  /** Captured by the job owner at admission, before capacity may queue the child. */
   async requirements(runId: string): Promise<PreparedTaskSource> {
-    const parent = await this.options.engine()?.read(runId)
+    const engine = this.options.engine()
+    const parent = await engine?.read(runId)
     if (!parent) throw new Error('委派需求所属运行不存在')
-    return createNativeTaskRequirementsSource(parent)
+    // Keep complete dependency results in the frozen file. Only the child brief
+    // projects them; parent context references do not grant child history access.
+    const workflow = await engine?.workflowHandoff?.(runId)
+    return createNativeTaskRequirementsSource(parent, workflow)
   }
 
   async context(runId: string): Promise<{ rootRunId: string; maxConcurrentNative?: number;

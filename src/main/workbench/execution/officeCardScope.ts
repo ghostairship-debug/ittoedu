@@ -11,7 +11,7 @@ export function officeCardAuxiliaryAllowed(name: string): boolean {
   // Native Python/local programs run with current-user OS rights. Frozen inputs
   // are not a filesystem sandbox, so these cannot enforce a strict selection.
   if (['office.inspect', 'office.edit', 'office.deepEdit', 'office.acceptCandidate',
-    'tools.load', 'context.read', 'task.note', 'ask_user', 'task.setMode'].includes(name)) return true
+    'tools.load', 'context.read', 'task.note', 'ask_user', 'task.setMode', 'workflow'].includes(name)) return true
   const registration = toolRegistration(name)
   return registration?.capability === 'read' && (!registration.effect || typeof registration.effect === 'string'
     && ['job-cancel', 'delegation-job'].includes(registration.effect))

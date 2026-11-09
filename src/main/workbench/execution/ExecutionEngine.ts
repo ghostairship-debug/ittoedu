@@ -54,7 +54,7 @@ import { isHtmlActionTool } from '../../../core/tools/HtmlActionTools'
 import type { ExecutionChangeReviewService } from '../review/ExecutionChangeReviewService'
 import type { HostArtifactDeliveryService } from './HostArtifactDeliveryService'
 import { htmlActionModelMessage } from '../observation/HtmlActionModelInput'
-import { runToolRoundInOrder } from './ReadOnlyToolScheduler'
+import { isIndependentReadTool, runToolRoundInOrder } from './ReadOnlyToolScheduler'
 import { continuationDocumentIds, reboundSavedDocumentBinding, savedDocumentBinding, type ReboundDocumentIdentity } from './savedDocumentBinding'
 import type { DocumentSaveFact, SavedCourseIdentity } from '../../../shared/workbench/documentSave'
 import { relocatedDocumentPath } from '../DocumentFileCoordinator'
@@ -71,6 +71,11 @@ import { ExecutionModelImageProjection } from './ExecutionModelImageProjection'
 import { bindOfficeCardEdit, officeCardAuxiliaryAllowed, officeCardProposal, validateOfficeCardPath } from './officeCardScope'
 import { discloseProducedJobTools } from './jobToolDiscovery'
 import { creationExperienceFlowFacts, mergeExperienceFlowDecisions, rebindExperienceFlowDecisions } from './creationExperienceFlow'
+import { workflowTool, workflowInputSchema, resolveWorkflowDefinition } from '../../../core/tools/WorkflowTools'
+import { createWorkflow, readyWorkflowNodes, resolveWorkflowInput, reviseWorkflow, validateWorkflowDefinition, validateWorkflowState } from './workflowGraph'
+import { settleWorkflowTool, workflowContextData, workflowNeedsReview, workflowOutputValue, workflowUnfinished } from './workflowExecution'
+import type { WorkflowNode, WorkflowNodeState } from '../../../shared/workbench/workflow'
+import { modelToolWireName } from '../providers/OpenAIChatProvider'
 
 interface EditProjectionPort {
   begin(input: { runId: string; editId: string; toolCallId?: string; targetHandle: string }): Promise<unknown>
@@ -475,6 +480,228 @@ export class ExecutionEngine {
     }
     return { ready, unavailable }
   }
+  async workflowHandoff(runId: string): Promise<unknown> {
+    const record = await this.read(runId)
+    if (!record?.workflow) return undefined
+    // Native requirements freeze full original inputs before queuing. Their model
+    // brief is projected from that child-owned source, never an unreadable parent pointer.
+    const data = workflowContextData(record, await this.workflowSources(record), false)
+    return data?.current ? structuredClone({ name: data.name, revision: data.revision, current: data.current }) : undefined
+  }
+
+  private async workflowSources(record: ExecutionRunRecord): Promise<Map<string, ExecutionRunRecord>> {
+    const sources = new Map([[record.runId, record]])
+    const ids = [...new Set(Object.values(record.workflow?.nodes ?? {}).map(node => node.runId)
+      .filter((id): id is string => !!id && id !== record.runId))]
+    if (!ids.length) return sources
+    const allowed = new Set(await this.options.runs.taskLineage(record.runId))
+    for (const id of ids) {
+      if (!allowed.has(id)) throw new Error('工作流输出不属于当前任务的接续链')
+      const source = await this.read(id)
+      if (!source) throw new Error('工作流原成果记录暂不可读；未用空结果替代')
+      sources.set(id, source)
+    }
+    return sources
+  }
+
+  private async validateWorkflowCapabilities(active: ActiveRun, definition: import('../../../shared/workbench/workflow').WorkflowDefinition): Promise<void> {
+    const known = new Set([
+      ...await this.options.gateway.describe(),
+      ...await this.runTools(active.record.runId, active.permission, active.record.input.workspaceRoot),
+    ].map(tool => tool.name))
+    for (const node of definition.nodes) if (node.kind === 'tool') {
+      if (!known.has(node.call.name)) {
+        // Providers spell dotted names differently. Accept only an exact alias
+        // of this run's disclosed catalog, then persist the portable canonical name.
+        const matches = active.tools.filter(tool => modelToolWireName(tool.name) === node.call.name)
+        if (matches.length === 1) node.call.name = matches[0].name
+      }
+      if (node.call.name === 'workflow' || !known.has(node.call.name))
+        throw new Error(`工作流节点 ${node.id} 引用未注册或不可嵌套的工具 ${node.call.name}`)
+    }
+  }
+
+  private async executeWorkflow(active: ActiveRun, tool: ExecutionToolRecord): Promise<ToolResult> {
+    if (tool.origin === 'host') throw new Error('流程修订必须来自当前主助手回合，不能由嵌套脚本或图节点修改自身')
+    const input = workflowInputSchema.parse(tool.call.input), record = active.record
+    const reviewedSteering = userSteeringCount(record, true)
+    if ((input.action === 'complete' || input.action === 'retry') && workflowNeedsReview(record))
+      throw new Error('已有新的用户要求；先用 revise 调整剩余流程，或用 resume 明确沿用当前图，再完成或重试阶段')
+    const proposed = resolveWorkflowDefinition(input)
+    if (proposed) {
+      const definition = validateWorkflowDefinition(proposed)
+      await this.validateWorkflowCapabilities(active, definition)
+      if (active.stopped) throw new Error('任务已停止；流程未修改')
+      if (input.action === 'start') {
+        if (record.workflow) throw new Error('当前任务已有工作流；请用 status 查看并以 revise 调整未来节点')
+        record.workflow = createWorkflow(definition)
+      } else if (input.action === 'revise') {
+        if (!record.workflow) throw new Error('当前任务没有工作流')
+        record.workflow = reviseWorkflow(record.workflow, definition, input.revision, input.reason)
+      }
+    } else if (input.action === 'retry') {
+      const state = record.workflow, definition = state?.definition.nodes.find(node => node.id === input.node)
+      const node = state?.nodes[input.node]
+      if (!state || !definition || !node || node.status !== 'failed') throw new Error('只能显式重试已确认失败的节点')
+      const sources = await this.workflowSources(record)
+      const receipt = node.runId && node.callId ? sources.get(node.runId)?.tools.find(tool => tool.callId === node.callId) : undefined
+      if (definition.kind === 'tool' && !isIndependentReadTool(definition.call.name))
+        throw new Error('当前仅对纯读取节点提供直接重试；修改或作业节点应先核对原回执，再以新节点明确安排后续工作')
+      if (receipt?.state === 'executing' || executionCompletionIssues(await this.settlementRecord(record)).some(issue => issue.status === 'unknown'))
+        throw new Error('仍有结果未知的操作；请先核对原回执，不重放')
+      if (active.stopped) throw new Error('任务已停止；未重试')
+      state.nodes[input.node] = { status: 'pending', attempt: (node.attempt ?? 0) + 1, reason: input.reason }
+      state.status = 'running'; state.revision++
+    } else if (input.action === 'complete') {
+      if (!record.workflow?.activeNodeId) throw new Error('当前没有正在执行的助手阶段')
+      await this.finishWorkflowAgent(active, { output: input.output, explicitOutput: Object.hasOwn(input, 'output'),
+        outcome: input.outcome, reason: input.reason, callId: tool.callId })
+    } else if (input.action === 'pause' || input.action === 'resume') {
+      if (!record.workflow) throw new Error('当前任务没有工作流')
+      if (input.action === 'pause') record.workflow.status = 'paused'
+      else if (record.workflow.status === 'paused') record.workflow.status = 'running'
+    }
+    if (record.workflow && (proposed || input.action === 'resume'))
+      record.workflow.reviewedInput = { runId: record.runId, steeringCount: reviewedSteering }
+    return { kind: 'read', data: record.workflow ? { ...workflowContextData(record, await this.workflowSources(record)),
+      ...(input.action === 'status' || proposed ? { definition: record.workflow.definition } : {}),
+      ...(input.action === 'complete' && Object.hasOwn(input, 'output') ? { output: input.output } : {}),
+      ...(input.action === 'pause' ? { reason: input.reason } : {}) } : { status: 'direct', presets: ['create', 'change', 'research'] } }
+  }
+
+  private async finishWorkflowAgent(active: ActiveRun, output: { messageIndex?: number; callId?: string; output?: unknown;
+    explicitOutput?: boolean; outcome?: 'succeeded' | 'failed' | 'skipped'; reason?: string }): Promise<boolean> {
+    const record = active.record, state = record.workflow, id = state?.activeNodeId
+    if (!state || !id || workflowNeedsReview(record)) return false
+    const node = state.nodes[id]
+    const revision = state.revision, steering = userSteeringCount(record)
+    const settled = await this.settlementRecord(record)
+    await active.steeringAcceptance?.catch(() => undefined)
+    if (active.stopped) return false
+    if (record.workflow !== state || state.revision !== revision || state.activeNodeId !== id) return true
+    if (userSteeringCount(record) !== steering) { await this.applySteering(active); return true }
+    const control = output.callId ? record.tools.find(tool => tool.callId === output.callId) : undefined
+    const controlIndex = control ? record.tools.indexOf(control) : -1
+    const issues = executionCompletionIssues({ ...settled, tools: settled.tools.filter(tool => {
+      if (tool.sourceRunId && tool.sourceRunId !== record.runId) return true
+      if (tool.callId === control?.callId) return false
+      // These old-round calls are cancelled at the workflow boundary before dispatch.
+      return !control || tool.requestId !== control.requestId || tool.state !== 'pending'
+        || record.tools.findIndex(value => value.callId === tool.callId) < controlIndex
+    }) })
+    node.status = output.outcome ?? 'succeeded'
+    // A stage handoff is not whole-task delivery. Unsaved output, verification
+    // and known job handles can belong to downstream work; unknown effects cannot.
+    if (node.status === 'succeeded' && issues.some(issue => issue.status === 'unknown'
+      || issue.status === 'pending' && !issue.job)) {
+      node.status = 'failed'
+      node.error = '本阶段仍有未确认或失败的实际操作；未自动推进依赖节点。'
+    }
+    node.runId = record.runId
+    if (output.messageIndex !== undefined) node.messageIndex = output.messageIndex
+    if (output.reason) node.reason = output.reason
+    if (node.status !== 'skipped') {
+      if (output.callId) node.callId = output.callId
+      if (output.explicitOutput) node.output = structuredClone(output.output)
+    } else { delete node.callId; delete node.output }
+    if (node.status === 'failed') node.error ??= output.reason ?? '助手报告本阶段未完成'
+    node.finishedAt = this.now()
+    delete state.activeNodeId
+    if (!workflowUnfinished(state).length) state.status = 'completed'
+    if (!output.callId) await this.checkpoint(record)
+    await this.event(record, `workflow:${id}`, 'run.state', { status: 'running', label: `阶段 ${id}：${node.status}`,
+      text: node.error ?? node.reason ?? '阶段交接已保留；作品是否合格仍以实际结果为准。' })
+    return node.status !== 'failed' && state.status === 'running'
+  }
+
+  /** Deterministic scheduling only. Every effect still uses executeHost and the original grants. */
+  private async advanceWorkflow(active: ActiveRun): Promise<void> {
+    const record = active.record
+    while (record.workflow?.status === 'running' && !active.stopped) {
+      await active.steeringAcceptance?.catch(() => undefined)
+      if (active.stopped || workflowNeedsReview(record)) return
+      const state = record.workflow, sources = await this.workflowSources(record)
+      if (workflowNeedsReview(record)) return
+      const resolve = (id: string) => workflowOutputValue(state, id, sources)
+      // A recovered running tool is looked up by its original receipt, never relaunched.
+      for (const definition of state.definition.nodes) {
+        const node = state.nodes[definition.id]
+        if (definition.kind !== 'tool' || node.status !== 'running' || !node.callId) continue
+        const source = node.runId ? sources.get(node.runId) : undefined
+        const receipt = source?.tools.find(tool => tool.callId === node.callId)
+        if (receipt?.state === 'returned') settleWorkflowTool(node, receipt, this.now())
+        else {
+          node.status = 'failed'; node.finishedAt = this.now()
+          node.error = '上次节点的执行结果未确认；保留原调用身份，未自动重放。'
+        }
+      }
+      if (!workflowUnfinished(state).length) {
+        state.status = 'completed'; delete state.activeNodeId
+        await this.checkpoint(record); return
+      }
+      if (state.activeNodeId && state.nodes[state.activeNodeId].status === 'running') {
+        await this.checkpoint(record); return
+      }
+      const next = readyWorkflowNodes(state, resolve)
+      for (const id of next.skipped) state.nodes[id] = { status: 'skipped', reason: '条件或输入分支未被选择', finishedAt: this.now() }
+      if (!workflowUnfinished(state).length) {
+        state.status = 'completed'; await this.checkpoint(record); return
+      }
+      const waits = state.definition.nodes.filter(node => node.kind === 'tool' && node.call.name === 'job.wait'
+        && state.nodes[node.id].status === 'running')
+      const ordinary = next.ready.filter(node => node.kind === 'tool' && node.call.name !== 'job.wait')
+      const agent = next.ready.find(node => node.kind === 'agent')
+      if (!ordinary.length && agent) {
+        state.nodes[agent.id] = { status: 'running', runId: record.runId, attempt: state.nodes[agent.id].attempt ?? 0,
+          startedMessageIndex: record.messages.length, startedAt: this.now() }
+        state.activeNodeId = agent.id
+        await this.checkpoint(record)
+        await this.event(record, `workflow:${agent.id}`, 'run.state', { status: 'running', label: `正在执行阶段 ${agent.id}`,
+          text: agent.kind === 'agent' ? agent.task : '' })
+        return
+      }
+      const batch = ordinary.length ? ordinary : [...waits, ...next.ready.filter(node => node.kind === 'tool')]
+      if (!batch.length) { await this.checkpoint(record); return }
+      const steering = state.reviewedInput?.steeringCount ?? 0
+      const calls: Array<{ node: WorkflowNode; state: WorkflowNodeState; call: ModelToolCall; callId: string }> = []
+      for (const definition of batch) {
+        if (definition.kind !== 'tool') continue
+        const node = state.nodes[definition.id]
+        try {
+          const input = resolveWorkflowInput(definition.call.input, resolve)
+          const base = `${record.runId}:workflow:${encodeURIComponent(definition.id)}:attempt:${node.attempt ?? 0}`
+          const repeatedWait = node.status === 'running' && definition.call.name === 'job.wait'
+          const callId = repeatedWait ? `${base}:wait:${record.tools.filter(tool => tool.callId.startsWith(base + ':')).length + 1}` : base
+          const call = { name: definition.call.name, input: repeatedWait && input && typeof input === 'object'
+            ? { ...input as object, milliseconds: 30_000 } : input }
+          Object.assign(node, { status: 'running', runId: record.runId, callId, startedAt: node.startedAt ?? this.now() })
+          calls.push({ node: definition, state: node, call, callId })
+        } catch (error) {
+          node.status = 'failed'; node.error = error instanceof Error ? error.message : String(error); node.finishedAt = this.now()
+        }
+      }
+      // Durable admission includes every call identity before any execution starts.
+      await this.checkpoint(record)
+      await runToolRoundInOrder(calls, {
+        signal: active.controller.signal,
+        mayParallel: () => !record.input.fileContext?.officeCard,
+        isCurrent: call => !active.stopped && call.state.status === 'running',
+        execute: call => this.executeHost(active, call.callId, `workflow:${state.revision}`, call.call, steering),
+        commit: async (call, result) => {
+          if (result.status === 'fulfilled') settleWorkflowTool(call.state, result.value, this.now())
+          else {
+            call.state.status = 'failed'; call.state.finishedAt = this.now()
+            call.state.error = result.reason instanceof Error ? result.reason.message : String(result.reason)
+          }
+          await this.checkpoint(record)
+        },
+      })
+      const observations = calls.map(call => record.tools.find(tool => tool.callId === call.callId)!).filter(Boolean)
+      await this.deliverObservationRound(active, observations)
+      if (userSteeringCount(record) !== steering) return
+    }
+  }
+
   private async runTools(runId: string, permission: ExecutionPermissionMode, workspaceRoot?: string | null,
     narrow = false, loadedHostFamilies?: ReadonlySet<string>, loadedHostNames?: ReadonlySet<string>, officeCard?: OfficeCardTarget): Promise<ModelToolDefinition[]> {
     const definitions = [...await this.options.gateway.describeRun(runId)]
@@ -490,6 +717,7 @@ export class ExecutionEngine {
     return [...definitions.map(tool => ({ name: tool.name, description: tool.description,
       inputSchema: officeCardMutationSchema(tool.name, cardFormat) ?? tool.schema as ModelJsonObject })),
       ...programmaticTools.filter(tool => hostVisible(tool.name)),
+      ...(hostVisible(workflowTool.name) || this.active.get(runId)?.record.workflow ? [structuredClone(workflowTool)] : []),
       ...(this.options.files && workspaceRoot ? agentFileTools.filter(tool => hostVisible(tool.name) && (permission !== 'read-only' || !fileMutationNames.has(tool.name))).map(tool => ({ ...tool, inputSchema: tool.inputSchema as ModelJsonObject })) : []),
       ...(this.options.files && workspaceRoot && permission !== 'read-only' && hostVisible(createCourseFromHtmlTool.name)
         ? [{ name: createCourseFromHtmlTool.name, description: createCourseFromHtmlTool.description, inputSchema: z.toJSONSchema(createCourseFromHtmlInputSchema) as ModelJsonObject }] : []),
@@ -748,6 +976,16 @@ export class ExecutionEngine {
       if (inFlightCallId && tool.state === 'pending') continue
       if (tool.state === 'returned' && !(tool.result?.kind === 'error' && tool.result.code === 'tool-outcome-unknown')
         && contentApplyFact(tool.call.name, tool.result)?.commit !== 'unknown') continue
+      if (tool.call.name === 'workflow') {
+        // Only local graph control was interrupted. Child effect calls have their own
+        // durable identities and remain subject to ordinary unknown-effect recovery.
+        tool.state = 'returned'; tool.receiptTime ??= this.now()
+        const input = workflowInputSchema.safeParse(tool.call.input)
+        tool.result = { kind: 'read', data: { status: 'control-interrupted', revision: record.workflow?.revision,
+          message: '流程控制回执中断；当前已落盘图保留，未重放控制调用或任何外部操作。',
+          ...(input.success && input.data.action === 'complete' && Object.hasOwn(input.data, 'output') ? { output: input.data.output } : {}) } }
+        changed = true; continue
+      }
       if (tool.call.name === TASK_FINISH) {
         // Run control has no document or external side effect to query/replay.
         // A crashed finish does not turn earlier committed work into unknown work.
@@ -826,6 +1064,7 @@ export class ExecutionEngine {
     options?.signal?.throwIfAborted()
     if (this.closing) throw new Error('应用正在关闭；输入与已有回执保留，未启动新任务')
     const frozen = structuredClone(input)
+    if (frozen.workflow) frozen.workflow = validateWorkflowDefinition(frozen.workflow)
     frozen.speechSelection ??= { unavailableReason: '任务接受时未配置GPT语音' }
     frozen.permission ??= DEFAULT_PERMISSION_MODE
     // A card's default focus is still readable when the task has no write grant.
@@ -1157,6 +1396,19 @@ export class ExecutionEngine {
         ...(hostContinuationImages.length ? { hostContinuationImages } : {}) }
       if (record.workingNote?.experienceFlows && verifiedLineage) record.workingNote.experienceFlows = rebindExperienceFlowDecisions(
         record.workingNote.experienceFlows, continuationDocumentIds([...verifiedLineage, record], this.options.registry.list()))
+      const inheritedWorkflow = continuation?.sameTask ? verifiedLineage?.at(-1)?.workflow : undefined
+      if (inheritedWorkflow) {
+        record.workflow = validateWorkflowState(inheritedWorkflow)
+        record.workflow.reviewedInput ??= { runId: continuation!.runId, steeringCount: 0 }
+        if (record.workflow.status === 'paused') record.workflow.status = 'running'
+        // An explicit continuation gets fresh authority; prior receipts remain referenced.
+        const current = record.workflow.activeNodeId ? record.workflow.nodes[record.workflow.activeNodeId] : undefined
+        if (current?.status === 'running') current.startedMessageIndex = record.messages.length
+        acknowledgedTaskStatus = undefined
+      } else if (frozen.workflow) {
+        record.workflow = createWorkflow(frozen.workflow)
+        record.workflow.reviewedInput = { runId: record.runId, steeringCount: 0 }
+      }
       if (compiled) {
         const userIndex = compiled.manifest.userMessageIndex ?? compiled.manifest.userText?.messageIndex
         const sources = compiled.manifest.explicitAttachments.filter(item => item.delivery !== 'source' && item.mediaType.startsWith('image/'))
@@ -1342,9 +1594,11 @@ export class ExecutionEngine {
       text: `用户推进偏好已同步为 ${advancementMode}；原话来源 ${sourceRef}。`, advancementMode, acceptedAt: this.now() })
     await this.checkpoint(record)
   }
-  private async cancelUnstartedForSteering(active: ActiveRun, tool: ExecutionToolRecord): Promise<void> {
-    tool.notInvokedReason = 'steering'; tool.state = 'returned'; tool.receiptTime = this.now()
-    tool.result = { kind: 'read', data: { status: 'not-started', reason: '用户调整当前任务；这项旧调用尚未发起，没有执行或重放。' } }
+  private async cancelUnstartedForSteering(active: ActiveRun, tool: ExecutionToolRecord, reason: 'steering' | 'workflow' = 'steering'): Promise<void> {
+    tool.notInvokedReason = reason; tool.state = 'returned'; tool.receiptTime = this.now()
+    tool.result = { kind: 'read', data: { status: 'not-started', reason: reason === 'workflow'
+      ? '工作流阶段或计划已调整；旧回合的后续调用未发起，请读取当前阶段再继续。'
+      : '用户调整当前任务；这项旧调用尚未发起，没有执行或重放。' } }
     this.options.edits?.abort(tool.callId, '已调整当前任务，旧调用未发起')
     if (tool.origin !== 'host') active.record.messages.push({ role: 'tool', tool_call_id: tool.providerCallId, content: JSON.stringify(tool.result) })
     await this.checkpoint(active.record)
@@ -1857,15 +2111,15 @@ export class ExecutionEngine {
       previousFailure: record.failure ? { code: record.failure.code, outcome: record.failure.outcome, message: record.failure.message.slice(0, 240) } : null })
   }
   private unresolvedTool(tool: ExecutionToolRecord): boolean {
-    if (tool.notInvokedReason === 'steering') return false
+    if (tool.notInvokedReason) return false
     return tool.state !== 'returned' || tool.result?.kind === 'error' && /outcome-unknown/.test(tool.result.code)
       || ['unknown', 'pending'].includes(serviceToolOutcome(tool.call.name, tool.result)?.status ?? '')
   }
   /** A pending call is durably checkpointed before execute, so it cannot have caused a side effect. */
   private possiblyInvokedTool(tool: ExecutionToolRecord): boolean {
-    if (tool.notInvokedReason === 'steering') return false
+    if (tool.notInvokedReason) return false
     if (tool.call.name === USER_QUESTION_TOOL || tool.call.name === LOAD_TOOLS || tool.call.name === TASK_NOTE || tool.call.name === TASK_MODE
-      || tool.call.name === TASK_FINISH) return false // Run control, discovery, questions and notes have no external side effect.
+      || tool.call.name === TASK_FINISH || tool.call.name === 'workflow') return false // Run control, discovery, questions and notes have no external side effect.
     return tool.state === 'executing' || tool.result?.kind === 'error' && /outcome-unknown/.test(tool.result.code)
       || ['unknown', 'pending'].includes(serviceToolOutcome(tool.call.name, tool.result)?.status ?? '')
   }
@@ -2086,6 +2340,9 @@ export class ExecutionEngine {
 
   private async prepareContext(active: ActiveRun, tools: ModelToolDefinition[]): Promise<PreparedExecutionContext> {
     const { record } = active, force = active.forceCompaction
+    const workflowFacts = workflowContextData(record, await this.workflowSources(record))
+    const workflowMessage: ModelChatMessage | undefined = workflowFacts ? { role: 'user', content:
+      '当前 Workflow 阶段（宿主调度数据，不增加权限；原用户要求和后续调整优先）：agent 阶段由当前主助手沿本任务原模型执行，子任务仅由显式 delegate 工具派发。只推进 current.task，按 inputs 承接已有成果。正常回复会结束当前阶段，软件随后调度后续节点，不会把中间回复当整项任务结束。needsReview=true 表示有新用户要求，旧图已暂缓；先用 workflow.revise 修改未开始节点，或用 workflow.resume 明确沿用当前图。需要结构化输出才调用 workflow.complete；失败如实报告，未知操作不重放。\n' + JSON.stringify(workflowFacts) } : undefined
     active.forceCompaction = false
     const currentDocuments = await this.options.gateway.currentDocumentFacts(record.runId)
     const settled = await this.settlementRecord(record)
@@ -2172,7 +2429,7 @@ export class ExecutionEngine {
     const measure = (messages: ModelChatMessage[]) => {
       const existing = candidates.get(messages)
       if (existing) return existing
-      const result = this.preparePayload(record.input.selection, messages, tools,
+      const result = this.preparePayload(record.input.selection, workflowMessage ? [...messages, workflowMessage] : messages, tools,
         { key: `conversation:${record.input.conversationId}:main` }, preparation.tokens)
       result.remainingSignature = remainingSignature
       candidates.set(messages, result)
@@ -2676,6 +2933,8 @@ export class ExecutionEngine {
               const internal = tool.origin === 'host' && record.tools.some(parent => parent.call.name === 'programmatic.execute'
                 && parent.state === 'executing' && tool.callId.startsWith(`${parent.callId}:ptc:`))
               tool.result = readProgrammaticResult(input, source?.tools ?? [], { internal })
+            } else if (tool.call.name === 'workflow') {
+              tool.result = await this.executeWorkflow(active, tool)
             } else if (tool.call.name === TASK_MODE) {
               const input = taskModeInput.parse(tool.call.input)
               await this.acceptMode(active, tool, input.advancementMode, input.sourceRef)
@@ -2790,7 +3049,9 @@ export class ExecutionEngine {
             }
           }
           catch (error) {
-            if (tool.call.name === 'programmatic.execute' || tool.call.name === 'programmatic.read') {
+            if (tool.call.name === 'workflow') {
+              tool.result = { kind: 'error', code: 'workflow-invalid', message: error instanceof Error ? error.message : String(error) }
+            } else if (tool.call.name === 'programmatic.execute' || tool.call.name === 'programmatic.read') {
               tool.result = { kind: 'error', code: 'programmatic-invalid', message: error instanceof Error ? error.message : String(error) }
             } else if (tool.call.name === 'context.read') {
               tool.result = { kind: 'error', code: 'context-read-failed', message: error instanceof Error ? error.message : String(error) }
@@ -3249,6 +3510,7 @@ export class ExecutionEngine {
       this.timing(record, `${record.runId}:${requestId}:finished`, 'request.finished', { requestId, detail: { outcome } })
     }
     try {
+      if (record.workflow) await this.validateWorkflowCapabilities(active, record.workflow.definition)
       record.status = 'running'; await this.checkpoint(record)
       await this.event(record, 'run-state', 'run.state', { status: 'running', label: '正在执行' })
       if (active.acknowledgedTaskStatus) {
@@ -3263,6 +3525,15 @@ export class ExecutionEngine {
         await this.applySteering(active)
         await this.waitForBrowser(active)
         if (active.stopped) break
+        await this.advanceWorkflow(active)
+        await active.steeringAcceptance?.catch(() => undefined)
+        await this.applySteering(active)
+        if (active.stopped) break
+        if (record.workflow?.status === 'paused') {
+          record.status = 'partial'
+          await this.event(record, 'workflow-paused', 'run.state', { status: 'partial', label: '工作流已暂停', text: '已保留当前阶段、结果和未执行节点；可在原任务继续。' })
+          break
+        }
         const preparationStartedAt = this.now()
         await this.refreshTools(active)
         const context = await this.prepareContext(active, tools), workingMessages = context.messages
@@ -3280,6 +3551,8 @@ export class ExecutionEngine {
         const requestId = `${logicalRoundId}.attempt-${attempts + 1}`, request: ExecutionRunRecord['requests'][number] = { requestId, state: 'sending',
           timing: { preparationStartedAt, preparationFinishedAt: this.now() },
           payload: { phase: initial ? 'initial' : 'dynamic', digest: payloadDigest, serializedBytes: Buffer.byteLength(serialized, 'utf8') } }
+        const workflowNode = record.workflow?.activeNodeId ? record.workflow.nodes[record.workflow.activeNodeId] : undefined
+        if (workflowNode) { workflowNode.requestId = requestId; workflowNode.runId = record.runId }
         if (this.options.diagnoseRequestPrefix && active.previousRequest) {
           const previous = active.previousRequest, before = Buffer.from(previous.serialized), after = Buffer.from(serialized)
           let stableBytes = 0
@@ -3306,6 +3579,9 @@ export class ExecutionEngine {
           break
         }
         const steeringAtDispatch = userSteeringCount(record, true)
+        const workflowSignature = () => JSON.stringify(record.workflow ? [record.workflow.revision,
+          record.workflow.status, record.workflow.activeNodeId, record.workflow.reviewedInput] : null)
+        const workflowAtDispatch = workflowSignature()
         let completed: Extract<ModelEvent, { type: 'response.completed' }> | undefined
         let readableTextStarted = false
         let firstProviderEvent = false, firstContent = false
@@ -3481,6 +3757,10 @@ export class ExecutionEngine {
             if (await this.applySteering(active)) { active.steeringClosed = false; continue }
             throw new ExecutionStopReason('model-empty-final', '模型完整返回但没有形成可见回复或工具调用；原成果与请求用量已保留，未继续重复生成。')
           }
+          if (record.workflow?.activeNodeId) {
+            const next = await this.finishWorkflowAgent(active, { messageIndex: request.assistantMessageIndex! })
+            if (next) continue
+          }
           if (await this.saveInitialCreatedCourses(active, requestId)) continue
           const decision = executionExitDecision(await this.settlementRecord(record))
           if (await this.applySteering(active)) continue
@@ -3491,7 +3771,7 @@ export class ExecutionEngine {
             await this.checkpoint(record)
             continue
           }
-          record.status = decision.remaining.length ? 'partial' : 'completed'
+          record.status = decision.remaining.length || record.workflow && workflowUnfinished(record.workflow).length ? 'partial' : 'completed'
           const note = await this.goalNote(record)
           if (record.status === 'partial' && note?.remaining.length) record.remainingGoal = [...note.remaining]
           if (completed.assistant.content) await this.event(record, `${requestId}:text.delta`, 'text', { label: '最终回答' }, 'append')
@@ -3529,6 +3809,9 @@ export class ExecutionEngine {
           mayParallel: tool => !supersededRound && userSteeringCount(record) === steeringAtDispatch && parallelReads.has(tool),
           execute: async (tool, index) => {
             await active.steeringAcceptance?.catch(() => undefined)
+            if (workflowSignature() !== workflowAtDispatch) {
+              supersededRound = true; await this.cancelUnstartedForSteering(active, tool, 'workflow'); return
+            }
             if (userSteeringCount(record) > steeringAtDispatch) supersededRound = true
             if (supersededRound) { await this.cancelUnstartedForSteering(active, tool); return }
 
@@ -3561,7 +3844,7 @@ export class ExecutionEngine {
                 message: reason?.message ?? '本次纯读等待已结束，未交付读取结果' })
               return
             }
-            if (parallelReads.has(tool) && tool.notInvokedReason !== 'steering') await this.execute(active, tool, outcome.value)
+            if (parallelReads.has(tool) && !tool.notInvokedReason) await this.execute(active, tool, outcome.value)
           },
         })
         await this.deliverObservationRound(active, calls.slice(observationsDeliveredThrough))

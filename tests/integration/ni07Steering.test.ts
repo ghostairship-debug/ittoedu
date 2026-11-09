@@ -4,15 +4,24 @@ import { createCipheriv, createDecipheriv, randomBytes, randomUUID } from 'node:
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
-import { afterEach, expect, it } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { ExecutionDesktopService } from '../../src/main/workbench/execution/ExecutionDesktopService'
 import { ExecutionSettingsStore } from '../../src/main/workbench/providers/ExecutionSettingsStore'
 import type { ExecutionRunRecord } from '../../src/shared/workbench/execution'
 import type { ExecutionSendInput, ExecutionSendResult } from '../../src/shared/workbench/executionDesktop'
 
+// This steering fixture has no native children. Desktop startup otherwise reads
+// the application-installed delegation singleton before sending the first request.
+vi.mock('../../src/main/workbench/workbenchToolServices.js', () => ({
+  workbenchDelegationService: () => ({ collaborationPeers: async () => [] }),
+}))
+
 const roots: string[] = []
-afterEach(async () => { for (const root of roots.splice(0)) {
+const closeFixtures: Array<() => Promise<void>> = []
+afterEach(async () => {
+  for (const close of closeFixtures.splice(0).reverse()) await close()
+  for (const root of roots.splice(0)) {
   if (!path.resolve(root).startsWith(path.resolve(os.tmpdir()) + path.sep) || !path.basename(root).startsWith('ni07-')) throw new Error('Unsafe fixture root')
   await fs.rm(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 25 })
 } })
@@ -38,51 +47,55 @@ async function fixture(boundary: 'provider' | 'approval' | 'question' | 'finish'
     expect(payload.model).toBe('fixture-model')
     const refs = JSON.parse(String(payload.messages[1].content).split('：')[1]); expect(refs).toHaveLength(1)
     expect(refs[0].documentId).toBe(original.documentId); handle = refs[0].writable[0].target
-    if (turn === 2) {
-      if (boundary === 'finish') { requestGap.resolve(); await releaseRequest.promise }
-      else { if (boundary === 'provider') gap.resolve(); await release.promise }
+    const quiescent = boundary === 'approval' || boundary === 'question'
+    if (turn === 2 && boundary !== 'finish') {
+      if (boundary === 'provider') gap.resolve()
+      await release.promise
     }
-    let tools: { name: string; input: unknown }[]
-    if (turn === 1) tools = boundary === 'finish'
-      ? [{ name: modelToolWireName('text.replace'), input: { target: handle, content: 'FIRST' } }, { name: modelToolWireName('task.finish'), input: {} }]
-      : boundary === 'question'
+    if (boundary === 'finish' && turn === 3) { requestGap.resolve(); await releaseRequest.promise }
+    const readTurn = quiescent ? 2 : boundary === 'finish' ? 4 : 3
+    let tools: { name: string; input: unknown }[] = [], content = '继续处理'
+    if (turn === 1) tools = boundary === 'question'
       ? [{ name: modelToolWireName('ask_user'), input: { question: '是否继续旧方案？', options: [{ label: '继续' }, { label: '停止' }] } }]
       : [{ name: modelToolWireName('text.replace'), input: { target: handle, content: 'FIRST' } }]
-    else if (['approval', 'question'].includes(boundary) && turn === 2) {
-      expect(payload.messages.some((message: { role: string; content: unknown }) => message.role === 'user' && message.content === '后续改为 STEER，保留人工前缀')).toBe(true)
-      const previous = JSON.parse(payload.messages.findLast((message: { role: string }) => message.role === 'tool').content)
-      expect(previous.data.status).toBe(boundary === 'approval' ? 'not-started' : 'superseded')
-      expect(previous.data.selected).toBeUndefined()
-      tools = [{ name: 'read', input: { target: handle } }]
-    } else if (['approval', 'question'].includes(boundary) && turn === 3) {
-      expect(JSON.parse(payload.messages.findLast((message: { role: string }) => message.role === 'tool').content).data.text).toBe('OLD')
-      tools = [{ name: modelToolWireName('text.replace'), input: { target: handle, content: 'STEER' } }, { name: modelToolWireName('task.finish'), input: {} }]
-    }
-    else if (turn === 2) tools = [{ name: modelToolWireName('text.replace'), input: { target: handle, content: 'STALE' } }, { name: modelToolWireName('task.finish'), input: {} }]
-    else if (turn === 3) {
+    else if (boundary === 'finish' && turn === 2) content = '原范围第一项已经完成。'
+    else if (!quiescent && turn === readTurn - 1) {
+      // Both calls must be cancelled when a newer instruction wins this round.
+      tools = [{ name: modelToolWireName('text.replace'), input: { target: handle, content: 'STALE' } }, { name: 'read', input: { target: handle } }]
+    } else if (turn === readTurn) {
       expect(boundary === 'finish' ? JSON.stringify(payload.messages).includes('后续改为 STEER，保留人工前缀')
         : payload.messages.some((message: { role: string; content: unknown }) => message.role === 'user' && message.content === '后续改为 STEER，保留人工前缀')).toBe(true)
-      if (boundary !== 'finish') expect(payload.messages.filter((message: { role: string }) => message.role === 'tool').map((message: { content: string }) => JSON.parse(message.content).data?.status)).toContain('not-started')
+      if (quiescent) {
+        const previous = JSON.parse(payload.messages.findLast((message: { role: string }) => message.role === 'tool').content)
+        expect(previous.data.status).toBe(boundary === 'approval' ? 'not-started' : 'superseded')
+        expect(previous.data.selected).toBeUndefined()
+      } else if (boundary !== 'finish') {
+        expect(payload.messages.filter((message: { role: string }) => message.role === 'tool').map((message: { content: string }) => JSON.parse(message.content).data?.status)).toContain('not-started')
+      }
       tools = [{ name: 'read', input: { target: handle } }]
-    } else {
+    } else if (turn === readTurn + 1) {
       const result = JSON.parse(payload.messages.findLast((message: { role: string }) => message.role === 'tool').content)
-      expect(result.data.text).toBe('FIRST')
-      tools = [{ name: modelToolWireName('text.replace'), input: { target: handle, content: 'STEER' } }, { name: modelToolWireName('task.finish'), input: {} }]
-    }
-    const body = { id: `response-${turn}`, model: payload.model, choices: [{ index: 0, delta: { role: 'assistant', content: turn === 1 ? '第一项已执行' : '继续处理',
-      tool_calls: tools.map((tool, index) => ({ index, id: `tool-${turn}-${index}`, type: 'function', function: { name: tool.name, arguments: JSON.stringify(tool.input) } })) }, finish_reason: 'tool_calls' }] }
+      expect(result.data.text).toBe(quiescent ? 'OLD' : 'FIRST')
+      tools = [{ name: modelToolWireName('text.replace'), input: { target: handle, content: 'STEER' } }]
+    } else if (turn === readTurn + 2) content = '已按更新后的要求修改原范围，保留其他内容。'
+    else throw new Error(`Unexpected ${boundary} fixture request ${turn}`)
+    const body = { id: `response-${turn}`, model: payload.model, choices: [{ index: 0, delta: { role: 'assistant', content,
+      ...(tools.length ? { tool_calls: tools.map((tool, index) => ({ index, id: `tool-${turn}-${index}`, type: 'function', function: { name: tool.name, arguments: JSON.stringify(tool.input) } })) } : {}) }, finish_reason: tools.length ? 'tool_calls' : 'stop' }] }
     return new Response(`data: ${JSON.stringify(body)}\n\ndata: [DONE]\n\n`, { headers: { 'Content-Type': 'text/event-stream' } })
   }
   const options = { directory: path.join(root, 'desktop'), documents, settings, authorizeWorkspaceRoot: async (value: string) => ({ resolvedPath: await fs.realpath(value) }), fetch: transport }
   const service = new ExecutionDesktopService(options)
+  closeFixtures.push(async () => { release.resolve(); releaseRequest.resolve(); await service.shutdown() })
   const approvals: string[] = [], newApproval = deferred()
   if (boundary === 'finish') {
-    const save = service.runs.save.bind(service.runs); let held = false
-    service.runs.save = async record => {
-      await save(record)
-      if (!held && record.status === 'running' && record.tools.some(tool => tool.call.name === 'task.finish' && tool.result?.kind === 'read' && (tool.result.data as { status?: unknown }).status === 'completed')) {
+    const owner = service.engine as unknown as { settlementRecord(record: ExecutionRunRecord): Promise<ExecutionRunRecord> }
+    const settle = owner.settlementRecord.bind(owner); let held = false
+    owner.settlementRecord = async record => {
+      const settled = await settle(record)
+      if (!held && record.status === 'running' && record.messages.some(message => message.role === 'assistant' && message.content === '原范围第一项已经完成。')) {
         held = true; gap.resolve(); await release.promise
       }
+      return settled
     }
   }
   service.engine.subscribe(event => {
@@ -94,7 +107,10 @@ async function fixture(boundary: 'provider' | 'approval' | 'question' | 'finish'
   const target = { kind: 'markdown-range' as const, from: 2, to: 5 }
   const started = await service.operate({ type: 'send', workspaceId: space.workspace.workspaceId, conversationId: conversation.conversationId,
     expectedRevision: conversation.revision, submissionId: randomUUID(), text: '先修改原范围再继续', ...(boundary === 'approval' ? { permission: 'ask' } : {}), documents: [{ documentId: original.documentId, epoch: original.epoch, revision: original.revision, writable: [target], selection: [target] }] }) as ExecutionSendResult
-  await gap.promise
+  await Promise.race([gap.promise, service.engine.wait(started.run!.runId).then(record => {
+    throw new Error(`Fixture did not reach ${boundary} boundary: ${JSON.stringify({ status: record.status, failure: record.failure,
+      tools: record.tools.map(tool => ({ name: tool.call.name, result: tool.result })) })}`)
+  })])
   const current = await service.operate({ type: 'conversation', workspaceId: space.workspace.workspaceId, conversationId: conversation.conversationId }) as { revision: number }
   const adjustment: ExecutionSendInput & { type: 'send' } = { type: 'send', workspaceId: space.workspace.workspaceId, conversationId: conversation.conversationId, expectedRevision: current.revision,
     submissionId: randomUUID(), text: '后续改为 STEER，保留人工前缀', mode: 'adjust', ...(boundary === 'approval' ? { permission: 'ask' as const } : {}), documents: [{ documentId: other.documentId, epoch: other.epoch, revision: other.revision, writable: [{ kind: 'document' }] }] }
@@ -123,12 +139,13 @@ it('adjusts the same run at a real write gap, ignores a temporary selection, kee
   expect(final.tools.filter(tool => tool.result?.kind === 'document-operation' && tool.result.result.status === 'applied')).toHaveLength(2)
   expect(session.read()).toMatchObject({ undoDepth: 3, model: { source: 'H P STEER tail' } })
   expect(h.documents.registry.get(h.other.documentId).read()).toMatchObject({ undoDepth: 0, model: { source: 'UNCHANGED' } })
-  expect(h.payloads).toHaveLength(4)
+  expect(h.payloads).toHaveLength(5)
   await h.service.shutdown()
   const cold = new ExecutionDesktopService(h.options)
+  closeFixtures.push(() => cold.shutdown())
   const confirmed = await cold.operate(h.adjustment) as ExecutionSendResult
   expect(confirmed.run!.runId).toBe(final.runId); expect(confirmed.submission.state).toBe('accepted')
-  expect(await cold.runs.list()).toHaveLength(1); expect(h.payloads).toHaveLength(4)
+  expect(await cold.runs.list()).toHaveLength(1); expect(h.payloads).toHaveLength(5)
   expect(session.read().undoDepth).toBe(3)
   await cold.shutdown()
 })
@@ -167,16 +184,20 @@ it.each(['approval', 'question'] as const)('consumes an adjustment at a quiescen
   expect(final.tools[0]).toMatchObject(boundary === 'approval' ? { notInvokedReason: 'steering' } : { result: { kind: 'read', data: { status: 'superseded' } } })
   expect(final.tools.filter(tool => tool.result?.kind === 'document-operation' && tool.result.result.status === 'applied')).toHaveLength(1)
   expect(h.documents.registry.get(h.original.documentId).read()).toMatchObject({ undoDepth: 1, model: { source: 'P STEER tail' } })
-  expect(h.payloads).toHaveLength(3)
+  expect(h.payloads).toHaveLength(4)
   await h.service.shutdown()
 })
 
 
-it('resumes an accepted instruction after an earlier finish receipt without treating that old finish as completion of the adjustment', async () => {
+it('resumes an accepted instruction after an earlier natural answer without treating that answer as completion of the adjustment', async () => {
   const h = await fixture('finish')
   const accepted = await h.service.operate(h.adjustment) as ExecutionSendResult
-  expect(accepted.run!.tools.some(tool => tool.call.name === 'task.finish' && tool.result?.kind === 'read' && (tool.result.data as { status?: unknown }).status === 'completed')).toBe(true)
-  h.release.resolve(); await h.requestGap.promise
+  expect(accepted.run!.messages.some(message => message.role === 'assistant' && message.content === '原范围第一项已经完成。')).toBe(true)
+  expect(accepted.run!.requests.some(request => request.state === 'completed' && request.finishReason === 'stop')).toBe(true)
+  h.release.resolve()
+  await Promise.race([h.requestGap.promise, h.service.engine.wait(h.started.run!.runId).then(record => {
+    throw new Error(`Fixture ended before the adjusted request: ${JSON.stringify({ status: record.status, failure: record.failure, steering: record.steering })}`)
+  })])
   const stopping = h.service.engine.stop(h.started.run!.runId); h.releaseRequest.resolve()
   const stopped = (await stopping)!
   expect(stopped.status).toBe('stopped'); expect(stopped.steering![0].messageIndex).toEqual(expect.any(Number))
@@ -184,12 +205,13 @@ it('resumes an accepted instruction after an earlier finish receipt without trea
   const resumed = await h.service.engine.start({ ...stopped.input, taskId: randomUUID() }, { runId: stopped.runId, facts: 'ignored model facts', sameTask: true })
   const final = await h.service.engine.wait(resumed.runId)
   expect(final.status, JSON.stringify(final.failure)).toBe('completed')
-  expect(h.payloads).toHaveLength(4)
+  expect(h.payloads).toHaveLength(6)
   expect(h.documents.registry.get(h.original.documentId).read()).toMatchObject({ undoDepth: 2, model: { source: 'P STEER tail' } })
   expect(final.tools.filter(tool => tool.result?.kind === 'document-operation' && tool.result.result.status === 'applied')).toHaveLength(1)
-  const acknowledged = await h.service.engine.start({ ...final.input, taskId: randomUUID() }, { runId: final.runId, facts: '', sameTask: true })
-  expect((await h.service.engine.wait(acknowledged.runId)).status).toBe('completed')
-  expect(h.payloads).toHaveLength(4); expect(h.documents.registry.get(h.original.documentId).read().undoDepth).toBe(2)
+  // Recovering this completed record must retain its real final answer and edits.
+  await h.service.engine.recover(final.runId)
+  expect((await h.service.engine.read(final.runId))?.status).toBe('completed')
+  expect(h.payloads).toHaveLength(6); expect(h.documents.registry.get(h.original.documentId).read().undoDepth).toBe(2)
   await h.service.shutdown()
 })
 
@@ -212,6 +234,7 @@ it('keeps the draft and rejects an adjustment whose first journal save fails bef
   const stopping = h.service.engine.stop(h.started.run!.runId); h.release.resolve(); await stopping
   await h.service.shutdown()
   const cold = new ExecutionDesktopService(h.options)
+  closeFixtures.push(() => cold.shutdown())
   const confirmed = await cold.operate(h.adjustment) as ExecutionSendResult
   expect(confirmed.submission.state).toBe('failed'); expect(confirmed.run).toBeUndefined()
   expect(confirmed.conversation.inputDraft).toBe(h.adjustment.text)

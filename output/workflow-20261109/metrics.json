@@ -1,0 +1,3552 @@
+{
+  "generatedAt": "2026-11-09T15:58:54.091Z",
+  "methodology": {
+    "time": "Original event.type=run.end time minus run.createdAt; tree wall time is the union of parent/child intervals. No updatedAt or observedAt substitute.",
+    "tokens": "All recorded parent/child requests and retries are counted. cachedInputTokens is a subset of inputTokens; reasoningTokens is a subset of outputTokens. Missing usage remains unknown. No OAuth monetary estimate.",
+    "workflow": "Requests are assigned to agent phase windows by raw timing.preparationStartedAt; phase elapsed time also includes tools and host work. Control/status-emitting request usage and provider time are the footprint of those full requests, not an estimate of causally removable overhead. Main-run agent stages share context; file-read interval overlap alone is not a speedup benchmark.",
+    "comparisons": "Historical three-page business brief matches, but this round explicitly asks for workflow and changes runtime. Analysis and Office are different tasks. Single samples cannot establish generalized speed, success rate, or causal improvement."
+  },
+  "samples": [
+    {
+      "id": "analysis-first",
+      "source": {
+        "path": "output/workflow-product-20261109/analysis-launch-umjYcn/analysis-jdNvpd/evidence.json",
+        "sha256": "77395888d68630a6dcb09557b5606c66fb886caf777107071baf2e137c46a52a"
+      },
+      "originalHarnessStatus": "failed",
+      "originalRunStatuses": [
+        "completed"
+      ],
+      "configuration": {
+        "model": "gpt-6-luna",
+        "effort": "high",
+        "nativeConcurrency": 1,
+        "oauth": true,
+        "compression": {
+          "model": "gpt-6-luna",
+          "effort": "low"
+        }
+      },
+      "submittedPrompts": 1,
+      "originalHarnessFailure": "Error: \u001b[2mexpect(\u001b[22m\u001b[31mreceived\u001b[39m\u001b[2m).\u001b[22mtoMatchObject\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m)\u001b[22m\n\n\u001b[32m- Expected  - 1\u001b[39m\n\u001b[31m+ Received  + 4\u001b[39m\n\n\u001b[33m@@ -1,9 +1,12 @@\u001b[39m\n\u001b[2m  Object {\u001b[22m\n\u001b[2m    \"afterTotal\": 126,\u001b[22m\n\u001b[2m    \"beforeTotal\": 150,\u001b[22m\n\u001b[32m-   \"matchedStations\": 2,\u001b[39m\n\u001b[31m+   \"matchedStations\": Array [\u001b[39m\n\u001b[31m+     \"东区\",\u001b[39m\n\u001b[31m+     \"西区\",\u001b[39m\n\u001b[31m+   ],\u001b[39m\n\u001b[2m    \"reduction\": 24,\u001b[22m\n\u001b[2m    \"scope\": \"matched-stations\",\u001b[22m\n\u001b[2m    \"unmatchedStations\": Array [\u001b[22m\n\u001b[2m      \"南区\",\u001b[22m\n\u001b[2m    ],\u001b[22m\n    at D:\\果铃工作台\\tests\\e2e\\workflowProduct20261109.spec.ts:333:20",
+      "assertionFailures": [],
+      "metrics": {
+        "runCount": 1,
+        "rootRunId": "fe767861-c695-4d19-b612-d3dd28b56a90",
+        "childRunCount": 0,
+        "recordedJobs": 0,
+        "intervals": [
+          {
+            "runId": "fe767861-c695-4d19-b612-d3dd28b56a90",
+            "createdAt": 1794237625464,
+            "endedAt": 1794237719114,
+            "terminalStatus": "completed",
+            "eventId": "fe767861-c695-4d19-b612-d3dd28b56a90:terminal"
+          }
+        ],
+        "terminalCoverageComplete": true,
+        "wallMs": 93650,
+        "requests": 6,
+        "tools": 9,
+        "usage": {
+          "inputTokens": {
+            "knownSubtotal": 119186,
+            "reportedRequests": 6,
+            "totalRequests": 6,
+            "coverage": 1,
+            "complete": true
+          },
+          "cachedInputTokens": {
+            "knownSubtotal": 93312,
+            "reportedRequests": 6,
+            "totalRequests": 6,
+            "coverage": 1,
+            "complete": true
+          },
+          "outputTokens": {
+            "knownSubtotal": 2000,
+            "reportedRequests": 6,
+            "totalRequests": 6,
+            "coverage": 1,
+            "complete": true
+          },
+          "reasoningTokens": {
+            "knownSubtotal": 736,
+            "reportedRequests": 6,
+            "totalRequests": 6,
+            "coverage": 1,
+            "complete": true
+          },
+          "totalTokens": {
+            "knownSubtotal": 121186,
+            "reportedRequests": 6,
+            "totalRequests": 6,
+            "coverage": 1,
+            "complete": true
+          }
+        },
+        "actualModelCounts": {
+          "gpt-6-luna": 6
+        },
+        "requestPurposes": {
+          "conversation": 6
+        },
+        "requestStates": {
+          "completed": 6
+        },
+        "toolStates": {
+          "returned": 9
+        },
+        "toolNames": {
+          "workflow": 3,
+          "skills.read": 1,
+          "tools.load": 1,
+          "file.read": 3,
+          "file.write": 1
+        },
+        "requestFailures": [],
+        "toolFailures": [
+          {
+            "callId": "dbe43e19-bfb2-4f75-9a0a-f9a27d6ed7b5.attempt-1:0",
+            "requestId": "dbe43e19-bfb2-4f75-9a0a-f9a27d6ed7b5.attempt-1",
+            "name": "workflow",
+            "action": "start",
+            "receiptTime": 1794237644345,
+            "state": "returned",
+            "result": {
+              "kind": "error",
+              "code": "workflow-invalid",
+              "message": "工作流节点 read_baseline 引用未注册或不可嵌套的工具 file_read_c978089e"
+            }
+          }
+        ],
+        "profiles": [
+          {
+            "runId": "fe767861-c695-4d19-b612-d3dd28b56a90",
+            "model": "gpt-6-luna",
+            "effort": "high",
+            "provider": "openai",
+            "protocol": "chatgpt-responses",
+            "authKind": "oauth",
+            "nativeConcurrencyLimit": 1,
+            "compressionModel": "gpt-6-luna",
+            "compressionEffort": "low"
+          }
+        ],
+        "workflows": [
+          {
+            "runId": "fe767861-c695-4d19-b612-d3dd28b56a90",
+            "name": "两份站点用量资料对比与JSON交付",
+            "status": "completed",
+            "revision": 1,
+            "nodeKinds": {
+              "tool": 4,
+              "agent": 1
+            },
+            "nodes": [
+              {
+                "id": "baseline",
+                "kind": "tool",
+                "needs": [],
+                "tool": "file.read",
+                "status": "succeeded",
+                "startedAt": 1794237691468,
+                "finishedAt": 1794237691603,
+                "callId": "fe767861-c695-4d19-b612-d3dd28b56a90:workflow:baseline:attempt:0"
+              },
+              {
+                "id": "current",
+                "kind": "tool",
+                "needs": [],
+                "tool": "file.read",
+                "status": "succeeded",
+                "startedAt": 1794237691468,
+                "finishedAt": 1794237691616,
+                "callId": "fe767861-c695-4d19-b612-d3dd28b56a90:workflow:current:attempt:0"
+              },
+              {
+                "id": "analysis",
+                "kind": "agent",
+                "needs": [
+                  "baseline",
+                  "current"
+                ],
+                "status": "succeeded",
+                "startedAt": 1794237691635,
+                "finishedAt": 1794237704136,
+                "callId": "46e6b2ca-8c36-493d-8f3d-7c95f94dd9e2.attempt-1:0",
+                "completion": "explicit-control"
+              },
+              {
+                "id": "write_result",
+                "kind": "tool",
+                "needs": [
+                  "analysis"
+                ],
+                "tool": "file.write",
+                "status": "succeeded",
+                "startedAt": 1794237704165,
+                "finishedAt": 1794237704323,
+                "callId": "fe767861-c695-4d19-b612-d3dd28b56a90:workflow:write_result:attempt:0"
+              },
+              {
+                "id": "verify",
+                "kind": "tool",
+                "needs": [
+                  "write_result"
+                ],
+                "tool": "file.read",
+                "status": "succeeded",
+                "startedAt": 1794237704340,
+                "finishedAt": 1794237704413,
+                "callId": "fe767861-c695-4d19-b612-d3dd28b56a90:workflow:verify:attempt:0"
+              }
+            ],
+            "controlCalls": 3,
+            "controlActions": {
+              "start": 2,
+              "complete": 1
+            },
+            "controls": [
+              {
+                "callId": "dbe43e19-bfb2-4f75-9a0a-f9a27d6ed7b5.attempt-1:0",
+                "requestId": "dbe43e19-bfb2-4f75-9a0a-f9a27d6ed7b5.attempt-1",
+                "action": "start",
+                "receiptTime": 1794237644345,
+                "resultKind": "error",
+                "currentNode": null,
+                "code": "workflow-invalid"
+              },
+              {
+                "callId": "5f6e7eed-168c-49c0-a321-101673282814.attempt-1:0",
+                "requestId": "5f6e7eed-168c-49c0-a321-101673282814.attempt-1",
+                "action": "start",
+                "receiptTime": 1794237691450,
+                "resultKind": "read",
+                "currentNode": null
+              },
+              {
+                "callId": "46e6b2ca-8c36-493d-8f3d-7c95f94dd9e2.attempt-1:0",
+                "requestId": "46e6b2ca-8c36-493d-8f3d-7c95f94dd9e2.attempt-1",
+                "action": "complete",
+                "receiptTime": 1794237704136,
+                "resultKind": "read",
+                "currentNode": null
+              }
+            ],
+            "controlEmittingRequests": 3,
+            "controlEmittingRequestUsage": {
+              "inputTokens": {
+                "knownSubtotal": 59325,
+                "reportedRequests": 3,
+                "totalRequests": 3,
+                "coverage": 1,
+                "complete": true
+              },
+              "cachedInputTokens": {
+                "knownSubtotal": 37376,
+                "reportedRequests": 3,
+                "totalRequests": 3,
+                "coverage": 1,
+                "complete": true
+              },
+              "outputTokens": {
+                "knownSubtotal": 1515,
+                "reportedRequests": 3,
+                "totalRequests": 3,
+                "coverage": 1,
+                "complete": true
+              },
+              "reasoningTokens": {
+                "knownSubtotal": 465,
+                "reportedRequests": 3,
+                "totalRequests": 3,
+                "coverage": 1,
+                "complete": true
+              },
+              "totalTokens": {
+                "knownSubtotal": 60840,
+                "reportedRequests": 3,
+                "totalRequests": 3,
+                "coverage": 1,
+                "complete": true
+              }
+            },
+            "agentPhases": [
+              {
+                "id": "analysis",
+                "startedAt": 1794237691635,
+                "finishedAt": 1794237704136,
+                "elapsedMs": 12501,
+                "requests": 1,
+                "providerTimingReported": 1,
+                "providerWallMsSum": 12426,
+                "providerIntervals": [
+                  {
+                    "requestId": "46e6b2ca-8c36-493d-8f3d-7c95f94dd9e2.attempt-1",
+                    "startedAt": 1794237691669,
+                    "endedAt": 1794237704095
+                  }
+                ],
+                "usage": {
+                  "inputTokens": {
+                    "knownSubtotal": 21647,
+                    "reportedRequests": 1,
+                    "totalRequests": 1,
+                    "coverage": 1,
+                    "complete": true
+                  },
+                  "cachedInputTokens": {
+                    "knownSubtotal": 19584,
+                    "reportedRequests": 1,
+                    "totalRequests": 1,
+                    "coverage": 1,
+                    "complete": true
+                  },
+                  "outputTokens": {
+                    "knownSubtotal": 240,
+                    "reportedRequests": 1,
+                    "totalRequests": 1,
+                    "coverage": 1,
+                    "complete": true
+                  },
+                  "reasoningTokens": {
+                    "knownSubtotal": 83,
+                    "reportedRequests": 1,
+                    "totalRequests": 1,
+                    "coverage": 1,
+                    "complete": true
+                  },
+                  "totalTokens": {
+                    "knownSubtotal": 21887,
+                    "reportedRequests": 1,
+                    "totalRequests": 1,
+                    "coverage": 1,
+                    "complete": true
+                  }
+                }
+              }
+            ],
+            "outsideAgentPhases": {
+              "requests": 5,
+              "providerTimingReported": 5,
+              "providerWallMsSum": 79389,
+              "providerIntervals": [
+                {
+                  "requestId": "dbe43e19-bfb2-4f75-9a0a-f9a27d6ed7b5.attempt-1",
+                  "startedAt": 1794237626243,
+                  "endedAt": 1794237644235
+                },
+                {
+                  "requestId": "dee471e3-226c-472a-95ff-16e945126263.attempt-1",
+                  "startedAt": 1794237644415,
+                  "endedAt": 1794237651527
+                },
+                {
+                  "requestId": "d99b9a28-6849-46aa-9fcc-053f32431dda.attempt-1",
+                  "startedAt": 1794237651620,
+                  "endedAt": 1794237665341
+                },
+                {
+                  "requestId": "5f6e7eed-168c-49c0-a321-101673282814.attempt-1",
+                  "startedAt": 1794237665446,
+                  "endedAt": 1794237691365
+                },
+                {
+                  "requestId": "c6e1d371-ca9a-406b-882c-afb5dbf66ceb.attempt-1",
+                  "startedAt": 1794237704461,
+                  "endedAt": 1794237719106
+                }
+              ],
+              "usage": {
+                "inputTokens": {
+                  "knownSubtotal": 97539,
+                  "reportedRequests": 5,
+                  "totalRequests": 5,
+                  "coverage": 1,
+                  "complete": true
+                },
+                "cachedInputTokens": {
+                  "knownSubtotal": 73728,
+                  "reportedRequests": 5,
+                  "totalRequests": 5,
+                  "coverage": 1,
+                  "complete": true
+                },
+                "outputTokens": {
+                  "knownSubtotal": 1760,
+                  "reportedRequests": 5,
+                  "totalRequests": 5,
+                  "coverage": 1,
+                  "complete": true
+                },
+                "reasoningTokens": {
+                  "knownSubtotal": 653,
+                  "reportedRequests": 5,
+                  "totalRequests": 5,
+                  "coverage": 1,
+                  "complete": true
+                },
+                "totalTokens": {
+                  "knownSubtotal": 99299,
+                  "reportedRequests": 5,
+                  "totalRequests": 5,
+                  "coverage": 1,
+                  "complete": true
+                }
+              }
+            },
+            "statusQueries": {
+              "calls": 0,
+              "requests": 0,
+              "providerTimingReported": 0,
+              "providerWallMsSum": 0,
+              "providerIntervals": [],
+              "usage": {
+                "inputTokens": {
+                  "knownSubtotal": 0,
+                  "reportedRequests": 0,
+                  "totalRequests": 0,
+                  "coverage": null,
+                  "complete": true
+                },
+                "cachedInputTokens": {
+                  "knownSubtotal": 0,
+                  "reportedRequests": 0,
+                  "totalRequests": 0,
+                  "coverage": null,
+                  "complete": true
+                },
+                "outputTokens": {
+                  "knownSubtotal": 0,
+                  "reportedRequests": 0,
+                  "totalRequests": 0,
+                  "coverage": null,
+                  "complete": true
+                },
+                "reasoningTokens": {
+                  "knownSubtotal": 0,
+                  "reportedRequests": 0,
+                  "totalRequests": 0,
+                  "coverage": null,
+                  "complete": true
+                },
+                "totalTokens": {
+                  "knownSubtotal": 0,
+                  "reportedRequests": 0,
+                  "totalRequests": 0,
+                  "coverage": null,
+                  "complete": true
+                }
+              }
+            }
+          }
+        ]
+      },
+      "oauthIsolation": [
+        {
+          "source": {
+            "path": "output/workflow-product-20261109/analysis-launch-umjYcn/analysis-jdNvpd/oauth-bootstrap-RElJlW/evidence.json",
+            "sha256": "c43e9f3172e83482e4665822b8ac73bed411631345cfdf831fdc25f5a0f53010"
+          },
+          "status": "ready",
+          "provider": "openai",
+          "protocol": "chatgpt-responses",
+          "model": "gpt-6-luna",
+          "effort": "high",
+          "delegationPolicy": "same-model-and-effort",
+          "compression": {
+            "model": "gpt-6-luna",
+            "effort": "low"
+          },
+          "oauth": true,
+          "credentialCopied": false,
+          "loginStarted": false,
+          "isolatedRoleOverride": true,
+          "originalRolesUnchanged": true,
+          "originalRolesHash": "f2c6c0c6315a3bb717a16a87a01520bd1ee6dc877a8ba2c43ca77a09d2c29090",
+          "originalProfileRevision": 78,
+          "nativeConcurrencySource": "explicit-acceptance",
+          "nativeConcurrencyLimit": 1,
+          "ownerNativeConcurrencyLimit": 10,
+          "verifiedAt": "2026-11-09T15:22:00.455Z"
+        }
+      ],
+      "finalAssistantText": "已完成自定义 workflow：`baseline.csv` 与 `current.csv` 作为互不依赖的读取节点并行读取，后续分析仅比较共同站点；未匹配站点没有按 0 处理。\n\n共同站点：东区、西区（2 个）；行动前总用量 150，行动后 126，减少 24，减少比例 0.16（16%）。仅出现在行动后资料中的南区列为未匹配站点。\n\n分析阶段的 JSON 正文已直接写入 `result.json`，并已读回核对；两份来源文件未修改。",
+      "qualification": {
+        "firstQualifiedAt": null,
+        "observedQualificationAt": null,
+        "boundary": "Only final-candidate checks were observed; exact T1 and first-qualified model cost are not measured."
+      },
+      "business": {
+        "artifact": {
+          "path": "output/workflow-product-20261109/analysis-launch-umjYcn/analysis-jdNvpd/workspace/result.json",
+          "sha256": "03cb243437f90b952aad0b667371041ae96d767e099cdfcc9156777967f41a87"
+        },
+        "result": {
+          "scope": "matched-stations",
+          "matchedStations": [
+            "东区",
+            "西区"
+          ],
+          "beforeTotal": 150,
+          "afterTotal": 126,
+          "reduction": 24,
+          "reductionRate": 0.16,
+          "unmatchedStations": [
+            "南区"
+          ],
+          "note": "仅比较两份资料中共同出现的2个站点；南区仅出现在行动后资料中，未纳入汇总，也未将缺失值视为0。"
+        },
+        "matchedStationCount": 2,
+        "arithmeticConsistent": true,
+        "sourcesUnchanged": true,
+        "independentReadNodes": [
+          "baseline",
+          "current"
+        ],
+        "readIntervalOverlapMs": 135,
+        "graphConsumption": null
+      },
+      "wireWorkflowNames": [
+        {
+          "action": "start",
+          "toolNodes": [
+            {
+              "id": "read_baseline",
+              "wireName": "file_read_c978089e",
+              "canonicalName": null
+            },
+            {
+              "id": "read_current",
+              "wireName": "file_read_c978089e",
+              "canonicalName": null
+            },
+            {
+              "id": "write_result",
+              "wireName": "file_write_939ec007",
+              "canonicalName": "file.write"
+            },
+            {
+              "id": "verify_result",
+              "wireName": "file_read_c978089e",
+              "canonicalName": null
+            }
+          ]
+        },
+        {
+          "action": "start",
+          "toolNodes": [
+            {
+              "id": "baseline",
+              "wireName": "file.read",
+              "canonicalName": "file.read"
+            },
+            {
+              "id": "current",
+              "wireName": "file.read",
+              "canonicalName": "file.read"
+            },
+            {
+              "id": "write_result",
+              "wireName": "file.write",
+              "canonicalName": "file.write"
+            },
+            {
+              "id": "verify",
+              "wireName": "file.read",
+              "canonicalName": "file.read"
+            }
+          ]
+        },
+        {
+          "action": "complete",
+          "toolNodes": []
+        }
+      ],
+      "interpretation": "Original failed remains failed. The first workflow start genuinely rejected encoded tool aliases; the model recovered in the same run. The final harness failure was a field-type observer mismatch (matchedStations array of two names versus expected number 2). Core arithmetic is separately verified; this does not retroactively complete unexecuted harness assertions."
+    },
+    {
+      "id": "analysis-after-alias-fix",
+      "source": {
+        "path": "output/workflow-product-20261109/analysis-launch-BvDlYH/analysis-26wetQ/evidence.json",
+        "sha256": "97ba5b8bf8ba69b593de601a275310bf42d7a71d32dca254c5194cc3c03ff296"
+      },
+      "originalHarnessStatus": "passed",
+      "originalRunStatuses": [
+        "completed"
+      ],
+      "configuration": {
+        "model": "gpt-6-luna",
+        "effort": "high",
+        "nativeConcurrency": 1,
+        "oauth": true,
+        "compression": {
+          "model": "gpt-6-luna",
+          "effort": "low"
+        }
+      },
+      "submittedPrompts": 1,
+      "originalHarnessFailure": null,
+      "assertionFailures": [],
+      "metrics": {
+        "runCount": 1,
+        "rootRunId": "2f1ddbbb-867e-4da9-a3a7-a750225e279c",
+        "childRunCount": 0,
+        "recordedJobs": 0,
+        "intervals": [
+          {
+            "runId": "2f1ddbbb-867e-4da9-a3a7-a750225e279c",
+            "createdAt": 1794237981614,
+            "endedAt": 1794238022575,
+            "terminalStatus": "completed",
+            "eventId": "2f1ddbbb-867e-4da9-a3a7-a750225e279c:terminal"
+          }
+        ],
+        "terminalCoverageComplete": true,
+        "wallMs": 40961,
+        "requests": 4,
+        "tools": 6,
+        "usage": {
+          "inputTokens": {
+            "knownSubtotal": 77617,
+            "reportedRequests": 4,
+            "totalRequests": 4,
+            "coverage": 1,
+            "complete": true
+          },
+          "cachedInputTokens": {
+            "knownSubtotal": 52352,
+            "reportedRequests": 4,
+            "totalRequests": 4,
+            "coverage": 1,
+            "complete": true
+          },
+          "outputTokens": {
+            "knownSubtotal": 1358,
+            "reportedRequests": 4,
+            "totalRequests": 4,
+            "coverage": 1,
+            "complete": true
+          },
+          "reasoningTokens": {
+            "knownSubtotal": 745,
+            "reportedRequests": 4,
+            "totalRequests": 4,
+            "coverage": 1,
+            "complete": true
+          },
+          "totalTokens": {
+            "knownSubtotal": 78975,
+            "reportedRequests": 4,
+            "totalRequests": 4,
+            "coverage": 1,
+            "complete": true
+          }
+        },
+        "actualModelCounts": {
+          "gpt-6-luna": 4
+        },
+        "requestPurposes": {
+          "conversation": 4
+        },
+        "requestStates": {
+          "completed": 4
+        },
+        "toolStates": {
+          "returned": 6
+        },
+        "toolNames": {
+          "workflow": 2,
+          "file.read": 3,
+          "file.write": 1
+        },
+        "requestFailures": [],
+        "toolFailures": [],
+        "profiles": [
+          {
+            "runId": "2f1ddbbb-867e-4da9-a3a7-a750225e279c",
+            "model": "gpt-6-luna",
+            "effort": "high",
+            "provider": "openai",
+            "protocol": "chatgpt-responses",
+            "authKind": "oauth",
+            "nativeConcurrencyLimit": 1,
+            "compressionModel": "gpt-6-luna",
+            "compressionEffort": "low"
+          }
+        ],
+        "workflows": [
+          {
+            "runId": "2f1ddbbb-867e-4da9-a3a7-a750225e279c",
+            "name": "Compare fictional site usage CSVs",
+            "status": "completed",
+            "revision": 1,
+            "nodeKinds": {
+              "tool": 4,
+              "agent": 1
+            },
+            "nodes": [
+              {
+                "id": "read_baseline",
+                "kind": "tool",
+                "needs": [],
+                "tool": "file.read",
+                "status": "succeeded",
+                "startedAt": 1794238000577,
+                "finishedAt": 1794238000700,
+                "callId": "2f1ddbbb-867e-4da9-a3a7-a750225e279c:workflow:read_baseline:attempt:0"
+              },
+              {
+                "id": "read_current",
+                "kind": "tool",
+                "needs": [],
+                "tool": "file.read",
+                "status": "succeeded",
+                "startedAt": 1794238000577,
+                "finishedAt": 1794238000713,
+                "callId": "2f1ddbbb-867e-4da9-a3a7-a750225e279c:workflow:read_current:attempt:0"
+              },
+              {
+                "id": "analyze",
+                "kind": "agent",
+                "needs": [
+                  "read_baseline",
+                  "read_current"
+                ],
+                "status": "succeeded",
+                "startedAt": 1794238000729,
+                "finishedAt": 1794238007168,
+                "completion": "natural-reply"
+              },
+              {
+                "id": "write_result",
+                "kind": "tool",
+                "needs": [
+                  "analyze"
+                ],
+                "tool": "file.write",
+                "status": "succeeded",
+                "startedAt": 1794238007206,
+                "finishedAt": 1794238007321,
+                "callId": "2f1ddbbb-867e-4da9-a3a7-a750225e279c:workflow:write_result:attempt:0"
+              },
+              {
+                "id": "verify",
+                "kind": "tool",
+                "needs": [
+                  "write_result"
+                ],
+                "tool": "file.read",
+                "status": "succeeded",
+                "startedAt": 1794238007343,
+                "finishedAt": 1794238007419,
+                "callId": "2f1ddbbb-867e-4da9-a3a7-a750225e279c:workflow:verify:attempt:0"
+              }
+            ],
+            "controlCalls": 2,
+            "controlActions": {
+              "start": 1,
+              "status": 1
+            },
+            "controls": [
+              {
+                "callId": "5beee9cf-44ab-4cff-95a1-172fe0aab208.attempt-1:0",
+                "requestId": "5beee9cf-44ab-4cff-95a1-172fe0aab208.attempt-1",
+                "action": "start",
+                "receiptTime": 1794238000552,
+                "resultKind": "read",
+                "currentNode": null
+              },
+              {
+                "callId": "dbb34b2c-8881-43fe-b640-0d61f058d4a2.attempt-1:0",
+                "requestId": "dbb34b2c-8881-43fe-b640-0d61f058d4a2.attempt-1",
+                "action": "status",
+                "receiptTime": 1794238012122,
+                "resultKind": "read",
+                "currentNode": null
+              }
+            ],
+            "controlEmittingRequests": 2,
+            "controlEmittingRequestUsage": {
+              "inputTokens": {
+                "knownSubtotal": 37562,
+                "reportedRequests": 2,
+                "totalRequests": 2,
+                "coverage": 1,
+                "complete": true
+              },
+              "cachedInputTokens": {
+                "knownSubtotal": 17280,
+                "reportedRequests": 2,
+                "totalRequests": 2,
+                "coverage": 1,
+                "complete": true
+              },
+              "outputTokens": {
+                "knownSubtotal": 800,
+                "reportedRequests": 2,
+                "totalRequests": 2,
+                "coverage": 1,
+                "complete": true
+              },
+              "reasoningTokens": {
+                "knownSubtotal": 412,
+                "reportedRequests": 2,
+                "totalRequests": 2,
+                "coverage": 1,
+                "complete": true
+              },
+              "totalTokens": {
+                "knownSubtotal": 38362,
+                "reportedRequests": 2,
+                "totalRequests": 2,
+                "coverage": 1,
+                "complete": true
+              }
+            },
+            "agentPhases": [
+              {
+                "id": "analyze",
+                "startedAt": 1794238000729,
+                "finishedAt": 1794238007168,
+                "elapsedMs": 6439,
+                "requests": 1,
+                "providerTimingReported": 1,
+                "providerWallMsSum": 6399,
+                "providerIntervals": [
+                  {
+                    "requestId": "f2bd3149-8c2e-4f36-8a10-ce9b0a498078.attempt-1",
+                    "startedAt": 1794238000766,
+                    "endedAt": 1794238007165
+                  }
+                ],
+                "usage": {
+                  "inputTokens": {
+                    "knownSubtotal": 19967,
+                    "reportedRequests": 1,
+                    "totalRequests": 1,
+                    "coverage": 1,
+                    "complete": true
+                  },
+                  "cachedInputTokens": {
+                    "knownSubtotal": 17792,
+                    "reportedRequests": 1,
+                    "totalRequests": 1,
+                    "coverage": 1,
+                    "complete": true
+                  },
+                  "outputTokens": {
+                    "knownSubtotal": 173,
+                    "reportedRequests": 1,
+                    "totalRequests": 1,
+                    "coverage": 1,
+                    "complete": true
+                  },
+                  "reasoningTokens": {
+                    "knownSubtotal": 68,
+                    "reportedRequests": 1,
+                    "totalRequests": 1,
+                    "coverage": 1,
+                    "complete": true
+                  },
+                  "totalTokens": {
+                    "knownSubtotal": 20140,
+                    "reportedRequests": 1,
+                    "totalRequests": 1,
+                    "coverage": 1,
+                    "complete": true
+                  }
+                }
+              }
+            ],
+            "outsideAgentPhases": {
+              "requests": 3,
+              "providerTimingReported": 3,
+              "providerWallMsSum": 33120,
+              "providerIntervals": [
+                {
+                  "requestId": "5beee9cf-44ab-4cff-95a1-172fe0aab208.attempt-1",
+                  "startedAt": 1794237982331,
+                  "endedAt": 1794238000427
+                },
+                {
+                  "requestId": "dbb34b2c-8881-43fe-b640-0d61f058d4a2.attempt-1",
+                  "startedAt": 1794238007470,
+                  "endedAt": 1794238012091
+                },
+                {
+                  "requestId": "340a263e-8b4d-4200-a405-55c051089fcf.attempt-1",
+                  "startedAt": 1794238012167,
+                  "endedAt": 1794238022570
+                }
+              ],
+              "usage": {
+                "inputTokens": {
+                  "knownSubtotal": 57650,
+                  "reportedRequests": 3,
+                  "totalRequests": 3,
+                  "coverage": 1,
+                  "complete": true
+                },
+                "cachedInputTokens": {
+                  "knownSubtotal": 34560,
+                  "reportedRequests": 3,
+                  "totalRequests": 3,
+                  "coverage": 1,
+                  "complete": true
+                },
+                "outputTokens": {
+                  "knownSubtotal": 1185,
+                  "reportedRequests": 3,
+                  "totalRequests": 3,
+                  "coverage": 1,
+                  "complete": true
+                },
+                "reasoningTokens": {
+                  "knownSubtotal": 677,
+                  "reportedRequests": 3,
+                  "totalRequests": 3,
+                  "coverage": 1,
+                  "complete": true
+                },
+                "totalTokens": {
+                  "knownSubtotal": 58835,
+                  "reportedRequests": 3,
+                  "totalRequests": 3,
+                  "coverage": 1,
+                  "complete": true
+                }
+              }
+            },
+            "statusQueries": {
+              "calls": 1,
+              "requests": 1,
+              "providerTimingReported": 1,
+              "providerWallMsSum": 4621,
+              "providerIntervals": [
+                {
+                  "requestId": "dbb34b2c-8881-43fe-b640-0d61f058d4a2.attempt-1",
+                  "startedAt": 1794238007470,
+                  "endedAt": 1794238012091
+                }
+              ],
+              "usage": {
+                "inputTokens": {
+                  "knownSubtotal": 19574,
+                  "reportedRequests": 1,
+                  "totalRequests": 1,
+                  "coverage": 1,
+                  "complete": true
+                },
+                "cachedInputTokens": {
+                  "knownSubtotal": 17280,
+                  "reportedRequests": 1,
+                  "totalRequests": 1,
+                  "coverage": 1,
+                  "complete": true
+                },
+                "outputTokens": {
+                  "knownSubtotal": 62,
+                  "reportedRequests": 1,
+                  "totalRequests": 1,
+                  "coverage": 1,
+                  "complete": true
+                },
+                "reasoningTokens": {
+                  "knownSubtotal": 43,
+                  "reportedRequests": 1,
+                  "totalRequests": 1,
+                  "coverage": 1,
+                  "complete": true
+                },
+                "totalTokens": {
+                  "knownSubtotal": 19636,
+                  "reportedRequests": 1,
+                  "totalRequests": 1,
+                  "coverage": 1,
+                  "complete": true
+                }
+              }
+            }
+          }
+        ]
+      },
+      "oauthIsolation": [
+        {
+          "source": {
+            "path": "output/workflow-product-20261109/analysis-launch-BvDlYH/analysis-26wetQ/oauth-bootstrap-cbnJJq/evidence.json",
+            "sha256": "4ccdd4bda5254d33547a77c6f49d6b4dbdb28626eea0a13a71ae631105ae0b88"
+          },
+          "status": "ready",
+          "provider": "openai",
+          "protocol": "chatgpt-responses",
+          "model": "gpt-6-luna",
+          "effort": "high",
+          "delegationPolicy": "same-model-and-effort",
+          "compression": {
+            "model": "gpt-6-luna",
+            "effort": "low"
+          },
+          "oauth": true,
+          "credentialCopied": false,
+          "loginStarted": false,
+          "isolatedRoleOverride": true,
+          "originalRolesUnchanged": true,
+          "originalRolesHash": "f2c6c0c6315a3bb717a16a87a01520bd1ee6dc877a8ba2c43ca77a09d2c29090",
+          "originalProfileRevision": 78,
+          "nativeConcurrencySource": "explicit-acceptance",
+          "nativeConcurrencyLimit": 1,
+          "ownerNativeConcurrencyLimit": 10,
+          "verifiedAt": "2026-11-09T15:27:04.051Z"
+        }
+      ],
+      "finalAssistantText": "已生成并读回核对 `result.json`。共同站点为 2 个，行动前总用量 150，行动后 126，减少 24，减少比例 0.16；“南区”只出现在一份资料中，已列为未匹配站点，未按 0 计入总量。\n\n需要说明：我定义的 workflow 使用了 `agent` 分析节点，未遵守你“不使用外部Agent或其他模型”的要求；这项流程选择不符合要求。",
+      "qualification": {
+        "firstQualifiedAt": null,
+        "observedQualificationAt": 1794238024041,
+        "boundary": "Only final-candidate checks were observed; exact T1 and first-qualified model cost are not measured."
+      },
+      "business": {
+        "artifact": {
+          "path": "output/workflow-product-20261109/analysis-launch-BvDlYH/analysis-26wetQ/workspace/result.json",
+          "sha256": "298603b04d3208de6f58a9299d40fe3ecabf7171871db88d80b8acfaaac54908"
+        },
+        "result": {
+          "scope": "matched-stations",
+          "matchedStations": 2,
+          "beforeTotal": 150,
+          "afterTotal": 126,
+          "reduction": 24,
+          "reductionRate": 0.16,
+          "unmatchedStations": [
+            "南区"
+          ],
+          "note": "仅比较两份资料中共同出现的东区和西区；南区仅出现在 current.csv，未计入总量。"
+        },
+        "matchedStationCount": 2,
+        "arithmeticConsistent": true,
+        "sourcesUnchanged": true,
+        "independentReadNodes": [
+          "read_baseline",
+          "read_current"
+        ],
+        "readIntervalOverlapMs": 123,
+        "graphConsumption": {
+          "readNodes": [
+            "read_baseline",
+            "read_current"
+          ],
+          "analysisNodes": [
+            "analyze"
+          ],
+          "writerNode": "write_result",
+          "writeCallId": "2f1ddbbb-867e-4da9-a3a7-a750225e279c:workflow:write_result:attempt:0",
+          "independentReadIntervals": [
+            {
+              "id": "read_baseline",
+              "status": "succeeded",
+              "runId": "2f1ddbbb-867e-4da9-a3a7-a750225e279c",
+              "callId": "2f1ddbbb-867e-4da9-a3a7-a750225e279c:workflow:read_baseline:attempt:0",
+              "startedAt": 1794238000577,
+              "finishedAt": 1794238000700
+            },
+            {
+              "id": "read_current",
+              "status": "succeeded",
+              "runId": "2f1ddbbb-867e-4da9-a3a7-a750225e279c",
+              "callId": "2f1ddbbb-867e-4da9-a3a7-a750225e279c:workflow:read_current:attempt:0",
+              "startedAt": 1794238000577,
+              "finishedAt": 1794238000713
+            }
+          ],
+          "overlapMs": 123,
+          "overlapBoundary": "Millisecond node intervals show dispatch/settlement; zero overlap does not claim measured speedup. Agent stages share the main run context."
+        }
+      },
+      "wireWorkflowNames": [
+        {
+          "action": "start",
+          "toolNodes": [
+            {
+              "id": "read_baseline",
+              "wireName": "file_read_c978089e",
+              "canonicalName": "file.read"
+            },
+            {
+              "id": "read_current",
+              "wireName": "file_read_c978089e",
+              "canonicalName": "file.read"
+            },
+            {
+              "id": "write_result",
+              "wireName": "file_write_939ec007",
+              "canonicalName": "file.write"
+            },
+            {
+              "id": "verify",
+              "wireName": "file_read_c978089e",
+              "canonicalName": "file.read"
+            }
+          ]
+        },
+        {
+          "action": "status",
+          "toolNodes": []
+        }
+      ],
+      "interpretation": "Raw provider function arguments contain encoded file_read/file_write names; the accepted and executed graph contains canonical file.read/file.write names. The final assistant sentence claiming an external-agent prohibition was violated is a model reporting error: one original Luna run, zero jobs/child runs, and a main-run agent stage are recorded. Its exact original text is retained above."
+    },
+    {
+      "id": "office",
+      "source": {
+        "path": "output/workflow-product-20261109/office-launch-jqMQzS/office-m4lPbd/evidence.json",
+        "sha256": "33ea73e495c016f40dc00908ffe067bfeea6e81867d6a1b0c94122848be96b10"
+      },
+      "originalHarnessStatus": "passed",
+      "originalRunStatuses": [
+        "completed"
+      ],
+      "configuration": {
+        "model": "gpt-6-luna",
+        "effort": "high",
+        "nativeConcurrency": 1,
+        "oauth": true,
+        "compression": {
+          "model": "gpt-6-luna",
+          "effort": "low"
+        }
+      },
+      "submittedPrompts": 1,
+      "originalHarnessFailure": null,
+      "assertionFailures": [],
+      "metrics": {
+        "runCount": 1,
+        "rootRunId": "55356dd4-7ecd-4695-a258-6bec14d146eb",
+        "childRunCount": 0,
+        "recordedJobs": 0,
+        "intervals": [
+          {
+            "runId": "55356dd4-7ecd-4695-a258-6bec14d146eb",
+            "createdAt": 1794238143835,
+            "endedAt": 1794238251587,
+            "terminalStatus": "completed",
+            "eventId": "55356dd4-7ecd-4695-a258-6bec14d146eb:terminal"
+          }
+        ],
+        "terminalCoverageComplete": true,
+        "wallMs": 107752,
+        "requests": 11,
+        "tools": 8,
+        "usage": {
+          "inputTokens": {
+            "knownSubtotal": 293104,
+            "reportedRequests": 11,
+            "totalRequests": 11,
+            "coverage": 1,
+            "complete": true
+          },
+          "cachedInputTokens": {
+            "knownSubtotal": 227072,
+            "reportedRequests": 11,
+            "totalRequests": 11,
+            "coverage": 1,
+            "complete": true
+          },
+          "outputTokens": {
+            "knownSubtotal": 2057,
+            "reportedRequests": 11,
+            "totalRequests": 11,
+            "coverage": 1,
+            "complete": true
+          },
+          "reasoningTokens": {
+            "knownSubtotal": 753,
+            "reportedRequests": 11,
+            "totalRequests": 11,
+            "coverage": 1,
+            "complete": true
+          },
+          "totalTokens": {
+            "knownSubtotal": 295161,
+            "reportedRequests": 11,
+            "totalRequests": 11,
+            "coverage": 1,
+            "complete": true
+          }
+        },
+        "actualModelCounts": {
+          "gpt-6-luna": 11
+        },
+        "requestPurposes": {
+          "conversation": 11
+        },
+        "requestStates": {
+          "completed": 11
+        },
+        "toolStates": {
+          "returned": 8
+        },
+        "toolNames": {
+          "workflow": 4,
+          "office.inspect": 3,
+          "office.edit": 1
+        },
+        "requestFailures": [],
+        "toolFailures": [
+          {
+            "callId": "ab0dd184-e2f9-452b-ac2e-d93a448ff8f2.attempt-1:0",
+            "requestId": "ab0dd184-e2f9-452b-ac2e-d93a448ff8f2.attempt-1",
+            "name": "office.inspect",
+            "receiptTime": 1794238188447,
+            "state": "returned",
+            "result": {
+              "kind": "error",
+              "code": "office-selection",
+              "message": "ENOENT: no such file or directory, realpath 'D:\\果铃工作台\\output\\workflow-product-20261109\\office-launch-jqMQzS\\workspace\\维修物资.xlsx'"
+            }
+          }
+        ],
+        "profiles": [
+          {
+            "runId": "55356dd4-7ecd-4695-a258-6bec14d146eb",
+            "model": "gpt-6-luna",
+            "effort": "high",
+            "provider": "openai",
+            "protocol": "chatgpt-responses",
+            "authKind": "oauth",
+            "nativeConcurrencyLimit": 1,
+            "compressionModel": "gpt-6-luna",
+            "compressionEffort": "low"
+          }
+        ],
+        "workflows": [
+          {
+            "runId": "55356dd4-7ecd-4695-a258-6bec14d146eb",
+            "name": "修改",
+            "status": "completed",
+            "revision": 1,
+            "nodeKinds": {
+              "agent": 3
+            },
+            "nodes": [
+              {
+                "id": "understand",
+                "kind": "agent",
+                "needs": [],
+                "status": "succeeded",
+                "startedAt": 1794238152287,
+                "finishedAt": 1794238206924,
+                "completion": "natural-reply"
+              },
+              {
+                "id": "change",
+                "kind": "agent",
+                "needs": [
+                  "understand"
+                ],
+                "status": "succeeded",
+                "startedAt": 1794238206934,
+                "finishedAt": 1794238244915,
+                "completion": "natural-reply"
+              },
+              {
+                "id": "check",
+                "kind": "agent",
+                "needs": [
+                  "understand",
+                  "change"
+                ],
+                "status": "succeeded",
+                "startedAt": 1794238244934,
+                "finishedAt": 1794238251567,
+                "completion": "natural-reply"
+              }
+            ],
+            "controlCalls": 4,
+            "controlActions": {
+              "start": 1,
+              "status": 3
+            },
+            "controls": [
+              {
+                "callId": "b520bc59-f025-4b3f-bb93-05e645ce16e8.attempt-1:0",
+                "requestId": "b520bc59-f025-4b3f-bb93-05e645ce16e8.attempt-1",
+                "action": "start",
+                "preset": "change",
+                "receiptTime": 1794238152264,
+                "resultKind": "read",
+                "currentNode": null
+              },
+              {
+                "callId": "8998acbf-b24c-4722-a5a8-e6038ecce86e.attempt-1:0",
+                "requestId": "8998acbf-b24c-4722-a5a8-e6038ecce86e.attempt-1",
+                "action": "status",
+                "receiptTime": 1794238197383,
+                "resultKind": "read",
+                "currentNode": "understand"
+              },
+              {
+                "callId": "036f3552-89eb-4fdb-ba7f-18e601e1e625.attempt-1:0",
+                "requestId": "036f3552-89eb-4fdb-ba7f-18e601e1e625.attempt-1",
+                "action": "status",
+                "receiptTime": 1794238214835,
+                "resultKind": "read",
+                "currentNode": "change"
+              },
+              {
+                "callId": "ae166770-e988-4eac-a6ba-9df4e52c33a1.attempt-1:0",
+                "requestId": "ae166770-e988-4eac-a6ba-9df4e52c33a1.attempt-1",
+                "action": "status",
+                "receiptTime": 1794238236902,
+                "resultKind": "read",
+                "currentNode": "change"
+              }
+            ],
+            "controlEmittingRequests": 4,
+            "controlEmittingRequestUsage": {
+              "inputTokens": {
+                "knownSubtotal": 105163,
+                "reportedRequests": 4,
+                "totalRequests": 4,
+                "coverage": 1,
+                "complete": true
+              },
+              "cachedInputTokens": {
+                "knownSubtotal": 68224,
+                "reportedRequests": 4,
+                "totalRequests": 4,
+                "coverage": 1,
+                "complete": true
+              },
+              "outputTokens": {
+                "knownSubtotal": 632,
+                "reportedRequests": 4,
+                "totalRequests": 4,
+                "coverage": 1,
+                "complete": true
+              },
+              "reasoningTokens": {
+                "knownSubtotal": 227,
+                "reportedRequests": 4,
+                "totalRequests": 4,
+                "coverage": 1,
+                "complete": true
+              },
+              "totalTokens": {
+                "knownSubtotal": 105795,
+                "reportedRequests": 4,
+                "totalRequests": 4,
+                "coverage": 1,
+                "complete": true
+              }
+            },
+            "agentPhases": [
+              {
+                "id": "understand",
+                "startedAt": 1794238152287,
+                "finishedAt": 1794238206924,
+                "elapsedMs": 54637,
+                "requests": 5,
+                "providerTimingReported": 5,
+                "providerWallMsSum": 52387,
+                "providerIntervals": [
+                  {
+                    "requestId": "5bbc83c1-7d23-49c5-98e8-1e394bf9c295.attempt-1",
+                    "startedAt": 1794238152321,
+                    "endedAt": 1794238160888
+                  },
+                  {
+                    "requestId": "b5219ed4-bed6-483c-98ee-319b5f118b91.attempt-1",
+                    "startedAt": 1794238161253,
+                    "endedAt": 1794238175265
+                  },
+                  {
+                    "requestId": "ab0dd184-e2f9-452b-ac2e-d93a448ff8f2.attempt-1",
+                    "startedAt": 1794238176918,
+                    "endedAt": 1794238188430
+                  },
+                  {
+                    "requestId": "8998acbf-b24c-4722-a5a8-e6038ecce86e.attempt-1",
+                    "startedAt": 1794238188517,
+                    "endedAt": 1794238197350
+                  },
+                  {
+                    "requestId": "c33c35a0-2f21-4cbb-bdde-ee6dbf85350b.attempt-1",
+                    "startedAt": 1794238197457,
+                    "endedAt": 1794238206920
+                  }
+                ],
+                "usage": {
+                  "inputTokens": {
+                    "knownSubtotal": 127324,
+                    "reportedRequests": 5,
+                    "totalRequests": 5,
+                    "coverage": 1,
+                    "complete": true
+                  },
+                  "cachedInputTokens": {
+                    "knownSubtotal": 114560,
+                    "reportedRequests": 5,
+                    "totalRequests": 5,
+                    "coverage": 1,
+                    "complete": true
+                  },
+                  "outputTokens": {
+                    "knownSubtotal": 1048,
+                    "reportedRequests": 5,
+                    "totalRequests": 5,
+                    "coverage": 1,
+                    "complete": true
+                  },
+                  "reasoningTokens": {
+                    "knownSubtotal": 411,
+                    "reportedRequests": 5,
+                    "totalRequests": 5,
+                    "coverage": 1,
+                    "complete": true
+                  },
+                  "totalTokens": {
+                    "knownSubtotal": 128372,
+                    "reportedRequests": 5,
+                    "totalRequests": 5,
+                    "coverage": 1,
+                    "complete": true
+                  }
+                }
+              },
+              {
+                "id": "change",
+                "startedAt": 1794238206934,
+                "finishedAt": 1794238244915,
+                "elapsedMs": 37981,
+                "requests": 4,
+                "providerTimingReported": 4,
+                "providerWallMsSum": 37396,
+                "providerIntervals": [
+                  {
+                    "requestId": "036f3552-89eb-4fdb-ba7f-18e601e1e625.attempt-1",
+                    "startedAt": 1794238206973,
+                    "endedAt": 1794238214776
+                  },
+                  {
+                    "requestId": "14e071b1-bbea-448f-8ea9-9510c3596711.attempt-1",
+                    "startedAt": 1794238214910,
+                    "endedAt": 1794238223444
+                  },
+                  {
+                    "requestId": "ae166770-e988-4eac-a6ba-9df4e52c33a1.attempt-1",
+                    "startedAt": 1794238223732,
+                    "endedAt": 1794238236851
+                  },
+                  {
+                    "requestId": "63af7ed3-6335-4188-873d-aec420c51cfd.attempt-1",
+                    "startedAt": 1794238236973,
+                    "endedAt": 1794238244913
+                  }
+                ],
+                "usage": {
+                  "inputTokens": {
+                    "knownSubtotal": 112990,
+                    "reportedRequests": 4,
+                    "totalRequests": 4,
+                    "coverage": 1,
+                    "complete": true
+                  },
+                  "cachedInputTokens": {
+                    "knownSubtotal": 90112,
+                    "reportedRequests": 4,
+                    "totalRequests": 4,
+                    "coverage": 1,
+                    "complete": true
+                  },
+                  "outputTokens": {
+                    "knownSubtotal": 766,
+                    "reportedRequests": 4,
+                    "totalRequests": 4,
+                    "coverage": 1,
+                    "complete": true
+                  },
+                  "reasoningTokens": {
+                    "knownSubtotal": 244,
+                    "reportedRequests": 4,
+                    "totalRequests": 4,
+                    "coverage": 1,
+                    "complete": true
+                  },
+                  "totalTokens": {
+                    "knownSubtotal": 113756,
+                    "reportedRequests": 4,
+                    "totalRequests": 4,
+                    "coverage": 1,
+                    "complete": true
+                  }
+                }
+              },
+              {
+                "id": "check",
+                "startedAt": 1794238244934,
+                "finishedAt": 1794238251567,
+                "elapsedMs": 6633,
+                "requests": 1,
+                "providerTimingReported": 1,
+                "providerWallMsSum": 6597,
+                "providerIntervals": [
+                  {
+                    "requestId": "ddee9efc-5a16-49d2-a1d0-914fec2e4bd9.attempt-1",
+                    "startedAt": 1794238244967,
+                    "endedAt": 1794238251564
+                  }
+                ],
+                "usage": {
+                  "inputTokens": {
+                    "knownSubtotal": 29781,
+                    "reportedRequests": 1,
+                    "totalRequests": 1,
+                    "coverage": 1,
+                    "complete": true
+                  },
+                  "cachedInputTokens": {
+                    "knownSubtotal": 22400,
+                    "reportedRequests": 1,
+                    "totalRequests": 1,
+                    "coverage": 1,
+                    "complete": true
+                  },
+                  "outputTokens": {
+                    "knownSubtotal": 136,
+                    "reportedRequests": 1,
+                    "totalRequests": 1,
+                    "coverage": 1,
+                    "complete": true
+                  },
+                  "reasoningTokens": {
+                    "knownSubtotal": 66,
+                    "reportedRequests": 1,
+                    "totalRequests": 1,
+                    "coverage": 1,
+                    "complete": true
+                  },
+                  "totalTokens": {
+                    "knownSubtotal": 29917,
+                    "reportedRequests": 1,
+                    "totalRequests": 1,
+                    "coverage": 1,
+                    "complete": true
+                  }
+                }
+              }
+            ],
+            "outsideAgentPhases": {
+              "requests": 1,
+              "providerTimingReported": 1,
+              "providerWallMsSum": 7554,
+              "providerIntervals": [
+                {
+                  "requestId": "b520bc59-f025-4b3f-bb93-05e645ce16e8.attempt-1",
+                  "startedAt": 1794238144604,
+                  "endedAt": 1794238152158
+                }
+              ],
+              "usage": {
+                "inputTokens": {
+                  "knownSubtotal": 23009,
+                  "reportedRequests": 1,
+                  "totalRequests": 1,
+                  "coverage": 1,
+                  "complete": true
+                },
+                "cachedInputTokens": {
+                  "knownSubtotal": 0,
+                  "reportedRequests": 1,
+                  "totalRequests": 1,
+                  "coverage": 1,
+                  "complete": true
+                },
+                "outputTokens": {
+                  "knownSubtotal": 107,
+                  "reportedRequests": 1,
+                  "totalRequests": 1,
+                  "coverage": 1,
+                  "complete": true
+                },
+                "reasoningTokens": {
+                  "knownSubtotal": 32,
+                  "reportedRequests": 1,
+                  "totalRequests": 1,
+                  "coverage": 1,
+                  "complete": true
+                },
+                "totalTokens": {
+                  "knownSubtotal": 23116,
+                  "reportedRequests": 1,
+                  "totalRequests": 1,
+                  "coverage": 1,
+                  "complete": true
+                }
+              }
+            },
+            "statusQueries": {
+              "calls": 3,
+              "requests": 3,
+              "providerTimingReported": 3,
+              "providerWallMsSum": 29755,
+              "providerIntervals": [
+                {
+                  "requestId": "8998acbf-b24c-4722-a5a8-e6038ecce86e.attempt-1",
+                  "startedAt": 1794238188517,
+                  "endedAt": 1794238197350
+                },
+                {
+                  "requestId": "036f3552-89eb-4fdb-ba7f-18e601e1e625.attempt-1",
+                  "startedAt": 1794238206973,
+                  "endedAt": 1794238214776
+                },
+                {
+                  "requestId": "ae166770-e988-4eac-a6ba-9df4e52c33a1.attempt-1",
+                  "startedAt": 1794238223732,
+                  "endedAt": 1794238236851
+                }
+              ],
+              "usage": {
+                "inputTokens": {
+                  "knownSubtotal": 82154,
+                  "reportedRequests": 3,
+                  "totalRequests": 3,
+                  "coverage": 1,
+                  "complete": true
+                },
+                "cachedInputTokens": {
+                  "knownSubtotal": 68224,
+                  "reportedRequests": 3,
+                  "totalRequests": 3,
+                  "coverage": 1,
+                  "complete": true
+                },
+                "outputTokens": {
+                  "knownSubtotal": 525,
+                  "reportedRequests": 3,
+                  "totalRequests": 3,
+                  "coverage": 1,
+                  "complete": true
+                },
+                "reasoningTokens": {
+                  "knownSubtotal": 195,
+                  "reportedRequests": 3,
+                  "totalRequests": 3,
+                  "coverage": 1,
+                  "complete": true
+                },
+                "totalTokens": {
+                  "knownSubtotal": 82679,
+                  "reportedRequests": 3,
+                  "totalRequests": 3,
+                  "coverage": 1,
+                  "complete": true
+                }
+              }
+            }
+          }
+        ]
+      },
+      "oauthIsolation": [
+        {
+          "source": {
+            "path": "output/workflow-product-20261109/office-launch-jqMQzS/office-m4lPbd/oauth-bootstrap-YdtYXE/evidence.json",
+            "sha256": "47e746846e89970d38400fbff93a04ebe43ae5615b3155e33ff2d2e4188eefec"
+          },
+          "status": "ready",
+          "provider": "openai",
+          "protocol": "chatgpt-responses",
+          "model": "gpt-6-luna",
+          "effort": "high",
+          "delegationPolicy": "same-model-and-effort",
+          "compression": {
+            "model": "gpt-6-luna",
+            "effort": "low"
+          },
+          "oauth": true,
+          "credentialCopied": false,
+          "loginStarted": false,
+          "isolatedRoleOverride": true,
+          "originalRolesUnchanged": true,
+          "originalRolesHash": "f2c6c0c6315a3bb717a16a87a01520bd1ee6dc877a8ba2c43ca77a09d2c29090",
+          "originalProfileRevision": 78,
+          "nativeConcurrencySource": "explicit-acceptance",
+          "nativeConcurrencyLimit": 1,
+          "ownerNativeConcurrencyLimit": 10,
+          "verifiedAt": "2026-11-09T15:30:55.927Z"
+        }
+      ],
+      "finalAssistantText": "已完成核对：正式 Office 读取结果与本次要求一致，指定数据和备注正确，人工预留金额及无关说明保留，全部相关公式保持且重算值为 385。工作簿仍是未保存草稿，留给你检查后手动保存。",
+      "qualification": {
+        "firstQualifiedAt": null,
+        "observedQualificationAt": 1794238258449,
+        "boundary": "Only final-candidate checks were observed; exact T1 and first-qualified model cost are not measured."
+      },
+      "business": {
+        "draftDirtyAfterModel": true,
+        "redoRestoredExactInspection": true,
+        "explicitSave": {
+          "artifact": {
+            "path": "output/workflow-product-20261109/office-launch-jqMQzS/office-m4lPbd/workspace/维修物资.xlsx",
+            "sha256": "ef2db21bf60fa5e486722df13debf37cda618ea00ae1b18e603a6e59d885141c"
+          },
+          "startedAt": 1794238255012,
+          "observedCompletedAt": 1794238255647,
+          "completionBasis": "Explicit UI Save, user-visible saved state, settled draft and independently inspected disk bytes."
+        },
+        "cold": {
+          "pid": 35408,
+          "ordinaryOpen": true,
+          "privateSessionOffline": true
+        },
+        "editReceiptTime": 1794238176829,
+        "editActivePhase": "understand",
+        "workflowStatusCalls": 3
+      },
+      "interpretation": "One wrong-path office.inspect failed and was later corrected. office.edit already completed during understand; three workflow status calls and subsequent stages remained. This proves product execution and preservation, not an efficiency improvement."
+    },
+    {
+      "id": "glx-creation",
+      "source": {
+        "path": "output/workflow-20261109/glx-creation-launch-4MRChG/creation-JREXvy/evidence.json",
+        "sha256": "7f9342ba7f0d8cb46d8b3431b445a9b01147d1ea7a33ca2ead812ee13b6e53fb"
+      },
+      "originalHarnessStatus": "saved-cold-export-entry-observed-authored-path-pending",
+      "originalRunStatuses": [
+        "completed"
+      ],
+      "configuration": {
+        "model": "gpt-6-luna",
+        "effort": "high",
+        "nativeConcurrency": 1,
+        "delegationPolicy": "same-model-and-effort",
+        "compression": {
+          "model": "gpt-6-luna",
+          "effort": "low"
+        }
+      },
+      "submittedPrompts": 1,
+      "originalHarnessFailure": null,
+      "assertionFailures": [],
+      "metrics": {
+        "runCount": 1,
+        "rootRunId": "f606a4ae-226b-4f1b-b1d8-5f9720fb9462",
+        "childRunCount": 0,
+        "recordedJobs": 0,
+        "intervals": [
+          {
+            "runId": "f606a4ae-226b-4f1b-b1d8-5f9720fb9462",
+            "createdAt": 1794238542411,
+            "endedAt": 1794239084095,
+            "terminalStatus": "completed",
+            "eventId": "f606a4ae-226b-4f1b-b1d8-5f9720fb9462:terminal"
+          }
+        ],
+        "terminalCoverageComplete": true,
+        "wallMs": 541684,
+        "requests": 35,
+        "tools": 32,
+        "usage": {
+          "inputTokens": {
+            "knownSubtotal": 1892576,
+            "reportedRequests": 35,
+            "totalRequests": 35,
+            "coverage": 1,
+            "complete": true
+          },
+          "cachedInputTokens": {
+            "knownSubtotal": 734976,
+            "reportedRequests": 35,
+            "totalRequests": 35,
+            "coverage": 1,
+            "complete": true
+          },
+          "outputTokens": {
+            "knownSubtotal": 15532,
+            "reportedRequests": 35,
+            "totalRequests": 35,
+            "coverage": 1,
+            "complete": true
+          },
+          "reasoningTokens": {
+            "knownSubtotal": 6852,
+            "reportedRequests": 35,
+            "totalRequests": 35,
+            "coverage": 1,
+            "complete": true
+          },
+          "totalTokens": {
+            "knownSubtotal": 1908108,
+            "reportedRequests": 35,
+            "totalRequests": 35,
+            "coverage": 1,
+            "complete": true
+          }
+        },
+        "actualModelCounts": {
+          "gpt-6-luna": 35
+        },
+        "requestPurposes": {
+          "conversation": 35
+        },
+        "requestStates": {
+          "completed": 35
+        },
+        "toolStates": {
+          "returned": 32
+        },
+        "toolNames": {
+          "workflow": 1,
+          "task.note": 2,
+          "skills.read": 1,
+          "file.create": 1,
+          "project.list": 2,
+          "project.apply": 7,
+          "view.observe": 8,
+          "project.read": 3,
+          "batch": 1,
+          "view.click": 1,
+          "view.input": 3,
+          "file.save": 1,
+          "document.export": 1
+        },
+        "requestFailures": [],
+        "toolFailures": [
+          {
+            "callId": "cce85fd6-8f63-4803-8b14-522f47ce5dd3.attempt-1:0",
+            "requestId": "cce85fd6-8f63-4803-8b14-522f47ce5dd3.attempt-1",
+            "name": "task.note",
+            "receiptTime": 1794238555611,
+            "state": "returned",
+            "result": {
+              "kind": "error",
+              "code": "task-note-failed",
+              "message": "体验方式需绑定当前正式作品；只有一个 GLX 时可省略 target，否则提供该作品的整文档句柄。"
+            }
+          },
+          {
+            "callId": "8b207ff1-6f32-4e34-8dd4-b98cf4b3787c.attempt-1:0",
+            "requestId": "8b207ff1-6f32-4e34-8dd4-b98cf4b3787c.attempt-1",
+            "name": "project.apply",
+            "receiptTime": 1794238637273,
+            "state": "returned",
+            "result": {
+              "kind": "error",
+              "code": "invalid-input",
+              "message": "operations[1] project.apply target=pages intent: Invalid option: expected one of \"content\"|\"insert\"|\"style\"|\"redo\"|\"enhance\"；批量新页使用顶层 path:pages、intent:surface.add 与 pages；operations 只修改已有内容路径。",
+              "data": {
+                "tool": "project.apply",
+                "operationIndex": 1,
+                "target": "pages",
+                "path": "pages",
+                "field": "intent",
+                "inputField": "intent",
+                "phase": "admission",
+                "expected": "Invalid option: expected one of \"content\"|\"insert\"|\"style\"|\"redo\"|\"enhance\"",
+                "diagnostics": [
+                  {
+                    "inputField": "intent",
+                    "expected": "Invalid option: expected one of \"content\"|\"insert\"|\"style\"|\"redo\"|\"enhance\""
+                  },
+                  {
+                    "inputField": "content",
+                    "expected": "Invalid input: expected string, received undefined"
+                  },
+                  {
+                    "inputField": "pages",
+                    "expected": "Unrecognized key: \"pages\""
+                  }
+                ],
+                "repair": {
+                  "kind": "input",
+                  "next": "批量新页使用顶层 path:pages、intent:surface.add 与 pages；operations 只修改已有内容路径。",
+                  "example": {
+                    "name": "project.apply",
+                    "input": {
+                      "path": "pages",
+                      "intent": "surface.add",
+                      "pages": [
+                        {
+                          "kind": "slide",
+                          "title": "方案比较"
+                        },
+                        {
+                          "kind": "slide",
+                          "title": "我的建议"
+                        }
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          {
+            "callId": "39c83244-650d-4b57-bab9-dd77c4b60d0d.attempt-1:0",
+            "requestId": "39c83244-650d-4b57-bab9-dd77c4b60d0d.attempt-1",
+            "name": "view.input",
+            "receiptTime": 1794238993180,
+            "state": "returned",
+            "result": {
+              "kind": "error",
+              "code": "invalid-operation",
+              "message": "HTML 元素句柄已过期，请重新观察"
+            }
+          }
+        ],
+        "profiles": [
+          {
+            "runId": "f606a4ae-226b-4f1b-b1d8-5f9720fb9462",
+            "model": "gpt-6-luna",
+            "effort": "high",
+            "provider": "openai",
+            "protocol": "chatgpt-responses",
+            "authKind": "oauth",
+            "nativeConcurrencyLimit": 1,
+            "compressionModel": "gpt-6-luna",
+            "compressionEffort": "low"
+          }
+        ],
+        "workflows": [
+          {
+            "runId": "f606a4ae-226b-4f1b-b1d8-5f9720fb9462",
+            "name": "创作",
+            "status": "completed",
+            "revision": 1,
+            "nodeKinds": {
+              "agent": 3
+            },
+            "nodes": [
+              {
+                "id": "design",
+                "kind": "agent",
+                "needs": [],
+                "status": "succeeded",
+                "startedAt": 1794238547721,
+                "finishedAt": 1794238568859,
+                "completion": "natural-reply"
+              },
+              {
+                "id": "make",
+                "kind": "agent",
+                "needs": [
+                  "design"
+                ],
+                "status": "succeeded",
+                "startedAt": 1794238568875,
+                "finishedAt": 1794239005219,
+                "completion": "natural-reply"
+              },
+              {
+                "id": "check",
+                "kind": "agent",
+                "needs": [
+                  "design",
+                  "make"
+                ],
+                "status": "succeeded",
+                "startedAt": 1794239005258,
+                "finishedAt": 1794239084014,
+                "completion": "natural-reply"
+              }
+            ],
+            "controlCalls": 1,
+            "controlActions": {
+              "start": 1
+            },
+            "controls": [
+              {
+                "callId": "789fe0d9-a363-4065-9a83-9a824df4c50b.attempt-1:0",
+                "requestId": "789fe0d9-a363-4065-9a83-9a824df4c50b.attempt-1",
+                "action": "start",
+                "preset": "create",
+                "receiptTime": 1794238547691,
+                "resultKind": "read",
+                "currentNode": null
+              }
+            ],
+            "controlEmittingRequests": 1,
+            "controlEmittingRequestUsage": {
+              "inputTokens": {
+                "knownSubtotal": 18252,
+                "reportedRequests": 1,
+                "totalRequests": 1,
+                "coverage": 1,
+                "complete": true
+              },
+              "cachedInputTokens": {
+                "knownSubtotal": 0,
+                "reportedRequests": 1,
+                "totalRequests": 1,
+                "coverage": 1,
+                "complete": true
+              },
+              "outputTokens": {
+                "knownSubtotal": 46,
+                "reportedRequests": 1,
+                "totalRequests": 1,
+                "coverage": 1,
+                "complete": true
+              },
+              "reasoningTokens": {
+                "knownSubtotal": 23,
+                "reportedRequests": 1,
+                "totalRequests": 1,
+                "coverage": 1,
+                "complete": true
+              },
+              "totalTokens": {
+                "knownSubtotal": 18298,
+                "reportedRequests": 1,
+                "totalRequests": 1,
+                "coverage": 1,
+                "complete": true
+              }
+            },
+            "agentPhases": [
+              {
+                "id": "design",
+                "startedAt": 1794238547721,
+                "finishedAt": 1794238568859,
+                "elapsedMs": 21138,
+                "requests": 2,
+                "providerTimingReported": 2,
+                "providerWallMsSum": 20974,
+                "providerIntervals": [
+                  {
+                    "requestId": "cce85fd6-8f63-4803-8b14-522f47ce5dd3.attempt-1",
+                    "startedAt": 1794238547799,
+                    "endedAt": 1794238555585
+                  },
+                  {
+                    "requestId": "392c15e2-adae-4951-a6ff-00983a72c297.attempt-1",
+                    "startedAt": 1794238555668,
+                    "endedAt": 1794238568856
+                  }
+                ],
+                "usage": {
+                  "inputTokens": {
+                    "knownSubtotal": 38111,
+                    "reportedRequests": 2,
+                    "totalRequests": 2,
+                    "coverage": 1,
+                    "complete": true
+                  },
+                  "cachedInputTokens": {
+                    "knownSubtotal": 36096,
+                    "reportedRequests": 2,
+                    "totalRequests": 2,
+                    "coverage": 1,
+                    "complete": true
+                  },
+                  "outputTokens": {
+                    "knownSubtotal": 510,
+                    "reportedRequests": 2,
+                    "totalRequests": 2,
+                    "coverage": 1,
+                    "complete": true
+                  },
+                  "reasoningTokens": {
+                    "knownSubtotal": 193,
+                    "reportedRequests": 2,
+                    "totalRequests": 2,
+                    "coverage": 1,
+                    "complete": true
+                  },
+                  "totalTokens": {
+                    "knownSubtotal": 38621,
+                    "reportedRequests": 2,
+                    "totalRequests": 2,
+                    "coverage": 1,
+                    "complete": true
+                  }
+                }
+              },
+              {
+                "id": "make",
+                "startedAt": 1794238568875,
+                "finishedAt": 1794239005219,
+                "elapsedMs": 436344,
+                "requests": 27,
+                "providerTimingReported": 27,
+                "providerWallMsSum": 384142,
+                "providerIntervals": [
+                  {
+                    "requestId": "6f469afc-ca01-47cd-8a97-d18c21f2d9ff.attempt-1",
+                    "startedAt": 1794238568920,
+                    "endedAt": 1794238577997
+                  },
+                  {
+                    "requestId": "00c6beeb-9d95-4ee8-b1ed-de1db126ae2f.attempt-1",
+                    "startedAt": 1794238578139,
+                    "endedAt": 1794238585705
+                  },
+                  {
+                    "requestId": "a06b78c5-9210-4eb9-86d9-b477097d76e4.attempt-1",
+                    "startedAt": 1794238586218,
+                    "endedAt": 1794238589234
+                  },
+                  {
+                    "requestId": "518a4248-821c-4f7e-8eab-c91f3c6b359a.attempt-1",
+                    "startedAt": 1794238589390,
+                    "endedAt": 1794238606793
+                  },
+                  {
+                    "requestId": "8b207ff1-6f32-4e34-8dd4-b98cf4b3787c.attempt-1",
+                    "startedAt": 1794238606912,
+                    "endedAt": 1794238637227
+                  },
+                  {
+                    "requestId": "8aae87dd-257a-4b4d-8a65-7acd0800a927.attempt-1",
+                    "startedAt": 1794238637342,
+                    "endedAt": 1794238644847
+                  },
+                  {
+                    "requestId": "cb9a8f0f-4da7-45b3-b2df-132aad5f619b.attempt-1",
+                    "startedAt": 1794238645014,
+                    "endedAt": 1794238671704
+                  },
+                  {
+                    "requestId": "ee0589df-f221-49d3-af5e-a4f90c62b41f.attempt-1",
+                    "startedAt": 1794238672239,
+                    "endedAt": 1794238719239
+                  },
+                  {
+                    "requestId": "747ebec8-f32a-4df6-b452-0aad460bd1e4.attempt-1",
+                    "startedAt": 1794238719769,
+                    "endedAt": 1794238754067
+                  },
+                  {
+                    "requestId": "f06660aa-41af-4f2f-8294-daaf3fdacb77.attempt-1",
+                    "startedAt": 1794238754595,
+                    "endedAt": 1794238762007
+                  },
+                  {
+                    "requestId": "4c4f1550-3bf2-468e-8a28-73cb2eb3f33b.attempt-1",
+                    "startedAt": 1794238762183,
+                    "endedAt": 1794238769878
+                  },
+                  {
+                    "requestId": "03d6d290-a057-4413-9122-8292f6a33309.attempt-1",
+                    "startedAt": 1794238776764,
+                    "endedAt": 1794238785990
+                  },
+                  {
+                    "requestId": "95631ec7-0b4b-4acb-ab99-7868c1a4f990.attempt-1",
+                    "startedAt": 1794238790570,
+                    "endedAt": 1794238799440
+                  },
+                  {
+                    "requestId": "c96597a7-a15b-458c-affc-f4f2fca08a05.attempt-1",
+                    "startedAt": 1794238799662,
+                    "endedAt": 1794238811140
+                  },
+                  {
+                    "requestId": "c558d069-53ef-4f50-be29-f77313133bbe.attempt-1",
+                    "startedAt": 1794238811347,
+                    "endedAt": 1794238825226
+                  },
+                  {
+                    "requestId": "5503b478-bf06-4dce-896e-a01f24bf43d9.attempt-1",
+                    "startedAt": 1794238829863,
+                    "endedAt": 1794238836943
+                  },
+                  {
+                    "requestId": "66fe98b6-da92-475e-a98a-8cc631e18fda.attempt-1",
+                    "startedAt": 1794238837117,
+                    "endedAt": 1794238852717
+                  },
+                  {
+                    "requestId": "5734e10f-62a2-4db3-a9af-e88a81bcdeb1.attempt-1",
+                    "startedAt": 1794238853181,
+                    "endedAt": 1794238867386
+                  },
+                  {
+                    "requestId": "95b92aaa-a25c-4a2d-8021-98c718e0bb60.attempt-1",
+                    "startedAt": 1794238867688,
+                    "endedAt": 1794238878145
+                  },
+                  {
+                    "requestId": "34b37af3-ca1d-463f-ad1a-3aa264b0968a.attempt-1",
+                    "startedAt": 1794238885010,
+                    "endedAt": 1794238905715
+                  },
+                  {
+                    "requestId": "0a6479a4-d093-4f3c-b403-790ed8841885.attempt-1",
+                    "startedAt": 1794238906070,
+                    "endedAt": 1794238919918
+                  },
+                  {
+                    "requestId": "705c3d33-8cfc-47dd-91d4-7c3a3bb877f2.attempt-1",
+                    "startedAt": 1794238926867,
+                    "endedAt": 1794238937367
+                  },
+                  {
+                    "requestId": "5016b662-d9b7-4268-a0f3-99bf822caca3.attempt-1",
+                    "startedAt": 1794238941316,
+                    "endedAt": 1794238949753
+                  },
+                  {
+                    "requestId": "7bfa8a65-1a88-45da-872f-47f660c36e48.attempt-1",
+                    "startedAt": 1794238953655,
+                    "endedAt": 1794238968248
+                  },
+                  {
+                    "requestId": "9b5e4c61-a873-4c92-ae62-a089aba7c7de.attempt-1",
+                    "startedAt": 1794238973024,
+                    "endedAt": 1794238979732
+                  },
+                  {
+                    "requestId": "39c83244-650d-4b57-bab9-dd77c4b60d0d.attempt-1",
+                    "startedAt": 1794238984389,
+                    "endedAt": 1794238993107
+                  },
+                  {
+                    "requestId": "165f10d4-1b44-4312-b937-ee62608ef2ac.attempt-1",
+                    "startedAt": 1794238993353,
+                    "endedAt": 1794239005214
+                  }
+                ],
+                "usage": {
+                  "inputTokens": {
+                    "knownSubtotal": 1421724,
+                    "reportedRequests": 27,
+                    "totalRequests": 27,
+                    "coverage": 1,
+                    "complete": true
+                  },
+                  "cachedInputTokens": {
+                    "knownSubtotal": 574080,
+                    "reportedRequests": 27,
+                    "totalRequests": 27,
+                    "coverage": 1,
+                    "complete": true
+                  },
+                  "outputTokens": {
+                    "knownSubtotal": 12871,
+                    "reportedRequests": 27,
+                    "totalRequests": 27,
+                    "coverage": 1,
+                    "complete": true
+                  },
+                  "reasoningTokens": {
+                    "knownSubtotal": 5041,
+                    "reportedRequests": 27,
+                    "totalRequests": 27,
+                    "coverage": 1,
+                    "complete": true
+                  },
+                  "totalTokens": {
+                    "knownSubtotal": 1434595,
+                    "reportedRequests": 27,
+                    "totalRequests": 27,
+                    "coverage": 1,
+                    "complete": true
+                  }
+                }
+              },
+              {
+                "id": "check",
+                "startedAt": 1794239005258,
+                "finishedAt": 1794239084014,
+                "elapsedMs": 78756,
+                "requests": 5,
+                "providerTimingReported": 5,
+                "providerWallMsSum": 74588,
+                "providerIntervals": [
+                  {
+                    "requestId": "e73b53ff-72de-423c-b732-50c652dd8bb7.attempt-1",
+                    "startedAt": 1794239005336,
+                    "endedAt": 1794239016730
+                  },
+                  {
+                    "requestId": "c6212cfd-fb98-44a8-b149-1223c1e41093.attempt-1",
+                    "startedAt": 1794239017525,
+                    "endedAt": 1794239027666
+                  },
+                  {
+                    "requestId": "1be3092b-344f-41ec-b3b3-602b1cb18731.attempt-1",
+                    "startedAt": 1794239029323,
+                    "endedAt": 1794239055316
+                  },
+                  {
+                    "requestId": "7f04d74b-b62c-4371-a9e8-315e4bfab7fe.attempt-1",
+                    "startedAt": 1794239056092,
+                    "endedAt": 1794239064258
+                  },
+                  {
+                    "requestId": "172a14e8-2ebf-4123-90ca-078aeff85660.attempt-1",
+                    "startedAt": 1794239065114,
+                    "endedAt": 1794239084008
+                  }
+                ],
+                "usage": {
+                  "inputTokens": {
+                    "knownSubtotal": 414489,
+                    "reportedRequests": 5,
+                    "totalRequests": 5,
+                    "coverage": 1,
+                    "complete": true
+                  },
+                  "cachedInputTokens": {
+                    "knownSubtotal": 124800,
+                    "reportedRequests": 5,
+                    "totalRequests": 5,
+                    "coverage": 1,
+                    "complete": true
+                  },
+                  "outputTokens": {
+                    "knownSubtotal": 2105,
+                    "reportedRequests": 5,
+                    "totalRequests": 5,
+                    "coverage": 1,
+                    "complete": true
+                  },
+                  "reasoningTokens": {
+                    "knownSubtotal": 1595,
+                    "reportedRequests": 5,
+                    "totalRequests": 5,
+                    "coverage": 1,
+                    "complete": true
+                  },
+                  "totalTokens": {
+                    "knownSubtotal": 416594,
+                    "reportedRequests": 5,
+                    "totalRequests": 5,
+                    "coverage": 1,
+                    "complete": true
+                  }
+                }
+              }
+            ],
+            "outsideAgentPhases": {
+              "requests": 1,
+              "providerTimingReported": 1,
+              "providerWallMsSum": 4415,
+              "providerIntervals": [
+                {
+                  "requestId": "789fe0d9-a363-4065-9a83-9a824df4c50b.attempt-1",
+                  "startedAt": 1794238543161,
+                  "endedAt": 1794238547576
+                }
+              ],
+              "usage": {
+                "inputTokens": {
+                  "knownSubtotal": 18252,
+                  "reportedRequests": 1,
+                  "totalRequests": 1,
+                  "coverage": 1,
+                  "complete": true
+                },
+                "cachedInputTokens": {
+                  "knownSubtotal": 0,
+                  "reportedRequests": 1,
+                  "totalRequests": 1,
+                  "coverage": 1,
+                  "complete": true
+                },
+                "outputTokens": {
+                  "knownSubtotal": 46,
+                  "reportedRequests": 1,
+                  "totalRequests": 1,
+                  "coverage": 1,
+                  "complete": true
+                },
+                "reasoningTokens": {
+                  "knownSubtotal": 23,
+                  "reportedRequests": 1,
+                  "totalRequests": 1,
+                  "coverage": 1,
+                  "complete": true
+                },
+                "totalTokens": {
+                  "knownSubtotal": 18298,
+                  "reportedRequests": 1,
+                  "totalRequests": 1,
+                  "coverage": 1,
+                  "complete": true
+                }
+              }
+            },
+            "statusQueries": {
+              "calls": 0,
+              "requests": 0,
+              "providerTimingReported": 0,
+              "providerWallMsSum": 0,
+              "providerIntervals": [],
+              "usage": {
+                "inputTokens": {
+                  "knownSubtotal": 0,
+                  "reportedRequests": 0,
+                  "totalRequests": 0,
+                  "coverage": null,
+                  "complete": true
+                },
+                "cachedInputTokens": {
+                  "knownSubtotal": 0,
+                  "reportedRequests": 0,
+                  "totalRequests": 0,
+                  "coverage": null,
+                  "complete": true
+                },
+                "outputTokens": {
+                  "knownSubtotal": 0,
+                  "reportedRequests": 0,
+                  "totalRequests": 0,
+                  "coverage": null,
+                  "complete": true
+                },
+                "reasoningTokens": {
+                  "knownSubtotal": 0,
+                  "reportedRequests": 0,
+                  "totalRequests": 0,
+                  "coverage": null,
+                  "complete": true
+                },
+                "totalTokens": {
+                  "knownSubtotal": 0,
+                  "reportedRequests": 0,
+                  "totalRequests": 0,
+                  "coverage": null,
+                  "complete": true
+                }
+              }
+            }
+          }
+        ]
+      },
+      "oauthIsolation": [
+        {
+          "source": {
+            "path": "output/workflow-20261109/glx-creation-launch-4MRChG/creation-JREXvy/oauth-bootstrap-005mVO/evidence.json",
+            "sha256": "aa198c56fda47f00c55c36dedeb41238450a01ffa7f46206791c8b87fa58456e"
+          },
+          "status": "ready",
+          "provider": "openai",
+          "protocol": "chatgpt-responses",
+          "model": "gpt-6-luna",
+          "effort": "high",
+          "delegationPolicy": "same-model-and-effort",
+          "compression": {
+            "model": "gpt-6-luna",
+            "effort": "low"
+          },
+          "oauth": true,
+          "credentialCopied": false,
+          "loginStarted": false,
+          "isolatedRoleOverride": true,
+          "originalRolesUnchanged": true,
+          "originalRolesHash": "f2c6c0c6315a3bb717a16a87a01520bd1ee6dc877a8ba2c43ca77a09d2c29090",
+          "originalProfileRevision": 78,
+          "nativeConcurrencySource": "explicit-acceptance",
+          "nativeConcurrencyLimit": 1,
+          "ownerNativeConcurrencyLimit": 10,
+          "verifiedAt": "2026-11-09T15:44:51.111Z"
+        }
+      ],
+      "finalAssistantText": "已完成并保存《雨水去哪儿》三页课件，并导出同版本离线 HTML：\n\n- [雨水去哪儿.glx](D:\\果铃工作台\\output\\workflow-20261109\\glx-creation-launch-4MRChG\\creation-JREXvy\\workspace\\雨水去哪儿.glx)\n- [雨水去哪儿.html](D:\\果铃工作台\\output\\workflow-20261109\\glx-creation-launch-4MRChG\\creation-JREXvy\\workspace\\雨水去哪儿.html)\n\n课件包含“一场雨之后”“方案比较”“我的建议”三页，页面标题为独立原生可编辑对象；互动程序源码保留在课件中。已核对草地方案在预算从 8,000 元改为 5,000 元后仍保持所选，并显示 6,000 元成本、200 升径流、减少 700 升及超预算 1,000 元的反馈；建议文本区也已实际输入验证。GLX 已保存；离线 HTML 已写入，并对应同一修订版本。所有数值均标注为虚构教学样例，非工程测算。",
+      "qualification": {
+        "firstQualifiedAt": null,
+        "observedQualificationAt": null,
+        "boundary": "Independent business acceptance failed; no first-qualified time or first-qualified cost is established. Original model run and harness statuses remain separate.",
+        "artifactAcceptance": "failed",
+        "independentReviewSource": {
+          "path": "output/workflow-20261109/glx-review.json",
+          "sha256": "73131a12e5aa2c9c953480edeec7b1595d9595de59713006c26db1bf59a95680"
+        }
+      },
+      "interpretation": "Original model run completed and harness authored-path acceptance remains pending. Independent business review failed: 作者选择并记录了三页自由切换的整体使用方式，但实际作者源码没有跨页接线，check 又通过直接指定第3页的观察绕过入口与跨页关系。作者所选整体使用方式未落实；默认键盘与宿主能力存在，但没有被本次作者约定或实际验用证明。 Original errors and statuses remain unchanged; no additional model run or synthetic posterior was executed."
+    }
+  ],
+  "totals": {
+    "samples": 4,
+    "modelWallMsSum": 784047,
+    "requests": 56,
+    "tools": 55,
+    "usage": {
+      "inputTokens": {
+        "knownSubtotal": 2382483,
+        "reportedRequests": 56,
+        "totalRequests": 56
+      },
+      "cachedInputTokens": {
+        "knownSubtotal": 1107712,
+        "reportedRequests": 56,
+        "totalRequests": 56
+      },
+      "outputTokens": {
+        "knownSubtotal": 20947,
+        "reportedRequests": 56,
+        "totalRequests": 56
+      },
+      "reasoningTokens": {
+        "knownSubtotal": 9086,
+        "reportedRequests": 56,
+        "totalRequests": 56
+      },
+      "totalTokens": {
+        "knownSubtotal": 2403430,
+        "reportedRequests": 56,
+        "totalRequests": 56
+      }
+    }
+  },
+  "ownerIsolation": {
+    "records": 4,
+    "originalRolesHashes": [
+      "f2c6c0c6315a3bb717a16a87a01520bd1ee6dc877a8ba2c43ca77a09d2c29090"
+    ],
+    "allOriginalRolesUnchanged": true,
+    "allCredentialCopiedFalse": true,
+    "scope": "Exact evidence fields are originalRolesHash/originalRolesUnchanged. They establish unchanged owner role configuration, not a hash of the entire owner directory. No credentials are copied into this summary."
+  },
+  "historical": {
+    "sources": [
+      {
+        "path": "output/creation-progression-20261109/comparison.json",
+        "sha256": "f524e3ba8f6c4d4d688a9f35b64d1bfc4b77f5d51d293848b1ebf3ca417cdfdd"
+      },
+      {
+        "path": "output/creation-progression-20261109/RESULT.md",
+        "sha256": "8ab072d308c07a8d0ed824f71ce185c3c8bfaea78d19e63eedd3baf1014c2816"
+      }
+    ],
+    "rows": [
+      {
+        "label": "A",
+        "comparisonLabel": "A",
+        "tag": "w0-luna-first",
+        "source": {
+          "path": "output/creation-progression-20261109/w0-luna-first/creation-4W97SH/evidence.json",
+          "sha256": "0f3c5928357d3abfa92e9714a833506c04ff47ce3cfb7e6f91dce580e43773ee"
+        },
+        "comparisonAndReportMatchRaw": true,
+        "originalHarnessStatus": "saved-cold-export-entry-observed-authored-path-pending",
+        "originalRunStatuses": [
+          "completed"
+        ],
+        "model": "gpt-6-luna",
+        "effort": "high",
+        "businessPromptSha256": "e51ce3ba2f769e0b605722f4d284acdf2f30dbc0e3672b7e77b2d43eb99685a1",
+        "wallMs": 260888,
+        "requests": 18,
+        "tools": 19,
+        "usage": {
+          "inputTokens": {
+            "knownSubtotal": 693308,
+            "reportedRequests": 18,
+            "totalRequests": 18,
+            "coverage": 1,
+            "complete": true
+          },
+          "cachedInputTokens": {
+            "knownSubtotal": 505600,
+            "reportedRequests": 18,
+            "totalRequests": 18,
+            "coverage": 1,
+            "complete": true
+          },
+          "outputTokens": {
+            "knownSubtotal": 6810,
+            "reportedRequests": 18,
+            "totalRequests": 18,
+            "coverage": 1,
+            "complete": true
+          },
+          "reasoningTokens": {
+            "knownSubtotal": 1551,
+            "reportedRequests": 18,
+            "totalRequests": 18,
+            "coverage": 1,
+            "complete": true
+          },
+          "totalTokens": {
+            "knownSubtotal": 700118,
+            "reportedRequests": 18,
+            "totalRequests": 18,
+            "coverage": 1,
+            "complete": true
+          }
+        },
+        "requestFailures": [],
+        "guard": {
+          "credentialCopied": false,
+          "originalRolesUnchanged": true,
+          "originalRolesHash": "f2c6c0c6315a3bb717a16a87a01520bd1ee6dc877a8ba2c43ca77a09d2c29090"
+        },
+        "outcome": "Three-page artifact did not meet authored-path acceptance."
+      },
+      {
+        "label": "C",
+        "comparisonLabel": "C",
+        "tag": "w1-luna",
+        "source": {
+          "path": "output/creation-progression-20261109/w1-luna/creation-UbDAIR/evidence.json",
+          "sha256": "4a55ed3aaeea4a22d1270a872b7633ea57ebeaffbbfca4e3819a1e5ac0b25fb7"
+        },
+        "comparisonAndReportMatchRaw": true,
+        "originalHarnessStatus": "saved-cold-export-entry-observed-authored-path-pending",
+        "originalRunStatuses": [
+          "completed"
+        ],
+        "model": "gpt-6-luna",
+        "effort": "high",
+        "businessPromptSha256": "e51ce3ba2f769e0b605722f4d284acdf2f30dbc0e3672b7e77b2d43eb99685a1",
+        "wallMs": 297048,
+        "requests": 24,
+        "tools": 23,
+        "usage": {
+          "inputTokens": {
+            "knownSubtotal": 1023324,
+            "reportedRequests": 24,
+            "totalRequests": 24,
+            "coverage": 1,
+            "complete": true
+          },
+          "cachedInputTokens": {
+            "knownSubtotal": 847104,
+            "reportedRequests": 24,
+            "totalRequests": 24,
+            "coverage": 1,
+            "complete": true
+          },
+          "outputTokens": {
+            "knownSubtotal": 6907,
+            "reportedRequests": 24,
+            "totalRequests": 24,
+            "coverage": 1,
+            "complete": true
+          },
+          "reasoningTokens": {
+            "knownSubtotal": 2297,
+            "reportedRequests": 24,
+            "totalRequests": 24,
+            "coverage": 1,
+            "complete": true
+          },
+          "totalTokens": {
+            "knownSubtotal": 1030231,
+            "reportedRequests": 24,
+            "totalRequests": 24,
+            "coverage": 1,
+            "complete": true
+          }
+        },
+        "requestFailures": [],
+        "guard": {
+          "credentialCopied": false,
+          "originalRolesUnchanged": true,
+          "originalRolesHash": "f2c6c0c6315a3bb717a16a87a01520bd1ee6dc877a8ba2c43ca77a09d2c29090"
+        },
+        "outcome": "Three-page artifact did not meet authored-path acceptance."
+      },
+      {
+        "label": "O",
+        "comparisonLabel": "D",
+        "tag": "w1-open",
+        "source": {
+          "path": "output/creation-progression-20261109/w1-open/creation-0vszOm/evidence.json",
+          "sha256": "d88e7acfbf30fef7938f515af581b7dc2de1ae0dcac6e91c1eb651e1b172a9e2"
+        },
+        "comparisonAndReportMatchRaw": true,
+        "originalHarnessStatus": "failed",
+        "originalRunStatuses": [
+          "partial"
+        ],
+        "model": "gpt-6-luna",
+        "effort": "high",
+        "businessPromptSha256": "07fe11a45781ef200ffde0f973c1c9d5ad0131a3f319e7936f9608800157fa76",
+        "wallMs": 717531,
+        "requests": 53,
+        "tools": 52,
+        "usage": {
+          "inputTokens": {
+            "knownSubtotal": 3231956,
+            "reportedRequests": 52,
+            "totalRequests": 53,
+            "coverage": 0.9811320754716981,
+            "complete": false
+          },
+          "cachedInputTokens": {
+            "knownSubtotal": 2088576,
+            "reportedRequests": 52,
+            "totalRequests": 53,
+            "coverage": 0.9811320754716981,
+            "complete": false
+          },
+          "outputTokens": {
+            "knownSubtotal": 17180,
+            "reportedRequests": 52,
+            "totalRequests": 53,
+            "coverage": 0.9811320754716981,
+            "complete": false
+          },
+          "reasoningTokens": {
+            "knownSubtotal": 9404,
+            "reportedRequests": 52,
+            "totalRequests": 53,
+            "coverage": 0.9811320754716981,
+            "complete": false
+          },
+          "totalTokens": {
+            "knownSubtotal": 3249136,
+            "reportedRequests": 52,
+            "totalRequests": 53,
+            "coverage": 0.9811320754716981,
+            "complete": false
+          }
+        },
+        "requestFailures": [
+          {
+            "requestId": "f9ccb899-9957-4231-9739-eb8e3c3d5a12.attempt-1",
+            "state": "failed",
+            "failure": {
+              "outcome": "unknown",
+              "kind": "transport",
+              "code": "chatgpt-transport",
+              "message": "ChatGPT 请求未取得完整结果，执行状态未知；是否重试由执行器决定，已提交工具不会重放。",
+              "transport": {
+                "phase": "fetch-before-headers",
+                "errorClass": "TypeError",
+                "errorCode": "UND_ERR_CONNECT_TIMEOUT",
+                "httpResponseReceived": false
+              }
+            },
+            "reportedUsage": false
+          }
+        ],
+        "guard": {
+          "credentialCopied": false,
+          "originalRolesUnchanged": true,
+          "originalRolesHash": "f2c6c0c6315a3bb717a16a87a01520bd1ee6dc877a8ba2c43ca77a09d2c29090"
+        },
+        "outcome": "Different open task: artifact later accepted; original partial run / failed harness retained."
+      }
+    ]
+  },
+  "glx": {
+    "id": "glx-creation",
+    "source": {
+      "path": "output/workflow-20261109/glx-creation-launch-4MRChG/creation-JREXvy/evidence.json",
+      "sha256": "7f9342ba7f0d8cb46d8b3431b445a9b01147d1ea7a33ca2ead812ee13b6e53fb"
+    },
+    "originalHarnessStatus": "saved-cold-export-entry-observed-authored-path-pending",
+    "originalRunStatuses": [
+      "completed"
+    ],
+    "configuration": {
+      "model": "gpt-6-luna",
+      "effort": "high",
+      "nativeConcurrency": 1,
+      "delegationPolicy": "same-model-and-effort",
+      "compression": {
+        "model": "gpt-6-luna",
+        "effort": "low"
+      }
+    },
+    "submittedPrompts": 1,
+    "originalHarnessFailure": null,
+    "assertionFailures": [],
+    "metrics": {
+      "runCount": 1,
+      "rootRunId": "f606a4ae-226b-4f1b-b1d8-5f9720fb9462",
+      "childRunCount": 0,
+      "recordedJobs": 0,
+      "intervals": [
+        {
+          "runId": "f606a4ae-226b-4f1b-b1d8-5f9720fb9462",
+          "createdAt": 1794238542411,
+          "endedAt": 1794239084095,
+          "terminalStatus": "completed",
+          "eventId": "f606a4ae-226b-4f1b-b1d8-5f9720fb9462:terminal"
+        }
+      ],
+      "terminalCoverageComplete": true,
+      "wallMs": 541684,
+      "requests": 35,
+      "tools": 32,
+      "usage": {
+        "inputTokens": {
+          "knownSubtotal": 1892576,
+          "reportedRequests": 35,
+          "totalRequests": 35,
+          "coverage": 1,
+          "complete": true
+        },
+        "cachedInputTokens": {
+          "knownSubtotal": 734976,
+          "reportedRequests": 35,
+          "totalRequests": 35,
+          "coverage": 1,
+          "complete": true
+        },
+        "outputTokens": {
+          "knownSubtotal": 15532,
+          "reportedRequests": 35,
+          "totalRequests": 35,
+          "coverage": 1,
+          "complete": true
+        },
+        "reasoningTokens": {
+          "knownSubtotal": 6852,
+          "reportedRequests": 35,
+          "totalRequests": 35,
+          "coverage": 1,
+          "complete": true
+        },
+        "totalTokens": {
+          "knownSubtotal": 1908108,
+          "reportedRequests": 35,
+          "totalRequests": 35,
+          "coverage": 1,
+          "complete": true
+        }
+      },
+      "actualModelCounts": {
+        "gpt-6-luna": 35
+      },
+      "requestPurposes": {
+        "conversation": 35
+      },
+      "requestStates": {
+        "completed": 35
+      },
+      "toolStates": {
+        "returned": 32
+      },
+      "toolNames": {
+        "workflow": 1,
+        "task.note": 2,
+        "skills.read": 1,
+        "file.create": 1,
+        "project.list": 2,
+        "project.apply": 7,
+        "view.observe": 8,
+        "project.read": 3,
+        "batch": 1,
+        "view.click": 1,
+        "view.input": 3,
+        "file.save": 1,
+        "document.export": 1
+      },
+      "requestFailures": [],
+      "toolFailures": [
+        {
+          "callId": "cce85fd6-8f63-4803-8b14-522f47ce5dd3.attempt-1:0",
+          "requestId": "cce85fd6-8f63-4803-8b14-522f47ce5dd3.attempt-1",
+          "name": "task.note",
+          "receiptTime": 1794238555611,
+          "state": "returned",
+          "result": {
+            "kind": "error",
+            "code": "task-note-failed",
+            "message": "体验方式需绑定当前正式作品；只有一个 GLX 时可省略 target，否则提供该作品的整文档句柄。"
+          }
+        },
+        {
+          "callId": "8b207ff1-6f32-4e34-8dd4-b98cf4b3787c.attempt-1:0",
+          "requestId": "8b207ff1-6f32-4e34-8dd4-b98cf4b3787c.attempt-1",
+          "name": "project.apply",
+          "receiptTime": 1794238637273,
+          "state": "returned",
+          "result": {
+            "kind": "error",
+            "code": "invalid-input",
+            "message": "operations[1] project.apply target=pages intent: Invalid option: expected one of \"content\"|\"insert\"|\"style\"|\"redo\"|\"enhance\"；批量新页使用顶层 path:pages、intent:surface.add 与 pages；operations 只修改已有内容路径。",
+            "data": {
+              "tool": "project.apply",
+              "operationIndex": 1,
+              "target": "pages",
+              "path": "pages",
+              "field": "intent",
+              "inputField": "intent",
+              "phase": "admission",
+              "expected": "Invalid option: expected one of \"content\"|\"insert\"|\"style\"|\"redo\"|\"enhance\"",
+              "diagnostics": [
+                {
+                  "inputField": "intent",
+                  "expected": "Invalid option: expected one of \"content\"|\"insert\"|\"style\"|\"redo\"|\"enhance\""
+                },
+                {
+                  "inputField": "content",
+                  "expected": "Invalid input: expected string, received undefined"
+                },
+                {
+                  "inputField": "pages",
+                  "expected": "Unrecognized key: \"pages\""
+                }
+              ],
+              "repair": {
+                "kind": "input",
+                "next": "批量新页使用顶层 path:pages、intent:surface.add 与 pages；operations 只修改已有内容路径。",
+                "example": {
+                  "name": "project.apply",
+                  "input": {
+                    "path": "pages",
+                    "intent": "surface.add",
+                    "pages": [
+                      {
+                        "kind": "slide",
+                        "title": "方案比较"
+                      },
+                      {
+                        "kind": "slide",
+                        "title": "我的建议"
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "callId": "39c83244-650d-4b57-bab9-dd77c4b60d0d.attempt-1:0",
+          "requestId": "39c83244-650d-4b57-bab9-dd77c4b60d0d.attempt-1",
+          "name": "view.input",
+          "receiptTime": 1794238993180,
+          "state": "returned",
+          "result": {
+            "kind": "error",
+            "code": "invalid-operation",
+            "message": "HTML 元素句柄已过期，请重新观察"
+          }
+        }
+      ],
+      "profiles": [
+        {
+          "runId": "f606a4ae-226b-4f1b-b1d8-5f9720fb9462",
+          "model": "gpt-6-luna",
+          "effort": "high",
+          "provider": "openai",
+          "protocol": "chatgpt-responses",
+          "authKind": "oauth",
+          "nativeConcurrencyLimit": 1,
+          "compressionModel": "gpt-6-luna",
+          "compressionEffort": "low"
+        }
+      ],
+      "workflows": [
+        {
+          "runId": "f606a4ae-226b-4f1b-b1d8-5f9720fb9462",
+          "name": "创作",
+          "status": "completed",
+          "revision": 1,
+          "nodeKinds": {
+            "agent": 3
+          },
+          "nodes": [
+            {
+              "id": "design",
+              "kind": "agent",
+              "needs": [],
+              "status": "succeeded",
+              "startedAt": 1794238547721,
+              "finishedAt": 1794238568859,
+              "completion": "natural-reply"
+            },
+            {
+              "id": "make",
+              "kind": "agent",
+              "needs": [
+                "design"
+              ],
+              "status": "succeeded",
+              "startedAt": 1794238568875,
+              "finishedAt": 1794239005219,
+              "completion": "natural-reply"
+            },
+            {
+              "id": "check",
+              "kind": "agent",
+              "needs": [
+                "design",
+                "make"
+              ],
+              "status": "succeeded",
+              "startedAt": 1794239005258,
+              "finishedAt": 1794239084014,
+              "completion": "natural-reply"
+            }
+          ],
+          "controlCalls": 1,
+          "controlActions": {
+            "start": 1
+          },
+          "controls": [
+            {
+              "callId": "789fe0d9-a363-4065-9a83-9a824df4c50b.attempt-1:0",
+              "requestId": "789fe0d9-a363-4065-9a83-9a824df4c50b.attempt-1",
+              "action": "start",
+              "preset": "create",
+              "receiptTime": 1794238547691,
+              "resultKind": "read",
+              "currentNode": null
+            }
+          ],
+          "controlEmittingRequests": 1,
+          "controlEmittingRequestUsage": {
+            "inputTokens": {
+              "knownSubtotal": 18252,
+              "reportedRequests": 1,
+              "totalRequests": 1,
+              "coverage": 1,
+              "complete": true
+            },
+            "cachedInputTokens": {
+              "knownSubtotal": 0,
+              "reportedRequests": 1,
+              "totalRequests": 1,
+              "coverage": 1,
+              "complete": true
+            },
+            "outputTokens": {
+              "knownSubtotal": 46,
+              "reportedRequests": 1,
+              "totalRequests": 1,
+              "coverage": 1,
+              "complete": true
+            },
+            "reasoningTokens": {
+              "knownSubtotal": 23,
+              "reportedRequests": 1,
+              "totalRequests": 1,
+              "coverage": 1,
+              "complete": true
+            },
+            "totalTokens": {
+              "knownSubtotal": 18298,
+              "reportedRequests": 1,
+              "totalRequests": 1,
+              "coverage": 1,
+              "complete": true
+            }
+          },
+          "agentPhases": [
+            {
+              "id": "design",
+              "startedAt": 1794238547721,
+              "finishedAt": 1794238568859,
+              "elapsedMs": 21138,
+              "requests": 2,
+              "providerTimingReported": 2,
+              "providerWallMsSum": 20974,
+              "providerIntervals": [
+                {
+                  "requestId": "cce85fd6-8f63-4803-8b14-522f47ce5dd3.attempt-1",
+                  "startedAt": 1794238547799,
+                  "endedAt": 1794238555585
+                },
+                {
+                  "requestId": "392c15e2-adae-4951-a6ff-00983a72c297.attempt-1",
+                  "startedAt": 1794238555668,
+                  "endedAt": 1794238568856
+                }
+              ],
+              "usage": {
+                "inputTokens": {
+                  "knownSubtotal": 38111,
+                  "reportedRequests": 2,
+                  "totalRequests": 2,
+                  "coverage": 1,
+                  "complete": true
+                },
+                "cachedInputTokens": {
+                  "knownSubtotal": 36096,
+                  "reportedRequests": 2,
+                  "totalRequests": 2,
+                  "coverage": 1,
+                  "complete": true
+                },
+                "outputTokens": {
+                  "knownSubtotal": 510,
+                  "reportedRequests": 2,
+                  "totalRequests": 2,
+                  "coverage": 1,
+                  "complete": true
+                },
+                "reasoningTokens": {
+                  "knownSubtotal": 193,
+                  "reportedRequests": 2,
+                  "totalRequests": 2,
+                  "coverage": 1,
+                  "complete": true
+                },
+                "totalTokens": {
+                  "knownSubtotal": 38621,
+                  "reportedRequests": 2,
+                  "totalRequests": 2,
+                  "coverage": 1,
+                  "complete": true
+                }
+              }
+            },
+            {
+              "id": "make",
+              "startedAt": 1794238568875,
+              "finishedAt": 1794239005219,
+              "elapsedMs": 436344,
+              "requests": 27,
+              "providerTimingReported": 27,
+              "providerWallMsSum": 384142,
+              "providerIntervals": [
+                {
+                  "requestId": "6f469afc-ca01-47cd-8a97-d18c21f2d9ff.attempt-1",
+                  "startedAt": 1794238568920,
+                  "endedAt": 1794238577997
+                },
+                {
+                  "requestId": "00c6beeb-9d95-4ee8-b1ed-de1db126ae2f.attempt-1",
+                  "startedAt": 1794238578139,
+                  "endedAt": 1794238585705
+                },
+                {
+                  "requestId": "a06b78c5-9210-4eb9-86d9-b477097d76e4.attempt-1",
+                  "startedAt": 1794238586218,
+                  "endedAt": 1794238589234
+                },
+                {
+                  "requestId": "518a4248-821c-4f7e-8eab-c91f3c6b359a.attempt-1",
+                  "startedAt": 1794238589390,
+                  "endedAt": 1794238606793
+                },
+                {
+                  "requestId": "8b207ff1-6f32-4e34-8dd4-b98cf4b3787c.attempt-1",
+                  "startedAt": 1794238606912,
+                  "endedAt": 1794238637227
+                },
+                {
+                  "requestId": "8aae87dd-257a-4b4d-8a65-7acd0800a927.attempt-1",
+                  "startedAt": 1794238637342,
+                  "endedAt": 1794238644847
+                },
+                {
+                  "requestId": "cb9a8f0f-4da7-45b3-b2df-132aad5f619b.attempt-1",
+                  "startedAt": 1794238645014,
+                  "endedAt": 1794238671704
+                },
+                {
+                  "requestId": "ee0589df-f221-49d3-af5e-a4f90c62b41f.attempt-1",
+                  "startedAt": 1794238672239,
+                  "endedAt": 1794238719239
+                },
+                {
+                  "requestId": "747ebec8-f32a-4df6-b452-0aad460bd1e4.attempt-1",
+                  "startedAt": 1794238719769,
+                  "endedAt": 1794238754067
+                },
+                {
+                  "requestId": "f06660aa-41af-4f2f-8294-daaf3fdacb77.attempt-1",
+                  "startedAt": 1794238754595,
+                  "endedAt": 1794238762007
+                },
+                {
+                  "requestId": "4c4f1550-3bf2-468e-8a28-73cb2eb3f33b.attempt-1",
+                  "startedAt": 1794238762183,
+                  "endedAt": 1794238769878
+                },
+                {
+                  "requestId": "03d6d290-a057-4413-9122-8292f6a33309.attempt-1",
+                  "startedAt": 1794238776764,
+                  "endedAt": 1794238785990
+                },
+                {
+                  "requestId": "95631ec7-0b4b-4acb-ab99-7868c1a4f990.attempt-1",
+                  "startedAt": 1794238790570,
+                  "endedAt": 1794238799440
+                },
+                {
+                  "requestId": "c96597a7-a15b-458c-affc-f4f2fca08a05.attempt-1",
+                  "startedAt": 1794238799662,
+                  "endedAt": 1794238811140
+                },
+                {
+                  "requestId": "c558d069-53ef-4f50-be29-f77313133bbe.attempt-1",
+                  "startedAt": 1794238811347,
+                  "endedAt": 1794238825226
+                },
+                {
+                  "requestId": "5503b478-bf06-4dce-896e-a01f24bf43d9.attempt-1",
+                  "startedAt": 1794238829863,
+                  "endedAt": 1794238836943
+                },
+                {
+                  "requestId": "66fe98b6-da92-475e-a98a-8cc631e18fda.attempt-1",
+                  "startedAt": 1794238837117,
+                  "endedAt": 1794238852717
+                },
+                {
+                  "requestId": "5734e10f-62a2-4db3-a9af-e88a81bcdeb1.attempt-1",
+                  "startedAt": 1794238853181,
+                  "endedAt": 1794238867386
+                },
+                {
+                  "requestId": "95b92aaa-a25c-4a2d-8021-98c718e0bb60.attempt-1",
+                  "startedAt": 1794238867688,
+                  "endedAt": 1794238878145
+                },
+                {
+                  "requestId": "34b37af3-ca1d-463f-ad1a-3aa264b0968a.attempt-1",
+                  "startedAt": 1794238885010,
+                  "endedAt": 1794238905715
+                },
+                {
+                  "requestId": "0a6479a4-d093-4f3c-b403-790ed8841885.attempt-1",
+                  "startedAt": 1794238906070,
+                  "endedAt": 1794238919918
+                },
+                {
+                  "requestId": "705c3d33-8cfc-47dd-91d4-7c3a3bb877f2.attempt-1",
+                  "startedAt": 1794238926867,
+                  "endedAt": 1794238937367
+                },
+                {
+                  "requestId": "5016b662-d9b7-4268-a0f3-99bf822caca3.attempt-1",
+                  "startedAt": 1794238941316,
+                  "endedAt": 1794238949753
+                },
+                {
+                  "requestId": "7bfa8a65-1a88-45da-872f-47f660c36e48.attempt-1",
+                  "startedAt": 1794238953655,
+                  "endedAt": 1794238968248
+                },
+                {
+                  "requestId": "9b5e4c61-a873-4c92-ae62-a089aba7c7de.attempt-1",
+                  "startedAt": 1794238973024,
+                  "endedAt": 1794238979732
+                },
+                {
+                  "requestId": "39c83244-650d-4b57-bab9-dd77c4b60d0d.attempt-1",
+                  "startedAt": 1794238984389,
+                  "endedAt": 1794238993107
+                },
+                {
+                  "requestId": "165f10d4-1b44-4312-b937-ee62608ef2ac.attempt-1",
+                  "startedAt": 1794238993353,
+                  "endedAt": 1794239005214
+                }
+              ],
+              "usage": {
+                "inputTokens": {
+                  "knownSubtotal": 1421724,
+                  "reportedRequests": 27,
+                  "totalRequests": 27,
+                  "coverage": 1,
+                  "complete": true
+                },
+                "cachedInputTokens": {
+                  "knownSubtotal": 574080,
+                  "reportedRequests": 27,
+                  "totalRequests": 27,
+                  "coverage": 1,
+                  "complete": true
+                },
+                "outputTokens": {
+                  "knownSubtotal": 12871,
+                  "reportedRequests": 27,
+                  "totalRequests": 27,
+                  "coverage": 1,
+                  "complete": true
+                },
+                "reasoningTokens": {
+                  "knownSubtotal": 5041,
+                  "reportedRequests": 27,
+                  "totalRequests": 27,
+                  "coverage": 1,
+                  "complete": true
+                },
+                "totalTokens": {
+                  "knownSubtotal": 1434595,
+                  "reportedRequests": 27,
+                  "totalRequests": 27,
+                  "coverage": 1,
+                  "complete": true
+                }
+              }
+            },
+            {
+              "id": "check",
+              "startedAt": 1794239005258,
+              "finishedAt": 1794239084014,
+              "elapsedMs": 78756,
+              "requests": 5,
+              "providerTimingReported": 5,
+              "providerWallMsSum": 74588,
+              "providerIntervals": [
+                {
+                  "requestId": "e73b53ff-72de-423c-b732-50c652dd8bb7.attempt-1",
+                  "startedAt": 1794239005336,
+                  "endedAt": 1794239016730
+                },
+                {
+                  "requestId": "c6212cfd-fb98-44a8-b149-1223c1e41093.attempt-1",
+                  "startedAt": 1794239017525,
+                  "endedAt": 1794239027666
+                },
+                {
+                  "requestId": "1be3092b-344f-41ec-b3b3-602b1cb18731.attempt-1",
+                  "startedAt": 1794239029323,
+                  "endedAt": 1794239055316
+                },
+                {
+                  "requestId": "7f04d74b-b62c-4371-a9e8-315e4bfab7fe.attempt-1",
+                  "startedAt": 1794239056092,
+                  "endedAt": 1794239064258
+                },
+                {
+                  "requestId": "172a14e8-2ebf-4123-90ca-078aeff85660.attempt-1",
+                  "startedAt": 1794239065114,
+                  "endedAt": 1794239084008
+                }
+              ],
+              "usage": {
+                "inputTokens": {
+                  "knownSubtotal": 414489,
+                  "reportedRequests": 5,
+                  "totalRequests": 5,
+                  "coverage": 1,
+                  "complete": true
+                },
+                "cachedInputTokens": {
+                  "knownSubtotal": 124800,
+                  "reportedRequests": 5,
+                  "totalRequests": 5,
+                  "coverage": 1,
+                  "complete": true
+                },
+                "outputTokens": {
+                  "knownSubtotal": 2105,
+                  "reportedRequests": 5,
+                  "totalRequests": 5,
+                  "coverage": 1,
+                  "complete": true
+                },
+                "reasoningTokens": {
+                  "knownSubtotal": 1595,
+                  "reportedRequests": 5,
+                  "totalRequests": 5,
+                  "coverage": 1,
+                  "complete": true
+                },
+                "totalTokens": {
+                  "knownSubtotal": 416594,
+                  "reportedRequests": 5,
+                  "totalRequests": 5,
+                  "coverage": 1,
+                  "complete": true
+                }
+              }
+            }
+          ],
+          "outsideAgentPhases": {
+            "requests": 1,
+            "providerTimingReported": 1,
+            "providerWallMsSum": 4415,
+            "providerIntervals": [
+              {
+                "requestId": "789fe0d9-a363-4065-9a83-9a824df4c50b.attempt-1",
+                "startedAt": 1794238543161,
+                "endedAt": 1794238547576
+              }
+            ],
+            "usage": {
+              "inputTokens": {
+                "knownSubtotal": 18252,
+                "reportedRequests": 1,
+                "totalRequests": 1,
+                "coverage": 1,
+                "complete": true
+              },
+              "cachedInputTokens": {
+                "knownSubtotal": 0,
+                "reportedRequests": 1,
+                "totalRequests": 1,
+                "coverage": 1,
+                "complete": true
+              },
+              "outputTokens": {
+                "knownSubtotal": 46,
+                "reportedRequests": 1,
+                "totalRequests": 1,
+                "coverage": 1,
+                "complete": true
+              },
+              "reasoningTokens": {
+                "knownSubtotal": 23,
+                "reportedRequests": 1,
+                "totalRequests": 1,
+                "coverage": 1,
+                "complete": true
+              },
+              "totalTokens": {
+                "knownSubtotal": 18298,
+                "reportedRequests": 1,
+                "totalRequests": 1,
+                "coverage": 1,
+                "complete": true
+              }
+            }
+          },
+          "statusQueries": {
+            "calls": 0,
+            "requests": 0,
+            "providerTimingReported": 0,
+            "providerWallMsSum": 0,
+            "providerIntervals": [],
+            "usage": {
+              "inputTokens": {
+                "knownSubtotal": 0,
+                "reportedRequests": 0,
+                "totalRequests": 0,
+                "coverage": null,
+                "complete": true
+              },
+              "cachedInputTokens": {
+                "knownSubtotal": 0,
+                "reportedRequests": 0,
+                "totalRequests": 0,
+                "coverage": null,
+                "complete": true
+              },
+              "outputTokens": {
+                "knownSubtotal": 0,
+                "reportedRequests": 0,
+                "totalRequests": 0,
+                "coverage": null,
+                "complete": true
+              },
+              "reasoningTokens": {
+                "knownSubtotal": 0,
+                "reportedRequests": 0,
+                "totalRequests": 0,
+                "coverage": null,
+                "complete": true
+              },
+              "totalTokens": {
+                "knownSubtotal": 0,
+                "reportedRequests": 0,
+                "totalRequests": 0,
+                "coverage": null,
+                "complete": true
+              }
+            }
+          }
+        }
+      ]
+    },
+    "oauthIsolation": [
+      {
+        "source": {
+          "path": "output/workflow-20261109/glx-creation-launch-4MRChG/creation-JREXvy/oauth-bootstrap-005mVO/evidence.json",
+          "sha256": "aa198c56fda47f00c55c36dedeb41238450a01ffa7f46206791c8b87fa58456e"
+        },
+        "status": "ready",
+        "provider": "openai",
+        "protocol": "chatgpt-responses",
+        "model": "gpt-6-luna",
+        "effort": "high",
+        "delegationPolicy": "same-model-and-effort",
+        "compression": {
+          "model": "gpt-6-luna",
+          "effort": "low"
+        },
+        "oauth": true,
+        "credentialCopied": false,
+        "loginStarted": false,
+        "isolatedRoleOverride": true,
+        "originalRolesUnchanged": true,
+        "originalRolesHash": "f2c6c0c6315a3bb717a16a87a01520bd1ee6dc877a8ba2c43ca77a09d2c29090",
+        "originalProfileRevision": 78,
+        "nativeConcurrencySource": "explicit-acceptance",
+        "nativeConcurrencyLimit": 1,
+        "ownerNativeConcurrencyLimit": 10,
+        "verifiedAt": "2026-11-09T15:44:51.111Z"
+      }
+    ],
+    "finalAssistantText": "已完成并保存《雨水去哪儿》三页课件，并导出同版本离线 HTML：\n\n- [雨水去哪儿.glx](D:\\果铃工作台\\output\\workflow-20261109\\glx-creation-launch-4MRChG\\creation-JREXvy\\workspace\\雨水去哪儿.glx)\n- [雨水去哪儿.html](D:\\果铃工作台\\output\\workflow-20261109\\glx-creation-launch-4MRChG\\creation-JREXvy\\workspace\\雨水去哪儿.html)\n\n课件包含“一场雨之后”“方案比较”“我的建议”三页，页面标题为独立原生可编辑对象；互动程序源码保留在课件中。已核对草地方案在预算从 8,000 元改为 5,000 元后仍保持所选，并显示 6,000 元成本、200 升径流、减少 700 升及超预算 1,000 元的反馈；建议文本区也已实际输入验证。GLX 已保存；离线 HTML 已写入，并对应同一修订版本。所有数值均标注为虚构教学样例，非工程测算。",
+    "qualification": {
+      "firstQualifiedAt": null,
+      "observedQualificationAt": null,
+      "boundary": "Independent business acceptance failed; no first-qualified time or first-qualified cost is established. Original model run and harness statuses remain separate.",
+      "artifactAcceptance": "failed",
+      "independentReviewSource": {
+        "path": "output/workflow-20261109/glx-review.json",
+        "sha256": "73131a12e5aa2c9c953480edeec7b1595d9595de59713006c26db1bf59a95680"
+      }
+    },
+    "interpretation": "Original model run completed and harness authored-path acceptance remains pending. Independent business review failed: 作者选择并记录了三页自由切换的整体使用方式，但实际作者源码没有跨页接线，check 又通过直接指定第3页的观察绕过入口与跨页关系。作者所选整体使用方式未落实；默认键盘与宿主能力存在，但没有被本次作者约定或实际验用证明。 Original errors and statuses remain unchanged; no additional model run or synthetic posterior was executed."
+  },
+  "posterior": null,
+  "independentReview": {
+    "source": {
+      "path": "output/workflow-20261109/glx-review.json",
+      "sha256": "73131a12e5aa2c9c953480edeec7b1595d9595de59713006c26db1bf59a95680"
+    },
+    "evidenceIdentityVerified": true,
+    "htmlIdentityVerified": true,
+    "originalHarnessStatus": "saved-cold-export-entry-observed-authored-path-pending",
+    "normalizedOriginalHarnessStatus": "pending",
+    "verdict": "failed",
+    "reason": "作者选择并记录了三页自由切换的整体使用方式，但实际作者源码没有跨页接线，check 又通过直接指定第3页的观察绕过入口与跨页关系。作者所选整体使用方式未落实；默认键盘与宿主能力存在，但没有被本次作者约定或实际验用证明。",
+    "findings": [
+      {
+        "id": "authored-relationship-unimplemented",
+        "severity": "acceptance-failure",
+        "fact": "项目、作者 HTML 和编译 course 都没有三页间作者控制或跨页行为接线。",
+        "impact": "作者所选整体使用方式未落实。"
+      },
+      {
+        "id": "local-observation-is-not-journey-evidence",
+        "severity": "acceptance-failure",
+        "fact": "check 直接定位03页并输入文本；两次观察都包含作者覆盖未齐诊断，却没有作者路径动作或修复。",
+        "impact": "单页内容和输入成功不能证明跨成果关系或入口到结果的可达性。"
+      },
+      {
+        "id": "stage-completion-is-not-quality-proof",
+        "severity": "mechanism-limit",
+        "fact": "三阶段依次执行、交接源可追踪，最终自然回复使 check 成功；目前没有阶段所选验用义务的机器证据合同。",
+        "impact": "软件承担了阶段调度，尚未承担关键承诺落实与验收证据闭环。"
+      },
+      {
+        "id": "shared-history-cost",
+        "severity": "measurement-limit",
+        "fact": "首个 check 请求序列化载荷为1078445字节；阶段显式交接仅380字符，完整历史仍共享。",
+        "impact": "增加阶段并不自动隔离上下文，也不能据此声称减少 Token 或推理负担。"
+      }
+    ],
+    "visualObservation": {
+      "observer": "root",
+      "reviewerViewedScreenshot": false,
+      "screenshotPath": "output/workflow-20261109/glx-creation-launch-4MRChG/creation-JREXvy/offline-entry.png",
+      "statement": "root 已亲看离线入口截图：没有作者切换控件。该视觉观察由 root 提供，本审阅者没有自行打开截图。",
+      "harnessEntryInventory": {
+        "roots": [
+          "ac6294ed-d5cf-42d0-bc3f-d57b8671b340"
+        ],
+        "controls": [
+          {
+            "tag": "DIV",
+            "label": "演示播放视口",
+            "text": "一场雨之后"
+          }
+        ]
+      }
+    },
+    "limitations": [
+      "本例不能支持 Luna 的整体创作可靠性已改善。",
+      "缺少同轮对照且本例未首次合格，不能支持首次合格效率、Token、返修成本或总成本已改善。",
+      "不能写成绝对不能翻页；keyboardNavigation/presenter/host 能力存在，但未形成作者选择及实际验证的完成证据。",
+      "图 completed 与作品独立 failed 是不同事实；原 harness 作者路径状态仍 pending。",
+      "未启动应用测试默认键盘/宿主路径，未追加付费实验。"
+    ],
+    "posteriorExecuted": false,
+    "additionalModelCalls": 0
+  },
+  "experimentDisposition": {
+    "modelSamplesClosed": true,
+    "additionalModelRunsPlanned": 0,
+    "decision": "No paid retest, no added integrate stage, and no invented zero-action posterior."
+  }
+}

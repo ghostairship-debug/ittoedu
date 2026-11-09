@@ -1,0 +1,474 @@
+{
+  "description": "为需要持续推进的复杂任务建立、查看或调整短阶段流程；简单任务默认直接完成。最短调用：{\"action\":\"start\",\"preset\":\"create\"}，也可选择 change/research，或用 definition 自定依赖图（与 preset 二选一）。agent 节点的 task 由当前主助手使用本任务原模型继续执行；只有显式 delegate 工具才派发子任务。tool 节点写正式工具的 call；needs 声明前置阶段，when 可按其输出选择分支，工具参数中的 {$ref:{node:\"id\",path:[\"字段\"]}} 由软件解析并传递。当前阶段由宿主给出，正常回复默认完成该阶段并推进，无需强制调用 complete；需要结构化输出或明确失败/跳过时才用 complete。status 查看当前图与 revision；revise 带最新 revision、definition、reason 自主修改待执行部分；pause 说明原因，resume 继续。retry 带 node、reason，仅重试已确认失败的助手阶段或纯读取节点；结果未知的操作及写入不自动重放。阶段输出是交接信息，不代替真实工具回执或作品验收。流程动作不提升权限，不创建文档或保存门禁；检查深度服从用户当前首版/终版要求，达到要求及时交付。",
+  "inputSchema": {
+    "$defs": {
+      "__schema0": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "number"
+          },
+          {
+            "type": "boolean"
+          },
+          {
+            "type": "null"
+          },
+          {
+            "items": {
+              "$ref": "#/$defs/__schema0"
+            },
+            "type": "array"
+          },
+          {
+            "additionalProperties": {
+              "$ref": "#/$defs/__schema0"
+            },
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
+          }
+        ]
+      }
+    },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "anyOf": [
+      {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "const": "start",
+            "type": "string"
+          },
+          "preset": {
+            "enum": [
+              "create",
+              "change",
+              "research"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "action",
+          "preset"
+        ],
+        "type": "object"
+      },
+      {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "const": "start",
+            "type": "string"
+          },
+          "definition": {
+            "additionalProperties": false,
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "nodes": {
+                "items": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "kind": {
+                          "const": "agent",
+                          "type": "string"
+                        },
+                        "needs": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "task": {
+                          "type": "string"
+                        },
+                        "when": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "equals": {
+                              "$ref": "#/$defs/__schema0"
+                            },
+                            "node": {
+                              "type": "string"
+                            },
+                            "path": {
+                              "items": {
+                                "type": "string"
+                              },
+                              "type": "array"
+                            }
+                          },
+                          "required": [
+                            "node",
+                            "equals"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "kind",
+                        "task"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "call": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "input": {
+                              "$ref": "#/$defs/__schema0",
+                              "description": "正式工具的 JSON 参数；依赖阶段输出用 {$ref:{node:\"阶段id\",path:[\"字段\"]}}，软件解析并传递。"
+                            },
+                            "name": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "name",
+                            "input"
+                          ],
+                          "type": "object"
+                        },
+                        "id": {
+                          "type": "string"
+                        },
+                        "kind": {
+                          "const": "tool",
+                          "type": "string"
+                        },
+                        "needs": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "when": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "equals": {
+                              "$ref": "#/$defs/__schema0"
+                            },
+                            "node": {
+                              "type": "string"
+                            },
+                            "path": {
+                              "items": {
+                                "type": "string"
+                              },
+                              "type": "array"
+                            }
+                          },
+                          "required": [
+                            "node",
+                            "equals"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "kind",
+                        "call"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                },
+                "minItems": 1,
+                "type": "array"
+              },
+              "schemaVersion": {
+                "const": 1,
+                "type": "number"
+              }
+            },
+            "required": [
+              "schemaVersion",
+              "name",
+              "nodes"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "action",
+          "definition"
+        ],
+        "type": "object"
+      },
+      {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "const": "status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "type": "object"
+      },
+      {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "const": "revise",
+            "type": "string"
+          },
+          "definition": {
+            "additionalProperties": false,
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "nodes": {
+                "items": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "kind": {
+                          "const": "agent",
+                          "type": "string"
+                        },
+                        "needs": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "task": {
+                          "type": "string"
+                        },
+                        "when": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "equals": {
+                              "$ref": "#/$defs/__schema0"
+                            },
+                            "node": {
+                              "type": "string"
+                            },
+                            "path": {
+                              "items": {
+                                "type": "string"
+                              },
+                              "type": "array"
+                            }
+                          },
+                          "required": [
+                            "node",
+                            "equals"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "kind",
+                        "task"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "call": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "input": {
+                              "$ref": "#/$defs/__schema0",
+                              "description": "正式工具的 JSON 参数；依赖阶段输出用 {$ref:{node:\"阶段id\",path:[\"字段\"]}}，软件解析并传递。"
+                            },
+                            "name": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "name",
+                            "input"
+                          ],
+                          "type": "object"
+                        },
+                        "id": {
+                          "type": "string"
+                        },
+                        "kind": {
+                          "const": "tool",
+                          "type": "string"
+                        },
+                        "needs": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "when": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "equals": {
+                              "$ref": "#/$defs/__schema0"
+                            },
+                            "node": {
+                              "type": "string"
+                            },
+                            "path": {
+                              "items": {
+                                "type": "string"
+                              },
+                              "type": "array"
+                            }
+                          },
+                          "required": [
+                            "node",
+                            "equals"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "kind",
+                        "call"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                },
+                "minItems": 1,
+                "type": "array"
+              },
+              "schemaVersion": {
+                "const": 1,
+                "type": "number"
+              }
+            },
+            "required": [
+              "schemaVersion",
+              "name",
+              "nodes"
+            ],
+            "type": "object"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "revision": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "action",
+          "definition",
+          "revision",
+          "reason"
+        ],
+        "type": "object"
+      },
+      {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "const": "complete",
+            "type": "string"
+          },
+          "outcome": {
+            "default": "succeeded",
+            "enum": [
+              "succeeded",
+              "failed",
+              "skipped"
+            ],
+            "type": "string"
+          },
+          "output": {
+            "$ref": "#/$defs/__schema0"
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "action",
+          "outcome"
+        ],
+        "type": "object"
+      },
+      {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "const": "pause",
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "action",
+          "reason"
+        ],
+        "type": "object"
+      },
+      {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "const": "retry",
+            "type": "string"
+          },
+          "node": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "action",
+          "node",
+          "reason"
+        ],
+        "type": "object"
+      },
+      {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "const": "resume",
+            "type": "string"
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "type": "object"
+      }
+    ],
+    "type": "object"
+  },
+  "invocation": "静态目录只说明已登记接口；当前运行是否可调用、文档范围、写权限、短句柄和服务配置，以宿主本轮发现与实际回执为准。",
+  "name": "workflow",
+  "version": 1
+}

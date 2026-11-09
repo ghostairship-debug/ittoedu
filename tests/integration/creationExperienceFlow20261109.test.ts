@@ -86,7 +86,8 @@ async function fixture(initialStep: Step) {
     },
     async seed(name: string) {
       const project = createBlankCourseProjectV10(name)
-      project.playback = { ...project.playback, hostNavigation: 'auto' }
+      project.playback = { controls: 'none', keyboardNavigation: true,
+        presenter: { enabled: true, strategy: 'scene-navigation', additionalBindings: [] }, ...project.playback, hostNavigation: 'auto' }
       const filename = path.join(workspaceRoot, name)
       await writeFile(filename, createCourseProjectV10Archive({ project, resources: { assets: {}, components: {} } }))
       const snapshot = await host.open(filename)
@@ -195,7 +196,8 @@ it('changes host navigation only when a later explicit course.configure actually
   expect(result.status).toBe('completed')
   expect(result.tools.map(tool => tool.call.name)).toEqual(['task.note', 'course.configure'])
   const after = await h.host.internalAPI.read(seed.documentId), expected = structuredClone(seed.before)
-  expected.project.playback = { ...expected.project.playback, hostNavigation: 'intentionally-hidden' }
+  expected.project.playback = { controls: 'none', keyboardNavigation: true,
+    presenter: { enabled: true, strategy: 'scene-navigation', additionalBindings: [] }, ...expected.project.playback, hostNavigation: 'intentionally-hidden' }
   // The semantic update increments the author's revision in addition to the session revision.
   expected.project.revision = course(after).project.revision
   expect(course(after)).toEqual(expected)

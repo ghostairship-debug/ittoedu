@@ -18,6 +18,8 @@ export interface ExecutionContentOutput {
 
 /** Main freezes this from the user's action; model output never supplies authority. */
 export interface ExecutionStart {
+  /** Optional validated orchestration data. It never grants tools, files or document targets. */
+  workflow?: import('./workflow').WorkflowDefinition
   conversationId: string
   taskId: string
   instruction: string
@@ -62,7 +64,7 @@ export interface ExecutionToolRecord {
   /** Host applications share canonical receipts without inventing provider tool calls. */
   origin?: 'host'
   /** Host receipt: this old call was cancelled at a safe boundary before dispatch. */
-  notInvokedReason?: 'steering'
+  notInvokedReason?: 'steering' | 'workflow'
   callId: string
   providerCallId: string
   requestId: string
@@ -148,6 +150,8 @@ export interface WorkingNote {
 export type ExecutionDocumentBinding = SavedCourseIdentity
 export interface ExecutionRunRecord {
   schemaVersion: 1
+  /** ExecutionEngine owns graph progress in this same durable run, not a second journal. */
+  workflow?: import('./workflow').WorkflowState
   /** Main-owned parent/job identity; model input cannot supply this relationship. */
   delegatedBy?: { runId: string; jobId: string }
   runId: string

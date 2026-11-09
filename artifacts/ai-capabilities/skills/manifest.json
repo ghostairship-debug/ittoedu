@@ -1,6 +1,13 @@
 {
   "skills": [
     {
+      "description": "按需组织跨阶段、跨文件或多成果的复杂任务，复用创作、修改、研究预设或自定依赖图，交接成果并按实际结果调整后续工作。",
+      "name": "orchestrate-workflow",
+      "path": "skills/orchestrate-workflow/SKILL.md",
+      "references": [],
+      "version": "292d4d1ec0d8a501ab94737325758e428185c0a9cb44fe79ccb4513536622a81"
+    },
+    {
       "description": "使用果铃正式工程创建和续写可编辑作品；说明内容采用、组件与 Runtime 组合、局部修改、保存和交付的已有能力与边界。",
       "name": "orchestrate-courseware",
       "path": "skills/orchestrate-courseware/SKILL.md",
