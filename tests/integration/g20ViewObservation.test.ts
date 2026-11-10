@@ -71,6 +71,17 @@ describe('view.observe', () => {
     expect(isolated).not.toHaveBeenCalled()
   })
 
+  it('preserves formal navigation facts alongside the exact captured version, without declaring a journey complete', async () => {
+    const navigation = { source: 'live-formal-bindings' as const, locationId: identity.locationId,
+      formalBindings: [{ type: 'scene.previous' as const }],
+      hostFallback: { policy: 'auto' as const, supplements: [] }, journeyEvidence: 'unverified' as const }
+    const service = new ViewObservationService({ snapshot: async () => snapshot,
+      captureIsolated: async () => ({ ...captured, navigation }), images: new ObservationImageStore() })
+    const receipt = await service.observe(input)
+    expect(receipt.navigation).toEqual(navigation)
+    expect(receipt.identity).toEqual(identity)
+  })
+
   it('rejects a late frame after revision changes, and does not retain its bytes', async () => {
     const images = new ObservationImageStore()
     let revision = 3

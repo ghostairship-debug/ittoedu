@@ -4,8 +4,9 @@ import { mountPublishedCourseV3 } from '../../../player/componentPlatform/publis
 import { prepareComponentOutputRegion } from '../../../player/componentPlatform/outputCapture'
 import { installBundledFontFaces } from '../../../shared/fonts/installBundledFontFaces'
 import { installedBundledFontFaceCss } from '../../../shared/fonts/installedBundledFontFaceCss'
-import { missingNavigationControls } from '../../../player/behaviors/navigation/navigationControls'
+import { observeNavigationBindings } from '../../../player/behaviors/navigation/navigationControls'
 import { hostNavigationExplicitlyHidden } from '../../../shared/contracts/playback-v1'
+import type { FormalNavigationObservation } from '../../../shared/navigationObservation'
 
 export interface ObservationWorkerInput {
   published: PublishedCourseV3
@@ -24,6 +25,7 @@ export interface ObservationWorkerInput {
 }
 export interface ObservationWorkerResult { locationId: string; stateId: string | null; structure: string[]; diagnostics: string[];
   runtimeDiagnostics?: import('../../../shared/componentRuntimeObservation').ComponentRuntimeObservation[];
+  navigation?: FormalNavigationObservation;
   rect?: { x: number; y: number; width: number; height: number } }
 let interactive: { input: ObservationWorkerInput; player: Awaited<ReturnType<typeof mountPublishedCourseV3>>; root: HTMLElement; diagnostics: string[] } | undefined
 let mountedPlayer: Awaited<ReturnType<typeof mountPublishedCourseV3>> | undefined
@@ -58,18 +60,21 @@ async function readInteractiveObservation(): Promise<ObservationWorkerResult> {
   await player.waitForCaptureReady(root)
   const state = player.navigation.read(), locationId = state.locationId
   if (!locationId) throw new Error('课件运行位置不存在')
-  const missing = hostNavigationExplicitlyHidden(input.published.playback) || state.interactive === false ? []
-    : missingNavigationControls(state, player.navigation.readControls(), input.published.playback?.presenter.strategy === 'authored-command'
-      ? player.runtime.readPresenterCommands() : undefined)
+  const navigation = observeNavigationBindings(state, player.navigation.readControls(), {
+    hostNavigationHidden: hostNavigationExplicitlyHidden(input.published.playback),
+    authoredCommands: input.published.playback?.presenter.strategy === 'authored-command'
+      ? player.runtime.readPresenterCommands() : undefined })
+  const missing = navigation.hostFallback.supplements
   // Recompute from the current mounted owner; do not retain a warning after
   // late author registration, or turn host coverage into a content completion gate.
   const navigationDiagnostics = missing.length
-    ? [`当前页正式作者导航覆盖未齐；宿主当前会补的入口：${missing.join('、')}；这是当前覆盖事实，不是作品必备按钮清单。`
+    ? [`当前页正式导航绑定未覆盖的宿主补充入口：${missing.join('、')}；这是当前覆盖事实，不是作品必备按钮清单。`
       + '普通 HTML 用 window.courseNavigationReady.then(nav => nav.bindControl(element, action))；'
       + 'API5 Source 用 context.teacherController.bindControl(element, action)。'
       + '参数与示例：skills.read({skill:"orchestrate-courseware",path:"references/teacher-controller.md"})。'] : []
   return { locationId, stateId: player.navigation.currentStateId(),
-    structure: observationStructure(input.published, locationId), diagnostics: [...diagnostics, ...navigationDiagnostics], runtimeDiagnostics: player.runtime.runtimeDiagnostics() }
+    structure: observationStructure(input.published, locationId), diagnostics: [...diagnostics, ...navigationDiagnostics],
+    navigation, runtimeDiagnostics: player.runtime.runtimeDiagnostics() }
 }
 
 async function selectInteractiveObservation(locationId: string, stateId: string | null,

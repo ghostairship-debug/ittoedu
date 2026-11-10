@@ -9,7 +9,9 @@ description: 使用果铃正式工程创建和续写可编辑作品；说明内�
 
 新作先判断整体体验：显式导航或沉浸式内容推进用 `task.note.experienceFlow` 的 `designed`，采用已检查的模板或当前路径用 `existing`，自由探索或静态使用、不需导航用 `open`。`summary` 简述作品结构、主要动作与结果、必要衔接及选择理由；只有一个当前 GLX 时可省略 target，否则使用整文档句柄。可与制作同轮记录，不要求每次生成 MD。模板已有合适路径直接采用，不单设导航设计工序；沉浸式推进可由内容动作完成，开放游戏可以没有目录、翻页、返回或终点。
 
-让内容、接线和验用承接所选体验，保留用户要求、人工添加及已有作品的合法控制。确实不需宿主补充导航时，用 `course.configure` 设置 `playback.hostNavigation:"intentionally-hidden"`；`controls:"none"` 只隐藏作者控制台，不能代替它。显式导航与主题和主要动作相协调，不固定每页按钮或统一底栏。自定义作者控件用 `bindControl(element, action)` 同时接通点击与覆盖事实，程序化动作仍可用 `execute(action)`；执行或覆盖声明均不能代替实际使用。跨页沿正式导航，接线按需读[导航与控制](references/teacher-controller.md)。
+简单任务直接制作。有明确独立页面的中等新作，先定必要设计约定并建立空页，再用 `workflow {action:"start",preset:"creation",project,design:{mode,summary,shared?},pages:[{name,path,task,materials?}],depth?:"draft"|"final"}`。软件记录决定、派出各页真实制作并逐页回读和观察；不要先替子任务完成其页面。父任务负责共享状态、全局内容和汇合后验用，不再复制整课给整合子任务。有未知只探索相关局部，发现新事实沿原图修订未开始工作；明确内容继续生产。
+
+让内容、接线和验用承接所选体验，保留用户要求、人工添加及已有作品的合法控制。确实不需宿主补充导航时，用 `course.configure` 设置 `playback.hostNavigation:"intentionally-hidden"`；`controls:"none"` 只隐藏作者控制台，不能代替它。显式导航与主题和主要动作相协调，不固定每页按钮或统一底栏。自定义作者控件用 `bindControl(element, action)` 同时接通点击与覆盖事实，程序化动作仍可用 `execute(action)`。`view.observe` 的 `navigation.formalBindings` 是当前可见正式绑定，可能包含既有控制台，`hostFallback` 是软件补充；二者都不证明作者主要路径已走通。设计承诺跨页推进时，从作品实际动作点击到目标内容并核对结果；开放使用验证其主要操作即可。跨页沿正式导航，接线按需读[导航与控制](references/teacher-controller.md)。
 
 共同构图可用整段HTML/CSS交 `project.apply {path,intent:"insert",content}` 一次测量装配，软件生成各对象frame和身份。普通标题可用h1/h2测量；必须为原生的标题可用nativeType:"text"及inputs:{text,appearance?:{fontSize,bold,color}}，避免不等价CSS字体导致保留Web。原生文字、表格、图表和独立选择题用有CSS尺寸的 `<guoling-native>` 数据块，JSON为 `{nativeType:"text"或"table"或"chart"或"choice",inputs:{text:…或table:…或chart:…或choice:…}}`，JSON放在标签正文、application/json脚本或data-native属性中；选择题评分选项明确correct:true。与object.insert同一业务输入，得到可分别编辑的对象，不逐对象手算坐标。实际组合例见[工程文件](../workbench-usage/references/project-files.md#共同排版的原生组合)。局部程序可放同目录iframe/srcdoc，或用operations同批表达。外层可执行脚本会使共同范围整体保源，普通Next用正式对象的 `click:{action:"scene.next"}`。按需见[实际装配入口](references/material-assembly.md)。具有共同排版关系的局部可用 `data-gl-layout="stage"` 声明软件适配，示意和限制见[局部布局](references/web-composition-examples.md)；不声明的内容仍正常采用。
 

@@ -1,4 +1,5 @@
 import type { TeacherControllerAction, TeacherControllerSnapshot } from '../../../shared/contracts/component-platform/teacherController'
+import type { FormalNavigationObservation } from '../../../shared/navigationObservation'
 
 export interface NavigationControlBinding {
   actions: readonly TeacherControllerAction[]
@@ -89,6 +90,18 @@ export function missingNavigationControls(state: TeacherControllerSnapshot, fact
     directory: coverage.needsDirectory && !coverage.directory && !state.reading,
   }
   return (['previous', 'next', 'directory'] as const).filter(kind => missing[kind])
+}
+
+/** Project the same live owner used by fallback chrome, without treating its
+ * expected controls as a required content design or a completed journey. */
+export function observeNavigationBindings(state: TeacherControllerSnapshot, facts: NavigationControlFacts,
+  options: { hostNavigationHidden?: boolean; authoredCommands?: readonly ('next' | 'previous')[] } = {}): FormalNavigationObservation {
+  return { source: 'live-formal-bindings', locationId: state.locationId,
+    formalBindings: structuredClone([...facts.actions]),
+    hostFallback: { policy: options.hostNavigationHidden ? 'intentionally-hidden' : 'auto',
+      supplements: options.hostNavigationHidden || state.interactive === false ? []
+        : missingNavigationControls(state, facts, options.authoredCommands) },
+    journeyEvidence: 'unverified' }
 }
 
 /** DOM.contains excludes ShadowRoot descendants. Keep the same component ownership across its local content realm. */

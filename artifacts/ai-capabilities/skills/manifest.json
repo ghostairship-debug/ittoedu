@@ -1,11 +1,11 @@
 {
   "skills": [
     {
-      "description": "为存在独立分工、机械处理或成果依赖的复杂任务使用通用 Workflow，按需安排隔离子助手、并行分支和异步检查，复用图并调整未执行工作；简单任务直接执行。",
+      "description": "用意图计划协调有独立产物、机械处理或成果依赖的复杂任务；软件生成执行协议、派工、交接、保存和检查，模型负责业务与必要修订，简单任务直接完成。",
       "name": "orchestrate-workflow",
       "path": "skills/orchestrate-workflow/SKILL.md",
       "references": [],
-      "version": "13ae04e869630857cb068243e0a9097191175378494d29c09fcd1f52a9c66034"
+      "version": "47f48753578a03297993cfe5e810cd1c711f19eba929d69507b4e967d42e97fc"
     },
     {
       "description": "使用果铃正式工程创建和续写可编辑作品；说明内容采用、组件与 Runtime 组合、局部修改、保存和交付的已有能力与边界。",
@@ -27,7 +27,7 @@
         "skills/orchestrate-courseware/references/web-composition-examples.md",
         "skills/orchestrate-courseware/scripts/assemble-html.mjs"
       ],
-      "version": "605d726c19908953525b55822c85aece965ca1ba715de9d07475ae4a5f28507f"
+      "version": "f7dd5652fe3e6300f70de37f1f6a9f7229a186495f5312e467a2960d274290a7"
     },
     {
       "description": "将已有第三方或外来 HTML 保真导入可编辑课件；适用于 HTML 转课件，不承担新课创作与已有工程续改。",

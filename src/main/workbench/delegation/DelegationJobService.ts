@@ -50,6 +50,8 @@ export interface DelegationJobArtifact {
   byteLength: number
 }
 export interface DelegationJobSnapshot {
+  /** Declared entry files projected from the original job; artifacts also include their sealed dependencies. */
+  outputNames?: readonly string[]
   delivery?: NativeDelegationIntent['delivery']
   documentDelivery?: import('../../../shared/workbench/toolPorts').NativeDocumentDelivery
   runId: string
@@ -72,6 +74,8 @@ export interface DelegationJobSnapshot {
   childRunId?: string
   /** Durable native executor admission. False proves no child executor was entered; true is conservative after interruption. */
   executionStarted?: boolean
+  /** Original owner code and executor boundary; optional for historical receipts. */
+  failure?: { phase: 'preparation' | 'execution'; code: string }
   goal?: string
   target?: NativeDelegationIntent['target']
   targetContext?: unknown
@@ -91,7 +95,7 @@ export interface DelegationJobSnapshot {
   billedAmount: null
 }
 export interface DelegationJobLog { entries: readonly { cursor: number; time: number; kind: DelegationEvent['kind'] | 'system'; message: string }[]; nextCursor: number }
-type Stored = DelegationJobSnapshot & { version: 1; taskId?: string; copyRoot: string; expectedArtifacts: readonly string[];
+type Stored = Omit<DelegationJobSnapshot, 'outputNames'> & { version: 1; taskId?: string; copyRoot: string; expectedArtifacts: readonly string[];
   logs: DelegationJobLog['entries']; nextLogCursor: number; nativeIntent?: NativeDelegationIntent;
   pendingNativeMessages?: Array<NativeDelegationMessage & { submissionId: string }> }
 type NativeScope = { rootRunId: string; limit: number }
@@ -226,6 +230,8 @@ export class DelegationJobService {
       if (job.version !== 1 || job.jobId !== jobId || !job.runId || !job.requestDigest || !path.isAbsolute(job.copyRoot)
         || !Array.isArray(job.expectedArtifacts) || !Array.isArray(job.artifacts) || !Array.isArray(job.logs)
         || !Number.isSafeInteger(job.nextLogCursor) || job.nextLogCursor < 0
+        || job.failure !== undefined && (!job.failure || typeof job.failure !== 'object'
+          || !['preparation', 'execution'].includes(job.failure.phase) || typeof job.failure.code !== 'string' || !job.failure.code)
         || !['preparing', 'running', 'ready', 'failed', 'cancelled', 'unknown', 'unconfigured'].includes(job.status)) throw new Error()
       return job
     } catch { throw new DelegationJobError('job-corrupt', '委派作业记录损坏，未重新启动外部执行器') }
@@ -233,7 +239,7 @@ export class DelegationJobService {
   private expose(job: Stored): DelegationJobSnapshot {
     const { version: _version, taskId: _taskId, copyRoot: _copyRoot, expectedArtifacts: _expected,
       logs: _logs, nextLogCursor: _nextCursor, nativeIntent: _intent, pendingNativeMessages: _pending, ...view } = job
-    return structuredClone({ ...view, ...(_intent?.delivery ? { delivery: _intent.delivery } : {}) })
+    return structuredClone({ ...view, outputNames: [..._expected], ...(_intent?.delivery ? { delivery: _intent.delivery } : {}) })
   }
   private async update(jobId: string, mutate: (job: Stored) => void): Promise<Stored> {
     return this.serial(jobId, async () => {
@@ -520,6 +526,7 @@ export class DelegationJobService {
     } }) : undefined
     let requirements: PreparedTaskSource | undefined
     let acceptedRequirements: PreparedTaskSource | undefined
+    let acceptedSources: readonly PreparedTaskSource[] | undefined
     let sources: readonly PreparedTaskSource[] = []
     const copyRoot = this.plannedCopy(input)
     const task = this.taskInput({ runId: input.runId, jobId: input.jobId, taskId: input.taskId, goal: input.intent.goal,
@@ -534,7 +541,7 @@ export class DelegationJobService {
       // Preserve the request even when its source owner fails before a child exists.
       await this.update(input.jobId, job => { job.nativeIntent = input.intent; job.goal = input.intent.goal;
         job.target = input.intent.target; job.role = input.intent.role })
-      const prepared = await prepareSources(signal)
+      const prepared = acceptedSources ?? await prepareSources(signal)
       signal.throwIfAborted()
       // A new worker owns explicit inputs and targets. The ordinary delegate's
       // default parent focus contributes only this JSON source (no source files),
@@ -627,7 +634,14 @@ export class DelegationJobService {
         } })
     }, userInitiatedResume, nativeScope, textDelivery, captureRequirements ? {
       intent: input.intent,
-      capture: async signal => { [requirements] = await captureRequirements(signal) },
+      capture: async signal => {
+        [requirements] = await captureRequirements(signal)
+        // Workflow workers keep the exact source group accepted with their call,
+        // even when capacity is occupied and the parent's current draft changes.
+        // Ordinary delegates retain their existing asynchronous preparation.
+        if (requirements && nativeTaskRequirementsContext(requirements).mode === 'isolated')
+          acceptedSources = await prepareSources(signal)
+      },
     } : undefined)
   }
 
@@ -1115,12 +1129,15 @@ export class DelegationJobService {
       const detail = error instanceof Error ? error.message : '委派作业失败'
       const message = active.kind === 'native' && !executionStarted && !active.controller.signal.aborted
         ? `原生子任务准备失败，尚未启动子运行：${detail}` : detail
+      const code = error && typeof error === 'object' && 'code' in error && typeof error.code === 'string' && error.code
+        ? error.code : executionStarted ? 'delegation-execution-failed' : 'delegation-preparation-failed'
       await this.update(jobId, job => {
         job.stopped ||= active.controller.signal.aborted
         job.status = active.controller.signal.aborted
           ? !executionStarted || result?.status === 'verified' || result?.status === 'cancelled' ? 'cancelled' : 'unknown'
           : 'failed'
         job.reason = message.slice(0, 1000)
+        if (!active.controller.signal.aborted) job.failure = { phase: executionStarted ? 'execution' : 'preparation', code }
         job.logs = [...job.logs, { cursor: ++job.nextLogCursor, time: Date.now(), kind: 'system' as const, message }]
         if (result) this.recordExecutionResult(job, result)
       }).catch(() => undefined)

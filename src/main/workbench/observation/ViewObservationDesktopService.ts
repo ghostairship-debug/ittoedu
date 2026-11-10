@@ -365,7 +365,8 @@ export class ViewObservationDesktopService implements PublishedActionPreviewPort
           const size = bitmap.getSize()
           if (size.width < 1 || size.height < 1 || bitmap.isEmpty()) throw new Error('观察宿主未生成真实画面')
           return { png: new Uint8Array(bitmap.toPNG()), width: size.width, height: size.height, structure: current.structure, diagnostics: current.diagnostics,
-            ...(current.runtimeDiagnostics ? { runtimeDiagnostics: current.runtimeDiagnostics } : {}) }
+            ...(current.runtimeDiagnostics ? { runtimeDiagnostics: current.runtimeDiagnostics } : {}),
+            ...(current.navigation ? { navigation: current.navigation } : {}) }
         }, '观察宿主准备或截图无响应') }
     } catch (error) { await close(); throw error }
   }

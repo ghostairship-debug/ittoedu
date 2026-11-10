@@ -3,7 +3,7 @@ import type { WorkflowNode, WorkflowNodeState, WorkflowState } from '../../../sh
 import { serviceToolOutcome, toolFailed } from './executionOutcome'
 import { toolRegistration } from '../../../core/tools/ToolCatalog'
 import { contextMessageId, projectModelDeliveryValue } from './ExecutionContextProjection'
-import { resolveWorkflowInput } from './workflowGraph'
+import { resolveWorkflowInput, workflowNodeComplete } from './workflowGraph'
 
 export function workflowOutputSource(node: WorkflowNodeState): string | undefined {
   if (!node.runId) return undefined
@@ -38,7 +38,7 @@ export function settleWorkflowTool(node: WorkflowNodeState, tool: ExecutionToolR
   const outcome = serviceToolOutcome(tool.call.name, tool.result)
   if (tool.call.name === 'job.wait' && outcome?.status === 'pending') return
   const data = tool.result?.kind === 'read' && tool.result.data && typeof tool.result.data === 'object'
-    ? tool.result.data as { job?: unknown } : undefined
+    ? tool.result.data as { job?: unknown; kind?: unknown; snapshot?: unknown; failure?: unknown } : undefined
   const acceptedJob = outcome?.status === 'pending' && typeof data?.job === 'string' && !!data.job
     && (toolRegistration(tool.call.name)?.effect === 'delegation-job'
       || ['compute.run', 'image.generate', 'image.edit'].includes(tool.call.name))
@@ -48,10 +48,32 @@ export function settleWorkflowTool(node: WorkflowNodeState, tool: ExecutionToolR
   node.finishedAt = now
   if (failed) node.error = tool.result?.kind === 'error' ? tool.result.message
     : tool.observationFailure?.message ?? outcome?.message ?? '节点未取得成功回执；已发生的操作保留，未自动重放。'
+  if (failed) {
+    const owner = ['job.wait', 'job.status', 'job.cancel'].includes(tool.call.name) && data?.kind === 'delegation'
+      ? data.snapshot : toolRegistration(tool.call.name)?.effect === 'delegation-job' ? data : undefined
+    const fact = owner && typeof owner === 'object' && 'failure' in owner ? owner.failure : undefined
+    const failure = fact && typeof fact === 'object' && 'phase' in fact && 'code' in fact
+      && (fact.phase === 'preparation' || fact.phase === 'execution') && typeof fact.code === 'string' && fact.code
+      ? { phase: fact.phase, code: fact.code } : undefined
+    if (outcome?.status === 'unknown' || tool.observationFailure?.outcome === 'unknown') node.failureKind = 'unknown'
+    else if (failure) {
+      // The Job preserves facts from the original owner. Never classify its human-readable reason.
+      node.failureKind = ['copy-unknown', 'job-create-unknown', 'resume-execution-unknown'].includes(failure.code) ? 'unknown'
+        : ['file-not-authorized', 'job-not-authorized', 'native-not-authorized', 'resume-not-authorized', 'EACCES', 'EPERM'].includes(failure.code)
+          ? 'permission' : failure.phase === 'preparation' ? 'protocol' : 'business'
+    } else {
+      // Existing tool error codes and older receipts keep their original compatibility path.
+      const code = tool.result?.kind === 'error' ? tool.result.code : ''
+      node.failureKind = /unknown/.test(code) ? 'unknown'
+        : /not-authorized|permission|denied|scope|grant|forbidden/.test(code) ? 'permission'
+          : /invalid|protocol|schema|argument/.test(code) ? 'protocol' : 'business'
+    }
+  } else { delete node.failureKind; delete node.error; delete node.reason }
 }
 
 export function workflowUnfinished(state: WorkflowState): string[] {
-  return state.definition.nodes.filter(node => !['succeeded', 'skipped'].includes(state.nodes[node.id].status)).map(node => node.id)
+  return state.definition.nodes.filter(node => !Object.hasOwn(state.replacements ?? {}, node.id)
+    && !workflowNodeComplete(state, node.id)).map(node => node.id)
 }
 
 /** A new instruction must reach the planner before an old graph can dispatch effects. */
@@ -62,13 +84,29 @@ export function workflowNeedsReview(record: ExecutionRunRecord): boolean {
   return !state.reviewedInput || state.reviewedInput.runId !== record.runId || state.reviewedInput.steeringCount !== count
 }
 
+/** task.note returns the whole parent note. Its host-derived goal is ambient
+ * parent instruction, not this node's result. Explicit input selectors still use
+ * the original receipt, including that field when deliberately requested. */
+function isolatedDependencyOutput(state: WorkflowState, id: string, sources: ReadonlyMap<string, ExecutionRunRecord>): unknown {
+  const value = workflowOutputValue(state, id, sources)
+  const node = state.definition.nodes.find(candidate => candidate.id === id)
+  if (node?.kind !== 'tool' || node.call.name !== 'task.note' || !value || typeof value !== 'object'
+    || !('kind' in value) || value.kind !== 'read' || !('data' in value) || !value.data || typeof value.data !== 'object')
+    return value
+  const data = value.data
+  if (!('workingNote' in data) || !data.workingNote || typeof data.workingNote !== 'object' || Array.isArray(data.workingNote))
+    return value
+  const { goal: _parentGoal, ...workingNote } = data.workingNote as Record<string, unknown>
+  return { ...value, data: { ...data, workingNote } }
+}
+
 /** Freeze one admitted node, not whichever branch happens to be active later. */
 export function isolatedWorkflowHandoff(record: ExecutionRunRecord, definition: Extract<WorkflowNode, { kind: 'worker' }>,
   sources: ReadonlyMap<string, ExecutionRunRecord>) {
   const state = record.workflow!
   const dependencies = Object.fromEntries((definition.needs ?? []).map(id => [id, {
     status: state.nodes[id].status, sourceId: workflowOutputSource(state.nodes[id]),
-    output: workflowOutputValue(state, id, sources),
+    output: isolatedDependencyOutput(state, id, sources),
   }]))
   return { name: state.definition.name, revision: state.revision,
     current: { id: definition.id, kind: 'worker' as const, task: definition.task,
@@ -93,8 +131,11 @@ export function workflowContextData(record: ExecutionRunRecord, sources: Readonl
   }))
   return { name: state.definition.name, revision: state.revision, status: state.status, needsReview: workflowNeedsReview(record),
     schemaVersion: state.definition.schemaVersion,
+    ...(state.replacements ? { replacements: { ...state.replacements } } : {}),
     current: current?.kind === 'agent' ? { id: current.id, task: current.task, inputs } : null,
-    nodes: state.definition.nodes.map(node => ({ id: node.id, kind: node.kind, status: state.nodes[node.id].status,
+    nodes: state.definition.nodes.map(node => ({ id: node.id, ...(node.label ? { task: node.label } : {}), kind: node.kind, status: state.nodes[node.id].status,
+      ...(state.replacements?.[node.id] ? { replacedBy: state.replacements[node.id] } : {}),
+      ...(state.nodes[node.id].failureKind ? { failureKind: state.nodes[node.id].failureKind } : {}),
       ...(state.nodes[node.id].error ? { error: state.nodes[node.id].error } : {}),
       ...(state.nodes[node.id].reason ? { reason: state.nodes[node.id].reason } : {}),
       ...(state.nodes[node.id].jobId ? { job: state.nodes[node.id].jobId } : {}) })),

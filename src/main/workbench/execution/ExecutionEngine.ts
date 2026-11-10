@@ -71,9 +71,13 @@ import { hostWorkFactSignature } from './hostWorkFacts'
 import { ExecutionModelImageProjection } from './ExecutionModelImageProjection'
 import { bindOfficeCardEdit, officeCardAuxiliaryAllowed, officeCardProposal, validateOfficeCardPath } from './officeCardScope'
 import { discloseProducedJobTools } from './jobToolDiscovery'
-import { creationExperienceFlowFacts, mergeExperienceFlowDecisions, rebindExperienceFlowDecisions } from './creationExperienceFlow'
-import { workflowTool, workflowInputSchema, resolveWorkflowDefinition } from '../../../core/tools/WorkflowTools'
-import { createWorkflow, readyWorkflowNodes, resolveWorkflowInput, reviseWorkflow, validateWorkflowDefinition, validateWorkflowState, workflowReferencedNodes } from './workflowGraph'
+import { creationExperienceFlowFacts, creationExperienceObservations, mergeExperienceFlowDecisions, rebindExperienceFlowDecisions } from './creationExperienceFlow'
+import { workflowTool, workflowInputSchema, workflowAdvancedInputSchema, resolveWorkflowDefinition } from '../../../core/tools/WorkflowTools'
+import { validateWorkflowProduct } from '../../../core/tools/WorkflowIntent'
+import { buildCreationWorkflow } from './creationWorkflow'
+import { repairWorkflowChecks } from './workflowRepair'
+import { workflowDependencySources } from './workflowArtifacts'
+import { createWorkflow, redirectWorkflowDependencies, readyWorkflowNodes, resolveWorkflowInput, reviseWorkflow, validateWorkflowDefinition, validateWorkflowState, workflowReferencedNodes } from './workflowGraph'
 import { isolatedWorkflowHandoff, settleWorkflowTool, workflowContextData, workflowNeedsReview, workflowOutputValue, workflowUnfinished } from './workflowExecution'
 import type { WorkflowNode, WorkflowNodeState } from '../../../shared/workbench/workflow'
 import { LangGraphWorkflowHost } from './LangGraphWorkflowHost'
@@ -551,19 +555,44 @@ export class ExecutionEngine {
       }
       if (node.call.name === 'workflow' || !known.has(node.call.name))
         throw new Error(`工作流节点 ${node.id} 引用未注册或不可嵌套的工具 ${node.call.name}`)
+      if (!workflowReferencedNodes(node).length) toolRegistration(node.call.name)?.inputSchema.parse(node.call.input)
     }
     if (definition.nodes.some(node => node.kind === 'worker') && !known.has('delegate.agent'))
       throw new Error('本任务没有可用的原生子助手；隔离工作流不能改变任务授权')
+    for (const node of definition.nodes) if (node.kind === 'worker' && !workflowReferencedNodes(node).length) {
+      const options = node.delegation as Record<string, unknown> | undefined
+      workbenchServiceSchemas['delegate.agent'].parse({
+        ...(!options || !Object.hasOwn(options, 'delivery') && !Object.hasOwn(options, 'outputs') ? { delivery: 'text' } : {}),
+        ...options, goal: node.task,
+      })
+      if (node.product && (!Array.isArray(options?.outputs) || !options.outputs.includes(node.product.file)))
+        throw new Error('工作流成果合同必须对应当前 worker 已声明的实际文件')
+    }
   }
 
   private async executeWorkflow(active: ActiveRun, tool: ExecutionToolRecord): Promise<ToolResult> {
     if (tool.origin === 'host') throw new Error('流程修订必须来自当前主助手回合，不能由嵌套脚本或图节点修改自身')
     const input = workflowInputSchema.parse(tool.call.input), record = active.record
+    if (input.action === 'describe') return { kind: 'read', data: {
+      inputSchema: workflowAdvancedInputSchema, ...(record.workflow ? { definition: record.workflow.definition } : {}),
+      notice: '这是按需展开的低层图合同；普通任务使用 plan 或 creation。图编辑不增加权限。',
+    } }
     const reviewedSteering = userSteeringCount(record, true)
     if ((input.action === 'complete' || input.action === 'retry') && workflowNeedsReview(record))
       throw new Error('已有新的用户要求；先用 revise 调整剩余流程，或用 resume 明确沿用当前图，再完成或重试阶段')
-    const proposed = resolveWorkflowDefinition(input)
+    let repaired = false
+    const proposed = input.action === 'start' && 'preset' in input && input.preset === 'creation'
+      ? buildCreationWorkflow(input) : resolveWorkflowDefinition(input, record.workflow?.definition)
     if (proposed) {
+      if (input.action === 'revise' && 'plan' in input && record.workflow) {
+        // A remaining-task plan need not restate executed protocol. Keep the
+        // original nodes verbatim; reviseWorkflow still rejects attempted rewrites.
+        const supplied = new Set(proposed.nodes.map(node => node.id))
+        proposed.nodes.unshift(...record.workflow.definition.nodes.filter(node => (record.workflow!.nodes[node.id].status !== 'pending' || Object.values(record.workflow!.replacements ?? {}).includes(node.id)) && !supplied.has(node.id)))
+      }
+      if (input.action === 'revise' && 'plan' in input && record.workflow?.replacements)
+        proposed.nodes = proposed.nodes.map(node => record.workflow!.nodes[node.id]?.status !== undefined
+          && record.workflow!.nodes[node.id].status !== 'pending' ? node : redirectWorkflowDependencies(node, record.workflow!.replacements!))
       const definition = validateWorkflowDefinition(proposed)
       await this.validateWorkflowCapabilities(active, definition)
       if (active.stopped) throw new Error('任务已停止；流程未修改')
@@ -575,10 +604,25 @@ export class ExecutionEngine {
         if (!record.workflow) throw new Error('当前任务没有工作流')
         record.workflow = reviseWorkflow(record.workflow, definition, input.revision, input.reason)
       }
+    } else if (input.action === 'revise' && 'repairs' in input) {
+      const before = record.workflow
+      if (!before) throw new Error('当前任务没有工作流')
+      const steering = userSteeringCount(record)
+      const sources = await this.workflowSources(record)
+      if (executionCompletionIssues(await this.settlementRecord(record)).some(issue => issue.status === 'unknown'))
+        throw new Error('仍有结果未知的操作；请先核对原回执，不替代或重放')
+      const next = repairWorkflowChecks(before, input, sources)
+      await this.validateWorkflowCapabilities(active, next.definition)
+      await active.steeringAcceptance?.catch(() => undefined)
+      if (active.stopped) throw new Error('任务已停止；检查未替代')
+      if (record.workflow !== before || before.revision !== input.revision) throw new Error('工作流版本已变化；检查未替代')
+      if (userSteeringCount(record) !== steering || steering !== reviewedSteering)
+        throw new Error('已有新的用户要求尚未纳入本次修订；检查未替代')
+      record.workflow = next; repaired = true
     } else if (input.action === 'retry') {
       const state = record.workflow, definition = state?.definition.nodes.find(node => node.id === input.node)
       const node = state?.nodes[input.node]
-      if (!state || !definition || !node || node.status !== 'failed') throw new Error('只能显式重试已确认失败的节点')
+      if (!state || !definition || !node || node.status !== 'failed' || Object.hasOwn(state.replacements ?? {}, input.node)) throw new Error('只能显式重试已确认失败的节点')
       const sources = await this.workflowSources(record)
       const receipt = node.runId && node.callId ? sources.get(node.runId)?.tools.find(tool => tool.callId === node.callId) : undefined
       if (definition.kind === 'worker' || definition.kind === 'tool' && !isIndependentReadTool(definition.call.name))
@@ -597,12 +641,13 @@ export class ExecutionEngine {
       if (input.action === 'pause') record.workflow.status = 'paused'
       else if (record.workflow.status === 'paused') record.workflow.status = 'running'
     }
-    if (record.workflow && (proposed || input.action === 'resume'))
+    if (record.workflow && (proposed || repaired || input.action === 'resume'))
       record.workflow.reviewedInput = { runId: record.runId, steeringCount: reviewedSteering }
     return { kind: 'read', data: record.workflow ? { ...workflowContextData(record, await this.workflowSources(record)),
-      ...(input.action === 'status' || proposed ? { definition: record.workflow.definition } : {}),
+      ...((input.action === 'status' || proposed || repaired) && !record.workflow.definition.nodes.some(node => node.label)
+        ? { definition: record.workflow.definition } : {}),
       ...(input.action === 'complete' && Object.hasOwn(input, 'output') ? { output: input.output } : {}),
-      ...(input.action === 'pause' ? { reason: input.reason } : {}) } : { status: 'direct', presets: ['parallel', 'create', 'change', 'research'],
+      ...(input.action === 'pause' ? { reason: input.reason } : {}) } : { status: 'direct', recommended: 'plan', presets: ['creation', 'parallel', 'create', 'change', 'research'],
         legacyPresets: ['create', 'change', 'research'] } }
   }
 
@@ -770,12 +815,7 @@ export class ExecutionEngine {
     const dependencySources = (definition: WorkflowNode): string[] => {
       const output: string[] = []
       for (const id of new Set([...(definition.needs ?? []), ...workflowReferencedNodes(definition)])) {
-        const value = resolve(id) as { kind?: string; data?: { source?: unknown; artifacts?: unknown; snapshot?: { artifacts?: unknown } } } | undefined
-        const data = value?.kind === 'read' ? value.data : undefined
-        if (typeof data?.source === 'string') output.push(data.source)
-        const artifacts = data?.snapshot?.artifacts ?? data?.artifacts
-        if (Array.isArray(artifacts)) for (const artifact of artifacts)
-          if (artifact && typeof artifact.source === 'string') output.push(artifact.source)
+        output.push(...workflowDependencySources(resolve(id)))
       }
       return [...new Set(output)]
     }
@@ -855,6 +895,30 @@ export class ExecutionEngine {
                   node.resultCallId = receipt.callId; node.resultRunId = record.runId
                 }
                 if (waited?.snapshot?.candidateComplete === false) throw new Error('子任务只交付部分成果；未把作业 ready 当作目标完成')
+                if (definition.product?.format) {
+                  // Read and validate the original sealed bytes through the
+                  // existing job owner. Downstream save selects this same file.
+                  let offset = 0, version: string | undefined, content = ''
+                  while (mayRun()) {
+                    const checked = await this.executeHost(active, `${node.callId}:product:${offset}`, `workflow:${state.revision}`,
+                      { name: 'delegate.read', input: { job: jobId, name: definition.product.file, offset,
+                        ...(version ? { version } : {}) } }, state.reviewedInput?.steeringCount ?? 0)
+                    const part = checked.result?.kind === 'read' ? checked.result.data as {
+                      status?: string; text?: string; version?: string; verifiedBytes?: boolean; offset?: number; nextOffset?: number;
+                    } : undefined
+                    if (part?.status !== 'read' || part.verifiedBytes !== true || typeof part.text !== 'string'
+                      || typeof part.version !== 'string' || part.offset !== offset || version && part.version !== version)
+                      throw Object.assign(new Error(checked.result?.kind === 'error' ? checked.result.message
+                        : '成果字节未能完整核验；原候选保留，未保存或交给下游。'), { code: checked.result?.kind === 'error' ? checked.result.code : 'workflow-product-contract' })
+                    version = part.version; content += part.text
+                    if (part.nextOffset === undefined) break
+                    if (!Number.isSafeInteger(part.nextOffset) || part.nextOffset !== offset + part.text.length || part.nextOffset <= offset)
+                      throw Object.assign(new Error('成果分页回执不连续'), { code: 'workflow-protocol' })
+                    offset = part.nextOffset
+                  }
+                  if (!mayRun()) throw new Error('工作流已取消；未采用候选成果')
+                  validateWorkflowProduct(definition.product, content)
+                }
               }
             }
             if (serviceToolOutcome(receipt.call.name, receipt.result)?.status === 'unknown'
@@ -866,8 +930,11 @@ export class ExecutionEngine {
             const message = error instanceof Error ? error.message : String(error)
             if (node.status === 'pending' || confirmedTerminal) {
               node.status = 'failed'; node.finishedAt = this.now(); node.error = message
+              const code = error && typeof error === 'object' && 'code' in error ? String(error.code) : ''
+              node.failureKind = /not-authorized|permission|denied|scope|grant|forbidden/.test(code) ? 'permission'
+                : node.callId && confirmedTerminal && !/protocol|ambiguous/.test(code) ? 'business' : 'protocol'
             } else {
-              node.status = 'running'; node.reason = message; delete node.finishedAt
+              node.status = 'running'; node.reason = message; node.failureKind = 'unknown'; delete node.finishedAt
             }
           }
           await this.checkpoint(record)
@@ -2593,7 +2660,8 @@ export class ExecutionEngine {
       return typeof data.documentId === 'string' ? [{ documentId: data.documentId,
         sourceId: toolResultSourceId(tool.sourceRunId ?? record.runId, tool.callId) }] : []
     })
-    const experienceFlows = creationExperienceFlowFacts(currentDocuments, created, note?.experienceFlows, settled.continuationDocumentIds)
+    const experienceFlows = creationExperienceFlowFacts(currentDocuments, created, note?.experienceFlows, settled.continuationDocumentIds,
+      creationExperienceObservations(settled.tools, record.runId))
     const { goal: _goal, userConstraints: _constraints, ...workingNote } = note ?? initialWorkingNote(record.input)
     const lastGeneration = record.requests.filter(request => request.kind === undefined).at(-1)
     const generationContinuation = lastGeneration?.finishReason === 'length' ? {
@@ -2983,7 +3051,9 @@ export class ExecutionEngine {
               ...(typeof input.snapshotId === 'string' ? { snapshotId: input.snapshotId } : {}) })
           } catch (error) { browserApprovalError = error instanceof Error ? error.message : String(error) }
         }
-        const reason = preflightError || batchPreflight || browserApprovalError || browserTaskAuthorized ? null : this.approvalReason(active, tool)
+        const nativePreflight = this.options.gateway.nativeDocumentActionPreflight?.(record.runId, tool.callId, tool.call, tool.effectTargets)
+        const nativeRejection = nativePreflight && typeof nativePreflight === 'object' ? nativePreflight : undefined
+        const reason = nativeRejection || preflightError || batchPreflight || browserApprovalError || browserTaskAuthorized ? null : this.approvalReason(active, tool)
           ?? ((fileMutationNames.has(tool.call.name) || isOfficeContentTool(tool.call.name) && tool.call.name !== 'office.inspect') && active.permission === 'workspace' && filePreflight?.outside ? 'outside-workspace' : null)
           ?? (artifactPreflight?.approvalRequired ? artifactPreflight.outsideWorkspace ? 'outside-workspace' : 'ask' : null)
         const decision = reason ? await this.requestApproval(active, tool, reason,
@@ -3008,7 +3078,8 @@ export class ExecutionEngine {
         if (local && !active.stopped && (decision === 'allow' || decision === 'allow-all')) try {
           await this.options.gateway.authorizeLocalRun(record.runId, tool.callId, workbenchServiceSchemas['local.run'].parse(tool.call.input))
         } catch (error) { preflightError = error instanceof Error ? error.message : String(error) }
-        if (batchPreflight) tool.result = batchPreflight
+        if (nativeRejection) tool.result = nativeRejection
+        else if (batchPreflight) tool.result = batchPreflight
         else if (preflightError) tool.result = { kind: 'error', code: tool.call.name === 'local.run' ? 'local-tool-preparation-failed' : 'file-tool-failed', message: preflightError }
         else if (decision === 'deny') tool.result = { kind: 'error', code: 'user-denied', message: '你拒绝了这次修改，文件没有改变' }
         else if (decision === 'stopped' || active.stopped) tool.result = { kind: 'error', code: 'run-stopped', message: '运行已停止' }

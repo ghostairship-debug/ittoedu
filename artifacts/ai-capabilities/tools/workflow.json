@@ -1,5 +1,5 @@
 {
-  "description": "复杂任务可交给软件编排，简单任务默认直接完成。并行短写法：action=start,preset=parallel,tasks=[{id,task,shared?,inputs?,capabilityProfile?,skills?,delegation?,check?}]；每项独立子助手只收到该项目标和必要材料，check是该项完成后立即执行的正式工具call，可选finish是汇合后的独立任务。软件负责派发、等待原job、收集成果，不必另写job.wait。自适应图用definition:{schemaVersion:2,name,nodes}：worker为独立子助手，tool为机械工具；needs依赖、when条件，输入用{$ref:{node,path}}引用真实结果。task必须完整说明本项目标，shared补必要共同约定；不要复制完整父历史。profile只控制能力披露，不增加权限，更多工具仍可按需加载。status查看revision和回执；revise带revision/definition/reason修改尚未开始的部分；pause/resume控制流程。未知副作用不重放，失败保留原身份；retry仅适用于已确认失败的纯读。结果与保存、作品合格分别判断。schemaVersion1和旧create/change/research预设仅兼容原单助手阶段语义，正常回复默认完成该阶段；新隔离编排使用版本2或parallel。",
+  "description": "复杂任务交给软件协调，简单任务默认直接完成。普通编排用action=start,plan:{shared?,materials?,tasks:[{name,task,after?,materials?,output?}]}。name/after是业务任务名；materials点名必要的已授权文件或材料；output.path是要交付的相对文件，可声明JSON requiredKeys。软件生成身份、图、来源冻结、依赖成果交接、等待、格式检查和保存，不填写delegation、outputs、job或结果JSON路径。task完整说明本项业务要求，shared只放必要共同约定。正式页面创作可用preset=creation：project、design、pages，由独立子任务真正生产页面，软件回读观察，父负责整体衔接和实际验用。status看结果；revise带plan/revision/reason仅调整未开始任务，可只提交剩余任务，已执行历史自动保留。失败检查用revise/revision/reason和repairs:[{task:原业务名,check:{name,input}}]明确替代；软件核对原回执、生成新身份，保留旧失败。仅支持已证明无副作用的失败读取或代码检查，写入、作业和未知副作用不重放。完整图/旧parallel仍可用，先describe detail=graph按需读取。旧create/change/research及schema1仅兼容主助手阶段，正常回复默认完成该阶段。完成、保存和作品合格分别判断。",
   "inputSchema": {
     "$defs": {
       "__schema0": {
@@ -32,6 +32,165 @@
             "type": "object"
           }
         ]
+      },
+      "__schema1": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "number"
+          },
+          {
+            "type": "boolean"
+          },
+          {
+            "type": "null"
+          },
+          {
+            "items": {
+              "$ref": "#/$defs/__schema1"
+            },
+            "type": "array"
+          },
+          {
+            "additionalProperties": {
+              "$ref": "#/$defs/__schema1"
+            },
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
+          }
+        ]
+      },
+      "workflowPlan": {
+        "additionalProperties": false,
+        "properties": {
+          "materials": {
+            "description": "Explicit authorized files/material references shared by these tasks; software freezes their actual bytes and versions.",
+            "items": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "name": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "shared": {
+            "description": "Only the shared business/design agreements needed by these tasks.",
+            "minLength": 1,
+            "type": "string"
+          },
+          "tasks": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "after": {
+                  "description": "Names of business tasks whose validated outputs this task needs.",
+                  "items": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "capabilityProfile": {
+                  "enum": [
+                    "general",
+                    "glx",
+                    "office"
+                  ],
+                  "type": "string"
+                },
+                "check": {
+                  "additionalProperties": false,
+                  "description": "Optional existing deterministic tool call after delivery; reusable procedures should supply this.",
+                  "properties": {
+                    "input": {
+                      "$ref": "#/$defs/__schema0"
+                    },
+                    "name": {
+                      "minLength": 1,
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "input"
+                  ],
+                  "type": "object"
+                },
+                "materials": {
+                  "description": "Override shared materials for this task; [] passes none. Dependency results are automatic.",
+                  "items": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "name": {
+                  "description": "Business task name, used by after; node/operation identities are generated.",
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "output": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "format": {
+                      "enum": [
+                        "json",
+                        "text"
+                      ],
+                      "type": "string"
+                    },
+                    "path": {
+                      "description": "The relative file to deliver to the parent workspace. Software supplies candidate identity and saves the sealed original bytes.",
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "requiredKeys": {
+                      "description": "Optional top-level JSON keys; business correctness still needs its own evidence.",
+                      "items": {
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "path"
+                  ],
+                  "type": "object"
+                },
+                "skills": {
+                  "items": {
+                    "maxLength": 200,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "task": {
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "name",
+                "task"
+              ],
+              "type": "object"
+            },
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        "required": [
+          "tasks"
+        ],
+        "type": "object"
       }
     },
     "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -43,69 +202,163 @@
             "const": "start",
             "type": "string"
           },
-          "finish": {
+          "depth": {
+            "description": "draft 交可接手首版；final 按用户当前要求完成正式交付与必要验用。均不追加未要求的导出或检查。",
+            "enum": [
+              "draft",
+              "final"
+            ],
+            "type": "string"
+          },
+          "design": {
             "additionalProperties": false,
             "properties": {
-              "capabilityProfile": {
+              "mode": {
                 "enum": [
-                  "general",
-                  "glx",
-                  "office"
+                  "designed",
+                  "existing",
+                  "open"
                 ],
                 "type": "string"
               },
-              "delegation": {
-                "$ref": "#/$defs/__schema0",
-                "description": "沿用 delegate.agent 的 delivery/outputs/target/sources/sourceVersion/model；outputs 和 sources 均放在此对象中，不是 worker 顶层字段。task 须说明文件内容格式；省略 delegation 时交付文字。无需 goal、作业编号或等待参数。"
-              },
-              "inputs": {
-                "$ref": "#/$defs/__schema0",
-                "description": "本子任务的局部 JSON 上下文；路径字符串不会隐式复制文件。实际文件材料使用 delegation.sources，已封存依赖成果由宿主核验后传递。"
-              },
               "shared": {
+                "description": "独立页面真正需要的共同设计、数据或衔接约定，不复制全部父任务。",
+                "minLength": 1,
                 "type": "string"
               },
-              "skills": {
-                "items": {
-                  "maxLength": 200,
-                  "minLength": 1,
-                  "type": "string"
-                },
-                "type": "array"
-              },
-              "task": {
+              "summary": {
+                "description": "已经作出的整体使用/推进决定；开放使用无需导航。决定不作为实现或验用证明。",
+                "maxLength": 600,
+                "minLength": 1,
                 "type": "string"
               }
             },
             "required": [
-              "task"
+              "mode",
+              "summary"
             ],
             "type": "object"
           },
-          "name": {
-            "type": "string"
-          },
-          "preset": {
-            "const": "parallel",
-            "type": "string"
-          },
-          "tasks": {
+          "pages": {
             "items": {
               "additionalProperties": false,
               "properties": {
-                "capabilityProfile": {
-                  "enum": [
-                    "general",
-                    "glx",
-                    "office"
-                  ],
+                "materials": {
+                  "description": "本页需要的已授权文件材料；软件冻结来源，不把路径字符串当已复制文件。",
+                  "items": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "name": {
+                  "description": "本独立页面工作的名称；软件生成内部节点身份。",
+                  "minLength": 1,
                   "type": "string"
                 },
+                "path": {
+                  "description": "project.list/read 已返回的独立整页路径；不要先替子任务完成页面。",
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "task": {
+                  "description": "本页实际制作目标、内容和必要验用；与共同设计一起形成子任务的完整局部目标。",
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "name",
+                "path",
+                "task"
+              ],
+              "type": "object"
+            },
+            "minItems": 1,
+            "type": "array"
+          },
+          "preset": {
+            "const": "creation",
+            "type": "string"
+          },
+          "project": {
+            "description": "已观察的整工程句柄；先建立各独立页面，软件不会另造作品。",
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "project",
+          "design",
+          "pages",
+          "action",
+          "preset"
+        ],
+        "type": "object"
+      },
+      {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "const": "start",
+            "type": "string"
+          },
+          "plan": {
+            "$ref": "#/$defs/workflowPlan"
+          }
+        },
+        "required": [
+          "action",
+          "plan"
+        ],
+        "type": "object"
+      },
+      {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "const": "revise",
+            "type": "string"
+          },
+          "plan": {
+            "$ref": "#/$defs/workflowPlan"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "revision": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "action",
+          "plan",
+          "revision",
+          "reason"
+        ],
+        "type": "object"
+      },
+      {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "const": "revise",
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "repairs": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
                 "check": {
                   "additionalProperties": false,
                   "properties": {
                     "input": {
-                      "$ref": "#/$defs/__schema0"
+                      "$ref": "#/$defs/__schema1"
                     },
                     "name": {
                       "type": "string"
@@ -117,39 +370,73 @@
                   ],
                   "type": "object"
                 },
-                "delegation": {
-                  "$ref": "#/$defs/__schema0",
-                  "description": "沿用 delegate.agent 的 delivery/outputs/target/sources/sourceVersion/model；outputs 和 sources 均放在此对象中，不是 worker 顶层字段。task 须说明文件内容格式；省略 delegation 时交付文字。无需 goal、作业编号或等待参数。"
-                },
-                "id": {
-                  "type": "string"
-                },
-                "inputs": {
-                  "$ref": "#/$defs/__schema0",
-                  "description": "本子任务的局部 JSON 上下文；路径字符串不会隐式复制文件。实际文件材料使用 delegation.sources，已封存依赖成果由宿主核验后传递。"
-                },
-                "shared": {
-                  "type": "string"
-                },
-                "skills": {
-                  "items": {
-                    "maxLength": 200,
-                    "minLength": 1,
-                    "type": "string"
-                  },
-                  "type": "array"
-                },
                 "task": {
                   "type": "string"
                 }
               },
               "required": [
-                "id",
-                "task"
+                "task",
+                "check"
               ],
               "type": "object"
             },
             "minItems": 1,
+            "type": "array"
+          },
+          "revision": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "action",
+          "revision",
+          "reason",
+          "repairs"
+        ],
+        "type": "object"
+      },
+      {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "const": "describe",
+            "type": "string"
+          },
+          "detail": {
+            "const": "graph",
+            "type": "string"
+          }
+        },
+        "required": [
+          "action",
+          "detail"
+        ],
+        "type": "object"
+      },
+      {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "const": "start",
+            "type": "string"
+          },
+          "finish": {
+            "type": "object"
+          },
+          "name": {
+            "type": "string"
+          },
+          "preset": {
+            "const": "parallel",
+            "type": "string"
+          },
+          "tasks": {
+            "description": "兼容旧 parallel 短图；新任务优先使用 plan。完整合同由 describe graph 返回。",
+            "items": {
+              "type": "object"
+            },
             "type": "array"
           }
         },
@@ -190,225 +477,7 @@
             "type": "string"
           },
           "definition": {
-            "additionalProperties": false,
-            "properties": {
-              "name": {
-                "type": "string"
-              },
-              "nodes": {
-                "items": {
-                  "oneOf": [
-                    {
-                      "additionalProperties": false,
-                      "properties": {
-                        "id": {
-                          "type": "string"
-                        },
-                        "kind": {
-                          "const": "agent",
-                          "type": "string"
-                        },
-                        "needs": {
-                          "items": {
-                            "type": "string"
-                          },
-                          "type": "array"
-                        },
-                        "task": {
-                          "type": "string"
-                        },
-                        "when": {
-                          "additionalProperties": false,
-                          "properties": {
-                            "equals": {
-                              "$ref": "#/$defs/__schema0"
-                            },
-                            "node": {
-                              "type": "string"
-                            },
-                            "path": {
-                              "items": {
-                                "type": "string"
-                              },
-                              "type": "array"
-                            }
-                          },
-                          "required": [
-                            "node",
-                            "equals"
-                          ],
-                          "type": "object"
-                        }
-                      },
-                      "required": [
-                        "id",
-                        "kind",
-                        "task"
-                      ],
-                      "type": "object"
-                    },
-                    {
-                      "additionalProperties": false,
-                      "properties": {
-                        "capabilityProfile": {
-                          "enum": [
-                            "general",
-                            "glx",
-                            "office"
-                          ],
-                          "type": "string"
-                        },
-                        "delegation": {
-                          "$ref": "#/$defs/__schema0",
-                          "description": "沿用 delegate.agent 的 delivery/outputs/target/sources/sourceVersion/model；outputs 和 sources 均放在此对象中，不是 worker 顶层字段。task 须说明文件内容格式；省略 delegation 时交付文字。无需 goal、作业编号或等待参数。"
-                        },
-                        "id": {
-                          "type": "string"
-                        },
-                        "inputs": {
-                          "$ref": "#/$defs/__schema0",
-                          "description": "本子任务的局部 JSON 上下文；路径字符串不会隐式复制文件。实际文件材料使用 delegation.sources，已封存依赖成果由宿主核验后传递。"
-                        },
-                        "kind": {
-                          "const": "worker",
-                          "type": "string"
-                        },
-                        "needs": {
-                          "items": {
-                            "type": "string"
-                          },
-                          "type": "array"
-                        },
-                        "shared": {
-                          "type": "string"
-                        },
-                        "skills": {
-                          "items": {
-                            "maxLength": 200,
-                            "minLength": 1,
-                            "type": "string"
-                          },
-                          "type": "array"
-                        },
-                        "task": {
-                          "type": "string"
-                        },
-                        "when": {
-                          "additionalProperties": false,
-                          "properties": {
-                            "equals": {
-                              "$ref": "#/$defs/__schema0"
-                            },
-                            "node": {
-                              "type": "string"
-                            },
-                            "path": {
-                              "items": {
-                                "type": "string"
-                              },
-                              "type": "array"
-                            }
-                          },
-                          "required": [
-                            "node",
-                            "equals"
-                          ],
-                          "type": "object"
-                        }
-                      },
-                      "required": [
-                        "id",
-                        "kind",
-                        "task"
-                      ],
-                      "type": "object"
-                    },
-                    {
-                      "additionalProperties": false,
-                      "properties": {
-                        "call": {
-                          "additionalProperties": false,
-                          "properties": {
-                            "input": {
-                              "$ref": "#/$defs/__schema0",
-                              "description": "正式工具的 JSON 参数；依赖阶段输出用 {$ref:{node:\"阶段id\",path:[\"字段\"]}}，软件解析并传递。"
-                            },
-                            "name": {
-                              "type": "string"
-                            }
-                          },
-                          "required": [
-                            "name",
-                            "input"
-                          ],
-                          "type": "object"
-                        },
-                        "id": {
-                          "type": "string"
-                        },
-                        "kind": {
-                          "const": "tool",
-                          "type": "string"
-                        },
-                        "needs": {
-                          "items": {
-                            "type": "string"
-                          },
-                          "type": "array"
-                        },
-                        "when": {
-                          "additionalProperties": false,
-                          "properties": {
-                            "equals": {
-                              "$ref": "#/$defs/__schema0"
-                            },
-                            "node": {
-                              "type": "string"
-                            },
-                            "path": {
-                              "items": {
-                                "type": "string"
-                              },
-                              "type": "array"
-                            }
-                          },
-                          "required": [
-                            "node",
-                            "equals"
-                          ],
-                          "type": "object"
-                        }
-                      },
-                      "required": [
-                        "id",
-                        "kind",
-                        "call"
-                      ],
-                      "type": "object"
-                    }
-                  ]
-                },
-                "minItems": 1,
-                "type": "array"
-              },
-              "schemaVersion": {
-                "anyOf": [
-                  {
-                    "const": 1,
-                    "type": "number"
-                  },
-                  {
-                    "const": 2,
-                    "type": "number"
-                  }
-                ]
-              }
-            },
-            "required": [
-              "schemaVersion",
-              "name",
-              "nodes"
-            ],
+            "description": "高级图编辑；action=describe,detail=graph 按需读取完整合同。普通任务用 plan。",
             "type": "object"
           }
         },
@@ -439,225 +508,7 @@
             "type": "string"
           },
           "definition": {
-            "additionalProperties": false,
-            "properties": {
-              "name": {
-                "type": "string"
-              },
-              "nodes": {
-                "items": {
-                  "oneOf": [
-                    {
-                      "additionalProperties": false,
-                      "properties": {
-                        "id": {
-                          "type": "string"
-                        },
-                        "kind": {
-                          "const": "agent",
-                          "type": "string"
-                        },
-                        "needs": {
-                          "items": {
-                            "type": "string"
-                          },
-                          "type": "array"
-                        },
-                        "task": {
-                          "type": "string"
-                        },
-                        "when": {
-                          "additionalProperties": false,
-                          "properties": {
-                            "equals": {
-                              "$ref": "#/$defs/__schema0"
-                            },
-                            "node": {
-                              "type": "string"
-                            },
-                            "path": {
-                              "items": {
-                                "type": "string"
-                              },
-                              "type": "array"
-                            }
-                          },
-                          "required": [
-                            "node",
-                            "equals"
-                          ],
-                          "type": "object"
-                        }
-                      },
-                      "required": [
-                        "id",
-                        "kind",
-                        "task"
-                      ],
-                      "type": "object"
-                    },
-                    {
-                      "additionalProperties": false,
-                      "properties": {
-                        "capabilityProfile": {
-                          "enum": [
-                            "general",
-                            "glx",
-                            "office"
-                          ],
-                          "type": "string"
-                        },
-                        "delegation": {
-                          "$ref": "#/$defs/__schema0",
-                          "description": "沿用 delegate.agent 的 delivery/outputs/target/sources/sourceVersion/model；outputs 和 sources 均放在此对象中，不是 worker 顶层字段。task 须说明文件内容格式；省略 delegation 时交付文字。无需 goal、作业编号或等待参数。"
-                        },
-                        "id": {
-                          "type": "string"
-                        },
-                        "inputs": {
-                          "$ref": "#/$defs/__schema0",
-                          "description": "本子任务的局部 JSON 上下文；路径字符串不会隐式复制文件。实际文件材料使用 delegation.sources，已封存依赖成果由宿主核验后传递。"
-                        },
-                        "kind": {
-                          "const": "worker",
-                          "type": "string"
-                        },
-                        "needs": {
-                          "items": {
-                            "type": "string"
-                          },
-                          "type": "array"
-                        },
-                        "shared": {
-                          "type": "string"
-                        },
-                        "skills": {
-                          "items": {
-                            "maxLength": 200,
-                            "minLength": 1,
-                            "type": "string"
-                          },
-                          "type": "array"
-                        },
-                        "task": {
-                          "type": "string"
-                        },
-                        "when": {
-                          "additionalProperties": false,
-                          "properties": {
-                            "equals": {
-                              "$ref": "#/$defs/__schema0"
-                            },
-                            "node": {
-                              "type": "string"
-                            },
-                            "path": {
-                              "items": {
-                                "type": "string"
-                              },
-                              "type": "array"
-                            }
-                          },
-                          "required": [
-                            "node",
-                            "equals"
-                          ],
-                          "type": "object"
-                        }
-                      },
-                      "required": [
-                        "id",
-                        "kind",
-                        "task"
-                      ],
-                      "type": "object"
-                    },
-                    {
-                      "additionalProperties": false,
-                      "properties": {
-                        "call": {
-                          "additionalProperties": false,
-                          "properties": {
-                            "input": {
-                              "$ref": "#/$defs/__schema0",
-                              "description": "正式工具的 JSON 参数；依赖阶段输出用 {$ref:{node:\"阶段id\",path:[\"字段\"]}}，软件解析并传递。"
-                            },
-                            "name": {
-                              "type": "string"
-                            }
-                          },
-                          "required": [
-                            "name",
-                            "input"
-                          ],
-                          "type": "object"
-                        },
-                        "id": {
-                          "type": "string"
-                        },
-                        "kind": {
-                          "const": "tool",
-                          "type": "string"
-                        },
-                        "needs": {
-                          "items": {
-                            "type": "string"
-                          },
-                          "type": "array"
-                        },
-                        "when": {
-                          "additionalProperties": false,
-                          "properties": {
-                            "equals": {
-                              "$ref": "#/$defs/__schema0"
-                            },
-                            "node": {
-                              "type": "string"
-                            },
-                            "path": {
-                              "items": {
-                                "type": "string"
-                              },
-                              "type": "array"
-                            }
-                          },
-                          "required": [
-                            "node",
-                            "equals"
-                          ],
-                          "type": "object"
-                        }
-                      },
-                      "required": [
-                        "id",
-                        "kind",
-                        "call"
-                      ],
-                      "type": "object"
-                    }
-                  ]
-                },
-                "minItems": 1,
-                "type": "array"
-              },
-              "schemaVersion": {
-                "anyOf": [
-                  {
-                    "const": 1,
-                    "type": "number"
-                  },
-                  {
-                    "const": 2,
-                    "type": "number"
-                  }
-                ]
-              }
-            },
-            "required": [
-              "schemaVersion",
-              "name",
-              "nodes"
-            ],
+            "description": "高级图编辑；action=describe,detail=graph 按需读取完整合同。普通任务用 plan。",
             "type": "object"
           },
           "reason": {
@@ -694,7 +545,7 @@
             "type": "string"
           },
           "output": {
-            "$ref": "#/$defs/__schema0"
+            "$ref": "#/$defs/__schema1"
           },
           "reason": {
             "type": "string"

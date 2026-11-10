@@ -400,6 +400,7 @@ export function describeTools(names?: readonly string[], options?: { batchMutati
 }
 
 const generalToolDescriptions: Readonly<Record<string, string>> = {
+  'workflow': '复杂任务用action=start,plan:{shared?,materials?,tasks:[{name,task,after?,materials?,output?}]}；简单任务直接完成。name/after为业务任务名，materials点名必要已授权来源，output.path为交付相对文件，可声明JSON requiredKeys。软件生成图、来源冻结、依赖交接、等待、格式检查与保存，不手填内部身份或结果路径。task说明完整局部业务要求；共享约定用shared。status看真实回执；revise带plan/revision/reason调整未开始任务。失败检查可用revise/revision/reason和repairs:[{task:原业务名,check:{name,input}}]修正，软件只替代原回执已证明无副作用的失败检查，生成新身份并保留旧失败。已执行历史保留，写入与未知副作用不重放。高级图和旧预设可用describe detail=graph按需展开。工具披露不增加权限，运行结束、保存和成果合格分别判断。',
   'text.replace': '替换已授权文字字段或精确范围，保留范围外文字与已有富文本格式。使用宿主返回的可写 target；仅本任务明确提供默认文字目标时可省略。content 只填写要写入的正文，纯文本保持纯文本。',
   'text.format': '对已观察且获授权的文字范围设置明确提供的字符格式，保留原文和范围外格式。纯文本文件没有富文本格式；目标是否支持以及可写范围由原文档服务核验。',
   'batch': '把多项已加载的文档修改作为同一逻辑操作提交。operations[].name 使用当前公开的规范工具名，input 使用该工具的真实参数；每项仍由原解析器与文档权限校验，失败不扩大目标范围。',
@@ -425,6 +426,10 @@ export function projectTaskToolDefinition<T extends { name: string; description:
   tool: T, profile: TaskCapabilityProfile = 'general', explicitlyLoaded = false): T {
   if (profile === 'glx' || explicitlyLoaded) return tool
   let schema: Record<string, unknown> | undefined
+  if (tool.name === 'workflow') {
+    schema = structuredClone(tool.inputSchema ?? tool.schema ?? {})
+    if (Array.isArray(schema.anyOf)) schema.anyOf = schema.anyOf.filter((variant: any) => variant.properties?.preset?.const !== 'creation')
+  }
   if (tool.name === 'delegate.agent') schema = describeInput(z.union([
     workbenchServiceSchemas['delegate.agent'].options[0].omit({ target: true }),
     workbenchServiceSchemas['delegate.agent'].options[1].omit({ target: true }),

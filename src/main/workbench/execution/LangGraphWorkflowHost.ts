@@ -3,7 +3,7 @@ import { Annotation, Command, END, START, StateGraph, interrupt, type StateSnaps
 import type { WorkflowNode, WorkflowState } from '../../../shared/workbench/workflow'
 import type { ExecutionRunStore } from './ExecutionRunStore'
 import { RunStoreCheckpointSaver } from './RunStoreCheckpointSaver'
-import { validateWorkflowDefinition, workflowNodeSkipReason, type WorkflowOutputResolver } from './workflowGraph'
+import { validateWorkflowDefinition, workflowNodeComplete, workflowNodeSkipReason, type WorkflowOutputResolver } from './workflowGraph'
 
 type Route = 'execute' | 'skip' | 'done' | 'hold'
 interface NodeFact { route: Route; reason?: string }
@@ -16,7 +16,6 @@ type FactState = typeof RuntimeFacts.State
 type FactUpdate = typeof RuntimeFacts.Update
 const builder = () => new StateGraph<typeof RuntimeFacts.spec, FactState, FactUpdate, string>(RuntimeFacts)
 const key = (id: string) => createHash('sha256').update(id).digest('hex')
-const settled = (status: string) => status === 'succeeded' || status === 'skipped'
 const message = (cause: unknown) => cause instanceof Error ? cause.message : String(cause)
 
 export interface LangGraphWorkflowRun {
@@ -81,7 +80,7 @@ export class LangGraphWorkflowHost {
       || workflow.runtime.threadId !== options.threadId)) throw new Error('Workflow checkpoint owner does not match the persisted runtime identity')
     if (options.signal.aborted) return { status: 'paused', reason: 'Workflow execution cancelled before dispatch' }
     const saver = new RunStoreCheckpointSaver(this.store, options.checkpointOwnerRunId, options.threadId, revision)
-    await saver.bindDefinition(key(JSON.stringify(definition)))
+    await saver.bindDefinition(key(JSON.stringify(workflow.replacements ? { definition, replacements: workflow.replacements } : definition)))
     const controller = new AbortController()
     const cancel = () => controller.abort(options.signal.reason)
     options.signal.addEventListener('abort', cancel, { once: true })
@@ -98,6 +97,8 @@ export class LangGraphWorkflowHost {
       active.add(promise)
       try { await promise } finally { active.delete(promise) }
     }
+    const settled = (id: string) => workflowNodeComplete(workflow, id)
+    const historical = (id: string) => Object.hasOwn(workflow.replacements ?? {}, id)
     const root = builder()
     const compiledBranches = branches(definition.nodes)
     for (const branch of compiledBranches) {
@@ -108,9 +109,9 @@ export class LangGraphWorkflowHost {
         graph.addNode(names.gate, () => {
           guard()
           const current = workflow.nodes[node.id]
-          if (settled(current.status)) return fact(node.id, 'done')
-          if (current.status === 'failed') return fact(node.id, 'hold', current.error ?? `Node ${node.id} failed`)
-          const unresolved = (node.needs ?? []).find(dependency => !settled(workflow.nodes[dependency].status))
+          if (historical(node.id) || settled(node.id)) return fact(node.id, 'done')
+          if (current.status === 'failed' || current.status === 'skipped') return fact(node.id, 'hold', current.error ?? `Node ${node.id} failed`)
+          const unresolved = (node.needs ?? []).find(dependency => !settled(dependency))
           if (unresolved) return fact(node.id, 'hold', `Dependency ${unresolved} has no settled receipt`)
           const reason = workflowNodeSkipReason(node, workflow, options.resolveOutput)
           return fact(node.id, reason ? 'skip' : 'execute', reason)
@@ -120,8 +121,8 @@ export class LangGraphWorkflowHost {
           // A crash can occur after the original receipt committed but before
           // this node's graph checkpoint. Never repeat that acknowledged effect.
           const before = workflow.nodes[node.id]
-          if (settled(before.status)) return fact(node.id, 'done')
-          if (before.status === 'failed') return fact(node.id, 'hold', before.error)
+          if (historical(node.id) || settled(node.id)) return fact(node.id, 'done')
+          if (before.status === 'failed' || before.status === 'skipped') return fact(node.id, 'hold', before.error)
           try { await admitted(() => options.executeNode(node, controller.signal)) }
           catch (cause) {
             if (controller.signal.aborted) throw cause
@@ -129,13 +130,13 @@ export class LangGraphWorkflowHost {
           }
           guard()
           const current = workflow.nodes[node.id]
-          return settled(current.status) ? fact(node.id, 'done')
+          return settled(node.id) ? fact(node.id, 'done')
             : fact(node.id, 'hold', current.error ?? current.reason ?? `Node ${node.id} awaits its original receipt; it was not replayed`)
         })
         graph.addNode(names.skip, async state => {
           guard()
-          if (!settled(workflow.nodes[node.id].status)) await admitted(() => options.skipNode(node, state.facts[node.id].reason ?? 'Workflow condition is not satisfied'))
-          return settled(workflow.nodes[node.id].status) ? fact(node.id, 'done') : fact(node.id, 'hold', 'Skipped node has no durable projection')
+          if (!settled(node.id)) await admitted(() => options.skipNode(node, state.facts[node.id].reason ?? 'Workflow condition is not satisfied'))
+          return settled(node.id) ? fact(node.id, 'done') : fact(node.id, 'hold', 'Skipped node has no durable projection')
         })
         graph.addNode(names.hold, state => {
           guard()
@@ -172,7 +173,7 @@ export class LangGraphWorkflowHost {
           ? Object.fromEntries(paused.map(value => [value.id!, true])) : true })
       }
       await graph.invoke(input, config)
-      if (definition.nodes.every(node => settled(workflow.nodes[node.id].status))) return { status: 'completed' }
+      if (definition.nodes.every(node => settled(node.id))) return { status: 'completed' }
       const paused = interruptions(await graph.getState(config, { subgraphs: true }))
       const cause = paused.map(value => value.value).find((value): value is { reason: string } => !!value && typeof value === 'object' && typeof (value as { reason?: unknown }).reason === 'string')
       return { status: 'paused', reason: cause?.reason ?? 'Workflow awaits a settled receipt or an explicit revision' }

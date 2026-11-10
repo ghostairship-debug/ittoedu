@@ -1185,14 +1185,32 @@ export class DocumentToolGateway implements ToolGateway {
    * Effect targets locate work only; current Gateway authority decides here. */
   nativeDocumentActionAuthorized(runId: string, callId: string, call: ModelToolCall,
     effects?: readonly { documentId: string; epoch?: string; target: ToolTarget }[]): boolean {
+    return this.nativeDocumentActionPreflight(runId, callId, call, effects) === true
+  }
+
+  /** A known page-scope refusal is terminal input evidence, never an approval request. */
+  nativeDocumentActionPreflight(runId: string, callId: string, call: ModelToolCall,
+    effects?: readonly { documentId: string; epoch?: string; target: ToolTarget }[]): boolean | Extract<ToolResult, { kind: 'error' }> {
+    const checked = this.checkNativeDocumentAction(runId, this.operationIdentity(runId, callId), call, effects)
+    return checked instanceof ToolError ? { kind: 'error', code: checked.code, message: checked.message } : checked
+  }
+
+  private checkNativeDocumentAction(runId: string, operationId: string, call: ModelToolCall,
+    effects?: readonly { documentId: string; epoch?: string; target: ToolTarget }[]): boolean | ToolError {
     const run = this.runs.get(runId), delegated = run?.grant.delegatedDocument
     if (!run || !delegated) return false
     try {
-      this.operationLease(runId, this.operationIdentity(runId, callId), delegated.documentId)
+      const preview = call.name === 'view.click' || call.name === 'view.input'
+      if (!preview) {
+        const registration = toolRegistration(call.name)
+        const effect = typeof registration?.effect === 'function' ? registration.effect(call.input) : registration?.effect
+        if (registration?.capability === 'save' || effect !== 'document-edit') return false
+      }
+      this.operationLease(runId, operationId, delegated.documentId)
       const snapshot = this.registry.get(delegated.documentId).read()
       this.authorizeDocument(run, snapshot)
       let targets = effects
-      if (call.name === 'view.click' || call.name === 'view.input') {
+      if (preview) {
         if (run.currentHtmlDocumentId && run.currentObservationCarrier === 'html') return false
         const identity = this.hostTools.viewActionIdentity(runId)
         if (!identity || identity.documentId !== snapshot.documentId || identity.epoch !== snapshot.epoch
@@ -1201,15 +1219,13 @@ export class DocumentToolGateway implements ToolGateway {
           target: snapshot.model.project.rootIds.includes(identity.locationId)
             ? { kind: 'course-surface', surfaceId: identity.locationId }
             : { kind: 'course-instance', surfaceId: delegated.target.surfaceId, instanceId: identity.locationId } }]
-      } else {
-        const registration = toolRegistration(call.name)
-        const effect = typeof registration?.effect === 'function' ? registration.effect(call.input) : registration?.effect
-        if (registration?.capability === 'save' || effect !== 'document-edit') return false
       }
-      return !!targets?.length && targets.every(value => value.documentId === snapshot.documentId
+      if (!targets?.length) return false
+      return targets.every(value => value.documentId === snapshot.documentId
         && (value.epoch === undefined || value.epoch === snapshot.epoch)
         && containsTarget(delegated.target, value.target, snapshot.model) && this.canWrite(run, snapshot, value.target))
-    } catch { return false }
+        ? true : new ToolError('not-authorized', '当前操作超出本子任务已授权页面；跨页操作和整体验用由父任务完成。')
+    } catch (error) { return error instanceof ToolError ? error : false }
   }
 
   /** Host-only admitted bytes port. The model receives only the resulting run/document-bound resource handle. */
@@ -2623,6 +2639,9 @@ export class DocumentToolGateway implements ToolGateway {
       if (snapshot.epoch !== identity.epoch || snapshot.revision !== identity.revision || snapshot.model.kind !== 'course-v10'
         || !snapshot.model.project.rootIds.includes(identity.locationId) && !snapshot.model.project.instances[identity.locationId]?.container)
         throw new ToolError('observation-stale', '课件版本或页面已变化，请重新观察后操作')
+      // Recheck the live owner at dispatch even if preflight ran before an await.
+      const permission = this.checkNativeDocumentAction(runId, operationId, call)
+      if (permission instanceof ToolError) throw permission
       return this.hostTools.executeViewAction(runId, operationId, name, input)
     } }, call.input)
     const htmlAction = htmlActionToolRegistration(call.name)

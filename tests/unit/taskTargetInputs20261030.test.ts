@@ -94,3 +94,18 @@ it('rejects a target changed between context resolution and materialization, wit
   await expect(h.coordinator.prepareTaskTargetInputs('run', { path: h.targetPath })).rejects.toMatchObject({ code: 'stale-revision' })
   expect(h.snapshot()).toMatchObject({ revision: 1, dirty: true, undoDepth: 1 })
 })
+
+it('keeps frozen target identity and files while omitting the parent run selector', async () => {
+  const h = await fixture()
+  const target = { project: 'only-a', path: h.targetPath }
+  const original = await h.coordinator.taskTargetContext('run', target)
+  expect(original).toMatchObject({ project: 'only-a', documentId: h.snapshot().documentId })
+  const frozen = await h.coordinator.prepareTaskTargetInputs('run', target)
+  const { project: _project, ...identity } = original as Record<string, unknown>
+  expect(frozen.context).toMatchObject(identity)
+  expect(frozen.context).not.toHaveProperty('project')
+  expect(JSON.stringify(frozen.context)).not.toContain('only-a')
+  expect(frozen.sources.some(source => source.source.startsWith('project:' + h.snapshot().documentId + '#project:'))).toBe(true)
+  // Direct reads within the original parent still disclose its valid selector.
+  expect(await h.coordinator.taskTargetContext('run', target)).toHaveProperty('project', 'only-a')
+})

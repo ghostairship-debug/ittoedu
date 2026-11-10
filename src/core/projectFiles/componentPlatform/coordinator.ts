@@ -701,8 +701,11 @@ export class ComponentProjectFileCoordinator {
     }))
     const entryInput = files.find(file => file.projectPath === entry.path)
     if (!entryInput) throw new Error('子任务目标未包含在已准备来源中。')
+    // A run-local selector cannot authorize a child. Formal identity is enough
+    // for the existing rebase owner; child tools use their own current grants.
+    const { project: _parentProject, ...frozenContext } = context
     return {
-      context: { ...context, inputs: {
+      context: { ...frozenContext, inputs: {
         entry: { ...entryInput, read: { tool: 'file.read', path: entryInput.path } },
         files, access: 'frozen-input',
         note: '这些路径是任务工作空间内的冻结来源，用 file.read 读取；材料副本不是正式工程写入。实际交付方式和可写目标以本次宿主授权为准。',

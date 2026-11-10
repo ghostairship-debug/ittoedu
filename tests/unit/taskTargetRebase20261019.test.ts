@@ -44,7 +44,8 @@ async function fixture() {
 it('rebases an old parent handle and renamed path by formal identity under the new run grant', async () => {
   const h = await fixture(), before = h.session.read()
   try {
-    const current = await h.gateway.taskTargetContext('parent-two', undefined, h.frozen)
+    const { project: _parentProject, ...frozenSource } = h.frozen as typeof h.frozen & { project?: string }
+    const current = await h.gateway.taskTargetContext('parent-two', undefined, frozenSource)
     expect(current).toMatchObject({ documentId: before.documentId, epoch: before.epoch, revision: before.revision,
       frame: h.frame, region: h.region, regionStatus: 'explicit', target: { kind: 'instance', instanceId: 'item' } })
     if (!('project' in current) || typeof current.project !== 'string' || !('path' in current) || typeof current.path !== 'string') throw new Error('Expected rebased address')

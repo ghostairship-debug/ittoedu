@@ -47,6 +47,11 @@ function officeFormat(filename: string): OfficeFormat {
   return format
 }
 
+/** Stable code from the existing read-authority owner; messages remain diagnostic only. */
+class AgentFilePermissionError extends Error {
+  readonly code = 'file-not-authorized'
+}
+
 /** Main-only file tools. Paths are rechecked at use time, including symlink resolution. */
 export class AgentFileService implements AgentFilePort {
   private readonly pages = new FileBrowsePages()
@@ -142,7 +147,7 @@ export class AgentFileService implements AgentFilePort {
     }
     const stat = await fs.lstat(directory)
     if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error('目标不是可访问文件夹')
-    if (!allowOutside && !await this.mayRead(context, directory)) throw new Error('当前权限不允许访问工作空间外文件夹')
+    if (!allowOutside && !await this.mayRead(context, directory)) throw new AgentFilePermissionError('当前权限不允许访问工作空间外文件夹')
     return { directory, fallback }
   }
   private async filename(context: AgentFileContext, raw: string, access: 'read' | 'write' = 'read', preflight = false, officeBinary = false): Promise<string> {
@@ -150,7 +155,7 @@ export class AgentFileService implements AgentFilePort {
     const stat = await fs.lstat(filename)
     if (!stat.isFile() || stat.isSymbolicLink()) throw new Error('目标不是可访问文件')
     if (access === 'read' ? !await this.mayRead(context, filename) : !preflight && !this.mayWrite(context, filename))
-      throw new Error('当前权限不允许访问工作空间外文件')
+      throw new AgentFilePermissionError('当前权限不允许访问工作空间外文件')
     if (officeBinary) officeFormat(filename)
     else sourceFileKind(filename) // Binary and structured formats use their actual importers.
     return filename
@@ -219,7 +224,7 @@ export class AgentFileService implements AgentFilePort {
     const stat = await fs.lstat(value)
     if (stat.isSymbolicLink() || !stat.isFile() && !stat.isDirectory()) throw new Error('目标不是可访问文件或文件夹')
     if (forWrite ? !this.mayWrite(context, value) && !(context.permission !== 'read-only' && !isInsideRoot(context.workspaceRoot, value))
-      : !await this.mayRead(context, value)) throw new Error('当前权限不允许访问工作空间外文件')
+      : !await this.mayRead(context, value)) throw new AgentFilePermissionError('当前权限不允许访问工作空间外文件')
     return value
   }
   private async requireMutationScope(context: AgentFileContext, paths: string[], copySources = 0, destructiveSources = 0): Promise<void> {
@@ -313,11 +318,11 @@ export class AgentFileService implements AgentFilePort {
       }
       const bound = (context.boundPaths ?? []).some(value => this.officeKey(path.resolve(value)) === this.officeKey(requested))
       if (!await this.mayRead(context, actual) && !bound)
-        throw new Error('当前权限不允许访问工作空间外文件')
+        throw new AgentFilePermissionError('当前权限不允许访问工作空间外文件')
       context.assertActive?.()
       return requested
     }
-    if (!await this.mayRead(context, actual)) throw new Error('当前权限不允许访问工作空间外文件')
+    if (!await this.mayRead(context, actual)) throw new AgentFilePermissionError('当前权限不允许访问工作空间外文件')
     context.assertActive?.()
     return actual
   }
@@ -346,7 +351,7 @@ export class AgentFileService implements AgentFilePort {
           || this.officeKey(resolved) !== this.officeKey(filename))
           throw new Error('目录来源包含链接或越界成员；未冻结来源')
         if (!stat.isDirectory() && !stat.isFile()) throw new Error('目录来源只支持普通文件和目录')
-        if (!await this.mayRead(context, resolved)) throw new Error('当前权限不允许读取目录来源成员')
+        if (!await this.mayRead(context, resolved)) throw new AgentFilePermissionError('当前权限不允许读取目录来源成员')
         entries.push(JSON.stringify([path.relative(root, filename), stat.isDirectory() ? 'directory' : 'file',
           String(stat.dev), String(stat.ino), String(stat.size), String(stat.mtimeNs), String(stat.ctimeNs)]))
         if (stat.isDirectory()) {

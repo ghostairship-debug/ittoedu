@@ -1,5 +1,7 @@
 import type { WorkflowCondition, WorkflowDefinition, WorkflowJsonValue, WorkflowNode, WorkflowNodeState, WorkflowState } from '../../../shared/workbench/workflow'
 import { taskCapabilitySelectionSchema } from '../../../shared/workbench/taskCapabilities'
+import { workflowProductSchema } from '../../../core/tools/WorkflowIntent'
+import { workflowArtifactSource } from './workflowArtifacts'
 
 type JsonObject = { [key: string]: WorkflowJsonValue }
 type OutputSelector = Pick<WorkflowCondition, 'node' | 'path'>
@@ -60,11 +62,22 @@ function selector(value: unknown, label: string, condition = false): OutputSelec
 function references(value: WorkflowJsonValue, label: string): OutputSelector[] {
   if (Array.isArray(value)) return value.flatMap((entry, index) => references(entry, `${label}[${index}]`))
   if (!isObject(value)) return []
+  if (own(value, '$artifact')) {
+    object(value, label, ['$artifact'])
+    return [{ node: artifactSelector(value.$artifact, label).node }]
+  }
   if (own(value, '$ref')) {
     object(value, label, ['$ref'])
     return [selector(value.$ref, `${label}.$ref`)]
   }
   return Object.entries(value).flatMap(([key, entry]) => references(entry as WorkflowJsonValue, `${label}.${key}`))
+}
+
+function artifactSelector(value: unknown, label: string): { node: string; name?: string } {
+  const result = object(value, label, ['node', 'name'])
+  identity(result.node, `${label}.node`)
+  if (own(result, 'name')) string(result.name, `${label}.name`)
+  return result as unknown as { node: string; name?: string }
 }
 
 export function validateWorkflowDefinition(value: unknown): WorkflowDefinition {
@@ -74,8 +87,10 @@ export function validateWorkflowDefinition(value: unknown): WorkflowDefinition {
   if (!Array.isArray(definition.nodes) || !definition.nodes.length) fail('nodes must be a non-empty array')
   const byId = new Map<string, WorkflowNode>(), selectors = new Map<string, OutputSelector[]>()
   for (const raw of definition.nodes) {
-    const node = object(raw, 'node', ['id', 'kind', 'needs', 'when', 'task', 'call', 'shared', 'inputs', 'delegation', 'capabilityProfile', 'skills'])
+    const node = object(raw, 'node', ['id', 'label', 'kind', 'needs', 'when', 'task', 'call', 'shared', 'inputs', 'delegation', 'product', 'capabilityProfile', 'skills'])
     identity(node.id, 'node.id')
+    if (own(node, 'label')) string(node.label, 'node.label')
+    if (own(node, 'product') && node.kind !== 'worker') fail('Only a worker can declare a product contract')
     if (byId.has(node.id)) fail(`duplicate node ${node.id}`)
     if (own(node, 'needs') && (!Array.isArray(node.needs) || node.needs.some(id => typeof id !== 'string' || !id.trim()))) fail(`${node.id}.needs must be node IDs`)
     const needs = (node.needs ?? []) as string[]
@@ -98,6 +113,7 @@ export function validateWorkflowDefinition(value: unknown): WorkflowDefinition {
       string(node.task, `${node.id}.task`)
       if (own(node, 'call')) fail(`${node.id}: worker nodes cannot contain a tool call`)
       if (own(node, 'shared')) string(node.shared, `${node.id}.shared`)
+      if (own(node, 'product')) workflowProductSchema.parse(node.product)
       taskCapabilitySelectionSchema.parse({ ...(own(node, 'capabilityProfile') ? { capabilityProfile: node.capabilityProfile } : {}),
         ...(own(node, 'skills') ? { skills: node.skills } : {}) })
       if (own(node, 'inputs')) refs.push(...references(node.inputs, `${node.id}.inputs`))
@@ -141,7 +157,7 @@ export function createWorkflow(definition: WorkflowDefinition): WorkflowState {
 }
 
 export function validateWorkflowState(value: unknown): WorkflowState {
-  const state = object(json(value, 'state'), 'state', ['definition', 'revision', 'status', 'nodes', 'activeNodeId', 'reviewedInput', 'runtime'])
+  const state = object(json(value, 'state'), 'state', ['definition', 'revision', 'status', 'nodes', 'activeNodeId', 'reviewedInput', 'runtime', 'replacements'])
   const definition = validateWorkflowDefinition(state.definition)
   if (!Number.isSafeInteger(state.revision) || (state.revision as number) < 1) fail('revision must be a positive safe integer')
   if (!['running', 'paused', 'completed'].includes(state.status as string)) fail('invalid workflow status')
@@ -157,7 +173,8 @@ export function validateWorkflowState(value: unknown): WorkflowState {
   }
   const nodes = object(state.nodes, 'state.nodes', definition.nodes.map(node => node.id))
   for (const definitionNode of definition.nodes) {
-    const node = object(nodes[definitionNode.id], `state.nodes.${definitionNode.id}`, ['status', 'attempt', 'callId', 'resultCallId', 'resultRunId', 'jobId', 'childRunId', 'runId', 'messageIndex', 'startedMessageIndex', 'requestId', 'startedAt', 'finishedAt', 'output', 'error', 'reason'])
+    const node = object(nodes[definitionNode.id], `state.nodes.${definitionNode.id}`, ['status', 'attempt', 'callId', 'resultCallId', 'resultRunId', 'jobId', 'childRunId', 'runId', 'messageIndex', 'startedMessageIndex', 'requestId', 'startedAt', 'finishedAt', 'output', 'error', 'reason', 'failureKind'])
+    if (own(node, 'failureKind') && !['business', 'protocol', 'permission', 'unknown'].includes(node.failureKind as string)) fail('Invalid workflow failure kind')
     if (!['pending', 'running', 'succeeded', 'failed', 'skipped'].includes(node.status as string)) fail(`invalid node status for ${definitionNode.id}`)
     for (const key of ['callId', 'resultCallId', 'resultRunId', 'jobId', 'childRunId', 'runId', 'requestId']) if (own(node, key)) string(node[key], `${definitionNode.id}.${key}`)
     for (const key of ['error', 'reason']) if (own(node, key) && typeof node[key] !== 'string') fail(`${definitionNode.id}.${key} must be a string`)
@@ -165,13 +182,74 @@ export function validateWorkflowState(value: unknown): WorkflowState {
     for (const key of ['startedAt', 'finishedAt']) if (own(node, key) && (typeof node[key] !== 'number' || node[key] < 0)) fail(`${definitionNode.id}.${key} must be a non-negative timestamp`)
     if (node.status === 'pending' && Object.keys(node).some(key => !['status', 'attempt', 'reason'].includes(key))) fail(`${definitionNode.id}: pending node cannot carry execution receipts`)
     if (node.status === 'skipped' && (own(node, 'callId') || own(node, 'output'))) fail(`${definitionNode.id}: skipped node cannot carry a tool receipt or output`)
-    if (state.status === 'completed' && node.status !== 'succeeded' && node.status !== 'skipped') fail('completed workflow has unfinished or failed nodes')
   }
   if (own(state, 'activeNodeId')) {
     identity(state.activeNodeId, 'activeNodeId')
     if (definition.nodes.find(node => node.id === state.activeNodeId)?.kind !== 'agent' || object(nodes[state.activeNodeId], 'active node').status !== 'running') fail('activeNodeId must identify a running agent node')
   }
-  return { ...state, definition } as unknown as WorkflowState
+  const checked = { ...state, definition } as unknown as WorkflowState
+  validateWorkflowReplacements(checked)
+  if (checked.status === 'completed' && checked.definition.nodes.some(node => !workflowNodeComplete(checked, node.id)))
+    fail('completed workflow has unfinished or failed nodes')
+  return checked
+}
+
+/** Follow host-owned relations only; raw plans cannot supply replacement state. */
+export function workflowReplacementTarget(state: Pick<WorkflowState, 'replacements'>, id: string): string {
+  const seen = new Set<string>()
+  while (state.replacements && own(state.replacements, id)) {
+    if (seen.has(id)) fail('replacement cycle')
+    seen.add(id); id = state.replacements[id]
+  }
+  return id
+}
+
+/** A replacement must actually succeed. Skipping it never clears the old failure. */
+export function workflowNodeComplete(state: WorkflowState, id: string): boolean {
+  const target = workflowReplacementTarget(state, id)
+  const replacement = target !== id || Object.values(state.replacements ?? {}).includes(id)
+  return state.nodes[target]?.status === 'succeeded' || !replacement && state.nodes[target]?.status === 'skipped'
+}
+
+function validateWorkflowReplacements(state: WorkflowState): void {
+  if (!state.replacements) return
+  const replacements = object(state.replacements, 'replacements')
+  const definitions = new Map(state.definition.nodes.map(node => [node.id, node]))
+  if (new Set(Object.values(replacements)).size !== Object.keys(replacements).length)
+    fail('each failed check requires its own replacement')
+  for (const [before, after] of Object.entries(replacements)) {
+    identity(before, 'replaced node'); identity(after, 'replacement node')
+    if (definitions.get(before)?.kind !== 'tool' || definitions.get(after)?.kind !== 'tool'
+      || state.nodes[before]?.status !== 'failed' || !state.nodes[before].runId || !state.nodes[before].callId)
+      fail('replacement must retain an original failed tool receipt and a tool successor')
+    workflowReplacementTarget(state, before)
+  }
+  for (const node of state.definition.nodes) {
+    if (!['pending', 'running'].includes(state.nodes[node.id].status)) continue
+    const dependencies = [...node.needs ?? [], ...workflowReferencedNodes(node), ...(node.when ? [node.when.node] : [])]
+    if (dependencies.some(id => own(replacements, id))) fail(`${node.id} still depends on a replaced failed check`)
+  }
+}
+
+/** Redirect only protocol selectors/dependency edges; author strings remain unchanged. */
+export function redirectWorkflowDependencies(node: WorkflowNode, replacements: Record<string, string>): WorkflowNode {
+  const target = (id: string) => workflowReplacementTarget({ replacements }, id)
+  const rewrite = (value: unknown): any => {
+    if (Array.isArray(value)) return value.map(rewrite)
+    if (!isObject(value)) return value
+    for (const selector of ['$ref', '$artifact']) if (own(value, selector)) {
+      const reference = value[selector] as { node: string }
+      return { [selector]: { ...reference, node: target(reference.node) } }
+    }
+    return Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, rewrite(entry)]))
+  }
+  return { ...node,
+    ...(node.needs ? { needs: [...new Set(node.needs.map(target))] } : {}),
+    ...(node.when ? { when: { ...node.when, node: target(node.when.node) } } : {}),
+    ...(node.kind === 'tool' ? { call: { ...node.call, input: rewrite(node.call.input) } } : {}),
+    ...(node.kind === 'worker' && node.inputs !== undefined ? { inputs: rewrite(node.inputs) } : {}),
+    ...(node.kind === 'worker' && node.delegation !== undefined ? { delegation: rewrite(node.delegation) } : {}),
+  }
 }
 
 function equal(left: unknown, right: unknown): boolean {
@@ -193,8 +271,8 @@ export function reviseWorkflow(state: WorkflowState, definition: WorkflowDefinit
   if (next.schemaVersion !== state.definition.schemaVersion) fail('cannot change the runtime of an existing workflow')
   for (const node of state.definition.nodes) if (state.nodes[node.id].status !== 'pending' && !equal(node, nextById.get(node.id))) fail(`cannot rewrite or remove already settled/started node ${node.id}`)
   const nodes: Record<string, WorkflowNodeState> = Object.fromEntries(next.nodes.map(node => [node.id, state.nodes[node.id] ? { ...state.nodes[node.id] } : { status: 'pending' }]))
-  return { ...state, definition: next, revision: state.revision + 1, nodes,
-    status: state.status === 'completed' && Object.values(nodes).some(node => node.status === 'pending') ? 'running' : state.status }
+  return validateWorkflowState({ ...state, definition: next, revision: state.revision + 1, nodes,
+    status: state.status === 'completed' && Object.values(nodes).some(node => node.status === 'pending') ? 'running' : state.status })
 }
 
 function outputAt(ref: OutputSelector, resolveOutput: WorkflowOutputResolver): unknown {
@@ -233,6 +311,11 @@ export function resolveWorkflowInput(value: unknown, resolveOutput: WorkflowOutp
   const resolve = (entry: WorkflowJsonValue): WorkflowJsonValue => {
     if (Array.isArray(entry)) return entry.map(resolve)
     if (!isObject(entry)) return entry
+    if (own(entry, '$artifact')) {
+      object(entry, 'artifact reference', ['$artifact'])
+      const selected = artifactSelector(entry.$artifact, 'input.$artifact')
+      return workflowArtifactSource(resolveOutput(selected.node), selected.name)
+    }
     if (own(entry, '$ref')) {
       object(entry, 'input reference', ['$ref'])
       return json(outputAt(selector(entry.$ref, 'input.$ref'), resolveOutput), 'referenced output')

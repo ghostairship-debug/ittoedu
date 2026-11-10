@@ -78,7 +78,8 @@ export interface PublishedActionPreviewPort {
   contextForTarget(input: PublishedActionTarget & { runId: string }): Promise<PublishedActionAutomationContext>
   currentContext(context: PublishedActionAutomationContext): Promise<PublishedActionAutomationContext>
   readState(context: PublishedActionAutomationContext): Promise<{ locationId: string; stateId: string | null; structure: string[]; diagnostics: string[];
-    runtimeDiagnostics?: import('../../../shared/componentRuntimeObservation').ComponentRuntimeObservation[] }>
+    runtimeDiagnostics?: import('../../../shared/componentRuntimeObservation').ComponentRuntimeObservation[];
+    navigation?: import('../../../shared/navigationObservation').FormalNavigationObservation }>
   releaseContext?(context: PublishedActionAutomationContext): void
   releaseRun?(runId: string): void
 }
@@ -87,6 +88,7 @@ export interface PublishedActionObservation extends Omit<HtmlActionObservation, 
   source: 'isolated-published'
   coverage: ObservationResult['coverage']
   runtimeDiagnostics?: ObservationResult['runtimeDiagnostics']
+  navigation?: ObservationResult['navigation']
 }
 type PageActionObservation = HtmlActionObservation | PublishedActionObservation
 export interface HtmlObservationInput {
@@ -425,6 +427,7 @@ export class HtmlActionService {
     session.identity = { ...session.identity, locationId: runtime!.locationId, stateId: runtime!.stateId }
     return { ...common, source: 'isolated-published', identity: session.identity,
       ...(runtime!.runtimeDiagnostics ? { runtimeDiagnostics: runtime!.runtimeDiagnostics } : {}),
+      ...(runtime!.navigation ? { navigation: runtime!.navigation } : {}),
       structure: [...new Set([...runtime!.structure, ...common.structure])],
       diagnostics: [...new Set([...runtime!.diagnostics, ...common.diagnostics])], coverage: { width: capture.width, height: capture.height,
         ...((state.observationScope?.viewport ?? state.viewport) ? { viewport: state.observationScope?.viewport ?? state.viewport } : {}) } }

@@ -81,6 +81,19 @@ export interface NativeTaskRequirementsReference {
 }
 const nativeInstructionPrefix = '完成父任务委派的这一个独立工作单元。'
 const nativeBriefMarker = '共享约定、目标、来源版本和成果如下：\n'
+/** One model copy of the isolated goal/shared rules; the complete frozen file remains the source. */
+function isolatedRequirementsBrief(value: ReturnType<typeof nativeTaskRequirementsContext>) {
+  const { text, sharedBrief, ...reference } = value
+  const workflow = reference.advisory?.workflow
+  if (!workflow || typeof workflow !== 'object' || Array.isArray(workflow))
+    return { ...reference, textSource: 'goal' as const }
+  const projected = structuredClone(workflow) as { current?: Record<string, unknown>; context?: Record<string, unknown> }
+  if (projected.current?.task === text) delete projected.current.task
+  if (sharedBrief !== undefined && projected.context?.shared === sharedBrief) delete projected.context.shared
+  return { ...reference, textSource: 'goal' as const,
+    advisory: { ...reference.advisory!, workflow: projected } }
+}
+
 /** Project only a complete host-owned target group; all frozen source files remain intact. */
 function isolatedTargetSourceBrief(request: NativeTaskRequest) {
   const object = (value: unknown): Record<string, unknown> | undefined =>
@@ -226,7 +239,8 @@ export class NativeTaskRunner {
       || !Number.isSafeInteger(reference.byteLength) || reference.byteLength < 1
       || reference.mode !== undefined && reference.mode !== 'isolated'
       || source.path !== reference.path || source.version !== reference.version || source.byteLength !== reference.byteLength
-      || source.mimeType !== 'application/json' || reference.mode === 'isolated' && reference.text !== brief?.goal)
+      || source.mimeType !== 'application/json' || reference.mode === 'isolated' && (typeof brief?.goal !== 'string' || !brief.goal.trim()
+        || (reference.text === undefined ? reference.textSource !== 'goal' : reference.text !== brief.goal)))
       throw new Error('原子运行缺少唯一、完整的冻结需求引用，未使用父任务全文替代')
     return { source: expected, path: reference.path, version: reference.version, byteLength: reference.byteLength,
       ...(reference.mode === 'isolated' ? { mode: 'isolated' as const } : {}) }
@@ -272,7 +286,7 @@ export class NativeTaskRunner {
         ...(modelRepresentation ? { representation: { mimeType: modelRepresentation.mimeType } } : {}) }))
     const brief = JSON.stringify({ goal: isolated ? isolated.text : request.intent.goal,
       sharedBrief: isolated ? isolated.sharedBrief : request.intent.sharedBrief,
-      requirements: isolated ? [isolated] : request.sources.filter(source => source.source.startsWith('task-requirements:'))
+      requirements: isolated ? [isolatedRequirementsBrief(isolated)] : request.sources.filter(source => source.source.startsWith('task-requirements:'))
         .map(source => nativeTaskRequirementsContext(source, request.documentGrant?.documentId)),
       ...capabilities,
       rolePreference: request.intent.role, replyToParentJob: request.jobId, sources, outputs: request.intent.outputs,

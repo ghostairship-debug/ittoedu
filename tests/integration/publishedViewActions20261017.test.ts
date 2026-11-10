@@ -130,6 +130,21 @@ it('keeps visible runtime feedback alongside the Published page names, including
   } finally { f.service.stopRun('run') }
 })
 
+it('carries current formal bindings through the same Published observation and action owner', async () => {
+  const f = fixture(), readState = f.published.readState.bind(f.published)
+  const navigation = { source: 'live-formal-bindings' as const, locationId: 'first',
+    formalBindings: [{ type: 'scene.next' as const }], hostFallback: { policy: 'auto' as const, supplements: [] },
+    journeyEvidence: 'unverified' as const }
+  f.published.readState = async context => ({ ...await readState(context), navigation })
+  try {
+    const observation = await f.service.observePublished('navigation', f.target())
+    expect(observation.navigation).toEqual(navigation)
+    const action = await f.service.clickPublished('navigation', { operationId: 'click', handle: observation.elements[0]!.handle })
+    expect(action.navigation).toEqual(navigation)
+    expect(action.actionReceipt).toMatchObject({ application: 'applied' })
+  } finally { f.service.stopRun('navigation') }
+})
+
 it('keeps an unknown action receipt while a new observation proves the current runtime state', async () => {
   const f = fixture(), first = await f.service.observePublished('run', f.target())
   f.failNextAction()

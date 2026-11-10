@@ -37,11 +37,13 @@ it('commits an outside-copy formal page edit without approval while preserving s
   const parentRoot = path.join(root, 'parent'), childRoot = path.join(root, 'child-copy')
   await Promise.all([fs.mkdir(parentRoot), fs.mkdir(childRoot)])
   const host = new DocumentHostService(path.join(root, 'documents'))
-  let identity: ObservationResult['identity'] | null = null
+  let identity: ObservationResult['identity'] | null = null, previewActions = 0
   host.tools.configureHostServices({ observations: {
     async observe() { throw new Error('No renderer observation in this fixture') },
     async readResource() { throw new Error('No observation image in this fixture') },
     actionIdentity: () => identity,
+    async click() { previewActions++; throw new Error('An outside-page control must not dispatch') },
+    async input() { previewActions++; throw new Error('An outside-page input must not dispatch') },
   } })
   const project = createBlankCourseProjectV10('Formal page approval')
   const first = testContainerInstance(project, 0)
@@ -65,14 +67,15 @@ it('commits an outside-copy formal page edit without approval while preserving s
       && file.target.container.kind === 'surface' && file.target.container.surfaceId === 'formal-page')!.path
   expect(await host.tools.execute('parent', 'observe-formal', { name: 'project.read', input: { path: pagePath } })).toMatchObject({ kind: 'read' })
   const grant = await host.tools.prepareNativeDocument('parent', { path: pagePath })
-  let mode: 'object.insert' | 'file.save' = 'object.insert', turns = 0
+  let mode: 'object.insert' | 'file.save' | 'view.click' = 'object.insert', turns = 0
   const provider: ModelProvider = { async *stream(request) {
     if (turns++) { yield completed(request); return }
     const message = request.messages.find(value => typeof value.content === 'string' && value.content.startsWith('本次固定文档与权限'))!
     const refs = JSON.parse(String(message.content).split('：')[1]!) as Array<{ target: string; writable: Array<{ target: string }> }>
     yield completed(request, mode === 'object.insert'
       ? { name: 'object.insert', input: { target: refs[0]!.writable[0]!.target, kind: 'text', text: 'Formal native title' } }
-      : { name: 'file.save', input: { target: refs[0]!.target } })
+      : mode === 'file.save' ? { name: 'file.save', input: { target: refs[0]!.target } }
+        : { name: 'view.click', input: { handle: 'outside-page-return-control' } })
   } }
   const events = new ExecutionEventStore({ directory: path.join(root, 'events') })
   const engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, provider,
@@ -115,6 +118,18 @@ it('commits an outside-copy formal page edit without approval while preserving s
   expect((await execute(grant)).kind).toBe('approval')
   expect(approvals).toEqual(['outside-workspace'])
 
+  // A previous permitted Next action can leave the preview on another page.
+  // The child's remaining control is a scope refusal, not new user approval.
+  mode = 'view.click'
+  identity = { documentId: grant.documentId, epoch: grant.epoch, revision: snapshot().revision,
+    locationId: first.id, stateId: null, viewGeneration: 'outside-page-preview' }
+  const rejected = await execute(grant)
+  expect(rejected.kind).toBe('ended')
+  expect(rejected.record?.tools.find(tool => tool.call.name === 'view.click')?.result)
+    .toMatchObject({ kind: 'error', code: 'not-authorized' })
+  expect(approvals).toEqual(['outside-workspace'])
+  expect(previewActions).toBe(0)
+
   await host.tools.beginRun({ runId: 'scope-check', actor: 'agent', delegatedBy: { runId: 'parent', jobId: 'scope-job' },
     delegatedDocument: grant, documents: [{ documentId: grant.documentId, writable: [grant.target] }] })
   const page = await host.tools.issueTarget('scope-check', grant.documentId, grant.target)
@@ -132,7 +147,16 @@ it('commits an outside-copy formal page edit without approval while preserving s
     locationId: 'formal-page', stateId: null, viewGeneration: 'fixture-preview' }
   for (const name of ['view.click', 'view.input']) expect(host.tools.nativeDocumentActionAuthorized('scope-check', 'scope-call',
     { name, input: { handle: 'opaque-preview-control', value: '2' } })).toBe(true)
+  const previewCall: ModelToolCall = { name: 'view.click', input: { handle: 'outside-page-return-control' } }
+  host.tools.captureHostOperation('scope-check', host.tools.operationIdentity('scope-check', 'preview-scope-check'), previewCall)
+  expect(host.tools.nativeDocumentActionPreflight('scope-check', 'preview-scope-check', previewCall)).toBe(true)
   identity = { ...identity, locationId: first.id }
+  expect(host.tools.nativeDocumentActionPreflight('scope-check', 'preview-scope-check', previewCall))
+    .toMatchObject({ kind: 'error', code: 'not-authorized' })
+  // Direct Gateway dispatch must recheck after the preview moves beyond preflight.
+  expect(await host.tools.execute('scope-check', 'preview-scope-check', previewCall))
+    .toMatchObject({ kind: 'error', code: 'not-authorized' })
+  expect(previewActions).toBe(0)
   expect(host.tools.nativeDocumentActionAuthorized('scope-check', 'scope-call', { name: 'view.click', input: {} })).toBe(false)
   identity = { ...identity, locationId: 'formal-page', revision: snapshot().revision - 1 }
   // Approval recognizes the live page grant; the existing action consumer owns

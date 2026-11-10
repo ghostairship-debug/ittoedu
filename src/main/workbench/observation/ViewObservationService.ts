@@ -74,7 +74,8 @@ export class ViewObservationService implements ObservationServicePort {
     if (input.signal?.aborted || this.stopped.has(input.runId)) throw new Error('观察已取消')
     await this.assertCurrent(identity, input.projectId)
     const result = await this.crop(input.runId, { source, identity, coverage: { width: capture.width, height: capture.height },
-      structure: capture.structure, diagnostics: capture.diagnostics, ...(capture.runtimeDiagnostics ? { runtimeDiagnostics: capture.runtimeDiagnostics } : {}), image }, input.clip, input.signal, capture.png)
+      structure: capture.structure, diagnostics: capture.diagnostics, ...(capture.runtimeDiagnostics ? { runtimeDiagnostics: capture.runtimeDiagnostics } : {}),
+      ...(capture.navigation ? { navigation: capture.navigation } : {}), image }, input.clip, input.signal, capture.png)
     if (input.signal?.aborted || this.stopped.has(input.runId)) throw new Error('观察已取消')
     await this.assertCurrent(identity, input.projectId)
     return result

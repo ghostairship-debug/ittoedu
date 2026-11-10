@@ -6,9 +6,13 @@ export type WorkflowJsonValue = null | boolean | number | string | WorkflowJsonV
 /** Data selection only: paths never evaluate JavaScript or traverse prototypes. */
 export interface WorkflowCondition { node: string; path?: string[]; equals: WorkflowJsonValue }
 export interface WorkflowOutputReference { $ref: { node: string; path?: string[] } }
+/** Named sealed output selection; callers never guess receipt array indices. */
+export interface WorkflowArtifactReference { $artifact: { node: string; name?: string } }
+export interface WorkflowProductContract { file: string; format?: 'json' | 'text'; requiredKeys?: string[] }
 
 interface WorkflowNodeBase {
   id: string
+  label?: string
   needs?: string[]
   when?: WorkflowCondition
 }
@@ -16,6 +20,7 @@ export type WorkflowNode = WorkflowNodeBase & (
   | { kind: 'agent'; task: string }
   | { kind: 'tool'; call: ModelToolCall }
   | ({ kind: 'worker'; task: string; shared?: string; inputs?: WorkflowJsonValue;
+      product?: WorkflowProductContract;
       /** Existing delegate.agent options, without goal; defaults to text delivery. */
       delegation?: WorkflowJsonValue } & TaskCapabilitySelection)
 )
@@ -43,6 +48,7 @@ export interface WorkflowNodeState {
   /** An explicit, small stage result. Full tool responses are never copied here. */
   output?: unknown
   error?: string
+  failureKind?: 'business' | 'protocol' | 'permission' | 'unknown'
   reason?: string
 }
 
@@ -53,6 +59,9 @@ export interface WorkflowState {
   status: 'running' | 'paused' | 'completed'
   nodes: Record<string, WorkflowNodeState>
   activeNodeId?: string
+  /** Host-accepted failed-check replacements. Original node states and receipts remain intact.
+   * This relation carries no result or permission; terminal facts stay in nodes/tools. */
+  replacements?: Record<string, string>
   /** LangGraph owns only orchestration checkpoints within the existing RunStore. */
   runtime?: { kind: 'langgraph'; ownerRunId: string; threadId: string }
   /** Cursor into the owning run's accepted user input, never another permission. */
