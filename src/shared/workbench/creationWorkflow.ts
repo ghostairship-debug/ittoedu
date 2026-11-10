@@ -16,6 +16,11 @@ export interface CreationReviewIntent {
   /** A finite allowance for this declared check, not a total run duration/call quota. */
   maxRepairs?: number
 }
+/** Host-assembled production context is separate from the checks explicitly requested. */
+export interface CreationReviewContext {
+  task: string
+  design: { mode: 'designed' | 'existing' | 'open'; summary: string; shared?: string }
+}
 
 /** Backwards compatible pages remain one possible grouping, never a worker-count policy. */
 export interface CreationWorkflowIntent {
@@ -61,6 +66,7 @@ export interface CreationCandidate {
   files: CreationCandidateFile[]
   evidence: CreationCandidateEvidence[]
   mechanical: { status: 'passed'; checks: string[] }
+  reviewContext?: CreationReviewContext
 }
 export interface CreationReviewIssue {
   severity: 'blocking' | 'advisory'
@@ -71,6 +77,14 @@ export interface CreationReviewVerdict {
   candidateId: string
   verdict: 'pass' | 'blocking' | 'unverified'
   checked: CreationCheckKind[]
+  issues: CreationReviewIssue[]
+  /** New checks report each required dimension; the host derives the aggregate verdict. */
+  assessments?: CreationReviewAssessment[]
+  uncovered?: CreationCheckKind[]
+}
+export interface CreationReviewAssessment {
+  check: CreationCheckKind
+  verdict: 'pass' | 'blocking' | 'unverified'
   issues: CreationReviewIssue[]
 }
 export interface CreationReviewGate extends CreationReviewVerdict {

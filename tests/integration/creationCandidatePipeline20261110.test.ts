@@ -44,12 +44,12 @@ async function fixture(units: CreationWorkUnit[], options: { waitSlow?: boolean;
     expect(request.tools).toEqual([])
     expect(request.messages).toHaveLength(2)
     expect(JSON.stringify(request.messages)).not.toContain(record.input.instruction)
-    const brief = JSON.parse(request.messages[1]!.content as string) as { sources: Array<{ name: string; text?: string }> }
-    const manifest = JSON.parse(brief.sources.find(source => source.name.endsWith('__creation_candidate.json'))!.text!)
+    const brief = JSON.parse(request.messages[1]!.content as string) as { goal: string; sources: Array<{ name: string; text?: string }> }
+    const goal = JSON.parse(brief.goal.split('\n')[1]!)
     const blocked = options.permanentBlocker || brief.sources.some(source => source.text?.includes('WRONG'))
-    const issuePath = options.bad ?? manifest.candidate.scopes[0].path
-    const result = { candidateId: manifest.candidateId, verdict: blocked ? 'blocking' : 'pass', checked: ['content'],
-      issues: blocked ? [{ severity: 'blocking', scope: issuePath, description: '计算结果错误，影响核心结论。' }] : [] }
+    const issuePath = options.bad ?? goal.scopes[0].path
+    const result = { candidateId: goal.candidateId, assessments: [{ check: 'content', verdict: blocked ? 'blocking' : 'pass',
+      issues: blocked ? [{ severity: 'blocking', scope: issuePath, description: '计算结果错误，影响核心结论。' }] : [] }] }
     yield { type: 'response.completed', requestId: request.requestId, sequence: 1, responseId: `fake:${requests.length}`,
       assistant: { role: 'assistant', content: JSON.stringify(result) }, toolCalls: [], finishReason: 'stop', nativeResponse: {},
       usage: { inputTokens: 10, outputTokens: 10, totalTokens: 20, raw: { fixture: true } } }
@@ -285,6 +285,7 @@ it('keeps builtin runtime and assets in the sealed closure while the independent
   expect(requestText).toContain('USER_CUSTOM_IMPLEMENTATION')
   expect(requestText).not.toContain('STANDARD_RUNTIME_IMPLEMENTATION')
   expect(requestText).not.toContain('data:image/png')
+  expect(requestText).not.toContain('__creation_candidate.json')
   const candidate = data([...h.outputs.values()].find(value => data(value).candidate)!).candidate as CreationCandidate
   expect(candidate.files.some(file => file.modelRole === 'standard-runtime')).toBe(true)
   const source = candidate.files.find(file => file.modelRole === 'standard-runtime')!, ref = resolveJobArtifactSource(source.source)!
@@ -295,6 +296,10 @@ it('keeps builtin runtime and assets in the sealed closure while the independent
     { criteria: '结果符合题意。', checks: ['content'], maxRepairs: 0 }))
   expect(recovered.reviewRequest.sources).not.toContain(source.source)
   expect(recovered.reviewRequest.sources).toContain(candidate.files.find(file => file.name.endsWith('modules/user.ts'))!.source)
+  expect(recovered.candidate.reviewContext).toEqual({ task: '验证自定义算法的内容。', design: { mode: 'open', summary: '可独立使用。' } })
+  const goal = JSON.parse(recovered.reviewRequest.goal.split('\n')[1]!)
+  expect(goal.criteria).toBe('结果符合题意。')
+  expect(goal.context).toEqual(recovered.candidate.reviewContext)
 })
 
 it('does not clear a previously blocked scope using a different scope’s later passing check', async () => {

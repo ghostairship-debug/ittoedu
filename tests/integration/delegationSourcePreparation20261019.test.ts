@@ -134,7 +134,7 @@ it('starts managed source preparation lazily after the receipt and reuses the co
     expectedArtifacts: ['candidate.md'], workspaceRoot, materials: [reference], prepareSources: gate.prepareSources }
   const starting = service.startManaged(input)
   await gate.entered
-  expect(await starting).toMatchObject({ status: 'preparing', executionKind: 'codex' })
+  expect(await starting).toMatchObject({ status: 'preparing', executionKind: 'acp' })
   expect(await service.status('parent', input.jobId)).toMatchObject({ status: 'preparing' })
   expect(run).not.toHaveBeenCalled()
   expect(await copies(copyRootBase)).toEqual([])
@@ -330,7 +330,7 @@ it('seals reachable entry dependencies while keeping a missing dependency as a l
   expect(run).toHaveBeenCalledOnce()
 })
 
-it('keeps mixed readonly inputs complete in the copy while sending text and binary read metadata to the model', async () => {
+it('keeps mixed readonly inputs complete while sending text, actual images and opaque binary read metadata', async () => {
   const markdown = '# Current evidence\nThe original diagram is ![diagram](./diagram.png).'
   const png = new Uint8Array(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jfYQAAAAASUVORK5CYII=', 'base64'))
   const sources: PreparedTaskSource[] = [
@@ -340,6 +340,8 @@ it('keeps mixed readonly inputs complete in the copy while sending text and bina
       version: 'disk:docx:8', bytes: new Uint8Array([0x50, 0x4b, 0, 0xff, 0, 0xfe]),
       modelRepresentation: { text: 'Extracted source document text.', mimeType: 'text/plain',
         read: { source: 'notes.docx', version: 'disk:docx:8', offset: 0 } } },
+    { source: 'opaque.dat', name: 'opaque.dat', mimeType: 'application/octet-stream',
+      version: 'disk:opaque:3', bytes: new Uint8Array([0, 0xff, 0x80, 0]) },
   ]
   const selection: ModelSelection = { model: 'readonly-fixture', connection: { id: 'readonly-fixture', revision: 1,
     provider: 'fixture', protocol: 'openai-chat', baseURL: 'https://fixture.invalid', accountId: 'unused',
@@ -348,16 +350,24 @@ it('keeps mixed readonly inputs complete in the copy while sending text and bina
   let copyRootBase = '', providerCalls = 0
   const provider: ModelProvider = { async *stream(request) {
     providerCalls++
-    const payload = JSON.parse(String(request.messages.find(message => message.role === 'user')?.content)) as
+    const content = request.messages.find(message => message.role === 'user')!.content
+    expect(Array.isArray(content)).toBe(true)
+    const parts = content as Array<{ type: string; text?: string; image_url?: { url: string; detail: string } }>
+    const payload = JSON.parse(parts.find(part => part.type === 'text')!.text!) as
       { sources: Array<Record<string, unknown>> }
     const text = payload.sources.find(item => item.name === 'report.md')!
     expect(text).toMatchObject({ source: 'evidence.md', version: 'document:markdown:2', text: markdown,
       read: { source: 'evidence.md', version: 'document:markdown:2' } })
     const image = payload.sources.find(item => item.name === 'diagram.png')!
     expect(image).toMatchObject({ source: 'diagram.png', version: 'disk:png:4', byteLength: png.byteLength,
-      omitted: { reason: 'binary-source', detail: expect.any(String) }, read: { source: 'diagram.png', version: 'disk:png:4' } })
-    expect((image.omitted as { detail: string }).detail.length).toBeGreaterThan(0)
+      representation: { kind: 'image-input' }, read: { source: 'diagram.png', version: 'disk:png:4' } })
+    expect(image).not.toHaveProperty('omitted')
     expect(image).not.toHaveProperty('text')
+    expect(parts.filter(part => part.type === 'image_url')).toEqual([
+      { type: 'image_url', image_url: { url: 'data:image/png;base64,' + Buffer.from(png).toString('base64'), detail: 'auto' } },
+    ])
+    expect(payload.sources.find(item => item.name === 'opaque.dat')).toMatchObject({ source: 'opaque.dat',
+      omitted: { reason: 'binary-source', detail: expect.any(String) }, read: { source: 'opaque.dat', version: 'disk:opaque:3' } })
     expect(payload.sources.find(item => item.name === 'notes.docx')).toMatchObject({ text: 'Extracted source document text.',
       representation: { mimeType: 'text/plain', read: { source: 'notes.docx', version: 'disk:docx:8', offset: 0 } } })
     for (const item of payload.sources) expect(item).not.toHaveProperty('bytes')

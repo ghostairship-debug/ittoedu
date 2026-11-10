@@ -78,8 +78,10 @@ async function fixture(review = false, loseSnapshotAcknowledgement = false, muta
         expect(JSON.stringify(request.messages)).not.toContain('PARENT_PRIVATE_HISTORY')
         const raw = request.messages[1]!.content
         const source = JSON.parse(typeof raw === 'string' ? raw : String((raw as any[])[0].text))
-        const manifest = JSON.parse(source.sources.find((file: any) => file.name.endsWith('__creation_candidate.json')).text)
-        yield completed(request, [], JSON.stringify({ candidateId: manifest.candidateId, verdict: 'pass', checked: ['content'], issues: [] }))
+        const candidate = JSON.parse(source.goal.split('\n')[1])
+        expect(source.sources.some((file: any) => file.name.endsWith('__creation_candidate.json'))).toBe(false)
+        yield completed(request, [], JSON.stringify({ candidateId: candidate.candidateId,
+          assessments: [{ check: 'content', verdict: 'pass', issues: [] }] }))
         return
       }
       const child = brief(request)

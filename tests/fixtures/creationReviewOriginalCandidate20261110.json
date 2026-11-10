@@ -1,0 +1,1541 @@
+{
+  "provenance": {
+    "record": "output/limited-creation-20261110/small-JN7EGK/creation-RhoSzx/limited-original-records.json",
+    "recordSha256": "4697b546b3f828cb0e095cf65650530d77a34cde75827d417b6716d9b5a4bca0",
+    "runId": "9d84d700-446b-4255-a0c4-cefbd83ad8f4",
+    "candidateCallId": "9d84d700-446b-4255-a0c4-cefbd83ad8f4:workflow:task%3A7df0ac165edcbaaed8054a312a04b594128ea4e4f259d6b819b2a32faf3be2a4%3Acandidate:attempt:0",
+    "gateCallId": "9d84d700-446b-4255-a0c4-cefbd83ad8f4:workflow:task%3A7df0ac165edcbaaed8054a312a04b594128ea4e4f259d6b819b2a32faf3be2a4%3Acheck:attempt:0"
+  },
+  "candidate": {
+    "id": "candidate:25177da121f6e6b0cf662c51fec0701a24a99283d6f040ec60ca8b9285395d29",
+    "producer": "task:7df0ac165edcbaaed8054a312a04b594128ea4e4f259d6b819b2a32faf3be2a4",
+    "project": "tsM56JBDaQpa46eO1RiATaA",
+    "scopes": [
+      {
+        "path": "pages/02-方案比较.json",
+        "documentId": "8076252f-1561-423d-96fc-7152056ca030",
+        "epoch": "8882a7a5-0df4-4dc5-90d0-a28540568f87",
+        "revision": 7,
+        "target": {
+          "kind": "container",
+          "container": {
+            "kind": "surface",
+            "surfaceId": "383d5220-5b7d-4341-a46b-c56f7673aa4b"
+          }
+        },
+        "version": "sha256:60ecab779dfa69eff7ec5c87a82c0dadfb955736f99c726b7ce3fd1eb13d1e5f",
+        "files": [
+          "files/4ce6b3d61de98a19719e/components/01-幻灯片容器.definition.json",
+          "files/4ce6b3d61de98a19719e/components/04-文字.definition.json",
+          "files/4ce6b3d61de98a19719e/components/04-文字.dependencies/implementation.view.js",
+          "files/4ce6b3d61de98a19719e/components/04-文字.view.js",
+          "files/4ce6b3d61de98a19719e/components/05-HTML 程序.definition.json",
+          "files/4ce6b3d61de98a19719e/components/05-HTML 程序.dependencies/implementation.view.js",
+          "files/4ce6b3d61de98a19719e/components/05-HTML 程序.view.js",
+          "files/4ce6b3d61de98a19719e/pages/02-方案比较.json",
+          "files/4ce6b3d61de98a19719e/pages/02-方案比较/01-HTML 程序.content.html",
+          "files/4ce6b3d61de98a19719e/pages/02-方案比较/01-HTML 程序.data.json",
+          "files/4ce6b3d61de98a19719e/pages/02-方案比较/01-HTML 程序.dependencies/implementation.view.js",
+          "files/4ce6b3d61de98a19719e/pages/02-方案比较/01-HTML 程序.style.json",
+          "files/4ce6b3d61de98a19719e/pages/02-方案比较/01-HTML 程序.view.js",
+          "files/4ce6b3d61de98a19719e/pages/02-方案比较/02-文字.data.json",
+          "files/4ce6b3d61de98a19719e/pages/02-方案比较/02-文字.dependencies/implementation.view.js",
+          "files/4ce6b3d61de98a19719e/pages/02-方案比较/02-文字.style.json",
+          "files/4ce6b3d61de98a19719e/pages/02-方案比较/02-文字.view.js",
+          "files/4ce6b3d61de98a19719e/references/component-api5.md",
+          "files/4ce6b3d61de98a19719e/theme.css"
+        ]
+      },
+      {
+        "path": "pages/03-我的建议.json",
+        "documentId": "8076252f-1561-423d-96fc-7152056ca030",
+        "epoch": "8882a7a5-0df4-4dc5-90d0-a28540568f87",
+        "revision": 7,
+        "target": {
+          "kind": "container",
+          "container": {
+            "kind": "surface",
+            "surfaceId": "74db9006-a3b0-43f8-b3c9-422d58603c73"
+          }
+        },
+        "version": "sha256:37eb8680f8e05ddb2651ab88dc6030db6efb302dfa7c27bea28252d152fe6eda",
+        "files": [
+          "files/4ce6b3d61de98a19719e/components/01-幻灯片容器.definition.json",
+          "files/4ce6b3d61de98a19719e/components/02-Web 内容.definition.json",
+          "files/4ce6b3d61de98a19719e/components/02-Web 内容.dependencies/implementation.view.js",
+          "files/4ce6b3d61de98a19719e/components/02-Web 内容.view.js",
+          "files/4ce6b3d61de98a19719e/components/03-编组.definition.json",
+          "files/4ce6b3d61de98a19719e/components/03-编组.dependencies/implementation.view.js",
+          "files/4ce6b3d61de98a19719e/components/03-编组.view.js",
+          "files/4ce6b3d61de98a19719e/components/04-文字.definition.json",
+          "files/4ce6b3d61de98a19719e/components/04-文字.dependencies/implementation.view.js",
+          "files/4ce6b3d61de98a19719e/components/04-文字.view.js",
+          "files/4ce6b3d61de98a19719e/components/06-形状.definition.json",
+          "files/4ce6b3d61de98a19719e/components/06-形状.dependencies/implementation.view.js",
+          "files/4ce6b3d61de98a19719e/components/06-形状.view.js",
+          "files/4ce6b3d61de98a19719e/pages/03-我的建议.json",
+          "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组.data.json",
+          "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组.dependencies/implementation.view.js",
+          "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组.style.json",
+          "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组.view.js",
+          "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组.data.json",
+          "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组.dependencies/implementation.view.js",
+          "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组.style.json",
+          "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组.view.js",
+          "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/01-形状.data.json",
+          "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/01-形状.dependencies/implementation.view.js",
+          "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/01-形状.style.json",
+          "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/01-形状.view.js",
+          "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/02-文字.data.json",
+          "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/02-文字.dependencies/implementation.view.js",
+          "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/02-文字.style.json",
+          "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/02-文字.view.js",
+          "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/03-文字.data.json",
+          "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/03-文字.dependencies/implementation.view.js",
+          "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/03-文字.style.json",
+          "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/03-文字.view.js",
+          "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/04-文字.data.json",
+          "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/04-文字.dependencies/implementation.view.js",
+          "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/04-文字.style.json",
+          "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/04-文字.view.js",
+          "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/05-文字.data.json",
+          "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/05-文字.dependencies/implementation.view.js",
+          "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/05-文字.style.json",
+          "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/05-文字.view.js",
+          "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/06-编组.data.json",
+          "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/06-编组.dependencies/implementation.view.js",
+          "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/06-编组.style.json",
+          "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/06-编组.view.js",
+          "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/06-编组/01-编组.data.json",
+          "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/06-编组/01-编组.dependencies/implementation.view.js",
+          "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/06-编组/01-编组.style.json",
+          "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/06-编组/01-编组.view.js",
+          "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/06-编组/01-编组/01-形状.data.json",
+          "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/06-编组/01-编组/01-形状.dependencies/implementation.view.js",
+          "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/06-编组/01-编组/01-形状.style.json",
+          "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/06-编组/01-编组/01-形状.view.js",
+          "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/06-编组/01-编组/02-文字.data.json",
+          "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/06-编组/01-编组/02-文字.dependencies/implementation.view.js",
+          "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/06-编组/01-编组/02-文字.style.json",
+          "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/06-编组/01-编组/02-文字.view.js",
+          "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/06-编组/01-编组/03-文字.data.json",
+          "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/06-编组/01-编组/03-文字.dependencies/implementation.view.js",
+          "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/06-编组/01-编组/03-文字.style.json",
+          "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/06-编组/01-编组/03-文字.view.js",
+          "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/06-编组/01-编组/04-文字.data.json",
+          "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/06-编组/01-编组/04-文字.dependencies/implementation.view.js",
+          "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/06-编组/01-编组/04-文字.style.json",
+          "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/06-编组/01-编组/04-文字.view.js",
+          "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/06-编组/02-编组.data.json",
+          "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/06-编组/02-编组.dependencies/implementation.view.js",
+          "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/06-编组/02-编组.style.json",
+          "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/06-编组/02-编组.view.js",
+          "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/06-编组/02-编组/01-形状.data.json",
+          "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/06-编组/02-编组/01-形状.dependencies/implementation.view.js",
+          "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/06-编组/02-编组/01-形状.style.json",
+          "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/06-编组/02-编组/01-形状.view.js",
+          "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/06-编组/02-编组/02-文字.data.json",
+          "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/06-编组/02-编组/02-文字.dependencies/implementation.view.js",
+          "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/06-编组/02-编组/02-文字.style.json",
+          "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/06-编组/02-编组/02-文字.view.js",
+          "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/06-编组/02-编组/03-文字.data.json",
+          "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/06-编组/02-编组/03-文字.dependencies/implementation.view.js",
+          "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/06-编组/02-编组/03-文字.style.json",
+          "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/06-编组/02-编组/03-文字.view.js",
+          "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/06-编组/02-编组/04-文字.data.json",
+          "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/06-编组/02-编组/04-文字.dependencies/implementation.view.js",
+          "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/06-编组/02-编组/04-文字.style.json",
+          "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/06-编组/02-编组/04-文字.view.js",
+          "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/06-编组/03-编组.data.json",
+          "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/06-编组/03-编组.dependencies/implementation.view.js",
+          "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/06-编组/03-编组.style.json",
+          "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/06-编组/03-编组.view.js",
+          "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/06-编组/03-编组/01-形状.data.json",
+          "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/06-编组/03-编组/01-形状.dependencies/implementation.view.js",
+          "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/06-编组/03-编组/01-形状.style.json",
+          "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/06-编组/03-编组/01-形状.view.js",
+          "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/06-编组/03-编组/02-文字.data.json",
+          "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/06-编组/03-编组/02-文字.dependencies/implementation.view.js",
+          "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/06-编组/03-编组/02-文字.style.json",
+          "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/06-编组/03-编组/02-文字.view.js",
+          "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/06-编组/03-编组/03-文字.data.json",
+          "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/06-编组/03-编组/03-文字.dependencies/implementation.view.js",
+          "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/06-编组/03-编组/03-文字.style.json",
+          "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/06-编组/03-编组/03-文字.view.js",
+          "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/06-编组/03-编组/04-文字.data.json",
+          "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/06-编组/03-编组/04-文字.dependencies/implementation.view.js",
+          "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/06-编组/03-编组/04-文字.style.json",
+          "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/06-编组/03-编组/04-文字.view.js",
+          "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/07-编组.data.json",
+          "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/07-编组.dependencies/implementation.view.js",
+          "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/07-编组.style.json",
+          "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/07-编组.view.js",
+          "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/07-编组/01-形状.data.json",
+          "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/07-编组/01-形状.dependencies/implementation.view.js",
+          "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/07-编组/01-形状.style.json",
+          "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/07-编组/01-形状.view.js",
+          "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/07-编组/02-文字.data.json",
+          "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/07-编组/02-文字.dependencies/implementation.view.js",
+          "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/07-编组/02-文字.style.json",
+          "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/07-编组/02-文字.view.js",
+          "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/07-编组/03-文字.data.json",
+          "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/07-编组/03-文字.dependencies/implementation.view.js",
+          "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/07-编组/03-文字.style.json",
+          "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/07-编组/03-文字.view.js",
+          "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/07-编组/04-Web 内容.content.html",
+          "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/07-编组/04-Web 内容.data.json",
+          "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/07-编组/04-Web 内容.dependencies/implementation.view.js",
+          "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/07-编组/04-Web 内容.style.json",
+          "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/07-编组/04-Web 内容.view.js",
+          "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/08-Web 内容.content.html",
+          "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/08-Web 内容.data.json",
+          "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/08-Web 内容.dependencies/implementation.view.js",
+          "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/08-Web 内容.style.json",
+          "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/08-Web 内容.view.js",
+          "files/4ce6b3d61de98a19719e/references/component-api5.md",
+          "files/4ce6b3d61de98a19719e/theme.css"
+        ]
+      }
+    ],
+    "mechanical": {
+      "status": "passed",
+      "checks": [
+        "formal-scope",
+        "complete-source-closure",
+        "json-format",
+        "sealed-bytes"
+      ]
+    },
+    "evidence": [
+      {
+        "kind": "visual",
+        "scope": "pages/02-方案比较.json",
+        "scopeVersion": "sha256:60ecab779dfa69eff7ec5c87a82c0dadfb955736f99c726b7ce3fd1eb13d1e5f",
+        "file": "evidence/df47d2679c79443769d6.png"
+      },
+      {
+        "kind": "visual",
+        "scope": "pages/03-我的建议.json",
+        "scopeVersion": "sha256:37eb8680f8e05ddb2651ab88dc6030db6efb302dfa7c27bea28252d152fe6eda",
+        "file": "evidence/0b272e0183a32ddec99e.png"
+      }
+    ],
+    "schemaVersion": 1,
+    "files": [
+      {
+        "name": "files/4ce6b3d61de98a19719e/theme.css",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Ftheme.css",
+        "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "byteLength": 0,
+        "mimeType": "text/plain",
+        "modelRole": "author-content"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/references/component-api5.md",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Freferences%2Fcomponent-api5.md",
+        "digest": "2d4c8c0439496f5d90698c40f5aca8da14dd5446eb02419d58ccc9393ffcac72",
+        "byteLength": 5461,
+        "mimeType": "text/plain",
+        "modelRole": "standard-runtime"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/components/01-幻灯片容器.definition.json",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fcomponents%2F01-%E5%B9%BB%E7%81%AF%E7%89%87%E5%AE%B9%E5%99%A8.definition.json",
+        "digest": "93daf2742c451629362e63d73c00e52026a2d66fadca7fa8fac4a74ee066e771",
+        "byteLength": 51,
+        "mimeType": "text/plain",
+        "modelRole": "author-content"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/components/04-文字.definition.json",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fcomponents%2F04-%E6%96%87%E5%AD%97.definition.json",
+        "digest": "10e722c61589a7025ad3516a9e201b591e101ed95b920bf0faaf3f38f8ee47d4",
+        "byteLength": 44,
+        "mimeType": "text/plain",
+        "modelRole": "author-content"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/components/04-文字.view.js",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fcomponents%2F04-%E6%96%87%E5%AD%97.view.js",
+        "digest": "67faa5603a78873f34b594217e08b6f760b09f753f02e8668ba21334b6a13e9e",
+        "byteLength": 155,
+        "mimeType": "text/plain",
+        "modelRole": "standard-runtime"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/components/04-文字.dependencies/implementation.view.js",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fcomponents%2F04-%E6%96%87%E5%AD%97.dependencies%2Fimplementation.view.js",
+        "digest": "5f981940772742c0a111906fb55f832ed8dbd310f76967dd24ff2867a9df3d1d",
+        "byteLength": 1074192,
+        "mimeType": "text/plain",
+        "modelRole": "standard-runtime"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/components/05-HTML 程序.definition.json",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fcomponents%2F05-HTML%20%E7%A8%8B%E5%BA%8F.definition.json",
+        "digest": "2b994be0d8efc185985c0acac069c92e65e5c74b663752659eadb86eaad5c3a5",
+        "byteLength": 370,
+        "mimeType": "text/plain",
+        "modelRole": "author-content"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/components/05-HTML 程序.view.js",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fcomponents%2F05-HTML%20%E7%A8%8B%E5%BA%8F.view.js",
+        "digest": "67faa5603a78873f34b594217e08b6f760b09f753f02e8668ba21334b6a13e9e",
+        "byteLength": 155,
+        "mimeType": "text/plain",
+        "modelRole": "standard-runtime"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/components/05-HTML 程序.dependencies/implementation.view.js",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fcomponents%2F05-HTML%20%E7%A8%8B%E5%BA%8F.dependencies%2Fimplementation.view.js",
+        "digest": "72acf01d0ec6fe503e8467eb8e2a50bec54568714d7f8c4874238830f1b1ae9b",
+        "byteLength": 902674,
+        "mimeType": "text/plain",
+        "modelRole": "standard-runtime"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/pages/02-方案比较.json",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fpages%2F02-%E6%96%B9%E6%A1%88%E6%AF%94%E8%BE%83.json",
+        "digest": "b136e40d5046ba601809ba88f04fbc32454959af8b4441e35c9fcd9cf0f7ea7a",
+        "byteLength": 1438,
+        "mimeType": "text/plain",
+        "modelRole": "author-content"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/pages/02-方案比较/01-HTML 程序.content.html",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fpages%2F02-%E6%96%B9%E6%A1%88%E6%AF%94%E8%BE%83%2F01-HTML%20%E7%A8%8B%E5%BA%8F.content.html",
+        "digest": "3cfd51c28135d26ee7814fa47ef7306047e6fcb45a4f24e4d23557117a0658d5",
+        "byteLength": 4799,
+        "mimeType": "text/plain",
+        "modelRole": "author-content"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/pages/02-方案比较/01-HTML 程序.data.json",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fpages%2F02-%E6%96%B9%E6%A1%88%E6%AF%94%E8%BE%83%2F01-HTML%20%E7%A8%8B%E5%BA%8F.data.json",
+        "digest": "c659e6ad5d1661aff5a3cd59e02d143f625e6615bf375d3da18aa0b603f18609",
+        "byteLength": 4915,
+        "mimeType": "text/plain",
+        "modelRole": "author-content"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/pages/02-方案比较/01-HTML 程序.style.json",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fpages%2F02-%E6%96%B9%E6%A1%88%E6%AF%94%E8%BE%83%2F01-HTML%20%E7%A8%8B%E5%BA%8F.style.json",
+        "digest": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+        "byteLength": 2,
+        "mimeType": "text/plain",
+        "modelRole": "author-content"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/pages/02-方案比较/01-HTML 程序.view.js",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fpages%2F02-%E6%96%B9%E6%A1%88%E6%AF%94%E8%BE%83%2F01-HTML%20%E7%A8%8B%E5%BA%8F.view.js",
+        "digest": "67faa5603a78873f34b594217e08b6f760b09f753f02e8668ba21334b6a13e9e",
+        "byteLength": 155,
+        "mimeType": "text/plain",
+        "modelRole": "standard-runtime"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/pages/02-方案比较/01-HTML 程序.dependencies/implementation.view.js",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fpages%2F02-%E6%96%B9%E6%A1%88%E6%AF%94%E8%BE%83%2F01-HTML%20%E7%A8%8B%E5%BA%8F.dependencies%2Fimplementation.view.js",
+        "digest": "72acf01d0ec6fe503e8467eb8e2a50bec54568714d7f8c4874238830f1b1ae9b",
+        "byteLength": 902674,
+        "mimeType": "text/plain",
+        "modelRole": "standard-runtime"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/pages/02-方案比较/02-文字.data.json",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fpages%2F02-%E6%96%B9%E6%A1%88%E6%AF%94%E8%BE%83%2F02-%E6%96%87%E5%AD%97.data.json",
+        "digest": "15e67c65b2a30dc427c31b0a2ccbac1e72af92c4008b38f2d794ee544f945e7b",
+        "byteLength": 819,
+        "mimeType": "text/plain",
+        "modelRole": "author-content"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/pages/02-方案比较/02-文字.style.json",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fpages%2F02-%E6%96%B9%E6%A1%88%E6%AF%94%E8%BE%83%2F02-%E6%96%87%E5%AD%97.style.json",
+        "digest": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+        "byteLength": 2,
+        "mimeType": "text/plain",
+        "modelRole": "author-content"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/pages/02-方案比较/02-文字.view.js",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fpages%2F02-%E6%96%B9%E6%A1%88%E6%AF%94%E8%BE%83%2F02-%E6%96%87%E5%AD%97.view.js",
+        "digest": "67faa5603a78873f34b594217e08b6f760b09f753f02e8668ba21334b6a13e9e",
+        "byteLength": 155,
+        "mimeType": "text/plain",
+        "modelRole": "standard-runtime"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/pages/02-方案比较/02-文字.dependencies/implementation.view.js",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fpages%2F02-%E6%96%B9%E6%A1%88%E6%AF%94%E8%BE%83%2F02-%E6%96%87%E5%AD%97.dependencies%2Fimplementation.view.js",
+        "digest": "5f981940772742c0a111906fb55f832ed8dbd310f76967dd24ff2867a9df3d1d",
+        "byteLength": 1074192,
+        "mimeType": "text/plain",
+        "modelRole": "standard-runtime"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/components/02-Web 内容.definition.json",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fcomponents%2F02-Web%20%E5%86%85%E5%AE%B9.definition.json",
+        "digest": "dfdd40f1c2de3aecaa3a5736a2d52977455d7a4e364e660c5fb9d4daf0d64e20",
+        "byteLength": 371,
+        "mimeType": "text/plain",
+        "modelRole": "author-content"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/components/02-Web 内容.view.js",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fcomponents%2F02-Web%20%E5%86%85%E5%AE%B9.view.js",
+        "digest": "67faa5603a78873f34b594217e08b6f760b09f753f02e8668ba21334b6a13e9e",
+        "byteLength": 155,
+        "mimeType": "text/plain",
+        "modelRole": "standard-runtime"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/components/02-Web 内容.dependencies/implementation.view.js",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fcomponents%2F02-Web%20%E5%86%85%E5%AE%B9.dependencies%2Fimplementation.view.js",
+        "digest": "72acf01d0ec6fe503e8467eb8e2a50bec54568714d7f8c4874238830f1b1ae9b",
+        "byteLength": 902674,
+        "mimeType": "text/plain",
+        "modelRole": "standard-runtime"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/components/03-编组.definition.json",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fcomponents%2F03-%E7%BC%96%E7%BB%84.definition.json",
+        "digest": "425896d6cdbc9971de15ae8cc4ac34b8d36ac87ae27bb2c9915863599954e4c2",
+        "byteLength": 44,
+        "mimeType": "text/plain",
+        "modelRole": "author-content"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/components/03-编组.view.js",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fcomponents%2F03-%E7%BC%96%E7%BB%84.view.js",
+        "digest": "67faa5603a78873f34b594217e08b6f760b09f753f02e8668ba21334b6a13e9e",
+        "byteLength": 155,
+        "mimeType": "text/plain",
+        "modelRole": "standard-runtime"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/components/03-编组.dependencies/implementation.view.js",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fcomponents%2F03-%E7%BC%96%E7%BB%84.dependencies%2Fimplementation.view.js",
+        "digest": "742dd87e5248e30aba183d0dbf0d752b827d6d7b76edf4e3202f083a5d26b9b4",
+        "byteLength": 153,
+        "mimeType": "text/plain",
+        "modelRole": "standard-runtime"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/components/06-形状.definition.json",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fcomponents%2F06-%E5%BD%A2%E7%8A%B6.definition.json",
+        "digest": "5e31301aedceaed8b55565f7b1060ed4efdfe568f530e8539d11752d91442214",
+        "byteLength": 62,
+        "mimeType": "text/plain",
+        "modelRole": "author-content"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/components/06-形状.view.js",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fcomponents%2F06-%E5%BD%A2%E7%8A%B6.view.js",
+        "digest": "67faa5603a78873f34b594217e08b6f760b09f753f02e8668ba21334b6a13e9e",
+        "byteLength": 155,
+        "mimeType": "text/plain",
+        "modelRole": "standard-runtime"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/components/06-形状.dependencies/implementation.view.js",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fcomponents%2F06-%E5%BD%A2%E7%8A%B6.dependencies%2Fimplementation.view.js",
+        "digest": "e665020f204c6ff1474aa9f5e4245d4fcb6201b05f32776ad2459479c1d6ab2f",
+        "byteLength": 523933,
+        "mimeType": "text/plain",
+        "modelRole": "standard-runtime"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/pages/03-我的建议.json",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fpages%2F03-%E6%88%91%E7%9A%84%E5%BB%BA%E8%AE%AE.json",
+        "digest": "8f87868e673f983ec70451d44a8cbd81f961250c21b9d560ccfff778b41ce99d",
+        "byteLength": 506,
+        "mimeType": "text/plain",
+        "modelRole": "author-content"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组.data.json",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fpages%2F03-%E6%88%91%E7%9A%84%E5%BB%BA%E8%AE%AE%2F01-%E7%BC%96%E7%BB%84.data.json",
+        "digest": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+        "byteLength": 2,
+        "mimeType": "text/plain",
+        "modelRole": "author-content"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组.style.json",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fpages%2F03-%E6%88%91%E7%9A%84%E5%BB%BA%E8%AE%AE%2F01-%E7%BC%96%E7%BB%84.style.json",
+        "digest": "ecdab1095cf29b817f564f4edb22d0a0e06115b28abfa2d03fa1517b4e7905e3",
+        "byteLength": 11283,
+        "mimeType": "text/plain",
+        "modelRole": "author-content"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组.view.js",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fpages%2F03-%E6%88%91%E7%9A%84%E5%BB%BA%E8%AE%AE%2F01-%E7%BC%96%E7%BB%84.view.js",
+        "digest": "67faa5603a78873f34b594217e08b6f760b09f753f02e8668ba21334b6a13e9e",
+        "byteLength": 155,
+        "mimeType": "text/plain",
+        "modelRole": "standard-runtime"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组.dependencies/implementation.view.js",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fpages%2F03-%E6%88%91%E7%9A%84%E5%BB%BA%E8%AE%AE%2F01-%E7%BC%96%E7%BB%84.dependencies%2Fimplementation.view.js",
+        "digest": "742dd87e5248e30aba183d0dbf0d752b827d6d7b76edf4e3202f083a5d26b9b4",
+        "byteLength": 153,
+        "mimeType": "text/plain",
+        "modelRole": "standard-runtime"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组.data.json",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fpages%2F03-%E6%88%91%E7%9A%84%E5%BB%BA%E8%AE%AE%2F01-%E7%BC%96%E7%BB%84%2F01-%E7%BC%96%E7%BB%84.data.json",
+        "digest": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+        "byteLength": 2,
+        "mimeType": "text/plain",
+        "modelRole": "author-content"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组.style.json",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fpages%2F03-%E6%88%91%E7%9A%84%E5%BB%BA%E8%AE%AE%2F01-%E7%BC%96%E7%BB%84%2F01-%E7%BC%96%E7%BB%84.style.json",
+        "digest": "4cb9818fdffa78a59f92165ad60cedb21d925cb57d3098438af1991a666fe6d2",
+        "byteLength": 1487,
+        "mimeType": "text/plain",
+        "modelRole": "author-content"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组.view.js",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fpages%2F03-%E6%88%91%E7%9A%84%E5%BB%BA%E8%AE%AE%2F01-%E7%BC%96%E7%BB%84%2F01-%E7%BC%96%E7%BB%84.view.js",
+        "digest": "67faa5603a78873f34b594217e08b6f760b09f753f02e8668ba21334b6a13e9e",
+        "byteLength": 155,
+        "mimeType": "text/plain",
+        "modelRole": "standard-runtime"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组.dependencies/implementation.view.js",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fpages%2F03-%E6%88%91%E7%9A%84%E5%BB%BA%E8%AE%AE%2F01-%E7%BC%96%E7%BB%84%2F01-%E7%BC%96%E7%BB%84.dependencies%2Fimplementation.view.js",
+        "digest": "742dd87e5248e30aba183d0dbf0d752b827d6d7b76edf4e3202f083a5d26b9b4",
+        "byteLength": 153,
+        "mimeType": "text/plain",
+        "modelRole": "standard-runtime"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/01-形状.data.json",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fpages%2F03-%E6%88%91%E7%9A%84%E5%BB%BA%E8%AE%AE%2F01-%E7%BC%96%E7%BB%84%2F01-%E7%BC%96%E7%BB%84%2F01-%E5%BD%A2%E7%8A%B6.data.json",
+        "digest": "accaa25368a0838104e01a93c0b2a51124f527efec033be5ef7ee84d945278e5",
+        "byteLength": 296,
+        "mimeType": "text/plain",
+        "modelRole": "author-content"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/01-形状.style.json",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fpages%2F03-%E6%88%91%E7%9A%84%E5%BB%BA%E8%AE%AE%2F01-%E7%BC%96%E7%BB%84%2F01-%E7%BC%96%E7%BB%84%2F01-%E5%BD%A2%E7%8A%B6.style.json",
+        "digest": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+        "byteLength": 2,
+        "mimeType": "text/plain",
+        "modelRole": "author-content"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/01-形状.view.js",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fpages%2F03-%E6%88%91%E7%9A%84%E5%BB%BA%E8%AE%AE%2F01-%E7%BC%96%E7%BB%84%2F01-%E7%BC%96%E7%BB%84%2F01-%E5%BD%A2%E7%8A%B6.view.js",
+        "digest": "67faa5603a78873f34b594217e08b6f760b09f753f02e8668ba21334b6a13e9e",
+        "byteLength": 155,
+        "mimeType": "text/plain",
+        "modelRole": "standard-runtime"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/01-形状.dependencies/implementation.view.js",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fpages%2F03-%E6%88%91%E7%9A%84%E5%BB%BA%E8%AE%AE%2F01-%E7%BC%96%E7%BB%84%2F01-%E7%BC%96%E7%BB%84%2F01-%E5%BD%A2%E7%8A%B6.dependencies%2Fimplementation.view.js",
+        "digest": "e665020f204c6ff1474aa9f5e4245d4fcb6201b05f32776ad2459479c1d6ab2f",
+        "byteLength": 523933,
+        "mimeType": "text/plain",
+        "modelRole": "standard-runtime"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/02-文字.data.json",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fpages%2F03-%E6%88%91%E7%9A%84%E5%BB%BA%E8%AE%AE%2F01-%E7%BC%96%E7%BB%84%2F01-%E7%BC%96%E7%BB%84%2F02-%E6%96%87%E5%AD%97.data.json",
+        "digest": "502be69e5b6d37475eca3731e202e52c39e3d78adfe60cee4235a3ff844fd34b",
+        "byteLength": 828,
+        "mimeType": "text/plain",
+        "modelRole": "author-content"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/02-文字.style.json",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fpages%2F03-%E6%88%91%E7%9A%84%E5%BB%BA%E8%AE%AE%2F01-%E7%BC%96%E7%BB%84%2F01-%E7%BC%96%E7%BB%84%2F02-%E6%96%87%E5%AD%97.style.json",
+        "digest": "347d4aa5bc9d57ecd413adbb2d941ca5fa540ac1cc1d4c607c61aada35cd452e",
+        "byteLength": 1918,
+        "mimeType": "text/plain",
+        "modelRole": "author-content"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/02-文字.view.js",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fpages%2F03-%E6%88%91%E7%9A%84%E5%BB%BA%E8%AE%AE%2F01-%E7%BC%96%E7%BB%84%2F01-%E7%BC%96%E7%BB%84%2F02-%E6%96%87%E5%AD%97.view.js",
+        "digest": "67faa5603a78873f34b594217e08b6f760b09f753f02e8668ba21334b6a13e9e",
+        "byteLength": 155,
+        "mimeType": "text/plain",
+        "modelRole": "standard-runtime"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/02-文字.dependencies/implementation.view.js",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fpages%2F03-%E6%88%91%E7%9A%84%E5%BB%BA%E8%AE%AE%2F01-%E7%BC%96%E7%BB%84%2F01-%E7%BC%96%E7%BB%84%2F02-%E6%96%87%E5%AD%97.dependencies%2Fimplementation.view.js",
+        "digest": "5f981940772742c0a111906fb55f832ed8dbd310f76967dd24ff2867a9df3d1d",
+        "byteLength": 1074192,
+        "mimeType": "text/plain",
+        "modelRole": "standard-runtime"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/03-文字.data.json",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fpages%2F03-%E6%88%91%E7%9A%84%E5%BB%BA%E8%AE%AE%2F01-%E7%BC%96%E7%BB%84%2F01-%E7%BC%96%E7%BB%84%2F03-%E6%96%87%E5%AD%97.data.json",
+        "digest": "1b730e82819c909444512ce3772e8992e5eede89967e6e279c95bcf54ae68e57",
+        "byteLength": 1066,
+        "mimeType": "text/plain",
+        "modelRole": "author-content"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/03-文字.style.json",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fpages%2F03-%E6%88%91%E7%9A%84%E5%BB%BA%E8%AE%AE%2F01-%E7%BC%96%E7%BB%84%2F01-%E7%BC%96%E7%BB%84%2F03-%E6%96%87%E5%AD%97.style.json",
+        "digest": "5d5f0b3f3b9253280dd99cfd7642ed1b7ff5534f73234b32b07583fa9e9c837b",
+        "byteLength": 1900,
+        "mimeType": "text/plain",
+        "modelRole": "author-content"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/03-文字.view.js",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fpages%2F03-%E6%88%91%E7%9A%84%E5%BB%BA%E8%AE%AE%2F01-%E7%BC%96%E7%BB%84%2F01-%E7%BC%96%E7%BB%84%2F03-%E6%96%87%E5%AD%97.view.js",
+        "digest": "67faa5603a78873f34b594217e08b6f760b09f753f02e8668ba21334b6a13e9e",
+        "byteLength": 155,
+        "mimeType": "text/plain",
+        "modelRole": "standard-runtime"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/03-文字.dependencies/implementation.view.js",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fpages%2F03-%E6%88%91%E7%9A%84%E5%BB%BA%E8%AE%AE%2F01-%E7%BC%96%E7%BB%84%2F01-%E7%BC%96%E7%BB%84%2F03-%E6%96%87%E5%AD%97.dependencies%2Fimplementation.view.js",
+        "digest": "5f981940772742c0a111906fb55f832ed8dbd310f76967dd24ff2867a9df3d1d",
+        "byteLength": 1074192,
+        "mimeType": "text/plain",
+        "modelRole": "standard-runtime"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/04-文字.data.json",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fpages%2F03-%E6%88%91%E7%9A%84%E5%BB%BA%E8%AE%AE%2F01-%E7%BC%96%E7%BB%84%2F01-%E7%BC%96%E7%BB%84%2F04-%E6%96%87%E5%AD%97.data.json",
+        "digest": "c30f0b46fdae1ce8a21af49d960d619f19a2f3e2238f988c3830fae38e1555ad",
+        "byteLength": 1074,
+        "mimeType": "text/plain",
+        "modelRole": "author-content"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/04-文字.style.json",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fpages%2F03-%E6%88%91%E7%9A%84%E5%BB%BA%E8%AE%AE%2F01-%E7%BC%96%E7%BB%84%2F01-%E7%BC%96%E7%BB%84%2F04-%E6%96%87%E5%AD%97.style.json",
+        "digest": "9d00d3e364afd68f725d67eb07aedce796fd7e710549d628d50276b7f5a8b6d6",
+        "byteLength": 1896,
+        "mimeType": "text/plain",
+        "modelRole": "author-content"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/04-文字.view.js",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fpages%2F03-%E6%88%91%E7%9A%84%E5%BB%BA%E8%AE%AE%2F01-%E7%BC%96%E7%BB%84%2F01-%E7%BC%96%E7%BB%84%2F04-%E6%96%87%E5%AD%97.view.js",
+        "digest": "67faa5603a78873f34b594217e08b6f760b09f753f02e8668ba21334b6a13e9e",
+        "byteLength": 155,
+        "mimeType": "text/plain",
+        "modelRole": "standard-runtime"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/04-文字.dependencies/implementation.view.js",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fpages%2F03-%E6%88%91%E7%9A%84%E5%BB%BA%E8%AE%AE%2F01-%E7%BC%96%E7%BB%84%2F01-%E7%BC%96%E7%BB%84%2F04-%E6%96%87%E5%AD%97.dependencies%2Fimplementation.view.js",
+        "digest": "5f981940772742c0a111906fb55f832ed8dbd310f76967dd24ff2867a9df3d1d",
+        "byteLength": 1074192,
+        "mimeType": "text/plain",
+        "modelRole": "standard-runtime"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/05-文字.data.json",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fpages%2F03-%E6%88%91%E7%9A%84%E5%BB%BA%E8%AE%AE%2F01-%E7%BC%96%E7%BB%84%2F01-%E7%BC%96%E7%BB%84%2F05-%E6%96%87%E5%AD%97.data.json",
+        "digest": "87dc7dccce5e0412e0878b2be4434f349634499b3361b9854b72fe2869ff8ac5",
+        "byteLength": 1111,
+        "mimeType": "text/plain",
+        "modelRole": "author-content"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/05-文字.style.json",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fpages%2F03-%E6%88%91%E7%9A%84%E5%BB%BA%E8%AE%AE%2F01-%E7%BC%96%E7%BB%84%2F01-%E7%BC%96%E7%BB%84%2F05-%E6%96%87%E5%AD%97.style.json",
+        "digest": "c540c18bc0f82e05c1f7083bede9da70f7ef55ba4d59dacccd40e299bbcce687",
+        "byteLength": 1900,
+        "mimeType": "text/plain",
+        "modelRole": "author-content"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/05-文字.view.js",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fpages%2F03-%E6%88%91%E7%9A%84%E5%BB%BA%E8%AE%AE%2F01-%E7%BC%96%E7%BB%84%2F01-%E7%BC%96%E7%BB%84%2F05-%E6%96%87%E5%AD%97.view.js",
+        "digest": "67faa5603a78873f34b594217e08b6f760b09f753f02e8668ba21334b6a13e9e",
+        "byteLength": 155,
+        "mimeType": "text/plain",
+        "modelRole": "standard-runtime"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/05-文字.dependencies/implementation.view.js",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fpages%2F03-%E6%88%91%E7%9A%84%E5%BB%BA%E8%AE%AE%2F01-%E7%BC%96%E7%BB%84%2F01-%E7%BC%96%E7%BB%84%2F05-%E6%96%87%E5%AD%97.dependencies%2Fimplementation.view.js",
+        "digest": "5f981940772742c0a111906fb55f832ed8dbd310f76967dd24ff2867a9df3d1d",
+        "byteLength": 1074192,
+        "mimeType": "text/plain",
+        "modelRole": "standard-runtime"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/06-编组.data.json",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fpages%2F03-%E6%88%91%E7%9A%84%E5%BB%BA%E8%AE%AE%2F01-%E7%BC%96%E7%BB%84%2F01-%E7%BC%96%E7%BB%84%2F06-%E7%BC%96%E7%BB%84.data.json",
+        "digest": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+        "byteLength": 2,
+        "mimeType": "text/plain",
+        "modelRole": "author-content"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/06-编组.style.json",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fpages%2F03-%E6%88%91%E7%9A%84%E5%BB%BA%E8%AE%AE%2F01-%E7%BC%96%E7%BB%84%2F01-%E7%BC%96%E7%BB%84%2F06-%E7%BC%96%E7%BB%84.style.json",
+        "digest": "dc00990439b2dd2201d36e83c7c9bb901e0d8e99d1fdb0bb4314a0254e945082",
+        "byteLength": 1484,
+        "mimeType": "text/plain",
+        "modelRole": "author-content"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/06-编组.view.js",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fpages%2F03-%E6%88%91%E7%9A%84%E5%BB%BA%E8%AE%AE%2F01-%E7%BC%96%E7%BB%84%2F01-%E7%BC%96%E7%BB%84%2F06-%E7%BC%96%E7%BB%84.view.js",
+        "digest": "67faa5603a78873f34b594217e08b6f760b09f753f02e8668ba21334b6a13e9e",
+        "byteLength": 155,
+        "mimeType": "text/plain",
+        "modelRole": "standard-runtime"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/06-编组.dependencies/implementation.view.js",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fpages%2F03-%E6%88%91%E7%9A%84%E5%BB%BA%E8%AE%AE%2F01-%E7%BC%96%E7%BB%84%2F01-%E7%BC%96%E7%BB%84%2F06-%E7%BC%96%E7%BB%84.dependencies%2Fimplementation.view.js",
+        "digest": "742dd87e5248e30aba183d0dbf0d752b827d6d7b76edf4e3202f083a5d26b9b4",
+        "byteLength": 153,
+        "mimeType": "text/plain",
+        "modelRole": "standard-runtime"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/06-编组/01-编组.data.json",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fpages%2F03-%E6%88%91%E7%9A%84%E5%BB%BA%E8%AE%AE%2F01-%E7%BC%96%E7%BB%84%2F01-%E7%BC%96%E7%BB%84%2F06-%E7%BC%96%E7%BB%84%2F01-%E7%BC%96%E7%BB%84.data.json",
+        "digest": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+        "byteLength": 2,
+        "mimeType": "text/plain",
+        "modelRole": "author-content"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/06-编组/01-编组.style.json",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fpages%2F03-%E6%88%91%E7%9A%84%E5%BB%BA%E8%AE%AE%2F01-%E7%BC%96%E7%BB%84%2F01-%E7%BC%96%E7%BB%84%2F06-%E7%BC%96%E7%BB%84%2F01-%E7%BC%96%E7%BB%84.style.json",
+        "digest": "61e0ec08eee4e0cb6c3491ae3beceab3d50acd4fbc02e8e127822b637a3333eb",
+        "byteLength": 1488,
+        "mimeType": "text/plain",
+        "modelRole": "author-content"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/06-编组/01-编组.view.js",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fpages%2F03-%E6%88%91%E7%9A%84%E5%BB%BA%E8%AE%AE%2F01-%E7%BC%96%E7%BB%84%2F01-%E7%BC%96%E7%BB%84%2F06-%E7%BC%96%E7%BB%84%2F01-%E7%BC%96%E7%BB%84.view.js",
+        "digest": "67faa5603a78873f34b594217e08b6f760b09f753f02e8668ba21334b6a13e9e",
+        "byteLength": 155,
+        "mimeType": "text/plain",
+        "modelRole": "standard-runtime"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/06-编组/01-编组.dependencies/implementation.view.js",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fpages%2F03-%E6%88%91%E7%9A%84%E5%BB%BA%E8%AE%AE%2F01-%E7%BC%96%E7%BB%84%2F01-%E7%BC%96%E7%BB%84%2F06-%E7%BC%96%E7%BB%84%2F01-%E7%BC%96%E7%BB%84.dependencies%2Fimplementation.view.js",
+        "digest": "742dd87e5248e30aba183d0dbf0d752b827d6d7b76edf4e3202f083a5d26b9b4",
+        "byteLength": 153,
+        "mimeType": "text/plain",
+        "modelRole": "standard-runtime"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/06-编组/01-编组/01-形状.data.json",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fpages%2F03-%E6%88%91%E7%9A%84%E5%BB%BA%E8%AE%AE%2F01-%E7%BC%96%E7%BB%84%2F01-%E7%BC%96%E7%BB%84%2F06-%E7%BC%96%E7%BB%84%2F01-%E7%BC%96%E7%BB%84%2F01-%E5%BD%A2%E7%8A%B6.data.json",
+        "digest": "cf21cfb0a6bb627278044f808ec22e2ede343d0236b2ca0e1bc00c1b9b1e5d6a",
+        "byteLength": 2778,
+        "mimeType": "text/plain",
+        "modelRole": "author-content"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/06-编组/01-编组/01-形状.style.json",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fpages%2F03-%E6%88%91%E7%9A%84%E5%BB%BA%E8%AE%AE%2F01-%E7%BC%96%E7%BB%84%2F01-%E7%BC%96%E7%BB%84%2F06-%E7%BC%96%E7%BB%84%2F01-%E7%BC%96%E7%BB%84%2F01-%E5%BD%A2%E7%8A%B6.style.json",
+        "digest": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+        "byteLength": 2,
+        "mimeType": "text/plain",
+        "modelRole": "author-content"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/06-编组/01-编组/01-形状.view.js",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fpages%2F03-%E6%88%91%E7%9A%84%E5%BB%BA%E8%AE%AE%2F01-%E7%BC%96%E7%BB%84%2F01-%E7%BC%96%E7%BB%84%2F06-%E7%BC%96%E7%BB%84%2F01-%E7%BC%96%E7%BB%84%2F01-%E5%BD%A2%E7%8A%B6.view.js",
+        "digest": "67faa5603a78873f34b594217e08b6f760b09f753f02e8668ba21334b6a13e9e",
+        "byteLength": 155,
+        "mimeType": "text/plain",
+        "modelRole": "standard-runtime"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/06-编组/01-编组/01-形状.dependencies/implementation.view.js",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fpages%2F03-%E6%88%91%E7%9A%84%E5%BB%BA%E8%AE%AE%2F01-%E7%BC%96%E7%BB%84%2F01-%E7%BC%96%E7%BB%84%2F06-%E7%BC%96%E7%BB%84%2F01-%E7%BC%96%E7%BB%84%2F01-%E5%BD%A2%E7%8A%B6.dependencies%2Fimplementation.view.js",
+        "digest": "e665020f204c6ff1474aa9f5e4245d4fcb6201b05f32776ad2459479c1d6ab2f",
+        "byteLength": 523933,
+        "mimeType": "text/plain",
+        "modelRole": "standard-runtime"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/06-编组/01-编组/02-文字.data.json",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fpages%2F03-%E6%88%91%E7%9A%84%E5%BB%BA%E8%AE%AE%2F01-%E7%BC%96%E7%BB%84%2F01-%E7%BC%96%E7%BB%84%2F06-%E7%BC%96%E7%BB%84%2F01-%E7%BC%96%E7%BB%84%2F02-%E6%96%87%E5%AD%97.data.json",
+        "digest": "8e1cd5318d96c16690c83fbd5040a01fd076091e14cda1f8f3f1ee73fb98e962",
+        "byteLength": 1043,
+        "mimeType": "text/plain",
+        "modelRole": "author-content"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/06-编组/01-编组/02-文字.style.json",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fpages%2F03-%E6%88%91%E7%9A%84%E5%BB%BA%E8%AE%AE%2F01-%E7%BC%96%E7%BB%84%2F01-%E7%BC%96%E7%BB%84%2F06-%E7%BC%96%E7%BB%84%2F01-%E7%BC%96%E7%BB%84%2F02-%E6%96%87%E5%AD%97.style.json",
+        "digest": "24b6f497590a2f93fe10bc9df03e4cae4cedf01fc5ed85bed6afd1d4546b3554",
+        "byteLength": 2557,
+        "mimeType": "text/plain",
+        "modelRole": "author-content"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/06-编组/01-编组/02-文字.view.js",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fpages%2F03-%E6%88%91%E7%9A%84%E5%BB%BA%E8%AE%AE%2F01-%E7%BC%96%E7%BB%84%2F01-%E7%BC%96%E7%BB%84%2F06-%E7%BC%96%E7%BB%84%2F01-%E7%BC%96%E7%BB%84%2F02-%E6%96%87%E5%AD%97.view.js",
+        "digest": "67faa5603a78873f34b594217e08b6f760b09f753f02e8668ba21334b6a13e9e",
+        "byteLength": 155,
+        "mimeType": "text/plain",
+        "modelRole": "standard-runtime"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/06-编组/01-编组/02-文字.dependencies/implementation.view.js",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fpages%2F03-%E6%88%91%E7%9A%84%E5%BB%BA%E8%AE%AE%2F01-%E7%BC%96%E7%BB%84%2F01-%E7%BC%96%E7%BB%84%2F06-%E7%BC%96%E7%BB%84%2F01-%E7%BC%96%E7%BB%84%2F02-%E6%96%87%E5%AD%97.dependencies%2Fimplementation.view.js",
+        "digest": "5f981940772742c0a111906fb55f832ed8dbd310f76967dd24ff2867a9df3d1d",
+        "byteLength": 1074192,
+        "mimeType": "text/plain",
+        "modelRole": "standard-runtime"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/06-编组/01-编组/03-文字.data.json",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fpages%2F03-%E6%88%91%E7%9A%84%E5%BB%BA%E8%AE%AE%2F01-%E7%BC%96%E7%BB%84%2F01-%E7%BC%96%E7%BB%84%2F06-%E7%BC%96%E7%BB%84%2F01-%E7%BC%96%E7%BB%84%2F03-%E6%96%87%E5%AD%97.data.json",
+        "digest": "d0875ef70e4683877022558b60130cbc1dca8e5256381a25777bb70083424805",
+        "byteLength": 1056,
+        "mimeType": "text/plain",
+        "modelRole": "author-content"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/06-编组/01-编组/03-文字.style.json",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fpages%2F03-%E6%88%91%E7%9A%84%E5%BB%BA%E8%AE%AE%2F01-%E7%BC%96%E7%BB%84%2F01-%E7%BC%96%E7%BB%84%2F06-%E7%BC%96%E7%BB%84%2F01-%E7%BC%96%E7%BB%84%2F03-%E6%96%87%E5%AD%97.style.json",
+        "digest": "1cad8a8b863c3cc9594bf3021b6ddcead17b4ffab87e7f2639e52748f10decc3",
+        "byteLength": 2545,
+        "mimeType": "text/plain",
+        "modelRole": "author-content"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/06-编组/01-编组/03-文字.view.js",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fpages%2F03-%E6%88%91%E7%9A%84%E5%BB%BA%E8%AE%AE%2F01-%E7%BC%96%E7%BB%84%2F01-%E7%BC%96%E7%BB%84%2F06-%E7%BC%96%E7%BB%84%2F01-%E7%BC%96%E7%BB%84%2F03-%E6%96%87%E5%AD%97.view.js",
+        "digest": "67faa5603a78873f34b594217e08b6f760b09f753f02e8668ba21334b6a13e9e",
+        "byteLength": 155,
+        "mimeType": "text/plain",
+        "modelRole": "standard-runtime"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/06-编组/01-编组/03-文字.dependencies/implementation.view.js",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fpages%2F03-%E6%88%91%E7%9A%84%E5%BB%BA%E8%AE%AE%2F01-%E7%BC%96%E7%BB%84%2F01-%E7%BC%96%E7%BB%84%2F06-%E7%BC%96%E7%BB%84%2F01-%E7%BC%96%E7%BB%84%2F03-%E6%96%87%E5%AD%97.dependencies%2Fimplementation.view.js",
+        "digest": "5f981940772742c0a111906fb55f832ed8dbd310f76967dd24ff2867a9df3d1d",
+        "byteLength": 1074192,
+        "mimeType": "text/plain",
+        "modelRole": "standard-runtime"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/06-编组/01-编组/04-文字.data.json",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fpages%2F03-%E6%88%91%E7%9A%84%E5%BB%BA%E8%AE%AE%2F01-%E7%BC%96%E7%BB%84%2F01-%E7%BC%96%E7%BB%84%2F06-%E7%BC%96%E7%BB%84%2F01-%E7%BC%96%E7%BB%84%2F04-%E6%96%87%E5%AD%97.data.json",
+        "digest": "4b46009ac658c52bc771c6b25a223f42182b32a011a7db5e1c314e72258ce3b6",
+        "byteLength": 1128,
+        "mimeType": "text/plain",
+        "modelRole": "author-content"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/06-编组/01-编组/04-文字.style.json",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fpages%2F03-%E6%88%91%E7%9A%84%E5%BB%BA%E8%AE%AE%2F01-%E7%BC%96%E7%BB%84%2F01-%E7%BC%96%E7%BB%84%2F06-%E7%BC%96%E7%BB%84%2F01-%E7%BC%96%E7%BB%84%2F04-%E6%96%87%E5%AD%97.style.json",
+        "digest": "0923a59e139f0c54a825259af281028db9a8168b16ab0a85556783a5e6705d87",
+        "byteLength": 2557,
+        "mimeType": "text/plain",
+        "modelRole": "author-content"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/06-编组/01-编组/04-文字.view.js",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fpages%2F03-%E6%88%91%E7%9A%84%E5%BB%BA%E8%AE%AE%2F01-%E7%BC%96%E7%BB%84%2F01-%E7%BC%96%E7%BB%84%2F06-%E7%BC%96%E7%BB%84%2F01-%E7%BC%96%E7%BB%84%2F04-%E6%96%87%E5%AD%97.view.js",
+        "digest": "67faa5603a78873f34b594217e08b6f760b09f753f02e8668ba21334b6a13e9e",
+        "byteLength": 155,
+        "mimeType": "text/plain",
+        "modelRole": "standard-runtime"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/06-编组/01-编组/04-文字.dependencies/implementation.view.js",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fpages%2F03-%E6%88%91%E7%9A%84%E5%BB%BA%E8%AE%AE%2F01-%E7%BC%96%E7%BB%84%2F01-%E7%BC%96%E7%BB%84%2F06-%E7%BC%96%E7%BB%84%2F01-%E7%BC%96%E7%BB%84%2F04-%E6%96%87%E5%AD%97.dependencies%2Fimplementation.view.js",
+        "digest": "5f981940772742c0a111906fb55f832ed8dbd310f76967dd24ff2867a9df3d1d",
+        "byteLength": 1074192,
+        "mimeType": "text/plain",
+        "modelRole": "standard-runtime"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/06-编组/02-编组.data.json",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fpages%2F03-%E6%88%91%E7%9A%84%E5%BB%BA%E8%AE%AE%2F01-%E7%BC%96%E7%BB%84%2F01-%E7%BC%96%E7%BB%84%2F06-%E7%BC%96%E7%BB%84%2F02-%E7%BC%96%E7%BB%84.data.json",
+        "digest": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+        "byteLength": 2,
+        "mimeType": "text/plain",
+        "modelRole": "author-content"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/06-编组/02-编组.style.json",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fpages%2F03-%E6%88%91%E7%9A%84%E5%BB%BA%E8%AE%AE%2F01-%E7%BC%96%E7%BB%84%2F01-%E7%BC%96%E7%BB%84%2F06-%E7%BC%96%E7%BB%84%2F02-%E7%BC%96%E7%BB%84.style.json",
+        "digest": "61e0ec08eee4e0cb6c3491ae3beceab3d50acd4fbc02e8e127822b637a3333eb",
+        "byteLength": 1488,
+        "mimeType": "text/plain",
+        "modelRole": "author-content"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/06-编组/02-编组.view.js",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fpages%2F03-%E6%88%91%E7%9A%84%E5%BB%BA%E8%AE%AE%2F01-%E7%BC%96%E7%BB%84%2F01-%E7%BC%96%E7%BB%84%2F06-%E7%BC%96%E7%BB%84%2F02-%E7%BC%96%E7%BB%84.view.js",
+        "digest": "67faa5603a78873f34b594217e08b6f760b09f753f02e8668ba21334b6a13e9e",
+        "byteLength": 155,
+        "mimeType": "text/plain",
+        "modelRole": "standard-runtime"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/06-编组/02-编组.dependencies/implementation.view.js",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fpages%2F03-%E6%88%91%E7%9A%84%E5%BB%BA%E8%AE%AE%2F01-%E7%BC%96%E7%BB%84%2F01-%E7%BC%96%E7%BB%84%2F06-%E7%BC%96%E7%BB%84%2F02-%E7%BC%96%E7%BB%84.dependencies%2Fimplementation.view.js",
+        "digest": "742dd87e5248e30aba183d0dbf0d752b827d6d7b76edf4e3202f083a5d26b9b4",
+        "byteLength": 153,
+        "mimeType": "text/plain",
+        "modelRole": "standard-runtime"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/06-编组/02-编组/01-形状.data.json",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fpages%2F03-%E6%88%91%E7%9A%84%E5%BB%BA%E8%AE%AE%2F01-%E7%BC%96%E7%BB%84%2F01-%E7%BC%96%E7%BB%84%2F06-%E7%BC%96%E7%BB%84%2F02-%E7%BC%96%E7%BB%84%2F01-%E5%BD%A2%E7%8A%B6.data.json",
+        "digest": "cf21cfb0a6bb627278044f808ec22e2ede343d0236b2ca0e1bc00c1b9b1e5d6a",
+        "byteLength": 2778,
+        "mimeType": "text/plain",
+        "modelRole": "author-content"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/06-编组/02-编组/01-形状.style.json",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fpages%2F03-%E6%88%91%E7%9A%84%E5%BB%BA%E8%AE%AE%2F01-%E7%BC%96%E7%BB%84%2F01-%E7%BC%96%E7%BB%84%2F06-%E7%BC%96%E7%BB%84%2F02-%E7%BC%96%E7%BB%84%2F01-%E5%BD%A2%E7%8A%B6.style.json",
+        "digest": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+        "byteLength": 2,
+        "mimeType": "text/plain",
+        "modelRole": "author-content"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/06-编组/02-编组/01-形状.view.js",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fpages%2F03-%E6%88%91%E7%9A%84%E5%BB%BA%E8%AE%AE%2F01-%E7%BC%96%E7%BB%84%2F01-%E7%BC%96%E7%BB%84%2F06-%E7%BC%96%E7%BB%84%2F02-%E7%BC%96%E7%BB%84%2F01-%E5%BD%A2%E7%8A%B6.view.js",
+        "digest": "67faa5603a78873f34b594217e08b6f760b09f753f02e8668ba21334b6a13e9e",
+        "byteLength": 155,
+        "mimeType": "text/plain",
+        "modelRole": "standard-runtime"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/06-编组/02-编组/01-形状.dependencies/implementation.view.js",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fpages%2F03-%E6%88%91%E7%9A%84%E5%BB%BA%E8%AE%AE%2F01-%E7%BC%96%E7%BB%84%2F01-%E7%BC%96%E7%BB%84%2F06-%E7%BC%96%E7%BB%84%2F02-%E7%BC%96%E7%BB%84%2F01-%E5%BD%A2%E7%8A%B6.dependencies%2Fimplementation.view.js",
+        "digest": "e665020f204c6ff1474aa9f5e4245d4fcb6201b05f32776ad2459479c1d6ab2f",
+        "byteLength": 523933,
+        "mimeType": "text/plain",
+        "modelRole": "standard-runtime"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/06-编组/02-编组/02-文字.data.json",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fpages%2F03-%E6%88%91%E7%9A%84%E5%BB%BA%E8%AE%AE%2F01-%E7%BC%96%E7%BB%84%2F01-%E7%BC%96%E7%BB%84%2F06-%E7%BC%96%E7%BB%84%2F02-%E7%BC%96%E7%BB%84%2F02-%E6%96%87%E5%AD%97.data.json",
+        "digest": "83bf74fc54533acc3b590244e1bab1d242cc392ad425b84fdba2580451eb4bd3",
+        "byteLength": 1052,
+        "mimeType": "text/plain",
+        "modelRole": "author-content"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/06-编组/02-编组/02-文字.style.json",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fpages%2F03-%E6%88%91%E7%9A%84%E5%BB%BA%E8%AE%AE%2F01-%E7%BC%96%E7%BB%84%2F01-%E7%BC%96%E7%BB%84%2F06-%E7%BC%96%E7%BB%84%2F02-%E7%BC%96%E7%BB%84%2F02-%E6%96%87%E5%AD%97.style.json",
+        "digest": "24b6f497590a2f93fe10bc9df03e4cae4cedf01fc5ed85bed6afd1d4546b3554",
+        "byteLength": 2557,
+        "mimeType": "text/plain",
+        "modelRole": "author-content"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/06-编组/02-编组/02-文字.view.js",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fpages%2F03-%E6%88%91%E7%9A%84%E5%BB%BA%E8%AE%AE%2F01-%E7%BC%96%E7%BB%84%2F01-%E7%BC%96%E7%BB%84%2F06-%E7%BC%96%E7%BB%84%2F02-%E7%BC%96%E7%BB%84%2F02-%E6%96%87%E5%AD%97.view.js",
+        "digest": "67faa5603a78873f34b594217e08b6f760b09f753f02e8668ba21334b6a13e9e",
+        "byteLength": 155,
+        "mimeType": "text/plain",
+        "modelRole": "standard-runtime"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/06-编组/02-编组/02-文字.dependencies/implementation.view.js",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fpages%2F03-%E6%88%91%E7%9A%84%E5%BB%BA%E8%AE%AE%2F01-%E7%BC%96%E7%BB%84%2F01-%E7%BC%96%E7%BB%84%2F06-%E7%BC%96%E7%BB%84%2F02-%E7%BC%96%E7%BB%84%2F02-%E6%96%87%E5%AD%97.dependencies%2Fimplementation.view.js",
+        "digest": "5f981940772742c0a111906fb55f832ed8dbd310f76967dd24ff2867a9df3d1d",
+        "byteLength": 1074192,
+        "mimeType": "text/plain",
+        "modelRole": "standard-runtime"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/06-编组/02-编组/03-文字.data.json",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fpages%2F03-%E6%88%91%E7%9A%84%E5%BB%BA%E8%AE%AE%2F01-%E7%BC%96%E7%BB%84%2F01-%E7%BC%96%E7%BB%84%2F06-%E7%BC%96%E7%BB%84%2F02-%E7%BC%96%E7%BB%84%2F03-%E6%96%87%E5%AD%97.data.json",
+        "digest": "ae3f09428888e7a8c5d1a5810c1c53a2b20b1063d8179084f82b50a1934bd44d",
+        "byteLength": 1059,
+        "mimeType": "text/plain",
+        "modelRole": "author-content"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/06-编组/02-编组/03-文字.style.json",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fpages%2F03-%E6%88%91%E7%9A%84%E5%BB%BA%E8%AE%AE%2F01-%E7%BC%96%E7%BB%84%2F01-%E7%BC%96%E7%BB%84%2F06-%E7%BC%96%E7%BB%84%2F02-%E7%BC%96%E7%BB%84%2F03-%E6%96%87%E5%AD%97.style.json",
+        "digest": "1cad8a8b863c3cc9594bf3021b6ddcead17b4ffab87e7f2639e52748f10decc3",
+        "byteLength": 2545,
+        "mimeType": "text/plain",
+        "modelRole": "author-content"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/06-编组/02-编组/03-文字.view.js",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fpages%2F03-%E6%88%91%E7%9A%84%E5%BB%BA%E8%AE%AE%2F01-%E7%BC%96%E7%BB%84%2F01-%E7%BC%96%E7%BB%84%2F06-%E7%BC%96%E7%BB%84%2F02-%E7%BC%96%E7%BB%84%2F03-%E6%96%87%E5%AD%97.view.js",
+        "digest": "67faa5603a78873f34b594217e08b6f760b09f753f02e8668ba21334b6a13e9e",
+        "byteLength": 155,
+        "mimeType": "text/plain",
+        "modelRole": "standard-runtime"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/06-编组/02-编组/03-文字.dependencies/implementation.view.js",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fpages%2F03-%E6%88%91%E7%9A%84%E5%BB%BA%E8%AE%AE%2F01-%E7%BC%96%E7%BB%84%2F01-%E7%BC%96%E7%BB%84%2F06-%E7%BC%96%E7%BB%84%2F02-%E7%BC%96%E7%BB%84%2F03-%E6%96%87%E5%AD%97.dependencies%2Fimplementation.view.js",
+        "digest": "5f981940772742c0a111906fb55f832ed8dbd310f76967dd24ff2867a9df3d1d",
+        "byteLength": 1074192,
+        "mimeType": "text/plain",
+        "modelRole": "standard-runtime"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/06-编组/02-编组/04-文字.data.json",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fpages%2F03-%E6%88%91%E7%9A%84%E5%BB%BA%E8%AE%AE%2F01-%E7%BC%96%E7%BB%84%2F01-%E7%BC%96%E7%BB%84%2F06-%E7%BC%96%E7%BB%84%2F02-%E7%BC%96%E7%BB%84%2F04-%E6%96%87%E5%AD%97.data.json",
+        "digest": "c99cc2f2cfd190b4459ba1e937f08a1f2fe32f97506e87eb2d78c550f4f3b67b",
+        "byteLength": 1149,
+        "mimeType": "text/plain",
+        "modelRole": "author-content"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/06-编组/02-编组/04-文字.style.json",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fpages%2F03-%E6%88%91%E7%9A%84%E5%BB%BA%E8%AE%AE%2F01-%E7%BC%96%E7%BB%84%2F01-%E7%BC%96%E7%BB%84%2F06-%E7%BC%96%E7%BB%84%2F02-%E7%BC%96%E7%BB%84%2F04-%E6%96%87%E5%AD%97.style.json",
+        "digest": "0923a59e139f0c54a825259af281028db9a8168b16ab0a85556783a5e6705d87",
+        "byteLength": 2557,
+        "mimeType": "text/plain",
+        "modelRole": "author-content"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/06-编组/02-编组/04-文字.view.js",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fpages%2F03-%E6%88%91%E7%9A%84%E5%BB%BA%E8%AE%AE%2F01-%E7%BC%96%E7%BB%84%2F01-%E7%BC%96%E7%BB%84%2F06-%E7%BC%96%E7%BB%84%2F02-%E7%BC%96%E7%BB%84%2F04-%E6%96%87%E5%AD%97.view.js",
+        "digest": "67faa5603a78873f34b594217e08b6f760b09f753f02e8668ba21334b6a13e9e",
+        "byteLength": 155,
+        "mimeType": "text/plain",
+        "modelRole": "standard-runtime"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/06-编组/02-编组/04-文字.dependencies/implementation.view.js",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fpages%2F03-%E6%88%91%E7%9A%84%E5%BB%BA%E8%AE%AE%2F01-%E7%BC%96%E7%BB%84%2F01-%E7%BC%96%E7%BB%84%2F06-%E7%BC%96%E7%BB%84%2F02-%E7%BC%96%E7%BB%84%2F04-%E6%96%87%E5%AD%97.dependencies%2Fimplementation.view.js",
+        "digest": "5f981940772742c0a111906fb55f832ed8dbd310f76967dd24ff2867a9df3d1d",
+        "byteLength": 1074192,
+        "mimeType": "text/plain",
+        "modelRole": "standard-runtime"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/06-编组/03-编组.data.json",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fpages%2F03-%E6%88%91%E7%9A%84%E5%BB%BA%E8%AE%AE%2F01-%E7%BC%96%E7%BB%84%2F01-%E7%BC%96%E7%BB%84%2F06-%E7%BC%96%E7%BB%84%2F03-%E7%BC%96%E7%BB%84.data.json",
+        "digest": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+        "byteLength": 2,
+        "mimeType": "text/plain",
+        "modelRole": "author-content"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/06-编组/03-编组.style.json",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fpages%2F03-%E6%88%91%E7%9A%84%E5%BB%BA%E8%AE%AE%2F01-%E7%BC%96%E7%BB%84%2F01-%E7%BC%96%E7%BB%84%2F06-%E7%BC%96%E7%BB%84%2F03-%E7%BC%96%E7%BB%84.style.json",
+        "digest": "61e0ec08eee4e0cb6c3491ae3beceab3d50acd4fbc02e8e127822b637a3333eb",
+        "byteLength": 1488,
+        "mimeType": "text/plain",
+        "modelRole": "author-content"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/06-编组/03-编组.view.js",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fpages%2F03-%E6%88%91%E7%9A%84%E5%BB%BA%E8%AE%AE%2F01-%E7%BC%96%E7%BB%84%2F01-%E7%BC%96%E7%BB%84%2F06-%E7%BC%96%E7%BB%84%2F03-%E7%BC%96%E7%BB%84.view.js",
+        "digest": "67faa5603a78873f34b594217e08b6f760b09f753f02e8668ba21334b6a13e9e",
+        "byteLength": 155,
+        "mimeType": "text/plain",
+        "modelRole": "standard-runtime"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/06-编组/03-编组.dependencies/implementation.view.js",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fpages%2F03-%E6%88%91%E7%9A%84%E5%BB%BA%E8%AE%AE%2F01-%E7%BC%96%E7%BB%84%2F01-%E7%BC%96%E7%BB%84%2F06-%E7%BC%96%E7%BB%84%2F03-%E7%BC%96%E7%BB%84.dependencies%2Fimplementation.view.js",
+        "digest": "742dd87e5248e30aba183d0dbf0d752b827d6d7b76edf4e3202f083a5d26b9b4",
+        "byteLength": 153,
+        "mimeType": "text/plain",
+        "modelRole": "standard-runtime"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/06-编组/03-编组/01-形状.data.json",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fpages%2F03-%E6%88%91%E7%9A%84%E5%BB%BA%E8%AE%AE%2F01-%E7%BC%96%E7%BB%84%2F01-%E7%BC%96%E7%BB%84%2F06-%E7%BC%96%E7%BB%84%2F03-%E7%BC%96%E7%BB%84%2F01-%E5%BD%A2%E7%8A%B6.data.json",
+        "digest": "cf21cfb0a6bb627278044f808ec22e2ede343d0236b2ca0e1bc00c1b9b1e5d6a",
+        "byteLength": 2778,
+        "mimeType": "text/plain",
+        "modelRole": "author-content"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/06-编组/03-编组/01-形状.style.json",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fpages%2F03-%E6%88%91%E7%9A%84%E5%BB%BA%E8%AE%AE%2F01-%E7%BC%96%E7%BB%84%2F01-%E7%BC%96%E7%BB%84%2F06-%E7%BC%96%E7%BB%84%2F03-%E7%BC%96%E7%BB%84%2F01-%E5%BD%A2%E7%8A%B6.style.json",
+        "digest": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+        "byteLength": 2,
+        "mimeType": "text/plain",
+        "modelRole": "author-content"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/06-编组/03-编组/01-形状.view.js",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fpages%2F03-%E6%88%91%E7%9A%84%E5%BB%BA%E8%AE%AE%2F01-%E7%BC%96%E7%BB%84%2F01-%E7%BC%96%E7%BB%84%2F06-%E7%BC%96%E7%BB%84%2F03-%E7%BC%96%E7%BB%84%2F01-%E5%BD%A2%E7%8A%B6.view.js",
+        "digest": "67faa5603a78873f34b594217e08b6f760b09f753f02e8668ba21334b6a13e9e",
+        "byteLength": 155,
+        "mimeType": "text/plain",
+        "modelRole": "standard-runtime"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/06-编组/03-编组/01-形状.dependencies/implementation.view.js",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fpages%2F03-%E6%88%91%E7%9A%84%E5%BB%BA%E8%AE%AE%2F01-%E7%BC%96%E7%BB%84%2F01-%E7%BC%96%E7%BB%84%2F06-%E7%BC%96%E7%BB%84%2F03-%E7%BC%96%E7%BB%84%2F01-%E5%BD%A2%E7%8A%B6.dependencies%2Fimplementation.view.js",
+        "digest": "e665020f204c6ff1474aa9f5e4245d4fcb6201b05f32776ad2459479c1d6ab2f",
+        "byteLength": 523933,
+        "mimeType": "text/plain",
+        "modelRole": "standard-runtime"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/06-编组/03-编组/02-文字.data.json",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fpages%2F03-%E6%88%91%E7%9A%84%E5%BB%BA%E8%AE%AE%2F01-%E7%BC%96%E7%BB%84%2F01-%E7%BC%96%E7%BB%84%2F06-%E7%BC%96%E7%BB%84%2F03-%E7%BC%96%E7%BB%84%2F02-%E6%96%87%E5%AD%97.data.json",
+        "digest": "8342b3317fa1126f34c74ec34be7897c265a2523c9da037cb2159832449f5d36",
+        "byteLength": 1043,
+        "mimeType": "text/plain",
+        "modelRole": "author-content"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/06-编组/03-编组/02-文字.style.json",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fpages%2F03-%E6%88%91%E7%9A%84%E5%BB%BA%E8%AE%AE%2F01-%E7%BC%96%E7%BB%84%2F01-%E7%BC%96%E7%BB%84%2F06-%E7%BC%96%E7%BB%84%2F03-%E7%BC%96%E7%BB%84%2F02-%E6%96%87%E5%AD%97.style.json",
+        "digest": "24b6f497590a2f93fe10bc9df03e4cae4cedf01fc5ed85bed6afd1d4546b3554",
+        "byteLength": 2557,
+        "mimeType": "text/plain",
+        "modelRole": "author-content"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/06-编组/03-编组/02-文字.view.js",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fpages%2F03-%E6%88%91%E7%9A%84%E5%BB%BA%E8%AE%AE%2F01-%E7%BC%96%E7%BB%84%2F01-%E7%BC%96%E7%BB%84%2F06-%E7%BC%96%E7%BB%84%2F03-%E7%BC%96%E7%BB%84%2F02-%E6%96%87%E5%AD%97.view.js",
+        "digest": "67faa5603a78873f34b594217e08b6f760b09f753f02e8668ba21334b6a13e9e",
+        "byteLength": 155,
+        "mimeType": "text/plain",
+        "modelRole": "standard-runtime"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/06-编组/03-编组/02-文字.dependencies/implementation.view.js",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fpages%2F03-%E6%88%91%E7%9A%84%E5%BB%BA%E8%AE%AE%2F01-%E7%BC%96%E7%BB%84%2F01-%E7%BC%96%E7%BB%84%2F06-%E7%BC%96%E7%BB%84%2F03-%E7%BC%96%E7%BB%84%2F02-%E6%96%87%E5%AD%97.dependencies%2Fimplementation.view.js",
+        "digest": "5f981940772742c0a111906fb55f832ed8dbd310f76967dd24ff2867a9df3d1d",
+        "byteLength": 1074192,
+        "mimeType": "text/plain",
+        "modelRole": "standard-runtime"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/06-编组/03-编组/03-文字.data.json",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fpages%2F03-%E6%88%91%E7%9A%84%E5%BB%BA%E8%AE%AE%2F01-%E7%BC%96%E7%BB%84%2F01-%E7%BC%96%E7%BB%84%2F06-%E7%BC%96%E7%BB%84%2F03-%E7%BC%96%E7%BB%84%2F03-%E6%96%87%E5%AD%97.data.json",
+        "digest": "0f97aa905c44578d10ef62b8578a4eb7ba68292ea744aaa095a2adf148ffe8da",
+        "byteLength": 1053,
+        "mimeType": "text/plain",
+        "modelRole": "author-content"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/06-编组/03-编组/03-文字.style.json",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fpages%2F03-%E6%88%91%E7%9A%84%E5%BB%BA%E8%AE%AE%2F01-%E7%BC%96%E7%BB%84%2F01-%E7%BC%96%E7%BB%84%2F06-%E7%BC%96%E7%BB%84%2F03-%E7%BC%96%E7%BB%84%2F03-%E6%96%87%E5%AD%97.style.json",
+        "digest": "1cad8a8b863c3cc9594bf3021b6ddcead17b4ffab87e7f2639e52748f10decc3",
+        "byteLength": 2545,
+        "mimeType": "text/plain",
+        "modelRole": "author-content"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/06-编组/03-编组/03-文字.view.js",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fpages%2F03-%E6%88%91%E7%9A%84%E5%BB%BA%E8%AE%AE%2F01-%E7%BC%96%E7%BB%84%2F01-%E7%BC%96%E7%BB%84%2F06-%E7%BC%96%E7%BB%84%2F03-%E7%BC%96%E7%BB%84%2F03-%E6%96%87%E5%AD%97.view.js",
+        "digest": "67faa5603a78873f34b594217e08b6f760b09f753f02e8668ba21334b6a13e9e",
+        "byteLength": 155,
+        "mimeType": "text/plain",
+        "modelRole": "standard-runtime"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/06-编组/03-编组/03-文字.dependencies/implementation.view.js",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fpages%2F03-%E6%88%91%E7%9A%84%E5%BB%BA%E8%AE%AE%2F01-%E7%BC%96%E7%BB%84%2F01-%E7%BC%96%E7%BB%84%2F06-%E7%BC%96%E7%BB%84%2F03-%E7%BC%96%E7%BB%84%2F03-%E6%96%87%E5%AD%97.dependencies%2Fimplementation.view.js",
+        "digest": "5f981940772742c0a111906fb55f832ed8dbd310f76967dd24ff2867a9df3d1d",
+        "byteLength": 1074192,
+        "mimeType": "text/plain",
+        "modelRole": "standard-runtime"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/06-编组/03-编组/04-文字.data.json",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fpages%2F03-%E6%88%91%E7%9A%84%E5%BB%BA%E8%AE%AE%2F01-%E7%BC%96%E7%BB%84%2F01-%E7%BC%96%E7%BB%84%2F06-%E7%BC%96%E7%BB%84%2F03-%E7%BC%96%E7%BB%84%2F04-%E6%96%87%E5%AD%97.data.json",
+        "digest": "219f42b2edd3b89793177ddd0dc546ef2571e6703095becd33131635140931f7",
+        "byteLength": 1129,
+        "mimeType": "text/plain",
+        "modelRole": "author-content"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/06-编组/03-编组/04-文字.style.json",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fpages%2F03-%E6%88%91%E7%9A%84%E5%BB%BA%E8%AE%AE%2F01-%E7%BC%96%E7%BB%84%2F01-%E7%BC%96%E7%BB%84%2F06-%E7%BC%96%E7%BB%84%2F03-%E7%BC%96%E7%BB%84%2F04-%E6%96%87%E5%AD%97.style.json",
+        "digest": "0923a59e139f0c54a825259af281028db9a8168b16ab0a85556783a5e6705d87",
+        "byteLength": 2557,
+        "mimeType": "text/plain",
+        "modelRole": "author-content"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/06-编组/03-编组/04-文字.view.js",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fpages%2F03-%E6%88%91%E7%9A%84%E5%BB%BA%E8%AE%AE%2F01-%E7%BC%96%E7%BB%84%2F01-%E7%BC%96%E7%BB%84%2F06-%E7%BC%96%E7%BB%84%2F03-%E7%BC%96%E7%BB%84%2F04-%E6%96%87%E5%AD%97.view.js",
+        "digest": "67faa5603a78873f34b594217e08b6f760b09f753f02e8668ba21334b6a13e9e",
+        "byteLength": 155,
+        "mimeType": "text/plain",
+        "modelRole": "standard-runtime"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/06-编组/03-编组/04-文字.dependencies/implementation.view.js",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fpages%2F03-%E6%88%91%E7%9A%84%E5%BB%BA%E8%AE%AE%2F01-%E7%BC%96%E7%BB%84%2F01-%E7%BC%96%E7%BB%84%2F06-%E7%BC%96%E7%BB%84%2F03-%E7%BC%96%E7%BB%84%2F04-%E6%96%87%E5%AD%97.dependencies%2Fimplementation.view.js",
+        "digest": "5f981940772742c0a111906fb55f832ed8dbd310f76967dd24ff2867a9df3d1d",
+        "byteLength": 1074192,
+        "mimeType": "text/plain",
+        "modelRole": "standard-runtime"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/07-编组.data.json",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fpages%2F03-%E6%88%91%E7%9A%84%E5%BB%BA%E8%AE%AE%2F01-%E7%BC%96%E7%BB%84%2F01-%E7%BC%96%E7%BB%84%2F07-%E7%BC%96%E7%BB%84.data.json",
+        "digest": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+        "byteLength": 2,
+        "mimeType": "text/plain",
+        "modelRole": "author-content"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/07-编组.style.json",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fpages%2F03-%E6%88%91%E7%9A%84%E5%BB%BA%E8%AE%AE%2F01-%E7%BC%96%E7%BB%84%2F01-%E7%BC%96%E7%BB%84%2F07-%E7%BC%96%E7%BB%84.style.json",
+        "digest": "5a2d6816a10b4b580166a2e35d719ccf22e4b62ca87f68a2cd7ebb01f973548a",
+        "byteLength": 1488,
+        "mimeType": "text/plain",
+        "modelRole": "author-content"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/07-编组.view.js",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fpages%2F03-%E6%88%91%E7%9A%84%E5%BB%BA%E8%AE%AE%2F01-%E7%BC%96%E7%BB%84%2F01-%E7%BC%96%E7%BB%84%2F07-%E7%BC%96%E7%BB%84.view.js",
+        "digest": "67faa5603a78873f34b594217e08b6f760b09f753f02e8668ba21334b6a13e9e",
+        "byteLength": 155,
+        "mimeType": "text/plain",
+        "modelRole": "standard-runtime"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/07-编组.dependencies/implementation.view.js",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fpages%2F03-%E6%88%91%E7%9A%84%E5%BB%BA%E8%AE%AE%2F01-%E7%BC%96%E7%BB%84%2F01-%E7%BC%96%E7%BB%84%2F07-%E7%BC%96%E7%BB%84.dependencies%2Fimplementation.view.js",
+        "digest": "742dd87e5248e30aba183d0dbf0d752b827d6d7b76edf4e3202f083a5d26b9b4",
+        "byteLength": 153,
+        "mimeType": "text/plain",
+        "modelRole": "standard-runtime"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/07-编组/01-形状.data.json",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fpages%2F03-%E6%88%91%E7%9A%84%E5%BB%BA%E8%AE%AE%2F01-%E7%BC%96%E7%BB%84%2F01-%E7%BC%96%E7%BB%84%2F07-%E7%BC%96%E7%BB%84%2F01-%E5%BD%A2%E7%8A%B6.data.json",
+        "digest": "aa972ce07d56b661c3c0abb2092d7000b5355bcb2d09e2c39cbba279ec432fa8",
+        "byteLength": 2784,
+        "mimeType": "text/plain",
+        "modelRole": "author-content"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/07-编组/01-形状.style.json",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fpages%2F03-%E6%88%91%E7%9A%84%E5%BB%BA%E8%AE%AE%2F01-%E7%BC%96%E7%BB%84%2F01-%E7%BC%96%E7%BB%84%2F07-%E7%BC%96%E7%BB%84%2F01-%E5%BD%A2%E7%8A%B6.style.json",
+        "digest": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+        "byteLength": 2,
+        "mimeType": "text/plain",
+        "modelRole": "author-content"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/07-编组/01-形状.view.js",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fpages%2F03-%E6%88%91%E7%9A%84%E5%BB%BA%E8%AE%AE%2F01-%E7%BC%96%E7%BB%84%2F01-%E7%BC%96%E7%BB%84%2F07-%E7%BC%96%E7%BB%84%2F01-%E5%BD%A2%E7%8A%B6.view.js",
+        "digest": "67faa5603a78873f34b594217e08b6f760b09f753f02e8668ba21334b6a13e9e",
+        "byteLength": 155,
+        "mimeType": "text/plain",
+        "modelRole": "standard-runtime"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/07-编组/01-形状.dependencies/implementation.view.js",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fpages%2F03-%E6%88%91%E7%9A%84%E5%BB%BA%E8%AE%AE%2F01-%E7%BC%96%E7%BB%84%2F01-%E7%BC%96%E7%BB%84%2F07-%E7%BC%96%E7%BB%84%2F01-%E5%BD%A2%E7%8A%B6.dependencies%2Fimplementation.view.js",
+        "digest": "e665020f204c6ff1474aa9f5e4245d4fcb6201b05f32776ad2459479c1d6ab2f",
+        "byteLength": 523933,
+        "mimeType": "text/plain",
+        "modelRole": "standard-runtime"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/07-编组/02-文字.data.json",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fpages%2F03-%E6%88%91%E7%9A%84%E5%BB%BA%E8%AE%AE%2F01-%E7%BC%96%E7%BB%84%2F01-%E7%BC%96%E7%BB%84%2F07-%E7%BC%96%E7%BB%84%2F02-%E6%96%87%E5%AD%97.data.json",
+        "digest": "612cc37d9a76c34b3d89e95d9c8126cc34e15614468054cf4a3c3de467d96c53",
+        "byteLength": 1041,
+        "mimeType": "text/plain",
+        "modelRole": "author-content"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/07-编组/02-文字.style.json",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fpages%2F03-%E6%88%91%E7%9A%84%E5%BB%BA%E8%AE%AE%2F01-%E7%BC%96%E7%BB%84%2F01-%E7%BC%96%E7%BB%84%2F07-%E7%BC%96%E7%BB%84%2F02-%E6%96%87%E5%AD%97.style.json",
+        "digest": "3de4236a4d8ea061d4f0a0d171e77682f626bca1f4713157105b9f97074be9db",
+        "byteLength": 2545,
+        "mimeType": "text/plain",
+        "modelRole": "author-content"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/07-编组/02-文字.view.js",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fpages%2F03-%E6%88%91%E7%9A%84%E5%BB%BA%E8%AE%AE%2F01-%E7%BC%96%E7%BB%84%2F01-%E7%BC%96%E7%BB%84%2F07-%E7%BC%96%E7%BB%84%2F02-%E6%96%87%E5%AD%97.view.js",
+        "digest": "67faa5603a78873f34b594217e08b6f760b09f753f02e8668ba21334b6a13e9e",
+        "byteLength": 155,
+        "mimeType": "text/plain",
+        "modelRole": "standard-runtime"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/07-编组/02-文字.dependencies/implementation.view.js",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fpages%2F03-%E6%88%91%E7%9A%84%E5%BB%BA%E8%AE%AE%2F01-%E7%BC%96%E7%BB%84%2F01-%E7%BC%96%E7%BB%84%2F07-%E7%BC%96%E7%BB%84%2F02-%E6%96%87%E5%AD%97.dependencies%2Fimplementation.view.js",
+        "digest": "5f981940772742c0a111906fb55f832ed8dbd310f76967dd24ff2867a9df3d1d",
+        "byteLength": 1074192,
+        "mimeType": "text/plain",
+        "modelRole": "standard-runtime"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/07-编组/03-文字.data.json",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fpages%2F03-%E6%88%91%E7%9A%84%E5%BB%BA%E8%AE%AE%2F01-%E7%BC%96%E7%BB%84%2F01-%E7%BC%96%E7%BB%84%2F07-%E7%BC%96%E7%BB%84%2F03-%E6%96%87%E5%AD%97.data.json",
+        "digest": "12a2e6a83ccf10b75e75b1f1182c90bba568445dfb07c4da1389a8909e6d698a",
+        "byteLength": 1142,
+        "mimeType": "text/plain",
+        "modelRole": "author-content"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/07-编组/03-文字.style.json",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fpages%2F03-%E6%88%91%E7%9A%84%E5%BB%BA%E8%AE%AE%2F01-%E7%BC%96%E7%BB%84%2F01-%E7%BC%96%E7%BB%84%2F07-%E7%BC%96%E7%BB%84%2F03-%E6%96%87%E5%AD%97.style.json",
+        "digest": "54212e5a6e5f0491c7f033792537bd6e8de68345790bd98d90527d5254b6b29b",
+        "byteLength": 2555,
+        "mimeType": "text/plain",
+        "modelRole": "author-content"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/07-编组/03-文字.view.js",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fpages%2F03-%E6%88%91%E7%9A%84%E5%BB%BA%E8%AE%AE%2F01-%E7%BC%96%E7%BB%84%2F01-%E7%BC%96%E7%BB%84%2F07-%E7%BC%96%E7%BB%84%2F03-%E6%96%87%E5%AD%97.view.js",
+        "digest": "67faa5603a78873f34b594217e08b6f760b09f753f02e8668ba21334b6a13e9e",
+        "byteLength": 155,
+        "mimeType": "text/plain",
+        "modelRole": "standard-runtime"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/07-编组/03-文字.dependencies/implementation.view.js",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fpages%2F03-%E6%88%91%E7%9A%84%E5%BB%BA%E8%AE%AE%2F01-%E7%BC%96%E7%BB%84%2F01-%E7%BC%96%E7%BB%84%2F07-%E7%BC%96%E7%BB%84%2F03-%E6%96%87%E5%AD%97.dependencies%2Fimplementation.view.js",
+        "digest": "5f981940772742c0a111906fb55f832ed8dbd310f76967dd24ff2867a9df3d1d",
+        "byteLength": 1074192,
+        "mimeType": "text/plain",
+        "modelRole": "standard-runtime"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/07-编组/04-Web 内容.content.html",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fpages%2F03-%E6%88%91%E7%9A%84%E5%BB%BA%E8%AE%AE%2F01-%E7%BC%96%E7%BB%84%2F01-%E7%BC%96%E7%BB%84%2F07-%E7%BC%96%E7%BB%84%2F04-Web%20%E5%86%85%E5%AE%B9.content.html",
+        "digest": "c9848ce3242beca8f51f4de3887dc0ce7746a4fca0780772c9cd367135d5e5de",
+        "byteLength": 2620,
+        "mimeType": "text/plain",
+        "modelRole": "author-content"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/07-编组/04-Web 内容.data.json",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fpages%2F03-%E6%88%91%E7%9A%84%E5%BB%BA%E8%AE%AE%2F01-%E7%BC%96%E7%BB%84%2F01-%E7%BC%96%E7%BB%84%2F07-%E7%BC%96%E7%BB%84%2F04-Web%20%E5%86%85%E5%AE%B9.data.json",
+        "digest": "d82254caa7c07987c7ee1239b1d65be0962653bfd675db66f84186bffeeca4c3",
+        "byteLength": 4483,
+        "mimeType": "text/plain",
+        "modelRole": "author-content"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/07-编组/04-Web 内容.style.json",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fpages%2F03-%E6%88%91%E7%9A%84%E5%BB%BA%E8%AE%AE%2F01-%E7%BC%96%E7%BB%84%2F01-%E7%BC%96%E7%BB%84%2F07-%E7%BC%96%E7%BB%84%2F04-Web%20%E5%86%85%E5%AE%B9.style.json",
+        "digest": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+        "byteLength": 2,
+        "mimeType": "text/plain",
+        "modelRole": "author-content"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/07-编组/04-Web 内容.view.js",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fpages%2F03-%E6%88%91%E7%9A%84%E5%BB%BA%E8%AE%AE%2F01-%E7%BC%96%E7%BB%84%2F01-%E7%BC%96%E7%BB%84%2F07-%E7%BC%96%E7%BB%84%2F04-Web%20%E5%86%85%E5%AE%B9.view.js",
+        "digest": "67faa5603a78873f34b594217e08b6f760b09f753f02e8668ba21334b6a13e9e",
+        "byteLength": 155,
+        "mimeType": "text/plain",
+        "modelRole": "standard-runtime"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/07-编组/04-Web 内容.dependencies/implementation.view.js",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fpages%2F03-%E6%88%91%E7%9A%84%E5%BB%BA%E8%AE%AE%2F01-%E7%BC%96%E7%BB%84%2F01-%E7%BC%96%E7%BB%84%2F07-%E7%BC%96%E7%BB%84%2F04-Web%20%E5%86%85%E5%AE%B9.dependencies%2Fimplementation.view.js",
+        "digest": "72acf01d0ec6fe503e8467eb8e2a50bec54568714d7f8c4874238830f1b1ae9b",
+        "byteLength": 902674,
+        "mimeType": "text/plain",
+        "modelRole": "standard-runtime"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/08-Web 内容.content.html",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fpages%2F03-%E6%88%91%E7%9A%84%E5%BB%BA%E8%AE%AE%2F01-%E7%BC%96%E7%BB%84%2F01-%E7%BC%96%E7%BB%84%2F08-Web%20%E5%86%85%E5%AE%B9.content.html",
+        "digest": "d7bb3b2b7ee443ef9dd1d4ef1801f473d6984c8b5f634c2cb3fa2ead8c6e400d",
+        "byteLength": 2625,
+        "mimeType": "text/plain",
+        "modelRole": "author-content"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/08-Web 内容.data.json",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fpages%2F03-%E6%88%91%E7%9A%84%E5%BB%BA%E8%AE%AE%2F01-%E7%BC%96%E7%BB%84%2F01-%E7%BC%96%E7%BB%84%2F08-Web%20%E5%86%85%E5%AE%B9.data.json",
+        "digest": "0080aae479af0dbd23ec11b0b315920a0925c50ecec86c450b87a9f2e253a02a",
+        "byteLength": 4480,
+        "mimeType": "text/plain",
+        "modelRole": "author-content"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/08-Web 内容.style.json",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fpages%2F03-%E6%88%91%E7%9A%84%E5%BB%BA%E8%AE%AE%2F01-%E7%BC%96%E7%BB%84%2F01-%E7%BC%96%E7%BB%84%2F08-Web%20%E5%86%85%E5%AE%B9.style.json",
+        "digest": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+        "byteLength": 2,
+        "mimeType": "text/plain",
+        "modelRole": "author-content"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/08-Web 内容.view.js",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fpages%2F03-%E6%88%91%E7%9A%84%E5%BB%BA%E8%AE%AE%2F01-%E7%BC%96%E7%BB%84%2F01-%E7%BC%96%E7%BB%84%2F08-Web%20%E5%86%85%E5%AE%B9.view.js",
+        "digest": "67faa5603a78873f34b594217e08b6f760b09f753f02e8668ba21334b6a13e9e",
+        "byteLength": 155,
+        "mimeType": "text/plain",
+        "modelRole": "standard-runtime"
+      },
+      {
+        "name": "files/4ce6b3d61de98a19719e/pages/03-我的建议/01-编组/01-编组/08-Web 内容.dependencies/implementation.view.js",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@files%2F4ce6b3d61de98a19719e%2Fpages%2F03-%E6%88%91%E7%9A%84%E5%BB%BA%E8%AE%AE%2F01-%E7%BC%96%E7%BB%84%2F01-%E7%BC%96%E7%BB%84%2F08-Web%20%E5%86%85%E5%AE%B9.dependencies%2Fimplementation.view.js",
+        "digest": "72acf01d0ec6fe503e8467eb8e2a50bec54568714d7f8c4874238830f1b1ae9b",
+        "byteLength": 902674,
+        "mimeType": "text/plain",
+        "modelRole": "standard-runtime"
+      },
+      {
+        "name": "evidence/df47d2679c79443769d6.png",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@evidence%2Fdf47d2679c79443769d6.png",
+        "digest": "c222485f705492c1b33e9af9d6299392edb7dabc84cefb79a7cf2d42846d0847",
+        "byteLength": 607410,
+        "mimeType": "image/png",
+        "modelRole": "asset"
+      },
+      {
+        "name": "evidence/df47d2679c79443769d6.json",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@evidence%2Fdf47d2679c79443769d6.json",
+        "digest": "896aeae94427af1808b0bdf978965d653159564579abd050086e58cf59366c0e",
+        "byteLength": 621,
+        "mimeType": "application/json",
+        "modelRole": "author-content"
+      },
+      {
+        "name": "evidence/0b272e0183a32ddec99e.png",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@evidence%2F0b272e0183a32ddec99e.png",
+        "digest": "c827cb4fa16583b8e797e41da43e0c12fcc0b200f07fc11f6509ba9cfff8c084",
+        "byteLength": 604633,
+        "mimeType": "image/png",
+        "modelRole": "asset"
+      },
+      {
+        "name": "evidence/0b272e0183a32ddec99e.json",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@evidence%2F0b272e0183a32ddec99e.json",
+        "digest": "c6adac72c58f96deae2dc1d696ad97380179b75f4d85f6c1b14385033af4e2a4",
+        "byteLength": 2650,
+        "mimeType": "application/json",
+        "modelRole": "author-content"
+      },
+      {
+        "name": "__creation_candidate.json",
+        "source": "delegate-eaf197909bd5e6c7a8669e5b63c7b275b460d0201cc4978627e74021f8f13d1e@__creation_candidate.json",
+        "digest": "1180c77a48101aa3244f7ddcaabbeef2be0014a8b849e158470c40d2057d10de",
+        "byteLength": 55183,
+        "mimeType": "application/json",
+        "modelRole": "author-content"
+      }
+    ]
+  },
+  "review": {
+    "criteria": "第2页必须符合原要求：三方案成本和径流数值正确；默认预算8000元可编辑；选择或预算变化会显示正确成本、径流、减少量、预算状态且超预算不替换；单位/公式和虚构样例声明明确。实际投屏画面需在1280×720清楚易读、操作区易用。只有上述阻断性问题才返修。",
+    "checks": [
+      "content",
+      "visual"
+    ],
+    "maxRepairs": 1
+  },
+  "context": {
+    "task": "完成第2、3页，并使它们互相衔接。各页标题为独立原生可编辑对象。第2页方案比较需给“保留硬地”“改成草地”“铺透水砖”明确可选操作，立即比较该方案一次改造成本及本场雨的地表径流；成本0/6000/9000元，径流900/200/400升。可编辑预算输入默认8000元。选择方案或修改预算后，显示成本、径流、相对现状减少量（900-所选径流）及清晰的预算内/超预算状态；超预算时不得暗中替换方案。写明单位及计算口径。第3页助学生结合径流、预算、用途提出建议，指出草地本例径流更少但不能代替所有通行路面，透水砖成本更高但适合步行通行；提供可输入“我的建议”文本区供课堂记录，不宣布普遍最优方案。数据明确标注为虚构教学样例，非工程测算。整体做成精致清晰桌面投屏中文课件，1280×720可读可用；交互程序完整可编辑，题目/数据显示/建议区均易操作。代表性审核针对第2页内容与真实画面，检查成本、径流、预算输入/反馈/不替换要求及投屏读写可用性。",
+    "design": {
+      "mode": "designed",
+      "summary": "教师以同一场雨为共同基准，引导学生依次经历“看见现状径流 → 操作预算并比较三种改造 → 结合场地用途写建议”。页面之间按第1到第3页顺序推进；比较中的超预算仍保留原选择并显式反馈，末页回到实际校园用途，不设普遍最优结论。",
+      "shared": "初中课堂桌面投屏，16:9、1280×720；中文精致清晰、重点数字醒目、可操作控件易读。所有数据标注为虚构教学样例，不是真实工程测算。每页标题必须是独立原生可编辑文字对象。涉及互动程序必须保留完整可编辑源码；不生成图片、不联网取材。全课三个页面之间依次呈现，每页内容简明，保证教师能带领讨论。"
+    }
+  },
+  "legacy": {
+    "review": {
+      "criteria": "工作单元目标：完成第2、3页，并使它们互相衔接。各页标题为独立原生可编辑对象。第2页方案比较需给“保留硬地”“改成草地”“铺透水砖”明确可选操作，立即比较该方案一次改造成本及本场雨的地表径流；成本0/6000/9000元，径流900/200/400升。可编辑预算输入默认8000元。选择方案或修改预算后，显示成本、径流、相对现状减少量（900-所选径流）及清晰的预算内/超预算状态；超预算时不得暗中替换方案。写明单位及计算口径。第3页助学生结合径流、预算、用途提出建议，指出草地本例径流更少但不能代替所有通行路面，透水砖成本更高但适合步行通行；提供可输入“我的建议”文本区供课堂记录，不宣布普遍最优方案。数据明确标注为虚构教学样例，非工程测算。整体做成精致清晰桌面投屏中文课件，1280×720可读可用；交互程序完整可编辑，题目/数据显示/建议区均易操作。代表性审核针对第2页内容与真实画面，检查成本、径流、预算输入/反馈/不替换要求及投屏读写可用性。\n整体使用约定（designed）：教师以同一场雨为共同基准，引导学生依次经历“看见现状径流 → 操作预算并比较三种改造 → 结合场地用途写建议”。页面之间按第1到第3页顺序推进；比较中的超预算仍保留原选择并显式反馈，末页回到实际校园用途，不设普遍最优结论。\n共同设计约定：初中课堂桌面投屏，16:9、1280×720；中文精致清晰、重点数字醒目、可操作控件易读。所有数据标注为虚构教学样例，不是真实工程测算。每页标题必须是独立原生可编辑文字对象。涉及互动程序必须保留完整可编辑源码；不生成图片、不联网取材。全课三个页面之间依次呈现，每页内容简明，保证教师能带领讨论。\n本项验收条件：第2页必须符合原要求：三方案成本和径流数值正确；默认预算8000元可编辑；选择或预算变化会显示正确成本、径流、减少量、预算状态且超预算不替换；单位/公式和虚构样例声明明确。实际投屏画面需在1280×720清楚易读、操作区易用。只有上述阻断性问题才返修。",
+      "checks": [
+        "content",
+        "visual"
+      ],
+      "maxRepairs": 1
+    },
+    "reply": {
+      "kind": "read",
+      "data": {
+        "kind": "delegation",
+        "jobId": "delegate-d815983fc4f97f32b762b1c5ea2be71369fd48a26b740a0fd2eedce091977fa1",
+        "status": "ready",
+        "terminal": true,
+        "snapshot": {
+          "jobId": "delegate-d815983fc4f97f32b762b1c5ea2be71369fd48a26b740a0fd2eedce091977fa1",
+          "runId": "9d84d700-446b-4255-a0c4-cefbd83ad8f4",
+          "requestDigest": "c99fe324db95129cd8aaba737e39011a26b956ab1cef83f7f576c8d7903fb198",
+          "status": "ready",
+          "terminal": true,
+          "stopped": false,
+          "executionKind": "readonly",
+          "candidateComplete": true,
+          "summary": "{\n  \"candidateId\": \"candidate:25177da121f6e6b0cf662c51fec0701a24a99283d6f040ec60ca8b9285395d29\",\n  \"verdict\": \"unverified\",\n  \"checked\": [\"content\", \"visual\"],\n  \"issues\": [\n    {\n      \"severity\": \"advisory\",\n      \"scope\": \"pages/02-方案比较.json\",\n      \"description\": \"源码列明三方案成本与径流值、默认预算8000元、减少量公式及虚构样例声明；页面截图也清楚呈现预算输入、结果区和预算状态。但未提供选择方案或修改预算后的实际动作回执，因此无法确认交互运行结果。\"\n    },\n    {\n      \"severity\": \"advisory\",\n      \"scope\": \"pages/03-我的建议.json\",\n      \"description\": \"截图呈现建议文本区、草地径流与通行限制、透水砖成本与用途，以及不设普遍最优方案的提示。没有文本区实际输入操作的动作回执，无法确认实际可用性。\"\n    }\n  ]\n}",
+          "reason": "只读子任务已返回候选与原来源；未修改主文档",
+          "artifacts": [
+            {
+              "name": "report.md",
+              "digest": "cba34fd4e44b0a7ffd07034461fbb25b555dd3f34d79f01ccdf0b3acc15958ef",
+              "byteLength": 75383,
+              "source": "delegate-d815983fc4f97f32b762b1c5ea2be71369fd48a26b740a0fd2eedce091977fa1@report.md",
+              "read": {
+                "job": "delegate-d815983fc4f97f32b762b1c5ea2be71369fd48a26b740a0fd2eedce091977fa1",
+                "name": "report.md",
+                "version": "cba34fd4e44b0a7ffd07034461fbb25b555dd3f34d79f01ccdf0b3acc15958ef"
+              }
+            }
+          ],
+          "outputNames": [
+            "report.md"
+          ]
+        }
+      }
+    },
+    "result": {
+      "kind": "read",
+      "data": {
+        "candidateId": "candidate:25177da121f6e6b0cf662c51fec0701a24a99283d6f040ec60ca8b9285395d29",
+        "verdict": "unverified",
+        "checked": [
+          "content",
+          "visual"
+        ],
+        "issues": [
+          {
+            "severity": "advisory",
+            "scope": "pages/02-方案比较.json",
+            "description": "源码列明三方案成本与径流值、默认预算8000元、减少量公式及虚构样例声明；页面截图也清楚呈现预算输入、结果区和预算状态。但未提供选择方案或修改预算后的实际动作回执，因此无法确认交互运行结果。"
+          },
+          {
+            "severity": "advisory",
+            "scope": "pages/03-我的建议.json",
+            "description": "截图呈现建议文本区、草地径流与通行限制、透水砖成本与用途，以及不设普遍最优方案的提示。没有文本区实际输入操作的动作回执，无法确认实际可用性。"
+          }
+        ],
+        "scopeVersions": [
+          {
+            "path": "pages/02-方案比较.json",
+            "version": "sha256:60ecab779dfa69eff7ec5c87a82c0dadfb955736f99c726b7ce3fd1eb13d1e5f"
+          },
+          {
+            "path": "pages/03-我的建议.json",
+            "version": "sha256:37eb8680f8e05ddb2651ab88dc6030db6efb302dfa7c27bea28252d152fe6eda"
+          }
+        ],
+        "next": "stop",
+        "reason": "必要判断没有足够证据；停止并保留未验事实"
+      }
+    }
+  }
+}

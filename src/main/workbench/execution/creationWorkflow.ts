@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import type { CreationCandidate, CreationCandidateEvidence, CreationCandidateFile, CreationCandidateScope,
-  CreationCheckKind, CreationDeliveryUnit, CreationReviewGate, CreationReviewIntent, CreationReviewVerdict,
+  CreationCheckKind, CreationDeliveryUnit, CreationReviewAssessment, CreationReviewContext, CreationReviewGate, CreationReviewIntent, CreationReviewIssue, CreationReviewVerdict,
   CreationWorkflowIntent } from '../../../shared/workbench/creationWorkflow'
 import type { DelegationTarget, PreparedTaskSource } from '../../../shared/workbench/toolPorts'
 import type { ToolResult } from '../../../shared/workbench/tools'
@@ -23,6 +23,7 @@ const readData = (value: unknown): Record<string, unknown> | undefined => {
 }
 function fail(code: string, message: string): never { throw Object.assign(new Error(message), { code }) }
 const requiredChecks = (review: CreationReviewIntent) => [...new Set(review.checks ?? ['content'])] as CreationCheckKind[]
+const allChecks: CreationCheckKind[] = ['content', 'visual', 'interaction']
 const target = (project: string, paths: string[]) => ({ project, path: paths[0]!, ...(paths.length > 1 ? { paths } : {}) })
 
 /** Compile model-chosen units once into the current schema2. No parent production
@@ -47,20 +48,15 @@ export function buildCreationWorkflow(raw: CreationWorkflowIntent): WorkflowDefi
         ...(unit.materials?.length ? { sources: [...unit.materials] } : {}) } })
     const attempts: CreationDeliveryUnit['attempts'] = []
     let producer = id, previousGate: string | undefined
-    // The checker receives the production goal and necessary shared design from
-    // the compiled plan, not a parent-history replay or manually repeated criteria.
-    const review = unit.review ? { ...unit.review, criteria: [
-      `工作单元目标：${unit.task}`, `整体使用约定（${input.design.mode}）：${input.design.summary}`,
-      input.design.shared ? `共同设计约定：${input.design.shared}` : undefined,
-      `本项验收条件：${unit.review.criteria}`,
-    ].filter(Boolean).join('\n') } : undefined
+    const review = unit.review
+    const reviewContext = { task: unit.task, design: input.design } satisfies CreationReviewContext
     for (let attempt = 0; attempt <= (review?.maxRepairs ?? (review ? 1 : 0)); attempt++) {
       const suffix = attempt ? `:repair:${attempt}` : '', candidate = `${id}${suffix}:candidate`
       nodes.push({ id: candidate, label: `${unit.name} · 候选${attempt + 1}`, kind: 'tool', needs: [producer],
         ...(previousGate ? { when: { node: previousGate, path: ['data', 'next'], equals: 'repair' } } : {}),
         call: { name: 'workflow.candidate', input: { project: input.project, producer, production: ref(producer),
           paths: previousGate ? ref(previousGate, ['data', 'repairTarget', 'paths']) : unit.paths,
-          ...(review ? { review } : {}) } } })
+          ...(review ? { review, reviewContext } : {}) } } })
       if (!review) { attempts.push({ candidate }); tails.push(candidate); break }
       const checker = `${id}${suffix}:checker`, gate = `${id}${suffix}:check`
       nodes.push({ id: checker, label: `${unit.name} · 独立判断${attempt + 1}`, kind: 'tool', needs: [candidate],
@@ -103,7 +99,8 @@ export interface CreationCandidateCapturePort {
   }>
   signal?: AbortSignal
 }
-export interface CreationCandidateInput { project: string; paths: string[]; producer: string; production: unknown; review?: CreationReviewIntent }
+export interface CreationCandidateInput { project: string; paths: string[]; producer: string; production: unknown;
+  review?: CreationReviewIntent; reviewContext?: CreationReviewContext }
 
 function validName(name: string): string {
   if (!name || name.includes('\\') || name.includes(':') || name.includes('\0') || name.split('/').some(part => !part || part === '.' || part === '..'))
@@ -212,7 +209,8 @@ export async function captureCreationCandidate(input: CreationCandidateInput, po
     modelRole: source.modelRole ?? (observations.evidence.some(entry => entry.file === source.name) ? 'asset' : 'author-content'),
     digest: digest(source.bytes), byteLength: source.bytes.byteLength }))
   const manifest = JSON.stringify({ schemaVersion: 1, candidateId: id,
-    candidate: { id, producer: input.producer, project: input.project, scopes: prepared.scopes, mechanical, evidence }, files: metadata })
+    candidate: { id, producer: input.producer, project: input.project, scopes: prepared.scopes, mechanical, evidence,
+      ...(input.reviewContext ? { reviewContext: input.reviewContext } : {}) }, files: metadata })
   allSources.push({ source: `creation:${id}`, name: manifestName, mimeType: 'application/json',
     version: 'sha256:' + digest(manifest), bytes: new TextEncoder().encode(manifest) })
   port.signal?.throwIfAborted()
@@ -271,19 +269,26 @@ export function recoverCreationCandidate(manifestBytes: Uint8Array,
  * author material and actual evidence it was asked to judge. Unknown/custom
  * implementation stays visible, never classified by filename conventions. */
 export function creationReviewSources(candidate: CreationCandidate, review: CreationReviewIntent): string[] {
+  creationCandidateValue(candidate)
   const checks = requiredChecks(review), evidence = new Set(candidate.evidence
     .filter(entry => checks.includes(entry.kind)).map(entry => entry.file))
-  return candidate.files.filter(file => file.name === '__creation_candidate.json'
-    || (file.modelRole ?? 'author-content') === 'author-content' || evidence.has(file.name)).map(file => file.source)
+  // This exact root entry is reserved and verified by capture/recovery. Its full
+  // closure table remains in the sealed Job; the goal supplies its review facts.
+  return candidate.files.filter(file => file.name !== '__creation_candidate.json'
+    && ((file.modelRole ?? 'author-content') === 'author-content' || evidence.has(file.name))).map(file => file.source)
 }
 
-export function creationReviewGoal(candidate: CreationCandidate, review: CreationReviewIntent): string {
+export function creationReviewGoal(candidate: CreationCandidate, review: CreationReviewIntent,
+  context: CreationReviewContext | undefined = candidate.reviewContext): string {
+  const checks = requiredChecks(review)
   return '只判断这个冻结候选，不读取父历史，不编辑、不委派、不重复截图或开启返修循环。只报告阻断缺陷与必要建议；风格偏好不算阻断。\n'
-    + JSON.stringify({ candidateId: candidate.id, criteria: review.criteria, checks: requiredChecks(review),
+    + JSON.stringify({ candidateId: candidate.id, ...(context ? { context } : {}), criteria: review.criteria, checks,
+      uncovered: allChecks.filter(check => !checks.includes(check)),
       scopes: candidate.scopes.map(({ path, version }) => ({ path, version })),
-      evidence: candidate.evidence, output: { candidateId: candidate.id, verdict: 'pass | blocking | unverified',
-        checked: requiredChecks(review), issues: [{ severity: 'blocking | advisory', scope: '使用给定path', description: '具体缺陷及影响' }] } })
-    + '\n仅返回完整JSON。只有实际提供的图片可支持visual，只有原动作回执可支持interaction；文字源码不能证明画面或实际操作，缺少证据返回unverified。'
+      evidence: candidate.evidence.filter(entry => checks.includes(entry.kind)),
+      output: { candidateId: candidate.id, assessments: checks.map(check => ({ check, verdict: 'pass | blocking | unverified',
+        issues: [{ severity: 'blocking | advisory', scope: '使用给定path', description: '本维度的具体缺陷及影响' }] })) } })
+    + '\n仅返回完整JSON。context是生产背景，criteria按checks逐项判断；未分配维度保持uncovered，不扩大本次必检范围。content检查内容、实现与绑定，不能宣称实际操作通过；visual只依据实际图片，interaction只依据原动作回执；任一必检维度证据不足须返回该项unverified。'
 }
 
 /** Validate only the original host candidate contract, never arbitrary nested tool content. */
@@ -294,6 +299,13 @@ export function creationCandidateValue(value: unknown): CreationCandidate {
     || !Array.isArray(candidate.scopes) || !candidate.scopes.length || !Array.isArray(candidate.files)
     || !Array.isArray(candidate.evidence) || object(candidate.mechanical)?.status !== 'passed')
     fail('creation-candidate-protocol', '缺少原始完整候选回执')
+  if (candidate.reviewContext !== undefined) {
+    const context = object(candidate.reviewContext), design = object(context?.design)
+    if (!context || typeof context.task !== 'string' || !context.task.trim() || !design
+      || !['designed', 'existing', 'open'].includes(String(design.mode)) || typeof design.summary !== 'string' || !design.summary.trim()
+      || design.shared !== undefined && typeof design.shared !== 'string')
+      fail('creation-candidate-protocol', '原候选的生产背景格式无效')
+  }
   const paths = new Set<string>(), names = new Set<string>(), sources = new Set<string>(), jobs = new Set<string>()
   for (const raw of candidate.files) {
     const file = object(raw)
@@ -339,6 +351,60 @@ function readonlyVerdict(reply: unknown): unknown {
   catch { return fail('creation-review-protocol', '独立检查未返回声明的完整JSON判断；未自动重问') }
 }
 
+function reviewIssues(value: unknown, scopes: ReadonlySet<string>): CreationReviewIssue[] {
+  if (!Array.isArray(value)) fail('creation-review-protocol', '检查问题格式无效')
+  return value.map(issue => {
+    const item = object(issue)
+    if (!item || !['blocking', 'advisory'].includes(String(item.severity)) || !scopes.has(String(item.scope))
+      || typeof item.description !== 'string' || !item.description.trim())
+      fail('creation-review-protocol', '检查问题必须指向本候选的明确范围')
+    return { severity: item.severity, scope: item.scope, description: item.description } as CreationReviewIssue
+  })
+}
+
+function consistentAssessment(verdict: unknown, issues: CreationReviewIssue[]): void {
+  if (!['pass', 'blocking', 'unverified'].includes(String(verdict))) fail('creation-review-protocol', '独立检查判断格式无效')
+  if (verdict === 'pass' && issues.some(issue => issue.severity === 'blocking')
+    || verdict === 'blocking' && !issues.some(issue => issue.severity === 'blocking'))
+    fail('creation-review-protocol', '检查结论与阻断问题不一致')
+}
+
+/** Legacy global results remain authoritative as recorded. New results bind
+ * each verdict to an assigned dimension; unassigned dimensions cannot gate it. */
+function scopedReviewVerdict(parsed: Record<string, unknown>, candidate: CreationCandidate,
+  review: CreationReviewIntent, scopes: ReadonlySet<string>): CreationReviewVerdict {
+  const checks = requiredChecks(review)
+  if (parsed.candidateId !== candidate.id) fail('creation-review-protocol', '独立检查身份无效')
+  if (parsed.assessments === undefined) {
+    if (!Array.isArray(parsed.checked) || parsed.checked.some(check => !allChecks.includes(check as CreationCheckKind)))
+      fail('creation-review-protocol', '独立检查身份或判断格式无效')
+    const issues = reviewIssues(parsed.issues, scopes)
+    consistentAssessment(parsed.verdict, issues)
+    return { candidateId: candidate.id, verdict: parsed.verdict as CreationReviewVerdict['verdict'],
+      checked: parsed.checked as CreationCheckKind[], issues }
+  }
+  if (!Array.isArray(parsed.assessments) || parsed.verdict !== undefined
+    || parsed.checked !== undefined || parsed.issues !== undefined)
+    fail('creation-review-protocol', '逐项检查须使用明确维度判断，不能混入旧总判断')
+  const assigned = new Map<CreationCheckKind, CreationReviewAssessment>()
+  for (const raw of parsed.assessments) {
+    const item = object(raw), check = item?.check as CreationCheckKind
+    if (!item || !allChecks.includes(check)) fail('creation-review-protocol', '独立检查维度无效')
+    if (!checks.includes(check)) continue
+    if (assigned.has(check)) fail('creation-review-protocol', '同一必检维度有重复判断')
+    const issues = reviewIssues(item.issues, scopes)
+    consistentAssessment(item.verdict, issues)
+    assigned.set(check, { check, verdict: item.verdict as CreationReviewAssessment['verdict'], issues })
+  }
+  if (checks.some(check => !assigned.has(check))) fail('creation-review-unverified', '独立检查缺少必检维度的完整判断')
+  const assessments = checks.map(check => assigned.get(check)!)
+  return { candidateId: candidate.id,
+    verdict: assessments.some(item => item.verdict === 'unverified') ? 'unverified'
+      : assessments.some(item => item.verdict === 'blocking') ? 'blocking' : 'pass',
+    checked: checks, issues: assessments.flatMap(item => item.issues), assessments,
+    uncovered: allChecks.filter(check => !checks.includes(check)) }
+}
+
 export interface CreationReviewGateInput { candidate: CreationCandidate; reply: unknown; review: CreationReviewIntent;
   /** Current authorized handle after continuation; the immutable candidate retains its original handle. */
   project?: string
@@ -352,21 +418,11 @@ export function evaluateCreationReview(input: CreationReviewGateInput): ToolResu
   let verdict: CreationReviewVerdict
   try {
     const parsed = object(readonlyVerdict(input.reply))
-    if (!parsed || parsed.candidateId !== candidate.id || !['pass', 'blocking', 'unverified'].includes(String(parsed.verdict))
-      || !Array.isArray(parsed.checked) || parsed.checked.some(check => !['content', 'visual', 'interaction'].includes(String(check)))
-      || !Array.isArray(parsed.issues)) fail('creation-review-protocol', '独立检查身份或判断格式无效')
-    for (const issue of parsed.issues) {
-      const item = object(issue)
-      if (!item || !['blocking', 'advisory'].includes(String(item.severity)) || !scopes.has(String(item.scope))
-        || typeof item.description !== 'string' || !item.description.trim()) fail('creation-review-protocol', '检查问题必须指向本候选的明确范围')
-    }
-    verdict = parsed as unknown as CreationReviewVerdict
+    if (!parsed) fail('creation-review-protocol', '独立检查身份或判断格式无效')
+    verdict = scopedReviewVerdict(parsed, candidate, input.review, scopes)
     if (requiredChecks(input.review).some(check => !verdict.checked.includes(check)) || verdict.checked.some(check => check !== 'content'
       && candidate.scopes.some(scope => !candidate.evidence.some(entry => entry.kind === check && entry.scope === scope.path && entry.scopeVersion === scope.version))))
       fail('creation-review-unverified', '检查缺少声明的实际画面或交互证据')
-    if (verdict.verdict === 'pass' && verdict.issues.some(issue => issue.severity === 'blocking')
-      || verdict.verdict === 'blocking' && !verdict.issues.some(issue => issue.severity === 'blocking'))
-      fail('creation-review-protocol', '检查结论与阻断问题不一致')
   } catch (error) {
     return { kind: 'read', data: { candidateId: candidate.id, verdict: 'unverified', checked: [], issues: [], scopeVersions,
       next: 'stop', reason: error instanceof Error ? error.message : String(error) } satisfies CreationReviewGate }

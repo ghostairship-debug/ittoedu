@@ -100,6 +100,11 @@ it('compiles explicitly needed checks into independent readonly requests and fin
   expect(requests).toHaveLength(3); expect(repairs).toHaveLength(2)
   expect(requests.every(node => node.when?.path?.join('.') === 'data.reviewReady')).toBe(true)
   expect(repairs.every(node => node.when?.equals === 'repair')).toBe(true)
+  const candidate = graph.definition.nodes.find(node => node.kind === 'tool' && node.call.name === 'workflow.candidate')!
+  expect(candidate).toMatchObject({ call: { input: {
+    review: { criteria: '算式与题意一致。', maxRepairs: 2 },
+    reviewContext: { task: '制作实验。', design: input.design },
+  } } })
   expect(graph.definition.nodes.some(node => node.kind === 'tool' && node.call.name.startsWith('view.'))).toBe(false)
   expect(creationWorkflowSchema.safeParse({ ...input, units: [{ name: '非法', paths: ['a'], task: 'x', review: { criteria: 'x', maxRepairs: Infinity } }] }).success).toBe(false)
 })
