@@ -451,7 +451,9 @@ it.each(['workspace', 'read-only'] as const)('narrows only after explicit mapped
   const initial = (await client.listTools()).tools.map(tool => tool.name)
   // Connecting with a foreground selection does not change ordinary MCP discovery.
   expect(initial).toEqual(ordinary)
-  expect(initial).toEqual(expect.arrayContaining(['asset.search', 'file.read', 'tools.load', 'workbench.state']))
+  expect(initial).toEqual(expect.arrayContaining(['file.read', 'tools.load', 'workbench.state']))
+  for (const name of ['asset.search', 'project.read', 'project.apply', 'object.update', 'office.inspect'])
+    expect(initial, name).not.toContain(name)
   expect((await callTool(client, 'tools.load', { names: ['project.list'] })).isError).toBe(false)
   await vi.waitFor(() => expect(changed).toHaveBeenCalled())
   changed.mockClear()
@@ -473,7 +475,17 @@ it.each(['workspace', 'read-only'] as const)('narrows only after explicit mapped
   expect(expanded.isError).toBe(false)
   expect(data(expanded).tools).toEqual([expect.objectContaining({ name: 'project.read',
     inputSchema: describeTools(['project.read'])[0]!.schema })])
-  expect((await client.listTools()).tools.map(tool => tool.name)).toContain('project.read')
+  const beforeAsset = (await client.listTools()).tools.map(tool => tool.name)
+  expect(beforeAsset).toContain('project.read')
+  // Explicit discovery after the narrowing assertions adds one real schema,
+  // without replacing the frozen session's read/write authority below.
+  const asset = await callTool(client, 'tools.load', { names: ['asset.search'] })
+  expect(asset.isError).toBe(false)
+  expect(data(asset).tools).toEqual([expect.objectContaining({ name: 'asset.search',
+    inputSchema: describeTools(['asset.search'])[0]!.schema })])
+  const withAsset = (await client.listTools()).tools.map(tool => tool.name)
+  expect(withAsset.filter(name => !beforeAsset.includes(name))).toEqual(['asset.search'])
+  expect(withAsset.filter(name => name !== 'asset.search')).toEqual(beforeAsset)
   expect((await f.service.status()).sessions.find(session => session.clientName === 'Explicit focus client')!.permission).toBe(permission)
   const target = state.selection.targets[0].target
   expect((await callTool(client, 'read', { target })).structuredContent.result).toMatchObject({ kind: 'read', data: { text: 'BBB' } })
@@ -504,6 +516,10 @@ it('freezes the first precise disclosure per run, preserves exact-name discovery
   const document = await f.host.internalAPI.open(path.join(f.workspace, 'notes.md'))
   f.ui.state = { workspaceId: 'space', activeDocumentId: course.documentId }
   const client = await f.connect('Frozen disclosure client')
+  const generalNames = (await client.listTools()).tools.map(tool => tool.name)
+  expect(generalNames).toEqual(expect.arrayContaining(['file.read', 'tools.load', 'workbench.state']))
+  for (const name of ['asset.search', 'project.list', 'project.read', 'project.apply', 'object.update', 'office.inspect'])
+    expect(generalNames, name).not.toContain(name)
   expect(data(await callTool(client, 'workbench.state')).selection).toBeNull()
   expect((await client.listTools()).tools.map(tool => tool.name)).toContain('object.update')
 
@@ -528,7 +544,10 @@ it('freezes the first precise disclosure per run, preserves exact-name discovery
 
   const id = (await f.service.status()).sessions[0]!.sessionId
   await f.service.configureSession(id, 'full')
-  expect((await client.listTools()).tools.map(tool => tool.name)).toContain('asset.search')
+  // A fresh run resets the focused profile and prior named discoveries to the
+  // same lightweight general catalog; it does not preload the GLX asset schema.
+  expect((await client.listTools()).tools.map(tool => tool.name)).toEqual(generalNames)
+  expect((await f.service.status()).sessions[0]!.permission).toBe('full')
   const rebound = data(await callTool(client, 'workbench.state'))
   expect(rebound.selection.targets[0].kind).toBe('markdown-range')
   const reboundNames = (await client.listTools()).tools.map(tool => tool.name)
@@ -598,10 +617,16 @@ it('keeps legacy page identities readable but diagnoses unversioned text offsets
   const client = await f.connect('Legacy text focus client')
   expect(data(await callTool(client, 'workbench.state'))).toMatchObject({ selection: null,
     selectionUnavailable: { code: 'selection-version-missing' }, activeDocument: { documentId: document.documentId, writable: true } })
-  expect((await client.listTools()).tools.map(tool => tool.name)).toContain('asset.search')
+  const unmappedNames = (await client.listTools()).tools.map(tool => tool.name)
+  expect(unmappedNames).toEqual(expect.arrayContaining(['file.read', 'tools.load', 'workbench.state']))
+  for (const name of ['asset.search', 'project.read', 'project.apply', 'office.inspect'])
+    expect(unmappedNames, name).not.toContain(name)
   f.ui.state = { ...f.ui.state, selection: { documentId: document.documentId, epoch: document.epoch, revision: document.revision,
     targets: [{ kind: 'markdown-range', from: 4, to: 7 }] } }
-  expect(data(await callTool(client, 'workbench.state')).selection.targets[0].kind).toBe('markdown-range')
+  const mapped = data(await callTool(client, 'workbench.state'))
+  expect(mapped.selection.targets[0].kind).toBe('markdown-range')
+  expect((await callTool(client, 'read', { target: mapped.selection.targets[0].target })).structuredContent.result)
+    .toMatchObject({ kind: 'read', data: { text: 'BBB' } })
   expect((await client.listTools()).tools.map(tool => tool.name)).not.toContain('asset.search')
   expectSameAuthorState(f.host.registry.get(document.documentId).read(), document)
 
