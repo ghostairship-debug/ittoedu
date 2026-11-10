@@ -10,6 +10,8 @@ import { jsonValueSchema, type ComponentDefinition } from '../../../../shared/co
 import type { ProfessionalGraphicResult } from './professionalGraphics'
 import { choiceInputSchema, normalizeInteractionInput, createInteractionComponentPackage } from '../../../../core/course/interactionComponentFactory'
 import { RECIPE_SUPPORT_ID } from '../../../../core/course/courseRecipeRuntimeSource'
+import { parse, type DefaultTreeAdapterTypes } from 'parse5'
+import { UnfulfilledNativeDeclarationError } from '../../../../core/contentApply/planning/UnfulfilledNativeDeclarationError'
 
 type ElementContent = Extract<HtmlObjectContent, { kind: 'element' }>
 const nativeDeclaration = z.union([
@@ -78,4 +80,31 @@ export function typedProfessionalHtmlDraft(object: HtmlAssemblyObject): Professi
       style: structuredClone(htmlObjectPaintStyle(object)),
     } }
   } catch (error) { return preserve(error instanceof Error ? error.message : String(error)) }
+}
+
+/** Only a newly assembled program is checked. Ordinary HTML and old source edits
+ * keep their existing consumers; inert examples are not native requests. */
+export function assertProgramNativeDeclarations(object: HtmlAssemblyObject): void {
+  if (object.kind !== 'program') return
+  const source = object.retainedSource?.html ?? object.program?.html
+  if (source === undefined) return
+  const content = (node: DefaultTreeAdapterTypes.ChildNode): HtmlObjectContent => 'tagName' in node
+    ? { kind: 'element', tagName: node.tagName, namespace: node.namespaceURI,
+      attributes: Object.fromEntries(node.attrs.map(attribute => [attribute.name, attribute.value])),
+      style: {}, pseudoElements: {}, children: node.childNodes.map(content) }
+    : { kind: node.nodeName === '#comment' ? 'comment' : 'text',
+      text: node.nodeName === '#text' ? (node as DefaultTreeAdapterTypes.TextNode).value : '' }
+  const visit = (node: DefaultTreeAdapterTypes.Node): void => {
+    if ('tagName' in node) {
+      // A script string, template or child document is not a declaration in this scope.
+      if (['script', 'style', 'template', 'iframe', 'noscript'].includes(node.tagName)) return
+      if (node.tagName === 'guoling-native' && node.namespaceURI === 'http://www.w3.org/1999/xhtml') {
+        const requested = typedProfessionalHtmlDraft({ kind: 'web', label: object.label, sourcePath: object.sourcePath,
+          frame: object.frame, style: {}, pseudoElements: {}, content: content(node), children: [], decorations: [], sourceRegions: [] })
+        if (requested?.kind === 'native') throw new UnfulfilledNativeDeclarationError(object.sourcePath, node.sourceCodeLocation ?? undefined)
+      }
+    }
+    if ('childNodes' in node) node.childNodes.forEach(visit)
+  }
+  visit(parse(source, { sourceCodeLocationInfo: true }))
 }

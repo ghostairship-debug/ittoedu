@@ -9,6 +9,7 @@ import type { EditTarget } from './editSession'
 import type { SavedCourseIdentity } from './documentSave'
 import type { SpeechSelectionSnapshot } from './speechSettings'
 import type { TaskCapabilitySelection } from './taskCapabilities'
+import type { FrozenReviewIdentity } from './toolPorts'
 
 /** Explicit host-bound authoring output. This is task metadata, never model-authored tool arguments. */
 export interface ExecutionContentOutput {
@@ -61,6 +62,11 @@ export interface ExecutionStart extends TaskCapabilitySelection {
   conversationHomeRoot?: string
 }
 export type ExecutionStatus = 'queued' | 'running' | 'stopping' | 'stopped' | 'partial' | 'completed' | 'failed' | 'interrupted'
+/** Original frozen-review identity and bounds, not a reusable preview or write grant. */
+export interface FrozenReviewRunIdentity extends FrozenReviewIdentity {
+  limits: { requests: number; actions: number; tools: number }
+  budgetExhausted?: boolean
+}
 export interface ExecutionToolRecord {
   /** Host applications share canonical receipts without inventing provider tool calls. */
   origin?: 'host'
@@ -157,6 +163,8 @@ export interface ExecutionRunRecord {
   workflow?: import('./workflow').WorkflowState
   /** Main-owned parent/job identity; model input cannot supply this relationship. */
   delegatedBy?: { runId: string; jobId: string }
+  /** Kept in the existing journal. DOM state, handles and the live grant never persist. */
+  frozenReview?: FrozenReviewRunIdentity
   runId: string
   version: number
   input: ExecutionStart

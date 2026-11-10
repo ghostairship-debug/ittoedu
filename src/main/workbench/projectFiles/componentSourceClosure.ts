@@ -11,11 +11,31 @@ import type { ImportDiagnostic } from '../htmlImport/types'
 
 const codeLoaders: Record<string, Loader> = { '.js': 'js', '.mjs': 'js', '.cjs': 'js', '.jsx': 'jsx', '.ts': 'ts', '.tsx': 'tsx' }
 const slash = (value: string) => value.split(path.sep).join('/')
+type SourceAnalysis = { references: ReturnType<typeof moduleImportReferences>; text: string }
+/** Owned by one capture only. Resolved paths, file bytes and permissions are never cached. */
+export type ComponentSourceAnalysisCache = Map<Loader, Map<string, Promise<SourceAnalysis | undefined>>>
+
+async function analyzeSource(text: string, loader: Loader): Promise<SourceAnalysis | undefined> {
+  try {
+    let references: ReturnType<typeof moduleImportReferences>
+    try { references = moduleImportReferences(text, { commonJs: true }) }
+    catch {
+      const { transform } = await loadRuntimeEsbuild()
+      // Analysis has no source map; a stable label keeps this pure in text + loader.
+      text = (await transform(text, { loader, format: 'esm', target: 'es2022', sourcefile: `source.${loader}` })).code
+      references = moduleImportReferences(text, { commonJs: true })
+    }
+    return { references, text }
+  } catch { return undefined }
+}
 
 /** The file boundary captures supplied relative modules; the compiler still owns their validity. */
 export async function readComponentSourceClosure(input: {
   filename: string; rootDir: string; bytes: Uint8Array; text: string; signal?: AbortSignal,
   currentSource?(filename: string): Promise<string | undefined>
+  analysisCache?: ComponentSourceAnalysisCache
+  /** Exact host-bound module in this same authorized capture; never a path guess. */
+  boundModule?(name: string, reference: string): Promise<{ name: string; bytes: Uint8Array } | undefined>
 }): Promise<{ entry: string; files: ReadonlyMap<string, Uint8Array>; diagnostics: ImportDiagnostic[] }> {
   const root = (await resolveSourceInputPath(input.rootDir)).filename
   const selected = await resolveSourceInputPath(input.filename), filename = selected.filename
@@ -39,23 +59,29 @@ export async function readComponentSourceClosure(input: {
       continue
     }
     if (!loader) continue
-    let references: ReturnType<typeof moduleImportReferences>
+    let analysis: SourceAnalysis | undefined
     try {
-      let text = name === entry ? input.text : new TextDecoder('utf-8', { fatal: true }).decode(bytes)
-      try { references = moduleImportReferences(text, { commonJs: true }) }
-      catch {
-        const { transform } = await loadRuntimeEsbuild()
-        const output = await transform(text, { loader, format: 'esm', target: 'es2022', sourcefile: name })
-        text = output.code
-        references = moduleImportReferences(text, { commonJs: true })
-      }
-      analysisSources.set(name, new TextEncoder().encode(text))
+      const text = name === entry ? input.text : new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+      let cache = input.analysisCache?.get(loader)
+      if (input.analysisCache && !cache) { cache = new Map(); input.analysisCache.set(loader, cache) }
+      let pending = cache?.get(text)
+      if (!pending) { pending = analyzeSource(text, loader); cache?.set(text, pending) }
+      analysis = await pending
     } catch {
       // Syntax/encoding failures remain in original bytes and are diagnosed by compilation.
       continue
     }
-    for (const { reference } of references) {
-      if (reference === undefined || !(reference.startsWith('./') || reference.startsWith('../'))) continue
+    if (!analysis) continue
+    analysisSources.set(name, new TextEncoder().encode(analysis.text))
+    for (const { reference } of analysis.references) {
+      if (reference === undefined) continue
+      const bound = await input.boundModule?.(name, reference)
+      if (bound) {
+        if (!isInsideRoot(root, path.resolve(root, bound.name))) throw new Error('绑定的组件模块位于授权资源根目录外')
+        if (!files.has(bound.name)) { files.set(bound.name, bound.bytes); pending.push(bound.name) }
+        continue
+      }
+      if (!(reference.startsWith('./') || reference.startsWith('../'))) continue
       // Capture original bytes even when an alternate loader needs a compile diagnostic.
       const { pathname } = componentModuleSpecifier(reference)
       const base = path.posix.join(path.posix.dirname(name), pathname)

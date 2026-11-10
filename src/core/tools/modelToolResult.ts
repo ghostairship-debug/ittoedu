@@ -292,6 +292,8 @@ const fileMutations = new Set<string>(agentFileMutationNames)
 
 /** Only tools whose read receipt is itself a service job use its status for task settlement. */
 export const serviceToolOutcome = (name: string, result?: ToolResult): ServiceToolOutcome | null => {
+  // This host-only Workflow node starts the existing native delegation Job.
+  if (name === 'workflow.interaction-review') name = 'delegate.agent'
   if (name === 'html.import' && result?.kind === 'error' && result.code === 'html-import-cancelled')
     return { status: 'stopped', message: result.message }
   if (result?.kind !== 'read' || !result.data || typeof result.data !== 'object') return null

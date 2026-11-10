@@ -183,7 +183,7 @@ function complete(request: ModelRequest, name?: string, input?: unknown): Extrac
       id: call.id, type: 'function' as const, function: { name: call.name, arguments: call.argumentsText } })) } : {}) } }
 }
 
-it.each(['measured-mismatch', 'unknown'] as const)('uses the frame result to decide whether the engine may dispatch a new action (%s)', async outcome => {
+it.each(['measured-mismatch', 'unknown', 'unknown-replay'] as const)('uses the frame result to decide whether the engine may dispatch a new action (%s)', async outcome => {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'view-input-outcome-')), f = fixture()
   try {
     const host = new DocumentHostService(path.join(directory, 'documents'))
@@ -209,7 +209,12 @@ it.each(['measured-mismatch', 'unknown'] as const)('uses the frame result to dec
           else f.failNextAction()
           yield complete(request, 'view.input', { handle: seen().data.elements[2]!.handle, value: '40' }); break
         case 3: yield complete(request, 'view.observe', { target: refs[0]!.target }); break
-        case 4: yield complete(request, 'view.click', { handle: seen().data.elements[0]!.handle }); break
+        case 4:
+          // Re-observation creates a new random handle for the same control.
+          // A new call ID plus that handle must not resend the unknown input.
+          if (outcome === 'unknown-replay') yield complete(request, 'view.input', { handle: seen().data.elements[2]!.handle, value: '40' })
+          else yield complete(request, 'view.click', { handle: seen().data.elements[0]!.handle })
+          break
         default: yield complete(request)
       }
     } }
@@ -231,13 +236,99 @@ it.each(['measured-mismatch', 'unknown'] as const)('uses the frame result to dec
 })
 
 
-it('stops pending browser transport for Published with the same unknown-action contract', async () => {
+it('blocks a legacy unknown preview input without effectTargets after a cold Engine opens a fresh handle', async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'legacy-view-input-')), f = fixture()
+  const runDirectory = path.join(directory, 'runs'), eventDirectory = path.join(directory, 'events')
+  let engine: ExecutionEngine | undefined, coldEngine: ExecutionEngine | undefined
+  try {
+    const host = new DocumentHostService(path.join(directory, 'documents'))
+    const session = await host.internalAPI.create(f.snapshot.model, 'legacy-view.glx')
+    Object.assign(f.snapshot, session)
+    host.tools.configureHostServices({ observations: {
+      observe: ({ runId }) => f.service.observePublished(runId, f.target()),
+      actionIdentity: runId => f.service.publishedIdentity(runId),
+      click: ({ runId, ...input }) => f.service.clickPublished(runId, input),
+      input: ({ runId, ...input }) => f.service.inputPublished(runId, input),
+      readResource: ({ runId, resourceId }) => f.service.readResource(runId, resourceId),
+      stopRun: runId => f.service.stopRun(runId),
+    } })
+    let originalRound = 0, continuedRound = 0, originalHandle = '', continuedHandle = ''
+    const target = (request: ModelRequest) => {
+      for (const message of request.messages) {
+        if (typeof message.content !== 'string') continue
+        try {
+          const value = JSON.parse(message.content.split('：')[1]!)
+          if (Array.isArray(value) && typeof value[0]?.target === 'string') return value[0].target as string
+        } catch { /* Other request messages are not the host target disclosure. */ }
+      }
+      throw new Error('Missing fresh host target')
+    }
+    const handle = (request: ModelRequest) => {
+      const result = JSON.parse(String(request.messages.filter(message => message.role === 'tool').at(-1)!.content))
+      return result.data.elements.find((element: { label: string }) => element.label === 'Power').handle as string
+    }
+    const originalProvider: ModelProvider = { async *stream(request) {
+      if (++originalRound === 1) yield complete(request, 'view.observe', { target: target(request) })
+      else if (originalRound === 2) {
+        originalHandle = handle(request); f.failNextAction()
+        yield complete(request, 'view.input', { handle: originalHandle, value: '40' })
+      } else yield complete(request)
+    } }
+    const runs = new ExecutionRunStore(runDirectory)
+    engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, provider: originalProvider,
+      runs, events: new ExecutionEventStore({ directory: eventDirectory }) })
+    const started = await engine.start({ conversationId: 'legacy-conversation', taskId: 'original', instruction: '输入40并核对真实结果', selection,
+      documents: [{ documentId: session.documentId, writable: [{ kind: 'document' }] }] })
+    const original = await engine.wait(started.runId)
+    expect(original.status).toBe('partial')
+    const originalInput = original.tools.find(tool => tool.call.name === 'view.input')!
+    expect(originalInput.result).toMatchObject({ kind: 'error', code: 'view-action-outcome-unknown' })
+    expect(f.inputs()).toBe(1)
+    await engine.shutdown()
+    f.service.stopRun(original.runId)
+    // Only this disposable fixture changes format: older persisted receipts
+    // lacked stable preview scope. Preserve the exact original outcome and IDs.
+    const legacy = structuredClone(original), legacyInput = legacy.tools.find(tool => tool.callId === originalInput.callId)!
+    delete legacyInput.effectTargets
+    await runs.save(legacy)
+    const coldRuns = new ExecutionRunStore(runDirectory)
+    expect((await coldRuns.read(original.runId))!.tools.find(tool => tool.callId === originalInput.callId)!.effectTargets).toBeUndefined()
+    const continuedProvider: ModelProvider = { async *stream(request) {
+      if (++continuedRound === 1) yield complete(request, 'view.observe', { target: target(request) })
+      else if (continuedRound === 2) {
+        continuedHandle = handle(request)
+        yield complete(request, 'view.input', { handle: continuedHandle, value: '40' })
+      } else yield complete(request)
+    } }
+    coldEngine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, provider: continuedProvider,
+      runs: coldRuns, events: new ExecutionEventStore({ directory: eventDirectory }) })
+    const resumed = await coldEngine.resume(original.runId, { ...original.input, taskId: 'explicit-continue' })
+    const final = await coldEngine.wait(resumed.runId)
+    expect(continuedHandle).not.toBe(originalHandle)
+    expect(final.tools[0]!.result).toMatchObject({ kind: 'read' })
+    expect(final.tools[1]!.callId).not.toBe(originalInput.callId)
+    expect(final.tools[1]!.result).toMatchObject({ kind: 'error', code: 'unresolved-prior-tool' })
+    expect(f.inputs()).toBe(1)
+    expect(f.clicks()).toBe(0)
+    expect(final.status).toBe('partial')
+    const retained = (await coldRuns.read(original.runId))!.tools.find(tool => tool.callId === originalInput.callId)!
+    expect(retained.result).toEqual(originalInput.result)
+    expect(retained.effectTargets).toBeUndefined()
+  } finally {
+    await coldEngine?.shutdown(); await engine?.shutdown(); f.service.dispose()
+    if (!path.resolve(directory).startsWith(path.resolve(os.tmpdir()) + path.sep)) throw new Error('Unsafe fixture cleanup')
+    await rm(directory, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 })
+  }
+})
+
+it('keeps an acknowledged action applied when Stop interrupts only its following observation', async () => {
   const f = fixture(), first = await f.service.observePublished('pending', f.target())
   let entered!: () => void
   const captured = new Promise<void>(resolve => { entered = resolve })
   f.frames.capture = () => { entered(); return new Promise(() => {}) }
   const pending = f.service.clickPublished('pending', { operationId: 'once', handle: first.elements[0]!.handle })
-  const rejected = expect(pending).rejects.toMatchObject({ code: 'view-action-outcome-unknown' })
+  const rejected = expect(pending).rejects.toMatchObject({ code: 'view-action-observation-failed',
+    actionReceipt: { operationId: 'once', dispatch: 'dispatched', application: 'applied', observation: 'failed' } })
   await captured
   f.service.stopRun('pending')
   await rejected

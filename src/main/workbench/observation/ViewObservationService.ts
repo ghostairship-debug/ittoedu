@@ -1,7 +1,8 @@
 import type { DocumentSnapshot } from '../../../shared/workbench/document'
 import type { ObservationClip, ObservationResult, ObservationServicePort, ObservationViewport } from '../../../shared/workbench/toolPorts'
 import sharp from 'sharp'
-import { observationSnapshotMatches, sameObservationIdentity, sameObservationTarget,
+import { frozenCandidateObservationBindingSchema, observationSnapshotMatches, sameFrozenCandidateObservation,
+  sameObservationIdentity, sameObservationTarget, type FrozenCandidateObservationBinding,
   type ViewObservationCapture, type ViewObservationIdentity, type ViewObservationSnapshot } from '../../../shared/workbench/viewObservation'
 import { ObservationImageStore } from './ObservationImageStore'
 import { observationDocumentIdentityMatches, type ViewObservationDocumentIdentity } from './observationSourceIdentity'
@@ -17,7 +18,8 @@ export interface ViewObservationServiceOptions {
   images: ObservationImageStore
   /** One persistent Published player owns both the pixels and action handles. */
   observeInteractive?(input: { runId: string; identity: ViewObservationIdentity; snapshot: ViewObservationSnapshot;
-    projectId: string; viewport?: ObservationViewport; signal?: AbortSignal }): Promise<ObservationResult>
+    projectId: string; frozenCandidate?: FrozenCandidateObservationBinding;
+    viewport?: ObservationViewport; signal?: AbortSignal }): Promise<ObservationResult>
 }
 
 export interface FrozenViewObservationInput {
@@ -25,9 +27,12 @@ export interface FrozenViewObservationInput {
   requestId: string
   /** The same host-captured source bytes that produced this candidate's scope version. */
   snapshot: ViewObservationSnapshot
+  /** Explicit host binding opts into the existing persistent action runtime. */
+  frozenCandidate?: FrozenCandidateObservationBinding
   locationId: string
   stateId?: string | null
   viewport?: ObservationViewport
+  clip?: ObservationClip
   signal?: AbortSignal
 }
 
@@ -48,12 +53,12 @@ export class ViewObservationService implements ObservationServicePort {
     await this.options.images.clearRun(runId)
   }
 
-  /** A checker observes its immutable candidate in a one-use hidden Player.
-   * It never selects/replaces this run's interactive preview, and an unrelated
-   * document revision cannot rewrite or invalidate these historical pixels. */
+  /** Ordinary frozen pixels use a one-use Player. Only a host-bound interactive
+   * checker selects its own persistent runtime; neither reads the live document. */
   async observeFrozen(input: FrozenViewObservationInput): Promise<ObservationResult> {
     if (!input.runId || !input.requestId || input.signal?.aborted || this.stopped.has(input.runId)) throw new Error('观察已取消')
     const snapshot = structuredClone(input.snapshot)
+    const frozenCandidate = input.frozenCandidate === undefined ? undefined : frozenCandidateObservationBindingSchema.parse(input.frozenCandidate)
     const identity: ViewObservationIdentity = { documentId: snapshot.documentId, epoch: snapshot.epoch, revision: snapshot.revision,
       locationId: input.locationId, ...(input.stateId === undefined ? {} : { stateId: input.stateId }) }
     if (snapshot.model.kind !== 'course-v10' || !observationSnapshotMatches(snapshot, identity, snapshot.model.project.id))
@@ -72,6 +77,24 @@ export class ViewObservationService implements ObservationServicePort {
     }
     try {
       active()
+      if (frozenCandidate) {
+        if (!this.options.observeInteractive) throw new Error('当前宿主没有冻结候选的可操作观察载体')
+        const observation = await this.options.observeInteractive({ runId: input.runId, identity, snapshot,
+          projectId: snapshot.model.project.id, frozenCandidate, viewport: input.viewport, signal: controller.signal })
+        image = observation.image
+        active()
+        if (observation.source !== 'isolated-published'
+          || !sameFrozenCandidateObservation(observation.frozenCandidate, frozenCandidate)
+          || !observationSnapshotMatches(snapshot, observation.identity, snapshot.model.project.id)
+          || observation.identity.locationId !== identity.locationId
+          || input.stateId !== undefined && (observation.identity.stateId ?? null) !== input.stateId)
+          throw new Error('冻结操作会话的画面与原候选或范围身份不符')
+        const result = await this.crop(input.runId, observation, input.clip, controller.signal)
+        image = result.image
+        active()
+        delivered = true
+        return result
+      }
       const capture = await this.options.captureIsolated({ identity, snapshot, viewport: input.viewport, signal: controller.signal })
       active()
       if (!sameObservationIdentity(capture.identity, identity)) throw new Error('冻结捕获画面的身份与候选不一致')

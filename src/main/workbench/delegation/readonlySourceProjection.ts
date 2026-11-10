@@ -1,4 +1,5 @@
 import { resolveJobArtifactSource } from '../../../core/tools/HostArtifactTools'
+import type { PreparedTaskSource } from '../../../shared/workbench/toolPorts'
 
 type SourceRead = { source: string; version?: string; offset?: number }
 export interface ReadonlySourceView {
@@ -18,6 +19,26 @@ interface ModelSource extends Partial<ReadonlySourceView> {
   mimeType: string
   group?: string
   textFrom?: string
+}
+
+/** Complete text views shared by single-request review and the existing native checker loop. */
+export function readonlyPreparedSourceViews(sources: readonly PreparedTaskSource[], imageInput = true): ReadonlySourceView[] {
+  return sources.map(({ source, name, mimeType, version, bytes, modelRepresentation }) => {
+    const metadata = { source, name, mimeType, version, byteLength: bytes.byteLength,
+      read: modelRepresentation?.read ?? { source, version } }
+    let text = modelRepresentation?.text
+    if (text === undefined && (mimeType.toLowerCase().startsWith('text/') || /(?:json|xml|javascript|ecmascript|typescript|yaml)(?:$|;)/i.test(mimeType))) {
+      try { const decoded = new TextDecoder('utf-8', { fatal: true }).decode(bytes); if (!decoded.includes('\0')) text = decoded }
+      catch { /* Original bytes remain in their source owner. */ }
+    }
+    if (imageInput && /^image\/(?:png|jpeg|webp|gif)$/i.test(mimeType))
+      return { ...metadata, representation: { kind: 'image-input' as const } }
+    if (text === undefined) return { ...metadata, omitted: { reason: 'binary-source' as const,
+      detail: imageInput ? '完整来源已保留在任务副本；此条没有可用的文字表示，模型输入省略二进制正文。可按来源和版本继续回读，不能据此推断图片或其他二进制内容。'
+        : '完整来源由原候选Job保留；此处没有附带二进制正文。冻结候选实际画面须用view.observe取得，不能由来源元数据推断画面或动作结果。' } }
+    return { ...metadata, text,
+      ...(modelRepresentation ? { representation: { mimeType: modelRepresentation.mimeType, read: metadata.read } } : {}) }
+  })
 }
 
 /** Request-local display identities only. The frozen Job and report keep every

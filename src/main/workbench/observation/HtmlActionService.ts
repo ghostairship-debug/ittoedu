@@ -5,7 +5,9 @@ import type { HtmlPreviewAutomationContext } from '../htmlPreview/HtmlPreviewSer
 import { ObservationImageStore } from './ObservationImageStore'
 import type { HtmlActionCapture, HtmlActionDiagnostic, HtmlActionFramePort } from './HtmlActionDesktopPort'
 import type { PublishedActionAutomationContext } from './HtmlActionDesktopPort'
-import type { ViewObservationIdentity, ViewObservationSnapshot } from '../../../shared/workbench/viewObservation'
+import { frozenCandidateObservationBindingSchema, sameFrozenCandidateObservation, sameObservationIdentity,
+  sameObservationTarget, type FrozenCandidateObservationBinding, type ViewObservationIdentity,
+  type ViewObservationSnapshot } from '../../../shared/workbench/viewObservation'
 import { sameHtmlPreviewDocumentUrl, type HtmlPageElement, type HtmlPageState } from './HtmlActionPageScript'
 import { ObservationDeadline } from './observationDeadline'
 
@@ -73,7 +75,14 @@ export interface HtmlActionObservation {
   image: ObservationImageResource
 }
 export type PublishedActionIdentity = ViewObservationIdentity & { projectId: string }
-export interface PublishedActionTarget { identity: PublishedActionIdentity; snapshot: ViewObservationSnapshot; viewport?: ObservationViewport; signal?: AbortSignal }
+export interface PublishedActionTarget {
+  identity: PublishedActionIdentity
+  snapshot: ViewObservationSnapshot
+  /** Only the host's frozen-review grant supplies this binding. */
+  frozenCandidate?: FrozenCandidateObservationBinding
+  viewport?: ObservationViewport
+  signal?: AbortSignal
+}
 export interface PublishedActionPreviewPort {
   contextForTarget(input: PublishedActionTarget & { runId: string }): Promise<PublishedActionAutomationContext>
   currentContext(context: PublishedActionAutomationContext): Promise<PublishedActionAutomationContext>
@@ -85,6 +94,7 @@ export interface PublishedActionPreviewPort {
 }
 export interface PublishedActionObservation extends Omit<HtmlActionObservation, 'identity' | 'source'> {
   identity: PublishedActionIdentity
+  frozenCandidate?: FrozenCandidateObservationBinding
   source: 'isolated-published'
   coverage: ObservationResult['coverage']
   runtimeDiagnostics?: ObservationResult['runtimeDiagnostics']
@@ -130,7 +140,7 @@ type ActionSession = SessionState & (
 export class HtmlActionService {
   private readonly runs = new Map<string, ActionSession>()
   private readonly opening = new Set<string>()
-  private readonly runLifetimes = new Map<string, AbortController>()
+  private readonly runLifetimes = new Map<string, { controller: AbortController; frozenCandidateId?: string; livePublished?: true }>()
   private readonly stoppedRuns = new Set<string>()
   private disposed = false
   /** A host call ID remains spent across a source-revision restart, including unknown outcomes. */
@@ -145,8 +155,8 @@ export class HtmlActionService {
   private waitForRun<T>(runId: string, operation: (signal: AbortSignal) => Promise<T>, releaseLate?: (value: T) => void): Promise<T> {
     if (this.disposed || this.stoppedRuns.has(runId)) return Promise.reject(new Error('页面观察已停止'))
     let lifetime = this.runLifetimes.get(runId)
-    if (!lifetime) { lifetime = new AbortController(); this.runLifetimes.set(runId, lifetime) }
-    const { signal } = lifetime
+    if (!lifetime) { lifetime = { controller: new AbortController() }; this.runLifetimes.set(runId, lifetime) }
+    const { signal } = lifetime.controller
     return new Promise<T>((resolve, reject) => {
       const stop = () => reject(new Error('页面观察已停止'))
       signal.addEventListener('abort', stop, { once: true })
@@ -167,6 +177,7 @@ export class HtmlActionService {
     document: { documentId: string; epoch: string; revision: number; tabId?: string },
     action: { name: HtmlActionToolName; input: unknown; operationId?: string },
   ): Promise<HtmlActionObservation | { identity: HtmlActionIdentity; errors: HtmlActionDiagnostic[] }> {
+    if (this.runLifetimes.get(runId)?.frozenCandidateId) throw new Error('冻结候选检查不能切换到其他 HTML 文档')
     const input = htmlActionToolSchemas[action.name].parse(action.input) as HtmlObservationInput & { index?: number; handle?: string; value?: string }
     const current = this.runs.get(runId)
     if (action.name === 'html.observe' && input.cursor) {
@@ -257,6 +268,7 @@ export class HtmlActionService {
   private async beginFromContext(runId: string,
     locate: () => Promise<HtmlPreviewAutomationContext>): Promise<HtmlActionIdentity> {
     if (this.disposed || this.stoppedRuns.has(runId)) throw new Error('HTML 观察已停止')
+    if (this.runLifetimes.get(runId)?.frozenCandidateId) throw new Error('冻结候选检查不能切换到其他 HTML 文档')
     if (this.runs.has(runId) || this.opening.has(runId)) throw new Error('本次任务已有 HTML 观察会话')
     this.opening.add(runId)
     try {
@@ -319,7 +331,11 @@ export class HtmlActionService {
     if (session.stopped || this.runs.get(session.runId) !== session) throw new Error('HTML 观察已停止')
     if (session.kind === 'published') {
       const current = await wait(() => this.options.published!.currentContext(session.context))
-      if (current.webContentsId !== session.context.webContentsId || current.frameProcessId !== session.context.frameProcessId
+      if (current.runId !== session.runId || current.webContentsId !== session.context.webContentsId
+        || current.frameProcessId !== session.context.frameProcessId
+        || current.identity.projectId !== session.context.identity.projectId
+        || !sameObservationIdentity(current.identity, session.context.identity)
+        || !sameFrozenCandidateObservation(current.frozenCandidate, session.context.frozenCandidate)
         || await wait(() => this.options.frames.frameToken(current)) !== session.frameToken) throw new Error('课件观察载体已切换，请重新观察')
       if (session.stopped || this.runs.get(session.context.runId) !== session) throw new Error('课件观察已停止')
       return
@@ -426,6 +442,7 @@ export class HtmlActionService {
     }
     session.identity = { ...session.identity, locationId: runtime!.locationId, stateId: runtime!.stateId }
     return { ...common, source: 'isolated-published', identity: session.identity,
+      ...(session.context.frozenCandidate ? { frozenCandidate: { ...session.context.frozenCandidate } } : {}),
       ...(runtime!.runtimeDiagnostics ? { runtimeDiagnostics: runtime!.runtimeDiagnostics } : {}),
       ...(runtime!.navigation ? { navigation: runtime!.navigation } : {}),
       structure: [...new Set([...runtime!.structure, ...common.structure])],
@@ -510,7 +527,9 @@ export class HtmlActionService {
         ? Object.assign(new Error(`页面动作已确认应用，但后续观察失败；请用 ${family}.observe 继续查证，不要重复提交该动作。${detail}`),
           { code: `${family}-action-observation-failed` })
         : cause instanceof Error ? cause : new Error(String(cause))
-    return Object.assign(error, { actionReceipt: { ...facts } })
+    return Object.assign(error, { actionReceipt: { ...facts },
+      ...(session.kind === 'published' && session.context.frozenCandidate
+        ? { frozenCandidate: { ...session.context.frozenCandidate } } : {}) })
   }
 
   private action(runId: string, operationId: string, handle: string,
@@ -590,25 +609,46 @@ export class HtmlActionService {
     return this.options.images.read(runId, resourceId)
   }
 
-  publishedIdentity(runId: string): PublishedActionIdentity { return { ...this.requirePublished(runId).identity } }
+  publishedIdentity(runId: string): PublishedActionIdentity & { frozenCandidate?: FrozenCandidateObservationBinding } {
+    const session = this.requirePublished(runId)
+    return { ...session.identity, ...(session.context.frozenCandidate ? { frozenCandidate: { ...session.context.frozenCandidate } } : {}) }
+  }
 
   /** The Published adapter supplies only a trusted frame; handles, receipts and input share the HTML action owner. */
   async observePublished(runId: string, input: PublishedActionTarget): Promise<PublishedActionObservation> {
     if (this.disposed || this.stoppedRuns.has(runId) || input.signal?.aborted) throw new Error('课件观察已停止')
     if (!this.options.published) throw new Error('当前宿主没有可操作的课件观察载体')
+    const frozenCandidate = input.frozenCandidate === undefined ? undefined : frozenCandidateObservationBindingSchema.parse(input.frozenCandidate)
     const previous = this.runs.get(runId)
     if (this.opening.has(runId) || previous?.busy) throw new Error('页面操作尚未完成')
+    const lifetime = this.runLifetimes.get(runId) ?? { controller: new AbortController() }
+    if (lifetime.frozenCandidateId && lifetime.frozenCandidateId !== frozenCandidate?.candidateId
+      || frozenCandidate && (lifetime.livePublished || previous && (previous.kind !== 'published' || !previous.context.frozenCandidate)))
+      throw new Error('同一检查运行不能更换冻结候选或改用当前正式文档')
+    if (previous?.kind === 'published' && frozenCandidate && previous.context.frozenCandidate?.scope === frozenCandidate.scope
+      && !sameFrozenCandidateObservation(previous.context.frozenCandidate, frozenCandidate))
+      throw new Error('冻结候选范围版本不能在原检查运行内替换')
+    if (frozenCandidate) lifetime.frozenCandidateId = frozenCandidate.candidateId
+    else lifetime.livePublished = true
+    this.runLifetimes.set(runId, lifetime)
+    // Selection/resize may already have changed the real runtime before its ACK.
+    // Retire handles before awaiting it, including failed or cancelled switches.
+    if (previous) { previous.handles.clear(); previous.cursors.clear(); previous.lastObservation = undefined }
     this.opening.add(runId)
     try {
-      const context = await this.waitForRun(runId, signal => this.options.published!.contextForTarget({ ...input, runId,
+      const context = await this.waitForRun(runId, signal => this.options.published!.contextForTarget({ ...input, frozenCandidate, runId,
         // The existing carrier must receive Stop even before it is registered.
         signal: input.signal ? AbortSignal.any([signal, input.signal]) : signal }),
-        late => this.options.published!.releaseContext?.(late))
+        late => { if (late.runId === runId) this.options.published!.releaseContext?.(late) })
+      if (context.runId !== runId || context.identity.projectId !== input.identity.projectId
+        || !sameObservationTarget(context.identity, input.identity)
+        || !sameFrozenCandidateObservation(context.frozenCandidate, frozenCandidate))
+        throw new Error('课件观察载体与原运行、候选或范围身份不符')
       const frameToken = await this.waitForRun(runId, () => this.options.frames.frameToken(context))
       if (this.stoppedRuns.has(runId) || input.signal?.aborted) throw new Error('课件观察已停止')
       let session: Extract<ActionSession, { kind: 'published' }>
       if (previous?.kind === 'published' && previous.context.webContentsId === context.webContentsId
-        && previous.frameToken === frameToken) {
+        && previous.frameToken === frameToken && sameFrozenCandidateObservation(previous.context.frozenCandidate, context.frozenCandidate)) {
         previous.context = context
         previous.identity = context.identity
         session = previous
@@ -644,7 +684,7 @@ export class HtmlActionService {
 
   stopRun(runId: string): void {
     this.stoppedRuns.add(runId)
-    this.runLifetimes.get(runId)?.abort()
+    this.runLifetimes.get(runId)?.controller.abort()
     this.runLifetimes.delete(runId)
     const session = this.runs.get(runId)
     if (session) this.retire(session)
@@ -654,6 +694,6 @@ export class HtmlActionService {
 
   dispose(): void {
     this.disposed = true
-    for (const runId of new Set([...this.runs.keys(), ...this.opening])) this.stopRun(runId)
+    for (const runId of new Set([...this.runs.keys(), ...this.opening, ...this.runLifetimes.keys()])) this.stopRun(runId)
   }
 }

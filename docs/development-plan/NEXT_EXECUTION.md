@@ -1,8 +1,12 @@
 # 接续入口
 
-## 当前接续：基础设施已集成，有限真实创作验收进行中（2026-11-10）
+## 当前接续：有限真实实验已结算，质量与关键路径仍需改进（2026-11-10）
 
-先读[本轮结果](../../output/workflow-efficiency-20261110/RESULT.md)，沿原 checkpoint reconcile 确认实际进程。首份small-JN7EGK原样本已partial结算，独占slot不可重发、原失败不可回填。300f1834的逐维度检查/材料投影修复已过零模型门，原候选一次新只读复核review-ovhtMR通过，attempt.json已消费，不再次提交。下一步只启动新目录limited-creation-20261110-v2的24pages单个root；观察脚本验证软件原保存，不补点UI保存。普通首版不增每页检查，按实际design做独立后验；30分钟是实验停止上界，不是超时成功。沿现有OAuth Luna High，不重开架构选择、不替换模型或追加费用渠道。完整树成本、保存/解锁和质量按事实记录，不能从单次或零模型结果领取P90；详情以本轮RESULT为准。
+先读[本轮结果](../../output/workflow-efficiency-20261110/RESULT.md)及[完整真实计量](../../output/workflow-efficiency-20261110/FINAL_METRICS.json)，沿原checkpoint reconcile领取已存在回执。small-JN7EGK、review-ovhtMR和24pages-YGQsyF的独占slot均已消费，不得照旧接续文字再提交。原24页375.201秒结算但质量失败，原r8、失败轨迹、全部后验截图/实际操作保持，不回填T1或成功。新源码的模块绑定、原生声明、固定边界、冻结有界交互检查及冷恢复，只按各自新零模型证据认定。
+
+接续重点是把已明确的基本质量要求与具体对象/范围的机械合同接好，以及减少生产结束后仍达76.689秒的候选/保存尾部。原candidate约390.9MB、标准runtime约387.8MB、446份implementation仅4种摘要；当前仅复用纯解析并修正模块引用，没有完成物理去重或逐阶段速度测量。不得为缩短时间降低原生编辑、内容完整、基本交互要求，也不得给所有普通首版加逐页完整模型验收。显式interaction检查沿原独立child/冻结版本/有界工具和原Job恢复执行，不能重新让producer或父串行全检。
+
+既有真实OpenCode只补证两独立session的initialize/newSession/close，0prompt；Codex ACP adapter缺失，未安装。混编执行、取消和恢复目前由真实本软件服务+受控协议peer验证，不能冒充已安装客户端的完整收费任务。G16两项与P90继续pending；有限强模型规划对照未开展，不擅加外部费用。最终源码/构建与待领取进程事实以本轮结果及checkpoint为准，不重开架构选型。以下历史主线不自动恢复为当前任务。
 
 ## 意图编排已落地，创作合格与成本仍待改善（历史：2026-11-10）
 

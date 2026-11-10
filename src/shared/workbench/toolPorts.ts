@@ -47,6 +47,24 @@ export interface ReadonlyDelegationIntent {
   sources: string[]
   sourceVersion?: 'current' | 'disk'
 }
+/** Main-only immutable runtime authority. Never a delegate tool argument or persisted grant. */
+export interface FrozenReviewGrant {
+  candidateId: string
+  sourceJob: string
+  scopes: readonly {
+    path: string
+    version: string
+    snapshot: import('./viewObservation').ViewObservationSnapshot
+    locationId: string
+    stateId?: string
+  }[]
+}
+/** Original Job provenance only; it cannot recreate a runtime grant after restart. */
+export interface FrozenReviewIdentity {
+  candidateId: string
+  sourceJob: string
+  scopes: readonly { path: string; version: string; documentId: string; epoch: string; revision: number; locationId: string; stateId?: string }[]
+}
 export interface DelegationTarget {
   project?: string
   path: string
@@ -99,6 +117,8 @@ export interface PreparedTaskSource {
   mimeType: string
   bytes: Uint8Array
   version?: string
+  /** Resolved by the source owner, limited to exact sources in this frozen capture. */
+  moduleBindings?: import('./taskSourceBindings').PreparedTaskModuleBindings
   /** Model-window view only. bytes always retains the complete source. */
   modelRepresentation?: { text: string; mimeType: string; read?: { source: string; version?: string; offset?: number } }
   /** Source-owner classification for a frozen review; never supplied by a model. */
@@ -175,9 +195,11 @@ export interface ObservationServicePort {
     runId: string
     requestId: string
     snapshot: import('./viewObservation').ViewObservationSnapshot
+    frozenCandidate?: import('./viewObservation').FrozenCandidateObservationBinding
     locationId: string
     stateId?: string | null
     viewport?: ObservationViewport
+    clip?: ObservationClip
     signal?: AbortSignal
   }): Promise<ObservationResult>
   /**
@@ -202,7 +224,7 @@ export interface ObservationServicePort {
     signal?: AbortSignal
   }): Promise<ObservationResult>
   /** Runtime-only input in the same isolated observation session, never an author edit. */
-  actionIdentity?(runId: string): ObservationResult['identity'] | null
+  actionIdentity?(runId: string): (ObservationResult['identity'] & { frozenCandidate?: import('./viewObservation').FrozenCandidateObservationBinding }) | null
   click?(input: { runId: string; operationId: string; handle: string; signal?: AbortSignal }): Promise<ObservationResult>
   input?(input: { runId: string; operationId: string; handle: string; value: string; signal?: AbortSignal }): Promise<ObservationResult>
   stopRun?(runId: string): Promise<void> | void
@@ -219,6 +241,7 @@ export interface ActionReceiptFacts {
 }
 
 export type ObservationResult = {
+  frozenCandidate?: import('./viewObservation').FrozenCandidateObservationBinding
   actionReceipt?: ActionReceiptFacts
   source: 'live' | 'isolated-published'
   identity: { documentId: string; epoch: string; revision: number; locationId: string; stateId?: string | null; viewGeneration?: string }

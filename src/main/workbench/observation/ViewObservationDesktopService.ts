@@ -1,5 +1,6 @@
 import { componentSurface, type ComponentContainerReadModel } from '../../../shared/contracts/component-platform/project'
 import { randomUUID } from 'node:crypto'
+import { isDeepStrictEqual } from 'node:util'
 import { BrowserWindow, session } from 'electron'
 import { installEditorProtocol } from '../../protocols'
 import { configureRestrictedSession } from '../../security'
@@ -11,7 +12,8 @@ import { createEsbuildComponentCompiler } from '../contentApply/compilation/esbu
 import { ObservationBootstrapService } from './ObservationBootstrapService'
 import type { PublishedCourseV3 } from '../../../shared/contracts/component-platform/published'
 import { waitForCaptureFramePaint } from './captureFramePaint'
-import { observationSnapshotMatches } from '../../../shared/workbench/viewObservation'
+import { frozenCandidateObservationBindingSchema, observationSnapshotMatches, sameFrozenCandidateObservation,
+  sameObservationIdentity } from '../../../shared/workbench/viewObservation'
 import { observationDocumentIdentityMatches, type ViewObservationDocumentIdentity } from './observationSourceIdentity'
 import type { PublishedActionPreviewPort, PublishedActionTarget } from './HtmlActionService'
 import type { PublishedActionAutomationContext } from './HtmlActionDesktopPort'
@@ -32,6 +34,8 @@ export interface ViewObservationDesktopOptions {
 interface PublishedCaptureTarget {
   locationId: string; stateId?: string | null; instanceId?: string; spatialFrameId?: string; staticExport?: true; signal?: AbortSignal; interactive?: true
   viewport?: ObservationViewport
+  /** A local checker may exercise runtime state, but cannot submit to external endpoints. */
+  frozenReview?: true
 }
 type PublishedCapture = Omit<ViewObservationCapture, 'identity'>
 
@@ -57,7 +61,8 @@ export interface PublishedObservationCaptureJob {
 }
 
 export class ViewObservationDesktopService implements PublishedActionPreviewPort {
-  private readonly owned = new Map<string, { context: PublishedActionAutomationContext; host: PreparedObservationHost; viewport?: ObservationViewport }>()
+  private readonly owned = new Map<string, { context: PublishedActionAutomationContext; host: PreparedObservationHost;
+    viewport?: ObservationViewport; snapshot?: ViewObservationSnapshot }>()
   private readonly stopped = new Set<string>()
   private readonly compilation: Pick<InMemoryComponentCompilation, 'compile'>
   constructor(private readonly options: ViewObservationDesktopOptions) {
@@ -135,21 +140,40 @@ export class ViewObservationDesktopService implements PublishedActionPreviewPort
 
   async contextForTarget(input: PublishedActionTarget & { runId: string }): Promise<PublishedActionAutomationContext> {
     if (this.stopped.has(input.runId) || input.signal?.aborted) throw new Error('课件观察已停止')
-    if (!this.options.snapshot && !this.options.currentIdentity) throw new Error('课件观察缺少当前文档读取端口')
-    if (!observationSnapshotMatches(input.snapshot, input.identity, input.identity.projectId)) throw new Error('课件观察来源与正式文档不符')
-    await this.assertCurrentSource(input.identity)
+    const frozenCandidate = input.frozenCandidate === undefined ? undefined : frozenCandidateObservationBindingSchema.parse(input.frozenCandidate)
+    const snapshot = frozenCandidate ? structuredClone(input.snapshot) : input.snapshot
+    if (!observationSnapshotMatches(snapshot, input.identity, input.identity.projectId)) throw new Error('课件观察来源与正式文档不符')
     const previous = this.owned.get(input.runId)
+    if (previous && (previous.context.frozenCandidate || frozenCandidate)
+      && previous.context.frozenCandidate?.candidateId !== frozenCandidate?.candidateId)
+      throw new Error('同一检查运行不能更换冻结候选或改用当前正式文档')
+    if (frozenCandidate && previous?.context.frozenCandidate?.scope === frozenCandidate.scope) {
+      if (!sameFrozenCandidateObservation(previous.context.frozenCandidate, frozenCandidate)
+        || !sameObservationIdentity({ ...previous.context.identity, stateId: undefined, viewGeneration: undefined },
+          { ...input.identity, stateId: undefined, viewGeneration: undefined })
+        || previous.context.identity.projectId !== input.identity.projectId
+        || !previous.snapshot || !isDeepStrictEqual(previous.snapshot.model, snapshot.model))
+        throw new Error('冻结候选范围的原身份或字节不能替换')
+    }
+    if (!frozenCandidate) {
+      if (!this.options.snapshot && !this.options.currentIdentity) throw new Error('课件观察缺少当前文档读取端口')
+      await this.assertCurrentSource(input.identity)
+    }
     const viewport = input.viewport ?? (previous?.context.identity.documentId === input.identity.documentId
       && previous.context.identity.epoch === input.identity.epoch ? previous.viewport : undefined)
     const sameSource = previous && previous.context.identity.documentId === input.identity.documentId
       && previous.context.identity.epoch === input.identity.epoch && previous.context.identity.revision === input.identity.revision
-      && previous.context.identity.projectId === input.identity.projectId && !previous.host.worker.isDestroyed()
+      && previous.context.identity.projectId === input.identity.projectId
+      && sameFrozenCandidateObservation(previous.context.frozenCandidate, frozenCandidate) && !previous.host.worker.isDestroyed()
     let host: PreparedObservationHost
     if (sameSource) host = previous.host
     else {
-      if (previous) { this.owned.delete(input.runId); await previous.host.close() }
-      const { project, resources } = input.snapshot.model
-      host = await this.openPrepared({ ...input.identity, viewport, interactive: true, signal: input.signal }, async resource => {
+      // A closed frozen carrier retains its original candidate binding until
+      // this run releases it; a failed switch cannot authorize another candidate.
+      if (previous) { if (!previous.context.frozenCandidate) this.owned.delete(input.runId); await previous.host.close() }
+      const { project, resources } = snapshot.model
+      host = await this.openPrepared({ ...input.identity, viewport, interactive: true, signal: input.signal,
+        ...(frozenCandidate ? { frozenReview: true as const } : {}) }, async resource => {
         const publication = await buildPublishedCourseV3({ project, assetBytes: resources.assets, componentFiles: resources.components }, {
           compilation: this.compilation, assetUrl: (asset, content) => resource(content, asset.mimeType ?? 'application/octet-stream').url })
         return { payload: publication.payload, diagnostics: publication.diagnostics.map(item => item.message) }
@@ -158,33 +182,43 @@ export class ViewObservationDesktopService implements PublishedActionPreviewPort
     try {
       if (this.stopped.has(input.runId) || input.signal?.aborted) throw new Error('课件观察已停止')
       const current = await host.read()
-      const locationChanged = current.locationId !== input.identity.locationId || current.stateId !== (input.identity.stateId ?? null)
+      const locationChanged = current.locationId !== input.identity.locationId
+        || !(frozenCandidate && input.identity.stateId === undefined) && current.stateId !== (input.identity.stateId ?? null)
       const [width, height] = host.worker.getContentSize()
       const size = viewport ?? (sameSource && !locationChanged ? { width, height }
-        : observationViewport(input.snapshot.model.project, input.identity.locationId))
+        : observationViewport(snapshot.model.project, input.identity.locationId))
       if (locationChanged || width !== size.width || height !== size.height) {
         host.worker.setContentSize(Math.ceil(size.width), Math.ceil(size.height))
-        await host.select(input.identity.locationId, input.identity.stateId ?? null, size)
+        const stateId = frozenCandidate && input.identity.stateId === undefined && current.locationId === input.identity.locationId
+          ? current.stateId : input.identity.stateId ?? null
+        await host.select(input.identity.locationId, stateId, size)
       }
       const frame = host.worker.webContents.mainFrame
       const context: PublishedActionAutomationContext = { kind: 'published', runId: input.runId,
+        ...(frozenCandidate ? { frozenCandidate } : {}),
         identity: { ...input.identity, viewGeneration: host.token }, webContentsId: host.worker.webContents.id,
         frameProcessId: frame.processId, frameToken: frame.frameToken, url: frame.url }
-      this.owned.set(input.runId, { context, host, viewport })
+      this.owned.set(input.runId, { context: structuredClone(context), host, viewport, ...(frozenCandidate ? { snapshot } : {}) })
       await this.currentContext(context)
       return context
-    } catch (error) { this.owned.delete(input.runId); await host.close(); throw error }
+    } catch (error) { if (!frozenCandidate) this.owned.delete(input.runId); await host.close(); throw error }
   }
 
   async currentContext(context: PublishedActionAutomationContext): Promise<PublishedActionAutomationContext> {
     const owned = this.owned.get(context.runId)
     if (this.stopped.has(context.runId) || !owned || owned.host.worker.isDestroyed()
-      || owned.context.webContentsId !== context.webContentsId || owned.host.token !== context.identity.viewGeneration)
+      || owned.context.webContentsId !== context.webContentsId || owned.host.token !== context.identity.viewGeneration
+      || owned.context.identity.projectId !== context.identity.projectId
+      || !sameObservationIdentity(owned.context.identity, context.identity)
+      || !sameFrozenCandidateObservation(owned.context.frozenCandidate, context.frozenCandidate))
       throw new Error('课件观察载体已停止或切换，请重新观察')
     const frame = owned.host.worker.webContents.mainFrame
     if (frame.detached || frame.isDestroyed() || frame.processId !== context.frameProcessId || frame.frameToken !== context.frameToken)
       throw new Error('课件观察页面已重新载入，请重新观察')
-    await this.assertCurrentSource(context.identity)
+    if (owned.context.frozenCandidate) {
+      if (!owned.snapshot || !observationSnapshotMatches(owned.snapshot, context.identity, context.identity.projectId))
+        throw new Error('冻结观察载体与原快照身份不一致')
+    } else await this.assertCurrentSource(context.identity)
     return context
   }
 
@@ -197,8 +231,11 @@ export class ViewObservationDesktopService implements PublishedActionPreviewPort
 
   async readState(context: PublishedActionAutomationContext): Promise<ObservationWorkerResult> {
     await this.currentContext(context)
-    const result = await this.owned.get(context.runId)!.host.read()
+    const owned = this.owned.get(context.runId)!, result = await owned.host.read()
     await this.currentContext(context)
+    if (context.frozenCandidate && (!owned.snapshot || !observationSnapshotMatches(owned.snapshot,
+      { ...context.identity, locationId: result.locationId, stateId: result.stateId }, context.identity.projectId)))
+      throw new Error('冻结观察运行状态不属于原候选快照')
     return result
   }
 
@@ -211,14 +248,15 @@ export class ViewObservationDesktopService implements PublishedActionPreviewPort
 
   releaseContext(context: PublishedActionAutomationContext): void {
     const owned = this.owned.get(context.runId)
-    if (owned?.context.webContentsId !== context.webContentsId) return
-    this.owned.delete(context.runId)
+    if (owned?.context.webContentsId !== context.webContentsId || owned.host.token !== context.identity.viewGeneration
+      || !sameFrozenCandidateObservation(owned.context.frozenCandidate, context.frozenCandidate)) return
+    if (!owned.context.frozenCandidate) this.owned.delete(context.runId)
     void owned.host.close()
   }
 
   releaseDocument(documentId: string): void {
     for (const [runId, owned] of this.owned) if (owned.context.identity.documentId === documentId) {
-      this.owned.delete(runId)
+      if (!owned.context.frozenCandidate) this.owned.delete(runId)
       void owned.host.close()
     }
   }
@@ -247,7 +285,8 @@ export class ViewObservationDesktopService implements PublishedActionPreviewPort
     let project = publication.payload, target = input
     const entry = new URL('observation.html', this.options.rendererEntryUrl).toString()
     const entryUrl = new URL(entry), entryOrigin = entryUrl.origin === 'null' ? `${entryUrl.protocol}//${entryUrl.host}` : entryUrl.origin
-    const bootstrap = new ObservationBootstrapService({ token, entryOrigin, connectOrigins: () => project.logic?.network?.connectOrigins ?? [] })
+    const connectOrigins = () => target.frozenReview ? [] : project.logic?.network?.connectOrigins ?? []
+    const bootstrap = new ObservationBootstrapService({ token, entryOrigin, connectOrigins })
     const payloadPath = `/_observation/${token}/payload/${randomUUID()}`
     const payloadUrl = `courseware-editor://app${payloadPath}`
     const workerInput = (diagnostics: string[]) => ({ published: project, locationId: target.locationId, stateId: target.stateId ?? null,
@@ -283,7 +322,7 @@ export class ViewObservationDesktopService implements PublishedActionPreviewPort
     network.replaceBaseOrigins(['http:', 'https:'].includes(base.protocol) ? [base.origin] : [])
     const owner = { processId: 0, frameToken: token, documentToken: token }
     network.activateDocument(owner)
-    network.replacePreviewLease({ leaseId: token, connectOrigins: project.logic?.network?.connectOrigins ?? [], remoteAssetUrls: [] }, owner)
+    network.replacePreviewLease({ leaseId: token, connectOrigins: connectOrigins(), remoteAssetUrls: [] }, owner)
     configureRestrictedSession(isolatedSession, url => network.allowsRequest(url))
     const size = input.viewport ?? observationViewport(project, input.locationId)
     const worker = new BrowserWindow({ width: size.width, height: size.height, useContentSize: true, frame: false, show: false,
@@ -342,7 +381,7 @@ export class ViewObservationDesktopService implements PublishedActionPreviewPort
         reset: (next, publication) => withFaultWait(async () => {
           target = next; project = publication.payload; binarySources.clear(); bootstrap.clear()
           payload = workerInput(publication.diagnostics)
-          network.replacePreviewLease({ leaseId: token, connectOrigins: project.logic?.network?.connectOrigins ?? [], remoteAssetUrls: [] }, owner)
+          network.replacePreviewLease({ leaseId: token, connectOrigins: connectOrigins(), remoteAssetUrls: [] }, owner)
           const size = target.viewport ?? observationViewport(project, target.locationId)
           worker.setContentSize(Math.ceil(size.width), Math.ceil(size.height))
           initial = await run()

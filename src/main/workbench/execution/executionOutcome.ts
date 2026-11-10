@@ -128,7 +128,7 @@ const pendingJob = (tool: ExecutionToolRecord): PendingJob | null => {
   if (['job.status', 'job.wait', 'job.cancel'].includes(tool.call.name)
     && ['image', 'compute', 'delegation'].includes(String(data.kind)) && typeof (data.job ?? data.jobId) === 'string')
     return { kind: data.kind as PendingJob['kind'], id: (data.job ?? data.jobId) as string, requiresArtifactRead: false }
-  const delegation = toolRegistration(tool.call.name)?.effect === 'delegation-job'
+  const delegation = toolRegistration(tool.call.name)?.effect === 'delegation-job' || tool.call.name === 'workflow.interaction-review'
   // A status read is also a dated observation of this same job. Its pending
   // result must settle from later owner receipts, rather than remain current forever.
   return (tool.call.name === 'image.generate' || tool.call.name === 'image.edit' || tool.call.name === 'image.status'
@@ -198,8 +198,11 @@ function formalWorkflowReviewReceipt(tool: ExecutionToolRecord, pending: Pending
   const owner = jobArtifactRecord(data?.snapshot) ? data.snapshot : data
   const candidate = jobArtifactRecord(input?.candidate) ? input.candidate : undefined
   const gate = jobArtifactRecord(tool.result.data) ? tool.result.data : undefined
+  const hostReview = jobArtifactRecord(gate?.hostReview) ? gate.hostReview : undefined
+  const consumedNative = owner?.executionKind === 'native' && typeof owner.childRunId === 'string'
+    && hostReview?.childRunId === owner.childRunId && hostReview.jobId === pending.id && hostReview.candidateId === candidate?.id
   return input?.mode === 'review' && (data?.job ?? data?.jobId ?? owner?.jobId) === pending.id
-    && owner?.executionKind === 'readonly' && owner.status === 'ready' && owner.terminal === true
+    && (owner?.executionKind === 'readonly' || consumedNative) && owner?.status === 'ready' && owner.terminal === true
     && owner.candidateComplete === true && owner.stopped !== true && typeof owner.summary === 'string'
     && typeof candidate?.id === 'string' && gate?.candidateId === candidate.id
     && ['pass', 'blocking', 'unverified'].includes(String(gate.verdict))
@@ -529,6 +532,8 @@ function deliveryCompletionIssues(record:ExecutionRunRecord):ExecutionCompletion
 
 export interface ExecutionCompletionIssue {
   callId?: string; name: string; status: 'pending' | 'unknown' | 'failed' | 'unverified' | 'unsaved'; message: string
+  /** A deterministic unmet contract, derived from the original tool receipt. */
+  code?: string
   requestId?: string; receiptCallId?: string
   documentId?: string
   job?: string; kind?: 'image' | 'compute' | 'delegation'
@@ -552,7 +557,10 @@ function runtimeObservationIssues(record: ExecutionRunRecord, diagnosticOnly: bo
     const optional = (tool.call.input as { purpose?: unknown } | null)?.purpose === 'diagnostic'
     // Changing the observation's purpose does not resolve an existing required
     // failure. A real healthy observation of this target does.
-    const required = !optional || !!(previous?.required && hasFailure(previous.data))
+    // A frozen checker reports known candidate defects; it has no authority to
+    // repair the work. Unknown actions and failed evidence delivery remain
+    // completion obligations through their original tool/observation receipts.
+    const required = !record.frozenReview && (!optional || !!(previous?.required && hasFailure(previous.data)))
     latest.set(key, { tool, data, required })
   }
   return [...latest.values()].flatMap(({ tool, data, required }) => {
@@ -560,7 +568,8 @@ function runtimeObservationIssues(record: ExecutionRunRecord, diagnosticOnly: bo
     return (data.runtimeDiagnostics ?? []).filter(value => value.status === 'failed' || value.status === 'partial').map(value => ({
       name: '组件运行', status: 'unverified' as const, callId: tool.callId, receiptCallId: tool.callId,
       requestId: tool.requestId, documentId: data.identity.documentId,
-      message: `文档版本 ${data.identity.revision} 的对象 ${value.instanceId} ${value.status === 'failed' ? '当前输入未成功运行' : '存在局部运行失败'}：${value.issues.map(issue => issue.message).join('；')}。源码和已提交结果保留，需修正后重新观察对应内容。`,
+      message: `文档版本 ${data.identity.revision} 的对象 ${value.instanceId} ${value.status === 'failed' ? '当前输入未成功运行' : '存在局部运行失败'}：${value.issues.map(issue => issue.message).join('；')}。`
+        + (record.frozenReview ? '原诊断保留为冻结候选的检查证据。' : '源码和已提交结果保留，需修正后重新观察对应内容。'),
     }))
   })
 }
@@ -617,6 +626,24 @@ function completionJobObservation(tool: ExecutionToolRecord, pending: NonNullabl
 const knownJobFailure = (tool: ExecutionToolRecord, data: NonNullable<ReturnType<typeof completionJobObservation>>) =>
   (tool.call.name === 'image.status' || data.terminal === true) && ['failed', 'cancelled', 'stopped', 'unapplied', 'unconfigured'].includes(String(data.status))
     && data.failure?.outcome !== 'unknown' && data.snapshot?.failure?.outcome !== 'unknown'
+
+/** This explicit required declaration was rejected atomically. Other commits
+ * cannot prove that it was materialized. Keep this production attempt partial;
+ * a separately accepted new run is judged from its own original receipts. */
+function nativeDeclarationCompletionIssues(record: ExecutionRunRecord): ExecutionCompletionIssue[] {
+  return record.tools.flatMap<ExecutionCompletionIssue>(tool => {
+    const owner = (tool as SettledExecutionTool).sourceRunId
+    if (tool.state !== 'returned' || tool.notInvokedReason || owner && owner !== record.runId) return []
+    const apply = contentApplyFact(tool.call.name, tool.result)
+    const rejected = apply?.commit === 'not_committed' ? apply.diagnostics.filter(item =>
+      item.level === 'error' && item.code === 'html-native-declaration-unfulfilled') : []
+    if (!rejected.length) return []
+    const files = [...new Set(rejected.flatMap(item => item.file ? [item.file] : []))]
+    return [{ name: 'project.apply', status: 'unverified', code: 'html-native-declaration-unfulfilled',
+      callId: tool.callId, requestId: tool.requestId, receiptCallId: tool.callId,
+      message: `必要原生声明未兑现${files.length ? `（${files.join('、')}）` : ''}；当前生产尝试未完成，其他提交或保存不能证明该声明已被替代。原拒绝已保留；修正完整输入后可明确开始新的生产尝试，未自动重跑。` }]
+  })
+}
 
 /** Ending the loop is distinct from proving complete delivery. These are derived
  * from the original receipts; a terminal failed job never becomes a successful one. */
@@ -691,6 +718,7 @@ export function executionCompletionIssues(record: ExecutionRunRecord): Execution
   }
   issues.push(...deliveryCompletionIssues(record))
   issues.push(...runtimeObservationIssues(record, false))
+  issues.push(...nativeDeclarationCompletionIssues(record))
   return issues
 }
 

@@ -4,6 +4,7 @@ import { componentDefinitionBuiltinKey, containerChildIds, type ComponentDefinit
 import { htmlContentTargetIds } from './plan'
 import type { ContentApplyDiagnostic, ContentChangeRequest, ContentObjectDraft, HtmlContentProjection } from './types'
 import { professionalHtmlDraft } from './professionalHtml'
+import { assertProgramNativeDeclarations } from './typedProfessionalHtml'
 import { measuredFragmentBoxStyle, measuredFragmentRootCss, measuredFragmentDocumentCss } from '../../../../components/web/measuredFragmentBox'
 import { HTML_PROGRAM_DEFINITION, WEB_DEFINITION } from '../../../../components/web/data'
 import { retainedMeasurementScopeHtml } from '../measurement/prepareMeasurementDocument'
@@ -115,6 +116,7 @@ export function assemblyContentDraft(assembly: HtmlAssembly, resourceBindings: R
     return definition
   }
   const draft = (object: HtmlAssemblyObject): ContentObjectDraft => {
+    assertProgramNativeDeclarations(object)
     const professionalObject = object.kind === 'group' && !object.sourceRegions.length ? { ...object, decorations: [] } : object
     const professional = object.retainedSource ? undefined : professionalHtmlDraft(professionalObject, options.admittedResourceBindings ?? resourceBindings, options.createFormulaId, assembly.supportCss)
     if (professional?.kind === 'native') {

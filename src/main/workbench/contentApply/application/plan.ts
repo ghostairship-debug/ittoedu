@@ -49,6 +49,13 @@ function bounds(frame: ComponentFrame) {
 const boxText = (box: ReturnType<typeof bounds>) => `(${box.left},${box.top})–(${box.right},${box.bottom})`
 const intersects = (a: ReturnType<typeof bounds>, b: ReturnType<typeof bounds>) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top
 
+function reportContainerOverflow(placed: ReturnType<typeof bounds>, size: { width: number; height: number } | undefined,
+  diagnostics: ContentApplyDiagnostic[]): void {
+  if (size && (placed.left < 0 || placed.top < 0 || placed.right > size.width || placed.bottom > size.height)) diagnostics.push({
+    level: 'warning', code: 'insertion-container-overflow', repairable: true,
+    message: `新内容边界 ${boxText(placed)} 超出父容器 (0,0)–(${size.width},${size.height})；内容与原对象保留，可修改正式 frame 或源码。` })
+}
+
 /** Only the addressed container owns layout; an ordinary group keeps its local free frames. */
 function layoutContainer(project: CourseProjectV10, container: ComponentContainer) {
   return container.kind === 'surface' ? componentSurface(project, container.surfaceId)
@@ -76,9 +83,7 @@ function placeInRegion(project: CourseProjectV10, container: ComponentContainer,
     const placed = bounds(frame), neighbors = occupied.filter(value => intersects(placed, value.box))
     if (neighbors.length) diagnostics.push({ level: 'warning', code: 'insertion-overlap', repairable: true,
       message: `新内容边界 ${boxText(placed)} 与原对象 ${neighbors.map(value => `${value.id} ${boxText(value.box)}`).join('、')} 相交；已保留明确放置与原对象，可按构图保留重叠或修改正式 frame。` })
-    if (size && (placed.left < 0 || placed.top < 0 || placed.right > size.width || placed.bottom > size.height)) diagnostics.push({
-      level: 'warning', code: 'insertion-container-overflow', repairable: true,
-      message: `新内容边界 ${boxText(placed)} 超出父容器 (0,0)–(${size.width},${size.height})；内容与原对象保留，可修改正式 frame 或源码。` })
+    reportContainerOverflow(placed, size, diagnostics)
     return { ...draft, frame }
   })
 }
@@ -191,6 +196,12 @@ export function planContentApply(input: PlanContentApplyInput, options: ContentA
       .map(draft => flowBodyDraft(draft, definitions))
       : region ? placeInRegion(project, container, drafts, region, diagnostics, request.intent === 'insert')
         : request.intent === 'insert' && !input.preserveLayout ? placeNewRoots(project, container, drafts, diagnostics, definitions) : drafts
+    const surface = layoutContainer(project, container)
+    // These final roots already use the addressed slide's local coordinates.
+    // A warning preserves intentional overflow; it never changes author geometry.
+    if (request.intent === 'insert' && !region && surface?.kind === 'slide') {
+      for (const draft of placed) if (draft.frame) reportContainerOverflow(bounds(draft.frame), surface.designSize, diagnostics)
+    }
     if (request.intent === 'redo' && request.target.kind === 'instance') {
       const target = project.instances[request.target.instanceId]!
       const removed = new Set((target.childIds ?? []).flatMap(id => contentTargetIds(project, { target: { kind: 'instance', instanceId: id } })))

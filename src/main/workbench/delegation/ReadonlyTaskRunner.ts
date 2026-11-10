@@ -5,7 +5,7 @@ import type { ModelChatMessage, ModelJson, ModelProvider, ModelSelection } from 
 import { modelAcceptsImages } from '../../../shared/workbench/modelProvider'
 import type { PreparedTaskSource, ReadonlyDelegationIntent } from '../../../shared/workbench/toolPorts'
 import type { DelegationEvent, DelegationExecutionResult } from './CodexDelegationRunner'
-import { readonlySourceProjection, type ReadonlySourceView } from './readonlySourceProjection'
+import { readonlySourceProjection, readonlyPreparedSourceViews } from './readonlySourceProjection'
 
 export interface ReadonlyTaskRequest {
   runId: string
@@ -36,22 +36,7 @@ export class ReadonlyTaskRunner {
     if (images.length && !modelAcceptsImages(selection.connection.capabilities.vision))
       return { ...result, status: 'unconfigured', candidateComplete: false,
         reason: '当前冻结模型明确不支持图片输入；未将图片省略后声称完成视觉判断，也未更换模型或发起额外请求' }
-    const sources = request.sources.map(({ source, name, mimeType, version, bytes, modelRepresentation }): ReadonlySourceView => {
-      const metadata = { source, name, mimeType, version, byteLength: bytes.byteLength,
-        read: modelRepresentation?.read ?? { source, version } }
-      let text = modelRepresentation?.text
-      if (text === undefined && (mimeType.toLowerCase().startsWith('text/') || /(?:json|xml|javascript|ecmascript|typescript|yaml)(?:$|;)/i.test(mimeType))) {
-        try {
-          const decoded = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
-          if (!decoded.includes('\0')) text = decoded
-        } catch { /* The complete original remains in the job copy; only the model view omits binary bytes. */ }
-      }
-      if (images.some(image => image.name === name && image.source === source)) return { ...metadata, representation: { kind: 'image-input' as const } }
-      if (text === undefined) return { ...metadata, omitted: { reason: 'binary-source' as const,
-        detail: '完整来源已保留在任务副本；此条没有可用的文字表示，模型输入省略二进制正文。可按来源和版本继续回读，不能据此推断图片或其他二进制内容。' } }
-      return { ...metadata, text,
-        ...(modelRepresentation ? { representation: { mimeType: modelRepresentation.mimeType, read: metadata.read } } : {}) }
-    })
+    const sources = readonlyPreparedSourceViews(request.sources)
     const projected = readonlySourceProjection(sources)
     const text = JSON.stringify({ goal: request.intent.goal,
       ...(projected.sourceGroups.length ? { sourceGroups: projected.sourceGroups } : {}), sources: projected.sources })

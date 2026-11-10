@@ -300,6 +300,11 @@ test('Creation navigation 20261109: actual work and authored export path', async
     persist()
   }
   const open = async () => {
+    const preview = page!.getByTestId('course-preview-overlay')
+    if (await preview.isVisible()) {
+      await preview.getByRole('button', { name: '关闭预览', exact: true }).click()
+      await expect(preview).toHaveCount(0)
+    }
     await m20Row(page!, basename(filename)).dblclick()
     await expect(editor()).toBeVisible({ timeout: 45000 })
     const id = await editor().getAttribute('data-document-id'); expect(id).toBeTruthy(); return id!

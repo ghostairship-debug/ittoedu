@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import type { CreationCandidate, CreationCandidateEvidence, CreationCandidateFile, CreationCandidateScope,
+import type { CreationCandidate, CreationCandidateEvidence, CreationCandidateFile, CreationCandidateRuntime, CreationCandidateScope,
   CreationCheckKind, CreationDeliveryUnit, CreationReviewAssessment, CreationReviewContext, CreationReviewGate, CreationReviewIntent, CreationReviewIssue, CreationReviewVerdict,
   CreationWorkflowIntent } from '../../../shared/workbench/creationWorkflow'
 import type { DelegationTarget, PreparedTaskSource } from '../../../shared/workbench/toolPorts'
@@ -9,7 +9,10 @@ import { workflowTaskIdentity } from '../../../core/tools/WorkflowIntent'
 import { creationWorkflowSchema } from '../../../core/tools/CreationWorkflowInput'
 import { resolveJobArtifactSource } from '../../../core/tools/HostArtifactTools'
 import type { ViewObservationSnapshot } from '../../../shared/workbench/viewObservation'
+import { observationSnapshotMatches } from '../../../shared/workbench/viewObservation'
 import { componentSurface, isComponentVisibleAtSurface } from '../../../shared/contracts/component-platform/project'
+import { resolveTaskSourceBindings, validateSealedTaskModuleBindings, type SealedTaskModuleBindings } from '../../../shared/workbench/taskSourceBindings'
+import { CourseV10Driver } from '../../../core/drivers/CourseV10Driver'
 
 const object = (value: unknown): Record<string, unknown> | undefined =>
   value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined
@@ -61,7 +64,9 @@ export function buildCreationWorkflow(raw: CreationWorkflowIntent): WorkflowDefi
       const checker = `${id}${suffix}:checker`, gate = `${id}${suffix}:check`
       nodes.push({ id: checker, label: `${unit.name} · 独立判断${attempt + 1}`, kind: 'tool', needs: [candidate],
         when: { node: candidate, path: ['data', 'reviewReady'], equals: true },
-        call: { name: 'delegate.readonly', input: ref(candidate, ['data', 'reviewRequest']) } },
+        call: requiredChecks(review).includes('interaction')
+          ? { name: 'workflow.interaction-review', input: { candidate: ref(candidate, ['data', 'candidate']), review } }
+          : { name: 'delegate.readonly', input: ref(candidate, ['data', 'reviewRequest']) } },
       { id: gate, label: `${unit.name} · 判断消费${attempt + 1}`, kind: 'tool', needs: [checker],
         call: { name: 'workflow.review-gate', input: { mode: 'review', project: input.project,
           candidate: ref(candidate, ['data', 'candidate']), reply: ref(checker), review, attempt,
@@ -92,7 +97,7 @@ export interface CreationPreparedTarget { context: unknown; sources: readonly Pr
 export interface CreationCandidateCapturePort {
   prepareTarget(target: DelegationTarget): Promise<CreationPreparedTarget>
   /** Existing Job artifact sealing; no provider request or candidate-specific filesystem owner. */
-  seal(sources: readonly PreparedTaskSource[]): Promise<readonly Pick<CreationCandidateFile, 'name' | 'source' | 'digest' | 'byteLength'>[]>
+  seal(sources: readonly PreparedTaskSource[]): Promise<readonly Pick<CreationCandidateFile, 'name' | 'source' | 'digest' | 'byteLength' | 'moduleBindings'>[]>
   /** Only original snapshot observations/actions may supply evidence. Omission means unverified, not textual vision. */
   evidence?(scopes: readonly CreationCandidateScope[], checks: readonly CreationCheckKind[]): Promise<{
     sources: readonly PreparedTaskSource[]; evidence: readonly CreationCandidateEvidence[]
@@ -109,10 +114,12 @@ function validName(name: string): string {
 }
 
 async function prepareScopes(input: Pick<CreationCandidateInput, 'project' | 'paths'>,
-  prepareTarget: CreationCandidateCapturePort['prepareTarget'], signal?: AbortSignal) {
+  prepareTarget: CreationCandidateCapturePort['prepareTarget'], signal?: AbortSignal, freezeRuntime = false) {
   if (!input.project || !input.paths.length || new Set(input.paths).size !== input.paths.length)
     fail('creation-candidate-protocol', '候选必须绑定非空且唯一的正式范围')
   const scopes: CreationCandidateScope[] = [], sources = new Map<string, PreparedTaskSource>(), hashes = new Map<string, string>()
+  const sourceBindings = new Map<string, SealedTaskModuleBindings>()
+  const runtimes: CreationCandidateRuntime[] = [], runtimeSources: PreparedTaskSource[] = []
   for (const path of input.paths) {
     signal?.throwIfAborted()
     const captured = await prepareTarget({ project: input.project, path }), context = object(captured.context)
@@ -120,13 +127,19 @@ async function prepareScopes(input: Pick<CreationCandidateInput, 'project' | 'pa
       || !Number.isSafeInteger(context.revision) || Number(context.revision) < 0 || !object(context.target) || !captured.sources.length)
       fail('creation-candidate-protocol', '正式候选缺少完整范围、版本或来源闭包')
     const files: string[] = []
-    for (const source of captured.sources) {
+    const capturedSources = captured.sources.map(source => {
+      const projectPath = source.source.split('#project:')[1]
+      return { ...source, name: validName(`files/${digest(context.documentId + ':' + context.epoch).slice(0, 20)}/${projectPath ?? source.name}`) }
+    })
+    const capturedBindings = new Map(resolveTaskSourceBindings(capturedSources, digest).map(entry => [entry.name, entry.moduleBindings]))
+    for (const source of capturedSources) {
       if (!(source.bytes instanceof Uint8Array) || !source.mimeType || !source.source)
         fail('creation-candidate-protocol', '冻结来源缺少完整字节或格式')
       const projectPath = source.source.split('#project:')[1]
-      const name = validName(`files/${digest(context.documentId + ':' + context.epoch).slice(0, 20)}/${projectPath ?? source.name}`)
+      const name = source.name
       const hash = digest(source.bytes), old = sources.get(name)
-      if (old && (hashes.get(name) !== hash || old.source !== source.source))
+      if (old && (hashes.get(name) !== hash || old.source !== source.source
+        || canonical(sourceBindings.get(name)) !== canonical(capturedBindings.get(name))))
         fail('stale-revision', '工作单元的共享依赖在捕获期间变化；未混合版本或以新内容替换旧候选')
       if (/\.json$/i.test(name) || /(?:^|\/)json(?:$|;)/i.test(source.mimeType)) {
         try {
@@ -141,11 +154,24 @@ async function prepareScopes(input: Pick<CreationCandidateInput, 'project' | 'pa
           fail('creation-candidate-format', `正式候选文件不是完整有效JSON：${name}`)
         }
       }
-      if (!old) { sources.set(name, { ...source, name, bytes: new Uint8Array(source.bytes) }); hashes.set(name, hash) }
+      if (!old) {
+        sources.set(name, { ...source, name, bytes: new Uint8Array(source.bytes) }); hashes.set(name, hash)
+        const bindings = capturedBindings.get(name); if (bindings) sourceBindings.set(name, bindings)
+      }
       files.push(name)
     }
     if (new Set(files).size !== files.length) fail('creation-candidate-protocol', '范围来源闭包重复，未猜测哪个版本有效')
     files.sort()
+    // Shared bytes and interpretation were proved equal above. Retain the first
+    // exact capture identity, rather than mixing later document revisions into it.
+    for (const name of files) {
+      const source = sources.get(name)!, bindings = sourceBindings.get(name)
+      if (bindings) source.moduleBindings = Object.fromEntries(Object.entries(bindings).map(([specifier, bound]) => {
+        const target = sources.get(bound.name)
+        if (!target?.version) fail('creation-candidate-protocol', '模块绑定缺少已核对的冻结来源版本')
+        return [specifier, { source: target.source, version: target.version }]
+      }))
+    }
     const frozen = captured.snapshot, project = frozen?.model.project, container = object(object(context.target)?.container)
     if (frozen && (frozen.documentId !== context.documentId || frozen.epoch !== context.epoch || frozen.revision !== context.revision))
       fail('creation-candidate-protocol', '候选文字与绘制快照不属于同一次正式捕获')
@@ -160,12 +186,27 @@ async function prepareScopes(input: Pick<CreationCandidateInput, 'project' | 'pa
       entry: project.entry, rootIds: project.rootIds } : undefined
     const version = 'sha256:' + digest(canonical({ documentId: context.documentId, epoch: context.epoch,
       target: context.target, ...(rendering ? { rendering } : {}),
-      files: files.map(name => ({ name, digest: hashes.get(name), mimeType: sources.get(name)!.mimeType })) }))
+      files: files.map(name => ({ name, digest: hashes.get(name), mimeType: sources.get(name)!.mimeType,
+        ...(sourceBindings.has(name) ? { moduleBindings: sourceBindings.get(name) } : {}) })) }))
     scopes.push({ path, documentId: context.documentId, epoch: context.epoch, revision: Number(context.revision),
-      target: structuredClone(context.target) as WorkflowJsonValue, version, files })
+      target: structuredClone(context.target) as WorkflowJsonValue, version, files,
+      ...(files.some(name => sourceBindings.has(name)) ? { moduleBindingsVersion: 1 as const } : {}) })
+    if (freezeRuntime && frozen) {
+      const locationId = container?.kind === 'surface' && typeof container.surfaceId === 'string' ? container.surfaceId : undefined
+      const editingContext = object(context.editingContext), stateId = typeof editingContext?.stateId === 'string' ? editingContext.stateId : undefined
+      if (!locationId || stateId && editingContext?.surfaceId !== locationId
+        || !observationSnapshotMatches(frozen, { documentId: context.documentId, epoch: context.epoch,
+          revision: Number(context.revision), locationId, ...(stateId ? { stateId } : {}) }, frozen.model.project.id))
+        fail('creation-evidence-stale', '交互运行材料没有对应本范围的原冻结位置')
+      const file = `__review_runtime/${scopes.length}.glx`, bytes = new CourseV10Driver().serialize(frozen.model)
+      runtimeSources.push({ name: file, source: `creation-runtime:${version}:${file}`, version: 'sha256:' + digest(bytes),
+        mimeType: 'application/octet-stream', modelRole: 'asset', bytes })
+      runtimes.push({ scope: path, scopeVersion: version, file, documentId: context.documentId, epoch: context.epoch,
+        revision: Number(context.revision), locationId, ...(stateId ? { stateId } : {}) })
+    }
   }
   signal?.throwIfAborted()
-  return { scopes, sources: [...sources.values()] }
+  return { scopes, sources: [...sources.values()], runtimes, runtimeSources }
 }
 
 /** Recompute only actual local source identities/bytes. A sibling's global revision is irrelevant. */
@@ -180,7 +221,8 @@ export async function captureCreationCandidate(input: CreationCandidateInput, po
     || !delivery || delivery.status !== 'committed' || !Array.isArray(delivery.commits)
     || !delivery.commits.some(commit => object(commit)?.status === 'applied'))
     fail('creation-production-incomplete', '生产节点没有完整且实际提交的正式成果；未把结束、空页或无变化当作首版')
-  const prepared = await prepareScopes(input, port.prepareTarget, port.signal)
+  const checks = input.review ? requiredChecks(input.review) : []
+  const prepared = await prepareScopes(input, port.prepareTarget, port.signal, checks.includes('interaction'))
   const targets = Array.isArray(delivery.targets) ? delivery.targets : [delivery.target]
   for (const scope of prepared.scopes) {
     const scopeTarget = object(scope.target), container = object(scopeTarget?.container)
@@ -190,9 +232,8 @@ export async function captureCreationCandidate(input: CreationCandidateInput, po
     })) fail('creation-production-scope', '候选范围不属于原生产回执；未捕获其他页面替代成果')
   }
   const id = 'candidate:' + digest(canonical({ producer: input.producer, scopes: prepared.scopes.map(({ path, version }) => ({ path, version })) }))
-  const checks = input.review ? requiredChecks(input.review) : []
   const observations = await port.evidence?.(prepared.scopes, checks) ?? { sources: [], evidence: [] }
-  const allSources = [...prepared.sources, ...observations.sources]
+  const allSources = [...prepared.sources, ...observations.sources, ...prepared.runtimeSources]
   const names = new Set(allSources.map(source => source.name))
   if (names.size !== allSources.length) fail('creation-candidate-protocol', '候选与检查证据的来源名称重复')
   const evidence = observations.evidence.map(entry => {
@@ -205,11 +246,14 @@ export async function captureCreationCandidate(input: CreationCandidateInput, po
   const mechanical: CreationCandidate['mechanical'] = { status: 'passed', checks: ['formal-scope', 'complete-source-closure', 'json-format', 'sealed-bytes'] }
   const manifestName = '__creation_candidate.json'
   if (names.has(manifestName)) fail('creation-candidate-protocol', '候选清单名称已占用')
+  const bindings = new Map(resolveTaskSourceBindings(allSources, digest).map(entry => [entry.name, entry.moduleBindings]))
   const metadata = allSources.map(source => ({ name: source.name, mimeType: source.mimeType,
     modelRole: source.modelRole ?? (observations.evidence.some(entry => entry.file === source.name) ? 'asset' : 'author-content'),
-    digest: digest(source.bytes), byteLength: source.bytes.byteLength }))
+    digest: digest(source.bytes), byteLength: source.bytes.byteLength,
+    ...(bindings.has(source.name) ? { moduleBindings: bindings.get(source.name) } : {}) }))
   const manifest = JSON.stringify({ schemaVersion: 1, candidateId: id,
     candidate: { id, producer: input.producer, project: input.project, scopes: prepared.scopes, mechanical, evidence,
+      ...(prepared.runtimes.length ? { runtimes: prepared.runtimes } : {}),
       ...(input.reviewContext ? { reviewContext: input.reviewContext } : {}) }, files: metadata })
   allSources.push({ source: `creation:${id}`, name: manifestName, mimeType: 'application/json',
     version: 'sha256:' + digest(manifest), bytes: new TextEncoder().encode(manifest) })
@@ -222,7 +266,7 @@ export async function captureCreationCandidate(input: CreationCandidateInput, po
 /** Cold recovery reads the original sealed Job group. It never recaptures a
  * document, generates pixels, invokes a checker or invents a newer candidate. */
 export function recoverCreationCandidate(manifestBytes: Uint8Array,
-  sealed: readonly Pick<CreationCandidateFile, 'name' | 'source' | 'digest' | 'byteLength'>[], review?: CreationReviewIntent): ToolResult {
+  sealed: readonly Pick<CreationCandidateFile, 'name' | 'source' | 'digest' | 'byteLength' | 'moduleBindings'>[], review?: CreationReviewIntent): ToolResult {
   let manifest: Record<string, unknown> | undefined
   try { manifest = object(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(manifestBytes))) }
   catch { fail('creation-candidate-protocol', '原候选清单不是完整JSON；未重封新版本') }
@@ -238,7 +282,8 @@ export function recoverCreationCandidate(manifestBytes: Uint8Array,
       fail('creation-candidate-protocol', '原候选文件的宿主检查用途无效')
     validName(file.name)
     return { name: file.name, mimeType: file.mimeType, digest: file.digest, byteLength: Number(file.byteLength),
-      modelRole: (file.modelRole ?? 'author-content') as NonNullable<CreationCandidateFile['modelRole']> }
+      modelRole: (file.modelRole ?? 'author-content') as NonNullable<CreationCandidateFile['modelRole']>,
+      ...(file.moduleBindings !== undefined ? { moduleBindings: file.moduleBindings } : {}) }
   })
   metadata.push({ name: '__creation_candidate.json', mimeType: 'application/json', digest: digest(manifestBytes),
     byteLength: manifestBytes.byteLength, modelRole: 'author-content' })
@@ -247,17 +292,24 @@ export function recoverCreationCandidate(manifestBytes: Uint8Array,
     fail('creation-candidate-incomplete', '原Job未封存完整且唯一的候选文件组')
   const owners = new Set<string>()
   const files = metadata.map(expected => {
+    const moduleBindings = validateSealedTaskModuleBindings(expected.moduleBindings, metadata)
     const file = sealed.find(file => file.name === expected.name), owner = file && resolveJobArtifactSource(file.source)
     if (!file || !owner || owner.kind !== 'delegation' || owner.name !== expected.name
       || file.digest !== expected.digest || file.byteLength !== expected.byteLength)
       fail('creation-candidate-protocol', '候选封存回执与原清单字节摘要不一致')
+    if (canonical(file.moduleBindings) !== canonical(moduleBindings))
+      fail('creation-candidate-protocol', '候选封存回执与原清单模块绑定不一致')
     owners.add(owner.job)
-    return { ...file, mimeType: expected.mimeType, modelRole: expected.modelRole }
+    return { ...file, mimeType: expected.mimeType, modelRole: expected.modelRole, ...(moduleBindings ? { moduleBindings } : {}) }
   })
   if (owners.size !== 1) fail('creation-candidate-protocol', '候选文件来自不同Job，未混合封存版本')
   const candidate = creationCandidateValue({ ...captured, schemaVersion: 1, files })
-  const missing = (review ? requiredChecks(review) : []).filter(check => check !== 'content' && candidate.scopes.some(scope =>
-    !candidate.evidence.some(entry => entry.kind === check && entry.scope === scope.path && entry.scopeVersion === scope.version)))
+  const checks = review ? requiredChecks(review) : [], interactive = checks.includes('interaction')
+  const missing = checks.filter(check => check !== 'content' && candidate.scopes.some(scope => {
+    const runtime = candidate.runtimes?.some(entry => entry.scope === scope.path && entry.scopeVersion === scope.version)
+    return check === 'interaction' ? !runtime : !candidate.evidence.some(entry => entry.kind === check
+      && entry.scope === scope.path && entry.scopeVersion === scope.version) && !(interactive && runtime)
+  }))
   return { kind: 'read', data: { candidate, ...(review ? {
     reviewReady: missing.length === 0,
     ...(missing.length ? { reviewMissing: missing } : {}),
@@ -274,14 +326,18 @@ export function creationReviewSources(candidate: CreationCandidate, review: Crea
     .filter(entry => checks.includes(entry.kind)).map(entry => entry.file))
   // This exact root entry is reserved and verified by capture/recovery. Its full
   // closure table remains in the sealed Job; the goal supplies its review facts.
-  return candidate.files.filter(file => file.name !== '__creation_candidate.json'
+  const runtimes = new Set(candidate.runtimes?.map(runtime => runtime.file))
+  return candidate.files.filter(file => file.name !== '__creation_candidate.json' && !runtimes.has(file.name)
     && ((file.modelRole ?? 'author-content') === 'author-content' || evidence.has(file.name))).map(file => file.source)
 }
 
 export function creationReviewGoal(candidate: CreationCandidate, review: CreationReviewIntent,
   context: CreationReviewContext | undefined = candidate.reviewContext): string {
   const checks = requiredChecks(review)
-  return '只判断这个冻结候选，不读取父历史，不编辑、不委派、不重复截图或开启返修循环。只报告阻断缺陷与必要建议；风格偏好不算阻断。\n'
+  const interactive = checks.includes('interaction')
+  return (interactive
+    ? '只检查这个冻结候选，在独立预览按实际设计使用 view.observe、view.click、view.input 取得必要证据；不读取父历史、不编辑、不委派、不自行返修。只报告阻断缺陷与必要建议；风格偏好不算阻断。\n'
+    : '只判断这个冻结候选，不读取父历史，不编辑、不委派、不重复截图或开启返修循环。只报告阻断缺陷与必要建议；风格偏好不算阻断。\n')
     + JSON.stringify({ candidateId: candidate.id, ...(context ? { context } : {}), criteria: review.criteria, checks,
       uncovered: allChecks.filter(check => !checks.includes(check)),
       scopes: candidate.scopes.map(({ path, version }) => ({ path, version })),
@@ -289,6 +345,7 @@ export function creationReviewGoal(candidate: CreationCandidate, review: Creatio
       output: { candidateId: candidate.id, assessments: checks.map(check => ({ check, verdict: 'pass | blocking | unverified',
         issues: [{ severity: 'blocking | advisory', scope: '使用给定path', description: '本维度的具体缺陷及影响' }] })) } })
     + '\n仅返回完整JSON。context是生产背景，criteria按checks逐项判断；未分配维度保持uncovered，不扩大本次必检范围。content检查内容、实现与绑定，不能宣称实际操作通过；visual只依据实际图片，interaction只依据原动作回执；任一必检维度证据不足须返回该项unverified。'
+    + (interactive ? '各scope使用view.observe的path选择自己的冻结版本；按实际功能选择必要动作，不预设每页按钮。导航到另一scope不能替代该scope自身版本的观察。完成声明判断即交回，动作结果unknown不重发或自称通过。' : '')
 }
 
 /** Validate only the original host candidate contract, never arbitrary nested tool content. */
@@ -307,6 +364,7 @@ export function creationCandidateValue(value: unknown): CreationCandidate {
       fail('creation-candidate-protocol', '原候选的生产背景格式无效')
   }
   const paths = new Set<string>(), names = new Set<string>(), sources = new Set<string>(), jobs = new Set<string>()
+  const candidateFiles = candidate.files
   for (const raw of candidate.files) {
     const file = object(raw)
     if (!file || typeof file.name !== 'string' || typeof file.source !== 'string' || typeof file.mimeType !== 'string' || !file.mimeType
@@ -321,6 +379,8 @@ export function creationCandidateValue(value: unknown): CreationCandidate {
     names.add(file.name); sources.add(file.source); jobs.add(owner.job)
   }
   if (jobs.size !== 1 || !names.has('__creation_candidate.json')) fail('creation-candidate-protocol', '候选缺少原封存清单或混合了不同Job')
+  for (const raw of candidate.files) validateSealedTaskModuleBindings(object(raw)!.moduleBindings,
+    candidate.files as Array<{ name: string; digest: string }>)
   for (const raw of candidate.scopes) {
     const scope = object(raw)
     if (!scope || typeof scope.path !== 'string' || !scope.path || paths.has(scope.path) || typeof scope.documentId !== 'string' || !scope.documentId
@@ -328,6 +388,9 @@ export function creationCandidateValue(value: unknown): CreationCandidate {
       || typeof scope.version !== 'string' || !/^sha256:[a-f0-9]{64}$/.test(scope.version) || !Array.isArray(scope.files) || !scope.files.length
       || new Set(scope.files).size !== scope.files.length || scope.files.some(file => typeof file !== 'string' || !names.has(file)))
       fail('creation-candidate-protocol', '候选正式范围或原来源闭包无效')
+    const bound = scope.files.some(name => candidateFiles.some(raw => { const file = object(raw); return file?.name === name && file?.moduleBindings !== undefined }))
+    if (bound ? scope.moduleBindingsVersion !== 1 : scope.moduleBindingsVersion !== undefined)
+      fail('creation-candidate-protocol', '候选范围的模块解释版本与原文件清单不一致')
     paths.add(scope.path)
   }
   for (const raw of candidate.evidence) {
@@ -337,18 +400,108 @@ export function creationCandidateValue(value: unknown): CreationCandidate {
       || evidence.kind === 'visual' && (typeof file.mimeType !== 'string' || !/^image\/(?:png|jpeg|webp|gif)$/i.test(file.mimeType)))
       fail('creation-evidence-stale', '原检查证据未绑定候选范围版本')
   }
+  if (candidate.runtimes !== undefined) {
+    if (!Array.isArray(candidate.runtimes) || !candidate.runtimes.length)
+      fail('creation-candidate-protocol', '候选交互运行材料格式无效')
+    const runtimeScopes = new Set<string>(), runtimeFiles = new Set<string>()
+    for (const raw of candidate.runtimes) {
+      const runtime = object(raw), scope = object(candidate.scopes.find(raw => object(raw)?.path === runtime?.scope))
+      const file = object(candidate.files.find(raw => object(raw)?.name === runtime?.file)), container = object(object(scope?.target)?.container)
+      if (!runtime || !scope || runtime.scopeVersion !== scope.version || runtime.documentId !== scope.documentId
+        || runtime.epoch !== scope.epoch || runtime.revision !== scope.revision || container?.kind !== 'surface'
+        || typeof runtime.locationId !== 'string' || runtime.locationId !== container.surfaceId
+        || runtime.stateId !== undefined && (typeof runtime.stateId !== 'string' || !runtime.stateId)
+        || typeof runtime.file !== 'string' || !/^__review_runtime\/[1-9]\d*\.glx$/.test(runtime.file)
+        || !file || file.mimeType !== 'application/octet-stream' || file.modelRole !== 'asset' || Number(file.byteLength) <= 0
+        || runtimeScopes.has(String(runtime.scope)) || runtimeFiles.has(runtime.file)
+        || candidate.evidence.some(raw => object(raw)?.file === runtime.file))
+        fail('creation-evidence-stale', '交互运行材料未绑定本候选的唯一原范围与封存文件')
+      runtimeScopes.add(String(runtime.scope)); runtimeFiles.add(runtime.file)
+    }
+  }
   if (candidate.id !== 'candidate:' + digest(canonical({ producer: candidate.producer,
     scopes: candidate.scopes.map(raw => { const scope = object(raw)!; return { path: scope.path, version: scope.version } }) })))
     fail('creation-candidate-protocol', '候选身份与原正式范围版本不一致')
   return candidate as unknown as CreationCandidate
 }
 
-function readonlyVerdict(reply: unknown): unknown {
+export interface CreationInteractionReviewInput { candidate: CreationCandidate; review: CreationReviewIntent }
+/** Supplied only by Engine after reading the original Job's completed native
+ * child journal. Neither graph input nor a model report may supply this proof. */
+export interface CreationReviewHostEvidence {
+  candidateId: string
+  jobId: string
+  childRunId: string
+  childStatus: 'completed'
+  receipts: Array<{ callId: string; tool: 'view.observe' | 'view.click' | 'view.input'; result: ToolResult }>
+}
+
+function readonlyVerdict(reply: unknown, candidate: CreationCandidate, hostEvidence?: CreationReviewHostEvidence): unknown {
   const data = readData(reply), snapshot = object(data?.snapshot) ?? data
   if (!snapshot || snapshot.status !== 'ready' || snapshot.terminal === false || snapshot.stopped === true || snapshot.candidateComplete !== true
-    || typeof snapshot.summary !== 'string') fail('creation-review-unverified', '独立检查没有完整原始Job结论')
-  try { return JSON.parse(snapshot.summary) }
+    ) fail('creation-review-unverified', '独立检查没有完整原始Job结论')
+  let text = snapshot.summary
+  if (snapshot.executionKind === 'native' || hostEvidence) {
+    const jobIds = [data?.job, data?.jobId, snapshot.job, snapshot.jobId].filter(value => value !== undefined)
+    if (snapshot.executionKind !== 'native' || snapshot.terminal !== true || !hostEvidence
+      || hostEvidence.candidateId !== candidate.id || hostEvidence.childStatus !== 'completed'
+      || !hostEvidence.jobId || !hostEvidence.childRunId || snapshot.childRunId !== hostEvidence.childRunId
+      || !jobIds.length || jobIds.some(value => value !== hostEvidence.jobId))
+      fail('creation-review-unverified', '交互判断缺少原独立子运行与Job的可信身份')
+    const delivered = object(snapshot.textDelivery)
+    if (delivered) {
+      if (delivered.complete !== true || typeof delivered.text !== 'string')
+        fail('creation-review-unverified', '交互检查没有完整最终正文')
+      text = delivered.text
+    }
+  }
+  if (typeof text !== 'string') fail('creation-review-unverified', '独立检查没有完整原始Job结论')
+  try { return JSON.parse(text) }
   catch { return fail('creation-review-protocol', '独立检查未返回声明的完整JSON判断；未自动重问') }
+}
+
+function trustedInteractionEvidence(candidate: CreationCandidate, proof: CreationReviewHostEvidence | undefined,
+  verdict: CreationReviewVerdict): Set<string> {
+  if (!proof || !Array.isArray(proof.receipts)) fail('creation-review-unverified', '交互检查缺少原子运行的实际动作回执')
+  const observed = new Set<string>(), calls = new Set<string>()
+  let applied = 0, knownFailure = 0
+  for (const receipt of proof.receipts) {
+    if (!receipt.callId || calls.has(receipt.callId) || !['view.observe', 'view.click', 'view.input'].includes(receipt.tool))
+      fail('creation-review-protocol', '交互检查原动作身份重复或无效')
+    calls.add(receipt.callId)
+    const result = object(receipt.result), facts = object(result?.data), action = object(facts?.actionReceipt)
+    if (action?.application === 'unknown' || result?.kind === 'error' && /(?:^|-)outcome-unknown$/.test(String(result.code)))
+      fail('creation-review-unverified', '原交互动作结果仍为unknown；未重发动作或把未知当通过')
+    const binding = object(facts?.frozenCandidate)
+    // A known rejected call without dispatch facts is not positive evidence.
+    if (result?.kind === 'error' && !binding && !action) continue
+    const runtime = candidate.runtimes?.find(runtime => runtime.scope === binding?.scope)
+    if (!binding || binding.candidateId !== candidate.id || !runtime || binding.scopeVersion !== runtime.scopeVersion)
+      fail('creation-review-unverified', '交互动作不属于当前候选的原冻结范围')
+    if (result?.kind === 'read') {
+      const identity = object(facts?.identity), image = object(facts?.image)
+      if (facts?.source !== 'isolated-published' || identity?.documentId !== runtime.documentId || identity.epoch !== runtime.epoch
+        || identity.revision !== runtime.revision || typeof identity.locationId !== 'string' || !identity.locationId
+        || receipt.tool === 'view.observe' && runtime.stateId !== undefined && identity.stateId !== runtime.stateId)
+        fail('creation-review-unverified', '交互观察与原冻结运行材料的身份不一致')
+      // Navigation after an action can show a destination from the origin's
+      // snapshot. It does not establish that destination's own scope version.
+      if (identity.locationId === runtime.locationId && (runtime.stateId === undefined || identity.stateId === runtime.stateId)
+        && typeof image?.resourceId === 'string' && image.resourceId)
+        observed.add(runtime.scope)
+      if (receipt.tool !== 'view.observe' && action?.dispatch === 'dispatched' && action.application === 'applied'
+        && action.observation === 'complete') applied++
+    } else if (result?.kind === 'error') {
+      if (receipt.tool !== 'view.observe' && action?.dispatch === 'dispatched'
+        && ['applied', 'not_applied'].includes(String(action.application))) knownFailure++
+    } else fail('creation-review-protocol', '交互子任务返回了非观察动作回执')
+  }
+  if (candidate.scopes.some(scope => !observed.has(scope.path)))
+    fail('creation-review-unverified', '交互检查没有逐范围观察各自原冻结版本')
+  const interaction = verdict.assessments?.find(value => value.check === 'interaction')?.verdict ?? verdict.verdict
+  if (!applied && !(interaction === 'blocking' && knownFailure))
+    fail('creation-review-unverified', '交互判断没有可核对的实际操作；文字自报不能替代动作')
+  return observed
 }
 
 function reviewIssues(value: unknown, scopes: ReadonlySet<string>): CreationReviewIssue[] {
@@ -409,22 +562,28 @@ export interface CreationReviewGateInput { candidate: CreationCandidate; reply: 
   /** Current authorized handle after continuation; the immutable candidate retains its original handle. */
   project?: string
   attempt: number; previous?: CreationReviewGate }
-export function evaluateCreationReview(input: CreationReviewGateInput): ToolResult {
+export function evaluateCreationReview(input: CreationReviewGateInput, hostEvidence?: CreationReviewHostEvidence): ToolResult {
   const candidate = creationCandidateValue(input.candidate), scopes = new Set(candidate.scopes.map(scope => scope.path))
   if (!Number.isSafeInteger(input.attempt) || input.attempt < 0 || !Number.isSafeInteger(input.review.maxRepairs ?? 1)
     || (input.review.maxRepairs ?? 1) < 0 || input.attempt > (input.review.maxRepairs ?? 1))
     fail('creation-review-protocol', '本项检查的有限返修声明无效')
   const scopeVersions = candidate.scopes.map(({ path, version }) => ({ path, version }))
   let verdict: CreationReviewVerdict
+  let hostReview: CreationReviewGate['hostReview']
   try {
-    const parsed = object(readonlyVerdict(input.reply))
+    const parsed = object(readonlyVerdict(input.reply, candidate, hostEvidence))
     if (!parsed) fail('creation-review-protocol', '独立检查身份或判断格式无效')
     verdict = scopedReviewVerdict(parsed, candidate, input.review, scopes)
-    if (requiredChecks(input.review).some(check => !verdict.checked.includes(check)) || verdict.checked.some(check => check !== 'content'
-      && candidate.scopes.some(scope => !candidate.evidence.some(entry => entry.kind === check && entry.scope === scope.path && entry.scopeVersion === scope.version))))
+    if (hostEvidence) hostReview = { jobId: hostEvidence.jobId, childRunId: hostEvidence.childRunId, candidateId: candidate.id }
+    const checks = requiredChecks(input.review)
+    const observed = checks.includes('interaction') ? trustedInteractionEvidence(candidate, hostEvidence, verdict) : new Set<string>()
+    if (checks.some(check => !verdict.checked.includes(check)) || checks.some(check => check === 'visual'
+      && candidate.scopes.some(scope => !observed.has(scope.path) && !candidate.evidence.some(entry => entry.kind === 'visual'
+        && entry.scope === scope.path && entry.scopeVersion === scope.version))))
       fail('creation-review-unverified', '检查缺少声明的实际画面或交互证据')
   } catch (error) {
     return { kind: 'read', data: { candidateId: candidate.id, verdict: 'unverified', checked: [], issues: [], scopeVersions,
+      ...(hostReview ? { hostReview } : {}),
       next: 'stop', reason: error instanceof Error ? error.message : String(error) } satisfies CreationReviewGate }
   }
   const blockers = verdict.issues.filter(issue => issue.severity === 'blocking')
@@ -435,6 +594,7 @@ export function evaluateCreationReview(input: CreationReviewGateInput): ToolResu
   const next = verdict.verdict === 'pass' ? 'accept' : verdict.verdict === 'blocking' && input.attempt < limit && !unchanged && !noProgress ? 'repair' : 'stop'
   const repairPaths = [...new Set(blockers.map(issue => issue.scope))]
   const gate: CreationReviewGate = { ...verdict, scopeVersions, next,
+    ...(hostReview ? { hostReview } : {}),
     ...(next === 'repair' ? { repairTarget: { project: input.project ?? candidate.project, path: repairPaths[0]!, paths: repairPaths },
       repair: { candidateId: candidate.id, criteria: input.review.criteria, issues: blockers } } : {}),
     ...(next === 'stop' ? { reason: verdict.verdict === 'unverified' ? '必要判断没有足够证据；停止并保留未验事实'
@@ -513,6 +673,9 @@ export async function validateCreationDelivery(input: CreationDeliveryGateInput,
     fail('creation-candidate-stale', '交付范围未来自同一当前文档快照；未把混合版本交给保存')
   for (const [path, expected] of accepted) {
     const current = actual.find(scope => scope.path === path)
+    if (current?.documentId === expected.documentId && current.epoch === expected.epoch
+      && expected.moduleBindingsVersion === undefined && current.moduleBindingsVersion === 1)
+      fail('creation-candidate-interpretation-unverified', `旧候选范围“${path}”未封存模块绑定，无法证明原检查适用于当前解释；原候选仍可读取和复核，需显式重新封存当前范围，未重生产或自动调用模型`)
     if (!current || current.documentId !== expected.documentId || current.epoch !== expected.epoch || current.version !== expected.version)
       fail('creation-candidate-stale', `候选范围“${path}”在检查后已变化；旧检查不适用于新版本，未重放或假称通过`)
   }
@@ -549,10 +712,12 @@ export function creationHostReferences(node: WorkflowNode): string[] {
 
 /** Internal operations are executable graph protocol, not model-supplied proof. */
 export function validateCreationHostNode(node: WorkflowNode, nodes: ReadonlyMap<string, WorkflowNode>): void {
-  if (node.kind !== 'tool' || !['workflow.candidate', 'workflow.review-gate', 'file.save'].includes(node.call.name)) return
+  if (node.kind !== 'tool' || !['workflow.candidate', 'workflow.interaction-review', 'workflow.review-gate', 'file.save'].includes(node.call.name)) return
   const input = object(node.call.input)
   if (node.call.name === 'file.save' && input?.expected === undefined) return
   if (!input) fail('creation-candidate-protocol', '内部创作节点参数无效')
+  if (input.hostEvidence !== undefined || input.hostReview !== undefined)
+    fail('creation-review-protocol', '内部检查不能从图参数接收宿主动作证明')
   const sourceNode = (raw: unknown, kind: string, path: string[] = []): WorkflowNode => {
     const reference = object(object(raw)?.$ref), id = reference?.node
     const source = typeof id === 'string' ? nodes.get(id) : undefined
@@ -573,11 +738,22 @@ export function validateCreationHostNode(node: WorkflowNode, nodes: ReadonlyMap<
       fail('creation-production-scope', '正式候选必须跟随原正式内容生产节点')
     return
   }
+  if (node.call.name === 'workflow.interaction-review') {
+    const candidate = sourceNode(input.candidate, 'workflow.candidate', ['data', 'candidate'])
+    if (candidate.kind !== 'tool' || canonical(input.review) !== canonical(object(candidate.call.input)?.review)
+      || !object(input.review) || !requiredChecks(input.review as unknown as CreationReviewIntent).includes('interaction'))
+      fail('creation-review-protocol', '交互检查须消费原候选与其显式交互检查要求')
+    return
+  }
   if (input.mode === 'review') {
     const candidate = sourceNode(input.candidate, 'workflow.candidate', ['data', 'candidate'])
-    const checker = sourceNode(input.reply, 'delegate.readonly')
+    const interactive = !!object(input.review) && requiredChecks(input.review as unknown as CreationReviewIntent).includes('interaction')
+    const checker = sourceNode(input.reply, interactive ? 'workflow.interaction-review' : 'delegate.readonly')
     if (candidate.kind !== 'tool' || checker.kind !== 'tool'
-      || sourceNode(checker.call.input, 'workflow.candidate', ['data', 'reviewRequest']).id !== candidate.id
+      || (interactive
+        ? sourceNode(object(checker.call.input)?.candidate, 'workflow.candidate', ['data', 'candidate']).id !== candidate.id
+          || canonical(object(checker.call.input)?.review) !== canonical(input.review)
+        : sourceNode(checker.call.input, 'workflow.candidate', ['data', 'reviewRequest']).id !== candidate.id)
       || canonical(input.review) !== canonical(object(candidate.call.input)?.review))
       fail('creation-review-protocol', '独立检查必须消费同一候选的冻结材料与原判断条件')
     if (input.previous !== undefined) sourceNode(input.previous, 'workflow.review-gate', ['data'])

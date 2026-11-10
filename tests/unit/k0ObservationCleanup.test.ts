@@ -13,6 +13,7 @@ vi.mock('electron', async () => {
   const { EventEmitter } = await import('node:events')
   class Window extends EventEmitter {
     destroyed = false
+    size: [number, number]
     readonly contents = Object.assign(new EventEmitter(), { id: 1, setWindowOpenHandler() {}, executeJavaScript: vi.fn((source: string) => state.execute(source)),
       capturePage: vi.fn(async () => ({ getSize: () => ({ width: 320, height: 180 }), isEmpty: () => false, toPNG: () => new Uint8Array([1, 2, 3]) })),
       mainFrame: { detached: false, processId: 1, frameToken: 'frame', isDestroyed: () => false } })
@@ -20,9 +21,10 @@ vi.mock('electron', async () => {
       if (this.destroyed) throw new TypeError('Object has been destroyed')
       return this.contents
     }
-    constructor() { super(); state.windows.push(this) }
+    constructor(options: { width: number; height: number }) { super(); this.size = [options.width, options.height]; state.windows.push(this) }
     loadURL = vi.fn(() => state.load())
-    setContentSize = vi.fn()
+    getContentSize = vi.fn(() => [...this.size])
+    setContentSize = vi.fn((width: number, height: number) => { this.size = [width, height] })
     isDestroyed() { return this.destroyed }
     destroy() { if (!this.destroyed) { this.destroyed = true; this.emit('closed') } }
   }

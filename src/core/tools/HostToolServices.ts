@@ -12,7 +12,7 @@ import type { ComputeArtifact, ComputeJobInput, ComputeJobSnapshot } from '../..
 import { DocumentRegistry } from '../documents/DocumentRegistry'
 import { documentDigest } from '../documents/documentDigest'
 import type { SkillServicePort, LocalToolRunIntent, LocalToolRunPreview, ReadonlyDelegationIntent, NativeDelegationIntent,
-  NativeDelegationResumeIntent, NativeDelegationMessageIntent, PreparedTaskSource, ImageRoleAvailabilitySnapshot, DelegationTarget } from '../../shared/workbench/toolPorts'
+  NativeDelegationResumeIntent, NativeDelegationMessageIntent, PreparedTaskSource, ImageRoleAvailabilitySnapshot, DelegationTarget, FrozenReviewGrant } from '../../shared/workbench/toolPorts'
 import type { ComponentProjectFileInput } from '../projectFiles/componentPlatform'
 import { executeSkillRead, executeSkillList } from './SkillTools'
 import { documentDeliveryReceiptResult, executeDocumentDeliveryTool, executeTaskFinishDelivery, type DocumentDeliveryToolContext, type TaskFinishDeliveryContext } from './DocumentDeliveryTools'
@@ -27,6 +27,7 @@ import type { HtmlActionToolName } from './HtmlActionTools'
 import { viewActionToolSchemas, type ViewActionToolName } from './ViewActionTools'
 import { projectModelJobSnapshot, serviceToolOutcome } from './modelToolResult'
 import { taskTargetDeclaration } from '../../shared/workbench/taskTargetContext'
+import { validateSealedTaskModuleBindings, TaskSourceBindingError, type SealedTaskModuleBindings } from '../../shared/workbench/taskSourceBindings'
 import { BUILTIN_DISCOVERY_ENTRIES, createRecipeDiscoveryEntries, createWorkAssetDiscoveryEntry, searchDiscoveryEntries, type ComponentDiscoveryEntry } from '../../shared/componentDiscovery'
 import { RECIPE_CATALOG } from '../course/courseRecipeEdits'
 import { builtInWorkAssetMetadata, loadBuiltInWorkAsset } from '../components/library/workAssets'
@@ -104,8 +105,8 @@ export interface HostToolServices {
     authorizeLocal?(input: { runId: string; jobId: string; taskId: string; intent: LocalToolRunIntent }): void | Promise<void>
     startLocal?(input: { runId: string; jobId: string; taskId: string; intent: LocalToolRunIntent }): Promise<HostDelegationSnapshot>
     startReadonly?(input: { runId: string; jobId: string; taskId: string; intent: ReadonlyDelegationIntent } & HostTaskSourcePreparation): Promise<HostDelegationSnapshot>
-    startNative?(input: { runId: string; jobId: string; taskId: string; permission: 'workspace' | 'full';
-      intent: NativeDelegationIntent } & HostTaskSourcePreparation): Promise<HostDelegationSnapshot>
+    startNative?(input: { runId: string; jobId: string; taskId: string; permission: 'read-only' | 'workspace' | 'full';
+      intent: NativeDelegationIntent; frozenReview?: FrozenReviewGrant } & HostTaskSourcePreparation): Promise<HostDelegationSnapshot>
     resumeNative?(input: { runId: string; jobId: string; taskId: string; permission: 'workspace' | 'full'; sourceRunId: string; sourceJobId: string;
       intent: NativeDelegationIntent } & HostTaskSourcePreparation): Promise<HostDelegationSnapshot>
     message?(runId: string, jobId: string, submissionId: string, text: string): Promise<{
@@ -113,7 +114,7 @@ export interface HostToolServices {
     startManaged(input: { runId: string; jobId: string; taskId: string; goal: string; workspaceRoot: string;
       permission: 'workspace' | 'full'; materials?: readonly string[]; sourceVersion?: 'current' | 'disk'; expectedArtifacts: readonly string[] } & HostTaskSourcePreparation): Promise<HostDelegationSnapshot>
     readArtifact(runId: string, jobId: string, name: string): Promise<{
-      artifact: { name: string; digest: string; byteLength: number }; bytes: Uint8Array; candidateComplete?: boolean; childRunId?: string }>
+      artifact: { name: string; digest: string; byteLength: number; moduleBindings?: SealedTaskModuleBindings }; bytes: Uint8Array; candidateComplete?: boolean; childRunId?: string }>
     cancel(runId: string, jobId: string): Promise<HostDelegationSnapshot>
     /** Close one accepted operation before its first job receipt, without stopping the parent. */
     cancelPending?(runId: string, jobId: string): Promise<void>
@@ -180,7 +181,7 @@ export interface HostTaskSourcePreparation { sources?: readonly PreparedTaskSour
 export type DelegationRunInput = { goal: string; materials?: readonly string[]; sourceVersion?: 'current' | 'disk'; expectedArtifacts: readonly string[] }
 export type DelegationReadInput = { job: string; name: string; offset?: number; limit?: number; version?: string }
 type HostDelegationSnapshot = { jobId: string; status: string; terminal: boolean; stopped: boolean;
-  target?: DelegationTarget; targetContext?: unknown; reason?: string; artifacts: readonly { name: string; digest: string; byteLength: number }[] }
+  target?: DelegationTarget; targetContext?: unknown; reason?: string; artifacts: readonly { name: string; digest: string; byteLength: number; moduleBindings?: SealedTaskModuleBindings }[] }
 const handle = z.string().min(1)
 // The currently supported OAuth and OpenAI-compatible Images routes accept these
 // common request options; decoding still preserves the actual raster format.
@@ -407,14 +408,29 @@ export class HostToolCoordinator {
   }
   async executeViewAction(runId: string, operationId: string, name: ViewActionToolName, raw: unknown): Promise<ToolResult> {
     const run = this.serviceRun(runId)
-    if (run.grant.fileAccess?.permission === 'read-only')
+    const service = this.services.observations, frozen = run.grant.frozenReview
+    const matchesFrozen = (identity: NonNullable<ReturnType<NonNullable<ObservationServicePort['actionIdentity']>>>, currentTarget = true) => {
+      const binding = identity.frozenCandidate
+      return !!frozen && binding?.candidateId === frozen.candidateId && frozen.scopes.some(scope =>
+        binding.scope === scope.path && binding.scopeVersion === scope.version
+        && identity.documentId === scope.snapshot.documentId && identity.epoch === scope.snapshot.epoch && identity.revision === scope.snapshot.revision
+        && (!currentTarget || identity.locationId === scope.locationId
+          && (scope.stateId === undefined || (identity.stateId ?? null) === scope.stateId)))
+    }
+    const identity = service?.actionIdentity?.(runId)
+    if (frozen ? !identity || !matchesFrozen(identity) : run.grant.fileAccess?.permission === 'read-only')
       return { kind: 'error', code: 'not-authorized', message: '只读任务不能点击或输入页面内容' }
-    const service = this.services.observations
     if (!service?.click || !service.input) return this.serviceUnavailable('页面操作服务尚未配置')
     const data = name === 'view.click'
       ? await service.click({ runId, operationId, ...viewActionToolSchemas['view.click'].parse(raw) })
       : await service.input({ runId, operationId, ...viewActionToolSchemas['view.input'].parse(raw) })
     this.serviceRun(runId)
+    // An authorized action may navigate within its original immutable runtime.
+    // Preserve that destination as a fact with the origin binding; the next
+    // dispatch must still satisfy the exact current-target check above.
+    if (frozen && !matchesFrozen({ ...data.identity, frozenCandidate: data.frozenCandidate }, false))
+      return { kind: 'error', code: 'frozen-review-scope-mismatch', message: '动作回执不属于本次冻结候选范围，未作为检查证据采用',
+        data: { actionReceipt: data.actionReceipt, frozenCandidate: data.frozenCandidate, identity: data.identity } }
     return this.observationImageResult({ kind: 'read', data })
   }
   /** Result producers declare pixels once; transport consumers never infer their source. */
@@ -740,9 +756,19 @@ export class HostToolCoordinator {
             ? await this.services.delegation!.readArtifact(ref.runId, ref.jobId, artifact.name)
             : await this.services.compute!.readArtifact(ref.runId, ref.jobId, artifact.name)
           signal.throwIfAborted(); this.builtInRun(runId)
+          const declared = artifact as typeof artifact & { moduleBindings?: SealedTaskModuleBindings }
+          const returned = result.artifact as typeof result.artifact & { moduleBindings?: SealedTaskModuleBindings }
+          if (returned.name !== artifact.name || returned.digest !== artifact.digest || returned.byteLength !== artifact.byteLength
+            || documentDigest(returned.moduleBindings) !== documentDigest(declared.moduleBindings))
+            throw new TaskSourceBindingError('来源读取与原Job封存清单的名称、版本或模块绑定不一致')
+          const bindings = validateSealedTaskModuleBindings(returned.moduleBindings, snapshot.artifacts)
           frozen.push({ source: group.kind === 'delegation' ? delegationArtifactSource(ref.jobId, artifact.name)
             : computeArtifactSource(ref.jobId, artifact.name), name: `jobs/${ref.jobId}/${artifact.name}`,
-          mimeType: fileResourceMime(artifact.name), version: result.artifact.digest, bytes: new Uint8Array(result.bytes) })
+          mimeType: fileResourceMime(artifact.name), version: result.artifact.digest, bytes: new Uint8Array(result.bytes),
+          ...(bindings ? { moduleBindings: Object.fromEntries(Object.entries(bindings).map(([specifier, bound]) => [specifier, {
+            source: group.kind === 'delegation' ? delegationArtifactSource(ref.jobId, bound.name) : computeArtifactSource(ref.jobId, bound.name),
+            version: bound.digest,
+          }])) } : {}) })
         }
       }
       signal.throwIfAborted(); this.builtInRun(runId)
@@ -777,6 +803,25 @@ export class HostToolCoordinator {
       return [...inputs, { source: `task-target:${runId}`, name, mimeType: 'application/json', bytes: new TextEncoder().encode(text),
         version: documentDigest(context), modelRepresentation: { mimeType: 'application/json', text } }]
     }
+  }
+  /** Internal caller still uses the same readable Job owner and original byte/digest checks. */
+  prepareFrozenReviewSources(runId: string, sources: readonly string[], signal: AbortSignal): Promise<readonly PreparedTaskSource[]> {
+    this.builtInRun(runId)
+    if (!sources.length || sources.some(source => resolveJobArtifactSource(source)?.kind !== 'delegation'))
+      throw new Error('冻结检查只能读取原候选Job已声明的来源')
+    return this.taskSourcePreparation(runId, sources, undefined, undefined, null, true)(signal)
+  }
+  /** Host-only Workflow entry; no model tool accepts frozen runtime authority. */
+  async runFrozenReview(runId: string, operationId: string, request: Pick<ReadonlyDelegationIntent, 'goal' | 'sources'>,
+    frozenReview: FrozenReviewGrant): Promise<ToolResult> {
+    const run = this.builtInRun(runId)
+    if (run.grant.frozenReview || !request.goal.trim() || !frozenReview.candidateId || !frozenReview.sourceJob || !frozenReview.scopes.length
+      || request.sources.some(source => { const ref = resolveJobArtifactSource(source); return ref?.kind !== 'delegation' || ref.job !== frozenReview.sourceJob }))
+      throw new Error('冻结检查需要原候选同一Job来源及当前宿主签发的独立范围')
+    if (!this.services.delegation?.startNative) return this.serviceUnavailable('冻结交互检查尚未接入原生执行引擎')
+    return this.startTaskJob(runId, this.services.delegation.startNative({ ...this.delegationIdentity(runId, operationId),
+      permission: 'read-only', intent: { goal: request.goal, sources: [...request.sources], delivery: 'text', role: 'checker' },
+      frozenReview, prepareSources: signal => this.prepareFrozenReviewSources(runId, request.sources, signal) }))
   }
   async prepareLocalRun(runId: string, operationId: string, intent: LocalToolRunIntent): Promise<LocalToolRunPreview> {
     this.writableRun(runId)
@@ -1300,7 +1345,7 @@ export class HostToolCoordinator {
   /** Recovery queries only; no registration of edit authority or reconstruction of a task. */
   async lookup(runId: string, operationId: string, requestDigest: string, name: string): Promise<ToolResult | null> {
     if ((name === 'compute.run' || name === 'delegate.start' || name === 'local.run' || name === 'delegate.readonly'
-      || name === 'delegate.agent' || name === 'delegate.acp' || name === 'workflow.snapshot' || name === 'delegate.resume') && this.services.jobs) {
+      || name === 'delegate.agent' || name === 'delegate.acp' || name === 'workflow.snapshot' || name === 'workflow.interaction-review' || name === 'delegate.resume') && this.services.jobs) {
       if (!operationId || operationId.length > 512) throw new Error('任务操作身份无效')
       const kind = name === 'compute.run' ? 'compute' : 'delegation'
       // Exactly the identity used by runCompute/runDelegate/delegationIdentity.

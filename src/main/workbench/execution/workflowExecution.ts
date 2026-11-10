@@ -41,7 +41,7 @@ export function settleWorkflowTool(node: WorkflowNodeState, tool: ExecutionToolR
     ? tool.result.data as { job?: unknown; kind?: unknown; snapshot?: unknown; failure?: unknown } : undefined
   const acceptedJob = outcome?.status === 'pending' && typeof data?.job === 'string' && !!data.job
     && (toolRegistration(tool.call.name)?.effect === 'delegation-job'
-      || ['compute.run', 'image.generate', 'image.edit'].includes(tool.call.name))
+      || ['compute.run', 'image.generate', 'image.edit', 'workflow.interaction-review'].includes(tool.call.name))
   const failed = !tool.result || tool.observationFailure
     || toolFailed(tool.call.name, tool.result) && !acceptedJob
   node.status = failed ? 'failed' : 'succeeded'
@@ -50,7 +50,7 @@ export function settleWorkflowTool(node: WorkflowNodeState, tool: ExecutionToolR
     : tool.observationFailure?.message ?? outcome?.message ?? '节点未取得成功回执；已发生的操作保留，未自动重放。'
   if (failed) {
     const owner = ['job.wait', 'job.status', 'job.cancel'].includes(tool.call.name) && data?.kind === 'delegation'
-      ? data.snapshot : toolRegistration(tool.call.name)?.effect === 'delegation-job' ? data : undefined
+      ? data.snapshot : toolRegistration(tool.call.name)?.effect === 'delegation-job' || tool.call.name === 'workflow.interaction-review' ? data : undefined
     const fact = owner && typeof owner === 'object' && 'failure' in owner ? owner.failure : undefined
     const failure = fact && typeof fact === 'object' && 'phase' in fact && 'code' in fact
       && (fact.phase === 'preparation' || fact.phase === 'execution') && typeof fact.code === 'string' && fact.code

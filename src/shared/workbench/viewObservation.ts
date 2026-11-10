@@ -25,6 +25,17 @@ export const isViewObservationTool = (name: string): boolean =>
 
 export type ViewObservationIdentity = ObservationResult['identity']
 export type ViewObservationSnapshot = DocumentSnapshot & { model: Extract<DocumentModel, { kind: 'course-v10' }> }
+/** Host-only provenance for an isolated checker's immutable runtime. It is not a tool input or author grant. */
+export const frozenCandidateObservationBindingSchema = z.object({
+  candidateId: z.string().min(1), scope: z.string().min(1), scopeVersion: z.string().min(1),
+}).strict()
+export type FrozenCandidateObservationBinding = z.infer<typeof frozenCandidateObservationBindingSchema>
+
+export function sameFrozenCandidateObservation(a?: FrozenCandidateObservationBinding, b?: FrozenCandidateObservationBinding): boolean {
+  return a === undefined && b === undefined || !!a && !!b
+    && a.candidateId === b.candidateId && a.scope === b.scope && a.scopeVersion === b.scopeVersion
+}
+
 export interface ViewObservationCapture {
   identity: ViewObservationIdentity
   png: Uint8Array

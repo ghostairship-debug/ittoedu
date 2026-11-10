@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { webContents, type WebContents, type WebFrameMain } from 'electron'
 import type { HtmlPreviewAutomationContext } from '../htmlPreview/HtmlPreviewService'
-import type { ViewObservationIdentity } from '../../../shared/workbench/viewObservation'
+import type { FrozenCandidateObservationBinding, ViewObservationIdentity } from '../../../shared/workbench/viewObservation'
 import { htmlActionScript, htmlCourseNavigateScript, sameHtmlPreviewDocumentUrl,
   type HtmlFrameObservationScope, type HtmlPageActionResult, type HtmlPageOperation, type HtmlPageState } from './HtmlActionPageScript'
 import { waitForCaptureFramePaint } from './captureFramePaint'
@@ -14,6 +14,7 @@ export interface PublishedActionAutomationContext {
   kind: 'published'
   runId: string
   identity: ViewObservationIdentity & { projectId: string }
+  frozenCandidate?: FrozenCandidateObservationBinding
   webContentsId: number
   frameProcessId: number
   frameToken: string

@@ -41,12 +41,16 @@ export interface CreationCandidateScope {
   target: WorkflowJsonValue
   version: string
   files: string[]
+  /** Optional for historical manifests which did not capture module interpretation. */
+  moduleBindingsVersion?: 1
 }
 export interface CreationCandidateFile {
   name: string
   source: string
   digest: string
   byteLength: number
+  /** Exact same-Job interpretation, covered by the original candidate manifest. */
+  moduleBindings?: import('./taskSourceBindings').SealedTaskModuleBindings
   mimeType: string
   /** Captured host classification; only standard builtin implementation may be omitted from a checker. */
   modelRole?: 'standard-runtime' | 'author-content' | 'asset'
@@ -57,6 +61,18 @@ export interface CreationCandidateEvidence {
   scopeVersion: string
   file: string
 }
+/** Host-only executable bytes from this scope's original capture. They are not
+ * model evidence, and never authorize an edit to the live document. */
+export interface CreationCandidateRuntime {
+  scope: string
+  scopeVersion: string
+  file: string
+  documentId: string
+  epoch: string
+  revision: number
+  locationId: string
+  stateId?: string
+}
 export interface CreationCandidate {
   schemaVersion: 1
   id: string
@@ -65,6 +81,8 @@ export interface CreationCandidate {
   scopes: CreationCandidateScope[]
   files: CreationCandidateFile[]
   evidence: CreationCandidateEvidence[]
+  /** Absent on historical candidates; recovery never fabricates a runtime. */
+  runtimes?: CreationCandidateRuntime[]
   mechanical: { status: 'passed'; checks: string[] }
   reviewContext?: CreationReviewContext
 }
@@ -93,6 +111,8 @@ export interface CreationReviewGate extends CreationReviewVerdict {
   scopeVersions: Array<{ path: string; version: string }>
   repairTarget?: { project: string; path: string; paths: string[] }
   repair?: { candidateId: string; criteria: string; issues: CreationReviewIssue[] }
+  /** Reference to a native checker consumed through its original host journal. */
+  hostReview?: { jobId: string; childRunId: string; candidateId: string }
 }
 export interface CreationDeliveryUnit {
   name: string

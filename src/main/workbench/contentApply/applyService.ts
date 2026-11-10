@@ -26,6 +26,7 @@ import { adoptFormulas } from '../../../shared/document/html'
 import { courseThemeStyleText } from '../../../shared/contracts/design-v1/theme'
 import { contentPlacementRegion } from '../../../core/contentApply/planning/placement'
 import { courseInsertionUsesFlowBody } from '../../../core/course/courseInsertionGeometry'
+import { UnfulfilledNativeDeclarationError } from '../../../core/contentApply/planning/UnfulfilledNativeDeclarationError'
 
 export type { ContentApplyRequest, ContentApplyResult, ContentApplyPlan, ContentApplyPlanOptions, ContentApplySessionPort } from './application/types'
 
@@ -593,7 +594,7 @@ export class ContentApplyService {
     try { plan = await this.plan(request, signal) }
     catch (error) {
       return { commit: 'not_committed', usability: 'unusable', delivery: 'not_requested', input: request, insertedIds: [],
-        diagnostics: [{ level: 'error', code: signal?.aborted ? 'content-apply-cancelled'
+        diagnostics: [error instanceof UnfulfilledNativeDeclarationError && !signal?.aborted ? error.diagnostic : { level: 'error', code: signal?.aborted ? 'content-apply-cancelled'
           : error instanceof NoContentTargetError ? error.code : 'content-apply-unresolved',
           message: error instanceof Error ? error.message : String(error), repairable: true }] }
     }

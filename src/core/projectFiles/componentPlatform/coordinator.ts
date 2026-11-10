@@ -40,6 +40,8 @@ import { loadBuiltinComponentSource } from '../../components/source/builtinSourc
 import { projectDocumentRanges } from '../../../shared/document/textInteraction'
 import { componentModuleSpecifier } from '../../components/source/moduleSpecifier'
 import { liveSourceOwners } from '../../components/compilation/liveSourceReferences'
+import { sourceModuleBindings } from '../../components/library/references'
+import { TaskSourceBindingError } from '../../../shared/workbench/taskSourceBindings'
 
 export type ComponentProjectSnapshot = DocumentSnapshot & { model: Extract<DocumentSnapshot['model'], { kind: 'course-v10' }> }
 export interface ComponentProjectFileInput {
@@ -687,9 +689,33 @@ export class ComponentProjectFileCoordinator {
       if (bytes === undefined) throw new Error(`子任务目标依赖没有可读取内容：${file.path}`)
       captures.push({ file, bytes: new Uint8Array(bytes) })
     }
+    const sourceIdentity = (file: ComponentProjectFile) => `project:${documentId}#project:${file.path}`
+    const sourceImports = new Map<string, string[] | undefined>()
+    const moduleBindings = captures.map(({ file }) => {
+      if (!file.implementation) return undefined
+      const bindings = Object.entries(sourceModuleBindings(file.implementation)).flatMap(([specifier, owner]) => {
+        const isEntry = (candidate: ComponentProjectFile) => candidate.implementation
+          && (!candidate.implementation.workspace || candidate.sourceFile?.path === candidate.implementation.workspace.entry)
+        const local = captures.filter(({ file: candidate }) => isEntry(candidate)
+          && equalComponentValue(candidate.binding, file.binding) && candidate.authorSource?.dependencyId === owner)
+        const shared = local.length ? local : captures.filter(({ file: candidate }) => isEntry(candidate)
+          && (file.imports?.[specifier] === candidate.path || candidate.binding?.kind === 'definition-source'
+            && candidate.binding.definitionId === owner && !candidate.authorSource?.dependencyId))
+        if (shared.length !== 1) {
+          // Existing source health permits dormant unresolved declarations. Only
+          // an actually consumed owner may turn absence into a capture failure.
+          const live = liveSourceOwners(snapshot.model.project, file.implementation!, snapshot.model.resources, sourceImports)
+          if (!shared.length && !live.modules.get(file.implementation!)?.has(owner)) return []
+          throw new TaskSourceBindingError(`源码 ${file.path} 的模块 ${specifier} 未包含唯一的已授权实现入口`)
+        }
+        return [[specifier, { source: sourceIdentity(shared[0]!.file), version }] as const]
+      })
+      return bindings.length ? Object.fromEntries(bindings) : undefined
+    })
     // Existing explicit current-project captures can be reused only as a complete set from the same version.
-    const reused = captures.map(({ file, bytes }) => existingSources.find(source => source.version === version
+    const reused = captures.map(({ file, bytes }, captureIndex) => existingSources.find(source => source.version === version
       && source.source.endsWith(`#project:${file.path}`) && source.name.endsWith('/' + file.path)
+      && equalComponentValue(source.moduleBindings, moduleBindings[captureIndex])
       && source.bytes.byteLength === bytes.byteLength && source.bytes.every((value, index) => value === bytes[index])))
     const prefixes = reused.map((source, index) => source?.name.slice(0, -(captures[index]!.file.path.length + 1)))
     const reuseAll = captures.length > 0 && reused.every(source => source !== undefined) && new Set(prefixes).size === 1
@@ -717,8 +743,9 @@ export class ComponentProjectFileCoordinator {
         note: '这些路径是任务工作空间内的冻结来源，用 file.read 读取；材料副本不是正式工程写入。实际交付方式和可写目标以本次宿主授权为准。',
       } },
       sources: reuseAll ? [] : captures.map(({ file, bytes }, index) => ({
-        source: `project:${documentId}#project:${file.path}`, name: files[index]!.path,
+        source: sourceIdentity(file), name: files[index]!.path,
         mimeType: file.mimeType ?? (file.kind === 'asset' ? 'application/octet-stream' : 'text/plain'), bytes, version,
+        ...(moduleBindings[index] ? { moduleBindings: moduleBindings[index] } : {}),
         modelRole: file.builtinSource || file.path === componentProjectApiReferencePath ? 'standard-runtime' as const : file.kind === 'asset' ? 'asset' as const : 'author-content' as const,
       })),
     }

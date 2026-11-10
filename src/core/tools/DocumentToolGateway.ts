@@ -27,7 +27,7 @@ import type { DocumentSaveExpectedDocument } from '../../shared/workbench/docume
 import { DocumentRegistry } from '../documents/DocumentRegistry'
 import { documentDigest } from '../documents/documentDigest'
 import { batchInputSchema, batchInputSchemaFor, canonicalToolRegistration, describeToolFamily, describeTools, familyOfTool, gatewayToolRegistration, mutationCallSchema, mutationNamesIn, selectRunToolNames, toolCatalog, toolEffectTargets, toolFamilies, toolRegistration, visibleRunToolNames, type BatchMutationCall, type InitialToolProfile, type RunToolScope, type ToolFamily } from './ToolCatalog'
-import { viewObserveInputSchema } from '../../shared/workbench/viewObservation'
+import { viewObserveInputSchema, observationViewportSchema, observationSnapshotMatches } from '../../shared/workbench/viewObservation'
 import { childTargets, containsTarget, courseAuthorFieldReadPaths, replaceCourseAuthorField, courseInstanceContext, courseInstanceScopeId, instanceWithinScope, courseInstanceTextTarget, mapMarkdownRange, readTarget, readSemanticTarget, targetFootprint, replaceCourseInstanceText, readCourseInstanceText, sliceCourseInstanceText, isCourseInstanceRange, readEditableTargetContent, editableReplacementFormat, recoverEditableTargetAfterReplacement, prepareHtmlAuthorFieldEdit, mapHtmlAuthorFieldTarget, planTextSelectionReplacement, mapExternalCourseTextTarget } from './ToolTargets'
 import { courseInstancePropertyEdits, courseInstanceConversionEdits, courseInstanceDataAppearancePlan, readCourseInstanceAppearance } from './courseInstanceEdits'
 import { formatCourseInstanceText } from './ToolTargets'
@@ -80,6 +80,7 @@ import { planAggregateMarkdownTextEdit } from '../../shared/document/aggregateTe
 import type { SpatialViewportCapture } from '../../shared/workbench/spatialViewport'
 import { courseInteractionRuleReference, type CourseAuthoringReference } from '../course/courseAuthoringReferences'
 import type { ComponentProjectFileBatchItem } from '../projectFiles/componentPlatform/coordinator'
+import { UnfulfilledNativeDeclarationError } from '../contentApply/planning/UnfulfilledNativeDeclarationError'
 
 interface Run {
   grant: ToolRunGrant
@@ -443,10 +444,12 @@ export class DocumentToolGateway implements ToolGateway {
       } catch (error) {
         assertActive()
         results.push({ commit: 'not_committed', usability: 'unusable', delivery: 'not_requested', input: operation.request, insertedIds: [],
-          diagnostics: [{ level: 'error', code: 'content-apply-unresolved', message: error instanceof Error ? error.message : String(error), repairable: true }] })
+          diagnostics: [error instanceof UnfulfilledNativeDeclarationError ? error.diagnostic
+            : { level: 'error', code: 'content-apply-unresolved', message: error instanceof Error ? error.message : String(error), repairable: true }] })
         // A complete program root and its admitted source form one authoring change.
+        // An explicit native request is also required, not an opaque placeholder.
         // Ordinary file batches still preserve independently usable siblings.
-        if (operation.required) {
+        if (operation.required || error instanceof UnfulfilledNativeDeclarationError) {
           const failure = { level: 'error' as const, code: 'required-operation-failed', message: '必要项失败，本候选链全部未提交；只修复失败项后再提交。', repairable: true }
           return operations.map((item, position) => ({ ...(results[position] ?? { input: item.request, delivery: 'not_requested' as const, diagnostics: [] }),
             commit: 'not_committed' as const, usability: 'unusable' as const, insertedIds: [], diagnostics: [...(results[position]?.diagnostics ?? []), failure] }))
@@ -522,6 +525,25 @@ export class DocumentToolGateway implements ToolGateway {
     return this.hostTools.sealWorkflowSources(runId, this.operationIdentity(runId, callId), sources)
   }
 
+  prepareFrozenReviewSources(runId: string, sources: readonly string[], signal: AbortSignal) {
+    return this.hostTools.prepareFrozenReviewSources(runId, sources, signal)
+  }
+
+  runFrozenReview(runId: string, callId: string, request: { goal: string; sources: string[] },
+    grant: import('../../shared/workbench/toolPorts').FrozenReviewGrant): Promise<ToolResult> {
+    return this.hostTools.runFrozenReview(runId, this.operationIdentity(runId, callId), request, grant)
+  }
+
+  isFrozenReviewRun(runId: string): boolean { return !!this.run(runId).grant.frozenReview }
+
+  /** Image consumption checks the same frozen authority, never today's editor revision. */
+  frozenReviewObservationAuthorized(runId: string, observation: import('../../shared/workbench/toolPorts').ObservationResult): boolean {
+    const run = this.run(runId), grant = run.grant.frozenReview, binding = observation.frozenCandidate
+    const scope = grant?.scopes.find(scope => scope.path === binding?.scope && scope.version === binding.scopeVersion)
+    return !run.stopped && !!grant && binding?.candidateId === grant.candidateId && !!scope
+      && observation.source === 'isolated-published' && observationSnapshotMatches(scope.snapshot, observation.identity, scope.snapshot.model.project.id)
+  }
+
   /** Main settlement query: old receipts stay immutable; only current author bytes can resolve their diagnostics. */
   async verifyContentDiagnostics(runId: string, documentId: string,
     diagnostics: readonly Pick<ContentApplyDiagnostic, 'code' | 'instanceId' | 'reference'>[]) {
@@ -553,6 +575,54 @@ export class DocumentToolGateway implements ToolGateway {
     run.initialToolProfile = profile
     run.taskCapabilities = taskCapabilities
     this.catalogChanged(runId)
+  }
+
+  /** Read only explicitly selected roots through the same owner as skills.read. */
+  async prepareTaskSkills(runId: string, signal?: AbortSignal): Promise<Array<{ skill: string; result: ToolResult }>> {
+    const run = this.run(runId), context: Array<{ skill: string; result: ToolResult }> = []
+    if (run.grant.frozenReview) return context
+    for (const skill of new Set(run.taskCapabilities?.skills ?? [])) {
+      signal?.throwIfAborted()
+      if (run.stopped) throw new ToolError('run-stopped', '任务已停止；未装配 Skill 正文')
+      let result: ToolResult
+      try {
+        // The existing per-file page limit bounds unusually large user Skills.
+        // Keep the owner's version/cursor and explicit truncation, never follow links.
+        result = await this.readSkill(runId, { skill, path: 'SKILL.md', offset: 0, limit: 64_000 }, signal)
+      } catch (error) {
+        signal?.throwIfAborted()
+        if (run.stopped) throw error
+        result = { kind: 'error', code: typeof (error as { code?: unknown })?.code === 'string'
+          ? (error as { code: string }).code : 'skill-read-failed',
+          message: error instanceof Error ? error.message : '指定 Skill 正文未能读取' }
+      }
+      context.push({ skill, result })
+    }
+    return context
+  }
+
+  private async readSkill(runId: string, input: unknown, signal?: AbortSignal): Promise<ToolResult> {
+    const run = this.run(runId)
+    signal?.throwIfAborted()
+    if (run.stopped) throw new ToolError('run-stopped', '任务已停止；未读取 Skill')
+    const result = await this.hostTools.readSkill(runId, input)
+    signal?.throwIfAborted()
+    const parsed = skillReadInputSchema.safeParse(input)
+    if (result.kind === 'read' && parsed.success && parsed.data.path === 'SKILL.md') {
+      if (run.stopped) throw new ToolError('run-stopped', '任务已停止；未继续披露 Skill 能力')
+      run.loadedSkills ??= new Set()
+      run.loadedSkills.add(parsed.data.skill)
+      if (skillCapabilityProfile(parsed.data.skill) === 'office') run.loadedFamilies.add('office')
+      // Reading a page method must not expand the entire native/content schema.
+      if (skillCapabilityProfile(parsed.data.skill) === 'glx' && run.initialToolProfile !== 'glx-page') run.loadedFamilies.add('content')
+      if (parsed.data.skill === 'orchestrate-courseware' || parsed.data.skill === 'edit-content') {
+        run.courseAuthoring = parsed.data.skill === 'orchestrate-courseware'
+      } else if (parsed.data.skill === 'build-courseware-project') {
+        run.courseAuthoring = false
+      }
+      this.catalogChanged(runId)
+    }
+    return result
   }
 
   /** Derived disclosure follows the existing per-run catalog state, never the permission grant. */
@@ -594,6 +664,16 @@ export class DocumentToolGateway implements ToolGateway {
 
   /** Prepare disclosure off the live run, so cancellation cannot publish half a catalog. */
   private async buildRunCatalog(runId: string, run: Run): Promise<NonNullable<Run['advertised']>> {
+    if (run.grant.frozenReview) {
+      const support = this.hostTools.supportContext()
+      const names = ['view.click', 'view.input', 'view.observe'].filter(name =>
+        toolCatalog.find(tool => tool.name === name)?.supports(support))
+      return { definitions: describeTools(names).map(tool => tool.name === 'view.observe' ? { ...tool,
+        description: '观察此冻结候选的真实画面与可操作元素。使用任务给定的 scope path；只有一个范围时可省略。viewport 或 clip 可用于定向观察，不切换用户的活动页面。',
+        schema: z.toJSONSchema(z.object({ path: z.string().min(1).optional(), viewport: observationViewportSchema.optional(),
+          clip: z.object({ x: z.number().finite(), y: z.number().finite(), width: z.number().finite().positive(), height: z.number().finite().positive() }).strict().optional() }).strict()),
+      } : tool), names: new Set(names), allowed: new Set(names), availableFamilies: [] }
+    }
     const scopes: RunToolScope[] = []
     for (const doc of run.grant.documents) {
       const snapshot = await this.registry.get(doc.documentId).drain()
@@ -758,6 +838,10 @@ export class DocumentToolGateway implements ToolGateway {
     let preparedRun: Run | undefined, hostAttempted = false
     try {
       const grant = structuredClone(input)
+      if (grant.frozenReview && (!grant.delegatedBy || grant.documents.length || grant.delegatedDocument
+        || grant.fileAccess?.permission !== 'read-only' || !grant.frozenReview.candidateId || !grant.frozenReview.sourceJob
+        || !grant.frozenReview.scopes.length || new Set(grant.frozenReview.scopes.map(scope => scope.path)).size !== grant.frozenReview.scopes.length))
+        throw new ToolError('invalid-frozen-review', '冻结检查只接受独立只读子任务和明确候选范围，不授予正式文档写权')
       this.assertNativeDocumentAuthority(grant, true)
       if (!grant.delegatedDocument) this.assertGenerationOwnership(grant)
       this.assertWriteTasksAllowed(grant)
@@ -1082,6 +1166,18 @@ export class DocumentToolGateway implements ToolGateway {
 
   /** Diagnostic/settlement identity only. Does not validate or widen the writable grant. */
   async effectTargets(runId: string, call: ModelToolCall): Promise<Array<{ documentId: string; target: ToolTarget; epoch?: string }> | undefined> {
+    // Preview input is an effect in an isolated runtime, never a formal writer lease.
+    if (this.run(runId).grant.frozenReview) return undefined
+    if (['view.click', 'view.input', 'html.click', 'html.input'].includes(call.name)) {
+      const run = this.run(runId)
+      if (run.currentHtmlDocumentId && run.currentObservationCarrier === 'html') {
+        const identity = this.registry.get(run.currentHtmlDocumentId).readIdentity()
+        return [{ documentId: identity.documentId, epoch: identity.epoch, target: { kind: 'document' } }]
+      }
+      const identity = this.hostTools.viewActionIdentity(runId)
+      if (identity) return [{ documentId: identity.documentId, epoch: identity.epoch,
+        target: { kind: 'course-surface', surfaceId: identity.locationId } }]
+    }
     if (call.name === 'task.delivery') {
       try {
         const input = call.input as { target?: string }
@@ -1271,6 +1367,16 @@ export class DocumentToolGateway implements ToolGateway {
         && (delegated.targets ?? [delegated.target]).some(target => containsTarget(target, value.target, snapshot.model)) && this.canWrite(run, snapshot, value.target))
         ? true : new ToolError('not-authorized', '当前操作超出本子任务已授权页面；请在已分配的页面范围内工作。')
     } catch (error) { return error instanceof ToolError ? error : false }
+  }
+
+  private assertFrozenReviewAction(runId: string, identity: NonNullable<ReturnType<HostToolCoordinator['viewActionIdentity']>>): void {
+    const run = this.run(runId), frozen = run.grant.frozenReview, binding = identity.frozenCandidate
+    const scope = frozen?.scopes.find(scope => scope.path === binding?.scope && scope.version === binding.scopeVersion)
+    if (run.stopped || !frozen || binding?.candidateId !== frozen.candidateId || !scope
+      || identity.documentId !== scope.snapshot.documentId || identity.epoch !== scope.snapshot.epoch
+      || identity.revision !== scope.snapshot.revision || identity.locationId !== scope.locationId
+      || scope.stateId !== undefined && (identity.stateId ?? null) !== scope.stateId)
+      throw new ToolError('observation-stale', '当前预览不是本检查范围的原候选；请重新观察明确范围，旧句柄不能跨候选使用')
   }
 
   /** Host-only admitted bytes port. The model receives only the resulting run/document-bound resource handle. */
@@ -2573,7 +2679,8 @@ export class DocumentToolGateway implements ToolGateway {
     if (error instanceof z.ZodError) return compactToolInputError(error, call)
     // Renderer / VM rejections can carry a real Error from another realm.
     // Preserve its diagnostic fields without serializing the unknown payload.
-    const foreign = error && typeof error === 'object' ? error as { message?: unknown; code?: unknown; actionReceipt?: unknown } : undefined
+    const foreign = error && typeof error === 'object' ? error as { message?: unknown; code?: unknown; actionReceipt?: unknown;
+      frozenCandidate?: import('../../shared/workbench/viewObservation').FrozenCandidateObservationBinding } : undefined
     const foreignMessage = typeof foreign?.message === 'string' && foreign.message.trim() ? foreign.message : undefined
     const message = error instanceof Error ? error.message
       : typeof error === 'string' && error.trim() ? error : foreignMessage ?? '工具操作失败'
@@ -2581,7 +2688,9 @@ export class DocumentToolGateway implements ToolGateway {
         : foreignMessage && typeof foreign?.code === 'string' ? foreign.code : 'invalid-operation'
     return { kind: 'error', code, message,
       ...(error instanceof ToolError && error.data !== undefined ? { data: error.data }
-        : foreign?.actionReceipt ? { data: { actionReceipt: foreign.actionReceipt } } : {}) }
+        : foreign?.actionReceipt ? { data: { actionReceipt: foreign.actionReceipt,
+          ...(foreign.frozenCandidate ? { frozenCandidate: { candidateId: foreign.frozenCandidate.candidateId,
+            scope: foreign.frozenCandidate.scope, scopeVersion: foreign.frozenCandidate.scopeVersion } } : {}) } } : {}) }
   }
 
   /** Main derives a single formal page from the parent's current authority. */
@@ -2796,6 +2905,10 @@ export class DocumentToolGateway implements ToolGateway {
       }
       const identity = this.hostTools.viewActionIdentity(runId)
       if (!identity) throw new ToolError('observation-required', '请先观察当前课件页面，再操作返回的元素句柄')
+      if (run.grant.frozenReview) {
+        this.assertFrozenReviewAction(runId, identity)
+        return this.hostTools.executeViewAction(runId, operationId, name, input)
+      }
       const snapshot = await this.registry.get(identity.documentId).drain()
       this.authorizeDocument(run, snapshot)
       if (snapshot.epoch !== identity.epoch || snapshot.revision !== identity.revision || snapshot.model.kind !== 'course-v10'
@@ -2823,6 +2936,20 @@ export class DocumentToolGateway implements ToolGateway {
     } }, call.input)
     if (call.name === 'view.observe') {
       const input = viewObserveInputSchema.parse(call.input)
+      if (run.grant.frozenReview) {
+        const frozen = run.grant.frozenReview
+        if ('target' in input || 'project' in input && input.project !== undefined)
+          throw new ToolError('invalid-frozen-review-target', '冻结检查使用给定的 scope path，不接受正式文档句柄或其他工程')
+        if (input.cursor || input.query || input.offset !== undefined || input.limit !== undefined)
+          throw new ToolError('invalid-frozen-review-observation', '冻结检查请按给定 scope path 观察完整候选；可用 viewport 或 clip 定向观察')
+        const scope = 'path' in input ? frozen.scopes.find(scope => scope.path === input.path)
+          : frozen.scopes.length === 1 ? frozen.scopes[0] : undefined
+        if (!scope) throw new ToolError('not-authorized', '该页面不属于本检查候选；请使用给定 scope path，不会请求扩大权限')
+        return this.hostTools.observeWorkflowSnapshot({ runId, requestId: operationId, snapshot: scope.snapshot,
+          locationId: scope.locationId, ...(scope.stateId !== undefined ? { stateId: scope.stateId } : {}),
+          ...(input.viewport ? { viewport: input.viewport } : {}), ...(input.clip ? { clip: input.clip } : {}),
+          frozenCandidate: { candidateId: frozen.candidateId, scope: scope.path, scopeVersion: scope.version } })
+      }
       let snapshot: DocumentSnapshot | undefined
       if ('target' in input) {
         const target = await this.resolveObservationTarget(runId, input.target)
@@ -2921,27 +3048,7 @@ export class DocumentToolGateway implements ToolGateway {
           slots: preview.slots.map(slot => ({ id: slot.id, label: slot.label, original: slot.original, capacity: slot.capacity,
             ...('issue' in slot && typeof slot.issue === 'string' && slot.issue ? { issue: slot.issue } : {}) })), issues: preview.issues } }
       },
-      readSkill: async input => {
-        const result = await this.hostTools.readSkill(runId, input)
-        const parsed = skillReadInputSchema.safeParse(input)
-        if (result.kind === 'read' && parsed.success && parsed.data.path === 'SKILL.md') {
-          if (run.stopped) throw new ToolError('run-stopped', '任务已停止；未继续披露 Skill 能力')
-          run.loadedSkills ??= new Set()
-          run.loadedSkills.add(parsed.data.skill)
-          if (skillCapabilityProfile(parsed.data.skill) === 'office') run.loadedFamilies.add('office')
-          // The page task already binds the project/asset route. Reading its
-          // method must not silently expand every recipe and native schema;
-          // exact discovery remains available through the same catalog owner.
-          if (skillCapabilityProfile(parsed.data.skill) === 'glx' && run.initialToolProfile !== 'glx-page') run.loadedFamilies.add('content')
-          if (parsed.data.skill === 'orchestrate-courseware' || parsed.data.skill === 'edit-content') {
-            run.courseAuthoring = parsed.data.skill === 'orchestrate-courseware'
-          } else if (parsed.data.skill === 'build-courseware-project') {
-            run.courseAuthoring = false
-          }
-          this.catalogChanged(runId)
-        }
-        return result
-      },
+      readSkill: input => this.readSkill(runId, input),
       listSkills: input => this.hostTools.listSkills(runId, input, this.runCapabilitySelection(runId)),
       observe: async input => {
         const result = await this.hostTools.observePage({ runId, operationId,
