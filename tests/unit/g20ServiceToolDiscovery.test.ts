@@ -14,7 +14,7 @@ import { objectUpdateInputSchema } from '../../src/core/tools/toolSchemas'
 const jobs = ['job.status', 'job.wait', 'job.logs', 'job.cancel', 'compute.run', 'delegate.start', 'delegate.readonly',
   'delegate.models', 'delegate.resume', 'delegate.message', 'delegate.read']
 const media = ['media.start', 'media.apply', 'media.insert', 'course.media']
-const baseline = ['media.discover', 'image.preview', 'asset.search']
+const baseline = ['media.discover', 'image.preview']
 const serviceNames = new Set<string>(workbenchServiceToolCatalog.map(tool => tool.name))
 
 it('projects observed appearance copying with distinct read-source fields and no invented HTML range formatting', () => {
@@ -87,7 +87,7 @@ function fixture(external = false) {
   return { driver, registry, gateway, calls, begin, names, services }
 }
 
-it('discovers authorized services in empty and Markdown runs while keeping long-tail schemas deferred and unavailable routes absent', async () => {
+it('discloses authorized general services in empty and Markdown runs while keeping professional schemas deferred and unavailable routes absent', async () => {
   const h = fixture()
   await h.begin('empty')
   const document = await h.registry.create(h.driver.load(new TextEncoder().encode('draft')), 'draft.md')
@@ -95,7 +95,7 @@ it('discovers authorized services in empty and Markdown runs while keeping long-
     documents: [{ documentId: document.documentId, writable: [{ kind: 'markdown-range', from: 0, to: 5 }] }],
     fileAccess: { permission: 'workspace', workspaceRoot: 'D:/catalog-fixture' } })
   for (const runId of ['empty', 'markdown']) {
-    expect((await h.names(runId)).filter(name => serviceNames.has(name))).toEqual(baseline)
+    expect((await h.names(runId)).filter(name => serviceNames.has(name))).toEqual([...jobs, ...baseline])
     expect(await h.gateway.availableToolFamilies(runId)).toEqual(expect.arrayContaining([
       expect.objectContaining({ family: 'jobs', count: 11 }), expect.objectContaining({ family: 'media', count: 4 }),
     ]))
@@ -110,7 +110,7 @@ it('discovers authorized services in empty and Markdown runs while keeping long-
   }
   await h.gateway.beginRun({ runId: 'without-file-grant', actor: 'agent', documents: [] })
   await h.gateway.loadToolFamilies('without-file-grant', ['jobs', 'media'])
-  expect((await h.names('without-file-grant')).filter(name => serviceNames.has(name))).toEqual(['asset.search'])
+  expect((await h.names('without-file-grant')).filter(name => serviceNames.has(name))).toEqual([])
   expect((await h.gateway.availableToolFamilies('without-file-grant')).filter(item => item.family === 'jobs')).toEqual([])
   // A family may also advertise document tools; none of these service routes gains a host grant.
   for (const call of [
@@ -168,12 +168,12 @@ it('directly exposes the connected native route in general work, while precise f
   await h.begin('native')
   const initial = await h.names('native')
   expect(initial).toContain('delegate.agent')
-  expect(initial.filter(name => jobs.includes(name))).toEqual([])
+  expect(initial.filter(name => jobs.includes(name))).toEqual(jobs)
   expect(await h.gateway.execute('native', 'child', { name: 'delegate.agent', input: { goal: '独立交付一份素材', outputs: ['asset.svg'] } }))
     .toMatchObject({ kind: 'read', data: { status: 'running' } })
   await h.begin('focused')
   h.gateway.setInitialToolProfile('focused', 'content-edit')
-  expect(await h.names('focused')).not.toContain('delegate.agent')
+  expect(await h.names('focused')).toContain('delegate.agent')
   expect(await h.gateway.resolveRunTool('focused', 'delegate.agent')).toMatchObject({ name: 'delegate.agent' })
   await h.begin('native-readonly', 'read-only')
   expect(await h.gateway.resolveRunTool('native-readonly', 'delegate.agent')).toBeNull()
@@ -221,10 +221,10 @@ it('keeps cancellation scoped to the owning run while preserving legal cancellat
   expect(h.gateway.runFileAccess('reader')?.permission).toBe('read-only')
 })
 
-it('exposes an exact deferred service from the registration and honestly returns its missing connection without granting unrelated routes', async () => {
+it('keeps public search directly available and honestly reports its missing connection without granting unrelated routes', async () => {
   const h = fixture(true)
   await h.begin('external', 'read-only')
-  expect(await h.names('external')).not.toContain('web.open')
+  expect(await h.names('external')).toContain('web.open')
   expect(await h.gateway.availableToolFamilies('external')).toContainEqual(expect.objectContaining({ family: 'external', count: 2 }))
   const tool = await h.gateway.resolveRunTool('external', 'web.open')
   expect(tool?.schema).toHaveProperty('properties.url')

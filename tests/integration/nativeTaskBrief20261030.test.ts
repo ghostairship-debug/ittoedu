@@ -61,8 +61,9 @@ it('starts native long-source reads at the first page while preserving complete 
     const marker = '共享约定、目标、来源版本和成果如下：\n'
     const brief = JSON.parse(input.instruction.slice(input.instruction.indexOf(marker) + marker.length))
     expect(brief).toMatchObject({ goal: intent.goal, sharedBrief: intent.sharedBrief, rolePreference: intent.role,
-      parentJob: 'brief-job', outputs: intent.outputs })
-    expect(brief.sources).toHaveLength(sources.length)
+      replyToParentJob: 'brief-job', outputs: intent.outputs })
+    expect(brief.sources).toHaveLength(sources.length + 1)
+    expect(brief.requirements).toEqual([expect.objectContaining({ text: 'Parent work', source: 'task-requirements:parent' })])
     for (const source of sources) {
       const item = brief.sources.find((entry: { source: string }) => entry.source === source.source)
       expect(item).toBeDefined()

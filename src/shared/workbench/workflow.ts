@@ -1,4 +1,5 @@
 import type { ModelToolCall } from './tools'
+import type { TaskCapabilitySelection } from './taskCapabilities'
 
 export type WorkflowJsonValue = null | boolean | number | string | WorkflowJsonValue[] | { [key: string]: WorkflowJsonValue }
 
@@ -14,9 +15,12 @@ interface WorkflowNodeBase {
 export type WorkflowNode = WorkflowNodeBase & (
   | { kind: 'agent'; task: string }
   | { kind: 'tool'; call: ModelToolCall }
+  | ({ kind: 'worker'; task: string; shared?: string; inputs?: WorkflowJsonValue;
+      /** Existing delegate.agent options, without goal; defaults to text delivery. */
+      delegation?: WorkflowJsonValue } & TaskCapabilitySelection)
 )
 /** A reusable plan, not a permission grant or an alternative task record. */
-export interface WorkflowDefinition { schemaVersion: 1; name: string; nodes: WorkflowNode[] }
+export interface WorkflowDefinition { schemaVersion: 1 | 2; name: string; nodes: WorkflowNode[] }
 
 export interface WorkflowNodeState {
   status: 'pending' | 'running' | 'succeeded' | 'failed' | 'skipped'
@@ -24,6 +28,11 @@ export interface WorkflowNodeState {
   attempt?: number
   /** Tool receipts remain in ExecutionRunRecord.tools. */
   callId?: string
+  /** Final job/artifact receipt; the original launch identity remains in callId. */
+  resultCallId?: string
+  resultRunId?: string
+  jobId?: string
+  childRunId?: string
   runId?: string
   /** Agent output can reference the original model message rather than copying it. */
   messageIndex?: number
@@ -44,6 +53,8 @@ export interface WorkflowState {
   status: 'running' | 'paused' | 'completed'
   nodes: Record<string, WorkflowNodeState>
   activeNodeId?: string
+  /** LangGraph owns only orchestration checkpoints within the existing RunStore. */
+  runtime?: { kind: 'langgraph'; ownerRunId: string; threadId: string }
   /** Cursor into the owning run's accepted user input, never another permission. */
   reviewedInput?: { runId: string; steeringCount: number }
 }

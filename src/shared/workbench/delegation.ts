@@ -24,6 +24,12 @@ export interface NativeRunIdentity {
   maxConcurrentNative?: number
 }
 
+/** The host binds a frozen handoff to an accepted call, never current graph focus. */
+export interface NativeWorkflowHandoffSelector {
+  callId: string
+  nodeId?: string
+}
+
 /** A read projection of the existing job owner, without internal model accounting. */
 export interface ExecutionDelegationChildView {
   parentRunId: string

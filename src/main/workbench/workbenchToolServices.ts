@@ -563,6 +563,7 @@ export function installWorkbenchToolServices(context: { getMainWindow(): Browser
       readArtifact: (runId, jobId, name) => delegation.readArtifact(runId, jobId, name),
       cancel: (runId, jobId) => delegation.cancel(runId, jobId),
       cancelRun: runId => delegation.cancelRun(runId),
+      cancelPending: (runId, jobId) => delegation.cancelPending(runId, jobId),
     },
     web: { describe: runId => {
       const frozen = search.selection(runId), mode = frozen?.settings.mode ?? 'off'

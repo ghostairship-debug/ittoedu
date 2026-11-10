@@ -12,7 +12,7 @@ import { componentProjectFiles } from '../../src/core/projectFiles/componentPlat
 const directories: string[] = []
 afterEach(async () => { for (const dir of directories.splice(0)) await fs.rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 }) })
 
-it('reading the course method retains the current project tools and their original read-only authority before opening a course', async () => {
+it('reading the explicitly selected course method discovers project tools and preserves their original read-only authority before opening a course', async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'g20-course-method-')); directories.push(root)
   const host = new DocumentHostService(path.join(root, 'journals'))
   const project = createBlankCourseProjectV10('四季')
@@ -40,8 +40,9 @@ it('reading the course method retains the current project tools and their origin
     const runId = `method-${permission}`
     await host.tools.beginRun({ runId, actor: 'agent', documents: [], fileAccess: { permission, workspaceRoot: root } })
     const initialNames = (await host.tools.describeRun(runId)).map(tool => tool.name)
-    expect(initialNames).toEqual(expect.arrayContaining(['project.list', 'project.read']))
-    expect(initialNames.includes('project.apply')).toBe(permission !== 'read-only')
+    expect(initialNames).not.toContain('project.list')
+    expect(initialNames).not.toContain('project.read')
+    expect(initialNames).not.toContain('project.apply')
     expect(await host.tools.execute(runId, 'method', { name: 'skills.read', input: { skill: 'orchestrate-courseware' } }))
       .toMatchObject({ kind: 'read' })
     const names = (await host.tools.describeRun(runId)).map(tool => tool.name)
@@ -77,6 +78,29 @@ async function fixture() {
   await host.tools.beginRun({ runId: 'skills-run', actor: 'agent', documents: [] })
   return { root, workspace, directory, skills, service, host, revoke: () => { authorized = false } }
 }
+
+it('filters workspace professional metadata by explicit catalog declarations while retaining direct authorized reads and independent Skill choices', async () => {
+  const h = await fixture()
+  for (const [name, metadata] of [
+    ['orchestrate-courseware', 'name: local-method\ndescription: Installed method'],
+    ['custom-canvas', 'name: custom-canvas\ndescription: Local professional method\ncapabilityProfile: glx'],
+  ] as const) {
+    const directory = path.join(h.skills, name)
+    await fs.mkdir(directory)
+    await fs.writeFile(path.join(directory, 'SKILL.md'), `---\n${metadata}\n---\nLocal body kept out of metadata\n`)
+  }
+  const general = await h.service.list('skills-run', true, { capabilityProfile: 'general' })
+  expect(general.entries.map(entry => entry.name)).toEqual(['prepare-table', 'workspace/prepare-table'])
+  const professional = await h.service.list('skills-run', false, { capabilityProfile: 'glx' })
+  expect(professional.entries.map(entry => entry.name)).toEqual(expect.arrayContaining(['workspace/orchestrate-courseware', 'workspace/custom-canvas']))
+  const explicit = await h.service.list('skills-run', false, { capabilityProfile: 'general', skills: ['workspace/custom-canvas'] })
+  expect(explicit.entries.map(entry => entry.name)).toContain('workspace/custom-canvas')
+  expect(explicit.entries.map(entry => entry.name)).not.toContain('workspace/orchestrate-courseware')
+  expect(JSON.stringify(professional)).not.toContain('Local body')
+  expect(await h.service.read({ skill: 'workspace/orchestrate-courseware', path: 'SKILL.md', offset: 0, limit: 1000 }, 'skills-run'))
+    .toMatchObject({ status: 'read', content: expect.stringContaining('Local body') })
+  expect(await h.host.internalAPI.list()).toEqual([])
+})
 
 it('previews the same scoped metadata without a fake run or file execution authority', async () => {
   const h = await fixture()

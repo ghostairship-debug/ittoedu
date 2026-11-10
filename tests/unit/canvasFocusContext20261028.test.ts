@@ -125,14 +125,15 @@ it('classifies explicit text fields equally for selection and bound output while
   }
 })
 
-it('keeps default page/document references and multiple targets on the general disclosure path', () => {
+it('keeps untyped documents general and uses the broad GLX profile for explicit page or multiple object references', () => {
   const object: ToolTarget = { kind: 'course-instance', surfaceId: 'page', instanceId: 'heading', stateId: null }
   for (const selection of [undefined, [{ kind: 'course-surface' as const, surfaceId: 'page' }], [{ kind: 'document' as const }], [object, { ...object, instanceId: 'body' }]]) {
-    expect(executionContextToolProfile({ documents: [{ documentId, writable: [{ kind: 'document' }], selection }] })).toBe('general')
+    expect(executionContextToolProfile({ documents: [{ documentId, writable: [{ kind: 'document' }], selection }] }))
+      .toBe(selection?.some(target => target.kind !== 'document') ? 'glx' : 'general')
   }
   expect(executionContextToolProfile({ documents: [
     { documentId, writable: [], selection: [object] }, { documentId: 'reference-document', writable: [] },
-  ] })).toBe('general')
+  ] })).toBe('glx')
 })
 
 it('recognizes a canvas object with its own page context without merging independent pages or display states', () => {
@@ -148,7 +149,7 @@ it('recognizes a canvas object with its own page context without merging indepen
     [{ ...page, surfaceId: 'other' }, object],
     [{ ...page, stateId: 'reveal' }, object],
     [page, object, { ...object, instanceId: 'body' }],
-  ]) expect(executionContextToolProfile({ documents: [{ documentId, writable: [], selection }] })).toBe('general')
+  ]) expect(executionContextToolProfile({ documents: [{ documentId, writable: [], selection }] })).toBe('glx')
   expect(executionContextToolProfile({ documents: [{ documentId, writable: [], selection: [page,
     { ...object, dataPath: ['title'], from: 0, to: 4 }] }] })).toBe('text')
 })
@@ -218,8 +219,8 @@ it.each(['object', 'object-with-page', 'text-range'] as const)('gives a %s focus
     expect(initialNames).not.toContain('project.read')
   }
   expect(initialNames).not.toContain('object.update')
-  expect(initialNames).not.toContain('file.read')
-  expect(initialNames).not.toContain('programmatic.execute')
+  expect(initialNames).toContain('file.read')
+  expect(initialNames).toContain('programmatic.execute')
   for (const request of requests.slice(1)) expect(request.tools!.map(tool => tool.name)).toEqual(expect.arrayContaining(['project.read', 'project.apply', 'file.read']))
   expect(run.tools.find(tool => tool.call.name === 'tools.load')?.result).toMatchObject({ kind: 'read', data: { unavailable: [] } })
   expect(run.tools.find(tool => tool.call.name === 'project.read')?.result).toMatchObject({ kind: 'read', data: { content: sourceFile.content } })

@@ -11,11 +11,29 @@ import { retireSupersededObservationMessages } from './observationModelInput'
 import { boundedModelValue, MODEL_DELIVERY_BYTES, modelJsonBytes, modelJsonFits } from '../../../core/tools/modelDeliveryBudget'
 import { isViewObservationTool } from '../../../shared/workbench/viewObservation'
 import { projectProgrammaticModelResult } from './ProgrammaticToolRunner'
-import { familyOfTool } from '../../../core/tools/ToolCatalog'
+import { familyOfTool, type InitialToolProfile } from '../../../core/tools/ToolCatalog'
+import type { DocumentKind } from '../../../shared/workbench/document'
+import type { TaskCapabilityProfile } from '../../../shared/workbench/taskCapabilities'
 
-/** Initial disclosure follows the captured focus, independently of write grants.
- * Default page/document references and multiple independent targets keep the general profile;
- * precise edits can expand the same authorized catalog with tools.load. */
+type TaskCapabilityContext = Pick<ExecutionStart, 'documents' | 'contentOutput' | 'fileContext' | 'capabilityProfile' | 'skills'>
+const glxTargetKinds = new Set<ToolTarget['kind']>(['course-instance', 'course-surface', 'course-object', 'course-location', 'course-owner', 'course-state', 'course-asset', 'flow-block', 'flow-range'])
+/** Only explicit task metadata and referenced files select a domain. Open tabs and prose do not. */
+export function executionContextCapabilityProfile(input: TaskCapabilityContext, documentKinds: readonly DocumentKind[] = []): TaskCapabilityProfile {
+  if (input.capabilityProfile) return input.capabilityProfile
+  if (input.contentOutput && glxTargetKinds.has(input.contentOutput.target.kind)) return 'glx'
+  if (documentKinds.includes('course-v10') || input.documents.some(document => [...document.writable, ...document.selection ?? []]
+    .some(target => glxTargetKinds.has(target.kind)))) return 'glx'
+  if (input.fileContext?.officeCard) return 'office'
+  for (const reference of input.fileContext?.references ?? []) {
+    const file = input.fileContext?.openFiles.find(open => open.path === reference.path)
+    const format = file?.format.toLowerCase() ?? reference.path.split(/[\\/]/).at(-1)?.split('.').at(-1)?.toLowerCase()
+    if (format === 'glx' || format === 'h5lesson' || format === 'course-v10') return 'glx'
+    if (format === 'docx' || format === 'xlsx' || format === 'pptx') return 'office'
+  }
+  return 'general'
+}
+
+/** Initial schema focus is independent of the task's domain and existing write grants. */
 function targetContextToolProfile(target?: ToolTarget): 'general' | 'text' | 'content-edit' {
   if (target?.kind === 'markdown-range' || target?.kind === 'text-selection') return 'text'
   if (target?.kind === 'course-instance') {
@@ -26,11 +44,21 @@ function targetContextToolProfile(target?: ToolTarget): 'general' | 'text' | 'co
   if (target?.kind === 'course-object' || target?.kind === 'flow-block' || target?.kind === 'flow-range') return 'content-edit'
   return 'general'
 }
-export function executionContextToolProfile(input: Pick<ExecutionStart, 'documents' | 'contentOutput'>): 'general' | 'text' | 'content-edit' {
-  if (input.contentOutput) return targetContextToolProfile(input.contentOutput.target)
+export function executionContextToolProfile(input: TaskCapabilityContext, documentKinds: readonly DocumentKind[] = []): InitialToolProfile {
+  const profile = executionContextCapabilityProfile(input, documentKinds)
+  if (profile === 'office') return profile
+  // An explicit general task stays general even if a supplied source is a domain document.
+  if (input.capabilityProfile === 'general') return 'general'
+  if (input.contentOutput) {
+    const focus = targetContextToolProfile(input.contentOutput.target)
+    return focus === 'general' ? profile : focus
+  }
   const reference = input.documents.length === 1 ? input.documents[0] : undefined
   const selection = reference?.selection ?? []
-  if (selection.length === 1) return targetContextToolProfile(selection[0])
+  if (selection.length === 1) {
+    const focus = targetContextToolProfile(selection[0])
+    return focus === 'general' ? profile : focus
+  }
   // The canvas captures the active page together with its selected object.
   // That page is context for the same focus, not a second editing target. Keep
   // the captured selection and grants intact; only initial schema disclosure changes.
@@ -39,7 +67,7 @@ export function executionContextToolProfile(input: Pick<ExecutionStart, 'documen
   if (focus && selection.every(target => target === focus || target.kind === 'course-surface'
     && target.surfaceId === focus.surfaceId && (target.stateId ?? null) === (focus.stateId ?? null)))
     return targetContextToolProfile(focus)
-  return 'general'
+  return profile
 }
 
 /** Project a completed tool's working value; execution and original receipts stay with their owners. */

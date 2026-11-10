@@ -82,7 +82,7 @@ it('sends a narrow Markdown catalog on every real HTTP turn and commits one cano
   const wireNames = bodies[0].data.tools.map((tool: any) => tool.function.name)
   // Services and engine controls are independent of the scoped document editing catalog.
   const serviceAndControlNames = new Set([...workbenchServiceToolCatalog.map(tool => modelToolWireName(tool.name)),
-    ...['context.read', 'task.note', 'ask_user', 'tools.load', 'task.setMode', 'programmatic.execute', 'programmatic.read'].map(modelToolWireName)])
+    ...['context.read', 'task.note', 'ask_user', 'tools.load', 'task.setMode', 'programmatic.execute', 'programmatic.read', 'workflow'].map(modelToolWireName)])
   expect(wireNames.filter((name: string) => !serviceAndControlNames.has(name)).sort()).toEqual(['read', 'inspect', 'listChildren', modelToolWireName('text.replace'), modelToolWireName('text.format'), 'batch'].sort())
   expect(bodies.map(body => body.data.tools.map((tool: any) => tool.function.name))).toEqual(Array(3).fill(wireNames))
   const batch = bodies[0].data.tools.find((tool: any) => tool.function.name === 'batch')

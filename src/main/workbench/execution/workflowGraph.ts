@@ -1,4 +1,5 @@
 import type { WorkflowCondition, WorkflowDefinition, WorkflowJsonValue, WorkflowNode, WorkflowNodeState, WorkflowState } from '../../../shared/workbench/workflow'
+import { taskCapabilitySelectionSchema } from '../../../shared/workbench/taskCapabilities'
 
 type JsonObject = { [key: string]: WorkflowJsonValue }
 type OutputSelector = Pick<WorkflowCondition, 'node' | 'path'>
@@ -68,12 +69,12 @@ function references(value: WorkflowJsonValue, label: string): OutputSelector[] {
 
 export function validateWorkflowDefinition(value: unknown): WorkflowDefinition {
   const definition = object(json(value, 'definition'), 'definition', ['schemaVersion', 'name', 'nodes'])
-  if (definition.schemaVersion !== 1) fail('unsupported schemaVersion')
+  if (definition.schemaVersion !== 1 && definition.schemaVersion !== 2) fail('unsupported schemaVersion')
   string(definition.name, 'name')
   if (!Array.isArray(definition.nodes) || !definition.nodes.length) fail('nodes must be a non-empty array')
   const byId = new Map<string, WorkflowNode>(), selectors = new Map<string, OutputSelector[]>()
   for (const raw of definition.nodes) {
-    const node = object(raw, 'node', ['id', 'kind', 'needs', 'when', 'task', 'call'])
+    const node = object(raw, 'node', ['id', 'kind', 'needs', 'when', 'task', 'call', 'shared', 'inputs', 'delegation', 'capabilityProfile', 'skills'])
     identity(node.id, 'node.id')
     if (byId.has(node.id)) fail(`duplicate node ${node.id}`)
     if (own(node, 'needs') && (!Array.isArray(node.needs) || node.needs.some(id => typeof id !== 'string' || !id.trim()))) fail(`${node.id}.needs must be node IDs`)
@@ -83,6 +84,7 @@ export function validateWorkflowDefinition(value: unknown): WorkflowDefinition {
     const refs: OutputSelector[] = []
     if (own(node, 'when')) refs.push(selector(node.when, `${node.id}.when`, true))
     if (node.kind === 'agent') {
+      if (definition.schemaVersion !== 1) fail(`${node.id}: agent phases belong to legacy schemaVersion 1; use an isolated worker in version 2`)
       string(node.task, `${node.id}.task`)
       if (own(node, 'call')) fail(`${node.id}: agent nodes cannot contain a tool call`)
     } else if (node.kind === 'tool') {
@@ -91,7 +93,21 @@ export function validateWorkflowDefinition(value: unknown): WorkflowDefinition {
       string(call.name, `${node.id}.call.name`)
       if (!own(call, 'input')) fail(`${node.id}.call.input is required`)
       refs.push(...references(call.input, `${node.id}.call.input`))
+    } else if (node.kind === 'worker') {
+      if (definition.schemaVersion !== 2) fail(`${node.id}: isolated workers require schemaVersion 2`)
+      string(node.task, `${node.id}.task`)
+      if (own(node, 'call')) fail(`${node.id}: worker nodes cannot contain a tool call`)
+      if (own(node, 'shared')) string(node.shared, `${node.id}.shared`)
+      taskCapabilitySelectionSchema.parse({ ...(own(node, 'capabilityProfile') ? { capabilityProfile: node.capabilityProfile } : {}),
+        ...(own(node, 'skills') ? { skills: node.skills } : {}) })
+      if (own(node, 'inputs')) refs.push(...references(node.inputs, `${node.id}.inputs`))
+      if (own(node, 'delegation')) {
+        object(node.delegation, `${node.id}.delegation`, ['delivery', 'outputs', 'target', 'sources', 'sourceVersion', 'model'])
+        refs.push(...references(node.delegation, `${node.id}.delegation`))
+      }
     } else fail(`${node.id}: unsupported node kind`)
+    if (node.kind !== 'worker' && ['shared', 'inputs', 'delegation', 'capabilityProfile', 'skills'].some(key => own(node, key)))
+      fail(`${node.id}: worker context fields require an isolated worker`)
     byId.set(node.id, node as unknown as WorkflowNode)
     selectors.set(node.id, refs)
   }
@@ -125,10 +141,15 @@ export function createWorkflow(definition: WorkflowDefinition): WorkflowState {
 }
 
 export function validateWorkflowState(value: unknown): WorkflowState {
-  const state = object(json(value, 'state'), 'state', ['definition', 'revision', 'status', 'nodes', 'activeNodeId', 'reviewedInput'])
+  const state = object(json(value, 'state'), 'state', ['definition', 'revision', 'status', 'nodes', 'activeNodeId', 'reviewedInput', 'runtime'])
   const definition = validateWorkflowDefinition(state.definition)
   if (!Number.isSafeInteger(state.revision) || (state.revision as number) < 1) fail('revision must be a positive safe integer')
   if (!['running', 'paused', 'completed'].includes(state.status as string)) fail('invalid workflow status')
+  if (own(state, 'runtime')) {
+    const runtime = object(state.runtime, 'runtime', ['kind', 'ownerRunId', 'threadId'])
+    if (runtime.kind !== 'langgraph' || definition.schemaVersion !== 2) fail('invalid workflow runtime')
+    string(runtime.ownerRunId, 'runtime.ownerRunId'); string(runtime.threadId, 'runtime.threadId')
+  }
   if (own(state, 'reviewedInput')) {
     const reviewed = object(state.reviewedInput, 'reviewedInput', ['runId', 'steeringCount'])
     string(reviewed.runId, 'reviewedInput.runId')
@@ -136,9 +157,9 @@ export function validateWorkflowState(value: unknown): WorkflowState {
   }
   const nodes = object(state.nodes, 'state.nodes', definition.nodes.map(node => node.id))
   for (const definitionNode of definition.nodes) {
-    const node = object(nodes[definitionNode.id], `state.nodes.${definitionNode.id}`, ['status', 'attempt', 'callId', 'runId', 'messageIndex', 'startedMessageIndex', 'requestId', 'startedAt', 'finishedAt', 'output', 'error', 'reason'])
+    const node = object(nodes[definitionNode.id], `state.nodes.${definitionNode.id}`, ['status', 'attempt', 'callId', 'resultCallId', 'resultRunId', 'jobId', 'childRunId', 'runId', 'messageIndex', 'startedMessageIndex', 'requestId', 'startedAt', 'finishedAt', 'output', 'error', 'reason'])
     if (!['pending', 'running', 'succeeded', 'failed', 'skipped'].includes(node.status as string)) fail(`invalid node status for ${definitionNode.id}`)
-    for (const key of ['callId', 'runId', 'requestId']) if (own(node, key)) string(node[key], `${definitionNode.id}.${key}`)
+    for (const key of ['callId', 'resultCallId', 'resultRunId', 'jobId', 'childRunId', 'runId', 'requestId']) if (own(node, key)) string(node[key], `${definitionNode.id}.${key}`)
     for (const key of ['error', 'reason']) if (own(node, key) && typeof node[key] !== 'string') fail(`${definitionNode.id}.${key} must be a string`)
     for (const key of ['attempt', 'messageIndex', 'startedMessageIndex']) if (own(node, key) && (!Number.isSafeInteger(node[key]) || (node[key] as number) < 0)) fail(`${definitionNode.id}.${key} must be a non-negative safe integer`)
     for (const key of ['startedAt', 'finishedAt']) if (own(node, key) && (typeof node[key] !== 'number' || node[key] < 0)) fail(`${definitionNode.id}.${key} must be a non-negative timestamp`)
@@ -169,6 +190,7 @@ export function reviseWorkflow(state: WorkflowState, definition: WorkflowDefinit
   string(reason, 'revision reason') // The engine keeps the reason in the existing tool receipt.
   if (!Number.isSafeInteger(state.revision + 1)) fail('revision exceeds safe integer range')
   const next = validateWorkflowDefinition(definition), nextById = new Map(next.nodes.map(node => [node.id, node]))
+  if (next.schemaVersion !== state.definition.schemaVersion) fail('cannot change the runtime of an existing workflow')
   for (const node of state.definition.nodes) if (state.nodes[node.id].status !== 'pending' && !equal(node, nextById.get(node.id))) fail(`cannot rewrite or remove already settled/started node ${node.id}`)
   const nodes: Record<string, WorkflowNodeState> = Object.fromEntries(next.nodes.map(node => [node.id, state.nodes[node.id] ? { ...state.nodes[node.id] } : { status: 'pending' }]))
   return { ...state, definition: next, revision: state.revision + 1, nodes,
@@ -218,4 +240,22 @@ export function resolveWorkflowInput(value: unknown, resolveOutput: WorkflowOutp
     return Object.fromEntries(Object.entries(entry).map(([key, item]) => [key, resolve(item as WorkflowJsonValue)]))
   }
   return resolve(checked)
+}
+
+/** Evaluate one node already admitted by the graph kernel; this is not a scheduler. */
+export function workflowNodeSkipReason(node: WorkflowNode, state: WorkflowState, resolveOutput: WorkflowOutputResolver): string | undefined {
+  const inputs = node.kind === 'tool' ? [node.call.input] : node.kind === 'worker'
+    ? [node.inputs, node.delegation].filter(value => value !== undefined) : []
+  if (inputs.some(value => references(value as WorkflowJsonValue, node.id).some(ref => state.nodes[ref.node]?.status === 'skipped')))
+    return '引用的输入分支未被选择'
+  if (node.when && (state.nodes[node.when.node]?.status === 'skipped' || !equal(outputAt(node.when, resolveOutput), node.when.equals)))
+    return '条件分支未被选择'
+  return undefined
+}
+
+/** Explicit result references already validated against transitive dependencies. */
+export function workflowReferencedNodes(node: WorkflowNode): string[] {
+  const inputs = node.kind === 'tool' ? [node.call.input] : node.kind === 'worker'
+    ? [node.inputs, node.delegation].filter(value => value !== undefined) : []
+  return [...new Set(inputs.flatMap(value => references(value as WorkflowJsonValue, node.id).map(ref => ref.node)))]
 }

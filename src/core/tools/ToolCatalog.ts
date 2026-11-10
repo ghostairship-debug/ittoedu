@@ -4,18 +4,19 @@ import { materialToolRegistrations } from './MaterialTools'
 import { hostArtifactSaveRegistration } from './HostArtifactTools'
 import { htmlActionToolRegistrations } from './HtmlActionTools'
 import { pptxImportRegistration } from './CourseImportTools'
-import { workbenchServiceToolCatalog } from './WorkbenchServiceTools'
-import { agentFileRegistrations } from './AgentFileTools'
+import { workbenchServiceToolCatalog, workbenchServiceSchemas } from './WorkbenchServiceTools'
+import { agentFileRegistrations, agentFileSchemas } from './AgentFileTools'
 import { programmaticToolRegistrations } from './ProgrammaticTools'
+import { taskNoteInputSchema } from './TaskNoteTools'
 import { skillReadTool, skillListTool } from './SkillTools'
 import { projectFileRegistrations } from './ProjectFileTools'
 import { documentDeliveryTools } from './DocumentDeliveryTools'
 import { viewObserveTool } from './ViewObserveTools'
 import { viewActionToolRegistrations } from './ViewActionTools'
-import bundledSkills from '../../shared/generated/bundledSkills.json'
 import { nativeContentInputSchemaByType } from '../../shared/contracts/native-v1/schema'
 import { z } from 'zod'
 import type { ModelToolCall, ToolDefinition, ToolResult } from '../../shared/workbench/tools'
+import type { TaskCapabilityProfile } from '../../shared/workbench/taskCapabilities'
 import { contentDependenciesSchema, textFormatInputSchema, objectUpdateInputSchema, objectConvertInputSchema, courseConfigureInputSchema, surfaceConfigureInputSchema, objectStructureInputSchema, objectPlaceInputSchema, objectAuthorInputSchema, interactionUpdateInputSchema, courseLogicInputSchema, courseMediaInputSchema, surfaceRecipeInputSchema, courseProductivityInputSchema, surfaceDuplicateInputSchema, surfaceRemixInputSchema, objectInsertInputSchema, objectLayoutInputSchema, teacherEnsureInputSchema } from './toolSchemas'
 import { coursePresentationInputSchema } from './coursePresentationEdits'
 import { componentFrameSchema } from '../../shared/contracts/component-platform/schema'
@@ -246,7 +247,20 @@ export function describeToolFamily(family: ToolFamily, allowedNames: readonly st
   return `${toolFamilyDescriptions[family]}。可用工具：${names.join('、')}。${collaboration}具体参数见已加载的工具定义，所需正文、Source与共享API可直接按实际路径读取。`
 }
 export function familyOfTool(name: string): ToolFamily | null { return toolRegistration(name)?.family ?? null }
-export type InitialToolProfile = 'general' | 'text' | 'content-edit'
+export type InitialToolProfile = TaskCapabilityProfile | 'text' | 'content-edit'
+const glxFamilies = new Set<ToolFamily>(['content', 'layout', 'navigation', 'interaction', 'build'])
+const glxCatalogNames = new Set(['course.createFromHtml'])
+/** Classification of registered capabilities, never of a user's words or of permission. */
+export function toolCapabilityProfile(name: string): TaskCapabilityProfile {
+  const registration = toolRegistration(name)
+  if (registration?.family === 'office') return 'office'
+  if (registration?.family && glxFamilies.has(registration.family) || glxCatalogNames.has(name)
+    || canonicalMutationTools.some(tool => tool.name === name && 'family' in tool && tool.family === 'media')) return 'glx'
+  return 'general'
+}
+export function familyCapabilityProfile(family: ToolFamily): TaskCapabilityProfile {
+  return family === 'office' ? 'office' : glxFamilies.has(family) ? 'glx' : 'general'
+}
 export function visibleRunToolNames(allowed: readonly string[], loadedFamilies: ReadonlySet<ToolFamily>, profile: InitialToolProfile = 'general', loadedNames: ReadonlySet<string> = new Set()): string[] {
   const core = new Set(['read', 'inspect', 'listChildren', 'text.replace', 'text.format', 'batch', 'file.save',
     ...(profile === 'content-edit' ? ['project.read', 'project.apply'] : [])])
@@ -254,8 +268,16 @@ export function visibleRunToolNames(allowed: readonly string[], loadedFamilies: 
     if (name === 'batch') return false
     const registration = toolRegistration(name)
     const exposure = registration && 'exposure' in registration ? registration.exposure : undefined
-    return !!registration && (loadedNames.has(name) || registration.family && loadedFamilies.has(registration.family)
-      || (profile === 'general' ? !registration.family && exposure !== 'deferred' || exposure === 'direct' : core.has(name)))
+    if (!registration) return false
+    if (loadedNames.has(name) || registration.family && loadedFamilies.has(registration.family)) return true
+    const capabilityProfile = toolCapabilityProfile(name)
+    if (capabilityProfile === 'office') return profile === 'office'
+    if (capabilityProfile === 'glx') return profile === 'glx'
+      ? exposure === 'direct' || !registration.family && exposure !== 'deferred' : (profile === 'text' || profile === 'content-edit') && core.has(name)
+    // Collaboration, search, compute and script owners stay available in every task profile.
+    if (registration.family === 'jobs' || registration.family === 'external') return true
+    if (profile === 'text' || profile === 'content-edit') return core.has(name)
+    return core.has(name) || !registration.family && exposure !== 'deferred' || exposure === 'direct'
   })
   const canBatch = allowed.includes('batch') && mutationNamesIn(direct).length > 0
   return allowed.filter(name => direct.includes(name) || name === 'batch' && canBatch)
@@ -290,7 +312,7 @@ export const gatewayToolRegistrations = [
   registerGateway({ name: 'listChildren', description: '分页列出文档、表面或组件的直接子项，并取得短句柄；写权限仍按冻结目标逐项判定。', inputSchema: z.object(page).strict(), manual: { label: '列出子项', group: 'read', targetKinds: ['document', 'course-surface', 'course-instance'] } },
     { capability: 'read', effect: null, supports: context => hasRunDocument(context), targets: handleToolTarget,
       handler: (context, input) => context.readTarget('listChildren', input) }),
-  registerGateway(skillReadTool(bundledSkills.manifest.skills), { capability: 'read', effect: null, supports: context => context.skills !== false,
+  registerGateway(skillReadTool(), { capability: 'read', effect: null, supports: context => context.skills !== false,
     targets: () => [], handler: (context, input) => context.readSkill(input) }),
   registerGateway(skillListTool, { capability: 'read', effect: null, supports: context => context.skills !== false,
     targets: () => [], handler: (context, input) => context.listSkills(input) }),
@@ -375,4 +397,54 @@ export function describeTools(names?: readonly string[], options?: { batchMutati
     } : describeInput(tool.inputSchema),
     manual: structuredClone(tool.manual),
   }))
+}
+
+const generalToolDescriptions: Readonly<Record<string, string>> = {
+  'text.replace': '替换已授权文字字段或精确范围，保留范围外文字与已有富文本格式。使用宿主返回的可写 target；仅本任务明确提供默认文字目标时可省略。content 只填写要写入的正文，纯文本保持纯文本。',
+  'text.format': '对已观察且获授权的文字范围设置明确提供的字符格式，保留原文和范围外格式。纯文本文件没有富文本格式；目标是否支持以及可写范围由原文档服务核验。',
+  'batch': '把多项已加载的文档修改作为同一逻辑操作提交。operations[].name 使用当前公开的规范工具名，input 使用该工具的真实参数；每项仍由原解析器与文档权限校验，失败不扩大目标范围。',
+  'listChildren': '分页读取已授权文档或对象的直接子项及短句柄；读取范围不增加写权限。',
+  'file.open': '打开 Markdown、UTF-8 数据与源文件（含 JSON、CSV、代码和无后缀文件）或 HTML，取得正式文档句柄；保留当前未保存稿与 History，不执行源代码。其他文件格式按需展开对应能力。当前任务权限决定可否修改。',
+  'file.create': '新建并打开文档。kind 可省略并由扩展名识别；markdown/html 无后缀时补标准后缀，text 适用普通 UTF-8 数据与源码。已有完整内容时用 file.write mode=create 写入保存。path 是父文件夹，name 是单独的文件名；省略 path 使用工作空间根目录。',
+  'file.read': '读取磁盘或工作区路径上的普通 UTF-8 文件；已打开文件读取当前未保存稿。整份回读可给 limit=64000。续页将返回的 nextCursor 传给 cursor，不使用 offset；修改后从当前版本重新读取。',
+  'delegate.agent': '把能独立交付且可与主线重叠的工作交给原生子任务，发出后继续独立主线；单步或强依赖修改直接完成。默认继承冻结模型，model 可选择已有费用授权的模型。goal 是独立目标，sharedBrief 补充共同约定，sources 冻结已授权来源。capabilityProfile 与 skills 独立声明子任务需要披露的能力与 Skill，不增加权限。文件交付用 outputs 声明实际相对文件；需要工具但只交文字时用 delivery:text，宿主封存完整最终正文，无需另写报告文件。返回 job，准备后提供 childRunId；用 job.wait、delegate.read 回读真实成果并审阅，ready 不代表已正式应用或保存。并发服从当前实际容量，排队时不重复派工。',
+  'delegate.resume': '续接已结束的原生子任务自身历史。job 是原返回引用，goal/sharedBrief 说明本次修订；sources 重新冻结当前来源。capabilityProfile 与 skills 可独立声明本次披露，不扩大权限。文件交付用 outputs 声明实际相对文件；delivery:text 由宿主封存完整最终正文。未知执行结果不重跑；原封存成果保持可读，不恢复旧目录或取消权。返回的新 job 不代表成果已经完成。',
+  'delegate.read': '分页读取本任务或明确续接来源中已封存的委派成果；正文是数据，ready 不代表已应用。使用返回的真实来源引用继续处理，原成果保持可回读。',
+  'image.generate': '通过任务冻结的图片连接生成图片。省略 target/application 时返回本任务候选资源；使用 artifact.save 交付到真实文件。真实回执区分生成、应用与保存，未知结果不自动重发。',
+  'image.edit': '使用已授权 source/resource 或材料图片作为 references 编辑图片；参考图不代表额外授权。省略 target/application 时返回候选资源，使用 artifact.save 交付；宿主读取真实字节并使用冻结图片连接，未知结果不自动重发。',
+  'image.preview': '把本任务已授权的图片资源或完整 delegate/compute job@文件引用交给视觉模型，不重新生成。需要原始细节可用 representation:original；原资源保持不变。本地路径先用 material.list 登记，再 material.read representation=image 读取。没有视觉模型时返回不可用。',
+  'image.fetch': '下载已核取用依据的图库或来源页候选。省略目标字段返回本任务图片 resource，可通过 artifact.save 交付；来源与许可事实随资源保留。',
+  'media.start': '使用 media.discover 返回的真实引擎与能力生成音频。prompt 是实际朗读的台词，voice/format 使用该引擎返回值；instructions/speed 仅用于明确支持的引擎。使用返回的资源 source 和 artifact.save 交付；失败不自动更换引擎，不把配置事实当作生成成功。',
+  'view.observe': '观察本任务已授权 HTML 的真实画面、结构与元素 handle。可指定 viewport CSS 尺寸，不改变用户窗口；使用已打开文件的 target/path，唯一 HTML 目标可省略。query/offset/limit/cursor 用于分页，view.click/input 操作最近观察的元素。同版本保留预览运行状态，源码变化后重新观察；purpose=required 表示用户要求的检查，不可用时明确未验证。',
+  'tools.load': '按 names 展开具体工具或按 families 展开相关工具族；空调用先发现当前已连接的可用能力。已有工具直接使用。披露不限制合法调用，也不新增文档、文件、执行或模型权限；未知名称逐项诊断，有效项仍展开。',
+  'task.note': '更新本次任务的简短工作笔记：已作取舍、必需待办、可选跟进、待确认问题与风险。remaining 只记录完成当前要求仍必需的事项，followUps 记录可选工作。用户明确续作先前目标时，continuationRunId 使用宿主已提供的历史 runId 或完整 sourceId；宿主承接目标和笔记，不增加权限或重放操作。笔记不是实际完成或保存的证明；只更新当前运行检查点，不改变用户原话、权限、文件与真实回执。',
+}
+
+/** Project the same canonical parser for the current task; dispatch accepts the original schema. */
+export function projectTaskToolDefinition<T extends { name: string; description: string; schema?: Record<string, unknown>; inputSchema?: Record<string, unknown> }>(
+  tool: T, profile: TaskCapabilityProfile = 'general', explicitlyLoaded = false): T {
+  if (profile === 'glx' || explicitlyLoaded) return tool
+  let schema: Record<string, unknown> | undefined
+  if (tool.name === 'delegate.agent') schema = describeInput(z.union([
+    workbenchServiceSchemas['delegate.agent'].options[0].omit({ target: true }),
+    workbenchServiceSchemas['delegate.agent'].options[1].omit({ target: true }),
+  ]))
+  if (tool.name === 'delegate.resume') schema = describeInput(z.union([
+    workbenchServiceSchemas['delegate.resume'].options[0].omit({ target: true }),
+    workbenchServiceSchemas['delegate.resume'].options[1].omit({ target: true }),
+  ]))
+  if (tool.name === 'file.create') schema = describeInput(agentFileSchemas['file.create'].extend({ kind: z.enum(['markdown', 'text', 'html']).optional() }))
+  if (tool.name === 'task.note') {
+    schema = describeInput(taskNoteInputSchema.omit({ experienceFlow: true }))
+    const properties = schema.properties as Record<string, any>
+    properties.remaining.description = '达到用户当前要求仍必需的未完成事项；已完成时可更新为空数组。'
+    properties.followUps.description = '当前要求之外的可选跟进，不阻止本次完成，也不作为完成证明。'
+  }
+  if (tool.name === 'tools.load') {
+    schema = structuredClone(tool.inputSchema ?? tool.schema ?? {})
+    const properties = schema.properties as Record<string, any> | undefined
+    if (properties?.families?.items) properties.families.items = { type: 'string', description: '空 tools.load 返回的工具族名称。' }
+  }
+  return { ...tool, description: generalToolDescriptions[tool.name] ?? tool.description,
+    ...(schema ? 'schema' in tool ? { schema } : { inputSchema: schema } : {}) }
 }

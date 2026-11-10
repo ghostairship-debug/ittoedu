@@ -1,5 +1,6 @@
 import type { SkillReadResult, SkillServicePort } from '../../../shared/workbench/toolPorts'
 import { createHash } from 'node:crypto'
+import { taskSkillVisible, type TaskCapabilitySelection } from '../../../shared/workbench/taskCapabilities'
 
 /** The generator embeds this data in the application; Main never opens authoring files. */
 export interface BundledSkillBundle {
@@ -49,8 +50,9 @@ export class BundledSkillService implements SkillServicePort {
     }
   }
 
-  async catalog(): Promise<readonly { name: string; description: string }[]> {
+  async catalog(_runId?: string, selection?: TaskCapabilitySelection): Promise<readonly { name: string; description: string }[]> {
     return [...this.entries].map(([name, entry]) => ({ name, description: entry.description }))
+      .filter(entry => taskSkillVisible(entry, selection))
   }
 
   async read(input: { skill: string; path: string; offset: number; limit: number; version?: string }): Promise<SkillReadResult> {

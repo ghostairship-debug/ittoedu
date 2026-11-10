@@ -5,13 +5,14 @@ import type { HostJobRef, HostToolCoordinator } from './HostToolServices'
 import { supportsWorkbenchService, toolRegistrationFor } from './ToolRegistration'
 import { componentFrameSchema } from '../../shared/contracts/component-platform'
 import { executionSettingsRolesSchema } from '../../shared/workbench/executionSettingsDesktop'
+import { taskCapabilitySelectionSchema } from '../../shared/workbench/taskCapabilities'
 
 const handle = z.string().min(1)
 const contentText = z.string().min(1)
 const job = z.object({ job: handle }).strict()
 const noInput = z.object({}).strict()
 const sourceVersion = z.enum(['current', 'disk']).optional()
-const nativeTask = z.object({ goal: contentText, sources: z.array(handle).optional(), sharedBrief: contentText.optional(),
+const nativeTask = z.object({ ...taskCapabilitySelectionSchema.shape, goal: contentText, sources: z.array(handle).optional(), sharedBrief: contentText.optional(),
   sourceVersion, target: z.object({ project: handle.optional(), path: handle, region: componentFrameSchema.optional() }).strict().optional(),
   role: contentText.optional(), model: executionSettingsRolesSchema.shape.conversation.unwrap().optional() })
 const fileDelivery = { delivery: z.literal('files').optional(),

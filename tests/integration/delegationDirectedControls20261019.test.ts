@@ -74,7 +74,7 @@ it('delivers a sibling message only to its named job in the same host-owned tree
   expect(await h.service.message(first, 'second', 'request-1', 'The chart uses the agreed data.'))
     .toMatchObject({ targetRunId: second, senderRunId: first, job: 'second' })
   expect(h.message).toHaveBeenCalledExactlyOnceWith(second, `delegation:second:${first}:request-1`,
-    { senderRunId: first, text: 'The chart uses the agreed data.' })
+    { senderRunId: first, replyJob: 'first', text: 'The chart uses the agreed data.' })
   expect(h.records.get(first)!.steering).toBeUndefined()
   expect(h.records.get(second)!.input).toEqual(before)
   expect(h.records.get(second)!.input.documents).toEqual([])

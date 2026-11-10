@@ -14,6 +14,8 @@ export interface ProgrammaticToolExecution {
   code: string
   definitions: readonly ModelToolDefinition[]
   signal?: AbortSignal
+  /** Read the current task catalog; its lifetime ends with this script, not the parent run. */
+  describe?(names: readonly string[] | undefined, signal: AbortSignal): Promise<readonly ModelToolDefinition[]>
   /** Must be Engine.executeHost, preserving its preflight, grants and receipts. */
   executeTool(callId: string, call: ModelToolCall): Promise<ToolResult>
 }
@@ -53,8 +55,9 @@ export class ProgrammaticToolRunner {
     const reads = new Set<Promise<unknown>>()
     const controller = new AbortController()
     const readController = new AbortController()
+    const disclosureController = new AbortController()
     let cancellationReason: string | undefined
-    const stop = () => { controller.abort(input.signal?.reason); readController.abort(input.signal?.reason) }
+    const stop = () => { controller.abort(input.signal?.reason); readController.abort(input.signal?.reason); disclosureController.abort(input.signal?.reason) }
     input.signal?.addEventListener('abort', stop, { once: true })
     if (input.signal?.aborted) stop()
     let barrier: Promise<unknown> = Promise.resolve(), sequence = 0, accepting = true, starting = true, reporting = true
@@ -118,11 +121,22 @@ export class ProgrammaticToolRunner {
         () => { attempt.settled = true; reads.delete(operation) })
       return operation
     }
+    const describe = async (names?: readonly string[]) => {
+      const assertOpen = () => {
+        if (!accepting || disclosureController.signal.aborted) throw new Error('代码编排已结束，工具目录未继续披露')
+      }
+      assertOpen()
+      const definitions = input.describe ? await input.describe(names, disclosureController.signal)
+        : names === undefined ? input.definitions : input.definitions.filter(definition => names.includes(definition.name))
+      assertOpen()
+      return definitions
+    }
     let outcome: Awaited<ReturnType<ProgrammaticRuntime['execute']>>
-    try { outcome = await runtime.execute({ code: input.code, definitions: input.definitions, signal: controller.signal, call }) }
+    try { outcome = await runtime.execute({ code: input.code, definitions: input.definitions, signal: controller.signal, call, describe }) }
     catch (error) { outcome = { status: input.signal?.aborted ? 'cancelled' : 'failed', error: error instanceof Error ? error.message : String(error) } }
     accepting = false
     starting = false
+    disclosureController.abort('代码编排已结束，工具目录查询已关闭')
     // A script may return without awaiting calls. Pure reads can retire locally;
     // started writes remain unknown here and settle in the original Engine
     // journal. The parent cannot replay or roll back those operations.

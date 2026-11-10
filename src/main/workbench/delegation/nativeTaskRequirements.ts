@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import type { ExecutionRunRecord, ExperienceFlowDecision } from '../../../shared/workbench/execution'
 import type { PreparedTaskSource } from '../../../shared/workbench/toolPorts'
+import type { TaskCapabilitySelection } from '../../../shared/workbench/taskCapabilities'
 import { experienceFlowDecisionsSchema } from '../../../core/tools/TaskNoteTools'
 import { projectModelDeliveryValue } from '../execution/ExecutionContextProjection'
 
@@ -17,7 +18,10 @@ type ParentRequirements = Pick<ExecutionRunRecord, 'runId' | 'steering'> & {
   workingNote?: unknown
 }
 
-interface TaskRequirements {
+interface TaskRequirements extends TaskCapabilitySelection {
+  /** Only an Engine-owned worker handoff selects isolated task requirements. */
+  mode?: 'isolated'
+  sharedBrief?: string
   instruction: string
   userAdjustments: {
     submissionId: string
@@ -28,9 +32,35 @@ interface TaskRequirements {
   advisory?: { authority: 'parent-model-decisions'; experienceFlows: ExperienceFlowDecision[]; workflow?: unknown }
 }
 
+/** Keep only this worker's declared context. The handoff comes from the host call journal. */
+function workerRequirements(workflow: unknown): TaskRequirements | undefined {
+  if (!workflow || typeof workflow !== 'object' || Array.isArray(workflow)) return undefined
+  const handoff = workflow as { name?: unknown; revision?: unknown; current?: unknown; context?: unknown }
+  if (!handoff.context || typeof handoff.context !== 'object' || Array.isArray(handoff.context)) return undefined
+  const context = handoff.context as { mode?: unknown; capabilityProfile?: TaskCapabilitySelection['capabilityProfile']; skills?: string[]; shared?: string }
+  if (context.mode !== 'isolated') return undefined
+  const current = handoff.current as { id?: unknown; task?: unknown; inputs?: unknown } | undefined
+  if (!current || typeof current.id !== 'string' || !current.id || typeof current.task !== 'string' || !current.task.trim())
+    throw new Error('隔离工作节点缺少已确认的节点身份或目标')
+  const selection: TaskCapabilitySelection = { capabilityProfile: context.capabilityProfile ?? 'general', skills: context.skills ?? [] }
+  const frozen = { ...(typeof handoff.name === 'string' ? { name: handoff.name } : {}),
+    ...(typeof handoff.revision === 'number' ? { revision: handoff.revision } : {}),
+    current: { id: current.id, task: current.task, ...(current.inputs === undefined ? {} : { inputs: structuredClone(current.inputs) }) },
+    context: { mode: 'isolated' as const, ...structuredClone(selection), ...(context.shared === undefined ? {} : { shared: context.shared }) } }
+  return { mode: 'isolated', instruction: current.task, userAdjustments: [], ...structuredClone(selection),
+    ...(context.shared === undefined ? {} : { sharedBrief: context.shared }),
+    advisory: { authority: 'parent-model-decisions', experienceFlows: [], workflow: frozen } }
+}
+
 /** Freeze complete requirements and the selected stage's original dependency results.
  * This deliberately precedes model projection and never copies unrelated history or credentials. */
 export function createNativeTaskRequirementsSource(parent: ParentRequirements, workflow?: unknown): PreparedTaskSource {
+  const worker = workerRequirements(workflow)
+  if (worker) {
+    const bytes = new TextEncoder().encode(JSON.stringify(worker))
+    return { source: `task-requirements:${parent.runId}`, name: NATIVE_TASK_REQUIREMENTS_FILENAME,
+      mimeType: 'application/json', bytes, version: `sha256:${createHash('sha256').update(bytes).digest('hex')}` }
+  }
   const userAdjustments: TaskRequirements['userAdjustments'] = []
   // Preserve the existing journal order; collaboration messages and pending adjustments are not requirements.
   for (const value of parent.steering ?? []) {
@@ -48,6 +78,23 @@ export function createNativeTaskRequirementsSource(parent: ParentRequirements, w
   return { source: `task-requirements:${parent.runId}`, name: NATIVE_TASK_REQUIREMENTS_FILENAME,
     mimeType: 'application/json', bytes,
     version: `sha256:${createHash('sha256').update(bytes).digest('hex')}` }
+}
+
+/** Continue the original isolated snapshot, never the parent's current graph or full requirements. */
+export function continueNativeTaskRequirementsSource(runId: string, source: PreparedTaskSource, goal: string,
+  selection?: TaskCapabilitySelection): PreparedTaskSource | undefined {
+  const captured = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(source.bytes)) as TaskRequirements
+  if (!captured || typeof captured.instruction !== 'string' || !Array.isArray(captured.userAdjustments)
+    || captured.mode !== undefined && captured.mode !== 'isolated') throw new Error('原子任务冻结需求格式无法核验，未使用父任务全文替代')
+  if (captured.mode !== 'isolated') return undefined
+  const original = workerRequirements(captured.advisory?.workflow)
+  if (!original || original.instruction !== captured.instruction || captured.userAdjustments.length)
+    throw new Error('原隔离需求与宿主工作节点快照不一致，未使用父任务全文替代')
+  const workflow = structuredClone(captured.advisory!.workflow) as { current: { task: string }; context: TaskCapabilitySelection }
+  workflow.current.task = goal
+  if (selection?.capabilityProfile !== undefined) workflow.context.capabilityProfile = selection.capabilityProfile
+  if (selection?.skills !== undefined) workflow.context.skills = structuredClone(selection.skills)
+  return createNativeTaskRequirementsSource({ runId, input: { instruction: '' } }, workflow)
 }
 
 function workflowContext(workflow: unknown, source: PreparedTaskSource) {
@@ -72,8 +119,13 @@ export function nativeTaskRequirementsContext(source: PreparedTaskSource, docume
   const advisory = experienceFlows?.length || captured.advisory?.workflow !== undefined ? {
     authority: 'parent-model-decisions' as const, experienceFlows: experienceFlows ?? [],
     ...(captured.advisory?.workflow === undefined ? {} : workflowContext(captured.advisory.workflow, source)) } : undefined
+  const isolated = captured.mode === 'isolated'
   return { source: source.source, path: source.name, version: source.version,
-    byteLength: source.bytes.byteLength, scope: scope + (advisory
+    ...(isolated ? { mode: 'isolated' as const, capabilityProfile: captured.capabilityProfile ?? 'general', skills: captured.skills ?? [],
+      ...(captured.sharedBrief === undefined ? {} : { sharedBrief: captured.sharedBrief }) } : {}),
+    byteLength: source.bytes.byteLength, scope: isolated
+      ? '本文件只含宿主按原调用身份冻结的工作节点目标、共享约定及显式输入；不含父运行完整要求或历史。来源引用只作出处，不扩展当前授权；较长输入按本文件路径完整读取。'
+      : scope + (advisory
       ? 'advisory.experienceFlows 是父模型按具体 documentId 作出的使用或推进决定，不是用户原话、完成证明或新授权；只参考与本子任务目标和已授工程范围相符的条目，不把一份作品的决定套用到其他作品。designed 也可由内容动作沉浸推进，existing 沿用现有路径，open 不要求显式导航。来源引用仍属于父运行，不成为本子任务的新句柄。'
       : ''),
     text: captured.instruction, userAdjustments: captured.userAdjustments,

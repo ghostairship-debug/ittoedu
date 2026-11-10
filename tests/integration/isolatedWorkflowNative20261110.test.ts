@@ -1,0 +1,230 @@
+// @vitest-environment node
+import { promises as fs } from 'node:fs'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+import { expect, it, vi } from 'vitest'
+import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
+import { AgentFileService } from '../../src/main/workbench/execution/AgentFileService'
+import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
+import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
+import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
+import { DelegationJobService } from '../../src/main/workbench/delegation/DelegationJobService'
+import { NativeTaskRunner } from '../../src/main/workbench/delegation/NativeTaskRunner'
+import { HostJobService } from '../../src/main/workbench/jobs/HostJobService'
+import type { ImageGenerationService } from '../../src/main/workbench/images/ImageGenerationService'
+import type { ModelEvent, ModelProvider, ModelRequest, ModelSelection } from '../../src/shared/workbench/modelProvider'
+import type { WorkflowDefinition } from '../../src/shared/workbench/workflow'
+import type { ModelToolCall } from '../../src/shared/workbench/tools'
+
+const selection: ModelSelection = { model: 'isolated-native-fixture', connection: { id: 'fixture', revision: 1,
+  provider: 'fixture', protocol: 'openai-chat', baseURL: 'http://127.0.0.1:1/v1', accountId: 'unused',
+  auth: { kind: 'api-key', credentialRef: 'unused' }, billing: { kind: 'unknown' },
+  capabilities: { tools: 'supported', vision: 'unsupported', stream: 'supported', reasoning: 'unsupported' } } }
+const gate = () => { let release!: () => void; const promise = new Promise<void>(done => { release = done }); return { promise, release } }
+function complete(request: ModelRequest, calls: ModelToolCall[] = [], content = '本子任务已完成'): ModelEvent {
+  const toolCalls = calls.map((call, index) => ({ id: `${request.requestId}-call-${index}`, name: call.name,
+    argumentsText: JSON.stringify(call.input) }))
+  return { type: 'response.completed', requestId: request.requestId, sequence: 1, responseId: request.requestId,
+    actualModel: selection.model, finishReason: calls.length ? 'tool_calls' : 'stop', nativeResponse: {}, toolCalls,
+    usage: { inputTokens: 100, outputTokens: 10, totalTokens: 110, raw: { fixture: true } },
+    assistant: { role: 'assistant', content, ...(calls.length ? { tool_calls: toolCalls.map(call => ({ id: call.id,
+      type: 'function' as const, function: { name: call.name, arguments: call.argumentsText } })) } : {}) } }
+}
+const ref = (node: string, ...segments: string[]) => ({ $ref: { node, path: segments } })
+
+it('runs independent native workers through LangGraph, checks fast output before slow finishes, and freezes sealed files into the join', async () => {
+  const directory = await fs.mkdtemp(path.join(tmpdir(), 'isolated-workflow-native-'))
+  const workspaceRoot = path.join(directory, 'workspace'); await fs.mkdir(workspaceRoot)
+  const host = new DocumentHostService(path.join(directory, 'documents')), files = new AgentFileService(host)
+  const runs = new ExecutionRunStore(path.join(directory, 'runs')), events = new ExecutionEventStore({ directory: path.join(directory, 'events') })
+  const slowEntered = gate(), releaseSlow = gate(), timeline: string[] = [], providerErrors: unknown[] = []
+  const requests = new Map<string, ModelRequest[]>(), joinSources: Array<{ source: string; path: string; version: string }> = []
+  let engine!: ExecutionEngine, parentId = '', fastChecked = false, parentRequests = 0
+  const provider: ModelProvider = { async *stream(request, options) {
+    try {
+      const marker = '共享约定、目标、来源版本和成果如下：\n'
+      const message = request.messages.find(value => typeof value.content === 'string' && value.content.includes(marker))
+      if (!message) { parentRequests++; yield complete(request, [], '已核对全部分支及汇合结果'); return }
+      const text = String(message.content), brief = JSON.parse(text.slice(text.indexOf(marker) + marker.length))
+      const history = requests.get(brief.goal) ?? []; history.push(structuredClone(request)); requests.set(brief.goal, history)
+      expect(JSON.stringify(request.messages)).not.toContain('PARENT_INSTRUCTION_SENTINEL')
+      expect(JSON.stringify(request.messages)).not.toContain('PARENT_HISTORY_SENTINEL')
+      expect(JSON.stringify(request.messages)).not.toContain('PARENT_SKILL_SENTINEL')
+      expect(brief.sources.some((source: { source: string }) => source.source.startsWith('task-target:'))).toBe(false)
+      if (brief.goal === 'FAST_WORKER' || brief.goal === 'SLOW_WORKER') {
+        const fast = brief.goal === 'FAST_WORKER', name = fast ? 'fast.txt' : 'slow.txt'
+        expect(brief.capabilityProfile).toBe(fast ? 'general' : 'office')
+        expect(brief.skills).toEqual([fast ? 'worker-fast' : 'worker-slow'])
+        expect(brief.requirements[0].advisory.workflow.current.inputs.provided).toEqual({ marker: fast ? 'FAST_INPUT' : 'SLOW_INPUT' })
+        if (history.length === 1) {
+          timeline.push(fast ? 'fast-start' : 'slow-start')
+          if (!fast) {
+            slowEntered.release(); options?.signal?.addEventListener('abort', releaseSlow.release, { once: true })
+            await releaseSlow.promise; options?.signal?.throwIfAborted()
+          }
+          yield complete(request, [{ name: 'file.write', input: { path: name, mode: 'create', content: fast ? 'FAST_BODY' : 'SLOW_BODY' } }])
+        } else {
+          expect(history).toHaveLength(2); timeline.push(fast ? 'fast-finish' : 'slow-finish')
+          yield complete(request)
+        }
+        return
+      }
+      expect(brief.goal).toBe('JOIN_WORKER')
+      expect(brief.capabilityProfile).toBe('general'); expect(brief.skills).toEqual(['worker-join'])
+      const sources = brief.sources.filter((source: { source: string }) => source.source.startsWith('delegate-'))
+      expect(sources).toHaveLength(2)
+      if (history.length === 1) {
+        timeline.push('join-start'); joinSources.push(...sources)
+        expect(sources.every((source: { path: string; version?: string }) => source.path.startsWith('jobs/delegate-') && !!source.version)).toBe(true)
+        yield complete(request, sources.map((source: { path: string }) => ({ name: 'file.read', input: { path: source.path } })))
+      } else {
+        expect(history).toHaveLength(2)
+        const receipts = request.messages.filter(value => value.role === 'tool').map(value => JSON.parse(String(value.content)))
+        expect(receipts.map(value => value.data?.text).filter(Boolean).sort()).toEqual(['FAST_BODY', 'SLOW_BODY'])
+        yield complete(request, [], 'JOIN_DONE: FAST_BODY + SLOW_BODY')
+      }
+    } catch (error) { providerErrors.push(error); throw error }
+  } }
+  const delegation = new DelegationJobService({ directory: path.join(directory, 'jobs'), copyRootBase: path.join(directory, 'copies'),
+    nativeRunner: new NativeTaskRunner({ engine: () => engine }) })
+  const jobs = new HostJobService({ delegation, images: {} as ImageGenerationService })
+  host.tools.configureHostServices({ jobs,
+    skills: { catalog: async (_runId, selected) => (selected?.skills ?? []).map(name => ({ name, description: `Fixture skill ${name}` })),
+      read: async input => ({ status: 'read', skill: input.skill, path: input.path, version: 'fixture', content: 'Fixture skill instructions', truncated: false }) },
+    delegation: { availability: () => ({ ready: false, reason: 'External models are not used by this fixture' }),
+      nativeAvailable: () => delegation.nativeAvailable(), startManaged: input => delegation.startManaged(input),
+      startNative: input => delegation.startNative(input), resumeNative: input => delegation.resumeNative(input),
+      readArtifact: (...args) => delegation.readArtifact(...args), message: (...args) => delegation.message(...args),
+      cancel: (...args) => delegation.cancel(...args), cancelPending: (...args) => delegation.cancelPending(...args),
+      cancelRun: runId => delegation.cancelRun(runId) } })
+  engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, files, provider, runs, events,
+    collaborationPeers: runId => delegation.collaborationPeers(runId) })
+  const readArtifact = delegation.readArtifact.bind(delegation)
+  vi.spyOn(delegation, 'readArtifact').mockImplementation(async (...args) => {
+    if (args[2] === 'fast.txt' && !fastChecked) {
+      fastChecked = true; await slowEntered.promise
+      expect((await engine.read(parentId))?.workflow?.nodes.slow.status).toBe('running')
+      expect(timeline).not.toContain('slow-finish')
+      timeline.push('fast-check'); releaseSlow.release()
+    }
+    return readArtifact(...args)
+  })
+  const definition: WorkflowDefinition = { schemaVersion: 2, name: 'independent native pipeline', nodes: [
+    { id: 'fast', kind: 'worker', task: 'FAST_WORKER', capabilityProfile: 'general', skills: ['worker-fast'],
+      shared: 'EXPLICIT_SHARED_RULE', inputs: { marker: 'FAST_INPUT' }, delegation: { outputs: ['fast.txt'] } },
+    { id: 'fastCheck', kind: 'tool', needs: ['fast'], call: { name: 'delegate.read', input: { job: ref('fast', 'data', 'jobId'), name: 'fast.txt' } } },
+    { id: 'slow', kind: 'worker', task: 'SLOW_WORKER', capabilityProfile: 'office', skills: ['worker-slow'],
+      inputs: { marker: 'SLOW_INPUT' }, delegation: { outputs: ['slow.txt'] } },
+    { id: 'slowCheck', kind: 'tool', needs: ['slow'], call: { name: 'delegate.read', input: { job: ref('slow', 'data', 'jobId'), name: 'slow.txt' } } },
+    { id: 'join', kind: 'worker', task: 'JOIN_WORKER', needs: ['fastCheck', 'slowCheck'], capabilityProfile: 'general', skills: ['worker-join'],
+      inputs: { fast: ref('fastCheck', 'data', 'source'), slow: ref('slowCheck', 'data', 'source') } },
+  ] }
+  const timeout = setTimeout(() => { slowEntered.release(); releaseSlow.release(); void engine.shutdown() }, 18_000)
+  try {
+    const started = await engine.start({ conversationId: 'parent-conversation', taskId: 'parent-task', instruction: 'PARENT_INSTRUCTION_SENTINEL',
+      selection, documents: [], permission: 'workspace', workspaceRoot, nativeConcurrencyLimit: 2, capabilityProfile: 'general',
+      skills: ['PARENT_SKILL_SENTINEL'], context: [{ role: 'assistant', content: 'PARENT_HISTORY_SENTINEL' }], workflow: definition },
+    undefined, async record => { parentId = record.runId })
+    const ended = await engine.wait(started.runId)
+    if (providerErrors.length) throw providerErrors[0]
+    expect(ended.status, JSON.stringify({ failure: ended.failure, workflow: ended.workflow })).toBe('completed')
+    expect(ended.workflow?.status).toBe('completed')
+    expect(Object.values(ended.workflow!.nodes).every(node => node.status === 'succeeded')).toBe(true)
+    expect(timeline.indexOf('fast-check')).toBeLessThan(timeline.indexOf('slow-finish'))
+    expect(timeline.indexOf('join-start')).toBeGreaterThan(timeline.indexOf('slow-finish'))
+    expect(parentRequests).toBe(1)
+    expect(requests.size).toBe(3)
+    const childIds = ['fast', 'slow', 'join'].map(id => ended.workflow!.nodes[id].childRunId!)
+    expect(new Set(childIds).size).toBe(3)
+    expect(childIds).not.toContain(ended.runId)
+    const children = await Promise.all(childIds.map(id => runs.read(id)))
+    expect(children.every(child => child?.delegatedBy?.runId === ended.runId && child.status === 'completed')).toBe(true)
+    expect(new Set(children.map(child => child?.input.conversationId)).size).toBe(3)
+    const join = children.find(child => child?.input.instruction.includes('JOIN_WORKER'))!
+    for (const source of joinSources)
+      expect(await fs.readFile(path.join(join!.input.workspaceRoot!, source.path), 'utf8')).toBe(source.path.endsWith('fast.txt') ? 'FAST_BODY' : 'SLOW_BODY')
+    expect((await new ExecutionRunStore(path.join(directory, 'runs')).read(ended.runId))?.workflow).toEqual(ended.workflow)
+    expect(ended.tools.filter(tool => tool.call.name === 'delegate.agent')).toHaveLength(3)
+    expect(ended.requests).toHaveLength(1)
+  } finally {
+    clearTimeout(timeout); slowEntered.release(); releaseSlow.release()
+    await engine.shutdown(); vi.restoreAllMocks()
+    await fs.rm(directory, { recursive: true, force: true, maxRetries: 8, retryDelay: 25 })
+  }
+}, 25_000)
+
+it('cancels an admitted native child on real user steering and keeps the parent available for the new task', async () => {
+  const directory = await fs.mkdtemp(path.join(tmpdir(), 'isolated-workflow-native-steer-'))
+  const workspaceRoot = path.join(directory, 'workspace'); await fs.mkdir(workspaceRoot)
+  const host = new DocumentHostService(path.join(directory, 'documents')), files = new AgentFileService(host)
+  const runs = new ExecutionRunStore(path.join(directory, 'runs')), events = new ExecutionEventStore({ directory: path.join(directory, 'events') })
+  const childEntered = gate(), releaseChild = gate(), providerErrors: unknown[] = []
+  let engine!: ExecutionEngine, parentId = '', childId = '', childJob = '', childRoot = '', parentTurns = 0
+  const provider: ModelProvider = { async *stream(request, options) {
+    try {
+      const marker = '共享约定、目标、来源版本和成果如下：\n'
+      const message = request.messages.find(value => typeof value.content === 'string' && value.content.includes(marker))
+      if (message) {
+        const text = String(message.content), brief = JSON.parse(text.slice(text.indexOf(marker) + marker.length))
+        expect(brief.goal).toBe('OBSOLETE_WORKER')
+        childJob = brief.replyToParentJob
+        childId = (await delegation.status(parentId, childJob)).childRunId!
+        childRoot = (await engine.read(childId))!.input.workspaceRoot!
+        childEntered.release()
+        options?.signal?.addEventListener('abort', releaseChild.release, { once: true })
+        await releaseChild.promise
+        // A late provider final is deliberately returned after cancellation. The
+        // existing Engine must not dispatch this tool using withdrawn child rights.
+        yield complete(request, [{ name: 'file.write', input: { path: 'late-child.txt', mode: 'create', content: 'obsolete' } }])
+        return
+      }
+      expect(JSON.stringify(request.messages)).toContain('NEW_REQUIREMENT')
+      if (++parentTurns === 1) yield complete(request, [{ name: 'file.write', input: { path: 'new-task.txt', mode: 'create', content: 'NEW_REQUIREMENT_DONE' } }])
+      else { expect(parentTurns).toBe(2); yield complete(request, [], '新任务已完成；旧分支已取消') }
+    } catch (error) { providerErrors.push(error); throw error }
+  } }
+  const delegation = new DelegationJobService({ directory: path.join(directory, 'jobs'), copyRootBase: path.join(directory, 'copies'),
+    nativeRunner: new NativeTaskRunner({ engine: () => engine }) })
+  const jobs = new HostJobService({ delegation, images: {} as ImageGenerationService })
+  host.tools.configureHostServices({ jobs,
+    delegation: { availability: () => ({ ready: false, reason: 'No external models' }),
+      nativeAvailable: () => delegation.nativeAvailable(), startManaged: input => delegation.startManaged(input),
+      startNative: input => delegation.startNative(input), readArtifact: (...args) => delegation.readArtifact(...args),
+      cancel: (...args) => delegation.cancel(...args), cancelPending: (...args) => delegation.cancelPending(...args),
+      cancelRun: runId => delegation.cancelRun(runId) } })
+  engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, files, provider, runs, events })
+  const cancellation = vi.spyOn(delegation, 'cancelPending')
+  const definition: WorkflowDefinition = { schemaVersion: 2, name: 'obsolete branch', nodes: [
+    { id: 'old', kind: 'worker', task: 'OBSOLETE_WORKER', capabilityProfile: 'general', delegation: { outputs: ['late-child.txt'] } },
+    { id: 'oldCheck', kind: 'tool', needs: ['old'], call: { name: 'file.write', input: { path: 'obsolete-check.txt', mode: 'create', content: 'must not run' } } },
+  ] }
+  const timeout = setTimeout(() => { childEntered.release(); releaseChild.release(); void engine.shutdown() }, 18_000)
+  try {
+    const opened = await engine.start({ conversationId: 'parent', taskId: 'task', instruction: 'original parent task', selection,
+      documents: [], workspaceRoot, permission: 'workspace', capabilityProfile: 'general', workflow: definition },
+    undefined, async record => { parentId = record.runId })
+    await childEntered.promise
+    await engine.steer(opened.runId, 'user-replaces-old-worker', 'NEW_REQUIREMENT：取消旧子任务和旧检查，只新建 new-task.txt。')
+    const ended = await engine.wait(opened.runId)
+    if (providerErrors.length) throw providerErrors[0]
+    expect(cancellation).toHaveBeenCalledWith(parentId, childJob)
+    expect(await delegation.status(parentId, childJob)).toMatchObject({ status: 'cancelled', stopped: true, childRunId: childId })
+    const child = await runs.read(childId)
+    expect(child?.status).toBe('stopped')
+    expect(child?.delegatedBy).toEqual({ runId: parentId, jobId: childJob })
+    expect(await fs.stat(path.join(childRoot, 'late-child.txt')).then(() => true, () => false)).toBe(false)
+    expect(await fs.stat(path.join(workspaceRoot, 'obsolete-check.txt')).then(() => true, () => false)).toBe(false)
+    const newTask = await fs.readFile(path.join(workspaceRoot, 'new-task.txt'), 'utf8').catch(() => '<missing>')
+    expect(newTask, JSON.stringify({ status: ended.status, parentTurns, failure: ended.failure, workflow: ended.workflow,
+      tools: ended.tools.map(tool => ({ call: tool.call, state: tool.state, result: tool.result, notInvokedReason: tool.notInvokedReason })) }))
+      .toBe('NEW_REQUIREMENT_DONE')
+    expect(ended.status).not.toBe('stopped')
+    expect(ended.workflow?.nodes.oldCheck.status).toBe('pending')
+    expect(ended.tools.some(tool => tool.callId.includes(':workflow:oldCheck:'))).toBe(false)
+    expect(ended.tools.some(tool => tool.call.name === 'file.write' && (tool.call.input as { path?: string }).path === 'new-task.txt' && tool.state === 'returned')).toBe(true)
+  } finally {
+    clearTimeout(timeout); childEntered.release(); releaseChild.release()
+    await engine.shutdown(); vi.restoreAllMocks()
+    await fs.rm(directory, { recursive: true, force: true, maxRetries: 8, retryDelay: 25 })
+  }
+}, 25_000)

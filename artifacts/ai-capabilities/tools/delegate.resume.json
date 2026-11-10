@@ -3,19 +3,58 @@
   "inputSchema": {
     "$defs": {
       "__schema0": {
-        "minLength": 1,
+        "enum": [
+          "general",
+          "glx",
+          "office"
+        ],
         "type": "string"
       },
       "__schema1": {
         "items": {
-          "$ref": "#/$defs/__schema2"
+          "maxLength": 200,
+          "minLength": 1,
+          "type": "string"
         },
         "type": "array"
       },
       "__schema10": {
-        "type": "string"
+        "additionalProperties": false,
+        "properties": {
+          "capabilityModel": {
+            "$ref": "#/$defs/__schema11"
+          },
+          "connectionId": {
+            "$ref": "#/$defs/__schema11"
+          },
+          "model": {
+            "$ref": "#/$defs/__schema11"
+          },
+          "parameters": {
+            "additionalProperties": {
+              "$ref": "#/$defs/__schema13"
+            },
+            "propertyNames": {
+              "$ref": "#/$defs/__schema12"
+            },
+            "type": "object"
+          }
+        },
+        "required": [
+          "connectionId",
+          "model"
+        ],
+        "type": "object"
       },
       "__schema11": {
+        "maxLength": 512,
+        "minLength": 1,
+        "type": "string"
+      },
+      "__schema12": {
+        "type": "string"
+      },
+      "__schema13": {
         "anyOf": [
           {
             "type": "null"
@@ -31,13 +70,13 @@
           },
           {
             "items": {
-              "$ref": "#/$defs/__schema11"
+              "$ref": "#/$defs/__schema13"
             },
             "type": "array"
           },
           {
             "additionalProperties": {
-              "$ref": "#/$defs/__schema11"
+              "$ref": "#/$defs/__schema13"
             },
             "propertyNames": {
               "type": "string"
@@ -46,64 +85,74 @@
           }
         ]
       },
-      "__schema12": {
-        "$ref": "#/$defs/__schema2"
+      "__schema14": {
+        "$ref": "#/$defs/__schema4"
       },
       "__schema2": {
         "minLength": 1,
         "type": "string"
       },
       "__schema3": {
-        "$ref": "#/$defs/__schema0"
+        "items": {
+          "$ref": "#/$defs/__schema4"
+        },
+        "type": "array"
       },
       "__schema4": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "__schema5": {
+        "$ref": "#/$defs/__schema2"
+      },
+      "__schema6": {
         "enum": [
           "current",
           "disk"
         ],
         "type": "string"
       },
-      "__schema5": {
+      "__schema7": {
         "additionalProperties": false,
         "properties": {
           "path": {
-            "$ref": "#/$defs/__schema2"
+            "$ref": "#/$defs/__schema4"
           },
           "project": {
-            "$ref": "#/$defs/__schema2"
+            "$ref": "#/$defs/__schema4"
           },
           "region": {
             "additionalProperties": false,
             "properties": {
               "height": {
-                "$ref": "#/$defs/__schema6",
+                "$ref": "#/$defs/__schema8",
                 "exclusiveMinimum": 0
               },
               "transform": {
                 "prefixItems": [
                   {
-                    "$ref": "#/$defs/__schema6"
+                    "$ref": "#/$defs/__schema8"
                   },
                   {
-                    "$ref": "#/$defs/__schema6"
+                    "$ref": "#/$defs/__schema8"
                   },
                   {
-                    "$ref": "#/$defs/__schema6"
+                    "$ref": "#/$defs/__schema8"
                   },
                   {
-                    "$ref": "#/$defs/__schema6"
+                    "$ref": "#/$defs/__schema8"
                   },
                   {
-                    "$ref": "#/$defs/__schema6"
+                    "$ref": "#/$defs/__schema8"
                   },
                   {
-                    "$ref": "#/$defs/__schema6"
+                    "$ref": "#/$defs/__schema8"
                   }
                 ],
                 "type": "array"
               },
               "width": {
-                "$ref": "#/$defs/__schema6",
+                "$ref": "#/$defs/__schema8",
                 "exclusiveMinimum": 0
               }
             },
@@ -120,44 +169,11 @@
         ],
         "type": "object"
       },
-      "__schema6": {
+      "__schema8": {
         "type": "number"
       },
-      "__schema7": {
-        "$ref": "#/$defs/__schema0"
-      },
-      "__schema8": {
-        "additionalProperties": false,
-        "properties": {
-          "capabilityModel": {
-            "$ref": "#/$defs/__schema9"
-          },
-          "connectionId": {
-            "$ref": "#/$defs/__schema9"
-          },
-          "model": {
-            "$ref": "#/$defs/__schema9"
-          },
-          "parameters": {
-            "additionalProperties": {
-              "$ref": "#/$defs/__schema11"
-            },
-            "propertyNames": {
-              "$ref": "#/$defs/__schema10"
-            },
-            "type": "object"
-          }
-        },
-        "required": [
-          "connectionId",
-          "model"
-        ],
-        "type": "object"
-      },
       "__schema9": {
-        "maxLength": 512,
-        "minLength": 1,
-        "type": "string"
+        "$ref": "#/$defs/__schema2"
       }
     },
     "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -165,41 +181,47 @@
       {
         "additionalProperties": false,
         "properties": {
+          "capabilityProfile": {
+            "$ref": "#/$defs/__schema0"
+          },
           "delivery": {
             "const": "files",
             "type": "string"
           },
           "goal": {
-            "$ref": "#/$defs/__schema0"
-          },
-          "job": {
             "$ref": "#/$defs/__schema2"
           },
+          "job": {
+            "$ref": "#/$defs/__schema4"
+          },
           "model": {
-            "$ref": "#/$defs/__schema8"
+            "$ref": "#/$defs/__schema10"
           },
           "outputs": {
             "description": "候选工作空间内必须实际保存的相对文件路径，如widget/index.html；不是成果内容描述。",
             "items": {
-              "$ref": "#/$defs/__schema2"
+              "$ref": "#/$defs/__schema4"
             },
             "minItems": 1,
             "type": "array"
           },
           "role": {
-            "$ref": "#/$defs/__schema7"
+            "$ref": "#/$defs/__schema9"
           },
           "sharedBrief": {
-            "$ref": "#/$defs/__schema3"
+            "$ref": "#/$defs/__schema5"
           },
-          "sources": {
+          "skills": {
             "$ref": "#/$defs/__schema1"
           },
+          "sources": {
+            "$ref": "#/$defs/__schema3"
+          },
           "sourceVersion": {
-            "$ref": "#/$defs/__schema4"
+            "$ref": "#/$defs/__schema6"
           },
           "target": {
-            "$ref": "#/$defs/__schema5"
+            "$ref": "#/$defs/__schema7"
           }
         },
         "required": [
@@ -212,34 +234,40 @@
       {
         "additionalProperties": false,
         "properties": {
+          "capabilityProfile": {
+            "$ref": "#/$defs/__schema0"
+          },
           "delivery": {
             "const": "text",
             "description": "需要工具但只交付文字时显式选择；宿主封存完整最终正文和完整程度，无需 outputs 或模型写报告文件。无工具纯分析用 delegate.readonly。",
             "type": "string"
           },
           "goal": {
-            "$ref": "#/$defs/__schema0"
-          },
-          "job": {
             "$ref": "#/$defs/__schema2"
           },
-          "model": {
-            "$ref": "#/$defs/__schema8"
-          },
-          "role": {
-            "$ref": "#/$defs/__schema7"
-          },
-          "sharedBrief": {
-            "$ref": "#/$defs/__schema3"
-          },
-          "sources": {
-            "$ref": "#/$defs/__schema1"
-          },
-          "sourceVersion": {
+          "job": {
             "$ref": "#/$defs/__schema4"
           },
-          "target": {
+          "model": {
+            "$ref": "#/$defs/__schema10"
+          },
+          "role": {
+            "$ref": "#/$defs/__schema9"
+          },
+          "sharedBrief": {
             "$ref": "#/$defs/__schema5"
+          },
+          "skills": {
+            "$ref": "#/$defs/__schema1"
+          },
+          "sources": {
+            "$ref": "#/$defs/__schema3"
+          },
+          "sourceVersion": {
+            "$ref": "#/$defs/__schema6"
+          },
+          "target": {
+            "$ref": "#/$defs/__schema7"
           }
         },
         "required": [
@@ -252,41 +280,47 @@
       {
         "additionalProperties": false,
         "properties": {
+          "capabilityProfile": {
+            "$ref": "#/$defs/__schema0"
+          },
           "delivery": {
             "const": "document",
             "description": "独立正式页面生产：子任务在已授权目标页直接制作、观察和修正，通过同一文档事务提交；不声明文件outputs，无需父模型再次装配。",
             "type": "string"
           },
           "goal": {
-            "$ref": "#/$defs/__schema0"
-          },
-          "job": {
             "$ref": "#/$defs/__schema2"
           },
+          "job": {
+            "$ref": "#/$defs/__schema4"
+          },
           "model": {
-            "$ref": "#/$defs/__schema8"
+            "$ref": "#/$defs/__schema10"
           },
           "role": {
-            "$ref": "#/$defs/__schema7"
+            "$ref": "#/$defs/__schema9"
           },
           "sharedBrief": {
-            "$ref": "#/$defs/__schema3"
+            "$ref": "#/$defs/__schema5"
           },
-          "sources": {
+          "skills": {
             "$ref": "#/$defs/__schema1"
           },
+          "sources": {
+            "$ref": "#/$defs/__schema3"
+          },
           "sourceVersion": {
-            "$ref": "#/$defs/__schema4"
+            "$ref": "#/$defs/__schema6"
           },
           "target": {
             "additionalProperties": false,
             "description": "已创建并观察到的正式页面路径；宿主从父任务权限派生该页范围，不授予整份工程或别页写权。",
             "properties": {
               "path": {
-                "$ref": "#/$defs/__schema2"
+                "$ref": "#/$defs/__schema4"
               },
               "project": {
-                "$ref": "#/$defs/__schema12"
+                "$ref": "#/$defs/__schema14"
               }
             },
             "required": [

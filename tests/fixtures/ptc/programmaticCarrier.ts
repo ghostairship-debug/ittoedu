@@ -36,6 +36,31 @@ async function verify() {
     } })
     return parent.result
   }
+  const readDefinition = definitions.find(definition => definition.name === 'read')!
+  const hiddenDefinition = definitions.find(definition => definition.name === 'text.replace')!
+  let catalog = [readDefinition]
+  const descriptions: Array<readonly string[] | undefined> = []
+  const discovery = await runner.execute({ runId, callId: 'dynamic-catalog', definitions: catalog,
+    code: `
+      const initial = await tools.describe();
+      const selected = await tools.describe(['text.replace']);
+      const refreshed = await tools.describe();
+      const empty = await tools.describe([]);
+      let invalid = false; try { await tools.describe('read'); } catch { invalid = true; }
+      return {initial:initial.map(tool=>tool.name), selected:selected.map(tool=>tool.name),
+        refreshed:refreshed.map(tool=>tool.name), empty, invalid};
+    `,
+    describe: async (names, signal) => {
+      signal.throwIfAborted(); descriptions.push(names)
+      if (names?.includes('text.replace')) catalog = [readDefinition, hiddenDefinition]
+      return names === undefined ? catalog : catalog.filter(definition => names.includes(definition.name))
+    },
+    executeTool: async () => { throw new Error('Description must not execute application tools') },
+  })
+  assert.equal(discovery.kind, 'read', JSON.stringify(discovery))
+  assert.deepEqual((discovery as any).data.value, { initial: ['read'], selected: ['text.replace'],
+    refreshed: ['read', 'text.replace'], empty: [], invalid: true })
+  assert.deepEqual(descriptions, [undefined, ['text.replace'], undefined, []])
   const aggregate = await execute('aggregate', `
     const signatures = await tools.describe(['read']);
     const rows = await Promise.all(${JSON.stringify(handles)}.map(target => tools.call('read', {target})));

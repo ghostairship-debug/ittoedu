@@ -32,7 +32,6 @@ export const PROGRAMMATIC_WORKER_SOURCE = String.raw`
     if (input?.type !== 'execute' || started) return;
     started = true;
     try {
-      const definitionsJSON = stringify(input.definitions);
       const tools = Object.freeze({
         call(name, value = {}) {
           if (typeof name !== 'string' || !name) return Promise.reject(new Error('Tool name is required'));
@@ -46,12 +45,13 @@ export const PROGRAMMATIC_WORKER_SOURCE = String.raw`
           });
         },
         async describe(names) {
-          const definitions = parse(definitionsJSON);
-          if (names === undefined) return definitions;
-          if (!Array.isArray(names) || names.some(name => typeof name !== 'string'))
+          if (names !== undefined && (!Array.isArray(names) || names.some(name => typeof name !== 'string')))
             throw new Error('tools.describe expects an array of tool names');
-          const selected = new Set(names);
-          return definitions.filter(definition => selected.has(definition.name));
+          const callId = ++sequence;
+          return new Promise((resolve, reject) => {
+            pending.set(callId, { resolve, reject });
+            send({ type: 'describe', callId, ...(names === undefined ? {} : { namesJSON: json(names) }) });
+          });
         },
       });
       const execute = new AsyncFunction('tools', '"use strict";' + input.code);
@@ -92,6 +92,11 @@ globalThis.programmaticRuntimeAPI.run((input, bridge) => new Promise(resolve => 
       finish(request);
     } else if (request?.type === 'call') {
       bridge.call(request.name, request.inputJSON).then(
+        resultJSON => { if (!settled) worker.postMessage({ type: 'tool-result', callId: request.callId, ok: true, resultJSON }); },
+        error => { if (!settled) worker.postMessage({ type: 'tool-result', callId: request.callId, ok: false, error: error instanceof Error ? error.message : String(error) }); },
+      );
+    } else if (request?.type === 'describe') {
+      bridge.describe(request.namesJSON).then(
         resultJSON => { if (!settled) worker.postMessage({ type: 'tool-result', callId: request.callId, ok: true, resultJSON }); },
         error => { if (!settled) worker.postMessage({ type: 'tool-result', callId: request.callId, ok: false, error: error instanceof Error ? error.message : String(error) }); },
       );

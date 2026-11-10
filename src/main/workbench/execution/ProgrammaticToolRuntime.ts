@@ -14,6 +14,7 @@ export interface ProgrammaticRuntimeInput {
   definitions: readonly ProgrammaticRuntimeDefinition[]
   signal?: AbortSignal
   call(name: string, input: unknown): Promise<ToolResult>
+  describe?(names?: readonly string[]): Promise<readonly ProgrammaticRuntimeDefinition[]>
 }
 export type ProgrammaticRuntimeResult =
   | { status: 'completed'; value: unknown }
@@ -105,6 +106,29 @@ export class ChromiumProgrammaticRuntime implements ProgrammaticRuntime {
             const resultJSON = JSON.stringify(result)
             if (resultJSON === undefined) throw new Error('Tool result is not JSON serializable')
             reply = { callId, ok: true, resultJSON }
+          } catch (error) { reply = { callId, ok: false, error: errorMessage(error) } }
+          if (!settled && !window.isDestroyed()) window.webContents.send('programmatic:tool-result', reply)
+        })()
+      })
+      window.webContents.ipc.on('programmatic:describe', (event, request: { callId?: unknown; namesJSON?: unknown }) => {
+        if (settled || !sent || event.senderFrame !== window.webContents.mainFrame) return
+        if (!request || !Number.isSafeInteger(request.callId) || (request.callId as number) <= 0
+          || request.namesJSON !== undefined && typeof request.namesJSON !== 'string') {
+          fail('Invalid programmatic description request'); return
+        }
+        const callId = request.callId as number
+        if (calls.has(callId)) { fail('Duplicate programmatic tool request'); return }
+        calls.add(callId)
+        void (async () => {
+          let reply: { callId: number; ok: boolean; resultJSON?: string; error?: string }
+          try {
+            const names: unknown = request.namesJSON === undefined ? undefined : JSON.parse(request.namesJSON as string)
+            if (names !== undefined && (!Array.isArray(names) || names.some(name => typeof name !== 'string')))
+              throw new Error('tools.describe expects an array of tool names')
+            const selected = names as string[] | undefined
+            const definitions = input.describe ? await input.describe(selected)
+              : selected === undefined ? input.definitions : input.definitions.filter(definition => selected.includes(definition.name))
+            reply = { callId, ok: true, resultJSON: JSON.stringify(definitions) }
           } catch (error) { reply = { callId, ok: false, error: errorMessage(error) } }
           if (!settled && !window.isDestroyed()) window.webContents.send('programmatic:tool-result', reply)
         })()

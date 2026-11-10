@@ -8,6 +8,7 @@ import type { ConversationHome, ExecutionAdvancementMode } from './conversations
 import type { EditTarget } from './editSession'
 import type { SavedCourseIdentity } from './documentSave'
 import type { SpeechSelectionSnapshot } from './speechSettings'
+import type { TaskCapabilitySelection } from './taskCapabilities'
 
 /** Explicit host-bound authoring output. This is task metadata, never model-authored tool arguments. */
 export interface ExecutionContentOutput {
@@ -17,7 +18,7 @@ export interface ExecutionContentOutput {
 }
 
 /** Main freezes this from the user's action; model output never supplies authority. */
-export interface ExecutionStart {
+export interface ExecutionStart extends TaskCapabilitySelection {
   /** Optional validated orchestration data. It never grants tools, files or document targets. */
   workflow?: import('./workflow').WorkflowDefinition
   conversationId: string

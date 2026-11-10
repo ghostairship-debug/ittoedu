@@ -109,6 +109,8 @@ export interface HostToolServices {
     readArtifact(runId: string, jobId: string, name: string): Promise<{
       artifact: { name: string; digest: string; byteLength: number }; bytes: Uint8Array; candidateComplete?: boolean; childRunId?: string }>
     cancel(runId: string, jobId: string): Promise<HostDelegationSnapshot>
+    /** Close one accepted operation before its first job receipt, without stopping the parent. */
+    cancelPending?(runId: string, jobId: string): Promise<void>
     cancelRun(runId: string): Promise<void>
   }
   web?: {
@@ -485,9 +487,13 @@ export class HostToolCoordinator {
     if (!this.services.skills) return Promise.resolve({ kind: 'error', code: 'service-unavailable', message: '随附 Skill 尚未就绪' })
     return executeSkillRead(this.services.skills, input, runId)
   }
-  listSkills(runId: string, input: unknown): Promise<ToolResult> {
+  async skillCatalog(runId: string, selection?: import('../../shared/workbench/taskCapabilities').TaskCapabilitySelection) {
+    if (!this.services.skills) return []
+    return this.services.skills.catalog(runId, selection)
+  }
+  listSkills(runId: string, input: unknown, selection?: import('../../shared/workbench/taskCapabilities').TaskCapabilitySelection): Promise<ToolResult> {
     if (!this.services.skills) return Promise.resolve({ kind: 'error', code: 'service-unavailable', message: 'Skill 服务尚未就绪' })
-    return executeSkillList(this.services.skills, runId, input)
+    return executeSkillList(this.services.skills, runId, input, selection)
   }
   private serviceUnavailable(message: string): ToolResult { return { kind: 'error', code: 'service-unavailable', message } }
   private recoveredWorkspaceImageScope(runId: string, snapshot: ImageJobSnapshot): string {
@@ -677,11 +683,49 @@ export class HostToolCoordinator {
     if (!operationId || operationId.length > 512) throw new Error('任务操作身份无效')
     return { runId, jobId: `delegate-${documentDigest([runId, operationId])}`, taskId: operationId }
   }
+  /** Workflow cleanup uses the same operation identity, including while source capture is pending. */
+  async cancelTaskOperation(runId: string, operationId: string): Promise<void> {
+    const identity = this.delegationIdentity(runId, operationId)
+    if (!this.services.delegation?.cancelPending) throw new Error('委派操作取消尚未接入')
+    await this.services.delegation.cancelPending(runId, identity.jobId)
+  }
   private taskSourcePreparation(runId: string, sources: readonly string[], sourceVersion?: 'current' | 'disk', target?: DelegationTarget,
     resumeContext?: unknown) {
     return async (signal: AbortSignal): Promise<readonly PreparedTaskSource[]> => {
       signal.throwIfAborted(); this.builtInRun(runId)
-      const frozen = sources.length ? await this.services.taskInputs!.freeze(runId, sources, { signal, sourceVersion }) : []
+      const paths = sources.filter(source => !resolveJobArtifactSource(source))
+      if (paths.length && !this.services.taskInputs) throw new Error('任务输入读取服务尚未接入')
+      const frozen = paths.length ? [...await this.services.taskInputs!.freeze(runId, paths, { signal, sourceVersion })] : []
+      const groups = new Map<string, { kind: 'compute' | 'delegation'; job: string; names: Set<string> }>()
+      for (const source of sources) {
+        const reference = resolveJobArtifactSource(source)
+        if (!reference) continue
+        const key = `${reference.kind}:${reference.job}`, group = groups.get(key)
+        if (group) group.names.add(reference.name)
+        else groups.set(key, { ...reference, names: new Set([reference.name]) })
+      }
+      for (const group of groups.values()) {
+        signal.throwIfAborted(); this.builtInRun(runId)
+        if (!this.services.jobs) throw new Error('成果文件组状态读取尚未配置')
+        const ref = await this.readableJobRef(runId, { kind: group.kind, jobId: group.job })
+        const view = await this.services.jobs.status(ref)
+        const snapshot = view.snapshot as ComputeJobSnapshot | HostDelegationSnapshot
+        if (snapshot.status !== 'ready' || snapshot.stopped) throw new Error('成果文件组尚未完成或已停止')
+        if ([...group.names].some(name => !snapshot.artifacts.some(artifact => artifact.name === name)))
+          throw new Error('任务输入未在原作业封存文件组中声明')
+        // A sealed entry keeps its full dependency group and original relative paths.
+        // Distinct job roots also prevent two ordinary report.md outputs from colliding.
+        for (const artifact of snapshot.artifacts) {
+          signal.throwIfAborted(); this.builtInRun(runId)
+          const result = group.kind === 'delegation'
+            ? await this.services.delegation!.readArtifact(ref.runId, ref.jobId, artifact.name)
+            : await this.services.compute!.readArtifact(ref.runId, ref.jobId, artifact.name)
+          signal.throwIfAborted(); this.builtInRun(runId)
+          frozen.push({ source: group.kind === 'delegation' ? delegationArtifactSource(ref.jobId, artifact.name)
+            : computeArtifactSource(ref.jobId, artifact.name), name: `jobs/${ref.jobId}/${artifact.name}`,
+          mimeType: fileResourceMime(artifact.name), version: result.artifact.digest, bytes: new Uint8Array(result.bytes) })
+        }
+      }
       signal.throwIfAborted(); this.builtInRun(runId)
       const prepared = resumeContext === null && !target ? { context: null, sources: [] }
         : (target || resumeContext) && this.authority.prepareTaskTargetInputs ? await this.authority.prepareTaskTargetInputs(runId, target, resumeContext, frozen)
@@ -700,7 +744,7 @@ export class HostToolCoordinator {
   async prepareLocalRun(runId: string, operationId: string, intent: LocalToolRunIntent): Promise<LocalToolRunPreview> {
     this.writableRun(runId)
     if (!this.services.delegation?.prepareLocal) throw new Error('本地工具执行服务尚未接入')
-    if (intent.sources?.length && !this.services.taskInputs) throw new Error('任务输入读取服务尚未接入')
+    if (intent.sources?.some(source => !resolveJobArtifactSource(source)) && !this.services.taskInputs) throw new Error('任务输入读取服务尚未接入')
     return this.services.delegation.prepareLocal({ ...this.delegationIdentity(runId, operationId), intent,
       prepareSources: this.taskSourcePreparation(runId, intent.sources ?? [], intent.sourceVersion) })
   }
@@ -718,7 +762,7 @@ export class HostToolCoordinator {
   async runReadonlyDelegate(runId: string, operationId: string, intent: ReadonlyDelegationIntent): Promise<ToolResult> {
     this.builtInRun(runId)
     if (!this.services.delegation?.startReadonly) return this.serviceUnavailable('只读子任务服务尚未接入')
-    if (intent.sources.length && !this.services.taskInputs) return this.serviceUnavailable('任务输入读取服务尚未接入')
+    if (intent.sources.some(source => !resolveJobArtifactSource(source)) && !this.services.taskInputs) return this.serviceUnavailable('任务输入读取服务尚未接入')
     return this.startTaskJob(runId, this.services.delegation.startReadonly({ ...this.delegationIdentity(runId, operationId), intent,
       prepareSources: this.taskSourcePreparation(runId, intent.sources, intent.sourceVersion) }))
   }
@@ -731,7 +775,7 @@ export class HostToolCoordinator {
   async runNativeDelegate(runId: string, operationId: string, intent: NativeDelegationIntent): Promise<ToolResult> {
     const permission = this.nativePermission(runId, operationId)
     if (!this.services.delegation?.startNative) return this.serviceUnavailable('原生子任务尚未接入现有执行引擎')
-    if (intent.sources?.length && !this.services.taskInputs) return this.serviceUnavailable('任务输入读取服务尚未接入')
+    if (intent.sources?.some(source => !resolveJobArtifactSource(source)) && !this.services.taskInputs) return this.serviceUnavailable('任务输入读取服务尚未接入')
     const documentGrant = intent.delivery === 'document'
       ? await this.authority.prepareNativeDocument?.(runId, intent.target) : undefined
     if (intent.delivery === 'document' && !documentGrant) return this.serviceUnavailable('正式页面委派尚未接通')
@@ -760,7 +804,7 @@ export class HostToolCoordinator {
     const intent = { ...requested, ...(!requested.target && inheritedTarget ? { target: inheritedTarget } : {}) }
     const resumeContext = !requested.target && !inheritedTarget
       ? taskTargetDeclaration(previous.targetContext) ? previous.targetContext : null : undefined
-    if (intent.sources?.length && !this.services.taskInputs) return this.serviceUnavailable('任务输入读取服务尚未接入')
+    if (intent.sources?.some(source => !resolveJobArtifactSource(source)) && !this.services.taskInputs) return this.serviceUnavailable('任务输入读取服务尚未接入')
     const documentGrant = intent.delivery === 'document'
       ? await this.authority.prepareNativeDocument?.(runId, intent.target!) : undefined
     if (intent.delivery === 'document' && !documentGrant) return this.serviceUnavailable('正式页面委派尚未接通')

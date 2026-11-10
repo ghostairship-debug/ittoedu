@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import type { ModelToolDefinition } from '../../shared/workbench/modelProvider'
 import type { WorkflowDefinition } from '../../shared/workbench/workflow'
+import { taskCapabilitySelectionSchema } from '../../shared/workbench/taskCapabilities'
 
 const reservedKeys = new Set(['__proto__', 'constructor', 'prototype'])
 const nonempty = z.string().refine(value => value.trim().length > 0, 'Expected nonempty text')
@@ -13,14 +14,20 @@ const condition = z.object({
   equals: jsonValue,
 }).strict()
 const nodeFields = { id: nodeId, needs: z.array(nodeId).optional(), when: condition.optional() }
+const callSchema = z.object({ name: nonempty, input: jsonValue }).strict()
+const workerFields = { task: nonempty, shared: nonempty.optional(),
+  inputs: jsonValue.optional().describe('本子任务的局部 JSON 上下文；路径字符串不会隐式复制文件。实际文件材料使用 delegation.sources，已封存依赖成果由宿主核验后传递。'),
+  delegation: jsonValue.optional().describe('沿用 delegate.agent 的 delivery/outputs/target/sources/sourceVersion/model；outputs 和 sources 均放在此对象中，不是 worker 顶层字段。task 须说明文件内容格式；省略 delegation 时交付文字。无需 goal、作业编号或等待参数。'),
+  ...taskCapabilitySelectionSchema.shape }
 
 /** Structural input contract only. The execution owner validates graph dependencies,
  * pending-node revision rules and output references before changing its checkpoint. */
 export const workflowDefinitionSchema = z.object({
-  schemaVersion: z.literal(1),
+  schemaVersion: z.union([z.literal(1), z.literal(2)]),
   name: nonempty,
   nodes: z.array(z.discriminatedUnion('kind', [
     z.object({ ...nodeFields, kind: z.literal('agent'), task: nonempty }).strict(),
+    z.object({ ...nodeFields, kind: z.literal('worker'), ...workerFields }).strict(),
     z.object({ ...nodeFields, kind: z.literal('tool'), call: z.object({
       name: nonempty,
       input: jsonValue.describe('正式工具的 JSON 参数；依赖阶段输出用 {$ref:{node:"阶段id",path:["字段"]}}，软件解析并传递。'),
@@ -58,7 +65,14 @@ export const workflowPresets: Readonly<Record<WorkflowPresetId, WorkflowDefiniti
 
 const presetStart = z.object({ action: z.literal('start'), preset: z.enum(workflowPresetIds) }).strict()
 const customStart = z.object({ action: z.literal('start'), definition: workflowDefinitionSchema }).strict()
+/** A reusable branch recipe. The host supplies identities, dependency edges,
+ * job waiting and handoff; callers describe only independent work and checks. */
+const parallelStart = z.object({ action: z.literal('start'), preset: z.literal('parallel'), name: nonempty.optional(),
+  tasks: z.array(z.object({ id: nodeId, ...workerFields, check: callSchema.optional() }).strict()).min(1),
+  finish: z.object(workerFields).strict().optional(),
+}).strict()
 export const workflowInputSchema = z.union([
+  parallelStart,
   presetStart,
   customStart,
   z.object({ action: z.literal('status') }).strict(),
@@ -82,7 +96,7 @@ export type WorkflowInput = z.infer<typeof workflowInputSchema>
 
 export const workflowTool: ModelToolDefinition = {
   name: 'workflow',
-  description: '为需要持续推进的复杂任务建立、查看或调整短阶段流程；简单任务默认直接完成。最短调用：{"action":"start","preset":"create"}，也可选择 change/research，或用 definition 自定依赖图（与 preset 二选一）。agent 节点的 task 由当前主助手使用本任务原模型继续执行；只有显式 delegate 工具才派发子任务。tool 节点写正式工具的 call；needs 声明前置阶段，when 可按其输出选择分支，工具参数中的 {$ref:{node:"id",path:["字段"]}} 由软件解析并传递。当前阶段由宿主给出，正常回复默认完成该阶段并推进，无需强制调用 complete；需要结构化输出或明确失败/跳过时才用 complete。status 查看当前图与 revision；revise 带最新 revision、definition、reason 自主修改待执行部分；pause 说明原因，resume 继续。retry 带 node、reason，仅重试已确认失败的助手阶段或纯读取节点；结果未知的操作及写入不自动重放。阶段输出是交接信息，不代替真实工具回执或作品验收。流程动作不提升权限，不创建文档或保存门禁；检查深度服从用户当前首版/终版要求，达到要求及时交付。',
+  description: '复杂任务可交给软件编排，简单任务默认直接完成。并行短写法：action=start,preset=parallel,tasks=[{id,task,shared?,inputs?,capabilityProfile?,skills?,delegation?,check?}]；每项独立子助手只收到该项目标和必要材料，check是该项完成后立即执行的正式工具call，可选finish是汇合后的独立任务。软件负责派发、等待原job、收集成果，不必另写job.wait。自适应图用definition:{schemaVersion:2,name,nodes}：worker为独立子助手，tool为机械工具；needs依赖、when条件，输入用{$ref:{node,path}}引用真实结果。task必须完整说明本项目标，shared补必要共同约定；不要复制完整父历史。profile只控制能力披露，不增加权限，更多工具仍可按需加载。status查看revision和回执；revise带revision/definition/reason修改尚未开始的部分；pause/resume控制流程。未知副作用不重放，失败保留原身份；retry仅适用于已确认失败的纯读。结果与保存、作品合格分别判断。schemaVersion1和旧create/change/research预设仅兼容原单助手阶段语义，正常回复默认完成该阶段；新隔离编排使用版本2或parallel。',
   // Function providers expect an object root even when action variants use anyOf.
   inputSchema: { ...z.toJSONSchema(workflowInputSchema), type: 'object' } as unknown as ModelToolDefinition['inputSchema'],
 }
@@ -91,6 +105,17 @@ export const workflowTool: ModelToolDefinition = {
  * existing execution owner. Other actions do not introduce a new definition. */
 export function resolveWorkflowDefinition(raw: unknown): WorkflowDefinition | undefined {
   const input = workflowInputSchema.parse(raw)
+  if (input.action === 'start' && 'preset' in input && input.preset === 'parallel') {
+    const nodes: WorkflowDefinition['nodes'] = input.tasks.flatMap(({ check, ...worker }) => [
+      { ...worker, kind: 'worker' as const },
+      ...(check ? [{ id: `${worker.id}:check`, kind: 'tool' as const, needs: [worker.id], call: check }] : []),
+    ])
+    if (input.finish) nodes.push({ ...input.finish, id: 'integrate', kind: 'worker',
+      inputs: { results: Object.fromEntries(input.tasks.map(task => [task.id, { $ref: { node: task.id } }])),
+        ...(input.finish.inputs === undefined ? {} : { provided: input.finish.inputs }) },
+      needs: input.tasks.map(task => task.check ? `${task.id}:check` : task.id) })
+    return { schemaVersion: 2, name: input.name ?? '并行任务', nodes }
+  }
   if (input.action === 'start' && 'preset' in input) return structuredClone(workflowPresets[input.preset])
   if (input.action === 'start' || input.action === 'revise') return structuredClone(input.definition)
   return undefined

@@ -12,6 +12,18 @@ const definition = {
 }
 
 describe('single workflow tool input boundary', () => {
+  it('expands parallel tasks into isolated workers and immediate checks while retaining original results for integration', () => {
+    const result = resolveWorkflowDefinition({ action: 'start', preset: 'parallel', tasks: [
+      { id: 'first', task: '独立处理第一份资料', capabilityProfile: 'general', check: { name: 'file.read', input: { path: 'first.json' } } },
+      { id: 'second', task: '独立处理第二份资料', skills: ['analysis'] },
+    ], finish: { task: '按两份原始成果和检查结果整合' } })!
+    expect(result.schemaVersion).toBe(2)
+    expect(result.nodes.map(node => node.kind)).toEqual(['worker', 'tool', 'worker', 'worker'])
+    expect(result.nodes[1]).toMatchObject({ id: 'first:check', needs: ['first'] })
+    expect(result.nodes[3]).toMatchObject({ id: 'integrate', needs: ['first:check', 'second'],
+      inputs: { results: { first: { $ref: { node: 'first' } }, second: { $ref: { node: 'second' } } } } })
+    expect(JSON.stringify(result)).not.toContain('job.wait')
+  })
   it('exposes one tool with a JSON-serializable input contract and no separate finish tool', () => {
     expect(workflowTool.name).toBe('workflow')
     expect(workflowTool.inputSchema.type).toBe('object')

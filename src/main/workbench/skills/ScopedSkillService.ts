@@ -3,9 +3,10 @@ import path from 'node:path'
 import { createHash } from 'node:crypto'
 import { parseDocument } from 'yaml'
 import type { SkillServicePort, SkillReadResult } from '../../../shared/workbench/toolPorts'
+import { taskCapabilityProfileSchema, taskSkillVisible, type TaskCapabilityProfile, type TaskCapabilitySelection } from '../../../shared/workbench/taskCapabilities'
 
 export interface SkillRoot { source: 'user' | 'workspace'; directory: string; authorizedRoot: string }
-interface LocalSkill { name: string; description: string; source: SkillRoot['source']; directory: string; root: SkillRoot }
+interface LocalSkill { name: string; description: string; source: SkillRoot['source']; directory: string; root: SkillRoot; capabilityProfile?: TaskCapabilityProfile }
 interface Index { entries: LocalSkill[]; warnings: string[] }
 const inside = (root: string, filename: string) => { const relative = path.relative(root, filename); return !relative.startsWith(`..${path.sep}`) && relative !== '..' && !path.isAbsolute(relative) }
 const relativeFile = (value: string) => value.length > 0 && value.length <= 512 && !value.includes('\\') && !value.includes(':')
@@ -20,7 +21,7 @@ export async function resolveAuthorizedSkillRoot(root: SkillRoot): Promise<{ aut
 /** User/workspace Skills are read-only files under existing grants, never a new authority or executable configuration. */
 export class ScopedSkillService implements SkillServicePort {
   private readonly indexes = new Map<string, Promise<Index>>()
-  constructor(private readonly bundled: SkillServicePort & { catalog(): Promise<readonly { name: string; description: string }[]> },
+  constructor(private readonly bundled: SkillServicePort,
     private readonly rootsFor: (runId: string) => Promise<readonly SkillRoot[]>) {}
   release(runId: string) { this.indexes.delete(runId) }
   private async allowedRoot(root: SkillRoot): Promise<string> {
@@ -45,8 +46,10 @@ export class ScopedSkillService implements SkillServicePort {
       const data = doc.toJS({ maxAliasCount: 0 }) as Record<string, unknown>
       if (!data || typeof data.name !== 'string' || !data.name.trim() || typeof data.description !== 'string' || !data.description.trim())
         throw failure('skill-metadata-invalid', 'Skill 元数据必须提供 name 和 description')
+      const capabilityProfile = data.capabilityProfile === undefined ? undefined : taskCapabilityProfileSchema.safeParse(data.capabilityProfile)
+      if (capabilityProfile && !capabilityProfile.success) throw failure('skill-metadata-invalid', 'Skill capabilityProfile 必须是已声明的任务类型')
       return { name: `${root.source}/${folder}`, description: data.description.replace(/\s+/g, ' ').trim().slice(0, 600),
-        source: root.source, directory, root }
+        source: root.source, directory, root, ...(capabilityProfile?.success ? { capabilityProfile: capabilityProfile.data } : {}) }
     } finally { await file.close() }
   }
   private async scanRoots(roots: readonly SkillRoot[]): Promise<Index> {
@@ -74,19 +77,20 @@ export class ScopedSkillService implements SkillServicePort {
     if (!index || refresh) { index = this.rootsFor(runId).then(roots => this.scanRoots(roots)); this.indexes.set(runId, index) }
     return index
   }
-  async catalog(runId?: string) {
-    const builtIn = await this.bundled.catalog()
+  async catalog(runId?: string, selection?: TaskCapabilitySelection) {
+    const builtIn = (await this.bundled.catalog(runId, selection)).filter(entry => taskSkillVisible(entry, selection))
     if (!runId) return builtIn
-    return [...builtIn, ...(await this.index(runId)).entries.map(({ name, description, source }) => ({ name, description, source }))]
+    return [...builtIn, ...(await this.index(runId)).entries.filter(entry => taskSkillVisible(entry, selection))
+      .map(({ name, description, source }) => ({ name, description, source }))]
   }
   /** A menu does not create a run or obtain execution authority. */
   async catalogForRoots(roots: readonly SkillRoot[]) {
     const index = await this.scanRoots(roots)
     return { entries: [...await this.bundled.catalog(), ...index.entries.map(({ name, description, source }) => ({ name, description, source }))], warnings: index.warnings }
   }
-  async list(runId: string, refresh = false) {
+  async list(runId: string, refresh = false, selection?: TaskCapabilitySelection) {
     const index = await this.index(runId, refresh)
-    return { entries: await this.catalog(runId), warnings: index.warnings, scripts: '只读内容；执行需走作业的隔离后端与独立授权，读取 Skill 不授予执行权。' }
+    return { entries: await this.catalog(runId, selection), warnings: index.warnings, scripts: '只读内容；执行需走作业的隔离后端与独立授权，读取 Skill 不授予执行权。' }
   }
   async read(input: { skill: string; path: string; offset: number; limit: number; version?: string }, runId?: string): Promise<SkillReadResult> {
     if (!input.skill.startsWith('user/') && !input.skill.startsWith('workspace/')) return this.bundled.read(input)

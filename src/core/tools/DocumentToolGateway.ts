@@ -69,7 +69,9 @@ import { documentTextContentSchema, documentTextLength, plainDocumentText } from
 import { flowInsertionSelection } from './ToolTargets'
 import { documentReplacementEdits } from '../../shared/document/textInteraction'
 import { projectFileRegistration } from './ProjectFileTools'
-import { skillReadInputSchema } from './SkillTools'
+import { skillReadInputSchema, skillReadTool } from './SkillTools'
+import { familyCapabilityProfile, projectTaskToolDefinition, toolCapabilityProfile } from './ToolCatalog'
+import { profileSkillNames, skillCapabilityProfile, taskCapabilitySelectionSchema, taskSkillVisible, type TaskCapabilitySelection } from '../../shared/workbench/taskCapabilities'
 import { ComponentProjectFileCoordinator, componentProjectSettings, componentProjectFileSchemas, componentProjectFiles, prepareComponentProjectFileSource, componentProjectSurfaceId, componentFileContentSource, canonicalComponentFileEdits, type ComponentProjectSnapshot, type ComponentProjectFileInput, type ComponentProjectFile, type ComponentProjectFileScope } from '../projectFiles/componentPlatform'
 import type { ContentApplyRequest, ContentApplyResult, ContentApplySource, ContentApplyIntent, ContentApplyDiagnostic, ContentApplyPlan, ContentApplyPlanOptions } from '../contentApply/planning/types'
 import { readHtmlAuthoringRecords } from '../../shared/html/htmlAuthoringRecords'
@@ -89,6 +91,8 @@ interface Run {
   loadedFamilies: Set<ToolFamily>
   loadedNames: Set<string>
   initialToolProfile?: InitialToolProfile
+  taskCapabilities?: TaskCapabilitySelection
+  loadedSkills?: Set<string>
   courseAuthoring?: boolean
   currentCourseDocumentId?: string
   currentHtmlDocumentId?: string
@@ -507,6 +511,11 @@ export class DocumentToolGateway implements ToolGateway {
     this.hostServicesConfigured = true
   }
 
+  /** Cancel only this admitted task operation; the parent run and unrelated jobs remain active. */
+  cancelTaskOperation(runId: string, callId: string): Promise<void> {
+    return this.hostTools.cancelTaskOperation(runId, this.operationIdentity(runId, callId))
+  }
+
   /** Main settlement query: old receipts stay immutable; only current author bytes can resolve their diagnostics. */
   async verifyContentDiagnostics(runId: string, documentId: string,
     diagnostics: readonly Pick<ContentApplyDiagnostic, 'code' | 'instanceId' | 'reference'>[]) {
@@ -531,11 +540,28 @@ export class DocumentToolGateway implements ToolGateway {
   }
   async describe(names?: readonly string[]) { return describeTools(names).filter(tool => this.supports(tool.name)) }
 
-  setInitialToolProfile(runId: string, profile: InitialToolProfile): void {
+  setInitialToolProfile(runId: string, profile: InitialToolProfile, selection?: TaskCapabilitySelection): void {
     const run = this.run(runId)
-    if (run.initialToolProfile === profile) return
+    const taskCapabilities = selection ? taskCapabilitySelectionSchema.parse(selection) : undefined
+    if (run.initialToolProfile === profile && JSON.stringify(run.taskCapabilities) === JSON.stringify(taskCapabilities)) return
     run.initialToolProfile = profile
+    run.taskCapabilities = taskCapabilities
     this.catalogChanged(runId)
+  }
+
+  /** Derived disclosure follows the existing per-run catalog state, never the permission grant. */
+  runCapabilitySelection(runId: string): TaskCapabilitySelection {
+    const run = this.run(runId)
+    const initialProfile = run.taskCapabilities?.capabilityProfile
+      ?? (run.initialToolProfile === 'glx' || run.initialToolProfile === 'office' ? run.initialToolProfile
+        : run.toolScopes.some(scope => scope.kind === 'course-v10') ? 'glx' : 'general')
+    const profiles = new Set([initialProfile, ...[...run.loadedFamilies].map(familyCapabilityProfile)])
+    for (const name of run.loadedNames) profiles.add(toolCapabilityProfile(name))
+    const skills = new Set([...run.taskCapabilities?.skills ?? [], ...run.loadedSkills ?? []])
+    for (const profile of profiles) for (const name of profileSkillNames(profile))
+      for (const identity of [name, `user/${name}`, `workspace/${name}`]) skills.add(identity)
+    const capabilityProfile = profiles.has('glx') ? 'glx' : profiles.has('office') ? 'office' : 'general'
+    return { capabilityProfile, skills: [...skills] }
   }
 
   /** Built-in model catalog is fixed from the frozen document kinds and grants, never from current focus. */
@@ -564,24 +590,23 @@ export class DocumentToolGateway implements ToolGateway {
     // Explicit discovery and execution use the registered, connected catalog; the
     // target/service owners still enforce the frozen grants at actual dispatch.
     const allowed = toolCatalog.filter(tool => tool.supports(support)).map(tool => tool.name)
+    run.toolScopes = scopes
+    const profile = run.initialToolProfile ?? (scopes.some(scope => scope.kind === 'course-v10') ? 'glx' : 'general')
     const initial = new Set(visibleRunToolNames(selectRunToolNames(scopes, { standaloneImage, projectFiles }, support),
-      new Set(), run.initialToolProfile))
-    const names = visibleRunToolNames(allowed, run.loadedFamilies, run.initialToolProfile, run.loadedNames)
+      new Set(), profile))
+    const names = visibleRunToolNames(allowed, run.loadedFamilies, profile, run.loadedNames)
       .filter(name => initial.has(name) || run.loadedNames.has(name)
         || !!familyOfTool(name) && run.loadedFamilies.has(familyOfTool(name)!))
       .filter(name => name !== 'image.status' || !support.jobs || run.loadedNames.has(name))
     const batchMutationNames = mutationNamesIn(names)
-    run.toolScopes = scopes
-    const imageRoles = this.hostTools.describeImages(runId)
-    const imageRoleDescription = imageRoles && (['generate', 'edit'] as const).map(operation => {
-      const role = imageRoles[operation]
-      return `${operation === 'generate' ? '生成' : '编辑'}：${role.status === 'configured' ? '已配置' : `不可用（${role.reason}）`}`
-    }).join('；')
+    const taskCapabilities = this.runCapabilitySelection(runId)
+    const skillCatalog = names.includes('skills.read') ? (await this.hostTools.skillCatalog(runId, taskCapabilities))
+      .filter(entry => taskSkillVisible(entry, taskCapabilities)) : []
     run.advertised = {
-      definitions: describeTools(names, { batchMutationNames }), names: new Set(names), allowed: new Set(allowed),
-      availableFamilies: toolFamilies.map(family => ({ family, description: describeToolFamily(family, allowed, scopes)
-        + (family === 'external' && this.hostTools.describeSearch(runId) ? ` 联网搜索配置：${this.hostTools.describeSearch(runId)!.detail}；这说明冻结配置，不是本次真实执行成功。` : '')
-        + (family === 'media' && imageRoleDescription ? ` 本任务启动时冻结的图片角色：${imageRoleDescription}。已配置不代表供应商真实执行成功；image.status 仅查作业。` : ''),
+      definitions: describeTools(names, { batchMutationNames }).map(tool => tool.name === 'skills.read'
+        ? { ...tool, description: skillReadTool(skillCatalog).description }
+        : projectTaskToolDefinition(tool, taskCapabilities.capabilityProfile, run.loadedNames.has(tool.name))), names: new Set(names), allowed: new Set(allowed),
+      availableFamilies: toolFamilies.map(family => ({ family, description: describeToolFamily(family, allowed, scopes) + this.toolFamilyConfiguration(runId, family),
         count: allowed.filter(name => familyOfTool(name) === family).length })).filter(item => item.count > 0),
       ...(names.includes('batch') ? { batchSchema: batchInputSchemaFor(batchMutationNames) } : {}),
     }
@@ -591,6 +616,29 @@ export class DocumentToolGateway implements ToolGateway {
   private runScope(model: DocumentModel, writable: readonly ToolTarget[]): RunToolScope {
     return { kind: model.kind, writableTargetKinds: writableKinds(model, writable),
       wholeDocumentWritable: writable.some(target => target.kind === 'document') }
+  }
+
+  private toolFamilyConfiguration(runId: string, family: ToolFamily): string {
+    const search = family === 'external' ? this.hostTools.describeSearch(runId) : undefined
+    if (search) return ` 联网搜索配置：${search.detail}；这说明冻结配置，不是本次真实执行成功。`
+    const images = family === 'media' ? this.hostTools.describeImages(runId) : undefined
+    if (!images) return ''
+    const roles = (['generate', 'edit'] as const).map(operation => {
+      const role = images[operation]
+      return `${operation === 'generate' ? '生成' : '编辑'}：${role.status === 'configured' ? '已配置' : `不可用（${role.reason}）`}`
+    }).join('；')
+    return ` 本任务启动时冻结的图片角色：${roles}。已配置不代表供应商真实执行成功；image.status 仅查作业。`
+  }
+
+  /** Mixed families must not leak undisclosed domain tools into the initial system context. */
+  async initialToolFamilies(runId: string): Promise<readonly { family: ToolFamily; description: string; count: number }[]> {
+    const run = this.run(runId)
+    if (!run.advertised) await this.describeRun(runId)
+    const names = [...run.advertised!.names]
+    return toolFamilies.flatMap(family => {
+      const count = names.filter(name => familyOfTool(name) === family).length
+      return count ? [{ family, description: describeToolFamily(family, names, run.toolScopes) + this.toolFamilyConfiguration(runId, family), count }] : []
+    })
   }
 
   async availableToolFamilies(runId: string): Promise<readonly { family: ToolFamily; description: string; count: number }[]> {
@@ -608,10 +656,15 @@ export class DocumentToolGateway implements ToolGateway {
     return structuredClone(run.advertised!.definitions.find(tool => tool.name === name) ?? null)
   }
 
-  async loadToolFamilies(runId: string, families: readonly ToolFamily[], names: readonly string[] = []): Promise<readonly { family: ToolFamily; description: string; count: number }[]> {
+  async loadToolFamilies(runId: string, families: readonly ToolFamily[], names: readonly string[] = [], signal?: AbortSignal): Promise<readonly { family: ToolFamily; description: string; count: number }[]> {
     const run = this.run(runId)
-    if (run.stopped) throw new ToolError('run-stopped', '任务已停止')
+    const assertActive = () => {
+      if (run.stopped) throw new ToolError('run-stopped', '任务已停止')
+      signal?.throwIfAborted()
+    }
+    assertActive()
     const available = await this.availableToolFamilies(runId)
+    assertActive()
     let changed = false
     // Keep this run's disclosure request when its document has not been created yet.
     // describeRun still intersects it with the connected canonical catalog.
@@ -625,6 +678,7 @@ export class DocumentToolGateway implements ToolGateway {
     }
     if (changed) this.catalogChanged(runId)
     await this.describeRun(runId)
+    assertActive()
     return available
   }
 
@@ -2690,6 +2744,11 @@ export class DocumentToolGateway implements ToolGateway {
         const result = await this.hostTools.readSkill(runId, input)
         const parsed = skillReadInputSchema.safeParse(input)
         if (result.kind === 'read' && parsed.success && parsed.data.path === 'SKILL.md') {
+          run.loadedSkills ??= new Set()
+          run.loadedSkills.add(parsed.data.skill)
+          if (skillCapabilityProfile(parsed.data.skill) === 'office') run.loadedFamilies.add('office')
+          if (skillCapabilityProfile(parsed.data.skill) === 'glx') run.loadedFamilies.add('content')
+          this.catalogChanged(runId)
           if (parsed.data.skill === 'orchestrate-courseware' || parsed.data.skill === 'edit-content') {
             run.loadedFamilies.add('content')
             run.courseAuthoring = parsed.data.skill === 'orchestrate-courseware'
@@ -2701,7 +2760,7 @@ export class DocumentToolGateway implements ToolGateway {
         }
         return result
       },
-      listSkills: input => this.hostTools.listSkills(runId, input),
+      listSkills: input => this.hostTools.listSkills(runId, input, this.runCapabilitySelection(runId)),
       observe: async input => {
         const result = await this.hostTools.observePage({ runId, operationId,
       resolveFileTarget: async (selector, path) => {

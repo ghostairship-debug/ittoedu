@@ -1,11 +1,11 @@
 {
   "skills": [
     {
-      "description": "按需组织跨阶段、跨文件或多成果的复杂任务，复用创作、修改、研究预设或自定依赖图，交接成果并按实际结果调整后续工作。",
+      "description": "为存在独立分工、机械处理或成果依赖的复杂任务使用通用 Workflow，按需安排隔离子助手、并行分支和异步检查，复用图并调整未执行工作；简单任务直接执行。",
       "name": "orchestrate-workflow",
       "path": "skills/orchestrate-workflow/SKILL.md",
       "references": [],
-      "version": "292d4d1ec0d8a501ab94737325758e428185c0a9cb44fe79ccb4513536622a81"
+      "version": "13ae04e869630857cb068243e0a9097191175378494d29c09fcd1f52a9c66034"
     },
     {
       "description": "使用果铃正式工程创建和续写可编辑作品；说明内容采用、组件与 Runtime 组合、局部修改、保存和交付的已有能力与边界。",

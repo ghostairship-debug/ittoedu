@@ -17,10 +17,11 @@ import { callTool, residentMcpFixture } from '../helpers/residentMcpFixture'
 import type { ExecutionStart } from '../../src/shared/workbench/execution'
 import type { ModelSelection } from '../../src/shared/workbench/modelProvider'
 import { courseAgentBundledSkills } from '../../src/shared/courseAgentSkills'
+import { taskSkillVisible } from '../../src/shared/workbench/taskCapabilities'
 
 const cleanups: (() => Promise<unknown>)[] = []
 afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) await cleanup() })
-const skill = bundledSkills.manifest.skills[0]!
+const skill = bundledSkills.manifest.skills.find(entry => entry.name === 'orchestrate-courseware' && entry.references.length > 0)!
 const files: Readonly<Record<string, string>> = bundledSkills.files
 const reference = skill.references[0]!
 const referencePath = reference.slice(`skills/${skill.name}/`.length)
@@ -103,19 +104,23 @@ describe('M24-T01 bundled Skill through real execution and MCP', () => {
     ])
     const creativeRequests = model.requests.slice(ordinaryRequests.length)
     expect(creativeRequests).toHaveLength(3)
-    for (const request of model.requests) {
+    for (const [index, request] of model.requests.entries()) {
       const systems = request.messages.filter((message: any) => message.role === 'system').map((message: any) => String(message.content)).join('\n')
       expect(systems).not.toContain(files[skill.path])
       const tool = request.tools.find((item: any) => item.function.parameters.properties.skill)
-      expect(tool.function.description).toBe(skillReadTool(bundledSkills.manifest.skills).description)
+      const capabilityProfile = index > ordinaryRequests.length ? 'glx' : 'general'
+      const disclosedSkills = bundledSkills.manifest.skills.filter(entry => taskSkillVisible(entry, { capabilityProfile }))
+      expect(tool.function.description).toBe(skillReadTool(disclosedSkills).description)
       expect(tool.function.description).not.toContain(files[skill.path])
       expect(tool.function.description).not.toContain(files[reference])
       expect(tool.function.parameters).toEqual(z.toJSONSchema(skillReadInputSchema, { io: 'input' }))
     }
     expect(bundledSkills.manifest.skills).toHaveLength(courseAgentBundledSkills.length)
-    for (const entry of bundledSkills.manifest.skills)
-      expect(model.requests[0].tools.find((item: any) => item.function.parameters.properties.skill).function.description)
-        .toContain(`${entry.name}：${entry.description}`)
+    const firstDescription = model.requests[0].tools.find((item: any) => item.function.parameters.properties.skill).function.description
+    for (const entry of bundledSkills.manifest.skills) {
+      if (taskSkillVisible(entry, { capabilityProfile: 'general' })) expect(firstDescription).toContain(`${entry.name}：${entry.description}`)
+      else expect(firstDescription).not.toContain(entry.name)
+    }
     expect(JSON.stringify(creativeRequests[1].messages)).toContain('SKILL.md')
     expect(JSON.stringify(creativeRequests[2].messages)).toContain(referencePath)
     const timeline = await h.events.snapshot('conversation')
@@ -137,7 +142,8 @@ describe('M24-T01 bundled Skill through real execution and MCP', () => {
     const tools = (await client.listTools()).tools
     const listed = tools.find(tool => tool.name === 'skills.read')!
     const canonical = (await h.host.tools.describe()).find(tool => tool.name === 'skills.read')!
-    expect(listed.description).toBe(canonical.description)
+    expect(listed.description).toBe(skillReadTool(await h.skills.catalog(undefined, { capabilityProfile: 'general' })).description)
+    expect(listed.description).not.toContain('orchestrate-courseware')
     expect(listed.inputSchema).toEqual(canonical.schema)
     expect(canonical.schema).toEqual(z.toJSONSchema(skillReadInputSchema, { io: 'input' }))
     const reply = await callTool(client, 'skills.read', { skill: skill.name, path: referencePath })

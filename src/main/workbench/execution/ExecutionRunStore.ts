@@ -41,6 +41,49 @@ export class ExecutionRunStore {
     if (!runId || runId.length > 512) throw new Error('运行编号无效')
     return path.join(this.directory, `${createHash('sha256').update(runId).digest('hex')}.json`)
   }
+  private workflowCheckpointFile(runId: string, threadId: string): string {
+    if (!threadId || typeof threadId !== 'string') throw new Error('图检查点线程编号无效')
+    const owner = path.basename(this.file(runId), '.json')
+    return path.join(this.directory, `${owner}.workflow-${createHash('sha256').update(threadId).digest('hex')}.json`)
+  }
+  /** LangGraph owns only its control-flow facts. The Engine remains the sole
+   * writer of ExecutionRunRecord, tool receipts and business output. These
+   * namespaced facts share this store's file queue and durable publication. */
+  async readWorkflowCheckpoints(runId: string, threadId: string): Promise<unknown | null> {
+    const filename = this.workflowCheckpointFile(runId, threadId)
+    return queued(filename, async () => {
+      try { return JSON.parse(await fs.readFile(filename, 'utf8')) as unknown }
+      catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null; throw error }
+    })
+  }
+  async updateWorkflowCheckpoints(runId: string, threadId: string, update: (current: unknown | null) => unknown): Promise<void> {
+    const filename = this.workflowCheckpointFile(runId, threadId)
+    return queued(filename, async () => {
+      let current: unknown = null
+      try { current = JSON.parse(await fs.readFile(filename, 'utf8')) as unknown }
+      catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error }
+      const bytes = JSON.stringify(update(current))
+      if (bytes === undefined) throw new Error('图检查点不能保存为空值')
+      await fs.mkdir(this.directory, { recursive: true })
+      const temporary = `${filename}.${randomUUID()}.tmp`
+      try {
+        const file = await fs.open(temporary, 'wx', 0o600)
+        try { await file.writeFile(bytes, 'utf8'); await file.sync() } finally { await file.close() }
+        const retryDelays = [25, 75, 150, 300]
+        for (let attempt = 0; ; attempt++) {
+          try { await fs.rename(temporary, filename); break }
+          catch (error) {
+            if (process.platform !== 'win32' || (error as NodeJS.ErrnoException).code !== 'EPERM' || attempt >= retryDelays.length) throw error
+            await delay(retryDelays[attempt])
+          }
+        }
+      } finally { await fs.rm(temporary, { force: true }).catch(() => undefined) }
+    })
+  }
+  async deleteWorkflowCheckpoints(runId: string, threadId: string): Promise<void> {
+    const filename = this.workflowCheckpointFile(runId, threadId)
+    await queued(filename, () => fs.rm(filename, { force: true }))
+  }
   /** A deterministic child of the existing run owner, not another workspace or
    * journal. Completion never deletes it: unfinished adoption/Continue can still
    * refer to these bytes. Historical runs are not migrated. */

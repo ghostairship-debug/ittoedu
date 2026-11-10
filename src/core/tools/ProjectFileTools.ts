@@ -55,7 +55,7 @@ export const projectFileRegistrations = publicProjectFileNames.map(name => regis
   exposure: 'direct',
   supports: context => context.componentContent !== false
     && (name === 'project.apply'
-      ? hasRunWrite(context, ['course-instance', 'course-surface', 'spatial-graph'], 'course-v10') || context.projectFilesAccess === 'write'
+      ? context.fileAccess !== 'read' && (hasRunWrite(context, ['course-instance', 'course-surface', 'spatial-graph'], 'course-v10') || context.projectFilesAccess === 'write')
       : hasRunDocument(context, 'course-v10') || context.projectFilesAccess !== undefined),
   targets: async (input, resolver) => {
     if ('operations' in input) {
