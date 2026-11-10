@@ -59,6 +59,77 @@ async function author(page: Page, documentId: string) {
       project: state.model.project, resources: state.model.resources }
   }, documentId)
 }
+
+/** Prove the software's original delivery without issuing a save or rebuilding its bytes. */
+async function originalGlxSave(app: ElectronApplication, before: Awaited<ReturnType<typeof author>>,
+  filename: string, records: any, sameSession: boolean) {
+  const bytes = readFileSync(filename), fileVersion = sha(bytes), disk = openCourseProjectV10Archive(new Uint8Array(bytes))
+  expect({ dirty: before.dirty, saving: before.saving, saveError: before.saveError })
+    .toEqual({ dirty: false, saving: false, saveError: null })
+  expect(disk.project, 'The original file already contains the current formal model').toEqual(before.project)
+  expect(resources(disk.resources)).toEqual(resources(before.resources))
+  const owner = await app.evaluate(async ({ app }, documentId) => {
+    const load = process.getBuiltinModule('node:module').createRequire(app.getAppPath() + '/package.json')
+    const host = load('./dist-electron/main/workbench/documentHost.js').documentHost(), session = host.registry.get(documentId)
+    await session.drain()
+    const head = (value: any) => ({ documentId: value.documentId, epoch: value.epoch, revision: value.revision,
+      sequence: value.sequence, binding: value.binding, dirty: value.dirty, saving: value.saving,
+      humanEditingBlocked: value.humanEditingBlocked, saveError: value.saveError ?? null })
+    const first = head(session.read()), savedModel = session.readSavedModel(), durable = await host.journal.inspect(documentId)
+    return { first, last: head(session.read()), savedModel, durable: durable && {
+      documentId: durable.documentId, epoch: durable.epoch, revision: durable.revision,
+      sequence: durable.sequence, savedRevision: durable.savedRevision, binding: durable.binding },
+      durableSavedModelMatches: !!durable && process.getBuiltinModule('node:util').isDeepStrictEqual(
+        durable.savedModel ?? (durable.savedRevision === durable.revision ? durable.model : undefined), savedModel) }
+  }, before.documentId)
+  expect(owner.last, 'The owner identity stayed stable while its durable state was read').toEqual(owner.first)
+  expect(owner.first).toMatchObject({ documentId: before.documentId, epoch: before.epoch, revision: before.revision,
+    dirty: false, saving: false, humanEditingBlocked: false, saveError: null })
+  expect(owner.durable).toMatchObject({ documentId: before.documentId, epoch: before.epoch, revision: before.revision,
+    sequence: owner.first.sequence, savedRevision: before.revision, binding: owner.first.binding })
+  expect(owner.durableSavedModelMatches).toBe(true)
+  expect(owner.savedModel?.kind).toBe('course-v10')
+  expect(owner.savedModel.project).toEqual(before.project)
+  expect(resources(owner.savedModel.resources)).toEqual(resources(before.resources))
+  const canonical = (value: string) => process.platform === 'win32' ? resolve(value).toLowerCase() : resolve(value)
+  expect(owner.first.binding.kind).toBe('file')
+  expect(canonical(owner.first.binding.path)).toBe(canonical(filename))
+  expect(owner.first.binding.version, 'The original owner binding identifies these actual file bytes').toBe(fileVersion)
+  const saves = (records.runs ?? []).flatMap((run: any) => (run.tools ?? []).flatMap((tool: any) => {
+    const data = tool.result?.kind === 'read' ? tool.result.data : undefined
+    const node = run.workflow?.definition.nodes.find((value: any) => value.kind === 'tool' && value.call.name === 'file.save'
+      && run.workflow.nodes[value.id]?.runId === run.runId && run.workflow.nodes[value.id]?.callId === tool.callId)
+    const state = node && run.workflow.nodes[node.id]
+    if (tool.origin !== 'host' || tool.state !== 'returned' || state?.status !== 'succeeded' || data?.status !== 'saved'
+      || typeof data.path !== 'string' || canonical(data.path) !== canonical(filename)
+      || data.savedRevision !== before.revision || data.fileVersion !== fileVersion) return []
+    return [{ runId: run.runId, callId: tool.callId, nodeId: node.id, startedAt: state.startedAt,
+      receiptTime: tool.receiptTime, expectedDocument: tool.hostExpectedDocument, result: tool.result }]
+  })).sort((a: any, b: any) => a.receiptTime - b.receiptTime)
+  const operation = saves.at(-1)
+  expect(operation, 'A successful original workflow save must already exist; observer never substitutes a save').toBeTruthy()
+  const result = operation.result.data
+  expect(operation.expectedDocument).toEqual({ documentId: result.documentId, epoch: result.epoch, revision: before.revision })
+  expect(result).toMatchObject({ savedRevision: before.revision, currentRevision: before.revision, dirty: false })
+  if (sameSession) expect({ documentId: result.documentId, epoch: result.epoch })
+    .toEqual({ documentId: before.documentId, epoch: before.epoch })
+  expect(Number.isFinite(operation.startedAt) && Number.isFinite(operation.receiptTime)).toBe(true)
+  const events = (records.saves ?? []).filter((event: any) => event.documentId === result.documentId && event.epoch === result.epoch)
+  const receipt = events.find((event: any) => event.status === 'saved' && event.savedRevision === result.savedRevision
+    && event.currentRevision === result.currentRevision && event.savedBinding?.fileVersion === fileVersion
+    && typeof event.savedBinding?.path === 'string' && canonical(event.savedBinding.path) === canonical(filename)
+    && event.time >= operation.startedAt && event.time <= operation.receiptTime)
+  expect(receipt, 'The original owner saved event must match this workflow operation and disk version').toBeTruthy()
+  expect(receipt.savedBinding).toMatchObject({ kind: 'course-v10', projectId: before.project.id,
+    epoch: result.epoch, savedRevision: before.revision, fileVersion })
+  const started = events.find((event: any) => event.status === 'saving' && event.saveId === receipt.saveId
+    && event.revision === before.revision && event.time >= operation.startedAt && event.time <= receipt.time)
+  expect(started, 'Retain the original saving/saved pair; never synthesize persistence events').toBeTruthy()
+  expect(sha(readFileSync(filename)), 'The file remained unchanged during read-only verification').toBe(fileVersion)
+  return { bytes, fileVersion, started, receipt, operation,
+    owner: { head: owner.first, durable: owner.durable, savedModelMatches: true } }
+}
+
 function stringLeaves(value: unknown): string[] {
   if (typeof value === 'string') return [value]
   if (!value || typeof value !== 'object') return []
@@ -340,49 +411,76 @@ test('Creation navigation 20261109: actual work and authored export path', async
     facts.author = { id: before.project.id, revision: before.revision, rootIds: before.project.rootIds, entry: before.project.entry,
       global: before.project.global, playback: before.project.playback }
     const candidatePath = join(directory, 'candidate.glx')
-    writeFileSync(candidatePath, createCourseProjectV10Archive({ project: before.project, resources: before.resources }))
+    let original: Awaited<ReturnType<typeof originalGlxSave>> | undefined
+    if (creationCase.requireHtml === false) {
+      const recordsPath = facts.limitedObservation?.originals ?? prior?.limitedObservation?.originals
+      expect(recordsPath, 'GLX-only delivery requires retained original workflow and owner save facts').toBeTruthy()
+      const recordBytes = readFileSync(recordsPath), records = JSON.parse(recordBytes.toString('utf8'))
+      original = await originalGlxSave(app!, before, filename, records, model)
+      const recordSnapshotPath = join(directory, 'original-glx-save-records.json')
+      writeFileSync(recordSnapshotPath, recordBytes, { flag: 'wx' })
+      writeFileSync(candidatePath, original.bytes, { flag: 'wx' })
+      facts.originalSave = { records: { path: recordSnapshotPath, observedSource: recordsPath, sha256: sha(recordBytes) },
+        started: original.started, receipt: original.receipt, operation: original.operation, owner: original.owner }
+      json(join(directory, 'original-glx-save-facts.json'), facts.originalSave)
+      facts.observerActions = { documentSaveRequests: 0, documentEditsRequested: 0, exportsRequested: 0 }
+    } else {
+      writeFileSync(candidatePath, createCourseProjectV10Archive({ project: before.project, resources: before.resources }))
+    }
     facts.candidate = { path: candidatePath, sha256: sha(readFileSync(candidatePath)), revision: before.revision,
       archiveMembers: archiveMembers(readFileSync(candidatePath)),
-      documentId: before.documentId, capturedAt: Date.now(), qualityAccepted: false }; persist()
+      documentId: before.documentId, capturedAt: Date.now(), qualityAccepted: false,
+      ...(original ? { source: 'original-formal-saved-bytes', originalSaveId: original.receipt.saveId } : {}) }; persist()
     await shot(editor(), 'hot-editor-entry')
-    // A clean document may already report dirty=false while a newly clicked UI
-    // save is still pending. Observe this save's owner-issued identity and terminal
-    // receipt instead of treating the pre-existing clean state as completion.
-    await app!.evaluate(({ app }, identity) => {
-      const load = process.getBuiltinModule('node:module').createRequire(app.getAppPath() + '/package.json')
-      const state: any = globalThis
-      state.__navigationSaveOff?.(); state.__navigationSaveFacts = []
-      state.__navigationSaveOff = load('./dist-electron/main/workbench/documentHost.js').documentHost().subscribeSaves((fact: any) => {
-        if (fact.documentId === identity.documentId && fact.epoch === identity.epoch) state.__navigationSaveFacts.push(fact)
-      })
-    }, { documentId: id, epoch: before.epoch })
-    const saveStartedAt = Date.now()
-    await editor().getByRole('button', { name: '保存', exact: true }).click()
-    let saveStart: any, saveReceipt: any
-    await expect.poll(async () => {
-      facts.explicitSaveEvents = await app!.evaluate(() => (globalThis as any).__navigationSaveFacts ?? [])
-      const fresh = facts.explicitSaveEvents.filter((fact: any) => fact.time >= saveStartedAt)
-      saveStart = fresh.find((fact: any) => fact.status === 'saving')
-      const failure = fresh.find((fact: any) => fact.status === 'failed' && (!saveStart || fact.saveId === saveStart.saveId))
-      persist()
-      if (failure) throw new Error('Explicit UI save failed: ' + failure.error)
-      saveReceipt = saveStart && fresh.find((fact: any) => fact.saveId === saveStart.saveId && fact.status === 'saved')
-      return saveReceipt ?? null
-    }, { timeout: 30000, message: 'This explicit UI save produces its own completed persistence receipt' }).not.toBeNull()
-    await expect.poll(async () => { const state = await author(page!, id)
-      return { dirty: state.dirty, saving: state.saving, saveError: state.saveError }
-    }).toEqual({ dirty: false, saving: false, saveError: null })
-    await app!.evaluate(() => { (globalThis as any).__navigationSaveOff?.(); (globalThis as any).__navigationSaveOff = undefined })
-    const saved = await author(page!, id), savedBytes = readFileSync(filename), disk = openCourseProjectV10Archive(new Uint8Array(savedBytes))
-    expect(saveReceipt.savedRevision).toBe(before.revision)
-    expect(saveReceipt.savedBinding?.fileVersion, 'Completed save receipt identifies actual published bytes').toBe(sha(savedBytes))
-    expect(saved.project).toEqual(before.project); expect(disk.project).toEqual(saved.project)
-    expect(resources(disk.resources)).toEqual(resources(saved.resources))
-    expect(archiveMembers(savedBytes), 'Explicit save preserves every author candidate ZIP member').toEqual(facts.candidate.archiveMembers)
-    facts.saved = { path: filename, revision: saved.revision, startedAt: saveStartedAt, finishedAt: saveReceipt.time,
-      observedCompletedAt: Date.now(), wallMs: saveReceipt.time - saveStartedAt, persistenceWallMs: saveReceipt.time - saveStart.time,
-      completionBasis: 'matching owner-issued saving/saved receipt, settled session and actual published fileVersion',
-      saveId: saveReceipt.saveId, receipt: saveReceipt, sha256: sha(savedBytes), archiveMembers: archiveMembers(savedBytes) }
+    let saved = before
+    if (original) {
+      facts.saved = { path: filename, revision: before.revision, startedAt: original.started.time, finishedAt: original.receipt.time,
+        observedCompletedAt: Date.now(), wallMs: original.receipt.time - original.started.time,
+        persistenceWallMs: original.receipt.time - original.started.time,
+        completionBasis: 'original workflow receipt, original owner saving/saved facts, settled unlocked owner and exact original file bytes',
+        source: 'original-workflow-save', observerSaveRequests: 0, saveId: original.receipt.saveId,
+        receipt: original.receipt, sha256: original.fileVersion, archiveMembers: archiveMembers(original.bytes) }
+    } else {
+      // A clean document may already report dirty=false while a newly clicked UI
+      // save is still pending. Observe this save's owner-issued identity and terminal
+      // receipt instead of treating the pre-existing clean state as completion.
+      await app!.evaluate(({ app }, identity) => {
+        const load = process.getBuiltinModule('node:module').createRequire(app.getAppPath() + '/package.json')
+        const state: any = globalThis
+        state.__navigationSaveOff?.(); state.__navigationSaveFacts = []
+        state.__navigationSaveOff = load('./dist-electron/main/workbench/documentHost.js').documentHost().subscribeSaves((fact: any) => {
+          if (fact.documentId === identity.documentId && fact.epoch === identity.epoch) state.__navigationSaveFacts.push(fact)
+        })
+      }, { documentId: id, epoch: before.epoch })
+      const saveStartedAt = Date.now()
+      await editor().getByRole('button', { name: '保存', exact: true }).click()
+      let saveStart: any, saveReceipt: any
+      await expect.poll(async () => {
+        facts.explicitSaveEvents = await app!.evaluate(() => (globalThis as any).__navigationSaveFacts ?? [])
+        const fresh = facts.explicitSaveEvents.filter((fact: any) => fact.time >= saveStartedAt)
+        saveStart = fresh.find((fact: any) => fact.status === 'saving')
+        const failure = fresh.find((fact: any) => fact.status === 'failed' && (!saveStart || fact.saveId === saveStart.saveId))
+        persist()
+        if (failure) throw new Error('Explicit UI save failed: ' + failure.error)
+        saveReceipt = saveStart && fresh.find((fact: any) => fact.saveId === saveStart.saveId && fact.status === 'saved')
+        return saveReceipt ?? null
+      }, { timeout: 30000, message: 'This explicit UI save produces its own completed persistence receipt' }).not.toBeNull()
+      await expect.poll(async () => { const state = await author(page!, id)
+        return { dirty: state.dirty, saving: state.saving, saveError: state.saveError }
+      }).toEqual({ dirty: false, saving: false, saveError: null })
+      await app!.evaluate(() => { (globalThis as any).__navigationSaveOff?.(); (globalThis as any).__navigationSaveOff = undefined })
+      saved = await author(page!, id)
+      const savedBytes = readFileSync(filename), disk = openCourseProjectV10Archive(new Uint8Array(savedBytes))
+      expect(saveReceipt.savedRevision).toBe(before.revision)
+      expect(saveReceipt.savedBinding?.fileVersion, 'Completed save receipt identifies actual published bytes').toBe(sha(savedBytes))
+      expect(saved.project).toEqual(before.project); expect(disk.project).toEqual(saved.project)
+      expect(resources(disk.resources)).toEqual(resources(saved.resources))
+      expect(archiveMembers(savedBytes), 'Explicit save preserves every author candidate ZIP member').toEqual(facts.candidate.archiveMembers)
+      facts.saved = { path: filename, revision: saved.revision, startedAt: saveStartedAt, finishedAt: saveReceipt.time,
+        observedCompletedAt: Date.now(), wallMs: saveReceipt.time - saveStartedAt, persistenceWallMs: saveReceipt.time - saveStart.time,
+        completionBasis: 'matching owner-issued saving/saved receipt, settled session and actual published fileVersion',
+        saveId: saveReceipt.saveId, receipt: saveReceipt, sha256: sha(savedBytes), archiveMembers: archiveMembers(savedBytes) }
+    }
     if (creationCase.requireHtml !== false) {
       expect(existsSync(html), 'Actual model delivered requested HTML; observer never exports or rewrites it').toBe(true)
       facts.exportedHtml = { path: html, bytes: readFileSync(html).length, sha256: sha(readFileSync(html)) }
@@ -400,9 +498,19 @@ test('Creation navigation 20261109: actual work and authored export path', async
     expect(cold.dirty).toBe(false); await shot(editor(), 'cold-editor-entry')
     facts.cold = { documentId: coldId, revision: cold.revision, privateSessionOffline: true, checkedAt: Date.now() }
     if (creationCase.requireHtml === false) {
+      const coldHead = await page!.evaluate(async documentId => {
+        const state = await window.desktopAPI.documents!.read(documentId)
+        return { revision: state.revision, dirty: state.dirty, saving: state.saving,
+          humanEditingBlocked: state.humanEditingBlocked, binding: state.binding }
+      }, coldId)
+      expect(coldHead).toMatchObject({ revision: facts.saved.revision, dirty: false, saving: false, humanEditingBlocked: false })
+      expect(coldHead.binding).toMatchObject({ kind: 'file', version: facts.saved.sha256 })
+      facts.cold = { ...facts.cold, ...coldHead }
       const finalBytes = readFileSync(filename)
       facts.finalDiskIntegrity = { savedSha256: facts.saved.sha256, currentSha256: sha(finalBytes),
+        archiveByteIdentical: facts.saved.sha256 === sha(finalBytes),
         savedMembers: facts.saved.archiveMembers, currentMembers: archiveMembers(finalBytes) }
+      expect(facts.finalDiskIntegrity.archiveByteIdentical, 'Read-only observation leaves the original GLX bytes unchanged').toBe(true)
       expect(facts.finalDiskIntegrity.currentMembers).toEqual(facts.saved.archiveMembers)
       facts.status = 'saved-cold-observed-manual-review-pending'
       facts.phases.posterior = { coldStartedAt: posteriorStartedAt, finishedAt: Date.now(), modelCalls: 0,
