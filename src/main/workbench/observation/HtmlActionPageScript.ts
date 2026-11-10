@@ -250,8 +250,11 @@ export function htmlActionPageOperation(input: HtmlPageOperation): HtmlPageState
   }
   const isEditingHost = (element: Element) => element instanceof HTMLElement && element.isContentEditable
     && !(element.parentElement instanceof HTMLElement && element.parentElement.isContentEditable)
+  // Native rules delegate clicks through the document; their live target marker
+  // owns its visible text even inside a focusable playback viewport.
+  const isNativeClickTarget = (element: Element) => element.hasAttribute('data-guoling-node-click')
   const isControl = (element: Element) => ['button', 'a', 'input', 'textarea', 'select', 'summary', 'label'].includes(element.localName)
-    || element.hasAttribute('onclick') || element.hasAttribute('tabindex') || element.hasAttribute('role') || isEditingHost(element)
+    || element.hasAttribute('onclick') || element.hasAttribute('tabindex') || element.hasAttribute('role') || isEditingHost(element) || isNativeClickTarget(element)
   // Observe rendered text once, at its text/control owner. Container innerText and
   // textContent repeat descendants and can expose hidden source or offscreen results.
   // This is intentionally separate from action preparation and its fingerprint.
@@ -301,7 +304,7 @@ export function htmlActionPageOperation(input: HtmlPageOperation): HtmlPageState
     return result
   }
   const ownsDescendantText = (element: Element) => ['button', 'a', 'input', 'textarea', 'select', 'summary', 'label', 'output'].includes(element.localName)
-    || element.hasAttribute('onclick') || element.hasAttribute('tabindex') || isEditingHost(element)
+    || element.hasAttribute('onclick') || element.hasAttribute('tabindex') || isEditingHost(element) || isNativeClickTarget(element)
     || /^(button|checkbox|combobox|gridcell|link|listbox|menuitem|menuitemcheckbox|menuitemradio|option|radio|scrollbar|searchbox|slider|spinbutton|switch|tab|textbox|treeitem|alert|status|log|progressbar|meter|timer)$/.test(element.getAttribute('role') ?? '')
   const textSeparator = (previous: Text | undefined, current: Text, owner: Element): string => {
     if (!previous) return ''
@@ -355,7 +358,7 @@ export function htmlActionPageOperation(input: HtmlPageOperation): HtmlPageState
     const label = (element.getAttribute('aria-label') ?? element.getAttribute('title')
       ?? element.getAttribute('placeholder') ?? text).trim()
     const meaningful = label || isEditingHost(element) || element.hasAttribute('onclick') || element.hasAttribute('tabindex')
-      || ['button', 'a', 'input', 'textarea', 'select', 'summary', 'img', 'video', 'audio'].includes(tag)
+      || isNativeClickTarget(element) || ['button', 'a', 'input', 'textarea', 'select', 'summary', 'img', 'video', 'audio'].includes(tag)
     if (!meaningful) continue
     matchedElements += 1
     elements.push({ path: pathOf(element), fingerprint: fingerprint(element), tag, role, label,

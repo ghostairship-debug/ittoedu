@@ -1,7 +1,11 @@
 // @vitest-environment node
 import { afterEach, expect, it } from 'vitest'
 import { JSDOM } from 'jsdom'
-import { htmlActionScript, type HtmlPageOperation, type HtmlPageState } from '../../src/main/workbench/observation/HtmlActionPageScript'
+import { htmlActionScript, type HtmlPageActionResult, type HtmlPageOperation, type HtmlPageState } from '../../src/main/workbench/observation/HtmlActionPageScript'
+import { HtmlActionService } from '../../src/main/workbench/observation/HtmlActionService'
+import type { HtmlActionFramePort } from '../../src/main/workbench/observation/HtmlActionDesktopPort'
+import type { HtmlPreviewAutomationContext } from '../../src/main/workbench/htmlPreview/HtmlPreviewService'
+import { ObservationImageStore } from '../../src/main/workbench/observation/ObservationImageStore'
 import { htmlActionToolSchemas } from '../../src/core/tools/HtmlActionTools'
 
 const opened: JSDOM[] = []
@@ -123,6 +127,86 @@ it('keeps observed control fingerprints usable without changing trusted input pr
   expect(f.evaluate({ type: 'input', path: input.path, fingerprint: input.fingerprint, value: 'new value' })).toMatchObject({ applied: true, value: 'initial' })
   expect((hit as HTMLInputElement).value).toBe('initial')
   expect([clicks, inputs]).toEqual([0, 0])
+})
+
+it('returns the native capture-click target handle and prepares its own rectangle inside a focusable viewport', async () => {
+  const f = fixture(`<p id="ordinary">Ordinary text</p>
+    <div id="viewport" tabindex="0" aria-label="演示播放视口" data-rect="0,0,600,400">
+      <div id="next" data-guoling-node-click data-rect="400,20,110,42"><span>02 · 比较</span></div>
+      <div id="icon" data-guoling-node-click data-rect="400,80,110,42"></div>
+    </div>`)
+  const document = f.window.document, target = document.querySelector('#next')!, text = target.querySelector('span')!
+  let clicks = 0
+  document.addEventListener('click', event => { if (event.composedPath().includes(target)) clicks += 1 }, true)
+  Object.defineProperty(document, 'elementFromPoint', { value: (x: number, y: number) =>
+    x >= 400 && x < 510 && y >= 20 && y < 62 ? text : document.querySelector('#viewport') })
+  const state = f.evaluate()
+  expect(state.elements.map(element => JSON.parse(element.fingerprint)[1])).toEqual(['viewport', 'next', 'icon', 'ordinary'])
+  expect(state.elements.find(element => element.label === '演示播放视口')!.text).toBe('')
+  expect(state.elements.find(element => element.label === '02 · 比较')).toMatchObject({
+    tag: 'div', text: '02 · 比较', rect: { x: 400, y: 20, width: 110, height: 42 },
+  })
+  const context: HtmlPreviewAutomationContext = { webContentsId: 1, tabId: 'preview', bindingPath: 'D:\\lesson\\native.html',
+    lease: { leaseId: 'lease', loadId: 'load', documentId: 'doc', epoch: 'epoch', revision: 1,
+      bindingVersion: 1, url: f.window.location.href } }
+  const prepared: HtmlPageActionResult[] = []
+  const frames: HtmlActionFramePort = {
+    async frameToken() { return 'frame' }, async observe() { return f.evaluate() },
+    async act(_context, _token, input) {
+      const result = f.evaluate<HtmlPageActionResult>(input)
+      prepared.push(result)
+      // This DOM-only transport double dispatches after the page operation has
+      // validated the target and computed the point; observation dispatches nothing.
+      if (result.applied && result.point) {
+        const { x, y } = result.point
+        document.elementFromPoint(x, y)?.dispatchEvent(new f.window.MouseEvent('click', { bubbles: true, composed: true, clientX: x, clientY: y }))
+      }
+      return result
+    },
+    async navigate() {}, onDiagnostic() { return () => {} },
+    async capture() { return { png: Uint8Array.from(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/vS8AAAAASUVORK5CYII=', 'base64')), width: 1, height: 1 } },
+  }
+  const images = new ObservationImageStore()
+  const service = new HtmlActionService({ images, frames, preview: {
+    async automationContext() { return context }, async automationContextForDocument() { return context },
+  } })
+  try {
+    await service.beginDocumentRun('native-click', { documentId: 'doc', epoch: 'epoch', revision: 1 })
+    const observed = await service.observe('native-click', { query: '02 · 比较', detail: 'full' })
+    expect(observed.elements).toHaveLength(1)
+    expect(observed.elements[0]).toMatchObject({ label: '02 · 比较', handle: expect.any(String),
+      rect: { x: 400, y: 20, width: 110, height: 42 } })
+    expect(clicks).toBe(0)
+    const result = await service.click('native-click', { operationId: 'choose-page', handle: observed.elements[0]!.handle })
+    expect(prepared).toMatchObject([{ applied: true, point: { x: 455, y: 41 }, rect: { x: 400, y: 20, width: 110, height: 42 } }])
+    expect(clicks).toBe(1)
+    expect(result.actionReceipt).toMatchObject({ dispatch: 'dispatched', application: 'applied', goal: 'unverified' })
+  } finally { await images.clearRun('native-click'); service.dispose() }
+})
+
+it('keeps native click markers subject to visible geometry, disabled state and hit testing', () => {
+  const f = fixture(`<div tabindex="0" aria-label="演示播放视口" data-rect="0,0,600,400">
+    <div id="choice" data-guoling-node-click data-rect="580,20,110,42"><span>Clipped choice</span></div>
+    <button disabled data-guoling-node-click data-rect="20,80,100,40">Disabled choice</button>
+    <div data-guoling-node-click style="display:none">HIDDEN_NATIVE</div>
+    <div data-guoling-node-click data-rect="20,500,100,40">OFFSCREEN_NATIVE</div>
+  </div><div id="cover"></div>`)
+  const target = f.window.document.querySelector('#choice')!
+  let hit: Element = target.querySelector('span')!
+  Object.defineProperty(f.window.document, 'elementFromPoint', { value: () => hit })
+  const state = f.evaluate(), choice = state.elements.find(element => element.label === 'Clipped choice')!
+  expect(choice.rect).toEqual({ x: 580, y: 20, width: 20, height: 42 })
+  expect(JSON.stringify(visibleReport(state))).not.toMatch(/HIDDEN_NATIVE|OFFSCREEN_NATIVE/)
+  const prepare = () => f.evaluate<HtmlPageActionResult>({ type: 'click', path: choice.path, fingerprint: choice.fingerprint })
+  expect(prepare()).toMatchObject({ applied: true, point: { x: 590, y: 41 }, rect: choice.rect })
+  target.setAttribute('aria-disabled', 'true')
+  expect(prepare()).toMatchObject({ applied: false, reason: 'not-clickable' })
+  target.removeAttribute('aria-disabled')
+  const disabled = state.elements.find(element => element.label === 'Disabled choice')!
+  expect(f.evaluate({ type: 'click', path: disabled.path, fingerprint: disabled.fingerprint }))
+    .toMatchObject({ applied: false, reason: 'not-clickable' })
+  hit = f.window.document.querySelector('#cover')!
+  expect(prepare()).toMatchObject({ applied: false, reason: 'covered-element' })
 })
 
 it('keeps the actual contenteditable host for nested text and focused input preparation', () => {
