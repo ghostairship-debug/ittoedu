@@ -35,6 +35,12 @@ interface SaveIntent {
   sourcePublication?: DocumentSourcePublication
 }
 
+/** Older callers query the same publication by its original correlation; an explicit constraint must also match. */
+function matchesSaveIdentity(saved: DocumentSaveIdentity, requested: DocumentSaveIdentity): boolean {
+  return saved.runId === requested.runId && saved.operationId === requested.operationId && saved.requestDigest === requested.requestDigest
+    && (requested.expectedDocument === undefined || isDeepStrictEqual(saved.expectedDocument, requested.expectedDocument))
+}
+
 export class DocumentJournalError extends Error {
   constructor(readonly code: 'journal-corrupt' | 'journal-sequence-conflict' | 'file-conflict' | 'resource-conflict', message: string) {
     super(message)
@@ -466,7 +472,7 @@ export function createDocumentJournal(options: { directory: string; isLive?(docu
       if (retained) return retained
     }
     const current = await readIntentAt(documentId, intentFilename(documentId))
-    if (!identity || current?.saveIdentity && isDeepStrictEqual(current.saveIdentity, identity)) return current
+    if (!identity || current?.saveIdentity && matchesSaveIdentity(current.saveIdentity, identity)) return current
     return null
   }
   const preserveLegacyProject = async (target: string, state: DurableDocumentState, offset?: number): Promise<void> => {
@@ -625,6 +631,9 @@ export function createDocumentJournal(options: { directory: string; isLive?(docu
     return serial(fileKey(target), async () => {
       const state = await verifiedHead(target, input.documentId)
       if (!state || state.disposition && state.disposition !== 'active' || state.revision < input.revision || state.kind !== input.model.kind) throw new Error('保存版本不属于当前文档恢复日志')
+      const expected = input.saveIdentity?.expectedDocument
+      if (expected && (expected.documentId !== input.documentId || expected.epoch !== state.epoch || expected.revision !== input.revision))
+        throw new DocumentSaveFailure('not-published', Object.assign(new Error('保存内容不属于已确认的文档版本'), { code: 'save-version-changed' }))
       // A later Save As may proceed independently of an earlier uncertain
       // publication. Keep only that unresolved operation's small original proof,
       // rather than overwriting the only way its caller can query the outcome.
@@ -791,7 +800,7 @@ export function createDocumentJournal(options: { directory: string; isLive?(docu
     async lookupSave(documentId, identity) {
       return serial(fileKey(filename(documentId)), async () => {
         const intent = await readIntent(documentId, identity)
-        if (!intent?.saveIdentity || !isDeepStrictEqual(intent.saveIdentity, identity) || !intent.fileIdentity) return null
+        if (!intent?.saveIdentity || !matchesSaveIdentity(intent.saveIdentity, identity) || !intent.fileIdentity) return null
         try {
           if (fileKey(await fs.realpath(path.dirname(intent.targetBinding.path))) !== fileKey(path.dirname(intent.targetBinding.path))) return null
           if (await publicationIdentity(intent.targetBinding.path) !== intent.fileIdentity) return null

@@ -9,6 +9,7 @@ import { assertActualOfficeRunModel, configureActualOfficeModel } from './helper
 import { launchM20, chooseM20Workspace, m20Row, closeM20 } from './helpers/g20M20Harness'
 import { resolveOAuthAcceptanceConcurrency, resolveOAuthAcceptanceSelection } from './helpers/oauthLunaLaunch'
 import { navigationPosteriorRequirements, readNavigationPosteriorPlan, type NavigationPosteriorMatch as Match } from './helpers/navigationPosteriorPlan'
+import { installLimitedCreationObservation, captureLimitedCreationObservation } from './helpers/limitedCreationObservation20261110'
 
 // Explicitly selected real creation/repair, then zero-model observation.
 // Only the product assistant authors the work. A posterior plan contains real
@@ -25,7 +26,7 @@ export const navigationCreationBusinessBrief = '请完成三页中文互动课�
   + '第3页“我的建议”：帮助学生结合径流、预算、校园实际用途做出建议，说明草地在本例中径流更少但不能代替所有通行路面，透水砖成本更高但适合步行通行；给一个可输入的“我的建议”文本区供课堂记录，不把某个方案宣称为普遍最优。\n'
   + '所有数据均为虚构教学样例，明确标注，不能包装成真实工程测算。只完成这三页，不生成图片、不联网取材，不调用本机外部Agent或本服务之外的模型。完成可交付版本，保存为“雨水去哪儿.glx”，并交付同版自包含离线HTML“雨水去哪儿.html”。'
 
-type CreationCase = { prompt: string; outputName: string; htmlName: string; expectedRootCount: number }
+type CreationCase = { prompt: string; outputName: string; htmlName: string; expectedRootCount: number; requireHtml?: boolean }
 const defaultCreationCase: CreationCase = { prompt: navigationCreationBusinessBrief, outputName, htmlName, expectedRootCount: 3 }
 function readCreationCase(value: unknown): CreationCase {
   const input = value as Partial<CreationCase> | null
@@ -35,7 +36,9 @@ function readCreationCase(value: unknown): CreationCase {
     || !Number.isSafeInteger(input.expectedRootCount) || input.expectedRootCount! < 1) {
     throw new Error('Creation case requires a business prompt, simple .glx/.html filenames and a positive expectedRootCount')
   }
-  return { prompt: input.prompt, outputName: input.outputName, htmlName: input.htmlName, expectedRootCount: input.expectedRootCount! }
+  if (input.requireHtml !== undefined && typeof input.requireHtml !== 'boolean') throw new Error('requireHtml must be a boolean')
+  return { prompt: input.prompt, outputName: input.outputName, htmlName: input.htmlName, expectedRootCount: input.expectedRootCount!,
+    ...(input.requireHtml !== undefined ? { requireHtml: input.requireHtml } : {}) }
 }
 const json = (filename: string, value: unknown) => writeFileSync(filename, JSON.stringify(value, null, 2) + '\n', 'utf8')
 const sha = (value: string | Uint8Array) => createHash('sha256').update(value).digest('hex')
@@ -222,6 +225,7 @@ test('Creation navigation 20261109: actual work and authored export path', async
     facts.modelTotals = { requests: facts.runs.reduce((sum: number, run: any) => sum + run.requests.length, 0),
       tools: facts.runs.reduce((sum: number, run: any) => sum + run.tools.length, 0),
       actualModels: [...new Set(facts.runs.flatMap((run: any) => run.requests.map((request: any) => request.actualModel).filter(Boolean)))] }
+    await captureLimitedCreationObservation(app, facts, directory)
     persist()
   }
   const open = async () => {
@@ -271,6 +275,7 @@ test('Creation navigation 20261109: actual work and authored export path', async
     if (expectedBuild) expect(facts.runtime.buildInfo.buildId).toBe(expectedBuild)
     await chooseM20Workspace(app!, page!, workspace)
     if (model) {
+      await installLimitedCreationObservation(app!)
       facts.modelConfiguration = await configureActualOfficeModel(page!, selection.effort, selection.model)
       if (nativeConcurrency !== 'owner') expect(facts.modelConfiguration.nativeConcurrencyLimit).toBe(nativeConcurrency)
       await page!.evaluate(() => { (window as any).__navigationEvents = []
@@ -378,8 +383,10 @@ test('Creation navigation 20261109: actual work and authored export path', async
       observedCompletedAt: Date.now(), wallMs: saveReceipt.time - saveStartedAt, persistenceWallMs: saveReceipt.time - saveStart.time,
       completionBasis: 'matching owner-issued saving/saved receipt, settled session and actual published fileVersion',
       saveId: saveReceipt.saveId, receipt: saveReceipt, sha256: sha(savedBytes), archiveMembers: archiveMembers(savedBytes) }
-    expect(existsSync(html), 'Actual model delivered requested HTML; observer never exports or rewrites it').toBe(true)
-    facts.exportedHtml = { path: html, bytes: readFileSync(html).length, sha256: sha(readFileSync(html)) }
+    if (creationCase.requireHtml !== false) {
+      expect(existsSync(html), 'Actual model delivered requested HTML; observer never exports or rewrites it').toBe(true)
+      facts.exportedHtml = { path: html, bytes: readFileSync(html).length, sha256: sha(readFileSync(html)) }
+    }
     await capture(); collecting = false
     facts.phases.save = facts.saved; persist()
     await closeM20(app!); app = undefined
@@ -392,6 +399,16 @@ test('Creation navigation 20261109: actual work and authored export path', async
     expect(cold.project).toEqual(saved.project); expect(resources(cold.resources)).toEqual(resources(saved.resources))
     expect(cold.dirty).toBe(false); await shot(editor(), 'cold-editor-entry')
     facts.cold = { documentId: coldId, revision: cold.revision, privateSessionOffline: true, checkedAt: Date.now() }
+    if (creationCase.requireHtml === false) {
+      const finalBytes = readFileSync(filename)
+      facts.finalDiskIntegrity = { savedSha256: facts.saved.sha256, currentSha256: sha(finalBytes),
+        savedMembers: facts.saved.archiveMembers, currentMembers: archiveMembers(finalBytes) }
+      expect(facts.finalDiskIntegrity.currentMembers).toEqual(facts.saved.archiveMembers)
+      facts.status = 'saved-cold-observed-manual-review-pending'
+      facts.phases.posterior = { coldStartedAt: posteriorStartedAt, finishedAt: Date.now(), modelCalls: 0,
+        boundary: 'This case requests GLX only; no export was authored by the observer.' }
+      persist(); return
+    }
     const pageErrors: string[] = []
     const opened = app!.waitForEvent('window').then(window => {
       window.on('pageerror', error => pageErrors.push(error.message))

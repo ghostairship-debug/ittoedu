@@ -1,123 +1,82 @@
 // @vitest-environment node
 import { afterEach, expect, it, vi } from 'vitest'
-import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { CodexDelegationRunner, type CodexDelegationRequest, type CodexDelegationBoundaryPort } from '../../src/main/workbench/delegation/CodexDelegationRunner'
+import { CodexDelegationRunner, type CodexDelegationRequest } from '../../src/main/workbench/delegation/CodexDelegationRunner'
+import { createStdioAcpTransport } from '../../src/main/workbench/external/acp/AcpAgentSession'
+import { fakeAcpProgram } from '../fixtures/fakeAcpExecutable20261110'
 
 const cleanups: (() => Promise<void>)[] = []
 afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) await cleanup() })
 
-async function copyWith(script: string) {
-  const root = await mkdtemp(path.join(tmpdir(), 'g20-delegation-'))
+async function fixture() {
+  const root = await mkdtemp(path.join(tmpdir(), 'g20-delegation-acp-'))
   cleanups.push(() => rm(root, { recursive: true, force: true }))
-  const fixture = path.join(root, 'codex-fixture.cjs')
-  await writeFile(fixture, script)
-  return { root, fixture }
+  const executable = path.join(root, 'fake-acp.mjs'), audit = path.join(root, 'audit.jsonl')
+  await writeFile(executable, fakeAcpProgram)
+  return { root, executable, audit }
 }
-
-const request = (root: string): CodexDelegationRequest => ({
-  taskId: 'parent-child-1', goal: 'Create a checked test artifact', copyRoot: root, executablePath: process.execPath,
-  permission: 'workspace', expectedArtifacts: ['answer.txt'],
+const request = (root: string, goal = 'Create a checked test artifact'): CodexDelegationRequest => ({
+  taskId: 'parent-child-1', goal, copyRoot: root, permission: 'workspace', expectedArtifacts: ['answer.txt'],
 })
-const ready = async () => ({ ready: true, reason: 'fixture', version: 'codex-cli fixture', account: 'ChatGPT' as const })
+const options = (value: Awaited<ReturnType<typeof fixture>>) => ({
+  discover: async () => ({ agents: [], launches: [{ id: 'codex' as const, command: process.execPath, args: [value.executable, value.audit] }] }),
+})
 
-function fixtureLaunch(script: string, observed?: string[][]) {
-  return (_file: string, args: readonly string[], options: Parameters<typeof spawn>[2]): ChildProcessWithoutNullStreams => {
-    observed?.push([...args])
-    return spawn(process.execPath, [script], { ...options, stdio: 'pipe' })
-  }
-}
-function fixtureBoundary(root: string, script: string, observed?: string[][]): CodexDelegationBoundaryPort {
-  const launch = fixtureLaunch(script, observed)
-  return { assertReady: async (copy, permission) => copy === root && permission === 'workspace',
-    launchRestricted: ({ executable, args, options }) => launch(executable, args, options),
-    stopRestricted: async child => { child.kill(); return false } }
-}
-
-it('returns a verified result only after a real artifact readback and caller verification', async () => {
-  const { root, fixture } = await copyWith(`
-    const fs = require('node:fs');
-    process.stdin.resume(); process.stdin.on('end', () => {
-      fs.writeFileSync('answer.txt', 'checked-result');
-      console.log(JSON.stringify({ type: 'thread.started', thread_id: 'external-thread' }));
-      console.log(JSON.stringify({ type: 'item.completed', item: { type: 'agent_message', text: 'Completed' } }));
-      console.log(JSON.stringify({ type: 'turn.completed' }));
-    });
-  `)
-  const args: string[][] = [], events: string[] = []
-  const runner = new CodexDelegationRunner({ boundary: fixtureBoundary(root, fixture, args), inspectCli: ready })
-  const result = await runner.run(request(root), { onEvent: event => events.push(event.kind),
-    verify: async input => ({ accepted: (await readFile(input.artifacts[0].path, 'utf8')) === 'checked-result', detail: '成果已回读' }) })
-  expect(result).toMatchObject({ status: 'verified', threadId: 'external-thread', exitCode: 0,
-    artifacts: [{ path: path.join(root, 'answer.txt'), bytes: 14 }], verification: { accepted: true } })
+it('uses the ACP receipt and real artifact readback for the old API without a fixed model or JSONL loop', async () => {
+  const f = await fixture(), events: string[] = []
+  const runner = new CodexDelegationRunner({ acpOptions: options(f) })
+  const result = await runner.run(request(f.root), { onEvent: event => events.push(event.kind),
+    verify: async input => ({ accepted: JSON.parse(await readFile(input.artifacts[0].path, 'utf8')).goal === request(f.root).goal, detail: '成果已回读' }) })
+  expect(result).toMatchObject({ status: 'verified', actualModel: 'fixture-small', verification: { accepted: true },
+    acpSession: { agentId: 'codex', phase: 'settled', stopReason: 'end_turn' } })
+  expect(result.configuredModel).toBeUndefined(); expect(result.configuredSpeed).toBeUndefined()
   expect(events).toContain('finished')
-  expect(args[0]).toContain('gpt-6-luna')
-  expect(args[0]).toContain('service_tier="priority"')
-  expect(args[0]).toContain('workspace-write')
-  expect(args[0]).toContain('--json')
-  expect(args[0]).toContain('--ephemeral')
-  expect(args[0]).toContain('--skip-git-repo-check')
-  expect(args[0]).not.toContain('--dangerously-bypass-approvals-and-sandbox')
+  const audit = await readFile(f.audit, 'utf8')
+  expect(audit).toContain('session/prompt'); expect(audit).not.toContain('gpt-6-luna')
 })
 
-it('does not launch without a verified boundary', async () => {
-  const { root } = await copyWith('')
-  const runner = new CodexDelegationRunner()
-  const result = await runner.run(request(root), { verify: vi.fn(async () => ({ accepted: true, detail: 'should not run' })) })
-  expect(result.status).toBe('unconfigured')
-  expect(result.reason).toContain('边界')
+it('refuses a former native executable instead of treating it as an ACP adapter or invoking the old loop', async () => {
+  const f = await fixture(), launch = vi.fn()
+  const runner = new CodexDelegationRunner({ acp: { run: launch } })
+  const result = await runner.run({ ...request(f.root), executablePath: process.execPath }, { verify: vi.fn() })
+  expect(result).toMatchObject({ status: 'unconfigured', externalChangesPossible: false })
+  expect(result.reason).toContain('ACP'); expect(launch).not.toHaveBeenCalled()
 })
 
-it('treats stop as unknown until the process tree is independently confirmed, and never verifies a late artifact', async () => {
-  const { root, fixture } = await copyWith(`
-    const fs = require('node:fs');
-    process.stdin.resume(); process.stdin.on('end', () => {
-      fs.writeFileSync('answer.txt', 'possibly-changed');
-      console.log(JSON.stringify({ type: 'thread.started', thread_id: 'stopped-thread' }));
-      setInterval(() => {}, 1000);
-    });
-  `)
-  const controller = new AbortController(), verify = vi.fn()
-  const runner = new CodexDelegationRunner({ boundary: fixtureBoundary(root, fixture), inspectCli: ready })
-  const result = await runner.run(request(root),
-    { signal: controller.signal, onEvent: event => { if (event.kind === 'started') controller.abort() }, verify })
-  expect(result.status).toBe('unknown')
-  expect(result.externalChangesPossible).toBe(true)
+it('keeps cancellation unknown if owned-process cleanup cannot be confirmed and never verifies a late artifact', async () => {
+  const f = await fixture(), controller = new AbortController(), verify = vi.fn()
+  const runner = new CodexDelegationRunner({ acpOptions: { ...options(f),
+    createTransport: (launch, cwd) => {
+      const transport = createStdioAcpTransport({ command: launch.command, args: launch.args, cwd })
+      return { ...transport, close: async () => { await transport.close(); throw new Error('fixture process-tree cleanup unconfirmed') } }
+    },
+  } })
+  const result = await runner.run(request(f.root, 'wait-for-cancel'), {
+    signal: controller.signal, onEvent: event => { if (event.kind === 'started') controller.abort() }, verify,
+  })
+  expect(result).toMatchObject({ status: 'unknown', externalChangesPossible: true })
   expect(verify).not.toHaveBeenCalled()
 })
 
-it('keeps failed CLI output and out-of-root artifacts from becoming successful delegation', async () => {
-  const { root, fixture } = await copyWith(`
-    process.stdin.resume(); process.stdin.on('end', () => {
-      console.log(JSON.stringify({ type: 'turn.failed' })); process.exitCode = 2;
-    });
-  `)
-  const verify = vi.fn()
-  const runner = new CodexDelegationRunner({ boundary: fixtureBoundary(root, fixture), inspectCli: ready })
-  const failed = await runner.run(request(root), { verify })
-  expect(failed.status).toBe('failed')
+it('keeps refused turns, rejected verification and outside artifacts from becoming successful delegation', async () => {
+  const f = await fixture(), verify = vi.fn(async () => ({ accepted: false, detail: 'actual candidate rejected' }))
+  const runner = new CodexDelegationRunner({ acpOptions: options(f) })
+  expect(await runner.run(request(f.root, 'refusal'), { verify })).toMatchObject({ status: 'failed' })
   expect(verify).not.toHaveBeenCalled()
-  const escaped = await runner.run({ ...request(root), expectedArtifacts: ['../other.txt'] }, { verify })
+  expect(await runner.run(request(f.root), { verify })).toMatchObject({ status: 'failed', reason: 'actual candidate rejected' })
+  const escaped = await runner.run({ ...request(f.root), expectedArtifacts: ['../other.txt'] }, { verify })
   expect(escaped.status).toBe('unconfigured')
-  expect(escaped.reason).toContain('超出')
-  expect(verify).not.toHaveBeenCalled()
+  expect(verify).toHaveBeenCalledTimes(1)
 })
 
-it('keeps useful work alive after more than 32 MiB of legitimate stdout and stderr', async () => {
-  const { root, fixture } = await copyWith(`
-    const fs=require('node:fs'),{once}=require('node:events');
-    process.stdin.resume();process.stdin.on('end',async()=>{
-      const line=JSON.stringify({type:'diagnostic',text:'x'.repeat(1024*1024)})+String.fromCharCode(10);
-      for(let i=0;i<36;i++){if(!process.stdout.write(line))await once(process.stdout,'drain');if(!process.stderr.write('y'.repeat(1024*1024)))await once(process.stderr,'drain');}
-      fs.writeFileSync('answer.txt','preserved');console.log(JSON.stringify({type:'turn.completed'}));
-    });
-  `)
-  const runner = new CodexDelegationRunner({ boundary: fixtureBoundary(root, fixture), inspectCli: ready })
-  const result = await runner.run(request(root), { verify: async input => ({ accepted: (await readFile(input.artifacts[0].path, 'utf8')) === 'preserved', detail: 'large output retained' }) })
-  if (result.diagnosticFile) cleanups.push(() => rm(path.dirname(result.diagnosticFile!), { recursive: true, force: true }))
+it('keeps ACP output alive after more than 32 MiB of legitimate stdout and stderr', async () => {
+  const f = await fixture(), runner = new CodexDelegationRunner({ acpOptions: options(f) })
+  const result = await runner.run(request(f.root, 'large-output'), {
+    verify: async input => ({ accepted: JSON.parse(await readFile(input.artifacts[0].path, 'utf8')).goal === 'large-output', detail: 'large output preserved' }),
+  })
   expect(result.status).toBe('verified')
-  expect(result.diagnosticFile).toBeTruthy()
-  await expect((await import('node:fs/promises')).stat(result.diagnosticFile!).then(stat => stat.size)).resolves.toBeGreaterThan(32 * 1024 * 1024)
-})
+  expect(result.diagnostic?.length).toBe(4000)
+  expect(result.diagnostic).toBe('y'.repeat(4000))
+}, 15_000)

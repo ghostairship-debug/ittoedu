@@ -46,6 +46,7 @@ import { SpeechMediaJobAdapter } from './media/SpeechMediaJobAdapter'
 import { WindowsSpeechSynthesizer } from './media/WindowsSpeechSynthesizer'
 import { freezeSpeechSelection, speechConnectionCapability } from './speechSelection'
 import { DelegationJobService } from './delegation/DelegationJobService'
+import { AcpDelegationRunner } from './delegation/AcpDelegationRunner'
 import { ReadonlyTaskRunner } from './delegation/ReadonlyTaskRunner'
 import { NativeTaskRunner, type NativeExecutionEnginePort } from './delegation/NativeTaskRunner'
 import { freezeTaskInputs, freezeComputeInputs } from './delegation/freezeTaskInputs'
@@ -253,15 +254,29 @@ export function installWorkbenchToolServices(context: { getMainWindow(): Browser
     'chatgpt-responses': new ChatGPTResponsesProvider({ credentialResolver: resolveOAuthCredential }),
   })
   const parentRuns = new ExecutionRunStore(path.join(directory, 'runs'))
+  const acpRunner = new AcpDelegationRunner({ runtimeDirectory: path.join(directory, 'acp'),
+    createBinding: async (request, signal, hooks) => {
+      signal?.throwIfAborted()
+      let parent = await (nativeExecutionEngine?.read(request.runId) ?? parentRuns.read(request.runId))
+      if (!parent) throw new Error('ACP worker 的父运行不存在；未使用当前会话代替')
+      const seen = new Set<string>()
+      while (parent.delegatedBy) {
+        if (seen.has(parent.runId)) throw new Error('ACP worker 父运行来源形成循环')
+        seen.add(parent.runId)
+        parent = await (nativeExecutionEngine?.read(parent.delegatedBy.runId) ?? parentRuns.read(parent.delegatedBy.runId))
+        if (!parent) throw new Error('ACP worker 的原产品会话来源缺失')
+      }
+      signal?.throwIfAborted()
+      return (await import('./external/externalDesktopService.js')).createAcpWorkerDomainBinding(request,
+        { conversationId: parent.input.conversationId, signal, onDomainRun: hooks?.onDomainRun })
+    } })
   const delegation = new DelegationJobService({ directory: path.join(directory, 'delegation', 'jobs'),
+    acpRunner,
     copyRootBase: path.join(directory, 'delegation', 'copies'), readonlyRunner: new ReadonlyTaskRunner({ provider: readonlyProvider,
       parentSelection: async runId => (await parentRuns.read(runId))?.input.selection ?? null }),
     nativeRunner: new NativeTaskRunner({ engine: () => nativeExecutionEngine,
       resolveSelection: (model, inherited) => executionSettingsStore().then(store => store.captureDelegationSelection(model, inherited)) }) })
   delegationService = delegation
-  // The installed Codex CLI rejected both real command and patch writes. An operator must
-  // verify an actual authorized copy write before enabling product-paid delegation.
-  const delegationWriteVerified = process.env.GUOLING_CODEX_DELEGATION_WRITE_VERIFIED === '1'
   const jobs = new HostJobService({ images, compute, delegation })
   const search = createSearchRouter({ provider: readonlyProvider, credential: apiCredential, observeCapability: (selection, status, actualModel) => executionSettingsStore().then(store => store.recordNativeSearchCapability(selection, status, actualModel)) })
   const webOptions: WebResearchOptions = { searchProvider: search }
@@ -537,6 +552,11 @@ export function installWorkbenchToolServices(context: { getMainWindow(): Browser
         if (!signal || signal.aborted) throw new Error('观察任务已停止')
         return observations.observe({ ...input, signal })
       },
+      observeFrozen: input => {
+        const signal = deliverySignals.get(input.runId)?.signal
+        if (!signal || signal.aborted) throw new Error('观察任务已停止')
+        return observations.observeFrozen({ ...input, signal: input.signal ? AbortSignal.any([signal, input.signal]) : signal })
+      },
       readResource: input => {
         if (!deliverySignals.has(input.runId)) throw new Error('观察任务已停止')
         return observations.readResource(input)
@@ -549,9 +569,10 @@ export function installWorkbenchToolServices(context: { getMainWindow(): Browser
       localAvailability: () => delegation.localAvailability(),
       nativeAvailable: () => delegation.nativeAvailable(),
       models: () => executionSettingsStore().then(store => store.availableDelegationModels()),
-      availability: () => ({ ready: delegationWriteVerified,
-        reason: delegationWriteVerified ? 'Codex Luna Fast 委派连接已显式验证可写'
-          : '当前 Codex 委派写入被执行器策略阻断；本次未启动收费模型请求' }),
+      availability: () => delegation.acpAvailability({ kind: 'acp', agentId: 'codex' }),
+      acpAvailability: executor => delegation.acpAvailability(executor),
+      startAcp: input => delegation.startAcp(input),
+      startSnapshot: input => delegation.startSnapshot(input),
       startManaged: input => delegation.startManaged(input),
       prepareLocal: input => delegation.prepareLocal(input),
       authorizeLocal: input => delegation.authorizeLocal(input),

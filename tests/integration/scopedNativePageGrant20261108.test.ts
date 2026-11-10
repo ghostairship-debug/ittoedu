@@ -6,6 +6,7 @@ import { WEB_DEFINITION } from '../../src/components/web/data'
 import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
 import { DocumentRegistry } from '../../src/core/documents/DocumentRegistry'
 import { CourseV10Driver } from '../../src/core/drivers/CourseV10Driver'
+import { MarkdownDriver } from '../../src/core/drivers/MarkdownDriver'
 import { componentProjectFiles, type ComponentProjectSnapshot } from '../../src/core/projectFiles/componentPlatform'
 import { DocumentToolGateway } from '../../src/core/tools/DocumentToolGateway'
 import { prepareImageResource } from '../../src/main/workbench/admittedImageResource'
@@ -49,13 +50,13 @@ async function fixture() {
     persistence: { async append() { await beforeAppend?.() }, async save() { throw new Error('No disk save requested') } } })
   const session = await registry.create({ kind: 'course-v10', project, resources: { assets: {}, components: {} } }, 'shared.glx')
   const gateway = new DocumentToolGateway(registry, [driver], randomUUID, { prepareImage: prepareImageResource,
-    services: { async beginRun(grant) { await beforeBegin?.(grant) }, async stopRun(runId) { await beforeStop?.(runId) } },
+    services: { async beginRun(grant) { await beforeBegin?.(grant) }, stopRun(runId) { return beforeStop?.(runId) } },
     componentContent: { async source() { throw new Error('No external source requested') },
       async apply() { throw new Error('Use the canonical Session writer') } } })
   const runs = new Set<string>()
-  const begin = async (runId: string, writable: readonly ToolTarget[] = [{ kind: 'document' }]) => {
+  const begin = async (runId: string, writable: readonly ToolTarget[] = [{ kind: 'document' }], holdHumanEditing = false) => {
     runs.add(runId)
-    await gateway.beginRun({ runId, actor: 'agent', documents: [{ documentId: session.documentId, writable }] })
+    await gateway.beginRun({ runId, actor: 'agent', documents: [{ documentId: session.documentId, writable }], ...(holdHumanEditing ? { holdHumanEditing } : {}) })
   }
   const snapshot = () => session.read() as ComponentProjectSnapshot
   const call = (runId: string, name: string, input: Record<string, unknown>, callId: string = randomUUID()) =>
@@ -71,7 +72,8 @@ async function fixture() {
   const child = async (runId: string, delegatedDocument: NativeDocumentGrant, parent = 'parent') => {
     runs.add(runId)
     await gateway.beginRun({ runId, actor: 'agent', delegatedBy: { runId: parent, jobId: 'job-' + runId }, delegatedDocument,
-      documents: [{ documentId: session.documentId, writable: [delegatedDocument.target], selection: [delegatedDocument.target] }] })
+      documents: [{ documentId: session.documentId, writable: delegatedDocument.targets ?? [delegatedDocument.target],
+        selection: delegatedDocument.targets ?? [delegatedDocument.target] }] })
   }
   const pageHandle = (runId: string, surfaceId = first.id) => gateway.issueTarget(runId, session.documentId, { kind: 'course-surface', surfaceId })
   const objectHandle = (runId: string, instanceId = 'a', surfaceId = first.id) =>
@@ -84,6 +86,107 @@ async function fixture() {
     delayBegin(work?: (grant: ToolRunGrant) => Promise<void>) { beforeBegin = work },
     delayStop(work?: (runId: string) => Promise<void>) { beforeStop = work } }
 }
+
+it('admits disjoint independent generation roots and rejects an overlapping async start before either owner becomes mutually blocked', async () => {
+  const h = await fixture(), first = { kind: 'course-surface' as const, surfaceId: h.surfaceId }, second = { ...first, surfaceId: 'page-b' }
+  const entered = gate(), release = gate()
+  h.delayBegin(async grant => { if (grant.runId === 'slow-root') { entered.release(); await release.promise } })
+  const slow = h.begin('slow-root', [first], true)
+  const refused = expect(slow).rejects.toMatchObject({ code: 'write-scope-busy' })
+  await entered.promise
+  await h.begin('winning-root', [first], true)
+  await h.begin('disjoint-root', [second], true)
+  release.release(); await refused
+  expect(h.gateway.runtimeCounts('slow-root').activeRuns).toBe(0)
+  applied(await h.call('winning-root', 'object.update', { target: await h.objectHandle('winning-root'), properties: { label: 'First owner' } }))
+  applied(await h.call('disjoint-root', 'object.update', { target: await h.objectHandle('disjoint-root', 'b1', 'page-b'), properties: { label: 'Disjoint owner' } }))
+  await expect(h.begin('whole-root', [{ kind: 'document' }], true)).rejects.toMatchObject({ code: 'write-scope-busy' })
+  await h.gateway.stop('winning-root')
+  await h.begin('next-root', [first], true)
+  applied(await h.call('next-root', 'object.update', { target: await h.objectHandle('next-root'), properties: { label: 'Next owner' } }))
+  expect(h.snapshot().humanEditingBlocked).toBe(true)
+})
+
+it('rejects partially intersecting generation ranges while adjacent exact ranges remain independently writable', async () => {
+  const driver = new MarkdownDriver()
+  const registry = new DocumentRegistry({ drivers: [driver], createId: randomUUID, bindingKey: binding => binding.path,
+    persistence: { async append() {}, async save() { throw new Error('No save requested') } } })
+  const session = await registry.create({ kind: 'markdown', source: 'abcdefghijklmnop', resources: { assets: {}, components: {} } }, 'ranges.md')
+  const gateway = new DocumentToolGateway(registry, [driver], randomUUID), runs: string[] = []
+  cleanups.push(async () => { await Promise.allSettled(runs.map(runId => gateway.stop(runId))) })
+  const range = (from: number, to: number): ToolTarget => ({ kind: 'markdown-range', from, to })
+  const begin = async (runId: string, target: ToolTarget) => { runs.push(runId); await gateway.beginRun({ runId, actor: 'agent',
+    holdHumanEditing: true, documents: [{ documentId: session.documentId, writable: [target] }] }) }
+  await begin('range-left', range(0, 8))
+  await expect(begin('partial-overlap', range(4, 12))).rejects.toMatchObject({ code: 'write-scope-busy' })
+  await expect(begin('selection-overlap', { kind: 'text-selection', fragments: [{ target: { kind: 'markdown-range', from: 6, to: 10 } }] }))
+    .rejects.toMatchObject({ code: 'write-scope-busy' })
+  await begin('range-right', range(8, 16))
+  for (const [runId, target, content] of [['range-left', range(0, 8), 'ABCDEFGH'], ['range-right', range(8, 16), 'IJKLMNOP']] as const)
+    applied(await gateway.execute(runId, randomUUID(), { name: 'text.replace', input: {
+      target: await gateway.issueTarget(runId, session.documentId, target), content } }))
+  expect(session.read().model).toMatchObject({ kind: 'markdown', source: 'ABCDEFGHIJKLMNOP' })
+})
+
+it('groups exact pages, rejects an overlapping producer and releases ownership after that child settles', async () => {
+  const h = await fixture(), paths = [h.pagePath(), h.pagePath('page-b')]
+  for (const path of paths) expect(await h.call('parent', 'project.read', { path })).toMatchObject({ kind: 'read' })
+  const grouped = await h.gateway.prepareNativeDocument('parent', { path: paths[0]!, paths })
+  expect(grouped.targets).toEqual([{ kind: 'course-surface', surfaceId: h.surfaceId }, { kind: 'course-surface', surfaceId: 'page-b' }])
+  await h.child('grouped', grouped)
+  applied(await h.call('grouped', 'object.update', { target: await h.objectHandle('grouped', 'b1', 'page-b'), properties: { label: 'Grouped second page' } }))
+  await expect(h.child('overlap', grouped)).rejects.toMatchObject({ code: 'write-scope-busy' })
+  denied(await h.call('parent', 'object.update', { target: await h.objectHandle('parent'), properties: { label: 'Concurrent overwrite' } }))
+  await h.gateway.stop('grouped')
+  applied(await h.call('parent', 'object.update', { target: await h.objectHandle('parent'), properties: { label: 'Parent after settlement' } }))
+  expect(h.snapshot().model.project.instances.b1!.name).toBe('Grouped second page')
+})
+
+it('projects the live generation grant into Session and UI state, blocks human history writes and unlocks only after cleanup', async () => {
+  const h = await fixture(), events: boolean[] = []
+  const unwatch = h.session.subscribe(event => {
+    if (event.type === 'state') events.push(event.head.humanEditingBlocked === true)
+  })
+  await h.gateway.beginRun({ runId: 'generation', actor: 'agent', holdHumanEditing: true,
+    documents: [{ documentId: h.session.documentId, writable: [{ kind: 'document' }] }] })
+  expect(h.snapshot().humanEditingBlocked).toBe(true)
+  const human = (id: string) => { const current = h.snapshot(); return h.session.execute({ documentId: current.documentId,
+    epoch: current.epoch, baseRevision: current.revision, operationId: id, actor: 'human', mutation: { type: 'undo' } }) }
+  const before = h.snapshot()
+  expect(await human('human-during-generation')).toMatchObject({ status: 'denied', code: 'generation-in-progress', applied: false })
+  expect(h.snapshot().revision).toBe(before.revision)
+  applied(await h.call('generation', 'object.update', { target: await h.objectHandle('generation'), properties: { label: 'Agent production' } }))
+  const cleanup = gate()
+  h.delayStop(async id => { if (id === 'generation') await cleanup.promise })
+  const stopping = h.gateway.stop('generation')
+  await Promise.resolve()
+  expect(h.snapshot().humanEditingBlocked).toBe(true)
+  expect(await human('human-before-settlement')).toMatchObject({ code: 'generation-in-progress' })
+  cleanup.release(); await stopping
+  expect(h.snapshot().humanEditingBlocked).toBe(false)
+  expect(await human('human-after-settlement')).toMatchObject({ status: 'applied' })
+  expect(events).toContain(true); expect(events.at(-1)).toBe(false)
+  unwatch()
+})
+
+it('retains the human guard through a pending Session barrier even when host cleanup rejects early', async () => {
+  const h = await fixture()
+  await h.begin('failing-cleanup', [{ kind: 'document' }], true)
+  const target = await h.objectHandle('failing-cleanup'), entered = gate(), release = gate()
+  h.delayAppend(async () => { entered.release(); await release.promise })
+  const writing = h.call('failing-cleanup', 'object.update', { target, properties: { label: 'Already accepted write' } })
+  await entered.promise
+  h.delayStop(() => { throw new Error('fixture host cleanup failed') })
+  let done = false
+  const stopping = h.gateway.stop('failing-cleanup')
+  const refused = expect(stopping).rejects.toThrow('fixture host cleanup failed')
+  void stopping.finally(() => { done = true }).catch(() => {})
+  await new Promise(resolve => setTimeout(resolve, 0))
+  expect(done).toBe(false)
+  expect(h.snapshot().humanEditingBlocked).toBe(true)
+  release.release(); await writing; await refused
+  expect(h.snapshot().humanEditingBlocked).toBe(false)
+})
 
 it('writes a derived page in the same Session, adds native definitions/assets and merges independent page writes without changing human fields', async () => {
   const h = await fixture(), grant = await h.derive()
@@ -148,13 +251,18 @@ it('does not promote an object/region/read-only parent into page authority and r
 })
 
 it('synchronously revokes active and starting descendants during slow cleanup while an unrelated same-document writer stays authorized', async () => {
-  const h = await fixture(), grant = await h.derive(); await h.child('child', grant)
+  const h = await fixture(), independent = await h.objectHandle('independent', 'b2', 'page-b')
+  const paths = [h.pagePath(), h.pagePath('page-b')]
+  for (const path of paths) await h.call('parent', 'project.read', { path })
+  const grant = await h.gateway.prepareNativeDocument('parent', { path: paths[0]!, paths }); await h.child('child', grant)
   const grandGrant = await h.derive('child'); await h.child('grandchild', grandGrant, 'child')
-  const target = await h.objectHandle('child'), independent = await h.objectHandle('independent', 'b2', 'page-b')
+  const target = await h.objectHandle('child')
+  await h.call('child', 'project.read', { path: paths[1] })
+  const startingGrant = await h.gateway.prepareNativeDocument('child', { path: paths[1]! })
   const grandTarget = await h.objectHandle('grandchild')
   const preparing = gate(), releaseBegin = gate(), releaseCleanup = gate()
   h.delayBegin(async input => { if (input.runId === 'starting-child') { preparing.release(); await releaseBegin.promise } })
-  const starting = h.child('starting-child', grandGrant, 'child')
+  const starting = h.child('starting-child', startingGrant, 'child')
   const startingRejected = expect(starting).rejects.toMatchObject({ code: 'run-stopped' })
   await preparing.promise
   h.delayStop(async runId => { if (runId === 'parent') await releaseCleanup.promise })

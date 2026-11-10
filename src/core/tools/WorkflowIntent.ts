@@ -2,8 +2,13 @@ import { z } from 'zod'
 import { documentDigest } from '../documents/documentDigest'
 import { taskCapabilitySelectionSchema } from '../../shared/workbench/taskCapabilities'
 import type { WorkflowDefinition, WorkflowNode, WorkflowProductContract } from '../../shared/workbench/workflow'
+import type { AcpWorkerExecutor } from '../../shared/workbench/acp'
 
 const text = z.string().trim().min(1)
+export const workflowWorkerExecutorSchema = z.object({
+  kind: z.literal('acp'), agentId: z.enum(['codex', 'claude', 'opencode']),
+  modelId: text.optional(), effort: text.optional(), configuration: z.record(text, z.union([z.string(), z.boolean()])).optional(),
+}).strict() satisfies z.ZodType<AcpWorkerExecutor>
 const relativePath = text.refine(value => !/^(?:[a-z]:|[\\/])/i.test(value)
   && !value.replace(/\\/g, '/').split('/').some(part => !part || part === '.' || part === '..')
   && !value.includes(':') && !value.includes('\0'), 'Use an explicit relative output file without traversal')
@@ -30,6 +35,7 @@ export const workflowPlanSchema = z.object({
     check: z.object({ name: text, input: z.json() }).strict().optional()
       .describe('Optional existing deterministic tool call after delivery; reusable procedures should supply this.'),
     ...taskCapabilitySelectionSchema.shape,
+    executor: workflowWorkerExecutorSchema.optional().describe('Explicit configured ACP executor; omit to use the native child runner. No automatic provider fallback.'),
   }).strict()).min(1),
 }).strict()
 export type WorkflowPlan = z.infer<typeof workflowPlanSchema>
@@ -85,6 +91,7 @@ export function compileWorkflowPlan(raw: WorkflowPlan, previous?: WorkflowDefini
       ...(needs.length ? { needs } : {}), ...(plan.shared ? { shared: plan.shared } : {}),
       ...(task.capabilityProfile ? { capabilityProfile: task.capabilityProfile } : {}),
       ...(task.skills ? { skills: task.skills } : {}),
+      ...(task.executor ? { executor: task.executor } : {}),
       delegation: { ...(product ? { delivery: 'files', outputs: [product.file] } : { delivery: 'text' }), sources: materials },
       ...(product ? { product } : {}),
     })

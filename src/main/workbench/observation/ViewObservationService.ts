@@ -20,6 +20,17 @@ export interface ViewObservationServiceOptions {
     projectId: string; viewport?: ObservationViewport; signal?: AbortSignal }): Promise<ObservationResult>
 }
 
+export interface FrozenViewObservationInput {
+  runId: string
+  requestId: string
+  /** The same host-captured source bytes that produced this candidate's scope version. */
+  snapshot: ViewObservationSnapshot
+  locationId: string
+  stateId?: string | null
+  viewport?: ObservationViewport
+  signal?: AbortSignal
+}
+
 function assertFresh(snapshot: DocumentSnapshot, identity: ViewObservationIdentity, projectId: string): asserts snapshot is ViewObservationSnapshot {
   if (!observationSnapshotMatches(snapshot, identity, projectId)) throw new Error('观察目标已改变，请重新读取页面目标')
 }
@@ -27,8 +38,62 @@ function assertFresh(snapshot: DocumentSnapshot, identity: ViewObservationIdenti
 /** Validates both sides of capture, so a late frame cannot be assigned to a new revision. */
 export class ViewObservationService implements ObservationServicePort {
   private readonly stopped = new Set<string>()
+  private readonly frozenCaptures = new Map<string, Set<{ controller: AbortController; settled: Promise<void> }>>()
   constructor(private readonly options: ViewObservationServiceOptions) {}
-  async stopRun(runId: string): Promise<void> { this.stopped.add(runId); await this.options.images.clearRun(runId) }
+  async stopRun(runId: string): Promise<void> {
+    this.stopped.add(runId)
+    const captures = [...this.frozenCaptures.get(runId) ?? []]
+    for (const capture of captures) capture.controller.abort('run-stopped')
+    await Promise.allSettled(captures.map(capture => capture.settled))
+    await this.options.images.clearRun(runId)
+  }
+
+  /** A checker observes its immutable candidate in a one-use hidden Player.
+   * It never selects/replaces this run's interactive preview, and an unrelated
+   * document revision cannot rewrite or invalidate these historical pixels. */
+  async observeFrozen(input: FrozenViewObservationInput): Promise<ObservationResult> {
+    if (!input.runId || !input.requestId || input.signal?.aborted || this.stopped.has(input.runId)) throw new Error('观察已取消')
+    const snapshot = structuredClone(input.snapshot)
+    const identity: ViewObservationIdentity = { documentId: snapshot.documentId, epoch: snapshot.epoch, revision: snapshot.revision,
+      locationId: input.locationId, ...(input.stateId === undefined ? {} : { stateId: input.stateId }) }
+    if (snapshot.model.kind !== 'course-v10' || !observationSnapshotMatches(snapshot, identity, snapshot.model.project.id))
+      throw new Error('冻结观察的来源、页面或展示状态身份无效')
+    const controller = new AbortController(), cancel = () => controller.abort(input.signal?.reason)
+    input.signal?.addEventListener('abort', cancel, { once: true })
+    if (input.signal?.aborted) cancel()
+    let settled!: () => void
+    const entry = { controller, settled: new Promise<void>(resolve => { settled = resolve }) }
+    let captures = this.frozenCaptures.get(input.runId)
+    if (!captures) { captures = new Set(); this.frozenCaptures.set(input.runId, captures) }
+    captures.add(entry)
+    let image: ObservationResult['image'] | undefined, delivered = false
+    const active = () => {
+      if (controller.signal.aborted || this.stopped.has(input.runId)) throw new Error('观察已取消')
+    }
+    try {
+      active()
+      const capture = await this.options.captureIsolated({ identity, snapshot, viewport: input.viewport, signal: controller.signal })
+      active()
+      if (!sameObservationIdentity(capture.identity, identity)) throw new Error('冻结捕获画面的身份与候选不一致')
+      image = await this.options.images.put(input.runId, capture.png, capture.width, capture.height)
+      active()
+      const result: ObservationResult = { source: 'isolated-published', identity,
+        coverage: { width: capture.width, height: capture.height, ...(input.viewport ? { viewport: input.viewport } : {}) },
+        structure: capture.structure, diagnostics: capture.diagnostics,
+        ...(capture.runtimeDiagnostics ? { runtimeDiagnostics: capture.runtimeDiagnostics } : {}),
+        ...(capture.navigation ? { navigation: capture.navigation } : {}), image }
+      delivered = true
+      return result
+    } finally {
+      input.signal?.removeEventListener('abort', cancel)
+      try { if (image && !delivered) await this.options.images.discard(input.runId, image.resourceId) }
+      finally {
+        captures.delete(entry)
+        if (!captures.size && this.frozenCaptures.get(input.runId) === captures) this.frozenCaptures.delete(input.runId)
+        settled()
+      }
+    }
+  }
 
   private async assertCurrent(identity: ViewObservationIdentity, projectId: string): Promise<void> {
     if (this.options.currentIdentity) {

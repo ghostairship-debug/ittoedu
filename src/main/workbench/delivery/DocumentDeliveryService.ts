@@ -82,8 +82,11 @@ export class DocumentDeliveryService implements DocumentDeliveryServicePort {
     }
     if (record.kind === 'save' && record.status !== 'completed' && record.status !== 'failed'
       && record.documentId && this.options.documents.lookupSave) {
-      const receipt = await this.options.documents.lookupSave(record.documentId, { runId: input.runId, operationId: input.operationId, requestDigest: input.requestDigest })
+      const receipt = await this.options.documents.lookupSave(record.documentId, { runId: input.runId, operationId: input.operationId, requestDigest: input.requestDigest,
+        ...(record.expectedDocument ? { expectedDocument: record.expectedDocument } : {}) })
       if (receipt) {
+        if (record.expectedDocument && (receipt.documentId !== record.expectedDocument.documentId || receipt.epoch !== record.expectedDocument.epoch
+          || receipt.savedRevision !== record.expectedDocument.revision)) throw new DocumentDeliveryOutcomeUnknown()
         await this.options.operations.patch(input.runId, input.operationId, { status: 'completed', receipt, path: receipt.path, fileVersion: receipt.fileVersion })
         return receipt
       }
@@ -105,7 +108,8 @@ export class DocumentDeliveryService implements DocumentDeliveryServicePort {
     if (known) return (await this.lookup(input)) as SaveReceipt
     this.options.signalForRun?.(input.runId)?.throwIfAborted()
     await this.started({ runId: input.runId, operationId: input.operationId, requestDigest: input.requestDigest, kind: 'save', status: 'started' })
-    await this.options.operations.patch(input.runId, input.operationId, { documentId: input.documentId })
+    const expectedDocument = { documentId: input.documentId, epoch: input.epoch, revision: input.baseRevision }
+    await this.options.operations.patch(input.runId, input.operationId, { documentId: input.documentId, expectedDocument })
     let before: DocumentSnapshot | undefined
     try {
       before = await this.options.documents.read(input.documentId)
@@ -120,10 +124,11 @@ export class DocumentDeliveryService implements DocumentDeliveryServicePort {
       if (justBefore.epoch !== before.epoch || justBefore.revision !== before.revision
         || documentDigest(justBefore.binding) !== documentDigest(before.binding)) throw new Error('保存准备期间文档或文件绑定已变化')
       const { snapshot, savedRevision, warnings = [] } = await this.options.documents.saveWithFact(input.documentId, filename,
-        { runId: input.runId, operationId: input.operationId, requestDigest: input.requestDigest }).catch(error => {
+        { runId: input.runId, operationId: input.operationId, requestDigest: input.requestDigest, expectedDocument }).catch(error => {
           throw error instanceof DocumentSaveFailure ? error : new DocumentDeliveryOutcomeUnknown(error)
         })
-      if (snapshot.binding.kind !== 'file') throw new DocumentDeliveryOutcomeUnknown()
+      if (snapshot.binding.kind !== 'file' || snapshot.documentId !== expectedDocument.documentId || snapshot.epoch !== expectedDocument.epoch
+        || savedRevision !== expectedDocument.revision) throw new DocumentDeliveryOutcomeUnknown()
       const receipt: SaveReceipt = { status: 'saved', path: snapshot.binding.path, documentId: snapshot.documentId, epoch: snapshot.epoch,
         savedRevision, currentRevision: snapshot.revision, fileVersion: snapshot.binding.version, dirty: snapshot.dirty,
         warnings: [...warnings, ...(snapshot.dirty ? ['保存期间又有新修改；当前文档仍未全部保存'] : [])] }

@@ -247,9 +247,13 @@ export function describeToolFamily(family: ToolFamily, allowedNames: readonly st
   return `${toolFamilyDescriptions[family]}。可用工具：${names.join('、')}。${collaboration}具体参数见已加载的工具定义，所需正文、Source与共享API可直接按实际路径读取。`
 }
 export function familyOfTool(name: string): ToolFamily | null { return toolRegistration(name)?.family ?? null }
-export type InitialToolProfile = TaskCapabilityProfile | 'text' | 'content-edit'
+export type InitialToolProfile = TaskCapabilityProfile | 'text' | 'content-edit' | 'glx-page'
 const glxFamilies = new Set<ToolFamily>(['content', 'layout', 'navigation', 'interaction', 'build'])
 const glxCatalogNames = new Set(['course.createFromHtml'])
+// Host-bound pages start with their current project paths, semantic edits and
+// preview. Specialized native parameters remain discoverable by exact name;
+// they are not repeated in every independent page worker's first request.
+const glxPageInitialTools = new Set(['project.list', 'project.read', 'project.apply', 'asset.search', 'asset.use'])
 /** Classification of registered capabilities, never of a user's words or of permission. */
 export function toolCapabilityProfile(name: string): TaskCapabilityProfile {
   const registration = toolRegistration(name)
@@ -272,6 +276,7 @@ export function visibleRunToolNames(allowed: readonly string[], loadedFamilies: 
     if (loadedNames.has(name) || registration.family && loadedFamilies.has(registration.family)) return true
     const capabilityProfile = toolCapabilityProfile(name)
     if (capabilityProfile === 'office') return profile === 'office'
+    if (capabilityProfile === 'glx' && profile === 'glx-page') return glxPageInitialTools.has(name)
     if (capabilityProfile === 'glx') return profile === 'glx'
       ? exposure === 'direct' || !registration.family && exposure !== 'deferred' : (profile === 'text' || profile === 'content-edit') && core.has(name)
     // Collaboration, search, compute and script owners stay available in every task profile.

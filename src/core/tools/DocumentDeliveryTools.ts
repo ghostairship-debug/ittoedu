@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import type { DocumentDeliveryServicePort, ExportReceipt, SaveReceipt } from '../../shared/workbench/toolPorts'
 import type { ToolResult } from '../../shared/workbench/tools'
+import type { DocumentSaveExpectedDocument } from '../../shared/workbench/documentSave'
 
 export const fileSaveInputSchema = z.object({
   target: z.string().min(1).max(200).describe('file.open/create 返回的 data.target 文档短句柄；不是文件路径、documentId 或正文 writableTarget。'),
@@ -31,6 +32,8 @@ export interface DocumentDeliveryToolContext {
   runId: string
   operationId: string
   requestDigest: string
+  /** Main-only version accepted by a Workflow delivery gate; never a model argument. */
+  expectedDocument?: DocumentSaveExpectedDocument
   resolveHandle(handle: string, access: 'write'): Promise<{ documentId: string; epoch: string; revision: number } | null>
   signal?: AbortSignal
 }
@@ -85,6 +88,9 @@ export async function executeDocumentDeliveryTool(
   context.signal?.throwIfAborted()
   const target = await context.resolveHandle(parsed.data.target, 'write')
   if (!target) return { kind: 'error', code: 'target-not-found', message: '目标文档不存在或没有写入授权' }
+  const expected = context.expectedDocument
+  if (expected && (name !== 'file.save' || target.documentId !== expected.documentId || target.epoch !== expected.epoch || target.revision !== expected.revision))
+    return { kind: 'error', code: 'save-version-changed', message: '文档已不是验收时确认的版本，未保存；请重新读取并确认后保存' }
   const delivery: TaskFinishDelivery = parsed.data
   return executeResolvedDocumentDelivery(service, context, target, name === 'document.export'
     ? { ...delivery, format: delivery.format ?? 'html-offline' } : delivery)

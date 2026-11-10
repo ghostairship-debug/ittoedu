@@ -26,6 +26,7 @@ import { McpProtocolError, ResidentMcpServer, type ResidentMcpCall, type Residen
 import type { ResidentMcpSettingsStore } from './ResidentMcpSettings'
 import type { ExecutionEventPendingState } from '../execution/ExecutionEventStore'
 import type { AcpHandoffReadInput } from '../../../shared/workbench/acp'
+import type { TaskCapabilitySelection } from '../../../shared/workbench/taskCapabilities'
 import { acpHandoffReadSchema } from './acp/AcpHandoffFacts'
 import { mcpObjectInputSchema } from './mcpObjectInputSchema'
 
@@ -60,6 +61,8 @@ export interface ExternalMcpServiceOptions {
   managedConversation?: {
     workspaceId: string
     conversationId: string
+    /** Host-owned worker scope; not an Agent-provided workspace switch or a sandbox claim. */
+    worker?: { cwd: string; taskId: string; parentRunId: string; jobId: string; capabilities?: TaskCapabilitySelection }
     linkRun(input: { runId: string; portId: string }): Promise<string>
     /** Already scoped to this product conversation; never accepts a caller-selected conversation ID. */
     readHandoff?(input: AcpHandoffReadInput): Promise<unknown>
@@ -351,10 +354,11 @@ export class ExternalMcpService implements ResidentMcpHandler {
   private async rebind(session: Session, workspaceId: string, permission: ExecutionPermissionMode, force = false): Promise<void> {
     const workspace = await this.options.conversations.readWorkspace(workspaceId)
     if (!workspace) throw new Error('工作空间不存在或已移除')
-    const root = await this.options.workspaceRoot(workspace.rootPath), runId = randomUUID(), previous = session.runId
+    const worker = this.options.managedConversation?.worker
+    const root = worker?.cwd ?? await this.options.workspaceRoot(workspace.rootPath), runId = randomUUID(), previous = session.runId
     if (previous) this.assertActive(session, previous, force)
     if (!force && session.workspaceId === workspaceId && session.workspaceRoot === root && session.permission === permission && previous) return
-    const ui = await this.options.uiState().catch(() => null)
+    const ui = worker ? null : await this.options.uiState().catch(() => null)
     // Foreground identities come only from trusted host/renderer state, never client-supplied paths.
     const boundDocumentIds = [...new Set([ui?.activeDocumentId, ui?.selection?.documentId].filter((id): id is string => !!id))]
     const boundPaths = Object.fromEntries(this.options.registry.list().filter(snapshot => boundDocumentIds.includes(snapshot.documentId)
@@ -363,10 +367,12 @@ export class ExternalMcpService implements ResidentMcpHandler {
     try {
       if (previous) await this.stopRun(previous)
       if (session.stopped || previous && !this.sessions.has(session.sessionId)) throw new Error('外部会话已停止')
-      await this.options.gateway.beginRun({ runId, actor: 'agent', documents: [], fileAccess: { permission, workspaceRoot: root, boundPaths } })
+      await this.options.gateway.beginRun({ runId, actor: 'agent', documents: [], fileAccess: { permission, workspaceRoot: root, boundPaths },
+        ...(worker ? { delegatedBy: { runId: worker.parentRunId, jobId: worker.jobId } } : {}) })
+      if (worker?.capabilities) this.options.gateway.setInitialToolProfile(runId, worker.capabilities.capabilityProfile ?? 'general', worker.capabilities)
       if (session.stopped || previous && !this.sessions.has(session.sessionId)) { await this.stopRun(runId); throw new Error('外部会话已停止') }
       session.conversation = undefined; session.conversationId = undefined
-      Object.assign(session, { runId, taskId: randomUUID(), workspaceId, workspaceRoot: root, permission,
+      Object.assign(session, { runId, taskId: worker?.taskId ?? randomUUID(), workspaceId, workspaceRoot: root, permission,
         workspaceName: workspaceName(root), listChanged: true, toolProfileFrozen: false, boundDocumentIds, children: new Map<string, ToolResult>() })
       this.lastWorkspaceId = workspaceId
     } catch (cause) {
@@ -701,6 +707,8 @@ export class ExternalMcpService implements ResidentMcpHandler {
         await this.options.gateway.authorizeLocalRun(runId, ticket, localIntent)
       }
       const artifact = tool.name === 'artifact.save' ? await this.options.gateway.preflightArtifactSave(runId, input) : undefined
+      if (this.options.managedConversation?.worker && scope.permission !== 'full' && artifact?.outsideWorkspace)
+        return failure('worker-scope-denied', 'ACP worker 成果超出当前工作副本，未申请扩大权限')
       if (artifact?.approvalRequired) {
         const reason = artifact.outsideWorkspace ? 'outside-workspace' : 'ask'
         if (!await this.options.confirm({ clientName: session.clientName, label: tool.label, reason, paths: [artifact.path] }))
@@ -740,6 +748,8 @@ export class ExternalMcpService implements ResidentMcpHandler {
     if (approve && (agentFileMutationNames as readonly string[]).includes(name)) {
       const preflight = await this.options.files.preflightMutation(context, name as AgentFileMutationName, input)
       this.assertActive(session, runId)
+      if (this.options.managedConversation?.worker && scope.permission !== 'full' && preflight.outside)
+        return failure('worker-scope-denied', 'ACP worker 写入超出当前工作副本，未申请扩大权限')
       const reason = scope.permission === 'ask' ? 'ask' : scope.permission === 'workspace' && preflight.outside ? 'outside-workspace' : null
       if (reason && !await this.options.confirm({ clientName: session.clientName, label: tool.label, reason, paths: preflight.paths }))
         return failure('approval-denied', '用户未批准此次修改，未执行。')
@@ -763,6 +773,8 @@ export class ExternalMcpService implements ResidentMcpHandler {
     }
     if (name === 'workspace.list') {
       serviceSchemas['workspace.list'].parse(raw)
+      if (this.options.managedConversation?.worker) return { current: scope.workspaceId,
+        workspaces: [{ workspaceId: scope.workspaceId, name: session.workspaceName, rootPath: scope.workspaceRoot, current: true }] }
       return { current: scope.workspaceId, workspaces: (await this.options.conversations.listWorkspaces()).map(workspace => ({
         workspaceId: workspace.workspaceId, name: workspaceName(workspace.rootPath), rootPath: workspace.rootPath, current: workspace.workspaceId === scope.workspaceId })) }
     }
@@ -784,12 +796,13 @@ export class ExternalMcpService implements ResidentMcpHandler {
   /** Read-only view of the user's foreground. Handles follow the same path rule as file.open in this session. */
   private async workbenchState(session: Session, scope: CallScope): Promise<unknown> {
     const { runId } = scope
-    const ui = await this.options.uiState().catch(() => null)
+    const worker = this.options.managedConversation?.worker
+    const ui = worker ? null : await this.options.uiState().catch(() => null)
     this.assertActive(session, runId)
     const writableFor = (filePath?: string) => scope.permission !== 'read-only'
       && (scope.permission === 'full' || !filePath || isInsideRoot(scope.workspaceRoot, filePath))
     const normalize = (value: string) => process.platform === 'win32' ? path.resolve(value).toLowerCase() : path.resolve(value)
-    const readable = (snapshot: ReturnType<DocumentRegistry['list']>[number]) => scope.permission === 'full'
+    const readable = (snapshot: ReturnType<DocumentRegistry['list']>[number]) => !worker && scope.permission === 'full'
       || (snapshot.binding.kind === 'file' ? isInsideRoot(scope.workspaceRoot, snapshot.binding.path)
         || scope.boundPaths.some(bound => normalize(bound) === normalize(snapshot.binding.kind === 'file' ? snapshot.binding.path : ''))
         : scope.boundDocumentIds.includes(snapshot.documentId))

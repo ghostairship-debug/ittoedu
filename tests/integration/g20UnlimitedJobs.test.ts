@@ -9,6 +9,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { PodmanComputeBackend } from '../../src/main/workbench/compute/PodmanComputeBackend'
 import { ComputeJobService } from '../../src/main/workbench/compute/ComputeJobService'
 import { CodexDelegationRunner } from '../../src/main/workbench/delegation/CodexDelegationRunner'
+import { acpTransportFixture } from '../fixtures/acpTransportFixture'
 
 const roots: string[] = []
 afterEach(async () => {
@@ -73,50 +74,44 @@ it('starts independent compute jobs while the earlier job is still active', asyn
   expect(await service.status('run', 'second')).toMatchObject({ status: 'cancelled', stopped: true })
 })
 
-it('keeps a silent delegated process alive beyond former deadlines and honours user Abort', async () => {
-  const root = await fixture(), process = processFixture(), controller = new AbortController()
-  let entered!: () => void
-  const started = new Promise<void>(resolve => { entered = resolve })
-  process.stdin.once('finish', () => process.stdout.write(JSON.stringify({ type: 'thread.started', thread_id: 'fixture' }) + '\n'))
-  const stop = vi.fn(async () => { process.emit('close', 0, null); return true })
-  const runner = new CodexDelegationRunner({ inspectCli: async () => ({ ready: true, reason: 'fixture' }), boundary: {
-    assertReady: async () => true, launchRestricted: () => process, stopRestricted: stop,
+it('keeps a silent ACP delegated process alive beyond former deadlines and honours user Abort', async () => {
+  const root = await fixture(), controller = new AbortController()
+  const protocol = acpTransportFixture()
+  const runner = new CodexDelegationRunner({ acpOptions: {
+    discover: async () => ({ agents: [], launches: [{ id: 'codex', command: globalThis.process.execPath, args: [] }] }),
+    createTransport: () => protocol.transport,
   } })
-  const verify = vi.fn()
+  let entered!: () => void
+  const started = new Promise<void>(resolve => { entered = resolve }), verify = vi.fn()
   vi.useFakeTimers()
   let settled = false
-  const work = runner.run({ taskId: 'fixture', goal: 'Long work', copyRoot: root, executablePath: globalThis.process.execPath,
+  const work = runner.run({ taskId: 'fixture', goal: 'Long work', copyRoot: root,
     permission: 'workspace', expectedArtifacts: [] }, {
     signal: controller.signal, onEvent: event => { if (event.kind === 'started') entered() }, verify,
   }).then(result => { settled = true; return result })
   await started
   await vi.advanceTimersByTimeAsync(3 * 60 * 60_000)
-  expect(settled).toBe(false)
-  expect(stop).not.toHaveBeenCalled()
+  expect(settled).toBe(false); expect(protocol.closeCount).toBe(0)
   controller.abort()
-  const result = await work
-  if (result.diagnosticFile) roots.push(path.dirname(result.diagnosticFile))
-  expect(result).toMatchObject({ status: 'cancelled', externalChangesPossible: true })
-  expect(stop).toHaveBeenCalledOnce()
-  expect(verify).not.toHaveBeenCalled()
+  expect(await work).toMatchObject({ status: 'cancelled', externalChangesPossible: true })
+  expect(protocol.calls.filter(call => call.method === 'session/cancel')).toHaveLength(1)
+  expect(protocol.closeCount).toBeGreaterThan(0); expect(verify).not.toHaveBeenCalled()
 })
 
-it('allows delegated artifact verification to finish beyond the former task deadline', async () => {
-  const root = await fixture(), process = processFixture()
+it('allows ACP artifact verification to finish beyond the former task deadline', async () => {
+  const root = await fixture()
   await fs.writeFile(path.join(root, 'answer.txt'), 'preserved')
-  process.stdin.once('finish', () => {
-    process.stdout.write(JSON.stringify({ type: 'turn.completed' }) + '\n')
-    process.emit('close', 0, null)
-  })
+  const protocol = acpTransportFixture({ onPrompt: () => protocol.finish() })
   let entered!: () => void, finish!: () => void
   const verifying = new Promise<void>(resolve => { entered = resolve })
   const verification = new Promise<void>(resolve => { finish = resolve })
-  const runner = new CodexDelegationRunner({ inspectCli: async () => ({ ready: true, reason: 'fixture' }), boundary: {
-    assertReady: async () => true, launchRestricted: () => process, stopRestricted: async () => true,
+  const runner = new CodexDelegationRunner({ acpOptions: {
+    discover: async () => ({ agents: [], launches: [{ id: 'codex', command: globalThis.process.execPath, args: [] }] }),
+    createTransport: () => protocol.transport,
   } })
   vi.useFakeTimers()
   let settled = false
-  const work = runner.run({ taskId: 'fixture', goal: 'Read result', copyRoot: root, executablePath: globalThis.process.execPath,
+  const work = runner.run({ taskId: 'fixture', goal: 'Read result', copyRoot: root,
     permission: 'workspace', expectedArtifacts: ['answer.txt'] }, { verify: async () => {
       entered(); await verification; return { accepted: true, detail: 'read result' }
     } }).then(result => { settled = true; return result })
@@ -124,7 +119,5 @@ it('allows delegated artifact verification to finish beyond the former task dead
   await vi.advanceTimersByTimeAsync(3 * 60 * 60_000)
   expect(settled).toBe(false)
   finish()
-  const result = await work
-  if (result.diagnosticFile) roots.push(path.dirname(result.diagnosticFile))
-  expect(result).toMatchObject({ status: 'verified', artifacts: [{ bytes: 9 }] })
+  expect(await work).toMatchObject({ status: 'verified', artifacts: [{ bytes: 9 }] })
 })

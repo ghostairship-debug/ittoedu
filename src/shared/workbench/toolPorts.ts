@@ -50,6 +50,8 @@ export interface ReadonlyDelegationIntent {
 export interface DelegationTarget {
   project?: string
   path: string
+  /** Additional exact pages in one independent work unit; never a wildcard scope. */
+  paths?: string[]
   /** One preparation's region, not another persisted layout. */
   region?: ComponentFrame
 }
@@ -77,6 +79,8 @@ export interface NativeDocumentGrant {
   epoch: string
   revision: number
   target: Extract<ToolTarget, { kind: 'course-surface' }>
+  /** When grouped, includes target and every exact authorized page. */
+  targets?: Extract<ToolTarget, { kind: 'course-surface' }>[]
   /** The parent's captured authority generation, not a reusable model handle. */
   parentLease: string
 }
@@ -97,6 +101,8 @@ export interface PreparedTaskSource {
   version?: string
   /** Model-window view only. bytes always retains the complete source. */
   modelRepresentation?: { text: string; mimeType: string; read?: { source: string; version?: string; offset?: number } }
+  /** Source-owner classification for a frozen review; never supplied by a model. */
+  modelRole?: 'standard-runtime' | 'author-content' | 'asset'
 }
 
 /** Capabilities that may read bundled authoring Skills. */
@@ -164,6 +170,16 @@ export interface ObservationClip { x: number; y: number; width: number; height: 
 export interface ObservationViewport { width: number; height: number }
 
 export interface ObservationServicePort {
+  /** Host-only immutable candidate capture; never changes a task's interactive preview. */
+  observeFrozen?(input: {
+    runId: string
+    requestId: string
+    snapshot: import('./viewObservation').ViewObservationSnapshot
+    locationId: string
+    stateId?: string | null
+    viewport?: ObservationViewport
+    signal?: AbortSignal
+  }): Promise<ObservationResult>
   /**
    * Capture the requested page. Reuses the live host only when its identity
    * matches exactly; otherwise loads a frozen Published snapshot in an isolated

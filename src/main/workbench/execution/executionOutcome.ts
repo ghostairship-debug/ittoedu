@@ -187,10 +187,30 @@ function formalDocumentJobReceipt(tool: ExecutionToolRecord, pending: PendingJob
   return false
 }
 
+/** The host review gate consumes the complete frozen readonly answer itself.
+ * It is not a parent claim or an artifact merely mentioned in model text. */
+function formalWorkflowReviewReceipt(tool: ExecutionToolRecord, pending: PendingJob): boolean {
+  if (pending.kind !== 'delegation' || tool.origin !== 'host' || tool.state !== 'returned'
+    || tool.call.name !== 'workflow.review-gate' || tool.result?.kind !== 'read') return false
+  const input = jobArtifactRecord(tool.call.input) ? tool.call.input : undefined
+  const reply = jobArtifactRecord(input?.reply) ? input.reply : undefined
+  const data = reply?.kind === 'read' && jobArtifactRecord(reply.data) ? reply.data : undefined
+  const owner = jobArtifactRecord(data?.snapshot) ? data.snapshot : data
+  const candidate = jobArtifactRecord(input?.candidate) ? input.candidate : undefined
+  const gate = jobArtifactRecord(tool.result.data) ? tool.result.data : undefined
+  return input?.mode === 'review' && (data?.job ?? data?.jobId ?? owner?.jobId) === pending.id
+    && owner?.executionKind === 'readonly' && owner.status === 'ready' && owner.terminal === true
+    && owner.candidateComplete === true && owner.stopped !== true && typeof owner.summary === 'string'
+    && typeof candidate?.id === 'string' && gate?.candidateId === candidate.id
+    && ['pass', 'blocking', 'unverified'].includes(String(gate.verdict))
+    && ['accept', 'repair', 'stop'].includes(String(gate.next))
+}
+
 const terminalJobReceipt = (tool: ExecutionToolRecord, pending: PendingJob): boolean => {
   if (tool.state !== 'returned' || tool.result?.kind !== 'read') return false
   if (tool.call.name === 'project.apply' && delegationArtifactApplied(tool.call.input, tool.result, pending)) return true
   if (formalDocumentJobReceipt(tool, pending)) return true
+  if (formalWorkflowReviewReceipt(tool, pending)) return true
   if (toolFailed(tool.call.name, tool.result)) return false
   const data = tool.result.data as { job?: unknown; jobId?: unknown; kind?: unknown; status?: unknown; terminal?: unknown;
     sourceKind?: unknown; sourceId?: unknown; verifiedBytes?: unknown } | null

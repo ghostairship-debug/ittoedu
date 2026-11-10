@@ -1,5 +1,5 @@
 {
-  "description": "复杂任务交给软件协调，简单任务默认直接完成。普通编排用action=start,plan:{shared?,materials?,tasks:[{name,task,after?,materials?,output?}]}。name/after是业务任务名；materials点名必要的已授权文件或材料；output.path是要交付的相对文件，可声明JSON requiredKeys。软件生成身份、图、来源冻结、依赖成果交接、等待、格式检查和保存，不填写delegation、outputs、job或结果JSON路径。task完整说明本项业务要求，shared只放必要共同约定。正式页面创作可用preset=creation：project、design、pages，由独立子任务真正生产页面，软件回读观察，父负责整体衔接和实际验用。status看结果；revise带plan/revision/reason仅调整未开始任务，可只提交剩余任务，已执行历史自动保留。失败检查用revise/revision/reason和repairs:[{task:原业务名,check:{name,input}}]明确替代；软件核对原回执、生成新身份，保留旧失败。仅支持已证明无副作用的失败读取或代码检查，写入、作业和未知副作用不重放。完整图/旧parallel仍可用，先describe detail=graph按需读取。旧create/change/research及schema1仅兼容主助手阶段，正常回复默认完成该阶段。完成、保存和作品合格分别判断。",
+  "description": "复杂任务交给软件协调，简单任务默认直接完成。普通编排用action=start,plan:{shared?,materials?,tasks:[{name,task,after?,materials?,output?}]}。name/after是业务任务名；materials点名必要的已授权文件或材料；output.path是交付相对文件，可声明JSON requiredKeys。软件生成身份、图、冻结来源、交接、等待、格式检查和保存。task完整说明本项要求，shared只放必要共同约定。正式创作用preset=creation:{project,design,units:[{name,paths,task,after?,materials?,review?}]}，按真实耦合与工作量分组，可一页或多页，无固定worker数；pages兼容独立页分工。生产交明确版本候选即结束，普通首版只机械检查并软件正式保存，不强制视觉或交互。只有确有必要才声明review:{criteria,checks?,maxRepairs?}，独立只读checker绑定冻结候选，阻断缺陷触发有限局部返修，无进展或证据不足即停。status看原结果；revise带plan/revision/reason只调未开始任务，已执行历史保留。失败读检查用revise/revision/reason和repairs:[{task,check:{name,input}}]显式替代；未知或写操作不重放。worker可显式executor选择已配置ACP，省略沿原生任务，不自动改供应商。完整图按describe detail=graph读取。旧create/change/research及schema1仅兼容主助手阶段，正常回复默认完成该阶段。运行完成、保存和作品合格分别判断。",
   "inputSchema": {
     "$defs": {
       "__schema0": {
@@ -122,6 +122,54 @@
                   ],
                   "type": "object"
                 },
+                "executor": {
+                  "additionalProperties": false,
+                  "description": "Explicit configured ACP executor; omit to use the native child runner. No automatic provider fallback.",
+                  "properties": {
+                    "agentId": {
+                      "enum": [
+                        "codex",
+                        "claude",
+                        "opencode"
+                      ],
+                      "type": "string"
+                    },
+                    "configuration": {
+                      "additionalProperties": {
+                        "anyOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "boolean"
+                          }
+                        ]
+                      },
+                      "propertyNames": {
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "type": "object"
+                    },
+                    "effort": {
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "kind": {
+                      "const": "acp",
+                      "type": "string"
+                    },
+                    "modelId": {
+                      "minLength": 1,
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "agentId"
+                  ],
+                  "type": "object"
+                },
                 "materials": {
                   "description": "Override shared materials for this task; [] passes none. Dependency results are automatic.",
                   "items": {
@@ -203,7 +251,7 @@
             "type": "string"
           },
           "depth": {
-            "description": "draft 交可接手首版；final 按用户当前要求完成正式交付与必要验用。均不追加未要求的导出或检查。",
+            "description": "draft普通首版只做必要机械检验并正式保存；final仅按用户要求声明必要review。",
             "enum": [
               "draft",
               "final"
@@ -222,12 +270,12 @@
                 "type": "string"
               },
               "shared": {
-                "description": "独立页面真正需要的共同设计、数据或衔接约定，不复制全部父任务。",
+                "description": "各工作单元真正需要的共同设计、数据和衔接约定，不复制完整父任务。",
                 "minLength": 1,
                 "type": "string"
               },
               "summary": {
-                "description": "已经作出的整体使用/推进决定；开放使用无需导航。决定不作为实现或验用证明。",
+                "description": "已作出的整体使用或推进决定；开放使用无需导航。决定不作为实现或验用证明。",
                 "maxLength": 600,
                 "minLength": 1,
                 "type": "string"
@@ -239,12 +287,17 @@
             ],
             "type": "object"
           },
+          "destination": {
+            "description": "正式保存目的地；省略沿当前文件绑定保存，不追加导出。",
+            "minLength": 1,
+            "type": "string"
+          },
           "pages": {
+            "description": "兼容按独立页分工；与units二选一，不要求一页一worker。",
             "items": {
               "additionalProperties": false,
               "properties": {
                 "materials": {
-                  "description": "本页需要的已授权文件材料；软件冻结来源，不把路径字符串当已复制文件。",
                   "items": {
                     "minLength": 1,
                     "type": "string"
@@ -252,25 +305,54 @@
                   "type": "array"
                 },
                 "name": {
-                  "description": "本独立页面工作的名称；软件生成内部节点身份。",
                   "minLength": 1,
                   "type": "string"
                 },
                 "path": {
-                  "description": "project.list/read 已返回的独立整页路径；不要先替子任务完成页面。",
                   "minLength": 1,
                   "type": "string"
                 },
+                "review": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "checks": {
+                      "items": {
+                        "enum": [
+                          "content",
+                          "visual",
+                          "interaction"
+                        ],
+                        "type": "string"
+                      },
+                      "minItems": 1,
+                      "type": "array"
+                    },
+                    "criteria": {
+                      "description": "本候选确实需要独立判断的验收条件；仅阻断缺陷触发返修。",
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "maxRepairs": {
+                      "description": "本项明确有限的局部返修轮数，默认1；0只判断。没有进展或证据不足就停，不继续递归检查。",
+                      "maximum": 9007199254740991,
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "criteria"
+                  ],
+                  "type": "object"
+                },
                 "task": {
-                  "description": "本页实际制作目标、内容和必要验用；与共同设计一起形成子任务的完整局部目标。",
                   "minLength": 1,
                   "type": "string"
                 }
               },
               "required": [
                 "name",
-                "path",
-                "task"
+                "task",
+                "path"
               ],
               "type": "object"
             },
@@ -282,15 +364,93 @@
             "type": "string"
           },
           "project": {
-            "description": "已观察的整工程句柄；先建立各独立页面，软件不会另造作品。",
+            "description": "已观察的整工程句柄；先建立需要的正式目标页。",
             "minLength": 1,
             "type": "string"
+          },
+          "units": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "after": {
+                  "description": "真实依赖的工作单元名称；没有依赖的立即进入现有容量队列。",
+                  "items": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "materials": {
+                  "items": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "name": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "paths": {
+                  "description": "本工作单元的精确正式页面范围；按耦合与工作量分组，可一页或多页，无固定工作者数。",
+                  "items": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "minItems": 1,
+                  "type": "array"
+                },
+                "review": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "checks": {
+                      "items": {
+                        "enum": [
+                          "content",
+                          "visual",
+                          "interaction"
+                        ],
+                        "type": "string"
+                      },
+                      "minItems": 1,
+                      "type": "array"
+                    },
+                    "criteria": {
+                      "description": "本候选确实需要独立判断的验收条件；仅阻断缺陷触发返修。",
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "maxRepairs": {
+                      "description": "本项明确有限的局部返修轮数，默认1；0只判断。没有进展或证据不足就停，不继续递归检查。",
+                      "maximum": 9007199254740991,
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "criteria"
+                  ],
+                  "type": "object"
+                },
+                "task": {
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "name",
+                "task",
+                "paths"
+              ],
+              "type": "object"
+            },
+            "minItems": 1,
+            "type": "array"
           }
         },
         "required": [
           "project",
           "design",
-          "pages",
           "action",
           "preset"
         ],

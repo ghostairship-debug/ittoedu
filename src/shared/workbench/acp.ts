@@ -1,5 +1,25 @@
 /** Product-facing ACP state. Capability values always originate in the native Agent response. */
 export type AcpAgentId = 'builtin' | 'codex' | 'claude' | 'opencode';
+
+/** An explicit workflow executor choice. Built-in workers keep their native execution loop. */
+export interface AcpWorkerExecutor {
+  kind: 'acp';
+  agentId: Exclude<AcpAgentId, 'builtin'>;
+  modelId?: string;
+  effort?: string;
+  /** Exact IDs and values advertised by the selected ACP Agent; no inferred fallback. */
+  configuration?: Record<string, string | boolean>;
+}
+
+/** Job-owned identity checkpoint, never a second model transcript or permission grant. */
+export interface AcpWorkerSessionReceipt {
+  agentId: Exclude<AcpAgentId, 'builtin'>;
+  nativeSessionId: string;
+  phase: 'prepared' | 'prompting' | 'settled';
+  modelId?: string;
+  effort?: string;
+  stopReason?: string;
+}
 export type AcpAgentReadiness = 'missing' | 'adapter_missing' | 'unverified' | 'installing' | 'connecting' | 'authentication_required' | 'ready' | 'error';
 
 export interface AcpAgentChoice {

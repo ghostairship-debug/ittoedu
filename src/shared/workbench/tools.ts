@@ -36,6 +36,8 @@ export type TextFragmentTarget = Extract<ToolTarget, { kind: 'markdown-range' }>
   | (Extract<ToolTarget, { kind: 'course-instance' }> & { dataPath: string[]; from: number; to: number })
 
 export interface ToolRunGrant {
+  /** Generation keeps the existing authoring session readable until this run tree settles. */
+  holdHumanEditing?: boolean
   /** Main-only page delegation, resolved against the live parent authority. */
   delegatedDocument?: import('./toolPorts').NativeDocumentGrant
   /** A real user starts a new isolated files/text candidate after the old parent ended. */

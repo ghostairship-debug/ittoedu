@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
 import { execFile } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
 import { afterEach, expect, it } from 'vitest'
 import { z } from 'zod'
 import { AI_CAPABILITY_INDEX_RECOMMENDED_BYTES, checkAiCapabilityArtifacts, generateAiCapabilityArtifacts, indexSizeWarning, writeAiCapabilityArtifacts } from '../../scripts/generate-ai-capabilities'
@@ -19,6 +20,9 @@ import { queryCourseAgentCapabilities, type CourseAgentCapabilityData } from '..
 import { BundledSkillService } from '../../src/main/workbench/skills/BundledSkillService'
 import { ScopedSkillService } from '../../src/main/workbench/skills/ScopedSkillService'
 import { executeSkillList, executeSkillRead } from '../../src/core/tools/SkillTools'
+import { DocumentRegistry } from '../../src/core/documents/DocumentRegistry'
+import { DocumentToolGateway } from '../../src/core/tools/DocumentToolGateway'
+import { createDocumentJournal } from '../../src/main/workbench/documentJournal'
 
 const directories: string[] = []
 afterEach(async () => { await Promise.all(directories.splice(0).map(directory => fs.rm(directory, { recursive: true, force: true }))) })
@@ -107,11 +111,34 @@ it('keeps persisted discovery and bundled GUI/Agent Skill consumers aligned with
     expect(await executeSkillRead(service, { skill: 'orchestrate-courseware', path: resource, limit: 64_000 }, 's1-consumer-check'))
       .toMatchObject({ kind: 'read', data: { status: 'read', content: await fs.readFile(`.agents/skills/orchestrate-courseware/${resource}`, 'utf8'), truncated: false } })
   }
+  const runId = 's1-live-discovery'
+  const registry = new DocumentRegistry({ drivers: [], createId: randomUUID, bindingKey: binding => binding.path,
+    persistence: createDocumentJournal({ directory: await directory() }) })
+  const gateway = new DocumentToolGateway(registry, [], randomUUID, { services: { skills: service } })
+  await gateway.beginRun({ runId, actor: 'agent', documents: [] })
+  // A generic task starts with its own Skill directory. A static full card is
+  // comparable only after that same complete directory is explicitly disclosed.
+  const readers = await (async () => {
+    try {
+      gateway.setInitialToolProfile(runId, 'general', { capabilityProfile: 'general' })
+      const initial = (await gateway.describeRun(runId)).find(tool => tool.name === 'skills.read')!
+      gateway.setInitialToolProfile(runId, 'general', { capabilityProfile: 'general',
+        skills: catalog.map(({ name }: { name: string }) => name) })
+      const complete = (await gateway.describeRun(runId)).find(tool => tool.name === 'skills.read')!
+      return { initial, complete }
+    } finally { await gateway.stop(runId) }
+  })()
+  expect(readers.initial.description).not.toContain('orchestrate-courseware')
+  expect(readers.initial.description).not.toContain('office-content')
+  expect(readers.initial.schema).toEqual(readers.complete.schema)
+  for (const entry of catalog) expect(readers.complete.description).toContain(`${entry.name}：${entry.description}`)
   // The host composite is exposed by ExecutionEngine from HtmlImportTools;
   // it is not in the file/programmatic or document-scoped Gateway catalogs.
   const selectedNames = new Set(['course.createFromHtml', 'skills.read'])
   const live = [
-    ...describeTools().map(tool => ({ name: tool.name, description: tool.description, inputSchema: tool.schema })),
+    ...describeTools().filter(tool => tool.name !== 'skills.read')
+      .map(tool => ({ name: tool.name, description: tool.description, inputSchema: tool.schema })),
+    { name: readers.complete.name, description: readers.complete.description, inputSchema: readers.complete.schema },
     ...agentFileTools,
     ...programmaticTools,
     { ...createCourseFromHtmlTool, inputSchema: z.toJSONSchema(createCourseFromHtmlInputSchema) },

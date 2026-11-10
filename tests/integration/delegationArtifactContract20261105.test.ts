@@ -93,3 +93,29 @@ it('keeps the existing no-tool readonly path: the host saves the returned analys
   expect(requests[0]).toMatchObject({ selection, tools: [] })
   expect(Buffer.from((await h.service.readArtifact('parent', 'readonly-report', 'report.md')).bytes).toString('utf8')).toContain(analysis)
 })
+
+it('freezes a complete source snapshot with empty styles while retaining nonempty production requirements', async () => {
+  const run = vi.fn<NativeTaskRunner['run']>(async request => {
+    await fs.writeFile(path.join(request.copyRoot, 'result.css'), '')
+    return complete(request.taskId)
+  })
+  const h = await fixture({ nativeRunner: { available: () => true, run, message: async () => {} } })
+  const structure = new TextEncoder().encode(JSON.stringify({ title: '雨水去哪儿', children: [{ text: '一场雨之后' }] }))
+  await h.service.startSnapshot({ runId: 'parent', jobId: 'frozen-page', taskId: 'freeze-page', sources: [
+    { source: 'course:page/structure.json', name: 'page/structure.json', mimeType: 'application/json', version: 'v1', bytes: structure },
+    { source: 'course:page/style.css', name: 'page/style.css', mimeType: 'text/css', version: 'empty-v1', bytes: new Uint8Array() },
+  ] })
+  const ready = await h.service.wait('parent', 'frozen-page', 5000)
+  expect(ready).toMatchObject({ executionKind: 'snapshot', status: 'ready', candidateComplete: true,
+    artifacts: [{ name: 'page/structure.json', byteLength: structure.byteLength }, { name: 'page/style.css', byteLength: 0 }] })
+  expect(Buffer.from((await h.service.readArtifact('parent', 'frozen-page', 'page/structure.json')).bytes)).toEqual(Buffer.from(structure))
+  expect((await h.service.readArtifact('parent', 'frozen-page', 'page/style.css')).bytes).toHaveLength(0)
+  expect(run).not.toHaveBeenCalled()
+  const reopened = new DelegationJobService(h.locations)
+  expect((await reopened.readArtifact('parent', 'frozen-page', 'page/style.css')).bytes).toHaveLength(0)
+  const production = nativeInput(['result.css'])
+  await h.service.startNative(production)
+  expect(await h.service.wait('parent', production.jobId, 5000)).toMatchObject({ status: 'failed', artifacts: [],
+    failure: { code: 'artifact-invalid' } })
+  expect(run).toHaveBeenCalledOnce()
+})

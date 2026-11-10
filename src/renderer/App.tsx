@@ -12,6 +12,7 @@ import { elementCards } from './workbench/elementCards/elementCardController'
 import { CourseEditorActionsContext, type CourseEditorActions } from './documents/CourseEditorActionsContext'
 import { AlertCircle, FileClock, LoaderCircle, X } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps } from 'react'
+import { createPortal } from 'react-dom'
 import { LessonWorkspaceHost } from './app/LessonWorkspaceHost'
 import type { LessonWorkspaceShellHandle } from './lessonWorkspace/LessonWorkspaceShell'
 import {
@@ -748,7 +749,7 @@ export default function App() {
   }
   useCourseCanvasPaste({
     kernel: courseKernel,
-    isReadOnly: () => activeWorkspaceKind.current !== 'course' || courseDelivery.previewOpen || useEditorStore.getState().canvasMode === 'run',
+    isReadOnly: () => activeWorkspaceKind.current !== 'course' || courseDelivery.previewOpen || useEditorStore.getState().canvasMode === 'run' || useEditorStore.getState().courseView.snapshot?.humanEditingBlocked === true,
     ownsPaste: () => {
       const state = useEditorStore.getState()
       return !state.courseView.project || Boolean(state.flowDocumentDraft?.composing)
@@ -892,7 +893,7 @@ export default function App() {
   }
 
   useEditorKeyboardRouter({
-    isReadOnly: () => activeWorkspaceKind.current !== 'course' || courseDelivery.previewOpen || useEditorStore.getState().canvasMode === 'run',
+    isReadOnly: () => activeWorkspaceKind.current !== 'course' || courseDelivery.previewOpen || useEditorStore.getState().canvasMode === 'run' || useEditorStore.getState().courseView.snapshot?.humanEditingBlocked === true,
     captureDeleteSnapshot(target) {
       const state = useEditorStore.getState(), view = state.courseView
       const kind = (view.project == null ? undefined : componentContainers(view.project).find(surface => surface.id === view.surfaceId)?.kind)
@@ -1097,7 +1098,8 @@ export default function App() {
         {flowRecovery.retained.length + preservedInputCount > 0 && <button type="button" title="查看保留的输入原稿" onClick={() => setRetainedFlowOpen(true)}><FileClock size={14} />输入原稿 ({flowRecovery.retained.length + preservedInputCount})</button>}
       </>}
 >
-    <BundledFontBoundary><CourseEditorFrame lightTools={courseCommonTools('light')}>
+    <BundledFontBoundary><CourseEditorFrame lightTools={courseCommonTools('light')} readOnly={courseSnapshot?.humanEditingBlocked}
+      onPreview={courseDelivery.openPreview}>
       <CourseAdvancedChrome><TopToolbar
         commonTools={courseCommonTools('deep')}
         busy={busy}
@@ -1373,7 +1375,7 @@ export default function App() {
         onExportWebPackage={courseDelivery.exportLargeHtmlAsWebPackage}
         onContinueSingleHtml={courseDelivery.continueLargeHtml}
       />
-      {courseDelivery.previewOpen ? (
+      {courseDelivery.previewOpen ? createPortal(
         <div
           className="modal-backdrop course-preview-overlay"
           data-testid="course-preview-overlay"
@@ -1446,7 +1448,7 @@ export default function App() {
               ) : null}
             </div>
           </section>
-        </div>
+        </div>, document.body
       ) : null}
     </CourseEditorFrame></BundledFontBoundary>
     {htmlImportDialog && <HtmlImportDialog

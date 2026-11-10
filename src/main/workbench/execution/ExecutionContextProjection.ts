@@ -57,7 +57,7 @@ export function executionContextToolProfile(input: TaskCapabilityContext, docume
   const selection = reference?.selection ?? []
   if (selection.length === 1) {
     const focus = targetContextToolProfile(selection[0])
-    return focus === 'general' ? profile : focus
+    if (focus !== 'general') return focus
   }
   // The canvas captures the active page together with its selected object.
   // That page is context for the same focus, not a second editing target. Keep
@@ -67,6 +67,14 @@ export function executionContextToolProfile(input: TaskCapabilityContext, docume
   if (focus && selection.every(target => target === focus || target.kind === 'course-surface'
     && target.surfaceId === focus.surfaceId && (target.stateId ?? null) === (focus.stateId ?? null)))
     return targetContextToolProfile(focus)
+  // A page grant is a deterministic host fact, not a keyword or an ambient tab.
+  // Keep full-document, cross-document and object-focused work on their existing
+  // profiles. One or several explicitly granted pages share the smaller route.
+  const writable = reference?.writable ?? []
+  const pages = writable.filter((target): target is Extract<ToolTarget, { kind: 'course-surface' }> => target.kind === 'course-surface')
+  if (profile === 'glx' && pages.length > 0 && pages.length === writable.length
+    && selection.every(target => target.kind === 'course-surface' && pages.some(page => target.surfaceId === page.surfaceId
+      && (target.stateId ?? null) === (page.stateId ?? null)))) return 'glx-page'
   return profile
 }
 

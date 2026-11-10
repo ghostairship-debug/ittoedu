@@ -22,7 +22,9 @@ import { projectCssSourceResources, projectHtmlSourceResources } from './sourceR
 import { builtinComponentSourceKeys, hasBuiltinComponentSource, loadBuiltinComponentSource } from '../../components/source/builtinSources'
 
 export type ComponentProjectFileState = { surfaceId: string; stateId: string }
-export type ComponentProjectFileScope = ({ kind: 'document' } | { kind: 'surface'; surfaceId: string } | { kind: 'instance'; instanceId: string } | ({ kind: 'graph' } & SpatialGraphScope)) & { state?: ComponentProjectFileState }
+export type ComponentProjectFileScope = ({ kind: 'document' } | { kind: 'surface'; surfaceId: string }
+  | { kind: 'surfaces'; surfaces: Array<{ surfaceId: string; state?: ComponentProjectFileState }> }
+  | { kind: 'instance'; instanceId: string } | ({ kind: 'graph' } & SpatialGraphScope)) & { state?: ComponentProjectFileState }
 
 type Element = DefaultTreeAdapterTypes.Element
 type Node = DefaultTreeAdapterTypes.ChildNode
@@ -596,6 +598,10 @@ export function componentProjectFiles(project: CourseProjectV10, resources: Docu
 /** Resolve logical scope against the same canonical capture that produced natural file paths. */
 export function componentProjectScopeFiles(project: CourseProjectV10, files: ComponentProjectFile[], scope: ComponentProjectFileScope): ComponentProjectFile[] {
   if (scope.kind === 'document') return files
+  if (scope.kind === 'surfaces') {
+    const paths = new Set(scope.surfaces.flatMap(surface => componentProjectScopeFiles(project, files, { kind: 'surface', ...surface }).map(file => file.path)))
+    return files.filter(file => paths.has(file.path))
+  }
   if (scope.kind === 'graph') {
     spatialGraphItem(project, scope)
     return files.flatMap(file => file.path === componentProjectApiReferencePath ? [file] : file.binding?.kind === 'spatial' && file.binding.surfaceId === scope.surfaceId

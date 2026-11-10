@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "semanticVersion": "af17b8c198eaad9f5ea40bf762a6b8257c35365f748a428c9c05e007c7f9b9de",
+  "semanticVersion": "5e195e91f351e0cd5f459d2919bc07142c05a91d7cb811310418a03b8cb98d1c",
   "entries": [
     {
       "id": "artifact.save",
@@ -448,6 +448,29 @@
       "summary": "读取现有教学配方及各正文槽位的名称、说明和默认示例；与人工界面共用同一目录。"
     },
     {
+      "id": "delegate.acp",
+      "kind": "tool",
+      "label": "delegate.acp",
+      "path": "tools/delegate.acp.json",
+      "scopes": [
+        "slide:surface",
+        "slide:global",
+        "slide:instance",
+        "flow:surface",
+        "flow:global",
+        "flow:instance",
+        "spatial:surface",
+        "spatial:global",
+        "spatial:instance",
+        "program:global",
+        "program:instance"
+      ],
+      "carriers": [
+        "component"
+      ],
+      "summary": "把一个独立工作单元交给明确选择的外部ACP Agent。executor指定codex/claude/opencode，modelId/effort/configuration只接受所选Agent实际宣告并确认的精确值；省略沿原生默认，不静默换渠道。goal和sharedBrief仅含本节点目标与必要约定，sources由宿主冻结字节及完整依赖；每job有独立原生session和候选目录。文件用outputs声明真实相对文件；文字用delivery:text并省略outputs，宿主封存最后工具调用后的公开正文。返回job，沿job.wait/delegate.read读取原封存成果。权限继承本任务，原生磁盘能力不等于副本沙箱；结束、候选可用、正式采用及保存分别判断。取消先撤权再停止原生进程；重开只核对原回执，未知副作用不重发任务。内置worker继续delegate.agent，不包ACP。"
+    },
+    {
       "id": "delegate.agent",
       "kind": "tool",
       "label": "delegate.agent",
@@ -468,7 +491,7 @@
       "carriers": [
         "component"
       ],
-      "summary": "把当前必需、能独立交付且可与主线重叠的工作交给原生子任务，发出后继续独立主线；单步或强依赖修改直接完成。默认继承父任务冻结模型，model可选已配置且获费用授权的模型。goal指定独立目标；原始业务要求与已应用用户调整由宿主保真提供，sharedBrief只补共同约定和局部差异。正式页用delivery:document及已观察的整页target，省略outputs；宿主派生此页当前写权，子任务自行制作、验用和修正并提交共同草稿，父负责其余内容、整体验收和保存，无需再装配子页。需要页面并行时，先建立独立可写空页并尽早派出，不先代做子页；已提交内容沿回执路径续改。文件/源码候选用outputs声明实际相对文件；需工具但只交文字用delivery:text并省略outputs，宿主封存完整最终正文为report.md并标明完整程度，无需模型写报告文件。无工具纯分析用delegate.readonly。sources冻结已授权来源（默认当前稿，sourceVersion=disk取磁盘），target按已观察project/path/region提供材料，纯素材可省略。先返回job，准备后才有childRunId，job.wait读取结果。文件/文字交付仅写隔离候选：delegate.read回读，文件source可直接交project.apply from采用依赖，无需父模型重抄；这两种ready不代表正式采用，缺失文件不降级为文字成功。正式页回执保留真实事务及有归属的子报告，作者报告不代替独立验收。并发用本次实际容量，排队不重复派工。"
+      "summary": "把可独立交付的工作交给原生子任务，按真实依赖和工作量决定分组；单步或强依赖修改直接完成。默认继承父任务冻结模型和执行权限，model仅可选已有费用授权的配置。goal指定局部目标，宿主提供原业务要求、已应用调整及实际来源；sharedBrief只补必要共同约定。正式内容用delivery:document和已观察target，省略outputs；target.paths可将同一文档的若干整页组成一个工作单元，宿主派生精确写权并排除并发writer冲突。producer完成正文和功能后提交候选，不自行追加全作品视觉或交互检查；creation Workflow负责封存、机械校验、按需独立检查、有限返修和保存，父任务负责设计与关键判断。需要并行时先建立可写空页，再派发生产；无固定worker数或父任务预留页。文件/源码用outputs声明真实相对文件；工具辅助文字交付用delivery:text，宿主封存完整正文为report.md；纯分析用delegate.readonly。sources冻结已授权材料（默认当前稿，sourceVersion=disk取磁盘）；target按已观察project/path/region定位，纯素材可省略。返回job后沿job.wait读取，准备完成才有childRunId。文件/文字候选需delegate.read回读或由受信Workflow节点消费；文件source可直接交project.apply from采用完整依赖，无需模型抄写。ready不代表正式采用或质量通过，缺失文件不降级成文字成功。正式内容回执保留原事务及子报告，作者报告不代替独立检查。并发按实际容量，排队不重复派工。"
     },
     {
       "id": "delegate.message",
@@ -583,7 +606,7 @@
       "carriers": [
         "component"
       ],
-      "summary": "续接已结束的原生子任务自身历史。job是原返回引用，goal/sharedBrief说明这次修订。delivery:document须指定当前已观察整页target，宿主从仍有效的父授权重新派生页写权，省略outputs；旧页授权不复活。文件候选用outputs声明实际相对成果，delivery:text省略outputs并由宿主封存完整正文为report.md；这两种在新候选目录续接，不取得父文档写权。sources重新冻结当前材料。若原作业明确在来源准备阶段失败且未启动子运行，可提供当前sources准备首个子运行；未知执行结果不重跑。返回当前父运行拥有的新job，提交回执不表示子运行已启动或成果已完成；原封存成果保持可读，不恢复旧目录或旧任务取消权。"
+      "summary": "续接已结束的原生子任务自身历史。job是原返回引用，goal/sharedBrief限定这次修订及必要约定。delivery:document指定当前已观察target，可用paths成组选择同一文档的整页；宿主从仍有效父授权重新派生精确写权，省略outputs，旧授权不复活。局部返修仅处理指定对象和版本的阻断问题，不追加全作品检查。文件候选用outputs声明真实相对成果，delivery:text省略outputs并由宿主封存完整正文为report.md；这两种在新候选目录续接。sources重新冻结当前材料。来源准备明确失败且尚未启动子运行时，可补当前sources；未知执行结果不重跑。返回当前父运行拥有的新job，提交不代表启动、完成或正式采用；原封存成果保持可读，不恢复旧目录或旧任务取消权。"
     },
     {
       "id": "delegate.start",
@@ -606,7 +629,7 @@
       "carriers": [
         "component"
       ],
-      "summary": "使用单独的旧 Codex Luna 路由，把点名的来源冻结到受管副本后提交持久委派作业。默认取当前打开稿；sourceVersion=disk显式选择磁盘版。此路由未核验写权限时返回 blocked，不发模型请求；这一状态不代表原生 delegate.agent/resume 被阻断，原生任务以各自回执为准。"
+      "summary": "兼容入口：通过现有 Codex ACP 渠道把点名来源冻结到独立工作副本，沿原Job保存与封存成果。默认取当前打开稿；sourceVersion=disk选磁盘版。模型配置沿Agent原生设置，不再使用独立固定模型循环；缺少ACP入口时明确blocked，不安装、不换渠道。新Workflow用delegate.acp明确executor。"
     },
     {
       "id": "document.export",
@@ -3451,7 +3474,7 @@
       "carriers": [
         "component"
       ],
-      "summary": "复杂任务交给软件协调，简单任务默认直接完成。普通编排用action=start,plan:{shared?,materials?,tasks:[{name,task,after?,materials?,output?}]}。name/after是业务任务名；materials点名必要的已授权文件或材料；output.path是要交付的相对文件，可声明JSON requiredKeys。软件生成身份、图、来源冻结、依赖成果交接、等待、格式检查和保存，不填写delegation、outputs、job或结果JSON路径。task完整说明本项业务要求，shared只放必要共同约定。正式页面创作可用preset=creation：project、design、pages，由独立子任务真正生产页面，软件回读观察，父负责整体衔接和实际验用。status看结果；revise带plan/revision/reason仅调整未开始任务，可只提交剩余任务，已执行历史自动保留。失败检查用revise/revision/reason和repairs:[{task:原业务名,check:{name,input}}]明确替代；软件核对原回执、生成新身份，保留旧失败。仅支持已证明无副作用的失败读取或代码检查，写入、作业和未知副作用不重放。完整图/旧parallel仍可用，先describe detail=graph按需读取。旧create/change/research及schema1仅兼容主助手阶段，正常回复默认完成该阶段。完成、保存和作品合格分别判断。"
+      "summary": "复杂任务交给软件协调，简单任务默认直接完成。普通编排用action=start,plan:{shared?,materials?,tasks:[{name,task,after?,materials?,output?}]}。name/after是业务任务名；materials点名必要的已授权文件或材料；output.path是交付相对文件，可声明JSON requiredKeys。软件生成身份、图、冻结来源、交接、等待、格式检查和保存。task完整说明本项要求，shared只放必要共同约定。正式创作用preset=creation:{project,design,units:[{name,paths,task,after?,materials?,review?}]}，按真实耦合与工作量分组，可一页或多页，无固定worker数；pages兼容独立页分工。生产交明确版本候选即结束，普通首版只机械检查并软件正式保存，不强制视觉或交互。只有确有必要才声明review:{criteria,checks?,maxRepairs?}，独立只读checker绑定冻结候选，阻断缺陷触发有限局部返修，无进展或证据不足即停。status看原结果；revise带plan/revision/reason只调未开始任务，已执行历史保留。失败读检查用revise/revision/reason和repairs:[{task,check:{name,input}}]显式替代；未知或写操作不重放。worker可显式executor选择已配置ACP，省略沿原生任务，不自动改供应商。完整图按describe detail=graph读取。旧create/change/research及schema1仅兼容主助手阶段，正常回复默认完成该阶段。运行完成、保存和作品合格分别判断。"
     }
   ],
   "resourcePaths": [
@@ -3518,6 +3541,7 @@
     "tools/course.media.json",
     "tools/course.productivity.json",
     "tools/course.recipes.json",
+    "tools/delegate.acp.json",
     "tools/delegate.agent.json",
     "tools/delegate.message.json",
     "tools/delegate.models.json",

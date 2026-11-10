@@ -2,7 +2,7 @@ import { z } from 'zod'
 import type { ModelToolDefinition } from '../../shared/workbench/modelProvider'
 import type { WorkflowDefinition } from '../../shared/workbench/workflow'
 import { taskCapabilitySelectionSchema } from '../../shared/workbench/taskCapabilities'
-import { compileWorkflowPlan, workflowPlanSchema, workflowProductSchema } from './WorkflowIntent'
+import { compileWorkflowPlan, workflowPlanSchema, workflowProductSchema, workflowWorkerExecutorSchema } from './WorkflowIntent'
 import { creationWorkflowSchema } from './CreationWorkflowInput'
 
 const reservedKeys = new Set(['__proto__', 'constructor', 'prototype'])
@@ -18,6 +18,7 @@ const condition = z.object({
 const nodeFields = { id: nodeId, label: nonempty.optional(), needs: z.array(nodeId).optional(), when: condition.optional() }
 const callSchema = z.object({ name: nonempty, input: jsonValue }).strict()
 const workerFields = { task: nonempty, shared: nonempty.optional(),
+  executor: workflowWorkerExecutorSchema.optional(),
   product: workflowProductSchema.optional(),
   inputs: jsonValue.optional().describe('本子任务的局部 JSON 上下文；路径字符串不会隐式复制文件。实际文件材料使用 delegation.sources，已封存依赖成果由宿主核验后传递。'),
   delegation: jsonValue.optional().describe('沿用 delegate.agent 的 delivery/outputs/target/sources/sourceVersion/model；outputs 和 sources 均放在此对象中，不是 worker 顶层字段。task 须说明文件内容格式；省略 delegation 时交付文字。无需 goal、作业编号或等待参数。'),
@@ -69,7 +70,7 @@ export const workflowPresets: Readonly<Record<WorkflowPresetId, WorkflowDefiniti
 const presetStart = z.object({ action: z.literal('start'), preset: z.enum(workflowPresetIds) }).strict()
 const customStart = z.object({ action: z.literal('start'), definition: workflowDefinitionSchema }).strict()
 const planStart = z.object({ action: z.literal('start'), plan: workflowPlanSchema }).strict()
-const creationStart = creationWorkflowSchema.extend({ action: z.literal('start'), preset: z.literal('creation') }).strict()
+const creationStart = creationWorkflowSchema.safeExtend({ action: z.literal('start'), preset: z.literal('creation') }).strict()
 const planRevise = z.object({ action: z.literal('revise'), plan: workflowPlanSchema,
   revision: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER), reason: nonempty }).strict()
 export const workflowRepairInputSchema = z.object({ action: z.literal('revise'),
@@ -141,7 +142,7 @@ function modelSchema(): ModelToolDefinition['inputSchema'] {
 
 export const workflowTool: ModelToolDefinition = {
   name: 'workflow',
-  description: '复杂任务交给软件协调，简单任务默认直接完成。普通编排用action=start,plan:{shared?,materials?,tasks:[{name,task,after?,materials?,output?}]}。name/after是业务任务名；materials点名必要的已授权文件或材料；output.path是要交付的相对文件，可声明JSON requiredKeys。软件生成身份、图、来源冻结、依赖成果交接、等待、格式检查和保存，不填写delegation、outputs、job或结果JSON路径。task完整说明本项业务要求，shared只放必要共同约定。正式页面创作可用preset=creation：project、design、pages，由独立子任务真正生产页面，软件回读观察，父负责整体衔接和实际验用。status看结果；revise带plan/revision/reason仅调整未开始任务，可只提交剩余任务，已执行历史自动保留。失败检查用revise/revision/reason和repairs:[{task:原业务名,check:{name,input}}]明确替代；软件核对原回执、生成新身份，保留旧失败。仅支持已证明无副作用的失败读取或代码检查，写入、作业和未知副作用不重放。完整图/旧parallel仍可用，先describe detail=graph按需读取。旧create/change/research及schema1仅兼容主助手阶段，正常回复默认完成该阶段。完成、保存和作品合格分别判断。',
+  description: '复杂任务交给软件协调，简单任务默认直接完成。普通编排用action=start,plan:{shared?,materials?,tasks:[{name,task,after?,materials?,output?}]}。name/after是业务任务名；materials点名必要的已授权文件或材料；output.path是交付相对文件，可声明JSON requiredKeys。软件生成身份、图、冻结来源、交接、等待、格式检查和保存。task完整说明本项要求，shared只放必要共同约定。正式创作用preset=creation:{project,design,units:[{name,paths,task,after?,materials?,review?}]}，按真实耦合与工作量分组，可一页或多页，无固定worker数；pages兼容独立页分工。生产交明确版本候选即结束，普通首版只机械检查并软件正式保存，不强制视觉或交互。只有确有必要才声明review:{criteria,checks?,maxRepairs?}，独立只读checker绑定冻结候选，阻断缺陷触发有限局部返修，无进展或证据不足即停。status看原结果；revise带plan/revision/reason只调未开始任务，已执行历史保留。失败读检查用revise/revision/reason和repairs:[{task,check:{name,input}}]显式替代；未知或写操作不重放。worker可显式executor选择已配置ACP，省略沿原生任务，不自动改供应商。完整图按describe detail=graph读取。旧create/change/research及schema1仅兼容主助手阶段，正常回复默认完成该阶段。运行完成、保存和作品合格分别判断。',
   // Function providers expect an object root even when action variants use anyOf.
   inputSchema: modelSchema(),
 }

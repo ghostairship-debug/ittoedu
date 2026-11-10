@@ -171,6 +171,39 @@ describe('ACP durable transport facts', () => {
 });
 
 describe('ACP managed MCP authority', () => {
+  it('keeps workflow workers on independent copies and task identities without foreground context or sibling cancellation', async () => {
+    const one = managedFixture(), two = managedFixture(), seen: unknown[] = [];
+    for (const [fixture, name] of [[one, 'one'], [two, 'two']] as const) {
+      fixture.options.managedConversation!.worker = { cwd: process.cwd() + '/worker-' + name, taskId: 'task-' + name, parentRunId: 'parent', jobId: 'job-' + name };
+      fixture.options.gateway.beginRun = async grant => { seen.push(grant); };
+      fixture.options.uiState = async () => ({ workspaceId: 'other', activeDocumentId: 'private-parent-document' }) as never;
+      fixture.options.registry.list = () => [{ documentId: 'private-parent-document', binding: { kind: 'file', path: process.cwd() + '/parent.glx' } }] as never;
+    }
+    try {
+      const [first, second] = await Promise.all([startManaged(one), startManaged(two)]);
+      assert.ok(seen.every(value => JSON.stringify(value).includes('/worker-')));
+      const state = await one.service.request(first, call('workbench.state'));
+      assert.equal(JSON.stringify(state).includes('private-parent-document'), false);
+      assert.equal(JSON.stringify(state).includes('parent.glx'), false);
+      await one.service.request(first, call('file.write', { path: 'a.txt', text: 'one' }));
+      assert.ok(one.events.every(event => event.taskId === 'task-one'));
+      await one.service.suspendManaged();
+      await assert.rejects(one.service.request(first, call('file.write', { path: 'late.txt', text: 'late' })), /没有活动任务/);
+      await two.service.request(second, call('file.write', { path: 'b.txt', text: 'two' }));
+      assert.equal(one.writeCount(), 1); assert.equal(two.writeCount(), 1);
+      assert.ok(two.events.every(event => event.taskId === 'task-two'));
+      const outside = managedFixture();
+      try {
+        outside.options.managedConversation!.worker = { cwd: process.cwd() + '/worker-outside', taskId: 'outside', parentRunId: 'parent', jobId: 'outside' };
+        outside.options.files.preflightMutation = async () => ({ paths: ['outside.txt'], outside: true });
+        outside.options.confirm = async () => { throw new Error('must reject known scope escape without asking'); };
+        const session = await startManaged(outside);
+        const denied = await outside.service.request(session, call('file.write', { path: 'outside.txt', text: 'bad' }));
+        assert.match(JSON.stringify(denied), /worker-scope-denied/); assert.equal(outside.writeCount(), 0);
+      } finally { await outside.service.close(); }
+    } finally { await one.service.close(); await two.service.close(); }
+  });
+
   it('advertises the scoped handoff reader only when installed and applies the same active-turn authority to it', async () => {
     const reads: unknown[] = [];
     const f = managedFixture(async input => { reads.push(input); return { instructions: [{ messageId: 'old-user', text: '保留原标题' }] }; });

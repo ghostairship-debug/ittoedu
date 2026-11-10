@@ -1,4 +1,5 @@
 import path from 'node:path'
+import { realpath, stat } from 'node:fs/promises'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { app, dialog, ipcMain, type BrowserWindow, type MessageBoxOptions } from 'electron'
 import { IPC_CHANNELS } from '../../../shared/ipcTypes'
@@ -12,6 +13,9 @@ import { ResidentMcpSettingsStore } from './ResidentMcpSettings'
 import type { AcpDomainBinding } from './acp/AcpAgentHost'
 import type { AcpHandoffReadInput, AcpStructuredHandoff } from '../../../shared/workbench/acp'
 import type { ExecutionPermissionMode } from '../../../shared/workbench/executionPermission'
+import type { AcpDelegationRequest, AcpWorkerBinding } from '../delegation/AcpDelegationRunner'
+import { acpWorkerPermissionPolicy } from './acp/AcpWorkerPermissions'
+import { emptyAcpHandoff } from './acp/AcpHandoff'
 
 let singleton: Promise<ExternalMcpService> | undefined
 let mainWindow: (() => BrowserWindow | null) | undefined
@@ -115,6 +119,7 @@ export async function bindHeadlessMcpWorkspace(directory: string): Promise<strin
 /** A selected ACP Agent gets an ephemeral private endpoint backed by the same domain implementation. */
 export async function createAcpDomainBinding(input: {
   workspaceId: string; conversationId: string; segmentId: string; handoff: AcpStructuredHandoff;
+  worker?: { cwd: string; taskId: string; parentRunId: string; jobId: string; capabilities?: import('../../../shared/workbench/taskCapabilities').TaskCapabilitySelection };
   readHandoff?(input: AcpHandoffReadInput): Promise<unknown>;
   permission(): ExecutionPermissionMode;
   pending(operations: string[]): void;
@@ -123,7 +128,9 @@ export async function createAcpDomainBinding(input: {
   const execution = await executionDesktopService(), documents = documentHost();
   const workspace = await execution.conversations.readWorkspace(input.workspaceId);
   if (!workspace) throw new Error('ACP 工作空间已不存在');
-  const cwd = (await operateWorkspaceFiles({ type: 'root', directory: workspace.rootPath })).resolvedPath;
+  const cwd = input.worker ? await realpath(input.worker.cwd)
+    : (await operateWorkspaceFiles({ type: 'root', directory: workspace.rootPath })).resolvedPath;
+  if (!path.isAbsolute(cwd) || !(await stat(cwd)).isDirectory()) throw new Error('ACP 工作目录无效');
   const token = randomBytes(32).toString('hex');
   const service = new ExternalMcpService({
     // Port zero is an explicit ephemeral endpoint, never a fallback for the user's configured resident port.
@@ -133,7 +140,8 @@ export async function createAcpDomainBinding(input: {
     workspaceRoot: async root => (await operateWorkspaceFiles({ type: 'root', directory: root })).resolvedPath,
     uiState: () => uiState?.() ?? Promise.resolve(null), appendEvent: event => execution.appendExternalEvent(event),
     recordingState: () => execution.events.getPendingState(), confirm: confirmExternalChange, transportToken: token,
-    managedConversation: { workspaceId: input.workspaceId, conversationId: input.conversationId, linkRun: input.linkRun, readHandoff: input.readHandoff },
+    managedConversation: { workspaceId: input.workspaceId, conversationId: input.conversationId, linkRun: input.linkRun, readHandoff: input.readHandoff,
+      ...(input.worker ? { worker: { ...input.worker, cwd } } : {}) },
   });
   const status = await service.start();
   if (status.state !== 'running') { await service.close(); throw new Error(status.message ?? 'ACP 领域连接未能启动') }
@@ -151,4 +159,56 @@ export async function createAcpDomainBinding(input: {
     },
     dispose: () => service.close(),
   };
+}
+
+/** An independent worker reuses the interactive ACP Gateway and event owner with its own endpoint and copy. */
+export async function createAcpWorkerDomainBinding(request: AcpDelegationRequest, options: {
+  conversationId: string; signal?: AbortSignal; onDomainRun?(runId: string): Promise<void>
+}): Promise<AcpWorkerBinding> {
+  options.signal?.throwIfAborted()
+  const execution = await executionDesktopService()
+  let workspaceId: string | undefined
+  for (const workspace of await execution.conversations.listWorkspaces()) {
+    if (await execution.conversations.readConversation({ workspaceId: workspace.workspaceId, conversationId: options.conversationId })) {
+      workspaceId = workspace.workspaceId; break
+    }
+  }
+  if (!workspaceId) throw new Error('ACP worker 的原产品会话不存在，未绑定当前碰巧打开的会话')
+  const identity = { workspaceId, conversationId: options.conversationId }
+  let active = false
+  const binding = await createAcpDomainBinding({ ...identity, segmentId: request.jobId,
+    handoff: { ...emptyAcpHandoff(), goal: request.goal }, permission: () => request.permission,
+    worker: { cwd: request.copyRoot, taskId: request.taskId, parentRunId: request.runId, jobId: request.jobId,
+      capabilities: { capabilityProfile: request.capabilityProfile ?? 'general', skills: request.skills ?? [] } }, pending: () => undefined,
+    linkRun: async ({ runId, portId }) => {
+      await options.onDomainRun?.(runId)
+      for (;;) {
+        options.signal?.throwIfAborted()
+        const current = await execution.conversations.readConversation(identity)
+        if (!current) throw new Error('ACP worker 原会话已移除')
+        if (current.runIndex.externalRunIds.includes(runId) && current.runIndex.externalPortIds.includes(portId)) return current.conversationId
+        try {
+          const updated = await execution.conversations.updateConversation({ ...identity, expectedRevision: current.revision,
+            patch: { runIndex: { ...current.runIndex, externalRunIds: [...new Set([...current.runIndex.externalRunIds, runId])],
+              externalPortIds: [...new Set([...current.runIndex.externalPortIds, portId])] } } })
+          return updated.conversationId
+        } catch (error) {
+          if (!error || typeof error !== 'object' || !('code' in error) || error.code !== 'revision-conflict') throw error
+          // Retry only the idempotent conversation index update, never native execution or a document call.
+        }
+      }
+    },
+  })
+  const policy = acpWorkerPermissionPolicy({ permission: request.permission, cwd: binding.cwd,
+    confirm: async (permission, signal) => {
+      if (!active || signal.aborted || options.signal?.aborted) return false
+      return confirmExternalChange({ clientName: `${request.executor.agentId} / ${request.jobId}`,
+        label: typeof permission.toolCall.title === 'string' ? permission.toolCall.title : '原生 ACP 操作', reason: 'ask',
+        paths: [JSON.stringify({ kind: permission.toolCall.kind, locations: permission.toolCall.locations, input: permission.toolCall.rawInput })] })
+    } })
+  return { ...binding,
+    activate: async () => { options.signal?.throwIfAborted(); await binding.activate(); options.signal?.throwIfAborted(); active = true },
+    revoke: reason => { active = false; return binding.revoke(reason) },
+    permissionPolicy: (permission, signal) => active && !options.signal?.aborted ? policy(permission, signal) : undefined,
+  }
 }

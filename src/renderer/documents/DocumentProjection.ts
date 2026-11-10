@@ -438,6 +438,7 @@ export class DocumentProjection {
       })
     }
     if (this.disposed || !this.state.committed) return Promise.reject(new Error('文档视图尚未连接'))
+    if (this.state.committed.humanEditingBlocked) return Promise.reject(new Error('AI 正在生成此作品；任务结算后即可继续编辑。'))
     if (this.precommitGate) return Promise.reject(new Error('动态内容正在准备静态后备图，输入未提交'))
     if (this.queue.some(entry => entry.mutation.type !== 'command')) return Promise.reject(new Error('请等待撤销或重做完成后继续输入'))
     const historyGroup = options.historyGroup
@@ -477,6 +478,7 @@ export class DocumentProjection {
   private enqueue(mutation: DocumentOperation['mutation'], draft?: DocumentModel, historyGroup?: string, baseline?: DocumentSnapshot,
     sourceChangeHints?: Array<{ from: number; to: number; inserted: number }>): Promise<DocumentOperationResult> {
     if (this.disposed) return Promise.reject(new Error('文档会话已关闭'))
+    if (this.state.committed?.humanEditingBlocked) return Promise.reject(new Error('AI 正在生成此作品；任务结算后即可继续编辑。'))
     const snapshot = baseline ?? this.state.committed!
     if (!this.queue.length) { this.expectedRevision = snapshot.revision; this.expectedEpoch = snapshot.epoch }
     const operationId = crypto.randomUUID()

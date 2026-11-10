@@ -2,6 +2,21 @@ import type { ExecutionRunRecord } from './execution'
 import type { ExecutionProjection } from './executionEvents'
 import type { DelegationTarget } from './toolPorts'
 import type { ComponentFrame } from '../contracts/component-platform'
+import type { AcpWorkerExecutor } from './acp'
+import type { TaskCapabilitySelection } from './taskCapabilities'
+
+/** External workers receive one local goal and frozen sources, without the parent's model history. */
+export type AcpDelegationIntent = TaskCapabilitySelection & {
+  goal: string
+  executor: AcpWorkerExecutor
+  sources?: string[]
+  sourceVersion?: 'current' | 'disk'
+  sharedBrief?: string
+  role?: string
+} & (
+  | { delivery?: 'files'; outputs: string[] }
+  | { delivery: 'text'; outputs?: never }
+)
 
 /** Directed identities are resolved by the job owner, never supplied in message text. */
 export interface NativeDelegationMessage {

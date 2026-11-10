@@ -1,5 +1,6 @@
 import type { ModelToolCall } from './tools'
 import type { TaskCapabilitySelection } from './taskCapabilities'
+import type { AcpWorkerExecutor } from './acp'
 
 export type WorkflowJsonValue = null | boolean | number | string | WorkflowJsonValue[] | { [key: string]: WorkflowJsonValue }
 
@@ -20,6 +21,8 @@ export type WorkflowNode = WorkflowNodeBase & (
   | { kind: 'agent'; task: string }
   | { kind: 'tool'; call: ModelToolCall }
   | ({ kind: 'worker'; task: string; shared?: string; inputs?: WorkflowJsonValue;
+      /** An explicit external executor retains its own session; omission uses the native child runner. */
+      executor?: AcpWorkerExecutor;
       product?: WorkflowProductContract;
       /** Existing delegate.agent options, without goal; defaults to text delivery. */
       delegation?: WorkflowJsonValue } & TaskCapabilitySelection)

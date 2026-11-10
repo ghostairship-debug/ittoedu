@@ -112,7 +112,7 @@ it('delivers the one host-granted formal page through runner and job owner witho
     documentDelivery: { documentId: pageGrant.documentId, epoch: pageGrant.epoch, target: pageGrant.target,
       revision: 5, status: 'committed', commits: [{ operationId: 'actual-page-insert', revision: 5, status: 'applied' },
         { operationId: 'actual-page-noop', revision: 5, status: 'unchanged' }] } })
-  expect(started.input.permission).toBe('workspace')
+  expect(started.input.permission).toBe('full')
   expect(started.input.documents).toEqual([{ documentId: pageGrant.documentId, epoch: pageGrant.epoch, revision: 4,
     writable: [pageGrant.target], selection: [pageGrant.target] }])
   expect(started.options).toMatchObject({ documentGrant: pageGrant, delegatedBy: { runId: 'parent', jobId: ready.jobId } })
@@ -217,7 +217,7 @@ it('passes a fresh host page grant to Engine.resume and settles from the resumed
   expect(resumed.previous).toBe(first.childRunId)
   expect(resumed.options).toMatchObject({ continuationReads: 'none', documentGrant: grant,
     delegatedBy: { runId: 'parent', jobId: ready.jobId } })
-  expect(resumed.input.permission).toBe('workspace')
+  expect(resumed.input.permission).toBe('full')
   expect(resumed.input.documents).toEqual([{ documentId: grant.documentId, epoch: grant.epoch, revision: 5,
     writable: [grant.target], selection: [grant.target] }])
   expect(h.brief(1)).toMatchObject({ delivery: 'document', goal: '仅调整本页现有说明' })
@@ -246,7 +246,7 @@ it('requires fresh page authority for a user child-view continuation and preserv
   expect(h.engine.resume).toHaveBeenCalledTimes(1)
   expect(resumed.options).toMatchObject({ documentGrant: grant, continuationReads: 'none' })
   expect(resumed.options).not.toHaveProperty('userInitiatedCandidate')
-  expect(resumed.input.permission).toBe('workspace')
+  expect(resumed.input.permission).toBe('full')
   expect(resumed.input.documents).toEqual([{ documentId: grant.documentId, epoch: grant.epoch, revision: grant.revision,
     writable: [grant.target], selection: [grant.target] }])
   expect(h.brief(1).goal).toContain(intent.goal)

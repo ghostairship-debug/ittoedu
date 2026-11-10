@@ -7,7 +7,9 @@ import { promises as fs } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { DelegationJobService } from '../../src/main/workbench/delegation/DelegationJobService'
-import { CodexDelegationRunner, type CodexDelegationBoundaryPort } from '../../src/main/workbench/delegation/CodexDelegationRunner'
+import { CodexDelegationRunner } from '../../src/main/workbench/delegation/CodexDelegationRunner'
+import { acpTransportFixture } from '../fixtures/acpTransportFixture'
+import { emptyAcpHandoff } from '../../src/main/workbench/external/acp/AcpHandoff'
 import { LocalToolRunner } from '../../src/main/workbench/delegation/LocalToolRunner'
 import type { WindowsCodexSandboxBoundary } from '../../src/main/workbench/delegation/WindowsCodexSandboxBoundary'
 import { ReadonlyTaskRunner } from '../../src/main/workbench/delegation/ReadonlyTaskRunner'
@@ -123,33 +125,30 @@ function childFixture() {
     kill: vi.fn(), exitCode: null }) as unknown as ChildProcessWithoutNullStreams
 }
 
-it('does not launch Codex when cancellation arrives during log preparation', async () => {
+it('does not launch ACP when cancellation arrives during domain binding preparation', async () => {
   const paths = await fixture(), entered = deferred(), release = deferred(), controller = new AbortController()
-  const mkdtemp = fs.mkdtemp.bind(fs)
-  vi.spyOn(fs, 'mkdtemp').mockImplementation((async (prefix: any, ...args: any[]) => {
-    if (String(prefix).includes('guoling-delegation-log-')) { entered.resolve(); await release.promise }
-    return (mkdtemp as any)(prefix, ...args)
-  }) as typeof fs.mkdtemp)
-  const boundary: CodexDelegationBoundaryPort = { assertReady: async () => true,
-    launchRestricted: vi.fn(() => childFixture()), stopRestricted: vi.fn(async () => true) }
-  const runner = new CodexDelegationRunner({ boundary, inspectCli: async () => ({ ready: true, reason: 'fixture' }) })
-  const running = runner.run({ ...input(paths.copyRoot), executablePath: process.execPath },
-    { signal: controller.signal, verify: vi.fn() })
+  const transport = acpTransportFixture(), launch = vi.fn(() => transport.transport), revoke = vi.fn(async () => undefined)
+  const runner = new CodexDelegationRunner({ acpOptions: {
+    discover: async () => ({ agents: [], launches: [{ id: 'codex', command: process.execPath, args: [] }] }),
+    createBinding: async () => { entered.resolve(); await release.promise; return { cwd: paths.copyRoot, mcpServers: [], handoff: emptyAcpHandoff(),
+      activate: async () => undefined, revoke, settle: async () => undefined, dispose: async () => undefined } },
+    createTransport: launch,
+  } })
+  const running = runner.run(input(paths.copyRoot), { signal: controller.signal, verify: vi.fn() })
   await entered.promise; controller.abort(); release.resolve()
   expect(await running).toMatchObject({ status: 'cancelled', externalChangesPossible: false })
-  expect(boundary.launchRestricted).not.toHaveBeenCalled()
-  expect(boundary.stopRestricted).not.toHaveBeenCalled()
+  expect(launch).not.toHaveBeenCalled(); expect(revoke).toHaveBeenCalled()
 })
 
-it('hands an already-aborted launch back to process-tree Stop without sending a Codex prompt', async () => {
-  const paths = await fixture(), controller = new AbortController(), child = childFixture()
-  const prompt = vi.spyOn(child.stdin, 'end'), stop = vi.fn(async () => { queueMicrotask(() => child.emit('close', 0, null)); return true })
-  const runner = new CodexDelegationRunner({ inspectCli: async () => ({ ready: true, reason: 'fixture' }), boundary: {
-    assertReady: async () => true, launchRestricted: () => { controller.abort(); return child }, stopRestricted: stop } })
-  const result = await runner.run({ ...input(paths.copyRoot), executablePath: process.execPath }, { signal: controller.signal, verify: vi.fn() })
-  if (result.diagnosticFile) roots.push(path.dirname(result.diagnosticFile))
-  expect(result).toMatchObject({ status: 'cancelled', externalChangesPossible: true })
-  expect(prompt).not.toHaveBeenCalled(); expect(stop).toHaveBeenCalledOnce()
+it('closes an already-aborted ACP launch without sending a prompt or initialization request', async () => {
+  const paths = await fixture(), controller = new AbortController(), protocol = acpTransportFixture()
+  const runner = new CodexDelegationRunner({ acpOptions: {
+    discover: async () => ({ agents: [], launches: [{ id: 'codex', command: process.execPath, args: [] }] }),
+    createTransport: () => { controller.abort(); return protocol.transport },
+  } })
+  const result = await runner.run(input(paths.copyRoot), { signal: controller.signal, verify: vi.fn() })
+  expect(result).toMatchObject({ status: 'cancelled', externalChangesPossible: false })
+  expect(protocol.calls).toEqual([]); expect(protocol.closeCount).toBeGreaterThan(0)
 })
 
 it('does not send local stdin after the launch handoff has been cancelled', async () => {

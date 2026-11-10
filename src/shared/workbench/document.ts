@@ -103,6 +103,8 @@ export interface DocumentSnapshot {
   model: DocumentModel
   dirty: boolean
   saving: boolean
+  /** Live task authority projected by the host; never persisted as document content. */
+  humanEditingBlocked?: boolean
   /** Transient facts from this session, not journal availability. */
   saveError?: string | null
   recovered?: boolean

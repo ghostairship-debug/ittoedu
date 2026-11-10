@@ -19,7 +19,7 @@ import { equalComponentValue } from '../../../shared/componentValue'
 import { applyComponentStylePatch, cssStyleName } from '../../../shared/componentStylePatch'
 import { CourseV10Driver } from '../../drivers/CourseV10Driver'
 import type { ContentApplyDiagnostic, ContentApplyIntent, ContentApplyRequest, ContentApplyTarget, ContentApplyResult, ContentApplySource, SurfaceApplyRequest } from '../../contentApply/planning/types'
-import { componentProjectFiles, componentProjectFileSummary, componentProjectLayoutViewports, componentProjectScopeFiles, copyComponentProjectFile, prepareComponentProjectFileSource, type ComponentProjectFile, type ComponentProjectFileScope, type ComponentProjectFileState } from './projection'
+import { componentProjectApiReferencePath, componentProjectFiles, componentProjectFileSummary, componentProjectLayoutViewports, componentProjectScopeFiles, copyComponentProjectFile, prepareComponentProjectFileSource, type ComponentProjectFile, type ComponentProjectFileScope, type ComponentProjectFileState } from './projection'
 import { assetReferencePath, cssUrlReferences } from '../../../shared/composition/projectReferences'
 import { flowDocumentEdits } from '../../components/document/flowDocumentProjection'
 import { parseDocumentMarkdown } from '../../../shared/document/markdown'
@@ -196,7 +196,7 @@ function authoringFiles(snapshot: ComponentProjectSnapshot, state?: ComponentPro
 }
 
 /** A scoped directory does not need page HTML outside that scope merely to discover paths. */
-const scopeFileRequest = (scope: ComponentProjectFileScope): ComponentProjectFile | string | undefined => scope.kind === 'document' ? undefined
+const scopeFileRequest = (scope: ComponentProjectFileScope): ComponentProjectFile | string | undefined => scope.kind === 'document' || scope.kind === 'surfaces' ? undefined
   : scope.kind === 'graph' ? '' : { path: '', kind: 'structure', target: scope.kind === 'instance'
     ? { kind: 'instance', instanceId: scope.instanceId } : { kind: 'container', container: { kind: 'surface', surfaceId: scope.surfaceId } } }
 type ObservedFile = { snapshot: ComponentProjectSnapshot; file: ComponentProjectFile; unavailable?: boolean
@@ -540,7 +540,8 @@ export class ComponentProjectFileCoordinator {
   }
 
   /** Freeze current target geometry for a child task without adopting unread Source or advancing CAS. */
-  async taskTargetContext(runId: string, target?: { project?: string; path: string; region?: ComponentFrame }, resumeContext?: unknown) {
+  async taskTargetContext(runId: string, target?: { project?: string; path: string; region?: ComponentFrame }, resumeContext?: unknown,
+    captureSnapshot?: (snapshot: ComponentProjectSnapshot) => void) {
     if (!target && resumeContext) {
       if (!this.host.rebaseTarget) throw new Error('当前宿主没有正式子任务目标续接入口')
       const current = await this.host.rebaseTarget(runId, resumeContext)
@@ -629,6 +630,7 @@ export class ComponentProjectFileCoordinator {
       return [{ ...snippets(id), frame: structuredClone(instance.frame),
         coordinates: parent?.kind === 'global' ? `global-${parent.plane}` : parent?.kind ?? 'surface' }]
     })
+    captureSnapshot?.(snapshot)
     return { documentId: snapshot.documentId, epoch: snapshot.epoch, revision: snapshot.revision,
       path: captured?.file.path ?? file.path, ...(captured && captured.file.path !== file.path ? { currentPath: file.path,
         pathNote: 'path 保留本次 run 的已观察身份别名；currentPath 是此快照自然地址，跨 run 需按当前目标重新读取。' } : {}),
@@ -643,11 +645,14 @@ export class ComponentProjectFileCoordinator {
 
   /** Materialize the resolved current target for a candidate, without granting a parent document writer. */
   async prepareTaskTargetInputs(runId: string, target?: DelegationTarget, resumeContext?: unknown,
-    existingSources: readonly PreparedTaskSource[] = []): Promise<{ context: unknown; sources: readonly PreparedTaskSource[] }> {
-    const context = structuredClone(await this.taskTargetContext(runId, target, resumeContext))
+    existingSources: readonly PreparedTaskSource[] = [], includeSnapshot = false): Promise<{
+      context: unknown; sources: readonly PreparedTaskSource[]; snapshot?: ComponentProjectSnapshot
+    }> {
+    let capturedSnapshot: ComponentProjectSnapshot | undefined
+    const context = structuredClone(await this.taskTargetContext(runId, target, resumeContext, value => { capturedSnapshot = value }))
     if (!('path' in context)) return { context, sources: [] }
     const { documentId, epoch, revision } = context
-    const snapshot = await this.host.document(runId, context.project, 'read')
+    const snapshot = capturedSnapshot!
     if (snapshot.documentId !== documentId || snapshot.epoch !== epoch || snapshot.revision !== revision)
       throw Object.assign(new Error('子任务目标在输入准备期间已变化；请重新准备当前目标。'), { code: 'stale-revision' })
     const scope = this.host.scope?.(runId, context.project, snapshot) ?? { kind: 'document' }
@@ -705,6 +710,7 @@ export class ComponentProjectFileCoordinator {
     // for the existing rebase owner; child tools use their own current grants.
     const { project: _parentProject, ...frozenContext } = context
     return {
+      ...(includeSnapshot ? { snapshot } : {}),
       context: { ...frozenContext, inputs: {
         entry: { ...entryInput, read: { tool: 'file.read', path: entryInput.path } },
         files, access: 'frozen-input',
@@ -713,6 +719,7 @@ export class ComponentProjectFileCoordinator {
       sources: reuseAll ? [] : captures.map(({ file, bytes }, index) => ({
         source: `project:${documentId}#project:${file.path}`, name: files[index]!.path,
         mimeType: file.mimeType ?? (file.kind === 'asset' ? 'application/octet-stream' : 'text/plain'), bytes, version,
+        modelRole: file.builtinSource || file.path === componentProjectApiReferencePath ? 'standard-runtime' as const : file.kind === 'asset' ? 'asset' as const : 'author-content' as const,
       })),
     }
   }

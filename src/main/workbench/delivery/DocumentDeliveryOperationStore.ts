@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import type { ExportReceipt, SaveReceipt } from '../../../shared/workbench/toolPorts'
+import type { DocumentSaveExpectedDocument } from '../../../shared/workbench/documentSave'
 
 export interface DeliveryOperationRecord {
   runId: string
@@ -15,6 +16,7 @@ export interface DeliveryOperationRecord {
   publicationIdentity?: string | null
   fileVersion?: string | null
   documentId?: string
+  expectedDocument?: DocumentSaveExpectedDocument
 }
 
 /** Durable outer-operation ticket. An interrupted disk write is queried, never replayed. */

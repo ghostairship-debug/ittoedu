@@ -15,7 +15,7 @@ import type { SkillServicePort, LocalToolRunIntent, LocalToolRunPreview, Readonl
   NativeDelegationResumeIntent, NativeDelegationMessageIntent, PreparedTaskSource, ImageRoleAvailabilitySnapshot, DelegationTarget } from '../../shared/workbench/toolPorts'
 import type { ComponentProjectFileInput } from '../projectFiles/componentPlatform'
 import { executeSkillRead, executeSkillList } from './SkillTools'
-import { documentDeliveryReceiptResult, executeDocumentDeliveryTool, executeTaskFinishDelivery, type TaskFinishDeliveryContext } from './DocumentDeliveryTools'
+import { documentDeliveryReceiptResult, executeDocumentDeliveryTool, executeTaskFinishDelivery, type DocumentDeliveryToolContext, type TaskFinishDeliveryContext } from './DocumentDeliveryTools'
 import { executeViewObserveTool, type ViewObserveToolContext } from './ViewObserveTools'
 import type { DocumentDeliveryServicePort, ObservationServicePort } from '../../shared/workbench/toolPorts'
 import { handleToolTarget, hasRunWrite, toolRegistrationFor, type ToolSupportContext } from './ToolRegistration'
@@ -31,6 +31,8 @@ import { BUILTIN_DISCOVERY_ENTRIES, createRecipeDiscoveryEntries, createWorkAsse
 import { RECIPE_CATALOG } from '../course/courseRecipeEdits'
 import { builtInWorkAssetMetadata, loadBuiltInWorkAsset } from '../components/library/workAssets'
 import { fileResourceMime } from '../../shared/document/fileResourceMime'
+import type { AcpDelegationIntent } from '../../shared/workbench/delegation'
+import type { AcpWorkerExecutor } from '../../shared/workbench/acp'
 
 /** Main supplies real services. Neither their implementations nor credentials enter core. */
 export interface HostToolServices {
@@ -89,7 +91,11 @@ export interface HostToolServices {
     cancelRun(runId: string): Promise<void>
   }
   delegation?: {
-    availability(): { ready: boolean; reason: string }
+    availability(): { ready: boolean; reason: string } | Promise<{ ready: boolean; reason: string }>
+    acpAvailability?(executor: AcpWorkerExecutor): Promise<{ ready: boolean; reason: string }>
+    startAcp?(input: { runId: string; jobId: string; taskId: string; permission: 'workspace' | 'full';
+      intent: AcpDelegationIntent } & HostTaskSourcePreparation): Promise<HostDelegationSnapshot>
+    startSnapshot?(input: { runId: string; jobId: string; taskId: string; goal?: string } & HostTaskSourcePreparation): Promise<HostDelegationSnapshot>
     /** The native Engine route is independent of legacy local/Codex availability. */
     nativeAvailable?(): boolean
     localAvailability?(): Promise<{ available: boolean; reason?: string }>
@@ -387,6 +393,14 @@ export class HostToolCoordinator {
     if (!this.services.observations) return { kind: 'error', code: 'service-unavailable', message: '画面观察服务尚未就绪' }
     return this.observationImageResult(await executeViewObserveTool(this.services.observations, context, input))
   }
+  async observeWorkflowSnapshot(input: Parameters<NonNullable<ObservationServicePort['observeFrozen']>>[0]): Promise<ToolResult> {
+    this.serviceRun(input.runId)
+    if (!this.services.observations?.observeFrozen)
+      return this.serviceUnavailable('候选冻结画面观察服务尚未配置')
+    const data = await this.services.observations.observeFrozen(input)
+    this.serviceRun(input.runId)
+    return this.observationImageResult({ kind: 'read', data })
+  }
   viewActionIdentity(runId: string) {
     this.serviceRun(runId)
     return this.services.observations?.actionIdentity?.(runId) ?? null
@@ -475,7 +489,7 @@ export class HostToolCoordinator {
     }
     return this.observationImageResult({ kind: 'read', data })
   }
-  deliverDocument(context: { runId: string; operationId: string; requestDigest: string; resolveHandle(handle: string, access: 'write'): Promise<{ documentId: string; epoch: string; revision: number }> }, name: 'file.save' | 'document.export', input: unknown): Promise<ToolResult> {
+  deliverDocument(context: DocumentDeliveryToolContext, name: 'file.save' | 'document.export', input: unknown): Promise<ToolResult> {
     if (!this.services.deliveries) return Promise.resolve({ kind: 'error', code: 'service-unavailable', message: '文档保存与导出服务尚未就绪' })
     return executeDocumentDeliveryTool(this.services.deliveries, context, name, input)
   }
@@ -654,7 +668,7 @@ export class HostToolCoordinator {
   async runDelegate(runId: string, operationId: string, input: DelegationRunInput): Promise<ToolResult> {
     const run = this.writableRun(runId)
     if (!this.services.delegation) return this.serviceUnavailable('有限委派服务尚未配置')
-    const available = this.services.delegation.availability()
+    const available = await this.services.delegation.availability()
     if (!available.ready) return { kind: 'error', code: 'delegation-blocked', message: available.reason }
     const permission = run.grant.fileAccess?.permission
     if (permission !== 'workspace' && permission !== 'full')
@@ -690,7 +704,7 @@ export class HostToolCoordinator {
     await this.services.delegation.cancelPending(runId, identity.jobId)
   }
   private taskSourcePreparation(runId: string, sources: readonly string[], sourceVersion?: 'current' | 'disk', target?: DelegationTarget,
-    resumeContext?: unknown) {
+    resumeContext?: unknown, readonlySelection = false) {
     return async (signal: AbortSignal): Promise<readonly PreparedTaskSource[]> => {
       signal.throwIfAborted(); this.builtInRun(runId)
       const paths = sources.filter(source => !resolveJobArtifactSource(source))
@@ -715,7 +729,12 @@ export class HostToolCoordinator {
           throw new Error('任务输入未在原作业封存文件组中声明')
         // A sealed entry keeps its full dependency group and original relative paths.
         // Distinct job roots also prevent two ordinary report.md outputs from colliding.
-        for (const artifact of snapshot.artifacts) {
+        // Mechanical snapshot Jobs already retain the complete candidate closure.
+        // A clean reviewer receives its explicitly selected evidence, while normal
+        // executable artifact entries still carry their whole dependency group.
+        const artifacts = readonlySelection && 'executionKind' in snapshot && snapshot.executionKind === 'snapshot'
+          ? snapshot.artifacts.filter(artifact => group.names.has(artifact.name)) : snapshot.artifacts
+        for (const artifact of artifacts) {
           signal.throwIfAborted(); this.builtInRun(runId)
           const result = group.kind === 'delegation'
             ? await this.services.delegation!.readArtifact(ref.runId, ref.jobId, artifact.name)
@@ -727,6 +746,24 @@ export class HostToolCoordinator {
         }
       }
       signal.throwIfAborted(); this.builtInRun(runId)
+      if (target?.paths?.length) {
+        const inputs = [...frozen]
+        for (const [index, path] of [...new Set([target.path, ...target.paths])].entries()) {
+          signal.throwIfAborted(); this.builtInRun(runId)
+          if (!this.authority.prepareTaskTargetInputs) throw new Error('页面分组的冻结来源服务尚未接通')
+          const prepared = await this.authority.prepareTaskTargetInputs(runId, { project: target.project, path }, undefined, inputs)
+          inputs.push(...prepared.sources)
+          const text = JSON.stringify(prepared.context)
+          const occupied = new Set(inputs.map(source => source.name))
+          let name = `__task_target_context-${index + 1}.json`, serial = 1
+          while (occupied.has(name)) name = `__task_target_context-${index + 1}-${serial++}.json`
+          inputs.push({ source: `task-target:${runId}:${index}`, name, mimeType: 'application/json',
+            bytes: new TextEncoder().encode(text), version: documentDigest(prepared.context),
+            modelRepresentation: { mimeType: 'application/json', text } })
+        }
+        signal.throwIfAborted(); this.builtInRun(runId)
+        return inputs
+      }
       const prepared = resumeContext === null && !target ? { context: null, sources: [] }
         : (target || resumeContext) && this.authority.prepareTaskTargetInputs ? await this.authority.prepareTaskTargetInputs(runId, target, resumeContext, frozen)
           : { context: await this.authority.taskTargetContext?.(runId, target, resumeContext), sources: [] }
@@ -764,13 +801,28 @@ export class HostToolCoordinator {
     if (!this.services.delegation?.startReadonly) return this.serviceUnavailable('只读子任务服务尚未接入')
     if (intent.sources.some(source => !resolveJobArtifactSource(source)) && !this.services.taskInputs) return this.serviceUnavailable('任务输入读取服务尚未接入')
     return this.startTaskJob(runId, this.services.delegation.startReadonly({ ...this.delegationIdentity(runId, operationId), intent,
-      prepareSources: this.taskSourcePreparation(runId, intent.sources, intent.sourceVersion) }))
+      prepareSources: this.taskSourcePreparation(runId, intent.sources, intent.sourceVersion, undefined, null, true) }))
   }
   private nativePermission(runId: string, operationId: string): 'workspace' | 'full' {
     const run = this.writableRun(runId)
     if (run.grant.fileAccess?.permission === 'ask' && this.approvedPaths.get(operationId)?.runId !== runId)
       throw new Error('原生子任务的本次候选写入尚未得到批准')
     return run.grant.fileAccess?.permission === 'full' ? 'full' : 'workspace'
+  }
+  async runAcpDelegate(runId: string, operationId: string, intent: AcpDelegationIntent): Promise<ToolResult> {
+    const permission = this.nativePermission(runId, operationId)
+    if (!this.services.delegation?.startAcp) return this.serviceUnavailable('ACP worker 尚未接入原作业服务')
+    const availability = await this.services.delegation.acpAvailability?.(intent.executor)
+    if (availability && !availability.ready) return { kind: 'error', code: 'delegation-blocked', message: availability.reason }
+    this.writableRun(runId)
+    return this.startTaskJob(runId, this.services.delegation.startAcp({ ...this.delegationIdentity(runId, operationId), permission, intent,
+      prepareSources: this.taskSourcePreparation(runId, intent.sources ?? [], intent.sourceVersion, undefined, null) }))
+  }
+  /** Trusted Workflow preparation only; it seals already captured bytes without exposing another model tool. */
+  async sealWorkflowSources(runId: string, operationId: string, sources: readonly PreparedTaskSource[]): Promise<ToolResult> {
+    this.builtInRun(runId)
+    if (!this.services.delegation?.startSnapshot) return this.serviceUnavailable('Workflow 候选封存尚未接入原作业服务')
+    return this.startTaskJob(runId, this.services.delegation.startSnapshot({ ...this.delegationIdentity(runId, operationId), sources }))
   }
   async runNativeDelegate(runId: string, operationId: string, intent: NativeDelegationIntent): Promise<ToolResult> {
     const permission = this.nativePermission(runId, operationId)
@@ -781,7 +833,7 @@ export class HostToolCoordinator {
     if (intent.delivery === 'document' && !documentGrant) return this.serviceUnavailable('正式页面委派尚未接通')
     this.writableRun(runId)
     return this.startTaskJob(runId, this.services.delegation.startNative({ ...this.delegationIdentity(runId, operationId),
-      permission: documentGrant ? 'workspace' : permission, intent, ...(documentGrant ? { documentGrant } : {}),
+      permission, intent, ...(documentGrant ? { documentGrant } : {}),
       prepareSources: this.taskSourcePreparation(runId, intent.sources ?? [], intent.sourceVersion, intent.target) }))
   }
   async delegationModels(runId: string): Promise<ToolResult> {
@@ -810,7 +862,7 @@ export class HostToolCoordinator {
     if (intent.delivery === 'document' && !documentGrant) return this.serviceUnavailable('正式页面委派尚未接通')
     this.writableRun(runId)
     return this.startTaskJob(runId, this.services.delegation.resumeNative({ ...this.delegationIdentity(runId, operationId),
-      permission: documentGrant ? 'workspace' : permission, ...(documentGrant ? { documentGrant } : {}),
+      permission, ...(documentGrant ? { documentGrant } : {}),
       sourceRunId: source.runId, sourceJobId: source.jobId, intent,
       prepareSources: this.taskSourcePreparation(runId, intent.sources ?? [], intent.sourceVersion, intent.target, resumeContext) }))
   }
@@ -1248,7 +1300,7 @@ export class HostToolCoordinator {
   /** Recovery queries only; no registration of edit authority or reconstruction of a task. */
   async lookup(runId: string, operationId: string, requestDigest: string, name: string): Promise<ToolResult | null> {
     if ((name === 'compute.run' || name === 'delegate.start' || name === 'local.run' || name === 'delegate.readonly'
-      || name === 'delegate.agent' || name === 'delegate.resume') && this.services.jobs) {
+      || name === 'delegate.agent' || name === 'delegate.acp' || name === 'workflow.snapshot' || name === 'delegate.resume') && this.services.jobs) {
       if (!operationId || operationId.length > 512) throw new Error('任务操作身份无效')
       const kind = name === 'compute.run' ? 'compute' : 'delegation'
       // Exactly the identity used by runCompute/runDelegate/delegationIdentity.

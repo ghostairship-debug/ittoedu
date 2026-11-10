@@ -161,7 +161,8 @@ it('delivers an editable first version without continuing optional export, exhau
   const provider: ModelProvider = { async *stream(request) {
     if (++requests === 1) {
       const guidance = request.messages.filter(message => message.role === 'system').map(message => message.content).join('\n')
-      expect(guidance).toContain('创作默认迅速交付可继续编辑的可用首版')
+      expect(guidance).toContain('达到当前要求后及时交付，不默认扩大验证或反复精修')
+      expect(guidance).toContain('可选精修、额外验用和未要求的导出写入 followUps，不因此继续执行')
       expect(guidance).toContain('用户明确要求终稿、导出或完整验用时，完成其要求再交付')
       yield response(request, '形成可继续编辑的首版', [
         { name: 'text.replace', input: { content: 'after' } },
@@ -172,7 +173,8 @@ it('delivers an editable first version without continuing optional export, exhau
       yield response(request, '可用首版已完成，可以继续编辑。')
     }
   } }
-  const h = await fixture(provider), started = await h.engine.start(h.input), final = await h.engine.wait(started.runId)
+  const h = await fixture(provider), started = await h.engine.start({ ...h.input,
+    instruction: '把当前内容修改为可继续编辑的可用首版，额外导出与装饰留作后续。' }), final = await h.engine.wait(started.runId)
   expect(final.status).toBe('completed')
   expect(final.failure).toBeUndefined()
   expect(final.workingNote).toMatchObject({ remaining: [], followUps })
@@ -654,9 +656,6 @@ it('routes programmatic children through the same Engine writer and retains only
   let turns = 0
   const provider: ModelProvider = { async *stream(request) {
     if (++turns === 1) {
-      expect(request.tools?.some(tool => tool.name === 'programmatic.execute')).toBe(false)
-      yield response(request, '需要代码组织当前两步', [{ name: 'tools.load', input: { families: ['jobs'] } }])
-    } else if (turns === 2) {
       expect(request.tools?.some(tool => tool.name === 'programmatic.execute')).toBe(true)
       yield response(request, '执行工具代码', [{ name: 'programmatic.execute', input: { code: 'fixture runtime runs a canonical edit' } }])
     } else {
@@ -680,6 +679,8 @@ it('routes programmatic children through the same Engine writer and retains only
   expect(final.status).toBe('completed')
   expect(final.tools.find(tool => tool.call.name === 'text.replace')).toMatchObject({ origin: 'host', state: 'returned', result: { kind: 'document-operation', result: { status: 'applied' } } })
   expect(h.session.read()).toMatchObject({ revision: 1, undoDepth: 1, model: { source: 'ptc-after' } })
+  expect(turns).toBe(2)
+  expect(final.tools.some(tool => tool.call.name === 'tools.load')).toBe(false)
   const stored = await new ExecutionRunStore(path.join(h.directory, 'ptc-runs')).read(started.runId)
   expect(stored?.tools.find(tool => tool.call.name === 'text.replace')?.callId).toContain(':ptc:1')
 })

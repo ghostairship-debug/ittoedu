@@ -1,0 +1,193 @@
+{
+  "description": "把一个独立工作单元交给明确选择的外部ACP Agent。executor指定codex/claude/opencode，modelId/effort/configuration只接受所选Agent实际宣告并确认的精确值；省略沿原生默认，不静默换渠道。goal和sharedBrief仅含本节点目标与必要约定，sources由宿主冻结字节及完整依赖；每job有独立原生session和候选目录。文件用outputs声明真实相对文件；文字用delivery:text并省略outputs，宿主封存最后工具调用后的公开正文。返回job，沿job.wait/delegate.read读取原封存成果。权限继承本任务，原生磁盘能力不等于副本沙箱；结束、候选可用、正式采用及保存分别判断。取消先撤权再停止原生进程；重开只核对原回执，未知副作用不重发任务。内置worker继续delegate.agent，不包ACP。",
+  "inputSchema": {
+    "$defs": {
+      "__schema0": {
+        "enum": [
+          "general",
+          "glx",
+          "office"
+        ],
+        "type": "string"
+      },
+      "__schema1": {
+        "items": {
+          "maxLength": 200,
+          "minLength": 1,
+          "type": "string"
+        },
+        "type": "array"
+      },
+      "__schema2": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "__schema3": {
+        "items": {
+          "$ref": "#/$defs/__schema4"
+        },
+        "type": "array"
+      },
+      "__schema4": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "__schema5": {
+        "$ref": "#/$defs/__schema2"
+      },
+      "__schema6": {
+        "enum": [
+          "current",
+          "disk"
+        ],
+        "type": "string"
+      },
+      "__schema7": {
+        "$ref": "#/$defs/__schema2"
+      },
+      "__schema8": {
+        "additionalProperties": false,
+        "properties": {
+          "agentId": {
+            "enum": [
+              "codex",
+              "claude",
+              "opencode"
+            ],
+            "type": "string"
+          },
+          "configuration": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "boolean"
+                }
+              ]
+            },
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "effort": {
+            "$ref": "#/$defs/__schema4"
+          },
+          "kind": {
+            "const": "acp",
+            "type": "string"
+          },
+          "modelId": {
+            "$ref": "#/$defs/__schema4"
+          }
+        },
+        "required": [
+          "kind",
+          "agentId"
+        ],
+        "type": "object"
+      }
+    },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "anyOf": [
+      {
+        "additionalProperties": false,
+        "properties": {
+          "capabilityProfile": {
+            "$ref": "#/$defs/__schema0"
+          },
+          "delivery": {
+            "const": "files",
+            "type": "string"
+          },
+          "executor": {
+            "$ref": "#/$defs/__schema8"
+          },
+          "goal": {
+            "$ref": "#/$defs/__schema2"
+          },
+          "outputs": {
+            "description": "候选工作空间内必须实际保存的相对文件路径，如widget/index.html；不是成果内容描述。",
+            "items": {
+              "$ref": "#/$defs/__schema4"
+            },
+            "minItems": 1,
+            "type": "array"
+          },
+          "role": {
+            "$ref": "#/$defs/__schema7"
+          },
+          "sharedBrief": {
+            "$ref": "#/$defs/__schema5"
+          },
+          "skills": {
+            "$ref": "#/$defs/__schema1"
+          },
+          "sources": {
+            "$ref": "#/$defs/__schema3"
+          },
+          "sourceVersion": {
+            "$ref": "#/$defs/__schema6"
+          }
+        },
+        "required": [
+          "goal",
+          "executor",
+          "outputs"
+        ],
+        "type": "object"
+      },
+      {
+        "additionalProperties": false,
+        "properties": {
+          "capabilityProfile": {
+            "$ref": "#/$defs/__schema0"
+          },
+          "delivery": {
+            "const": "text",
+            "description": "需要工具但只交付文字时显式选择；宿主封存完整最终正文和完整程度，无需 outputs 或模型写报告文件。无工具纯分析用 delegate.readonly。",
+            "type": "string"
+          },
+          "executor": {
+            "$ref": "#/$defs/__schema8"
+          },
+          "goal": {
+            "$ref": "#/$defs/__schema2"
+          },
+          "role": {
+            "$ref": "#/$defs/__schema7"
+          },
+          "sharedBrief": {
+            "$ref": "#/$defs/__schema5"
+          },
+          "skills": {
+            "$ref": "#/$defs/__schema1"
+          },
+          "sources": {
+            "$ref": "#/$defs/__schema3"
+          },
+          "sourceVersion": {
+            "$ref": "#/$defs/__schema6"
+          }
+        },
+        "required": [
+          "goal",
+          "executor",
+          "delivery"
+        ],
+        "type": "object"
+      }
+    ],
+    "type": "object"
+  },
+  "invocation": "静态目录只说明已登记接口；当前运行是否可调用、文档范围、写权限、短句柄和服务配置，以宿主本轮发现与实际回执为准。",
+  "manual": {
+    "group": "edit",
+    "label": "delegate.acp",
+    "targetKinds": []
+  },
+  "name": "delegate.acp",
+  "version": 1
+}

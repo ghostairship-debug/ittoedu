@@ -3,6 +3,7 @@
 .course-editor-frame--deep .toolbar__return-workbench:hover { background: var(--hover-bg, #edf3fa); }
 .course-editor-frame--light { grid-template-rows: auto minmax(0, 1fr) auto; }
 .course-editor-frame--deep:has(.toolbar--shared-tools) { grid-template-rows: auto minmax(0, 1fr) auto; }
+.course-editor-frame.course-editor-frame--generating { grid-template-rows: auto auto minmax(0, 1fr) auto; }
 .app-main.editor-panel-layout--light { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
 .app-main.editor-panel-layout--light > .editor-center { grid-column: 1; grid-row: 1; min-width: 0; }
 .editor-panel-layout--light > .editor-panel-slot[hidden] { display: none !important; }

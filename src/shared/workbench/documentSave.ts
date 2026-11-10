@@ -1,7 +1,15 @@
 import type { DocumentBinding, DocumentModel } from './document'
 
+/** The owner captures exactly this accepted version, even after asynchronous path preparation. */
+export interface DocumentSaveExpectedDocument { documentId: string; epoch: string; revision: number }
+
 /** Main-issued correlation; neither model arguments nor renderer drafts supply it. */
-export interface DocumentSaveIdentity { runId: string; operationId: string; requestDigest: string }
+export interface DocumentSaveIdentity {
+  runId: string
+  operationId: string
+  requestDigest: string
+  expectedDocument?: DocumentSaveExpectedDocument
+}
 export type SavedDocumentBinding = Extract<DocumentBinding, { kind: 'file' }>
 
 /** One captured source revision and the exact local files its publication carries.

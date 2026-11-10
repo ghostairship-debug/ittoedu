@@ -27,7 +27,9 @@ export function CourseAdvancedChrome({ children }: { children: ReactNode }) {
   const { mode } = useCourseEditorChrome()
   return <div className="course-advanced-chrome" hidden={mode === 'light'}>{children}</div>
 }
-export function CourseEditorFrame({ children, lightTools }: { children: ReactNode; lightTools: ReactNode }) {
+export function CourseEditorFrame({ children, lightTools, readOnly, onPreview }: {
+  children: ReactNode; lightTools: ReactNode; readOnly?: boolean; onPreview?(): void
+}) {
   const { mode, documentId } = useCourseEditorChrome()
   const [targets, setTargets] = useState<Partial<Record<CourseEditorMode, HTMLElement>>>({})
   const register = useCallback((slot: CourseEditorMode, element: HTMLElement | null) => {
@@ -40,8 +42,14 @@ export function CourseEditorFrame({ children, lightTools }: { children: ReactNod
     })
   }, [])
   const slots = useMemo(() => ({ mode, targets, register }), [mode, targets, register])
-  return <CourseToolbarSlots.Provider value={slots}><div className={`app-shell course-editor-frame course-editor-frame--${mode}`} data-document-id={documentId ?? undefined} data-editor-mode={mode}>
+  return <CourseToolbarSlots.Provider value={slots}><div className={`app-shell course-editor-frame course-editor-frame--${mode}${readOnly ? ' course-editor-frame--generating' : ''}`} data-document-id={documentId ?? undefined} data-editor-mode={mode}>
+    {readOnly && <div role="status" className="status-bar" data-generation-readonly="true">
+      <span>AI 正在生成，当前作品只读。完成后可继续编辑。</span>
+      {onPreview && <button type="button" onClick={onPreview}>预览当前进度</button>}
+    </div>}
+    <div style={{ display: 'contents' }} inert={readOnly ? true : undefined}>
     <div hidden={mode !== 'light'}>{lightTools}</div>
     {children}
+    </div>
   </div></CourseToolbarSlots.Provider>
 }

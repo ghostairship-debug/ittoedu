@@ -9,10 +9,10 @@ import type { CreationWorkflowIntent } from '../../src/shared/workbench/creation
 import type { ExecutionToolRecord } from '../../src/shared/workbench/execution'
 import type { TeacherControllerSnapshot } from '../../src/shared/contracts/component-platform/teacherController'
 
-const intent = (): CreationWorkflowIntent => ({ project: 'parent-course-handle',
+const intent = () => ({ project: 'parent-course-handle',
   design: { mode: 'designed', summary: '由实验结果进入建议；返回时保留预算。', shared: '虚构教学数据，独立原生标题。' },
   pages: [{ name: '实验', path: 'pages/experiment/page.json', task: '制作可修改预算的实验。', materials: ['data.csv'] },
-    { name: '建议', path: 'pages/advice/page.json', task: '制作可输入建议的页面。' }] })
+    { name: '建议', path: 'pages/advice/page.json', task: '制作可输入建议的页面。' }] } satisfies CreationWorkflowIntent)
 const state = (): TeacherControllerSnapshot => ({ locationId: 'experiment', interactive: true,
   scenes: [{ id: 'experiment', name: '实验' }, { id: 'advice', name: '建议' }],
   progress: { sceneIndex: 0, sceneCount: 2, sceneName: '实验', stepIndex: 0, stepCount: 1, stepName: '' },
@@ -24,9 +24,9 @@ it('compiles explicit design and formal independent page production through the 
   expect(graph.definition.schemaVersion).toBe(2)
   const workers = graph.definition.nodes.filter(node => node.kind === 'worker')
   expect(workers).toHaveLength(2)
-  expect(workers.map(node => node.task)).toEqual(input.pages.map(page => page.task))
-  expect(workers[0]!.delegation).toEqual({ delivery: 'document', target: { project: input.project, path: input.pages[0]!.path }, sources: ['data.csv'] })
-  expect(workers[1]!.delegation).toEqual({ delivery: 'document', target: { project: input.project, path: input.pages[1]!.path } })
+  expect(workers.map(node => node.task)).toEqual(input.pages!.map(page => page.task))
+  expect(workers[0]!.delegation).toEqual({ delivery: 'document', role: 'producer', target: { project: input.project, path: input.pages![0]!.path }, sources: ['data.csv'] })
+  expect(workers[1]!.delegation).toEqual({ delivery: 'document', role: 'producer', target: { project: input.project, path: input.pages![1]!.path } })
   expect(workers.every(node => node.shared?.includes(input.design.summary) && !node.shared.includes(input.project))).toBe(true)
   expect(readyWorkflowNodes(graph, () => undefined).ready.map(node => node.id)).toEqual(['design'])
   expect(graph.definition.nodes[0]).toMatchObject({ kind: 'tool', call: { name: 'task.note', input: {
@@ -34,26 +34,23 @@ it('compiles explicit design and formal independent page production through the 
   expect(input).toEqual(before)
 })
 
-it('allows a finished page to be read and observed while its sibling is still producing', () => {
+it('captures a completed unit before its sibling finishes and saves the whole mechanical draft without forced previews', () => {
   const graph = createWorkflow(buildCreationWorkflow(intent()))
   const workers = graph.definition.nodes.filter(node => node.kind === 'worker')
   graph.nodes.design!.status = 'succeeded'
   expect(readyWorkflowNodes(graph, () => undefined).ready.map(node => node.id)).toEqual(workers.map(node => node.id))
   graph.nodes[workers[0]!.id]!.status = 'succeeded'; graph.nodes[workers[1]!.id]!.status = 'running'
   const read = readyWorkflowNodes(graph, () => undefined).ready
-  expect(read).toHaveLength(1); expect(read[0]).toMatchObject({ kind: 'tool', call: { name: 'project.read' } })
+  expect(read).toHaveLength(1); expect(read[0]).toMatchObject({ kind: 'tool', call: { name: 'workflow.candidate' } })
   graph.nodes[read[0]!.id]!.status = 'succeeded'
-  const observation = readyWorkflowNodes(graph, () => undefined).ready
-  expect(observation).toHaveLength(1); expect(observation[0]).toMatchObject({ kind: 'tool', call: { name: 'view.observe' } })
+  expect(readyWorkflowNodes(graph, () => undefined).ready).toHaveLength(0)
   expect(graph.nodes[workers[1]!.id]!.status).toBe('running')
   graph.nodes[workers[1]!.id]!.status = 'succeeded'
-  const siblingRead = readyWorkflowNodes(graph, () => undefined).ready.find(node => node.id.endsWith(':read'))!
+  const siblingRead = readyWorkflowNodes(graph, () => undefined).ready.find(node => node.id.endsWith(':candidate'))!
   graph.nodes[siblingRead.id]!.status = 'succeeded'
-  // Both reads finished, yet the single Published preview is selected only once.
-  expect(readyWorkflowNodes(graph, () => undefined).ready.map(node => node.id)).toEqual([observation[0]!.id])
-  graph.nodes[observation[0]!.id]!.status = 'succeeded'
-  expect(readyWorkflowNodes(graph, () => undefined).ready).toHaveLength(1)
-  expect(readyWorkflowNodes(graph, () => undefined).ready[0]).toMatchObject({ kind: 'tool', call: { name: 'view.observe' } })
+  expect(readyWorkflowNodes(graph, () => undefined).ready.map(node => node.id)).toEqual(['delivery:gate'])
+  graph.nodes['delivery:gate']!.status = 'succeeded'
+  expect(readyWorkflowNodes(graph, () => undefined).ready[0]).toMatchObject({ kind: 'tool', call: { name: 'file.save' } })
 })
 
 it('uses stable name identities during local revision and declines duplicate page writers', () => {
@@ -71,13 +68,56 @@ it('uses stable name identities during local revision and declines duplicate pag
   expect(long.definition.nodes.find(node => node.kind === 'worker')!.label).toBe(longName)
 })
 
-it.each(['designed', 'existing', 'open'] as const)('does not turn %s into mandatory navigation or an automatic completion/save', mode => {
-  const input = intent(); input.design = { mode, summary: '采用所需的使用方式。' }
+it.each(['designed', 'existing', 'open'] as const)('saves the %s draft without inventing navigation or final visual/interaction checks', mode => {
+  const input: CreationWorkflowIntent = intent(); input.design = { mode, summary: '采用所需的使用方式。' }
   const graph = buildCreationWorkflow(input)
   const calls = graph.nodes.flatMap(node => node.kind === 'tool' ? [node.call.name] : [])
-  expect(calls).toEqual(['task.note', 'project.read', 'view.observe', 'project.read', 'view.observe'])
+  expect(calls).toEqual(['task.note', 'workflow.candidate', 'workflow.candidate', 'workflow.review-gate', 'file.save'])
   expect(graph.nodes.some(node => node.kind === 'agent')).toBe(false)
   expect(graph.nodes[0]).toMatchObject({ call: { input: { experienceFlow: { mode } } } })
+})
+
+it('lets the planner group coupled pages and use the existing capacity without a fixed page/worker count', () => {
+  const { pages: _pages, ...input } = intent()
+  const graph = createWorkflow(buildCreationWorkflow({ ...input, units: [
+    { name: '共同实验', paths: ['pages/a.json', 'pages/b.json'], task: '制作同一实验的两个相互衔接页面。' },
+    ...Array.from({ length: 5 }, (_, index) => ({ name: `独立单元${index}`, paths: [`pages/${index}.json`], task: '制作完整单元。' })),
+  ] }))
+  const workers = graph.definition.nodes.filter(node => node.kind === 'worker')
+  expect(workers).toHaveLength(6)
+  expect(workers[0]!.delegation).toMatchObject({ target: { path: 'pages/a.json', paths: ['pages/a.json', 'pages/b.json'] } })
+  graph.nodes.design!.status = 'succeeded'
+  expect(readyWorkflowNodes(graph, () => undefined).ready).toHaveLength(6)
+})
+
+it('compiles explicitly needed checks into independent readonly requests and finite local repairs', () => {
+  const { pages: _pages, ...input } = intent()
+  const graph = createWorkflow(buildCreationWorkflow({ ...input, units: [
+    { name: '实验', paths: ['pages/a.json', 'pages/b.json'], task: '制作实验。', review: { criteria: '算式与题意一致。', maxRepairs: 2 } },
+  ] }))
+  const requests = graph.definition.nodes.filter(node => node.kind === 'tool' && node.call.name === 'delegate.readonly')
+  const repairs = graph.definition.nodes.filter(node => node.kind === 'worker' && node.id.includes(':repair:'))
+  expect(requests).toHaveLength(3); expect(repairs).toHaveLength(2)
+  expect(requests.every(node => node.when?.path?.join('.') === 'data.reviewReady')).toBe(true)
+  expect(repairs.every(node => node.when?.equals === 'repair')).toBe(true)
+  expect(graph.definition.nodes.some(node => node.kind === 'tool' && node.call.name.startsWith('view.'))).toBe(false)
+  expect(creationWorkflowSchema.safeParse({ ...input, units: [{ name: '非法', paths: ['a'], task: 'x', review: { criteria: 'x', maxRepairs: Infinity } }] }).success).toBe(false)
+})
+
+it('binds checker inputs to their own candidate and save guards to the original delivery gate', () => {
+  const input: CreationWorkflowIntent = intent()
+  input.pages = input.pages!.map(page => ({ ...page, review: { criteria: '内容正确。', maxRepairs: 0 } }))
+  const definition = buildCreationWorkflow(input)
+  const candidates = definition.nodes.filter(node => node.kind === 'tool' && node.call.name === 'workflow.candidate')
+  const checker = definition.nodes.find(node => node.kind === 'tool' && node.call.name === 'delegate.readonly')!
+  if (checker.kind !== 'tool') throw new Error('Expected checker')
+  checker.call.input = { $ref: { node: candidates[1]!.id, path: ['data', 'reviewRequest'] } }
+  checker.needs = [...checker.needs!, candidates[1]!.id]
+  expect(() => createWorkflow(definition)).toThrow('同一候选')
+  const wrongSave = buildCreationWorkflow(intent()), save = wrongSave.nodes.find(node => node.id === 'delivery:save')!
+  if (save.kind !== 'tool') throw new Error('Expected save')
+  save.call.input = { target: input.project, expected: { $ref: { node: 'design', path: ['data', 'currentDocument'] } } }
+  expect(() => createWorkflow(wrongSave)).toThrow('原图的相应完整回执')
 })
 
 it('projects live bindings separately from fallback and never promotes coverage into a journey result', () => {

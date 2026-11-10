@@ -1,5 +1,5 @@
 {
-  "description": "续接已结束的原生子任务自身历史。job是原返回引用，goal/sharedBrief说明这次修订。delivery:document须指定当前已观察整页target，宿主从仍有效的父授权重新派生页写权，省略outputs；旧页授权不复活。文件候选用outputs声明实际相对成果，delivery:text省略outputs并由宿主封存完整正文为report.md；这两种在新候选目录续接，不取得父文档写权。sources重新冻结当前材料。若原作业明确在来源准备阶段失败且未启动子运行，可提供当前sources准备首个子运行；未知执行结果不重跑。返回当前父运行拥有的新job，提交回执不表示子运行已启动或成果已完成；原封存成果保持可读，不恢复旧目录或旧任务取消权。",
+  "description": "续接已结束的原生子任务自身历史。job是原返回引用，goal/sharedBrief限定这次修订及必要约定。delivery:document指定当前已观察target，可用paths成组选择同一文档的整页；宿主从仍有效父授权重新派生精确写权，省略outputs，旧授权不复活。局部返修仅处理指定对象和版本的阻断问题，不追加全作品检查。文件候选用outputs声明真实相对成果，delivery:text省略outputs并由宿主封存完整正文为report.md；这两种在新候选目录续接。sources重新冻结当前材料。来源准备明确失败且尚未启动子运行时，可补当前sources；未知执行结果不重跑。返回当前父运行拥有的新job，提交不代表启动、完成或正式采用；原封存成果保持可读，不恢复旧目录或旧任务取消权。",
   "inputSchema": {
     "$defs": {
       "__schema0": {
@@ -88,6 +88,13 @@
       "__schema14": {
         "$ref": "#/$defs/__schema4"
       },
+      "__schema15": {
+        "items": {
+          "$ref": "#/$defs/__schema4"
+        },
+        "minItems": 1,
+        "type": "array"
+      },
       "__schema2": {
         "minLength": 1,
         "type": "string"
@@ -117,6 +124,13 @@
         "properties": {
           "path": {
             "$ref": "#/$defs/__schema4"
+          },
+          "paths": {
+            "items": {
+              "$ref": "#/$defs/__schema4"
+            },
+            "minItems": 1,
+            "type": "array"
           },
           "project": {
             "$ref": "#/$defs/__schema4"
@@ -314,10 +328,13 @@
           },
           "target": {
             "additionalProperties": false,
-            "description": "已创建并观察到的正式页面路径；宿主从父任务权限派生该页范围，不授予整份工程或别页写权。",
+            "description": "已创建并观察到的正式页面路径；可用 paths 组合独立工作所需的精确页面。宿主继承父执行权限并限制写入到这些页面。",
             "properties": {
               "path": {
                 "$ref": "#/$defs/__schema4"
+              },
+              "paths": {
+                "$ref": "#/$defs/__schema15"
               },
               "project": {
                 "$ref": "#/$defs/__schema14"

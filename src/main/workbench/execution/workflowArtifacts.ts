@@ -1,4 +1,5 @@
 import { resolveJobArtifactSource } from '../../../core/tools/HostArtifactTools'
+import { creationCandidateValue } from './creationWorkflow'
 
 type ObjectValue = Record<string, unknown>
 interface Artifact { name: string; source: string }
@@ -41,6 +42,14 @@ function artifact(value: unknown, job?: string): Artifact {
 function artifacts(value: unknown): Artifacts | undefined {
   const result = object(value), data = result?.kind === 'read' ? object(result.data) : undefined
   if (!data) return undefined
+  const creation = object(data.candidate)
+  if (creation?.schemaVersion === 1 && typeof creation.id === 'string' && creation.id.startsWith('candidate:')) {
+    // Creation's host receipt points at an already sealed immutable Job group.
+    // The next unit freezes those original bytes through the same input owner;
+    // it does not reread current parent pages or rely on text in a handoff note.
+    const candidate = creationCandidateValue(data.candidate)
+    return { files: candidate.files.map(value => artifact(value)) }
+  }
   const snapshot = object(data.snapshot), owner = snapshot ?? data
   if (Object.hasOwn(owner, 'artifacts')) {
     assertReady(owner)

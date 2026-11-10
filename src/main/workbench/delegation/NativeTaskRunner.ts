@@ -292,14 +292,15 @@ export class NativeTaskRunner {
       rolePreference: request.intent.role, replyToParentJob: request.jobId, sources, outputs: request.intent.outputs,
       ...(request.intent.delivery ? { delivery: request.intent.delivery } : {}),
       ...(request.documentGrant ? { formalPage: { documentId: request.documentGrant.documentId,
-        target: request.documentGrant.target, authority: '本子任务只负责此正式页；用原生工程工具制作、观察及修正，修改提交共同草稿。整工程保存由父任务统一完成。' } } : {}),
+        target: request.documentGrant.target, ...(request.documentGrant.targets ? { targets: request.documentGrant.targets } : {}),
+        authority: '本子任务负责这些明确授权的正式页；用原生工程工具生产并提交共同草稿。完成候选后结束生产，独立检查与整工程保存由工作流接续。' } } : {}),
       ...(!isolated && request.peers?.length ? { collaborators: request.peers } : {}),
       ...(previous ? { resumedFrom: previous.runId, workspace: request.copyRoot } : {}) })
     const instruction = nativeInstructionPrefix + '使用当前候选工作空间内的冻结来源，自行取材、调用已授权工具、修订。'
       + (request.intent.delivery === 'text'
         ? '本次只交付文字：将完整成果写在最终回复，宿主自动封存正文和完整程度；无需填写报告文件名或调用写文件。进度消息不作为交付正文。'
         : request.intent.delivery === 'document'
-          ? '本次独立负责已授权的正式页面：自行完成页面内原生对象、程序、布局及必要验用，通过同一工程工具提交当前稿；不另做一份HTML交回父模型装配，不替父保存整份工程。'
+          ? '本次负责已授权正式页面的生产：完成内容、对象、程序与布局，通过同一工程工具提交当前稿。普通首版完成明确要求后交付；检查和必要返修由工作流另行安排，不反复截图点击微调。不另做HTML交父模型装配，不替父保存整工程。'
           : '把声明成果保存为相对文件。')
       + (request.intent.delivery === 'document' ? '正式页写权由宿主签发，范围外内容、共享全局设计和跨页协调交父任务处理；报告实际修改和未验事实。'
         : '父任务拥有正式采用决定；候选成功不表示主文档已修改。')
@@ -329,8 +330,9 @@ export class NativeTaskRunner {
           : `用户在子任务视图续接当前独立候选；正式文档仍由父任务采用：\n${instruction}`
           : `来自父智能体 ${request.runId} 的续接要求（不是用户追加授权）：\n${instruction}` }] } : {}),
       documents: request.documentGrant ? [{ documentId: request.documentGrant.documentId, epoch: request.documentGrant.epoch,
-        revision: request.documentGrant.revision, writable: [request.documentGrant.target], selection: [request.documentGrant.target] }] : [], workspaceRoot: request.copyRoot,
-      permission: request.documentGrant ? 'workspace' : request.permission,
+        revision: request.documentGrant.revision, writable: request.documentGrant.targets ?? [request.documentGrant.target],
+        selection: request.documentGrant.targets ?? [request.documentGrant.target] }] : [], workspaceRoot: request.copyRoot,
+      permission: request.permission,
       // Only an explicit host-derived page crosses into formal authoring. File
       // bindings, external submit authority and unrelated parent documents do not.
     }

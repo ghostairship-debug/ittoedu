@@ -82,6 +82,8 @@ export interface ExecutionToolRecord {
   rejectedCreationPath?: string
   /** Canonical authored fields captured before dispatch; absent means the host cannot prove coverage. */
   writeScopes?: Array<{ documentId: string; epoch: string; paths: string[][] }>
+  /** A host creation gate's captured version, kept outside the public model tool arguments. */
+  hostExpectedDocument?: { documentId: string; epoch: string; revision: number }
   /** Host capture/vision delivery failure after an observation receipt was returned. */
   observationFailure?: { message: string; outcome?: ModelFailure['outcome'] }
 }

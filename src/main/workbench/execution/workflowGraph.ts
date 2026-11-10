@@ -1,7 +1,8 @@
 import type { WorkflowCondition, WorkflowDefinition, WorkflowJsonValue, WorkflowNode, WorkflowNodeState, WorkflowState } from '../../../shared/workbench/workflow'
 import { taskCapabilitySelectionSchema } from '../../../shared/workbench/taskCapabilities'
-import { workflowProductSchema } from '../../../core/tools/WorkflowIntent'
+import { workflowProductSchema, workflowWorkerExecutorSchema } from '../../../core/tools/WorkflowIntent'
 import { workflowArtifactSource } from './workflowArtifacts'
+import { creationHostReferences, validateCreationHostNode } from './creationWorkflow'
 
 type JsonObject = { [key: string]: WorkflowJsonValue }
 type OutputSelector = Pick<WorkflowCondition, 'node' | 'path'>
@@ -87,7 +88,7 @@ export function validateWorkflowDefinition(value: unknown): WorkflowDefinition {
   if (!Array.isArray(definition.nodes) || !definition.nodes.length) fail('nodes must be a non-empty array')
   const byId = new Map<string, WorkflowNode>(), selectors = new Map<string, OutputSelector[]>()
   for (const raw of definition.nodes) {
-    const node = object(raw, 'node', ['id', 'label', 'kind', 'needs', 'when', 'task', 'call', 'shared', 'inputs', 'delegation', 'product', 'capabilityProfile', 'skills'])
+    const node = object(raw, 'node', ['id', 'label', 'kind', 'needs', 'when', 'task', 'call', 'shared', 'inputs', 'delegation', 'product', 'capabilityProfile', 'skills', 'executor'])
     identity(node.id, 'node.id')
     if (own(node, 'label')) string(node.label, 'node.label')
     if (own(node, 'product') && node.kind !== 'worker') fail('Only a worker can declare a product contract')
@@ -108,21 +109,23 @@ export function validateWorkflowDefinition(value: unknown): WorkflowDefinition {
       string(call.name, `${node.id}.call.name`)
       if (!own(call, 'input')) fail(`${node.id}.call.input is required`)
       refs.push(...references(call.input, `${node.id}.call.input`))
+      refs.push(...creationHostReferences(node as unknown as WorkflowNode).map(node => ({ node })))
     } else if (node.kind === 'worker') {
       if (definition.schemaVersion !== 2) fail(`${node.id}: isolated workers require schemaVersion 2`)
       string(node.task, `${node.id}.task`)
       if (own(node, 'call')) fail(`${node.id}: worker nodes cannot contain a tool call`)
       if (own(node, 'shared')) string(node.shared, `${node.id}.shared`)
       if (own(node, 'product')) workflowProductSchema.parse(node.product)
+      if (own(node, 'executor')) workflowWorkerExecutorSchema.parse(node.executor)
       taskCapabilitySelectionSchema.parse({ ...(own(node, 'capabilityProfile') ? { capabilityProfile: node.capabilityProfile } : {}),
         ...(own(node, 'skills') ? { skills: node.skills } : {}) })
       if (own(node, 'inputs')) refs.push(...references(node.inputs, `${node.id}.inputs`))
       if (own(node, 'delegation')) {
-        object(node.delegation, `${node.id}.delegation`, ['delivery', 'outputs', 'target', 'sources', 'sourceVersion', 'model'])
+        object(node.delegation, `${node.id}.delegation`, ['delivery', 'outputs', 'target', 'sources', 'sourceVersion', 'model', 'role'])
         refs.push(...references(node.delegation, `${node.id}.delegation`))
       }
     } else fail(`${node.id}: unsupported node kind`)
-    if (node.kind !== 'worker' && ['shared', 'inputs', 'delegation', 'capabilityProfile', 'skills'].some(key => own(node, key)))
+    if (node.kind !== 'worker' && ['shared', 'inputs', 'delegation', 'capabilityProfile', 'skills', 'executor'].some(key => own(node, key)))
       fail(`${node.id}: worker context fields require an isolated worker`)
     byId.set(node.id, node as unknown as WorkflowNode)
     selectors.set(node.id, refs)
@@ -147,6 +150,7 @@ export function validateWorkflowDefinition(value: unknown): WorkflowDefinition {
   for (const id of byId.keys()) {
     const dependencies = visit(id)
     for (const ref of selectors.get(id)!) if (!dependencies.has(ref.node)) fail(`${id} references ${ref.node} outside its transitive dependencies`)
+    validateCreationHostNode(byId.get(id)!, byId)
   }
   return definition as unknown as WorkflowDefinition
 }
@@ -340,5 +344,5 @@ export function workflowNodeSkipReason(node: WorkflowNode, state: WorkflowState,
 export function workflowReferencedNodes(node: WorkflowNode): string[] {
   const inputs = node.kind === 'tool' ? [node.call.input] : node.kind === 'worker'
     ? [node.inputs, node.delegation].filter(value => value !== undefined) : []
-  return [...new Set(inputs.flatMap(value => references(value as WorkflowJsonValue, node.id).map(ref => ref.node)))]
+  return [...new Set([...inputs.flatMap(value => references(value as WorkflowJsonValue, node.id).map(ref => ref.node)), ...creationHostReferences(node)])]
 }

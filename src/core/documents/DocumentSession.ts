@@ -81,6 +81,7 @@ export class DocumentSession {
   private saveError: string | null = null
   private recovered = false
   private closed = false
+  private humanEditingGuard?: () => boolean
   private readonly operationReceipts: Map<string, DurableDocumentState['operations'][number]>
   /** The accepted command chain may cross its own no-op input receipts, but
    * never History navigation or a different input owner. */
@@ -195,6 +196,7 @@ export class DocumentSession {
       documentId: this.state.documentId, epoch: this.state.epoch, revision: this.state.revision, sequence: this.state.sequence,
       binding: this.state.binding, model: this.state.model,
       dirty: this.state.savedRevision !== this.state.revision, saving: this.saving,
+      humanEditingBlocked: this.humanEditingGuard?.() === true,
       saveError: this.saveError, recovered: this.recovered,
       ...(this.state.recoveryDiagnostics ? { recoveryDiagnostics: this.state.recoveryDiagnostics } : {}),
       recoverable: true, undoDepth: this.state.past.length, redoDepth: this.state.future.length,
@@ -225,6 +227,7 @@ export class DocumentSession {
       binding: structuredClone(this.state.binding), kind: this.state.model.kind,
       ...(this.state.model.kind === 'course-v10' || this.state.model.kind === 'course-v9' ? { projectId: this.state.model.project.id } : {}),
       dirty: this.state.savedRevision !== this.state.revision, saving: this.saving, saveError: this.saveError, recovered: this.recovered,
+      humanEditingBlocked: this.humanEditingGuard?.() === true,
       ...(this.state.recoveryDiagnostics ? { recoveryDiagnostics: [...this.state.recoveryDiagnostics] } : {}),
       recoverable: true, undoDepth: this.state.past.length, redoDepth: this.state.future.length,
       ...(this.state.past.at(-1) ? { undoHead: { operationId: this.state.past.at(-1)!.operationId, actor: this.state.past.at(-1)!.actor } } : {}) }
@@ -242,6 +245,16 @@ export class DocumentSession {
     for (const listener of this.listeners) {
       try { listener({ type: 'state', head, ...(operationId ? { operationId } : {}) }) } catch { /* View owns its failure. */ }
     }
+  }
+
+  /** Main-only projection of existing run grants. The Session remains the commit gate. */
+  setHumanEditingGuard(guard: () => boolean): void {
+    this.humanEditingGuard = guard
+    this.notifyAccessState()
+  }
+
+  notifyAccessState(): void {
+    if (!this.closed) this.notifyState()
   }
 
   private notify(operationId?: string, appliedChanges?: Extract<DocumentOperationResult, { revision: number }>['appliedChanges'], effect?: DocumentAcceptedChange, baseRevision?: number): void {
@@ -338,6 +351,8 @@ export class DocumentSession {
       if (replay) return replay
       if (!id) return this.reject(id, 'denied', 'missing-operation-id', '操作缺少编号')
       if (this.closed || operation.epoch !== this.state.epoch) return this.reject(id, 'conflict', 'stale-epoch', '文档会话已改变，请重新读取')
+      if (operation.actor === 'human' && this.humanEditingGuard?.())
+        return this.reject(id, 'denied', 'generation-in-progress', 'AI 正在生成此作品；当前可只读预览，任务结算后即可继续编辑。')
       const stopIdentity = operation.runLeaseId ?? operation.runId
       if (stopIdentity && this.state.stoppedRuns.includes(stopIdentity)) return this.reject(id, 'cancelled', 'run-stopped', '任务已停止，未写入后续操作')
       if (options?.rebaseComponentExpectations && operation.mutation.type === 'command' && operation.mutation.command.type === 'component-platform.apply'
@@ -646,6 +661,7 @@ export class DocumentSession {
   save(binding?: DocumentBinding, observer?: DocumentSaveObserver, saveIdentity?: DocumentSaveIdentity): Promise<DocumentSnapshot> {
     const observe = (progress: DocumentSaveProgress) => { try { observer?.(progress) } catch { /* Observation cannot change document persistence. */ } }
     const target = binding ? structuredClone(binding) : undefined
+    const identity = saveIdentity ? structuredClone(saveIdentity) : undefined
     const save = this.saveTail.then(async () => {
       let sourceBinding: DocumentBinding
       let originalModel: DocumentModel
@@ -654,6 +670,9 @@ export class DocumentSession {
         sourceBinding = structuredClone(this.state.binding)
         originalModel = this.state.model
         const snapshot = this.read()
+        const expected = identity?.expectedDocument
+        if (expected && (snapshot.documentId !== expected.documentId || snapshot.epoch !== expected.epoch || snapshot.revision !== expected.revision))
+          throw new DocumentSaveFailure('not-published', Object.assign(new Error('文档版本已变化，未保存未验收的新内容；请重新读取并确认后保存'), { code: 'save-version-changed' }))
         if (target) snapshot.binding = target
         if (snapshot.binding.kind !== 'file') throw new Error('未保存文档需要选择保存路径')
         this.saving = true
@@ -671,7 +690,7 @@ export class DocumentSession {
         const bytes = await this.driver.serialize(captured.model)
         persistenceCalled = true
         const savedBinding = await (this.persistence.savePrepared ?? this.persistence.save).call(this.persistence, { documentId: captured.documentId, revision: captured.revision, model: captured.model, binding: captured.binding, bytes,
-          ...(prepared.sourcePublication ? { sourcePublication: prepared.sourcePublication } : {}), ...(saveIdentity ? { saveIdentity } : {}) })
+          ...(prepared.sourcePublication ? { sourcePublication: prepared.sourcePublication } : {}), ...(identity ? { saveIdentity: identity } : {}) })
         return await this.serial(async () => {
           const next = nextState(this.state)
           next.binding = structuredClone(savedBinding)
