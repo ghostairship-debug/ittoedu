@@ -1,0 +1,35 @@
+{
+  "preparedAt": "2026-11-10T00:34:59.714Z",
+  "status": "prepared-not-run",
+  "browserStarted": false,
+  "modelCalls": 0,
+  "artifact": {
+    "path": "output/workflow-reassessment-20261110/explicit-high-creation-5NjWVA/creation-I2iUUe/workspace/雨水去哪儿.html",
+    "sha256": "501c8214d2ebb3e3786bc9d3895758a2c3ad66c134a1992705e037c83f015eb5",
+    "bytes": 9440794
+  },
+  "old": {
+    "sourcePath": "dist-electron/main/workbench/observation/HtmlActionPageScript.js",
+    "frozenPath": "old-page-script.cjs",
+    "moduleSha256": "22963e767c89d69ff05f1ea6751bdf6528daad646d8b145c7d6217e9f6cb76ad",
+    "observePath": "old-observe.js",
+    "observeSha256": "f301e735a19851e56f23f50c5bc894247b7049f07a934d1aa17887db6f0aaf8d",
+    "operationPath": "old-page-operation.js",
+    "operationSha256": "c9cbb4df6335d0b53b36044a29588ed4443df8fdb0300cd1663e314e727357f0",
+    "hasNativeClickMarker": false
+  },
+  "current": {
+    "sourcePath": "src/main/workbench/observation/HtmlActionPageScript.ts",
+    "frozenPath": "new-page-script.ts",
+    "sourceSha256": "f5904498530eaf56ae44bd6b7cdf2585cbb514ecbd833321f14a9e811b5efb1a",
+    "observePath": "new-observe.js",
+    "observeSha256": "53f0ce77bdddd41d24ac3d829fd15a1a0a1c62a2d9b352068e0e26ab2aa82801",
+    "operationPath": "new-page-operation.js",
+    "operationSha256": "40233214e6c10f8d406a4005880fbac661b87bcc7522977d9aa24114453d474e",
+    "hasNativeClickMarker": true,
+    "transpilation": "Imported frozen exact TypeScript source by existing root tsx loader",
+    "serializationNameHelperNeeded": true
+  },
+  "chromeExecutable": "C:/Program Files/Google/Chrome/Application/chrome.exe",
+  "producer": "prepare.ts only imports pure page-script exports and writes snapshots; it does not evaluate browser operations."
+}

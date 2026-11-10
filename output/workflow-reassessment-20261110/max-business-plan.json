@@ -1,0 +1,16 @@
+{
+  "requireFallbackAbsent": true,
+  "steps": [
+    { "label": "native-next-comparison", "action": "click", "target": { "text": "下一页：方案比较 →" }, "expectRootIndex": 1 },
+    { "label": "grass-8000", "action": "click", "target": { "selector": "button[data-plan='grass']" }, "expectRootIndex": 1 },
+    { "label": "grass-5000", "action": "fill", "target": { "selector": "#budget-rain" }, "value": "5000", "expectRootIndex": 1 },
+    { "label": "paver-5000", "action": "click", "target": { "selector": "button[data-plan='paver']" }, "expectRootIndex": 1 },
+    { "label": "paver-10000", "action": "fill", "target": { "selector": "#budget-rain" }, "value": "10000", "expectRootIndex": 1 },
+    { "label": "native-next-advice", "action": "click", "target": { "text": "下一页：我的建议 →" }, "expectRootIndex": 2 },
+    { "label": "write-advice", "action": "fill", "target": { "selector": "#my-advice" }, "value": "不影响必要通行的区域优先考虑草地；步行路径结合预算考虑透水砖。", "expectRootIndex": 2 },
+    { "label": "native-return-comparison", "action": "click", "target": { "text": "← 上一页：方案比较" }, "expectRootIndex": 1 },
+    { "label": "native-return-home", "action": "click", "target": { "text": "← 上一页" }, "expectRootIndex": 0 },
+    { "label": "revisit-advice", "action": "click", "target": { "role": "button", "name": "前往第3页：我的建议" }, "expectRootIndex": 2 }
+  ],
+  "terminal": { "requiredVisited": [0,1,2], "requireReturn": true }
+}

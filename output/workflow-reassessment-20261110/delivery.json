@@ -1,0 +1,22 @@
+{
+  "build": {
+    "buildId": "2026-11-10T01-01-53-029Z-ae202bf193e8",
+    "builtAt": "2026-11-10T01:01:53.029Z",
+    "revision": "ae202bf193e8"
+  },
+  "sourceCommit": "8c807126",
+  "buildPredatesSourceCommit": true,
+  "sourceSha256": "f5904498530eaf56ae44bd6b7cdf2585cbb514ecbd833321f14a9e811b5efb1a",
+  "compiledSha256": "b1b42d730e7bd66522936c502ffb0b77be5a0e9c4bfe1e09892d1ccf15d19e0a",
+  "rootDependencyFilesUnchanged": true,
+  "validation": {
+    "observerUnit": "1794272190304-b2e0ecb5",
+    "mainTypes": "1794272226310-81e4c9c1",
+    "e2eTypes": "1794272228104-3b82c137",
+    "realChromeObserver": "1794272432622-7e237549",
+    "build": "1794272483688-cd191a38"
+  },
+  "architectureDelivery": "prototype only; no production LangGraph adapter",
+  "newPaidCreationRuns": 2,
+  "paidRetakesAfterObserverFix": 0
+}

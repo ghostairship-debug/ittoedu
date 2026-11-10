@@ -1,0 +1,21 @@
+{
+  "recordedAt": "2026-11-10T00:05:39.872Z",
+  "langgraphVersion": "1.7.2",
+  "releaseCommit": "2d4f48ddaeeafb015320420dfc77d4d7dbd3a43c",
+  "langgraphNpmUnpackedBytes": 4619124,
+  "installedDependencyEntries": 22,
+  "installedDirectoryBytes": 50674864,
+  "installedDirectoryFileCount": 5612,
+  "installedLicenses": [
+    "MIT"
+  ],
+  "packageLockSha256": "6c1f339608356fab847fcd1f667f6168dfd79af80c69efd062afb35846342ae0",
+  "scope": "This isolated node_modules directory only. Includes sources/maps/types/docs and full dependency closure, not incremental Electron bundle size, gzip size, memory use, startup cost or production installer delta.",
+  "sources": {
+    "npm": "https://registry.npmjs.org/@langchain%2flanggraph/1.7.2",
+    "tag": "https://github.com/langchain-ai/langgraphjs/releases/tag/%40langchain%2Flanggraph%401.7.2",
+    "loop": "https://github.com/langchain-ai/langgraphjs/blob/2d4f48ddaeeafb015320420dfc77d4d7dbd3a43c/libs/langgraph-core/src/pregel/loop.ts#L1288-L1293",
+    "changelog": "https://github.com/langchain-ai/langgraphjs/blob/2d4f48ddaeeafb015320420dfc77d4d7dbd3a43c/libs/langgraph-core/CHANGELOG.md#148",
+    "license": "https://github.com/langchain-ai/langgraphjs/blob/2d4f48ddaeeafb015320420dfc77d4d7dbd3a43c/LICENSE"
+  }
+}

@@ -4,7 +4,9 @@ const assert = require('node:assert/strict');
 const path = require('node:path');
 
 const efforts = Object.freeze({
-  'gpt-6-luna': Object.freeze(['none', 'low', 'medium', 'high']),
+  // User-authorized 2026-11-10 comparison; acceptance still has to establish
+  // whether the real provider accepts these strengths. This is not a capability claim.
+  'gpt-6-luna': Object.freeze(['none', 'low', 'medium', 'high', 'xhigh', 'max']),
   'gpt-6.1-sol': Object.freeze(['low', 'medium', 'high', 'xhigh']),
 });
 

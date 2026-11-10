@@ -1,0 +1,89 @@
+{
+  "description": "Independent actual native navigation, budget/plan changes, and advice input using controls observed in consumer-WOCK5d. Numeric results are retained for independent review; all actions use authored elements.",
+  "requireFallbackAbsent": false,
+  "steps": [
+    {
+      "label": "comparison",
+      "action": "click",
+      "target": {
+        "text": "02 · 比较"
+      },
+      "expectRootIndex": 1
+    },
+    {
+      "label": "grass-8000",
+      "action": "click",
+      "target": {
+        "selector": "button[data-plan='grass']"
+      },
+      "expectRootIndex": 1
+    },
+    {
+      "label": "grass-5000",
+      "action": "fill",
+      "target": {
+        "selector": "#rain-budget"
+      },
+      "value": "5000",
+      "expectRootIndex": 1
+    },
+    {
+      "label": "paver-5000",
+      "action": "click",
+      "target": {
+        "selector": "button[data-plan='paver']"
+      },
+      "expectRootIndex": 1
+    },
+    {
+      "label": "paver-10000",
+      "action": "fill",
+      "target": {
+        "selector": "#rain-budget"
+      },
+      "value": "10000",
+      "expectRootIndex": 1
+    },
+    {
+      "label": "advice",
+      "action": "click",
+      "target": {
+        "text": "03 · 建议"
+      },
+      "expectRootIndex": 2
+    },
+    {
+      "label": "write-advice",
+      "action": "fill",
+      "target": {
+        "label": "我的建议"
+      },
+      "value": "不影响必要通行的区域优先考虑草地；步行路径结合预算考虑透水砖。",
+      "expectRootIndex": 2
+    },
+    {
+      "label": "return-comparison",
+      "action": "click",
+      "target": {
+        "text": "02 · 比较"
+      },
+      "expectRootIndex": 1
+    },
+    {
+      "label": "return-home",
+      "action": "click",
+      "target": {
+        "text": "01 · 情境"
+      },
+      "expectRootIndex": 0
+    }
+  ],
+  "terminal": {
+    "requiredVisited": [
+      0,
+      1,
+      2
+    ],
+    "requireReturn": true
+  }
+}

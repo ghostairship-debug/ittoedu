@@ -1,0 +1,148 @@
+{
+  "createdAt": "2026-11-10T00:03:39.521Z",
+  "library": {
+    "name": "@langchain/langgraph",
+    "version": "1.7.2",
+    "license": "MIT",
+    "core": "1.3.4"
+  },
+  "noExternalModelCalls": true,
+  "langGraphAgentLoopUsed": false,
+  "productSourceChanged": false,
+  "cases": {
+    "independentSubgraphs": {
+      "passed": true,
+      "maximumConcurrentWorkers": 2,
+      "fastCheckBeforeSlowWorkFinished": true,
+      "workerInputs": [
+        {
+          "kind": "isolated-worker-fixture",
+          "input": {
+            "id": "fast",
+            "number": 7,
+            "skills": [
+              "numbers/fast"
+            ],
+            "task": "double seven"
+          }
+        },
+        {
+          "kind": "isolated-worker-fixture",
+          "input": {
+            "id": "slow",
+            "number": 13,
+            "skills": [
+              "numbers/slow"
+            ],
+            "task": "double thirteen"
+          }
+        }
+      ],
+      "processResult": {
+        "sum": 40,
+        "inputDigest": "cad5419a21f4d3e614366b9c997d57699b7c5899dee9324e8a5482e86de252ee",
+        "pid": 35408,
+        "implementation": "actual-node-child-process"
+      },
+      "graphResultAccepted": true,
+      "qualification": "Workers are deterministic async fixtures, not real agents. Only the mechanical child is an actual OS process. Skill lists are explicit per-worker input, not a production skill resolver."
+    },
+    "flatSuperstepBarrier": {
+      "passed": true,
+      "checkStartedBeforeSlowFinished": false,
+      "slowFinished": false,
+      "events": [
+        "fast-returned",
+        "slow-started",
+        "slow-returned",
+        "fast-check"
+      ],
+      "interpretation": "A flat graph has a superstep barrier. Independent compiled subgraphs above permit each branch to advance internally before the slow sibling finishes."
+    },
+    "interruptResume": {
+      "passed": true,
+      "calls": {
+        "prepare": 1,
+        "decisionEntries": 2,
+        "apply": 1
+      },
+      "interruptedNext": [
+        "decision"
+      ],
+      "graphInstanceRecreated": true,
+      "processRestarted": false,
+      "persistedToDisk": false,
+      "qualification": "MemorySaver demonstrates node checkpoint/resume semantics only. The interrupted node restarts from its beginning; completed predecessor does not rerun. This is not crash durability or a RunStore adapter."
+    },
+    "firstUserNodeAdmissionBarrier": {
+      "passed": true,
+      "blockedCheckpointStep": 0,
+      "observedBeforeCommit": {
+        "firstNodeEntered": false,
+        "effectEntered": false
+      },
+      "qualification": "Slow in-memory saver gate verifies awaited Promise ordering in pinned 1.7.2, not fsync or power-loss behavior."
+    },
+    "completedSuperstepBarrier": {
+      "passed": true,
+      "blockedCheckpointStep": 1,
+      "observedBeforeCommit": {
+        "firstNodeEntered": true,
+        "effectEntered": false
+      },
+      "qualification": "Slow in-memory saver gate verifies awaited Promise ordering in pinned 1.7.2, not fsync or power-loss behavior."
+    }
+  },
+  "timeline": [
+    {
+      "sequence": 0,
+      "event": "fast.work.start",
+      "keys": [
+        "id",
+        "number",
+        "skills",
+        "task"
+      ],
+      "skills": [
+        "numbers/fast"
+      ],
+      "ms": 29.273
+    },
+    {
+      "sequence": 1,
+      "event": "slow.work.start",
+      "keys": [
+        "id",
+        "number",
+        "skills",
+        "task"
+      ],
+      "skills": [
+        "numbers/slow"
+      ],
+      "ms": 29.385
+    },
+    {
+      "sequence": 2,
+      "event": "fast.work.finish",
+      "ms": 29.423
+    },
+    {
+      "sequence": 3,
+      "event": "fast.check.start",
+      "ms": 30.476
+    },
+    {
+      "sequence": 4,
+      "event": "slow.work.finish",
+      "ms": 30.494
+    },
+    {
+      "sequence": 5,
+      "event": "slow.check.start",
+      "ms": 32.73
+    }
+  ],
+  "status": "passed",
+  "wallMs": 111.037
+}

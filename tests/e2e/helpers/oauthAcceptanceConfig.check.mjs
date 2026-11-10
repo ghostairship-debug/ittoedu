@@ -19,8 +19,9 @@ const bootstrapSource = readFileSync(bootstrapPath, 'utf8');
 
 test('acceptance model and effort allowlist rejects missing, unsupported and mismatched choices', () => {
   assert.deepEqual(resolveOAuthAcceptanceSelection(undefined, 'high'), { model: 'gpt-6-luna', effort: 'high' });
+  for (const effort of ['xhigh', 'max']) assert.deepEqual(resolveOAuthAcceptanceSelection('gpt-6-luna', effort), { model: 'gpt-6-luna', effort });
   assert.deepEqual(resolveOAuthAcceptanceSelection('gpt-6.1-sol', 'xhigh'), { model: 'gpt-6.1-sol', effort: 'xhigh' });
-  for (const [model, effort] of [['other-model', 'high'], ['gpt-6-luna', 'xhigh'], ['gpt-6.1-sol', 'none'],
+  for (const [model, effort] of [['other-model', 'high'], ['gpt-6-luna', 'unsupported-effort'], ['gpt-6.1-sol', 'none'],
     ['gpt-6.1-sol', 'max'], ['gpt-6-luna', undefined], ['__proto__', 'high']]) {
     assert.throws(() => resolveOAuthAcceptanceSelection(model, effort));
   }
@@ -63,7 +64,7 @@ test('source launcher retains legacy Luna defaults and separates frozen runtime 
     }
     assert.equal(readFileSync(ownerFile, 'utf8'), sentinel);
     assert.throws(() => oauthLunaLaunch(harnessRoot, directory, owner, 'high'));
-    assert.throws(() => oauthLunaLaunch(harnessRoot, directory, profile, 'xhigh'));
+    assert.throws(() => oauthLunaLaunch(harnessRoot, directory, profile, 'unsupported-effort'));
   } finally {
     if (previousOwner === undefined) delete process.env.GUOLING_GPT_OAUTH_OWNER_PROFILE;
     else process.env.GUOLING_GPT_OAUTH_OWNER_PROFILE = previousOwner;
@@ -118,7 +119,7 @@ function mockedBootstrap(overrides = {}) {
   return { state, start, settingsModule, ownerRolesHash };
 }
 
-for (const [model, effort, nativeConcurrency, expectedCapacity] of [['gpt-6-luna', 'high', 'owner', 4], ['gpt-6.1-sol', 'xhigh', 1, 1]]) {
+for (const [model, effort, nativeConcurrency, expectedCapacity] of [['gpt-6-luna', 'high', 'owner', 4], ['gpt-6-luna', 'xhigh', 1, 1], ['gpt-6-luna', 'max', 1, 1], ['gpt-6.1-sol', 'xhigh', 1, 1]]) {
   test(`real bootstrap isolates ${model}/${effort}, preserves owner roles and uses frozen modules`, async () => {
     const { state, start, settingsModule, ownerRolesHash } = mockedBootstrap({ model, effort, nativeConcurrency });
     start(); await new Promise(resolve => setImmediate(resolve));
@@ -150,7 +151,7 @@ for (const [model, effort, nativeConcurrency, expectedCapacity] of [['gpt-6-luna
 }
 
 test('serialized bootstrap validates before Electron or credentials can be loaded', () => {
-  for (const patch of [{ model: 'unapproved' }, { model: 'gpt-6-luna', effort: 'xhigh' }, { effort: undefined },
+  for (const patch of [{ model: 'unapproved' }, { model: 'gpt-6-luna', effort: 'unsupported-effort' }, { effort: undefined },
     { nativeConcurrency: 0 }, { profile: path.resolve('private-credential-owner') }]) {
     const { state, start } = mockedBootstrap(patch);
     assert.throws(start); assert.equal(state.electronLoads, 0); assert.equal(state.credentialReads, 0);

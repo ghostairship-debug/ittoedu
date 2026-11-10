@@ -1,0 +1,13 @@
+{
+  "name": "guoling-langgraph-adapter-spike",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "license": "UNLICENSED",
+  "description": "Isolated comparison prototype; no production or model execution",
+  "dependencies": {
+    "@langchain/langgraph": "1.7.2",
+    "@langchain/core": "1.3.4",
+    "zod": "4.4.3"
+  }
+}

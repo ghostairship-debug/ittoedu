@@ -1,0 +1,16 @@
+{
+  "noExternalModelCalls": true,
+  "realExecutionEngine": true,
+  "realAgentFileService": true,
+  "realRunStore": true,
+  "langGraphAgentLoopUsed": false,
+  "checkpointAdapterImplemented": false,
+  "status": "passed",
+  "output": {
+    "runId": "e46e838f-1326-4582-9026-63f7b8d772c2",
+    "receiptCount": 1
+  },
+  "providerFixtureRequests": 2,
+  "restoredOriginalRun": "e46e838f-1326-4582-9026-63f7b8d772c2",
+  "qualification": "One ordinary LangGraph node invokes the unchanged real ExecutionEngine. The provider is a deterministic local stub; no paid model or external Agent ran. Original Engine owns permissions/tool execution and its RunStore. This does not implement a LangGraph checkpoint-to-RunStore adapter."
+}

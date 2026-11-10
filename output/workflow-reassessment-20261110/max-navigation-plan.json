@@ -1,0 +1,9 @@
+{
+  "requireFallbackAbsent": true,
+  "steps": [
+    { "label": "comparison", "action": "click", "target": { "role": "button", "name": "前往第2页：方案比较" }, "expectRootIndex": 1 },
+    { "label": "advice", "action": "click", "target": { "role": "button", "name": "前往第3页：我的建议" }, "expectRootIndex": 2 },
+    { "label": "return-home", "action": "click", "target": { "role": "button", "name": "前往第1页：一场雨之后" }, "expectRootIndex": 0 }
+  ],
+  "terminal": { "requiredVisited": [0,1,2], "requireReturn": true }
+}

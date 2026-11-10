@@ -1,0 +1,160 @@
+{
+  "scope": "Single fresh explicit-requirement Max-requested sample; exact saved r5, independent 1280x720 desktop browser navigation/business/visual review.",
+  "status": "representative-desktop-requirements-passed",
+  "rootRunId": "5ccff21d-d1e8-425a-bb30-fc01e104ede0",
+  "modelOutcome": "completed",
+  "originalHarnessStatus": "saved-cold-export-entry-observed-authored-path-pending",
+  "artifacts": {
+    "revision": 5,
+    "html": "output/workflow-reassessment-20261110/explicit-max-creation-8FxKjb/creation-j4DKO4/workspace/雨水去哪儿.html",
+    "htmlSha256": "eafb545d2767ffad565113245ccb0db33c9209f4beb0950f818a7c828df22995",
+    "glx": "output/workflow-reassessment-20261110/explicit-max-creation-8FxKjb/creation-j4DKO4/workspace/雨水去哪儿.glx",
+    "glxSha256": "896cc1f4a7c3588080b713aa1218ae72c05dd90373c00b46b935b9d359c32e9e",
+    "modifiedByReviewer": false
+  },
+  "navigation": {
+    "status": "passed",
+    "evidence": "output/workflow-reassessment-20261110/consumer-k6SK8n/evidence.json",
+    "sequence": [
+      0,
+      1,
+      2,
+      0
+    ],
+    "actualAuthoredButtons": true,
+    "hostNavigationApiActions": 0,
+    "sourceSha256Unchanged": true
+  },
+  "businessReview": {
+    "status": "passed",
+    "evidence": "output/workflow-reassessment-20261110/consumer-aSTNIa/evidence.json",
+    "actualUserActions": 10,
+    "checked": [
+      "原生下一页/上一页完成0→1→2→1→0",
+      "草地/透水砖成本、径流和减少量正确",
+      "预算8000→5000→10000与超预算选择保留",
+      "返回比较页保留10000及透水砖",
+      "建议输入后离开并重访，原文字保留"
+    ],
+    "numericCases": [
+      {
+        "label": "grass-8000",
+        "runoff": "200",
+        "cost": "6,000",
+        "reduction": "700",
+        "remainingOrOver": "2,000"
+      },
+      {
+        "label": "grass-5000",
+        "runoff": "200",
+        "cost": "6,000",
+        "reduction": "700",
+        "remainingOrOver": "1,000"
+      },
+      {
+        "label": "paver-5000",
+        "runoff": "400",
+        "cost": "9,000",
+        "reduction": "500",
+        "remainingOrOver": "4,000"
+      },
+      {
+        "label": "paver-10000",
+        "runoff": "400",
+        "cost": "9,000",
+        "reduction": "500",
+        "remainingOrOver": "1,000"
+      }
+    ],
+    "fallbackCountsAtObservations": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "fallbackScope": "Sampled after first-page 2.2-second wait; not a continuous no-fallback witness."
+  },
+  "visualReview": {
+    "status": "passed-for-requested-desktop-size",
+    "reviewer": "root",
+    "viewport": {
+      "width": 1280,
+      "height": 720
+    },
+    "screenshots": [
+      "output/workflow-reassessment-20261110/consumer-k6SK8n/00-entry.png",
+      "output/workflow-reassessment-20261110/consumer-k6SK8n/01-comparison.png",
+      "output/workflow-reassessment-20261110/consumer-k6SK8n/02-advice.png"
+    ],
+    "findings": "三页标题、重点数字、操作与预算区可读；未见High样本的标题叠压或主要内容裁切。作品同时保留原生页内链接与新增顶部HTML导航；不据此规定产品导航形式。"
+  },
+  "persistence": {
+    "savedRevision": 5,
+    "coldReopenedRevision": 5,
+    "archiveUnchanged": true,
+    "evidence": "output/workflow-reassessment-20261110/explicit-max-creation-8FxKjb/creation-j4DKO4/evidence.json"
+  },
+  "editableStructure": {
+    "nativeTitles": [
+      {
+        "root": "8762408c-b83b-43e6-8897-3bf3bbf298ec",
+        "title": "一场雨之后",
+        "instanceId": "instance_KyE59NK0GLdfQo0_R4sIF",
+        "definition": "guoling.text"
+      },
+      {
+        "root": "5208dcae-c380-411d-b406-0c446d7ce9a6",
+        "title": "方案比较",
+        "instanceId": "instance_7hrkM4CNqYQc92ypNB-52",
+        "definition": "guoling.text"
+      },
+      {
+        "root": "73081c27-158f-41f0-a241-4971430f54ef",
+        "title": "我的建议",
+        "instanceId": "instance_mIPN_iUxGwLgtjEUQVNAf",
+        "definition": "guoling.text"
+      }
+    ],
+    "editableHtmlSources": [
+      {
+        "instanceId": "149d85ef-3bd0-4566-ac17-32bfadb9aee6",
+        "characters": 6640
+      },
+      {
+        "instanceId": "02e71ea8-31e4-4fdb-beba-7700f89a622f",
+        "characters": 3879
+      },
+      {
+        "instanceId": "c8e953a2-d6a4-45ac-ae31-a23669c63ff9",
+        "characters": 2506
+      }
+    ],
+    "scope": "Actual saved GLX inspection; no separate manual title-edit/save round trip in this sample."
+  },
+  "cost": {
+    "basis": "original run.end, including model internal repair; see metrics.json",
+    "wallSeconds": 1509.518,
+    "requests": 58,
+    "tools": 67,
+    "inputTokens": 5592085,
+    "cachedInputTokens": 1327488,
+    "outputTokens": 66780,
+    "reasoningTokens": 55003,
+    "totalTokens": 5658865,
+    "exactFirstQualifiedInstant": null
+  },
+  "limits": [
+    "One sample is not a reliability rate or causal proof that Max is superior.",
+    "Requested max accepted with actual gpt-6-luna responses; provider did not echo actual reasoning effort.",
+    "Same-run phase workflow, no child runs; does not validate isolated multi-agent or asynchronous workflow benefit.",
+    "Independent acceptance occurred after original run completion; precise first-qualified moment was not continuously measured.",
+    "No mobile, general accessibility or additional manual editing matrix is claimed."
+  ]
+}
