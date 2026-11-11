@@ -37,6 +37,8 @@ export function htmlResourceSources(references: readonly RemoteReference[]): Htm
 type Context = ExtractedResourceOrigin['context']
 type Usage = Remote['usage']
 type Sink = {
+  javascriptAnalysisCache?: JavaScriptAnalysisCache
+  onJavaScriptAnalysis?: ExtractHtmlResourcesInput['onJavaScriptAnalysis']
   resources: Map<string, ExtractedResource>
   remoteReferences: RemoteReference[]
   diagnostics: ImportDiagnostic[]
@@ -679,22 +681,39 @@ function collectModule(reference: string, baseDir: string, sink: Sink, siblings:
     : rewriteJavaScript(source, 'module', directoryOf(key), sink, siblings, `模块 ${key}`))
 }
 
+type JavaScriptAnalysis = {
+  root: JavaScriptNode; inertPolyfills: Set<JavaScriptNode>; closureProof: ReturnType<typeof analyzeJavaScriptClosure>
+  bindings?: { constants: Map<string, string>; declarations: Map<string, number>; ambiguous: Set<string>;
+    identifiers: Set<string>; mutableMetaUrl: boolean; mediaDeclarators: JavaScriptNode[] }
+}
+/** This cache contains no filenames, bytes, permission decisions or rewritten URLs. */
+export type JavaScriptAnalysisCache = Map<'script' | 'module', Map<string, JavaScriptAnalysis>>
+
 function rewriteJavaScript(code: string, sourceType: 'script' | 'module', baseDir: string, sink: Sink, siblings: Map<string, Uint8Array>, scriptLabel = '脚本'): string {
   type Node = JavaScriptNode
-  let root: Node
+  let analysis: JavaScriptAnalysis
   try {
-    root = parse(code, { ecmaVersion: 'latest', sourceType, allowHashBang: true }) as unknown as Node
+    let cache = sink.javascriptAnalysisCache?.get(sourceType)
+    if (sink.javascriptAnalysisCache && !cache) { cache = new Map(); sink.javascriptAnalysisCache.set(sourceType, cache) }
+    const cached = cache?.get(code)
+    sink.onJavaScriptAnalysis?.(!!cached)
+    if (cached) analysis = cached
+    else {
+      const root = parse(code, { ecmaVersion: 'latest', sourceType, allowHashBang: true }) as unknown as Node
+      const inertPolyfills = new Set<Node>()
+      for (const statement of root.body as Node[]) {
+        const expression = statement.expression as Node | undefined
+        if (statement.type === 'ExpressionStatement' && expression?.type === 'CallExpression'
+          && (expression.callee as Node).type === 'FunctionExpression' && modulepreloadShapes.has(modulepreloadShape(expression))) inertPolyfills.add(expression)
+      }
+      analysis = { root, inertPolyfills, closureProof: analyzeJavaScriptClosure(root, inertPolyfills) }
+      cache?.set(code, analysis)
+    }
   } catch (error) {
     addDiagnostic(sink, 'error', 'script-parse', `${scriptLabel} 无法解析: ${String(error)}；请修正该脚本的语法后重试`)
     return code
   }
-  const inertPolyfills = new Set<Node>()
-  for (const statement of root.body as Node[]) {
-    const expression = statement.expression as Node | undefined
-    if (statement.type === 'ExpressionStatement' && expression?.type === 'CallExpression'
-      && (expression.callee as Node).type === 'FunctionExpression' && modulepreloadShapes.has(modulepreloadShape(expression))) inertPolyfills.add(expression)
-  }
-  const closureProof = analyzeJavaScriptClosure(root, inertPolyfills)
+  const { root, inertPolyfills, closureProof } = analysis
   if (closureProof.networkCalls.length) addDiagnostic(sink, 'warning', 'unsupported-network-sink', '脚本网络调用已保留；fetch/EventSource/WebSocket 仅可连接工程声明的精确 HTTPS/WSS 源，本地相对数据不会打包，远程脚本/模块/Worker 被 CSP 阻止；请内联本地数据或使用已声明的连接源')
   const preserveScript = closureProof.frameworkError || closureProof.capabilityErrors.length > 0
   const outputSink = sink
@@ -725,8 +744,9 @@ function rewriteJavaScript(code: string, sourceType: 'script' | 'module', baseDi
   }
   // Resolve only unambiguous top-level const strings. A shadow, reassignment or
   // non-literal initializer makes a sink unknown and therefore a clear failure.
-  const constants = new Map<string, string>()
-  for (const statement of root.body as Node[]) if (statement.type === 'VariableDeclaration' && statement.kind === 'const') {
+  const retainedBindings = analysis.bindings
+  const constants = retainedBindings?.constants ?? new Map<string, string>()
+  if (!retainedBindings) for (const statement of root.body as Node[]) if (statement.type === 'VariableDeclaration' && statement.kind === 'const') {
     for (const declarator of statement.declarations as Node[]) {
       const id = declarator.id as Node, initial = declarator.init as Node | undefined
       if (id.type === 'Identifier' && initial) {
@@ -735,7 +755,8 @@ function rewriteJavaScript(code: string, sourceType: 'script' | 'module', baseDi
       }
     }
   }
-  const declarations = new Map<string, number>(), ambiguous = new Set<string>()
+  const declarations = retainedBindings?.declarations ?? new Map<string, number>()
+  const ambiguous = retainedBindings?.ambiguous ?? new Set<string>()
   const isMetaUrl = (value: Node | undefined): boolean => {
     if (value?.type !== 'MemberExpression') return false
     const object = value.object as Node | undefined, property = value.property as Node | undefined
@@ -752,8 +773,9 @@ function rewriteJavaScript(code: string, sourceType: 'script' | 'module', baseDi
     if (target.type === 'AssignmentPattern') return writesMetaUrl(target.left as Node)
     return false
   }
-  let mutableMetaUrl = false
-  const identifiers = new Set<string>(), dynamicUrls = new Map<string, string>()
+  let mutableMetaUrl = retainedBindings?.mutableMetaUrl ?? false
+  const identifiers = retainedBindings?.identifiers ?? new Set<string>(), dynamicUrls = new Map<string, string>()
+  const mediaDeclarators = retainedBindings?.mediaDeclarators ?? []
   sink.javascriptSerial = (sink.javascriptSerial ?? 0) + 1
   let dynamicResolver = `__cwLocalMedia${sink.javascriptSerial}_0`
   const patternNames = (pattern: Node | undefined): string[] => {
@@ -768,6 +790,7 @@ function rewriteJavaScript(code: string, sourceType: 'script' | 'module', baseDi
   }
   const scanBindings = (node: Node): void => {
     if (node.type === 'Identifier') identifiers.add(String(node.name))
+    if (node.type === 'VariableDeclarator') mediaDeclarators.push(node)
     if (node.type === 'VariableDeclarator') for (const name of patternNames(node.id as Node))
       declarations.set(name, (declarations.get(name) ?? 0) + 1)
     if (node.type === 'AssignmentExpression') for (const name of patternNames(node.left as Node)) ambiguous.add(name)
@@ -787,7 +810,13 @@ function rewriteJavaScript(code: string, sourceType: 'script' | 'module', baseDi
       } else if (value && typeof value === 'object' && typeof (value as Node).type === 'string') scanBindings(value as Node)
     }
   }
-  scanBindings(root)
+  if (!retainedBindings) {
+    scanBindings(root)
+    for (const name of constants.keys()) if (declarations.get(name) !== 1 || ambiguous.has(name)) constants.delete(name)
+    // Name bindings are pure syntax facts. DOM usage, directories, resources and
+    // rewritten URLs below remain specific to each real consumer.
+    analysis.bindings = { constants, declarations, ambiguous, identifiers, mutableMetaUrl, mediaDeclarators }
+  }
   for (let index = 1; identifiers.has(dynamicResolver); index++) dynamicResolver = `__cwLocalMedia${sink.javascriptSerial}_${index}`
   const isDocumentCreateElement = (call: Node): boolean => {
     if (call.type !== 'CallExpression') return false
@@ -820,15 +849,8 @@ function rewriteJavaScript(code: string, sourceType: 'script' | 'module', baseDi
       if (usage === 'unknown') usage = domLookupUsage(init)
       if (usage !== 'unknown' && declarations.get(name) === 1 && !ambiguous.has(name)) mediaBindings.set(name, usage)
     }
-    for (const key of Object.keys(node)) {
-      if (key === 'parent') continue
-      const value = node[key]
-      if (Array.isArray(value)) {
-        for (const child of value) if (child && typeof child === 'object' && typeof child.type === 'string') collectMediaBindings(child as Node)
-      } else if (value && typeof value === 'object' && typeof (value as Node).type === 'string') collectMediaBindings(value as Node)
-    }
   }
-  collectMediaBindings(root)
+  for (const node of mediaDeclarators) collectMediaBindings(node)
   const targetUsage = (receiver: Node | undefined, name: string): Usage => {
     if (name !== 'src' && name !== 'srcset') return 'unknown'
     if (receiver?.type === 'Identifier') {
@@ -844,7 +866,6 @@ function rewriteJavaScript(code: string, sourceType: 'script' | 'module', baseDi
     if (receiver) return domLookupUsage(receiver)
     return 'unknown'
   }
-  for (const name of constants.keys()) if (declarations.get(name) !== 1 || ambiguous.has(name)) constants.delete(name)
   // These helpers own one script's resource context, not a traversal node.
   const memberName = (member: Node): string | null => closureProof.memberName(member) ?? null
   const literalValue = (value: Node): string | null => {
@@ -1114,7 +1135,7 @@ function rewriteJavaScript(code: string, sourceType: 'script' | 'module', baseDi
   }
   let result = code
   for (const edit of ordered) result = result.slice(0, edit.start) + edit.value + result.slice(edit.end)
-  try { parse(result, { ecmaVersion: 'latest', sourceType, allowHashBang: true }) } catch (error) {
+  try { if (result !== code) parse(result, { ecmaVersion: 'latest', sourceType, allowHashBang: true }) } catch (error) {
     addDiagnostic(sink, 'warning', 'script-rewrite', `资源改写后脚本无法解析: ${String(error)}`)
     return code
   }
@@ -1539,6 +1560,8 @@ export function extractHtmlResources(input: ExtractHtmlResourcesInput): ExtractH
   const sink = createSink()
   sink.resourceReferences = input.resourceReferences
   sink.closedDirectories = input.closedDirectories
+  sink.javascriptAnalysisCache = input.javascriptAnalysisCache
+  sink.onJavaScriptAnalysis = input.onJavaScriptAnalysis
   const siblings = siblingMap(input.siblingFiles)
   const html = transformHtml(input.html, sink, siblings)
   return { html, ...(sink.modules.size ? { modules: Object.fromEntries(sink.modules) } : {}), resources: [...sink.resources.values()],

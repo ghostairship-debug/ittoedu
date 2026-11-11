@@ -31,6 +31,10 @@ export type ExecutionTimingStage = ImageJobTimingMark['stage'] | 'renderer.submi
   | 'request.prepared' | 'request.dispatched' | 'request.finished'
   | 'provider.first-event' | 'provider.first-content' | 'edit.content-decoded' | 'tool.started' | 'tool.finished'
   | 'document.applied' | 'save.started' | 'save.finished' | 'save.fact-observed' | 'run.ended'
+  | 'creation.scope.prepare.started' | 'creation.scope.prepare.finished'
+  | 'creation.candidate.capture.started' | 'creation.candidate.capture.finished'
+  | 'creation.evidence.started' | 'creation.evidence.finished' | 'creation.seal.started' | 'creation.seal.finished'
+  | 'writer.settlement.started' | 'writer.settlement.finished'
 export interface ExecutionTimingMark {
   markId: string
   conversationId: string
@@ -51,7 +55,7 @@ export interface ExecutionTimingMark {
   detail?: { serializedBytes?: number; eventType?: string; contentKind?: string; outcome?: string; documentId?: string;
     operationId?: string; saveStatus?: string; attachmentCount?: number; imageCount?: number; imageBytes?: number;
     representationBytes?: number; itemId?: string; jobId?: string; referenceCount?: number; requestBytes?: number;
-    httpStatus?: number; clockOffsetEstimateMs?: number; clockOffsetMethod?: 'timeOrigin' }
+    httpStatus?: number; clockOffsetEstimateMs?: number; clockOffsetMethod?: 'timeOrigin'; fileCount?: number; scopeCount?: number }
 }
 export function captureMainTiming(): Pick<ExecutionTimingMark, 'clockInstanceId' | 'monotonicMs' | 'wallTimeMs'>
   & { process: 'main'; clock: 'performance.now'; timeOriginMs: number } {

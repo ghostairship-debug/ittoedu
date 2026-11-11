@@ -11,6 +11,15 @@ import type { SpeechSelectionSnapshot } from './speechSettings'
 import type { TaskCapabilitySelection } from './taskCapabilities'
 import type { FrozenReviewIdentity } from './toolPorts'
 
+/** A per-submission request for the existing graph runtime; it grants no additional capability. */
+export type ExecutionOrchestration = 'workflow'
+
+/** Only a complete command at the beginning of a message carries execution intent. */
+export function parseExecutionCommand(text: string): { instruction: string; orchestration?: ExecutionOrchestration } {
+  const prefix = /^ {0,3}\/workflow(?=\s|$)/u.exec(text)
+  return prefix ? { orchestration: 'workflow', instruction: text.slice(prefix[0].length).trim() } : { instruction: text }
+}
+
 /** Explicit host-bound authoring output. This is task metadata, never model-authored tool arguments. */
 export interface ExecutionContentOutput {
   kind: 'content'
@@ -20,6 +29,10 @@ export interface ExecutionContentOutput {
 
 /** Main freezes this from the user's action; model output never supplies authority. */
 export interface ExecutionStart extends TaskCapabilitySelection {
+  /** Explicit user intent frozen for this task, independent of an already compiled workflow. */
+  orchestration?: ExecutionOrchestration
+  /** Original composer text when command parsing supplied the planning instruction below. */
+  originalInstruction?: string
   /** Optional validated orchestration data. It never grants tools, files or document targets. */
   workflow?: import('./workflow').WorkflowDefinition
   conversationId: string
@@ -90,6 +103,8 @@ export interface ExecutionToolRecord {
   writeScopes?: Array<{ documentId: string; epoch: string; paths: string[][] }>
   /** A host creation gate's captured version, kept outside the public model tool arguments. */
   hostExpectedDocument?: { documentId: string; epoch: string; revision: number }
+  /** Original checked scopes narrow host-created repair jobs; model input cannot supply these facts. */
+  hostTaskTargets?: Array<{ path: string; documentId: string; epoch: string; target: unknown }>
   /** Host capture/vision delivery failure after an observation receipt was returned. */
   observationFailure?: { message: string; outcome?: ModelFailure['outcome'] }
 }

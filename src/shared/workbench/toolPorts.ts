@@ -251,6 +251,7 @@ export type ObservationResult = {
   diagnostics: readonly string[]
   runtimeDiagnostics?: import('../componentRuntimeObservation').ComponentRuntimeObservation[]
   navigation?: import('../navigationObservation').FormalNavigationObservation
+  renderedContent?: import('./renderedContent').RenderedContentObservation
   image: ObservationImageResource
   /** The unmodified captured PNG stays in the same resource owner when image is cropped. */
   originalImage?: ObservationImageResource

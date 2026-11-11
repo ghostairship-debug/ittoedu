@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "semanticVersion": "1fcdf0f96202ecb94fac2c24333131622612634c7654680c5284da71f0b4a857",
+  "semanticVersion": "7084eae348c3aa0952decb483d3c3856ddb890ca0f93c8601805cf0517996984",
   "entries": [
     {
       "id": "artifact.save",
@@ -2458,7 +2458,7 @@
         "component"
       ],
       "summary": "把整作主线写成观众经历",
-      "keywords": "# 把整作主线写成观众经历 # 《作品名》创作策划 ## 整作设计 ## 视觉与素材 ## 场景：…… ## 实现与验用重点"
+      "keywords": "# 把整作主线写成观众经历 # 《作品名》创作策划 ## 整作设计 ## 共同视觉与素材基准 ## 工作单元／场景：…… ## 本次交付与待定取舍"
     },
     {
       "id": "reference:orchestrate-courseware/creative-reference",
@@ -3474,7 +3474,7 @@
       "carriers": [
         "component"
       ],
-      "summary": "复杂任务交给软件协调，简单任务默认直接完成。普通编排用action=start,plan:{shared?,materials?,tasks:[{name,task,after?,materials?,output?}]}。name/after是业务任务名；materials点名必要的已授权文件或材料；output.path是交付相对文件，可声明JSON requiredKeys。软件生成身份、图、冻结来源、交接、等待、格式检查和保存。task完整说明本项要求，shared只放必要共同约定。正式创作用preset=creation:{project,design,units:[{name,paths,task,after?,materials?,review?}]}，按真实耦合与工作量分组，可一页或多页，无固定worker数；pages兼容独立页分工。生产交明确版本候选即结束，普通首版只机械检查并软件正式保存，不强制视觉或交互。只有确有必要才声明review:{criteria,checks?,maxRepairs?}，独立只读checker绑定冻结候选，阻断缺陷触发有限局部返修，无进展或证据不足即停。status看原结果；revise带plan/revision/reason只调未开始任务，已执行历史保留。失败读检查用revise/revision/reason和repairs:[{task,check:{name,input}}]显式替代；未知或写操作不重放。worker可显式executor选择已配置ACP，省略沿原生任务，不自动改供应商。完整图按describe detail=graph读取。旧create/change/research及schema1仅兼容主助手阶段，正常回复默认完成该阶段。运行完成、保存和作品合格分别判断。"
+      "summary": "复杂任务交给软件协调，简单任务默认直接完成。普通编排用action=start,plan:{shared?,materials?,tasks:[{name,task,after?,materials?,output?}]}。name/after是业务任务名；materials点名必要的已授权文件或材料；output.path是交付相对文件，可声明JSON requiredKeys。软件生成身份、图、冻结来源、交接、等待、格式检查和保存。task完整说明本项要求，shared只放必要共同约定。完整新作先形成或复用人读策划MD，默认确认后再编排；已有自动授权只免等待，简单编辑与已确认策划续作直接推进。正式创作用preset=creation:{project,design,requirements?:{criteria,checks?,conditions?,maxRepairs?},units:[{name,paths,task,after?,materials?,review?}]}，按真实耦合与工作量分组，可一页或多页，无固定worker数；pages兼容独立页分工。design仅为承接策划的内联技术摘要。生产提交正式内容后即结束，软件接收版本、机械检查并保存；普通draft不因原请求非空或默认模板给每页每组派模型checker，原要求与已知缺陷仍须保留。requirements承接必要内容、编辑性、布局和作者功能；checks按真实要求、具体风险或明确审查指令列出仍需独立判断的维度，省略或空数组不派额外模型检查；conditions由软件核对适用路径上的精确文字或正式作者动作。单元review:{criteria,checks?,maxRepairs?}补充局部独立判断，不能降低任务requirements；不追加生产者自检循环。独立只读checker在隔离预览中直接读取暂时只读的正式范围、原始目标和必要证据，阻断缺陷触发有限局部返修，无进展或证据不足即保留事实。status看原结果；revise带plan/revision/reason只调未开始任务，已执行历史保留。失败读检查用revise/revision/reason和repairs:[{task,check:{name,input}}]显式替代；未知或写操作不重放。worker可显式executor选择已配置ACP，省略沿原生任务，不自动改供应商。完整图按describe detail=graph读取。旧create/change/research及schema1仅兼容主助手阶段，正常回复默认完成该阶段。运行完成、保存和作品合格分别判断。"
     }
   ],
   "resourcePaths": [

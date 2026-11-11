@@ -27,6 +27,7 @@ import type { HtmlActionToolName } from './HtmlActionTools'
 import { viewActionToolSchemas, type ViewActionToolName } from './ViewActionTools'
 import { projectModelJobSnapshot, serviceToolOutcome } from './modelToolResult'
 import { taskTargetDeclaration } from '../../shared/workbench/taskTargetContext'
+import { ToolError } from './ToolError'
 import { validateSealedTaskModuleBindings, TaskSourceBindingError, type SealedTaskModuleBindings } from '../../shared/workbench/taskSourceBindings'
 import { BUILTIN_DISCOVERY_ENTRIES, createRecipeDiscoveryEntries, createWorkAssetDiscoveryEntry, searchDiscoveryEntries, type ComponentDiscoveryEntry } from '../../shared/componentDiscovery'
 import { RECIPE_CATALOG } from '../course/courseRecipeEdits'
@@ -181,7 +182,9 @@ export interface HostTaskSourcePreparation { sources?: readonly PreparedTaskSour
 export type DelegationRunInput = { goal: string; materials?: readonly string[]; sourceVersion?: 'current' | 'disk'; expectedArtifacts: readonly string[] }
 export type DelegationReadInput = { job: string; name: string; offset?: number; limit?: number; version?: string }
 type HostDelegationSnapshot = { jobId: string; status: string; terminal: boolean; stopped: boolean;
-  target?: DelegationTarget; targetContext?: unknown; reason?: string; artifacts: readonly { name: string; digest: string; byteLength: number; moduleBindings?: SealedTaskModuleBindings }[] }
+  runId?: string; childRunId?: string; executionKind?: string; candidateComplete?: boolean;
+  target?: DelegationTarget; targetContext?: unknown; nativeTargets?: import('../../shared/workbench/delegation').NativeTaskTargetReceipt;
+  reason?: string; artifacts: readonly { name: string; digest: string; byteLength: number; moduleBindings?: SealedTaskModuleBindings }[] }
 const handle = z.string().min(1)
 // The currently supported OAuth and OpenAI-compatible Images routes accept these
 // common request options; decoding still preserves the actual raster format.
@@ -216,8 +219,45 @@ export const hostToolCatalog = (Object.keys(schema) as HostToolName[]).map(name 
 }))
 export function hostToolRegistration(name: string) { return hostToolCatalog.find(tool => tool.name === name) }
 export const isHostToolName = (name: string): name is HostToolName => Object.hasOwn(schema, name)
+const hostTaskTargetContextSchema = z.object({
+  path: z.string().min(1), documentId: z.string().min(1), epoch: z.string().min(1),
+  target: z.object({ kind: z.literal('container'),
+    container: z.object({ kind: z.literal('surface'), surfaceId: z.string().min(1) }).strict() }).strict(),
+}).passthrough()
+
+/** Host receipt identities accompany logical paths; they are never model arguments or new authority. */
+export function hostTaskTargetContexts(target: DelegationTarget | undefined, facts: readonly unknown[]) {
+  const reject = (): never => { throw new ToolError('invalid-host-task-targets', '宿主页面身份须唯一匹配本次正式委派的原逻辑范围') }
+  if (!target || target.region || !Array.isArray(facts) || !facts.length) return reject()
+  const requested = [...new Set([target.path, ...(target.paths ?? [])])]
+  if (requested.some(path => typeof path !== 'string' || !path) || requested.length !== facts.length) return reject()
+  const contexts = new Map<string, z.infer<typeof hostTaskTargetContextSchema>>()
+  for (const raw of facts) {
+    const parsed = hostTaskTargetContextSchema.safeParse(raw)
+    if (!parsed.success || !requested.includes(parsed.data.path) || contexts.has(parsed.data.path)
+      || parsed.data.region !== undefined || parsed.data.regionStatus === 'explicit') return reject()
+    contexts.set(parsed.data.path, structuredClone(parsed.data))
+  }
+  return contexts
+}
+
+/** Keep the checked logical path while exposing the owner's current physical entrance. */
+function logicalTaskTargetContext(context: unknown, original: z.infer<typeof hostTaskTargetContextSchema>): unknown {
+  if (!context || typeof context !== 'object' || Array.isArray(context))
+    throw new ToolError('invalid-host-task-targets', '正式页面来源没有返回可核对的当前身份')
+  const current = context as Record<string, unknown>
+  if (current.documentId !== original.documentId || current.epoch !== original.epoch
+    || documentDigest(current.target) !== documentDigest(original.target) || typeof current.path !== 'string')
+    throw new ToolError('invalid-host-task-targets', '正式页面来源与原宿主目标身份不符，未采用同名内容')
+  const physical = current.currentPath ?? current.path
+  if (typeof physical !== 'string' || !physical) throw new ToolError('invalid-host-task-targets', '正式页面来源没有当前物理入口')
+  const { currentPath: _currentPath, pathNote: _pathNote, ...rest } = current
+  return { ...rest, path: original.path, ...(physical !== original.path ? { currentPath: physical,
+    pathNote: 'path 保留原宿主检查范围；currentPath 是当前同一正式目标的自然地址，不按名称替换原身份。' } : {}) }
+}
+
 interface HostAuthority {
-  prepareNativeDocument?(runId: string, target: DelegationTarget): Promise<import('../../shared/workbench/toolPorts').NativeDocumentGrant>
+  prepareNativeDocument?(runId: string, target: DelegationTarget, hostTaskTargets?: readonly unknown[]): Promise<import('../../shared/workbench/toolPorts').NativeDocumentGrant>
   /** Only the Gateway may project current project facts through this run's actual readable scope. */
   projectDiscovery?(runId: string): Promise<readonly ComponentDiscoveryEntry[]>
   /** Current file/selection projection, resolved by the existing Gateway owner. */
@@ -591,6 +631,22 @@ export class HostToolCoordinator {
     this.builtInRun(runId)
     return { kind: 'read', data }
   }
+  /** Engine has verified this owner in workflowSources/taskLineage. Read only
+   * original target metadata, including document-only continuations without a
+   * workspace root; this does not expand model Job/file reads or writer grants. */
+  async nativeTaskTargetReceipt(runId: string, jobId: string, expected: { runId: string; childRunId: string }) {
+    this.builtInRun(runId)
+    if (!this.services.jobs) throw new Error('通用作业服务尚未配置')
+    const owner = { runId: expected.runId, kind: 'delegation' as const, jobId }
+    const view = await this.services.jobs.status(owner), snapshot = view.snapshot as HostDelegationSnapshot
+    this.builtInRun(runId)
+    if (view.kind !== 'delegation' || !view.terminal || snapshot.status !== 'ready' || snapshot.stopped
+      || snapshot.executionKind !== 'native' || snapshot.candidateComplete !== true
+      || snapshot.jobId !== jobId || snapshot.runId !== owner.runId || snapshot.runId !== expected.runId
+      || snapshot.childRunId !== expected.childRunId)
+      throw new Error('原生产Job尚无可接收的正式目标回执')
+    return snapshot.nativeTargets
+  }
   async jobWait(runId: string, input: Omit<HostJobRef, 'runId'> & { milliseconds: number }, signal?: AbortSignal): Promise<ToolResult> {
     this.builtInRun(runId)
     if (!this.services.jobs) return this.serviceUnavailable('通用作业服务尚未配置')
@@ -720,7 +776,8 @@ export class HostToolCoordinator {
     await this.services.delegation.cancelPending(runId, identity.jobId)
   }
   private taskSourcePreparation(runId: string, sources: readonly string[], sourceVersion?: 'current' | 'disk', target?: DelegationTarget,
-    resumeContext?: unknown, readonlySelection = false) {
+    resumeContext?: unknown, readonlySelection = false, hostTaskTargets?: readonly unknown[]) {
+    const targetContexts = hostTaskTargets === undefined ? undefined : hostTaskTargetContexts(target, hostTaskTargets)
     return async (signal: AbortSignal): Promise<readonly PreparedTaskSource[]> => {
       signal.throwIfAborted(); this.builtInRun(runId)
       const paths = sources.filter(source => !resolveJobArtifactSource(source))
@@ -777,24 +834,31 @@ export class HostToolCoordinator {
         for (const [index, path] of [...new Set([target.path, ...target.paths])].entries()) {
           signal.throwIfAborted(); this.builtInRun(runId)
           if (!this.authority.prepareTaskTargetInputs) throw new Error('页面分组的冻结来源服务尚未接通')
-          const prepared = await this.authority.prepareTaskTargetInputs(runId, { project: target.project, path }, undefined, inputs)
+          const original = targetContexts?.get(path)
+          const prepared = await this.authority.prepareTaskTargetInputs(runId, original ? undefined : { project: target.project, path }, original, inputs)
           inputs.push(...prepared.sources)
-          const text = JSON.stringify(prepared.context)
+          const context = original ? logicalTaskTargetContext(prepared.context, original) : prepared.context
+          const text = JSON.stringify(context)
           const occupied = new Set(inputs.map(source => source.name))
           let name = `__task_target_context-${index + 1}.json`, serial = 1
           while (occupied.has(name)) name = `__task_target_context-${index + 1}-${serial++}.json`
           inputs.push({ source: `task-target:${runId}:${index}`, name, mimeType: 'application/json',
-            bytes: new TextEncoder().encode(text), version: documentDigest(prepared.context),
+            bytes: new TextEncoder().encode(text), version: documentDigest(context),
             modelRepresentation: { mimeType: 'application/json', text } })
         }
         signal.throwIfAborted(); this.builtInRun(runId)
         return inputs
       }
-      const prepared = resumeContext === null && !target ? { context: null, sources: [] }
+      const original = target && targetContexts?.get(target.path)
+      const prepared = original ? this.authority.prepareTaskTargetInputs
+        ? await this.authority.prepareTaskTargetInputs(runId, undefined, original, frozen)
+        : (() => { throw new Error('原宿主页面身份的冻结来源服务尚未接通') })()
+        : resumeContext === null && !target ? { context: null, sources: [] }
         : (target || resumeContext) && this.authority.prepareTaskTargetInputs ? await this.authority.prepareTaskTargetInputs(runId, target, resumeContext, frozen)
           : { context: await this.authority.taskTargetContext?.(runId, target, resumeContext), sources: [] }
       signal.throwIfAborted(); this.builtInRun(runId)
-      const context = prepared.context, inputs = [...frozen, ...prepared.sources]
+      const context = original ? logicalTaskTargetContext(prepared.context, original) : prepared.context
+      const inputs = [...frozen, ...prepared.sources]
       if (context === undefined || context === null) return inputs
       const text = JSON.stringify(context)
       const usedNames = new Set(inputs.map(source => source.name))
@@ -821,7 +885,7 @@ export class HostToolCoordinator {
     if (!this.services.delegation?.startNative) return this.serviceUnavailable('冻结交互检查尚未接入原生执行引擎')
     return this.startTaskJob(runId, this.services.delegation.startNative({ ...this.delegationIdentity(runId, operationId),
       permission: 'read-only', intent: { goal: request.goal, sources: [...request.sources], delivery: 'text', role: 'checker' },
-      frozenReview, prepareSources: signal => this.prepareFrozenReviewSources(runId, request.sources, signal) }))
+      frozenReview, prepareSources: signal => request.sources.length ? this.prepareFrozenReviewSources(runId, request.sources, signal) : Promise.resolve([]) }))
   }
   async prepareLocalRun(runId: string, operationId: string, intent: LocalToolRunIntent): Promise<LocalToolRunPreview> {
     this.writableRun(runId)
@@ -869,17 +933,21 @@ export class HostToolCoordinator {
     if (!this.services.delegation?.startSnapshot) return this.serviceUnavailable('Workflow 候选封存尚未接入原作业服务')
     return this.startTaskJob(runId, this.services.delegation.startSnapshot({ ...this.delegationIdentity(runId, operationId), sources }))
   }
-  async runNativeDelegate(runId: string, operationId: string, intent: NativeDelegationIntent): Promise<ToolResult> {
+  async runNativeDelegate(runId: string, operationId: string, intent: NativeDelegationIntent, hostTaskTargets?: readonly unknown[]): Promise<ToolResult> {
+    if (hostTaskTargets !== undefined) {
+      if (intent.delivery !== 'document') throw new ToolError('invalid-host-task-targets', '宿主页面身份只可用于正式页面委派')
+      hostTaskTargetContexts(intent.target, hostTaskTargets)
+    }
     const permission = this.nativePermission(runId, operationId)
     if (!this.services.delegation?.startNative) return this.serviceUnavailable('原生子任务尚未接入现有执行引擎')
     if (intent.sources?.some(source => !resolveJobArtifactSource(source)) && !this.services.taskInputs) return this.serviceUnavailable('任务输入读取服务尚未接入')
     const documentGrant = intent.delivery === 'document'
-      ? await this.authority.prepareNativeDocument?.(runId, intent.target) : undefined
+      ? await this.authority.prepareNativeDocument?.(runId, intent.target, hostTaskTargets) : undefined
     if (intent.delivery === 'document' && !documentGrant) return this.serviceUnavailable('正式页面委派尚未接通')
     this.writableRun(runId)
     return this.startTaskJob(runId, this.services.delegation.startNative({ ...this.delegationIdentity(runId, operationId),
       permission, intent, ...(documentGrant ? { documentGrant } : {}),
-      prepareSources: this.taskSourcePreparation(runId, intent.sources ?? [], intent.sourceVersion, intent.target) }))
+      prepareSources: this.taskSourcePreparation(runId, intent.sources ?? [], intent.sourceVersion, intent.target, undefined, false, hostTaskTargets) }))
   }
   async delegationModels(runId: string): Promise<ToolResult> {
     this.builtInRun(runId)
@@ -897,19 +965,21 @@ export class HostToolCoordinator {
     const { job: _job, ...requested } = input
     // Omission continues the original destination. Re-resolve its identity and region
     // through the current target owner rather than preparing the editor's new focus.
-    const inheritedTarget = source.runId === runId && previous.targetContext === undefined ? previous.target : undefined
+    const originalTargets = !requested.target ? previous.nativeTargets?.contexts : undefined
+    const inheritedTarget = originalTargets?.length ? previous.target
+      : source.runId === runId && previous.targetContext === undefined ? previous.target : undefined
     const intent = { ...requested, ...(!requested.target && inheritedTarget ? { target: inheritedTarget } : {}) }
     const resumeContext = !requested.target && !inheritedTarget
       ? taskTargetDeclaration(previous.targetContext) ? previous.targetContext : null : undefined
     if (intent.sources?.some(source => !resolveJobArtifactSource(source)) && !this.services.taskInputs) return this.serviceUnavailable('任务输入读取服务尚未接入')
     const documentGrant = intent.delivery === 'document'
-      ? await this.authority.prepareNativeDocument?.(runId, intent.target!) : undefined
+      ? await this.authority.prepareNativeDocument?.(runId, intent.target!, originalTargets) : undefined
     if (intent.delivery === 'document' && !documentGrant) return this.serviceUnavailable('正式页面委派尚未接通')
     this.writableRun(runId)
     return this.startTaskJob(runId, this.services.delegation.resumeNative({ ...this.delegationIdentity(runId, operationId),
       permission, ...(documentGrant ? { documentGrant } : {}),
       sourceRunId: source.runId, sourceJobId: source.jobId, intent,
-      prepareSources: this.taskSourcePreparation(runId, intent.sources ?? [], intent.sourceVersion, intent.target, resumeContext) }))
+      prepareSources: this.taskSourcePreparation(runId, intent.sources ?? [], intent.sourceVersion, intent.target, resumeContext, false, originalTargets) }))
   }
   async messageNativeDelegate(runId: string, operationId: string, input: NativeDelegationMessageIntent): Promise<ToolResult> {
     this.builtInRun(runId)

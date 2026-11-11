@@ -65,7 +65,7 @@ export function advancementModeForAnswer(question: UserQuestionView, answer: Use
 export const sameAnswer = (a: UserAnswer, b: UserAnswer) =>
   JSON.stringify([...a.choices].sort((x, y) => x - y)) === JSON.stringify([...b.choices].sort((x, y) => x - y)) && (a.other ?? '') === (b.other ?? '')
 
-export const USER_QUESTION_USAGE_GUIDANCE = `需要用户在明确方案中做决定且无法从用户原话和文档推断，或用户明确要求先审阅当前产物时，调用 ${USER_QUESTION_TOOL} 并等待回答。选项可为零个、一个或多个，不为满足数量编造选项；所有问题的软件界面固定提供独立“其他想法”，无需模型另写这个选项。`
+export const USER_QUESTION_USAGE_GUIDANCE = `需要用户在明确方案中做决定且无法从用户原话和文档推断、用户明确要求先审阅当前产物，或完整新作需要默认审阅策划且尚无自动推进授权时，调用 ${USER_QUESTION_TOOL} 并等待回答。选项可为零个、一个或多个，不为满足数量编造选项；所有问题的软件界面固定提供独立“其他想法”，无需模型另写这个选项。`
   + '阶段确认前先提供当前产物供用户审阅，并在 currentDraft 中引用实际作品的 target；确认后读取用户眼前的当前稿，包含其人工修改，不要求先保存。普通问题不附 currentDraft。用户已明确免去该确认时，不再追加确认。每次只问一个问题，不用于寒暄或重复确认已明确的输入要求，不自行增加阶段确认。'
 
 export const userQuestionToolDefinition: ModelToolDefinition = {

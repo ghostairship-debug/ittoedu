@@ -144,7 +144,10 @@ export async function renderObservationSnapshot(input: ObservationWorkerInput): 
     const structure = observationStructure(input.published, input.locationId)
     // Keep this world mounted until Main reads its pixels. The next target
     // disposes it before remounting; job close destroys the isolated window.
-    return { locationId: actual, stateId, structure, diagnostics, runtimeDiagnostics: player.runtime.runtimeDiagnostics(), ...(input.instanceId ? { rect } : {}) }
+    const navigation = observeNavigationBindings(player.navigation.read(), player.navigation.readControls(), {
+      hostNavigationHidden: hostNavigationExplicitlyHidden(input.published.playback),
+      authoredCommands: input.published.playback?.presenter.strategy === 'authored-command' ? player.runtime.readPresenterCommands() : undefined })
+    return { locationId: actual, stateId, structure, diagnostics, navigation, runtimeDiagnostics: player.runtime.runtimeDiagnostics(), ...(input.instanceId ? { rect } : {}) }
   } catch (error) {
     if (mountedPlayer === player) { mountedPlayer = undefined; interactive = undefined }
     await player.dispose(); throw error

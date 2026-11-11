@@ -189,11 +189,27 @@ function formalDocumentJobReceipt(tool: ExecutionToolRecord, pending: PendingJob
 
 /** The host review gate consumes the complete frozen readonly answer itself.
  * It is not a parent claim or an artifact merely mentioned in model text. */
-function formalWorkflowReviewReceipt(tool: ExecutionToolRecord, pending: PendingJob): boolean {
+function formalWorkflowReviewReceipt(tool: ExecutionToolRecord, pending: PendingJob, record: ExecutionRunRecord): boolean {
   if (pending.kind !== 'delegation' || tool.origin !== 'host' || tool.state !== 'returned'
     || tool.call.name !== 'workflow.review-gate' || tool.result?.kind !== 'read') return false
   const input = jobArtifactRecord(tool.call.input) ? tool.call.input : undefined
-  const reply = jobArtifactRecord(input?.reply) ? input.reply : undefined
+  // New gates keep a graph reference so a deliberately skipped checker does
+  // not skip the mechanical judgment too. Consume the same original receipt
+  // here, including a recovered Job result, without copying or inventing proof.
+  const node = typeof input?.replyNode === 'string' ? record.workflow?.nodes[input.replyNode] : undefined
+  const sourceRun = node?.resultRunId ?? node?.runId
+  const source = node?.status === 'succeeded' && sourceRun ? record.tools.find(value =>
+    value.callId === (node.resultCallId ?? node.callId)
+    && ((value as SettledExecutionTool).sourceRunId ?? record.runId) === sourceRun && value.state === 'returned') : undefined
+  const launch = node?.callId && node.runId ? record.tools.find(value => value.callId === node.callId
+    && ((value as SettledExecutionTool).sourceRunId ?? record.runId) === node.runId && value.state === 'returned') : undefined
+  const launched = launch?.result?.kind === 'read' && jobArtifactRecord(launch.result.data) ? launch.result.data : undefined
+  if (typeof input?.replyNode === 'string' && (source?.origin !== 'host' || launch?.origin !== 'host'
+    || !['workflow.interaction-review', 'delegate.readonly'].includes(launch.call.name)
+    || (launched?.job ?? launched?.jobId) !== pending.id)) return false
+  const original = source?.result
+  const reply = typeof input?.replyNode === 'string' ? jobArtifactRecord(original) ? original : undefined
+    : jobArtifactRecord(input?.reply) ? input.reply : undefined
   const data = reply?.kind === 'read' && jobArtifactRecord(reply.data) ? reply.data : undefined
   const owner = jobArtifactRecord(data?.snapshot) ? data.snapshot : data
   const candidate = jobArtifactRecord(input?.candidate) ? input.candidate : undefined
@@ -209,11 +225,11 @@ function formalWorkflowReviewReceipt(tool: ExecutionToolRecord, pending: Pending
     && ['accept', 'repair', 'stop'].includes(String(gate.next))
 }
 
-const terminalJobReceipt = (tool: ExecutionToolRecord, pending: PendingJob): boolean => {
+const terminalJobReceipt = (tool: ExecutionToolRecord, pending: PendingJob, record: ExecutionRunRecord): boolean => {
   if (tool.state !== 'returned' || tool.result?.kind !== 'read') return false
   if (tool.call.name === 'project.apply' && delegationArtifactApplied(tool.call.input, tool.result, pending)) return true
   if (formalDocumentJobReceipt(tool, pending)) return true
-  if (formalWorkflowReviewReceipt(tool, pending)) return true
+  if (formalWorkflowReviewReceipt(tool, pending, record)) return true
   if (toolFailed(tool.call.name, tool.result)) return false
   const data = tool.result.data as { job?: unknown; jobId?: unknown; kind?: unknown; status?: unknown; terminal?: unknown;
     sourceKind?: unknown; sourceId?: unknown; verifiedBytes?: unknown } | null
@@ -309,7 +325,7 @@ function unresolvedToolFailures(record: ExecutionRunRecord): ExecutionToolRecord
     if(pending){
       if(formalDocumentJobReceipt(tool,pending))return false
       const later=record.tools.slice(index+1)
-      if(later.some(receipt=>terminalJobReceipt(receipt,pending)))return false
+      if(later.some(receipt=>terminalJobReceipt(receipt,pending,record)))return false
       const observation=later.slice().reverse().flatMap(receipt=>{
         const data=completionJobObservation(receipt,pending)
         return data?[{receipt,data}]:[]
@@ -403,7 +419,7 @@ function hasConfirmedOutput(record:ExecutionRunRecord):boolean {
     ||record.tools.some((tool,index)=>{
       const pending=pendingJob(tool)
       return !!pending&&(formalDocumentJobReceipt(tool,pending)
-        ||record.tools.slice(index+1).some(receipt=>terminalJobReceipt(receipt,pending)))
+        ||record.tools.slice(index+1).some(receipt=>terminalJobReceipt(receipt,pending,record)))
     })
 }
 export function hasConfirmedWork(record: ExecutionRunRecord): boolean {
@@ -719,6 +735,37 @@ export function executionCompletionIssues(record: ExecutionRunRecord): Execution
   issues.push(...deliveryCompletionIssues(record))
   issues.push(...runtimeObservationIssues(record, false))
   issues.push(...nativeDeclarationCompletionIssues(record))
+  const requiresCreationEvidence = (value: unknown) => {
+    if (!jobArtifactRecord(value)) return false
+    const requirements = jobArtifactRecord(value.requirements) ? value.requirements : undefined
+    const review = jobArtifactRecord(value.review) ? value.review : undefined
+    return Array.isArray(requirements?.checks) && requirements.checks.length > 0
+      || Array.isArray(requirements?.conditions) && requirements.conditions.length > 0
+      || !!review && (!Array.isArray(review.checks) || review.checks.length > 0)
+  }
+  const necessaryCreation = record.workflow?.definition.nodes.some(node => node.kind === 'tool' && node.call.name === 'workflow.candidate'
+    && requiresCreationEvidence(node.call.input))
+    || record.tools.some(tool => tool.call.name === 'workflow' && !tool.notInvokedReason && tool.call.input
+      && typeof tool.call.input === 'object' && 'preset' in tool.call.input && tool.call.input.preset === 'creation'
+      && requiresCreationEvidence(tool.call.input))
+  if (necessaryCreation) {
+    const adopted = record.tools.filter(tool => tool.state === 'returned' && tool.origin === 'host' && tool.call.name === 'workflow.review-gate'
+      && tool.call.input && typeof tool.call.input === 'object' && 'mode' in tool.call.input && tool.call.input.mode === 'delivery').at(-1)
+    const delivery = adopted?.result?.kind === 'read' ? adopted.result.data as { status?: string; quality?: string } : undefined
+    if (delivery?.status !== 'ready-to-save' || !['necessary-conditions-passed', 'declared-checks-passed'].includes(delivery.quality ?? ''))
+      issues.push({ name: '交付质量', status: 'unverified', code: 'creation-quality-unverified',
+        message: '任务必要内容、编辑性、布局或作者功能尚未由同版本候选通过交付消费；保存、工作图结束和人工解锁不改变该质量结论。' })
+  }
+  if (record.input.orchestration === 'workflow' && !record.delegatedBy) {
+    const workflow = record.workflow
+    const executed = workflow && Object.values(workflow.nodes).some(node => node.status === 'succeeded'
+      && (node.callId && record.tools.some(tool => tool.callId === node.callId && tool.state === 'returned')
+        || node.messageIndex !== undefined && record.messages[node.messageIndex]?.role === 'assistant'))
+    if (!workflow || !executed || workflow.status !== 'completed') issues.push({ name: 'workflow', status: 'unverified',
+      code: 'workflow-intent-unfulfilled', message: !workflow || !executed
+        ? '本次 /workflow 意图尚未由原任务的实际工作图执行证明；文字说明与普通工具调用不代替 Workflow。'
+        : '本次 /workflow 的原工作图尚未完成；保留节点、Job 与未完成事实，未另建任务或重放动作。' })
+  }
   return issues
 }
 

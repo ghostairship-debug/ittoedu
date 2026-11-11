@@ -18,6 +18,7 @@ import { observationDocumentIdentityMatches, type ViewObservationDocumentIdentit
 import type { PublishedActionPreviewPort, PublishedActionTarget } from './HtmlActionService'
 import type { PublishedActionAutomationContext } from './HtmlActionDesktopPort'
 import type { ObservationViewport } from '../../../shared/workbench/toolPorts'
+import { captureRenderedContent } from './HtmlActionDesktopPort'
 type ObservationWorkerResult = Awaited<ReturnType<PublishedActionPreviewPort['readState']>> & { rect?: { x: number; y: number; width: number; height: number } }
 
 export interface ViewObservationDesktopOptions {
@@ -400,10 +401,11 @@ export class ViewObservationDesktopService implements PublishedActionPreviewPort
             if (captureWidth !== width || captureHeight !== height) worker.setContentSize(captureWidth, captureHeight)
           }
           await waitForCaptureFramePaint(contents.mainFrame, randomUUID())
+          const renderedContent = await captureRenderedContent(contents.mainFrame, input.signal)
           const bitmap = await contents.capturePage(rect ? { x: Math.floor(rect.x), y: Math.floor(rect.y), width: Math.ceil(rect.width), height: Math.ceil(rect.height) } : undefined)
           const size = bitmap.getSize()
           if (size.width < 1 || size.height < 1 || bitmap.isEmpty()) throw new Error('观察宿主未生成真实画面')
-          return { png: new Uint8Array(bitmap.toPNG()), width: size.width, height: size.height, structure: current.structure, diagnostics: current.diagnostics,
+          return { png: new Uint8Array(bitmap.toPNG()), width: size.width, height: size.height, structure: current.structure, diagnostics: current.diagnostics, renderedContent,
             ...(current.runtimeDiagnostics ? { runtimeDiagnostics: current.runtimeDiagnostics } : {}),
             ...(current.navigation ? { navigation: current.navigation } : {}) }
         }, '观察宿主准备或截图无响应') }

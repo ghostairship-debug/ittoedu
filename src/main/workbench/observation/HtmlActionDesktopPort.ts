@@ -6,6 +6,7 @@ import { htmlActionScript, htmlCourseNavigateScript, sameHtmlPreviewDocumentUrl,
   type HtmlFrameObservationScope, type HtmlPageActionResult, type HtmlPageOperation, type HtmlPageState } from './HtmlActionPageScript'
 import { waitForCaptureFramePaint } from './captureFramePaint'
 import { ObservationDeadline, OBSERVATION_TIMEOUT_MS } from './observationDeadline'
+import { observeRenderedContent, type RenderedContentObservation } from '../../../shared/workbench/renderedContent'
 
 export interface HtmlActionCapture { png: Uint8Array; width: number; height: number }
 export interface HtmlActionDiagnostic { level: 'error' | 'warning'; message: string; source: string; line: number }
@@ -135,7 +136,7 @@ async function ownerGeometry(child: WebFrameMain, point?: { x: number; y: number
         let left=Math.max(0,rect.left),top=Math.max(0,rect.top),right=Math.min(innerWidth,rect.right),bottom=Math.min(innerHeight,rect.bottom);
         let reason;
         if(getComputedStyle(owner).clipPath==='polygon(0px 0px, 0px 0px, 0px 0px)')reason='empty-paint';
-        for(let node=owner;node;node=node.parentElement){
+        for(let node=owner;node;node=node.parentElement??node.getRootNode().host){
           const style=getComputedStyle(node),matrix=new DOMMatrixReadOnly(style.transform);
           if(style.display==='none'||style.visibility==='hidden')reason='not-visible';
           if(!matrix.is2D||Math.abs(matrix.b)>0.00001||Math.abs(matrix.c)>0.00001||matrix.a<=0||matrix.d<=0)reason='unsupported-frame-transform';
@@ -224,6 +225,28 @@ async function visibleChildFrames(root: WebFrameMain, rootClip?: { x: number; y:
   await visit(root, rootClip ? [{ x: 0, y: 0, scaleX: 1, scaleY: 1, clip: rootClip, visible: true,
     viewportWidth: rootClip.width, viewportHeight: rootClip.height }] : [])
   return { visible, excluded }
+}
+
+/** Reuse the action observer's exact frame-owner geometry for required-content
+ * measurements. Child viewport size alone cannot prove visibility in its parent. */
+export async function captureRenderedContent(frame: WebFrameMain, signal?: AbortSignal): Promise<RenderedContentObservation> {
+  const deadline = new ObservationDeadline(signal, OBSERVATION_TIMEOUT_MS)
+  const result: RenderedContentObservation = { source: 'rendered-dom', complete: true, texts: [] }
+  try {
+    const geometry = await actionRootGeometry(frame, deadline)
+    if (!geometry?.visible) return { ...result, complete: false }
+    const rootClip = visibleLocalRect({ frame, chain: [geometry] })
+    const descendants = await visibleChildFrames(frame, rootClip, deadline)
+    if (descendants.excluded.some(entry => !['not-visible', 'empty-paint'].includes(entry.reason))) result.complete = false
+    const entries = [{ frame, clip: rootClip }, ...descendants.visible.map(entry => ({ frame: entry.frame, clip: visibleLocalRect(entry) }))]
+    const reads = await Promise.allSettled(entries.map(entry => deadline.wait('required-content', () => entry.frame.executeJavaScript(
+      `(${observeRenderedContent.toString()})(${JSON.stringify(entry.clip)})`)) as Promise<RenderedContentObservation>))
+    for (const read of reads) {
+      if (read.status !== 'fulfilled' || read.value?.source !== 'rendered-dom' || !Array.isArray(read.value.texts)) result.complete = false
+      else { result.texts.push(...read.value.texts); if (!read.value.complete) result.complete = false }
+    }
+    return result
+  } finally { deadline.dispose() }
 }
 
 /** DOM sampling and bitmap capture consume the same completed visible frame tree. */

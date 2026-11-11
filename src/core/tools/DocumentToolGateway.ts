@@ -3,7 +3,7 @@ import { componentSurfaces, componentContainers } from '../../shared/contracts/c
 import { isNativeProjectFilename, nativeProjectStem } from '../../shared/nativeProjectFile'
 import { createProjectDefinitionDiscoveryEntries, type ComponentDiscoveryEntry } from '../../shared/componentDiscovery'
 import { mapAcknowledgedComponentRange, mapAcknowledgedRange, type ComponentTextSplice, type SourceSplice } from './ToolReadCoverage'
-import { HostToolCoordinator, hostToolRegistration, imageInput, isHostToolName, type HostToolServices } from './HostToolServices'
+import { HostToolCoordinator, hostTaskTargetContexts, hostToolRegistration, imageInput, isHostToolName, type HostToolServices } from './HostToolServices'
 import { workbenchServiceRegistration, workbenchServiceSchemas } from './WorkbenchServiceTools'
 import { materialToolRegistration } from './MaterialTools'
 import { hostArtifactSaveRegistration, hostArtifactSaveSchema } from './HostArtifactTools'
@@ -81,11 +81,14 @@ import type { SpatialViewportCapture } from '../../shared/workbench/spatialViewp
 import { courseInteractionRuleReference, type CourseAuthoringReference } from '../course/courseAuthoringReferences'
 import type { ComponentProjectFileBatchItem } from '../projectFiles/componentPlatform/coordinator'
 import { UnfulfilledNativeDeclarationError } from '../contentApply/planning/UnfulfilledNativeDeclarationError'
+import { formalCreationScopeChanged } from './creationReviewScope'
 
 interface Run {
   grant: ToolRunGrant
   stopBarrier?: Promise<void>
   stopCleanup?: Promise<void>
+  /** Temporary ranges of the existing Workflow check; no persisted lock owner. */
+  creationReviews?: Map<string, Array<{ path: string; documentId: string; epoch: string; surfaceId: string; snapshot?: ComponentProjectSnapshot }>>
   toolScopes: RunToolScope[]
   /** Frozen authorization categories; target continuity may suspend a range, never revoke a grant. */
   authorizedTargets: Map<string, readonly ToolTarget[]>
@@ -257,7 +260,7 @@ export class DocumentToolGateway implements ToolGateway {
       documentIds: runId => this.run(runId).grant.documents.map(document => document.documentId),
       projectDiscovery: runId => this.projectDiscovery(runId),
       taskTargetContext: (runId, target, resumeContext) => this.taskTargetContext(runId, target, resumeContext),
-      prepareNativeDocument: (runId, target) => this.prepareNativeDocument(runId, target),
+      prepareNativeDocument: (runId, target, hostTaskTargets) => this.prepareNativeDocument(runId, target, hostTaskTargets),
       prepareTaskTargetInputs: (runId, target, resumeContext, sources) => this.componentProjectFiles.prepareTaskTargetInputs(runId, target, resumeContext, sources),
       ownsReceiptDocument: (runId, documentId) => {
         const run = this.run(runId)
@@ -535,6 +538,71 @@ export class DocumentToolGateway implements ToolGateway {
   }
 
   isFrozenReviewRun(runId: string): boolean { return !!this.run(runId).grant.frozenReview }
+  nativeTaskTargetReceipt(runId: string, jobId: string, expected: { runId: string; childRunId: string }) {
+    return this.hostTools.nativeTaskTargetReceipt(runId, jobId, expected)
+  }
+
+  /** Resolve stable Job targets directly from the formal Session, without
+   * expanding the optional author-file projection or materializing a candidate. */
+  async readCreationTargets(runId: string, contexts: ReadonlyMap<string, unknown>) {
+    const run = this.run(runId), snapshots = new Map<string, ComponentProjectSnapshot>()
+    this.assertNativeDocumentAuthority(run.grant)
+    const prepared: Array<{ context: Record<string, any>; sources: []; snapshot: ComponentProjectSnapshot }> = []
+    for (const [path, raw] of contexts) {
+      const context = z.object({ documentId: z.string().min(1), epoch: z.string().min(1),
+        target: z.object({ kind: z.literal('container'), container: z.object({ kind: z.literal('surface'), surfaceId: z.string().min(1) }) }),
+      }).passthrough().parse(raw)
+      if (run.stopped) throw new ToolError('run-stopped', '任务已停止')
+      let snapshot = snapshots.get(context.documentId)
+      if (!snapshot) {
+        const current = await this.registry.get(context.documentId).drain()
+        if (run.stopped) throw new ToolError('run-stopped', '任务已停止')
+        this.authorizeDocument(run, current)
+        if (current.model.kind !== 'course-v10' || current.epoch !== context.epoch) throw new ToolError('stale-epoch', '原生产工程身份已变化')
+        snapshot = current as ComponentProjectSnapshot; snapshots.set(context.documentId, snapshot)
+      }
+      if (snapshot.epoch !== context.epoch) throw new ToolError('stale-epoch', '原生产工程身份已变化')
+      this.assertNativeDocumentAuthority(run.grant)
+      const state = context.editingContext as { surfaceId?: string; stateId?: string } | undefined
+      const target: ToolTarget = { kind: 'course-surface', surfaceId: context.target.container.surfaceId,
+        ...(state?.surfaceId === context.target.container.surfaceId && state.stateId ? { stateId: state.stateId } : {}) }
+      readTarget(snapshot.model, target)
+      if (!run.authorizedTargets.get(snapshot.documentId)?.some(allowed => containsTarget(allowed, target, snapshot.model)))
+        throw new ToolError('not-authorized', '原生产页面已离开当前任务范围')
+      prepared.push({ context: { ...context, storage: 'document', path, revision: snapshot.revision }, sources: [], snapshot })
+    }
+    return prepared
+  }
+
+  async holdCreationReview(runId: string, key: string, contexts: ReadonlyMap<string, unknown>) {
+    const run = this.run(runId)
+    const ranges = [...contexts].map(([path, raw]) => {
+      const value = raw as { documentId: string; epoch: string; target: { container: { surfaceId: string } } }
+      return { path, documentId: value.documentId, epoch: value.epoch, surfaceId: value.target.container.surfaceId }
+    })
+    ;(run.creationReviews ??= new Map()).set(key, ranges)
+    for (const range of ranges) this.projectHumanEditingAuthority(range.documentId)
+    try {
+      const prepared = await this.readCreationTargets(runId, contexts)
+      if (run.stopped || run.creationReviews.get(key) !== ranges
+        || ranges.some(range => run.epochs.get(range.documentId) !== range.epoch))
+        throw new ToolError('run-stopped', '检查准备期间原任务范围已结束')
+      run.creationReviews.set(key, ranges.map((range, index) => ({ ...range, snapshot: prepared[index]!.snapshot })))
+      return prepared
+    } catch (error) { run.creationReviews.delete(key); throw error }
+  }
+
+  creationReviewSnapshots(runId: string, key: string) {
+    const run = this.run(runId)
+    if (run.stopped) throw new ToolError('run-stopped', '任务已停止')
+    return new Map((run.creationReviews?.get(key) ?? []).flatMap(scope => scope.snapshot ? [[scope.path, scope.snapshot] as const] : []))
+  }
+
+  releaseCreationReview(runId: string, key?: string): void {
+    const run = this.runs.get(runId)
+    if (key === undefined) run?.creationReviews?.clear()
+    else run?.creationReviews?.delete(key)
+  }
 
   /** Image consumption checks the same frozen authority, never today's editor revision. */
   frozenReviewObservationAuthorized(runId: string, observation: import('../../shared/workbench/toolPorts').ObservationResult): boolean {
@@ -1503,6 +1571,13 @@ export class DocumentToolGateway implements ToolGateway {
     // No additional lock store or recoverable lifecycle is introduced.
     session.setHumanEditingGuard(() => [...this.runs.values()].some(run => run.grant.holdHumanEditing
       && run.grant.actor === 'agent' && run.grant.documents.some(doc => doc.documentId === documentId && doc.writable.length > 0)))
+    session.setAuthoringGuard((before, after) => {
+      for (const run of this.runs.values()) if (!run.stopped) for (const ranges of run.creationReviews?.values() ?? [])
+        for (const range of ranges) if (range.documentId === documentId && range.epoch === session.readIdentity().epoch
+          && formalCreationScopeChanged(before, after, range.surfaceId))
+          return { code: 'creation-review-pending', message: '该页面或其共享内容正在独立检查；请继续其他不冲突内容，检查结束后可修改。' }
+      return undefined
+    })
   }
 
   async stop(runId: string): Promise<void> {
@@ -1521,6 +1596,7 @@ export class DocumentToolGateway implements ToolGateway {
       const run = this.runs.get(id)
       if (!run || run.stopBarrier) continue
       run.stopped = true
+      run.creationReviews?.clear()
       const leases = [...run.documentLeases]
       run.documentLeases.clear()
       run.stopBarrier = Promise.all(leases.filter(([documentId]) => liveIds.has(documentId))
@@ -1588,6 +1664,11 @@ export class DocumentToolGateway implements ToolGateway {
     ;(run.detachedDocuments ??= new Set()).add(documentId)
     run.grant = { ...run.grant, documents: run.grant.documents.filter(document => document.documentId !== documentId) }
     run.epochs.delete(documentId)
+    for (const [key, ranges] of run.creationReviews ?? []) {
+      const remaining = ranges.filter(range => range.documentId !== documentId)
+      if (remaining.length) run.creationReviews!.set(key, remaining)
+      else run.creationReviews!.delete(key)
+    }
     run.sources.delete(documentId)
     run.history.delete(documentId)
     run.contentReads.delete(documentId)
@@ -2106,10 +2187,11 @@ export class DocumentToolGateway implements ToolGateway {
     if (!run.stopped && !this.operationLeases.has(operationId)) this.operationLeases.set(operationId, { runId, leases: new Map(run.documentLeases), generations: new Map(this.writeTaskGenerations) })
   }
   /** Main-only admission, before asynchronous path preparation or approval. The identity is already normalized. */
-  captureHostOperation(runId: string, operationId: string, input: ModelToolCall, expectedDocument?: DocumentSaveExpectedDocument): void {
+  captureHostOperation(runId: string, operationId: string, input: ModelToolCall, expectedDocument?: DocumentSaveExpectedDocument,
+    hostTaskTargets?: readonly unknown[]): void {
     if (!this.runs.has(runId)) return // Ordinary disk operations need no document run.
     this.captureOperationLeases(runId, operationId)
-    const digest = this.operationRequestDigest(input, expectedDocument), previous = this.callDigests.get(operationId)
+    const digest = this.operationRequestDigest(input, expectedDocument, hostTaskTargets), previous = this.callDigests.get(operationId)
     if (previous && (previous.runId !== runId || previous.digest !== digest))
       throw new ToolError('operation-payload-mismatch', '同一调用编号不能提交不同内容')
     if (!this.run(runId).stopped) this.callDigests.set(operationId, { runId, digest, retain: true })
@@ -2152,8 +2234,16 @@ export class DocumentToolGateway implements ToolGateway {
     await this.hostTools.bindMaterialSources(runId, sourceIds)
   }
 
-  /** Trusted host save constraints share the original operation ticket, including cold lookup. */
-  private operationRequestDigest(call: ModelToolCall, expectedDocument?: DocumentSaveExpectedDocument): string {
+  /** Trusted host constraints share the original operation ticket, including cold lookup. */
+  private operationRequestDigest(call: ModelToolCall, expectedDocument?: DocumentSaveExpectedDocument, hostTaskTargets?: readonly unknown[]): string {
+    if (hostTaskTargets !== undefined) {
+      if (expectedDocument !== undefined || call.name !== 'delegate.agent')
+        throw new ToolError('invalid-host-task-targets', '宿主页面身份只可用于正式页面委派，不能与保存版本约束混用')
+      const intent = workbenchServiceSchemas['delegate.agent'].parse(call.input)
+      if (intent.delivery !== 'document') throw new ToolError('invalid-host-task-targets', '宿主页面身份只可用于正式页面委派')
+      hostTaskTargetContexts(intent.target, hostTaskTargets)
+      return documentDigest({ call, hostTaskTargets })
+    }
     if (expectedDocument === undefined) return documentDigest(call)
     if (call.name !== 'file.save' || !expectedDocument || !expectedDocument.documentId || !expectedDocument.epoch
       || !Number.isSafeInteger(expectedDocument.revision) || expectedDocument.revision < 0)
@@ -2161,16 +2251,18 @@ export class DocumentToolGateway implements ToolGateway {
     return documentDigest({ call, hostExpectedDocument: expectedDocument })
   }
 
-  private identifyCall(runId: string, callId: string, input: ModelToolCall, expectedDocument?: DocumentSaveExpectedDocument) {
+  private identifyCall(runId: string, callId: string, input: ModelToolCall, expectedDocument?: DocumentSaveExpectedDocument,
+    hostTaskTargets?: readonly unknown[]) {
     const operationId = this.operationIdentity(runId, callId)
-    const call = structuredClone(input), digest = this.operationRequestDigest(call, expectedDocument), key = operationId
+    const call = structuredClone(input), digest = this.operationRequestDigest(call, expectedDocument, hostTaskTargets), key = operationId
     return { call, digest, key, operationId }
   }
 
   /** Read-only durable receipt lookup, including after stop or a new epoch. Never plans or queues a mutation. */
-  async lookup(runId: string, callId: string, input: ModelToolCall, expectedDocument?: DocumentSaveExpectedDocument): Promise<ToolResult | null> {
+  async lookup(runId: string, callId: string, input: ModelToolCall, expectedDocument?: DocumentSaveExpectedDocument,
+    hostTaskTargets?: readonly unknown[]): Promise<ToolResult | null> {
     try {
-      const { digest, key, operationId } = this.identifyCall(runId, callId, input, expectedDocument)
+      const { digest, key, operationId } = this.identifyCall(runId, callId, input, expectedDocument, hostTaskTargets)
       const previousDigest = this.callDigests.get(key)?.digest
       if (previousDigest && previousDigest !== digest) throw new ToolError('operation-payload-mismatch', '同一调用编号不能提交不同内容')
       if (input.name === 'mcp.invoke') {
@@ -2224,8 +2316,10 @@ export class DocumentToolGateway implements ToolGateway {
     return null
   }
 
-  execute(runId: string, callId: string, input: ModelToolCall, expectedDocument?: DocumentSaveExpectedDocument): Promise<ToolResult> {
-    return this.executeCall(runId, callId, input, undefined, expectedDocument === undefined ? undefined : structuredClone(expectedDocument))
+  execute(runId: string, callId: string, input: ModelToolCall, expectedDocument?: DocumentSaveExpectedDocument,
+    hostTaskTargets?: readonly unknown[]): Promise<ToolResult> {
+    return this.executeCall(runId, callId, input, undefined, expectedDocument === undefined ? undefined : structuredClone(expectedDocument),
+      hostTaskTargets === undefined ? undefined : structuredClone(hostTaskTargets))
   }
 
   /** Resolve a historical web location after admitting the original model call identity. */
@@ -2651,21 +2745,21 @@ export class DocumentToolGateway implements ToolGateway {
 
   private async executeCall(runId: string, callId: string, input: ModelToolCall,
     perform?: (operationId: string, requestDigest: string, call: ModelToolCall) => Promise<ToolResult>,
-    expectedDocument?: DocumentSaveExpectedDocument): Promise<ToolResult> {
-    return this.executeIdentifiedCall(runId, this.operationIdentity(runId, callId), input, perform, expectedDocument)
+    expectedDocument?: DocumentSaveExpectedDocument, hostTaskTargets?: readonly unknown[]): Promise<ToolResult> {
+    return this.executeIdentifiedCall(runId, this.operationIdentity(runId, callId), input, perform, expectedDocument, hostTaskTargets)
   }
   private async executeIdentifiedCall(runId: string, operationId: string, input: ModelToolCall,
     perform?: (operationId: string, requestDigest: string, call: ModelToolCall) => Promise<ToolResult>,
-    expectedDocument?: DocumentSaveExpectedDocument): Promise<ToolResult> {
+    expectedDocument?: DocumentSaveExpectedDocument, hostTaskTargets?: readonly unknown[]): Promise<ToolResult> {
     try {
-      const call = structuredClone(input), digest = this.operationRequestDigest(call, expectedDocument), key = operationId
+      const call = structuredClone(input), digest = this.operationRequestDigest(call, expectedDocument, hostTaskTargets), key = operationId
       this.captureOperationLeases(runId, operationId)
       const previousDigest = this.callDigests.get(key)?.digest
       if (previousDigest && previousDigest !== digest) return Promise.resolve({ kind: 'error', code: 'operation-payload-mismatch', message: '同一调用编号不能提交不同内容' })
       if (!this.run(runId).stopped) this.callDigests.set(key, { runId, digest, retain: toolRegistration(input.name)?.effect !== null })
       const pending = this.pending.get(key)
       if (pending) return pending.digest === digest ? pending.result : Promise.resolve({ kind: 'error', code: 'operation-payload-mismatch', message: '同一调用编号不能提交不同内容' })
-      const result = (perform ? perform(operationId, digest, call) : this.invoke(runId, operationId, digest, call, input, expectedDocument))
+      const result = (perform ? perform(operationId, digest, call) : this.invoke(runId, operationId, digest, call, input, expectedDocument, hostTaskTargets))
         .catch(error => this.error(error, call)).then(value => publicWriteToolResult(input.name, value))
       this.pending.set(key, { digest, result })
       void result.finally(() => {
@@ -2694,12 +2788,14 @@ export class DocumentToolGateway implements ToolGateway {
   }
 
   /** Main derives a single formal page from the parent's current authority. */
-  async prepareNativeDocument(runId: string, target: import('../../shared/workbench/toolPorts').DelegationTarget): Promise<import('../../shared/workbench/toolPorts').NativeDocumentGrant> {
+  async prepareNativeDocument(runId: string, target: import('../../shared/workbench/toolPorts').DelegationTarget,
+    hostTaskTargets?: readonly unknown[]): Promise<import('../../shared/workbench/toolPorts').NativeDocumentGrant> {
     if (!target || target.region) throw new ToolError('invalid-target', '正式页面交付须指定已观察的整页，不把区域上下文扩大为整页写权')
+    const targetContexts = hostTaskTargets === undefined ? undefined : hostTaskTargetContexts(target, hostTaskTargets)
     const pages: Extract<ToolTarget, { kind: 'course-surface' }>[] = []
     let basis: DocumentSnapshot | undefined
     for (const path of [...new Set([target.path, ...(target.paths ?? [])])]) {
-      const context = await this.taskTargetContext(runId, { ...target, path })
+      const context = targetContexts?.get(path) ?? await this.taskTargetContext(runId, { ...target, path })
       const current = await this.rebaseTaskTargetContext(runId, context)
       const page = this.resolve(this.handle(runId, current.project), current.snapshot, true)
       if (page.kind !== 'course-surface') throw new ToolError('invalid-target', '正式页面交付只接受已存在的页面目标')
@@ -2866,7 +2962,7 @@ export class DocumentToolGateway implements ToolGateway {
 
   /** Image bytes for assets/: this task's image result, a standalone image job result, or a workspace file. */
   private async invoke(runId: string, operationId: string, requestDigest: string, call: ModelToolCall, originalCall = call,
-    expectedDocument?: DocumentSaveExpectedDocument): Promise<ToolResult> {
+    expectedDocument?: DocumentSaveExpectedDocument, hostTaskTargets?: readonly unknown[]): Promise<ToolResult> {
     const run = this.run(runId)
     // Durable replay precedes target validation: a successful call has already changed that target.
     const receipt = this.findReceipt(runId, operationId, requestDigest)
@@ -3009,6 +3105,9 @@ export class DocumentToolGateway implements ToolGateway {
       }
       return this.componentProjectFiles.execute(runId, operationId, requestDigest, name, input)
     } }, call.input)
+    // This metadata is admitted only by Main and never added to the public tool schema.
+    if (call.name === 'delegate.agent' && hostTaskTargets !== undefined)
+      return this.hostTools.runNativeDelegate(runId, operationId, workbenchServiceSchemas['delegate.agent'].parse(call.input), hostTaskTargets)
     const service = workbenchServiceRegistration(call.name)
     if (service) {
       const result = await service.handler({

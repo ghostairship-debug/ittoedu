@@ -8,6 +8,8 @@ import { readComponentSourceClosure, type ComponentSourceAnalysisCache } from '.
 import { decodeHtmlSource } from '../../../shared/html/sourceEncoding'
 import { TaskSourceBindingError, validateSealedTaskModuleBindings, type FrozenTaskSourceBindings } from '../../../shared/workbench/taskSourceBindings'
 import { componentModuleSpecifier } from '../../../core/components/source/moduleSpecifier'
+import type { SnapshotCaptureMetrics } from './snapshotCaptureMetrics'
+import type { JavaScriptAnalysisCache } from '../htmlImport/extractHtmlResources'
 
 const SOURCE = new Set(['.js', '.mjs', '.cjs', '.ts', '.tsx', '.jsx'])
 const inside = (root: string, target: string) => {
@@ -17,7 +19,8 @@ const inside = (root: string, target: string) => {
 
 /** Follow actual supported relative consumers from declared entries, never enumerate the workspace. */
 export async function delegationArtifactClosure(copyRoot: string, entries: readonly string[], signal: AbortSignal,
-  sourceBindings: readonly FrozenTaskSourceBindings[] = []): Promise<{
+  sourceBindings: readonly FrozenTaskSourceBindings[] = [], metrics?: SnapshotCaptureMetrics,
+  readFile?: (filename: string) => Promise<Uint8Array>): Promise<{
   names: readonly string[]; diagnostics: readonly string[]
 }> {
   const root = await fs.realpath(copyRoot), names = new Set(entries), pending = [...entries], diagnostics = new Set<string>()
@@ -37,6 +40,13 @@ export async function delegationArtifactClosure(copyRoot: string, entries: reado
   const pool = [...expected].map(([name, digest]) => ({ name, digest }))
   for (const source of sourceBindings) validateSealedTaskModuleBindings(source.moduleBindings, pool)
   const analysisCache: ComponentSourceAnalysisCache = new Map()
+  const mediaAnalysisCache: JavaScriptAnalysisCache = new Map()
+  const analyzed = new Set<string>()
+  const readBytes = readFile ?? (async (filename: string) => {
+    const started = performance.now(), bytes = await fs.readFile(filename, { signal })
+    metrics?.read(bytes, performance.now() - started)
+    return bytes
+  })
   const readBound = async (name: string) => {
     signal.throwIfAborted()
     const requested = path.resolve(root, name)
@@ -44,8 +54,8 @@ export async function delegationArtifactClosure(copyRoot: string, entries: reado
     try {
       const filename = await fs.realpath(requested)
       if (!inside(root, filename) || !(await fs.stat(filename)).isFile()) throw new Error('不是授权普通文件')
-      const bytes = new Uint8Array(await fs.readFile(filename, { signal }))
-      if (createHash('sha256').update(bytes).digest('hex') !== expected.get(name)) throw new Error('来源字节版本不符')
+      const bytes = await readBytes(filename)
+      if ((metrics?.hash(bytes) ?? createHash('sha256').update(bytes).digest('hex')) !== expected.get(name)) throw new Error('来源字节版本不符')
       return { name, bytes }
     } catch (error) {
       signal.throwIfAborted()
@@ -65,25 +75,34 @@ export async function delegationArtifactClosure(copyRoot: string, entries: reado
   while (pending.length) {
     signal.throwIfAborted()
     const name = pending.shift()!, extension = path.posix.extname(name).toLowerCase()
-    if (expected.has(name)) await readBound(name)
+    const bound = expected.has(name) ? await readBound(name) : undefined
     for (const target of Object.values(bindings.get(name) ?? {})) add(path.resolve(root, target.name))
+    if (analyzed.has(name)) continue
     if (!SOURCE.has(extension) && !['.html', '.htm', '.css', '.md', '.markdown'].includes(extension)) continue
     try {
       const filename = await fs.realpath(path.resolve(root, name))
       if (!inside(root, filename)) { diagnostics.add(`${name}：成果依赖离开当前候选副本，保留入口及其他可用文件`); continue }
-      const bytes = new Uint8Array(await fs.readFile(filename, { signal }))
+      const bytes = bound?.bytes ?? await readBytes(filename)
       const text = extension === '.html' || extension === '.htm' ? decodeHtmlSource(bytes).text
         : new TextDecoder('utf-8', { fatal: true }).decode(bytes)
       if (SOURCE.has(extension)) {
-        const closure = await readComponentSourceClosure({ filename, rootDir: root, bytes, text, signal, analysisCache, boundModule })
-        for (const relative of closure.files.keys()) add(path.resolve(root, relative))
+        const closure = await readComponentSourceClosure({ filename, rootDir: root, bytes, text, signal, analysisCache, boundModule, readFile: readBytes,
+          onAnalysis: metrics?.analysis, mediaAnalysisCache, onMediaAnalysis: metrics?.mediaAnalysis })
+        for (const relative of closure.files.keys()) {
+          add(path.resolve(root, relative))
+          // The source owner already traversed every source/CSS dependency. Keep
+          // binding verification above, without preparing that closure again.
+          const extension = path.posix.extname(relative).toLowerCase()
+          if (SOURCE.has(extension) || extension === '.css') analyzed.add(relative)
+        }
         // The source closure owner may add diagnostics without changing its file map contract.
         for (const diagnostic of (closure as typeof closure & { diagnostics?: readonly ImportDiagnostic[] }).diagnostics ?? [])
           diagnostics.add(`${name}：${diagnostic.message}`)
       } else {
         const sourceHtml = extension === '.css' ? `<style>${text.replace(/<\/style/gi, '<\\/style')}</style>`
           : extension === '.md' || extension === '.markdown' ? await marked.parse(text, { async: false }) : text
-        const closure = await readHtmlClosure({ htmlPath: filename, rootDir: root, sourceHtml })
+        const closure = await readHtmlClosure({ htmlPath: filename, rootDir: root, sourceHtml, readFile: readBytes,
+          javascriptAnalysisCache: mediaAnalysisCache, onJavaScriptAnalysis: metrics?.mediaAnalysis })
         for (const relative of closure.siblingFiles.keys()) add(path.resolve(path.dirname(filename), relative))
         for (const diagnostic of closure.diagnostics)
           diagnostics.add(`${name}：${diagnostic.message}`)

@@ -3,7 +3,7 @@ import type { ExecutionRunRecord } from '../../src/shared/workbench/execution'
 import type { WorkflowNode } from '../../src/shared/workbench/workflow'
 import { createWorkflow } from '../../src/main/workbench/execution/workflowGraph'
 
-export function langGraphHostRecord(directory: string, nodes: WorkflowNode[], runId = randomUUID()): ExecutionRunRecord {
+export function langGraphHostRecord(directory: string, nodes: WorkflowNode[], runId: string = randomUUID()): ExecutionRunRecord {
   const workflow = createWorkflow({ schemaVersion: 2, name: 'LangGraph host fixture', nodes })
   workflow.runtime = { kind: 'langgraph', ownerRunId: runId, threadId: `workflow:${runId}` }
   return {

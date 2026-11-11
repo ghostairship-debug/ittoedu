@@ -45,6 +45,7 @@ export interface ViewObservationCapture {
   diagnostics: readonly string[]
   runtimeDiagnostics?: import('../componentRuntimeObservation').ComponentRuntimeObservation[]
   navigation?: import('../navigationObservation').FormalNavigationObservation
+  renderedContent?: import('./renderedContent').RenderedContentObservation
 }
 
 export function sameObservationTarget(a: ViewObservationIdentity, b: ViewObservationIdentity): boolean {

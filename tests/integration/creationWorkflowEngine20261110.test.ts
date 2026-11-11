@@ -15,6 +15,7 @@ import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionR
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
 import { VisualAnalysisService } from '../../src/main/workbench/execution/VisualAnalysisService'
 import { executionAuditWarnings, executionCompletionIssues } from '../../src/main/workbench/execution/executionOutcome'
+import * as creationWorkflow from '../../src/main/workbench/execution/creationWorkflow'
 import { DelegationJobService } from '../../src/main/workbench/delegation/DelegationJobService'
 import { NativeTaskRunner } from '../../src/main/workbench/delegation/NativeTaskRunner'
 import { ReadonlyTaskRunner } from '../../src/main/workbench/delegation/ReadonlyTaskRunner'
@@ -53,9 +54,22 @@ function brief(request: ModelRequest): { goal: string; replyToParentJob: string 
 function gate() { let release!: () => void; const promise = new Promise<void>(resolve => { release = resolve }); return { promise, release } }
 
 async function fixture(review = false, loseSnapshotAcknowledgement = false, mutateAfterGate = false,
-  interaction?: 'pass' | 'budget' | 'vision-budget' | 'unknown' | 'forbidden' | 'cancel' | 'runtime-repair', loseReviewAcknowledgement = false) {
+  interaction?: 'pass' | 'budget' | 'vision-budget' | 'unknown' | 'forbidden' | 'cancel' | 'runtime-repair', loseReviewAcknowledgement = false,
+  necessary?: 'repair' | 'unrepaired', continueWritingAfterCreationStop = false, nativePageProjectionTargets = false) {
   const directory = await mkdtemp(path.join(tmpdir(), 'creation-engine-'))
   cleanups.push(() => rm(directory, { recursive: true, force: true, maxRetries: 8, retryDelay: 25 }))
+  if (loseSnapshotAcknowledgement) {
+    // Historical graphs lacked the additive formal-storage marker. Reproduce
+    // that accepted graph here without changing the current product compiler.
+    const compile = creationWorkflow.buildCreationWorkflow
+    const legacy = vi.spyOn(creationWorkflow, 'buildCreationWorkflow').mockImplementation((...args) => {
+      const definition = compile(...args)
+      for (const node of definition.nodes) if (node.kind === 'tool' && node.call.name === 'workflow.candidate')
+        delete (node.call.input as Record<string, unknown>).storage
+      return definition
+    })
+    cleanups.push(async () => { legacy.mockRestore() })
+  }
   const workspaceRoot = path.join(directory, 'workspace'); await mkdir(workspaceRoot)
   const host = new DocumentHostService(path.join(directory, 'documents'))
   const project = createBlankCourseProjectV10('三页可编辑初版')
@@ -66,8 +80,11 @@ async function fixture(review = false, loseSnapshotAcknowledgement = false, muta
   const filename = path.join(workspaceRoot, 'draft.glx')
   await host.internalAPI.save(opened.documentId, filename)
   const session = host.registry.get(opened.documentId), snapshot = () => session.read()
-  const paths = componentProjectFiles(project, { assets: {}, components: {} }).filter(file => file.kind === 'structure'
-    && file.target?.kind === 'container' && file.target.container.kind === 'surface').map(file => file.path)
+  const initialFiles = componentProjectFiles(project, { assets: {}, components: {} }).filter(file => file.kind === (nativePageProjectionTargets ? 'page' : 'structure')
+    && file.target?.kind === 'container' && file.target.container.kind === 'surface')
+  const paths = initialFiles.map(file => file.path)
+  const originalTargets = initialFiles.map(file => ({ path: file.path,
+    surfaceId: file.target!.kind === 'container' && file.target!.container.kind === 'surface' ? file.target!.container.surfaceId : '' }))
   expect(paths).toHaveLength(3)
   const runs = new ExecutionRunStore(path.join(directory, 'runs')), events = new ExecutionEventStore({ directory: path.join(directory, 'events') })
   const observed: string[] = [], errors: unknown[] = [], turns = new Map<string, number>(), requests: ModelRequest[] = []
@@ -127,10 +144,15 @@ async function fixture(review = false, loseSnapshotAcknowledgement = false, muta
       const frozenFact = request.messages.find(message => typeof message.content === 'string'
         && message.content.startsWith('本次候选身份与硬性检查预算'))
       if (frozenFact) {
-        checks++; observed.push('interaction-checker'); slow.release()
+        checks++; observed.push(interaction ? 'interaction-checker' : 'checker'); slow.release()
         expect(JSON.stringify(request.messages)).not.toContain('PARENT_PRIVATE_HISTORY')
-        expect(request.tools!.map(tool => tool.name)).toEqual(['context.read', 'view.click', 'view.input', 'view.observe'])
         const fact = JSON.parse(String(frozenFact.content).slice(String(frozenFact.content).indexOf('：') + 1))
+        if (!interaction) {
+          yield completed(request, [], JSON.stringify({ candidateId: fact.candidateId,
+            assessments: [{ check: 'content', verdict: 'pass', issues: [] }] }))
+          return
+        }
+        expect(request.tools!.map(tool => tool.name)).toEqual(['context.read', 'view.click', 'view.input', 'view.observe'])
         const turn = (turns.get(fact.candidateId) ?? 0) + 1; turns.set(fact.candidateId, turn)
         if (interaction === 'cancel') { void engine.stop(parentRunId); yield completed(request, [], '取消后不提交判断。'); return }
         if (interaction === 'vision-budget') {
@@ -170,17 +192,42 @@ async function fixture(review = false, loseSnapshotAcknowledgement = false, muta
       if (!child) {
         if (++parentTurns === 1) {
           if (resuming) { yield completed(request, [{ name: 'workflow', input: { action: 'resume' } }]); return }
+          if (nativePageProjectionTargets) {
+            const listed = await host.tools.execute(parentRunId, 'fixture-observe-initial-page-identities', {
+              name: 'project.list', input: { project: refs(request)[0]!.target },
+            })
+            expect(listed.kind).toBe('read')
+          }
           yield completed(request, [{ name: 'workflow', input: { action: 'start', preset: 'creation',
             project: refs(request)[0]!.target, design: { mode: 'open', summary: '三个可独立阅读的部分，使用自然阅读顺序。' },
+            requirements: { criteria: '各页都有本测试明确要求的可编辑原生完整正文。', checks: [],
+              conditions: [{ id: 'body', kind: 'native-text', text: '完整正文', description: '每页原生完整正文' }] },
             units: [{ name: '两页成组', task: 'FAST_GROUP', paths: paths.slice(0, 2),
               ...(review ? { review: { criteria: interaction ? '实际操作关键按钮并确认结果，其他部分只需可阅读。' : '正文完整且能独立阅读。',
                 checks: [interaction ? 'interaction' : 'content'], maxRepairs: 1 } } : {}) },
               { name: '独立第三页', task: 'SLOW_PAGE', paths: paths.slice(2) }] } }])
         } else {
+          if (continueWritingAfterCreationStop) {
+            // Reproduce the small-run parent behavior without relying on a
+            // cooperative final reply: if called after the bounded stop, the
+            // provider attempts one actual P2 write under the parent's grant.
+            const current = await engine.read(parentRunId)
+            const stop = current?.tools.find(tool => tool.call.name === 'workflow.review-gate'
+              && tool.result?.kind === 'read' && (tool.result.data as any)?.next === 'stop')
+            expect(stop?.result).toMatchObject({ kind: 'read', data: { verdict: 'blocking', next: 'stop' } })
+            if (parentTurns === 2) {
+              observed.push('parent:continued-after-creation-stop')
+              const target = await host.tools.issueTarget(parentRunId, opened.documentId, { kind: 'course-surface', surfaceId: 'second' })
+              yield completed(request, [{ name: 'object.insert', input: { target, kind: 'text',
+                text: 'STOP_BOUNDARY_P2_CONTINUATION', width: 700, height: 100, x: 60, y: 400 } }], '继续补做第二页。')
+            } else yield completed(request, [], '已保留原失败和刚才的父任务续写。')
+            return
+          }
           expect(parentTurns).toBe(2)
           if (loseSnapshotAcknowledgement && !resuming) { yield completed(request, [], '封存回执尚未确认，保留原候选等待恢复。'); return }
           if (loseReviewAcknowledgement && !resuming) { yield completed(request, [], '原检查已结束，回执待恢复。'); return }
           if (mutateAfterGate) { yield completed(request, [], '正式内容在检查后改变，未将新版本当成已验交付。'); return }
+          if (necessary === 'unrepaired') { yield completed(request, [], '原生正文必要条件仍失败，保留草稿供人工接手。'); return }
           if (interaction && interaction !== 'pass' && interaction !== 'runtime-repair') { yield completed(request, [], '独立检查未通过，保留原候选，不宣称交付合格。'); return }
           if (interaction === 'pass' || interaction === 'runtime-repair') { observed.push('parent:final'); yield completed(request, [], '独立检查与交付状态以原宿主回执为准。'); return }
           const currentRun = await engine.read(parentRunId)
@@ -192,6 +239,25 @@ async function fixture(review = false, loseSnapshotAcknowledgement = false, muta
       }
       expect(JSON.stringify(request.messages)).not.toContain('PARENT_PRIVATE_HISTORY')
       const turn = (turns.get(child.replyToParentJob) ?? 0) + 1; turns.set(child.replyToParentJob, turn)
+      if (continueWritingAfterCreationStop && child.goal === 'SLOW_PAGE') {
+        // A separate producer has a known partial outcome, as in the retained
+        // sample. Its real failed receipt holds delivery pending; do not fake
+        // workflow state or treat a ready Job as a completed child goal.
+        if (turn === 1) yield completed(request, [{ name: 'object.insert', input: {
+          target: refs(request)[0]!.writable[0]!.target, kind: 'text', text: '不应提交的非法输入', fixtureUnknownInput: true,
+        } }])
+        else { expect(turn).toBe(2); yield completed(request, [], '本页原输入失败，保留未完成事实。') }
+        return
+      }
+      if (necessary && child.goal !== 'FAST_GROUP' && child.goal !== 'SLOW_PAGE') {
+        expect(refs(request)[0]!.writable).toHaveLength(1)
+        if (turn === 1) {
+          observed.push('necessary-repair:first-page')
+          yield completed(request, [{ name: 'object.insert', input: { target: refs(request)[0]!.writable[0]!.target,
+            kind: 'text', text: necessary === 'repair' ? '经局部修复的完整正文' : '仍未提供所需内容', width: 700, height: 100, x: 60, y: 240 } }])
+        } else { expect(turn).toBe(2); yield completed(request) }
+        return
+      }
       if (interaction === 'runtime-repair' && child.goal !== 'FAST_GROUP' && child.goal !== 'SLOW_PAGE') {
         expect(refs(request)[0]!.writable).toHaveLength(1)
         const objectPath = paths[0]!.replace(/\.json$/, '') + '/01-文字.data.json'
@@ -215,8 +281,12 @@ async function fixture(review = false, loseSnapshotAcknowledgement = false, muta
           .toMatchObject({ status: 'denied', code: 'generation-in-progress' })
         if (review && child.goal === 'SLOW_PAGE') await slow.promise
         observed.push('produce:' + child.goal)
-        yield completed(request, refs(request)[0]!.writable.map((value, index) => ({ name: 'object.insert',
-          input: { target: value.target, kind: 'text', text: child.goal + ' 完整正文 ' + (index + 1), width: 700, height: 100, x: 60, y: 80 } })))
+        yield completed(request, refs(request)[0]!.writable.flatMap((value, index): ModelToolCall[] => [
+          { name: 'object.insert', input: { target: value.target, kind: 'text', text: necessary && child.goal === 'FAST_GROUP' && index === 0
+            ? '缺少任务指定的正文内容' : child.goal + ' 完整正文 ' + (index + 1), width: 700, height: 100, x: 60, y: 80 } },
+          ...(nativePageProjectionTargets ? [{ name: 'object.insert', input: { target: value.target,
+            kind: 'shape', shapeType: 'rectangle', width: 500, height: 80, x: 60, y: 240 } }] : []),
+        ]))
       } else {
         expect(turn).toBe(2)
         for (const message of request.messages.filter(message => message.role === 'tool'))
@@ -251,12 +321,18 @@ async function fixture(review = false, loseSnapshotAcknowledgement = false, muta
   engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, files: host.agentFiles, provider, runs, events, visualAnalysis })
   const firstEngine = engine
   cleanups.push(async () => { slow.release(); await firstEngine.shutdown() })
-  if (mutateAfterGate) {
+  {
     const boundary = engine as unknown as { executeCreationHost(...args: any[]): Promise<any> }
     const execute = boundary.executeCreationHost.bind(boundary)
     vi.spyOn(boundary, 'executeCreationHost').mockImplementation(async (...args) => {
-      const result = await execute(...args)
-      if (args[1].call.name === 'workflow.review-gate' && args[1].call.input.mode === 'delivery' && result.kind === 'read') {
+      // The slow producer only demonstrates overlap. A real capture failure
+      // must settle normally instead of waiting forever for a checker that
+      // cannot start; preserve the original error for the outcome assertions.
+      let result
+      try { result = await execute(...args) }
+      catch (error) { if (args[1].call.name === 'workflow.candidate') slow.release(); throw error }
+      if (args[1].call.name === 'workflow.candidate' && result.kind === 'error') slow.release()
+      if (mutateAfterGate && args[1].call.name === 'workflow.review-gate' && args[1].call.input.mode === 'delivery' && result.kind === 'read') {
         const target = await host.tools.issueTarget(parentRunId, opened.documentId, { kind: 'course-surface', surfaceId: first.id })
         const outcome = await host.tools.execute(parentRunId, 'writer-after-delivery-gate', { name: 'object.insert',
           input: { target, kind: 'text', text: '检查之后的另一条真实写入', width: 400, height: 80, x: 80, y: 280 } })
@@ -294,7 +370,7 @@ async function fixture(review = false, loseSnapshotAcknowledgement = false, muta
   })
   vi.spyOn(host.tools, 'lookup').mockImplementation(async (...args) =>
     !resuming && [missing, missingReview].some(value => value?.runId === args[0] && value.callId === args[1]) ? null : lookup(...args))
-  return { directory, filename, snapshot, session, get engine() { return engine }, delegation, runs, requests, observed, preview, previewCalls,
+  return { directory, filename, snapshot, session, originalTargets, get engine() { return engine }, delegation, runs, events, requests, observed, preview, previewCalls,
     get seals() { return seals },
     get checks() { return checks }, get parentTurns() { return parentTurns },
     async run() {
@@ -334,62 +410,111 @@ async function fixture(review = false, loseSnapshotAcknowledgement = false, muta
 }
 
 it.each([false, true])('delivers grouped editable GLX via real Engine/Job/Session and unlocks only after save (review=%s)', async review => {
-  const h = await fixture(review), ended = await h.run()
+  const h = await fixture(review, false, false, undefined, false, undefined, false, true), ended = await h.run()
   expect(ended.status, JSON.stringify({ issues: executionCompletionIssues(ended), failure: ended.failure, tools: ended.tools.filter(tool => tool.result?.kind === 'error') })).toBe('completed')
   expect(ended.workflow?.status, JSON.stringify(ended.tools)).toBe('completed')
   expect(h.parentTurns).toBe(2)
   expect(h.checks).toBe(review ? 1 : 0)
-  expect(h.snapshot().humanEditingBlocked).toBe(false)
-  expect(h.snapshot().dirty).toBe(false)
+  const state = h.snapshot()
+  expect(state).toMatchObject({ humanEditingBlocked: false, dirty: false })
   const disk = await new CourseV10Driver().load(await readFile(h.filename))
-  expect(disk.kind).toBe('course-v10')
+  expect(disk).toEqual(state.model)
   if (disk.kind !== 'course-v10') throw new Error('Expected editable native project')
   expect(Object.values(disk.project.instances).filter(instance => instance.data && JSON.stringify(instance.data).includes('完整正文'))).toHaveLength(3)
+  expect(componentProjectFiles(disk.project, disk.resources).filter(file => file.kind === 'page')).toHaveLength(0)
   const candidates = ended.tools.filter(tool => tool.call.name === 'workflow.candidate')
   expect(candidates).toHaveLength(2)
   for (const tool of candidates) {
-    expect(tool.result).toMatchObject({ kind: 'read', data: { candidate: { mechanical: { status: 'passed' } } } })
+    expect(tool.call.input).toMatchObject({ storage: 'document', paths: expect.arrayContaining([expect.stringMatching(/\.html$/)]) })
+    expect(tool.result).toMatchObject({ kind: 'read', data: { candidate: { storage: 'document',
+      mechanical: { status: 'passed' }, necessary: { verdict: 'pass' }, files: [], evidence: [] } } })
     const candidate = (tool.result as any).data.candidate
-    expect(candidate.files.some((file: any) => Object.keys(file.moduleBindings ?? {}).length > 0)).toBe(true)
-    expect(candidate.scopes.every((scope: any) => scope.moduleBindingsVersion === 1)).toBe(true)
+    expect(candidate.sourceJob).toBe(ended.workflow!.nodes[candidate.producer]!.jobId)
+    expect(candidate.scopes.every((scope: any) => scope.storage === 'document' && scope.files.length === 0)).toBe(true)
+    expect(candidate.runtimes).toHaveLength(candidate.scopes.length)
+    expect(candidate.runtimes.every((runtime: any) => runtime.file === ''
+      && candidate.scopes.some((scope: any) => scope.path === runtime.scope && scope.version === runtime.scopeVersion))).toBe(true)
   }
-  const snapshots = ended.tools.filter(tool => tool.call.name === 'workflow.snapshot')
-  expect(snapshots).toHaveLength(2)
-  expect(JSON.stringify(snapshots.map(tool => tool.call.input))).not.toContain('完整正文')
+  const targets = candidates.flatMap(tool => (tool.result as any).data.candidate.scopes)
+    .map((scope: any) => ({ path: scope.path, surfaceId: scope.target.container.surfaceId }))
+  expect(targets.sort((a, b) => a.path.localeCompare(b.path)))
+    .toEqual([...h.originalTargets].sort((a, b) => a.path.localeCompare(b.path)))
+  expect(ended.tools.filter(tool => tool.call.name === 'workflow.snapshot')).toHaveLength(0)
+  expect(h.seals).toBe(0)
   expect(ended.tools.filter(tool => tool.call.name === 'file.save')).toHaveLength(1)
+  expect(h.previewCalls).toHaveLength(0)
   if (review) {
     expect(h.observed.indexOf('checker')).toBeLessThan(h.observed.indexOf('produce:SLOW_PAGE'))
+    const child = (await h.runs.list()).find(record => record.frozenReview)!
+    expect(child).toMatchObject({ status: 'completed', input: { permission: 'read-only', documents: [] }, tools: [] })
     for (const tamper of ['model-origin', 'different-job']) {
       const altered = structuredClone(ended)
-      const gate = altered.tools.find(tool => tool.call.name === 'workflow.review-gate' && (tool.call.input as any).mode === 'review')!
-      if (tamper === 'model-origin') delete gate.origin
-      else (gate.call.input as any).reply.data.jobId = 'unrelated-job'
-      expect(executionCompletionIssues(altered)).toEqual(expect.arrayContaining([expect.objectContaining({ name: 'delegate.readonly' })]))
+      const gate = altered.tools.find(tool => tool.call.name === 'workflow.review-gate' && (tool.call.input as any).mode === 'review'
+        && (tool.call.input as any).review.checks.includes('content'))!
+      const node = altered.workflow!.nodes[(gate.call.input as any).replyNode]!
+      const receipt = altered.tools.find(tool => tool.callId === node.callId && tool.call.name === 'workflow.interaction-review')!
+      expect(receipt).toBeDefined()
+      if (tamper === 'model-origin') delete receipt.origin
+      else (receipt.result as any).data.job = 'unrelated-job'
+      expect(executionCompletionIssues(altered)).toEqual(expect.arrayContaining([expect.objectContaining({ name: 'workflow.interaction-review' })]))
     }
   }
-  const state = h.snapshot()
   expect(await h.session.execute({ documentId: state.documentId, epoch: state.epoch, baseRevision: state.revision,
     operationId: 'human-after-delivery', actor: 'human', mutation: { type: 'undo' } })).toMatchObject({ status: 'applied' })
 }, 30_000)
 
-it('recovers a sealed candidate after a lost acknowledgement through a cold Engine without repeating production or sealing', async () => {
-  const h = await fixture(false, true), first = await h.run()
+
+it('recovers a legacy sealed candidate after HTML projection loss through a cold Engine without replaying production or sealing', async () => {
+  const h = await fixture(false, true, false, undefined, false, undefined, false, true), first = await h.run()
   expect(first.status).toBe('partial')
   expect(first.tools.some(tool => tool.call.name === 'workflow.candidate' && tool.result?.kind === 'error'
     && tool.result.code === 'creation-snapshot-outcome-unknown')).toBe(true)
+  expect(first.tools.filter(tool => tool.call.name === 'workflow.candidate')
+    .every(tool => !Object.hasOwn(tool.call.input as object, 'storage'))).toBe(true)
   const produced = h.requests.filter(request => brief(request)).length
   const resumed = await h.resume(first)
   expect(resumed.status, JSON.stringify({ issues: executionCompletionIssues(resumed), workflow: resumed.workflow,
     failures: resumed.tools.filter(tool => tool.result?.kind === 'error') })).toBe('completed')
   expect(resumed.workflow?.status).toBe('completed')
-  expect(resumed.tools.some(tool => tool.call.name === 'workflow.candidate-recover' && tool.result?.kind === 'read')).toBe(true)
+  const recovered = resumed.tools.find(tool => tool.call.name === 'workflow.candidate-recover' && tool.result?.kind === 'read')!
+  expect(recovered).toBeDefined()
+  const candidate = (recovered.result as any).data.candidate
+  expect(candidate.storage).toBeUndefined()
+  expect(candidate.files.length).toBeGreaterThan(0)
+  for (const scope of candidate.scopes) {
+    expect(scope.path).toMatch(/\.html$/)
+    expect(h.originalTargets).toContainEqual({ path: scope.path, surfaceId: scope.target.container.surfaceId })
+  }
   expect(h.requests.filter(request => brief(request))).toHaveLength(produced)
   expect(h.seals).toBe(2)
   expect(h.snapshot()).toMatchObject({ dirty: false, humanEditingBlocked: false })
   const disk = await new CourseV10Driver().load(await readFile(h.filename))
+  expect(disk).toEqual(h.snapshot().model)
   if (disk.kind !== 'course-v10') throw new Error('Expected editable native project')
+  expect(componentProjectFiles(disk.project, disk.resources).filter(file => file.kind === 'page')).toHaveLength(0)
   expect(Object.values(disk.project.instances).filter(instance => instance.data && JSON.stringify(instance.data).includes('完整正文'))).toHaveLength(3)
 }, 40_000)
+
+it('keeps original page aliases through a bounded native repair after the HTML projection disappears', async () => {
+  const h = await fixture(false, false, false, undefined, false, 'repair', false, true), ended = await h.run()
+  expect(ended.status, JSON.stringify(ended.tools.filter(tool => tool.result?.kind === 'error'))).toBe('completed')
+  expect(h.observed.filter(value => value === 'necessary-repair:first-page')).toHaveLength(1)
+  const repair = ended.tools.find(tool => tool.call.name === 'delegate.agent' && (tool.call.input as any).role === 'repair')!
+  expect((repair.call.input as any).target.path).toMatch(/\.html$/)
+  expect(repair.hostTaskTargets).toHaveLength(1)
+  expect(repair.hostTaskTargets![0]).toMatchObject({ path: (repair.call.input as any).target.path,
+    documentId: h.snapshot().documentId, epoch: h.snapshot().epoch, target: { kind: 'container', container: { kind: 'surface' } } })
+  const candidates = ended.tools.filter(tool => tool.call.name === 'workflow.candidate')
+  expect(candidates).toHaveLength(3)
+  for (const tool of candidates) {
+    expect(tool.result?.kind, JSON.stringify(tool.result)).toBe('read')
+    expect((tool.result as any).data.candidate.scopes.every((scope: any) => scope.path.endsWith('.html'))).toBe(true)
+  }
+  expect(ended.tools.filter(tool => tool.call.name === 'file.save')).toHaveLength(1)
+  expect(h.snapshot()).toMatchObject({ dirty: false, humanEditingBlocked: false })
+  expect(await new CourseV10Driver().load(await readFile(h.filename))).toEqual(h.snapshot().model)
+}, 40_000)
+
 
 it('does not save an unreviewed newer version written after the delivery gate', async () => {
   const h = await fixture(false, false, true), ended = await h.run()
@@ -446,7 +571,11 @@ it('consumes a known frozen runtime defect through one scoped repair and a new i
   expect(executionCompletionIssues(first)).toEqual([])
   expect(executionAuditWarnings(first)).toEqual(expect.arrayContaining([expect.objectContaining({ name: '组件运行' })]))
   expect(executionCompletionIssues({ ...first, frozenReview: undefined })).toEqual(expect.arrayContaining([expect.objectContaining({ name: '组件运行' })]))
-  const reviewGates = ended.tools.filter(tool => tool.call.name === 'workflow.review-gate' && (tool.call.input as any).mode === 'review')
+  const allGates = ended.tools.filter(tool => tool.call.name === 'workflow.review-gate' && (tool.call.input as any).mode === 'review')
+  expect(allGates).toHaveLength(3)
+  const reviewGates = allGates.filter(tool => (tool.result as any)?.data.hostReview)
+  expect(allGates.find(tool => !(tool.result as any)?.data.hostReview)?.result)
+    .toMatchObject({ kind: 'read', data: { verdict: 'pass', next: 'accept', checked: [] } })
   expect(reviewGates).toHaveLength(2)
   expect(reviewGates[0]!.result).toMatchObject({ kind: 'read', data: { verdict: 'blocking', next: 'repair',
     repairTarget: { paths: [first.frozenReview!.scopes[0]!.path] }, hostReview: { childRunId: first.runId } } })
@@ -458,7 +587,7 @@ it('consumes a known frozen runtime defect through one scoped repair and a new i
   expect(repairs[0]!.tools[1]!.result).toMatchObject({ kind: 'document-operation', result: { status: 'applied' } })
   expect(h.observed.filter(value => value === 'repair:first-page')).toHaveLength(1)
   expect(h.previewCalls).toHaveLength(3) // First two scopes, then only the repaired scope.
-  expect(h.checks).toBe(7); expect(h.seals).toBe(3)
+  expect(h.checks).toBe(7); expect(h.seals).toBe(0)
   expect(ended.tools.filter(tool => tool.call.name === 'file.save')).toHaveLength(1)
   expect(h.snapshot()).toMatchObject({ dirty: false, humanEditingBlocked: false })
   const disk = await new CourseV10Driver().load(await readFile(h.filename))
@@ -515,7 +644,7 @@ it('recovers the original completed interaction Job after a lost acknowledgement
   expect(h.checks).toBe(requestCount)
   expect(h.previewCalls).toHaveLength(previewCount)
   expect(h.requests.filter(request => brief(request))).toHaveLength(produced)
-  expect(h.seals).toBe(2)
+  expect(h.seals).toBe(0)
   expect(h.snapshot()).toMatchObject({ dirty: false, humanEditingBlocked: false })
 }, 40_000)
 
@@ -527,4 +656,77 @@ it('cancels the same independent checker Job and closes its preview before human
   expect(h.preview.size).toBe(0)
   const child = (await h.runs.list()).find(record => record.frozenReview)!
   expect(child.status).toBe('stopped')
+}, 40_000)
+
+it.each(['repair', 'unrepaired'] as const)('consumes task-level required native content despite omitted producer declarations (%s)', async necessary => {
+  const h = await fixture(false, false, false, undefined, false, necessary), ended = await h.run()
+  expect(h.observed.filter(value => value === 'necessary-repair:first-page')).toHaveLength(1)
+  expect(h.checks).toBe(0)
+  const candidates = ended.tools.filter(tool => tool.call.name === 'workflow.candidate' && tool.result?.kind === 'read')
+    .map(tool => (tool.result as any).data.candidate)
+  const failed = candidates.find(candidate => candidate.necessary.verdict === 'blocking')
+  expect(failed).toBeTruthy()
+  expect(failed.necessary.assessments.some((item: any) => item.verdict === 'blocking')).toBe(true)
+  const repaired = candidates.find(candidate => candidate.producer.includes(':repair:1'))
+  expect(repaired.scopes).toHaveLength(1)
+  expect(repaired.scopes[0].version).not.toBe(failed.scopes.find((scope: any) => scope.path === repaired.scopes[0].path).version)
+  expect(h.snapshot().humanEditingBlocked).toBe(false)
+  if (necessary === 'repair') {
+    expect(ended.status, JSON.stringify(executionCompletionIssues(ended))).toBe('completed')
+    expect(h.snapshot().dirty).toBe(false)
+    expect(repaired.necessary.verdict).toBe('pass')
+    expect(ended.tools.find(tool => tool.call.name === 'workflow.review-gate' && (tool.call.input as any).mode === 'delivery')?.result)
+      .toMatchObject({ kind: 'read', data: { quality: 'necessary-conditions-passed' } })
+  } else {
+    expect(ended.status).toBe('partial')
+    expect(ended.tools.filter(tool => tool.call.name === 'file.save')).toHaveLength(0)
+    expect(executionCompletionIssues(ended).some(issue => issue.code === 'creation-quality-unverified')).toBe(true)
+    const current = h.snapshot()
+    expect(await h.session.execute({ documentId: current.documentId, epoch: current.epoch, baseRevision: current.revision,
+      operationId: 'human-takeover-after-quality-failure', actor: 'human', mutation: { type: 'undo' } })).toMatchObject({ status: 'applied' })
+    expect(failed.necessary.verdict).toBe('blocking')
+  }
+}, 40_000)
+
+it('settles bounded creation stop before a parent provider can continue writing P2', async () => {
+  const h = await fixture(false, false, false, undefined, false, 'unrepaired', true)
+  const ended = await h.run(), children = (await h.runs.list()).filter(run => run.delegatedBy)
+  const stops = ended.tools.filter(tool => tool.call.name === 'workflow.review-gate'
+    && tool.result?.kind === 'read' && (tool.result.data as any)?.next === 'stop')
+  const continuationWrites = ended.tools.filter(tool => tool.call.name === 'object.insert'
+    && JSON.stringify(tool.call.input).includes('STOP_BOUNDARY_P2_CONTINUATION'))
+  const beforeUndo = h.snapshot(), beforeProject = JSON.stringify(beforeUndo.model)
+  const timing = await h.events.readTiming(ended.input.conversationId, ended.input.taskId)
+  const writer = timing.filter(mark => mark.runId === ended.runId && mark.stage.startsWith('writer.settlement.'))
+  const undo = await h.session.execute({ documentId: beforeUndo.documentId, epoch: beforeUndo.epoch,
+    baseRevision: beforeUndo.revision, operationId: 'human-takeover-after-bounded-creation-stop', actor: 'human', mutation: { type: 'undo' } })
+  const directory = 'output/creation-remediation-20261111/creation-stop-lifecycle'
+  await mkdir(directory, { recursive: true })
+  const evidence = path.join(directory, 'engine-' + Date.now() + '-' + ended.runId + '.json')
+  await writeFile(evidence, JSON.stringify({ ended, children, parentTurns: h.parentTurns,
+    parentAfterStopAttempted: h.observed.includes('parent:continued-after-creation-stop'), continuationWrites,
+    stopReceipts: stops, timing, beforeUndo: { revision: beforeUndo.revision, dirty: beforeUndo.dirty,
+      humanEditingBlocked: beforeUndo.humanEditingBlocked, hasP2Continuation: beforeProject.includes('STOP_BOUNDARY_P2_CONTINUATION') },
+    undo, afterUndo: { revision: h.snapshot().revision, humanEditingBlocked: h.snapshot().humanEditingBlocked },
+    qualityT1: null, deterministicProvider: true, externalModelRequests: 0 }, null, 2) + '\n', { flag: 'wx' })
+  console.info('CREATION_STOP_EVIDENCE ' + evidence)
+  expect(stops).toHaveLength(1)
+  expect(stops[0]!.result).toMatchObject({ kind: 'read', data: { verdict: 'blocking', next: 'stop' } })
+  expect(h.observed.filter(value => value === 'necessary-repair:first-page')).toHaveLength(1)
+  expect(children.some(child => child.status === 'partial')).toBe(true)
+  expect.soft(h.parentTurns, 'The accepted creation stop must settle before requesting the parent provider again').toBe(1)
+  expect.soft(continuationWrites, 'No raw P2 write may start after bounded creation has stopped').toHaveLength(0)
+  expect.soft(beforeProject).not.toContain('STOP_BOUNDARY_P2_CONTINUATION')
+  expect(ended.status).toBe('partial')
+  expect(ended.workflow?.status).toBe('paused')
+  expect(ended.workflow?.nodes['delivery:gate'].status).toBe('pending')
+  expect(ended.workflow?.nodes['delivery:save'].status).toBe('pending')
+  expect(ended.tools.some(tool => tool.call.name === 'file.save')).toBe(false)
+  expect(executionCompletionIssues(ended).some(issue => issue.code === 'creation-quality-unverified')).toBe(true)
+  expect(beforeUndo).toMatchObject({ dirty: true, humanEditingBlocked: false })
+  expect(writer.map(mark => mark.stage)).toEqual(['writer.settlement.started', 'writer.settlement.finished'])
+  expect(writer[1]!.clockInstanceId).toBe(writer[0]!.clockInstanceId)
+  expect(writer[1]!.monotonicMs).toBeGreaterThanOrEqual(writer[0]!.monotonicMs)
+  expect(undo).toMatchObject({ status: 'applied' })
+  expect(h.snapshot().humanEditingBlocked).toBe(false)
 }, 40_000)

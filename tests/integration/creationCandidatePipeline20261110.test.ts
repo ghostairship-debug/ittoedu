@@ -121,7 +121,7 @@ async function fixture(units: CreationWorkUnit[], options: { waitSlow?: boolean;
             const snapshot = await jobs.wait(record.runId, jobId, 5000)
             result = { kind: 'read', data: { status: snapshot.status, terminal: snapshot.terminal, snapshot } }
           } else if (node.call.name === 'workflow.review-gate') result = input.mode === 'review'
-            ? evaluateCreationReview(input as CreationReviewGateInput)
+            ? evaluateCreationReview({ ...input, ...(input.replyNode ? { reply: outputs.get(input.replyNode) } : {}) } as CreationReviewGateInput)
             : await validateCreationDelivery(input as CreationDeliveryGateInput, { status: id => state.nodes[id]?.status,
               output: id => outputs.get(id), currentScopes: input => currentCreationScopes(input, prepareTarget), signal: controller.signal })
           else if (node.call.name === 'file.save') {
@@ -200,7 +200,7 @@ it('does not issue a textual checker or claim visual completion when the frozen 
   const h = await fixture([{ name: '需要画面', paths: ['visual.json'], task: '制作页面。', review: { criteria: '投屏可读。', checks: ['visual'] } }])
   expect((await h.run()).status).toBe('paused')
   expect(h.requests).toHaveLength(0); expect(h.saved).toBe(false)
-  expect(h.state.nodes['delivery:gate']!.error).toContain('必要独立检查未完成')
+  expect(h.state.nodes['delivery:gate']!.error).toContain('必要条件仍缺少证据')
 })
 
 it('rejects empty/uncommitted production, stale local bytes and mismatched reviewer identities without replaying effects', async () => {

@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { expect, it } from 'vitest'
 import { creationWorkflowSchema } from '../../src/core/tools/CreationWorkflowInput'
-import { buildCreationWorkflow } from '../../src/main/workbench/execution/creationWorkflow'
+import { buildCreationWorkflow, creationTaskContract, validateCreationTaskContract } from '../../src/main/workbench/execution/creationWorkflow'
 import { createWorkflow, readyWorkflowNodes, reviseWorkflow } from '../../src/main/workbench/execution/workflowGraph'
 import { creationExperienceFlowFacts, creationExperienceObservations } from '../../src/main/workbench/execution/creationExperienceFlow'
 import { NavigationControlBindings, observeNavigationBindings } from '../../src/player/behaviors/navigation/navigationControls'
@@ -70,7 +70,13 @@ it('uses stable name identities during local revision and declines duplicate pag
 
 it.each(['designed', 'existing', 'open'] as const)('saves the %s draft without inventing navigation or final visual/interaction checks', mode => {
   const input: CreationWorkflowIntent = intent(); input.design = { mode, summary: '采用所需的使用方式。' }
-  const graph = buildCreationWorkflow(input)
+  const request = '制作两页可继续编辑的实验与建议初稿，覆盖原始内容要求。'
+  const graph = createWorkflow(buildCreationWorkflow(input, request)).definition
+  const contract = creationTaskContract(input, request)
+  expect(contract.requirements).toEqual({ criteria: request, checks: [] })
+  expect(() => validateCreationTaskContract(graph, contract)).not.toThrow()
+  const candidates = graph.nodes.filter(node => node.kind === 'tool' && node.call.name === 'workflow.candidate')
+  expect(candidates.every(node => node.kind === 'tool' && !Object.hasOwn(node.call.input as object, 'review'))).toBe(true)
   const calls = graph.nodes.flatMap(node => node.kind === 'tool' ? [node.call.name] : [])
   expect(calls).toEqual(['task.note', 'workflow.candidate', 'workflow.candidate', 'workflow.review-gate', 'file.save'])
   expect(graph.nodes.some(node => node.kind === 'agent')).toBe(false)
@@ -95,7 +101,7 @@ it('compiles explicitly needed checks into independent readonly requests and fin
   const graph = createWorkflow(buildCreationWorkflow({ ...input, units: [
     { name: '实验', paths: ['pages/a.json', 'pages/b.json'], task: '制作实验。', review: { criteria: '算式与题意一致。', maxRepairs: 2 } },
   ] }))
-  const requests = graph.definition.nodes.filter(node => node.kind === 'tool' && node.call.name === 'delegate.readonly')
+  const requests = graph.definition.nodes.filter(node => node.kind === 'tool' && node.call.name === 'workflow.interaction-review')
   const repairs = graph.definition.nodes.filter(node => node.kind === 'worker' && node.id.includes(':repair:'))
   expect(requests).toHaveLength(3); expect(repairs).toHaveLength(2)
   expect(requests.every(node => node.when?.path?.join('.') === 'data.reviewReady')).toBe(true)
@@ -114,9 +120,10 @@ it('binds checker inputs to their own candidate and save guards to the original 
   input.pages = input.pages!.map(page => ({ ...page, review: { criteria: '内容正确。', maxRepairs: 0 } }))
   const definition = buildCreationWorkflow(input)
   const candidates = definition.nodes.filter(node => node.kind === 'tool' && node.call.name === 'workflow.candidate')
-  const checker = definition.nodes.find(node => node.kind === 'tool' && node.call.name === 'delegate.readonly')!
+  const checker = definition.nodes.find(node => node.kind === 'tool' && node.call.name === 'workflow.interaction-review')!
   if (checker.kind !== 'tool') throw new Error('Expected checker')
-  checker.call.input = { $ref: { node: candidates[1]!.id, path: ['data', 'reviewRequest'] } }
+  checker.call.input = { candidate: { $ref: { node: candidates[1]!.id, path: ['data', 'candidate'] } },
+    review: { criteria: '内容正确。', maxRepairs: 0 } }
   checker.needs = [...checker.needs!, candidates[1]!.id]
   expect(() => createWorkflow(definition)).toThrow('同一候选')
   const wrongSave = buildCreationWorkflow(intent()), save = wrongSave.nodes.find(node => node.id === 'delivery:save')!

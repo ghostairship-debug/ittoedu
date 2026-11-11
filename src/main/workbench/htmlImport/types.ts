@@ -33,6 +33,9 @@ export interface ImportDiagnostic {
 }
 
 export interface ExtractHtmlResourcesInput {
+  /** Pure syntax/proof only, scoped by the caller to one authorized capture. */
+  javascriptAnalysisCache?: import('./extractHtmlResources').JavaScriptAnalysisCache
+  onJavaScriptAnalysis?(cacheHit: boolean): void
   html: string
   /** 键为相对 HTML 所在目录的规范化路径，`/` 分隔。 */
   siblingFiles?: ReadonlyMap<string, Uint8Array>

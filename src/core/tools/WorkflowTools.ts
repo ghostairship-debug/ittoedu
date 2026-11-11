@@ -46,7 +46,7 @@ export type WorkflowPresetId = typeof workflowPresetIds[number]
 export const workflowPresets: Readonly<Record<WorkflowPresetId, WorkflowDefinition>> = {
   create: {
     schemaVersion: 1, name: '创作', nodes: [
-      { id: 'design', kind: 'agent', task: '用简短判断说明整体内容、使用方式和主要动作到结果的关系。可自主选择开放使用、设计推进或沿用已有体验；无需强制导航或长篇策划文件。只明确本次制作真正需要的约定，随后推进。' },
+      { id: 'design', kind: 'agent', task: '完整新作先形成或复用供用户审阅的策划MD，说明内容主线、关键正文、视觉与体验取舍；默认确认后再给出简短技术计划并制作，已有自动授权只免等待。已有确认且适用的策划直接沿用，简单局部编辑不重走整作流程。不强制导航、长篇文件或逐页审批。' },
       { id: 'make', kind: 'agent', needs: ['design'], task: '承接上一阶段约定完成内容与实现。主任务维护整体、共享状态和必要衔接；只有边界明确且有收益的独立工作才委派。复用当前工具与已有成果，允许根据实际发现修订尚未执行的阶段。' },
       { id: 'check', kind: 'agent', needs: ['design', 'make'], task: '对照设计阶段约定和实际制作成果，从作品实际入口走通一条代表性的完整使用过程，核对主要动作、结果与必要衔接，修复关键遗漏；开放使用就验证其代表性操作，无需补固定导航。可用首版达到要求后及时交给用户接手；保存、导出及精修按用户要求执行，不追加无关检查。' },
     ],
@@ -142,7 +142,7 @@ function modelSchema(): ModelToolDefinition['inputSchema'] {
 
 export const workflowTool: ModelToolDefinition = {
   name: 'workflow',
-  description: '复杂任务交给软件协调，简单任务默认直接完成。普通编排用action=start,plan:{shared?,materials?,tasks:[{name,task,after?,materials?,output?}]}。name/after是业务任务名；materials点名必要的已授权文件或材料；output.path是交付相对文件，可声明JSON requiredKeys。软件生成身份、图、冻结来源、交接、等待、格式检查和保存。task完整说明本项要求，shared只放必要共同约定。正式创作用preset=creation:{project,design,units:[{name,paths,task,after?,materials?,review?}]}，按真实耦合与工作量分组，可一页或多页，无固定worker数；pages兼容独立页分工。生产交明确版本候选即结束，普通首版只机械检查并软件正式保存，不强制视觉或交互。只有确有必要才声明review:{criteria,checks?,maxRepairs?}，独立只读checker绑定冻结候选，阻断缺陷触发有限局部返修，无进展或证据不足即停。status看原结果；revise带plan/revision/reason只调未开始任务，已执行历史保留。失败读检查用revise/revision/reason和repairs:[{task,check:{name,input}}]显式替代；未知或写操作不重放。worker可显式executor选择已配置ACP，省略沿原生任务，不自动改供应商。完整图按describe detail=graph读取。旧create/change/research及schema1仅兼容主助手阶段，正常回复默认完成该阶段。运行完成、保存和作品合格分别判断。',
+  description: '复杂任务交给软件协调，简单任务默认直接完成。普通编排用action=start,plan:{shared?,materials?,tasks:[{name,task,after?,materials?,output?}]}。name/after是业务任务名；materials点名必要的已授权文件或材料；output.path是交付相对文件，可声明JSON requiredKeys。软件生成身份、图、冻结来源、交接、等待、格式检查和保存。task完整说明本项要求，shared只放必要共同约定。完整新作先形成或复用人读策划MD，默认确认后再编排；已有自动授权只免等待，简单编辑与已确认策划续作直接推进。正式创作用preset=creation:{project,design,requirements?:{criteria,checks?,conditions?,maxRepairs?},units:[{name,paths,task,after?,materials?,review?}]}，按真实耦合与工作量分组，可一页或多页，无固定worker数；pages兼容独立页分工。design仅为承接策划的内联技术摘要。生产提交正式内容后即结束，软件接收版本、机械检查并保存；普通draft不因原请求非空或默认模板给每页每组派模型checker，原要求与已知缺陷仍须保留。requirements承接必要内容、编辑性、布局和作者功能；checks按真实要求、具体风险或明确审查指令列出仍需独立判断的维度，省略或空数组不派额外模型检查；conditions由软件核对适用路径上的精确文字或正式作者动作。单元review:{criteria,checks?,maxRepairs?}补充局部独立判断，不能降低任务requirements；不追加生产者自检循环。独立只读checker在隔离预览中直接读取暂时只读的正式范围、原始目标和必要证据，阻断缺陷触发有限局部返修，无进展或证据不足即保留事实。status看原结果；revise带plan/revision/reason只调未开始任务，已执行历史保留。失败读检查用revise/revision/reason和repairs:[{task,check:{name,input}}]显式替代；未知或写操作不重放。worker可显式executor选择已配置ACP，省略沿原生任务，不自动改供应商。完整图按describe detail=graph读取。旧create/change/research及schema1仅兼容主助手阶段，正常回复默认完成该阶段。运行完成、保存和作品合格分别判断。',
   // Function providers expect an object root even when action variants use anyOf.
   inputSchema: modelSchema(),
 }

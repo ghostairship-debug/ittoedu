@@ -10,13 +10,29 @@ const review = z.object({
 }).strict()
 const work = { name: nonempty, task: nonempty, materials: z.array(nonempty).optional(), review: review.optional() }
 const normalized = (path: string) => path.replace(/\\/g, '/').replace(/^\.\//, '')
+const condition = { id: nonempty, description: nonempty, paths: z.array(nonempty).min(1).optional() }
+export const creationRequirementsSchema = z.object({
+  criteria: nonempty.describe('从本任务原目标明确必要内容、编辑方式、布局底线及已选择的作者功能；不是生产者自选能力声明。'),
+  conditions: z.array(z.discriminatedUnion('kind', [
+    z.object({ ...condition, kind: z.literal('native-text'), text: nonempty }).strict(),
+    z.object({ ...condition, kind: z.literal('visible-text'), text: nonempty }).strict(),
+    z.object({ ...condition, kind: z.literal('author-navigation'), actions: z.array(z.enum(['previous', 'next', 'directory'])).min(1) }).strict(),
+  ])).optional(),
+  checks: z.array(z.enum(['content', 'visual', 'interaction'])).optional()
+    .describe('按真实要求、具体风险或明确审查指令选择仍需独立判断的维度。省略或空数组不创建额外模型检查；criteria仍保留目标，conditions仍由软件核对，未知不算通过。'),
+  maxRepairs: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional(),
+}).strict().superRefine((value, context) => {
+  const ids = value.conditions?.map(condition => condition.id) ?? []
+  if (new Set(ids).size !== ids.length) context.addIssue({ code: 'custom', path: ['conditions'], message: '必要条件身份不可重复' })
+})
 
 /** Intent only. Existing owners still check handles, permissions, bytes and author transactions. */
 export const creationWorkflowSchema = z.object({
   project: nonempty.describe('已观察的整工程句柄；先建立需要的正式目标页。'),
+  requirements: creationRequirementsSchema.optional(),
   design: z.object({
     mode: z.enum(['designed', 'existing', 'open']),
-    summary: nonempty.max(600).describe('已作出的整体使用或推进决定；开放使用无需导航。决定不作为实现或验用证明。'),
+    summary: nonempty.max(600).describe('承接已确认或已授权自动采用的人读策划的内联技术摘要；不替代策划MD或默认用户确认。开放使用无需导航，摘要不作为实现或验用证明。'),
     shared: nonempty.optional().describe('各工作单元真正需要的共同设计、数据和衔接约定，不复制完整父任务。'),
   }).strict(),
   units: z.array(z.object({ ...work,
@@ -25,7 +41,7 @@ export const creationWorkflowSchema = z.object({
   }).strict()).min(1).optional(),
   pages: z.array(z.object({ ...work, path: nonempty }).strict()).min(1).optional()
     .describe('兼容按独立页分工；与units二选一，不要求一页一worker。'),
-  depth: z.enum(['draft', 'final']).optional().describe('draft普通首版只做必要机械检验并正式保存；final仅按用户要求声明必要review。'),
+  depth: z.enum(['draft', 'final']).optional().describe('默认draft沿机械检查完成初稿；final按实际终稿要求声明checks或局部review，不自动展开全维度审查。两者均保留原要求和已知缺陷。'),
   destination: nonempty.optional().describe('正式保存目的地；省略沿当前文件绑定保存，不追加导出。'),
 }).strict().superRefine((input, context) => {
   if (!!input.units === !!input.pages) context.addIssue({ code: 'custom', path: ['units'], message: '指定units或兼容pages之一' })
@@ -44,4 +60,6 @@ export const creationWorkflowSchema = z.object({
     if (!names.has(dependency) || dependency === unit.name)
       context.addIssue({ code: 'custom', path: ['units', index, 'after'], message: '依赖须指向另一真实工作单元' })
   }
+  for (const [index, condition] of (input.requirements?.conditions ?? []).entries()) for (const path of condition.paths ?? [])
+    if (!paths.has(normalized(path))) context.addIssue({ code: 'custom', path: ['requirements', 'conditions', index, 'paths'], message: '必要条件须绑定本次实际生产范围' })
 }) satisfies z.ZodType<CreationWorkflowIntent>

@@ -1,6 +1,6 @@
 import type { ExecutionRunRecord } from './execution'
 import type { ExecutionProjection } from './executionEvents'
-import type { DelegationTarget } from './toolPorts'
+import type { DelegationTarget, NativeDocumentGrant } from './toolPorts'
 import type { ComponentFrame } from '../contracts/component-platform'
 import type { AcpWorkerExecutor } from './acp'
 import type { TaskCapabilitySelection } from './taskCapabilities'
@@ -43,6 +43,14 @@ export interface NativeRunIdentity {
 export interface NativeWorkflowHandoffSelector {
   callId: string
   nodeId?: string
+}
+
+/** Original Job facts for every formal target, never a reusable writer grant.
+ * Source-file manifests and model brief formatting do not own these identities. */
+export interface NativeTaskTargetReceipt {
+  version: 1
+  document: Omit<NativeDocumentGrant, 'parentLease'>
+  contexts: readonly Record<string, unknown>[]
 }
 
 /** A read projection of the existing job owner, without internal model accounting. */

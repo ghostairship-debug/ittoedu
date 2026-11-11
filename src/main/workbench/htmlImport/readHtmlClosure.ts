@@ -9,6 +9,10 @@ export interface ReadHtmlClosureInput {
   rootDir?: string
   sourceHtml?: string
   currentSource?(filename: string): Promise<string | undefined>
+  /** Capture-local byte reuse; called only after the original realpath checks. */
+  readFile?(filename: string): Promise<Uint8Array>
+  javascriptAnalysisCache?: ExtractHtmlResourcesInput['javascriptAnalysisCache']
+  onJavaScriptAnalysis?: ExtractHtmlResourcesInput['onJavaScriptAnalysis']
 }
 
 export interface ReadHtmlClosureResult extends ExtractHtmlResourcesResult {
@@ -22,7 +26,8 @@ function confined(root: string, target: string): boolean {
 
 /** Only a concrete image directory already named by a resource expression is
  * expanded. Each file stays inside the same authorized realpath closure. */
-export async function readHtmlMediaDirectory(base: string, root: string, reference: string): Promise<ReadonlyMap<string, Uint8Array>> {
+export async function readHtmlMediaDirectory(base: string, root: string, reference: string,
+  readBytes: (filename: string) => Promise<Uint8Array> = readFile): Promise<ReadonlyMap<string, Uint8Array>> {
   const requested = resolve(base, reference)
   if (!confined(root, requested)) return new Map()
   const directory = await realpath(requested)
@@ -31,7 +36,7 @@ export async function readHtmlMediaDirectory(base: string, root: string, referen
   for (const entry of await readdir(directory, { withFileTypes: true })) {
     if (!entry.isFile() || !/\.(?:png|jpe?g|gif|webp|svg|ico|bmp|avif|apng)$/i.test(entry.name)) continue
     const filename = await realpath(resolve(directory, entry.name))
-    if (confined(root, filename)) files.set(`${reference}/${entry.name}`, new Uint8Array(await readFile(filename)))
+    if (confined(root, filename)) files.set(`${reference}/${entry.name}`, await readBytes(filename))
   }
   return files
 }
@@ -65,13 +70,17 @@ export async function captureHtmlClosure(input: {
   readRelative?(reference: string): Promise<Uint8Array | undefined>
   readRelativeDirectory?(reference: string): Promise<ReadonlyMap<string, Uint8Array>>
   extractResources?(input: ExtractHtmlResourcesInput): Promise<ExtractHtmlResourcesResult>
+  javascriptAnalysisCache?: ExtractHtmlResourcesInput['javascriptAnalysisCache']
+  onJavaScriptAnalysis?: ExtractHtmlResourcesInput['onJavaScriptAnalysis']
 }): Promise<ReadHtmlClosureResult> {
   const files = new Map(input.siblingFiles)
   const unreadable = new Map<string, string>()
   const attempted = new Set<string>()
   const closedDirectories = new Set<string>()
   const extract = input.extractResources ?? extractHtmlResources
-  let result = await extract({ html: input.html, siblingFiles: files, closedDirectories })
+  const extractInput = () => ({ html: input.html, siblingFiles: files, closedDirectories,
+    javascriptAnalysisCache: input.javascriptAnalysisCache, onJavaScriptAnalysis: input.onJavaScriptAnalysis })
+  let result = await extract(extractInput())
   for (;;) {
     const missing = result.diagnostics.filter(diagnostic => diagnostic.code === 'missing-relative-resource' && diagnostic.reference)
     let added = false
@@ -105,7 +114,7 @@ export async function captureHtmlClosure(input: {
       }
     }
     if (!added) break
-    result = await extract({ html: input.html, siblingFiles: files, closedDirectories })
+    result = await extract(extractInput())
   }
   for (const [reference, message] of unreadable) result.diagnostics.push({ level: 'warning', code: 'resource-read', reference, message: `无法读取相对资源 ${reference}：${message}；原引用与其他可用内容已保留` })
   const references = new Set(result.localReferences)
@@ -117,7 +126,8 @@ export async function captureHtmlClosure(input: {
 export async function readHtmlClosure(input: ReadHtmlClosureInput): Promise<ReadHtmlClosureResult> {
   if (!isAbsolute(input.htmlPath)) {
     if (input.sourceHtml === undefined || input.rootDir) throw new Error('未绑定 HTML 只能从当前正文导入自包含资源')
-    return captureHtmlClosure({ html: input.sourceHtml })
+    return captureHtmlClosure({ html: input.sourceHtml, javascriptAnalysisCache: input.javascriptAnalysisCache,
+      onJavaScriptAnalysis: input.onJavaScriptAnalysis })
   }
   const selected = await resolveSourceInputPath(input.htmlPath), htmlFile = selected.filename
   const base = dirname(htmlFile)
@@ -126,8 +136,15 @@ export async function readHtmlClosure(input: ReadHtmlClosureInput): Promise<Read
   const current = input.sourceHtml === undefined || selected.missing ? await input.currentSource?.(htmlFile) : undefined
   // An explicit body is content, not proof that a missing path is an open source.
   if (selected.missing && current === undefined) throw selected.missing
-  const html = input.sourceHtml ?? current ?? (await readFile(htmlFile)).toString('utf8')
-  return captureHtmlClosure({ html, readRelativeDirectory: reference => readHtmlMediaDirectory(base, root, reference), readRelative: async reference => {
+  const readBytes = input.readFile ?? readFile
+  let html = input.sourceHtml ?? current
+  if (html === undefined) {
+    const bytes = await readBytes(htmlFile)
+    html = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('utf8')
+  }
+  return captureHtmlClosure({ html, javascriptAnalysisCache: input.javascriptAnalysisCache,
+    onJavaScriptAnalysis: input.onJavaScriptAnalysis,
+    readRelativeDirectory: reference => readHtmlMediaDirectory(base, root, reference, readBytes), readRelative: async reference => {
     const filename = resolve(base, reference)
     if (!confined(root, filename)) return undefined
     const target = await resolveSourceInputPath(filename)
@@ -135,7 +152,7 @@ export async function readHtmlClosure(input: ReadHtmlClosureInput): Promise<Read
     const current = await input.currentSource?.(target.filename)
     if (current !== undefined) return new TextEncoder().encode(current)
     if (target.missing) throw target.missing
-    return new Uint8Array(await readFile(target.filename))
+    return readBytes(target.filename)
   } })
 }
 

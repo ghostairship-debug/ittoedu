@@ -27,7 +27,7 @@
         "skills/orchestrate-courseware/references/web-composition-examples.md",
         "skills/orchestrate-courseware/scripts/assemble-html.mjs"
       ],
-      "version": "fe5dbc1884f6a40050c4d90d3d34d5619c2c8df79f20341677f1caa57ad3d783"
+      "version": "1fb889093eee7a59f28e23db4abd7e25cf62ca597d76d3ad74def8be76c54990"
     },
     {
       "description": "将已有第三方或外来 HTML 保真导入可编辑课件；适用于 HTML 转课件，不承担新课创作与已有工程续改。",

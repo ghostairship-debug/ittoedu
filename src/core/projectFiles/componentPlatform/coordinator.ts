@@ -576,10 +576,21 @@ export class ComponentProjectFileCoordinator {
     }
     const all = authoringFiles(snapshot, scope.state)
     const scoped = componentProjectScopeFiles(snapshot.model.project, all, scope)
-    const captured = target ? this.captureFile(runId, snapshot, target.path, false, selector) : undefined
-    const file = captured ? scoped.find(value => sameFile(captured.file, value))
+    const observed = target ? this.reads.get(runId)?.get(fileKey(snapshot.documentId, target.path, scope)) : undefined
+    // A page HTML projection can disappear after native content is added. Its
+    // observed surface identity remains a task target, including after an own
+    // write marked that optional view unavailable. This does not refresh the
+    // content/CAS observation or make an unavailable file writable.
+    const observedPage = observed?.file.kind === 'page' && observed.file.target?.kind === 'container'
+      && observed.file.target.container.kind === 'surface' ? observed : undefined
+    if (observedPage && (observedPage.snapshot.documentId !== snapshot.documentId || observedPage.snapshot.epoch !== snapshot.epoch))
+      throw new Error('工程身份已变化，请读取当前工程文件。')
+    const captured = observedPage ?? (target ? this.captureFile(runId, snapshot, target.path, false, selector) : undefined)
+    let file = captured ? scoped.find(value => sameFile(captured.file, value))
       : scope.kind === 'instance' ? scoped.find(value => value.target?.kind === 'instance' && value.target.instanceId === scope.instanceId && ['html', 'data'].includes(value.kind))
         : scope.kind === 'surface' ? scoped.find(value => value.kind === 'structure' && surfaceIdOf(value) === scope.surfaceId) : undefined
+    if (!file && observedPage) file = scoped.find(value => value.kind === 'structure'
+      && equalComponentValue(value.target, observedPage.file.target))
     if (!file) {
       if (target) throw new Error('原目标已不存在或已移出当前范围；请读取当前目标，不按重名路径替换它。')
       return { documentId: snapshot.documentId, epoch: snapshot.epoch, revision: snapshot.revision,

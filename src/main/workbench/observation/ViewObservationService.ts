@@ -104,7 +104,8 @@ export class ViewObservationService implements ObservationServicePort {
         coverage: { width: capture.width, height: capture.height, ...(input.viewport ? { viewport: input.viewport } : {}) },
         structure: capture.structure, diagnostics: capture.diagnostics,
         ...(capture.runtimeDiagnostics ? { runtimeDiagnostics: capture.runtimeDiagnostics } : {}),
-        ...(capture.navigation ? { navigation: capture.navigation } : {}), image }
+        ...(capture.navigation ? { navigation: capture.navigation } : {}),
+        ...(capture.renderedContent ? { renderedContent: capture.renderedContent } : {}), image }
       delivered = true
       return result
     } finally {
@@ -163,7 +164,8 @@ export class ViewObservationService implements ObservationServicePort {
     await this.assertCurrent(identity, input.projectId)
     const result = await this.crop(input.runId, { source, identity, coverage: { width: capture.width, height: capture.height },
       structure: capture.structure, diagnostics: capture.diagnostics, ...(capture.runtimeDiagnostics ? { runtimeDiagnostics: capture.runtimeDiagnostics } : {}),
-      ...(capture.navigation ? { navigation: capture.navigation } : {}), image }, input.clip, input.signal, capture.png)
+      ...(capture.navigation ? { navigation: capture.navigation } : {}),
+      ...(capture.renderedContent ? { renderedContent: capture.renderedContent } : {}), image }, input.clip, input.signal, capture.png)
     if (input.signal?.aborted || this.stopped.has(input.runId)) throw new Error('观察已取消')
     await this.assertCurrent(identity, input.projectId)
     return result

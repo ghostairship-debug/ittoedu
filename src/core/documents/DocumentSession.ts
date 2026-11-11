@@ -82,6 +82,7 @@ export class DocumentSession {
   private recovered = false
   private closed = false
   private humanEditingGuard?: () => boolean
+  private authoringGuard?: (before: DocumentModel, after: DocumentModel) => { code: string; message: string } | undefined
   private readonly operationReceipts: Map<string, DurableDocumentState['operations'][number]>
   /** The accepted command chain may cross its own no-op input receipts, but
    * never History navigation or a different input owner. */
@@ -253,6 +254,10 @@ export class DocumentSession {
     this.notifyAccessState()
   }
 
+  /** Gateway projects temporary review ranges here; the existing serial writer
+   * remains the only owner of author mutations, including Undo/Redo. */
+  setAuthoringGuard(guard: NonNullable<DocumentSession['authoringGuard']>): void { this.authoringGuard = guard }
+
   notifyAccessState(): void {
     if (!this.closed) this.notifyState()
   }
@@ -409,6 +414,8 @@ export class DocumentSession {
         changed = !documentEqual(candidate, this.state.model)
         if (changed) {
           candidate = this.driver.withRevision(candidate, this.state.revision + 1)
+          const denied = this.authoringGuard?.(this.state.model, candidate)
+          if (denied) return this.reject(id, 'denied', denied.code, denied.message)
           appliedChanges ??= this.driver.describeChanges?.(this.state.model, candidate)
           const command = operation.mutation.type === 'command' && operation.mutation.command.type === 'markdown.splice' ? operation.mutation.command : undefined
           let hintedEdits: SourceEdit[] | undefined
@@ -568,6 +575,8 @@ export class DocumentSession {
       if (loaded.courseProjectMigrationIds) next.courseProjectMigrationIds = structuredClone(loaded.courseProjectMigrationIds)
       const candidate = { ...structuredClone(loaded.model), resources: retainDocumentResourceBytes(loaded.model.resources, next.model.resources) }
       const before = this.state.model
+      const denied = this.authoringGuard?.(before, candidate)
+      if (denied) throw Object.assign(new Error(denied.message), { code: denied.code })
       let commit: CommittedDocumentOperation | undefined
       let accepted: DocumentAcceptedChange | undefined
       if (documentDigest(candidate) !== documentDigest(next.model)) {
@@ -628,6 +637,8 @@ export class DocumentSession {
             next.savedModel = structuredClone(savedModel)
             next.model = { ...next.model, resources: next.revision === proof.savedRevision ? next.savedModel.resources
               : original ? capturedResources(next.model, original, next.savedModel) : next.model.resources }
+            const denied = this.authoringGuard?.(this.state.model, next.model)
+            if (denied) throw Object.assign(new Error(denied.message), { code: denied.code })
             next.sequence++
             await this.persist(next)
             const beforeModel = this.state.model
@@ -686,6 +697,8 @@ export class DocumentSession {
         const prepared = this.persistence.prepareSave
           ? await this.persistence.prepareSave({ model: captured.model, sourceBinding: sourceBinding!, targetBinding: captured.binding })
           : { model: captured.model }
+        const denied = this.authoringGuard?.(captured.model, prepared.model)
+        if (denied) throw Object.assign(new Error(denied.message), { code: denied.code })
         captured.model = prepared.model
         const bytes = await this.driver.serialize(captured.model)
         persistenceCalled = true
@@ -701,6 +714,8 @@ export class DocumentSession {
             if (next.revision === captured.revision) next.model = { ...next.model, resources: captured.model.resources }
             else next.model = { ...next.model, resources: capturedResources(next.model, originalModel!, captured.model) }
           }
+          const denied = this.authoringGuard?.(this.state.model, next.model)
+          if (denied) throw Object.assign(new Error(denied.message), { code: denied.code })
           next.sequence += 1
           await this.persist(next)
           const beforeModel = this.state.model
