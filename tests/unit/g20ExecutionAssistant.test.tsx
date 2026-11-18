@@ -160,7 +160,7 @@ function executionFixture(initial: ConversationRecord[]) {
       const current = state.get(input.conversationId)!
       if (current.revision !== input.expectedRevision) throw new Error('stale')
       const saved = { ...current, inputDraft: '', inputAttachments: [], revision: current.revision + 1, messages: [...current.messages,
-        { messageId: 'message', role: 'user' as const, text: input.text, createdAt: 2, attachmentIds: [], runId: 'run' }],
+        { messageId: input.submissionId, role: 'user' as const, text: input.text, createdAt: 2, attachmentIds: [], runId: 'run' }],
         runIndex: { ...current.runIndex, builtinRunIds: [...current.runIndex.builtinRunIds, 'run'] } }
       state.set(saved.conversationId, saved); return { run: run(input.conversationId), conversation: structuredClone(saved), submission: {
         submissionId: input.submissionId, workspaceId: input.workspaceId, conversationId: input.conversationId, state: 'accepted' as const,
@@ -986,6 +986,7 @@ it('reports an empty directory and retries into a selectable model without losin
   render(<ExecutionAssistant root="C:/workspace" api={api} settingsAPI={settingsAPI}
     captureDocuments={vi.fn(async () => [])} prepareSend={vi.fn(async () => true)} />)
   await waitFor(() => expect(screen.getByLabelText('当前模型')).toHaveTextContent('fixture-model'))
+  expect(settingsAPI.discoverModels).not.toHaveBeenCalled()
   fireEvent.click(screen.getByRole('button', { name: '切换模型' }))
   const menu = screen.getByRole('group', { name: '对话模型选择' })
   const retry = await within(menu).findByRole('button', { name: '重试目录' })
@@ -999,7 +1000,30 @@ it('reports an empty directory and retries into a selectable model without losin
     roles: expect.objectContaining({ conversation: expect.objectContaining({ model: 'retry-model' }) }),
   })))
   expect(settingsAPI.discoverModels).toHaveBeenCalledTimes(2)
+  expect(settingsAPI.discoverModels).toHaveBeenNthCalledWith(1, 'connection', 1, 'auto')
+  expect(settingsAPI.discoverModels).toHaveBeenNthCalledWith(2, 'connection', 1)
   expect(api.send).not.toHaveBeenCalled()
+})
+
+it('checks an OAuth connection used by managed image roles at startup while the API conversation stays selected', async () => {
+  const { api } = executionFixture([conversation('a', '课堂讨论')])
+  const settingsAPI = settingsFixture(true), settings = settingsView(true)
+  const selected = settings.connections[0]!.connection
+  settings.connections.push({ hasCredential: true, revoked: false, connection: { ...selected, id: 'images',
+    provider: 'openai', protocol: 'chatgpt-responses', baseURL: 'https://chatgpt.com/backend-api/codex',
+    auth: { kind: 'oauth', credentialRef: 'fixture-oauth' } } })
+  const managed = { connectionId: 'images', model: 'gpt-image-2', followOAuthDefault: true as const }
+  settings.profile.roles.imageGenerate = managed
+  settings.profile.roles.imageEdit = managed
+  vi.mocked(settingsAPI.read).mockResolvedValue(settings)
+  vi.mocked(settingsAPI.discoverModels).mockResolvedValue({ connectionId: 'images', connectionRevision: 1,
+    models: [{ id: 'gpt-image-2' }], capabilitiesVerified: false, source: 'cache', checkedAt: '2026-09-25T00:00:00.000Z' })
+  render(<ExecutionAssistant root="C:/workspace" api={api} settingsAPI={settingsAPI}
+    captureDocuments={vi.fn(async () => [])} prepareSend={vi.fn(async () => true)} />)
+  await waitFor(() => expect(settingsAPI.discoverModels).toHaveBeenCalledWith('images', 1, 'auto'))
+  expect(settingsAPI.discoverModels).toHaveBeenCalledOnce()
+  expect(screen.getByLabelText('当前模型')).toHaveTextContent('fixture-model')
+  expect(settingsAPI.saveProfile).not.toHaveBeenCalled()
 })
 
 it('keeps model and thinking-strength menus separate without mutating the configured route', async () => {
@@ -1453,6 +1477,74 @@ it('sets Haiku thinking tokens directly and supports disabling or default withou
   expect(api.send).not.toHaveBeenCalled()
 })
 
+
+it('workflow bare command keeps the durable draft and asks for a goal before preparing or sending', async () => {
+  const { api, state } = executionFixture([conversation('a', 'Workflow 目标', '/workflow')])
+  const prepare = vi.fn(async () => true)
+  render(<ExecutionAssistant root="C:/workspace" api={api} settingsAPI={settingsFixture(false)} captureDocuments={async () => []} prepareSend={prepare} />)
+  const input = await screen.findByRole('textbox', { name: '给果铃AI发消息' })
+  await waitFor(() => expect(input).toHaveValue('/workflow'))
+  fireEvent.keyDown(input, { key: 'Enter' })
+  await screen.findByText('请在 /workflow 后填写任务目标。')
+  expect(input).toHaveValue('/workflow')
+  expect(state.get('a')!.inputDraft).toBe('/workflow')
+  expect(api.send).not.toHaveBeenCalled(); expect(prepare).not.toHaveBeenCalled()
+  expect(state.get('a')!.runIndex.builtinRunIds).toEqual([])
+})
+
+it('workflow send preserves the original text, attachments, document references and permission without making the next input a mode', async () => {
+  localStorage.setItem('guoling.execution.permission.v1:workspace', 'read-only')
+  const original = conversation('a', 'Workflow 材料', '/workflow 根据材料整理方案')
+  original.inputAttachments = [{ attachmentId: '11111111-1111-4111-8111-111111111111', representationId: 'source', delivery: 'source', role: 'reference' }]
+  original.frozenContextRefs = [{ contextRefId: 'selected-document', referenceId: 'selected-document', pinned: true,
+    documentId: 'document-a', epoch: 'epoch-a', revision: 2, writeScope: [], selection: [{ kind: 'markdown-range', from: 0, to: 2 }] }]
+  const { api } = executionFixture([original])
+  render(<ExecutionAssistant root="C:/workspace" api={api} settingsAPI={settingsFixture(true)} captureDocuments={async () => []} prepareSend={async () => true} />)
+  await waitFor(() => expect(screen.getByRole('button', { name: '发送' })).toBeEnabled())
+  fireEvent.click(screen.getByRole('button', { name: '发送' }))
+  await waitFor(() => expect(api.send).toHaveBeenCalledOnce())
+  expect(vi.mocked(api.send).mock.calls[0][0]).toMatchObject({ text: original.inputDraft, orchestration: 'workflow', permission: 'read-only',
+    attachments: original.inputAttachments, documents: [{ documentId: 'document-a', epoch: 'epoch-a', revision: 2, writable: [],
+      referenceId: 'selected-document', pinned: true, selection: [{ kind: 'markdown-range', from: 0, to: 2 }] }] })
+  await waitFor(() => expect(screen.getByRole('textbox', { name: '给果铃AI发消息' })).toHaveValue(''))
+  fireEvent.change(screen.getByRole('textbox', { name: '给果铃AI发消息' }), { target: { value: '这条普通输入' } })
+  fireEvent.click(screen.getByRole('button', { name: '加入队列' }))
+  await waitFor(() => expect(api.send).toHaveBeenCalledTimes(2))
+  expect(vi.mocked(api.send).mock.calls[1][0].orchestration).toBeUndefined()
+})
+
+it('workflow refuses adjustment of a running task and retains the same draft for the existing queue action', async () => {
+  localStorage.setItem('guoling.execution.permission.v1:workspace', 'workspace')
+  const active = conversation('a', 'Workflow 正在执行', '/workflow 完成下一项任务')
+  active.runIndex.builtinRunIds.push('run')
+  const { api, state } = executionFixture([active])
+  vi.mocked(api.run).mockResolvedValue(run('a'))
+  render(<ExecutionAssistant root="C:/workspace" api={api} settingsAPI={settingsFixture(true)} captureDocuments={async () => []} prepareSend={async () => true} />)
+  const adjust = await screen.findByRole('button', { name: '调整当前任务' })
+  await waitFor(() => expect(adjust).toBeEnabled())
+  fireEvent.click(adjust)
+  await screen.findByText('/workflow 用于新任务；请使用“加入队列”提交，当前草稿已保留。')
+  expect(api.send).not.toHaveBeenCalled(); expect(api.stop).not.toHaveBeenCalled()
+  expect(state.get('a')!.inputDraft).toBe(active.inputDraft)
+  fireEvent.click(screen.getByRole('button', { name: '加入队列' }))
+  await waitFor(() => expect(api.send).toHaveBeenCalledOnce())
+  expect(vi.mocked(api.send).mock.calls[0][0]).toMatchObject({ text: active.inputDraft, mode: 'queue', orchestration: 'workflow' })
+})
+
+it('workflow refuses the ACP branch before submitAcp and keeps its draft without switching the selected agent', async () => {
+  const { api, state } = executionFixture([conversation('a', 'Workflow 原生入口', '/workflow 整理研究')])
+  api.acp = vi.fn(async () => ({ snapshot: nativeSnapshot(), conversation: structuredClone(state.get('a')!) }))
+  api.sendAcp = vi.fn(async () => { throw new Error('must not invoke native agent') })
+  const prepare = vi.fn(async () => true)
+  render(<ExecutionAssistant root="C:/workspace" api={api} settingsAPI={settingsFixture(false)} captureDocuments={async () => []} prepareSend={prepare} />)
+  await waitFor(() => expect(screen.getByRole('button', { name: '发送' })).toBeEnabled())
+  fireEvent.click(screen.getByRole('button', { name: '发送' }))
+  await screen.findByText('/workflow 需要果铃内置入口；请切回果铃内置后发送，当前草稿已保留。')
+  expect(api.sendAcp).not.toHaveBeenCalled(); expect(api.send).not.toHaveBeenCalled(); expect(prepare).not.toHaveBeenCalled()
+  expect(vi.mocked(api.acp).mock.calls.some(([input]) => input.action === 'select')).toBe(false)
+  expect(screen.getByRole('textbox', { name: '给果铃AI发消息' })).toHaveValue('/workflow 整理研究')
+  expect(state.get('a')!.inputDraft).toBe('/workflow 整理研究')
+})
 
 it('sends a text-only adjustment on the existing task without capturing temporary targets, new materials or a new model route', async () => {
   // A legacy accepted run keeps workspace authority; steering must retain that saved mode.

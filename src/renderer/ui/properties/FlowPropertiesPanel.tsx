@@ -357,7 +357,7 @@ function FlowMediaBlockProperties({
         disabled={Boolean(context.structureDisabledReason)} title={context.structureDisabledReason ?? undefined}
         onClick={() => commands.convertSelectedToOverlay()}
       >
-        转为浮层
+        自由摆放
       </button>
       <button
         type="button"
@@ -513,7 +513,7 @@ function FlowBlockProperties({ context }: { context: FlowPropertiesContext }) {
                 disabled={Boolean(context.structureDisabledReason)} title={context.structureDisabledReason ?? undefined}
                 onClick={() => commands.convertSelectedToOverlay()}
               >
-                转为浮层
+                自由摆放
               </button>
             </div>
             <div data-testid="flow-component-wrap">
@@ -806,7 +806,7 @@ export function FlowPropertiesPanel({ context }: { context: FlowPropertiesContex
           <div className="button-row">
             <button type="button" className="secondary-button" disabled={Boolean(context.structureDisabledReason)} title={context.structureDisabledReason ?? undefined} onClick={() => context.commands.moveSelectedBlock('up')}>上移</button>
             <button type="button" className="secondary-button" disabled={Boolean(context.structureDisabledReason)} title={context.structureDisabledReason ?? undefined} onClick={() => context.commands.moveSelectedBlock('down')}>下移</button>
-            {!context.flowPlacement && <button type="button" className="secondary-button" disabled={Boolean(context.structureDisabledReason)} title={context.structureDisabledReason ?? undefined} onClick={context.commands.convertSelectedToOverlay}>转为浮层</button>}
+            {!context.flowPlacement && <button type="button" className="secondary-button" disabled={Boolean(context.structureDisabledReason)} title={context.structureDisabledReason ?? undefined} onClick={context.commands.convertSelectedToOverlay}>自由摆放</button>}
             <button type="button" className="secondary-button secondary-button--danger" disabled={Boolean(context.structureDisabledReason)} title={context.structureDisabledReason ?? undefined} onClick={context.commands.deleteSelectedBlocks}>删除</button>
           </div>
           {context.flowPlacement && <FlowComponentConversionControls context={context} />}

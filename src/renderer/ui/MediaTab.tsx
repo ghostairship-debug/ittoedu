@@ -7,7 +7,7 @@ import {
   Upload,
   Video,
 } from 'lucide-react'
-import { useEffect, useMemo, useState, type MouseEvent as ReactMouseEvent } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import {
   assetSourceDetail,
   assetSourceSummary,
@@ -20,7 +20,7 @@ import {
 import { selectCourseView, selectEditingScope, useEditorStore } from '../store/editorStore'
 import { owningContainer } from '../../shared/contracts/component-platform/project'
 import { readCourseMediaLibrary, readCourseAudioSettings, updateCourseAudioSettings, updateCourseSound,
-  removeCourseAsset, insertCourseLibraryAsset, captureCourseInsertionTarget, mediaAuthoringError, type ProjectAudioSettingsPatch } from '../media/commitCourseMediaAuthoring'
+  removeCourseAsset, insertCourseLibraryAsset, captureCourseInsertionTarget, courseInsertionViewPlacement, mediaAuthoringError, type ProjectAudioSettingsPatch } from '../media/commitCourseMediaAuthoring'
 import { flowInsertCommand, type FlowInsertDestination, type FlowInsertKind } from './flow/flowInsertCommands'
 import type { FlowDeepInsertPort } from './RightSidebar'
 
@@ -237,10 +237,9 @@ interface AssetEntryProps {
   asset: AssetMeta
   bytes: Uint8Array | undefined
   onDelete(): void
-  onAddToCanvas?(event: ReactMouseEvent<HTMLButtonElement>): void
-  onAddAsOverlay?(): void
+  onAddToCanvas?(): void
+  onAddToDocument?(): void
   placeLabel?: string
-  overlayLabel?: string
   placementDisabled?: boolean
   placementDisabledReason?: string
 }
@@ -250,9 +249,8 @@ function AssetEntry({
   bytes,
   onDelete,
   onAddToCanvas,
-  onAddAsOverlay,
+  onAddToDocument,
   placeLabel,
-  overlayLabel,
   placementDisabled = false,
   placementDisabledReason,
 }: AssetEntryProps) {
@@ -308,7 +306,7 @@ function AssetEntry({
             : bytes
               ? (placeLabel ?? `在当前场景中创建可编辑${isVideo ? '视频' : '图片'}元素`)
             : `工程缺少${isVideo ? '视频' : isAudio ? '声音' : '图片'}数据`}
-          onClick={(event) => onAddToCanvas(event)}
+          onClick={onAddToCanvas}
         >
           <Plus size={15} />
           {placeLabel ?? '添加到画布'}
@@ -319,15 +317,17 @@ function AssetEntry({
           {placementDisabledReason}
         </div>
       ) : null}
-      {onAddAsOverlay ? (
+      {onAddToDocument ? (
         <button
           type="button"
           className="media-add-to-canvas"
-          data-testid={`insert-flow-overlay-${asset.id}`}
+          data-testid={`insert-flow-document-${asset.id}`}
+          data-flow-preserve-caret
           disabled={!bytes}
-          onClick={onAddAsOverlay}
+          onMouseDown={event => event.preventDefault()}
+          onClick={onAddToDocument}
         >
-          {overlayLabel ?? '作为浮层添加'}
+          插入正文
         </button>
       ) : null}
     </article>
@@ -465,16 +465,13 @@ export function MediaTab({
   const spatialPlacementDisabled = false
   const spatialPlacementDisabledReason = undefined
 
-  const insertFlowAsset = (
-    assetId: string,
-    request?: { altKey?: boolean; menuAction?: 'insert-document' | 'insert-overlay' },
-  ) => {
-    run(insertCourseLibraryAsset(kernel, assetId, { destination: request?.altKey || request?.menuAction === 'insert-overlay' ? 'paper' : 'document' }))
-  }
-
   const insertFlowAssetCommand = (destination: FlowInsertDestination, kind: FlowInsertKind, assetId: string) => {
     const command = flowInsertCommand(destination, kind)
     if (command && flowInsertPort) flowInsertPort(command, { assetId })
+    else try {
+      const target = captureCourseInsertionTarget(kernel)
+      run(insertCourseLibraryAsset(kernel, assetId, destination === 'paper' ? courseInsertionViewPlacement(target, { scope: 'scene' }) : { destination }, target))
+    } catch (error) { mediaAuthoringError(kernel, error) }
   }
 
   const normalizedFilter = filterQuery.trim().toLocaleLowerCase()
@@ -576,9 +573,9 @@ export function MediaTab({
                 asset={asset}
                 bytes={assetFiles[asset.id]}
                 onDelete={() => deleteAsset(asset.id)}
-                onAddToCanvas={flowSession ? () => flowInsertPort ? insertFlowAssetCommand('document', 'audio', asset.id) : insertFlowAsset(asset.id) : undefined}
-                onAddAsOverlay={flowSession && !flowInsertPort ? () => insertFlowAsset(asset.id, { menuAction: 'insert-overlay' }) : undefined}
-                placeLabel={flowSession ? '插入正文' : undefined}
+                onAddToCanvas={flowSession ? () => insertFlowAssetCommand('paper', 'audio', asset.id) : undefined}
+                onAddToDocument={flowSession ? () => insertFlowAssetCommand('document', 'audio', asset.id) : undefined}
+                placeLabel={flowSession ? '自由摆放' : undefined}
               />
             ))}
           </div>
@@ -601,16 +598,9 @@ export function MediaTab({
                   key={asset.id}
                   asset={asset}
                   bytes={bytes}
-                  onAddToCanvas={(event) => {
-                    if (flowSession) {
-                      if (flowInsertPort) insertFlowAssetCommand('document', 'video', asset.id)
-                      else insertFlowAsset(asset.id, { altKey: event.altKey })
-                      return
-                    }
-                    if (bytes) addVideoNode(asset, bytes)
-                  }}
-                  onAddAsOverlay={flowSession && !flowInsertPort ? () => insertFlowAsset(asset.id, { menuAction: 'insert-overlay' }) : undefined}
-                  placeLabel={flowSession ? '插入正文' : undefined}
+                  onAddToCanvas={() => flowSession ? insertFlowAssetCommand('paper', 'video', asset.id) : bytes && addVideoNode(asset, bytes)}
+                  onAddToDocument={flowSession ? () => insertFlowAssetCommand('document', 'video', asset.id) : undefined}
+                  placeLabel={flowSession ? '自由摆放' : undefined}
                   placementDisabled={spatialPlacementDisabled}
                   placementDisabledReason={spatialPlacementDisabledReason}
                   onDelete={() => deleteAsset(asset.id)}
@@ -637,17 +627,9 @@ export function MediaTab({
                   key={asset.id}
                   asset={asset}
                   bytes={bytes}
-                  onAddToCanvas={(event) => {
-                    if (flowSession) {
-                      if (flowInsertPort) insertFlowAssetCommand('document', 'image', asset.id)
-                      else insertFlowAsset(asset.id, { altKey: event.altKey })
-                      return
-                    }
-                    if (bytes) addImageNode(asset, bytes)
-                  }}
-                  onAddAsOverlay={flowSession ? () => flowInsertPort ? insertFlowAssetCommand('paper', 'image', asset.id) : insertFlowAsset(asset.id, { menuAction: 'insert-overlay' }) : undefined}
-                  overlayLabel={flowInsertPort ? '放到纸面上' : undefined}
-                  placeLabel={flowSession ? '插入正文' : undefined}
+                  onAddToCanvas={() => flowSession ? insertFlowAssetCommand('paper', 'image', asset.id) : bytes && addImageNode(asset, bytes)}
+                  onAddToDocument={flowSession ? () => insertFlowAssetCommand('document', 'image', asset.id) : undefined}
+                  placeLabel={flowSession ? '自由摆放' : undefined}
                   placementDisabled={spatialPlacementDisabled}
                   placementDisabledReason={spatialPlacementDisabledReason}
                   onDelete={() => deleteAsset(asset.id)}

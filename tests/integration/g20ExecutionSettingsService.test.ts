@@ -185,6 +185,27 @@ it('persists model labels for the same connection revision and selects cached di
   await expect(reopened.operate({ type: 'discover-models', id: saved.connection.id, revision: 1 })).rejects.toMatchObject({ code: 'credential-revoked' })
 })
 
+it('reuses a fresh directory for automatic checks and coalesces concurrent refreshes of a stale directory', async () => {
+  const { store } = await setup()
+  vi.spyOn(store.modelKnowledge, 'enrich').mockImplementation(async (_connection, models) => models)
+  const transport = vi.fn<typeof fetch>().mockImplementation(async () => Response.json({ data: [{ id: 'new-model' }] }))
+  const service = new ExecutionSettingsDesktopService(store, transport)
+  const saved = await service.operate({ type: 'save-connection', input: { connection: configuration('https://fixture.invalid/v1'),
+    apiKey: 'fixture-private-key' } }) as ExecutionConnectionView
+  const request = { type: 'discover-models', id: saved.connection.id, revision: saved.connection.revision }
+  await store.recordModelCatalog({ connectionId: request.id, connectionRevision: request.revision, models: [{ id: 'old-model' }],
+    capabilitiesVerified: false, source: 'live', checkedAt: new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString() })
+
+  const automatic = { ...request, mode: 'auto' }
+  const results = await Promise.all([service.operate(automatic), service.operate(automatic)])
+  expect(results).toEqual(Array(2).fill(expect.objectContaining({ source: 'live', models: [{ id: 'new-model' }] })))
+  expect(transport).toHaveBeenCalledTimes(1)
+  await expect(service.operate(automatic)).resolves.toMatchObject({ source: 'cache', models: [{ id: 'new-model' }] })
+  expect(transport).toHaveBeenCalledTimes(1)
+  await expect(service.operate(request)).resolves.toMatchObject({ source: 'live' })
+  expect(transport).toHaveBeenCalledTimes(2)
+})
+
 it('keeps echoed credentials and customer text out of probe results, settings reads and persisted facts', async () => {
   const { directory, service } = await setup()
   const credential = 'fixture-private-key', customerText = '客户私有正文-不要进入诊断'

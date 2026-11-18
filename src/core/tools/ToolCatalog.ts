@@ -12,7 +12,7 @@ import { skillReadTool, skillListTool } from './SkillTools'
 import { projectFileRegistrations } from './ProjectFileTools'
 import { documentDeliveryTools } from './DocumentDeliveryTools'
 import { viewObserveTool } from './ViewObserveTools'
-import { viewActionToolRegistrations } from './ViewActionTools'
+import { viewActionToolRegistrations, viewCheckRegistration } from './ViewActionTools'
 import { nativeContentInputSchemaByType } from '../../shared/contracts/native-v1/schema'
 import { z } from 'zod'
 import type { ModelToolCall, ToolDefinition, ToolResult } from '../../shared/workbench/tools'
@@ -82,7 +82,7 @@ export const canonicalMutationTools = [
   { capability: 'write', effect: 'document-edit', family: 'layout', supports: context => hasRunWrite(context, ['course-instance'], 'course-v10'),
     targets: (input, resolver) => 'target' in input ? handleToolTarget(input, resolver) : projectToolTarget(input, resolver),
     handler: (context, input) => context.mutate({ name: 'object.convert', input }) }),
-  registerCanonical({ name: 'presentation.update', description: '修改已授权演示页的命名状态：add、rename、duplicate、delete、set-initial、set-thumbnail、clear-overrides、clear-object-overrides、background。target为整页面句柄；state使用读取到的状态名称或身份，初始/缩略图可用null恢复母版。background可局部改颜色/图片，inherit恢复指定背景字段；objects只清指定对象覆盖。软件维护身份，一次事务可撤销。',
+  registerCanonical({ name: 'presentation.update', description: '修改已授权演示页的命名状态：add、rename、duplicate、delete、set-initial、set-thumbnail、clear-overrides、clear-object-overrides、background。target为整页面句柄。add/duplicate 的回执 states[] 给出 operationIndex、surfaceId、stateId、title、整页 pageTarget 与命名状态 target。管理状态沿用 pageTarget，向该状态插入对象用 target，编写动作引用 stateId。初始/缩略图可用null恢复母版。background可局部改颜色/图片，inherit恢复指定背景字段；objects只清指定对象覆盖。一次事务可撤销。',
     inputSchema: coursePresentationInputSchema, manual: { label: '修改演示状态', group: 'edit', targetKinds: ['course-surface'] } },
   { capability: 'write', effect: 'document-edit', family: 'navigation', supports: context => hasRunWrite(context, ['course-surface'], 'course-v10'), targets: handleToolTarget,
     handler: (context, input) => context.mutate({ name: 'presentation.update', input }) }),
@@ -335,7 +335,7 @@ export const gatewayToolRegistrations = [
 export function gatewayToolRegistration(name: string) { return gatewayToolRegistrations.find(tool => tool.name === name) }
 /** One item owns each current tool's parser, support, effects, targets and actual owner handler. */
 export const toolCatalog = [...hostToolCatalog, ...workbenchServiceToolCatalog, ...projectFileRegistrations, ...gatewayToolRegistrations, ...canonicalMutationTools,
-  ...officeToolRegistrations, ...materialToolRegistrations, ...htmlActionToolRegistrations, ...viewActionToolRegistrations, hostArtifactSaveRegistration, pptxImportRegistration]
+  ...officeToolRegistrations, ...materialToolRegistrations, ...htmlActionToolRegistrations, ...viewActionToolRegistrations, viewCheckRegistration, hostArtifactSaveRegistration, pptxImportRegistration]
 export const toolRegistrations = [...toolCatalog, ...agentFileRegistrations, ...programmaticToolRegistrations]
 export function toolRegistration(name: string) { return toolRegistrations.find(tool => tool.name === name) }
 /** Model and MCP schemas are projected from the actual canonical parsers. */

@@ -254,9 +254,9 @@ function editorMarkdownOptions(owner: Pick<SharedDocumentEditorProps, 'target' |
 export interface DocumentObjectPointer { blockId: string; phase: 'start' | 'update' | 'end' | 'cancel'; pointerId: number; point: { x: number; y: number }; button?: number; modifiers?: { shift?: boolean; ctrl?: boolean; meta?: boolean; alt?: boolean } }
 
 export interface SharedDocumentEditorHandle {
-  /** A managed component realm delegates its whole-block gesture to this same reading owner. */
+  /** A managed component realm delegates its reading block selection to the document editor. */
   objectPointer(input: DocumentObjectPointer): void
-  captureInsertionSelection(): DocumentInsertionSelection
+  captureInsertionSelection(activeOnly?: boolean): DocumentInsertionSelection | undefined
   clearSelection(targets?: readonly ExecutionSelectionTarget[]): void
   focusAtClientPoint(point: { x: number; y: number }): boolean
   selectAtClientPoints(anchor: { x: number; y: number }, head: { x: number; y: number }): boolean
@@ -290,7 +290,6 @@ export const SharedDocumentEditor = forwardRef<SharedDocumentEditorHandle, Share
   const [inputActive, setInputActive] = useState(props.target !== 'flow' || Boolean(props.contentScope && props.contentScope !== 'document'))
   const flowObjectSelection = props.target === 'flow' && (!props.contentScope || props.contentScope === 'document')
   const inputGeneration = useRef(0)
-  const bodyDrag = useRef<{ pointerId: number; blockId: string; start: { x: number; y: number }; moved: boolean; capture: HTMLElement | null; ready: boolean; latest: { x: number; y: number }; ended: boolean; canceled: boolean } | null>(null)
   const flowDrag=useRef<{sourceId:string;rects:Map<string,DOMRect>;wrap:'none'|'left'|'right'|'both';widthPercent?:number;height:number;commit:Promise<((drop:FlowObjectDrop)=>Promise<void>)|null>;preview:FlowObjectDropPreview|null}|null>(null)
   const objectPreviewPlugin=useMemo(()=>flowObjectDropPreviewPlugin(),[])
   const documentScope = (props.contentScope ?? 'document') === 'document'
@@ -305,6 +304,8 @@ export const SharedDocumentEditor = forwardRef<SharedDocumentEditorHandle, Share
   const linkTarget=useRef<ReturnType<ReturnType<typeof createLayoutEditor>['trackSelection']>|null>(null)
   const [semanticSelection, setSemanticSelection] = useState<DocumentSelection | null>(null)
   const [activeBlock, setActiveBlock] = useState<{ id: string; rect: { left: number; top: number; height: number } } | null>(null)
+  const [hoveredBlock, setHoveredBlock] = useState<typeof activeBlock>(null)
+  const handleBlock = hoveredBlock ?? activeBlock
   const interactionFocused = useRef(false), draggingBlock = useRef(false)
   const focusGeneration = useRef(0)
   const outsidePointerFrame = useRef<number | null>(null)
@@ -537,14 +538,16 @@ export const SharedDocumentEditor = forwardRef<SharedDocumentEditorHandle, Share
     const node = blockPosition === null ? null : layout.current?.view.nodeDOM(blockPosition)
     const element = node instanceof HTMLElement ? node : null
     if (!id || !element) { setActiveBlock(null); return }
-    const rect = element.getBoundingClientRect()
-    const bounds = visibleEditorBounds(element)
-    if (rect.width <= 0 || rect.height <= 0 || rect.top < bounds.top || rect.top >= bounds.bottom) { setActiveBlock(null); return }
-    const next = { id, rect: { left: rect.left, top: rect.top, height: rect.height } }
-    setActiveBlock(previous => previous && previous.id === next.id && previous.rect.left === next.rect.left && previous.rect.top === next.rect.top && previous.rect.height === next.rect.height ? previous : next)
+    setActiveBlock(previous => readBlockHandle(id, element, previous))
+  }
+  function readBlockHandle(id: string, element: HTMLElement, previous: typeof activeBlock) {
+    const rect = element.getBoundingClientRect(), bounds = visibleEditorBounds(element)
+    if (rect.width <= 0 || rect.height <= 0 || rect.top < bounds.top || rect.top >= bounds.bottom) return null
+    if (previous?.id === id && previous.rect.left === rect.left && previous.rect.top === rect.top && previous.rect.height === rect.height) return previous
+    return { id, rect: { left: rect.left, top: rect.top, height: rect.height } }
   }
   useEffect(() => {
-    const reposition = () => { const state = layout.current?.view.state; if (state) updateActiveBlock(state) }
+    const reposition = () => { setHoveredBlock(null); const state = layout.current?.view.state; if (state) updateActiveBlock(state) }
     const blur = () => { interactionFocused.current = false; setActiveBlock(null); setBlockDrop(null) }
     const focus = () => { interactionFocused.current = Boolean(layout.current?.view.hasFocus()); reposition() }
     window.addEventListener('scroll', reposition, true); window.addEventListener('resize', reposition)
@@ -552,7 +555,8 @@ export const SharedDocumentEditor = forwardRef<SharedDocumentEditorHandle, Share
     return () => { window.removeEventListener('scroll', reposition, true); window.removeEventListener('resize', reposition); window.removeEventListener('blur', blur); window.removeEventListener('focus', focus) }
   }, [mode])
   useEffect(() => {
-    const outsidePointer = () => {
+    const outsidePointer = (event: PointerEvent) => {
+      if (latest.current.target === 'flow' && event.target instanceof Element && event.target.closest('[data-flow-preserve-caret]')) return
       if (outsidePointerFrame.current !== null) cancelAnimationFrame(outsidePointerFrame.current)
       if (!interactionFocused.current) return
       outsidePointerFrame.current = requestAnimationFrame(() => {
@@ -928,9 +932,10 @@ export const SharedDocumentEditor = forwardRef<SharedDocumentEditorHandle, Share
   }, [mode, props.pinnedTargets, props.revision, fallbackMap, localPin])
   useImperativeHandle(ref, () => ({
     objectPointer: acceptObjectPointer,
-    captureInsertionSelection: () => {
+    captureInsertionSelection: activeOnly => {
       const editor = layout.current
       if (!editor || mode !== 'layout' || latest.current.readOnly || sourceComposing.current || editor.view.composing) throw new Error('请在正文中选择插入位置并完成当前输入')
+      if (activeOnly && (!editor.isInputActive() || !editor.view.hasFocus() || !(editor.view.state.selection instanceof TextSelection))) return undefined
       return editor.captureInsertionSelection()
     },
     clearSelection: clearDocumentSelection,
@@ -1584,97 +1589,32 @@ export const SharedDocumentEditor = forwardRef<SharedDocumentEditorHandle, Share
   function commitFlowObjectDrop(drag:NonNullable<typeof flowDrag.current>,preview:FlowObjectDropPreview):void {
     void drag.commit.then(async commit=>{if(commit)await commit({sourceId:drag.sourceId,targetId:preview.targetId,side:preview.side,wrap:preview.wrap,...(drag.widthPercent===undefined?{}:{widthPercent:drag.widthPercent})})}).catch(error=>fail(String(error)))
   }
-  function beginBodyDrag(event: React.PointerEvent<HTMLDivElement>) {
+  function selectReadingBlock(event: React.PointerEvent<HTMLDivElement>) {
     const editor = layout.current, target = event.target instanceof Element ? event.target : null
     if (!flowObjectSelection || mode !== 'layout' || props.active === false || props.readOnly || !editor || event.button !== 0
-      || !target || !editor.view.dom.contains(target) || target.closest('[data-component-professional-editor]')) return
-    const blockElement = target.closest<HTMLElement>('[data-flow-block-id]')
-    const blockId = blockElement?.dataset.flowBlockId
+      || !target || !editor.view.dom.contains(target) || target.closest('[data-component-professional-editor],[data-flow-body-resize]')) return
+    const blockId = target.closest<HTMLElement>('[data-flow-block-id]')?.dataset.flowBlockId
+    if (!blockId) return
     if (editor.isInputActive()) {
-      if (!blockId || !target.closest('[data-component-render],[data-component-runtime-root],[data-component-instance]') || !latest.current.objectLayout?.read(blockId)) return
-      event.preventDefault(); event.stopPropagation()
-      acceptObjectPointer({ blockId, phase: 'start', pointerId: event.pointerId, point: { x: event.clientX, y: event.clientY }, button: event.button, modifiers: { shift: event.shiftKey, ctrl: event.ctrlKey, meta: event.metaKey, alt: event.altKey } })
-      if (bodyDrag.current && blockElement) { bodyDrag.current.capture = latest.current.objectLayout?.read(blockId)?editor.view.dom:blockElement; bodyDrag.current.capture.setPointerCapture?.(event.pointerId) }
-      return
-    }
-    if (!blockId || !editor.selectBlock(blockId)) return
-    ++inputGeneration.current
+      if (!target.closest('[data-component-render],[data-component-runtime-root],[data-component-instance]') || !latest.current.objectLayout?.read(blockId)) return
+      acceptObjectPointer({ blockId, phase: 'start', pointerId: event.pointerId, point: { x: event.clientX, y: event.clientY }, button: event.button })
+    } else if (!editor.selectBlock(blockId)) return
     event.preventDefault(); event.stopPropagation()
-    if (event.ctrlKey || event.metaKey || event.shiftKey || previewSelection() || props.blockMoveDisabledReason?.(blockId)) return
-    // Capture the selected block itself, so click/double-click stays inside this PM.
-    startFlowObjectDrag(blockId)
-    const capture = flowDrag.current?editor.view.dom:blockElement!
-    capture.setPointerCapture?.(event.pointerId)
-    bodyDrag.current = { pointerId: event.pointerId, blockId, start: { x: event.clientX, y: event.clientY }, latest: { x: event.clientX, y: event.clientY }, moved: false, capture, ready: true, ended: false, canceled: false }
-    draggedBlockContent.current = fromEditorDocument(editor.view.state.doc)
-  }
-  function updateBodyPointer(pointerId: number, point: { x: number; y: number }) {
-    const drag = bodyDrag.current
-    if (!drag || drag.pointerId !== pointerId) return
-    drag.latest = point
-    if (!drag.ready || drag.canceled || !drag.moved && Math.hypot(point.x - drag.start.x, point.y - drag.start.y) < 3) return
-    drag.moved = true; draggingBlock.current = true
-    const target=resolveBlockDrop(drag.blockId,point)
-    setBlockDrop(previewFlowObjectDrop(drag.blockId,target,point))
-  }
-  function moveBodyDrag(event: React.PointerEvent<HTMLDivElement>) {
-    if (bodyDrag.current?.pointerId !== event.pointerId) return
-    event.preventDefault(); event.stopPropagation()
-    updateBodyPointer(event.pointerId, { x: event.clientX, y: event.clientY })
-  }
-  function finishBodyPointer(pointerId: number, point: { x: number; y: number }, cancel: boolean) {
-    const drag = bodyDrag.current
-    if (!drag || drag.pointerId !== pointerId) return
-    drag.ended = true; drag.canceled ||= cancel; drag.latest = point
-    if (!drag.ready) return
-    if (!drag.canceled) updateBodyPointer(pointerId, point)
-    const destination = !drag.canceled && drag.moved ? resolveBlockDrop(drag.blockId, point) : null
-    const flow=flowDrag.current,flowPreview=flow?.preview
-    clearFlowObjectPreview();flowDrag.current=null
-    bodyDrag.current = null; draggingBlock.current = false; draggedBlockContent.current = null; setBlockDrop(null)
-    if (drag.capture?.hasPointerCapture?.(drag.pointerId)) drag.capture.releasePointerCapture(drag.pointerId)
-    if (!destination || !layout.current) return
-    if(flow&&flowPreview&&!drag.canceled){commitFlowObjectDrop(flow,flowPreview);return}
-    try {
-      const content = fromEditorDocument(layout.current.view.state.doc)
-      applyDocumentContent(applyDocumentBlockCommand(content, { action: 'move', blockId: drag.blockId, targetId: destination.targetId, side: destination.side }))
-      layout.current.selectBlock(drag.blockId)
-    } catch (error) { fail(error instanceof Error ? error.message : String(error)) }
-  }
-  function finishBodyDrag(event?: React.PointerEvent<HTMLDivElement>, cancel = false) {
-    const drag = bodyDrag.current
-    if (drag) finishBodyPointer(event?.pointerId ?? drag.pointerId, event ? { x: event.clientX, y: event.clientY } : drag.latest, cancel)
   }
   function acceptObjectPointer(input: DocumentObjectPointer) {
     const editor = layout.current
-    if (!flowObjectSelection || mode !== 'layout' || props.active === false || props.readOnly || !editor) return
-    if (input.phase !== 'start') {
-      if (input.phase === 'update') updateBodyPointer(input.pointerId, input.point)
-      else finishBodyPointer(input.pointerId, input.point, input.phase === 'cancel')
-      return
+    if (!flowObjectSelection || mode !== 'layout' || props.active === false || props.readOnly || !editor || input.phase !== 'start' || input.button) return
+    const generation = ++inputGeneration.current
+    const select = (ready: boolean) => {
+      if (ready && layout.current === editor && generation === inputGeneration.current) editor.selectBlock(input.blockId)
     }
-    if (input.button && input.button !== 0) return
-    finishBodyDrag(undefined, true)
-    ++inputGeneration.current
-    const drag = { pointerId: input.pointerId, blockId: input.blockId, start: input.point, latest: input.point, moved: false, capture: null, ready: false, ended: false, canceled: false }
-    bodyDrag.current = drag
-    const activate = (ready: boolean) => {
-      if (bodyDrag.current !== drag || layout.current !== editor) return
-      if (!ready || drag.canceled || !editor.selectBlock(input.blockId)) { bodyDrag.current = null; return }
-      drag.ready = true
-      startFlowObjectDrag(input.blockId)
-      draggedBlockContent.current = fromEditorDocument(editor.view.state.doc)
-      if (input.modifiers?.ctrl || input.modifiers?.meta || input.modifiers?.shift || previewSelection() || props.blockMoveDisabledReason?.(input.blockId)) { bodyDrag.current = null; return }
-      updateBodyPointer(drag.pointerId, drag.latest)
-      if (drag.ended) finishBodyPointer(drag.pointerId, drag.latest, false)
-    }
-    if (editor.isInputActive()) void editor.drain().then(activate)
-    else activate(true)
+    if (editor.isInputActive()) void editor.drain().then(select)
+    else select(true)
   }
   function enterBodyInput(event: React.MouseEvent<HTMLDivElement>) {
     const editor = layout.current, target = event.target instanceof Element ? event.target : null
     if (!flowObjectSelection || mode !== 'layout' || props.active === false || props.readOnly || !editor || editor.isInputActive() || !target || !editor.view.dom.contains(target) || target.closest('[data-component-render]')) return
-    event.preventDefault(); event.stopPropagation(); finishBodyDrag(undefined, true)
+    event.preventDefault(); event.stopPropagation()
     ++inputGeneration.current
     const hit = editor.view.posAtCoords({ left: event.clientX, top: event.clientY })
     let position = hit?.pos
@@ -1738,13 +1678,19 @@ export const SharedDocumentEditor = forwardRef<SharedDocumentEditorHandle, Share
   return <div ref={attachRoot} inert={props.active === false} data-document-selection-active={props.contextualCardSuppressed ? 'false' : 'true'}
     onPointerDownCapture={event => {
       ++inputGeneration.current
-      beginBodyDrag(event)
+      selectReadingBlock(event)
       if (outsidePointerFrame.current !== null) { cancelAnimationFrame(outsidePointerFrame.current); outsidePointerFrame.current = null }
     }}
-    onPointerMoveCapture={moveBodyDrag}
-    onPointerUpCapture={event => finishBodyDrag(event)}
-    onPointerCancelCapture={event => finishBodyDrag(event, true)}
-    onLostPointerCapture={event => finishBodyDrag(event, true)}
+    onPointerOver={event => {
+      if (!flowObjectSelection || props.readOnly || draggingBlock.current || !(event.target instanceof Element)
+        || event.target.closest('.document-block-handle')) return
+      const block = event.target.closest<HTMLElement>('[data-flow-block-id]')
+      const id = block?.dataset.flowBlockId
+      setHoveredBlock(previous => id && block && layout.current?.view.dom.contains(block) ? readBlockHandle(id, block, previous) : null)
+    }}
+    onPointerLeave={event => {
+      if (!draggingBlock.current && (!(event.relatedTarget instanceof Element) || !event.relatedTarget.closest('.document-block-handle'))) setHoveredBlock(null)
+    }}
     onDoubleClickCapture={enterBodyInput}
     onClickCapture={event => { const editor = layout.current; if (flowObjectSelection && event.target instanceof Element && editor?.view.dom.contains(event.target) && (!editor.isInputActive() || event.target.closest('[data-component-render]')) && !event.target.closest('[data-component-professional-editor]')) { event.preventDefault(); event.stopPropagation() } }}
     onFocusCapture={() => { ++focusGeneration.current; interactionFocused.current = true; if (layout.current) updateActiveBlock(layout.current.view.state) }}
@@ -1759,7 +1705,7 @@ export const SharedDocumentEditor = forwardRef<SharedDocumentEditorHandle, Share
     }}
     onDragOverCapture={overBlock}
     onDragLeave={event => { if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) setBlockDrop(null) }}
-    onDragEndCapture={() => { clearFlowObjectPreview();flowDrag.current=null;draggingBlock.current = false; draggedBlockId.current = null; draggedBlockContent.current = null; setBlockDrop(null); if (layout.current) updateActiveBlock(layout.current.view.state) }}
+    onDragEndCapture={() => { clearFlowObjectPreview();flowDrag.current=null;draggingBlock.current = false; draggedBlockId.current = null; draggedBlockContent.current = null; setBlockDrop(null); setHoveredBlock(null); if (layout.current) updateActiveBlock(layout.current.view.state) }}
     onDropCapture={dropBlock}
     onContextMenu={event => {
       if (props.active === false || props.readOnly || mode !== 'layout') return
@@ -1785,8 +1731,7 @@ export const SharedDocumentEditor = forwardRef<SharedDocumentEditorHandle, Share
     }}
     className={`shared-document-editor${props.target === 'flow' ? ' shared-document-editor--flow' : props.target === 'file' && documentScope ? ' shared-document-editor--file' : ''}`} onKeyDown={event => {
     if (props.active === false) return
-    if (event.key === 'Escape' && flowDrag.current && !bodyDrag.current){event.preventDefault();event.stopPropagation();clearFlowObjectPreview();flowDrag.current=null;setBlockDrop(null);return}
-    if (flowObjectSelection && event.key === 'Escape' && bodyDrag.current) { event.preventDefault(); event.stopPropagation(); finishBodyDrag(undefined, true); return }
+    if (event.key === 'Escape' && flowDrag.current){event.preventDefault();event.stopPropagation();clearFlowObjectPreview();flowDrag.current=null;setBlockDrop(null);return}
     if (flowObjectSelection && (event.key === 'Escape' || event.key === 'Enter' && (event.ctrlKey || event.metaKey)) && layout.current?.isInputActive() && !event.nativeEvent.isComposing) { event.preventDefault(); event.stopPropagation(); void completeFlowInput(); return }
     if (documentScope && event.key === 'Escape' && contextualTarget) { event.preventDefault(); setDismissedGeneration(targetGeneration) }
     if (documentScope && event.key === '/' && mode === 'layout' && !event.nativeEvent.isComposing && !props.readOnly && activeBlock && layout.current) {
@@ -1811,7 +1756,7 @@ export const SharedDocumentEditor = forwardRef<SharedDocumentEditorHandle, Share
        <button type="button" onClick={() => setInsertionFallback(null)}>取消</button>
      </div>}
      {props.active !== false && blockDrop && !flowDrag.current?.preview && createPortal(<div className="document-block-drop-indicator" style={{ left: blockDrop.left, top: blockDrop.top, width: blockDrop.width }} />, window.document.body)}
-      {props.active !== false && documentScope && mode === 'layout' && !props.readOnly && activeBlock && <DocumentBlockHandle blockId={activeBlock.id} rect={activeBlock.rect} commands={activeBlockMenu(activeBlock.id)} disabledReason={previewSelection() ? '正在生成的范围暂时只读' : props.blockMoveDisabledReason?.(activeBlock.id) ?? null} onDragStart={id => { startFlowObjectDrag(id);draggingBlock.current = true; draggedBlockId.current = id; if (layout.current) draggedBlockContent.current = fromEditorDocument(layout.current.view.state.doc) }} />}
+      {props.active !== false && documentScope && mode === 'layout' && !props.readOnly && handleBlock && <DocumentBlockHandle blockId={handleBlock.id} rect={handleBlock.rect} commands={activeBlockMenu(handleBlock.id)} disabledReason={previewSelection() ? '正在生成的范围暂时只读' : props.blockMoveDisabledReason?.(handleBlock.id) ?? null} onDragStart={id => { startFlowObjectDrag(id);draggingBlock.current = true; draggedBlockId.current = id; if (layout.current) draggedBlockContent.current = fromEditorDocument(layout.current.view.state.doc) }} />}
      {props.active !== false && allPreviews.length > 0 && <div className="document-generation-status" role="status">{allPreviews.length} 处正文正在生成，生成部分尚未保存。{allPreviews.map((preview, index) => <button key={preview.editId} type="button" aria-label={`停止生成第 ${index + 1} 处`} onClick={preview.cancel}>停止生成 {index + 1}</button>)}{commandError && <span role="alert">{commandError}</span>}</div>}
     {diagnostics.length > 0 && <ul role="alert" aria-label="源文问题">{diagnostics.map((diagnostic, index) => <li key={index}><button type="button" onMouseDown={event => event.preventDefault()} onClick={() => locateDiagnostic(diagnostic)}>第 {diagnostic.line} 行，第 {diagnostic.column} 列：{diagnostic.message}</button></li>)}</ul>}
      {mode === 'layout' ? <div ref={layoutHost} /> : <div ref={sourceHost} />}

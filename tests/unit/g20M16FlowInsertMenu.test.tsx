@@ -14,13 +14,13 @@ describe('Flow insertion destinations', () => {
     expect(within(body).getAllByRole('menuitem').map(item => item.textContent)).toEqual([
       '正文', '标题', '引用', '列表', '代码', '分隔线', '表格', '提示框', '折叠节', '公式', '图表', '图片', '视频', '音频', '组件',
     ])
-    expect(within(paper).getAllByRole('menuitem').map(item => item.textContent)).toEqual(['文本框', '图片', '形状', '组件'])
+    expect(within(paper).getAllByRole('menuitem').map(item => item.textContent)).toEqual(['文本框', '图片', '视频', '音频', '形状', '公式', '表格', '图表', '组件'])
     fireEvent.click(within(paper).getByRole('menuitem', { name: '文本框' }))
     fireEvent.click(within(body).getByRole('menuitem', { name: '图片' }))
     expect(onInsert.mock.calls.map(([command]) => [command.destination, command.kind])).toEqual([
       ['paper', 'text-box'], ['document', 'image'],
     ])
-    expect(flowInsertCommand('paper', 'video')).toBeNull()
+    expect(flowInsertCommand('paper', 'video')?.destination).toBe('paper')
     expect(flowInsertCommand('paper', 'image')?.destination).toBe('paper')
     expect(screen.queryByText('Runtime')).toBeNull()
   })

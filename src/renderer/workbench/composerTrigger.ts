@@ -10,3 +10,7 @@ export function composerTrigger(text: string, caret: number): ComposerTrigger | 
 export function replaceComposerTrigger(text: string, trigger: ComposerTrigger, insertion: string) {
   return { text: text.slice(0, trigger.from) + insertion + text.slice(trigger.to), caret: trigger.from + insertion.length }
 }
+/** Execution commands are offered only where the shared submit parser can consume them. */
+export function isLeadingComposerCommand(text: string, trigger: ComposerTrigger): boolean {
+  return trigger.kind === '/' && /^ {0,3}$/.test(text.slice(0, trigger.from))
+}

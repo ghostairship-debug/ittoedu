@@ -1,4 +1,5 @@
-import { componentDefinitionBuiltinKey, componentSurface, isComponentVisibleAtSurface } from '../../../shared/contracts/component-platform/project'
+import { componentDefinitionBuiltinKey, componentSurface, isComponentVisibleAtSurface, resolveComponentPresentation,
+  type CourseProjectV10 } from '../../../shared/contracts/component-platform/project'
 import type { CreationCandidateScope, CreationNecessaryEvidence, CreationRequirements } from '../../../shared/workbench/creationWorkflow'
 import type { ObservationResult } from '../../../shared/workbench/toolPorts'
 import type { ViewObservationSnapshot } from '../../../shared/workbench/viewObservation'
@@ -7,6 +8,28 @@ const normalized = (text: string) => text.replace(/\s+/gu, '').normalize('NFC')
 const pathKey = (path: string) => path.replace(/\\/g, '/').replace(/^\.\//u, '')
 export const conditionsForScope = (requirements: CreationRequirements, path: string) =>
   (requirements.conditions ?? []).filter(condition => !condition.paths || condition.paths.some(value => pathKey(value) === pathKey(path)))
+
+function hasEditableNativeText(project: CourseProjectV10, locationId: string, required: string): boolean {
+  const surface = componentSurface(project, locationId)
+  const roots = [...(surface?.childIds ?? []), ...project.global.underlay, ...project.global.overlay]
+  return [null, ...(surface?.presentation?.states ?? []).map(state => state.id)].some(stateId => {
+    const effective = resolveComponentPresentation(project, locationId, stateId)
+    const seen = new Set<string>()
+    const visit = (ids: readonly string[]): boolean => ids.some(id => {
+      const instance = effective.instances[id]
+      if (!instance || seen.has(id) || instance.locked || instance.visible === false || instance.playbackInitialVisibility === 'hidden'
+        || !isComponentVisibleAtSurface(instance, locationId)) return false
+      seen.add(id)
+      if (componentDefinitionBuiltinKey(effective.definitions[instance.definitionId]) === 'guoling.text') {
+        const data = instance.data as { content?: { inlines?: Array<{ type?: string; text?: string }> } }
+        const text = (data.content?.inlines ?? []).map(inline => inline.type === 'text' ? inline.text ?? '' : '').join('')
+        if (normalized(text).includes(required)) return true
+      }
+      return visit(instance.childIds ?? [])
+    })
+    return visit(roots)
+  })
+}
 
 /** Original task requirements, actual formal instances and version-bound render
  * facts. No producer capability flag, diagnostic prose or host fallback can pass. */
@@ -22,22 +45,8 @@ export function evaluateNecessaryConditions(requirements: CreationRequirements, 
     const sameObservation = observation?.source === 'isolated-published' && observation.identity.documentId === scope.documentId
       && observation.identity.epoch === scope.epoch && observation.identity.revision === scope.revision && observation.identity.locationId === locationId
     if (condition.kind === 'native-text' && sameSnapshot && locationId) {
-      const project = snapshot.model.project, surface = componentSurface(project, locationId), texts: string[] = [], seen = new Set<string>()
-      const visit = (ids: readonly string[], parentLocked = false) => { for (const id of ids) {
-        const instance = project.instances[id]
-        if (!instance || seen.has(id) || instance.visible === false || instance.playbackInitialVisibility === 'hidden'
-          || !isComponentVisibleAtSurface(instance, locationId)) continue
-        seen.add(id)
-        const locked = parentLocked || instance.locked === true
-        if (componentDefinitionBuiltinKey(project.definitions[instance.definitionId]) === 'guoling.text' && !locked) {
-          const data = instance.data as { content?: { inlines?: Array<{ type?: string; text?: string }> } }
-          texts.push((data.content?.inlines ?? []).map(inline => inline.type === 'text' ? inline.text ?? '' : '').join(''))
-        }
-        visit(instance.childIds ?? [], locked)
-      } }
-      visit([...(surface?.childIds ?? []), ...project.global.underlay, ...project.global.overlay])
-      verdict = texts.some(text => normalized(text).includes(normalized(condition.text))) ? 'pass' : 'blocking'
-      evidence = verdict === 'pass' ? '正式范围存在可编辑原生文字及所需内容' : `正式范围缺少所需可编辑原生文字：${condition.text}`
+      verdict = hasEditableNativeText(snapshot.model.project, locationId, normalized(condition.text)) ? 'pass' : 'blocking'
+      evidence = verdict === 'pass' ? '正式页面或命名状态存在所需的可编辑原生文字' : `正式范围缺少所需可编辑原生文字：${condition.text}`
     } else if (condition.kind === 'visible-text' && sameObservation && observation.renderedContent?.source === 'rendered-dom') {
       const required = normalized(condition.text)
       const found = observation.renderedContent.texts.flatMap(item => {
@@ -75,7 +84,9 @@ export function evaluateNecessaryConditions(requirements: CreationRequirements, 
     }
     assessments.push({ conditionId: condition.id, scope: scope.path, scopeVersion: scope.version, verdict, evidence })
     if (verdict !== 'pass') issues.push({ severity: verdict === 'blocking' ? 'blocking' : 'advisory', scope: scope.path,
-      description: `${condition.description}：${evidence}` })
+      description: `${condition.description}：${evidence}`,
+      ...(verdict === 'blocking' ? { defect: { kind: 'requirement', target: condition.id,
+        expected: condition.description, evidence } } : {}) })
   }
   return { requirements: structuredClone(requirements), assessments, issues,
     verdict: assessments.some(item => item.verdict === 'blocking') ? 'blocking' : assessments.some(item => item.verdict === 'unverified') ? 'unverified' : 'pass' }

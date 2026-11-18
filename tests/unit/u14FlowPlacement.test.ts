@@ -79,7 +79,7 @@ it('captures a section drop and menu insertion in the real container instead of 
     flowMenuPage: { ok: true, documentId: 'document', projectId: project.id, revision: 0, locationId: 'flow', surfaceId: 'flow', generation: 1, selectedBlockId: 'c', selectionSignature: '', paperWidth: 800, bodyWidth: 728,
       paragraphRects: [{ blockId: 'c', depth: 1, x: 36, y: 150, width: 728, height: 50 }] } }
   expect(resolveFlowMenuInsertionOptions(target, { destination: 'document', kind: 'table', label: '表格' })).toMatchObject({ container: { kind: 'instance', instanceId: 'section' }, index: 1 })
-  expect(resolveFlowMenuInsertionOptions(target, { destination: 'paper', kind: 'shape', label: '形状' })).toMatchObject({ x: 36, y: 216 })
+  expect(resolveFlowMenuInsertionOptions(target, { destination: 'paper', kind: 'shape', label: '形状' })).toMatchObject({ x: 36, y: 52 })
   expect(resolveFlowMenuInsertionOptions(target, { destination: 'paper', kind: 'image', label: '图片' })).not.toHaveProperty('height')
   expect(FLOW_DOCUMENT_INSERT_COMMANDS.map(value => value.kind)).toEqual(expect.arrayContaining(['paragraph', 'quote', 'code', 'table', 'section']))
 })
@@ -103,7 +103,7 @@ it('keeps the displayed position when switching fixed, paragraph and viewport mo
 it('uses the shared paragraph factory and retains the professional table adapter through the actual Flow menu', async () => {
   let project = lesson()
   const target = { project, editingProject: project, resources: { assets: {}, components: {} }, documentId: 'flow-u13', epoch: 'epoch', surfaceId: 'flow', instanceId: 'c', instanceIds: ['c'], activeStateId: null }
-  const kernel = { capture: (edits: Parameters<typeof captureComponentOperation>[1]) => captureComponentOperation(project, edits),
+  const kernel = { capture: (edits: Parameters<typeof captureComponentOperation>[1]) => captureComponentOperation(project, edits), readView: () => ({}),
     editCaptured: async (operation: Parameters<typeof applyComponentOperation>[1]) => { project = applyComponentOperation(project, operation) }, selectInstances: () => {} } as unknown as EditorStoreKernel
   const paragraph = await insertFlowMenu(kernel, target, { destination: 'document', kind: 'paragraph', label: '正文' }, { text: '正文内容', container: { kind: 'instance', instanceId: 'section' }, index: 1 })
   expect(project.instances[paragraph.instanceIds[0]].definitionId).toBe(TEXT_DEFINITION.id)
@@ -198,22 +198,23 @@ it('retains the dragged paragraph anchor through the actual nested Flow toolbar 
   } finally { ui?.unmount(); rect.mockRestore(); rects.mockRestore(); scale.mockRestore(); vi.unstubAllGlobals() }
 })
 
-it('passes a chapter-start workspace media drop through the normal importer and formal insertion owner', async () => {
+it('passes a workspace media drop through the normal importer and writes its paper position outside reading order', async () => {
   let project = lesson()
   const captured = { project, editingProject: project, resources: { assets: {}, components: {} }, documentId: 'drop-u14', epoch: 'epoch', surfaceId: 'flow', instanceId: 'a', instanceIds: ['a'], activeStateId: null }
-  const kernel = { capture: (edits: Parameters<typeof captureComponentOperation>[1]) => captureComponentOperation(project, edits),
+  const kernel = { capture: (edits: Parameters<typeof captureComponentOperation>[1]) => captureComponentOperation(project, edits), readView: () => ({}),
     editCaptured: async (operation: Parameters<typeof applyComponentOperation>[1]) => { project = applyComponentOperation(project, operation) }, selectInstances: () => {} } as unknown as EditorStoreKernel
   const ports = { kernel, selectImage: async () => null, selectImages: async () => null, selectAudios: async () => null, selectVideos: async () => null,
     runBusy: async (operation: () => Promise<unknown>) => operation(), commitStatus: () => {}, reportError: () => {} } as MediaImportPorts
   const hook = renderHook(() => useMediaImport(ports))
   try {
     const result = await hook.result.current.importWorkspaceMedia({ items: [{ workspaceId: 'workspace', entryId: 'image', name: 'chapter.png', mimeType: 'image/png', bytes: new Uint8Array([1]), mediaKind: 'image' }],
-      placement: { surface: 'flow', container: { kind: 'instance', instanceId: 'section' }, index: 0, afterBlockId: null },
+      placement: { surface: 'flow', destination: 'paper', x: 210, y: 930 },
       target: { captured, documentId: captured.documentId, projectId: project.id, revision: project.revision, locationId: 'flow', surfaceId: 'flow', sessionGeneration: 1 } })
-    expect(result.ok).toBe(true)
-    const inserted = project.instances.section.childIds![0]
-    expect(flowDocumentBlock(project, 'flow', inserted)).toMatchObject({ type: 'media', mediaKind: 'image' })
-    expect(project.instances.section.childIds!.slice(1)).toEqual(['c', 'd'])
-    expect(testContainerInstance(project, 0).childIds).toEqual(['a', 'float', 'behavior', 'b', 'section'])
+    expect(result).toMatchObject({ ok: true })
+    const inserted = testContainerInstance(project, 0).childIds!.find(id => project.instances[id].name === 'chapter.png')!
+    expect(project.instances[inserted]).toMatchObject({ flowPlacement: { space: 'paper', plane: 'overlay' },
+      frame: { transform: [1, 0, 0, 1, 210, 930] } })
+    expect(flowDocumentBlock(project, 'flow', inserted)).toBeUndefined()
+    expect(project.instances.section.childIds).toEqual(['c', 'd'])
   } finally { hook.unmount() }
 })

@@ -66,7 +66,9 @@ describe('G20 whole-window document close', () => {
       prepareRenderer: prepare, save: async id => { saved.push(id); return saveDocumentWithDialog(window, h.documents, id) } })).toBe(true)
     expect(confirm).toHaveBeenCalledOnce()
     expect(saved).toEqual([h.course.documentId, untitled.documentId])
-    expect(prepare).toHaveBeenCalledTimes(2)
+    const documentIds = [h.course.documentId, h.foreground.documentId, untitled.documentId]
+    expect(prepare).toHaveBeenNthCalledWith(1, 'save', documentIds)
+    expect(prepare).toHaveBeenNthCalledWith(2, 'save', documentIds, true)
     expect(showSaveDialog).toHaveBeenCalledOnce()
     expect(showSaveDialog).toHaveBeenCalledWith(window, expect.objectContaining({
       defaultPath: path.join(h.directory, 'workbench-v2', 'space', 'notes.md'),

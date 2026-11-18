@@ -44,7 +44,10 @@ describe('general agent file tools', () => {
     await expect(h.files.execute(context, 'file.patch', { path: filename, oldText: '外部', newText: '覆盖' }, 'reference-write')).rejects.toThrow()
     expect(await readFile(filename, 'utf8')).toBe('外部')
   })
-  it('keeps missing-parent create refused and completes only after mkdir and the same real write', async () => {
+  it.each([
+    { sameRound: true, name: 'saves the plan with mkdir and write in one tool round' },
+    { sameRound: false, name: 'refuses missing parent until mkdir and the same real write' },
+  ])('$name', async ({ sameRound }) => {
     const h = await fixture(), input = { path: 'new-lesson/plan.md', mode: 'create', content: '教学策划' }
     const filename = path.join(h.workspace, input.path)
     await expect(h.files.preflightMutation(h.context, 'file.write', input)).rejects.toMatchObject({ pendingCreationPath: filename })
@@ -53,11 +56,13 @@ describe('general agent file tools', () => {
     let turn = 0, dispatches = 0
     const actualExecute = h.files.execute.bind(h.files)
     h.files.execute = async (...args) => { dispatches++; return actualExecute(...args) }
-    const steps = [ { name: 'file.write', input }, { name: 'file.mkdir', input: { name: 'new-lesson', path: '.' } },
-      { name: 'file.write', input } ]
+    const create = { name: 'file.write', input }
+    const directory = { name: 'file.mkdir', input: { name: 'new-lesson', path: '.' } }
+    const steps = sameRound ? [[directory, create]] : [[create], [directory], [create]]
     const provider: ModelProvider = { async *stream(request) {
       const step = steps[turn++]
-      const calls = step ? [{ id: `step-${turn}`, type: 'function' as const, function: { name: step.name, arguments: JSON.stringify(step.input) } }] : []
+      const calls = (step ?? []).map((call, index) => ({ id: `step-${turn}-${index}`, type: 'function' as const,
+        function: { name: call.name, arguments: JSON.stringify(call.input) } }))
       yield { requestId: request.requestId, sequence: 1, type: 'response.completed', responseId: `r${turn}`, actualModel: 'fixture', nativeResponse: {}, finishReason: calls.length ? 'tool_calls' : 'stop',
         toolCalls: calls.map(call => ({ id: call.id, name: call.function.name, argumentsText: call.function.arguments })), assistant: { role: 'assistant', content: calls.length ? '' : '已创建所需目录，并把教学策划写入 new-lesson/plan.md。', ...(calls.length ? { tool_calls: calls } : {}) } }
     } }
@@ -67,8 +72,14 @@ describe('general agent file tools', () => {
       selection: { model: 'fixture', connection: { id: 'fixture', revision: 1, provider: 'fixture', protocol: 'openai-chat', baseURL: 'http://127.0.0.1:1/v1', accountId: 'fixture',
         auth: { kind: 'api-key', credentialRef: 'fixture' }, billing: { kind: 'unknown' }, capabilities: { tools: 'supported', stream: 'supported', vision: 'unsupported', reasoning: 'unknown' } } } })
     const result = await engine.wait(started.runId)
-    expect(result.tools[0]).toMatchObject({ rejectedCreationPath: filename, result: { kind: 'error', code: 'file-tool-failed' } })
-    expect(result.tools[0]!.effectPaths).toBeUndefined()
+    if (sameRound) {
+      expect(result.tools.map(tool => tool.call.name)).toEqual(['file.mkdir', 'file.write'])
+      expect(result.tools[1]).toMatchObject({ requestId: result.tools[0]!.requestId, result: { kind: 'read', data: { saved: true } } })
+      expect(result.requests).toHaveLength(2)
+    } else {
+      expect(result.tools[0]).toMatchObject({ rejectedCreationPath: filename, result: { kind: 'error', code: 'file-tool-failed' } })
+      expect(result.tools[0]!.effectPaths).toBeUndefined()
+    }
     expect(dispatches).toBe(2)
     expect(result.status).toBe('completed')
     expect(await readFile(filename, 'utf8')).toBe(input.content)

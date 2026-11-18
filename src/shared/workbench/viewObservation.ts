@@ -1,9 +1,10 @@
-import { componentRootInstance, componentSurface } from '../contracts/component-platform/project'
+import { componentRootInstance, componentSurface, type ComponentContainerReadModel } from '../contracts/component-platform/project'
 import { z } from 'zod'
 import type { DocumentModel, DocumentSnapshot } from './document'
 import type { ObservationResult } from './toolPorts'
 
 const identity = z.string().trim().min(1).max(200)
+export const MAX_VIEW_CHECK_STEPS = 12
 export const observationViewportSchema = z.object({ width: z.number().int().min(240).max(4096),
   height: z.number().int().min(200).max(4096) }).strict()
   .refine(value => value.width * value.height <= 4_194_304, '观察视口总面积不能超过 4194304 CSS 像素')
@@ -21,10 +22,16 @@ export const viewObserveInputSchema = z.union([
 ]).refine(value => !(value.cursor && value.viewport), '改变观察尺寸请省略 cursor 并重新观察')
 export type ViewObserveInput = z.infer<typeof viewObserveInputSchema>
 export const isViewObservationTool = (name: string): boolean =>
-  name === 'view.observe' || name === 'view.click' || name === 'view.input'
+  name === 'view.observe' || name === 'view.click' || name === 'view.input' || name === 'view.check'
 
 export type ViewObservationIdentity = ObservationResult['identity']
 export type ViewObservationSnapshot = DocumentSnapshot & { model: Extract<DocumentModel, { kind: 'course-v10' }> }
+
+/** Undefined selects the author's playback start; null explicitly selects the base. */
+export function observationEntryState(project: ComponentContainerReadModel, locationId: string, stateId?: string | null): string | null {
+  return stateId === undefined ? componentSurface(project, locationId)?.presentation?.initialStateId ?? null : stateId
+}
+
 /** Host-only provenance for an isolated checker's immutable runtime. It is not a tool input or author grant. */
 export const frozenCandidateObservationBindingSchema = z.object({
   candidateId: z.string().min(1), scope: z.string().min(1), scopeVersion: z.string().min(1),

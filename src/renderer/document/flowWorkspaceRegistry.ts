@@ -7,6 +7,7 @@ export interface FlowBlockFocusRequest { documentId: string; surfaceId: string; 
 export type FlowMenuPageCapture = { ok: false; reason: string } | { ok: true; documentId: string; projectId: string; revision: number;
   locationId: string; surfaceId: string; generation: number; selectedBlockId: string | null; selectionSignature: string;
   paperWidth: number; bodyWidth: number; paragraphRects: readonly FlowParagraphBlockRect[];
+  paperViewport?: { x: number; y: number; width: number; height: number } | null;
   epoch?: string;
   insertionSelection?: DocumentInsertionSelection;
   readFrame?(instanceId: string): ComponentFrame | null }

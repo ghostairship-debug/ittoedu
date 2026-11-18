@@ -168,9 +168,36 @@ export function boundedModelValue(value: unknown, options: { maxBytes?: number; 
 }
 
 export interface ModelDeliverySource { sourceId?: string; tool?: string; input?: Record<string, unknown> }
+
+/** Skill offsets are absolute grapheme positions, independent of the transport byte limit. */
+function boundedSkillPage(result: ToolResult): ToolResult | undefined {
+  if (result.kind !== 'read' || !result.data || typeof result.data !== 'object') return
+  const data = result.data as { status?: unknown; content?: unknown; offset?: number; skill?: string; path?: string; version?: string }
+  if (data.status !== 'read' || typeof data.content !== 'string') return
+  const offset = data.offset ?? 0
+  const page = { ...result, data: { ...data, content: '', truncated: true, nextOffset: offset + data.content.length } }
+  const textBytes = MODEL_DELIVERY_BYTES - modelJsonBytes(page) + 2
+  const end = modelTextEnd(data.content, 0, data.content.length, textBytes)
+  let characters = 0, stop = 0
+  for (const { index, segment } of new Intl.Segmenter('und', { granularity: 'grapheme' }).segment(data.content)) {
+    if (index + segment.length > end) break
+    stop = index + segment.length
+    characters++
+  }
+  if (!characters) return { kind: 'error', code: 'skill-text-unit-too-large', message: '当前位置的一个文字单元超过单页回执容量。',
+    data: { skill: data.skill, path: data.path, version: data.version, offset } }
+  page.data.content = data.content.slice(0, stop)
+  page.data.nextOffset = offset + characters
+  return page
+}
+
 /** Last public boundary for direct tools, MCP and historical results. Raw records are never mutated. */
 export function boundedToolResult(name: string, result: ToolResult, source?: ModelDeliverySource): ToolResult {
   if (modelJsonFits(result, MODEL_DELIVERY_BYTES)) return result
+  if (name === 'skills.read') {
+    const page = boundedSkillPage(result)
+    if (page) return page
+  }
   const page = boundedModelValue(result, { maxBytes: MODEL_DELIVERY_BYTES - 1500, prioritizeScalars: true })
   const { value: preview, ...delivery } = page
   const record = result.kind === 'read' && result.data && typeof result.data === 'object' ? result.data as Record<string, unknown> : undefined

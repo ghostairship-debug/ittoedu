@@ -6,6 +6,7 @@ import type { CapturedCourseTarget } from '../documents/CourseV10DocumentBridge'
 import { createImageAssetImport, readImageDimensions } from '../project/assetManager'
 import { captureCourseInsertionTarget, insertCourseElement, insertCourseMedia,
   type CourseInsertionOptions, type ImportedAssetBatchItem } from '../media/commitCourseMediaAuthoring'
+import { captureFlowMenuTarget, refreshFlowMenuTarget, releaseFlowMenuTarget, resolveFlowMenuInsertionOptions } from '../ui/flow/flowInsertCommands'
 
 export type CanvasClipboardPayload = { kind: 'text'; text: string } | { kind: 'images'; files: File[] }
 
@@ -46,6 +47,16 @@ async function prepareImages(files: File[]): Promise<{ items: ImportedAssetBatch
   return { items, issues }
 }
 
+async function pasteImages(ports: CourseCanvasPastePorts, files: File[],
+  insert: (items: ImportedAssetBatchItem[]) => Promise<unknown>): Promise<void> {
+  const { items, issues } = await prepareImages(files)
+  if (items.length) {
+    await insert(items)
+    ports.commitStatus(`已粘贴 ${items.length} 张图片`)
+  }
+  if (issues.length) ports.reportError(issues.join('\n'))
+}
+
 /** One captured target, one canonical insertion batch. No whole-page replacement. */
 export async function pasteCanvasPayload(ports: CourseCanvasPastePorts, target: CapturedCourseTarget,
   placement: CourseInsertionOptions, payload: CanvasClipboardPayload): Promise<void> {
@@ -62,12 +73,7 @@ export async function pasteCanvasPayload(ports: CourseCanvasPastePorts, target: 
     ports.commitStatus('已粘贴文字')
     return
   }
-  const { items, issues } = await prepareImages(payload.files)
-  if (items.length) {
-    await insertCourseMedia(kernel, target, items, placement)
-    ports.commitStatus(`已粘贴 ${items.length} 张图片`)
-  }
-  if (issues.length) ports.reportError(issues.join('\n'))
+  await pasteImages(ports, payload.files, items => insertCourseMedia(kernel, target, items, placement))
 }
 
 export function useCourseCanvasPaste(ports: CourseCanvasPastePorts): void {
@@ -75,10 +81,11 @@ export function useCourseCanvasPaste(ports: CourseCanvasPastePorts): void {
   useEffect(() => {
     let composing = false
     const start = () => { composing = true }, end = () => { composing = false }
-    const owns = (event: ClipboardEvent) => {
+    const blocked = (event: ClipboardEvent) => {
       const current = latest.current
-      return event.defaultPrevented || composing || current.isReadOnly() || current.ownsPaste(event) || isEditorTextInputEvent(event)
+      return event.defaultPrevented || composing || current.isReadOnly() || current.ownsPaste(event)
     }
+    const owns = (event: ClipboardEvent) => blocked(event) || isEditorTextInputEvent(event)
     const copy = (event: ClipboardEvent) => {
       if (owns(event) || window.getSelection()?.toString()) return
       if (latest.current.copyInternalClipboard?.(event, event.type === 'cut')) event.preventDefault()
@@ -99,14 +106,38 @@ export function useCourseCanvasPaste(ports: CourseCanvasPastePorts): void {
         void pasteCanvasPayload(current, target, placement, payload).catch(error => current.reportError(error instanceof Error ? error.message : String(error)))
       } catch (error) { current.reportError(error instanceof Error ? error.message : String(error)) }
     }
+    // The reading editor handles text, rich HTML and its own document clipboard. A raw image
+    // has no ProseMirror slice, so capture its live caret before the browser delivers the event.
+    const pasteFlowImage = (event: ClipboardEvent) => {
+      if (blocked(event) || !(event.target instanceof Element)
+        || !event.target.closest('.shared-document-editor--flow .ProseMirror[contenteditable="true"]')) return
+      if (event.clipboardData?.getData('text/html') || event.clipboardData?.getData('text/plain')) return
+      const payload = readCanvasClipboardPayload(event.clipboardData)
+      if (payload?.kind !== 'images') return
+      const current = latest.current
+      try {
+        const captured = captureFlowMenuTarget(current.kernel)
+        if (!captured.flowMenuPage?.insertionSelection) return
+        event.preventDefault()
+        event.stopPropagation()
+        void pasteImages(current, payload.files, async items => {
+          const target = await refreshFlowMenuTarget(current.kernel, captured)
+          const placement = resolveFlowMenuInsertionOptions(target, { destination: 'document', kind: 'image', label: '图片' })
+          await insertCourseMedia(current.kernel, target, items, placement)
+        }).catch(error => current.reportError(error instanceof Error ? error.message : String(error)))
+          .finally(() => releaseFlowMenuTarget(captured))
+      } catch (error) { current.reportError(error instanceof Error ? error.message : String(error)) }
+    }
     window.addEventListener('compositionstart', start)
     window.addEventListener('compositionend', end)
+    window.addEventListener('paste', pasteFlowImage, true)
     window.addEventListener('paste', paste)
     window.addEventListener('copy', copy)
     window.addEventListener('cut', copy)
     return () => {
       window.removeEventListener('compositionstart', start)
       window.removeEventListener('compositionend', end)
+      window.removeEventListener('paste', pasteFlowImage, true)
       window.removeEventListener('paste', paste)
       window.removeEventListener('copy', copy)
       window.removeEventListener('cut', copy)

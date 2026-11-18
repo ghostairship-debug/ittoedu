@@ -36,7 +36,7 @@ export function flowMediaToolCommands(instance: ComponentInstance, mediaKind: 'i
     { id: 'flow-media.wrap.right', label: '右环绕', group: 'layout', run: () => port.patchMedia({ wrap: 'right' }) },
     { id: 'flow-media.caption', label: '说明文字', group: 'edit', run: () => openCaptionDraft(instance, port) },
     ...(port.replace ? [{ id: 'flow-media.replace', label: '替换媒体…', group: 'edit', run: port.replace }] : []),
-    { id: 'flow-media.float', label: '改为浮动', group: 'edit', run: port.convertToOverlay },
+    { id: 'flow-media.float', label: '自由摆放', group: 'edit', run: port.convertToOverlay },
     ...(port.modifyWithAi ? [{ id: 'flow-media.ai', label: 'AI 修改', group: 'edit', run: port.modifyWithAi }] : []),
   ]
 }

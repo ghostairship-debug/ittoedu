@@ -3,7 +3,7 @@ import { acpDesktopRequestSchema, type AcpDesktopRequest, type AcpDesktopResult,
 import { documentSlotSchema } from '../document/selectionSchema'
 import { z } from 'zod'
 import { validHomePath, executionAdvancementModeSchema, type ExecutionAdvancementMode, type ConversationElementScope, type ConversationRecord, type WorkspaceRecord } from './conversations'
-import type { ExecutionContentOutput, ExecutionRunRecord } from './execution'
+import type { ExecutionContentOutput, ExecutionOrchestration, ExecutionRunRecord } from './execution'
 import type { ExecutionEventSearchInput, ExecutionEventSearchPage, ExecutionBlobRef, ExecutionEvent, ExecutionEventPage, ExecutionProjection } from './executionEvents'
 import type { EditEvent, EditSessionSnapshot } from './editSession'
 import { inputAttachmentReferenceSchema, type InputAttachmentReference } from './attachments'
@@ -116,6 +116,7 @@ export const executionDesktopRequestSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('rename-conversation'), ...identity, expectedRevision: index, title: z.string().min(1) }).strict(),
   z.object({ type: z.literal('delete-conversation'), ...identity, expectedRevision: index }).strict(),
   z.object({ type: z.literal('send'), ...identity, submissionId: z.uuid(), expectedRevision: index, text: z.string(), documents: z.array(executionDocumentReferenceSchema), attachments: z.array(inputAttachmentReferenceSchema).default([]), mode: executionSubmissionModeSchema.default('queue'), retryOfRunId: id.optional(), disclosedSettings: disclosedSettingsSchema.optional(), permission: executionPermissionModeSchema.optional(),
+    orchestration: z.literal('workflow').optional(),
     advancementMode: executionAdvancementModeSchema.optional(), contentOutput: executionContentOutputSchema.optional(),
     materials: executionMaterialsSchema.optional(), webAuthorization: webTaskAuthorizationSchema.optional(), fileContext: executionFileContextSchema.optional(),
     clientTiming: z.object({ click: rendererTimingStampSchema, invoke: rendererTimingStampSchema }).strict().optional() }).strict(),
@@ -128,7 +129,6 @@ export const executionDesktopRequestSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('pause-queue'), ...identity, reason: z.literal('user').optional() }).strict(),
   z.object({ type: z.literal('resume-queue'), ...identity }).strict(),
   z.object({ type: z.literal('run'), runId: id }).strict(),
-  z.object({ type: z.literal('delegation-children'), ...identity }).strict(),
   z.object({ type: z.literal('delegation-child'), ...identity, parentRunId: id, jobId: id }).strict(),
   z.object({ type: z.literal('delegation-artifact'), ...identity, parentRunId: id, jobId: id, name: id }).strict(),
   z.object({ type: z.literal('delegation-stop'), ...identity, parentRunId: id, jobId: id }).strict(),
@@ -168,6 +168,7 @@ export interface ExecutionSendInput {
   clientTiming?: { click: RendererTimingStamp; invoke: RendererTimingStamp }
   expectedRevision: number
   text: string
+  orchestration?: ExecutionOrchestration
   advancementMode?: ExecutionAdvancementMode
   documents: ExecutionDocumentReference[]
   contentOutput?: ExecutionContentOutput
@@ -193,6 +194,7 @@ export interface ExecutionSubmissionRecord {
   state: ExecutionSubmissionState
   mode: ExecutionSubmissionMode
   text: string
+  orchestration?: ExecutionOrchestration
   advancementMode?: ExecutionAdvancementMode
   documents: ExecutionDocumentReference[]
   contentOutput?: ExecutionContentOutput
@@ -254,7 +256,7 @@ export interface ExecutionDesktopAPI {
   setConversationHome?(input: { workspaceId: string; conversationId: string; home: ConversationHomeInput | null }): Promise<ConversationRecord>
   setAdvancementMode?(input: { workspaceId: string; conversationId: string; advancementMode: ExecutionAdvancementMode }): Promise<ConversationRecord>
   conversation(workspaceId: string, conversationId: string): Promise<ConversationRecord | null>
-  draft(input: Omit<ExecutionSendInput, 'submissionId' | 'mode' | 'advancementMode'>): Promise<ConversationRecord>
+  draft(input: Omit<ExecutionSendInput, 'submissionId' | 'mode' | 'advancementMode' | 'orchestration'>): Promise<ConversationRecord>
   renameConversation(input: { workspaceId: string; conversationId: string; expectedRevision: number; title: string }): Promise<ConversationRecord>
   deleteConversation(input: { workspaceId: string; conversationId: string; expectedRevision: number }): Promise<void>
   prepareDocuments?(input: Pick<ExecutionSendInput, 'workspaceId' | 'conversationId' | 'documents' | 'permission'>): Promise<ExecutionDocumentReference[]>
@@ -268,7 +270,6 @@ export interface ExecutionDesktopAPI {
   pauseQueue(input: { workspaceId: string; conversationId: string; reason?: 'user' }): Promise<void>
   resumeQueue(input: { workspaceId: string; conversationId: string }): Promise<void>
   run(runId: string): Promise<ExecutionRunRecord | null>
-  delegationChildren?(input: { workspaceId: string; conversationId: string }): Promise<import('./delegation').ExecutionDelegationChildView[]>
   delegationChild?(input: import('./delegation').ExecutionDelegationChildIdentity): Promise<import('./delegation').ExecutionDelegationChildDetail>
   delegationArtifact?(input: import('./delegation').ExecutionDelegationChildIdentity & { name: string }): Promise<{ name: string; byteLength: number; text: string | null }>
   delegationStop?(input: import('./delegation').ExecutionDelegationChildIdentity): Promise<import('./delegation').ExecutionDelegationChildView>

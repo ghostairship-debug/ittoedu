@@ -46,7 +46,7 @@ export interface SandboxRuntimeHostAdapter {
   locateTarget?: typeof locateHtmlSourceTarget
   authorHitEvent?: string
 }
-interface ComponentAuthorHitResult { authorKey: string | null; painted: boolean }
+interface ComponentAuthorHitResult { authorKey: string | null; painted: boolean; mountGeneration?: number }
 interface ComponentAuthorHitRequest { point: { x: number; y: number }; resolve(result: ComponentAuthorHitResult): void }
 
 /** The browser identifies the leaf; transparent document/carrier boxes do not paint by themselves. */
@@ -116,6 +116,9 @@ function contentRealmBridge(nonce: string, fragmentBox: { navigationBinder: type
     ...(webContent ? (instance.data as unknown as WebRuntimeData).resourceBindings : {}), ...instance.authoring?.resourceBindings })
   const refreshCurrentResources = () => fragmentBox.refreshResources(document, resourceUrls, currentBindings())
   const explicitAuthorSpots = new Map<number, ComponentAuthorSpotInput>()
+  // A presentation alias is captured only from the existing painted-node hit.
+  // It never supplies a field address, persisted selection, or author write.
+  const authorPaintAliases = new Map<string, string>()
   let hitAuthor: (x: number, y: number) => string | undefined = () => undefined
   let caretAuthor: (x: number, y: number, authorKey?: string) => number | undefined = () => undefined
   let layoutInput: ComponentLayoutInput | undefined
@@ -588,7 +591,7 @@ function contentRealmBridge(nonce: string, fragmentBox: { navigationBinder: type
           const rootOrigin = documentRoot ? { x: 0, y: 0 } : root.getBoundingClientRect()
           const origin = { x: rootOrigin.x - measuredPaintOrigin.left, y: rootOrigin.y - measuredPaintOrigin.top }
           const px = x - origin.x, py = y - origin.y
-          for (const spot of [...explicitAuthorSpots.values()].reverse()) {
+          for (const [spotId, spot] of [...explicitAuthorSpots.entries()].reverse()) {
             const [a, b, c, d, e, f] = spot.localBounds.transform, determinant = a * d - b * c
             if (!determinant) continue
             const sx = (d * (px - e) - c * (py - f)) / determinant
@@ -603,7 +606,24 @@ function contentRealmBridge(nonce: string, fragmentBox: { navigationBinder: type
                 const rect = node.nodeType === Node.TEXT_NODE ? (() => { const range = document.createRange(); range.selectNodeContents(node); return range.getBoundingClientRect() })() : (node as Element).getBoundingClientRect()
                 return x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom
               })
-              if (matching.length === 1 && matching[0].node === observed.node) return spot.authorKey
+              if (matching.length === 1 && matching[0].node === observed.node) {
+                if (spot.authorKey) authorPaintAliases.set(spot.authorKey, observed.authorKey)
+                // The already matched DOM supplies presentation only. Keep the
+                // registered writer; localBounds describes the actual glyphs.
+                const textStyle = contentAuthoring?.textStyle(observed.node)
+                const range = observed.node.nodeType === Node.TEXT_NODE ? document.createRange() : null
+                range?.selectNodeContents(observed.node)
+                const rect = range?.getBoundingClientRect()
+                const localBounds = rect && rect.width > 0 && rect.height > 0
+                  ? { width: rect.width, height: rect.height, transform: [1, 0, 0, 1, rect.x - origin.x, rect.y - origin.y] as [number, number, number, number, number, number] }
+                  : spot.localBounds
+                if (textStyle && (JSON.stringify(spot.textStyle) !== JSON.stringify(textStyle) || JSON.stringify(spot.localBounds) !== JSON.stringify(localBounds))) {
+                  spot.textStyle = textStyle
+                  spot.localBounds = localBounds
+                  send({ type: 'authoring.register', spotId, spot, preview: authorPreviewCallbacks.has(spotId) })
+                }
+                return spot.authorKey
+              }
             } else if (top.localName === 'canvas' && top.getAttribute('data-cw-author-key') === spot.authorKey) return spot.authorKey
           }
           return observed?.authorKey
@@ -621,7 +641,7 @@ function contentRealmBridge(nonce: string, fragmentBox: { navigationBinder: type
           explicitAuthorSpots.set(spotId, spot)
           if (callbacks) authorPreviewCallbacks.set(spotId, callbacks)
           send({ type: 'authoring.register', spotId, spot, preview: Boolean(callbacks) })
-          const off = () => { explicitAuthorSpots.delete(spotId); authorPreviewCallbacks.delete(spotId); send({ type: 'authoring.unregister', spotId }) }
+          const off = () => { explicitAuthorSpots.delete(spotId); authorPaintAliases.delete(spot.authorKey); authorPreviewCallbacks.delete(spotId); send({ type: 'authoring.unregister', spotId }) }
           cleanups.add(off)
           return () => { cleanups.delete(off); off() }
         } }
@@ -1020,7 +1040,7 @@ function contentRealmBridge(nonce: string, fragmentBox: { navigationBinder: type
         if (!active || message.generation !== generation) return
         const authorKey = typeof message.authorKey === 'string' && message.active === true ? message.authorKey : undefined
         editingAuthorKey = authorKey
-        contentAuthoring?.suppressText(authorKey); ownedAuthoring?.input(authorKey)
+        contentAuthoring?.suppressText(authorKey ? authorPaintAliases.get(authorKey) ?? authorKey : undefined); ownedAuthoring?.input(authorKey)
         return
       } else if (message.type === 'authoring.preview') {
         if (!active || message.generation !== generation) return
@@ -1586,7 +1606,8 @@ export async function preparePublishedNativeComponent(artifact: CompiledComponen
     if (message.type === 'authoring.hit-result') {
       const resolve = authorHits.get(message.requestId)
       authorHits.delete(message.requestId)
-      resolve?.({ authorKey: typeof message.authorKey === 'string' ? message.authorKey : null, painted: message.painted !== false })
+      resolve?.({ authorKey: typeof message.authorKey === 'string' ? message.authorKey : null, painted: message.painted !== false,
+        mountGeneration: scope.generation })
       return
     }
     if ((message.type === 'authoring.pointer' || message.type === 'authoring.double-click') && authoring && authorRoot?.isConnected

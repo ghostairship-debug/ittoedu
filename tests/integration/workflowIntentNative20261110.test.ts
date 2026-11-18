@@ -2,8 +2,9 @@
 import { promises as fs } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { afterEach, expect, it } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
 import { compileWorkflowPlan, workflowTaskIdentity, type WorkflowPlan } from '../../src/core/tools/WorkflowIntent'
+import { componentProjectFiles } from '../../src/core/projectFiles/componentPlatform'
 import { artifactDeliverySource, delegationArtifactSource } from '../../src/core/tools/HostArtifactTools'
 import type { AgentFileContext } from '../../src/core/tools/AgentFileTools'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
@@ -11,6 +12,9 @@ import { AgentFileService } from '../../src/main/workbench/execution/AgentFileSe
 import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
+import { DocumentDeliveryService } from '../../src/main/workbench/delivery/DocumentDeliveryService'
+import { DocumentDeliveryOperationStore } from '../../src/main/workbench/delivery/DocumentDeliveryOperationStore'
+import { resolveSaveDestination } from '../../src/main/workbench/workbenchDeliveryAdapters'
 import { DelegationJobService } from '../../src/main/workbench/delegation/DelegationJobService'
 import { NativeTaskRunner } from '../../src/main/workbench/delegation/NativeTaskRunner'
 import { freezeTaskInputs } from '../../src/main/workbench/delegation/freezeTaskInputs'
@@ -18,9 +22,14 @@ import { HostJobService } from '../../src/main/workbench/jobs/HostJobService'
 import type { ImageGenerationService } from '../../src/main/workbench/images/ImageGenerationService'
 import type { ModelEvent, ModelProvider, ModelRequest, ModelSelection } from '../../src/shared/workbench/modelProvider'
 import type { ModelToolCall, ToolRunGrant } from '../../src/shared/workbench/tools'
+import type { ExecutionRunRecord } from '../../src/shared/workbench/execution'
+import type { ExecutionEvent } from '../../src/shared/workbench/executionEvents'
+import { componentSurfaces } from '../../src/shared/contracts/component-platform/project'
+import { interactionBehavior, interactionRules } from '../../src/shared/componentInteractionData'
+import { ComponentNavigationOwner } from '../../src/renderer/components/ComponentNavigationOwner'
 
 const cleanups: Array<() => Promise<unknown>> = []
-afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) await cleanup() })
+afterEach(async () => { vi.restoreAllMocks(); for (const cleanup of cleanups.splice(0).reverse()) await cleanup() })
 const selection: ModelSelection = { model: 'workflow-intent-fixture', connection: { id: 'fixture', revision: 1,
   provider: 'fixture', protocol: 'openai-chat', baseURL: 'http://127.0.0.1:1/v1', accountId: 'unused',
   auth: { kind: 'api-key', credentialRef: 'unused' }, billing: { kind: 'unknown' },
@@ -55,6 +64,10 @@ function assertNoToolFailure(request: ModelRequest): void {
     expect(result.kind, String(message.content)).not.toBe('error')
   }
 }
+function latestResult(request: ModelRequest) {
+  const message = request.messages.filter(value => value.role === 'tool').at(-1)!
+  return JSON.parse(String(message.content)).data
+}
 
 /** Real Engine, Gateway, file/source owners, native child, job sealing and durable artifact writer. Only the provider is deterministic. */
 async function fixture(childStep: (request: ModelRequest, brief: Brief, turn: number) => Reply | Promise<Reply>) {
@@ -66,10 +79,16 @@ async function fixture(childStep: (request: ModelRequest, brief: Brief, turn: nu
   const grants = new Map<string, ToolRunGrant>(), signals = new Map<string, AbortController>()
   const requests: Array<{ request: ModelRequest; brief: Brief }> = [], providerErrors: unknown[] = [], turns = new Map<string, number>()
   let engine!: ExecutionEngine, parentRequests = 0
+  let parentStep: ((request: ModelRequest, turn: number) => Reply | Promise<Reply>) | undefined
+  let parentTurn = 0
   const provider: ModelProvider = { async *stream(request) {
     try {
       const brief = briefFor(request)
-      if (!brief) { parentRequests++; yield completed(request, { content: '已核对运行回执；未完成的节点及保存按实际结果保留。' }); return }
+      if (!brief) {
+        parentRequests++
+        yield completed(request, await parentStep?.(request, ++parentTurn) ?? { content: '已核对运行回执；未完成的节点及保存按实际结果保留。' })
+        return
+      }
       requests.push({ request: structuredClone(request), brief: structuredClone(brief) })
       const turn = (turns.get(brief.replyToParentJob) ?? 0) + 1; turns.set(brief.replyToParentJob, turn)
       if (turn > 4) throw new Error('Fixture child exceeded its declared tool sequence')
@@ -78,7 +97,18 @@ async function fixture(childStep: (request: ModelRequest, brief: Brief, turn: nu
   } }
   const delegation = new DelegationJobService({ directory: path.join(directory, 'jobs'), copyRootBase: path.join(directory, 'copies'),
     nativeRunner: new NativeTaskRunner({ engine: () => engine }) })
+  const readArtifact = vi.spyOn(delegation, 'readArtifact')
   const jobs = new HostJobService({ delegation, images: {} as ImageGenerationService })
+  const deliveries = new DocumentDeliveryService({
+    documents: { read: id => host.registry.get(id).drain(), saveWithFact: (...args) => host.saveWithFact(...args),
+      lookupSave: (...args) => host.lookupSave(...args),
+      withFileLease: (id, work) => host.registry.get(id).withFileLease(lease => work(() => lease.read())) },
+    operations: new DocumentDeliveryOperationStore(path.join(directory, 'deliveries')), authorize: async () => {},
+    resolveSaveDestination: ({ runId, snapshot, requested }) => resolveSaveDestination(runId, snapshot, requested, id => host.tools.runFileAccess(id)),
+    resolveExportDestination: async () => null,
+    build: { build: async () => { throw new Error('No export expected') } },
+    writer: { writeNew: async () => { throw new Error('No export expected') }, inspect: async () => null },
+  })
   const fileContext = (runId: string): AgentFileContext => {
     const grant = grants.get(runId)?.fileAccess
     if (!grant?.workspaceRoot) throw new Error('No active authorized workspace')
@@ -89,7 +119,7 @@ async function fixture(childStep: (request: ModelRequest, brief: Brief, turn: nu
         if (!grants.has(runId)) throw new Error('Source run stopped')
       } }
   }
-  host.tools.configureHostServices({ jobs,
+  host.tools.configureHostServices({ jobs, deliveries,
     beginRun: async grant => { grants.set(grant.runId, structuredClone(grant)); signals.set(grant.runId, new AbortController()) },
     stopRun: runId => { signals.get(runId)?.abort(); grants.delete(runId); files.releaseRun(runId) },
     taskInputs: { freeze: (runId, sources, options = {}) => freezeTaskInputs(sources, {
@@ -101,13 +131,13 @@ async function fixture(childStep: (request: ModelRequest, brief: Brief, turn: nu
     }, options) },
     artifacts: {
       lookup: (runId, operationId) => host.artifactDeliveries.lookup(operationId, runId),
-      preflight: ({ grant, destination }) => host.artifactDeliveries.preflight({ workspaceRoot: grant.fileAccess!.workspaceRoot!,
+      preflight: ({ grant, destination, prepareParent }) => host.artifactDeliveries.preflight({ workspaceRoot: grant.fileAccess!.workspaceRoot!,
         assemblyRoot: grant.fileAccess!.assemblyRoot, readOnlyRoots: grant.fileAccess!.assemblyReadRoots,
-        permission: grant.fileAccess!.permission, destination }),
-      save: ({ grant, operationId, source, bytes, approvedPaths, assertActive }) => host.artifactDeliveries.deliver({
+        permission: grant.fileAccess!.permission, destination, prepareParent }),
+      save: ({ grant, operationId, source, bytes, approvedPaths, assertActive, prepareParent }) => host.artifactDeliveries.deliver({
         runId: grant.runId, operationId, workspaceRoot: grant.fileAccess!.workspaceRoot!, assemblyRoot: grant.fileAccess!.assemblyRoot,
         readOnlyRoots: grant.fileAccess!.assemblyReadRoots, permission: grant.fileAccess!.permission,
-        destination: source.destination, ...artifactDeliverySource(source), bytes,
+        destination: source.destination, ...artifactDeliverySource(source), bytes, prepareParent,
         approvedTargetPath: approvedPaths?.find(value => path.resolve(value) === path.resolve(grant.fileAccess!.workspaceRoot!, source.destination)), assertActive }),
     },
     delegation: { availability: () => ({ ready: false, reason: 'No external model or Codex runner is used' }),
@@ -117,17 +147,49 @@ async function fixture(childStep: (request: ModelRequest, brief: Brief, turn: nu
       cancel: (...args) => delegation.cancel(...args), cancelPending: (...args) => delegation.cancelPending(...args),
       cancelRun: runId => delegation.cancelRun(runId) },
   })
-  engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, files, provider, runs, events,
+  const makeEngine = (store: ExecutionRunStore) => new ExecutionEngine({ registry: host.registry, gateway: host.tools,
+    files, provider, runs: store, events, artifacts: host.artifactDeliveries,
     collaborationPeers: runId => delegation.collaborationPeers(runId) })
+  engine = makeEngine(runs)
   cleanups.push(() => engine.shutdown())
-  return { directory, workspaceRoot, runs, delegation, requests, get parentRequests() { return parentRequests },
+  return { directory, workspaceRoot, host, runs, events, delegation, readArtifact, requests, get parentRequests() { return parentRequests },
+    artifactDeliveryDirectory: path.join(directory, 'documents', 'artifact-deliveries'),
+    artifactReceipt: (runId: string, callId: string) => host.artifactDeliveries.lookup(host.tools.operationIdentity(runId, callId), runId),
     seed: (name: string, content: string) => fs.writeFile(path.join(workspaceRoot, name), content),
     text: (name: string) => fs.readFile(path.join(workspaceRoot, name), 'utf8'),
     exists: (name: string) => fs.stat(path.join(workspaceRoot, name)).then(() => true, () => false),
-    async run(plan: WorkflowPlan) {
-      const definition = compileWorkflowPlan(plan)
-      const record = await engine.start({ conversationId: 'parent', taskId: 'parent-task', instruction: 'Complete the declared tasks with the explicit materials.',
-        selection, documents: [], permission: 'workspace', workspaceRoot, capabilityProfile: 'general', nativeConcurrencyLimit: 2, workflow: definition })
+    async run(plan: WorkflowPlan, throughTool = false, follow?: (request: ModelRequest, turn: number) => Reply | Promise<Reply>,
+      onQuestion?: (event: ExecutionEvent) => Promise<void>) {
+      const definition = throughTool ? undefined : compileWorkflowPlan(plan)
+      parentTurn = 0
+      parentStep = throughTool ? (request, turn) => turn === 1 ? { calls: [{ name: 'workflow', input: { action: 'start', plan } }] }
+        : follow?.(request, turn - 1) ?? {} : undefined
+      const unsubscribe = onQuestion && engine.subscribe(event => {
+        if (event.type !== 'tool' || event.data.toolName !== 'ask_user' || event.data.status !== 'waiting') return
+        void onQuestion(event).then(async () => {
+          const currentDraft = await Promise.all((event.data.question?.currentDraft ?? []).map(async ({ documentId }) => {
+            const current = await host.internalAPI.read(documentId)
+            return { documentId, epoch: current.epoch, revision: current.revision }
+          }))
+          await engine.answer({ runId: event.runId, callId: event.itemId, answer: { choices: [0] }, currentDraft })
+        }).catch(error => { providerErrors.push(error); void engine.stop(event.runId) })
+      })
+      try {
+        const record = await engine.start({ conversationId: 'parent', taskId: 'parent-task', instruction: 'Complete the declared tasks with the explicit materials.',
+          selection, documents: [], permission: 'workspace', workspaceRoot, capabilityProfile: 'general', nativeConcurrencyLimit: 2,
+          ...(definition ? { workflow: definition } : {}) })
+        const ended = await engine.wait(record.runId)
+        if (providerErrors.length) throw providerErrors[0]
+        return ended
+      } finally { unsubscribe?.() }
+    },
+    async resume(previous: ExecutionRunRecord, retry?: ModelToolCall) {
+      await engine.shutdown()
+      engine = makeEngine(new ExecutionRunStore(path.join(directory, 'runs')))
+      parentTurn = 0
+      parentStep = (_request, turn) => turn === 1 ? { calls: [{ name: 'workflow', input: { action: 'resume' } }] }
+        : turn === 2 && retry ? { calls: [retry] } : {}
+      const record = await engine.resume(previous.runId, { ...previous.input, taskId: 'resume-parent' })
       const ended = await engine.wait(record.runId)
       if (providerErrors.length) throw providerErrors[0]
       return ended
@@ -135,7 +197,7 @@ async function fixture(childStep: (request: ModelRequest, brief: Brief, turn: nu
   }
 }
 
-it('compiles a business plan, freezes real materials, validates all JSON pages, saves the named original and passes it downstream', async () => {
+it('compiles a business plan, freezes real materials, validates the complete JSON, saves the named original and passes it downstream', async () => {
   const report = JSON.stringify({ source: 'ACCEPTED_INPUT', summary: 'content-'.repeat(3000), tail: 'SEALED_TAIL' })
   const consumed: FrozenSource[] = []
   const h = await fixture((request, brief, turn) => {
@@ -180,15 +242,293 @@ it('compiles a business plan, freezes real materials, validates all JSON pages, 
   const saves = ended.tools.filter(tool => tool.call.name === 'artifact.save')
   expect(saves).toHaveLength(2)
   expect(saves[0]!.call.input).toEqual({ source: delegationArtifactSource(prepare.jobId!, 'report.json'), destination: 'report.json' })
-  const reads = ended.tools.filter(tool => tool.call.name === 'delegate.read' && tool.callId.includes(':product:')
-    && (tool.call.input as { job?: string }).job === prepare.jobId)
-  expect(reads).toHaveLength(2)
-  expect(reads[0]!.call.input).toMatchObject({ offset: 0, name: 'report.json' })
-  expect(reads[1]!.call.input).toMatchObject({ offset: 20000, name: 'report.json', version: expect.any(String) })
+  expect(ended.tools.some(tool => tool.call.name === 'delegate.read')).toBe(false)
   expect(consumed[0]!.path).toBe(`jobs/${prepare.jobId}/report.json`)
   const child = await h.runs.read(consume.childRunId!)
   expect(await fs.readFile(path.join(child!.input.workspaceRoot!, consumed[0]!.path), 'utf8')).toBe(report)
   expect(ended.requests).toHaveLength(1); expect(h.parentRequests).toBe(1)
+}, 25_000)
+
+const planningPath = '最后一帧/01-创作策划.md'
+const planningText = '# 最后一帧\n\n玩家第一次选择后，镜头停在窗边。\n'
+const planning = (): WorkflowPlan => ({ tasks: [{ name: '策划', task: 'WRITE_PLAN', output: { path: planningPath } }] })
+const planNode = workflowTaskIdentity('策划')
+
+async function planningFixture() {
+  return fixture((request, brief, turn) => {
+    assertNoToolFailure(request)
+    expect(brief.outputs).toEqual([planningPath])
+    expect(brief.sources.some(source => source.source.startsWith('task-requirements:'))).toBe(false)
+    if (turn === 1) return { calls: [{ name: 'file.write', input: { path: planningPath, mode: 'create', content: planningText } }] }
+    expect(turn).toBe(2)
+    return {}
+  })
+}
+
+it('publishes a child Markdown output to a missing parent directory through the actual workflow tool', async () => {
+  const h = await planningFixture()
+  expect(await h.exists('最后一帧')).toBe(false)
+  const ended = await h.run(planning(), true)
+  const worker = ended.workflow?.nodes[planNode], save = ended.workflow?.nodes[`${planNode}:save`]
+  expect(ended.status, JSON.stringify({ failure: ended.failure, workflow: ended.workflow })).toBe('completed')
+  expect(worker?.status).toBe('succeeded'); expect(save?.status).toBe('succeeded')
+  const child = await h.runs.read(worker!.childRunId!)
+  expect(child?.tools.map(tool => tool.call.name)).toEqual(['file.write'])
+  expect(ended.tools.filter(tool => tool.origin !== 'host').map(tool => tool.call.name)).toEqual(['workflow'])
+  expect(ended.tools.some(tool => tool.call.name === 'delegate.read' || tool.call.name === 'file.mkdir')).toBe(false)
+  expect(h.readArtifact.mock.calls).toEqual([[ended.runId, worker!.jobId, planningPath]])
+  expect(await h.text(planningPath)).toBe(planningText)
+  expect(await h.artifactReceipt(ended.runId, save!.callId!)).toMatchObject({ status: 'written', sourceKind: 'delegation',
+    sourceId: `${worker!.jobId}@${planningPath}`, path: path.join(h.workspaceRoot, planningPath) })
+  const published = (await h.events.snapshot('parent')).items.find(item => item.itemId === save!.callId)
+  expect(published?.data.delegationPublication).toMatchObject({ jobId: worker!.jobId, name: planningPath,
+    path: path.join(h.workspaceRoot, planningPath) })
+  expect(h.parentRequests).toBe(2)
+}, 25_000)
+
+it('keeps the planning receipt and saves independently produced native narrative scenes with a playable named branch connected by the host', async () => {
+  const filename = '最后一帧.glx', approvedText = '用户确认：档案室保留原始帧，信号室显示证据已保全。'
+  const archiveTitle = '第一幕｜雨夜档案室', signalTitle = '第二幕｜信号控制室'
+  const archiveText = '保留原始帧', signalText = '你已抵达信号控制室', ending = '证据已保全'
+  let project = '', archivePath = '', signalPath = '', signalId = '', endingId = ''
+  const h = await fixture((request, brief, turn) => {
+    assertNoToolFailure(request)
+    if (brief.goal.startsWith('WRITE_PLAN')) {
+      if (turn === 1) return { calls: [{ name: 'file.write', input: { path: planningPath, mode: 'create', content: planningText } }] }
+      expect(turn).toBe(2)
+      return {}
+    }
+    expect(brief.goal).toMatch(/^PRODUCE_(ARCHIVE|SIGNAL)/u)
+    const archive = brief.goal.startsWith('PRODUCE_ARCHIVE')
+    const marker = '本次固定文档与权限（切换界面不改变它们）：'
+    const message = request.messages.find(value => typeof value.content === 'string' && value.content.startsWith(marker))!
+    const writable = JSON.parse(String(message.content).slice(marker.length))[0].writable[0].target
+    if (turn === 1) {
+      if (archive) expect(request.messages.map(message => message.content).join('\n')).toContain('宿主接线的出口')
+      return { calls: [{ name: 'object.insert', input: { target: writable, kind: 'text', text: archive ? archiveText : signalText,
+        ...(archive ? { label: archiveText } : {}),
+        width: 700, height: 100, x: 60, y: 80 } }] }
+    }
+    if (!archive && turn === 2) {
+      expect(request.messages.map(message => message.content).join('\n')).toContain('宿主接线使用的命名入口')
+      return { calls: [{ name: 'presentation.update', input: { target: writable, action: 'add', title: ending } }] }
+    }
+    expect(turn).toBe(archive ? 2 : 3)
+    return {}
+  })
+  const ended = await h.run(planning(), true, async (request, turn) => {
+    assertNoToolFailure(request)
+    if (turn === 1) {
+      const guidance = request.messages.find(value => value.role === 'system' && String(value.content).includes('presentation.update'))
+      expect(guidance?.content).toEqual(expect.stringContaining('正式场景'))
+      expect(guidance?.content).toEqual(expect.stringContaining('按正式场景路径派原生生产者'))
+      expect(await h.text(planningPath)).toBe(planningText)
+      return { calls: [{ name: 'file.open', input: { path: planningPath } }] }
+    }
+    if (turn === 2) return { calls: [{ name: 'ask_user', input: { question: '是否确认当前策划？', options: [{ label: '确认' }],
+      responseKind: 'confirm', currentDraft: [{ target: latestResult(request).target }] } }] }
+    if (turn === 3) {
+      const answer = latestResult(request)
+      expect(answer.status).toBe('answered')
+      expect(answer.currentDraft[0].content).toContain(approvedText)
+      return { calls: [{ name: 'file.create', input: { name: filename, kind: 'course-v10' } }] }
+    }
+    if (turn === 4) {
+      const created = latestResult(request)
+      project = created.target
+      return { calls: [{ name: 'project.list', input: { project } }] }
+    }
+    if (turn === 5) {
+      archivePath = (latestResult(request).files as Array<{ path: string; type: string }>).find(file => file.type === 'structure'
+        && /^pages\/\d+-.+\.json$/u.test(file.path))!.path
+      return { calls: [{ name: 'project.apply', input: { project, path: archivePath, intent: 'surface.title', title: archiveTitle } }] }
+    }
+    if (turn === 6) {
+      archivePath = latestResult(request).path
+      return { calls: [{ name: 'project.apply', input: { project, path: 'pages', intent: 'surface.add', pages: [{ kind: 'slide', title: signalTitle }] } }] }
+    }
+    if (turn === 7) {
+      const [signal] = latestResult(request).targets
+      signalPath = signal.path; signalId = signal.surfaceId
+      return { calls: [{ name: 'workflow', input: { action: 'start', preset: 'creation', project,
+        design: { mode: 'designed', summary: approvedText }, units: [
+          { name: '档案室', task: 'PRODUCE_ARCHIVE 制作档案室的可编辑正文与出口', paths: [archivePath] },
+          { name: '信号室', task: 'PRODUCE_SIGNAL 制作信号室的可编辑正文', paths: [signalPath] },
+        ], links: [{ from: { path: archivePath, control: archiveText }, to: { path: signalPath, state: ending } }] } }] }
+    }
+    expect(turn).toBe(8)
+    return {}
+  }, async event => {
+    expect(event.data.question?.currentDraft).toHaveLength(1)
+    const draft = event.data.question!.currentDraft![0]!, current = await h.host.internalAPI.read(draft.documentId)
+    if (current.model.kind !== 'markdown') throw new Error('Expected the published Markdown draft')
+    const updated = await h.host.internalAPI.dispatch({ documentId: current.documentId, epoch: current.epoch, baseRevision: current.revision,
+      operationId: 'fixture-teacher-updates-current-draft', actor: 'human',
+      mutation: { type: 'command', command: { type: 'markdown.replace', source: planningText + approvedText } } })
+    expect(updated.status).toBe('applied')
+  })
+  expect(ended.status, JSON.stringify({ failure: ended.failure, workflow: ended.workflow })).toBe('completed')
+  expect(ended.workflow?.nodes[`${planNode}:save`]?.status).toBe('succeeded')
+  expect(ended.workflow?.nodes['delivery:connect']?.status).toBe('succeeded')
+  const connected = ended.tools.find(tool => tool.callId === ended.workflow!.nodes['delivery:connect']!.callId)!
+  expect(connected).toMatchObject({ origin: 'host', call: { name: 'batch' }, result: { kind: 'document-operation', result: { status: 'applied' } } })
+  expect(ended.workflow?.nodes['delivery:save']?.status).toBe('succeeded')
+  expect(ended.tools.filter(tool => tool.call.name === 'artifact.save')).toHaveLength(1)
+  expect(ended.tools.some(tool => tool.call.name === 'delegate.read' || tool.call.name === 'project.apply'
+    && (tool.call.input as { intent?: string }).intent === 'program.set')).toBe(false)
+  const producerRuns = await Promise.all(['档案室', '信号室'].map(async name => {
+    const node = ended.workflow!.nodes[workflowTaskIdentity(name)]!
+    expect(node).toMatchObject({ status: 'succeeded', childRunId: expect.any(String), jobId: expect.any(String) })
+    const child = await h.runs.read(node.childRunId!)
+    expect(child?.delegatedBy).toEqual({ runId: ended.runId, jobId: node.jobId })
+    return child!.runId
+  }))
+  expect(new Set(producerRuns).size).toBe(2)
+  const cold = new DocumentHostService(path.join(h.directory, 'cold-documents'))
+  const snapshot = await cold.open(path.join(h.workspaceRoot, filename))
+  expect(snapshot.dirty).toBe(false)
+  if (snapshot.model.kind !== 'course-v10') throw new Error('Expected a saved GLX project')
+  const saved = snapshot.model.project, [archive, signal] = componentSurfaces(saved)
+  endingId = signal?.presentation?.states.find(state => state.title === ending)?.id ?? ''
+  expect(endingId).not.toBe('')
+  expect(saved.rootIds).toEqual([archive!.id, signalId])
+  expect(componentSurfaces(saved).map(surface => [surface.kind, surface.title])).toEqual([['slide', archiveTitle], ['slide', signalTitle]])
+  expect(signal?.presentation?.states).toContainEqual(expect.objectContaining({ id: endingId, title: ending }))
+  expect(JSON.stringify(archive!.childIds.map(id => saved.instances[id]?.data))).toContain(archiveText)
+  expect(JSON.stringify(signal!.childIds.map(id => saved.instances[id]?.data))).toContain(signalText)
+  const [rule] = interactionRules(interactionBehavior(saved, { kind: 'surface', surfaceId: archive!.id }))
+  expect(rule?.trigger).toMatchObject({ type: 'node.click', nodeId: archive!.childIds.find(id => JSON.stringify(saved.instances[id]?.data).includes(archiveText)) })
+  const action = rule?.actions[0]?.action
+  expect(action).toMatchObject({ type: 'scene.go', sceneId: signalId, targetStateId: endingId })
+  if (action?.type !== 'scene.go') throw new Error('Expected an authored scene branch')
+  let root = archive!.id
+  const navigation = new ComponentNavigationOwner({ project: () => saved, surfaceId: () => root,
+    select: (id, _signal, onCommit) => { root = id; onCommit?.(); return true } })
+  try {
+    expect(await navigation.execute(action)).toBe(true)
+    expect(root).toBe(signalId)
+    expect(navigation.currentStateId(signalId)).toBe(endingId)
+  } finally { navigation.dispose() }
+}, 25_000)
+
+it('preserves an existing nested Markdown file and settles the original publication as a conflict', async () => {
+  const h = await planningFixture()
+  await fs.mkdir(path.join(h.workspaceRoot, '最后一帧'))
+  await h.seed(planningPath, '用户现有策划')
+  const ended = await h.run(planning())
+  const save = ended.workflow?.nodes[`${planNode}:save`]
+  expect(ended.status).toBe('partial')
+  expect(save?.status).toBe('failed')
+  expect(await h.artifactReceipt(ended.runId, save!.callId!)).toMatchObject({ status: 'conflict' })
+  expect(await h.text(planningPath)).toBe('用户现有策划')
+  expect(ended.tools.filter(tool => tool.call.name === 'artifact.save')).toHaveLength(1)
+}, 25_000)
+
+it('retries the original planned output after a historical preflight refusal without rerunning the child', async () => {
+  const h = await planningFixture(), saveId = `${planNode}:save`, blockedParent = path.join(h.workspaceRoot, '最后一帧')
+  await h.seed('最后一帧', '占用了目录名的用户文件')
+  const first = await h.run(planning(), true)
+  const original = first.workflow!.nodes[saveId]!, refused = first.tools.find(tool => tool.callId === original.callId)!
+  expect(original.status).toBe('failed')
+  expect(refused.result).toMatchObject({ kind: 'error', code: 'artifact-not-published' })
+  expect(await h.artifactReceipt(first.runId, refused.callId)).toBeNull()
+  expect(h.readArtifact).not.toHaveBeenCalled()
+  expect(await h.text('最后一帧')).toBe('占用了目录名的用户文件')
+  // Earlier builds recorded this identical preflight refusal under the generic code.
+  if (refused.result?.kind !== 'error') throw new Error('Missing preflight error')
+  refused.result.code = 'file-tool-failed'
+  await h.runs.save(first)
+  await fs.rename(blockedParent, path.join(h.workspaceRoot, '用户原文件.txt'))
+  const ended = await h.resume(first, { name: 'workflow', input: { action: 'retry', node: saveId, reason: '已移开占用目录名的文件' } })
+  const delivered = ended.workflow?.nodes[saveId]
+  expect(ended.status).toBe('completed')
+  expect(delivered?.status).toBe('succeeded')
+  expect(delivered?.callId).not.toBe(refused.callId)
+  expect(ended.tools.filter(tool => tool.call.name === 'delegate.agent')).toHaveLength(0)
+  expect(h.readArtifact).toHaveBeenCalledTimes(1)
+  expect(await h.text(planningPath)).toBe(planningText)
+  expect(await h.text('用户原文件.txt')).toBe('占用了目录名的用户文件')
+}, 25_000)
+
+it('settles an original rejection using the durable receipt for the exact same sealed output and destination', async () => {
+  const h = await planningFixture(), saveId = `${planNode}:save`
+  const open = fs.open.bind(fs), destination = path.join(h.workspaceRoot, planningPath)
+  const failBeforePublication = vi.spyOn(fs, 'open').mockImplementation(async (filename, ...args) => {
+    if (path.dirname(String(filename)) === path.dirname(destination)
+      && path.basename(String(filename)).startsWith(`.${path.basename(destination)}.`)) throw new Error('Fixture local write refusal')
+    return open(filename, ...args)
+  })
+  const ended = await h.run(planning(), true, (_request, turn) => {
+    if (turn === 1) {
+      failBeforePublication.mockRestore()
+      const [, job, name] = h.readArtifact.mock.calls[0]!
+      return { calls: [{ name: 'artifact.save', input: { source: delegationArtifactSource(job, name), destination: planningPath } }] }
+    }
+    if (turn === 2) return { calls: [{ name: 'workflow', input: { action: 'retry', node: saveId, reason: '核对同一成果的正式保存回执' } }] }
+    expect(turn).toBe(3)
+    return {}
+  })
+  const [original, adopted] = ended.tools.filter(tool => tool.call.name === 'artifact.save')
+  expect(original?.origin).toBe('host')
+  expect(adopted).toBeDefined()
+  expect(adopted?.origin).not.toBe('host')
+  const rejected = await h.artifactReceipt(ended.runId, original!.callId)
+  expect(rejected).toMatchObject({ status: 'rejected' })
+  expect(await h.artifactReceipt(ended.runId, adopted!.callId)).toMatchObject({ status: 'written', path: destination,
+    sourceId: rejected?.sourceId, version: rejected?.version })
+  expect(ended.workflow?.nodes[saveId]).toMatchObject({ status: 'succeeded', callId: original!.callId, resultCallId: adopted!.callId })
+  expect(ended.status, JSON.stringify({ workflow: ended.workflow, failure: ended.failure, tools: ended.tools.map(tool => [tool.call.name, tool.result]) })).toBe('completed')
+  expect(h.readArtifact).toHaveBeenCalledTimes(2)
+  expect(await h.text(planningPath)).toBe(planningText)
+}, 25_000)
+
+it('projects a durable original publication after the Engine acknowledgement is lost', async () => {
+  const h = await planningFixture(), saveId = `${planNode}:save`
+  const rename = fs.rename.bind(fs)
+  let journalCommitted = false
+  const lost = vi.spyOn(fs, 'rename').mockImplementation(async (from, to) => {
+    if (path.dirname(String(to)) !== h.artifactDeliveryDirectory) return rename(from, to)
+    if (!journalCommitted) { await rename(from, to); journalCommitted = true }
+    throw new Error('Lost acknowledgement after committing the original journal')
+  })
+  const first = await h.run(planning(), true)
+  lost.mockRestore()
+  const save = first.workflow!.nodes[saveId]!, worker = first.workflow!.nodes[planNode]!
+  expect(save).toMatchObject({ status: 'running', failureKind: 'unknown' })
+  expect(await h.artifactReceipt(first.runId, save.callId!)).toMatchObject({ status: 'written' })
+  const cursor = (await h.events.snapshot('parent')).cursor
+  const ended = await h.resume(first)
+  const projected = (await h.events.readPage({ conversationId: 'parent', after: cursor })).events
+    .find(event => event.itemId === save.callId && event.data.delegationPublication)
+  expect(projected?.data.delegationPublication).toMatchObject({ jobId: worker.jobId, name: planningPath,
+    path: path.join(h.workspaceRoot, planningPath) })
+  expect(ended.workflow?.nodes[saveId]).toMatchObject({ status: 'succeeded', runId: first.runId, callId: save.callId })
+  expect(h.readArtifact).toHaveBeenCalledTimes(1)
+}, 25_000)
+
+it('does not publish or reread the original child output when a lost final acknowledgement leaves the original operation unknown', async () => {
+  const h = await planningFixture()
+  const rename = fs.rename.bind(fs)
+  const lost = vi.spyOn(fs, 'rename').mockImplementation(async (from, to) => {
+    if (path.dirname(String(to)) === h.artifactDeliveryDirectory) throw new Error('Lost final publication acknowledgement')
+    await rename(from, to)
+  })
+  const first = await h.run(planning(), true)
+  lost.mockRestore()
+  const saveId = `${planNode}:save`, save = first.workflow?.nodes[saveId]
+  expect(first.status).toBe('partial')
+  expect(save).toMatchObject({ status: 'running', failureKind: 'unknown' })
+  expect(await h.text(planningPath)).toBe(planningText)
+  expect(await h.artifactReceipt(first.runId, save!.callId!)).toMatchObject({ status: 'unknown', observed: 'matching' })
+  expect(h.readArtifact).toHaveBeenCalledTimes(1)
+
+  const continued = await h.resume(first)
+  expect(continued.status).toBe('partial')
+  expect(continued.workflow?.nodes[saveId]).toMatchObject({ status: 'running', failureKind: 'unknown',
+    runId: first.runId, callId: save?.callId })
+  expect(h.readArtifact).toHaveBeenCalledTimes(1)
+  expect(continued.tools.some(tool => tool.call.name === 'artifact.save' || tool.call.name === 'delegate.agent')).toBe(false)
+  expect(await h.text(planningPath)).toBe(planningText)
 }, 25_000)
 
 it('keeps same-named reports from different jobs distinct during automatic downstream materialization', async () => {
@@ -257,12 +597,15 @@ it.each([
     { name: 'Invalid', task: 'INVALID_PRODUCT', output: { path: 'report.json', format: 'json', requiredKeys: ['required'] } },
     { name: 'Downstream', task: 'MUST_NOT_START', after: ['Invalid'], output: { path: 'later.json' } },
   ] })
-  const node = ended.workflow!.nodes[workflowTaskIdentity('Invalid')]!
-  expect(node.status).toBe('failed'); expect(node.error).toMatch(error); expect(node.failureKind).toBe('business')
+  const workerId = workflowTaskIdentity('Invalid'), node = ended.workflow!.nodes[workerId]!
+  const save = ended.workflow!.nodes[`${workerId}:save`]!
+  expect(node.status).toBe('succeeded')
+  expect(save.status).toBe('failed'); expect(save.error).toMatch(error); expect(save.failureKind).toBe('business')
   expect(await h.delegation.status(ended.runId, node.jobId!)).toMatchObject({ status: 'ready', outputNames: ['report.json'] })
   const sealed = await h.delegation.readArtifact(ended.runId, node.jobId!, 'report.json')
   expect(new TextDecoder().decode(sealed.bytes)).toBe(content)
   expect(h.requests).toHaveLength(2)
-  expect(ended.tools.some(tool => tool.call.name === 'artifact.save')).toBe(false)
+  expect(ended.tools.filter(tool => tool.call.name === 'artifact.save')).toHaveLength(1)
+  expect(ended.tools.some(tool => tool.call.name === 'delegate.read')).toBe(false)
   expect(await h.exists('report.json')).toBe(false); expect(await h.exists('later.json')).toBe(false)
 }, 25_000)

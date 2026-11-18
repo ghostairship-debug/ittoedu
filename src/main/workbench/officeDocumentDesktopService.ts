@@ -8,10 +8,14 @@ import type { OfficeFormat } from '../../shared/workbench/officeFiles'
 import type { FileArtifactBinding } from '../../shared/workbench/mediaFiles'
 
 /** Thin IPC adapter; existing OfficeFileService owns transformations and all writes/history. */
-export async function operateOfficeDocument(request: OfficeDocumentRequest): Promise<OfficeDocumentSnapshot | undefined> {
+export async function operateOfficeDocument(request: OfficeDocumentRequest, hasTaskReferences: (filename: string) => boolean = () => false): Promise<OfficeDocumentSnapshot | undefined> {
   const input = officeDocumentRequestSchema.parse(request), host = documentHost()
   const service = new OfficeFileService(host)
   if (input.type === 'office-document.close') {
+    if (hasTaskReferences(input.path)) {
+      if (input.discard) throw new Error('仍有任务使用此 Office 草稿。可先保全编辑并关闭标签。')
+      return
+    }
     // Closing only releases the main-owned session. The original may have
     // been moved to trash after the editor opened it.
     await service.closeWorking(input.path, input.discard)

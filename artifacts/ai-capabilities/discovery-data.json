@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "semanticVersion": "7084eae348c3aa0952decb483d3c3856ddb890ca0f93c8601805cf0517996984",
+  "semanticVersion": "367f5a72d3c94827c4e9eed529aa59668fce86f3673b827e5180730ccc24acf2",
   "entries": [
     {
       "id": "artifact.save",
@@ -514,7 +514,7 @@
       "carriers": [
         "component"
       ],
-      "summary": "向同一协作树中一个已知 job 定向传递必要约定、问题或阻断。父任务用子 job 发送给该子运行；子任务回复父运行用当前 delegatedBy/replyToParentJob 的实际作业编号，回复来信用宿主附带的 replyJob；同树同伴可从当前 collaborators 取得实际 job。不要把字段名当作业编号。宿主核实真实 job/run 关系和角色，不广播、不接受任意 runId，不复制完整历史或授予另一文档 writer。发送加入目标消息队列，等待仍用 job.wait；常规完成由作业状态报告。不会自动续接终态任务，不代表用户追加授权、回答或批准。"
+      "summary": "向同一协作树中一个已知原生子任务 job 定向传递必要约定、问题或阻断。delegate.readonly 只交付分析报告，不能接收消息。父任务用子 job 发送给该子运行；子任务回复父运行用当前 delegatedBy/replyToParentJob 的实际作业编号，回复来信用宿主附带的 replyJob；同树同伴可从当前 collaborators 取得实际 job。不要把字段名当作业编号。宿主核实真实 job/run 关系和角色，不广播、不接受任意 runId，不复制完整历史或授予另一文档 writer。发送加入目标消息队列，等待仍用 job.wait；常规完成由作业状态报告。不会自动续接终态任务，不代表用户追加授权、回答或批准。"
     },
     {
       "id": "delegate.models",
@@ -698,7 +698,7 @@
       "carriers": [
         "component"
       ],
-      "summary": "新建并打开正式文档。kind 可省略，按扩展名自动识别；显式 kind=markdown/html/course-v10 且 name 无后缀时，软件补对应标准后缀。kind=text 适用任意 UTF-8 数据/源文件（.json/.csv/.svg/.xml/.yaml/代码/无后缀），.md、.glx 和二进制扩展名不可用此 kind。已有完整内容用 file.write mode=create 写入保存。path 指定父文件夹，name 只填写单独的文件名称；path 省略时放在工作空间根目录。新课件回执返回已存在的页面事实，后续沿实际工程内容接续。"
+      "summary": "新建并打开正式文档。kind 可省略，按扩展名自动识别；显式 kind=markdown/html/course-v10 且 name 无后缀时，软件补对应标准后缀。kind=text 适用任意 UTF-8 数据/源文件（.json/.csv/.svg/.xml/.yaml/代码/无后缀），.md、.glx 和二进制扩展名不可用此 kind。已有完整内容用 file.write mode=create 写入保存。path 指定父文件夹，name 只填写单独的文件名称；path 省略时放在工作空间根目录。新课件回执 course.surfaces[] 给出已建页面的 surfaceId、正式 path 和可直接使用的整页 target。"
     },
     {
       "id": "file.grep",
@@ -2009,7 +2009,7 @@
       "carriers": [
         "component"
       ],
-      "summary": "修改已授权演示页的命名状态：add、rename、duplicate、delete、set-initial、set-thumbnail、clear-overrides、clear-object-overrides、background。target为整页面句柄；state使用读取到的状态名称或身份，初始/缩略图可用null恢复母版。background可局部改颜色/图片，inherit恢复指定背景字段；objects只清指定对象覆盖。软件维护身份，一次事务可撤销。"
+      "summary": "修改已授权演示页的命名状态：add、rename、duplicate、delete、set-initial、set-thumbnail、clear-overrides、clear-object-overrides、background。target为整页面句柄。add/duplicate 的回执 states[] 给出 operationIndex、surfaceId、stateId、title、整页 pageTarget 与命名状态 target。管理状态沿用 pageTarget，向该状态插入对象用 target，编写动作引用 stateId。初始/缩略图可用null恢复母版。background可局部改颜色/图片，inherit恢复指定背景字段；objects只清指定对象覆盖。一次事务可撤销。"
     },
     {
       "id": "programmatic.execute",
@@ -2078,7 +2078,7 @@
       "carriers": [
         "component"
       ],
-      "summary": "修改已读工程路径，由唯一正式事务提交，可撤销并进入恢复稿，不自动存盘。小改文字或JSON字段用{path,edits:[{old:已读唯一短原文,new:替换短原文}]}，省略intent；软件保留未改字段和内部身份，不重抄完整data。edits是字段，不是intent值；同项全部替换成功才提交。content/from/edits三选一。普通content保留原对象frame、顺序及邻居；style改外观/CSS，redo重做明确范围。insert向页面或容器添加HTML/CSS/SVG，或对象草稿JSON {kind:\"objects\",objects:[{definitionId,data,...}或{builtinKey,data?,...}]}；builtinKey支持guoling.text/formula/shape/table/chart/input，仅省略data时生成专业默认；提供的data须是完整正式结构，已有definitionId须配data。成组新内容用HTML/CSS的grid/flex表达排版，软件测量生成frame和身份；原生文字/表/图/选择题用有CSS尺寸的<guoling-native>JSON {nativeType:text/table/chart/choice,inputs:{text:…/table:…/chart:…/choice:…}}；必须原生的标题用text输入，可带appearance:{fontSize,bold,color}，普通h1/h2按可等价能力转换，得到独立可编辑对象。已有精确坐标或逐项修改用batch内object.insert/update；对象草稿frame为{width,height,transform}。children为子稿，无frame原生group可用grid/flex及普通CSS，文字随列宽增高。完整程序用entry.html + intent:program.set，后续仍沿同一根实例增改；主Source enhance追加导出函数的JS/TS模块（如export default context=>{}），完整组件用content；.modules/路径直接局改一个Web作者模块，保留其他模块与组件实现。operations在同工程成批准备已有路径，可用项一次提交并一次撤销；普通失败保留可用兄弟项，必要候选链失败不提交该链。operations逐项返回operationIndex与committed/not_committed/unknown，只修失败项；unknown沿原operationId结算，不重放。canonical batch规划失败则全批不提交。批量新页使用顶层pages+surface.add，支持各页首稿。from可直接采用计算或子任务同组来源，软件收齐依赖、资源和已有assetId；局部region/frame/viewport保人工定位。源码实例覆盖只作用当前实例，共享定义作用全部引用。project.json改作品设置，theme.css改主题，body改连续正文，spatial.json改旅程，container.json改容器；按需读取references中的布局/API示例。成功files给后续路径与提交版本，complete区分实际全文和目录；失败保留输入并给局部修复入口，staleSnapshot重读当前稿，unknown先查原操作。 source.imports 用 imports:{源码import名称:已读components共享Source主入口路径或null}连接/解除一个既有共享定义；仅改指定绑定，保留源码、资源与人工字段，真实编译和并发检查随同次事务完成。 project省略时使用本任务当前课件；明确file.create/file.open后接续该课件。显式project可参考或修改另一课，不改变当前课件。"
+      "summary": "修改已读工程路径，由唯一正式事务提交，可撤销并进入恢复稿，不自动存盘。小改文字或JSON字段用{path,edits:[{old:已读唯一短原文,new:替换短原文}]}，省略intent；软件保留未改字段和内部身份，不重抄完整data。edits是字段，不是intent值；同项全部替换成功才提交。content/from/edits三选一。普通content保留原对象frame、顺序及邻居；style改外观/CSS，redo重做明确范围。insert向页面或容器添加HTML/CSS/SVG，或对象草稿JSON {kind:\"objects\",objects:[{definitionId,data,...}或{builtinKey,data?,...}]}；builtinKey支持guoling.text/formula/shape/table/chart/input，仅省略data时生成专业默认；提供的data须是完整正式结构，已有definitionId须配data。成组新内容用HTML/CSS的grid/flex表达排版，软件测量生成frame和身份；原生文字/表/图/选择题用有CSS尺寸的<guoling-native>JSON {nativeType:text/table/chart/choice,inputs:{text:…/table:…/chart:…/choice:…}}；必须原生的标题用text输入，可带appearance:{fontSize,bold,color}，普通h1/h2按可等价能力转换，得到独立可编辑对象。已有精确坐标或逐项修改用batch内object.insert/update；对象草稿frame为{width,height,transform}。children为子稿，无frame原生group可用grid/flex及普通CSS，文字随列宽增高。独立幕、场景或结局用正式命名页，场内变化用命名状态；它们可承载局部程序。整作需要同一连续时钟、相机或高频模拟且不要求场景独立编辑时，用entry.html + intent:program.set；该程序根不是creation Workflow的正式页面目标。已有程序可沿同一根实例增改；主Source enhance追加导出函数的JS/TS模块（如export default context=>{}），完整组件用content；.modules/路径直接局改一个Web作者模块，保留其他模块与组件实现。operations在同工程成批准备已有路径，可用项一次提交并一次撤销；普通失败保留可用兄弟项，必要候选链失败不提交该链。operations逐项返回operationIndex与committed/not_committed/unknown，只修失败项；unknown沿原operationId结算，不重放。canonical batch规划失败则全批不提交。批量新页使用顶层pages+surface.add，支持各页首稿。from可直接采用计算或子任务同组来源，软件收齐依赖、资源和已有assetId；局部region/frame/viewport保人工定位。源码实例覆盖只作用当前实例，共享定义作用全部引用。project.json改作品设置，theme.css改主题，body改连续正文，spatial.json改旅程，container.json改容器；按需读取references中的布局/API示例。成功files给后续路径与提交版本，complete区分实际全文和目录；失败保留输入并给局部修复入口，staleSnapshot重读当前稿，unknown先查原操作。 surface.add 和 surface.title 成功时的 targets[] 给出页面 surfaceId、正式 path 和可直接用于原生操作的整页 target。source.imports 用 imports:{源码import名称:已读components共享Source主入口路径或null}连接/解除一个既有共享定义；仅改指定绑定，保留源码、资源与人工字段，真实编译和并发检查随同次事务完成。 project省略时使用本任务当前课件；明确file.create/file.open后接续该课件。显式project可参考或修改另一课，不改变当前课件。"
     },
     {
       "id": "project.list",
@@ -2458,7 +2458,7 @@
         "component"
       ],
       "summary": "把整作主线写成观众经历",
-      "keywords": "# 把整作主线写成观众经历 # 《作品名》创作策划 ## 整作设计 ## 共同视觉与素材基准 ## 工作单元／场景：…… ## 本次交付与待定取舍"
+      "keywords": "# 把整作主线写成观众经历 # 《作品名》创作策划 ## 整作设计 ## 共同视觉与素材基准 ## 工作单元／场景：…… ## 本次交付与待定取舍 ### 叙事策划到派工示例"
     },
     {
       "id": "reference:orchestrate-courseware/creative-reference",
@@ -2578,7 +2578,31 @@
         "component"
       ],
       "summary": "从材料到正式对象",
-      "keywords": "# 从材料到正式对象 ## 普通内容直接装配 ## 专业表格与图表数据 ### 专业数据接入局部计算 ## 图示、图片与局部程序"
+      "keywords": "# 从材料到正式对象 ## 普通内容直接装配 ## 场景与状态接线 ## 专业表格与图表数据 ### 专业数据接入局部计算 ## 图示、图片与局部程序"
+    },
+    {
+      "id": "reference:orchestrate-courseware/native-scene-interaction",
+      "kind": "reference",
+      "label": "原生场景、状态和互动示例",
+      "path": "skills/orchestrate-courseware/references/native-scene-interaction.md",
+      "scopes": [
+        "slide:surface",
+        "slide:global",
+        "slide:instance",
+        "flow:surface",
+        "flow:global",
+        "flow:instance",
+        "spatial:surface",
+        "spatial:global",
+        "spatial:instance",
+        "program:global",
+        "program:instance"
+      ],
+      "carriers": [
+        "component"
+      ],
+      "summary": "原生场景、状态和互动示例",
+      "keywords": "# 原生场景、状态和互动示例 ## 图片与原生动效"
     },
     {
       "id": "reference:orchestrate-courseware/script-assemble-html",
@@ -3152,7 +3176,7 @@
       "carriers": [
         "component"
       ],
-      "summary": "按需读取随附或已授权用户/工作区 Skill 的 SKILL.md、references/assets/scripts 文本；不执行脚本，读取不扩大权限，也不撤下已有授权能力。skills.list 可刷新本任务目录；拼接同一文件的分页时带返回的 version，该文件变化时重新读取。其他资料变更不使当前文件失效。未明确指定的 Skill 不自动加载正文。本任务已披露 Skill：orchestrate-workflow：用意图计划协调有独立产物、机械处理或成果依赖的复杂任务；软件生成执行协议、派工、交接、保存和检查，模型负责业务与必要修订，简单任务直接完成。；orchestrate-courseware：使用果铃正式工程创建和续写可编辑作品；说明内容采用、组件与 Runtime 组合、局部修改、保存和交付的已有能力与边界。；build-courseware-project：将已有第三方或外来 HTML 保真导入可编辑课件；适用于 HTML 转课件，不承担新课创作与已有工程续改。；edit-content：修改已有课件、文档或 HTML 的局部文字、图表、布局与互动；保留未选内容、人工调整和既有设计。；office-content：新建或局部修改 Word、Excel、PowerPoint 原格式文件；适用于 DOCX 报告与表格、XLSX 数据与公式、PPTX 幻灯片文字，不用于课件导入或软件代码开发。；research-and-report：多来源研究并创作有可追溯引用的报告，支持材料阅读、网页核实和已有报告续写。；data-and-report：读取数据、原生 Python 计算并交付真实图表与报告，保证数值可核查、结果资源实际保存。；workbench-usage：果铃工作台的共享操作指南；在需要理解当前编辑、来源、资源、保存或观察语义时按主题读取，不替代内容方法或实际工具目录。"
+      "summary": "按需读取随附或已授权用户/工作区 Skill 的 SKILL.md、references/assets/scripts 文本。读取不执行脚本或增加权限。skills.list 可刷新目录。truncated=true 时使用返回的 skill、path、version 和 nextOffset 续读同一文件；内容变化时重新读取。其他资料变更不影响当前文件。未明确指定的 Skill 不自动加载正文。本任务已披露 Skill：orchestrate-workflow：用意图计划协调有独立产物、机械处理或成果依赖的复杂任务；软件生成执行协议、派工、交接、保存和检查，模型负责业务与必要修订，简单任务直接完成。；orchestrate-courseware：使用果铃正式工程创建和续写可编辑作品；说明内容采用、组件与 Runtime 组合、局部修改、保存和交付的已有能力与边界。；build-courseware-project：将已有第三方或外来 HTML 保真导入可编辑课件；适用于 HTML 转课件，不承担新课创作与已有工程续改。；edit-content：修改已有课件、文档或 HTML 的局部文字、图表、布局与互动；保留未选内容、人工调整和既有设计。；office-content：新建或局部修改 Word、Excel、PowerPoint 原格式文件；适用于 DOCX 报告与表格、XLSX 数据与公式、PPTX 幻灯片文字，不用于课件导入或软件代码开发。；research-and-report：多来源研究并创作有可追溯引用的报告，支持材料阅读、网页核实和已有报告续写。；data-and-report：读取数据、原生 Python 计算并交付真实图表与报告，保证数值可核查、结果资源实际保存。；workbench-usage：果铃工作台的共享操作指南；在需要理解当前编辑、来源、资源、保存或观察语义时按主题读取，不替代内容方法或实际工具目录。"
     },
     {
       "id": "surface.configure",
@@ -3339,6 +3363,29 @@
       "summary": "替换已授权文字字段或精确范围；保留范围外文字及富文本格式。Project V11 使用宿主捕获的组件文字字段句柄，展示状态仍固定在原目标。对象样式使用 object.update；纯文本文档保持纯文本。"
     },
     {
+      "id": "view.check",
+      "kind": "tool",
+      "label": "view.check",
+      "path": "tools/view.check.json",
+      "scopes": [
+        "slide:surface",
+        "slide:global",
+        "slide:instance",
+        "flow:surface",
+        "flow:global",
+        "flow:instance",
+        "spatial:surface",
+        "spatial:global",
+        "spatial:instance",
+        "program:global",
+        "program:instance"
+      ],
+      "carriers": [
+        "component"
+      ],
+      "summary": "在获授权的预览中顺序检查关键路径。课件用 target/path 指定起点，按 view.observe 进入作者指定的初始状态或句柄绑定的状态。每步 action=click/input，target={label,role?} 精确匹配当前元素。沿用最新 handle 时仅首步可用，外层省略目标和尺寸。expect 优先用实际 locationId/stateId 核对跳转，也可匹配单个观察元素的 text 或控件标签及值。点击请选择能区分操作前后的预期结果。已明确的必要路径用 purpose=required，补充探查用 diagnostic。返回每步动作事实、匹配结果与最后可用画面。目标歧义、失败或明确期望尚无证据时停止。冻结检查使用给定 scope path，导航离开原范围后在下一已授权范围另起检查。"
+    },
+    {
       "id": "view.click",
       "kind": "tool",
       "label": "view.click",
@@ -3405,7 +3452,7 @@
       "carriers": [
         "component"
       ],
-      "summary": "可用 viewport:{width,height} 指定隔离预览的 CSS 尺寸检查窄屏；不改变用户窗口，同版本保留运行状态，后续省略沿用，尺寸变更须新捕获并使用新句柄。观察已授权课件或 HTML 的真实画面、结构和元素 handle；软件按 target/path 的载体分发，view.click/input 操作最近观察。课件用 project.list 的页面/对象 path 与可选 project，或 target；HTML 用已打开文件 target/path，已通过 file.open 固定唯一 HTML 后可省略目标。HTML 支持 query/offset/limit/cursor，cursor 续同次观察；课件局部画面用 clip:{x,y,width,height}（viewport CSS 像素），结构仍为全 viewport，元素保留原坐标。回执 source/identity/coverage 说明版本与范围；同一版本隔离会话保留运行状态，源码变化后重建。观察和输入不改作者工程或用户现场。purpose 默认 required；可选诊断用 diagnostic，不可用时明确未验证。"
+      "summary": "观察已授权课件或 HTML 的真实画面、结构和元素 handle；软件按 target/path 的载体分发，view.click/input 操作最近观察。课件用 project.list 的页面/对象 path 与可选 project，或 target。整工程从正式入口播放，页面从作者设置的初始状态播放；已绑定命名状态或基底的 target 精确观察该状态。HTML 用已打开文件 target/path，已通过 file.open 固定唯一 HTML 后可省略目标。HTML 支持 query/offset/limit/cursor，cursor 续同次观察；课件局部画面用 clip:{x,y,width,height}（viewport CSS 像素），结构仍为全 viewport，元素保留原坐标。可用 viewport:{width,height} 设置隔离预览尺寸，同版本后续省略沿用，尺寸变更须新捕获并使用新句柄。回执 source/identity/coverage 说明版本与范围；同一版本隔离会话保留运行状态，源码变化后重建。观察和输入不改作者工程或用户现场。purpose 默认 required；可选诊断用 diagnostic，不可用时明确未验证。"
     },
     {
       "id": "web.open",
@@ -3474,7 +3521,7 @@
       "carriers": [
         "component"
       ],
-      "summary": "复杂任务交给软件协调，简单任务默认直接完成。普通编排用action=start,plan:{shared?,materials?,tasks:[{name,task,after?,materials?,output?}]}。name/after是业务任务名；materials点名必要的已授权文件或材料；output.path是交付相对文件，可声明JSON requiredKeys。软件生成身份、图、冻结来源、交接、等待、格式检查和保存。task完整说明本项要求，shared只放必要共同约定。完整新作先形成或复用人读策划MD，默认确认后再编排；已有自动授权只免等待，简单编辑与已确认策划续作直接推进。正式创作用preset=creation:{project,design,requirements?:{criteria,checks?,conditions?,maxRepairs?},units:[{name,paths,task,after?,materials?,review?}]}，按真实耦合与工作量分组，可一页或多页，无固定worker数；pages兼容独立页分工。design仅为承接策划的内联技术摘要。生产提交正式内容后即结束，软件接收版本、机械检查并保存；普通draft不因原请求非空或默认模板给每页每组派模型checker，原要求与已知缺陷仍须保留。requirements承接必要内容、编辑性、布局和作者功能；checks按真实要求、具体风险或明确审查指令列出仍需独立判断的维度，省略或空数组不派额外模型检查；conditions由软件核对适用路径上的精确文字或正式作者动作。单元review:{criteria,checks?,maxRepairs?}补充局部独立判断，不能降低任务requirements；不追加生产者自检循环。独立只读checker在隔离预览中直接读取暂时只读的正式范围、原始目标和必要证据，阻断缺陷触发有限局部返修，无进展或证据不足即保留事实。status看原结果；revise带plan/revision/reason只调未开始任务，已执行历史保留。失败读检查用revise/revision/reason和repairs:[{task,check:{name,input}}]显式替代；未知或写操作不重放。worker可显式executor选择已配置ACP，省略沿原生任务，不自动改供应商。完整图按describe detail=graph读取。旧create/change/research及schema1仅兼容主助手阶段，正常回复默认完成该阶段。运行完成、保存和作品合格分别判断。"
+      "summary": "复杂任务交给软件协调，简单任务默认直接完成。普通编排用action=start,plan:{shared?,materials?,tasks:[{name,task,after?,materials?,output?}]}。name/after是业务任务名；materials点名必要的已授权文件或材料；output.path是交付相对文件，可声明JSON requiredKeys。软件生成身份、图、冻结来源、交接、等待、格式检查和保存。task完整说明本项要求，shared只放必要共同约定。完整新作先形成或复用人读策划MD，默认确认后再编排；已有自动授权只免等待，简单编辑与已确认策划续作直接推进。正式创作用preset=creation:{project,design,requirements?:{criteria,checks?,conditions?,maxRepairs?},units:[{name,paths,task,after?,materials?,review?}]}，按真实耦合与工作量分组，可一页或多页，无固定worker数；pages兼容独立页分工。design仅为承接策划的内联技术摘要。共同设计用design.shared，links可声明跨组出口与入口供宿主正式接线，entryCheck可提交一段必要播放路径供宿主实点。生产提交正式内容后即结束，软件接收版本、机械检查并保存；普通draft不因原请求非空或默认模板给每页每组派模型checker，原要求与已知缺陷仍须保留。requirements承接必要内容、编辑性、布局和作者功能；checks按真实要求、具体风险或明确审查指令列出仍需独立判断的维度，省略或空数组不派额外模型检查；conditions由软件核对适用路径上的精确文字或正式作者动作。单元review:{criteria,checks?,maxRepairs?}补充局部独立判断，不能降低任务requirements；不追加生产者自检循环。独立只读checker在隔离预览中直接读取暂时只读的正式范围、原始目标和必要证据，阻断缺陷触发有限局部返修，无进展或证据不足即保留事实。status看原结果；revise带plan/revision/reason只调未开始任务，已执行历史保留。失败读检查用revise/revision/reason和repairs:[{task,check:{name,input}}]显式替代；声明文件已确认未发布时可用retry/node/reason继续原成果交付；未知结果先查原回执，不重放。worker可显式executor选择已配置ACP，省略沿原生任务，不自动改供应商。完整图按describe detail=graph读取。旧create/change/research及schema1仅兼容主助手阶段，正常回复默认完成该阶段。运行完成、保存和作品合格分别判断。"
     }
   ],
   "resourcePaths": [
@@ -3510,6 +3557,7 @@
     "skills/orchestrate-courseware/references/learning-progress.md",
     "skills/orchestrate-courseware/references/main-progression.md",
     "skills/orchestrate-courseware/references/material-assembly.md",
+    "skills/orchestrate-courseware/references/native-scene-interaction.md",
     "skills/orchestrate-courseware/references/teacher-controller.md",
     "skills/orchestrate-courseware/references/teaching-design-quality.md",
     "skills/orchestrate-courseware/references/visual-design.md",
@@ -3625,6 +3673,7 @@
     "tools/teacher.ensure.json",
     "tools/text.format.json",
     "tools/text.replace.json",
+    "tools/view.check.json",
     "tools/view.click.json",
     "tools/view.input.json",
     "tools/view.observe.json",

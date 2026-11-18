@@ -21,39 +21,30 @@ type GroupEditingProject = ContainerEditingProject & Pick<CourseProjectV10, 'def
 export function editingLevelFromAncestry(instanceId: string, ancestors: readonly string[], activeGroupId: string | null = null, deep = false): string | null {
   const index = activeGroupId ? ancestors.indexOf(activeGroupId) : -1
   if (activeGroupId && index < 0) return null
-  return deep ? instanceId : ancestors[index + 1] ?? instanceId
+  return deep || activeGroupId ? instanceId : ancestors[0] ?? instanceId
 }
 
-/** A click may enter a group, but the same press dragged before release still moves the selected group. */
-export interface GroupSelectionIntent {
-  pressId: string
-  clickId: string
+/** A visible object and the group context used by its editing commands. */
+interface GroupSelectionIntent {
+  instanceId: string
   groupId: string | null
 }
 
 export function resolveGroupSelectionIntent(project: GroupEditingProject, scopeId: string | null,
-  instanceId: string, selectedIds: readonly string[], activeGroupId: string | null = null,
-  deep = false, additive = false): GroupSelectionIntent | null {
+  instanceId: string): GroupSelectionIntent | null {
   if (!scopeId || instanceId === scopeId || !project.instances[instanceId]) return null
-  const groups: string[] = [], visited = new Set<string>()
-  let id = instanceId, inScope = false
+  const visited = new Set<string>()
+  let id = instanceId, groupId: string | null = null
   const ownership = { ...project, global: project.global ?? { underlay: [], overlay: [] } }
   while (!visited.has(id)) {
     visited.add(id)
     const owner = owningContainer(ownership, id)
-    if (owner?.kind === 'global' || owner?.kind === 'instance' && owner.instanceId === scopeId) { inScope = true; break }
+    if (owner?.kind === 'global' || owner?.kind === 'instance' && owner.instanceId === scopeId) return { instanceId, groupId }
     if (owner?.kind !== 'instance' || project.instances[owner.instanceId]?.container) break
     id = owner.instanceId
-    if (isOrdinaryEditingGroup(project, id)) groups.unshift(id)
+    if (isOrdinaryEditingGroup(project, id)) groupId = id
   }
-  if (!inScope) return null
-  const context = activeGroupId && (groups.includes(activeGroupId) || activeGroupId === instanceId) ? activeGroupId : null
-  if (deep) return { pressId: instanceId, clickId: instanceId, groupId: context ?? groups[0] ?? null }
-  const selectedGroup = selectedIds.length === 1 && groups.includes(selectedIds[0]!) ? selectedIds[0]! : null
-  if (selectedGroup && !additive) return { pressId: selectedGroup, clickId: instanceId, groupId: selectedGroup }
-  if (context) return { pressId: instanceId, clickId: instanceId, groupId: context }
-  const outer = groups[0] ?? instanceId
-  return { pressId: outer, clickId: outer, groupId: null }
+  return null
 }
 
 /** Resolve a visible leaf to its current selection level using only the formal author tree. */

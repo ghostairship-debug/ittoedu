@@ -351,11 +351,19 @@ export class CourseV10DocumentBridge {
       let pending = this.attaching.get(documentId)
       if (!pending) {
         const api = this.host()
-        pending = DocumentProjection.attach(api, documentId, new CourseV10Driver()).then(value => {
+        pending = DocumentProjection.attach(api, documentId, new CourseV10Driver()).then(async value => {
           if (api !== this.api) { value.dispose(); throw new Error('文档视图已关闭') }
           if (value.read().committed?.model.kind !== 'course-v10') { value.dispose(); throw new Error('此视图只支持 Project V10') }
           this.projections.set(documentId, value)
-          this.projectionStops.set(documentId, value.subscribe(() => this.publish({}, documentId)))
+          const unsubscribe = value.subscribe(() => this.publish({}, documentId))
+          const ownerId = crypto.randomUUID()
+          this.projectionStops.set(documentId, () => {
+            unsubscribe()
+            void api.setInputOwner?.(documentId, ownerId, false).catch(() => undefined)
+          })
+          try { await api.setInputOwner?.(documentId, ownerId, true) }
+          catch (error) { this.detachClosed(documentId); throw error }
+          if (api !== this.api) throw new Error('文档视图已关闭')
           return value
         }).finally(() => { if (this.attaching.get(documentId) === pending) this.attaching.delete(documentId) })
         this.attaching.set(documentId, pending)
@@ -659,12 +667,9 @@ export class CourseV10DocumentBridge {
     if (!old?.activeGroupId) return
     const view = this.projection(documentId).read(), model = view.draft ?? view.committed?.model
     if (model?.kind !== 'course-v10') return
-    const selected = interactionInstanceIds(old.target)
-    const parent = selected.length === 1 ? parentEditingGroup(model.project, old.surfaceId ?? old.rootInstanceId, selected[0]!) : null
     const path = groupEditingPath(model.project, old.surfaceId ?? old.rootInstanceId, old.activeGroupId)
-    const inside = parent && (parent === old.activeGroupId || editingLevelInstanceId(model.project, old.surfaceId ?? old.rootInstanceId, parent, old.activeGroupId, true) === parent)
-    const targetId = inside ? parent : selected.length ? null : old.activeGroupId
-    this.selections.set(documentId, { ...old, activeGroupId: inside ? parent === old.activeGroupId ? path?.at(-2) ?? null : old.activeGroupId : selected.length ? null : path?.at(-2) ?? null,
+    const targetId = path?.[0] ?? old.activeGroupId
+    this.selections.set(documentId, { ...old, activeGroupId: null,
       target: targetId && model.project.instances[targetId] ? { kind: 'objects', instanceIds: [targetId] } : null })
     this.publish({ activation: this.state.activation + 1 }, documentId)
   }

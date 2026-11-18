@@ -1,9 +1,19 @@
 import type { ModelCapability, ModelConnectionSnapshot, ModelFailure, ModelJsonObject } from './modelProvider'
 
-/** New OAuth image selections prefer Flare; an explicit image catalog still limits available choices. */
-export const CHATGPT_IMAGE_MODEL_PREFERENCES = ['gpt-image-2.5-flare', 'gpt-image-2.5-sunburst', 'gpt-image-2'] as const
+export const CHATGPT_IMAGE_MODEL_PREFERENCES = ['gpt-image-2.6-flare', 'gpt-image-2.6-sunburst', 'gpt-image-2.5-flare', 'gpt-image-2.5-sunburst', 'gpt-image-2'] as const
 /** Codex text catalogs may omit image models; this is a project candidate, not verified account availability. */
 export const DEFAULT_CHATGPT_IMAGE_MODEL = CHATGPT_IMAGE_MODEL_PREFERENCES[0]
+export const DEFAULT_CHATGPT_IMAGE_EDIT_MODEL = CHATGPT_IMAGE_MODEL_PREFERENCES[1]
+
+export function preferredChatGPTOAuthImageModel(models: readonly string[], operation: 'generate' | 'edit'): string {
+  const variants = operation === 'edit' ? ['sunburst', 'flare', undefined] : ['flare', 'sunburst', undefined]
+  const candidates = models.flatMap(id => {
+    const match = /^gpt-image-(\d+(?:\.\d+)*)(?:-(flare|sunburst))?$/.exec(id)
+    return match ? [{ id, version: match[1], priority: variants.indexOf(match[2]) }] : []
+  })
+  candidates.sort((a, b) => b.version.localeCompare(a.version, 'en', { numeric: true }) || a.priority - b.priority)
+  return candidates[0]?.id ?? (operation === 'edit' ? DEFAULT_CHATGPT_IMAGE_EDIT_MODEL : DEFAULT_CHATGPT_IMAGE_MODEL)
+}
 
 export interface ImageModelSelection {
   connection: ModelConnectionSnapshot

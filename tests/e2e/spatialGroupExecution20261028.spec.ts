@@ -10,7 +10,7 @@ import { freeSurfaceTargets } from '../../src/renderer/componentPlatform/surface
 const root=resolve(__dirname,'../..')
 const out=resolve(root,'output/creation-editing-20261028-execution')
 const original=resolve(root,'output/continuation-20261028/product-ui/workspace/market.glx')
-const g0='d727eeb0-7039-439b-91b5-1bfd973cd88e',g1='dbe2724a-509e-47af-a012-0a13462f29ed',g2='617cd7f7-6ec9-4a64-9316-80b9b172ad53'
+const g0='d727eeb0-7039-439b-91b5-1bfd973cd88e'
 const leaf='aba03ab8-5767-4124-b107-bbe0eb0f7794', sibling='53be18d7-6363-4880-9bfd-0770d3b4b38e'
 const hash=(p:string)=>createHash('sha256').update(readFileSync(p)).digest('hex')
 async function launch(profile:string,workspace:string) {
@@ -50,7 +50,7 @@ async function center(page:Page,id:string) {
    if(rect)for(const ry of [.5,.15,.85])for(const rx of [.5,.15,.85]) {
     const point={x:rect.x+rect.width*rx,y:rect.y+rect.height*ry},stack=document.elementsFromPoint(point.x,point.y)
     if(stack.some(e=>e.closest('.selection-quick-bar,.text-edit-toolbar,[data-handle]')))continue
-    const front=stack.find(e=>!e.closest('[data-slide-authoring-hit-plane],.canvas-authoring-targets,.author-field-affordances,.teacher-controller-overlay,[data-group-context],[data-next-click-target]'))
+    const front=stack.find(e=>!e.closest('[data-slide-authoring-hit-plane],.canvas-authoring-targets,.author-field-affordances,.teacher-controller-overlay,[data-next-click-target]'))
     if(front?.closest('[data-component-instance]')?.getAttribute('data-component-instance')===el.getAttribute('data-component-instance'))return point
    }
   }
@@ -60,6 +60,19 @@ async function center(page:Page,id:string) {
 async function click(page:Page,id:string) {const p=await center(page,id);console.log('REAL_CLICK',id,p,await page.evaluate(point=>document.elementsFromPoint(point.x,point.y).slice(0,5).map(el=>({tag:el.tagName,classes:el.className,id:el.closest('[data-component-instance]')?.getAttribute('data-component-instance'),text:el.textContent?.slice(0,70)})),p));await page.mouse.click(p.x,p.y)}
 async function selected(page:Page,ids:string[]) {await expect(page.getByTestId('spatial-world-stage')).toHaveAttribute('data-author-selection-ids',JSON.stringify(ids))}
 async function drag(page:Page,id:string,dx:number,dy:number) {const p=await center(page,id);await page.mouse.move(p.x,p.y);await page.mouse.down();await page.keyboard.down('Alt');await page.mouse.move(p.x+dx,p.y+dy,{steps:8});await page.mouse.up();await page.keyboard.up('Alt')}
+async function dragGroupEdge(page:Page,id:string,dx:number,dy:number) {
+ const item=page.getByTestId('node-item-'+id)
+ if(!(await item.isVisible()))await page.getByRole('button',{name:'图层',exact:true}).click()
+ await item.locator('.node-name').click()
+ await selected(page,[id])
+ const p=await page.getByTestId('spatial-world-stage').locator('polygon[data-handle="move"]').evaluate((edge:SVGPolygonElement)=>{
+  const a=edge.points.getItem(2),b=edge.points.getItem(3),matrix=edge.getScreenCTM()!
+  const point=new DOMPoint(a.x+(b.x-a.x)*.28,a.y+(b.y-a.y)*.28).matrixTransform(matrix)
+  return {x:point.x,y:point.y}
+ })
+ await page.mouse.move(p.x,p.y);await page.mouse.down();await page.keyboard.down('Alt')
+ await page.mouse.move(p.x+dx,p.y+dy,{steps:8});await page.mouse.up();await page.keyboard.up('Alt')
+}
 async function close(app:ElectronApplication) {await app.evaluate(({app})=>app.exit(0)).catch(()=>{});await app.close().catch(()=>{})}
 
 test('Spatial uses the same group and member gestures, preserves other members, and cold reopens',async()=>{
@@ -72,23 +85,19 @@ test('Spatial uses the same group and member gestures, preserves other members, 
  try{
   const {page,documentId}=current;await page.keyboard.press('Escape');await page.keyboard.press('Escape')
   const before=await snapshot(page,documentId)
-  await click(page,leaf);await selected(page,[g0])
-  await drag(page,leaf,22,17)
+  await dragGroupEdge(page,g0,22,17)
   await expect.poll(async()=>(await snapshot(page,documentId)).model.project.instances[g0].frame).not.toEqual(before.model.project.instances[g0].frame)
   expect((await snapshot(page,documentId)).model.project.instances[leaf]).toEqual(before.model.project.instances[leaf])
   await page.keyboard.press('Control+z')
   await expect.poll(async()=>(await snapshot(page,documentId)).model.project.instances[g0].frame).toEqual(before.model.project.instances[g0].frame)
-  await click(page,leaf);await selected(page,[leaf])
-  await expect(page.getByTestId('spatial-world-stage')).toHaveAttribute('data-author-group',g0)
-  await expect(page.locator('[data-group-context="'+g0+'"]')).toBeVisible()
   await drag(page,leaf,26,18)
+  await selected(page,[leaf])
+  await expect(page.getByTestId('spatial-world-stage')).toHaveAttribute('data-author-group',g0)
   await expect.poll(async()=>(await snapshot(page,documentId)).model.project.instances[leaf].frame).not.toEqual(before.model.project.instances[leaf].frame)
   expect((await snapshot(page,documentId)).model.project.instances[sibling]).toEqual(before.model.project.instances[sibling])
   await click(page,sibling);await selected(page,[sibling]);await click(page,leaf);await selected(page,[leaf])
-  await page.keyboard.press('Escape');await selected(page,[g2])
-  await page.keyboard.press('Escape');await selected(page,[g1])
   await page.keyboard.press('Escape');await selected(page,[g0]);await page.keyboard.press('Escape');await selected(page,[])
-  const point=await center(page,leaf);await page.keyboard.down('Control');await page.mouse.click(point.x,point.y);await page.keyboard.up('Control');await selected(page,[leaf])
+  await click(page,leaf);await selected(page,[leaf])
   await page.screenshot({path:join(run,'spatial-group-context.png')});await page.keyboard.press('Control+s')
   await expect.poll(async()=>(await snapshot(page,documentId)).dirty).toBe(false)
   const saved=await snapshot(page,documentId);await close(current.app);current=await launch(join(run,'cold-profile'),workspace)

@@ -448,6 +448,7 @@ it('keeps an unknown input acknowledgement from reaching the close decision', as
   try {
     f.session.edit('input awaiting acknowledgement')
     expect(await f.session.close()).toBe(false)
+    expect(await f.session.preserveDraft('save')).toBe(false)
     expect(await f.session.preserveDraft()).toBe(true)
     const raw = await f.documents.readAuthoringDrafts(f.session.documentId!)
     expect(raw?.sourceConflicts).toEqual(expect.arrayContaining([expect.objectContaining({

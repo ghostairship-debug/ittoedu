@@ -230,9 +230,9 @@ export interface DesktopAPI {
   onRequestCaptureSpatialViewport?(handler: (input: SpatialViewportRequest) => Promise<SpatialViewportCapture>): () => void
   onRequestCaptureMediaCopy?(handler: (source: string, kind: 'file' | 'directory') => readonly import('./workbench/mediaFiles').MediaFileDraftInput[] | Promise<readonly import('./workbench/mediaFiles').MediaFileDraftInput[]>): () => void
   onMediaArtifactBindingChanged?(handler: (change: import('./workbench/mediaFiles').MediaArtifactBindingChanged) => void): () => void
-  onRequestPreserveAndClose?(handler: (documentIds?: readonly string[]) => Promise<PreserveAndCloseResult>): () => void
-  onRequestSaveAndClose(handler: (documentIds?: readonly string[]) => Promise<PreserveAndCloseResult>): () => void
-  onRequestDiscardAndClose?(handler: (documentIds: readonly string[]) => Promise<boolean>): () => void
+  onRequestPreserveAndClose?(handler: (documentIds?: readonly string[], finalizeInputs?: boolean) => Promise<PreserveAndCloseResult>): () => void
+  onRequestSaveAndClose(handler: (documentIds?: readonly string[], finalizeInputs?: boolean) => Promise<PreserveAndCloseResult>): () => void
+  onRequestDiscardAndClose?(handler: (documentIds?: readonly string[]) => Promise<boolean>): () => void
   onRequestResumeClose?(handler: (documentIds?: readonly string[]) => void): () => void
   reportDiagnostic(input: {
     source: 'renderer' | 'preview' | 'component'

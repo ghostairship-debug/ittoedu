@@ -17,6 +17,16 @@ function usesRecordOwner(project: CourseProjectV10, spot: ComponentAuthorField &
   return !spot.sourceRegion && (!path || recordField) || Object.hasOwn(record?.overrides ?? {}, spot.kind === 'text' ? 'text' : 'src')
 }
 
+/** UI capability is proved by the same address/record validation as the formal writer. No edit is applied. */
+export function authorSpotEditCapabilities(project: CourseProjectV10, spot: ComponentAuthorSpot, resources: DocumentResources): { content: boolean; geometry: boolean } {
+  try { authorSpotEdits(project, spot, spot.initialValue, resources) } catch { return { content: false, geometry: false } }
+  if (!spot.geometry) return { content: true, geometry: false }
+  try {
+    authorSpotPresentationEdits(project, spot, { geometry: spot.geometry.author })
+    return { content: true, geometry: true }
+  } catch { return { content: true, geometry: false } }
+}
+
 export function authorSpotGeometryEdits(project: CourseProjectV10, spot: ComponentAuthorSpot, geometry: ComponentAuthorGeometry,
   originalProject: CourseProjectV10 = project): ComponentEdit[] {
   if (!Object.keys(geometry).length) return []

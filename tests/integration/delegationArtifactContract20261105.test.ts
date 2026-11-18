@@ -35,7 +35,11 @@ const nativeInput = (outputs: string[]) => ({ runId: 'parent', jobId: 'native-ar
 it.each(['absent', 'parent-is-file'] as const)('keeps executor facts and identifies the missing declared path when %s', async scenario => {
   const name = '交付/分析报告'
   const run = vi.fn<NativeTaskRunner['run']>(async request => {
-    if (scenario === 'parent-is-file') await fs.writeFile(path.join(request.copyRoot, '交付'), 'This is a file, not a directory')
+    if (scenario === 'parent-is-file') {
+      const parent = path.join(request.copyRoot, '交付')
+      await fs.rmdir(parent)
+      await fs.writeFile(parent, 'This is a file, not a directory')
+    }
     return complete(request.taskId)
   })
   const options = { nativeRunner: { available: () => true, run, message: async () => {} } }
@@ -60,7 +64,6 @@ it('seals an actual Chinese nested filename without an extension using the uncha
   const name = '校园行动/分析报告', content = '先核对原始总量，再独立审阅结论。'
   const run = vi.fn<NativeTaskRunner['run']>(async request => {
     const filename = path.join(request.copyRoot, ...name.split('/'))
-    await fs.mkdir(path.dirname(filename), { recursive: true })
     await fs.writeFile(filename, content)
     return complete(request.taskId)
   })

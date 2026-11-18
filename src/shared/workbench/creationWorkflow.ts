@@ -1,4 +1,22 @@
 import type { WorkflowJsonValue } from './workflow'
+import type { ComponentRuntimeObservation } from '../componentRuntimeObservation'
+import type { ActionReceiptFacts } from './toolPorts'
+
+export const FIRST_DRAFT_REVIEW_GUIDANCE =
+  '首稿快速检查渲染、主要正文和操作入口是否遮挡或裁切、必要交互是否产生实际结果。'
+  + '用户已验过当前版本的范围直接采用其结论，复用动作后的画面和状态，只补缺失证据。'
+  + '正常字体回退、装饰叠层和无实际影响的告警不触发返修。'
+  + '只修影响当前要求的具体缺陷，写明对象、原证据与预期恢复结果，修后只复验受影响处。'
+
+export function isBlockingPreviewRuntime(value: ComponentRuntimeObservation): boolean {
+  return value.status === 'failed' || value.status === 'partial' && value.issues.some(issue => issue.impact === 'instance')
+}
+
+export function isBlockingPreviewAction(action?: Pick<Partial<ActionReceiptFacts>, 'dispatch' | 'goal' | 'application' | 'reason'>,
+  expectation?: 'matched' | 'mismatch' | 'unverified'): boolean {
+  return action?.dispatch === 'dispatched' && (action.application === 'applied' && (action.goal === 'mismatch' || expectation === 'mismatch')
+    || action.application === 'not_applied' && (action.reason === 'covered-element' || action.reason === 'covered-frame'))
+}
 
 /** The model chooses useful work boundaries; the existing Job owner supplies actual capacity. */
 export interface CreationWorkUnit {
@@ -19,6 +37,8 @@ export interface CreationReviewIntent {
 /** Host-assembled production context is separate from the checks explicitly requested. */
 export interface CreationReviewContext {
   task: string
+  /** Present for newly compiled drafts, absent on older accepted workflows. */
+  draft?: true
   /** Original root goal, supplied by the host rather than a producer's capability declaration. */
   request?: string
   design: { mode: 'designed' | 'existing' | 'open'; summary: string; shared?: string }
@@ -41,6 +61,17 @@ export interface CreationRequirements {
   checks?: CreationCheckKind[]
   maxRepairs?: number
 }
+
+export interface CreationSceneLink {
+  from: { path: string; control: string; states?: string[] }
+  to: { path: string; state?: string }
+}
+
+export interface CreationEntryCheck {
+  path: string
+  steps: Array<{ action: 'click'; target: { label: string; role?: string };
+    expect: { text: string } | { path: string; state?: string } | { locationId: string; stateId?: string | null } }>
+}
 export interface CreationNecessaryEvidence {
   requirements: CreationRequirements
   assessments: Array<{ conditionId: string; scope: string; scopeVersion: string;
@@ -56,6 +87,8 @@ export interface CreationWorkflowIntent {
   design: { mode: 'designed' | 'existing' | 'open'; summary: string; shared?: string }
   pages?: Array<{ name: string; path: string; task: string; materials?: string[]; review?: CreationReviewIntent }>
   units?: CreationWorkUnit[]
+  links?: CreationSceneLink[]
+  entryCheck?: CreationEntryCheck
   depth?: 'draft' | 'final'
   destination?: string
 }
@@ -126,6 +159,13 @@ export interface CreationReviewIssue {
   severity: 'blocking' | 'advisory'
   scope: string
   description: string
+  /** An original observation/action reference, or the inspected requirement for content checks. */
+  defect?: {
+    kind: 'render' | 'visual' | 'interaction' | 'requirement'
+    target: string
+    expected: string
+    evidence: string
+  }
 }
 export interface CreationReviewVerdict {
   candidateId: string

@@ -61,6 +61,7 @@ export function uiDocumentResult(input: DocumentHostRequest, result: unknown): u
     case 'lookup':
     case 'close':
     case 'close-dialog':
+    case 'input-owner':
     case 'discard-recovery':
       return result
   }

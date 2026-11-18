@@ -110,8 +110,8 @@ export interface CourseProjectLifecyclePorts<TDraftToken = unknown> {
   onProjectReplaced?(foreground?: () => boolean): void
   /** A local authoring owner may retain input that has not entered DocumentSession. */
   prepareBeforeClose?(mode?: 'save' | 'preserve', documentIds?: readonly string[]): boolean | Promise<boolean>
-  preserveBeforeClose?(mode?: 'save' | 'preserve', documentIds?: readonly string[]): Promise<boolean>
-  subscribePreserveAndCloseRequest?(handler: (documentIds?: readonly string[]) => Promise<boolean>): () => void
+  preserveBeforeClose?(mode?: 'save' | 'preserve', documentIds?: readonly string[], canFinalize?: () => boolean): Promise<boolean>
+  subscribePreserveAndCloseRequest?(handler: (documentIds?: readonly string[], canFinalize?: () => boolean) => Promise<boolean>): () => void
   onProjectSaved?(input: { projectId: string; path: string; previousPath: string | null; saveAs: boolean }): Promise<void>
   listRecentProjects(): Promise<RecentProjectEntry[]>
   clearRecoveryProject?(): Promise<void>
@@ -123,7 +123,7 @@ export interface CourseProjectLifecyclePorts<TDraftToken = unknown> {
   readRecoveryProject?(): Promise<RecoveryProjectResult | null>
   peekProjectArchive?(path: string): Promise<{ bytes: Uint8Array } | null>
   setWindowDirtyState(dirty: boolean): Promise<void>
-  subscribeSaveAndCloseRequest(handler: (documentIds?: readonly string[]) => Promise<boolean>): () => void
+  subscribeSaveAndCloseRequest(handler: (documentIds?: readonly string[], canFinalize?: () => boolean) => Promise<boolean>): () => void
 }
 
 export interface CourseProjectLifecycleWatch {
@@ -261,16 +261,17 @@ export function useCourseProjectLifecycle<TDraftToken>(ports: CourseProjectLifec
     document.title = APP_NAME
     if (ref.current.desktopAvailable()) void ref.current.setWindowDirtyState(watch.dirty).catch(() => undefined)
   }, [watch.dirty, watch.projectTitle])
-  const prepareBeforeClose = useCallback(async (mode: 'save' | 'preserve', documentIds?: readonly string[]): Promise<boolean> => {
+  const prepareBeforeClose = useCallback(async (mode: 'save' | 'preserve', documentIds?: readonly string[], canFinalize?: () => boolean): Promise<boolean> => {
     try {
-      if (!(await (ref.current.preserveBeforeClose?.(mode, documentIds) ?? Promise.resolve(true)))) return false
+      if (!(await (ref.current.preserveBeforeClose?.(mode, documentIds, canFinalize) ?? Promise.resolve(true)))) return false
+      if (canFinalize?.() === false) return false
       // Sidecar/card inputs settle first; then their course owner prepares the
       // resulting input once. Main reads authority and performs the final CAS.
       return await ref.current.prepareBeforeClose?.(mode, documentIds) !== false
     }
     catch (error) { ref.current.reportError(error instanceof Error ? error.message : '输入未确认，已取消关闭'); return false }
   }, [])
-  useEffect(() => ref.current.desktopAvailable() ? ref.current.subscribeSaveAndCloseRequest(ids => prepareBeforeClose('save', ids)) : undefined, [prepareBeforeClose])
-  useEffect(() => ref.current.desktopAvailable() ? ref.current.subscribePreserveAndCloseRequest?.(ids => prepareBeforeClose('preserve', ids)) : undefined, [prepareBeforeClose])
+  useEffect(() => ref.current.desktopAvailable() ? ref.current.subscribeSaveAndCloseRequest((ids, canFinalize) => prepareBeforeClose('save', ids, canFinalize)) : undefined, [prepareBeforeClose])
+  useEffect(() => ref.current.desktopAvailable() ? ref.current.subscribePreserveAndCloseRequest?.((ids, canFinalize) => prepareBeforeClose('preserve', ids, canFinalize)) : undefined, [prepareBeforeClose])
   return { recentProjects, newProject, newProjectFrom, newFlowProject, newSpatialProject, openProject, openRecentProject, saveProject }
 }

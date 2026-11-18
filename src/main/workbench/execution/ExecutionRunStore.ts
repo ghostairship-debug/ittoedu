@@ -2,7 +2,7 @@ import { promises as fs } from 'node:fs'
 import { createHash, randomUUID } from 'node:crypto'
 import path from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
-import type { ExecutionRunRecord } from '../../../shared/workbench/execution'
+import { parseExecutionCommand, type ExecutionRunRecord } from '../../../shared/workbench/execution'
 import { restoreStoredContentOutput } from './storedContentOutput'
 import { trustedRunDocumentIds } from './executionOutcome'
 import { validateWorkflowState } from './workflowGraph'
@@ -119,6 +119,13 @@ export class ExecutionRunStore {
       || !Array.isArray(value.messages) || !Array.isArray(value.tools) || !Array.isArray(value.requests)
       || path.basename(this.file(value.runId)) !== path.basename(filename)) throw new Error('运行恢复记录无效')
     if (value.input.contentOutput) value.input.contentOutput = restoreStoredContentOutput(value.input.contentOutput)
+    if (value.input.orchestration !== undefined && value.input.orchestration !== 'workflow') throw new Error('运行编排意图无效')
+    if (value.input.originalInstruction !== undefined) {
+      if (typeof value.input.originalInstruction !== 'string') throw new Error('运行原始目标无效')
+      const command = parseExecutionCommand(value.input.originalInstruction)
+      if (command.orchestration !== value.input.orchestration || !command.instruction || command.instruction !== value.input.instruction)
+        throw new Error('运行编排意图与原始目标不一致')
+    }
     if (value.workflow !== undefined) value.workflow = validateWorkflowState(value.workflow)
     return value
   }

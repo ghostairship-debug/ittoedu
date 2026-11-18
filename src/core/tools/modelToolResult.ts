@@ -6,6 +6,7 @@ import { publicOperationReceipt as projectReceipt, publicWriteToolResult } from 
 import { boundedToolResult } from './modelDeliveryBudget'
 import type { ContentApplyRequest, ContentApplyResult, ContentApplySource, ContentObjectDraft } from '../contentApply/planning/types'
 import type { ComponentDefinition, ComponentEdit, ComponentImplementation } from '../../shared/contracts/component-platform'
+import type { ViewCheckReceipt } from './ViewActionTools'
 
 const record = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === 'object' && !Array.isArray(value)
@@ -154,6 +155,25 @@ function legacyModelToolResult(toolName: string, result: ToolResult): ToolResult
     result = textResult
   }
   if (result.kind === 'document-operation') return { ...result, result: projectReceipt(result.result) }
+  if (toolName === 'view.check' && result.kind === 'read' && record(result.data) && record(result.data.check)) {
+    const { fullObservation: _full, check: original, ...data } = result.data
+    const check = original as unknown as ViewCheckReceipt
+    if (Array.isArray(check.steps) && check.steps.every(step => step?.result)) {
+      const { initial, steps, ...facts } = check
+      return { ...result, data: { ...data, check: {
+        ...facts,
+        ...(initial?.kind === 'error' ? { initial: { code: initial.code, message: initial.message } } : {}),
+        steps: steps.map(({ result, ...step }) => ({
+          ...step,
+          ...(result.kind === 'error' ? { code: result.code, message: result.message } : {}),
+          ...((result.kind === 'read' || result.kind === 'error') && record(result.data) ? {
+            ...(result.data.actionReceipt ? { actionReceipt: result.data.actionReceipt } : {}),
+            ...(record(result.data.image) ? { imageResourceId: result.data.image.resourceId } : {}),
+          } : {}),
+        })),
+      } } }
+    }
+  }
   if (/^(?:html|view)\.(?:observe|navigate|click|input)$/.test(toolName) && result.kind === 'read'
     && record(result.data) && Object.hasOwn(result.data, 'fullObservation')) {
     const { fullObservation: _full, ...data } = result.data
@@ -298,6 +318,8 @@ export const serviceToolOutcome = (name: string, result?: ToolResult): ServiceTo
     return { status: 'stopped', message: result.message }
   if (result?.kind !== 'read' || !result.data || typeof result.data !== 'object') return null
   const data = result.data as Record<string, unknown>
+  if (name === 'view.check' && record(data.actionReceipt) && data.actionReceipt.application === 'unknown')
+    return { status: 'unknown', message: '原预览动作结果未知。请观察当前状态并保留原回执，避免重发动作。' }
   // An explicit diagnostic read reports an existing job; it neither starts nor
   // settles that underlying operation and is not a new failed execution attempt.
   if (name === 'job.status' && data.detail === 'diagnostic') return null

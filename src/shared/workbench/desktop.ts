@@ -107,6 +107,7 @@ export const documentHostRequestSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('reconcile-file'), documentId: id, epoch: id, baseRevision: z.number().int().nonnegative(), bindingVersion: z.number().int().positive(), version: z.string().nullable(), choice: z.enum(['disk', 'local']), source: z.string().optional() }).strict(),
   z.object({ type: z.literal('close'), documentId: id, discardDirty: z.boolean().optional(), expected: z.object({ epoch: id, revision: z.number().int().nonnegative() }).strict().optional() }).strict(),
   z.object({ type: z.literal('close-dialog'), documentId: id, suggestedDirectory: saveDirectoryContextSchema.optional(), discardOnly: z.boolean().optional() }).strict(),
+  z.object({ type: z.literal('input-owner'), documentId: id, ownerId: id, active: z.boolean() }).strict(),
   z.object({ type: z.literal('recoverable') }).strict(),
   z.object({ type: z.literal('recovery-summaries') }).strict(),
   z.object({ type: z.literal('restore'), documentId: id, mode: z.enum(['original', 'unbound', 'saved']).optional() }).strict(),
@@ -134,6 +135,7 @@ export interface DocumentHostAPI {
   reconcileFile(input: ReconcileDocumentFile): Promise<DocumentSnapshot>
   close(documentId: string, discardDirty?: boolean): Promise<void>
   closeWithDialog(documentId: string, suggestedDirectory?: SaveDirectoryContext, discardOnly?: boolean): Promise<boolean>
+  setInputOwner?(documentId: string, ownerId: string, active: boolean): Promise<void>
   recoverable(): Promise<DocumentSnapshot[]>
   recoverySummaries?(): Promise<DocumentRecoverySummary[]>
   restore(documentId: string, mode?: 'original' | 'unbound' | 'saved'): Promise<DocumentSnapshot>

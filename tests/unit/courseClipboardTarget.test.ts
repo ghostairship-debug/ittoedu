@@ -8,6 +8,8 @@ import { createCrossSurfaceCommands, COURSE_OBJECT_CLIPBOARD_MIME, type CrossSur
 import { COURSE_OBJECT_CLIPBOARD_COMMAND_EVENT } from '../../src/shared/ipcTypes'
 import { createCourseStructureSlice } from '../../src/renderer/store/slices/courseStructureSlice'
 import { createCourseLifecycleSlice } from '../../src/renderer/store/slices/courseLifecycleSlice'
+import { registerFlowMenuCapture } from '../../src/renderer/document/flowWorkspaceRegistry'
+import type { ComponentFrame } from '../../src/shared/contracts/component-platform/frame'
 
 function project(title: string) {
   const value = createBlankCourseProjectV10(title)
@@ -45,8 +47,8 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-async function fixture(requestClipboard: CrossSurfaceCommandPorts['requestClipboard']) {
-  const host = await createV10StoreHost(project('A')), feedback = vi.fn()
+async function fixture(requestClipboard: CrossSurfaceCommandPorts['requestClipboard'], initial = project('A')) {
+  const host = await createV10StoreHost(initial), feedback = vi.fn()
   const kernel = { ...host.kernel, setFeedback: feedback }
   kernel.selectInstances(['text'])
   const ports: CrossSurfaceCommandPorts = { kernel, slide: {}, flow: {}, spatial: {},
@@ -164,4 +166,40 @@ it('releases the matching request listener when IPC refuses before dispatch', as
     expect(h.exec).not.toHaveBeenCalled()
     expect(h.model().project.instances.text).toBeDefined()
   } finally { h.stop() }
+})
+
+it('pastes a Flow canvas selection into the visible paper as one arrangement and keeps a body duplicate in reading order', async () => {
+  const initial = project('Flow'), surfaceId = initial.rootIds[0], surface = initial.instances[surfaceId]
+  surface.container = { kind: 'flow' }
+  surface.definitionId = 'guoling.container.flow'
+  initial.definitions[surface.definitionId] = { id: surface.definitionId, role: 'mixed', implementation: { kind: 'builtin', key: surface.definitionId } }
+  initial.definitions.group = { id: 'group', role: 'content', implementation: { kind: 'builtin', key: 'guoling.group' } }
+  const frame = (x: number, y: number, width = 120, height = 80): ComponentFrame => ({ width, height, transform: [1, 0, 0, 1, x, y] })
+  delete initial.instances.text.frame
+  initial.instances.member = { ...initial.instances.text, id: 'member', frame: frame(12, 9) }
+  initial.instances.group = { id: 'group', definitionId: 'group', data: {}, frame: frame(100, 515), childIds: ['member'],
+    flowPlacement: { space: 'paper', plane: 'overlay' } }
+  surface.childIds!.push('group')
+  const h = await fixture(undefined, initial)
+  const detach = registerFlowMenuCapture(() => ({ ok: true, documentId: h.first.read().documentId, projectId: initial.id,
+    revision: h.model().project.revision, locationId: surfaceId, surfaceId, generation: 0, selectedBlockId: 'text', selectionSignature: '',
+    paperWidth: 860, bodyWidth: 760, paragraphRects: [], paperViewport: { x: 20, y: 600, width: 640, height: 480 },
+    readFrame: id => id === 'text' ? frame(40, 600, 180, 35) : null }))
+  try {
+    h.kernel.selectInstances(['text', 'group'])
+    const clipboard = data()
+    expect(h.commands.copyCourseClipboard(clipboard)).toBe(true)
+    expect(h.commands.pasteCourseClipboard(clipboard)).toBe(true)
+    await waitFor(() => expect(h.first.read().undoDepth).toBe(1))
+    const pasted = h.model().project, [body, group] = pasted.instances[surfaceId].childIds!.slice(2).map(id => pasted.instances[id])
+    expect(body).toMatchObject({ frame: frame(56, 713, 180, 35), flowPlacement: { space: 'paper', plane: 'overlay' } })
+    expect(group).toMatchObject({ frame: frame(116, 628), flowPlacement: { space: 'paper', plane: 'overlay' } })
+    expect(pasted.instances[group.childIds![0]].frame).toEqual(frame(12, 9))
+    expect(pasted.instances.text.flowPlacement).toBeUndefined()
+
+    h.commands.duplicateNode('text')
+    await waitFor(() => expect(h.first.read().undoDepth).toBe(2))
+    const duplicated = h.model().project
+    expect(duplicated.instances[duplicated.instances[surfaceId].childIds!.at(-1)!].flowPlacement).toBeUndefined()
+  } finally { detach(); h.stop() }
 })

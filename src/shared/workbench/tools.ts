@@ -100,7 +100,9 @@ export type ToolResult =
   | { kind: 'document-operation'; result: DocumentOperationResult; affected: readonly string[]; advisories?: readonly ToolAdvisory[];
       products?: { operationIndex: number; tool?: string; target: string; instanceId: string; name: string; role: string;
         contentOrigin?: 'provided' | 'blank' | 'default' | 'authoring-example';
-        container: import('../contracts/component-platform/project').ComponentContainer | null; commit: 'committed' }[] }
+        container: import('../contracts/component-platform/project').ComponentContainer | null; commit: 'committed' }[];
+      /** Named states created by this transaction. Targets belong to its run and page scope. */
+      states?: { operationIndex: number; surfaceId: string; pageTarget: string; stateId: string; title: string; target: string }[] }
   | { kind: 'read'; data: unknown; nextCursor?: string; images?: readonly ToolResultImage[] }
   | { kind: 'error'; code: string; message: string; data?: unknown }
 

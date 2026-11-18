@@ -9,6 +9,7 @@ import { SpatialLocationWorkspace } from './SpatialLocationWorkspace'
 import type { WorkspaceMediaDropHandler } from '../../lessonWorkspace/workspaceMediaDrop'
 import { projectWithBackgroundPreview } from '../../authoring/backgroundPreview'
 import { proEditorRailController } from '../proEditorRailController'
+import { insertNativeMediaDrop } from '../../app/useMediaImport'
 import type { ImportedImageAsset } from '../../project/assetManager'
 
 /** The original workspace consumes the active document's one World and canonical writer. */
@@ -80,11 +81,7 @@ export function SpatialWorkspaceConnector({ onDropWorkspaceMedia, onSelectImageA
     captureTarget={() => state().courseKernel.captureTarget(runtime.documentId)}
     onEdits={(edits, captured = state().courseKernel.captureTarget(runtime.documentId)) => state().courseKernel.editCaptured(state().courseKernel.capture(edits, captured))}
     onSelect={ids => runtime.selectInstances(ids, surface.id)}
-    onSelectCanvas={(ids,groupId,authorKey)=>{
-      state().courseBridge.selectInstances(runtime.documentId,ids,surface.id,groupId)
-      const spot=authorKey && ids.length===1 ? runtime.world.authorSpots().find(value=>value.instanceId===ids[0] && value.authorKey===authorKey) : undefined
-      if(spot)state().courseBridge.selectAuthorSpot(runtime.documentId,spot,surface.id)
-    }}
+    onSelectCanvas={(ids, groupId) => state().courseBridge.selectInstances(runtime.documentId, ids, surface.id, groupId)}
     onCamera={pose => state().setSpatialSessionCamera(pose, surface.id, runtime.documentId)}
     onActivateFrame={id => state().activateSpatialCameraFrame(surface.id, id)}
     onGraphSelect={selection => {
@@ -119,5 +116,7 @@ export function SpatialWorkspaceConnector({ onDropWorkspaceMedia, onSelectImageA
       commit: () => state().commitTextEdit(), cancel: () => state().cancelTextEdit(), undo: () => { safe(state().undo()) }, redo: () => { safe(state().redo()) }, report: message => state().setError(message) }}
     onPaste={() => { safe(state().pasteNodes()) }} onSelectAll={() => state().selectAllNodes()}
     onShowInstances={ids => { safe(state().updateNodes(ids.map(nodeId => ({ nodeId, patch: { visible: true } })))); runtime.selectInstances(ids, surface.id) }}
-    onSelectImageAsset={onSelectImageAsset} onDropWorkspaceMedia={onDropWorkspaceMedia} activation={source.activation} />
+    onSelectImageAsset={onSelectImageAsset} onDropWorkspaceMedia={onDropWorkspaceMedia} activation={source.activation}
+    onDropNativeMedia={(files, at, target) => safe(insertNativeMediaDrop(state().courseKernel, target, files, at)
+      .then(result => { if (result.issues.length) state().setError(result.issues.join('\n')) }))} />
 }

@@ -10,6 +10,8 @@ import { modelToolWireName } from '../../src/main/workbench/providers/OpenAIChat
 import type { ConversationRecord } from '../../src/shared/workbench/conversations'
 import type { ExecutionRunRecord } from '../../src/shared/workbench/execution'
 import type { ExecutionSendResult, ExecutionSubmissionRecord } from '../../src/shared/workbench/executionDesktop'
+import { closeDocumentFlow } from '../../src/main/workbench/documentCloseFlow'
+import { DelegationJobService } from '../../src/main/workbench/delegation/DelegationJobService'
 
 const directories: string[] = []
 afterEach(async () => {
@@ -32,7 +34,9 @@ async function fixture(fetch: typeof globalThis.fetch) {
   const connection = await settings.saveConnection({ apiKey: 'fixture', connection: { provider: 'fixture', protocol: 'openai-chat', baseURL: 'https://fixture.invalid/v1',
     accountId: 'account', authKind: 'api-key', billing: { kind: 'token-plan' }, capabilities: { tools: 'supported', stream: 'supported', vision: 'unknown', reasoning: 'unknown' } } })
   await settings.saveProfile({ roles: { conversation: { connectionId: connection.connection.id, model: 'fixture-model' }, vision: null, imageGenerate: null, imageEdit: null } })
-  const service = new ExecutionDesktopService({ directory: path.join(directory, 'desktop'), documents, settings, fetch, authorizeWorkspaceRoot: async root => ({ resolvedPath: root }) })
+  const delegation = new DelegationJobService({ directory: path.join(directory, 'jobs'), copyRootBase: path.join(directory, 'copies') })
+  const service = new ExecutionDesktopService({ directory: path.join(directory, 'desktop'), documents, settings, delegation, fetch,
+    authorizeWorkspaceRoot: async root => ({ resolvedPath: root }) })
   const opened = await service.operate({ type: 'workspace', root: null }) as { workspace: { workspaceId: string } }
   const conversation = await service.operate({ type: 'create-conversation', workspaceId: opened.workspace.workspaceId }) as ConversationRecord
   return { directory, documents, service, conversation }
@@ -44,6 +48,40 @@ async function waitUntil(read: () => Promise<boolean>) {
 }
 
 describe('durable execution submissions', () => {
+  it('retains a read-only document while its submit is preparing and still only queued', async () => {
+    const { service, documents, conversation, directory } = await fixture(async () => completed(1))
+    const file = path.join(directory, 'reference.md')
+    await fs.writeFile(file, '任务引用的原稿')
+    const document = await documents.open(file)
+    const identity = { workspaceId: conversation.workspaceId, conversationId: conversation.conversationId }
+    await service.operate({ type: 'pause-queue', ...identity })
+    try {
+      const originalCreate = service.submissions.create.bind(service.submissions)
+      let enterCreate!: () => void, continueCreate!: () => void
+      const entered = new Promise<void>(resolve => { enterCreate = resolve }), canCreate = new Promise<void>(resolve => { continueCreate = resolve })
+      vi.spyOn(service.submissions, 'create').mockImplementationOnce(async record => { enterCreate(); await canCreate; return originalCreate(record) })
+      const later = service.operate({ type: 'send', ...identity, submissionId: crypto.randomUUID(), expectedRevision: conversation.revision,
+        text: '处理引用', documents: [{ documentId: document.documentId, epoch: document.epoch, revision: document.revision, writable: [] }], permission: 'read-only',
+      }) as Promise<ExecutionSendResult>
+      await Promise.race([entered, later.then(() => { throw new Error('Submission returned before reaching the durable queue') })])
+      const refs = () => service.hasDocumentTaskReferences(document.documentId)
+      try {
+        expect(await closeDocumentFlow({ read: () => documents.registry.get(document.documentId).drainIdentity(), hasTaskReferences: refs,
+          prepareRenderer: async () => true, chooseDirty: async () => 'cancel', save: async () => null,
+          closeIfIdle: (snapshot, discard) => documents.closeIdleDocument(document.documentId, snapshot, discard, refs),
+        })).toBe(true)
+        documents.detachTab(document.documentId)
+        expect(documents.registry.get(document.documentId).readIdentity().epoch).toBe(document.epoch)
+      } finally { continueCreate() }
+      const queued = await later
+      expect(queued.submission.state).toBe('queued')
+      expect(refs()).toBe(true)
+      expect((await service.submissions.read(queued.submission.submissionId))?.start.documents)
+        .toMatchObject([{ documentId: document.documentId, epoch: document.epoch, writable: [] }])
+      await service.operate({ type: 'delete-submission', ...identity, submissionId: queued.submission.submissionId })
+      await waitUntil(async () => !documents.registry.has(document.documentId))
+    } finally { await service.shutdown() }
+  }, 15_000)
   it.each([undefined, 'workspace'] as const)('M07-T03 queries an attachment submission after lost ACK with %s permission then retries its frozen receipt without creating another task', async permission => {
     let calls = 0
     const payloads: unknown[] = []
@@ -85,7 +123,7 @@ describe('durable execution submissions', () => {
     const fetchMock = vi.fn((_: string | URL | Request, init?: RequestInit) => {
       calls += 1
       const body = JSON.parse(String(init?.body))
-      instructions.push(JSON.stringify(body.messages.filter((message: { role: string }) => message.role === 'user').at(-1)?.content))
+      instructions.push(JSON.stringify(body.messages.filter((message: { role: string }) => message.role === 'user').map((message: { content: unknown }) => message.content)))
       if (calls > 1) return Promise.resolve(completed(calls))
       return new Promise<Response>((resolve, reject) => {
         releaseFirst = () => resolve(new Response(`data: ${JSON.stringify({ id: 'old-operation', model: 'fixture-model', choices: [{ index: 0,
@@ -133,7 +171,9 @@ describe('durable execution submissions', () => {
     expect(documents.registry.get(document.documentId).read()).toMatchObject({ model: { source: '保持原文' }, revision: document.revision, undoDepth: 0 })
     expect(instructions).toHaveLength(3)
     expect(instructions[0]).toContain('原目标')
+    expect(instructions[0]).not.toContain('先停止，改按新范围继续')
     expect(instructions[1]).toContain('先停止，改按新范围继续')
+    expect(instructions[1]).not.toContain('稍后继续 A')
     expect(instructions[2]).toContain('稍后继续 A')
     expect(instructions.join('\n')).not.toContain('稍后继续 B')
     const next = await service.operate({ type: 'submission', workspaceId: conversation.workspaceId, conversationId: conversation.conversationId, submissionId: queuedA.submission.submissionId }) as ExecutionSubmissionRecord

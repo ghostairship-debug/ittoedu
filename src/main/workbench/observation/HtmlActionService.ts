@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { htmlActionToolSchemas, type HtmlActionToolName } from '../../../core/tools/HtmlActionTools'
-import type { ObservationImageResource, ObservationResult, ObservationViewport } from '../../../shared/workbench/toolPorts'
+import type { ActionReceiptFacts, ObservationImageResource, ObservationResult, ObservationViewport, PreviewQuickFacts } from '../../../shared/workbench/toolPorts'
 import type { HtmlPreviewAutomationContext } from '../htmlPreview/HtmlPreviewService'
 import { ObservationImageStore } from './ObservationImageStore'
 import type { HtmlActionCapture, HtmlActionDiagnostic, HtmlActionFramePort } from './HtmlActionDesktopPort'
@@ -10,6 +10,7 @@ import { frozenCandidateObservationBindingSchema, sameFrozenCandidateObservation
   type ViewObservationSnapshot } from '../../../shared/workbench/viewObservation'
 import { sameHtmlPreviewDocumentUrl, type HtmlPageElement, type HtmlPageState } from './HtmlActionPageScript'
 import { ObservationDeadline } from './observationDeadline'
+import { previewQuickFacts } from './previewQuickFacts'
 
 /** Bootstrap query bytes belong to the host transport, not the observed content report. */
 function reportUrl(value: string): string {
@@ -29,14 +30,7 @@ function assertViewport(requested?: ObservationViewport, actual?: ObservationVie
     throw new Error(`观察视口尚未达到请求尺寸 ${requested.width}×${requested.height}；实际 ${actual ? `${actual.width}×${actual.height}` : '未知'}，本次尺寸检查未完成`)
 }
 
-/** Facts about this invocation, kept independently from follow-up evidence. */
-export interface ActionReceiptFacts {
-  operationId?: string
-  dispatch: 'not_dispatched' | 'dispatched'
-  application: 'not_applied' | 'applied' | 'unknown'
-  goal: 'achieved' | 'mismatch' | 'unverified'
-  observation: 'not_requested' | 'complete' | 'failed'
-}
+export type { ActionReceiptFacts } from '../../../shared/workbench/toolPorts'
 
 export interface HtmlActionPreviewPort {
   automationContext(leaseId: string, loadId: string, revision: number): Promise<HtmlPreviewAutomationContext>
@@ -68,6 +62,7 @@ export interface HtmlActionObservation {
   structure: string[]
   diagnostics: string[]
   errors: HtmlActionDiagnostic[]
+  quickFacts?: PreviewQuickFacts
   elements: Array<Omit<HtmlPageElement, 'path' | 'fingerprint'> & { handle: string }>
   elementsPage?: { generation: number; query: string; offset: number; limit: number; total: number; nextCursor?: string }
   observationScope?: HtmlPageState['observationScope']
@@ -430,6 +425,8 @@ export class HtmlActionService {
       currentUrl: reportUrl(state.url),
       title: state.title, readyState: state.readyState, pageIndex: state.pageIndex, pageCount: state.pageCount,
       viewport: state.observationScope?.viewport ?? state.viewport,
+      quickFacts: previewQuickFacts({ readyState: state.readyState, issues: state.observationIssues,
+        runtimeDiagnostics: runtime?.runtimeDiagnostics, errors: session.errors }),
       structure: state.structure, diagnostics: state.diagnostics,
       errors: reportErrors(session.errors), elements, image, observationScope: state.observationScope && { ...state.observationScope,
         frames: state.observationScope.frames.map(frame => ({ ...frame, url: reportUrl(frame.url) })),
@@ -559,12 +556,20 @@ export class HtmlActionService {
       try {
         await this.assertCurrent(session)
         facts.dispatch = 'dispatched'; facts.application = 'unknown'
-        const result = await this.waitForRun(runId, () => this.options.frames.act(session.context, session.frameToken,
+        const result = await this.waitForRun(runId, signal => this.options.frames.act(session.context, session.frameToken,
           { ...input, path: target.path, fingerprint: target.fingerprint, ...(target.frameToken ? { frameToken: target.frameToken, frameProcessId: target.frameProcessId } : {}) },
-          () => !session.stopped && this.runs.get(runId) === session))
+          () => !session.stopped && this.runs.get(runId) === session, { signal, ...(session.kind === 'published' ? {
+            observedTarget: { locationId: session.identity.locationId, stateId: session.identity.stateId } } : {}) }))
         facts.application = result.applied ? 'applied' : 'not_applied'
-        if (!result.applied) throw new Error(result.reason === 'stale-element'
-          ? 'HTML 元素已变化，请重新观察' : `HTML 操作未应用：${result.reason ?? '未知原因'}`)
+        if (result.trustedInputDispatched !== undefined) facts.trustedInputDispatched = result.trustedInputDispatched
+        if (result.point) facts.hitPoint = result.point
+        if (result.rect) facts.targetRect = result.rect
+        if (!result.applied) {
+          if (result.reason) facts.reason = result.reason
+          if (result.blockedBy) facts.blockedBy = result.blockedBy
+          throw new Error(result.reason === 'stale-element'
+            ? 'HTML 元素已变化，请重新观察' : `HTML 操作未应用：${result.reason ?? '未知原因'}`)
+        }
         if (result.inputOutcome?.status === 'value-mismatch') {
           // The frame returned a terminal result with a measured value. This is
           // a failed input goal, not a lost action receipt. Keep the receipt so

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react'
 import type { ExecutionConnectionView, ExecutionProfile, ExecutionRole, ExecutionRoleSelection, ExecutionSettingsView } from '../../shared/workbench/executionSettings'
 import { DEFAULT_NATIVE_CONCURRENCY_LIMIT, MAX_NATIVE_CONCURRENCY_LIMIT, executionRoles } from '../../shared/workbench/executionSettings'
 import { executionNativeConcurrencySchema, executionSettingsConnectionSchema, executionSettingsRolesSchema, type DiscoveredModels, type DiscoveredReasoningEffort, type ExecutionSettingsAPI, type SaveExecutionConnectionDesktop } from '../../shared/workbench/executionSettingsDesktop'
@@ -13,7 +13,7 @@ import { SearchSettingsSection } from './SearchSettingsSection'
 import { SpeechSettingsSection } from './SpeechSettingsSection'
 import { PixabaySettingsSection } from './PixabaySettingsSection'
 import { modelCapabilityIdentity, modelCapabilityRecord, modelCapabilitySelection, type ProbedModelCapability } from '../../shared/workbench/modelCapabilities'
-import { CHATGPT_IMAGE_MODEL_PREFERENCES, DEFAULT_CHATGPT_IMAGE_MODEL, openAIImagesEndpoint, supportsChatGPTOAuthImages, supportsOpenAIImages } from '../../shared/workbench/images'
+import { CHATGPT_IMAGE_MODEL_PREFERENCES, DEFAULT_CHATGPT_IMAGE_EDIT_MODEL, DEFAULT_CHATGPT_IMAGE_MODEL, openAIImagesEndpoint, supportsChatGPTOAuthImages, supportsOpenAIImages } from '../../shared/workbench/images'
 
 export interface ExecutionSettingsPanelProps {
   open: boolean
@@ -23,7 +23,7 @@ export interface ExecutionSettingsPanelProps {
   onSaved?(settings: ExecutionSettingsView): void
 }
 type ConnectionDraft = SaveExecutionConnectionDesktop['connection']
-type RoleDraft = { connectionId: string; model: string; parameters: string; capabilityModel: string }
+type RoleDraft = { connectionId: string; model: string; parameters: string; capabilityModel: string; followOAuthDefault: boolean }
 const knowledgeKey = (entry: ModelKnowledgeEntry) => entry.provider ? `${entry.provider}/${entry.id}` : entry.id
 const effortLabels: Record<DiscoveredReasoningEffort, string> = { none: '关闭', minimal: '极低', low: '低', medium: '中', high: '高', xhigh: '极高', max: '最高' }
 const blankConnection = (): ConnectionDraft => ({ provider: '', protocol: 'openai-chat', imageProtocol: null, baseURL: '', accountId: '', authKind: 'api-key', billing: { kind: 'unknown' } })
@@ -50,7 +50,8 @@ const roleDrafts = (profile?: ExecutionProfile): Record<ExecutionRole, RoleDraft
   const selection = profile?.roles[role]
   const parameters = { ...selection?.parameters }
   return [role, { connectionId: selection?.connectionId ?? '', model: selection?.model ?? '',
-    parameters: JSON.stringify(parameters, null, 2), capabilityModel: selection?.capabilityModel ?? '' }]
+    parameters: JSON.stringify(parameters, null, 2), capabilityModel: selection?.capabilityModel ?? '',
+    followOAuthDefault: selection?.followOAuthDefault === true }]
 })) as Record<ExecutionRole, RoleDraft>
 const matchesSavedRole = (draft: RoleDraft, saved: NonNullable<ExecutionProfile['roles'][ExecutionRole]>, connection: ExecutionConnectionView): boolean => {
   if (draft.connectionId !== saved.connectionId || draft.model !== saved.model || draft.capabilityModel !== (saved.capabilityModel ?? '')) return false
@@ -103,6 +104,17 @@ export function ExecutionSettingsPanel({ open, entry = 'default', onClose, api: 
   const loginRef = useRef('')
   const liveDrafts = useRef({ roles, profile: settings?.profile, imageConnectionId, imageModel })
   liveDrafts.current = { roles, profile: settings?.profile, imageConnectionId, imageModel }
+  const mergeLatestProfile = useCallback((value: ExecutionSettingsView) => {
+    const local = liveDrafts.current, baseline = roleDrafts(local.profile), recommended = roleDrafts(value.profile)
+    for (const role of executionRoles) if (JSON.stringify(local.roles[role]) !== JSON.stringify(baseline[role]))
+      recommended[role] = local.roles[role]
+    setSettings(value); setRoles(recommended); setProfileRevision(value.profile.revision)
+    const image = value.profile.roles.imageGenerate, previousImage = local.profile?.roles.imageGenerate
+    if (image && local.imageConnectionId === (previousImage?.connectionId ?? '') && local.imageModel === (previousImage?.model ?? '')) {
+      setImageConnectionId(image.connectionId); setImageModel(image.model)
+    }
+    onSaved?.(value)
+  }, [onSaved])
   const selected = settings?.connections.find(entry => entry.connection.id === selectedId)
   const hasConnectionChanges = Boolean(selected && (apiKey || selected.connection.provider !== connection.provider
     || selected.connection.baseURL !== connection.baseURL || selected.connection.accountId !== connection.accountId
@@ -160,15 +172,7 @@ export function ExecutionSettingsPanel({ open, entry = 'default', onClose, api: 
         if (result.status === 'pending') { timer = setTimeout(() => { void poll() }, 1000); return }
         if (result.status === 'connected') {
           const value = await api.read(); if (!active) return
-          const local = liveDrafts.current, baseline = roleDrafts(local.profile), recommended = roleDrafts(value.profile)
-          for (const role of executionRoles) if (JSON.stringify(local.roles[role]) !== JSON.stringify(baseline[role]))
-            recommended[role] = local.roles[role]
-          setSettings(value); setRoles(recommended); setProfileRevision(value.profile.revision)
-          const image = value.profile.roles.imageGenerate, previousImage = local.profile?.roles.imageGenerate
-          if (image && local.imageConnectionId === (previousImage?.connectionId ?? '') && local.imageModel === (previousImage?.model ?? '')) {
-            setImageConnectionId(image.connectionId); setImageModel(image.model)
-          }
-          onSaved?.(value); choose(result.connection)
+          mergeLatestProfile(value); choose(result.connection)
           if (result.modelDirectoryError) setError(`ChatGPT 已登录。${result.modelDirectoryError}`)
           setStatus(result.modelDirectoryError ? '账号已登录，模型目录读取失败，可重试目录。'
             : 'ChatGPT 已登录，未配置的模型角色已按推荐设置；已有配置保留。图片默认使用 GPT Image，实际权限以执行结果为准。')
@@ -179,27 +183,40 @@ export function ExecutionSettingsPanel({ open, entry = 'default', onClose, api: 
     }
     timer = setTimeout(() => { void poll() }, 500)
     return () => { active = false; clearTimeout(timer) }
-  }, [open, api, loginId])
+  }, [open, api, loginId, mergeLatestProfile])
+  const acceptCatalog = useCallback(async (target: ExecutionConnectionView, result: DiscoveredModels, ticket: number) => {
+    if (generation.current !== ticket) return
+    const key = catalogKey(target)
+    setCatalogs(value => ({ ...value, [key]: result }))
+    setCatalogErrors(value => { const next = { ...value }; delete next[key]; return next })
+    if (target.connection.auth.kind === 'oauth' && result.source === 'live') {
+      const latest = await api?.read().catch(() => null)
+      if (latest && generation.current === ticket && latest.profile.revision > (liveDrafts.current.profile?.revision ?? -1))
+        mergeLatestProfile(latest)
+    }
+  }, [api, mergeLatestProfile])
   useEffect(() => {
     if (!open || !api || !settings) return
     const ticket = generation.current
     const ids = new Set([...executionRoles.map(role => roles[role].connectionId), imageConnectionId].filter(Boolean))
-    for (const id of ids) {
-      const entry = settings.connections.find(item => item.connection.id === id)
-      if (!entry?.hasCredential || entry.revoked) continue
-      const key = catalogKey(entry)
-      if (catalogs[key] || catalogRequested.current.has(key)) continue
-      catalogRequested.current.add(key)
-      void api.discoverModels(entry.connection.id, entry.connection.revision).then(result => {
-        if (generation.current !== ticket) return
-        setCatalogs(value => ({ ...value, [key]: result }))
-        setCatalogErrors(value => { const next = { ...value }; delete next[key]; return next })
-      }).catch(failure => {
-        if (generation.current === ticket) setCatalogErrors(value => ({ ...value, [key]: failure instanceof Error ? failure.message : '模型目录暂不可用，请重试。' }))
-      })
+    const refresh = () => {
+      for (const id of ids) {
+        const target = settings.connections.find(item => item.connection.id === id)
+        if (!target?.hasCredential || target.revoked) continue
+        const key = catalogKey(target)
+        if (catalogRequested.current.has(key)) continue
+        catalogRequested.current.add(key)
+        void api.discoverModels(target.connection.id, target.connection.revision, 'auto')
+          .then(result => acceptCatalog(target, result, ticket)).catch(failure => {
+            if (generation.current === ticket) setCatalogErrors(value => ({ ...value, [key]: failure instanceof Error ? failure.message : '模型目录暂不可用，请重试。' }))
+          }).finally(() => { if (generation.current === ticket) catalogRequested.current.delete(key) })
+      }
     }
+    refresh()
+    window.addEventListener('focus', refresh)
+    return () => window.removeEventListener('focus', refresh)
   }, [open, api, settings, roles.conversation.connectionId, roles.vision.connectionId,
-    roles.imageGenerate.connectionId, roles.imageEdit.connectionId, roles.compression.connectionId, imageConnectionId, catalogs])
+    roles.imageGenerate.connectionId, roles.imageEdit.connectionId, roles.compression.connectionId, imageConnectionId, acceptCatalog])
   if (!open) return null
 
   const close = () => { if (!busy) { setApiKey(''); onClose() } }
@@ -251,6 +268,7 @@ export function ExecutionSettingsPanel({ open, entry = 'default', onClose, api: 
         if (Object.keys(parameters).length) throw new Error(`${roleLabels[role]}当前不支持角色级模型参数；请清空为 {} 后保存。图片输出参数由每次图片请求单独指定，不会静默忽略。`)
       }
       return [role, { connectionId: draft.connectionId, model: draft.model, parameters,
+        ...(draft.followOAuthDefault ? { followOAuthDefault: true } : {}),
         ...(draft.capabilityModel ? { capabilityModel: draft.capabilityModel } : {}) }]
     }))
     let parsed: ReturnType<typeof executionSettingsRolesSchema.parse>
@@ -269,10 +287,10 @@ export function ExecutionSettingsPanel({ open, entry = 'default', onClose, api: 
     setStatus('子任务并发上限已保存，新任务生效；正在运行的任务保持原配置。')
   })
   const readCatalog = async (target: ExecutionConnectionView, showList = false) => {
+    const ticket = generation.current
     const result = await api!.discoverModels(target.connection.id, target.connection.revision)
-    setCatalogs(value => ({ ...value, [catalogKey(target)]: result }))
-    setCatalogErrors(value => { const next = { ...value }; delete next[catalogKey(target)]; return next })
-    catalogRequested.current.add(catalogKey(target))
+    await acceptCatalog(target, result, ticket)
+    if (generation.current !== ticket) return
     if (showList) setModels(result.models.map(model => model.id))
     setStatus(`已读取 ${result.models.length} 个模型名称；工具、视觉和图片能力仍需实际验证。`)
   }
@@ -357,11 +375,12 @@ export function ExecutionSettingsPanel({ open, entry = 'default', onClose, api: 
     try {
       const current: unknown = JSON.parse(roles[role].parameters)
       if (!current || typeof current !== 'object' || Array.isArray(current)) throw new Error()
-      patchRole(role, { capabilityModel, parameters: clearManagedParameters(roles[role].parameters, { ...roles[role], capabilityModel }) })
-    } catch { patchRole(role, { capabilityModel }) }
+      patchRole(role, { capabilityModel, followOAuthDefault: false, parameters: clearManagedParameters(roles[role].parameters, { ...roles[role], capabilityModel }) })
+    } catch { patchRole(role, { capabilityModel, followOAuthDefault: false }) }
   }
   const chooseRoleConnection = (role: ExecutionRole, connectionId: string) => {
     setRoles(value => ({ ...value, [role]: { ...value[role], connectionId,
+      followOAuthDefault: value[role].connectionId === connectionId && value[role].followOAuthDefault,
       model: value[role].connectionId === connectionId ? value[role].model : '',
       capabilityModel: value[role].connectionId === connectionId ? value[role].capabilityModel : '',
       parameters: value[role].connectionId === connectionId ? value[role].parameters : clearManagedParameters(value[role].parameters, { connectionId, model: '', capabilityModel: '' }) } }))
@@ -375,7 +394,7 @@ export function ExecutionSettingsPanel({ open, entry = 'default', onClose, api: 
       return JSON.stringify(connection ? normalizeModelOutputParameters(resolveModelProtocol(connection, target.capabilityModel || target.model), parameters) : parameters, null, 2)
     } catch { return value }
   }
-  const chooseRoleModel = (role: ExecutionRole, model: string) => patchRole(role, { model, capabilityModel: '',
+  const chooseRoleModel = (role: ExecutionRole, model: string) => patchRole(role, { model, capabilityModel: '', followOAuthDefault: false,
     parameters: clearManagedParameters(roles[role].parameters, { ...roles[role], model, capabilityModel: '' }) })
   const imageConnections = settings?.connections.filter(item => isImageConnection(item) && !item.revoked) ?? []
   const oauthImageConnections = imageConnections.filter(isOAuthImageConnection)
@@ -407,7 +426,8 @@ export function ExecutionSettingsPanel({ open, entry = 'default', onClose, api: 
         const selection = preset[role][0]!
         if (current[role].connectionId || current[role].model) continue
         next[role] = { connectionId: selection.connectionId, model: selection.model,
-          parameters: JSON.stringify(selection.parameters ?? {}, null, 2), capabilityModel: selection.capabilityModel ?? '' }
+          parameters: JSON.stringify(selection.parameters ?? {}, null, 2), capabilityModel: selection.capabilityModel ?? '',
+          followOAuthDefault: false }
       }
       return next
     })
@@ -454,6 +474,10 @@ export function ExecutionSettingsPanel({ open, entry = 'default', onClose, api: 
             .map(model => <option key={model} value={model}>{model}</option>)}
         </select></label>
       </div>
+      {chosen && isOAuthImageConnection(chosen) && (role === 'conversation' || imageRole) && <label>
+        <input type="checkbox" checked={roles[role].followOAuthDefault} disabled={!roles[role].model}
+          onChange={event => patchRole(role, event.target.checked ? { followOAuthDefault: true, capabilityModel: '' } : { followOAuthDefault: false })} /> 跟随授权默认模型
+      </label>}
       {imageRole && chosen && isApiImageConnection(chosen) && <label style={field}>自定义{modelLabel}<input aria-label={`自定义${modelLabel}`} value={roles[role].model}
         onChange={event => patchRole(role, { model: event.target.value })} placeholder="供应商实际支持的 Images 模型 ID" /></label>}
       {chosen && <div style={{ display: 'grid', gap: 6, marginTop: 6 }}>
@@ -563,7 +587,7 @@ export function ExecutionSettingsPanel({ open, entry = 'default', onClose, api: 
         </select></label>
         <label style={field}>图片模型<select aria-label="图片模型" value={imageChoices.includes(imageModel) ? imageModel : ''} disabled={!chosenImageConnection?.hasCredential} onChange={event => { setImageModel(event.target.value); setConfirmImageUnification(false) }}>
           <option value="">未选择</option>
-          {imageChoices.map(model => <option key={model} value={model}>{model}{isOAuthImageProjectCandidate(chosenImageConnection, model) ? model === DEFAULT_CHATGPT_IMAGE_MODEL ? '（推荐：快速生图）' : model === 'gpt-image-2.5-sunburst' ? '（精确编辑）' : '' : imageCatalog?.models.some(item => item.id === model) ? '（目录列出，图片能力待验证）' : '（已存配置）'}</option>)}
+          {imageChoices.map(model => <option key={model} value={model}>{model}{isOAuthImageProjectCandidate(chosenImageConnection, model) ? model === DEFAULT_CHATGPT_IMAGE_MODEL ? '（推荐：快速生图）' : model === DEFAULT_CHATGPT_IMAGE_EDIT_MODEL ? '（精确编辑）' : '' : imageCatalog?.models.some(item => item.id === model) ? '（目录列出，图片能力待验证）' : '（已存配置）'}</option>)}
         </select></label>
         {chosenImageConnection && isApiImageConnection(chosenImageConnection) && <label style={field}>自定义图片模型 ID<input aria-label="自定义图片模型 ID" value={imageModel} onChange={event => { setImageModel(event.target.value); setConfirmImageUnification(false) }} placeholder="供应商实际支持的 Images 模型 ID" /></label>}
         {imageCatalogError && <div style={{ display: 'grid', gap: 6 }}><small role="alert">{imageCatalogError}</small>

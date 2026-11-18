@@ -8,7 +8,7 @@ import { workbenchServiceRegistration, workbenchServiceSchemas } from './Workben
 import { materialToolRegistration } from './MaterialTools'
 import { hostArtifactSaveRegistration, hostArtifactSaveSchema } from './HostArtifactTools'
 import { htmlActionToolRegistration } from './HtmlActionTools'
-import { viewActionToolRegistration } from './ViewActionTools'
+import { executeViewCheck, viewActionToolRegistration, viewCheckRegistration, type ViewActionToolName } from './ViewActionTools'
 import { pptxImportRegistration } from './CourseImportTools'
 import { officeToolRegistration } from './ToolCatalog'
 import type { HostImageInput, PrepareImageResourcePort } from './imageResource'
@@ -27,7 +27,7 @@ import type { DocumentSaveExpectedDocument } from '../../shared/workbench/docume
 import { DocumentRegistry } from '../documents/DocumentRegistry'
 import { documentDigest } from '../documents/documentDigest'
 import { batchInputSchema, batchInputSchemaFor, canonicalToolRegistration, describeToolFamily, describeTools, familyOfTool, gatewayToolRegistration, mutationCallSchema, mutationNamesIn, selectRunToolNames, toolCatalog, toolEffectTargets, toolFamilies, toolRegistration, visibleRunToolNames, type BatchMutationCall, type InitialToolProfile, type RunToolScope, type ToolFamily } from './ToolCatalog'
-import { viewObserveInputSchema, observationViewportSchema, observationSnapshotMatches } from '../../shared/workbench/viewObservation'
+import { viewObserveInputSchema, observationEntryState, observationViewportSchema, observationSnapshotMatches } from '../../shared/workbench/viewObservation'
 import { childTargets, containsTarget, courseAuthorFieldReadPaths, replaceCourseAuthorField, courseInstanceContext, courseInstanceScopeId, instanceWithinScope, courseInstanceTextTarget, mapMarkdownRange, readTarget, readSemanticTarget, targetFootprint, replaceCourseInstanceText, readCourseInstanceText, sliceCourseInstanceText, isCourseInstanceRange, readEditableTargetContent, editableReplacementFormat, recoverEditableTargetAfterReplacement, prepareHtmlAuthorFieldEdit, mapHtmlAuthorFieldTarget, planTextSelectionReplacement, mapExternalCourseTextTarget } from './ToolTargets'
 import { courseInstancePropertyEdits, courseInstanceConversionEdits, courseInstanceDataAppearancePlan, readCourseInstanceAppearance } from './courseInstanceEdits'
 import { formatCourseInstanceText } from './ToolTargets'
@@ -72,7 +72,7 @@ import { documentReplacementEdits } from '../../shared/document/textInteraction'
 import { projectFileRegistration } from './ProjectFileTools'
 import { skillReadInputSchema, skillReadTool } from './SkillTools'
 import { familyCapabilityProfile, projectTaskToolDefinition, toolCapabilityProfile } from './ToolCatalog'
-import { profileSkillNames, skillCapabilityProfile, taskCapabilitySelectionSchema, taskSkillVisible, type TaskCapabilitySelection } from '../../shared/workbench/taskCapabilities'
+import { profileSkillNames, selectedTaskSkill, skillCapabilityProfile, taskCapabilitySelectionSchema, taskSkillVisible, type TaskCapabilitySelection } from '../../shared/workbench/taskCapabilities'
 import { ComponentProjectFileCoordinator, componentProjectSettings, componentProjectFileSchemas, componentProjectFiles, prepareComponentProjectFileSource, componentProjectSurfaceId, componentFileContentSource, canonicalComponentFileEdits, type ComponentProjectSnapshot, type ComponentProjectFileInput, type ComponentProjectFile, type ComponentProjectFileScope } from '../projectFiles/componentPlatform'
 import type { ContentApplyRequest, ContentApplyResult, ContentApplySource, ContentApplyIntent, ContentApplyDiagnostic, ContentApplyPlan, ContentApplyPlanOptions } from '../contentApply/planning/types'
 import { readHtmlAuthoringRecords } from '../../shared/html/htmlAuthoringRecords'
@@ -81,6 +81,8 @@ import type { SpatialViewportCapture } from '../../shared/workbench/spatialViewp
 import { courseInteractionRuleReference, type CourseAuthoringReference } from '../course/courseAuthoringReferences'
 import type { ComponentProjectFileBatchItem } from '../projectFiles/componentPlatform/coordinator'
 import { UnfulfilledNativeDeclarationError } from '../contentApply/planning/UnfulfilledNativeDeclarationError'
+import { planCreationSceneLinks, type CreationLinkOperation } from './creationSceneLinks'
+import type { CreationSceneLink } from '../../shared/workbench/creationWorkflow'
 import { formalCreationScopeChanged } from './creationReviewScope'
 
 interface Run {
@@ -211,7 +213,7 @@ export class DocumentToolGateway implements ToolGateway {
   private readonly images = new Map<string, { runId: string; documentId: string; epoch: string; asset: ImageAssetResource; source?: AssetSource }>()
   private readonly imageApplications = new Map<string, ImageApplicationCapture>()
   private readonly runs = new Map<string, Run>()
-  private readonly startingRuns = new Map<string, string | undefined>()
+  private readonly startingRuns = new Map<string, { parent?: string; documents: ReadonlySet<string> }>()
   private readonly revokedRuns = new Set<string>()
   private readonly operationLeases = new Map<string, { runId: string; leases: ReadonlyMap<string, string>; generations: ReadonlyMap<string, number> }>()
   private readonly writeTaskBarriers = new Map<string, number>()
@@ -276,6 +278,10 @@ export class DocumentToolGateway implements ToolGateway {
     })
     this.componentProjectFiles = new ComponentProjectFileCoordinator({
       document: (runId, selector, access) => this.componentProjectDocument(runId, selector, access, true),
+      committedRevision: (basis, revision) => {
+        const snapshot = this.registry.get(basis.documentId).readRevision(revision)
+        return snapshot?.epoch === basis.epoch && snapshot.model.kind === 'course-v10' ? snapshot as ComponentProjectSnapshot : undefined
+      },
       currentTarget: runId => this.run(runId).contentTarget,
       rebaseTarget: (runId, context) => this.rebaseTaskTargetContext(runId, context),
       scope: (runId, selector, snapshot) => this.componentProjectScope(runId, selector, snapshot),
@@ -645,18 +651,19 @@ export class DocumentToolGateway implements ToolGateway {
     this.catalogChanged(runId)
   }
 
-  /** Read only explicitly selected roots through the same owner as skills.read. */
-  async prepareTaskSkills(runId: string, signal?: AbortSignal): Promise<Array<{ skill: string; result: ToolResult }>> {
-    const run = this.run(runId), context: Array<{ skill: string; result: ToolResult }> = []
+  /** Read only explicitly selected files through the same owner as skills.read. */
+  async prepareTaskSkills(runId: string, signal?: AbortSignal): Promise<Array<{ skill: string; path?: string; result: ToolResult }>> {
+    const run = this.run(runId), context: Array<{ skill: string; path?: string; result: ToolResult }> = []
     if (run.grant.frozenReview) return context
-    for (const skill of new Set(run.taskCapabilities?.skills ?? [])) {
+    for (const selector of new Set(run.taskCapabilities?.skills ?? [])) {
+      const { skill, path } = selectedTaskSkill(selector)
       signal?.throwIfAborted()
       if (run.stopped) throw new ToolError('run-stopped', '任务已停止；未装配 Skill 正文')
       let result: ToolResult
       try {
         // The existing per-file page limit bounds unusually large user Skills.
         // Keep the owner's version/cursor and explicit truncation, never follow links.
-        result = await this.readSkill(runId, { skill, path: 'SKILL.md', offset: 0, limit: 64_000 }, signal)
+        result = await this.readSkill(runId, { skill, path, offset: 0, limit: 64_000 }, signal)
       } catch (error) {
         signal?.throwIfAborted()
         if (run.stopped) throw error
@@ -664,7 +671,7 @@ export class DocumentToolGateway implements ToolGateway {
           ? (error as { code: string }).code : 'skill-read-failed',
           message: error instanceof Error ? error.message : '指定 Skill 正文未能读取' }
       }
-      context.push({ skill, result })
+      context.push({ skill, ...(path !== 'SKILL.md' ? { path } : {}), result })
     }
     return context
   }
@@ -734,7 +741,7 @@ export class DocumentToolGateway implements ToolGateway {
   private async buildRunCatalog(runId: string, run: Run): Promise<NonNullable<Run['advertised']>> {
     if (run.grant.frozenReview) {
       const support = this.hostTools.supportContext()
-      const names = ['view.click', 'view.input', 'view.observe'].filter(name =>
+      const names = ['view.check', 'view.click', 'view.input', 'view.observe'].filter(name =>
         toolCatalog.find(tool => tool.name === name)?.supports(support))
       return { definitions: describeTools(names).map(tool => tool.name === 'view.observe' ? { ...tool,
         description: '观察此冻结候选的真实画面与可操作元素。使用任务给定的 scope path；只有一个范围时可省略。viewport 或 clip 可用于定向观察，不切换用户的活动页面。',
@@ -902,7 +909,9 @@ export class DocumentToolGateway implements ToolGateway {
   async beginRun(input: ToolRunGrant): Promise<void> {
     if (!input.runId || this.runs.has(input.runId) || this.startingRuns.has(input.runId)) throw new Error('任务编号已存在或无效')
     if (this.revokedRuns.has(input.runId)) throw new ToolError('run-stopped', '任务已停止，未发布新写权限')
-    this.startingRuns.set(input.runId, input.delegatedBy?.runId)
+    if (input.documents.some(doc => this.registry.isClosing(doc.documentId)))
+      throw new ToolError('document-closing', '文档正在释放，请重新打开后继续')
+    this.startingRuns.set(input.runId, { parent: input.delegatedBy?.runId, documents: new Set(input.documents.map(doc => doc.documentId)) })
     let preparedRun: Run | undefined, hostAttempted = false
     try {
       const grant = structuredClone(input)
@@ -994,9 +1003,13 @@ export class DocumentToolGateway implements ToolGateway {
   async attachRunDocument(runId: string, documentId: string, writable: boolean, currentCourse?: 'select' | 'initialize'): Promise<boolean> {
     const run = this.run(runId)
     if (run.stopped) throw new ToolError('run-stopped', '任务已停止')
+    if (this.registry.isClosing(documentId) && !run.epochs.has(documentId))
+      throw new ToolError('document-closing', '文档正在释放，请重新打开后继续')
     const generation = this.writeTaskGenerations.get(documentId) ?? 0
     const snapshot = await this.registry.get(documentId).drain()
     if (run.stopped) throw new ToolError('run-stopped', '任务已停止')
+    if (this.registry.isClosing(documentId) && !run.epochs.has(documentId))
+      throw new ToolError('document-closing', '文档正在释放，请重新打开后继续')
     const targets = writable ? [{ kind: 'document' as const }] : []
     this.assertWriteTasksAllowed({ ...run.grant, documents: [{ documentId, writable: targets }] }, new Map([[documentId, generation]]))
     const selectDocument = () => {
@@ -1033,7 +1046,7 @@ export class DocumentToolGateway implements ToolGateway {
 
   /** A successful file/open producer supplies facts; all consumers continue the same captured target here. */
   async completeOpenedDocument(runId: string, opened: { documentId: string; writable: boolean },
-    options: { selection?: 'select' | 'initialize' | 'preserve'; sourcePreviewChars?: number } = {}) {
+    options: { selection?: 'select' | 'initialize' | 'preserve'; sourcePreviewChars?: number; includeCourseSurfaces?: boolean } = {}) {
     const writable = await this.attachRunDocument(runId, opened.documentId, opened.writable,
       options.selection === 'preserve' ? undefined : options.selection ?? 'select')
     await this.options.prepareInput?.(opened.documentId)
@@ -1047,8 +1060,11 @@ export class DocumentToolGateway implements ToolGateway {
       ...(preview.nextCursor ? { nextCursor: preview.nextCursor } : {}),
       ...(writable ? { writableTarget: this.capture(runId, snapshot,
         { kind: 'markdown-range', from: 0, to: preview.total }, true) } : {}) } : undefined
+    const surfaces = options.includeCourseSurfaces && snapshot.model.kind === 'course-v10'
+      ? this.componentProjectFiles.createdSurfaceReceipts(runId, snapshot as ComponentProjectSnapshot) : undefined
     return { documentId: snapshot.documentId, kind: snapshot.model.kind, revision: snapshot.revision, target, writable,
-      ...(source ? { source } : {}) }
+      ...(source ? { source } : {}), ...(surfaces ? { course: { surfaceCount: surfaces.length, surfaces,
+        note: '已有页面的 path 可供 project.apply，target 可供原生页面和状态工具直接接续。' } } : {}) }
   }
 
   /** Recovery registers receipt-query identity only. It cannot renew old target authority. */
@@ -1236,7 +1252,9 @@ export class DocumentToolGateway implements ToolGateway {
   async effectTargets(runId: string, call: ModelToolCall): Promise<Array<{ documentId: string; target: ToolTarget; epoch?: string }> | undefined> {
     // Preview input is an effect in an isolated runtime, never a formal writer lease.
     if (this.run(runId).grant.frozenReview) return undefined
-    if (['view.click', 'view.input', 'html.click', 'html.input'].includes(call.name)) {
+    const checkTarget = call.name === 'view.check' && call.input && typeof call.input === 'object'
+      && ('target' in call.input || 'path' in call.input)
+    if (!checkTarget && ['view.check', 'view.click', 'view.input', 'html.click', 'html.input'].includes(call.name)) {
       const run = this.run(runId)
       if (run.currentHtmlDocumentId && run.currentObservationCarrier === 'html') {
         const identity = this.registry.get(run.currentHtmlDocumentId).readIdentity()
@@ -1409,7 +1427,9 @@ export class DocumentToolGateway implements ToolGateway {
     const run = this.runs.get(runId), delegated = run?.grant.delegatedDocument
     if (!run || !delegated) return false
     try {
-      const preview = call.name === 'view.click' || call.name === 'view.input'
+      const startingTarget = call.name === 'view.check' && call.input && typeof call.input === 'object'
+        && ('target' in call.input || 'path' in call.input)
+      const preview = call.name === 'view.click' || call.name === 'view.input' || call.name === 'view.check'
       if (!preview) {
         const registration = toolRegistration(call.name)
         const effect = typeof registration?.effect === 'function' ? registration.effect(call.input) : registration?.effect
@@ -1419,7 +1439,7 @@ export class DocumentToolGateway implements ToolGateway {
       const snapshot = this.registry.get(delegated.documentId).read()
       this.authorizeDocument(run, snapshot)
       let targets = effects
-      if (preview) {
+      if (preview && !startingTarget) {
         if (run.currentHtmlDocumentId && run.currentObservationCarrier === 'html') return false
         const identity = this.hostTools.viewActionIdentity(runId)
         if (!identity || identity.documentId !== snapshot.documentId || identity.epoch !== snapshot.epoch
@@ -1445,6 +1465,32 @@ export class DocumentToolGateway implements ToolGateway {
       || identity.revision !== scope.snapshot.revision || identity.locationId !== scope.locationId
       || scope.stateId !== undefined && (identity.stateId ?? null) !== scope.stateId)
       throw new ToolError('observation-stale', '当前预览不是本检查范围的原候选；请重新观察明确范围，旧句柄不能跨候选使用')
+  }
+
+  private async invokeViewAction(runId: string, operationId: string, name: ViewActionToolName, input: unknown,
+    authorityOperationId = operationId): Promise<ToolResult> {
+    const run = this.run(runId)
+    if (run.stopped) throw new ToolError('run-stopped', '任务已停止')
+    if (run.currentHtmlDocumentId && run.currentObservationCarrier === 'html') {
+      const snapshot = await this.registry.get(run.currentHtmlDocumentId).drain()
+      this.authorizeDocument(run, snapshot)
+      return this.hostTools.executeHtmlAction(runId, snapshot, { name: name === 'view.click' ? 'html.click' : 'html.input', input, operationId })
+    }
+    const identity = this.hostTools.viewActionIdentity(runId)
+    if (!identity) throw new ToolError('observation-required', '请先观察当前课件页面，再操作返回的元素句柄')
+    if (run.grant.frozenReview) {
+      this.assertFrozenReviewAction(runId, identity)
+      return this.hostTools.executeViewAction(runId, operationId, name, input)
+    }
+    const snapshot = await this.registry.get(identity.documentId).drain()
+    this.authorizeDocument(run, snapshot)
+    if (snapshot.epoch !== identity.epoch || snapshot.revision !== identity.revision || snapshot.model.kind !== 'course-v10'
+      || !snapshot.model.project.rootIds.includes(identity.locationId) && !snapshot.model.project.instances[identity.locationId]?.container)
+      throw new ToolError('observation-stale', '课件版本或页面已变化，请重新观察后操作')
+    // Recheck current authority for every step, including after preview navigation.
+    const permission = this.checkNativeDocumentAction(runId, authorityOperationId, { name, input })
+    if (permission instanceof ToolError) throw permission
+    return this.hostTools.executeViewAction(runId, operationId, name, input)
   }
 
   /** Host-only admitted bytes port. The model receives only the resulting run/document-bound resource handle. */
@@ -1559,6 +1605,13 @@ export class DocumentToolGateway implements ToolGateway {
       && run.grant.documents.some(document => document.documentId === documentId)).map(([id]) => id)
   }
 
+  hasDocumentRunReference(documentId: string): boolean {
+    for (const run of this.startingRuns.values()) if (run.documents.has(documentId)) return true
+    // A stopped run retains epochs until its accepted Session operations settle.
+    for (const run of this.runs.values()) if (run.epochs.has(documentId)) return true
+    return false
+  }
+
   writableRunIdsForDocument(documentId: string): string[] {
     return [...this.runs].filter(([, run]) => !run.stopped
       && run.grant.documents.some(document => document.documentId === documentId && (run.authorizedTargets.get(documentId)?.length ?? 0) > 0)).map(([id]) => id)
@@ -1586,7 +1639,7 @@ export class DocumentToolGateway implements ToolGateway {
     while (changed) {
       changed = false
       for (const [id, run] of this.runs) if (run.grant.delegatedBy && ids.has(run.grant.delegatedBy.runId) && !ids.has(id)) { ids.add(id); changed = true }
-      for (const [id, parent] of this.startingRuns) if (parent && ids.has(parent) && !ids.has(id)) { ids.add(id); changed = true }
+      for (const [id, { parent }] of this.startingRuns) if (parent && ids.has(parent) && !ids.has(id)) { ids.add(id); changed = true }
     }
     const liveIds = new Set(this.registry.listIdentities().map(document => document.documentId))
     // Revoke the complete tree before invoking any asynchronous cleanup. Canonical
@@ -1634,7 +1687,7 @@ export class DocumentToolGateway implements ToolGateway {
       run.toolScopes = []; run.advertised = undefined; run.contentTarget = undefined
       run.currentCourseDocumentId = undefined; run.currentHtmlDocumentId = undefined
       run.currentDocumentId = undefined
-      for (const documentId of guardedDocuments) if (this.registry.listIdentities().some(doc => doc.documentId === documentId))
+      for (const documentId of guardedDocuments) if (this.registry.has(documentId))
         this.registry.get(documentId).notifyAccessState()
     }
   }
@@ -1653,7 +1706,7 @@ export class DocumentToolGateway implements ToolGateway {
       host: this.hostTools.runtimeCounts(runId) }
   }
 
-  /** Detaching one tab revokes only that document; the resident task retains its other targets. */
+  /** Explicitly revoking one document leaves the resident task's other targets active. */
   async stopRunDocument(runId: string, documentId: string): Promise<void> {
     const run = this.run(runId)
     if (!run.epochs.has(documentId)) return
@@ -1680,7 +1733,7 @@ export class DocumentToolGateway implements ToolGateway {
     for (const [id, cursor] of this.cursors) if (cursor.runId === runId && cursor.documentId === documentId) this.cursors.delete(id)
     for (const [id, resource] of this.images) if (resource.runId === runId && resource.documentId === documentId) this.images.delete(id)
     this.catalogChanged(runId)
-    if (this.registry.list().some(document => document.documentId === documentId)) {
+    if (this.registry.has(documentId)) {
       await this.registry.get(documentId).stopRun(lease)
       this.registry.get(documentId).notifyAccessState()
     }
@@ -2215,9 +2268,9 @@ export class DocumentToolGateway implements ToolGateway {
     if (run.stopped) throw new ToolError('run-stopped', '任务已停止')
     this.hostTools.authorizeOperationPaths(runId, this.operationIdentity(runId, callId), paths)
   }
-  preflightArtifactSave(runId: string, input: unknown) {
+  preflightArtifactSave(runId: string, input: unknown, prepareParent = false) {
     if (this.run(runId).stopped) throw new ToolError('run-stopped', '任务已停止')
-    return this.hostTools.preflightArtifactSave(runId, hostArtifactSaveSchema.parse(input))
+    return this.hostTools.preflightArtifactSave(runId, hostArtifactSaveSchema.parse(input), prepareParent)
   }
   /** Main prepares and approves an exact local command; these methods are not model tools. */
   async prepareLocalRun(runId: string, callId: string, intent: LocalToolRunIntent): Promise<LocalToolRunPreview> {
@@ -2245,7 +2298,7 @@ export class DocumentToolGateway implements ToolGateway {
       return documentDigest({ call, hostTaskTargets })
     }
     if (expectedDocument === undefined) return documentDigest(call)
-    if (call.name !== 'file.save' || !expectedDocument || !expectedDocument.documentId || !expectedDocument.epoch
+    if (!['file.save', 'batch'].includes(call.name) || !expectedDocument || !expectedDocument.documentId || !expectedDocument.epoch
       || !Number.isSafeInteger(expectedDocument.revision) || expectedDocument.revision < 0)
       throw new ToolError('invalid-save-expectation', '宿主保存版本约束无效')
     return documentDigest({ call, hostExpectedDocument: expectedDocument })
@@ -2320,6 +2373,15 @@ export class DocumentToolGateway implements ToolGateway {
     hostTaskTargets?: readonly unknown[]): Promise<ToolResult> {
     return this.executeCall(runId, callId, input, undefined, expectedDocument === undefined ? undefined : structuredClone(expectedDocument),
       hostTaskTargets === undefined ? undefined : structuredClone(hostTaskTargets))
+  }
+
+  /** A host-compiled publication can prepare its declared directory and verify
+   * its product on the same bytes it saves. The public tool has no such flag. */
+  executeWorkflowArtifactSave(runId: string, callId: string, input: ModelToolCall,
+    product: import('../../shared/workbench/workflow').WorkflowProductContract): Promise<ToolResult> {
+    if (input.name !== 'artifact.save') throw new ToolError('invalid-operation', '成果合同只能用于正式发布')
+    return this.executeCall(runId, callId, input, (operationId, requestDigest, call) =>
+      this.invoke(runId, operationId, requestDigest, call, input, undefined, undefined, product))
   }
 
   /** Resolve a historical web location after admitting the original model call identity. */
@@ -2787,7 +2849,26 @@ export class DocumentToolGateway implements ToolGateway {
             scope: foreign.frozenCandidate.scope, scopeVersion: foreign.frozenCandidate.scopeVersion } } : {}) } } : {}) }
   }
 
-  /** Main derives a single formal page from the parent's current authority. */
+  /** Validate the proposed formal page scopes without allocating a Job or preparing inputs. */
+  async validateCreationPageTargets(runId: string, project: string, paths: readonly string[]) {
+    const run = this.run(runId), handle = this.handle(runId, project)
+    await this.options.prepareInput?.(handle.documentId)
+    const snapshot = await this.registry.get(handle.documentId).drain()
+    if (run.stopped) throw new ToolError('run-stopped', '任务已停止')
+    const target = this.resolve(handle, snapshot, true)
+    if (snapshot.model.kind !== 'course-v10' || target.kind !== 'document')
+      throw new ToolError('invalid-target', '创作工作流需绑定本次已授权的正式 GLX 工程')
+    const files = this.componentProjectFiles.creationPageFiles(runId, snapshot as ComponentProjectSnapshot, project, paths)
+    const pages = files.map(file => this.componentAssetPlacement(snapshot as ComponentProjectSnapshot, file).target)
+    if (!pages.length || !pages.every((page): page is Extract<ToolTarget, { kind: 'course-surface' }> => page.kind === 'course-surface'))
+      throw new ToolError('invalid-target', '创作工作流至少需要一个已存在的正式页面目标')
+    if (new Set(pages.map(page => page.surfaceId)).size !== pages.length)
+      throw new ToolError('invalid-target', '同一个正式页面使用了多个路径。请从 project.list 中为每个页面只选一个结构路径。')
+    this.nativeDocumentGrant(run, snapshot, pages[0]!, pages)
+    return { documentId: snapshot.documentId, epoch: snapshot.epoch, target }
+  }
+
+  /** Main derives formal page grants again when the worker is actually launched. */
   async prepareNativeDocument(runId: string, target: import('../../shared/workbench/toolPorts').DelegationTarget,
     hostTaskTargets?: readonly unknown[]): Promise<import('../../shared/workbench/toolPorts').NativeDocumentGrant> {
     if (!target || target.region) throw new ToolError('invalid-target', '正式页面交付须指定已观察的整页，不把区域上下文扩大为整页写权')
@@ -2805,6 +2886,33 @@ export class DocumentToolGateway implements ToolGateway {
       if (!pages.some(value => documentDigest(value) === documentDigest(page))) pages.push(page)
     }
     return this.nativeDocumentGrant(this.run(runId), basis!, pages[0]!, pages)
+  }
+
+  /** Resolve declared cross-page endpoints on the same canonical revision the delivery gate checked. */
+  async prepareCreationLinks(runId: string, selector: string, expected: DocumentSaveExpectedDocument,
+    links: readonly CreationSceneLink[], pages: ReadonlyMap<string, string>): Promise<CreationLinkOperation[]> {
+    const selected = this.handle(runId, selector)
+    const snapshot = await this.registry.get(selected.documentId).drain()
+    this.assertExpectedMutationDocument(snapshot, expected)
+    if (snapshot.model.kind !== 'course-v10' || this.resolve(selected, snapshot, true, false).kind !== 'document')
+      throw new ToolError('invalid-target', '跨组接线需要本次正式 GLX 工程')
+    return planCreationSceneLinks(snapshot.model.project, links, path => pages.get(path.replace(/\\/g, '/').replace(/^\.\//u, '')))
+  }
+
+  /** A prior run may own the plan. Only its stable surface identities survive transfer. */
+  async bindCreationLinkOperations(runId: string, expected: DocumentSaveExpectedDocument, operations: readonly CreationLinkOperation[]): Promise<BatchMutationCall[]> {
+    const run = this.run(runId), snapshot = await this.registry.get(expected.documentId).drain()
+    this.assertExpectedMutationDocument(snapshot, expected)
+    this.authorizeDocument(run, snapshot)
+    const handles = new Map<string, Promise<string>>()
+    return Promise.all(operations.map(async ({ surfaceId, stateId, rule }) => {
+      const target = { kind: 'course-surface', surfaceId, ...(stateId ? { stateId } : {}) } as const
+      if (!this.canWrite(run, snapshot, target)) throw new ToolError('not-authorized', '源页面不在本次任务的可写范围内')
+      const key = documentDigest(target)
+      const handle = handles.get(key) ?? this.issueTarget(runId, snapshot.documentId, target, { observed: snapshot })
+      handles.set(key, handle)
+      return { name: 'interaction.update', input: { target: await handle, change: { kind: 'add', rule } } }
+    }))
   }
 
   /** A child-view continuation reissues current authority from the owner's receipt, never old handles. */
@@ -2962,12 +3070,13 @@ export class DocumentToolGateway implements ToolGateway {
 
   /** Image bytes for assets/: this task's image result, a standalone image job result, or a workspace file. */
   private async invoke(runId: string, operationId: string, requestDigest: string, call: ModelToolCall, originalCall = call,
-    expectedDocument?: DocumentSaveExpectedDocument, hostTaskTargets?: readonly unknown[]): Promise<ToolResult> {
+    expectedDocument?: DocumentSaveExpectedDocument, hostTaskTargets?: readonly unknown[],
+    product?: import('../../shared/workbench/workflow').WorkflowProductContract): Promise<ToolResult> {
     const run = this.run(runId)
     // Durable replay precedes target validation: a successful call has already changed that target.
     const receipt = this.findReceipt(runId, operationId, requestDigest)
     if (receipt) return receipt
-    if (call.name === 'course.importPptx' || call.name === 'asset.save' || call.name === 'asset.import' || call.name === 'asset.delete' || call.name === 'artifact.save' || call.name.startsWith('office.')) {
+    if (call.name === 'view.check' || call.name === 'course.importPptx' || call.name === 'asset.save' || call.name === 'asset.import' || call.name === 'asset.delete' || call.name === 'artifact.save' || call.name.startsWith('office.')) {
       const imported = await this.hostTools.lookup(runId, operationId, requestDigest, call.name)
       if (imported) return imported
     }
@@ -2992,29 +3101,16 @@ export class DocumentToolGateway implements ToolGateway {
         return { ...result, data: { ...data, ...opened } }
       } catch { return { ...result, data: { ...data, openError: '课件已保存，任务未取得新目标；可按返回路径重新打开' } } }
     } }, call.input)
+    if (call.name === 'view.check') return viewCheckRegistration.handler({ check: input =>
+      this.hostTools.runViewCheck(runId, operationId, () => executeViewCheck(input,
+        target => this.invoke(runId, `${operationId}:observe`, requestDigest, { name: 'view.observe', input: target })
+          .catch(error => this.error(error)),
+        (index, name, step) => this.invokeViewAction(runId, `${operationId}:step:${index + 1}`, name, step, operationId)
+          .catch(error => this.error(error)),
+        () => run.currentObservationCarrier === 'html' || run.stopped ? null : this.hostTools.viewActionIdentity(runId)))
+    }, call.input)
     const viewAction = viewActionToolRegistration(call.name)
-    if (viewAction) return viewAction.handler({ execute: async (name, input) => {
-      if (run.currentHtmlDocumentId && run.currentObservationCarrier === 'html') {
-        const snapshot = await this.registry.get(run.currentHtmlDocumentId).drain()
-        this.authorizeDocument(run, snapshot)
-        return this.hostTools.executeHtmlAction(runId, snapshot, { name: name === 'view.click' ? 'html.click' : 'html.input', input, operationId })
-      }
-      const identity = this.hostTools.viewActionIdentity(runId)
-      if (!identity) throw new ToolError('observation-required', '请先观察当前课件页面，再操作返回的元素句柄')
-      if (run.grant.frozenReview) {
-        this.assertFrozenReviewAction(runId, identity)
-        return this.hostTools.executeViewAction(runId, operationId, name, input)
-      }
-      const snapshot = await this.registry.get(identity.documentId).drain()
-      this.authorizeDocument(run, snapshot)
-      if (snapshot.epoch !== identity.epoch || snapshot.revision !== identity.revision || snapshot.model.kind !== 'course-v10'
-        || !snapshot.model.project.rootIds.includes(identity.locationId) && !snapshot.model.project.instances[identity.locationId]?.container)
-        throw new ToolError('observation-stale', '课件版本或页面已变化，请重新观察后操作')
-      // Recheck the live owner at dispatch even if preflight ran before an await.
-      const permission = this.checkNativeDocumentAction(runId, operationId, call)
-      if (permission instanceof ToolError) throw permission
-      return this.hostTools.executeViewAction(runId, operationId, name, input)
-    } }, call.input)
+    if (viewAction) return viewAction.handler({ execute: (name, input) => this.invokeViewAction(runId, operationId, name, input) }, call.input)
     const htmlAction = htmlActionToolRegistration(call.name)
     if (htmlAction) return htmlAction.handler({ execute: async (name, input) => {
       const snapshots = await Promise.all(run.grant.documents.map(document => this.registry.get(document.documentId).drain()))
@@ -3090,7 +3186,9 @@ export class DocumentToolGateway implements ToolGateway {
     if (office) return office.handler({ runId, operationId, host: this.hostTools }, call.input)
     const material = materialToolRegistration(call.name)
     if (material) return material.handler({ runId, operationId, host: this.hostTools }, call.input)
-    if (call.name === 'artifact.save') return hostArtifactSaveRegistration.handler({ runId, operationId, requestDigest, host: this.hostTools }, call.input)
+    if (call.name === 'artifact.save') return product
+      ? this.hostTools.saveArtifact(runId, operationId, requestDigest, hostArtifactSaveSchema.parse(call.input), product)
+      : hostArtifactSaveRegistration.handler({ runId, operationId, requestDigest, host: this.hostTools }, call.input)
     const projectTool = projectFileRegistration(call.name)
     if (projectTool) return projectTool.handler({ projectFiles: async (name, input) => {
       if (name === 'project.apply') {
@@ -3164,8 +3262,10 @@ export class DocumentToolGateway implements ToolGateway {
                 : project.entry?.rootInstanceId ?? project.rootIds[0]
         }
         if (!locationId) return null
-        let stateId:string|null=null
-        if(selector && this.handles.has(selector)){const target=this.resolve(this.handle(runId,selector),snapshot,false);if((target.kind==='course-surface' || target.kind==='course-instance') && target.surfaceId===locationId)stateId=target.stateId ?? null}
+        const selected = selector && this.handles.has(selector) ? this.resolve(this.handle(runId, selector), snapshot, false) : undefined
+        const selectedState = (selected?.kind === 'course-surface' || selected?.kind === 'course-instance') && selected.surfaceId === locationId
+          ? selected.stateId : undefined
+        const stateId = observationEntryState(project, locationId, selectedState)
         return { documentId: snapshot.documentId, epoch: snapshot.epoch, revision: snapshot.revision,
           projectId: project.id, locationId, stateId }
       },
@@ -3179,7 +3279,8 @@ export class DocumentToolGateway implements ToolGateway {
             : target.kind === 'course-surface' || target.kind === 'course-instance' ? target.surfaceId : undefined
           const surface = componentContainers(project).find(value => value.id === locationId)
           if (!locationId || !project.instances[locationId]) return null
-          const stateId = target.kind === 'course-instance' || target.kind==='course-surface' ? target.stateId ?? null : null
+          const selectedState = target.kind === 'course-instance' || target.kind === 'course-surface' ? target.stateId : undefined
+          const stateId = observationEntryState(project, locationId, selectedState)
           if (stateId && !surface?.presentation?.states.some(state => state.id === stateId)) return null
           return { documentId: snapshot.documentId, epoch: snapshot.epoch, revision: snapshot.revision,
             projectId: project.id, locationId, stateId }
@@ -3192,7 +3293,7 @@ export class DocumentToolGateway implements ToolGateway {
       deliverDocument: (name, input) => this.hostTools.deliverDocument({ runId, operationId, requestDigest,
         ...(expectedDocument ? { expectedDocument } : {}),
         resolveHandle: handle => this.currentDeliveryDocument(runId, handle) }, name, input),
-      batch: mutations => this.dispatchCanonicalMutations(runId, operationId, requestDigest, mutations, originalCall.input),
+      batch: mutations => this.dispatchCanonicalMutations(runId, operationId, requestDigest, mutations, originalCall.input, expectedDocument),
     }, call.input)
     if (isHostToolName(call.name)) return this.invokeImageTool(runId, operationId, requestDigest, call)
     return this.dispatchCanonicalMutations(runId, operationId, requestDigest, [mutationCallSchema.parse(call)], originalCall.input)
@@ -3270,7 +3371,7 @@ export class DocumentToolGateway implements ToolGateway {
 
   /** Each registered handler admits its parsed mutation; the batch shares one Session receipt. */
   private async dispatchCanonicalMutations(runId: string, operationId: string, requestDigest: string,
-    mutations: BatchMutationCall[], captureInput: unknown): Promise<ToolResult> {
+    mutations: BatchMutationCall[], captureInput: unknown, expectedDocument?: DocumentSaveExpectedDocument): Promise<ToolResult> {
     let resolve!: (result: ToolResult) => void
     let reject!: (error: unknown) => void
     const committed = new Promise<ToolResult>((done, failed) => { resolve = done; reject = failed })
@@ -3278,7 +3379,7 @@ export class DocumentToolGateway implements ToolGateway {
     const dispatched = Promise.all(mutations.map(mutation => canonicalToolRegistration(mutation.name)!.handler({
       mutate: next => { admitted.push(mutationCallSchema.parse(next)); return committed },
     }, mutation.input)))
-    void this.applyCanonicalMutations(runId, operationId, requestDigest, admitted, captureInput).then(resolve, reject)
+    void this.applyCanonicalMutations(runId, operationId, requestDigest, admitted, captureInput, undefined, expectedDocument).then(resolve, reject)
     return (await dispatched)[0]
   }
 
@@ -3329,8 +3430,14 @@ export class DocumentToolGateway implements ToolGateway {
   }
 
   /** Original canonical planner and single Session writer for both direct and batch calls. */
+  private assertExpectedMutationDocument(snapshot: DocumentSnapshot, expected?: DocumentSaveExpectedDocument) {
+    if (expected && (snapshot.documentId !== expected.documentId || snapshot.epoch !== expected.epoch || snapshot.revision !== expected.revision))
+      throw new ToolError('stale-revision', '交付核对后工程已变化，未提交旧版本的接线')
+  }
+
   private async applyCanonicalMutations(runId: string, operationId: string, requestDigest: string,
-    mutations: BatchMutationCall[], captureInput: unknown, sourceOperation?: { handle: Handle; assertActive?: () => void }): Promise<ToolResult> {
+    mutations: BatchMutationCall[], captureInput: unknown, sourceOperation?: { handle: Handle; assertActive?: () => void },
+    expectedDocument?: DocumentSaveExpectedDocument): Promise<ToolResult> {
     const reflow=mutations.find(mutation=>mutation.name==='object.layout'&&mutation.input.intent.kind==='reflow')
     if(reflow?.name==='object.layout'&&reflow.input.intent.kind==='reflow'){
       if(mutations.length!==1||sourceOperation)throw new ToolError('invalid-input','保身份重排是独立的一次原子布局操作，请与正文修改分开提交')
@@ -3341,6 +3448,7 @@ export class DocumentToolGateway implements ToolGateway {
     if (observedHandles.some(handle => handle.documentId !== observedHandles[0].documentId)) throw new ToolError('cross-document-batch', '批量原子操作只能属于同一文档')
     const session = this.registry.get(observedHandles[0].documentId)
     const snapshot = await session.drain()
+    this.assertExpectedMutationDocument(snapshot, expectedDocument)
     const references = mutations.some(mutation => ['interaction.update', 'course.logic', 'object.author', 'object.place'].includes(mutation.name)
       || mutation.name === 'object.insert' && mutation.input.click)
       ? this.authoringReferences(runId, snapshot) : undefined
@@ -3398,6 +3506,7 @@ export class DocumentToolGateway implements ToolGateway {
       presentationComponentEdits(project, surfaceId, stateId, edits, { deferTextRelationships: true })
     const finalTargets: ToolTarget[] = []
     const createdProducts = new Map<number, string[]>()
+    const createdStates = new Map<number, { surfaceId: string; stateId: string }>()
     const sourceSplices: SourceSplice[] = []
     const componentEdits: ComponentEdit[] = []
     const componentReadPaths = new Map<string, string[]>()
@@ -3567,6 +3676,9 @@ export class DocumentToolGateway implements ToolGateway {
               ? { kind: 'course-surface', surfaceId: edit.container.surfaceId, stateId: target.stateId }
               : { kind: 'course-instance', surfaceId: target.surfaceId, instanceId: edit.container.instanceId, stateId: target.stateId }
             if (!this.canWrite(run, snapshot, owner)) throw new ToolError('not-authorized', '插入容器不属于本次授权范围')
+            const label = mutation.name === 'object.insert' ? mutation.input.label : undefined
+            if (label) edit.instances = edit.instances.map(instance => instance.id === prepared.instanceIds[0]
+              ? { ...instance, name: label } : instance)
           }
           advisories.push(...(prepared.diagnostics ?? []).map(value => ({ step: i + 1,
             code: value.code === 'insertion-overlap' ? 'insertion-overlap' as const : 'authoring-preserved' as const, message: value.message })))
@@ -3707,8 +3819,15 @@ export class DocumentToolGateway implements ToolGateway {
         }
         if (mutation.name === 'presentation.update') {
           if (target.kind !== 'course-surface') throw new ToolError('invalid-target', '命名状态需要已授权演示页面目标')
-          if (target.stateId !== undefined) throw new ToolError('invalid-target', '管理命名状态需要整页句柄；请从文档列出页面后操作')
+          if (target.stateId !== undefined) throw new ToolError('invalid-target', '管理命名状态需要整页句柄；使用建页回执的 target 或建状态回执的 pageTarget')
+          const { surfaceId } = target
           const edits = coursePresentationEdits(model.project, target, mutation.input, this.createId)
+          if (mutation.input.action === 'add' || mutation.input.action === 'duplicate') {
+            const existing = componentContainers(model.project).find(page => page.id === surfaceId)?.presentation?.states ?? []
+            const presentation = edits.find(edit => edit.type === 'surface.presentation.set')?.presentation
+            const created = presentation?.states.find(state => !existing.some(previous => previous.id === state.id))
+            if (created) createdStates.set(i, { surfaceId, stateId: created.id })
+          }
           const command = captureWorkingOperation(model.project, edits)
           model = await applyPlanned(command)
           componentEdits.push(...command.edits)
@@ -3735,6 +3854,7 @@ export class DocumentToolGateway implements ToolGateway {
           componentEdits.push(...prepared.command.edits)
           for (const expected of prepared.command.expected) componentReadPaths.set(JSON.stringify(expected.path), expected.path)
           finalTargets.push(prepared.target)
+          createdProducts.set(i, [prepared.instanceId])
           continue
         }
         if (target.kind !== 'course-instance') throw new ToolError('invalid-target', '此修改需要已授权的组件对象或文字字段')
@@ -4054,7 +4174,7 @@ export class DocumentToolGateway implements ToolGateway {
     const result = await session.execute({ documentId: snapshot.documentId, epoch: snapshot.epoch, operationId, baseRevision: snapshot.revision,
       actor: run.grant.actor, runId, runLeaseId: this.operationLease(runId, operationId, snapshot.documentId), requestDigest,
       ...(sourceSplices.length || aggregateMappings.length ? { textChanges: { source: sourceSplices, flow: [], ...(aggregateMappings.length ? { aggregateMappings } : {}) } } : {}),
-      mutation: { type: 'command', command } }, { rebaseComponentExpectations: command.type === 'component-platform.apply' })
+      mutation: { type: 'command', command } }, { rebaseComponentExpectations: expectedDocument === undefined && command.type === 'component-platform.apply' })
     const committed = result.status === 'applied' || result.status === 'unchanged' ? session.readRevision(result.revision) : undefined
     if (result.status === 'applied' && committed) {
       const before = result.beforeRevision === snapshot.revision ? snapshot : session.readRevision(result.beforeRevision)
@@ -4062,14 +4182,17 @@ export class DocumentToolGateway implements ToolGateway {
     }
     const affected: string[] = []
     const products: NonNullable<Extract<ToolResult, { kind: 'document-operation' }>['products']> = []
+    const states: NonNullable<Extract<ToolResult, { kind: 'document-operation' }>['states']> = []
     if (committed) {
-      for (const group of groups) {
+      const refreshedByStep = new Map<number, { operationIndex: number; target: string }>()
+      for (const [operationIndex, group] of groups.entries()) {
         const i = group.start
         // Deleted/moved intermediate targets are still affected. Do not turn their durable ACK into a failure.
         try {
           const target = acknowledgedTargets.get(documentDigest(group.target)) ?? finalTargets[i]
           const refreshed = this.capture(runId, committed, target, group.handle.writable)
           affected.push(refreshed)
+          if (createdStates.has(i)) refreshedByStep.set(i, { operationIndex, target: refreshed })
           if (run.contentTarget && group.handle === this.handles.get(run.contentTarget)) run.contentTarget = refreshed
         }
         catch {
@@ -4084,7 +4207,8 @@ export class DocumentToolGateway implements ToolGateway {
       if (committed.model.kind === 'course-v10') for (const [operationIndex, ids] of createdProducts) for (const instanceId of ids) {
         const instance = committed.model.project.instances[instanceId]
         if (!instance) continue
-        const target = this.captureCreatedInstance(runId, committed, instanceId)
+        const destination = finalTargets[operationIndex]
+        const target = this.captureCreatedInstance(runId, committed, instanceId, 'stateId' in destination ? destination.stateId ?? undefined : undefined)
         if (target) {
           if (!affected.includes(target)) affected.push(target)
           const mutation = mutations[operationIndex]
@@ -4096,6 +4220,14 @@ export class DocumentToolGateway implements ToolGateway {
             role: committed.model.project.definitions[instance.definitionId]?.role ?? 'mixed', container: owningContainer(committed.model.project, instanceId), commit: 'committed',
             ...(contentOrigin ? { contentOrigin } : {}) })
         }
+      }
+      if (committed.model.kind === 'course-v10') for (const [step, { surfaceId, stateId }] of createdStates) {
+        const page = refreshedByStep.get(step)
+        const state = componentContainers(committed.model.project).find(page => page.id === surfaceId)?.presentation?.states.find(state => state.id === stateId)
+        if (!page || !state) continue
+        const stateTarget: ToolTarget = { kind: 'course-surface', surfaceId, stateId }
+        const target = this.capture(runId, committed, stateTarget, this.canWrite(run, committed, stateTarget))
+        states.push({ operationIndex: page.operationIndex, surfaceId, pageTarget: page.target, stateId, title: state.title, target })
       }
       if (committed.model.kind === 'course-v10') for (const [step, mutation] of mutations.entries()) {
         const target = finalTargets[step]
@@ -4111,15 +4243,18 @@ export class DocumentToolGateway implements ToolGateway {
         catch { /* Later batch operations may remove an acknowledged target; preserve the durable ACK. */ }
       }
     }
-    return { kind: 'document-operation', result, affected, ...(products.length ? { products } : {}), ...(advisories.length ? { advisories } : {}) }
+    return { kind: 'document-operation', result, affected, ...(products.length ? { products } : {}),
+      ...(states.length ? { states } : {}), ...(advisories.length ? { advisories } : {}) }
   }
 
   /** Only the committed new object becomes observed; existing sibling facts are never advanced by an ACK. */
-  private captureCreatedInstance(runId: string, snapshot: DocumentSnapshot, instanceId: string): string | undefined {
+  private captureCreatedInstance(runId: string, snapshot: DocumentSnapshot, instanceId: string, stateId?: string): string | undefined {
     if (snapshot.model.kind !== 'course-v10') return undefined
     const surfaceId = courseInstanceScopeId(snapshot.model.project, instanceId)
     if (!surfaceId || !snapshot.model.project.instances[instanceId]) return undefined
-    const target: ToolTarget = { kind: 'course-instance', surfaceId, instanceId }
+    if (stateId && !componentContainers(snapshot.model.project).find(page => page.id === surfaceId)
+      ?.presentation?.states.some(state => state.id === stateId)) return undefined
+    const target: ToolTarget = { kind: 'course-instance', surfaceId, instanceId, ...(stateId ? { stateId } : {}) }
     this.recordContentRead(runId, snapshot, target)
     return this.capture(runId, snapshot, target, this.canWrite(this.run(runId), snapshot, target))
   }

@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto'
 import type { CreationCandidate, CreationCandidateEvidence, CreationCandidateFile, CreationCandidateRuntime, CreationCandidateScope,
   CreationCheckKind, CreationDeliveryUnit, CreationReviewAssessment, CreationReviewContext, CreationReviewGate, CreationReviewIntent, CreationReviewIssue, CreationReviewVerdict,
-  CreationWorkflowIntent, CreationRequirements, CreationNecessaryReviewResolution } from '../../../shared/workbench/creationWorkflow'
+  CreationWorkflowIntent, CreationRequirements, CreationNecessaryReviewResolution, CreationSceneLink, CreationEntryCheck } from '../../../shared/workbench/creationWorkflow'
+import { FIRST_DRAFT_REVIEW_GUIDANCE, isBlockingPreviewAction } from '../../../shared/workbench/creationWorkflow'
 import type { DelegationTarget, PreparedTaskSource, ObservationResult } from '../../../shared/workbench/toolPorts'
 import type { ToolResult } from '../../../shared/workbench/tools'
 import type { WorkflowDefinition, WorkflowJsonValue, WorkflowNode } from '../../../shared/workbench/workflow'
@@ -77,10 +78,21 @@ export function buildCreationWorkflow(raw: CreationWorkflowIntent, request?: str
   // is needed. A draft does not acquire a checker just by having an instruction.
   const { requirements } = creationTaskContract(input, request)
   const units = input.units ?? input.pages!.map(page => ({ ...page, paths: [page.path], after: undefined }))
+  const playbackControls = new Map<string, Set<string>>()
+  if (input.entryCheck) {
+    let source: string | undefined = scopePathKey(input.entryCheck.path)
+    for (const step of input.entryCheck.steps) {
+      if (source) {
+        const controls = playbackControls.get(source) ?? new Set<string>()
+        controls.add(step.target.label)
+        playbackControls.set(source, controls)
+      }
+      source = 'path' in step.expect ? scopePathKey(step.expect.path) : undefined
+    }
+  }
   const shared = [
     `整体体验（${input.design.mode}）：${input.design.summary}`, input.design.shared,
-    '只制作本工作单元已授权范围，承接已确认或已授权自动采用的策划与共同设计，完成可接手内容后立即交回；软件记录正式版本、机械检验和保存。保留人工修改及原生编辑边界。',
-    '普通首版不自行追加视觉、交互或全作品终稿检查；明确要求的独立检查由只读checker承担。生产者不等待其审查再继续其他工作。',
+    '按本单元任务和素材制作已授权页面。沿写入回执接续目标和对象；任务已经给出决定时直接采用。完成后立即交回，宿主核对并保存正式版本。保留人工修改及原生编辑边界。',
   ].filter(Boolean).join('\n')
   const nodes: WorkflowNode[] = [{ id: 'design', label: '整体体验决定', kind: 'tool', call: { name: 'task.note', input: {
     experienceFlow: { target: input.project, mode: input.design.mode, summary: input.design.summary },
@@ -89,19 +101,40 @@ export function buildCreationWorkflow(raw: CreationWorkflowIntent, request?: str
   for (const unit of units) {
     const id = workflowTaskIdentity(unit.name)
     const necessary = requirements
-    const unitShared = [shared, necessary ? '本任务必要交付约定（不可通过省略能力声明免检）：' + JSON.stringify({ ...necessary,
-      ...(necessary.conditions ? { conditions: necessary.conditions.filter(condition => unit.paths.some(path => conditionsForScope(necessary, path).includes(condition))) } : {}) }) : ''].filter(Boolean).join('\n')
-    nodes.push({ id, label: unit.name, kind: 'worker', needs: ['design', ...(unit.after ?? []).map(name => `${workflowTaskIdentity(name)}:candidate`)],
-      task: unit.task, shared: unitShared, capabilityProfile: 'glx', skills: ['orchestrate-courseware'],
-      delegation: { delivery: 'document', role: 'producer', target: target(input.project, unit.paths),
-        ...(unit.materials?.length ? { sources: [...unit.materials] } : {}) } })
-    const attempts: CreationDeliveryUnit['attempts'] = []
-    let producer = id, previousGate: string | undefined
     const review = necessary && (necessary.conditions?.length || necessary.checks?.length || unit.review)
       ? { criteria: [necessary.criteria, unit.review?.criteria].filter(Boolean).join('\n'),
       checks: [...new Set([...(necessary.checks ?? []), ...(unit.review ? requiredChecks(unit.review) : [])])],
       maxRepairs: Math.min(necessary.maxRepairs ?? 1, unit.review?.maxRepairs ?? necessary.maxRepairs ?? 1) } : unit.review
-    const reviewContext = { task: unit.task, design: input.design, ...(request ? { request } : {}) } satisfies CreationReviewContext
+    const checks = review ? requiredChecks(review) : []
+    const verify = input.depth === 'final' ? '' : [
+      checks.includes('visual') || checks.includes('interaction') ? '关键画面由指定预览检查者负责' : '复用已有画面，缺证据时轻验代表画面的渲染、可读性和操作入口',
+      checks.includes('interaction') ? '交互由指定检查者负责' : input.entryCheck
+        ? '已声明播放路径由宿主合流后统一实点。本单元只补足路径未覆盖的独有必要交互；并发写入影响预览时，随制作结果交回已有证据和未验项'
+        : '按设计轻验必要交互和实际结果',
+    ].join('；')
+    const pathSet = new Set(unit.paths.map(scopePathKey))
+    const exits = input.links?.filter(link => pathSet.has(scopePathKey(link.from.path))).map(link => link.from) ?? []
+    const entries = input.links?.filter(link => link.to.state && pathSet.has(scopePathKey(link.to.path))).map(link => link.to) ?? []
+    const ownedPlayback = unit.paths.flatMap(path => {
+      const controls = playbackControls.get(scopePathKey(path))
+      return controls?.size ? [`${path}「${[...controls].join('」「')}」`] : []
+    })
+    const linkBrief = [exits.length ? `宿主接线的出口：${JSON.stringify(exits)}。用对象 label 对应 control；交付可见且可辨认的控件，跳转和实点留到宿主接线后。` : '',
+      entries.length ? `宿主接线使用的命名入口：${JSON.stringify(entries)}。按 state 保留可进入的命名状态。` : '',
+      ownedPlayback.length ? `宿主统一实点的本组控件：${ownedPlayback.join('；')}。本组可复用已有画面，直接交回这些动作的正式实现。` : '',
+    ].filter(Boolean).join('\n')
+    const unitShared = [shared, linkBrief, necessary ? '本任务必要交付约定（不可通过省略能力声明免检）：' + JSON.stringify({ ...necessary,
+      ...(necessary.conditions ? { conditions: necessary.conditions.filter(condition => unit.paths.some(path => conditionsForScope(necessary, path).includes(condition))) } : {}) }) : ''].filter(Boolean).join('\n')
+    nodes.push({ id, label: unit.name, kind: 'worker', needs: ['design', ...(unit.after ?? []).map(name => `${workflowTaskIdentity(name)}:candidate`)],
+      task: unit.task, shared: unitShared + (verify ? '\n交回前，' + verify
+        + '。本单元只检查未分配给独立检查者的范围。' + FIRST_DRAFT_REVIEW_GUIDANCE + '本单元交回后由父任务统一保存。' : ''),
+      capabilityProfile: 'glx', skills: ['orchestrate-courseware'],
+      delegation: { delivery: 'document', role: 'producer', target: target(input.project, unit.paths),
+        ...(unit.materials?.length ? { sources: [...unit.materials] } : {}) } })
+    const attempts: CreationDeliveryUnit['attempts'] = []
+    let producer = id, previousGate: string | undefined
+    const reviewContext = { task: unit.task, design: input.design, ...(request ? { request } : {}),
+      ...(input.depth !== 'final' ? { draft: true as const } : {}) } satisfies CreationReviewContext
     for (let attempt = 0; attempt <= (review?.maxRepairs ?? (review ? 1 : 0)); attempt++) {
       const suffix = attempt ? `:repair:${attempt}` : '', candidate = `${id}${suffix}:candidate`
       nodes.push({ id: candidate, label: `${unit.name} · 候选${attempt + 1}`, kind: 'tool', needs: [producer],
@@ -113,7 +146,8 @@ export function buildCreationWorkflow(raw: CreationWorkflowIntent, request?: str
       const checker = `${id}${suffix}:checker`, gate = `${id}${suffix}:check`
       nodes.push({ id: checker, label: `${unit.name} · 独立判断${attempt + 1}`, kind: 'tool', needs: [candidate],
         when: { node: candidate, path: ['data', 'reviewReady'], equals: true },
-        call: { name: 'workflow.interaction-review', input: { candidate: ref(candidate, ['data', 'candidate']), review } } },
+        call: { name: 'workflow.interaction-review', input: { candidate: ref(candidate, ['data', 'candidate']), review,
+          ...(previousGate ? { previous: ref(previousGate, ['data']) } : {}) } } },
       { id: gate, label: `${unit.name} · 判断消费${attempt + 1}`, kind: 'tool', needs: [checker],
         call: { name: 'workflow.review-gate', input: { mode: 'review', project: input.project,
           candidate: ref(candidate, ['data', 'candidate']), replyNode: checker, review, attempt,
@@ -133,10 +167,24 @@ export function buildCreationWorkflow(raw: CreationWorkflowIntent, request?: str
     } : {}) })
   }
   nodes.push({ id: 'delivery:gate', label: '交付版本核对', kind: 'tool', needs: tails,
-    call: { name: 'workflow.review-gate', input: { mode: 'delivery', project: input.project, units: deliveries as unknown as WorkflowJsonValue } } },
-  { id: 'delivery:save', label: '正式保存并交接', kind: 'tool', needs: ['delivery:gate'],
-    call: { name: 'file.save', input: { target: input.project, expected: ref('delivery:gate', ['data', 'currentDocument']),
+    call: { name: 'workflow.review-gate', input: { mode: 'delivery', project: input.project, units: deliveries as unknown as WorkflowJsonValue,
+      ...(input.links ? { links: input.links as unknown as WorkflowJsonValue } : {}),
+      ...(input.entryCheck ? { entryCheck: input.entryCheck as unknown as WorkflowJsonValue } : {}) } } })
+  const gateRevision = ref('delivery:gate', ['data', 'currentDocument'])
+  if (input.links) nodes.push({ id: 'delivery:connect', label: '接通跨组场景', kind: 'tool', needs: ['delivery:gate'],
+    call: { name: 'batch', input: { operations: ref('delivery:gate', ['data', 'linkOperations']), expected: gateRevision } } })
+  const saveRevision = input.links ? {
+    documentId: ref('delivery:gate', ['data', 'currentDocument', 'documentId']),
+    epoch: ref('delivery:gate', ['data', 'currentDocument', 'epoch']),
+    revision: ref('delivery:connect', ['result', 'revision']),
+  } : gateRevision
+  const settledContent = input.links ? 'delivery:connect' : 'delivery:gate'
+  nodes.push({ id: 'delivery:save', label: '正式保存当前稿', kind: 'tool', needs: [settledContent],
+    call: { name: 'file.save', input: { target: input.project, expected: saveRevision,
       ...(input.destination ? { destination: input.destination } : {}) } } })
+  if (input.entryCheck) nodes.push({ id: 'delivery:play', label: '实点必要播放路径', kind: 'tool', needs: ['delivery:save'],
+    call: { name: 'view.check', input: { purpose: 'required',
+      preparedEntryCheck: ref('delivery:gate', ['data', 'entryCheck']) } } })
   return { schemaVersion: 2, name: '正式内容创作与交付', nodes }
 }
 
@@ -445,24 +493,34 @@ export function creationReviewSources(candidate: CreationCandidate, review: Crea
 }
 
 export function creationReviewGoal(candidate: CreationCandidate, review: CreationReviewIntent,
-  context: CreationReviewContext | undefined = candidate.reviewContext): string {
+  context: CreationReviewContext | undefined = candidate.reviewContext,
+  priorIssues: readonly CreationReviewIssue[] = []): string {
   const checks = requiredChecks(review)
   const interactive = checks.includes('interaction')
   const observes = interactive || candidate.storage === 'document' && checks.includes('visual')
+  const priorBlockers = priorIssues.filter(issue => issue.severity === 'blocking' && candidate.scopes.some(scope => scope.path === issue.scope))
   return (interactive
-    ? '只检查这个冻结候选，在独立预览按实际设计使用 view.observe、view.click、view.input 取得必要证据；不读取父历史、不编辑、不委派、不自行返修。只报告阻断缺陷与必要建议；风格偏好不算阻断。\n'
+    ? '只检查这个冻结候选。在独立预览中按实际设计使用 view.check 顺序检查已知动作和结果，必要时用 view.observe、view.click、view.input 取得证据。动作后的画面和状态直接用于判断。不读取父历史、不编辑、不委派、不自行返修。\n'
     : observes ? '只检查这个正式候选，在独立预览使用 view.observe 取得声明的视觉证据；不扩大为交互检查，不读取父历史、不编辑、不委派、不自行返修。只报告阻断缺陷与必要建议；风格偏好不算阻断。\n'
     : '只判断这个冻结候选，不读取父历史，不编辑、不委派、不重复截图或开启返修循环。只报告阻断缺陷与必要建议；风格偏好不算阻断。\n')
     + JSON.stringify({ candidateId: candidate.id, ...(context ? { context } : {}), criteria: review.criteria, checks,
       uncovered: allChecks.filter(check => !checks.includes(check)),
       scopes: candidate.scopes.map(({ path, version }) => ({ path, version })),
       evidence: candidate.evidence.filter(entry => checks.includes(entry.kind)),
+      ...(priorBlockers.length ? { priorBlockers } : {}),
       ...(candidate.necessary ? { necessary: { conditions: candidate.necessary.requirements.conditions?.filter(condition =>
         candidate.scopes.some(scope => conditionsForScope(candidate.necessary!.requirements, scope.path).includes(condition))),
       assessments: candidate.necessary.assessments } } : {}),
       output: { candidateId: candidate.id, assessments: checks.map(check => ({ check, verdict: 'pass | blocking | unverified',
-        issues: [{ severity: 'blocking | advisory', scope: '使用给定path', description: '本维度的具体缺陷及影响' }] })) } })
+        issues: [{ severity: 'blocking | advisory', scope: '使用给定path', description: '证据显示的实际症状或操作结果及其影响',
+          ...(context?.draft ? { defect: { kind: 'render | visual | interaction | requirement',
+            target: '稳定对象名（同一问题沿用原 target）', expected: '修复后的可见结果（同一问题沿用原 expected）',
+            evidence: '画面的 image.resourceId 或动作的 actionReceipt.operationId；内容维度的 requirement 写实际检查的内容位置' } } : {}) }] })) } })
     + '\n仅返回完整JSON。context是生产背景，criteria按checks逐项判断；未分配维度保持uncovered，不扩大本次必检范围。content检查内容、实现与绑定，不能宣称实际操作通过；visual只依据实际图片，interaction只依据原动作回执；任一必检维度证据不足须返回该项unverified。'
+    + (context?.draft ? FIRST_DRAFT_REVIEW_GUIDANCE + '本检查者只报告判断。'
+      + (interactive ? '利用必要交互已取得的画面判断渲染和主要入口可见性，严重问题可阻断该路径。' : '')
+      + 'blocking 必须给出 defect 和该范围原始证据；证据不足给 unverified。' : '')
+    + (priorBlockers.length ? '优先复验 priorBlockers 及修改实际影响的对象，沿用未变范围的原判断。仍失败的问题沿用原 kind、target、expected，更新症状和实际证据。' : '')
     + (observes ? '各scope使用view.observe的path选择自己的冻结版本；导航到另一scope不能替代该scope自身版本的观察。' : '')
     + (interactive ? '按实际功能选择必要动作，不预设每页按钮。必要导航尚未验证时，沿实际作者入口展开并取得动作和观察证据；不以当前折叠态的空绑定断言作者路径缺失，也不以配置或文字自报通过。完成声明判断即交回，动作结果unknown不重发或自称通过。' : '')
 }
@@ -483,6 +541,7 @@ export function creationCandidateValue(value: unknown): CreationCandidate {
     if (!context || typeof context.task !== 'string' || !context.task.trim() || !design
       || !['designed', 'existing', 'open'].includes(String(design.mode)) || typeof design.summary !== 'string' || !design.summary.trim()
       || design.shared !== undefined && typeof design.shared !== 'string'
+      || context.draft !== undefined && context.draft !== true
       || context.request !== undefined && (typeof context.request !== 'string' || !context.request.trim()))
       fail('creation-candidate-protocol', '原候选的生产背景格式无效')
   }
@@ -570,7 +629,7 @@ export function creationCandidateValue(value: unknown): CreationCandidate {
   return candidate as unknown as CreationCandidate
 }
 
-export interface CreationInteractionReviewInput { candidate: CreationCandidate; review: CreationReviewIntent }
+export interface CreationInteractionReviewInput { candidate: CreationCandidate; review: CreationReviewIntent; previous?: CreationReviewGate }
 /** Supplied only by Engine after reading the original Job's completed native
  * child journal. Neither graph input nor a model report may supply this proof. */
 export interface CreationReviewHostEvidence {
@@ -578,7 +637,8 @@ export interface CreationReviewHostEvidence {
   jobId: string
   childRunId: string
   childStatus: 'completed'
-  receipts: Array<{ callId: string; tool: 'view.observe' | 'view.click' | 'view.input'; result: ToolResult }>
+  receipts: Array<{ callId: string; tool: 'view.observe' | 'view.click' | 'view.input' | 'view.check'; result: ToolResult;
+    purpose?: 'required' | 'diagnostic' }>
 }
 
 function readonlyVerdict(reply: unknown, candidate: CreationCandidate, hostEvidence?: CreationReviewHostEvidence): unknown {
@@ -608,15 +668,40 @@ function readonlyVerdict(reply: unknown, candidate: CreationCandidate, hostEvide
 interface TrustedInteractionEvidence {
   observed: Set<string>
   afterActionObservations: Array<{ callId: string; scope: string; observation: ObservationResult }>
+  images: Map<string, string>
+  actions: Map<string, string>
 }
+type ReviewReceipt = CreationReviewHostEvidence['receipts'][number]
+type ReviewStepReceipt = ReviewReceipt & { expectation?: 'matched' | 'mismatch' | 'unverified' }
+
+function reviewStepReceipts(receipt: ReviewReceipt): ReviewStepReceipt[] {
+  if (receipt.tool !== 'view.check' || receipt.result.kind === 'error') return [receipt]
+  const batch = object(readData(receipt.result)?.check)
+  if (!batch || (batch.initial !== undefined && !object(batch.initial)) || !Array.isArray(batch.steps))
+    fail('creation-review-protocol', '顺序检查缺少原始观察和动作回执')
+  return [
+    ...(batch.initial ? [{ callId: `${receipt.callId}:observe`, tool: 'view.observe' as const, result: batch.initial as ToolResult,
+      purpose: receipt.purpose }] : []),
+    ...batch.steps.map((value, index): ReviewStepReceipt => {
+      const step = object(value), expectation = object(step?.expectation)?.status
+      if (!step || step.index !== index || (step.tool !== 'view.click' && step.tool !== 'view.input') || !object(step.result)
+        || expectation !== undefined && expectation !== 'matched' && expectation !== 'mismatch' && expectation !== 'unverified')
+        fail('creation-review-protocol', '顺序检查的原始动作回执无效')
+      return { callId: `${receipt.callId}:${index}`, tool: step.tool, result: step.result as ToolResult, purpose: receipt.purpose,
+        ...(expectation ? { expectation } : {}) }
+    }),
+  ]
+}
+
 function trustedInteractionEvidence(candidate: CreationCandidate, proof: CreationReviewHostEvidence | undefined,
   verdict: CreationReviewVerdict): TrustedInteractionEvidence {
   if (!proof || !Array.isArray(proof.receipts)) fail('creation-review-unverified', '交互检查缺少原子运行的实际动作回执')
   const observed = new Set<string>(), calls = new Set<string>(), appliedScopes = new Set<string>()
+  const images = new Map<string, string>(), actions = new Map<string, string>()
   const afterActionObservations: TrustedInteractionEvidence['afterActionObservations'] = []
-  let applied = 0, knownFailure = 0
-  for (const receipt of proof.receipts) {
-    if (!receipt.callId || calls.has(receipt.callId) || !['view.observe', 'view.click', 'view.input'].includes(receipt.tool))
+  let applied = 0, knownFailure = 0, requiredFailure = 0
+  for (const receipt of proof.receipts.flatMap(reviewStepReceipts)) {
+    if (!receipt.callId || calls.has(receipt.callId) || !['view.observe', 'view.click', 'view.input', 'view.check'].includes(receipt.tool))
       fail('creation-review-protocol', '交互检查原动作身份重复或无效')
     calls.add(receipt.callId)
     const result = object(receipt.result), facts = object(result?.data), action = object(facts?.actionReceipt)
@@ -628,39 +713,47 @@ function trustedInteractionEvidence(candidate: CreationCandidate, proof: Creatio
     const runtime = candidate.runtimes?.find(runtime => runtime.scope === binding?.scope)
     if (!binding || binding.candidateId !== candidate.id || !runtime || binding.scopeVersion !== runtime.scopeVersion)
       fail('creation-review-unverified', '交互动作不属于当前候选的原冻结范围')
+    const actionApplied = receipt.tool !== 'view.observe' && action?.dispatch === 'dispatched' && action.application === 'applied'
+    const actionFailed = receipt.tool !== 'view.observe' && (isBlockingPreviewAction(action, receipt.expectation)
+      || !candidate.reviewContext?.draft && result?.kind === 'error' && action?.dispatch === 'dispatched'
+      && ['applied', 'not_applied'].includes(String(action.application)))
+    if (actionFailed) {
+      knownFailure++
+      if (receipt.purpose !== 'diagnostic') requiredFailure++
+    }
     if (result?.kind === 'read') {
       const identity = object(facts?.identity), image = object(facts?.image)
       if (facts?.source !== 'isolated-published' || identity?.documentId !== runtime.documentId || identity.epoch !== runtime.epoch
         || identity.revision !== runtime.revision || typeof identity.locationId !== 'string' || !identity.locationId
         || receipt.tool === 'view.observe' && runtime.stateId !== undefined && identity.stateId !== runtime.stateId)
         fail('creation-review-unverified', '交互观察与原冻结运行材料的身份不一致')
-      if (receipt.tool !== 'view.observe' && action?.dispatch === 'dispatched' && action.application === 'applied'
-        && action.observation === 'complete' && action.goal !== 'mismatch') {
+      if (actionApplied && action.observation === 'complete' && !actionFailed && receipt.expectation !== 'unverified') {
         applied++; appliedScopes.add(runtime.scope)
       }
-      if (receipt.tool !== 'view.observe' && action?.dispatch === 'dispatched' && action.goal === 'mismatch') knownFailure++
       // Navigation after an action can show a destination from the origin's
       // snapshot. It does not establish that destination's own scope version.
-      if (identity.locationId === runtime.locationId && (runtime.stateId === undefined || identity.stateId === runtime.stateId)
-        && typeof image?.resourceId === 'string' && image.resourceId)
-        {
+      if (identity.locationId === runtime.locationId && typeof image?.resourceId === 'string' && image.resourceId) {
+        images.set(image.resourceId, runtime.scope)
+        if (runtime.stateId === undefined || identity.stateId === runtime.stateId) {
           observed.add(runtime.scope)
           if (appliedScopes.has(runtime.scope)) afterActionObservations.push({ callId: receipt.callId, scope: runtime.scope,
             observation: facts as unknown as ObservationResult })
         }
-    } else if (result?.kind === 'error') {
-      if (receipt.tool !== 'view.observe' && action?.dispatch === 'dispatched'
-        && ['applied', 'not_applied'].includes(String(action.application))) knownFailure++
-    } else fail('creation-review-protocol', '交互子任务返回了非观察动作回执')
+      }
+    } else if (result?.kind !== 'error') fail('creation-review-protocol', '交互子任务返回了非观察动作回执')
+    if ((actionFailed || actionApplied && action.observation === 'complete') && typeof action?.operationId === 'string')
+      actions.set(action.operationId, runtime.scope)
   }
   if (candidate.scopes.some(scope => !observed.has(scope.path)))
     fail('creation-review-unverified', '交互检查没有逐范围观察各自原冻结版本')
   const interaction = verdict.assessments?.find(value => value.check === 'interaction')?.verdict ?? verdict.verdict
-  if (knownFailure && interaction !== 'blocking')
+  if (requiredFailure && interaction !== 'blocking')
     fail('creation-review-unverified', '原交互存在已知失败；其他动作成功或文字自报不能将其消除')
-  if (verdict.checked.includes('interaction') && !applied && !(interaction === 'blocking' && knownFailure))
+  const visualBlock = verdict.issues.some(issue => issue.severity === 'blocking' && issue.defect
+    && (issue.defect.kind === 'render' || issue.defect.kind === 'visual') && images.get(issue.defect.evidence) === issue.scope)
+  if (verdict.checked.includes('interaction') && !applied && !(interaction === 'blocking' && (knownFailure || visualBlock)))
     fail('creation-review-unverified', '交互判断没有可核对的实际操作；文字自报不能替代动作')
-  return { observed, afterActionObservations }
+  return { observed, afterActionObservations, images, actions }
 }
 
 /** Supplement only unknown navigation conditions using validated original
@@ -685,15 +778,43 @@ function resolveNecessaryNavigation(candidate: CreationCandidate, evidence: Trus
   return { assessments, observations }
 }
 
-function reviewIssues(value: unknown, scopes: ReadonlySet<string>): CreationReviewIssue[] {
+function reviewIssues(value: unknown, scopes: ReadonlySet<string>, structured: boolean): CreationReviewIssue[] {
   if (!Array.isArray(value)) fail('creation-review-protocol', '检查问题格式无效')
   return value.map(issue => {
     const item = object(issue)
     if (!item || !['blocking', 'advisory'].includes(String(item.severity)) || !scopes.has(String(item.scope))
       || typeof item.description !== 'string' || !item.description.trim())
       fail('creation-review-protocol', '检查问题必须指向本候选的明确范围')
-    return { severity: item.severity, scope: item.scope, description: item.description } as CreationReviewIssue
+    const defect = object(item.defect)
+    if (item.defect !== undefined || structured && item.severity === 'blocking') {
+      if (!defect || !['render', 'visual', 'interaction', 'requirement'].includes(String(defect.kind))
+        || [defect.target, defect.expected, defect.evidence].some(value => typeof value !== 'string' || !value.trim()))
+        fail('creation-review-unverified', '首稿返修需要具体对象、预期结果和同范围原始证据')
+    }
+    return { severity: item.severity, scope: item.scope, description: item.description,
+      ...(defect ? { defect: { kind: defect.kind, target: defect.target, expected: defect.expected, evidence: defect.evidence } } : {}) } as CreationReviewIssue
   })
+}
+
+function verifyReviewDefects(candidate: CreationCandidate, verdict: CreationReviewVerdict, evidence?: TrustedInteractionEvidence) {
+  if (!candidate.reviewContext?.draft) return
+  for (const issue of verdict.issues) {
+    if (issue.severity !== 'blocking' || !issue.defect) continue
+    const defect = issue.defect
+    if (defect.kind === 'requirement' && (verdict.assessments
+      ? verdict.assessments.some(assessment => assessment.check === 'content' && assessment.issues.includes(issue))
+      : verdict.checked.includes('content'))) continue
+    if (defect.kind === 'interaction' && evidence?.actions.get(defect.evidence) === issue.scope) continue
+    if ((defect.kind === 'render' || defect.kind === 'visual') && (evidence?.images.get(defect.evidence) === issue.scope
+      || candidate.evidence.some(item => item.kind === 'visual' && item.scope === issue.scope && item.file === defect.evidence))) continue
+    fail('creation-review-unverified', '阻断问题缺少该范围的实际画面、动作或必要内容证据；未启动返修')
+  }
+}
+
+function blockerIdentity({ scope, description, defect }: CreationReviewIssue): string {
+  const normalized = (text: string) => text.normalize('NFC').trim().replace(/\s+/gu, ' ')
+  return defect ? canonical([scope, defect.kind, normalized(defect.target), normalized(defect.expected)])
+    : canonical([scope, description])
 }
 
 function consistentAssessment(verdict: unknown, issues: CreationReviewIssue[]): void {
@@ -712,7 +833,7 @@ function scopedReviewVerdict(parsed: Record<string, unknown>, candidate: Creatio
   if (parsed.assessments === undefined) {
     if (!Array.isArray(parsed.checked) || parsed.checked.some(check => !allChecks.includes(check as CreationCheckKind)))
       fail('creation-review-protocol', '独立检查身份或判断格式无效')
-    const issues = reviewIssues(parsed.issues, scopes)
+    const issues = reviewIssues(parsed.issues, scopes, candidate.reviewContext?.draft === true)
     consistentAssessment(parsed.verdict, issues)
     return { candidateId: candidate.id, verdict: parsed.verdict as CreationReviewVerdict['verdict'],
       checked: parsed.checked as CreationCheckKind[], issues }
@@ -726,7 +847,7 @@ function scopedReviewVerdict(parsed: Record<string, unknown>, candidate: Creatio
     if (!item || !allChecks.includes(check)) fail('creation-review-protocol', '独立检查维度无效')
     if (!checks.includes(check)) continue
     if (assigned.has(check)) fail('creation-review-protocol', '同一必检维度有重复判断')
-    const issues = reviewIssues(item.issues, scopes)
+    const issues = reviewIssues(item.issues, scopes, candidate.reviewContext?.draft === true)
     consistentAssessment(item.verdict, issues)
     assigned.set(check, { check, verdict: item.verdict as CreationReviewAssessment['verdict'], issues })
   }
@@ -767,6 +888,7 @@ export function evaluateCreationReview(input: CreationReviewGateInput, hostEvide
     const checks = requiredChecks(input.review)
     const trusted = checks.includes('interaction') || candidate.storage === 'document' && checks.includes('visual')
       ? trustedInteractionEvidence(candidate, hostEvidence, verdict) : undefined
+    verifyReviewDefects(candidate, verdict, trusted)
     const observed = trusted?.observed ?? new Set<string>()
     if (checks.some(check => !verdict.checked.includes(check)) || checks.some(check => check === 'visual'
       && candidate.scopes.some(scope => !observed.has(scope.path) && !candidate.evidence.some(entry => entry.kind === 'visual'
@@ -775,8 +897,12 @@ export function evaluateCreationReview(input: CreationReviewGateInput, hostEvide
     if (trusted) necessary = resolveNecessaryNavigation(candidate, trusted)
     if (necessary) {
       const pending = necessary.assessments.filter(item => item.verdict !== 'pass')
-      const issues: CreationReviewIssue[] = pending.map(item => ({ severity: item.verdict === 'blocking' ? 'blocking' : 'advisory',
-        scope: item.scope, description: `${candidate.necessary!.requirements.conditions?.find(condition => condition.id === item.conditionId)?.description ?? item.conditionId}：${item.evidence}` }))
+      const issues: CreationReviewIssue[] = pending.map(item => {
+        const expected = candidate.necessary!.requirements.conditions?.find(condition => condition.id === item.conditionId)?.description ?? item.conditionId
+        return { severity: item.verdict === 'blocking' ? 'blocking' : 'advisory',
+          scope: item.scope, description: `${expected}：${item.evidence}`,
+          ...(item.verdict === 'blocking' ? { defect: { kind: 'requirement', target: item.conditionId, expected, evidence: item.evidence } } : {}) }
+      })
       verdict = { ...verdict, verdict: pending.some(item => item.verdict === 'blocking') || verdict.verdict === 'blocking' ? 'blocking'
         : pending.length ? 'unverified' : verdict.verdict, issues: [...verdict.issues, ...issues] }
     }
@@ -790,21 +916,23 @@ export function evaluateCreationReview(input: CreationReviewGateInput, hostEvide
   const blockers = verdict.issues.filter(issue => issue.severity === 'blocking')
   const previous = input.previous
   const unchanged = previous && scopeVersions.every(scope => previous.scopeVersions.some(old => old.path === scope.path && old.version === scope.version))
-  const noProgress = previous && canonical(blockers) === canonical(previous.issues.filter(issue => issue.severity === 'blocking'))
+  const previousBlockers = new Set(previous?.issues.filter(issue => issue.severity === 'blocking').map(blockerIdentity))
+  const repairable = blockers.filter(issue => !previousBlockers.has(blockerIdentity(issue)))
+  const noProgress = previous && !repairable.length
   const limit = input.review.maxRepairs ?? 1
   const next = verdict.verdict === 'pass' ? 'accept' : verdict.verdict === 'blocking' && input.attempt < limit && !unchanged && !noProgress ? 'repair' : 'stop'
-  const repairPaths = [...new Set(blockers.map(issue => issue.scope))]
+  const repairPaths = [...new Set(repairable.map(issue => issue.scope))]
   const gate: CreationReviewGate = { ...verdict, scopeVersions, next,
     ...(hostReview ? { hostReview } : {}),
     ...(necessary ? { necessary } : {}),
     ...(next === 'repair' ? { repairTarget: { project: input.project ?? candidate.project, path: repairPaths[0]!, paths: repairPaths },
-      repair: { candidateId: candidate.id, criteria: input.review.criteria, issues: blockers } } : {}),
+      repair: { candidateId: candidate.id, criteria: input.review.criteria, issues: repairable } } : {}),
     ...(next === 'stop' ? { reason: verdict.verdict === 'unverified' ? '必要判断没有足够证据；停止并保留未验事实'
       : unchanged || noProgress ? '局部返修没有取得进展；保留阻断缺陷并停止' : '本项有限返修已用完；保留阻断缺陷并停止' } : {}) }
   return { kind: 'read', data: gate }
 }
 
-export interface CreationDeliveryGateInput { project: string; units: CreationDeliveryUnit[] }
+export interface CreationDeliveryGateInput { project: string; units: CreationDeliveryUnit[]; links?: CreationSceneLink[]; entryCheck?: CreationEntryCheck }
 export interface CreationDeliveryGatePort {
   status(node: string): string | undefined
   output(node: string): unknown
@@ -983,9 +1111,9 @@ export function creationHostReferences(node: WorkflowNode): string[] {
 
 /** Internal operations are executable graph protocol, not model-supplied proof. */
 export function validateCreationHostNode(node: WorkflowNode, nodes: ReadonlyMap<string, WorkflowNode>): void {
-  if (node.kind !== 'tool' || !['workflow.candidate', 'workflow.interaction-review', 'workflow.review-gate', 'file.save'].includes(node.call.name)) return
+  if (node.kind !== 'tool' || !['workflow.candidate', 'workflow.interaction-review', 'workflow.review-gate', 'file.save', 'batch'].includes(node.call.name)) return
   const input = object(node.call.input)
-  if (node.call.name === 'file.save' && input?.expected === undefined) return
+  if (['file.save', 'batch'].includes(node.call.name) && input?.expected === undefined) return
   if (!input) fail('creation-candidate-protocol', '内部创作节点参数无效')
   if (input.hostEvidence !== undefined || input.hostReview !== undefined)
     fail('creation-review-protocol', '内部检查不能从图参数接收宿主动作证明')
@@ -997,10 +1125,27 @@ export function validateCreationHostNode(node: WorkflowNode, nodes: ReadonlyMap<
       fail('creation-candidate-protocol', '候选或检查须引用原图的相应完整回执')
     return source
   }
-  if (node.call.name === 'file.save') {
+  if (node.call.name === 'batch') {
     const gate = sourceNode(input.expected, 'workflow.review-gate', ['data', 'currentDocument'])
+    if (gate.kind !== 'tool' || !object(gate.call.input)?.links
+      || sourceNode(input.operations, 'workflow.review-gate', ['data', 'linkOperations']).id !== gate.id)
+      fail('creation-link-protocol', '接线批次须使用同一个交付核对的正式目标和版本')
+    return
+  }
+  if (node.call.name === 'file.save') {
+    const expected = object(input.expected)
+    let gate: WorkflowNode
+    if (expected?.revision !== undefined) {
+      const links = sourceNode(expected.revision, 'batch', ['result', 'revision'])
+      gate = sourceNode(expected.documentId, 'workflow.review-gate', ['data', 'currentDocument', 'documentId'])
+      if (links.kind !== 'tool' || sourceNode(object(links.call.input)?.expected, 'workflow.review-gate', ['data', 'currentDocument']).id !== gate.id
+        || sourceNode(expected.epoch, 'workflow.review-gate', ['data', 'currentDocument', 'epoch']).id !== gate.id)
+        fail('creation-link-protocol', '正式保存须使用原接线事务提交的版本')
+    } else gate = sourceNode(input.expected, 'workflow.review-gate', ['data', 'currentDocument'])
     if (gate.kind !== 'tool' || object(gate.call.input)?.mode !== 'delivery')
       fail('creation-candidate-protocol', '创作保存只能使用原交付门的当前版本绑定')
+    if (object(gate.call.input)?.links && expected?.revision === undefined)
+      fail('creation-link-protocol', '声明的接线须在正式保存前提交')
     return
   }
   if (node.call.name === 'workflow.candidate') {
@@ -1014,6 +1159,7 @@ export function validateCreationHostNode(node: WorkflowNode, nodes: ReadonlyMap<
     if (candidate.kind !== 'tool' || canonical(input.review) !== canonical(object(candidate.call.input)?.review)
       || !object(input.review))
       fail('creation-review-protocol', '独立检查须消费原候选与其明确检查要求')
+    if (input.previous !== undefined) sourceNode(input.previous, 'workflow.review-gate', ['data'])
     return
   }
   if (input.mode === 'review') {

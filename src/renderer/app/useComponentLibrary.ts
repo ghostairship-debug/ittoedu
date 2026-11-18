@@ -71,7 +71,8 @@ function captureLibraryInsertion(ports: ComponentLibraryPorts) {
       target.rootInstanceId, target.editingContainerId, target.activation, target.selectionIdentity, target.instanceIds]),
     release: () => { if (flow) releaseFlowMenuTarget(flow) },
     async prepare(entries: readonly ComponentLibraryEntry[], options: ComponentLibraryAddOptions = {}) {
-      if (options.placement === 'local' && !placement.container && componentLibraryLocalContainer(target.project, target.instanceId)) return { target, placement }
+      if (options.placement === 'local' && !placement.container && componentLibraryLocalContainer(target.project, target.instanceId))
+        return { target, placement: {} }
       if (!flow || !entries.some(entry => entry.kind !== 'page' && entry.kind !== 'structure' || options.placement === 'local')) return { target, placement }
       const refreshed = await refreshFlowMenuTarget(ports.kernel, flow)
       return { target: refreshed, placement: resolveFlowMenuInsertionOptions(refreshed,

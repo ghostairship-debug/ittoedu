@@ -4,6 +4,9 @@ import type { ToolResult } from '../../../shared/workbench/tools'
 import type { DocumentToolGateway } from '../../../core/tools/DocumentToolGateway'
 import { USER_QUESTION_TOOL } from '../../../shared/workbench/userQuestion'
 import { isViewObservationTool } from '../../../shared/workbench/viewObservation'
+import { isBlockingPreviewAction, isBlockingPreviewRuntime } from '../../../shared/workbench/creationWorkflow'
+import type { ViewCheckInput, ViewCheckReceipt } from '../../../core/tools/ViewActionTools'
+import type { ActionReceiptFacts, ObservationResult } from '../../../shared/workbench/toolPorts'
 import { agentFileMutationNames } from '../../../core/tools/AgentFileTools'
 import { resolveJobArtifactSource } from '../../../core/tools/HostArtifactTools'
 import path from 'node:path'
@@ -107,11 +110,19 @@ export type SettledExecutionTool = ExecutionToolRecord & {
   currentContentVerification?: { sourceDocumentId: string;
     observation: Awaited<ReturnType<DocumentToolGateway['verifyContentDiagnostics']>> }
 }
+/** The current verifier only resolves saved image bindings. Other diagnostics
+ * remain in their original receipts and do not need a fresh Session read. */
+export function verifiableContentDiagnostics<T extends { code: string; level: string; instanceId?: string; reference?: string }>(diagnostics: readonly T[]): T[] {
+  const issues = diagnostics.filter(item => item.level !== 'info')
+  return issues.every(item => item.code === 'image-resource-unavailable'
+    && item.instanceId && item.reference?.startsWith('cw-resource:')) ? issues : []
+}
 export function currentContentRepaired(tool: SettledExecutionTool): boolean {
   const apply = contentApplyFact(tool.call.name, tool.result), receipt = committedFact(tool.call.name, tool.result)
   const verified = tool.currentContentVerification
   if (!apply || !receipt || tool.observationFailure || !verified || verified.sourceDocumentId !== receipt.documentId
     || !verified.observation.current || !['partial', 'unusable'].includes(apply.usability)) return false
+  // A verified image cannot erase unrelated diagnostics from the operation.
   const diagnostics = apply.diagnostics.filter(item => item.level !== 'info')
   return diagnostics.length > 0 && verified.observation.results.length === diagnostics.length
     && diagnostics.every((diagnostic, index) => {
@@ -555,37 +566,71 @@ export interface ExecutionCompletionIssue {
   job?: string; kind?: 'image' | 'compute' | 'delegation'
 }
 
+function viewCheckReceipt(tool: ExecutionToolRecord): ViewCheckReceipt | undefined {
+  if (tool.call.name !== 'view.check' || tool.state !== 'returned' || tool.result?.kind !== 'read') return undefined
+  const check = (tool.result.data as { check?: ViewCheckReceipt } | null)?.check
+  return Array.isArray(check?.steps) ? check : undefined
+}
+
+/** A later result must exercise the same check, not merely arrive at the same page. */
+function requiredInteractionIssues(record: ExecutionRunRecord): ExecutionCompletionIssue[] {
+  if (record.frozenReview) return []
+  const pending = new Map<string, { revision: number; issue?: ExecutionCompletionIssue }>()
+  for (const tool of record.tools) for (const step of viewCheckReceipt(tool)?.steps ?? []) {
+    const checkInput = tool.call.input as ViewCheckInput | null
+    const input = checkInput?.steps?.[step.index]
+    const before = step.before
+    const target = step.target
+    if (!input?.expect || !before || !target || !step.viewport) continue
+    const key = JSON.stringify(stable([before.documentId, before.epoch, before.locationId, before.stateId ?? null,
+      step.viewport, step.tool, target, input.expect, input.action === 'input' ? input.value : null]))
+    const result = step.result
+    const action = (result.kind === 'read' || result.kind === 'error')
+      ? (result.data as { actionReceipt?: ActionReceiptFacts } | null)?.actionReceipt : undefined
+    if ((pending.get(key)?.revision ?? -1) > before.revision) continue
+    if (checkInput?.purpose === 'required' && isBlockingPreviewAction(action, step.expectation?.status)) {
+      pending.set(key, { revision: before.revision, issue: {
+        name: '必要交互', status: 'unverified', code: 'preview-expectation-unmet', callId: tool.callId,
+        receiptCallId: tool.callId, requestId: tool.requestId, documentId: before.documentId,
+        message: `${target.label} 的第 ${step.index + 1} 步尚未取得预期结果（${action?.reason ?? step.expectation?.actual ?? '原动作回执'}）。按已确认使用路径核对预期；若证实存在缺陷，只修复并复验这一步。`,
+      } })
+    } else if (action?.application === 'applied' && action.observation === 'complete' && step.expectation?.status === 'matched') {
+      pending.set(key, { revision: before.revision })
+    }
+  }
+  return [...pending.values()].flatMap(value => value.issue ? [value.issue] : [])
+}
+
 /** Only the latest actual observation of the same document/location can replace
  * a runtime failure. A later write or a screenshot with no runtime facts cannot. */
 function runtimeObservationIssues(record: ExecutionRunRecord, diagnosticOnly: boolean): ExecutionCompletionIssue[] {
-  type Observation = import('../../../shared/workbench/toolPorts').ObservationResult
+  type Observation = ObservationResult
   const latest = new Map<string, { tool: ExecutionToolRecord; data: Observation; required: boolean }>()
-  const hasFailure = (data: Observation) => data.runtimeDiagnostics?.some(value => value.status === 'failed' || value.status === 'partial') === true
+  const hasFailure = (data: Observation) => data.runtimeDiagnostics?.some(isBlockingPreviewRuntime) === true
   for (const tool of record.tools) {
     if (!isViewObservationTool(tool.call.name) || tool.state !== 'returned' || tool.result?.kind !== 'read') continue
-    const data = tool.result.data as Observation | null
-    if (!data?.identity || !Array.isArray(data.runtimeDiagnostics)) continue
-    const key = JSON.stringify([data.identity.documentId, data.identity.epoch, data.identity.locationId, data.identity.stateId ?? null])
-    const previous = latest.get(key)
-    // Delivery order is not author revision order. An old observation cannot
-    // erase a newer failure or resurrect one after a verified repair.
-    if (previous && data.identity.revision < previous.data.identity.revision) continue
-    const optional = (tool.call.input as { purpose?: unknown } | null)?.purpose === 'diagnostic'
-    // Changing the observation's purpose does not resolve an existing required
-    // failure. A real healthy observation of this target does.
-    // A frozen checker reports known candidate defects; it has no authority to
-    // repair the work. Unknown actions and failed evidence delivery remain
-    // completion obligations through their original tool/observation receipts.
-    const required = !record.frozenReview && (!optional || !!(previous?.required && hasFailure(previous.data)))
-    latest.set(key, { tool, data, required })
+    const batch = viewCheckReceipt(tool)
+    const results = batch ? [batch.initial, ...batch.steps.map(step => step.result)] : [tool.result]
+    for (const result of results) {
+      const data = result?.kind === 'read' ? result.data as Observation | null : null
+      if (!data?.identity || !Array.isArray(data.runtimeDiagnostics)) continue
+      const key = JSON.stringify([data.identity.documentId, data.identity.epoch, data.identity.locationId,
+        data.identity.stateId ?? null, data.coverage?.viewport ?? null])
+      const previous = latest.get(key)
+      // A delayed or narrower capture cannot retire evidence from another version or viewport.
+      if (previous && data.identity.revision < previous.data.identity.revision) continue
+      const optional = (tool.call.input as { purpose?: unknown } | null)?.purpose === 'diagnostic'
+      const required = !record.frozenReview && (!optional || !!(previous?.required && hasFailure(previous.data)))
+      latest.set(key, { tool, data, required })
+    }
   }
   return [...latest.values()].flatMap(({ tool, data, required }) => {
-    if (!required !== diagnosticOnly) return []
-    return (data.runtimeDiagnostics ?? []).filter(value => value.status === 'failed' || value.status === 'partial').map(value => ({
+    return (data.runtimeDiagnostics ?? []).filter(value => (value.status === 'failed' || value.status === 'partial')
+      && (required && isBlockingPreviewRuntime(value)) !== diagnosticOnly).map(value => ({
       name: '组件运行', status: 'unverified' as const, callId: tool.callId, receiptCallId: tool.callId,
       requestId: tool.requestId, documentId: data.identity.documentId,
       message: `文档版本 ${data.identity.revision} 的对象 ${value.instanceId} ${value.status === 'failed' ? '当前输入未成功运行' : '存在局部运行失败'}：${value.issues.map(issue => issue.message).join('；')}。`
-        + (record.frozenReview ? '原诊断保留为冻结候选的检查证据。' : '源码和已提交结果保留，需修正后重新观察对应内容。'),
+        + (required && isBlockingPreviewRuntime(value) ? '只核对受影响对象的实际表现。' : '按实际画面和必要操作判断影响。'),
     }))
   })
 }
@@ -734,6 +779,7 @@ export function executionCompletionIssues(record: ExecutionRunRecord): Execution
   }
   issues.push(...deliveryCompletionIssues(record))
   issues.push(...runtimeObservationIssues(record, false))
+  issues.push(...requiredInteractionIssues(record))
   issues.push(...nativeDeclarationCompletionIssues(record))
   const requiresCreationEvidence = (value: unknown) => {
     if (!jobArtifactRecord(value)) return false

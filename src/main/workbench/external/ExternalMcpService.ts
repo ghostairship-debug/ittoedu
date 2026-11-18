@@ -758,9 +758,10 @@ export class ExternalMcpService implements ResidentMcpHandler {
     this.assertActive(session, runId)
     const outcome = await this.options.files.execute(context, name, input, this.options.gateway.operationIdentity(runId, ticket))
     if (!outcome.opened) return { kind: 'read', data: outcome.data }
-    const opened = await this.options.gateway.completeOpenedDocument(runId, outcome.opened, { selection: 'select' })
+    const opened = await this.options.gateway.completeOpenedDocument(runId, outcome.opened, { selection: 'select', includeCourseSurfaces: name === 'file.create' })
     session.listChanged = true
     return { kind: 'read', data: { ...outcome.data as object, target: opened.target, writable: opened.writable,
+      ...(opened.course ? { course: opened.course } : {}),
       ...(opened.kind === 'markdown' ? { markdown: opened.source } : opened.kind === 'text' ? { text: opened.source } : {}) } }
   }
   private async service(session: Session, scope: CallScope, name: string, raw: unknown): Promise<unknown> {

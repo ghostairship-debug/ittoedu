@@ -30,7 +30,7 @@ export interface LessonDocumentEditorHandle {
   flush(): Promise<boolean>
   saveAs(): Promise<boolean>
   close(): Promise<boolean>
-  preserveDraft(): Promise<boolean>
+  preserveDraft(mode?: 'save' | 'preserve'): Promise<boolean>
   preserveAndClose(): Promise<boolean>
 }
 export interface LessonDocumentEditorProps {
@@ -90,16 +90,27 @@ export const LessonDocumentEditor = forwardRef<LessonDocumentEditorHandle, Lesso
     })
   }, [session.documentId])
   useEffect(() => {
-    if (!session.documentId) return
-    return workbenchSelection.register(session.documentId, async () => {
+    const documentId = session.documentId
+    if (!documentId) return
+    const flushInput = async (refresh: boolean) => {
       const current = await activeDraft()
       if (current && !current.ready) throw new Error('请先完成当前输入。')
-      if (!await session.drain()) throw new Error('正文输入尚未确认。')
+      if (!await (refresh ? session.drain() : session.preserveDraft('save'))) throw new Error('正文输入尚未确认。')
       const committed = session.committedDocument
       if (!committed || current && ((committed.model.kind !== 'markdown' && committed.model.kind !== 'text') || committed.model.source !== current.source)) throw new Error('正文输入尚未确认。')
       return committed
+    }
+    const unregister = workbenchSelection.register(documentId, () => flushInput(true), async () => {
+      if (!session.getSnapshot().closeSuspended) await flushInput(false)
     })
-  }, [session, session.documentId])
+    const ownerId = crypto.randomUUID()
+    const registration = port.documents?.setInputOwner?.(documentId, ownerId, true)
+    void registration?.catch(reason => setError(reason instanceof Error ? reason.message : '文档输入同步未能连接'))
+    return () => {
+      unregister()
+      void port.documents?.setInputOwner?.(documentId, ownerId, false).catch(() => undefined)
+    }
+  }, [port.documents, session, session.documentId])
   const committed = session.committedDocument
   const generations = useEditPreviews(session.documentId, committed?.revision)
   const editPreviews = useMemo(() => generations.flatMap(generation => {
@@ -244,10 +255,10 @@ export const LessonDocumentEditor = forwardRef<LessonDocumentEditorHandle, Lesso
       setCopyingMarkdown(false)
     }
   }
-  async function preserveDraft() {
+  async function preserveDraft(mode?: 'save' | 'preserve') {
     const current = await activeDraft()
     if (current && !current.ready) return false
-    return session.preserveDraft()
+    return session.preserveDraft(mode)
   }
   async function preserveAndClose() {
     const current = await activeDraft()
@@ -285,8 +296,10 @@ export const LessonDocumentEditor = forwardRef<LessonDocumentEditorHandle, Lesso
     return () => URL.revokeObjectURL(url)
   }
   useImperativeHandle(ref, () => ({ session, getContextualEditTarget: () => bindTarget(editor.current?.getContextualEditTarget() ?? null), flush, saveAs, preserveDraft, close: async () => {
-    const current = await activeDraft()
-    if (current && !current.ready) return false
+    if (!port.documents?.setInputOwner) {
+      const current = await activeDraft()
+      if (current && !current.ready) return false
+    }
     return session.close()
   }, preserveAndClose }))
   const status = state.conflict ? state.conflictOrigin === 'session' ? '本次输入待合并' : '存在文件冲突' : committed ? `${documentSaveLabel({ ...committed, dirty: state.dirty, saving: state.saving })}${htmlPendingDraft ? ' · 有未应用文字稿' : ''}` : '正在打开'
@@ -305,7 +318,7 @@ export const LessonDocumentEditor = forwardRef<LessonDocumentEditorHandle, Lesso
       </div>
     </details>}
   </>
-  return <section className={isHtml ? 'lesson-document-editor--html' : isMarkdown ? 'lesson-document-editor--markdown' : undefined} aria-label={`教学文档 ${documentRefLabel(currentRef)}`} onCompositionStartCapture={() => session.setComposing(true)} onCompositionEndCapture={() => { queueMicrotask(() => session.setComposing(false)) }} onKeyDownCapture={event => {
+  return <section className={isHtml ? 'lesson-document-editor--html' : isMarkdown ? 'lesson-document-editor--markdown' : undefined} aria-label={`教学文档 ${documentRefLabel(currentRef)}`} inert={state.closeSuspended || undefined} onCompositionStartCapture={() => session.setComposing(true)} onCompositionEndCapture={() => { queueMicrotask(() => session.setComposing(false)) }} onKeyDownCapture={event => {
     const shortcut = editorShortcut(event.nativeEvent)
     if (shortcut === 'save' || shortcut === 'save-as') { event.preventDefault(); event.stopPropagation(); void (shortcut === 'save-as' ? saveAs() : flush()) }
   }}>

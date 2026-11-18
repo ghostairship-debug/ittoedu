@@ -35,7 +35,7 @@ export function appendObservationModelMessages(messages: ModelChatMessage[], obs
 }
 
 const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value)
-const observationTools = ['view.observe', 'view.click', 'view.input', 'html.observe', 'html.navigate', 'html.click', 'html.input']
+const observationTools = ['view.observe', 'view.click', 'view.input', 'view.check', 'html.observe', 'html.navigate', 'html.click', 'html.input']
 const observationWireNames = new Set(observationTools.flatMap(name => [name, modelToolWireName(name),
   `tool_${createHash('sha256').update(name).digest('hex').slice(0, 48)}`]))
 interface WorkingObservation {
@@ -136,7 +136,7 @@ export function retireSupersededObservationMessages(runId: string, messages: rea
         active = undefined
         // Match only our own capture introduction, never a context.read wrapper
         // that the model explicitly requested as historical comparison material.
-        if (/^工具 (?:view|html)\.(?:observe|navigate|click|input) (?:的真实画面|后的真实画面)/.test(part.text)) {
+        if (/^工具 (?:view|html)\.(?:observe|navigate|click|input|check) (?:的真实画面|后的真实画面)/.test(part.text)) {
           const callId = /toolCallId=([^;\n]+)/.exec(part.text)?.[1]
           active = callId ? byCall.get(callId) : undefined
           if (active && !sameCapture(active, latest)) {

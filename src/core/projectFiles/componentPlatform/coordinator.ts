@@ -65,6 +65,7 @@ export interface ComponentProjectFileInput {
 }
 export interface ComponentProjectFileHost {
   document(runId: string, selector: string | undefined, access: 'read' | 'write'): Promise<ComponentProjectSnapshot>
+  committedRevision?(snapshot: ComponentProjectSnapshot, revision: number): ComponentProjectSnapshot | undefined
   currentTarget?(runId: string): string | undefined
   /** Fresh run authorization and a new scoped selector for a prior task's formal destination. */
   rebaseTarget?(runId: string, context: unknown): Promise<{ snapshot: ComponentProjectSnapshot; project: string;
@@ -479,6 +480,24 @@ export class ComponentProjectFileCoordinator {
     this.reads.set(runId, reads)
   }
 
+  /** Initial create publishes the actual page addresses together with its document target. */
+  createdSurfaceReceipts(runId: string, snapshot: ComponentProjectSnapshot) {
+    const files = componentProjectFiles(snapshot.model.project, snapshot.model.resources)
+      .filter(file => file.kind === 'structure' && surfaceIdOf(file))
+    this.remember(runId, snapshot, files, false)
+    return componentSurfaces(snapshot.model.project).map(surface => ({
+      surfaceId: surface.id, title: surface.title, kind: surface.kind, childCount: surface.childIds.length,
+      ...this.pageAddress(runId, snapshot, files.find(file => surfaceIdOf(file) === surface.id)),
+    }))
+  }
+
+  private pageAddress(runId: string, snapshot: ComponentProjectSnapshot, file: ComponentProjectFile | undefined, selector?: string) {
+    if (!file) return {}
+    const target = this.host.target?.(runId, snapshot, file, selector)
+    target?.publish()
+    return { path: file.path, ...(target ? { target: target.target } : {}) }
+  }
+
   forgetDocument(runId: string, documentId: string): void {
     const reads = this.reads.get(runId)
     for (const savedKey of reads?.keys() ?? []) if (savedKey.startsWith(`${documentId}\u0000`)) reads!.delete(savedKey)
@@ -541,6 +560,45 @@ export class ComponentProjectFileCoordinator {
     return { snapshot: current, file }
   }
 
+  private observedTaskPage(runId: string, snapshot: ComponentProjectSnapshot, path: string, scope: ComponentProjectFileScope) {
+    const observed = this.reads.get(runId)?.get(fileKey(snapshot.documentId, path, scope))
+    return observed?.file.kind === 'page' && observed.file.target?.kind === 'container'
+      && observed.file.target.container.kind === 'surface' ? observed : undefined
+  }
+
+  private explicitTaskFile(runId: string, snapshot: ComponentProjectSnapshot, path: string, selector: string | undefined,
+    scope: ComponentProjectFileScope, scoped: ComponentProjectFile[]) {
+    // Optional page HTML can disappear after native edits. Keep the observed
+    // page's identity, without reviving its old writable file content.
+    const observedPage = this.observedTaskPage(runId, snapshot, path, scope)
+    if (observedPage && (observedPage.snapshot.documentId !== snapshot.documentId || observedPage.snapshot.epoch !== snapshot.epoch))
+      throw new Error('工程身份已变化，请读取当前工程文件。')
+    const observed = this.reads.get(runId)?.get(fileKey(snapshot.documentId, path, scope))
+    const captured = observedPage ?? (observed ? this.captureFile(runId, snapshot, path, true, selector) : undefined)
+    const file = captured ? scoped.find(value => sameFile(captured.file, value))
+      ?? (observedPage && scoped.find(value => value.kind === 'structure' && equalComponentValue(value.target, observedPage.file.target)))
+      : scoped.find(value => value.path === path)
+    if (!file) throw new Error(captured ? '原目标已不存在或已移出当前范围；请读取当前目标，不按重名路径替换它。' : `没有这个工程文件：${path}`)
+    return { file, captured }
+  }
+
+  /** Resolve declared page scopes from a single current snapshot without preparing worker content. */
+  creationPageFiles(runId: string, snapshot: ComponentProjectSnapshot, selector: string, paths: readonly string[]) {
+    const scope = this.host.scope?.(runId, selector, snapshot) ?? { kind: 'document' }
+    const needsHtmlProjection = paths.some(path => /^pages\/[^/]+\.html$/u.test(path)
+      && !this.observedTaskPage(runId, snapshot, path, scope))
+    const files = componentProjectScopeFiles(snapshot.model.project, authoringFiles(snapshot, scope.state, needsHtmlProjection ? undefined : ''), scope)
+    return paths.map(path => {
+      try {
+        const { file } = this.explicitTaskFile(runId, snapshot, path, selector, scope, files)
+        if (file.target?.kind === 'container' && file.target.container.kind === 'surface') return file
+      } catch (error) {
+        throw new ToolError('invalid-target', `工作单元的页面路径「${path}」不可用。${error instanceof Error ? error.message : ''}请用 project.list 取得当前 pages/ 下的结构路径。`)
+      }
+      throw new ToolError('invalid-target', `「${path}」不是正式页面目标。请用 project.list 取得现有 pages/ 下的结构路径；需要的新页面先用 project.apply 的 surface.add 建立。`)
+    })
+  }
+
   /** Freeze current target geometry for a child task without adopting unread Source or advancing CAS. */
   async taskTargetContext(runId: string, target?: { project?: string; path: string; region?: ComponentFrame }, resumeContext?: unknown,
     captureSnapshot?: (snapshot: ComponentProjectSnapshot) => void) {
@@ -576,23 +634,12 @@ export class ComponentProjectFileCoordinator {
     }
     const all = authoringFiles(snapshot, scope.state)
     const scoped = componentProjectScopeFiles(snapshot.model.project, all, scope)
-    const observed = target ? this.reads.get(runId)?.get(fileKey(snapshot.documentId, target.path, scope)) : undefined
-    // A page HTML projection can disappear after native content is added. Its
-    // observed surface identity remains a task target, including after an own
-    // write marked that optional view unavailable. This does not refresh the
-    // content/CAS observation or make an unavailable file writable.
-    const observedPage = observed?.file.kind === 'page' && observed.file.target?.kind === 'container'
-      && observed.file.target.container.kind === 'surface' ? observed : undefined
-    if (observedPage && (observedPage.snapshot.documentId !== snapshot.documentId || observedPage.snapshot.epoch !== snapshot.epoch))
-      throw new Error('工程身份已变化，请读取当前工程文件。')
-    const captured = observedPage ?? (target ? this.captureFile(runId, snapshot, target.path, false, selector) : undefined)
-    let file = captured ? scoped.find(value => sameFile(captured.file, value))
+    const selected = target ? this.explicitTaskFile(runId, snapshot, target.path, selector, scope, scoped) : undefined
+    const captured = selected?.captured
+    const file = selected ? selected.file
       : scope.kind === 'instance' ? scoped.find(value => value.target?.kind === 'instance' && value.target.instanceId === scope.instanceId && ['html', 'data'].includes(value.kind))
         : scope.kind === 'surface' ? scoped.find(value => value.kind === 'structure' && surfaceIdOf(value) === scope.surfaceId) : undefined
-    if (!file && observedPage) file = scoped.find(value => value.kind === 'structure'
-      && equalComponentValue(value.target, observedPage.file.target))
     if (!file) {
-      if (target) throw new Error('原目标已不存在或已移出当前范围；请读取当前目标，不按重名路径替换它。')
       return { documentId: snapshot.documentId, epoch: snapshot.epoch, revision: snapshot.revision,
         regionStatus: 'unresolved' as const, reason: '当前任务没有明确的局部区域；现有页面不是默认的新内容范围。' }
     }
@@ -1322,7 +1369,14 @@ export class ComponentProjectFileCoordinator {
           : await apply(runId, operationId, requestDigest, baseline, request)
         if (result.commit !== 'committed' && result.commit !== 'unchanged') return { kind: 'read', data: { path: input.path, ...publicContentApplyReceipt(result) } }
         try {
-          const after = await this.host.document(runId, input.project, 'read')
+          const exportsPageAddress = request.intent === 'surface.add' || request.intent === 'surface.title'
+          const receipt = result.receipt
+          const revision = receipt?.status === 'applied' || receipt?.status === 'unchanged' ? receipt.revision : undefined
+          const exact = !exportsPageAddress ? undefined
+            : revision !== undefined ? this.host.committedRevision?.(current, revision)
+            : result.commit === 'unchanged' ? baseline : undefined
+          const after = exact ?? await this.host.document(runId, input.project, 'read')
+          const acknowledged = (exact || after.revision === revision) && after.epoch === current.epoch
           const files = componentProjectFiles(after.model.project, after.model.resources)
           if (request.intent === 'surface.add') {
             const observations = this.reads.get(runId)
@@ -1335,10 +1389,12 @@ export class ComponentProjectFileCoordinator {
                 && !sameFile(observations.get(fileKey(current.documentId, resolvedPath, scope))!.file, nextFile)) {
                 resolvedPath = nextFile.path.replace(/\.json$/, '') + `-${suffix++}.json`
               }
-              targetFiles.push({ ...nextFile, path: resolvedPath })
+              const targetFile = { ...nextFile, path: resolvedPath }
+              targetFiles.push(targetFile)
               const surface = componentContainers(after.model.project).find(value => value.id === surfaceId)!
               return { surfaceId, path: resolvedPath, kind: surface.kind, title: surface.title,
-                order: componentSurfaces(after.model.project).findIndex(value => value.id === surface.id) }
+                order: componentSurfaces(after.model.project).findIndex(value => value.id === surface.id),
+                ...(acknowledged ? this.pageAddress(runId, after, targetFile, input.project) : {}) }
             })
             const contents = await Promise.all((result.draftResults ?? []).map(async draft => {
               const nextFile = files.find(value => value.kind === 'structure' && surfaceIdOf(value) === draft.surfaceId)
@@ -1354,7 +1410,7 @@ export class ComponentProjectFileCoordinator {
             }))
             // A later page observation must not become evidence for unseen child
             // values when the original command ACK could not project them.
-            this.remember(runId, after, targetFiles, true, scope)
+            this.remember(runId, after, targetFiles, acknowledged, scope)
             return { kind: 'read', data: { path: targets[0]?.path ?? input.path, ...publicContentApplyReceipt(result), targets,
               ...(contents.length ? { contents } : {}) } }
           }
@@ -1362,6 +1418,16 @@ export class ComponentProjectFileCoordinator {
           const nextFile = files.find(value => value.kind === 'structure' && surfaceIdOf(value) === surfaceId)
           const occupied = nextFile && this.reads.get(runId)?.get(fileKey(current.documentId, nextFile.path, scope))
           const collision = occupied && (occupied.unavailable || !sameFile(occupied.file, nextFile!))
+          if (request.intent === 'surface.title' && acknowledged && nextFile) {
+            // Keep older aliases bound to their original page even when a new title collides with one.
+            const path = collision && file ? file.path : nextFile.path
+            const targetFile = { ...nextFile, path }
+            this.remember(runId, after, [targetFile], false, scope)
+            const surface = componentContainers(after.model.project).find(value => value.id === request.surfaceId)!
+            return { kind: 'read', data: { path, ...publicContentApplyReceipt(result), targets: [{
+              surfaceId: surface.id, kind: surface.kind, title: surface.title, ...this.pageAddress(runId, after, targetFile, input.project),
+            }] } }
+          }
           let introduced = false
           // The receipt can introduce this changed path, but cannot rebind an old alias to another page.
           if (nextFile && !collision) {

@@ -1,12 +1,13 @@
 import { useComponentAuthorInteraction, type ComponentAuthorObjectPointer } from './useComponentAuthorInteraction'
-import { visibleComponentAuthorHit } from '../../components/componentAuthorHit'
+import { useCourseV10Runtime } from '../../components/CourseV10RuntimeView'
+import { visibleComponentAuthorHit, type VisibleComponentAuthorHit } from '../../components/componentAuthorHit'
 import type { ImportedImageAsset } from '../../project/assetManager'
 import type { TextRangeProjection } from '../../../shared/document/textInteraction'
 import { Hand, Maximize2, Minus, Plus } from 'lucide-react'
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type PointerEvent as ReactPointerEvent } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type PointerEvent as ReactPointerEvent } from 'react'
 import type { ComponentEdit, ComponentFrame, ComponentSurface, CourseProjectV10 } from '../../../shared/contracts/component-platform'
 import { componentDefinitionBuiltinKey, componentIsLocked } from '../../../shared/contracts/component-platform/project'
-import { editingLevelInstanceId, resolveGroupSelectionIntent, type GroupSelectionIntent } from '../../documents/containerEditingContext'
+import { resolveGroupSelectionIntent } from '../../documents/containerEditingContext'
 import { isComponentVisibleAtSurface } from '../../../shared/contracts/component-platform'
 import type { CapturedCourseTarget } from '../../documents/CourseV10DocumentBridge'
 import type { SpatialSurfaceViewState, SpatialGraphSelection } from '../../store/slices/spatialAuthoringSlice'
@@ -14,7 +15,7 @@ import { componentSpatialCameraMatrix, panComponentSpatialCamera, zoomComponentS
 import { spatialComponentCenter, spatialConnectionSegments, spatialConnectionTargets, spatialFramePose, spatialPathPoints, spatialPathTargetIds, spatialRelationLabelPosition, spatialSemanticVisible, type SpatialConnectionSegment, type SpatialGeometryTarget } from '../../../player/surfaces/spatial/componentPlatform/graph'
 import { composeMatrices, frameCorners, IDENTITY_MATRIX, invertMatrix, multiplyMatrices, rotationMatrix, scaleMatrix, transformPoint, translationMatrix, type AffineMatrix, type GeometryPoint } from '../../../core/components/geometry'
 import { FreeTransformGesture, type FreeResizeHandle, type FreeSnapGuide } from '../../componentPlatform/surfaces/slide/freeTransformGesture'
-import { freeSurfaceTargets, freeTargetAtEditingLevel, marqueeFreeTargets, sameFreeTarget, selectedFreeTargets, type FreeObjectTarget } from '../../componentPlatform/surfaces/slide/targets'
+import { freeSurfaceTargets, hitFreeGroupEdge, marqueeFreeTargets, sameFreeTarget, selectedFreeTargets, type FreeObjectTarget } from '../../componentPlatform/surfaces/slide/targets'
 import { spatialWorldTargets } from '../../componentPlatform/surfaces/spatial/targets'
 import { useContextMenu } from '../../editing/commands/CommandMenu'
 import { hiddenObjectCommands } from '../../editing/commands/hiddenObjectCommands'
@@ -23,6 +24,7 @@ import { NativeSelectionContext } from '../../workbench/NativeSelectionContext'
 import { useWorkspaceMediaSource } from '../../lessonWorkspace/workspaceMediaSourceContext'
 import { deliverWorkspaceMediaDrop, type WorkspaceMediaDropHandler } from '../../lessonWorkspace/workspaceMediaDrop'
 import { WORKSPACE_MEDIA_DRAG_TYPE } from '../../lessonWorkspace/workspaceMediaDrag'
+import { hasNativeMediaDrop } from '../../app/useMediaImport'
 import { useSlideNativeTextEditor } from './useSlideNativeTextEditor'
 import { componentDefinitionPresentation } from '../properties/componentDefinitionPresentation'
 import type { SlideContentEdit, SlideContentLayoutReady } from '../../store/slices/slideAuthoringSlice'
@@ -32,6 +34,7 @@ import { ComponentBackgroundPaint } from '../../components/ComponentBackgroundPa
 import { createTeacherControllerHudGeometry, teacherControllerReferenceSize, isViewportComponent, projectTeacherControllerInstances, restoreTeacherControllerFrameEdits, type TeacherControllerDisplayPort, type TeacherControllerHudGeometry } from '../../../shared/teacherControllerViewportGeometry'
 import { selectionHandleGesture, SlideLayerSelectionOverlay } from './SlideLayerSelectionOverlay'
 import { CourseNavigationControls } from './CourseNavigationControls'
+import { CanvasEditableOutlines } from './CanvasEditableOutlines'
 import { EDITOR_PAGE_INSETS, fitPage } from '../../../shared/pageFrame'
 import { MIXED_GLOBAL_GEOMETRY, mixedGlobalGeometryEdits, type MixedGlobalGeometryRequest } from './mixedGlobalGeometry'
 
@@ -52,7 +55,7 @@ export interface SpatialLocationWorkspaceProps {
   captureTarget(): CapturedCourseTarget
   onEdits(edits: ComponentEdit[], captured?: CapturedCourseTarget): Promise<unknown>
   onSelect(ids: readonly string[]): void
-  onSelectCanvas?(ids: readonly string[], groupId: string | null, authorKey?: string): void
+  onSelectCanvas?(ids: readonly string[], groupId: string | null): void
   onCamera(camera: SpatialSurfaceViewState['camera']): void
   onActivateFrame(frameId: string | null): void
   onGraphSelect(selection: SpatialGraphSelection): void
@@ -81,6 +84,7 @@ export interface SpatialLocationWorkspaceProps {
   onShowInstances?(instanceIds: readonly string[]): void
   onSelectImageAsset?(): Promise<ImportedImageAsset | null>
   onDropWorkspaceMedia?: WorkspaceMediaDropHandler
+  onDropNativeMedia?(files: readonly File[], at: GeometryPoint, target: CapturedCourseTarget): void
   activation?: number
 }
 const pointer = (event: { clientX: number; clientY: number }): GeometryPoint => ({ x: event.clientX, y: event.clientY })
@@ -114,6 +118,16 @@ function RelationLabel({ text, segments, targets, matrix, interactive }: { text:
 export function SpatialLocationWorkspace(props: SpatialLocationWorkspaceProps) {
   const latest = useRef(props); latest.current = props
   const root = useRef<HTMLElement>(null), viewport = useRef<HTMLDivElement>(null)
+  const { world } = useCourseV10Runtime()
+  const outlineHost = useCallback((id: string) => {
+    const stage = viewport.current, mounted = world.targetElement?.(id)
+    if (mounted && stage?.contains(mounted)) return mounted
+    return stage?.querySelector<HTMLElement>(`[data-component-instance="${CSS.escape(id)}"],[data-component-container-preview="${CSS.escape(id)}"]`)
+  }, [world])
+  const affordanceHost = useCallback((element: HTMLElement) => {
+    const owner = element.closest<HTMLElement>('[data-component-instance],[data-component-container-preview]')
+    return owner && viewport.current?.contains(owner) ? owner : null
+  }, [])
   const capturePointer = (event: PointerInput) => {
     if (!event.released && !viewport.current!.hasPointerCapture(event.pointerId)) viewport.current!.setPointerCapture(event.pointerId)
   }
@@ -125,20 +139,17 @@ export function SpatialLocationWorkspace(props: SpatialLocationWorkspaceProps) {
   const [marquee, setMarquee] = useState<{ start: GeometryPoint; end: GeometryPoint } | null>(null)
   const [hoverId,setHoverId]=useState<string|null>(null)
   const hoverSeq=useRef(0),hoverBusy=useRef(false)
-  const hoverPoint=useRef<{point:GeometryPoint;deep:boolean;additive:boolean}|null>(null)
-  const hoverPending=useRef<typeof hoverPoint.current>(null)
+  const hoverPending=useRef<GeometryPoint|null>(null)
   const hoverRunner=useRef<()=>void>(()=>{})
   const baseContext=JSON.stringify([props.documentId,props.surface.id,props.activeStateId,props.view.scope,props.canvasMode])
   const previousBaseContext=useRef(baseContext)
   const spacePan = useRef(false)
-  const pressSelection = useRef<{ids: readonly string[]; groupId: string | null} | null>(null)
-  const firstClickSelection = useRef<typeof pressSelection.current>(null)
   const [error, setError] = useState<string | null>(null), [dragOver, setDragOver] = useState(false)
   const [, refreshNavigation] = useState(0)
   useEffect(() => props.teacherController?.subscribe(() => refreshNavigation(value => value + 1)), [props.teacherController])
   useEffect(() => props.teacherController?.subscribePlacement?.(() => refreshNavigation(value => value + 1)), [props.teacherController])
   const active = useRef<{ pointerId: number; start: GeometryPoint; moved: boolean; last: GeometryPoint; pan?: { pointer: GeometryPoint; camera: SpatialSurfaceViewState['camera']; scale: number };
-    marquee?: GeometryPoint; originalSelection?: readonly string[]; click?: GroupSelectionIntent; authorKey?: string; geometry?: FreeTransformGesture; targets: FreeObjectTarget[]; edits: ComponentEdit[]; captured: CapturedCourseTarget } | null>(null)
+    marquee?: GeometryPoint; originalSelection?: readonly string[]; geometry?: FreeTransformGesture; targets: FreeObjectTarget[]; edits: ComponentEdit[]; captured: CapturedCourseTarget } | null>(null)
   const pendingMove = useRef<PointerInput | null>(null), moveFrame = useRef<number | null>(null)
   const visiblePointer = useRef<{ input: PointerInput; latest: PointerInput; ended: boolean; context: string } | null>(null)
   const hitContext = () => JSON.stringify([latest.current.documentId, latest.current.surface.id, latest.current.activeStateId,
@@ -241,35 +252,37 @@ export function SpatialLocationWorkspace(props: SpatialLocationWorkspaceProps) {
     onSelectField: (spot, activate, read) => authorInteraction.selectNativeField(spot, activate, read),
   }, props.documentId + ':' + props.surface.id + ':' + (props.activeStateId ?? ''))
   const authorInteraction = useComponentAuthorInteraction({ root, documentId: props.documentId, surfaceId: props.surface.id,
-    enabled: props.canvasMode === 'edit', contextKey: `${props.view.scope}:${props.activeGroupId ?? ''}`, selectImage: props.onSelectImageAsset, report: setError, wholeInstanceEditor: false, workspaceOwnsObjectSelection: true,
+    enabled: props.canvasMode === 'edit', contextKey: props.view.scope, selectImage: props.onSelectImageAsset, report: setError, wholeInstanceEditor: false, workspaceOwnsObjectSelection: true,
+    affordanceHost, affordanceFramedObjects: false,
     onObjectPointer: (detail, clientPoint) => realmPointer.current(detail, clientPoint),
-    resolveObjectTarget: id => resolveGroupSelectionIntent(latest.current.project, latest.current.surface.id, id, latest.current.selectionIds, latest.current.activeGroupId)?.pressId ?? null,
+    resolveObjectTarget: id => resolveGroupSelectionIntent(latest.current.project, latest.current.surface.id, id)?.instanceId ?? null,
     onObjectDoubleClick: (id, clientPoint) => objectDoubleClick.current(id, clientPoint) })
-  const resolveVisibleAt = (point: GeometryPoint) => visibleComponentAuthorHit(viewport.current, point, id =>
-    [...(viewport.current?.querySelectorAll<HTMLElement>('[data-component-render]') ?? [])].find(element => element.dataset.componentRender === id))
-  const selectionIntent = (input: { visibleInstanceId?: string | null; altKey?: boolean; ctrlKey?: boolean; metaKey?: boolean; shiftKey?: boolean }) => input.visibleInstanceId
-    ? resolveGroupSelectionIntent(latest.current.project, latest.current.surface.id, input.visibleInstanceId, latest.current.selectionIds,
-      latest.current.activeGroupId, Boolean(input.altKey || input.ctrlKey || input.metaKey), Boolean(input.shiftKey)) : null
-  const selectCanvas = (ids: readonly string[], groupId: string | null, authorKey?: string) => {
-    if (props.onSelectCanvas) props.onSelectCanvas(ids, groupId, authorKey); else props.onSelect(ids)
+  const resolveVisibleAt = async (point: GeometryPoint): Promise<VisibleComponentAuthorHit | null> => {
+    const group = hitFreeGroupEdge(viewportTargets, point, controllerPointerMatrix())
+    const hit = await visibleComponentAuthorHit(viewport.current, point, id =>
+      [...(viewport.current?.querySelectorAll<HTMLElement>('[data-component-render]') ?? [])].find(element => element.dataset.componentRender === id),
+    { blocks: element => element.closest('[data-spatial-graph-layer],[data-spatial-editor-chrome]') ? false : undefined })
+    return hit ?? (group ? { instanceId: group.instanceId, authorKey: null } : null)
   }
-  const visibleTarget = (input: Parameters<typeof selectionIntent>[0]) => {
-    const intent=selectionIntent(input); return intent ? viewportTargets.find(target=>target.instanceId===intent.pressId) ?? null : null
+  const selectionIntent = (input: Pick<PointerInput, 'visibleInstanceId'>) => input.visibleInstanceId
+    ? resolveGroupSelectionIntent(latest.current.project, latest.current.surface.id, input.visibleInstanceId) : null
+  const selectCanvas = (ids: readonly string[], groupId: string | null) => {
+    if (props.onSelectCanvas) props.onSelectCanvas(ids, groupId); else props.onSelect(ids)
   }
-  const visibleInstance = (input: Parameters<typeof selectionIntent>[0]) => selectionIntent(input)?.pressId ?? null
-  const clearHover=()=>{++hoverSeq.current;hoverPending.current=null;hoverPoint.current=null;setHoverId(null)}
-  const queueHover=(point:GeometryPoint,deep=false,additive=false)=>{
+  const visibleInstance = (input: Parameters<typeof selectionIntent>[0]) => selectionIntent(input)?.instanceId ?? null
+  const clearHover=()=>{++hoverSeq.current;hoverPending.current=null;setHoverId(null)}
+  const queueHover=(point:GeometryPoint)=>{
     if(active.current || deferred.current || props.canvasMode!=='edit' || props.contentEdit)return
-    ++hoverSeq.current;hoverPoint.current={point,deep,additive};hoverPending.current=hoverPoint.current;hoverRunner.current()
+    ++hoverSeq.current;hoverPending.current=point;hoverRunner.current()
   }
   hoverRunner.current=()=>{
     if(hoverBusy.current || !hoverPending.current)return
     const pending=hoverPending.current,ticket=hoverSeq.current;hoverPending.current=null;hoverBusy.current=true
-    void resolveVisibleAt(pending.point).then(hit=>{
+    void resolveVisibleAt(pending).then(hit=>{
       if(ticket!==hoverSeq.current)return
       const current=latest.current
-      const next=hit&&resolveGroupSelectionIntent(current.project,current.surface.id,hit.instanceId,current.selectionIds,current.activeGroupId,pending.deep,pending.additive)
-      setHoverId(next?.clickId ?? null)
+      const next=hit&&resolveGroupSelectionIntent(current.project,current.surface.id,hit.instanceId)
+      setHoverId(next?.instanceId ?? null)
     }).catch(()=>{}).finally(()=>{hoverBusy.current=false;if(hoverPending.current)hoverRunner.current()})
   }
   const beginNativeEdit = (event: PointerInput): boolean => {
@@ -289,7 +302,7 @@ export function SpatialLocationWorkspace(props: SpatialLocationWorkspaceProps) {
     return true
   }
   objectDoubleClick.current = (instanceId, clientPoint, target = viewport.current) => {
-    const context = hitContext(), id = visibleInstance({ visibleInstanceId: instanceId })
+    const context = hitContext(), id = resolveGroupSelectionIntent(props.project, props.surface.id, instanceId)?.instanceId
     if (!id) return
     const input = frozenPointer({ pointerId: 0, button: 0, clientX: clientPoint.x, clientY: clientPoint.y,
       shiftKey: false, altKey: false, target, visibleInstanceId: instanceId, released: true, preventDefault() {}, stopPropagation() {} })
@@ -309,8 +322,7 @@ export function SpatialLocationWorkspace(props: SpatialLocationWorkspaceProps) {
       if (componentIsLocked(latest.current.project, id)) return
       const instance = latest.current.project.instances[id]
       if (instance.container) latest.current.onEnterContainer?.(id)
-      else if (componentDefinitionBuiltinKey(latest.current.project.definitions[instance.definitionId]) === 'guoling.group') latest.current.onEnterGroup?.(id)
-      else latest.current.onEditContent?.(id)
+      else if (componentDefinitionBuiltinKey(latest.current.project.definitions[instance.definitionId]) !== 'guoling.group') latest.current.onEditContent?.(id)
     })().catch(failure => setError(failure instanceof Error ? failure.message : String(failure)))
   }
   const resetPreview = () => {
@@ -334,9 +346,7 @@ export function SpatialLocationWorkspace(props: SpatialLocationWorkspaceProps) {
     cancelPendingMove();active.current=null;deferred.current=null;visiblePointer.current=null;resetPreview();setMarquee(null);setError(null)
   }, [props.documentId, props.surface.id, props.activeStateId, props.activeGroupId, props.view.scope, props.canvasMode])
   useEffect(()=>{
-    const modifiers=(event:KeyboardEvent)=>{if(['Control','Meta','Alt','Shift'].includes(event.key)&&hoverPoint.current){++hoverSeq.current;hoverPending.current={...hoverPoint.current,deep:event.ctrlKey||event.metaKey||event.altKey,additive:event.shiftKey};hoverRunner.current()}}
-    window.addEventListener('keydown',modifiers);window.addEventListener('keyup',modifiers)
-    return()=>{++hoverSeq.current;hoverPending.current=null;window.removeEventListener('keydown',modifiers);window.removeEventListener('keyup',modifiers)}
+    return()=>{++hoverSeq.current;hoverPending.current=null}
   }, [])
   useEffect(() => {
     const down = (event: KeyboardEvent) => {
@@ -442,42 +452,35 @@ export function SpatialLocationWorkspace(props: SpatialLocationWorkspaceProps) {
       event.preventDefault(); event.stopPropagation(); return
     }
     const selectionHandle = event.target instanceof Element && event.target.closest('[data-controller-selection],[data-spatial-object-selection]')
-    const click = !selectionHandle && mode === 'drag' && !event.shiftKey ? selectionIntent(event) ?? undefined : undefined
-    const hit = props.canvasMode === 'run' || event.button === 1 || spacePan.current ? null
-      : selectionHandle ? visibleTargets.find(target => props.selectionIds.includes(target.instanceId)) ?? null
-        : mode === 'drag' ? visibleTarget(event)
-          : visibleTargets.find(target => props.selectionIds.includes(target.instanceId)) ?? null
-    const selectedId = props.canvasMode === 'edit' && mode === 'drag' && event.button === 0 && !spacePan.current && !selectionHandle ? visibleInstance(event) : null
-    if (selectedId && !hit) {
+    const selecting = props.canvasMode === 'edit' && event.button === 0 && !spacePan.current
+    const intent = selecting && !selectionHandle ? selectionIntent(event) : null
+    const ids = intent ? [intent.instanceId] : selecting && selectionHandle ? props.selectionIds : []
+    const targets = selectedFreeTargets(visibleTargets, ids).filter(target => !locked(target))
+    if (intent) {
       props.onGraphSelect(null)
-      props.onSelect(event.shiftKey ? props.selectionIds.includes(selectedId) ? props.selectionIds.filter(id => id !== selectedId) : [...props.selectionIds, selectedId] : [selectedId])
-      event.preventDefault(); event.stopPropagation(); return
+      if (event.shiftKey) {
+        props.onSelect(props.selectionIds.includes(intent.instanceId)
+          ? props.selectionIds.filter(id => id !== intent.instanceId) : [...props.selectionIds, intent.instanceId])
+      } else selectCanvas(ids, intent.groupId)
+      if (event.shiftKey || !targets.length) { event.preventDefault(); event.stopPropagation(); return }
     }
-    const pan = event.button === 1 || spacePan.current || (!hit && !event.shiftKey)
-    if (!hit && !pan && props.canvasMode === 'edit') {
+    const pan = event.button === 1 || spacePan.current || (!ids.length && !event.shiftKey)
+    if (!ids.length && !pan && props.canvasMode === 'edit') {
       event.preventDefault(); event.stopPropagation(); capturePointer(event)
       const start = viewportPoint(event)
       active.current = { pointerId: event.pointerId, start: pointer(event), moved: false, last: pointer(event), marquee: start, originalSelection: props.selectionIds, targets: [], edits: [], captured: props.captureTarget() }
       setMarquee({ start, end: start }); return
     }
-    if (!hit && props.canvasMode === 'edit') { const graph = graphAt(at(event)); if (graph) { props.onGraphSelect(graph); event.stopPropagation(); return } }
-    if (hit) {
-      props.onGraphSelect(null)
-      if(mode==='drag') {
-        const ids=event.shiftKey ? props.selectionIds.includes(hit.instanceId)?props.selectionIds.filter(id=>id!==hit.instanceId):[...props.selectionIds,hit.instanceId] : props.selectionIds.includes(hit.instanceId)?props.selectionIds:[hit.instanceId]
-        const next=selectionIntent(event)
-        if(next?.pressId===next?.clickId)selectCanvas(ids,next?.groupId ?? null)
-        else props.onSelect(ids)
-      }
+    if (!ids.length && selecting) {
+      const graph = graphAt(at(event))
+      if (graph) { props.onGraphSelect(graph); event.stopPropagation(); return }
+      props.onGraphSelect(null); selectCanvas([], null)
     }
-    else if (!event.shiftKey && props.canvasMode === 'edit' && event.button !== 1 && !spacePan.current) { props.onGraphSelect(null); selectCanvas([],null) }
-    const ids = mode !== 'drag' ? props.selectionIds : hit && event.shiftKey ? props.selectionIds.includes(hit.instanceId) ? props.selectionIds.filter(id => id !== hit.instanceId) : [...props.selectionIds, hit.instanceId] : hit && props.selectionIds.includes(hit.instanceId) ? props.selectionIds : hit ? [hit.instanceId] : []
-    const targets = selectedFreeTargets(visibleTargets, ids).filter(target => !locked(target))
-    if (hit && !targets.length || !hit && !pan) { event.stopPropagation(); return }
+    if (!pan && !targets.length) { event.stopPropagation(); return }
     event.preventDefault(); event.stopPropagation(); capturePointer(event)
     gestureDisplay.current = { original: props.project, display: displayProject, viewport: controllerGeometry,
       offset: props.teacherController?.placement?.() ?? { x: 0, y: 0 } }
-    active.current = { pointerId: event.pointerId, start: pointer(event), moved: false, last: pointer(event), targets, captured: props.captureTarget(), edits: [], click, authorKey:event.authorKey ?? undefined,
+    active.current = { pointerId: event.pointerId, start: pointer(event), moved: false, last: pointer(event), targets, captured: props.captureTarget(), edits: [],
       ...(pan ? { pan: { pointer: pointer(event), camera: { ...props.view.camera }, scale: renderScale } } : {}),
       geometry: pan ? undefined : new FreeTransformGesture({ mode, handle, targets: targets.map(viewportTarget), pointer: pointer(event), surfaceToPointer: controllerPointerMatrix(), snapTargets: viewportTargets.filter(target => !ids.includes(target.instanceId) && !target.ancestors.some(id => ids.includes(id))) }) }
   }
@@ -492,7 +495,7 @@ export function SpatialLocationWorkspace(props: SpatialLocationWorkspaceProps) {
     else if (gesture.pan) props.onCamera(panComponentSpatialCamera(gesture.pan.camera,
       { x: (next.x - gesture.pan.pointer.x) / gesture.pan.scale, y: (next.y - gesture.pan.pointer.y) / gesture.pan.scale }))
     else if (gesture.geometry) {
-      const update = gesture.geometry.update(next, { shift: event.shiftKey, alt: event.altKey })
+      const update = gesture.geometry.update(next, { shift: event.shiftKey, alt: event.altKey }, controllerPointerMatrix())
       gesture.edits = update.edits; setGuides(update.guides)
       const frames = Object.fromEntries(gesture.edits.flatMap(edit => edit.type === 'frame.set' && edit.frame ? [[edit.instanceId, edit.frame]] : []))
       setPreview(frames)
@@ -551,7 +554,6 @@ export function SpatialLocationWorkspace(props: SpatialLocationWorkspaceProps) {
         return !original || original.width !== edit.frame.width || original.height !== edit.frame.height
           || original.transform.some((value, index) => Math.abs(value - edit.frame!.transform[index]) > .000001)
       })())
-    if (!cancel && !gesture.moved && gesture.click) selectCanvas([gesture.click.clickId],gesture.click.groupId,gesture.authorKey)
     if (!cancel && edits.length) void props.onEdits(edits, gesture.captured).catch(error => setError(String(error))).finally(resetPreview)
     else resetPreview()
   }
@@ -567,7 +569,7 @@ export function SpatialLocationWorkspace(props: SpatialLocationWorkspaceProps) {
     const input: PointerInput = { pointerId: detail.pointerId, button: detail.button ?? 0, clientX: clientPoint.x, clientY: clientPoint.y,
       shiftKey: Boolean(detail.shiftKey), altKey: Boolean(detail.altKey), ctrlKey:detail.ctrlKey,metaKey:detail.metaKey,authorKey:detail.authorKey,target: viewport.current, visibleInstanceId: detail.instanceId, released: detail.released,
       preventDefault() {}, stopPropagation() {} }
-    if (detail.phase === 'start') { firstClickSelection.current = {ids:[...props.selectionIds],groupId:props.activeGroupId ?? null}; begin(input) }
+    if (detail.phase === 'start') begin(input)
     else if (detail.phase === 'update') move(input)
     else if (detail.phase === 'end') finish(input)
     else if (detail.phase === 'cancel') finishPointer.current(input.pointerId)
@@ -602,7 +604,7 @@ export function SpatialLocationWorkspace(props: SpatialLocationWorkspaceProps) {
     <CourseNavigationControls canvasMode={props.canvasMode} onCanvasModeChange={props.onCanvasModeChange}
       runTitle="从起始镜头试运行"
       navigation={props.teacherController} beforeNavigate={props.contentEditor?.commit} resetPlayback={props.onResetPlayback} report={setError} />
-    {props.canvasMode === 'edit' && <div className="canvas-view-controls" role="group" aria-label="画布视图">
+    {<div className="canvas-view-controls" role="group" aria-label="画布视图">
       <button type="button" aria-label="缩小画布" onClick={() => zoom(-0.1)}><Minus size={14} /></button><output aria-label="画布缩放比例">{Math.round(props.view.camera.zoom * 100)}%</output>
       <button type="button" aria-label="放大画布" onClick={() => zoom(0.1)}><Plus size={14} /></button>
       <button type="button" aria-label="恢复自由视图" title="恢复自由视图" onClick={() => props.onActivateFrame(null)}><Maximize2 size={14} /></button><span title="Ctrl+滚轮缩放；拖动空白处平移画布"><Hand size={13} /></span>
@@ -620,7 +622,6 @@ export function SpatialLocationWorkspace(props: SpatialLocationWorkspaceProps) {
         : { inset: 0 }), overflow: 'hidden', touchAction: 'none', isolation: 'isolate', boxShadow: dragOver ? 'inset 0 0 0 3px #245b46' : undefined }}
       onPointerDownCapture={event => {
         clearHover()
-        pressSelection.current={ids:[...props.selectionIds],groupId:props.activeGroupId ?? null}
         if (props.canvasMode === 'edit' && event.target instanceof Element && event.target.closest('[data-author-selection]')) {
           const handle = event.target.closest('[data-handle]')?.getAttribute('data-handle') as FreeResizeHandle | 'rotate' | 'move' | null
           const gesture = selectionHandleGesture(handle)
@@ -647,7 +648,7 @@ export function SpatialLocationWorkspace(props: SpatialLocationWorkspaceProps) {
         begin(event, gesture.mode, gesture.handle)
       } else if (!(event.target instanceof Element && event.target.closest('[data-handle]'))) begin(event) }} onPointerMove={event => {
         if (visiblePointer.current?.input.pointerId === event.pointerId) { visiblePointer.current.latest = frozenPointer(event); return }
-        if(!active.current && !deferred.current)queueHover(pointer(event),event.ctrlKey||event.metaKey||event.altKey,event.shiftKey)
+        if(!active.current && !deferred.current)queueHover(pointer(event))
         move(event)
       }} onPointerLeave={clearHover} onPointerUp={event => {
         if (visiblePointer.current?.input.pointerId === event.pointerId) { visiblePointer.current.ended = true; visiblePointer.current.latest = frozenPointer(event); return }
@@ -656,19 +657,16 @@ export function SpatialLocationWorkspace(props: SpatialLocationWorkspaceProps) {
         if (visiblePointer.current?.input.pointerId === event.pointerId) { if (!visiblePointer.current.ended) visiblePointer.current = null; return }
         finish(event, true)
       }}
-      onClickCapture={event => { if(event.detail===1)firstClickSelection.current=pressSelection.current; if (props.canvasMode === 'edit' && !inputOwnsPointer(event.target) && event.target instanceof Element && event.target.closest('[data-component-instance]')) { event.preventDefault(); event.stopPropagation() } }}
+      onClickCapture={event => { if (props.canvasMode === 'edit' && !inputOwnsPointer(event.target) && event.target instanceof Element && event.target.closest('[data-component-instance]')) { event.preventDefault(); event.stopPropagation() } }}
       onDoubleClickCapture={async event => {
         if (props.canvasMode !== 'edit' || inputOwnsPointer(event.target)) return
         event.preventDefault(); event.stopPropagation()
         const context = hitContext(), client = pointer(event), visible = await resolveVisibleAt(client)
         if (context !== hitContext()) return
-        const first = visible && firstClickSelection.current && resolveGroupSelectionIntent(props.project,props.surface.id,visible.instanceId,firstClickSelection.current.ids,firstClickSelection.current.groupId)
-        firstClickSelection.current=null
-        if(first && first.pressId!==visible!.instanceId){selectCanvas([visible!.instanceId],first.groupId ?? first.pressId,visible!.authorKey ?? undefined);return}
         const input = frozenPointer({ pointerId: 0, button: event.button, clientX: event.clientX, clientY: event.clientY,
           shiftKey: event.shiftKey, altKey: event.altKey, target: event.target, visibleInstanceId: visible?.instanceId, released: true,
           preventDefault() {}, stopPropagation() {} })
-        if (visibleInstance(input) === visible?.instanceId && visible?.authorKey && authorInteraction.doubleClickFromElement(event, visible)) return
+        if (visible?.authorKey && authorInteraction.doubleClickFromElement(event, visible)) return
         if (visible) objectDoubleClick.current(visible.instanceId, client, event.target)
       }}
       onContextMenu={async event => {
@@ -699,15 +697,25 @@ export function SpatialLocationWorkspace(props: SpatialLocationWorkspaceProps) {
           { id: 'canvas.try-run', label: '从起始镜头试运行', group: 'view', run: () => props.onCanvasModeChange('run') },
         ])
       }}
-      onDragOver={event => { if (props.onDropWorkspaceMedia && props.canvasMode === 'edit' && props.view.scope === 'world' && event.dataTransfer.types.includes(WORKSPACE_MEDIA_DRAG_TYPE)) { event.preventDefault(); event.dataTransfer.dropEffect = 'copy'; setDragOver(true) } }}
+      onDragOver={event => {
+        if (props.canvasMode !== 'edit' || props.view.scope !== 'world') return
+        if (props.onDropWorkspaceMedia && event.dataTransfer.types.includes(WORKSPACE_MEDIA_DRAG_TYPE)
+          || props.onDropNativeMedia && hasNativeMediaDrop(event.dataTransfer)) {
+          event.preventDefault(); event.dataTransfer.dropEffect = 'copy'; setDragOver(true)
+        }
+      }}
       onDragLeave={event => { if (!event.currentTarget.contains(event.relatedTarget as Node)) setDragOver(false) }}
       onDrop={event => {
-        if (!props.onDropWorkspaceMedia || !event.dataTransfer.types.includes(WORKSPACE_MEDIA_DRAG_TYPE)) return
+        const native = props.onDropNativeMedia && hasNativeMediaDrop(event.dataTransfer) ? props.onDropNativeMedia : null
+        const workspace = props.onDropWorkspaceMedia && event.dataTransfer.types.includes(WORKSPACE_MEDIA_DRAG_TYPE) ? props.onDropWorkspaceMedia : null
+        if (!native && !workspace) return
         event.preventDefault(); setDragOver(false)
         if (props.canvasMode !== 'edit' || props.view.scope !== 'world') { setError('请切换到可编辑的无限画布世界层后拖入媒体'); return }
         const frozen = props.captureTarget(), point = at(event)
+        if (native) { native(Array.from(event.dataTransfer.files), point, frozen); return }
+        if (!workspace) return
         void deliverWorkspaceMediaDrop(event.dataTransfer.getData(WORKSPACE_MEDIA_DRAG_TYPE), media, { surface: 'spatial', x: point.x, y: point.y },
-          { captured: frozen, documentId: frozen.documentId, projectId: frozen.project.id, revision: frozen.project.revision, locationId: props.surface.id, surfaceId: props.surface.id, sessionGeneration: props.activation ?? 0 }, props.onDropWorkspaceMedia,
+          { captured: frozen, documentId: frozen.documentId, projectId: frozen.project.id, revision: frozen.project.revision, locationId: props.surface.id, surfaceId: props.surface.id, sessionGeneration: props.activation ?? 0 }, workspace,
           () => mediaRef.current.directory === media.directory && mediaRef.current.files === media.files).then(result => setError(result.ok ? null : result.reason ?? '媒体未插入'))
       }}>
       <ComponentBackgroundPaint background={props.project.rootIds.includes(props.surface.id) ? resolveComponentBackground(props.project) : undefined} resolveAsset={id => props.resolveBackgroundAsset?.(id)} />
@@ -737,12 +745,9 @@ export function SpatialLocationWorkspace(props: SpatialLocationWorkspaceProps) {
       </svg>
       {/* The plane never captures empty-space input; InstanceView owns each actual HUD hit surface. */}
       <div data-spatial-hud-plane="overlay" style={{ position: 'absolute', left: 0, top: 0, width: design.width, height: design.height, transformOrigin: '0 0', transform: `matrix(${hudMatrix.join(',')})`, pointerEvents: 'none' }}>{showGlobals && props.project.global.overlay.map(id => props.renderInstance(id, hudDisplayProject))}</div>
-      {props.canvasMode==='edit' && props.activeGroupId && !props.selectionIds.includes(props.activeGroupId) && <div data-group-context={props.activeGroupId} style={{position:'absolute',inset:0,opacity:.35,pointerEvents:'none'}}>
-        <SlideLayerSelectionOverlay targets={viewportTargets.filter(t=>t.instanceId===props.activeGroupId)} scale={1} surfaceToPointer={controllerPointerMatrix()} movable={false} resizable={false} rotatable={false}/>
-      </div>}
-      {props.canvasMode==='edit' && hoverId && <div data-next-click-target={hoverId} style={{position:'absolute',inset:0,opacity:.6,pointerEvents:'none'}}>
-        <SlideLayerSelectionOverlay targets={viewportTargets.filter(t=>t.instanceId===hoverId)} scale={1} surfaceToPointer={controllerPointerMatrix()} movable={false} resizable={false} rotatable={false}/>
-      </div>}
+      {props.canvasMode === 'edit' && <CanvasEditableOutlines project={props.project} surfaceId={props.surface.id}
+        outlineHost={outlineHost} surfaceElement={viewport}
+        targets={viewportTargets} selection={{ kind: 'objects', instanceIds: [...props.selectionIds] }} hoveredId={hoverId} />}
       {props.canvasMode === 'edit' && !authorInteraction.selectedSpot && <div data-controller-selection="true"><SlideLayerSelectionOverlay targets={selectedControllers} scale={1} surfaceToPointer={controllerPointerMatrix()} movable={controllerTransformable} resizable={controllerTransformable} rotatable={controllerTransformable} /></div>}
       {props.canvasMode === 'edit' && !authorInteraction.selectedSpot && <div data-spatial-object-selection="true" data-spatial-selection="true"><SlideLayerSelectionOverlay targets={selected} scale={1} surfaceToPointer={controllerPointerMatrix()} movable={selectedTransformable} resizable={selectedTransformable} rotatable={selectedTransformable} /></div>}
       {props.canvasMode === 'edit' && framelessBounds.map(({ id, bounds }) => <div key={id} data-spatial-selection="true" data-spatial-frameless-selection={id} aria-hidden="true"
@@ -752,7 +757,7 @@ export function SpatialLocationWorkspace(props: SpatialLocationWorkspaceProps) {
       {props.canvasMode === 'edit' && authorBounds && <div data-author-selection="true" aria-hidden="true" style={{ position: 'fixed', left: authorBounds.left, top: authorBounds.top,
         width: authorBounds.width, height: authorBounds.height, border: '1px solid #2563eb', pointerEvents: 'none' }} />}
       {props.canvasMode === 'edit' && <div style={{ position: 'absolute', left: 0, top: 0, width: 0, height: 0, transformOrigin: '0 0', transform: `matrix(${editorMatrix.join(',')})` }}>{editor.editor}</div>}
-      <svg width="100%" height="100%" style={{ position: 'absolute', inset: 0, pointerEvents: 'none', overflow: 'visible' }}>
+      <svg data-spatial-editor-chrome="" width="100%" height="100%" style={{ position: 'absolute', inset: 0, pointerEvents: 'none', overflow: 'visible' }}>
         {guides.map((guide, index) => {
           const start = guide.axis === 'x' ? { x: guide.value, y: 0 } : { x: 0, y: guide.value }
           const end = guide.axis === 'x' ? { x: guide.value, y: size.height } : { x: size.width, y: guide.value }

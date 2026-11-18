@@ -29,6 +29,23 @@ describe('Office IPC receipts stay pinned to the version that actually committed
  }
  const draftEdit = (text: string): Extract<OfficeContentRequest, { operation: 'edit' }> =>
   ({ format: 'docx', operation: 'edit', edits: [{ type: 'paragraph', index: 0, text }] })
+ it('detaches a task-owned Office draft without invalidating its captured editing target', async () => {
+  const { filename, snapshot, service } = await openDraft()
+  const host = runtime.host, runId = 'office-detach-fixture'
+  await host.files.registerRoot(path.dirname(filename))
+  host.agentFiles.captureOfficeDraftTargets(runId, { openFiles: [], references: [], officeCard: snapshot.binding })
+  const hasReferences = (target: string) => host.agentFiles.hasOfficeDraftReference(target)
+  await operateOfficeDocument({ type: 'office-document.close', path: filename, discard: false }, hasReferences)
+  expect(service.verifyDraftSession(snapshot.binding)).toBe(filename)
+  const result = await service.edit(snapshot.binding, draftEdit('After tab close'), { actor: 'ai' })
+  await service.saveWorking(result.binding)
+  const reopened = (await operateOfficeDocument({ type: 'office-document.open', path: filename, draft: true }))!
+  expect(JSON.stringify(reopened.inspection)).toContain('After tab close')
+  expect(reopened.history.entries.map(entry => entry.actor)).toEqual(['ai'])
+  host.agentFiles.releaseRun(runId)
+  await operateOfficeDocument({ type: 'office-document.close', path: filename, discard: false }, hasReferences)
+  expect(() => service.verifyDraftSession(reopened.binding)).toThrow('已关闭')
+ }, 15_000)
  it('refreshes a read-only snapshot when the same draft advances during worker inspection', async () => {
   const { filename, original, snapshot, service } = await openDraft()
   const inspect = officeWorker.inspectOfficeContentOffThread

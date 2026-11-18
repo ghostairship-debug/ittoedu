@@ -4,9 +4,11 @@ import type { ExecutionRunRecord } from '../../src/shared/workbench/execution'
 import type { ExecutionDesktopAPI } from '../../src/shared/workbench/executionDesktop'
 import type { ExecutionDelegationChildDetail, ExecutionDelegationChildView } from '../../src/shared/workbench/delegation'
 import { emptyExecutionProjection, foldExecutionEvents, type ExecutionEvent } from '../../src/shared/workbench/executionEvents'
-import { ExecutionDelegationChildren } from '../../src/renderer/workbench/ExecutionDelegationChildren'
+import { useState } from 'react'
+import { createExecutionDelegationInteraction } from '../../src/renderer/workbench/ExecutionDelegationChildren'
 import { ExecutionTimeline } from '../../src/renderer/workbench/ExecutionTimeline'
 import { ExecutionAssistant } from '../../src/renderer/workbench/ExecutionAssistant'
+import { takePendingReveal } from '../../src/renderer/workbench/revealInExplorer'
 import type { ConversationRecord, WorkspaceRecord } from '../../src/shared/workbench/conversations'
 
 afterEach(cleanup)
@@ -39,8 +41,8 @@ function detail(child: ExecutionDelegationChildView): ExecutionDelegationChildDe
 function fixture(initial: ExecutionDelegationChildView[]) {
   const state = new Map(initial.map(child => [child.jobId, structuredClone(child)]))
   const listeners = new Set<(event: ExecutionEvent) => void>()
+  const legacyList = vi.fn(async () => [...state.values()].map(child => structuredClone(child)))
   const api = {
-    delegationChildren: vi.fn(async () => [...state.values()].map(child => structuredClone(child))),
     delegationChild: vi.fn(async ({ jobId }: { jobId: string }) => detail(state.get(jobId)!)),
     delegationStop: vi.fn(async ({ jobId }: { jobId: string }) => {
       const child = { ...state.get(jobId)!, status: 'cancelled', terminal: true, stopped: true }; state.set(jobId, child); return structuredClone(child)
@@ -48,17 +50,31 @@ function fixture(initial: ExecutionDelegationChildView[]) {
     delegationMessage: vi.fn(async ({ jobId }: { jobId: string }) => structuredClone(state.get(jobId)!)),
     delegationResume: vi.fn(async () => { const child = view('continued'); state.set(child.jobId, child); return structuredClone(child) }),
     delegationArtifact: vi.fn(async ({ name }: { name: string }) => ({ name, byteLength: 64, text: '<script>window.candidateExecuted = true</script><h1>场景</h1>' })),
+    events: vi.fn(async (_conversationId: string, after = 0) => ({ events: [] as ExecutionEvent[], cursor: after, hasMore: false })),
     blob: vi.fn(async () => '完整记录'),
     subscribe: vi.fn((listener: (event: ExecutionEvent) => void) => { listeners.add(listener); return () => listeners.delete(listener) }),
   } satisfies Partial<ExecutionDesktopAPI>
-  return { api: api as unknown as ExecutionDesktopAPI, state, emit: (entry: ExecutionEvent) => listeners.forEach(listener => listener(entry)) }
+  return { api: { ...api, delegationChildren: legacyList } as unknown as ExecutionDesktopAPI, legacyList, state,
+    emit: (entry: ExecutionEvent) => listeners.forEach(listener => listener(entry)) }
 }
-const mount = (api: ExecutionDesktopAPI) => render(<ExecutionDelegationChildren api={api} workspaceId="workspace" conversationId="parent-conversation" />)
+const parentEntry = (child: ExecutionDelegationChildView, sequence: number, conversationId: string): ExecutionEvent => ({
+  ...event(child.jobId, sequence, 'tool', { toolName: 'delegate.agent', delegationChild: child }),
+  conversationId, runId: child.parentRunId, itemId: `delegate-${child.jobId}`,
+})
+function parentProjection(children: readonly ExecutionDelegationChildView[], conversationId = 'parent-conversation') {
+  return foldExecutionEvents(emptyExecutionProjection(conversationId), children.map((child, index) => parentEntry(child, index + 1, conversationId)))
+}
+function ParentTimeline({ api, projection = parentProjection([]) }: { api: ExecutionDesktopAPI; projection?: ReturnType<typeof parentProjection> }) {
+  const [interaction, setInteraction] = useState(createExecutionDelegationInteraction)
+  return <ExecutionTimeline projection={projection} delegation={{ api, interaction, onInteraction: setInteraction,
+    workspaceId: 'workspace', ownerConversationId: projection.conversationId }} />
+}
+const mount = ({ api, state }: ReturnType<typeof fixture>) => render(<ParentTimeline api={api} projection={parentProjection([...state.values()])} />)
 const identity = { workspaceId: 'workspace', conversationId: 'parent-conversation', parentRunId: 'parent', jobId: 'A' }
 
 it('opens the original child records, frozen target and candidate source while keeping the parent list compact', async () => {
-  const { api } = fixture([view('A', 'ready'), view('B')])
-  mount(api)
+  const fixtureState = fixture([view('A', 'ready'), view('B')]), { api } = fixtureState
+  mount(fixtureState)
   await screen.findByRole('button', { name: /制作A场景.*候选已就绪.*1 份候选/ })
   expect(screen.queryByRole('region', { name: '子任务详情' })).toBeNull()
   expect(api.delegationChild).not.toHaveBeenCalled()
@@ -83,10 +99,35 @@ it('opens the original child records, frozen target and candidate source while k
   expect(api.delegationArtifact).toHaveBeenCalledWith({ ...identity, name: 'scene.html' })
 })
 
+it('opens a historical readonly analysis report at its original tool slot without native message or resume controls', async () => {
+  const analysis: ExecutionDelegationChildView = { ...view('A', 'ready'), goal: '核对叙事结构', executionKind: 'readonly',
+    childRunId: undefined, target: undefined, artifacts: [{ name: 'report.md', byteLength: 18 }] }
+  const { api } = fixture([analysis])
+  vi.mocked(api.delegationChild!).mockResolvedValue({ view: analysis, run: null, projection: emptyExecutionProjection('readonly') })
+  const conversationId = 'parent-conversation'
+  const original = { ...parentEntry(analysis, 1, conversationId), data: { toolName: 'delegate.readonly', status: 'pending',
+    output: JSON.stringify({ kind: 'read', data: { job: analysis.jobId } }) } }
+  const later = { ...event('next', 2, 'text', { text: '后来的一轮' }), conversationId }
+  const projection = foldExecutionEvents(emptyExecutionProjection(conversationId), [original, later])
+  render(<ParentTimeline api={api} projection={projection} />)
+  const button = screen.getByRole('button', { name: '查看只读分析' })
+  expect(button.closest('[data-execution-item]')).toHaveAttribute('data-execution-item', `${original.runId}:${original.itemId}`)
+  expect(api.delegationChild).not.toHaveBeenCalled()
+  fireEvent.click(button)
+  const panel = await screen.findByRole('region', { name: '子任务详情' })
+  expect(await within(panel).findByText('报告已就绪')).toBeInTheDocument()
+  expect(within(panel).queryByRole('textbox')).toBeNull()
+  expect(within(panel).queryByRole('button', { name: '继续这个子任务' })).toBeNull()
+  fireEvent.click(within(panel).getByRole('button', { name: '查看报告：report.md' }))
+  expect(await within(panel).findByRole('region', { name: '报告内容' })).toBeInTheDocument()
+  expect(api.delegationChild).toHaveBeenCalledExactlyOnceWith(identity)
+  expect(api.delegationArtifact).toHaveBeenCalledExactlyOnceWith({ ...identity, name: 'report.md' })
+})
+
 it('sends and retries only the selected child, then stops only that child and explicitly continues its history', async () => {
-  const { api } = fixture([view('A'), view('B')])
+  const fixtureState = fixture([view('A'), view('B')]), { api } = fixtureState
   vi.mocked(api.delegationMessage!).mockRejectedValueOnce(new Error('消息回执未确认'))
-  mount(api)
+  mount(fixtureState)
   fireEvent.click(await screen.findByRole('button', { name: /制作A场景.*进行中/ }))
   await screen.findByText('子任务A的回复')
   const composer = screen.getByRole('textbox', { name: '给子任务补充消息' })
@@ -112,11 +153,12 @@ it('sends and retries only the selected child, then stops only that child and ex
   await screen.findByText('子任务continued的回复')
   expect(api.delegationResume).toHaveBeenCalledWith({ ...identity, text: '沿当前成果修正按钮', submissionId: expect.any(String) })
   expect(screen.getByRole('button', { name: /制作B场景.*进行中/ })).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: /制作continued场景/ }).closest('[data-execution-item]')).toHaveAttribute('data-execution-item', 'parent:delegate-A')
 })
 
 it('keeps child drafts and ignores a late detail read after a different child is selected', async () => {
-  const { api } = fixture([view('A'), view('B')])
-  mount(api)
+  const fixtureState = fixture([view('A'), view('B')]), { api } = fixtureState
+  mount(fixtureState)
   fireEvent.click(await screen.findByRole('button', { name: /制作A场景.*进行中/ }))
   await screen.findByText('子任务A的回复')
   fireEvent.change(screen.getByRole('textbox', { name: '给子任务补充消息' }), { target: { value: 'A的未发消息' } })
@@ -131,23 +173,83 @@ it('keeps child drafts and ignores a late detail read after a different child is
   expect(screen.getByRole('textbox', { name: '给子任务补充消息' })).toHaveValue('A的未发消息')
 })
 
-it('folds a selected child live reply without refetching the full detail for every text event', async () => {
-  const { api, emit } = fixture([view('A')])
-  mount(api)
+it('folds live child replies and tool events, using the cursor only for a missing event', async () => {
+  const fixtureState = fixture([view('A')]), { api, emit } = fixtureState
+  mount(fixtureState)
   fireEvent.click(await screen.findByRole('button', { name: /制作A场景.*进行中/ }))
   await screen.findByText('子任务A的回复')
   const reads = vi.mocked(api.delegationChild!).mock.calls.length
   await act(async () => emit(event('A', 4, 'text', { text: '实时新增回复' })))
   expect(screen.getByText('实时新增回复')).toBeInTheDocument()
+  const tool = event('A', 5, 'tool', { label: '处理素材', toolName: 'file.read', status: 'returned' })
+  await act(async () => emit(tool))
+  const state = event('A', 6, 'run.state', { status: 'running' }), last = event('A', 7, 'text', { text: '补拉后的回复' })
+  vi.mocked(api.events).mockResolvedValueOnce({ events: [state, last], cursor: 7, hasMore: false })
+  await act(async () => emit(last))
+  expect(api.events).toHaveBeenCalledExactlyOnceWith('conversation-A', 5, 100)
+  expect(await screen.findByText('补拉后的回复')).toBeInTheDocument()
   expect(api.delegationChild).toHaveBeenCalledTimes(reads)
+  expect(fixtureState.legacyList).not.toHaveBeenCalled()
+
+  const latest = detail(view('A'))
+  latest.run!.steering!.push({ submissionId: 'message-2', text: '另一子任务确认素材已齐', senderRunId: 'sibling', acceptedAt: 8 })
+  vi.mocked(api.delegationChild!).mockResolvedValueOnce(latest)
+  await act(async () => emit({ ...event('A', 8, 'text', { status: 'accepted', text: '已收到协作消息' }), itemId: 'steering:message-2' }))
+  expect(await screen.findByText('另一子任务确认素材已齐')).toBeInTheDocument()
+  expect(screen.getByText('补拉后的回复')).toBeInTheDocument()
+  expect(api.delegationChild).toHaveBeenCalledTimes(reads + 1)
+})
+
+it('loads a newly attached child run once when its card was opened before launch', async () => {
+  const running = view('A')
+  const preparing = { ...running, childRunId: undefined, status: 'pending' }
+  const { api } = fixture([running])
+  vi.mocked(api.delegationChild!).mockResolvedValueOnce({ view: preparing, run: null, projection: emptyExecutionProjection('unstarted-child') })
+  let projection = parentProjection([preparing])
+  const { rerender } = render(<ParentTimeline api={api} projection={projection} />)
+  fireEvent.click(screen.getByRole('button', { name: /制作A场景.*准备中/ }))
+  await waitFor(() => expect(screen.getByRole('region', { name: '子任务详情' })).toHaveAttribute('aria-busy', 'false'))
+  expect(api.delegationChild).toHaveBeenCalledTimes(1)
+  projection = foldExecutionEvents(projection, [parentEntry(running, 2, projection.conversationId)])
+  rerender(<ParentTimeline api={api} projection={projection} />)
+  await screen.findByText('子任务A的回复')
+  expect(api.delegationChild).toHaveBeenCalledTimes(2)
+})
+
+it('keeps the original child card between two parent turns while its status changes and history pages', async () => {
+  const child = view('A'), fixtureState = fixture([child]), { api } = fixtureState
+  const conversationId = 'parent-conversation'
+  const parentReply = { ...event('parent', 2, 'text', { text: '第二轮的回复' }), conversationId, time: 30 }
+  let projection = foldExecutionEvents(parentProjection([child]), [parentReply])
+  const { rerender } = render(<ParentTimeline api={api} projection={projection} />)
+  const original = screen.getByRole('region', { name: '子任务' }).closest('[data-execution-item]')!
+  const reply = screen.getByText('第二轮的回复')
+  expect(original.compareDocumentPosition(reply) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  const published = { ...child, status: 'ready', terminal: true,
+    published: [{ name: '计划.md', path: 'C:/fixture/计划.md', operationId: 'save-plan' }] }
+  projection = foldExecutionEvents(projection, [{ ...parentEntry(published, 3, conversationId), time: 40 }])
+  rerender(<ParentTimeline api={api} projection={projection} />)
+  expect(screen.getByRole('button', { name: /制作A场景.*已保存/ }).closest('[data-execution-item]')).toBe(original)
+  fireEvent.click(within(original as HTMLElement).getByRole('button', { name: '打开已保存文件：计划.md' }))
+  expect(takePendingReveal()).toEqual({ path: 'C:/fixture/计划.md', kind: 'file', open: true })
+  expect(original.compareDocumentPosition(reply) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  projection = foldExecutionEvents(projection, Array.from({ length: 105 }, (_, index) => ({
+    ...event('later-parent', index + 4, 'text', { text: `后续回复 ${index}` }), conversationId, time: 41 + index,
+  })))
+  rerender(<ParentTimeline api={api} projection={projection} />)
+  expect(screen.queryByRole('region', { name: '子任务' })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: /读取更早记录/ }))
+  expect(await screen.findByRole('button', { name: /制作A场景.*已保存/ })).toBeInTheDocument()
+  expect(api.delegationChild).not.toHaveBeenCalled()
+  expect(fixtureState.legacyList).not.toHaveBeenCalled()
 })
 
 it('shows the host frozen current-object frame when no placement region was requested', async () => {
   const child = view('A')
   child.target = { project: '现稿', path: 'surface:main/object:focus' }
   child.frame = { width: 320, height: 180, transform: [1, 0, 0, 1, 24, 36] }
-  const { api } = fixture([child])
-  mount(api)
+  const fixtureState = fixture([child]), { api } = fixtureState
+  mount(fixtureState)
   fireEvent.click(await screen.findByRole('button', { name: /制作A场景.*进行中/ }))
   await screen.findByText('子任务A的回复')
   expect(screen.getByRole('region', { name: '子任务详情' })).toHaveTextContent('宽 320 × 高 180 · 位置 24, 36')
@@ -156,10 +258,10 @@ it('shows the host frozen current-object frame when no placement region was requ
 })
 
 it('keeps an in-flight child operation busy across panel switches and releases only its own draft', async () => {
-  const { api } = fixture([view('A'), view('B')])
+  const fixtureState = fixture([view('A'), view('B')]), { api } = fixtureState
   let resolve!: (value: ExecutionDelegationChildView) => void
   vi.mocked(api.delegationMessage!).mockImplementationOnce(() => new Promise(done => { resolve = done }))
-  mount(api)
+  mount(fixtureState)
   fireEvent.click(await screen.findByRole('button', { name: /制作A场景.*进行中/ }))
   await screen.findByText('子任务A的回复')
   fireEvent.change(screen.getByRole('textbox', { name: '给子任务补充消息' }), { target: { value: 'A的发送内容' } })
@@ -203,23 +305,26 @@ it('retains a child draft and unconfirmed submission identity after switching pa
     workspace: vi.fn(async () => ({ workspace, conversations })), conversations: vi.fn(async () => conversations),
     conversation: vi.fn(async (_workspaceId: string, conversationId: string) => conversations.find(value => value.conversationId === conversationId) ?? null),
     submissions: vi.fn(async () => []), run: vi.fn(async () => null),
-    timeline: vi.fn(async (conversationId: string) => emptyExecutionProjection(conversationId)),
+    timeline: vi.fn(async (conversationId: string) => parentProjection([view(conversationId === 'parent-A' ? 'A' : 'B')], conversationId)),
     events: vi.fn(async (_conversationId: string, after = 0) => ({ events: [], cursor: after, hasMore: false })),
   })
-  vi.mocked(api.delegationChildren!).mockImplementation(async ({ conversationId }) => [view(conversationId === 'parent-A' ? 'A' : 'B')])
   vi.mocked(api.delegationMessage!).mockRejectedValueOnce(new Error('消息回执未确认'))
   render(<ExecutionAssistant root="C:/fixture" api={api} captureDocuments={async () => []} prepareSend={async () => true} />)
-  fireEvent.click(await screen.findByRole('button', { name: /制作A场景.*进行中/ }))
+  const show = async (id: 'A' | 'B') => {
+    const button = await screen.findByRole('button', { name: new RegExp(`制作${id}场景.*进行中`) })
+    if (button.getAttribute('aria-expanded') !== 'true') fireEvent.click(button)
+  }
+  await show('A')
   await screen.findByText('子任务A的回复')
   fireEvent.change(screen.getByRole('textbox', { name: '给子任务补充消息' }), { target: { value: '父A子任务的未确认消息' } })
   fireEvent.click(screen.getByRole('button', { name: '发送给这个子任务' }))
   await screen.findByText('消息回执未确认')
   fireEvent.click(screen.getByRole('button', { name: '父会话 B' }))
-  fireEvent.click(await screen.findByRole('button', { name: /制作B场景.*进行中/ }))
+  await show('B')
   await screen.findByText('子任务B的回复')
   fireEvent.change(screen.getByRole('textbox', { name: '给子任务补充消息' }), { target: { value: '父B子任务的新草稿' } })
   fireEvent.click(screen.getByRole('button', { name: '父会话 A' }))
-  fireEvent.click(await screen.findByRole('button', { name: /制作A场景.*进行中/ }))
+  await show('A')
   await screen.findByText('子任务A的回复')
   expect(screen.getByRole('textbox', { name: '给子任务补充消息' })).toHaveValue('父A子任务的未确认消息')
   fireEvent.click(screen.getByRole('button', { name: '发送给这个子任务' }))
@@ -227,20 +332,46 @@ it('retains a child draft and unconfirmed submission identity after switching pa
   const [first, second] = vi.mocked(api.delegationMessage!).mock.calls.map(([input]) => input)
   expect(second).toEqual(first)
   fireEvent.click(screen.getByRole('button', { name: '父会话 B' }))
-  fireEvent.click(await screen.findByRole('button', { name: /制作B场景.*进行中/ }))
+  await show('B')
   await screen.findByText('子任务B的回复')
   expect(screen.getByRole('textbox', { name: '给子任务补充消息' })).toHaveValue('父B子任务的新草稿')
 })
 
 it('explains how to retry a preparation failure without offering a nonexistent child session', async () => {
   const child = view('A', 'failed'); delete child.childRunId
-  const { api } = fixture([child])
+  const fixtureState = fixture([child]), { api } = fixtureState
   vi.mocked(api.delegationChild!).mockResolvedValue({ view: child, run: null, projection: emptyExecutionProjection('unstarted-child') })
-  mount(api)
+  mount(fixtureState)
   fireEvent.click(await screen.findByRole('button', { name: /制作A场景.*失败/ }))
   const composer = await screen.findByRole('textbox', { name: '子任务续接要求' })
   fireEvent.change(composer, { target: { value: '重新准备来源后继续' } })
   expect(screen.getByRole('button', { name: '继续这个子任务' })).toBeDisabled()
   expect(screen.getByText(/请回到主对话，让果铃AI重新准备材料后重试/)).toBeVisible()
   expect(api.delegationResume).not.toHaveBeenCalled()
+})
+
+it('retries a failed continuation from the original child and keeps the failed draft available', async () => {
+  const original = view('A', 'ready')
+  const failed = { ...view('failed', 'failed'), childRunId: undefined, reason: '准备原始材料失败',
+    resumedFrom: { runId: original.parentRunId, jobId: original.jobId, childRunId: original.childRunId! } }
+  const { api, state } = fixture([failed])
+  vi.mocked(api.delegationChild!).mockImplementation(async ({ jobId }) => jobId === failed.jobId
+    ? { view: failed, run: null, projection: emptyExecutionProjection('unstarted-child') } : detail(state.get(jobId)!))
+  vi.mocked(api.delegationResume!).mockResolvedValueOnce(failed)
+  render(<ParentTimeline api={api} projection={parentProjection([failed])} />)
+  const originalCard = screen.getByRole('button', { name: /制作failed场景.*失败/ }).closest('[data-execution-item]')
+  fireEvent.click(screen.getByRole('button', { name: /制作failed场景.*失败/ }))
+  const composer = screen.getByRole('textbox', { name: '子任务续接要求' })
+  fireEvent.change(composer, { target: { value: '用原子任务重试' } })
+  fireEvent.click(screen.getByRole('button', { name: '继续这个子任务' }))
+  await waitFor(() => expect(screen.getByRole('button', { name: '继续这个子任务' })).toBeEnabled())
+  expect(composer).toHaveValue('用原子任务重试')
+  expect(screen.getByText('准备原始材料失败')).toBeVisible()
+  fireEvent.click(screen.getByRole('button', { name: '继续这个子任务' }))
+  await screen.findByText('子任务continued的回复')
+  const [first, second] = vi.mocked(api.delegationResume!).mock.calls.map(([input]) => input)
+  expect(first).toEqual({ ...identity, text: '用原子任务重试', submissionId: expect.any(String) })
+  expect(second).toEqual({ ...first, submissionId: expect.any(String) })
+  expect(second.submissionId).not.toBe(first.submissionId)
+  expect(screen.getByRole('button', { name: /制作continued场景/ }).closest('[data-execution-item]')).toBe(originalCard)
 })

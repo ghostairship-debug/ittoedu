@@ -22,6 +22,7 @@ vi.mock('../../src/renderer/store/editorStore', () => ({
 }))
 
 const field = (): ComponentAuthorSpot => ({ id: 'a:title', instanceId: 'a', mountGeneration: 1, authorKey: 'title', kind: 'text',
+  binding: { kind: 'dom', path: [{ tag: 'p', index: 0 }], baseline: 'Title' }, bindingStatus: 'bound',
   initialValue: 'Title', localBounds: { width: 100, height: 30, transform: [1, 0, 0, 1, 20, 10] },
   geometry: { frame: { width: 100, height: 30, transform: [1, 0, 0, 1, 20, 10] },
     parentToInstance: [1, 0, 0, 1, 0, 0], author: {}, boxInsets: { width: 0, height: 0 } } })
@@ -235,27 +236,36 @@ describe('one hook selection and transform owner', () => {
     expect(h.state.beginSlideSpotEdit).not.toHaveBeenCalled()
   })
 
-  it('keeps realm single/double clicks on the current group until its workspace enters the next level', async () => {
-    let scope = 'outer'
-    const object = vi.fn<ObjectPointerHandler>(), double = vi.fn(() => { scope = scope === 'outer' ? 'inner' : 'leaf' })
-    const owner = mount(object, { resolveObjectTarget: () => scope === 'leaf' ? 'a' : scope, onObjectDoubleClick: double })
+  it('selects and edits the visible realm field on the first gesture when the workspace resolves its member', async () => {
+    const object = vi.fn<ObjectPointerHandler>(), double = vi.fn()
+    const owner = mount(object, { resolveObjectTarget: id => id, onObjectDoubleClick: double })
     await owner.phase('start')
     await owner.phase('end')
-    expect(h.state.courseBridge.selectInstances).toHaveBeenLastCalledWith('doc', ['outer'], 'surface')
-    expect(h.state.courseBridge.selectAuthorSpot).not.toHaveBeenCalled()
-    const dbl = async () => { await act(async () => { owner.element.dispatchEvent(new CustomEvent('component-author-double-click', { detail: {
-      instanceId: 'a', authorKey: 'title', localPoint: { x: 30, y: 20 },
-    } })) }) }
-    await dbl()
-    expect(double).toHaveBeenLastCalledWith('a', { x: 30, y: 20 })
-    expect(scope).toBe('inner'); expect(h.state.beginSlideSpotEdit).not.toHaveBeenCalled()
-    await owner.phase('start'); await owner.phase('end')
-    expect(h.state.courseBridge.selectInstances).toHaveBeenLastCalledWith('doc', ['inner'], 'surface')
-    await dbl()
-    expect(scope).toBe('leaf'); expect(h.state.beginSlideSpotEdit).not.toHaveBeenCalled()
-    await owner.phase('start'); await owner.phase('end')
     expect(h.view.interactionSelection.kind).toBe('author-field')
-    await dbl()
+    expect(h.state.beginSlideSpotEdit).not.toHaveBeenCalled()
+    await act(async () => { owner.element.dispatchEvent(new CustomEvent('component-author-double-click', { detail: {
+      instanceId: 'a', authorKey: 'title', localPoint: { x: 30, y: 20 },
+    } })) })
+    expect(object).not.toHaveBeenCalled()
+    expect(double).not.toHaveBeenCalled()
     expect(h.state.beginSlideSpotEdit).toHaveBeenCalledOnce()
+  })
+
+  it('uses the press-time realm target through a transparent document wrapper and cancels after remount', async () => {
+    const owner = mount(), wrapper = document.createElement('div')
+    wrapper.setAttribute('contenteditable', 'true'); owner.element.append(wrapper)
+    h.visible.mockResolvedValue(null)
+    const hit = { instanceId: 'a', authorKey: 'title', mountGeneration: 1 }
+    const press = () => owner.result.current.pointerFromElement(owner.pointer({ target: wrapper }), hit)
+    await act(async () => { expect(press()).toBe(true) })
+    act(() => { owner.nativePointer('pointermove', 50, 20); owner.nativePointer('pointerup', 55, 24) })
+    expect(h.visible).not.toHaveBeenCalled()
+    expect(h.geometryEdits.mock.calls[0]?.[2]).toEqual({ translateX: 25, translateY: 4 })
+    expect(h.state.courseBridge.editCaptured).toHaveBeenCalledOnce()
+
+    await act(async () => { expect(press()).toBe(true) })
+    h.fields = [{ ...field(), mountGeneration: 2 }]
+    act(() => { owner.nativePointer('pointerup', 65, 26) })
+    expect(h.state.courseBridge.editCaptured).toHaveBeenCalledOnce()
   })
 })

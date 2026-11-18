@@ -148,7 +148,7 @@ export function CanvasPlainTextEditor({
   useLayoutEffect(() => {
     const element = inlineRef.current
     if (!element) return
-    if (readInline() !== draft) element.textContent = draft
+    if (!composingRef.current && readInline() !== draft) element.textContent = draft
   }, [draft])
   useLayoutEffect(() => {
     const element = inlineRef.current, wrapper = element?.parentElement
@@ -157,14 +157,21 @@ export function CanvasPlainTextEditor({
     // box. Reusing line-height would otherwise add its leading a second time.
     // Align the observed glyphs in presentation only; no drag geometry or
     // author source is created for a split run or an unmeasurable parent box.
-    const matrix = componentClientMatrix(wrapper)
-    if (!matrix) return
-    const range = element.ownerDocument.createRange(); range.selectNodeContents(element)
-    const glyph = range.getBoundingClientRect(), bounds = wrapper.getBoundingClientRect()
-    if (!(glyph.width > 0 && glyph.height > 0)) return
-    const delta = transformVector(invertMatrix(matrix), { x: bounds.left - glyph.left, y: bounds.top - glyph.top })
-    element.style.position = 'relative'; element.style.left = `${delta.x}px`; element.style.top = `${delta.y}px`
-  }, [])
+    const align = () => {
+      const matrix = componentClientMatrix(wrapper)
+      if (!matrix || !element.isConnected) return
+      element.style.left = '0px'; element.style.top = '0px'
+      const range = element.ownerDocument.createRange(); range.selectNodeContents(element)
+      const glyph = range.getBoundingClientRect(), bounds = wrapper.getBoundingClientRect()
+      if (!(glyph.width > 0 && glyph.height > 0)) return
+      const delta = transformVector(invertMatrix(matrix), { x: bounds.left - glyph.left, y: bounds.top - glyph.top })
+      element.style.position = 'relative'; element.style.left = `${delta.x}px`; element.style.top = `${delta.y}px`
+    }
+    let active = true
+    align(); void element.ownerDocument.fonts?.ready.then(() => { if (active) align() })
+    element.ownerDocument.fonts?.addEventListener('loadingdone', align)
+    return () => { active = false; element.ownerDocument.fonts?.removeEventListener('loadingdone', align) }
+  }, [bounds.x, bounds.y, bounds.width, bounds.height, textStyle])
   useLayoutEffect(() => {
     const element = inlineRef.current
     if (!element) return
@@ -271,7 +278,8 @@ export function CanvasPlainTextEditor({
   }
 
   if (presentation === 'inline') {
-    const inlineStyle = Object.fromEntries(Object.entries(textStyle ?? {}).filter(([, value]) => value !== undefined).map(([key, value]) => [key.replace(/-([a-z])/g, (_, char: string) => char.toUpperCase()), value])) as CSSProperties
+    const inlineStyle = Object.fromEntries(Object.entries(textStyle ?? {}).filter(([key, value]) => value !== undefined && key !== 'background-color').map(([key, value]) => [key.replace(/-([a-z])/g, (_, char: string) => char.toUpperCase()), value])) as CSSProperties
+    if (!inlineStyle.color && textStyle?.fill) inlineStyle.color = textStyle.fill
     const change = () => { finishedRef.current = false; const text = readInline(); if (onDraftChange) onDraftChange(text, composingRef.current); else setDraft(text) }
     return <div className="canvas-plain-text-editor canvas-plain-text-editor--inline" data-testid="canvas-plain-text-editor" data-author-field-identity={selectionIdentity}
       style={{ left: bounds.x, top: bounds.y, width: Math.max(1, bounds.width), minHeight: Math.max(1, bounds.height), transform: `rotate(${rotation}deg)` }}>

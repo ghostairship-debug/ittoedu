@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import { createPortal } from 'react-dom'
 import type { ComponentFrame, CourseProjectV10 } from '../../../shared/contracts/component-platform'
 import { componentDefinitionBuiltinKey } from '../../../shared/contracts/component-platform/project'
@@ -14,6 +14,7 @@ import { authorFieldTextData } from '../../authoring/professionalContentFields'
 import { authorFieldIdentity } from '../../documents/interactionSelection'
 import { QuickBarButton, QuickBarLabel, SelectionQuickBar } from '../../editing/quickbar/SelectionQuickBar'
 import { visibleBounds, type QuickBarBounds, type QuickBarRect } from '../../editing/quickbar/placeQuickBar'
+import { hideNativeInputGlyphs, nativeTextGlyphs } from './nativeInputPresentation'
 
 export interface ProfessionalContentEditorProps {
   project: CourseProjectV10
@@ -21,6 +22,7 @@ export interface ProfessionalContentEditorProps {
   target(): HTMLElement | undefined | null
   update(data: unknown, composing?: boolean, height?: number, width?: number, rangeProjection?: TextRangeProjection[], historyGroup?: string): void
   updateSpot(value: string, composing?: boolean): void
+  setComposing?(active: boolean): void
   commit(): Promise<void>
   commitInput?(): Promise<void>
   cancel(): unknown
@@ -41,6 +43,8 @@ export function ProfessionalContentEditor(props: ProfessionalContentEditorProps)
   const [host, setHost] = useState<HTMLElement | null>(null), [toolbar, setToolbar] = useState<HTMLDivElement | null>(null)
   const [toolbarPlace, setToolbarPlace] = useState<{ anchor: QuickBarRect; bounds: QuickBarBounds } | null>(null)
   const root = useRef<HTMLDivElement>(null), rich = useRef<SharedDocumentEditorHandle>(null), plain = useRef<CanvasPlainTextEditorHandle>(null), latest = useRef(props)
+  const presentationId = useId().replace(/[^a-zA-Z0-9_-]/g, '')
+  const [fontScale, setFontScale] = useState(1)
   latest.current = props
   const identity = draft.authorSpot ? authorFieldIdentity(draft.instanceId, draft.authorSpot) : draft.instanceId
   const kind = componentDefinitionBuiltinKey(draft.target.editingProject.definitions[draft.definitionId])
@@ -69,12 +73,35 @@ export function ProfessionalContentEditor(props: ProfessionalContentEditorProps)
   useLayoutEffect(() => { setHost(target() ?? null) }, [draft.instanceId, identity, target])
   useLayoutEffect(() => {
     const authorKey = draft.authorSpot?.authorKey
-    if (!host || !authorKey || richField) return
+    if (!host || !authorKey) return
     const notify = (active: boolean) => host.dispatchEvent(new CustomEvent('component-author-input-state', { bubbles: true,
       detail: { instanceId: draft.instanceId, authorKey, active } }))
     notify(true)
     return () => { notify(false) }
-  }, [host, identity, Boolean(richField)])
+  }, [host, identity])
+  useLayoutEffect(() => {
+    if (!host || (kind !== 'guoling.text' && kind !== 'guoling.formula') || draft.authorSpot && !nativeText) return
+    const release = hideNativeInputGlyphs(host, () => nativeTextGlyphs(host, draft.instanceId))
+    let cancelled = false
+    const update = () => {
+      const source = nativeTextGlyphs(host, draft.instanceId)[0]
+      const data = nativeText ?? (kind === 'guoling.text' ? textComponentDataSchema.parse(latest.current.draft.data) : undefined)
+      const size = source && Number.parseFloat(source.ownerDocument.defaultView?.getComputedStyle(source).fontSize ?? '')
+      if (data && size && !cancelled) setFontScale(previous => Math.abs(previous - size / data.appearance.fontSize) < 0.0001 ? previous : size / data.appearance.fontSize)
+    }
+    update(); void host.ownerDocument.fonts?.ready.then(update)
+    host.ownerDocument.fonts?.addEventListener('loadingdone', update)
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(update)
+    const source = nativeTextGlyphs(host, draft.instanceId)[0]; if (source) observer?.observe(source)
+    return () => { cancelled = true; release(); observer?.disconnect(); host.ownerDocument.fonts?.removeEventListener('loadingdone', update) }
+  }, [host, identity, kind])
+  useEffect(() => () => {
+    const current = latest.current
+    if (current.draft.instanceId === draft.instanceId && current.draft.target.documentId === draft.target.documentId
+      && current.draft.target.epoch === draft.target.epoch
+      && (current.draft.authorSpot ? authorFieldIdentity(current.draft.instanceId, current.draft.authorSpot) : current.draft.instanceId) === identity
+      && current.draft.composing) current.setComposing?.(false)
+  }, [identity, draft.target.documentId, draft.target.epoch])
   useEffect(() => {
     if (props.selectionIntent?.anchorPoint && props.selectionIntent.point
       && rich.current?.selectAtClientPoints(props.selectionIntent.anchorPoint, props.selectionIntent.point)) return
@@ -85,7 +112,7 @@ export function ProfessionalContentEditor(props: ProfessionalContentEditorProps)
     const element = root.current
     if (!props.floatingToolbar || !element || !host) { setToolbarPlace(null); return }
     const position = () => {
-      const bounds = visibleBounds(host.closest('.flow-workspace,.workspace') ?? host.parentElement ?? host), rect = element.getBoundingClientRect()
+      const bounds = visibleBounds(host.closest('.flow-workspace,.workspace') ?? host), rect = element.getBoundingClientRect()
       const next = bounds.right > bounds.left && bounds.bottom > bounds.top
         ? { anchor: { left: rect.left, top: rect.top, width: rect.width, height: rect.height }, bounds } : null
       setToolbarPlace(previous => JSON.stringify(previous) === JSON.stringify(next) ? previous : next)
@@ -116,10 +143,20 @@ export function ProfessionalContentEditor(props: ProfessionalContentEditorProps)
     toolbarScope: draft.authorSpot ? '此处文字' : kind === 'guoling.formula' ? '公式' : '文字', onCompleteEditing: () => reportCommit(),
     onUndo: props.undo, onRedo: props.redo, onDiagnostic: props.report, onCompositionChange: composition, onChange }
   const richData = richField ?? (!draft.authorSpot && kind === 'guoling.text' ? textComponentDataSchema.parse(presentedData) : undefined)
+  const runtimeStyle = draft.authorSpot && !nativeText ? Object.fromEntries(Object.entries(draft.authorSpot.textStyle ?? {})
+    .filter(([key, value]) => value !== undefined && !['background-color', 'width', 'transform', 'transform-origin'].includes(key))
+    .map(([key, value]) => [key.replace(/-([a-z])/g, (_, letter: string) => letter.toUpperCase()), value])) as CSSProperties : undefined
+  const inlineSizes = richData?.content.inlines.flatMap(inline => inline.type === 'text' && inline.style?.fontSize ? [inline.style.fontSize] : []) ?? []
+  const scaleRules = fontScale !== 1 && richData ? [...new Set(inlineSizes)].map(size =>
+    `[data-professional-presentation="${presentationId}"] .ProseMirror [style*="font-size: ${size}px"],[data-professional-presentation="${presentationId}"] .ProseMirror [style*="font-size:${size}px"]{font-size:${size * fontScale}px!important;}`).join('') : ''
+  const runtimeRules = richData && runtimeStyle ? `[data-professional-presentation="${presentationId}"] .component-text-editor>div{${Object.entries(draft.authorSpot?.textStyle ?? {})
+    .filter(([key, value]) => value && !['background-color', 'width', 'transform', 'transform-origin', 'fill'].includes(key))
+    .map(([key, value]) => `${key}:${value!.replace(/[{};]/g, '')}!important`).join(';')}}` : ''
   return <>{createPortal(<div ref={root} data-component-professional-editor="" data-author-field-identity={draft.authorSpot ? identity : undefined} className="text-edit-overlay"
+    data-professional-presentation={presentationId}
     style={{ ...(frame ? componentFrameStyle(frame) : draft.authorSpot ? componentFrameStyle(draft.authorSpot.localBounds) : { position: 'absolute' as const, inset: 0 }),
-      zIndex: 20, pointerEvents: 'auto', background: draft.authorSpot && !richData ? 'transparent' : '#fff', overflow: 'visible',
-      ...(draft.authorSpot && !richData ? { border: 0, boxShadow: 'none', minWidth: 0, minHeight: 0, margin: 0, padding: 0 } : {}) }}
+      zIndex: 20, pointerEvents: 'auto', background: 'transparent', overflow: 'visible', border: 0, boxShadow: 'none', minWidth: 0, minHeight: 0, margin: 0, padding: 0,
+      ...(richData ? { '--guoling-text-font-size': `${richData.appearance.fontSize * fontScale}px` } as CSSProperties : {}) }}
     onPointerDown={event => event.stopPropagation()} onDoubleClick={event => event.stopPropagation()}
     onKeyDown={event => {
       if (event.defaultPrevented || event.nativeEvent.isComposing || latest.current.draft.composing) return
@@ -137,6 +174,7 @@ export function ProfessionalContentEditor(props: ProfessionalContentEditorProps)
       此处输入尚未应用。{draft.commitError && <button type="button" onPointerDown={event => event.preventDefault()} onClick={() => reportCommit()}>重试此处</button>}
       <button type="button" onPointerDown={event => event.preventDefault()} onClick={preserveAndExit}>保留原稿并退出</button>
     </div>}
+    {(scaleRules || runtimeRules) && <style>{scaleRules + runtimeRules}</style>}
     {richData ? <TextComponentEditor {...common} editorRef={rich} data={richData} />
       : draft.authorSpot ? <CanvasPlainTextEditor key={identity} bounds={{ x: 0, y: 0, width: draft.authorSpot.localBounds.width, height: draft.authorSpot.localBounds.height }}
         editorRef={plain} value={draft.spotText ?? ''} multiline label="编辑此处文字" initialCaret={props.caretOffset} initialPoint={props.clientPoint}

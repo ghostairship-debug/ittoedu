@@ -55,7 +55,8 @@ function gate() { let release!: () => void; const promise = new Promise<void>(re
 
 async function fixture(review = false, loseSnapshotAcknowledgement = false, mutateAfterGate = false,
   interaction?: 'pass' | 'budget' | 'vision-budget' | 'unknown' | 'forbidden' | 'cancel' | 'runtime-repair', loseReviewAcknowledgement = false,
-  necessary?: 'repair' | 'unrepaired', continueWritingAfterCreationStop = false, nativePageProjectionTargets = false) {
+  necessary?: 'repair' | 'unrepaired', continueWritingAfterCreationStop = false, nativePageProjectionTargets = false,
+  rejectProgramPathFirst = false, continueFromReceipts = false) {
   const directory = await mkdtemp(path.join(tmpdir(), 'creation-engine-'))
   cleanups.push(() => rm(directory, { recursive: true, force: true, maxRetries: 8, retryDelay: 25 }))
   if (loseSnapshotAcknowledgement) {
@@ -128,7 +129,10 @@ async function fixture(review = false, loseSnapshotAcknowledgement = false, muta
       if (interaction === 'unknown') throw Object.assign(new Error('Dispatched input acknowledgement is unknown'), {
         code: 'html-action-outcome-unknown', frozenCandidate: before.frozenCandidate,
         actionReceipt: { operationId: input.operationId, dispatch: 'dispatched', application: 'unknown', goal: 'unverified', observation: 'failed' } })
-      return { ...structuredClone(before), actionReceipt: { operationId: input.operationId,
+      const after = structuredClone(before)
+      after.elements = [...(after.elements ?? []), { handle: input.runId + ':response', tag: 'output', role: 'status',
+        label: '动作已完成', text: '动作已完成', editable: false, rect: { x: 20, y: 65, width: 100, height: 40 } }]
+      return { ...after, actionReceipt: { operationId: input.operationId,
         dispatch: 'dispatched', application: 'applied', goal: 'achieved', observation: 'complete' } }
     },
     input: async () => { throw new Error('No text field in this fixture') },
@@ -152,29 +156,38 @@ async function fixture(review = false, loseSnapshotAcknowledgement = false, muta
             assessments: [{ check: 'content', verdict: 'pass', issues: [] }] }))
           return
         }
-        expect(request.tools!.map(tool => tool.name)).toEqual(['context.read', 'view.click', 'view.input', 'view.observe'])
+        expect(request.tools!.map(tool => tool.name).sort()).toEqual(['context.read', 'view.check', 'view.click', 'view.input', 'view.observe'])
         const turn = (turns.get(fact.candidateId) ?? 0) + 1; turns.set(fact.candidateId, turn)
         if (interaction === 'cancel') { void engine.stop(parentRunId); yield completed(request, [], '取消后不提交判断。'); return }
         if (interaction === 'vision-budget') {
           yield completed(request, Array.from({ length: 10 }, () => ({ name: 'view.observe', input: { path: fact.scopes[0].path } }))); return
         }
+        const batch = interaction === 'pass' || interaction === 'runtime-repair'
+        if (batch && turn === 1) {
+          yield completed(request, [{ name: 'view.check', input: { path: fact.scopes[0].path, steps: [
+            { action: 'click', target: { label: '验证动作', role: 'button' }, expect: { label: '动作已完成', role: 'status' } },
+          ] } }]); return
+        }
+        if (batch && turn === 2 && fact.scopes.length > 1) {
+          yield completed(request, [{ name: 'view.observe', input: { path: fact.scopes[1].path } }]); return
+        }
         if (interaction === 'budget' || turn === 1) {
           yield completed(request, [{ name: 'view.observe', input: { path: fact.scopes[0].path } }]); return
         }
-        if (turn === 2) {
+        if (!batch && turn === 2) {
           if (interaction === 'forbidden') { yield completed(request, [{ name: 'file.write', input: { path: filename, content: 'FORBIDDEN' } }]); return }
           const raw = request.messages.filter(message => message.role === 'tool').at(-1)!
           const data = JSON.parse(String(raw.content)).data
           yield completed(request, [{ name: 'view.click', input: { handle: data.elements[0].handle } }]); return
         }
-        if (turn === 3 && (interaction === 'pass' || interaction === 'runtime-repair') && fact.scopes.length > 1) {
-          yield completed(request, [{ name: 'view.observe', input: { path: fact.scopes[1].path } }]); return
-        }
-        const runtimeFailed = interaction === 'runtime-repair' && request.messages.filter(message => message.role === 'tool')
-          .some(message => JSON.parse(String(message.content)).data?.runtimeDiagnostics?.some((value: any) => value.status === 'failed'))
+        const failedRender = interaction === 'runtime-repair' ? request.messages.filter(message => message.role === 'tool')
+          .map(message => JSON.parse(String(message.content)).data)
+          .find(data => data?.runtimeDiagnostics?.some((value: any) => value.status === 'failed')) : undefined
         yield completed(request, [], JSON.stringify({ candidateId: fact.candidateId,
-          assessments: [{ check: 'interaction', verdict: runtimeFailed ? 'blocking' : 'pass', issues: runtimeFailed ? [{
+          assessments: [{ check: 'interaction', verdict: failedRender ? 'blocking' : 'pass', issues: failedRender ? [{
             severity: 'blocking', scope: fact.scopes[0].path, description: '已知组件输入运行失败；只修复第一部分的实际输入。',
+            defect: { kind: 'render', target: failedRender.runtimeDiagnostics[0].instanceId, expected: '组件正常呈现',
+              evidence: failedRender.image.resourceId },
           }] : [] }] })); return
       }
       if (request.tools?.length === 0) {
@@ -190,7 +203,23 @@ async function fixture(review = false, loseSnapshotAcknowledgement = false, muta
       }
       const child = brief(request)
       if (!child) {
-        if (++parentTurns === 1) {
+        const turn = ++parentTurns
+        if (rejectProgramPathFirst && turn === 1) {
+          yield completed(request, [{ name: 'project.apply', input: { project: refs(request)[0]!.target, path: 'entry.html',
+            intent: 'program.set', content: '<main>历史遗留入口程序</main>' } }]); return
+        }
+        if (rejectProgramPathFirst && turn === 2) {
+          yield completed(request, [{ name: 'workflow', input: { action: 'start', preset: 'creation', project: refs(request)[0]!.target,
+            design: { mode: 'open', summary: '继续原作品。' }, units: [{ name: '错误目标', task: '不得派发', paths: ['entry.html'] }] } }]); return
+        }
+        if (rejectProgramPathFirst && turn === 3) {
+          const current = await engine.read(parentRunId)
+          expect(current?.workflow).toBeUndefined()
+          expect(current?.tools.find(tool => tool.call.name === 'workflow')?.result).toMatchObject({ kind: 'error', code: 'workflow-invalid',
+            message: expect.stringMatching(/entry\.html.*project\.list.*surface\.add/u) })
+          expect(current?.tools.some(tool => tool.origin === 'host')).toBe(false)
+        }
+        if (turn === (rejectProgramPathFirst ? 3 : 1)) {
           if (resuming) { yield completed(request, [{ name: 'workflow', input: { action: 'resume' } }]); return }
           if (nativePageProjectionTargets) {
             const listed = await host.tools.execute(parentRunId, 'fixture-observe-initial-page-identities', {
@@ -223,7 +252,7 @@ async function fixture(review = false, loseSnapshotAcknowledgement = false, muta
             } else yield completed(request, [], '已保留原失败和刚才的父任务续写。')
             return
           }
-          expect(parentTurns).toBe(2)
+          expect(parentTurns).toBe(rejectProgramPathFirst ? 4 : 2)
           if (loseSnapshotAcknowledgement && !resuming) { yield completed(request, [], '封存回执尚未确认，保留原候选等待恢复。'); return }
           if (loseReviewAcknowledgement && !resuming) { yield completed(request, [], '原检查已结束，回执待恢复。'); return }
           if (mutateAfterGate) { yield completed(request, [], '正式内容在检查后改变，未将新版本当成已验交付。'); return }
@@ -281,16 +310,30 @@ async function fixture(review = false, loseSnapshotAcknowledgement = false, muta
           .toMatchObject({ status: 'denied', code: 'generation-in-progress' })
         if (review && child.goal === 'SLOW_PAGE') await slow.promise
         observed.push('produce:' + child.goal)
-        yield completed(request, refs(request)[0]!.writable.flatMap((value, index): ModelToolCall[] => [
+        const writable = refs(request)[0]!.writable
+        yield completed(request, [...writable.flatMap((value, index): ModelToolCall[] => [
           { name: 'object.insert', input: { target: value.target, kind: 'text', text: necessary && child.goal === 'FAST_GROUP' && index === 0
             ? '缺少任务指定的正文内容' : child.goal + ' 完整正文 ' + (index + 1), width: 700, height: 100, x: 60, y: 80 } },
           ...(nativePageProjectionTargets ? [{ name: 'object.insert', input: { target: value.target,
             kind: 'shape', shapeType: 'rectangle', width: 500, height: 80, x: 60, y: 240 } }] : []),
-        ]))
+        ]), ...(continueFromReceipts ? [{ name: 'presentation.update', input: {
+          target: writable[0]!.target, action: 'add', title: '看见后果',
+        } }] : [])])
       } else {
-        expect(turn).toBe(2)
-        for (const message of request.messages.filter(message => message.role === 'tool'))
-          expect(JSON.parse(String(message.content)).kind, String(message.content)).not.toBe('error')
+        expect(turn).toBeLessThanOrEqual(continueFromReceipts ? 3 : 2)
+        const receipts = request.messages.filter(message => message.role === 'tool').map(message => JSON.parse(String(message.content)))
+        for (const receipt of receipts) expect(receipt.kind, JSON.stringify(receipt)).not.toBe('error')
+        if (continueFromReceipts && turn === 2) {
+          const state = receipts.find(receipt => receipt.states?.length)?.states[0]
+          const object = receipts.find(receipt => receipt.products?.length)?.products[0]
+          expect(state).toMatchObject({ title: '看见后果', target: expect.any(String) })
+          expect(object).toMatchObject({ instanceId: expect.any(String), target: expect.any(String) })
+          yield completed(request, [
+            { name: 'object.insert', input: { target: state.target, kind: 'text', text: '新的状态对象' } },
+            { name: 'object.update', input: { target: object.target, properties: { label: '由插入回执继续编辑' } } },
+          ])
+          return
+        }
         yield completed(request)
       }
     } catch (error) { errors.push(error); slow.release(); throw error }
@@ -408,6 +451,33 @@ async function fixture(review = false, loseSnapshotAcknowledgement = false, muta
       return ended
     } }
 }
+
+it('rejects a real entry program before admitting the creation graph, allowing the same run to submit valid page paths and save', async () => {
+  const h = await fixture(false, false, false, undefined, false, undefined, false, false, true), ended = await h.run()
+  expect(ended.status).toBe('completed')
+  expect(h.parentTurns).toBe(4)
+  expect(ended.workflow?.status).toBe('completed')
+  expect((await h.runs.list()).filter(run => run.delegatedBy?.runId === ended.runId)).toHaveLength(2)
+  expect(await new CourseV10Driver().load(await readFile(h.filename))).toEqual(h.snapshot().model)
+}, 30_000)
+
+it('continues both real native producers from scoped write receipts and saves once without readback or duplicate checks', async () => {
+  const h = await fixture(false, false, false, undefined, false, undefined, false, true, false, true)
+  const ended = await h.run()
+  expect(ended.status).toBe('completed')
+  const producers = (await h.runs.list()).filter(run => run.delegatedBy?.runId === ended.runId)
+  expect(producers).toHaveLength(2)
+  for (const producer of producers) {
+    expect(producer.requests).toHaveLength(3)
+    expect(producer.tools.map(tool => tool.call.name)).toEqual(expect.arrayContaining(['presentation.update', 'object.insert', 'object.update']))
+    expect(producer.tools.some(tool => /^(read|inspect|listChildren|file\.read|project\.(read|list)|view\.)/u.test(tool.call.name))).toBe(false)
+  }
+  expect(ended.tools.filter(tool => tool.call.name === 'file.save')).toHaveLength(1)
+  const saved = await new CourseV10Driver().load(await readFile(h.filename))
+  if (saved.kind !== 'course-v10') throw new Error('Expected an editable native GLX file')
+  expect(Object.values(saved.project.instances).filter(instance => instance.name === '由插入回执继续编辑')).toHaveLength(2)
+  expect(Object.values(saved.project.instances).filter(instance => instance.container?.presentation?.states.some(state => state.title === '看见后果'))).toHaveLength(2)
+}, 30_000)
 
 it.each([false, true])('delivers grouped editable GLX via real Engine/Job/Session and unlocks only after save (review=%s)', async review => {
   const h = await fixture(review, false, false, undefined, false, undefined, false, true), ended = await h.run()
@@ -540,8 +610,8 @@ it('runs one bounded independent interaction checker through the original Engine
   expect(child.input.permission).toBe('read-only')
   expect(child.input.documents).toEqual([])
   expect(child.frozenReview?.budgetExhausted).not.toBe(true)
-  expect(child.tools.map(tool => tool.call.name)).toEqual(['view.observe', 'view.click', 'view.observe'])
-  expect(h.checks).toBe(4)
+  expect(child.tools.map(tool => tool.call.name)).toEqual(['view.check', 'view.observe'])
+  expect(h.checks).toBe(3)
   expect(h.observed.indexOf('interaction-checker')).toBeLessThan(h.observed.indexOf('produce:SLOW_PAGE'))
   const review = ended.tools.find(tool => tool.call.name === 'workflow.review-gate' && (tool.call.input as any).mode === 'review')!
   expect(review.result).toMatchObject({ kind: 'read', data: { verdict: 'pass', next: 'accept',
@@ -564,7 +634,7 @@ it('consumes a known frozen runtime defect through one scoped repair and a new i
   const first = checkers.find(record => record.frozenReview!.scopes.length === 2)!
   const repaired = checkers.find(record => record.frozenReview!.scopes.length === 1)!
   expect(first.status).toBe('completed'); expect(repaired.status).toBe('completed')
-  expect(first.requests).toHaveLength(4); expect(repaired.requests).toHaveLength(3)
+  expect(first.requests).toHaveLength(3); expect(repaired.requests).toHaveLength(2)
   expect(first.frozenReview!.candidateId).not.toBe(repaired.frozenReview!.candidateId)
   expect(repaired.frozenReview!.scopes[0]!.path).toBe(first.frozenReview!.scopes[0]!.path)
   expect(repaired.frozenReview!.scopes[0]!.version).not.toBe(first.frozenReview!.scopes[0]!.version)
@@ -587,7 +657,7 @@ it('consumes a known frozen runtime defect through one scoped repair and a new i
   expect(repairs[0]!.tools[1]!.result).toMatchObject({ kind: 'document-operation', result: { status: 'applied' } })
   expect(h.observed.filter(value => value === 'repair:first-page')).toHaveLength(1)
   expect(h.previewCalls).toHaveLength(3) // First two scopes, then only the repaired scope.
-  expect(h.checks).toBe(7); expect(h.seals).toBe(0)
+  expect(h.checks).toBe(5); expect(h.seals).toBe(0)
   expect(ended.tools.filter(tool => tool.call.name === 'file.save')).toHaveLength(1)
   expect(h.snapshot()).toMatchObject({ dirty: false, humanEditingBlocked: false })
   const disk = await new CourseV10Driver().load(await readFile(h.filename))

@@ -122,9 +122,16 @@ export function executionTimelineEntries(projection: ExecutionProjection, messag
   }
   return result
 }
+/** Delegations keep their original timeline slot as the job is prepared and updated. */
+export function isExecutionDelegationItem(item: Pick<ExecutionItem, 'type' | 'source' | 'data'>): boolean {
+  return item.type === 'tool' && item.source === 'builtin' && (Boolean(item.data.delegationChild)
+    || item.data.toolName === 'delegate.agent' || item.data.toolName === 'delegate.resume' || item.data.toolName === 'delegate.readonly'
+    || item.data.toolName === 'workflow.interaction-review')
+}
+
 function timelineGroupable(item: ExecutionItem, ends: ReadonlyMap<string, ExecutionItem>): boolean {
   const failedEnd = ['partial', 'failed', 'interrupted'].includes(ends.get(item.runId)?.data.status ?? '')
-  return !item.data.question && !item.data.approval && !(failedEnd && item.data.status === 'failed')
+  return !isExecutionDelegationItem(item) && !item.data.question && !item.data.approval && !(failedEnd && item.data.status === 'failed')
     && ['tool', 'edit', 'build', 'usage', 'document.commit', 'document.save', 'run.state', 'run.end'].includes(item.type)
 }
 
@@ -413,6 +420,7 @@ export class ExecutionTimelineReadModel {
       const place = this.positions.get(displayKey(item))
       const retryShape = attemptPattern.test(item.itemId) && (!previous || previous.data.status !== item.data.status)
       const groupShape = previous && (Boolean(previous.data.question) !== Boolean(item.data.question) || Boolean(previous.data.approval) !== Boolean(item.data.approval)
+        || isExecutionDelegationItem(previous) !== isExecutionDelegationItem(item)
         || (previous.data.status === 'failed') !== (item.data.status === 'failed'))
       const failedEnd = (status?: string) => ['partial', 'failed', 'interrupted'].includes(status ?? '')
       if (retryShape || groupShape || item.type === 'run.end' && failedEnd(previous?.data.status) !== failedEnd(item.data.status)

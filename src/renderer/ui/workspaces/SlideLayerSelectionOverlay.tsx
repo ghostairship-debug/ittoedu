@@ -1,10 +1,11 @@
 import { frameCorners, multiplyMatrices, type AffineMatrix, type GeometryPoint } from '../../../core/components/geometry'
 import { freeSelectionBounds, type FreeObjectTarget, type FreeResizeHandle } from '../../componentPlatform/surfaces/slide'
+import { freeTargetFrame } from '../../componentPlatform/surfaces/slide/targets'
 
 export function slideSelectionChrome(targets: readonly FreeObjectTarget[], scale = 1) {
   if (!targets.length) return null
   const bounds = freeSelectionBounds(targets)!
-  const corners = targets.length === 1 ? frameCorners(targets[0].frame, targets[0].parentToSurface) : [
+  const corners = targets.length === 1 ? frameCorners(freeTargetFrame(targets[0]), targets[0].parentToSurface) : [
     { x: bounds.left, y: bounds.top }, { x: bounds.right, y: bounds.top },
     { x: bounds.right, y: bounds.bottom }, { x: bounds.left, y: bounds.bottom },
   ]
@@ -39,6 +40,8 @@ export function SlideLayerSelectionOverlay({ targets, scale, surfaceToPointer, l
       <polygon points={overlay.corners.map(p => p.x + ',' + p.y).join(' ')} fill="none" stroke="#2563eb" strokeWidth={1 / pixelScale} />
       {movable && !lineHandles && <polygon data-handle="move" points={overlay.corners.map(p => p.x + ',' + p.y).join(' ')} fill="none" stroke="transparent"
         strokeWidth={8 / pixelScale} style={{ pointerEvents: 'stroke', cursor: 'move' }} />}
+      {movable && !resizable && !rotatable && !lineHandles && <circle data-handle="move" cx={overlay.points.n.x} cy={overlay.points.n.y} r={5 / pixelScale}
+        fill="#fff" stroke="#2563eb" strokeWidth={1 / pixelScale} style={{ pointerEvents: 'auto', cursor: 'move' }} />}
       {rotatable && <line x1={overlay.points.n.x} y1={overlay.points.n.y} x2={overlay.points.rotate.x} y2={overlay.points.rotate.y} stroke="#2563eb" strokeWidth={1 / pixelScale} />}
     </svg>
     {(Object.entries(overlay.points) as [FreeResizeHandle | 'rotate', GeometryPoint][]).filter(([direction]) => direction === 'rotate' ? rotatable : resizable && !lineHandles).map(([direction, p]) => <div key={direction}

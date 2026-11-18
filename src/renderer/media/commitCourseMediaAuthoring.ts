@@ -19,6 +19,7 @@ import { AUDIO_DEFINITION, VIDEO_DEFINITION, createAudioData, createVideoData,
   audioDataSchema, videoDataSchema, replaceAudioSource, replaceVideoSource } from '../../components/media'
 import type { DocumentSelection } from '../../shared/document/ports'
 import { prepareFlowBodyInsertion } from '../../core/course/courseFlowInsertion'
+import { flowCanvasInsertionPlacement } from '../ui/flow/flowMenuPaperPlacement'
 
 export type { ProjectAudioSettingsPatch } from '../../core/course/courseMediaEdits'
 import { courseAudioSettings, courseAudioSettingsEdits, courseSoundEdits, courseSoundImportEdits, type ProjectAudioSettingsPatch } from '../../core/course/courseMediaEdits'
@@ -46,7 +47,7 @@ export function courseInsertionViewPlacement(target: CapturedCourseTarget, conte
     return { container: { kind: 'global', plane } }
   }
   return context.camera && componentContainers(target.project).find(surface => surface.id === target.surfaceId)?.kind === 'spatial'
-    ? { center: { x: context.camera.x, y: context.camera.y } } : {}
+    ? { center: { x: context.camera.x, y: context.camera.y } } : flowCanvasInsertionPlacement(target)
 }
 
 export function prepareCourseInsertion(target: CapturedCourseTarget, options: CourseInsertionOptions) {

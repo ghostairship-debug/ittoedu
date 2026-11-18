@@ -54,15 +54,20 @@ it('inserts the public workspace ready resource directly through media.insert an
   const f = await fixture()
   try {
     const resource = f.ready.resources[0].resource
-    expect(await f.call('media.insert', { target: f.surface.target, resource, fit: 'contain' }))
-      .toMatchObject({ kind: 'document-operation', result: { status: 'applied' } })
+    const inserted = await f.call('media.insert', { target: f.surface.target, resource, fit: 'contain' })
+    expect(inserted).toMatchObject({ kind: 'document-operation', result: { status: 'applied' }, products: [{
+      tool: 'media.insert', commit: 'committed', target: expect.any(String), instanceId: expect.any(String),
+    }] })
     const files = data<{ files: { path: string; type: string }[] }>(await f.call('project.list', {})).files
     const page = files.find(file => file.type === 'structure' && file.path.startsWith('pages/'))!
     expect(await f.call('project.apply', { path: page.path, from: resource, intent: 'insert' }))
       .toMatchObject({ kind: 'document-operation', result: { status: 'applied' } })
     const current = await f.documents.internalAPI.read(f.project.documentId)
     if (current.model.kind !== 'course-v10') throw new Error('Expected V10')
-    expect(componentSurfaces(current.model.project)[0].childIds).toHaveLength(2)
+    const children = componentSurfaces(current.model.project)[0].childIds
+    expect(children).toHaveLength(2)
+    if (inserted.kind !== 'document-operation') throw new Error('Expected media write receipt')
+    expect(inserted.products?.[0]?.instanceId).toBe(children[0])
     for (const id of componentSurfaces(current.model.project)[0].childIds) {
       const instance = current.model.project.instances[id]
       expect(current.model.project.definitions[instance.definitionId].implementation).toMatchObject({ kind: 'builtin', key: 'guoling.image' })

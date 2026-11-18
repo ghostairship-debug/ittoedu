@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { act, cleanup, fireEvent, render } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, renderHook, waitFor } from '@testing-library/react'
 import { AllSelection, NodeSelection, TextSelection } from 'prosemirror-state'
 import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
 import { projectFlowDocument, flowDocumentEdits } from '../../src/core/components/document/flowDocumentProjection'
@@ -23,6 +23,8 @@ import * as editorSession from '../../src/renderer/document/editorSession'
 import { SharedDocumentEditor } from '../../src/renderer/document/SharedDocumentEditor'
 import { fromEditorDocument } from '../../src/renderer/document/documentAdapter'
 import { owningContainer } from '../../src/shared/contracts/component-platform/project'
+import { useCourseCanvasPaste } from '../../src/renderer/app/useCourseCanvasPaste'
+import * as assetManager from '../../src/renderer/project/assetManager'
 
 const stops: (() => void)[] = []
 afterEach(() => { cleanup(); for (const stop of stops.splice(0)) stop(); vi.restoreAllMocks() })
@@ -78,6 +80,53 @@ function course() {
   project.instances.body = { id: 'body', definitionId: TEXT_DEFINITION.id, data: JSON.parse(JSON.stringify({ ...createTextComponentData(), content: text('甲😀乙') })) }
   return project
 }
+
+it('splits a top-level Flow paragraph without repeatedly moving the remaining reading blocks', () => {
+  const project = course()
+  delete project.instances.section
+  const following = Array.from({ length: 20 }, (_, index) => `paragraph-${index}`)
+  for (const id of following) project.instances[id] = { ...project.instances.body, id }
+  project.instances.flow.childIds = ['body', ...following]
+  const insertion = prepareFlowBodyInsertion(project, 'flow', caret('body', 2))
+  const childIds = insertion.project.instances.flow.childIds!
+  expect(insertion.index).toBe(1)
+  expect(childIds.slice(2)).toEqual(following)
+  expect(insertion.edits.filter(edit => edit.type === 'instance.move').length).toBeLessThanOrEqual(following.length)
+  const body = projectFlowDocument(insertion.project, 'flow').content.blocks.slice(0, 2)
+  expect(body.map(block => 'content' in block ? plainDocumentText(block.content) : block.type)).toEqual(['甲😀', '乙'])
+})
+
+it('pastes a raw clipboard image at the active Flow caret while leaving rich paste with the document editor', async () => {
+  const h = await createV10StoreHost(course()), target = h.kernel.captureTarget()
+  const reportError = vi.fn(), release = vi.fn(), drain = vi.fn(async () => true)
+  stops.push(() => h.bridge.dispose(), registerFlowMenuCapture(active => ({ ok: true, documentId: target.documentId,
+    projectId: target.project.id, revision: target.project.revision, locationId: 'flow', surfaceId: 'flow', generation: 0,
+    selectedBlockId: 'body', selectionSignature: '', paperWidth: 860, bodyWidth: 760, paragraphRects: [],
+    insertionSelection: active ? { read: () => caret('body', 2), drain, release } : undefined })))
+  vi.spyOn(assetManager, 'readImageDimensions').mockResolvedValue({ width: 1, height: 1 })
+  const png = Uint8Array.from(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jXl8AAAAASUVORK5CYII=', 'base64'))
+  const image = { name: '剪贴板.png', type: 'image/png', arrayBuffer: async () => png.buffer } as File
+  const { getByTestId } = render(<div className="shared-document-editor--flow"><div data-testid="caret" className="ProseMirror" contentEditable /></div>)
+  const caretHost = getByTestId('caret')
+  Object.defineProperty(caretHost, 'isContentEditable', { value: true })
+  renderHook(() => useCourseCanvasPaste({ kernel: h.kernel, isReadOnly: () => false, ownsPaste: () => false, reportError, commitStatus: vi.fn() }))
+  const paste = (html = '') => {
+    const event = new Event('paste', { bubbles: true, cancelable: true })
+    Object.defineProperty(event, 'clipboardData', { value: { files: [image], getData: (type: string) => type === 'text/html' ? html : '' } })
+    act(() => { caretHost.dispatchEvent(event) })
+    return event.defaultPrevented
+  }
+  caretHost.focus()
+  expect(paste('<p>保留富文本</p>')).toBe(false)
+  expect(paste()).toBe(true)
+  await waitFor(() => expect(release).toHaveBeenCalledOnce())
+  expect(reportError).not.toHaveBeenCalled()
+  expect(drain).toHaveBeenCalledOnce()
+  const project = h.model().project, section = projectFlowDocument(project, 'flow').content.blocks[0]
+  expect(section.type === 'section' && section.blocks.map(block => 'content' in block ? plainDocumentText(block.content) : block.type)).toEqual(['甲😀', 'media', '乙'])
+  expect(project.instances[project.instances.section.childIds![1]].flowPlacement).toBeUndefined()
+  expect(h.first.read().undoDepth).toBe(1)
+})
 
 it.each(['chart', 'table'] as const)('inserts a %s through the real Flow command with one History entry, Undo and a saved cold reopen', async kind => {
   const project = course(), h = await createV10StoreHost(project)

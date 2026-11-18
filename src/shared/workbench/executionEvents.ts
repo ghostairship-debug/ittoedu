@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { userAnswerSchema, userQuestionViewSchema } from './userQuestion'
 import { approvalDecisionSchema, approvalViewSchema } from './executionPermission'
+import { delegationPublishedFileSchema, executionDelegationChildViewSchema } from './delegation'
 
 const id = z.string().min(1)
 const count = z.number().int().nonnegative()
@@ -19,6 +20,9 @@ const eventData = {
   transportDelivery: z.enum(['unknown', 'undelivered', 'delivered']).optional(),
   toolName: id.optional(), operationId: id.optional(), documentId: id.optional(), revision: count.optional(),
   jobId: id.optional(), resourceIds: z.array(id).optional(),
+  delegationChild: executionDelegationChildViewSchema.optional(),
+  delegationPublication: delegationPublishedFileSchema.extend({ jobId: id }).optional(),
+  delegationPublishedFiles: z.array(delegationPublishedFileSchema).optional(),
   /** A display reference to the original child interaction. Only that run may accept its user decision. */
   delegationRef: z.object({ runId: id, callId: id, parentRunId: id, jobId: id }).strict().optional(),
   webSources: z.array(z.object({ title: z.string(), url: z.string().min(1) }).strict()).optional(),
@@ -130,6 +134,10 @@ export function prepareExecutionEvents(previous: ExecutionProjection, events: re
     for (const field of executionDetailKeys) {
       if (event.data[field] !== undefined) delete item.data[`${field}Ref`]
       if (event.data[`${field}Ref`] !== undefined) delete item.data[field]
+    }
+    if (event.data.delegationPublishedFiles && current?.data.delegationPublishedFiles?.length) {
+      item.data.delegationPublishedFiles = [...new Map([...current.data.delegationPublishedFiles, ...event.data.delegationPublishedFiles]
+        .map(file => [file.operationId, file])).values()]
     }
     if (index < 0) index = itemCount++
     updates.set(index, item); stagedKeys.set(key, index)

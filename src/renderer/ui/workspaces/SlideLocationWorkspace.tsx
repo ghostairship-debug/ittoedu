@@ -16,12 +16,12 @@ import { componentIsLocked } from '../../composition/crossSurfaceCommands'
 import { componentDefinitionPresentation } from '../properties/componentDefinitionPresentation'
 import { frameContainsPoint, frameCorners, frameToSpaceMatrix, invertMatrix, multiplyMatrices, transformPoint, type AffineMatrix, type GeometryPoint } from '../../../core/components/geometry'
 import { AuthorSpotTransformGesture, FreeTransformGesture } from '../../componentPlatform/surfaces/slide/freeTransformGesture'
-import { componentFrameStyle, freeSurfaceTargets, freeTargetBounds, selectedFreeTargets, hitFreeObject, sameFreeTarget, freeTargetAtEditingLevel,
+import { componentFrameStyle, freeSurfaceTargets, freeTargetBounds, selectedFreeTargets, hitFreeGroupEdge, sameFreeTarget,
   type FreeObjectTarget, type FreeResizeHandle } from '../../componentPlatform/surfaces/slide'
 import { createSlideWorkspaceAuthoringController, listSlideWorkspaceHitTargets, proposeSlideLineHandle, type SlideWorkspaceAuthoringResult } from '../workspaceSlideAuthoring'
 import { createStageViewportTransform, clampStageViewportZoom, stageViewportPanRange } from '../../authoring/stageViewportTransform'
 import { getDefaultLineGeometry, resolveNativeLinePoints, normalizeStraightLineAuthoring, normalizeElbowLineAuthoring } from '../../../shared/nativeLineGeometry'
-import { visibleComponentAuthorHit } from '../../components/componentAuthorHit'
+import { visibleComponentAuthorHit, type VisibleComponentAuthorHit } from '../../components/componentAuthorHit'
 import { nativeInlineAuthorTarget } from '../../authoring/nativeInlineAuthoring'
 import { snapLinePoint, collectLineSnapAxes } from '../../authoring/slideLineAuthoring'
 import type { NativeLineGeometry } from '../../../shared/contracts/native-v1/types'
@@ -31,14 +31,16 @@ import { useSlideNativeTextEditor } from './useSlideNativeTextEditor'
 import { useWorkspaceMediaSource } from '../../lessonWorkspace/workspaceMediaSourceContext'
 import { deliverWorkspaceMediaDrop, type WorkspaceMediaDropHandler } from '../../lessonWorkspace/workspaceMediaDrop'
 import { WORKSPACE_MEDIA_DRAG_TYPE } from '../../lessonWorkspace/workspaceMediaDrag'
+import { hasNativeMediaDrop } from '../../app/useMediaImport'
 import type { ImportedImageAsset } from '../../project/assetManager'
-import { authorSpotEdits, authorSpotGeometryEdits, authorSpotImageEdits } from '../../componentPlatform/surfaces/slide/authorSpots'
+import { authorSpotEditCapabilities, authorSpotEdits, authorSpotGeometryEdits, authorSpotImageEdits } from '../../componentPlatform/surfaces/slide/authorSpots'
 import { createTeacherControllerHudGeometry, teacherControllerReferenceSize, isViewportComponent, projectTeacherControllerInstances, restoreTeacherControllerFrameEdits, type TeacherControllerDisplayPort } from '../../../shared/teacherControllerViewportGeometry'
 import { CourseNavigationControls } from './CourseNavigationControls'
 import { MIXED_GLOBAL_GEOMETRY, mixedGlobalGeometryEdits, type MixedGlobalGeometryRequest } from './mixedGlobalGeometry'
 import { ImageSafeAreaGuides } from './ImageSafeAreaGuides'
+import { CanvasEditableOutlines } from './CanvasEditableOutlines'
 import { authorFieldIdentity, interactionSelectionIdentity, selectionMatchesSpot, type CourseInteractionSelection } from '../../documents/interactionSelection'
-import { editingLevelInstanceId, resolveGroupSelectionIntent } from '../../documents/containerEditingContext'
+import { resolveGroupSelectionIntent } from '../../documents/containerEditingContext'
 import type { ComponentAuthorPointerEventDetail } from '../../../shared/contracts/component-platform/runtime'
 import { flowContentClientMatrix } from '../flow/flowParagraphLayout'
 
@@ -123,6 +125,7 @@ export interface SlideLocationWorkspaceProps {
   onAddVideo(x?: number, y?: number): void
   onSelectImageAsset(): Promise<ImportedImageAsset | null>
   onDropWorkspaceMedia?: WorkspaceMediaDropHandler
+  onDropNativeMedia?(files: readonly File[], at: GeometryPoint, target: CapturedCourseTarget): void
 }
 
 /** One stable professional slot per instance; geometry is exclusively the authored affine frame. */
@@ -163,6 +166,8 @@ function SlideInstance({ id, project, surfaceId, preview, ports, renderRoots, cl
 const emptyPreview = (): SlideWorkspaceAuthoringResult => ({ preview: {}, guides: [], marquee: null })
 const controls = '.canvas-mode-switch,.canvas-view-controls,.canvas-label,.command-menu,.selection-quick-bar,.text-edit-overlay,.text-edit-toolbar,[data-component-professional-editor]'
 const outsideStage = (target: EventTarget | null) => target instanceof Element && Boolean(target.closest(controls))
+const wholeNativeKey = (key: string | null | undefined) =>
+  ['guoling.text', 'guoling.formula', 'guoling.table', 'guoling.chart', 'guoling.image'].includes(key ?? '')
 const spotKey = (spot: ComponentAuthorSpot) => `${spot.instanceId}:${spot.authorKey ?? spot.id}:${JSON.stringify(spot.scope ?? {})}`
 const pointerContext = (view: SlideWorkspaceSnapshot) => JSON.stringify([view.documentId, view.epoch, view.project?.id,
   view.rootInstanceId ?? view.project?.entry?.rootInstanceId, view.editingContainerId ?? view.surfaceId, view.surfaceId,
@@ -175,10 +180,18 @@ interface NativeInlinePress {
 
 
 /** Original workspace chrome and event routes, with V10 replacing the former Phaser/V9 writer. */
-export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo, onSelectImageAsset, onDropWorkspaceMedia }: SlideLocationWorkspaceProps) {
+export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo, onSelectImageAsset, onDropWorkspaceMedia, onDropNativeMedia }: SlideLocationWorkspaceProps) {
   const latest = useRef({ snapshot, ports }); latest.current = { snapshot, ports }
   const workspaceRef = useRef<HTMLElement>(null), stageViewportRef = useRef<HTMLDivElement>(null), stageRef = useRef<HTMLDivElement>(null)
   const renderRoots = useRef(new Map<string, HTMLElement>())
+  const outlineHost = useCallback((id: string) => {
+    const stage = stageRef.current
+    if (!stage) return null
+    const outer = renderRoots.current.get(id)?.parentElement
+    if (outer?.dataset.componentInstance === id && stage.contains(outer)) return outer
+    return Array.from(stage.querySelectorAll<HTMLElement>('[data-component-container-preview],[data-component-instance],[data-component-object]'))
+      .find(host => host.dataset.componentContainerPreview === id || host.dataset.componentInstance === id || host.dataset.componentObject === id)
+  }, [])
   const [viewport, setViewport] = useState({ x: 0, y: 0, width: 960, height: 640 })
   const [view, setView] = useState({ zoom: 1, x: 0, y: 0 })
   const viewRef = useRef(view); viewRef.current = view
@@ -196,7 +209,6 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
   const [replacingSpot, setReplacingSpot] = useState<string | null>(null)
   const [hoveredSpot, setHoveredSpot] = useState<string | null>(null)
   const [hoveredObjectId, setHoveredObjectId] = useState<string | null>(null)
-  const lastHoverPoint = useRef<GeometryPoint | null>(null)
   const [internalPreview, setInternalPreview] = useState<ComponentFrame | null>(null)
   const internalGesture = useRef<{ pointerId: number; start: GeometryPoint; value: AuthorSpotTransformGesture; captured: CapturedCourseTarget;
     instanceToSurface: AffineMatrix; frame?: ComponentFrame; geometry?: ReturnType<AuthorSpotTransformGesture['update']>['geometry']; moved: boolean;
@@ -210,7 +222,7 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
   const nativeField = useRef<{ spot: ComponentAuthorSpot; activate?: () => boolean; read?: () => ComponentAuthorSpot | undefined } | null>(null)
   const hoverHitSequence = useRef(0)
   const hoverFrame = useRef<number | null>(null), hoverBusy = useRef(false), hoverMounted = useRef(true)
-  const hoverPending = useRef<{ point: GeometryPoint; sequence: number; intent: number; context: string; selection: string; deep?: boolean; additive?: boolean } | null>(null)
+  const hoverPending = useRef<{ point: GeometryPoint; sequence: number; intent: number; context: string; selection: string } | null>(null)
   const runHover = useRef<() => void>(() => {})
   const cancelHover = () => {
     ++hoverHitSequence.current; hoverPending.current = null; setHoveredObjectId(null); setHoveredSpot(null)
@@ -310,8 +322,6 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
           ? { underlay: current.project.global.underlay.filter(id => !isViewportComponent(current.project!, id)), overlay: current.project.global.overlay.filter(id => !isViewportComponent(current.project!, id)) } : { underlay: [], overlay: [] } }, surfaceId: current.surfaceId, documentId: current.documentId, selectedInstanceIds: current.selectedInstanceIds,
           activeStateId: current.activeStateId, editingScope: current.editingScope, activeGroupId: current.activeGroupId } : null
   }
-  const groupPressSelection = useRef<{ ids: readonly string[]; groupId: string | null } | null>(null)
-  const groupFirstClick = useRef<typeof groupPressSelection.current>(null)
   const authoring = useRef<ReturnType<typeof createSlideWorkspaceAuthoringController> | null>(null)
   if (!authoring.current) authoring.current = createSlideWorkspaceAuthoringController({
     read: state, capture: () => {
@@ -320,15 +330,9 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
         offset: geometry.port?.placement?.() ?? { x: 0, y: 0 } }
       return latest.current.ports.capture()
     }, select: ids => latest.current.ports.select(ids),
-    selectCanvas: (ids, groupId, authorKey) => {
+    selectCanvas: (ids, groupId) => {
       const current = latest.current.ports
       if (current.selectCanvas) current.selectCanvas(ids, groupId); else current.select(ids)
-      const view = current.read(), id = ids.length === 1 ? ids[0] : undefined
-      const builtin = id && view.project && componentDefinitionBuiltinKey(view.project.definitions[view.project.instances[id]?.definitionId])
-      if (id && authorKey && !['guoling.text', 'guoling.formula', 'guoling.table', 'guoling.chart', 'guoling.image'].includes(builtin ?? '')) {
-        const spot = current.authorSpots?.().find(value => value.instanceId === id && value.authorKey === authorKey)
-        if (spot) current.selectAuthorSpot?.(spot)
-      }
     },
     commit: (edits, target, group) => {
       const frozen = gestureDisplay.current
@@ -348,7 +352,11 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
   const priorBaseGestureContext=useRef(baseGestureContext)
   useEffect(() => {
     const sameBase=priorBaseGestureContext.current===baseGestureContext;priorBaseGestureContext.current=baseGestureContext
-    if(sameBase && authoring.current?.ownsCurrentGesture()){gestureContext.current=pointerContext(latest.current.ports.read());return}
+    const context = pointerContext(latest.current.ports.read())
+    if (sameBase && (authoring.current?.ownsCurrentGesture() || internalGesture.current && (internalGesture.current.captured.activeGroupId ?? null) === (snapshot.activeGroupId ?? null))) {
+      gestureContext.current = context
+      return
+    }
     cancelHover(); cancelPreviewMove(); gestureContext.current = null; setHoveredSpot(null)
     if (internalGesture.current) internalGesture.current.preview?.(internalGesture.current.value.spot.id, null)
     authoring.current?.cancelGesture(); realmPointer.current = null; plainSpotPointer.current = null; hudGesture.current = null; internalGesture.current = null; setInternalPreview(null); pointer.current = null; deferredPointer.current = null; pan.current = null; draw.current = null; line.current = null
@@ -357,22 +365,16 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
   }, [snapshot.documentId, snapshot.epoch, snapshot.rootInstanceId, snapshot.editingContainerId, snapshot.surfaceId, snapshot.activeStateId, snapshot.canvasMode, snapshot.editingScope, snapshot.activeGroupId])
   useLayoutEffect(() => {
     const saved = snapshot.surfaceId ? ports.containerViewState?.(snapshot.surfaceId) : undefined
-    const context = JSON.stringify([snapshot.activeStateId, snapshot.canvasMode, snapshot.editingScope])
+    const context = JSON.stringify([snapshot.activeStateId, snapshot.editingScope])
     setView(saved?.observationContext === context
       ? { zoom: saved.zoom ?? 1, x: saved.pan?.x ?? 0, y: saved.pan?.y ?? 0 } : { zoom: 1, x: 0, y: 0 })
     return () => {
       if (saved) { saved.zoom = viewRef.current.zoom; saved.pan = { x: viewRef.current.x, y: viewRef.current.y }; saved.observationContext = context }
     }
-  }, [snapshot.documentId, snapshot.surfaceId, snapshot.activeStateId, snapshot.canvasMode, snapshot.editingScope, ports.containerViewState])
+  }, [snapshot.documentId, snapshot.surfaceId, snapshot.activeStateId, snapshot.editingScope, ports.containerViewState])
   useEffect(() => () => { cancelPreviewMove(); if (internalGesture.current) internalGesture.current.preview?.(internalGesture.current.value.spot.id, null) }, [])
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (['Control', 'Meta', 'Alt', 'Shift'].includes(event.key) && lastHoverPoint.current) {
-        const current = latest.current.ports.read()
-        hoverPending.current = { point: lastHoverPoint.current, sequence: ++hoverHitSequence.current, intent: inputIntent.current,
-          context: pointerContext(current), selection: interactionSelectionIdentity(current.interactionSelection), deep: event.altKey || event.ctrlKey || event.metaKey, additive: event.shiftKey }
-        scheduleHover()
-      }
       if (event.key === 'Escape' && event.type === 'keydown' && (pointer.current !== null || plainSpotPointer.current || realmPointer.current || pan.current || hudGesture.current || internalGesture.current)) event.preventDefault()
       if (event.code === 'Space' && !outsideStage(event.target) && !(event.target instanceof Element && event.target.closest('input,textarea,[contenteditable="true"]'))) {
         space.current = event.type === 'keydown'
@@ -418,7 +420,7 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
     if (!element) return
     const zoomByWheel = (event: WheelEvent) => {
       const current = wheel.current
-      if (current.mode !== 'edit' || outsideStage(event.target)) return
+      if (outsideStage(event.target)) return
       if (event.ctrlKey || event.metaKey) { event.preventDefault(); setZoom(current.view.zoom + (event.deltaY < 0 ? 0.1 : -0.1)); return }
       const range = stageViewportPanRange(current.stageTransform)
       const sideways = event.shiftKey && !event.deltaX, dx = sideways ? event.deltaY : event.deltaX, dy = sideways ? 0 : event.deltaY
@@ -433,7 +435,7 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
   const resolveNativeEditorTarget = (instanceId: string) => {
     const current = latest.current.ports.read()
     if (!current.project || !current.surfaceId) return null
-    return nativeInlineAuthorTarget(current.project, current.surfaceId, current.activeGroupId, workspaceRef.current, instanceId, mapping())
+    return nativeInlineAuthorTarget(current.project, current.surfaceId, workspaceRef.current, instanceId, mapping())
       ?? freeSurfaceTargets(current.project, current.surfaceId).find(value => value.instanceId === instanceId) ?? null
   }
   const nativeText = useSlideNativeTextEditor({
@@ -455,7 +457,8 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
       nativeField.current = { spot, activate, read }
       latest.current.ports.selectAuthorSpot?.(spot)
     },
-  }, pointerContext(snapshot))
+  }, JSON.stringify([snapshot.documentId, snapshot.epoch, snapshot.rootInstanceId, snapshot.editingContainerId,
+    snapshot.surfaceId, snapshot.activeStateId, snapshot.editingScope]))
   useEffect(() => {
     const root = workspaceRef.current
     if (!root) return
@@ -482,13 +485,18 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
     ? [...spots.filter(spot => authorFieldIdentity(spot.instanceId, spot) !== authorFieldIdentity(nativeObservation.instanceId, nativeObservation)), nativeObservation] : spots
   const spotsByInstance = useMemo(() => {
     const grouped = new Map<string, ComponentAuthorSpot[]>()
+    if (!project || snapshot.canvasMode !== 'edit') return grouped
+    const resources = ports.capture().resources
     for (const spot of observedSpots) {
+      const capability = authorSpotEditCapabilities(project, spot, resources)
+      if (!capability.content) continue
+      const value = capability.geometry ? spot : { ...spot, geometry: undefined }
       const values = grouped.get(spot.instanceId)
-      if (values) values.push(spot)
-      else grouped.set(spot.instanceId, [spot])
+      if (values) values.push(value)
+      else grouped.set(spot.instanceId, [value])
     }
     return grouped
-  }, [observedSpots])
+  }, [observedSpots, project, snapshot.canvasMode, ports.capture])
   const spotTargets = listSlideWorkspaceHitTargets(state()).flatMap(target => (spotsByInstance.get(target.instanceId) ?? []).map(spot => ({
     spot, target, frame: { ...(spot.geometry?.frame ?? spot.localBounds), transform: [...frameToSpaceMatrix(spot.geometry?.frame ?? spot.localBounds,
       spot.geometry ? multiplyMatrices(frameToSpaceMatrix(target.frame, target.parentToSurface), spot.geometry.parentToInstance) : frameToSpaceMatrix(target.frame, target.parentToSurface))] as ComponentFrame['transform'] },
@@ -511,12 +519,16 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
       return { layerItemId: target.instanceId, bounds: { x: bounds.left, y: bounds.top, width: bounds.width, height: bounds.height, rotation: 0 },
         hittable: true, locked: componentIsLocked(project!, target.instanceId) }
     }), exclude, canvas), scale, disabled).point
-  const resolveVisibleAt = (client: GeometryPoint) => visibleComponentAuthorHit(workspaceRef.current, client, id => renderRoots.current.get(id))
-  const resolveSpotAt = async (at: GeometryPoint) => {
-    const hit = await resolveVisibleAt(transformPoint(mapping(), at))
+  const resolveVisibleAt = async (client: GeometryPoint): Promise<VisibleComponentAuthorHit | null> => {
+    const group = hitFreeGroupEdge(listSlideWorkspaceHitTargets(state()), client, mapping())
+    const hit = await visibleComponentAuthorHit(workspaceRef.current, client, id => renderRoots.current.get(id))
+    return hit ?? (group ? { instanceId: group.instanceId, authorKey: null } : null)
+  }
+  const spotFromHit = (hit: VisibleComponentAuthorHit | null, at: GeometryPoint) => {
     if (!hit) return undefined
-    return hit.authorKey ? latest.current.ports.authorSpots?.().find(spot => spot.instanceId === hit.instanceId && spot.authorKey === hit.authorKey)
-      : hit.authorKey === undefined ? ownerSpotAt(hit.instanceId, at)?.spot : undefined
+    if (hit.authorKey) return latest.current.ports.authorSpots?.().find(spot => spot.instanceId === hit.instanceId && spot.authorKey === hit.authorKey
+      && (hit.mountGeneration === undefined || spot.mountGeneration === hit.mountGeneration))
+    return hit.authorKey === undefined ? ownerSpotAt(hit.instanceId, at)?.spot : undefined
   }
   runHover.current = () => {
     const request = hoverPending.current
@@ -537,9 +549,10 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
     void resolveVisibleAt(request.point).then(hit => {
       if (!isCurrent()) return
       const current = latest.current.ports.read()
-      const next = hit && current.project && resolveGroupSelectionIntent(current.project, current.surfaceId, hit.instanceId, current.selectedInstanceIds, current.activeGroupId, request.deep, request.additive)
-      const spot = next?.clickId === hit?.instanceId && hit ? (hit.authorKey ? latest.current.ports.authorSpots?.().find(value => value.instanceId === hit.instanceId && value.authorKey === hit.authorKey) : hit.authorKey === undefined ? ownerSpotAt(hit.instanceId, at)?.spot : undefined) : undefined
-      setHoveredSpot(spot?.id ?? null); setHoveredObjectId(spot ? null : next?.clickId ?? null)
+      const next = hit && current.project && resolveGroupSelectionIntent(current.project, current.surfaceId, hit.instanceId)
+      const nativeKey = next && current.project && componentDefinitionBuiltinKey(current.project.definitions[current.project.instances[next.instanceId]?.definitionId])
+      const spot = next && !wholeNativeKey(nativeKey) ? spotFromHit(hit, at) : undefined
+      setHoveredSpot(spot?.id ?? null); setHoveredObjectId(spot ? null : next?.instanceId ?? null)
     }).catch(() => {}).finally(() => {
       hoverBusy.current = false
       if (hoverMounted.current && hoverPending.current) scheduleHover()
@@ -561,14 +574,21 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
     const native = (nativeField.current?.read ? nativeField.current.read() : nativeField.current?.spot)
       ?? nativeText.resolveSelection(latest.current.ports.read().interactionSelection)?.read()
     if (native && authorFieldIdentity(native.instanceId, native) === identity) return native
-    return latest.current.ports.authorSpots?.().find(spot => authorFieldIdentity(spot.instanceId, spot) === identity)
+    return latest.current.ports.authorSpots?.().find(spot => authorFieldIdentity(spot.instanceId, spot) === identity
+      && spot.mountGeneration === candidate.mountGeneration)
   }
   const updateInternalGesture = (point: GeometryPoint, modifiers: { shift?: boolean; alt?: boolean } = {}) => {
     const gesture = internalGesture.current
     if (!gesture) return
+    if (!currentSpot(gesture.value.spot)) {
+      internalGesture.current = null
+      gesture.preview?.(gesture.value.spot.id, null)
+      setInternalPreview(null)
+      return
+    }
     gesture.moved ||= Math.hypot(point.x - gesture.start.x, point.y - gesture.start.y) >= 3
     if (!gesture.moved) return
-    const update = gesture.value.update(point, modifiers)
+    const update = gesture.value.update(point, modifiers, mapping())
     gesture.frame = update.frame; gesture.geometry = update.geometry
     gesture.preview?.(gesture.value.spot.id, { ...gesture.value.spot.geometry!.author, ...update.geometry })
     setInternalPreview({ ...update.frame, transform: [...multiplyMatrices(multiplyMatrices(gesture.instanceToSurface,
@@ -648,22 +668,16 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
       const client = rendered ? transformPoint(rendered, request.localPoint)
         : transformPoint(mapping(), transformPoint(frameToSpaceMatrix(raw.frame, raw.parentToSurface), request.localPoint))
       const at = surfacePoint(client.x, client.y)
-      const id = resolveGroupSelectionIntent(current.project, current.surfaceId, request.instanceId, current.selectedInstanceIds, current.activeGroupId, Boolean(request.altKey || request.ctrlKey || request.metaKey), Boolean(request.shiftKey))?.pressId
+      const id = resolveGroupSelectionIntent(current.project, current.surfaceId, request.instanceId)?.instanceId
       if (!id) return
       const target = targets.find(value => value.instanceId === id)
       const candidate = id === request.instanceId && request.authorKey ? latest.current.ports.authorSpots?.().find(spot => spot.instanceId === id
         && spot.authorKey === request.authorKey && (request.mountGeneration === undefined || spot.mountGeneration === request.mountGeneration)) : undefined
       const builtin = componentDefinitionBuiltinKey(current.project.definitions[current.project.instances[id]?.definitionId])
-      const wholeNative = ['guoling.text', 'guoling.formula', 'guoling.table', 'guoling.chart', 'guoling.image'].includes(builtin ?? '')
+      const wholeNative = wholeNativeKey(builtin)
       if (event.type === 'component-author-double-click') {
-        const first = groupFirstClick.current && resolveGroupSelectionIntent(current.project, current.surfaceId, request.instanceId, groupFirstClick.current.ids, groupFirstClick.current.groupId)
-        if (first && first.pressId !== request.instanceId) {
-          if (latest.current.ports.selectCanvas) latest.current.ports.selectCanvas!([request.instanceId], first.groupId ?? first.pressId)
-          else latest.current.ports.select([request.instanceId])
-          return
-        }
         if (componentIsLocked(current.project, id)) return
-        if (builtin === 'guoling.group') { void latest.current.ports.enterGroup?.(id); return }
+        if (builtin === 'guoling.group') { latest.current.ports.select([id]); return }
         if (current.project.instances[id]?.container) { void latest.current.ports.enterContainer?.(id); return }
         if (builtin === 'guoling.image') {
           latest.current.ports.select([id])
@@ -687,7 +701,6 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
         }
         return
       }
-      if (request.phase === 'start') groupFirstClick.current = { ids: [...current.selectedInstanceIds], groupId: current.activeGroupId ?? null }
       const phase = request.phase, pointerId = request.pointerId ?? 0
       const pending = realmPointer.current
       if (phase && phase !== 'start') {
@@ -703,7 +716,7 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
       }
       if (current.contentEdit?.composing) return
       const intended = captureInputIntent()
-      const start = { ...client, additive: Boolean(request.shiftKey), altKey: Boolean(request.altKey || request.ctrlKey || request.metaKey) }
+      const start = { ...client, additive: Boolean(request.shiftKey), altKey: Boolean(request.altKey) }
       const next = { id: pointerId, context: intended.context, ended: !phase,
         latest: { ...client, shiftKey: Boolean(request.shiftKey), altKey: Boolean(request.altKey) } } as NonNullable<typeof realmPointer.current>
       realmPointer.current = next
@@ -723,7 +736,7 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
             ...(candidate && !wholeNative ? { selectionIdentity: authorFieldIdentity(id, candidate) } : {}) }), 0)
           return
         }
-        if (candidate && !wholeNative && !start.additive && !start.altKey && latest.current.ports.selectAuthorSpot) {
+        if (candidate && !wholeNative && !start.additive && latest.current.ports.selectAuthorSpot) {
           latest.current.ports.selectAuthorSpot(candidate)
           if (candidate.geometry && !componentIsLocked(current.project!, id)) {
             internalGesture.current = { pointerId, start: client, moved: false, captured: latest.current.ports.capture(),
@@ -732,7 +745,8 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
             next.advance = end => { if (end) finishInternalGesture(next.latest, { shift: next.latest.shiftKey, alt: next.latest.altKey }); else updateInternalGesture(next.latest, { shift: next.latest.shiftKey, alt: next.latest.altKey }); if (end) realmPointer.current = null }
           }
         } else if (target) {
-          setPreview(authoring.current!.pointerDown(start, mapping(), undefined, { kind: 'object', instanceId: id, visibleInstanceId: request.instanceId, authorKey: request.authorKey, activeGroupId: current.activeGroupId ?? null }))
+          setPreview(authoring.current!.pointerDown(start, mapping(), undefined, { kind: 'object', instanceId: id, activeGroupId: current.activeGroupId ?? null }))
+          next.context = pointerContext(latest.current.ports.read())
           next.advance = end => { if (end) { realmPointer.current = null; void authoring.current!.pointerUp(next.latest, mapping()).then(setPreview) } else setPreview(authoring.current!.pointerMove(next.latest, mapping())) }
         } else latest.current.ports.select([id])
         next.advance?.(next.ended)
@@ -798,6 +812,10 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
     if (snapshot.canvasMode !== 'edit' || !project || !surface) return
     const at = readDropPoint(event.clientX, event.clientY)
     if (!at) { ports.report('请将媒体拖到画布内'); return }
+    if (onDropNativeMedia && hasNativeMediaDrop(event.dataTransfer)) {
+      onDropNativeMedia(Array.from(event.dataTransfer.files), at, ports.capture(snapshot.documentId ?? undefined))
+      return
+    }
     if (event.dataTransfer.types.includes(WORKSPACE_MEDIA_DRAG_TYPE) && onDropWorkspaceMedia) {
       const source = mediaSource
       void deliverWorkspaceMediaDrop(event.dataTransfer.getData(WORKSPACE_MEDIA_DRAG_TYPE), source, { surface: 'slide', ...at },
@@ -883,11 +901,12 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
   const stop = (event: React.PointerEvent) => { event.preventDefault(); event.stopPropagation() }
   return <main ref={workspaceRef} className={'workspace workspace--' + snapshot.canvasMode} aria-label="画布"
     data-author-selection-ids={JSON.stringify(snapshot.selectedInstanceIds)} data-author-group={snapshot.activeGroupId ?? ''}
-    onPointerLeave={() => { lastHoverPoint.current = null; cancelHover() }}
+    onPointerLeave={cancelHover}
     style={snapshot.drawTool ? { cursor: 'crosshair' } : undefined}
     onDragOver={event => {
       if (snapshot.canvasMode !== 'edit') return
-      if (event.dataTransfer.types.includes(WORKSPACE_MEDIA_DRAG_TYPE) || event.dataTransfer.types.includes('application/x-courseware-element')) {
+      if (event.dataTransfer.types.includes(WORKSPACE_MEDIA_DRAG_TYPE) || event.dataTransfer.types.includes('application/x-courseware-element')
+        || onDropNativeMedia && hasNativeMediaDrop(event.dataTransfer)) {
         event.preventDefault(); event.dataTransfer.dropEffect = 'copy'
         setMediaDragOver(Boolean(readDropPoint(event.clientX, event.clientY)))
       }
@@ -895,15 +914,13 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
     onPointerDownCapture={event => {
       plainSpotPointer.current = null
       nativeInlinePress.current = null
-      if (outsideStage(event.target) || snapshot.canvasMode !== 'edit') return
-      const pressedView = latest.current.ports.read()
-      groupPressSelection.current = { ids: [...pressedView.selectedInstanceIds], groupId: pressedView.activeGroupId ?? null }
+      if (outsideStage(event.target)) return
       if (event.button === 1 || (event.button === 0 && space.current)) {
         cancelPreviewMove(); gestureContext.current = pointerContext(latest.current.ports.read())
         stop(event); pan.current = { id: event.pointerId, start: { x: event.clientX, y: event.clientY }, x: view.x, y: view.y }
         setPanning(true); event.currentTarget.setPointerCapture(event.pointerId); return
       }
-      if (event.button !== 0) return
+      if (snapshot.canvasMode !== 'edit' || event.button !== 0) return
       cancelPreviewMove(); gestureContext.current = pointerContext(latest.current.ports.read())
       const intended = captureInputIntent()
       if (!snapshot.contentEdit && !snapshot.drawTool) {
@@ -913,7 +930,7 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
         const hit = selectedHandle ? selectedInternal : undefined
         if (!selectedHandle && !outerHandle && !(event.target instanceof Element && event.target.closest('[data-line-handle],[data-controller-selection]'))) {
           stop(event); suppressSpotClick.current = true
-          const start = { x: event.clientX, y: event.clientY, additive: event.shiftKey, altKey: event.altKey || event.ctrlKey || event.metaKey }
+          const start = { x: event.clientX, y: event.clientY, additive: event.shiftKey, altKey: event.altKey }
           const pending = { id: event.pointerId, ended: false, resolved: false,
             latest: { x: event.clientX, y: event.clientY, shiftKey: event.shiftKey, altKey: event.altKey } }, owner = event.currentTarget
           plainSpotPointer.current = pending; owner.setPointerCapture(event.pointerId)
@@ -924,7 +941,7 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
           nativeInlinePress.current = { context: intended.context, activation: visibleHit.then(visible => {
             const inline = visible?.inlineChild, current = latest.current.ports.read()
             if (!inline || !sameInputContext(intended) || !current.project
-              || !nativeInlineAuthorTarget(current.project, current.surfaceId, current.activeGroupId,
+              || !nativeInlineAuthorTarget(current.project, current.surfaceId,
                 workspaceRef.current, inline.instanceId, mapping(), inline.ownerId)) return null
             const activate = nativeText.capture(inline.instanceId, at, client)
             return activate ? { ...inline, activate } : null
@@ -949,15 +966,16 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
               return
             }
             const targets = listSlideWorkspaceHitTargets(state()), leaf = visible && targets.find(value => value.instanceId === visible.instanceId)
-            const spot = leaf && (visible?.authorKey ? latest.current.ports.authorSpots?.().find(value => value.instanceId === leaf.instanceId && value.authorKey === visible.authorKey) : visible?.authorKey === undefined ? ownerSpotAt(leaf.instanceId, at)?.spot : undefined)
+            const spot = leaf && spotFromHit(visible, at)
+            if (visible?.authorKey && !spot) { plainSpotPointer.current = null; return }
             const now = latest.current.ports.read()
-            const intent = visible && resolveGroupSelectionIntent(project, surface.id, visible.instanceId, now.selectedInstanceIds, now.activeGroupId, start.altKey, start.additive)
-            const levelId = intent?.pressId
+            const intent = visible && resolveGroupSelectionIntent(project, surface.id, visible.instanceId)
+            const levelId = intent?.instanceId
             const target = levelId ? targets.find(value => value.instanceId === levelId) : undefined
             if (levelId && !target) { plainSpotPointer.current = null; ports.select([levelId]); return }
             const builtin = leaf && componentDefinitionBuiltinKey(project.definitions[project.instances[leaf.instanceId]?.definitionId])
-            const wholeNative = builtin === 'guoling.text' || builtin === 'guoling.formula' || builtin === 'guoling.table' || builtin === 'guoling.chart' || builtin === 'guoling.image'
-            if (spot && !wholeNative && target?.instanceId === leaf?.instanceId && !start.additive && !start.altKey && ports.selectAuthorSpot) {
+            const wholeNative = wholeNativeKey(builtin)
+            if (spot && !wholeNative && target?.instanceId === leaf?.instanceId && !start.additive && ports.selectAuthorSpot) {
               ports.selectAuthorSpot?.(spot)
               if (spot.geometry && !componentIsLocked(project, spot.instanceId)) {
                 const instanceToSurface = frameToSpaceMatrix(leaf!.frame, leaf!.parentToSurface), captured = ports.capture()
@@ -970,7 +988,8 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
             }
             // Apply grouping only after identifying the front leaf; a previous sibling selection never wins.
             plainSpotPointer.current = null; pointer.current = pending.ended ? null : pending.id
-            setPreview(authoring.current!.pointerDown(start, mapping(), undefined, target ? { kind: 'object', instanceId: target.instanceId, visibleInstanceId: visible?.instanceId, authorKey: visible?.authorKey ?? undefined, activeGroupId: snapshot.activeGroupId ?? null } : { kind: 'blank', activeGroupId: snapshot.activeGroupId ?? null }))
+            setPreview(authoring.current!.pointerDown(start, mapping(), undefined, target ? { kind: 'object', instanceId: target.instanceId, activeGroupId: now.activeGroupId ?? null } : { kind: 'blank', activeGroupId: now.activeGroupId ?? null }))
+            gestureContext.current = pointerContext(latest.current.ports.read())
             if (pending.ended) setPreview(await authoring.current!.pointerUp(pending.latest, mapping()))
             else setPreview(authoring.current!.pointerMove(pending.latest, mapping()))
           }).catch(error => { if (plainSpotPointer.current === pending) plainSpotPointer.current = null; ports.report(String(error)) })
@@ -995,11 +1014,9 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
         }
       }
       if (!snapshot.contentEdit && !snapshot.drawTool) {
-        const atHud = transformPoint(invertMatrix(hudPointerMatrix), { x: event.clientX, y: event.clientY })
         const inHudHandle = event.target instanceof Element && event.target.closest('[data-controller-selection]')
-        const hit = hitFreeObject(hudTargets, atHud)
-        if (hit || inHudHandle) {
-          const ids = inHudHandle ? selectedHud.map(target => target.instanceId) : hit ? [hit.instanceId] : []
+        if (inHudHandle) {
+          const ids = selectedHud.map(target => target.instanceId)
           const targets = selectedFreeTargets(hudTargets, ids).filter(target => !componentIsLocked(project, target.instanceId))
           if (!targets.length) { stop(event); return }
           stop(event); ports.select(ids); event.currentTarget.setPointerCapture(event.pointerId)
@@ -1016,15 +1033,15 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
         if (snapshot.contentEdit.composing || snapshot.drawTool) return
         stop(event); pointer.current = event.pointerId; event.currentTarget.setPointerCapture(event.pointerId)
         const client = { x: event.clientX, y: event.clientY }, at = surfacePoint(client.x, client.y)
-        const start = { ...client, additive: event.shiftKey, altKey: event.altKey || event.ctrlKey || event.metaKey }
+        const start = { ...client, additive: event.shiftKey, altKey: event.altKey }
         const pending = { id: event.pointerId, ...intended, start,
           latest: { ...client, shiftKey: event.shiftKey, altKey: event.altKey }, ended: false }
         deferredPointer.current = pending
         // Resolve the pressed object before the previous input settles; never repeat the screen hit afterwards.
         void resolveVisibleAt(client).then(async visible => {
           const original = latest.current.ports.read(), id = visible && original.project
-            ? resolveGroupSelectionIntent(original.project, original.surfaceId, visible.instanceId, original.selectedInstanceIds, original.activeGroupId, start.altKey, start.additive)?.pressId : null
-          const candidate = id === visible?.instanceId && visible?.authorKey ? latest.current.ports.authorSpots?.().find(spot => spot.instanceId === id && spot.authorKey === visible.authorKey) : undefined
+            ? resolveGroupSelectionIntent(original.project, original.surfaceId, visible.instanceId)?.instanceId : null
+          const candidate = id === visible?.instanceId ? spotFromHit(visible, at) : undefined
           if (deferredPointer.current !== pending) return
           if (!sameInputContext(pending)) { deferredPointer.current = null; return }
           const active = document.activeElement
@@ -1036,7 +1053,8 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
           if (!sameInputContext(pending) || latest.current.ports.read().contentEdit) { deferredPointer.current = null; return }
           deferredPointer.current = null
           const builtin = id && componentDefinitionBuiltinKey(original.project!.definitions[original.project!.instances[id]?.definitionId])
-          if (candidate && !['guoling.text', 'guoling.formula', 'guoling.table', 'guoling.chart', 'guoling.image'].includes(builtin || '') && !start.additive && !start.altKey) {
+          if (candidate && !wholeNativeKey(builtin || null) && !start.additive) {
+            if (!currentSpot(candidate)) { pointer.current = null; return }
             pointer.current = null; ports.selectAuthorSpot?.(candidate)
             const owner = listSlideWorkspaceHitTargets(state()).find(value => value.instanceId === id)
             if (candidate.geometry && owner && !componentIsLocked(original.project!, id!)) {
@@ -1051,8 +1069,9 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
           const target = id && listSlideWorkspaceHitTargets(state()).find(value => value.instanceId === id)
           if (id && !target) { ports.select([id]); pointer.current = null; return }
           setPreview(authoring.current!.pointerDown(pending.start, mapping(), undefined, target
-            ? { kind: 'object', instanceId: target.instanceId, visibleInstanceId: visible?.instanceId, authorKey: visible?.authorKey ?? undefined, activeGroupId: original.activeGroupId ?? null }
+            ? { kind: 'object', instanceId: target.instanceId, activeGroupId: original.activeGroupId ?? null }
             : { kind: 'blank', activeGroupId: original.activeGroupId ?? null }))
+          gestureContext.current = pointerContext(latest.current.ports.read())
           if (pending.ended) setPreview(await authoring.current!.pointerUp(pending.latest, mapping()))
           else setPreview(authoring.current!.pointerMove(pending.latest, mapping()))
         }).catch(error => { if (deferredPointer.current === pending) deferredPointer.current = null; pointer.current = null; ports.report(String(error)) })
@@ -1068,7 +1087,7 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
           matrix: frameToSpaceMatrix(selected[0].frame, selected[0].parentToSurface), frame: selected[0].frame, geometry: lineGeometry }
         return
       }
-      setPreview(authoring.current!.pointerDown({ x: event.clientX, y: event.clientY, additive: event.shiftKey, altKey: event.altKey || event.ctrlKey || event.metaKey }, mapping(), handle === 'move' ? undefined : handle ?? undefined))
+      setPreview(authoring.current!.pointerDown({ x: event.clientX, y: event.clientY, additive: event.shiftKey, altKey: event.altKey }, mapping(), handle ?? undefined))
     }}
     onPointerMoveCapture={event => {
       if (plainSpotPointer.current?.id === event.pointerId) {
@@ -1098,8 +1117,7 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
       if (pointer.current !== event.pointerId) {
         if (snapshot.canvasMode === 'edit') {
           const current = latest.current.ports.read()
-          lastHoverPoint.current = { x: event.clientX, y: event.clientY }
-          hoverPending.current = { point: lastHoverPoint.current, deep: event.altKey || event.ctrlKey || event.metaKey, additive: event.shiftKey, sequence: ++hoverHitSequence.current,
+          hoverPending.current = { point: { x: event.clientX, y: event.clientY }, sequence: ++hoverHitSequence.current,
             intent: inputIntent.current, context: pointerContext(current), selection: interactionSelectionIdentity(current.interactionSelection) }
           scheduleHover()
         }
@@ -1227,7 +1245,7 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
       const at = surfacePoint(point.x, point.y)
       const objectHit = visible ? { kind: 'object' as const, instanceId: visible.instanceId } : { kind: 'blank' as const }
       const nativeImage = visible && componentDefinitionBuiltinKey(project.definitions[project.instances[visible.instanceId]?.definitionId]) === 'guoling.image'
-      const candidate = nativeImage ? undefined : visible?.authorKey ? latest.current.ports.authorSpots?.().find(spot => spot.instanceId === visible.instanceId && spot.authorKey === visible.authorKey) : visible?.authorKey === undefined && visible ? ownerSpotAt(visible.instanceId, at)?.spot : undefined
+      const candidate = nativeImage ? undefined : spotFromHit(visible, at)
       if (candidate) {
         void Promise.resolve(candidate).then(spot => {
         if (!sameInputContext(pending)) return
@@ -1262,7 +1280,7 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
       }
       const hit = visible && listSlideWorkspaceHitTargets(state()).find(target => target.instanceId === visible.instanceId)
       if (hit) ports.select([hit.instanceId])
-      if (hit) { window.setTimeout(() => requestObjectContextMenu(root, { ...point, itemIds: ports.read().selectedInstanceIds }), 0); return }
+      if (hit) { window.setTimeout(() => requestObjectContextMenu(root, { ...point, itemIds: [hit.instanceId] }), 0); return }
       ports.select([])
       canvasMenu.open(point, '画布操作', [
         { id: 'canvas.paste', label: '粘贴', shortcut: 'Ctrl+V', group: 'clipboard', run: ports.paste },
@@ -1277,7 +1295,6 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
       ])
     }}
     onClickCapture={event => {
-      if (event.detail === 1) groupFirstClick.current = groupPressSelection.current
       if (event.detail === 1) nativeInlineClick.current = outsideStage(event.target) || snapshot.canvasMode !== 'edit'
         ? null : nativeInlinePress.current
     }}
@@ -1288,40 +1305,28 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
       const pending = captureInputIntent()
       const at = surfacePoint(event.clientX, event.clientY), client = { x: event.clientX, y: event.clientY }
       const firstClick = nativeInlineClick.current
-      const firstGroupSelection = groupFirstClick.current
-      groupFirstClick.current = null
       nativeInlineClick.current = null
       const [visible, capturedInline] = await Promise.all([resolveVisibleAt(client),
         firstClick?.context === pending.context ? firstClick.activation : null])
       if (!sameInputContext(pending)) return
-      if (visible && firstGroupSelection) {
-        const first = resolveGroupSelectionIntent(project, surface.id, visible.instanceId, firstGroupSelection.ids, firstGroupSelection.groupId)
-        if (first && first.pressId !== visible.instanceId) {
-          const scope = first.groupId ?? first.pressId
-          if (ports.selectCanvas) ports.selectCanvas([visible.instanceId], scope); else ports.select([visible.instanceId])
-          return
-        }
-      }
       if (latest.current.ports.read().contentEdit) {
         try { await latest.current.ports.commitTextEdit() }
         catch (error) { ports.report(String(error)); return }
         if (!sameInputContext(pending) || latest.current.ports.read().contentEdit) return
       }
-      // A host-mounted inline child is a real native content owner. Keep the
-      // current object/container selection level, but give its painted content
-      // to the existing professional editor at the actual inline allocation.
+      // Host-mounted inline children edit at their actual native allocation.
       const inline = visible?.inlineChild, current = latest.current.ports.read()
-      if (capturedInline && current.project && nativeInlineAuthorTarget(current.project, current.surfaceId, current.activeGroupId,
+      if (capturedInline && current.project && nativeInlineAuthorTarget(current.project, current.surfaceId,
         workspaceRef.current, capturedInline.instanceId, mapping(), capturedInline.ownerId) && capturedInline.activate()) return
-      if (inline && current.project && nativeInlineAuthorTarget(current.project, current.surfaceId, current.activeGroupId,
+      if (inline && current.project && nativeInlineAuthorTarget(current.project, current.surfaceId,
         workspaceRef.current, inline.instanceId, mapping(), inline.ownerId)) {
         const entered = nativeText.begin(inline.instanceId, at, client)
         if (entered) return
       }
-      const id = visible && editingLevelInstanceId(project, surface.id, visible.instanceId, snapshot.activeGroupId)
+      const id = visible && resolveGroupSelectionIntent(project, surface.id, visible.instanceId)?.instanceId
       if (!id || componentIsLocked(project, id)) return
       const builtin = componentDefinitionBuiltinKey(project.definitions[project.instances[id]?.definitionId])
-      if (builtin === 'guoling.group') { event.preventDefault(); event.stopPropagation(); void ports.enterGroup?.(id); return }
+      if (builtin === 'guoling.group') { ports.select([id]); return }
       if (project.instances[id]?.container) { event.preventDefault(); event.stopPropagation(); void ports.enterContainer?.(id); return }
       if (['guoling.text', 'guoling.formula', 'guoling.table', 'guoling.chart'].includes(builtin ?? '')) {
         ports.select([id])
@@ -1335,7 +1340,7 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
         }, 0)
         return
       }
-      const candidate = visible?.authorKey ? latest.current.ports.authorSpots?.().find(spot => spot.instanceId === visible.instanceId && spot.authorKey === visible.authorKey) : visible?.authorKey === undefined && visible ? ownerSpotAt(visible.instanceId, at)?.spot : undefined
+      const candidate = spotFromHit(visible, at)
       if (candidate) {
         event.preventDefault(); event.stopPropagation()
         void Promise.resolve(candidate).then(async spot => {
@@ -1345,6 +1350,7 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
         return
       }
       const hit = listSlideWorkspaceHitTargets(state()).find(target => target.instanceId === visible?.instanceId)
+      if (hit) ports.select([hit.instanceId])
       if (hit && nativeText.begin(hit.instanceId, at, { x: event.clientX, y: event.clientY })) {
         event.preventDefault(); event.stopPropagation()
       }
@@ -1367,7 +1373,7 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
       }} />
     <CourseNavigationControls canvasMode={snapshot.canvasMode} onCanvasModeChange={ports.setCanvasMode}
       navigation={ports.teacherController} beforeNavigate={ports.commitTextEdit} resetPlayback={ports.resetPlayback} report={ports.report} />
-    {snapshot.canvasMode === 'edit' && <div className="canvas-view-controls" role="group" aria-label="画布视图">
+    {<div className="canvas-view-controls" role="group" aria-label="画布视图">
       <button type="button" aria-label="缩小画布" onClick={() => setZoom(view.zoom - 0.1)}><Minus size={14} /></button>
       <output aria-label="画布缩放比例">{Math.round(view.zoom * 100)}%</output>
       <button type="button" aria-label="放大画布" onClick={() => setZoom(view.zoom + 0.1)}><Plus size={14} /></button>
@@ -1399,19 +1405,10 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
           {(project.rootIds.includes(surface.id) || snapshot.editingScope === 'global' ? project.global.overlay : []).map(id => <SlideInstance key={id} id={id} project={stageDisplayProject!} surfaceId={surface.id} preview={stagePreview} ports={ports} renderRoots={renderRoots.current} clipCanvas={canvas} authorGuides={snapshot.canvasMode === 'edit'} />)}
         </div>
         {snapshot.canvasMode === 'edit' && <div data-slide-authoring-hit-plane="" style={{ position: 'absolute', inset: 0, zIndex: 10, pointerEvents: 'auto' }} />}
-        {snapshot.canvasMode === 'edit' && !snapshot.contentEdit && <div className="canvas-authoring-targets" data-testid="runtime-authoring-targets" aria-label="画布可编辑内容" style={{ zIndex: 12 }}>
-          {spotTargets.filter(({ spot }) => resolveGroupSelectionIntent(project, surface.id, spot.instanceId, snapshot.selectedInstanceIds, snapshot.activeGroupId)?.pressId === spot.instanceId && !componentIsLocked(project, spot.instanceId) && !selectionMatchesSpot(snapshot.interactionSelection, spot)
-            && !(snapshot.interactionSelection?.kind === 'objects' && snapshot.interactionSelection.instanceIds.includes(spot.instanceId)
-              && ['guoling.text', 'guoling.formula', 'guoling.table', 'guoling.chart', 'guoling.image'].includes(componentDefinitionBuiltinKey(project.definitions[project.instances[spot.instanceId]?.definitionId]) ?? '')))
-            .map(({ spot, frame }) => <button key={spot.id} type="button" className={'canvas-authoring-target canvas-authoring-target--' + (spot.kind === 'image' ? 'asset' : 'text') + (hoveredSpot === spot.id ? ' canvas-authoring-target--hovered' : '')}
-            aria-label={spot.kind === 'image' ? '选择此处图片；双击编辑' : '选择此处文字；双击编辑'} disabled={spot.id === replacingSpot}
-            data-author-spot={spotKey(spot)} onFocus={() => setHoveredSpot(spot.id)} onBlur={() => setHoveredSpot(null)} onClick={() => {
-              if (suppressSpotClick.current) { suppressSpotClick.current = false; return }
-              const at = transformPoint(frame.transform, { x: frame.width / 2, y: frame.height / 2 })
-              void activateSpot(spot, at, transformPoint(mapping(), at), false)
-            }}
-            style={{ ...componentFrameStyle(frame), zIndex: 12 }}><span className="canvas-authoring-target__badge" aria-hidden="true" style={{ visibility: hoveredSpot === spot.id ? 'visible' : 'hidden' }}>{spot.kind === 'image' ? '图片 · 点此选中' : '文字 · 双击编辑'}</span></button>)}
-        </div>}
+        {snapshot.canvasMode === 'edit' && <CanvasEditableOutlines project={project} surfaceId={surface.id}
+          outlineHost={outlineHost} surfaceElement={stageRef}
+          targets={targets.map(target => isViewportComponent(project, target.instanceId) ? { ...target, frame: stageFrame(target.instanceId, target.frame) } : target)}
+          fields={spotTargets} selection={snapshot.interactionSelection ?? { kind: 'objects', instanceIds: [...snapshot.selectedInstanceIds] }} hoveredId={hoveredObjectId} hoveredFieldId={hoveredSpot} />}
         {snapshot.canvasMode === 'edit' && nativeText.editor}
         {(preview.guides.length > 0 || preview.marquee || drawPreview || linePoints) && snapshot.canvasMode === 'edit' && <svg className="canvas-line-overlay" data-testid="canvas-line-overlay"
           width={canvas.width} height={canvas.height} viewBox={'0 0 ' + canvas.width + ' ' + canvas.height}
@@ -1428,12 +1425,6 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
         </svg>}
       </div>
     </div>
-    {snapshot.canvasMode === 'edit' && snapshot.activeGroupId && !snapshot.selectedInstanceIds.includes(snapshot.activeGroupId) && <div data-group-context={snapshot.activeGroupId} style={{ position: 'absolute', inset: 0, opacity: .35, pointerEvents: 'none' }}>
-      <SlideLayerSelectionOverlay targets={listSlideWorkspaceHitTargets(state()).filter(target => target.instanceId === snapshot.activeGroupId)} scale={scale} surfaceToPointer={chromeMatrix} movable={false} resizable={false} rotatable={false} />
-    </div>}
-    {snapshot.canvasMode === 'edit' && hoveredObjectId && <div data-next-click-target={hoveredObjectId} style={{ position: 'absolute', inset: 0, opacity: .6, pointerEvents: 'none' }}>
-      <SlideLayerSelectionOverlay targets={listSlideWorkspaceHitTargets(state()).filter(target => target.instanceId === hoveredObjectId)} scale={scale} surfaceToPointer={chromeMatrix} movable={false} resizable={false} rotatable={false} />
-    </div>}
     {snapshot.canvasMode === 'edit' && !preciseSelection && <><SlideLayerSelectionOverlay targets={selectedContent} scale={scale} surfaceToPointer={chromeMatrix} lineHandles={Boolean(linePoints)} movable={canTransformSelection} resizable={canTransformSelection} rotatable={canTransformSelection} />
       <div data-controller-selection="true"><SlideLayerSelectionOverlay targets={selectedHud} scale={viewportScale} surfaceToPointer={hudPointerMatrix} movable={canTransformSelection} resizable={canTransformSelection} rotatable={canTransformSelection} /></div></>}
     {snapshot.canvasMode === 'edit' && selectedInternal && <div data-internal-selection="true">

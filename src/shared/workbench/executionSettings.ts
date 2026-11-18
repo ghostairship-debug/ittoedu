@@ -12,6 +12,8 @@ export interface ExecutionRoleSelection {
   connectionId: string
   model: string
   parameters?: ModelJsonObject
+  /** Re-resolve this OAuth role when the account's model catalog refreshes. */
+  followOAuthDefault?: true
   /** Reference model used to describe an unfamiliar alias; the actual request keeps model. */
   capabilityModel?: string
 }

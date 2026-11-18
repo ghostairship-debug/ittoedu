@@ -14,10 +14,11 @@ import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEng
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
 import type { ModelEvent, ModelProvider, ModelRequest, ModelSelection } from '../../src/shared/workbench/modelProvider'
+import { modelToolResult } from '../../src/core/tools/modelToolResult'
 
 const png = Uint8Array.from(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=', 'base64'))
 
-function fixture() {
+function fixture(showCheckFeedback = false) {
   const project = createBlankCourseProjectV10('View actions'); project.id = 'project'
   setRootContainers(project, ['first', 'second'].map(id => ({ id, kind: 'slide', title: id, childIds: [] })))
   const snapshot: ViewObservationSnapshot = { documentId: 'doc', epoch: 'epoch', revision: 1,
@@ -52,6 +53,8 @@ function fixture() {
         { path: [0], fingerprint: 'button', tag: 'button', role: '', label: 'Increment', text: 'Increment', editable: false, rect: { x: 0, y: 0, width: 80, height: 30 } },
         { path: [1], fingerprint: 'input', tag: 'input', role: '', label: 'Answer', text: '', editable: true, value, rect: { x: 0, y: 40, width: 80, height: 30 } },
         { path: [2], fingerprint: 'range', frameToken: 'nested', frameProcessId: 9, tag: 'input', role: '', label: 'Power', text: '', editable: true, value: slider, rect: { x: 0, y: 80, width: 100, height: 20 } },
+        ...(showCheckFeedback && clicks ? [{ path: [3], fingerprint: 'feedback', tag: 'p', role: '', label: 'Count advanced', text: 'Count advanced',
+          editable: false, rect: { x: 0, y: 110, width: 100, height: 20 } }] : []),
       ] } },
     async act(_context, _frame, input, isCurrent) {
       if (!isCurrent?.()) throw new Error('Stopped')
@@ -170,6 +173,75 @@ it('keeps a measured input mismatch terminal and spends its operation without bl
   const clicked = await f.service.clickPublished('run', { operationId: 'different-action', handle: current.elements[0]!.handle })
   expect(clicked.structure).toEqual(['clicks:1;value:;slider:8'])
   f.service.stopRun('run')
+})
+
+it('checks a sequence with fresh handles and returns the same receipt without replaying actions', async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'view-check-')), f = fixture(true)
+  const host = new DocumentHostService(path.join(directory, 'documents'))
+  const runId = 'check'
+  try {
+    const session = await host.internalAPI.create(f.snapshot.model, 'view.glx')
+    Object.assign(f.snapshot, session)
+    host.tools.configureHostServices({ observations: {
+      observe: ({ runId }) => f.service.observePublished(runId, f.target()),
+      actionIdentity: runId => f.service.publishedIdentity(runId),
+      click: ({ runId, ...input }) => f.service.clickPublished(runId, input),
+      input: ({ runId, ...input }) => f.service.inputPublished(runId, input),
+      readResource: ({ runId, resourceId }) => f.service.readResource(runId, resourceId),
+      stopRun: runId => f.service.stopRun(runId),
+    } })
+    await host.tools.beginRun({ runId, actor: 'agent', documents: [{ documentId: session.documentId, writable: [{ kind: 'document' }] }] })
+    const target = await host.tools.issueTarget(runId, session.documentId, { kind: 'course-surface', surfaceId: 'first' })
+    expect((await host.tools.describeRun(runId)).map(tool => tool.name)).toContain('view.check')
+    const call = { name: 'view.check', input: { target, steps: [
+      { action: 'click', target: { label: 'Increment', role: 'button' }, expect: { text: 'Count advanced' } },
+      { action: 'input', target: { label: 'Answer' }, value: 'correct', expect: { label: 'Answer', value: 'correct' } },
+    ] } }
+    const result = await host.tools.execute(runId, 'check-path', call)
+    const identity = host.tools.operationIdentity(runId, 'check-path')
+    expect(result).toMatchObject({ kind: 'read', data: {
+      structure: ['clicks:1;value:correct;slider:0'],
+      actionReceipt: { operationId: `${identity}:step:2`, application: 'applied' },
+      check: { status: 'passed', observationStep: 1, steps: [
+        { index: 0, result: { data: { actionReceipt: { operationId: `${identity}:step:1` } } }, expectation: { status: 'matched' } },
+        { index: 1, result: { data: { actionReceipt: { operationId: `${identity}:step:2` } } }, expectation: { status: 'matched' } },
+      ] },
+    }, images: [expect.objectContaining({ source: 'observation' })] })
+    expect(await host.tools.execute(runId, 'check-path', call)).toEqual(result)
+    expect(await host.tools.lookup(runId, 'check-path', call)).toEqual(result)
+    expect(f.clicks()).toBe(1)
+    const projected = modelToolResult('view.check', result)
+    expect(projected).toMatchObject({ kind: 'read', data: { check: { status: 'passed', steps: [
+      { actionReceipt: { operationId: `${identity}:step:1` } }, { actionReceipt: { operationId: `${identity}:step:2` } },
+    ] } } })
+    expect(JSON.stringify(projected)).not.toContain('"result":')
+
+    f.failNextAction()
+    const unknown = await host.tools.execute(runId, 'lost-ack', call)
+    expect(unknown).toMatchObject({ kind: 'read', data: {
+      actionReceipt: { application: 'unknown' }, check: { status: 'unverified', steps: [
+        { index: 0, result: { kind: 'error', code: 'view-action-outcome-unknown' } },
+      ] },
+    } })
+    expect(unknown.kind === 'read' && unknown.images).toBeUndefined()
+    expect(await host.tools.execute(runId, 'lost-ack', call)).toEqual(unknown)
+    expect(f.clicks()).toBe(2)
+    const alreadyVisible = await host.tools.execute(runId, 'already-visible', call)
+    expect(alreadyVisible).toMatchObject({ kind: 'read', data: { check: { status: 'unverified', observationStep: 0,
+      steps: [{ index: 0, expectation: { status: 'unverified', reason: 'already-matched' } }],
+    } } })
+    expect(f.clicks()).toBe(3)
+    const substring = await host.tools.execute(runId, 'substring', { ...call, input: { target, steps: [
+      { action: 'click', target: { label: 'Increment', role: 'button' }, expect: { text: 'advanced' } },
+    ] } })
+    expect(substring).toMatchObject({ kind: 'read', data: { check: { status: 'unverified',
+      steps: [{ index: 0, expectation: { status: 'unverified' } }],
+    } } })
+    expect((await host.registry.get(session.documentId).drain()).revision).toBe(session.revision)
+  } finally {
+    await host.tools.stop(runId)
+    await rm(directory, { recursive: true, force: true })
+  }
 })
 
 const selection: ModelSelection = { model: 'fixture', connection: { id: 'local', revision: 1, provider: 'fixture', protocol: 'openai-chat',

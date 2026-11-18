@@ -2,8 +2,9 @@ import { useEffect, useId, useRef, useState, type KeyboardEvent, type RefObject 
 import { createPortal } from 'react-dom'
 import { FileText, Folder, Paperclip, SlidersHorizontal, Shield, Plus, Sparkles, ChevronLeft } from 'lucide-react'
 import type { SkillCatalogEntry } from '../../shared/workbench/skillCatalogDesktop'
+import { parseExecutionCommand } from '../../shared/workbench/execution'
 import type { AttachmentActions } from './attachments/AttachmentComposer'
-import { composerTrigger, replaceComposerTrigger, type ComposerTrigger } from './composerTrigger'
+import { composerTrigger, isLeadingComposerCommand, replaceComposerTrigger, type ComposerTrigger } from './composerTrigger'
 
 interface Props {
   value: string; onChange(value: string): void; onBlur(): void; onFocus(): void
@@ -83,6 +84,7 @@ export function ConversationInput(props: Props) {
   }
   const command = (id: string, label: string, icon: Choice['icon'], action: () => void): Choice => ({ id, label, icon, group: '常用操作', select: () => { if (id === 'attach' && !props.actions.canAdd) { setError('附件正在处理，请稍后再添加。'); return }; consume('', false); action() } })
   const choices: Choice[] = trigger?.kind === '/' ? [
+    ...(isLeadingComposerCommand(props.value, trigger) ? [{ id: 'workflow-command', label: '/workflow', detail: '本次任务使用 Workflow；请填写任务目标', group: '任务', icon: Sparkles, select: () => consume('/workflow ') }] : []),
     ...skills.map(skill => ({ id: skill.name, label: skill.name, detail: skill.description, group: 'Skill', icon: Sparkles, select: () => consume(`使用「${skill.name}」Skill：`) })),
     command('attach', '添加附件', Paperclip, props.actions.addFiles), command('model', '选择模型', SlidersHorizontal, props.onModel),
     command('permission', '权限设置', Shield, props.onPermission), command('conversation', '新建会话', Plus, props.onNewConversation),
@@ -100,10 +102,14 @@ export function ConversationInput(props: Props) {
   useEffect(() => { popup.current?.querySelector('[aria-selected="true"]')?.scrollIntoView?.({ block: 'nearest' }) }, [selected, query])
   const keyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (composing.current || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return
+    const command = parseExecutionCommand(props.value)
+    if (event.key === 'Enter' && !event.shiftKey && command.orchestration && !command.instruction) {
+      setTrigger(null); props.onKeyDown(event); return
+    }
     if (trigger && !event.shiftKey) {
       if (event.key === 'Escape') { event.preventDefault(); setTrigger(null); return }
       if (event.key === 'ArrowDown' || event.key === 'ArrowUp') { event.preventDefault(); setActive(filtered.length ? (selected + (event.key === 'ArrowDown' ? 1 : -1) + filtered.length) % filtered.length : 0); return }
-      if (event.key === 'Enter' || event.key === 'Tab') { if (event.key === 'Enter' || filtered[selected]) event.preventDefault(); filtered[selected]?.select(); return }
+      if ((event.key === 'Enter' || event.key === 'Tab') && filtered[selected]) { event.preventDefault(); filtered[selected].select(); return }
     }
     props.onKeyDown(event)
   }

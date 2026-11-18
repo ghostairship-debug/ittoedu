@@ -45,6 +45,7 @@ import { documentHost } from './workbench/documentHost'
 import { uiDocumentEvent, uiDocumentResult } from './workbench/uiDocumentSnapshot'
 import { componentCompilationInputSchema } from '../shared/workbench/componentCompilation'
 import { documentHostRequestSchema } from '../shared/workbench/desktop'
+import type { DocumentSnapshot } from '../shared/workbench/document'
 import { spatialViewportCaptureSchema } from '../shared/workbench/spatialViewport'
 import { z } from 'zod'
 import {
@@ -545,8 +546,13 @@ export function registerIpcHandlers(context: IpcContext): void {
     if (!job) return false
     job.abort(new Error('PPTX 导入已取消')); return true
   })
-  documents.setDocumentInputPreparer(documentId => requestRendererInput(requireWindow(context),
-    IPC_CHANNELS.requestPrepareDocumentInput, IPC_CHANNELS.prepareDocumentInputResult, documentId, () => undefined))
+  const documentInputOwners = new Map<string, { ownerId: string; frameToken: string }>()
+  documents.setDocumentInputPreparer(documentId => {
+    const owner = documentInputOwners.get(documentId)
+    const window = context.getMainWindow()
+    if (!owner || !window || window.isDestroyed() || window.webContents.mainFrame.frameToken !== owner.frameToken) return Promise.resolve()
+    return requestRendererInput(window, IPC_CHANNELS.requestPrepareDocumentInput, IPC_CHANNELS.prepareDocumentInputResult, documentId, () => undefined)
+  })
   documents.setSpatialViewportPreparer(input => requestRendererInput(requireWindow(context),
     IPC_CHANNELS.requestCaptureSpatialViewport, IPC_CHANNELS.captureSpatialViewportResult, input, value => spatialViewportCaptureSchema.parse(value)))
   documents.setMediaCopyPreparer((source, kind) => requestRendererInput(requireWindow(context),
@@ -647,19 +653,35 @@ export function registerIpcHandlers(context: IpcContext): void {
   registerSafeHandler(IPC_CHANNELS.documents, context, {
     code: 'DOCUMENT_OPERATION_FAILED', title: '文档操作未完成',
     message: '当前更改尚未完成，请保留编辑内容。', suggestion: '请查看具体原因后重试或另存。',
-  }, async (_event, args) => {
-    await saveEventsReady
+  }, async (event, args) => {
     const input = documentHostRequestSchema.parse(requireSingleArgument(args))
+    if (input.type === 'input-owner') {
+      if (input.active && documents.registry.has(input.documentId)) {
+        documents.attachTab(input.documentId)
+        documentInputOwners.set(input.documentId, { ownerId: input.ownerId, frameToken: event.sender.mainFrame.frameToken })
+      } else if (documentInputOwners.get(input.documentId)?.ownerId === input.ownerId) documentInputOwners.delete(input.documentId)
+      return
+    }
+    await saveEventsReady
     if (input.type === 'reveal') {
       const snapshot = await documents.internalAPI.read(input.documentId)
       if (snapshot.binding.kind !== 'file') throw new Error('文档尚未保存，没有所在文件夹')
       shell.showItemInFolder(snapshot.binding.path)
       return
     }
-    if (input.type === 'close-dialog') return closeDocumentWithDialog(requireWindow(context), documents, input.documentId, input.suggestedDirectory, input.discardOnly)
-    const result = input.type === 'save-dialog'
+    if (input.type === 'close-dialog') {
+      const owner = documentInputOwners.get(input.documentId)
+      const closed = await closeDocumentWithDialog(requireWindow(context), documents, input.documentId, input.suggestedDirectory, input.discardOnly)
+      if (closed && documentInputOwners.get(input.documentId) === owner) {
+        documentInputOwners.delete(input.documentId)
+        documents.detachTab(input.documentId)
+      }
+      return closed
+    }
+    const result = input.type === 'open' ? await documents.open(input.path, true) : input.type === 'save-dialog'
       ? await saveDocumentWithDialog(requireWindow(context), documents, input.documentId, input.saveAs, input.suggestedDirectory)
       : await documents.operate(input)
+    if (input.type === 'restore') documents.attachTab((result as DocumentSnapshot).documentId)
     return uiDocumentResult(input, result)
   })
   registerSafeHandler(IPC_CHANNELS.componentCompilation, context, {
@@ -669,7 +691,12 @@ export function registerIpcHandlers(context: IpcContext): void {
   registerSafeHandler(IPC_CHANNELS.officeDocument, context, {
     code: 'OFFICE_EDIT_FAILED', title: 'Office 编辑未完成',
     message: '当前输入仍保留。', suggestion: '请核对原件版本和具体提示。',
-  }, async (_event, args) => operateOfficeDocument(officeDocumentRequestSchema.parse(requireSingleArgument(args))))
+  }, async (_event, args) => {
+    const input = officeDocumentRequestSchema.parse(requireSingleArgument(args))
+    if (input.type !== 'office-document.close') return operateOfficeDocument(input)
+    const execution = await executionDesktopService()
+    return operateOfficeDocument(input, filename => execution.hasOfficeDraftTaskReferences(filename))
+  })
   registerSafeHandler(IPC_CHANNELS.pptxPreview, context, {
     code: 'PPTX_PREVIEW_FAILED', title: 'PPTX 操作未完成',
     message: '请保留当前输入并核查原件最新状态。', suggestion: '请查看具体原因后重新载入。',

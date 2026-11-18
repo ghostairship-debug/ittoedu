@@ -84,6 +84,7 @@ export function RightSidebar({
   onDeleteCatalogComponent,
 }: RightSidebarProps) {
   const activeTab = useEditorStore((state) => state.activeTab)
+  const generating = useEditorStore(state => state.courseView.snapshot?.humanEditingBlocked === true)
   const setActiveTab = useEditorStore((state) => state.setActiveTab)
   const { activePanel } = useProEditorRailState()
   const expanded = isProEditorTool(activePanel)
@@ -116,6 +117,7 @@ export function RightSidebar({
 
   return (
     <aside
+      inert={generating || undefined}
       className={`panel right-sidebar${expanded ? ' right-sidebar--expanded' : ''}${
         activeTab === 'developer' ? ' right-sidebar--developer' : ''
       }`}

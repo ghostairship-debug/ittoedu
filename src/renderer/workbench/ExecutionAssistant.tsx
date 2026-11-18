@@ -14,12 +14,12 @@ import { ConversationInput } from './ConversationInput'
 import { dispatchRevealInExplorer } from './revealInExplorer'
 import { useDismissableDetails } from '../ui/useDismissableDetails'
 import { type ConversationRecord } from '../../shared/workbench/conversations'
-import { type ExecutionRunRecord, type ExecutionContentOutput } from '../../shared/workbench/execution'
+import { parseExecutionCommand, type ExecutionRunRecord, type ExecutionContentOutput } from '../../shared/workbench/execution'
 import { captureRendererTiming, disclosedExecutionSettings, executionSelectionTargetSchema, type ExecutionDesktopAPI, type ExecutionDocumentReference, type ExecutionSendInput, type ExecutionSubmissionMode, type ExecutionSubmissionRecord } from '../../shared/workbench/executionDesktop'
 import { emptyExecutionProjection, foldExecutionEvents, type ExecutionEvent, type ExecutionProjection } from '../../shared/workbench/executionEvents'
 import type { ExecutionTimelineEntryPage, ExecutionTimelinePageRequest, ExecutionTimelineWindowControl } from '../../shared/workbench/executionTimelineWindow'
 import type { InputAttachmentReference } from '../../shared/workbench/attachments'
-import type { ExecutionRoleSelection, ExecutionSettingsView } from '../../shared/workbench/executionSettings'
+import type { ExecutionConnectionView, ExecutionRoleSelection, ExecutionSettingsView } from '../../shared/workbench/executionSettings'
 import type { DiscoveredModel, DiscoveredModels, DiscoveredReasoningEffort, ExecutionSettingsAPI } from '../../shared/workbench/executionSettingsDesktop'
 import { readModelReasoningEffort, resolveModelReasoning, withModelReasoning, withoutManagedModelReasoning } from '../../shared/workbench/modelReasoning'
 import { ModelThinkingBudgetControl } from './ModelThinkingBudgetControl'
@@ -32,7 +32,7 @@ import { ExecutionSettingsPanel } from './ExecutionSettingsPanel'
 import { ExternalMcpPanel } from './ExternalMcpPanel'
 import { useExternalUiStateProvider } from './useExternalUiState'
 import { ExecutionTimeline, type ExecutionTimelineProps, type ExecutionTimelineReadingState } from './ExecutionTimeline'
-import { ExecutionDelegationChildren, createExecutionDelegationInteraction, type ExecutionDelegationInteraction } from './ExecutionDelegationChildren'
+import { createExecutionDelegationInteraction, type ExecutionDelegationInteraction, type ExecutionDelegationTimeline } from './ExecutionDelegationChildren'
 import { ExecutionChangeReview, type ExecutionChangeReviewProps } from './ExecutionChangeReview'
 import type { UserCheckpointIndex } from '../../shared/workbench/executionReview'
 import { ExecutionQuestionCard } from './ExecutionQuestionCard'
@@ -122,13 +122,12 @@ const connectionFailure = (run: ExecutionRunRecord | null): string | null => {
   if (failure.kind === 'protocol') return `模型服务返回了无法继续处理的响应${status}。已有成果保留，请检查连接配置后继续此任务。`
   return null
 }
-function openedCourseDocumentId(toolName: string, output: string): string | null {
+function createdCourseDocumentId(output: string): string | null {
   const result = JSON.parse(output)
   const data = result?.kind === 'read' ? result.data : null
-  // file.create reports the new course summary; file.open reports the document kind.
-  // The writable target is issued only after Main has selected the opened document.
+  // The new-course receipt controls first display. Later file.open receipts keep a locate action.
   return data && data.writable === true && typeof data.target === 'string' && typeof data.documentId === 'string'
-    && (toolName === 'file.open' ? data.kind === 'course-v10' : toolName === 'file.create' && data.course && typeof data.course === 'object')
+    && data.course && typeof data.course === 'object'
     ? data.documentId : null
 }
 type PendingAcpSubmission = { workspaceId: string; conversationId: string; submissionId: string; text: string }
@@ -203,6 +202,12 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
   const pendingAcp = active ? readPendingAcp(active) : undefined
   const [delegationInteractions, setDelegationInteractions] = useState<Record<string, ExecutionDelegationInteraction>>({})
   const emptyDelegationInteraction = useMemo(createExecutionDelegationInteraction, [active?.workspaceId, active?.conversationId])
+  const delegationKey = active ? `${active.workspaceId}:${active.conversationId}` : ''
+  const currentDelegationInteraction = delegationInteractions[delegationKey] ?? emptyDelegationInteraction
+  const delegationTimeline = useMemo<ExecutionDelegationTimeline | undefined>(() => api && active ? {
+    api, workspaceId: active.workspaceId, ownerConversationId: active.conversationId, interaction: currentDelegationInteraction,
+    onInteraction: update => setDelegationInteractions(values => ({ ...values, [delegationKey]: update(values[delegationKey] ?? emptyDelegationInteraction) })),
+  } : undefined, [api, active?.workspaceId, active?.conversationId, currentDelegationInteraction, delegationKey, emptyDelegationInteraction])
   const [draft, setDraft] = useState('')
   const [documents, setDocuments] = useState<ExecutionDocumentReference[]>([])
   const [filePins, setFilePins] = useState<ExecutionFileReference[]>([])
@@ -529,21 +534,42 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
     void settingsAPI.read().then(value => { if (!disposed) setSettings(value) }).catch(() => { if (!disposed) setSettings(null) })
     return () => { disposed = true }
   }, [settingsAPI])
+  const refreshModelCatalog = useCallback((entry: ExecutionConnectionView, mode?: 'auto') => {
+    if (!settingsAPI || !entry.hasCredential || entry.revoked) return
+    const { id, revision, auth, provider } = entry.connection
+    const key = `${id}:${revision}`
+    if (catalogRequested.current.has(key)) return
+    catalogRequested.current.add(key)
+    const request = mode ? settingsAPI.discoverModels(id, revision, mode) : settingsAPI.discoverModels(id, revision)
+    void request.then(async value => {
+      if (value.connectionId !== id || value.connectionRevision !== revision) return
+      if (value.models.length === 0) throw new Error('服务返回了空模型目录，请重试目录或检查账号订阅权限与网络连接。已有选择已保留。')
+      setModelCatalogs(current => ({ ...current, [key]: value }))
+      setModelCatalogErrors(current => { const next = { ...current }; delete next[key]; return next })
+      if (auth.kind === 'oauth' && value.source === 'live') {
+        const latest = await settingsAPI.read().catch(() => null)
+        if (latest) setSettings(current => !current || latest.profile.revision > current.profile.revision ? latest : current)
+      }
+    }).catch(error => setModelCatalogErrors(current => ({ ...current, [key]: error instanceof Error ? error.message : `${provider} 的模型目录暂不可读取。已有选择仍可使用。` })))
+      .finally(() => catalogRequested.current.delete(key))
+  }, [settingsAPI])
   useEffect(() => {
-    if (!settingsAPI || !settings) return
-    for (const entry of settings.connections) {
-      if (!entry.hasCredential || entry.revoked) continue
-      const key = `${entry.connection.id}:${entry.connection.revision}`
-      if (modelCatalogs[key] || catalogRequested.current.has(key)) continue
-      catalogRequested.current.add(key)
-      void settingsAPI.discoverModels(entry.connection.id, entry.connection.revision).then(value => {
-        if (value.connectionId !== entry.connection.id || value.connectionRevision !== entry.connection.revision) return
-        if (value.models.length === 0) throw new Error('服务返回了空模型目录，请重试目录或检查账号订阅权限与网络连接。已有选择已保留。')
-        setModelCatalogs(current => ({ ...current, [key]: value }))
-        setModelCatalogErrors(current => { const next = { ...current }; delete next[key]; return next })
-      }).catch(error => setModelCatalogErrors(current => ({ ...current, [key]: error instanceof Error ? error.message : `${entry.connection.provider} 的模型目录暂不可读取。已有选择仍可使用。` })))
+    if (!settings || acpExternal) return
+    const { conversation, imageGenerate, imageEdit } = settings.profile.roles
+    const managedImageConnections = new Set([imageGenerate, imageEdit]
+      .filter(role => role?.followOAuthDefault).map(role => role?.connectionId))
+    const refresh = () => {
+      for (const entry of settings.connections) {
+        const { id, auth } = entry.connection
+        const activeOAuth = auth.kind === 'oauth' && (id === conversation?.connectionId || managedImageConnections.has(id))
+        if (modelMenuOpen || activeOAuth || effortMenuOpen && id === conversation?.connectionId)
+          refreshModelCatalog(entry, 'auto')
+      }
     }
-  }, [modelCatalogs, settings, settingsAPI])
+    refresh()
+    window.addEventListener('focus', refresh)
+    return () => window.removeEventListener('focus', refresh)
+  }, [acpExternal, effortMenuOpen, modelMenuOpen, refreshModelCatalog, settings])
   useEffect(() => {
     if ((!modelMenuOpen && !effortMenuOpen) || !settingsAPI) return
     let current = true
@@ -725,17 +751,21 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
       },
       readBody: input => api.timelineBody!({ ...viewInput(), ...input }),
     }
-    const catchUp = () => {
+    let conversationRefreshPending = false
+    const catchUp = (refresh = true) => {
       catchUpPending = true
+      conversationRefreshPending ||= refresh
       if (catchingUp || disposed) return
       catchingUp = true
       void (async () => {
         while (!disposed && catchUpPending) {
           catchUpPending = false
+          const refresh = conversationRefreshPending
+          conversationRefreshPending = false
           if (windowed) {
             await readWindow({ ...windowRequest, includeEndedRuns: initial })
             initial = false
-            if (!disposed) refreshConversation()
+            if (!disposed && refresh) refreshConversation()
             continue
           }
           if (initial) {
@@ -755,24 +785,24 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
           }
           if (!disposed) {
             if (current !== published) { setProjection(current); published = current }
-            refreshConversation()
+            if (refresh) refreshConversation()
           }
         }
       })().catch(() => { if (!disposed) setError('任务过程暂不可读取，已保留会话内容。') })
-        .finally(() => { catchingUp = false; if (catchUpPending && !disposed) catchUp() })
+        .finally(() => { catchingUp = false; if (catchUpPending && !disposed) catchUp(false) })
     }
     const runReads = new Map<string, boolean>()
     let openedCourseSequence = 0
     const focusOpenedCourse = async (event: ExecutionEvent) => {
       if (event.source !== 'builtin' || event.type !== 'tool' || !['completed', 'written'].includes(event.data.status ?? '')
-        || !['file.create', 'file.open'].includes(event.data.toolName ?? '') || !locateDocumentRef.current) return
+        || event.data.toolName !== 'file.create' || !locateDocumentRef.current) return
       const key = JSON.stringify([event.runId, event.itemId])
       if (observedCourseOpens.current.has(key)) return
       observedCourseOpens.current.add(key)
       try {
         const output = event.data.output ?? (event.data.outputRef ? await api.blob(conversationId, event.data.outputRef) : undefined)
         if (disposed || activeRef.current?.conversationId !== conversationId || event.sequence <= openedCourseSequence || output === undefined) return
-        const documentId = openedCourseDocumentId(event.data.toolName!, output)
+        const documentId = createdCourseDocumentId(output)
         if (!documentId) return
         openedCourseSequence = event.sequence
         await locateDocumentRef.current?.(documentId)
@@ -802,6 +832,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
     }
     const unsubscribe = api.subscribe(event => {
       if (event.conversationId !== conversationId) return
+      if (event.data.delegationChild || event.data.delegationPublishedFiles) { catchUp(false); return }
       // Only new results received by the selected built-in conversation navigate.
       // Loading a timeline or catching up history must never reopen an old course.
       void focusOpenedCourse(event)
@@ -1017,15 +1048,16 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
   }
   const chooseReferenceModel = (key: string) => {
     if (!conversationSelection) return
-    const { capabilityModel: _previous, ...selection } = conversationSelection
+    const { capabilityModel: _previous, followOAuthDefault, ...selection } = conversationSelection
     void switchConversationModel({ ...selection, parameters: withoutManagedModelReasoning(selection.parameters ?? {}),
-      ...(key ? { capabilityModel: key } : {}) }, true)
+      ...(key ? { capabilityModel: key } : { followOAuthDefault }) }, true)
   }
   const switchConversationModel = async (choice: ExecutionRoleSelection, keepMenuOpen = false) => {
     if (!settingsAPI || !settings || busy) return
     const selected = settings.profile.roles.conversation
     if (selected && selected.connectionId === choice.connectionId && selected.model === choice.model
       && selected.capabilityModel === choice.capabilityModel
+      && selected.followOAuthDefault === choice.followOAuthDefault
       && JSON.stringify(selected.parameters ?? {}) === JSON.stringify(choice.parameters ?? {})) {
       if (!keepMenuOpen) { setModelMenuOpen(false); setEffortMenuOpen(false); (effortMenuOpen ? effortButtonRef : modelButtonRef).current?.focus() }
       return
@@ -1258,11 +1290,12 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
     try {
       const fileCapture = captureFiles()
       const references = structuredClone(documentsRef.current)
-      if (!await prepareSend(references, fileCapture.openFiles.map(file => file.path))) throw new Error('引用文档的输入尚未同步，请处理后再发送。')
+      if (!await prepareSend(references, fileCapture.references.map(file => file.path))) throw new Error('引用文档的输入尚未同步，请处理后再发送。')
       const persisted = await persist()
       if (!persisted || activeRef.current?.conversationId !== current.conversationId) throw new Error('会话已切换，消息没有发送。')
       const pending = { workspaceId: current.workspaceId, conversationId: current.conversationId,
         submissionId: crypto.randomUUID(), text: draftRef.current }
+      if (parseExecutionCommand(pending.text).orchestration) throw new Error('/workflow 需要果铃内置入口；请切回果铃内置后发送，当前草稿已保留。')
       rememberPendingAcp(pending)
       const result = await api.sendAcp({ ...pending, expectedRevision: persisted.revision,
         documents: documentsForPermission(references, permission), permission, fileContext: refreshFileContextVersions(fileCapture, officeFocus.capture()) })
@@ -1274,6 +1307,13 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
     const clicked = !retry ? captureRendererTiming() : undefined
     const selected = activeRef.current
     if (!api || !selected || submittingRef.current || attachmentBusy || !retry && !continueRun && !draftRef.current.trim() && attachmentsRef.current.length === 0) return
+    const command = !retry && !continueRun ? parseExecutionCommand(draftRef.current) : undefined
+    if (command?.orchestration) {
+      const reason = !command.instruction ? '请在 /workflow 后填写任务目标。'
+        : mode === 'adjust' ? '/workflow 用于新任务；请使用“加入队列”提交，当前草稿已保留。'
+          : acpExternal ? '/workflow 需要果铃内置入口；请切回果铃内置后发送，当前草稿已保留。' : undefined
+      if (reason) { await persist().catch(() => undefined); setError(reason); return }
+    }
     if (readPendingAcp(selected)) { setError('上一条原生消息尚未确认，请先核对原提交；新输入已保留。'); return }
     if (acpExternal) {
       if (mode === 'adjust' || retry || continueRun || contentOutput) { setError('这些操作属于原内置任务；请先切回果铃内置。'); return }
@@ -1290,6 +1330,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
         expectedRevision: selected.revision, text: retry.text, documents: structuredClone(retry.documents), attachments: structuredClone(retry.attachments),
         mode: retry.mode, ...(retry.retryOfRunId ? { retryOfRunId: retry.retryOfRunId } : {}), ...(retry.permission ? { permission: retry.permission } : {}), ...(retry.contentOutput ? { contentOutput: retry.contentOutput } : {}),
         ...(retry.advancementMode ? { advancementMode: retry.advancementMode } : {}),
+        ...(retry.orchestration ? { orchestration: retry.orchestration } : {}),
         ...(retry.materials ? { materials: structuredClone(retry.materials) } : {}), ...(retry.fileContext ? { fileContext: structuredClone(retry.fileContext) } : {}) }
       else if (continueRun) {
         const source = submissions.find(item => item.runId === continueRun.runId)
@@ -1310,6 +1351,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
         request = { workspaceId: source.workspaceId, conversationId: source.conversationId, submissionId: crypto.randomUUID(),
           expectedRevision: persisted.revision, text: source.text, documents: structuredClone(source.documents),
           attachments: structuredClone(source.attachments), mode: 'queue', retryOfRunId: continueRun.runId,
+          ...(source.orchestration ? { orchestration: source.orchestration } : {}),
           permission: recordedPermissionMode(source.permission), ...(source.contentOutput ? { contentOutput: source.contentOutput } : {}),
           ...(source.materials ? { materials: structuredClone(source.materials) } : {}), ...(source.fileContext ? { fileContext: structuredClone(source.fileContext) } : {}) }
       }
@@ -1327,7 +1369,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
       }
       else {
         const materials = await captureMaterials?.()
-        const ready = await prepareSend(capturedReferences, fileCapture.openFiles.map(file => file.path))
+        const ready = await prepareSend(capturedReferences, fileCapture.references.map(file => file.path))
         if (!ready) { setError('引用文档的输入尚未同步；请处理对应文档后重试。'); return }
         const preparedDocuments = api.prepareDocuments ? await api.prepareDocuments({ workspaceId: selected.workspaceId,
           conversationId: selected.conversationId, documents: capturedReferences, permission: permissionOverride ?? permission }) : capturedReferences
@@ -1339,6 +1381,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
         const level = permissionOverride ?? permission
         request = { workspaceId: current.workspaceId, conversationId: current.conversationId, submissionId: crypto.randomUUID(),
           expectedRevision: current.revision, text: draftRef.current, documents: documentsForPermission(captured, level), attachments: structuredClone(attachmentsRef.current), mode, permission: level, ...(contentOutput ? { contentOutput } : {}),
+          ...(parseExecutionCommand(draftRef.current).orchestration ? { orchestration: 'workflow' as const } : {}),
           ...(materials ? { materials: structuredClone(materials) } : {}), fileContext: refreshFileContextVersions(fileCapture, officeFocus.capture()) }
       }
       // Owner 2026-09-24: no service notice. The route shown in the model menu is frozen with the task.
@@ -1355,6 +1398,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
         const now = Date.now()
         replaceSubmission({ submissionId: request.submissionId, workspaceId: request.workspaceId, conversationId: request.conversationId,
           state: 'starting', mode, text: request.text, documents: request.documents, attachments: request.attachments ?? [],
+          ...(request.orchestration ? { orchestration: request.orchestration } : {}),
           ...(request.contentOutput ? { contentOutput: request.contentOutput } : {}),
           ...(request.advancementMode ? { advancementMode: request.advancementMode } : {}),
           ...(request.materials ? { materials: structuredClone(request.materials) } : {}),
@@ -1405,6 +1449,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
         const reason = failure instanceof Error ? failure.message : '消息没有发送。'
         replaceSubmission({ submissionId: request.submissionId, workspaceId: request.workspaceId, conversationId: request.conversationId,
           state: 'failed', mode: request.mode ?? 'queue', text: request.text, documents: request.documents, attachments: request.attachments ?? [],
+          ...(request.orchestration ? { orchestration: request.orchestration } : {}),
           ...(request.contentOutput ? { contentOutput: request.contentOutput } : {}),
           ...(request.advancementMode ? { advancementMode: request.advancementMode } : {}),
           ...(request.materials ? { materials: structuredClone(request.materials) } : {}),
@@ -1738,15 +1783,13 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
           </header>
         </section>}
         <ExecutionTimeline {...(timelineWindow ? { window: timelineWindow } : { projection, userMessages: userHistory.messages })} readingStates={timelineReadings.current} latestRequest={latestRequest} imageResults={active?.conversationId === (selectedTimelinePage?.conversationId ?? projection.conversationId) ? window.desktopAPI?.imageResults : undefined} workspaceId={active?.workspaceId} onLocateDocument={onLocateDocument} onOpenSavedFile={openSavedFile} readBlob={readTimelineBlob} searchEvents={searchTimelineEvents} historySearchOpen={historySearchOpen} onHistorySearchClose={() => setHistorySearchOpen(false)}
+          delegation={delegationTimeline?.ownerConversationId === (selectedTimelinePage?.conversationId ?? projection.conversationId) ? delegationTimeline : undefined}
           onFirstVisible={api?.timing ? (taskId, itemId, stamp) => {
             const owner = timedSubmissions.current.get(taskId)
             if (!owner) return
             timedSubmissions.current.delete(taskId)
             void api.timing!({ ...owner, submissionId: taskId, stage: 'renderer.first-visible', stamp, itemId }).catch(() => undefined)
           } : undefined} />
-        {api && active && <ExecutionDelegationChildren key={`${active.workspaceId}:${active.conversationId}`} api={api} workspaceId={active.workspaceId} conversationId={active.conversationId}
-          interaction={delegationInteractions[`${active.workspaceId}:${active.conversationId}`] ?? emptyDelegationInteraction}
-          onInteraction={update => { const key = `${active.workspaceId}:${active.conversationId}`; setDelegationInteractions(values => ({ ...values, [key]: update(values[key] ?? emptyDelegationInteraction) })) }} />}
         </>}
         {reviewRunId && active?.runIndex.builtinRunIds.includes(reviewRunId) && reviewLoader && reviewRollback && <section aria-label="会话变更审阅">
           <header><strong>审阅任务变更</strong>
@@ -1954,11 +1997,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
                       {group.options.length === 0 && <p>{!available ? '该连接当前不可用。'
                         : key && !modelCatalogs[key] && !modelCatalogErrors[key] ? '正在读取模型目录…' : '暂无匹配的模型。'}</p>}
                       {key && modelCatalogErrors[key] && <div className="execution-assistant__catalog-error"><p>{modelCatalogErrors[key]}</p>
-                        <button type="button" onClick={() => {
-                          catalogRequested.current.delete(key)
-                          setModelCatalogErrors(current => { const next = { ...current }; delete next[key]; return next })
-                          setModelCatalogs(current => { const next = { ...current }; delete next[key]; return next })
-                        }}>重试目录</button></div>}
+                        <button type="button" onClick={() => { if (group.entry) refreshModelCatalog(group.entry) }}>重试目录</button></div>}
                     </div>
                   })}
                   {matchingModelGroups.length === 0 && <p>{query ? '没有匹配的模型或连接。' : '还没有连接。可以接入 API 或登录 ChatGPT。'}</p>}
@@ -2013,7 +2052,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
       </footer>
     </div>
     <ExecutionSettingsPanel open={settingsOpen} entry={settingsEntry} onClose={() => setSettingsOpen(false)} api={settingsAPI}
-      onSaved={value => setSettings(value)} />
+      onSaved={setSettings} />
     <ConfirmDialog open={pendingRestore !== null} title="输入框已有另一份草稿" message="恢复这条消息会替换当前文字、附件和引用。可以先保留当前输入，原消息仍在历史中。"
       confirmLabel="替换为这条消息" cancelLabel="保留当前输入"
       details={pendingRestore && <pre className="execution-assistant__restore-preview">{pendingRestore.text || `附件 ${pendingRestore.attachments.length} 个`}</pre>}

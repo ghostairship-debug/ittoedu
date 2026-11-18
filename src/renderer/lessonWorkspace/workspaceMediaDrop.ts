@@ -6,7 +6,8 @@ import { readWorkspaceMediaDrag } from './workspaceMediaDrag'
 
 export type WorkspaceMediaPlacement =
   | { surface: 'slide' | 'spatial'; x: number; y: number }
-  | { surface: 'flow'; afterBlockId: string | null; container?: ComponentContainer; index?: number }
+  | { surface: 'flow'; destination: 'paper'; x: number; y: number }
+  | { surface: 'flow'; destination?: 'document'; afterBlockId: string | null; container?: ComponentContainer; index?: number }
 
 export interface WorkspaceMediaDropTarget {
   captured: CapturedCourseTarget

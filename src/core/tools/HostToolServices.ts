@@ -35,6 +35,8 @@ import { builtInWorkAssetMetadata, loadBuiltInWorkAsset } from '../components/li
 import { fileResourceMime } from '../../shared/document/fileResourceMime'
 import type { AcpDelegationIntent } from '../../shared/workbench/delegation'
 import type { AcpWorkerExecutor } from '../../shared/workbench/acp'
+import type { WorkflowProductContract } from '../../shared/workbench/workflow'
+import { validateWorkflowProduct, workflowProductFormat } from './WorkflowIntent'
 
 /** Main supplies real services. Neither their implementations nor credentials enter core. */
 export interface HostToolServices {
@@ -61,9 +63,9 @@ export interface HostToolServices {
   artifacts?: {
     /** Named job files default to this run's internal assembly; explicit destinations bypass it. */
     assemblyDestination?(input: { grant: ToolRunGrant; job: string; name: string }): Promise<string> | string
-    preflight?(input: { grant: ToolRunGrant; destination: string }): Promise<{ path: string; parent: string; outsideWorkspace: boolean; approvalRequired: boolean }>
+    preflight?(input: { grant: ToolRunGrant; destination: string; prepareParent?: boolean }): Promise<{ path: string; parent: string; outsideWorkspace: boolean; approvalRequired: boolean }>
     lookup(runId: string, operationId: string): Promise<unknown | null>
-    save(input: { grant: ToolRunGrant; operationId: string; source: HostArtifactResolvedSource; bytes: Uint8Array;
+    save(input: { grant: ToolRunGrant; operationId: string; source: HostArtifactResolvedSource; bytes: Uint8Array; prepareParent?: boolean;
       approvedPaths?: readonly string[]; assertActive(): void }): Promise<unknown>
   }
   computeInputs?: { freeze(runId: string, sources: readonly string[]): Promise<ComputeJobInput['inputs']> }
@@ -385,31 +387,46 @@ export class HostToolCoordinator {
     if (!this.services.materials) throw new Error('材料读取服务尚未接入')
     await this.services.materials.admit(runId, sourceIds)
   }
-  async saveArtifact(runId: string, operationId: string, _requestDigest: string, input: HostArtifactSaveInput): Promise<ToolResult> {
+  async saveArtifact(runId: string, operationId: string, _requestDigest: string, input: HostArtifactSaveInput,
+    product?: WorkflowProductContract): Promise<ToolResult> {
     const run = this.writableRun(runId), service = this.services.artifacts
     if (!service) return this.serviceUnavailable('成果文件保存服务尚未接入')
     const previous = await service.lookup(runId, operationId)
     if (previous) return { kind: 'read', data: previous }
-    const resolved = resolveArtifactSource(await this.artifactSaveInput(runId, input))
+    const resolved = resolveArtifactSource(await this.artifactSaveInput(runId, input, Boolean(product)))
+    if (product && (resolved.kind !== 'delegation' || resolved.name !== product.file
+      || resolved.destination.replace(/\\/g, '/') !== product.file))
+      throw new ToolError('workflow-product-contract', '正式发布必须使用原作业声明的文件及目标路径')
     const source = resolved.kind === 'media-resource' ? await this.readMediaSource(runId, resolved.resource)
       : resolved.kind === 'image' ? await this.readGeneratedImageReference(runId, input.source)
       : resolved.kind === 'image-resource' ? await this.readImageReference(runId, resolved.resource)
       : resolved.kind === 'compute' ? await this.readComputeArtifact(runId, resolved.job, resolved.name)
         : await this.readDelegationArtifact(runId, resolved.job, resolved.name)
     if (!source) throw new Error('图片资源引用无效')
+    const format = product && workflowProductFormat(product)
+    if (product && format) {
+      let text: string
+      try { text = new TextDecoder('utf-8', { fatal: true }).decode(source.bytes) }
+      catch { throw new ToolError('workflow-product-contract', '声明的文本成果不是有效 UTF-8，原成果保留') }
+      if (text.includes('\0')) throw new ToolError('workflow-product-contract', '声明的文本成果含有 NUL，原成果保留')
+      validateWorkflowProduct({ ...product, format }, text)
+    }
     return { kind: 'read', data: await service.save({ grant: run.grant, operationId, source: resolved, bytes: source.bytes,
+      ...(product ? { prepareParent: true } : {}),
       approvedPaths: this.approvedPaths.get(operationId)?.paths, assertActive: () => { this.writableRun(runId) } }) }
   }
-  async preflightArtifactSave(runId: string, input: HostArtifactSaveInput) {
+  async preflightArtifactSave(runId: string, input: HostArtifactSaveInput, prepareParent = false) {
     const run = this.writableRun(runId)
     if (!this.services.artifacts?.preflight) throw new Error('成果文件保存服务尚未接入路径预检')
-    const resolved = await this.artifactSaveInput(runId, input)
-    const result = await this.services.artifacts.preflight({ grant: run.grant, destination: resolved.destination })
+    const resolved = await this.artifactSaveInput(runId, input, prepareParent)
+    const result = await this.services.artifacts.preflight({ grant: run.grant, destination: resolved.destination,
+      ...(prepareParent ? { prepareParent } : {}) })
     this.writableRun(runId)
     return result
   }
-  private async artifactSaveInput(runId: string, input: HostArtifactSaveInput): Promise<Required<HostArtifactSaveInput>> {
-    if (input.destination !== undefined) return { source: input.source, destination: input.destination }
+  private async artifactSaveInput(runId: string, input: HostArtifactSaveInput, normalizeRelative = false): Promise<Required<HostArtifactSaveInput>> {
+    if (input.destination !== undefined) return { source: input.source,
+      destination: normalizeRelative ? input.destination.replace(/\\/g, '/') : input.destination }
     const run = this.writableRun(runId), reference = resolveJobArtifactSource(input.source)
     if (!reference) throw new Error('图片和媒体交付需要明确 destination；只有具名计算或委派文件可以默认内部装配')
     if (!this.services.artifacts?.assemblyDestination) throw new Error('当前运行没有内部装配目录，请明确 destination')
@@ -445,6 +462,14 @@ export class HostToolCoordinator {
   viewActionIdentity(runId: string) {
     this.serviceRun(runId)
     return this.services.observations?.actionIdentity?.(runId) ?? null
+  }
+  runViewCheck(runId: string, operationId: string, work: () => Promise<ToolResult>): Promise<ToolResult> {
+    this.serviceRun(runId)
+    const cached = this.results.get(operationId)
+    if (cached) return cached.promise.then(result => structuredClone(result))
+    const promise = work()
+    this.rememberResult(runId, operationId, 'view.check', promise)
+    return promise.then(result => structuredClone(result))
   }
   async executeViewAction(runId: string, operationId: string, name: ViewActionToolName, raw: unknown): Promise<ToolResult> {
     const run = this.serviceRun(runId)

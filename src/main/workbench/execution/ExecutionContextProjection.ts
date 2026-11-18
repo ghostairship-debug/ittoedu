@@ -155,9 +155,14 @@ export function projectCurrentToolResult(tool: ProgrammaticJournalEntry, records
       ? projectContentApplyNavigation(tool.result, sourceId) : tool.call.name === 'tools.load'
         ? projectToolCatalogResult(tool, records, sourceId)! : tool.result, { sourceId })
   if (projected.kind === 'read' && projected.data && typeof projected.data === 'object'
-    && (isViewObservationTool(tool.call.name) || isHtmlActionTool(tool.call.name)))
-    projected = { ...projected, data: { ...projected.data, fullObservationSource: { sourceId,
-      notice: '按来源用 context.read 回读同次完整观察；imageIndexes 显式取回同次原图。历史图和句柄不代表当前活动页。' } } }
+    && (isViewObservationTool(tool.call.name) || isHtmlActionTool(tool.call.name))) {
+    const data = projected.data as { actionReceipt?: import('../../../shared/workbench/toolPorts').ActionReceiptFacts }
+    const action = data.actionReceipt
+    const actionNotice = action?.application === 'applied' && action.observation === 'complete' && action.goal === 'unverified'
+      ? '动作已应用，回执包含动作后的观察。请用本次结构与可用画面判断实际目标；只有缺少具体证据或状态随后变化时才补观察。' : ''
+    projected = { ...projected, data: { ...data, fullObservationSource: { sourceId,
+      notice: actionNotice + '按来源用 context.read 回读同次完整观察；imageIndexes 显式取回同次原图。历史图和句柄不代表当前活动页。' } } }
+  }
   return projected
 }
 
@@ -207,7 +212,7 @@ export function projectFinalDeliveryContext(runId: string, messages: readonly Mo
 // history retains the previous opaque spelling; recognize it here without
 // renaming calls or making old/approximate aliases executable.
 const receiptWireNames = new Map(['project.apply', 'project.save', 'file.save', 'document.export', 'task.delivery', 'task.note',
-  'view.observe', 'view.navigate', 'view.click', 'view.input',
+  'view.observe', 'view.navigate', 'view.click', 'view.input', 'view.check',
   'job.status', 'job.wait', 'job.cancel', 'delegate.agent', 'delegate.resume', 'delegate.readonly', 'delegate.start', 'local.run',
   ...htmlActionToolCatalog.map(tool => tool.name)].flatMap(name => [
   [modelToolWireName(name), name],
@@ -408,7 +413,7 @@ export function projectExecutionContext(runId: string, messages: readonly ModelC
     }
     // The observation owner has already retired only superseded structure and
     // kept unique feedback/diagnostics. A generic excerpt must not undo it.
-    if (/^(?:html|view)\.(?:observe|navigate|click|input)$/.test(messageTools.get(index) ?? '')) return message
+    if (/^(?:html|view)\.(?:observe|navigate|click|input|check)$/.test(messageTools.get(index) ?? '')) return message
     // Do not let bounded/generic excerpts alter the current function-call chain.
     if (index >= protectedStart && message.role === 'tool') return message
     if (index < recentStart && message.role === 'tool' && typeof message.content === 'string' && message.content.length > archiveThreshold) {

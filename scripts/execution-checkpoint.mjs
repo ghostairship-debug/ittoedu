@@ -298,19 +298,20 @@ try {
     const state = await update(state => mergeGoals(state, json(path.resolve(root, input)), root))
     console.log(JSON.stringify(goalSummary(state)))
   } else if (command === 'goal-audit') {
-    console.log(JSON.stringify(validateGoals(readState(), root)))
+    console.log(JSON.stringify(validateGoals(readState(), root, { auditHistory: true })))
   } else if (command === 'closeout') {
     if (!['stage', 'product'].includes(input)) throw new Error('closeout needs stage or product')
+    let checked
     const state = await update(state => {
       if (Object.values(state.runs).some(r => ['starting', 'running', 'orphaned'].includes(r.status))) throw new Error('Cannot close a stage with an unresolved process.')
       if (!state.goals) throw new Error('Seed confirmed goals before closeout.')
-      const checked = validateGoals(state, root)
+      checked = validateGoals(state, root, { auditHistory: true })
       if (input === 'product' && !checked.productComplete) throw new Error('Product goals remain incomplete: ' + checked.incompleteGoalIds.join(', '))
       state.lastCloseout = { at: now(), mode: input, incompleteGoalIds: checked.incompleteGoalIds }
       state.workspace = workspace()
       return state
     })
-    console.log(JSON.stringify({ closeout: state.lastCloseout, ...goalSummary(state) }))
+    console.log(JSON.stringify({ closeout: state.lastCloseout, ...checked }))
   } else if (command === 'run') await run(input)
   else if (command === '_supervise') await supervise(input)
   else if (command === 'resolve-run') console.log(JSON.stringify(summary(await resolveRun(input))))

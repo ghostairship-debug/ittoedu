@@ -3,7 +3,7 @@ import { composeMatrices, frameToSpaceMatrix, invertMatrix, matrixAroundPoint, m
 import type { ComponentEdit } from '../../../../shared/contracts/component-platform/operations'
 import type { ComponentFrame } from '../../../../shared/contracts/component-platform/frame'
 import type { ComponentAuthorGeometry, ComponentAuthorGeometryObservation, ComponentAuthorSpot } from '../../../../shared/contracts/component-platform/runtime'
-import { freeSelectionBounds, freeTargetBounds, type FreeBounds, type FreeObjectTarget } from './targets'
+import { freeSelectionBounds, freeTargetBounds, freeTargetFrame, type FreeBounds, type FreeObjectTarget } from './targets'
 
 export type FreeResizeHandle = 'nw' | 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w'
 export interface FreeSnapGuide { axis: 'x' | 'y'; value: number }
@@ -83,8 +83,8 @@ export class FreeTransformGesture {
     }
     if (start.mode === 'resize' && !start.handle) throw new Error('缺少缩放手柄')
   }
-  update(pointer: GeometryPoint, modifiers: { shift?: boolean; alt?: boolean } = {}): FreeGestureUpdate {
-    const current = transformPoint(this.pointerToSurface, pointer), guides: FreeSnapGuide[] = []
+  update(pointer: GeometryPoint, modifiers: { shift?: boolean; alt?: boolean } = {}, surfaceToPointer?: AffineMatrix): FreeGestureUpdate {
+    const current = transformPoint(surfaceToPointer ? invertMatrix(surfaceToPointer) : this.pointerToSurface, pointer), guides: FreeSnapGuide[] = []
     let surfaceOperation: AffineMatrix
     if (this.start.mode === 'drag') {
       let dx = current.x - this.initial.x, dy = current.y - this.initial.y
@@ -99,7 +99,7 @@ export class FreeTransformGesture {
       }
       surfaceOperation = translationMatrix(dx, dy)
     } else if (this.targets.length === 1) {
-      const target = this.targets[0]!, frame = target.frame
+      const target = this.targets[0]!, frame = freeTargetFrame(target)
       if (this.start.mode === 'resize') {
         const inverse = invertMatrix(frameToSpaceMatrix(frame, target.parentToSurface))
         const factors = resizeFactors(this.start.handle!, frame.width, frame.height, transformPoint(inverse, this.initial), transformPoint(inverse, current), Boolean(modifiers.shift || target.preserveAspectRatio))
@@ -111,14 +111,14 @@ export class FreeTransformGesture {
             transform: [...multiplyMatrices(frame.transform, translationMatrix(factors.anchor.x * (1 - x), factors.anchor.y * (1 - y)))],
           } }], guides }
         }
-        return { edits: [frameEdit(target, multiplyMatrices(frame.transform, matrixAroundPoint(scaleMatrix(factors.x, factors.y), factors.anchor)))], guides }
+        return { edits: [frameEdit(target, composeMatrices(frame.transform, matrixAroundPoint(scaleMatrix(factors.x, factors.y), factors.anchor), invertMatrix(frame.transform), target.frame.transform))], guides }
       }
       const inverse = invertMatrix(target.parentToSurface)
       const center = transformPoint(frame.transform, { x: frame.width / 2, y: frame.height / 2 })
       const a = transformPoint(inverse, this.initial), b = transformPoint(inverse, current)
       let radians = Math.atan2(b.y - center.y, b.x - center.x) - Math.atan2(a.y - center.y, a.x - center.x)
       if (modifiers.shift) radians = Math.round(radians / (Math.PI / 12)) * Math.PI / 12
-      return { edits: [frameEdit(target, multiplyMatrices(matrixAroundPoint(rotationMatrix(radians), center), frame.transform))], guides }
+      return { edits: [frameEdit(target, multiplyMatrices(matrixAroundPoint(rotationMatrix(radians), center), target.frame.transform))], guides }
     } else if (this.start.mode === 'resize') {
       const factors = resizeFactors(this.start.handle!, this.bounds.width, this.bounds.height,
         { x: this.initial.x - this.bounds.left, y: this.initial.y - this.bounds.top },
@@ -189,8 +189,8 @@ export class LocalAuthorTransformGesture {
         parentToSurface: multiplyMatrices(start.rootToSurface, this.observation.parentToInstance),
         parent: { kind: 'surface', surfaceId: 'transient-local-geometry' }, ancestors: [], preserveAspectRatio: start.kind === 'image' }] })
   }
-  update(pointer: GeometryPoint, modifiers: { shift?: boolean; alt?: boolean } = {}) {
-    const update = this.gesture.update(pointer, modifiers), edit = update.edits[0]
+  update(pointer: GeometryPoint, modifiers: { shift?: boolean; alt?: boolean } = {}, surfaceToPointer?: AffineMatrix) {
+    const update = this.gesture.update(pointer, modifiers, surfaceToPointer), edit = update.edits[0]
     if (edit.type !== 'frame.set' || !edit.frame) throw new Error('内部手势没有返回局部几何')
     return { frame: edit.frame, geometry: authorSpotGeometryFromFrame(this.observation, edit.frame, this.mode, this.kind), guides: update.guides }
   }

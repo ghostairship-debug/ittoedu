@@ -38,8 +38,11 @@ export default { document: 'web', mount({ root }) {
   button.addEventListener('click',click);clearButton.addEventListener('click',clear);text.addEventListener('input',input);range.addEventListener('input',slide);paint();
   return { update() {}, dispose() { button.removeEventListener('click',click);clearButton.removeEventListener('click',clear);text.removeEventListener('input',input);range.removeEventListener('input',slide);root.replaceChildren(); } };
 } };` } }
-  project.instances.lab = { id: 'lab', definitionId: 'lab', data: {}, frame: { width: 730, height: 430, transform: [1, 0, 0, 1, 25, 25] } }
-  testContainerInstance(project, 0).childIds = ['lab']
+  project.instances.lab = { id: 'lab', definitionId: 'lab', data: {}, visible: false,
+    frame: { width: 730, height: 430, transform: [1, 0, 0, 1, 25, 25] } }
+  const firstPage = testContainerInstance(project, 0)
+  firstPage.childIds = ['lab']
+  firstPage.container.presentation = { initialStateId: 'title', states: [{ id: 'title', title: 'Title', overrides: { lab: { visible: true } } }] }
   project.definitions.secondMarker = { id: 'secondMarker', role: 'content', implementation: { kind: 'source', language: 'javascript', source: `
 export default { document: 'web', mount({root}) {
   root.innerHTML='<h1>Second page active</h1><span aria-label="Second page paint" style="display:block;width:64px;height:64px;background:#0000ff"></span>';
@@ -57,7 +60,7 @@ export default { document: 'web', mount({root}) {
     async automationContextForDocument() { throw new Error('No HTML preview in fixture') } },
     published, frames, images: new ObservationImageStore(directory) })
   const target = (locationId = 'first') => ({ snapshot, identity: { documentId: snapshot.documentId, epoch: snapshot.epoch, revision: snapshot.revision,
-    projectId: project.id, locationId, stateId: null } })
+    projectId: project.id, locationId } })
   const state = (observation: PublishedActionObservation) => observation.elements.find(element => element.tag === 'output' && element.text.startsWith('State:'))?.text
   const viewport = async (observation: PublishedActionObservation) => {
     const window = BrowserWindow.getAllWindows().find(value => !value.isDestroyed())!
@@ -147,7 +150,7 @@ export default { document: 'web', mount({root}) {
     let stopRejected = false
     try { await actions.observePublished('fixture-run', target()) } catch { stopRejected = true }
     return { source: first.source, first: state(first), clicked: state(clicked), adjusted: state(adjusted), returned: state(returned), reopened: state(reopened),
-      secondLocation: second.identity.locationId, returnedLocation: returned.identity.locationId,
+      initialState: first.identity.stateId, secondLocation: second.identity.locationId, returnedLocation: returned.identity.locationId,
       secondMarkerVisible, firstControlsHidden, secondPaintedBlue, secondColor, surfaceLayout, firstSurfaceOutOfLayout, secondSurfaceInViewport, knownFrameOwners,
       sameWorker, oneWindowForPages, paintedPower7, paintedColor: color, returnedPaintedPower7, returnedColor, resizeFacts,
       firstImage: first.coverage, secondImage: second.coverage, returnedImageSize: returned.coverage,

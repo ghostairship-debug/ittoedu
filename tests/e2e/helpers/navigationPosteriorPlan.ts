@@ -11,8 +11,11 @@ const stepSchema = z.object({
   label: nonempty, target: matchSchema.optional(), action: z.enum(['click', 'fill', 'check', 'uncheck', 'select']).optional(),
   value: z.string().optional(), expectRootIndex: z.number().int().nonnegative().optional(),
   expectText: z.array(nonempty).optional(), expectTarget: matchSchema.optional(),
+  expectValues: z.array(z.object({ target: matchSchema, value: z.string() }).strict()).optional(),
+  expectAttributes: z.array(z.object({ target: matchSchema, name: nonempty, value: z.string() }).strict()).optional(),
+  evidence: z.enum(['navigation', 'over-budget-retains-selection', 'budget-change-retains-selection', 'suggestion-input']).optional(),
 }).strict().refine(step => !step.action || Boolean(step.target), 'An action requires an observed target')
-  .refine(step => Boolean(step.action || step.expectRootIndex !== undefined || step.expectText?.length || step.expectTarget),
+  .refine(step => Boolean(step.action || step.expectRootIndex !== undefined || step.expectText?.length || step.expectTarget || step.expectValues?.length || step.expectAttributes?.length),
     'A step must act or assert an observed result')
 const planSchema = z.object({
   description: nonempty, steps: z.array(stepSchema).min(1), requireFallbackAbsent: z.boolean().optional(),
@@ -20,7 +23,7 @@ const planSchema = z.object({
     requiredVisited: z.array(z.number().int().nonnegative()).min(1).optional(),
     requireReturn: z.boolean().optional(), hostNavigation: projectHostNavigationSchema.optional(),
   }).strict().optional(),
-}).strict().refine(plan => plan.steps.some(step => step.expectRootIndex !== undefined || step.expectText?.length || step.expectTarget),
+}).strict().refine(plan => plan.steps.some(step => step.expectRootIndex !== undefined || step.expectText?.length || step.expectTarget || step.expectValues?.length || step.expectAttributes?.length),
   'A posterior plan requires an observed outcome assertion')
 
 export type NavigationPosteriorMatch = z.infer<typeof matchSchema>

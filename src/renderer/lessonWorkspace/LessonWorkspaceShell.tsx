@@ -44,9 +44,9 @@ export interface LessonWorkspaceShellHandle {
   prepareOfficeFiles(paths: readonly string[]): Promise<boolean>
   saveActiveDocument(): Promise<'course' | 'document' | 'none'>
   closeAll(): Promise<boolean>
-  preserveAll(mode?: 'save' | 'preserve', documentIds?: readonly string[]): Promise<boolean>
+  preserveAll(mode?: 'save' | 'preserve', documentIds?: readonly string[], canFinalize?: () => boolean): Promise<boolean>
   hasDirtyInputs(documentIds?: readonly string[]): boolean
-  suspendForClose(documentIds?: readonly string[]): void
+  suspendForClose(documentIds?: readonly string[], phase?: 'final' | 'office'): void
   resumeAfterCloseCancelled(documentIds?: readonly string[]): void
   openFile(path: string): Promise<void>
   focusDocument(documentId: string): Promise<void | boolean>

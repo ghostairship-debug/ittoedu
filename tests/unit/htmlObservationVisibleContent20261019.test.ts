@@ -108,6 +108,7 @@ it('clips a wrapping text node and its reported element to the actual visible vi
   expect(state.structure).toEqual(['BCD GHI'])
   expect(state.elements).toHaveLength(1)
   expect(state.elements[0]).toMatchObject({ tag: 'p', label: 'BCD GHI', text: 'BCD GHI', rect: { x: 0, y: 20, width: 60, height: 40 } })
+  expect(state.observationIssues).toEqual([{ kind: 'clipped-text', target: 'BCD GHI' }])
   expect(JSON.stringify(visibleReport(state))).not.toContain('OFFSCREEN_RESULT')
 })
 

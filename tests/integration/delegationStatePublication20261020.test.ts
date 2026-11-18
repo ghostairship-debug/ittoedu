@@ -58,7 +58,10 @@ it('serializes refresh reads with state replacement and republishes the same rec
   await new Promise(resolve => setTimeout(resolve, 20))
   expect(attempts).toHaveLength(0)
   releaseRead.resolve()
-  expect(await refreshed).toEqual([expect.objectContaining({ status: 'ready' })])
+  // An indexed read can return the last committed state while final publication
+  // is queued behind it. The owner wait is the terminal boundary.
+  expect(await refreshed).toEqual([expect.objectContaining({ jobId: 'job' })])
+  expect(await h.service.wait('parent', 'job', 3000)).toMatchObject({ status: 'ready' })
   expect(attempts).toHaveLength(2)
   expect(attempts[1]).toEqual(attempts[0])
   expect(h.run).toHaveBeenCalledOnce()

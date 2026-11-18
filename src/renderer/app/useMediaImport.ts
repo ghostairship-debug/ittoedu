@@ -7,6 +7,7 @@ import type { CapturedCourseTarget } from '../documents/CourseV10DocumentBridge'
 import { createImageAssetImport, createMediaAssetImport, readImageDimensions, readMediaMetadata, type ImportedImageAsset } from '../project/assetManager'
 import { captureCourseInsertionTarget, importCourseMediaLibrary, insertCourseMedia, replaceCourseImageAtTarget,
   importCourseSounds, replaceCourseMediaAtTarget, type ImportedAssetBatchItem, type CourseInsertionOptions } from '../media/commitCourseMediaAuthoring'
+import { fileResourceMime } from '../../shared/document/fileResourceMime'
 
 export interface MediaImportItem extends ImportedAssetBatchItem {}
 export interface MediaImportIssue { readonly name: string; readonly message: string }
@@ -60,6 +61,31 @@ function namedAsset(item: MediaImportItem): MediaImportItem {
   return { ...item, meta: { ...item.meta, path: `assets/${item.meta.id}/${safe}`,
     source: item.meta.source ?? { kind: 'user-material', title: item.meta.filename } } }
 }
+
+function mediaFileKind(mimeType: string): 'image' | 'audio' | 'video' | null {
+  const kind = mimeType.split('/', 1)[0]
+  return kind === 'image' || kind === 'audio' || kind === 'video' ? kind : null
+}
+
+export function hasNativeMediaDrop(data: DataTransfer): boolean {
+  return data.types.includes('Files') && (!data.items.length || Array.from(data.items).some(item =>
+    item.kind === 'file' && (!item.type || item.type === 'application/octet-stream' || mediaFileKind(item.type))))
+}
+
+export async function insertNativeMediaDrop(kernel: EditorStoreKernel, target: CapturedCourseTarget, files: readonly File[], options: CourseInsertionOptions) {
+  const items: MediaImportItem[] = [], issues: string[] = []
+  for (const file of files) {
+    try {
+      const mimeType = mediaFileKind(file.type) ? file.type : fileResourceMime(file.name)
+      const kind = mediaFileKind(mimeType)
+      if (!kind) throw new Error('此文件不是可插入的媒体')
+      items.push(namedAsset(await prepare({ name: file.name, mimeType, bytes: new Uint8Array(await file.arrayBuffer()) }, kind)))
+    } catch (error) { issues.push(`${file.name}：${error instanceof Error ? error.message : String(error)}`) }
+  }
+  if (!items.length) throw new Error(issues.join('\n') || '没有可插入的媒体文件')
+  return { ...await insertCourseMedia(kernel, target, items, options), issues }
+}
+
 export function useMediaImport(ports: MediaImportPorts): MediaImportApi {
   const current = useRef(ports); current.current = ports
   const [batchOperationSummary, setBatchOperationSummary] = useState<{ title: string; summary: string } | null>(null)
@@ -133,7 +159,7 @@ export function useMediaImport(ports: MediaImportPorts): MediaImportApi {
       const items: MediaImportItem[] = []
       for (const file of request.items) items.push(namedAsset(await prepare(file, file.mediaKind)))
       if (!items.length) return { ok: false, reason: '没有可导入的媒体' }
-      const options = request.placement.surface === 'flow'
+      const options = request.placement.surface === 'flow' && request.placement.destination !== 'paper'
         ? { afterInstanceId: request.placement.afterBlockId, container: request.placement.container, index: request.placement.index, destination: 'document' as const }
         : request.placement
       try { await insertCourseMedia(owner.kernel, target, items, options) }

@@ -1,6 +1,6 @@
 import type { WorkflowCondition, WorkflowDefinition, WorkflowJsonValue, WorkflowNode, WorkflowNodeState, WorkflowState } from '../../../shared/workbench/workflow'
 import { taskCapabilitySelectionSchema } from '../../../shared/workbench/taskCapabilities'
-import { workflowProductSchema, workflowWorkerExecutorSchema } from '../../../core/tools/WorkflowIntent'
+import { workflowProductFormat, workflowProductSchema, workflowProductValidatedOnSave, workflowWorkerExecutorSchema } from '../../../core/tools/WorkflowIntent'
 import { workflowArtifactSource } from './workflowArtifacts'
 import { creationHostReferences, validateCreationHostNode } from './creationWorkflow'
 
@@ -273,7 +273,13 @@ export function reviseWorkflow(state: WorkflowState, definition: WorkflowDefinit
   if (!Number.isSafeInteger(state.revision + 1)) fail('revision exceeds safe integer range')
   const next = validateWorkflowDefinition(definition), nextById = new Map(next.nodes.map(node => [node.id, node]))
   if (next.schemaVersion !== state.definition.schemaVersion) fail('cannot change the runtime of an existing workflow')
-  for (const node of state.definition.nodes) if (state.nodes[node.id].status !== 'pending' && !equal(node, nextById.get(node.id))) fail(`cannot rewrite or remove already settled/started node ${node.id}`)
+  for (const node of state.definition.nodes) {
+    const status = state.nodes[node.id].status
+    if (status !== 'pending' && !equal(node, nextById.get(node.id))) fail(`cannot rewrite or remove already settled/started node ${node.id}`)
+    if ((status === 'running' || status === 'succeeded') && node.kind === 'worker' && node.product && workflowProductFormat(node.product)
+      && state.nodes[`${node.id}:save`]?.status !== 'succeeded' && workflowProductValidatedOnSave(state.definition, node)
+      && !workflowProductValidatedOnSave(next, node)) fail(`cannot bypass the pending product validation and publication for ${node.id}`)
+  }
   const nodes: Record<string, WorkflowNodeState> = Object.fromEntries(next.nodes.map(node => [node.id, state.nodes[node.id] ? { ...state.nodes[node.id] } : { status: 'pending' }]))
   return validateWorkflowState({ ...state, definition: next, revision: state.revision + 1, nodes,
     status: state.status === 'completed' && Object.values(nodes).some(node => node.status === 'pending') ? 'running' : state.status })

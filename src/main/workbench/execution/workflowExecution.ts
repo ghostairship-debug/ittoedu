@@ -38,16 +38,22 @@ export function settleWorkflowTool(node: WorkflowNodeState, tool: ExecutionToolR
   const outcome = serviceToolOutcome(tool.call.name, tool.result)
   if (tool.call.name === 'job.wait' && outcome?.status === 'pending') return
   const data = tool.result?.kind === 'read' && tool.result.data && typeof tool.result.data === 'object'
-    ? tool.result.data as { job?: unknown; kind?: unknown; snapshot?: unknown; failure?: unknown } : undefined
+    ? tool.result.data as { job?: unknown; kind?: unknown; snapshot?: unknown; failure?: unknown;
+      check?: { status?: string } } : undefined
   const acceptedJob = outcome?.status === 'pending' && typeof data?.job === 'string' && !!data.job
     && (toolRegistration(tool.call.name)?.effect === 'delegation-job'
       || ['compute.run', 'image.generate', 'image.edit', 'workflow.interaction-review'].includes(tool.call.name))
-  const failed = !tool.result || tool.observationFailure
+  const requiredPlayback = tool.call.name === 'view.check' && (tool.call.input as { purpose?: string } | undefined)?.purpose === 'required'
+  const playbackIncomplete = requiredPlayback && data?.check?.status !== 'passed'
+  const failed = !tool.result || tool.observationFailure || playbackIncomplete
     || toolFailed(tool.call.name, tool.result) && !acceptedJob
   node.status = failed ? 'failed' : 'succeeded'
   node.finishedAt = now
   if (failed) node.error = tool.result?.kind === 'error' ? tool.result.message
-    : tool.observationFailure?.message ?? outcome?.message ?? '节点未取得成功回执；已发生的操作保留，未自动重放。'
+    : tool.observationFailure?.message ?? outcome?.message ?? (playbackIncomplete
+      ? data?.check?.status === 'failed' ? '必要播放检查发现实际缺陷，请核对该步骤原回执。'
+        : '必要播放检查证据不足。请核对起点、控件和预期结果后补查；仅凭此回执不能判断作品缺陷。'
+      : '节点未取得成功回执；已发生的操作保留，未自动重放。')
   if (failed) {
     const owner = ['job.wait', 'job.status', 'job.cancel'].includes(tool.call.name) && data?.kind === 'delegation'
       ? data.snapshot : toolRegistration(tool.call.name)?.effect === 'delegation-job' || tool.call.name === 'workflow.interaction-review' ? data : undefined

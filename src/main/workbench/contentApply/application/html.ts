@@ -4,7 +4,7 @@ import { componentDefinitionBuiltinKey, containerChildIds, type ComponentDefinit
 import { htmlContentTargetIds } from './plan'
 import type { ContentApplyDiagnostic, ContentChangeRequest, ContentObjectDraft, HtmlContentProjection } from './types'
 import { professionalHtmlDraft } from './professionalHtml'
-import { assertProgramNativeDeclarations } from './typedProfessionalHtml'
+import { assertRetainedHtmlNativeDeclarations } from './typedProfessionalHtml'
 import { measuredFragmentBoxStyle, measuredFragmentRootCss, measuredFragmentDocumentCss } from '../../../../components/web/measuredFragmentBox'
 import { HTML_PROGRAM_DEFINITION, WEB_DEFINITION } from '../../../../components/web/data'
 import { retainedMeasurementScopeHtml } from '../measurement/prepareMeasurementDocument'
@@ -116,7 +116,6 @@ export function assemblyContentDraft(assembly: HtmlAssembly, resourceBindings: R
     return definition
   }
   const draft = (object: HtmlAssemblyObject): ContentObjectDraft => {
-    assertProgramNativeDeclarations(object)
     const professionalObject = object.kind === 'group' && !object.sourceRegions.length ? { ...object, decorations: [] } : object
     const professional = object.retainedSource ? undefined : professionalHtmlDraft(professionalObject, options.admittedResourceBindings ?? resourceBindings, options.createFormulaId, assembly.supportCss)
     if (professional?.kind === 'native') {
@@ -174,6 +173,9 @@ export function assemblyContentDraft(assembly: HtmlAssembly, resourceBindings: R
       const closing = content?.kind === 'element' && !VOID.has(content.tagName) ? `</${content.tagName}>` : ''
       html = closing && html.endsWith(closing) ? html.slice(0, -closing.length) + retained + closing : html + retained
     }
+    // Inspect the actual opaque output, including retained scopes and source
+    // regions. A valid native request cannot become an empty custom element.
+    assertRetainedHtmlNativeDeclarations(html, object)
     const sourceCss = assembly.sourceCss
     const supportCss = object.sourcePath.length === 0 && object.kind === 'program'
       ? assembly.source.themeCss
@@ -198,6 +200,7 @@ export function assemblyContentDraft(assembly: HtmlAssembly, resourceBindings: R
     || ['top', 'right', 'bottom', 'left'].some(side => parseFloat(rootStyle[`border-${side}-width`] ?? '0') > 0 && rootStyle[`border-${side}-style`] !== 'none')
     || Number(rootStyle.opacity ?? '1') < 1 || Boolean(Object.keys(assembly.root.pseudoElements).length)
   if (options.flow && assembly.root.kind !== 'program' && (assembly.flowCoupled || complexRootPaint || !options.flowPage && hasColor)) {
+    assertRetainedHtmlNativeDeclarations(assembly.source.html, assembly.root)
     const definition = definitionFor(WEB_DEFINITIONS.find(value => value.id === 'guoling.web')!)
     // One responsive DOM owns the coupled CSS/disclosure layout. Do not turn its
     // descendants into a fixed free-frame stage or stamp used pixel heights into it.

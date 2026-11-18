@@ -1,6 +1,6 @@
 /* M21 shared command menu: right-click menus and "⋯" menus use the same white panel as the quick bar menu. */
 .command-menu { display: grid; min-width: 168px; max-width: 280px; padding: 4px; border: 1px solid #d8dee6; border-radius: 8px; background: #fff; box-shadow: 0 8px 24px rgb(0 0 0 / 18%); color: #17211d; font-size: 12px; }
-.command-menu--context { position: fixed; z-index: 1000; }
+.command-menu--context { position: fixed; z-index: 1000; box-sizing: border-box; max-height: calc(100vh - 8px); overflow-y: auto; }
 .command-menu .command-menu__item { display: grid; grid-template-columns: 1fr auto; align-items: center; column-gap: 12px; padding: 6px 10px; border: 0; border-radius: 5px; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .command-menu .command-menu__item:hover:not([aria-disabled="true"]),
 .command-menu .command-menu__item:focus-visible { background: #edf3fa; outline: none; }

@@ -25,12 +25,17 @@ export type PageActionAutomationContext = HtmlPreviewAutomationContext | Publish
 export const isPublishedActionContext = (context: PageActionAutomationContext): context is PublishedActionAutomationContext =>
   'kind' in context && context.kind === 'published'
 
+interface HtmlActionOptions {
+  signal?: AbortSignal
+  observedTarget?: Pick<ViewObservationIdentity, 'locationId' | 'stateId'>
+}
+
 export interface HtmlActionFramePort {
   frameToken(context: PageActionAutomationContext): Promise<string>
   observe(context: PageActionAutomationContext, frameToken: string, signal?: AbortSignal): Promise<HtmlPageState>
   /** A single invocation owns readiness, DOM sampling and the immediately following pixels. */
   observeAndCapture?(context: PageActionAutomationContext, frameToken: string, signal?: AbortSignal): Promise<{ state: HtmlPageState; capture: HtmlActionCapture }>
-  act(context: PageActionAutomationContext, frameToken: string, input: Extract<HtmlPageOperation, { type: 'click' | 'input' }>, isCurrent?: () => boolean): Promise<HtmlPageActionResult>
+  act(context: PageActionAutomationContext, frameToken: string, input: Extract<HtmlPageOperation, { type: 'click' | 'input' }>, isCurrent?: () => boolean, options?: HtmlActionOptions): Promise<HtmlPageActionResult>
   navigate(context: PageActionAutomationContext, frameToken: string, index: number): Promise<void>
   capture(context: PageActionAutomationContext, frameToken: string, signal?: AbortSignal): Promise<HtmlActionCapture>
   onDiagnostic(context: PageActionAutomationContext, frameToken: string, receive: (diagnostic: HtmlActionDiagnostic) => void): () => void
@@ -84,6 +89,19 @@ export function htmlObservationReadyScript(): string {
       await Promise.all(Array.from(document.images).filter(image=>image.getBoundingClientRect().width>0).map(image=>image.decode().catch(()=>{})));
       await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
     })()]);}finally{clearTimeout(deadline)}
+  })()`
+}
+
+/** Input waits for the Published navigator's active document transition, independently of paint readiness. */
+function publishedInputReadyScript(target?: HtmlActionOptions['observedTarget']): string {
+  return `(async()=> {
+    const player = window.coursePlayer;
+    if (typeof player?.waitForInputReady !== 'function') return 'unavailable';
+    await player.waitForInputReady();
+    const expected = ${JSON.stringify(target ?? null)};
+    if (expected && (player.navigation.read().locationId !== expected.locationId ||
+        (expected.stateId !== undefined && player.navigation.currentStateId() !== expected.stateId))) return 'stale';
+    return 'ready';
   })()`
 }
 
@@ -316,6 +334,8 @@ export class HtmlActionDesktopPort implements HtmlActionFramePort {
       if (sample.state) {
         observed.structure.push(...sample.state.structure)
         observed.diagnostics.push(...sample.state.diagnostics)
+        if (sample.state.observationIssues?.length)
+          (observed.observationIssues ??= []).push(...sample.state.observationIssues)
         observed.elements.push(...sample.elements)
       }
       scope.frames.push(sample.scope)
@@ -331,27 +351,38 @@ export class HtmlActionDesktopPort implements HtmlActionFramePort {
   }
 
   async act(context: PageActionAutomationContext, frameToken: string,
-    input: Extract<HtmlPageOperation, { type: 'click' | 'input' }>, isCurrent = () => true): Promise<HtmlPageActionResult> {
+    input: Extract<HtmlPageOperation, { type: 'click' | 'input' }>, isCurrent = () => true, options: HtmlActionOptions = {}): Promise<HtmlPageActionResult> {
     const { contents, frame } = frameFor(context, frameToken)
+    const blocked = (reason: string): HtmlPageActionResult => ({ applied: false, reason, trustedInputDispatched: false })
+    if (isPublishedActionContext(context)) {
+      const deadline = new ObservationDeadline(options.signal)
+      let ready: unknown
+      try {
+        ready = await deadline.wait('input-ready', () => frame.executeJavaScript(publishedInputReadyScript(options.observedTarget)))
+      } catch { options.signal?.throwIfAborted() }
+      finally { deadline.dispose() }
+      frameFor(context, frameToken)
+      if (ready !== 'ready') return blocked(ready === 'stale' ? 'stale-element' : 'input-not-ready')
+    }
     const descendants = input.frameToken ? await visibleChildFrames(frame) : null
     const entry = input.frameToken ? descendants!.visible.find(child => child.frame.frameToken === input.frameToken && child.frame.processId === input.frameProcessId) : { frame, chain: [] }
-    if (!entry) return { applied: false, reason: 'stale-element' }
+    if (!entry) return blocked('stale-element')
     const prepared = await entry.frame.executeJavaScript(htmlActionScript(input)) as HtmlPageActionResult
-    if (!prepared?.applied || !prepared.rect) return prepared
+    if (!prepared?.applied || !prepared.rect) return { ...prepared, applied: false, trustedInputDispatched: false }
     const rootGeometry = await actionRootGeometry(frame)
-    if (!rootGeometry?.visible) return { applied: false, reason: rootGeometry?.reason ?? 'not-visible' }
+    if (!rootGeometry?.visible) return blocked(rootGeometry?.reason ?? 'not-visible')
     const chain = [...entry.chain, rootGeometry]
     const rect = mapRect(prepared.rect, chain)
-    if (rect.width <= 0 || rect.height <= 0) return { applied: false, reason: 'not-visible' }
+    if (rect.width <= 0 || rect.height <= 0) return blocked('not-visible')
     const point = { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 }
     const localPoint = { ...point }
     for (const geometry of [...chain].reverse()) { localPoint.x = (localPoint.x - geometry.x) / geometry.scaleX; localPoint.y = (localPoint.y - geometry.y) / geometry.scaleY }
     const checked = await entry.frame.executeJavaScript(htmlActionScript({ ...input, point: localPoint })) as HtmlPageActionResult
-    if (!checked?.applied) return checked
+    if (!checked?.applied) return { ...checked, applied: false, trustedInputDispatched: false }
     let currentFrame = entry.frame, currentPoint = localPoint
     while (currentFrame.parent) {
       const geometry = await ownerGeometry(currentFrame, currentPoint)
-      if (!geometry?.visible) return { applied: false, reason: geometry?.reason ?? 'not-visible' }
+      if (!geometry?.visible) return blocked(geometry?.reason ?? 'not-visible')
       currentPoint = { x: geometry.x + currentPoint.x * geometry.scaleX, y: geometry.y + currentPoint.y * geometry.scaleY }
       currentFrame = currentFrame.parent
     }
@@ -427,7 +458,7 @@ export class HtmlActionDesktopPort implements HtmlActionFramePort {
           inputOutcome = { status: 'value-mismatch', requestedValue: input.value, actualValue: actual.value ?? '' }
       }
       frameFor(context, frameToken)
-      return { applied: true, ...(inputOutcome ? { inputOutcome } : {}) }
+      return { applied: true, point: checked.point, rect: checked.rect, trustedInputDispatched: true, ...(inputOutcome ? { inputOutcome } : {}) }
     } finally { if (attachedHere && contents.debugger.isAttached()) contents.debugger.detach() }
   }
 

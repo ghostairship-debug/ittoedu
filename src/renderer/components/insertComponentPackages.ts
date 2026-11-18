@@ -1,5 +1,5 @@
 import type { ComponentLibraryEntry } from '../../shared/contracts/component-platform/library'
-import { containerChildIds, type CourseProjectV10 } from '../../shared/contracts/component-platform/project'
+import { componentSurface, containerChildIds, type CourseProjectV10 } from '../../shared/contracts/component-platform/project'
 import { componentLibraryLocalContainer, extractComponentLibraryEntry, prepareComponentLibraryInsertion, type InsertLibraryOptions, type LibraryDiagnostic } from '../../core/components/library'
 import { applyComponentOperation } from '../../core/drivers/courseV10Operations'
 import type { ComponentEdit } from '../../shared/contracts/component-platform/operations'
@@ -12,6 +12,7 @@ import { importComponentLibraryArchive } from '../../core/components/library/arc
 import { selectCurrentCatalogPackages } from './componentLibraryModel'
 import type { AvailableComponentCatalogPackage } from '../../shared/componentCatalog'
 import { prepareCourseTeacherControllerEdits } from '../../core/course/courseElementInsertion'
+import { courseInsertionFrame } from '../../core/course/courseInsertionGeometry'
 
 import { prepareCourseInsertion, resolveCourseInsertionPlacement, type CourseInsertionOptions } from '../media/commitCourseMediaAuthoring'
 
@@ -48,6 +49,8 @@ export async function insertComponentPackagesAtTarget(kernel: EditorStoreKernel,
     const includeTeacherController = options.includeTeacherController
     options = prepared.options
     const placement = resolveCourseInsertionPlacement(workingTarget, options), owner = placement.container
+    const flowSurface = workingTarget.surfaceId && componentSurface(workingTarget.project, workingTarget.surfaceId)?.kind === 'flow'
+    const flowCarrier = flowSurface && owner.kind !== 'global' ? options.destination : undefined
     let nextIndex = placement.index
     let working: CourseProjectV10 = structuredClone(workingTarget.project)
     const edits: ComponentEdit[] = [...prepared.edits], rootIds: string[] = [], diagnostics: LibraryDiagnostic[] = []
@@ -61,7 +64,13 @@ export async function insertComponentPackagesAtTarget(kernel: EditorStoreKernel,
       const roots = new Set(insertion.rootIds)
       const inserted = insertion.command.edits.find(edit => edit.type === 'instance.insert')
       const insertsRoots = insertion.command.edits.some(edit => edit.type === 'instance.insert' && edit.container.kind === 'project')
-      if (!insertsRoots && inserted?.type === 'instance.insert') {
+      if (!insertsRoots && inserted?.type === 'instance.insert' && inserted.container.kind !== 'global') {
+        const usesBackground = entry.usage?.kind === 'background'
+        inserted.instances = inserted.instances.map(instance => {
+          if (!inserted.rootIds?.includes(instance.id) || usesBackground || !flowCarrier) return instance
+          const { flowPlacement: _placement, ...local } = instance
+          return flowCarrier === 'paper' && !instance.frame ? { ...local, frame: courseInsertionFrame(workingTarget, 320, 180, {}) } : local
+        })
         const frames = inserted.instances.filter(instance => roots.has(instance.id) && instance.frame).map(instance => instance.frame!)
         const originX = frames.length ? Math.min(...frames.map(frame => frame.transform[4])) : 0
         const originY = frames.length ? Math.min(...frames.map(frame => frame.transform[5])) : 0

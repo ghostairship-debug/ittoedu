@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
 import type { ComponentAuthorPointerEventDetail, ComponentAuthorSpot } from '../../../shared/contracts/component-platform/runtime'
-import { componentIsLocked } from '../../../shared/contracts/component-platform/project'
+import { componentDefinitionBuiltinKey, componentIsLocked, isComponentVisibleAtSurface } from '../../../shared/contracts/component-platform/project'
 import { frameContainsPoint, frameCorners, frameToSpaceMatrix, IDENTITY_MATRIX, invertMatrix, multiplyMatrices, transformPoint, type GeometryPoint } from '../../../core/components/geometry'
 import { componentParentMatrix } from '../../../core/drivers/courseV10Operations'
 import { useCourseV10Runtime } from '../../components/CourseV10RuntimeView'
 import { requestComponentAuthorHit, visibleComponentAuthorHit, type VisibleComponentAuthorHit } from '../../components/componentAuthorHit'
-import { authorSpotEdits, authorSpotGeometryEdits, authorSpotImageEdits } from '../../componentPlatform/surfaces/slide/authorSpots'
+import { authorSpotEditCapabilities, authorSpotEdits, authorSpotGeometryEdits, authorSpotImageEdits } from '../../componentPlatform/surfaces/slide/authorSpots'
 import { AuthorSpotTransformGesture, type FreeResizeHandle } from '../../componentPlatform/surfaces/slide/freeTransformGesture'
 import type { FreeObjectTarget } from '../../componentPlatform/surfaces/slide/targets'
 import type { CapturedCourseTarget } from '../../documents/CourseV10DocumentBridge'
@@ -18,6 +18,8 @@ import { AUTHOR_FIELD_ACTION_EVENT, requestImageEdit, requestObjectContextMenu, 
 import { nativeTextClientRect, nativeTextSpotFromElement } from '../../authoring/professionalContentFields'
 import { authorSpotValue } from '../../../core/components/authoring/componentAuthorEdits'
 import type { PlainTextSelectionIntent } from '../CanvasPlainTextEditor'
+import { authorSpotIsWholeNative } from './CanvasEditableOutlines'
+import { freeSurfaceTargets } from '../../componentPlatform/surfaces/slide/targets'
 
 type AuthorPointer = ComponentAuthorPointerEventDetail
 interface NativeFieldObservation { rootInstanceId?: string | null; editingContainerId?: string | null; activeStateId: string | null; contextKey?: string; documentId: string; epoch: string | undefined; spot: ComponentAuthorSpot; activate?: () => boolean; read?: () => ComponentAuthorSpot | undefined }
@@ -31,13 +33,13 @@ interface AuthorDragPointer {
   objectStarted?: boolean; request?: ComponentAuthorPointerEventDetail
 }
 export type ComponentAuthorObjectPointer = ComponentAuthorPointerEventDetail & { released?: boolean }
-type AuthorElementPointer = React.PointerEvent<HTMLElement> & {
+export type AuthorElementPointer = React.PointerEvent<HTMLElement> & {
   released?: boolean; cancelled?: boolean
   finalPointer?: { clientX: number; clientY: number; shiftKey?: boolean; altKey?: boolean }
 }
 
 /** The same registered author field enters the same input owner on every workspace. */
-export function useComponentAuthorInteraction({ root, documentId, surfaceId, enabled, selectImage, report, wholeInstanceEditor = true, contextKey, onObjectPointer, resolveObjectTarget, onObjectDoubleClick, workspaceOwnsObjectSelection = false }: {
+export function useComponentAuthorInteraction({ root, documentId, surfaceId, enabled, selectImage, report, wholeInstanceEditor = true, contextKey, onObjectPointer, resolveObjectTarget, onObjectDoubleClick, workspaceOwnsObjectSelection = false, affordanceHost, affordanceFramedObjects = true }: {
   root: RefObject<HTMLElement | null>; documentId: string; surfaceId: string | null; enabled: boolean
   selectImage?(): Promise<ImportedImageAsset | null>; report(message: string): void
   /** A workspace with the native table/chart owner renders whole-instance drafts there. */
@@ -47,8 +49,11 @@ export function useComponentAuthorInteraction({ root, documentId, surfaceId, ena
   onObjectPointer?(detail: ComponentAuthorObjectPointer, clientPoint: GeometryPoint): void
   resolveObjectTarget?(instanceId: string): string | null
   onObjectDoubleClick?(instanceId: string, clientPoint: GeometryPoint): void
-  /** Free-canvas workspaces decide first-group/second-member selection at pointer release. */
+  /** Free-canvas workspaces own selection and drag for whole objects. */
   workspaceOwnsObjectSelection?: boolean
+  /** An existing positioned paint owner for passive outlines. */
+  affordanceHost?(element: HTMLElement): HTMLElement | null
+  affordanceFramedObjects?: boolean
 }) {
   const runtime = useCourseV10Runtime()
   const bridge = useEditorStore(state => state.courseBridge)
@@ -77,38 +82,90 @@ export function useComponentAuthorInteraction({ root, documentId, surfaceId, ena
   useEffect(() => {
     const owner = root.current
     if (!owner || !enabled) return
-    const layer = owner.ownerDocument.createElement('div')
-    layer.className = 'author-field-affordances'; layer.setAttribute('aria-hidden', 'true'); owner.append(layer)
+    const layers = new Map<HTMLElement, SVGSVGElement>()
     let hovered: { instanceId: string; authorKey?: string } | undefined, scheduled = 0
-    const marks = new Map<string, HTMLDivElement>()
+    const marks = new Map<string, SVGPolygonElement>()
     const draw = () => {
       scheduled = 0
       const outer = owner.getBoundingClientRect(), shown = new Set<string>(), current = latest.current
-      for (const spot of current.runtime.world.authorSpots()) {
-        if (current.resolveObjectTarget && current.resolveObjectTarget(spot.instanceId) !== spot.instanceId) continue
+      const localMatrices = new Map<HTMLElement, ReturnType<typeof flowContentClientMatrix>>()
+      const selection = bridge.read().interactionSelection, registered = current.runtime.world.authorSpots()
+      const objects = new Map((current.surfaceId ? freeSurfaceTargets(current.runtime.project, current.surfaceId) : []).map(target => [target.instanceId, target]))
+      const mark = (element: HTMLElement, id: string, points: readonly GeometryPoint[], kind: string, restricted: boolean, active = false) => {
+        const xs = points.map(point => point.x), ys = points.map(point => point.y)
+        const left = Math.min(...xs), top = Math.min(...ys), right = Math.max(...xs), bottom = Math.max(...ys)
+        if (right <= left || bottom <= top || left >= outer.right || top >= outer.bottom || right <= outer.left || bottom <= outer.top) return
+        const host = affordanceHost ? affordanceHost(element) : owner
+        if (!host || !owner.contains(host)) return
+        if (!localMatrices.has(host)) {
+          const matrix = host === owner ? [1, 0, 0, 1, outer.left, outer.top] as const : flowContentClientMatrix(host)
+          localMatrices.set(host, matrix && invertMatrix(multiplyMatrices(matrix, [1, 0, 0, 1, host.clientLeft, host.clientTop])))
+        }
+        const local = localMatrices.get(host)
+        if (!local) return
+        let layer = layers.get(host)
+        if (!layer) {
+          layer = owner.ownerDocument.createElementNS('http://www.w3.org/2000/svg', 'svg')
+          layer.setAttribute('class', 'author-field-affordances')
+          layer.setAttribute('aria-hidden', 'true')
+          layer.setAttribute('width', '100%'); layer.setAttribute('height', '100%')
+          if (host !== owner) layer.style.overflow = 'visible'
+          host.append(layer); layers.set(host, layer)
+          if (host !== owner) resized?.observe(host)
+        }
+        shown.add(id)
+        let value = marks.get(id)
+        if (!value) { value = owner.ownerDocument.createElementNS('http://www.w3.org/2000/svg', 'polygon'); value.setAttribute('class', 'author-field-affordance'); value.setAttribute('fill', 'none'); value.setAttribute('vector-effect', 'non-scaling-stroke'); marks.set(id, value) }
+        if (value.parentNode !== layer) layer.append(value)
+        value.dataset.hovered = String(active); value.dataset.authorAffordance = kind; value.dataset.restricted = String(restricted)
+        value.setAttribute('points', points.map(point => { const { x, y } = transformPoint(local, point); return `${x},${y}` }).join(' '))
+      }
+      for (const instance of Object.values(current.runtime.project.instances)) {
+        if (instance.id === current.surfaceId || current.runtime.project.definitions[instance.definitionId]?.role === 'behavior'
+          || !affordanceFramedObjects && instance.frame
+          || !isComponentVisibleAtSurface(instance, current.surfaceId ?? '')) continue
+        if (selection?.kind === 'objects' && selection.instanceIds.includes(instance.id)
+          || selection?.kind === 'author-field' && registered.some(spot => spot.instanceId === instance.id && selectionMatchesSpot(selection, spot) && authorSpotIsWholeNative(current.runtime.project, spot))) continue
+        const element = current.runtime.world.targetElement?.(instance.id), matrix = element && flowContentClientMatrix(element)
+        if (!element || !owner.contains(element) || !matrix || !element.getClientRects().length) continue
+        const bounds = objects.get(instance.id)?.contentBounds
+        const width = bounds?.width ?? element.clientWidth, height = bounds?.height ?? element.clientHeight
+        mark(element, `object:${instance.id}`, frameCorners({ width, height, transform: [1, 0, 0, 1, bounds?.x ?? 0, bounds?.y ?? 0] }, matrix), 'object', componentIsLocked(current.runtime.project, instance.id))
+      }
+      for (const spot of registered) {
+        const capability = authorSpotEditCapabilities(current.runtime.project, spot, current.runtime.resources)
+        if (!capability.content || selectionMatchesSpot(selection, spot) || authorSpotIsWholeNative(current.runtime.project, spot)) continue
         const element = current.runtime.world.contentElement?.(spot.instanceId), matrix = element && flowContentClientMatrix(element)
         if (!element || !owner.contains(element) || !matrix) continue
-        const points = frameCorners(spot.localBounds).map(point => transformPoint(matrix, point)), xs = points.map(point => point.x), ys = points.map(point => point.y)
-        const left = Math.min(...xs), top = Math.min(...ys), width = Math.max(...xs) - left, height = Math.max(...ys) - top
-        if (width <= 0 || height <= 0 || left >= outer.right || top >= outer.bottom || left + width <= outer.left || top + height <= outer.top) continue
-        shown.add(spot.id)
-        let mark = marks.get(spot.id)
-        if (!mark) { mark = owner.ownerDocument.createElement('div'); mark.className = 'author-field-affordance'; layer.append(mark); marks.set(spot.id, mark) }
+        const points = capability.geometry && spot.geometry ? frameCorners(spot.geometry.frame, multiplyMatrices(matrix, spot.geometry.parentToInstance)) : frameCorners(spot.localBounds, matrix)
         const active = hovered?.instanceId === spot.instanceId && hovered.authorKey === spot.authorKey
-        const selected = selectionMatchesSpot(bridge.read().interactionSelection, spot)
-        mark.dataset.hovered = String(active || selected); mark.dataset.selected = String(selected); mark.dataset.authorAffordance = spot.kind
-        Object.assign(mark.style, { left: `${left - outer.left}px`, top: `${top - outer.top}px`, width: `${width}px`, height: `${height}px` })
+        mark(element, `field:${spot.id}`, points, spot.kind, componentIsLocked(current.runtime.project, spot.instanceId), active)
       }
       for (const [id, mark] of marks) if (!shown.has(id)) { mark.remove(); marks.delete(id) }
+      for (const [host, layer] of layers) if (!layer.childElementCount) {
+        if (host !== owner) resized?.unobserve(host)
+        layer.remove(); layers.delete(host)
+      }
     }
     const schedule = () => { if (!scheduled) scheduled = requestAnimationFrame(draw) }
     const hover = (event: Event) => { const value = (event as CustomEvent<{ instanceId: string; authorKey?: string }>).detail; hovered = value; schedule() }
     const leave = () => { hovered = undefined; schedule() }
     const stop = runtime.world.subscribeAuthorSpots(schedule)
     owner.addEventListener('component-author-hover', hover); owner.addEventListener('pointerleave', leave)
+    const resized = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(schedule)
+    const ownOutline = (node: Node) => node instanceof Element && Boolean(node.closest('.author-field-affordances,.canvas-editable-outlines'))
+    const changed = typeof MutationObserver === 'undefined' ? null : new MutationObserver(changes => {
+      if (changes.some(change => !ownOutline(change.target) && (change.type !== 'childList'
+        || [...change.addedNodes, ...change.removedNodes].some(node => !ownOutline(node))))) schedule()
+    })
+    resized?.observe(owner); changed?.observe(owner, { subtree: true, childList: true, attributes: true, attributeFilter: ['style', 'class', 'hidden'] })
     owner.addEventListener('scroll', schedule, true); window.addEventListener('resize', schedule); draw()
-    return () => { stop(); if (scheduled) cancelAnimationFrame(scheduled); layer.remove(); owner.removeEventListener('component-author-hover', hover); owner.removeEventListener('pointerleave', leave); owner.removeEventListener('scroll', schedule, true); window.removeEventListener('resize', schedule) }
-  }, [enabled, root, runtime.world, documentId, surfaceId, contextKey, selection, bridge])
+    return () => {
+      stop(); resized?.disconnect(); changed?.disconnect(); if (scheduled) cancelAnimationFrame(scheduled)
+      for (const layer of layers.values()) layer.remove()
+      owner.removeEventListener('component-author-hover', hover); owner.removeEventListener('pointerleave', leave); owner.removeEventListener('scroll', schedule, true); window.removeEventListener('resize', schedule)
+    }
+  }, [enabled, root, runtime.world, documentId, surfaceId, contextKey, selection, bridge, affordanceHost, affordanceFramedObjects])
   const nativeSpotAtAddress = (instanceId: string, dataPath?: string[]) => {
     if (!dataPath) return undefined
     const currentRuntime = latest.current.runtime
@@ -129,8 +186,10 @@ export function useComponentAuthorInteraction({ root, documentId, surfaceId, ena
     && native.activeStateId === nativeView.activeStateId
     ? native.read ? native.read() : native.spot
     : selection?.kind === 'author-field' ? nativeSpotAtAddress(selection.instanceId, selection.field.dataPath) : undefined
-  const selectedSpot = spots.find(spot => selectionMatchesSpot(selection, spot))
+  const observedSelectedSpot = spots.find(spot => selectionMatchesSpot(selection, spot))
     ?? (nativeSpot && selectionMatchesSpot(selection, nativeSpot) ? nativeSpot : undefined)
+  const selectedCapability = observedSelectedSpot && authorSpotEditCapabilities(runtime.project, observedSelectedSpot, runtime.resources)
+  const selectedSpot = selectedCapability?.content ? selectedCapability.geometry ? observedSelectedSpot : { ...observedSelectedSpot!, geometry: undefined } : undefined
   useEffect(() => {
     const current = bridge.read(), observed = nativeObservation.current
     if (nativeSpot && observed && current.activeDocumentId === documentId && current.snapshot?.epoch === observed.epoch
@@ -141,8 +200,9 @@ export function useComponentAuthorInteraction({ root, documentId, surfaceId, ena
   }, [bridge, documentId, surfaceId, runtime.project, selection])
   const currentSpot = (spot: ComponentAuthorSpot) => {
     const registered = latest.current.runtime.world.authorSpots().find(value => value.instanceId === spot.instanceId
+      && value.mountGeneration === spot.mountGeneration
       && authorFieldIdentity(value.instanceId, value) === authorFieldIdentity(spot.instanceId, spot))
-    if (registered) return registered
+    if (registered || spot.mountGeneration > 0) return registered
     const observed = nativeObservation.current
     if (!observed || authorFieldIdentity(observed.spot.instanceId, observed.spot) !== authorFieldIdentity(spot.instanceId, spot)) {
       const value = nativeSpotAtAddress(spot.instanceId, spot.dataPath)
@@ -152,7 +212,7 @@ export function useComponentAuthorInteraction({ root, documentId, surfaceId, ena
     const value = observed.read ? observed.read() : observed.spot
     return value && authorFieldIdentity(value.instanceId, value) === authorFieldIdentity(spot.instanceId, spot) ? value : undefined
   }
-  const activate = useCallback(async (candidate: ComponentAuthorSpot, edit: boolean, point?: GeometryPoint, caretOffset?: number): Promise<boolean> => {
+  const activate = useCallback(async (candidate: ComponentAuthorSpot, edit: boolean, point?: GeometryPoint, caretOffset?: number, confirmedPaint = false): Promise<boolean> => {
     const owner = latest.current, initial = bridge.read()
     if (!owner.enabled || initial.activeDocumentId !== owner.documentId || edit && componentIsLocked(owner.runtime.project, candidate.instanceId)) return false
     const ticket = ++intent.current, epoch = initial.snapshot?.epoch, rootId = initial.rootInstanceId, containerId = initial.editingContainerId
@@ -164,7 +224,7 @@ export function useComponentAuthorInteraction({ root, documentId, surfaceId, ena
         && interactionSelectionIdentity(current.interactionSelection) === interactionSelectionIdentity(initial.interactionSelection)
     }
     try {
-      if (point && (await visibleComponentAuthorHit(root.current, point, id => owner.runtime.world.contentElement?.(id)))?.instanceId !== candidate.instanceId) return false
+      if (point && !confirmedPaint && (await visibleComponentAuthorHit(root.current, point, id => owner.runtime.world.contentElement?.(id)))?.instanceId !== candidate.instanceId) return false
       if (!sameContext()) return false
       const state = useEditorStore.getState(), previous = state.slideContentEdit
       if (previous) {
@@ -273,7 +333,7 @@ export function useComponentAuthorInteraction({ root, documentId, surfaceId, ena
     authorPointer.current = null; setTransformPreview(null)
     const owner = latest.current, spot = pointer.gesture.spot
     try {
-      if (!pointerIsCurrent(pointer) || !pointer.moved) return
+      if (!pointerIsCurrent(pointer) || !pointer.moved || !currentSpot(spot)) return
       const { geometry } = pointer.gesture.update(point, point)
       if (!Object.keys(geometry).length) return
       const captured = pointer.captured!, current = bridge.captureOwnedTarget(captured.documentId)
@@ -283,16 +343,17 @@ export function useComponentAuthorInteraction({ root, documentId, surfaceId, ena
     } catch (error) { owner.report(error instanceof Error ? error.message : String(error)) }
     finally { owner.runtime.previewAuthorSpot?.(spot.id, null) }
   }, [bridge])
-  const prepareAuthorPointer = useCallback(async (pointer: AuthorDragPointer, candidate: ComponentAuthorSpot) => {
+  const prepareAuthorPointer = useCallback(async (pointer: AuthorDragPointer, candidate: ComponentAuthorSpot, confirmedPaint = true) => {
     if (authorPointer.current !== pointer || pointer.cancelled) return
-    if (!await activate(candidate, false, pointer.start)) {
+    if (!await activate(candidate, false, pointer.start, undefined, confirmedPaint)) {
       if (authorPointer.current === pointer) { authorPointer.current = null; releasePointer(pointer) }
       return
     }
     if (authorPointer.current !== pointer || pointer.cancelled) return
     const spot = currentSpot(candidate), owner = latest.current
     const content = spot && owner.runtime.world.contentElement?.(spot.instanceId), instanceToSurface = content && flowContentClientMatrix(content)
-    if (!spot?.geometry || !instanceToSurface || componentIsLocked(owner.runtime.project, spot.instanceId)) {
+    if (!spot?.geometry || !instanceToSurface || componentIsLocked(owner.runtime.project, spot.instanceId)
+      || !authorSpotEditCapabilities(owner.runtime.project, spot, owner.runtime.resources).geometry) {
       authorPointer.current = null; releasePointer(pointer); return
     }
     pointer.captured = bridge.captureOwnedTarget(owner.documentId); pointer.contextKey = owner.contextKey
@@ -318,7 +379,8 @@ export function useComponentAuthorInteraction({ root, documentId, surfaceId, ena
   const beginTransform = useCallback((event: AuthorElementPointer, mode: 'drag' | 'resize' | 'rotate', handle?: FreeResizeHandle): boolean => {
     const owner = latest.current, current = bridge.read()
     const spot = owner.runtime.world.authorSpots().find(value => selectionMatchesSpot(current.interactionSelection, value))
-    if (!owner.enabled || event.button !== 0 || !spot?.geometry || componentIsLocked(owner.runtime.project, spot.instanceId) || mode === 'resize' && !handle) return false
+    if (!owner.enabled || event.button !== 0 || !spot?.geometry || componentIsLocked(owner.runtime.project, spot.instanceId) || mode === 'resize' && !handle
+      || !authorSpotEditCapabilities(owner.runtime.project, spot, owner.runtime.resources).geometry) return false
     event.preventDefault(); event.stopPropagation()
     const pointer = newElementPointer(event)
     void (async () => {
@@ -370,14 +432,15 @@ export function useComponentAuthorInteraction({ root, documentId, surfaceId, ena
     bridge.selectInstances(owner.documentId, [objectId], owner.surfaceId)
     return true
   }, [bridge])
-  const findSpot = useCallback(async (request: AuthorPointer): Promise<AuthorHit> => {
+  const findSpot = useCallback(async (request: AuthorPointer, confirmed?: VisibleComponentAuthorHit): Promise<AuthorHit> => {
     const owner = latest.current
     const content = owner.runtime.world.contentElement?.(request.instanceId), matrix = content && flowContentClientMatrix(content)
-    if (matrix) {
-      const visible = await visibleComponentAuthorHit(root.current, transformPoint(matrix, request.localPoint), id => owner.runtime.world.contentElement?.(id))
+    if (confirmed || matrix) {
+      const visible = confirmed ?? (matrix && await visibleComponentAuthorHit(root.current, transformPoint(matrix, request.localPoint), id => owner.runtime.world.contentElement?.(id)))
       if (visible?.instanceId !== request.instanceId) return { object: false }
       if (visible.authorKey === null) return { object: true }
-      if (visible.authorKey !== undefined) request = { ...request, authorKey: visible.authorKey ?? undefined }
+      if (request.mountGeneration !== undefined && visible.mountGeneration !== undefined && request.mountGeneration !== visible.mountGeneration) return { object: false }
+      if (visible.authorKey !== undefined) request = { ...request, authorKey: visible.authorKey, mountGeneration: request.mountGeneration ?? visible.mountGeneration }
     }
     const candidates = [...owner.runtime.world.authorSpots()].reverse().filter(spot => spot.instanceId === request.instanceId
       && (request.mountGeneration === undefined || spot.mountGeneration === request.mountGeneration))
@@ -403,34 +466,39 @@ export function useComponentAuthorInteraction({ root, documentId, surfaceId, ena
       return true
     } catch (error) { owner.report(error instanceof Error ? error.message : String(error)); return false }
   }, [activate, bridge])
-  const beginRegisteredSpot = useCallback(async (instanceId: string, localPoint: GeometryPoint, generation?: number, authorKey?: string, caretOffset?: number, edit = false) => {
+  const beginRegisteredSpot = useCallback(async (instanceId: string, localPoint: GeometryPoint, generation?: number, authorKey?: string, caretOffset?: number, edit = false, confirmed?: VisibleComponentAuthorHit) => {
     const owner = latest.current, initial = bridge.read(), ticket = ++intent.current
     if (edit) setRealmSelection(null)
     const host = owner.runtime.world.contentElement?.(instanceId), matrix = host && flowContentClientMatrix(host)
     const clientPoint = matrix ? transformPoint(matrix, localPoint) : undefined
-    const resolvedId = owner.resolveObjectTarget ? owner.resolveObjectTarget(instanceId) : instanceId
+    const resolvedId = edit ? instanceId : owner.resolveObjectTarget ? owner.resolveObjectTarget(instanceId) : instanceId
     if (!resolvedId) return false
-    const hit: AuthorHit = resolvedId === instanceId ? await findSpot({ instanceId, localPoint, mountGeneration: generation, authorKey }) : { object: true }
+    const hit: AuthorHit = resolvedId === instanceId ? await findSpot({ instanceId, localPoint, mountGeneration: generation, authorKey }, confirmed) : { object: true }
     const current = bridge.read()
     if (ticket !== intent.current || !latest.current.enabled || latest.current.contextKey !== owner.contextKey || current.activeDocumentId !== owner.documentId
       || current.snapshot?.epoch !== initial.snapshot?.epoch || current.surfaceId !== owner.surfaceId
       || current.rootInstanceId !== initial.rootInstanceId || current.editingContainerId !== initial.editingContainerId
       || current.activeStateId !== initial.activeStateId
       || interactionSelectionIdentity(current.interactionSelection) !== interactionSelectionIdentity(initial.interactionSelection)) return true
-    const objectId = owner.resolveObjectTarget ? owner.resolveObjectTarget(instanceId) : instanceId
+    const objectId = edit ? instanceId : owner.resolveObjectTarget ? owner.resolveObjectTarget(instanceId) : instanceId
     if (!objectId) return false
+    const instance = owner.runtime.project.instances[instanceId]
+    if (edit && clientPoint && owner.onObjectDoubleClick && instance
+      && ['guoling.table', 'guoling.chart'].includes(componentDefinitionBuiltinKey(owner.runtime.project.definitions[instance.definitionId]) ?? '')) {
+      owner.onObjectDoubleClick(instanceId, clientPoint)
+      return true
+    }
     if (objectId !== instanceId || hit.object) {
       const accepted = await selectPaintedObject(instanceId, initial, ticket)
       if (accepted && edit && clientPoint) latest.current.onObjectDoubleClick?.(instanceId, clientPoint)
       return accepted
     }
-    if (edit && hit.spot?.kind === 'image') return activate(hit.spot, true, clientPoint)
-    return hit.spot ? activate(hit.spot, edit, clientPoint, caretOffset) : false
+    return hit.spot ? activate(hit.spot, edit, clientPoint, caretOffset, true) : false
   }, [activate, findSpot, bridge, replace, selectPaintedObject])
   const nudge = useCallback(async (spot: ComponentAuthorSpot, dx: number, dy: number) => {
     const owner = latest.current
     if (componentIsLocked(owner.runtime.project, spot.instanceId)) { owner.report('当前对象已锁定，不能移动。'); return }
-    if (!spot.geometry) { owner.report('当前内部字段没有独立作者位置，不能移动。'); return }
+    if (!authorSpotEditCapabilities(owner.runtime.project, spot, owner.runtime.resources).geometry) { owner.report('当前内部字段没有独立作者位置，不能移动。'); return }
     if (!Number.isFinite(dx) || !Number.isFinite(dy) || dx === 0 && dy === 0) return
     if (!await activate(spot, false)) return
     try {
@@ -548,7 +616,7 @@ export function useComponentAuthorInteraction({ root, documentId, surfaceId, ena
   const elementField = (event: React.MouseEvent<HTMLElement>, visible?: VisibleComponentAuthorHit) => {
     const owner = latest.current, target = event.target instanceof Element ? event.target : null
     if (!owner.enabled || !target || target.closest('[data-component-professional-editor],.selection-quick-bar,.text-edit-toolbar')) return undefined
-    if (target.closest('[contenteditable]')?.getAttribute('contenteditable') === 'true') return undefined
+    if (!visible?.authorKey && target.closest('[contenteditable]')?.getAttribute('contenteditable') === 'true') return undefined
     const id = visible?.instanceId ?? target.closest<HTMLElement>('[data-component-instance]')?.dataset.componentInstance
     if (!id || visible?.authorKey === null) return undefined
     const instance = owner.runtime.project.instances[id]
@@ -600,14 +668,17 @@ export function useComponentAuthorInteraction({ root, documentId, surfaceId, ena
     const pointer = newElementPointer(event), initial = bridge.read(), ticket = ++intent.current
     if (native) {
       observeNativeElement(field)
-      void prepareAuthorPointer(pointer, native)
-    } else void findSpot({ instanceId: id, localPoint, authorKey: visible?.authorKey ?? undefined }).then(async hit => {
+      void prepareAuthorPointer(pointer, native, false)
+    } else void findSpot({ instanceId: id, localPoint, authorKey: visible?.authorKey ?? undefined }, visible).then(async hit => {
       const current = bridge.read()
       if (authorPointer.current !== pointer || pointer.cancelled || ticket !== intent.current
         || current.activeDocumentId !== owner.documentId || current.snapshot?.epoch !== initial.snapshot?.epoch
         || current.rootInstanceId !== initial.rootInstanceId || current.editingContainerId !== initial.editingContainerId
         || current.activeStateId !== initial.activeStateId || current.surfaceId !== owner.surfaceId
-        || interactionSelectionIdentity(current.interactionSelection) !== interactionSelectionIdentity(initial.interactionSelection)) return
+        || interactionSelectionIdentity(current.interactionSelection) !== interactionSelectionIdentity(initial.interactionSelection)) {
+        if (authorPointer.current === pointer) { authorPointer.current = null; releasePointer(pointer) }
+        return
+      }
       if (hit.spot) await prepareAuthorPointer(pointer, hit.spot)
       else { if (hit.object) await selectPaintedObject(id, initial, ticket); if (authorPointer.current === pointer) authorPointer.current = null; releasePointer(pointer) }
     }).catch(error => { if (authorPointer.current === pointer) cancelAuthorPointer(); owner.report(error instanceof Error ? error.message : String(error)) })
@@ -621,11 +692,11 @@ export function useComponentAuthorInteraction({ root, documentId, surfaceId, ena
     const objectId = field.owner.resolveObjectTarget ? field.owner.resolveObjectTarget(field.id) : field.id
     if (!objectId) return true
     if (objectId !== field.id) {
-      void beginRegisteredSpot(field.id, field.localPoint, undefined, visible?.authorKey ?? undefined, undefined, true)
+      void beginRegisteredSpot(field.id, field.localPoint, undefined, visible?.authorKey ?? undefined, undefined, true, visible)
       return true
     }
     if (field.native) { observeNativeElement(field); void activate(field.native, true, field.point) }
-    else void beginRegisteredSpot(field.id, field.localPoint, undefined, visible?.authorKey ?? undefined, undefined, true)
+    else void beginRegisteredSpot(field.id, field.localPoint, undefined, visible?.authorKey ?? undefined, undefined, true, visible)
     return true
   }, [activate, beginRegisteredSpot, cancelAuthorPointer])
   const selectedContent = selectedSpot && runtime.world.contentElement?.(selectedSpot.instanceId)
@@ -702,6 +773,7 @@ export function useComponentAuthorInteraction({ root, documentId, surfaceId, ena
     selectionIntent={realmSelection?.instanceId === ownedDraft.instanceId && realmSelection.authorKey === ownedDraft.authorSpot?.authorKey ? realmSelection.value : undefined}
     target={() => ownedDraft.authorSpot ? runtime.world.contentElement?.(ownedDraft.instanceId) : runtime.world.targetElement?.(ownedDraft.instanceId)}
     update={(...args) => state().updateSlideDataDraft(...args)} updateSpot={(...args) => state().updateSlideSpotDraft(...args)}
+    setComposing={active => state().setSlideTextEditComposing(active)}
     commit={() => state().commitSlideContentEdit()} commitInput={() => state().commitSlideContentInput()}
     cancel={() => state().cancelTextEdit()} preserve={() => state().retainTextEdit()} undo={async () => { await state().undo() }} redo={async () => { await state().redo() }} report={report} clientPoint={caret.current} caretOffset={caretOffset} /> : null
   return { selectedSpot, authorBounds, authorTarget, activate, replace, beginNative, beginTransform, fieldIsCurrent, selectNativeField,

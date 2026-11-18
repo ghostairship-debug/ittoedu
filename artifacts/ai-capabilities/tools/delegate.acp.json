@@ -11,6 +11,10 @@
         "type": "string"
       },
       "__schema1": {
+        "$ref": "#/$defs/__schema2",
+        "description": "Skill names or name#references/file.md for explicitly selected references read before the task starts."
+      },
+      "__schema2": {
         "items": {
           "maxLength": 200,
           "minLength": 1,
@@ -18,34 +22,34 @@
         },
         "type": "array"
       },
-      "__schema2": {
+      "__schema3": {
         "minLength": 1,
         "type": "string"
       },
-      "__schema3": {
+      "__schema4": {
         "items": {
-          "$ref": "#/$defs/__schema4"
+          "$ref": "#/$defs/__schema5"
         },
         "type": "array"
       },
-      "__schema4": {
+      "__schema5": {
         "minLength": 1,
         "type": "string"
       },
-      "__schema5": {
-        "$ref": "#/$defs/__schema2"
-      },
       "__schema6": {
+        "$ref": "#/$defs/__schema3"
+      },
+      "__schema7": {
         "enum": [
           "current",
           "disk"
         ],
         "type": "string"
       },
-      "__schema7": {
-        "$ref": "#/$defs/__schema2"
-      },
       "__schema8": {
+        "$ref": "#/$defs/__schema3"
+      },
+      "__schema9": {
         "additionalProperties": false,
         "properties": {
           "agentId": {
@@ -73,14 +77,14 @@
             "type": "object"
           },
           "effort": {
-            "$ref": "#/$defs/__schema4"
+            "$ref": "#/$defs/__schema5"
           },
           "kind": {
             "const": "acp",
             "type": "string"
           },
           "modelId": {
-            "$ref": "#/$defs/__schema4"
+            "$ref": "#/$defs/__schema5"
           }
         },
         "required": [
@@ -103,33 +107,33 @@
             "type": "string"
           },
           "executor": {
-            "$ref": "#/$defs/__schema8"
+            "$ref": "#/$defs/__schema9"
           },
           "goal": {
-            "$ref": "#/$defs/__schema2"
+            "$ref": "#/$defs/__schema3"
           },
           "outputs": {
             "description": "候选工作空间内必须实际保存的相对文件路径，如widget/index.html；不是成果内容描述。",
             "items": {
-              "$ref": "#/$defs/__schema4"
+              "$ref": "#/$defs/__schema5"
             },
             "minItems": 1,
             "type": "array"
           },
           "role": {
-            "$ref": "#/$defs/__schema7"
+            "$ref": "#/$defs/__schema8"
           },
           "sharedBrief": {
-            "$ref": "#/$defs/__schema5"
+            "$ref": "#/$defs/__schema6"
           },
           "skills": {
             "$ref": "#/$defs/__schema1"
           },
           "sources": {
-            "$ref": "#/$defs/__schema3"
+            "$ref": "#/$defs/__schema4"
           },
           "sourceVersion": {
-            "$ref": "#/$defs/__schema6"
+            "$ref": "#/$defs/__schema7"
           }
         },
         "required": [
@@ -151,25 +155,25 @@
             "type": "string"
           },
           "executor": {
-            "$ref": "#/$defs/__schema8"
+            "$ref": "#/$defs/__schema9"
           },
           "goal": {
-            "$ref": "#/$defs/__schema2"
+            "$ref": "#/$defs/__schema3"
           },
           "role": {
-            "$ref": "#/$defs/__schema7"
+            "$ref": "#/$defs/__schema8"
           },
           "sharedBrief": {
-            "$ref": "#/$defs/__schema5"
+            "$ref": "#/$defs/__schema6"
           },
           "skills": {
             "$ref": "#/$defs/__schema1"
           },
           "sources": {
-            "$ref": "#/$defs/__schema3"
+            "$ref": "#/$defs/__schema4"
           },
           "sourceVersion": {
-            "$ref": "#/$defs/__schema6"
+            "$ref": "#/$defs/__schema7"
           }
         },
         "required": [

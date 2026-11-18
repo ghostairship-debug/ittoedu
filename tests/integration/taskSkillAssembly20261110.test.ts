@@ -138,6 +138,30 @@ it('keeps general tasks without explicit Skills and frozen checkers free of prod
   h.release(); await h.engine.wait(parent.runId)
 })
 
+it('gives a file-delivery planner the selected reference in its first request without loading the production root', async () => {
+  const h = await fixture({ holdParent: true }), read = vi.spyOn(h.skills, 'read')
+  const parent = await h.engine.start(h.input('planning-parent'))
+  await h.sending
+  const copyRoot = path.join(h.directory, 'planning-job'); await mkdir(copyRoot)
+  const runner = new NativeTaskRunner({ engine: () => h.engine })
+  const reference = 'references/creation-plan.md'
+  const result = await runner.run({ runId: parent.runId, jobId: 'planner', taskId: 'planner', permission: 'workspace',
+    copyRoot, sources: [], intent: { delivery: 'files', outputs: ['策划.md'], goal: '规划一件新作',
+      skills: [`orchestrate-courseware#${reference}`] } })
+  const child = (await h.engine.read(result.childRunId!))!
+  const methods = skillMessages(h.requests[1]!.messages)
+  expect(methods).toHaveLength(1)
+  const data = skillEntry(methods[0]!).result
+  expect(data).toMatchObject({ kind: 'read', data: { skill: 'orchestrate-courseware', path: reference,
+    content: bundledSkills.files['skills/orchestrate-courseware/references/creation-plan.md'], truncated: false } })
+  if (data.kind !== 'read') throw new Error('Missing planning reference')
+  expect(child.initialPayload!.automaticContext.some(context => context.provenance.id
+    === `task-skill:orchestrate-courseware:${reference}@${data.data.version}`)).toBe(true)
+  expect(read.mock.calls.map(([input]) => input.path)).toEqual([reference])
+  expect(h.requests[1]!.tools!.map(tool => tool.name)).not.toContain('object.insert')
+  h.release(); await h.engine.wait(parent.runId)
+})
+
 it('keeps an unavailable explicit Skill as an attributed error rather than claiming its body was read', async () => {
   const h = await fixture()
   const run = await h.engine.start(h.input('missing', { skills: ['missing-method'] }))

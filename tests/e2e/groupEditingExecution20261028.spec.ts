@@ -49,7 +49,7 @@ async function center(page:Page,id:string) {
    if(rect)for(const ry of [.5,.15,.85])for(const rx of [.5,.15,.85]) {
     const point={x:rect.x+rect.width*rx,y:rect.y+rect.height*ry},stack=document.elementsFromPoint(point.x,point.y)
     if(stack.some(e=>e.closest('.selection-quick-bar,.text-edit-toolbar,[data-handle]')))continue
-    const front=stack.find(e=>!e.closest('[data-slide-authoring-hit-plane],.canvas-authoring-targets,.author-field-affordances,.teacher-controller-overlay,[data-group-context],[data-next-click-target]'))
+    const front=stack.find(e=>!e.closest('[data-slide-authoring-hit-plane],.canvas-authoring-targets,.author-field-affordances,.teacher-controller-overlay,[data-next-click-target]'))
     if(front?.closest('[data-component-instance]')?.getAttribute('data-component-instance')===el.getAttribute('data-component-instance'))return point
    }
   }
@@ -59,9 +59,24 @@ async function center(page:Page,id:string) {
 async function click(page:Page,id:string) {const p=await center(page,id);console.log('REAL_CLICK',id,p,await page.evaluate(point=>document.elementsFromPoint(point.x,point.y).slice(0,5).map(el=>({tag:el.tagName,classes:el.className,id:el.closest('[data-component-instance]')?.getAttribute('data-component-instance'),text:el.textContent?.slice(0,70)})),p));await page.mouse.click(p.x,p.y)}
 async function selected(page:Page,ids:string[]) {await expect(page.getByRole('main',{name:'画布',exact:true})).toHaveAttribute('data-author-selection-ids',JSON.stringify(ids))}
 async function drag(page:Page,id:string,dx:number,dy:number) {const p=await center(page,id);await page.mouse.move(p.x,p.y);await page.mouse.down();await page.keyboard.down('Alt');await page.mouse.move(p.x+dx,p.y+dy,{steps:8});await page.mouse.up();await page.keyboard.up('Alt')}
+async function selectLayer(page:Page,id:string) {
+ const item=page.getByTestId('node-item-'+id)
+ if(!(await item.isVisible()))await page.getByRole('button',{name:'图层',exact:true}).click()
+ await item.locator('.node-name').click()
+ await selected(page,[id])
+}
+async function dragSelectionEdge(page:Page,dx:number,dy:number) {
+ const p=await page.locator('.course-editor-frame:visible polygon[data-handle="move"]').evaluate((edge:SVGPolygonElement)=>{
+  const a=edge.points.getItem(2),b=edge.points.getItem(3),matrix=edge.getScreenCTM()!
+  const point=new DOMPoint(a.x+(b.x-a.x)*.28,a.y+(b.y-a.y)*.28).matrixTransform(matrix)
+  return {x:point.x,y:point.y}
+ })
+ await page.mouse.move(p.x,p.y);await page.mouse.down();await page.keyboard.down('Alt')
+ await page.mouse.move(p.x+dx,p.y+dy,{steps:8});await page.mouse.up();await page.keyboard.up('Alt')
+}
 async function close(app:ElectronApplication) {await app.evaluate(({app})=>app.exit(0)).catch(()=>{});await app.close().catch(()=>{})}
 
-test('market r32 uses real first-group/second-member gestures, ancestor return, Undo and saved cold reopen',async()=>{
+test('market r32 moves a selected group by its edge and a member on direct press, then saves and cold reopens',async()=>{
  test.setTimeout(180_000)
  mkdirSync(out,{recursive:true});const run=mkdtempSync(join(out,'market-ui-')),workspace=join(run,'workspace');mkdirSync(workspace);copyFileSync(original,join(workspace,'market.glx'))
  const originalHash=hash(original),errors:string[]=[]
@@ -69,35 +84,31 @@ test('market r32 uses real first-group/second-member gestures, ancestor return, 
  try {
   const {page,documentId}=current;page.on('pageerror',e=>errors.push(String(e)))
   await page.keyboard.press('Escape');await page.keyboard.press('Escape')
-  await click(page,leaf);await selected(page,[g0])
+  await selectLayer(page,g0)
   await expect(page.getByRole('main',{name:'画布',exact:true})).toHaveAttribute('data-author-group','')
   const before=await snapshot(page,documentId)
-  await drag(page,leaf,26,17)
+  await dragSelectionEdge(page,26,17)
   await expect.poll(async()=>JSON.stringify((await snapshot(page,documentId)).model.project.instances[g0].frame)).not.toBe(JSON.stringify(before.model.project.instances[g0].frame))
   const movedGroup=await snapshot(page,documentId)
   expect(movedGroup.model.project.instances[leaf]).toEqual(before.model.project.instances[leaf])
   expect(movedGroup.model.project.instances[sibling]).toEqual(before.model.project.instances[sibling])
   await page.keyboard.press('Control+z')
   await expect.poll(async()=>JSON.stringify((await snapshot(page,documentId)).model.project.instances[g0].frame)).toBe(JSON.stringify(before.model.project.instances[g0].frame))
-  await click(page,leaf);await selected(page,[leaf])
-  await expect(page.getByRole('main',{name:'画布',exact:true})).toHaveAttribute('data-author-group',g0)
-  await expect(page.locator('[data-group-context="'+g0+'"]')).toBeVisible()
   const memberBefore=await snapshot(page,documentId)
   await drag(page,leaf,31,21)
+  await selected(page,[leaf])
+  await expect(page.getByRole('main',{name:'画布',exact:true})).toHaveAttribute('data-author-group',g0)
   await expect.poll(async()=>JSON.stringify((await snapshot(page,documentId)).model.project.instances[leaf].frame)).not.toBe(JSON.stringify(memberBefore.model.project.instances[leaf].frame))
   const movedMember=await snapshot(page,documentId)
   expect(movedMember.model.project.instances[sibling]).toEqual(memberBefore.model.project.instances[sibling])
   await click(page,sibling);await selected(page,[sibling])
   await expect(page.getByRole('main',{name:'画布',exact:true})).toHaveAttribute('data-author-group',g0)
   await click(page,leaf);await selected(page,[leaf])
-  await page.keyboard.press('Escape');await selected(page,[g2])
-  await page.keyboard.press('Escape');await selected(page,[g1])
   await page.keyboard.press('Escape');await selected(page,[g0])
   await page.keyboard.press('Escape');await selected(page,[])
-  const p=await center(page,leaf);await page.keyboard.down('Control');await page.mouse.click(p.x,p.y);await page.keyboard.up('Control');await selected(page,[leaf])
+  await click(page,leaf);await selected(page,[leaf])
   await page.screenshot({path:join(run,'member-context.png')})
-  await page.keyboard.press('Escape');await selected(page,[g2])
-  await page.keyboard.press('Escape');await selected(page,[g1])
+  await selectLayer(page,g1)
   const beforeStructure=await snapshot(page,documentId),memberIds=beforeStructure.model.project.instances[g1].childIds!
   const corners=(project:typeof beforeStructure.model.project,id:string)=>{const target=freeSurfaceTargets(project,project.rootIds[0]).find(t=>t.instanceId===id)!;return frameCorners(target.frame,target.parentToSurface)}
   const originalCorners=Object.fromEntries(memberIds.map(id=>[id,corners(beforeStructure.model.project,id)]))
@@ -156,7 +167,6 @@ test('transformed nested market groups preserve sibling world geometry through r
  try{
   const {page,documentId}=current;page.on('pageerror',e=>errors.push(String(e)))
   await page.keyboard.press('Escape');await page.keyboard.press('Escape')
-  await click(page,leaf);await selected(page,[g0]);await click(page,leaf);await selected(page,[leaf])
   const before=await snapshot(page,documentId),beforeSibling=corners(before.model.project,sibling),beforeLeaf=corners(before.model.project,leaf)
   const target=freeSurfaceTargets(before.model.project,before.model.project.rootIds[0]).find(t=>t.instanceId===leaf)!
   const localCorners=frameCorners(target.frame),dx=-Math.min(...localCorners.map(p=>p.x))-48,dy=-Math.min(...localCorners.map(p=>p.y))-28
@@ -166,6 +176,7 @@ test('transformed nested market groups preserve sibling world geometry through r
   const hit=await center(page,leaf),start={x:Math.round(hit.x),y:Math.round(hit.y)},end={x:Math.round(hit.x+desiredSurfaceDelta.x*scale),y:Math.round(hit.y+desiredSurfaceDelta.y*scale)}
   await page.screenshot({path:join(run,'before-boundary-drag.png')})
   await page.mouse.move(start.x,start.y);await page.mouse.down();await page.keyboard.down('Alt');await page.mouse.move(end.x,end.y,{steps:12});await page.mouse.up();await page.keyboard.up('Alt')
+  await selected(page,[leaf])
   await expect.poll(async()=>JSON.stringify((await snapshot(page,documentId)).model.project.instances[leaf].frame)).not.toBe(JSON.stringify(before.model.project.instances[leaf].frame))
   const changed=await snapshot(page,documentId),afterLeaf=corners(changed.model.project,leaf),afterSibling=corners(changed.model.project,sibling)
   afterSibling.forEach((p,i)=>{expect(p.x).toBeCloseTo(beforeSibling[i].x,8);expect(p.y).toBeCloseTo(beforeSibling[i].y,8)})
@@ -178,7 +189,7 @@ test('transformed nested market groups preserve sibling world geometry through r
   await page.screenshot({path:join(run,'after-boundary-drag.png')})
   await page.keyboard.press('Control+z');await expect.poll(async()=>(await snapshot(page,documentId)).model.project.instances).toEqual(before.model.project.instances)
   await page.keyboard.press('Control+y');await expect.poll(async()=>(await snapshot(page,documentId)).model.project.instances).toEqual(changed.model.project.instances)
-  await page.keyboard.press('Escape');await selected(page,[g2]);await page.keyboard.press('Escape');await selected(page,[g1])
+  await selectLayer(page,g1)
   const beforeUngroup=await snapshot(page,documentId),memberIds=beforeUngroup.model.project.instances[g1].childIds!,worldBefore=Object.fromEntries(memberIds.map(id=>[id,corners(beforeUngroup.model.project,id)]))
   await page.getByRole('button',{name:'解除组合',exact:true}).click();await expect.poll(async()=>Boolean((await snapshot(page,documentId)).model.project.instances[g1])).toBe(false)
   const ungrouped=await snapshot(page,documentId)

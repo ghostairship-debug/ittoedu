@@ -3,7 +3,7 @@ import type { ComponentEdit } from '../../shared/contracts/component-platform/op
 import { componentDefinitionBuiltinKey, componentIsLocked, containerChildIds, owningContainer, resolveComponentPresentation, type ComponentContainer, type ComponentContainerAuthoring, type ComponentDefinition, type ComponentPresentation, type ComponentTarget, type CourseProjectV10, type JsonValue } from '../../shared/contracts/component-platform/project'
 import type { ComponentFrame } from '../../shared/contracts/component-platform/frame'
 import type { DocumentResources } from '../../shared/workbench/document'
-import { translateFrame, reparentFrame, composeMatrices, IDENTITY_MATRIX, type AffineMatrix } from '../components/geometry'
+import { translateFrame, reparentFrame, composeMatrices, frameCorners, IDENTITY_MATRIX, type AffineMatrix } from '../components/geometry'
 import { extractComponentLibraryEntry, selectedRangePopoverAttachments } from '../components/library'
 import { rebindComponentLibraryImplementation } from '../components/library/rebindSource'
 import { createComponentReferenceCapture, rebindAuthoringAssets, rebindProfessionalAssets, rebindWebAssets, sourceAssetIds, sourceModuleBindings } from '../components/library/references'
@@ -165,6 +165,8 @@ export interface CourseObjectClipboardSource {
   roots: readonly string[]
   resources: DocumentResources
   matrices?: Record<string, AffineMatrix>
+  /** The live reading layout, when available, expressed in the source Flow paper. */
+  paperFrames?: Record<string, ComponentFrame>
   anchors?:readonly {instanceId:string;placement:NonNullable<CourseProjectV10['instances'][string]['flowPlacement']>}[]
 }
 export interface CourseObjectPasteDestination {
@@ -175,6 +177,8 @@ export interface CourseObjectPasteDestination {
   identity?: 'copy' | 'move'
   /** Canvas duplicate/paste explicitly requests its offset; document paste keeps layout. */
   offset?: { x: number; y: number }
+  /** The visible insertion point for a Flow canvas paste, expressed in the destination paper. */
+  flowPaperOrigin?: { x: number; y: number }
   keepOwner?: boolean
 }
 export interface CourseObjectPastePlan {
@@ -544,24 +548,39 @@ function prepareCourseObjectPasteWithExtraction(source: CourseObjectClipboardSou
   }
   const selected = source.roots.map(mapId)
   const groups = new Map<string, { owner: ComponentContainer; roots: string[] }>()
+  const surface = destinationSurfaceId ? componentSurface(project, destinationSurfaceId) : undefined
+  const paperOrigin = surface?.kind === 'flow' ? destination.flowPaperOrigin : undefined
+  const paperRoots: Array<{ id: string; frame: ComponentFrame; instance: typeof instances[number] }> = []
   // Attached behaviors may be independently owned; each cloned instance is inserted exactly once.
   const graphRoots = copiedIds.filter(id => { const owner = owningContainer(source.project,id); return owner?.kind !== 'instance' || !idMap.has(owner.instanceId) })
   for (const oldRoot of graphRoots) {
     const owner = destination.keepOwner ? owningContainer(project, oldRoot) ?? destination.container : destination.container
     const rootId = mapId(oldRoot), root = instances.find(item => item.id === rootId)!
-    const surface=componentContainers(project).find(value=>value.id===destinationSurfaceId)
-    if(!root.frame && surface && surface.kind!=='flow') {
+    const onPaper = paperOrigin && source.project.definitions[source.project.instances[oldRoot].definitionId]?.role !== 'behavior'
+    const observedFrame = onPaper ? source.paperFrames?.[oldRoot] : undefined
+    if (observedFrame) root.frame = { ...observedFrame }
+    if (!root.frame && surface && (surface.kind !== 'flow' || onPaper)) {
       const key=professionalKey(oldRoot),size=key==='guoling.table' ? [600,220] : key==='guoling.formula' ? [400,90] : key==='guoling.text' ? [400,70] : [400,300]
       root.frame=courseInsertionFrame({project,surfaceId:surface.id},size[0]!,size[1]!,{})
-      delete root.flowPlacement;delete root.flowLayout
+      if (!onPaper) { delete root.flowPlacement; delete root.flowLayout }
     }
     if (root.frame) {
       const parentId = owner.kind === 'instance' ? owner.instanceId : owner.kind === 'surface' ? owner.surfaceId : undefined
       const parent = parentId ? composeMatrices(componentParentMatrix(project, parentId), project.instances[parentId].frame?.transform ?? IDENTITY_MATRIX) : IDENTITY_MATRIX
-      root.frame = translateFrame(reparentFrame(root.frame, source.matrices?.[oldRoot] ?? componentParentMatrix(source.project,oldRoot), parent), (destination.offset ?? { x: 0, y: 0 })) as ComponentFrame
+      if (!observedFrame) root.frame = reparentFrame(root.frame, source.matrices?.[oldRoot] ?? componentParentMatrix(source.project, oldRoot), parent) as ComponentFrame
+      if (onPaper) {
+        root.flowPlacement = { space: 'paper', plane: 'overlay' }
+        paperRoots.push({ id: oldRoot, frame: root.frame, instance: root })
+      } else if (destination.offset) root.frame = translateFrame(root.frame, destination.offset)
     }
     const key = JSON.stringify(owner), group = groups.get(key) ?? { owner, roots: [] }
     group.roots.push(rootId); groups.set(key,group)
+  }
+  if (paperOrigin && paperRoots.length) {
+    const chosen = paperRoots.filter(root => source.roots.includes(root.id))
+    const corners = (chosen.length ? chosen : paperRoots).flatMap(root => frameCorners(root.frame))
+    const delta = { x: paperOrigin.x - Math.min(...corners.map(point => point.x)), y: paperOrigin.y - Math.min(...corners.map(point => point.y)) }
+    for (const root of paperRoots) root.instance.frame = translateFrame(root.frame, delta)
   }
   let first = true
   for (const group of groups.values()) {
@@ -587,11 +606,13 @@ function prepareCourseObjectPasteWithExtraction(source: CourseObjectClipboardSou
       }
       if(!equalComponentValue(spatial,current.spatial))edits.push({type:'spatial.set',surfaceId:current.id,spatial})
     }
-    const anchors=[...source.anchors ?? [],...Object.values(source.project.instances).flatMap(instance=>instance.flowPlacement?.paragraphAnchor ? [{instanceId:instance.id,placement:instance.flowPlacement}]:[])]
-    const restored=new Set<string>()
-    for(const {instanceId,placement} of anchors){const anchor=placement.paragraphAnchor,current=project.instances[instanceId];if(!anchor || !copied.has(anchor.blockId) || !current?.flowPlacement || current.flowPlacement.paragraphAnchor || restored.has(instanceId))continue
-      const {paragraphAnchor:_anchor,...plain}=placement
-      if(equalComponentValue(plain,current.flowPlacement)){edits.push({type:'instance.flowPlacement.set',instanceId,flowPlacement:structuredClone(placement)});restored.add(instanceId)}
+    if (!paperOrigin) {
+      const anchors=[...source.anchors ?? [],...Object.values(source.project.instances).flatMap(instance=>instance.flowPlacement?.paragraphAnchor ? [{instanceId:instance.id,placement:instance.flowPlacement}]:[])]
+      const restored=new Set<string>()
+      for(const {instanceId,placement} of anchors){const anchor=placement.paragraphAnchor,current=project.instances[instanceId];if(!anchor || !copied.has(anchor.blockId) || !current?.flowPlacement || current.flowPlacement.paragraphAnchor || restored.has(instanceId))continue
+        const {paragraphAnchor:_anchor,...plain}=placement
+        if(equalComponentValue(plain,current.flowPlacement)){edits.push({type:'instance.flowPlacement.set',instanceId,flowPlacement:structuredClone(placement)});restored.add(instanceId)}
+      }
     }
   }
   // A same-world copy includes only relationships inside the selected graph.

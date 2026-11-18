@@ -35,7 +35,7 @@ it('CA159/350 actual formal shape targets skip far stroke and singular candidate
   const targets = freeSurfaceTargets(shapes(), 'S')
   expect(hitFreeObject(targets, { x: 180, y: 30 })?.instanceId).toBe('box')
   expect(hitFreeObject(targets, { x: 100, y: 100 })?.instanceId).toBe('line')
-  expect(hitFreeObject(targets, { x: 190, y: 50 }, true, [2, 0, 0, 2, 0, 0])?.instanceId).toBe('box')
+  expect(hitFreeObject(targets, { x: 190, y: 50 }, [2, 0, 0, 2, 0, 0])?.instanceId).toBe('box')
 })
 it('CA070 drag excludes itself and selected descendants from snapping and still snaps an unchanged neighbor', () => {
   const project = shapes(); testContainerInstance(project, 0).childIds = ['box']; project.instances.box.frame = frame(100, 100)

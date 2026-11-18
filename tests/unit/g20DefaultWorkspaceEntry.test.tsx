@@ -9,6 +9,11 @@ import { useLessonWorkspaceController } from '../../src/renderer/lessonWorkspace
 import { createCourseDocumentHost } from '../helpers/courseDocumentHost'
 import { useEditorStore } from '../../src/renderer/store/editorStore'
 
+const inputOwners = vi.hoisted(() => ({
+  preserveAll: vi.fn(async (_mode?: 'save' | 'preserve', _ids?: readonly string[], _canFinalize?: () => boolean) => true),
+  suspendForClose: vi.fn(), resumeAfterCloseCancelled: vi.fn(),
+}))
+
 // Keep App's actual composition, lifecycle and canonical course bridge. Only the
 // expensive editor paint and outer shell chrome are outside this mount check.
 vi.mock('../../src/renderer/app/LessonWorkspaceHost', async () => {
@@ -18,7 +23,8 @@ vi.mock('../../src/renderer/app/LessonWorkspaceHost', async () => {
     useImperativeHandle(ref, () => ({
       captureNavigationIdentity: () => String(navigation.current),
       cancelNavigation: () => { navigation.current++ },
-      preserveAll: async () => true, hasDirtyInputs: () => false,
+      preserveAll: inputOwners.preserveAll, hasDirtyInputs: () => false,
+      suspendForClose: inputOwners.suspendForClose, resumeAfterCloseCancelled: inputOwners.resumeAfterCloseCancelled,
       flushAll: async () => true, prepareOfficeFiles: async () => true,
       showProject() {}, detachLesson() {},
     }), [])
@@ -34,9 +40,46 @@ vi.mock('../../src/renderer/export/loadPlayerBundle', () => ({ loadPlayerBundle:
 vi.mock('../../src/renderer/export/loadCompiledPlayerBundle', () => ({ loadCompiledPlayerBundle: () => '/* not exercised by entry tests */' }))
 import App from '../../src/renderer/App'
 
-afterEach(() => { cleanup(); useEditorStore.getState().courseBridge.dispose(); localStorage.clear(); Reflect.deleteProperty(window, 'desktopAPI') })
+afterEach(() => { cleanup(); vi.clearAllMocks(); useEditorStore.getState().courseBridge.dispose(); localStorage.clear(); Reflect.deleteProperty(window, 'desktopAPI') })
 
 describe('G20 default workspace entry has no embedded CLI dependency', () => {
+  it('passes the final close attempt to the scoped input owner and invalidates it on cancellation', async () => {
+    const host = await createCourseDocumentHost()
+    let save!: Parameters<DesktopAPI['onRequestSaveAndClose']>[0]
+    let resume!: Parameters<NonNullable<DesktopAPI['onRequestResumeClose']>>[0]
+    const desktop = {
+      documents: host.api,
+      listRecentProjects: async () => [], setDirtyState: async () => {}, onRequestSave: () => () => {},
+      onRequestSaveAndClose: handler => { save = handler; return () => {} },
+      onRequestResumeClose: handler => { resume = handler; return () => {} },
+      loadComponentCatalog: async () => ({ sources: [], packages: [], issues: [] }),
+    } satisfies Partial<DesktopAPI>
+    Object.defineProperty(window, 'desktopAPI', { configurable: true, value: desktop })
+    render(<App />)
+    await screen.findByTestId('course-paint')
+    const ids = ['other-file']
+    await act(async () => { expect(await save(ids)).toMatchObject({ ready: true }) })
+    expect(inputOwners.preserveAll).toHaveBeenNthCalledWith(1, 'save', ids, undefined)
+    expect(inputOwners.suspendForClose).not.toHaveBeenCalled()
+    inputOwners.preserveAll.mockImplementationOnce(async (_mode, _ids, canFinalize) => canFinalize?.() === true)
+    await act(async () => { expect(await save(ids, true)).toMatchObject({ ready: true }) })
+    expect(inputOwners.preserveAll).toHaveBeenNthCalledWith(2, 'save', ids, expect.any(Function))
+
+    let complete!: (ready: boolean) => void
+    inputOwners.preserveAll.mockImplementationOnce(() => new Promise(resolve => { complete = resolve }))
+    await act(async () => {
+      const closing = save(ids, true)
+      const canFinalize = inputOwners.preserveAll.mock.calls[2]?.[2]
+      expect(canFinalize?.()).toBe(true)
+      resume(ids)
+      expect(canFinalize?.()).toBe(false)
+      complete(true)
+      expect(await closing).toMatchObject({ ready: false })
+    })
+    expect(inputOwners.resumeAfterCloseCancelled).toHaveBeenCalledExactlyOnceWith(ids)
+    expect(inputOwners.suspendForClose).not.toHaveBeenCalled()
+  })
+
   it('mounts the actual App and creates a canonical course without probing or starting an old agent', async () => {
     const host = await createCourseDocumentHost()
     const original = host.read()

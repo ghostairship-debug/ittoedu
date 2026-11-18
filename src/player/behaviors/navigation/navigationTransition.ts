@@ -3,8 +3,17 @@ import type { ComponentNavigationTransition } from '../../../shared/contracts/co
 interface NativeTransition { ready: Promise<void>; finished: Promise<void>; updateCallbackDone: Promise<void>; skipTransition(): void }
 type TransitionDocument = Document & { startViewTransition?: (update: () => Promise<void>) => NativeTransition }
 let sequence = 0
-const active = new WeakMap<Document, () => void>()
+const active = new WeakMap<Document, { abort(): void; inputReady: Promise<void> }>()
 const localActive = new WeakMap<HTMLElement, () => void>()
+
+/** A document snapshot transition can temporarily take the live DOM out of hit testing. */
+export async function waitForNavigationInputReady(document: Document): Promise<void> {
+  let transition = active.get(document)
+  while (transition) {
+    await transition.inputReady
+    transition = active.get(document)
+  }
+}
 
 /** Presentation only: the supplied navigation owner performs the single fact commit. */
 export async function presentNavigationTransition(
@@ -60,7 +69,7 @@ export async function presentNavigationTransition(
       if (localActive.get(root) === abort) localActive.delete(root)
     }
   }
-  active.get(document)?.()
+  active.get(document)?.abort()
   const name = `guoling-navigation-${++sequence}`, html = document.documentElement
   const previousRoot = [root.style.getPropertyValue('view-transition-name'), root.style.getPropertyPriority('view-transition-name')]
   const previousHtml = [html.style.getPropertyValue('view-transition-name'), html.style.getPropertyPriority('view-transition-name')]
@@ -71,15 +80,22 @@ export async function presentNavigationTransition(
   root.style.setProperty('view-transition-name', name, 'important')
   const animations: Animation[] = []
   let native: NativeTransition | undefined, cleaned = false, accepted = false
+  let inputReady!: () => void
+  const current = { abort: () => { native?.skipTransition(); cleanup() },
+    inputReady: new Promise<void>(resolve => { inputReady = resolve }) }
   const cleanup = () => {
     if (cleaned) return; cleaned = true
     animations.forEach(animation => animation.cancel()); style.remove()
     root.style.setProperty('view-transition-name', previousRoot[0]!, previousRoot[1])
     html.style.setProperty('view-transition-name', previousHtml[0]!, previousHtml[1])
-    if (active.get(document) === abort) active.delete(document)
+    const ready = () => {
+      if (active.get(document) === current) active.delete(document)
+      inputReady()
+    }
+    if (native) void native.finished.then(ready, ready)
+    else ready()
   }
-  const abort = () => { native?.skipTransition(); cleanup() }
-  active.set(document, abort); signal.addEventListener('abort', abort, { once: true })
+  active.set(document, current); signal.addEventListener('abort', current.abort, { once: true })
   try {
     native = document.startViewTransition(async () => {
       if (signal.aborted) return
@@ -100,5 +116,5 @@ export async function presentNavigationTransition(
     native?.skipTransition()
     if (signal.aborted) return false
     throw error
-  } finally { signal.removeEventListener('abort', abort); cleanup() }
+  } finally { signal.removeEventListener('abort', current.abort); cleanup() }
 }

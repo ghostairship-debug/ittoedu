@@ -2,11 +2,11 @@ import {mountFlowBodyResize} from './flow/flowBodyResize'
 import {flowObjectCanWrap,prepareFlowObjectDrop,type FlowObjectDrop} from '../../core/course/courseFlowObjectDrop'
 import { hostNavigationExplicitlyHidden } from '../../shared/contracts/playback-v1'
 import { requestImageEdit } from '../editing/commands/objectContextMenu'
-import { visibleComponentAuthorHit } from '../components/componentAuthorHit'
+import { componentAuthorPaintStack, visibleComponentAuthorHit, type VisibleComponentAuthorHit } from '../components/componentAuthorHit'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Hand, Maximize2, Minus, Plus } from 'lucide-react'
 import { ImageSafeAreaGuides } from './workspaces/ImageSafeAreaGuides'
-import { useComponentAuthorInteraction } from './workspaces/useComponentAuthorInteraction'
+import { useComponentAuthorInteraction, type AuthorElementPointer, type ComponentAuthorObjectPointer } from './workspaces/useComponentAuthorInteraction'
 import type { ComponentEdit, ComponentFrame, CourseProjectV10, ComponentInstance, JsonValue } from '../../shared/contracts/component-platform'
 import { owningContainer, componentDefinitionBuiltinKey, componentContainerForInstance, isComponentVisibleAtSurface, resolveComponentPresentation } from '../../shared/contracts/component-platform/project'
 import { createFlowInlineStyleDefaults } from './flow/flowInlineStyleDefaults'
@@ -22,7 +22,7 @@ import { FlowMediaCaptionEditor } from './flow/FlowMediaCaptionEditor'
 import { FlowBlockQuickActions, FlowBlockQuickMenu, flowBlockCommands, type FlowMediaKind } from './flow/FlowBlockQuickActions'
 import type { FlowMediaToolPort } from './flow/flowMediaCommands'
 import { patchCourseFlowMediaLayout, replaceCourseMediaAtTarget } from '../media/commitCourseMediaAuthoring'
-import { settleCourseComponentInput, type CapturedCourseTarget } from '../documents/CourseV10DocumentBridge'
+import { capturedCourseViewIsCurrent, settleCourseComponentInput, type CapturedCourseTarget } from '../documents/CourseV10DocumentBridge'
 import type { DocumentContextSelection, DocumentSelection } from '../../shared/document/ports'
 import { serializeDocumentMarkdown, type MarkdownDocument } from '../../shared/document/markdown'
 import type { DocumentOperation } from '../document/editorSession'
@@ -38,7 +38,7 @@ import { resolveComponentOuterPresentation, applyComponentPresentationStyle } fr
 import { SharedDocumentEditor, type SharedDocumentEditorHandle } from '../document'
 import { prepareDocumentSelection, prepareDocumentTextEdit, requestDocumentSelection, type DocumentSelectionAdapter } from '../document/documentSelectionCommands'
 import { createFlowBlockPaint } from './flow/flowBlockPaint'
-import { observeFlowParagraphLayout, measureFlowParagraphLayout, flowDocumentInsertionAt, flowFloatingModeEdits, flowContentClientMatrix, type FlowFloatingMode } from './flow/flowParagraphLayout'
+import { observeFlowParagraphLayout, measureFlowParagraphLayout, flowFloatingModeEdits, flowContentClientMatrix, type FlowFloatingMode } from './flow/flowParagraphLayout'
 import { flowPlacementEdits, flowReadingOrderEdits, flowBodyLayoutEdits } from '../../core/course/courseFlowEdits'
 import { prepareCourseFlowColumns } from '../../core/course/courseFlowLayoutEdits'
 import { projectFlowDocument,flowDocumentBlock } from '../componentPlatform/surfaces/flow/documentProjection'
@@ -53,17 +53,20 @@ import { proEditorRailController } from './proEditorRailController'
 import { SlideLayerSelectionOverlay } from './workspaces/SlideLayerSelectionOverlay'
 import type { MenuCommand } from '../editing/commands/CommandMenu'
 import { FreeTransformGesture, freeSurfaceTargets, type FreeResizeHandle } from '../componentPlatform/surfaces/slide'
+import { hitFreeGroupEdge, selectedFreeTargets, type FreeObjectTarget } from '../componentPlatform/surfaces/slide/targets'
 import type { WorkspaceMediaDropHandler } from '../lessonWorkspace/workspaceMediaDrop'
 import type { ImportedImageAsset } from '../project/assetManager'
 import { selectActiveSlideContentEdit, useEditorStore } from '../store/editorStore'
 import { captureCourseInstanceSelection, captureFlowSelection, workbenchSelection } from '../workbench/SelectionContextController'
 import { ElementAiButton } from '../workbench/elementCards/ElementAiCard'
 import { TextAiButton } from '../workbench/elementCards/ElementTextCards'
-import { frameContainsPoint, invertMatrix, multiplyMatrices, transformPoint } from '../../core/components/geometry'
+import { frameContainsPoint, IDENTITY_MATRIX, invertMatrix, multiplyMatrices, transformPoint, type AffineMatrix } from '../../core/components/geometry'
 import { MIXED_GLOBAL_GEOMETRY, mixedGlobalGeometryEdits, type MixedGlobalGeometryRequest } from './workspaces/mixedGlobalGeometry'
 import { WORKSPACE_MEDIA_DRAG_TYPE } from '../lessonWorkspace/workspaceMediaDrag'
 import { useWorkspaceMediaSource } from '../lessonWorkspace/workspaceMediaSourceContext'
 import { deliverWorkspaceMediaDrop } from '../lessonWorkspace/workspaceMediaDrop'
+import { hasNativeMediaDrop, insertNativeMediaDrop } from '../app/useMediaImport'
+import { insertComponentDefinitionAtTarget } from '../components/insertComponentPackages'
 import type { DocumentContent } from '../../shared/document/content'
 import type { DocumentResources } from '../../shared/document/resources'
 import { createCourseDocumentClipboardContext, readCourseDocumentClipboardContext } from '../document/documentClipboardContext'
@@ -71,7 +74,7 @@ import { createFlowDocumentResourcePort, captureFlowPreparedDocumentResources,pr
 import { assertFlowStructureEditsAllowed, flowStructureDisabledReason } from '../authoring/flowStructureEdits'
 import { registerFlowMenuCapture, registerFlowWorkspaceFlush, registerFlowWorkspaceDrain, registerFlowCaretFormat, registerFlowBlockFocus,
   registerFlowBlockSelection, captureFlowBlockFrame, type FlowBlockFocusRequest, type FlowMenuPageCapture } from '../document/flowWorkspaceRegistry'
-import { flowFrameFromClientElement } from './flow/flowOverlayPlacement'
+import { flowFrameFromClientElement, flowPaperPoint, flowVisiblePaperRect } from './flow/flowOverlayPlacement'
 import { allDocumentTextSlots, inlineComponentIds, documentInlineChildIds } from '../../shared/document/textInteraction'
 import { FlowTextInteractionActions } from './flow/FlowTextInteractionActions'
 import './flow/flowWorkspaceLayout.css'
@@ -89,6 +92,75 @@ export interface FlowWorkspaceProps {
   onSelectMediaAsset?(kind: FlowMediaKind): Promise<ImportedImageAsset | null>
   onStatus?(message: string): void
 }
+
+// The paper's border/shadow belongs to the editor shell. Body text, controls,
+// component paint and explicit project backgrounds keep their actual paint order.
+const flowPaintBlocks = (element: Element) => element.matches('.flow-paper,[data-flow-content-selection]') ? false : undefined
+const componentDropMime = 'application/x-courseware-element'
+
+function flowAffordanceHost(element: HTMLElement): HTMLElement | null {
+  // The reading carrier is outside ProseMirror's managed DOM. Paper and
+  // viewport frames already provide their own stacking contexts.
+  if (element.closest('.ProseMirror')) return element.closest('[data-flow-reading-paint]')
+  for (let node: HTMLElement | null = element; node; node = node.parentElement) {
+    if (node.hasAttribute('data-flow-overlay-id') || node.hasAttribute('data-flow-reading-paint')
+      || node.dataset.componentPlacement === 'free' && node.style.transform && node.style.transform !== 'none') return node
+  }
+  return null
+}
+
+interface FlowCanvasPress {
+  input: AuthorElementPointer
+  latest: AuthorElementPointer
+  capture: HTMLElement
+  ended: boolean
+  canceled: boolean
+  instanceId?: string
+  hit?: Promise<VisibleComponentAuthorHit | null>
+}
+
+interface FlowClientTarget {
+  target: FreeObjectTarget
+  element: HTMLElement
+  origin: HTMLElement
+  parentToOrigin: AffineMatrix
+}
+
+function flowClientTarget(target: FreeObjectTarget, element: HTMLElement, origin: HTMLElement): FlowClientTarget | null {
+  const matrix = flowContentClientMatrix(element), originMatrix = flowContentClientMatrix(origin)
+  if (!matrix || !originMatrix) return null
+  const parentToClient = multiplyMatrices(matrix, invertMatrix(target.frame.transform))
+  return { target: { ...target, parentToSurface: parentToClient }, element, origin,
+    parentToOrigin: multiplyMatrices(invertMatrix(originMatrix), parentToClient) }
+}
+
+function freezeFlowPointer(event: React.PointerEvent<HTMLElement>): AuthorElementPointer {
+  return { ...event, currentTarget: event.currentTarget, preventDefault: () => event.preventDefault(), stopPropagation: () => event.stopPropagation() }
+}
+
+function flowFloatingFrame(instance: ComponentInstance, frame: ComponentFrame, paperWidth: number, rects: readonly FlowParagraphBlockRect[]): ComponentFrame {
+  const placement = instance.flowPlacement
+  if (placement?.space !== 'paper' || !placement.paragraphAnchor) return frame
+  const anchored = flowParagraphAnchoredFrame(placement.paragraphAnchor, { x: frame.transform[4], y: frame.transform[5], width: frame.width, height: frame.height }, paperWidth, rects)
+  return anchored ? { ...frame, transform: [frame.transform[0], frame.transform[1], frame.transform[2], frame.transform[3], anchored.x, anchored.y] } : frame
+}
+
+function flowFloatingFrameEdits(project: CourseProjectV10, id: string, displayed: ComponentFrame, shown: ComponentFrame,
+  paperWidth: number, rects: readonly FlowParagraphBlockRect[]): ComponentEdit[] {
+  if (shown.width === displayed.width && shown.height === displayed.height && shown.transform.every((value, index) => value === displayed.transform[index])) return []
+  const instance = project.instances[id], stored = instance?.frame
+  if (!stored) return []
+  const moved = shown.transform[4] !== displayed.transform[4] || shown.transform[5] !== displayed.transform[5]
+  const next: ComponentFrame = { ...stored, ...shown, transform: moved ? shown.transform
+    : [shown.transform[0], shown.transform[1], shown.transform[2], shown.transform[3], stored.transform[4], stored.transform[5]] }
+  const placement = instance.flowPlacement, owner = owningContainer(project, id)
+  const surfaceId = owner?.kind === 'instance' && owner.instanceId
+  if (!placement || !surfaceId || project.instances[surfaceId]?.container?.kind !== 'flow') return [{ type: 'frame.set', instanceId: id, frame: next }]
+  const anchor = moved && placement.space === 'paper' && placement.paragraphAnchor
+    ? flowParagraphAnchorAt({ x: next.transform[4], y: next.transform[5], width: next.width, height: next.height }, paperWidth, rects) : undefined
+  return flowPlacementEdits(project, id, { kind: 'overlay', surfaceId, frame: next, placement: anchor ? { ...placement, paragraphAnchor: anchor } : placement })
+}
+
 /** Original paper/editor/chrome, projected directly from V10. The shared editor keeps text focus and IME. */
 export function FlowWorkspace({ documentId, project, surfaceId, toolbarContainer, readOnly = false, onDropWorkspaceMedia, onSelectImageAsset, onSelectMediaAsset, onStatus }: FlowWorkspaceProps) {
   const runtime = useCourseV10Runtime()
@@ -114,6 +186,8 @@ export function FlowWorkspace({ documentId, project, surfaceId, toolbarContainer
   const editor = useRef<SharedDocumentEditorHandle>(null), paper = useRef<HTMLElement>(null), scroll = useRef<HTMLDivElement>(null)
   const paperPointer = useRef<{ x: number; y: number } | null>(null)
   const objectPointer = useRef<{ instanceId: string; x: number; y: number } | null>(null)
+  const canvasPress = useRef<FlowCanvasPress | null>(null)
+  const lastCanvasHit = useRef<{ hit: VisibleComponentAuthorHit; x: number; y: number } | null>(null)
   const workspace=useRef<HTMLDivElement>(null)
   useEffect(() => {
     if (!workspace.current || globalEditing || surface.flow?.layout.toc === 'hidden' || readOnly && hostNavigationExplicitlyHidden(project.playback)) return
@@ -131,6 +205,12 @@ export function FlowWorkspace({ documentId, project, surfaceId, toolbarContainer
   const [viewZoom, setViewZoom] = useState(1)
   const [paperMinimumHeight, setPaperMinimumHeight] = useState(0)
   const [layoutBody, setLayoutBody] = useState<HTMLElement | null>(null)
+  const [multiPreview, setMultiPreview] = useState<Readonly<Record<string, ComponentFrame>>>({})
+  const [, refreshMultiSelection] = useState(0)
+  const multiGesture = useRef<{
+    captured: CapturedCourseTarget; pointerId: number; owner: HTMLElement; start: { x: number; y: number }; moved: boolean
+    targets: { client: FlowClientTarget; gesture: FreeTransformGesture }[]
+  } | null>(null)
   const [controllerPreview, setControllerPreview] = useState<Record<string, ComponentFrame>>({})
   const controllerGesture = useRef<{ pointerId: number; start: { x: number; y: number }; moved: boolean; captured: CapturedCourseTarget;
     capture: HTMLDivElement; original: CourseProjectV10; display: CourseProjectV10; viewport: TeacherControllerHudGeometry; offset: { x: number; y: number }; value: FreeTransformGesture; edits: ComponentEdit[] } | null>(null)
@@ -149,17 +229,26 @@ export function FlowWorkspace({ documentId, project, surfaceId, toolbarContainer
   }, [toolbarContainer, formatHost])
   const [error, setError] = useState<string | null>(null)
   const [imageEditing, setImageEditing] = useState(false)
+  const forwardFloatingPointer = (detail: Omit<ComponentAuthorObjectPointer, 'localPoint'>, point: { x: number; y: number }) => {
+    const target = runtime.world.targetElement?.(detail.instanceId)?.closest('[data-flow-overlay-id]')
+      ?? workspace.current?.querySelector(`[data-flow-overlay-id="${CSS.escape(detail.instanceId)}"]`)
+    if (!target) return false
+    target.dispatchEvent(new CustomEvent('flow-object-pointer', { detail: { ...detail, point,
+      modifiers: { shift: detail.shiftKey, alt: detail.altKey, ctrl: detail.ctrlKey, meta: detail.metaKey } } }))
+    return true
+  }
   const authorInteraction = useComponentAuthorInteraction({ root: workspace, documentId, surfaceId,
     enabled: !readOnly, contextKey: globalEditing ? 'global' : 'body', selectImage: onSelectImageAsset, report: setError,
+    affordanceHost: flowAffordanceHost,
     onObjectPointer: (detail, point) => {
       if (detail.phase && detail.pointerId !== undefined && flowDocumentBlock(project, surfaceId, detail.instanceId)) editor.current?.objectPointer({
         blockId: detail.instanceId, phase: detail.phase, pointerId: detail.pointerId, point, button: detail.button, modifiers: { shift: detail.shiftKey, alt: detail.altKey, ctrl: detail.ctrlKey, meta: detail.metaKey },
       })
-      else if (detail.phase && detail.pointerId !== undefined) workspace.current?.querySelector<HTMLElement>(`[data-flow-overlay-id="${CSS.escape(detail.instanceId)}"]`)?.dispatchEvent(
-        new CustomEvent('flow-object-pointer', { detail: { ...detail, point, modifiers: { shift: detail.shiftKey, alt: detail.altKey, ctrl: detail.ctrlKey, meta: detail.metaKey } } }))
+      else if (detail.phase && detail.pointerId !== undefined) forwardFloatingPointer(detail, point)
     } })
   const selectedAuthorSpot = runtime.selectedInstanceIds.length === 1
     && authorInteraction.selectedSpot?.instanceId === runtime.selectedInstanceIds[0] ? authorInteraction.selectedSpot : undefined
+  const contentOnlyBounds = selectedAuthorSpot && !authorInteraction.authorTarget ? authorInteraction.authorBounds() : null
   const [selection, setSelection] = useState<DocumentSelection | null>(null)
   const [crop, setCrop] = useState<{ target: CapturedCourseTarget; instance: ComponentInstance; data: ImageData } | null>(null)
   const [caption, setCaption] = useState<{ content: FlowTextContent; confirm(value: FlowTextContent): Promise<void>; cancel(): void } | null>(null)
@@ -408,12 +497,12 @@ export function FlowWorkspace({ documentId, project, surfaceId, toolbarContainer
         ?? (value.selection?.kind === 'text' ? value.selection.head.blockId : null)
         ?? flowParagraphAnchorAt({ x: 36, y, width: 1, height: 1 }, width, paragraphRects)?.blockId ?? null
       let insertionSelection
-      try { if (captureInsertion) insertionSelection = editor.current?.captureInsertionSelection() }
+      try { if (captureInsertion) insertionSelection = editor.current?.captureInsertionSelection(true) }
       catch (error) { return { ok: false, reason: error instanceof Error ? error.message : String(error) } }
       return { ok: true, documentId, epoch: bridge.read().documents.find(item => item.documentId === documentId)?.epoch,
         insertionSelection, projectId: value.project.id, revision: value.project.revision, locationId: surfaceId, surfaceId,
         generation: bridge.read().activation, selectedBlockId, selectionSignature: JSON.stringify(value.selection), paperWidth: width,
-        bodyWidth: resolveFlowBodyWidth(layout, width), paragraphRects,
+        bodyWidth: resolveFlowBodyWidth(layout, width), paragraphRects, paperViewport: flowVisiblePaperRect(paper.current, scroll.current),
         readFrame: id => flowFrameFromClientElement(value.runtime.world.contentElement(id) ?? value.runtime.world.targetElement(id), paper.current) }
     }
     return registerFlowMenuCapture(capture)
@@ -436,9 +525,10 @@ export function FlowWorkspace({ documentId, project, surfaceId, toolbarContainer
     })
     return () => { releaseFocus(); releaseSelection() }
   }, [documentId, surfaceId, project.revision])
-  const edit = async (edits: ComponentEdit[], target = bridge.captureTarget(documentId)) => {
+  const edit = async (edits: ComponentEdit[], target = bridge.captureTarget(documentId), gesture = false) => {
     const ready = await drain()
     if (!ready.ok) { setError(ready.reason ?? '请先完成当前正文输入'); return }
+    if (gesture && !capturedCourseViewIsCurrent(bridge.read(), target)) return
     try { assertFlowStructureEditsAllowed(target.editingProject, edits); await bridge.editCaptured(bridge.capture(edits,target)) }
     catch (failure) { setError(failure instanceof Error ? failure.message : String(failure)) }
   }
@@ -486,6 +576,55 @@ export function FlowWorkspace({ documentId, project, surfaceId, toolbarContainer
   const floating = globalEditing ? [] : surface.childIds.filter(id => project.instances[id]?.flowPlacement)
   const globals = project.rootIds.includes(surfaceId) || editingScope === 'global'
     ? [...project.global.underlay, ...project.global.overlay].filter(id=>isComponentVisibleAtSurface(project.instances[id],surfaceId)) : []
+  const freeTargets = useMemo(() => freeSurfaceTargets(project, surfaceId), [project, surfaceId])
+  const floatingRoots = new Set([...floating, ...globals])
+  const isFloating = (id: string) => floatingRoots.has(id)
+    || Boolean(freeTargets.find(target => target.instanceId === id)?.ancestors.some(parent => floatingRoots.has(parent)))
+  const selectFloating = (id: string, extend = false) => {
+    const selected = runtime.selectedInstanceIds.filter(isFloating)
+    runtime.selectInstances(!extend ? [id] : selected.includes(id) ? selected.filter(value => value !== id) : [...selected, id], surfaceId)
+  }
+  const multiTargets = interactionSelection?.kind === 'objects' && runtime.selectedInstanceIds.length > 1
+    && runtime.selectedInstanceIds.every(isFloating) && runtime.selectedInstanceIds.every(id => !isViewportComponent(project, id))
+    ? selectedFreeTargets(freeTargets, runtime.selectedInstanceIds).flatMap(target => {
+      const element = runtime.world.targetElement?.(target.instanceId), root = element?.closest<HTMLElement>('[data-flow-overlay-id]')
+      if (!element || !root?.parentElement) return []
+      const frame = element === root ? flowFloatingFrame(project.instances[target.instanceId], target.frame, paperLayout.width, paperLayout.rects) : target.frame
+      const client = flowClientTarget({ ...target, frame }, element, root.parentElement)
+      return client ? [client] : []
+    }) : []
+  const multiSelection = multiTargets.length > 1
+  const displayMultiTargets = multiGesture.current?.targets.flatMap(({ client }) => {
+    const origin = flowContentClientMatrix(client.origin)
+    return origin ? [{ ...client.target, frame: multiPreview[client.target.instanceId] ?? client.target.frame,
+      parentToSurface: multiplyMatrices(origin, client.parentToOrigin) }] : []
+  }) ?? multiTargets.map(client => client.target)
+  const cancelMultiMove = useCallback(() => {
+    const gesture = multiGesture.current
+    if (!gesture) return
+    multiGesture.current = null; setMultiPreview({})
+    if (gesture.owner.hasPointerCapture?.(gesture.pointerId)) gesture.owner.releasePointerCapture(gesture.pointerId)
+  }, [])
+  useLayoutEffect(() => {
+    const gesture = multiGesture.current
+    if (gesture && (!multiSelection || !capturedCourseViewIsCurrent(bridge.read(), gesture.captured))) cancelMultiMove()
+  })
+  const moveMultiple = (event: React.PointerEvent<HTMLElement>) => {
+    const gesture = multiGesture.current, point = { x: event.clientX, y: event.clientY }
+    if (!gesture || gesture.pointerId !== event.pointerId) return
+    if (!capturedCourseViewIsCurrent(bridge.read(), gesture.captured)) { cancelMultiMove(); return }
+    if (!gesture.moved && Math.hypot(point.x - gesture.start.x, point.y - gesture.start.y) < 3) return
+    gesture.moved = true
+    const frames: Record<string, ComponentFrame> = {}
+    for (const { client, gesture: movement } of gesture.targets) {
+      const matrix = client.element.isConnected && flowContentClientMatrix(client.origin)
+      if (!matrix || runtime.world.targetElement?.(client.target.instanceId) !== client.element) { cancelMultiMove(); return }
+      const frame = movement.update(point, { shift: event.shiftKey, alt: event.altKey }, multiplyMatrices(matrix, client.parentToOrigin)).edits[0]
+      if (frame?.type === 'frame.set' && frame.frame) frames[frame.instanceId] = frame.frame
+    }
+    setMultiPreview(frames)
+    return frames
+  }
   const teacherChrome = (id:string) => {
     return isViewportComponent(project, id)
   }
@@ -602,8 +741,9 @@ export function FlowWorkspace({ documentId, project, surfaceId, toolbarContainer
       },
       convertToOverlay: () => {
         const frame = captureFlowBlockFrame(target, id)
-        return safe(commit(flowPlacementEdits(target.editingProject, id, { kind: 'overlay', surfaceId,
-          ...(frame ? { frame } : {}), placement: { space: 'paper', plane: 'overlay' }, origin: 'quickbar' })))
+        if (!frame) { setError('暂时无法读取对象在纸面的位置'); return }
+        return safe(commit(flowPlacementEdits(target.editingProject, id, { kind: 'overlay', surfaceId, frame,
+          placement: { space: 'paper', plane: 'overlay' }, origin: 'quickbar' })).then(() => selectFloating(id)))
       },
     } : undefined
     return { block:{instance,mediaKind:kind,structureDisabledReason},commands,replaceMedia:replace,mediaTools:tools,
@@ -621,44 +761,182 @@ export function FlowWorkspace({ documentId, project, surfaceId, toolbarContainer
       y: paperBox && contentBox ? (paperBox.top - contentBox.top) / scale : 0 }
   }
   const beginRegisteredSpot = authorInteraction.beginRegisteredSpot
+  const sendCanvasPointer = (press: FlowCanvasPress, phase: 'start' | 'update' | 'end' | 'cancel', event: AuthorElementPointer) => {
+    const instanceId = press.instanceId
+    if (!instanceId) return false
+    return forwardFloatingPointer({ instanceId, phase, pointerId: event.pointerId, button: event.button,
+      shiftKey: event.shiftKey, altKey: event.altKey, ctrlKey: event.ctrlKey, metaKey: event.metaKey }, { x: event.clientX, y: event.clientY })
+  }
+  const trackCanvasPress = (event: React.PointerEvent<HTMLDivElement>, phase: 'update' | 'end' | 'cancel') => {
+    const press = canvasPress.current
+    if (!press || press.input.pointerId !== event.pointerId || press.ended) return
+    press.latest = freezeFlowPointer(event)
+    press.ended = phase !== 'update'; press.canceled = phase === 'cancel'
+    if (press.instanceId) {
+      sendCanvasPointer(press, phase, press.latest)
+      if (press.ended) canvasPress.current = null
+    }
+    if (press.canceled) canvasPress.current = null
+  }
+  useEffect(() => {
+    const cancel = () => {
+      const press = canvasPress.current
+      canvasPress.current = null; lastCanvasHit.current = null; cancelMultiMove()
+      if (!press) return
+      sendCanvasPointer(press, 'cancel', press.latest)
+      if (press.capture.hasPointerCapture?.(press.input.pointerId)) press.capture.releasePointerCapture(press.input.pointerId)
+    }
+    const escape = (event: KeyboardEvent) => { if (event.key === 'Escape') cancel() }
+    window.addEventListener('keydown', escape, true)
+    return () => { window.removeEventListener('keydown', escape, true); cancel() }
+  }, [documentId, surfaceId, readOnly, globalEditing, cancelMultiMove])
+  const beginCanvasPress = (event: React.PointerEvent<HTMLDivElement>, target: Element) => {
+    const root = workspace.current
+    if (readOnly || contentDraft?.composing || !root?.contains(target) || event.button !== 0
+      || target.closest('[data-handle],[data-component-professional-editor],.text-edit-toolbar,.selection-quick-bar,.canvas-view-controls,.document-block-handle,[data-flow-body-resize]')) return false
+    const point = { x: event.clientX, y: event.clientY }
+    const elements = componentAuthorPaintStack(root, point)
+    const painter = elements.find(element => flowPaintBlocks(element) !== false)
+    const owner = painter?.closest<HTMLElement>('[data-component-instance]')
+    const ordinaryBodyHit = painter?.localName !== 'iframe' && owner?.closest('.ProseMirror') && owner.contains(target) && !target.closest('[data-flow-overlay-id]')
+    if (ordinaryBodyHit) return false
+    const visibleGroups = freeTargets.flatMap(group => {
+      if (!group.ordinaryGroup || !isFloating(group.instanceId)) return []
+      const element = runtime.world.targetElement?.(group.instanceId)
+      const matrix = element?.getClientRects().length && flowContentClientMatrix(element)
+      return matrix ? [{ ...group, parentToSurface: multiplyMatrices(matrix, invertMatrix(group.frame.transform)) }] : []
+    })
+    const groupEdge = hitFreeGroupEdge(visibleGroups, point)
+    if (!owner && (!groupEdge || painter && !painter.closest('[data-component-background-paint]'))) return false
+
+    event.preventDefault(); event.stopPropagation()
+    const input = freezeFlowPointer(event), capture = event.currentTarget
+    const press: FlowCanvasPress = { input, latest: input, capture, ended: false, canceled: false }
+    const context = bridge.read()
+    canvasPress.current = press
+    capture.setPointerCapture?.(event.pointerId)
+    press.hit = visibleComponentAuthorHit(root, point, id => runtime.world.contentElement?.(id), { elements, blocks: flowPaintBlocks }).then(hit => {
+      if (canvasPress.current !== press || press.canceled || !root.isConnected) return null
+      const current = bridge.read()
+      if (current.activation !== context.activation || current.surfaceId !== context.surfaceId || current.activeStateId !== context.activeStateId
+        || current.snapshot?.epoch !== context.snapshot?.epoch || current.editingContainerId !== context.editingContainerId) {
+        canvasPress.current = null
+        return null
+      }
+      const resolvedHit = hit ?? (groupEdge ? { instanceId: groupEdge.instanceId, authorKey: null } : null)
+      if (resolvedHit) {
+        lastCanvasHit.current = { hit: resolvedHit, ...point }
+        if (authorInteraction.pointerFromElement({ ...input, released: press.ended, finalPointer: press.latest }, resolvedHit)) {
+          canvasPress.current = null
+          return resolvedHit
+        }
+        press.instanceId = resolvedHit.inlineChild?.instanceId ?? resolvedHit.instanceId
+        if (sendCanvasPointer(press, 'start', input)) {
+          sendCanvasPointer(press, press.ended ? 'end' : 'update', press.latest)
+          if (press.ended) canvasPress.current = null
+          return resolvedHit
+        }
+        const block = flowDocumentBlock(project, surfaceId, press.instanceId)
+        if (block) editor.current?.selectBlock(press.instanceId)
+        else runtime.selectInstances([press.instanceId], surfaceId)
+      } else runtime.selectInstances([], surfaceId)
+      canvasPress.current = null
+      if (capture.hasPointerCapture?.(input.pointerId)) capture.releasePointerCapture(input.pointerId)
+      return resolvedHit
+    }).catch(failure => {
+      if (canvasPress.current !== press) return null
+      canvasPress.current = null
+      if (capture.hasPointerCapture?.(input.pointerId)) capture.releasePointerCapture(input.pointerId)
+      setError(failure instanceof Error ? failure.message : String(failure))
+      return null
+    })
+    return true
+  }
   const drop = (event: React.DragEvent<HTMLElement>) => {
-    if (!onDropWorkspaceMedia || !event.dataTransfer.types.includes(WORKSPACE_MEDIA_DRAG_TYPE)) return
+    const resourceDrop = onDropWorkspaceMedia && event.dataTransfer.types.includes(WORKSPACE_MEDIA_DRAG_TYPE)
+    const nativeDrop = hasNativeMediaDrop(event.dataTransfer)
+    const component = event.dataTransfer.getData(componentDropMime)
+    const componentId = component.startsWith('component:') ? component.slice('component:'.length) : null
+    if (!resourceDrop && !nativeDrop && !componentId) return
     event.preventDefault(); event.stopPropagation()
     if (readOnly || !flush().ok || !paper.current) { setError('请先完成当前正文输入'); return }
-    const position = flowDocumentInsertionAt(paper.current, project, surfaceId, { x: event.clientX, y: event.clientY })
+    const position = flowPaperPoint(paper.current, { x: event.clientX, y: event.clientY })
+    if (!position) { setError('暂时无法读取当前纸面位置'); return }
     const captured = bridge.captureTarget(documentId)
+    if (componentId) {
+      const sourceInstanceId = event.dataTransfer.getData('application/x-courseware-component-source') || undefined
+      void insertComponentDefinitionAtTarget(kernel, captured, componentId, undefined, { destination: 'paper', ...position, sourceInstanceId })
+        .then(result => { if (!result.ok) setError(result.reason ?? '组件未插入') })
+        .catch(failure => setError(failure instanceof Error ? failure.message : String(failure)))
+      return
+    }
+    if (!resourceDrop) {
+      void insertNativeMediaDrop(kernel, captured, Array.from(event.dataTransfer.files), { destination: 'paper', ...position })
+        .then(result => { if (result.issues.length) setError(result.issues.join('\n')) })
+        .catch(failure => setError(failure instanceof Error ? failure.message : String(failure)))
+      return
+    }
     const target = { documentId:captured.documentId, projectId:captured.project.id, revision:captured.project.revision, locationId:surfaceId, surfaceId, sessionGeneration:bridge.read().activation, captured }
-    void deliverWorkspaceMediaDrop(event.dataTransfer.getData(WORKSPACE_MEDIA_DRAG_TYPE), mediaSource, { surface: 'flow', ...position }, target, onDropWorkspaceMedia,
+    void deliverWorkspaceMediaDrop(event.dataTransfer.getData(WORKSPACE_MEDIA_DRAG_TYPE), mediaSource, { surface: 'flow', destination: 'paper', ...position }, target, onDropWorkspaceMedia!,
       () => latest.current.documentId === documentId && latest.current.mediaSource.directory === mediaSource.directory)
       .then(result => { if (!result.ok) setError(result.reason ?? '媒体未插入') })
   }
   const selectedImageId = runtime.selectedInstanceIds.length === 1
     && componentDefinitionBuiltinKey(project.definitions[project.instances[runtime.selectedInstanceIds[0]]?.definitionId]) === 'guoling.image' ? runtime.selectedInstanceIds[0] : null
-  const bodyImageId = selectedImageId && !floating.includes(selectedImageId) && !globals.includes(selectedImageId) ? selectedImageId : null
+  const bodyImageId = selectedImageId && !isFloating(selectedImageId) ? selectedImageId : null
   const floatingActions = !selectedAuthorSpot && runtime.selectedInstanceIds.length === 1 && floating.includes(runtime.selectedInstanceIds[0])
     ? flowFloatingActions({ project, instanceId: runtime.selectedInstanceIds[0], paperWidth: paperLayout.width, paragraphRects: paperLayout.rects, readPaperOffset, onEdits: edit }) : null
   return <div ref={workspace} className="flow-workspace" data-testid="flow-workspace" data-flow-project-id={project.id} data-flow-surface-id={surfaceId}
     data-flow-location-id={surfaceId} data-observation-source="authoring" data-observation-revision={project.revision}
     data-observation-project-id={project.id} data-observation-surface-id={surfaceId} data-observation-ready="true"
     style={{ position: 'relative', width: '100%', height: '100%', overflow: 'hidden', isolation: 'isolate' }}
-    onContextMenuCapture={event => { authorInteraction.contextMenuFromElement(event) }}
+    onContextMenuCapture={event => {
+      const target = event.target instanceof Element ? event.target : null
+      const instanceId = target?.closest<HTMLElement>('[data-component-instance]')?.dataset.componentInstance
+      if (!instanceId || readOnly) return
+      const key = componentDefinitionBuiltinKey(project.definitions[project.instances[instanceId]?.definitionId])
+      if (key !== 'guoling.image' && authorInteraction.contextMenuFromElement(event)) return
+      if (!isFloating(instanceId) || target?.closest('[data-component-professional-editor],.selection-quick-bar')) return
+      event.preventDefault(); event.stopPropagation()
+      selectFloating(instanceId)
+      authorInteraction.openContextMenu({ x: event.clientX, y: event.clientY }, instanceId)
+    }}
     onPointerDownCapture={event => {
+      lastCanvasHit.current = null
       const targetElement = event.target instanceof Element ? event.target : null
       const instanceId = targetElement?.closest<HTMLElement>('[data-component-instance]')?.dataset.componentInstance
       objectPointer.current = instanceId ? { instanceId, x: event.clientX, y: event.clientY } : null
-      if (!targetElement?.closest('.ProseMirror') && authorInteraction.pointerFromElement(event)) return
+      if (targetElement && paper.current?.contains(targetElement)) paperPointer.current = { x: event.clientX, y: event.clientY }
+      if (targetElement && beginCanvasPress(event, targetElement)) return
       if (!contentDraft || contentDraft.target.documentId !== documentId || contentDraft.composing) return
       const target=event.target instanceof Element ? event.target : null
       if(target?.closest('[data-component-professional-editor],.text-edit-toolbar,.selection-quick-bar'))return
       void commitContentEdit().catch(failure=>setError(failure instanceof Error ? failure.message:String(failure)))
     }}
-    onDoubleClickCapture={async event => {
-      if(readOnly || !(event.target instanceof Element) || event.target.closest('[data-component-professional-editor]'))return
+    onPointerMoveCapture={event => trackCanvasPress(event, 'update')}
+    onPointerUpCapture={event => trackCanvasPress(event, 'end')}
+    onPointerCancelCapture={event => trackCanvasPress(event, 'cancel')}
+    onLostPointerCapture={event => trackCanvasPress(event, 'cancel')}
+    onDoubleClickCapture={async incoming => {
+      const target = incoming.target
+      if(readOnly || !(target instanceof Element) || target.closest('[data-component-professional-editor]'))return
+      const event = { ...incoming, currentTarget: incoming.currentTarget,
+        preventDefault: () => incoming.preventDefault(), stopPropagation: () => incoming.stopPropagation() }
+      const last = lastCanvasHit.current
+      let hit = last && Math.hypot(event.clientX - last.x, event.clientY - last.y) < 3 ? last.hit : undefined
+      const pending = canvasPress.current
+      if (!hit && pending?.hit && Math.hypot(event.clientX - pending.input.clientX, event.clientY - pending.input.clientY) < 3) {
+        incoming.preventDefault(); incoming.stopPropagation()
+        const resolved = await pending.hit
+        if (!resolved || lastCanvasHit.current?.hit !== resolved) return
+        hit = resolved
+      }
+      if (hit && authorInteraction.doubleClickFromElement(event, hit)) return
       // PM captures the block gesture on its outer editor; Chromium can retarget
       // dblclick there. Retain the exact pointer-down object, never the last selection.
       const pointer = objectPointer.current
       const pointed = pointer && Math.hypot(event.clientX - pointer.x, event.clientY - pointer.y) < 3 ? pointer.instanceId : undefined
-      const id=event.target.closest<HTMLElement>('[data-component-instance]')?.dataset.componentInstance ?? pointed
+      const id=hit?.inlineChild?.instanceId ?? hit?.instanceId ?? target.closest<HTMLElement>('[data-component-instance]')?.dataset.componentInstance ?? pointed
       const instance=id && project.instances[id]
       const kind=instance && componentDefinitionBuiltinKey(project.definitions[instance.definitionId])
       if (instance && kind === 'guoling.image') {
@@ -667,7 +945,7 @@ export function FlowWorkspace({ documentId, project, surfaceId, toolbarContainer
         if (epoch) requestImageEdit({ documentId, epoch, itemId: instance.id })
         return
       }
-      if (event.target.closest('.ProseMirror') && !event.target.closest('[data-component-render],[data-component-runtime-root]')) return
+      if (!hit && target.closest('.ProseMirror') && !target.closest('[data-component-render],[data-component-runtime-root]')) return
       if(instance) {
         event.preventDefault(); event.stopPropagation()
         const content=runtime.world.contentElement?.(instance.id), matrix=content && flowContentClientMatrix(content)
@@ -685,7 +963,7 @@ export function FlowWorkspace({ documentId, project, surfaceId, toolbarContainer
       event.preventDefault();event.stopPropagation();runtime.selectInstances([instance.id],surfaceId)
       beginContentEdit(instance.id,'canvas')
     }}>
-    {!readOnly && runtime.selectedInstanceIds.length > 0 && (Boolean(selectedAuthorSpot) || Boolean(bodyImageId) || runtime.selectedInstanceIds.every(id => globals.includes(id) || floating.includes(id)))
+    {!readOnly && runtime.selectedInstanceIds.length > 0 && (Boolean(selectedAuthorSpot) || Boolean(bodyImageId) || runtime.selectedInstanceIds.every(isFloating))
       && <NativeSelectionContext documentId={documentId} revision={project.revision} surfaceId={surfaceId} itemIds={runtime.selectedInstanceIds} enabled textEditing={Boolean(contentDraft)} authorSpot={selectedAuthorSpot} authorBounds={authorInteraction.authorBounds} extraMenuItems={floatingActions?.menuItems}
         hideQuickBar={Boolean(bodyImageId) && interactionSelection?.kind === 'document'} ownsDocumentSelection={!bodyImageId} onImageEditingChange={setImageEditing}
         onCropImage={selectedImageId ? () => actions(selectedImageId)?.mediaTools?.openCrop?.() : undefined} >
@@ -702,6 +980,32 @@ export function FlowWorkspace({ documentId, project, surfaceId, toolbarContainer
       onPointerCancel={event => finishControllerResize(event, true)} onLostPointerCapture={event => finishControllerResize(event, true)}>
       <SlideLayerSelectionOverlay targets={selectedControllerTargets} scale={1} surfaceToPointer={controllerPointerMatrix()} movable />
     </div>}
+    {!readOnly && multiSelection && <div data-flow-multiple-selection="true" style={{ position: 'absolute', inset: 0, pointerEvents: 'none', zIndex: 8 }}
+      onPointerDown={event => {
+        if (event.button !== 0 || contentDraft || !(event.target instanceof Element) || !event.target.closest('[data-handle="move"]')) return
+        event.preventDefault(); event.stopPropagation(); event.currentTarget.setPointerCapture(event.pointerId)
+        const start = { x: event.clientX, y: event.clientY }
+        multiGesture.current = { captured: bridge.captureTarget(documentId), pointerId: event.pointerId, owner: event.currentTarget,
+          start, moved: false, targets: multiTargets.map(client => ({ client, gesture: new FreeTransformGesture({ mode: 'drag', pointer: start,
+            surfaceToPointer: client.target.parentToSurface, targets: [{ ...client.target, parentToSurface: IDENTITY_MATRIX }] }) })) }
+      }} onPointerMove={moveMultiple} onPointerUp={event => {
+        const gesture = multiGesture.current
+        if (!gesture || gesture.pointerId !== event.pointerId) return
+        const frames = moveMultiple(event)
+        cancelMultiMove()
+        if (frames) {
+          const edits = gesture.targets.flatMap(({ client }) => {
+            const frame = frames[client.target.instanceId]
+            return frame ? flowFloatingFrameEdits(gesture.captured.editingProject, client.target.instanceId, client.target.frame, frame, paperLayout.width, paperLayout.rects) : []
+          })
+          if (edits.length) void edit(edits, gesture.captured, true)
+        }
+      }} onPointerCancel={cancelMultiMove} onLostPointerCapture={cancelMultiMove}>
+      <SlideLayerSelectionOverlay targets={displayMultiTargets} scale={1} surfaceToPointer={IDENTITY_MATRIX}
+        movable={!contentDraft && multiTargets.every(value => !flowStructureDisabledReason(project, value.target.instanceId))} resizable={false} rotatable={false} />
+    </div>}
+    {contentOnlyBounds && !readOnly && <div aria-hidden="true" data-flow-content-selection="true"
+      style={{ position: 'fixed', zIndex: 9, pointerEvents: 'none', boxShadow: '0 0 0 1px #2563eb', ...contentOnlyBounds }} />}
     <div ref={setFormatHost} className="flow-document-format-host" style={{ left: 8, right: 8 }} />
     <div ref={observationMount} style={{position:'absolute',inset:`${formatHeight}px 0 0`}} data-page-insets={formatPageInsets(EDITOR_PAGE_INSETS)} data-page-backdrop="transparent" />
     {observationHost && createPortal(<div ref={observationRoot} data-flow-observation-root="true"
@@ -712,18 +1016,23 @@ export function FlowWorkspace({ documentId, project, surfaceId, toolbarContainer
     <div ref={scroll} className="flow-workspace__scroll flow-media-query-root" data-testid="flow-workspace-scroll" data-flow-paper-scroll="true"
       onScroll={event => {
         const element = event.currentTarget
+        if (multiSelection) refreshMultiSelection(value => value + 1)
         if (!readOnly && paper.current && element.scrollTop + element.clientHeight >= element.scrollHeight - element.clientHeight / 2)
           setPaperMinimumHeight(height => Math.max(height, paper.current!.offsetHeight) + element.clientHeight)
       }}
       style={{ display: globalEditing ? 'none' : undefined, position: 'relative', isolation: 'isolate', zIndex: 4, overflow: 'auto', height: '100%', padding: flowScrollPadding(layout) }}>
       <article ref={paper} className="flow-paper flow-body-content" data-testid="flow-paper" data-flow-reading-width={layout.readingWidth}
-        onPointerDownCapture={event => { paperPointer.current = { x: event.clientX, y: event.clientY } }}
         onClick={event => { if (!readOnly && event.target === event.currentTarget) runtime.selectInstances([], surfaceId) }}
         onDoubleClick={event => { if (!readOnly && event.target === event.currentTarget) editor.current?.focusEndParagraph() }}
-        onDragOver={event => { if (onDropWorkspaceMedia && event.dataTransfer.types.includes(WORKSPACE_MEDIA_DRAG_TYPE)) { event.preventDefault(); event.dataTransfer.dropEffect = 'copy' } }}
+        onDragOver={event => {
+          if (!readOnly && (onDropWorkspaceMedia && event.dataTransfer.types.includes(WORKSPACE_MEDIA_DRAG_TYPE)
+            || event.dataTransfer.types.includes(componentDropMime) || hasNativeMediaDrop(event.dataTransfer))) {
+            event.preventDefault(); event.dataTransfer.dropEffect = 'copy'
+          }
+        }}
         onDrop={drop} style={{ position: 'relative', isolation: 'isolate', width: '100%', maxWidth: flowPaperMaxWidth(layout), containerType: 'inline-size', minHeight: readOnly ? '100%' : paperMinimumHeight || '200%', margin: '0 auto', padding: flowPaperPadding(layout), color: '#1f2937' }}>
         <style>{FLOW_BODY_CSS}</style>
-        <div style={{ position:'relative',zIndex:2 }}><SharedDocumentEditor key={`${documentId}/${surfaceId}`} ref={editor} cardDocumentId={documentId ?? undefined} document={document} revision={String(project.revision)} readOnly={readOnly || globalEditing || Boolean(contentDraft)} active={!globalEditing}
+        <div data-flow-reading-paint="true" style={{ position:'relative',zIndex:2 }}><SharedDocumentEditor key={`${documentId}/${surfaceId}`} ref={editor} cardDocumentId={documentId ?? undefined} document={document} revision={String(project.revision)} readOnly={readOnly || globalEditing || Boolean(contentDraft)} active={!globalEditing}
           objectRevision={objectVersions.revision} objectRevisionFor={objectVersions.forBlock} objectChangedIds={objectVersions.changedSince}
           onLayoutMount={setLayoutBody}
           beforeProjectionMutation={()=>runtime.world.beforeProjectionMutation()}
@@ -909,27 +1218,25 @@ export function FlowWorkspace({ documentId, project, surfaceId, toolbarContainer
           style={{ display: 'block', width: '100%', minHeight: 80, padding: 0, border: 0, background: 'transparent', cursor: 'text' }} />}
         {error && <p role="alert">{error}</p>}
         {floating.filter(id => project.instances[id].flowPlacement?.space === 'paper').map(id => <FlowFloatingInstance key={id} project={project} instanceId={id}
-          readPaperOffset={readPaperOffset}
           readObservationScale={readContentScale}
-          selected={interactionSelection?.kind !== 'author-field' && runtime.selectedInstanceIds.includes(id)} editing={contentDraft?.instanceId === id} readOnly={readOnly} paperWidth={paperLayout.width} paragraphRects={paperLayout.rects}
-          onSelect={() => runtime.selectInstances([id], surfaceId)} captureTarget={() => bridge.captureTarget(documentId)} onEdits={edit} onElement={runtime.onElement} onTargetElement={runtime.onTargetElement} />)}
+          externalPreview={multiPreview} selectedIds={interactionSelection?.kind === 'author-field' || multiSelection ? [] : runtime.selectedInstanceIds} editing={contentDraft?.instanceId === id} readOnly={readOnly} paperWidth={paperLayout.width} paragraphRects={paperLayout.rects}
+          onSelect={selectFloating} captureTarget={() => bridge.captureTarget(documentId)} onEdits={(edits, captured) => edit(edits, captured, true)} onElement={runtime.onElement} onTargetElement={runtime.onTargetElement} />)}
       </article>
     </div>
     {floating.filter(id => project.instances[id].flowPlacement?.space === 'viewport').map(id => <FlowFloatingInstance key={id} project={project} instanceId={id}
-      readPaperOffset={readPaperOffset}
       readObservationScale={readContentScale}
-      selected={interactionSelection?.kind !== 'author-field' && runtime.selectedInstanceIds.includes(id)} editing={contentDraft?.instanceId === id} readOnly={readOnly} paperWidth={paperLayout.width} paragraphRects={paperLayout.rects}
+      externalPreview={multiPreview} selectedIds={interactionSelection?.kind === 'author-field' || multiSelection ? [] : runtime.selectedInstanceIds} editing={contentDraft?.instanceId === id} readOnly={readOnly} paperWidth={paperLayout.width} paragraphRects={paperLayout.rects}
       globalPlane={project.global.underlay.includes(id) ? 'underlay' : project.global.overlay.includes(id) ? 'overlay':undefined}
       viewport={{ width: viewport.width / readBaseScale(), height: viewport.height / readBaseScale() }}
-      onSelect={() => runtime.selectInstances([id], surfaceId)} captureTarget={() => bridge.captureTarget(documentId)} onEdits={edit} onElement={runtime.onElement} onTargetElement={runtime.onTargetElement} />)}
+      onSelect={selectFloating} captureTarget={() => bridge.captureTarget(documentId)} onEdits={(edits, captured) => edit(edits, captured, true)} onElement={runtime.onElement} onTargetElement={runtime.onTargetElement} />)}
     </div>
     {globals.map(id=><FlowFloatingInstance key={id} project={teacherChrome(id) ? controllerProjection : project} instanceId={id}
       readObservationScale={teacherChrome(id) ? undefined : readContentScale}
-      selected={interactionSelection?.kind !== 'author-field' && runtime.selectedInstanceIds.includes(id)} editing={contentDraft?.instanceId === id} readOnly={readOnly} paperWidth={paperLayout.width} paragraphRects={paperLayout.rects}
+      externalPreview={multiPreview} selectedIds={interactionSelection?.kind === 'author-field' || multiSelection ? [] : runtime.selectedInstanceIds} editing={contentDraft?.instanceId === id} readOnly={readOnly} paperWidth={paperLayout.width} paragraphRects={paperLayout.rects}
       globalPlane={project.global.underlay.includes(id) ? 'underlay':'overlay'} viewport={teacherChrome(id) ? viewport : { width: viewport.width / readBaseScale(), height: viewport.height / readBaseScale() }}
       controllerDrag={{ start: beginControllerDrag, move: moveControllerResize, finish: finishControllerResize }}
-      onSelect={()=>runtime.selectInstances([id],surfaceId)} captureTarget={() => bridge.captureTarget(documentId)} onEdits={(edits, captured) => edit(restoreTeacherControllerFrameEdits(edits, project, controllerProjection, hudGeometry,
-        runtime.navigation.placement?.() ?? { x: 0, y: 0 }, runtime.navigation), captured)} onElement={runtime.onElement} onTargetElement={runtime.onTargetElement}/>)}
+      onSelect={selectFloating} captureTarget={() => bridge.captureTarget(documentId)} onEdits={(edits, captured) => edit(restoreTeacherControllerFrameEdits(edits, project, controllerProjection, hudGeometry,
+        runtime.navigation.placement?.() ?? { x: 0, y: 0 }, runtime.navigation), captured, true)} onElement={runtime.onElement} onTargetElement={runtime.onTargetElement}/>)}
     </div>,observationHost)}
     {!readOnly && <div className="canvas-view-controls" role="group" aria-label="画布视图">
       <button type="button" aria-label="缩小画布" onClick={() => viewSession.current?.zoomTo(viewZoom - 0.1)}><Minus size={14} /></button>
@@ -949,144 +1256,179 @@ export function FlowWorkspace({ documentId, project, surfaceId, toolbarContainer
   </div>
 }
 
-function FlowFloatingInstance({ project, instanceId, selected, editing, readOnly, paperWidth, paragraphRects, onSelect, onEdits, captureTarget, onElement, onTargetElement,globalPlane,viewport,readObservationScale,readPaperOffset,controllerDrag }: {
-  project: CourseProjectV10; instanceId: string; selected: boolean; editing?: boolean; readOnly: boolean; paperWidth: number; paragraphRects: readonly FlowParagraphBlockRect[];
-  onSelect(): void; onEdits(edits: ComponentEdit[], captured?: CapturedCourseTarget): void; captureTarget(): CapturedCourseTarget; onElement(id: string, element: HTMLElement | null, expectedDefault?: HTMLElement): void; onTargetElement(id: string, element: HTMLElement | null, expectedDefault?: HTMLElement): void
-  globalPlane?:'underlay'|'overlay'
-  viewport?:{width:number;height:number}
-  readObservationScale?():number
-  readPaperOffset?():{x:number;y:number}
+interface FloatingPointer {
+  phase: 'start' | 'update' | 'end' | 'cancel'
+  instanceId: string
+  pointerId: number
+  point: { x: number; y: number }
+  button?: number
+  modifiers?: { shift?: boolean; alt?: boolean; ctrl?: boolean; meta?: boolean }
+}
+
+function FlowFloatingInstance({ project, instanceId, selectedIds, externalPreview, editing, readOnly, paperWidth, paragraphRects,
+  onSelect, onEdits, captureTarget, onElement, onTargetElement, globalPlane, viewport, readObservationScale, controllerDrag }: {
+  project: CourseProjectV10; instanceId: string; selectedIds: readonly string[]; editing?: boolean; readOnly: boolean; paperWidth: number; paragraphRects: readonly FlowParagraphBlockRect[]
+  externalPreview: Readonly<Record<string, ComponentFrame>>
+  onSelect(id: string, extend?: boolean): void; onEdits(edits: ComponentEdit[], captured?: CapturedCourseTarget): void; captureTarget(): CapturedCourseTarget
+  onElement(id: string, element: HTMLElement | null, expectedDefault?: HTMLElement): void
+  onTargetElement(id: string, element: HTMLElement | null, expectedDefault?: HTMLElement): void
+  globalPlane?: 'underlay' | 'overlay'
+  viewport?: { width: number; height: number }
+  readObservationScale?(): number
   controllerDrag?: {
     start(event: React.PointerEvent<HTMLDivElement>, instanceId: string): void
     move(event: React.PointerEvent<HTMLDivElement>): void
     finish(event: React.PointerEvent<HTMLDivElement>, cancel?: boolean): void
   }
 }) {
-  const runtime=useCourseV10Runtime()
+  const runtime = useCourseV10Runtime()
+  const bridge = useEditorStore(state => state.courseBridge)
   const instance = project.instances[instanceId], placement = instance?.flowPlacement
   const controller = isViewportComponent(project, instanceId)
-  const [preview, setPreview] = useState<typeof instance.frame | null>(null)
-  const drag = useRef<{ pointerId: number; capture: HTMLElement; start: { x: number; y: number }; moved: boolean; frame: ComponentFrame; storedFrame: ComponentFrame; mode: string; captured: CapturedCourseTarget; value: FreeTransformGesture; shown: ComponentFrame } | null>(null)
+  const [preview, setPreview] = useState<{ instanceId: string; frame: ComponentFrame } | null>(null)
+  const drag = useRef<{
+    instanceId: string; pointerId: number; capture: HTMLElement; start: { x: number; y: number }; moved: boolean
+    frame: ComponentFrame; shown: ComponentFrame; captured: CapturedCourseTarget
+    value: FreeTransformGesture; element: HTMLElement; origin: HTMLElement; parentToOrigin: AffineMatrix
+  } | null>(null)
   const remotePointer = useRef<(event: Event) => void>(() => {})
-  const pendingController = useRef<{ input: React.PointerEvent<HTMLDivElement>; latest: React.PointerEvent<HTMLDivElement>; ended: boolean; cancel?: boolean } | null>(null)
-  const freezePointer = (event: React.PointerEvent<HTMLDivElement>) => ({ ...event, currentTarget: event.currentTarget,
-    preventDefault: () => event.preventDefault(), stopPropagation: () => event.stopPropagation() })
-  const visibleAt = (element: HTMLElement, point: { x: number; y: number }) => visibleComponentAuthorHit(
-    element.closest<HTMLElement>('.flow-workspace') ?? element.ownerDocument.body, point, id => runtime.world.contentElement?.(id))
   const boundContent = useRef<HTMLDivElement | null>(null), boundTarget = useRef<HTMLDivElement | null>(null)
   const bind = useCallback((element: HTMLDivElement | null) => {
     const previous = boundContent.current; boundContent.current = element
     onElement(instanceId, element, element ? undefined : previous ?? undefined)
   }, [instanceId, onElement])
+  const accept = useCallback((event: Event) => remotePointer.current(event), [])
   const target = useCallback((element: HTMLDivElement | null) => {
     const previous = boundTarget.current; boundTarget.current = element
-    onTargetElement(instanceId, element, element ? undefined : previous ?? undefined)
-  }, [instanceId, onTargetElement])
-  useEffect(() => {
-    const cancel = (event: KeyboardEvent) => { if (event.key !== 'Escape') return; const current = drag.current; if (current) { event.preventDefault(); drag.current = null; setPreview(null); if (current.capture.hasPointerCapture?.(current.pointerId)) current.capture.releasePointerCapture(current.pointerId) }; if (pendingController.current) pendingController.current.cancel = true }
-    window.addEventListener('keydown', cancel, true)
-    return () => { window.removeEventListener('keydown', cancel, true); const current = drag.current; drag.current = null; if (current?.capture.hasPointerCapture?.(current.pointerId)) current.capture.releasePointerCapture(current.pointerId) }
-  }, [])
-  useEffect(() => {
-    const element = boundTarget.current
-    const accept = (event: Event) => remotePointer.current(event)
+    previous?.removeEventListener('flow-object-pointer', accept)
     element?.addEventListener('flow-object-pointer', accept)
-    return () => element?.removeEventListener('flow-object-pointer', accept)
+    onTargetElement(instanceId, element, element ? undefined : previous ?? undefined)
+  }, [instanceId, onTargetElement, accept])
+  const cancelDrag = useCallback(() => {
+    const current = drag.current
+    if (!current) return
+    drag.current = null
+    setPreview(null)
+    if (current.capture.hasPointerCapture?.(current.pointerId)) current.capture.releasePointerCapture(current.pointerId)
   }, [])
+  useEffect(() => {
+    const escape = (event: KeyboardEvent) => { if (event.key === 'Escape' && drag.current) { event.preventDefault(); cancelDrag() } }
+    window.addEventListener('keydown', escape, true)
+    return () => { window.removeEventListener('keydown', escape, true); cancelDrag() }
+  }, [cancelDrag, readOnly])
+  useLayoutEffect(() => {
+    if (drag.current && !capturedCourseViewIsCurrent(bridge.read(), drag.current.captured)) cancelDrag()
+  })
+
   if (!instance?.frame) return null
   const originalFrame = instance.frame
-  const stored = preview ?? originalFrame
-  const anchored = placement?.space === 'paper' && placement.paragraphAnchor
-    ? flowParagraphAnchoredFrame(placement.paragraphAnchor, { x: stored.transform[4], y: stored.transform[5], width: stored.width, height: stored.height }, paperWidth, paragraphRects) : null
-  const frame = anchored && !preview ? { ...stored, transform: [...stored.transform.slice(0, 4), anchored.x, anchored.y] as typeof stored.transform } : stored
-  const structureDisabledReason = flowStructureDisabledReason(project, instanceId)
+  const frame = externalPreview[instanceId] ?? (preview?.instanceId === instanceId ? preview.frame : flowFloatingFrame(instance, originalFrame, paperWidth, paragraphRects))
   const owner = componentContainerForInstance(project, instanceId)
   const surfaceId = owner?.kind === 'flow' ? owner.id : undefined
-  const transformTarget = freeSurfaceTargets(project, surfaceId ?? '').find(value => value.instanceId === instanceId)
-  const movable = !readOnly && !editing && !structureDisabledReason && Boolean(transformTarget)
-  const begin = (event: React.PointerEvent<HTMLDivElement>, handle: string = 'move', released = false) => {
-    if (!movable || !transformTarget || event.button !== 0) return
-    event.stopPropagation(); event.preventDefault(); onSelect()
-    const matrix = boundTarget.current && flowContentClientMatrix(boundTarget.current)
-    if (!matrix) return
-    if (!released) event.currentTarget.setPointerCapture?.(event.pointerId)
-    drag.current = { pointerId: event.pointerId, capture: event.currentTarget, start: { x: event.clientX, y: event.clientY }, moved: false,
-      frame, storedFrame: originalFrame, shown: frame, mode: handle, captured: captureTarget(), value: new FreeTransformGesture({
+  const transformTargets = freeSurfaceTargets(project, surfaceId ?? '').filter(value => value.instanceId === instanceId || value.ancestors.includes(instanceId))
+  const selectedTargets = transformTargets.filter(value => selectedIds.includes(value.instanceId))
+  const selected = selectedIds.includes(instanceId)
+  const movable = (id: string) => !readOnly && !editing && !flowStructureDisabledReason(project, id)
+  const begin = (event: React.PointerEvent<HTMLDivElement>, id: string, handle = 'move', remote = false) => {
+    if (readOnly || event.button !== 0) return
+    const transformTarget = transformTargets.find(value => value.instanceId === id)
+    if (!transformTarget) return
+    const extend = remote && event.shiftKey
+    onSelect(id, extend)
+    if (extend || !movable(id)) return
+    const element = id === instanceId ? boundTarget.current : runtime.world.targetElement?.(id)
+    const origin = boundTarget.current?.parentElement
+    const shown = id === instanceId ? frame : transformTarget.frame
+    const client = element && origin && flowClientTarget({ ...transformTarget, frame: shown }, element, origin)
+    if (!client) return
+    event.stopPropagation(); event.preventDefault()
+    if (!remote) event.currentTarget.setPointerCapture?.(event.pointerId)
+    drag.current = { instanceId: id, pointerId: event.pointerId, capture: event.currentTarget,
+      start: { x: event.clientX, y: event.clientY }, moved: false, frame: shown,
+      shown, captured: captureTarget(), element: client.element, origin: client.origin, parentToOrigin: client.parentToOrigin,
+      value: new FreeTransformGesture({
         mode: handle === 'move' ? 'drag' : handle === 'rotate' ? 'rotate' : 'resize',
         handle: handle === 'move' || handle === 'rotate' ? undefined : handle as FreeResizeHandle,
-        resizeMode: 'box', minimumBoxSize: { width: 12, height: 12 }, targets: [{ ...transformTarget, frame, parentToSurface: [1, 0, 0, 1, 0, 0], ancestors: [] }],
-        pointer: { x: event.clientX, y: event.clientY }, surfaceToPointer: multiplyMatrices(matrix, invertMatrix(frame.transform)) }) }
+        resizeMode: transformTarget.ordinaryGroup ? 'scale' : 'box',
+        minimumBoxSize: { width: 12, height: 12 },
+        targets: [{ ...transformTarget, frame: shown, parentToSurface: IDENTITY_MATRIX, ancestors: [] }],
+        pointer: { x: event.clientX, y: event.clientY }, surfaceToPointer: client.target.parentToSurface,
+      }),
+    }
   }
   const moveDrag = (event: React.PointerEvent<HTMLDivElement>) => {
     const start = drag.current
     if (!start || start.pointerId !== event.pointerId) return
+    const element = start.instanceId === instanceId ? boundTarget.current : runtime.world.targetElement?.(start.instanceId)
+    if (element !== start.element || !start.element.isConnected || !movable(start.instanceId)
+      || !capturedCourseViewIsCurrent(bridge.read(), start.captured)) { cancelDrag(); return }
     if (!start.moved && Math.hypot(event.clientX - start.start.x, event.clientY - start.start.y) < 3) return
+    const originMatrix = flowContentClientMatrix(start.origin)
+    if (!originMatrix) return
     start.moved = true
-    const edit = start.value.update({ x: event.clientX, y: event.clientY }, { shift: event.shiftKey, alt: event.altKey }).edits.find(value => value.type === 'frame.set')
-    if (edit?.type === 'frame.set' && edit.frame) { start.shown = edit.frame; setPreview(edit.frame) }
+    const edit = start.value.update({ x: event.clientX, y: event.clientY }, { shift: event.shiftKey, alt: event.altKey },
+      multiplyMatrices(originMatrix, start.parentToOrigin)).edits[0]
+    if (edit?.type === 'frame.set' && edit.frame) {
+      start.shown = edit.frame
+      setPreview({ instanceId: start.instanceId, frame: edit.frame })
+    }
   }
   const finishDrag = (event: React.PointerEvent<HTMLDivElement>, cancel = false) => {
     const start = drag.current
     if (!start || start.pointerId !== event.pointerId) return
     if (!cancel) moveDrag(event)
-    drag.current = null; setPreview(null)
-    if (start.capture.hasPointerCapture?.(start.pointerId)) start.capture.releasePointerCapture(start.pointerId)
-    const shown = start.shown
-    if (cancel || !start.moved || shown.width === start.frame.width && shown.height === start.frame.height && shown.transform.every((value, index) => value === start.frame.transform[index])) return
-    const positionChanged = shown.transform[4] !== start.frame.transform[4] || shown.transform[5] !== start.frame.transform[5]
-    const next = { ...start.storedFrame, ...shown, transform: positionChanged ? shown.transform : [...shown.transform.slice(0, 4), start.storedFrame.transform[4], start.storedFrame.transform[5]] as typeof shown.transform }
-    const anchor = positionChanged && placement?.space === 'paper' && placement.paragraphAnchor ? flowParagraphAnchorAt({ x: next.transform[4], y: next.transform[5], width: next.width, height: next.height }, paperWidth, paragraphRects) : undefined
-    onEdits(placement && surfaceId ? flowPlacementEdits(project, instanceId, { kind: 'overlay', surfaceId, frame: next,
-      placement: anchor ? { ...placement, paragraphAnchor: anchor } : placement }) : [{ type: 'frame.set', instanceId, frame: next }], start.captured)
+    if (drag.current !== start) return
+    cancelDrag()
+    if (cancel || !start.moved) return
+    const edits = flowFloatingFrameEdits(start.captured.editingProject, start.instanceId, start.frame, start.shown, paperWidth, paragraphRects)
+    if (edits.length) onEdits(edits, start.captured)
   }
+
   remotePointer.current = event => {
-    const input = (event as CustomEvent<{ phase: 'start' | 'update' | 'end' | 'cancel'; pointerId: number; point: { x: number; y: number }; button?: number; modifiers?: { shift?: boolean; alt?: boolean; ctrl?: boolean; meta?: boolean } }>).detail
-    const element = boundTarget.current
+    const input = (event as CustomEvent<FloatingPointer>).detail, element = boundTarget.current
     if (!input || !element) return
-    // The realm retains its own pointer capture. This adapter feeds the original placement owner only.
     const pointer = { pointerId: input.pointerId, clientX: input.point.x, clientY: input.point.y, button: input.button ?? 0,
       shiftKey: input.modifiers?.shift, altKey: input.modifiers?.alt, ctrlKey: input.modifiers?.ctrl, metaKey: input.modifiers?.meta,
       currentTarget: element, preventDefault() {}, stopPropagation() {} } as React.PointerEvent<HTMLDivElement>
     if (controller) {
-      if (input.phase === 'start') controllerDrag?.start(pointer, instanceId)
+      if (input.phase === 'start') {
+        onSelect(input.instanceId, input.modifiers?.shift)
+        if (!input.modifiers?.shift) controllerDrag?.start(pointer, input.instanceId)
+      }
       else if (input.phase === 'update') controllerDrag?.move(pointer)
       else controllerDrag?.finish(pointer, input.phase === 'cancel')
-    } else if (input.phase === 'start') begin(pointer, 'move', true)
+    } else if (input.phase === 'start') begin(pointer, input.instanceId, 'move', true)
     else if (input.phase === 'update') moveDrag(pointer)
     else finishDrag(pointer, input.phase === 'cancel')
   }
+  const childFrames = transformTargets.flatMap(value => {
+    if (value.instanceId === instanceId) return []
+    const frame = externalPreview[value.instanceId] ?? (preview?.instanceId === value.instanceId ? preview.frame : undefined)
+    return frame ? [[value.instanceId, { ...project.instances[value.instanceId], frame }]] : []
+  })
+  const displayProject = childFrames.length ? { ...project, instances: { ...project.instances, ...Object.fromEntries(childFrames) } } : project
+  const selectionTarget = selectedTargets[0]
+  const localTarget: FreeObjectTarget | undefined = selectionTarget && (selectionTarget.instanceId === instanceId
+    ? { ...selectionTarget, frame: { ...frame, transform: [...IDENTITY_MATRIX] }, parentToSurface: IDENTITY_MATRIX }
+    : { ...selectionTarget, frame: displayProject.instances[selectionTarget.instanceId].frame ?? selectionTarget.frame,
+      parentToSurface: multiplyMatrices(invertMatrix(originalFrame.transform), selectionTarget.parentToSurface) })
   return <div ref={target} data-flow-overlay-id={instanceId} data-component-instance={instanceId} data-controller-authoring-id={controller ? instanceId : undefined} data-component-placement="free" data-playback-bounds="true"
-    style={{ ...componentPaintStyle(instance,project.definitions[instance.definitionId]), position: 'absolute', left: 0, top: 0, width: frame.width, height: frame.height,
+    style={{ ...componentPaintStyle(instance, project.definitions[instance.definitionId]), position: 'absolute', left: 0, top: 0, width: frame.width, height: frame.height,
       transform: `${globalPlane && !controller ? 'var(--flow-observation-transform, translate(0px, 0px)) ' : ''}matrix(${frame.transform.join(',')})`, transformOrigin: '0 0', zIndex: globalPlane ? globalPlane === 'underlay' ? 1 : 6 : placement?.space === 'viewport' ? placement.plane === 'underlay' ? 3 : 5 : placement?.plane === 'underlay' ? 1 : 4,
-      display: instance.visible === false ? 'none' : undefined, cursor: movable ? 'move' : undefined, outline: selected && (!transformTarget || controller && Boolean(structureDisabledReason)) ? '2px solid #2563eb' : undefined }}
-    onPointerDownCapture={event => {
-      if (readOnly || event.button !== 0 || (event.target instanceof Element && event.target.closest('[data-component-professional-editor],.selection-quick-bar'))) return
+      display: instance.visible === false ? 'none' : undefined, cursor: movable(instanceId) ? 'move' : undefined,
+      outline: selected && (!localTarget || controller && !movable(instanceId)) ? '2px solid #2563eb' : undefined }}
+    onPointerDown={event => {
       const handle = event.target instanceof Element ? event.target.closest('[data-handle]')?.getAttribute('data-handle') : null
-      if (handle && !controller) { begin(event, handle); return }
-      event.preventDefault(); event.stopPropagation()
-      const input = freezePointer(event), pending = { input, latest: input, ended: false, cancel: false }; pendingController.current = pending
-      input.currentTarget.setPointerCapture?.(input.pointerId)
-      void visibleAt(input.currentTarget, { x: input.clientX, y: input.clientY }).then(hit => {
-        if (pendingController.current !== pending) return
-        pendingController.current = null
-        if (pending.cancel || !input.currentTarget.isConnected || hit?.instanceId !== instanceId) return
-        onSelect()
-        if (controller) { controllerDrag?.start(input, instanceId); controllerDrag?.move(pending.latest); if (pending.ended) controllerDrag?.finish(pending.latest) }
-        else { begin(input, 'move', pending.ended); moveDrag(pending.latest); if (pending.ended) finishDrag(pending.latest) }
-      })
+      if (handle && localTarget && !controller) begin(event, localTarget.instanceId, handle)
     }}
-    onPointerMove={event => { if (pendingController.current && pendingController.current.input.pointerId === event.pointerId) pendingController.current.latest = freezePointer(event); else if (controller) controllerDrag?.move(event); else moveDrag(event) }}
-    onPointerUp={event => { if (pendingController.current && pendingController.current.input.pointerId === event.pointerId) { pendingController.current.latest = freezePointer(event); pendingController.current.ended = true } else if (controller) controllerDrag?.finish(event); else finishDrag(event) }}
-    onPointerCancel={event => { if (pendingController.current && pendingController.current.input.pointerId === event.pointerId) { pendingController.current.latest = freezePointer(event); pendingController.current.ended = true; pendingController.current.cancel = true } else if (controller) controllerDrag?.finish(event, true); else finishDrag(event, true) }}
-    onLostPointerCapture={event => { if (pendingController.current && pendingController.current.input.pointerId === event.pointerId) { if (!pendingController.current.ended) pendingController.current.cancel = true } else if (controller) controllerDrag?.finish(event, true); else finishDrag(event, true) }}
+    onPointerMove={moveDrag} onPointerUp={event => finishDrag(event)}
+    onPointerCancel={event => finishDrag(event, true)} onLostPointerCapture={event => finishDrag(event, true)}
     onClickCapture={event => { if (!readOnly) { event.preventDefault(); event.stopPropagation() } }}>
     <div ref={bind} data-component-render={instanceId} style={{ width: '100%', height: '100%' }} />
     {!readOnly && <ImageSafeAreaGuides instance={{ ...instance, frame }} project={project} />}
-    {instance.childIds?.map(id=>runtime.renderInstance(id,project,'free'))}
-    {!readOnly && selected && !controller && transformTarget && <SlideLayerSelectionOverlay
-      targets={[{ ...transformTarget, frame: { ...frame, transform: [1, 0, 0, 1, 0, 0] }, parentToSurface: [1, 0, 0, 1, 0, 0], ancestors: [] }]}
-      scale={readObservationScale?.() ?? 1} movable={movable} resizable={movable} rotatable={movable} />}
-
+    {instance.childIds?.map(id => runtime.renderInstance(id, displayProject, 'free'))}
+    {!readOnly && !controller && localTarget && <SlideLayerSelectionOverlay targets={[localTarget]}
+      scale={readObservationScale?.() ?? 1} movable={movable(localTarget.instanceId)} resizable={movable(localTarget.instanceId)} rotatable={movable(localTarget.instanceId)} />}
   </div>
 }
 

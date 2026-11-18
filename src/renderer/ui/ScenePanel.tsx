@@ -95,10 +95,11 @@ function layoutForProject(project: CourseProjectV10, activeSurfaceId: string | n
 }
 
 function SortableCourseTreeNode({ node, depth, row, nested }: { node: CourseTreeNode; depth: number; row: ReactNode; nested: ReactNode }) {
-  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: node.id })
+  const blocked = useEditorStore(state => state.canvasMode === 'run' || state.courseView.snapshot?.humanEditingBlocked === true)
+  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: node.id, disabled: blocked })
   return <div ref={setNodeRef} className="course-page-tree__node" data-kind={node.kind} data-testid={'course-page-node-' + node.id}
     style={{ marginLeft: depth * 14, transform: CSS.Transform.toString(transform), transition, opacity: isDragging ? .55 : 1 }}>
-    <div className="course-page-tree__row"><button type="button" className="drag-handle" title="拖动调整顺序" aria-label={'拖动“' + node.label + '”'} {...attributes} {...listeners}><GripVertical size={15} /></button>{row}</div>{nested}
+    <div className="course-page-tree__row"><button type="button" disabled={blocked} className="drag-handle" title="拖动调整顺序" aria-label={'拖动“' + node.label + '”'} {...attributes} {...listeners}><GripVertical size={15} /></button>{row}</div>{nested}
   </div>
 }
 
@@ -108,6 +109,7 @@ function CourseTreeNodeRow({ node, depth, activeSurfaceId, selectedInstanceId, a
 }) {
   const project = useEditorStore(state => state.courseView.project)
   const documentId = useEditorStore(state => state.courseView.activeDocumentId)
+  const authorBlocked = useEditorStore(state => state.canvasMode === 'run' || state.courseView.snapshot?.humanEditingBlocked === true)
   const editingScope = useEditorStore(selectEditingScope)
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState('')
@@ -122,10 +124,12 @@ function CourseTreeNodeRow({ node, depth, activeSurfaceId, selectedInstanceId, a
   const live = () => {
     const state = useEditorStore.getState()
     if (state.courseView.activeDocumentId !== documentId) { state.setError('文档已切换，请重新选择页面。'); return null }
+    if (state.canvasMode === 'run' || state.courseView.snapshot?.humanEditingBlocked) return null
     return state
   }
-  const startRename = () => { setDraft(node.label); setEditing(true) }
+  const startRename = () => { if (live()) { setDraft(node.label); setEditing(true) } }
   const commitRename = () => {
+    if (authorBlocked) return
     const title = draft.trim(); setEditing(false)
     if (!title || title === node.label) return
     const state = live()
@@ -136,7 +140,7 @@ function CourseTreeNodeRow({ node, depth, activeSurfaceId, selectedInstanceId, a
     else if (node.instanceId) void state.renameFlowHeading(node.instanceId, title)
   }
   const commands = (): MenuCommand[] => {
-    if (!project) return []
+    if (!project || authorBlocked) return []
     if (isProgram) return [
       { id: 'program.rename', label: '重命名', run: startRename },
       { id: 'program.delete', label: '删除程序', danger: true, disabledReason: project.rootIds.length <= 1 ? '这是最后一项作品内容，不能删除' : null, run: () => onDelete(node) },
@@ -168,11 +172,11 @@ function CourseTreeNodeRow({ node, depth, activeSurfaceId, selectedInstanceId, a
   const nested = node.children.map(child => <CourseTreeNodeRow key={child.id} node={child} depth={depth + 1} activeSurfaceId={activeSurfaceId}
     selectedInstanceId={selectedInstanceId} activeCameraFrameId={activeCameraFrameId} onActivate={onActivate} onDelete={onDelete} />)
   if (node.kind === 'spatial-camera-group') return <div className="course-page-tree__node course-page-tree__node--camera-group" data-kind={node.kind} style={{ marginLeft: depth * 14 }}>
-    <div className="spatial-page-tree__group course-page-tree__group-row"><span>镜头</span><button type="button" className="icon-button" data-testid="add-spatial-camera" aria-label="添加镜头" title="从当前画面添加镜头"
+    <div className="spatial-page-tree__group course-page-tree__group-row"><span>镜头</span><button type="button" disabled={authorBlocked} className="icon-button" data-testid="add-spatial-camera" aria-label="添加镜头" title="从当前画面添加镜头"
       onClick={() => { const state = live(); if (state) void state.addSpatialCameraFrameFromSession(node.surfaceId) }}><Plus size={14} /></button></div>
     <SortableContext items={node.children.map(child => child.id)} strategy={verticalListSortingStrategy}>{nested}</SortableContext>
   </div>
-  const label = editing ? <input autoFocus className="scene-name-input" value={draft} maxLength={80} onChange={event => setDraft(event.target.value)}
+  const label = editing ? <input autoFocus disabled={authorBlocked} className="scene-name-input" value={draft} maxLength={80} onChange={event => setDraft(event.target.value)}
     onBlur={commitRename} onClick={event => event.stopPropagation()} onKeyDown={event => { event.stopPropagation(); if (event.nativeEvent.isComposing) return; if (event.key === 'Enter') event.currentTarget.blur(); if (event.key === 'Escape') setEditing(false) }} /> : <span>{node.label}</span>
   const row = <><button type="button" className={'course-page-tree__label' + (active ? ' is-active' : '') + (node.instanceId ? ' course-page-tree__label--heading' : '')}
     aria-current={active ? 'page' : undefined} data-testid={node.kind === 'flow-page' ? 'flow-page-' + node.surfaceId : node.instanceId ? 'flow-heading-' + node.instanceId : node.frameId ? 'spatial-camera-' + node.id : 'scene-item-' + node.id}
@@ -180,7 +184,7 @@ function CourseTreeNodeRow({ node, depth, activeSurfaceId, selectedInstanceId, a
     onDoubleClick={startRename} onContextMenu={event => { const items = commands(); if (items.length) { event.preventDefault(); menu.open({ x: event.clientX, y: event.clientY }, isPage ? '页面操作' : '位置操作', items) } }}>
     {(isPage || isProgram || node.kind === 'container') && <FileText size={14} />}{label}{thumbnailStateName && <small>缩略图 · {thumbnailStateName}</small>}</button>{menu.element}
     {(isPage || isProgram || node.frameId) && <button type="button" className="icon-button icon-button--danger" aria-label={'删除' + (isProgram ? '程序' : isPage ? '页面' : '镜头') + '“' + node.label + '”'}
-      title={(isPage || isProgram) && (project?.rootIds.length ?? 0) === 1 ? isProgram ? '这是最后一项作品内容，不能删除' : LAST_COURSE_PAGE_REASON : '删除'} disabled={(isPage || isProgram) && (project?.rootIds.length ?? 0) === 1}
+      title={(isPage || isProgram) && (project?.rootIds.length ?? 0) === 1 ? isProgram ? '这是最后一项作品内容，不能删除' : LAST_COURSE_PAGE_REASON : '删除'} disabled={authorBlocked || (isPage || isProgram) && (project?.rootIds.length ?? 0) === 1}
       onClick={event => { event.stopPropagation(); onDelete(node) }}><Trash2 size={14} /></button>}</>
   if (isPage || isProgram || node.frameId) return <SortableCourseTreeNode node={node} depth={depth} row={row} nested={nested} />
   return <div className="course-page-tree__node" data-kind={node.kind} style={{ marginLeft: depth * 14 }}><div className="course-page-tree__row">{row}</div>{nested}</div>
@@ -188,6 +192,7 @@ function CourseTreeNodeRow({ node, depth, activeSurfaceId, selectedInstanceId, a
 
 export function ScenePanel() {
   const view = useEditorStore(state => state.courseView)
+  const authorBlocked = useEditorStore(state => state.canvasMode === 'run' || state.courseView.snapshot?.humanEditingBlocked === true)
   const editingScope = useEditorStore(selectEditingScope)
   const spatialViews = useEditorStore(state => state.spatialViewStates)
   const [pendingDelete, setPendingDelete] = useState<{ node: CourseTreeNode; captured: CapturedComponentOperation | CapturedCourseTarget; contentEdit: EditorState['slideContentEdit'] } | null>(null)
@@ -216,12 +221,14 @@ export function ScenePanel() {
   }
   const add = (action: 'scene' | 'slide-page' | 'flow-page' | 'spatial-page') => {
     const state = useEditorStore.getState()
+    if (state.canvasMode === 'run' || state.courseView.snapshot?.humanEditingBlocked) return
     void state.addCourseContent(action, { surfaceId: view.surfaceId ?? undefined }).then(result => {
       if (result.ok && result.activatedLocationId && state.courseView.activeDocumentId === documentId) state.courseBridge.selectSurface(documentId, result.activatedLocationId)
     })
   }
   const requestDelete = (node: CourseTreeNode) => {
     const state = useEditorStore.getState()
+    if (state.canvasMode === 'run' || state.courseView.snapshot?.humanEditingBlocked) return
     if (selectHasDirtyCourseContentDraft(state)) { state.setError('请先完成当前输入，再删除页面或镜头。'); return }
     try {
       const target = state.courseBridge.captureTarget(documentId)
@@ -235,6 +242,7 @@ export function ScenePanel() {
     catch (error) { state.setError(error instanceof Error ? error.message : '删除目标已改变') }
   }
   const onDragEnd = ({ active, over }: DragEndEvent) => {
+    if (useEditorStore.getState().canvasMode === 'run' || useEditorStore.getState().courseView.snapshot?.humanEditingBlocked) return
     if (!over) return
     const plan = planCourseTreeReorder(project, treeView.pages, String(active.id), String(over.id))
     if (!plan) return
@@ -247,13 +255,13 @@ export function ScenePanel() {
   const globalLayerCount = project.global.underlay.length + project.global.overlay.length
   return <aside className="panel scene-panel" aria-label="课程结构">
     <div className="panel-header"><h2 className="panel-title">课程共享</h2></div>
-    <div className="global-layer-entry-wrap"><button type="button" className={'global-layer-entry' + (editingScope === 'global' ? ' global-layer-entry--active' : '')} aria-pressed={editingScope === 'global'} data-testid="global-layer-entry" onClick={() => { void changeCourseEditingScope('global') }}>
+    <div className="global-layer-entry-wrap"><button type="button" disabled={authorBlocked} className={'global-layer-entry' + (editingScope === 'global' ? ' global-layer-entry--active' : '')} aria-pressed={editingScope === 'global'} data-testid="global-layer-entry" onClick={() => { void changeCourseEditingScope('global') }}>
       <span className="global-layer-entry__icon"><Globe2 size={19} /></span><span className="global-layer-entry__content"><strong>全局层（整课）</strong><small>{globalLayerCount} 个元素</small></span><Layers3 size={16} /></button></div>
     <div className="scene-panel__divider" role="separator" /><div className="panel-header panel-header--course-structure"><h2 className="panel-title">课程结构</h2>
-      <AddCourseContentMenu layout={layout} onPrimary={() => add(layout.primary.action)}
+      <span inert={authorBlocked || undefined}><AddCourseContentMenu layout={layout} disabled={authorBlocked} onPrimary={() => add(layout.primary.action)}
         onAddSlidePage={layout.dropdown.includes('slide-page') ? () => add('slide-page') : undefined}
         onAddFlowPage={layout.dropdown.includes('flow-page') ? () => add('flow-page') : undefined}
-        onAddSpatialPage={layout.dropdown.includes('spatial-page') ? () => add('spatial-page') : undefined} /></div>
+        onAddSpatialPage={layout.dropdown.includes('spatial-page') ? () => add('spatial-page') : undefined} /></span></div>
     <div className="course-page-tree" data-testid="course-page-tree"><DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={onDragEnd}>
       <SortableContext items={treeView.pages.map(page => page.id)} strategy={verticalListSortingStrategy}><div className="course-page-tree__list">
         {treeView.pages.map(page => <CourseTreeNodeRow key={page.id} node={page} depth={0} activeSurfaceId={view.rootInstanceId ?? view.surfaceId} selectedInstanceId={view.selectedInstanceId}
@@ -265,6 +273,7 @@ export function ScenePanel() {
         const pending = pendingDelete; setPendingDelete(null)
         if (!pending) return
         const state = useEditorStore.getState()
+        if (state.canvasMode === 'run' || state.courseView.snapshot?.humanEditingBlocked) return
         if (state.courseView.activeDocumentId !== pending.captured.documentId || state.slideContentEdit !== pending.contentEdit || selectHasDirtyCourseContentDraft(state)) {
           state.setError('删除目标或当前输入已改变，请完成输入后重新确认。')
           return

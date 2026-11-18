@@ -570,7 +570,7 @@ export function createDomAuthoring(root: HTMLElement, options: {
       const records = { ...options.records() }
       for (const [key, preview] of previews) {
         const formal = records[key] ?? preview.record
-        records[key] = { ...formal, overrides: { ...formal.overrides, geometry: preview.geometry } }
+        records[key] = { ...formal, overrides: { ...formal.overrides, geometry: { ...formal.overrides.geometry, ...preview.geometry } } }
       }
       for (const [key, node] of observedNodes) if (!within(node)) observedNodes.delete(key)
       for (const [key, state] of active) if (!records[key]) { restore(state); active.delete(key); statuses.delete(key) }
@@ -652,6 +652,8 @@ export function createDomAuthoring(root: HTMLElement, options: {
     if (!eligible(node) || !within(node) || !win.DOMMatrix) return undefined
     const element = elementOf(node)
     const parentElement = parentOf(element)
+    // The runtime viewport is not an independently transformable text field.
+    if (element === root || element === doc.body || element === doc.documentElement) return undefined
     if (!(element instanceof win.HTMLElement) || !(parentElement instanceof win.HTMLElement) || node.parentNode?.nodeType === 11) return undefined
     // A text run with siblings is part of its parent's rich content, not an
     // independently resizable element. Its content is still directly editable.
@@ -807,8 +809,10 @@ export function createDomAuthoring(root: HTMLElement, options: {
   const textStyle = (node: Node) => {
     if (node.nodeType !== 3) return undefined
     const element = elementOf(node as Text), style = win.getComputedStyle(element)
-    const result = Object.fromEntries(['font-family', 'font-size', 'color', 'font-weight', 'font-style', 'text-decoration-line',
-      'background-color', 'text-align', 'line-height', 'letter-spacing', 'word-spacing', 'text-transform', 'white-space', 'fill'].map(name => [name, style.getPropertyValue(name)]))
+    const result = Object.fromEntries(['font-family', 'font-size', 'color', 'font-weight', 'font-style', 'font-stretch', 'font-variant',
+      'font-kerning', 'font-feature-settings', 'font-variation-settings', 'text-decoration-line', 'text-decoration-color', 'text-decoration-style',
+      'text-decoration-thickness', 'text-underline-offset', 'text-shadow', 'text-align', 'text-indent', 'line-height', 'letter-spacing', 'word-spacing',
+      'text-transform', 'white-space', 'direction', 'unicode-bidi', 'writing-mode', 'text-orientation', 'tab-size', 'word-break', 'overflow-wrap', 'hyphens', 'fill'].map(name => [name, style.getPropertyValue(name)]))
     const linear = element instanceof win.HTMLElement ? linearTransform(element) : undefined
     if (linear) { result.transform = `matrix(${linear.join(',')})`; result['transform-origin'] = '0 0' }
     const siblings = [...element.childNodes].filter(child => child.nodeType === 1 || child.textContent?.trim())

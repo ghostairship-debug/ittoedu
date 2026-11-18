@@ -9,6 +9,8 @@ import { ImageResultCard } from './ImageResultCard'
 import type { ConversationMessage } from '../../shared/workbench/conversations'
 import { captureRendererTiming, type RendererTimingStamp } from '../../shared/workbench/executionDesktop'
 import { ExecutionReplyContent, ReplyLink } from './ExecutionReplyContent'
+import { ExecutionDelegationCard, type ExecutionDelegationTimeline } from './ExecutionDelegationChildren'
+import { isExecutionDelegationItem } from '../../shared/workbench/executionTimelineReadModel'
 
 export interface ExecutionTimelineProps {
   projection: ExecutionProjection
@@ -28,6 +30,7 @@ export interface ExecutionTimelineProps {
   onFirstVisible?(taskId: string, itemId: string, stamp: RendererTimingStamp): void
   /** Existing view reading state may be held by the Assistant so its first host read restores the same range. */
   readingStates?: Map<string, ExecutionTimelineReadingState>
+  delegation?: ExecutionDelegationTimeline
 }
 export interface ExecutionTimelineWindowProps extends Omit<ExecutionTimelineProps, 'projection'> { projection?: never; window: ExecutionTimelineWindowControl }
 type DisplayItem = ExecutionItem | ExecutionTimelineWindowItem
@@ -142,7 +145,7 @@ function QuestionRecord({ item, ended }: { item: DisplayItem; ended: boolean }) 
     {item.data.error && item.data.status !== 'answered' && <p>{readableExecutionData(item.data.error)}</p>}
   </article>
 }
-const TimelineItemCard = memo(function TimelineItemCard({ item, conversationId, facts, ended, endStatus, parentLabel, runCommitSequence, readBlob, readBody, onLocateDocument, onOpenSavedFile, imageResults, workspaceId, expanded, onExpanded, snapshotVersion }: Omit<ExecutionTimelineProps, 'projection'> & {
+const TimelineItemCard = memo(function TimelineItemCard({ item, conversationId, facts, ended, endStatus, parentLabel, runCommitSequence, readBlob, readBody, onLocateDocument, onOpenSavedFile, imageResults, workspaceId, expanded, onExpanded, snapshotVersion, delegation }: Omit<ExecutionTimelineProps, 'projection'> & {
   item: DisplayItem; expanded: boolean; onExpanded(open: boolean): void; conversationId: string; readBody?: ReadBody; snapshotVersion?: object
   facts: Pick<ExecutionTimelineItemFact, 'documentId' | 'application' | 'save'>; ended: boolean; endStatus?: string; parentLabel?: string; runCommitSequence?: number
 }) {
@@ -194,6 +197,7 @@ const TimelineItemCard = memo(function TimelineItemCard({ item, conversationId, 
     </details> : <><header><strong>{heading}</strong>{displayedStatus && <span> · {displayedStatus}</span>}</header>{source && <small>{source}</small>}{body}</>}
     {savedFile && onOpenSavedFile && <button type="button" className="execution-timeline__file-result" title={item.data.documentName}
       onClick={() => onOpenSavedFile(item.runId, item.itemId)}><span>{item.data.documentName ? `打开文件：${readableExecutionData(item.data.documentName)}` : '打开文件'}</span></button>}
+    {delegation && isExecutionDelegationItem(item) && <ExecutionDelegationCard item={item} conversationId={conversationId} delegation={delegation} />}
   </article>
 }, (previous, next) =>
   sameDisplayItem(previous.item, next.item)
@@ -212,7 +216,8 @@ const TimelineItemCard = memo(function TimelineItemCard({ item, conversationId, 
   && previous.onLocateDocument === next.onLocateDocument
   && previous.onOpenSavedFile === next.onOpenSavedFile
   && previous.imageResults === next.imageResults
-  && previous.workspaceId === next.workspaceId)
+  && previous.workspaceId === next.workspaceId
+  && (!isExecutionDelegationItem(next.item) || previous.delegation === next.delegation))
 
 export interface ExecutionTimelineReadingState {
   range: { start: number; end: number }; expanded: Set<string>; following: boolean; top: number
@@ -277,8 +282,11 @@ function useLayoutVersion(values: readonly unknown[]): object {
   }
   return current.current.version
 }
+function timelineItems(node: HTMLElement): HTMLElement[] {
+  return [...node.querySelectorAll<HTMLElement>('[data-execution-item]')].filter(item => item.closest('.execution-timeline') === node)
+}
 function ControlledTimeline({ window: control, readBlob, onLocateDocument, onOpenSavedFile, imageResults, workspaceId, latestRequest,
-  searchEvents, historySearchOpen, onHistorySearchClose, onFirstVisible, readings, snapshotVersion }: ExecutionTimelineWindowProps & { readings: Map<string, ReadingState>; snapshotVersion?: object }) {
+  searchEvents, historySearchOpen, onHistorySearchClose, onFirstVisible, readings, snapshotVersion, delegation }: ExecutionTimelineWindowProps & { readings: Map<string, ReadingState>; snapshotVersion?: object }) {
   const page = control.page
   const groupEpoch = useMemo(() => ({}), [snapshotVersion, page.userHistoryRevision, page.userHistoryOffset])
   const currentGroupEpoch = useRef(groupEpoch); currentGroupEpoch.current = groupEpoch
@@ -325,7 +333,8 @@ function ControlledTimeline({ window: control, readBlob, onLocateDocument, onOpe
   // public snapshots additionally carry a local epoch, since they need not use it.
   // Compare only mounted content/facts and rendered page controls, never the cursor.
   const layoutValues: unknown[] = [snapshotVersion, page.start, page.end, page.total, following, error, activityText,
-    historySearchOpen ?? localSearchOpen, Boolean(onOpenSavedFile), Boolean(onLocateDocument), imageResults, workspaceId]
+    historySearchOpen ?? localSearchOpen, Boolean(onOpenSavedFile), Boolean(onLocateDocument), imageResults, workspaceId,
+    delegation?.interaction.selected[page.conversationId]]
   const itemLayout = (item: ExecutionTimelineWindowItem) => {
     const fact = facts.get(JSON.stringify([item.runId, item.itemId]))!
     layoutValues.push(item.runId, item.itemId, item.sequence, item.body.sequence, item.type, item.data.label, item.data.status,
@@ -378,23 +387,35 @@ function ControlledTimeline({ window: control, readBlob, onLocateDocument, onOpe
       probeVisibility.current()
       if (follow.current) { anchor.current = null; return }
       const bounds = host.getBoundingClientRect()
-      const first = [...node.querySelectorAll<HTMLElement>('[data-execution-item]')].find(item => item.getBoundingClientRect().bottom > bounds.top)
+      const first = timelineItems(node).find(item => item.getBoundingClientRect().bottom > bounds.top)
       anchor.current = first ? { key: first.dataset.executionItem!, offset: first.getBoundingClientRect().top - bounds.top } : null
     }
     host.scrollTop = follow.current ? host.scrollHeight : saved?.top ?? 0
     host.addEventListener('scroll', observe, { passive: true })
     return () => { host.removeEventListener('scroll', observe); scroller.current = null }
   }, [])
+  const maintainReadingPosition = () => {
+    const host = scroller.current, timeline = region.current
+    if (!host || !timeline || prepend.current) return
+    if (follow.current) host.scrollTop = host.scrollHeight
+    else if (anchor.current) {
+      const item = timelineItems(timeline).find(node => node.dataset.executionItem === anchor.current!.key)
+      if (item) host.scrollTop += item.getBoundingClientRect().top - host.getBoundingClientRect().top - anchor.current.offset
+    }
+  }
   useLayoutEffect(() => {
     const host = scroller.current
-    if (!host) return
-    if (prepend.current) { host.scrollTop = prepend.current.top + host.scrollHeight - prepend.current.height; prepend.current = null }
-    else if (follow.current) host.scrollTop = host.scrollHeight
-    else if (anchor.current) {
-      const node = [...region.current!.querySelectorAll<HTMLElement>('[data-execution-item]')].find(node => node.dataset.executionItem === anchor.current!.key)
-      if (node) host.scrollTop += node.getBoundingClientRect().top - host.getBoundingClientRect().top - anchor.current.offset
-    }
+    if (host && prepend.current) { host.scrollTop = prepend.current.top + host.scrollHeight - prepend.current.height; prepend.current = null }
+    else maintainReadingPosition()
   }, [layoutVersion])
+  // A child detail can grow asynchronously after its parent item has rendered.
+  // Reuse the current reading anchor and bottom-follow state for that change.
+  useEffect(() => {
+    if (!delegation || typeof ResizeObserver === 'undefined' || !region.current) return
+    const resize = new ResizeObserver(maintainReadingPosition)
+    resize.observe(region.current)
+    return () => resize.disconnect()
+  }, [Boolean(delegation)])
   const latest = () => { follow.current = true; setFollowing(true); anchor.current = null; void requestPage({}) }
   useLayoutEffect(() => {
     if (!latestRequest || latestRequest === latestSeen.current || latestRequest.conversationId !== page.conversationId) return
@@ -437,7 +458,8 @@ function ControlledTimeline({ window: control, readBlob, onLocateDocument, onOpe
     return <TimelineItemCard key={key} item={item} conversationId={page.conversationId} facts={fact} ended={fact.ended} endStatus={fact.endStatus}
       parentLabel={fact.parent ? readableExecutionData(fact.parent.label || titles[fact.parent.type]) : undefined} runCommitSequence={fact.runCommitSequence}
       readBlob={readBlob} readBody={control.readBody} onLocateDocument={onLocateDocument} onOpenSavedFile={onOpenSavedFile}
-      imageResults={imageResults} workspaceId={workspaceId} expanded={expanded.has(key)} onExpanded={open => toggle(key, open)} snapshotVersion={snapshotVersion} />
+      imageResults={imageResults} workspaceId={workspaceId} expanded={expanded.has(key)} onExpanded={open => toggle(key, open)} snapshotVersion={snapshotVersion}
+      delegation={isExecutionDelegationItem(item) ? delegation : undefined} />
   }
   return <section ref={region} className="execution-timeline" aria-label="任务过程" aria-busy={page.activity.busy || busy || control.busy}>
     {searchEvents && historySearchOpen === undefined && !localSearchOpen && <button type="button" onClick={() => setLocalSearchOpen(true)}>搜索历史</button>}

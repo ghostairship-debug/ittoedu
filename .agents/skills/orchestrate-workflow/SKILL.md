@@ -13,10 +13,12 @@ description: 用意图计划协调有独立产物、机械处理或成果依赖�
 
 机械批量处理、构建、渲染和检查使用现有工具/程序；成熟计划可以作为普通 JSON 或业务 Skill 复用，无需另一套注册系统。`check:{name,input}` 在本分支交付后立即执行，不陪慢分支等待。任意业务检查的规则仍需设计；已有程序直接采用。要写 programmatic 时用其真实 tools.call/tools.describe 端口，它不是 Node/shell 环境。必要时仍可直接使用底层工具。
 
-按任务选择 general/glx/office 和必要 Skill，默认 general；不复制父完整历史、无关要求和兄弟分支正文。混合任务沿 tools.load 与具名发现扩展，加载不增加授权。正式页生产按需读取 orchestrate-courseware，使用 creation 的 `units` 按耦合、工作量和真实依赖分组，可一页或多页。父任务维护整体设计与跨页约定，生产者只操作获授范围，提交候选后结束；普通首版由软件机械检验和保存。必要的 `review` 独立消费真实候选与证据，只对阻断缺陷有限返修，缺证据或无进展保留未验证事实。
+按任务选择 general/glx/office 和必要 Skill，默认 general。`skills` 填名称时宿主提供 `SKILL.md`，填 `名称#references/文件.md` 时提供指定参考。委派新作策划时，在实际写稿任务指定 `orchestrate-courseware#references/creation-plan.md`。混合任务沿 `tools.load` 与具名发现扩展，加载不增加授权。正式页生产使用 creation 的 `units` 按耦合、工作量和真实依赖分组。单纯跨组跳转需等待目标命名入口时，`links` 声明生产页上的源作者控件名和目标入口，宿主保存前接通。含条件或其他动作的规则由源组完整实现。生产者负责获授范围的内容和必要快检，交回后由软件核对正式成果和保存。`review` 复用画面与动作证据，对有依据的阻断缺陷局部返修，修后检查受影响处。
 
 用 status 看当前业务任务、revision 和原回执；revise 带 plan/revision/reason 可只提交未开始的剩余任务，软件保留已执行历史。已确定失败的检查，可用 `{action:"revise",revision,reason,repairs:[{task:"原业务任务名",check:{name,input}}]}` 修正：软件仅允许原回执证明无副作用的失败读取或只读程序，生成新身份，保留旧失败。worker、写操作、含写程序与未知副作用不借此重放。新用户要求先阻止旧图派发，审阅后修订或 resume；停止、版本和权限边界沿原 owner。
 
 完整图/条件分支/旧 parallel 仅在确有需要时 `describe detail=graph` 展开；普通任务不先读完整协议。schema1 及旧 create/change/research 仅兼容历史主助手阶段，不当成独立子助手。
+
+原生接线见[场景与互动示例](../orchestrate-courseware/references/native-scene-interaction.md)。用 `entryCheck` 约定合流后的必要点击，`expect:{path,state?}` 引用正式页面与准确命名状态；选择后仍留在同一幕时指定状态。按作品实际承诺走到分支结果和必要回走。宿主接线并保存后，从作者入口实点和记录结果。制作单元只补独有的必要交互和代表画面，已安排给宿主的出口在制作阶段沿用约定的控件身份。检查复用有效动作回执及其画面。
 
 图完成、保存与用户目标合格分别判断。检查当前真实成果和必要使用路径，达到当前交付要求即结束；普通首版不追加未要求的终稿验收或反复微调。

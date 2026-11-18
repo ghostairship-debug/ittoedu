@@ -10,7 +10,7 @@ import { courseStateDeclarationSchema } from '../../shared/contracts/course-stat
 import { courseProjectLogicSchema } from '../../shared/contracts/component-platform/schema'
 import { courseProjectAudioSettingsSchema, courseProjectSoundDefinitionSchema } from '../../shared/contracts/media-v1/schema'
 import { RECIPE_CATALOG } from '../course/courseRecipeEdits'
-import { shapeDataSchema } from '../../components/shape/data'
+import { shapeDataSchema, shapeStyleSchema } from '../../components/shape/data'
 import { tableContentInputSchema } from '../../components/table/data'
 import { interactionBusinessInputSchemas, isInteractionKind } from '../course/interactionComponentFactory'
 
@@ -50,7 +50,8 @@ export const surfaceDuplicateInputSchema = z.object({ target: semanticId,
   placement: z.enum(['after-reference', 'end']).optional().describe('默认在参考页后插入；end 放到参考页所在容器末尾，保持其他页面顺序。'),
 }).strict()
 export const surfaceRemixInputSchema = surfaceDuplicateInputSchema.extend({ replacements: z.record(z.string(), z.string()) })
-const objectInsertOptionsSchema = z.object({ kind: z.enum(['text', 'formula', 'shape', 'table', 'chart', 'input', 'choice', 'reveal', 'sort', 'variable']),
+const objectInsertOptionsSchema = z.object({
+  label: z.string().trim().min(1).optional().describe('对象在编辑器图层中的名称，可用于宿主跨组接线；可见文字用 text。'),
   click: clickInteractionInputSchema.optional().describe('同次绑定正式点击规则；location-go 的 value 使用已观察目的页面句柄或路径；scene.next/scene.previous无需value，audio-play 使用已配置声音。'),
   text: z.string().optional(), shapeType: shapeDataSchema.shape.shapeType.optional(), chartType: z.enum(['bar', 'line', 'area', 'pie', 'donut']).optional(),
   table: tableContentInputSchema.optional().describe('表格的完整可见文字矩阵 {rows:[[...]],headerRowCount?}；软件分配行列/单元格身份，仅 kind=table 使用。'),
@@ -59,16 +60,27 @@ const objectInsertOptionsSchema = z.object({ kind: z.enum(['text', 'formula', 's
   reveal: interactionBusinessInputSchemas.reveal.optional().describe('独立逐步揭示：steps为真实步骤数组，initialStep默认0。'),
   sort: interactionBusinessInputSchemas.sort.optional().describe('独立排序：items为项目文字数组；默认其顺序就是正确顺序，也可用correctOrder序号数组明确。'),
   variable: interactionBusinessInputSchemas.variable.optional().describe('独立连续变量：min、max、multiplier为业务事实；value默认min，step默认范围的1/100。'),
-  appearance: professionalAppearanceInputSchema.optional().describe('可选初始专业外观，字段与 object.update 的 appearance 相同；只覆盖提供字段，省略时保留人工插入默认。新建文字、公式、图表提供 backgroundColor 且省略 backgroundOpacity 时按 1 显示背景，显式 0 保持透明；既有对象编辑不改变未提供的不透明度。文字/公式支持 fontSize、color、bold、lineHeight、shadows 等；图形、表格、图表使用其公开专业 style 字段，图形使用 fillColor、borderColor 等实际字段。input 当前不支持 appearance。'),
   x: z.number().finite().optional(), y: z.number().finite().optional(), width: z.number().positive().optional(), height: z.number().positive().optional(),
   center: z.object({ x: z.number().finite(), y: z.number().finite() }).strict().optional(), index: z.number().int().nonnegative().optional(),
   after: semanticId.optional().describe('同一插入容器内已观察的整对象句柄，在该对象之后插入。'),
   at: semanticId.optional().describe('已观察的Flow正文光标或文字选区句柄；保所选内容，在逻辑末端拆段插入。'),
   destination: z.enum(['document', 'paper']).optional(),
 }).strict()
+const shapeInsertOptionsSchema = objectInsertOptionsSchema.extend({ kind: z.literal('shape'),
+  appearance: shapeStyleSchema.partial().strict().optional().describe('图形的专业样式，填写 fillColor、borderColor、borderWidth 等实际字段。省略字段保留默认样式。') })
+const otherInsertOptionsSchema = objectInsertOptionsSchema.extend({
+  kind: z.enum(['text', 'formula', 'table', 'chart', 'input', 'choice', 'reveal', 'sort', 'variable']),
+  appearance: professionalAppearanceInputSchema.optional().describe('可选初始专业外观，只覆盖提供字段。新建文字、公式、图表提供 backgroundColor 时默认不透明，显式 backgroundOpacity:0 保持透明。文字/公式支持 fontSize、color、bold、lineHeight、shadows 等。表格、图表使用其公开专业 style 字段。input 和独立互动组件不接受 appearance。'),
+})
 export const objectInsertInputSchema = z.union([
-  objectInsertOptionsSchema.extend({ target: semanticId }).strict(),
-  objectInsertOptionsSchema.extend({ project: semanticId.optional(), path: semanticId }).strict(),
+  z.discriminatedUnion('kind', [
+    shapeInsertOptionsSchema.extend({ target: semanticId }),
+    otherInsertOptionsSchema.extend({ target: semanticId }),
+  ]),
+  z.discriminatedUnion('kind', [
+    shapeInsertOptionsSchema.extend({ project: semanticId.optional(), path: semanticId }),
+    otherInsertOptionsSchema.extend({ project: semanticId.optional(), path: semanticId }),
+  ]),
 ]).superRefine((value, context) => {
   if (value.table && value.kind !== 'table') context.addIssue({ code: 'custom', path: ['table'], message: 'table 内容仅用于插入表格' })
   if (value.chart && value.kind !== 'chart') context.addIssue({ code: 'custom', path: ['chart'], message: 'chart 内容仅用于插入图表' })

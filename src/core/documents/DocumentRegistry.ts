@@ -19,6 +19,7 @@ export class DocumentRegistry {
   private readonly savingBindings = new Map<string, string>()
   private readonly saving = new Map<string, Promise<ReturnType<DocumentSession['read']>>>()
   private readonly restoring = new Map<string, Promise<DocumentSession>>()
+  private readonly retiring = new Map<string, Promise<boolean>>()
   private readonly fileBarriers = new Map<string, Promise<void>>()
   private readonly documentSaves = new Map<string, Promise<unknown>>()
 
@@ -39,6 +40,11 @@ export class DocumentRegistry {
   list(): ReturnType<DocumentSession['read']>[] { return [...this.sessions.values()].map(session => session.read()) }
   /** Locate an open owner before asking that owner to settle and capture its content. */
   listIdentities(): ReturnType<DocumentSession['readIdentity']>[] { return [...this.sessions.values()].map(session => session.readIdentity()) }
+  findOpenFile(filename: string): DocumentSession | undefined {
+    const key = this.options.bindingKey({ kind: 'file', path: filename, version: null, bindingVersion: 1 })
+    const documentId = this.bindings.get(key)
+    return documentId && !this.fileBarriers.has(key) && !this.isClosing(documentId) ? this.sessions.get(documentId) : undefined
+  }
   has(documentId: string): boolean { return this.sessions.has(documentId) }
   get size(): number { return this.sessions.size }
 
@@ -57,7 +63,10 @@ export class DocumentRegistry {
     const moving = this.fileBarriers.get(key)
     if (moving) return moving.then(() => this.open(binding, load))
     const existing = this.bindings.get(key)
-    if (existing) return Promise.resolve(this.get(existing))
+    if (existing) {
+      const retiring = this.retiring.get(existing)
+      return retiring ? retiring.then(() => this.open(binding, load)) : Promise.resolve(this.get(existing))
+    }
     const writing = this.saving.get(key)
     if (writing) return writing.then(() => this.open(binding, load))
     const pending = this.opening.get(key)
@@ -171,12 +180,22 @@ export class DocumentRegistry {
     }
   }
 
-  async close(documentId: string, options: { discardDirty?: boolean; expected?: { epoch: string; revision: number } } = {}): Promise<void> {
-    await this.documentSaves.get(documentId)
-    const session = this.get(documentId)
-    await session.close(options)
-    this.sessions.delete(documentId)
-    for (const [key, owner] of this.bindings) if (owner === documentId) this.bindings.delete(key)
-    try { this.options.onClosed?.(documentId) } catch { /* An auxiliary lifecycle consumer cannot turn a closed document into a retry. */ }
+  isClosing(documentId: string): boolean { return this.retiring.has(documentId) }
+
+  close(documentId: string, options: { discardDirty?: boolean; expected?: { epoch: string; revision: number }; canClose?: () => boolean } = {}): Promise<boolean> {
+    const current = this.retiring.get(documentId)
+    if (current) return current
+    const operation = (async () => {
+      await this.documentSaves.get(documentId)
+      const session = this.get(documentId)
+      if (!await session.close(options)) return false
+      this.sessions.delete(documentId)
+      for (const [key, owner] of this.bindings) if (owner === documentId) this.bindings.delete(key)
+      try { this.options.onClosed?.(documentId) } catch { /* An auxiliary lifecycle consumer cannot turn a closed document into a retry. */ }
+      return true
+    })()
+    this.retiring.set(documentId, operation)
+    void operation.finally(() => { if (this.retiring.get(documentId) === operation) this.retiring.delete(documentId) }).catch(() => undefined)
+    return operation
   }
 }

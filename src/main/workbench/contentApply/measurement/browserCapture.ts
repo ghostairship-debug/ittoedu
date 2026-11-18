@@ -15,7 +15,7 @@ export async function captureHtmlDesignViewport(resourceWaitMs: number, viewport
   const waits: Promise<unknown>[] = []
   if (document.fonts) waits.push(document.fonts.ready.then(() => {
     document.fonts.forEach(font => {
-      if (font.status === 'error') diagnostics.push({ level: 'warning', code: 'html-font-load', message: `字体 ${font.family} 未加载，测量保留浏览器实际替代字体。`, reference: font.family })
+      if (font.status === 'error') diagnostics.push({ level: 'info', code: 'html-font-load', message: `字体 ${font.family} 未加载，测量采用浏览器实际替代字体。是否影响阅读或明确字体要求以实际画面为准。`, reference: font.family })
     })
   }))
   for (const image of Array.from(document.images)) {
@@ -239,7 +239,7 @@ export async function captureHtmlDesignViewport(resourceWaitMs: number, viewport
       if (sourceOwned) sourceRules.push(...Array.from(sheet.cssRules,rule=>rule.cssText))
       collectRules(sheet.cssRules, sourceOwned)
     }
-    catch { unreadableStylesheet = true; diagnostics.push({ level: 'warning', code: 'html-stylesheet-read', message: '样式表可用于当前排版，但浏览器未开放其字体/动效规则读取。', reference: sheet.href ?? undefined }) }
+    catch { unreadableStylesheet = true; diagnostics.push({ level: 'info', code: 'html-stylesheet-read', message: '样式表可用于当前排版，浏览器未开放规则读取，组装保留该样式表上下文。', reference: sheet.href ?? undefined }) }
   }
   // The complete computed snapshot is needed for geometry and professional conversion,
   // but hundreds of UA defaults are not author declarations for a new outer carrier.

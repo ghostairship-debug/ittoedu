@@ -225,8 +225,10 @@ export async function createMainWindow(
       drain: async () => { await Promise.all(documentHost().registry.list().map(snapshot => documentHost().registry.get(snapshot.documentId).drain())) },
       withWriteBarrier: <T>(ids: readonly string[], work: () => Promise<T>) => documentHost().tools.withWriteTaskBarrier(ids, work),
       stopWriters: async (ids: readonly string[]) => {
-        const execution = await executionDesktopService(), external = await externalMcpService()
-        for (const id of ids) { await execution.stopTasksForDocument(id); await external.stopForDocument(id) }
+        if (!ids.length) return
+        const [execution, external] = await Promise.all([executionDesktopService(), externalMcpService()])
+        await execution.stopTasksForDocuments(ids)
+        for (const id of ids) await external.stopForDocument(id)
       },
     }
     void (async () => {
@@ -244,7 +246,7 @@ export async function createMainWindow(
           ]).then(rendererDirty => rendererDirty || appState.isDirty()),
           confirm: () => confirmClose(window),
           cancelled: () => closing.controller.signal.aborted,
-          prepareRenderer: async mode => {
+          prepareRenderer: async (mode, _ids, finalizeInputs) => {
             closeMode = mode
             if (window.webContents.isCrashed()) {
               await offerCloseRecovery('界面进程已退出，无法完成关闭前输入保全。')
@@ -252,7 +254,7 @@ export async function createMainWindow(
             }
             const prepared = await requestRendererBeforeClose(window, mode, closing.controller.signal, () => {
               if (closeAttempt === closing && !closing.controller.signal.aborted) void offerCloseRecovery()
-            })
+            }, undefined, finalizeInputs)
             await closing.recoveryPrompt
             if (prepared.suggestedDirectory) closeSaveDirectory = prepared.suggestedDirectory
             if (!prepared.ready && !closing.controller.signal.aborted) await offerCloseRecovery()

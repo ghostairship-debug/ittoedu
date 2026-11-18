@@ -1,5 +1,6 @@
 /** Code in this file executes only in the sandboxed HTML preview frame. Its
  * return values are observations, never authority to read or write host files. */
+import type { PreviewObservationIssue } from '../../../shared/workbench/toolPorts'
 
 export interface HtmlPageElement {
   /** Host-captured child realm inside the current preview; never a caller-supplied frame selector. */
@@ -25,6 +26,7 @@ export interface HtmlPageState {
   structure: string[]
   diagnostics: string[]
   elements: HtmlPageElement[]
+  observationIssues?: PreviewObservationIssue[]
   observationScope?: { kind: 'visible-preview-frames'; frames: HtmlFrameObservationScope[];
     coordinateSpace?: 'preview-viewport-css-pixels'; viewport?: { width: number; height: number };
     limitations?: string[]; truncatedStructureSegments?: number; truncatedDiagnostics?: number }
@@ -48,6 +50,8 @@ export type HtmlPageOperation =
   | { type: 'input'; path: number[]; fingerprint: string; value: string; frameToken?: string; frameProcessId?: number; point?: { x: number; y: number }; requireFocus?: boolean; expectedIdentity?: string }
 
 export type HtmlPageActionResult = { applied: boolean; reason?: string; point?: { x: number; y: number }; rect?: HtmlPageElement['rect']; selectIndex?: number;
+  blockedBy?: string;
+  trustedInputDispatched?: boolean;
   identityFingerprint?: string; value?: string; inputType?: string; range?: { min: number; max: number; step: number };
   /** Trusted input completed, but the control did not retain the requested value. */
   inputOutcome?: { status: 'value-mismatch'; requestedValue: string; actualValue: string };
@@ -224,7 +228,9 @@ export function htmlActionPageOperation(input: HtmlPageOperation): HtmlPageState
     }
     let hitOwner = hit
     while (hitOwner && hitOwner !== element) hitOwner = parentOf(hitOwner)
-    if (!hitOwner) return { applied: false, reason: 'covered-element' }
+    if (!hitOwner) return { applied: false, reason: 'covered-element', point,
+      rect: { x: left, y: top, width: right - left, height: bottom - top },
+      ...(hit ? { blockedBy: `${hit.localName}${hit.id ? `#${hit.id}` : ''}`.slice(0, 120) } : {}) }
     // Preparation only. The Main port delivers trusted browser mouse/keyboard input.
     return { applied: true, point, rect: { x: left, y: top, width: right - left, height: bottom - top },
       identityFingerprint: stableIdentity(element),
@@ -278,6 +284,7 @@ export function htmlActionPageOperation(input: HtmlPageOperation): HtmlPageState
     return right > left && bottom > top ? { left, top, right, bottom } : null
   }
   const normalizedText = (text: string) => text.replace(/\s+/g, ' ').trim()
+  const clippedTextNodes = new Set<Text>()
   const renderedText = (node: Text): string => {
     const parent = textParent(node)
     if (!parent || parent.closest('script,style,noscript,template')) return ''
@@ -301,6 +308,7 @@ export function htmlActionPageOperation(input: HtmlPageOperation): HtmlPageState
       if (previous >= 0 && previous !== index - 1) result += ' '
       result += text[index]; previous = index
     }
+    if (result.trim() && normalizedText(result) !== normalizedText(text)) clippedTextNodes.add(node)
     return result
   }
   const ownsDescendantText = (element: Element) => ['button', 'a', 'input', 'textarea', 'select', 'summary', 'label', 'output'].includes(element.localName)
@@ -327,6 +335,7 @@ export function htmlActionPageOperation(input: HtmlPageOperation): HtmlPageState
     return Array.from(common.querySelectorAll('br')).some(element => between.intersectsNode(element) && element.getClientRects().length > 0) ? ' ' : ''
   }
   const textByOwner = new Map<Element, string[]>()
+  const clippedTextOwners = new Set<Element>()
   const previousTextByOwner = new Map<Element, Text>()
   const segments: Array<{ owner: Element; text: string }> = []
   for (const root of roots) {
@@ -338,6 +347,7 @@ export function htmlActionPageOperation(input: HtmlPageOperation): HtmlPageState
       for (let parent: Element | null = owner; parent && parent !== document.body; parent = parent.parentElement) {
         if (ownsDescendantText(parent)) { owner = parent; break }
       }
+      if (clippedTextNodes.has(node as Text)) clippedTextOwners.add(owner)
       const owned = textByOwner.get(owner) ?? []
       const separator = textSeparator(previousTextByOwner.get(owner), node as Text, owner)
       owned.push(separator, text); textByOwner.set(owner, owned); previousTextByOwner.set(owner, node as Text)
@@ -347,10 +357,12 @@ export function htmlActionPageOperation(input: HtmlPageOperation): HtmlPageState
     }
   }
   candidates.sort((a, b) => Number(isControl(b)) - Number(isControl(a)))
+  const observationIssues: PreviewObservationIssue[] = []
   let matchedElements = 0
   for (const element of candidates) {
     if (element.closest('script,style,noscript,template')) continue
-    const rect = observationRect(element.getBoundingClientRect(), element)
+    const box = element.getBoundingClientRect()
+    const rect = observationRect(box, element)
     if (!rect) continue
     const tag = element.localName
     const role = element.getAttribute('role') ?? ''
@@ -360,17 +372,33 @@ export function htmlActionPageOperation(input: HtmlPageOperation): HtmlPageState
     const meaningful = label || isEditingHost(element) || element.hasAttribute('onclick') || element.hasAttribute('tabindex')
       || isNativeClickTarget(element) || ['button', 'a', 'input', 'textarea', 'select', 'summary', 'img', 'video', 'audio'].includes(tag)
     if (!meaningful) continue
+    // These sampled geometry facts may include intentional scrolling.
+    if (observationIssues.length < 8 && text && clippedTextOwners.has(element))
+      observationIssues.push({ kind: 'clipped-text', target: (label || text).slice(0, 120) })
+    const width = rect.right - rect.left, height = rect.bottom - rect.top
+    if (observationIssues.length < 8 && label && isControl(element) && box.width > 0 && box.height > 0) {
+      const visibleFraction = width * height / (box.width * box.height)
+      if (visibleFraction < 0.8) observationIssues.push({ kind: 'clipped-control', target: label.slice(0, 120),
+        visibleFraction: Math.round(100 * visibleFraction) / 100 })
+    }
     matchedElements += 1
     elements.push({ path: pathOf(element), fingerprint: fingerprint(element), tag, role, label,
       text, editable: editable(element),
       ...(editable(element) ? { value: element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement || element instanceof HTMLSelectElement ? element.value : text } : {}),
-      rect: { x: rect.left, y: rect.top, width: rect.right - rect.left, height: rect.bottom - rect.top } })
+      rect: { x: rect.left, y: rect.top, width, height } })
   }
   const diagnostics: string[] = []
   if (document.readyState !== 'complete') diagnostics.push(`页面仍在加载：${document.readyState}`)
   for (const image of Array.from(document.images).slice(0, 24)) {
-    if (image.complete && image.naturalWidth === 0 && image.getAttribute('src')) diagnostics.push(`图片加载失败：${image.getAttribute('src')!.slice(0, 180)}`)
+    if (image.complete && image.naturalWidth === 0 && image.getAttribute('src')) {
+      const source = image.getAttribute('src')!.slice(0, 180)
+      diagnostics.push(`图片加载失败：${source}`)
+      if (observationRect(image.getBoundingClientRect(), image)) observationIssues.push({ kind: 'image-load-failed', target: image.alt.slice(0, 120) || source })
+    }
   }
+  const fallbackFonts = new Set<string>()
+  document.fonts?.forEach(font => { if (font.status === 'error') fallbackFonts.add(font.family.slice(0, 120)) })
+  for (const target of [...fallbackFonts].slice(0, 4)) observationIssues.push({ kind: 'font-fallback', target })
   const layoutRoots: ParentNode[] = [document]
   for (let index = 0; index < layoutRoots.length; index++) for (const element of layoutRoots[index]!.querySelectorAll('*'))
     if (element.shadowRoot) layoutRoots.push(element.shadowRoot)
@@ -388,7 +416,7 @@ export function htmlActionPageOperation(input: HtmlPageOperation): HtmlPageState
     pageIndex: courseScenes.length ? Math.max(0, courseIndex) : visibleIndex < 0 ? 0 : visibleIndex,
     pageCount: courseScenes.length || pages.length || 1,
     structure: segments.map(segment => normalizedText(segment.text)).filter(Boolean),
-    diagnostics: diagnostics.slice(0, 32), elements, matchedElements, viewport: { width: innerWidth, height: innerHeight } }
+    diagnostics: diagnostics.slice(0, 32), elements, observationIssues, matchedElements, viewport: { width: innerWidth, height: innerHeight } }
 }
 
 export function htmlActionScript(input: HtmlPageOperation): string {

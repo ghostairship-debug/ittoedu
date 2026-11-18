@@ -12,7 +12,7 @@
 .flow-document-more button,.shared-document-more button{white-space:nowrap}
 .shared-document-more[open]{display:flex;align-items:center;gap:4px}
 
-.document-block-handle{display:flex;gap:2px;align-items:flex-start}
+.document-block-handle{display:flex;gap:2px;align-items:flex-start;padding-right:6px}
 .document-block-handle>button{width:24px;height:25px;padding:0;border:1px solid #cbd5e1;border-radius:5px;background:#fff;color:#475569;cursor:pointer;font-size:14px;line-height:1}
 .document-block-handle>button:hover{background:#eff6ff;color:#1d4ed8}
 .document-block-handle>button:disabled{opacity:.45;cursor:not-allowed}

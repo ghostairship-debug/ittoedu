@@ -1,5 +1,5 @@
 {
-  "description": "复杂任务交给软件协调，简单任务默认直接完成。普通编排用action=start,plan:{shared?,materials?,tasks:[{name,task,after?,materials?,output?}]}。name/after是业务任务名；materials点名必要的已授权文件或材料；output.path是交付相对文件，可声明JSON requiredKeys。软件生成身份、图、冻结来源、交接、等待、格式检查和保存。task完整说明本项要求，shared只放必要共同约定。完整新作先形成或复用人读策划MD，默认确认后再编排；已有自动授权只免等待，简单编辑与已确认策划续作直接推进。正式创作用preset=creation:{project,design,requirements?:{criteria,checks?,conditions?,maxRepairs?},units:[{name,paths,task,after?,materials?,review?}]}，按真实耦合与工作量分组，可一页或多页，无固定worker数；pages兼容独立页分工。design仅为承接策划的内联技术摘要。生产提交正式内容后即结束，软件接收版本、机械检查并保存；普通draft不因原请求非空或默认模板给每页每组派模型checker，原要求与已知缺陷仍须保留。requirements承接必要内容、编辑性、布局和作者功能；checks按真实要求、具体风险或明确审查指令列出仍需独立判断的维度，省略或空数组不派额外模型检查；conditions由软件核对适用路径上的精确文字或正式作者动作。单元review:{criteria,checks?,maxRepairs?}补充局部独立判断，不能降低任务requirements；不追加生产者自检循环。独立只读checker在隔离预览中直接读取暂时只读的正式范围、原始目标和必要证据，阻断缺陷触发有限局部返修，无进展或证据不足即保留事实。status看原结果；revise带plan/revision/reason只调未开始任务，已执行历史保留。失败读检查用revise/revision/reason和repairs:[{task,check:{name,input}}]显式替代；未知或写操作不重放。worker可显式executor选择已配置ACP，省略沿原生任务，不自动改供应商。完整图按describe detail=graph读取。旧create/change/research及schema1仅兼容主助手阶段，正常回复默认完成该阶段。运行完成、保存和作品合格分别判断。",
+  "description": "复杂任务交给软件协调，简单任务默认直接完成。普通编排用action=start,plan:{shared?,materials?,tasks:[{name,task,after?,materials?,output?}]}。name/after是业务任务名；materials点名必要的已授权文件或材料；output.path是交付相对文件，可声明JSON requiredKeys。软件生成身份、图、冻结来源、交接、等待、格式检查和保存。task完整说明本项要求，shared只放必要共同约定。完整新作先形成或复用人读策划MD，默认确认后再编排；已有自动授权只免等待，简单编辑与已确认策划续作直接推进。正式创作用preset=creation:{project,design,requirements?:{criteria,checks?,conditions?,maxRepairs?},units:[{name,paths,task,after?,materials?,review?}]}，按真实耦合与工作量分组，可一页或多页，无固定worker数；pages兼容独立页分工。design仅为承接策划的内联技术摘要。共同设计用design.shared，links可声明跨组出口与入口供宿主正式接线，entryCheck可提交一段必要播放路径供宿主实点。生产提交正式内容后即结束，软件接收版本、机械检查并保存；普通draft不因原请求非空或默认模板给每页每组派模型checker，原要求与已知缺陷仍须保留。requirements承接必要内容、编辑性、布局和作者功能；checks按真实要求、具体风险或明确审查指令列出仍需独立判断的维度，省略或空数组不派额外模型检查；conditions由软件核对适用路径上的精确文字或正式作者动作。单元review:{criteria,checks?,maxRepairs?}补充局部独立判断，不能降低任务requirements；不追加生产者自检循环。独立只读checker在隔离预览中直接读取暂时只读的正式范围、原始目标和必要证据，阻断缺陷触发有限局部返修，无进展或证据不足即保留事实。status看原结果；revise带plan/revision/reason只调未开始任务，已执行历史保留。失败读检查用revise/revision/reason和repairs:[{task,check:{name,input}}]显式替代；声明文件已确认未发布时可用retry/node/reason继续原成果交付；未知结果先查原回执，不重放。worker可显式executor选择已配置ACP，省略沿原生任务，不自动改供应商。完整图按describe detail=graph读取。旧create/change/research及schema1仅兼容主助手阶段，正常回复默认完成该阶段。运行完成、保存和作品合格分别判断。",
   "inputSchema": {
     "$defs": {
       "__schema0": {
@@ -213,6 +213,7 @@
                   "type": "object"
                 },
                 "skills": {
+                  "description": "Skill names or name#references/file.md for explicitly selected references read before the task starts.",
                   "items": {
                     "maxLength": 200,
                     "minLength": 1,
@@ -251,7 +252,7 @@
             "type": "string"
           },
           "depth": {
-            "description": "默认draft沿机械检查完成初稿；final按实际终稿要求声明checks或局部review，不自动展开全维度审查。两者均保留原要求和已知缺陷。",
+            "description": "默认draft使用机械事实、关键画面和必要交互快速检查，已有证据可复用；final按实际终稿要求声明checks或局部review。两者均保留原要求和已知缺陷。",
             "enum": [
               "draft",
               "final"
@@ -270,7 +271,7 @@
                 "type": "string"
               },
               "shared": {
-                "description": "各工作单元真正需要的共同设计、数据和衔接约定，不复制完整父任务。",
+                "description": "各组共用的字体、色彩、操作和数据约定。单幕取景、构图、素材和分支可见后果写入负责单元。",
                 "minLength": 1,
                 "type": "string"
               },
@@ -291,6 +292,179 @@
             "description": "正式保存目的地；省略沿当前文件绑定保存，不追加导出。",
             "minLength": 1,
             "type": "string"
+          },
+          "entryCheck": {
+            "additionalProperties": false,
+            "description": "由宿主在接线保存后从作者入口实点必要路径，覆盖各个需交付的结局及必要重走。优先用 expect:{path,state?} 指定预期去向。结果未验证时保留已保存的草稿与未验事实。",
+            "properties": {
+              "path": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "steps": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "action": {
+                      "const": "click",
+                      "type": "string"
+                    },
+                    "expect": {
+                      "anyOf": [
+                        {
+                          "additionalProperties": false,
+                          "description": "正式目的页路径及可选精确命名状态，可在其他制作组完成后由宿主解析。",
+                          "properties": {
+                            "path": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "state": {
+                              "minLength": 1,
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "path"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "text": {
+                              "description": "实际可见的单个元素全文；部分措辞、关键词优先改用目标场景和命名状态。",
+                              "minLength": 1,
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "text"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "locationId": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "stateId": {
+                              "anyOf": [
+                                {
+                                  "minLength": 1,
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            }
+                          },
+                          "required": [
+                            "locationId"
+                          ],
+                          "type": "object"
+                        }
+                      ]
+                    },
+                    "target": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "label": {
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "role": {
+                          "minLength": 1,
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "label"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "action",
+                    "target",
+                    "expect"
+                  ],
+                  "type": "object"
+                },
+                "maxItems": 12,
+                "minItems": 1,
+                "type": "array"
+              }
+            },
+            "required": [
+              "path",
+              "steps"
+            ],
+            "type": "object"
+          },
+          "links": {
+            "description": "跨组纯导航。声明源页对象名称、可选源状态和目的入口，制作组实现对应对象与状态，宿主在正式保存前一次接线。需要在同一点击写业务变量或判断分支时，由源制作组实现完整规则。",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "from": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "control": {
+                      "description": "该页内唯一的对象名称，由制作组用 object.insert label 或 object.update properties.label 设置。",
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "path": {
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "states": {
+                      "description": "限定源页的命名状态；省略时在对象可见的各状态生效。",
+                      "items": {
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "minItems": 1,
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "path",
+                    "control"
+                  ],
+                  "type": "object"
+                },
+                "to": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "path": {
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "state": {
+                      "description": "目的页的命名状态；省略时进入作者设置的初始状态。",
+                      "minLength": 1,
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "path"
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "from",
+                "to"
+              ],
+              "type": "object"
+            },
+            "minItems": 1,
+            "type": "array"
           },
           "pages": {
             "description": "兼容按独立页分工；与units二选一，不要求一页一worker。",

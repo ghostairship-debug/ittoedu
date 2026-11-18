@@ -146,7 +146,10 @@ export interface ComponentAuthorSpotInput {
   kind: 'text' | 'image'
   /** Current computed CSS for the local text tools; never persisted as author data. */
   textStyle?: Partial<Record<'font-family' | 'font-size' | 'color' | 'fill' | 'font-weight' | 'font-style'
-    | 'text-decoration-line' | 'background-color' | 'text-align' | 'line-height' | 'letter-spacing' | 'word-spacing' | 'text-transform' | 'white-space' | 'width' | 'transform' | 'transform-origin', string>>
+    | 'font-stretch' | 'font-variant' | 'font-kerning' | 'font-feature-settings' | 'font-variation-settings'
+    | 'text-decoration-line' | 'text-decoration-color' | 'text-decoration-style' | 'text-decoration-thickness' | 'text-underline-offset'
+    | 'text-shadow' | 'text-indent' | 'direction' | 'unicode-bidi' | 'writing-mode' | 'text-orientation' | 'tab-size' | 'word-break' | 'overflow-wrap' | 'hyphens'
+    | 'background-color' | 'text-align' | 'line-height' | 'letter-spacing' | 'word-spacing' | 'text-transform' | 'white-space' | 'width' | 'transform' | 'transform-origin', string>>
   authorKey?: string
   scope?: ComponentAuthorScope
   binding?: ComponentAuthorBinding

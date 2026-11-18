@@ -1150,8 +1150,9 @@ button:disabled {
 }
 
 .author-field-affordances { position: absolute; inset: 0; z-index: 15; pointer-events: none; overflow: hidden; }
-.author-field-affordance { position: absolute; box-sizing: border-box; border: 1px dashed rgba(37,99,235,.22); pointer-events: none; }
-.author-field-affordance[data-hovered="true"] { border: 1px solid #2563eb; }
+.author-field-affordance { fill: none; stroke: rgba(37,99,235,.26); stroke-width: 1px; stroke-dasharray: 4 3; pointer-events: none; }
+.author-field-affordance[data-hovered="true"] { stroke: rgba(37,99,235,.55); }
+.author-field-affordance[data-restricted="true"] { stroke: rgba(100,116,139,.4); }
 
 .canvas-authoring-target__badge {
   position: absolute;
@@ -1268,12 +1269,13 @@ button:disabled {
   margin: 0;
   padding: 0;
   border: 0;
-  outline: 1px solid rgba(37, 99, 235, .35);
+  outline: none;
   background: transparent;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   cursor: text;
   user-select: text;
+  caret-color: auto;
 }
 
 .course-preview-notices {
@@ -1600,21 +1602,24 @@ button:disabled {
   position: absolute;
   z-index: 20;
   display: block;
-  min-width: 16px;
-  min-height: 16px;
+  min-width: 0;
+  min-height: 0;
   margin: 0;
   overflow: auto;
-  border: 2px solid var(--accent);
-  border-radius: 2px;
+  border: 0;
+  border-radius: 0;
   outline: none;
-  background: rgba(255, 255, 255, 0.98);
-  box-shadow: 0 0 0 3px rgba(36, 91, 70, 0.18);
-  caret-color: #17211c;
-  color-scheme: light;
+  background: transparent;
+  box-shadow: none;
+  caret-color: auto;
   overflow-wrap: anywhere;
   white-space: pre-wrap;
   user-select: text;
 }
+
+.text-edit-overlay .component-text-editor { background-color: transparent !important; border-color: transparent !important; }
+.text-edit-overlay .ProseMirror, .canvas-plain-text-editor__inline { caret-color: auto; }
+.text-edit-overlay ::selection, .canvas-plain-text-editor__inline::selection, .canvas-plain-text-editor__inline ::selection { background: #acd6ff; color: #102d48; }
 
 .text-edit-overlay:empty::before {
   color: #8a919d;

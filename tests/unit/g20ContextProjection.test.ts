@@ -37,6 +37,24 @@ it('projects catalog discovery as a source-backed delta while retaining current 
   expect(projectCurrentToolResult(failure, [failure], 'run:r:tool:failed')).toEqual(failure.result)
 })
 
+it.each([
+  { application: 'applied', observation: 'complete', goal: 'unverified', reuse: true },
+  { application: 'applied', observation: 'failed', goal: 'unverified', reuse: false },
+  { application: 'unknown', observation: 'complete', goal: 'unverified', reuse: false },
+  { application: 'applied', observation: 'complete', goal: 'mismatch', reuse: false },
+])('guides reuse only for the completed after-action observation ($application, $observation, $goal)', ({ reuse, ...facts }) => {
+  const actionReceipt = { dispatch: 'dispatched', ...facts }
+  const tool = { callId: 'click', call: { name: 'view.click', input: { handle: 'button' } },
+    result: { kind: 'read' as const, data: { actionReceipt, structure: ['灯塔已点亮'] } } }
+  const sourceId = 'run:r:tool:click'
+  const before = structuredClone(tool.result)
+  const projected = projectCurrentToolResult(tool, [tool], sourceId)
+  expect(projected).toMatchObject({ kind: 'read', data: { actionReceipt, structure: ['灯塔已点亮'],
+    fullObservationSource: { sourceId } } })
+  expect(JSON.stringify(projected).includes('回执包含动作后的观察')).toBe(reuse)
+  expect(tool.result).toEqual(before)
+})
+
 it('reuses immutable receipt and image metadata without retaining old projection policy', () => {
   const urls = [0, 1, 2].map(index => `data:image/png;base64,${String(index).repeat(30_000)}`)
   const receipt = JSON.stringify({ kind: 'read', data: { text: 'old result'.repeat(5000) } })

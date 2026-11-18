@@ -1,32 +1,25 @@
 import { MIN_NODE_SIZE } from '../../../shared/constants'
 import type { LayerFrame } from '../../../shared/courseProjectTypes'
-import type { FlowMenuParagraphAnchor } from '../../../core/tools/flowMenuPaperInsertion'
-import { flowParagraphAnchorAt } from '../../../shared/flowParagraphAnchors'
-import type { FlowMenuPageCapture } from '../../document/flowWorkspaceRegistry'
+import { componentSurface } from '../../../shared/contracts/component-platform/project'
+import type { CourseInsertionOptions } from '../../../core/course/courseElementInsertion'
+import type { CapturedCourseTarget } from '../../documents/CourseV10DocumentBridge'
+import { captureFlowMenuPage, type FlowMenuPageCapture } from '../../document/flowWorkspaceRegistry'
 
 type CapturedPage = Extract<FlowMenuPageCapture, { ok: true }>
 
-/** Place a new paper item next to the selected document block, using only observed layout. */
-export function flowMenuPaperPlacement(
-  capture: CapturedPage,
-  preferred: { width: number; height: number },
-): { frame: LayerFrame; paragraphAnchor: FlowMenuParagraphAnchor } {
-  const paperWidth = capture.paperWidth
-  if (!Number.isFinite(paperWidth) || paperWidth < MIN_NODE_SIZE + 72) throw new Error('纸面尚未完成布局，请稍后重试')
-  if (![preferred.width, preferred.height].every(Number.isFinite) || preferred.width < MIN_NODE_SIZE || preferred.height < MIN_NODE_SIZE) {
-    throw new Error('插入对象的尺寸无效')
-  }
-  const width = Math.min(preferred.width, paperWidth - 72)
-  const height = preferred.height
-  const selected = capture.selectedBlockId
-  const rect = selected ? capture.paragraphRects.find(entry => entry.blockId === selected) : undefined
-  if (selected && !rect) throw new Error('所选段落尚未完成布局，请稍后重试')
-  if (!selected && capture.paragraphRects.length > 0) throw new Error('请选择当前页中的正文位置')
-  const x = Math.max(36, Math.min(paperWidth - width - 36, rect?.x ?? 36))
-  const y = rect ? rect.y + rect.height + 16 : 52
-  const frame: LayerFrame = { mode: 'absolute', x, y, width, height }
-  const anchor = rect ? flowParagraphAnchorAt(frame, paperWidth, capture.paragraphRects) : null
-  if (rect && !anchor) throw new Error('找不到可挂靠的正式段落')
-  const paragraphAnchor: FlowMenuParagraphAnchor = anchor ?? { kind: 'empty-body', offsetY: 24, xRatio: x / paperWidth }
-  return { frame, paragraphAnchor }
+/** A new free object starts inside the visible paper, independently of reading selection. */
+export function flowMenuPaperPlacement(capture: CapturedPage, preferred: { width: number; height: number }): LayerFrame {
+  const visible = capture.paperViewport ?? { x: 0, y: 24, width: capture.paperWidth, height: preferred.height + 56 }
+  const width = Math.min(preferred.width, Math.max(MIN_NODE_SIZE, visible.width - 72))
+  return { mode: 'absolute', x: visible.x + Math.min(36, Math.max(0, visible.width - width)),
+    y: visible.y + Math.min(28, Math.max(0, visible.height - preferred.height)), width, height: preferred.height }
+}
+
+export function flowCanvasInsertionPlacement(target: CapturedCourseTarget): CourseInsertionOptions {
+  if (!target.surfaceId || componentSurface(target.project, target.surfaceId)?.kind !== 'flow') return {}
+  const capture = captureFlowMenuPage()
+  const visible = capture.ok && capture.documentId === target.documentId && capture.surfaceId === target.surfaceId
+    && (!capture.epoch || capture.epoch === target.epoch) ? capture.paperViewport : null
+  return { destination: 'paper', x: visible ? visible.x + Math.min(36, visible.width / 4) : 36,
+    y: visible ? visible.y + Math.min(28, visible.height / 4) : 52 }
 }

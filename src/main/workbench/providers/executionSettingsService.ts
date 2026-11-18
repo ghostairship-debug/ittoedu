@@ -12,6 +12,7 @@ import { OAuthDesktopService } from './OAuthDesktopService'
 import { ChatGPTOAuthError } from './ChatGPTOAuthClient'
 import type { ModelConnectionSnapshot } from '../../../shared/workbench/modelProvider'
 import type { ModelProvider } from '../../../shared/workbench/modelProvider'
+import type { ExecutionConnectionView } from '../../../shared/workbench/executionSettings'
 import { OpenAIChatProvider } from './OpenAIChatProvider'
 import { ChatGPTResponsesProvider, OpenAIResponsesProvider, CHATGPT_RESPONSES_BASE_URL } from './ChatGPTResponsesProvider'
 import { AnthropicMessagesProvider } from './AnthropicMessagesProvider'
@@ -20,6 +21,7 @@ import { ModelCapabilityProbe } from './ModelCapabilityProbe'
 import { diagnosticLog } from '../../diagnosticLog'
 
 const actualModelId = /^[A-Za-z0-9][A-Za-z0-9._:/+-]*$/
+const modelCatalogFreshnessMs = 60 * 60 * 1000
 const reasoningEfforts = new Set<DiscoveredReasoningEffort>(['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'])
 const record = (value: unknown): Record<string, unknown> | undefined => value !== null && typeof value === 'object' && !Array.isArray(value)
   ? value as Record<string, unknown> : undefined
@@ -118,6 +120,7 @@ function oauthSettingsFailure(error: ChatGPTOAuthError): { code: string; message
 
 /** No credential reads or arbitrary provider request endpoint are exposed to the renderer. */
 export class ExecutionSettingsDesktopService {
+  private readonly catalogRequests = new Map<string, Promise<DiscoveredModels>>()
   constructor(private readonly store: ExecutionSettingsStore, private readonly transport: typeof fetch = fetch,
     private readonly oauth?: OAuthDesktopService, private readonly clientVersion = '1.0.0') {}
   async operate(raw: unknown) {
@@ -151,7 +154,7 @@ export class ExecutionSettingsDesktopService {
         case 'save-profile': return await this.store.saveProfile(input.input)
         case 'set-model-favorite': return await this.store.setModelFavorite(input.input)
         case 'revoke-connection': return this.oauth ? await this.oauth.revokeConnection(input.id) : await this.store.revokeConnection(input.id)
-        case 'discover-models': return await this.discoverModels(input.id, input.revision)
+        case 'discover-models': return await this.discoverModels(input.id, input.revision, input.mode)
         case 'known-models': return await this.store.modelKnowledge.knownModels()
         case 'probe-capabilities': return await this.probeCapabilities(input)
         case 'oauth-login-start': return await this.requireOAuth().start(input.id, input.revision)
@@ -160,7 +163,7 @@ export class ExecutionSettingsDesktopService {
           if (status.status !== 'connected') return status
           try {
             const catalog = await this.discoverModels(status.connection.connection.id, status.connection.connection.revision)
-            await this.store.applyOAuthModelDefaults(catalog.connectionId, catalog.connectionRevision, catalog.models)
+            await this.store.applyOAuthModelDefaults(catalog.connectionId, catalog.connectionRevision, catalog.models, { fillEmpty: true })
             return status
           } catch (error) {
             const oauthFailure = error instanceof ChatGPTOAuthError ? oauthSettingsFailure(error) : undefined
@@ -243,7 +246,7 @@ export class ExecutionSettingsDesktopService {
       return this.store.recordCapabilityProbe(selection, { ...result, outcomes, facts })
     } finally { usedSecrets.clear() }
   }
-  private async discoverModels(id: string, revision: number): Promise<DiscoveredModels> {
+  private async discoverModels(id: string, revision: number, mode?: 'auto'): Promise<DiscoveredModels> {
     const current = (await this.store.read()).connections.find(entry => entry.connection.id === id)
     if (!current || current.connection.revision !== revision) throw new ExecutionSettingsError('stale-connection', '连接配置已改变，请刷新后读取模型目录。')
     if (!current.hasCredential || current.revoked) throw new ExecutionSettingsError('credential-revoked', '连接凭据不可用或已撤销。')
@@ -251,6 +254,23 @@ export class ExecutionSettingsDesktopService {
     if (isOAuth && (current.connection.protocol !== 'chatgpt-responses' || current.connection.provider !== 'openai'
       || current.connection.baseURL !== CHATGPT_RESPONSES_BASE_URL || !/^[0-9][A-Za-z0-9.+-]{0,63}$/.test(this.clientVersion)))
       throw new ExecutionSettingsError('invalid-oauth-connection', 'ChatGPT 模型目录需要正式登录的连接。')
+    const key = `${id}:${revision}`
+    const pending = this.catalogRequests.get(key)
+    if (pending) return pending
+    if (mode === 'auto') {
+      const cached = await this.store.cachedModelCatalog(id, revision)
+      const refreshing = this.catalogRequests.get(key)
+      if (refreshing) return refreshing
+      const age = cached ? Date.now() - Date.parse(cached.checkedAt) : Infinity
+      if (cached?.models.length && age >= 0 && age < modelCatalogFreshnessMs)
+        return { ...cached, models: await this.store.modelKnowledge.enrich(current.connection, cached.models) }
+    }
+    const request = this.fetchModelCatalog(current, isOAuth).finally(() => this.catalogRequests.delete(key))
+    this.catalogRequests.set(key, request)
+    return request
+  }
+  private async fetchModelCatalog(current: ExecutionConnectionView, isOAuth: boolean): Promise<DiscoveredModels> {
+    const { id, revision } = current.connection
     const credential = isOAuth ? await this.requireOAuth().resolveCredential(current.connection) : await this.store.resolveCredential(current.connection)
     const secret = typeof credential === 'string' ? credential : credential.accessToken
     const accountId = typeof credential === 'string' ? undefined : credential.accountId
@@ -322,6 +342,7 @@ export class ExecutionSettingsDesktopService {
 
 let singleton: Promise<ExecutionSettingsStore> | undefined
 let oauthSingleton: Promise<OAuthDesktopService> | undefined
+let desktopService: Promise<ExecutionSettingsDesktopService> | undefined
 /** Shared by Engine and settings UI. No test connection or environment credential is installed. */
 export function executionSettingsStore(): Promise<ExecutionSettingsStore> {
   return singleton ??= (async () => {
@@ -333,7 +354,10 @@ export function executionSettingsStore(): Promise<ExecutionSettingsStore> {
 }
 export async function operateExecutionSettings(raw: unknown) {
   // Model-directory protocol compatibility is independent of the workbench's package version.
-  return new ExecutionSettingsDesktopService(await executionSettingsStore(), fetch, await executionOAuthService()).operate(raw)
+  const service = desktopService ??= Promise.all([executionSettingsStore(), executionOAuthService()])
+    .then(([store, oauth]) => new ExecutionSettingsDesktopService(store, fetch, oauth))
+    .catch(error => { desktopService = undefined; throw error })
+  return (await service).operate(raw)
 }
 export function executionOAuthService(): Promise<OAuthDesktopService> {
   return oauthSingleton ??= (async () => {

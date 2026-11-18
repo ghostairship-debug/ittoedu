@@ -1,9 +1,10 @@
 import type { ExecutionRunRecord } from './execution'
 import type { ExecutionProjection } from './executionEvents'
-import type { DelegationTarget, NativeDocumentGrant } from './toolPorts'
-import type { ComponentFrame } from '../contracts/component-platform'
+import type { NativeDocumentGrant } from './toolPorts'
 import type { AcpWorkerExecutor } from './acp'
 import type { TaskCapabilitySelection } from './taskCapabilities'
+import { z } from 'zod'
+import { componentFrameSchema } from '../contracts/component-platform/schema'
 
 /** External workers receive one local goal and frozen sources, without the parent's model history. */
 export type AcpDelegationIntent = TaskCapabilitySelection & {
@@ -54,22 +55,21 @@ export interface NativeTaskTargetReceipt {
 }
 
 /** A read projection of the existing job owner, without internal model accounting. */
-export interface ExecutionDelegationChildView {
-  parentRunId: string
-  jobId: string
-  childRunId?: string
-  goal: string
-  status: string
-  terminal: boolean
-  stopped: boolean
-  target?: DelegationTarget
-  frame?: ComponentFrame
-  targetContext?: unknown
-  role?: string
-  reason?: string
-  summary?: string
-  artifacts: readonly { name: string; byteLength: number }[]
-}
+export const delegationPublishedFileSchema = z.object({ name: z.string(), path: z.string(), operationId: z.string() }).strict()
+export const executionDelegationChildViewSchema = z.object({
+  parentRunId: z.string(), jobId: z.string(), childRunId: z.string().optional(), goal: z.string(),
+  executionKind: z.literal('readonly').optional(),
+  status: z.string(), terminal: z.boolean(), stopped: z.boolean(), updatedAt: z.string().optional(),
+  target: z.object({ project: z.string().optional(), path: z.string(), paths: z.array(z.string()).optional(),
+    region: componentFrameSchema.optional() }).strict().optional(),
+  frame: componentFrameSchema.optional(), role: z.string().optional(), reason: z.string().optional(),
+  delivery: z.enum(['text', 'files', 'document']).optional(),
+  documentDelivery: z.object({ documentId: z.string(), status: z.enum(['committed', 'no-change']) }).strict().optional(),
+  resumedFrom: z.object({ runId: z.string(), jobId: z.string(), childRunId: z.string() }).strict().optional(),
+  published: z.array(delegationPublishedFileSchema).optional(),
+  artifacts: z.array(z.object({ name: z.string(), byteLength: z.number().int().nonnegative() }).strict()).readonly(),
+}).strict()
+export type ExecutionDelegationChildView = z.infer<typeof executionDelegationChildViewSchema>
 export interface ExecutionDelegationChildIdentity {
   workspaceId: string
   conversationId: string
@@ -78,6 +78,6 @@ export interface ExecutionDelegationChildIdentity {
 }
 export interface ExecutionDelegationChildDetail {
   view: ExecutionDelegationChildView
-  run: ExecutionRunRecord | null
+  run: Pick<ExecutionRunRecord, 'status' | 'steering'> | null
   projection: ExecutionProjection
 }

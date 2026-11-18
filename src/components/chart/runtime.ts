@@ -1,6 +1,7 @@
 import type { ComponentInstance, ComponentRuntimeImplementation } from '../../shared/contracts/component-platform'
 import { chartDataSchema, type ChartData } from './data'
 import { renderChart } from './render'
+import { readAuthorTextStyle } from '../../shared/authorTextPresentation'
 
 /** Label/legend selection events can drive ordinary behavior attachments. */
 export const CHART_CATEGORY_EVENT = 'chart.category.select'
@@ -23,7 +24,10 @@ export const chartRuntimeImplementation: ComponentRuntimeImplementation = {
         const initialValue = dataPath[0] === 'title' ? instance.data.title : category >= 0 ? instance.data.categories[category].label : instance.data.series[series].name
         const bounds = label.getBBox(), matrix = label.getCTM()
         if (!matrix || bounds.width <= 0 || bounds.height <= 0) continue
+        const textStyle = readAuthorTextStyle(label)
         authorFields.push(authoring.register({ kind: 'text', dataPath, initialValue,
+          authorKey: label.dataset.chartText === 'title' ? 'native:chart-title:' : category >= 0 ? `native:chart-category:${instance.data.categories[category].id}` : `native:chart-series:${instance.data.series[series].id}`,
+          textStyle: { ...textStyle, color: textStyle?.fill && textStyle.fill !== 'none' ? textStyle.fill : textStyle?.color, 'text-align': 'left', width: 'max-content', 'white-space': 'pre' },
           // SVG's CTM is local to its viewport; screen bounds would apply the
           // workspace zoom/instance transform a second time in the host.
           localBounds: { width: bounds.width, height: bounds.height,

@@ -1,11 +1,12 @@
 import type { DocumentSnapshot } from '../../../shared/workbench/document'
 import type { ObservationClip, ObservationResult, ObservationServicePort, ObservationViewport } from '../../../shared/workbench/toolPorts'
 import sharp from 'sharp'
-import { frozenCandidateObservationBindingSchema, observationSnapshotMatches, sameFrozenCandidateObservation,
+import { frozenCandidateObservationBindingSchema, observationEntryState, observationSnapshotMatches, sameFrozenCandidateObservation,
   sameObservationIdentity, sameObservationTarget, type FrozenCandidateObservationBinding,
   type ViewObservationCapture, type ViewObservationIdentity, type ViewObservationSnapshot } from '../../../shared/workbench/viewObservation'
 import { ObservationImageStore } from './ObservationImageStore'
 import { observationDocumentIdentityMatches, type ViewObservationDocumentIdentity } from './observationSourceIdentity'
+import { previewQuickFacts } from './previewQuickFacts'
 
 export interface ViewObservationServiceOptions {
   snapshot(documentId: string): Promise<DocumentSnapshot>
@@ -59,8 +60,9 @@ export class ViewObservationService implements ObservationServicePort {
     if (!input.runId || !input.requestId || input.signal?.aborted || this.stopped.has(input.runId)) throw new Error('观察已取消')
     const snapshot = structuredClone(input.snapshot)
     const frozenCandidate = input.frozenCandidate === undefined ? undefined : frozenCandidateObservationBindingSchema.parse(input.frozenCandidate)
+    const stateId = frozenCandidate ? input.stateId : observationEntryState(snapshot.model.project, input.locationId, input.stateId)
     const identity: ViewObservationIdentity = { documentId: snapshot.documentId, epoch: snapshot.epoch, revision: snapshot.revision,
-      locationId: input.locationId, ...(input.stateId === undefined ? {} : { stateId: input.stateId }) }
+      locationId: input.locationId, ...(stateId === undefined ? {} : { stateId }) }
     if (snapshot.model.kind !== 'course-v10' || !observationSnapshotMatches(snapshot, identity, snapshot.model.project.id))
       throw new Error('冻结观察的来源、页面或展示状态身份无效')
     const controller = new AbortController(), cancel = () => controller.abort(input.signal?.reason)
@@ -102,6 +104,7 @@ export class ViewObservationService implements ObservationServicePort {
       active()
       const result: ObservationResult = { source: 'isolated-published', identity,
         coverage: { width: capture.width, height: capture.height, ...(input.viewport ? { viewport: input.viewport } : {}) },
+        quickFacts: previewQuickFacts(capture),
         structure: capture.structure, diagnostics: capture.diagnostics,
         ...(capture.runtimeDiagnostics ? { runtimeDiagnostics: capture.runtimeDiagnostics } : {}),
         ...(capture.navigation ? { navigation: capture.navigation } : {}),
@@ -163,6 +166,7 @@ export class ViewObservationService implements ObservationServicePort {
     if (input.signal?.aborted || this.stopped.has(input.runId)) throw new Error('观察已取消')
     await this.assertCurrent(identity, input.projectId)
     const result = await this.crop(input.runId, { source, identity, coverage: { width: capture.width, height: capture.height },
+      quickFacts: previewQuickFacts(capture),
       structure: capture.structure, diagnostics: capture.diagnostics, ...(capture.runtimeDiagnostics ? { runtimeDiagnostics: capture.runtimeDiagnostics } : {}),
       ...(capture.navigation ? { navigation: capture.navigation } : {}),
       ...(capture.renderedContent ? { renderedContent: capture.renderedContent } : {}), image }, input.clip, input.signal, capture.png)

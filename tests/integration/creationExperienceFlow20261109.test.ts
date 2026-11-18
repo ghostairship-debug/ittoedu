@@ -15,6 +15,10 @@ import type { DocumentSnapshot } from '../../src/shared/workbench/document'
 import type { ExecutionRunRecord, ExecutionStart } from '../../src/shared/workbench/execution'
 import type { ModelEvent, ModelProvider, ModelRequest, ModelSelection } from '../../src/shared/workbench/modelProvider'
 import type { ModelToolCall } from '../../src/shared/workbench/tools'
+import { ObservationImageStore } from '../../src/main/workbench/observation/ObservationImageStore'
+import { DocumentDeliveryService } from '../../src/main/workbench/delivery/DocumentDeliveryService'
+import { DocumentDeliveryOperationStore } from '../../src/main/workbench/delivery/DocumentDeliveryOperationStore'
+import { resolveSaveDestination } from '../../src/main/workbench/workbenchDeliveryAdapters'
 
 const cleanups: Array<() => Promise<unknown>> = []
 afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) await cleanup() })
@@ -95,6 +99,48 @@ async function fixture(initialStep: Step) {
     },
   }
 }
+
+it.each([false, true])('saves the first usable direct GLX after one entry capture (already observed: %s)', async observedByAuthor => {
+  const images = new ObservationImageStore()
+  const png = Uint8Array.from(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=', 'base64'))
+  let target = '', documentId = ''
+  const h = await fixture((request, turn) => {
+    if (turn === 1) return { name: 'file.create', input: { name: '首稿.glx', kind: 'course-v10' } }
+    if (turn === 2) {
+      const data = lastReceipt(request).data; target = data.target; documentId = data.documentId
+      return { name: 'project.apply', input: { project: target, path: 'entry.html', intent: 'program.set', content: '<main>灯塔小径</main>' } }
+    }
+    if (turn === 3 && observedByAuthor) return { name: 'view.observe', input: { target } }
+    if (turn === 4) expect(request.messages.flatMap(message => Array.isArray(message.content) ? message.content : [])
+      .some(part => part && typeof part === 'object' && !Array.isArray(part) && part.type === 'image_url')).toBe(true)
+  })
+  const observe = vi.fn(async ({ runId, requestId: _requestId, projectId: _projectId, ...identity }:
+    Parameters<import('../../src/shared/workbench/toolPorts').ObservationServicePort['observe']>[0]) => ({
+    source: 'isolated-published' as const, identity, structure: ['灯塔小径'], diagnostics: [], runtimeDiagnostics: [],
+    image: await images.put(runId, png, 1, 1), coverage: { width: 1, height: 1 },
+  }))
+  const host = h.host
+  const deliveries = new DocumentDeliveryService({
+    documents: { read: host.internalAPI.read, saveWithFact: host.saveWithFact.bind(host), lookupSave: host.lookupSave.bind(host),
+      withFileLease: (id, work) => host.registry.get(id).withFileLease(lease => work(() => lease.read())) },
+    operations: new DocumentDeliveryOperationStore(path.join(h.directory, 'deliveries')), authorize: async () => {},
+    resolveSaveDestination: ({ runId, snapshot, requested }) => resolveSaveDestination(runId, snapshot, requested, id => host.tools.runFileAccess(id)),
+    resolveExportDestination: async () => null,
+    build: { build: async () => { throw new Error('Unexpected export') } },
+    writer: { writeNew: async () => { throw new Error('Unexpected export') }, inspect: async () => null },
+  })
+  host.tools.configureHostServices({ deliveries, observations: { observe,
+    readResource: ({ runId, resourceId }) => images.read(runId, resourceId) } })
+  const result = await h.run({ capabilityProfile: 'glx', selection: { ...selection,
+    connection: { ...selection.connection, capabilities: { ...selection.connection.capabilities, vision: 'supported' } } } })
+  expect(h.providerErrors).toEqual([])
+  expect(result.status, JSON.stringify({ failure: result.failure, tools: result.tools.map(t => [t.call.name, t.result?.kind === 'error' ? t.result : t.result?.kind, t.observationFailure]) })).toBe('completed')
+  expect(observe).toHaveBeenCalledOnce()
+  expect(result.tools.map(tool => tool.call.name)).toEqual(['file.create', 'project.apply', 'view.observe', 'task.delivery'])
+  expect(await h.host.internalAPI.read(documentId)).toMatchObject({ dirty: false, undoDepth: 1 })
+  const reopened = await new DocumentHostService(path.join(h.directory, 'reopen')).open(path.join(h.workspaceRoot, '首稿.glx'))
+  expect(JSON.stringify(course(reopened).project.instances)).toContain('灯塔小径')
+})
 
 it('binds a real creation to its receipt, persists the decision through remaining=[] and appends only changed flow facts', async () => {
   let documentId = '', firstTarget = '', reopenedTarget = '', decidedUpdates = 0

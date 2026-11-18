@@ -16,6 +16,7 @@ import { attachComponentPlatformNavigationKeys } from '../behaviors/navigation/s
 import type { PresenterInputFeedback } from '../PlayerPresenterInput'
 import { waitForPublishedObservationReady } from '../surfaces/publishedCapture'
 import { createPlaybackNavigationContent, mountPlaybackNavigationChrome } from './playbackNavigationChrome'
+import { waitForNavigationInputReady } from '../behaviors/navigation/navigationTransition'
 
 export interface PublishedComponentPlayerOptions {
   report?(message: string): void
@@ -237,6 +238,7 @@ export async function mountPublishedCourseV4(value: unknown, root: HTMLElement, 
     return disposal
   }
   return { ...player, get ready() { return player.ready }, navigation, waitForCaptureReady,
+    waitForInputReady: () => waitForNavigationInputReady(hostRoot.ownerDocument),
     selectSpatialPath: (pathId: string | null, id = surfaceId) => {
       const session = id && spatialSessions.get(id), surface = id ? componentSurface(model.project, id) : undefined
       if (stopped || !session || pathId && !surface?.spatial?.paths?.some(path => path.id === pathId)) return false

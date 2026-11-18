@@ -2,7 +2,7 @@ import { componentIsLocked, type CourseProjectV10 } from '../../shared/contracts
 import { invertMatrix, multiplyMatrices, type AffineMatrix } from '../../core/components/geometry'
 import { componentClientMatrix } from '../../player/components/runtime/componentClientMatrix'
 import { freeSurfaceTargets, type FreeObjectTarget } from '../componentPlatform/surfaces/slide/targets'
-import { editingLevelInstanceId } from '../documents/containerEditingContext'
+import { resolveGroupSelectionIntent } from '../documents/containerEditingContext'
 
 export interface ComponentInlineChildHit { instanceId: string; ownerId: string }
 
@@ -24,7 +24,7 @@ export function componentInlineChildAt(element: Element): ComponentInlineChildHi
 }
 
 /** View-only geometry for the existing native editor; no DOM measurement becomes an author frame. */
-export function nativeInlineAuthorTarget(project: CourseProjectV10, surfaceId: string | null, activeGroupId: string | null | undefined,
+export function nativeInlineAuthorTarget(project: CourseProjectV10, surfaceId: string | null,
   workspace: HTMLElement | null, instanceId: string, surfaceToClient: AffineMatrix, expectedOwnerId?: string): FreeObjectTarget | null {
   if (!workspace || !surfaceId) return null
   const instance = project.instances[instanceId], definition = instance && project.definitions[instance.definitionId]
@@ -41,8 +41,7 @@ export function nativeInlineAuthorTarget(project: CourseProjectV10, surfaceId: s
   if (allocations.length !== 1) return null
   const mounted = allocations[0]!
   if (!project.instances[mounted.ownerId]?.childIds?.includes(instanceId)) return null
-  const level = mounted.ownerId === surfaceId ? mounted.ownerId : editingLevelInstanceId(project, surfaceId, mounted.ownerId, activeGroupId)
-  if (level !== mounted.ownerId) return null
+  if (mounted.ownerId !== surfaceId && !resolveGroupSelectionIntent(project, surfaceId, mounted.ownerId)) return null
   const target = freeSurfaceTargets(project, surfaceId).find(value => value.instanceId === instanceId)
     ?? freeSurfaceTargets(project, mounted.ownerId).find(value => value.instanceId === instanceId)
   const rendered = componentClientMatrix(mounted.root)

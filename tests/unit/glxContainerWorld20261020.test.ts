@@ -125,6 +125,47 @@ function scope(instanceId: string): ComponentRuntimeScope {
     state: { get: () => undefined, set() {}, subscribe: () => () => {} } }
 }
 
+it('keeps visible nodes active through a motion lease and rearms them after a real hide', async () => {
+  const input = project(), nav = navigation(input), nodes = elements(input), activated = vi.fn()
+  const interactions = new ComponentWorldInteractions({ project: () => input, navigation: nav.root,
+    element: id => nodes.get(id), document: () => document, audio: () => undefined, active: () => true,
+    instanceActive: () => true, playback: () => true, report: () => {}, activated })
+  const context = { signal: new AbortController().signal, ruleId: 'enter', stepId: 'fade', restartFromBeginning: false }
+  const parent = nodes.get('A')!
+  const entries = () => activated.mock.calls.map(([id]) => id).filter(id => id === 'A' || id === 'a')
+  const enter = () => {
+    let finish!: () => void
+    const finished = new Promise<void>(resolve => { finish = resolve })
+    const animate = vi.fn(() => ({ finished, cancel() {} } as unknown as Animation))
+    parent.animate = animate
+    const pending = interactions.motion({ type: 'node.enter', nodeId: 'A', effect: 'fade', durationMs: 520, easing: 'ease-out' }, context)
+    expect(animate).toHaveBeenCalledWith(expect.arrayContaining([expect.objectContaining({ opacity: 0 })]), expect.objectContaining({ duration: 520 }))
+    return { finish, pending }
+  }
+  try {
+    interactions.applyAllVisibility()
+    expect(entries()).toEqual(['A', 'a'])
+
+    const first = enter()
+    interactions.applyAllVisibility()
+    interactions.applyAllVisibility()
+    first.finish()
+    expect(await first.pending).toBe(true)
+    expect(entries()).toEqual(['A', 'a'])
+
+    const second = enter()
+    input.instances.root.visible = false
+    interactions.applyAllVisibility()
+    expect(nodes.get('root')!.hidden).toBe(true)
+    input.instances.root.visible = true
+    interactions.applyAllVisibility()
+    expect(entries()).toEqual(['A', 'a'])
+    second.finish()
+    expect(await second.pending).toBe(true)
+    expect(entries()).toEqual(['A', 'a', 'A', 'a'])
+  } finally { interactions.dispose() }
+})
+
 it('binds native and program interaction actions to local state and isolates same-name presentation triggers', async () => {
   const input = project(), nav = navigation(input), nodes = elements(input)
   const interactions = new ComponentWorldInteractions({ project: () => input, navigation: nav.root,

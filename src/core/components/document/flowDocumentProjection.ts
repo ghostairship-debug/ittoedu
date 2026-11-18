@@ -325,8 +325,9 @@ export function flowDocumentEdits(project: CourseProjectV10, surfaceId: string, 
   for (const [index, id] of rootOrder.entries()) {
     if (rootSet.has(id) && project.instances[id]) { if (siblings[index] !== id) moveRoot(id, index) }
     else {
-      // An unrelated root stays in place; move the body objects preceding it to their own slots.
-      while (siblings[index] !== id) moveRoot(siblings[index], rootOrder.indexOf(siblings[index]))
+      // Keep this root fixed. Move each preceding body sibling across it, nearest first,
+      // so their relative order is preserved for the remaining positions.
+      for (let at = siblings.indexOf(id); at > index; at--) moveRoot(siblings[at - 1], at)
     }
   }
   const destinations = [...desired].flatMap(([instanceId, instance]) => allDocumentTextSlots(instance.data).map(slot => ({ instanceId, dataPath: slot.path, content: slot.content })))

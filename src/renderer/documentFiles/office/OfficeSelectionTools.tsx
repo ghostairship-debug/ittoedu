@@ -77,7 +77,7 @@ export function OfficeSelectionTools({ active, selection, selectionKey, placemen
   const cardRef = useRef<HTMLDivElement>(null)
   useEffect(() => () => {
     const current = opened.current
-    if (current) void elementCards.closeTransient(current.key).catch(() => undefined)
+    if (current) elementCards.detachOffice(current.key)
   }, [])
   const close = () => {
     if (!opening) return

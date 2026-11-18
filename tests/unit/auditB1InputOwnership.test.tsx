@@ -17,7 +17,7 @@ function appReadOnly(hook: string, activeWorkspaceKind: { current: string }): ()
   // Exercise the production entry predicates, so removing the App wiring
   // cannot leave a green test that only injects its own ownership rule.
   return new Function('activeWorkspaceKind', 'courseDelivery', 'useEditorStore', `return () => ${expression}`)(
-    activeWorkspaceKind, { previewOpen: false }, { getState: () => ({ canvasMode: 'edit' }) })
+    activeWorkspaceKind, { previewOpen: false }, { getState: () => ({ canvasMode: 'edit', courseView: { snapshot: null } }) })
 }
 
 it('leaves the background course and its selection untouched while a media tab owns keyboard and clipboard', async () => {

@@ -16,10 +16,12 @@ import { plainDocumentText } from '../../src/shared/document/content'
 import { readEditableTargetContent } from '../../src/core/tools/ToolTargets'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { ExecutionDesktopService } from '../../src/main/workbench/execution/ExecutionDesktopService'
+import { executionCompletionIssues } from '../../src/main/workbench/execution/executionOutcome'
+import { DelegationJobService } from '../../src/main/workbench/delegation/DelegationJobService'
 import { ExecutionSettingsStore } from '../../src/main/workbench/providers/ExecutionSettingsStore'
 import type { CredentialEncryptionPort } from '../../src/main/workbench/providers/providerCredentials'
 import type { DocumentSnapshot } from '../../src/shared/workbench/document'
-import type { ElementChangeView } from '../../src/shared/workbench/executionDesktop'
+import type { ElementChangeView, ExecutionSendInput, ExecutionSendResult } from '../../src/shared/workbench/executionDesktop'
 import type { ToolTarget } from '../../src/shared/workbench/tools'
 import type { ConversationRecord } from '../../src/shared/workbench/conversations'
 import type { AcpSessionSegment } from '../../src/shared/workbench/acp'
@@ -54,7 +56,7 @@ function encryption(): CredentialEncryptionPort {
       cipher.setAuthTag(bytes.subarray(12, 28)); return Buffer.concat([cipher.update(bytes.subarray(28)), cipher.final()]).toString('utf8') },
   }
 }
-async function fixture(fetch?: typeof globalThis.fetch) {
+async function fixture(fetch?: typeof globalThis.fetch, withDelegation = false) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'g20-execution-desktop-')); roots.push(root)
   const workspace = path.join(root, 'workspace'), filename = path.join(workspace, 'draft.md')
   await fs.mkdir(workspace); await fs.writeFile(filename, 'before provider\n')
@@ -62,8 +64,10 @@ async function fixture(fetch?: typeof globalThis.fetch) {
   const document = await documents.open(filename)
   const settings = new ExecutionSettingsStore({ directory: path.join(root, 'settings'), encryption: encryption() })
   const authorizeWorkspaceRoot = vi.fn(async (input: string) => ({ resolvedPath: await fs.realpath(input) }))
-  const service = new ExecutionDesktopService({ directory: path.join(root, 'desktop'), documents, settings, authorizeWorkspaceRoot, fetch })
-  return { root, workspace, filename, documents, document, settings, authorizeWorkspaceRoot, service }
+  const delegation = withDelegation ? new DelegationJobService({ directory: path.join(root, 'jobs'), copyRootBase: path.join(root, 'copies'),
+    runner: { run: async () => { throw new Error('No external runner is permitted in this fixture') } } }) : undefined
+  const service = new ExecutionDesktopService({ directory: path.join(root, 'desktop'), documents, settings, authorizeWorkspaceRoot, fetch, delegation })
+  return { root, workspace, filename, documents, document, settings, authorizeWorkspaceRoot, service, delegation }
 }
 
 describe('ACP unpersisted native session history', () => {
@@ -181,6 +185,162 @@ function finalReplyResponse(model: string, text = '修改已完成'): Response {
     delta: { role: 'assistant', content: text }, finish_reason: 'stop' }] })}\n\ndata: [DONE]\n\n`,
     { headers: { 'content-type': 'text/event-stream' } })
 }
+
+it('workflow Main refuses an empty goal, inconsistent intent, adjustment and ACP before accepting any run', async () => {
+  const transport = vi.fn(async () => { throw new Error('No model call is permitted for these refusals') })
+  const f = await fixture(transport)
+  const space = await f.service.operate({ type: 'workspace', root: f.workspace }) as { workspace: { workspaceId: string } }
+  const conversation = await f.service.operate({ type: 'create-conversation', workspaceId: space.workspace.workspaceId }) as ConversationRecord
+  const identity = { workspaceId: conversation.workspaceId, conversationId: conversation.conversationId }
+  const draft = await f.service.operate({ type: 'draft', ...identity, expectedRevision: conversation.revision,
+    text: '/workflow', documents: [reference(f.document)], attachments: [] }) as ConversationRecord
+  const base = { ...identity, expectedRevision: draft.revision, documents: [reference(f.document)], permission: 'workspace' as const }
+  await expect(f.service.operate({ type: 'send', ...base, submissionId: randomUUID(), text: '/workflow' })).rejects.toThrow('请在 /workflow 后填写任务目标')
+  await expect(f.service.operate({ type: 'send', ...base, submissionId: randomUUID(), text: '普通文字', orchestration: 'workflow' })).rejects.toThrow('Workflow 意图与原始命令不一致')
+  await expect(f.service.operate({ type: 'send', ...base, submissionId: randomUUID(), text: '/workflow 新任务', mode: 'adjust' })).rejects.toThrow('请使用“加入队列”')
+  const acp = vi.spyOn(f.service as unknown as { acpController(input: unknown): Promise<unknown> }, 'acpController')
+  await expect(f.service.operate({ type: 'acp-send', ...base, submissionId: randomUUID(), text: '/workflow 新任务' })).rejects.toThrow('请切回果铃内置')
+  expect(acp).not.toHaveBeenCalled(); expect(transport).not.toHaveBeenCalled()
+  expect(await f.service.submissions.list()).toEqual([]); expect(await f.service.runs.list()).toEqual([])
+  expect(await f.service.operate({ type: 'conversation', ...identity })).toMatchObject({ inputDraft: '/workflow', inputAttachments: [],
+    frozenContextRefs: [{ documentId: f.document.documentId }], runIndex: { builtinRunIds: [] } })
+  await f.service.shutdown()
+})
+
+it('workflow freezes raw text and intent through Main queue, restart, lost ACK and one original root with cancellation', async () => {
+  let entered!: () => void
+  const arrived = new Promise<void>(resolve => { entered = resolve })
+  const requests: unknown[] = []
+  const transport: typeof fetch = async (_url, options) => {
+    requests.push(JSON.parse(String(options?.body))); entered()
+    return new Promise<Response>((_resolve, reject) => {
+      const cancel = () => reject(options?.signal?.reason ?? new Error('fixture cancelled'))
+      options?.signal?.addEventListener('abort', cancel, { once: true }); if (options?.signal?.aborted) cancel()
+    })
+  }
+  const f = await fixture(transport, true)
+  await configureConversation(f.settings, 'http://127.0.0.1:1/v1')
+  const space = await f.service.operate({ type: 'workspace', root: f.workspace }) as { workspace: { workspaceId: string } }
+  const conversation = await f.service.operate({ type: 'create-conversation', workspaceId: space.workspace.workspaceId }) as ConversationRecord
+  const identity = { workspaceId: conversation.workspaceId, conversationId: conversation.conversationId }
+  const material = await f.service.attachments.receiveBytes({ name: 'workflow-material.txt', bytes: Buffer.from('必须保留的原附件内容'), source: { kind: 'paste' } })
+  const attachments = [{ attachmentId: material.id, representationId: material.representations[0]!.id, delivery: 'source' as const, role: 'reference' as const }]
+  const documents = [{ ...reference(f.document, []), referenceId: 'fixed-document', pinned: true,
+    selection: [{ kind: 'markdown-range' as const, from: 0, to: 6 }] }]
+  const text = '  /workflow 根据原附件和选区整理教学方案  '
+  await f.service.operate({ type: 'pause-queue', ...identity })
+  const input: ExecutionSendInput = { ...identity, submissionId: randomUUID(), expectedRevision: conversation.revision,
+    text, documents, attachments, permission: 'read-only' }
+  // No renderer flag: Main must derive the same task-level intent from the original text.
+  const accepted = await f.service.operate({ type: 'send', ...input }) as ExecutionSendResult
+  expect(accepted.submission).toMatchObject({ state: 'queued', text, orchestration: 'workflow', documents, attachments, permission: 'read-only' })
+  const frozen = await f.service.submissions.read(input.submissionId)
+  expect(frozen?.start).toMatchObject({ orchestration: 'workflow', originalInstruction: text, instruction: '根据原附件和选区整理教学方案',
+    permission: 'read-only', documents: [{ documentId: f.document.documentId, writable: [], selection: documents[0].selection }],
+    inputContext: { instruction: '根据原附件和选区整理教学方案', attachments } })
+  const confirmed = await f.service.operate({ type: 'send', ...input }) as ExecutionSendResult
+  expect(confirmed.submission.submissionId).toBe(input.submissionId)
+  expect(await f.service.runs.list()).toEqual([]); expect(requests).toEqual([])
+  await expect(f.service.operate({ type: 'send', ...input, text: '/workflow 偷换目标' })).rejects.toThrow()
+  await f.service.shutdown()
+
+  const restored = new ExecutionDesktopService({ directory: path.join(f.root, 'desktop'), documents: f.documents, settings: f.settings,
+    authorizeWorkspaceRoot: f.authorizeWorkspaceRoot, fetch: transport, delegation: f.delegation })
+  try {
+    const saved = await restored.operate({ type: 'submission', ...identity, submissionId: input.submissionId })
+    expect(saved).toMatchObject({ state: 'queued', orchestration: 'workflow', text, documents, attachments })
+    const current = await restored.operate({ type: 'conversation', ...identity }) as ConversationRecord
+    await restored.operate({ type: 'draft', ...identity, expectedRevision: current.revision, text: '下一条独立草稿', documents: [], attachments: [] })
+    const started = await restored.operate({ type: 'run-queued', ...identity, submissionId: input.submissionId }) as ExecutionSendResult
+    expect(started.run?.input).toMatchObject({ orchestration: 'workflow', originalInstruction: text, instruction: '根据原附件和选区整理教学方案',
+      permission: 'read-only', inputContext: { attachments } })
+    const modelEntered = await Promise.race([arrived.then(() => ({ entered: true })), restored.engine.wait(started.run!.runId).then(run => ({
+      status: run.status, failure: run.failure, requestFailures: run.requests.map(request => request.failure) }))])
+    expect(modelEntered).toEqual({ entered: true })
+    const repeat = await restored.operate({ type: 'send', ...input, orchestration: 'workflow' }) as ExecutionSendResult
+    expect(repeat.run?.runId).toBe(started.run!.runId)
+    expect((await restored.runs.list()).filter(run => run.input.taskId === input.submissionId)).toHaveLength(1)
+    expect(requests).toHaveLength(1)
+    expect(JSON.stringify(requests[0])).not.toContain(text)
+    await restored.operate({ type: 'stop', runId: started.run!.runId })
+    await restored.engine.wait(started.run!.runId)
+    expect(await restored.runs.read(started.run!.runId)).toMatchObject({ status: 'stopped', input: { orchestration: 'workflow', originalInstruction: text,
+      instruction: '根据原附件和选区整理教学方案', permission: 'read-only' } })
+    expect(await restored.operate({ type: 'conversation', ...identity })).toMatchObject({ inputDraft: '下一条独立草稿',
+      messages: expect.arrayContaining([expect.objectContaining({ role: 'user', text, runId: started.run!.runId })]) })
+  } finally { await restored.shutdown() }
+})
+
+it('workflow intent without an executed graph stays partial after a real Engine natural reply', async () => {
+  const requests: Array<{ model: string; tools: Array<{ function: { name: string } }>; messages: unknown[] }> = []
+  const transport: typeof fetch = async (_url, options) => {
+    const request = JSON.parse(String(options?.body)); requests.push(request)
+    return finalReplyResponse(request.model, '这是直接说明，没有建立或执行工作图。')
+  }
+  const f = await fixture(transport, true)
+  try {
+    await configureConversation(f.settings, 'http://127.0.0.1:1/v1')
+    const space = await f.service.operate({ type: 'workspace', root: f.workspace }) as { workspace: { workspaceId: string } }
+    const conversation = await f.service.operate({ type: 'create-conversation', workspaceId: space.workspace.workspaceId }) as ConversationRecord
+    const sent = await f.service.operate({ type: 'send', workspaceId: conversation.workspaceId, conversationId: conversation.conversationId,
+      submissionId: randomUUID(), expectedRevision: conversation.revision, text: '/workflow 说明已有材料',
+      documents: [], permission: 'read-only' }) as ExecutionSendResult
+    expect(sent.run?.runId).toBeTruthy()
+    const ended = await f.service.engine.wait(sent.run!.runId)
+    expect(ended.status).toBe('partial')
+    expect(ended.workflow).toBeUndefined()
+    expect(executionCompletionIssues(ended)).toContainEqual(expect.objectContaining({ code: 'workflow-intent-unfulfilled' }))
+    expect(ended.tools).toEqual([])
+    expect(requests).toHaveLength(1)
+    expect(requests[0]!.tools.map(tool => tool.function.name)).toContain(modelToolWireName('workflow'))
+    expect(requests[0]!.tools.map(tool => tool.function.name)).not.toContain(modelToolWireName('delegate.agent'))
+    expect(requests[0]!.model).toBe('fixture-model')
+    expect(ended.input).toMatchObject({ instruction: '说明已有材料', originalInstruction: '/workflow 说明已有材料', orchestration: 'workflow', documents: [], permission: 'read-only' })
+    expect((await f.service.runs.list()).map(run => run.runId)).toEqual([sent.run!.runId])
+    expect((await f.service.runs.read(sent.run!.runId))?.status).toBe('partial')
+  } finally { await f.service.shutdown() }
+})
+
+it('workflow executes one real read tool in the original root and completes without a worker or GLX', async () => {
+  const requests: Array<{ model: string; tools: Array<{ function: { name: string } }>; messages: unknown[] }> = []
+  const definition = { schemaVersion: 1, name: '只读取当前文件', nodes: [{ id: 'read-original', kind: 'tool',
+    call: { name: 'file.read', input: { path: 'draft.md' } } }] }
+  const transport: typeof fetch = async (_url, options) => {
+    const request = JSON.parse(String(options?.body)); requests.push(request)
+    if (requests.length !== 1) return finalReplyResponse(request.model, '已通过本任务工作图读取原文件。')
+    const chunk = { id: 'workflow-one-tool', model: request.model, choices: [{ index: 0, delta: { role: 'assistant',
+      tool_calls: [{ index: 0, id: 'workflow-start', type: 'function', function: { name: modelToolWireName('workflow'),
+        arguments: JSON.stringify({ action: 'start', definition }) } }] }, finish_reason: 'tool_calls' }] }
+    return new Response(`data: ${JSON.stringify(chunk)}\n\ndata: [DONE]\n\n`, { headers: { 'content-type': 'text/event-stream' } })
+  }
+  const f = await fixture(transport, true)
+  try {
+    await configureConversation(f.settings, 'http://127.0.0.1:1/v1')
+    const space = await f.service.operate({ type: 'workspace', root: f.workspace }) as { workspace: { workspaceId: string } }
+    const conversation = await f.service.operate({ type: 'create-conversation', workspaceId: space.workspace.workspaceId }) as ConversationRecord
+    const sent = await f.service.operate({ type: 'send', workspaceId: conversation.workspaceId, conversationId: conversation.conversationId,
+      submissionId: randomUUID(), expectedRevision: conversation.revision, text: '/workflow 读取 draft.md 并说明内容',
+      documents: [], permission: 'read-only' }) as ExecutionSendResult
+    expect(sent.run?.runId).toBeTruthy()
+    const ended = await f.service.engine.wait(sent.run!.runId)
+    expect(ended.status).toBe('completed')
+    expect(ended.workflow).toMatchObject({ status: 'completed', definition, nodes: { 'read-original': {
+      status: 'succeeded', runId: ended.runId, callId: expect.any(String) } } })
+    const node = ended.workflow!.nodes['read-original']!
+    expect(ended.tools.find(tool => tool.callId === node.callId)).toMatchObject({ origin: 'host', state: 'returned',
+      call: { name: 'file.read', input: { path: 'draft.md' } }, result: { kind: 'read', data: { text: 'before provider\n' } } })
+    expect(executionCompletionIssues(ended)).toEqual([])
+    expect(ended.tools.some(tool => tool.call.name.startsWith('delegate.'))).toBe(false)
+    expect(ended.input.documents).toEqual([])
+    expect(ended.input.selection.model).toBe('fixture-model')
+    expect(requests).toHaveLength(2)
+    expect(requests[0]!.tools.map(tool => tool.function.name)).toContain(modelToolWireName('workflow'))
+    expect(requests[0]!.tools.map(tool => tool.function.name)).not.toContain(modelToolWireName('delegate.agent'))
+    expect((await f.service.runs.list()).map(run => run.runId)).toEqual([ended.runId])
+    expect((await f.service.runs.read(ended.runId))?.workflow).toEqual(ended.workflow)
+    expect(await fs.readFile(f.filename, 'utf8')).toBe('before provider\n')
+  } finally { await f.service.shutdown() }
+})
 
 it('NI01 startNext retains accepted selection baseline through a preceding queued insertion', async () => {
   let releaseFirst!: () => void, firstArrived!: () => void
@@ -493,7 +653,7 @@ it('M25 retries a failed initialization on the next explicit operation; document
   expect(recover).toHaveBeenCalledTimes(1)
 })
 
-it('queries a clean document without waiting for unrelated background recovery', async () => {
+it('closes clean documents without reading historical runs or waiting for unrelated background recovery', async () => {
   const { service, workspace, document } = await fixture()
   let finishRecovery!: () => void
   const pendingRecovery = new Promise<void>(resolve => { finishRecovery = resolve })
@@ -501,7 +661,10 @@ it('queries a clean document without waiting for unrelated background recovery',
   try {
     await service.operate({ type: 'workspace', root: workspace })
     expect(recover).toHaveBeenCalledTimes(1)
+    const listRuns = vi.spyOn(service.runs, 'list')
     expect(await service.writableTasksForDocument(document.documentId)).toEqual({ runIds: [], submissionIds: [] })
+    expect(await service.stopTasksForDocuments([document.documentId, 'another-open-document'])).toEqual({ runIds: [], submissionIds: [] })
+    expect(listRuns).not.toHaveBeenCalled()
   } finally {
     finishRecovery()
     await service.shutdown()
@@ -540,7 +703,7 @@ it('M25 stops the live writer of a dynamically attached document and blocks atta
   const pendingFetch = vi.fn((_request: unknown, init?: RequestInit) => new Promise<Response>((_resolve, reject) => {
     init?.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), { once: true })
   }))
-  const { service, workspace, documents, document, settings } = await fixture(pendingFetch)
+  const { service, workspace, documents, document, settings } = await fixture(pendingFetch, true)
   await configureConversation(settings, 'http://127.0.0.1:1/v1')
   const space = await service.operate({ type: 'workspace', root: workspace }) as { workspace: { workspaceId: string } }
   const conversation = await service.operate({ type: 'create-conversation', workspaceId: space.workspace.workspaceId }) as { conversationId: string; revision: number }
@@ -555,6 +718,34 @@ it('M25 stops the live writer of a dynamically attached document and blocks atta
   expect(await service.stopTasksForDocument(document.documentId)).toEqual({ runIds: [sent.run.runId], submissionIds: [] })
   expect(await service.engine.read(sent.run.runId)).toMatchObject({ status: 'stopped' })
   await expect(documents.tools.issueTarget(sent.run.runId, document.documentId, { kind: 'document' })).rejects.toThrow('已停止')
+})
+
+it('revokes a preparing writer before document close and prevents its first model request', async () => {
+  const fetch = vi.fn<typeof globalThis.fetch>()
+  const { service, documents, document, settings } = await fixture(fetch, true)
+  await configureConversation(settings, 'http://127.0.0.1:1/v1')
+  let releasePreparation!: () => void
+  const hold = new Promise<void>(resolve => { releasePreparation = resolve })
+  let reportRun!: (runId: string) => void
+  const prepared = new Promise<string>(resolve => { reportRun = resolve })
+  const starting = service.engine.start({ conversationId: 'preparing-close', taskId: 'preparing-close',
+    instruction: '编辑测试', selection: await settings.snapshot('conversation'), documents: [reference(document)] },
+  undefined, async run => { reportRun(run.runId); await hold })
+  const rejected = expect(starting).rejects.toThrow('准备期间已停止')
+  try {
+    const runId = await prepared
+    expect(await service.writableTasksForDocument(document.documentId)).toEqual({ runIds: [runId], submissionIds: [] })
+    const stopping = documents.tools.withWriteTaskBarrier([document.documentId], () => service.stopTasksForDocument(document.documentId))
+    await vi.waitFor(() => expect(documents.tools.writableRunIdsForDocument(document.documentId)).toEqual([]))
+    releasePreparation()
+    await rejected
+    expect(await stopping).toEqual({ runIds: [runId], submissionIds: [] })
+    expect(await service.engine.read(runId)).toMatchObject({ status: 'stopped', requests: [] })
+    expect(fetch).not.toHaveBeenCalled()
+  } finally {
+    releasePreparation()
+    await service.shutdown()
+  }
 })
 
 

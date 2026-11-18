@@ -231,9 +231,11 @@ export class ComponentWorldInteractions {
       let visible = this.world.active() && element.isConnected
       for (let ancestor: HTMLElement | null = element; ancestor && visible; ancestor = ancestor.parentElement) if (ancestor.hidden) visible = false
       if (visible) visible = this.canPresent(id, surfaceId)
+      // A motion lease defers activation for a visible item. Only actual hiding rearms it.
+      if (visible && this.leases.has(id)) continue
       let owner = visible && project ? owningContainer(project, id) : undefined
-      if (this.leases.has(id)) visible = false
-      while (owner?.kind === 'instance') { if (this.leases.has(owner.instanceId)) visible = false; owner = owningContainer(this.world.project()!, owner.instanceId) }
+      while (owner?.kind === 'instance' && !this.leases.has(owner.instanceId)) owner = owningContainer(project!, owner.instanceId)
+      if (owner?.kind === 'instance') continue
       const previous = this.stableVisibility.get(id)
       this.stableVisibility.set(id, { element, visible })
       if (visible && (previous?.element !== element || !previous.visible)) this.world.activated?.(id)

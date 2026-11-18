@@ -32,7 +32,8 @@ $currentSkillNames = @(
   'office-content',
   'research-and-report',
   'data-and-report',
-  'workbench-usage'
+  'workbench-usage',
+  'orchestrate-workflow'
 )
 $retiredSkillNames = @(
   'build-project-v7-courseware',

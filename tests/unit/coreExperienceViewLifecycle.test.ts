@@ -99,16 +99,15 @@ describe('document input owner and Main close boundary', () => {
   })
 
   it('Main does not save or close after failed preservation, and suspends only the chosen discard', async () => {
-    const f = await fixture(), close = vi.fn(async () => {}), save = vi.fn(async () => f.snapshot)
+    const f = await fixture(), close = vi.fn(async () => true), save = vi.fn(async () => f.snapshot)
     const prepare = vi.fn(async () => false)
-    const ports = { read: async () => f.snapshot, hasWritableTasks: async () => false, confirmStop: async () => true,
-      stopWritableTasks: async () => {}, chooseDirty: async () => 'discard' as const, save,
-      withBarrier: async <T>(operation: () => Promise<T>) => operation(), close, prepareRenderer: prepare }
+    const ports = { read: async () => f.snapshot, hasTaskReferences: () => false,
+      chooseDirty: async () => 'discard' as const, save, closeIfIdle: close, prepareRenderer: prepare }
     expect(await closeDocumentFlow(ports)).toBe(false)
     expect(save).not.toHaveBeenCalled(); expect(close).not.toHaveBeenCalled()
     prepare.mockResolvedValue(true)
     expect(await closeDocumentFlow({ ...ports, discardOnly: true })).toBe(true)
-    expect(prepare.mock.calls.at(-1)).toEqual(['discard'])
+    expect(prepare.mock.calls.at(-1)).toEqual(['discard', true])
     expect(close).toHaveBeenCalledExactlyOnceWith(f.snapshot, true)
   })
 
@@ -119,17 +118,15 @@ describe('document input owner and Main close boundary', () => {
       if (mode === 'save') throw new Error('正文提交已拒绝')
     })
     const choose = vi.fn(async () => 'save' as 'save' | 'discard'), save = vi.fn(async () => null)
-    const close = vi.fn(async (snapshot: typeof f.snapshot, discardDirty: boolean) => {
-      await f.host.operate({ type: 'close', documentId: snapshot.documentId, discardDirty,
-        expected: { epoch: snapshot.epoch, revision: snapshot.revision } })
-    })
-    const ports = { read: () => f.host.internalAPI.read(f.snapshot.documentId), hasWritableTasks: async () => false,
-      confirmStop: async () => true, stopWritableTasks: async () => {}, chooseDirty: choose, save, close,
+    const close = vi.fn((snapshot: Parameters<typeof f.host.closeIdleDocument>[1] & { documentId: string }, discardDirty: boolean) =>
+      f.host.closeIdleDocument(snapshot.documentId, snapshot, discardDirty, () => false))
+    const ports = { read: () => f.host.internalAPI.read(f.snapshot.documentId), hasTaskReferences: () => false,
+      chooseDirty: choose, save, closeIfIdle: close,
       rendererDirty: () => f.lifecycle.hasDirty([f.snapshot.documentId]),
       prepareRenderer: async (mode: 'save' | 'preserve' | 'discard') => {
         if (mode === 'discard') { await f.lifecycle.suspend([f.snapshot.documentId]); return true }
         return f.lifecycle.prepare([f.snapshot.documentId], mode)
-      }, withBarrier: async <T>(operation: () => Promise<T>) => operation() }
+      } }
     expect(await closeDocumentFlow(ports)).toBe(false)
     expect(choose).toHaveBeenCalledOnce(); expect(save).not.toHaveBeenCalled(); expect(close).not.toHaveBeenCalled()
     expect((await ports.read()).undoDepth).toBe(0)

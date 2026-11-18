@@ -86,7 +86,7 @@ export function compileWorkflowPlan(raw: WorkflowPlan, previous?: WorkflowDefini
       ...(output?.requiredKeys ? { requiredKeys: output.requiredKeys } : {}) } : undefined
     const contract = product ? '\n交付文件：' + product.file + (format === 'json' ? '。写入完整有效 JSON，不含 Markdown 围栏。' : '。')
       + (product.requiredKeys?.length ? 'JSON 顶层必须是对象并含字段：' + product.requiredKeys.join('、') + '。' : '')
-      + '宿主负责封存、验证和保存到父工作区；你只制作本项候选，不重复父级保存。' : ''
+      + '宿主已预备声明路径的父目录。写好候选文件后结束本项，宿主封存、验证并保存到父工作区。' : ''
     nodes.push({ id, label: task.name, kind: 'worker', task: task.task + contract,
       ...(needs.length ? { needs } : {}), ...(plan.shared ? { shared: plan.shared } : {}),
       ...(task.capabilityProfile ? { capabilityProfile: task.capabilityProfile } : {}),
@@ -96,7 +96,7 @@ export function compileWorkflowPlan(raw: WorkflowPlan, previous?: WorkflowDefini
       ...(product ? { product } : {}),
     })
     if (product) nodes.push({ id: id + ':save', label: task.name + ' · 保存', kind: 'tool', needs: [id],
-      call: { name: 'artifact.save', input: { source: { $artifact: { node: id, name: product.file } }, destination: output!.path } } })
+      call: { name: 'artifact.save', input: { source: { $artifact: { node: id, name: product.file } }, destination: product.file } } })
     if (task.check) nodes.push({ id: id + ':check', label: task.name + ' · 检查', kind: 'tool',
       needs: [product ? id + ':save' : id], call: task.check })
   }
@@ -115,4 +115,39 @@ export function validateWorkflowProduct(contract: WorkflowProductContract, conte
     throw Object.assign(new Error('成果 ' + contract.file + ' 不符合声明的 JSON 顶层字段：' + contract.requiredKeys.join('、')
       + '；原候选保留，需语义修订。'), { code: 'workflow-product-contract' })
   }
+}
+
+export function workflowProductFormat(product: WorkflowProductContract): WorkflowProductContract['format'] {
+  if (product.format) return product.format
+  if (/\.json$/i.test(product.file)) return 'json'
+  if (/\.(md|markdown|txt)$/i.test(product.file)) return 'text'
+  return undefined
+}
+
+/** A plan's named publication receives the same declared product. Other
+ * graphs may still consume a worker directly and validate it before handoff. */
+export function plannedWorkflowProduct(definition: WorkflowDefinition, node: WorkflowNode): WorkflowProductContract | undefined {
+  if (node.kind !== 'tool' || node.call.name !== 'artifact.save' || node.when || node.needs?.length !== 1) return undefined
+  const producer = definition.nodes.find(value => value.id === node.needs![0])
+  if (producer?.kind !== 'worker' || !producer.product || node.id !== `${producer.id}:save`) return undefined
+  const input = node.call.input as { source?: { $artifact?: { node?: string; name?: string } }; destination?: string } | null
+  if (input?.source?.$artifact?.node !== producer.id || input.source.$artifact.name !== producer.product.file
+    || typeof input.destination !== 'string' || input.destination.replace(/\\/g, '/') !== producer.product.file
+    || Object.keys(input).length !== 2 || Object.keys(input.source).length !== 1 || Object.keys(input.source.$artifact).length !== 2) return undefined
+  return producer.product
+}
+
+export function workflowProductValidatedOnSave(definition: WorkflowDefinition, producer: WorkflowNode): boolean {
+  const publication = definition.nodes.find(value => value.id === `${producer.id}:save`)
+  if (!publication || !plannedWorkflowProduct(definition, publication)) return false
+  const nodes = new Map(definition.nodes.map(node => [node.id, node]))
+  const reached = new Map<string, boolean>([[publication.id, true], [producer.id, false]])
+  const reachesSave = (id: string): boolean => {
+    const known = reached.get(id)
+    if (known !== undefined) return known
+    const result = nodes.get(id)?.needs?.some(reachesSave) ?? false
+    reached.set(id, result)
+    return result
+  }
+  return definition.nodes.every(node => !node.needs?.includes(producer.id) || reachesSave(node.id))
 }

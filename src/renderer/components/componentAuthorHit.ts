@@ -9,6 +9,7 @@ export interface ComponentAuthorHitResult {
   authorKey: string | null
   /** A realm can paint a foreground object without exposing an author field. */
   painted: boolean
+  mountGeneration?: number
 }
 export interface ComponentAuthorHitRequest {
   point: GeometryPoint
@@ -34,17 +35,26 @@ export function requestComponentAuthorHit(root: HTMLElement | null, point: Geome
   })
 }
 
-const authorChrome = '[data-slide-authoring-hit-plane],.canvas-authoring-targets,.author-field-affordances,.canvas-line-overlay,[data-handle],[data-line-handle],.teacher-controller-overlay,.selection-quick-bar,.text-edit-toolbar,[data-component-professional-editor],.text-edit-overlay,.image-safe-area-guides'
-export interface VisibleComponentAuthorHit { instanceId: string; authorKey?: string | null; inlineChild?: ComponentInlineChildHit }
+const authorChrome = '[data-slide-authoring-hit-plane],.canvas-authoring-targets,.canvas-editable-outlines,.author-field-affordances,.canvas-line-overlay,[data-handle],[data-line-handle],.teacher-controller-overlay,.selection-quick-bar,.text-edit-toolbar,[data-component-professional-editor],.text-edit-overlay,.image-safe-area-guides'
+export interface VisibleComponentAuthorHit { instanceId: string; authorKey?: string | null; mountGeneration?: number; inlineChild?: ComponentInlineChildHit }
+
+export function componentAuthorPaintStack(root: HTMLElement | null, point: GeometryPoint): Element[] {
+  return root ? componentPaintStack(root, point.x, point.y, authorChrome) : []
+}
 
 /** Resolve outer paint first, then ask that same Source realm about its content.
  * A Surface background can stop the search without becoming a selectable object.
  */
 export async function visibleComponentAuthorHit(root: HTMLElement | null, point: GeometryPoint,
-  contentElement: (id: string) => HTMLElement | null | undefined): Promise<VisibleComponentAuthorHit | null> {
+  contentElement: (id: string) => HTMLElement | null | undefined,
+  options?: { elements?: readonly Element[]; blocks?(element: Element): boolean | undefined }): Promise<VisibleComponentAuthorHit | null> {
   if (!root) return null
-  const elements = componentPaintStack(root, point.x, point.y, authorChrome), realmHits = new Map<string, ComponentAuthorHitResult | undefined>()
+  const elements = options?.elements ?? componentAuthorPaintStack(root, point)
+  const realmHits = new Map<string, ComponentAuthorHitResult | undefined>()
   for (const element of elements) {
+    const blocks = options?.blocks?.(element)
+    if (blocks === true) return null
+    if (blocks === false) continue
     const owner = element.closest<HTMLElement>('[data-component-instance]'), id = owner?.dataset.componentInstance
     const inlineChild = componentInlineChildAt(element)
     if (inlineChild) return { instanceId: id ?? inlineChild.ownerId, authorKey: null, inlineChild }
@@ -54,7 +64,7 @@ export async function visibleComponentAuthorHit(root: HTMLElement | null, point:
     if (!realmHits.has(id)) realmHits.set(id, matrix ? await requestComponentAuthorHit(content, transformPoint(invertMatrix(matrix), point)) : undefined)
     const hit = realmHits.get(id)
     if (hit && !hit.painted && !hit.authorKey) continue
-    return { instanceId: id, ...(hit ? { authorKey: hit.authorKey } : {}) }
+    return { instanceId: id, ...(hit ? { authorKey: hit.authorKey, mountGeneration: hit.mountGeneration } : {}) }
   }
   return null
 }

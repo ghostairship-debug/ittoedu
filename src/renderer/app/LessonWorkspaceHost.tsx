@@ -46,9 +46,12 @@ export const LessonWorkspaceHost = forwardRef<LessonWorkspaceShellHandle, Lesson
     prepareOfficeFiles: paths => shell.current?.prepareOfficeFiles(paths) ?? Promise.resolve(false),
     saveActiveDocument: () => shell.current?.saveActiveDocument() ?? Promise.resolve('none'),
     closeAll: () => shell.current?.closeAll() ?? Promise.resolve(true),
-    preserveAll: async (mode, documentIds) => { await assistant.current?.preserveDraft(); return shell.current?.preserveAll(mode, documentIds) ?? true },
+    preserveAll: async (mode, documentIds, canFinalize) => {
+      if (!documentIds) await assistant.current?.preserveDraft()
+      return shell.current?.preserveAll(mode, documentIds, canFinalize) ?? true
+    },
     hasDirtyInputs: documentIds => shell.current?.hasDirtyInputs(documentIds) ?? false,
-    suspendForClose: ids => shell.current?.suspendForClose(ids),
+    suspendForClose: (ids, phase) => shell.current?.suspendForClose(ids, phase),
     resumeAfterCloseCancelled: ids => shell.current?.resumeAfterCloseCancelled(ids),
     openFile: path => shell.current?.openFile(path) ?? Promise.resolve(),
     focusDocument: id => shell.current?.focusDocument(id) ?? Promise.resolve(),
@@ -67,7 +70,7 @@ export const LessonWorkspaceHost = forwardRef<LessonWorkspaceShellHandle, Lesson
       if (props.courseDocuments?.documents.some(document => document.documentId === id)) await props.prepareCourseDocuments?.([id])
       if (!api?.documents) throw new Error('文档服务尚未就绪')
     }
-    const stopFallback = workbenchSelection.setFallback(async id => { await flushInput(id); return api!.documents!.read(id) }, flushInput)
+    const stopFallback = workbenchSelection.setFallback(async id => { await flushInput(id); return api!.documents!.read(id) })
     const stopClosed = documents?.subscribe(event => { if (event.type === 'closed') workbenchSelection.closeDocument(event.documentId, event.epoch) })
     return () => { stopClosed?.(); stopFallback() }
   }, [api?.documents, documents, props.courseDocuments?.documents, props.prepareCourseDocuments])

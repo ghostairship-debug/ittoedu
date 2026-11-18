@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { createRef } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
-import { MediaFileEditor } from '../../src/renderer/documentFiles/media/MediaFileEditor'
+import { MediaFileEditor, type MediaFileEditorHandle } from '../../src/renderer/documentFiles/media/MediaFileEditor'
 import type { FileArtifactBinding, MediaFileOperation, MediaFileSnapshot } from '../../src/shared/workbench/mediaFiles'
 
 vi.mock('../../src/renderer/documentFiles/media/PdfPagePreview', () => ({ PdfPagePreview: () => null }))
@@ -14,7 +15,8 @@ it('keeps coalesced ink samples and appends only newly drawn points once per fra
   const snapshot: MediaFileSnapshot = { binding: { path: 'D:/picture.png', fileVersion: '1', bindingVersion: 1 },
     content: { kind: 'image', bytes: new Uint8Array([1]), mimeType: 'image/png', width: 100, height: 100, editable: true } }
   const preview = vi.fn(async (_binding: FileArtifactBinding, _operations: readonly MediaFileOperation[]) => snapshot)
-  render(<MediaFileEditor snapshot={snapshot} port={{ preview, save: async () => snapshot, reload: async () => snapshot }} />)
+  const editor = createRef<MediaFileEditorHandle>()
+  render(<MediaFileEditor ref={editor} snapshot={snapshot} port={{ preview, save: async () => snapshot, reload: async () => snapshot }} />)
   fireEvent.click(screen.getByRole('button', { name: '画笔' }))
   const svg = screen.getByLabelText('拖动选择编辑区域') as unknown as SVGSVGElement
   const points: Array<{ x: number; y: number }> = []
@@ -35,6 +37,10 @@ it('keeps coalesced ink samples and appends only newly drawn points once per fra
   pointer('pointermove', 20, [10, 20]); pointer('pointermove', 30)
   expect(frames.size).toBe(1); expect(appendItem).not.toHaveBeenCalled(); expect(preview).not.toHaveBeenCalled()
   tick(); expect(points.map(point => point.x)).toEqual([0, 0.1, 0.2, 0.3])
+  act(() => { expect(editor.current!.suspendForClose('finalize')).toBe(false) })
+  expect(screen.getByRole('status')).toHaveTextContent('请完成当前媒体编辑手势后再关闭')
+  expect(screen.getByLabelText('图片查看与编辑')).not.toHaveAttribute('inert')
+  expect(points.map(point => point.x)).toEqual([0, 0.1, 0.2, 0.3])
   pointer('pointermove', 40); tick()
   expect(appendItem).toHaveBeenCalledTimes(5)
   await act(async () => { pointer('pointerup', 50) })

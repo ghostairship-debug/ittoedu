@@ -24,6 +24,7 @@ const deepEfforts: readonly DiscoveredReasoningEffort[] = ['low', 'medium', 'hig
 // https://developers.openai.com/api/docs/models/gpt-6-sol
 // https://developers.openai.com/api/docs/models/gpt-6-astra
 // https://developers.openai.com/api/docs/models/gpt-6.1-sol
+// https://developers.openai.com/api/docs/models/gpt-6.2-sol
 // https://developers.openai.com/api/docs/models/gpt-5.6-sol
 // https://developers.openai.com/api/docs/models/gpt-5.6-terra
 // https://developers.openai.com/api/docs/models/gpt-5.6-luna
@@ -37,6 +38,8 @@ const openAIEfforts: Readonly<Record<string, readonly DiscoveredReasoningEffort[
   'gpt-6-sol': fullEfforts,
   'gpt-6-astra': deepEfforts,
   'gpt-6.1-sol': deepEfforts,
+  'gpt-6.2-sol': deepEfforts,
+  'gpt-6.2-astra': deepEfforts,
   'gpt-5.6-sol': fullEfforts,
   'gpt-5.6-terra': fullEfforts,
   'gpt-5.6-luna': fullEfforts,
@@ -50,6 +53,8 @@ const openAIEfforts: Readonly<Record<string, readonly DiscoveredReasoningEffort[
 const openAIToolRequirements: Readonly<Record<string, NonNullable<ResolvedModelReasoning['toolRequirement']>>> = {
   'gpt-6-astra': 'responses',
   'gpt-6.1-sol': 'responses',
+  'gpt-6.2-sol': 'responses',
+  'gpt-6.2-astra': 'responses',
   'gpt-6-sol': 'responses-when-thinking',
   'gpt-6-luna': 'responses-when-thinking',
 }

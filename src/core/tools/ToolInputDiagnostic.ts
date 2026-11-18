@@ -81,14 +81,16 @@ export function compactToolInputError(error: z.ZodError, call?: Pick<ModelToolCa
       ...(Array.isArray(input.pages) ? { pages: input.pages } : { kind: input.kind ?? 'slide' }) } } : titleExample
   const inputChanges = tool === 'project.apply' && field === 'intent' && input?.intent === 'edits' && Array.isArray(input.edits)
     ? { intent: 'content' } : undefined
+  const shapeAppearance = tool === 'object.insert' && input?.kind === 'shape' && field.startsWith('appearance.')
   const next = inputChanges ? '保留原path和edits，只将intent改为content或省略；无需改为完整content，也无需重读已确认内容。'
     : titleExample ? '页面改名单独使用顶层 project.apply，保留原 path 和 title；operations 只修改已有内容路径，不接收 surface.title。无需重新读取已确认目标。'
     : example ? '批量新页使用顶层 path:pages、intent:surface.add 与 pages；operations 只修改已有内容路径。'
+    : shapeAppearance ? '图形外观使用 fillColor、borderColor、borderWidth 等专业字段。修正此项指出的字段，沿用已确认目标和其余内容。'
     : '按公开字段合同修正本项输入；已确认的目标和内容无需重新读取。'
   const label = `${operationIndex === undefined ? '' : `operations[${operationIndex}] `}${tool ?? '工具'}`
   return { kind: 'error', code: 'invalid-input',
     message: `${label}${target ? ` target=${target}` : ''} ${field}: ${expected}；${read ? `局部读取 ${read.name} ${JSON.stringify(read.input)}` : next}`,
-    data: { ...(tool ? { tool } : {}), ...(operationIndex === undefined ? {} : { operationIndex }), ...(target ? { target } : {}),
+    data: { ...(tool ? { tool } : {}), ...(operationIndex === undefined ? {} : { operationIndex, commit: 'not_committed' }), ...(target ? { target } : {}),
       ...(typeof input?.path === 'string' ? { path: input.path } : {}), field, inputField: field, phase: context.phase ?? 'admission', expected,
       diagnostics: related, ...(read ? { read } : {}), repair: { kind: read ? 'observation' : 'input', next,
         ...(inputChanges ? { inputChanges } : {}), ...(example ? { example } : {}) } } }

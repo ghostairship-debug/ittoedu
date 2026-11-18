@@ -490,9 +490,15 @@ it('discovers late peers and carries a usable reply identity through sibling mes
   lateJob = b
   await enteredB.promise
   const bRun = (await h.delegation.status(parent.runId, b)).childRunId!
+  const enumerate = vi.spyOn(fs, 'readdir')
+  const readFile = vi.spyOn(fs, 'readFile')
   expect(await h.delegation.collaborationPeers(aRun)).toEqual(expect.arrayContaining([
     expect.objectContaining({ job: b, role: '作者乙', status: 'running' }),
   ]))
+  expect(await h.delegation.collaborationPeers(bRun)).toEqual([expect.objectContaining({ job: a })])
+  expect(enumerate.mock.calls.some(([directory]) => String(directory) === path.join(h.root, 'jobs'))).toBe(false)
+  expect(readFile.mock.calls.some(([file]) => String(file).startsWith(path.join(h.root, 'jobs') + path.sep))).toBe(false)
+  enumerate.mockRestore(); readFile.mockRestore()
   await h.delegation.message(aRun, b, 'ask-coordinate', '请确认共享坐标的单位')
   const question = (await h.engine.read(bRun))!.steering!.find(value => value.text === '请确认共享坐标的单位')!
   expect(question).toMatchObject({ senderRunId: aRun, replyJob: a, senderRole: '作者甲' })

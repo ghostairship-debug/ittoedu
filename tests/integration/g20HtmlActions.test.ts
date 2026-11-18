@@ -334,6 +334,7 @@ describe('M28 HTML action sessions', () => {
     const first = await f.service.observe('run')
     expect(first.source).toBe('live-html-preview')
     expect(first.errors[0]?.message).toBe('page warning')
+    expect(first.quickFacts).toEqual({ render: 'captured', readyState: 'complete', issues: [] })
     expect((await f.service.readResource('run', first.image.resourceId)).bytes).toEqual(PNG)
     const message = htmlActionModelMessage({ toolCallId: 'call-1', target: '当前 HTML', observation: first,
       bytes: (await f.service.readResource('run', first.image.resourceId)).bytes })
@@ -484,7 +485,7 @@ describe('M28 HTML action sessions', () => {
     group.removeAttribute('aria-disabled')
     hit = window.document.querySelector('#cover')
     expect(evaluate({ type: 'click', path: target.path, fingerprint: target.fingerprint }))
-      .toMatchObject({ applied: false, reason: 'covered-element' })
+      .toMatchObject({ applied: false, reason: 'covered-element', blockedBy: 'div#cover' })
     const disabled = observed.elements.find(element => element.tag === 'button')!
     hit = window.document.querySelector('button')
     expect(evaluate({ type: 'click', path: disabled.path, fingerprint: disabled.fingerprint }))

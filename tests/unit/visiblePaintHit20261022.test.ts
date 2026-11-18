@@ -7,7 +7,7 @@ import { createSlideWorkspaceAuthoringController } from '../../src/renderer/ui/w
 
 let browser: Browser, page: Page, script: string
 beforeAll(async () => {
-  browser = await chromium.launch({ headless: true }); page = await browser.newPage()
+  browser = await chromium.launch({ headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH }); page = await browser.newPage()
   const bundle = await build({ stdin: { contents: `export { componentPaintStack } from './src/components/web/paintHit';
     export { createDomAuthoring, domAuthoringFactorySource } from './src/components/web/authoringDom';
     export { createNestedDomAuthoring } from './src/components/web/nestedAuthoringDom';
@@ -135,6 +135,5 @@ it('never gives a selected covered sibling priority over the current front leaf'
       back: { id: 'back', definitionId: 'shape', data: {}, frame }, front: { id: 'front', definitionId: 'shape', data: {}, frame } },
     surfaces: [{ id: 'slide', kind: 'slide', title: 'Slide', childIds: ['group'], designSize: { width: 400, height: 300 } }], global: { underlay: [], overlay: [] }, assets: {} } as any)
   const controller = createSlideWorkspaceAuthoringController({ read: () => ({ project, surfaceId: 'slide', documentId: 'lab', selectedInstanceIds: ['back'] }), capture: () => ({} as any), select() {}, async commit() {}, report() {} })
-  expect(controller.captureHit({ x: 50, y: 50 }, [1, 0, 0, 1, 0, 0])).toEqual({ kind: 'object', instanceId: 'group', activeGroupId: null })
-  expect(controller.captureHit({ x: 50, y: 50, altKey: true }, [1, 0, 0, 1, 0, 0])).toEqual({ kind: 'object', instanceId: 'front', activeGroupId: null })
+  expect(controller.captureHit({ x: 50, y: 50 }, [1, 0, 0, 1, 0, 0])).toEqual({ kind: 'object', instanceId: 'front', activeGroupId: null })
 })

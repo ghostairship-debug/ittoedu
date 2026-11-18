@@ -61,7 +61,7 @@ vi.mock('../../src/main/workbench/documentHost', () => ({
   }),
 }))
 
-vi.mock('../../src/main/workbench/execution/ExecutionDesktopService', () => ({ executionDesktopService: async () => ({ stopTasksForDocument: controls.stopExecution }) }))
+vi.mock('../../src/main/workbench/execution/ExecutionDesktopService', () => ({ executionDesktopService: async () => ({ stopTasksForDocuments: controls.stopExecution }) }))
 vi.mock('../../src/main/workbench/external/externalDesktopService', () => ({ externalMcpService: async () => ({ stopForDocument: controls.stopExternal }) }))
 
 import { createMainWindow } from '../../src/main/createWindow'
@@ -162,7 +162,7 @@ describe('window close recovery handshake', () => {
     window.on('closed', () => { controls.order.push('closed') })
     window.close(); await settle()
     expect(window.isDestroyed()).toBe(false)
-    expect(controls.stopExecution).toHaveBeenCalledWith('live-document')
+    expect(controls.stopExecution).toHaveBeenCalledWith(['live-document'])
     expect(controls.maxBarrierDepth).toBe(1)
     expect(controls.order).toEqual(['drain', 'barrier-enter', 'barrier-exit', 'barrier-enter', 'stop-execution'])
     expect(controls.operate).not.toHaveBeenCalled()
@@ -215,7 +215,7 @@ describe('window close recovery handshake', () => {
     const { window, state } = await openWindow()
     window.close()
     await settle()
-    expect(window.webContents.send).toHaveBeenCalledWith(IPC_CHANNELS.requestPreserveAndClose, expect.any(String), undefined)
+    expect(window.webContents.send).toHaveBeenCalledWith(IPC_CHANNELS.requestPreserveAndClose, expect.any(String), undefined, true)
     expect(window.isDestroyed()).toBe(false)
     ipcMain.emit(IPC_CHANNELS.preserveAndCloseResult, { sender: {} }, requestId(window), true)
     ipcMain.emit(IPC_CHANNELS.saveAndCloseResult, { sender: window.webContents }, requestId(window), true)
@@ -291,7 +291,7 @@ describe('window close recovery handshake', () => {
     controls.dirty = false
     const { window } = await openWindow()
     window.close(); await settle()
-    expect(window.webContents.send).toHaveBeenCalledWith(IPC_CHANNELS.requestPreserveAndClose, expect.any(String), undefined)
+    expect(window.webContents.send).toHaveBeenCalledWith(IPC_CHANNELS.requestPreserveAndClose, expect.any(String), undefined, true)
     expect(window.isDestroyed()).toBe(false)
     ipcMain.emit(IPC_CHANNELS.preserveAndCloseResult, { sender: window.webContents }, requestId(window), true)
     await settle()
@@ -302,7 +302,7 @@ describe('window close recovery handshake', () => {
     controls.choice = 0
     const { window } = await openWindow()
     window.close(); await settle()
-    expect(window.webContents.send).toHaveBeenCalledWith(IPC_CHANNELS.requestSaveAndClose, expect.any(String), undefined)
+    expect(window.webContents.send).toHaveBeenCalledWith(IPC_CHANNELS.requestSaveAndClose, expect.any(String), undefined, false)
     ipcMain.emit(IPC_CHANNELS.preserveAndCloseResult, { sender: window.webContents }, requestId(window), true)
     await settle(); expect(window.isDestroyed()).toBe(false)
     ipcMain.emit(IPC_CHANNELS.saveAndCloseResult, { sender: window.webContents }, requestId(window), false)

@@ -12,7 +12,7 @@ import { createEsbuildComponentCompiler } from '../contentApply/compilation/esbu
 import { ObservationBootstrapService } from './ObservationBootstrapService'
 import type { PublishedCourseV3 } from '../../../shared/contracts/component-platform/published'
 import { waitForCaptureFramePaint } from './captureFramePaint'
-import { frozenCandidateObservationBindingSchema, observationSnapshotMatches, sameFrozenCandidateObservation,
+import { frozenCandidateObservationBindingSchema, observationEntryState, observationSnapshotMatches, sameFrozenCandidateObservation,
   sameObservationIdentity } from '../../../shared/workbench/viewObservation'
 import { observationDocumentIdentityMatches, type ViewObservationDocumentIdentity } from './observationSourceIdentity'
 import type { PublishedActionPreviewPort, PublishedActionTarget } from './HtmlActionService'
@@ -166,14 +166,15 @@ export class ViewObservationDesktopService implements PublishedActionPreviewPort
       && previous.context.identity.epoch === input.identity.epoch && previous.context.identity.revision === input.identity.revision
       && previous.context.identity.projectId === input.identity.projectId
       && sameFrozenCandidateObservation(previous.context.frozenCandidate, frozenCandidate) && !previous.host.worker.isDestroyed()
+    const { project, resources } = snapshot.model
+    const entryStateId = observationEntryState(project, input.identity.locationId, input.identity.stateId)
     let host: PreparedObservationHost
     if (sameSource) host = previous.host
     else {
       // A closed frozen carrier retains its original candidate binding until
       // this run releases it; a failed switch cannot authorize another candidate.
       if (previous) { if (!previous.context.frozenCandidate) this.owned.delete(input.runId); await previous.host.close() }
-      const { project, resources } = snapshot.model
-      host = await this.openPrepared({ ...input.identity, viewport, interactive: true, signal: input.signal,
+      host = await this.openPrepared({ ...input.identity, stateId: entryStateId, viewport, interactive: true, signal: input.signal,
         ...(frozenCandidate ? { frozenReview: true as const } : {}) }, async resource => {
         const publication = await buildPublishedCourseV3({ project, assetBytes: resources.assets, componentFiles: resources.components }, {
           compilation: this.compilation, assetUrl: (asset, content) => resource(content, asset.mimeType ?? 'application/octet-stream').url })
@@ -183,15 +184,14 @@ export class ViewObservationDesktopService implements PublishedActionPreviewPort
     try {
       if (this.stopped.has(input.runId) || input.signal?.aborted) throw new Error('课件观察已停止')
       const current = await host.read()
-      const locationChanged = current.locationId !== input.identity.locationId
-        || !(frozenCandidate && input.identity.stateId === undefined) && current.stateId !== (input.identity.stateId ?? null)
+      const stateId = frozenCandidate && input.identity.stateId === undefined && current.locationId === input.identity.locationId
+        ? current.stateId : entryStateId
+      const locationChanged = current.locationId !== input.identity.locationId || current.stateId !== stateId
       const [width, height] = host.worker.getContentSize()
       const size = viewport ?? (sameSource && !locationChanged ? { width, height }
         : observationViewport(snapshot.model.project, input.identity.locationId))
       if (locationChanged || width !== size.width || height !== size.height) {
         host.worker.setContentSize(Math.ceil(size.width), Math.ceil(size.height))
-        const stateId = frozenCandidate && input.identity.stateId === undefined && current.locationId === input.identity.locationId
-          ? current.stateId : input.identity.stateId ?? null
         await host.select(input.identity.locationId, stateId, size)
       }
       const frame = host.worker.webContents.mainFrame
@@ -370,7 +370,12 @@ export class ViewObservationDesktopService implements PublishedActionPreviewPort
         if (input.signal?.aborted || closed) throw new Error('观察已取消')
         if (outcome.locationId !== target.locationId || !target.interactive && (outcome.stateId ?? null) !== (target.stateId ?? null))
           throw new Error('观察宿主加载了错误页面或状态')
-        await waitForCaptureFramePaint(contents.mainFrame, token)
+        if (target.interactive) {
+          // Start native capture after mount so the hidden interactive host is
+          // compositing at normal speed before its first observation waits on rAF.
+          // The action port owns the paint-ready DOM and screenshot capture.
+          await contents.capturePage()
+        } else await waitForCaptureFramePaint(contents.mainFrame, token)
         return outcome
       }
       let initial = await withFaultWait(async () => {

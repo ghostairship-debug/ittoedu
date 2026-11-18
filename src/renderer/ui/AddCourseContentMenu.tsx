@@ -6,16 +6,18 @@ import { newPageCommands } from '../editing/commands/pageCommands'
 
 export interface AddCourseContentMenuProps {
   layout: CourseEditorLayoutResult
+  disabled?: boolean
   onPrimary(): void
   onAddSlidePage?(): void
   onAddFlowPage?(): void
   onAddSpatialPage?(): void
 }
 
-export function AddCourseContentMenu({ layout, onPrimary, onAddSlidePage, onAddFlowPage, onAddSpatialPage }: AddCourseContentMenuProps) {
+export function AddCourseContentMenu({ layout, disabled = false, onPrimary, onAddSlidePage, onAddFlowPage, onAddSpatialPage }: AddCourseContentMenuProps) {
   const menuId = useId()
   const rootRef = useRef<HTMLDivElement>(null), panelRef = useRef<HTMLDivElement>(null)
   const [open, setOpen] = useState(false)
+  useEffect(() => { if (disabled) setOpen(false) }, [disabled])
   const [placement, setPlacement] = useState<'bottom' | 'top'>('bottom')
   const primaryKind = layout.primary.action === 'scene' ? 'slide-page' : layout.primary.action
   const handlers: Record<CourseEditorDropdownAction, (() => void) | undefined> = {
@@ -53,11 +55,11 @@ export function AddCourseContentMenu({ layout, onPrimary, onAddSlidePage, onAddF
   return <div ref={rootRef} className="add-content-menu__cluster">
     <div className="add-content-menu" data-testid="add-content-menu">
       <button type="button" className="secondary-button add-content-menu__toggle" data-testid="add-content-primary"
-        aria-label="新建页面" aria-haspopup="menu" aria-expanded={open} aria-controls={menuId} title="新建页面"
+        aria-label="新建页面" aria-haspopup="menu" aria-expanded={open} aria-controls={menuId} title="新建页面" disabled={disabled}
         onClick={() => setOpen(value => !value)}><Plus size={14} aria-hidden="true" />新建页面<ChevronDown size={14} aria-hidden="true" /></button>
       {open && <div ref={panelRef} id={menuId} className={`add-content-menu__panel add-content-menu__panel--${placement}`}
         role="menu" aria-label="新建页面" onKeyDown={moveMenuFocus}>
-        <CommandMenuItems items={items} onRun={item => { setOpen(false); item.run() }} />
+        <CommandMenuItems items={items} onRun={item => { setOpen(false); if (!disabled) item.run() }} />
       </div>}
     </div>
   </div>

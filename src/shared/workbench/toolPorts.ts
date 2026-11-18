@@ -234,10 +234,33 @@ export interface ObservationServicePort {
 
 export interface ActionReceiptFacts {
   operationId?: string
+  /** Whether Main requested an action from the frame. */
   dispatch: 'not_dispatched' | 'dispatched'
+  /** Whether the desktop port sent the trusted mouse action, when directly observed. */
+  trustedInputDispatched?: boolean
   application: 'not_applied' | 'applied' | 'unknown'
   goal: 'achieved' | 'mismatch' | 'unverified'
   observation: 'not_requested' | 'complete' | 'failed'
+  /** The frame's reason for a definite rejection. */
+  reason?: string
+  blockedBy?: string
+  /** CSS coordinates in the frame that evaluated this hit. */
+  hitPoint?: { x: number; y: number }
+  targetRect?: { x: number; y: number; width: number; height: number }
+}
+
+export type PreviewObservationIssue =
+  | { kind: 'font-fallback' | 'image-load-failed' | 'clipped-text'; target: string }
+  | { kind: 'clipped-control'; target: string; visibleFraction: number }
+  | { kind: 'component-runtime'; target: string; status: 'failed' | 'partial'; message?: string }
+  | { kind: 'runtime-error'; message: string }
+
+/** Facts from the same preview sample. Captured pixels and an empty issue list do not establish quality. */
+export interface PreviewQuickFacts {
+  render: 'captured'
+  readyState?: string
+  issues: readonly PreviewObservationIssue[]
+  omittedIssues?: number
 }
 
 export type ObservationResult = {
@@ -252,6 +275,7 @@ export type ObservationResult = {
   runtimeDiagnostics?: import('../componentRuntimeObservation').ComponentRuntimeObservation[]
   navigation?: import('../navigationObservation').FormalNavigationObservation
   renderedContent?: import('./renderedContent').RenderedContentObservation
+  quickFacts?: PreviewQuickFacts
   image: ObservationImageResource
   /** The unmodified captured PNG stays in the same resource owner when image is cropped. */
   originalImage?: ObservationImageResource

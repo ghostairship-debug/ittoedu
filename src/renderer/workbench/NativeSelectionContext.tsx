@@ -26,6 +26,7 @@ import { useRuntimeLightEditView } from '../composition/runtime/runtimeLightEdit
 import { RuntimePageTextList } from './RuntimePageText'
 import './selectionContext.css'
 import { useCourseEditorChrome } from '../documents/CourseEditorChromeContext'
+import { parentEditingGroup } from '../documents/containerEditingContext'
 import { useEditorStore } from '../store/editorStore'
 import { proEditorRailController } from '../ui/proEditorRailController'
 import { frameCorners, multiplyMatrices, type AffineMatrix } from '../../core/components/geometry'
@@ -501,6 +502,20 @@ export function NativeSelectionContext({ documentId, revision, surfaceId, locati
       contextItems.push(...guarded([command]))
       content = <>{content}<QuickBarButton label={reason ? label+'：'+reason : label} text={label} disabled={Boolean(reason)} onClick={()=>run(command.run,report)} /></>
     }
+  }
+  if (enabled && !textEditing && editingProject && documentId && itemIds.length === 1) {
+    const member = itemIds[0]!
+    const group = parentEditingGroup(editingProject, locationId ?? courseView.rootInstanceId ?? null, member)
+    if (group) contextItems.push(...guarded([{ id: 'object.select-group', label: '选择整组', group: 'selection', run: async () => {
+      const owner = useEditorStore.getState()
+      await owner.navigateCourseView(activeDocumentId => {
+        const current = owner.courseBridge.read()
+        if (activeDocumentId === documentId && current.surfaceId === courseView.surfaceId
+          && current.selectedInstanceIds.length === 1 && current.selectedInstanceIds[0] === member
+          && current.editingProject && parentEditingGroup(current.editingProject, locationId ?? current.rootInstanceId ?? null, member) === group)
+          owner.courseBridge.selectInstances(documentId, [group], locationId)
+      })
+    } }]))
   }
   menuRequestState.current = { ids: sortedIds(itemIds), identity: authorIdentity, items: [...guarded([...extraMenuItems]), ...contextItems] }
   if (!enabled) return null

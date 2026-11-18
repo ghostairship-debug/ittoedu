@@ -81,11 +81,17 @@ export class AgentFileService implements AgentFilePort {
     this.officeBindings.delete(runId); this.capturedOfficeDrafts.delete(runId); this.fileObservations.delete(runId)
     this.officeCards.delete(runId)
   }
+  hasOfficeDraftReference(filename: string): boolean {
+    const key = this.officeKey(path.normalize(filename))
+    return [...this.officeCards.values()].some(card => this.officeKey(path.normalize(card.path)) === key)
+      || [...this.capturedOfficeDrafts.values()].some(targets => targets.has(key))
+      || [...this.officeBindings.values()].some(bindings => officeDraftSession(bindings.get(key)?.latest.fileVersion))
+  }
   captureOfficeDraftTargets(runId: string, fileContext: ExecutionFileContext | undefined): void {
     if (!fileContext) return
     if (fileContext.officeCard) this.officeCards.set(runId, structuredClone(fileContext.officeCard))
     const targets = new Map<string, string>()
-    for (const target of [...fileContext.references, ...fileContext.openFiles]) {
+    for (const target of fileContext.references) {
       const session = officeDraftSession(target.fileVersion), key = this.officeKey(path.normalize(target.path))
       if (session && !targets.has(key)) targets.set(key, session)
     }

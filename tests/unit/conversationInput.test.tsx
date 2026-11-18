@@ -3,20 +3,54 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { afterEach, expect, it, vi } from 'vitest'
 import { ConversationInput } from '../../src/renderer/workbench/ConversationInput'
 import { composerTrigger } from '../../src/renderer/workbench/composerTrigger'
+import { parseExecutionCommand } from '../../src/shared/workbench/execution'
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 function fixture() {
   const sendKey = vi.fn(), referenceEntries = vi.fn(), reference = vi.fn(), model = vi.fn()
+  const inputRef = createRef<HTMLTextAreaElement>()
   const actions = { addFiles: vi.fn(), referenceWorkspace: vi.fn(), referenceEntries, canAdd: true, canReference: true }
   function Host() {
     const [text, setText] = useState('')
-    return <ConversationInput value={text} onChange={setText} inputRef={createRef()} disabled={false} readOnly={false} workspaceDirectory="C:/workspace"
+    return <ConversationInput value={text} onChange={setText} inputRef={inputRef} disabled={false} readOnly={false} workspaceDirectory="C:/workspace"
       actions={actions} onBlur={() => undefined} onFocus={() => undefined} onKeyDown={sendKey} onCompositionStart={() => undefined} onCompositionEnd={() => undefined}
       onModel={model} onPermission={() => undefined} onNewConversation={() => undefined} onReference={reference} />
   }
   render(<Host />)
   return { input: screen.getByRole('textbox', { name: '给果铃AI发消息' }), sendKey, referenceEntries, reference, model }
 }
+it('workflow parsing requires a complete leading command and retains ordinary body, path and code text', () => {
+  for (const text of ['/workflow 完成目标', '  /workflow\t完成目标  ', '/workflow\n完成目标'])
+    expect(parseExecutionCommand(text)).toEqual({ orchestration: 'workflow', instruction: '完成目标' })
+  expect(parseExecutionCommand('/workflow \n')).toEqual({ orchestration: 'workflow', instruction: '' })
+  for (const text of ['请解释 /workflow 目标', '> /workflow 目标', '`/workflow 目标`', '```\n/workflow 目标\n```',
+    '/workflow/file.txt', '/workflow.md', '/workflow-more 目标', '/workflows 目标', '/workflow: 目标', 'C:/workflow', 'https://example.test/workflow',
+    '    /workflow 目标', '\t/workflow 目标', '正文\n/workflow 目标', '\n/workflow 目标'])
+    expect(parseExecutionCommand(text)).toEqual({ instruction: text })
+})
+it('workflow candidate inserts the command into the existing draft and places the caret before the goal', async () => {
+  vi.stubGlobal('desktopAPI', { skillCatalog: vi.fn(async () => ({ entries: [], warnings: [] })) })
+  const { input, sendKey } = fixture()
+  fireEvent.change(input, { target: { value: '/wor保留目标', selectionStart: 4 } })
+  fireEvent.click(await screen.findByRole('option', { name: /\/workflow/ }))
+  expect(input).toHaveValue('/workflow 保留目标')
+  await waitFor(() => expect((input as HTMLTextAreaElement).selectionStart).toBe('/workflow '.length))
+  expect(sendKey).not.toHaveBeenCalled()
+  fireEvent.change(input, { target: { value: '正文 /wor', selectionStart: 7 } })
+  expect(screen.queryByRole('option', { name: /\/workflow/ })).toBeNull()
+})
+it('workflow bare-command Enter reaches submit validation and an unmatched slash never swallows Enter', async () => {
+  vi.stubGlobal('desktopAPI', { skillCatalog: vi.fn(async () => ({ entries: [], warnings: [] })) })
+  const { input, sendKey } = fixture()
+  fireEvent.change(input, { target: { value: '/workflow', selectionStart: 9 } })
+  await screen.findByRole('option', { name: /\/workflow/ })
+  fireEvent.keyDown(input, { key: 'Enter' })
+  expect(input).toHaveValue('/workflow')
+  expect(sendKey).toHaveBeenCalledOnce()
+  fireEvent.change(input, { target: { value: '/unmatched', selectionStart: 10 } })
+  fireEvent.keyDown(input, { key: 'Enter' })
+  expect(sendKey).toHaveBeenCalledTimes(2)
+})
 it('does not turn email, URLs or normal nested paths into candidates', () => {
   for (const text of ['hello@example.com', 'https://site.test/a', 'C:/work/a', '/temp/a']) expect(composerTrigger(text, text.length)).toBeNull()
   expect(composerTrigger('看看 @教', 5)?.kind).toBe('@')

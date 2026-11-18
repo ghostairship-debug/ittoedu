@@ -744,10 +744,11 @@ export class DocumentSession {
     return save
   }
 
-  async close(options: { discardDirty?: boolean; expected?: { epoch: string; revision: number } } = {}): Promise<void> {
+  async close(options: { discardDirty?: boolean; expected?: { epoch: string; revision: number }; canClose?: () => boolean } = {}): Promise<boolean> {
     await this.saveTail
-    await this.serial(async () => {
-      if (this.closed) return
+    return this.serial(async () => {
+      if (this.closed) return true
+      if (options.canClose?.() === false) return false
       if (options.expected && (this.state.epoch !== options.expected.epoch || this.state.revision !== options.expected.revision)) throw new Error('确认关闭期间文档又有更改，请检查当前内容后重试')
       if (!options.discardDirty && this.state.savedRevision !== this.state.revision) throw new Error('文档有未保存更改，请保存或明确放弃')
       const disposition = options.discardDirty ? 'discarded' : 'closed'
@@ -765,6 +766,7 @@ export class DocumentSession {
       }
       this.versionListeners.clear()
       this.commitListeners.clear()
+      return true
     })
   }
 }

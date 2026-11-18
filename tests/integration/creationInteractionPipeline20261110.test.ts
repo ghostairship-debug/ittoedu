@@ -168,7 +168,7 @@ it('compiles an explicit interaction review into one original host checker and r
   expect(() => validateCreationHostNode(gate, nodes)).toThrow('不能从图参数')
   const content = buildCreationWorkflow({ project: projectHandle, design: input().reviewContext.design,
     units: [{ name: '内容', paths, task: '正文检查', review: { criteria: '正文正确', checks: ['content'], maxRepairs: 0 } }] })
-  expect(content.nodes.filter(node => node.kind === 'tool' && node.call.name === 'delegate.readonly')).toHaveLength(1)
+  expect(content.nodes.filter(node => node.kind === 'tool' && node.call.name === 'workflow.interaction-review')).toHaveLength(1)
 })
 
 const report = (interaction: 'pass' | 'blocking' | 'unverified' = 'pass') => ({
@@ -269,5 +269,47 @@ it('keeps unknown actions and genuinely unverified required assessments stopped'
   expect(evaluate(reply('unverified'), proof())).toMatchObject({ verdict: 'unverified', next: 'stop' })
   const noAction = { ...proof(), receipts: [observed(0), observed(1)] }
   expect(evaluate(reply(), noAction)).toMatchObject({ verdict: 'unverified', next: 'stop' })
+})
+
+it('reuses the original sequential observations and distinguishes a matched result from a dispatched mismatch', () => {
+  const batchProof = (status: 'matched' | 'mismatch'): CreationReviewHostEvidence => {
+    const action = observed(0, true)
+    data(action.result).actionReceipt.operationId = 'sequence-step'
+    return { ...proof(), receipts: [
+      { tool: 'view.check', callId: 'sequence', result: { kind: 'read', data: { check: {
+        initial: observed(0).result, steps: [{ index: 0, tool: 'view.click', result: action.result, expectation: { status } }],
+      } } } },
+      observed(1),
+    ] }
+  }
+  expect(evaluate(reply(), batchProof('matched'))).toMatchObject({ verdict: 'pass', next: 'accept' })
+  expect(evaluate(reply(), batchProof('mismatch'))).toMatchObject({ verdict: 'unverified', next: 'stop' })
+  const exploratory = batchProof('mismatch')
+  exploratory.receipts[0]!.purpose = 'diagnostic'
+  exploratory.receipts.push(observed(0, true))
+  expect(evaluate(reply(), exploratory)).toMatchObject({ verdict: 'pass', next: 'accept' })
+  const draft: CreationCandidate = { ...candidate, reviewContext: { draft: true, task: '验用关键操作',
+    design: { mode: 'designed', summary: '选择后推进' } } }
+  const blocker = { severity: 'blocking', scope: paths[0], description: '没有推进',
+    defect: { kind: 'interaction', target: '选择', expected: '进入下一段', evidence: 'sequence-step' } }
+  const blockedReply = reply('blocking')
+  const blockedReport = report('blocking')
+  const interaction = blockedReport.assessments.find(value => value.check === 'interaction')!
+  interaction.issues = [blocker]
+  const result = data(blockedReply).snapshot
+  result.summary = JSON.stringify(blockedReport)
+  const draftReview = (attempt = 0, previous?: CreationReviewGate) => data(evaluateCreationReview({
+    candidate: draft, reply: blockedReply, review: { ...review, maxRepairs: 2 }, attempt, previous,
+  }, batchProof('mismatch'))) as unknown as CreationReviewGate
+  const initial = draftReview()
+  expect(initial).toMatchObject({ verdict: 'blocking', next: 'repair', repairTarget: { paths: [paths[0]] } })
+  const previous: CreationReviewGate = { ...initial, scopeVersions: initial.scopeVersions.map(scope => ({ ...scope, version: 'prior-version' })),
+    issues: [...initial.issues, { severity: 'blocking', scope: paths[0], description: '此前已解决的另一个问题' }] }
+  blocker.description = '选择之后仍留在原段落'
+  result.summary = JSON.stringify(blockedReport)
+  expect(draftReview(1, previous)).toMatchObject({ verdict: 'blocking', next: 'stop', reason: expect.stringContaining('没有取得进展') })
+  blocker.defect.evidence = 'image-1'
+  result.summary = JSON.stringify(blockedReport)
+  expect(draftReview()).toMatchObject({ verdict: 'unverified', next: 'stop' })
 })
 

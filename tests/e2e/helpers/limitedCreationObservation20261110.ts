@@ -1,6 +1,7 @@
 import type { ElectronApplication } from '@playwright/test'
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { isCreationRemediationPolicy } from './creationRemediationPolicy20261111'
 
 /** Opt-in evidence only. This helper never authors, repairs, exports or submits. */
 export const limitedCreationObservationEnabled = () => process.env.GUOLING_LIMITED_CREATION_OBSERVER === '1'
@@ -34,7 +35,7 @@ const usageFields = ['inputTokens', 'cachedInputTokens', 'cacheWriteInputTokens'
 /** Keep unknown counters unknown. Native Job aggregates are never counted again. */
 export function limitedCreationAccounting(records: any) {
   const runs: any[] = records.runs ?? [], jobs: any[] = records.jobs ?? []
-  const role = (job: any) => job?.executionKind === 'readonly' ? 'review' : job?.nativeIntent?.role === 'repair' ? 'repair'
+  const role = (job: any) => job?.executionKind === 'readonly' || isCreationRemediationPolicy(records.policy) && job?.frozenReview ? 'review' : job?.nativeIntent?.role === 'repair' ? 'repair'
     : job?.nativeIntent?.role === 'producer' ? 'production' : 'other'
   const requests = runs.flatMap(run => run.requests.map((request: any) => ({ ...request, owner: 'run', runId: run.runId,
     stage: run.runId === records.rootRunId ? 'coordinator' : role(jobs.find(job => job.childRunId === run.runId)) })))
@@ -98,7 +99,8 @@ export function limitedCreationAccounting(records: any) {
 
 export async function captureLimitedCreationObservation(app: ElectronApplication, facts: any, directory: string): Promise<void> {
   if (!limitedCreationObservationEnabled() || !facts.rootRunId) return
-  const records = await app.evaluate(async ({ app }, rootRunId) => {
+  const policy = process.env.GUOLING_LIMITED_CREATION_CASE
+  const records = await app.evaluate(async ({ app }, { rootRunId, policy }) => {
     const load = process.getBuiltinModule('node:module').createRequire(app.getAppPath() + '/package.json')
     const fs = process.getBuiltinModule('node:fs').promises, path = process.getBuiltinModule('node:path')
     const service = await load('./dist-electron/main/workbench/execution/ExecutionDesktopService.js').executionDesktopService()
@@ -128,10 +130,39 @@ export async function captureLimitedCreationObservation(app: ElectronApplication
         observations.events.push(...page.events); observations.cursors[conversationId as string] = page.cursor; more = page.hasMore
       }
     }
+    const root = allRuns.find((run: any) => run.runId === rootRunId)
+    const remediation = policy === 'remediation-small' || policy === 'remediation-24pages'
+    const timingMarks = new Map<string, any>(), timingAttribution: any[] = [], timingTasks: any[] = []
+    if (remediation) {
+      const pairs = new Map(runs.map((run: any) => [JSON.stringify([run.input.conversationId, run.input.taskId]),
+        { conversationId: run.input.conversationId, taskId: run.input.taskId }]))
+      for (const pair of pairs.values() as Iterable<{ conversationId: string; taskId: string }>) {
+        try {
+          const marks = await service.events.readTiming(pair.conversationId, pair.taskId)
+          let retained = 0
+          for (const mark of marks) {
+            const rootEntry = !mark.runId && pair.conversationId === root?.input.conversationId && pair.taskId === root?.input.taskId
+            if (!ids.has(mark.runId) && !rootEntry) continue
+            const key = JSON.stringify([mark.conversationId, mark.taskId, mark.markId])
+            if (timingMarks.has(key)) continue
+            timingMarks.set(key, mark); retained++
+            timingAttribution.push({ markId: mark.markId, conversationId: mark.conversationId, taskId: mark.taskId,
+              basis: rootEntry ? 'original root-task UI mark without runId' : 'original mark owned by retained run tree' })
+          }
+          timingTasks.push({ ...pair, source: 'ExecutionEventStore.readTiming', observedMarks: marks.length, retainedMarks: retained })
+        } catch (error) { readErrors.push({ kind: 'timing', ...pair, error: String(error) }) }
+      }
+    }
     return { rootRunId, capturedAt: Date.now(), installedAt: observations.installedAt, runs,
+      ...(remediation ? { policy, timings: [...timingMarks.values()], timingAttribution, timingTasks,
+        rootRuns: allRuns.filter((run: any) => !run.delegatedBy
+        && run.input.workspaceRoot === root?.input.workspaceRoot && run.createdAt >= observations.installedAt)
+        .map((run: any) => ({ runId: run.runId, createdAt: run.createdAt, conversationId: run.input.conversationId,
+          workspaceRoot: run.input.workspaceRoot, orchestration: run.input.orchestration,
+          instruction: run.input.instruction, originalInstruction: run.input.originalInstruction })) } : {}),
       jobs: allJobs.filter(job => ids.has(job.runId)), events: observations.events.filter((event: any) => ids.has(event.runId)),
       saves: observations.saves, documentHeads: observations.documentHeads, readErrors }
-  }, facts.rootRunId)
+  }, { rootRunId: facts.rootRunId, policy })
   const accounting = limitedCreationAccounting(records)
   const originals = join(directory, 'limited-original-records.json'), summary = join(directory, 'limited-accounting.json')
   writeFileSync(originals, JSON.stringify(records, null, 2) + '\n')
@@ -140,6 +171,20 @@ export async function captureLimitedCreationObservation(app: ElectronApplication
     requestCount: accounting.requests.length, readonlyRequestCount: accounting.readonlyJobs.requests,
     readErrors: records.readErrors, saveEvents: accounting.saves.length, unlockEvents: accounting.unlocks.length }
   const limits = process.env.GUOLING_LIMITED_CREATION_CASE
+  if (isCreationRemediationPolicy(limits)) {
+    const external = accounting.nodeIntervals.some(node => node.declaration.executor?.kind === 'acp')
+      || records.jobs.some((job: any) => ['acp', 'codex'].includes(job.executionKind))
+    if (external) throw new Error('Remediation case selected an external agent; original evidence retained')
+    const checks = accounting.nodeIntervals.filter(node => node.tool === 'workflow.candidate')
+      .map(node => node.declaration.call.input)
+    if (checks.some(input => (input?.review?.maxRepairs ?? 1) > 1 || (input?.requirements?.maxRepairs ?? 1) > 1))
+      throw new Error('Remediation case declared more than one local blocking repair round')
+    facts.limitedObservation.policy = { name: limits, independentNecessaryChecks: 'allowed and measured',
+      maximumLocalRepairs: 1, fixedUnitCount: false, forcedWholeTreeModel: false,
+      rootRuns: records.rootRuns, fullTreeRequests: accounting.requests.length }
+    facts.limitedObservation.timings = { marks: records.timings?.length ?? 0, tasks: records.timingTasks,
+      source: 'original independent TimingTrace via ExecutionEventStore.readTiming; not inferred from ordinary events' }
+  }
   if (['small', '24pages'].includes(limits ?? '')) {
     const production = accounting.nodeIntervals.filter(node => node.kind === 'worker' && node.stage === 'production')
     const external = production.filter(node => node.declaration.executor?.kind === 'acp')

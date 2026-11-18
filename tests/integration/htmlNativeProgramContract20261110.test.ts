@@ -6,6 +6,7 @@ import { expect, it, vi } from 'vitest'
 import { HTML_PROGRAM_DEFINITION } from '../../src/components/web/data'
 import { InMemoryComponentCompilation } from '../../src/core/components/compilation/InMemoryComponentCompilation'
 import { sourceProgramAssembly, type HtmlAssembly, type HtmlAssemblyObject, type HtmlObjectContent } from '../../src/core/contentApply/assembly/htmlAssembly'
+import { UnfulfilledNativeDeclarationError } from '../../src/core/contentApply/planning/UnfulfilledNativeDeclarationError'
 import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
 import { DocumentRegistry } from '../../src/core/documents/DocumentRegistry'
 import { CourseV10Driver } from '../../src/core/drivers/CourseV10Driver'
@@ -169,11 +170,46 @@ it.each([
   expect(dispatch).not.toHaveBeenCalled()
 })
 
-it.each(['data-gl-slot="body"', 'style="--gl-gap-min:8px"'])('does not change the existing static retained stage scope: %s', attribute => {
+it.each(['data-gl-slot="body"', 'style="--gl-gap-min:8px"'])('rejects a native request that a new static retained stage cannot fulfill: %s', attribute => {
   const html = `<section data-gl-layout="stage" ${attribute}>${declared('静态阶段声明')}</section>`
   const assembly = sourceProgramAssembly({ width: 1280, height: 720 }, { html }, 'fixture')
   delete assembly.root.program
   assembly.root.kind = 'web'; assembly.root.retainedSource = { html, reason: 'declared-stage-layout' }
-  const result = assemblyContentDraft(assembly, {}, { definitions: {}, createFormulaId: randomUUID })
-  expect(result.draft).toMatchObject({ definitionId: 'guoling.web', data: { html } })
+  expect(() => assemblyContentDraft(assembly, {}, { definitions: {}, createFormulaId: randomUUID }))
+    .toThrow(UnfulfilledNativeDeclarationError)
+})
+
+it.each(['source-region', 'source-scope', 'flow'] as const)('checks the actual opaque %s output after assembly', route => {
+  const html = `<div>${declared('不能丢成空标签')}</div>`
+  const assembly = sourceProgramAssembly({ width: 1280, height: 720 }, { html }, 'fixture')
+  const root = assembly.root
+  delete root.program
+  root.kind = 'web'
+  root.content = { kind: 'element', tagName: 'div', attributes: {}, style: {}, pseudoElements: {}, children: [] }
+  if (route === 'source-region') root.sourceRegions = [{ sourcePath: [0, 0], html: declared('不能丢成空标签'), reason: 'not-laid-out' }]
+  if (route === 'source-scope') {
+    root.sourcePath = [0]; root.sourceStyle = {}
+    root.content.children = [{ kind: 'text', text: '由原作用域提供实际内容' }]
+  }
+  if (route === 'flow') { root.kind = 'group'; assembly.flowCoupled = true }
+  expect(() => assemblyContentDraft(assembly, {}, { definitions: {}, createFormulaId: randomUUID, flow: route === 'flow' }))
+    .toThrow(UnfulfilledNativeDeclarationError)
+})
+
+it.each([
+  '<section><h1>普通 Web 内容</h1><table><tr><td>表格</td></tr></table></section>',
+  '<script>const sample = "<guoling-native>{\\"nativeType\\":\\"text\\",\\"inputs\\":{\\"text\\":\\"example\\"}}</guoling-native>";</script>',
+  `<template>${declared('模板数据')}</template>`,
+  `<!-- ${declared('注释数据')} -->`,
+  '<guoling-native>{"nativeType":"unknown","data":{"kept":true}}</guoling-native>',
+  `<iframe srcdoc="${declared('子文档').replace(/&/g, '&amp;').replace(/"/g, '&quot;')}"></iframe>`,
+])('preserves ordinary or inert retained Web source unchanged: %s', html => {
+  const assembly = sourceProgramAssembly({ width: 1280, height: 720 }, { html }, 'fixture')
+  delete assembly.root.program
+  assembly.root.kind = 'web'; assembly.root.retainedSource = { html, reason: 'paint-order' }
+  assembly.flowCoupled = true
+  for (const flow of [false, true]) {
+    const result = assemblyContentDraft(assembly, {}, { definitions: {}, createFormulaId: randomUUID, flow })
+    expect(result.draft).toMatchObject({ definitionId: 'guoling.web', data: { html } })
+  }
 })

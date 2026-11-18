@@ -362,6 +362,13 @@ export class ElementCardController {
   }
   /** Preparation can be cancelled immediately; an invoked request keeps its control until settled. */
   closeText(key: string): Promise<void> { return this.closeTransient(key) }
+  detachOffice(key: string): void {
+    const card = this.cards.get(key)
+    if (card?.kind !== 'office') return
+    if (!card.conversation && !card.sends.size && !card.draft.trim()) this.cards.delete(key)
+    else card.dismissed = true
+    this.notify()
+  }
   async closeTransient(key: string): Promise<void> {
     const card = this.cards.get(key)
     if (card?.kind !== 'text' && card?.kind !== 'office') return

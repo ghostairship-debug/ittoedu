@@ -1,0 +1,228 @@
+{
+  "schemaVersion": 1,
+  "provenance": {
+    "runId": "132839b8-2fe8-43d1-a063-eef948ed926d",
+    "rootRunId": "60a549a5-c2ee-4686-afd4-8c6a4ca17019",
+    "sourceFile": "output/creation-remediation-20261111/real-creation/small-creation-Dyn7ds/creation-vOaXtz/run-132839b8-2fe8-43d1-a063-eef948ed926d.json",
+    "sourceFileSha256": "8a49350369d684bb56d418e2e35989beb29ded4576173a2369364a73839aa209",
+    "callId": "5eba2c2b-a115-486c-9775-843e2eead122.attempt-1:0",
+    "receiptTime": 1794334793790,
+    "inputHtmlSha256": "0f08ff7c3f00407b3f85587b7e7c1ca1761402f6875ca3221ad0da80e4c0d837"
+  },
+  "pageNames": [
+    "一场雨之后",
+    "方案比较",
+    "我的建议"
+  ],
+  "input": {
+    "path": "pages/01-一场雨之后.json",
+    "intent": "insert",
+    "content": "<section class=\"stage\">\n  <header class=\"hero\">\n    <div class=\"eyebrow\">校园雨水观察 · 01 / 03</div>\n    <guoling-native style=\"display:block;width:1080px;height:62px\" data-native='{\"nativeType\":\"text\",\"inputs\":{\"text\":\"一场雨之后\",\"appearance\":{\"fontSize\":42,\"bold\":true,\"color\":\"#102B46\"}}}'></guoling-native>\n    <p class=\"subtitle\">一场雨落在校园，水会去哪儿？地面材料，决定雨水的下一步。</p>\n  </header>\n  <div class=\"sample\"><span class=\"dot\"></span><b>虚构教学样例</b><span>仅用于课堂比较 · 非真实工程测算</span></div>\n  <main class=\"layout\">\n    <section class=\"rain card\">\n      <div class=\"card-kicker\">先看这场雨</div>\n      <div class=\"rain-equation\"><div><strong>100</strong><small>平方米校园地面</small></div><span class=\"multiply\">×</span><div><strong>10</strong><small>毫米降雨</small></div></div>\n      <div class=\"equals\">=</div>\n      <div class=\"volume\"><strong>1000</strong><span>升雨水</span></div>\n      <div class=\"waterbar\"><i></i></div>\n      <p class=\"caption\">把这 1000 升想象成一千个 1 升水瓶。</p>\n    </section>\n    <section class=\"path card\">\n      <div class=\"card-kicker\">雨水的两条去路</div>\n      <div class=\"route runoff\"><div class=\"icon\">↘</div><div><b>地表径流</b><p>雨水沿地面流走，可能汇入雨水口。</p></div></div>\n      <div class=\"route soak\"><div class=\"icon\">↓</div><div><b>下渗</b><p>水穿过可渗透地面进入土壤，补充地下水。</p></div></div>\n      <div class=\"relation\">硬而不透的地面　→　径流较多　·　土壤 / 透水材料　→　更多雨水可下渗</div>\n    </section>\n    <section class=\"question card\">\n      <div class=\"card-kicker\">现状：硬质地面</div>\n      <div class=\"big-stat\"><strong>900</strong><span>升径流</span></div>\n      <p class=\"explain\">如果 1000 升雨水中有 900 升流走，剩下的水更可能被地面截留或下渗。</p>\n      <div class=\"prompt\"><span>想一想</span><b>校园可以怎样改造，让雨水少一些流走？</b></div>\n    </section>\n  </main>\n  <footer>水循环：降水 → 地表径流 / 下渗 → 河流与地下水 → 蒸发 → 云 → 再降水</footer>\n</section>\n<style>\n.stage{box-sizing:border-box;width:1176px;min-height:570px;padding:14px 0 8px;font-family:Arial,'Microsoft YaHei',sans-serif;color:#16334c;background:#f7fbfd}\n.hero{position:relative;padding-left:4px}.eyebrow{font-size:15px;letter-spacing:2px;font-weight:700;color:#148b9b;margin-bottom:5px}.subtitle{font-size:20px;margin:5px 0 12px;color:#35576b}\n.sample{display:flex;align-items:center;gap:10px;border:1px solid #f2c36b;background:#fff8e8;border-radius:12px;padding:9px 14px;margin:2px 0 14px;color:#78531b;font-size:15px}.sample b{font-size:16px}.dot{width:10px;height:10px;border-radius:50%;background:#e5a52a}\n.layout{display:grid;grid-template-columns:1.02fr 1.16fr 1fr;gap:14px}.card{box-sizing:border-box;min-height:315px;border-radius:18px;padding:18px;background:#fff;border:1px solid #dce9ef;box-shadow:0 5px 16px #16334c0b}.card-kicker{font-size:15px;font-weight:700;color:#168a99;letter-spacing:.6px;margin-bottom:16px}\n.rain{background:#eef8fb}.rain-equation{display:flex;align-items:center;justify-content:space-around;text-align:center}.rain-equation div{display:flex;flex-direction:column}.rain-equation strong{font-size:43px;line-height:1;color:#146a89}.rain-equation small{font-size:14px;margin-top:7px;color:#45677a}.multiply{font-size:27px;color:#87a9b8}.equals{text-align:center;font-size:26px;color:#76a9b5;margin:5px 0}.volume{display:flex;align-items:baseline;justify-content:center;gap:9px;color:#087e9d}.volume strong{font-size:56px;line-height:1}.volume span{font-weight:700;font-size:21px}.waterbar{height:12px;border-radius:8px;background:#d2eef5;margin:16px 4px 9px;overflow:hidden}.waterbar i{display:block;width:100%;height:100%;background:linear-gradient(90deg,#35bfd1,#1685ac)}.caption{font-size:14px;color:#547184;margin:0;text-align:center}\n.path{background:#f3faf7}.route{display:flex;gap:12px;align-items:flex-start;padding:12px;border-radius:13px;margin:8px 0}.runoff{background:#e8f5fc}.soak{background:#e8f5ed}.icon{width:34px;height:34px;flex:none;border-radius:10px;background:#fff;text-align:center;line-height:34px;font-size:23px;font-weight:700;color:#2185a1}.soak .icon{color:#43895c}.route b{font-size:18px}.route p{font-size:14px;line-height:1.45;margin:4px 0 0;color:#496778}.relation{font-size:14px;line-height:1.55;color:#315a51;margin:12px 4px 0;padding-top:10px;border-top:1px solid #d1e7dc}\n.question{background:#fff8ed;border-color:#f2e2c6}.question .card-kicker{color:#b27824}.big-stat{display:flex;align-items:baseline;gap:10px;color:#b66b19}.big-stat strong{font-size:62px;line-height:1}.big-stat span{font-size:20px;font-weight:700}.explain{font-size:15px;line-height:1.55;color:#536574;margin:7px 0 17px}.prompt{padding:12px;border-radius:12px;background:#fff0d6;color:#744d17}.prompt span{display:block;font-size:13px;font-weight:700;color:#b27824;margin-bottom:5px}.prompt b{font-size:16px;line-height:1.4}footer{font-size:14px;color:#567385;margin:12px 3px 0;padding-top:8px;border-top:1px solid #dce9ef}\n</style>"
+  },
+  "originalResult": {
+    "kind": "read",
+    "data": {
+      "path": "pages/01-一场雨之后/01-Web 内容.content.html",
+      "commit": "committed",
+      "usability": "usable",
+      "delivery": "not_requested",
+      "diagnostics": [
+        {
+          "level": "info",
+          "code": "content-design-viewport",
+          "message": "本次按页面默认视口 1280×720 准备内容；采用回执提供实际对象 frame/viewport。"
+        },
+        {
+          "level": "info",
+          "code": "html-semantic-source-scope",
+          "message": "关联的 positioned-paint-order 保留本次完整输入，后代不再拆分。",
+          "sourcePath": []
+        }
+      ],
+      "insertedIds": [
+        "d33308fa-47d1-47d0-a368-09fff71944fc"
+      ],
+      "receipt": {
+        "status": "applied",
+        "documentId": "dc4e6b06-63f9-430d-bac5-67e1e0bb2b11",
+        "operationId": "tool:a8809e695843d8e1409783619078822279693d9c3a89d069487b73d4782785bb",
+        "beforeRevision": 3,
+        "revision": 4,
+        "persistence": "recoverable",
+        "appliedChanges": {
+          "affectedTargets": [
+            "2c8ec644-35cc-4d20-8d7f-52bf743cf2ec",
+            "d33308fa-47d1-47d0-a368-09fff71944fc"
+          ],
+          "changes": [
+            {
+              "path": [
+                "instances",
+                "2c8ec644-35cc-4d20-8d7f-52bf743cf2ec",
+                "childIds"
+              ],
+              "exists": true
+            },
+            {
+              "path": [
+                "instances",
+                "d33308fa-47d1-47d0-a368-09fff71944fc"
+              ],
+              "exists": true
+            },
+            {
+              "path": [
+                "definitions"
+              ],
+              "exists": true
+            }
+          ]
+        }
+      },
+      "frame": {
+        "width": 1280,
+        "height": 720,
+        "transform": [
+          1,
+          0,
+          0,
+          1,
+          0,
+          0
+        ]
+      },
+      "viewport": {
+        "width": 1280,
+        "height": 720
+      },
+      "files": [
+        {
+          "path": "pages/01-一场雨之后/01-Web 内容.content.html",
+          "type": "html",
+          "name": "关联内容",
+          "frame": {
+            "width": 1280,
+            "height": 720,
+            "transform": [
+              1,
+              0,
+              0,
+              1,
+              0,
+              0
+            ]
+          },
+          "viewport": {
+            "width": 1280,
+            "height": 720
+          },
+          "summary": "校园雨水观察 · 01 / 03 一场雨落在校园，水会去哪儿？地面材料，决定雨水的下一步。 虚构教学样例 仅用于课堂比较 · 非真实工程测算 先看这场雨 100 平方米校园地面 × 10 毫米降雨 = 1000 升雨水 把这 1000 升想象成一千个 1 升水瓶。 雨水的两条去路 ↘ 地表径流 雨水沿地面流走，可能汇入雨水口。 ↓ 下渗 水穿过可渗透地面进入"
+        },
+        {
+          "path": "pages/01-一场雨之后/01-Web 内容.data.json",
+          "type": "data",
+          "frame": {
+            "width": 1280,
+            "height": 720,
+            "transform": [
+              1,
+              0,
+              0,
+              1,
+              0,
+              0
+            ]
+          },
+          "viewport": {
+            "width": 1280,
+            "height": 720
+          },
+          "summary": "校园雨水观察 · 01 / 03 一场雨落在校园，水会去哪儿？地面材料，决定雨水的下一步。 虚构教学样例 仅用于课堂比较 · 非真实工程测算 先看这场雨 100 平方米校园地面 × 10 毫米降雨 = 1000 升雨水 把这 1000 升想象成一千个 1 升水瓶。 雨水的两条去路 ↘ 地表径流 雨水沿地面流走，可能汇入雨水口。 ↓ 下渗 水穿过可渗透地面进入",
+          "note": "HTML 程序的正式数据；modules 按原相对路径保存可编辑模块源码。修改后复用同一事务并重新准备运行图。"
+        },
+        {
+          "path": "pages/01-一场雨之后/01-Web 内容.style.json",
+          "type": "style",
+          "frame": {
+            "width": 1280,
+            "height": 720,
+            "transform": [
+              1,
+              0,
+              0,
+              1,
+              0,
+              0
+            ]
+          },
+          "viewport": {
+            "width": 1280,
+            "height": 720
+          },
+          "summary": "样式，2 字符"
+        },
+        {
+          "path": "pages/01-一场雨之后/01-Web 内容.view.js",
+          "type": "source",
+          "frame": {
+            "width": 1280,
+            "height": 720,
+            "transform": [
+              1,
+              0,
+              0,
+              1,
+              0,
+              0
+            ]
+          },
+          "viewport": {
+            "width": 1280,
+            "height": 720
+          },
+          "summary": "默认组件作者入口；按需读取完整源码",
+          "references": [
+            {
+              "path": "references/component-api5.md",
+              "type": "reference"
+            }
+          ],
+          "note": "当前实例的作者入口；应用只改变本实例。",
+          "content": "import implementation from './implementation';\n\nexport default {\n  ...implementation,\n  mount(context) {\n    return implementation.mount(context);\n  },\n};\n",
+          "complete": true,
+          "revision": 4,
+          "currentRevision": 4
+        },
+        {
+          "path": "pages/01-一场雨之后/01-Web 内容.dependencies/implementation.view.js",
+          "type": "source",
+          "frame": {
+            "width": 1280,
+            "height": 720,
+            "transform": [
+              1,
+              0,
+              0,
+              1,
+              0,
+              0
+            ]
+          },
+          "viewport": {
+            "width": 1280,
+            "height": 720
+          },
+          "summary": "默认组件的完整实现；按需读取",
+          "references": [
+            {
+              "path": "references/component-api5.md",
+              "type": "reference"
+            }
+          ],
+          "note": "软件路径别名，读取后绑定本次实际实现。深改沿原 Source/COW 服务保留其余实例。"
+        }
+      ],
+      "currentRevision": 4
+    }
+  }
+}

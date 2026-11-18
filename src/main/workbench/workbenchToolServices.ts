@@ -450,17 +450,17 @@ export function installWorkbenchToolServices(context: { getMainWindow(): Browser
         return host.artifactDeliveries.assemblyDestination({ assemblyRoot: access.assemblyRoot, job, name })
       },
       lookup: (runId, operationId) => host.artifactDeliveries.lookup(operationId, runId),
-      preflight: ({ grant, destination }) => {
+      preflight: ({ grant, destination, prepareParent }) => {
         const access = fileContext(grant.runId)
         return host.artifactDeliveries.preflight({ workspaceRoot: access.workspaceRoot, assemblyRoot: access.assemblyRoot,
-          readOnlyRoots: access.readOnlyRoots, permission: access.permission, destination })
+          readOnlyRoots: access.readOnlyRoots, permission: access.permission, destination, prepareParent })
       },
-      save: ({ grant, operationId, source, bytes, approvedPaths, assertActive }) => {
+      save: ({ grant, operationId, source, bytes, prepareParent, approvedPaths, assertActive }) => {
         const access = fileContext(grant.runId, approvedPaths, assertActive)
         const destination = path.resolve(access.workspaceRoot, source.destination)
         return host.artifactDeliveries.deliver({ runId: grant.runId, operationId, workspaceRoot: access.workspaceRoot,
           assemblyRoot: access.assemblyRoot, readOnlyRoots: access.readOnlyRoots,
-          permission: access.permission, destination: source.destination, ...artifactDeliverySource(source), bytes,
+          permission: access.permission, destination: source.destination, ...artifactDeliverySource(source), bytes, prepareParent,
           approvedTargetPath: approvedPaths?.find(value => path.resolve(value) === destination), assertActive: access.assertActive! })
       },
     },

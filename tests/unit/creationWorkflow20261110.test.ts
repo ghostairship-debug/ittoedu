@@ -1,8 +1,10 @@
 // @vitest-environment node
 import { expect, it } from 'vitest'
 import { creationWorkflowSchema } from '../../src/core/tools/CreationWorkflowInput'
+import { viewCheckInputSchema } from '../../src/core/tools/ViewActionTools'
 import { buildCreationWorkflow, creationTaskContract, validateCreationTaskContract } from '../../src/main/workbench/execution/creationWorkflow'
 import { createWorkflow, readyWorkflowNodes, reviseWorkflow } from '../../src/main/workbench/execution/workflowGraph'
+import { settleWorkflowTool } from '../../src/main/workbench/execution/workflowExecution'
 import { creationExperienceFlowFacts, creationExperienceObservations } from '../../src/main/workbench/execution/creationExperienceFlow'
 import { NavigationControlBindings, observeNavigationBindings } from '../../src/player/behaviors/navigation/navigationControls'
 import type { CreationWorkflowIntent } from '../../src/shared/workbench/creationWorkflow'
@@ -51,6 +53,59 @@ it('captures a completed unit before its sibling finishes and saves the whole me
   expect(readyWorkflowNodes(graph, () => undefined).ready.map(node => node.id)).toEqual(['delivery:gate'])
   graph.nodes['delivery:gate']!.status = 'succeeded'
   expect(readyWorkflowNodes(graph, () => undefined).ready[0]).toMatchObject({ kind: 'tool', call: { name: 'file.save' } })
+})
+
+it('saves the wired draft before checking and distinguishes missing evidence from a pass', () => {
+  const input = intent(), [from, to] = input.pages.map(page => page.path)
+  const graph = createWorkflow(buildCreationWorkflow({ ...input,
+    links: [{ from: { path: from!, control: '操作入口' }, to: { path: to!, state: '结果' } }],
+    entryCheck: { path: from!, steps: [{ action: 'click', target: { label: '继续' }, expect: { path: to!, state: '结果' } }] },
+  }))
+  const check = graph.definition.nodes.find(node => node.id === 'delivery:play')!
+  expect(check).toMatchObject({ needs: ['delivery:save'], kind: 'tool', call: { name: 'view.check', input: { purpose: 'required' } } })
+  expect(graph.definition.nodes.find(node => node.id === 'delivery:save')).toMatchObject({ needs: ['delivery:connect'] })
+  if (check.kind !== 'tool') throw new Error('Expected playback check')
+  const receipt = (status: 'passed' | 'unverified'): ExecutionToolRecord => ({
+    callId: 'fixture-check', providerCallId: 'fixture-check', requestId: 'fixture', call: check.call,
+    origin: 'host', state: 'returned', result: { kind: 'read', data: { check: { status, steps: [] } } },
+  })
+  settleWorkflowTool(graph.nodes[check.id]!, receipt('unverified'), 1)
+  expect(graph.nodes[check.id]).toMatchObject({ status: 'failed', error: expect.stringContaining('证据不足') })
+  settleWorkflowTool(graph.nodes[check.id]!, receipt('passed'), 2)
+  expect(graph.nodes[check.id]).toMatchObject({ status: 'succeeded' })
+})
+
+it('hands shot and material choices to their own unit and leaves both endings to one saved playback check', () => {
+  const start = 'pages/01-入口.json', ending = 'pages/02-回声.json'
+  const step = (label: string, path: string, state?: string) => ({
+    action: 'click' as const, target: { label }, expect: { path, ...(state ? { state } : {}) },
+  })
+  const steps = [step('看地图', start, '地图'), step('读标记', start, '标记'), step('准备出发', start, '选择'),
+    step('走左岸', ending, '左岸来人'), step('折返', start, '选择'), step('走右岸', ending, '右岸留灯'),
+    step('核对灯光', ending, '灯光'), step('收起地图', ending, '收起'), step('回到入口', start, '入口'),
+    step('再看地图', start, '地图')]
+  const units = [
+    { name: '入口', paths: [start], task: '入口用远景交代两岸，地图状态使用局部俯视。', materials: ['渡口远景.png'] },
+    { name: '回声', paths: [ending], task: '用近景表现选择后果：左岸照见来人，右岸只留灯。', materials: ['左岸来人.png', '右岸留灯.png'] },
+  ]
+  const input = creationWorkflowSchema.parse({ project: 'course', design: { mode: 'designed', summary: '从渡口作选择并回走。',
+    shared: '两幕共用雾蓝色彩和字体，橙色作为操作提示。' }, units,
+  links: [{ from: { path: ending, control: '回到入口' }, to: { path: start, state: '入口' } }],
+  entryCheck: { path: start, steps } })
+  const nodes = buildCreationWorkflow(input).nodes
+  const [first, last] = nodes.filter(node => node.kind === 'worker')
+  expect(first).toMatchObject({ task: units[0]!.task, delegation: { sources: units[0]!.materials },
+    shared: expect.stringContaining('01-入口.json「看地图」') })
+  expect(first!.shared).not.toContain('右岸留灯.png')
+  expect(last).toMatchObject({ task: units[1]!.task, delegation: { sources: units[1]!.materials },
+    shared: expect.stringContaining('跳转和实点留到宿主接线后') })
+  expect(nodes.filter(node => node.kind === 'tool' && node.call.name === 'view.check')).toMatchObject([
+    { id: 'delivery:play', needs: ['delivery:save'] },
+  ])
+  expect(nodes.some(node => node.kind === 'tool' && node.call.name === 'workflow.interaction-review')).toBe(false)
+  expect(nodes.find(node => node.id === 'delivery:gate')).toMatchObject({ call: { input: { entryCheck: { steps } } } })
+  expect(viewCheckInputSchema.safeParse({ target: 'course', steps: steps.map(item => ({ ...item,
+    expect: { locationId: item.expect.path, stateId: item.expect.state } })) }).success).toBe(true)
 })
 
 it('uses stable name identities during local revision and declines duplicate page writers', () => {
@@ -156,15 +211,15 @@ it('links decisions to original observation/action receipts without laundering s
     callId, providerCallId: callId, requestId: 'r', state: 'returned', call: { name, input: {} },
     result: { kind: 'read', data: { source: 'isolated-published', identity: { documentId, epoch: 'e', revision, locationId: 'experiment' }, navigation,
       ...(action ? { actionReceipt: { dispatch: 'dispatched', application: 'applied', goal: 'unverified', observation: 'complete' } } : {}) } } })
-  const receipts = [record('view.click', 'clicked', 'work', 2, true), record('view.observe', 'observed', 'work', 2),
+  const receipts = [record('view.check', 'checked', 'work', 2, true), record('view.observe', 'observed', 'work', 2),
     record('task.note', 'claimed', 'work', 3, true), record('view.observe', 'other', 'other-work', 3)]
   const observations = creationExperienceObservations(receipts, 'parent')
-  expect(observations.map(item => item.sourceId)).toEqual(['run:parent:tool:clicked', 'run:parent:tool:observed', 'run:parent:tool:other'])
+  expect(observations.map(item => item.sourceId)).toEqual(['run:parent:tool:checked', 'run:parent:tool:observed', 'run:parent:tool:other'])
   const choices = [{ documentId: 'work', mode: 'designed' as const, summary: '进入建议。' }]
   const facts = creationExperienceFlowFacts([{ documentId: 'work', kind: 'course-v10', epoch: 'e', revision: 3 }], [], choices, new Map(), observations)
   expect(facts[0]).toMatchObject({ decision: { mode: 'designed' },
     observation: { sourceId: 'run:parent:tool:observed', atCurrentRevision: false, navigation: { formalBindingCount: 1, journeyEvidence: 'unverified' } },
-    action: { sourceId: 'run:parent:tool:clicked', atCurrentRevision: false, receipt: { application: 'applied', goal: 'unverified' } } })
+    action: { sourceId: 'run:parent:tool:checked', atCurrentRevision: false, receipt: { application: 'applied', goal: 'unverified' } } })
   const current = creationExperienceFlowFacts([{ documentId: 'work', kind: 'course-v10', epoch: 'e', revision: 2 }], [], choices, new Map(), observations)
   expect(current[0]!.observation?.atCurrentRevision).toBe(true)
   const reopened = creationExperienceFlowFacts([{ documentId: 'reopened', kind: 'course-v10', epoch: 'new', revision: 2 }], [], choices,

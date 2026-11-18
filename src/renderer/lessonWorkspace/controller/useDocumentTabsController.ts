@@ -91,9 +91,9 @@ export interface DocumentTabsController {
   saveActiveDocument(): Promise<'course' | 'document' | 'none'>
   drainAll(documentIds?: readonly string[]): Promise<boolean>
   captureMediaDrafts(source: string, kind: 'file' | 'directory'): MediaFileDraftInput[]
-  preserveAll(mode?: 'save' | 'preserve', documentIds?: readonly string[]): Promise<boolean>
+  preserveAll(mode?: 'save' | 'preserve', documentIds?: readonly string[], canFinalize?: () => boolean): Promise<boolean>
   hasDirtyInputs(documentIds?: readonly string[]): boolean
-  suspendForClose(documentIds?: readonly string[]): void
+  suspendForClose(documentIds?: readonly string[], phase?: 'final' | 'office'): void
   resumeAfterCloseCancelled(documentIds?: readonly string[]): void
   closeAll(): Promise<boolean>
   disposeDocuments(): Promise<void>
@@ -260,15 +260,25 @@ export function useDocumentTabsController({ documentPort, courseDocuments, media
     await disposeDocuments()
     return true
   }
-  async function preserveAll(mode: 'save' | 'preserve' = 'preserve', documentIds?: readonly string[]) {
+  async function preserveAll(mode: 'save' | 'preserve' = 'preserve', documentIds?: readonly string[], canFinalize?: () => boolean) {
+    if (canFinalize?.() === false) return false
     if (!documentIds && !await (mode === 'save' ? saveDirtyOfficeTabs() : drainOfficeInputs())) return false
     // 同 flushAll：preserveDraft 期间的重渲染会删/增注册表键，必须按 await 前的快照遍历。
     for (const [filename, editor] of [...documents.current]) {
       if (documentIds && (!editor.session.documentId || !documentIds.includes(editor.session.documentId))) continue
-      if (!(await editor.preserveDraft())) { setActiveTab(tabsRef.current.find(tab => tab.id === filename)?.id ?? filename); return false }
+      if (canFinalize?.() === false) return false
+      const ready = await editor.preserveDraft(mode)
+      if (canFinalize?.() === false) return false
+      if (!ready) { setActiveTab(tabsRef.current.find(tab => tab.id === filename)?.id ?? filename); return false }
+      // Once confirmed, this editor must stay settled while later files prepare.
+      if (canFinalize) editor.session.suspendForClose()
     }
     for (const [id, editor] of documentIds ? [] : [...mediaEditors.current]) {
-      if (!await (mode === 'save' ? editor.flush() : editor.preserveDraft())) { setActiveTab(id); return false }
+      if (canFinalize?.() === false) return false
+      const ready = await (mode === 'save' ? editor.flush() : editor.preserveDraft())
+      if (canFinalize?.() === false) return false
+      if (!ready) { setActiveTab(id); return false }
+      if (canFinalize && !editor.suspendForClose('finalize')) { setActiveTab(id); return false }
     }
     const unregistered = !documentIds && tabsRef.current.find(tab => tab.kind === 'media' && tab.dirty && !mediaEditors.current.has(tab.id))
     if (unregistered) { setActiveTab(unregistered.id); return false }
@@ -279,10 +289,12 @@ export function useDocumentTabsController({ documentPort, courseDocuments, media
       || [...documents.current.values()].some(editor => editor.session.getSnapshot().dirty
         && (!documentIds || editor.session.documentId && documentIds.includes(editor.session.documentId)))
   }
-  function suspendForClose(documentIds?: readonly string[]) {
-    for (const editor of documents.current.values()) if (!documentIds || editor.session.documentId && documentIds.includes(editor.session.documentId)) editor.session.suspendForClose()
-    if (!documentIds) for (const editor of mediaEditors.current.values()) editor.suspendForClose()
-    if (!documentIds) {
+  function suspendForClose(documentIds?: readonly string[], phase: 'final' | 'office' = 'final') {
+    if (phase === 'final') {
+      for (const editor of documents.current.values()) if (!documentIds || editor.session.documentId && documentIds.includes(editor.session.documentId)) editor.session.suspendForClose()
+      if (!documentIds) for (const editor of mediaEditors.current.values()) editor.suspendForClose()
+    }
+    if (!documentIds && !officeAutoSaveSuspended.current) {
       officeAutoSaveSuspended.current = true
       for (const id of officeAutoSaveTimers.current.keys()) clearOfficeAutoSave(id)
       flushSync(() => { for (const tab of tabsRef.current) if (isOfficeTab(tab)) updateOfficeTab(tab.id, current => ({ ...current, officeWindowSuspended: true })) })

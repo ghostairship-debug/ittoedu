@@ -8,7 +8,7 @@ export interface DocumentClosePorts {
   confirm(): DocumentCloseChoice | Promise<DocumentCloseChoice>
   cancelled?(): boolean
   /** Save/preserve flush input; discard only suspends input owners until Main closes or resumes them. */
-  prepareRenderer(mode: 'save' | 'preserve' | 'discard', documentIds?: readonly string[]): Promise<boolean>
+  prepareRenderer(mode: 'save' | 'preserve' | 'discard', documentIds?: readonly string[], finalizeInputs?: boolean): Promise<boolean>
   save(documentId: string): Promise<DocumentSnapshot | null>
   discard?(snapshots: readonly DocumentSnapshot[]): Promise<boolean>
   withWriteBarrier?<T>(documentIds: readonly string[], work: () => Promise<T>): Promise<T>
@@ -47,7 +47,7 @@ export async function prepareDocumentWindowClose(ports: DocumentClosePorts): Pro
   const decision = hasDraft || snapshots.some(snapshot => snapshot.dirty || snapshot.saving) ? await ports.confirm() : 'preserve'
   if (decision === 'cancel' || ports.cancelled?.()) return false
   if (decision === 'preserve') {
-    if (!(await ports.prepareRenderer('preserve'))) return false
+    if (!(await ports.prepareRenderer('preserve', undefined, true))) return false
     return preserveDocumentWindowRecovery(ports)
   }
   const work = async () => {
@@ -75,7 +75,7 @@ export async function prepareDocumentWindowClose(ports: DocumentClosePorts): Pro
         throw error
       }
     }
-    if (!(await ports.prepareRenderer('save', ids))) return false
+    if (!(await ports.prepareRenderer('save', ids, true))) return false
     await ports.drain()
     const remaining = ports.list().find(snapshot => snapshot.dirty || snapshot.saving)
     if (remaining) { await blocked(remaining.documentId, 'changed'); return false }

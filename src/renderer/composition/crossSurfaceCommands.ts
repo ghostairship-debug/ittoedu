@@ -58,6 +58,8 @@ import { componentDataEdits } from '../../core/course/componentDataEdits'
 import { courseGeometryEdits } from '../../core/course/courseGeometryEdits'
 import { insertionContainer } from '../../core/course/courseElementInsertion'
 import { requestMixedGlobalGeometry } from '../ui/workspaces/mixedGlobalGeometry'
+import { flowCanvasInsertionPlacement } from '../ui/flow/flowMenuPaperPlacement'
+import { captureFlowMenuPage } from '../document/flowWorkspaceRegistry'
 export { prepareCourseObjectPaste, type CourseObjectClipboardSource, type CourseObjectPasteDestination, type CourseObjectPastePlan } from '../../core/course/courseObjectEdits'
 export { componentIsLocked } from '../../shared/contracts/component-platform/project'
 import { capturedCourseViewIsCurrent } from '../documents/CourseV10DocumentBridge'
@@ -106,8 +108,10 @@ export function createCrossSurfaceCommands(ports: CrossSurfaceCommandPorts) {
     const before = kernel.readView(), beforeScope = scope(), documentId = before.activeDocumentId
     if (!documentId) return false
     try {
-      if (ports.prepareNavigation) await ports.prepareNavigation(documentId)
-      else await flush()
+      if (!before.snapshot?.humanEditingBlocked) {
+        if (ports.prepareNavigation) await ports.prepareNavigation(documentId)
+        else await flush()
+      }
       const view = kernel.readView()
       if (view.activeDocumentId !== documentId || view.snapshot?.epoch !== before.snapshot?.epoch
         || view.activation !== before.activation || view.rootInstanceId !== before.rootInstanceId
@@ -204,14 +208,28 @@ export function createCrossSurfaceCommands(ports: CrossSurfaceCommandPorts) {
   }
   const captureClipboard = (ids: readonly string[], target = kernel.captureTarget()): ObjectClipboard => {
     const project = structuredClone(target.project), roots = selectedRoots(project, ids)
-    return { documentId: target.documentId, project, roots, resources: structuredClone(target.resources), matrices: Object.fromEntries(roots.map(id => [id, componentParentMatrix(project, id)])) }
+    const page = componentContainers(project).find(value => value.id === target.surfaceId)?.kind === 'flow' ? captureFlowMenuPage() : null
+    const paperFrames: ObjectClipboard['paperFrames'] = {}
+    if (page?.ok && page.documentId === target.documentId && page.surfaceId === target.surfaceId
+      && page.projectId === project.id && page.revision === project.revision && (!page.epoch || page.epoch === target.epoch)) {
+      for (const id of roots) {
+        const frame = page.readFrame?.(id)
+        if (frame) paperFrames[id] = frame
+      }
+    }
+    return { documentId: target.documentId, project, roots, resources: structuredClone(target.resources), paperFrames,
+      matrices: Object.fromEntries(roots.map(id => [id, componentParentMatrix(project, id)])) }
   }
   const paste = async (source: ObjectClipboard, keepOwner: boolean) => {
     if (!source.roots.length) throw new Error('请先复制对象')
     const target = kernel.captureTarget(), project = target.editingProject
     const sourceOwner=owningContainer(source.project,source.roots[0])
     const selectedOwner=target.instanceId?owningContainer(project,target.instanceId):null
-    const destination: ComponentContainer = scope()==='global' ? {kind:'global',plane:selectedOwner?.kind==='global'?selectedOwner.plane:sourceOwner?.kind==='global'?sourceOwner.plane:'overlay'} : insertionContainer(target)
+    const global = scope() === 'global'
+    const placement = !global && !keepOwner ? flowCanvasInsertionPlacement(target) : undefined
+    const flowPaperOrigin = placement?.destination === 'paper' && placement.x !== undefined && placement.y !== undefined
+      ? { x: placement.x, y: placement.y } : undefined
+    const destination: ComponentContainer = global ? {kind:'global',plane:selectedOwner?.kind==='global'?selectedOwner.plane:sourceOwner?.kind==='global'?sourceOwner.plane:'overlay'} : insertionContainer(target, placement)
     const moving = Boolean(source.moveAvailable)
     if (moving) source.moveAvailable = false
     try {
@@ -219,7 +237,7 @@ export function createCrossSurfaceCommands(ports: CrossSurfaceCommandPorts) {
       // retarget paste. Only the first successful paste restores cut IDs.
       await source.removal
       const { edits, rootIds: selected, diagnostics, readPaths } = prepareCourseObjectPaste(source, { capturedTarget: target, container: destination,
-        index: containerChildIds(project, destination).length, offset: { x: 20, y: 20 }, keepOwner, identity: moving ? 'move' : 'copy' })
+        index: containerChildIds(project, destination).length, offset: { x: 20, y: 20 }, flowPaperOrigin, keepOwner, identity: moving ? 'move' : 'copy' })
       await write(edits, { ...target, activeStateId: null, editingProject: target.project }, undefined, readPaths)
       if (capturedCourseViewIsCurrent(kernel.readView(), target)) kernel.selectInstances(selected, target.surfaceId, target.documentId)
       if (diagnostics.length) kernel.setFeedback({ errorMessage: [...new Set(diagnostics.map(item => item.message))].join('\n') })
@@ -234,7 +252,14 @@ export function createCrossSurfaceCommands(ports: CrossSurfaceCommandPorts) {
   }
   const commands = {
     navigateCourseView,
-    setCanvasMode(canvasMode: 'edit' | 'run') { run(async () => { await flush(); ports.shell.patch({ canvasMode, editingTextNodeId: null }) }) },
+    setCanvasMode(canvasMode: 'edit' | 'run') { run(async () => {
+      const before = kernel.readView()
+      if (before.snapshot?.humanEditingBlocked) { if (canvasMode === 'edit') throw new Error('生成中保持只读预览，任务结算后可编辑。'); return }
+      await flush()
+      const current = kernel.readView()
+      if (current.activeDocumentId !== before.activeDocumentId || current.snapshot?.epoch !== before.snapshot?.epoch || current.snapshot?.humanEditingBlocked) return
+      ports.shell.patch({ canvasMode, editingTextNodeId: null })
+    }) },
     setEditingScope(editingScope: 'scene' | 'global') { if(surface()?.kind==='spatial' && ports.spatial.setSpatialEditingScope) ports.spatial.setSpatialEditingScope(editingScope==='global'?'global':'world'); else ports.shell.patch({ editingScope }); kernel.selectInstances([]) },
     activateCourseLocation(id: string) { return navigateCourseView(documentId => { kernel.selectSurface(id, documentId); kernel.selectInstances([], id, documentId) }) },
     setActiveScene(id: string) { commands.activateCourseLocation(id) },

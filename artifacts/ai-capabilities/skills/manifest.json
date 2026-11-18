@@ -5,7 +5,7 @@
       "name": "orchestrate-workflow",
       "path": "skills/orchestrate-workflow/SKILL.md",
       "references": [],
-      "version": "f4be53742de847f5f87ccec8da4cd32691465eba09df7d07f26230083f9d37ea"
+      "version": "557a53f57fef6ab325480d6d8dfb57e9050626488c7b1f015fa2d6611f8f2439"
     },
     {
       "description": "使用果铃正式工程创建和续写可编辑作品；说明内容采用、组件与 Runtime 组合、局部修改、保存和交付的已有能力与边界。",
@@ -21,13 +21,14 @@
         "skills/orchestrate-courseware/references/learning-progress.md",
         "skills/orchestrate-courseware/references/main-progression.md",
         "skills/orchestrate-courseware/references/material-assembly.md",
+        "skills/orchestrate-courseware/references/native-scene-interaction.md",
         "skills/orchestrate-courseware/references/teacher-controller.md",
         "skills/orchestrate-courseware/references/teaching-design-quality.md",
         "skills/orchestrate-courseware/references/visual-design.md",
         "skills/orchestrate-courseware/references/web-composition-examples.md",
         "skills/orchestrate-courseware/scripts/assemble-html.mjs"
       ],
-      "version": "1fb889093eee7a59f28e23db4abd7e25cf62ca597d76d3ad74def8be76c54990"
+      "version": "2d7367da56c1c71c431687cba198d08179322ef904ff691c3c39c98d9f045476"
     },
     {
       "description": "将已有第三方或外来 HTML 保真导入可编辑课件；适用于 HTML 转课件，不承担新课创作与已有工程续改。",
@@ -88,7 +89,7 @@
         "skills/workbench-usage/references/selection-and-editing.md",
         "skills/workbench-usage/references/sources-and-continuation.md"
       ],
-      "version": "d96b76933a50336f2f2d0c4db52ec8a5030da08edca5f494104bd6f13a891a4f"
+      "version": "380a76d4dedcca6edd244c6407feeecffa267bede479dc7a48fd899592eb15d2"
     }
   ]
 }

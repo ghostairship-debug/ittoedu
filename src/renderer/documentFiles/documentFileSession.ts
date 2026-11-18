@@ -41,6 +41,7 @@ export interface RecoverableDocumentFilePort extends DocumentFilePort {
 export interface DocumentFileSessionState {
   source: string; disk: OpenDocumentResult | null; dirty: boolean; saving: boolean; composing: boolean
   autoSave: boolean
+  closeSuspended: boolean
   error: string | null; conflict: OpenDocumentResult | 'deleted' | null; recovery: boolean
   conflictHunks: DocumentConflictHunk[]
   conflictDrafts: Record<string, string>
@@ -75,7 +76,7 @@ function rebaseHistorySource(base: string, local: string, confirmed: string): st
 /** View adapter only: canonical source, resources, receipt and History live in main. */
 export class DocumentFileSession {
   readonly epoch = ++sessionEpoch
-  private state: DocumentFileSessionState = { source: '', disk: null, dirty: false, saving: false, composing: false, autoSave: false, error: null, conflict: null, recovery: false, conflictHunks: [], conflictDrafts: {}, retainedSourceConflicts: [] }
+  private state: DocumentFileSessionState = { source: '', disk: null, dirty: false, saving: false, composing: false, autoSave: false, closeSuspended: false, error: null, conflict: null, recovery: false, conflictHunks: [], conflictDrafts: {}, retainedSourceConflicts: [] }
   private projection?: DocumentProjection
   private stopProjection?: () => void
   private timer?: ReturnType<typeof setTimeout>
@@ -94,7 +95,7 @@ export class DocumentFileSession {
   private sessionConflictSource?: string
   private removedByHistory = new Set<string>()
   private disposed = false
-  private closeSuspended = false
+  private get closeSuspended() { return this.state.closeSuspended }
   private closeTask?: Promise<boolean>
   private initialized = false
   private active = true
@@ -435,10 +436,10 @@ export class DocumentFileSession {
     this.update({ autoSave })
     this.schedule()
   }
-  /** Stop new renderer input before Main confirms discard; do not submit or save the draft. */
+  /** Stop new input until Main closes the document or cancels the attempt. */
   suspendForClose() {
     if (this.disposed || this.closeSuspended) return
-    this.closeSuspended = true
+    this.update({ closeSuspended: true })
     this.projection?.suspendForClose()
     ++this.watchGeneration
     clearTimeout(this.timer); clearTimeout(this.watchTimer)
@@ -447,7 +448,7 @@ export class DocumentFileSession {
   }
   resumeAfterCloseCancelled() {
     if (this.disposed || !this.closeSuspended) return
-    this.closeSuspended = false
+    this.update({ closeSuspended: false })
     this.projection?.resumeAfterCloseCancelled()
     if (!this.state.composing && !this.state.conflictHunks.length) {
       if (this.historyTask) this.deferredHistoryInput = true
@@ -829,7 +830,10 @@ export class DocumentFileSession {
     this.conflictDraftTail = write.catch(() => undefined)
     return write
   }
-  async preserveDraft(): Promise<boolean> {
+  async preserveDraft(mode: 'save' | 'preserve' = 'preserve'): Promise<boolean> {
+    // Main owns file saving. Its save decision needs confirmed authoring input,
+    // whereas preserving recovery can keep raw input outside the document.
+    if (mode === 'save') return this.confirmInput(false)
     if (this.disposed || this.closeSuspended) return false
     if (this.state.composing) await new Promise<void>(resolve => this.compositionWaiters.push(resolve))
     try {
@@ -851,7 +855,7 @@ export class DocumentFileSession {
       return true
     } catch (error) { this.fail(error); return false }
   }
-  /** Explicit escape from a failed local draft; Main still confirms, stops writers and checks final CAS. */
+  /** Explicit escape from a failed local draft; Main confirms before discarding an idle document. */
   async discardAndClose(): Promise<boolean> {
     if (!this.projection || this.disposed) return false
     this.suspendForClose()
@@ -868,9 +872,9 @@ export class DocumentFileSession {
     this.watchTimer = undefined
     ++this.watchGeneration
     const task = Promise.resolve().then(async () => {
-      if (!await this.confirmInput(false)) return false
+      if (!this.projection || !this.documents.setInputOwner && !await this.confirmInput(false)) return false
       try {
-        if (!await this.documents.closeWithDialog(this.projection!.documentId)) return false
+        if (!await this.documents.closeWithDialog(this.projection.documentId)) return false
         this.dispose()
         return true
       } catch (error) { this.fail(error); return false }

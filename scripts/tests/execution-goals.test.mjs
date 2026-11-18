@@ -176,6 +176,31 @@ test('ordinary task progress is not blocked by unrelated historical evidence bec
   f.reject(/subject changed/, 'goal-audit')
 })
 
+test('a removed unpacked build is reported on historical audit and required for new evidence', t => {
+  const f = fixture(t)
+  const artifact = 'output/past-build/win-unpacked/resources/app.asar'
+  fs.mkdirSync(path.dirname(path.join(f.root, artifact)), { recursive: true })
+  f.write(artifact, 'original tested build')
+  f.write('preview.json', { passed: true, objectCoediting: true, savedAndColdOpened: true })
+  const target = [{ path: artifact, sha256: hash('original tested build') }]
+  const criteria = f.ppt.criteria.map(criterion => ({ ...criterion, target, status: 'verified',
+    evidence: [{ ...f.evidence('PPT.' + criterion.id, criterion.requires), subjects: target }] }))
+  const patch = f.write('accepted-build.json', { goals: [{ id: 'PPT', status: 'achieved', criteria }] })
+  f.ok('goals', patch)
+  fs.unlinkSync(path.join(f.root, artifact))
+
+  const audit = f.ok('goal-audit')
+  assert.deepEqual(audit.unavailableHistoricalBuildFiles, [artifact])
+  assert.deepEqual(audit.incompleteGoalIds, ['WORD'])
+  assert.deepEqual(f.ok('closeout', 'stage').unavailableHistoricalBuildFiles, [artifact])
+  f.reject(/missing evidence\/source file/, 'goals', patch)
+
+  f.write(artifact, 'different build at the same path')
+  f.reject(/tested subject changed/, 'goal-audit')
+  fs.unlinkSync(path.join(f.root, 'preview.json'))
+  f.reject(/missing evidence\/source file: preview\.json/, 'goal-audit')
+})
+
 function legacyReviewFixture(t) {
   const f = fixture(t)
   const criterion = { id: 'manual', text: 'Actual manual editing in the formal UI', status: 'pending',

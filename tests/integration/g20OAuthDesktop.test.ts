@@ -134,9 +134,10 @@ it('real loopback login atomically saves current account and encrypted tokens, r
   emptyCatalog = false
   expect(await catalog.operate({ type: 'oauth-login-status', loginId: started.loginId }))
     .toMatchObject({ status: 'connected' })
-  expect((await store.read()).profile.roles).toMatchObject({ conversation: { model: 'gpt-6-sol' },
+  expect((await store.read()).profile.roles).toMatchObject({ conversation: { model: 'gpt-6-sol', followOAuthDefault: true },
     vision: null, compression: { model: 'gpt-6-luna' },
-    imageGenerate: { model: 'gpt-image-2.5-flare' }, imageEdit: { model: 'gpt-image-2.5-flare' } })
+    imageGenerate: { model: 'gpt-image-2.6-flare', followOAuthDefault: true },
+    imageEdit: { model: 'gpt-image-2.6-sunburst', followOAuthDefault: true } })
   const configured = (await store.read()).profile
   await store.saveProfile({ expectedRevision: configured.revision, roles: { ...configured.roles,
     conversation: { connectionId: saved.connection.id, model: 'manual-model', parameters: { temperature: 0.4 } } } })
@@ -163,20 +164,36 @@ async function imageDefaultsFixture() {
 }
 
 it.each([
-  { imageModels: ['gpt-image-2', 'gpt-image-2.5-sunburst', 'gpt-image-2.5-flare'], expected: 'gpt-image-2.5-flare' },
-  { imageModels: ['gpt-image-2.5-sunburst', 'gpt-image-2.5-flare', 'gpt-image-2'], expected: 'gpt-image-2.5-flare' },
-  { imageModels: ['gpt-image-2', 'gpt-image-2.5-sunburst'], expected: 'gpt-image-2.5-sunburst' },
-  { imageModels: ['gpt-image-2'], expected: 'gpt-image-2' },
-  { imageModels: [], expected: 'gpt-image-2.5-flare' },
-])('chooses OAuth image defaults $expected from $imageModels independently of directory order', async ({ imageModels, expected }) => {
+  { imageModels: ['gpt-image-2', 'gpt-image-2.6-sunburst', 'gpt-image-2.6-flare', 'gpt-image-2.7-flare-4k-upscale'],
+    generate: 'gpt-image-2.6-flare', edit: 'gpt-image-2.6-sunburst' },
+  { imageModels: ['gpt-image-2.6-sunburst', 'gpt-image-2.6-flare', 'gpt-image-2'], generate: 'gpt-image-2.6-flare', edit: 'gpt-image-2.6-sunburst' },
+  { imageModels: ['gpt-image-2', 'gpt-image-2.5-sunburst'], generate: 'gpt-image-2.5-sunburst', edit: 'gpt-image-2.5-sunburst' },
+  { imageModels: ['gpt-image-2'], generate: 'gpt-image-2', edit: 'gpt-image-2' },
+  { imageModels: [], generate: 'gpt-image-2.6-flare', edit: 'gpt-image-2.6-sunburst' },
+])('chooses OAuth generation $generate and editing $edit from $imageModels', async ({ imageModels, generate, edit }) => {
   const { store, connection } = await imageDefaultsFixture()
   await store.applyOAuthModelDefaults(connection.id, connection.revision,
-    ['gpt-6-sol', 'gpt-6-luna', ...imageModels].map(id => ({ id })))
-  expect((await store.read()).profile.roles).toMatchObject({ conversation: { model: 'gpt-6-sol' },
-    compression: { model: 'gpt-6-luna' }, imageGenerate: { connectionId: connection.id, model: expected },
-    imageEdit: { connectionId: connection.id, model: expected } })
+    ['gpt-6.1-sol', 'gpt-6.2-sol', 'gpt-6-luna', ...imageModels].map(id => ({ id })), { fillEmpty: true })
+  expect((await store.read()).profile.roles).toMatchObject({ conversation: { model: 'gpt-6.2-sol', followOAuthDefault: true },
+    compression: { model: 'gpt-6-luna' }, imageGenerate: { connectionId: connection.id, model: generate, followOAuthDefault: true },
+    imageEdit: { connectionId: connection.id, model: edit, followOAuthDefault: true } })
   expect((await store.snapshot('imageGenerate')).connection).toMatchObject({ id: connection.id,
     accountId: 'current-account', auth: { kind: 'oauth' }, billing: { kind: 'subscription' } })
+})
+
+it('refreshes tracked defaults and preserves pinned, empty, and already running selections', async () => {
+  const { store, connection } = await imageDefaultsFixture()
+  const discover = (ids: string[], fillEmpty = false) =>
+    store.applyOAuthModelDefaults(connection.id, connection.revision, ids.map(id => ({ id })), { fillEmpty })
+  await discover(['gpt-6.2-sol', 'gpt-6-luna'], true)
+  const before = (await store.read()).profile
+  const frozen = await store.snapshot('conversation')
+  await store.saveProfile({ expectedRevision: before.revision, roles: { ...before.roles, imageEdit: null,
+    imageGenerate: { connectionId: connection.id, model: 'gpt-image-2' } } })
+  await discover(['gpt-6.2-sol', 'gpt-6.10-sol', 'gpt-6.20-astra', 'gpt-6.20-sol-codex', 'gpt-image-3-flare'])
+  expect((await store.read()).profile.roles).toMatchObject({ conversation: { model: 'gpt-6.10-sol', followOAuthDefault: true },
+    imageGenerate: { model: 'gpt-image-2' }, imageEdit: null })
+  expect(frozen.model).toBe('gpt-6.2-sol')
 })
 
 it('preserves all saved OAuth model choices, including a legacy image model and separate editing choice', async () => {

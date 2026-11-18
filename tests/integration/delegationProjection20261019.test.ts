@@ -7,6 +7,7 @@ import { ExecutionEventStore } from '../../src/main/workbench/execution/Executio
 import { ExecutionDelegationProjection } from '../../src/main/workbench/execution/ExecutionDelegationProjection'
 import type { ExecutionRunRecord } from '../../src/shared/workbench/execution'
 import type { ExecutionEventInput } from '../../src/shared/workbench/executionEvents'
+import type { DelegationJobSnapshot } from '../../src/main/workbench/delegation/DelegationJobService'
 import { executionActivity, pendingApproval, pendingQuestion } from '../../src/renderer/workbench/executionTimelineModel'
 
 const cleanups: Array<() => Promise<unknown>> = []
@@ -18,10 +19,10 @@ function run(runId: string, delegatedBy?: ExecutionRunRecord['delegatedBy']): Ex
         protocol: 'openai-chat', baseURL: 'https://fixture.invalid', accountId: 'fixture', auth: { kind: 'api-key', credentialRef: 'unused' },
         billing: { kind: 'unknown' }, capabilities: { tools: 'supported', stream: 'supported', vision: 'unsupported', reasoning: 'unknown' } } } } }
 }
-async function fixture(records: ExecutionRunRecord[]) {
+async function fixture(records: ExecutionRunRecord[], options?: Pick<ConstructorParameters<typeof ExecutionDelegationProjection>[0], 'jobAnchor' | 'readJob' | 'publishedJob' | 'viewJob'>) {
   const directory = await fs.mkdtemp(path.join(tmpdir(), 'delegation-projection-'))
   const events = new ExecutionEventStore({ directory }), runs = new Map(records.map(record => [record.runId, record]))
-  const projection = new ExecutionDelegationProjection({ readRun: async runId => runs.get(runId) ?? null, append: event => events.append(event) })
+  const projection = new ExecutionDelegationProjection({ ...options, readRun: async runId => runs.get(runId) ?? null, append: event => events.append(event) })
   const unsubscribe = events.subscribe(event => projection.enqueue(event))
   const flush = async () => { await events.flushPending(); await projection.flush(); await events.flushPending() }
   cleanups.push(() => fs.rm(directory, { recursive: true, force: true, maxRetries: 8, retryDelay: 25 }))
@@ -33,6 +34,48 @@ async function fixture(records: ExecutionRunRecord[]) {
   }
   return { directory, events, runs, projection, flush, append }
 }
+
+it('keeps Job updates, published files and user resume on the original delegation item', async () => {
+  const timestamp = new Date(50).toISOString()
+  const first: DelegationJobSnapshot = { runId: 'root', jobId: 'job', originOperationId: 'original-op', requestDigest: 'digest',
+    childRunId: 'child', executionKind: 'native', status: 'ready', terminal: true, stopped: false, billedAmount: null,
+    createdAt: timestamp, updatedAt: timestamp, artifacts: [{ name: 'plan.md', byteLength: 10, digest: 'digest' }] }
+  const h = await fixture([run('root'), run('continued-root')], {
+    jobAnchor: async (runId, operationId) => operationId === 'original-op' ? { runId, itemId: 'delegate', toolName: 'delegate.agent',
+      conversationId: 'root-conversation', taskId: 'root-task' } : undefined,
+    readJob: async () => first,
+    publishedJob: async () => first,
+    viewJob: job => ({ parentRunId: job.runId, jobId: job.jobId, goal: '策划', childRunId: job.childRunId,
+      status: job.status, terminal: job.terminal, stopped: job.stopped, artifacts: job.artifacts.map(({ name, byteLength }) => ({ name, byteLength })) }),
+  })
+  await h.append('root', 'delegate-start', 'tool', 'delegate', { status: 'running', toolName: 'delegate.agent' })
+  h.projection.enqueueJob(first)
+  await h.flush()
+  await h.append('continued-root', 'save', 'tool', 'save', { status: 'written', toolName: 'artifact.save',
+    delegationPublication: { jobId: first.jobId, path: 'plans/plan.md', name: 'plan.md', operationId: 'publish-1' } })
+  await h.flush()
+  const before = await h.events.snapshot('root-conversation')
+  expect(before.items.find(item => item.itemId === 'delegate')).toMatchObject({ firstTime: 10, data: {
+    delegationChild: { jobId: 'job' }, delegationPublishedFiles: [{ name: 'plan.md', path: 'plans/plan.md', operationId: 'publish-1' }],
+  } })
+  h.projection.enqueueJob({ ...first, jobId: 'resumed-job', childRunId: 'resumed-child', originOperationId: undefined,
+    resumedFrom: { runId: 'root', jobId: 'job', childRunId: 'child' }, status: 'running', terminal: false })
+  await h.flush()
+  const after = await h.events.snapshot('root-conversation')
+  expect(after.items.filter(item => item.data.delegationChild)).toMatchObject([{ itemId: 'delegate', firstTime: 10, data: {
+    delegationChild: { jobId: 'resumed-job', childRunId: 'resumed-child', status: 'running' },
+  } }])
+  h.projection.enqueueJob({ ...first, jobId: 'retry-job', childRunId: 'retry-child', originOperationId: undefined,
+    resumedFrom: { runId: 'root', jobId: 'job', childRunId: 'child' }, status: 'running', terminal: false })
+  h.projection.enqueueJob(first)
+  await h.append('continued-root', 'save-2', 'tool', 'save-2', { status: 'written', toolName: 'artifact.save',
+    delegationPublication: { jobId: first.jobId, path: 'archive/plan.md', name: 'plan.md', operationId: 'publish-2' } })
+  await h.flush()
+  expect((await h.events.snapshot('root-conversation')).items.find(item => item.itemId === 'delegate')?.data).toMatchObject({
+    delegationChild: { jobId: 'retry-job', childRunId: 'retry-child', status: 'running' },
+    delegationPublishedFiles: [{ operationId: 'publish-1' }, { operationId: 'publish-2' }],
+  })
+})
 
 it('shows one original interaction through a nested owner chain without forwarding chats, usage or child terminal status', async () => {
   const h = await fixture([run('root'), run('child', { runId: 'root', jobId: 'root-job' }),

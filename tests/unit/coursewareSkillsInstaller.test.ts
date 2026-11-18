@@ -80,6 +80,7 @@ async function createCurrentSources(): Promise<void> {
   await createSkill(sourceRoot, 'research-and-report', '# Research current\n')
   await createSkill(sourceRoot, 'data-and-report', '# Data current\n')
   await createSkill(sourceRoot, 'workbench-usage', '# Shared usage current\n')
+  await createSkill(sourceRoot, 'orchestrate-workflow', '# Workflow current\n')
 }
 
 async function listFiles(directory: string, prefix = ''): Promise<string[]> {
@@ -214,7 +215,7 @@ windowsDescribe('courseware Skill installer', { timeout: 20_000 }, () => {
     for (const name of Object.keys(manifest.skills)) {
       expect(await treeSignature(path.join(destinationRoot, name))).toBe(manifest.skills[name]!.installedTreeSignature)
     }
-    expect(Object.keys(manifest.skills)).toHaveLength(7)
+    expect(Object.keys(manifest.skills)).toHaveLength(8)
   })
 
   it('publishes complete references while preserving a local root stamp across managed updates', async () => {
@@ -258,6 +259,7 @@ windowsDescribe('courseware Skill installer', { timeout: 20_000 }, () => {
       'research-and-report',
       'data-and-report',
       'workbench-usage',
+      'orchestrate-workflow',
     ])
     expect(manifest.skills['orchestrate-courseware']?.installedTreeSignature)
       .toBe(await treeSignature(path.join(sourceRoot, 'orchestrate-courseware')))

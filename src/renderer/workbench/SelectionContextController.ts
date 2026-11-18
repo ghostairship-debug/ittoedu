@@ -188,9 +188,7 @@ export class SelectionContextController {
   async prepare(id: string) { return this.preparers.get(id)?.prepare() ?? this.fallback?.prepare(id) ?? this.readDocument(id) }
   async flushInput(id: string): Promise<void> {
     const owner = this.preparers.get(id)
-    if (owner) { await (owner.flushInput?.() ?? owner.prepare()); return }
-    if (this.fallback) { await (this.fallback.flushInput?.(id) ?? this.fallback.prepare(id)); return }
-    await this.readDocument(id)
+    if (owner) await (owner.flushInput?.() ?? owner.prepare())
   }
   async prepareQuestion(question: UserQuestionView) {
     const references = question.currentDraft ?? []

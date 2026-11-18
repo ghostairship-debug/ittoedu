@@ -7,15 +7,15 @@ import { SpatialWorkspaceConnector } from './workspaces/SpatialWorkspaceConnecto
 import { useWorkspaceRoute } from './workspaces/WorkspaceRouteContext'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { selectActiveSlideContentEdit, useEditorStore } from '../store/editorStore'
-import { containerEditingPath, editingLevelInstanceId, globalContainerEditingLocation, groupEditingPath, isOrdinaryEditingGroup } from '../documents/containerEditingContext'
+import { containerEditingPath, globalContainerEditingLocation, isOrdinaryEditingGroup, resolveGroupSelectionIntent } from '../documents/containerEditingContext'
 import { componentDefinitionBuiltinKey, componentIsLocked, componentSurface, isComponentVisibleAtSurface, owningContainer } from '../../shared/contracts/component-platform/project'
 import type { ComponentFrame, CourseProjectV10 } from '../../shared/contracts/component-platform'
-import { isNativeFlowLayoutGroup } from '../../shared/flowNativeLayout'
 import { useCourseV10Runtime } from '../components/CourseV10RuntimeView'
+import { visibleComponentAuthorHit } from '../components/componentAuthorHit'
 import { useComponentAuthorInteraction } from './workspaces/useComponentAuthorInteraction'
 import { NativeSelectionContext } from '../workbench/NativeSelectionContext'
 import { IDENTITY_MATRIX, invertMatrix, multiplyMatrices, translationMatrix, type AffineMatrix, type GeometryPoint } from '../../core/components/geometry'
-import { FreeTransformGesture, type FreeObjectTarget, type FreeResizeHandle } from '../componentPlatform/surfaces/slide'
+import { FreeTransformGesture, hitFreeGroupEdge, type FreeObjectTarget, type FreeResizeHandle } from '../componentPlatform/surfaces/slide'
 import { selectedRoots } from '../../core/course/courseObjectEdits'
 import { capturedCourseViewIsCurrent, type CapturedCourseTarget } from '../documents/CourseV10DocumentBridge'
 import { flowContentClientMatrix } from './flow/flowParagraphLayout'
@@ -24,6 +24,7 @@ import { OBJECT_EDIT_EVENT, requestImageEdit } from '../editing/commands/objectC
 import { useSlideNativeTextEditor } from './workspaces/useSlideNativeTextEditor'
 import { componentInstanceDisplayName } from './properties/componentDefinitionPresentation'
 import { CourseNavigationControls } from './workspaces/CourseNavigationControls'
+import { CanvasEditableOutlines } from './workspaces/CanvasEditableOutlines'
 
 interface WorkspaceProps {
   onAddImage(x?: number, y?: number): void
@@ -48,29 +49,18 @@ export function Workspace({
   const bridge = useEditorStore(state => state.courseBridge)
   const sharedLocation = view.project && selected?.container ? globalContainerEditingLocation(view.project, selected.id) : null
   const canEnterSelected = Boolean(selected?.container && view.project && view.rootInstanceId && containerEditingPath(view.project, view.rootInstanceId, selected.id) && (!sharedLocation || sharedLocation.path.every(id => isComponentVisibleAtSurface(view.project!.instances[id], view.rootInstanceId ?? ''))))
-  const groupPath = view.project && view.activeGroupId ? groupEditingPath(view.project, view.surfaceId ?? view.rootInstanceId ?? null, view.activeGroupId) : null
-  const selectedGroupPath = view.project && selected ? groupEditingPath(view.project, view.surfaceId ?? view.rootInstanceId ?? null, selected.id) : null
-  const canEnterGroup = Boolean(selected && selected.id !== view.activeGroupId && selectedGroupPath
-    && (!view.activeGroupId || selectedGroupPath.slice(0, -1).includes(view.activeGroupId))
-    && selectedGroupPath.every(id => isComponentVisibleAtSurface(view.project!.instances[id], view.surfaceId ?? view.rootInstanceId ?? ''))
-    && !(view.project && componentSurface(view.project, view.surfaceId ?? '')?.kind === 'flow'
-      && isNativeFlowLayoutGroup(selected, view.project.definitions[selected.definitionId])))
-  const groupRoot = groupPath?.[0]
-  const groupPlane = groupRoot && view.project ? view.project.global.underlay.includes(groupRoot) ? 'underlay'
-    : view.project.global.overlay.includes(groupRoot) ? 'overlay' : null : null
-  const editingPlane = view.editingPlane ?? groupPlane
-  const editingPath = groupPlane && !view.editingPlane ? groupPath ?? [] : [...(view.editingPath ?? []), ...(groupPath ?? [])]
+  const editingPlane = view.editingPlane ?? sharedLocation?.plane
+  const editingPath = !view.editingContainerId && sharedLocation ? sharedLocation.path.filter(id => view.project?.instances[id]?.container) : view.editingPath ?? []
   const editingLabels = editingPath.map(id => {
     const instance = view.project?.instances[id]
     if (instance?.name == null && id === view.rootInstanceId && view.project?.title != null) return view.project.title
     return componentInstanceDisplayName(instance, instance ? view.project?.definitions[instance.definitionId] : undefined)
   })
-  const scopeControls = view.activeDocumentId && (view.activeGroupId || view.editingContainerId || canEnterSelected || canEnterGroup) ? <nav aria-label="容器编辑位置"
+  const scopeControls = view.activeDocumentId && (view.editingContainerId || canEnterSelected) ? <nav aria-label="容器编辑位置"
     style={{ display: 'flex', gap: 8, alignItems: 'center', padding: '6px 10px', flex: '0 0 auto' }}>
-    {(view.activeGroupId || view.editingContainerId) && <button type="button" data-testid={view.activeGroupId ? 'group-edit-return' : 'container-edit-return'} onClick={() => {
+    {view.editingContainerId && <button type="button" data-testid="container-edit-return" onClick={() => {
       const documentId = view.activeDocumentId!
       void useEditorStore.getState().navigateCourseView(() => {
-        if (view.activeGroupId) { bridge.leaveGroup(documentId); return }
         const returnShared = view.editingPlane && (view.editingPath?.length ?? 0) <= 1
         bridge.leaveContainer(documentId)
         if (returnShared) useEditorStore.getState().setEditingScope('global')
@@ -78,10 +68,6 @@ export function Workspace({
       })
     }}>返回上层</button>}
     <span>{editingPlane ? editingPlane === 'underlay' ? '共享底层 / ' : '共享浮层 / ' : ''}{editingLabels.join(' / ')}</span>
-    {canEnterGroup && selected && <button type="button" data-testid="group-edit-enter" onClick={() => {
-      const documentId = view.activeDocumentId!, groupId = selected.id
-      void useEditorStore.getState().navigateCourseView(() => bridge.enterGroup(documentId, groupId))
-    }}>进入组编辑</button>}
     {canEnterSelected && selected && selected.id !== view.surfaceId && <button type="button" data-testid="container-edit-enter" onClick={() => {
       const documentId = view.activeDocumentId!, containerId = selected.id
       void useEditorStore.getState().navigateCourseView(() => {
@@ -133,12 +119,11 @@ function ProgramWorkspace({ rootInstanceId, onSelectImageAsset }: { rootInstance
   const contentDraft = useEditorStore(selectActiveSlideContentEdit)
   const [preview, setPreview] = useState<Record<string, ComponentFrame>>({})
   const objectPointer = useRef<{ pointerId: number; start: GeometryPoint; latest: GeometryPoint; ended: boolean; cancelled: boolean;
-    target?: CapturedCourseTarget; gesture?: FreeTransformGesture; host?: HTMLElement; moved: boolean } | null>(null)
+    target?: CapturedCourseTarget; gesture?: FreeTransformGesture; host?: HTMLElement; moved: boolean; shift?: boolean; alt?: boolean } | null>(null)
   const state = () => useEditorStore.getState()
   const objectId = (id: string) => {
     const current = bridge.read()
-    return id === rootInstanceId ? current.activeGroupId ? null : id
-      : editingLevelInstanceId(current.editingProject ?? runtime.project, rootInstanceId, id, current.activeGroupId ?? null)
+    return id === rootInstanceId ? id : resolveGroupSelectionIntent(current.editingProject ?? runtime.project, rootInstanceId, id)?.instanceId ?? null
   }
   const targetElement = (id: string) => runtime.world.targetElement?.(id)
     ?? [...(viewport.current?.querySelectorAll<HTMLElement>('[data-component-instance]') ?? [])].find(element => element.dataset.componentInstance === id)
@@ -152,7 +137,7 @@ function ProgramWorkspace({ rootInstanceId, onSelectImageAsset }: { rootInstance
     // the transform actually rendered now; only its parent/client map is observed.
     const css = /^matrix\(([^)]+)\)$/.exec(element.style.transform)?.[1].split(',').map(Number)
     const renderedTransform: AffineMatrix = css?.length === 6 ? [css[0], css[1], css[2], css[3], css[4], css[5]] : instance.frame.transform
-    return { instanceId: id, frame: instance.frame, parentToSurface: multiplyMatrices(matrix, invertMatrix(renderedTransform)),
+    return { instanceId: id, frame: instance.frame, parentToSurface: multiplyMatrices(matrix, invertMatrix(renderedTransform)), ordinaryGroup: isOrdinaryEditingGroup(project, id),
       parent, ancestors: [], preserveAspectRatio: componentDefinitionBuiltinKey(project.definitions[instance.definitionId]) === 'guoling.image',
       ...(componentDefinitionBuiltinKey(project.definitions[instance.definitionId]) === 'guoling.text' ? { resizeMode: 'box' as const } : {}) }
   }
@@ -160,16 +145,27 @@ function ProgramWorkspace({ rootInstanceId, onSelectImageAsset }: { rootInstance
     const target = wholeTarget(id, bridge.read().editingProject ?? runtime.project), box = viewport.current?.getBoundingClientRect()
     return target && box ? { ...target, parentToSurface: multiplyMatrices(translationMatrix(-box.left, -box.top), target.parentToSurface) } : null
   }
+  const resolveVisibleAt = async (point: GeometryPoint) => {
+    const project = bridge.read().editingProject ?? runtime.project
+    const groups = Object.keys(project.instances).flatMap(id => {
+      const target = isOrdinaryEditingGroup(project, id) && wholeTarget(id, project)
+      return target ? [target] : []
+    })
+    const group = hitFreeGroupEdge(groups, point)
+    const hit = await visibleComponentAuthorHit(viewport.current, point, id => runtime.world.contentElement?.(id))
+    return hit ?? (group ? { instanceId: group.instanceId, authorKey: null } : null)
+  }
   const nativeText = useSlideNativeTextEditor({ project: runtime.project, surfaceId: runtime.surfaceId ?? rootInstanceId,
     readProject: () => bridge.read().editingProject ?? runtime.project, resolveTarget: nativeTarget,
     edit: contentDraft?.source === 'canvas' && !contentDraft.authorSpot ? contentDraft : null,
     fieldIsCurrent: identity => authorInteraction.fieldIsCurrent(identity),
     begin: id => state().beginSlideDataEdit(id), update: (...args) => state().updateSlideDataDraft(...args),
+    setComposing: active => state().setSlideTextEditComposing(active),
     updateSpot: (...args) => state().updateSlideSpotDraft(...args), commitInput: () => state().commitSlideContentInput(),
     commit: () => state().commitSlideContentEdit(), cancel: () => state().cancelTextEdit(), preserve: () => state().retainTextEdit(),
     undo: () => { void state().undo() }, redo: () => { void state().redo() }, host: () => viewport.current,
     report: message => state().setError(message), onSelectField: (spot, activate, read) => authorInteraction.selectNativeField(spot, activate, read),
-  }, `${runtime.documentId}:${rootInstanceId}:${view.activeGroupId ?? ''}`)
+  }, `${runtime.documentId}:${rootInstanceId}`)
   const captureNative = (id: string, client: GeometryPoint) => {
     const box = viewport.current?.getBoundingClientRect()
     return box ? nativeText.capture(id, { x: client.x - box.left, y: client.y - box.top }, client) : null
@@ -184,7 +180,8 @@ function ProgramWorkspace({ rootInstanceId, onSelectImageAsset }: { rootInstance
   const moveObjectPointer = (point: GeometryPoint, modifiers: { shift?: boolean; alt?: boolean } = {}) => {
     const pointer = objectPointer.current
     if (!pointer || pointer.cancelled) return
-    pointer.latest = point; pointer.moved ||= Math.hypot(point.x - pointer.start.x, point.y - pointer.start.y) >= 3
+    pointer.latest = point; pointer.shift = modifiers.shift; pointer.alt = modifiers.alt
+    pointer.moved ||= Math.hypot(point.x - pointer.start.x, point.y - pointer.start.y) >= 3
     if (!pointer.gesture || !pointer.moved) return
     if (!pointer.target || !capturedCourseViewIsCurrent(bridge.read(), pointer.target)) { cancelObjectPointer(); return }
     setPreview(Object.fromEntries(pointer.gesture.update(point, modifiers).edits.flatMap(edit => edit.type === 'frame.set' && edit.frame ? [[edit.instanceId, edit.frame]] : [])))
@@ -193,34 +190,43 @@ function ProgramWorkspace({ rootInstanceId, onSelectImageAsset }: { rootInstance
     const pointer = objectPointer.current
     if (!pointer) return
     moveObjectPointer(point, modifiers); pointer.ended = true
-    if (!pointer.gesture) return
+    if (!pointer.target) return
     objectPointer.current = null; setPreview({})
     if (pointer.host?.hasPointerCapture?.(pointer.pointerId)) pointer.host.releasePointerCapture(pointer.pointerId)
-    if (!pointer.moved || !pointer.target || !capturedCourseViewIsCurrent(bridge.read(), pointer.target)) return
+    if (!capturedCourseViewIsCurrent(bridge.read(), pointer.target)) return
+    if (!pointer.moved || !pointer.gesture) return
     const edits = pointer.gesture.update(point, modifiers).edits.filter(edit => edit.type !== 'frame.set'
       || JSON.stringify(edit.frame) !== JSON.stringify(pointer.target!.editingProject.instances[edit.instanceId]?.frame))
     if (edits.length) void bridge.editCaptured(bridge.capture(edits, pointer.target), crypto.randomUUID()).catch(error => state().setError(String(error)))
   }
-  const beginObjectPointer = (id: string, pointerId: number, point: GeometryPoint, mode: 'drag' | 'resize' | 'rotate' = 'drag', handle?: FreeResizeHandle, ended = false) => {
+  const startObjectPointer = (pointerId: number, point: GeometryPoint, ended = false) => {
     cancelObjectPointer()
-    const pointer = { pointerId, start: point, latest: point, ended, cancelled: false, moved: false } as NonNullable<typeof objectPointer.current>
+    const pointer: NonNullable<typeof objectPointer.current> = { pointerId, start: point, latest: point, ended, cancelled: false, moved: false }
     objectPointer.current = pointer
+    return pointer
+  }
+  const beginObjectPointer = (pointer: NonNullable<typeof objectPointer.current>, id: string, fromHandle = false,
+    mode: 'drag' | 'resize' | 'rotate' = 'drag', handle?: FreeResizeHandle, additive = false) => {
     void state().navigateCourseView(documentId => {
-      if (pointer.cancelled || objectPointer.current !== pointer) return
+      if (pointer.cancelled || objectPointer.current !== pointer || documentId !== runtime.documentId) return
       const current = bridge.read(), project = current.editingProject ?? runtime.project
       if (!project.instances[id]) return
       const selected = current.interactionSelection?.kind === 'objects' ? current.interactionSelection.instanceIds : []
-      const ids = selected.includes(id) ? selected : [id]
-      bridge.selectInstances(documentId, ids, runtime.surfaceId)
+      if (additive) {
+        bridge.selectInstances(documentId, selected.includes(id) ? selected.filter(item => item !== id) : [...selected, id], runtime.surfaceId)
+        cancelObjectPointer()
+        return
+      }
+      const ids = fromHandle ? selected : [id]
+      if (!fromHandle) bridge.selectInstances(documentId, ids, runtime.surfaceId)
       const targets = selectedRoots(project, ids).flatMap(value => {
         const target = !componentIsLocked(project, value) && wholeTarget(value, project)
         return target ? [target] : []
       })
-      if (!targets.length) { objectPointer.current = null; return }
       pointer.target = bridge.captureOwnedTarget(documentId)
-      pointer.gesture = new FreeTransformGesture({ targets, mode, handle, pointer: point, surfaceToPointer: IDENTITY_MATRIX })
-      if (pointer.ended) finishObjectPointer(pointer.latest)
-      else { pointer.host = viewport.current ?? undefined; pointer.host?.setPointerCapture?.(pointerId); moveObjectPointer(pointer.latest) }
+      if (targets.length) pointer.gesture = new FreeTransformGesture({ targets, mode, handle, pointer: pointer.start, surfaceToPointer: IDENTITY_MATRIX })
+      if (pointer.ended) finishObjectPointer(pointer.latest, pointer)
+      else { pointer.host = viewport.current ?? undefined; pointer.host?.setPointerCapture?.(pointer.pointerId); moveObjectPointer(pointer.latest, pointer) }
     }).catch(error => { cancelObjectPointer(); state().setError(String(error)) })
   }
   const editObject = (rawId: string, client?: GeometryPoint) => {
@@ -235,18 +241,18 @@ function ProgramWorkspace({ rootInstanceId, onSelectImageAsset }: { rootInstance
     const native = id === rawId && client ? captureNative(id, client) : null
     if (native) { void authorInteraction.beginNative(id, native); return }
     void state().navigateCourseView(documentId => {
-      if (isOrdinaryEditingGroup(runtime.project, id)) bridge.enterGroup(documentId, id)
-      else if (instance.container) bridge.enterContainer(documentId, id)
+      bridge.selectInstances(documentId, [id], runtime.surfaceId)
+      if (instance.container) bridge.enterContainer(documentId, id)
       else if (['guoling.text', 'guoling.formula'].includes(componentDefinitionBuiltinKey(runtime.project.definitions[instance.definitionId]) ?? '')) {
         bridge.selectInstances(documentId, [id], runtime.surfaceId); state().beginSlideDataEdit(id)
       }
     }).catch(error => state().setError(String(error)))
   }
   const authorInteraction = useComponentAuthorInteraction({ root, documentId: runtime.documentId, surfaceId: runtime.surfaceId ?? null,
-    enabled: canvasMode === 'edit', contextKey: view.activeGroupId ?? '', selectImage: onSelectImageAsset, report: message => state().setError(message), wholeInstanceEditor: false,
+    enabled: canvasMode === 'edit', selectImage: onSelectImageAsset, report: message => state().setError(message), wholeInstanceEditor: false, workspaceOwnsObjectSelection: true,
     resolveObjectTarget: objectId, onObjectDoubleClick: editObject,
     onObjectPointer: (detail, point) => {
-      if (detail.phase === 'start') { const id = objectId(detail.instanceId); if (id) beginObjectPointer(id, detail.pointerId ?? 0, point, 'drag', undefined, detail.released) }
+      if (detail.phase === 'start') { const id = objectId(detail.instanceId); if (id) beginObjectPointer(startObjectPointer(detail.pointerId ?? 0, point, detail.released), id, false, 'drag', undefined, detail.shiftKey) }
       else if (detail.phase === 'update') moveObjectPointer(point, { shift: detail.shiftKey, alt: detail.altKey })
       else if (detail.phase === 'end') finishObjectPointer(point, { shift: detail.shiftKey, alt: detail.altKey })
       else if (detail.phase === 'cancel') cancelObjectPointer()
@@ -267,7 +273,7 @@ function ProgramWorkspace({ rootInstanceId, onSelectImageAsset }: { rootInstance
     return () => { pointerHandlers.current.cancelObjectPointer(); window.removeEventListener('pointermove', move, true); window.removeEventListener('pointerup', end, true)
       window.removeEventListener('pointercancel', cancel, true); window.removeEventListener('lostpointercapture', cancel, true); window.removeEventListener('keydown', escape, true) }
   }, [])
-  useEffect(() => { cancelObjectPointer() }, [canvasMode, rootInstanceId, view.activeGroupId, runtime.documentId])
+  useEffect(() => { cancelObjectPointer() }, [canvasMode, rootInstanceId, runtime.documentId])
   useEffect(() => { runtime.setPlaying(canvasMode === 'run') }, [runtime.setPlaying, canvasMode])
   useEffect(() => {
     const element = root.current
@@ -285,34 +291,52 @@ function ProgramWorkspace({ rootInstanceId, onSelectImageAsset }: { rootInstance
   const shownProject = Object.keys(preview).length ? { ...runtime.project, instances: { ...runtime.project.instances,
     ...Object.fromEntries(Object.entries(preview).map(([id, frame]) => [id, { ...runtime.project.instances[id], frame }])) } } : runtime.project
   const inContent = (target: EventTarget | null): target is Element => target instanceof Element
-    && Boolean(viewport.current?.contains(target)) && !target.closest('[data-component-professional-editor],.selection-quick-bar,.text-edit-toolbar')
+    && Boolean(viewport.current?.contains(target)) && !target.closest('[data-component-professional-editor],.canvas-plain-text-editor,.selection-quick-bar,.text-edit-toolbar')
   return <main ref={root} className="workspace workspace--program" data-testid="program-workspace"
     onPointerDownCapture={event => {
       const handle = (event.target as HTMLElement).closest<HTMLElement>('[data-handle]')?.dataset.handle as FreeResizeHandle | 'move' | 'rotate' | undefined
       if (handle && canvasMode === 'edit') {
         const intent = selectionHandleGesture(handle)
         if (authorTarget) authorInteraction.beginTransform(event, intent.mode, intent.handle)
-        else if (movable && selectedTargets[0]) { event.preventDefault(); event.stopPropagation(); beginObjectPointer(selectedTargets[0].instanceId, event.pointerId, { x: event.clientX, y: event.clientY }, intent.mode, intent.handle) }
+        else if (movable && selectedTargets[0]) {
+          event.preventDefault(); event.stopPropagation()
+          beginObjectPointer(startObjectPointer(event.pointerId, { x: event.clientX, y: event.clientY }), selectedTargets[0].instanceId, true, intent.mode, intent.handle)
+        }
         return
       }
-      if (!inContent(event.target) || canvasMode !== 'edit' || event.button !== 0 || authorInteraction.pointerFromElement(event)) return
-      const rawId = event.target.closest<HTMLElement>('[data-component-instance]')?.dataset.componentInstance, id = rawId && objectId(rawId)
+      if (!inContent(event.target) || canvasMode !== 'edit' || event.button !== 0) return
       event.preventDefault(); event.stopPropagation()
-      if (id) beginObjectPointer(id, event.pointerId, { x: event.clientX, y: event.clientY })
-      else void state().navigateCourseView(documentId => bridge.selectInstances(documentId, [], runtime.surfaceId))
+      const point = { x: event.clientX, y: event.clientY }, pointer = startObjectPointer(event.pointerId, point), initial = bridge.captureOwnedTarget(runtime.documentId)
+      const input = { ...event, currentTarget: viewport.current!, preventDefault() {}, stopPropagation() {} }
+      void resolveVisibleAt(point).then(hit => {
+        if (objectPointer.current !== pointer || !capturedCourseViewIsCurrent(bridge.read(), initial)) return
+        if (hit?.authorKey && !event.shiftKey && authorInteraction.pointerFromElement({
+          ...input, released: pointer.ended, finalPointer: { clientX: pointer.latest.x, clientY: pointer.latest.y, shiftKey: pointer.shift, altKey: pointer.alt },
+        }, hit)) { objectPointer.current = null; return }
+        const id = hit && objectId(hit.instanceId)
+        if (id) beginObjectPointer(pointer, id, false, 'drag', undefined, event.shiftKey)
+        else { objectPointer.current = null; void state().navigateCourseView(documentId => bridge.selectInstances(documentId, [], runtime.surfaceId)) }
+      }).catch(error => { if (objectPointer.current === pointer) cancelObjectPointer(); state().setError(String(error)) })
     }}
     onClickCapture={event => { if (canvasMode === 'edit' && inContent(event.target)) { event.preventDefault(); event.stopPropagation() } }}
-    onDoubleClickCapture={event => { if (canvasMode === 'edit' && inContent(event.target)) {
+    onDoubleClickCapture={async event => { if (canvasMode === 'edit' && inContent(event.target)) {
       cancelObjectPointer()
-      const rawId = event.target.closest<HTMLElement>('[data-component-instance]')?.dataset.componentInstance
-      const native = rawId && objectId(rawId) === rawId ? captureNative(rawId, { x: event.clientX, y: event.clientY }) : null
-      if (rawId && native) { event.preventDefault(); event.stopPropagation(); void authorInteraction.beginNative(rawId, native); return }
-      if (authorInteraction.doubleClickFromElement(event)) return
-      event.preventDefault(); event.stopPropagation(); if (rawId) editObject(rawId, { x: event.clientX, y: event.clientY })
+      event.preventDefault(); event.stopPropagation()
+      const point = { x: event.clientX, y: event.clientY }, visible = await resolveVisibleAt(point)
+      if (!visible || bridge.read().activeDocumentId !== runtime.documentId) return
+      if (visible.authorKey && authorInteraction.doubleClickFromElement(event, visible)) return
+      editObject(visible.inlineChild?.instanceId ?? visible.instanceId, point)
     } }}
-    onContextMenuCapture={event => { if (canvasMode === 'edit' && inContent(event.target) && !authorInteraction.contextMenuFromElement(event)) {
-      const rawId = event.target.closest<HTMLElement>('[data-component-instance]')?.dataset.componentInstance, id = rawId && objectId(rawId)
-      if (id) { event.preventDefault(); event.stopPropagation(); void state().navigateCourseView(documentId => { bridge.selectInstances(documentId, [id], runtime.surfaceId); authorInteraction.openContextMenu({ x: event.clientX, y: event.clientY }, id) }) }
+    onContextMenuCapture={async event => { if (canvasMode === 'edit' && inContent(event.target)) {
+      event.preventDefault(); event.stopPropagation()
+      const point = { x: event.clientX, y: event.clientY }, initial = bridge.captureOwnedTarget(runtime.documentId)
+      const hit = await resolveVisibleAt(point)
+      if (!hit || !capturedCourseViewIsCurrent(bridge.read(), initial) || authorInteraction.contextMenuFromElement(event, hit)) return
+      const id = objectId(hit.instanceId)
+      if (id) void state().navigateCourseView(documentId => {
+        bridge.selectInstances(documentId, [id], runtime.surfaceId)
+        authorInteraction.openContextMenu(point, id)
+      })
     } }}
     style={{ display: 'flex', flexDirection: 'column', alignItems: 'stretch', minWidth: 0, minHeight: 0, flex: 1 }}>
     <NativeSelectionContext documentId={runtime.documentId} revision={runtime.project.revision} surfaceId={runtime.surfaceId}
@@ -335,6 +359,10 @@ function ProgramWorkspace({ rootInstanceId, onSelectImageAsset }: { rootInstance
       {runtime.project.global.underlay.map(id => runtime.renderInstance(id, shownProject, 'free'))}
       {runtime.renderInstance(rootInstanceId, shownProject, 'program')}
       {runtime.project.global.overlay.map(id => runtime.renderInstance(id, shownProject, 'free'))}
+      {canvasMode === 'edit' && <CanvasEditableOutlines project={runtime.project} surfaceId={runtime.surfaceId ?? rootInstanceId}
+        outlineHost={targetElement} surfaceElement={viewport}
+        targets={Object.keys(runtime.project.instances).flatMap(id => { const target = nativeTarget(id); return target ? [target] : [] })}
+        selection={view.interactionSelection} />}
       {canvasMode === 'edit' && nativeText.editor}
       {canvasMode === 'edit' && (authorTarget ? <SlideLayerSelectionOverlay targets={[authorTarget]} scale={1} surfaceToPointer={IDENTITY_MATRIX}
         movable={fieldTransformable} resizable={fieldTransformable} rotatable={fieldTransformable} />

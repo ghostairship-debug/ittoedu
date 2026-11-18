@@ -257,7 +257,6 @@ const desktopAPI = Object.freeze<DesktopAPI>({
     pauseQueue: input => invoke(IPC_CHANNELS.execution, { type: 'pause-queue', ...input }),
     resumeQueue: input => invoke(IPC_CHANNELS.execution, { type: 'resume-queue', ...input }),
     run: runId => invoke(IPC_CHANNELS.execution, { type: 'run', runId }),
-    delegationChildren: input => invoke(IPC_CHANNELS.execution, { type: 'delegation-children', ...input }),
     delegationChild: input => invoke(IPC_CHANNELS.execution, { type: 'delegation-child', ...input }),
     delegationArtifact: input => invoke(IPC_CHANNELS.execution, { type: 'delegation-artifact', ...input }),
     delegationStop: input => invoke(IPC_CHANNELS.execution, { type: 'delegation-stop', ...input }),
@@ -308,7 +307,7 @@ const desktopAPI = Object.freeze<DesktopAPI>({
     saveProfile: input => invoke(IPC_CHANNELS.executionSettings, { type: 'save-profile', input }),
     setModelFavorite: input => invoke(IPC_CHANNELS.executionSettings, { type: 'set-model-favorite', input }),
     revokeConnection: id => invoke(IPC_CHANNELS.executionSettings, { type: 'revoke-connection', id }),
-    discoverModels: (id, revision) => invoke(IPC_CHANNELS.executionSettings, { type: 'discover-models', id, revision }),
+    discoverModels: (id, revision, mode) => invoke(IPC_CHANNELS.executionSettings, { type: 'discover-models', id, revision, ...(mode ? { mode } : {}) }),
     knownModels: () => invoke(IPC_CHANNELS.executionSettings, { type: 'known-models' }),
     probeCapabilities: input => invoke(IPC_CHANNELS.executionSettings, { type: 'probe-capabilities', ...input }),
   },
@@ -335,6 +334,7 @@ const desktopAPI = Object.freeze<DesktopAPI>({
     close: (documentId, discardDirty) => invoke(IPC_CHANNELS.documents, { type: 'close', documentId, ...(discardDirty === undefined ? {} : { discardDirty }) }),
     closeWithDialog: (documentId, suggestedDirectory, discardOnly) => invoke(IPC_CHANNELS.documents, { type: 'close-dialog', documentId, ...(discardOnly === undefined ? {} : { discardOnly }),
       ...(suggestedDirectory ? { suggestedDirectory } : {}) }),
+    setInputOwner: (documentId, ownerId, active) => invoke(IPC_CHANNELS.documents, { type: 'input-owner', documentId, ownerId, active }),
     recoverable: () => invoke(IPC_CHANNELS.documents, { type: 'recoverable' }),
     recoverySummaries: () => invoke(IPC_CHANNELS.documents, { type: 'recovery-summaries' }),
     restore: (documentId, mode) => invoke(IPC_CHANNELS.documents, { type: 'restore', documentId, ...(mode ? { mode } : {}) }),
@@ -548,9 +548,9 @@ const desktopAPI = Object.freeze<DesktopAPI>({
   },
   onRequestPreserveAndClose: handler => {
     if (typeof handler !== 'function') throw new TypeError('关闭前恢复稿处理器必须是函数。')
-    const listener = (_event: Electron.IpcRendererEvent, requestId: unknown, ids: unknown) => {
+    const listener = (_event: Electron.IpcRendererEvent, requestId: unknown, ids: unknown, finalizeInputs: unknown) => {
       if (typeof requestId !== 'string' || ids !== undefined && (!Array.isArray(ids) || !ids.every(id => typeof id === 'string'))) return
-      void Promise.resolve().then(() => handler(ids as string[] | undefined)).then(result => {
+      void Promise.resolve().then(() => handler(ids as string[] | undefined, finalizeInputs === true)).then(result => {
         const ready = result === true || typeof result === 'object' && result.ready === true
         const suggestedDirectory = typeof result === 'object' ? result.suggestedDirectory : undefined
         ipcRenderer.send(IPC_CHANNELS.preserveAndCloseResult, requestId, ready, suggestedDirectory, typeof result === 'object' && result.dirty === true)
@@ -564,10 +564,10 @@ const desktopAPI = Object.freeze<DesktopAPI>({
       throw new TypeError('关闭前保存处理器必须是函数。')
     }
 
-    const listener = (_event: Electron.IpcRendererEvent, requestId: unknown, ids: unknown): void => {
+    const listener = (_event: Electron.IpcRendererEvent, requestId: unknown, ids: unknown, finalizeInputs: unknown): void => {
       if (typeof requestId !== 'string' || ids !== undefined && (!Array.isArray(ids) || !ids.every(id => typeof id === 'string'))) return
       void Promise.resolve()
-        .then(() => handler(ids as string[] | undefined))
+        .then(() => handler(ids as string[] | undefined, finalizeInputs === true))
         .then((result) => {
           const ready = result === true || typeof result === 'object' && result.ready === true
           ipcRenderer.send(IPC_CHANNELS.saveAndCloseResult, requestId, ready, typeof result === 'object' ? result.suggestedDirectory : undefined, typeof result === 'object' && result.dirty === true)
@@ -584,8 +584,8 @@ const desktopAPI = Object.freeze<DesktopAPI>({
   },
   onRequestDiscardAndClose: handler => {
     const listener = (_event: Electron.IpcRendererEvent, requestId: unknown, ids: unknown) => {
-      if (typeof requestId !== 'string' || !Array.isArray(ids) || !ids.every(id => typeof id === 'string')) return
-      void Promise.resolve().then(() => handler(ids)).then(
+      if (typeof requestId !== 'string' || ids !== undefined && (!Array.isArray(ids) || !ids.every(id => typeof id === 'string'))) return
+      void Promise.resolve().then(() => handler(ids as string[] | undefined)).then(
         ready => ipcRenderer.send(IPC_CHANNELS.discardAndCloseResult, requestId, ready === true),
         () => ipcRenderer.send(IPC_CHANNELS.discardAndCloseResult, requestId, false))
     }

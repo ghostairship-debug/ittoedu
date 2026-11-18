@@ -58,7 +58,12 @@ export async function measureHtmlAtDesignViewport(request: HtmlDesignMeasurement
   }
   configureRestrictedSession(isolated, allowedOrigins)
   const diagnostics: HtmlAssemblyDiagnostic[] = (request.diagnostics ?? []).map(item => ({ ...item }))
-  isolated.webRequest.onErrorOccurred(details => { diagnostics.push({ level: 'warning', code: 'html-resource-load', message: `局部资源加载失败：${details.error}`, reference: details.url }) })
+  isolated.webRequest.onErrorOccurred(details => {
+    const font = details.resourceType === 'font'
+    diagnostics.push({ level: font ? 'info' : 'warning', code: 'html-resource-load',
+      message: font ? `字体资源加载失败：${details.error}。测量采用浏览器的实际字体回退。` : `局部资源加载失败：${details.error}`,
+      reference: details.url })
+  })
   // CSP blocks author scripts; Electron must still evaluate the host measurement function.
   const worker = new BrowserWindow({ show: false, skipTaskbar: true, frame: false, useContentSize: true, width, height,
     webPreferences: { session: isolated, sandbox: true, contextIsolation: true, nodeIntegration: false,

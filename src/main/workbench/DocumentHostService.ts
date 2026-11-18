@@ -82,6 +82,9 @@ export class DocumentHostService {
   private readonly saveListeners = new Set<(fact: DocumentSaveFact) => unknown>()
   private readonly saveObservations = new Set<Promise<void>>()
   private readonly closeListeners = new Set<(documentId: string) => void>()
+  private readonly detachedTabs = new Set<string>()
+  private readonly reapingTabs = new Set<string>()
+  private hasTaskReferences?: (documentId: string) => boolean
   private documentInputPreparer?: (documentId: string) => Promise<void>
   private spatialViewportPreparer?: (input: SpatialViewportRequest) => Promise<SpatialViewportCapture>
   private mediaCopyPreparer?: (source: string, kind: 'file' | 'directory') => Promise<readonly MediaFileDraftInput[]>
@@ -202,7 +205,7 @@ export class DocumentHostService {
   }
 
   subscribeSaves(listener: (fact: DocumentSaveFact) => unknown): () => void { this.saveListeners.add(listener); return () => this.saveListeners.delete(listener) }
-  /** A document session closed (its tab or window); what belonged to it can be cleared (M15 element AI cards). */
+  /** A formal document session closed; what belonged to it can be cleared (M15 element AI cards). */
   subscribeClosed(listener: (documentId: string) => void): () => void { this.closeListeners.add(listener); return () => this.closeListeners.delete(listener) }
   /** Continuation awaits returned save-consumer ACKs; display observers return immediately. */
   async settleSaveObservations(): Promise<void> {
@@ -309,9 +312,11 @@ export class DocumentHostService {
             model: head.kind === 'course-v10' ? { kind: head.kind, project: { id: head.projectId! } } : { kind: head.kind } }
             : event.type === 'changed' ? event.snapshot : undefined
           if (owner) void this.refreshInputBinding(owner)
+          if (event.type === 'state' && !event.head.dirty && !event.head.saving) this.reapDetachedTab(session.documentId)
         }
         if (event.type === 'closed') {
           this.subscribed.delete(event.documentId)
+          this.detachedTabs.delete(event.documentId)
           for (const listener of this.closeListeners) { try { listener(event.documentId) } catch { /* Closing never waits for its listeners. */ } }
         }
         for (const listener of this.eventListeners) { try { listener(event) } catch { /* Observation cannot veto a formal edit. */ } }
@@ -327,6 +332,46 @@ export class DocumentHostService {
   setDocumentInputPreparer(prepare?: (documentId: string) => Promise<void>): void { this.documentInputPreparer = prepare }
 
   prepareDocumentInput(documentId: string): Promise<void> { return this.documentInputPreparer?.(documentId) ?? Promise.resolve() }
+
+  setTaskReferenceReader(reader: (documentId: string) => boolean): void { this.hasTaskReferences = reader }
+
+  attachTab(documentId: string): void { this.detachedTabs.delete(documentId) }
+
+  detachTab(documentId: string): void {
+    if (!this.registry.has(documentId)) return
+    this.detachedTabs.add(documentId)
+    this.reapDetachedTab(documentId)
+  }
+
+  reapDetachedTab(documentId: string): void {
+    const canReap = () => this.detachedTabs.has(documentId) && this.registry.has(documentId)
+      && !this.hasTaskReferences?.(documentId) && !this.registry.get(documentId).readIdentity().dirty
+    if (this.reapingTabs.has(documentId) || !canReap()) return
+    this.reapingTabs.add(documentId)
+    void (async () => {
+      const session = this.registry.get(documentId), snapshot = await session.drain()
+      if (!canReap() || snapshot.binding.kind !== 'file' || snapshot.saving) return
+      if (await this.inputs.read(snapshot)) return
+      if (canReap()) await this.closeDocument(documentId, false, { epoch: snapshot.epoch, revision: snapshot.revision }, canReap)
+    })().catch(() => { /* A concurrent open or edit still owns the live Session. */ })
+      .finally(() => { this.reapingTabs.delete(documentId) })
+  }
+
+  closeIdleDocument(documentId: string, snapshot: Pick<DocumentSnapshot, 'epoch' | 'revision'>, discardDirty: boolean, hasTaskReferences: () => boolean): Promise<boolean> {
+    return this.closeDocument(documentId, discardDirty, { epoch: snapshot.epoch, revision: snapshot.revision }, () => !hasTaskReferences())
+  }
+
+  private closeDocument(documentId: string, discardDirty?: boolean, expected?: { epoch: string; revision: number }, canClose?: () => boolean): Promise<boolean> {
+    return this.fileCoordinator.withFileAccess(async () => {
+      this.fileCoordinator.assertResolved([], [documentId])
+      const snapshot = await this.registry.get(documentId).drain()
+      await this.refreshInputBinding(snapshot)
+      const closed = await this.registry.close(documentId, { discardDirty, expected: expected ?? { epoch: snapshot.epoch, revision: snapshot.revision }, canClose })
+      // Raw inputs survive formal discard until individually adopted or explicitly resolved.
+      if (closed) await this.journal.discard(documentId)
+      return closed
+    })
+  }
 
   setSpatialViewportPreparer(prepare?: (input: SpatialViewportRequest) => Promise<SpatialViewportCapture>): void { this.spatialViewportPreparer = prepare }
 
@@ -382,7 +427,7 @@ export class DocumentHostService {
 
   private kind(filename: string): DocumentKind { return sourceFileKind(filename) }
 
-  open(filename: string): Promise<DocumentSnapshot> { return this.fileCoordinator.withFileAccess(() => this.openFile(filename)) }
+  open(filename: string, attachTab = false): Promise<DocumentSnapshot> { return this.fileCoordinator.withFileAccess(() => this.openFile(filename, attachTab)) }
   private async captureDiskModel(model: DocumentModel, binding: Extract<DocumentSnapshot['binding'], { kind: 'file' }>): Promise<{ model: DocumentModel; observation?: HtmlDiskObservation }> {
     if (!isSourceDocumentModel(model) || binding.version === null)
       return { model: await captureDocumentSaveModel(model, binding) }
@@ -457,12 +502,17 @@ export class DocumentHostService {
       || !await this.unchangedDiskObservation(previous, false)) return
     return { sources: previous.sources.map(value => ({ ...value })), dependencies: new Map(previous.dependencies) }
   }
-  private async openFile(filename: string): Promise<DocumentSnapshot> {
+  private async openFile(filename: string, attachTab = false): Promise<DocumentSnapshot> {
     if (!path.isAbsolute(filename)) throw new Error('文档路径必须是绝对路径')
     const canonical = await fs.realpath(filename)
     // Opening healthy existing bytes does not authorize disk mutations through an unknown old binding.
     this.fileCoordinator.assertResolved([canonical], [], true)
     await this.journal.assertAvailable([canonical], [], true)
+    const current = this.registry.findOpenFile(canonical)
+    if (current) {
+      if (attachTab) this.attachTab(current.documentId)
+      return this.attach(current)
+    }
     const kind = this.kind(canonical)
     const version = await readDocumentFileVersion(canonical, kind)
     if (version === null) throw new Error('文档已不存在')
@@ -479,6 +529,7 @@ export class DocumentHostService {
       observation = captured.observation
       return loaded
     })
+    if (attachTab) this.attachTab(session.documentId)
     if (observation) this.htmlDiskObservations.set(session, observation)
     return this.attach(session)
   }
@@ -723,24 +774,17 @@ export class DocumentHostService {
       case 'save': return this.saveToPath(input.documentId, input.path)
       case 'save-dialog': throw new Error('保存对话框需要应用窗口')
       case 'close-dialog': throw new Error('关闭对话框需要应用窗口')
+      case 'input-owner': throw new Error('输入所有者需要应用窗口')
       case 'observe-file': return this.observeFile(input.documentId, input.knownVersion)
       case 'reconcile-file': return this.reconcileFile(input)
-      case 'close': return this.fileCoordinator.withFileAccess(async () => {
-        this.fileCoordinator.assertResolved([], [input.documentId])
-        const snapshot = await this.registry.get(input.documentId).drain()
-        await this.refreshInputBinding(snapshot)
-        await this.registry.close(input.documentId, { discardDirty: input.discardDirty, expected: input.expected ?? { epoch: snapshot.epoch, revision: snapshot.revision } })
-        // Raw inputs survive normal close and formal discard until individually adopted or explicitly resolved.
-        await this.journal.discard(input.documentId)
-        return
-      })
+      case 'close': await this.closeDocument(input.documentId, input.discardDirty, input.expected); return
       case 'recovery-summaries': return this.fileCoordinator.withFileAccess(async () => {
         const summaries: DocumentRecoverySummary[] = []
         const inputs = (await this.inputs.list()).filter(envelope => envelope.records.length)
         const name = (binding: DocumentRecoverySummary['binding'], title?: string) => binding.kind === 'file'
           ? path.basename(binding.path) : title || binding.suggestedName
         for (const entry of await this.journal.listBindings()) {
-          if (this.registry.has(entry.documentId)) continue
+          if (this.registry.has(entry.documentId) && !this.detachedTabs.has(entry.documentId)) continue
           if (entry.unavailable) {
             if (entry.binding.kind === 'file') summaries.push({ documentId: entry.documentId, epoch: entry.epoch,
               revision: entry.revision, binding: entry.binding, kind: entry.kind, name: name(entry.binding, entry.title),
@@ -755,7 +799,7 @@ export class DocumentHostService {
             binding: entry.binding, kind: entry.kind, name: name(entry.binding, entry.title), dirty: true, recoverable: true })
         }
         for (const envelope of inputs) {
-          if (this.registry.has(envelope.documentId) || summaries.some(item => item.documentId === envelope.documentId)) continue
+          if ((this.registry.has(envelope.documentId) && !this.detachedTabs.has(envelope.documentId)) || summaries.some(item => item.documentId === envelope.documentId)) continue
           summaries.push({ documentId: envelope.documentId, epoch: envelope.epoch, revision: 0, binding: envelope.binding,
             kind: envelope.kind as DocumentKind, name: name(envelope.binding), dirty: false, recoverable: false, rawInputOnly: true })
         }
@@ -811,6 +855,8 @@ export class DocumentHostService {
           return this.openFile(entry.binding.path)
         }
         if (input.mode !== 'unbound') this.fileCoordinator.assertResolved([], [input.documentId])
+        if (input.mode !== 'unbound' && this.detachedTabs.has(input.documentId) && this.registry.has(input.documentId))
+          return this.registry.get(input.documentId).drain()
         const state = await this.journal.recover(input.documentId)
         if (!state) {
           const raw = (await this.inputs.list()).find(envelope => envelope.documentId === input.documentId && envelope.records.length)

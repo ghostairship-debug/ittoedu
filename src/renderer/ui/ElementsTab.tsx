@@ -244,7 +244,7 @@ export function ElementsTab({
       && componentContainers(view.project).find(surface => surface.id === view.surfaceId)?.kind === 'flow') {
       const captured = chartInsertionTarget.current ?? undefined
       chartInsertionTarget.current = null
-      onFlowInsert({ destination: 'document', kind: 'chart', label: '图表' }, { chartType }, captured)
+      onFlowInsert({ destination: 'paper', kind: 'chart', label: '图表' }, { chartType }, captured)
       return
     }
     addElement('chart', { chartType })
@@ -354,7 +354,7 @@ export function ElementsTab({
           aria-haspopup="dialog" aria-expanded={showChartPicker}
           onClick={() => {
             if (!showChartPicker) {
-              try { chartInsertionTarget.current = captureFlowMenuTarget(kernel) }
+              try { chartInsertionTarget.current = captureFlowMenuTarget(kernel, false) }
               catch (error) { mediaAuthoringError(kernel, error); return }
             }
             setShowChartPicker(prev => !prev)

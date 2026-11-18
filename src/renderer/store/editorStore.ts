@@ -69,6 +69,9 @@ export const useEditorStore = create<EditorState>((set, get) => {
   const courseBridge = new CourseV10DocumentBridge()
   const advancedDrafts = courseDraftLifecycle(courseBridge)
   let projectionFeedback: string | null = null, observedProjectionError: string | null = null
+  // A temporary view preference only. The DocumentSession guard remains the
+  // sole generation owner; mode changes never commit or discard author input.
+  const generationViews = new Map<string, { epoch: string; mode: 'edit' | 'run' }>()
   const patch = (value: Partial<EditorState>) => {
     if (Object.hasOwn(value, 'errorMessage')) projectionFeedback = null
     set(value)
@@ -100,6 +103,27 @@ export const useEditorStore = create<EditorState>((set, get) => {
   const design = createDesignProductionActions({ kernel: courseKernel, hasContentDraft: () => selectHasDirtyCourseContentDraft(get()) })
   courseBridge.subscribe(() => {
     const view = courseBridge.read()
+    let canvasMode = get().canvasMode
+    const previousView = get().courseView
+    const previousGeneration = generationViews.get(previousView.activeDocumentId ?? '')
+    if (previousGeneration && previousGeneration.epoch === previousView.snapshot?.epoch
+      && (previousView.activeDocumentId !== view.activeDocumentId || previousView.snapshot?.epoch !== view.snapshot?.epoch))
+      canvasMode = previousGeneration.mode
+    // This ephemeral view preference follows the existing document/epoch. A
+    // foreground switch must not forget a still-running document's original mode.
+    for (const [documentId, generation] of generationViews) {
+      const snapshot = view.documents.find(value => value.documentId === documentId)
+      if (!snapshot || snapshot.epoch !== generation.epoch) generationViews.delete(documentId)
+      else if (!snapshot.humanEditingBlocked) {
+        if (view.activeDocumentId === documentId) canvasMode = generation.mode
+        generationViews.delete(documentId)
+      }
+    }
+    if (view.activeDocumentId && view.snapshot?.humanEditingBlocked) {
+      if (!generationViews.has(view.activeDocumentId))
+        generationViews.set(view.activeDocumentId, { epoch: view.snapshot.epoch, mode: canvasMode })
+      canvasMode = 'run'
+    }
     const closed = get().courseView.documents.filter(old => !view.documents.some(value => value.documentId === old.documentId))
     const drafts = { ...get().flowDocumentDrafts }
     for (const snapshot of closed) {
@@ -114,7 +138,7 @@ export const useEditorStore = create<EditorState>((set, get) => {
       else { if (projectionFeedback && get().errorMessage === projectionFeedback) feedback.errorMessage = null; projectionFeedback = null }
       observedProjectionError = errorIdentity
     }
-    set({ flowDocumentDrafts: drafts, flowDocumentDraft: activeFlowDraft?.surfaceId === view.surfaceId ? activeFlowDraft : null,
+    set({ canvasMode, flowDocumentDrafts: drafts, flowDocumentDraft: activeFlowDraft?.surfaceId === view.surfaceId ? activeFlowDraft : null,
       ...(closed.some(value => value.documentId === get().slideContentEdit?.target.documentId) ? { slideContentEdit: null } : {}),
       ...(view.activeDocumentId !== get().courseView.activeDocumentId ? { flowContextSelection: null } : {}), courseView: view, dirty: Boolean(view.snapshot?.dirty || view.pending),
       projectPath: view.snapshot?.binding.kind === 'file' ? view.snapshot.binding.path : null,
@@ -132,6 +156,9 @@ export const useEditorStore = create<EditorState>((set, get) => {
     if (issues.length) throw new Error(issues.join('；'))
   }
   const retainBeforeNavigation = async (documentId: string) => {
+    // The sender prepared input before acquiring this writer. Any retained raw
+    // draft stays with its owner while browsing the live read-only projection.
+    if (courseBridge.read().documents.find(value => value.documentId === documentId)?.humanEditingBlocked) return
     const draft = get().flowDocumentDrafts?.[documentId], content = get().slideContentEdit
     if (draft?.composing || content?.target.documentId === documentId && content.composing)
       throw new Error('请先完成正在输入的文字')
@@ -193,10 +220,12 @@ export const useEditorStore = create<EditorState>((set, get) => {
       return await courseBridge.activate(id, activateIf)
     },
     async closeCourseDocument(id) {
+      const epoch = courseBridge.read().documents.find(snapshot => snapshot.documentId === id)?.epoch
       if (!await courseBridge.close(id)) return false
       advancedDrafts.release(id); discardPropertiesDrafts(id)
       const drafts = { ...get().flowDocumentDrafts }; delete drafts[id]
       patch({ flowDocumentDrafts: drafts, ...(get().slideContentEdit?.target.documentId === id ? { slideContentEdit: null } : {}) })
+      if (epoch) courseInputs.release(id, epoch)
       return true
     },
     async openCourseDocument(path, activateIf, openIf) {
@@ -230,6 +259,8 @@ export const useEditorStore = create<EditorState>((set, get) => {
     async saveCourseDocument(saveAs, directory, documentId) {
       const id = documentId ?? courseBridge.read().activeDocumentId
       if (!id) return null
+      if (courseBridge.read().documents.find(value => value.documentId === id)?.humanEditingBlocked)
+        throw new Error('AI 正在生成此作品；任务结算后可保存或另存。')
       await courseInputs.restore(id)
       const draft = get().flowDocumentDrafts?.[id], edit = get().slideContentEdit
       if (draft?.composing || edit?.target.documentId === id && edit.composing) throw new Error('请先完成正在输入的文字')

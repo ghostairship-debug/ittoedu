@@ -16,11 +16,11 @@ import {
 import type { CredentialEncryptionPort } from './providerCredentials'
 import type { ChatGPTOAuthCredential, OAuthCredentialTarget, OAuthSecureEntry } from './ChatGPTOAuthClient'
 import { executionDelegationModelSchema, executionNativeConcurrencySchema, type DiscoveredModel, type DiscoveredModels } from '../../../shared/workbench/executionSettingsDesktop'
-import { CHATGPT_IMAGE_MODEL_PREFERENCES, DEFAULT_CHATGPT_IMAGE_MODEL, supportsChatGPTOAuthImages, supportsOpenAIImages } from '../../../shared/workbench/images'
+import { preferredChatGPTOAuthImageModel, supportsChatGPTOAuthImages, supportsOpenAIImages } from '../../../shared/workbench/images'
 import { modelKnowledgeEntrySchema } from '../../../shared/workbench/modelKnowledge'
 import { resolveModelProtocol } from '../../../shared/workbench/modelRouting'
 import { normalizeModelOutputParameters } from '../../../shared/workbench/modelOutputParameters'
-import { resolveModelReasoning, withoutManagedModelReasoning } from '../../../shared/workbench/modelReasoning'
+import { readModelReasoningEffort, resolveModelReasoning, withoutManagedModelReasoning } from '../../../shared/workbench/modelReasoning'
 import { ModelKnowledgeService } from './ModelKnowledgeService'
 import { serializeModelPayload } from './ModelProviderRouter'
 
@@ -35,7 +35,8 @@ const configSchema = z.object({ provider: identity, protocol: z.enum(['openai-ch
 }).strict()
 const connectionSchema = configSchema.omit({ authKind: true }).extend({ id: identity, revision: z.number().int().positive(),
   auth: z.object({ kind: z.enum(['api-key', 'oauth']), credentialRef: identity }).strict() }).strict()
-const selectionSchema = z.object({ connectionId: identity, model: identity, parameters: parameters.optional(), capabilityModel: identity.optional() }).strict()
+const selectionSchema = z.object({ connectionId: identity, model: identity, parameters: parameters.optional(), capabilityModel: identity.optional(),
+  followOAuthDefault: z.literal(true).optional() }).strict()
 const rolesSchema = z.object({ conversation: selectionSchema.nullable(), vision: selectionSchema.nullable(),
   imageGenerate: selectionSchema.nullable(), imageEdit: selectionSchema.nullable(), compression: selectionSchema.nullable().optional() }).strict()
 const profileSchema = z.object({ revision: z.number().int().nonnegative(), updatedAt: z.string().datetime(), roles: rolesSchema, search: searchSettingsSchema.optional(), speech: speechGenerationSelectionSchema.nullable().optional(), nativeConcurrencyLimit: executionNativeConcurrencySchema.optional() }).strict()
@@ -247,37 +248,62 @@ export class ExecutionSettingsStore {
         throw new ExecutionSettingsError('stale-discovery', '读取期间连接已改变或撤销，请重新读取。')
       state.modelCatalogs = [...state.modelCatalogs.filter(value => value.connectionId !== parsed.connectionId
         || value.connectionRevision !== parsed.connectionRevision), parsed]
+      if (supportsChatGPTOAuthImages(entry.connection)) {
+        const roles = this.resolveOAuthModelDefaults(state.profile.roles, entry.connection, parsed.models)
+        if (!isDeepStrictEqual(roles, state.profile.roles)) {
+          state.profile.roles = roles
+          state.profile.revision++
+          state.profile.updatedAt = this.now().toISOString()
+        }
+      }
       await this.persist(state)
     })
   }
-  /** Fill only unconfigured OAuth roles, atomically with the latest profile; never overwrite user choices. */
-  applyOAuthModelDefaults(id: string, revision: number, models: readonly DiscoveredModel[]): Promise<void> {
+  private resolveOAuthModelDefaults(roles: ExecutionProfile['roles'], connection: ModelConnectionSnapshot,
+    models: readonly DiscoveredModel[], fillEmpty = false): ExecutionProfile['roles'] {
+    const ordered = models.filter(model => !/^gpt-image(?:-|$)/i.test(model.id))
+      .sort((a, b) => b.id.localeCompare(a.id, 'en', { numeric: true }))
+    const economical = (model: DiscoveredModel) => /(?:^|-)(?:luna|mini|nano|flash)(?:-|$)/i.test(model.id)
+    const main = ordered.find(model => /^gpt-\d+(?:\.\d+)*-sol$/.test(model.id))
+    const fallback = ordered.find(model => !economical(model) && !/(?:^|-)(?:pro|astra)(?:-|$)/i.test(model.id)) ?? ordered[0]
+    const makeDefault = (model: string): ExecutionRoleSelection => ({ connectionId: connection.id, model, followOAuthDefault: true })
+    const follows = (selection: ExecutionRoleSelection | null) =>
+      selection?.connectionId === connection.id && selection.followOAuthDefault === true
+    const result = { ...roles }
+    const current = roles.conversation
+    if (follows(current) || (fillEmpty && !current)) {
+      const model = main ?? (current && ordered.find(item => item.id === current.model)) ?? fallback
+      if (model && current?.model !== model.id) {
+        const parameters = current?.parameters
+        const reasoning = resolveModelReasoning(connection, model)
+        const nextParameters = parameters && reasoning.choices.length && !readModelReasoningEffort(parameters, reasoning)
+          ? withoutManagedModelReasoning(parameters) : parameters
+        result.conversation = { ...makeDefault(model.id), ...(nextParameters ? { parameters: nextParameters } : {}) }
+      }
+    }
+    const ids = models.map(model => model.id)
+    for (const [role, operation] of [['imageGenerate', 'generate'], ['imageEdit', 'edit']] as const) {
+      const selected = roles[role]
+      if (!follows(selected) && !(fillEmpty && !selected)) continue
+      const model = preferredChatGPTOAuthImageModel(ids, operation)
+      if (selected?.model !== model) result[role] = makeDefault(model)
+    }
+    if (fillEmpty && !roles.compression) {
+      const cheap = ordered.find(economical)
+      if (cheap) result.compression = { connectionId: connection.id, model: cheap.id }
+    }
+    return result
+  }
+  /** Refresh opted-in models, and also seed empty roles when an account first connects. */
+  applyOAuthModelDefaults(id: string, revision: number, models: readonly DiscoveredModel[], options?: { fillEmpty: boolean }): Promise<void> {
     return this.serial(async () => {
       const state = await this.load(), entry = this.current(state, id)
       if (!entry || entry.connection.revision !== revision || !hasCredential(state, entry))
         throw new ExecutionSettingsError('stale-discovery', '读取期间连接已改变或撤销，请重新读取。')
       if (!supportsChatGPTOAuthImages(entry.connection)) return
-      const textModels = models.filter(model => !/^gpt-image(?:-|$)/i.test(model.id))
-      const economical = (model: DiscoveredModel) => /(?:^|-)(?:luna|mini|nano|flash)(?:-|$)/i.test(model.id)
-      // Prefer the balanced GPT family, then the newest general model offered by this account.
-      const ordered = [...textModels].sort((a, b) => b.id.localeCompare(a.id, 'en', { numeric: true }))
-      const main = ordered.find(model => /(?:^|-)sol(?:-|$)/i.test(model.id))
-        ?? ordered.find(model => !economical(model) && !/(?:^|-)(?:pro|astra)(?:-|$)/i.test(model.id))
-        ?? ordered[0]
-      if (!main) return
-      const cheap = ordered.find(economical)
-      const imageModels = models.filter(model => /^gpt-image(?:-|$)/i.test(model.id))
-      const image = CHATGPT_IMAGE_MODEL_PREFERENCES.find(id => imageModels.some(model => model.id === id))
-        ?? [...imageModels].sort((a, b) => b.id.localeCompare(a.id, 'en', { numeric: true }))[0]?.id
-        ?? DEFAULT_CHATGPT_IMAGE_MODEL
-      const selection = (model: string) => ({ connectionId: id, model })
-      const defaults: ExecutionProfile['roles'] = { conversation: selection(main.id), vision: null,
-        imageGenerate: selection(image), imageEdit: selection(image), compression: cheap ? selection(cheap.id) : null }
-      let changed = false
-      for (const role of executionRoles) if (!state.profile.roles[role] && defaults[role]) {
-        state.profile.roles[role] = defaults[role]; changed = true
-      }
-      if (changed) {
+      const roles = this.resolveOAuthModelDefaults(state.profile.roles, entry.connection, models, options?.fillEmpty)
+      if (!isDeepStrictEqual(roles, state.profile.roles)) {
+        state.profile.roles = roles
         state.profile.revision++; state.profile.updatedAt = this.now().toISOString()
         await this.persist(state)
       }
@@ -447,6 +473,20 @@ export class ExecutionSettingsStore {
         const connection = this.current(state, selected.connectionId)!.connection
         if (!supportsChatGPTOAuthImages(connection) && !supportsOpenAIImages(connection))
           throw new ExecutionSettingsError('unsupported-image-connection', '图片角色需要明确启用 OpenAI Images API 的连接或已登录的 ChatGPT 连接。')
+      }
+      const following = new Set<string>()
+      for (const role of executionRoles) {
+        const selection = parsed.roles[role]
+        if (!selection?.followOAuthDefault) continue
+        const connection = this.current(state, selection.connectionId)!.connection
+        if (role === 'vision' || role === 'compression' || selection.capabilityModel || !supportsChatGPTOAuthImages(connection))
+          throw new ExecutionSettingsError('invalid-profile', '只有直接授权的主力模型、图片生成和图片编辑支持跟随默认模型。')
+        following.add(selection.connectionId)
+      }
+      for (const id of following) {
+        const connection = this.current(state, id)!.connection
+        const catalog = state.modelCatalogs.find(catalog => catalog.connectionId === id && catalog.connectionRevision === connection.revision)
+        parsed.roles = this.resolveOAuthModelDefaults(parsed.roles, connection, catalog?.models ?? [])
       }
       state.profile = { revision: state.profile.revision + 1, updatedAt: this.now().toISOString(),
         ...(parsed.speech !== undefined ? { speech: parsed.speech }

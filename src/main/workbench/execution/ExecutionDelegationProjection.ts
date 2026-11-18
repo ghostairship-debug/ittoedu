@@ -1,29 +1,101 @@
 import type { ExecutionRunRecord } from '../../../shared/workbench/execution'
 import type { ExecutionEvent, ExecutionEventInput } from '../../../shared/workbench/executionEvents'
+import type { ExecutionDelegationChildView } from '../../../shared/workbench/delegation'
+import type { DelegationJobSnapshot } from '../delegation/DelegationJobService'
 
 type Interaction = Pick<ExecutionEventInput['data'], 'toolName' | 'label' | 'question' | 'approval'>
 type Reference = NonNullable<ExecutionEventInput['data']['delegationRef']>
+type JobAnchor = Pick<ExecutionEventInput, 'conversationId' | 'taskId' | 'runId' | 'itemId'> & { toolName: string }
+const slotKey = (anchor: JobAnchor) => JSON.stringify([anchor.runId, anchor.itemId])
 
 /** A view of the original child's user interaction in its owner's existing timeline.
  * It cannot answer, approve, send messages, start runs or change either run's status. */
 export class ExecutionDelegationProjection {
   private readonly queues = new Map<string, Promise<void>>()
   private readonly open = new Map<string, Map<string, Interaction>>()
+  private readonly anchors = new Map<string, JobAnchor>()
+  private readonly currentJobs = new Map<string, string>()
   constructor(private readonly options: {
     readRun(runId: string): Promise<ExecutionRunRecord | null>
     append(event: ExecutionEventInput): Promise<unknown>
+    jobAnchor?(runId: string, operationId: string): Promise<JobAnchor | undefined>
+    readJob?(runId: string, jobId: string): Promise<DelegationJobSnapshot>
+    publishedJob?(jobId: string): Promise<DelegationJobSnapshot | undefined>
+    viewJob?(job: DelegationJobSnapshot): ExecutionDelegationChildView
     onError?(error: unknown): void
   }) {}
 
   enqueue(event: ExecutionEvent): void {
+    if (event.data.delegationChild || event.data.delegationPublishedFiles) return
+    const publication = event.data.delegationPublication
+    if (event.source === 'builtin' && publication) this.queue(`parent:${event.runId}`, async () => {
+      const job = await this.options.publishedJob?.(publication.jobId)
+      if (job) {
+        const { jobId: _jobId, ...file } = publication
+        const project = async () => {
+          const anchor = await this.jobAnchor(job)
+          if (!anchor) return
+          const { toolName, ...item } = anchor
+          await this.options.append({ ...item, eventId: `delegation-job:${job.jobId}:${event.eventId}:published`, time: event.time,
+            source: 'builtin', type: 'tool', update: 'append', data: { toolName, delegationPublishedFiles: [file] } })
+        }
+        if (job.runId === event.runId) await project()
+        else this.queue(`parent:${job.runId}`, project)
+      }
+    })
     if (event.source !== 'builtin' || event.data.delegationRef || !['tool', 'run.end'].includes(event.type)) return
-    const previous = this.queues.get(event.runId) ?? Promise.resolve()
-    const next = previous.catch(() => undefined).then(() => this.project(event))
-    this.queues.set(event.runId, next)
-    void next.then(() => this.release(event.runId, next), error => {
-      this.release(event.runId, next)
+    if (event.type === 'tool' && !event.data.question && !event.data.approval && !this.open.get(event.runId)?.has(event.itemId)
+      && !this.queues.has(event.runId)) return
+    this.queue(event.runId, () => this.project(event))
+  }
+
+  enqueueJob(job: DelegationJobSnapshot): void {
+    this.queue(`parent:${job.runId}`, () => this.projectJob(job, JSON.stringify([
+      job.updatedAt, job.status, job.childRunId, job.stopped, job.reason, job.artifacts.length,
+    ])))
+  }
+
+  private queue(key: string, work: () => Promise<void>): void {
+    const previous = this.queues.get(key) ?? Promise.resolve()
+    const next = previous.catch(() => undefined).then(work)
+    this.queues.set(key, next)
+    void next.then(() => this.release(key, next), error => {
+      this.release(key, next)
       this.options.onError?.(error)
     })
+  }
+
+  private async jobAnchor(job: DelegationJobSnapshot): Promise<JobAnchor | undefined> {
+    const known = this.anchors.get(job.jobId)
+    if (known) return known
+    if (job.originOperationId) return this.options.jobAnchor?.(job.runId, job.originOperationId)
+    let source = job.resumedFrom
+    const visited = new Set([job.jobId])
+    while (source && !visited.has(source.jobId)) {
+      visited.add(source.jobId)
+      const cached = this.anchors.get(source.jobId)
+      if (cached) return cached
+      const original = await this.options.readJob?.(source.runId, source.jobId)
+      if (!original || original.childRunId !== source.childRunId) return undefined
+      if (original.originOperationId) return this.options.jobAnchor?.(original.runId, original.originOperationId)
+      source = original.resumedFrom
+    }
+  }
+
+  private async projectJob(job: DelegationJobSnapshot, version: string): Promise<void> {
+    const view = this.options.viewJob?.(job)
+    if (!view) return
+    const seen = this.anchors.has(job.jobId)
+    const anchor = await this.jobAnchor(job)
+    if (!anchor) return
+    this.anchors.set(job.jobId, anchor)
+    const key = slotKey(anchor)
+    const current = this.currentJobs.get(key)
+    if (current && current !== job.jobId && (seen || !job.resumedFrom)) return
+    this.currentJobs.set(key, job.jobId)
+    const { toolName, ...item } = anchor
+    await this.options.append({ ...item, eventId: `delegation-job:${job.jobId}:${version}`, time: Date.parse(job.updatedAt),
+      source: 'builtin', type: 'tool', update: 'append', data: { toolName, jobId: job.jobId, delegationChild: view } })
   }
 
   private release(runId: string, queued: Promise<void>): void {

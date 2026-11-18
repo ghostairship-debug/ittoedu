@@ -16,6 +16,7 @@ import { conversationHistoryIndex } from '../../src/main/workbench/execution/Con
 import { ExecutionSubmissionStore, type StoredExecutionSubmission } from '../../src/main/workbench/execution/ExecutionSubmissionStore'
 import type { ConversationRecord } from '../../src/shared/workbench/conversations'
 import { ExecutionDesktopService } from '../../src/main/workbench/execution/ExecutionDesktopService'
+import { ExecutionDelegationProjection } from '../../src/main/workbench/execution/ExecutionDelegationProjection'
 import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
@@ -48,8 +49,8 @@ async function fixture(provider: ModelProvider) {
   const driver = new MarkdownDriver(), registry = new DocumentRegistry({ drivers: [driver], createId: randomUUID,
     persistence: createDocumentJournal({ directory: path.join(directory, 'documents') }), bindingKey: binding => binding.path })
   const gateway = new DocumentToolGateway(registry, [driver], randomUUID)
-  const engine = new ExecutionEngine({ provider, registry, gateway, runs: new ExecutionRunStore(path.join(directory, 'runs')),
-    events: new ExecutionEventStore({ directory: path.join(directory, 'events') }) })
+  const events = new ExecutionEventStore({ directory: path.join(directory, 'events') })
+  const engine = new ExecutionEngine({ provider, registry, gateway, runs: new ExecutionRunStore(path.join(directory, 'runs')), events })
   cleanups.push(() => rm(directory, { recursive: true, force: true, maxRetries: 8, retryDelay: 25 }))
   cleanups.push(() => engine.shutdown())
   const session = await registry.create(driver.load(new TextEncoder().encode('before')), 'draft.md')
@@ -57,7 +58,7 @@ async function fixture(provider: ModelProvider) {
     documents: [{ documentId: session.documentId, writable: [{ kind: 'markdown-range', from: 0, to: 6 }], selection: [{ kind: 'markdown-range', from: 0, to: 6 }] }],
     contentOutput: { kind: 'content', documentId: session.documentId, target: { kind: 'markdown-range', from: 0, to: 6 } },
     context: [{ role: 'assistant', content: '上一轮的回答，不能成为本次结果。' }] }
-  return { directory, driver, registry, gateway, engine, session, input }
+  return { directory, driver, registry, gateway, engine, events, session, input }
 }
 async function projectedReply(run: ExecutionRunRecord) {
   const record = { conversationId: run.input.conversationId, revision: 0, messages: [] as Array<{ role: string; text: string; runId: string }> }
@@ -285,6 +286,12 @@ it.each([false, true])('waits a requested read-only child in software, returning
   const h = await fixture(parentProvider)
   const delegation = new DelegationJobService({ directory: path.join(h.directory, 'delegation'), copyRootBase: path.join(h.directory, 'copies'),
     readonlyRunner: new ReadonlyTaskRunner({ provider: childProvider, parentSelection: () => selection }) })
+  const projection = new ExecutionDelegationProjection({ readRun: runId => h.engine.read(runId), append: event => h.events.append(event),
+    jobAnchor: (runId, operationId) => h.engine.delegationTimelineAnchor(runId, operationId),
+    viewJob: job => ({ parentRunId: job.runId, jobId: job.jobId, goal: job.goal!, status: job.status, terminal: job.terminal,
+      stopped: job.stopped, executionKind: 'readonly', artifacts: job.artifacts.map(({ name, byteLength }) => ({ name, byteLength })) }) })
+  const unsubscribe = delegation.subscribeChildren(value => projection.enqueueJob(value))
+  cleanups.push(async () => { unsubscribe(); await projection.flush() })
   const images = new ImageGenerationService({ directory: path.join(h.directory, 'images'), provider: { generate: async () => { throw new Error('No image request') } } })
   h.gateway.configureHostServices({ jobs: new HostJobService({ images, delegation }), delegation: {
     availability: () => ({ ready: true, reason: 'fixture readonly' }), startReadonly: input => delegation.startReadonly(input),
@@ -295,6 +302,10 @@ it.each([false, true])('waits a requested read-only child in software, returning
   await childStarted.promise; await waiting.promise
   expect(parentRequests).toBe(3)
   expect((await h.engine.read(started.runId))?.status).toBe('running')
+  await projection.flush()
+  const running = (await h.events.snapshot(h.input.conversationId)).items.find(item => item.data.delegationChild?.jobId === job)
+  expect(running?.data.delegationChild).toMatchObject({ executionKind: 'readonly', status: 'running' })
+  expect(running?.data.delegationChild?.childRunId).toBeUndefined()
   if (stop) await h.engine.stop(started.runId)
   else releaseChild.resolve()
   const final = await h.engine.wait(started.runId)
@@ -303,6 +314,10 @@ it.each([false, true])('waits a requested read-only child in software, returning
   expect(final.status).toBe(stop ? 'stopped' : 'completed')
   expect(executionFinalReply(final)).toBe(stop ? null : '只读研究结果：来源已明确。')
   expect(await delegation.status(started.runId, job)).toMatchObject({ status: stop ? 'cancelled' : 'ready', stopped: stop })
+  await projection.flush()
+  const finished = (await h.events.snapshot(h.input.conversationId)).items.filter(item => item.data.delegationChild?.jobId === job)
+  expect(finished).toMatchObject([{ itemId: running!.itemId, firstSequence: running!.firstSequence,
+    data: { toolName: 'delegate.readonly', delegationChild: { executionKind: 'readonly', status: stop ? 'cancelled' : 'ready', terminal: true } } }])
   expect(childAborted).toBe(stop)
   expect(final.tools.some(tool => tool.origin === 'host' && tool.call.name === 'job.wait')).toBe(true)
   expect(h.session.read().revision).toBe(0)

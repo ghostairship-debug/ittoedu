@@ -6,6 +6,7 @@ import type { WorkspaceMediaDropHandler } from '../../lessonWorkspace/workspaceM
 import { selectActiveSlideContentEdit, useEditorStore } from '../../store/editorStore'
 import { useCourseV10Runtime } from '../../components/CourseV10RuntimeView'
 import { SlideLocationWorkspace, type SlideWorkspaceSnapshot, type SlideWorkspacePorts } from './SlideLocationWorkspace'
+import { insertNativeMediaDrop } from '../../app/useMediaImport'
 
 interface SlideWorkspaceConnectorProps {
   onAddImage(x?: number, y?: number): void
@@ -67,12 +68,13 @@ export function SlideWorkspaceConnector(props: SlideWorkspaceConnectorProps) {
         state().courseBridge.enterContainer(documentId, id); state().setEditingScope('scene')
       }),
       resetPlayback: async playing => {
-        await state().commitSlideContentEdit()
+        if (!state().courseView.snapshot?.humanEditingBlocked) await state().commitSlideContentEdit()
         const current = runtimeRef.current, scope = state().courseView.surfaceId
         await current.resetPlayback(playing, scope && !current.project.rootIds.includes(scope) ? scope : undefined)
         if (state().courseView.activeDocumentId !== runtime.documentId) runtime.setPlaying(false)
       },
       setCanvasMode: mode => {
+        if (state().courseView.snapshot?.humanEditingBlocked) { state().setCanvasMode(mode); return }
         if (mode === 'run') safe(state().commitSlideContentEdit().then(() => state().setCanvasMode(mode)))
         else state().setCanvasMode(mode)
       },
@@ -108,5 +110,11 @@ export function SlideWorkspaceConnector(props: SlideWorkspaceConnectorProps) {
       drawShapeNode: (input, target) => safe(state().drawSlideShapeNode(input, target)),
     }
   }, [runtime.documentId, runtime.world, runtime.navigation, runtime.onElement, runtime.onTargetElement, runtime.selectInstances, runtime.edit, runtime.resetPlayback, runtime.registerObservation, runtime.containerViewState, runtime.surfaceId])
-  return <SlideLocationWorkspace snapshot={snapshot} ports={ports} documentId={snapshot.documentId} {...props} />
+  return <SlideLocationWorkspace snapshot={snapshot} ports={ports} documentId={snapshot.documentId} {...props}
+    onDropNativeMedia={(files, at, target) => {
+      const owner = useEditorStore.getState()
+      void insertNativeMediaDrop(owner.courseKernel, target, files, at)
+        .then(result => { if (result.issues.length) ports.report(result.issues.join('\n')) })
+        .catch(error => ports.report(String(error)))
+    }} />
 }

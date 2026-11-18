@@ -5,6 +5,7 @@ import { prepareCourseGroup } from '../../src/core/course/courseGroupEdits'
 import { frameCorners,composeMatrices,rotationMatrix,scaleMatrix,translationMatrix } from '../../src/core/components/geometry'
 import { freeSurfaceTargets } from '../../src/renderer/componentPlatform/surfaces/slide/targets'
 import { createV10StoreHost } from '../helpers/courseV10StoreHost'
+import { componentParentMatrix } from '../../src/core/drivers/courseV10Operations'
 function fixture(){
  let n=0;const p=createBlankCourseProjectV10('Groups',()=>['project','slide'][n++])
  p.definitions.group={id:'group',role:'content',implementation:{kind:'builtin',key:'guoling.group'}}
@@ -63,4 +64,29 @@ it('ungroup preserves shorthand paint and relative typography by declining only 
  p.instances.parent.style={border:'1px solid #aaa'};expect(()=>prepareCourseGroup(p,['parent'],'ungroup')).toThrow(/border/)
  p.instances.parent.style={'font-size':'24px'};p.instances.a.style={'font-size':'0.8em'}
  expect(()=>prepareCourseGroup(p,['parent'],'ungroup')).toThrow(/相对排印/)
+})
+
+it('keeps Flow paper placement on the group and restores it to its members on ungroup', async () => {
+ const p = fixture(), flow = p.instances.slide, placement = { space: 'paper', plane: 'overlay' } as const
+ flow.container = { kind: 'flow' }
+ flow.childIds = ['a', 'body', 'b']
+ delete p.instances.parent
+ p.instances.body = { ...p.instances.a, id: 'body', frame: undefined }
+ p.instances.a.flowPlacement = placement
+ p.instances.b.flowPlacement = placement
+ const world = (project: typeof p, id: string) => frameCorners(project.instances[id].frame!, componentParentMatrix(project, id))
+ const before = ['a', 'b'].map(id => world(p, id))
+ const h = await createV10StoreHost(p)
+ try {
+  await h.bridge.edit(prepareCourseGroup(p, ['a', 'b'], 'group', () => 'paper-group').edits)
+  const grouped = h.model().project
+  expect(grouped.instances['paper-group'].flowPlacement).toEqual(placement)
+  expect(grouped.instances.a.flowPlacement).toBeUndefined()
+  expect(['a', 'b'].map(id => world(grouped, id))).toEqual(before)
+  await h.bridge.edit(prepareCourseGroup(grouped, ['paper-group'], 'ungroup').edits)
+  const ungrouped = h.model().project
+  expect(['a', 'b'].map(id => ungrouped.instances[id].flowPlacement)).toEqual([placement, placement])
+  expect(['a', 'b'].map(id => world(ungrouped, id))).toEqual(before)
+  expect(ungrouped.instances.body).toEqual(p.instances.body)
+ } finally { h.bridge.dispose() }
 })

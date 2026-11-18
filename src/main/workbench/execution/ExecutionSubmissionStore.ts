@@ -2,10 +2,11 @@ import { executionFileContextSchema } from '../../../shared/workbench/fileContex
 import { createHash, randomUUID } from 'node:crypto'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
-import type { ExecutionStart } from '../../../shared/workbench/execution'
+import { parseExecutionCommand, type ExecutionStart } from '../../../shared/workbench/execution'
 import type { ExecutionSubmissionRecord } from '../../../shared/workbench/executionDesktop'
 import { executionContentOutputSchema } from '../../../shared/workbench/executionDesktop'
 import { restoreStoredContentOutput } from './storedContentOutput'
+import { officeDraftSession } from '../office/OfficeDrafts'
 
 export interface StoredExecutionSubmission extends ExecutionSubmissionRecord {
   schemaVersion: 1
@@ -20,9 +21,20 @@ export interface StoredExecutionSubmission extends ExecutionSubmissionRecord {
 const clone = <T>(value: T): T => structuredClone(value)
 const missing = (error: unknown) => (error as NodeJS.ErrnoException).code === 'ENOENT'
 
+export function referencesOfficeDraft(input: Pick<ExecutionStart, 'fileContext'>, filename: string): boolean {
+  const context = input.fileContext
+  if (!context) return false
+  const key = (value: string) => process.platform === 'win32' ? path.normalize(value).toLowerCase() : path.normalize(value)
+  const target = key(filename)
+  return [context.officeCard, ...context.references].some(file => file
+    && officeDraftSession(file.fileVersion) && key(file.path) === target)
+}
+
 /** Durable acceptance owner. A starting record without a matching run checkpoint is never replayed. */
 export class ExecutionSubmissionStore {
   private readonly unavailable = new Map<string, string>()
+  private readonly pendingInputs = new Map<string, Pick<ExecutionStart, 'documents' | 'fileContext'>>()
+  private loaded = false
   get recoveryIssues(): string[] { return [...this.unavailable.values()] }
   private tail: Promise<unknown> = Promise.resolve()
   constructor(private readonly directory: string) {}
@@ -31,6 +43,18 @@ export class ExecutionSubmissionStore {
     return path.join(this.directory, `${createHash('sha256').update(submissionId).digest('hex')}.json`)
   }
   private pausesFile(): string { return path.join(this.directory, 'queue-pauses.json') }
+  private rememberInput(record: StoredExecutionSubmission): void {
+    if (record.state === 'queued' || record.state === 'starting')
+      this.pendingInputs.set(record.submissionId, { documents: record.start.documents, fileContext: record.start.fileContext })
+    else this.pendingInputs.delete(record.submissionId)
+  }
+  /** Loaded with the existing startup recovery, then updated by durable queue writes. */
+  referencesDocument(documentId: string): boolean {
+    return !this.loaded || [...this.pendingInputs.values()].some(input => input.documents.some(document => document.documentId === documentId))
+  }
+  referencesOfficeDraft(filename: string): boolean {
+    return !this.loaded || [...this.pendingInputs.values()].some(input => referencesOfficeDraft(input, filename))
+  }
   private serial<T>(action: () => Promise<T>): Promise<T> {
     const operation = this.tail.catch(() => undefined).then(action)
     this.tail = operation
@@ -46,6 +70,13 @@ export class ExecutionSubmissionStore {
       || !Array.isArray(record.documents) || !Array.isArray(record.start.documents) || !Array.isArray(record.attachments) || !Array.isArray(record.attachmentIds)
       || !Number.isSafeInteger(record.createdAt) || !Number.isSafeInteger(record.updatedAt)) throw new Error('执行提交恢复记录无效')
     if (record.steeringRunId && (record.mode !== 'adjust' || typeof record.steeringRunId !== 'string')) throw new Error('调整提交的原运行身份无效')
+    if (record.orchestration !== record.start.orchestration
+      || record.orchestration !== undefined && (record.orchestration !== 'workflow' || record.mode !== 'queue'
+        || record.start.originalInstruction !== record.text || !parseExecutionCommand(record.text).instruction
+        || parseExecutionCommand(record.text).orchestration !== record.orchestration
+        || parseExecutionCommand(record.text).instruction !== record.start.instruction
+        || record.start.inputContext && record.start.inputContext.instruction !== record.start.instruction))
+      throw new Error('Workflow 提交的冻结意图与原始目标不一致')
     if (record.contentOutput) record.contentOutput = restored ? restoreStoredContentOutput(record.contentOutput) : executionContentOutputSchema.parse(record.contentOutput)
     if (record.start.contentOutput) record.start.contentOutput = restored ? restoreStoredContentOutput(record.start.contentOutput) : executionContentOutputSchema.parse(record.start.contentOutput)
     if (record.fileContext) record.fileContext = executionFileContextSchema.parse(record.fileContext)
@@ -79,9 +110,12 @@ export class ExecutionSubmissionStore {
         if (existing.digest !== copy.digest || existing.workspaceId !== copy.workspaceId || existing.conversationId !== copy.conversationId) {
           throw new Error('同一提交编号已用于不同消息，已拒绝重复发送')
         }
+        this.rememberInput(existing)
         return { record: clone(existing), created: false }
       }
-      await this.write(copy)
+      this.rememberInput(copy)
+      try { await this.write(copy) }
+      catch (error) { this.pendingInputs.delete(copy.submissionId); throw error }
       return { record: clone(copy), created: true }
     })
   }
@@ -91,6 +125,7 @@ export class ExecutionSubmissionStore {
       if (!previous) throw new Error('执行提交不存在')
       const next = { ...previous, ...clone(patch) }
       await this.write(next)
+      this.rememberInput(next)
       return clone(next)
     })
   }
@@ -107,15 +142,20 @@ export class ExecutionSubmissionStore {
     return this.serial(async () => {
       let names: string[]
       try { names = await fs.readdir(this.directory) }
-      catch (error) { if (missing(error)) return []; throw error }
+      catch (error) {
+        if (!missing(error)) throw error
+        this.loaded = true
+        return []
+      }
       const records: StoredExecutionSubmission[] = []
       for (const name of names.filter(value => /^[a-f0-9]{64}\.json$/.test(value))) {
         try {
           const record = this.validate(JSON.parse(await fs.readFile(path.join(this.directory, name), 'utf8')), undefined, true)
           if (path.basename(this.file(record.submissionId)) !== name) throw new Error('执行提交恢复记录身份不匹配')
-          records.push(record); this.unavailable.delete(name)
+          records.push(record); this.rememberInput(record); this.unavailable.delete(name)
         } catch { this.unavailable.set(name, `一份历史提交记录无法读取，原文件保留：${name}`) }
       }
+      this.loaded = true
       return records.sort((a, b) => a.createdAt - b.createdAt || a.submissionId.localeCompare(b.submissionId)).map(clone)
     })
   }

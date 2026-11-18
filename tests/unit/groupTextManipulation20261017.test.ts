@@ -33,8 +33,7 @@ function fixture(): CourseProjectV10 {
 }
 const identity = [1, 0, 0, 1, 0, 0] as const
 
-// Owner 2026-10-24: ordinary clicks select the group; child manipulation requires entering its scope.
-it('after group entry, text hit drags and resizes only the child through Session, retaining the card, siblings, history and saved frame', async () => {
+it('directly drags and resizes grouped text through Session while retaining sibling geometry, history and the saved frame', async () => {
   const project = fixture(), host = await createCourseDocumentHost()
   await host.documents.createFrom!({ project, resources: { assets: {}, components: {} } })
   const kernel = createEditorStoreKernel({ bridge: host.bridge, commit() {} })
@@ -46,7 +45,6 @@ it('after group entry, text hit drags and resizes only the child through Session
     report: message => { throw new Error(message) },
   })
   try {
-    host.bridge.enterGroup(host.bridge.read().activeDocumentId!, 'card')
     controller.pointerDown({ x: 229.5, y: 294.25 }, identity)
     expect(host.bridge.read().selectedInstanceIds).toEqual(['text'])
     controller.pointerMove({ x: 260.5, y: 317.25, altKey: true }, identity)
@@ -54,7 +52,7 @@ it('after group entry, text hit drags and resizes only the child through Session
     await controller.pointerUp({ x: 260.5, y: 317.25, altKey: true }, identity)
     const dragged = kernel.readDocument()
     expect(dragged.instances.text.frame).toEqual({ width: 307, height: 39.5, transform: [1, 0, 0, 1, 55, 96.5] })
-    expect(dragged.instances.card).toEqual(project.instances.card)
+    expect(dragged.instances.card).toEqual({ ...project.instances.card, frame: { ...project.instances.card.frame, width: 362 } })
     expect(dragged.instances.background).toEqual(project.instances.background)
     expect(dragged.instances.note).toEqual(project.instances.note)
     expect(host.read().undoDepth).toBe(1)
@@ -64,7 +62,7 @@ it('after group entry, text hit drags and resizes only the child through Session
     const resized = kernel.readDocument()
     expect(resized.instances.text.frame).toEqual({ width: 367, height: 39.5, transform: [1, 0, 0, 1, 55, 96.5] })
     expect(resized.instances.text.data).toEqual(project.instances.text.data)
-    expect(resized.instances.card).toEqual(project.instances.card)
+    expect(resized.instances.card).toEqual({ ...project.instances.card, frame: { ...project.instances.card.frame, width: 422 } })
     expect(resized.instances.background).toEqual(project.instances.background)
     expect(resized.instances.note).toEqual(project.instances.note)
     expect(host.read().undoDepth).toBe(2)
@@ -77,12 +75,11 @@ it('after group entry, text hit drags and resizes only the child through Session
   } finally { host.dispose() }
 })
 
-it('card background still selects the group, explicit deep selection reaches its shape, and locked ancestry prevents the text gesture', async () => {
+it('selects the visible card background and preserves the text gesture lock inherited from the group', async () => {
   const project = fixture(), targets = freeSurfaceTargets(project, 'slide')
-  expect(hitFreeObject(targets, { x: 60, y: 210 })?.instanceId).toBe('card')
-  expect(hitFreeObject(targets, { x: 60, y: 210 }, true)?.instanceId).toBe('background')
-  expect(hitFreeObject(targets, { x: 229.5, y: 294.25 })?.instanceId).toBe('card')
-  expect(hitFreeObject(targets, { x: 229.5, y: 294.25 }, false, identity, 'card')?.instanceId).toBe('text')
+  expect(hitFreeObject(targets, { x: 60, y: 210 })?.instanceId).toBe('background')
+  expect(hitFreeObject(targets, { x: 229.5, y: 294.25 })?.instanceId).toBe('text')
+  expect(hitFreeObject(targets, { x: 229.5, y: 294.25 }, identity, 'card')?.instanceId).toBe('text')
   project.instances.card.locked = true
   const host = await createCourseDocumentHost()
   await host.documents.createFrom!({ project, resources: { assets: {}, components: {} } })

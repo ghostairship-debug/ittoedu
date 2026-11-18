@@ -3,6 +3,7 @@ import { componentIsLocked, containerChildIds, owningContainer, type ComponentCo
 import type { ComponentEdit } from '../../shared/contracts/component-platform/operations'
 import { frameCorners, IDENTITY_MATRIX, reparentFrame, translationMatrix, type AffineMatrix } from '../components/geometry'
 import { declaredTargets, interactionReferenceTargets } from '../components/library/references'
+import { equalComponentValue } from '../../shared/componentValue'
 
 export interface CourseGroupPlan { edits: ComponentEdit[]; selectedIds: string[] }
 export type CourseGroupIntent = 'group' | 'ungroup'
@@ -30,7 +31,7 @@ function assertUngroupReferences(project: CourseProjectV10, group: ComponentInst
   const effective = group.implementationOverride ?? project.definitions[group.definitionId]?.implementation
   if (effective?.kind !== 'builtin' || effective.key !== 'guoling.group' || !group.childIds?.length)
     throw new Error('所选对象不是可解除的普通组；组件内部边界保持不变')
-  if (nonEmpty(group.data) || nonEmpty(group.authoring?.records) || group.attachments?.length || nonEmpty(group.stateBindings) || group.flowPlacement || group.flowLayout || nonEmpty(group.visibility) || group.viewportPinned)
+  if (nonEmpty(group.data) || nonEmpty(group.authoring?.records) || group.attachments?.length || nonEmpty(group.stateBindings) || group.flowPlacement?.paragraphAnchor || group.flowLayout || nonEmpty(group.visibility) || group.viewportPinned)
     throw new Error('此组还承担作者数据、行为或Flow位置，请先处理这些关系')
   for (const item of Object.values(project.instances)) {
     if (item.id === group.id) continue
@@ -73,9 +74,13 @@ export function prepareCourseGroup(project: CourseProjectV10, requestedIds: read
   const appendPresentations=()=>{for(const [surfaceId,presentation] of presentations)edits.push({type:'surface.presentation.set',surfaceId,presentation})}
   if (intent === 'group') {
     if (ids.length < 2 || !owners.every(owner=>sameOwner(owner,first))) throw new Error('请选择同一父级中的至少两个自由对象')
+    const flowPlacement = project.instances[ids[0]!].flowPlacement
+    if (ids.some(id => !equalComponentValue(project.instances[id].flowPlacement, flowPlacement)) || flowPlacement?.paragraphAnchor)
+      throw new Error('请先将对象设为同一平面上的自由摆放，再进行组合')
     const siblings = containerChildIds(project,first), sorted = [...ids].sort((a,b)=>siblings.indexOf(a)-siblings.indexOf(b))
     const positions = sorted.map(id=>siblings.indexOf(id))
-    const intervening=siblings.slice(Math.min(...positions),Math.max(...positions)+1).filter(id=>!chosen.has(id))
+    const intervening=siblings.slice(Math.min(...positions),Math.max(...positions)+1).filter(id=>!chosen.has(id)
+      && (!flowPlacement || project.instances[id]?.flowPlacement?.space === flowPlacement.space && project.instances[id]?.flowPlacement?.plane === flowPlacement.plane))
     const bounds=(id:string)=>{const f=project.instances[id]?.frame;if(!f)return null;const p=frameCorners(f);return {left:Math.min(...p.map(v=>v.x)),right:Math.max(...p.map(v=>v.x)),top:Math.min(...p.map(v=>v.y)),bottom:Math.max(...p.map(v=>v.y))}}
     if(intervening.some(id=>{const a=bounds(id);return !a || sorted.some(target=>{const b=bounds(target)!;return a.left<b.right&&a.right>b.left&&a.top<b.bottom&&a.bottom>b.top})}))
       throw new Error('所选对象之间夹有相互遮挡的图层，请先调整图层顺序再组合，以保持原有绘制关系')
@@ -87,8 +92,12 @@ export function prepareCourseGroup(project: CourseProjectV10, requestedIds: read
     const definitionId=definition?.id ?? allocateId()
     const frame={width:Math.max(.001,Math.max(...xs)-x),height:Math.max(.001,Math.max(...ys)-y),transform:[...translationMatrix(x,y)] as [number,number,number,number,number,number]}
     if(!definition)edits.push({type:'definition.set',definition:{id:definitionId,title:'组合',role:'content',implementation:{kind:'builtin',key:'guoling.group'}}})
-    edits.push({type:'instance.insert',container:first,index:positions[0]!,instances:[{id:groupId,definitionId,data:{},frame,childIds:[]}],rootIds:[groupId]})
-    sorted.forEach((id,index)=>{const mapped=reparentFrame(project.instances[id]!.frame!,IDENTITY_MATRIX,frame.transform);edits.push({type:'instance.move',instanceId:id,container:{kind:'instance',instanceId:groupId},index,frame:{...mapped,transform:[...mapped.transform]}})})
+    edits.push({type:'instance.insert',container:first,index:positions[0]!,instances:[{id:groupId,definitionId,data:{},frame,childIds:[],...(flowPlacement ? { flowPlacement } : {})}],rootIds:[groupId]})
+    sorted.forEach((id,index)=>{
+      const mapped=reparentFrame(project.instances[id]!.frame!,IDENTITY_MATRIX,frame.transform)
+      if (flowPlacement) edits.push({ type:'instance.flowPlacement.set',instanceId:id,flowPlacement:null })
+      edits.push({type:'instance.move',instanceId:id,container:{kind:'instance',instanceId:groupId},index,frame:{...mapped,transform:[...mapped.transform]}})
+    })
     mapStateFrames(sorted,IDENTITY_MATRIX,frame.transform);appendPresentations()
     return {edits,selectedIds:[groupId]}
   }
@@ -103,6 +112,7 @@ export function prepareCourseGroup(project: CourseProjectV10, requestedIds: read
     if(decoration){
       if(decoration.definition)edits.push({type:'definition.set',definition:decoration.definition})
       decoration.instance.frame={...group.frame!,transform:[...group.frame!.transform]}
+      if (group.flowPlacement) decoration.instance.flowPlacement = group.flowPlacement
       edits.push({type:'instance.insert',container:owner,index,instances:[decoration.instance],rootIds:[decoration.instance.id]})
       backgroundIds.push(decoration.instance.id);selectedIds.push(decoration.instance.id)
     }
@@ -116,6 +126,7 @@ export function prepareCourseGroup(project: CourseProjectV10, requestedIds: read
         throw new Error('该组字体简写与子对象排印存在组合关系，请先落实字体字段：'+id)
       const mapped=reparentFrame(child.frame!,group.frame!.transform,IDENTITY_MATRIX)
       edits.push({type:'instance.move',instanceId:id,container:owner,index:index+backgroundIds.length+offset,frame:{...mapped,transform:[...mapped.transform]}})
+      if (group.flowPlacement) edits.push({ type:'instance.flowPlacement.set',instanceId:id,flowPlacement:group.flowPlacement })
       for(const [name,value] of Object.entries(inheritedStyle)) {
         const own=Object.entries(child.style ?? {}).find(([k])=>cssName(k)===name)?.[1]
         if(own===undefined || own==='inherit' || own==='unset')edits.push({type:'style.set',instanceId:id,path:[name],value})

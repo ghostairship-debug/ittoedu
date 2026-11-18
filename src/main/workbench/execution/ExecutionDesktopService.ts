@@ -14,7 +14,7 @@ import type { ExecutionEvent, ExecutionEventInput } from '../../../shared/workbe
 import type { EditEvent } from '../../../shared/workbench/editSession'
 import type { ModelChatMessage, ModelSelection } from '../../../shared/workbench/modelProvider'
 import type { InputContext } from '../../../shared/workbench/attachments'
-import { type ExecutionRunRecord, type ExecutionStart } from '../../../shared/workbench/execution'
+import { parseExecutionCommand, type ExecutionRunRecord, type ExecutionStart } from '../../../shared/workbench/execution'
 import { conversationHistoryIndex } from './ConversationHistoryIndex'
 import { PayloadCompiler } from '../../../core/execution/PayloadCompiler'
 import { AttachmentError, AttachmentService, type AttachmentLiveConversation } from '../attachments/AttachmentService'
@@ -26,7 +26,7 @@ import { VisualAnalysisService } from './VisualAnalysisService'
 import { ExecutionRunStore } from './ExecutionRunStore'
 import { captureMainTiming, ExecutionEventStore, type ExecutionTimingMark, type ExecutionTimingStage } from './ExecutionEventStore'
 import { ExecutionDelegationProjection } from './ExecutionDelegationProjection'
-import { ExecutionSubmissionStore, type StoredExecutionSubmission } from './ExecutionSubmissionStore'
+import { ExecutionSubmissionStore, referencesOfficeDraft, type StoredExecutionSubmission } from './ExecutionSubmissionStore'
 import { EditSessionService } from './EditSessionService'
 import { OpenAIChatProvider } from '../providers/OpenAIChatProvider'
 import { ChatGPTResponsesProvider, OpenAIResponsesProvider } from '../providers/ChatGPTResponsesProvider'
@@ -38,7 +38,7 @@ import { executionInputError } from './executionInputErrors'
 import { ExecutionChangeReviewService } from '../review/ExecutionChangeReviewService'
 import type { HostArtifactDeliveryService } from './HostArtifactDeliveryService'
 import { forkDraftFromCheckpoint, indexUserCheckpoint } from './CheckpointForkService'
-import { executionFinalReply, fileCreated } from './executionOutcome'
+import { executionFinalReply } from './executionOutcome'
 import { terminalModelFailure } from './executionOutcome'
 import { continueDocumentTargets } from './continuationTargets'
 import { ElementChangeTracker } from './ElementChangeTracker'
@@ -51,7 +51,6 @@ import { snapshotSelectedLessonMaterials } from './MaterialReadTools'
 import type { DelegationJobService, DelegationJobSnapshot } from '../delegation/DelegationJobService'
 import type { ExecutionDelegationChildIdentity, ExecutionDelegationChildView } from '../../../shared/workbench/delegation'
 import { emptyExecutionProjection } from '../../../shared/workbench/executionEvents'
-import { modelToolResult } from '../../../core/tools/modelToolResult'
 import { taskTargetDeclaration } from '../../../shared/workbench/taskTargetContext'
 import { componentFrameSchema } from '../../../shared/contracts/component-platform'
 import { freezeSpeechSelection } from '../speechSelection'
@@ -132,6 +131,7 @@ export class ExecutionDesktopService {
   readonly changeReview: ExecutionChangeReviewService
   readonly artifacts: HostArtifactDeliveryService
   private readonly queues = new Map<string, Promise<unknown>>()
+  private readonly submitting = new Set<ExecutionSendInput>()
   private readonly timelineViews = new Map<string, Map<string, TimelineView>>()
   private readonly acpControllers = new Map<string, Promise<AcpExecutionController>>()
   private acpSink?: (event: AcpSnapshotEvent) => void
@@ -140,6 +140,7 @@ export class ExecutionDesktopService {
   private readonly elementChanges = new Map<string, ElementChangeTracker>()
   private eventSink?: (event: ExecutionEvent) => void
   private readonly delegationProjection: ExecutionDelegationProjection
+  private unsubscribeChildJobs?: () => void
   private editSink?: (event: EditEvent) => void
   private externalRevoker?: (input: { workspaceId: string; conversationId: string; portIds: string[] }) => Promise<void>
   private imageRetention?: {
@@ -155,8 +156,12 @@ export class ExecutionDesktopService {
     this.runs = new ExecutionRunStore(path.join(options.directory, 'runs'))
     this.events = new ExecutionEventStore({ directory: path.join(options.directory, 'events') })
     this.delegationProjection = new ExecutionDelegationProjection({ readRun: runId => this.engine.read(runId),
+      jobAnchor: (runId, operationId) => this.engine.delegationTimelineAnchor(runId, operationId),
+      readJob: async (runId, jobId) => (await this.delegationOwner()).status(runId, jobId),
+      publishedJob: async jobId => (await this.delegationOwner()).publishedChildJob(jobId),
+      viewJob: job => this.delegationView(job),
       append: event => this.events.append(event), onError: error => {
-        void diagnosticLog.append({ source: 'main', message: '子任务等待事项显示失败', details: {
+        void diagnosticLog.append({ source: 'main', message: '子任务时间线更新失败', details: {
           error: error instanceof Error ? error.message : String(error),
         } })
       } })
@@ -170,6 +175,7 @@ export class ExecutionDesktopService {
       this.eventSink?.(event)
     })
     this.submissions = new ExecutionSubmissionStore(path.join(options.directory, 'submissions'))
+    options.documents.setTaskReferenceReader(documentId => this.hasDocumentTaskReferences(documentId))
     this.edits = new EditSessionService(options.documents.registry, options.documents.tools)
     this.changeReview = new ExecutionChangeReviewService(options.documents, path.join(options.directory, 'change-review'))
     this.artifacts = options.documents.artifactDeliveries
@@ -207,7 +213,7 @@ export class ExecutionDesktopService {
       edits: this.edits, provider, serializePayload, initialCompiler: new PayloadCompiler({ attachments: this.attachments, serializePayload }),
       files: options.documents.agentFiles, materials: this.attachments, visualAnalysis, changeReview: this.changeReview,
       artifacts: this.artifacts,
-      collaborationPeers: async runId => (await import('../workbenchToolServices.js')).workbenchDelegationService().collaborationPeers(runId),
+      collaborationPeers: async runId => (await this.delegationOwner()).collaborationPeers(runId),
       readImageTiming: async jobId => (await import('../workbenchToolServices.js')).workbenchImageService().readTiming(jobId),
       approveBrowserAction: async input => (await import('../workbenchToolServices.js')).approveWorkbenchBrowserAction(input),
       authorizeBrowserActionFromTask: async input => (await import('../workbenchToolServices.js')).authorizeWorkbenchBrowserActionFromTask(input),
@@ -224,6 +230,9 @@ export class ExecutionDesktopService {
     this.edits.subscribe(event => this.editSink?.(event))
   }
   setSinks(events?: (event: ExecutionEvent) => void, edits?: (event: EditEvent) => void, acp?: (event: AcpSnapshotEvent) => void) { this.eventSink = events; this.editSink = edits; this.acpSink = acp }
+  private bindChildJobs(owner: DelegationJobService): void {
+    if (!this.unsubscribeChildJobs) this.unsubscribeChildJobs = owner.subscribeChildren?.(job => this.delegationProjection.enqueueJob(job))
+  }
   async releaseTimelineClient(clientId: string): Promise<void> {
     const views = this.timelineViews.get(clientId)
     this.timelineViews.delete(clientId)
@@ -279,6 +288,7 @@ export class ExecutionDesktopService {
     const stopping = Promise.all([this.engine.shutdown(), ...[...this.acpControllers.values()].map(async controller => (await controller).dispose())])
     this.shutdownPromise = (async () => {
       await Promise.all([this.initialization, this.recoveryAndRebindPromise, stopping])
+      this.unsubscribeChildJobs?.()
       // run.end can enqueue its final conversation write while another queue is draining.
       do {
         while (this.queues.size) await Promise.allSettled([...this.queues.values()])
@@ -514,22 +524,27 @@ export class ExecutionDesktopService {
     return record
   }
   private async delegationOwner(): Promise<DelegationJobService> {
-    return this.options.delegation ?? (await import('../workbenchToolServices.js')).workbenchDelegationService()
+    const owner = this.options.delegation ?? (await import('../workbenchToolServices.js')).workbenchDelegationService()
+    if (!this.closing) this.bindChildJobs(owner)
+    return owner
   }
   private delegationView(job: DelegationJobSnapshot): ExecutionDelegationChildView {
     const target = taskTargetDeclaration(job.targetContext) ?? job.target
     const context = job.targetContext !== null && typeof job.targetContext === 'object'
       ? job.targetContext as { frame?: unknown; regionStatus?: unknown } : undefined
     const frame = context?.regionStatus === 'current-object' ? componentFrameSchema.safeParse(context.frame) : undefined
+    const readOnly = job.executionKind === 'readonly'
     return { parentRunId: job.runId, jobId: job.jobId, ...(job.childRunId ? { childRunId: job.childRunId } : {}),
-      goal: job.goal ?? '原生子任务', status: job.status, terminal: job.terminal, stopped: job.stopped,
+      ...(readOnly ? { executionKind: 'readonly' as const } : {}),
+      goal: job.goal ?? (readOnly ? '只读分析' : '原生子任务'), status: job.status, terminal: job.terminal, stopped: job.stopped, updatedAt: job.updatedAt,
       ...(target ? { target } : {}), ...(frame?.success ? { frame: frame.data } : {}),
-      ...(job.targetContext !== undefined ? { targetContext: job.targetContext } : {}),
+      ...(job.delivery ? { delivery: job.delivery } : {}), ...(job.resumedFrom ? { resumedFrom: job.resumedFrom } : {}),
+      ...(job.documentDelivery ? { documentDelivery: { documentId: job.documentDelivery.documentId, status: job.documentDelivery.status } } : {}),
       ...(job.role ? { role: job.role } : {}), ...(job.reason ? { reason: job.reason } : {}),
-      ...(job.summary ? { summary: job.summary } : {}), artifacts: job.artifacts.map(({ name, byteLength }) => ({ name, byteLength })) }
+      artifacts: job.artifacts.map(({ name, byteLength }) => ({ name, byteLength })) }
   }
   /** Walking host-owned lineage grants inspection/control of this tree, never document authority. */
-  private async delegationSource(input: ExecutionDelegationChildIdentity) {
+  private async delegationSource(input: ExecutionDelegationChildIdentity, nativeOnly = false) {
     const conversation = await this.required(input.workspaceId, input.conversationId)
     const visited = new Set<string>()
     let parentId = input.parentRunId
@@ -543,28 +558,12 @@ export class ExecutionDesktopService {
     const parent = await this.engine.read(input.parentRunId)
     if (!parent) throw refused('父任务记录不存在')
     const owner = await this.delegationOwner(), job = await owner.status(input.parentRunId, input.jobId)
-    if (job.executionKind !== 'native') throw refused('该作业不是原生子任务')
+    if (job.executionKind !== 'native' && (nativeOnly || job.executionKind !== 'readonly'))
+      throw refused(nativeOnly ? '该作业不支持补充消息或续接' : '该作业不是可查看的子任务')
     const child = job.childRunId ? await this.engine.read(job.childRunId) : null
     if (child && (child.delegatedBy?.runId !== input.parentRunId || child.delegatedBy.jobId !== input.jobId))
       throw refused('子任务运行关系与作业回执不一致')
     return { owner, job, child, parent }
-  }
-  private async delegationChildren(input: { workspaceId: string; conversationId: string }): Promise<ExecutionDelegationChildView[]> {
-    const conversation = await this.required(input.workspaceId, input.conversationId), owner = await this.delegationOwner()
-    const visited = new Set<string>(), result: ExecutionDelegationChildView[] = []
-    let parents = [...conversation.runIndex.builtinRunIds]
-    while (parents.length) {
-      parents = parents.filter(runId => !visited.has(runId))
-      for (const runId of parents) visited.add(runId)
-      const jobs = await Promise.all((await owner.listNative(parents)).map(async job => {
-        const child = job.childRunId ? await this.engine.read(job.childRunId) : null
-        return child && !['queued', 'running', 'stopping'].includes(child.status) && !job.terminal
-          ? owner.settleNativeChild(job.runId, job.jobId) : job
-      }))
-      result.push(...jobs.map(job => this.delegationView(job)))
-      parents = jobs.flatMap(job => job.childRunId ? [job.childRunId] : [])
-    }
-    return result
   }
   private async changeReviewSource(input: { workspaceId: string; conversationId: string; runId: string }): Promise<{ run: ExecutionRunRecord; workspaceRoot: string }> {
     const run = await this.engine.read(input.runId)
@@ -627,6 +626,7 @@ export class ExecutionDesktopService {
     return createHash('sha256').update(JSON.stringify({ workspaceId: input.workspaceId, conversationId: input.conversationId,
       text: input.text, advancementMode: input.advancementMode ?? null, documents: input.documents, attachments: input.attachments ?? [], mode: input.mode ?? 'queue',
       retryOfRunId: input.retryOfRunId ?? null, permission: input.permission ?? DEFAULT_PERMISSION_MODE,
+      ...(input.orchestration ? { orchestration: input.orchestration } : {}),
       ...(input.contentOutput ? { contentOutput: input.contentOutput } : {}),
       ...(input.materials ? { materials: input.materials } : {}),
       ...(input.fileContext ? { fileContext: input.fileContext } : {}),
@@ -673,6 +673,7 @@ export class ExecutionDesktopService {
 
   private async prepareSubmission(input: ExecutionSendInput, current: ConversationRecord, digest: string,
     frozenContext?: InputContext['context']): Promise<StoredExecutionSubmission> {
+    const instruction = input.orchestration === 'workflow' ? parseExecutionCommand(input.text).instruction : input.text
     const attachments = [...input.attachments ?? []]
     // Main owns the permission level: read-only tasks receive no writable scope whatever the renderer sent.
     const permission = input.permission ?? DEFAULT_PERMISSION_MODE
@@ -804,13 +805,15 @@ export class ExecutionDesktopService {
     const now = Date.now(), attachmentIds = [...new Set(attachments.map(reference => reference.attachmentId))]
     return { schemaVersion: 1, submissionId: input.submissionId, workspaceId: input.workspaceId, conversationId: input.conversationId,
       state: 'queued', mode: input.mode ?? 'queue', text: input.text, advancementMode: input.advancementMode, documents: structuredClone(input.documents), attachments: structuredClone(attachments), permission,
+      ...(input.orchestration ? { orchestration: input.orchestration } : {}),
       ...(input.contentOutput ? { contentOutput: structuredClone(input.contentOutput) } : {}),
       ...(input.materials ? { materials: structuredClone(input.materials) } : {}),
       ...(input.fileContext ? { fileContext: structuredClone(input.fileContext) } : {}),
       ...(input.webAuthorization ? { webAuthorization: structuredClone(input.webAuthorization) } : {}),
       model: { provider: selection.connection.provider, model: selection.model, accountId: selection.connection.accountId, billing: selection.connection.billing.kind },
       createdAt: now, updatedAt: now, digest, attachmentIds,
-      start: { conversationId: current.conversationId, taskId: input.submissionId, instruction: input.text, advancementMode: input.advancementMode, selection, documents,
+      start: { conversationId: current.conversationId, taskId: input.submissionId, instruction, advancementMode: input.advancementMode, selection, documents,
+        ...(input.orchestration ? { orchestration: input.orchestration, originalInstruction: input.text } : {}),
         nativeConcurrencyLimit, speechSelection,
         ...(compressionSelection ? { compressionSelection } : {}), ...(compressionUnavailableReason ? { compressionUnavailableReason } : {}),
         ...(contentOutput ? { contentOutput: structuredClone(contentOutput) } : {}),
@@ -821,7 +824,7 @@ export class ExecutionDesktopService {
         permission, workspaceRoot: space.rootPath, boundReadPaths: [...new Set(boundReadPaths)],
         ...(input.disclosedSettings ? { disclosedSettings: input.disclosedSettings } : {}),
         selectionSource: { role: selection.role as 'conversation' | 'vision', reason: selectionReason, profileRevision: selection.profileRevision },
-        inputContext: { id: `${input.submissionId}:input`, capturedAt: now, instruction: input.text, attachments,
+        inputContext: { id: `${input.submissionId}:input`, capturedAt: now, instruction, attachments,
           context } } }
   }
   private async acceptSubmission(record: StoredExecutionSubmission, current: ConversationRecord): Promise<StoredExecutionSubmission> {
@@ -969,6 +972,8 @@ export class ExecutionDesktopService {
       await this.engine.settleDocumentBindings()
     }
     const existing = await this.submissions.read(input.submissionId)
+    // Confirmation uses the already accepted intent, including historical ordinary messages.
+    if (existing?.orchestration && input.orchestration === undefined) input = { ...input, orchestration: existing.orchestration }
     let digest = this.digest(existing && input.permission === undefined
       ? { ...input, permission: recordedPermissionMode(existing.permission) } : input)
     if (existing) {
@@ -988,6 +993,7 @@ export class ExecutionDesktopService {
         || source.conversationId !== input.conversationId || !['failed', 'partial', 'interrupted'].includes(previous.status))
         throw refused('原任务尚不可继续，请先核对运行状态')
       if (input.text !== source.text || JSON.stringify(input.documents) !== JSON.stringify(source.documents)
+        || input.orchestration !== undefined && input.orchestration !== source.orchestration
         || JSON.stringify(input.contentOutput ?? null) !== JSON.stringify(source.contentOutput ?? null)
         || JSON.stringify(input.materials ?? null) !== JSON.stringify(source.start.materials ?? null)
         || JSON.stringify(input.fileContext ?? null) !== JSON.stringify(source.start.fileContext ?? null)
@@ -995,11 +1001,21 @@ export class ExecutionDesktopService {
         || JSON.stringify(input.attachments ?? []) !== JSON.stringify(source.attachments)
         || (input.permission ?? recordedPermissionMode(source.permission)) !== recordedPermissionMode(source.permission))
         throw refused('继续运行必须使用原任务冻结的文字、目标和附件')
-      input = { ...input, permission: recordedPermissionMode(source.permission) }
+      input = { ...input, permission: recordedPermissionMode(source.permission), orchestration: source.orchestration }
       digest = this.digest(input)
       const child = (await this.submissions.list()).find(record => record.retryOfRunId === previous!.runId
         && (record.state !== 'failed' || Boolean(record.runId)))
       if (child) return this.submissionResult(child)
+    } else {
+      const command = parseExecutionCommand(input.text)
+      if (input.orchestration !== undefined && input.orchestration !== command.orchestration)
+        throw refused('Workflow 意图与原始命令不一致，请保留 /workflow 前缀后重新发送。')
+      if (command.orchestration) {
+        if (!command.instruction) throw refused('请在 /workflow 后填写任务目标。')
+        if (input.mode === 'adjust') throw refused('/workflow 用于新任务；请使用“加入队列”提交，当前草稿已保留。')
+        input = { ...input, orchestration: command.orchestration }
+        digest = this.digest(input)
+      }
     }
     const current = await this.required(input.workspaceId, input.conversationId)
     if (current.revision !== input.expectedRevision) throw executionInputError('conversation-draft-changed')
@@ -1089,7 +1105,8 @@ export class ExecutionDesktopService {
         accountId: original.input.selection.connection.accountId, billing: original.input.selection.connection.billing.kind },
       ...(original.input.contentOutput ? { contentOutput: structuredClone(original.input.contentOutput) } : {}),
       ...(original.input.fileContext ? { fileContext: structuredClone(original.input.fileContext) } : {}),
-      start: { ...structuredClone(original.input), taskId: input.submissionId, instruction: input.text } }
+      start: { ...structuredClone(original.input), taskId: input.submissionId, instruction: input.text,
+        orchestration: undefined, originalInstruction: undefined } }
     record = (await this.submissions.create(record)).record
     try {
       record = await this.acceptSubmission(record, current)
@@ -1148,58 +1165,47 @@ export class ExecutionDesktopService {
     }
     await this.startNext(run.input.conversationId, run)
   }
-  private runWritesDocument(run: ExecutionRunRecord, documentId: string): boolean {
-    if (run.input.documents.some(document => document.documentId === documentId && document.writable.length > 0)) return true
-    // Only host-returned file receipts count; model parameters never confer write authority.
-    return run.tools.some(tool => {
-      if (tool.state !== 'returned') return false
-      if (tool.result?.kind === 'document-operation') return tool.result.result.documentId === documentId
-      if (tool.call.name !== 'file.open' && !fileCreated(tool.call.name, tool.result)) return false
-      const data = tool.result?.kind === 'read' && tool.result.data && typeof tool.result.data === 'object'
-        ? tool.result.data as { documentId?: unknown; writable?: unknown } : null
-      return data?.documentId === documentId && data.writable === true
-    })
+  hasDocumentTaskReferences(documentId: string): boolean {
+    return [...this.submitting].some(input => input.documents.some(document => document.documentId === documentId))
+      || this.submissions.referencesDocument(documentId) || this.engine.preparingDocumentReference(documentId)
+      || this.options.documents.tools.hasDocumentRunReference(documentId)
+  }
+  hasOfficeDraftTaskReferences(filename: string): boolean {
+    return [...this.submitting].some(input => referencesOfficeDraft(input, filename))
+      || this.submissions.referencesOfficeDraft(filename) || this.options.documents.agentFiles.hasOfficeDraftReference(filename)
   }
   async writableTasksForDocument(documentId: string): Promise<{ runIds: string[]; submissionIds: string[] }> {
-    // A close query reads existing durable and live ownership only. Unrelated
-    // history recovery must not delay it; actual stop/submit paths still await recovery.
     const submissions = await this.submissions.list()
     const submissionIds = submissions.filter(record => ['queued', 'starting'].includes(record.state)
       && record.documents.some(document => document.documentId === documentId && document.writable.length > 0)).map(record => record.submissionId)
     const runIds = new Set(this.options.documents.tools.writableRunIdsForDocument(documentId))
-    for (const stored of await this.runs.list()) {
-      const run = await this.engine.read(stored.runId) ?? stored
-      if (['queued', 'running', 'stopping'].includes(run.status) && this.runWritesDocument(run, documentId)) runIds.add(run.runId)
-    }
+    for (const run of this.engine.activeDocumentWriters(new Set([documentId]), runIds)) runIds.add(run.runId)
     return { runIds: [...runIds], submissionIds }
   }
-  async stopTasksForDocument(documentId: string): Promise<{ runIds: string[]; submissionIds: string[] }> {
-    await this.awaitRecoveryAndRebind()
-    const records = await this.submissions.list(), runs = await this.runs.list()
-    const activeIds = this.options.documents.tools.writableRunIdsForDocument(documentId)
-    for (const runId of activeIds) if (!runs.some(run => run.runId === runId)) {
-      const run = await this.engine.read(runId)
-      if (run) runs.push(run)
-    }
-    const conversationIds = [...new Set([
-      ...records.filter(record => record.documents.some(document => document.documentId === documentId && document.writable.length > 0)).map(record => record.conversationId),
-      ...runs.filter(run => activeIds.includes(run.runId) || this.runWritesDocument(run, documentId)).map(run => run.input.conversationId),
-    ])]
+  stopTasksForDocument(documentId: string): Promise<{ runIds: string[]; submissionIds: string[] }> {
+    return this.stopTasksForDocuments([documentId])
+  }
+  async stopTasksForDocuments(documentIds: readonly string[]): Promise<{ runIds: string[]; submissionIds: string[] }> {
     const cancelled: string[] = [], stopped: string[] = []
+    if (!documentIds.length) return { runIds: stopped, submissionIds: cancelled }
+    const ids = new Set(documentIds)
+    const activeWriters = () => this.engine.activeDocumentWriters(ids,
+      new Set([...ids].flatMap(id => this.options.documents.tools.writableRunIdsForDocument(id))))
+    const pending = (await this.submissions.list()).filter(record => ['queued', 'starting'].includes(record.state)
+      && record.documents.some(document => ids.has(document.documentId) && document.writable.length > 0))
+    const conversationIds = new Set([...pending, ...activeWriters()].map(record => record.conversationId))
     for (const conversationId of conversationIds) await this.serial(conversationId, async () => {
-      for (const record of await this.submissions.list()) if (record.conversationId === conversationId && record.state === 'queued'
-        && record.documents.some(document => document.documentId === documentId && document.writable.length > 0)) {
-        await this.submissions.update(record.submissionId, { state: 'cancelled', updatedAt: Date.now(),
+      for (const pendingRecord of pending.filter(record => record.conversationId === conversationId)) {
+        const current = await this.submissions.read(pendingRecord.submissionId)
+        if (current?.state !== 'queued') continue
+        await this.submissions.update(current.submissionId, { state: 'cancelled', updatedAt: Date.now(),
           failure: { code: 'document-close-cancelled', message: '已取消：关联文档正在关闭。' } })
-        cancelled.push(record.submissionId)
+        cancelled.push(current.submissionId)
       }
-      const granted = new Set(this.options.documents.tools.writableRunIdsForDocument(documentId))
-      for (const stored of await this.runs.list()) {
-        const live = await this.engine.read(stored.runId) ?? stored
-        if (live.input.conversationId !== conversationId || !['queued', 'running', 'stopping'].includes(live.status)) continue
-        if (!granted.has(live.runId) && !this.runWritesDocument(live, documentId)) continue
-        await this.engine.stop(live.runId)
-        stopped.push(live.runId)
+      for (const run of activeWriters()) {
+        if (run.conversationId !== conversationId) continue
+        await this.engine.stop(run.runId)
+        stopped.push(run.runId)
       }
     })
     return { runIds: stopped, submissionIds: cancelled }
@@ -1291,10 +1297,12 @@ export class ExecutionDesktopService {
   }
   async operate(raw: unknown, timelineClient?: { id: string; isCurrent(): boolean }): Promise<unknown> {
     const received = captureMainTiming()
+    let submitting: ExecutionSendInput | undefined
     try {
       if (this.closing) throw refused('应用正在关闭；当前输入与已应用修改已保留')
-      await this.ready()
       const input = executionDesktopRequestSchema.parse(raw)
+      if (input.type === 'send') { submitting = input; this.submitting.add(input) }
+      await this.ready()
       // Cold-start ready may return while background recovery is still walking the run history. The fast
       // bootstrap cases below do not consult recovered state and may proceed; every other operation awaits
       // recovery so it observes the same durable truth as before the async split.
@@ -1306,6 +1314,8 @@ export class ExecutionDesktopService {
           catch (error) { throw refused(error instanceof Error ? error.message : 'ACP 操作未完成') }
         }
         case 'acp-send': {
+          if (parseExecutionCommand(input.text).orchestration)
+            throw refused('/workflow 需要果铃内置入口；请切回果铃内置后发送，当前草稿已保留。')
           try { return await (await this.acpController(input)).send(input) }
           catch (error) { throw refused(error instanceof Error ? error.message : '原生 Agent 消息未发送') }
         }
@@ -1388,8 +1398,10 @@ export class ExecutionDesktopService {
           const record = await this.submissions.read(input.submissionId)
           if (!record || record.workspaceId !== input.workspaceId || record.conversationId !== input.conversationId) throw refused('排队消息不存在')
           if (record.state !== 'queued') throw refused('只有尚未启动的排队消息可以删除')
-          return this.publicSubmission(await this.submissions.update(record.submissionId, { state: 'cancelled', updatedAt: Date.now(),
-            failure: { code: 'cancelled-by-user', message: '已从队列移除。' } }))
+          const cancelled = await this.submissions.update(record.submissionId, { state: 'cancelled', updatedAt: Date.now(),
+            failure: { code: 'cancelled-by-user', message: '已从队列移除。' } })
+          for (const { documentId } of cancelled.start.documents) this.options.documents.reapDetachedTab(documentId)
+          return this.publicSubmission(cancelled)
         })
         case 'pause-queue': return await this.serial(input.conversationId, async () => {
           await this.required(input.workspaceId, input.conversationId)
@@ -1433,15 +1445,13 @@ export class ExecutionDesktopService {
           }
         }
         case 'run': return await this.engine.read(input.runId)
-        case 'delegation-children': return await this.delegationChildren(input)
         case 'delegation-child': {
           const { owner, job, child } = await this.delegationSource(input)
           // Engine's terminal event precedes candidate sealing. Read the same owner settlement before showing controls.
           const settled = child && !['queued', 'running', 'stopping'].includes(child.status) && !job.terminal
             ? await owner.settleNativeChild(input.parentRunId, input.jobId) : job
           const projection = child ? await this.events.snapshot(child.input.conversationId) : emptyExecutionProjection('pending-child')
-          return { view: this.delegationView(settled), run: child ? { ...child, requests: [],
-            tools: child.tools.map(tool => ({ ...tool, ...(tool.result ? { result: modelToolResult(tool.call.name, tool.result) } : {}) })) } : null,
+          return { view: this.delegationView(settled), run: child ? { status: child.status, steering: child.steering } : null,
           projection: { ...projection, items: projection.items.filter(item => item.type !== 'usage') } }
         }
         case 'delegation-artifact': {
@@ -1456,11 +1466,11 @@ export class ExecutionDesktopService {
           return this.delegationView(await owner.cancel(input.parentRunId, input.jobId))
         }
         case 'delegation-message': {
-          const { owner } = await this.delegationSource(input)
+          const { owner } = await this.delegationSource(input, true)
           return this.delegationView(await owner.messageFromUser(input.parentRunId, input.jobId, input.submissionId, input.text))
         }
         case 'delegation-resume': {
-          const { owner, parent, job } = await this.delegationSource(input)
+          const { owner, parent, job } = await this.delegationSource(input, true)
           const permission = recordedPermissionMode(parent.input.permission)
           if (permission !== 'workspace' && permission !== 'full') throw refused('原任务未授权独立候选写入')
           const formalPage = job.delivery === 'document'
@@ -1530,6 +1540,11 @@ export class ExecutionDesktopService {
     } catch (error) {
       // Each branch above awaits its result (most settle later in a serial queue), so every failure reaches this mapping.
       throw operationFailure(error, raw && typeof raw === 'object' ? (raw as { type?: unknown }).type : undefined)
+    } finally {
+      if (submitting) {
+        this.submitting.delete(submitting)
+        for (const { documentId } of submitting.documents) this.options.documents.reapDetachedTab(documentId)
+      }
     }
   }
 }

@@ -58,7 +58,7 @@ describe('courseware skill contracts: staged project authoring and external impo
       .toMatchObject({ status: 'read', content: await read('.agents/skills/office-content/SKILL.md'), truncated: false })
     for (const old of ['courseware-session', 'course-design', 'course-build', 'qa-repair', 'style-remix', 'pro-editing', 'visual-craft', 'interaction-craft']) expect(resources).not.toContain(`skills/${old}/SKILL.md`)
   })
-  it('discovers a shared guide and reads every method link without crossing a Skill root', async () => {
+  it('discovers a shared guide and resolves registered method links inside the bundle', async () => {
     const bundle = JSON.parse(await read('src/shared/generated/bundledSkills.json'))
     const service = new BundledSkillService(bundle)
     expect((await service.catalog()).map(skill => skill.name)).toContain('workbench-usage')
@@ -79,8 +79,9 @@ describe('courseware skill contracts: staged project authoring and external impo
     const edit = await service.read({ skill: 'edit-content', path: 'SKILL.md', offset: 0, limit: 64_000 })
     if (edit.status !== 'read') throw new Error('Unreadable editing method')
     expect(edit.content).not.toContain('../orchestrate-courseware/')
-    // Sharing a separate source does not relax the existing root boundary.
     expect(await service.read({ skill: 'edit-content', path: '../workbench-usage/SKILL.md', offset: 0, limit: 100 }))
+      .toMatchObject({ status: 'read', skill: 'workbench-usage', path: 'SKILL.md' })
+    expect(await service.read({ skill: 'edit-content', path: '../workbench-usage/../../package.json', offset: 0, limit: 100 }))
       .toMatchObject({ status: 'unknown-path' })
   })
   it.skipIf(process.platform !== 'win32')('installs actual sources into an isolated destination and discovers the same shared files through scoped reads', async () => {

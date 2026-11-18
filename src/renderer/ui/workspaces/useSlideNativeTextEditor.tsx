@@ -1,6 +1,6 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { TextRangeProjection } from '../../../shared/document/textInteraction'
-import type { ComponentAuthorField, ComponentAuthorSpot, CourseProjectV10 } from '../../../shared/contracts/component-platform'
+import type { ComponentAuthorField, ComponentAuthorSpot, ComponentFrame, CourseProjectV10 } from '../../../shared/contracts/component-platform'
 import { componentIsLocked } from '../../../shared/contracts/component-platform/project'
 import type { GeometryPoint } from '../../../core/components/geometry'
 import { frameToSpaceMatrix, invertMatrix, transformPoint } from '../../../core/components/geometry'
@@ -20,8 +20,10 @@ import { authorFieldIdentity, type CourseInteractionSelection } from '../../docu
 import { authorFieldRichContent } from '../../authoring/professionalContentFields'
 import { authorSpotValue } from '../../../core/components/authoring/componentAuthorEdits'
 import { elementTextFontRequests, prepareTextFonts } from '../../../shared/fonts/ensureBundledFonts'
+import { readAuthorTextStyle } from '../../../shared/authorTextPresentation'
+import { hideNativeInputGlyphs } from './nativeInputPresentation'
 
-interface Field { instanceId: string; kind: 'table-cell' | 'title' | 'category' | 'series'; childId: string; bounds: CanvasPlainTextBounds; selectionIdentity?: string }
+interface Field { instanceId: string; kind: 'table-cell' | 'title' | 'category' | 'series'; childId: string; bounds: CanvasPlainTextBounds; selectionIdentity?: string; frame?: ComponentFrame; textStyle?: ComponentAuthorSpot['textStyle'] }
 interface Ports {
   project: CourseProjectV10
   readProject?(): CourseProjectV10
@@ -75,7 +77,7 @@ function fieldAuthorSpot(project: CourseProjectV10, field: Field): ComponentAuth
     : `native:chart-${field.kind}:${field.childId}`
   return { id: `native-field:${field.instanceId}:${field.kind}:${field.childId}`, instanceId: field.instanceId,
     mountGeneration: 0, kind: 'text', authorKey, dataPath: path, initialValue: structuredClone(authorSpotValue(instance.data, path) ?? null),
-    localBounds: { width: bounds.width, height: bounds.height, transform: [1, 0, 0, 1, bounds.x, bounds.y] } }
+    localBounds: field.frame ?? { width: bounds.width, height: bounds.height, transform: [1, 0, 0, 1, bounds.x, bounds.y] }, textStyle: field.textStyle }
 }
 /** Uses the same rich text/IME owner and logical cell editor as the mature workspace. */
 export function useSlideNativeTextEditor(ports: Ports, contextKey: string) {
@@ -86,6 +88,38 @@ export function useSlideNativeTextEditor(ports: Ports, contextKey: string) {
   const [toolbarHost, setToolbarHost] = useState<HTMLDivElement | null>(null)
   const [toolbarPlace, setToolbarPlace] = useState<{ anchor: QuickBarRect; bounds: QuickBarBounds } | null>(null)
   const editorRoot = useRef<HTMLDivElement>(null)
+  const [nativeRoot, setNativeRoot] = useState<HTMLDivElement | null>(null)
+  const nativePresentation = useRef<{ draft: SlideContentEdit | null; field: Field | null }>({ draft: null, field: null })
+  const nativeGlyphRelease = useRef<(() => void) | null>(null)
+  const nativeInputOwner = useRef<{ instanceId: string; documentId: string; epoch: string } | null>(null)
+  const syncNativeGlyphs = useCallback(() => {
+    nativeGlyphRelease.current?.(); nativeGlyphRelease.current = null
+    const { draft, field } = nativePresentation.current, host = latest.current.host()
+    if (!editorRoot.current || !host || !draft || !field) return
+    nativeGlyphRelease.current = hideNativeInputGlyphs(host, () => {
+      if (field.kind === 'table-cell') {
+        const cells = [...host.querySelectorAll<HTMLElement | SVGElement>('[data-table-cell-id]')].filter(node => node.dataset.tableCellId === field.childId
+          && node.closest<HTMLElement>('[data-component-instance]')?.dataset.componentInstance === field.instanceId
+          && !node.closest('[data-component-professional-editor]'))
+        return cells.flatMap(node => [...node.querySelectorAll('text,[data-document-path]')])
+      }
+      return [...host.querySelectorAll<SVGTextElement>('svg[data-native-chart-id] text')].filter(node =>
+        node.closest<SVGSVGElement>('svg[data-native-chart-id]')?.dataset.nativeChartId === draft.instanceId
+        && (field.kind === 'category' ? node.dataset.chartCategoryId === field.childId : field.kind === 'series' ? node.dataset.chartSeriesId === field.childId : node.dataset.chartText === 'title'))
+    })
+  }, [])
+  const attachNativeEditor = useCallback((element: HTMLDivElement | null) => {
+    const owner = nativeInputOwner.current, current = latest.current.edit
+    editorRoot.current = element
+    setNativeRoot(element)
+    syncNativeGlyphs()
+    if (element && current) nativeInputOwner.current = { instanceId: current.instanceId, documentId: current.target.documentId, epoch: current.target.epoch }
+    else {
+      nativeInputOwner.current = null
+      if (owner && current?.composing && current.instanceId === owner.instanceId && current.target.documentId === owner.documentId && current.target.epoch === owner.epoch)
+        latest.current.setComposing?.(false)
+    }
+  }, [syncNativeGlyphs])
   const richEditor = useRef<SharedDocumentEditorHandle>(null)
   const plainEditor = useRef<CanvasPlainTextEditorHandle>(null)
   const nativeObservation = useRef<{ context: string; field: Field; activate(): boolean; read(): ComponentAuthorSpot | undefined } | null>(null)
@@ -131,14 +165,19 @@ export function useSlideNativeTextEditor(ports: Ports, contextKey: string) {
       const text = [...(svg?.querySelectorAll<SVGTextElement>('[data-chart-text], [data-chart-category-id], [data-chart-series-id]') ?? [])].find(node =>
         kind === 'category' ? node.dataset.chartCategoryId === childId : kind === 'series' ? node.dataset.chartSeriesId === childId : node.dataset.chartText === 'title')
       if (!text) return undefined
-      const box = text.getBBox()
-      return keepAddress(fieldAuthorSpot(current.project, { instanceId, kind, childId, bounds: { x: box.x, y: box.y, width: Math.max(160, box.width), height: 32 } }))
+      const box = text.getBBox(), matrix = text.getCTM()
+      if (!matrix || box.width <= 0 || box.height <= 0) return undefined
+      const frame: ComponentFrame = { width: box.width, height: box.height,
+        transform: [matrix.a, matrix.b, matrix.c, matrix.d, matrix.a * box.x + matrix.c * box.y + matrix.e, matrix.b * box.x + matrix.d * box.y + matrix.f] }
+      const style = readAuthorTextStyle(text)
+      return keepAddress(fieldAuthorSpot(current.project, { instanceId, kind, childId, bounds: { x: box.x, y: box.y, width: box.width, height: box.height }, frame,
+        textStyle: { ...style, color: style?.fill && style.fill !== 'none' ? style.fill : style?.color, 'text-align': 'left', width: 'max-content', 'white-space': 'pre' } }))
     }
     const activate = () => {
       const current = currentTarget(), spot = read()
       if (!current || !spot || componentIsLocked(current.project, instanceId) || !current.ports.begin(instanceId)) return false
       const field: Field = { instanceId, kind, childId, selectionIdentity: authorFieldIdentity(instanceId, spot),
-        bounds: { x: spot.localBounds.transform[4], y: spot.localBounds.transform[5], width: spot.localBounds.width, height: spot.localBounds.height } }
+        bounds: { x: spot.localBounds.transform[4], y: spot.localBounds.transform[5], width: spot.localBounds.width, height: spot.localBounds.height }, frame: spot.localBounds, textStyle: spot.textStyle }
       nativeObservation.current = { context, field, activate, read }
       current.ports.onSelectField?.(spot, activate, read)
       if (client) pendingCaret.current = { instanceId, contextKey: context, client }
@@ -312,7 +351,9 @@ export function useSlideNativeTextEditor(ports: Ports, contextKey: string) {
   const rich = draft && cellTable && cell ? <TextComponentEditor editorRef={richEditor}
     data={{ ...createTextComponentData(tableLayoutCellContent(cellTable, cell)), appearance: {
       ...createTextComponentData().appearance, fontFamily: cell.style.fontFamily, fontSize: cell.style.fontSize,
-      color: cell.style.textColor, bold: cell.style.bold, italic: cell.style.italic, align: cell.style.horizontalAlign } }}
+      color: cell.style.textColor, bold: cell.style.bold, italic: cell.style.italic, align: cell.style.horizontalAlign,
+      padding: cell.style.cellPadding, verticalAlign: cell.style.verticalAlign, lineHeight: 1.2, borderWidth: 0, backgroundOpacity: 0 },
+      sizing: { ...createTextComponentData().sizing, mode: 'fixed', overflow: 'clip' } }}
     revision={`${draft.target.epoch}:${draft.instanceId}:${cell.id}`} toolbarHost={toolbarHost} toolbarScope="单元格" onCompleteEditing={() => reportCommit()}
     onChange={(data, operation) => {
       const current = latest.current.edit
@@ -359,10 +400,12 @@ export function useSlideNativeTextEditor(ports: Ports, contextKey: string) {
         }
         current.update(data, composing, undefined, undefined, rangeProjection, historyGroup, layoutReady)
       }} updateSpot={(value, composing) => ports.updateSpot?.(value, composing)} commit={ports.commit} commitInput={ports.commitInput}
-      cancel={ports.cancel} preserve={ports.preserve} undo={ports.undo} redo={ports.redo} report={ports.report} /> : null
+      setComposing={ports.setComposing} cancel={ports.cancel} preserve={ports.preserve} undo={ports.undo} redo={ports.redo} report={ports.report} /> : null
+  nativePresentation.current = { draft: professional ? null : draft, field }
+  useLayoutEffect(syncNativeGlyphs, [nativeRoot, draft?.instanceId, field?.kind, field?.childId, Boolean(professional), contextKey, syncNativeGlyphs])
   useLayoutEffect(() => {
     if (!draft || !field || professional) { setToolbarPlace(null); return }
-    const root = editorRoot.current, host = latest.current.host()
+    const root = nativeRoot, host = latest.current.host()
     if (!root || !host) return
     const position = () => {
       const bounds = visibleBounds(host), rect = root.getBoundingClientRect()
@@ -380,9 +423,9 @@ export function useSlideNativeTextEditor(ports: Ports, contextKey: string) {
       changed?.observe(element, { attributes: true, attributeFilter: ['style', 'class'] })
     }
     return () => { window.removeEventListener('scroll', position, true); window.removeEventListener('resize', position); resized?.disconnect(); changed?.disconnect() }
-  }, [Boolean(rich), Boolean(professional), draft?.instanceId, field?.selectionIdentity, contextKey])
-  return { begin, capture, resolveSelection, placeCaret, cancel: ports.cancel, editor: professional ?? (draft && frame && field?.instanceId === draft.instanceId ? <><div ref={editorRoot} data-component-professional-editor="" className="text-edit-overlay"
-    style={{ ...componentFrameStyle(frame), zIndex: 20, pointerEvents: 'auto', background: '#fff', overflow: 'visible' }}
+  }, [nativeRoot, Boolean(rich), Boolean(professional), draft?.instanceId, field?.selectionIdentity, contextKey])
+  return { begin, capture, resolveSelection, placeCaret, cancel: ports.cancel, editor: professional ?? (draft && frame && field?.instanceId === draft.instanceId ? <><div ref={attachNativeEditor} data-component-professional-editor="" className="text-edit-overlay"
+    style={{ ...componentFrameStyle(frame), zIndex: 20, pointerEvents: 'none', background: 'transparent', overflow: 'visible' }}
     onPointerDown={event => event.stopPropagation()} onDoubleClick={event => event.stopPropagation()}
     onCompositionStart={() => { if (rich) { if (latest.current.setComposing) latest.current.setComposing(true); else latest.current.update(latest.current.edit?.data ?? null, true) } }}
     onCompositionEnd={() => { if (rich) { if (latest.current.setComposing) latest.current.setComposing(false); else latest.current.update(latest.current.edit?.data ?? null, false) } }}
@@ -407,12 +450,12 @@ export function useSlideNativeTextEditor(ports: Ports, contextKey: string) {
       if (next instanceof Element && next.closest('.text-edit-toolbar,.selection-quick-bar,.palette-button__panel')) return
       if (rich) reportCommit(true, event.target)
     }}>
-    {rich && <div data-author-field-identity={field?.selectionIdentity} style={{ position: 'absolute', left: field?.bounds.x, top: field?.bounds.y, width: field?.bounds.width, minHeight: field?.bounds.height }}>{rich}</div>}
-    {field && field.kind !== 'table-cell' && field.instanceId === draft.instanceId && <CanvasPlainTextEditor key={field.kind + ':' + field.childId}
-      bounds={field.bounds} value={fieldValue()} selectionIdentity={field.selectionIdentity} label="编辑图表文字"
+    {rich && <div data-author-field-identity={field?.selectionIdentity} style={{ position: 'absolute', left: cell?.x, top: cell?.y, width: cell?.width, height: cell?.height, pointerEvents: 'auto' }}>{rich}</div>}
+    {field && field.kind !== 'table-cell' && field.instanceId === draft.instanceId && <div style={{ ...componentFrameStyle(field.frame ?? { width: field.bounds.width, height: field.bounds.height, transform: [1, 0, 0, 1, field.bounds.x, field.bounds.y] }), pointerEvents: 'auto' }}><CanvasPlainTextEditor key={field.kind + ':' + field.childId}
+      bounds={{ x: 0, y: 0, width: field.bounds.width, height: field.bounds.height }} value={fieldValue()} selectionIdentity={field.selectionIdentity} label="编辑图表文字" presentation="inline" textStyle={field.textStyle}
       editorRef={plainEditor} maxLength={500} onDraftChange={updateField}
       onCommit={value => { updateField(value, false); reportCommit() }} onCancel={ports.cancel}
- />}
+ /></div>}
   </div>
     <SelectionQuickBar anchor={toolbarPlace?.anchor ?? null} bounds={toolbarPlace?.bounds ?? null}
       label="文字编辑工具" selectionKey={contextKey + ':' + draft.instanceId} aboveOffset={34}>

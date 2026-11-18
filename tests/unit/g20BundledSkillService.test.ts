@@ -1,8 +1,12 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest'
 import { createHash } from 'node:crypto'
+import { MODEL_DELIVERY_BYTES, modelJsonBytes } from '../../src/core/tools/modelDeliveryBudget'
+import { modelToolResult } from '../../src/core/tools/modelToolResult'
+import { executeSkillRead } from '../../src/core/tools/SkillTools'
 import { BundledSkillService, type BundledSkillBundle } from '../../src/main/workbench/skills/BundledSkillService'
 import bundledSkills from '../../src/shared/generated/bundledSkills.json'
+import type { SkillReadResult } from '../../src/shared/workbench/toolPorts'
 
 const bundle: BundledSkillBundle = {
   manifest: { skills: [{
@@ -95,6 +99,33 @@ describe('BundledSkillService', () => {
     }
     expect(chunks).toEqual(['A', '😀', 'e\u0301', 'B'])
     expect(chunks.join('')).toBe(bundle.files['skills/orchestrate-courseware/SKILL.md'])
+  })
+
+  it('returns the next unread grapheme through the model byte ceiling even when the owner returned the full page', async () => {
+    const filename = 'skills/orchestrate-courseware/references/guide.md'
+    const skill = 'orchestrate-courseware', path = 'references/guide.md'
+    const content = '说明👩‍💻e\u0301\n'.repeat(6000) + '末尾'
+    const service = new BundledSkillService({ ...bundle, files: { ...bundle.files, [filename]: content } })
+    let offset = 0, version: string | undefined, restored = '', pageCount = 0
+    do {
+      const raw = await executeSkillRead(service, { skill, path, offset, limit: 64_000, version })
+      const delivered = modelToolResult('skills.read', raw)
+      expect(raw).toMatchObject({ kind: 'read', data: { truncated: false } })
+      expect(delivered.kind).toBe('read')
+      if (delivered.kind !== 'read') throw new Error('Expected paged text')
+      const page = delivered.data as Extract<SkillReadResult, { status: 'read' }>
+      expect(modelJsonBytes(delivered)).toBeLessThanOrEqual(MODEL_DELIVERY_BYTES)
+      if (version) expect(page.version).toBe(version)
+      version = page.version
+      restored += page.content; pageCount++
+      if (!page.truncated) break
+      const count = [...new Intl.Segmenter('und', { granularity: 'grapheme' }).segment(page.content)].length
+      expect(page.nextOffset).toBe(offset + count)
+      expect(page.nextOffset!).toBeGreaterThan(offset)
+      offset = page.nextOffset!
+    } while (pageCount < 10)
+    expect(pageCount).toBeGreaterThan(2)
+    expect(restored).toBe(content)
   })
 
   it('fails closed for malformed generated manifests and invalid page ranges', async () => {

@@ -22,7 +22,7 @@ export interface MediaFileEditorHandle {
   captureCopyDraft(): MediaFileDraftInput
   binding(): FileArtifactBinding
   rebind(binding: FileArtifactBinding): void
-  suspendForClose(): void
+  suspendForClose(mode?: 'discard' | 'finalize'): boolean
   resumeAfterCloseCancelled(): void
 }
 type GestureMode = 'select' | 'crop' | 'rectangle' | 'ink' | 'highlight'
@@ -33,6 +33,7 @@ function rectBetween(a: MediaPoint, b: MediaPoint): MediaRectangle {
 export const MediaFileEditor = forwardRef<MediaFileEditorHandle, MediaFileEditorProps>(function MediaFileEditor({ snapshot, port, onSaved, onDirtyChange }, ref) {
   const currentPort = useRef(port); currentPort.current = port
   const closeSuspended = useRef(false)
+  const [closeInputSuspended, setCloseInputSuspended] = useState(false)
   const draft = useMemo(() => new MediaFileDraft(snapshot, {
     release: binding => currentPort.current.release?.(binding),
     preview: (...args) => currentPort.current.preview(...args), save: (...args) => currentPort.current.save(...args), reload: (...args) => currentPort.current.reload(...args),
@@ -125,8 +126,15 @@ export const MediaFileEditor = forwardRef<MediaFileEditorHandle, MediaFileEditor
       if (activePointer.current !== null || gesture.current.length) throw new Error('请完成当前媒体手势后再复制当前稿')
       return draft.captureCopyDraft()
     },
-    suspendForClose: () => { closeSuspended.current = true; clearGesture() },
-    resumeAfterCloseCancelled: () => { closeSuspended.current = false },
+    suspendForClose: (mode = 'discard') => {
+      if (mode === 'finalize' && (activePointer.current !== null || gesture.current.length)) {
+        setSavedMessage('请完成当前媒体编辑手势后再关闭。')
+        return false
+      }
+      closeSuspended.current = true; setCloseInputSuspended(true); clearGesture()
+      return true
+    },
+    resumeAfterCloseCancelled: () => { closeSuspended.current = false; setCloseInputSuspended(false) },
     close: async () => {
       if (!await drain()) return false
       if (draft.read().operations.length && !window.confirm('保存当前文件的编辑后关闭？取消将保留文件标签和草稿。')) return false
@@ -162,7 +170,7 @@ export const MediaFileEditor = forwardRef<MediaFileEditorHandle, MediaFileEditor
   }
   const pendingRect = points.length ? rectBetween(points[0]!, points.at(-1)!) : null
   const dimensions = content.kind === 'image' ? content : content.pages[currentPage]
-  return <section className="media-file-editor" aria-label={content.kind === 'pdf' ? 'PDF 查看与编辑' : '图片查看与编辑'}
+  return <section className="media-file-editor" aria-label={content.kind === 'pdf' ? 'PDF 查看与编辑' : '图片查看与编辑'} inert={closeInputSuspended || undefined}
     onKeyDown={event => {
       if (event.defaultPrevented || isEditorTextInputEvent(event.nativeEvent)) return
       const shortcut = editorShortcut(event.nativeEvent)

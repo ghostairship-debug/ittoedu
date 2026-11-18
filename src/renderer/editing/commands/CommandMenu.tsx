@@ -53,6 +53,7 @@ export function moveMenuFocus(event: ReactKeyboardEvent<HTMLElement>): void {
   const next = event.key === 'Home' ? 0 : event.key === 'End' ? items.length - 1
     : event.key === 'ArrowDown' ? (current + 1) % items.length : (current - 1 + items.length) % items.length
   items[next]!.focus({ preventScroll: true })
+  items[next]!.scrollIntoView?.({ block: 'nearest' })
 }
 
 /** A right-click menu at the pointer, kept inside the window; outside press, Escape, blur or resize close it. */
@@ -65,6 +66,7 @@ export function ContextMenu({ at, label, items, onClose }: { at: MenuPoint; labe
     const { width, height } = menu.getBoundingClientRect()
     const top = at.above ? at.y - height : at.y
     setPosition({ x: Math.max(4, Math.min(at.x, window.innerWidth - width - 4)), y: Math.max(4, Math.min(top, window.innerHeight - height - 4)) })
+    menu.scrollTop = 0
     menu.querySelector<HTMLElement>(`${MENU_ITEM}:not([aria-disabled="true"])`)?.focus({ preventScroll: true })
   }, [at.x, at.y, at.above])
   useEffect(() => {

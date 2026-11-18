@@ -49,3 +49,31 @@ it('releases required responsibility after observed health without upgrading a s
   expect(result.remaining).toEqual([])
   expect(result.warnings).toEqual([expect.objectContaining({ name: '组件运行', receiptCallId: 'optional-failed' })])
 })
+
+it('keeps a local runtime warning out of the direct delivery requirements', () => {
+  const warning = observed('local-warning', 3, true)
+  const data = (warning.result as { data: ObservationResult }).data
+  data.runtimeDiagnostics![0]!.status = 'partial'
+  data.runtimeDiagnostics![0]!.issues[0]!.impact = 'local'
+  expect(executionExitDecision(run(warning))).toMatchObject({ status: 'completed', remaining: [],
+    warnings: [expect.objectContaining({ receiptCallId: 'local-warning' })] })
+})
+
+it('reuses a required action recheck only for the same authored result and viewport', () => {
+  const checked = (id: string, status: 'matched' | 'mismatch', width: number, purpose = 'required'): ExecutionToolRecord => ({
+    ...observed(id, 3, false), call: { name: 'view.check', input: { purpose,
+      steps: [{ action: 'click', target: { label: '继续' }, expect: { label: '第二幕' } }] } },
+    result: { kind: 'read', data: { check: { steps: [{ index: 0, tool: 'view.click',
+      before: { documentId: 'course', epoch: 'epoch', locationId: 'page', revision: 3 },
+      viewport: { width, height: 600 }, target: { label: '继续', role: 'button' },
+      expectation: { status }, result: { kind: 'read', data: { actionReceipt: {
+        dispatch: 'dispatched', application: 'applied', observation: 'complete', goal: 'unverified',
+      } } },
+    }] } } },
+  })
+  const required = checked('required', 'mismatch', 400)
+  const unrelated = checked('wide-pass', 'matched', 1200)
+  expect(executionExitDecision(run(required, unrelated)).remaining).toMatchObject([{ code: 'preview-expectation-unmet', receiptCallId: 'required' }])
+  expect(executionExitDecision(run(required, unrelated, checked('narrow-pass', 'matched', 400))).remaining).toEqual([])
+  expect(executionExitDecision(run(checked('probe', 'mismatch', 400, 'diagnostic'))).remaining).toEqual([])
+})

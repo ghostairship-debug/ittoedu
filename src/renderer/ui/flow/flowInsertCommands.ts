@@ -21,7 +21,12 @@ export const FLOW_DOCUMENT_INSERT_COMMANDS: readonly FlowInsertCommand[] = [
 export const FLOW_PAPER_INSERT_COMMANDS: readonly FlowInsertCommand[] = [
   { destination: 'paper', kind: 'text-box', label: '文本框' },
   { destination: 'paper', kind: 'image', label: '图片' },
+  { destination: 'paper', kind: 'video', label: '视频' },
+  { destination: 'paper', kind: 'audio', label: '音频' },
   { destination: 'paper', kind: 'shape', label: '形状' },
+  { destination: 'paper', kind: 'formula', label: '公式' },
+  { destination: 'paper', kind: 'table', label: '表格' },
+  { destination: 'paper', kind: 'chart', label: '图表' },
   { destination: 'paper', kind: 'component', label: '组件' },
 ]
 
@@ -85,7 +90,7 @@ export function resolveFlowMenuInsertionOptions(target: CapturedFlowMenuTarget, 
   if (!page) return { ...options, destination: command.destination }
   if (command.destination === 'paper') {
     const preferred = { width: options.width ?? (command.kind === 'image' ? 480 : 320), height: options.height ?? (command.kind === 'image' ? 320 : 180) }
-    const { frame } = flowMenuPaperPlacement(page, preferred)
+    const frame = flowMenuPaperPlacement(page, preferred)
     return { ...options, destination: 'paper', x: options.x ?? frame.x, y: options.y ?? frame.y,
       ...(options.width === undefined ? {} : { width: frame.width }), ...(options.height === undefined ? {} : { height: frame.height }) }
   }

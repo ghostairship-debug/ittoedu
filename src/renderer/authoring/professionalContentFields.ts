@@ -2,6 +2,7 @@ import type { ComponentAuthorSpot, ComponentFrame, CourseProjectV10, JsonValue }
 import { documentTextContentSchema, type FlowTextContent } from '../../shared/document/content'
 import { createTextComponentData, textComponentDataSchema, type TextComponentData } from '../../components/text/data'
 import { authorSpotValue } from '../../core/components/authoring/componentAuthorEdits'
+import { readAuthorTextStyle } from '../../shared/authorTextPresentation'
 
 export function authorFieldRichContent(value: unknown): FlowTextContent | undefined {
   const parsed = documentTextContentSchema.safeParse(value)
@@ -59,9 +60,7 @@ export function nativeTextSpotFromElement(project: CourseProjectV10, instanceId:
   if (!Array.isArray(path) || path.some(key => typeof key !== 'string')) return undefined
   const value = authorSpotValue(instance.data, path)
   if (typeof value !== 'string' && !authorFieldRichContent(value)) return undefined
-  const computed = slot.ownerDocument.defaultView?.getComputedStyle(slot)
-  const textStyle = computed ? Object.fromEntries(['font-family', 'font-size', 'color', 'font-weight', 'font-style',
-    'text-decoration-line', 'background-color', 'text-align', 'line-height', 'letter-spacing'].map(name => [name, computed.getPropertyValue(name)])) : undefined
+  const textStyle = readAuthorTextStyle(slot)
   return { id: `native-slot:${instanceId}:${JSON.stringify(path)}`, instanceId, mountGeneration: 0,
     kind: 'text', dataPath: [...path], initialValue: structuredClone(value!), localBounds: bounds, textStyle }
 }

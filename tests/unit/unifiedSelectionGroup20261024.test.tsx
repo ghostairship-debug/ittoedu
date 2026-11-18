@@ -22,21 +22,18 @@ function fixture() {
   return project
 }
 
-it('the real workspace navigation enters groups and returns through each level before the real container', async () => {
+it('ordinary group selection has no enter/return UI and Esc ownership returns directly to the outer group', async () => {
   const h = await createV10StoreHost(fixture(), undefined, false), previous = useEditorStore.getState(), id = h.first.documentId
   await previous.connectCourseDocuments(h.api)
   const bridge = useEditorStore.getState().courseBridge
   try {
     bridge.selectInstances(id, ['outer'])
     const ui = render(<Workspace onAddImage={() => {}} onAddVideo={() => {}} onSelectImageAsset={async () => null} />)
-    fireEvent.click(ui.getByTestId('group-edit-enter'))
-    await waitFor(() => expect(bridge.read().activeGroupId).toBe('outer'))
+    expect(ui.queryByTestId('group-edit-enter')).toBeNull()
     act(() => bridge.selectInstances(id, ['inner']))
-    fireEvent.click(ui.getByTestId('group-edit-enter'))
-    await waitFor(() => expect(bridge.read().activeGroupId).toBe('inner'))
-    fireEvent.click(ui.getByTestId('group-edit-return'))
-    await waitFor(() => expect(bridge.read()).toMatchObject({ activeGroupId: 'outer', selectedInstanceIds: ['inner'] }))
-    fireEvent.click(ui.getByTestId('group-edit-return'))
+    expect(ui.queryByTestId('group-edit-return')).toBeNull()
+    expect(ui.queryByLabelText('容器编辑位置')).toBeNull()
+    act(() => bridge.leaveGroup(id))
     await waitFor(() => expect(bridge.read()).toMatchObject({ activeGroupId: null, selectedInstanceIds: ['outer'] }))
     expect(h.first.read().undoDepth).toBe(0)
   } finally { cleanup(); bridge.dispose(); useEditorStore.setState(previous, true); h.bridge.dispose() }
@@ -59,7 +56,7 @@ it('shared-container return switches shell scope before restoring its ordinary s
     fireEvent.click(ui.getByTestId('container-edit-return'))
     await waitFor(() => expect(bridge.read()).toMatchObject({ activeGroupId: 'shared', editingContainerId: null, selectedInstanceIds: ['container'] }))
     expect(useEditorStore.getState().editingScope).toBe('global')
-    expect(ui.getByLabelText('容器编辑位置')).toHaveTextContent('共享浮层 / Shared group')
+    expect(ui.getByLabelText('容器编辑位置')).toHaveTextContent('共享浮层 / Shared container')
     expect(ui.getByLabelText('容器编辑位置')).not.toHaveTextContent('Work root')
     expect(h.first.read().undoDepth).toBe(0)
   } finally { cleanup(); bridge.dispose(); useEditorStore.setState(previous, true); h.bridge.dispose() }

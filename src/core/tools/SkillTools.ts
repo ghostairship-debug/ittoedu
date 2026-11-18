@@ -14,7 +14,7 @@ export const skillReadInputSchema = z.object({
 /** One schema is projected by both the built-in gateway and MCP. */
 export const skillReadTool = (catalog: readonly { name: string; description: string }[] = []) => ({
   name: 'skills.read' as const,
-  description: `按需读取随附或已授权用户/工作区 Skill 的 SKILL.md、references/assets/scripts 文本；不执行脚本，读取不扩大权限，也不撤下已有授权能力。skills.list 可刷新本任务目录；拼接同一文件的分页时带返回的 version，该文件变化时重新读取。其他资料变更不使当前文件失效。未明确指定的 Skill 不自动加载正文。${catalog.length ? `本任务已披露 Skill：${catalog.map(item => `${item.name}：${item.description}`).join('；')}` : '尚未展开的专业能力可用 tools.load 发现。'}`,
+  description: `按需读取随附或已授权用户/工作区 Skill 的 SKILL.md、references/assets/scripts 文本。读取不执行脚本或增加权限。skills.list 可刷新目录。truncated=true 时使用返回的 skill、path、version 和 nextOffset 续读同一文件；内容变化时重新读取。其他资料变更不影响当前文件。未明确指定的 Skill 不自动加载正文。${catalog.length ? `本任务已披露 Skill：${catalog.map(item => `${item.name}：${item.description}`).join('；')}` : '尚未展开的专业能力可用 tools.load 发现。'}`,
   inputSchema: skillReadInputSchema,
   manual: { label: '读取 Skill', group: 'read' as const, targetKinds: [] as const },
 })
@@ -25,7 +25,7 @@ export async function executeSkillRead(service: SkillServicePort, input: unknown
   const result = await service.read(parsed.data, runId)
   if (result.status === 'unknown-skill') return { kind: 'error', code: 'unknown-skill', message: '当前已启用的 Skill 目录没有该条目' }
   if (result.status === 'unknown-path') return { kind: 'error', code: 'unknown-path', message: '该文件未在 Skill 清单登记' }
-  return { kind: 'read', data: result }
+  return { kind: 'read', data: parsed.data.offset ? { ...result, offset: parsed.data.offset } : result }
 }
 
 export const skillListInputSchema = z.object({ refresh: z.boolean().default(false) }).strict()

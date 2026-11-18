@@ -161,3 +161,35 @@ it('returns from the real Main cancel to the same mounted editor, accepts new in
   expect(save).not.toHaveBeenCalled()
   expect(await fs.readFile(f.filename, 'utf8')).toBe('A base\n\nKeep tail\n')
 })
+
+it('pauses each prepared file while the next is waiting and a cancelled attempt cannot pause a late editor', async () => {
+  const f = await fixture(), secondPath = path.join(f.root, 'second.txt')
+  await fs.writeFile(secondPath, 'second')
+  const first = await f.documents.open(f.filename), second = await f.documents.open(secondPath), ui = f.mount()
+  await act(async () => { await ui.handle.current!.openFile(f.filename); await ui.handle.current!.openFile(secondPath) })
+  await act(async () => { await ui.handle.current!.focusDocument(first.documentId) })
+  const firstEditor = document.querySelector('section[aria-label$="a.md"]')
+  const secondEditor = document.querySelector('section[aria-label$="second.txt"]')
+  expect(firstEditor).toBeInTheDocument(); expect(secondEditor).toBeInTheDocument()
+
+  const preserve = DocumentFileSession.prototype.preserveDraft
+  let enteredSecond!: () => void, releaseSecond!: () => void
+  const secondEntered = new Promise<void>(resolve => { enteredSecond = resolve })
+  const secondPending = new Promise<void>(resolve => { releaseSecond = resolve })
+  vi.spyOn(DocumentFileSession.prototype, 'preserveDraft').mockImplementation(async function (this: DocumentFileSession, mode) {
+    if (this.documentId === second.documentId) { enteredSecond(); await secondPending }
+    return preserve.call(this, mode)
+  })
+  let active = true, ready!: Promise<boolean>
+  await act(async () => { ready = ui.handle.current!.preserveAll('save', undefined, () => active); await secondEntered })
+  expect(firstEditor).toHaveAttribute('inert')
+  expect(secondEditor).not.toHaveAttribute('inert')
+  await act(async () => {
+    active = false
+    ui.handle.current!.resumeAfterCloseCancelled()
+    releaseSecond()
+    expect(await ready).toBe(false)
+  })
+  expect(firstEditor).not.toHaveAttribute('inert')
+  expect(secondEditor).not.toHaveAttribute('inert')
+})

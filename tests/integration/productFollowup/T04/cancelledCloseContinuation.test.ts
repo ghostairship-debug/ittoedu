@@ -13,7 +13,7 @@ import { createTextComponentData } from '../../../../src/components/text/data'
 import { connectExplicitMcp, readExplicitMcpConnection } from '../../../../scripts/mcpSdkClient'
 import { residentMcpFixture } from '../../../helpers/residentMcpFixture'
 
-it('cancelled close can reopen A for a real edit while old A authority remains stopped and the same client B target still writes', async () => {
+it('closing tab A leaves both existing external document handles usable', async () => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'T04-close-cancel-'))
   let fixture: Awaited<ReturnType<typeof residentMcpFixture>> | undefined
   let client: Awaited<ReturnType<typeof connectExplicitMcp>> | undefined
@@ -51,36 +51,23 @@ it('cancelled close can reopen A for a real edit while old A authority remains s
       expect((read.structuredContent?.result as { data: { content: string } }).data.content).toBeTruthy()
       return filename
     }
-    await observePath(targetA)
+    const pathA = await observePath(targetA)
     const pathB = await observePath(targetB)
-    const [oldRunId] = host.tools.writableRunIdsForDocument(a.snapshot.documentId)
-    expect(oldRunId).toBeTruthy()
     let closes = 0
     expect(await closeDocumentFlow({ read: () => host.internalAPI.read(a.snapshot.documentId),
-      hasWritableTasks: async () => fixture!.service.writableSessionsForDocument(a.snapshot.documentId).length > 0,
-      confirmStop: async () => true, stopWritableTasks: () => fixture!.service.stopForDocument(a.snapshot.documentId),
-      chooseDirty: async () => 'cancel', save: () => host.saveToPath(a.snapshot.documentId), withBarrier: work => work(),
-      close: async (_snapshot, discardDirty) => { closes++; await host.operate({ type: 'close', documentId: a.snapshot.documentId, discardDirty }) },
-    })).toBe(false)
+      hasTaskReferences: () => host.tools.hasDocumentRunReference(a.snapshot.documentId),
+      chooseDirty: async () => 'cancel', save: () => host.saveToPath(a.snapshot.documentId),
+      closeIfIdle: async () => { closes++; return false },
+    })).toBe(true)
     expect(closes).toBe(0)
-    expect((await client.call('project.list', { project: targetA })).isError).toBe(true)
-    const reopened = await client.call('file.open', { path: 'A.h5lesson' })
-    expect(reopened.isError).toBe(false)
-    const renewed = (reopened.structuredContent?.result as { data: { target: string; writable: boolean } }).data
-    expect(renewed.writable).toBe(true)
-    const pathA = await observePath(renewed.target)
-    const editedA = await client.call('object.update', { project: renewed.target, path: pathA, properties: { opacity: .7 } })
+    const editedA = await client.call('object.update', { project: targetA, path: pathA, properties: { opacity: .7 } })
     expect(editedA.structuredContent, JSON.stringify(editedA))
       .toMatchObject({ result: { kind: 'document-operation', result: { status: 'applied' } } })
     const editedB = await client.call('object.update', { project: targetB, path: pathB, properties: { opacity: .4 } })
     expect(editedB.structuredContent, JSON.stringify(editedB))
       .toMatchObject({ result: { kind: 'document-operation', result: { status: 'applied' } } })
-    const currentA = await host.internalAPI.read(a.snapshot.documentId)
-    if (currentA.model.kind !== 'course-v10') throw new Error('Expected V10')
-    expect(await host.internalAPI.dispatch({ documentId: currentA.documentId, epoch: currentA.epoch, baseRevision: currentA.revision, operationId: 'late-old-authority', actor: 'agent', runId: oldRunId,
-      mutation: { type: 'command', command: captureComponentOperation(currentA.model.project, [{ type: 'project.title.set', title: 'Must not commit' }]) } }))
-      .toMatchObject({ status: 'cancelled', applied: false })
-    expect(await host.internalAPI.read(a.snapshot.documentId)).toMatchObject({ model: { project: { title: 'A dirty teacher content', instances: { content: { style: { opacity: .7 } } } } } })
+    expect(await host.open(path.join(workspace, 'A.h5lesson'))).toMatchObject({ documentId: a.snapshot.documentId, epoch: a.snapshot.epoch,
+      model: { project: { title: 'A dirty teacher content', instances: { content: { style: { opacity: .7 } } } } } })
     expect(await host.internalAPI.read(b.snapshot.documentId)).toMatchObject({ model: { project: { instances: { content: { style: { opacity: .4 } } } } } })
   } finally {
     await client?.detach(); await fixture?.close()

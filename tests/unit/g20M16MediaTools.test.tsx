@@ -12,7 +12,7 @@ it('offers media commands and submits a caption once, with cancellation and pend
   const port: FlowMediaToolPort = { openCrop: vi.fn(), openCaption: vi.fn((_caption, controls) => { draft = controls }),
     patchMedia: vi.fn(async () => { await gate }), convertToOverlay: vi.fn(), modifyWithAi: vi.fn() }
   const commands = flowMediaToolCommands(image, 'image', port)
-  expect(commands.map(item => item.label)).toEqual(['裁剪…', '正文宽', '宽幅', '通栏', '左环绕', '右环绕', '说明文字', '改为浮动', 'AI 修改'])
+  expect(commands.map(item => item.label)).toEqual(['裁剪…', '正文宽', '宽幅', '通栏', '左环绕', '右环绕', '说明文字', '自由摆放', 'AI 修改'])
   commands.find(item => item.id === 'flow-media.crop')!.run()
   commands.find(item => item.id === 'flow-media.float')!.run()
   expect(port.openCrop).toHaveBeenCalledOnce(); expect(port.convertToOverlay).toHaveBeenCalledOnce()

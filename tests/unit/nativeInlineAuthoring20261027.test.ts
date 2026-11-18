@@ -52,7 +52,7 @@ it('keeps object selection at its container while naming the painted native inli
 
 it('projects the existing native editor into the real inline allocation without changing author geometry', () => {
   const f = fixture(), before = structuredClone(f.project)
-  const target = nativeInlineAuthorTarget(f.project, 'page', null, f.workspace, 'native', [2, 0, 0, 2, 100, 50])
+  const target = nativeInlineAuthorTarget(f.project, 'page', f.workspace, 'native', [2, 0, 0, 2, 100, 50])
   expect(target).not.toBeNull()
   expect(frameToSpaceMatrix(target!.frame, target!.parentToSurface)).toEqual([1, 0, 0, 1, 130, 353.5])
   // The real native renderer uses its 820x80 authored box inside the larger
@@ -63,27 +63,26 @@ it('projects the existing native editor into the real inline allocation without 
     .toEqual({ left: native.left, top: native.top, width: native.width, height: native.height })
   expect(target!.frame).toBe(f.project.instances.native.frame)
   expect(f.project).toEqual(before)
-  expect(nativeInlineAuthorTarget(f.project, 'page', null, f.workspace, 'native', [2, 0, 0, 2, 100, 50], 'other-owner')).toBeNull()
+  expect(nativeInlineAuthorTarget(f.project, 'page', f.workspace, 'native', [2, 0, 0, 2, 100, 50], 'other-owner')).toBeNull()
   const duplicate = f.slot.cloneNode(true) as HTMLElement, duplicateRoot = duplicate.querySelector<HTMLElement>('[data-component-instance-id]')!
   Object.defineProperties(duplicateRoot, { offsetWidth: { value: 862 }, offsetHeight: { value: 102 } })
   duplicateRoot.getBoundingClientRect = () => new DOMRect(360, 757, 1724, 204)
   f.slot.parentElement!.append(duplicate)
-  expect(nativeInlineAuthorTarget(f.project, 'page', null, f.workspace, 'native', [2, 0, 0, 2, 100, 50], 'source')).toBeNull()
+  expect(nativeInlineAuthorTarget(f.project, 'page', f.workspace, 'native', [2, 0, 0, 2, 100, 50], 'source')).toBeNull()
   duplicate.remove()
 
   f.project.instances.source.locked = true
-  expect(nativeInlineAuthorTarget(f.project, 'page', null, f.workspace, 'native', [2, 0, 0, 2, 100, 50])).toBeNull()
+  expect(nativeInlineAuthorTarget(f.project, 'page', f.workspace, 'native', [2, 0, 0, 2, 100, 50])).toBeNull()
   delete f.project.instances.source.locked
   f.project.instances.source.childIds = []
-  expect(nativeInlineAuthorTarget(f.project, 'page', null, f.workspace, 'native', [2, 0, 0, 2, 100, 50])).toBeNull()
+  expect(nativeInlineAuthorTarget(f.project, 'page', f.workspace, 'native', [2, 0, 0, 2, 100, 50])).toBeNull()
 })
 
-it('retains unopened ordinary-group boundaries and rejects Source overrides of native definitions', () => {
+it('opens inline native content in an ordinary group directly and rejects Source overrides of native definitions', () => {
   const f = fixture()
   f.project.instances.page.childIds = ['group']
   f.project.instances.group = { id: 'group', definitionId: 'group', data: {}, childIds: ['source'] }
-  expect(nativeInlineAuthorTarget(f.project, 'page', null, f.workspace, 'native', [2, 0, 0, 2, 100, 50])).toBeNull()
-  expect(nativeInlineAuthorTarget(f.project, 'page', 'group', f.workspace, 'native', [2, 0, 0, 2, 100, 50])).not.toBeNull()
+  expect(nativeInlineAuthorTarget(f.project, 'page', f.workspace, 'native', [2, 0, 0, 2, 100, 50])).not.toBeNull()
   f.project.instances.native.implementationOverride = { kind: 'source', language: 'javascript', source: 'export default {}' }
-  expect(nativeInlineAuthorTarget(f.project, 'page', 'group', f.workspace, 'native', [2, 0, 0, 2, 100, 50])).toBeNull()
+  expect(nativeInlineAuthorTarget(f.project, 'page', f.workspace, 'native', [2, 0, 0, 2, 100, 50])).toBeNull()
 })

@@ -351,18 +351,43 @@ export default function App() {
     },
     onError: setError,
   })
+  const preparingCloseInputs = useRef(new Map<string, symbol>())
+  async function prepareCloseInputs(handler: (ids?: readonly string[], canFinalize?: () => boolean) => Promise<boolean>, ids?: readonly string[], finalizeInputs = false) {
+    const key = JSON.stringify(ids ?? null), attempt = Symbol()
+    preparingCloseInputs.current.set(key, attempt)
+    if (!ids) lessonShell.current?.suspendForClose(undefined, 'office')
+    try {
+      const isCurrent = () => preparingCloseInputs.current.get(key) === attempt
+      let ready = await handler(ids, finalizeInputs ? isCurrent : undefined) && isCurrent()
+      if (ready && ids && finalizeInputs) {
+        await courseInputs.suspend(ids)
+        ready = isCurrent()
+      }
+      return { ready, dirty: courseInputs.hasDirty(ids) || Boolean(lessonShell.current?.hasDirtyInputs(ids)),
+        ...(ready && saveDirectory.current ? { suggestedDirectory: saveDirectory.current } : {}) }
+    } finally {
+      if (preparingCloseInputs.current.get(key) === attempt) preparingCloseInputs.current.delete(key)
+    }
+  }
   async function suspendCloseInputs(documentIds?: readonly string[]) {
     const pending = courseInputs.suspend(documentIds)
     lessonShell.current?.suspendForClose(documentIds)
     await pending
   }
   function resumeCloseInputs(documentIds?: readonly string[]) {
+    if (documentIds) preparingCloseInputs.current.delete(JSON.stringify(documentIds))
+    else preparingCloseInputs.current.clear()
     courseInputs.resume(documentIds)
     lessonShell.current?.resumeAfterCloseCancelled(documentIds)
   }
   useEffect(() => {
     const api = window.desktopAPI
-    const prepareSource = api?.onRequestPrepareDocumentInput?.(documentId => workbenchSelection.flushInput(documentId))
+    const prepareSource = api?.onRequestPrepareDocumentInput?.(async documentId => {
+      const state = useEditorStore.getState()
+      if (state.courseBridge.read().documents.some(document => document.documentId === documentId)) {
+        if (!state.courseInputs.isSuspended(documentId)) await state.flushAllCourseDocuments([documentId])
+      } else await workbenchSelection.flushInput(documentId)
+    })
     const captureSpatialViewport = api?.onRequestCaptureSpatialViewport?.(async input => {
       await workbenchSelection.prepare(input.documentId)
       if (activeWorkspaceKind.current !== 'course') throw new Error('当前空间视口尚未运行，请打开原空间视口后重试。')
@@ -377,7 +402,7 @@ export default function App() {
       await flowRecovery.flush()
       return true
     })
-    const resume = api?.onRequestResumeClose?.(() => resumeCloseInputs())
+    const resume = api?.onRequestResumeClose?.(resumeCloseInputs)
     return () => { prepareSource?.(); captureSpatialViewport?.(); captureMediaCopy?.(); discard?.(); resume?.() }
   }, [rawDocuments, flowRecovery.flush])
   useEffect(() => {
@@ -497,20 +522,18 @@ export default function App() {
     beforeReplace: async () => await prepareCourseClose(),
     beginForeground: beginWorkspaceNavigation,
     onProjectReplaced: foreground => lessonShell.current?.detachLesson(foreground),
-    preserveBeforeClose: async (mode, ids) => {
+    preserveBeforeClose: async (mode, ids, canFinalize) => {
       if (!ids) {
         await elementCards.flushDrafts()
         if (!await flowRecovery.flush()) return false
       }
-      if (!(await lessonShell.current?.preserveAll(mode, ids) ?? true)) return false
+      if (!(await lessonShell.current?.preserveAll(mode, ids, canFinalize) ?? true)) return false
       return true
     },
     prepareBeforeClose: (mode, ids) => prepareCourseClose(ids, mode),
-    subscribePreserveAndCloseRequest: handler => window.desktopAPI?.onRequestPreserveAndClose?.(async ids => {
-      lessonShell.current?.suspendForClose(ids)
-      const ready = await handler(ids)
-      return { ready, dirty: courseInputs.hasDirty(ids) || Boolean(lessonShell.current?.hasDirtyInputs(ids)), ...(ready && saveDirectory.current ? { suggestedDirectory: saveDirectory.current } : {}) }
-    }) ?? (() => undefined),
+    subscribePreserveAndCloseRequest: handler => window.desktopAPI?.onRequestPreserveAndClose?.(
+      (ids, finalizeInputs) => prepareCloseInputs(handler, ids, finalizeInputs),
+    ) ?? (() => undefined),
     beforeSave: () => flowRecovery.flush(),
     listRecentProjects: async () => {
       if (!window.desktopAPI) return []
@@ -522,11 +545,7 @@ export default function App() {
     },
     subscribeSaveAndCloseRequest: (handler) => {
       if (!window.desktopAPI) return () => undefined
-      return window.desktopAPI.onRequestSaveAndClose(async ids => {
-        lessonShell.current?.suspendForClose(ids)
-        const ready = await handler(ids)
-        return { ready, dirty: courseInputs.hasDirty(ids) || Boolean(lessonShell.current?.hasDirtyInputs(ids)), ...(ready && saveDirectory.current ? { suggestedDirectory: saveDirectory.current } : {}) }
-      })
+      return window.desktopAPI.onRequestSaveAndClose((ids, finalizeInputs) => prepareCloseInputs(handler, ids, finalizeInputs))
     },
   }, {
     dirty: allCourseDirty || lessonDirty,
@@ -851,9 +870,9 @@ export default function App() {
       else result = await commitFlowMenu(courseKernel, target, command, options)
       const confirmed = await drainCourseDocument(target.documentId)
       const current = courseKernel.readView()
-      if (current.activeDocumentId === target.documentId && current.surfaceId === target.surfaceId && result.surfaceId && result.instanceIds[0]) {
+      if (command.destination === 'document' && current.activeDocumentId === target.documentId && current.surfaceId === target.surfaceId && result.surfaceId && result.instanceIds[0]) {
         requestFlowBlockSelection({ documentId: target.documentId, surfaceId: result.surfaceId, blockId: result.instanceIds[0] })
-        if (command.kind === 'heading' || command.kind === 'text-box') requestFlowBlockFocus({ documentId: target.documentId,
+        if (command.kind === 'heading') requestFlowBlockFocus({ documentId: target.documentId,
           surfaceId: result.surfaceId, blockId: result.instanceIds[0], revision: confirmed.revision })
       }
       setStatus(`已插入${command.label}`)
@@ -983,12 +1002,13 @@ export default function App() {
   const courseAutoSaveEnabled = courseSaveKey !== null && autoSaveCourse.has(courseSaveKey)
   const saveCourseProject = courseProjectLifecycle.saveProject
   useEffect(() => {
-    if (!courseSaveKey || !courseAutoSaveEnabled || busy || !courseSnapshot?.dirty || courseSnapshot.saving
+    if (!courseSaveKey || !courseAutoSaveEnabled || busy || !courseSnapshot?.dirty || courseSnapshot.saving || courseSnapshot.humanEditingBlocked
       || courseSnapshot.binding.kind !== 'file' || courseAutoSaveAttempt.current.get(courseSaveKey) === courseSnapshot.revision) return
     const { documentId, epoch, revision, binding } = courseSnapshot
     const isCurrent = () => {
       const snapshot = useEditorStore.getState().courseView.snapshot
       return snapshot?.documentId === documentId && snapshot.epoch === epoch
+        && snapshot.humanEditingBlocked !== true
         && snapshot.binding.kind === 'file' && snapshot.binding.path === binding.path
     }
     const timer = setTimeout(() => {
@@ -1010,7 +1030,7 @@ export default function App() {
     save={() => { void courseProjectLifecycle.saveProject(false) }}
     saveAs={() => { void courseProjectLifecycle.saveProject(true) }}
     autoSave={courseAutoSaveEnabled}
-    setAutoSave={courseSaveKey ? enabled => {
+    setAutoSave={courseSaveKey && !courseSnapshot?.humanEditingBlocked ? enabled => {
       courseAutoSaveAttempt.current.delete(courseSaveKey)
       setAutoSaveCourse(current => {
         const next = new Set(current)
@@ -1054,7 +1074,7 @@ export default function App() {
     flowInsertMenu={{ onInsert: command => insertFlowMenu(command) }}
     insertSurface={insertSurface} editingScope={editingScope} spatialScope={spatialInsertScope}
     mode={courseCanvasMode}
-    busy={busy} hasFlowSurface={hasFlowSurface}
+    busy={busy || courseSnapshot?.humanEditingBlocked} hasFlowSurface={hasFlowSurface}
     onPreview={courseDelivery.openPreview} onExport={courseDelivery.exportCourse} onExportSettings={courseDelivery.openExportSettings}
     onToggleProperties={() => { useEditorStore.getState().setActiveTab('properties'); proEditorRailController.toggle('properties') }}
     onOpenPageProperties={insertSurface ? () => { void openCoursePageProperties({ kernel: useEditorStore.getState().courseKernel,
@@ -1098,11 +1118,10 @@ export default function App() {
         {flowRecovery.retained.length + preservedInputCount > 0 && <button type="button" title="查看保留的输入原稿" onClick={() => setRetainedFlowOpen(true)}><FileClock size={14} />输入原稿 ({flowRecovery.retained.length + preservedInputCount})</button>}
       </>}
 >
-    <BundledFontBoundary><CourseEditorFrame lightTools={courseCommonTools('light')} readOnly={courseSnapshot?.humanEditingBlocked}
-      onPreview={courseDelivery.openPreview}>
+    <BundledFontBoundary><CourseEditorFrame lightTools={courseCommonTools('light')} readOnly={courseSnapshot?.humanEditingBlocked}>
       <CourseAdvancedChrome><TopToolbar
         commonTools={courseCommonTools('deep')}
-        busy={busy}
+        busy={busy || !!courseSnapshot?.humanEditingBlocked}
         onNew={courseProjectLifecycle.newProject}
         onNewSpatial={courseProjectLifecycle.newSpatialProject}
         onNewFlow={courseProjectLifecycle.newFlowProject}

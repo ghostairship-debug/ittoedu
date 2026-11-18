@@ -19,23 +19,26 @@ async function setup() {
   }
   await edit('未保存的修改')
   const ports: DocumentClosePorts = {
-    read: () => host.internalAPI.read(opened.documentId), hasWritableTasks: async () => false, confirmStop: async () => true,
-    stopWritableTasks: async () => {}, chooseDirty: async () => 'save', save: () => host.saveToPath(opened.documentId),
-    withBarrier: work => host.tools.withWriteTaskBarrier([opened.documentId], work),
-    close: async (snapshot, discardDirty) => { await host.operate({ type: 'close', documentId: snapshot.documentId, discardDirty, expected: { epoch: snapshot.epoch, revision: snapshot.revision } }) },
+    read: () => host.internalAPI.read(opened.documentId), hasTaskReferences: () => false,
+    chooseDirty: async () => 'save', save: () => host.saveToPath(opened.documentId),
+    closeIfIdle: (snapshot, discardDirty) => host.closeIdleDocument(snapshot.documentId, snapshot, discardDirty, ports.hasTaskReferences),
   }
   return { directory, filename, host, opened, edit, ports }
 }
 
-it('close asks before stopping writers; cancel/save cancellation keep content and History, successful save permits reopen', async () => {
+it('detaches a referenced document after one preservation and keeps idle save and cancel behavior', async () => {
   const { ports, host, opened, filename } = await setup()
-  let active = true, stops = 0
-  ports.hasWritableTasks = async () => active
-  ports.stopWritableTasks = async () => { active = false; stops++ }
-  ports.confirmStop = async () => false
-  expect(await closeDocumentFlow(ports)).toBe(false); expect(stops).toBe(0)
-  ports.confirmStop = async () => true; ports.chooseDirty = async () => 'cancel'
-  expect(await closeDocumentFlow(ports)).toBe(false); expect(stops).toBe(1)
+  let active = true
+  const preparations: Array<[string, boolean | undefined]> = []
+  ports.hasTaskReferences = () => active
+  ports.prepareRenderer = async (mode, finalize) => { preparations.push([mode, finalize]); return true }
+  ports.chooseDirty = async () => { throw new Error('A referenced tab can detach without a save prompt') }
+  expect(await closeDocumentFlow(ports)).toBe(true)
+  expect(preparations).toEqual([['preserve', true]])
+  expect(await host.open(filename)).toMatchObject({ documentId: opened.documentId, epoch: opened.epoch, dirty: true })
+  active = false
+  ports.chooseDirty = async () => 'cancel'
+  expect(await closeDocumentFlow(ports)).toBe(false)
   ports.chooseDirty = async () => 'save'
   const save = ports.save; ports.save = async () => null
   expect(await closeDocumentFlow(ports)).toBe(false)

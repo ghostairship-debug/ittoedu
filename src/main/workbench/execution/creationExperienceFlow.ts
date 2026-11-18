@@ -1,5 +1,6 @@
 import type { ExecutionToolRecord, ExperienceFlowDecision } from '../../../shared/workbench/execution'
 import type { ObservationResult } from '../../../shared/workbench/toolPorts'
+import { isViewObservationTool } from '../../../shared/workbench/viewObservation'
 
 export interface CreationExperienceObservation {
   sourceId: string
@@ -13,7 +14,7 @@ export interface CreationExperienceObservation {
 export function creationExperienceObservations(tools: readonly (ExecutionToolRecord & { sourceRunId?: string })[], runId: string): CreationExperienceObservation[] {
   return tools.flatMap(tool => {
     if (tool.state !== 'returned' || tool.result?.kind !== 'read'
-      || !['view.observe', 'view.click', 'view.input'].includes(tool.call.name)) return []
+      || !isViewObservationTool(tool.call.name)) return []
     const data = tool.result.data as Partial<ObservationResult> | null
     if (!data || !['live', 'isolated-published'].includes(data.source ?? '') || !data.identity
       || typeof data.identity.documentId !== 'string' || typeof data.identity.epoch !== 'string'

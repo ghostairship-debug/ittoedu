@@ -42,12 +42,13 @@ function controllerFor(h: Awaited<ReturnType<typeof createV10StoreHost>>) {
   return { controller, report }
 }
 
-it('single-click selects and drags the whole group, and entering it changes only transient inspection', async () => {
+it('drags the explicitly selected group from its move edge and enters any visible member directly', async () => {
   const source = fixture(), h = await createV10StoreHost(source), { controller } = controllerFor(h)
   try {
-    controller.pointerDown({ x: 80, y: 70 }, identity)
+    h.bridge.selectInstances(h.first.documentId, ['outer'])
+    controller.pointerDown({ x: 235, y: 50 }, identity, 'move')
     expect(h.bridge.read().selectedInstanceIds).toEqual(['outer'])
-    await controller.pointerUp({ x: 100, y: 90, altKey: true }, identity)
+    await controller.pointerUp({ x: 255, y: 70, altKey: true }, identity)
     expect(h.model().project.instances.outer.frame!.transform).toEqual([1, 0, 0, 1, 60, 50])
     expect(h.model().project.instances.inner).toEqual(source.instances.inner)
     expect(h.model().project.instances.text).toEqual(source.instances.text)
@@ -62,6 +63,7 @@ it('single-click selects and drags the whole group, and entering it changes only
     controller.pointerDown({ x: 80, y: 70 }, identity)
     expect(h.bridge.read().selectedInstanceIds).toEqual(['text'])
     await controller.pointerUp({ x: 80, y: 70 }, identity)
+    expect(h.bridge.read().selectedInstanceIds).toEqual(['text'])
     controller.pointerDown({ x: 1200, y: 650 }, identity)
     await controller.pointerUp({ x: 1200, y: 650 }, identity)
     expect(h.bridge.read()).toMatchObject({ activeGroupId: null, selectedInstanceIds: [] })
@@ -71,11 +73,11 @@ it('single-click selects and drags the whole group, and entering it changes only
 
 it('legacy hierarchy queries stay explicit while canvas context selects a member and preserves full geometry and lock ancestry', async () => {
   const project = fixture(), targets = freeSurfaceTargets(project, 'slide')
-  expect(hitFreeObject(targets, { x: 80, y: 70 })?.instanceId).toBe('outer')
-  expect(freeTargetAtEditingLevel(targets, 'text', 'outer')?.instanceId).toBe('inner')
+  expect(hitFreeObject(targets, { x: 80, y: 70 })?.instanceId).toBe('text')
+  expect(freeTargetAtEditingLevel(targets, 'text', 'outer')?.instanceId).toBe('text')
   expect(freeTargetAtEditingLevel(targets, 'text', 'inner')?.instanceId).toBe('text')
   expect(freeTargetAtEditingLevel(targets, 'peer', 'outer')).toBeNull()
-  expect(marqueeFreeTargets(targets, { x: 40, y: 30 }, { x: 600, y: 400 }, 'outer')).toEqual(['inner', 'sibling', 'container'])
+  expect(marqueeFreeTargets(targets, { x: 40, y: 30 }, { x: 600, y: 400 }, 'outer')).toEqual(['text', 'sibling', 'container'])
   expect(targets.find(target => target.instanceId === 'text')).toMatchObject({ ancestors: ['outer', 'inner'], parentToSurface: [1, 0, 0, 1, 60, 50] })
   project.instances.outer.locked = true
   const h = await createV10StoreHost(project), { controller } = controllerFor(h)
@@ -90,7 +92,7 @@ it('legacy hierarchy queries stay explicit while canvas context selects a member
   } finally { h.bridge.dispose() }
 })
 
-it('nested and shared groups return one group at a time and ordinary selection or clearing retains the current scope', async () => {
+it('nested and shared groups return directly to the outer group while internal ancestry remains available', async () => {
   const h = await createV10StoreHost(fixture()), id = h.first.documentId
   try {
     h.bridge.enterGroup(id, 'outer'); h.bridge.enterGroup(id, 'inner')
@@ -98,8 +100,6 @@ it('nested and shared groups return one group at a time and ordinary selection o
     h.bridge.selectInstances(id, ['text'], 'slide')
     h.bridge.selectInstances(id, [], 'slide')
     expect(h.bridge.read().activeGroupId).toBe('inner')
-    h.bridge.leaveGroup(id)
-    expect(h.bridge.read()).toMatchObject({ activeGroupId: 'outer', selectedInstanceIds: ['inner'] })
     h.bridge.leaveGroup(id)
     expect(h.bridge.read()).toMatchObject({ activeGroupId: null, selectedInstanceIds: ['outer'] })
     h.bridge.enterGroup(id, 'shared')
@@ -173,7 +173,7 @@ it('group navigation invalidates captured view and pointer intent, including a p
     controller.pointerDown({ x: 1200, y: 650 }, identity)
     h.bridge.leaveGroup(id)
     await controller.pointerUp({ x: 0, y: 0 }, identity)
-    expect(h.bridge.read()).toMatchObject({ activeGroupId: 'outer', selectedInstanceIds: ['inner'] })
+    expect(h.bridge.read()).toMatchObject({ activeGroupId: null, selectedInstanceIds: ['outer'] })
   } finally { h.bridge.dispose() }
 })
 
@@ -206,8 +206,9 @@ it('unframed groups remain selectable by author identity without borrowing child
   delete project.instances.outer.frame
   const targets = freeSurfaceTargets(project, 'slide')
   expect(editingLevelInstanceId(project, 'slide', 'text')).toBe('outer')
-  expect(editingLevelInstanceId(project, 'slide', 'text', 'outer')).toBe('inner')
+  expect(editingLevelInstanceId(project, 'slide', 'text', 'outer')).toBe('text')
   expect(editingLevelInstanceId(project, 'slide', 'text', 'inner')).toBe('text')
-  expect(freeTargetAtEditingLevel(targets, 'text')).toBeNull()
+  expect(freeTargetAtEditingLevel(targets, 'text')?.instanceId).toBe('text')
+  expect(freeTargetAtEditingLevel(targets, 'outer')).toBeNull()
   expect(editingLevelInstanceId(project, 'container', 'text')).toBeNull()
 })

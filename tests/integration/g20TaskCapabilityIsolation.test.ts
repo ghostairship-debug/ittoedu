@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { afterEach, expect, it, vi } from 'vitest'
 import { randomUUID } from 'node:crypto'
-import { access, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { access, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { DocumentRegistry } from '../../src/core/documents/DocumentRegistry'
@@ -179,7 +179,8 @@ it.each([undefined, 'general'] as const)('sends a clean actual Engine model requ
   const initial = requests[0], initialNames = initial.tools!.map(tool => tool.name), serialized = serializeModelRequest(initial)
   expect(initialNames).toEqual(expect.arrayContaining(['file.list', 'file.read', 'file.write', 'local.run', 'compute.run', 'delegate.agent',
     'job.wait', 'web.search', 'web.open', 'programmatic.execute', 'programmatic.read', 'workflow', 'tools.load']))
-  for (const hidden of ['orchestrate-courseware', 'build-courseware-project', 'workbench-usage', 'office-content', 'project.apply',
+  expect(JSON.stringify(initial.tools)).not.toContain('orchestrate-courseware')
+  for (const hidden of ['build-courseware-project', 'workbench-usage', 'office-content', 'project.apply',
     'office.inspect', 'asset.search', 'media.apply', 'media.insert', 'course.media', 'hostNavigation', 'experienceFlow', '新建正式作品', '正式页面生产']) expect(serialized, hidden).not.toContain(hidden)
   const expanded = requests[2], expandedNames = expanded.tools!.map(tool => tool.name)
   expect(expandedNames).toEqual(expect.arrayContaining(['office.inspect', 'project.read', 'project.apply', 'asset.search', 'delegate.agent']))
@@ -193,6 +194,70 @@ it.each([undefined, 'general'] as const)('sends a clean actual Engine model requ
   console.info('CAPABILITY_DISCLOSURE', JSON.stringify({ profile: capabilityProfile ?? 'derived-general', initialNames,
     initialBytes: Buffer.byteLength(serialized), expandedNames: expandedNames.filter(name => !initialNames.includes(name)),
     nativeDocumentDeliveryAfterLoad: true, frozenPermission: run.input.permission }))
+})
+
+it.each([
+  { instruction: '创作一个关于灯塔的互动叙事。', filename: '灯塔.glx', native: true },
+  { instruction: '创作一个灯塔互动叙事网页，交付独立 HTML 文件。', filename: '灯塔.html', native: false },
+])('keeps the requested artifact route available from an empty Workflow workspace: $filename', async ({ instruction, filename, native }) => {
+  const directory = await mkdtemp(path.join(tmpdir(), 'native-creation-entry-')); directories.push(directory)
+  const host = new DocumentHostService(path.join(directory, 'documents'))
+  host.tools.configureHostServices(fixture().services)
+  const html = '<!doctype html><title>灯塔</title><button>点亮灯塔</button>'
+  let turn = 0
+  const provider: ModelProvider = { async *stream(request) {
+    const workflow = request.tools!.find(tool => tool.name === 'workflow')!
+    const create = request.tools!.find(tool => tool.name === 'file.create')!
+    let call: { name: string; input: Record<string, unknown> } | undefined
+    if (turn === 0) {
+      const system = String(request.messages[0]!.content)
+      expect(system).toContain('默认交付原生 .glx 工程')
+      expect(system).toContain('用户明确要求独立 HTML、网站或其他格式时按指定格式交付')
+      expect(system).not.toContain('新作品的完整 UTF-8 内容')
+      expect(JSON.stringify(workflow.inputSchema)).not.toContain('"const":"creation"')
+      expect(JSON.stringify(create.inputSchema)).not.toContain('course-v10')
+      call = native ? { name: 'skills.read', input: { skill: 'orchestrate-courseware', path: 'SKILL.md' } }
+        : { name: 'file.write', input: { mode: 'create', path: filename, content: html } }
+    } else if (native && turn === 1) {
+      const messages = request.messages.map(message => message.content).join('\n')
+      expect(messages).toContain('用户已验过当前版本的范围直接采用其结论')
+      expect(messages).toContain('只修影响当前要求的具体缺陷')
+      expect(JSON.stringify(workflow.inputSchema)).toContain('"const":"creation"')
+      expect(JSON.stringify(create.inputSchema)).toContain('course-v10')
+      call = { name: 'file.create', input: { name: filename, kind: 'course-v10' } }
+    }
+    const id = `entry-${turn++}`
+    const toolCalls = call ? [{ id, name: call.name, argumentsText: JSON.stringify(call.input) }] : []
+    yield { type: 'response.completed', requestId: request.requestId, sequence: 1, actualModel: 'fixture', responseId: id,
+      nativeResponse: {}, finishReason: call ? 'tool_calls' : 'stop', toolCalls,
+      assistant: { role: 'assistant', content: call ? '' : '入口验证完成。', ...(call ? { tool_calls: toolCalls.map(item => ({
+        id: item.id, type: 'function' as const, function: { name: item.name, arguments: item.argumentsText },
+      })) } : {}) } }
+  } }
+  const selection: ModelSelection = { model: 'fixture', connection: { id: 'fixture', revision: 1, provider: 'fixture', protocol: 'openai-chat',
+    baseURL: 'http://127.0.0.1:1/v1', accountId: 'fixture', auth: { kind: 'api-key', credentialRef: 'fixture' }, billing: { kind: 'unknown' },
+    capabilities: { tools: 'supported', stream: 'supported', vision: 'unsupported', reasoning: 'unknown' } } }
+  const engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, provider, files: host.agentFiles,
+    runs: new ExecutionRunStore(path.join(directory, 'runs')), events: new ExecutionEventStore({ directory: path.join(directory, 'events') }) })
+  const workspaceRoot = await mkdtemp(path.join(directory, 'workspace-'))
+  try {
+    const start = await engine.start({ conversationId: 'creation-entry', taskId: 'creation-entry', instruction,
+      selection, documents: [], workspaceRoot, permission: 'workspace', orchestration: 'workflow' })
+    const run = await engine.wait(start.runId)
+    expect(run.input.capabilityProfile).toBe('general')
+    expect(run.tools.map(tool => [tool.call.name, tool.result?.kind]), JSON.stringify(run.failure)).toEqual(native
+      ? [['skills.read', 'read'], ['file.create', 'read']] : [['file.write', 'read']])
+    expect(await readdir(workspaceRoot)).toEqual([filename])
+    const saved = path.join(workspaceRoot, filename)
+    if (native) {
+      const reopened = await new DocumentHostService(path.join(directory, 'reopen')).open(saved)
+      expect(reopened).toMatchObject({ dirty: false, model: { kind: 'course-v10' } })
+    } else {
+      expect(await readFile(saved, 'utf8')).toBe(html)
+    }
+  } finally {
+    await engine.shutdown()
+  }
 })
 
 it('keeps programmatic default discovery task-scoped while exact names, aliases, explicit loading and legal hidden calls remain usable', async () => {

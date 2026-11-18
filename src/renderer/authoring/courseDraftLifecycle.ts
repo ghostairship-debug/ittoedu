@@ -215,6 +215,15 @@ export function createCourseInputLifecycle(bridge: CourseV10DocumentBridge, port
       host = api; recovery = adapter
     },
     restore,
+    isSuspended: (documentId: string) => suspended.has(documentId),
+    release(documentId: string, epoch: string): void {
+      const key = JSON.stringify([documentId, epoch])
+      restored.delete(key); unadopted.delete(key); persisted.delete(key)
+      if (suspended.get(documentId) !== epoch) return
+      suspended.delete(documentId)
+      ports.resume([documentId])
+      recovery?.resumeFlow([epoch])
+    },
     /** View the existing raw-input owners; opening this view never applies or clears input. */
     readDrafts(documentIds: readonly string[] = ids()): readonly {
       readonly documentId: string

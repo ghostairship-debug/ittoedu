@@ -57,6 +57,8 @@ export interface DelegationJobArtifact {
   moduleBindings?: SealedTaskModuleBindings
 }
 export interface DelegationJobSnapshot {
+  /** Host operation that admitted this job. User-initiated resumes use resumedFrom. */
+  originOperationId?: string
   /** Actual host snapshot work, separate from model waiting and root settlement. */
   snapshotPerformance?: SnapshotCapturePerformance
   frozenReview?: FrozenReviewIdentity
@@ -117,6 +119,7 @@ type Stored = Omit<DelegationJobSnapshot, 'outputNames'> & { version: 1; taskId?
   frozenModuleBindings?: { entries: FrozenTaskSourceBindings[]; digest: string };
   pendingNativeMessages?: Array<NativeDelegationMessage & { submissionId: string }> }
 type NativeScope = { rootRunId: string; limit: number }
+type JobHead = Pick<Stored, 'jobId' | 'runId' | 'childRunId' | 'nativeTreeRoot' | 'role' | 'status'> & { signature?: string }
 type Active = { runId: string; kind: NonNullable<DelegationJobSnapshot['executionKind']>; controller: AbortController; work: Promise<void>;
   snapshotMetrics?: SnapshotCaptureMetrics;
   frozenSnapshotFiles?: FrozenSnapshotFiles;
@@ -129,7 +132,8 @@ type LocalPlan = TaskIdentity & { intentDigest: string; command: PreparedLocalCo
 type LocalPreparation = TaskIdentity & { intentDigest: string; preview: Promise<LocalToolRunPreview>; start(): void }
 type TaskPreparation = (signal: AbortSignal) => Promise<string>
 type TaskExecution = (active: Active, onEvent: (event: DelegationEvent) => void, copyRoot: string) => Promise<DelegationExecutionResult>
-type NativeAcceptance = { intent?: NativeDelegationIntent; acpIntent?: AcpDelegationIntent; frozenReview?: FrozenReviewIdentity; capture(signal: AbortSignal): Promise<void> }
+type NativeAcceptance = { intent?: NativeDelegationIntent; acpIntent?: AcpDelegationIntent; frozenReview?: FrozenReviewIdentity;
+  resumedFrom?: DelegationJobSnapshot['resumedFrom']; capture(signal: AbortSignal): Promise<void> }
 
 const digest = (value: string | Uint8Array) => createHash('sha256').update(value).digest('hex')
 const terminal = (status: Stored['status']) => !['preparing', 'running'].includes(status)
@@ -168,6 +172,12 @@ export class DelegationJobService {
   private readonly nativeRunner?: Pick<NativeTaskRunner, 'run' | 'message' | 'available'> & Partial<Pick<NativeTaskRunner, 'related' | 'userMessage' | 'context' | 'requirements' | 'requirementsReference' | 'settleExisting'>>
   private readonly maxConcurrentNativePerRun: number
   private readonly nativeCapacity = new NativeTaskCapacity()
+  private readonly jobHeads = new Map<string, JobHead>()
+  private readonly nativeByParent = new Map<string, Set<string>>()
+  private readonly nativeByRoot = new Map<string, Set<string>>()
+  private readonly nativeByChild = new Map<string, string>()
+  private readonly childListeners = new Set<(job: DelegationJobSnapshot) => void>()
+  private nativeIndexLoad?: Promise<void>
 
   constructor(options: { directory: string; copyRootBase: string; runner?: Pick<CodexDelegationRunner, 'run'>;
     acpRunner?: Pick<AcpDelegationRunner, 'run' | 'availability'>;
@@ -195,6 +205,55 @@ export class DelegationJobService {
   /** Local command prerequisites do not decide whether native delegation is available. */
   localAvailability(): Promise<{ available: boolean; reason?: string }> { return this.localRunner.availability() }
   private stateFile(jobId: string): string { return path.join(this.folder(jobId), 'state.json') }
+  subscribeChildren(listener: (job: DelegationJobSnapshot) => void): () => void {
+    this.childListeners.add(listener)
+    return () => { this.childListeners.delete(listener) }
+  }
+  private indexChild(job: Stored, publish: boolean): void {
+    const native = job.executionKind === 'native'
+    if (!native && (!publish || job.executionKind !== 'readonly' || !this.childListeners.size)) return
+    const { jobId, runId, childRunId, nativeTreeRoot, role, status } = job
+    const previous = this.jobHeads.get(jobId)
+    if (!publish && previous) return // A committed write in this process wins over startup enumeration.
+    const add = (index: Map<string, Set<string>>, key: string) => {
+      const members = index.get(key) ?? new Set<string>()
+      members.add(jobId); index.set(key, members)
+    }
+    if (native && !previous) {
+      add(this.nativeByParent, runId)
+      if (nativeTreeRoot) add(this.nativeByRoot, nativeTreeRoot)
+    }
+    if (native && childRunId) this.nativeByChild.set(childRunId, jobId)
+    const signature = publish && this.childListeners.size ? JSON.stringify([status, childRunId, job.stopped, job.reason,
+      job.resumedFrom, job.artifacts, job.documentDelivery]) : undefined
+    this.jobHeads.set(jobId, { jobId, runId, childRunId, nativeTreeRoot, role, status, signature })
+    if (publish && signature !== previous?.signature && this.childListeners.size) {
+      const view = this.expose(job)
+      for (const listener of this.childListeners) {
+        try { listener(view) } catch { /* A display subscriber does not own this committed Job. */ }
+      }
+    }
+  }
+  /** One reconstruction of the Job owner's in-memory lookup hints after startup. */
+  private prepareNativeIndex(): Promise<void> {
+    return this.nativeIndexLoad ??= (async () => {
+      const folders = await fs.readdir(this.directory).catch((error: NodeJS.ErrnoException) => {
+        if (error.code === 'ENOENT') return []; throw error
+      })
+      for (const folder of folders) {
+        const filename = path.join(this.directory, folder, 'state.json')
+        const stored = await this.serialStateFile(filename, async () => {
+          try { return JSON.parse(await fs.readFile(filename, 'utf8')) as Stored }
+          catch (error) {
+            if (error instanceof SyntaxError || (error as NodeJS.ErrnoException).code === 'ENOENT') return undefined
+            throw error
+          }
+        })
+        if (stored?.version === 1 && typeof stored.jobId === 'string' && typeof stored.runId === 'string'
+          && path.resolve(this.folder(stored.jobId)) === path.resolve(this.directory, folder)) this.indexChild(stored, false)
+      }
+    })().catch(error => { this.nativeIndexLoad = undefined; throw error })
+  }
   private cancellationFile(jobId: string): string { return path.join(this.folder(jobId), 'cancellation.json') }
   private async operationCancelled(runId: string, jobId: string): Promise<boolean> {
     let raw: string
@@ -240,6 +299,7 @@ export class DelegationJobService {
           await delay(retryDelays[attempt])
         }
       }
+      this.indexChild(job, true)
     } finally {
       // A complete but unpublished receipt is diagnostic evidence, not a new job.
       // Keep it and the original error path; the old state remains authoritative.
@@ -273,7 +333,8 @@ export class DelegationJobService {
       executorReceipt: _executorReceipt, executorSealed: _executorSealed, pendingNativeMessages: _pending,
       frozenModuleBindings: _frozenModuleBindings, ...view } = job
     const delivery = _intent?.delivery ?? _acpIntent?.delivery
-    return structuredClone({ ...view, ...(job.nativeTargets ? { targetContext: job.nativeTargets.contexts[0] } : {}),
+    return structuredClone({ ...view, ...(_taskId?.startsWith('tool:') ? { originOperationId: _taskId } : {}),
+      ...(job.nativeTargets ? { targetContext: job.nativeTargets.contexts[0] } : {}),
       outputNames: [..._expected], ...(delivery ? { delivery } : {}) })
   }
   private validateModuleBindings(job: Stored): void {
@@ -401,7 +462,7 @@ export class DelegationJobService {
     }
   }
   private async createTaskCopy(jobId: string, copyRoot: string, sources: readonly PreparedTaskSource[], materialize: boolean,
-    signal: AbortSignal, taskRoot = copyRoot): Promise<string> {
+    signal: AbortSignal, taskRoot = copyRoot, outputs: readonly string[] = []): Promise<string> {
     signal.throwIfAborted()
     // Readonly analysis can intentionally select a subset; it never executes source modules.
     const active = this.active.get(jobId)
@@ -432,10 +493,19 @@ export class DelegationJobService {
         if (metrics) { metrics.value.io.copiedFiles++; metrics.value.io.copiedBytes += source.bytes.byteLength }
       }
     }
+    // A new private copy contains only host-created files and directories.
+    // Output names have already been normalized and checked by taskInput.
+    await this.prepareOutputParents(actual, outputs, signal)
     signal.throwIfAborted()
     if (bindings.length) await this.update(jobId, job => { job.frozenModuleBindings = { entries: bindings, digest: documentDigest(bindings) } })
     signal.throwIfAborted()
     return actual
+  }
+  private async prepareOutputParents(root: string, outputs: readonly string[], signal: AbortSignal): Promise<void> {
+    for (const parent of new Set(outputs.map(name => path.dirname(path.join(root, ...name.split('/')))))) {
+      signal.throwIfAborted()
+      if (parent !== root) await fs.mkdir(parent, { recursive: true, mode: 0o700 })
+    }
   }
   /** Preview contains the actual resolved command and frozen inputs; it grants no execution. */
   async prepareLocal(input: TaskIdentity & TaskSourcePreparation & { intent: LocalToolRunIntent }): Promise<LocalToolRunPreview> {
@@ -563,7 +633,7 @@ export class DelegationJobService {
       acceptedRequirements = requirements ? sources.at(-1) : undefined
       requirementsContext = acceptedRequirements ? nativeTaskRequirementsContext(acceptedRequirements) : undefined
       task.materials = sources.map(source => source.name)
-      return this.createTaskCopy(input.jobId, copyRoot, sources, true, signal)
+      return this.createTaskCopy(input.jobId, copyRoot, sources, true, signal, copyRoot, task.expectedArtifacts)
     }, (active, onEvent, actual) => this.acpRunner.run({ runId: input.runId, jobId: input.jobId, taskId: input.taskId,
       goal: input.intent.goal, copyRoot: actual, permission: input.permission, executor: input.intent.executor,
       delivery: input.intent.delivery, sharedBrief: input.intent.sharedBrief ?? requirementsContext?.sharedBrief, materials: task.materials,
@@ -663,7 +733,7 @@ export class DelegationJobService {
   }
 
   private async nativeTask(input: TaskIdentity & TaskSourcePreparation & { permission: 'read-only' | 'workspace' | 'full'; intent: NativeDelegationIntent; frozenReview?: FrozenReviewGrant },
-    from?: { runId: string; jobId: string }, userInitiatedResume = false,
+    from?: { runId: string; jobId: string; childRunId?: string }, userInitiatedResume = false,
     childPrepared?: () => void): Promise<DelegationJobSnapshot> {
     if (!userInitiatedResume) this.assertRunning(input.runId)
     if (input.frozenReview ? input.permission !== 'read-only' || input.intent.delivery !== 'text' || input.documentGrant
@@ -737,7 +807,7 @@ export class DelegationJobService {
         if (nativeTargets) { job.nativeTargets = nativeTargets; delete job.targetContext }
         else job.targetContext = targetContext })
       signal.throwIfAborted()
-      if (!from) return this.createTaskCopy(input.jobId, copyRoot, sources, true, signal)
+      if (!from) return this.createTaskCopy(input.jobId, copyRoot, sources, true, signal, copyRoot, task.expectedArtifacts)
       const previous = await this.serial(from.jobId, () => this.load(from.jobId))
       signal.throwIfAborted()
       if (!previous || previous.runId !== from.runId || previous.executionKind !== 'native')
@@ -759,7 +829,7 @@ export class DelegationJobService {
           throw new DelegationJobError('resume-sources-required', '原子任务在准备阶段失败，尚未启动子运行；请从父任务提供 sources 重新准备，不能恢复不存在的子会话')
         await this.update(input.jobId, job => { job.logs = [...job.logs, { cursor: ++job.nextLogCursor, time: Date.now(), kind: 'system',
           message: `重新准备原生作业 ${from.runId}/${from.jobId}：原作业尚未启动子运行；本次将使用当前授权来源新建子运行，不恢复不存在的历史。` }] })
-        return this.createTaskCopy(input.jobId, copyRoot, sources, true, signal)
+        return this.createTaskCopy(input.jobId, copyRoot, sources, true, signal, copyRoot, task.expectedArtifacts)
       }
       const original = await this.scopedCopy(previous.copyRoot)
       signal.throwIfAborted()
@@ -773,6 +843,7 @@ export class DelegationJobService {
         signal.throwIfAborted()
         await fs.writeFile(destination, source.bytes, { mode: 0o600, signal })
       }
+      await this.prepareOutputParents(actual, task.expectedArtifacts, signal)
       resumeRunId = previous.childRunId
       const replaced = new Set(sources.map(source => source.name))
       const bindings = [...(previous.frozenModuleBindings?.entries ?? []).filter(entry => !replaced.has(entry.name)),
@@ -820,8 +891,9 @@ export class DelegationJobService {
             }
           }
         } })
-    }, userInitiatedResume, nativeScope, textDelivery, captureRequirements || frozenReview ? {
+    }, userInitiatedResume, nativeScope, textDelivery, captureRequirements || frozenReview || from?.childRunId ? {
       intent: input.intent, ...(frozenReview ? { frozenReview } : {}),
+      ...(from?.childRunId ? { resumedFrom: { ...from, childRunId: from.childRunId } } : {}),
       capture: async signal => {
         if (captureRequirements) [requirements] = await captureRequirements(signal)
         // Workflow workers keep the exact source group accepted with their call,
@@ -918,55 +990,35 @@ export class DelegationJobService {
     return { replyJob: sender.jobId, ...(sender.role ? { senderRole: sender.role } : {}) }
   }
 
-  /** Re-read durable job facts so late-starting peers become visible without a batch registry. */
+  /** A committed Job write refreshes its tree projection before the next model turn. */
   async collaborationPeers(runId: string): Promise<NativeCollaborationPeer[]> {
     const context = await this.nativeRunner?.context?.(runId)
     if (!context) return []
-    let folders: string[]
-    try { folders = await fs.readdir(this.directory) }
-    catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []; throw error }
+    await this.prepareNativeIndex()
     const peers: NativeCollaborationPeer[] = []
-    for (const folder of folders) {
-      const filename = path.join(this.directory, folder, 'state.json')
-      let stored: Stored
-      try { stored = await this.serialStateFile(filename, async () => JSON.parse(await fs.readFile(filename, 'utf8')) as Stored) }
-      catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue; throw error }
-      if (stored.executionKind !== 'native' || stored.childRunId === runId || stored.nativeTreeRoot !== context.rootRunId) continue
+    for (const jobId of this.nativeByRoot.get(context.rootRunId) ?? []) {
+      const stored = this.jobHeads.get(jobId)!
+      if (stored.childRunId === runId) continue
       peers.push({ job: stored.jobId, ...(stored.role ? { role: stored.role } : {}), status: stored.status })
     }
     return peers.sort((a, b) => a.job.localeCompare(b.job))
   }
 
-  /** Read the existing durable jobs; no second child registry is maintained. */
   async listNative(runIds: readonly string[]): Promise<DelegationJobSnapshot[]> {
-    const owners = new Set(runIds), result: DelegationJobSnapshot[] = []
-    let folders: string[]
-    try { folders = await fs.readdir(this.directory) }
-    catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []; throw error }
-    for (const folder of folders) {
-      let stored: Stored
-      const filename = path.join(this.directory, folder, 'state.json')
-      try { stored = await this.serialStateFile(filename, async () => JSON.parse(await fs.readFile(filename, 'utf8')) as Stored) }
-      catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue; throw error }
-      if (owners.has(stored.runId) && stored.executionKind === 'native') result.push(await this.status(stored.runId, stored.jobId))
-    }
+    if (!runIds.length) return []
+    await this.prepareNativeIndex()
+    const result = await Promise.all([...new Set(runIds)].flatMap(runId =>
+      [...(this.nativeByParent.get(runId) ?? [])].map(jobId => this.status(runId, jobId))))
     return result.sort((a, b) => a.createdAt.localeCompare(b.createdAt))
   }
 
   /** The target preparation remains owned by its existing job, including before child execution begins. */
   async targetContextForRun(runId: string): Promise<unknown | null> {
-    let folders: string[]
-    try { folders = await fs.readdir(this.directory) }
-    catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null; throw error }
-    for (const folder of folders) {
-      let stored: Stored
-      const filename = path.join(this.directory, folder, 'state.json')
-      try { stored = await this.serialStateFile(filename, async () => JSON.parse(await fs.readFile(filename, 'utf8')) as Stored) }
-      catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue; throw error }
-      if (stored.executionKind === 'native' && stored.childRunId === runId)
-        return structuredClone(stored.nativeTargets?.contexts[0] ?? stored.targetContext ?? null)
-    }
-    return null
+    if (!this.nativeByChild.has(runId)) await this.prepareNativeIndex()
+    const jobId = this.nativeByChild.get(runId)
+    if (!jobId) return null
+    const stored = await this.serial(jobId, () => this.load(jobId))
+    return stored?.childRunId === runId ? structuredClone(stored.nativeTargets?.contexts[0] ?? stored.targetContext ?? null) : null
   }
 
   async messageFromUser(runId: string, jobId: string, submissionId: string, text: string): Promise<DelegationJobSnapshot> {
@@ -999,7 +1051,8 @@ export class DelegationJobService {
       let prepared!: () => void
       const preparation = new Promise<void>(resolve => { prepared = resolve })
       const opened = await this.nativeTask({ runId: input.runId, jobId, taskId: `user-resume:${input.submissionId}`,
-        permission: input.permission, intent, documentGrant: input.documentGrant }, { runId: input.runId, jobId: input.jobId }, true, prepared)
+        permission: input.permission, intent, documentGrant: input.documentGrant },
+      { runId: input.runId, jobId: input.jobId, childRunId: previous.childRunId }, true, prepared)
       if (!opened.childRunId && !opened.terminal) {
         // Return a real child identity or a preparation failure. Do not wait for the model loop or poll the owner.
         await Promise.race([preparation, this.active.get(jobId)?.work ?? Promise.resolve()])
@@ -1132,6 +1185,7 @@ export class DelegationJobService {
           target: nativeAcceptance.intent.target, role: nativeAcceptance.intent.role } : {}),
         ...(nativeAcceptance?.acpIntent ? { acpIntent: structuredClone(nativeAcceptance.acpIntent), role: nativeAcceptance.acpIntent.role } : {}),
         ...(nativeAcceptance?.frozenReview ? { frozenReview: structuredClone(nativeAcceptance.frozenReview) } : {}),
+        ...(nativeAcceptance?.resumedFrom ? { resumedFrom: nativeAcceptance.resumedFrom } : {}),
         ...(nativeScope ? { nativeTreeRoot: nativeScope.rootRunId, nativeConcurrencyLimit: nativeScope.limit, scheduling: 'queued' as const } : {}),
         copyRoot: input.copyRoot, expectedArtifacts: input.expectedArtifacts, artifacts: [], logs: [], nextLogCursor: 0 }
       if (stopped) { await this.save(job); return this.expose(job) }
@@ -1452,6 +1506,11 @@ export class DelegationJobService {
       return value
     })
     return this.expose(job)
+  }
+  /** Display lookup for a host publication receipt that already authorized this exact Job. */
+  async publishedChildJob(jobId: string): Promise<DelegationJobSnapshot | undefined> {
+    const job = await this.serial(jobId, () => this.load(jobId))
+    if (job?.executionKind === 'native' || job?.executionKind === 'readonly') return this.expose(job)
   }
   async wait(runId: string, jobId: string, milliseconds: number, signal?: AbortSignal, callerRunId = runId): Promise<DelegationJobSnapshot> {
     const current = await this.status(runId, jobId)

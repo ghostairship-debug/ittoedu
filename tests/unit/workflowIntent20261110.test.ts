@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { compileWorkflowPlan, validateWorkflowProduct, workflowProductSchema, workflowTaskIdentity } from '../../src/core/tools/WorkflowIntent'
 import { resolveWorkflowDefinition, workflowTool, workflowAdvancedInputSchema } from '../../src/core/tools/WorkflowTools'
-import { validateWorkflowDefinition, resolveWorkflowInput } from '../../src/main/workbench/execution/workflowGraph'
+import { createWorkflow, reviseWorkflow, validateWorkflowDefinition, resolveWorkflowInput } from '../../src/main/workbench/execution/workflowGraph'
 import { delegationArtifactSource } from '../../src/core/tools/HostArtifactTools'
 import { projectTaskToolDefinition } from '../../src/core/tools/ToolCatalog'
 
@@ -39,6 +39,15 @@ describe('intent compilation using the existing workflow graph', () => {
       plan: { tasks: [{ name: '新增说明', task: '使用已完成收入解释', after: ['收入'] }] } }, previous)!
     expect(revised.nodes).toHaveLength(1)
     expect(revised.nodes[0].needs).toEqual([workflowTaskIdentity('收入'), workflowTaskIdentity('收入') + ':save'])
+  })
+  it('keeps the pending publication barrier after deferring a started worker product check to it', () => {
+    const original = compileWorkflowPlan({ tasks: [plan.tasks[0]] }), state = createWorkflow(original)
+    const [worker, save] = original.nodes
+    state.nodes[worker!.id].status = 'succeeded'
+    const next = { id: 'new-consumer', kind: 'worker' as const, task: 'use revenue', needs: [worker!.id] }
+    expect(() => reviseWorkflow(state, { ...original, nodes: [worker!, save!, next] }, state.revision, 'new consumer')).toThrow(/cannot bypass/)
+    expect(() => reviseWorkflow(state, { ...original, nodes: [worker!, save!, { ...next, needs: [save!.id] }] },
+      state.revision, 'new consumer after save')).not.toThrow()
   })
   it('rejects invalid dependencies and conflicting output paths before any worker can be launched', () => {
     for (const tasks of [

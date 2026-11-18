@@ -35,6 +35,8 @@ export interface ArtifactDeliveryInput {
   sourceId: string
   /** Main has already verified these bytes against the resource or job owner. */
   bytes: Uint8Array
+  /** A declared workspace output may create only its own missing parent directories. */
+  prepareParent?: boolean
   /** Exact canonical target from an approval for this operation, when required. */
   approvedTargetPath?: string
   /** Throws when the run has stopped or its write authority was revoked. */
@@ -97,13 +99,14 @@ async function verifyNoSymlinkDirectory(directory: string): Promise<string> {
   return canonical
 }
 
-/** Preview a missing internal parent without writing during approval. Creation
+/** Preview a missing authorized parent without writing during approval. Creation
  * later uses the same no-link walk and checks the run before each new directory. */
-async function assemblyParent(root: string, parent: string, create?: () => void): Promise<string> {
+async function scopedArtifactParent(root: string, parent: string, create?: () => void): Promise<string> {
   const canonical = await verifyNoSymlinkDirectory(root)
-  if (!inside(canonical, parent)) throw new Error('装配目标离开当前运行目录')
+  if (!inside(canonical, parent)) throw new Error('成果目标离开授权目录')
   let current = canonical
   const segments = path.relative(canonical, parent).split(path.sep).filter(Boolean)
+  for (const segment of segments) validateWorkspaceEntryName(segment)
   for (let index = 0; index < segments.length; index++) {
     current = path.join(current, segments[index]!)
     let stat
@@ -116,8 +119,8 @@ async function assemblyParent(root: string, parent: string, create?: () => void)
       catch (cause) { if (code(cause) !== 'EEXIST') throw cause }
       stat = await fs.lstat(current)
     }
-    if (stat.isSymbolicLink() || !stat.isDirectory()) throw new Error('装配目标父路径包含符号链接或非目录')
-    if (!samePath(await fs.realpath(current), current)) throw new Error('装配目标父路径经过符号链接')
+    if (stat.isSymbolicLink() || !stat.isDirectory()) throw new Error('成果目标父路径包含符号链接或非目录')
+    if (!samePath(await fs.realpath(current), current)) throw new Error('成果目标父路径经过符号链接')
   }
   return current
 }
@@ -140,7 +143,7 @@ export class HostArtifactDeliveryService {
     return path.join(input.assemblyRoot, hash(Buffer.from(input.job)), ...segments)
   }
 
-  async preflight(input: Pick<ArtifactDeliveryInput, 'workspaceRoot' | 'assemblyRoot' | 'readOnlyRoots' | 'permission' | 'destination' | 'approvedTargetPath'>): Promise<ArtifactDeliveryPreflight> {
+  async preflight(input: Pick<ArtifactDeliveryInput, 'workspaceRoot' | 'assemblyRoot' | 'readOnlyRoots' | 'permission' | 'destination' | 'approvedTargetPath' | 'prepareParent'>): Promise<ArtifactDeliveryPreflight> {
     if (!path.isAbsolute(input.workspaceRoot)) throw new Error('任务缺少已冻结的绝对工作空间根')
     if (!input.destination || input.destination.includes('\0')) throw new Error('成果目标路径无效')
     if (input.permission === 'read-only') throw new Error('只读任务不能交付文件')
@@ -149,7 +152,8 @@ export class HostArtifactDeliveryService {
     validateWorkspaceEntryName(path.basename(wanted))
     const assembly = input.assemblyRoot && path.isAbsolute(input.assemblyRoot) && inside(input.assemblyRoot, wanted)
       && !samePath(input.assemblyRoot, wanted) ? input.assemblyRoot : undefined
-    const parent = assembly ? await assemblyParent(assembly, path.dirname(wanted)) : await verifyNoSymlinkDirectory(path.dirname(wanted))
+    const directoryScope = assembly ?? (input.prepareParent && inside(root, wanted) ? root : undefined)
+    const parent = directoryScope ? await scopedArtifactParent(directoryScope, path.dirname(wanted)) : await verifyNoSymlinkDirectory(path.dirname(wanted))
     const target = path.join(parent, path.basename(wanted))
     if (input.readOnlyRoots?.some(readOnly => inside(readOnly, target))) throw new Error('只读来源目录不能交付新文件')
     const outsideWorkspace = !inside(root, target) && !(assembly && inside(assembly, target))
@@ -270,8 +274,9 @@ export class HostArtifactDeliveryService {
         await this.options.assertTarget?.(scope.path)
         if (!samePath(scope.path, prepared.path)) throw new Error('成果目标在提交前改变')
         this.assertLive(input)
-        if (input.assemblyRoot && inside(input.assemblyRoot, scope.path))
-          await assemblyParent(input.assemblyRoot, scope.parent, () => this.assertLive(input))
+        const directoryScope = input.assemblyRoot && inside(input.assemblyRoot, scope.path) ? input.assemblyRoot
+          : input.prepareParent && !scope.outsideWorkspace ? input.workspaceRoot : undefined
+        if (directoryScope) await scopedArtifactParent(directoryScope, scope.parent, () => this.assertLive(input))
         const temporary = path.join(scope.parent, `.${path.basename(scope.path)}.${randomUUID()}.tmp`)
         let owned = false
         try {

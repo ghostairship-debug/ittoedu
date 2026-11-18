@@ -79,6 +79,30 @@ it('does not replace a fixed descendant containing block with an intermediate po
   expect(result.values).toEqual(['Fixed beyond intermediate clip'])
 })
 
+it('previews only changed image geometry over a saved offset while its animated parent moves', async () => {
+  await html(`<style>body{margin:0}#motion{position:absolute;left:80px;top:100px;transform-origin:0 0;transform:scale(2)}
+    img{display:block;width:100px;height:50px}</style><div id="motion"><img data-image="cup" src="data:image/gif;base64,R0lGODlhAQABAAAAACw="></div>`)
+  const positions = await page.evaluate(() => {
+    const authoring = (window as any).AuthorFacts, saved: Record<string, unknown> = {}
+    const author = authoring.createDomAuthoring(document.body, { records: () => saved })
+    const image = document.querySelector('img')!, motion = image.parentElement!
+    const spot = author.describe(image)
+    saved[spot.authorKey] = { ...spot.record, overrides: { geometry: { translateY: 15 } } }
+    const point = () => { const rect = image.getBoundingClientRect(); return [rect.left, rect.top] }
+    author.refresh()
+    const original = point()
+    author.previewGeometry(spot.authorKey, { translateX: 21 })
+    const preview = point()
+    motion.style.transform = 'translate(30px, 40px) scale(2)'
+    const animated = point()
+    author.previewGeometry(spot.authorKey, null)
+    const restored = point()
+    author.dispose()
+    return { original, preview, animated, restored }
+  })
+  expect(positions).toEqual({ original: [80, 130], preview: [122, 130], animated: [152, 170], restored: [110, 170] })
+})
+
 it('composes nested frame glyph style with the same scale and rotation as its actual painted text', async () => {
   await html(`<style>html,body{margin:0}</style><div style="position:absolute;left:100px;top:80px">
     <iframe id="child" style="width:300px;height:150px;border:4px solid;padding:6px;transform:rotate(20deg) scale(.5);transform-origin:0 0"

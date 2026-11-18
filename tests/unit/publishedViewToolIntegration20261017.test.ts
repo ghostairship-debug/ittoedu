@@ -21,14 +21,18 @@ const png = Uint8Array.from(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC
 const cleanups: Array<() => Promise<void>> = []
 afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) await cleanup() })
 
-async function fixture(readOnly = false) {
+async function fixture(readOnly = false, startsNamed = false) {
   const driver = new CourseV10Driver()
   const registry = new DocumentRegistry({ drivers: [driver], createId: () => crypto.randomUUID(),
     bindingKey: binding => binding.path, persistence: { async append() {}, async save() { throw new Error('unused') } } })
   const project = createBlankCourseProjectV10('公开页面操作')
   project.definitions.text = { id: 'text', role: 'mixed', implementation: { kind: 'builtin', key: 'guoling.text' } }
   project.instances.body = { id: 'body', definitionId: 'text', data: JSON.parse(JSON.stringify(createTextComponentData('作者正文'))) as JsonValue }
-  testContainerInstance(project, 0).childIds = ['body']
+  const page = testContainerInstance(project, 0)
+  page.childIds = ['body']
+  if (startsNamed) page.container.presentation = { initialStateId: 'title', states: [
+    { id: 'title', title: '标题', overrides: {} }, { id: 'started', title: '开始', overrides: {} },
+  ] }
   const session = await registry.create({ kind: 'course-v10', project, resources: { assets: {}, components: {} } }, 'view-actions.h5lesson')
   const images = new ObservationImageStore()
   cleanups.push(() => images.clearRun('run'))
@@ -40,8 +44,10 @@ async function fixture(readOnly = false) {
     return { source: 'isolated-published', identity: { ...target, viewGeneration: 'worker-generation' },
       coverage: { width: 1, height: 1 }, structure: [`运行值：${runtimeValue}`], diagnostics: [],
       generation, image: await images.put(runId, png, 1, 1), elements: [
-        { handle: `button-${generation}`, tag: 'button', role: 'button', label: '增加', text: '增加', editable: false,
-          rect: { x: 0, y: 0, width: 1, height: 1 } },
+        ...(!startsNamed || target.stateId === 'title' ? [
+          { handle: `button-${generation}`, tag: 'button', role: 'button', label: '增加', text: '增加', editable: false,
+            rect: { x: 0, y: 0, width: 1, height: 1 } },
+        ] : []),
         { handle: `input-${generation}`, tag: 'input', role: 'textbox', label: '雨量', text: '', editable: true, value: runtimeValue,
           rect: { x: 0, y: 0, width: 1, height: 1 } },
       ] }
@@ -56,6 +62,11 @@ async function fixture(readOnly = false) {
   const click = vi.fn(async (input: Parameters<NonNullable<ObservationServicePort['click']>>[0]) => {
     expect(input.handle).toBe(`button-${generation}`)
     runtimeValue = String(Number(runtimeValue) + 1)
+    if (startsNamed) {
+      const result = await capture(input.runId, { ...identity!, stateId: 'started' })
+      identity = result.identity
+      return { ...result, actionReceipt: { dispatch: 'dispatched', application: 'applied', goal: 'achieved', observation: 'complete' } as const }
+    }
     return capture(input.runId, identity!)
   })
   const input = vi.fn(async (input: Parameters<NonNullable<ObservationServicePort['input']>>[0]) => {
@@ -84,6 +95,25 @@ function observation(result: ToolResult): ObservationResult {
 }
 
 describe('published view actions through the public document gateway', () => {
+  it('opens the named author entry for a course and checks its entry button, preserving an explicitly selected state', async () => {
+    const f = await fixture(false, true), before = f.session.read()
+    if (before.model.kind !== 'course-v10') throw new Error('Expected course fixture')
+    const surfaceId = componentSurfaces(before.model.project)[0]!.id
+    const document = await f.gateway.issueTarget('run', before.documentId, { kind: 'document' })
+    const base = await f.gateway.issueTarget('run', before.documentId, { kind: 'course-surface', surfaceId, stateId: null })
+    const started = await f.gateway.issueTarget('run', before.documentId, { kind: 'course-surface', surfaceId, stateId: 'started' })
+    expect(observation(await f.execute('view.observe', { target: document })).identity.stateId).toBe('title')
+    expect(observation(await f.observe()).identity.stateId).toBe('title')
+    expect(observation(await f.execute('view.observe', { target: base })).identity.stateId).toBeNull()
+    expect(observation(await f.execute('view.observe', { target: started })).identity.stateId).toBe('started')
+    expect(await f.execute('view.check', { project: document, path: 'pages/01-第 1 页.json', steps: [
+      { action: 'click', target: { label: '增加', role: 'button' }, expect: { locationId: surfaceId, stateId: 'started' } },
+    ] })).toMatchObject({ kind: 'read', data: { identity: { locationId: surfaceId, stateId: 'started' },
+      check: { status: 'passed', steps: [{ before: { locationId: surfaceId, stateId: 'title' }, expectation: { status: 'matched' } }] } } })
+    expect(f.click).toHaveBeenCalledOnce()
+    expect(f.session.read()).toEqual(before)
+  })
+
   it('advertises actions, observes the canonical page, forwards each PNG, and leaves the author model unchanged', async () => {
     const f = await fixture()
     const catalog = await f.gateway.describeRun('run')

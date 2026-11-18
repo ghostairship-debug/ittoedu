@@ -82,12 +82,10 @@ export function typedProfessionalHtmlDraft(object: HtmlAssemblyObject): Professi
   } catch (error) { return preserve(error instanceof Error ? error.message : String(error)) }
 }
 
-/** Only a newly assembled program is checked. Ordinary HTML and old source edits
- * keep their existing consumers; inert examples are not native requests. */
-export function assertProgramNativeDeclarations(object: HtmlAssemblyObject): void {
-  if (object.kind !== 'program') return
-  const source = object.retainedSource?.html ?? object.program?.html
-  if (source === undefined) return
+/** Check only the HTML a new draft will keep opaque. Native adapters return
+ * before this boundary; old source edits keep their existing consumers. */
+export function assertRetainedHtmlNativeDeclarations(source: string,
+  object: Pick<HtmlAssemblyObject, 'label' | 'sourcePath' | 'frame'>): void {
   const content = (node: DefaultTreeAdapterTypes.ChildNode): HtmlObjectContent => 'tagName' in node
     ? { kind: 'element', tagName: node.tagName, namespace: node.namespaceURI,
       attributes: Object.fromEntries(node.attrs.map(attribute => [attribute.name, attribute.value])),

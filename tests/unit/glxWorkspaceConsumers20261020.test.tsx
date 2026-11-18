@@ -118,6 +118,7 @@ it('keeps the existing root Flow replay path and leaves the nested reading posit
 })
 
 function spatialProps(project: CourseProjectV10, surfaceId: string, scope: SpatialSurfaceViewState['scope'] = 'world'): SpatialLocationWorkspaceProps {
+  probe.runtime = { project, documentId: 'doc', world: { authorSpots: () => [], subscribeAuthorSpots: () => () => {} } }
   const captured: CapturedCourseTarget = { documentId: 'doc', epoch: 'epoch', project, editingProject: project,
     resources: { assets: {}, components: {} }, surfaceId, activeStateId: null, instanceIds: [], instanceId: null }
   return {
@@ -158,7 +159,7 @@ it('preserves the explicit Spatial global-editing entry from a nested scope', ()
   expect(project).toEqual(before)
 })
 
-it.each(['flow', 'spatial'] as const)('keeps nested %s content inside its own geometry scope while retaining ordinary group selection', kind => {
+it.each(['flow', 'spatial'] as const)('keeps nested %s content inside its own geometry scope and hits an ordinary group member directly', kind => {
   const project = fixture('spatial')
   project.instances.root.container!.kind = 'slide'
   project.instances.nested.container!.kind = kind
@@ -171,8 +172,8 @@ it.each(['flow', 'spatial'] as const)('keeps nested %s content inside its own ge
   const targets = freeSurfaceTargets(project, 'root')
   expect(targets.map(target => target.instanceId)).toContain('nested')
   expect(targets.map(target => target.instanceId)).not.toContain('local')
-  expect(hitFreeObject(targets, { x: 10, y: 10 }, true)?.instanceId).toBe('nested')
-  expect(hitFreeObject(targets, { x: 420, y: 20 }, true)?.instanceId).toBe('group-child')
+  expect(hitFreeObject(targets, { x: 10, y: 10 })?.instanceId).toBe('nested')
+  expect(hitFreeObject(targets, { x: 420, y: 20 })?.instanceId).toBe('group-child')
   expect(freeSurfaceTargets(project, 'nested').find(target => target.instanceId === 'local')?.parentToSurface).toEqual([1, 0, 0, 1, 0, 0])
   expect(project).toEqual(before)
 })

@@ -18,7 +18,7 @@ test('Published observation uses trusted click/fill/range in one persistent task
   try {
     const facts = await app.evaluate(async () => Reflect.get(globalThis, 'runPublishedViewActions')())
     await writeFile(path.join(directory, 'facts.json'), JSON.stringify(facts, null, 2))
-    expect(facts).toMatchObject({ source: 'isolated-published',
+    expect(facts).toMatchObject({ source: 'isolated-published', initialState: 'title',
       first: 'State: clicks=0; answer=; power=0; trusted=false/false/false',
       clicked: 'State: clicks=1; answer=; power=0; trusted=true/false/false',
       adjusted: 'State: clicks=1; answer=actual input; power=7; trusted=true/true/true',

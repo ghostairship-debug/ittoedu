@@ -22,6 +22,7 @@ import { documentBlockChildren, documentTextSlots } from '../../../shared/docume
 import { createTextComponentData, formatTextComponentRange } from '../../../components/text/data'
 import { flowRangeDataPath,flowTextStyleEdits,flowProfessionalTextStyleEdits } from '../../componentPlatform/surfaces/flow/documentSelection'
 import { insertCourseElement, type CourseElementKind, type CourseInsertionOptions } from '../../media/commitCourseMediaAuthoring'
+import { flowCanvasInsertionPlacement } from '../../ui/flow/flowMenuPaperPlacement'
 import { assertFlowStructureEditsAllowed } from '../../authoring/flowStructureEdits'
 export function createInitialFlowOwnedState(): FlowOwnedState {
   return { flowDocumentDraft: null, flowDocumentDrafts: {}, flowSession: null, flowTextEdit: null, flowClipboard: null, flowContextSelection: null, flowEditingInstance: null }
@@ -81,9 +82,11 @@ export function createFlowAuthoringSlice(kernel: EditorStoreKernel, flow: FlowV1
   }
   const add = async (kind: CourseElementKind, options: CourseInsertionOptions = {}) => {
     const target = active()
+    const placement = flowCanvasInsertionPlacement(target)
     if (!(await drain(target.documentId)).ok) return {ok:false,reason:'请完成当前正文输入',historyEntry:false}
     const insertion = flow.readEditingScope?.() === 'global'
-      ? { ...options, container: { kind: 'global' as const, plane: 'overlay' as const } } : options
+      ? { ...options, container: { kind: 'global' as const, plane: 'overlay' as const } }
+      : { ...placement, ...options, x: options.x ?? placement.x, y: options.y ?? placement.y }
     try { await insertCourseElement(kernel,target,kind,insertion); return {ok:true,historyEntry:true} }
     catch (error) { report(error); return {ok:false,reason:String(error),historyEntry:false} }
   }
@@ -174,7 +177,13 @@ export function createFlowAuthoringSlice(kernel: EditorStoreKernel, flow: FlowV1
                 : intent.kind === 'convert-block-to-overlay' && intent.paragraphAnchor ? { paragraphAnchor: intent.paragraphAnchor } : {}) },
               ...(intent.kind === 'convert-block-to-overlay' && intent.frame ? { frame: { width: intent.frame.width, height: intent.frame.height,
                 transform: [1,0,0,1,intent.frame.x,intent.frame.y] } } : observedFrame ? { frame: observedFrame } : {}) })
-          return commit(edits, undefined, target)
+          const receipt = await commit(edits, undefined, target)
+          const view = kernel.readView()
+          if (receipt.ok && intent.kind === 'convert-block-to-overlay' && view.activeDocumentId === target.documentId
+            && view.surfaceId === target.surfaceId && view.selectedInstanceIds.includes(instance.id)) {
+            kernel.selectInstances([instance.id], target.surfaceId, target.documentId)
+          }
+          return receipt
         }
         case 'move-block': {
           if (!instance) throw new Error('请选择正文对象')
@@ -216,8 +225,8 @@ export function createFlowAuthoringSlice(kernel: EditorStoreKernel, flow: FlowV1
     renameFlowHeading: renameHeading,
     activateFlowHeading(surfaceId: string, instanceId: string) { const target = kernel.captureTarget(); kernel.selectInstances([instanceId], surfaceId, target.documentId); requestFlowBlockSelection({ documentId: target.documentId, surfaceId, blockId: instanceId }); return true },
     activateBlock(instanceId: string) { const target = active(); kernel.selectInstances([instanceId], target.surfaceId, target.documentId); requestFlowBlockSelection({ documentId: target.documentId, surfaceId: target.surfaceId!, blockId: instanceId }); return true },
-    addTextNode: (x?: number,y?: number) => add('text',{x,y,text:'',destination:x !== undefined || y !== undefined ? 'paper':'document'}),
-    addFormulaNode: (x?: number,y?: number) => add('formula',{x,y,destination:x !== undefined || y !== undefined ? 'paper':'document'}),
+    addTextNode: (x?: number,y?: number) => add('text',{x,y,text:''}),
+    addFormulaNode: (x?: number,y?: number) => add('formula',{x,y}),
     addTableNode: () => add('table'),
     addChartNode: (chartType?: ChartType) => add('chart',{chartType}),
     addRectangleNode: (x?: number,y?: number) => add('shape',{x,y,destination:'paper'}),

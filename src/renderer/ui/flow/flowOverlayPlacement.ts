@@ -1,12 +1,34 @@
 import type { ComponentFrame } from '../../../shared/contracts/component-platform'
-import { composeMatrices, invertMatrix } from '../../../core/components/geometry'
+import { composeMatrices, invertMatrix, transformPoint, translationMatrix } from '../../../core/components/geometry'
 import { componentClientMatrix } from '../../../player/components/runtime/componentClientMatrix'
+
+type Point = { x: number; y: number }
+
+/** Absolute paper objects are positioned from the padding edge, inside its border. */
+function flowPaperClientMatrix(paper: HTMLElement) {
+  const matrix = componentClientMatrix(paper)
+  return matrix ? composeMatrices(matrix, translationMatrix(paper.clientLeft, paper.clientTop)) : null
+}
+
+export function flowPaperPoint(paper: HTMLElement | null, point: Point): Point | null {
+  const matrix = paper && flowPaperClientMatrix(paper)
+  return matrix ? transformPoint(invertMatrix(matrix), point) : null
+}
+
+export function flowVisiblePaperRect(paper: HTMLElement | null, scroll: HTMLElement | null): { x: number; y: number; width: number; height: number } | null {
+  if (!paper || !scroll) return null
+  const paperRect = paper.getBoundingClientRect(), scrollRect = scroll.getBoundingClientRect()
+  const topLeft = flowPaperPoint(paper, { x: Math.max(paperRect.left, scrollRect.left), y: Math.max(paperRect.top, scrollRect.top) })
+  const bottomRight = flowPaperPoint(paper, { x: Math.min(paperRect.right, scrollRect.right), y: Math.min(paperRect.bottom, scrollRect.bottom) })
+  if (!topLeft || !bottomRight || bottomRight.x <= topLeft.x || bottomRight.y <= topLeft.y) return null
+  return { ...topLeft, width: bottomRight.x - topLeft.x, height: bottomRight.y - topLeft.y }
+}
 
 /** Freeze the current reading presentation in paper coordinates before changing carrier.
  * Local size plus its affine matrix retains internal layout/scale, unlike a client bounding box. */
 export function flowFrameFromClientElement(element: HTMLElement | null | undefined, paper: HTMLElement | null | undefined): ComponentFrame | null {
   if (!element || !paper || !paper.contains(element)) return null
-  const contentMatrix = componentClientMatrix(element), paperMatrix = componentClientMatrix(paper)
+  const contentMatrix = componentClientMatrix(element), paperMatrix = flowPaperClientMatrix(paper)
   if (!contentMatrix || !paperMatrix) return null
   // The chart's SVG keeps its authored design canvas while Flow fits that
   // canvas inside the reading viewport. Measuring only the host would resize

@@ -11,12 +11,20 @@ const digest = value => crypto.createHash('sha256').update(value).digest('hex')
 const nonempty = value => typeof value === 'string' && value.trim().length > 0
 const fail = message => { throw new Error('Goal guard: ' + message) }
 
-function file(root, reference) {
+function file(root, reference, unavailableHistoricalBuildFiles) {
   if (!nonempty(reference)) fail('evidence/source path is required')
   const resolved = path.resolve(root, reference)
   const relative = path.relative(root, resolved)
   if (relative.startsWith('..' + path.sep) || relative === '..' || path.isAbsolute(relative)) fail('reference must be inside the workspace: ' + reference)
-  if (!fs.existsSync(resolved) || !fs.statSync(resolved).isFile()) fail('missing evidence/source file: ' + reference)
+  if (!fs.existsSync(resolved)) {
+    const [directory, ...parts] = relative.split(path.sep)
+    if (unavailableHistoricalBuildFiles && directory === 'output' && parts.slice(0, -1).includes('win-unpacked')) {
+      unavailableHistoricalBuildFiles.add(relative.split(path.sep).join('/'))
+      return null
+    }
+    fail('missing evidence/source file: ' + reference)
+  }
+  if (!fs.statSync(resolved).isFile()) fail('missing evidence/source file: ' + reference)
   return resolved
 }
 
@@ -31,7 +39,7 @@ function contract(goal) {
 }
 function contractHash(goal) { return digest(JSON.stringify(contract(goal))) }
 
-function checkEvidence(root, goal, criterion, evidence) {
+function checkEvidence(root, goal, criterion, evidence, unavailableHistoricalBuildFiles) {
   const name = goal.id + '.' + criterion.id
   if (!evidence || !Array.isArray(evidence.kinds) || !evidence.kinds.length
       || !Array.isArray(evidence.covers) || !evidence.covers.includes(name)) fail(name + ': evidence does not declare its acceptance scope')
@@ -39,7 +47,9 @@ function checkEvidence(root, goal, criterion, evidence) {
   if (!/^[a-f0-9]{64}$/.test(evidence.sha256 ?? '') || digest(bytes) !== evidence.sha256) fail(name + ': evidence identity changed')
   if (!Array.isArray(evidence.subjects) || !evidence.subjects.length) fail(name + ': evidence must identify the tested source/build/artifact')
   for (const subject of evidence.subjects) {
-    if (!/^[a-f0-9]{64}$/.test(subject.sha256 ?? '') || digest(fs.readFileSync(file(root, subject.path))) !== subject.sha256) fail(name + ': tested subject changed: ' + subject.path)
+    if (!/^[a-f0-9]{64}$/.test(subject.sha256 ?? '')) fail(name + ': tested subject changed: ' + subject.path)
+    const testedFile = file(root, subject.path, unavailableHistoricalBuildFiles)
+    if (testedFile && digest(fs.readFileSync(testedFile)) !== subject.sha256) fail(name + ': tested subject changed: ' + subject.path)
   }
   if (!Array.isArray(criterion.target) || !criterion.target.length) fail(name + ': current acceptance target is required')
   for (const expected of criterion.target) {
@@ -86,6 +96,9 @@ function validateIntegrity(state) {
 export function validateGoals(state, root, options = {}) {
   validateIntegrity(state)
   if (!state.goals) { if (state.goalSetHash) fail('initialized goals were removed'); return goalSummary(state) }
+  // Unpacked builds are disposable after acceptance. The receipt, reviewed
+  // identity and assertions still have to match in a historical audit.
+  const unavailableHistoricalBuildFiles = options.auditHistory ? new Set() : undefined
   if (state.goalSetHash !== digest(JSON.stringify(Object.keys(state.goals).sort()))) fail('goal set changed outside the additive goal update path')
   if (!Object.keys(state.goals).length) fail('initialized goal set cannot be empty')
   for (const [id, goal] of Object.entries(state.goals)) {
@@ -100,7 +113,8 @@ export function validateGoals(state, root, options = {}) {
       if (c.status === 'verified') {
         if (!Array.isArray(c.evidence) || !c.evidence.length) fail(id + '.' + c.id + ': verified condition needs evidence')
         const strict = options.evidence !== false && (!options.only || options.only.includes(id))
-        const evidence = c.evidence.map(e => strict ? checkEvidence(root, goal, c, e)
+        const evidence = c.evidence.map(e => strict ? checkEvidence(root, goal, c, e,
+          goal.status === 'achieved' ? unavailableHistoricalBuildFiles : undefined)
           : { kinds: e.kinds ?? [], reviewed: Boolean(e.review?.path && e.review?.sha256) })
         const kinds = new Set(evidence.flatMap(e => e.kinds))
         const reviewedKinds = new Set(evidence.filter(e => e.reviewed).flatMap(e => e.kinds))
@@ -135,7 +149,8 @@ export function validateGoals(state, root, options = {}) {
       }
     }
   }
-  return goalSummary(state)
+  return { ...goalSummary(state), ...(unavailableHistoricalBuildFiles?.size
+    ? { unavailableHistoricalBuildFiles: [...unavailableHistoricalBuildFiles].sort() } : {}) }
 }
 
 export function mergeGoals(state, input, root) {
