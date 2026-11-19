@@ -67,7 +67,7 @@ it('sends compact actual Engine/OAuth payloads, advertises deferred names and ap
     const index = requests.length; requests.push(structuredClone(request))
     const references = JSON.parse(String(request.messages[1].content).split('：')[1])
     const target = references[0].writable[0].target
-    const call = index === 0 ? { name: 'skills.read', input: { skill: 'orchestrate-courseware' } }
+    const call = index === 0 ? { name: 'skills.read', input: { skill: 'orchestrate-courseware', path: 'references/production.md' } }
       : index === 1 || index === 3 ? { name: 'tools.load', input: { names: ['object.insert'] } }
       : index === 2 ? { name: 'object.insert', input: { target, kind: 'text', text: '真正进入正式草稿的标题' } } : undefined
     const calls = call ? [{ id: `disclosure-${index}`, name: call.name, argumentsText: JSON.stringify(call.input) }] : []
@@ -83,7 +83,8 @@ it('sends compact actual Engine/OAuth payloads, advertises deferred names and ap
   const engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, provider, files: host.agentFiles, diagnoseRequestPrefix: true,
     runs: new ExecutionRunStore(path.join(directory, 'runs')), events: new ExecutionEventStore({ directory: path.join(directory, 'events') }) })
   const input: ExecutionStart = { conversationId: 'page-worker', taskId: 'page-worker', instruction: '在已授权页面加入标题。',
-    selection, documents: [grant], permission: 'workspace', workspaceRoot: directory, capabilityProfile: 'glx', skills: ['orchestrate-courseware'] }
+    selection, documents: [grant], permission: 'workspace', workspaceRoot: directory, capabilityProfile: 'glx',
+    skills: ['orchestrate-courseware#references/production.md'] }
   const started = await engine.start(input), run = await engine.wait(started.runId)
   expect(run.status, JSON.stringify(run.failure)).toBe('completed')
   expect(requests).toHaveLength(5)
@@ -101,7 +102,7 @@ it('sends compact actual Engine/OAuth payloads, advertises deferred names and ap
   expect(requests[3].tools).toEqual(expanded)
   expect(requests[4].tools).toEqual(expanded)
   const wires = requests.map(request => JSON.parse(serializeChatGPTResponsesRequest(request)))
-  expect(wires[0].instructions.split('新建正式作品时，由主任务先判断作品怎样被使用').length - 1).toBe(1)
+  expect(wires[0].instructions.split(String(requests[0].messages[0].content)).length - 1).toBe(1)
   expect(wires[1].tools).toEqual(wires[0].tools)
   expect(wires[2].tools.slice(0, wires[0].tools.length)).toEqual(wires[0].tools)
   expect(wires.map(wire => wire.instructions)).toEqual(Array(5).fill(wires[0].instructions))
@@ -150,7 +151,7 @@ it('keeps sibling page tool definitions equal while independent grants follow th
       const copyRoot = path.join(directory, surfaceId); await mkdir(copyRoot)
       const result = await runner.run({ runId: parent.runId, jobId: surfaceId, taskId: surfaceId, permission: 'workspace', copyRoot,
         sources: [], documentGrant, intent: { goal: `只判断本页 ${surfaceId}`, delivery: 'document', target: { path: page },
-          capabilityProfile: 'glx', skills: ['orchestrate-courseware'] } })
+          capabilityProfile: 'glx', skills: ['orchestrate-courseware#references/production.md'] } })
       expect(result).toMatchObject({ status: 'verified' })
       expect((await engine.read(result.childRunId!))!.input.documents).toEqual([{ documentId: session.documentId,
         epoch: documentGrant.epoch, revision: documentGrant.revision,

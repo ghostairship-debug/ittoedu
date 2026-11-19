@@ -8,13 +8,15 @@ import { BundledSkillService } from '../../src/main/workbench/skills/BundledSkil
 import { ScopedSkillService } from '../../src/main/workbench/skills/ScopedSkillService'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 const examples = [
-  ['SKILL.md', '可持续编辑的互动演示'],
   ['references/web-composition-examples.md', 'examples/text-evidence.html'],
   ['references/examples/text-evidence.html', '吾十有五而志于学'],
   ['references/examples/variable-relation.html', '记录当前数据'],
 ] as const
 const authoringMethods = [
+  'SKILL.md',
   'references/creation-plan.md',
+  'references/presentation-script.md',
+  'references/production.md',
   'references/visual-design.md',
   'references/interaction-design.md',
   'references/teaching-design-quality.md',
@@ -36,8 +38,6 @@ it('packages current method and runnable HTML examples and reads them through th
     for (const [resource, marker] of examples) {
       const result = await host.tools.execute('bundled-html', resource, { name: 'skills.read', input: { skill: 'orchestrate-courseware', path: resource, limit: 64000 } })
       expect(result).toMatchObject({ kind: 'read', data: { status: 'read', path: resource, content: expect.stringContaining(marker), truncated: false } })
-      if (resource === 'SKILL.md') expect((result as Extract<typeof result, { kind: 'read' }>).data)
-        .toMatchObject({ content: expect.stringContaining('data-gl-layout="stage"') })
     }
     for (const resource of authoringMethods) {
       const result = await host.tools.execute('bundled-html', resource, { name: 'skills.read', input: { skill: 'orchestrate-courseware', path: resource, limit: 64000 } })

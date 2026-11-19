@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "semanticVersion": "367f5a72d3c94827c4e9eed529aa59668fce86f3673b827e5180730ccc24acf2",
+  "semanticVersion": "42fc74636b92c7e15c998a523ed4ac0d7a2991f8f6e344fdbc72de14aad11bd8",
   "entries": [
     {
       "id": "artifact.save",
@@ -2434,12 +2434,12 @@
         "component"
       ],
       "summary": "创作方法与质量判断",
-      "keywords": "# 创作方法与质量判断 ## 整作主线与场景 ## 载体选择与接手边界 ## 内容、动效与推进 ## 素材和参考复用 ## 推进与协作 ## 质量与交付"
+      "keywords": "# 创作方法与质量判断 ## 从目标和材料找表达 ## 连贯性与局部自主 ## 素材和参考 ## 协作与实际判断 ## 设计目标与投入分开"
     },
     {
       "id": "reference:orchestrate-courseware/creation-plan",
       "kind": "reference",
-      "label": "把整作主线写成观众经历",
+      "label": "内容策划：先让作品成立",
       "path": "skills/orchestrate-courseware/references/creation-plan.md",
       "scopes": [
         "slide:surface",
@@ -2457,8 +2457,8 @@
       "carriers": [
         "component"
       ],
-      "summary": "把整作主线写成观众经历",
-      "keywords": "# 把整作主线写成观众经历 # 《作品名》创作策划 ## 整作设计 ## 共同视觉与素材基准 ## 工作单元／场景：…… ## 本次交付与待定取舍 ### 叙事策划到派工示例"
+      "summary": "内容策划：先让作品成立",
+      "keywords": "# 内容策划：先让作品成立 ## 从实际内容出发 ## 把主线写成实质内容 ## 交付可继续创作的正文"
     },
     {
       "id": "reference:orchestrate-courseware/creative-reference",
@@ -2487,7 +2487,7 @@
     {
       "id": "reference:orchestrate-courseware/interaction-design",
       "kind": "reference",
-      "label": "让选择产生当前后果与可解释反馈",
+      "label": "让行为产生有意义的体验与反馈",
       "path": "skills/orchestrate-courseware/references/interaction-design.md",
       "scopes": [
         "slide:surface",
@@ -2505,8 +2505,8 @@
       "carriers": [
         "component"
       ],
-      "summary": "让选择产生当前后果与可解释反馈",
-      "keywords": "# 让选择产生当前后果与可解释反馈 ## 先确定互动揭示什么 ## 按任务选择操作 ## 在正式片段兑现选择 ## 参考来源与适配边界"
+      "summary": "让行为产生有意义的体验与反馈",
+      "keywords": "# 让行为产生有意义的体验与反馈 ## 行为与体验共同设计 ## 先确定互动带来什么 ## 按任务选择操作 ## 在正式片段兑现选择 ## 参考来源与适配边界"
     },
     {
       "id": "reference:orchestrate-courseware/learning-progress",
@@ -2554,7 +2554,7 @@
         "component"
       ],
       "summary": "推进与使用路径",
-      "keywords": "# 推进与使用路径\r"
+      "keywords": "# 推进与使用路径"
     },
     {
       "id": "reference:orchestrate-courseware/material-assembly",
@@ -2603,6 +2603,54 @@
       ],
       "summary": "原生场景、状态和互动示例",
       "keywords": "# 原生场景、状态和互动示例 ## 图片与原生动效"
+    },
+    {
+      "id": "reference:orchestrate-courseware/presentation-script",
+      "kind": "reference",
+      "label": "呈现脚本：把内容变成观众经历",
+      "path": "skills/orchestrate-courseware/references/presentation-script.md",
+      "scopes": [
+        "slide:surface",
+        "slide:global",
+        "slide:instance",
+        "flow:surface",
+        "flow:global",
+        "flow:instance",
+        "spatial:surface",
+        "spatial:global",
+        "spatial:instance",
+        "program:global",
+        "program:instance"
+      ],
+      "carriers": [
+        "component"
+      ],
+      "summary": "呈现脚本：把内容变成观众经历",
+      "keywords": "# 呈现脚本：把内容变成观众经历 ## 让表达服务这部作品 ## 写出实际呈现 ## 传递决定，也保留判断空间 ## 按需要深化与收口"
+    },
+    {
+      "id": "reference:orchestrate-courseware/production",
+      "kind": "reference",
+      "label": "制作与交付",
+      "path": "skills/orchestrate-courseware/references/production.md",
+      "scopes": [
+        "slide:surface",
+        "slide:global",
+        "slide:instance",
+        "flow:surface",
+        "flow:global",
+        "flow:instance",
+        "spatial:surface",
+        "spatial:global",
+        "spatial:instance",
+        "program:global",
+        "program:instance"
+      ],
+      "carriers": [
+        "component"
+      ],
+      "summary": "制作与交付",
+      "keywords": "# 制作与交付 ## 体验记录与正式载体 ## 分组、共享决定与协作 ## 必要检查与停止 ## 作者路径与导航 ## 布局、素材与正式装配 ## 回执与来源 ## 保存、交付与续改"
     },
     {
       "id": "reference:orchestrate-courseware/script-assemble-html",
@@ -2727,7 +2775,7 @@
     {
       "id": "reference:orchestrate-courseware/visual-design",
       "kind": "reference",
-      "label": "从内容关系到主要画面",
+      "label": "视觉、声音与主要画面",
       "path": "skills/orchestrate-courseware/references/visual-design.md",
       "scopes": [
         "slide:surface",
@@ -2745,8 +2793,8 @@
       "carriers": [
         "component"
       ],
-      "summary": "从内容关系到主要画面",
-      "keywords": "# 从内容关系到主要画面 ## 背景与节点共同设计 ## 先找这段内容的视觉关系 ## 素材承担内容与体验 ## 用编辑器完成分素材构图 ## 在真实画面上判断"
+      "summary": "视觉、声音与主要画面",
+      "keywords": "# 视觉、声音与主要画面 ## 让艺术方向落到可感知的选择 ## 从内容关系选择画面 ## 背景与独立内容 ## 素材承担内容与体验 ## 用编辑器完成分素材构图 ## 在真实画面上判断"
     },
     {
       "id": "reference:orchestrate-courseware/web-composition-examples",
@@ -3039,7 +3087,7 @@
     {
       "id": "skill:orchestrate-courseware",
       "kind": "skill",
-      "label": "创建与续写正式作品",
+      "label": "从内容策划到正式作品",
       "path": "skills/orchestrate-courseware/SKILL.md",
       "scopes": [
         "slide:surface",
@@ -3057,8 +3105,8 @@
       "carriers": [
         "component"
       ],
-      "summary": "使用果铃正式工程创建和续写可编辑作品；说明内容采用、组件与 Runtime 组合、局部修改、保存和交付的已有能力与边界。创作方法、视觉和素材参考按任务需要读取，外来 HTML 导入与已有作品短修改走对应入口。",
-      "keywords": "# 创建与续写正式作品"
+      "summary": "创建和续写可编辑作品；完整新作按内容策划、呈现脚本和正式制作分层推进，按已有授权确认或自动继续。成熟资料直接复用，局部编辑与外来 HTML 导入走对应入口，制作能力按阶段读取。",
+      "keywords": "# 从内容策划到正式作品 ## 保持每一轮的注意力 ## 确认、续作与收口"
     },
     {
       "id": "skill:orchestrate-workflow",
@@ -3176,7 +3224,7 @@
       "carriers": [
         "component"
       ],
-      "summary": "按需读取随附或已授权用户/工作区 Skill 的 SKILL.md、references/assets/scripts 文本。读取不执行脚本或增加权限。skills.list 可刷新目录。truncated=true 时使用返回的 skill、path、version 和 nextOffset 续读同一文件；内容变化时重新读取。其他资料变更不影响当前文件。未明确指定的 Skill 不自动加载正文。本任务已披露 Skill：orchestrate-workflow：用意图计划协调有独立产物、机械处理或成果依赖的复杂任务；软件生成执行协议、派工、交接、保存和检查，模型负责业务与必要修订，简单任务直接完成。；orchestrate-courseware：使用果铃正式工程创建和续写可编辑作品；说明内容采用、组件与 Runtime 组合、局部修改、保存和交付的已有能力与边界。；build-courseware-project：将已有第三方或外来 HTML 保真导入可编辑课件；适用于 HTML 转课件，不承担新课创作与已有工程续改。；edit-content：修改已有课件、文档或 HTML 的局部文字、图表、布局与互动；保留未选内容、人工调整和既有设计。；office-content：新建或局部修改 Word、Excel、PowerPoint 原格式文件；适用于 DOCX 报告与表格、XLSX 数据与公式、PPTX 幻灯片文字，不用于课件导入或软件代码开发。；research-and-report：多来源研究并创作有可追溯引用的报告，支持材料阅读、网页核实和已有报告续写。；data-and-report：读取数据、原生 Python 计算并交付真实图表与报告，保证数值可核查、结果资源实际保存。；workbench-usage：果铃工作台的共享操作指南；在需要理解当前编辑、来源、资源、保存或观察语义时按主题读取，不替代内容方法或实际工具目录。"
+      "summary": "按需读取随附或已授权用户/工作区 Skill 的 SKILL.md、references/assets/scripts 文本。读取不执行脚本或增加权限。skills.list 可刷新目录。truncated=true 时使用返回的 skill、path、version 和 nextOffset 续读同一文件；内容变化时重新读取。其他资料变更不影响当前文件。未明确指定的 Skill 不自动加载正文。本任务已披露 Skill：orchestrate-workflow：用意图计划协调有独立产物、机械处理或成果依赖的复杂任务；软件生成执行协议、派工、交接、保存和检查，模型负责业务与必要修订，简单任务直接完成。；orchestrate-courseware：创建和续写可编辑作品；完整新作按内容策划、呈现脚本和正式制作分层推进，按已有授权确认或自动继续。；build-courseware-project：将已有第三方或外来 HTML 保真导入可编辑课件；适用于 HTML 转课件，不承担新课创作与已有工程续改。；edit-content：修改已有课件、文档或 HTML 的局部文字、图表、布局与互动；保留未选内容、人工调整和既有设计。；office-content：新建或局部修改 Word、Excel、PowerPoint 原格式文件；适用于 DOCX 报告与表格、XLSX 数据与公式、PPTX 幻灯片文字，不用于课件导入或软件代码开发。；research-and-report：多来源研究并创作有可追溯引用的报告，支持材料阅读、网页核实和已有报告续写。；data-and-report：读取数据、原生 Python 计算并交付真实图表与报告，保证数值可核查、结果资源实际保存。；workbench-usage：果铃工作台的共享操作指南；在需要理解当前编辑、来源、资源、保存或观察语义时按主题读取，不替代内容方法或实际工具目录。"
     },
     {
       "id": "surface.configure",
@@ -3558,6 +3606,8 @@
     "skills/orchestrate-courseware/references/main-progression.md",
     "skills/orchestrate-courseware/references/material-assembly.md",
     "skills/orchestrate-courseware/references/native-scene-interaction.md",
+    "skills/orchestrate-courseware/references/presentation-script.md",
+    "skills/orchestrate-courseware/references/production.md",
     "skills/orchestrate-courseware/references/teacher-controller.md",
     "skills/orchestrate-courseware/references/teaching-design-quality.md",
     "skills/orchestrate-courseware/references/visual-design.md",

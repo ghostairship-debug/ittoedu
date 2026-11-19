@@ -16,6 +16,11 @@ import { ComponentPlatformRuntime } from '@/player/components/ComponentPlatformR
 import type { InteractionRule } from '@/shared/interactionTypes'
 const repoRoot = process.cwd()
 const read = (name: string) => readFile(path.join(repoRoot, name), 'utf8')
+const coursewareStageReferences = [
+  'references/creation-plan.md',
+  'references/presentation-script.md',
+  'references/production.md',
+] as const
 
 describe('courseware skill contracts: staged project authoring and external import', () => {
   it('rejects an invalid explicit product root before consulting a cached alternate product', async () => {
@@ -58,6 +63,19 @@ describe('courseware skill contracts: staged project authoring and external impo
       .toMatchObject({ status: 'read', content: await read('.agents/skills/office-content/SKILL.md'), truncated: false })
     for (const old of ['courseware-session', 'course-design', 'course-build', 'qa-repair', 'style-remix', 'pro-editing', 'visual-craft', 'interaction-craft']) expect(resources).not.toContain(`skills/${old}/SKILL.md`)
   })
+  it('distributes each courseware authoring stage as an independently readable bundled resource', async () => {
+    const bundle = JSON.parse(await read('src/shared/generated/bundledSkills.json'))
+    const resources = JSON.parse(await read('artifacts/ai-capabilities/discovery-data.json')).resourcePaths as string[]
+    const service = new BundledSkillService(bundle)
+    for (const reference of coursewareStageReferences) {
+      const resourcePath = `skills/orchestrate-courseware/${reference}`
+      const source = await read(`.agents/${resourcePath}`)
+      expect(resources).toContain(resourcePath)
+      expect(await read(`artifacts/ai-capabilities/${resourcePath}`)).toBe(source)
+      expect(await service.read({ skill: 'orchestrate-courseware', path: reference, offset: 0, limit: 64_000 }))
+        .toMatchObject({ status: 'read', content: source, truncated: false })
+    }
+  })
   it('discovers a shared guide and resolves registered method links inside the bundle', async () => {
     const bundle = JSON.parse(await read('src/shared/generated/bundledSkills.json'))
     const service = new BundledSkillService(bundle)
@@ -99,7 +117,7 @@ describe('courseware skill contracts: staged project authoring and external impo
         expect(await service.read({ skill: 'user/workbench-usage', path: resource, offset: 0, limit: 64_000 }, 'isolated-install'))
           .toMatchObject({ status: 'read', content: await read(`.agents/skills/workbench-usage/${resource}`), truncated: false })
       }
-      for (const resource of ['SKILL.md', 'references/creation-plan.md', 'references/visual-design.md',
+      for (const resource of ['SKILL.md', ...coursewareStageReferences, 'references/visual-design.md',
         'references/interaction-design.md', 'references/teaching-design-quality.md', 'references/teacher-controller.md',
         'references/material-assembly.md']) {
         expect(await service.read({ skill: 'user/orchestrate-courseware', path: resource, offset: 0, limit: 64_000 }, 'isolated-install'))

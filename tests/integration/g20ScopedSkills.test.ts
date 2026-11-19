@@ -12,7 +12,7 @@ import { componentProjectFiles } from '../../src/core/projectFiles/componentPlat
 const directories: string[] = []
 afterEach(async () => { for (const dir of directories.splice(0)) await fs.rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 }) })
 
-it('reading the explicitly selected course method discovers project tools and preserves their original read-only authority before opening a course', async () => {
+it('keeps the course route and planning references light until production is read, preserving the original read-only authority', async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'g20-course-method-')); directories.push(root)
   const host = new DocumentHostService(path.join(root, 'journals'))
   const project = createBlankCourseProjectV10('四季')
@@ -20,10 +20,13 @@ it('reading the explicitly selected course method discovers project tools and pr
   const page = componentProjectFiles(project, resources).find(value => value.kind === 'page')!
   const session = await host.registry.create({ kind: 'course-v10', project, resources }, '四季.h5lesson')
   const initialRevision = session.read().revision
+  const references = ['creation-plan.md', 'presentation-script.md', 'production.md']
+    .map(name => `skills/orchestrate-courseware/references/${name}`)
   const skills = new BundledSkillService({ manifest: { skills: [
-    { name: 'orchestrate-courseware', description: '创作', path: 'skills/orchestrate-courseware/SKILL.md', references: [], version: 'one' },
+    { name: 'orchestrate-courseware', description: '创作', path: 'skills/orchestrate-courseware/SKILL.md', references, version: 'one' },
     { name: 'build-courseware-project', description: '导入', path: 'skills/build-courseware-project/SKILL.md', references: [], version: 'one' },
-  ] }, files: { 'skills/orchestrate-courseware/SKILL.md': '创作方法', 'skills/build-courseware-project/SKILL.md': '导入方法' } })
+  ] }, files: { 'skills/orchestrate-courseware/SKILL.md': '创作阶段路由', 'skills/build-courseware-project/SKILL.md': '导入方法',
+    ...Object.fromEntries(references.map(name => [name, `明确阶段方法 ${name}`])) } })
   let observations = 0
   host.tools.configureHostServices({ skills, observations: {
     observe: async input => {
@@ -45,11 +48,21 @@ it('reading the explicitly selected course method discovers project tools and pr
     expect(initialNames).not.toContain('project.apply')
     expect(await host.tools.execute(runId, 'method', { name: 'skills.read', input: { skill: 'orchestrate-courseware' } }))
       .toMatchObject({ kind: 'read' })
+    for (const name of ['creation-plan.md', 'presentation-script.md']) {
+      expect(await host.tools.execute(runId, name, { name: 'skills.read', input: {
+        skill: 'orchestrate-courseware', path: `references/${name}` } })).toMatchObject({ kind: 'read' })
+    }
+    expect((await host.tools.describeRun(runId)).map(tool => tool.name)).not.toContain('project.read')
+    expect(host.tools.runCapabilitySelection(runId).capabilityProfile).toBe('general')
+    const grant = structuredClone(host.tools.runFileAccess(runId))
+    expect(await host.tools.execute(runId, 'production', { name: 'skills.read', input: {
+      skill: 'orchestrate-courseware', path: 'references/production.md' } })).toMatchObject({ kind: 'read' })
     const names = (await host.tools.describeRun(runId)).map(tool => tool.name)
     expect(names).toEqual(expect.arrayContaining(['project.list', 'project.read']))
     expect(names).not.toContain('html.import')
     expect(names.some(name => name.startsWith('build.'))).toBe(false)
     expect(names.includes('project.apply')).toBe(permission !== 'read-only')
+    expect(host.tools.runFileAccess(runId)).toEqual(grant)
     expect(await host.tools.execute(runId, 'list', { name: 'project.list', input: { project: '四季.h5lesson' } }))
       .toMatchObject({ kind: 'read', data: { files: expect.arrayContaining([expect.objectContaining({ path: page.path })]) } })
     expect(await host.tools.execute(runId, 'observe', { name: 'view.observe', input: { path: page.path } }))

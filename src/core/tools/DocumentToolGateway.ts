@@ -72,7 +72,7 @@ import { documentReplacementEdits } from '../../shared/document/textInteraction'
 import { projectFileRegistration } from './ProjectFileTools'
 import { skillReadInputSchema, skillReadTool } from './SkillTools'
 import { familyCapabilityProfile, projectTaskToolDefinition, toolCapabilityProfile } from './ToolCatalog'
-import { profileSkillNames, selectedTaskSkill, skillCapabilityProfile, taskCapabilitySelectionSchema, taskSkillVisible, type TaskCapabilitySelection } from '../../shared/workbench/taskCapabilities'
+import { coursewarePlanningStage, profileSkillNames, selectedTaskSkill, skillCapabilityProfile, taskCapabilitySelectionSchema, taskSkillVisible, type TaskCapabilitySelection } from '../../shared/workbench/taskCapabilities'
 import { ComponentProjectFileCoordinator, componentProjectSettings, componentProjectFileSchemas, componentProjectFiles, prepareComponentProjectFileSource, componentProjectSurfaceId, componentFileContentSource, canonicalComponentFileEdits, type ComponentProjectSnapshot, type ComponentProjectFileInput, type ComponentProjectFile, type ComponentProjectFileScope } from '../projectFiles/componentPlatform'
 import type { ContentApplyRequest, ContentApplyResult, ContentApplySource, ContentApplyIntent, ContentApplyDiagnostic, ContentApplyPlan, ContentApplyPlanOptions } from '../contentApply/planning/types'
 import { readHtmlAuthoringRecords } from '../../shared/html/htmlAuthoringRecords'
@@ -645,6 +645,10 @@ export class DocumentToolGateway implements ToolGateway {
   setInitialToolProfile(runId: string, profile: InitialToolProfile, selection?: TaskCapabilitySelection): void {
     const run = this.run(runId)
     const taskCapabilities = selection ? taskCapabilitySelectionSchema.parse(selection) : undefined
+    if (taskCapabilities && coursewarePlanningStage(taskCapabilities)) {
+      profile = 'general'
+      taskCapabilities.capabilityProfile = 'general'
+    }
     if (run.initialToolProfile === profile && JSON.stringify(run.taskCapabilities) === JSON.stringify(taskCapabilities)) return
     run.initialToolProfile = profile
     run.taskCapabilities = taskCapabilities
@@ -683,15 +687,18 @@ export class DocumentToolGateway implements ToolGateway {
     const result = await this.hostTools.readSkill(runId, input)
     signal?.throwIfAborted()
     const parsed = skillReadInputSchema.safeParse(input)
-    if (result.kind === 'read' && parsed.success && parsed.data.path === 'SKILL.md') {
+    const production = parsed.success && parsed.data.skill === 'orchestrate-courseware' && parsed.data.path === 'references/production.md'
+    if (result.kind === 'read' && parsed.success && (parsed.data.path === 'SKILL.md' || production)) {
       if (run.stopped) throw new ToolError('run-stopped', '任务已停止；未继续披露 Skill 能力')
       run.loadedSkills ??= new Set()
       run.loadedSkills.add(parsed.data.skill)
       if (skillCapabilityProfile(parsed.data.skill) === 'office') run.loadedFamilies.add('office')
-      // Reading a page method must not expand the entire native/content schema.
-      if (skillCapabilityProfile(parsed.data.skill) === 'glx' && run.initialToolProfile !== 'glx-page') run.loadedFamilies.add('content')
-      if (parsed.data.skill === 'orchestrate-courseware' || parsed.data.skill === 'edit-content') {
-        run.courseAuthoring = parsed.data.skill === 'orchestrate-courseware'
+      // The root routes planning stages; only its production reference discloses authoring.
+      // Reading a page method must still preserve the compact native/content schema.
+      if ((production || parsed.data.skill !== 'orchestrate-courseware' && skillCapabilityProfile(parsed.data.skill) === 'glx')
+        && run.initialToolProfile !== 'glx-page') run.loadedFamilies.add('content')
+      if (production || parsed.data.skill === 'edit-content') {
+        run.courseAuthoring = production
       } else if (parsed.data.skill === 'build-courseware-project') {
         run.courseAuthoring = false
       }

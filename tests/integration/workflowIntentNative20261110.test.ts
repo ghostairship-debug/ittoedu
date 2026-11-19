@@ -1,8 +1,10 @@
 // @vitest-environment node
 import { promises as fs } from 'node:fs'
+import { createHash } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
+import { PayloadCompiler } from '../../src/core/execution/PayloadCompiler'
 import { compileWorkflowPlan, workflowTaskIdentity, type WorkflowPlan } from '../../src/core/tools/WorkflowIntent'
 import { componentProjectFiles } from '../../src/core/projectFiles/componentPlatform'
 import { artifactDeliverySource, delegationArtifactSource } from '../../src/core/tools/HostArtifactTools'
@@ -19,11 +21,15 @@ import { DelegationJobService } from '../../src/main/workbench/delegation/Delega
 import { NativeTaskRunner } from '../../src/main/workbench/delegation/NativeTaskRunner'
 import { freezeTaskInputs } from '../../src/main/workbench/delegation/freezeTaskInputs'
 import { HostJobService } from '../../src/main/workbench/jobs/HostJobService'
+import { serializeModelPayload } from '../../src/main/workbench/providers/ModelProviderRouter'
+import { BundledSkillService } from '../../src/main/workbench/skills/BundledSkillService'
+import bundledSkills from '../../src/shared/generated/bundledSkills.json'
 import type { ImageGenerationService } from '../../src/main/workbench/images/ImageGenerationService'
-import type { ModelEvent, ModelProvider, ModelRequest, ModelSelection } from '../../src/shared/workbench/modelProvider'
+import type { ModelChatMessage, ModelEvent, ModelProvider, ModelRequest, ModelSelection } from '../../src/shared/workbench/modelProvider'
 import type { ModelToolCall, ToolRunGrant } from '../../src/shared/workbench/tools'
-import type { ExecutionRunRecord } from '../../src/shared/workbench/execution'
+import type { ExecutionRunRecord, ExecutionStart } from '../../src/shared/workbench/execution'
 import type { ExecutionEvent } from '../../src/shared/workbench/executionEvents'
+import type { SkillServicePort } from '../../src/shared/workbench/toolPorts'
 import { componentSurfaces } from '../../src/shared/contracts/component-platform/project'
 import { interactionBehavior, interactionRules } from '../../src/shared/componentInteractionData'
 import { ComponentNavigationOwner } from '../../src/renderer/components/ComponentNavigationOwner'
@@ -47,10 +53,15 @@ function completed(request: ModelRequest, reply: Reply = {}): ModelEvent {
       ...(calls.length ? { tool_calls: toolCalls.map(call => ({ id: call.id, type: 'function' as const,
         function: { name: call.name, arguments: call.argumentsText } })) } : {}) } }
 }
+function messageText(message: ModelChatMessage): string {
+  return typeof message.content === 'string' ? message.content
+    : Array.isArray(message.content) ? message.content.flatMap(part => part && typeof part === 'object' && !Array.isArray(part)
+      && part.type === 'text' && typeof part.text === 'string' ? [part.text] : []).join('\n') : ''
+}
 function briefFor(request: ModelRequest): Brief | undefined {
   const marker = '共享约定、目标、来源版本和成果如下：\n'
-  const message = request.messages.find(value => typeof value.content === 'string' && value.content.includes(marker))
-  return message ? JSON.parse(String(message.content).slice(String(message.content).indexOf(marker) + marker.length)) as Brief : undefined
+  const message = request.messages.map(messageText).find(text => text.includes(marker))
+  return message ? JSON.parse(message.slice(message.indexOf(marker) + marker.length)) as Brief : undefined
 }
 function readTexts(request: ModelRequest): string[] {
   return request.messages.filter(value => value.role === 'tool').flatMap(value => {
@@ -70,7 +81,8 @@ function latestResult(request: ModelRequest) {
 }
 
 /** Real Engine, Gateway, file/source owners, native child, job sealing and durable artifact writer. Only the provider is deterministic. */
-async function fixture(childStep: (request: ModelRequest, brief: Brief, turn: number) => Reply | Promise<Reply>) {
+async function fixture(childStep: (request: ModelRequest, brief: Brief, turn: number) => Reply | Promise<Reply>,
+  options: { skills?: SkillServicePort; initialCompiler?: PayloadCompiler; parent?: Pick<ExecutionStart, 'instruction' | 'context'>; maxChildTurns?: number } = {}) {
   const directory = await fs.mkdtemp(path.join(tmpdir(), 'workflow-intent-native-'))
   cleanups.push(() => fs.rm(directory, { recursive: true, force: true, maxRetries: 8, retryDelay: 25 }))
   const workspaceRoot = path.join(directory, 'workspace'); await fs.mkdir(workspaceRoot)
@@ -91,7 +103,7 @@ async function fixture(childStep: (request: ModelRequest, brief: Brief, turn: nu
       }
       requests.push({ request: structuredClone(request), brief: structuredClone(brief) })
       const turn = (turns.get(brief.replyToParentJob) ?? 0) + 1; turns.set(brief.replyToParentJob, turn)
-      if (turn > 4) throw new Error('Fixture child exceeded its declared tool sequence')
+      if (turn > (options.maxChildTurns ?? 4)) throw new Error('Fixture child exceeded its declared tool sequence')
       yield completed(request, await childStep(request, brief, turn))
     } catch (error) { providerErrors.push(error); throw error }
   } }
@@ -119,7 +131,7 @@ async function fixture(childStep: (request: ModelRequest, brief: Brief, turn: nu
         if (!grants.has(runId)) throw new Error('Source run stopped')
       } }
   }
-  host.tools.configureHostServices({ jobs, deliveries,
+  host.tools.configureHostServices({ jobs, deliveries, ...(options.skills ? { skills: options.skills } : {}),
     beginRun: async grant => { grants.set(grant.runId, structuredClone(grant)); signals.set(grant.runId, new AbortController()) },
     stopRun: runId => { signals.get(runId)?.abort(); grants.delete(runId); files.releaseRun(runId) },
     taskInputs: { freeze: (runId, sources, options = {}) => freezeTaskInputs(sources, {
@@ -148,7 +160,7 @@ async function fixture(childStep: (request: ModelRequest, brief: Brief, turn: nu
       cancelRun: runId => delegation.cancelRun(runId) },
   })
   const makeEngine = (store: ExecutionRunStore) => new ExecutionEngine({ registry: host.registry, gateway: host.tools,
-    files, provider, runs: store, events, artifacts: host.artifactDeliveries,
+    files, provider, runs: store, events, artifacts: host.artifactDeliveries, initialCompiler: options.initialCompiler,
     collaborationPeers: runId => delegation.collaborationPeers(runId) })
   engine = makeEngine(runs)
   cleanups.push(() => engine.shutdown())
@@ -175,7 +187,7 @@ async function fixture(childStep: (request: ModelRequest, brief: Brief, turn: nu
         }).catch(error => { providerErrors.push(error); void engine.stop(event.runId) })
       })
       try {
-        const record = await engine.start({ conversationId: 'parent', taskId: 'parent-task', instruction: 'Complete the declared tasks with the explicit materials.',
+        const record = await engine.start({ conversationId: 'parent', taskId: 'parent-task', instruction: 'Complete the declared tasks with the explicit materials.', ...options.parent,
           selection, documents: [], permission: 'workspace', workspaceRoot, capabilityProfile: 'general', nativeConcurrencyLimit: 2,
           ...(definition ? { workflow: definition } : {}) })
         const ended = await engine.wait(record.runId)
@@ -249,6 +261,136 @@ it('compiles a business plan, freezes real materials, validates the complete JSO
   expect(ended.requests).toHaveLength(1); expect(h.parentRequests).toBe(1)
 }, 25_000)
 
+it('isolates content planning and presentation workers while handing off and publishing the complete Markdown through after', async () => {
+  const contentPath = '证据与判断/01-内容策划.md', presentationPath = '证据与判断/02-呈现脚本.md'
+  const contentText = '# 内容策划\n\n学习目标：依据证据解释判断如何改变。\n\n'
+    + '先提出问题，再比较证据，让学习者说明判断依据，并保留自己的解释空间。\n'.repeat(600)
+    + '\n## 最后一个内容约束\nCONTENT_PLAN_COMPLETE_TAIL：最后让学习者提出仍未解决的问题。\n'
+  const pageSize = 6_000, pageCount = Math.ceil(contentText.length / pageSize), presentationTurns = pageCount + 2
+  const summary = 'CONTENT_PLAN_SUMMARY_ONLY：内容策划已写入声明文件。'
+  const presentationText = '# 呈现脚本\n\n从问题进入，比较两组证据后允许回看；每次判断显示对应解释。\n'
+    + '\n## 结束交互\n保留 CONTENT_PLAN_COMPLETE_TAIL 要求的开放问题，并提供返回比较的入口。\n'
+  const parentGoal = 'PARENT_TECHNICAL_GOAL：使用 course-v10、Vue 和 project.apply 制作整件作品。'
+  const parentHistory = 'PARENT_PRIVATE_HISTORY：之前讨论了 GLX schema、surface.add 和全局媒体接口。'
+  const skills = new BundledSkillService(bundledSkills), skillReads = vi.spyOn(skills, 'read')
+  const initialCompiler = new PayloadCompiler({ attachments: { readRepresentation: async () => { throw new Error('No attachments') } },
+    serializePayload: serializeModelPayload })
+  const consumed: FrozenSource[] = []
+  const receivedPages: string[] = []
+  let readVersion: string | undefined
+  const h = await fixture((request, brief, turn) => {
+    assertNoToolFailure(request)
+    if (brief.goal.startsWith('CONTENT_PLAN')) {
+      expect(brief.outputs).toEqual([contentPath])
+      expect(brief.sources).toEqual([])
+      if (turn === 1) return { calls: [{ name: 'file.write', input: { path: contentPath, mode: 'create', content: contentText } }] }
+      expect(turn).toBe(2)
+      return { content: summary }
+    }
+    expect(brief.goal).toMatch(/^PRESENTATION_SCRIPT/)
+    expect(brief.outputs).toEqual([presentationPath])
+    const sources = brief.sources.filter(source => source.source.startsWith('delegate-'))
+    expect(sources).toHaveLength(1)
+    if (turn === 1) {
+      consumed.push(...sources)
+      return { calls: [{ name: 'file.read', input: { path: sources[0]!.path, limit: pageSize } }] }
+    }
+    if (turn <= pageCount + 1) {
+      // Consume each fresh delivered page. Older messages may be legitimately archived later;
+      // an owner's nextCursor must never skip text omitted by a model-delivery budget.
+      const message = request.messages.filter(value => value.role === 'tool').at(-1)!
+      const result = JSON.parse(messageText(message)), page = result.data
+      expect(result.kind).toBe('read')
+      expect(result.modelDelivery).toBeUndefined()
+      expect(receivedPages).toHaveLength(turn - 2)
+      expect(page.offset).toBe(receivedPages.join('').length)
+      expect(page.total).toBe(contentText.length)
+      expect(page.version).toEqual(expect.any(String))
+      readVersion ??= page.version
+      expect(page.version).toBe(readVersion)
+      expect(page.text).toBe(contentText.slice(page.offset, page.offset + pageSize))
+      receivedPages.push(page.text)
+      const remaining = receivedPages.join('').length < contentText.length
+      expect(page.truncated).toBe(remaining)
+      if (remaining) {
+        expect(page.nextCursor).toEqual(expect.any(String))
+        return { calls: [{ name: 'file.read', input: { path: sources[0]!.path, cursor: page.nextCursor, limit: pageSize } }] }
+      }
+      expect(page.nextCursor).toBeUndefined()
+      expect(receivedPages.join('')).toBe(contentText)
+      expect(receivedPages.join('')).not.toBe(summary)
+      return { calls: [{ name: 'file.write', input: { path: presentationPath, mode: 'create', content: presentationText } }] }
+    }
+    expect(turn).toBe(presentationTurns)
+    return {}
+  }, { skills, initialCompiler, maxChildTurns: presentationTurns,
+    parent: { instruction: parentGoal, context: [{ role: 'assistant', content: parentHistory }] } })
+  const stages = [
+    { name: '内容策划', task: 'CONTENT_PLAN：围绕证据与判断写完整内容策划。', reference: 'references/creation-plan.md', path: contentPath, text: contentText },
+    { name: '呈现脚本', task: 'PRESENTATION_SCRIPT：读取完整内容策划，设计导航、推进、交互、素材与视觉表达。', reference: 'references/presentation-script.md', path: presentationPath, text: presentationText },
+  ]
+  const ended = await h.run({ name: '内容策划到呈现脚本', tasks: stages.map((stage, index) => ({
+    name: stage.name, task: stage.task, capabilityProfile: 'general', skills: [`orchestrate-courseware#${stage.reference}`],
+    ...(index ? { after: [stages[0]!.name] } : {}), output: { path: stage.path },
+  })) }, true)
+  expect(ended.status, JSON.stringify({ failure: ended.failure, workflow: ended.workflow })).toBe('completed')
+  expect(ended.input.instruction).toBe(parentGoal)
+  expect(ended.input.context).toEqual([{ role: 'assistant', content: parentHistory }])
+  expect(Object.values(ended.workflow!.nodes).every(node => node.status === 'succeeded')).toBe(true)
+  const workers = stages.map(stage => ended.workflow!.nodes[workflowTaskIdentity(stage.name)]!)
+  expect(ended.workflow!.definition.nodes.filter(node => node.kind === 'worker')).toHaveLength(2)
+  expect(new Set(workers.map(worker => worker.childRunId)).size).toBe(2)
+  expect(new Set(workers.map(worker => worker.jobId)).size).toBe(2)
+  const children = await Promise.all(workers.map(worker => h.runs.read(worker.childRunId!)))
+  expect(new Set(children.map(child => child!.input.conversationId)).size).toBe(2)
+  expect(new Set(children.map(child => child!.input.workspaceRoot)).size).toBe(2)
+  for (const [index, stage] of stages.entries()) {
+    const worker = workers[index]!, child = children[index]!
+    expect(child!.input.capabilityProfile).toBe('general')
+    expect(child!.input.skills).toEqual([`orchestrate-courseware#${stage.reference}`])
+    expect(child!.input.context).toBeUndefined()
+    const requests = h.requests.filter(entry => entry.brief.replyToParentJob === worker.jobId).map(entry => entry.request)
+    expect(requests).toHaveLength(index ? presentationTurns : 2)
+    const first = requests[0]!
+    const methods = first.messages.filter(message => typeof message.content === 'string' && message.content.startsWith('本任务明确指定的 Skill（'))
+      .map(message => JSON.parse(String(message.content).slice(String(message.content).indexOf('\n') + 1)))
+    const key = `skills/orchestrate-courseware/${stage.reference}`
+    const body = (bundledSkills.files as Record<string, string>)[key]!
+    const version = `sha256:${createHash('sha256').update(key).update(body).digest('hex')}`
+    expect(methods).toEqual([{ skill: 'orchestrate-courseware', path: stage.reference, result: { kind: 'read', data: {
+      status: 'read', skill: 'orchestrate-courseware', path: stage.reference, version, content: body, truncated: false,
+    } } }])
+    expect(child!.initialPayload!.automaticContext.filter(context => context.provenance.id.startsWith('task-skill:'))
+      .map(context => context.provenance.id)).toEqual([`task-skill:orchestrate-courseware:${stage.reference}@${version}`])
+    expect(first.tools!.map(tool => tool.name)).not.toContain('project.apply')
+    expect(first.tools!.map(tool => tool.name)).not.toContain('surface.add')
+    const absentReferences = ['references/production.md', stages[index ? 0 : 1]!.reference]
+    for (const request of requests) {
+      const text = request.messages.map(messageText).join('\n')
+      expect(text).not.toContain(parentGoal); expect(text).not.toContain(parentHistory)
+      for (const reference of absentReferences) {
+        const absentBody = (bundledSkills.files as Record<string, string>)[`skills/orchestrate-courseware/${reference}`]!
+        expect(absentBody).toBeTruthy()
+        expect(text).not.toContain(absentBody)
+        expect(text).not.toContain(JSON.stringify(absentBody))
+      }
+    }
+    expect(await h.text(stage.path)).toBe(stage.text)
+    const save = ended.workflow!.nodes[`${workflowTaskIdentity(stage.name)}:save`]!
+    expect(await h.artifactReceipt(ended.runId, save.callId!)).toMatchObject({ status: 'written', sourceKind: 'delegation',
+      sourceId: `${worker.jobId}@${stage.path}`, path: path.join(h.workspaceRoot, stage.path) })
+  }
+  expect(children[0]!.tools.map(tool => tool.call.name)).toEqual(['file.write'])
+  expect(children[1]!.tools.map(tool => tool.call.name)).toEqual([...Array.from({ length: pageCount }, () => 'file.read'), 'file.write'])
+  expect(consumed[0]).toMatchObject({ path: `jobs/${workers[0]!.jobId}/${contentPath}`, version: expect.any(String) })
+  expect(await fs.readFile(path.join(children[1]!.input.workspaceRoot!, consumed[0]!.path), 'utf8')).toBe(contentText)
+  expect(skillReads.mock.calls.map(([input]) => ({ skill: input.skill, path: input.path }))).toEqual(stages.map(stage => ({
+    skill: 'orchestrate-courseware', path: stage.reference,
+  })))
+  expect(ended.tools.filter(tool => tool.call.name === 'artifact.save')).toHaveLength(2)
+  expect(ended.tools.some(tool => tool.call.name === 'delegate.read')).toBe(false)
+}, 25_000)
+
 const planningPath = '最后一帧/01-创作策划.md'
 const planningText = '# 最后一帧\n\n玩家第一次选择后，镜头停在窗边。\n'
 const planning = (): WorkflowPlan => ({ tasks: [{ name: '策划', task: 'WRITE_PLAN', output: { path: planningPath } }] })
@@ -315,39 +457,44 @@ it('keeps the planning receipt and saves independently produced native narrative
     }
     expect(turn).toBe(archive ? 2 : 3)
     return {}
-  })
+  }, { skills: new BundledSkillService(bundledSkills) })
   const ended = await h.run(planning(), true, async (request, turn) => {
     assertNoToolFailure(request)
     if (turn === 1) {
-      const guidance = request.messages.find(value => value.role === 'system' && String(value.content).includes('presentation.update'))
-      expect(guidance?.content).toEqual(expect.stringContaining('正式场景'))
-      expect(guidance?.content).toEqual(expect.stringContaining('按正式场景路径派原生生产者'))
+      const guidance = request.messages.find(value => value.role === 'system' && String(value.content).includes('references/production.md'))
+      expect(guidance?.content).toEqual(expect.stringContaining('orchestrate-courseware'))
       expect(await h.text(planningPath)).toBe(planningText)
+      return { calls: [{ name: 'skills.read', input: { skill: 'orchestrate-courseware', path: 'references/production.md', limit: 64_000 } }] }
+    }
+    if (turn === 2) {
+      expect(latestResult(request)).toMatchObject({ status: 'read', skill: 'orchestrate-courseware', path: 'references/production.md',
+        content: bundledSkills.files['skills/orchestrate-courseware/references/production.md'], truncated: false })
+      expect(latestResult(request).content).toContain('presentation.update')
       return { calls: [{ name: 'file.open', input: { path: planningPath } }] }
     }
-    if (turn === 2) return { calls: [{ name: 'ask_user', input: { question: '是否确认当前策划？', options: [{ label: '确认' }],
+    if (turn === 3) return { calls: [{ name: 'ask_user', input: { question: '是否确认当前策划？', options: [{ label: '确认' }],
       responseKind: 'confirm', currentDraft: [{ target: latestResult(request).target }] } }] }
-    if (turn === 3) {
+    if (turn === 4) {
       const answer = latestResult(request)
       expect(answer.status).toBe('answered')
       expect(answer.currentDraft[0].content).toContain(approvedText)
       return { calls: [{ name: 'file.create', input: { name: filename, kind: 'course-v10' } }] }
     }
-    if (turn === 4) {
+    if (turn === 5) {
       const created = latestResult(request)
       project = created.target
       return { calls: [{ name: 'project.list', input: { project } }] }
     }
-    if (turn === 5) {
+    if (turn === 6) {
       archivePath = (latestResult(request).files as Array<{ path: string; type: string }>).find(file => file.type === 'structure'
         && /^pages\/\d+-.+\.json$/u.test(file.path))!.path
       return { calls: [{ name: 'project.apply', input: { project, path: archivePath, intent: 'surface.title', title: archiveTitle } }] }
     }
-    if (turn === 6) {
+    if (turn === 7) {
       archivePath = latestResult(request).path
       return { calls: [{ name: 'project.apply', input: { project, path: 'pages', intent: 'surface.add', pages: [{ kind: 'slide', title: signalTitle }] } }] }
     }
-    if (turn === 7) {
+    if (turn === 8) {
       const [signal] = latestResult(request).targets
       signalPath = signal.path; signalId = signal.surfaceId
       return { calls: [{ name: 'workflow', input: { action: 'start', preset: 'creation', project,
@@ -356,7 +503,7 @@ it('keeps the planning receipt and saves independently produced native narrative
           { name: '信号室', task: 'PRODUCE_SIGNAL 制作信号室的可编辑正文', paths: [signalPath] },
         ], links: [{ from: { path: archivePath, control: archiveText }, to: { path: signalPath, state: ending } }] } }] }
     }
-    expect(turn).toBe(8)
+    expect(turn).toBe(9)
     return {}
   }, async event => {
     expect(event.data.question?.currentDraft).toHaveLength(1)

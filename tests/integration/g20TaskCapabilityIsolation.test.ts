@@ -6,6 +6,8 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { DocumentRegistry } from '../../src/core/documents/DocumentRegistry'
 import { MarkdownDriver } from '../../src/core/drivers/MarkdownDriver'
+import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
+import { componentSurfaces } from '../../src/shared/contracts/component-platform/project'
 import { DocumentToolGateway } from '../../src/core/tools/DocumentToolGateway'
 import type { HostToolServices } from '../../src/core/tools/HostToolServices'
 import { agentFileSchemas, agentFileTools } from '../../src/core/tools/AgentFileTools'
@@ -13,7 +15,7 @@ import { describeTools, projectTaskToolDefinition } from '../../src/core/tools/T
 import { workbenchServiceSchemas } from '../../src/core/tools/WorkbenchServiceTools'
 import { BundledSkillService } from '../../src/main/workbench/skills/BundledSkillService'
 import { executionContextCapabilityProfile, executionContextToolProfile } from '../../src/main/workbench/execution/ExecutionContextProjection'
-import { taskCapabilitySelectionSchema } from '../../src/shared/workbench/taskCapabilities'
+import { coursewarePlanningStage, taskCapabilitySelectionSchema } from '../../src/shared/workbench/taskCapabilities'
 import bundledSkills from '../../src/shared/generated/bundledSkills.json'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
@@ -141,6 +143,89 @@ it('uses only explicit task targets and references, never unrelated tabs or task
   expect(executionContextToolProfile({ ...glx, capabilityProfile: 'general' }, ['course-v10'])).toBe('general')
 })
 
+it('uses one exact planning reference to focus GLX sources without reclassifying unrelated or conflicting Skill choices', () => {
+  const source = { documents: [{ documentId: 'bound', writable: [{ kind: 'document' as const }],
+    selection: [{ kind: 'course-instance' as const, surfaceId: 'page', instanceId: 'source-object' }] }],
+    capabilityProfile: 'glx' as const }
+  const content = 'orchestrate-courseware#references/creation-plan.md'
+  const presentation = 'orchestrate-courseware#references/presentation-script.md'
+  const production = 'orchestrate-courseware#references/production.md'
+  for (const [selector, stage] of [[content, 'content'], [presentation, 'presentation']] as const) {
+    const input = { ...source, skills: [selector, selector] }, original = structuredClone(input)
+    expect(coursewarePlanningStage(input)).toBe(stage)
+    expect(executionContextCapabilityProfile(input, ['course-v10'])).toBe('general')
+    expect(executionContextToolProfile(input, ['course-v10'])).toBe('general')
+    expect(input).toEqual(original)
+  }
+  for (const skills of [[content, presentation], [content, production], [presentation, production], ['orchestrate-courseware'],
+    [production], [`user/${content}`], [`workspace/${presentation}`],
+    ['orchestrate-courseware#references/creation-plan.md#example']]) {
+    expect(coursewarePlanningStage({ skills })).toBeUndefined()
+    expect(executionContextCapabilityProfile({ ...source, skills }, ['course-v10'])).toBe('glx')
+  }
+})
+
+it.each(['creation-plan.md', 'presentation-script.md'] as const)(
+  'keeps the actual %s request focused with a GLX source and preserves explicit discovery and grants', async reference => {
+    const directory = await mkdtemp(path.join(tmpdir(), 'planning-capability-wire-')); directories.push(directory)
+    const host = new DocumentHostService(path.join(directory, 'documents'))
+    host.tools.configureHostServices(fixture().services)
+    const project = createBlankCourseProjectV10('Planning source')
+    const session = await host.internalAPI.create({ kind: 'course-v10', project, resources: { assets: {}, components: {} } },
+      path.join(directory, 'planning-source.glx'))
+    const source = await host.internalAPI.read(session.documentId)
+    const page = { kind: 'course-surface' as const, surfaceId: componentSurfaces(project)[0]!.id }
+    const documents = [{ documentId: session.documentId, writable: [page], selection: [page] }]
+    const requests: ModelRequest[] = []
+    const provider: ModelProvider = { async *stream(request) {
+      const index = requests.length; requests.push(structuredClone(request))
+      const call = index === 0 ? { name: 'tools.load', input: { names: ['project.read'] } } : undefined
+      const toolCalls = call ? [{ id: 'planning-discovery', name: call.name, argumentsText: JSON.stringify(call.input) }] : []
+      yield { type: 'response.completed', requestId: request.requestId, sequence: 1, actualModel: 'fixture', responseId: `planning-${index}`,
+        nativeResponse: {}, finishReason: call ? 'tool_calls' : 'stop', toolCalls,
+        assistant: { role: 'assistant', content: call ? '' : '已核对当前阶段的材料与可发现能力。', ...(call ? { tool_calls: toolCalls.map(item => ({
+          id: item.id, type: 'function' as const, function: { name: item.name, arguments: item.argumentsText },
+        })) } : {}) } }
+    } }
+    const selection: ModelSelection = { model: 'fixture', connection: { id: 'fixture', revision: 1, provider: 'fixture', protocol: 'openai-chat',
+      baseURL: 'http://127.0.0.1:1/v1', accountId: 'fixture', auth: { kind: 'api-key', credentialRef: 'fixture' }, billing: { kind: 'unknown' },
+      capabilities: { tools: 'supported', stream: 'supported', vision: 'unsupported', reasoning: 'unknown' } } }
+    const engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, provider, files: host.agentFiles,
+      runs: new ExecutionRunStore(path.join(directory, 'runs')), events: new ExecutionEventStore({ directory: path.join(directory, 'events') }) })
+    try {
+      const start = await engine.start({ conversationId: 'planning', taskId: 'planning', instruction: '完成当前明确选择的阶段，并按需读取已给材料。',
+        selection, documents, workspaceRoot: directory, permission: 'workspace', capabilityProfile: 'glx',
+        skills: [`orchestrate-courseware#references/${reference}`] })
+      const run = await engine.wait(start.runId)
+      expect(run.status, JSON.stringify(run.failure)).toBe('completed')
+      expect(requests).toHaveLength(2)
+      expect(run.input.capabilityProfile).toBe('general')
+      expect(run.input.documents[0]!.writable).toEqual(documents[0]!.writable)
+      expect(run.input.documents[0]!.selection).toEqual(documents[0]!.selection)
+      expect(run.input.permission).toBe('workspace')
+      const initial = requests[0]!, initialNames = initial.tools!.map(tool => tool.name)
+      expect(initialNames).toEqual(expect.arrayContaining(['read', 'skills.read', 'tools.load', 'file.write']))
+      for (const name of ['project.read', 'project.apply', 'object.insert', 'course.configure']) expect(initialNames, name).not.toContain(name)
+      const explicitSkills = initial.messages.filter(message => typeof message.content === 'string'
+        && message.content.startsWith('本任务明确指定的 Skill（'))
+        .map(message => JSON.parse(String(message.content).slice(String(message.content).indexOf('\n') + 1)))
+      expect(explicitSkills).toHaveLength(1)
+      expect(explicitSkills[0]).toMatchObject({ skill: 'orchestrate-courseware', path: `references/${reference}`,
+        result: { kind: 'read', data: { path: `references/${reference}`, truncated: false } } })
+      expect(JSON.stringify(initial.tools!.find(tool => tool.name === 'file.create')!.inputSchema)).not.toContain('course-v10')
+      expect(JSON.stringify(initial.tools!.find(tool => tool.name === 'workflow')!.inputSchema)).not.toContain('"const":"creation"')
+      expect(JSON.stringify(initial.tools!.find(tool => tool.name === 'task.note')!.inputSchema)).not.toContain('experienceFlow')
+      expect(requests[1]!.tools!.map(tool => tool.name)).toContain('project.read')
+      expect(run.tools[0]!.result).toMatchObject({ kind: 'read', data: { loaded: [], tools: [{ name: 'project.read' }], unavailable: [] } })
+      for (const request of requests) {
+        const system = request.messages.filter(message => message.role === 'system').map(message => message.content).join('\n')
+        for (const guidance of ['创建完整新作时，先读', 'GLX 创作先按', 'project.apply', 'surface.add', 'course.logic', 'playback.hostNavigation'])
+          expect(system, guidance).not.toContain(guidance)
+      }
+      expect((await host.internalAPI.read(session.documentId)).revision).toBe(source.revision)
+    } finally { await engine.shutdown() }
+  })
+
 it.each([undefined, 'general'] as const)('sends a clean actual Engine model request for profile %s and expands professional tools through the existing loader', async capabilityProfile => {
   const directory = await mkdtemp(path.join(tmpdir(), 'task-capability-wire-')); directories.push(directory)
   const host = new DocumentHostService(path.join(directory, 'documents'))
@@ -185,7 +270,7 @@ it.each([undefined, 'general'] as const)('sends a clean actual Engine model requ
   const expanded = requests[2], expandedNames = expanded.tools!.map(tool => tool.name)
   expect(expandedNames).toEqual(expect.arrayContaining(['office.inspect', 'project.read', 'project.apply', 'asset.search', 'delegate.agent']))
   expect(JSON.stringify(expanded.tools!.find(tool => tool.name === 'delegate.agent')!.inputSchema)).toContain('"const":"document"')
-  expect(JSON.stringify(expanded.messages)).toContain('hostNavigation')
+  expect(expanded.tools!.find(tool => tool.name === 'skills.read')!.description).toContain('orchestrate-courseware')
   expect(JSON.stringify(requests[3].messages)).toContain('office-content')
   expect(run.input.documents).toEqual([])
   expect(run.input.fileContext).toEqual(fileContext)
@@ -211,17 +296,17 @@ it.each([
     let call: { name: string; input: Record<string, unknown> } | undefined
     if (turn === 0) {
       const system = String(request.messages[0]!.content)
-      expect(system).toContain('默认交付原生 .glx 工程')
-      expect(system).toContain('用户明确要求独立 HTML、网站或其他格式时按指定格式交付')
+      expect(system).toContain('orchestrate-courseware')
       expect(system).not.toContain('新作品的完整 UTF-8 内容')
       expect(JSON.stringify(workflow.inputSchema)).not.toContain('"const":"creation"')
       expect(JSON.stringify(create.inputSchema)).not.toContain('course-v10')
       call = native ? { name: 'skills.read', input: { skill: 'orchestrate-courseware', path: 'SKILL.md' } }
         : { name: 'file.write', input: { mode: 'create', path: filename, content: html } }
     } else if (native && turn === 1) {
-      const messages = request.messages.map(message => message.content).join('\n')
-      expect(messages).toContain('用户已验过当前版本的范围直接采用其结论')
-      expect(messages).toContain('只修影响当前要求的具体缺陷')
+      expect(JSON.stringify(workflow.inputSchema)).not.toContain('"const":"creation"')
+      expect(JSON.stringify(create.inputSchema)).not.toContain('course-v10')
+      call = { name: 'skills.read', input: { skill: 'orchestrate-courseware', path: 'references/production.md' } }
+    } else if (native && turn === 2) {
       expect(JSON.stringify(workflow.inputSchema)).toContain('"const":"creation"')
       expect(JSON.stringify(create.inputSchema)).toContain('course-v10')
       call = { name: 'file.create', input: { name: filename, kind: 'course-v10' } }
@@ -246,7 +331,7 @@ it.each([
     const run = await engine.wait(start.runId)
     expect(run.input.capabilityProfile).toBe('general')
     expect(run.tools.map(tool => [tool.call.name, tool.result?.kind]), JSON.stringify(run.failure)).toEqual(native
-      ? [['skills.read', 'read'], ['file.create', 'read']] : [['file.write', 'read']])
+      ? [['skills.read', 'read'], ['skills.read', 'read'], ['file.create', 'read']] : [['file.write', 'read']])
     expect(await readdir(workspaceRoot)).toEqual([filename])
     const saved = path.join(workspaceRoot, filename)
     if (native) {

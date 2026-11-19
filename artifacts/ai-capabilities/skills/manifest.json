@@ -5,10 +5,10 @@
       "name": "orchestrate-workflow",
       "path": "skills/orchestrate-workflow/SKILL.md",
       "references": [],
-      "version": "557a53f57fef6ab325480d6d8dfb57e9050626488c7b1f015fa2d6611f8f2439"
+      "version": "ad42fb775b13f2834f2ca3490ae77acbfa16e734c053f93f0f6fdf27df9973d5"
     },
     {
-      "description": "使用果铃正式工程创建和续写可编辑作品；说明内容采用、组件与 Runtime 组合、局部修改、保存和交付的已有能力与边界。",
+      "description": "创建和续写可编辑作品；完整新作按内容策划、呈现脚本和正式制作分层推进，按已有授权确认或自动继续。",
       "name": "orchestrate-courseware",
       "path": "skills/orchestrate-courseware/SKILL.md",
       "references": [
@@ -22,13 +22,15 @@
         "skills/orchestrate-courseware/references/main-progression.md",
         "skills/orchestrate-courseware/references/material-assembly.md",
         "skills/orchestrate-courseware/references/native-scene-interaction.md",
+        "skills/orchestrate-courseware/references/presentation-script.md",
+        "skills/orchestrate-courseware/references/production.md",
         "skills/orchestrate-courseware/references/teacher-controller.md",
         "skills/orchestrate-courseware/references/teaching-design-quality.md",
         "skills/orchestrate-courseware/references/visual-design.md",
         "skills/orchestrate-courseware/references/web-composition-examples.md",
         "skills/orchestrate-courseware/scripts/assemble-html.mjs"
       ],
-      "version": "2d7367da56c1c71c431687cba198d08179322ef904ff691c3c39c98d9f045476"
+      "version": "b3e8124d3465faaaa1ef33d6ceafc6a39b29f1aaee4edca3b314e400c9c2c665"
     },
     {
       "description": "将已有第三方或外来 HTML 保真导入可编辑课件；适用于 HTML 转课件，不承担新课创作与已有工程续改。",

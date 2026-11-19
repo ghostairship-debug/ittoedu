@@ -1,4 +1,4 @@
 interface:
   display_name: "创作互动演示"
-  short_description: "设计可直接创作的场景，补齐必要媒体并合理协作，在同一正式工程交付完整可编辑首版"
-  default_prompt: "Use $orchestrate-courseware to create an editable interactive presentation from my materials. Plan the whole work and actionable scenes, supply the required media, use suitable parallel tasks, and complete the first version in the same formal project."
+  short_description: "先形成充实内容，再设计完整视听与互动脚本，沿正式工程交付可编辑作品"
+  default_prompt: "Use $orchestrate-courseware to develop the content, design the presentation script, and create an editable work from my materials."

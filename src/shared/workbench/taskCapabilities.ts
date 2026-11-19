@@ -16,6 +16,16 @@ export function selectedTaskSkill(selector: string): { skill: string; path: stri
   return reference ? { skill: reference[1]!, path: reference[2]! } : { skill: selector, path: 'SKILL.md' }
 }
 
+export type CoursewarePlanningStage = 'content' | 'presentation'
+/** Explicit built-in stage choices focus initial disclosure, never permissions.
+ * Conflicting choices remain unclassified; each isolated worker selects one stage. */
+export function coursewarePlanningStage(selection: Pick<TaskCapabilitySelection, 'skills'>): CoursewarePlanningStage | undefined {
+  if (selection.skills?.includes('orchestrate-courseware#references/production.md')) return undefined
+  const content = selection.skills?.includes('orchestrate-courseware#references/creation-plan.md') ?? false
+  const presentation = selection.skills?.includes('orchestrate-courseware#references/presentation-script.md') ?? false
+  return content === presentation ? undefined : content ? 'content' : 'presentation'
+}
+
 /** Existing bundled metadata owns domain membership; no task-text classifier is involved. */
 export function skillCapabilityProfile(name: string): TaskCapabilityProfile | undefined {
   const identity = name.startsWith('user/') || name.startsWith('workspace/') ? name.slice(name.indexOf('/') + 1) : name

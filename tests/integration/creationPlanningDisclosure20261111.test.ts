@@ -14,7 +14,7 @@ import { BundledSkillService } from '../../src/main/workbench/skills/BundledSkil
 import { serializeModelPayload } from '../../src/main/workbench/providers/ModelProviderRouter'
 import type { ModelProvider, ModelRequest, ModelSelection } from '../../src/shared/workbench/modelProvider'
 
-it('planning root reaches the real first model request and both current method sources are read through the same Gateway', async () => {
+it('the thin creation root reaches the real first model request and each stage source is readable through the same Gateway', async () => {
   const projectRoot = path.resolve(__dirname, '../..')
   // Generate in memory: the integration owner publishes the shared bundles separately.
   const generated = await generateBundledSkillArtifacts(projectRoot)
@@ -50,7 +50,7 @@ it('planning root reaches the real first model request and both current method s
     expect((await engine.read(run.runId))?.initialPayload?.automaticContext).toEqual(expect.arrayContaining([
       expect.objectContaining({ provenance: expect.objectContaining({ id: `task-skill:orchestrate-courseware:SKILL.md@${version}` }) }),
     ]))
-    for (const resource of ['references/creation-method.md', 'references/creation-plan.md']) {
+    for (const resource of ['references/creation-method.md', 'references/creation-plan.md', 'references/presentation-script.md', 'references/production.md']) {
       const result = await host.tools.execute(run.runId, `planning:${resource}`, { name: 'skills.read', input: { skill: 'orchestrate-courseware', path: resource, limit: 64000 } })
       expect(result).toMatchObject({ kind: 'read', data: { status: 'read', path: resource,
         content: await readFile(path.join(projectRoot, '.agents/skills/orchestrate-courseware', resource), 'utf8'), truncated: false } })

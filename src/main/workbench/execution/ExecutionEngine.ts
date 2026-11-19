@@ -40,7 +40,7 @@ import { appendObservationModelMessages, type ObservationModelInput } from './ob
 import { isViewObservationTool } from '../../../shared/workbench/viewObservation'
 import type { ImageJobTimingMark } from '../../../shared/workbench/images'
 import { familyOfTool, projectTaskToolDefinition, toolCapabilityProfile, toolEffectNames, toolFamilies, toolRegistration, type InitialToolProfile } from '../../../core/tools/ToolCatalog'
-import { taskCapabilitySelectionSchema } from '../../../shared/workbench/taskCapabilities'
+import { coursewarePlanningStage, taskCapabilitySelectionSchema } from '../../../shared/workbench/taskCapabilities'
 import { createCourseFromHtmlInputSchema, createCourseFromHtmlTool } from '../../../core/tools/HtmlImportTools'
 import { createCourseFromHtml } from '../htmlImport/CreateCourseFromHtml'
 import { USER_QUESTION_TOOL, USER_QUESTION_USAGE_GUIDANCE, answerForModel, answerProblem, sameAnswer, userAnswerSchema, userQuestionInputSchema, userQuestionToolDefinition,
@@ -85,7 +85,6 @@ import { buildCreationWorkflow, captureCreationCandidate, currentCreationScopes,
   type CreationInteractionReviewInput, type CreationReviewHostEvidence } from './creationWorkflow'
 import type { PreparedTaskSource, FrozenReviewGrant } from '../../../shared/workbench/toolPorts'
 import type { CreationCandidate, CreationCandidateScope, CreationCandidateEvidence, CreationCheckKind } from '../../../shared/workbench/creationWorkflow'
-import { FIRST_DRAFT_REVIEW_GUIDANCE } from '../../../shared/workbench/creationWorkflow'
 import type { SealedTaskModuleBindings } from '../../../shared/workbench/taskSourceBindings'
 import type { ViewObservationIdentity, ViewObservationSnapshot } from '../../../shared/workbench/viewObservation'
 import { repairWorkflowChecks } from './workflowRepair'
@@ -99,16 +98,12 @@ import { formalCreationScopeVersion, formalCreationReviewContent } from '../../.
 import { modelToolWireName } from '../providers/OpenAIChatProvider'
 import { executionAffinityConversation, executionAffinityIdentity } from './executionSessionAffinity'
 
-const NATIVE_CREATION_GUIDANCE = '新建互动叙事、互动演示等可运行、可继续编辑的作品，默认交付原生 .glx 工程。'
-  + '先读 orchestrate-courseware 的 SKILL.md，策划确认或已有自动授权后用 file.create kind=course-v10 建立工程。独立幕、场景或结局先落成有名称的正式场景，用 project.apply surface.add 成批建页。沿建页、建状态和插入对象的回执继续写入；只有缺失或变更的事实才再读。'
-  + '场内揭示和反馈用 presentation.update 的命名状态，跨场景线索和条件用 course.logic，选择和跳转用 interaction.update。电影式构图、转场和自有导航用原生场景；HTML/CSS 适合局部构图，持续动画或模拟可以使用局部程序。整作使用 entry.html 适用于依赖同一时钟、相机或高频共同模拟且场景无需独立编辑的连续世界。'
-  + '有独立制作单元时，在制作正文前用 workflow preset=creation 按正式场景路径派原生生产者。已知入口的完整规则由源制作组直接写入，纯跨组跳转用 links 声明由宿主合流接线。宿主按 entryCheck 在保存后实点必要路径，覆盖要交付的结局和必要重走。expect:{path,state?} 使用正式页面和准确状态；完整单个可见元素可用 expect.text。明确要求独立 HTML、网站或其他格式时按要求交付，HTML 导出沿原生工程。'
-const GLX_EXPERIENCE_GUIDANCE = '完整新作先形成、复用或更新供用户审阅的策划 MD。若委派写策划，为实际写稿者指定 skills:["orchestrate-courseware#references/creation-plan.md"]。'
-  + '父目录需要新建时，可在同一工具回合先 file.mkdir 再 file.write mode=create；随后沿保存回执接续策划。默认用 ask_user.currentDraft 请用户确认，再给出 Workflow 内联技术 design/plan；明确授权自动推进时继续采用策划。可直接复用适用的已确认策划，简单局部修改无需整作策划。'
-  + '主任务维护整体与跨页关系。design.shared 写跨组共用的字体、色彩、数据和操作约定；具体取景、版式、素材和分支的可见后果给负责单元。子任务直接采用已经交代的决定。'
-  + 'currentWork.experienceFlows 的 decision=null 表示尚无整体体验记录。task.note.experienceFlow 用 designed 承接显式导航或沉浸推进，existing 表示采用已确认路径，open 表示自由探索或静态使用。确实无需宿主补充导航时，用 course.configure 的 playback.hostNavigation=intentionally-hidden。'
-  + '生产组直接提交正式工程，软件接收原 Job 结果、核对和保存。已交给宿主合流实点的路径与待接线出口由宿主检查；生产者把已有证据和独有必要验用事实一起交回。'
-  + ` ${FIRST_DRAFT_REVIEW_GUIDANCE} 已知交互步骤用 view.check。没有严重问题就保存交付，等待用户意见。`
+const NATIVE_CREATION_GUIDANCE = '创建完整新作时，先读 orchestrate-courseware 的薄入口，按内容策划、呈现脚本、正式制作推进。'
+  + '内容策划与呈现脚本分别使用现有通用 workflow.plan 的独立任务，只传本阶段必要材料并指定对应参考；以真实 MD 交付和交接。成熟资料直接复用，局改进入所需阶段。已有确认或自动推进授权持续有效，不因分层增加审批。'
+  + '制作可运行、可继续编辑的互动作品默认交付原生 .glx；此时读 references/production.md 获取工程能力。用户明确指定其他形式时按要求交付。'
+const GLX_EXPERIENCE_GUIDANCE = 'GLX 创作先按 orchestrate-courseware 的入口判断当前阶段；内容、呈现和制作资料分别读取，不将工程说明提前装入策划任务。'
+  + '正式制作读取 orchestrate-courseware#references/production.md，承接内容策划、呈现脚本、设计理由和必要共用决定。主任务负责整体体验，制作单元可发展未被规定的局部表现。'
+  + 'draft 与 final 表示检查投入，不降低本次内容、视觉和交互目标。按真实画面与动作处理已暴露的主要问题，复用有效证据，达到当前要求并确认保存后交付。'
 
 interface EditProjectionPort {
   begin(input: { runId: string; editId: string; toolCallId?: string; targetHandle: string }): Promise<unknown>
@@ -1697,6 +1692,7 @@ export class ExecutionEngine {
       ...active.tools.flatMap(tool => current.has(tool.name) ? [current.get(tool.name)!] : []),
       ...next.filter(tool => !previousNames.has(tool.name)))
     if (!active.glxGuidanceDisclosed && !active.contentOutput && !active.record.delegatedBy
+      && !coursewarePlanningStage(active.record.input)
       && this.options.gateway.runCapabilitySelection(active.record.runId).capabilityProfile === 'glx') {
       if (!active.record.messages.some(message => message.role === 'system' && message.content === GLX_EXPERIENCE_GUIDANCE))
         active.record.messages.push({ role: 'system', content: GLX_EXPERIENCE_GUIDANCE })
@@ -2266,7 +2262,7 @@ export class ExecutionEngine {
           ...(frozen.conversationHome ? { conversationHome: frozen.conversationHome } : {}) },
         ...(frozen.disclosedSettings ? { disclosedSettings: frozen.disclosedSettings } : {}) })
       runBegun = true
-      frozen.capabilityProfile ??= executionContextCapabilityProfile(frozen, frozen.documents.map(document => this.options.registry.get(document.documentId).read().model.kind))
+      frozen.capabilityProfile = executionContextCapabilityProfile(frozen, frozen.documents.map(document => this.options.registry.get(document.documentId).read().model.kind))
       const toolProfile = executionContextToolProfile(frozen)
       this.options.gateway.setInitialToolProfile(runId, toolProfile, { capabilityProfile: frozen.capabilityProfile, skills: frozen.skills })
       const taskSkills = options?.frozenReview ? [] : await this.options.gateway.prepareTaskSkills(runId, preparationSignal)
@@ -2416,14 +2412,15 @@ export class ExecutionEngine {
           + (typeof data?.version === 'string' ? `@${data.version}` : ':unavailable') })
       }
       const stableSystem: ModelChatMessage[] = []
+      const planningStage = coursewarePlanningStage(frozen)
       if (frozen.orchestration === 'workflow' && !options?.delegatedBy && !options?.frozenReview)
         stableSystem.push({ role: 'system', content: '用户通过 /workflow 明确要求本次任务使用现有 Workflow。请按实际目标建立并执行工作图；仅口头描述、普通工具调用或插入提示文字不能履行该意图。可用单个工具节点，不强制阶段、worker 数、GLX、模型或终稿检查；沿本 run 的 workflow/start、队列和 Job 执行，不另开根任务。无法执行时如实保留未完成。' })
-      if (!frozen.contentOutput && !options?.delegatedBy && !frozen.fileContext?.officeCard
+      if (!planningStage && !frozen.contentOutput && !options?.delegatedBy && !frozen.fileContext?.officeCard
         && frozen.workspaceRoot && this.options.files && permission !== 'read-only')
         stableSystem.push({ role: 'system', content: NATIVE_CREATION_GUIDANCE })
-      stableSystem.push({ role: 'system', content: `根据当前任务和用户最新原话持续完成已授权目标。达到当前要求后及时交付，不默认扩大验证或反复精修。已知严重运行、数据或核心功能错误仍须修复；用户明确要求终稿、导出或完整验用时，完成其要求再交付。不要询问用户选择自动或逐步模式，不为开始工作先调用 task.setMode。用户正文明确要求先审阅、逐步确认或在某个阶段停下时，遵从该要求。完整新作先展示策划并默认确认；已有自动授权只跳过等待。其他任务仅在影响结果且无法合理推断的取舍、必要输入或权限决定处用 ask_user。不要逐页或逐工具确认。推进方式不扩大权限，不把只读讨论变成创作；必要工作未完成或存在真实阻断时如实说明。` })
+      stableSystem.push({ role: 'system', content: `根据当前任务和用户最新原话持续完成已授权目标。达到当前要求后及时交付，不默认扩大验证或反复精修。已知严重运行、数据或核心功能错误仍须修复；用户明确要求终稿、导出或完整验用时，完成其要求再交付。不要询问用户选择自动或逐步模式，不为开始工作先调用 task.setMode。用户正文明确要求先审阅、逐步确认或在某个阶段停下时，遵从该要求。已有确认与自动推进授权持续有效；仅在影响结果且无法合理推断的取舍、必要输入或权限决定处用 ask_user。不要逐页或逐工具确认。推进方式不扩大权限，不把只读讨论变成创作；必要工作未完成或存在真实阻断时如实说明。` })
       stableSystem.push({ role: 'system', content: '用户本次请求明确继续先前目标时，先用 task.note 的 continuationRunId 指向已提供历史的 runId，宿主承接原目标和最近工作笔记；短词“继续”不替换原完整目标。只要求阶段成果、新讨论或新任务不冒充旧目标续作。笔记 remaining 只包含达到用户当前要求仍必需的未完成事项；可选精修、额外验用和未要求的导出写入 followUps，不因此继续执行。可用首版已达到当前要求或旧必需项已解决、取消、不属本次范围时，可明确更新 remaining=[]。笔记不是完成证据，不能抵消真实未结算操作或保存失败；无需机械创建或清空所有任务笔记。' })
-      if (frozen.capabilityProfile === 'glx' && !frozen.contentOutput && !options?.delegatedBy) stableSystem.push({ role: 'system', content:
+      if (!planningStage && frozen.capabilityProfile === 'glx' && !frozen.contentOutput && !options?.delegatedBy) stableSystem.push({ role: 'system', content:
         GLX_EXPERIENCE_GUIDANCE })
       if (!frozen.contentOutput && !options?.frozenReview) stableSystem.push({ role: 'system', content: '本次冻结授权内可用能力族与结果用途（不是新增权限，缺少具体工具时按需展开）：\n'
         + JSON.stringify(await this.options.gateway.initialToolFamilies(runId)) })

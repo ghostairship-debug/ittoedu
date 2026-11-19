@@ -131,14 +131,13 @@ it('keeps general tasks without explicit Skills and frozen checkers free of prod
         snapshot: { ...snapshot, model: snapshot.model } }] } })
   await h.engine.wait(checker.runId)
   expect(skillMessages(h.requests[1]!.messages)).toEqual([])
-  expect(JSON.stringify(h.requests[1]!.messages)).not.toContain('创建与续写正式作品')
   expect(h.requests[1]!.tools!.map(tool => tool.name)).toContain('context.read')
   expect(h.requests[1]!.tools!.every(tool => ['context.read', 'view.click', 'view.input', 'view.observe'].includes(tool.name))).toBe(true)
   expect(read).not.toHaveBeenCalled()
   h.release(); await h.engine.wait(parent.runId)
 })
 
-it('gives a file-delivery planner the selected reference in its first request without loading the production root', async () => {
+it('gives a file-delivery planner the selected reference in its first request without loading other creation stages', async () => {
   const h = await fixture({ holdParent: true }), read = vi.spyOn(h.skills, 'read')
   const parent = await h.engine.start(h.input('planning-parent'))
   await h.sending

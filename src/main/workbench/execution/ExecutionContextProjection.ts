@@ -13,12 +13,13 @@ import { isViewObservationTool } from '../../../shared/workbench/viewObservation
 import { projectProgrammaticModelResult } from './ProgrammaticToolRunner'
 import { familyOfTool, type InitialToolProfile } from '../../../core/tools/ToolCatalog'
 import type { DocumentKind } from '../../../shared/workbench/document'
-import type { TaskCapabilityProfile } from '../../../shared/workbench/taskCapabilities'
+import { coursewarePlanningStage, type TaskCapabilityProfile } from '../../../shared/workbench/taskCapabilities'
 
 type TaskCapabilityContext = Pick<ExecutionStart, 'documents' | 'contentOutput' | 'fileContext' | 'capabilityProfile' | 'skills'>
 const glxTargetKinds = new Set<ToolTarget['kind']>(['course-instance', 'course-surface', 'course-object', 'course-location', 'course-owner', 'course-state', 'course-asset', 'flow-block', 'flow-range'])
 /** Only explicit task metadata and referenced files select a domain. Open tabs and prose do not. */
 export function executionContextCapabilityProfile(input: TaskCapabilityContext, documentKinds: readonly DocumentKind[] = []): TaskCapabilityProfile {
+  if (coursewarePlanningStage(input)) return 'general'
   if (input.capabilityProfile) return input.capabilityProfile
   if (input.contentOutput && glxTargetKinds.has(input.contentOutput.target.kind)) return 'glx'
   if (documentKinds.includes('course-v10') || input.documents.some(document => [...document.writable, ...document.selection ?? []]
@@ -47,8 +48,8 @@ function targetContextToolProfile(target?: ToolTarget): 'general' | 'text' | 'co
 export function executionContextToolProfile(input: TaskCapabilityContext, documentKinds: readonly DocumentKind[] = []): InitialToolProfile {
   const profile = executionContextCapabilityProfile(input, documentKinds)
   if (profile === 'office') return profile
-  // An explicit general task stays general even if a supplied source is a domain document.
-  if (input.capabilityProfile === 'general') return 'general'
+  // A planning stage or explicit general task stays general even with a focused domain source.
+  if (coursewarePlanningStage(input) || input.capabilityProfile === 'general') return 'general'
   if (input.contentOutput) {
     const focus = targetContextToolProfile(input.contentOutput.target)
     return focus === 'general' ? profile : focus

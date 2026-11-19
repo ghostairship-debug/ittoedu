@@ -3,7 +3,7 @@ import type { ComponentRuntimeObservation } from '../componentRuntimeObservation
 import type { ActionReceiptFacts } from './toolPorts'
 
 export const FIRST_DRAFT_REVIEW_GUIDANCE =
-  '首稿快速检查渲染、主要正文和操作入口是否遮挡或裁切、必要交互是否产生实际结果。'
+  '在本次分配范围内，首稿核对已选内容、视觉和交互目标是否落实，并快速检查渲染、主要正文和操作入口是否遮挡或裁切、必要交互是否产生实际结果。'
   + '用户已验过当前版本的范围直接采用其结论，复用动作后的画面和状态，只补缺失证据。'
   + '正常字体回退、装饰叠层和无实际影响的告警不触发返修。'
   + '只修影响当前要求的具体缺陷，写明对象、原证据与预期恢复结果，修后只复验受影响处。'

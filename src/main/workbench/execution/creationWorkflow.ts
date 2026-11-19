@@ -92,7 +92,7 @@ export function buildCreationWorkflow(raw: CreationWorkflowIntent, request?: str
   }
   const shared = [
     `整体体验（${input.design.mode}）：${input.design.summary}`, input.design.shared,
-    '按本单元任务和素材制作已授权页面。沿写入回执接续目标和对象；任务已经给出决定时直接采用。完成后立即交回，宿主核对并保存正式版本。保留人工修改及原生编辑边界。',
+    '按本单元相关内容、呈现脚本与素材制作已授权页面。承接已确定的设计意图、理由和共用决定，未规定的局部表现可自主发展；发现核心内容冲突时说明具体影响。沿写入回执接续目标和对象。完成当前内容、视觉和交互要求后交回，宿主核对并保存正式版本。保留人工修改及原生编辑边界。',
   ].filter(Boolean).join('\n')
   const nodes: WorkflowNode[] = [{ id: 'design', label: '整体体验决定', kind: 'tool', call: { name: 'task.note', input: {
     experienceFlow: { target: input.project, mode: input.design.mode, summary: input.design.summary },
@@ -128,7 +128,7 @@ export function buildCreationWorkflow(raw: CreationWorkflowIntent, request?: str
     nodes.push({ id, label: unit.name, kind: 'worker', needs: ['design', ...(unit.after ?? []).map(name => `${workflowTaskIdentity(name)}:candidate`)],
       task: unit.task, shared: unitShared + (verify ? '\n交回前，' + verify
         + '。本单元只检查未分配给独立检查者的范围。' + FIRST_DRAFT_REVIEW_GUIDANCE + '本单元交回后由父任务统一保存。' : ''),
-      capabilityProfile: 'glx', skills: ['orchestrate-courseware'],
+      capabilityProfile: 'glx', skills: ['orchestrate-courseware#references/production.md'],
       delegation: { delivery: 'document', role: 'producer', target: target(input.project, unit.paths),
         ...(unit.materials?.length ? { sources: [...unit.materials] } : {}) } })
     const attempts: CreationDeliveryUnit['attempts'] = []

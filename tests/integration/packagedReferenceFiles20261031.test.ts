@@ -69,6 +69,20 @@ it('the actual Engine file.read sees installed references without a caller-suppl
   expect(await fs.readdir(h.workspace)).toEqual([])
 })
 
+it('ships the design comparison beside its index and reads its real bytes from the packaged reference root', async () => {
+  const h = await fixture()
+  const resource = 'creative-reference/design-choices.md'
+  const source = await fs.readFile(path.resolve(resource), 'utf8')
+  const packageConfig = await fs.readFile(path.resolve('electron-builder.yml'), 'utf8')
+  const referenceFilter = packageConfig.split('to: reference-library')[1]?.split('  - from:')[0] ?? ''
+  expect(referenceFilter.split(/\r?\n/).map(line => line.trim())).toContain('- ' + resource)
+  const filename = path.join(h.library, resource)
+  await fs.copyFile(path.resolve(resource), filename)
+  const ended = await run(h, 'read-only', [{ name: 'file.read', input: { path: filename } }])
+  expect(ended.tools[0]?.result).toMatchObject({ kind: 'read', data: { text: source, dirty: false } })
+  expect(await fs.readdir(h.workspace)).toEqual([])
+})
+
 it('the actual Engine cannot patch a reference alias at full permission even with an overlapping workspace, but ordinary user writes still work', async () => {
   const h = await fixture(), alias = path.join(h.workspace, 'reference-alias')
   await fs.symlink(h.library, alias, process.platform === 'win32' ? 'junction' : 'dir')
