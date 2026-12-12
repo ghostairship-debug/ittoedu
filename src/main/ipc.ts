@@ -22,7 +22,8 @@ import { operateOfficeDocument } from './workbench/officeDocumentDesktopService'
 import { docxPreviewCancelSchema, docxPreviewRequestSchema, pptxPreviewRequestSchema } from '../shared/workbench/officePreview'
 import { WordPreviewError } from './workbench/office/WordPreviewError'
 import { UserFacingError } from '../shared/errors'
-import { readDocxPreview, readPptxPreview } from './workbench/officePreviewDesktopService'
+import { convertLegacyOffice } from './workbench/office/legacyImport'
+import { readDocxPreview, readPptxPreview, wordLayoutRuntime } from './workbench/officePreviewDesktopService'
 import { operateExternalMcp, closeExternalMcpService, attachExternalMcpWindow } from './workbench/external/externalDesktopService'
 import { operateExecutionSettings } from './workbench/providers/executionSettingsService'
 import { operatePixabaySettings } from './workbench/assetSources/pixabayDesktopService'
@@ -628,7 +629,7 @@ export function registerIpcHandlers(context: IpcContext): void {
   })
   registerSafeHandler(IPC_CHANNELS.flowImport, context, {
     code: 'FLOW_IMPORT_FAILED', title: '文档导入未完成', message: '正文未能导入，原文件仍保留。', suggestion: '请核对文件格式，并查看诊断报告。',
-  }, async (_event, args) => {
+  }, async (event, args) => {
     const input = flowImportRequestSchema.parse(requireSingleArgument(args))
     let filename: string
     if (input.sourceEntryId) {
@@ -637,9 +638,30 @@ export function registerIpcHandlers(context: IpcContext): void {
       if (source.kind !== 'file') throw new Error('导入来源必须是文件')
       filename = source.resolvedPath
     } else {
-      const picked = await dialog.showOpenDialog(requireWindow(context), { title: '导入到可编辑 Flow', properties: ['openFile'], filters: [{ name: 'Word、Markdown 与文本', extensions: ['docx', 'md', 'markdown', 'txt'] }] })
+      const picked = await dialog.showOpenDialog(requireWindow(context), { title: '导入到可编辑 Flow', properties: ['openFile'], filters: [{ name: 'Word、Markdown 与文本', extensions: ['docx', 'doc', 'md', 'markdown', 'txt'] }] })
       if (picked.canceled || !picked.filePaths[0]) return null
       filename = picked.filePaths[0]
+    }
+    if (/\.doc$/i.test(filename)) {
+      if (docxPreviewsStopping || event.sender.isDestroyed()) throw new Error('文档服务正在关闭')
+      const key = 'doc-import:' + randomUUID(), controller = new AbortController()
+      const destroyed = () => controller.abort(new Error('DOC 导入已取消'))
+      let settle!: () => void
+      const settled = new Promise<void>(resolve => { settle = resolve })
+      docxPreviewJobs.set(key, { controller, settled })
+      event.sender.once('destroyed', destroyed)
+      try {
+        const bytes = await convertLegacyOffice(filename, 'doc', path.join(app.getPath('temp'), 'guoling-doc-import'), wordLayoutRuntime(), controller.signal)
+        const result = await importFlowDocument(filename.slice(0, -4) + '.docx', bytes)
+        controller.signal.throwIfAborted()
+        result.name = path.basename(filename)
+        result.issues.unshift('已将旧版 DOC 的副本转换为可编辑正文。请检查分页、图表与复杂版式，原件已保留。')
+        return result
+      } finally {
+        event.sender.removeListener('destroyed', destroyed)
+        docxPreviewJobs.delete(key)
+        settle()
+      }
     }
     return importFlowDocument(filename, new Uint8Array(await fs.readFile(filename)))
   })

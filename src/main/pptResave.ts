@@ -18,6 +18,10 @@ function Confirm-NotCancelled {
 }
 try {
   Confirm-NotCancelled
+  if ($null -eq [Type]::GetTypeFromProgID('PowerPoint.Application', $false)) {
+    Write-Output 'PPT_UNAVAILABLE'
+    exit 3
+  }
   $application = New-Object -ComObject PowerPoint.Application
   try {
     Add-Type -TypeDefinition @'
@@ -111,7 +115,7 @@ export interface PptResaveOptions {
   run?: (script: string, source: string, output: string) => ChildProcessWithoutNullStreams
 }
 export async function resaveLegacyPpt(sourcePath: string, temporaryRoot: string, options: PptResaveOptions = {}): Promise<Uint8Array> {
-  if (process.platform !== 'win32' && !options.run) throw new Error('旧 PPT 转换需要 Windows 上安装的 Microsoft PowerPoint；请先另存为 .pptx')
+  if (process.platform !== 'win32' && !options.run) throw Object.assign(new Error('旧 PPT 转换需要 Windows 上安装的 Microsoft PowerPoint；请先另存为 .pptx'), { code: 'PPT_UNAVAILABLE' })
   if (path.extname(sourcePath).toLowerCase() !== '.ppt') throw new Error('请选择 .ppt 文件')
   const stat = await fs.stat(sourcePath)
   if (!stat.isFile()) throw new Error('PPT 必须是普通文件')
@@ -152,6 +156,7 @@ export async function resaveLegacyPpt(sourcePath: string, temporaryRoot: string,
       await cancellation
       if (cancellationError) throw new Error('PPT 转换进程已结束，但取消清理未能确认；当前原文件保持不变')
       if (cancelled) throw new Error('已取消 PPT 转换')
+      if (code === 3 && text.includes('PPT_UNAVAILABLE')) throw Object.assign(new Error('未检测到 PowerPoint'), { code: 'PPT_UNAVAILABLE' })
       if (code !== 0 || !text.includes('PPT_RESAVE_OK')) throw new Error('PowerPoint 无法转换此文件。请确认已安装 Microsoft PowerPoint，并在其中检查密码保护或文件损坏，再另存为 .pptx')
       const converted = await fs.readFile(output)
       if (options.signal?.aborted) throw new Error('已取消 PPT 转换')

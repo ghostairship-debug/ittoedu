@@ -147,7 +147,7 @@ export interface DesktopAPI {
   lessonMaterials?: import('./lessonMaterialDesktop').LessonMaterialDesktopAPI
   lessonFiles?: import('./lessonDocumentDesktop').LessonDocumentDesktopAPI
   lesson?(input: import('./lessonDesktopContract').LessonDesktopRequest): Promise<import('./lessonDesktopContract').LessonDesktopResult>
-  legacyPpt(input: { operation: 'select' | 'cancel' }): Promise<LegacyPptImportResult | null>
+  legacyPpt(input: { operation: 'select' | 'select-presentation' | 'cancel' }): Promise<LegacyPptImportResult | null>
   buildPptxImport?(input: import('./workbench/pptxImport').PptxImportBuildInput): Promise<import('./workbench/pptxImport').PptxImportBuildResult>
   cancelPptxImport?(input: { requestId: string }): Promise<boolean>
   captureAuthoringObservation?(input: CaptureObservationInput): Promise<{ dataUrl: string; capturedAt: number; width: number; height: number }>

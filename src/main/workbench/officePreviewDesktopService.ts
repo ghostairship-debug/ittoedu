@@ -57,7 +57,7 @@ export async function readPptxPreview(request: PptxPreviewRequest): Promise<Pptx
 }
 
 let wordRuntime: WordLayoutRuntime | undefined
-function wordLayoutRuntime(): WordLayoutRuntime {
+export function wordLayoutRuntime(): WordLayoutRuntime {
   return wordRuntime ??= new WordLayoutRuntime({
     directory: path.join(app.getPath('userData'), 'workbench-v2', 'word-layout'),
     extractorPath: path.join(app.isPackaged ? process.resourcesPath : path.join(app.getAppPath(), 'resources'), 'office-extractor', 'win-x64', '7z.exe'),

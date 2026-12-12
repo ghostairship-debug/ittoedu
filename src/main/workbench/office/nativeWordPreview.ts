@@ -111,9 +111,14 @@ try{
           $document=$word.Documents.Open($SourceFile,$false,$true,$false)
           if(-not (Test-Path -LiteralPath $CancelFile)){
             $record.phase='export';Write-Json $StateFile $record
-            $document.Repaginate()
-            $document.ExportAsFixedFormat($OutputFile,17,$false)
-            if(-not (Test-Path -LiteralPath $OutputFile) -or (Get-Item -LiteralPath $OutputFile).Length -le 0){throw 'Word did not export a PDF.'}
+            if ([IO.Path]::GetExtension($OutputFile) -eq '.docx') {
+              # wdFormatXMLDocument writes a macro-free copy.
+              $document.SaveAs2($OutputFile,12)
+            } else {
+              $document.Repaginate()
+              $document.ExportAsFixedFormat($OutputFile,17,$false)
+            }
+            if(-not (Test-Path -LiteralPath $OutputFile) -or (Get-Item -LiteralPath $OutputFile).Length -le 0){throw 'Word did not create the output copy.'}
             $record.status=if(Test-Path -LiteralPath $CancelFile){'cancelled'}else{'converted'}
           }else{$record.status='cancelled'}
         }
@@ -154,6 +159,8 @@ function confirmedOwner(state: NativeState | undefined): state is NativeState & 
 }
 
 type NativeWordPreviewOptions = {
+  /** Only the legacy import service requests a DOCX in its disposable directory. */
+  format?: 'pdf' | 'docx'
   run?: typeof runPythonProcess
   log?(line: string): void
 }
@@ -190,7 +197,7 @@ async function runNativeWordPreview(input: WordPreviewConversionInput, options: 
   const directory = await fs.mkdtemp(path.join(path.dirname(input.sourcePath), 'native-word-'))
   const script = path.join(directory, 'preview.ps1'), stateFile = path.join(directory, 'state.json')
   const cancelFile = path.join(directory, 'cancel'), cleanupFile = path.join(directory, 'cleanup.json')
-  const bootstrap = path.join(directory, 'bootstrap.docx'), output = path.join(input.outputDirectory, 'document.pdf')
+  const bootstrap = path.join(directory, 'bootstrap.docx'), output = path.join(input.outputDirectory, options.format === 'docx' ? 'document.docx' : 'document.pdf')
   await fs.writeFile(script, '\ufeff' + nativeScript, 'utf8')
   await fs.writeFile(bootstrap, zipSync({
     '[Content_Types].xml': strToU8('<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>'),
@@ -264,7 +271,7 @@ async function runNativeWordPreview(input: WordPreviewConversionInput, options: 
   }
   if (state?.status !== 'converted' || !confirmedOwner(state) || (!state.settled && !cleaned) || !state.version)
     throw new WordPreviewError('conversion')
-  const pdf = await fs.stat(output).catch(() => undefined)
-  if (!pdf?.isFile() || pdf.size === 0) throw new WordPreviewError('conversion')
+  const converted = await fs.stat(output).catch(() => undefined)
+  if (!converted?.isFile() || converted.size === 0) throw new WordPreviewError('conversion')
   return { engine: { name: 'Microsoft Word', version: state.version } }
 }
