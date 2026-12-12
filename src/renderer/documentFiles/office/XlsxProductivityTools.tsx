@@ -10,22 +10,22 @@ interface Actions {
   commit(edits: SheetEdit[]): Promise<boolean>
 }
 
-export function XlsxFindBar({ sheet, sheets, disabled, commit, onClose, onJump, scope, showReplace }: Actions & {
+export function XlsxFindBar({ sheet, sheets, disabled, commit, onClose, onJump, scope, showReplace: replace, onReplaceChange }: Actions & {
   scope?: { sheet: string; areas: readonly string[] }
   showReplace: boolean
+  onReplaceChange(replace: boolean): void
   onClose(): void
   onJump(match: FindMatch): void
 }) {
   const [text, setText] = useState(''), [replacement, setReplacement] = useState('')
   const [caseSensitive, setCaseSensitive] = useState(false), [exact, setExact] = useState(false), [formulas, setFormulas] = useState(false)
-  const [replace, setReplace] = useState(showReplace), [where, setWhere] = useState(scope ? 'selection' : 'sheet')
+  const [where, setWhere] = useState(scope ? 'selection' : 'sheet')
   const [current, setCurrent] = useState(-1), [notice, setNotice] = useState('')
   const field = useRef<HTMLInputElement>(null)
   const query = useMemo(() => ({ text, caseSensitive, exact, formulas }), [text, caseSensitive, exact, formulas])
   const matches = useMemo(() => findCells(where === 'book' ? sheets : where === 'selection' ? sheets.filter(s => s.name === scope?.sheet) : [sheet],
     query, where === 'selection' ? scope?.areas : undefined), [sheets, sheet, where, scope, query])
   useEffect(() => { setCurrent(-1); setNotice('') }, [query, where, where === 'sheet' ? sheet.name : ''])
-  useEffect(() => { if (showReplace) setReplace(true) }, [showReplace])
   useEffect(() => { setCurrent(-1) }, [sheets])
   const next = (direction: number) => {
     if (!matches.length || disabled) return
@@ -48,7 +48,7 @@ export function XlsxFindBar({ sheet, sheets, disabled, commit, onClose, onJump, 
       if (event.key === 'Escape') { event.stopPropagation(); event.preventDefault(); onClose() }
       if (event.key === 'Enter' && event.target === field.current) { event.preventDefault(); next(event.shiftKey ? -1 : 1) }
     }}>
-    <input ref={field} autoFocus type="search" aria-label="查找内容" placeholder="查找可见单元格" value={text} onChange={e => setText(e.target.value)} />
+    <input ref={field} autoFocus type="search" maxLength={32767} aria-label="查找内容" placeholder="查找可见单元格" value={text} onChange={e => setText(e.target.value)} />
     <select aria-label="查找范围" value={where} onChange={e => setWhere(e.target.value)}>
       {scope && <option value="selection">选区 · {scope.areas.join('、')}</option>}
       <option value="sheet">当前表</option><option value="book">工作簿</option>
@@ -59,10 +59,10 @@ export function XlsxFindBar({ sheet, sheets, disabled, commit, onClose, onJump, 
     <button type="button" disabled={disabled || !matches.length} onClick={() => next(-1)}>上一处</button>
     <button type="button" disabled={disabled || !matches.length} onClick={() => next(1)}>下一处</button>
     <span role="status">{disabled ? '请先按 Enter 确认输入' : notice || (text && (matches[current] ? `${current + 1}/${matches.length} · ${matches[current].sheet}!${matches[current].cell}` : `${matches.length} 处`))}</span>
-    <button type="button" aria-expanded={replace} onClick={() => setReplace(!replace)}>替换</button>
+    <button type="button" aria-expanded={replace} onClick={() => onReplaceChange(!replace)}>替换</button>
     <button type="button" aria-label="关闭查找" onClick={onClose}>关闭</button>
     {replace && <div className="office-xlsx-replace">
-      <input aria-label="替换为" placeholder="留空清除" value={replacement} onChange={e => setReplacement(e.target.value)} />
+      <input aria-label="替换为" maxLength={32767} placeholder="留空清除" value={replacement} onChange={e => setReplacement(e.target.value)} />
       <button type="button" disabled={disabled || !matches[current]?.replaceable} onClick={() => void apply(false)}>替换当前项</button>
       <button type="button" disabled={disabled || !available.length} onClick={() => void apply(true)}>全部替换 ({available.length})</button>
       <span>仅替换文本常量，数字、公式和隐藏行列保持原样。</span>

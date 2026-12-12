@@ -17,7 +17,7 @@ import { disclosureDataSchema } from '../../../../components/disclosure'
 import { popoverDataSchema } from '../../../../components/popover'
 import type { ImageNode, ShapeNode, TextNode } from '../../../../shared/contracts/native-v1/types'
 import { renderImageNodeCanvas } from '../../../../shared/imageEffects'
-import { addPptxTextNode, addPptxShapeNode } from '../../pptxTextAndShape'
+import { addPptxTextNode, addPptxShapeNode, type PptxTextLink } from '../../pptxTextAndShape'
 import { addPptxTableNode, addPptxChartNode } from '../../pptxTableAndChart'
 import { pptxColor, pptxColorAlpha, pptxRotation, pptxTransparency, type PptxDrawingTarget } from '../../pptxShared'
 import type { PptxShapeExtensions } from '../../pptxShapeGeometry'
@@ -48,11 +48,15 @@ export function drawProfessional(target: PptxDrawingTarget, key: string, instanc
     const data = textComponentDataSchema.parse(instance.data)
     const inlines = textOutputAdapter.inlines(data)
     if (inlines.some(inline => inline.type === 'math')) return null
+    const links: PptxTextLink[] = []
     let cursor = 0
     const runs = inlines.flatMap(inline => {
       if (inline.type !== 'text') return []
       const start = cursor; cursor += Array.from(inline.text).length
-      if (inline.link) warnings.push('文字链接的点击行为不带入 PPTX。')
+      if (inline.link) {
+        if (/^https?:\/\//i.test(inline.link.href)) links.push({ start, end: cursor, url: inline.link.href, tooltip: inline.link.title })
+        else warnings.push('非网页文字链接未写入 PPTX，原链接保留在工程。')
+      }
       return inline.style ? [{ start, end: cursor, style: { ...inline.style,
         ...(inline.style.fontSize ? { fontSize: inline.style.fontSize * frame.scaleY } : {}) } }] : []
     })
@@ -76,7 +80,7 @@ export function drawProfessional(target: PptxDrawingTarget, key: string, instanc
       line: style.borderWidth && style.borderOpacity ? { color: pptxColor(style.borderColor),
         width: style.borderWidth * frame.scaleY * 0.75, transparency: pptxTransparency(node.opacity * style.borderOpacity) }
         : options?.line,
-    }) }, node, pixelScale)
+    }) }, node, pixelScale, links)
     if (Math.abs(frame.scaleX - frame.scaleY) > 1e-7) warnings.push('PPTX 文字保留框和字号，横向非均匀缩放的字形比例无法原生表达。')
     if (data.sizing.overflow === 'clip') warnings.push('PPTX 原生文字不保留 CSS 裁切；超出框的文字仍可编辑。')
     return warnings

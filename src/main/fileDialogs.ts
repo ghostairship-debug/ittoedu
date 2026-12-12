@@ -755,7 +755,7 @@ export async function peekProjectArchiveFile(
 export async function writeBinaryExportFile(
   window: BrowserWindow,
   suggestedName: string,
-  extension: 'pptx' | 'pdf' | 'json' | 'docx' | 'h5component',
+  extension: 'pptx' | 'pdf' | 'json' | 'docx' | 'h5component' | 'webm' | 'zip' | 'png',
   bytes: Uint8Array,
   projectPath?: string,
   signal?: AbortSignal,
@@ -775,6 +775,9 @@ export async function writeBinaryExportFile(
     json: 'JSON 报告',
     docx: 'Word 讲义',
     h5component: '结构资产',
+    png: 'PNG 图片',
+    webm: 'WebM 视频',
+    zip: 'ZIP 压缩包',
   } as const
   const result = await dialog.showSaveDialog(window, {
     title: `导出${labels[extension]}`,

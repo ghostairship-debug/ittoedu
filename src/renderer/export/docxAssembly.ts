@@ -82,6 +82,7 @@ interface BuildContext {
   assetImages: Map<string, ImagePart>
   nextRelationshipId: number
   nextDrawingId: number
+  hyperlinks: Map<string, string>
   numberedLists: Array<{ id: number; start: number }>
   resolveAsset: (assetId: string) => FlowDocxAsset | undefined
   anchoredMap: Map<string, FlowDocxProjectedItem[]>
@@ -144,7 +145,9 @@ function run(text: string, options: TextRunStyle = {}): string {
       ? `<w:rFonts w:ascii="${xml(fontFamily)}" w:eastAsia="${xml(fontFamily)}" w:hAnsi="${xml(fontFamily)}"/>`
       : '',
     fontSize > 0 ? `<w:sz w:val="${fontSize}"/><w:szCs w:val="${fontSize}"/>` : '',
-    options.baseline !== undefined ? `<w:position w:val="${wordHalfPoints(options.baseline * (options.fontSize ?? 22 / 1.5))}"/>` : '',
+    options.baseline === 0.35 ? '<w:vertAlign w:val="superscript"/>'
+      : options.baseline === -0.25 ? '<w:vertAlign w:val="subscript"/>'
+      : options.baseline !== undefined ? `<w:position w:val="${wordHalfPoints(options.baseline * (options.fontSize ?? 22 / 1.5))}"/>` : '',
     color ? `<w:color w:val="${color}"/>` : '',
     options.bold !== undefined ? `<w:b${options.bold ? '/' : ' w:val="0"/'}>` : '',
     options.italic !== undefined ? `<w:i${options.italic ? '/' : ' w:val="0"/'}>` : '',
@@ -154,7 +157,8 @@ function run(text: string, options: TextRunStyle = {}): string {
     highlight ? `<w:shd w:val="clear" w:color="auto" w:fill="${highlight}"/>` : '',
   ].filter(Boolean).join('')
   const properties = declarations ? `<w:rPr>${declarations}</w:rPr>` : ''
-  return `<w:r>${properties}<w:t${preserve}>${xml(text)}</w:t></w:r>`
+  const content = text.split('\t').map(part => `<w:t${preserve}>${xml(part)}</w:t>`).join('<w:tab/>')
+  return `<w:r>${properties}${content}</w:r>`
 }
 
 function richRuns(
@@ -174,10 +178,17 @@ function styledMath(latex: string, display: boolean, style?: { color?: string; f
   return properties ? math.replace(/<m:r>(<m:rPr>[\s\S]*?<\/m:rPr>)?/g, (_, mathProperties = '') => `<m:r>${mathProperties}<w:rPr>${properties}</w:rPr>`) : math
 }
 
-function documentRuns(content: FlowTextContent, baseStyle: TextRunStyle = {}): string {
+function documentRuns(content: FlowTextContent, baseStyle: TextRunStyle, context: BuildContext): string {
   return content.inlines.map(inline => {
     let result = inline.type === 'math' ? styledMath(inline.latex, false, inline.style) : (inline.type === 'component' ? inline.accessibleText : inline.text).split('\n').map(text => run(text, { ...baseStyle, ...(inline.type === 'text' && inline.code ? { fontFamily: 'Consolas' } : {}), ...inline.style })).join('<w:r><w:br/></w:r>')
-    if (inline.link) result = `<w:fldSimple w:instr="HYPERLINK &quot;${xml(inline.link.href.replace(/"/g, '%22'))}&quot;">${result}</w:fldSimple>`
+    const href = inline.link?.href
+    if (href?.startsWith('#') && href.length > 1) result = `<w:hyperlink w:anchor="${xml(href.slice(1))}">${result}</w:hyperlink>`
+    else if (href && /^(?:https?:\/\/|mailto:)[^\s]+$/i.test(href)) {
+      // A native hyperlink, unlike a computed field, stays editable in the Word canvas.
+      const relation = context.hyperlinks.get(href) ?? `rIdLink${context.hyperlinks.size + 1}`
+      context.hyperlinks.set(href, relation)
+      result = `<w:hyperlink r:id="${relation}" w:history="1">${result}</w:hyperlink>`
+    } else if (href) context.warnings.push('Word 无法映射此链接，已保留可编辑文字和工程中的原始地址。')
     return result
   }).join('')
 }
@@ -185,6 +196,7 @@ function documentRuns(content: FlowTextContent, baseStyle: TextRunStyle = {}): s
 function paragraph(
   text: string | FlowTextContent,
   options: {
+    context?: BuildContext
     style?: string
     bold?: boolean
     italic?: boolean
@@ -203,7 +215,7 @@ function paragraph(
       ? `<w:numPr><w:ilvl w:val="${options.numbering.level ?? 0}"/><w:numId w:val="${options.numbering.id}"/></w:numPr>`
       : '',
   ].join('')
-  return `<w:p>${properties ? `<w:pPr>${properties}</w:pPr>` : ''}${options.leadingContent ?? ''}${typeof text === 'string' ? richRuns(text, options.runs, { bold: options.bold, italic: options.italic }) : documentRuns(text, { bold: options.bold, italic: options.italic })}</w:p>`
+  return `<w:p>${properties ? `<w:pPr>${properties}</w:pPr>` : ''}${options.leadingContent ?? ''}${typeof text === 'string' ? richRuns(text, options.runs, { bold: options.bold, italic: options.italic }) : documentRuns(text, { bold: options.bold, italic: options.italic }, options.context!)}</w:p>`
 }
 
 function formulaParagraph(latex: string, leadingContent = '', style?: { color?: string; fontSize?: number }): string {
@@ -211,15 +223,17 @@ function formulaParagraph(latex: string, leadingContent = '', style?: { color?: 
 }
 
 function tableCell(
+  context: BuildContext,
   cell: { readonly content: FlowTextContent; readonly span?: TableCellSpan },
   header: boolean,
 ): string {
   if (cell.span && cell.span.columnOffset > 0) return ''
   const merge = cell.span ? `${cell.span.columnSpan > 1 ? `<w:gridSpan w:val="${cell.span.columnSpan}"/>` : ''}${cell.span.rowSpan > 1 ? `<w:vMerge w:val="${cell.span.rowOffset ? 'continue' : 'restart'}"/>` : ''}` : ''
-  return `<w:tc><w:tcPr><w:tcW w:w="0" w:type="auto"/>${merge}<w:tcMar><w:top w:w="90" w:type="dxa"/><w:left w:w="90" w:type="dxa"/><w:bottom w:w="90" w:type="dxa"/><w:right w:w="90" w:type="dxa"/></w:tcMar></w:tcPr><w:p>${documentRuns(cell.content, { bold: header })}</w:p></w:tc>`
+  return `<w:tc><w:tcPr><w:tcW w:w="0" w:type="auto"/>${merge}<w:tcMar><w:top w:w="90" w:type="dxa"/><w:left w:w="90" w:type="dxa"/><w:bottom w:w="90" w:type="dxa"/><w:right w:w="90" w:type="dxa"/></w:tcMar></w:tcPr><w:p>${documentRuns(cell.content, { bold: header }, context)}</w:p></w:tc>`
 }
 
 function tableXml(
+  context: BuildContext,
   rows: ReadonlyArray<ReadonlyArray<{ readonly content: FlowTextContent; readonly span?: TableCellSpan }>>,
   headerRows: number,
 ): string {
@@ -229,7 +243,7 @@ function tableXml(
     rows.map((row, rowIndex) => `<w:tr>${
       rowIndex < headerRows ? '<w:trPr><w:tblHeader/></w:trPr>' : ''
     }${
-      Array.from({ length: width }, (_, cellIndex) => tableCell(
+      Array.from({ length: width }, (_, cellIndex) => tableCell(context,
         row[cellIndex] ?? { content: { inlines: [] } },
         rowIndex < headerRows,
       )).join('')
@@ -571,17 +585,17 @@ function renderPrintNode(
   switch (node.type) {
     case 'document-title':
       context.report.push({ disposition: 'preserved', detail: 'Document title' })
-      return paragraph(node.text, { style: 'Title', keepNext: true, leadingContent })
+      return paragraph(node.text, { style: 'GuolingFlowTitle', keepNext: true, leadingContent })
     case 'heading':
       context.report.push({ blockId: node.blockId, disposition: 'preserved', detail: `Heading ${node.level}` })
-      return paragraph(node.content, { style: `Heading${node.level}`, keepNext: true, leadingContent, presentation: node.paragraph })
+      return paragraph(node.content, { context, style: `Heading${node.level}`, keepNext: true, leadingContent, presentation: node.paragraph })
     case 'paragraph':
       context.report.push({ blockId: node.blockId, disposition: 'preserved', detail: 'Native paragraph' })
-      return paragraph(node.content, { leadingContent, presentation: node.paragraph, style: node.outputStyle, keepNext: node.keepNext })
+      return paragraph(node.content, { context, leadingContent, presentation: node.paragraph, style: node.outputStyle, keepNext: node.keepNext })
     case 'quote':
       context.report.push({ blockId: node.blockId, disposition: 'preserved', detail: 'Native quote paragraphs' })
-      return `${paragraph(node.content, { style: 'Quote', italic: true, leadingContent, presentation: node.paragraph })}${
-        node.citation ? paragraph({ inlines: [{ type: 'text', text: '— ' }, ...node.citation.inlines] }, { style: 'Quote', presentation: node.paragraph }) : ''
+      return `${paragraph(node.content, { context, style: 'Quote', italic: true, leadingContent, presentation: node.paragraph })}${
+        node.citation ? paragraph({ inlines: [{ type: 'text', text: '— ' }, ...node.citation.inlines] }, { context, style: 'Quote', presentation: node.paragraph }) : ''
       }`
     case 'list': {
       context.report.push({
@@ -592,6 +606,7 @@ function renderPrintNode(
       const numberingId = node.ordered ? context.numberedLists.length + 2 : 1
       if (node.ordered) context.numberedLists.push({ id: numberingId, start: node.start ?? 1 })
       return node.items.map((item, index) => paragraph(item.content, {
+        context,
         numbering: { id: numberingId },
         leadingContent: index === 0 ? leadingContent : undefined,
       })).join('')
@@ -607,12 +622,12 @@ function renderPrintNode(
         [{ content: { inlines: [{ type: 'text' as const, text: '分类' }] } }, ...node.chart.series.map(series => ({ content: { inlines: [{ type: 'text' as const, text: series.name }] } }))],
         ...node.chart.categories.map(category => [{ content: { inlines: [{ type: 'text' as const, text: category.label }] } }, ...node.chart.series.map(series => ({ content: { inlines: [{ type: 'text' as const, text: String(series.points.find(point => point.categoryId === category.id)!.value) }] } }))]),
       ]
-      return `${leadingContent ? `<w:p>${leadingContent}</w:p>` : ''}${inlineImageDrawing(node.chart.title || '图表', image, context.nextDrawingId++, 656 / node.height, context.chartMaxHeight)}${paragraph('图表数据（可编辑）', { style: 'Caption', keepNext: true })}${tableXml(rows, 1)}${paragraph(describeNativeChart(node.chart), { style: 'Caption' })}`
+      return `${leadingContent ? `<w:p>${leadingContent}</w:p>` : ''}${inlineImageDrawing(node.chart.title || '图表', image, context.nextDrawingId++, 656 / node.height, context.chartMaxHeight)}${paragraph('图表数据（可编辑）', { style: 'Caption', keepNext: true })}${tableXml(context, rows, 1)}${paragraph(describeNativeChart(node.chart), { style: 'Caption' })}`
     }
     case 'table':
       context.report.push({ blockId: node.blockId, disposition: 'preserved', detail: 'Native Word table' })
-      return `${leadingContent ? `<w:p>${leadingContent}</w:p>` : ''}${node.caption ? paragraph(node.caption, { style: 'Caption', keepNext: true }) : ''}${
-        tableXml([
+      return `${leadingContent ? `<w:p>${leadingContent}</w:p>` : ''}${node.caption ? paragraph(node.caption, { context, style: 'Caption', keepNext: true }) : ''}${
+        tableXml(context, [
           node.headers.map((content) => ({ content })),
           ...node.rows,
         ], node.headerEnabled ? 1 : 0)
@@ -647,7 +662,7 @@ function renderPrintNode(
             : node.width && node.height ? node.width / node.height
               : dimensions ? dimensions.width / dimensions.height : 16 / 9
           return `${leadingContent ? `<w:p>${leadingContent}</w:p>` : ''}${inlineImageDrawing(node.fallbackLabel, image, context.nextDrawingId++, aspect, node.height ? context.chartMaxHeight : Infinity, node)}${
-            node.caption ? paragraph(node.caption, { style: 'Caption' }) : ''
+            node.caption ? paragraph(node.caption, { context, style: 'Caption' }) : ''
           }`
         }
       }
@@ -658,19 +673,19 @@ function renderPrintNode(
         : `${node.mediaKind} media exported as a descriptive fallback`
       context.warnings.push(`${node.blockId}: ${reason}`)
       context.report.push({ blockId: node.blockId, disposition: 'fallback', detail: reason })
-      return `${paragraph(`[${node.assetId ? '媒体后备' : '待填素材'}：${node.fallbackLabel}]`, { italic: true, leadingContent })}${node.caption ? paragraph(node.caption, { style: 'Caption' }) : ''}`
+      return `${paragraph(`[${node.assetId ? '媒体后备' : '待填素材'}：${node.fallbackLabel}]`, { italic: true, leadingContent })}${node.caption ? paragraph(node.caption, { context, style: 'Caption' }) : ''}`
     }
     case 'code':
       context.report.push({ blockId: node.blockId, disposition: 'preserved', detail: 'Native monospaced code paragraph' })
-      return paragraph({ inlines: [{ type: 'text', text: node.code, code: true }] }, { style: 'Code', leadingContent })
+      return paragraph({ inlines: [{ type: 'text', text: node.code, code: true }] }, { context, style: 'Code', leadingContent })
     case 'callout':
       context.report.push({ blockId: node.blockId, disposition: 'preserved', detail: `Callout style ${node.tone}` })
-      return `${node.title ? paragraph(node.title, { style: 'CalloutTitle', bold: true, keepNext: true, leadingContent }) : ''}${
-        paragraph(node.body, { style: 'CalloutText', leadingContent: !node.title ? leadingContent : undefined })
+      return `${node.title ? paragraph(node.title, { context, style: 'CalloutTitle', bold: true, keepNext: true, leadingContent }) : ''}${
+        paragraph(node.body, { context, style: 'CalloutText', leadingContent: !node.title ? leadingContent : undefined })
       }`
     case 'section':
       context.report.push({ blockId: node.blockId, disposition: 'preserved', detail: 'Expanded section' })
-      return paragraph(node.title, { style: 'Heading2', keepNext: true, leadingContent })
+      return paragraph(node.title, { context, style: 'Heading2', keepNext: true, leadingContent })
     case 'divider':
       context.report.push({ blockId: node.blockId, disposition: 'preserved', detail: 'Paragraph border' })
       return `<w:p><w:pPr><w:pBdr><w:bottom w:val="single" w:sz="8" w:space="1" w:color="AAB4C3"/></w:pBdr></w:pPr>${leadingContent}</w:p>`
@@ -681,6 +696,7 @@ function renderPrintNode(
 }
 
 const STYLES = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Microsoft YaHei" w:eastAsia="Microsoft YaHei" w:hAnsi="Microsoft YaHei"/><w:sz w:val="22"/></w:rPr></w:rPrDefault></w:docDefaults><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style><w:style w:type="paragraph" w:styleId="Title"><w:name w:val="Title"/><w:rPr><w:b/><w:sz w:val="${WORD_DOCUMENT_TITLE_HALF_POINTS}"/></w:rPr></w:style>`
+  + '<w:style w:type="paragraph" w:styleId="GuolingFlowTitle"><w:name w:val="果铃 Flow 标题"/><w:basedOn w:val="Title"/><w:next w:val="Normal"/></w:style>'
   + Array.from({ length: 6 }, (_, index) => `<w:style w:type="paragraph" w:styleId="Heading${index + 1}"><w:name w:val="heading ${index + 1}"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/><w:pPr><w:keepNext/><w:spacing w:before="${320 - index * 20}" w:after="120"/><w:outlineLvl w:val="${index}"/></w:pPr><w:rPr><w:b/><w:sz w:val="${34 - index * 2}"/></w:rPr></w:style>`).join('')
   + '<w:style w:type="paragraph" w:styleId="Quote"><w:name w:val="Quote"/><w:pPr><w:ind w:left="480" w:right="480"/></w:pPr><w:rPr><w:i/><w:color w:val="475569"/></w:rPr></w:style><w:style w:type="paragraph" w:styleId="Caption"><w:name w:val="Caption"/><w:pPr><w:jc w:val="center"/></w:pPr><w:rPr><w:i/><w:color w:val="64748B"/></w:rPr></w:style><w:style w:type="paragraph" w:styleId="CalloutTitle"><w:name w:val="Callout Title"/><w:pPr><w:shd w:fill="EAF3FF"/></w:pPr></w:style><w:style w:type="paragraph" w:styleId="CalloutText"><w:name w:val="Callout Text"/><w:pPr><w:ind w:left="240"/><w:shd w:fill="F4F8FF"/></w:pPr></w:style><w:style w:type="paragraph" w:styleId="FormulaFallback"><w:name w:val="Formula Fallback"/><w:rPr><w:i/><w:color w:val="7C3AED"/></w:rPr></w:style><w:style w:type="paragraph" w:styleId="Code"><w:name w:val="Code"/><w:pPr><w:shd w:fill="F1F5F9"/></w:pPr><w:rPr><w:rFonts w:ascii="Consolas" w:eastAsia="Microsoft YaHei" w:hAnsi="Consolas"/></w:rPr></w:style><w:style w:type="table" w:styleId="TableGrid"><w:name w:val="Table Grid"/><w:tblPr><w:tblBorders><w:top w:val="single" w:sz="4" w:color="B8C2D1"/><w:left w:val="single" w:sz="4" w:color="B8C2D1"/><w:bottom w:val="single" w:sz="4" w:color="B8C2D1"/><w:right w:val="single" w:sz="4" w:color="B8C2D1"/><w:insideH w:val="single" w:sz="4" w:color="B8C2D1"/><w:insideV w:val="single" w:sz="4" w:color="B8C2D1"/></w:tblBorders></w:tblPr></w:style></w:styles>'
 
@@ -707,7 +723,7 @@ function contentTypes(images: readonly ImagePart[], hasFooter: boolean, hasHeade
 }
 
 function wordRelationships(
-  images: readonly ImagePart[],
+  { images, hyperlinks }: BuildContext,
   footerRelId: string | null,
   headerRelId: string | null = null,
 ): string {
@@ -719,6 +735,8 @@ function wordRelationships(
     : ''
   return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering" Target="numbering.xml"/>${headerRel}${footerRel}${
     images.map((image) => `<Relationship Id="${image.relationshipId}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="${image.path}"/>`).join('')
+  }${
+    [...hyperlinks].map(([href, id]) => `<Relationship Id="${id}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" TargetMode="External" Target="${xml(href)}"/>`).join('')
   }</Relationships>`
 }
 
@@ -781,6 +799,7 @@ export function buildFlowDocxPartsFromPlan(
     assetImages: new Map(),
     nextRelationshipId: 3,
     nextDrawingId: 1,
+    hyperlinks: new Map(),
     numberedLists: [],
     chartImages: options.chartImages ?? new Map(),
     resolveAsset: options.resolveAsset ?? (() => undefined),
@@ -805,7 +824,7 @@ export function buildFlowDocxPartsFromPlan(
     'word/document.xml': strToU8(documentXml),
     'word/styles.xml': strToU8(STYLES),
     'word/numbering.xml': strToU8(numberingXml(context)),
-    'word/_rels/document.xml.rels': strToU8(wordRelationships(context.images, null)),
+    'word/_rels/document.xml.rels': strToU8(wordRelationships(context, null)),
     'docProps/core.xml': strToU8(core),
     'docProps/app.xml': strToU8(app),
   }
@@ -831,6 +850,7 @@ export function buildFlowDocxFromProjection(
     assetImages: new Map(),
     nextRelationshipId: 3,
     nextDrawingId: 1,
+    hyperlinks: new Map(),
     numberedLists: [],
     chartImages: options.chartImages ?? new Map(),
     resolveAsset: options.resolveAsset ?? (() => undefined),
@@ -965,7 +985,7 @@ export function buildFlowDocxFromProjection(
     'word/document.xml': strToU8(documentXml),
     'word/styles.xml': strToU8(STYLES),
     'word/numbering.xml': strToU8(numberingXml(context)),
-    'word/_rels/document.xml.rels': strToU8(wordRelationships(context.images, footerRelId, headerRelId)),
+    'word/_rels/document.xml.rels': strToU8(wordRelationships(context, footerRelId, headerRelId)),
     'docProps/core.xml': strToU8(core),
     'docProps/app.xml': strToU8(app),
   }
@@ -978,7 +998,7 @@ export function buildFlowDocxFromProjection(
   }
   if (footerXmlContent !== null) {
     files['word/footer1.xml'] = strToU8(footerXmlContent)
-    files['word/_rels/footer1.xml.rels'] = strToU8(wordRelationships(context.images, null, null))
+    files['word/_rels/footer1.xml.rels'] = strToU8(wordRelationships(context, null, null))
   }
 
   for (const image of allImages) files[`word/${image.path}`] = image.bytes

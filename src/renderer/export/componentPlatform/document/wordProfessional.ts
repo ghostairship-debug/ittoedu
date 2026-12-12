@@ -2,7 +2,7 @@ import { strToU8, zipSync } from 'fflate'
 import { layoutTable } from '../../../../components/table/render'
 import { chartOutputAdapter } from '../../../../components/chart/output'
 import type { ChartData } from '../../../../components/chart/data'
-import { toNativeTableData, tableLayoutCellContent, type TableData } from '../../../../components/table/data'
+import { toNativeTableData, tableCellContent, tableLayoutCellContent, type TableData } from '../../../../components/table/data'
 import type { FlowTextContent } from '../../../../shared/document/content'
 import type { NativeTableEffectiveCellStyle } from '../../../../shared/nativeTableLayout'
 import type { ShapeData } from '../../../../components/shape/data'
@@ -21,11 +21,13 @@ export function wordTable(data: TableData, width: number, paragraph: (content: F
   onDifference: (message: string) => void = () => {}): string {
   const layout = layoutTable(data, { width })
   const native = toNativeTableData(data)
+  const owners = new Map(layout.cells.map(cell => [cell.rowIndex * data.columns.length + cell.columnIndex, cell]))
+  const bodyCells = new Map(data.rows.flatMap(row => row.cells.map(cell => [cell.id, cell] as const)))
   const rows = native.rows.map((row, ri) => {
     const cells = data.columns.map((column, ci) => {
       const span = tableCellSpan(native, row.id, column.id)
       if (span.columnOffset > 0) return ''
-      const owner = layout.cells.find(cell => cell.rowIndex === ri - span.rowOffset && cell.columnIndex === ci)!
+      const owner = owners.get((ri - span.rowOffset) * data.columns.length + ci)!
       const style = owner.style
       const fillAlpha = style.fillOpacity * (parseDocumentColor(style.fillColor)?.alpha ?? 1)
       const borderAlpha = style.borderOpacity * (parseDocumentColor(style.borderColor)?.alpha ?? 1)
@@ -35,7 +37,8 @@ export function wordTable(data: TableData, width: number, paragraph: (content: F
         ? `<w:${edge} w:val="nil"/>` : `<w:${edge} w:val="${style.lineStyle === 'solid' ? 'single' : style.lineStyle === 'dashed' ? 'dashed' : 'dotted'}" w:sz="${Math.max(0, Math.round(style.borderWidth * 6))}" w:color="${color(style.borderColor)}"/>`).join('')
       const merge = `${span.columnSpan > 1 ? `<w:gridSpan w:val="${span.columnSpan}"/>` : ''}${span.rowSpan > 1 ? `<w:vMerge w:val="${span.rowOffset ? 'continue' : 'restart'}"/>` : ''}`
       const padding = ['top', 'left', 'bottom', 'right'].map(edge => `<w:${edge} w:w="${pxTwips(style.cellPadding)}" w:type="dxa"/>`).join('')
-      const body = span.covered ? '<w:p/>' : paragraph(tableLayoutCellContent(data, owner), style)
+      const cell = bodyCells.get(owner.id)
+      const body = span.covered ? '<w:p/>' : paragraph(cell ? tableCellContent(cell) : tableLayoutCellContent(data, owner), style)
       return `<w:tc><w:tcPr><w:tcW w:w="${pxTwips(owner.width)}" w:type="dxa"/>${merge}${fillAlpha === 0 ? '<w:shd w:val="nil"/>' : `<w:shd w:fill="${color(style.fillColor)}"/>`}<w:tcBorders>${borders}</w:tcBorders><w:tcMar>${padding}</w:tcMar><w:vAlign w:val="${style.verticalAlign === 'middle' ? 'center' : style.verticalAlign}"/></w:tcPr>${body}</w:tc>`
     }).join('')
     return `<w:tr><w:trPr>${ri < native.headerRowCount ? '<w:tblHeader/>' : ''}<w:trHeight w:val="${pxTwips(layout.rows[ri]!.height)}" w:hRule="atLeast"/></w:trPr>${cells}</w:tr>`

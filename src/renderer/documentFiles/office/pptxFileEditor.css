@@ -12,15 +12,15 @@
 .pptx-editor__tools>span:not(.pptx-editor__divider){font-size:11px;color:var(--muted,#687180);padding:0 4px}
 .pptx-editor__tools select[aria-label="字体"]{max-width:135px}.pptx-editor__tools select[aria-label="字号"]{width:65px}
 .pptx-editor__format-b{font-weight:700!important}.pptx-editor__format-i{font-style:italic!important}.pptx-editor__format-u{text-decoration:underline}
-.pptx-editor button[aria-pressed="true"]{background:#e8efff;border-color:#557ad8;color:#1f489e}
-.pptx-editor button[aria-pressed="mixed"]{background:repeating-linear-gradient(135deg,#edf1f7,#edf1f7 4px,#fff 4px,#fff 8px)}
+.pptx-editor button[aria-pressed="true"]{background:var(--accent-soft);border-color:var(--accent);color:var(--green-deep)}
+.pptx-editor button[aria-pressed="mixed"]{background:repeating-linear-gradient(135deg,var(--surface-muted),var(--surface-muted) 4px,var(--panel-bg) 4px,var(--panel-bg) 8px)}
 .pptx-editor__color{display:flex;align-items:center;gap:4px;font-size:11px;white-space:nowrap}.pptx-editor__color input{padding:1px;width:27px;height:26px;border:1px solid var(--border,#ddd);border-radius:4px;background:transparent;cursor:pointer}
 .pptx-editor__dimension{display:flex;align-items:center;gap:4px;font-size:11px;white-space:nowrap}.pptx-editor__dimension input{width:66px;padding:4px;border:1px solid var(--border,#ddd);border-radius:4px;background:var(--panel,#fff);color:inherit;font:inherit}
 .pptx-editor__body{display:flex;flex:1;min-height:0;overflow:hidden}
 .pptx-editor__pages{width:172px;flex:none;display:flex;flex-direction:column;padding:8px;background:var(--panel,#fff);border-right:1px solid var(--border,#ddd)}
 .pptx-editor__pages ol{list-style:none;padding:0;margin:8px 0;overflow:auto;flex:1}.pptx-editor__pages li{margin:0 0 9px}
 .pptx-editor__pages li button{display:flex;align-items:flex-start;gap:8px;width:100%;min-height:82px;text-align:left;line-height:1.6;padding:10px;background:var(--bg,#f7f8fa)}
-.pptx-editor__pages li button.is-active{border-color:#4d76e5;box-shadow:0 0 0 1px #4d76e5;background:#edf3ff;color:#172b56}
+.pptx-editor__pages li button.is-active{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent);background:var(--accent-soft);color:var(--text-primary)}
 .pptx-editor__page-number{font-size:11px;opacity:.7}.pptx-editor__page-actions{display:flex;gap:4px;justify-content:center}
 /* The SDK retains an unscaled inner box after fitting the slide. Keep it from becoming a scroll target when text gains focus. */
 .pptx-editor__viewport{position:relative;display:flex;align-items:center;justify-content:center;flex:1;min-width:0;overflow:clip;padding:24px;box-sizing:border-box}
@@ -32,5 +32,5 @@
 .pptx-editor__context-menu{position:absolute;z-index:30;display:flex;flex-direction:column;width:182px;padding:4px;background:var(--panel,#fff);border:1px solid var(--border,#ddd);border-radius:7px;box-shadow:0 6px 24px #0003}
 .pptx-editor__context-menu button{text-align:left;border:0;background:transparent;min-height:31px}
 .pptx-editor__footer{display:flex;align-items:center;gap:16px;padding:5px 12px;font-size:11px;color:var(--muted,#687180);background:var(--panel,#fff);border-top:1px solid var(--border,#ddd)}
-.pptx-editor__footer button{margin-left:auto}.pptx-editor__notice{padding:8px 12px;background:#fff4d8;color:#664d03;font-size:12px}
+.pptx-editor__footer button{margin-left:auto}.pptx-editor__notice{padding:8px 12px;background:var(--apricot-soft);color:var(--apricot);font-size:12px}
 @media(max-width:850px){.pptx-editor__pages{width:124px}.pptx-editor__toolbar strong{max-width:120px}.pptx-editor__footer span:nth-child(2){display:none}.pptx-editor__objects{flex-basis:170px}.pptx-editor__tools{gap:4px}.pptx-editor__viewport{padding:16px}}

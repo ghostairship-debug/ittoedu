@@ -1,3 +1,4 @@
+import { OfficeRibbon } from './OfficeRibbon'
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import type { OfficeEditContent } from '../../../shared/workbench/officeFiles'
 import type { OfficeDocumentSnapshot } from '../../../shared/workbench/officeDocument'
@@ -22,6 +23,7 @@ type Edit = Extract<OfficeEditContent, { format: 'xlsx' }>['edits'][number]
 export const XlsxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorProps>(function XlsxFileEditor({
   snapshot, name, active = true, onEdit, onUndo, onRedo, onDirtyChange, onFocusChange, autoSave, onAutoSaveChange, onSave, onSaveAs,
 }, ref) {
+  const [toolsOpen, setToolsOpen] = useState(true)
   const drafts = useRef(new Map<string, { sheet: string; cell: string; text: string }>())
   const columnDrafts = useRef(new Map<string, { type: 'columnWidth'; sheet: string; column: number; width: number }>())
   const baseline = useRef<OfficeDocumentSnapshot | null>(null), latest = useRef(snapshot); latest.current = snapshot
@@ -173,7 +175,13 @@ export const XlsxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
     if (dirty) { setError('请先按 Enter 确认当前输入，再插入快速公式。'); return }
     try {
       const edit = quickFormula(sheet, cells, selectedBounds, operation)
-      if (await commit([edit])) jump(edit.cell)
+      if (await commit([edit])) {
+        jump(edit.cell)
+        // Disabling the formula picker while saving releases focus in Chromium.
+        requestAnimationFrame(() => {
+          if (document.activeElement === document.body) grid.current?.viewport()?.querySelector<HTMLInputElement>(`[data-cell="${edit.cell}"]`)?.focus({ preventScroll: true })
+        })
+      }
     } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)) }
   }
   function keydown(event: KeyboardEvent<HTMLElement>) {
@@ -385,7 +393,7 @@ export const XlsxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
   }
 
   return <section className="office-leaf-editor office-sheet-editor" aria-label={`${name} Excel 编辑器`} aria-busy={busy} hidden={!active} onKeyDown={keydown}>
-    <header className="office-leaf-toolbar"><strong title={name}>{name}</strong><span role="status" className="office-leaf-status">{busy ? '正在处理…' : hasUnsavedChanges ? '有未保存修改' : '已保存'}</span>
+    <OfficeRibbon expanded={toolsOpen} onToggle={() => setToolsOpen(value => !value)} header={<><strong title={name}>{name}</strong><span role="status" className="office-leaf-status">{busy ? '正在处理…' : hasUnsavedChanges ? '有未保存修改' : '已保存'}</span>
       <span className="file-save-pair">
         <button type="button" disabled={busy || !hasUnsavedChanges} onClick={() => void (onSave ?? commit)()}>保存</button>
         {onSaveAs && <button type="button" disabled={busy} onClick={() => void onSaveAs()}>另存为</button>}
@@ -400,7 +408,7 @@ export const XlsxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
       </select>
       <button type="button" disabled={!sheet} aria-expanded={panel === 'summary'} onClick={() => setPanel(panel === 'summary' ? null : 'summary')}>交叉汇总</button>
       <button type="button" disabled={!sheet} aria-expanded={panel === 'charts'} onClick={() => setPanel(panel === 'charts' ? null : 'charts')}>工作表图表{chartSheet?.charts?.length ? ` (${chartSheet.charts.length})` : ''}</button>
-    </header>
+    </>}>
     <div className="office-xlsx-commandbar" role="toolbar" aria-label="单元格与范围操作">
       <span className="office-xlsx-command-target" title={actionRanges.join('；')}>{rangeLabel}</span>
       <button type="button" disabled={singleRangeDisabled} onClick={() => void fill('down')} title="Ctrl+D">向下填充</button>
@@ -426,6 +434,7 @@ export const XlsxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
       <select aria-label="单元格边框" disabled={busy || !sheet} value="" onChange={event => styleSelection({ border: { preset: event.target.value as 'all' | 'outside' | 'none', color: borderColor.slice(1), line: borderLine } })}><option value="">边框</option><option value="all">所有框线</option><option value="outside">外侧框线</option><option value="none">无框线</option></select>
       <button type="button" disabled={singleRangeDisabled} onClick={() => void rangeCommand('mergeCells')}>合并</button><button type="button" disabled={singleRangeDisabled} onClick={() => void rangeCommand('unmergeCells')}>取消合并</button>
     </div>
+    <div className="office-ribbon__groups">
     <details className="office-xlsx-layout-tools"><summary>行列、排序与筛选</summary><div className="office-xlsx-commandbar">
       <label>行高（磅）<input aria-label="行高" type="number" min="0" max="409" step="0.5" value={rowHeightInput} onChange={event => setRowHeightInput(event.target.value)} /></label><button type="button" disabled={singleRangeDisabled} onClick={() => layoutCommand('rowHeight')}>设置行高</button>
       <label>列宽<input aria-label="列宽" type="number" min="0" max="255" step="0.5" value={columnWidthInput} onChange={event => setColumnWidthInput(event.target.value)} /></label><button type="button" disabled={singleRangeDisabled} onClick={() => layoutCommand('columnWidth')}>设置列宽</button>
@@ -452,9 +461,11 @@ export const XlsxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
       </div>
       {(selectedValidation || selectedCondition) && <p className="office-xlsx-rule-summary">{selectedValidation && `数据验证 ${selectedValidation.ranges.join('、')}：${selectedValidation.message} `}{selectedCondition && `条件格式 ${selectedCondition.ranges.join('、')}：${selectedCondition.message}`}</p>}
     </details>
+    </div>
+    </OfficeRibbon>
     {sheetAction && <form className="office-leaf-toolbar" onSubmit={event => { event.preventDefault(); void applySheetAction() }}><label>工作表名称 <input autoFocus aria-label="工作表名称" value={sheetInput} onChange={event => setSheetInput(event.target.value)} /></label><button type="submit" disabled={singleRangeDisabled}>确定</button><button type="button" onClick={() => setSheetAction(null)}>取消</button></form>}
     {find && sheet && <XlsxFindBar sheet={sheet} sheets={sheets} disabled={busy || dirty} commit={commit} scope={find.scope} showReplace={find.replace}
-      onClose={() => setFind(null)} onJump={match => showCell(match.sheet, match.cell)} />}
+      onReplaceChange={replace => setFind({ ...find, replace })} onClose={() => setFind(null)} onJump={match => showCell(match.sheet, match.cell)} />}
     <div className="office-sheet-formula"><input aria-label="转到单元格" value={addressInput} onChange={event => setAddressInput(event.target.value)} onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); jump(addressInput) } }} /><span aria-hidden="true">fx</span>
       <input aria-label="单元格内容或公式" disabled={busy || !sheet} readOnly={selectedSubordinate || multipleRanges} aria-invalid={selectedFeedback?.state === 'invalid' || undefined} title={multipleRanges ? '多区域仅批量设置格式；请先恢复单区再编辑内容。' : selectedSubordinate ? `合并单元格，请编辑 ${cellName(selectedMerge!.first)}` : selectedFeedback?.message} value={editorText(selectedCell)} onChange={event => setDraft(selectedCell, event.target.value)} onCompositionStart={() => { composing.current = true }} onCompositionEnd={() => { composing.current = false }} onKeyDown={event => { if (event.key === 'Enter' && !event.nativeEvent.isComposing) { event.preventDefault(); void commit() } }} />
       {listChoices && <select aria-label="当前单元格列表选项" value="" disabled={singleRangeDisabled || selectedSubordinate} onChange={event => { if (sheet && requireSingleArea('修改列表值') && event.target.value !== '') void commit([{ sheet: sheet.name, cell: selectedCell, value: event.target.value === '-1' ? null : listChoices[Number(event.target.value)] }]) }}><option value="">选择列表值…</option>{selectedValidation?.rule?.allowBlank !== false && <option value="-1">留空</option>}{listChoices.map((value, index) => <option key={index} value={index}>{value}</option>)}</select>}

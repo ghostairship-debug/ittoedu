@@ -92,17 +92,13 @@ function valueOf(container: Element | undefined, name: string): string | undefin
   const node = container && children(container, NS.word, name)[0]
   return node ? node.getAttributeNS(NS.word, 'val') ?? 'true' : undefined
 }
-function paragraphStyle(pkg: OfficePackage, paragraph: Element, defaultStyle?: string): DocxParagraphStyle {
-  const pPr = children(paragraph, NS.word, 'pPr')[0], runs = descendants(paragraph, NS.word, 'r')
-  const style: DocxParagraphStyle = readDocxParagraphFormatting(pkg, paragraph)
+function paragraphStyle(pkg: OfficePackage, paragraph: Element, runStyles: DocxTextStyle[], defaultStyle?: string): DocxParagraphStyle {
+  const pPr = children(paragraph, NS.word, 'pPr')[0]
+  const style: DocxParagraphStyle = readDocxParagraphFormatting(pkg, paragraph, runStyles)
   const heading = valueOf(pPr, 'pStyle'), alignment = valueOf(pPr, 'jc')
   if (heading && heading === defaultStyle) style.heading = 'Normal'
   else if (heading && ['Normal', 'Title', 'Heading1', 'Heading2', 'Heading3'].includes(heading)) style.heading = heading as DocxParagraphStyle['heading']
   if (alignment && ['left', 'center', 'right', 'both'].includes(alignment)) style.alignment = alignment as DocxParagraphStyle['alignment']
-  for (const [name, key] of [['b', 'bold'], ['i', 'italic'], ['u', 'underline']] as const) {
-    const values = runs.map(run => valueOf(children(run, NS.word, 'rPr')[0], name)).filter(value => value !== undefined)
-    if (values.length && values.length === runs.length && values.every(value => !['0', 'false', 'off', 'none'].includes(value!))) style[key] = true
-  }
   return style
 }
 function applyParagraphStyle(pkg: OfficePackage, paragraph: Element, style: DocxParagraphStyle) {
@@ -336,18 +332,20 @@ function formatRange(paragraph: Element, from: number, to: number, style: DocxTe
 }
 
 function inspectBody(body: Element, paragraphs: Element[], tables: Element[]): DocxBodyBlock[] {
-  const indexes = (node: Element) => descendants(node, NS.word, 'p').map(paragraph => paragraphs.indexOf(paragraph))
+  const paragraphIndex = new Map(paragraphs.map((paragraph, index) => [paragraph, index]))
+  const tableIndex = new Map(tables.map((table, index) => [table, index]))
+  const indexes = (node: Element) => descendants(node, NS.word, 'p').map(paragraph => paragraphIndex.get(paragraph)!)
   return Array.from(body.childNodes).flatMap((node): DocxBodyBlock[] => {
     if (node.nodeType !== 1) return []
     const element = node as Element
     if (element.namespaceURI === NS.word && element.localName === 'sectPr') return []
-    if (element.namespaceURI === NS.word && element.localName === 'p' && !descendants(element, NS.word, 'p').length) return [{ type: 'paragraph', index: paragraphs.indexOf(element) }]
+    if (element.namespaceURI === NS.word && element.localName === 'p' && !descendants(element, NS.word, 'p').length) return [{ type: 'paragraph', index: paragraphIndex.get(element)! }]
     if (element.namespaceURI === NS.word && element.localName === 'tbl') {
       const rows = children(element, NS.word, 'tr').map(row => children(row, NS.word, 'tc').map(indexes))
-      const layout = readDocxTableLayout(element), simple = layout.simple && !descendants(element, NS.word, 'tbl').length && rows.flat(2).length === indexes(element).length
-      return [{ type: 'table', index: tables.indexOf(element), rows, paragraphs: indexes(element), simple, cellProperties: layout.properties, columnSizing: readDocxTableColumnSizing(element) }]
+      const members = indexes(element), layout = readDocxTableLayout(element), simple = layout.simple && !descendants(element, NS.word, 'tbl').length && rows.flat(2).length === members.length
+      return [{ type: 'table', index: tableIndex.get(element)!, rows, paragraphs: members, simple, cellProperties: layout.properties, columnSizing: readDocxTableColumnSizing(element) }]
     }
-    return [{ type: 'container', paragraphs: element.namespaceURI === NS.word && element.localName === 'p' ? [paragraphs.indexOf(element), ...indexes(element)] : indexes(element), notice: '复杂原件结构保留；可在下方修改受支持的文字。' }]
+    return [{ type: 'container', paragraphs: element.namespaceURI === NS.word && element.localName === 'p' ? [paragraphIndex.get(element)!, ...indexes(element)] : indexes(element), notice: '复杂原件结构保留；可在下方修改受支持的文字。' }]
   })
 }
 
@@ -442,8 +440,12 @@ export function inspectDocx(pkg: OfficePackage): Extract<OfficeContentInspection
     format: 'docx', outline: readDocxOutline(pkg, paragraphs),
     paragraphs: paragraphs.map((paragraph, index) => {
       const notice = editNotice(paragraph)
-      return { index, text: textOf(paragraph, NS.word), style: paragraphStyle(pkg, paragraph, defaultStyle), editable: !notice, structureEditable: structureEditable(paragraph), paginationSafe: pagination.get(paragraph) === true, ...(images.has(paragraph) ? { images: images.get(paragraph) } : {}),
-        runs: descendants(paragraph, NS.word, 'r').map(run => ({ text: textOf(run, NS.word), style: runStyle(run), ...(readDocxHyperlink(pkg, run) ? { hyperlink: readDocxHyperlink(pkg, run) } : {}) })), ...(notice ? { notice } : {}) }
+      const runs = descendants(paragraph, NS.word, 'r').map(run => {
+        const hyperlink = readDocxHyperlink(pkg, run)
+        return { text: textOf(run, NS.word), style: runStyle(run), ...(hyperlink ? { hyperlink } : {}) }
+      })
+      return { index, text: textOf(paragraph, NS.word), style: paragraphStyle(pkg, paragraph, runs.map(run => run.style), defaultStyle), editable: !notice, structureEditable: structureEditable(paragraph), paginationSafe: pagination.get(paragraph) === true, ...(images.has(paragraph) ? { images: images.get(paragraph) } : {}),
+        runs, ...(notice ? { notice } : {}) }
     }),
     tables: tables.map(table => children(table, NS.word, 'tr').map(row => children(row, NS.word, 'tc').map(cell => textOf(cell, NS.word)))),
     body: inspectBody(body, paragraphs, tables), sections: readDocxSections(body).map((section, index) => ({ ...section, ...furniture[index] })),

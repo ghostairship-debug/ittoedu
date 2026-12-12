@@ -122,6 +122,7 @@ describe('worksheet-native analysis and editing', () => {
     const hits = findCells([sheet], query, ['A1:A2', 'A3:A5'])
     expect(hits.map(hit => hit.cell)).toEqual(['A1', 'A2', 'A3'])
     const changes = replaceTextCells(hits, query, '=1+$&')
+    expect(() => replaceTextCells(hits, { ...query, text: 'a', exact: false }, 'x'.repeat(20000))).toThrow('32,767')
     expect(changes).toEqual([{ sheet: name, cell: 'A1', value: '=1+$&' }, { sheet: name, cell: 'A2', value: '=1+$&' }])
     const formulas = findCells([sheet], { ...query, formulas: true, exact: false })
     expect(formulas).toHaveLength(1)

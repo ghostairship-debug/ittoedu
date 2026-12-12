@@ -7,7 +7,8 @@ import { FrozenDocumentExportService } from './workbench/delivery/FrozenDocument
 import { builtComponentDeliverySchema, frozenDeliveryBuildSchema, frozenDeliveryCancelSchema } from '../shared/workbench/frozenDelivery'
 import { ImageResultsDesktopService } from './workbench/images/ImageResultsDesktopService'
 import { HtmlImportDesktopService } from './workbench/htmlImport/HtmlImportDesktopService'
-import { importFlowDocument } from './workbench/office/flowDocumentImport'
+import { importFlowDocumentOffThread as importFlowDocument } from './workbench/office/officeContentWorker'
+import { importWordDraft } from './workbench/office/importWordDraft'
 import { flowImportRequestSchema } from '../shared/workbench/flowImportDesktop'
 import { promises as fs } from 'node:fs'
 import { closeDocumentWithDialog } from './workbench/documentCloseDialog'
@@ -186,7 +187,7 @@ const htmlSchema = z
 
 const binaryExportSchema = z.object({
   suggestedName: z.string().trim().min(1),
-  extension: z.enum(['pptx', 'json', 'docx', 'h5component']),
+  extension: z.enum(['pptx', 'json', 'docx', 'h5component', 'webm', 'zip', 'png']),
   bytes: bytesSchema,
   projectPath: projectPathSchema.optional(),
 }).strict()
@@ -631,6 +632,7 @@ export function registerIpcHandlers(context: IpcContext): void {
     code: 'FLOW_IMPORT_FAILED', title: '文档导入未完成', message: '正文未能导入，原文件仍保留。', suggestion: '请核对文件格式，并查看诊断报告。',
   }, async (event, args) => {
     const input = flowImportRequestSchema.parse(requireSingleArgument(args))
+    if (input.wordDraft) return importWordDraft(documents, input.wordDraft, assertAuthorizedWorkspacePath)
     let filename: string
     if (input.sourceEntryId) {
       if (!input.directory) throw new Error('导入来源缺少授权的工作空间')
@@ -652,7 +654,7 @@ export function registerIpcHandlers(context: IpcContext): void {
       event.sender.once('destroyed', destroyed)
       try {
         const bytes = await convertLegacyOffice(filename, 'doc', path.join(app.getPath('temp'), 'guoling-doc-import'), wordLayoutRuntime(), controller.signal)
-        const result = await importFlowDocument(filename.slice(0, -4) + '.docx', bytes)
+        const result = await importFlowDocument(filename.slice(0, -4) + '.docx', bytes, controller.signal)
         controller.signal.throwIfAborted()
         result.name = path.basename(filename)
         result.issues.unshift('已将旧版 DOC 的副本转换为可编辑正文。请检查分页、图表与复杂版式，原件已保留。')
@@ -1205,7 +1207,7 @@ export function registerIpcHandlers(context: IpcContext): void {
     {
       code: 'BINARY_EXPORT_FAILED',
       title: '文件导出失败',
-      message: '无法写出演示文稿。',
+      message: '无法写出所选文件。',
       suggestion: '请改存到有足够空间且可写的位置。',
     },
     async (_event, args) => {

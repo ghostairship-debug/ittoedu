@@ -9,7 +9,10 @@ import { OfficeDraftMergeConflict } from './officeDraftMergeError'
 import type { OfficeCandidateContent } from '../../../shared/workbench/officeCandidate'
 import type { OfficeCardTarget } from '../../../shared/workbench/fileContext'
 
+import type { FlowImportResult } from '../../../shared/workbench/flowImportDesktop'
+
 export type OfficeContentWorkerRequest =
+  | { type: 'importFlow'; filename: string; bytes: Uint8Array }
   | { type: 'apply'; bytes?: Uint8Array; request: OfficeContentRequest }
   | { type: 'applyObject'; bytes: Uint8Array; request: OfficeObjectEdit }
   | { type: 'inspectObject'; bytes: Uint8Array; request: OfficeObjectSourceTarget }
@@ -21,7 +24,7 @@ export interface OfficeContentWorkerError {
   mergeConflict?: { location: string; reason: string }
 }
 export type OfficeContentWorkerReply =
-  | { ok: true; result: OfficeContentResult | OfficeContentInspection | OfficeObjectSourceInspection }
+  | { ok: true; result: OfficeContentResult | OfficeContentInspection | OfficeObjectSourceInspection | FlowImportResult }
   | { ok: false; error: OfficeContentWorkerError }
 
 function createWorker(): Worker {
@@ -75,6 +78,9 @@ function run<T>(request: OfficeContentWorkerRequest, signal?: AbortSignal): Prom
   })
 }
 
+export function importFlowDocumentOffThread(filename: string, bytes: Uint8Array, signal?: AbortSignal) {
+  return run<FlowImportResult>({ type: 'importFlow', filename, bytes }, signal)
+}
 export function applyOfficeContentOffThread(bytes: Uint8Array | undefined, request: OfficeContentRequest, signal?: AbortSignal): Promise<OfficeContentResult> {
   return run<OfficeContentResult>({ type: 'apply', ...(bytes ? { bytes } : {}), request }, signal)
 }

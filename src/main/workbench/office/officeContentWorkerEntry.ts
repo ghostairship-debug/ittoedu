@@ -20,7 +20,8 @@ port.once('message', (request: OfficeContentWorkerRequest) => {
     try {
       // Each operation remains isolated, but it need not load every editor and
       // merge/compiler path before a simple inspection can return.
-      const result = request.type === 'apply' ? await (require('./OfficeContentService') as typeof import('./OfficeContentService')).applyOfficeContent(request.bytes, request.request)
+      const result = request.type === 'importFlow' ? await (require('./flowDocumentImport') as typeof import('./flowDocumentImport')).importFlowDocument(request.filename, request.bytes)
+        : request.type === 'apply' ? await (require('./OfficeContentService') as typeof import('./OfficeContentService')).applyOfficeContent(request.bytes, request.request)
         : request.type === 'applyObject' ? await (require('./officeObjectCompiler') as typeof import('./officeObjectCompiler')).applyOfficeObjectEdit(request.bytes, request.request)
         : request.type === 'inspectObject' ? (require('./officeObjectCompiler') as typeof import('./officeObjectCompiler')).inspectOfficeObjectSource(request.bytes, request.request)
         : request.type === 'merge' ? await (require('./officeDraftMerge') as typeof import('./officeDraftMerge')).mergeOfficeContent(request.base, request.proposed, request.latest, request.objectEdit)

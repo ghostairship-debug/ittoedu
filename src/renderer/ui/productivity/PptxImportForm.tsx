@@ -80,7 +80,7 @@ export function PptxImportForm({ getContext, onCommit, onClose }: ProductivityDi
     finally { setBusy(false); setCommitting(false) }
   }
   return <div>
-    <p>导入为新的可编辑演示页面。支持文字与上下标、基础形状与线条、普通分组、内嵌 PNG / JPEG、图片颜色替换透明和合并表格；母版与版式装饰保持共享，修改会应用到对应页面。无法转换的对象和简化的效果会在下方列出，确认后仅导入可用内容。普通 PPTX 无需 Office；旧 PPT 由本机 PowerPoint 或 LibreOffice 转成临时副本，原文件不会被修改。</p>
+    <p>导入为新的可编辑演示页面。支持文字与上下标、基础形状与线条、嵌套分组、跨页跳转、文字网页链接、内嵌 PNG / JPEG / GIF / WebP 及图片背景、图片颜色替换透明和合并表格；母版与版式装饰保持共享，修改会应用到对应页面。无法转换的对象和简化的效果会在下方列出，确认后仅导入可用内容。普通 PPTX 无需 Office；旧 PPT 由本机 PowerPoint 或 LibreOffice 转成临时副本，原文件不会被修改。</p>
     <label>选择 PPTX <input type="file" accept=".pptx" aria-label="选择 PPTX" disabled={busy} onChange={e => { const file = e.target.files?.[0]; if (file) void read(file); e.target.value = '' }} /></label>
     <button type="button" disabled={busy} onClick={() => void readLegacy()}>导入旧版 PPT</button>
     {busy && !committing && <button type="button" disabled={cancelling} onClick={() => void cancel()}>{cancelling ? '正在取消读取…' : '取消读取'}</button>}

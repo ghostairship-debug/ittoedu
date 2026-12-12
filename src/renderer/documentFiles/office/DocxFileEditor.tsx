@@ -1,3 +1,4 @@
+import { OfficeRibbon } from './OfficeRibbon'
 import { forwardRef, useContext, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { TextSelection, type EditorState } from 'prosemirror-state'
 import { toggleMark } from 'prosemirror-commands'
@@ -11,7 +12,9 @@ import { wordEditorSchema, wordFormatting, wordParagraphs, wordSelectedParagraph
 import { QuickBarButton, QuickBarPopoverButton } from '../../editing/quickbar/SelectionQuickBar'
 import { OfficeSelectionHost, OfficeSelectionTools, type OfficeSelection } from './OfficeSelectionTools'
 import { WordParagraphControls, WordTextControls } from './WordFormattingControls'
-import { wordFindMatches } from './wordFindReplace'
+import { wordFindMatches, wordSearchHighlights } from './wordFindReplace'
+import { wordCharacters, wordStatistics } from './wordStatistics'
+import './wordSearch.css'
 import { wordTableContext } from './wordTableContext'
 import { WordStructureControls } from './WordStructureControls'
 import type { DocxAdvancedEdit, DocxSectionStory } from '../../../shared/workbench/docxAdvancedEditing'
@@ -44,6 +47,7 @@ const wordInlineFormats = [
 export const DocxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorProps>(function DocxFileEditor({
   snapshot, name, active = true, onEdit, onUndo, onRedo, onDirtyChange, onFocusChange, autoSave, onAutoSaveChange, onSave, onSaveAs,
 }, ref) {
+  const [toolsOpen, setToolsOpen] = useState(true)
   const host = useRef<HTMLDivElement>(null), kernel = useRef<ReturnType<typeof createWordEditor> | null>(null)
   const officeHost = useContext(OfficeSelectionHost)
   const viewport = useRef<HTMLDivElement>(null), editVersion = useRef(0)
@@ -67,6 +71,7 @@ export const DocxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
   const paginationPreferences = useRef({ enabled: pageGuides, active }); paginationPreferences.current = { enabled: pageGuides, active }
   const selectedImage = imageSelection?.focus.image ?? null
   const [findOpen, setFindOpen] = useState(false), [findText, setFindText] = useState(''), [replacement, setReplacement] = useState(''), [matchCase, setMatchCase] = useState(false)
+  const [wholeWord, setWholeWord] = useState(false)
   const findInput = useRef<HTMLInputElement>(null)
   const dirty = pending.current.length > 0 || storyDrafts.current.size > 0 || domInputPending.current || composing.current
   const changedOutside = dirty && JSON.stringify(snapshot.binding) !== JSON.stringify((baseline.current ?? source.current).binding)
@@ -137,6 +142,10 @@ export const DocxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
     selectionChanged(kernel.current.view.state)
     return () => { saveFocus.current?.(false); saveFocus.current = null; kernel.current?.destroy(); kernel.current = null }
   }, [])
+  useLayoutEffect(() => {
+    kernel.current?.view.setProps({ decorations: findOpen && findText
+      ? state => wordSearchHighlights(state, findText, matchCase, wholeWord) : undefined })
+  }, [findOpen, findText, matchCase, wholeWord])
   useEffect(() => { const current = kernel.current; current?.cancelTableResize(); if (current) clearWordImageSelection(current.view) }, [JSON.stringify(snapshot.binding)])
   useEffect(() => {
     if (pending.current.length || storyDrafts.current.size || domInputPending.current || composing.current || kernel.current?.view.composing || inFlight.current || commandLock.current || snapshot.inspection.format !== 'docx') return
@@ -270,7 +279,7 @@ export const DocxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
   function findNext(backwards = false) {
     const view = kernel.current?.view
     if (!view) return
-    const matches = wordFindMatches(view.state, findText, matchCase)
+    const matches = wordFindMatches(view.state, findText, matchCase, wholeWord)
     const match = backwards ? [...matches].reverse().find(item => item.to <= view.state.selection.from) ?? matches.at(-1)
       : matches.find(item => item.from >= view.state.selection.to && (view.state.selection.empty || item.to !== view.state.selection.to)) ?? matches[0]
     if (match) { view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, match.from, match.to)).scrollIntoView()); view.focus() }
@@ -278,7 +287,7 @@ export const DocxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
   function replaceFound(all: boolean) {
     const view = kernel.current?.view
     if (!view || !findText || /[\r\n\t]/.test(replacement)) { setError('查找替换支持段内文字；分段内容请在正文中编辑。'); return }
-    const matches = wordFindMatches(view.state, findText, matchCase)
+    const matches = wordFindMatches(view.state, findText, matchCase, wholeWord)
     const selected = all ? matches : matches.filter(item => item.from === view.state.selection.from && item.to === view.state.selection.to)
     if (!selected.length) { findNext(); return }
     const transaction = view.state.tr
@@ -377,28 +386,40 @@ export const DocxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
     if (await commit([{ type: 'insertBreak', index: paragraph.index, offset, kind }])) kernel.current?.focusParagraph(paragraph.index + 1)
   }
   function keydown(event: KeyboardEvent<HTMLElement>) {
-    if (event.defaultPrevented || (!event.ctrlKey && !event.metaKey) || event.altKey || event.nativeEvent.isComposing) return
+    if (event.defaultPrevented || event.nativeEvent.isComposing) return
+    if (findOpen && event.key === 'Escape') {
+      event.preventDefault(); event.stopPropagation(); setFindOpen(false); kernel.current?.view.focus(); return
+    }
+    if (findOpen && event.key === 'F3') {
+      event.preventDefault(); event.stopPropagation(); findNext(event.shiftKey); return
+    }
+    if ((!event.ctrlKey && !event.metaKey) || event.altKey) return
     const key = event.key.toLowerCase()
     if (event.shiftKey && ['c', 'v'].includes(key) && event.target instanceof Node && host.current?.contains(event.target)) {
       event.preventDefault(); event.stopPropagation(); if (key === 'c') copyFormat(); else void applyCopiedFormat(); return
     }
     if (key === 's') { event.preventDefault(); event.stopPropagation(); void (onSave ?? commit)() }
-    if (key === 'f' || key === 'h') { event.preventDefault(); event.stopPropagation(); setFindOpen(true); queueMicrotask(() => findInput.current?.focus()) }
+    if (key === 'f' || key === 'h') {
+      event.preventDefault(); event.stopPropagation()
+      if (selection?.text && selection.text.length <= 4096 && !/[\r\n\t]/.test(selection.text)) setFindText(selection.text)
+      setFindOpen(true); queueMicrotask(() => { findInput.current?.focus(); findInput.current?.select() })
+    }
     if (key === 'z' || key === 'y') { event.preventDefault(); event.stopPropagation(); void history(key === 'y' || event.shiftKey) }
   }
   function measureSelection() {
     const view = kernel.current?.view
-    if (!view || !selection) return null
+    if (!view || !selection || !view.dom.isConnected) return null
     if (imageSelection) return host.current?.querySelector(`[data-word-image-index="${imageSelection.focus.image}"] img`)?.getBoundingClientRect() ?? null
     const { from, to } = view.state.selection
     const native = window.getSelection()
     if (from !== to && native?.rangeCount && !native.isCollapsed && host.current?.contains(native.anchorNode)) {
-      return native.getRangeAt(0).getBoundingClientRect()
+      return native.getRangeAt(0).getBoundingClientRect?.() ?? null
     }
     if (from === to) {
       const block = host.current?.querySelector(`[data-paragraph-index="${selection.index}"]`)
       if (block) return block.getBoundingClientRect()
     }
+    if (typeof Range.prototype.getClientRects !== 'function') return null
     const start = view.coordsAtPos(from), end = view.coordsAtPos(to)
     const left = Math.min(start.left, end.left), top = Math.min(start.top, end.top)
     return { left, top, width: Math.max(1, Math.max(start.right, end.right) - left),
@@ -406,6 +427,7 @@ export const DocxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
   }
   const hasUnsavedChanges = dirty || snapshot.draftDirty
   const inspection = source.current.inspection.format === 'docx' ? source.current.inspection : null
+  const stats = kernel.current && wordStatistics(kernel.current.view.state.doc)
   const tableContext = inspection && kernel.current ? wordTableContext(inspection, kernel.current.view.state) : null
   const outline = kernel.current ? wordDocumentOutline(kernel.current.view.state.doc) : []
   const breakParagraph = kernel.current && wordSelectedParagraphs(kernel.current.view.state)[0]
@@ -459,7 +481,7 @@ export const DocxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
   }, [page?.width, active])
 
   return <section className="office-leaf-editor office-word-editor" aria-label={`${name} Word 编辑器`} aria-busy={busy} hidden={!active} onKeyDown={keydown} onPointerDownCapture={captureToolbarSelection} onFocusCapture={captureToolbarSelection}>
-    <header className="office-leaf-toolbar">
+    <OfficeRibbon expanded={toolsOpen} onToggle={() => setToolsOpen(value => !value)} header={<>
       <strong title={name}>{name}</strong><span className="office-leaf-status" role="status">{busy ? '正在处理…' : hasUnsavedChanges ? '有未保存修改' : '已保存'}</span>
       <span className="file-save-pair">
         <button type="button" disabled={busy || !hasUnsavedChanges} onClick={() => void (onSave ?? commit)()}>保存</button>
@@ -472,7 +494,7 @@ export const DocxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
       <label className="office-word-page-guide-toggle"><input type="checkbox" checked={pageGuides} disabled={busy || composing.current} onChange={event => setPageGuides(event.target.checked)} />分页编辑</label>
       <button type="button" aria-expanded={outlineOpen} onClick={() => setOutlineOpen(value => !value)}>文档大纲</button>
       {officeHost?.toolbarTrailing}
-    </header>
+    </>}>
     <div className="office-leaf-toolbar" role="toolbar" aria-label="Word 正文格式">
       {wordInlineFormats.map(({ flag, label, icon }) => <QuickBarButton key={flag} label={label} icon={icon}
         disabled={busy || !selection?.editScope} pressed={!!selection?.flags[flag]} onClick={() => toggleFormat(flag)} />)}
@@ -489,19 +511,25 @@ export const DocxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
       <button type="button" disabled={busy || !selection?.editScope} title="复制一致的文字格式和首段段落格式（Ctrl+Shift+C）" onClick={copyFormat}>复制格式</button>
       <button type="button" disabled={busy || !selection?.editScope || !copiedFormat} title="应用已复制的格式（Ctrl+Shift+V）" onClick={() => void applyCopiedFormat()}>应用格式</button>
     </div>
+    <div className="office-ribbon__inserts">
+    <WordImageControls images={images} selectedImage={selectedImage} busy={busy} onSelect={selectImage} onInsert={insertImage} onResize={resizeImage} onError={setError} />
+    <WordBreakControls disabled={!canBreak} onInsert={kind => void insertBreak(kind)} />
+    </div>
+    <div className="office-ribbon__groups">
     <details className="office-word-format-details"><summary>段落与列表</summary><div className="office-leaf-toolbar" role="toolbar" aria-label="Word 段落与列表"><WordParagraphControls style={selection?.style ?? {}} disabled={busy || !selection?.editScope} onApply={format} /></div></details>
     <WordStructureControls busy={busy} context={tableContext} canLink={!!selection?.editScope && selection.from !== selection.to && selection.editScope.start.paragraph === selection.editScope.end.paragraph}
       sections={inspection?.sections ?? []} headings={headings} onTable={action => void tableCommand(action)} onCellStyle={style => void cellStyle(style)} onFixColumns={fixTableColumns}
       onInsertTable={(rows, columns) => void insertTable(rows, columns)} onLink={url => void hyperlink(url)} onPageSetup={edit => void commit([edit])} onNavigate={index => kernel.current?.focusParagraph(index)} />
-    <WordImageControls images={images} selectedImage={selectedImage} busy={busy} onSelect={selectImage} onInsert={insertImage} onResize={resizeImage} onError={setError} />
-    <WordBreakControls disabled={!canBreak} onInsert={kind => void insertBreak(kind)} />
     <WordPageFurnitureControls sections={inspection?.sections ?? []} sectionIndex={page?.index ?? 0} variant={storyVariant} visible={showStories} busy={busy}
       onSection={setPageSectionIndex} onVariant={setStoryVariant} onVisible={setShowStories} onColumns={edit => void commit([edit])} />
+    </div>
+    </OfficeRibbon>
     {findOpen && <div className="office-leaf-toolbar office-word-find" role="search" aria-label="Word 查找替换">
-      <input ref={findInput} aria-label="查找文字" placeholder="查找文字" value={findText} onChange={event => setFindText(event.target.value)} onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); findNext(event.shiftKey) } }} />
+      <input ref={findInput} aria-label="查找文字" maxLength={4096} placeholder="查找文字" value={findText} onChange={event => setFindText(event.target.value)} onKeyDown={event => { if (event.key === 'Enter' && !event.nativeEvent.isComposing) { event.preventDefault(); findNext(event.shiftKey) } }} />
       <input aria-label="替换为" placeholder="替换为" value={replacement} onChange={event => setReplacement(event.target.value)} />
       <label><input type="checkbox" checked={matchCase} onChange={event => setMatchCase(event.target.checked)} />区分大小写</label>
-      <span role="status">{kernel.current ? wordFindMatches(kernel.current.view.state, findText, matchCase).length : 0} 处匹配</span>
+      <label><input type="checkbox" checked={wholeWord} onChange={event => setWholeWord(event.target.checked)} />全字匹配</label>
+      <span role="status">{kernel.current ? wordFindMatches(kernel.current.view.state, findText, matchCase, wholeWord).length : 0} 处匹配</span>
       <button type="button" disabled={busy || !findText} onClick={() => findNext(true)}>上一处</button><button type="button" disabled={busy || !findText} onClick={() => findNext()}>下一处</button>
       <button type="button" disabled={busy || !findText} onClick={() => replaceFound(false)}>替换</button><button type="button" disabled={busy || !findText} onClick={() => replaceFound(true)}>全部替换</button>
       <button type="button" aria-label="关闭查找替换" onClick={() => setFindOpen(false)}>关闭</button>
@@ -514,6 +542,9 @@ export const DocxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
       <button type="button" disabled={!paginated || paginationPending || currentPage >= pageLayout.pages.length - 1} onClick={() => navigatePage(currentPage + 1)}>下一编辑页</button>
       {paginated && <label>转到<input aria-label="转到编辑页" type="number" min={1} max={pageLayout.pages.length} value={currentPage + 1} disabled={!!paginationPending}
         onChange={event => { const index = Number(event.target.value) - 1; if (Number.isInteger(index) && index >= 0 && index < pageLayout.pages.length) navigatePage(index) }} />页</label>}
+      {stats && <small className="office-word-count" aria-live="off" aria-label="正文字符统计" title="按正文 Unicode 字符统计，不含空白和页眉页脚">
+        {selection?.text && `已选 ${wordCharacters(selection.text)} / `}{stats.characters} 字符 · {stats.paragraphs} 段
+      </small>}
     </nav>
     <div className="office-word-workspace">
     {outlineOpen && <WordDocumentOutline entries={outline} sections={inspection?.sections ?? []} paragraph={selection?.index} onNavigate={index => kernel.current?.focusParagraph(index)} onSection={(section, paragraph) => { setPageSectionIndex(section); kernel.current?.focusParagraph(paragraph) }} onClose={() => setOutlineOpen(false)} />}
@@ -539,7 +570,10 @@ export const DocxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
       {imageSelection ? <>
         <QuickBarButton label="上移图片" text="上移" disabled={!canMoveImage('up')} onClick={() => void moveImage('up')} />
         <QuickBarButton label="下移图片" text="下移" disabled={!canMoveImage('down')} onClick={() => void moveImage('down')} />
-        <QuickBarButton label="图片尺寸" text="图片尺寸" onClick={() => host.current?.closest('section')?.querySelector<HTMLInputElement>('input[aria-label="图片宽（毫米）"]')?.focus()} />
+        <QuickBarButton label="图片尺寸" text="图片尺寸" onClick={() => {
+          setToolsOpen(true)
+          queueMicrotask(() => host.current?.closest('section')?.querySelector<HTMLInputElement>('input[aria-label="图片宽（毫米）"]')?.focus())
+        }} />
       </> : <>{wordInlineFormats.map(({ flag, label, icon }) => <QuickBarButton key={flag} label={label} icon={icon}
         pressed={!!selection?.flags[flag]} onClick={() => toggleFormat(flag)} />)}
       <QuickBarPopoverButton label="段落格式与操作" text="段落">{close => <div className="office-selection-options">

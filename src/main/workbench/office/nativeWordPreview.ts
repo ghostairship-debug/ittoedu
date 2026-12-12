@@ -113,7 +113,7 @@ try{
             $record.phase='export';Write-Json $StateFile $record
             if ([IO.Path]::GetExtension($OutputFile) -eq '.docx') {
               # wdFormatXMLDocument writes a macro-free copy.
-              $document.SaveAs2($OutputFile,12)
+              $document.SaveAs2($OutputFile,12,$false,[Type]::Missing,$false)
             } else {
               $document.Repaginate()
               $document.ExportAsFixedFormat($OutputFile,17,$false)

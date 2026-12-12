@@ -110,7 +110,13 @@ export function replaceTextCells(matches: readonly FindMatch[], query: FindQuery
   for (const { sheet, cell, text, replaceable } of matches) {
     if (!replaceable) continue
     // Replacements remain literal strings, including leading = and $&.
-    const value = text.replace(pattern, () => replacement)
+    let size = text.length
+    const value = text.replace(pattern, match => {
+      size += replacement.length - match.length
+      // Stop before constructing a potentially huge repeated replacement.
+      if (size > 32767 && replacement.length > match.length) throw new Error('每个单元格最多 32,767 个字符。')
+      return replacement
+    })
     if (value === text) continue
     if (edits.length >= 20000 || value.length > 32767) throw new Error('一次最多替换 20,000 个单元格，每个单元格最多 32,767 个字符。')
     edits.push({ sheet, cell, value: value || null })
