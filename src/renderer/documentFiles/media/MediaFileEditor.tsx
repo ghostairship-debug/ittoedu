@@ -1,5 +1,6 @@
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState, useSyncExternalStore, type PointerEvent } from 'react'
 import type { FileArtifactBinding, MediaFileDraftInput, MediaFileEditorPort, MediaFileOperation, MediaFileSnapshot, MediaPoint, MediaRectangle } from '../../../shared/workbench/mediaFiles'
+import { useImageTools, type GestureMode } from './ImageTools'
 import { MediaFileDraft } from './mediaFileDraft'
 import { PdfPagePreview } from './PdfPagePreview'
 import { editorShortcut } from '../../../shared/editorShortcuts'
@@ -25,7 +26,6 @@ export interface MediaFileEditorHandle {
   suspendForClose(mode?: 'discard' | 'finalize'): boolean
   resumeAfterCloseCancelled(): void
 }
-type GestureMode = 'select' | 'crop' | 'rectangle' | 'ink' | 'highlight'
 function rectBetween(a: MediaPoint, b: MediaPoint): MediaRectangle {
   return { x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), width: Math.abs(a.x - b.x), height: Math.abs(a.y - b.y) }
 }
@@ -69,6 +69,8 @@ export const MediaFileEditor = forwardRef<MediaFileEditorHandle, MediaFileEditor
     return () => URL.revokeObjectURL(url)
   }, [content])
   const apply = (operation: MediaFileOperation) => { if (!closeSuspended.current) { setSavedMessage(''); void draft.apply(operation) } }
+  const imageTools = useImageTools(mode, setMode, color, disabled, apply)
+  const drawingLine = mode === 'ink' || mode === 'mosaic'
   const clearGesture = () => {
     if (gestureFrame.current !== null) cancelAnimationFrame(gestureFrame.current)
     gestureFrame.current = null; drawnPoints.current = 0
@@ -79,12 +81,13 @@ export const MediaFileEditor = forwardRef<MediaFileEditorHandle, MediaFileEditor
     if (gestureFrame.current !== null) return
     gestureFrame.current = requestAnimationFrame(() => {
       gestureFrame.current = null
-      if (mode !== 'ink') { setPoints([...gesture.current]); return }
+      if (!drawingLine) { setPoints([...gesture.current]); return }
       const polyline = inkPreview.current, svg = polyline?.ownerSVGElement
       if (!polyline || !svg) return
       while (drawnPoints.current < gesture.current.length) {
         const sample = gesture.current[drawnPoints.current++]!, point = svg.createSVGPoint()
-        point.x = sample.x; point.y = sample.y
+        point.x = sample.x * (content.kind === 'image' ? content.width : 1)
+        point.y = sample.y * (content.kind === 'image' ? content.height : 1)
         polyline.points.appendItem(point)
       }
     })
@@ -157,6 +160,10 @@ export const MediaFileEditor = forwardRef<MediaFileEditorHandle, MediaFileEditor
     clearGesture()
     event.currentTarget.releasePointerCapture(event.pointerId)
     if (disabled || next.length < 2) return
+    if (mode === 'mosaic' && content.kind === 'image') {
+      apply({ type: 'image.mosaic', points: next, ...imageTools.mosaic })
+      return
+    }
     if (mode === 'ink') {
       apply(content.kind === 'image' ? { type: 'image.ink', points: next, color, strokeWidth: 0.006 }
         : { type: 'pdf.ink', page: currentPage, points: next, color, strokeWidth: 0.006 })
@@ -164,7 +171,8 @@ export const MediaFileEditor = forwardRef<MediaFileEditorHandle, MediaFileEditor
     }
     const rectangle = rectBetween(next[0]!, next.at(-1)!)
     if (rectangle.width < 0.002 || rectangle.height < 0.002) return
-    if (content.kind === 'image') apply(mode === 'crop' ? { type: 'image.crop', rectangle } : { type: 'image.rectangle', rectangle, color, strokeWidth: 0.006 })
+    if (content.kind === 'image' && (mode === 'place' || mode === 'caption')) imageTools.place(rectangle)
+    else if (content.kind === 'image' && (mode === 'crop' || mode === 'rectangle')) apply(mode === 'crop' ? { type: 'image.crop', rectangle } : { type: 'image.rectangle', rectangle, color, strokeWidth: 0.006 })
     else if (mode === 'highlight') apply({ type: 'pdf.highlight', page: currentPage, rectangle, color })
     if (mode === 'crop') setMode('select')
   }
@@ -173,6 +181,7 @@ export const MediaFileEditor = forwardRef<MediaFileEditorHandle, MediaFileEditor
   return <section className="media-file-editor" aria-label={content.kind === 'pdf' ? 'PDF 查看与编辑' : '图片查看与编辑'} inert={closeInputSuspended || undefined}
     onKeyDown={event => {
       if (event.defaultPrevented || isEditorTextInputEvent(event.nativeEvent)) return
+      if (event.key === 'Escape') { event.preventDefault(); clearGesture(); setMode('select'); return }
       const shortcut = editorShortcut(event.nativeEvent)
       if (shortcut === 'save' || shortcut === 'save-as') { event.preventDefault(); void (shortcut === 'save-as' ? saveAs() : save()) }
       if (shortcut === 'undo' || shortcut === 'redo') { event.preventDefault(); void (shortcut === 'redo' ? draft.redo() : draft.undo()) }
@@ -190,6 +199,7 @@ export const MediaFileEditor = forwardRef<MediaFileEditorHandle, MediaFileEditor
       {content.kind === 'image' && <>
         <button type="button" disabled={disabled} aria-pressed={mode === 'crop'} onClick={() => setMode('crop')}>框选裁剪</button>
         <button type="button" disabled={disabled} aria-pressed={mode === 'rectangle'} onClick={() => setMode('rectangle')}>方框标注</button>
+        {imageTools.toolbar}
       </>}
       {content.kind === 'pdf' && <button type="button" disabled={disabled} aria-pressed={mode === 'highlight'} onClick={() => { setMode('highlight'); setColor('#f5c542') }}>高亮</button>}
       <button type="button" disabled={disabled} aria-pressed={mode === 'ink'} onClick={() => setMode('ink')}>画笔</button>
@@ -199,7 +209,8 @@ export const MediaFileEditor = forwardRef<MediaFileEditorHandle, MediaFileEditor
         if (!state.operations.length || window.confirm('放弃尚未保存的编辑，重新读取原文件？')) { void draft.reload(); setSavedMessage('') }
       }}>重新读取</button>
     </div>
-    {content.kind === 'pdf' && <div className="media-file-editor__pages" role="toolbar" aria-label="PDF 页操作">
+    {content.kind === 'image' && imageTools.controls}
+    {content.kind === 'pdf' && <div className="media-file-editor__pages"  role="toolbar" aria-label="PDF 页操作">
       <button type="button" disabled={currentPage === 0} onClick={() => setPage(currentPage - 1)}>上一页</button>
       <label>第 <select aria-label="PDF 当前页" value={currentPage} onChange={event => setPage(Number(event.target.value))}>
         {content.pages.map((_, index) => <option key={index} value={index}>{index + 1}</option>)}
@@ -218,10 +229,12 @@ export const MediaFileEditor = forwardRef<MediaFileEditorHandle, MediaFileEditor
         maxWidth: content.kind === 'image' ? `${Math.max(200, content.width)}px` : '960px' }}>
         {content.kind === 'image' ? imageUrl && <img src={imageUrl} alt="当前图片" draggable={false} />
           : <PdfPagePreview bytes={content.bytes} page={currentPage} onReady={setPdfReady} />}
-        <svg className="media-file-editor__gesture" viewBox="0 0 1 1" preserveAspectRatio="none" aria-label="拖动选择编辑区域"
-          style={{ pointerEvents: mode === 'select' || disabled ? 'none' : 'auto' }}
+        {content.kind === 'image' && imageTools.preview(pendingRect)}
+        <svg className="media-file-editor__gesture" viewBox={drawingLine && content.kind === 'image'
+          ? `0 0 ${content.width} ${content.height}` : '0 0 1 1'} preserveAspectRatio="none" aria-label="拖动选择编辑区域"
+          style={{ pointerEvents: !imageTools.draw || disabled ? 'none' : 'auto' }}
           onPointerDown={event => {
-            if (disabled || mode === 'select' || event.button !== 0) return
+            if (disabled || !imageTools.draw || activePointer.current !== null || event.button !== 0) return
             event.preventDefault(); clearGesture(); activePointer.current = event.pointerId
             gesture.current = [pointAt(event, event.currentTarget.getBoundingClientRect())]; drawGesture()
             event.currentTarget.setPointerCapture(event.pointerId)
@@ -229,14 +242,15 @@ export const MediaFileEditor = forwardRef<MediaFileEditorHandle, MediaFileEditor
           onPointerMove={event => {
             if (activePointer.current !== event.pointerId) return
             const bounds = event.currentTarget.getBoundingClientRect()
-            if (mode === 'ink') {
+            if (drawingLine) {
               const samples = event.nativeEvent.getCoalescedEvents?.()
               for (const sample of samples?.length ? samples : [event]) gesture.current.push(pointAt(sample, bounds))
             } else gesture.current = [gesture.current[0]!, pointAt(event, bounds)]
             drawGesture()
-          }} onPointerUp={finish} onPointerCancel={clearGesture}>
-          {mode === 'ink' ? <polyline ref={inkPreview} fill="none" stroke={color} strokeWidth="0.006" />
-            : pendingRect && <rect {...pendingRect} fill={mode === 'highlight' ? color : 'rgba(68,130,245,.12)'} fillOpacity={0.35} stroke={color} strokeWidth="0.003" />}
+          }} onPointerUp={finish} onPointerCancel={clearGesture} onLostPointerCapture={event => { if (activePointer.current === event.pointerId) clearGesture() }}>
+          {drawingLine ? <polyline ref={inkPreview} fill="none" stroke={mode === 'mosaic' ? '#64748b' : color} strokeLinecap="round" strokeLinejoin="round"
+            strokeOpacity={mode === 'mosaic' ? .75 : 1} strokeWidth={(mode === 'mosaic' ? imageTools.mosaic.strokeWidth : .006) * (content.kind === 'image' ? Math.min(content.width, content.height) : 1)} />
+            : mode !== 'place' && mode !== 'caption' && pendingRect && <rect {...pendingRect} fill={mode === 'highlight' ? color : 'rgba(68,130,245,.12)'} fillOpacity={0.35} stroke={color} strokeWidth="0.003" />}
         </svg>
       </div>
     </div>

@@ -1,0 +1,187 @@
+import { useEffect, useMemo, useRef, useState, type RefObject } from 'react'
+import { Copy, X } from 'lucide-react'
+import type { DocumentSnapshot } from '../../../shared/workbench/document'
+import type { HtmlPreviewLease } from '../../../shared/workbench/htmlPreview'
+import type { HtmlSourceAddress, HtmlSourceEditLeafCommand } from '../../../shared/html/sourceEditCommands'
+import { prepareExecutionContentOutput } from '../../../core/tools/ToolTargets'
+import { captureSelection, workbenchSelection } from '../../workbench/SelectionContextController'
+import { TextAiButton } from '../../workbench/elementCards/ElementTextCards'
+import { inspectHtmlAt, probeLabel, probeSelector } from './htmlRegionTargets'
+import { htmlSourceClues, lineAt } from './htmlSourceClues'
+import type { HtmlSourceAnalysis } from './htmlSourceAnalysis'
+import './htmlElementInspector.css'
+
+type Hit = Awaited<ReturnType<typeof inspectHtmlAt>>[number]
+interface InspectorProps {
+  frame: RefObject<HTMLIFrameElement | null>
+  committed: DocumentSnapshot
+  analysis: HtmlSourceAnalysis
+  lease: HtmlPreviewLease
+  select(address: HtmlSourceAddress | null): void
+  reveal?(address: HtmlSourceAddress): void
+  close(): void
+}
+
+const groups = [
+  ['外观', { color: '文字颜色', 'background-color': '背景颜色', 'border-radius': '圆角', border: '边框', opacity: '不透明度' }],
+  ['尺寸与布局', { width: '宽度', height: '高度', margin: '外边距', padding: '内边距', gap: '间隔', display: '布局',
+    'justify-content': '主轴对齐', 'align-items': '交叉对齐', 'object-fit': '填充方式' }],
+  ['排版', { 'font-size': '字号', 'font-weight': '字重', 'line-height': '行高', 'text-align': '对齐' }],
+  ['矢量', { fill: '填色', stroke: '描边', 'stroke-width': '描边宽度' }],
+] as const
+const attributes = { title: '提示文字', 'aria-label': '无障碍名称', alt: '替代文字', placeholder: '占位文字', href: '链接地址' }
+
+function SourceAction({ committed, analysis, reveal, address, label }: Pick<InspectorProps, 'committed' | 'analysis' | 'reveal'>
+  & { address: HtmlSourceAddress; label: string }) {
+  const { from, to } = address
+  const line = useMemo(() => lineAt(analysis.source, from), [analysis, from])
+  return <div className="html-inspector__actions">
+    {reveal && <button type="button" onClick={() => reveal(address)}>定位源码 · 第 {line} 行</button>}
+    <TextAiButton documentId={committed.documentId} selectionIdentity={JSON.stringify([committed.documentId, committed.epoch, committed.revision, from, to])}
+      start={async () => {
+        const snapshot = await workbenchSelection.prepare(committed.documentId)
+        if (snapshot.epoch !== committed.epoch || snapshot.revision !== committed.revision ||
+          snapshot.model.kind !== 'text' || snapshot.model.source !== analysis.source) throw new Error('源码已改变，请重新拾取。')
+        const target = { kind: 'markdown-range' as const, from, to }
+        return { label, target, content: analysis.source.slice(from, to), capture: captureSelection(snapshot, [target], label, analysis.source),
+          contentOutput: prepareExecutionContentOutput(snapshot, target) }
+      }} />
+  </div>
+}
+
+function ElementProperties({ hit, analysis, committed, lease, reveal, close, select }: Omit<InspectorProps, 'frame'> & { hit: Hit }) {
+  const { probe, node } = hit
+  const label = probeLabel(probe)
+  const computed = Object.fromEntries(probe.styles)
+  const [edits, setEdits] = useState<Record<string, string>>({})
+  const [status, setStatus] = useState(''), [error, setError] = useState(''), [busy, setBusy] = useState(false)
+  const [clue, setClue] = useState<number | null>(null)
+  const clues = useMemo(() => htmlSourceClues(analysis, probe), [analysis, probe])
+  const selectedClue = clue !== null ? clues[clue] : undefined
+  const address = selectedClue?.address ?? node?.address
+  const text = node?.children.length === 1 && node.children[0].kind === 'text' && probe.directText &&
+    !['textarea', 'title', 'noscript', 'template'].includes(node.name) ? node.children[0] : undefined
+  const change = (key: string, value: string) => { setError(''); setEdits(old => ({ ...old, [key]: value })) }
+  const copy = async () => {
+    const { x, y, width, height } = probe.rect
+    const location = { element: label, path: probeSelector(probe), viewport: [x, y, width, height].map(Math.round),
+      text: probe.directText, revision: committed.revision, source: node?.address, related: clues.map(item => ({ label: item.label, ...item.address })) }
+    try { await navigator.clipboard.writeText(JSON.stringify(location)); setStatus('已复制位置，可粘贴到对话中') }
+    catch { setError('复制失败，可在下方选择元素路径。') }
+  }
+  const apply = async () => {
+    if (busy || !node?.address) return
+    setBusy(true); setError('')
+    try {
+      const style: Record<string, string | null> = {}, attrs: Record<string, string | null> = {}
+      const commands: HtmlSourceEditLeafCommand[] = []
+      for (const [key, raw] of Object.entries(edits)) {
+        if (key === 'text') {
+          if (text?.address && raw !== text.value) commands.push({ type: 'text', target: text.address, text: raw })
+        } else if (Object.hasOwn(attributes, key)) {
+          if (key === 'href' && /^\s*(?:javascript|data|vbscript):/i.test(raw.replace(/[\t\r\n]/g, ''))) throw new Error('请填写网页链接、相对地址或页面锚点。')
+          if (raw !== (node.attributes[key] ?? '')) attrs[key] = raw || null
+        } else {
+          const value = raw.trim()
+          if (value && !CSS.supports(key, value)) throw new Error(key + ' 属性值无效，尺寸请带单位。')
+          style[key] = value || null
+        }
+      }
+      if (Object.keys(attrs).length) commands.push({ type: 'attributes', target: node.address, patch: attrs })
+      if (Object.keys(style).length) commands.push({ type: 'style', target: node.address, patch: style })
+      if (!commands.length) { setStatus('没有需要应用的修改'); return }
+      const outcome = await window.desktopAPI.workspaceFiles!({ type: 'html-preview.edit-source', operationId: crypto.randomUUID(),
+        documentId: committed.documentId, epoch: committed.epoch, baseRevision: committed.revision,
+        bindingVersion: lease.bindingVersion, leaseId: lease.leaseId, loadId: lease.loadId,
+        command: commands.length === 1 ? commands[0] : { type: 'batch', commands } })
+      if (outcome.status === 'rejected') setError(outcome.message ?? '文档已改变，属性未写入。请重新拾取。')
+      else if (outcome.status === 'unchanged') setStatus('没有需要应用的修改')
+      else close()
+    } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)) }
+    finally { setBusy(false) }
+  }
+  const svg = probe.path.some(step => step.name === 'svg')
+  return <>
+    <div className="html-inspector__heading">
+      <strong title={label}>{label}</strong>
+      <span>{Math.round(probe.rect.width)} × {Math.round(probe.rect.height)}</span>
+      <button type="button" title="复制元素定位" aria-label="复制元素定位" onClick={() => void copy()}><Copy size={14} /></button>
+      <button type="button" aria-label="关闭元素面板" onClick={close}><X size={15} /></button>
+    </div>
+    <code title={probeSelector(probe)}>{probeSelector(probe)}</code>
+    {!node && <p>运行时元素或结构已变化。可复制位置，或核对下方源码线索后再交给 AI。</p>}
+    {!!clues.length && <label className="html-inspector__clues">修改范围
+      <select value={clue ?? ''} onChange={event => {
+        const index = event.currentTarget.value === '' ? null : Number(event.currentTarget.value)
+        setClue(index)
+        select(index === null ? node?.address ?? null : clues[index].address)
+      }}>
+        <option value="">{node ? '当前元素' : '选择可能相关的源码'}</option>
+        {clues.map((item, index) => <option key={index} value={index}>{item.label} · {item.preview.slice(0, 80)}</option>)}
+      </select>
+    </label>}
+    {selectedClue && <p>仅选中{selectedClue.label}片段，修改可能影响其他元素。<code>{selectedClue.preview}</code></p>}
+    {address && <SourceAction committed={committed} analysis={analysis} reveal={reveal} address={address}
+      label={selectedClue ? label + ' 相关' + selectedClue.label : label + ' 元素源码'} />}
+    {node && !selectedClue && <fieldset disabled={busy}>
+      {text && <label>文字<textarea aria-label="文字" rows={2} value={edits.text ?? text.value} onChange={event => change('text', event.target.value)} /></label>}
+      {groups.map(([name, fields]) => name === '矢量' && !svg ? null : <details key={name} open={name === '外观' || name === '矢量'}>
+        <summary>{name}</summary>
+        <div className="html-inspector__grid">
+          {Object.entries(fields).map(([key, title]) => <label key={key}>{title}
+            <input placeholder={computed[key]} aria-label={title} value={edits[key] ?? ''} title={key + ' · ' + computed[key]}
+              onChange={event => change(key, event.target.value)} />
+          </label>)}
+        </div>
+      </details>)}
+      <details open={['a', 'input', 'img', 'textarea'].includes(node.name)}><summary>元素属性</summary>
+        {Object.entries(attributes).filter(([key]) =>
+          key === 'href' ? node.name === 'a' : key === 'alt' ? node.name === 'img' :
+            key === 'placeholder' ? ['input', 'textarea'].includes(node.name) : true)
+          .map(([key, title]) => <label key={key}>{title}<input aria-label={title} value={edits[key] ?? node.attributes[key] ?? ''}
+            onChange={event => change(key, event.target.value)} /></label>)}
+      </details>
+      <p>灰字为当前显示值。输入后清空可移除行内样式。</p>
+      <div className="html-inspector__actions html-inspector__footer">
+        <button type="button" onClick={() => { setEdits({}); setError(''); setStatus('') }}>重置</button>
+        <button type="button" disabled={!Object.keys(edits).length} onClick={() => void apply()}>应用到元素</button>
+      </div>
+    </fieldset>}
+    {error ? <p role="alert">{error}</p> : status && <p role="status">{status}</p>}
+  </>
+}
+
+/** This surface intercepts only an explicit pick. The untrusted page cannot open a card or request a write. */
+export function HtmlElementInspector({ frame, ...props }: InspectorProps) {
+  const [hits, setHits] = useState<Hit[]>([]), [index, setIndex] = useState(0)
+  const [left, setLeft] = useState(false), [error, setError] = useState('')
+  const serial = useRef(0)
+  useEffect(() => () => { serial.current++ }, [])
+  const pick = async (x: number, y: number) => {
+    const iframe = frame.current
+    if (!iframe) return
+    const current = ++serial.current, box = iframe.getBoundingClientRect()
+    const results = await inspectHtmlAt(iframe, [{ x, y }], true)
+    if (serial.current !== current) return
+    setHits(results); setIndex(0); setLeft(x > box.left + box.width / 2)
+    props.select(results[0]?.node?.address ?? null)
+    setError(results.length ? '' : '这里没有可定位的元素，请重新拾取。')
+  }
+  const hit = hits[index]
+  return <div className="html-inspector" onKeyDown={event => {
+    if (event.key === 'Escape' && !event.nativeEvent.isComposing) { event.preventDefault(); event.stopPropagation(); props.close() }
+  }}>
+    <div className="html-inspector__picker" tabIndex={0} ref={el => { if (el && !hits.length) el.focus({ preventScroll: true }) }}
+      onClick={event => void pick(event.clientX, event.clientY)} aria-label="从预览拾取元素">
+      {!hit && <span role="status">{error || '点击元素查看样式与源码，按 Esc 退出'}</span>}
+      {hit && <div className="html-inspector__outline" style={{ left: hit.probe.rect.x, top: hit.probe.rect.y, width: hit.probe.rect.width, height: hit.probe.rect.height }} />}
+    </div>
+    {hit && <aside aria-label="元素属性与定位" style={left ? { left: 10 } : { right: 10 }}>
+      {hits.length > 1 && <nav aria-label="元素层级">
+        {hits.map(({ probe, node }, i) => <button key={i} type="button" aria-pressed={i === index}
+          onClick={() => { setIndex(i); props.select(node?.address ?? null) }}>{probeLabel(probe)}</button>)}
+      </nav>}
+      <ElementProperties key={serial.current + ':' + index} {...props} hit={hit} />
+    </aside>}
+  </div>
+}

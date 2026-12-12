@@ -5,13 +5,14 @@ import { vi } from 'vitest'
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, beforeEach, expect, it } from 'vitest'
+import { afterEach, beforeEach, expect, it, onTestFinished } from 'vitest'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { HtmlSourceEditService } from '../../src/main/workbench/htmlPreview/HtmlSourceEditService'
 import type { HtmlPreviewEditContext } from '../../src/main/workbench/htmlPreview/HtmlPreviewService'
 import { htmlPreviewRequestSchema, type HtmlPreviewRequest } from '../../src/shared/workbench/htmlPreview'
 import type { DocumentSnapshot } from '../../src/shared/workbench/document'
 import { HtmlPreviewPane } from '../../src/renderer/documentFiles/html/HtmlPreviewPane'
+import { htmlPaintFixture } from '../helpers/htmlPaintFixture'
 import { mountHtmlPreviewAgent } from '../../src/player/htmlPreview/htmlPreviewAgent'
 import { HtmlPreviewController } from '../../src/renderer/documentFiles/html/htmlPreviewController'
 import { HtmlLightEditOverlay } from '../../src/renderer/documentFiles/html/HtmlLightEditOverlay'
@@ -22,7 +23,7 @@ import { HTML_AUTHORING_CONSUMER_ID, extractHtmlAuthoringRecords, readHtmlAuthor
 const imageUrl = (bytes: Uint8Array, mimeType = 'image/png') => `data:${mimeType};base64,${Buffer.from(bytes).toString('base64')}`
 const roots: string[] = []
 beforeEach(() => { vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} }) })
-afterEach(async () => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); for (const root of roots.splice(0)) await fs.rm(root, { recursive: true, force: true }) })
+afterEach(async () => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); for (const root of roots.splice(0)) await fs.rm(root, { recursive: true, force: true, maxRetries: 3 }) })
 
 async function setup(source: string, entryName = 'lesson.html') {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'g20-m23-html-edit-')); roots.push(root)
@@ -236,13 +237,14 @@ it('rewrites responsive candidates on hot patch, restores them on undo, and reje
   image.getBoundingClientRect = () => ({ x: 5, y: 5, left: 5, top: 5, width: 100, height: 80, right: 105, bottom: 85, toJSON: () => ({}) })
   const posted: unknown[] = []
   vi.spyOn(window.parent, 'postMessage').mockImplementation(message => { posted.push(message) })
+  onTestFinished(htmlPaintFixture(document.querySelector('p, img')!))
   const dispose = mountHtmlPreviewAgent(document)
   const command = (data: object) => window.dispatchEvent(new MessageEvent('message', { source: window.parent, data }))
   command({ type: 'html-preview.init', leaseId: 'lease', loadId: 'load' })
-  fireEvent.click(image)
+  fireEvent.click(image, { clientX: 10, clientY: 10 })
   expect(posted.some(value => (value as { event?: string }).event === 'targets')).toBe(false)
   command({ type: 'html-preview.edit-mode', loadId: 'load', requestId: 'test-edit-mode', enabled: true })
-  fireEvent.click(image)
+  fireEvent.click(image, { clientX: 10, clientY: 10 })
   const target = posted.find(value => (value as { event?: string }).event === 'targets') as { targets: Array<{ handle: string }> }
   expect(target?.targets).toHaveLength(1)
   command({ type: 'html-preview.patch', loadId: 'load', handle: target.targets[0]!.handle, kind: 'image', value: 'new.png', expected: 'old.png' })
@@ -289,13 +291,14 @@ it('reports a nested section under its actual page section after a text double c
     value: () => ({ x: 5, y: 5, left: 5, top: 5, width: 80, height: 20, right: 85, bottom: 25, toJSON: () => ({}) }) })
   const posted: unknown[] = []
   vi.spyOn(window.parent, 'postMessage').mockImplementation(message => { posted.push(message) })
+  onTestFinished(htmlPaintFixture(document.querySelector('p, img')!))
   const dispose = mountHtmlPreviewAgent(document)
   const command = (data: object) => window.dispatchEvent(new MessageEvent('message', { source: window.parent, data }))
   command({ type: 'html-preview.init', leaseId: 'lease', loadId: 'load' })
-  fireEvent.doubleClick(document.querySelector('p')!)
+  fireEvent.doubleClick(document.querySelector('p')!, { clientX: 10, clientY: 10 })
   expect(posted.some(value => (value as { event?: string }).event === 'targets')).toBe(false)
   command({ type: 'html-preview.edit-mode', loadId: 'load', requestId: 'test-edit-mode', enabled: true })
-  fireEvent.doubleClick(document.querySelector('p')!)
+  fireEvent.doubleClick(document.querySelector('p')!, { clientX: 10, clientY: 10 })
   expect(posted.find(value => (value as { event?: string }).event === 'targets'))
     .toMatchObject({ targets: [{ kind: 'text', sectionOrder: 0, rawText: '内层文字' }] })
   dispose()
@@ -309,12 +312,13 @@ it('marks script replacements as dynamic even when the replacement has identical
     value: () => ({ x: 5, y: 5, left: 5, top: 5, width: 80, height: 20, right: 85, bottom: 25, toJSON: () => ({}) }) })
   const posted: unknown[] = []
   vi.spyOn(window.parent, 'postMessage').mockImplementation(message => { posted.push(message) })
+  onTestFinished(htmlPaintFixture(document.querySelector('p, img')!))
   const dispose = mountHtmlPreviewAgent(document)
   const command = (data: object) => window.dispatchEvent(new MessageEvent('message', { source: window.parent, data }))
   command({ type: 'html-preview.init', leaseId: 'lease', loadId: 'load' })
   command({ type: 'html-preview.edit-mode', loadId: 'load', requestId: 'test-edit-mode', enabled: true })
   document.querySelector('p')!.textContent = 'same'
-  fireEvent.doubleClick(document.querySelector('p')!)
+  fireEvent.doubleClick(document.querySelector('p')!, { clientX: 10, clientY: 10 })
   expect(posted.find(value => (value as { event?: string }).event === 'targets'))
     .toMatchObject({ targets: [{ rawText: 'same', scriptCreated: true }] })
   dispose()
@@ -365,18 +369,28 @@ it('keeps the same frame and script state when canonical change arrives before t
   expect(frame.getAttribute('sandbox')).toBe('allow-scripts allow-same-origin')
   const frameWindow = frame.contentWindow!
   Reflect.set(frameWindow, 'testCounter', 7)
-  fireEvent.click(screen.getByRole('button', { name: '编辑预览' }))
+  Object.defineProperties(frame, { offsetWidth: { value: 400 }, offsetHeight: { value: 300 } })
+  frame.getBoundingClientRect = () => new DOMRect(0, 0, 400, 300)
+  const post = vi.spyOn(frameWindow, 'postMessage').mockImplementation(() => {})
+  const send = (data: object) => act(() => { window.dispatchEvent(new MessageEvent('message', { source: frameWindow,
+    data: { protocol: 1, leaseId: 'lease', loadId: 'load', ...data } })) })
+  const mode = () => post.mock.calls.map(([message]) => message).filter(message => message.type === 'html-preview.edit-mode').at(-1)
+  send({ event: 'ready', sectionCount: 0, sectionsAmbiguous: false })
+  send({ event: 'edit-mode-ready', requestId: mode().requestId, enabled: false, seq: 1 })
+  fireEvent.click(screen.getByRole('button', { name: '编辑' }))
+  send({ event: 'edit-mode-ready', requestId: mode().requestId, enabled: true, seq: 2 })
   act(() => { window.dispatchEvent(new MessageEvent('message', { source: frameWindow, data: { event: 'key', protocol: 1,
-    leaseId: 'lease', loadId: 'load', seq: 1, intent: 'undo' } })) })
+    leaseId: 'lease', loadId: 'load', seq: 3, intent: 'undo' } })) })
   expect(props.onUndo).not.toHaveBeenCalled()
   act(() => { window.dispatchEvent(new MessageEvent('message', { source: frameWindow, data: { event: 'targets', protocol: 1,
-    leaseId: 'lease', loadId: 'load', seq: 2, targets: [{ handle: 'text', kind: 'text',
+    leaseId: 'lease', loadId: 'load', seq: 4, intent: 'edit', targets: [{ handle: 'text', kind: 'text',
       domPath: [{ name: 'html', index: 0 }, { name: 'body', index: 1 }, { name: 'p', index: 0 }], sectionOrder: null,
       rawText: 'old', attributeName: null, rect: { x: 5, y: 5, width: 40, height: 20 }, scriptCreated: false }] } })) })
-  const input = await screen.findByRole('textbox', { name: 'HTML 文字' })
-  fireEvent.change(input, { target: { value: 'new' } })
-  expect((input as HTMLTextAreaElement).value).toBe('new')
-  fireEvent.click(screen.getByRole('button', { name: '应用' }))
+  const input = await screen.findByRole('textbox', { name: '编辑此处文字' })
+  input.textContent = 'new'
+  fireEvent.input(input)
+  expect(input.textContent).toBe('new')
+  fireEvent.keyDown(input, { key: 'Escape' })
   await waitFor(() => expect(workspaceFiles).toHaveBeenCalledWith(expect.objectContaining({ type: 'html-preview.edit' })))
   mounted.rerender(createElement(HtmlPreviewPane, { ...props, committed: snapshot(2, updated) }))
   expect(screen.getByTitle('HTML 预览')).toBe(frame)
@@ -384,7 +398,7 @@ it('keeps the same frame and script state when canonical change arrives before t
   expect(screen.queryByText('源码已从其他编辑入口变化。')).toBeNull()
   settle({ status: 'applied', revision: 2, savedRevision: null, dirty: true,
     patch: { handle: 'text', kind: 'text', value: 'new' } })
-  await waitFor(() => expect(screen.queryByRole('dialog', { name: '编辑 HTML 文字' })).toBeNull())
+  await waitFor(() => expect(screen.queryByRole('textbox', { name: '编辑此处文字' })).toBeNull())
   expect(props.textDrafts.read()).toEqual([])
   expect(screen.getByTitle('HTML 预览')).toBe(frame)
   expect(Reflect.get(frameWindow, 'testCounter')).toBe(7)

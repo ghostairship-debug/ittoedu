@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { visualRegionSchema } from './visualRegion'
 import type { ModelChatMessage, ModelSelection, ModelToolDefinition } from './modelProvider'
 import type { ToolTarget } from './tools'
 import type { MaterialExtraction, PdfMaterialPage, PdfMaterialSummary } from '../materialExtraction'
@@ -34,7 +35,7 @@ export const attachmentSnapshotSchema = z.object({
 }).strict()
 export type AttachmentSnapshot = z.infer<typeof attachmentSnapshotSchema>
 export type AttachmentRepresentation = z.infer<typeof attachmentRepresentationSchema>
-export const inputAttachmentReferenceSchema = z.object({ attachmentId: z.uuid(), representationId: z.string().min(1), role: z.enum(['reference', 'target']).optional(), delivery: z.enum(['source', 'inline']).optional() }).strict()
+export const inputAttachmentReferenceSchema = z.object({ attachmentId: z.uuid(), representationId: z.string().min(1), role: z.enum(['reference', 'target']).optional(), delivery: z.enum(['source', 'inline']).optional(), region: visualRegionSchema.optional() }).strict()
 export type InputAttachmentReference = z.infer<typeof inputAttachmentReferenceSchema>
 export interface AttachmentReader {
   readSnapshot?(attachmentId: string): Promise<AttachmentSnapshot>

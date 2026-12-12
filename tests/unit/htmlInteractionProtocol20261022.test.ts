@@ -1,4 +1,4 @@
-import { afterEach, expect, it, vi } from 'vitest'
+import { afterEach, expect, it, vi, onTestFinished } from 'vitest'
 import { installAuthoringInputArbitration, authoringCaretOffset } from '../../src/components/web/ownedDocumentAuthoring'
 import { HtmlPreviewController } from '../../src/renderer/documentFiles/html/htmlPreviewController'
 import { htmlNodePath, htmlTargetFromPreview, htmlTargetNode } from '../../src/renderer/documentFiles/html/htmlEditingTarget'
@@ -6,6 +6,7 @@ import { inspectHtmlSource, flattenHtmlSourceNodes } from '../../src/shared/html
 import { extractHtmlAuthoringRecords, readHtmlAuthoringRecords } from '../../src/shared/html/htmlAuthoringRecords'
 import { createDomAuthoring } from '../../src/components/web/authoringDom'
 import { decorateHtmlFrameAuthoring, installHtmlFrameAuthoring } from '../../src/shared/html/htmlFrameAuthoring'
+import { htmlPaintFixture } from '../helpers/htmlPaintFixture'
 import { mountHtmlPreviewAgent } from '../../src/player/htmlPreview/htmlPreviewAgent'
 import { HtmlSourceAnalysis } from '../../src/renderer/documentFiles/html/htmlSourceAnalysis'
 import { analyzeHtmlAuthoringRecords } from '../../src/shared/html/htmlAuthoringRecords'
@@ -228,6 +229,7 @@ it('measures only current intersections after scrolling and leaves formerly conf
 
 it('delegates an older root frame guard to the current preview owner after a real remount', () => {
   document.body.innerHTML = '<p>Current text</p>'
+  onTestFinished(htmlPaintFixture(document.querySelector('p')!))
   vi.spyOn(window, 'requestAnimationFrame').mockReturnValue(1)
   vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {})
   const rangeBox = Object.getOwnPropertyDescriptor(Range.prototype, 'getBoundingClientRect')

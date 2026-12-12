@@ -5,6 +5,9 @@ import { decodeHtmlEntities } from '../../../shared/html/htmlSourceScanner'
 import type { DocumentSnapshot } from '../../../shared/workbench/document'
 import type { HtmlPreviewEditOutcome, HtmlPreviewLease } from '../../../shared/workbench/htmlPreview'
 import { HtmlLightEditOverlay } from './HtmlLightEditOverlay'
+import { registerHtmlInspection } from './htmlRegionTargets'
+import { HtmlElementInspector } from './HtmlElementInspector'
+import type { HtmlSourceAddress } from '../../../shared/html/sourceEditCommands'
 import { HtmlPreviewController, type HtmlPreviewGesture, type HtmlSelectedTarget } from './htmlPreviewController'
 import type { HtmlTextDrafts } from './htmlTextDrafts'
 import './htmlPreview.css'
@@ -63,11 +66,12 @@ export interface HtmlPreviewPaneProps {
   reloadIssue?: string | null
   target?: HtmlEditingTarget | null
   onTargetChange?(target: HtmlEditingTarget | null): void
+  onRevealSource?(address: HtmlSourceAddress): void
 }
 
 /** Keeps one sandbox frame mounted across canonical text revisions. */
 export function HtmlPreviewPane({ lease, committed, analysis: providedAnalysis, textDrafts, onUndo, onRedo, onSave, active = true, toolbarLeading,
-  pendingSourceDraft = false, preserveTextDrafts, onReloadRequest, reloadIssue, target, onTargetChange }: HtmlPreviewPaneProps) {
+  pendingSourceDraft = false, preserveTextDrafts, onReloadRequest, reloadIssue, target, onTargetChange, onRevealSource }: HtmlPreviewPaneProps) {
   const retainedDrafts = useSyncExternalStore(textDrafts.subscribe, textDrafts.read)
   const frame = useRef<HTMLIFrameElement>(null)
   const container = useRef<HTMLDivElement>(null)
@@ -128,6 +132,14 @@ export function HtmlPreviewPane({ lease, committed, analysis: providedAnalysis, 
     })
     return () => { clear(); unregister() }
   }, [committed.documentId, active])
+  const [inspecting, setInspecting] = useState(false)
+  const canInspect = active && frameReady && !stale && !modeIssue && !modePending && !pendingSourceDraft && !retainedDrafts.length
+  useEffect(() => {
+    const iframe = frame.current, broker = controller.current
+    if (!canInspect || !iframe || !broker) return
+    return registerHtmlInspection(iframe, { broker, analysis })
+  }, [canInspect, analysis, committed.revision, lease.loadId])
+  useEffect(() => { if (!canInspect) setInspecting(false) }, [canInspect, committed.revision])
   const [structureOpen, setStructureOpen] = useState(false)
   const [structureMounted, setStructureMounted] = useState(false)
   const [gestureFrame, setGestureFrame] = useState<ComponentFrame | null>(null)
@@ -429,7 +441,8 @@ export function HtmlPreviewPane({ lease, committed, analysis: providedAnalysis, 
     if (inlineSubmitting.current) return inlineSubmitting.current
     const target = selectedTarget.current, broker = controller.current
     if (!target || target.report.kind !== 'text' || !broker) return Promise.resolve(true)
-    textDrafts.change(target, latestSource.current, value)
+    const inputSource = latestSource.current
+    textDrafts.change(target, inputSource, value)
     const complete = () => {
       // A handoff retires the input without selecting its old address again.
       // The controller publishes the next target after this owner has settled.
@@ -438,7 +451,7 @@ export function HtmlPreviewPane({ lease, committed, analysis: providedAnalysis, 
     }
     if (value === target.report.rawText) { complete(); return Promise.resolve(true) }
     const pending = broker.editText(value, target).then(result => {
-      if (result.status === 'applied' || result.status === 'unchanged') { textDrafts.applied(target, latestSource.current, value); complete(); return true }
+      if (result.status === 'applied' || result.status === 'unchanged') { textDrafts.applied(target, inputSource, value); complete(); return true }
       setIssue('这处文字尚未应用，原稿已保留；可重新定位，其他内容可继续编辑。'); return false
     }).catch(() => { setIssue('这处文字尚未应用，原稿已保留；可稍后重试或在源码中修改。'); return false }).finally(() => { inlineSubmitting.current = null })
     inlineSubmitting.current = pending
@@ -566,14 +579,21 @@ export function HtmlPreviewPane({ lease, committed, analysis: providedAnalysis, 
     <div className="html-preview-pane__toolbar" role="toolbar" aria-label="HTML 分页">
       {toolbarLeading}
       <button type="button" className="html-preview-pane__edit" aria-pressed={editMode} disabled={!frameReady || modePending || inlineComposing || Boolean(modeIssue)}
-        onClick={() => void setEditing(!editModeRef.current)}>{editMode ? '完成编辑' : '编辑'}</button>
-      {editMode && <span role="status" className="html-preview-pane__edit-hint">单击选中，拖动对象，双击编辑；Esc 完成编辑</span>}
+        onClick={() => { setInspecting(false); void setEditing(!editModeRef.current) }}>{editMode ? '完成编辑' : '编辑'}</button>
+      <button type="button" aria-pressed={inspecting} disabled={!canInspect || contentEditing}
+        title={contentEditing || pendingSourceDraft || retainedDrafts.length ? '请先完成当前输入' : '直接调整容器、图形等元素，定位相关源码'}
+        onClick={() => {
+          controller.current?.clearSelection()
+          setStructureOpen(false)
+          setInspecting(value => !value)
+        }}>拾取元素</button>
+      {editMode && !inspecting && <span role="status" className="html-preview-pane__edit-hint">单击选中，拖动对象，双击编辑；Esc 完成编辑</span>}
       {pageCount > 1 && <div className="html-preview-pane__pages" role="group" aria-label="页面导航">
         <button type="button" disabled={page === 0} onClick={() => controller.current?.navigate(page - 1)}>上一页</button>
         <span>{page + 1} / {pageCount}</span>
         <button type="button" disabled={page >= pageCount - 1} onClick={() => controller.current?.navigate(page + 1)}>下一页</button>
       </div>}
-      <button type="button" aria-pressed={structureOpen} onClick={() => { setStructureMounted(true); setStructureOpen(value => !value) }}>结构与样式</button>
+      <button type="button" aria-pressed={structureOpen} onClick={() => { setInspecting(false); setStructureMounted(true); setStructureOpen(value => !value) }}>结构与样式</button>
       <details className="html-preview-pane__more"><summary aria-label="预览更多操作">更多</summary>
         <button type="button" title="重新加载当前源码；页面内运行状态将重置，文档和未发送输入保持不变" onClick={event => { event.currentTarget.closest('details')?.removeAttribute('open'); refreshPreservingView() }}>重新加载预览</button>
       </details>
@@ -593,6 +613,14 @@ export function HtmlPreviewPane({ lease, committed, analysis: providedAnalysis, 
     <iframe ref={frame} title="HTML 预览" src={lease.url} sandbox="allow-scripts allow-same-origin" referrerPolicy="no-referrer"
       style={{ pointerEvents: modePending || modeIssue ? 'none' : undefined }}
       onLoad={() => controller.current?.frameLoaded()} onError={() => { setModePending(false); setModeIssue('预览未能加载。可重新连接或切换源码，文档和输入均保留。') }} />
+    {inspecting && canInspect && <HtmlElementInspector key={lease.loadId + ':' + committed.revision}
+      frame={frame} analysis={analysis} committed={committed} lease={lease} close={() => setInspecting(false)}
+      select={address => {
+        const value = address ? { revision: committed.revision, source: address } : null
+        locatedTarget.current = value ? targetStamp(value, lease.loadId) : null
+        targetPublisher.current?.(value)
+      }}
+      reveal={onRevealSource ? address => { setInspecting(false); onRevealSource(address) } : undefined} />}
     {structureMounted && <Suspense fallback={structureOpen && active ? <p role="status">正在加载结构与样式…</p> : null}>
     <HtmlStructureEditor committed={committed} lease={lease} analysis={analysis} active={active && structureOpen} target={target ?? null}
       onTargetChange={(value, node, path) => {

@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from 'node:util'
+import { mosaicPatch, placeImage } from './imageComposites'
 import { getImageDecoder } from '../imageDecoder'
 import type { MediaFileContent, MediaFileOperation, MediaRectangle } from '../../../shared/workbench/mediaFiles'
 
@@ -47,7 +49,7 @@ export class ImageFileEditSession {
     const sharp = getImageDecoder()
     const prefix = this.prefix
     const reusable = prefix && prefix.operations.length <= operations.length
-      && prefix.operations.every((operation, index) => JSON.stringify(operation) === JSON.stringify(operations[index])) ? prefix : undefined
+      && prefix.operations.every((operation, index) => isDeepStrictEqual(operation, operations[index])) ? prefix : undefined
     if (reusable?.operations.length === operations.length) return reusable.content
     let working = reusable?.working ?? await sharp(bytes).autoOrient().keepMetadata().png().toBuffer()
     let width = reusable?.width ?? initial.width, height = reusable?.height ?? initial.height
@@ -56,7 +58,19 @@ export class ImageFileEditSession {
       let pipeline = sharp(working).keepMetadata()
       if (operation.type === 'image.crop') pipeline = pipeline.extract(crop(operation.rectangle, width, height))
       else if (operation.type === 'image.rotate') pipeline = pipeline.rotate(operation.degrees)
-      else if (operation.type === 'image.rectangle' || operation.type === 'image.ink') {
+      else if (operation.type === 'image.flip') pipeline = operation.direction === 'vertical' ? pipeline.flip() : pipeline.flop()
+      else if (operation.type === 'image.adjust') {
+        const { brightness, saturation, hue, contrast } = operation
+        pipeline = pipeline.modulate({ brightness, saturation, hue }).linear(contrast, 128 * (1 - contrast))
+      } else if (operation.type === 'image.expand') {
+        const { top, bottom, left, right, fill, color } = operation
+        if ((width + left + right) * (height + top + bottom) > 64_000_000) throw new Error('扩边后图片超过 6400 万像素，请缩小边距。')
+        pipeline = pipeline.extend({ top, bottom, left, right, extendWith: fill, background: color })
+      } else if (operation.type === 'image.place') {
+        pipeline = pipeline.composite([await placeImage(operation, crop(operation.rectangle, width, height))])
+      } else if (operation.type === 'image.mosaic') {
+        pipeline = pipeline.composite([await mosaicPatch(working, width, height, operation)])
+      } else if (operation.type === 'image.rectangle' || operation.type === 'image.ink') {
         const stroke = operation.strokeWidth * Math.min(width, height)
         const shape = operation.type === 'image.rectangle'
           ? `<rect x="${operation.rectangle.x * width}" y="${operation.rectangle.y * height}" width="${operation.rectangle.width * width}" height="${operation.rectangle.height * height}"/>`

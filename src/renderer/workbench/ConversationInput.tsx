@@ -9,7 +9,7 @@ import { composerTrigger, isLeadingComposerCommand, replaceComposerTrigger, type
 interface Props {
   value: string; onChange(value: string): void; onBlur(): void; onFocus(): void
   inputRef: RefObject<HTMLTextAreaElement | null>; disabled: boolean; readOnly: boolean
-  workspaceDirectory?: string; actions: AttachmentActions
+  workspaceDirectory?: string; actions: Pick<AttachmentActions, 'addFiles' | 'canAdd' | 'referenceEntries' | 'canReference'>
   onKeyDown(event: KeyboardEvent<HTMLTextAreaElement>): void
   onCompositionStart(): void; onCompositionEnd(): void
   onModel(): void; onPermission(): void; onNewConversation(): void; onReference(selection: boolean): void; onReferencePage?(): void; onReferenceObject?(): void

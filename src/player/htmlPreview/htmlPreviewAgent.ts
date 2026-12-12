@@ -3,6 +3,8 @@ import { mountPagination, type HtmlPreviewPagination } from './htmlPreviewPagina
 import { mountPlaceholders } from './htmlPreviewPlaceholders'
 import { HTML_PREVIEW_TARGET_MAX, htmlPreviewTargetReportSchema } from '../../shared/workbench/htmlPreview'
 import type { z } from 'zod'
+import type { HtmlPointProbeRequest } from '../../shared/workbench/htmlPreview'
+import { probeHtmlElements } from './probeHtmlElements'
 import { authoringMutationRoots, createDomAuthoring } from '../../components/web/authoringDom'
 import { createNestedDomAuthoring } from '../../components/web/nestedAuthoringDom'
 import { installHtmlFrameAuthoring } from '../../shared/html/htmlFrameAuthoring'
@@ -27,7 +29,7 @@ type AuthoringPreview = { type: 'html-preview.authoring-preview'; loadId: string
 type CardTargets = { type: 'html-preview.card-targets'; loadId: string; authorKeys: string[] }
 type SelectAuthor = { type: 'html-preview.select-author'; loadId: string; authorKey: string }
 type SelectSource = { type: 'html-preview.select-source'; loadId: string; domPath: HtmlPreviewTargetReport['domPath']; kind: 'text' | 'image' | null; expectedText?: string }
-type Command = Init | Patch | Navigate | Restore | EditMode | Visibility | ConfirmTargets | RefreshTargets | Selection | AuthoringRecords | AuthoringPreview | CardTargets | SelectAuthor | SelectSource
+type Command = Init | HtmlPointProbeRequest | Patch | Navigate | Restore | EditMode | Visibility | ConfirmTargets | RefreshTargets | Selection | AuthoringRecords | AuthoringPreview | CardTargets | SelectAuthor | SelectSource
 
 interface RuntimeNodeTracking {
   isRuntimeNode(node: Node): boolean
@@ -666,6 +668,13 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
       return
     }
     if (!loadId || message.loadId !== loadId) return
+    if (message.type === 'html-preview.inspect-points' && visible) {
+      if (typeof message.requestId !== 'string' || !Array.isArray(message.points) || message.points.length > HTML_PREVIEW_TARGET_MAX) return
+      const probes = readAuthoring(() => probeHtmlElements(doc, message.points, message.includeAncestors === true, tracking.isRuntimeNode,
+        typeof doc.elementsFromPoint === 'function' && doc.adoptedStyleSheets ? (x, y) => authoring.paintedElementAt(x, y) : undefined))
+      send({ event: 'element-probes', requestId: message.requestId, probes })
+      return
+    }
     if (message.type === 'html-preview.select-source' && visible) {
       const path = htmlPreviewTargetReportSchema.shape.domPath.safeParse(message.domPath)
       if (!path.success || !path.data.length) return

@@ -39,6 +39,23 @@ const span = z.object({
 
 const rect = z.object({ x: coordinate, y: coordinate, width: extent, height: extent }).strict()
 
+/** Read-only point probes. No HTML or user-input values cross this boundary. */
+export const htmlElementProbeSchema = z.object({
+  path: z.array(z.object({
+    name: z.string().min(1).max(100), index: z.number().int().nonnegative(), peers: z.number().int().positive(),
+    id: z.string().max(160), classes: z.string().max(300),
+  }).strict()).min(1).max(128),
+  rect,
+  directText: z.string().max(160),
+  dynamic: z.boolean(),
+  styles: z.array(z.tuple([z.string().max(50), z.string().max(160)])).max(32),
+}).strict()
+export type HtmlElementProbe = z.infer<typeof htmlElementProbeSchema>
+export type HtmlPointProbeRequest = {
+  type: 'html-preview.inspect-points'; loadId: string; requestId: string
+  points: Array<{ x: number; y: number }>; includeAncestors: boolean
+}
+
 /** A transient UI handle chosen by the workbench; never a persistent identity. */
 const targetHandle = id
 
@@ -162,6 +179,8 @@ export type HtmlPreviewResponse<T extends HtmlPreviewRequest> =
  * untrusted page output that only ever produces editor-side UI state.
  */
 export const htmlPreviewPageMessageSchema = z.discriminatedUnion('event', [
+  z.object({ event: z.literal('element-probes'), protocol: z.literal(1), leaseId: id, loadId: id,
+    seq: z.number().int().nonnegative(), requestId: id, probes: z.array(htmlElementProbeSchema).max(HTML_PREVIEW_TARGET_MAX) }).strict(),
   z.object({ event: z.literal('selection'), protocol: z.literal(1), leaseId: id, loadId: id, seq: z.number().int().nonnegative(),
     handle: id, anchor: z.number().int().nonnegative(), focus: z.number().int().nonnegative(), word: z.boolean().optional() }).strict(),
   z.object({ event: z.literal('card-targets'), protocol: z.literal(1), leaseId: id, loadId: id,

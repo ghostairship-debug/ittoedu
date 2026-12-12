@@ -1,7 +1,7 @@
 import type { DocumentSnapshot } from '../../../shared/workbench/document'
 import {
   acceptHtmlPreviewPageMessage, htmlPreviewPageMessageSchema, HTML_PREVIEW_TARGET_MAX,
-  type HtmlPreviewEditOutcome, type HtmlPreviewLease, type HtmlPreviewResolvedTarget, type HtmlPreviewRequest,
+  type HtmlElementProbe, type HtmlPointProbeRequest, type HtmlPreviewEditOutcome, type HtmlPreviewLease, type HtmlPreviewResolvedTarget, type HtmlPreviewRequest,
 } from '../../../shared/workbench/htmlPreview'
 import { htmlPreviewTargetReportSchema } from '../../../shared/workbench/htmlPreview'
 import type { z } from 'zod'
@@ -44,6 +44,7 @@ export class HtmlPreviewController {
   private pendingGesture: { start: HtmlPreviewGesture; latest: HtmlPreviewGesture; delivered: boolean } | null = null
   private resolvingSelection: { handle: string; selection?: HtmlTargetReport['selection'] } | null = null
   private requestSerial = 0
+  private readonly inspections = new Map<string, (probes: HtmlElementProbe[]) => void>()
   private modeRequest: { requestId: string; enabled: boolean } | null = null
   private editMode = false
   private acknowledgedEditMode = false
@@ -90,6 +91,7 @@ export class HtmlPreviewController {
     if (!acceptHtmlPreviewPageMessage(message, { leaseId: this.lease.leaseId, loadId: this.lease.loadId, lastSeq: this.lastSeq }).accept) return
     if (message.event !== 'ready') this.lastSeq = message.seq
     if (message.event === 'ready') { this.lastSeq = -1; this.reloading = false; this.events.onReady(message.sectionCount, message.sectionsAmbiguous) }
+    if (message.event === 'element-probes') this.inspections.get(message.requestId)?.(message.probes)
     if (message.event === 'page') this.events.onPage(message.pageIndex, message.perPageScroll)
     if (message.event === 'card-targets') {
       this.cardTargets.clear()
@@ -122,6 +124,23 @@ export class HtmlPreviewController {
     }
     if (this.visible && this.editMode && message.event === 'edit-targets') this.queueConfirmation(message.scanId, message.targets)
   }
+
+  inspect(points: HtmlPointProbeRequest['points'], includeAncestors: boolean): Promise<HtmlElementProbe[]> {
+    if (!this.active || !this.visible || this.reloading || !points.length || !this.iframe.contentWindow) return Promise.resolve([])
+    const revision = this.revision, requestId = crypto.randomUUID()
+    return new Promise(resolve => {
+      const finish = (probes: HtmlElementProbe[]) => {
+        window.clearTimeout(timer)
+        this.inspections.delete(requestId)
+        resolve(this.active && this.visible && !this.reloading && this.revision === revision ? probes : [])
+      }
+      const timer = window.setTimeout(() => finish([]), 1000)
+      this.inspections.set(requestId, finish)
+      this.iframe.contentWindow?.postMessage({ type: 'html-preview.inspect-points', loadId: this.lease.loadId,
+        requestId, points: points.slice(0, HTML_PREVIEW_TARGET_MAX), includeAncestors } satisfies HtmlPointProbeRequest, '*')
+    })
+  }
+  private cancelInspections(): void { for (const finish of this.inspections.values()) finish([]) }
 
   init(): void {
     this.iframe.contentWindow?.postMessage({ type: 'html-preview.init', leaseId: this.lease.leaseId, loadId: this.lease.loadId }, '*')
@@ -161,6 +180,7 @@ export class HtmlPreviewController {
 
   beginReload(): void {
     this.reloading = true
+    this.cancelInspections()
     this.reloadFrameLoaded = false
     this.lastSeq = -1
     this.requestSerial += 1
@@ -178,7 +198,7 @@ export class HtmlPreviewController {
 
   setVisibility(visible: boolean): void {
     this.visible = visible
-    if (!visible) { this.requestSerial++; this.pendingConfirmation = null }
+    if (!visible) { this.cancelInspections(); this.requestSerial++; this.pendingConfirmation = null }
     this.iframe.contentWindow?.postMessage({ type: 'html-preview.visibility', loadId: this.lease.loadId, active: visible }, '*')
   }
 
@@ -377,6 +397,7 @@ export class HtmlPreviewController {
 
   dispose(): void {
     this.active = false
+    this.cancelInspections()
     this.requestSerial += 1
     window.removeEventListener('message', this.onMessage)
     this.selected = null

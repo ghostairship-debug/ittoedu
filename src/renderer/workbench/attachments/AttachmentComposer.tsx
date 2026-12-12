@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { AttachmentSnapshot, InputAttachmentReference } from '../../../shared/workbench/attachments'
+import { candidateSummary, regionSummary, type VisualRegion } from '../../../shared/workbench/visualRegion'
 import { AttachmentThumbnail } from './AttachmentThumbnail'
 import { readAttachmentFile, type IntakeJob } from './attachmentIntake'
 import type { AttachmentIntakeFile, AttachmentsDesktopAPI } from '../../../shared/workbench/attachmentsDesktop'
@@ -14,7 +15,7 @@ export interface AttachmentComposerProps {
   /** A function child receives the add actions for a "+" menu; plain children keep the inline buttons. */
   children?: ReactNode | ((actions: AttachmentActions) => ReactNode)
 }
-export interface AttachmentActions { addFiles(): void; referenceWorkspace(): void; referenceEntries(workspaceId: string, entryIds: string[]): void; canAdd: boolean; canReference: boolean }
+export interface AttachmentActions { addRegion(bytes: Uint8Array, region: VisualRegion): void; addFiles(): void; referenceWorkspace(): void; referenceEntries(workspaceId: string, entryIds: string[]): void; canAdd: boolean; canReference: boolean }
 const references = (snapshot: AttachmentSnapshot): InputAttachmentReference[] => snapshot.representations.map(representation => ({ attachmentId: snapshot.id, representationId: representation.id, role: 'reference', delivery: !snapshot.derivedFrom && representation.kind === 'image' ? 'inline' : 'source' }))
 const htmlImage = /<img\b[^>]*\bsrc\s*=\s*(["'])(data:image\/(png|jpeg|webp|gif);base64,([^"']+))\1/gi
 
@@ -63,9 +64,9 @@ export function AttachmentComposer({ api = window.desktopAPI?.attachments, value
     return () => { active = false }
   }, [api, value, snapshots])
   const apply = (next: InputAttachmentReference[]) => { const previous = current.current; current.current = next; change.current(next, previous) }
-  const append = (snapshot: AttachmentSnapshot) => {
+  const append = (snapshot: AttachmentSnapshot, region?: VisualRegion) => {
     setSnapshots(previous => ({ ...previous, [snapshot.id]: snapshot }))
-    apply([...current.current, ...references(snapshot)])
+    apply([...current.current, ...references(snapshot).map(ref => region ? { ...ref, region } : ref)])
   }
   const work = async (action: () => Promise<void>) => {
     if (!api || disabled || busy) return
@@ -94,12 +95,20 @@ export function AttachmentComposer({ api = window.desktopAPI?.attachments, value
         if (currentJob()) updateJobs(jobs => jobs.map(item => item.id === job.id && (item.state === 'reading' || item.state === 'preparing')
           ? { ...item, state: total > 0 && loaded >= total ? 'preparing' : 'reading', progress: total > 0 ? Math.min(1, loaded / total) : undefined } : item))
       }, requestId)
-        .then(snapshot => { if (currentJob() && live.current && jobsRef.current.some(item => item.id === job.id)) { append(snapshot); updateJobs(jobs => jobs.filter(item => item.id !== job.id)); if (job.authorizationId) void api.release([job.authorizationId]).catch(() => undefined) } })
+        .then(snapshot => { if (currentJob() && live.current && jobsRef.current.some(item => item.id === job.id)) { append(snapshot, job.region); updateJobs(jobs => jobs.filter(item => item.id !== job.id)); if (job.authorizationId) void api.release([job.authorizationId]).catch(() => undefined) } })
         .catch(failure => { if (currentJob()) updateJobs(jobs => jobs.map(item => item.id === job.id ? { ...item, state: 'failed', error: failure instanceof Error ? failure.message : '附件处理失败' } : item)) })
         .finally(() => { if (pending.current.get(job.id)?.requestId === requestId) { pending.current.delete(job.id); updateJobs(jobs => [...jobs]); pump() } })
     }
   }
   const enqueue = (newJobs: IntakeJob[]) => { if (disabled || !api) return; updateJobs(jobs => [...jobs, ...newJobs]); pump() }
+  const addRegion = (bytes: Uint8Array, region: VisualRegion) => {
+    const name = `画面选区 ${region.crop.width}×${region.crop.height}.png`
+    enqueue([{ id: crypto.randomUUID(), name, region, state: 'queued',
+      run: async (signal, _progress, requestId) => {
+        signal.throwIfAborted()
+        return api!.receive({ requestId, name, bytes, source: 'paste', mediaType: 'image/png' })
+      } }])
+  }
   const receive = (files: File[], source: 'paste' | 'drop') => {
     enqueue(files.map(file => ({ id: crypto.randomUUID(), name: file.name || '粘贴图片.png', state: 'queued', run: async (signal, progress, requestId) => {
       const bytes = await readAttachmentFile(file, signal, progress); signal.throwIfAborted()
@@ -229,6 +238,7 @@ export function AttachmentComposer({ api = window.desktopAPI?.attachments, value
       const sourceId = snapshot.derivedFrom ?? id
       const selected = value.filter(ref => ref.attachmentId === id)
       const sourceOnly = selected.every(ref => ref.delivery === 'source')
+      const region = selected[0]?.region
       return <details key={sourceId} className="attachment-composer__reference">
         <summary title={`${snapshot.source.pathHint ?? snapshot.name} · ${snapshot.source.kind === 'workspace' ? '工作空间文件' : '附件'} · ${sourceOnly ? '按需读取' : '直接发送'}`}>
           <AttachmentThumbnail api={api} snapshot={snapshot} /><strong>{snapshot.name}</strong>
@@ -236,6 +246,12 @@ export function AttachmentComposer({ api = window.desktopAPI?.attachments, value
           <button type="button" aria-label={`移除附件 ${snapshot.name}`} title="移除引用" disabled={busy || disabled} onClick={event => { event.preventDefault(); apply(current.current.filter(ref => ref.attachmentId !== id)) }}>×</button>
         </summary>
         <div className="attachment-composer__reference-details"><span style={{ fontSize: 12 }}>{Math.ceil(snapshot.byteLength / 1024)} KB · {sourceOnly ? '供助手按需读取' : pending ? '原件目录' : `本轮直接发送 · ${selected.length} 个表示`} · 尚未发送</span>
+        {region && <div style={{ fontSize: 12, overflowWrap: 'anywhere', marginTop: 4 }}>
+          {regionSummary(region)}
+          {region.candidates.length > 0 && <details><summary>查看定位线索</summary>
+            <ul>{region.candidates.map((item, index) => <li key={index}>{candidateSummary(item)}</li>)}</ul>
+          </details>}
+        </div>}
         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 4 }}>
           {!pending && selected.length > 1 && <select aria-label={`${snapshot.name}预览表示`} value={previewSelection[id] ?? snapshot.representations.find(rep => rep.kind === 'image')?.id ?? selected[0].representationId} onChange={event => setPreviewSelection(previous => ({ ...previous, [id]: event.target.value }))}>
             {selected.map(ref => { const rep = snapshot.representations.find(item => item.id === ref.representationId)!; return <option key={ref.representationId} value={ref.representationId}>{rep.provenance.locator?.page ? `第 ${rep.provenance.locator.page} 页 · ` : ''}{rep.kind === 'image' ? '图片' : '文本'} · {rep.provenance.locator?.paragraph ?? ref.representationId}</option> })}
@@ -258,7 +274,7 @@ export function AttachmentComposer({ api = window.desktopAPI?.attachments, value
         </div>
       </details>
     })}</div>
-    {typeof children === 'function' && children({ addFiles: () => void work(async () => { granted(await api!.select()) }), referenceWorkspace: () => void startReference(),
+    {typeof children === 'function' && children({ addRegion, addFiles: () => void work(async () => { granted(await api!.select()) }), referenceWorkspace: () => void startReference(),
       referenceEntries: (workspaceId, entryIds) => void work(async () => { granted(await api!.workspaceFiles({ workspaceId, entryIds })) }),
       canAdd: Boolean(api) && !disabled && !busy, canReference: Boolean(api) && !disabled && !busy && Boolean(workspaceDirectory) })}
     {extracting && <div role="status">正在提取 {extracting.name}：{extracting.total ? `${extracting.loaded}/${extracting.total} 页已保留` : '读取首批页码…'}
