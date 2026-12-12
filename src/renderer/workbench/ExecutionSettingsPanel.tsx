@@ -234,7 +234,7 @@ export function ExecutionSettingsPanel({ open, entry = 'default', onClose, api: 
     const controls = dialog.current?.querySelectorAll<HTMLElement>('button,input,select,textarea,summary,a[href]') ?? []
     const available = [...controls].filter(control => {
       if (control.matches(':disabled,[type=hidden]') || control.closest('[hidden]') || control.tabIndex < 0) return false
-      const owner = control.matches('summary') ? control.parentElement?.parentElement : control.parentElement
+      const owner = control.localName === 'summary' ? control.parentElement?.parentElement : control.parentElement
       return !owner?.closest('details:not([open])')
     })
     const first = available[0], last = available.at(-1)

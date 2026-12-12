@@ -45,5 +45,11 @@ it('uses only view decorations for search and clears them on Escape', () => {
   fireEvent.keyDown(input, { key: 'Escape' })
   expect(container.querySelectorAll('.office-word-search-hit')).toHaveLength(0)
   expect(screen.queryByLabelText('查找文字')).toBeNull()
+  const editor = container.querySelector('.office-word-prosemirror')!
+  fireEvent.keyDown(editor, { key: 'f', ctrlKey: true })
+  expect(screen.getByLabelText('查找文字')).toBeVisible()
+  editor.addEventListener('keydown', event => event.preventDefault(), { once: true })
+  fireEvent.keyDown(editor, { key: 'Escape' })
+  expect(screen.queryByLabelText('查找文字')).toBeNull()
   expect(onEdit).not.toHaveBeenCalled()
 })

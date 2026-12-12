@@ -1123,3 +1123,93 @@ it('passes an outside bound HTML exact-file grant through the real Engine file r
   expect(session.read().revision).toBe(current.revision)
   expect(await fs.readFile(outside, 'utf8')).toBe('<p>disk HTML</p>')
 })
+
+it('studio binds a reviewed graph to one submission and runs both host searches without model-generated tool calls', async () => {
+  const { studioInstruction, compileStudioPlan } = await import('../../src/shared/workbench/studioPlan')
+  const f = await fixture(async (_url, options) => finalReplyResponse(JSON.parse(String(options?.body)).model, '检索已结束。'), true)
+  try {
+    await configureConversation(f.settings, 'http://127.0.0.1:1/v1')
+    const space = await f.service.operate({ type: 'workspace', root: f.workspace }) as { workspace: { workspaceId: string } }
+    const conversation = await f.service.operate({ type: 'create-conversation', workspaceId: space.workspace.workspaceId }) as ConversationRecord
+    const studioPlan = { name: '并行搜索', brief: '', nodes: ['draft','missing'].map((task, i) => ({
+      id: 'n' + i, label: task, kind: 'files' as const, task, needs: [] as string[],
+    })) }
+    const input = { type: 'send', workspaceId: conversation.workspaceId, conversationId: conversation.conversationId, studioPlan,
+      submissionId: randomUUID(), expectedRevision: conversation.revision, text: studioInstruction(studioPlan), documents: [], permission: 'read-only' }
+    await expect(f.service.operate({ ...input, text: '/workflow 变更' })).rejects.toThrow('不一致')
+    const sent = await f.service.operate(input) as ExecutionSendResult
+    expect(sent.run?.runId).toBeTruthy()
+    const ended = await f.service.engine.wait(sent.run!.runId)
+    expect(ended.workflow).toMatchObject({ definition: compileStudioPlan(studioPlan), status: 'completed',
+      nodes: { n0: { status: 'succeeded' }, n1: { status: 'succeeded' } } })
+    expect(ended.tools.filter(item => item.call.name === 'file.search')).toHaveLength(2)
+    const repeated = await f.service.operate(input) as ExecutionSendResult
+    expect(repeated.submission.runId).toBe(ended.runId)
+    expect((await f.service.submissions.read(input.submissionId))?.start.workflow).toEqual(ended.workflow!.definition)
+    expect((await f.service.runs.list()).map(record => record.runId)).toEqual([ended.runId])
+  } finally { await f.service.shutdown() }
+})
+
+it('studio rejects read-only graphs containing any write node before consuming drafts or running a search', async () => {
+  const { studioInstruction } = await import('../../src/shared/workbench/studioPlan')
+  const transport = vi.fn(async () => { throw new Error('A refused graph must not contact the provider') })
+  const f = await fixture(transport, true)
+  try {
+    const space = await f.service.operate({ type: 'workspace', root: f.workspace }) as { workspace: { workspaceId: string } }
+    const conversation = await f.service.operate({ type: 'create-conversation', workspaceId: space.workspace.workspaceId }) as ConversationRecord
+    const identity = { workspaceId: conversation.workspaceId, conversationId: conversation.conversationId }
+    const draft = await f.service.operate({ type: 'draft', ...identity, expectedRevision: conversation.revision,
+      text: '保留这份草稿', documents: [reference(f.document)], attachments: [] }) as ConversationRecord
+    for (const kind of ['worker', 'image', 'html', 'docx', 'xlsx', 'pptx'] as const) {
+      const studioPlan = { name: '先查找再创作', brief: '', nodes: [
+        { id: 'n1', kind: 'files' as const, label: '查找', task: 'draft', needs: [] },
+        { id: 'n2', kind, label: '创作', task: '制作新内容', needs: kind === 'image' ? [] : ['n1'] },
+      ] }
+      await expect(f.service.operate({ type: 'send', ...identity, submissionId: randomUUID(), expectedRevision: draft.revision,
+        text: studioInstruction(studioPlan), studioPlan, documents: [], permission: 'read-only' })).rejects.toThrow('只读模式')
+    }
+    expect(await f.service.operate({ type: 'conversation', ...identity })).toMatchObject({
+      revision: draft.revision, inputDraft: draft.inputDraft, frozenContextRefs: draft.frozenContextRefs,
+    })
+    expect(await f.service.submissions.list()).toEqual([])
+    expect(await f.service.runs.list()).toEqual([])
+    expect(transport).not.toHaveBeenCalled()
+  } finally { await f.service.shutdown() }
+})
+
+it('studio recovery isolates orphaned graphs, mismatched permissions and incomplete plans without dispatching', async () => {
+  const { studioInstruction } = await import('../../src/shared/workbench/studioPlan')
+  const transport = vi.fn(async () => { throw new Error('A damaged graph must not contact the provider') })
+  const f = await fixture(transport, true)
+  try {
+    await configureConversation(f.settings, 'http://127.0.0.1:1/v1')
+    const space = await f.service.operate({ type: 'workspace', root: f.workspace }) as { workspace: { workspaceId: string } }
+    const conversation = await f.service.operate({ type: 'create-conversation', workspaceId: space.workspace.workspaceId }) as ConversationRecord
+    const identity = { workspaceId: conversation.workspaceId, conversationId: conversation.conversationId }
+    await f.service.operate({ type: 'pause-queue', ...identity })
+    const studioPlan = { name: '生成文档', brief: '', nodes: [{ id: 'n1', label: '撰写', task: '撰写讲义', kind: 'docx' as const, needs: [] }] }
+    const submissionId = randomUUID()
+    await f.service.operate({ type: 'send', ...identity, submissionId, expectedRevision: conversation.revision,
+      text: studioInstruction(studioPlan), studioPlan, documents: [], permission: 'workspace' })
+    const original = (await f.service.submissions.read(submissionId))!
+    expect(original.state).toBe('queued')
+    const directory = path.join(f.root, 'desktop', 'submissions')
+    const filename = path.join(directory, (await fs.readdir(directory)).find(name => /^[a-f0-9]{64}\.json$/.test(name))!)
+    for (const invalid of [
+      { ...original, studioPlan: undefined },
+      { ...original, start: { ...original.start, workflow: undefined } },
+      { ...original, start: { ...original.start, permission: 'full' } },
+      { ...original, permission: 'read-only', start: { ...original.start, permission: 'read-only' } },
+    ]) {
+      await fs.writeFile(filename, JSON.stringify(invalid))
+      await expect(f.service.submissions.read(submissionId)).rejects.toThrow(/画布|执行图/)
+      expect(await f.service.submissions.list()).toEqual([])
+      expect(f.service.submissions.recoveryIssues).toHaveLength(1)
+    }
+    await fs.writeFile(filename, JSON.stringify(original))
+    expect(await f.service.submissions.list()).toMatchObject([{ submissionId, studioPlan }])
+    expect(f.service.submissions.recoveryIssues).toEqual([])
+    expect(await f.service.runs.list()).toEqual([])
+    expect(transport).not.toHaveBeenCalled()
+  } finally { await f.service.shutdown() }
+})

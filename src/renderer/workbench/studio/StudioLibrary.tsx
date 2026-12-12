@@ -1,0 +1,178 @@
+import { useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react'
+import { ArrowDown, ArrowUp, Check, FileInput, Library, Pencil, Plus, Search, Trash2, X } from 'lucide-react'
+import { blankEntry, composeLibrary, decodeMaterial, libraryKey, libraryKinds, readLibrary, templateFields, updateLibrary, type StudioEntry } from './studioLibraryStore'
+import './studioLibrary.css'
+
+type Props = { workspaceId: string; onInsert(text: string): void }
+const message = (reason: unknown) => reason instanceof Error ? reason.message : '资料操作失败。'
+const starters = [
+  { title: '改写为目标读者的版本', text: '面向{{读者}}改写所附资料，保留数字、专名与因果关系。将篇幅控制在{{字数}}字以内，使用{{语气}}的语气。' },
+  { title: '逐项核对事实', text: '逐项核对{{核对对象}}中的数字和结论。列出对应的资料原文和差异，单列缺少证据的项目。' },
+  { title: '按品牌规范审稿', text: '依据所附术语表和品牌规范检查{{作品}}。给出原句、建议修改和对应依据，保留原文未涉及的内容。' },
+]
+
+export function StudioLibrary(props: Props) {
+  // Replacing the workspace must also forget transient selection, previews and form data.
+  return <WorkspaceLibrary key={props.workspaceId} {...props} />
+}
+
+function WorkspaceLibrary({ workspaceId, onInsert }: Props) {
+  const [items, setItems] = useState<StudioEntry[]>([])
+  const [chosen, setChosen] = useState<string[]>([])
+  const [values, setValues] = useState(() => new Map<string, string>())
+  const [editing, setEditing] = useState<{ before?: StudioEntry; draft: StudioEntry }>()
+  const [deleting, setDeleting] = useState(false)
+  const [query, setQuery] = useState(''), [filter, setFilter] = useState('all')
+  const [busy, setBusy] = useState(false), [error, setError] = useState(''), [notice, setNotice] = useState('')
+  const picker = useRef<HTMLInputElement>(null)
+  useEffect(() => {
+    const load = (event?: StorageEvent) => {
+      if (event && event.key !== null && event.key !== libraryKey(workspaceId)) return
+      try {
+        setItems(readLibrary(workspaceId)); setError('')
+        if (event) { setChosen([]); setValues(new Map()); setNotice('资料已在其他窗口更新，请重新选择。') }
+      } catch (reason) { setItems([]); setChosen([]); setError(message(reason)) }
+    }
+    load()
+    window.addEventListener('storage', load)
+    return () => window.removeEventListener('storage', load)
+  }, [workspaceId])
+  const selected = useMemo(() => {
+    const byId = new Map(items.map(item => [item.id, item]))
+    return chosen.flatMap(id => byId.get(id) ?? [])
+  }, [chosen, items])
+  const { fields, text, warning } = useMemo(() => {
+    let fields: string[] = []
+    try {
+      fields = templateFields(selected)
+      return { fields, text: composeLibrary(selected, values), warning: '' }
+    } catch (reason) { return { fields, text: '', warning: message(reason) } }
+  }, [selected, values])
+  const matching = useMemo(() => {
+    const term = query.trim().toLowerCase()
+    return items.filter(item => (filter === 'all' || item.kind === filter)
+      && (!term || [item.title, item.text, item.source].some(value => value?.toLowerCase().includes(term))))
+  }, [items, query, filter])
+  function edit(draft: StudioEntry, before?: StudioEntry) {
+    setEditing({ draft, before }); setDeleting(false); setNotice(''); setError('')
+  }
+  function patch(value: Partial<StudioEntry>) {
+    setEditing(current => current && { ...current, draft: { ...current.draft, ...value } })
+    setDeleting(false)
+  }
+  async function importText(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0]
+    event.target.value = ''
+    if (!file || busy) return
+    setBusy(true); setError(''); setNotice('')
+    try {
+      if (file.size > 5 * 1024 * 1024) throw new Error('文件超过 5 MB，请粘贴需要复用的片段。')
+      const content = decodeMaterial(new Uint8Array(await file.arrayBuffer()))
+      edit({ ...blankEntry(), title: file.name, source: file.name, text: content })
+    } catch (reason) { setError(message(reason)) }
+    finally { setBusy(false) }
+  }
+  async function save(remove = false) {
+    if (busy || !editing) return
+    setBusy(true); setError('')
+    try {
+      const { before, draft } = editing
+      const result = await updateLibrary(workspaceId, before, remove ? null : draft)
+      setItems(result); setEditing(undefined); setDeleting(false)
+      if (remove) setChosen(ids => ids.filter(id => id !== draft.id))
+      else { setFilter('all'); setQuery('') }
+      setNotice(remove ? '已移除本机副本，源文件保持不变。' : '已保存至当前工作区的本机资料库。')
+    } catch (reason) { setError(message(reason)) }
+    finally { setBusy(false) }
+  }
+  function toggle(id: string) {
+    setChosen(ids => ids.includes(id) ? ids.filter(item => item !== id) : [...ids, id])
+    setNotice('')
+  }
+  function move(index: number, by: number) {
+    setChosen(ids => {
+      const next = [...ids], [item] = next.splice(index, 1)
+      next.splice(index + by, 0, item)
+      return next
+    })
+  }
+  function insert() {
+    if (!selected.length || busy || editing || warning) return
+    try {
+      onInsert(text)
+      setNotice('已插入助手草稿，请检查后发送。')
+    } catch (reason) { setError(message(reason)) }
+  }
+  const draft = editing?.draft
+  return <section className="studio-library" aria-label="项目资料与指令库">
+    <header>
+      <div><h3><Library size={18}/>项目资料与指令库</h3><p>仅保存在本机当前工作区。勾选并插入后，内容才会进入助手草稿。</p></div>
+      {!editing && <div className="lib-actions">
+        <input hidden ref={picker} type="file" accept="text/*,.md,.markdown,.csv,.tsv,.json,.jsonl,.yaml,.yml,.srt,.vtt,.log" aria-label="选择文本文件" onChange={importText}/>
+        <button type="button" disabled={busy || !workspaceId} onClick={() => picker.current?.click()}><FileInput size={15}/>导入文本</button>
+        <button type="button" className="lib-primary" disabled={busy || !workspaceId} onClick={() => edit(blankEntry())}><Plus size={15}/>新建条目</button>
+      </div>}
+    </header>
+    {error && <p role="alert">{error}</p>}
+    {notice && <p role="status">{notice}</p>}
+    {draft ? <form className="lib-edit" onSubmit={event => { event.preventDefault(); if (!deleting) void save() }}>
+      <div className="lib-actions">
+        <select aria-label="资料类别" disabled={busy} value={draft.kind} onChange={e => patch({ kind: e.target.value as StudioEntry['kind'] })}>
+          {Object.entries(libraryKinds).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+        </select>
+        <input required autoFocus aria-label="条目标题" placeholder="给条目起个名字" disabled={busy} value={draft.title} onChange={e => patch({ title: e.target.value })}/>
+      </div>
+      {draft.source && <p>来源为 {draft.source}。保存的是文本副本，不会修改源文件。</p>}
+      {draft.kind === 'template' && <p>{'用 {{读者}} 等占位符添加参数，组合时填写。'}</p>}
+      <textarea required disabled={busy} aria-label="条目内容" value={draft.text} onChange={e => patch({ text: e.target.value })} placeholder="输入或粘贴项目资料、术语、品牌规范或常用指令…" />
+      <div className="lib-actions">
+        {editing.before && <button type="button" className="lib-danger" disabled={busy} onClick={() => deleting ? void save(true) : setDeleting(true)}>
+          <Trash2 size={15}/>{deleting ? '确认删除本机条目' : '删除'}
+        </button>}
+        <button type="button" className="lib-end" disabled={busy} onClick={() => { setEditing(undefined); setError('') }}>取消</button>
+        <button type="submit" className="lib-primary" disabled={busy || deleting || !draft.title.trim() || !draft.text.trim()}><Check size={15}/>保存条目</button>
+      </div>
+    </form> : <div className="lib-body">
+      <div className="lib-pool">
+        <div className="lib-actions">
+          <label className="lib-search"><Search size={15}/><input type="search" aria-label="搜索项目资料" value={query} placeholder="搜索标题、正文或来源" onChange={e => setQuery(e.target.value)}/></label>
+          <select aria-label="筛选类别" value={filter} onChange={e => setFilter(e.target.value)}>
+            <option value="all">全部类别</option>
+            {Object.entries(libraryKinds).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+          </select>
+        </div>
+        <div className="lib-list">
+          {matching.map(item => <div className="lib-item" data-selected={chosen.includes(item.id)} key={item.id}>
+            <label><input type="checkbox" checked={chosen.includes(item.id)} onChange={() => toggle(item.id)} aria-label={'选择 ' + item.title}/>
+              <span><strong>{item.title}</strong><small>{libraryKinds[item.kind]} · {item.text.length.toLocaleString()} 字符</small><p>{item.text.slice(0, 240)}</p></span>
+            </label>
+            <button type="button" className="lib-icon" aria-label={'编辑 ' + item.title} onClick={() => edit(item, item)}><Pencil size={15}/></button>
+          </div>)}
+          {!matching.length && <p className="lib-empty">{items.length ? '没有匹配的条目，试试其他关键词。' : '导入一个文本文件，或新建条目后粘贴常用内容。'}</p>}
+        </div>
+        <details open={!items.length}>
+          <summary>从操作模板开始</summary>
+          {starters.map(starter => <button type="button" key={starter.title} disabled={busy || !workspaceId} onClick={() => edit({ ...blankEntry(), kind: 'template', ...starter })}><Plus size={14}/>{starter.title}</button>)}
+        </details>
+      </div>
+      <div className="lib-assembly">
+        <div className="lib-actions"><strong>组合预览 · {selected.length}</strong>
+          {!!selected.length && <button type="button" className="lib-end" onClick={() => { setChosen([]); setValues(new Map()) }}>清空选择</button>}
+        </div>
+        {!!selected.length && <div className="lib-selection">
+          {selected.map((item, i) => <div className="lib-actions" key={item.id}>
+            <span>{i + 1}. {item.title}</span>
+            <button type="button" className="lib-icon" disabled={!i} aria-label={'上移 ' + item.title} onClick={() => move(i, -1)}><ArrowUp size={14}/></button>
+            <button type="button" className="lib-icon" disabled={i === selected.length - 1} aria-label={'下移 ' + item.title} onClick={() => move(i, 1)}><ArrowDown size={14}/></button>
+            <button type="button" className="lib-icon" aria-label={'移除 ' + item.title} onClick={() => toggle(item.id)}><X size={14}/></button>
+          </div>)}
+          {fields.map(key => <label key={key}>{key}<input value={values.get(key) ?? ''} placeholder="留空保留占位符" onChange={e => setValues(new Map(values).set(key, e.target.value))}/></label>)}
+        </div>}
+        {warning ? <p role="alert">{warning}</p> : <textarea readOnly value={text} aria-label="即将插入的内容" placeholder="勾选左侧的资料和模板，按选择顺序组合。可调整顺序后一次插入。" />}
+        <div className="lib-actions"><small>{text.length.toLocaleString()} 字符</small>
+          <button type="button" className="lib-primary lib-end" disabled={!selected.length || busy || !!warning} onClick={insert}>插入助手草稿</button>
+        </div>
+      </div>
+    </div>}
+  </section>
+}

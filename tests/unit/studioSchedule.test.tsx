@@ -1,0 +1,197 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { StudioClock, StudioSchedule } from '../../src/renderer/workbench/studio/StudioSchedule'
+import { addStudioTask, checkStudioReceipts, nextStudioTime, readStudioTasks, scheduleKey, scheduleRoute,
+  tickStudioTasks, updateStudioTasks, type SchedulePorts } from '../../src/renderer/workbench/studio/studioScheduleStore'
+import { disclosedExecutionSettings, executionDesktopRequestSchema, type ExecutionDesktopAPI } from '../../src/shared/workbench/executionDesktop'
+import type { ExecutionSettingsAPI } from '../../src/shared/workbench/executionSettingsDesktop'
+import type { ExecutionSettingsView } from '../../src/shared/workbench/executionSettings'
+
+const first = +new Date(2030, 0, 30, 15, 30)
+const previousLock = Object.getOwnPropertyDescriptor(navigator, 'locks')
+const workspaceId = 'workspace-a'
+const mounted = first - 60000
+beforeEach(() => {
+  let tail = Promise.resolve()
+  Object.defineProperty(navigator, 'locks', { configurable: true, value: {
+    request: vi.fn((_key: string, fn: () => unknown) => {
+      const done = tail.then(fn)
+      tail = done.then(() => {}, () => {})
+      return done
+    }),
+  } })
+})
+afterEach(() => {
+  cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); localStorage.clear()
+  if (previousLock) Object.defineProperty(navigator, 'locks', previousLock)
+  else Reflect.deleteProperty(navigator, 'locks')
+})
+
+function fixture() {
+  const view = {
+    profile: { revision: 4, roles: { conversation: { connectionId: 'route-1', model: 'assistant' },
+      imageGenerate: null, imageEdit: null, vision: null } },
+    connections: [{ hasCredential: true, revoked: false, connection: { id: 'route-1', revision: 9, provider: 'provider',
+      billing: { kind: 'metered' }, auth: { kind: 'api-key', credentialRef: 'not-to-be-stored' } } }],
+  } as ExecutionSettingsView
+  const api = {
+    createConversation: vi.fn(async () => ({ workspaceId, conversationId: crypto.randomUUID(), revision: 7 })),
+    send: vi.fn(async (_input: unknown) => ({ submission: { state: 'accepted', runId: 'r1' }, run: { status: 'completed' } })),
+    submission: vi.fn(async (): Promise<unknown> => null), run: vi.fn(async () => ({ status: 'completed' })),
+    subscribe: vi.fn(() => () => {}),
+  }
+  const settingsAPI = { read: vi.fn(async () => view) }
+  const ports = { api: api as unknown as ExecutionDesktopAPI, settingsAPI: settingsAPI as unknown as ExecutionSettingsAPI, onCreated: vi.fn(), workspaceId }
+  return { api, view, settingsAPI, ports }
+}
+
+async function plan(frequency: 'daily' | 'weekly' | 'once' = 'daily') {
+  vi.useFakeTimers()
+  vi.setSystemTime(mounted)
+  const inputs = fixture()
+  await addStudioTask(workspaceId, first, frequency, '整理本周待办', scheduleRoute(inputs.view))
+  vi.setSystemTime(first)
+  return inputs
+}
+const run = (ports: SchedulePorts, started = mounted) => tickStudioTasks(ports, started, () => true)
+
+describe('local workspace schedules', () => {
+  it('serializes two owners, advances a daily slot, and sends only to a new read-only conversation with the displayed model', async () => {
+    const { api, ports, view } = await plan()
+    await Promise.all([run(ports), run(ports), run(ports)])
+    expect(api.createConversation).toHaveBeenCalledTimes(1)
+    expect(api.send).toHaveBeenCalledTimes(1)
+    expect(ports.onCreated).toHaveBeenCalledTimes(1)
+    const task = readStudioTasks(workspaceId)[0]
+    expect(task.next).toBe(+new Date(2030, 0, 31, 15, 30))
+    expect(task.last?.status).toBe('completed')
+    const sent = api.send.mock.calls[0][0] as Record<string, unknown>
+    expect(sent).toEqual({ workspaceId, conversationId: task.last?.conversationId, submissionId: task.last?.submissionId,
+      text: '整理本周待办', permission: 'read-only', expectedRevision: 7, mode: 'queue', documents: [], attachments: [],
+      disclosedSettings: disclosedExecutionSettings(view) })
+    expect(executionDesktopRequestSchema.safeParse({ type: 'send', ...sent }).success).toBe(true)
+    expect(localStorage.getItem(scheduleKey(workspaceId))).not.toContain('not-to-be-stored')
+    expect(readStudioTasks('other')).toEqual([])
+  })
+
+  it('does not run missed or paused tasks and advances the weekly calendar across month boundaries', async () => {
+    const { api, ports } = await plan('weekly')
+    await run(ports, first + 1)
+    const task = readStudioTasks(workspaceId)[0]
+    expect(task.last?.status).toBe('missed')
+    expect(task.next).toBe(+new Date(2030, 1, 6, 15, 30))
+    vi.setSystemTime(+new Date(2030, 2, 1, 10, 0))
+    await run(ports)
+    expect(readStudioTasks(workspaceId)[0].next).toBe(+new Date(2030, 2, 6, 15, 30))
+    await updateStudioTasks(workspaceId, items => { items[0].paused = true })
+    vi.setSystemTime(+new Date(2030, 2, 6, 15, 30))
+    await run(ports)
+    expect(api.createConversation).not.toHaveBeenCalled()
+    expect(nextStudioTime({ first, frequency: 'once' }, first)).toBeNull()
+  })
+
+  it('stops after a route change and does not automatically retry when settings revert', async () => {
+    const { view, ports, api } = await plan()
+    view.connections[0].connection.revision++
+    await run(ports)
+    expect(readStudioTasks(workspaceId)[0]).toMatchObject({ paused: true, last: { status: 'failed' } })
+    view.connections[0].connection.revision--
+    await run(ports)
+    expect(api.send).not.toHaveBeenCalled()
+    expect(api.createConversation).not.toHaveBeenCalled()
+  })
+
+  it('reconciles a lost send response by its persisted submission id, without creating a second submission', async () => {
+    const { api, ports } = await plan('once')
+    api.send.mockRejectedValueOnce(new Error('transport'))
+    api.submission.mockResolvedValue({ state: 'accepted', runId: 'r1' })
+    await run(ports); await run(ports); await checkStudioReceipts(ports)
+    const task = readStudioTasks(workspaceId)[0]
+    expect(task.next).toBeNull()
+    expect(task.last?.status).toBe('completed')
+    expect(api.send).toHaveBeenCalledOnce()
+    expect(api.submission).toHaveBeenCalledWith({ workspaceId, submissionId: task.last?.submissionId, conversationId: task.last?.conversationId })
+  })
+
+  it('blocks further sends on an unacknowledged result, a revoked plan, or storage corruption', async () => {
+    const { api, ports } = await plan()
+    api.send.mockRejectedValueOnce(new Error('transport'))
+    await run(ports)
+    expect(readStudioTasks(workspaceId)[0]).toMatchObject({ paused: true, last: { status: 'unknown' } })
+    localStorage.setItem(scheduleKey(workspaceId), 'invalid')
+    await expect(run(ports)).rejects.toThrow()
+    expect(localStorage.getItem(scheduleKey(workspaceId))).toBe('invalid')
+    expect(api.send).toHaveBeenCalledOnce()
+  })
+
+  it('rechecks deletion while the host is creating a conversation', async () => {
+    const { api, ports } = await plan()
+    api.createConversation.mockImplementationOnce(async () => {
+      await updateStudioTasks(workspaceId, items => { items.splice(0) })
+      return { workspaceId, conversationId: crypto.randomUUID(), revision: 1 }
+    })
+    await run(ports)
+    expect(api.send).not.toHaveBeenCalled()
+    expect(readStudioTasks(workspaceId)).toEqual([])
+  })
+
+  it('does not schedule while a different workspace is active or after clock teardown', async () => {
+    const { api, ports } = await plan()
+    vi.setSystemTime(mounted)
+    const mountedClock = render(<StudioClock {...ports} />)
+    await act(async () => { await vi.advanceTimersByTimeAsync(15000) })
+    mountedClock.rerender(<StudioClock {...ports} workspaceId="other" />)
+    await act(async () => { await vi.advanceTimersByTimeAsync(50000) })
+    mountedClock.unmount()
+    await act(async () => { await vi.advanceTimersByTimeAsync(60000) })
+    expect(api.send).not.toHaveBeenCalled()
+    expect(readStudioTasks(workspaceId)[0].last).toBeUndefined()
+  })
+
+  it('fires once with two clocks and refuses a dispatch if the slot cannot be durably claimed', async () => {
+    const { api, ports } = await plan()
+    vi.setSystemTime(mounted)
+    const clocks = render(<><StudioClock {...ports} /><StudioClock {...ports} /></>)
+    await act(async () => { await vi.advanceTimersByTimeAsync(65000) })
+    expect(api.send).toHaveBeenCalledOnce()
+    clocks.unmount()
+    vi.setSystemTime(first + 86400000)
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('No space') })
+    await expect(run(ports)).rejects.toThrow('No space')
+    expect(api.send).toHaveBeenCalledOnce()
+    expect(api.createConversation).toHaveBeenCalledOnce()
+  })
+
+  it('lists all configured routes in the consent and never sends without a lock', async () => {
+    const { api, ports, view } = await plan()
+    view.profile.roles.vision = { ...view.profile.roles.conversation!, model: 'vision' }
+    const { model } = scheduleRoute(view)
+    expect(model).toContain('provider · assistant · 按量计费')
+    expect(model).toContain('provider · vision · 按量计费')
+    Reflect.deleteProperty(navigator, 'locks')
+    await expect(run(ports)).rejects.toThrow('安全锁定')
+    expect(api.send).not.toHaveBeenCalled()
+  })
+
+  it('requires explicit consent, clears it on edits, and can pause, resume and delete without calling the model', async () => {
+    const { api, ports } = fixture()
+    render(<StudioSchedule {...ports} />)
+    const consent = screen.getByRole('checkbox')
+    await waitFor(() => expect((consent as HTMLInputElement).disabled).toBe(false))
+    const create = screen.getByRole('button', { name: '启用计划' })
+    fireEvent.change(screen.getByLabelText('任务内容'), { target: { value: '复核数据' } })
+    expect((create as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.click(consent)
+    fireEvent.change(screen.getByLabelText('重复'), { target: { value: 'weekly' } })
+    expect((consent as HTMLInputElement).checked).toBe(false)
+    fireEvent.click(consent)
+    fireEvent.click(create)
+    fireEvent.click(await screen.findByRole('button', { name: '暂停' }))
+    fireEvent.click(await screen.findByRole('button', { name: '恢复' }))
+    await screen.findByRole('button', { name: '暂停' })
+    fireEvent.click(screen.getByRole('button', { name: '删除' }))
+    fireEvent.click(screen.getByRole('button', { name: '确认删除计划' }))
+    await waitFor(() => expect(readStudioTasks(workspaceId)).toHaveLength(0))
+    expect(api.send).not.toHaveBeenCalled()
+  })
+})

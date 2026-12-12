@@ -1,4 +1,4 @@
-import { ArrowUpRight, FileText, FolderOpen, Folder, LayoutTemplate, Text, Workflow, type LucideIcon } from 'lucide-react'
+import { ArrowUpRight, Clapperboard, PanelsTopLeft, FileText, FolderOpen, Folder, LayoutTemplate, Text, Workflow, type LucideIcon } from 'lucide-react'
 import type { LessonWorkspaceViewProps } from './lessonWorkspaceViewTypes'
 import { CourseImportMenu } from '../../ui/CourseImportMenu'
 import './workspaceStart.css'
@@ -7,7 +7,7 @@ import './workspaceStart.css'
 export function WorkspaceStart({ host, pickPptx, openStudio, revealFiles }: {
   host: LessonWorkspaceViewProps
   pickPptx(): void
-  openStudio?(): void
+  openStudio?(section?: 'board' | 'design' | 'storyboard'): void
   revealFiles(): void
 }) {
   const { state, actions, tabs } = host
@@ -32,12 +32,24 @@ export function WorkspaceStart({ host, pickPptx, openStudio, revealFiles }: {
       </header>
       <div className="workspace-start__create">
         {start('新建 果铃工程', '果铃工程', '演示、文稿与互动', LayoutTemplate, actions.newCourse)}
-        {openStudio && <button type="button" aria-label="工作流画布" onClick={openStudio}>
+        {openStudio && <button type="button" aria-label="工作流画布" onClick={() => openStudio('board')}>
           <span className="start-action-icon"><Workflow size={22} aria-hidden="true" /></span>
           <strong>工作流画布</strong>
           <small>连接素材与创作步骤</small>
           <ArrowUpRight className="start-action-arrow" size={16} aria-hidden="true" />
         </button>}
+        {openStudio && <>
+          <button type="button" aria-label="设计画布" onClick={() => openStudio('design')}>
+            <span className="start-action-icon"><PanelsTopLeft size={22} aria-hidden="true" /></span>
+            <strong>设计画布</strong><small>图层、排版与合成</small>
+            <ArrowUpRight className="start-action-arrow" size={16} aria-hidden="true" />
+          </button>
+          <button type="button" aria-label="分镜剪辑" onClick={() => openStudio('storyboard')}>
+            <span className="start-action-icon"><Clapperboard size={22} aria-hidden="true" /></span>
+            <strong>分镜剪辑</strong><small>图片、视频与字幕</small>
+            <ArrowUpRight className="start-action-arrow" size={16} aria-hidden="true" />
+          </button>
+        </>}
         {start('新建 MD 文档', 'Markdown', '编写结构化文档', FileText, () => tabs.createMarkdown())}
         {start('新建 TXT 文档', '纯文本', '快速记录想法', Text, () => tabs.createText())}
       </div>

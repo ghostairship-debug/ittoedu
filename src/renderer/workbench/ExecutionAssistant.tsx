@@ -7,9 +7,9 @@ import type { AcpDesktopRequest, AcpDesktopResult } from '../../shared/workbench
 import { selectionReference, workbenchSelection, type ContextualEditRequest } from './SelectionContextController'
 import { elementCards } from './elementCards/elementCardController'
 import './selectionContext.css'
-import { forwardRef, useCallback, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent } from 'react'
+import { lazy, Suspense, forwardRef, useCallback, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent } from 'react'
 import { createPortal } from 'react-dom'
-import { File, Folder, Plus, MoreHorizontal, Sparkles, Pin, PinOff, X, Send, Square, ListPlus, Pencil, Pause, Monitor, Hand, Play, Settings, ChevronDown } from 'lucide-react'
+import { Workflow, File, Folder, Plus, MoreHorizontal, Sparkles, Pin, PinOff, X, Send, Square, ListPlus, Pencil, Pause, Monitor, Hand, Play, Settings, ChevronDown } from 'lucide-react'
 import { ConversationInput } from './ConversationInput'
 import { dispatchRevealInExplorer } from './revealInExplorer'
 import { useDismissableDetails } from '../ui/useDismissableDetails'
@@ -39,6 +39,7 @@ import { ExecutionQuestionCard } from './ExecutionQuestionCard'
 import { ExecutionApprovalCard } from './ExecutionApprovalCard'
 import { pendingApproval, pendingQuestion } from './executionTimelineModel'
 import { DEFAULT_PERMISSION_MODE, recordedPermissionMode, executionPermissionModes, permissionDescriptions, permissionLabels, permissionShortLabels, type ExecutionPermissionMode } from '../../shared/workbench/executionPermission'
+import { VisualRegionButton } from './regions/VisualRegionButton'
 import { AttachmentComposer } from './attachments/AttachmentComposer'
 import { attachmentDraftChange } from './attachments/attachmentDraftChange'
 import { userMessageWindow } from './userMessageWindow'
@@ -53,6 +54,13 @@ import type { LessonAuthoringMaterialSelection } from '../../shared/lessonAuthor
 import { currentSave, saveFact } from '../../core/tools/modelToolResult'
 import { documentReferenceLocation, documentScopeOptions, mergeAutomaticReferences, pinReferences, referenceIdentity, splitComposerReferences } from './composerReferences'
 import { ReferenceFilename, ReferenceScopePicker } from './ReferenceScopePicker'
+
+import { isStudioInstruction, studioInstruction, type StudioPlan } from '../../shared/workbench/studioPlan'
+import { StudioClock, StudioSchedule } from './studio/StudioSchedule'
+const WorkflowStudio = lazy(() => import('./studio/WorkflowStudio'))
+const StudioDesign = lazy(() => import('./studio/StudioDesign').then(module => ({ default: module.StudioDesign })))
+const StudioStoryboard = lazy(() => import('./studio/StudioStoryboard').then(module => ({ default: module.StudioStoryboard })))
+const StudioLibrary = lazy(() => import('./studio/StudioLibrary').then(module => ({ default: module.StudioLibrary })))
 
 export interface ExecutionAssistantHandle { preserveDraft(): Promise<void> }
 type BrowserControlState = Awaited<ReturnType<NonNullable<ExecutionDesktopAPI['browserControl']>>>
@@ -228,6 +236,24 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
   const [run, setRun] = useState<ExecutionRunRecord | null>(null)
   const [settings, setSettings] = useState<ExecutionSettingsView | null>(null)
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const [studioOpen, setStudioOpen] = useState<false | 'board' | 'design' | 'storyboard'>(false)
+  useEffect(() => {
+    const show = (event: Event) => {
+      const section = (event as CustomEvent<unknown>).detail
+      setStudioOpen(section === 'design' || section === 'storyboard' ? section : 'board')
+    }
+    window.addEventListener('guoling:open-studio', show)
+    return () => window.removeEventListener('guoling:open-studio', show)
+  }, [])
+  const refreshScheduledConversations = () => {
+    const ticket = generation.current
+    void api?.conversations(workspaceId).then(records => {
+      if (ticket === generation.current) setConversations(current => {
+        const known = new Set(current.map(item => item.conversationId))
+        return [...current, ...records.filter(item => !known.has(item.conversationId))]
+      })
+    }).catch(() => setError('定时任务会话列表暂未刷新。'))
+  }
   const [settingsEntry, setSettingsEntry] = useState<'default' | 'chatgpt-oauth'>('default')
   const [externalOpen, setExternalOpen] = useState(false)
   const [historySearchOpen, setHistorySearchOpen] = useState(false)
@@ -1303,11 +1329,21 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
     } catch (failure) { setError(failure instanceof Error ? failure.message : '原生 Agent 消息未确认，请核对原提交；当前输入保留。') }
     finally { submittingRef.current = false; setBusy(false) }
   }
-  const submit = async (mode: ExecutionSubmissionMode = 'queue', retry?: ExecutionSubmissionRecord, continueRun?: ExecutionRunRecord, permissionOverride?: ExecutionPermissionMode, contentOutput?: ExecutionContentOutput) => {
+  const submit = async (mode: ExecutionSubmissionMode = 'queue', retry?: ExecutionSubmissionRecord, continueRun?: ExecutionRunRecord, permissionOverride?: ExecutionPermissionMode, contentOutput?: ExecutionContentOutput, studioPlan?: StudioPlan) => {
     const clicked = !retry ? captureRendererTiming() : undefined
     const selected = activeRef.current
-    if (!api || !selected || submittingRef.current || attachmentBusy || !retry && !continueRun && !draftRef.current.trim() && attachmentsRef.current.length === 0) return
-    const command = !retry && !continueRun ? parseExecutionCommand(draftRef.current) : undefined
+    if (!api || !selected || submittingRef.current || attachmentBusy || !retry && !continueRun && !studioPlan && !draftRef.current.trim() && attachmentsRef.current.length === 0) return
+    const beforeSend = draftRef.current
+    const submittedText = studioPlan ? studioInstruction(studioPlan) : beforeSend
+    if (!retry && !continueRun && isStudioInstruction(submittedText)) {
+      if (submissions.some(item => item.conversationId === selected.conversationId && item.text === submittedText
+        && (item.state === 'starting' || item.failure?.code === 'ack-unconfirmed'))) {
+        setError('此工作流还没有回执，请点击“用同一提交确认”，避免重复运行。')
+        return
+      }
+      if (!studioPlan) { setError('该草稿来自工作流画布，请打开画布核对并重新运行。'); return }
+    }
+    const command = !retry && !continueRun ? parseExecutionCommand(submittedText) : undefined
     if (command?.orchestration) {
       const reason = !command.instruction ? '请在 /workflow 后填写任务目标。'
         : mode === 'adjust' ? '/workflow 用于新任务；请使用“加入队列”提交，当前草稿已保留。'
@@ -1330,6 +1366,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
         expectedRevision: selected.revision, text: retry.text, documents: structuredClone(retry.documents), attachments: structuredClone(retry.attachments),
         mode: retry.mode, ...(retry.retryOfRunId ? { retryOfRunId: retry.retryOfRunId } : {}), ...(retry.permission ? { permission: retry.permission } : {}), ...(retry.contentOutput ? { contentOutput: retry.contentOutput } : {}),
         ...(retry.advancementMode ? { advancementMode: retry.advancementMode } : {}),
+        ...(retry.studioPlan ? { studioPlan: retry.studioPlan } : {}),
         ...(retry.orchestration ? { orchestration: retry.orchestration } : {}),
         ...(retry.materials ? { materials: structuredClone(retry.materials) } : {}), ...(retry.fileContext ? { fileContext: structuredClone(retry.fileContext) } : {}) }
       else if (continueRun) {
@@ -1351,6 +1388,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
         request = { workspaceId: source.workspaceId, conversationId: source.conversationId, submissionId: crypto.randomUUID(),
           expectedRevision: persisted.revision, text: source.text, documents: structuredClone(source.documents),
           attachments: structuredClone(source.attachments), mode: 'queue', retryOfRunId: continueRun.runId,
+          ...(source.studioPlan ? { studioPlan: source.studioPlan } : {}),
           ...(source.orchestration ? { orchestration: source.orchestration } : {}),
           permission: recordedPermissionMode(source.permission), ...(source.contentOutput ? { contentOutput: source.contentOutput } : {}),
           ...(source.materials ? { materials: structuredClone(source.materials) } : {}), ...(source.fileContext ? { fileContext: structuredClone(source.fileContext) } : {}) }
@@ -1373,14 +1411,21 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
         if (!ready) { setError('引用文档的输入尚未同步；请处理对应文档后重试。'); return }
         const preparedDocuments = api.prepareDocuments ? await api.prepareDocuments({ workspaceId: selected.workspaceId,
           conversationId: selected.conversationId, documents: capturedReferences, permission: permissionOverride ?? permission }) : capturedReferences
+        if (studioPlan) {
+          if (activeRef.current?.conversationId !== selected.conversationId || beforeSend !== draftRef.current)
+            throw new Error('会话或草稿已更新，请在画布中重新确认。')
+          setDraft(submittedText); draftRef.current = submittedText
+        }
         // A click blurs the textarea first. Wait for that CAS, then freeze one exact payload.
         const persisted = await persist()
         const current = activeRef.current
         if (!current || !persisted || current.conversationId !== selected.conversationId || persisted.conversationId !== selected.conversationId) throw new Error('会话已切换，消息没有发送。')
+        if (studioPlan && draftRef.current !== submittedText) throw new Error('当前草稿已改变，工作流没有发送。')
         const captured = preparedDocuments
         const level = permissionOverride ?? permission
         request = { workspaceId: current.workspaceId, conversationId: current.conversationId, submissionId: crypto.randomUUID(),
           expectedRevision: current.revision, text: draftRef.current, documents: documentsForPermission(captured, level), attachments: structuredClone(attachmentsRef.current), mode, permission: level, ...(contentOutput ? { contentOutput } : {}),
+          ...(studioPlan ? { studioPlan } : {}),
           ...(parseExecutionCommand(draftRef.current).orchestration ? { orchestration: 'workflow' as const } : {}),
           ...(materials ? { materials: structuredClone(materials) } : {}), fileContext: refreshFileContextVersions(fileCapture, officeFocus.capture()) }
       }
@@ -1398,6 +1443,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
         const now = Date.now()
         replaceSubmission({ submissionId: request.submissionId, workspaceId: request.workspaceId, conversationId: request.conversationId,
           state: 'starting', mode, text: request.text, documents: request.documents, attachments: request.attachments ?? [],
+          ...(request.studioPlan ? { studioPlan: request.studioPlan } : {}),
           ...(request.orchestration ? { orchestration: request.orchestration } : {}),
           ...(request.contentOutput ? { contentOutput: request.contentOutput } : {}),
           ...(request.advancementMode ? { advancementMode: request.advancementMode } : {}),
@@ -1449,6 +1495,8 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
         const reason = failure instanceof Error ? failure.message : '消息没有发送。'
         replaceSubmission({ submissionId: request.submissionId, workspaceId: request.workspaceId, conversationId: request.conversationId,
           state: 'failed', mode: request.mode ?? 'queue', text: request.text, documents: request.documents, attachments: request.attachments ?? [],
+          ...(request.permission ? { permission: request.permission } : {}),
+          ...(request.studioPlan ? { studioPlan: request.studioPlan } : {}),
           ...(request.orchestration ? { orchestration: request.orchestration } : {}),
           ...(request.contentOutput ? { contentOutput: request.contentOutput } : {}),
           ...(request.advancementMode ? { advancementMode: request.advancementMode } : {}),
@@ -1722,6 +1770,13 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
     </div>)}</nav>
   </aside>
 
+  const insertStudioDraft = (text: string) => {
+    if (!active || activeRef.current?.conversationId !== active.conversationId || submittingRef.current)
+      throw new Error('当前会话暂时无法插入，请等待会话就绪。')
+    const next = [draftRef.current, text].filter(Boolean).join('\n\n')
+    setDraft(next); draftRef.current = next; setStudioOpen(false)
+    requestAnimationFrame(() => composerRef.current?.focus())
+  }
   const isEmptySession = Boolean(
     active &&
     active.messages.length === 0 &&
@@ -1735,12 +1790,30 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
     active.runIndex.externalRunIds.length === 0
   )
   return <section className={`execution-assistant${sessionDock.inWorkspace ? ' execution-assistant--docked' : ''}`} aria-label="创作助手">
+    {workspaceId && api && <StudioClock workspaceId={workspaceId} api={api} settingsAPI={settingsAPI} onCreated={refreshScheduledConversations} />}
+    {studioOpen && workspaceId && api && <Suspense fallback={<span role="status">正在打开工作流…</span>}>
+      <WorkflowStudio initialSection={studioOpen} key={workspaceId} workspaceId={workspaceId} route={[(conversationSelection?.model ?? '尚未连接模型'), permissionLabels[permission]].join(' · ')}
+        disabledReason={!active ? '请先新建会话。' : acpExternal ? '请切回果铃内置助手后运行。' : !configured ? '请先连接对话模型。'
+          : busy || pendingAcp || attachmentBusy || api.acp && !acpState ? '正在同步会话，请稍后再运行。' : undefined}
+        readOnly={permission === 'read-only'} runningPlan={run ? submissions.find(item => item.runId === run.runId)?.studioPlan : undefined}
+        draft={draft} workflow={run?.workflow} onClose={() => setStudioOpen(false)}
+        onRun={plan => {
+          if (!active || activeRef.current?.conversationId !== active.conversationId || draft !== draftRef.current || submittingRef.current) return
+          setStudioOpen(false)
+          void submit('queue', undefined, undefined, undefined, undefined, plan)
+        }}
+        library={<StudioLibrary workspaceId={workspaceId} onInsert={insertStudioDraft}/>}
+        design={<StudioDesign workspaceId={workspaceId} onInsert={insertStudioDraft}/>}
+        storyboard={<StudioStoryboard workspaceId={workspaceId} onInsert={insertStudioDraft}/>}
+        schedule={<StudioSchedule workspaceId={workspaceId} api={api} settingsAPI={settingsAPI} onCreated={refreshScheduledConversations}/>} />
+    </Suspense>}
     {recoveryIssues.length > 0 && <details className="execution-assistant__notice"><summary>{recoveryIssues.length} 项历史恢复需处理；其他会话可继续使用</summary>{recoveryIssues.map((message, index) => <p key={index}>{message}</p>)}</details>}
     {sessionDock.inWorkspace ? sessionDock.target && createPortal(sessionList, sessionDock.target) : sessionList}
     <div className="execution-assistant__main">
       <header className="execution-assistant__header">
         <div className="execution-assistant__heading">
           <div className="execution-assistant__title"><strong title={active?.title || '新会话'}>{active?.title || '新会话'}</strong></div>
+          <button type="button" className="execution-assistant__header-action" aria-label="打开工作流画布" title="工作流、设计画布、分镜剪辑、定时任务与项目资料" disabled={!workspaceId} onClick={() => setStudioOpen('board')}><Workflow size={16}/></button>
           <button type="button" className="execution-assistant__header-action" aria-label="新建果铃AI会话" title="新建会话" disabled={busy || !workspaceId} onClick={() => void create()}><Plus size={16} /></button>
           {!api?.acp && <button type="button" className="execution-assistant__header-action" aria-label="模型与连接设置" title="模型与连接设置" onClick={() => { setSettingsEntry('default'); setSettingsOpen(true) }}><Settings size={16} /></button>}
           <details className="execution-assistant__more" ref={moreRef}>
@@ -1933,6 +2006,9 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
               onNewConversation={() => void create()} onReference={selection => void changeFocusedReference(selection ? 'focus' : 'file')}
               onReferencePage={() => void changeFocusedReference('page')} onReferenceObject={() => void changeFocusedReference('object')} />
             {owner.conversation.conversationId === active?.conversationId && <div className="execution-assistant__actions">
+            {!acpExternal && window.desktopAPI?.captureAuthoringObservation && <VisualRegionButton
+              documents={currentDocuments} disabled={!actions.canAdd || busy || attachmentBusy} report={setError}
+              add={(bytes, region) => { actions.addRegion(bytes, region); requestAnimationFrame(() => composerRef.current?.focus()) }} />}
             {acpExternal && (acpState?.phase === 'prompting' || acpState?.phase === 'authenticating') && <button type="button" aria-label="停止原生 Agent" title="停止原生 Agent" onClick={() => { void operateAcp({ action: 'cancel' }).catch(failure => setError(failure instanceof Error ? failure.message : '停止未完成')) }}><Square size={15} /></button>}
             {run && run.status === 'running' && api?.browserControl && taskBrowser?.runId === run.runId
               && taskBrowser.state !== 'stopped' && (taskBrowser.pageUrl || taskBrowser.state === 'human' || taskBrowser.state === 'transition')

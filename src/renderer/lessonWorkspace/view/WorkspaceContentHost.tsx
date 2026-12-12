@@ -103,9 +103,9 @@ export function WorkspaceContentHost({ props, layout, editorFocus, enterEditor, 
       <WorkspaceDocumentTabs props={props} layout={layout} hidden={editorFocus} />
       {pptx.element}
       {!state.lesson && tabs.tabs.length === 0 && <WorkspaceStart host={props} pickPptx={pptx.pick}
-        openStudio={window.desktopAPI?.execution ? () => {
+        openStudio={window.desktopAPI?.execution ? section => {
           flushSync(() => { layout.setChatClosed(false); actions.setMobilePane('chat') })
-          window.dispatchEvent(new Event('guoling:open-studio'))
+          window.dispatchEvent(new CustomEvent('guoling:open-studio', { detail: section }))
         } : undefined}
         revealFiles={() => { layout.setExplorerOpen(true); actions.setMobilePane('navigation') }} />}
 

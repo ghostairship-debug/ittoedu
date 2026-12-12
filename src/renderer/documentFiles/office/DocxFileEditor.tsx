@@ -480,7 +480,11 @@ export const DocxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
     return () => observer?.disconnect()
   }, [page?.width, active])
 
-  return <section className="office-leaf-editor office-word-editor" aria-label={`${name} Word 编辑器`} aria-busy={busy} hidden={!active} onKeyDown={keydown} onPointerDownCapture={captureToolbarSelection} onFocusCapture={captureToolbarSelection}>
+  return <section className="office-leaf-editor office-word-editor" aria-label={`${name} Word 编辑器`} aria-busy={busy} hidden={!active}
+    onKeyDownCapture={event => {
+      // ProseMirror consumes Escape after search moves the selection back to the document.
+      if (findOpen && event.key === 'Escape' && host.current?.contains(event.target as Node)) keydown(event)
+    }} onKeyDown={keydown} onPointerDownCapture={captureToolbarSelection} onFocusCapture={captureToolbarSelection}>
     <OfficeRibbon expanded={toolsOpen} onToggle={() => setToolsOpen(value => !value)} header={<>
       <strong title={name}>{name}</strong><span className="office-leaf-status" role="status">{busy ? '正在处理…' : hasUnsavedChanges ? '有未保存修改' : '已保存'}</span>
       <span className="file-save-pair">
