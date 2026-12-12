@@ -38,6 +38,7 @@ export interface LessonWorkspaceViewProps {
       lesson: LessonWorkspace,
     ): Promise<void>;
     createLesson(): Promise<void>;
+    createOffice(format: import('../../../shared/workbench/officeFiles').OfficeFormat, name?: string): Promise<boolean>;
     openFile(entry: LessonDirectoryEntry): Promise<void>;
     newStandaloneProject(): Promise<void>;
     newCourse(): Promise<void>;

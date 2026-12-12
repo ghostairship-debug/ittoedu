@@ -1327,7 +1327,8 @@
                 "enum": [
                   "none",
                   "left",
-                  "right"
+                  "right",
+                  "both"
                 ]
               },
               "widthPercent": {

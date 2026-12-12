@@ -5,6 +5,8 @@ import { lessonIdentitySchema, lessonDocumentRoleSchema, lessonRelativePathSchem
 const directory = z.string().min(1).max(32767)
 export const lessonDesktopRequestSchema = z.discriminatedUnion('operation', [
   z.object({ operation: z.literal('choose-workspace'), create: z.boolean().optional() }).strict(),
+  z.object({ operation: z.literal('create-office'), directory, format: z.enum(['docx', 'xlsx', 'pptx']),
+    name: z.string().trim().max(255).optional(), openPaths: z.array(directory) }).strict(),
   z.object({ operation: z.literal('choose-project-directory'), directory }).strict(),
   z.object({ operation: z.literal('recent-workspaces') }).strict(),
   z.object({ operation: z.literal('open-workspace'), directory }).strict(),
@@ -24,6 +26,7 @@ export type LessonDesktopRequest = z.infer<typeof lessonDesktopRequestSchema>
 export interface LessonDirectoryEntry { name: string; path: string; kind: 'directory' | 'file' }
 export interface LessonDesktopResult {
   projectFile?: OpenProjectFileResult
+  createdFile?: LessonDirectoryEntry
   cancelled?: boolean
   directory?: string
   recent?: string[]

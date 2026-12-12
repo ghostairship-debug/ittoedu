@@ -67,7 +67,7 @@
 .start-action-arrow { position: absolute; top: 16px; right: 14px; color: var(--text-muted); }
 .workspace-start__create strong { margin: 22px 0 5px; font-size: 15px; font-weight: 600; }
 .workspace-start__create small { font-size: 12px; line-height: 1.5; color: var(--text-secondary); }
-.workspace-start__files { display: flex; align-items: center; gap: 10px; margin-top: 18px; }
+.workspace-start__files { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 18px; }
 .workspace-start__files > button,
 .workspace-start__files .course-import-menu > summary.transfer-menu__trigger {
   display: inline-flex;
@@ -84,7 +84,8 @@
 }
 .workspace-start__files > button:hover:not(:disabled),
 .workspace-start__files .course-import-menu:is([open],:hover) > summary.transfer-menu__trigger { background: var(--accent-soft); color: var(--green-deep); }
-.workspace-start__files .course-import-menu > .export-menu__panel { left: -120px; right: auto; top: auto; bottom: calc(100% + 6px); width: min(310px, 90cqi); max-height: min(240px, 53vh); }
+.workspace-start__files .course-import-menu { position: static; }
+.workspace-start__files .course-import-menu > .export-menu__panel { left: auto; right: 0; top: auto; bottom: calc(100% + 6px); width: min(310px, 100%); max-height: min(240px, 53vh); }
 .workspace-start__recent { margin-top: 28px; border-top: 1px solid var(--border); padding-top: 18px; }
 .workspace-start__recent h3 { margin: 0 0 8px; font-size: 13px; font-weight: 500; color: var(--text-secondary); }
 .workspace-start__recent button { width: 100%; display: flex; align-items: center; gap: 9px; text-align: left; border: 0; padding: 9px 5px; background: transparent; }
@@ -123,3 +124,27 @@
   .start-folio { transform-origin: 100% 0; transform: scale(.78); }
   .workspace-start__create:has(> button:nth-of-type(4)) > button { padding-block: 13px; }
 }
+
+.workspace-start__files .office-new-menu { position: relative; }
+.workspace-start__files .office-new-menu > summary {
+  display: inline-flex; align-items: center; gap: 7px; height: 36px; padding: 0 14px;
+  border: 1px solid var(--border); border-radius: 9px; box-shadow: var(--shadow-sm);
+  background: var(--panel-bg-elevated); font-weight: 500; cursor: pointer;
+}
+.workspace-start__files .office-new-menu:is([open],:hover) > summary { color: var(--green-deep); background: var(--accent-soft); }
+.office-new-menu > .office-new-actions {
+  position: absolute; bottom: calc(100% + 6px); left: 0; z-index: 14; width: min(242px, 85cqw);
+  padding: 6px; border: 1px solid var(--border); border-radius: var(--radius-md);
+  background: var(--panel-bg-elevated); box-shadow: var(--shadow-lg);
+}
+.workspace-document-tabs .lesson-new-tab-popover { max-height: calc(100dvh - 132px); overflow: auto; }
+.lesson-new-tab-popover .office-new-actions { border-top: 1px solid var(--border); margin-top: 5px; padding-top: 5px; }
+.office-new-actions > button {
+  width: 100%; padding: 8px; display: flex; align-items: center; gap: 8px;
+  background: transparent; border: 0; border-radius: 7px; white-space: nowrap; font-size: 13px;
+}
+.office-new-actions button small { margin-inline-start: auto; color: var(--text-muted); }
+.office-new-actions > button:hover:not(:disabled) { background: var(--panel-bg-hover); }
+.office-new-actions > button[data-format=docx] svg { color: var(--info); }
+.office-new-actions > button[data-format=xlsx] svg { color: var(--success); }
+.office-new-actions > button[data-format=pptx] svg { color: var(--apricot); }

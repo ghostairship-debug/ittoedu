@@ -6,6 +6,7 @@ import type { WorkbenchLayoutController } from './useWorkbenchLayoutPrefs'
 import type { LessonFileTab } from '../controller/useDocumentTabsController'
 import { useContextMenu } from '../../editing/commands/CommandMenu'
 import { documentTabCommands } from './documentTabCommands'
+import { OfficeCreateButtons } from './OfficeCreateMenu'
 export function WorkspaceDocumentTabs({ props, layout, hidden = false }: { props: LessonWorkspaceViewProps; layout: WorkbenchLayoutController; hidden?: boolean }) {
  const { state, actions, tabs } = props;
  const newTabMenu = useRef<HTMLDetailsElement>(null)
@@ -169,6 +170,15 @@ export function WorkspaceDocumentTabs({ props, layout, hidden = false }: { props
             >
               新建 果铃工程
             </button>
+            <OfficeCreateButtons busy={state.busy} onCreate={format => {
+              setNewTabMenuOpen(false)
+              void actions.run(async () => {
+                if (await actions.createOffice(format, newDocName.trim() || undefined)) {
+                  revealContent()
+                  setNewDocName('')
+                }
+              })
+            }} />
           </div>
         </details>
         {tabMenu.element}

@@ -16,7 +16,10 @@ async function fixture(rows: OfficeCellValue[][]) {
 
 describe('Excel daily range operations preserve package semantics', () => {
   it('patches styles, dimensions and hidden flags while preserving unrelated parts', async () => {
-    const original = await fixture([[1.25, 2], [3, 4]]), before = unzipSync(original)
+    const original = await fixture([[1.25, 2], [3, 4]])
+    // Repacking with zipSync writes the current DOS timestamp into every header.
+    // Compare the exact input bytes and all unpacked parts from before the edit.
+    const originalBytes = Uint8Array.from(original), before = unzipSync(originalBytes)
     const result = await edits(original, [
       { type: 'rangeStyle', sheet: 'Data', range: 'A1:B2', style: { bold: true, italic: true, fillColor: 'FFF2CC', fontColor: 'C00000', horizontal: 'center', numberFormat: '0.00%' } },
       { type: 'rowHeight', sheet: 'Data', row: 2, height: 42 }, { type: 'columnWidth', sheet: 'Data', column: 2, width: 25 },
@@ -32,7 +35,8 @@ describe('Excel daily range operations preserve package semantics', () => {
     const after = unzipSync(result.bytes)
     expect(after['customXml/opaque.bin']).toEqual(before['customXml/opaque.bin'])
     expect(after['xl/worksheets/sheet2.xml']).toEqual(before['xl/worksheets/sheet2.xml'])
-    expect(original).toEqual(zipSync(before))
+    expect(original).toEqual(originalBytes)
+    expect(unzipSync(original)).toEqual(before)
   })
 
   it('merges only without content loss and refuses partial unmerge outside the requested range', async () => {

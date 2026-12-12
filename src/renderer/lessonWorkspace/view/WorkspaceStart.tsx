@@ -1,6 +1,7 @@
 import { ArrowUpRight, Clapperboard, PanelsTopLeft, FileText, FolderOpen, Folder, LayoutTemplate, Text, Workflow, type LucideIcon } from 'lucide-react'
 import type { LessonWorkspaceViewProps } from './lessonWorkspaceViewTypes'
 import { CourseImportMenu } from '../../ui/CourseImportMenu'
+import { OfficeCreateMenu } from './OfficeCreateMenu'
 import './workspaceStart.css'
 
 /** File creation and history still go through the current host and workspace. */
@@ -54,6 +55,7 @@ export function WorkspaceStart({ host, pickPptx, openStudio, revealFiles }: {
         {start('新建 TXT 文档', '纯文本', '快速记录想法', Text, () => tabs.createText())}
       </div>
       <div className="workspace-start__files">
+        <OfficeCreateMenu busy={state.busy} onCreate={format => void actions.run(async () => { await actions.createOffice(format) })} />
         <button type="button" onClick={() => open()} disabled={state.busy}><FolderOpen size={17} aria-hidden="true" />打开文件夹</button>
         <CourseImportMenu busy={state.busy} label="导入内容" onPptx={pickPptx}
           onFlow={host.onImportFlow ? () => host.onImportFlow?.() : undefined}

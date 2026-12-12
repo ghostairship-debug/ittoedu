@@ -1,5 +1,6 @@
 import { isNativeProjectFilename } from '../../../shared/nativeProjectFile'
 import { fileCapabilities } from '../../../shared/workbench/sourceFileKind'
+import type { OfficeFormat } from '../../../shared/workbench/officeFiles'
 import { useEffect, useRef, useState } from 'react'
 import { type LessonProject, type LessonWorkspace } from '../../../shared/lessonWorkspace'
 import type { LessonDesktopRequest, LessonDesktopResult, LessonDirectoryEntry } from '../../../shared/lessonDesktopContract'
@@ -192,6 +193,29 @@ export function useLessonWorkspaceController(props: LessonWorkspaceControllerPro
     setCreating(false); setName(''); setTreeVersion(value => value + 1)
     await activate(result.lesson)
   }
+  async function createOffice(format: OfficeFormat, name?: string) {
+    if (!workspaceRef.current) {
+      let selected = false
+      await openWorkspace(undefined, false, () => { selected = true })
+      if (!selected) return false
+    }
+    const directory = workspaceRef.current, generation = workspaceGeneration.current
+    if (!directory) return false
+    const result = await props.lessonOperation({
+      operation: 'create-office', format, directory, ...(name ? { name } : {}),
+      openPaths: props.tabs.tabs.map(tab => tab.path).filter(Boolean),
+    })
+    if (result.cancelled || generation !== workspaceGeneration.current) return false
+    if (!result.createdFile) throw new Error('未收到 Office 文件的新建结果，请先刷新工作空间。')
+    setTreeVersion(value => value + 1)
+    const { path, name: filename } = result.createdFile
+    const { openKind } = fileCapabilities(filename)
+    if (openKind !== 'word' && openKind !== 'spreadsheet' && openKind !== 'presentation') throw new Error('文件已创建，请从工作空间打开。')
+    await props.tabs.openTab({ path, name: filename, kind: openKind, lesson: current.current.lesson })
+    if (generation !== workspaceGeneration.current) return false
+    setMobilePane('workbench')
+    return true
+  }
   async function openFile(entry: LessonDirectoryEntry) {
     await run(async () => {
       const generation = workspaceGeneration.current
@@ -281,7 +305,7 @@ export function useLessonWorkspaceController(props: LessonWorkspaceControllerPro
     state: { workspace, standalone, recent, selectedDirectory, lessons, lesson, name, creating, error, busy, importingCourse, treeVersion, explorerOpen, mobilePane, projects, activeDirectory, projectFolder, projectName, projectNotice },
     actions: {
       captureNavigationIdentity: () => String(workspaceGeneration.current),
-      newCourse: newStandaloneProject, newCourseFromPptx, cancelNewCourseFromPptx, run, openWorkspace, activate, createLesson, openFile, newStandaloneProject, detachLesson, showProject,
+      newCourse: newStandaloneProject, newCourseFromPptx, cancelNewCourseFromPptx, run, openWorkspace, activate, createLesson, createOffice, openFile, newStandaloneProject, detachLesson, showProject,
       loadProjects, createLessonProject, removeProject, pickProjectFolder, cancelProjectPick, openDirectoryContext,
       setSelectedDirectory, setName, setCreating, refreshTree: () => { if (workspace) { setSelectedDirectory(workspace); setTreeVersion(value => value + 1) } },
       setExplorerOpen, setMobilePane,
