@@ -81,8 +81,8 @@ describe('Excel structural operations preserve formula meaning and invalidate st
     if (inspection.format !== 'xlsx') throw new Error('Expected XLSX')
     expect(inspection.sheets.map(sheet => sheet.name)).toEqual(['Jan', 'Mar', 'Total', 'Feb'])
     expect(inspection.sheets.find(sheet => sheet.name === 'Total')!.cells).toEqual([
-      { cell: 'A1', value: 40, formula: 'SUM(Jan!A1,Mar!A1)' },
-      { cell: 'B1', value: 80, formula: 'A1*2' },
+      { numberFormatId: 0, cell: 'A1', value: 40, formula: 'SUM(Jan!A1,Mar!A1)' },
+      { numberFormatId: 0, cell: 'B1', value: 80, formula: 'A1*2' },
     ])
   })
 
@@ -95,7 +95,7 @@ describe('Excel structural operations preserve formula meaning and invalidate st
     const after = unzipSync(result.bytes)
     for (const part of ['xl/workbook.xml', 'xl/calcChain.xml', 'xl/worksheets/sheet4.xml', 'customXml/opaque.bin']) expect(after[part]).toEqual(before[part])
     expect(inspectOfficeContent(result.bytes, 'xlsx')).toMatchObject({ sheets: expect.arrayContaining([
-      expect.objectContaining({ name: 'Total', cells: [{ cell: 'A1', value: 60, formula: 'SUM(Jan:Mar!A1)' }] }),
+      expect.objectContaining({ name: 'Total', cells: [{ numberFormatId: 0, cell: 'A1', value: 60, formula: 'SUM(Jan:Mar!A1)' }] }),
     ]) })
   })
 

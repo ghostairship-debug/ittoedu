@@ -21,7 +21,9 @@ export function rangeContains(range: CellRange, cell: CellPosition): boolean { r
 export function parsedMergedRanges(ranges: readonly string[] = []): CellRange[] {
   return ranges.flatMap(value => { const [first, last = first] = value.replaceAll('$', '').split(':'); return position(first) && position(last) ? [rangeBetween(first, last)] : [] })
 }
-export function inputValue(value: string): OfficeCellValue {
+export function inputValue(value: string, numberFormat?: string): OfficeCellValue {
+  if (numberFormat === '@') return value || null
+  if (/^[+-]?\d{16,}$/.test(value)) return value
   if (value.startsWith('=')) return { formula: value.slice(1) }
   if (value === '') return null
   if (value.startsWith("'")) return value.slice(1)

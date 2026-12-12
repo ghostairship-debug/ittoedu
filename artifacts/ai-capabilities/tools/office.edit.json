@@ -1625,6 +1625,48 @@
             "type": "object"
           },
           {
+            "additionalProperties": false,
+            "properties": {
+              "dataLabels": {
+                "type": "boolean"
+              },
+              "kind": {
+                "enum": [
+                  "column",
+                  "bar",
+                  "line",
+                  "pie",
+                  "donut"
+                ],
+                "type": "string"
+              },
+              "range": {
+                "description": "首行为系列名、首列为分类的连续数据区域，最多 200 条、20 个数值系列",
+                "pattern": "^[A-Z]{1,3}[1-9][0-9]*:[A-Z]{1,3}[1-9][0-9]*$",
+                "type": "string"
+              },
+              "sheet": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "title": {
+                "maxLength": 255,
+                "type": "string"
+              },
+              "type": {
+                "const": "chartAdd",
+                "type": "string"
+              }
+            },
+            "required": [
+              "type",
+              "sheet",
+              "range",
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
             "properties": {
               "cell": {
                 "pattern": "^[A-Z]{1,3}[1-9][0-9]*$",

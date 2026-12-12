@@ -52,6 +52,7 @@ export const XlsxCellGrid = forwardRef<XlsxCellGridHandle, Props>(function XlsxC
   const [selection, setSelection] = useState(() => singleXlsxGridSelection(props.selectedCell)), [rawCell, setRawCell] = useState<string | null>(null)
   const [engaged, setEngaged] = useState(false)
   const [dragPreview, setDragPreview] = useState<CellRange | null>(null)
+  const rowHeight = useMemo(() => props.rowHeight ? (row: number) => Math.max(2, props.rowHeight!(row)) : 30, [props.rowHeight])
   const rows = useMemo(() => { const hidden = new Set(props.hiddenRows); return Array.from({ length: props.rowCount }, (_, index) => index + 1).filter(row => !hidden.has(row)) }, [props.rowCount, props.hiddenRows])
   const visibleColumns = useMemo(() => Array.from({ length: props.columnCount }, (_, index) => index + 1).filter(column => !props.hiddenColumns?.some(range => column >= range.min && column <= range.max)), [props.columnCount, props.hiddenColumns])
   const rowIndexes = useMemo(() => new Map(rows.map((row, index) => [row, index])), [rows])
@@ -251,7 +252,7 @@ export const XlsxCellGrid = forwardRef<XlsxCellGridHandle, Props>(function XlsxC
     if (props.busy || gesture.current || navigationPending.current) { event.preventDefault(); return }
     if (internal || multiple || rawCell !== selection.end || /[\t\r\n]/.test(text) || !(event.target instanceof HTMLInputElement)) { event.preventDefault(); props.onPaste(text, cellName(range.first), internal) }
   }}>
-    <DataGrid ref={grid} className="office-xlsx-grid" aria-label={props.sheetName || '工作表'} columns={columns} rows={rows} rowKeyGetter={rowKey} rowHeight={row => Math.max(2, props.rowHeight?.(row) ?? 30)} headerRowHeight={30}
+    <DataGrid ref={grid} className="office-xlsx-grid" aria-label={props.sheetName || '工作表'} columns={columns} rows={rows} rowKeyGetter={rowKey} rowHeight={rowHeight} headerRowHeight={30}
       columnWidths={widths} onColumnWidthsChange={() => { /* Width changes are already staged by onColumnResize. */ }}
       onColumnResize={(column, width) => { const cell = position(column.key + '1'); if (cell && !props.busy && !nonContiguous) props.onColumnWidth(cell.column, width) }}
       onCellMouseDown={({ column, row }, event) => {

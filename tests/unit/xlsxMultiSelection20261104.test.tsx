@@ -14,7 +14,7 @@ import type { OfficeLeafEditorProps } from '../../src/renderer/documentFiles/off
 
 const card = vi.hoisted(() => ({ prepare: undefined as undefined | ((restricted: boolean) => Promise<{ fileContext: ExecutionFileContext }>) }))
 vi.mock('../../src/renderer/workbench/elementCards/elementCardController', () => ({
-  elementCards: { openOffice: vi.fn((_label: string, prepare: typeof card.prepare) => { card.prepare = prepare; return 'multi-selection-card' }), closeTransient: vi.fn(async () => undefined) },
+  elementCards: { detachOffice: vi.fn(), openOffice: vi.fn((_label: string, prepare: typeof card.prepare) => { card.prepare = prepare; return 'multi-selection-card' }), closeTransient: vi.fn(async () => undefined) },
   useElementCard: () => null,
 }))
 vi.mock('../../src/renderer/workbench/elementCards/ElementAiCard', () => ({ ElementAiCard: () => null }))

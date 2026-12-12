@@ -1,4 +1,4 @@
-import { forwardRef, useEffect, useImperativeHandle, useRef, useState, type KeyboardEvent } from 'react'
+import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import type { OfficeEditContent } from '../../../shared/workbench/officeFiles'
 import type { OfficeDocumentSnapshot } from '../../../shared/workbench/officeDocument'
 import type { OfficeEditorHandle } from './officeEditorHandle'
@@ -10,6 +10,8 @@ import { createXlsxClipboard, planXlsxClipboardPaste, readXlsxClipboard, settleX
 import { QuickBarButton } from '../../editing/quickbar/SelectionQuickBar'
 import { OfficeSelectionTools } from './OfficeSelectionTools'
 import { XlsxChartPanel } from './XlsxChartPanel'
+import { XlsxChartComposer, XlsxFindBar, XlsxSummaryPanel } from './XlsxProductivityTools'
+import { indexWorksheet, quickFormula, quickFunctions, selectionStats, type QuickFunction } from './xlsxProductivity'
 import { planXlsxAutoFill } from './xlsxAutoFill'
 import { xlsxGridSelectionLabel } from './xlsxGridSelection'
 import './officeLeafEditor.css'
@@ -34,7 +36,8 @@ export const XlsxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
   const selectedRange = selectedRanges?.length === 1 ? selectedRanges[0] : null, multipleRanges = (selectedRanges?.length ?? 0) > 1
   const [cutMarker, setCutMarker] = useState<{ sheet: string; range: string } | null>(null), [clipboardStatus, setClipboardStatus] = useState('')
   const [gestureStatus, setGestureStatus] = useState('')
-  const [showCharts, setShowCharts] = useState(false)
+  const [panel, setPanel] = useState<'charts' | 'summary' | null>(null)
+  const [find, setFind] = useState<{ replace: boolean; scope?: { sheet: string; areas: readonly string[] } } | null>(null)
   const [rowHeightInput, setRowHeightInput] = useState('22.5'), [columnWidthInput, setColumnWidthInput] = useState('18')
   const [sortHeader, setSortHeader] = useState(true), [filterValue, setFilterValue] = useState('')
   const [fontSizeInput, setFontSizeInput] = useState('11'), [borderColor, setBorderColor] = useState('#000000')
@@ -48,17 +51,18 @@ export const XlsxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
   const sheet = sheets.find(value => value.name === sheetName) ?? (selectedSheetPart.current ? sheets.find(value => value.part === selectedSheetPart.current) : undefined) ?? sheets[0]
   const chartSheet = snapshot.inspection.format === 'xlsx' ? snapshot.inspection.sheets.find(value => sheet?.part ? value.part === sheet.part : value.name === sheet?.name) : undefined
   if (sheet) selectedSheetPart.current = sheet.part
-  const cells = new Map(sheet?.cells.map(cell => [cell.cell, cell]) ?? [])
+  const index = useMemo(() => indexWorksheet(sheet), [sheet])
+  const { cells, invalid: invalidCells, merged: mergedRanges } = index
   const dirty = drafts.current.size > 0 || columnDrafts.current.size > 0
   const selected = position(selectedCell) ?? { row: 1, column: 1 }
   const rangeRef = selectedRange ?? selectedCell, selectedBounds = parsedMergedRanges([rangeRef])[0] ?? rangeBetween(selectedCell)
   const actionRanges = selectedRanges?.length ? selectedRanges : [selectedCell], rangeLabel = xlsxGridSelectionLabel(actionRanges)
   const singleRangeDisabled = busy || !sheet || multipleRanges
-  let rowCount = Math.max(100, selected.row + 30), columnCount = Math.max(26, selected.column + 8)
-  const autoRowHeights = new Map<number, number>()
-  for (const cell of sheet?.cells ?? []) { const pos = position(cell.cell); if (pos) { rowCount = Math.max(rowCount, pos.row + 30); columnCount = Math.max(columnCount, pos.column + 8); if (cell.style?.fontSize) autoRowHeights.set(pos.row, Math.max(autoRowHeights.get(pos.row) ?? 30, Math.ceil(cell.style.fontSize * 4 / 3 * 1.35 + 6))) } }
-  rowCount = Math.min(1048576, rowCount); columnCount = Math.min(16384, columnCount)
+  const rowCount = Math.min(1048576, Math.max(index.rows, selected.row + 30))
+  const columnCount = Math.min(16384, Math.max(index.columns, selected.column + 8))
+  const statistics = useMemo(() => !dirty && selectedRanges ? selectionStats(index.cells, selectedRanges, index.hidden) : '', [index, selectedRanges, dirty])
   const draftKey = (name: string, cell: string) => JSON.stringify([name, cell])
+  const parseInput = (cell: string, text: string) => inputValue(text, cells.get(cell)?.numberFormat)
   const sourceText = (cell: string) => { const value = cells.get(cell); return value?.formula !== undefined ? '=' + value.formula : value?.value === null || value?.value === undefined ? '' : String(value.value) }
   const editorText = (cell: string) => drafts.current.get(draftKey(sheet?.name ?? '', cell))?.text ?? sourceText(cell)
   const displayText = (cell: string) => {
@@ -69,19 +73,18 @@ export const XlsxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
   const validationFeedback = (cell: string): XlsxCellValidationFeedback | undefined => {
     const pending = drafts.current.get(draftKey(sheet?.name ?? '', cell)), original = cells.get(cell)
     if (!pending && original?.validation) return original.validation
-    const input = pending ? inputValue(pending.text) : original?.value ?? null, formula = input !== null && typeof input === 'object'
+    const input = pending ? parseInput(cell, pending.text) : original?.value ?? null, formula = input !== null && typeof input === 'object'
     const feedback = (sheet?.dataValidations ?? []).filter(rule => xlsxRuleContains(rule.ranges, cell)).map(rule => xlsxValidationFeedback(formula ? null : input, rule, formula || !pending && !!original?.formula && original.value === null))
     return feedback.find(value => value.state === 'invalid') ?? feedback.find(value => value.state === 'unsupported') ?? feedback[0]
   }
   const cellPresentation = (cell: string) => {
-    const pending = drafts.current.get(draftKey(sheet?.name ?? '', cell)), original = cells.get(cell), input = pending ? inputValue(pending.text) : original?.value ?? null
+    const pending = drafts.current.get(draftKey(sheet?.name ?? '', cell)), original = cells.get(cell), input = pending ? parseInput(cell, pending.text) : original?.value ?? null
     const conditional = typeof input === 'object' && input !== null ? undefined : xlsxConditionalStyle(input, sheet?.conditionalFormats ?? [], cell)
     return { display: displayText(cell), editor: editorText(cell), formula: pending ? typeof input === 'object' && input !== null : original?.formula !== undefined,
       style: { ...original?.style, ...conditional }, validation: validationFeedback(cell) }
   }
   const selectedValidation = sheet?.dataValidations?.find(rule => xlsxRuleContains(rule.ranges, selectedCell)), selectedCondition = sheet?.conditionalFormats?.find(rule => xlsxRuleContains(rule.ranges, selectedCell))
   const selectedFeedback = validationFeedback(selectedCell), listChoices = selectedValidation?.rule?.kind === 'list' ? selectedValidation.rule.values : undefined
-  const invalidCells = sheet?.cells.filter(cell => cell.validation?.state === 'invalid') ?? []
   const unknownRules = [...sheet?.dataValidations ?? [], ...sheet?.conditionalFormats ?? []].filter(rule => !rule.supported)
   useEffect(() => {
     const rule = selectedValidation?.rule
@@ -96,7 +99,6 @@ export const XlsxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
     setConditionOperator(rule.operator); setConditionValue(String(rule.value)); setConditionMaximum(String(rule.maximum ?? rule.value)); setConditionUseFill(!!rule.fillColor); setConditionUseText(!!rule.fontColor)
     if (rule.fillColor) setConditionFill('#' + rule.fillColor.slice(-6)); if (rule.fontColor) setConditionText('#' + rule.fontColor.slice(-6))
   }, [selectedCell, sheet?.name, JSON.stringify(selectedCondition?.rule)])
-  const mergedRanges = parsedMergedRanges(sheet?.mergedRanges)
   const selectedMerge = mergedRanges.find(value => rangeContains(value, selected))
   const selectedSubordinate = !!selectedMerge && cellName(selectedMerge.first) !== selectedCell
   const originalColumnWidth = (column: number) => { const width = sheet?.columnWidths?.find(value => column >= value.min && column <= value.max)?.width; return width === undefined ? XLSX_DEFAULT_COLUMN_PIXELS : columnWidthPixels(width) }
@@ -112,13 +114,13 @@ export const XlsxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
     setError(`多区域选择暂不支持${action}；请先普通单击或输入地址，选择一个连续区域。`)
     return false
   }
-  function setDraft(cell: string, text: string) {
+  function setDraft(cell: string, text: string, notify = true) {
     if (!sheet || busyRef.current || !requireSingleArea('编辑单元格内容')) return
     editVersion.current++
     baseline.current ??= latest.current
     const key = draftKey(sheet.name, cell)
     if (text === sourceText(cell)) drafts.current.delete(key); else drafts.current.set(key, { sheet: sheet.name, cell, text })
-    notifyDrafts()
+    if (notify) notifyDrafts()
   }
   function notifyDrafts() { const pending = drafts.current.size > 0 || columnDrafts.current.size > 0; if (!pending) baseline.current = null; onDirtyChange?.(pending); update(value => value + 1) }
   function setColumnWidth(column: number, pixels: number) {
@@ -135,7 +137,7 @@ export const XlsxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
   }
   async function commit(extra: Edit[] = [], expectedBinding?: OfficeDocumentSnapshot['binding']): Promise<boolean> {
     if (composing.current) { setError('请先完成当前输入，再保存或切换。'); return false }
-    const edits: Edit[] = [...drafts.current.values()].map(value => ({ sheet: value.sheet, cell: value.cell, value: inputValue(value.text) }))
+    const edits: Edit[] = [...drafts.current.values()].map(value => ({ sheet: value.sheet, cell: value.cell, value: parseInput(value.cell, value.text) }))
     edits.push(...columnDrafts.current.values())
     edits.push(...extra)
     if (!edits.length) { setError(null); return true }
@@ -157,9 +159,42 @@ export const XlsxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
     try { await action() } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)) }
     finally { busyRef.current = false; setBusy(false) }
   }
+  function openFind(replace = false) {
+    if (!sheet) return
+    const scope = selectedRanges && (multipleRanges || selectedRange?.includes(':')) ? { sheet: sheet.name, areas: selectedRanges } : undefined
+    setFind({ replace, scope })
+  }
+  function showCell(name: string, ref: string) {
+    setSheetName(name); setSelectedRanges(null); focus(ref)
+    requestAnimationFrame(() => grid.current?.jump(ref))
+  }
+  async function summarize(operation: QuickFunction) {
+    if (!sheet || busy || !requireSingleArea('快速公式')) return
+    if (dirty) { setError('请先按 Enter 确认当前输入，再插入快速公式。'); return }
+    try {
+      const edit = quickFormula(sheet, cells, selectedBounds, operation)
+      if (await commit([edit])) jump(edit.cell)
+    } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)) }
+  }
   function keydown(event: KeyboardEvent<HTMLElement>) {
-    if ((!event.ctrlKey && !event.metaKey) || event.altKey || event.nativeEvent.isComposing) return
+    if (event.nativeEvent.isComposing || composing.current) return
     const key = event.key.toLowerCase()
+    if (event.altKey && key === '=' && !event.ctrlKey && !event.metaKey) { event.preventDefault(); event.stopPropagation(); void summarize('SUM'); return }
+    if ((!event.ctrlKey && !event.metaKey) || event.altKey) return
+    if (key === 'f' || key === 'h') {
+      event.preventDefault(); event.stopPropagation()
+      if (find) {
+        setFind({ ...find, replace: key === 'h' || find.replace })
+        event.currentTarget.querySelector<HTMLInputElement>('.office-xlsx-find input[type=search]')?.select()
+      } else openFind(key === 'h')
+      return
+    }
+    if ((event.target as Element).closest('.office-xlsx-find')) return
+    if (['b', 'i', 'u'].includes(key) && (event.target as Element).closest('.office-xlsx-grid-shell,.office-sheet-formula')) {
+      event.preventDefault(); event.stopPropagation()
+      if (!busy) styleSelection(key === 'b' ? { bold: !selectedStyle?.bold } : key === 'i' ? { italic: !selectedStyle?.italic } : { underline: !selectedStyle?.underline })
+      return
+    }
     if (key === 's') { event.preventDefault(); event.stopPropagation(); void (onSave ?? commit)() }
     if (key === 'z' || key === 'y') { event.preventDefault(); event.stopPropagation(); void history(key === 'y' || event.shiftKey ? onRedo : onUndo) }
     if (key === 'd' || key === 'r') { event.preventDefault(); event.stopPropagation(); void fill(key === 'd' ? 'down' : 'right') }
@@ -225,12 +260,14 @@ export const XlsxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
     cancelCut()
     const start = position(startCell)!
     const values = parseTsv(text)
+    if (values.reduce((n, row) => n + row.length, 0) > 20000) { setError('单次粘贴最多支持 20,000 个单元格。'); return }
     if (start.row + values.length - 1 > 1048576 || values.some(row => start.column + row.length - 1 > 16384)) { setError('粘贴范围超出工作表边界。'); return }
     for (let row = 0; row < values.length; row++) for (let column = 0; column < values[row].length; column++) {
       const target = { row: start.row + row, column: start.column + column }, merge = mergedRanges.find(value => rangeContains(value, target))
       if (merge && cellName(merge.first) !== cellName(target)) { setError(`粘贴范围覆盖合并单元格，请先在 ${cellName(merge.first)} 编辑主单元格。`); return }
     }
-    for (let row = 0; row < values.length; row++) for (let column = 0; column < values[row].length; column++) setDraft(columnName(start.column + column) + (start.row + row), values[row][column])
+    for (let row = 0; row < values.length; row++) for (let column = 0; column < values[row].length; column++) setDraft(columnName(start.column + column) + (start.row + row), values[row][column], false)
+    notifyDrafts()
   }
   const hasUnsavedChanges = dirty || snapshot.draftDirty
   const sheetIndex = sheet ? sheets.indexOf(sheet) : -1
@@ -250,7 +287,7 @@ export const XlsxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
     try {
       const edits = fillRange(selectedBounds, direction, cell => {
         const pending = drafts.current.get(draftKey(sheet.name, cell))
-        if (pending) return inputValue(pending.text)
+        if (pending) return parseInput(cell, pending.text)
         const original = cells.get(cell); return original?.formula !== undefined ? { formula: original.formula } : original?.value ?? null
       })
       if (!edits.length) { setError(direction === 'down' ? '向下填充需要选择至少两行。' : '向右填充需要选择至少两列。'); return }
@@ -356,7 +393,13 @@ export const XlsxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
       {onAutoSaveChange && <label className="office-autosave-toggle"><input type="checkbox" role="switch" checked={autoSave ?? false} onChange={event => onAutoSaveChange(event.target.checked)} />自动保存</label>}
       <button type="button" disabled={busy || (!dirty && !snapshot.history.undoDepth)} onClick={() => void history(onUndo)}>撤销</button>
       <button type="button" disabled={busy || dirty || !snapshot.history.redoDepth} onClick={() => void history(onRedo)}>重做</button>
-      <button type="button" disabled={!sheet} aria-expanded={showCharts} onClick={() => setShowCharts(value => !value)}>工作表图表{chartSheet?.charts?.length ? ` (${chartSheet.charts.length})` : ''}</button>
+      <button type="button" title="Ctrl+F 查找 · Ctrl+H 替换" disabled={!sheet} aria-expanded={!!find} onClick={() => find ? setFind(null) : openFind()}>查找与替换</button>
+      <select aria-label="快速公式" title="将汇总公式写入选区下方或右侧的空白单元格，Alt+= 求和" disabled={singleRangeDisabled || dirty} value="" onChange={e => void summarize(e.target.value as QuickFunction)}>
+        <option value="">∑ 快速公式</option>
+        {Object.entries(quickFunctions).map(([value, label]) => <option value={value} key={value}>{label}</option>)}
+      </select>
+      <button type="button" disabled={!sheet} aria-expanded={panel === 'summary'} onClick={() => setPanel(panel === 'summary' ? null : 'summary')}>交叉汇总</button>
+      <button type="button" disabled={!sheet} aria-expanded={panel === 'charts'} onClick={() => setPanel(panel === 'charts' ? null : 'charts')}>工作表图表{chartSheet?.charts?.length ? ` (${chartSheet.charts.length})` : ''}</button>
     </header>
     <div className="office-xlsx-commandbar" role="toolbar" aria-label="单元格与范围操作">
       <span className="office-xlsx-command-target" title={actionRanges.join('；')}>{rangeLabel}</span>
@@ -410,6 +453,8 @@ export const XlsxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
       {(selectedValidation || selectedCondition) && <p className="office-xlsx-rule-summary">{selectedValidation && `数据验证 ${selectedValidation.ranges.join('、')}：${selectedValidation.message} `}{selectedCondition && `条件格式 ${selectedCondition.ranges.join('、')}：${selectedCondition.message}`}</p>}
     </details>
     {sheetAction && <form className="office-leaf-toolbar" onSubmit={event => { event.preventDefault(); void applySheetAction() }}><label>工作表名称 <input autoFocus aria-label="工作表名称" value={sheetInput} onChange={event => setSheetInput(event.target.value)} /></label><button type="submit" disabled={singleRangeDisabled}>确定</button><button type="button" onClick={() => setSheetAction(null)}>取消</button></form>}
+    {find && sheet && <XlsxFindBar sheet={sheet} sheets={sheets} disabled={busy || dirty} commit={commit} scope={find.scope} showReplace={find.replace}
+      onClose={() => setFind(null)} onJump={match => showCell(match.sheet, match.cell)} />}
     <div className="office-sheet-formula"><input aria-label="转到单元格" value={addressInput} onChange={event => setAddressInput(event.target.value)} onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); jump(addressInput) } }} /><span aria-hidden="true">fx</span>
       <input aria-label="单元格内容或公式" disabled={busy || !sheet} readOnly={selectedSubordinate || multipleRanges} aria-invalid={selectedFeedback?.state === 'invalid' || undefined} title={multipleRanges ? '多区域仅批量设置格式；请先恢复单区再编辑内容。' : selectedSubordinate ? `合并单元格，请编辑 ${cellName(selectedMerge!.first)}` : selectedFeedback?.message} value={editorText(selectedCell)} onChange={event => setDraft(selectedCell, event.target.value)} onCompositionStart={() => { composing.current = true }} onCompositionEnd={() => { composing.current = false }} onKeyDown={event => { if (event.key === 'Enter' && !event.nativeEvent.isComposing) { event.preventDefault(); void commit() } }} />
       {listChoices && <select aria-label="当前单元格列表选项" value="" disabled={singleRangeDisabled || selectedSubordinate} onChange={event => { if (sheet && requireSingleArea('修改列表值') && event.target.value !== '') void commit([{ sheet: sheet.name, cell: selectedCell, value: event.target.value === '-1' ? null : listChoices[Number(event.target.value)] }]) }}><option value="">选择列表值…</option>{selectedValidation?.rule?.allowBlank !== false && <option value="-1">留空</option>}{listChoices.map((value, index) => <option key={index} value={index}>{value}</option>)}</select>}
@@ -426,10 +471,15 @@ export const XlsxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
     {mergedRanges.length > 0 && <p className="office-leaf-message">合并单元格请在左上角主单元格编辑。</p>}
     <div className="office-xlsx-workarea"><XlsxCellGrid key={sheet?.part ?? sheet?.name ?? ''} ref={grid} sheetName={sheet?.name ?? ''} selectedCell={selectedCell} rowCount={rowCount} columnCount={columnCount} busy={busy} gestureVersion={`${JSON.stringify(snapshot.binding)}:${editVersion.current}`}
       mergedRanges={sheet?.mergedRanges} cutRange={cutMarker?.sheet === sheet?.name ? cutMarker?.range : undefined} columnWidth={columnWidth} onColumnWidth={setColumnWidth} hiddenRows={sheet?.hiddenRows} hiddenColumns={sheet?.hiddenColumns}
-      rowHeight={row => { const height = sheet?.rowHeights?.find(value => value.row === row)?.height; return height === undefined ? autoRowHeights.get(row) ?? 30 : height * 4 / 3 }}
+      rowHeight={index.rowHeight}
       cell={cellPresentation}
       onFocus={focus} onSelection={setSelectedRanges} onDraft={setDraft} onCopy={copyCells} onCancelCut={cancelCut} onPaste={(text, cell, data) => { void paste(text, cell, data) }} onCommit={() => commit()} onComposition={value => { composing.current = value }} onFill={dragFill} onNotice={setGestureStatus} />
-    {showCharts && <XlsxChartPanel sheetName={chartSheet?.name ?? sheet?.name ?? ''} charts={chartSheet?.charts ?? []} pendingInput={dirty} onClose={() => setShowCharts(false)} />}</div>
+    {panel === 'charts' && sheet && <XlsxChartPanel sheetName={chartSheet?.name ?? sheet.name} charts={chartSheet?.charts ?? []} pendingInput={dirty} onClose={() => setPanel(null)}>
+      <XlsxChartComposer sheet={sheet} commit={commit} disabled={singleRangeDisabled || dirty} range={rangeRef} />
+    </XlsxChartPanel>}
+    {panel === 'summary' && sheet && <XlsxSummaryPanel key={JSON.stringify([sheet.part ?? sheet.name, rangeRef])} sheet={sheet} sheets={sheets} cells={cells} area={selectedBounds} disabled={singleRangeDisabled || dirty}
+      commit={commit} onCreated={name => { setPanel(null); showCell(name, 'A1') }} onClose={() => setPanel(null)} />}
+    </div>
     <nav className="office-sheet-tabs" aria-label="工作表"><span className="office-leaf-hint">{selectedCell}</span>{sheets.map(value => <button type="button" key={value.part ?? value.name} aria-pressed={value.name === sheet?.name} disabled={busy} onClick={() => void chooseSheet(value.name)}>{value.name}</button>)}
       <select aria-label="工作表操作" value="" disabled={singleRangeDisabled} onChange={event => sheetCommand(event.target.value)}>
         <option value="">工作表操作</option><option value="add">新增工作表</option><option value="rename" disabled={!sheet}>重命名工作表</option>
@@ -437,6 +487,7 @@ export const XlsxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
         <option value="left" disabled={sheetIndex <= 0}>工作表左移</option>
         <option value="right" disabled={sheetIndex < 0 || sheetIndex >= sheets.length - 1}>工作表右移</option>
       </select>
+      {statistics && <span className="office-xlsx-stats" aria-label="选区统计">{statistics}</span>}
     </nav>
     <OfficeSelectionTools active={active} selectionKey={`${sheet?.name ?? ''}:${JSON.stringify(selectedRanges)}`}
       viewport={() => grid.current?.viewport() ?? null} measure={() => selectedRanges?.length ? grid.current?.selectionRect() ?? null : null}
