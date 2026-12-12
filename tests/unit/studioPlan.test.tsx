@@ -8,9 +8,16 @@ import { createWorkflow, readyWorkflowNodes, resolveWorkflowInput, validateWorkf
 afterEach(() => { cleanup(); localStorage.clear() })
 
 it('validates actual host graphs, compiles independent searches and a result-consuming join', () => {
-  for (const name of ['research','visual','data','story'] as const) {
+  for (const name of ['research','visual','data','story','app','report'] as const) {
     const plan = template(name).plan
     expect(validateWorkflowDefinition(compileStudioPlan(plan))).toMatchObject({ schemaVersion: 2 })
+  }
+  const mixed = researchPlan(['https://example.com/news', 'exhibition'])
+  expect(validateWorkflowDefinition(compileStudioPlan(mixed.plan)).nodes[0]).toMatchObject({
+    kind: 'tool', call: { name: 'web.open', input: { url: 'https://example.com/news' } } })
+  for (const task of ['file:///local', 'https://user:password@example.org/', 'javascript:alert(1)']) {
+    mixed.plan.nodes[0].task = task
+    expect(() => compileStudioPlan(mixed.plan)).toThrow()
   }
   const { plan } = researchPlan(['A','B',' A ','', 'C'])
   const state = createWorkflow(compileStudioPlan(plan))

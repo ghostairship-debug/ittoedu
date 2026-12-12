@@ -1,6 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { ArrowLeft, ArrowRight, Clapperboard, Copy, Download, FileArchive, Film, ImagePlus, Pause, Play, Redo2, RotateCcw, Scissors, Square, Trash2, Undo2 } from 'lucide-react'
 import { archiveStory, emptyStory, frameSizes, maxShots, maxSources, minSeconds, moveShot, openStoryArchive, storyboardTypes, storyPrompt, storyTime, storyTimeline, validateStory, type Story, type StoryProject, type StoryShot } from './storyboard'
+import { loadDesign } from './designStorage'
+import { designPng } from './designRender'
 import { readStoryDraft, saveStoryDraft, type StoryDraft } from './storyboardStorage'
 import { inspectShot, playStory, preparePreview, webmSupported } from './storyboardMedia'
 import './studioStoryboard.css'
@@ -202,9 +204,16 @@ function WorkspaceStoryboard({ workspaceId, onInsert }: Props) {
       if (bytes && await saveFile(story, 'webm', bytes)) setStatus('视频已导出')
     })
   }
-  function importFiles(files: File[]) {
-    if (!files.length) return
+  function importFiles(input: File[] | 'design') {
+    if (!input.length) return
     void run('正在导入', async signal => {
+      let files: File[]
+      if (input === 'design') {
+        const { desk } = await loadDesign(workspaceId)
+        const selected = desk.boards.find(board => board.id === desk.active)
+        if (!selected || !selected.layers.some(layer => !layer.hidden)) throw new Error('当前设计没有可见图层。')
+        files = [await designPng(selected, undefined, signal)]
+      } else files = input
       if (files.length + rows.length > maxShots) throw new Error('单个工程最多 150 个镜头。')
       if ([...media.values(), ...files].reduce((sum, file) => sum + file.size, 0) > maxSources) throw new Error('分镜素材总量不能超过 128 MB。')
       const sources = new Map(media), shots = [...story.shots], images: Record<string, string> = {}
@@ -257,6 +266,7 @@ function WorkspaceStoryboard({ workspaceId, onInsert }: Props) {
       <button type="button" aria-label="重做分镜编辑" onClick={() => undo(true)} disabled={busy || !history.current.redo.length}><Redo2 size={16}/></button>
       <span/>
       <button type="button" disabled={busy} onClick={() => add.current?.click()}><ImagePlus size={16}/>添加素材</button>
+      <button type="button" disabled={busy} onClick={() => importFiles('design')} title="将该工作区当前设计的已保存画面作为新镜头，后续修改互不影响">加入当前设计</button>
       <button type="button" disabled={busy} onClick={() => open.current?.click()}><FileArchive size={15}/>打开工程</button>
       <button type="button" disabled={busy || !rows.length} onClick={() => void run('正在打包', async signal => {
         const bytes = await archiveStory(project)
@@ -339,7 +349,7 @@ function WorkspaceStoryboard({ workspaceId, onInsert }: Props) {
     <footer className="studio-footer">
       <span role="status">{job || status || (storageError ? '本机未保存' : saved ? '已保存在本机' : ready ? '保存中…' : '')} · {rows.length} 个镜头</span>
       <span>{job === '正在合成' ? '正在本机实时合成，请保持窗口可见' : '仅将镜头时间、文件名与字幕写入 AI 草稿'}</span>
-      <button type="button" className="studio-run" disabled={busy || !rows.length} onClick={() => onInsert(storyPrompt(story))}>分镜写入草稿</button>
+      <button type="button" className="studio-run" disabled={busy || !rows.length} onClick={() => { try { onInsert(storyPrompt(story)) } catch (e) { setError(message(e)) } }}>分镜写入草稿</button>
     </footer>
   </section>
 }

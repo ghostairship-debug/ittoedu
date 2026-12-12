@@ -10,6 +10,12 @@ it('edits local stills and video, restores an isolated draft in IndexedDB, and r
     import './src/renderer/styles/variables.css'
     import './src/renderer/workbench/studio/studio.css'
     import { StudioStoryboard } from './src/renderer/workbench/studio/StudioStoryboard'
+    import { loadDesign, saveDesign } from './src/renderer/workbench/studio/designStorage'
+    window.addArtwork = async () => {
+      const { desk, revision } = await loadDesign('primary')
+      desk.boards[0].name = '海岸封面'
+      await saveDesign('primary', { revision }, desk)
+    }
     window.output = {}
     window.desktopAPI = { exportBinary: async ({ extension, bytes, suggestedName }) => {
       window.output[extension] = Array.from(bytes)
@@ -105,6 +111,16 @@ it('edits local stills and video, restores an isolated draft in IndexedDB, and r
       return [video.videoWidth, video.videoHeight]
     })
     expect(movie).toEqual([1280, 720])
+    await page.evaluate(() => Reflect.get(window, 'addArtwork')())
+    await button('加入当前设计').click()
+    await page.getByText('已保存在本机 · 3 个镜头').waitFor()
+    await button('导出工程').click()
+    await page.getByText('工程与素材已打包', { exact: false }).waitFor()
+    const assembled = openStoryArchive(Buffer.from(await page.evaluate(() => Reflect.get(window, 'output').zip as number[])))
+    const last = assembled.story.shots.at(-1)!
+    expect(last.name).toEqual('海岸封面.png')
+    const png = Buffer.from(await assembled.media.get(last.asset)!.arrayBuffer())
+    expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([1440, 960])
     expect(errors).toEqual([])
   } finally { await browser.close() }
 }, 60000)

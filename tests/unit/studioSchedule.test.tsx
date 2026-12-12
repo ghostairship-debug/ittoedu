@@ -56,6 +56,20 @@ async function plan(frequency: 'daily' | 'weekly' | 'once' = 'daily') {
 const run = (ports: SchedulePorts, started = mounted) => tickStudioTasks(ports, started, () => true)
 
 describe('local workspace schedules', () => {
+  it('sleeps in an empty workspace and wakes when the first plan is added', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(mounted)
+    const { api, ports, view } = fixture()
+    const clock = render(<StudioClock {...ports}/>)
+    expect(api.subscribe).not.toHaveBeenCalled()
+    await addStudioTask(workspaceId, first, 'once', '定时简报', scheduleRoute(view))
+    expect(api.subscribe).toHaveBeenCalledTimes(1)
+    await act(async () => { await vi.advanceTimersByTimeAsync(65000) })
+    expect(api.send).toHaveBeenCalledOnce()
+    expect(readStudioTasks(workspaceId)[0].last?.status).toEqual('completed')
+    clock.unmount()
+  })
+
   it('serializes two owners, advances a daily slot, and sends only to a new read-only conversation with the displayed model', async () => {
     const { api, ports, view } = await plan()
     await Promise.all([run(ports), run(ports), run(ports)])

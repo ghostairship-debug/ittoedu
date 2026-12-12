@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState, type PointerEvent } from 'react'
-import { AlignHorizontalSpaceAround, Minus, Plus, Scan, Link2, GripVertical, FileText, Globe2, FolderSearch, Presentation, Table2, Image, Code2, Bot } from 'lucide-react'
+import { AlignHorizontalSpaceAround, Minus, Plus, Scan, Link2, GripVertical, BookOpen, FileText, Globe2, FolderSearch, Presentation, Table2, Image, Code2, Bot } from 'lucide-react'
 import { studioLabels, type StudioKind } from '../../../shared/workbench/studioPlan'
 import type { WorkflowState } from '../../../shared/workbench/workflow'
 import { arrange, connect, type Board, type Point } from './board'
 
-export const kindIcon = { worker: Bot, files: FolderSearch, search: Globe2, image: Image, html: Code2, docx: FileText, pptx: Presentation, xlsx: Table2 }
+export const kindIcon = { worker: Bot, files: FolderSearch, webpage: BookOpen, search: Globe2, image: Image, html: Code2, docx: FileText, pptx: Presentation, xlsx: Table2 }
 const stateName = { pending: '等待中', running: '运行中', succeeded: '已返回', failed: '失败', skipped: '已跳过' }
 const width = 222, height = 126
 type Drag = { id?: string; start: Point; at: Point; pointerId: number }

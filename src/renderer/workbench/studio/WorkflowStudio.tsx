@@ -1,7 +1,7 @@
 import { Suspense, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { BookOpen, CalendarClock, Clapperboard, PanelsTopLeft, Copy, Download, FilePlus2, GitFork, ListPlus, Play, Plus, Redo2, Trash2, Undo2, Upload, X } from 'lucide-react'
-import { compileStudioPlan, studioPlanSchema, studioInstruction, studioKinds, studioLabels, studioRequiresWrite, type StudioNode, type StudioPlan } from '../../../shared/workbench/studioPlan'
+import { compileStudioPlan, isStudioSource, studioPlanSchema, studioInstruction, studioKinds, studioLabels, studioRequiresWrite, type StudioNode, type StudioPlan } from '../../../shared/workbench/studioPlan'
 import type { WorkflowState } from '../../../shared/workbench/workflow'
 import { arrange, collectionSchema, connect, makeNode, readBoard, removeNode, researchPlan, template, type Board, type StudioCollection } from './board'
 import { kindIcon, StudioCanvas } from './StudioCanvas'
@@ -185,6 +185,7 @@ export default function WorkflowStudio(props: Props) {
         <select value="" aria-label="从模板新建" onChange={e => { if (e.target.value) create(template(e.target.value as Parameters<typeof template>[0])) }}>
           <option value="">新建工作流</option>
           <option value="blank">空白画布</option><option value="research">并行调研</option><option value="story">网页、演示与讲义</option>
+          <option value="app">轻应用开发与复核</option><option value="report">调研、报告与演示</option>
           <option value="visual">多图变体</option><option value="data">数据分析</option>
         </select>
         <button title="复制流程" onClick={() => create({ ...board, plan: { ...plan, name: (plan.name.slice(0, 115) + ' 副本') } })}><Copy size={16}/></button>
@@ -218,11 +219,12 @@ export default function WorkflowStudio(props: Props) {
           <label>节点类型<select value={node.kind} onChange={e => updateNode({ kind: e.target.value as StudioNode['kind'] })}>
             {studioKinds.map(kind => <option key={kind} value={kind}>{studioLabels[kind]}</option>)}</select></label>
           <label>节点名称<input value={node.label} maxLength={100} onChange={e => updateNode({ label: e.target.value }, 'label')}/></label>
-          <label>{node.kind === 'search' || node.kind === 'files' ? '检索词' : '任务内容'}
+          <label>{node.kind === 'webpage' ? '公开网址' : isStudioSource(node.kind) ? '检索词' : '任务内容'}
             <textarea rows={5} maxLength={16000} value={node.task} placeholder="说明这个节点要做什么" onChange={e => updateNode({ task: e.target.value }, 'task')}/></label>
+          {node.kind === 'webpage' && <small>输入完整的 HTTP 或 HTTPS 公开网址，不使用浏览器登录状态。</small>}
           {node.kind === 'files' && <small>下游接收文件路径等检索信息，不会自动取得文件内容。</small>}
           {node.kind === 'image' && <small>每张上游图片的首个结果会作为参考图。无上游时生成新图。</small>}
-          {node.kind !== 'search' && node.kind !== 'files' && plan.nodes.length > 1 && <fieldset>
+          {!isStudioSource(node.kind) && plan.nodes.length > 1 && <fieldset>
             <legend>接收上游结果</legend>{plan.nodes.filter(other => other !== node && ((node.kind === 'image') === (other.kind === 'image'))).map(other =>
               <label key={other.id}><input type="checkbox" checked={node.needs.includes(other.id)} onChange={() => {
                 try { change(connect(board, other.id, node.id)) } catch (e) { fail(e) }
@@ -241,14 +243,14 @@ export default function WorkflowStudio(props: Props) {
               const items = data.items.filter(item => item.id !== data.active)
               switchTo(items[0].id, items)
             }}>确认删除</button></div></> :
-          batch !== null ? <><h3>并行检索与汇总</h3><label>每行一个查询，创建独立检索节点
+          batch !== null ? <><h3>并行检索与汇总</h3><label>每行填写一个检索词或完整网址，分别检索或读取
             <textarea rows={7} value={batch} onChange={e => setBatch(e.target.value)} placeholder={'例如，比较多个市场或研究问题'}/></label>
             <div><button onClick={() => setBatch(null)}>取消</button><button className="studio-run" onClick={() => {
               try { create(researchPlan(batch.split('\n'))) } catch (e) { fail(e) }
             }}><FilePlus2 size={15}/>新建工作流</button></div></> :
           <><h3>运行“{plan.name}”</h3><p>{props.route}</p>
             <p>{Object.entries(stats).map(([kind, count]) => studioLabels[kind as StudioNode['kind']] + ' × ' + count).join(' · ')}</p>
-            <p>主助手会收到当前引用和附件。创作节点会收到共同要求和直接上游的结果，运行会消耗模型额度。{stats.image ? '共同要求也将发给已配置的图片服务。' : ''}</p>
+            <p>{stats.webpage ? '将访问所列公开网址，请在运行前核对。' : ''}主助手会收到当前引用和附件。创作节点会收到共同要求和直接上游的结果，运行会消耗模型额度。{stats.image ? '共同要求也将发给已配置的图片服务。' : ''}</p>
             {hasDraft && <label><input type="checkbox" checked={includeDraft} onChange={e => setIncludeDraft(e.target.checked)}/>将当前草稿加入共同要求一并发送</label>}
             <details><summary>检查完整任务</summary><pre>{studioInstruction(finalPlan)}</pre></details>
             {disabledReason && <p role="alert">{disabledReason}</p>}

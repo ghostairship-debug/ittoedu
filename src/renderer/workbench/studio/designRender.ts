@@ -83,3 +83,24 @@ export function renderDesign(canvas: HTMLCanvasElement, board: DesignBoard, imag
     } finally { ctx.restore() }
   }
 }
+
+/** Snapshot visible layers at document resolution, never the zoomed editor or its selection. */
+export async function designPng(board: DesignBoard, images?: Map<Blob, HTMLImageElement>, signal?: AbortSignal) {
+  const decoded = images ?? new Map<Blob, HTMLImageElement>()
+  if (!images) {
+    for (const layer of board.layers) {
+      signal?.throwIfAborted()
+      if (!layer.hidden && layer.image && !decoded.has(layer.image))
+        decoded.set(layer.image, await decodeDesignImage(layer.image))
+    }
+    await document.fonts.ready
+  }
+  signal?.throwIfAborted()
+  const output = document.createElement('canvas')
+  try {
+    renderDesign(output, board, decoded, 1, true)
+    const blob = await new Promise<Blob>((resolve, reject) => output.toBlob(result => result ? resolve(result) : reject(new Error('PNG 编码失败。')), 'image/png'))
+    signal?.throwIfAborted()
+    return new File([blob], (board.name.slice(0, 110) || '画布').replace(/[\\/:*?"<>|]/g, '_') + '.png', { type: 'image/png' })
+  } finally { output.width = output.height = 0 }
+}

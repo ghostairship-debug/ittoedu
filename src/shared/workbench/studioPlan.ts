@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import type { WorkflowDefinition, WorkflowNode } from './workflow'
 
-export const studioKinds = ['worker', 'search', 'files', 'image', 'html', 'docx', 'xlsx', 'pptx'] as const
+export const studioKinds = ['worker', 'search', 'webpage', 'files', 'image', 'html', 'docx', 'xlsx', 'pptx'] as const
 const nodeId = z.string().regex(/^n[\w-]{1,64}$/)
 export const studioNodeSchema = z.object({
   id: nodeId, label: z.string().max(100), task: z.string().max(16000),
@@ -15,9 +15,11 @@ export type StudioPlan = z.infer<typeof studioPlanSchema>
 export type StudioNode = z.infer<typeof studioNodeSchema>
 export type StudioKind = StudioNode['kind']
 export const studioLabels: Record<StudioKind, string> = {
-  worker: '分析与写作', search: '网页检索', files: '查找文件', image: '图片创作',
+  worker: '分析与写作', search: '网页检索', webpage: '读取网址', files: '查找文件', image: '图片创作',
   html: '交互网页', docx: 'Word 文档', xlsx: 'Excel 表格', pptx: '演示文稿',
 }
+
+export const isStudioSource = (kind: StudioKind) => kind === 'files' || kind === 'search' || kind === 'webpage'
 
 export function studioLevels(nodes: StudioNode[]): Map<string, number> {
   const pending = new Map(nodes.map(node => [node.id, node]))
@@ -29,7 +31,7 @@ export function studioLevels(nodes: StudioNode[]): Map<string, number> {
       throw new Error('图片节点只能连接上游图片作为参考图')
     if (node.kind !== 'image' && node.needs.some(id => pending.get(id)?.kind === 'image'))
       throw new Error('图片结果目前只能连接到图片创作节点，请将成品另存后作为附件引用')
-    if (node.needs.length && (node.kind === 'search' || node.kind === 'files')) throw new Error('检索节点必须是起点')
+    if (node.needs.length && isStudioSource(node.kind)) throw new Error('检索节点必须是起点')
   }
   while (pending.size) {
     const before = pending.size
@@ -52,6 +54,14 @@ export function compileStudioPlan(value: StudioPlan): WorkflowDefinition {
     const task = node.task.trim(), label = node.label.trim()
     if (!task || !label) throw new Error('请补全第 ' + (index + 1) + ' 个节点的名称和内容')
     const common = { id: node.id, label, needs: node.needs }
+    if (node.kind === 'webpage') {
+      // The existing web.open service rechecks public destinations and redirects before each request.
+      if (!/^https?:\/\//i.test(task) || /\s/.test(task) || !URL.canParse(task))
+        throw new Error('第 ' + (index + 1) + ' 个节点需要完整的 HTTP 或 HTTPS 网址')
+      const url = new URL(task)
+      if (url.username || url.password) throw new Error('网址不能包含账号或密码')
+      return { ...common, kind: 'tool', call: { name: 'web.open', input: { url: url.href } } }
+    }
     if (node.kind === 'search' || node.kind === 'files') return {
       ...common, kind: 'tool', call: { name: node.kind === 'search' ? 'web.search' : 'file.search', input: { query: task } },
     }
@@ -90,5 +100,5 @@ export function freezeStudioPlan(plan: StudioPlan, text: string, mode?: string):
 
 /** The host requires write authority for image tools and all delegated workers. */
 export function studioRequiresWrite(plan: StudioPlan): boolean {
-  return plan.nodes.some(node => node.kind !== 'files' && node.kind !== 'search')
+  return plan.nodes.some(node => !isStudioSource(node.kind))
 }

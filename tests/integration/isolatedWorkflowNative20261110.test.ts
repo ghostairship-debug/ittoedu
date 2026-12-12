@@ -15,6 +15,8 @@ import type { ImageGenerationService } from '../../src/main/workbench/images/Ima
 import type { ModelEvent, ModelProvider, ModelRequest, ModelSelection } from '../../src/shared/workbench/modelProvider'
 import type { WorkflowDefinition } from '../../src/shared/workbench/workflow'
 import type { ModelToolCall } from '../../src/shared/workbench/tools'
+import { compileStudioPlan, studioInstruction } from '../../src/shared/workbench/studioPlan'
+import { makeNode, researchPlan } from '../../src/renderer/workbench/studio/board'
 
 const selection: ModelSelection = { model: 'isolated-native-fixture', connection: { id: 'fixture', revision: 1,
   provider: 'fixture', protocol: 'openai-chat', baseURL: 'http://127.0.0.1:1/v1', accountId: 'unused',
@@ -31,6 +33,76 @@ function complete(request: ModelRequest, calls: ModelToolCall[] = [], content = 
       type: 'function' as const, function: { name: call.name, arguments: call.argumentsText } })) } : {}) } }
 }
 const ref = (node: string, ...segments: string[]) => ({ $ref: { node, path: segments } })
+
+it.each(['inline', 'paged', 'failed'])('passes only search evidence through the Studio research join (%s)', async mode => {
+  const directory = await fs.mkdtemp(path.join(tmpdir(), 'studio-research-'))
+  const workspaceRoot = path.join(directory, 'workspace'); await fs.mkdir(workspaceRoot)
+  const host = new DocumentHostService(path.join(directory, 'documents'))
+  const runs = new ExecutionRunStore(path.join(directory, 'runs'))
+  const { plan } = researchPlan(['TOPIC_A', 'TOPIC_B'], 'SHARED_BRIEF')
+  const join = plan.nodes.at(-1)!
+  if (mode === 'inline') plan.nodes.push(makeNode('worker', 'Follow-up', [join.id]))
+  const provider: ModelProvider = { async *stream(request) { yield complete(request, [], 'RESEARCH_REPORT') } }
+  let engine!: ExecutionEngine
+  const delegation = new DelegationJobService({ directory: path.join(directory, 'jobs'), copyRootBase: path.join(directory, 'copies'),
+    nativeRunner: new NativeTaskRunner({ engine: () => engine }) })
+  const jobs = new HostJobService({ delegation, images: {} as ImageGenerationService })
+  const snippet = mode === 'paged' ? '证据'.repeat(4000) : '短摘要'
+  host.tools.configureHostServices({ jobs,
+    web: { search: async ({ query }) => mode === 'failed' && query === 'TOPIC_B' ? { status: 'failed', reason: 'search failed' }
+      : { status: 'results', query, searchedAt: '2026-01-01', provider: 'fixture', summary: '检索摘要',
+          results: [{ title: query, url: 'https://fixture.invalid/' + query, snippet, publishedAt: '2025-11-01', extra: 'PRIVATE_HIT' }],
+          citations: [{ title: query, url: 'https://fixture.invalid/' + query, extra: 'PRIVATE_CITATION' }],
+          execution: { connectionId: 'PRIVATE_CONNECTION' }, nextCursor: 'PRIVATE_CURSOR', providerRequestId: 'PRIVATE_REQUEST',
+          attempts: [{ connectionId: 'PRIVATE_ATTEMPT' }], charge: { amount: 4, currency: 'USD' } },
+      open: async () => { throw new Error('Only searches are expected') } },
+    delegation: { availability: () => ({ ready: false, reason: 'External models are not used by this fixture' }),
+      nativeAvailable: () => delegation.nativeAvailable(), startManaged: input => delegation.startManaged(input),
+      startNative: input => delegation.startNative(input), resumeNative: input => delegation.resumeNative(input),
+      readArtifact: (...args) => delegation.readArtifact(...args), message: (...args) => delegation.message(...args),
+      cancel: (...args) => delegation.cancel(...args), cancelPending: (...args) => delegation.cancelPending(...args),
+      cancelRun: runId => delegation.cancelRun(runId) } })
+  engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, files: new AgentFileService(host), provider, runs,
+    events: new ExecutionEventStore({ directory: path.join(directory, 'events') }) })
+  try {
+    const started = await engine.start({ conversationId: 'studio', taskId: 'research', instruction: studioInstruction(plan),
+      documents: [], workspaceRoot, selection, permission: 'workspace', orchestration: 'workflow', workflow: compileStudioPlan(plan),
+      context: [{ role: 'assistant', content: 'PRIVATE_HISTORY' }] })
+    const ended = await engine.wait(started.runId)
+    const searches = ended.tools.filter(tool => tool.call.name === 'web.search')
+    expect(searches).toHaveLength(2)
+    expect(JSON.stringify(searches)).toContain('PRIVATE_CONNECTION')
+    if (mode === 'failed') {
+      expect(ended.status).toBe('partial')
+      expect(ended.workflow?.nodes[join.id].status).toBe('pending')
+      expect(ended.tools.some(tool => tool.call.name === 'delegate.agent')).toBe(false)
+      return
+    }
+    expect(ended.status).toBe('completed')
+    const child = (await runs.read(ended.workflow!.nodes[join.id].childRunId!))!
+    const frozen = await fs.readFile(path.join(child.input.workspaceRoot!, '__task_requirements.json'), 'utf8')
+    expect(JSON.stringify(child.messages) + frozen).not.toContain('PRIVATE_')
+    const inputs = JSON.parse(frozen).advisory.workflow.current.inputs.dependencies
+    for (const id of join.needs) {
+      const query = plan.nodes.find(node => node.id === id)!.task, url = 'https://fixture.invalid/' + query
+      expect(inputs[id].output.data).toEqual({ status: 'results', query, searchedAt: '2026-01-01', summary: '检索摘要',
+        results: [{ title: query, url, snippet, publishedAt: '2025-11-01' }], citations: [{ title: query, url }] })
+      if (mode === 'inline') expect(child.input.instruction).toContain(url)
+    }
+    if (mode === 'paged') {
+      expect(child.input.instruction).toContain('"tool":"file.read","input":{"path":"__task_requirements.json"}')
+      expect(child.input.instruction).not.toContain(snippet)
+    } else {
+      const downstream = (await runs.read(ended.workflow!.nodes[plan.nodes.at(-1)!.id].childRunId!))!
+      expect(downstream.input.instruction).toContain('report.md')
+      expect(downstream.input.instruction).toContain('RESEARCH_REPORT')
+      expect(downstream.input.instruction).not.toContain('fixture.invalid')
+    }
+  } finally {
+    await engine.shutdown()
+    await fs.rm(directory, { recursive: true, force: true, maxRetries: 8, retryDelay: 25 })
+  }
+}, 25000)
 
 it('runs independent native workers through LangGraph, checks fast output before slow finishes, and freezes sealed files into the join', async () => {
   const directory = await fs.mkdtemp(path.join(tmpdir(), 'isolated-workflow-native-'))

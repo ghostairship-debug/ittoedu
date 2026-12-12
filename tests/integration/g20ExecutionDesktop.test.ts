@@ -56,7 +56,9 @@ function encryption(): CredentialEncryptionPort {
       cipher.setAuthTag(bytes.subarray(12, 28)); return Buffer.concat([cipher.update(bytes.subarray(28)), cipher.final()]).toString('utf8') },
   }
 }
-async function fixture(fetch?: typeof globalThis.fetch, withDelegation = false) {
+// Every run queries collaboration peers. Provide the same local job owner even
+// for single-model tests, without allowing any external child processes.
+async function fixture(fetch?: typeof globalThis.fetch, withDelegation = true) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'g20-execution-desktop-')); roots.push(root)
   const workspace = path.join(root, 'workspace'), filename = path.join(workspace, 'draft.md')
   await fs.mkdir(workspace); await fs.writeFile(filename, 'before provider\n')
@@ -437,8 +439,11 @@ describe('G20 execution desktop integration', () => {
     const server = createHttpServer(async (request, response) => {
       const chunks: Buffer[] = []
       for await (const chunk of request) chunks.push(Buffer.from(chunk))
-      const payload = JSON.parse(Buffer.concat(chunks).toString('utf8')) as { model: string; messages: Array<{ content: unknown }> }
-      requests.push({ url: request.url ?? '', model: payload.model, content: payload.messages.at(-1)?.content })
+      const payload = JSON.parse(Buffer.concat(chunks).toString('utf8')) as { model: string; messages: Array<{ role: string; content: unknown }> }
+      // Host working notes may follow the user message. Select its exact multimodal turn.
+      const turn = payload.messages.find(message => message.role === 'user' && Array.isArray(message.content)
+        && message.content.some(part => part.type === 'text' && part.text === '这张图是什么？'))
+      requests.push({ url: request.url ?? '', model: payload.model, content: turn?.content })
       sse(response, [{ id: 'image-answer', object: 'chat.completion.chunk', model: payload.model,
         choices: [{ index: 0, delta: { role: 'assistant', content: '看到了图片' }, finish_reason: 'stop' }] }])
     })
@@ -449,9 +454,8 @@ describe('G20 execution desktop integration', () => {
     await configureConversation(settings, `http://127.0.0.1:${address.port}/v1`)
     const space = await service.operate({ type: 'workspace', root: workspace }) as { workspace: { workspaceId: string } }
     const conversation = await service.operate({ type: 'create-conversation', workspaceId: space.workspace.workspaceId }) as { conversationId: string; revision: number }
-    const picture = await service.attachments.receiveBytes({ name: 'picture.png',
-      bytes: await sharp({ create: { width: 2, height: 2, channels: 4, background: '#123456' } }).png().toBuffer(),
-      source: { kind: 'paste' } })
+    const pictureBytes = await sharp({ create: { width: 2, height: 2, channels: 4, background: '#123456' } }).png().toBuffer()
+    const picture = await service.attachments.receiveBytes({ name: 'picture.png', bytes: pictureBytes, source: { kind: 'paste' } })
     const sent = await service.operate({ type: 'send', workspaceId: space.workspace.workspaceId,
       conversationId: conversation.conversationId, submissionId: '43333333-3333-4333-8333-444444444444',
       expectedRevision: conversation.revision, text: '这张图是什么？', documents: [],
@@ -464,7 +468,9 @@ describe('G20 execution desktop integration', () => {
     expect(run.input.selection.connection.capabilities.vision).toBe('unknown')
     expect(requests).toHaveLength(1)
     expect(requests[0]).toMatchObject({ url: '/v1/chat/completions', model: 'fixture-model' })
-    expect(JSON.stringify(requests[0]?.content)).toContain('data:image/png;base64,')
+    expect(requests[0]?.content).toContainEqual(expect.objectContaining({
+      type: 'image_url', image_url: expect.objectContaining({ url: 'data:image/png;base64,' + pictureBytes.toString('base64') }),
+    }))
 
     const selected = (await settings.read()).profile.roles
     const original = await settings.read()
@@ -493,7 +499,7 @@ describe('G20 execution desktop integration', () => {
     servers.push(server)
     await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
     const address = server.address(); if (!address || typeof address === 'string') throw new Error('server address')
-    const { workspace, filename, document, documents, settings, service } = await fixture(fetch)
+    const { workspace, filename, documents, settings, service } = await fixture(fetch)
     await configureConversation(settings, `http://127.0.0.1:${address.port}/v1`)
     const space = await service.operate({ type: 'workspace', root: workspace }) as { workspace: { workspaceId: string } }
     const created = await service.operate({ type: 'create-conversation', workspaceId: space.workspace.workspaceId,
@@ -508,9 +514,14 @@ describe('G20 execution desktop integration', () => {
     const run = await waitForRun(service, sent.run.runId)
     expect(run.input.documents).toEqual([])
     await waitForCompletedConversation(service, space.workspace.workspaceId, created.conversationId, sent.run.runId)
-    expect(run.input.conversationHome).toMatchObject({ kind: 'file', path: 'draft.md' })
+    // The conversation retains its organizational metadata. New runs start at
+    // the workspace root without acquiring a file grant or a home directory.
+    expect(await service.operate({ type: 'conversation', workspaceId: space.workspace.workspaceId, conversationId: created.conversationId }))
+      .toMatchObject({ home: { kind: 'file', path: 'draft.md' }, workspaceId: space.workspace.workspaceId })
     expect(run.input.workspaceRoot).toBe(await fs.realpath(workspace))
-    expect(run.input.conversationHomeRoot).toBe(await fs.realpath(workspace))
+    expect(run.input.conversationHome).toBeUndefined()
+    expect(run.input.conversationHomeRoot).toBeUndefined()
+    expect(run.input.boundReadPaths).toEqual([])
     expect(sent.submission.documents).toEqual([])
     await expect(service.operate({ type: 'set-conversation-home', workspaceId: space.workspace.workspaceId,
       conversationId: created.conversationId, home: { kind: 'file', path: 'other.md' } })).rejects.toThrow()

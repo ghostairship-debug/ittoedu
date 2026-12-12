@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from 
 import { AlignCenterHorizontal, AlignCenterVertical, AlignEndHorizontal, AlignEndVertical, AlignStartHorizontal, AlignStartVertical, ArrowDown, ArrowUp, Circle, Copy, Download, Eye, EyeOff, Group, ImagePlus, Layers, Lock, LockOpen, Plus, Redo2, Sparkles, Square, Trash2, Type, Undo2, Ungroup } from 'lucide-react'
 import { alignLayers, blendNames, type Blend, cloneLayers, designContext, groupedSelection, newDesign, newLayer, type Alignment, type DesignBoard, type DesignDesk, type DesignLayer, type LayerKind } from './designBoard'
 import { loadDesign, saveDesign } from './designStorage'
-import { decodeDesignImage, renderDesign } from './designRender'
+import { decodeDesignImage, designPng, renderDesign } from './designRender'
 import { packDesign, unpackDesign } from './designArchive'
 import './studioDesign.css'
 
@@ -221,10 +221,8 @@ function DesignEditor({ workspaceId, onInsert }: Props) {
   const exportPng = async () => {
     setBusy(true); setError('')
     try {
-      const output = document.createElement('canvas')
-      renderDesign(output, board, images, 1, true)
-      const blob = await new Promise<Blob>((resolve, reject) => output.toBlob(result => result ? resolve(result) : reject(new Error('PNG 编码失败。')), 'image/png'))
-      const saved = await window.desktopAPI.exportBinary({ extension: 'png', suggestedName: (board.name || '画布').replace(/[\\/:*?"<>|]/g, '_') + '.png',
+      const blob = await designPng(board, images)
+      const saved = await window.desktopAPI.exportBinary({ extension: 'png', suggestedName: blob.name,
         bytes: new Uint8Array(await blob.arrayBuffer()) })
       if (saved) setStatus('已导出 PNG')
     } catch (reason) { setError(message(reason)) }

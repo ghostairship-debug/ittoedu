@@ -42,17 +42,42 @@ export function StudioClock({ workspaceId, api, settingsAPI, onCreated }: Studio
       finally { checking = false }
     }
     const refresh = () => { void tick() }
-    refresh()
-    const timer = window.setInterval(refresh, 5000)
-    const unsubscribe = api.subscribe?.(event => {
+    let timer: number | undefined, unsubscribe: (() => void) | undefined
+    const listen = () => api.subscribe?.(event => {
       if (event.type !== 'run.end') return
       try {
         const task = readStudioTasks(workspaceId).find(item => item.last?.submissionId === event.taskId)
         if (task) void checkStudioReceipts(ports, task.id).catch(error => { if (live) changed(errorText(error)) })
       } catch (error) { if (live) changed(errorText(error)) }
     })
-    document.addEventListener('visibilitychange', refresh)
-    return () => { live = false; unsubscribe?.(); clearInterval(timer); document.removeEventListener('visibilitychange', refresh) }
+    // An empty or paused schedule must not poll or add another execution event stream.
+    const stop = () => {
+      unsubscribe?.(); unsubscribe = undefined
+      clearInterval(timer); timer = undefined
+      document.removeEventListener('visibilitychange', refresh)
+    }
+    const reconcile = () => {
+      try {
+        const pending = readStudioTasks(workspaceId).some(task => (!task.paused && task.next !== null)
+          || task.last && ['preparing', 'submitting', 'queued', 'running'].includes(task.last.status))
+        if (!pending) { stop(); return }
+        if (timer !== undefined) return
+        timer = window.setInterval(refresh, 5000)
+        unsubscribe = listen()
+        document.addEventListener('visibilitychange', refresh)
+        refresh()
+      } catch (e) { stop(); changed(errorText(e)) }
+    }
+    const storage = (event: StorageEvent) => { if (!event.key || event.key === scheduleKey(workspaceId)) reconcile() }
+    const local = (event: Event) => { if ((event as CustomEvent).detail === workspaceId) reconcile() }
+    window.addEventListener('storage', storage)
+    window.addEventListener(changedEvent, local)
+    reconcile()
+    return () => {
+      live = false; stop()
+      window.removeEventListener('storage', storage)
+      window.removeEventListener(changedEvent, local)
+    }
   }, [workspaceId, api, settingsAPI])
   return null
 }
