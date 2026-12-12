@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type PointerEvent } from 'react'
+import { useEffect, useEffectEvent, useRef, useState, type PointerEvent } from 'react'
 import { AlignHorizontalSpaceAround, Minus, Plus, Scan, Link2, GripVertical, BookOpen, FileText, Globe2, FolderSearch, Presentation, Table2, Image, Code2, Bot } from 'lucide-react'
 import { studioLabels, type StudioKind } from '../../../shared/workbench/studioPlan'
 import type { WorkflowState } from '../../../shared/workbench/workflow'
@@ -20,14 +20,27 @@ export function StudioCanvas({ board, selected, onSelect, onChange, onError, wor
   const positions = moving ? { ...board.positions, [moving.id]: moving.point } : board.positions
   const w = Math.max(...nodes.map(n => positions[n.id].x)) + width + 52
   const h = Math.max(...nodes.map(n => positions[n.id].y)) + height + 52
-  const zoom = (value: number) => setScale(Math.max(.2, Math.min(2, value)))
+  const automatic = useRef(true)
+  const zoom = (value: number, auto = false) => {
+    automatic.current = auto
+    setScale(Math.max(.2, Math.min(2, value)))
+  }
   const fit = () => {
     const view = viewport.current
     if (!view?.clientWidth) return
     view.scrollLeft = view.scrollTop = 0
-    zoom(Math.min(1, view.clientWidth / w, view.clientHeight / h))
+    zoom(Math.min(1, view.clientWidth / w, view.clientHeight / h), true)
   }
-  useEffect(() => { const id = requestAnimationFrame(fit); return () => cancelAnimationFrame(id) }, [])
+  // Keep the whole graph visible through window changes until the user sets their own zoom.
+  const adapt = useEffectEvent(() => { if (automatic.current && !drag.current) fit() })
+  useEffect(() => {
+    const view = viewport.current
+    if (!view) return
+    const id = requestAnimationFrame(adapt)
+    const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(adapt)
+    observer?.observe(view)
+    return () => { cancelAnimationFrame(id); observer?.disconnect() }
+  }, [])
   useEffect(() => { if (!nodes.some(n => n.id === link)) setLink('') }, [nodes, link])
   function begin(e: PointerEvent, id?: string) {
     if (e.button !== 0 || !viewport.current || link) return
