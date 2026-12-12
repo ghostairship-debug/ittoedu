@@ -1,40 +1,54 @@
+/* Surface colors are resolved at the element. Paper and previews keep the light
+   color scheme even when the surrounding controls follow a dark desktop. */
 :root {
-  color-scheme: light;
-  /* 胡桃案台：暖白纸面、胡桃木、琥珀点缀。 */
-  --canvas: #f6f3ee;
-  --app-bg: #f6f3ee;
-  --panel-bg: #fffdf9;
-  --panel-bg-elevated: #ffffff;
-  --panel-bg-hover: #f2eee8;
-  --surface-muted: #f2eee8;
-  --border: #e2d9cd;
-  --border-strong: #cdbda9;
-  --ink: #382c24;
-  --text-primary: #382c24;
-  --text-secondary: #817263;
-  --text-muted: #a29485;
-  --green: #78583f;
-  --green-deep: #4b3527;
-  --green-soft: #eee3d4;
-  --apricot: #c18b38;
-  --apricot-soft: #f6e8cb;
-  --accent: #78583f;
-  --accent-hover: #92683d;
-  --accent-soft: rgba(146, 104, 61, 0.12);
-  --danger: #b34e46;
-  --danger-soft: rgba(179, 78, 70, 0.12);
-  --success: #78583f;
-  --canvas-workspace: #f2eee8;
-  --canvas-bg: #ffffff;
-  --shadow-lg: 0 22px 60px rgba(23, 34, 29, 0.18);
-  --shadow-md: 0 10px 30px rgba(23, 34, 29, 0.12);
+  color-scheme: light dark;
+  --app-bg: light-dark(#f1f5f5, #101819);
+  --canvas: var(--app-bg);
+  --panel-bg: light-dark(#ffffff, #182224);
+  --panel-bg-elevated: light-dark(#ffffff, #202c2e);
+  --panel-bg-hover: light-dark(#e9f0f0, #2a393c);
+  --surface-muted: light-dark(#f4f7f8, #1e2a2d);
+  --border: light-dark(#dfe7e8, #304044);
+  --border-strong: light-dark(#bdcccf, #4c6266);
+  --text-primary: light-dark(#192e32, #edf4f4);
+  --text-secondary: light-dark(#506569, #b6c7ca);
+  --text-muted: light-dark(#65787d, #97acb1);
+  --ink: var(--text-primary);
+  --accent: light-dark(#08776b, #67d8c3);
+  --accent-hover: light-dark(#055c53, #8fe6d6);
+  --on-accent: light-dark(#fff, #0e3130);
+  --accent-soft: light-dark(#ddf3ee, #183e3a);
+  --accent-edge: light-dark(#90cec1, #397f76);
+  --accent-faint: color-mix(in srgb, var(--accent) 7%, transparent);
+  --green: var(--accent);
+  --green-deep: light-dark(#105a53, #a2eddf);
+  --green-soft: var(--accent-soft);
+  --apricot: light-dark(#a56214, #eeb769);
+  --apricot-soft: light-dark(#fff3db, #3f301d);
+  --danger: light-dark(#b33039, #ff929a);
+  --danger-soft: light-dark(#ffedee, #462428);
+  --danger-solid: light-dark(#b33039, #a72b39);
+  --success: light-dark(#187455, #71daae);
+  --info: light-dark(#3e61af, #98b6ff);
+  --info-soft: light-dark(#eaf0fd, #233658);
+  --violet: light-dark(#7450b2, #c7acff);
+  --violet-soft: light-dark(#f1edfc, #392d55);
+  --canvas-workspace: light-dark(#eaf0f1, #10191b);
+  --canvas-bg: #fff;
+  --shadow-sm: 0 1px 3px light-dark(#1c39400f, #0003), 0 1px 1px #102d3308;
+  --shadow-md: 0 8px 24px light-dark(#172d3312, #0004), 0 1px 5px #15252c0a;
+  --shadow-lg: 0 20px 64px light-dark(#132f381f, #0007), 0 4px 14px #12231f10;
+  --scrim: light-dark(#10282955, #060c0fa3);
   --surface: var(--panel-bg);
   --ink-muted: var(--text-secondary);
   --text-color: var(--text-primary);
   --muted-text: var(--text-secondary);
-  --surface-hover: var(--surface-muted);
+  --surface-hover: var(--panel-bg-hover);
+  --hover-bg: var(--panel-bg-hover);
   --border-color: var(--border);
-  --radius-sm: 8px;
-  --radius-md: 12px;
+  --radius-sm: 7px;
+  --radius-md: 11px;
   --radius-lg: 16px;
 }
+:root[data-appearance="light"] { color-scheme: light; }
+:root[data-appearance="dark"] { color-scheme: dark; }

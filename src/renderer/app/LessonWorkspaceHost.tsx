@@ -26,7 +26,7 @@ export interface LessonWorkspaceHostProps {
   documents?: DocumentHostAPI
   onSaveDirectoryChange?(directory: SaveDirectoryContext | null): void
   onImportHtml?(directory: SaveDirectoryContext, sourceEntryId?: string): void
-  onImportFlow?(directory: SaveDirectoryContext, sourceEntryId?: string): void
+  onImportFlow?: import('../../shared/workbench/flowImportDesktop').FlowImportHandler
   toolbarExtras?: ReactNode
   children: ReactNode
 }

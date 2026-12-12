@@ -1,4 +1,4 @@
-/* 果铃统一工作台外壳 · 暖白 / 胡桃 / 琥珀 */
+/* 工作台布局及控制按钮。视觉主题使用 styles/variables.css。 */
 .lesson-workspace-shell{display:flex;flex-direction:column;min-width:0;min-height:0;height:100%;color:var(--ink,#17221d);background:var(--canvas,#f4f1ea);font-size:14px}
 
 /* ── 顶栏 ─────────────────────────────────── */
@@ -69,13 +69,13 @@
 .lesson-layout-dock>button[aria-pressed=true]{border-color:var(--green,#245b46);background:var(--green-soft,#e8efe9);color:var(--ink,#17221d)}
 
 /* 模态对话框（新建课件） */
-.lesson-modal-backdrop{position:fixed;inset:0;z-index:20;display:grid;place-items:center;background:rgba(23,34,29,.4)}
+.lesson-modal-backdrop{position:fixed;inset:0;z-index:20;display:grid;place-items:center;background:var(--scrim)}
 .lesson-modal{width:min(420px,calc(100vw - 48px));display:grid;gap:12px;padding:20px;background:var(--surface,#fffefa);border:1px solid var(--border,#d9d6ce);border-radius:14px;box-shadow:var(--shadow-md,0 10px 30px rgba(23,34,29,.18));color:var(--ink,#17221d)}
 .lesson-modal h3{margin:0;font-size:15px}
 .lesson-modal p{margin:0;font-size:12px;color:var(--ink-muted,#66706a);line-height:1.6;word-break:break-all}
 .lesson-modal-actions{display:flex;gap:8px;justify-content:flex-end}
 
-.lesson-workspace-error{padding:9px 16px;background:var(--apricot-soft,#f3e1d3);color:#8a4a24;border-bottom:1px solid #e3c3a8}
+.lesson-workspace-error{padding:9px 16px;background:var(--apricot-soft);color:var(--apricot);border-bottom:1px solid var(--border)}
 .lesson-workspace-landing{max-width:680px;margin:auto;padding:56px 28px;background:var(--surface,#fffefa);border:1px solid var(--border,#d9d6ce);border-radius:16px;box-shadow:var(--shadow-md,0 10px 30px rgba(23,34,29,.08))}
 .lesson-workspace-landing h2,.lesson-chat-empty h2,.lesson-workbench-empty h2{margin:4px 0 10px;font-size:24px;color:var(--ink,#17221d);font-weight:600}
 .lesson-workspace-landing p{line-height:1.65;color:var(--ink-muted,#66706a)}
@@ -315,7 +315,7 @@
   .lesson-new-tab-popover{position:fixed;left:12px;right:12px;top:120px}
 }
 
-/* 胡桃案台：仅界面 chrome；作品自身的颜色和排版不受主题影响。 */
+/* 仅设置工具栏，保留作品颜色和排版。 */
 .lesson-workspace-toolbar{background:var(--panel-bg);color:var(--text-primary);min-height:52px;padding-right:calc(100vw - env(titlebar-area-width,100vw) + 14px);-webkit-app-region:drag}
 .lesson-workspace-toolbar :is(button,summary,input,select,.lesson-layout-popover,.lesson-workspace-switcher-popover){-webkit-app-region:no-drag}
 .lesson-workspace-toolbar .lesson-workspace-brand{background:transparent;color:#f7deb0;width:30px;height:32px}

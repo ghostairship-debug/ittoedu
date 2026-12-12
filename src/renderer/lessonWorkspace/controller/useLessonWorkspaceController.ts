@@ -93,7 +93,7 @@ export function useLessonWorkspaceController(props: LessonWorkspaceControllerPro
     setStandalone(true)
     setMobilePane('workbench')
   }
-  async function openWorkspace(directory?: string, create = false) {
+  async function openWorkspace(directory?: string, create = false, onOpened?: () => void) {
     props.tabs.cancelNavigation()
     cancelNewCourseFromPptx()
     const generation = ++workspaceGeneration.current
@@ -108,6 +108,7 @@ export function useLessonWorkspaceController(props: LessonWorkspaceControllerPro
     ++projectListing.current; ++projectPicker.current
     setWorkspace(result.directory); setStandalone(false); setSelectedDirectory(result.directory); setLessons(listing.lessons ?? []); setLesson(null)
     setProjects([]); setActiveDirectory(null); setProjectNotice(null); setProjectFolder(null); setProjectName('')
+    onOpened?.()
     try {
       await loadProjects(result.directory)
       if (generation !== workspaceGeneration.current) return

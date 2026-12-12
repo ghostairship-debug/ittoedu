@@ -575,16 +575,16 @@ export default function App() {
 
   const htmlImportInFlight = useRef(false)
   const [flowImportIssues, setFlowImportIssues] = useState<{ name: string; issues: string[] } | null>(null)
-  const openFlowImport = async (directory?: SaveDirectoryContext, sourceEntryId?: string) => {
+  const openFlowImport: import('../shared/workbench/flowImportDesktop').FlowImportHandler = async (directory, sourceEntryId, wordDraft) => {
     const foregroundIsCurrent = beginWorkspaceNavigation()
     try {
       const service = desktopApi().flowImport
       if (!service) throw new Error('文档导入服务不可用，请重新打开应用')
       const bridge = useEditorStore.getState().courseBridge
-      const target = activeWorkspaceDocument?.kind === 'course' ? bridge.captureTarget() : null
+      const target = !wordDraft && activeWorkspaceDocument?.kind === 'course' ? bridge.captureTarget() : null
       const originalDocument = bridge.read().activeDocumentId
       let activateImportedProject = false
-      const imported = await service.read({ directory, sourceEntryId })
+      const imported = await service.read({ directory, sourceEntryId, wordDraft })
       if (!imported) return
       if (target) {
         const current = bridge.captureTarget(target.documentId)
@@ -1113,7 +1113,7 @@ export default function App() {
           id => prepare ? state.drainCourseDocument(id) : rawDocuments!.read(id))]
       }}
       onOpenProject={(path, foreground, isCurrent) => courseProjectLifecycle.openRecentProject(path, { origin: 'lesson', foreground, isCurrent })} onNewProject={foreground => courseProjectLifecycle.newProject({ origin: 'lesson', foreground })} onNewProjectFromPptx={newProjectFromPptx} onDirtyChange={setLessonDirty} onActiveDocumentChange={setActiveWorkspaceDocument}
-      onImportHtml={(directory, sourceEntryId) => { void openHtmlImport(directory, sourceEntryId) }} onImportFlow={(directory, sourceEntryId) => { void openFlowImport(directory, sourceEntryId) }}
+      onImportHtml={(directory, sourceEntryId) => { void openHtmlImport(directory, sourceEntryId) }} onImportFlow={openFlowImport}
       toolbarExtras={<>
         {flowRecovery.retained.length + preservedInputCount > 0 && <button type="button" title="查看保留的输入原稿" onClick={() => setRetainedFlowOpen(true)}><FileClock size={14} />输入原稿 ({flowRecovery.retained.length + preservedInputCount})</button>}
       </>}

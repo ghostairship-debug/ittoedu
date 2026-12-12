@@ -33,7 +33,7 @@ export interface LessonWorkspaceViewProps {
   };
   actions: {
     run(action: () => Promise<void>): Promise<void>;
-    openWorkspace(directory?: string, create?: boolean): Promise<void>;
+    openWorkspace(directory?: string, create?: boolean, onOpened?: () => void): Promise<void>;
     activate(
       lesson: LessonWorkspace,
     ): Promise<void>;
@@ -65,7 +65,7 @@ export interface LessonWorkspaceViewProps {
   documentPort: RecoverableDocumentFilePort;
   onSaveDirectoryChange?(directory: SaveDirectoryContext | null): void;
   onImportHtml?(directory?: SaveDirectoryContext, sourceEntryId?: string): void
-  onImportFlow?(directory?: SaveDirectoryContext, sourceEntryId?: string): void;
+  onImportFlow?: import('../../../shared/workbench/flowImportDesktop').FlowImportHandler;
   toolbarExtras?: ReactNode;
   tabs: DocumentTabsController;
   projectPath: string | null;

@@ -604,3 +604,17 @@ it('saves a capability reference and native effort without JSON while preserving
   } }))
   expect(api.probeCapabilities).not.toHaveBeenCalled()
 })
+
+it('navigates connection settings without closing the panel or overwriting drafts', async () => {
+  const { api } = setup()
+  render(<ExecutionSettingsPanel open api={api} onClose={vi.fn()} />)
+  const count = await screen.findByLabelText('子任务并发上限')
+  await waitFor(() => expect(count).toBeEnabled())
+  fireEvent.change(count, { target: { value: '7' } })
+  const nav = within(screen.getByRole('navigation', { name: '设置导航' }))
+  fireEvent.click(nav.getByRole('button', { name: '连接管理' }))
+  expect(screen.getByText('连接详情').closest('details')).toHaveAttribute('open')
+  fireEvent.click(nav.getByRole('button', { name: '子任务' }))
+  expect(screen.getByLabelText('子任务并发上限')).toHaveValue(7)
+  expect(api.saveProfile).not.toHaveBeenCalled()
+})

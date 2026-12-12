@@ -1,5 +1,5 @@
 /* Zero-size marker inside the canvas workspace; the quick bar itself is portaled to the body. */
 .native-selection-context { position: absolute; top: 0; left: 0; width: 0; height: 0; overflow: visible; pointer-events: none; }
-.native-selection-context__pinned { position: fixed; box-sizing: border-box; border: 2px dashed #8b5cf6; pointer-events: none; }
-[data-context-pinned="true"] { outline: 2px dashed #8b5cf6 !important; outline-offset: 3px; }
-.execution-selection-chip { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 6px; color: #6d28d9; background: #f5f3ff; }
+.native-selection-context__pinned { position: fixed; box-sizing: border-box; border: 2px dashed var(--violet); pointer-events: none; }
+[data-context-pinned="true"] { outline: 2px dashed var(--violet) !important; outline-offset: 3px; }
+.execution-selection-chip { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 6px; color: var(--violet); background: var(--violet-soft); }

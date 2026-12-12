@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-import { ArrowLeftRight, ChevronDown, PanelsTopLeft, Sparkles } from 'lucide-react'
+import { ChevronDown, FolderOpen, FolderPlus, FolderTree, MessagesSquare, NotebookTabs, PanelLeft, PanelsTopLeft, Sparkles } from 'lucide-react'
+import { AppearancePicker } from './AppearancePicker'
 import { NutChimeMark } from '../../ui/NutChimeMark'
 import type { LessonWorkspaceViewProps } from './lessonWorkspaceViewTypes'
 import type { WorkbenchLayoutController } from './useWorkbenchLayoutPrefs'
@@ -60,6 +61,11 @@ export function WorkspaceChrome({ props, layout, editorFocus = false, proPanel =
           <span className="toolbar__brand-mark"><NutChimeMark size={25} /></span>
           <strong>果铃</strong><span className="toolbar__brand-divider" aria-hidden="true">｜</span>
         </div>
+        {!narrow && !editorFocus && <button type="button" className="workspace-nav-toggle"
+          aria-label="侧边栏" title={layout.prefs.navCollapsed ? '展开侧边栏' : '收起侧边栏'}
+          aria-pressed={!layout.prefs.navCollapsed} onClick={layout.toggleNav}>
+          <PanelLeft size={17} aria-hidden="true" />
+        </button>}
         <details
           ref={switcherMenu}
           className="lesson-workspace-switcher lesson-workspace-more"
@@ -83,9 +89,6 @@ export function WorkspaceChrome({ props, layout, editorFocus = false, proPanel =
             <strong>
               {state.workspace ? workspaceName : "选择工作空间"}
             </strong>
-            <span className="lesson-workspace-switch-tag" aria-hidden="true">
-              <ArrowLeftRight size={12} />
-            </span>
             <ChevronDown size={14} aria-hidden="true" />
           </summary>
           {switcherMenuOpen && (
@@ -133,7 +136,7 @@ export function WorkspaceChrome({ props, layout, editorFocus = false, proPanel =
                 void actions.run(() => actions.openWorkspace());
               }}
             >
-              选择其他工作空间文件夹…
+              <FolderOpen size={15} aria-hidden="true" />选择其他工作空间文件夹…
             </button>
             <button
               type="button"
@@ -143,17 +146,17 @@ export function WorkspaceChrome({ props, layout, editorFocus = false, proPanel =
                 void actions.run(() => actions.openWorkspace(undefined, true));
               }}
             >
-              新建工作空间
+              <FolderPlus size={15} aria-hidden="true" />新建工作空间
             </button>
             </div>
           </div>
         </details>
         <div className="lesson-workspace-toolbar-actions">
           {props.toolbarExtras}
-          {(narrow || editorFocus) && <button type="button" aria-pressed={explorerVisible && (!narrow || editorFocus || state.mobilePane === 'navigation')} onClick={() => selectRegion('resources')}>资源管理器</button>}
-          {(narrow || editorFocus) && <button type="button" aria-pressed={conversationsVisible && (!narrow || editorFocus || state.mobilePane === 'navigation')} onClick={() => selectRegion('conversations')}>会话列表</button>}
-          {!editorFocus && narrow && <button type="button" aria-pressed={contentOpen && state.mobilePane === 'workbench'} onClick={() => selectRegion('workbench')}>内容</button>}
-          <button type="button" aria-label="果铃AI" title="果铃AI" aria-pressed={assistantVisible && (!narrow || editorFocus || state.mobilePane === 'chat')} onClick={() => selectRegion('chat')}><Sparkles size={18} /></button>
+          {(narrow || editorFocus) && <button type="button" aria-pressed={explorerVisible && (!narrow || editorFocus || state.mobilePane === 'navigation')} aria-label="资源管理器" title="资源管理器" onClick={() => selectRegion('resources')}><FolderTree size={17} aria-hidden="true" /><span>资源管理器</span></button>}
+          {(narrow || editorFocus) && <button type="button" aria-pressed={conversationsVisible && (!narrow || editorFocus || state.mobilePane === 'navigation')} aria-label="会话列表" title="会话列表" onClick={() => selectRegion('conversations')}><MessagesSquare size={17} aria-hidden="true" /><span>会话列表</span></button>}
+          {!editorFocus && narrow && <button type="button" aria-pressed={contentOpen && state.mobilePane === 'workbench'} aria-label="内容" title="内容" onClick={() => selectRegion('workbench')}><NotebookTabs size={17} aria-hidden="true" /><span>内容</span></button>}
+          <button type="button" aria-label="果铃AI" title="果铃AI" aria-pressed={assistantVisible && (!narrow || editorFocus || state.mobilePane === 'chat')} onClick={() => selectRegion('chat')}><Sparkles size={17} aria-hidden="true" /><span>果铃AI</span></button>
           <details
             ref={layoutMenu}
             className="lesson-workspace-more lesson-layout-menu"
@@ -165,7 +168,7 @@ export function WorkspaceChrome({ props, layout, editorFocus = false, proPanel =
             }
           >
             <summary aria-label="布局" title="按你的习惯安排工作区">
-              <PanelsTopLeft size={14} aria-hidden="true" />
+              <PanelsTopLeft size={17} aria-hidden="true" /><span>布局</span>
             </summary>
             {layoutMenuOpen && (
               <div
@@ -175,6 +178,7 @@ export function WorkspaceChrome({ props, layout, editorFocus = false, proPanel =
               />
             )}
             <div className="lesson-layout-popover">
+              <AppearancePicker />
               {!editorFocus && <div className="lesson-layout-presets" role="group" aria-label="常用布局">
                 <button type="button" aria-pressed={!layout.prefs.navCollapsed && !layout.prefs.contentClosed && !layout.prefs.chatClosed && explorerVisible && conversationsVisible} onClick={() => { layout.applyPreset('standard'); setLayoutMenuOpen(false) }}><LayoutPresetPreview preset="standard" /><span>标准工作台</span></button>
                 <button type="button" aria-pressed={layout.prefs.navCollapsed && !layout.prefs.contentClosed && layout.prefs.chatClosed} onClick={() => { layout.applyPreset('content'); setLayoutMenuOpen(false) }}><LayoutPresetPreview preset="content" /><span>专注内容</span></button>
