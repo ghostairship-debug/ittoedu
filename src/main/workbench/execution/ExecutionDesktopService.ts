@@ -1,3 +1,4 @@
+import { freezeStudioPlan, studioRequiresWrite } from '../../../shared/workbench/studioPlan'
 import { AcpExecutionController } from '../external/acp/AcpExecutionController'
 import type { AcpSnapshotEvent } from '../../../shared/workbench/acpDesktop'
 import type { AcpSessionSegment } from '../../../shared/workbench/acp'
@@ -626,6 +627,7 @@ export class ExecutionDesktopService {
     return createHash('sha256').update(JSON.stringify({ workspaceId: input.workspaceId, conversationId: input.conversationId,
       text: input.text, advancementMode: input.advancementMode ?? null, documents: input.documents, attachments: input.attachments ?? [], mode: input.mode ?? 'queue',
       retryOfRunId: input.retryOfRunId ?? null, permission: input.permission ?? DEFAULT_PERMISSION_MODE,
+      ...(input.studioPlan ? { studioPlan: input.studioPlan } : {}),
       ...(input.orchestration ? { orchestration: input.orchestration } : {}),
       ...(input.contentOutput ? { contentOutput: input.contentOutput } : {}),
       ...(input.materials ? { materials: input.materials } : {}),
@@ -673,6 +675,7 @@ export class ExecutionDesktopService {
 
   private async prepareSubmission(input: ExecutionSendInput, current: ConversationRecord, digest: string,
     frozenContext?: InputContext['context']): Promise<StoredExecutionSubmission> {
+    const workflow = input.studioPlan ? freezeStudioPlan(input.studioPlan, input.text, input.mode) : undefined
     const instruction = input.orchestration === 'workflow' ? parseExecutionCommand(input.text).instruction : input.text
     const attachments = [...input.attachments ?? []]
     // Main owns the permission level: read-only tasks receive no writable scope whatever the renderer sent.
@@ -806,6 +809,7 @@ export class ExecutionDesktopService {
     return { schemaVersion: 1, submissionId: input.submissionId, workspaceId: input.workspaceId, conversationId: input.conversationId,
       state: 'queued', mode: input.mode ?? 'queue', text: input.text, advancementMode: input.advancementMode, documents: structuredClone(input.documents), attachments: structuredClone(attachments), permission,
       ...(input.orchestration ? { orchestration: input.orchestration } : {}),
+      ...(input.studioPlan ? { studioPlan: structuredClone(input.studioPlan) } : {}),
       ...(input.contentOutput ? { contentOutput: structuredClone(input.contentOutput) } : {}),
       ...(input.materials ? { materials: structuredClone(input.materials) } : {}),
       ...(input.fileContext ? { fileContext: structuredClone(input.fileContext) } : {}),
@@ -814,6 +818,7 @@ export class ExecutionDesktopService {
       createdAt: now, updatedAt: now, digest, attachmentIds,
       start: { conversationId: current.conversationId, taskId: input.submissionId, instruction, advancementMode: input.advancementMode, selection, documents,
         ...(input.orchestration ? { orchestration: input.orchestration, originalInstruction: input.text } : {}),
+        ...(workflow ? { workflow } : {}),
         nativeConcurrencyLimit, speechSelection,
         ...(compressionSelection ? { compressionSelection } : {}), ...(compressionUnavailableReason ? { compressionUnavailableReason } : {}),
         ...(contentOutput ? { contentOutput: structuredClone(contentOutput) } : {}),
@@ -971,6 +976,10 @@ export class ExecutionDesktopService {
       await this.options.documents.settleSaveObservations()
       await this.engine.settleDocumentBindings()
     }
+    if (input.studioPlan) {
+      try { freezeStudioPlan(input.studioPlan, input.text, input.mode) }
+      catch { throw refused('工作流画布与提交不一致，请检查节点和连线后从画布重新运行。') }
+    }
     const existing = await this.submissions.read(input.submissionId)
     // Confirmation uses the already accepted intent, including historical ordinary messages.
     if (existing?.orchestration && input.orchestration === undefined) input = { ...input, orchestration: existing.orchestration }
@@ -994,6 +1003,7 @@ export class ExecutionDesktopService {
         throw refused('原任务尚不可继续，请先核对运行状态')
       if (input.text !== source.text || JSON.stringify(input.documents) !== JSON.stringify(source.documents)
         || input.orchestration !== undefined && input.orchestration !== source.orchestration
+        || JSON.stringify(input.studioPlan ?? null) !== JSON.stringify(source.studioPlan ?? null)
         || JSON.stringify(input.contentOutput ?? null) !== JSON.stringify(source.contentOutput ?? null)
         || JSON.stringify(input.materials ?? null) !== JSON.stringify(source.start.materials ?? null)
         || JSON.stringify(input.fileContext ?? null) !== JSON.stringify(source.start.fileContext ?? null)
@@ -1017,6 +1027,10 @@ export class ExecutionDesktopService {
         digest = this.digest(input)
       }
     }
+    // Check the entire graph before accepting the draft or dispatching a read-only prefix.
+    // Continuations have already recovered the original task's permission at this point.
+    if (input.studioPlan && input.permission === 'read-only' && studioRequiresWrite(input.studioPlan))
+      throw refused('只读模式下画布只能执行网页检索和查找文件。请调整节点或权限后再运行。')
     const current = await this.required(input.workspaceId, input.conversationId)
     if (current.revision !== input.expectedRevision) throw executionInputError('conversation-draft-changed')
     const adjustmentRun = !previous && input.mode === 'adjust' ? await this.activeRun(current) : null
@@ -1106,7 +1120,7 @@ export class ExecutionDesktopService {
       ...(original.input.contentOutput ? { contentOutput: structuredClone(original.input.contentOutput) } : {}),
       ...(original.input.fileContext ? { fileContext: structuredClone(original.input.fileContext) } : {}),
       start: { ...structuredClone(original.input), taskId: input.submissionId, instruction: input.text,
-        orchestration: undefined, originalInstruction: undefined } }
+        orchestration: undefined, originalInstruction: undefined, workflow: undefined } }
     record = (await this.submissions.create(record)).record
     try {
       record = await this.acceptSubmission(record, current)

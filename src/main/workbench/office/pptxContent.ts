@@ -18,6 +18,8 @@ export async function createPptx(request: OfficeRequest<'pptx', 'create'>): Prom
   pptx.theme = { headFontFace: 'Arial', bodyFontFace: 'Arial' }
   for (const content of request.slides) {
     const slide = pptx.addSlide()
+    // A blank page has no generated decorations or empty title shapes.
+    if (!content.title && !content.body?.length && !content.notes) continue
     slide.background = { color: 'F6F8FC' }
     slide.addShape(pptx.ShapeType.rect, { x: 0, y: 0, w: 0.18, h: 7.5, line: { transparency: 100 }, fill: { color: '2F5EA8' }, objectName: 'accent' })
     slide.addText(content.title, { x: 0.65, y: 0.6, w: 12, h: 1.15, fontSize: 30, bold: true, color: '183153', margin: 0, breakLine: false, fit: 'shrink', objectName: 'title' })

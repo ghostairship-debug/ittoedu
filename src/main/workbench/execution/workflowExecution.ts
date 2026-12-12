@@ -1,3 +1,4 @@
+import { z } from 'zod'
 import type { ExecutionRunRecord, ExecutionToolRecord } from '../../../shared/workbench/execution'
 import type { WorkflowNode, WorkflowNodeState, WorkflowState } from '../../../shared/workbench/workflow'
 import { serviceToolOutcome, toolFailed } from './executionOutcome'
@@ -90,13 +91,30 @@ export function workflowNeedsReview(record: ExecutionRunRecord): boolean {
   return !state.reviewedInput || state.reviewedInput.runId !== record.runId || state.reviewedInput.steeringCount !== count
 }
 
-/** task.note returns the whole parent note. Its host-derived goal is ambient
- * parent instruction, not this node's result. Explicit input selectors still use
- * the original receipt, including that field when deliberately requested. */
-function isolatedDependencyOutput(state: WorkflowState, id: string, sources: ReadonlyMap<string, ExecutionRunRecord>): unknown {
+// Only evidence belongs in a child brief or its frozen file. The parent owns
+// connection identifiers, request accounting, diagnostics and run-bound cursors.
+// Use an allowlist at both levels, including when a worker explicitly selects a result.
+const citation = z.object({ title: z.string(), url: z.string() })
+const searchEvidence = z.object({
+  kind: z.literal('read'),
+  data: z.object({
+    status: z.literal('results'), query: z.string(), searchedAt: z.string(),
+    results: z.array(citation.extend({ snippet: z.string(), publishedAt: z.string().optional() })),
+    summary: z.string().optional(), citations: z.array(citation).optional(),
+  }),
+})
+
+function isolatedDependencyOutput(state: WorkflowState, id: string, sources: ReadonlyMap<string, ExecutionRunRecord>, explicit = false): unknown {
   const value = workflowOutputValue(state, id, sources)
   const node = state.definition.nodes.find(candidate => candidate.id === id)
-  if (node?.kind !== 'tool' || node.call.name !== 'task.note' || !value || typeof value !== 'object'
+  if (node?.kind !== 'tool' || value === undefined) return value
+  if (node.call.name === 'web.search') {
+    const parsed = searchEvidence.safeParse(value)
+    if (!parsed.success) throw new Error('上游网页检索回执缺少可核实的来源，未向下游传递原始服务数据。')
+    return parsed.data
+  }
+  // task.note includes the ambient parent goal. Keep it only for an explicit selector.
+  if (explicit || node.call.name !== 'task.note' || !value || typeof value !== 'object'
     || !('kind' in value) || value.kind !== 'read' || !('data' in value) || !value.data || typeof value.data !== 'object')
     return value
   const data = value.data
@@ -117,7 +135,7 @@ export function isolatedWorkflowHandoff(record: ExecutionRunRecord, definition: 
   return { name: state.definition.name, revision: state.revision,
     current: { id: definition.id, kind: 'worker' as const, task: definition.task,
       inputs: { dependencies, ...(definition.inputs === undefined ? {} : {
-        provided: resolveWorkflowInput(definition.inputs, id => workflowOutputValue(state, id, sources)),
+        provided: resolveWorkflowInput(definition.inputs, id => isolatedDependencyOutput(state, id, sources, true)),
       }) } },
     context: { mode: 'isolated' as const, ...(definition.shared ? { shared: definition.shared } : {}),
       capabilityProfile: definition.capabilityProfile ?? 'general', skills: definition.skills ?? [] } }

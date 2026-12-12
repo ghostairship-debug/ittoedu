@@ -4,7 +4,7 @@ import { xlsxRangeTransferBounds, type XlsxRangeTransferEdit } from '../../../sh
 import { xlsxRuleRange } from '../../../shared/workbench/xlsxRules'
 import { translateFormula } from '../../../shared/workbench/xlsxRelativeReferences'
 import { children, descendants, NS, type OfficePackage } from './officePackage'
-import { address, cellAt, sheets, updateDimension, xlsxStylePart } from './xlsxContent'
+import { address, xlsxCellWriter, sheets, updateDimension, xlsxStylePart } from './xlsxContent'
 import { inspectPartRelationships } from './officeNativeDependencies'
 
 type Sheet = ReturnType<typeof sheets>[number]
@@ -86,7 +86,8 @@ export function transferXlsxRange(pkg: OfficePackage, edit: XlsxRangeTransferEdi
     }
     staged.push({ sourceRef, targetRef, cell: clone })
   }
-  for (const item of staged) { const previous = cellAt(to, item.targetRef); previous.parentNode!.replaceChild(item.cell, previous) }
+  const writer = xlsxCellWriter(to)
+  for (const item of staged) writer.at(item.targetRef, item.cell)
   if (edit.mode === 'cut') for (const item of staged) fromCells.get(item.sourceRef)?.parentNode?.removeChild(fromCells.get(item.sourceRef)!)
   for (const sheet of new Map([from, to].map(sheet => [sheet.part, sheet])).values()) {
     if (sheet.part === from.part && edit.mode === 'copy' && from.part !== to.part) continue

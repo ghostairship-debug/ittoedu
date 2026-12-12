@@ -2,6 +2,9 @@ import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import App from './App'
 import './styles/globals.css'
+import './styles/workbench.css'
+import './styles/editorChrome.css'
+import { applyAppearance, readAppearance } from './ui/workbenchAppearance'
 import { selectHasUnsavedCourseDocuments, useEditorStore } from './store/editorStore'
 import { AppErrorBoundary } from './ui/AppErrorBoundary'
 import { installRendererDiagnostics } from './diagnostics/installRendererDiagnostics'
@@ -9,6 +12,7 @@ import { BUNDLED_FONT_MANIFEST } from '../shared/fonts/bundledFontAssets'
 import { installBundledFontFaces } from '../shared/fonts/installBundledFontFaces'
 import { installFetchBundledFontEmbedSource } from './export/bundledFontEmbedSourceFetch'
 
+applyAppearance(readAppearance())
 installRendererDiagnostics()
 
 window.__COURSEWARE_EDITOR_DIRTY__ = selectHasUnsavedCourseDocuments(useEditorStore.getState())

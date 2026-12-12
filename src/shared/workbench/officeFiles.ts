@@ -56,6 +56,12 @@ const xlsxEdit = z.object({
   edits: z.array(z.union([
     xlsxRuleEditSchema,
     xlsxRangeTransferEditSchema,
+    z.strictObject({
+      type: z.literal('chartAdd'), sheet: z.string().min(1),
+      range: z.string().regex(/^[A-Z]{1,3}[1-9][0-9]*:[A-Z]{1,3}[1-9][0-9]*$/i).describe('首行为系列名、首列为分类的连续数据区域，最多 200 条、20 个数值系列'),
+      kind: z.enum(['column', 'bar', 'line', 'pie', 'donut']), title: z.string().trim().max(255).optional(),
+      dataLabels: z.boolean().optional(),
+    }),
     z.object({ sheet: z.string(), cell: z.string().regex(/^[A-Z]{1,3}[1-9][0-9]*$/i), value: cellValue }),
     z.object({ type: z.literal('sheetAdd'), name: z.string().min(1).max(31) }),
     z.object({ type: z.literal('sheetRename'), sheet: z.string(), name: z.string().min(1).max(31) }),
@@ -198,7 +204,7 @@ export type OfficeContentInspection =
       autoFilter?: { range: string; columns: Array<{ column: number; values: string[] }> };
       dataValidations?: XlsxValidationInspection[]; conditionalFormats?: XlsxConditionalInspection[];
       charts?: XlsxChartInspection[];
-      cells: Array<{ cell: string; value: string | number | boolean | null; formula?: string; numberFormat?: string; numberFormatId?: number; display?: string;
+      cells: Array<{ cell: string; value: string | number | boolean | null; formula?: string; numberFormat?: string; numberFormatId?: number; display?: string; skipTextReplace?: true;
         validation?: XlsxCellValidationFeedback; conditionalStyle?: { color?: string; background?: string };
         style?: { bold?: boolean; italic?: boolean; color?: string; background?: string; horizontal?: 'left' | 'center' | 'right';
           fontFamily?: string; fontSize?: number; underline?: boolean; border?: Partial<Record<'left' | 'right' | 'top' | 'bottom', { style: string; color?: string }>> } }> }> }

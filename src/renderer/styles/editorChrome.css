@@ -1,0 +1,213 @@
+/* Page content keeps its own colors. The sheet and word processors assume a
+   white page, and exported HTML must not depend on host appearance. */
+:where(.office-word-paper,.office-word-story,.office-sheet-grid,.media-file-editor__page,
+       .pptx-editor__surface,.pptx-file-preview__surface,.flow-paper,.canvas-stage-stack,
+       .html-preview-pane__body > iframe,.runtime-preview-frame,.office-xlsx-chart__picture) { color-scheme: light; }
+:where(.office-file-view,.docx-file-preview,.media-file-editor,.pptx-editor,.pptx-selection-more,.pptx-file-preview,.office-file-view__message) {
+  --bg: var(--canvas-workspace);
+  --text: var(--text-primary);
+  --muted: var(--text-secondary);
+  --panel: var(--panel-bg);
+  --hover: var(--panel-bg-hover);
+  --bg-primary: var(--canvas-workspace);
+  --bg-secondary: var(--panel-bg);
+  --surface-primary: var(--panel-bg);
+  --surface-secondary: var(--surface-muted);
+  --canvas-background: var(--canvas-workspace);
+  --accent-color: var(--accent);
+  --danger-color: var(--danger);
+}
+.lesson-file-tab:has(> .office-file-view, > .media-file-editor), .lesson-file-tab--html { padding: 0; }
+.office-leaf-editor, .office-leaf-scroll { background: var(--canvas-workspace); }
+:is(.office-leaf-toolbar,.office-sheet-tabs,.office-xlsx-commandbar,.pptx-editor__toolbar,
+    .media-file-editor__toolbar,.media-file-editor__pages,.html-preview-pane__toolbar,
+    .html-document-editor__toolbar,.lesson-document-editor--markdown > header,.course-light-tools__row) {
+  gap: 4px;
+  font-size: 12px;
+}
+:is(.office-leaf-toolbar,.office-sheet-tabs,.office-xlsx-commandbar,.pptx-editor__toolbar,
+    .media-file-editor__toolbar,.media-file-editor__pages,.html-preview-pane__toolbar,
+    .html-document-editor__toolbar,.lesson-document-editor--markdown > header,.course-light-tools__row)
+  > button:not(.primary-button,.danger-button,[aria-pressed=true],[aria-pressed=mixed],.tool-button--accent),
+.file-save-pair > button:not(.primary-button) {
+  border-radius: var(--radius-sm);
+  border-color: transparent;
+  color: var(--text-secondary);
+  background: transparent;
+  padding: 4px 7px;
+}
+:is(.office-leaf-toolbar,.office-xlsx-commandbar,.pptx-editor__toolbar,.media-file-editor__toolbar,
+    .html-preview-pane__toolbar,.html-document-editor__toolbar,.lesson-document-editor--markdown > header,
+    .course-light-tools__row) > button:hover:not(:disabled,[aria-pressed=true],.primary-button,.danger-button),
+.file-save-pair > button:not(.primary-button):hover:not(:disabled) {
+  background: var(--panel-bg-hover);
+  color: var(--text-primary);
+}
+:is(.office-leaf-toolbar,.office-sheet-tabs,.office-xlsx-commandbar,.pptx-editor__toolbar,
+    .media-file-editor__toolbar,.html-document-editor__toolbar,.course-light-tools__row)
+  > button[aria-pressed=true] {
+  border-color: transparent;
+  background: var(--accent-soft);
+  color: var(--green-deep);
+  border-radius: var(--radius-sm);
+}
+:is(.office-leaf-toolbar,.office-xlsx-commandbar,.office-sheet-tabs,.office-sheet-formula,
+    .office-word-outline,.media-file-editor__toolbar,.pptx-editor__toolbar,.shared-document-toolbar)
+  :is(select,input:not([type=checkbox],[type=radio],[type=color],[type=range],[type=file])) {
+  color: var(--text-primary);
+  background-color: var(--surface-muted);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+.office-leaf-toolbar .file-save-pair > button:first-child,
+.pptx-editor__toolbar .file-save-pair > button:first-child,
+.course-light-tools .file-save-pair > button:first-child {
+  color: var(--green-deep);
+  background: var(--accent-soft);
+}
+.office-leaf-toolbar .file-save-pair > button:first-child:hover:not(:disabled),
+.pptx-editor__toolbar .file-save-pair > button:first-child:hover:not(:disabled) { background: var(--accent-edge); }
+.office-leaf-toolbar > strong, .pptx-editor__toolbar > strong { font-size: 13px; }
+.office-sheet-formula { padding: 5px 10px; }
+.office-sheet-formula input { font-size: 13px; }
+.office-sheet-formula > span { color: var(--accent); }
+.office-sheet-tabs > button { white-space: nowrap; }
+.office-sheet-tabs > button[aria-pressed=true] { box-shadow: inset 0 -2px var(--accent); }
+.office-xlsx-charts__header button { border-color: var(--border); border-radius: var(--radius-sm); }
+.office-xlsx-chart__picture { border-radius: 6px; background: var(--canvas-bg); }
+.office-word-page-navigation, .office-word-format-details {
+  color: var(--text-secondary);
+  background: var(--surface-muted);
+  border-color: var(--border);
+}
+.office-word-format-details summary { color: var(--text-secondary); }
+.office-word-page-navigation :is(button,input) { background: var(--panel-bg); color: var(--text-primary); border-color: var(--border); border-radius: 6px; }
+.office-word-outline { background: var(--panel-bg); }
+.office-word-outline li button { color: var(--text-secondary); }
+.office-word-outline li button:hover { background: var(--panel-bg-hover); }
+.office-word-outline li button[aria-current=location] { color: var(--green-deep); background: var(--accent-soft); border-color: transparent; }
+.pptx-editor__pages { width: clamp(108px, 22%, 172px); padding: 7px; }
+.pptx-editor__page-actions { flex-wrap: wrap; }
+.pptx-editor__pages li button { overflow-wrap: anywhere; border-radius: 8px; }
+.pptx-editor__objects { flex-basis: clamp(124px, 29%, 210px); }
+.pptx-editor__viewport { padding: clamp(8px, 3%, 24px); }
+.pptx-editor__objects-heading { flex-wrap: wrap; gap: 5px; }
+.pptx-editor__footer { flex-wrap: wrap; gap: 4px 12px; }
+.pptx-file-preview__surface, .pptx-editor__surface { box-shadow: var(--shadow-md); }
+.html-preview-pane__toolbar, .html-document-editor__toolbar { padding: 5px 8px; }
+.html-preview-pane__edit[aria-pressed=true] { color: var(--on-accent); }
+.html-structure-editor { padding: 12px; }
+.html-structure-editor fieldset { min-width: 0; border-radius: 9px; }
+.html-structure-editor__tree button[aria-pressed=true] { color: var(--green-deep); }
+.html-structure-editor__tree ul:not(:first-child) { border-left: 1px solid var(--border); }
+.html-structure-editor pre { border-radius: 7px; }
+.html-preview-light-edit { border-color: var(--border); border-radius: var(--radius-md); box-shadow: var(--shadow-md); }
+
+/* Shared editor navigation, inspector and contextual tools. */
+.toolbar.toolbar { border-bottom-color: var(--border); }
+.toolbar__group, .toolbar__delivery-actions { border-radius: var(--radius-sm); }
+.toolbar__group .tool-button, .course-light-tools .tool-button { color: var(--text-secondary); }
+.toolbar .tool-button--accent { color: var(--green-deep); background: var(--accent-soft); }
+.toolbar__separator { background: var(--border); }
+:is(.toolbar,.course-light-tools) .tool-button:hover:not(:disabled),
+.pro-editor-rail :is(button[aria-pressed=true],button:hover:not(:disabled)) { color: var(--accent); background: var(--accent-soft); }
+.course-editor-frame--deep .toolbar__return-workbench { border-color: var(--border); color: var(--green-deep); }
+.canvas-mode-switch.canvas-mode-switch { background: var(--surface-muted); border-radius: 9px; }
+.canvas-mode-switch.canvas-mode-switch button.canvas-mode-switch__active { color: var(--green-deep); box-shadow: var(--shadow-sm); }
+.scene-panel, .properties-scroll { scrollbar-color: var(--border-strong) transparent; }
+.scene-item, .node-item, .component-library-card { border-radius: var(--radius-md); }
+.scene-panel .scene-item--active { border-color: var(--accent-edge); background: var(--accent-faint); }
+.scene-thumbnail-wrap { box-shadow: var(--shadow-sm); }
+.properties-scroll :is(.form-input,.form-select,.form-textarea) { background: var(--surface-muted); border-color: var(--border); border-radius: 7px; }
+.properties-scroll .property-action-button { border-radius: 7px; }
+.properties-scroll .simple-motion-presets button.is-active { background: var(--accent); color: var(--on-accent); }
+.status-bar { color: var(--text-secondary); border-color: var(--border); background: var(--surface-muted); }
+.selection-quick-bar__row, .text-edit-toolbar { background: #1e3437; border-color: #365154; color: #eff9f7; border-radius: 10px; }
+.selection-quick-bar .selection-quick-bar__button:hover:not(:disabled) { color: #fff; background: #ffffff24; }
+.selection-quick-bar .selection-quick-bar__button:is([aria-pressed=true],[aria-expanded=true]) { color: #a9f9eb; background: #30786b99; }
+
+/* A single scrolling area keeps extra commands from pushing the document out
+   of short windows. The file header and inline search stay independently usable. */
+.office-leaf-editor { container: office / size; }
+.office-ribbon {
+  display: flex;
+  flex-direction: column;
+  flex: none;
+  min-height: 0;
+  max-height: 45%;
+  background: var(--panel-bg);
+  border-bottom: 1px solid var(--border);
+}
+.office-ribbon__head {
+  display: flex;
+  gap: 4px;
+  align-items: flex-start;
+  overflow: auto;
+  min-height: 36px;
+  scrollbar-width: thin;
+}
+.office-ribbon__head > header { flex: 1; min-width: 0; border: none; }
+.office-ribbon__head > button {
+  flex: none;
+  display: grid;
+  place-items: center;
+  margin: 6px 8px 4px 0;
+  width: 28px;
+  height: 27px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: var(--surface-muted);
+  color: var(--text-secondary);
+}
+.office-ribbon__head > button:hover { background: var(--accent-soft); color: var(--accent); }
+.office-ribbon__tools {
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+  border-top: 1px solid var(--border);
+}
+.office-ribbon__tools > :is(.office-leaf-toolbar,.office-xlsx-commandbar) { padding-block: 5px; }
+.office-ribbon__groups, .office-ribbon__inserts { display: flex; flex-wrap: wrap; }
+.office-ribbon__groups { gap: 0 4px; background: var(--surface-muted); padding: 0 6px; }
+.office-ribbon__groups > details { min-width: 0; border: 0; background: transparent; }
+.office-ribbon__groups > details[open] { flex: 0 0 100%; }
+.office-ribbon__groups > details > summary { color: var(--text-secondary); padding: 6px 8px; }
+.office-ribbon__groups > details:is([open],:hover) > summary { color: var(--accent); }
+.office-ribbon__groups > details .office-leaf-toolbar,
+.office-ribbon__groups > details .office-xlsx-commandbar { margin-bottom: 6px; border: 1px solid var(--border); border-radius: 8px; }
+.office-ribbon__inserts { border-bottom: 1px solid var(--border); }
+.office-ribbon__inserts > .office-leaf-toolbar { max-width: 100%; border: 0; padding-block: 3px; }
+.office-ribbon__inserts > .office-leaf-toolbar select { max-width: min(200px, 75cqw); }
+.office-ribbon__inserts .office-leaf-hint { color: var(--text-muted); }
+.office-ribbon .office-leaf-toolbar > button,
+.office-ribbon .office-xlsx-commandbar > button { min-height: 27px; }
+.office-word-page-navigation { padding-block: 4px; }
+.office-leaf-editor:has(.office-word-find,.office-xlsx-find) .office-ribbon { max-height: 30%; }
+.office-leaf-editor :is(.office-word-find,.office-xlsx-find) { max-height: 25%; overflow: auto; scrollbar-width: thin; }
+.docx-file-preview__paper { color-scheme: light; color: #192e32; background: var(--canvas-bg); }
+@container office (width < 1120px) {
+  .office-ribbon__inserts .office-leaf-hint { display: none; }
+}
+@container office (width < 850px) {
+  /* The tab already names the file in compact windows. */
+  .office-ribbon__head .office-leaf-toolbar > strong {
+    position: absolute; overflow: hidden; clip-path: inset(50%); width: 1px; height: 1px;
+  }
+  .office-word-outline { flex-basis: 160px; min-width: 110px; padding: 8px; }
+  .office-word-workspace .office-leaf-scroll { padding: 12px; }
+  .office-ribbon .office-leaf-toolbar { gap: 3px; }
+  .office-ribbon .office-leaf-toolbar > button,
+  .office-ribbon .office-xlsx-commandbar > button { padding: 3px 5px; }
+  .office-ribbon .office-leaf-toolbar > select { padding-inline: 5px; }
+  .office-ribbon .office-word-number-field > input { width: 54px; }
+  .office-word-page-navigation { gap: 5px; }
+}
+@container office (height < 520px) {
+  .office-ribbon__head { flex: none; max-height: 68px; }
+  .office-ribbon .office-leaf-toolbar, .office-ribbon .office-xlsx-commandbar { padding-block: 3px; }
+  .office-word-page-navigation, .office-sheet-tabs { padding-block: 3px; }
+  .office-word-page-navigation { max-height: 62px; overflow: auto; }
+  .office-word-page-navigation > span { min-width: 112px; }
+  .office-ribbon__head > button { margin-top: 4px; }
+}

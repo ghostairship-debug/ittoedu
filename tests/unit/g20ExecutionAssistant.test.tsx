@@ -1492,6 +1492,43 @@ it('workflow bare command keeps the durable draft and asks for a goal before pre
   expect(state.get('a')!.runIndex.builtinRunIds).toEqual([])
 })
 
+it('runs the reviewed studio graph with an explicit draft, refuses a duplicate and keeps the ACK retry permission', async () => {
+  localStorage.setItem('guoling.execution.permission.v1:workspace', 'workspace')
+  const { api } = executionFixture([conversation('a', '画布', '保留参考文献')])
+  vi.mocked(api.send).mockRejectedValueOnce(new Error('网络中断'))
+  api.submission = vi.fn(async () => { throw new Error('尚无法核实') })
+  render(<ExecutionAssistant root="C:/workspace" api={api} settingsAPI={settingsFixture(true)} captureDocuments={async () => []} prepareSend={async () => true} />)
+  await waitFor(() => expect(screen.getByRole('button', { name: '发送' })).toBeEnabled())
+  fireEvent.click(screen.getByLabelText('打开工作流画布'))
+  fireEvent.click(await screen.findByText('运行流程', {}, { timeout: 5000 }))
+  expect(screen.getByText('确认运行')).toBeDisabled()
+  fireEvent.click(screen.getByLabelText('将当前草稿加入共同要求一并发送'))
+  fireEvent.click(screen.getByText('确认运行'))
+  const confirm = await screen.findByText('用同一提交确认')
+  const request = vi.mocked(api.send).mock.calls[0][0]
+  expect(request).toMatchObject({ orchestration: 'workflow', permission: 'workspace', studioPlan: { brief: '保留参考文献' } })
+  expect(request.studioPlan?.nodes[2].needs).toEqual(request.studioPlan?.nodes.slice(0, 2).map(node => node.id))
+  fireEvent.click(screen.getByRole('button', { name: '发送' }))
+  await screen.findByText(/此工作流还没有回执/)
+  expect(api.send).toHaveBeenCalledOnce()
+  fireEvent.click(confirm)
+  await waitFor(() => expect(api.send).toHaveBeenCalledTimes(2))
+  expect(vi.mocked(api.send).mock.calls[1][0]).toMatchObject({ submissionId: request.submissionId, permission: 'workspace', studioPlan: request.studioPlan })
+})
+
+it('keeps original studio composer input on document preparation failure', async () => {
+  const { api } = executionFixture([conversation('a', '画布', '未完成草稿')])
+  render(<ExecutionAssistant root="C:/workspace" api={api} settingsAPI={settingsFixture(true)} captureDocuments={async () => []} prepareSend={async () => false} />)
+  await waitFor(() => expect(screen.getByRole('button', { name: '发送' })).toBeEnabled())
+  fireEvent.click(screen.getByLabelText('打开工作流画布'))
+  fireEvent.click(await screen.findByText('运行流程', {}, { timeout: 5000 }))
+  fireEvent.click(screen.getByLabelText('将当前草稿加入共同要求一并发送'))
+  fireEvent.click(screen.getByText('确认运行'))
+  await screen.findByText(/引用文档的输入尚未同步/)
+  expect(screen.getByRole('textbox', { name: '给果铃AI发消息' })).toHaveValue('未完成草稿')
+  expect(api.send).not.toHaveBeenCalled()
+})
+
 it('workflow send preserves the original text, attachments, document references and permission without making the next input a mode', async () => {
   localStorage.setItem('guoling.execution.permission.v1:workspace', 'read-only')
   const original = conversation('a', 'Workflow 材料', '/workflow 根据材料整理方案')

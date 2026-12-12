@@ -300,7 +300,7 @@ export class WorkspaceFiles {
   }
 
   createFile(input: { operationId: string; workspaceId: string; targetDirectoryId: string; name: string;
-    format: 'markdown' | 'course-v9' | 'course-v10' | 'file'; bytes: Uint8Array; overwrite?: boolean;
+    format: 'markdown' | 'course-v9' | 'course-v10' | 'file'; bytes: Uint8Array; overwrite?: boolean; exclusive?: true;
     creationReceipt?: { runId: string; requestDigest: string; details: Record<string, unknown> } }, beforeCommit?: () => void): Promise<WorkspaceOperationResult> {
     const bytes = Uint8Array.from(input.bytes)
     const creation = input.creationReceipt ? structuredClone({ ...input.creationReceipt, operationId: input.operationId }) : undefined
@@ -319,8 +319,18 @@ export class WorkspaceFiles {
         await this.requireAvailableTarget(target.resolvedPath, !!input.overwrite)
         const temporary = this.temporarySibling(target.resolvedPath, input.operationId)
         await fs.writeFile(temporary, bytes, { flag: 'wx' })
-        try { beforeCommit?.(); await this.renamePath(temporary, target.resolvedPath) }
-        catch (error) { await fs.rm(temporary, { force: true }).catch(() => {}); throw error }
+        try {
+          beforeCommit?.()
+          // rename can replace a file that appeared after requireAvailableTarget.
+          if (input.exclusive) {
+            try { await fs.link(temporary, target.resolvedPath) }
+            catch (error) {
+              if (!['ENOTSUP', 'EOPNOTSUPP', 'EPERM', 'ENOSYS'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error
+              await fs.copyFile(temporary, target.resolvedPath, constants.COPYFILE_EXCL)
+            }
+            await fs.rm(temporary, { force: true }).catch(() => {})
+          } else await this.renamePath(temporary, target.resolvedPath)
+        } catch (error) { await fs.rm(temporary, { force: true }).catch(() => {}); throw error }
         const entry = await this.provisionalEntry(input.workspaceId, target.resolvedPath, 'file')
         return {
           result: { status: 'success', entryId: entry.entryId, targetPath: target.resolvedPath, affectedPaths: [target.resolvedPath] },

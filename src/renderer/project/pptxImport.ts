@@ -20,7 +20,8 @@ import { nanoid } from 'nanoid'
 import type { InteractionRule } from '../../shared/contracts/interaction-v1/types'
 import type { SoundDefinition } from '../../shared/contracts/media-v1/types'
 
-import type { PptxSlideDraft, PptxImportDraft } from '../../shared/workbench/pptxImport'
+import { pptxJumpPage, pptxPageKey, pptxWebLink } from './pptxLinks'
+import type { PptxSlideDraft, PptxImportDraft, PptxGroupDraft, PptxRunLink } from '../../shared/workbench/pptxImport'
 export type { PptxSlideDraft, PptxImportDraft } from '../../shared/workbench/pptxImport'
 const child = (node: Element, name: string) => xmlChildren(node).find(n => n.localName === name)
 const flag = (node: Element | undefined, name: string) => ['1', 'true'].includes(node?.getAttribute(name) ?? '')
@@ -58,10 +59,32 @@ export async function parsePptxImportPackage(pkg: PptxPackage, canvas: SlideCanv
   const slideRefs = xmlAll(main, 'sldId')
   if (!slideRefs.length) pptxReject('页数', '文稿没有可导入页')
   const mainRels = pkg.relationships('ppt/presentation.xml')
+  const relById = new Map(mainRels.map(rel => [rel.id, rel]))
+  const pageByPath = new Map<string, number>()
+  slideRefs.forEach((ref, index) => {
+    const rel = relById.get(pptxRelationshipId(ref))
+    if (rel && !rel.external && rel.type.endsWith('/slide')) pageByPath.set(rel.target, index + 1)
+  })
+  const groupPaths: Record<string, PptxGroupDraft[]> = {}
+  const textLinks: Record<string, PptxRunLink[]> = {}
   const issues: PptxImportIssue[] = []
   const slides: PptxSlideDraft[] = [], assets: CourseImportedAsset[] = []
   const assetByPath = new Map<string, CourseImportedAsset>()
   const imageOriginals = new Map<string, string>()
+  const embeddedImage = async (target: string) => {
+    const cached = assetByPath.get(target)
+    if (cached) return cached
+    const extension = target.split('.').pop()?.toLowerCase()
+    const mimeType = extension === 'png' ? 'image/png' : extension === 'gif' ? 'image/gif'
+      : extension === 'webp' ? 'image/webp' : ['jpg', 'jpeg'].includes(extension ?? '') ? 'image/jpeg' : undefined
+    if (!mimeType) pptxReject('图片类型', '仅支持内嵌 PNG、JPEG、GIF 和 WebP')
+    const data = pkg.files[target]
+    if (!data) pptxReject('损坏关系', '图片文件缺失')
+    const dimensions = await readImageDimensions(data, mimeType)
+    const image = createImageAssetImport({ name: target.split('/').pop()!, mimeType, bytes: data }, { dimensions })
+    assetByPath.set(target, image); assets.push(image)
+    return image
+  }
   const shared = new Map<string, LayerItem[]>()
   const sounds: Record<string, SoundDefinition> = {}
   let objectCount = 0
@@ -72,11 +95,12 @@ export async function parsePptxImportPackage(pkg: PptxPackage, canvas: SlideCanv
   for (const [index, ref] of slideRefs.entries()) {
     const page = index + 1
     try {
-      const relationship = mainRels.find(r => r.id === pptxRelationshipId(ref))
+      const relationship = relById.get(pptxRelationshipId(ref))
       if (!relationship || relationship.external || !relationship.type.endsWith('/slide')) pptxReject('损坏关系', '页面关系无效')
       const path = relationship.target
       const slide = pkg.xml(path)
       const theme = themeColors(pkg, path)
+      const themeKey = JSON.stringify(theme)
       const color = (node: Element | undefined, fallback: string): string => {
         if (!node) return fallback
         const rgb = xmlFirst(node, 'srgbClr'), scheme = xmlFirst(node, 'schemeClr')
@@ -94,7 +118,15 @@ export async function parsePptxImportPackage(pkg: PptxPackage, canvas: SlideCanv
         }
         return `#${rgbValues.map(v => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, '0')).join('')}`
       }
-      if (xmlAll(slide, 'transition').length) issues.push({ page, type: '切换效果', message: '已省略效果，保留可解析的静态内容' })
+      if (xmlFirst(slide, 'transition')) issues.push({ page, type: '切换效果', message: '已省略效果，保留可解析的静态内容' })
+      if (['0', 'false'].includes(slide.documentElement.getAttribute('show') ?? ''))
+        issues.push({ page, type: '隐藏页', message: '此页在原演示文稿中隐藏，转为 Slides 后会正常显示。' })
+      const notes = relatedPart(pkg, path, 'notesSlide')
+      if (notes) try {
+        if (xmlAll(pkg.xml(notes), 'sp').some(node => xmlFirst(node, 'ph')?.getAttribute('type') === 'body'
+          && xmlAll(node, 't').some(run => run.textContent?.trim())))
+          issues.push({ page, type: '演讲者备注', message: '备注保留在原始 PPTX 中，未转入 Slides。' })
+      } catch (error) { report(error, page, '未能读取演讲者备注') }
       const tree = xmlFirst(slide, 'spTree')
       if (!tree) pptxReject('页面结构', '缺少对象树')
       const items: LayerItem[] = []
@@ -110,11 +142,13 @@ export async function parsePptxImportPackage(pkg: PptxPackage, canvas: SlideCanv
       for (const source of sources) {
         const { object } = source
         const rels = pkg.relationships(source.path)
-        const sharedKey = source.sharedKey && `${source.sharedKey}:${JSON.stringify(theme)}`
+        const sharedKey = source.sharedKey && `${source.sharedKey}:${themeKey}`
         if (sharedKey && shared.has(sharedKey)) { sharedKeys.push(sharedKey); continue }
         if (['nvGrpSpPr', 'grpSpPr', 'extLst'].includes(object.localName)) continue
         objectCount++
         const itemStart = items.length
+        let jumpPage: number | undefined
+        const webLinks = new Map<Element, Pick<PptxRunLink, 'href' | 'title'>>()
         const objectName = xmlFirst(object, 'cNvPr')?.getAttribute('name') || `对象 ${objectCount}`
         const reportStrokeSimplification = () => issues.push({ page, type: '边框样式', message: `“${objectName}”保留线宽及实线/虚线/点线类型；转角与虚线节奏按编辑器样式呈现` })
         try {
@@ -128,7 +162,15 @@ export async function parsePptxImportPackage(pkg: PptxPackage, canvas: SlideCanv
             continue
           }
           for (const name of ['effectLst', 'effectDag', 'scene3d', 'sp3d', 'hlinkClick', 'hlinkMouseOver']) {
-            const effects = xmlAll(object, name).filter(node => name !== 'effectLst' || xmlChildren(node).length)
+            const effects = xmlAll(object, name).filter(node => {
+              if (name === 'hlinkClick') {
+                const web = pptxWebLink(node, rels)
+                if (web) { webLinks.set(node, web); return false }
+                const target = !sharedKey && source.path === path && pptxJumpPage(node, rels, pageByPath, page, slideRefs.length)
+                if (target) { jumpPage = target; return false }
+              }
+              return name !== 'effectLst' || xmlChildren(node).length
+            })
             if (effects.length) {
               issues.push({ page, type: name.startsWith('hlink') ? '超链接' : '视觉效果', message: `“${objectName}”已省略${name.startsWith('hlink') ? '超链接' : '阴影或立体效果'}，保留静态内容` })
               for (const effect of effects) effect.remove()
@@ -183,17 +225,7 @@ export async function parsePptxImportPackage(pkg: PptxPackage, canvas: SlideCanv
             if (xmlFirst(object, 'tile')) pptxReject('平铺图片', '请先转换为普通图片')
             const imageRel = rels.find(r => r.id === (blip ? pptxRelationshipId(blip, 'embed') : ''))
             if (!imageRel || imageRel.external || !imageRel.type.endsWith('/image')) pptxReject('损坏关系', '图片关系缺失或类型错误')
-            const extension = imageRel.target.split('.').pop()?.toLowerCase()
-            const mimeType = extension === 'png' ? 'image/png' : ['jpg', 'jpeg'].includes(extension ?? '') ? 'image/jpeg' : undefined
-            if (!mimeType) pptxReject('图片类型', '首批仅支持内嵌 PNG / JPEG')
-            let asset = assetByPath.get(imageRel.target)
-            if (!asset) {
-              const data = pkg.files[imageRel.target]!
-              if (!data) pptxReject('损坏关系', '图片文件缺失')
-              const dimensions = await readImageDimensions(data, mimeType)
-              asset = createImageAssetImport({ name: imageRel.target.split('/').pop()!, mimeType, bytes: data }, { dimensions })
-              assetByPath.set(imageRel.target, asset); assets.push(asset)
-            }
+            let asset: CourseImportedAsset | undefined = await embeddedImage(imageRel.target)
             if (changes.length) {
               const original = asset
               const key = `${imageRel.target}:${JSON.stringify(changes)}`
@@ -249,7 +281,9 @@ export async function parsePptxImportPackage(pkg: PptxPackage, canvas: SlideCanv
             const bodyProperties = child(body, 'bodyPr')
             if (numeric(bodyProperties, 'rot', 0) !== 0) pptxReject('文字旋转', '请转换为整个文本框的旋转')
             if (bodyProperties?.getAttribute('vert') && bodyProperties.getAttribute('vert') !== 'horz') pptxReject('文字方向', '仅支持水平文字')
-            let text = ''; const runs: TextRun[] = []
+            let text = '', length = 0
+            const runs: TextRun[] = [], links: PptxRunLink[] = []
+            const appendText = (value: string) => { text += value; length += Array.from(value).length }
             const paragraphs = xmlChildren(body).filter(n => n.localName === 'p')
             const alignments = new Set(paragraphs.map(p => {
               const align = child(p, 'pPr')?.getAttribute('algn') ?? 'l'
@@ -260,13 +294,13 @@ export async function parsePptxImportPackage(pkg: PptxPackage, canvas: SlideCanv
             if (alignments.size > 1 || !['l', 'ctr', 'r'].includes([...alignments][0] ?? 'l')) pptxReject('段落对齐', '仅支持文本框内统一的左/中/右对齐')
             let baseStyle: TextRunStyle | undefined
             for (const [pIndex, paragraph] of paragraphs.entries()) {
-              if (pIndex) text += '\n'
+              if (pIndex) appendText('\n')
               const pPr = child(paragraph, 'pPr')
               const bullet = pPr && child(pPr, 'buChar'), numbering = pPr && child(pPr, 'buAutoNum')
-              if (bullet) text += `${bullet.getAttribute('char') ?? '•'} `
-              if (numbering) text += `${numeric(numbering, 'startAt', 1) + pIndex}. `
+              if (bullet) appendText(`${bullet.getAttribute('char') ?? '•'} `)
+              if (numbering) appendText(`${numeric(numbering, 'startAt', 1) + pIndex}. `)
               for (const run of xmlChildren(paragraph)) {
-                if (run.localName === 'br') { text += '\n'; continue }
+                if (run.localName === 'br') { appendText('\n'); continue }
                 if (['pPr', 'endParaRPr'].includes(run.localName)) continue
                 if (!['r', 'fld'].includes(run.localName)) pptxReject(run.localName, '不支持的文字内容')
                 const properties = child(run, 'rPr') ?? xmlFirst(paragraph, 'defRPr')
@@ -282,8 +316,14 @@ export async function parsePptxImportPackage(pkg: PptxPackage, canvas: SlideCanv
                 const runStyle: TextRunStyle = { fontSize, ...(baseline ? { baseline } : {}), ...(family ? { fontFamily: family } : {}), color: color(properties && child(properties, 'solidFill'), '#000000'), bold: flag(properties, 'b'), italic: flag(properties, 'i'), underline: properties?.getAttribute('u') === 'sng', strike: properties?.getAttribute('strike') === 'sngStrike' }
                 baseStyle ??= runStyle
                 const value = xmlFirst(run, 't')?.textContent ?? ''
-                if (value) runs.push({ start: Array.from(text).length, end: Array.from(text + value).length, style: runStyle })
-                text += value
+                if (value) {
+                  const start = length
+                  appendText(value)
+                  runs.push({ start, end: length, style: runStyle })
+                  const hyperlink = properties && child(properties, 'hlinkClick')
+                  const web = hyperlink && webLinks.get(hyperlink)
+                  if (web) links.push({ start, end: length, ...web })
+                }
               }
             }
             if (text) {
@@ -305,6 +345,7 @@ export async function parsePptxImportPackage(pkg: PptxPackage, canvas: SlideCanv
                   issues.push({ page, type: 'SmartArt 文字排版', message: `“${objectName}”启用框内缩放，以当前字体完整呈现图示文字` })
                 }
               }
+              if (links.length) textLinks[node.id] = links
               push(node)
             }
           }
@@ -315,7 +356,18 @@ export async function parsePptxImportPackage(pkg: PptxPackage, canvas: SlideCanv
           report(error, page, `已跳过“${objectName}”`)
         } finally {
           const sourceId = xmlFirst(object, 'cNvPr')?.getAttribute('id')
-          if (source.path === path && !sharedKey && sourceId) sourceItems.set(sourceId, items.slice(itemStart))
+          const created = sharedKey ? shared.get(sharedKey) ?? [] : items.slice(itemStart)
+          if (source.path === path && !sharedKey && sourceId) sourceItems.set(sourceId, created)
+          if (source.groupPath?.length && created.length) {
+            const groups = source.groupPath.map(group => ({ ...group,
+              x: group.x * scale + origin.x, y: group.y * scale + origin.y, width: group.width * scale, height: group.height * scale }))
+            for (const item of created) groupPaths[item.layerItemId] = groups
+          }
+          if (jumpPage) for (const item of created) interactions.push({
+            id: nanoid(), name: `${objectName} · 转到第 ${jumpPage} 页`, enabled: true,
+            trigger: { type: 'node.click', nodeId: item.layerItemId }, conditions: [],
+            actions: [{ id: nanoid(), start: 'after-previous', delayMs: 0, action: { type: 'scene.go', sceneId: pptxPageKey(jumpPage) } }],
+          })
           if (source.atomicGroup) {
             const previous = diagramItems.get(source.atomicGroup) ?? []
             diagramItems.set(source.atomicGroup, previous.concat(sharedKey ? shared.get(sharedKey) ?? [] : items.slice(itemStart)))
@@ -329,15 +381,30 @@ export async function parsePptxImportPackage(pkg: PptxPackage, canvas: SlideCanv
         for (const key of diagramShared.get(group) ?? []) { shared.delete(key); const index = sharedKeys.indexOf(key); if (index >= 0) sharedKeys.splice(index, 1) }
         issues.push({ page, type: 'SmartArt', message: '图示含未支持内容，已整体跳过，避免留下缺少节点或连接的图示' })
       }
-      for (const [id, mapped] of sourceItems) sourceItems.set(id, mapped.filter(item => items.includes(item)))
+      const retained = new Set(items)
+      for (const [id, mapped] of sourceItems) sourceItems.set(id, mapped.filter(item => retained.has(item)))
       const effects = parsePptxVisibilityEffects(slide, sourceItems)
       if (effects) interactions.push(...effects)
       else issues.push({ page, type: '动画', message: '复杂或未支持的时间线已省略，保留静态内容；仅独立对象点击显隐可准确映射' })
       items.forEach((item, order) => { item.order = order })
       let backgroundColor = '#ffffff'
+      let backgroundAssetId: string | undefined
       try {
-        const backgroundPart = inheritedBackground(pkg, path)
+        const inherited = inheritedBackground(pkg, path)
+        const backgroundPart = inherited?.bg
         const background = backgroundPart && xmlFirst(backgroundPart, 'bgPr')
+        const picture = background && child(background, 'blipFill')
+        if (picture && inherited) {
+          const blip = child(picture, 'blip')
+          const target = blip && pkg.relationships(inherited.part).find(rel => rel.id === pptxRelationshipId(blip, 'embed'))
+          if (!target || target.external || !target.type.endsWith('/image')) pptxReject('背景', '背景图片缺失或指向外部')
+          const crop = xmlFirst(picture, 'srcRect'), fill = xmlFirst(picture, 'fillRect')
+          if (xmlFirst(picture, 'tile') || [crop, fill].some(node => node && Array.from(node.attributes).some(attr => Number(attr.value) !== 0))
+            || blip && xmlChildren(blip).some(node => node.localName !== 'extLst'
+              && !(node.localName === 'lum' && !numeric(node, 'bright', 0) && !numeric(node, 'contrast', 0))))
+            pptxReject('背景', '背景图片含平铺、裁剪或特殊效果')
+          backgroundAssetId = (await embeddedImage(target.target)).meta.id
+        }
         let backgroundFill = background && child(background, 'solidFill')
         const backgroundRef = backgroundPart && xmlFirst(backgroundPart, 'bgRef')
         if (backgroundRef) {
@@ -351,11 +418,11 @@ export async function parsePptxImportPackage(pkg: PptxPackage, canvas: SlideCanv
             backgroundFill = backgroundRef
           } else backgroundFill = style
         }
-        if (backgroundPart && !backgroundFill) pptxReject('背景', '仅支持纯色背景')
+        if (backgroundPart && !backgroundFill && !backgroundAssetId) pptxReject('背景', '仅支持纯色和内嵌图片背景')
         if (backgroundFill && numeric(xmlFirst(backgroundFill, 'alpha'), 'val', 100000) !== 100000) pptxReject('背景透明度', '仅支持不透明背景')
         backgroundColor = color(backgroundFill, '#ffffff')
       } catch (error) { report(error, page, '背景已替换为白色') }
-      slides.push({ title: xmlFirst(slide, 'cSld')?.getAttribute('name') || `导入第 ${page} 页`, backgroundColor, items, interactions, sourcePage: page, sharedKeys })
+      slides.push({ title: xmlFirst(slide, 'cSld')?.getAttribute('name') || `导入第 ${page} 页`, backgroundColor, ...(backgroundAssetId ? { backgroundAssetId } : {}), items, interactions, sourcePage: page, sharedKeys })
     } catch (error) {
       if (error instanceof PptxImportError && error.issues.some(issue => issue.type === '对象数量')) throw error
       report(error, page, '已跳过页面')
@@ -368,11 +435,12 @@ export async function parsePptxImportPackage(pkg: PptxPackage, canvas: SlideCanv
   for (const slide of slides) slide.items.forEach((item, i) => { item.order = order + i })
   const allItems = [...slides.flatMap(slide => slide.items), ...[...shared.values()].flat()]
   const usedAssets = new Set(allItems.flatMap(item => item.kind === 'native' && (item.content.nativeType === 'image' || item.content.nativeType === 'video') ? [item.content.data.assetId] : []))
+  for (const slide of slides) if (slide.backgroundAssetId) usedAssets.add(slide.backgroundAssetId)
   const referencedSounds = new Set(slides.flatMap(slide => (slide.interactions ?? []).flatMap(rule => rule.actions.flatMap(step => step.action.type === 'audio.play' ? [step.action.soundId] : []))))
   for (const soundId of Object.keys(sounds)) if (!referencedSounds.has(soundId)) delete sounds[soundId]
   for (const sound of Object.values(sounds)) usedAssets.add(sound.assetId)
   for (const id of [...usedAssets]) { const original = imageOriginals.get(id); if (original) usedAssets.add(original) }
-  return { slides, sounds, shared: [...shared].map(([key, items]) => ({ key, items })), assets: assets.filter(asset => usedAssets.has(asset.meta.id)), issues, notes: ['按原比例居中适配课程画布；字体由当前系统解析。', '文字与图形可分别编辑；母版/版式装饰在本演示表面的共享层修改，占位符正文只属于当前页。', '备注和文档属性不进入课程；未支持的复杂对象可在源软件另存图片后补入。'] }
+  return { slides, sounds, groupPaths, textLinks, shared: [...shared].map(([key, items]) => ({ key, items })), assets: assets.filter(asset => usedAssets.has(asset.meta.id)), issues, notes: ['按原比例居中适配课程画布；字体由当前系统解析。', '文字与图形可分别编辑；母版/版式装饰在本演示表面的共享层修改，占位符正文只属于当前页。', '备注和文档属性不进入课程；未支持的复杂对象可在源软件另存图片后补入。'] }
 }
 
 function parsePptxLine(
@@ -429,9 +497,9 @@ function parsePptxLine(
 }
 
 function relatedPart(pkg: PptxPackage, path: string, kind: string): string | undefined { return pkg.relationships(path).find(r => !r.external && r.type.endsWith(`/${kind}`))?.target }
-function inheritedBackground(pkg: PptxPackage, path: string): Element | undefined {
+function inheritedBackground(pkg: PptxPackage, path: string): { bg: Element; part: string } | undefined {
   const layout = relatedPart(pkg, path, 'slideLayout'), master = layout && relatedPart(pkg, layout, 'slideMaster')
-  for (const part of [path, layout, master]) { if (part) { const bg = xmlFirst(pkg.xml(part), 'bg'); if (bg) return bg } }
+  for (const part of [path, layout, master]) { if (part) { const bg = xmlFirst(pkg.xml(part), 'bg'); if (bg) return { bg, part } } }
   return undefined
 }
 function themeDocument(pkg: PptxPackage, path: string): Document | undefined {

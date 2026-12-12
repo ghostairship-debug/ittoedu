@@ -253,7 +253,7 @@ it('displays creation menu items in correct order and wording in toolbar and con
   fireEvent.contextMenu(itemBtn)
   const contextMenu = screen.getByRole('menu', { name: '文件菜单' })
   const contextButtons = within(contextMenu).getAllByRole('menuitem').map(b => b.getAttribute('aria-label'))
-  expect(contextButtons.slice(0, 4)).toEqual(['新建文件夹', '新建 MD 文档', '新建 TXT 文档', '新建 果铃工程'])
+  expect(contextButtons.slice(0, 5)).toEqual(['使用系统默认应用打开', ...toolbarButtons])
 })
 
 it('prefills default names, numbers collisions with (2) and selects only the main stem on focus', async () => {

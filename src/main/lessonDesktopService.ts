@@ -10,6 +10,7 @@ import { lessonDesktopRequestSchema, type LessonDesktopResult } from '../shared/
 import { LessonWorkspaceService } from './lessonWorkspace'
 import { LessonProjectRegistry } from './lessonProjects'
 import { openSelectedProjectFile } from './fileDialogs'
+import { createBlankOfficeFile } from './workbench/office/createBlankOfficeFile'
 
 let workspaces: LessonWorkspaceService | undefined
 let projects: LessonProjectRegistry | undefined
@@ -56,6 +57,7 @@ export async function operateLessonDesktop(window: BrowserWindow, request: unkno
         return { opened: false, openError: code === 'ENOENT' ? '文件不存在，可能已被移动或删除' : error instanceof Error ? error.message : '系统应用未能打开该文件' }
       }
     }
+    case 'create-office': return createBlankOfficeFile(window, input)
     case 'list-projects': return { projects: await projects.list(input.directory) }
     case 'create-project': return { project: await projects.designate(input.directory, input.name, input.path) }
     case 'remove-project': return { projects: await projects.remove(input.directory, input.path) }

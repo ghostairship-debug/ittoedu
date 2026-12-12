@@ -123,12 +123,17 @@ function box(instance: ComponentInstance) {
 /** Target-format allocation only. CSS stays owned by the existing native Flow layout. */
 export function componentReadingLayout(projection: ComponentReadingProjection, width: number): ReadingLayout {
   const widths = new Map<string, number>(), groups = new Map<string, ReadingLayoutGroup>(), scales = new Map<string, number>()
-  const children = (id: string) => projection.blocks.filter(block => block.parentId === id && !block.floatingPlacement)
+  const byParent = new Map<string, ComponentReadingBlock[]>()
+  for (const block of projection.blocks) if (block.parentId && !block.floatingPlacement) {
+    const children = byParent.get(block.parentId) ?? []
+    children.push(block)
+    byParent.set(block.parentId, children)
+  }
   const visit = (block: ComponentReadingBlock, available: number, scale = 1) => {
     if (block.floatingPlacement && block.instance.frame) available = block.instance.frame.width
     widths.set(block.instance.id, available)
     scales.set(block.instance.id, scale)
-    const items = children(block.instance.id)
+    const items = byParent.get(block.instance.id) ?? []
     if (block.kind !== 'layout') { items.forEach(child => visit(child, available, scale)); return }
     const inset = box(block.instance)
     available = Math.max(1, available - (inset.left + inset.right + inset.border * 2) * scale)
@@ -157,7 +162,7 @@ export function componentReadingLayout(projection: ComponentReadingProjection, w
       const bottom = Math.max(block.instance.frame?.height ?? 0, ...rects.map(box => box.y + box.height))
       const fittedScale = scale * Math.min(1, (available / scale) / (right - left))
       const nativeScaledText = (item: ComponentReadingBlock): boolean => item.kind === 'layout'
-        ? children(item.instance.id).every(nativeScaledText) : ['text', 'formula', 'document-block'].includes(item.kind)
+        ? (byParent.get(item.instance.id) ?? []).every(nativeScaledText) : ['text', 'formula', 'document-block'].includes(item.kind)
       if (rects.some(rect => Math.abs(fittedScale * rect.scale - 1) > 1e-9 && !nativeScaledText(items.find(item => item.instance.id === rect.id)!))) {
         unavailable('自由组缩放的图表、表格或图形需要整体实际图面保留专业字体和局部合成。'); return
       }

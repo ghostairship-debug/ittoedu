@@ -67,6 +67,68 @@ async function ready() {
 }
 
 describe('PPT host draft, clipboard and focus boundaries', () => {
+  it('converts the flushed draft and reopens slide design, timings, object animations, jump and presenter notes', async () => {
+    // jsdom supplies Node's TextEncoder but its own Uint8Array constructor.
+    // The SDK validates serialized relationship parts with instanceof Uint8Array.
+    if (!(new TextEncoder().encode('') instanceof Uint8Array)) {
+      vi.stubGlobal('TextEncoder', class extends TextEncoder {
+        override encode(input?: string) { return Uint8Array.from(super.encode(input)) }
+      })
+    }
+    const callbacks = props(), onImportToCourse = vi.fn(async () => {})
+    render(<PptxFileEditor {...callbacks} onImportToCourse={onImportToCourse} />)
+    const editor = await ready()
+    fireEvent.click(screen.getByRole('button', { name: '新增幻灯片' }))
+    const [first, second] = editor.doc.slideOrder
+    fireEvent.click(screen.getByRole('button', { name: '幻灯片 1' }))
+    const id = editor.doc.slides[first].children[0]
+    act(() => editor.select({ kind: 'elements', ids: [id], enteredGroup: null }))
+    fireEvent.click(screen.getByRole('button', { name: '版式、背景和演讲者备注' }))
+    fireEvent.change(screen.getByLabelText('演讲者备注'), { target: { value: '开场\n请回答这个问题' } })
+    fireEvent.change(screen.getByLabelText('当前页背景色'), { target: { value: '#f6ead3' } })
+    fireEvent.change(screen.getByLabelText('点击对象跳转到幻灯片'), { target: { value: second } })
+    fireEvent.click(screen.getByRole('button', { name: '切换和动画' }))
+    fireEvent.change(screen.getByLabelText('幻灯片切换效果'), { target: { value: 'fade' } })
+    fireEvent.change(screen.getByLabelText('切换时长'), { target: { value: '1500' } })
+    fireEvent.click(screen.getByRole('button', { name: '将此切换应用到全部幻灯片' }))
+    fireEvent.change(screen.getByLabelText('为选中对象添加动画'), { target: { value: 'entrance:fade' } })
+    fireEvent.change(screen.getByLabelText('为选中对象添加动画'), { target: { value: 'emphasis:spin' } })
+    fireEvent.change(screen.getByLabelText('动画延迟 2'), { target: { value: '250' } })
+    fireEvent.change(screen.getByLabelText('动画触发 2'), { target: { value: 'afterPrev' } })
+    fireEvent.click(screen.getByRole('button', { name: '转为 Slides' }))
+    await waitFor(() => expect(onImportToCourse).toHaveBeenCalledOnce())
+    expect(callbacks.onCommit).toHaveBeenCalledOnce()
+    expect(callbacks.onCommit.mock.invocationCallOrder[0]).toBeLessThan(onImportToCourse.mock.invocationCallOrder[0])
+    const { openEditor } = await import('@web-ppt/editor')
+    const { querySlideNotes, querySlideTransition, querySlideAnimations, querySlideBackground, queryElementLink } = await import('@web-ppt/edit-core')
+    const reopened = await openEditor(callbacks.onCommit.mock.calls[0][1])
+    try {
+      const doc = reopened.editor.doc
+      const [one, two] = doc.slideOrder
+      expect(querySlideNotes(doc, [one]).value).toBe('开场\n请回答这个问题')
+      expect(querySlideBackground(doc, [one]).value).toMatchObject({ type: 'solid', color: 'rgb(246,234,211)' })
+      expect(queryElementLink(doc, [doc.slides[one].children[0]]).value).toEqual({ kind: 'slide', slideId: two })
+      expect(querySlideTransition(doc, [one, two])).toMatchObject({ mixed: false, value: { type: 'fade', durationMs: 1500 } })
+      expect(querySlideAnimations(doc, [one]).value).toMatchObject([
+        { kind: 'entrance', effect: 'fade', trigger: 'click' },
+        { kind: 'emphasis', effect: 'spin', trigger: 'afterPrev', delayMs: 250 },
+      ])
+    } finally { reopened.dispose() }
+  })
+
+  it('stops conversion when the shared draft rejects a pending change', async () => {
+    const callbacks = props(), onImportToCourse = vi.fn()
+    callbacks.onCommit.mockRejectedValueOnce(new Error('草稿已变化'))
+    render(<PptxFileEditor {...callbacks} onImportToCourse={onImportToCourse} />)
+    await ready()
+    fireEvent.click(screen.getByRole('button', { name: '版式、背景和演讲者备注' }))
+    fireEvent.click(screen.getByLabelText('放映时隐藏此页'))
+    fireEvent.click(screen.getByRole('button', { name: '转为 Slides' }))
+    expect(await screen.findByText('草稿已变化')).toBeVisible()
+    expect(onImportToCourse).not.toHaveBeenCalled()
+    expect(opened[0].editor.isDirty()).toBe(true)
+  })
+
   it('keeps the same quick-tool input focused during successive table size and cell-format commands', async () => {
     const callbacks = props(), ref = createRef<OfficeEditorHandle>(); render(<PptxFileEditor ref={ref} {...callbacks} />)
     const editor = await ready(), slideId = editor.doc.slideOrder[0]

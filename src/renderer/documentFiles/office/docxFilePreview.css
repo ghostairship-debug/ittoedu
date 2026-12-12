@@ -58,12 +58,12 @@
   width: min(100%, 960px);
   min-height: 120px;
   margin: 0 auto;
-  background: #fff;
+  background: var(--panel-bg);
   box-shadow: 0 2px 12px #0000001a;
 }
 .docx-file-preview__paper canvas { display: block; width: 100%; height: auto; }
 .docx-file-preview__paper[data-ready="false"] canvas { visibility: hidden; }
-.docx-file-preview__paper [role="alert"] { padding: 12px; color: #a42b2b; }
+.docx-file-preview__paper [role="alert"] { padding: 12px; color: var(--danger); }
 .docx-file-preview__footer { padding: 4px 16px; border-top: 1px solid var(--border-color, #e4e5e9); }
 @media (max-width: 620px) {
   .docx-file-preview__toolbar { align-items: flex-start; flex-direction: column; }

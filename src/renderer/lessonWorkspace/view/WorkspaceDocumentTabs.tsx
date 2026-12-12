@@ -1,12 +1,16 @@
 import { useLayoutEffect, useRef, useState } from 'react'
-import { X } from 'lucide-react'
+import { FileCode2, FileText, Images, Layers, Plus, Presentation, Search, Table2, X } from 'lucide-react'
+import { useDismissableDetails } from '../../ui/useDismissableDetails'
 import type { LessonWorkspaceViewProps } from './lessonWorkspaceViewTypes'
 import type { WorkbenchLayoutController } from './useWorkbenchLayoutPrefs'
 import type { LessonFileTab } from '../controller/useDocumentTabsController'
 import { useContextMenu } from '../../editing/commands/CommandMenu'
 import { documentTabCommands } from './documentTabCommands'
+import { OfficeCreateButtons } from './OfficeCreateMenu'
 export function WorkspaceDocumentTabs({ props, layout, hidden = false }: { props: LessonWorkspaceViewProps; layout: WorkbenchLayoutController; hidden?: boolean }) {
  const { state, actions, tabs } = props;
+ const newTabMenu = useRef<HTMLDetailsElement>(null)
+ useDismissableDetails(newTabMenu)
  const tabList = useRef<HTMLDivElement>(null);
  useLayoutEffect(() => {
   const list = tabList.current, active = list?.querySelector<HTMLElement>('[aria-selected="true"]');
@@ -84,6 +88,7 @@ export function WorkspaceDocumentTabs({ props, layout, hidden = false }: { props
 
  return (
       <div className="workspace-document-tabs" hidden={hidden}>
+      {!state.lesson && !tabs.tabs.length && <span className="workspace-home-label"><Layers size={15} aria-hidden="true" />工作台</span>}
       <div ref={tabList} role="tablist" aria-label="打开的文件">
         {state.lesson && (
           <button
@@ -111,7 +116,10 @@ export function WorkspaceDocumentTabs({ props, layout, hidden = false }: { props
           />
         ))}
       </div>
-        <details
+        {tabs.tabs.length > 1 && <TabSearch
+          files={tabs.tabs} labels={tabLabels} active={tabs.activeTab}
+          select={id => { tabs.setActiveTab(id); revealContent() }} />}
+        <details ref={newTabMenu}
           className="lesson-new-tab lesson-workspace-more"
           open={newTabMenuOpen}
           onToggle={(event) =>
@@ -121,7 +129,7 @@ export function WorkspaceDocumentTabs({ props, layout, hidden = false }: { props
           }
         >
           <summary aria-label="新建标签页" title="新建文档或 果铃工程">
-            ＋
+            <Plus size={17} aria-hidden="true" />
           </summary>
           {newTabMenuOpen && (
             <div
@@ -162,6 +170,15 @@ export function WorkspaceDocumentTabs({ props, layout, hidden = false }: { props
             >
               新建 果铃工程
             </button>
+            <OfficeCreateButtons busy={state.busy} onCreate={format => {
+              setNewTabMenuOpen(false)
+              void actions.run(async () => {
+                if (await actions.createOffice(format, newDocName.trim() || undefined)) {
+                  revealContent()
+                  setNewDocName('')
+                }
+              })
+            }} />
           </div>
         </details>
         {tabMenu.element}
@@ -197,6 +214,7 @@ function TabButton({
         aria-selected={active}
         onClick={onSelect}
       >
+        <TabIcon tab={tab} />
         <span>{label}</span>
         {tab.dirty && <i aria-label="未保存" title="未保存" />}
       </button>
@@ -241,3 +259,64 @@ function distinguishTabNames(tabs: readonly LessonFileTab[]): string[] {
   return labels
 }
 
+
+function TabIcon({ tab }: { tab: LessonFileTab }) {
+  const Icon = tab.kind === 'presentation' ? Presentation
+    : tab.kind === 'spreadsheet' ? Table2
+    : tab.kind === 'course' ? Layers
+    : tab.kind === 'media' ? Images
+    : /\.html?$/i.test(tab.name) ? FileCode2 : FileText
+  return <Icon size={15} aria-hidden="true" className="workspace-tab-icon" data-format={tab.kind} />
+}
+
+function TabSearch({ files, labels, active, select }: {
+  files: readonly LessonFileTab[]
+  labels: readonly string[]
+  active: string | null
+  select(id: string): void
+}) {
+  const ref = useRef<HTMLDetailsElement>(null)
+  const input = useRef<HTMLInputElement>(null)
+  const [query, setQuery] = useState('')
+  useDismissableDetails(ref)
+  const search = query.trim().toLocaleLowerCase()
+  const results = files.map((tab, index) => ({ tab, label: labels[index]! }))
+    .filter(({ tab, label }) => !search || [label, tab.path].some(part => part.toLocaleLowerCase().includes(search)))
+  const activate = (id: string) => {
+    if (ref.current) ref.current.open = false
+    select(id)
+    ref.current?.querySelector('summary')?.focus()
+  }
+  return <details ref={ref} className="workspace-tab-search lesson-workspace-more"
+    onToggle={event => {
+      if (event.currentTarget.open) input.current?.focus()
+      else setQuery('')
+    }}
+    onKeyDown={event => {
+      if (event.nativeEvent.isComposing) return
+      if (event.key === 'Escape') ref.current?.querySelector('summary')?.focus()
+      if (!event.currentTarget.open || (event.key !== 'ArrowDown' && event.key !== 'ArrowUp')) return
+      const controls = [...event.currentTarget.querySelectorAll<HTMLElement>('input,button')]
+      const index = controls.indexOf(event.target as HTMLElement)
+      event.preventDefault()
+      const next = index + (event.key === 'ArrowDown' ? 1 : -1)
+      controls[(next + controls.length) % controls.length]?.focus()
+    }}>
+    <summary aria-label="查找打开的标签页" title="查找打开的标签页"><Search size={15} aria-hidden="true" /></summary>
+    <div className="workspace-tab-search__panel">
+      <input ref={input} type="search" aria-label="按文件名或路径查找" placeholder="搜索文件名或路径"
+        autoComplete="off" value={query} onChange={event => setQuery(event.target.value)}
+        onKeyDown={event => {
+          if (event.nativeEvent.isComposing || event.key !== 'Enter' || !results[0]) return
+          event.preventDefault()
+          activate(results[0].tab.id)
+        }} />
+      {!results.length && <p role="status">没有匹配的标签页</p>}
+      {results.map(({ tab, label }) => <button key={tab.id} type="button"
+        title={tab.path || label} aria-current={active === tab.id ? 'page' : undefined}
+        onClick={() => activate(tab.id)}>
+        <TabIcon tab={tab} /><span>{label}</span>{tab.dirty && <i aria-label="未保存" />}
+      </button>)}
+    </div>
+  </details>
+}

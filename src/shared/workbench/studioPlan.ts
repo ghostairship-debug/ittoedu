@@ -1,0 +1,104 @@
+import { z } from 'zod'
+import type { WorkflowDefinition, WorkflowNode } from './workflow'
+
+export const studioKinds = ['worker', 'search', 'webpage', 'files', 'image', 'html', 'docx', 'xlsx', 'pptx'] as const
+const nodeId = z.string().regex(/^n[\w-]{1,64}$/)
+export const studioNodeSchema = z.object({
+  id: nodeId, label: z.string().max(100), task: z.string().max(16000),
+  kind: z.enum(studioKinds), needs: z.array(nodeId).max(100),
+}).strict()
+export const studioPlanSchema = z.object({
+  name: z.string().max(120), brief: z.string().max(16000),
+  nodes: z.array(studioNodeSchema).min(1).max(100),
+}).strict()
+export type StudioPlan = z.infer<typeof studioPlanSchema>
+export type StudioNode = z.infer<typeof studioNodeSchema>
+export type StudioKind = StudioNode['kind']
+export const studioLabels: Record<StudioKind, string> = {
+  worker: '分析与写作', search: '网页检索', webpage: '读取网址', files: '查找文件', image: '图片创作',
+  html: '交互网页', docx: 'Word 文档', xlsx: 'Excel 表格', pptx: '演示文稿',
+}
+
+export const isStudioSource = (kind: StudioKind) => kind === 'files' || kind === 'search' || kind === 'webpage'
+
+export function studioLevels(nodes: StudioNode[]): Map<string, number> {
+  const pending = new Map(nodes.map(node => [node.id, node]))
+  const levels = new Map<string, number>()
+  if (pending.size !== nodes.length) throw new Error('节点标识重复')
+  for (const node of nodes) {
+    if (new Set(node.needs).size !== node.needs.length || node.needs.some(id => !pending.has(id))) throw new Error('存在重复或失效的连线')
+    if (node.kind === 'image' && node.needs.some(id => pending.get(id)?.kind !== 'image'))
+      throw new Error('图片节点只能连接上游图片作为参考图')
+    if (node.kind !== 'image' && node.needs.some(id => pending.get(id)?.kind === 'image'))
+      throw new Error('图片结果目前只能连接到图片创作节点，请将成品另存后作为附件引用')
+    if (node.needs.length && isStudioSource(node.kind)) throw new Error('检索节点必须是起点')
+  }
+  while (pending.size) {
+    const before = pending.size
+    for (const node of pending.values()) {
+      if (!node.needs.every(id => levels.has(id))) continue
+      levels.set(node.id, Math.max(0, ...node.needs.map(id => levels.get(id)! + 1)))
+      pending.delete(node.id)
+    }
+    if (before === pending.size) throw new Error('这条连线会形成循环，请调整上下游关系')
+  }
+  return levels
+}
+
+/** No tool names, grants, output paths, executors or reference handles cross from a saved canvas. */
+export function compileStudioPlan(value: StudioPlan): WorkflowDefinition {
+  const plan = studioPlanSchema.parse(value)
+  studioLevels(plan.nodes)
+  if (!plan.name.trim()) throw new Error('请为流程命名')
+  const nodes = plan.nodes.map((node, index): WorkflowNode => {
+    const task = node.task.trim(), label = node.label.trim()
+    if (!task || !label) throw new Error('请补全第 ' + (index + 1) + ' 个节点的名称和内容')
+    const common = { id: node.id, label, needs: node.needs }
+    if (node.kind === 'webpage') {
+      // The existing web.open service rechecks public destinations and redirects before each request.
+      if (!/^https?:\/\//i.test(task) || /\s/.test(task) || !URL.canParse(task))
+        throw new Error('第 ' + (index + 1) + ' 个节点需要完整的 HTTP 或 HTTPS 网址')
+      const url = new URL(task)
+      if (url.username || url.password) throw new Error('网址不能包含账号或密码')
+      return { ...common, kind: 'tool', call: { name: 'web.open', input: { url: url.href } } }
+    }
+    if (node.kind === 'search' || node.kind === 'files') return {
+      ...common, kind: 'tool', call: { name: node.kind === 'search' ? 'web.search' : 'file.search', input: { query: task } },
+    }
+    if (node.kind === 'image') {
+      const prompt = [plan.brief.trim(), task].filter(Boolean).join('\n')
+      const references = node.needs.map(id => ({ $ref: { node: id, path: ['data', 'snapshot', 'resources', '0', 'source'] } }))
+      return { ...common, kind: 'tool', call: references.length
+        ? { name: 'image.edit', input: { prompt, references } }
+        : { name: 'image.generate', input: { prompt } } }
+    }
+    const output = node.kind === 'worker' ? undefined : node.id + '.' + node.kind
+    return { ...common, kind: 'worker', task: output ? task + '\n请生成并验证候选文件 ' + output : task,
+      ...(plan.brief.trim() ? { shared: plan.brief.trim() } : {}),
+      capabilityProfile: ['docx', 'xlsx', 'pptx'].includes(node.kind) ? 'office' : 'general',
+      delegation: output ? { outputs: [output] } : { delivery: 'text' } }
+  })
+  return { schemaVersion: 2, name: plan.name.trim(), nodes }
+}
+
+const summaryEnd = '按此工作流执行，汇总实际结果，列出来源和可用成果。'
+export const isStudioInstruction = (value: string) => value.startsWith('/workflow ') && value.endsWith('\n\n' + summaryEnd)
+
+/** Visible history and the exact definition are submitted and recovered as one immutable pair. */
+export function studioInstruction(plan: StudioPlan): string {
+  const order = new Map(plan.nodes.map((node, i) => [node.id, i + 1]))
+  return ['/workflow ' + plan.name.trim(), plan.brief.trim(), ...plan.nodes.map((node, i) =>
+    (i + 1) + '. ' + node.label.trim() + '（' + studioLabels[node.kind] +
+      (node.needs.length ? '，依赖 ' + node.needs.map(id => order.get(id)).join('、') : '') + '）\n' + node.task.trim()),
+  summaryEnd].filter(Boolean).join('\n\n')
+}
+
+export function freezeStudioPlan(plan: StudioPlan, text: string, mode?: string): WorkflowDefinition {
+  if (mode === 'adjust' || text !== studioInstruction(plan)) throw new Error('画布内容与提交不一致，请从画布重新运行')
+  return compileStudioPlan(plan)
+}
+
+/** The host requires write authority for image tools and all delegated workers. */
+export function studioRequiresWrite(plan: StudioPlan): boolean {
+  return plan.nodes.some(node => !isStudioSource(node.kind))
+}

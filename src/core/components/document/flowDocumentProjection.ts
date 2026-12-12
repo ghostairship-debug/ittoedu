@@ -253,6 +253,14 @@ export function flowDocumentEdits(project: CourseProjectV10, surfaceId: string, 
   for(const definition of [TEXT_DEFINITION,DOCUMENT_BLOCK_DEFINITION,FORMULA_DEFINITION,IMAGE_DEFINITION,VIDEO_DEFINITION,AUDIO_DEFINITION,CHART_DEFINITION,TABLE_DEFINITION]) {
     if([...desired.values()].some(instance=>instance.definitionId===definition.id) && !project.definitions[definition.id])edits.push({type:'definition.set',definition})
   }
+  // An empty surface has no prior order, relationship migrations or floating roots
+  // to reconcile. Keep imported blocks and nested sections in a single native insert.
+  if (!surface.childIds.length && parsed.length && !flowSurface(readingBaseline, surfaceId).childIds.length
+    && [...desired.keys()].every(id => !Object.hasOwn(project.instances, id))) {
+    edits.push({ type: 'instance.insert', container: { kind: 'surface', surfaceId }, index: 0,
+      instances: [...desired.values()], rootIds: parsed.map(block => block.id) })
+    return prepareComponentTextRelationships(project, edits, options)
+  }
   const oldBody = flowBodyIds(project, surfaceId)
   const roots = parsed.map(block => block.id), rootSet = new Set(roots), oldRootSet = new Set(flowBodyIds(readingBaseline,surfaceId))
   const rootOrder: string[] = []

@@ -1,4 +1,5 @@
 import { pptxReject, xmlAll, xmlChildren, xmlFirst, type PptxPackage } from './pptxPackage'
+import type { PptxGroupDraft } from '../../shared/workbench/pptxImport'
 import { expandPptxDiagram } from './pptxDiagramImport'
 
 const child = (node: Element | undefined, name: string) => node && xmlChildren(node).find(n => n.localName === name)
@@ -26,7 +27,7 @@ function merge(base: Element | undefined, local: Element | undefined): Element |
   return result
 }
 
-export interface PptxSourceObject { object: Element; path: string; sharedKey?: string; children?: PptxSourceObject[]; atomicGroup?: string }
+export interface PptxSourceObject { groupPath?: PptxGroupDraft[]; object: Element; path: string; sharedKey?: string; children?: PptxSourceObject[]; atomicGroup?: string }
 export function pptxPageObjects(pkg: PptxPackage, path: string, onObjectError?: (error: unknown) => void): PptxSourceObject[] {
   const slide = pkg.xml(path)
   const layoutPath = relatedPptxPart(pkg, path, 'slideLayout')
@@ -161,9 +162,22 @@ export function pptxPageObjects(pkg: PptxPackage, path: string, onObjectError?: 
 export function expandPptxGroup(source: PptxSourceObject): PptxSourceObject[] {
   if (source.object.localName !== 'grpSp') return [source]
   const transform = child(child(source.object, 'grpSpPr'), 'xfrm')
-  const read = (name: string, attr: string) => Number(child(transform, name)?.getAttribute(attr))
+  const read = (name: string, attr: string) => Number(child(transform, name)?.getAttribute(attr) ?? NaN)
   const sx = read('ext', 'cx') / read('chExt', 'cx'), sy = read('ext', 'cy') / read('chExt', 'cy')
-  if (![sx, sy].every(n => Number.isFinite(n) && n > 0) || Number(transform?.getAttribute('rot')) || ['flipH', 'flipV'].some(k => ['1', 'true'].includes(transform?.getAttribute(k) ?? ''))) pptxReject('分组变换', '此旋转或翻转分组暂未支持，可在源软件取消组合后重试')
+  const identity = child(child(source.object, 'nvGrpSpPr'), 'cNvPr')
+  const group: PptxGroupDraft = {
+    id: crypto.randomUUID(), name: identity?.getAttribute('name') || '组合',
+    x: read('off', 'x'), y: read('off', 'y'), width: read('ext', 'cx'), height: read('ext', 'cy'),
+    rotation: Number(transform?.getAttribute('rot') ?? 0) / 60000,
+    flipX: ['1', 'true'].includes(transform?.getAttribute('flipH') ?? ''),
+    flipY: ['1', 'true'].includes(transform?.getAttribute('flipV') ?? ''),
+    visible: !['1', 'true'].includes(identity?.getAttribute('hidden') ?? ''),
+  }
+  if (![sx, sy, group.width, group.height].every(n => Number.isFinite(n) && n > 0)
+    || ![group.x, group.y, group.rotation, read('chOff', 'x'), read('chOff', 'y')].every(Number.isFinite))
+    pptxReject('分组变换', '分组坐标无效或尺寸为零')
+  const x = (value: number) => group.x + (value - read('chOff', 'x')) * sx
+  const y = (value: number) => group.y + (value - read('chOff', 'y')) * sy
   const output: PptxSourceObject[] = []
   const children = source.children ?? xmlChildren(source.object).filter(element => !['nvGrpSpPr', 'grpSpPr', 'extLst'].includes(element.localName)).map(object => ({ ...source, object, children: undefined }))
   for (const [index, element] of children.entries()) {
@@ -171,13 +185,17 @@ export function expandPptxGroup(source: PptxSourceObject): PptxSourceObject[] {
       const object = entry.object.cloneNode(true) as Element, xfrm = xmlFirst(object, 'xfrm')
       const off = xfrm && child(xfrm, 'off'), ext = xfrm && child(xfrm, 'ext')
       if (!off || !ext) pptxReject('分组几何', '分组内对象缺少位置')
-      off.setAttribute('x', String(read('off', 'x') + (Number(off.getAttribute('x')) - read('chOff', 'x')) * sx))
-      off.setAttribute('y', String(read('off', 'y') + (Number(off.getAttribute('y')) - read('chOff', 'y')) * sy))
+      off.setAttribute('x', String(x(Number(off.getAttribute('x')))))
+      off.setAttribute('y', String(y(Number(off.getAttribute('y')))))
       ext.setAttribute('cx', String(Number(ext.getAttribute('cx')) * sx)); ext.setAttribute('cy', String(Number(ext.getAttribute('cy')) * sy))
       // chExt describes child coordinate units, not typography units. Effective
       // font sizes (hundredths of a point) and stroke widths (EMU) stay absolute;
       // the importer applies the page-to-canvas scale once to both.
-      output.push({ ...entry, object })
+      // Keep rotations and reflections on their groups. The page-space leaf
+      // remains available for the import preview and the legacy analyzers.
+      const nested = (entry.groupPath ?? []).map(inner => ({ ...inner, x: x(inner.x), y: y(inner.y),
+        width: inner.width * sx, height: inner.height * sy }))
+      output.push({ ...entry, object, groupPath: [group, ...nested] })
     }
   }
   return output

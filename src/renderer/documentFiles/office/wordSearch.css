@@ -1,0 +1,15 @@
+.office-word-prosemirror .office-word-search-hit {
+  background-color: #ffe68c;
+  color: #2c2415;
+  border-radius: 2px;
+}
+.office-word-prosemirror .office-word-search-hit::selection {
+  background: var(--accent, #2369bd);
+  color: var(--on-accent, white);
+}
+.office-word-page-navigation .office-word-count {
+  margin-inline-start: auto;
+  white-space: nowrap;
+  color: var(--text-secondary, #53657a);
+  font-variant-numeric: tabular-nums;
+}

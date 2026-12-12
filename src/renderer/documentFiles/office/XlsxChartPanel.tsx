@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { useMemo, type ReactNode } from 'react'
 import { buildNativeChartSvg } from '../../../shared/nativeChartSvg'
 import type { XlsxChartInspection } from '../../../shared/workbench/xlsxCharts'
 import './xlsxChartPanel.css'
@@ -30,11 +30,12 @@ function Chart({ chart }: { chart: XlsxChartInspection }) {
   </article>
 }
 
-export function XlsxChartPanel({ sheetName, charts, pendingInput, onClose }: { sheetName: string; charts: XlsxChartInspection[]; pendingInput: boolean; onClose(): void }) {
+export function XlsxChartPanel({ sheetName, charts, pendingInput, onClose, children }: { children?: ReactNode; sheetName: string; charts: XlsxChartInspection[]; pendingInput: boolean; onClose(): void }) {
   return <aside className="office-xlsx-charts" aria-label={`${sheetName} 工作表图表`}>
     <header className="office-xlsx-charts__header"><h2>工作表图表 <span>{charts.length}</span></h2><button type="button" aria-label="关闭工作表图表" onClick={onClose}>关闭</button></header>
     <p className="office-xlsx-charts__hint">显示当前已确认的数据，修改源单元格后按 Enter 更新。使用统一图表布局；原件位置、尺寸与高级样式保持不变。</p>
     {pendingInput && <p className="office-xlsx-chart__notice" role="status">有尚未确认的输入，图表仍显示已确认的数据。</p>}
+    {children}
     {charts.length ? charts.map(chart => <Chart key={chart.id} chart={chart} />) : <p className="office-xlsx-charts__empty">当前工作表没有可读取的原生图表。</p>}
   </aside>
 }

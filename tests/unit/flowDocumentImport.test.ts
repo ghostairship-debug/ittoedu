@@ -11,7 +11,7 @@ import { importFlowDocument } from '../../src/main/workbench/office/flowDocument
 import { planFlowImport } from '../../src/renderer/project/flowImportTransaction'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
-import { captureComponentOperation } from '../../src/core/drivers/courseV10Operations'
+import { applyComponentOperation, captureComponentOperation } from '../../src/core/drivers/courseV10Operations'
 import { projectFlowDocument } from '../../src/core/components/document/flowDocumentProjection'
 import { componentPropertiesEdits, componentPropertiesView } from '../../src/renderer/ui/properties/componentProperties'
 import { TEXT_DEFINITION } from '../../src/components/text/adapters'
@@ -20,7 +20,7 @@ import { createTextComponentData } from '../../src/components/text/data'
 const roots: string[] = []
 afterEach(async () => { for (const root of roots.splice(0)) {
   if (!path.resolve(root).startsWith(path.resolve(os.tmpdir()) + path.sep)) throw new Error('Unexpected fixture directory')
-  await fs.rm(root, { recursive: true, force: true })
+  await fs.rm(root, { recursive: true, force: true, maxRetries: 3 })
 } })
 it('imports Word styles, headings, links, picture, list and merged table into native Flow; saves and reopens without the source directory', async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'flow-import-')); roots.push(root)
@@ -81,4 +81,17 @@ it('steps each actual text size rather than overwriting all runs from the appear
   const instance = { id: 'text', definitionId: TEXT_DEFINITION.id, data: JSON.parse(JSON.stringify(data)) }
   const edits = componentPropertiesEdits(instance, TEXT_DEFINITION, { fontSizeStep: 1 })
   expect(edits).toMatchObject([{ path: ['appearance', 'fontSize'], value: 20 }, { path: ['content', 'inlines', '0', 'style', 'fontSize'], value: 32 }, { path: ['content', 'inlines', '1', 'style', 'fontSize'], value: 44 }])
+})
+it('inserts a whole new Flow in one operation while keeping section children out of the root order', async () => {
+  const project = createBlankCourseProjectV10('批量')
+  const imported = await importFlowDocument('批量.txt', strToU8(Array.from({ length: 128 }, (_, i) => '正文' + i).join('\n')))
+  const nested = imported.blocks.splice(0, 4)
+  const sectionId = randomUUID()
+  imported.blocks.unshift({ id: sectionId, type: 'section', title: { inlines: [{ type: 'text', text: '开头' }] }, collapsedByDefault: false, blocks: nested })
+  const { edits, surfaceId } = planFlowImport(project, imported)
+  expect(edits.filter(edit => edit.type === 'instance.insert')).toHaveLength(1)
+  const updated = applyComponentOperation(project, captureComponentOperation(project, edits))
+  expect(updated.instances[surfaceId].childIds).toEqual(imported.blocks.map(block => block.id))
+  expect(updated.instances[sectionId].childIds).toEqual(nested.map(block => block.id))
+  expect(projectFlowDocument(updated, surfaceId).content.blocks).toMatchObject(imported.blocks)
 })

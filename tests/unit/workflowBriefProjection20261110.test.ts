@@ -14,6 +14,23 @@ const record = (runId: string, instruction: string): ExecutionRunRecord => ({ sc
   input: input(instruction), status: 'completed', createdAt: 1, updatedAt: 2, messages: [], initialMessageCount: 0, requests: [], tools: [] })
 
 describe('isolated dependency projection', () => {
+  it('also limits explicit search selectors to evidence without altering the parent receipt', () => {
+    const parent = record('parent', 'PRIVATE_PARENT')
+    const worker: Extract<WorkflowNode, { kind: 'worker' }> = { id: 'join', kind: 'worker', task: 'Read search results',
+      needs: ['search'], inputs: { $ref: { node: 'search' } } }
+    parent.workflow = createWorkflow({ schemaVersion: 2, name: 'Research', nodes: [
+      { id: 'search', kind: 'tool', call: { name: 'web.search', input: { query: 'sample' } } }, worker,
+    ] })
+    const data = { status: 'results', query: 'sample', searchedAt: '2026-01-01', results: [] }
+    const output = { kind: 'read', data: { ...data, execution: { connectionId: 'PRIVATE_CONNECTION' } } }
+    parent.workflow.nodes.search = { status: 'succeeded', output }
+    const sources = new Map([[parent.runId, parent]])
+    expect(isolatedWorkflowHandoff(parent, worker, sources).current.inputs.provided).toEqual({ kind: 'read', data })
+    worker.inputs = { $ref: { node: 'search', path: ['data', 'execution', 'connectionId'] } }
+    expect(() => isolatedWorkflowHandoff(parent, worker, sources)).toThrow('output path unavailable')
+    expect(workflowOutputValue(parent.workflow, 'search', sources)).toEqual(output)
+  })
+
   it.each(['task.note', 'file.read'])('keeps source facts and explicit selectors while only dropping the ambient %s parent goal', name => {
     const parent = record('parent', 'COMPLETE_PARENT_REQUIREMENT')
     const worker: Extract<WorkflowNode, { kind: 'worker' }> = { id: 'worker', kind: 'worker', needs: ['design'], task: 'LOCAL_GOAL',

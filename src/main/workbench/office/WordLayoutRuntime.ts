@@ -71,7 +71,7 @@ export class WordLayoutRuntime {
       // A version probe is bounded; document conversion itself remains cancellable
       // without an arbitrary size or duration ceiling.
       const result = await this.run(executable, ['--headless', '--version'], { signal, timeoutMs: 10_000 })
-      const version = /LibreOffice\s+(\d+(?:\.\d+)+)/i.exec(result.stdout)?.[1]
+      const version = /LibreOffice(?:Dev)?\s+(\d+(?:\.\d+)+)/i.exec(result.stdout)?.[1]
       return result.code === 0 && version ? { executable, version } : undefined
     } catch { signal.throwIfAborted(); return undefined }
   }
@@ -174,7 +174,7 @@ export class WordLayoutRuntime {
 /** Disable macros and linked-content refresh in this preview's fresh profile only.
  * Writer's Update/Link maps directly to sw/inc/linkenum.hxx (NEVER = 0).
  */
-const PREVIEW_PROFILE = `<?xml version="1.0" encoding="UTF-8"?>
+export const PREVIEW_PROFILE = `<?xml version="1.0" encoding="UTF-8"?>
 <oor:items xmlns:oor="http://openoffice.org/2001/registry">
   <item oor:path="/org.openoffice.Office.Common/Security/Scripting">
     <prop oor:name="DisableMacrosExecution" oor:op="fuse"><value>true</value></prop>

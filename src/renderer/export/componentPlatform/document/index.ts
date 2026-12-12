@@ -45,6 +45,17 @@ export async function buildComponentDocx(document: ComponentExportDocument, opti
   const width = page.maxContentWidthPx
   const layout = componentReadingLayout(projection, width)
   const readingBlocks = new Map(projection.blocks.map(block => [block.instance.id, block]))
+  // A plain frame holding one coextensive text box has no visual contribution.
+  // Keep its transformed child as an editable anchor. Composite groups still capture as a unit.
+  const transparentTextFrame = (block: ComponentReadingBlock) => {
+    const group = block.instance
+    if (block.kind !== 'layout' || !block.floatingPlacement || block.parentId || !group.frame || group.childIds?.length !== 1
+      || Object.keys(group.style ?? {}).length || group.flowLayout || group.implementationOverride || block.outputOpacity !== 1) return false
+    const child = readingBlocks.get(group.childIds[0])
+    const frame = child?.instance.frame
+    return child?.kind === 'text' && !child.instance.flowPlacement && frame?.width === group.frame.width
+      && frame.height === group.frame.height && frame.transform.every((value, index) => value === [1, 0, 0, 1, 0, 0][index])
+  }
   const suppressed = new Set<string>()
   let drawingId = 10000
   // A marker is software-owned and checked against authored JSON before substitution.
@@ -94,6 +105,7 @@ export async function buildComponentDocx(document: ComponentExportDocument, opti
   }
   for (const block of projection.blocks) {
     const id = block.instance.id
+    if (transparentTextFrame(block)) continue
     if (block.parentId && suppressed.has(block.parentId)) { suppressed.add(id); continue }
     const width = layout.widths.get(id) ?? page.maxContentWidthPx
     const span = { block, start: `${markerPrefix}start${blockSpans.length}`, end: `${markerPrefix}end${blockSpans.length}` }
@@ -162,7 +174,8 @@ export async function buildComponentDocx(document: ComponentExportDocument, opti
           style: { ...(inline.type === 'text' && inline.code ? {} : { fontFamily: data.appearance.fontFamily }), fontSize: data.appearance.fontSize, color: data.appearance.color, ...inline.style } }))
         if (data.appearance.lineHeight === 'normal') note(block, 'word-normal-line-height', 'Word 使用现有原生文字的标准行距近似 browser normal；字体度量可能不同，HTML 保留原行高。')
         nodes.push({ type: 'paragraph', blockId: id, content: { inlines }, paragraph: { textAlign: data.appearance.align,
-          lineHeight: data.appearance.lineHeight === 'normal' ? 1.22 : data.appearance.lineHeight } }); break
+          lineHeight: data.appearance.lineSpacing !== undefined ? 1.22 + data.appearance.lineSpacing / data.appearance.fontSize
+            : data.appearance.lineHeight === 'normal' ? 1.22 : data.appearance.lineHeight } }); break
       }
       case 'formula': nodes.push({ type: 'formula', blockId: id, latex: block.data.formula.latex, accessibleText: block.data.formula.accessibleText, style: { ...block.data.appearance, ...block.data.formula.style } }); break
       case 'table': {
@@ -274,36 +287,47 @@ export async function buildComponentDocx(document: ComponentExportDocument, opti
   const base = buildFlowDocxPartsFromPlan(plan, baseOptions)
   const files = base.files
   let word = strFromU8(files['word/document.xml']!)
-  for (const cell of tableParagraphs) {
-    const index = word.indexOf(cell.marker)
+  // Every marker was emitted in print order. A forward cursor avoids rescanning and
+  // rebuilding the entire document for every cell, object and paragraph.
+  function markerParagraph(marker: string, cursor: number) {
+    const index = word.indexOf(marker, cursor)
     const start = word.lastIndexOf('<w:p>', index), end = word.indexOf('</w:p>', index)
-    if (index < 0 || start < 0 || end < 0) throw new Error('Word 表格正文装配位置不存在。')
-    cell.xml = word.slice(start, end + 6).replace(`<w:r><w:t>${cell.marker}</w:t></w:r>`, '')
-    word = word.slice(0, start) + word.slice(end + 6)
-  }
-  for (const replacement of patches) {
-    const index = word.indexOf(replacement.marker)
-    const start = word.lastIndexOf('<w:p>', index), end = word.indexOf('</w:p>', index)
-    if (index < 0 || start < 0 || end < 0) throw new Error('Word 专业对象装配位置不存在。')
-    let xml = replacement.xml
-    for (const cell of tableParagraphs) xml = xml.replace(cell.marker, cell.xml!)
-    word = word.slice(0, start) + xml + word.slice(end + 6)
-  }
-  // Boundaries identify serializer output; they never become authored identities.
-  const markerParagraph = (marker: string) => {
-    const index = word.indexOf(marker)
-    const start = word.lastIndexOf('<w:p>', index), end = word.indexOf('</w:p>', index)
-    if (index < 0 || start < 0 || end < 0) throw new Error('Word 正文装配位置不存在。')
+    if (index < 0 || start < cursor || end < 0) throw new Error('Word 正文装配位置不存在。')
     return { start, end: end + 6 }
   }
+  function replaceMarkers<T extends { marker: string }>(entries: T[], project: (entry: T, xml: string) => string) {
+    if (!entries.length) return
+    let cursor = 0
+    const parts: string[] = []
+    for (const entry of entries) {
+      const { start, end } = markerParagraph(entry.marker, cursor)
+      parts.push(word.slice(cursor, start), project(entry, word.slice(start, end)))
+      cursor = end
+    }
+    word = parts.join('') + word.slice(cursor)
+  }
+  replaceMarkers(tableParagraphs, (cell, paragraph) => {
+    cell.xml = paragraph.replace(`<w:r><w:t>${cell.marker}</w:t></w:r>`, '')
+    return ''
+  })
+  const cellMarker = new RegExp(markerPrefix + 'cell([0-9]+)__', 'g')
+  replaceMarkers(patches, replacement => replacement.xml.replace(cellMarker, (_, index) => {
+    const body = tableParagraphs[Number(index)]?.xml
+    if (!body) throw new Error('Word 表格正文装配位置不存在。')
+    return body
+  }))
   let prefix = word, suffix = ''
   if (blockSpans.length) {
-    prefix = word.slice(0, markerParagraph(blockSpans[0]!.start).start)
-    suffix = word.slice(markerParagraph(blockSpans[blockSpans.length - 1]!.end).end)
+    let cursor = 0
+    const styles = strFromU8(files['word/styles.xml']!)
     for (const span of blockSpans) {
-      span.xml = word.slice(markerParagraph(span.start).end, markerParagraph(span.end).start)
+      const start = markerParagraph(span.start, cursor)
+      const end = markerParagraph(span.end, start.end)
+      if (!cursor) prefix = word.slice(0, start.start)
+      cursor = end.end
+      span.xml = word.slice(start.end, end.start)
       if (!capturedIds.has(span.block.instance.id)) span.xml = scaleWordInheritedText(span.xml,
-        layout.scales.get(span.block.instance.id) ?? 1, strFromU8(files['word/styles.xml']!))
+        layout.scales.get(span.block.instance.id) ?? 1, styles)
       const opacity = capturedIds.has(span.block.instance.id) ? span.block.outputInheritedOpacity : span.block.outputOpacity
       if (capturedIds.has(span.block.instance.id) && opacity < 1) span.xml = span.xml.replace(/<a:blip([^>]*)\/>/g, `<a:blip$1><a:alphaModFix amt="${Math.round(opacity * 100000)}"/></a:blip>`)
       if (opacity > 0 && opacity < 1 && !capturedIds.has(span.block.instance.id)) {
@@ -311,6 +335,7 @@ export async function buildComponentDocx(document: ComponentExportDocument, opti
         else if (span.block.kind === 'shape') span.xml = span.xml.replace(/<a:alpha val="(\d+)"\/>/g, (_, alpha) => `<a:alpha val="${Math.round(Number(alpha) * opacity)}"/>`)
       }
     }
+    suffix = word.slice(cursor)
   }
   const appendDrawing = (body: string, drawing: string): string => {
     if (body.startsWith('<w:p>')) return body.replace(/^<w:p>(<w:pPr>[\s\S]*?<\/w:pPr>)?/, (_, properties = '') => `<w:p>${properties}${drawing}`)
@@ -363,7 +388,7 @@ export async function buildComponentDocx(document: ComponentExportDocument, opti
     })() : wordDrawingAnchorXml(drawingId++, position,
       wordContentGraphicXml(frame, span.xml!, Math.atan2(matrix[1], matrix[0]) * 180 / Math.PI, block.kind === 'text' ? block.data.appearance : {}))
     const definition = document.definitions[block.instance.definitionId]!
-    const teacher = definition.implementation.kind === 'builtin' && definition.implementation.key === 'guoling.teacher-controller'
+    const teacher = definition.implementation.kind === 'builtin' && ['guoling.teacher-controller', 'guoling.navigation'].includes(definition.implementation.key)
     const footer = block.globalPlane && teacher && (!block.instance.visibility || block.instance.visibility.mode === 'all')
     if (footer) footerDrawings.push(drawing)
     else if (target) target.xml = appendDrawing(target.xml!, drawing)
@@ -372,17 +397,23 @@ export async function buildComponentDocx(document: ComponentExportDocument, opti
   }
   if (blockSpans.length) {
     const spans = new Map(blockSpans.map(span => [span.block.instance.id, span]))
+    const byParent = new Map<string, ComponentReadingBlock[]>()
+    for (const block of projection.blocks) if (block.parentId && spans.has(block.instance.id)) {
+      const siblings = byParent.get(block.parentId) ?? []
+      siblings.push(block)
+      byParent.set(block.parentId, siblings)
+    }
     const render = (id: string): string => {
       const span = spans.get(id)
       if (!span) return ''
-      const children = projection.blocks.filter(block => block.parentId === id && spans.has(block.instance.id))
+      const children = byParent.get(id) ?? []
       const body = new Map(children.map(block => [block.instance.id, render(block.instance.id)]))
       const group = layout.groups.get(id)
       return span.block.kind === 'layout' && group && !suppressed.has(id)
         ? (span.xml ?? '') + wordReadingLayout(group, body, span.block.instance, layout.scales.get(id) ?? 1)
         : (span.xml ?? '') + [...body.values()].join('')
     }
-    word = prefix + blockSpans.filter(span => !span.block.parentId || !readingBlocks.has(span.block.parentId)).map(span => render(span.block.instance.id)).join('') + suffix
+    word = prefix + blockSpans.filter(span => !span.block.parentId || !spans.has(span.block.parentId)).map(span => render(span.block.instance.id)).join('') + suffix
   }
   if (footerDrawings.length) {
     const namespaces = word.match(/<w:document([^>]*)>/)![1]

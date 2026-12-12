@@ -1,0 +1,70 @@
+// @vitest-environment node
+import { build } from 'esbuild'
+import { chromium } from 'playwright'
+import { expect, it } from 'vitest'
+import PptxGenJS from 'pptxgenjs'
+import { openEditor } from '@web-ppt/editor'
+import { queryElementLink, querySlideAnimations, querySlideNotes, querySlideTransition } from '@web-ppt/edit-core'
+
+it('edits a real PPTX canvas in Chromium, paints visible thumbnails and hands saved bytes to Slides', async () => {
+  const deck = new PptxGenJS()
+  deck.layout = 'LAYOUT_WIDE'
+  const intro = deck.addSlide()
+  intro.background = { color: 'F7F2E8' }
+  intro.addText('四季与节气', { x: 1, y: 1, w: 6, h: 1, fontSize: 36, color: '18443E', bold: true, objectName: '标题' })
+  intro.addShape('ellipse', { x: 8, y: 1, w: 4, h: 4, fill: { color: 'E7B854' }, line: { transparency: 100 }, objectName: '太阳' })
+  deck.addSlide().addText('节气', { x: 2, y: 2, w: 6, h: 1, fontSize: 32 })
+  const bytes = await deck.write({ outputType: 'base64' }) as string
+  const bundle = await build({ stdin: { contents: `
+    import { createRoot } from 'react-dom/client'
+    import './src/renderer/styles/variables.css'
+    import { PptxFileEditor } from './src/renderer/documentFiles/office/PptxFileEditor'
+    const snapshot = { binding: {path: '/demo.pptx', bindingVersion: 1, fileVersion: 'one'},
+      bytes: Uint8Array.from(atob('${bytes}'), c => c.charCodeAt(0)) }
+    let draft
+    createRoot(document.getElementById('app')).render(<PptxFileEditor name="四季与节气.pptx" snapshot={snapshot}
+      onDirtyChange={() => {}} onUndo={async () => {}} onRedo={async () => {}} onReload={async () => {}}
+      onCommit={async (binding, bytes) => { draft = bytes; return { binding, bytes } }}
+      onImportToCourse={() => { window.converted = Array.from(draft) }} />)
+  `, resolveDir: process.cwd(), loader: 'tsx' }, jsx: 'automatic', bundle: true, format: 'iife', platform: 'browser',
+    target: 'es2022', write: false, outfile: 'deck.js', loader: { '.css': 'css' }, logLevel: 'silent' })
+  const browser = await chromium.launch({ executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || undefined })
+  try {
+    const page = await browser.newPage({ viewport: { width: 1160, height: 740 } })
+    const errors: string[] = []
+    page.setDefaultTimeout(14000)
+    page.on('pageerror', e => errors.push(e.message))
+    await page.route('http://localhost/deck', route => route.fulfill({ contentType: 'text/html; charset=utf-8',
+      body: '<!doctype html><style>body{font:14px sans-serif}body,html,#app{margin:0;height:100%}*{box-sizing:border-box}</style><div id="app"></div>' }))
+    await page.goto('http://localhost/deck')
+    for (const asset of bundle.outputFiles.filter(f => f.path.endsWith('.css'))) await page.addStyleTag({ content: asset.text })
+    await page.addScriptTag({ content: bundle.outputFiles.find(f => f.path.endsWith('.js'))!.text })
+    await page.locator('.pptx-editor__surface [data-edit-id]').first().waitFor()
+    await page.locator('.pptx-page-label img').first().waitFor()
+    await page.getByLabel('幻灯片缩放').selectOption('0.5')
+    await expect.poll(async () => (await page.locator('.pptx-editor__surface').boundingBox())?.width).toBeCloseTo(640, 0)
+    await page.getByLabel('幻灯片缩放').selectOption('0')
+    const box = (await page.locator('.pptx-editor__surface').boundingBox())!
+    await page.mouse.click(box.x + box.width * .75, box.y + box.height * .4)
+    await page.getByRole('button', { name: '版式、背景和演讲者备注' }).click()
+    await page.getByLabel('点击对象跳转到幻灯片').selectOption({ label: '第 2 页' })
+    await page.getByLabel('演讲者备注', { exact: true }).fill('留给学生的第一个问题')
+    await page.getByRole('button', { name: '切换和动画' }).click()
+    await page.getByLabel('幻灯片切换效果').selectOption('fade')
+    await page.getByLabel('为选中对象添加动画').selectOption('entrance:fade')
+    await page.getByLabel('动画时长 1').selectOption('1000')
+    if (process.env.GUOLING_PPTX_SCREENSHOT) await page.screenshot({ path: process.env.GUOLING_PPTX_SCREENSHOT })
+    await page.getByRole('button', { name: '转为 Slides' }).click()
+    await page.waitForFunction(() => Boolean(Reflect.get(window, 'converted')))
+    const saved = await page.evaluate(() => Reflect.get(window, 'converted') as number[])
+    expect(errors).toEqual([])
+    const reopened = await openEditor(Uint8Array.from(saved))
+    try {
+      const doc = reopened.editor.doc, [first, second] = doc.slideOrder
+      expect(querySlideNotes(doc, [first]).value).toBe('留给学生的第一个问题')
+      expect(querySlideTransition(doc, [first]).value?.type).toBe('fade')
+      expect(querySlideAnimations(doc, [first]).value).toMatchObject([{ effect: 'fade', durationMs: 1000 }])
+      expect(queryElementLink(doc, [doc.slides[first].children[1]]).value).toEqual({ kind: 'slide', slideId: second })
+    } finally { reopened.dispose() }
+  } finally { await browser.close() }
+}, 60000)

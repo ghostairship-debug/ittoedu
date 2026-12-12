@@ -40,7 +40,7 @@
     "check:core-experience-validation": "tsx scripts/check-core-experience-validation.ts",
     "check:ai-capabilities": "tsx scripts/generate-ai-capabilities.ts --check",
     "generate:contracts": "tsx scripts/generate-contracts.ts",
-    "generate:component-sources": "tsx scripts/generate-component-builtin-sources.ts",
+    "generate:component-sources": "node --import tsx scripts/generate-component-builtin-sources.ts",
     "check:contracts": "tsx scripts/generate-contracts.ts --check",
     "generate:task-board": "tsx scripts/generate-task-board.ts",
     "check:task-board": "tsx scripts/generate-task-board.ts --check",

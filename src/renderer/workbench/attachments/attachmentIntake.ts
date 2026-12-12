@@ -1,6 +1,7 @@
 import type { AttachmentSnapshot } from '../../../shared/workbench/attachments'
 export type IntakeState = 'queued' | 'reading' | 'preparing' | 'failed' | 'cancelled'
 export interface IntakeJob {
+  region?: import('../../../shared/workbench/visualRegion').VisualRegion
   id: string; name: string; state: IntakeState; progress?: number; error?: string
   authorizationId?: string
   run(signal: AbortSignal, progress: (loaded: number, total: number) => void, requestId: string): Promise<AttachmentSnapshot>

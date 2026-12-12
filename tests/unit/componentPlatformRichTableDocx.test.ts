@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import PptxGenJS from 'pptxgenjs'
 import { strFromU8, unzipSync } from 'fflate'
 import { createTableData, parseTableData } from '../../src/components/table/data'
-import { courseProjectV10Schema } from '../../src/shared/contracts/component-platform/schema'
+import { createTestProjectFromLegacy } from '../helpers/glxWorkFixture'
 import { buildComponentDocx } from '../../src/renderer/export/componentPlatform/document'
 import { drawProfessional } from '../../src/renderer/export/componentPlatform/pptx/drawings'
 import { officeFrame } from '../../src/renderer/export/componentPlatform/pptx/frame'
@@ -35,7 +35,7 @@ describe('formal rich table Office consumers', () => {
     table.caption = { inlines: [{ type: 'text', text: '题注', style: { italic: true } },
       { type: 'math', formulaId: 'caption-math', latex: 'z^3', accessibleText: 'z立方' }] }
     parseTableData(table)
-    const document = courseProjectV10Schema.parse({ schemaVersion: 10, id: 'rich-table', revision: 0, title: '富表格输出',
+    const document = createTestProjectFromLegacy({ schemaVersion: 10, id: 'rich-table', revision: 0, title: '富表格输出',
       definitions: { 'guoling.table': { id: 'guoling.table', role: 'content', implementation: { kind: 'builtin', key: 'guoling.table' } } },
       instances: { table: { id: 'table', definitionId: 'guoling.table', data: table, frame: { width: 640, height: 240, transform: [1, 0, 0, 1, 20, 30] } } },
       surfaces: [{ id: 'page', kind: 'flow', title: '富表格页', childIds: ['table'] }], global: { underlay: [], overlay: [] }, assets: {} })
@@ -61,7 +61,13 @@ describe('formal rich table Office consumers', () => {
     expect(bold.getElementsByTagNameNS(w, 'sz')[0]!.getAttributeNS(w, 'val')).toBe('36')
     expect(rows[1]!.getElementsByTagNameNS(m, 'f')).toHaveLength(1)
     expect(rows[1]!.getElementsByTagNameNS(w, 'br')).toHaveLength(1)
-    expect(rows[1]!.getElementsByTagNameNS(w, 'fldSimple')[0]!.getAttributeNS(w, 'instr')).toContain('https://example.org/lesson')
+    const link = rows[1]!.getElementsByTagNameNS(w, 'hyperlink')[0]!
+    expect(link.textContent).toContain('链接')
+    const linkId = link.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships', 'id')
+    const relation = Array.from(xml(wordFiles['word/_rels/document.xml.rels']!).getElementsByTagName('Relationship')).find(item => item.getAttribute('Id') === linkId)!
+    expect(relation.getAttribute('Type')).toMatch(/\/hyperlink$/)
+    expect(relation.getAttribute('TargetMode')).toBe('External')
+    expect(relation.getAttribute('Target')).toBe('https://example.org/lesson')
     const caption = Array.from(body.getElementsByTagNameNS(w, 'p')).find(p => p.textContent?.startsWith('题注'))!
     expect(caption.getElementsByTagNameNS(m, 'oMath')).toHaveLength(1)
     expect(body.documentElement.textContent).not.toContain('__guoling_word_output__')

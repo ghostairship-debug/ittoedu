@@ -76,10 +76,11 @@ export const wordEditorSchema = new Schema({
 })
 
 export function toWordEditorDocument(inspection: WordInspection): ProseMirrorNode {
+  const paragraphs = new Map(inspection.paragraphs.map(item => [item.index, item]))
   const outline = new Map(inspection.outline?.map(entry => [entry.index, entry.level]))
   const sectionEnds = new Map(inspection.sections?.slice(0, -1).flatMap((section, index) => section.endParagraph === undefined ? [] : [[section.endParagraph, inspection.sections![index + 1].startType ?? 'nextPage'] as const]))
   const paragraph = (index: number) => {
-    const value = inspection.paragraphs.find(item => item.index === index)
+    const value = paragraphs.get(index)
     if (!value) throw new Error(`Word 段落投影不存在：${index}`)
     const runs = value.runs ?? [{ text: value.text, style: value.style ?? {} }]
     return wordEditorSchema.nodes.paragraph.create({ index, style: Object.fromEntries(docxParagraphPropertyKeys.filter(key => value.style?.[key] !== undefined).map(key => [key, value.style![key]])),
@@ -108,25 +109,41 @@ export function toWordEditorDocument(inspection: WordInspection): ProseMirrorNod
   return wordEditorSchema.nodes.doc.create(null, blocks)
 }
 
+type WordParagraph = { node: ProseMirrorNode; index: number; pos: number; from: number; to: number; parent: string }
+// ProseMirror documents are immutable. Selection, outline, search and the image/format
+// tools can share the same projection. Do not retain a full index for each undo step.
+const paragraphIndex = new WeakMap<ProseMirrorNode, WeakRef<WordParagraph[]>>()
 export function wordParagraphs(doc: ProseMirrorNode) {
-  const result: Array<{ node: ProseMirrorNode; index: number; pos: number; from: number; to: number; parent: string }> = []
+  const cached = paragraphIndex.get(doc)?.deref()
+  if (cached) return cached
+  const result: WordParagraph[] = []
   let hidden = 0
-  const visit = (parent: ProseMirrorNode, contentStart: number) => parent.forEach((node, offset) => {
+  const visit = (parent: ProseMirrorNode, contentStart: number, path: string) => parent.forEach((node, offset, index) => {
     const pos = contentStart + offset
     hidden += Number(node.attrs.hiddenParagraphsBefore ?? 0)
     if (node.type === wordEditorSchema.nodes.paragraph) {
-      const point = doc.resolve(pos)
-      result.push({ node, index: result.length + hidden, pos, from: pos + 1, to: pos + node.nodeSize - 1,
-        parent: Array.from({ length: point.depth }, (_, depth) => point.index(depth)).join('/') })
-    } else visit(node, pos + 1)
+      result.push({ node, index: result.length + hidden, pos, from: pos + 1, to: pos + node.nodeSize - 1, parent: path })
+    } else visit(node, pos + 1, path ? path + '/' + index : String(index))
     hidden += Number(node.attrs.hiddenParagraphsAfter ?? 0)
   })
-  visit(doc, 0)
+  visit(doc, 0, '')
+  paragraphIndex.set(doc, new WeakRef(result))
   return result
 }
 export function wordSelectedParagraphs(state: EditorState) {
   const paragraphs = wordParagraphs(state.doc)
-  return paragraphs.filter(paragraph => state.selection.ranges.some(range => range.$from.pos <= paragraph.to && range.$to.pos >= paragraph.from))
+  const ranges = state.selection.ranges
+  if (ranges.length !== 1) return paragraphs.filter(paragraph => ranges.some(range => range.$from.pos <= paragraph.to && range.$to.pos >= paragraph.from))
+  const { $from, $to } = ranges[0]
+  let lo = 0, hi = paragraphs.length
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1
+    if (paragraphs[mid].to < $from.pos) lo = mid + 1
+    else hi = mid
+  }
+  let end = lo
+  while (end < paragraphs.length && paragraphs[end].from <= $to.pos) end++
+  return paragraphs.slice(lo, end)
 }
 export function wordFormatting(state: EditorState): DocxTextStyle {
   const samples: ProseMirrorNode[] = []

@@ -1,3 +1,4 @@
+import { studioPlanSchema, type StudioPlan } from './studioPlan'
 import { executionFileContextSchema, type ExecutionFileContext } from './fileContext'
 import { acpDesktopRequestSchema, type AcpDesktopRequest, type AcpDesktopResult, type AcpSendInput, type AcpSnapshotEvent } from './acpDesktop'
 import { documentSlotSchema } from '../document/selectionSchema'
@@ -116,7 +117,7 @@ export const executionDesktopRequestSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('rename-conversation'), ...identity, expectedRevision: index, title: z.string().min(1) }).strict(),
   z.object({ type: z.literal('delete-conversation'), ...identity, expectedRevision: index }).strict(),
   z.object({ type: z.literal('send'), ...identity, submissionId: z.uuid(), expectedRevision: index, text: z.string(), documents: z.array(executionDocumentReferenceSchema), attachments: z.array(inputAttachmentReferenceSchema).default([]), mode: executionSubmissionModeSchema.default('queue'), retryOfRunId: id.optional(), disclosedSettings: disclosedSettingsSchema.optional(), permission: executionPermissionModeSchema.optional(),
-    orchestration: z.literal('workflow').optional(),
+    orchestration: z.literal('workflow').optional(), studioPlan: studioPlanSchema.optional(),
     advancementMode: executionAdvancementModeSchema.optional(), contentOutput: executionContentOutputSchema.optional(),
     materials: executionMaterialsSchema.optional(), webAuthorization: webTaskAuthorizationSchema.optional(), fileContext: executionFileContextSchema.optional(),
     clientTiming: z.object({ click: rendererTimingStampSchema, invoke: rendererTimingStampSchema }).strict().optional() }).strict(),
@@ -162,6 +163,7 @@ export const executionDesktopRequestSchema = z.discriminatedUnion('type', [
 ])
 export interface ExecutionWorkspace { workspace: WorkspaceRecord; conversations: ConversationRecord[]; recoveryIssues?: string[] }
 export interface ExecutionSendInput {
+  studioPlan?: StudioPlan
   workspaceId: string
   conversationId: string
   submissionId: string
@@ -186,6 +188,7 @@ export interface ExecutionSendInput {
   permission?: ExecutionPermissionMode
 }
 export interface ExecutionSubmissionRecord {
+  studioPlan?: StudioPlan
   /** Accepted steering remains attached to the existing run and its journal. */
   steeringRunId?: string
   submissionId: string

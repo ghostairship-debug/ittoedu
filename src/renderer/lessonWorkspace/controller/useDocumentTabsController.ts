@@ -84,6 +84,7 @@ export interface DocumentTabsController {
   updateDirty(path: string, dirty: boolean): void
   flushAll(): Promise<boolean>
   prepareOfficeFiles(paths: readonly string[]): Promise<boolean>
+  captureOfficeForImport(id: string): Promise<LessonFileTab | null>
   saveOffice(id: string): Promise<boolean>
   saveOfficeAs(id: string): Promise<boolean>
   setOfficeAutoSave(id: string, enabled: boolean): void
@@ -815,6 +816,17 @@ export function useDocumentTabsController({ documentPort, courseDocuments, media
     }
     return true
   }
+  async function captureOfficeForImport(id: string): Promise<LessonFileTab | null> {
+    const before = tabsRef.current.find(tab => tab.id === id)
+    const ticket = navigation.current
+    if (!before || activeTabRef.current !== id || !await prepareOfficeFiles([before.path])) return null
+    // Flush can replace the binding. Read it from the live owner, never a captured render.
+    const tab = tabsRef.current.find(item => item.id === id)
+    if (!tab || tab.path !== before.path || ticket !== navigation.current || activeTabRef.current !== id
+      || tab.officeClosePending || tab.officeCloseLocked || tab.officeWindowSuspended || tab.officeSaveAsPending) return null
+    if (tab.officeStale) throw new Error('当前文件版本已改变，请重新读取再导入。')
+    return tab
+  }
   function updateDirty(path: string, dirty: boolean) {
     updateOfficeTab(path, tab => {
       const clearNotice = !dirty && tab.officeError === '请先应用或取消对象面板中的修改，再关闭或切换工作空间。'
@@ -881,7 +893,7 @@ export function useDocumentTabsController({ documentPort, courseDocuments, media
     }
     return drafts
   }
-  return { tabs, activeTab, captureNavigationIdentity: () => String(navigation.current), cancelNavigation, showCurrentCourse, isCourseActive: tabs.some(tab => tab.id === activeTab && tab.kind === 'course'), createMarkdown, createText, setActiveTab, focusDocument, openTab, closeTab, removeTab, registerEditor, editorRef, mediaEditorRef, mediaFiles: requestMediaFiles, updateMediaSnapshot, reloadPptx, editPptx, commitPptx, officeEditorRef, movePptxHistory, reloadDocx, reloadOffice, editOffice, moveOfficeHistory, updateDirty, flushAll, prepareOfficeFiles, saveOffice, saveOfficeAs, setOfficeAutoSave, resolveOfficeClose, saveActiveDocument, drainAll, captureMediaDrafts, preserveAll, hasDirtyInputs, suspendForClose, resumeAfterCloseCancelled, closeAll, disposeDocuments, activeDocumentTarget, selectionChanged, sendContextualCommand }
+  return { tabs, activeTab, captureNavigationIdentity: () => String(navigation.current), cancelNavigation, showCurrentCourse, isCourseActive: tabs.some(tab => tab.id === activeTab && tab.kind === 'course'), createMarkdown, createText, setActiveTab, focusDocument, openTab, closeTab, removeTab, registerEditor, editorRef, mediaEditorRef, mediaFiles: requestMediaFiles, updateMediaSnapshot, reloadPptx, editPptx, commitPptx, officeEditorRef, movePptxHistory, reloadDocx, reloadOffice, editOffice, moveOfficeHistory, updateDirty, flushAll, prepareOfficeFiles, captureOfficeForImport, saveOffice, saveOfficeAs, setOfficeAutoSave, resolveOfficeClose, saveActiveDocument, drainAll, captureMediaDrafts, preserveAll, hasDirtyInputs, suspendForClose, resumeAfterCloseCancelled, closeAll, disposeDocuments, activeDocumentTarget, selectionChanged, sendContextualCommand }
 }
 
 function isOfficeTab(tab: LessonFileTab) {

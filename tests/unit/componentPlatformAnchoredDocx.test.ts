@@ -1,13 +1,13 @@
 import { expect, it } from 'vitest'
 import { strFromU8, unzipSync } from 'fflate'
-import { courseProjectV10Schema } from '../../src/shared/contracts/component-platform/schema'
+import { createTestProjectFromLegacy } from '../helpers/glxWorkFixture'
 import { buildComponentDocx } from '../../src/renderer/export/componentPlatform/document'
 import { resolveFlowDocxPageBox } from '../../src/renderer/export/flowPageBox'
 import { imageDataSchema } from '../../src/components/image/data'
 
 it('anchors V10 floating content to its nested paragraph and retains viewport and repeating teacher placement', async () => {
   const text = (value: string) => ({ content: { inlines: [{ type: 'text', text: value }] } })
-  const source = courseProjectV10Schema.parse({ schemaVersion: 10, id: 'anchored-word', revision: 0, title: '锚点',
+  const source = createTestProjectFromLegacy({ schemaVersion: 10, id: 'anchored-word', revision: 0, title: '锚点',
     definitions: Object.fromEntries(['text', 'document-block', 'group', 'teacher-controller', 'image'].map(key => [`guoling.${key}`, { id: `guoling.${key}`, role: 'content', implementation: { kind: 'builtin', key: `guoling.${key}` } }])),
     instances: {
       outer: { id: 'outer', definitionId: 'guoling.document-block', data: { type: 'section', title: { inlines: [{ type: 'text', text: 'Outer title' }] }, collapsedByDefault: false }, childIds: ['inner'] },

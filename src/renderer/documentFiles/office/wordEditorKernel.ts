@@ -84,7 +84,7 @@ export function createWordEditor(element: HTMLElement, inspection: WordInspectio
         const edits = wordTransactionEdits(transaction)
         let next = view.state.apply(transaction)
         const indexed = next.tr
-        for (const paragraph of wordParagraphs(next.doc)) if (paragraph.node.attrs.index !== paragraph.index) indexed.setNodeMarkup(paragraph.pos, undefined, { ...paragraph.node.attrs, index: paragraph.index })
+        if (next.doc !== view.state.doc) for (const paragraph of wordParagraphs(next.doc)) if (paragraph.node.attrs.index !== paragraph.index) indexed.setNodeMarkup(paragraph.pos, undefined, { ...paragraph.node.attrs, index: paragraph.index })
         if (indexed.docChanged) next = next.apply(indexed)
         view.updateState(next)
         if (edits.length) options.changed(edits)

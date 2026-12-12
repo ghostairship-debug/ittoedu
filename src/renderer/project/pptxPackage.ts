@@ -7,7 +7,7 @@ export class PptxImportError extends Error {
 }
 export function pptxReject(type: string, message: string, page?: number): never { throw new PptxImportError([{ type, message, ...(page ? { page } : {}) }]) }
 export const xmlAll = (node: Document | Element, name: string): Element[] => Array.from(node.getElementsByTagNameNS('*', name))
-export const xmlFirst = (node: Document | Element, name: string): Element | undefined => xmlAll(node, name)[0]
+export const xmlFirst = (node: Document | Element, name: string): Element | undefined => node.getElementsByTagNameNS('*', name)[0]
 export const xmlChildren = (node: Element): Element[] => Array.from(node.children)
 const relNamespace = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
 export const pptxRelationshipId = (node: Element, name = 'id'): string => node.getAttributeNS(relNamespace, name) ?? ''
@@ -42,6 +42,9 @@ export function openPptxPackage(bytes: Uint8Array, mainPart = 'ppt/presentation.
     } })
   } catch (error) { if (error instanceof PptxImportError) throw error; return pptxReject('ZIP 结构', 'PPTX 压缩包损坏') }
   const cache = new Map<string, Document>()
+  // The package is immutable during conversion. Master/layout parts and slides with
+  // many objects can request the same relationship table hundreds of times.
+  const relationships = new Map<string, PptxRelationship[]>()
   const pkg: PptxPackage = {
     files,
     xml(path) {
@@ -56,12 +59,14 @@ export function openPptxPackage(bytes: Uint8Array, mainPart = 'ppt/presentation.
       return parsed
     },
     relationships(path) {
+      const cached = relationships.get(path)
+      if (cached) return cached
       const segments = path.split('/')
       const filename = segments.pop()!
       const relPath = [...segments, '_rels', `${filename}.rels`].join('/')
-      if (!files[relPath]) return []
+      if (!files[relPath]) { relationships.set(path, []); return [] }
       const ids = new Set<string>()
-      return xmlAll(pkg.xml(relPath), 'Relationship').map(node => {
+      const entries = xmlAll(pkg.xml(relPath), 'Relationship').map(node => {
         const id = node.getAttribute('Id') ?? ''
         if (!id || ids.has(id)) pptxReject('损坏关系', `${relPath} 关系 ID 缺失或重复`)
         ids.add(id)
@@ -70,6 +75,8 @@ export function openPptxPackage(bytes: Uint8Array, mainPart = 'ppt/presentation.
         const target = external ? raw : resolvePart(path, raw)
         return { id, type: node.getAttribute('Type') ?? '', target, external }
       })
+      relationships.set(path, entries)
+      return entries
     },
   }
   const root = pkg.relationships('').find(r => r.type.endsWith('/officeDocument'))

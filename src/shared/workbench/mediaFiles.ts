@@ -11,9 +11,21 @@ const rectangle = z.object({ x: fraction, y: fraction, width: fraction.positive(
 const color = z.string().regex(/^#[\da-f]{6}$/i)
 const quarterTurn = z.union([z.literal(90), z.literal(180), z.literal(270)])
 const pageIndex = z.number().int().nonnegative()
+const adjustment = z.number().finite().min(0).max(2)
+const margin = z.number().int().min(0).max(4096)
+export const maxPlacedImageBytes = 24 * 1024 * 1024
 export const mediaFileOperationSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('image.crop'), rectangle }).strict(),
   z.object({ type: z.literal('image.rotate'), degrees: quarterTurn }).strict(),
+  z.object({ type: z.literal('image.flip'), direction: z.enum(['horizontal', 'vertical']) }).strict(),
+  z.object({ type: z.literal('image.adjust'), brightness: adjustment, saturation: adjustment, contrast: adjustment,
+    hue: z.number().int().min(-180).max(180) }).strict(),
+  z.object({ type: z.literal('image.expand'), left: margin, top: margin, right: margin, bottom: margin, color,
+    fill: z.enum(['background', 'copy', 'mirror']) }).strict().refine(op => op.left + op.top + op.right + op.bottom > 0),
+  z.object({ type: z.literal('image.mosaic'), points: z.array(point).min(1).max(100000),
+    strokeWidth: fraction.positive().max(0.4), block: z.number().int().min(2).max(160) }).strict(),
+  z.object({ type: z.literal('image.place'), rectangle, fit: z.enum(['contain', 'cover', 'fill']), opacity: fraction.positive(),
+    bytes: z.instanceof(Uint8Array).refine(bytes => bytes.byteLength > 0 && bytes.byteLength <= maxPlacedImageBytes) }).strict(),
   z.object({ type: z.literal('image.rectangle'), rectangle, color, strokeWidth: z.number().finite().positive().max(0.1) }).strict(),
   z.object({ type: z.literal('image.ink'), points: z.array(point).min(2), color, strokeWidth: z.number().finite().positive().max(0.1) }).strict(),
   z.object({ type: z.literal('pdf.move-page'), from: pageIndex, to: pageIndex }).strict(),

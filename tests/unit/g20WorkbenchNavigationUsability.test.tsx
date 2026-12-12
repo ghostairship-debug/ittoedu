@@ -7,7 +7,7 @@ import type { LessonWorkspaceViewProps } from '../../src/renderer/lessonWorkspac
 
 type Pane = LessonWorkspaceViewProps['state']['mobilePane']
 const entries: readonly [string, Pane][] = [
-  ['AI 助手', 'chat'],
+  ['果铃AI', 'chat'],
   ['资源管理器', 'navigation'],
   ['会话列表', 'navigation'],
   ['内容', 'workbench'],
@@ -59,7 +59,7 @@ describe('workspace top navigation at narrow and wide window sizes', () => {
 
   it('1200px: the assistant stays directly accessible and the layout menu contains the other regions', () => {
     const selectPane = renderChrome(1200)
-    const entry = screen.getByRole('button', { name: 'AI 助手' })
+    const entry = screen.getByRole('button', { name: '果铃AI' })
     fireEvent.click(entry)
     expect(selectPane).toHaveBeenLastCalledWith('chat')
     expect(entry).toHaveAttribute('aria-pressed', 'false')

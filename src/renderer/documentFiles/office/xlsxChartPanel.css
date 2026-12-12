@@ -1,26 +1,26 @@
 .office-xlsx-workarea{display:flex;flex:1;min-width:0;min-height:0;overflow:hidden}
 .office-xlsx-workarea>.office-xlsx-grid-shell{min-width:0}
-.office-xlsx-charts{box-sizing:border-box;flex:0 0 46%;width:46%;min-width:320px;max-width:720px;min-height:0;overflow:auto;border-left:1px solid #cbd5e1;background:#f5f7fa;color:#1f2937;font:13px/1.5 system-ui,sans-serif;padding:12px}
+.office-xlsx-charts{box-sizing:border-box;flex:0 0 46%;width:46%;min-width:320px;max-width:720px;min-height:0;overflow:auto;border-left:1px solid var(--border-strong);background:var(--surface-muted);color:var(--text-primary);font:13px/1.5 system-ui,sans-serif;padding:12px}
 .office-xlsx-charts__header{display:flex;align-items:center;justify-content:space-between;gap:12px}
 .office-xlsx-charts__header h2{font-size:16px;margin:0}
-.office-xlsx-charts__header h2 span{font-size:12px;font-weight:normal;background:#e2eaf5;border-radius:12px;padding:2px 7px;margin-left:5px}
-.office-xlsx-charts__header button{border:1px solid #cbd5e1;border-radius:4px;background:#fff;padding:4px 9px;color:#334155;font:inherit}
-.office-xlsx-charts__hint,.office-xlsx-charts__empty{margin:8px 0 12px;color:#64748b;font-size:12px}
-.office-xlsx-chart{padding:12px;background:#fff;border:1px solid #dce3ec;border-radius:8px;margin-bottom:12px;min-width:0}
+.office-xlsx-charts__header h2 span{font-size:12px;font-weight:normal;background:var(--border);border-radius:12px;padding:2px 7px;margin-left:5px}
+.office-xlsx-charts__header button{border:1px solid var(--border-strong);border-radius:4px;background:var(--panel-bg);padding:4px 9px;color:var(--text-primary);font:inherit}
+.office-xlsx-charts__hint,.office-xlsx-charts__empty{margin:8px 0 12px;color:var(--text-secondary);font-size:12px}
+.office-xlsx-chart{padding:12px;background:var(--panel-bg);border:1px solid var(--border);border-radius:8px;margin-bottom:12px;min-width:0}
 .office-xlsx-chart>header{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .office-xlsx-chart h3{font-size:14px;margin:0;overflow-wrap:anywhere}
-.office-xlsx-chart>header>span{font-size:11px;color:#64748b;white-space:nowrap}
+.office-xlsx-chart>header>span{font-size:11px;color:var(--text-secondary);white-space:nowrap}
 .office-xlsx-chart__picture{width:100%;aspect-ratio:66/41;margin:8px 0}
-.office-xlsx-chart__table{max-height:240px;overflow:auto;border:1px solid #e2e8f0;border-radius:4px}
+.office-xlsx-chart__table{max-height:240px;overflow:auto;border:1px solid var(--border);border-radius:4px}
 .office-xlsx-chart__table table{border-collapse:collapse;width:100%;font-size:12px;font-variant-numeric:tabular-nums}
-.office-xlsx-chart__table caption{text-align:left;padding:6px 8px;color:#475569;background:#f8fafc}
-.office-xlsx-chart__table th,.office-xlsx-chart__table td{padding:5px 8px;border-top:1px solid #e2e8f0;text-align:left;overflow-wrap:anywhere}
+.office-xlsx-chart__table caption{text-align:left;padding:6px 8px;color:var(--text-secondary);background:var(--surface-muted)}
+.office-xlsx-chart__table th,.office-xlsx-chart__table td{padding:5px 8px;border-top:1px solid var(--border);text-align:left;overflow-wrap:anywhere}
 .office-xlsx-chart__table td{text-align:right}
 .office-xlsx-chart__table th{font-weight:500}
-.office-xlsx-chart__table thead{background:#f1f5f9}
-.office-xlsx-chart__source,.office-xlsx-chart__identity{font-size:11px;color:#64748b;overflow-wrap:anywhere;margin:8px 0 0}
+.office-xlsx-chart__table thead{background:var(--surface-muted)}
+.office-xlsx-chart__source,.office-xlsx-chart__identity{font-size:11px;color:var(--text-secondary);overflow-wrap:anywhere;margin:8px 0 0}
 .office-xlsx-chart__identity summary{cursor:pointer}
 .office-xlsx-chart__identity p{margin:5px 0}
 .office-xlsx-chart__identity code{display:block;white-space:normal;font:11px/1.5 monospace}
-.office-xlsx-chart__unsupported,.office-xlsx-chart__notice{background:#fff7df;color:#795516;padding:7px 9px;margin:8px 0;font-size:12px;border-radius:4px}
-@media(max-width:900px){.office-xlsx-workarea{flex-direction:column}.office-xlsx-workarea>.office-xlsx-grid-shell{min-height:180px}.office-xlsx-charts{flex:0 1 46%;width:100%;min-width:0;max-width:none;border-left:0;border-top:1px solid #cbd5e1}.office-xlsx-chart__picture{max-width:660px;margin-inline:auto}}
+.office-xlsx-chart__unsupported,.office-xlsx-chart__notice{background:var(--apricot-soft);color:var(--apricot);padding:7px 9px;margin:8px 0;font-size:12px;border-radius:4px}
+@media(max-width:900px){.office-xlsx-workarea{flex-direction:column}.office-xlsx-workarea>.office-xlsx-grid-shell{min-height:180px}.office-xlsx-charts{flex:0 1 46%;width:100%;min-width:0;max-width:none;border-left:0;border-top:1px solid var(--border-strong)}.office-xlsx-chart__picture{max-width:660px;margin-inline:auto}}

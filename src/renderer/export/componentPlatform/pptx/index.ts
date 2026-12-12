@@ -10,6 +10,7 @@ import { resolveComponentBackground, resolveComponentSurfaceBackground, isCompon
 import { componentOutputPresentation, componentOutputSurface, componentOutputSurfaces, componentStaticRootOmissions } from '../presentation'
 import { drawContainerStyle, drawImage, drawProfessional, instanceOpacity } from './drawings'
 import { officeFrame } from './frame'
+import { PptxPageLinks } from './links'
 import { collectComponentAssetCredits, courseCreditLine } from '../../course/courseCredits'
 import { applyPptxEditableGroupsToParts, type PptxEditableGroup, type PptxGroupChild, type PptxSlideGroups } from './groups'
 import type { BuildComponentPptxOptions, ComponentPptxDiagnostic, ComponentPptxInput, ComponentPptxPage, ComponentPptxResult } from './types'
@@ -37,6 +38,8 @@ export async function buildComponentPptx(input: ComponentPptxInput, options: Bui
   pptx.subject = '果铃统一组件专业输出'; pptx.theme = { headFontFace: 'Microsoft YaHei', bodyFontFace: 'Microsoft YaHei' }
   const extensions: PptxShapeExtensions = new Map()
   const slideGroups: PptxSlideGroups = new Map()
+  const pageLinks = new Map<number, PptxPageLinks>()
+  let links: PptxPageLinks
   let current = model
   const warn = (surface: ComponentSurface, instance: ComponentInstance, message: string, code = 'format-difference') => report({ severity: 'warning', code, surfaceId: surface.id, instanceId: instance.id, message })
   const visit = async (slide: PptxGenJS.Slide, surface: ComponentSurface, id: string, parent: AffineMatrix,
@@ -55,7 +58,8 @@ export async function buildComponentPptx(input: ComponentPptxInput, options: Bui
       }
     }
     if (definition.role === 'behavior') {
-      warn(surface, instance, '无外观行为不写入 PPTX，工程源码和行为配置保留。', 'behavior-omitted'); return
+      if (implementation.kind === 'builtin' && implementation.key === 'guoling.interactions' && links.collect(instance)) return
+      warn(surface, instance, '仅独立的对象点击跳转可映射为 PPTX 页内链接，其他行为和源码保留在工程中。', 'behavior-omitted'); return
     }
     const matrix = instance.frame ? multiplyMatrices(parent, instance.frame.transform) : parent
     // Native groups retain local coordinates, but capability diagnostics must
@@ -129,6 +133,7 @@ export async function buildComponentPptx(input: ComponentPptxInput, options: Bui
       if (frame) {
         const record = <T extends { objectName?: string }>(props: T): T => {
           const objectName = props.objectName ?? `${instance.id}:${drawingChildren.length}`
+          if (!isContainer) links.record(id, objectName)
           drawingChildren.push(objectName); return { ...props, objectName }
         }
         const target: PptxDrawingTarget = { addText: (text, props) => { slide.addText(text, record(props ?? {})) }, addImage: props => { slide.addImage(record(props)) },
@@ -194,13 +199,22 @@ export async function buildComponentPptx(input: ComponentPptxInput, options: Bui
     if (size.width !== outputSize.width || size.height !== outputSize.height) report({ severity: 'info', code: 'page-contain', surfaceId: surface.id,
       message: options.pageSize && options.pageSize !== 'surface-native' ? 'PPTX 使用所选纸型，此页按 contain 保留比例适配。' : 'PPTX 使用首个所选演示页规格，此页按 contain 保留比例适配。' })
     const slide = pptx.addSlide()
+    links = new PptxPageLinks(surface.id, report)
     const base = resolveComponentBackground(current)
     slide.background = { color: 'FFFFFF' } // Static paper is the medium's fallback.
     const children: PptxGroupChild[] = []
+    const surfacePaint = resolveComponentSurfaceBackground(current, surface)
+    // Full-page opaque color belongs in p:bg. Repeated trips through Slides
+    // must not add more selectable full-page rectangles on every save.
+    const fullPage = Math.abs(contain[4]) < 1e-6 && Math.abs(contain[5]) < 1e-6
+    const simpleBase = !base.paint && !base.assetId && pptxColorAlpha(base.color) === 1
     const drawBackground = async (background: typeof base | undefined, layer: 'project' | 'surface') => {
       if (!background) return
       const alpha = pptxColorAlpha(background.color)
-      if (!background.paint && alpha > 0) slide.addShape('rect', {
+      const native = fullPage && !background.paint && alpha === 1
+        && (layer === 'project' || (!current.global.underlay.length && simpleBase))
+      if (native) slide.background = { color: pptxColor(background.color, 'FFFFFF') }
+      else if (!background.paint && alpha > 0) slide.addShape('rect', {
         x: contain[4] / 96, y: contain[5] / 96, w: size.width * scale / 96, h: size.height * scale / 96,
         line: { transparency: 100 }, fill: { color: pptxColor(background.color, 'FFFFFF'), transparency: pptxTransparency(alpha) },
         objectName: surface.id + ':' + layer + '-color',
@@ -218,6 +232,10 @@ export async function buildComponentPptx(input: ComponentPptxInput, options: Bui
       try {
         const url = await options.resolveAsset?.(background.assetId, input) ?? (input.schemaVersion === 4 ? input.assets[background.assetId]?.url : undefined)
         if (!url) throw new Error(`背景资源 ${background.assetId} 缺少实际字节`)
+        if (native && background.fit === 'fill' && pptxColor(background.color) === 'FFFFFF') {
+          slide.background = { data: url }
+          return
+        }
         const x = contain[4] / 96, y = contain[5] / 96, w = size.width * scale / 96, h = size.height * scale / 96
         slide.addImage({ data: url, x, y, w, h, ...(background.fit === 'fill' ? {} : {
           sizing: { type: background.fit === 'contain' ? 'contain' as const : 'cover' as const, w, h },
@@ -227,10 +245,11 @@ export async function buildComponentPptx(input: ComponentPptxInput, options: Bui
     }
     await drawBackground(base, 'project')
     for (const id of current.global.underlay) await visit(slide, surface, id, contain, children)
-    await drawBackground(resolveComponentSurfaceBackground(current, surface), 'surface')
+    await drawBackground(surfacePaint, 'surface')
     for (const id of [...surface.childIds, ...current.global.overlay]) await visit(slide, surface, id, contain, children)
     const groups = children.filter((child): child is PptxEditableGroup => typeof child !== 'string')
     if (groups.length) slideGroups.set(pages.length + 1, groups)
+    if (links.needed) pageLinks.set(pages.length + 1, links)
     pages.push({ id: surface.id, surfaceId: surface.id, title: surface.title })
   }
   if (!pages.length) return { bytes: new Uint8Array(), slideCount: 0, pages, status: 'empty', diagnostics }
@@ -245,13 +264,14 @@ export async function buildComponentPptx(input: ComponentPptxInput, options: Bui
   }
   // PptxGenJS owns native construction. Keep its intermediate package stored
   // when editable-group/shape passes still need the XML; compress only once.
-  const needsParts = slideGroups.size > 0 || extensions.size > 0
+  const needsParts = slideGroups.size > 0 || extensions.size > 0 || pageLinks.size > 0
   const output = new Uint8Array(await pptx.write({ outputType: 'arraybuffer', compression: !needsParts }) as ArrayBuffer)
   let bytes = output
   if (needsParts) {
     const files = unzipSync(output)
     applyPptxEditableGroupsToParts(files, slideGroups)
     applyPptxShapeExtensionsToParts(files, extensions)
+    for (const [page, targets] of pageLinks) targets.apply(files, page, pages)
     bytes = zipSync(files)
   }
   return { bytes, slideCount: pages.length + Number(credits.length > 0), pages,

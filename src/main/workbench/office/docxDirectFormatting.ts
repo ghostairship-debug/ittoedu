@@ -127,7 +127,7 @@ function ensureList(pkg: OfficePackage, kind: 'bullet' | 'decimal') {
   return num.getAttributeNS(NS.word, 'numId')!
 }
 
-export function readDocxParagraphFormatting(pkg: OfficePackage, paragraph: Element): DocxParagraphStyle {
+export function readDocxParagraphFormatting(pkg: OfficePackage, paragraph: Element, runs = descendants(paragraph, NS.word, 'r').map(readDocxRunStyle)): DocxParagraphStyle {
   const properties = children(paragraph, NS.word, 'pPr')[0], style: DocxParagraphStyle = {}
   for (const [key, propertyName, attributeName] of [['indentLeft', 'ind', 'left'], ['indentRight', 'ind', 'right'], ['spaceBefore', 'spacing', 'before'], ['spaceAfter', 'spacing', 'after']] as const) {
     const setting = attr(properties, propertyName, attributeName)
@@ -151,7 +151,6 @@ export function readDocxParagraphFormatting(pkg: OfficePackage, paragraph: Eleme
       if (kind === 'bullet' || kind === 'decimal') { style.list = kind; style.listLevel = Number(level) }
     }
   }
-  const runs = descendants(paragraph, NS.word, 'r').map(readDocxRunStyle)
   for (const key of docxTextStyleKeys) if (runs.length && runs[0][key] !== undefined && runs.every(run => run[key] === runs[0][key])) Object.assign(style, { [key]: runs[0][key] })
   return style
 }

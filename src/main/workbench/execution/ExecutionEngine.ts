@@ -2413,7 +2413,9 @@ export class ExecutionEngine {
       }
       const stableSystem: ModelChatMessage[] = []
       const planningStage = coursewarePlanningStage(frozen)
-      if (frozen.orchestration === 'workflow' && !options?.delegatedBy && !options?.frozenReview)
+      if (frozen.workflow && frozen.orchestration === 'workflow')
+        stableSystem.push({ role: 'system', content: '用户在画布编排的工作图已由宿主绑定到本次运行。核对节点原回执及候选文件，依照原任务授权验证并交付可打开的成果，指出尚未保存或无法验证的项目。图完成不等于文件已交付。不要重新启动同一张图或重复生成。' })
+      else if (frozen.orchestration === 'workflow' && !options?.delegatedBy && !options?.frozenReview)
         stableSystem.push({ role: 'system', content: '用户通过 /workflow 明确要求本次任务使用现有 Workflow。请按实际目标建立并执行工作图；仅口头描述、普通工具调用或插入提示文字不能履行该意图。可用单个工具节点，不强制阶段、worker 数、GLX、模型或终稿检查；沿本 run 的 workflow/start、队列和 Job 执行，不另开根任务。无法执行时如实保留未完成。' })
       if (!planningStage && !frozen.contentOutput && !options?.delegatedBy && !frozen.fileContext?.officeCard
         && frozen.workspaceRoot && this.options.files && permission !== 'read-only')

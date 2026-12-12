@@ -16,7 +16,8 @@ import { XlsxFileEditor } from '../../documentFiles/office/XlsxFileEditor'
 import { OfficeSelectionHost } from '../../documentFiles/office/OfficeSelectionTools'
 import './officeFileView.css'
 import { usePptxPicker } from './usePptxPicker'
-import { CourseImportMenu } from '../../ui/CourseImportMenu'
+import { flushSync } from 'react-dom'
+import { WorkspaceStart } from './WorkspaceStart'
 function relativeFile(lesson: LessonWorkspace, filename: string) {
   const root = lesson.identity.normalizedDirectory.replace(/[\\/]$/, "");
   const lower = (value: string) => value.replace(/\\/g, "/").toLowerCase();
@@ -101,19 +102,12 @@ export function WorkspaceContentHost({ props, layout, editorFocus, enterEditor, 
       )}
       <WorkspaceDocumentTabs props={props} layout={layout} hidden={editorFocus} />
       {pptx.element}
-      {tabs.tabs.length === 0 && <section className="lesson-workbench-empty" aria-label="没有打开的文件">
-        <h2>在这里完成你的作品</h2>
-        <p>打开文件开始编辑，或在 果铃AI中描述目标，边创作边完善。</p>
-        <div className="lesson-chat-empty-actions">
-          <button type="button" onClick={() => void actions.run(() => tabs.createMarkdown())}>新建 MD 文档</button>
-          <button type="button" onClick={() => void actions.run(() => tabs.createText())}>新建 TXT 文档</button>
-          <button type="button" onClick={() => void actions.run(actions.newCourse)}>新建 果铃工程</button>
-          <CourseImportMenu busy={state.busy} onPptx={pptx.pick}
-            onFlow={props.onImportFlow ? () => props.onImportFlow?.() : undefined}
-            onHtml={props.onImportHtml ? () => props.onImportHtml?.() : undefined} />
-          <button type="button" onClick={() => void actions.run(() => actions.openWorkspace())}>打开文件夹</button>
-        </div>
-      </section>}
+      {!state.lesson && tabs.tabs.length === 0 && <WorkspaceStart host={props} pickPptx={pptx.pick}
+        openStudio={window.desktopAPI?.execution ? section => {
+          flushSync(() => { layout.setChatClosed(false); actions.setMobilePane('chat') })
+          window.dispatchEvent(new CustomEvent('guoling:open-studio', { detail: section }))
+        } : undefined}
+        revealFiles={() => { layout.setExplorerOpen(true); actions.setMobilePane('navigation') }} />}
 
       {state.lesson && (
         <div
@@ -175,8 +169,15 @@ export function WorkspaceContentHost({ props, layout, editorFocus, enterEditor, 
             )
           ) : tab.kind === 'presentation' || tab.kind === 'word' || tab.kind === 'spreadsheet' ? (
             <OfficeSelectionHost.Provider value={{ path: tab.path, prepare: () => tabs.prepareOfficeFiles([tab.path]), inputPending: tab.officeInputDirty, closing: tab.officeClosePending || tab.officeCloseLocked || tab.officeWindowSuspended,
-              toolbarTrailing: tab.kind === 'word' && layoutPreview !== tab.path ? <button type="button" disabled={tab.officePending}
-                onClick={() => openWordLayout(tab.id)}>版式预览</button> : undefined }}>
+              toolbarTrailing: tab.kind === 'word' && layoutPreview !== tab.path ? <>
+                <button type="button" disabled={tab.officePending} onClick={() => openWordLayout(tab.id)}>版式预览</button>
+                {props.onImportFlow && <button type="button" disabled={tab.officePending || state.busy || tab.officeClosePending || !tab.officeSnapshot}
+                  title="将当前文稿（含未保存修改）复制为可编辑的 Flow 工程，保留 Word 原件"
+                  onClick={() => void actions.run(async () => {
+                    const snapshot = (await tabs.captureOfficeForImport(tab.id))?.officeSnapshot
+                    if (snapshot) await props.onImportFlow?.(undefined, undefined, snapshot.binding)
+                  })}>转为 Flow</button>}
+              </> : undefined }}>
             {tab.officeClosePending && <div className="office-file-view__modes" role="group" aria-label="关闭前处理未保存的修改">
               <span>关闭前保存修改？</span>
               <button type="button" disabled={tab.officePending || tab.officeCloseLocked || tab.officeWindowSuspended} onClick={() => void tabs.resolveOfficeClose(tab.id, 'save')}>保存并关闭</button>
@@ -210,8 +211,8 @@ export function WorkspaceContentHost({ props, layout, editorFocus, enterEditor, 
                   if (result.opened === false) throw new Error(result.openError ?? '没有可用的关联程序')
                 }}
                 onImportToCourse={async () => {
-                  if (!await tabs.prepareOfficeFiles([tab.path])) return
-                  const snapshot = await tabs.reloadPptx(tab.id)
+                  const snapshot = (await tabs.captureOfficeForImport(tab.id))?.pptxSnapshot
+                  if (!snapshot) return
                   const file = new File([Uint8Array.from(snapshot.bytes)], snapshot.binding.path.split(/[\\/]/).pop() ?? tab.name,
                     { type: 'application/vnd.openxmlformats-officedocument.presentationml.presentation' })
                   if (await actions.newCourseFromPptx(file)) { layout.setContentClosed(false); actions.setMobilePane('workbench') }

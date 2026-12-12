@@ -12,7 +12,7 @@ import { inspectHtmlSource, flattenHtmlSourceNodes } from '../../src/shared/html
 import { applyHtmlSourceEdit } from '../../src/main/workbench/htmlPreview/htmlSourceEdits'
 
 const roots: string[] = []
-afterEach(async () => { for (const root of roots.splice(0)) await fs.rm(root, { recursive: true, force: true }) })
+afterEach(async () => { for (const root of roots.splice(0)) await fs.rm(root, { recursive: true, force: true, maxRetries: 3 }) })
 
 it('edits ordinary two-column HTML through its document writer and retains scope, structure and live data after save/reopen', async () => {
   const source = await fs.readFile(path.resolve('tests/fixtures/html-source-edit/two-column.html'), 'utf8')

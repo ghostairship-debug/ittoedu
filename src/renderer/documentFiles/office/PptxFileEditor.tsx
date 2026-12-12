@@ -16,6 +16,9 @@ import { QuickBarButton, QuickBarPopoverButton } from '../../editing/quickbar/Se
 import { unionBoxes } from '../../editing/quickbar/placeQuickBar'
 import { OfficeSelectionTools, type OfficeSelection } from './OfficeSelectionTools'
 import './pptxFileEditor.css'
+import { registerRegionShapes } from './pptxRegionShapes'
+import { PptxDesignTools } from './PptxDesignTools'
+import { PptxPageLabel } from './PptxPageLabel'
 
 export interface PptxFileEditorProps {
   snapshot: PptxPreviewSnapshot
@@ -88,6 +91,13 @@ export const PptxFileEditor = forwardRef<OfficeEditorHandle, PptxFileEditorProps
   const [ready, setReady] = useState(0), [slides, setSlides] = useState<SlideId[]>([])
   const [page, setPage] = useState<SlideId | null>(null), [selection, setSelection] = useState<Selection>({ kind: 'none' })
   const [dirty, setDirty] = useState(false), [saving, setSaving] = useState(false), [playing, setPlaying] = useState(false)
+  const pageVersions = useRef(new Map<SlideId, number>())
+  const [zoom, setZoom] = useState(0)
+  const zoomRef = useRef(zoom); zoomRef.current = zoom
+  const resizeCanvas = useRef<(() => void) | null>(null)
+  const [converting, setConverting] = useState(false)
+  useEffect(() => registerRegionShapes(surface.current, () => session.current?.editor, () => view.current?.slideId), [ready, playing])
+  useEffect(() => { resizeCanvas.current?.() }, [zoom])
   const [playbackStart, setPlaybackStart] = useState(0)
   const [error, setError] = useState<string | null>(null), [openError, setOpenError] = useState<string | null>(null)
   const [reload, setReload] = useState(0)
@@ -221,7 +231,7 @@ export const PptxFileEditor = forwardRef<OfficeEditorHandle, PptxFileEditorProps
         opened.editor.toSlide = (...args) => localOfficeProjection(toSlide(...args))
         opened.editor.renderedElement = (...args) => localOfficeProjection(renderedElement(...args))
         session.current = opened; source.current = props.snapshot
-        submitted.current = null; sequence.current = 0
+        submitted.current = null; sequence.current = 0; pageVersions.current.clear()
         const doc = opened.editor.doc
         const chosen = doc.slideOrder.find(id => doc.slides[id]?.origin?.part === rememberedPart.current)
           ?? doc.slideOrder[Math.min(rememberedIndex.current, doc.slideOrder.length - 1)] ?? null
@@ -230,7 +240,12 @@ export const PptxFileEditor = forwardRef<OfficeEditorHandle, PptxFileEditorProps
         unwatch.current = opened.editor.subscribe(change => {
           setSelection(change.selection)
           if (change.source !== 'selection') {
-            sequence.current++; setSlides([...opened.editor.doc.slideOrder]); reportDirty()
+            sequence.current++
+            for (const id of change.dirtySlides) pageVersions.current.set(id, sequence.current)
+            for (const id of change.removedSlides) pageVersions.current.delete(id)
+            if (change.createdSlides.size || change.removedSlides.size || change.movedSlides.size)
+              setSlides([...opened.editor.doc.slideOrder])
+            reportDirty()
           }
           publishFocus()
           // SDK listeners update their DOM/text selection after the model notification.
@@ -262,12 +277,13 @@ export const PptxFileEditor = forwardRef<OfficeEditorHandle, PptxFileEditorProps
     const unregister = toolbar.current ? mounted.registerTextUi(toolbar.current) : () => {}
     const fit = () => {
       const { width, height } = current.editor.doc.meta
-      const scale = Math.min(Math.max(1, available.clientWidth - 48) / width, Math.max(1, available.clientHeight - 48) / height)
+      const scale = zoomRef.current || Math.min(Math.max(1, available.clientWidth - 48) / width, Math.max(1, available.clientHeight - 48) / height)
       container.style.width = width * scale + 'px'; container.style.height = height * scale + 'px'
       mounted.setZoom(scale)
     }
+    resizeCanvas.current = fit
     const observer = new ResizeObserver(fit); observer.observe(available); fit(); publishFocus()
-    return () => { unregister(); observer.disconnect(); mounted.destroy(); if (view.current === mounted) view.current = null }
+    return () => { resizeCanvas.current = null; unregister(); observer.disconnect(); mounted.destroy(); if (view.current === mounted) view.current = null }
   }, [ready, props.active, playing])
 
   useEffect(() => {
@@ -520,6 +536,16 @@ export const PptxFileEditor = forwardRef<OfficeEditorHandle, PptxFileEditorProps
         }
       } } : null
   const hasUnsavedChanges = dirty || props.snapshot.draftDirty
+  async function convertToSlides() {
+    if (converting || !props.onImportToCourse || !canEdit) return
+    const captured = session.current
+    setConverting(true); setError(null)
+    try {
+      if (!await flushRef.current() || !alive.current || session.current !== captured || latest.current.active === false) return
+      await latest.current.onImportToCourse?.()
+    } catch (reason) { if (alive.current) setError(message(reason)) }
+    finally { if (alive.current) setConverting(false) }
+  }
   return <div className="pptx-editor" ref={root} aria-label="PPT 原件编辑器"
     onPointerDownCapture={event => { if (surface.current?.contains(event.target as Node)) pointerDown.current = true }}>
     <div className="pptx-editor__toolbar" ref={toolbar} role="toolbar" aria-label="演示文稿编辑工具">
@@ -550,6 +576,8 @@ export const PptxFileEditor = forwardRef<OfficeEditorHandle, PptxFileEditorProps
         {button('粘贴', '粘贴对象（Ctrl+V）', () => { void clipboard('paste') }, clipboardBusy)}
         {button('全选', '全选本页对象（Ctrl+A）', () => canvas(selectAllPptxObjects))}
       </div>}</QuickBarPopoverButton>
+      {ready > 0 && session.current && page && !playing && <PptxDesignTools key={page} editor={session.current.editor} page={page}
+        currentView={() => view.current} disabled={!canEdit} canvas={canvas} onError={reason => setError(message(reason))} />}
       <button type="button" aria-label="对象选择窗格" aria-pressed={showObjects} disabled={!canEdit}
         onClick={() => setShowObjects(value => !value)}>对象</button>
       {button('查找', '查找或替换文字', () => view.current?.openTextSearch())}
@@ -567,6 +595,8 @@ export const PptxFileEditor = forwardRef<OfficeEditorHandle, PptxFileEditorProps
         if (!slide?.origin?.part || !origin || origin.part !== slide.origin.part) { setError('请选择当前页中可编辑的对象。'); return }
         setPropertyTarget({ part: slide.origin.part, shapeId: String(origin.spid) })
       })() }}>{propertyTarget ? '收起属性' : '精细属性'}</button>}
+      {props.onImportToCourse && !playing && <button type="button" disabled={!canEdit || saving || converting}
+        title="用当前草稿新建可编辑的果铃演示工程，保留原件" onClick={() => void convertToSlides()}>{converting ? '正在转换…' : '转为 Slides'}</button>}
       <span className="pptx-editor__status" role="status">{saving ? '正在处理…' : hasUnsavedChanges ? '未保存' : '已保存'}</span>
       <button type="button" disabled={saving || !ready} onClick={() => { void (async () => {
         if (playing) setPlaying(false)
@@ -596,10 +626,7 @@ export const PptxFileEditor = forwardRef<OfficeEditorHandle, PptxFileEditorProps
             <button type="button" className={page === id ? 'is-active' : ''} aria-current={page === id ? 'page' : undefined}
               aria-label={'幻灯片 ' + (at + 1)} onClick={() => navigate(id)}>
               <span className="pptx-editor__page-number">{at + 1}</span>
-              <span>{session.current?.editor.doc.slides[id]?.children.map(child => {
-                const el = session.current?.editor.effectiveElement(child) as unknown as { text?: { paragraphs?: Array<{ runs?: Array<{ text?: string }> }> } }
-                return el?.text?.paragraphs?.map(p => p.runs?.map(r => r.text ?? '').join('')).join(' ')
-              }).filter(Boolean).join(' ').slice(0,60) || '幻灯片 ' + (at + 1)}</span>
+              {session.current && <PptxPageLabel editor={session.current.editor} id={id} index={at} revision={pageVersions.current.get(id) ?? 0} />}
             </button>
           </li>)}</ol>
           <div className="pptx-editor__page-actions">
@@ -607,7 +634,7 @@ export const PptxFileEditor = forwardRef<OfficeEditorHandle, PptxFileEditorProps
             {button('下移', '下移幻灯片', () => changeSlide('down'), index >= slides.length - 1)}
           </div>
         </aside>
-        <div className="pptx-editor__viewport" ref={viewport}>
+        <div className="pptx-editor__viewport" ref={viewport} data-zoomed={zoom > 0}>
           {!ready && <p role="status">正在打开可编辑文稿…</p>}
           <div ref={surface} className="pptx-editor__surface" data-testid="pptx-edit-surface" inert={propertyDirty || undefined}
             onContextMenu={event => {
@@ -705,6 +732,12 @@ export const PptxFileEditor = forwardRef<OfficeEditorHandle, PptxFileEditorProps
       <span>{slides.length ? '第 ' + (index + 1) + ' / ' + slides.length + ' 页' : ''}</span>
       <span>{selectedIds.length ? '已选 ' + selectedIds.length + ' 个对象 · ' : ''}双击文字编辑 · Shift 多选 / 空白处框选 · Ctrl+D 创建副本</span>
       {props.snapshot.history?.notice && <span>{props.snapshot.history.notice}</span>}
+      {!playing && ready > 0 && <label className="pptx-editor__zoom">
+        <select aria-label="幻灯片缩放" value={zoom} onChange={event => setZoom(Number(event.target.value))}>
+          <option value={0}>适应窗口</option>
+          {[25,50,75,100,125,150,200,300].map(value => <option value={value/100} key={value}>{value}%</option>)}
+        </select>
+      </label>}
       {props.onOpenExternal && <button type="button" onClick={() => { void props.onOpenExternal?.() }}>外部打开</button>}
     </footer>
     {contextMenu && <div className="pptx-editor__context-menu" role="menu" aria-label="对象快捷操作" style={{ left: contextMenu.x, top: contextMenu.y }}>

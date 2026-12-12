@@ -16,7 +16,10 @@ async function fixture(rows: OfficeCellValue[][]) {
 
 describe('Excel daily range operations preserve package semantics', () => {
   it('patches styles, dimensions and hidden flags while preserving unrelated parts', async () => {
-    const original = await fixture([[1.25, 2], [3, 4]]), before = unzipSync(original)
+    const original = await fixture([[1.25, 2], [3, 4]])
+    // Repacking with zipSync writes the current DOS timestamp into every header.
+    // Compare the exact input bytes and all unpacked parts from before the edit.
+    const originalBytes = Uint8Array.from(original), before = unzipSync(originalBytes)
     const result = await edits(original, [
       { type: 'rangeStyle', sheet: 'Data', range: 'A1:B2', style: { bold: true, italic: true, fillColor: 'FFF2CC', fontColor: 'C00000', horizontal: 'center', numberFormat: '0.00%' } },
       { type: 'rowHeight', sheet: 'Data', row: 2, height: 42 }, { type: 'columnWidth', sheet: 'Data', column: 2, width: 25 },
@@ -32,7 +35,8 @@ describe('Excel daily range operations preserve package semantics', () => {
     const after = unzipSync(result.bytes)
     expect(after['customXml/opaque.bin']).toEqual(before['customXml/opaque.bin'])
     expect(after['xl/worksheets/sheet2.xml']).toEqual(before['xl/worksheets/sheet2.xml'])
-    expect(original).toEqual(zipSync(before))
+    expect(original).toEqual(originalBytes)
+    expect(unzipSync(original)).toEqual(before)
   })
 
   it('merges only without content loss and refuses partial unmerge outside the requested range', async () => {
@@ -101,12 +105,12 @@ describe('Excel daily range operations preserve package semantics', () => {
     const name = xml.createElementNS(NS.sheet, 'definedName'); name.setAttribute('name', 'Amounts'); name.textContent = 'Data!$A$1:$A$3'; names.appendChild(name); pkg.write(pkg.main())
     const source = pkg.save(), inserted = await edits(source, [{ type: 'insertRows', sheet: 'Data', index: 2, count: 1 }])
     expect(inserted.calculation?.status).toBe('complete')
-    expect(inspect(inserted.bytes).cells).toEqual(expect.arrayContaining([{ cell: 'A3', value: 2 }, { cell: 'A4', value: 3 }, { cell: 'B1', value: 6, formula: 'SUM(A1:A4)' }]))
+    expect(inspect(inserted.bytes).cells).toEqual(expect.arrayContaining([{ numberFormatId: 0, cell: 'A3', value: 2 }, { numberFormatId: 0, cell: 'A4', value: 3 }, { numberFormatId: 0, cell: 'B1', value: 6, formula: 'SUM(A1:A4)' }]))
     const insertedView = inspectOfficeContent(inserted.bytes, 'xlsx'); if (insertedView.format !== 'xlsx') throw new Error('Expected XLSX')
-    expect(insertedView.sheets[1].cells).toEqual(expect.arrayContaining([{ cell: 'A1', value: 4, formula: 'Data!$A$3*2' }, { cell: 'B1', value: 6, formula: 'SUM(Amounts)' }]))
+    expect(insertedView.sheets[1].cells).toEqual(expect.arrayContaining([{ numberFormatId: 0, cell: 'A1', value: 4, formula: 'Data!$A$3*2' }, { numberFormatId: 0, cell: 'B1', value: 6, formula: 'SUM(Amounts)' }]))
     const removed = await edits(inserted.bytes, [{ type: 'deleteRows', sheet: 'Data', index: 3, count: 1 }])
     expect(removed.calculation?.status).toBe('complete')
-    expect(inspect(removed.bytes).cells).toEqual(expect.arrayContaining([{ cell: 'A3', value: 3 }, { cell: 'B1', value: 4, formula: 'SUM(A1:A3)' }]))
+    expect(inspect(removed.bytes).cells).toEqual(expect.arrayContaining([{ numberFormatId: 0, cell: 'A3', value: 3 }, { numberFormatId: 0, cell: 'B1', value: 4, formula: 'SUM(A1:A3)' }]))
     const removedView = inspectOfficeContent(removed.bytes, 'xlsx'); if (removedView.format !== 'xlsx') throw new Error('Expected XLSX')
     expect(removedView.sheets[1].cells.find(cell => cell.cell === 'A1')?.value).toBe('#REF!')
     expect(removedView.sheets[1].cells.find(cell => cell.cell === 'B1')?.value).toBe(4)
@@ -116,7 +120,7 @@ describe('Excel daily range operations preserve package semantics', () => {
     const source = await fixture([[2, { formula: '$A1*2' }], [5, { formula: 'A2*2' }]])
     const inserted = await edits(source, [{ type: 'insertColumns', sheet: 'Data', index: 1, count: 1 }])
     expect(inserted.calculation?.status).toBe('complete')
-    expect(inspect(inserted.bytes).cells).toEqual(expect.arrayContaining([{ cell: 'B1', value: 2 }, { cell: 'C1', formula: '$B1*2', value: 4 }, { cell: 'C2', formula: 'B2*2', value: 10 }]))
+    expect(inspect(inserted.bytes).cells).toEqual(expect.arrayContaining([{ numberFormatId: 0, cell: 'B1', value: 2 }, { numberFormatId: 0, cell: 'C1', formula: '$B1*2', value: 4 }, { numberFormatId: 0, cell: 'C2', formula: 'B2*2', value: 10 }]))
     const dynamic = await fixture([[1, { formula: 'INDIRECT("A1")' }]]), before = Uint8Array.from(dynamic)
     await expect(edits(dynamic, [{ type: 'insertRows', sheet: 'Data', index: 1, count: 1 }])).rejects.toThrow('动态')
     expect(dynamic).toEqual(before)

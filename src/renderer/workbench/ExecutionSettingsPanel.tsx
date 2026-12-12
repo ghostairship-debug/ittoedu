@@ -220,10 +220,23 @@ export function ExecutionSettingsPanel({ open, entry = 'default', onClose, api: 
   if (!open) return null
 
   const close = () => { if (!busy) { setApiKey(''); onClose() } }
+  const jumpTo = (section: 'account' | 'agents' | 'models' | 'connections' | 'services') => {
+    const target = dialog.current?.querySelector<HTMLElement>(`[data-settings-section="${section}"]`)
+    if (!target) return
+    if (target instanceof HTMLDetailsElement) target.open = true
+    target.scrollIntoView?.({ block: 'start' })
+    target.focus({ preventScroll: true })
+  }
   const keys = (event: KeyboardEvent<HTMLElement>) => {
+    if (event.nativeEvent.isComposing) return
     if (event.key === 'Escape') { event.preventDefault(); close() }
     if (event.key !== 'Tab') return
-    const available = [...(dialog.current?.querySelectorAll<HTMLElement>('button:not(:disabled),input:not(:disabled),select:not(:disabled),textarea:not(:disabled)') ?? [])]
+    const controls = dialog.current?.querySelectorAll<HTMLElement>('button,input,select,textarea,summary,a[href]') ?? []
+    const available = [...controls].filter(control => {
+      if (control.matches(':disabled,[type=hidden]') || control.closest('[hidden]') || control.tabIndex < 0) return false
+      const owner = control.localName === 'summary' ? control.parentElement?.parentElement : control.parentElement
+      return !owner?.closest('details:not([open])')
+    })
     const first = available[0], last = available.at(-1)
     if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus() }
     else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus() }
@@ -547,8 +560,15 @@ export function ExecutionSettingsPanel({ open, entry = 'default', onClose, api: 
         <h2 id="execution-settings-title" style={{ margin: 0 }}>模型与连接</h2>
         <button type="button" className="secondary-button execution-settings-panel__close" onClick={close} disabled={busy} aria-label="关闭模型连接设置" title="关闭模型连接设置">×</button>
       </header>
+      {entry === 'default' && <nav className="settings-index" aria-label="设置导航">
+        <button type="button" onClick={() => jumpTo('account')}>账号登录</button>
+        <button type="button" onClick={() => jumpTo('agents')}>子任务</button>
+        <button type="button" onClick={() => jumpTo('models')}>模型角色</button>
+        <button type="button" onClick={() => jumpTo('connections')}>连接管理</button>
+        <button type="button" onClick={() => jumpTo('services')}>更多服务</button>
+      </nav>}
       <div className="execution-settings-panel__body">
-      <p style={{ margin: 0 }}>登录后为未配置的主力、压缩和图片角色推荐模型；已有选择和未保存的手动修改保留。下次任务生效，计费按所选连接。</p>
+      <p data-settings-section="account" tabIndex={-1} style={{ margin: 0 }}>登录后为未配置的主力、压缩和图片角色推荐模型；已有选择和未保存的手动修改保留。下次任务生效，计费按所选连接。</p>
       <section aria-label="ChatGPT 登录" style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center' }}>
         {loggedInAccounts.length > 0 && <small>已登录 ChatGPT：{loggedInAccounts.map(item => `${item.connection.accountId} · ${billingLabels[item.connection.billing.kind]}`).join('；')}</small>}
         {entry === 'chatgpt-oauth' && <p style={{ margin: 0 }}>通过系统浏览器登录当前账号，读取模型目录；此过程不会发起生成。</p>}
@@ -563,14 +583,14 @@ export function ExecutionSettingsPanel({ open, entry = 'default', onClose, api: 
       {status && <p role="status" style={{ margin: 0 }}>{status}</p>}
       {loginId && <button type="button" className="secondary-button" onClick={() => void cancelLogin()} style={{ justifySelf: 'start' }}>取消 ChatGPT 登录</button>}
       {settings && !settings.secureStorageAvailable && <p role="alert">系统安全凭据存储不可用，无法修改模型角色或读取密钥；免 Key 搜索设置仍可保存，原配置保留。</p>}
-      {entry === 'default' && <fieldset disabled={busy || !settings} style={{ border: 0, padding: 0, margin: 0, display: 'grid', gap: 8 }}>
+      {entry === 'default' && <fieldset data-settings-section="agents" tabIndex={-1} disabled={busy || !settings} style={{ border: 0, padding: 0, margin: 0, display: 'grid', gap: 8 }}>
         <legend style={{ fontWeight: 600 }}>子任务协作</legend>
         <label style={field}>子任务并发上限<input type="number" min={1} max={MAX_NATIVE_CONCURRENCY_LIMIT} step={1}
           value={nativeConcurrency} onChange={event => setNativeConcurrency(event.target.value)} /></label>
         <small>默认 10，可设为 1–32；新任务生效。同一任务树共享上限，超出的子任务排队。</small>
         <button type="button" className="secondary-button" onClick={() => void saveNativeConcurrency()} style={{ justifySelf: 'start' }}>保存子任务设置</button>
       </fieldset>}
-      <fieldset disabled={busy || !settings || !settings.secureStorageAvailable} style={{ border: 0, padding: 0, margin: 0, display: 'grid', gap: 12 }}>
+      <fieldset data-settings-section="models" tabIndex={-1} disabled={busy || !settings || !settings.secureStorageAvailable} style={{ border: 0, padding: 0, margin: 0, display: 'grid', gap: 12 }}>
         <legend style={{ fontWeight: 600, marginBottom: 10 }}>下次任务使用的模型</legend>
         <div className="execution-settings-primary-models" role="group" aria-label="默认模型配置" style={grid}>
           {renderRole('conversation')}
@@ -607,7 +627,7 @@ export function ExecutionSettingsPanel({ open, entry = 'default', onClose, api: 
           {(['vision', 'imageGenerate', 'imageEdit'] as const).map(role => <details key={role}><summary>高级：{roleLabels[role]}{role === 'vision' && !roles[role].connectionId ? '（默认跟随主力模型）' : ''}</summary>{renderRole(role)}</details>)}
         </div></details>
       </fieldset>
-      {entry === 'default' && <details><summary>连接详情</summary>
+      {entry === 'default' && <details data-settings-section="connections" tabIndex={-1}><summary>连接详情</summary>
       <fieldset disabled={busy || !settings || Boolean(loginId)} style={{ border: 0, padding: 0, margin: 0, display: 'grid', gap: 12 }}>
         <legend style={{ fontWeight: 600, marginBottom: 10 }}>连接</legend>
         <div role="group" aria-label="快速接入" style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
@@ -662,6 +682,7 @@ export function ExecutionSettingsPanel({ open, entry = 'default', onClose, api: 
         {models.length > 0 && <details open><summary>模型目录</summary><div style={{ maxHeight: 140, overflow: 'auto' }}>{models.map(model => <div key={model}><code>{model}</code></div>)}</div></details>}
       </fieldset>
       </details>}
+      {entry === 'default' && <h3 data-settings-section="services" tabIndex={-1}>更多服务</h3>}
       {entry === 'default' && settings && api && <SpeechSettingsSection settings={settings} api={api} disabled={busy}
         onSaved={value => { setSettings(value); setProfileRevision(value.profile.revision); onSaved?.(value) }} />}
       {entry === 'default' && settings && api && <SearchSettingsSection settings={settings} api={api} onSaved={value => { setSettings(value); setProfileRevision(value.profile.revision); onSaved?.(value) }} />}

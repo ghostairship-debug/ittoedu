@@ -11,7 +11,7 @@ export function WorkspaceGrid({ layout, editorFocus, proPanel = null, mobilePane
  const [width, setWidth] = useState(1200)
  useEffect(() => {
    const element = host.current
-   if (!element) return
+   if (!element || typeof ResizeObserver === 'undefined') return
    const observer = new ResizeObserver(entries => setWidth(entries[0]?.contentRect.width ?? element.clientWidth))
    observer.observe(element)
    return () => observer.disconnect()

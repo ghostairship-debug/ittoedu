@@ -4,7 +4,7 @@ import { Buffer } from 'node:buffer'
 import { UserFacingError } from '../../../shared/errors'
 import type { FileArtifactBinding } from '../../../shared/workbench/mediaFiles'
 import type { WorkspaceOperationResult } from '../../../shared/workbench/workspaceFiles'
-import { validateWorkspaceEntryName } from '../WorkspaceFiles'
+import { WorkspaceFilesError, validateWorkspaceEntryName } from '../WorkspaceFiles'
 import { AgentFileOutcomeUnknown } from '../../../core/tools/AgentFileTools'
 import { applyOfficeContentOffThread, applyOfficeObjectEditOffThread, inspectOfficeContentOffThread, mergeOfficeDraftOffThread, prepareOfficeFileCandidateOffThread } from './officeContentWorker'
 import type { OfficeCandidateContent } from '../../../shared/workbench/officeCandidate'
@@ -31,6 +31,7 @@ export interface OfficeFileContext {
   operationId?: string
 }
 export interface OfficeFileDestination {
+  exclusive?: true
   workspaceId: string
   targetDirectoryId: string
   name: string
@@ -273,7 +274,11 @@ export class OfficeFileService {
     this.active(context)
     const receipt = await this.host.files.createFile({ ...destination, format: 'file', bytes: prepared.bytes }, () => this.active(context))
     const created = receipt.items.find(item => (item.status === 'success' || item.status === 'partial') && item.targetPath)
-    if (!created?.targetPath) throw new Error(receipt.items.find(item => item.error)?.error?.message ?? 'Office 文件尚未保存')
+    if (!created?.targetPath) {
+      const failure = receipt.items.find(item => item.error)?.error
+      if (failure) throw new WorkspaceFilesError(failure.code, failure.message)
+      throw new Error('Office 文件尚未保存')
+    }
     let binding: FileArtifactBinding, inspection: OfficeContentInspection
     try {
       binding = await this.host.artifacts.bind(created.targetPath)

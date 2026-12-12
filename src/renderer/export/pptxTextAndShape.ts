@@ -72,15 +72,18 @@ function textStyleKey(style: ResolvedTextStyle): string {
   ].join('|')
 }
 
-function pptxTextRuns(node: TextNode, fontSize: number): PptxGenJS.TextProps[] {
+export interface PptxTextLink { start: number; end: number; url: string; tooltip?: string }
+function pptxTextRuns(node: TextNode, fontSize: number, links: PptxTextLink[]): PptxGenJS.TextProps[] {
   const characters = Array.from(node.text)
   const boundaries = new Set<number>([0, characters.length])
   for (const run of node.runs) {
     boundaries.add(clamp(Math.floor(run.start), 0, characters.length))
     boundaries.add(clamp(Math.floor(run.end), 0, characters.length))
   }
+  for (const link of links) { boundaries.add(link.start); boundaries.add(link.end) }
   const ordered = [...boundaries].sort((left, right) => left - right)
-  const segments: Array<{ text: string; style: ResolvedTextStyle }> = []
+  const segments: Array<{ text: string; style: ResolvedTextStyle; link?: PptxTextLink }> = []
+  let linkCursor = 0
   for (let boundaryIndex = 0; boundaryIndex < ordered.length - 1; boundaryIndex += 1) {
     const start = ordered[boundaryIndex]
     const end = ordered[boundaryIndex + 1]
@@ -88,16 +91,19 @@ function pptxTextRuns(node: TextNode, fontSize: number): PptxGenJS.TextProps[] {
     const style = resolvedTextStyle(node, start)
     const previous = segments.at(-1)
     const text = characters.slice(start, end).join('')
-    if (previous && textStyleKey(previous.style) === textStyleKey(style)) previous.text += text
-    else segments.push({ text, style })
+    while (linkCursor < links.length && links[linkCursor]!.end <= start) linkCursor++
+    const candidate = links[linkCursor], link = candidate && candidate.start <= start && candidate.end >= end ? candidate : undefined
+    if (previous && previous.link === link && textStyleKey(previous.style) === textStyleKey(style)) previous.text += text
+    else segments.push({ text, style, link })
   }
   if (segments.length === 0) {
     segments.push({ text: '', style: resolvedTextStyle(node, 0) })
   }
 
-  return segments.map(({ text, style }) => ({
+  return segments.map(({ text, style, link }) => ({
     text,
     options: {
+      ...(link ? { hyperlink: { url: link.url, ...(link.tooltip ? { tooltip: link.tooltip } : {}) } } : {}),
       bold: style.bold,
       italic: style.italic,
       underline: style.underline ? { style: 'sng' } : undefined,
@@ -120,6 +126,7 @@ export function addPptxTextNode(
   slide: PptxDrawingTarget,
   node: TextNode,
   scale: CanvasScale,
+  links: PptxTextLink[] = [],
 ): void {
   if (
     node.style.writingMode === 'vertical-lr' ||
@@ -167,7 +174,7 @@ export function addPptxTextNode(
       )
     : 0
 
-  slide.addText(pptxTextRuns(node, renderedFontSize), {
+  slide.addText(pptxTextRuns(node, renderedFontSize, links), {
     flipH: node.flipX,
     flipV: node.flipY,
     ...pptxNodePosition(effectiveNode, scale),
