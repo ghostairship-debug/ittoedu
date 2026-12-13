@@ -4,7 +4,7 @@ import type { ComponentContainer, ComponentImplementation, ComponentInstance, Co
 import { componentDefinitionBuiltinKey, componentSurface, componentContainers, isComponentVisibleAtSurface, owningContainer } from '../../../shared/contracts/component-platform/project'
 import { captureComponentOperation } from '../../drivers/courseV10Operations'
 import { equalComponentValue } from '../../../shared/componentValue'
-import { authoringAssetIds, componentAssetIds, rebindAuthoringAssets, rebindInteractionReferences, rebindProfessionalAssets, rebindWebAssets, sourceAssetIds, sourceModuleBindings } from './references'
+import { authoringAssetIds, componentAssetIds, rebindAuthoringAssets, rebindCopiedFrameLink, rebindInteractionReferences, rebindProfessionalAssets, rebindWebAssets, sourceAssetIds, sourceModuleBindings } from './references'
 import type { LibraryDiagnostic, LibraryIdentityMap, LibraryInputValues, LibraryReferenceAdapter } from './types'
 import { rebindComponentLibraryImplementation } from './rebindSource'
 import { createProfessionalDocumentIdentityCopy } from './professionalCopy'
@@ -267,6 +267,7 @@ export function prepareComponentLibraryInsertion(project: CourseProjectV10, inpu
   }
   const copyInstance = (original: ComponentInstance): ComponentInstance => {
     let instance: ComponentInstance = { ...structuredClone(original), data: rebindData(original), id: identities.instances.get(original.id)!, definitionId: identities.definitions.get(original.definitionId)! }
+    rebindCopiedFrameLink(instance, identities.instances)
     if (original.stateBindings) instance.stateBindings = Object.fromEntries(Object.entries(original.stateBindings).map(([alias, key]) => [alias, stateKeys.get(key) ?? key]))
     if (!instance.definitionId) throw new Error(`库条目缺少定义：${original.definitionId}`)
     const key=componentDefinitionBuiltinKey(entry.definitions[original.definitionId])

@@ -32,6 +32,25 @@ extraResources:
     filter:
       - creative-reference/README.md
       - creative-reference/design-choices.md
+      - creative-reference/samples/*.md
+      - creative-reference/samples/sketches/*.json
+      - creative-reference/samples/drawings/*.json
+      - creative-reference/samples/drawings/*.md
+      - creative-reference/samples/drawings/evidence.png
+      - creative-reference/samples/drawings/*.svg
+      - creative-reference/samples/drawings/*/*.md
+      - creative-reference/samples/drawings/*/*.svg
+      - creative-reference/samples/drawings/*/*.png
+      - docs/creative-production/quality/evidence/bridge/纸桥实验室.glx
+      - docs/creative-production/quality/evidence/bridge/04.jpg
+      - docs/creative-production/quality/evidence/word/M.docx
+      - docs/creative-production/quality/evidence/word/M-print-1.png
+      - docs/creative-production/quality/evidence/museum/E.docx
+      - docs/creative-production/quality/evidence/museum/E.png
+      - docs/creative-production/quality/evidence/ppt/E.pptx
+      - docs/creative-production/quality/evidence/ppt/E-overview.png
+      - docs/creative-production/quality/evidence/xlsx/雨水花园.xlsx
+      - docs/creative-production/quality/evidence/xlsx/base.png
       - docs/creative-production/README.md
       - docs/creative-production/editions/2026-12-13/README.md
       - docs/creative-production/editions/2026-12-13/雾港夜报·闭版前二十分钟.glx

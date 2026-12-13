@@ -1,0 +1,792 @@
+{
+  "oauth": [
+    {
+      "name": "GA2",
+      "builtMain": "2026-12-13T06:35:26.692Z",
+      "firstContentSaveMs": 127625,
+      "finalSaveMs": 315974,
+      "editableMs": 375742,
+      "coldPages": 3,
+      "records": [
+        {
+          "role": "child",
+          "status": "completed",
+          "profile": "general",
+          "sent": true,
+          "toolCount": 48,
+          "initialBytes": 90017,
+          "directEntryHint": false,
+          "injected": [
+            {
+              "skill": "orchestrate-courseware",
+              "file": "presentation-script.md",
+              "chars": 3939,
+              "truncated": false
+            }
+          ],
+          "inlineMarkdownChars": [
+            1090
+          ],
+          "userChars": 6932,
+          "requests": 1,
+          "calls": [],
+          "frames": []
+        },
+        {
+          "role": "child",
+          "status": "completed",
+          "profile": "general",
+          "sent": true,
+          "toolCount": 48,
+          "initialBytes": 75129,
+          "directEntryHint": false,
+          "injected": [
+            {
+              "skill": "orchestrate-courseware",
+              "file": "creation-plan.md",
+              "chars": 1235,
+              "truncated": false
+            }
+          ],
+          "inlineMarkdownChars": [],
+          "userChars": 2279,
+          "requests": 1,
+          "calls": [],
+          "frames": []
+        },
+        {
+          "role": "parent",
+          "status": "completed",
+          "profile": "general",
+          "workflow": {
+            "status": "completed",
+            "unfinished": []
+          },
+          "sent": true,
+          "toolCount": 64,
+          "initialBytes": 88591,
+          "directEntryHint": false,
+          "injected": [],
+          "inlineMarkdownChars": [],
+          "userChars": 218,
+          "requests": 25,
+          "calls": [
+            {
+              "tool": 1,
+              "name": "skills.list",
+              "origin": "model",
+              "catalog": [
+                "orchestrate-workflow",
+                "research-and-report",
+                "data-and-report"
+              ]
+            },
+            {
+              "tool": 2,
+              "name": "skills.read",
+              "origin": "model",
+              "skill": "orchestrate-workflow",
+              "file": "SKILL.md",
+              "chars": 4086,
+              "truncated": false
+            },
+            {
+              "tool": 3,
+              "name": "workflow",
+              "origin": "model",
+              "action": "start"
+            },
+            {
+              "tool": 13,
+              "name": "project.apply",
+              "origin": "host",
+              "newPages": 3,
+              "commit": "committed",
+              "revision": 1,
+              "sameBlankPagePath": true,
+              "firstPageType": "json",
+              "fromScript": true,
+              "diagnostics": [
+                "content-design-viewport",
+                "html-semantic-source-scope"
+              ]
+            },
+            {
+              "tool": 14,
+              "name": "file.save",
+              "origin": "host",
+              "saved": 1,
+              "current": 1
+            },
+            {
+              "tool": 15,
+              "name": "view.check",
+              "origin": "host",
+              "status": "unverified",
+              "steps": [
+                "view-check-target-missing"
+              ]
+            },
+            {
+              "tool": 19,
+              "name": "view.observe",
+              "origin": "model"
+            },
+            {
+              "tool": 20,
+              "name": "view.observe",
+              "origin": "model"
+            },
+            {
+              "tool": 21,
+              "name": "view.observe",
+              "origin": "model"
+            },
+            {
+              "tool": 22,
+              "name": "view.observe",
+              "origin": "model"
+            },
+            {
+              "tool": 26,
+              "name": "project.apply",
+              "origin": "model",
+              "commit": "committed",
+              "revision": 2,
+              "diagnostics": []
+            },
+            {
+              "tool": 27,
+              "name": "view.observe",
+              "origin": "model"
+            },
+            {
+              "tool": 28,
+              "name": "view.click",
+              "origin": "model"
+            },
+            {
+              "tool": 29,
+              "name": "view.click",
+              "origin": "model"
+            },
+            {
+              "tool": 30,
+              "name": "view.click",
+              "origin": "model"
+            },
+            {
+              "tool": 31,
+              "name": "view.click",
+              "origin": "model"
+            },
+            {
+              "tool": 34,
+              "name": "project.apply",
+              "origin": "model",
+              "commit": "committed",
+              "revision": 3,
+              "diagnostics": []
+            },
+            {
+              "tool": 35,
+              "name": "view.observe",
+              "origin": "model"
+            },
+            {
+              "tool": 36,
+              "name": "view.click",
+              "origin": "model"
+            },
+            {
+              "tool": 37,
+              "name": "view.click",
+              "origin": "model"
+            },
+            {
+              "tool": 38,
+              "name": "file.save",
+              "origin": "model",
+              "saved": 3,
+              "current": 3
+            },
+            {
+              "tool": 41,
+              "name": "view.observe",
+              "origin": "model"
+            },
+            {
+              "tool": 42,
+              "name": "view.check",
+              "origin": "model",
+              "status": "passed",
+              "steps": [
+                "matched",
+                "matched",
+                "matched"
+              ]
+            }
+          ],
+          "frames": [
+            {
+              "request": 7,
+              "tool": 19,
+              "revision": 1,
+              "page": 1,
+              "receiptCoinLabels": [],
+              "completedWithFetch": true
+            },
+            {
+              "request": 8,
+              "tool": 20,
+              "revision": 1,
+              "page": 1,
+              "receiptCoinLabels": [],
+              "completedWithFetch": true
+            },
+            {
+              "request": 8,
+              "tool": 21,
+              "revision": 1,
+              "page": 2,
+              "receiptCoinLabels": [],
+              "completedWithFetch": true
+            },
+            {
+              "request": 8,
+              "tool": 22,
+              "revision": 1,
+              "page": 3,
+              "receiptCoinLabels": [
+                2,
+                9
+              ],
+              "completedWithFetch": true
+            },
+            {
+              "request": 11,
+              "tool": 27,
+              "revision": 2,
+              "page": 1,
+              "receiptCoinLabels": [],
+              "completedWithFetch": true
+            },
+            {
+              "request": 12,
+              "tool": 28,
+              "revision": 2,
+              "page": 2,
+              "receiptCoinLabels": [],
+              "completedWithFetch": true
+            },
+            {
+              "request": 13,
+              "tool": 29,
+              "revision": 2,
+              "page": 2,
+              "receiptCoinLabels": [
+                2,
+                9
+              ],
+              "completedWithFetch": true
+            },
+            {
+              "request": 14,
+              "tool": 30,
+              "revision": 2,
+              "page": 2,
+              "receiptCoinLabels": [
+                2,
+                9
+              ],
+              "completedWithFetch": true
+            },
+            {
+              "request": 15,
+              "tool": 31,
+              "revision": 2,
+              "page": 3,
+              "receiptCoinLabels": [
+                2,
+                9
+              ],
+              "completedWithFetch": true
+            },
+            {
+              "request": 18,
+              "tool": 35,
+              "revision": 3,
+              "page": 3,
+              "receiptCoinLabels": [
+                2,
+                9
+              ],
+              "completedWithFetch": true
+            },
+            {
+              "request": 19,
+              "tool": 36,
+              "revision": 3,
+              "page": 2,
+              "receiptCoinLabels": [],
+              "completedWithFetch": true
+            },
+            {
+              "request": 20,
+              "tool": 37,
+              "revision": 3,
+              "page": 1,
+              "receiptCoinLabels": [],
+              "completedWithFetch": true
+            },
+            {
+              "request": 24,
+              "tool": 41,
+              "revision": 3,
+              "page": 1,
+              "receiptCoinLabels": [],
+              "completedWithFetch": true
+            },
+            {
+              "request": 25,
+              "tool": 42,
+              "revision": 3,
+              "page": 1,
+              "receiptCoinLabels": [],
+              "completedWithFetch": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "GB",
+      "builtMain": "2026-12-13T07:50:22.848Z",
+      "firstContentSaveMs": 232898,
+      "finalSaveMs": 340272,
+      "editableMs": 425837,
+      "coldPages": 3,
+      "records": [
+        {
+          "role": "parent",
+          "status": "partial",
+          "profile": "general",
+          "workflow": {
+            "status": "paused",
+            "unfinished": [
+              {
+                "tool": "project.apply",
+                "status": "failed"
+              },
+              {
+                "tool": "file.save",
+                "status": "pending"
+              },
+              {
+                "tool": "view.check",
+                "status": "pending"
+              },
+              {
+                "tool": "view.check",
+                "status": "pending"
+              }
+            ]
+          },
+          "sent": true,
+          "toolCount": 64,
+          "initialBytes": 88648,
+          "directEntryHint": true,
+          "injected": [],
+          "inlineMarkdownChars": [],
+          "userChars": 218,
+          "requests": 21,
+          "calls": [
+            {
+              "tool": 1,
+              "name": "skills.read",
+              "origin": "model",
+              "skill": "orchestrate-courseware",
+              "file": "SKILL.md",
+              "chars": 3069,
+              "truncated": false
+            },
+            {
+              "tool": 2,
+              "name": "workflow",
+              "origin": "model",
+              "action": "start"
+            },
+            {
+              "tool": 11,
+              "name": "project.apply",
+              "origin": "host",
+              "commit": "not_committed",
+              "sameBlankPagePath": true,
+              "firstPageType": "json",
+              "fromScript": true,
+              "diagnostics": [
+                "required-operation-failed",
+                "html-native-declaration-unfulfilled"
+              ]
+            },
+            {
+              "tool": 12,
+              "name": "skills.read",
+              "origin": "model",
+              "skill": "orchestrate-courseware",
+              "file": "production.md",
+              "chars": 4661,
+              "truncated": false
+            },
+            {
+              "tool": 17,
+              "name": "workflow",
+              "origin": "model",
+              "action": "status"
+            },
+            {
+              "tool": 18,
+              "name": "project.apply",
+              "origin": "model",
+              "error": "target-not-found",
+              "sameBlankPagePath": false,
+              "firstPageType": "html",
+              "fromScript": false,
+              "diagnostics": []
+            },
+            {
+              "tool": 19,
+              "name": "project.apply",
+              "origin": "model",
+              "newPages": 3,
+              "commit": "committed",
+              "revision": 1,
+              "sameBlankPagePath": true,
+              "firstPageType": "json",
+              "fromScript": false,
+              "diagnostics": [
+                "content-design-viewport",
+                "html-semantic-source-scope"
+              ]
+            },
+            {
+              "tool": 20,
+              "name": "file.save",
+              "origin": "model",
+              "saved": 1,
+              "current": 1
+            },
+            {
+              "tool": 21,
+              "name": "view.check",
+              "origin": "model",
+              "error": "invalid-input"
+            },
+            {
+              "tool": 22,
+              "name": "view.observe",
+              "origin": "model"
+            },
+            {
+              "tool": 23,
+              "name": "view.click",
+              "origin": "model"
+            },
+            {
+              "tool": 24,
+              "name": "view.click",
+              "origin": "model"
+            },
+            {
+              "tool": 25,
+              "name": "view.click",
+              "origin": "model"
+            },
+            {
+              "tool": 26,
+              "name": "view.observe",
+              "origin": "model"
+            },
+            {
+              "tool": 28,
+              "name": "project.apply",
+              "origin": "model",
+              "commit": "committed",
+              "revision": 2,
+              "diagnostics": []
+            },
+            {
+              "tool": 29,
+              "name": "file.save",
+              "origin": "model",
+              "saved": 2,
+              "current": 2
+            },
+            {
+              "tool": 30,
+              "name": "view.observe",
+              "origin": "model"
+            },
+            {
+              "tool": 31,
+              "name": "view.click",
+              "origin": "model"
+            },
+            {
+              "tool": 32,
+              "name": "workflow",
+              "origin": "model",
+              "error": "workflow-invalid",
+              "action": "complete"
+            }
+          ],
+          "frames": [
+            {
+              "request": 10,
+              "tool": 22,
+              "revision": 1,
+              "page": 1,
+              "receiptCoinLabels": [],
+              "completedWithFetch": true
+            },
+            {
+              "request": 11,
+              "tool": 23,
+              "revision": 1,
+              "page": 2,
+              "receiptCoinLabels": [],
+              "completedWithFetch": true
+            },
+            {
+              "request": 12,
+              "tool": 24,
+              "revision": 1,
+              "page": 2,
+              "receiptCoinLabels": [
+                2
+              ],
+              "completedWithFetch": true
+            },
+            {
+              "request": 13,
+              "tool": 25,
+              "revision": 1,
+              "page": 2,
+              "receiptCoinLabels": [
+                2,
+                9
+              ],
+              "completedWithFetch": true
+            },
+            {
+              "request": 14,
+              "tool": 26,
+              "revision": 1,
+              "page": 3,
+              "receiptCoinLabels": [
+                2,
+                9
+              ],
+              "completedWithFetch": true
+            },
+            {
+              "request": 18,
+              "tool": 30,
+              "revision": 2,
+              "page": 3,
+              "receiptCoinLabels": [
+                2,
+                9
+              ],
+              "completedWithFetch": true
+            },
+            {
+              "request": 19,
+              "tool": 31,
+              "revision": 2,
+              "page": 2,
+              "receiptCoinLabels": [],
+              "completedWithFetch": true
+            }
+          ]
+        },
+        {
+          "role": "child",
+          "status": "completed",
+          "profile": "general",
+          "sent": true,
+          "toolCount": 48,
+          "initialBytes": 88904,
+          "directEntryHint": false,
+          "injected": [
+            {
+              "skill": "orchestrate-courseware",
+              "file": "presentation-script.md",
+              "chars": 3939,
+              "truncated": false
+            }
+          ],
+          "inlineMarkdownChars": [
+            824
+          ],
+          "userChars": 6576,
+          "requests": 1,
+          "calls": [],
+          "frames": []
+        },
+        {
+          "role": "child",
+          "status": "completed",
+          "profile": "general",
+          "sent": true,
+          "toolCount": 48,
+          "initialBytes": 74823,
+          "directEntryHint": false,
+          "injected": [
+            {
+              "skill": "orchestrate-courseware",
+              "file": "creation-plan.md",
+              "chars": 1235,
+              "truncated": false
+            }
+          ],
+          "inlineMarkdownChars": [],
+          "userChars": 2174,
+          "requests": 1,
+          "calls": [],
+          "frames": []
+        }
+      ]
+    }
+  ],
+  "acp": [
+    {
+      "name": "PA",
+      "promptImages": 0,
+      "selectedOfficeSkill": true,
+      "calls": [
+        "tools.load",
+        "office.create",
+        "office.inspect",
+        "tools.load"
+      ],
+      "savedMs": [
+        43152
+      ],
+      "parsedMs": 69312
+    },
+    {
+      "name": "PS",
+      "promptImages": 0,
+      "selectedOfficeSkill": true,
+      "calls": [
+        "tools.load",
+        "office.create",
+        "office.inspect"
+      ],
+      "savedMs": [
+        40238
+      ],
+      "parsedMs": 54154
+    },
+    {
+      "name": "WA",
+      "promptImages": 0,
+      "selectedOfficeSkill": true,
+      "calls": [
+        "tools.load",
+        "office.create",
+        "office.inspect"
+      ],
+      "savedMs": [
+        67015
+      ],
+      "parsedMs": 80949
+    },
+    {
+      "name": "WC",
+      "promptImages": 0,
+      "selectedOfficeSkill": true,
+      "calls": [
+        "tools.load",
+        "office.inspect",
+        "office.create",
+        "office.inspect"
+      ],
+      "savedMs": [
+        44201
+      ],
+      "parsedMs": 61257
+    },
+    {
+      "name": "WD",
+      "promptImages": 0,
+      "selectedOfficeSkill": true,
+      "calls": [
+        "tools.load",
+        "file.list",
+        "office.inspect",
+        "office.edit",
+        "office.inspect"
+      ],
+      "savedMs": [
+        87143
+      ],
+      "parsedMs": 103341
+    },
+    {
+      "name": "WN",
+      "promptImages": 0,
+      "selectedOfficeSkill": true,
+      "calls": [
+        "tools.load",
+        "file.list",
+        "office.inspect",
+        "tools.load",
+        "office.edit",
+        "office.inspect"
+      ],
+      "savedMs": [
+        83893
+      ],
+      "parsedMs": 97572
+    },
+    {
+      "name": "WR",
+      "promptImages": 1,
+      "selectedOfficeSkill": true,
+      "calls": [
+        "tools.load",
+        "file.list",
+        "office.inspect",
+        "tools.load",
+        "office.edit",
+        "office.inspect"
+      ],
+      "savedMs": [
+        82700
+      ],
+      "parsedMs": 95179
+    },
+    {
+      "name": "XA",
+      "promptImages": 0,
+      "selectedOfficeSkill": true,
+      "calls": [
+        "tools.load",
+        "office.create",
+        "office.inspect",
+        "tools.load",
+        "tools.load",
+        "office.edit/invalid-input",
+        "office.edit",
+        "office.inspect"
+      ],
+      "savedMs": [
+        57394,
+        118544
+      ],
+      "parsedMs": 128261
+    }
+  ]
+}

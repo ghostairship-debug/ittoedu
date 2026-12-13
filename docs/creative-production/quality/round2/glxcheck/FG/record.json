@@ -1,0 +1,856 @@
+{
+  "reopen": {
+    "start": "2026-12-13T09:18:39.584Z",
+    "file": "熊猫果摊的天平.glx",
+    "node": "v24.14.0",
+    "electron": "43.1.1",
+    "builtMain": "2026-12-13T09:09:49.427Z",
+    "revision": 2,
+    "pages": [
+      "第一幕｜梨和栗子，怎样看出相等？",
+      "第二幕｜桃子可以换成几个栗子？",
+      "第三幕｜怎样让最后一架天平平衡？"
+    ],
+    "objects": {
+      "guoling.container.slide": 3,
+      "guoling.html-program": 3
+    },
+    "original": {
+      "pid": 81856,
+      "start": "2026-12-13T09:18:39.604Z",
+      "opened": "2026-12-13T09:18:41.635Z",
+      "kind": "course-v10",
+      "writable": true,
+      "export": {
+        "at": "2026-12-13T09:18:42.014Z",
+        "status": "written",
+        "exportedRevision": 2,
+        "currentRevision": 2,
+        "warnings": [
+          "当前内容存在不能静态确定依赖的动态 HTML 资源；离线依赖尚未确定，原始程序与可用内容继续保留。"
+        ]
+      },
+      "field": {
+        "path": "pages/01-第一幕｜梨和栗子，怎样看出相等？/01-HTML 程序.content.html",
+        "values": [
+          "梨和栗子，怎样看出相等？",
+          "#e6ad45"
+        ],
+        "inFieldList": 1
+      },
+      "exitCode": 0,
+      "end": "2026-12-13T09:18:42.658Z"
+    },
+    "edit": {
+      "at": "2026-12-13T09:18:42.078Z",
+      "before": "梨和栗子，怎样看出相等？",
+      "after": "一个梨能换几颗栗子？",
+      "status": "applied",
+      "beforeRevision": 2,
+      "revision": 3,
+      "persistence": "recoverable",
+      "appliedChanges": {
+        "affectedTargets": [
+          "92cbbe8b-7510-45d6-8680-7ee632a9d563"
+        ],
+        "changes": [
+          {
+            "path": [
+              "instances",
+              "92cbbe8b-7510-45d6-8680-7ee632a9d563",
+              "data",
+              "html"
+            ],
+            "exists": true
+          }
+        ]
+      }
+    },
+    "save": {
+      "at": "2026-12-13T09:18:42.237Z",
+      "status": "saved",
+      "savedRevision": 3,
+      "currentRevision": 3,
+      "dirty": false,
+      "warnings": []
+    },
+    "diff": {
+      "revision": 3,
+      "changed": [
+        "92cbbe8b-7510-45d6-8680-7ee632a9d563"
+      ],
+      "changedFrames": [],
+      "changedRootOrder": false,
+      "changedAssets": false
+    },
+    "cold": {
+      "pid": 86300,
+      "start": "2026-12-13T09:18:42.673Z",
+      "opened": "2026-12-13T09:18:44.637Z",
+      "kind": "course-v10",
+      "writable": true,
+      "export": {
+        "at": "2026-12-13T09:18:45.007Z",
+        "status": "written",
+        "exportedRevision": 3,
+        "currentRevision": 3,
+        "warnings": [
+          "当前内容存在不能静态确定依赖的动态 HTML 资源；离线依赖尚未确定，原始程序与可用内容继续保留。"
+        ]
+      },
+      "field": {
+        "path": "pages/01-第一幕｜梨和栗子，怎样看出相等？/01-HTML 程序.content.html",
+        "values": [
+          "一个梨能换几颗栗子？",
+          "#64bdb7"
+        ],
+        "inFieldList": 1
+      },
+      "exitCode": 0,
+      "end": "2026-12-13T09:18:45.450Z"
+    },
+    "end": "2026-12-13T09:18:45.451Z"
+  },
+  "original": {
+    "start": "2026-12-13T09:19:10.367Z",
+    "viewport": {
+      "width": 1440,
+      "height": 810
+    },
+    "chrome": "159.0.8154.58",
+    "playwright": "1.61.1",
+    "offline": true,
+    "errors": [],
+    "external": [],
+    "steps": [
+      {
+        "frame": "1-entry",
+        "title": "梨和栗子，怎样看出相等？",
+        "rotation": "rotate(0 260 77)",
+        "original": true,
+        "after": false,
+        "revealed": false,
+        "revealDisabled": true,
+        "left": [],
+        "right": [],
+        "caption": "左边 = 右边：天平平衡",
+        "feedback": ""
+      },
+      {
+        "click": "左右各拿走一颗栗子",
+        "point": [
+          1006,
+          338
+        ]
+      },
+      {
+        "frame": "1-take",
+        "title": "梨和栗子，怎样看出相等？",
+        "rotation": "rotate(0 260 77)",
+        "original": false,
+        "after": true,
+        "revealed": false,
+        "revealDisabled": false,
+        "left": [],
+        "right": [],
+        "caption": "两边各拿走一颗：天平仍然平",
+        "feedback": ""
+      },
+      {
+        "click": "揭晓",
+        "point": [
+          1205,
+          338
+        ]
+      },
+      {
+        "frame": "1-reveal",
+        "title": "梨和栗子，怎样看出相等？",
+        "rotation": "rotate(0 260 77)",
+        "original": false,
+        "after": true,
+        "revealed": true,
+        "revealDisabled": true,
+        "left": [],
+        "right": [],
+        "caption": "两边各拿走一颗：天平仍然平",
+        "feedback": "两边各拿走 1 个栗子，剩下的还是一样重。左边剩 1 个梨，右边剩 3 个栗子。\n所以：1 个梨 = 3 个栗子。"
+      },
+      {
+        "click": "重试：回到原题",
+        "point": [
+          1063,
+          556
+        ]
+      },
+      {
+        "frame": "1-reset",
+        "title": "梨和栗子，怎样看出相等？",
+        "rotation": "rotate(0 260 77)",
+        "original": true,
+        "after": false,
+        "revealed": false,
+        "revealDisabled": true,
+        "left": [],
+        "right": [],
+        "caption": "左边 = 右边：天平平衡",
+        "feedback": ""
+      },
+      {
+        "click": "下一页：桃子",
+        "point": [
+          1312,
+          766
+        ]
+      },
+      {
+        "frame": "2-entry",
+        "title": "桃子可以换成几个栗子？",
+        "rotation": "rotate(0 260 77)",
+        "original": false,
+        "after": false,
+        "revealed": false,
+        "left": [
+          {
+            "label": "桃子",
+            "x": 141,
+            "y": 211
+          },
+          {
+            "label": "桃子",
+            "x": 214,
+            "y": 211
+          }
+        ],
+        "right": [
+          {
+            "label": "梨",
+            "x": 413,
+            "y": 206
+          },
+          {
+            "label": "栗子",
+            "x": 483,
+            "y": 206
+          }
+        ],
+        "caption": "左边 2 个桃子 = 右边 1 个梨 + 1 个栗子",
+        "feedback": "选一个数量，观察替换后的天平。"
+      },
+      {
+        "click": "换成 1 颗",
+        "point": [
+          895,
+          367
+        ]
+      },
+      {
+        "frame": "2-1",
+        "title": "桃子可以换成几个栗子？",
+        "rotation": "rotate(9 260 77)",
+        "original": false,
+        "after": false,
+        "revealed": false,
+        "left": [
+          {
+            "label": "桃子",
+            "x": 149,
+            "y": 211
+          },
+          {
+            "label": "栗子",
+            "x": 222,
+            "y": 211
+          }
+        ],
+        "right": [
+          {
+            "label": "梨",
+            "x": 405,
+            "y": 206
+          },
+          {
+            "label": "栗子",
+            "x": 475,
+            "y": 206
+          }
+        ],
+        "caption": "左边 1 个桃子 + 1 个栗子；右边 1 个梨 + 1 个栗子。右边低",
+        "feedback": "左边只有 1 个桃子和 1 个栗子，比原来少了 1 个桃子；右边未变，所以右边较重，天平右边低。"
+      },
+      {
+        "click": "换成 2 颗",
+        "point": [
+          1063,
+          367
+        ]
+      },
+      {
+        "frame": "2-2",
+        "title": "桃子可以换成几个栗子？",
+        "rotation": "rotate(0 260 77)",
+        "original": false,
+        "after": false,
+        "revealed": false,
+        "left": [
+          {
+            "label": "桃子",
+            "x": 120,
+            "y": 211
+          },
+          {
+            "label": "栗子",
+            "x": 193,
+            "y": 211
+          },
+          {
+            "label": "栗子",
+            "x": 250,
+            "y": 211
+          }
+        ],
+        "right": [
+          {
+            "label": "梨",
+            "x": 433,
+            "y": 206
+          },
+          {
+            "label": "栗子",
+            "x": 503,
+            "y": 206
+          }
+        ],
+        "caption": "左边 1 个桃子 + 2 个栗子；右边 1 个梨 + 1 个栗子",
+        "feedback": "原题两边一样重。梨 = 3 个栗子，所以右边相当于 4 个栗子；另一只桃 + 2 个栗子也一样重，拿掉两边相同的 2 个栗子：1 个桃子 = 2 个栗子。"
+      },
+      {
+        "click": "换成 3 颗",
+        "point": [
+          1230,
+          367
+        ]
+      },
+      {
+        "frame": "2-3",
+        "title": "桃子可以换成几个栗子？",
+        "rotation": "rotate(-9 260 77)",
+        "original": false,
+        "after": false,
+        "revealed": false,
+        "left": [
+          {
+            "label": "桃子",
+            "x": 92,
+            "y": 211
+          },
+          {
+            "label": "栗子",
+            "x": 165,
+            "y": 211
+          },
+          {
+            "label": "栗子",
+            "x": 222,
+            "y": 211
+          },
+          {
+            "label": "栗子",
+            "x": 279,
+            "y": 211
+          }
+        ],
+        "right": [
+          {
+            "label": "梨",
+            "x": 462,
+            "y": 206
+          },
+          {
+            "label": "栗子",
+            "x": 532,
+            "y": 206
+          }
+        ],
+        "caption": "左边 1 个桃子 + 3 个栗子；右边 1 个梨 + 1 个栗子。左边低",
+        "feedback": "左边比正好平衡时多了 1 个栗子，所以左边较重，天平左边低。正好平衡需要换成 2 个栗子。"
+      },
+      {
+        "click": "重试：回到原题",
+        "point": [
+          1063,
+          553
+        ]
+      },
+      {
+        "frame": "2-reset",
+        "title": "桃子可以换成几个栗子？",
+        "rotation": "rotate(0 260 77)",
+        "original": false,
+        "after": false,
+        "revealed": false,
+        "left": [
+          {
+            "label": "桃子",
+            "x": 141,
+            "y": 211
+          },
+          {
+            "label": "桃子",
+            "x": 214,
+            "y": 211
+          }
+        ],
+        "right": [
+          {
+            "label": "梨",
+            "x": 413,
+            "y": 206
+          },
+          {
+            "label": "栗子",
+            "x": 483,
+            "y": 206
+          }
+        ],
+        "caption": "左边 2 个桃子 = 右边 1 个梨 + 1 个栗子",
+        "feedback": "选一个数量，观察替换后的天平。"
+      },
+      {
+        "click": "下一页：最后一题",
+        "point": [
+          1292,
+          766
+        ]
+      },
+      {
+        "frame": "3-entry",
+        "title": "怎样让最后一架天平平衡？",
+        "rotation": "rotate(8 260 77)",
+        "original": false,
+        "after": false,
+        "revealed": false,
+        "left": [
+          {
+            "label": "梨",
+            "x": 74,
+            "y": 206
+          },
+          {
+            "label": "桃子",
+            "x": 147,
+            "y": 206
+          }
+        ],
+        "right": [
+          {
+            "label": "栗子",
+            "x": 294,
+            "y": 216
+          },
+          {
+            "label": "栗子",
+            "x": 345,
+            "y": 216
+          },
+          {
+            "label": "栗子",
+            "x": 396,
+            "y": 216
+          },
+          {
+            "label": "栗子",
+            "x": 447,
+            "y": 216
+          },
+          {
+            "label": "栗子",
+            "x": 498,
+            "y": 216
+          },
+          {
+            "label": "栗子",
+            "x": 549,
+            "y": 216
+          }
+        ],
+        "caption": "左边代表 5 个栗子；右边 6 个栗子，右边较重",
+        "feedback": "前两题的关系能帮上忙：左边原来代表 5 个栗子。"
+      },
+      {
+        "click": "左边添 1 颗",
+        "point": [
+          967,
+          306
+        ]
+      },
+      {
+        "frame": "3-leftAdd",
+        "title": "怎样让最后一架天平平衡？",
+        "rotation": "rotate(0 260 77)",
+        "original": false,
+        "after": false,
+        "revealed": false,
+        "left": [
+          {
+            "label": "梨",
+            "x": 74,
+            "y": 206
+          },
+          {
+            "label": "桃子",
+            "x": 147,
+            "y": 206
+          }
+        ],
+        "right": [
+          {
+            "label": "栗子",
+            "x": 294,
+            "y": 216
+          },
+          {
+            "label": "栗子",
+            "x": 345,
+            "y": 216
+          },
+          {
+            "label": "栗子",
+            "x": 396,
+            "y": 216
+          },
+          {
+            "label": "栗子",
+            "x": 447,
+            "y": 216
+          },
+          {
+            "label": "栗子",
+            "x": 498,
+            "y": 216
+          },
+          {
+            "label": "栗子",
+            "x": 549,
+            "y": 216
+          }
+        ],
+        "caption": "左边变成 6 个栗子，右边也是 6 个",
+        "feedback": "梨 + 桃子代表 5 个栗子。左边再添 1 个，变成 6 个；右边也是 6 个。平衡，这个办法正确！"
+      },
+      {
+        "click": "右边添 1 颗",
+        "point": [
+          1159,
+          306
+        ]
+      },
+      {
+        "frame": "3-rightAdd",
+        "title": "怎样让最后一架天平平衡？",
+        "rotation": "rotate(12 260 77)",
+        "original": false,
+        "after": false,
+        "revealed": false,
+        "left": [
+          {
+            "label": "梨",
+            "x": 65,
+            "y": 206
+          },
+          {
+            "label": "桃子",
+            "x": 138,
+            "y": 206
+          }
+        ],
+        "right": [
+          {
+            "label": "栗子",
+            "x": 285,
+            "y": 216
+          },
+          {
+            "label": "栗子",
+            "x": 336,
+            "y": 216
+          },
+          {
+            "label": "栗子",
+            "x": 387,
+            "y": 216
+          },
+          {
+            "label": "栗子",
+            "x": 438,
+            "y": 216
+          },
+          {
+            "label": "栗子",
+            "x": 489,
+            "y": 216
+          },
+          {
+            "label": "栗子",
+            "x": 540,
+            "y": 216
+          },
+          {
+            "label": "栗子",
+            "x": 591,
+            "y": 216
+          }
+        ],
+        "caption": "左边代表 5 个栗子；右边 7 个，右边更低",
+        "feedback": "右边从 6 个变成 7 个，左边仍代表 5 个。右边更重、更低，这个办法不能平衡。"
+      },
+      {
+        "click": "从右边拿走 1 颗",
+        "point": [
+          1081,
+          386
+        ]
+      },
+      {
+        "frame": "3-rightTake",
+        "title": "怎样让最后一架天平平衡？",
+        "rotation": "rotate(0 260 77)",
+        "original": false,
+        "after": false,
+        "revealed": false,
+        "left": [
+          {
+            "label": "梨",
+            "x": 100,
+            "y": 206
+          },
+          {
+            "label": "桃子",
+            "x": 173,
+            "y": 206
+          }
+        ],
+        "right": [
+          {
+            "label": "栗子",
+            "x": 320,
+            "y": 216
+          },
+          {
+            "label": "栗子",
+            "x": 371,
+            "y": 216
+          },
+          {
+            "label": "栗子",
+            "x": 422,
+            "y": 216
+          },
+          {
+            "label": "栗子",
+            "x": 473,
+            "y": 216
+          },
+          {
+            "label": "栗子",
+            "x": 524,
+            "y": 216
+          }
+        ],
+        "caption": "左边代表 5 个栗子；右边剩 5 个",
+        "feedback": "左边代表 5 个栗子；右边拿走 1 个后也剩 5 个。平衡，这个办法也正确！"
+      },
+      {
+        "click": "重试：回到原题",
+        "point": [
+          1063,
+          572
+        ]
+      },
+      {
+        "frame": "3-reset",
+        "title": "怎样让最后一架天平平衡？",
+        "rotation": "rotate(8 260 77)",
+        "original": false,
+        "after": false,
+        "revealed": false,
+        "left": [
+          {
+            "label": "梨",
+            "x": 74,
+            "y": 206
+          },
+          {
+            "label": "桃子",
+            "x": 147,
+            "y": 206
+          }
+        ],
+        "right": [
+          {
+            "label": "栗子",
+            "x": 294,
+            "y": 216
+          },
+          {
+            "label": "栗子",
+            "x": 345,
+            "y": 216
+          },
+          {
+            "label": "栗子",
+            "x": 396,
+            "y": 216
+          },
+          {
+            "label": "栗子",
+            "x": 447,
+            "y": 216
+          },
+          {
+            "label": "栗子",
+            "x": 498,
+            "y": 216
+          },
+          {
+            "label": "栗子",
+            "x": 549,
+            "y": 216
+          }
+        ],
+        "caption": "左边代表 5 个栗子；右边 6 个栗子，右边较重",
+        "feedback": "前两题的关系能帮上忙：左边原来代表 5 个栗子。"
+      },
+      {
+        "click": "上一页",
+        "point": [
+          1215,
+          766
+        ]
+      },
+      {
+        "frame": "2-return",
+        "title": "桃子可以换成几个栗子？",
+        "rotation": "rotate(0 260 77)",
+        "original": false,
+        "after": false,
+        "revealed": false,
+        "left": [
+          {
+            "label": "桃子",
+            "x": 141,
+            "y": 211
+          },
+          {
+            "label": "桃子",
+            "x": 214,
+            "y": 211
+          }
+        ],
+        "right": [
+          {
+            "label": "梨",
+            "x": 413,
+            "y": 206
+          },
+          {
+            "label": "栗子",
+            "x": 483,
+            "y": 206
+          }
+        ],
+        "caption": "左边 2 个桃子 = 右边 1 个梨 + 1 个栗子",
+        "feedback": "选一个数量，观察替换后的天平。"
+      },
+      {
+        "click": "上一页",
+        "point": [
+          1134,
+          766
+        ]
+      },
+      {
+        "frame": "1-return",
+        "title": "梨和栗子，怎样看出相等？",
+        "rotation": "rotate(0 260 77)",
+        "original": true,
+        "after": false,
+        "revealed": false,
+        "revealDisabled": true,
+        "left": [],
+        "right": [],
+        "caption": "左边 = 右边：天平平衡",
+        "feedback": ""
+      }
+    ],
+    "end": "2026-12-13T09:19:28.990Z"
+  },
+  "edited": {
+    "start": "2026-12-13T09:19:10.439Z",
+    "viewport": {
+      "width": 1440,
+      "height": 810
+    },
+    "chrome": "159.0.8154.58",
+    "playwright": "1.61.1",
+    "offline": true,
+    "errors": [],
+    "external": [],
+    "steps": [
+      {
+        "frame": "1-entry",
+        "title": "一个梨能换几颗栗子？",
+        "rotation": "rotate(0 260 77)",
+        "original": true,
+        "after": false,
+        "revealed": false,
+        "revealDisabled": true,
+        "left": [],
+        "right": [],
+        "caption": "左边 = 右边：天平平衡",
+        "feedback": ""
+      },
+      {
+        "click": "左右各拿走一颗栗子",
+        "point": [
+          1006,
+          338
+        ]
+      },
+      {
+        "frame": "1-take",
+        "title": "一个梨能换几颗栗子？",
+        "rotation": "rotate(0 260 77)",
+        "original": false,
+        "after": true,
+        "revealed": false,
+        "revealDisabled": false,
+        "left": [],
+        "right": [],
+        "caption": "两边各拿走一颗：天平仍然平",
+        "feedback": ""
+      },
+      {
+        "click": "揭晓",
+        "point": [
+          1205,
+          338
+        ]
+      },
+      {
+        "frame": "1-reveal",
+        "title": "一个梨能换几颗栗子？",
+        "rotation": "rotate(0 260 77)",
+        "original": false,
+        "after": true,
+        "revealed": true,
+        "revealDisabled": true,
+        "left": [],
+        "right": [],
+        "caption": "两边各拿走一颗：天平仍然平",
+        "feedback": "两边各拿走 1 个栗子，剩下的还是一样重。左边剩 1 个梨，右边剩 3 个栗子。\n所以：1 个梨 = 3 个栗子。"
+      }
+    ],
+    "end": "2026-12-13T09:19:14.605Z"
+  }
+}

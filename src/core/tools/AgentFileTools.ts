@@ -88,6 +88,7 @@ export const agentFileTools = agentFileRegistrations.map(tool => ({ name: tool.n
 
 export interface AgentFileContext {
   runId: string
+  signal?: AbortSignal
   workspaceRoot: string
   /** Canonical, host-created directory for this run's mechanical assembly only. */
   assemblyRoot?: string
@@ -108,6 +109,8 @@ export interface AgentFileContext {
 }
 export interface AgentFileOutcome {
   data: unknown
+  /** Ephemeral Office print pages. Never part of the serialized tool receipt. */
+  proofImages?: { page: number; bytes: Uint8Array }[]
   opened?: { documentId: string; kind: DocumentKind; name: string; writable: boolean }
 }
 export interface AgentFileService {

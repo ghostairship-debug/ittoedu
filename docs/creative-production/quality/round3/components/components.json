@@ -1,0 +1,180 @@
+{
+  "format": "pptx",
+  "design": {
+    "background": "FFF5DA",
+    "ink": "172F42",
+    "accent": "DD5336"
+  },
+  "slides": [
+    {
+      "title": "",
+      "svgFrom": "creative-reference/samples/drawings/scenes/kite.svg",
+      "svg": "<svg viewBox=\"0 0 960 540\"><use href=\"#meadow\"/><use href=\"#before\"/></svg>",
+      "artPosition": "bleed"
+    },
+    {
+      "title": "",
+      "svgFrom": "creative-reference/samples/drawings/scenes/kite.svg",
+      "artPosition": "bleed"
+    },
+    {
+      "title": "把那一圈留给第一次来的人",
+      "svg": "<svg viewBox=\"0 0 960 540\"><rect x=\"0\" y=\"0\" width=\"960\" height=\"540\" fill=\"#101C2B\"/><rect x=\"0\" y=\"342\" width=\"960\" height=\"198\" fill=\"#17465A\"/><path d=\"M0 394 L960 394\" stroke=\"#F4F1E8\" stroke-width=\"4\"/><path d=\"M90 168 L90 260 Q90 300 130 300 L540 300 Q578 300 578 265 L578 190\" fill=\"none\" stroke=\"#B66B42\" stroke-width=\"18\"/><path d=\"M90 190 L90 260 Q90 280 130 280 L540 280 Q556 280 556 260 L556 208\" fill=\"none\" stroke=\"#F6A64A\" stroke-width=\"4\"/><path d=\"M548 201 L566 194 L574 212 L555 220 Z\" fill=\"#E9F0E7\"/><circle cx=\"560\" cy=\"207\" r=\"34\" fill=\"none\" stroke=\"#F6A64A\" stroke-width=\"3\"/><circle cx=\"490\" cy=\"248\" r=\"11\" fill=\"#F6A64A\"/><path d=\"M490 260 L486 291 M488 268 L471 279 M488 268 L506 275 M486 291 L474 309 M486 291 L502 307\" stroke=\"#F4F1E8\" stroke-width=\"7\" stroke-linecap=\"round\"/><path d=\"M465 317 C420 355 330 365 270 337\" fill=\"none\" stroke=\"#F6A64A\" stroke-width=\"4\" stroke-dasharray=\"8 9\"/></svg>",
+      "artPosition": "bleed",
+      "labels": [
+        {
+          "text": "“我头一趟是抓着那块亮的，\n后来我拿它当终点。”",
+          "x": 52,
+          "y": 44,
+          "w": 690,
+          "h": 108,
+          "size": 27,
+          "bold": true,
+          "color": "ink"
+        },
+        {
+          "text": "小满 · 现场手记原话",
+          "x": 54,
+          "y": 159,
+          "w": 430,
+          "h": 29,
+          "size": 16,
+          "color": "accent"
+        },
+        {
+          "text": "让银把手留在身后，\n把第一圈带回家。",
+          "x": 52,
+          "y": 380,
+          "w": 570,
+          "h": 88,
+          "size": 30,
+          "bold": true,
+          "color": "ink"
+        },
+        {
+          "text": "估算来自两晚记录；来的人和实际完成数可能变化。",
+          "x": 54,
+          "y": 493,
+          "w": 640,
+          "h": 23,
+          "size": 14,
+          "color": "ink"
+        }
+      ],
+      "notes": "最后回到小满那句话。她没有留下成绩，但留下了这段从抓住扶栏到把它当终点的记忆。跟滑是基于两晚记录和目前报名结构的估算，现场来的人会变，实际完成数也可能不同。今天请大家表决：跟滑场、拨 1,800 元；如果最终初穿人数跌到 72 人或更少，就按基金标准换成自由场。",
+      "design": {
+        "background": "101C2B",
+        "ink": "F4F1E8",
+        "accent": "F6A64A",
+        "fontFace": "Aptos"
+      }
+    },
+    {
+      "title": "老许为什么说“这还用选吗？”",
+      "chart": {
+        "type": "column",
+        "dataLabels": true,
+        "categories": [
+          "初穿",
+          "穿过"
+        ],
+        "series": [
+          {
+            "name": "自由场 · 完成者（人）",
+            "values": [
+              6,
+              90
+            ]
+          },
+          {
+            "name": "跟滑场 · 完成者（人）",
+            "values": [
+              50,
+              19
+            ]
+          }
+        ]
+      },
+      "body": [
+        "两晚各 120 人；先看完成者总数",
+        "来源：两晚签到与终点联单（6 月 7 日、14 日）"
+      ],
+      "notes": "老许先看到的是两晚的总成绩：自由场 96 人完成，跟滑场 69 人。只看这两个总数，自由场领先 27 人，当然像是不用犹豫。图上还可以看到，自由场的穿过组完成 90 人，跟滑场的初穿组完成 50 人。先记住这个总数判断，下一页我们把完成率也摊开。来源：两晚签到与终点联单，6 月 7 日、14 日；每晚 120 人。",
+      "design": {
+        "background": "101C2B",
+        "ink": "F4F1E8",
+        "accent": "F6A64A",
+        "fontFace": "Aptos"
+      },
+      "highlights": [
+        {
+          "label": "自由场",
+          "value": "{{自由场 · 完成者（人）.sum}} 人"
+        },
+        {
+          "label": "跟滑场",
+          "value": "{{跟滑场 · 完成者（人）.sum}} 人"
+        }
+      ]
+    },
+    {
+      "title": "下周有 80 人初穿，自由场那晚只有 20 人",
+      "chart": {
+        "type": "column",
+        "dataLabels": true,
+        "categories": [
+          "初穿",
+          "穿过"
+        ],
+        "series": [
+          {
+            "name": "完成率之差（百分点）",
+            "values": [
+              20,
+              5
+            ]
+          }
+        ]
+      },
+      "table": {
+        "rows": [
+          [
+            "完成 / 到场",
+            "自由场",
+            "跟滑场"
+          ],
+          [
+            "初穿",
+            "6 / 20\n30%",
+            "50 / 100\n50%"
+          ],
+          [
+            "穿过",
+            "90 / 100\n90%",
+            "19 / 20\n95%"
+          ]
+        ],
+        "emphasis": [
+          1,
+          2
+        ]
+      },
+      "design": {
+        "background": "FFF9EF",
+        "ink": "081E41",
+        "accent": "1649CC",
+        "fontFace": "微软雅黑"
+      },
+      "body": [
+        "两组都是跟滑场完成率高。两晚招人渠道不同，大家又自选日期，不能断定因果。"
+      ]
+    },
+    {
+      "title": "",
+      "svgFrom": "creative-reference/samples/drawings/hands/hands.svg",
+      "svg": "<svg viewBox=\"0 0 960 540\"><use href=\"#open-hand\"/></svg>",
+      "artPosition": "bleed"
+    }
+  ],
+  "chartText": "linked"
+}

@@ -1,0 +1,45 @@
+{
+  "pages": [
+    {
+      "shape": 90,
+      "picture": 0,
+      "chartOrTable": 0,
+      "group": 0
+    },
+    {
+      "shape": 30,
+      "picture": 0,
+      "chartOrTable": 1,
+      "group": 0
+    },
+    {
+      "shape": 30,
+      "picture": 0,
+      "chartOrTable": 1,
+      "group": 0
+    },
+    {
+      "shape": 30,
+      "picture": 0,
+      "chartOrTable": 1,
+      "group": 0
+    },
+    {
+      "shape": 32,
+      "picture": 0,
+      "chartOrTable": 0,
+      "group": 0
+    },
+    {
+      "shape": 84,
+      "picture": 0,
+      "chartOrTable": 0,
+      "group": 0
+    }
+  ],
+  "embeddings": [
+    "ppt/embeddings/Microsoft_Excel_Worksheet1.xlsx",
+    "ppt/embeddings/Microsoft_Excel_Worksheet2.xlsx",
+    "ppt/embeddings/Microsoft_Excel_Worksheet3.xlsx"
+  ]
+}

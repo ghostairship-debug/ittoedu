@@ -1,0 +1,1246 @@
+{
+  "firstExport": {
+    "start": "2026-12-13T08:51:38.974Z",
+    "file": "first-saved-r1.glx",
+    "node": "v24.14.0",
+    "electron": "43.1.1",
+    "builtMain": "2026-12-13T08:08:52.499Z",
+    "revision": 1,
+    "pages": [
+      "第一幕｜找出最短花样",
+      "第二幕｜不用一格一格数到47",
+      "第三幕｜从织带右端往回看"
+    ],
+    "objects": [
+      "guoling.container.slide",
+      "guoling.container.slide",
+      "guoling.container.slide",
+      "guoling.shape",
+      "guoling.text",
+      "guoling.text",
+      "guoling.text",
+      "guoling.web",
+      "guoling.web",
+      "guoling.web",
+      "guoling.web",
+      "guoling.web",
+      "guoling.web",
+      "guoling.web",
+      "guoling.web",
+      "guoling.web",
+      "guoling.web",
+      "guoling.web",
+      "guoling.web",
+      "guoling.web",
+      "guoling.web",
+      "guoling.web",
+      "guoling.group",
+      "guoling.web",
+      "com.ittoedu.teaching.choice.v3",
+      "guoling.text",
+      "guoling.web",
+      "guoling.group",
+      "guoling.group",
+      "guoling.group",
+      "guoling.shape",
+      "guoling.text",
+      "guoling.text",
+      "guoling.web",
+      "guoling.web",
+      "guoling.web",
+      "guoling.web",
+      "guoling.web",
+      "guoling.web",
+      "guoling.web",
+      "guoling.web",
+      "guoling.web",
+      "guoling.web",
+      "guoling.web",
+      "guoling.web",
+      "guoling.web",
+      "guoling.web",
+      "guoling.web",
+      "guoling.group",
+      "guoling.text",
+      "com.ittoedu.teaching.choice.v3",
+      "guoling.web",
+      "guoling.web",
+      "guoling.group",
+      "guoling.group",
+      "guoling.group",
+      "guoling.shape",
+      "guoling.text",
+      "guoling.text",
+      "guoling.web",
+      "guoling.web",
+      "guoling.web",
+      "guoling.web",
+      "guoling.web",
+      "guoling.web",
+      "guoling.web",
+      "guoling.web",
+      "guoling.web",
+      "guoling.web",
+      "guoling.web",
+      "guoling.web",
+      "guoling.web",
+      "guoling.web",
+      "guoling.web",
+      "guoling.web",
+      "guoling.web",
+      "guoling.web",
+      "guoling.web",
+      "guoling.web",
+      "guoling.web",
+      "guoling.web",
+      "guoling.web",
+      "guoling.web",
+      "guoling.web",
+      "guoling.group",
+      "guoling.web",
+      "guoling.web",
+      "guoling.web",
+      "guoling.web",
+      "guoling.web",
+      "guoling.web",
+      "guoling.web",
+      "guoling.web",
+      "guoling.web",
+      "guoling.web",
+      "guoling.web",
+      "guoling.web",
+      "guoling.web",
+      "guoling.web",
+      "guoling.web",
+      "guoling.web",
+      "guoling.web",
+      "guoling.web",
+      "guoling.web",
+      "guoling.web",
+      "guoling.web",
+      "guoling.web",
+      "guoling.web",
+      "guoling.web",
+      "guoling.web",
+      "guoling.group",
+      "guoling.text",
+      "com.ittoedu.teaching.choice.v3",
+      "guoling.web",
+      "guoling.text",
+      "guoling.group",
+      "guoling.group",
+      "guoling.group"
+    ],
+    "original": {
+      "pid": 62096,
+      "start": "2026-12-13T08:51:38.999Z",
+      "opened": "2026-12-13T08:51:43.092Z",
+      "kind": "course-v10",
+      "writable": true,
+      "export": {
+        "at": "2026-12-13T08:51:44.652Z",
+        "status": "written",
+        "exportedRevision": 1,
+        "currentRevision": 1,
+        "warnings": []
+      },
+      "exitCode": 0,
+      "end": "2026-12-13T08:51:45.074Z"
+    },
+    "end": "2026-12-13T08:51:45.075Z"
+  },
+  "scope": "navigation、keys、tail 使用首存 r1 的 firstExport。reopen 为同一 r1 的两处局改，edited 只测其冷开导出。",
+  "reopen": {
+    "start": "2026-12-13T08:56:21.384Z",
+    "file": "织到星星那一格.glx",
+    "node": "v24.14.0",
+    "electron": "43.1.1",
+    "builtMain": "2026-12-13T08:08:52.499Z",
+    "revision": 1,
+    "pages": [
+      "第一幕｜找出最短花样",
+      "第二幕｜不用一格一格数到47",
+      "第三幕｜从织带右端往回看"
+    ],
+    "objects": {
+      "guoling.container.slide": 3,
+      "guoling.shape": 3,
+      "guoling.text": 11,
+      "guoling.web": 85,
+      "guoling.group": 13,
+      "com.ittoedu.teaching.choice.v3": 3
+    },
+    "original": {
+      "pid": 81276,
+      "start": "2026-12-13T08:56:21.406Z",
+      "opened": "2026-12-13T08:56:23.479Z",
+      "kind": "course-v10",
+      "writable": true,
+      "export": {
+        "at": "2026-12-13T08:56:24.693Z",
+        "status": "written",
+        "exportedRevision": 1,
+        "currentRevision": 1,
+        "warnings": []
+      },
+      "question": {
+        "path": "pages/01-第一幕｜找出最短花样/01-编组/02-编组/06-选择与反馈.data.json",
+        "prompt": "哪一组是能反复织出整条纹样的最短一组？"
+      },
+      "field": {
+        "id": "f6",
+        "owner": "第一幕｜找出最短花样",
+        "original": "叶",
+        "property": "网页正文"
+      },
+      "exitCode": 0,
+      "end": "2026-12-13T08:56:25.432Z"
+    },
+    "edit": {
+      "at": "2026-12-13T08:56:24.835Z",
+      "before": "叶",
+      "after": "叶子",
+      "status": "applied",
+      "beforeRevision": 1,
+      "revision": 2,
+      "persistence": "recoverable",
+      "appliedChanges": {
+        "affectedTargets": [
+          "be0a1adf-9c93-48b8-a412-0250c70d5263"
+        ],
+        "changes": [
+          {
+            "path": [
+              "instances",
+              "be0a1adf-9c93-48b8-a412-0250c70d5263",
+              "data",
+              "html"
+            ],
+            "exists": true
+          }
+        ]
+      }
+    },
+    "questionEdit": {
+      "at": "2026-12-13T08:56:24.881Z",
+      "before": "哪一组是能反复织出整条纹样的最短一组？",
+      "after": "从头看，最短能重复织的一组是什么？",
+      "status": "applied",
+      "beforeRevision": 2,
+      "revision": 3,
+      "appliedChanges": {
+        "affectedTargets": [
+          "e54d32ca-dcea-4556-afe1-21267467a37e"
+        ],
+        "changes": [
+          {
+            "path": [
+              "instances",
+              "e54d32ca-dcea-4556-afe1-21267467a37e",
+              "data",
+              "prompt"
+            ],
+            "exists": true
+          }
+        ]
+      }
+    },
+    "save": {
+      "at": "2026-12-13T08:56:25.077Z",
+      "status": "saved",
+      "savedRevision": 3,
+      "currentRevision": 3,
+      "dirty": false,
+      "warnings": []
+    },
+    "diff": {
+      "revision": 3,
+      "changed": [
+        "be0a1adf-9c93-48b8-a412-0250c70d5263",
+        "e54d32ca-dcea-4556-afe1-21267467a37e"
+      ],
+      "changedFrames": [],
+      "changedRootOrder": false,
+      "changedAssets": false
+    },
+    "cold": {
+      "pid": 13360,
+      "start": "2026-12-13T08:56:25.452Z",
+      "opened": "2026-12-13T08:56:27.500Z",
+      "kind": "course-v10",
+      "writable": true,
+      "export": {
+        "at": "2026-12-13T08:56:28.760Z",
+        "status": "written",
+        "exportedRevision": 3,
+        "currentRevision": 3,
+        "warnings": []
+      },
+      "question": {
+        "path": "pages/01-第一幕｜找出最短花样/01-编组/02-编组/06-选择与反馈.data.json",
+        "prompt": "从头看，最短能重复织的一组是什么？"
+      },
+      "field": {
+        "id": "f6",
+        "owner": "第一幕｜找出最短花样",
+        "original": "叶子",
+        "label": "叶",
+        "property": "网页正文"
+      },
+      "exitCode": 0,
+      "end": "2026-12-13T08:56:29.272Z"
+    },
+    "end": "2026-12-13T08:56:29.273Z"
+  },
+  "navigation": {
+    "start": "2026-12-13T08:51:58.482Z",
+    "viewport": {
+      "width": 1440,
+      "height": 810
+    },
+    "chrome": "159.0.8154.58",
+    "playwright": "1.61.1",
+    "offline": true,
+    "errors": [],
+    "external": [],
+    "steps": [
+      {
+        "frame": "before",
+        "text": "哪一组是能反复织出整条纹样的最短一组？\n\nA. 叶B. 叶、月C. 叶、月、叶D. 叶、月、叶、星、花重置",
+        "rect": {
+          "x": 57.5947265625,
+          "y": 662.8271484375,
+          "width": 129.533203125,
+          "height": 77.958984375,
+          "top": 662.8271484375,
+          "right": 187.1279296875,
+          "bottom": 740.7861328125,
+          "left": 57.5947265625
+        },
+        "h": 205,
+        "scroll": 298,
+        "innerHeight": 810
+      },
+      {
+        "click": "B. 叶、月",
+        "point": [
+          310,
+          702
+        ]
+      },
+      {
+        "frame": "clicked",
+        "text": "哪一组是能反复织出整条纹样的最短一组？\n\nA. 叶B. 叶、月C. 叶、月、叶D. 叶、月、叶、星、花\n先别只看开头几格像不像。候选小组要反复接上整条纹样；逐一比对：长度1在格1和2就不同，长度2在格2和4不同，长度3在格1和4不同，长度4在格1和5不同。再选能接出整条纹样的最短一组。\n重置",
+        "rect": {
+          "x": 57.5947265625,
+          "y": 558.7646484375,
+          "width": 129.533203125,
+          "height": 77.958984375,
+          "top": 558.7646484375,
+          "right": 187.1279296875,
+          "bottom": 636.7236328125,
+          "left": 57.5947265625
+        },
+        "h": 205,
+        "scroll": 327,
+        "innerHeight": 810
+      }
+    ],
+    "failure": "未找到 [data-guoling-nav=\"step.next\"] #0",
+    "end": "2026-12-13T08:52:08.617Z"
+  },
+  "keys": {
+    "start": "2026-12-13T08:54:26.767Z",
+    "viewport": {
+      "width": 1440,
+      "height": 810
+    },
+    "chrome": "159.0.8154.58",
+    "playwright": "1.61.1",
+    "offline": true,
+    "errors": [],
+    "external": [],
+    "steps": [
+      {
+        "frame": "1-entry",
+        "prompt": "哪一组是能反复织出整条纹样的最短一组？",
+        "viewport": [
+          1440,
+          810
+        ],
+        "box": [
+          58,
+          586,
+          1366,
+          817
+        ],
+        "scrollTop": 0,
+        "height": 205,
+        "total": 298,
+        "options": [
+          {
+            "text": "A. 叶",
+            "selected": false,
+            "box": [
+              58,
+              663,
+              187,
+              741
+            ],
+            "fullyInPanel": true
+          },
+          {
+            "text": "B. 叶、月",
+            "selected": false,
+            "box": [
+              204,
+              663,
+              416,
+              741
+            ],
+            "fullyInPanel": true
+          },
+          {
+            "text": "C. 叶、月、叶",
+            "selected": false,
+            "box": [
+              433,
+              663,
+              732,
+              741
+            ],
+            "fullyInPanel": true
+          },
+          {
+            "text": "D. 叶、月、叶、星、花",
+            "selected": false,
+            "box": [
+              749,
+              663,
+              1220,
+              741
+            ],
+            "fullyInPanel": true
+          }
+        ],
+        "feedback": "",
+        "feedbackBox": [
+          58,
+          863,
+          1366,
+          921
+        ],
+        "feedbackInPanel": false
+      },
+      {
+        "wheel": 540,
+        "point": [
+          720,
+          390
+        ]
+      },
+      {
+        "frame": "1-wheel",
+        "prompt": "哪一组是能反复织出整条纹样的最短一组？",
+        "viewport": [
+          1440,
+          810
+        ],
+        "box": [
+          58,
+          586,
+          1366,
+          817
+        ],
+        "scrollTop": 0,
+        "height": 205,
+        "total": 298,
+        "options": [
+          {
+            "text": "A. 叶",
+            "selected": false,
+            "box": [
+              58,
+              663,
+              187,
+              741
+            ],
+            "fullyInPanel": true
+          },
+          {
+            "text": "B. 叶、月",
+            "selected": false,
+            "box": [
+              204,
+              663,
+              416,
+              741
+            ],
+            "fullyInPanel": true
+          },
+          {
+            "text": "C. 叶、月、叶",
+            "selected": false,
+            "box": [
+              433,
+              663,
+              732,
+              741
+            ],
+            "fullyInPanel": true
+          },
+          {
+            "text": "D. 叶、月、叶、星、花",
+            "selected": false,
+            "box": [
+              749,
+              663,
+              1220,
+              741
+            ],
+            "fullyInPanel": true
+          }
+        ],
+        "feedback": "",
+        "feedbackBox": [
+          58,
+          863,
+          1366,
+          921
+        ],
+        "feedbackInPanel": false
+      },
+      {
+        "click": "B. 叶、月",
+        "point": [
+          310,
+          702
+        ]
+      },
+      {
+        "frame": "1-wrong",
+        "prompt": "哪一组是能反复织出整条纹样的最短一组？",
+        "viewport": [
+          1440,
+          810
+        ],
+        "box": [
+          58,
+          586,
+          1366,
+          817
+        ],
+        "scrollTop": 83,
+        "height": 205,
+        "total": 327,
+        "options": [
+          {
+            "text": "A. 叶",
+            "selected": false,
+            "box": [
+              58,
+              559,
+              187,
+              637
+            ],
+            "fullyInPanel": false
+          },
+          {
+            "text": "B. 叶、月",
+            "selected": true,
+            "box": [
+              204,
+              559,
+              416,
+              637
+            ],
+            "fullyInPanel": false
+          },
+          {
+            "text": "C. 叶、月、叶",
+            "selected": false,
+            "box": [
+              433,
+              559,
+              732,
+              637
+            ],
+            "fullyInPanel": false
+          },
+          {
+            "text": "D. 叶、月、叶、星、花",
+            "selected": false,
+            "box": [
+              749,
+              559,
+              1220,
+              637
+            ],
+            "fullyInPanel": false
+          }
+        ],
+        "feedback": "先别只看开头几格像不像。候选小组要反复接上整条纹样；逐一比对：长度1在格1和2就不同，长度2在格2和4不同，长度3在格1和4不同，长度4在格1和5不同。再选能接出整条纹样的最短一组。",
+        "feedbackBox": [
+          58,
+          644,
+          1366,
+          817
+        ],
+        "feedbackInPanel": false
+      },
+      {
+        "click": "D. 叶、月、叶、星、花",
+        "point": [
+          985,
+          598
+        ]
+      },
+      {
+        "frame": "1-right",
+        "prompt": "哪一组是能反复织出整条纹样的最短一组？",
+        "viewport": [
+          1440,
+          810
+        ],
+        "box": [
+          58,
+          586,
+          1366,
+          817
+        ],
+        "scrollTop": 134,
+        "height": 205,
+        "total": 378,
+        "options": [
+          {
+            "text": "A. 叶",
+            "selected": false,
+            "box": [
+              58,
+              501,
+              187,
+              579
+            ],
+            "fullyInPanel": false
+          },
+          {
+            "text": "B. 叶、月",
+            "selected": false,
+            "box": [
+              204,
+              501,
+              416,
+              579
+            ],
+            "fullyInPanel": false
+          },
+          {
+            "text": "C. 叶、月、叶",
+            "selected": false,
+            "box": [
+              433,
+              501,
+              732,
+              579
+            ],
+            "fullyInPanel": false
+          },
+          {
+            "text": "D. 叶、月、叶、星、花",
+            "selected": true,
+            "box": [
+              749,
+              501,
+              1220,
+              579
+            ],
+            "fullyInPanel": false
+          }
+        ],
+        "feedback": "对！五格一组，叶、月、叶、星、花接起来正好重复。再检查更短的长度：1格不行，格1是叶、格2是月；2格不行，格2是月、格4是星；3格不行，格1是叶、格4是星；4格不行，格1是叶、格5是花。所以最短周期是5格。",
+        "feedbackBox": [
+          58,
+          586,
+          1366,
+          817
+        ],
+        "feedbackInPanel": false
+      },
+      {
+        "key": "ArrowRight"
+      },
+      {
+        "frame": "2-entry",
+        "prompt": "按这个规律一直编下去，第47格是什么？",
+        "viewport": [
+          1440,
+          810
+        ],
+        "box": [
+          58,
+          503,
+          1366,
+          734
+        ],
+        "scrollTop": 0,
+        "height": 205,
+        "total": 216,
+        "options": [
+          {
+            "text": "A. 叶",
+            "selected": false,
+            "box": [
+              58,
+              580,
+              187,
+              658
+            ],
+            "fullyInPanel": true
+          },
+          {
+            "text": "B. 月",
+            "selected": false,
+            "box": [
+              204,
+              580,
+              330,
+              658
+            ],
+            "fullyInPanel": true
+          },
+          {
+            "text": "C. 星",
+            "selected": false,
+            "box": [
+              348,
+              580,
+              476,
+              658
+            ],
+            "fullyInPanel": true
+          },
+          {
+            "text": "D. 花",
+            "selected": false,
+            "box": [
+              493,
+              580,
+              622,
+              658
+            ],
+            "fullyInPanel": true
+          }
+        ],
+        "feedback": "",
+        "feedbackBox": [
+          58,
+          689,
+          1366,
+          747
+        ],
+        "feedbackInPanel": false
+      },
+      {
+        "click": "A. 叶",
+        "point": [
+          122,
+          619
+        ]
+      },
+      {
+        "frame": "2-wrong",
+        "prompt": "按这个规律一直编下去，第47格是什么？",
+        "viewport": [
+          1440,
+          810
+        ],
+        "box": [
+          58,
+          503,
+          1366,
+          734
+        ],
+        "scrollTop": 89,
+        "height": 205,
+        "total": 294,
+        "options": [
+          {
+            "text": "A. 叶",
+            "selected": true,
+            "box": [
+              58,
+              470,
+              187,
+              548
+            ],
+            "fullyInPanel": false
+          },
+          {
+            "text": "B. 月",
+            "selected": false,
+            "box": [
+              204,
+              470,
+              330,
+              548
+            ],
+            "fullyInPanel": false
+          },
+          {
+            "text": "C. 星",
+            "selected": false,
+            "box": [
+              348,
+              470,
+              476,
+              548
+            ],
+            "fullyInPanel": false
+          },
+          {
+            "text": "D. 花",
+            "selected": false,
+            "box": [
+              493,
+              470,
+              622,
+              548
+            ],
+            "fullyInPanel": false
+          }
+        ],
+        "feedback": "想一想47除以5：47 = 9 × 5 + 2，前9组是45格。余下的2格是新一组里的第2格，不是把余数直接当图案；第46格是第1格“叶”，第47格是第2格。再选一次。",
+        "feedbackBox": [
+          58,
+          561,
+          1366,
+          734
+        ],
+        "feedbackInPanel": true
+      },
+      {
+        "click": "B. 月",
+        "point": [
+          267,
+          509
+        ]
+      },
+      {
+        "frame": "2-right",
+        "prompt": "按这个规律一直编下去，第47格是什么？",
+        "viewport": [
+          1440,
+          810
+        ],
+        "box": [
+          58,
+          503,
+          1366,
+          734
+        ],
+        "scrollTop": 89,
+        "height": 205,
+        "total": 294,
+        "options": [
+          {
+            "text": "A. 叶",
+            "selected": false,
+            "box": [
+              58,
+              470,
+              187,
+              548
+            ],
+            "fullyInPanel": false
+          },
+          {
+            "text": "B. 月",
+            "selected": true,
+            "box": [
+              204,
+              470,
+              330,
+              548
+            ],
+            "fullyInPanel": false
+          },
+          {
+            "text": "C. 星",
+            "selected": false,
+            "box": [
+              348,
+              470,
+              476,
+              548
+            ],
+            "fullyInPanel": false
+          },
+          {
+            "text": "D. 花",
+            "selected": false,
+            "box": [
+              493,
+              470,
+              622,
+              548
+            ],
+            "fullyInPanel": false
+          }
+        ],
+        "feedback": "对！47 = 9 × 5 + 2。9组是45格；第46格是新一组第1格“叶”，第47格是第2格“月”。只要算它在五格循环里的位置，不必逐格数到47。",
+        "feedbackBox": [
+          58,
+          561,
+          1366,
+          734
+        ],
+        "feedbackInPanel": true
+      },
+      {
+        "key": "ArrowRight"
+      }
+    ],
+    "failure": "未找到 button[data-option-id] #0",
+    "end": "2026-12-13T08:54:58.419Z"
+  },
+  "tail": {
+    "start": "2026-12-13T08:55:25.273Z",
+    "viewport": {
+      "width": 1440,
+      "height": 810
+    },
+    "chrome": "159.0.8154.58",
+    "playwright": "1.61.1",
+    "offline": true,
+    "errors": [],
+    "external": [],
+    "steps": [
+      {
+        "key": "ArrowRight"
+      },
+      {
+        "key": "ArrowRight"
+      },
+      {
+        "wheel": 720,
+        "point": [
+          720,
+          390
+        ]
+      },
+      {
+        "key": "ArrowLeft"
+      },
+      {
+        "frame": "2-return",
+        "prompt": "按这个规律一直编下去，第47格是什么？",
+        "viewport": [
+          1440,
+          810
+        ],
+        "box": [
+          58,
+          503,
+          1366,
+          734
+        ],
+        "scrollTop": 0,
+        "height": 205,
+        "total": 216,
+        "options": [
+          {
+            "text": "A. 叶",
+            "selected": false,
+            "box": [
+              58,
+              580,
+              187,
+              658
+            ],
+            "fullyInPanel": true
+          },
+          {
+            "text": "B. 月",
+            "selected": false,
+            "box": [
+              204,
+              580,
+              330,
+              658
+            ],
+            "fullyInPanel": true
+          },
+          {
+            "text": "C. 星",
+            "selected": false,
+            "box": [
+              348,
+              580,
+              476,
+              658
+            ],
+            "fullyInPanel": true
+          },
+          {
+            "text": "D. 花",
+            "selected": false,
+            "box": [
+              493,
+              580,
+              622,
+              658
+            ],
+            "fullyInPanel": true
+          }
+        ],
+        "feedback": "",
+        "feedbackBox": [
+          58,
+          689,
+          1366,
+          747
+        ],
+        "feedbackInPanel": false
+      },
+      {
+        "key": "ArrowLeft"
+      },
+      {
+        "frame": "1-return",
+        "prompt": "哪一组是能反复织出整条纹样的最短一组？",
+        "viewport": [
+          1440,
+          810
+        ],
+        "box": [
+          58,
+          586,
+          1366,
+          817
+        ],
+        "scrollTop": 0,
+        "height": 205,
+        "total": 298,
+        "options": [
+          {
+            "text": "A. 叶",
+            "selected": false,
+            "box": [
+              58,
+              663,
+              187,
+              741
+            ],
+            "fullyInPanel": true
+          },
+          {
+            "text": "B. 叶、月",
+            "selected": false,
+            "box": [
+              204,
+              663,
+              416,
+              741
+            ],
+            "fullyInPanel": true
+          },
+          {
+            "text": "C. 叶、月、叶",
+            "selected": false,
+            "box": [
+              433,
+              663,
+              732,
+              741
+            ],
+            "fullyInPanel": true
+          },
+          {
+            "text": "D. 叶、月、叶、星、花",
+            "selected": false,
+            "box": [
+              749,
+              663,
+              1220,
+              741
+            ],
+            "fullyInPanel": true
+          }
+        ],
+        "feedback": "",
+        "feedbackBox": [
+          58,
+          863,
+          1366,
+          921
+        ],
+        "feedbackInPanel": false
+      }
+    ],
+    "end": "2026-12-13T08:55:38.783Z"
+  },
+  "edited": {
+    "start": "2026-12-13T08:56:51.062Z",
+    "viewport": {
+      "width": 1440,
+      "height": 810
+    },
+    "chrome": "159.0.8154.58",
+    "playwright": "1.61.1",
+    "offline": true,
+    "errors": [],
+    "external": [],
+    "steps": [
+      {
+        "frame": "1-entry",
+        "prompt": "从头看，最短能重复织的一组是什么？",
+        "viewport": [
+          1440,
+          810
+        ],
+        "box": [
+          58,
+          586,
+          1366,
+          817
+        ],
+        "scrollTop": 0,
+        "height": 205,
+        "total": 298,
+        "options": [
+          {
+            "text": "A. 叶",
+            "selected": false,
+            "box": [
+              58,
+              663,
+              187,
+              741
+            ],
+            "fullyInPanel": true
+          },
+          {
+            "text": "B. 叶、月",
+            "selected": false,
+            "box": [
+              204,
+              663,
+              416,
+              741
+            ],
+            "fullyInPanel": true
+          },
+          {
+            "text": "C. 叶、月、叶",
+            "selected": false,
+            "box": [
+              433,
+              663,
+              732,
+              741
+            ],
+            "fullyInPanel": true
+          },
+          {
+            "text": "D. 叶、月、叶、星、花",
+            "selected": false,
+            "box": [
+              749,
+              663,
+              1220,
+              741
+            ],
+            "fullyInPanel": true
+          }
+        ],
+        "feedback": "",
+        "feedbackBox": [
+          58,
+          863,
+          1366,
+          921
+        ],
+        "feedbackInPanel": false
+      },
+      {
+        "click": "D. 叶、月、叶、星、花",
+        "point": [
+          985,
+          702
+        ]
+      },
+      {
+        "frame": "1-right",
+        "prompt": "从头看，最短能重复织的一组是什么？",
+        "viewport": [
+          1440,
+          810
+        ],
+        "box": [
+          58,
+          586,
+          1366,
+          817
+        ],
+        "scrollTop": 134,
+        "height": 205,
+        "total": 378,
+        "options": [
+          {
+            "text": "A. 叶",
+            "selected": false,
+            "box": [
+              58,
+              501,
+              187,
+              579
+            ],
+            "fullyInPanel": false
+          },
+          {
+            "text": "B. 叶、月",
+            "selected": false,
+            "box": [
+              204,
+              501,
+              416,
+              579
+            ],
+            "fullyInPanel": false
+          },
+          {
+            "text": "C. 叶、月、叶",
+            "selected": false,
+            "box": [
+              433,
+              501,
+              732,
+              579
+            ],
+            "fullyInPanel": false
+          },
+          {
+            "text": "D. 叶、月、叶、星、花",
+            "selected": true,
+            "box": [
+              749,
+              501,
+              1220,
+              579
+            ],
+            "fullyInPanel": false
+          }
+        ],
+        "feedback": "对！五格一组，叶、月、叶、星、花接起来正好重复。再检查更短的长度：1格不行，格1是叶、格2是月；2格不行，格2是月、格4是星；3格不行，格1是叶、格4是星；4格不行，格1是叶、格5是花。所以最短周期是5格。",
+        "feedbackBox": [
+          58,
+          586,
+          1366,
+          817
+        ],
+        "feedbackInPanel": false
+      }
+    ],
+    "end": "2026-12-13T08:56:55.103Z"
+  }
+}

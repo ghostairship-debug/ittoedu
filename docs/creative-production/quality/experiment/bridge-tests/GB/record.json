@@ -1,0 +1,1489 @@
+{
+  "environment": {
+    "os": "Windows",
+    "electron": "43.1.1",
+    "node": "v24.14.0",
+    "playwright": "1.61.1",
+    "delivery": "file://, single HTML file in a separate directory, offline browser context"
+  },
+  "sample": [
+    {
+      "at": "2026-12-13T07:51:29.789Z",
+      "type": "tool",
+      "name": "workflow",
+      "status": "completed"
+    },
+    {
+      "at": "2026-12-13T07:52:46.954Z",
+      "type": "tool",
+      "name": "project.apply",
+      "status": "failed"
+    },
+    {
+      "at": "2026-12-13T07:53:20.363Z",
+      "type": "tool",
+      "name": "workflow",
+      "status": "completed"
+    },
+    {
+      "at": "2026-12-13T07:54:07.014Z",
+      "type": "tool",
+      "name": "project.apply",
+      "status": "failed"
+    },
+    {
+      "at": "2026-12-13T07:54:52.054Z",
+      "type": "tool",
+      "name": "project.apply",
+      "status": "completed"
+    },
+    {
+      "at": "2026-12-13T07:54:57.632Z",
+      "type": "save",
+      "revision": 1
+    },
+    {
+      "at": "2026-12-13T07:55:13.344Z",
+      "type": "tool",
+      "name": "view.check",
+      "status": "failed"
+    },
+    {
+      "at": "2026-12-13T07:55:24.252Z",
+      "type": "tool",
+      "name": "view.observe",
+      "status": "completed"
+    },
+    {
+      "at": "2026-12-13T07:55:59.758Z",
+      "type": "tool",
+      "name": "view.observe",
+      "status": "completed"
+    },
+    {
+      "at": "2026-12-13T07:56:38.481Z",
+      "type": "tool",
+      "name": "project.apply",
+      "status": "completed"
+    },
+    {
+      "at": "2026-12-13T07:56:45.006Z",
+      "type": "save",
+      "revision": 2
+    },
+    {
+      "at": "2026-12-13T07:56:56.597Z",
+      "type": "tool",
+      "name": "view.observe",
+      "status": "completed"
+    },
+    {
+      "at": "2026-12-13T07:57:27.362Z",
+      "type": "tool",
+      "name": "workflow",
+      "status": "failed"
+    },
+    {
+      "at": "2026-12-13T07:58:10.573Z",
+      "type": "run.end",
+      "status": "partial",
+      "reason": "必要原生声明未兑现"
+    }
+  ],
+  "summary": {
+    "start": "2026-12-13T07:58:29.911Z",
+    "file": "纸桥实验室.glx",
+    "port": 45464,
+    "initial": {
+      "revision": 2,
+      "title": "纸桥实验室",
+      "assets": 0,
+      "roots": [
+        "先猜一猜",
+        "打开两次实测记录",
+        "这次发现与边界"
+      ],
+      "instances": 6,
+      "types": {
+        "guoling.container.slide": 3,
+        "guoling.web": 3
+      }
+    },
+    "original": {
+      "opened": "2026-12-13T07:58:35.583Z",
+      "kind": "course-v10",
+      "writable": true,
+      "exported": "2026-12-13T07:58:36.354Z",
+      "exportedRevision": 2,
+      "currentRevision": 2,
+      "warnings": [],
+      "html": "original.html"
+    },
+    "edit": {
+      "path": "pages/01-先猜一猜/01-Web 内容.content.html",
+      "before": "同一张纸，哪种形状更能承重？",
+      "after": "哪座纸桥能托住更多硬币？",
+      "native": [],
+      "matchedFields": 1,
+      "listedFields": [
+        "作品名称",
+        "页面名称",
+        "关联内容",
+        "关联内容",
+        "关联内容",
+        "关联内容",
+        "关联内容 · 平平的纸 · 你猜哪一种纸能承住更多硬币？这里只猜一猜，不打分",
+        "关联内容",
+        "关联内容",
+        "关联内容 · 平平放着的纸 · 看看实测记录 →",
+        "关联内容",
+        "页面名称"
+      ],
+      "saved": 3,
+      "savedAt": "2026-12-13T07:58:36.874Z",
+      "dirty": false,
+      "changed": [
+        "c7663e5b-3564-42eb-a89f-94f660f1cc3a"
+      ],
+      "changedFrames": [],
+      "changedStyles": [],
+      "changedAssets": false,
+      "nativeAfter": []
+    },
+    "edited": {
+      "revision": 3,
+      "title": "纸桥实验室",
+      "assets": 0,
+      "roots": [
+        "先猜一猜",
+        "打开两次实测记录",
+        "这次发现与边界"
+      ],
+      "instances": 6,
+      "types": {
+        "guoling.container.slide": 3,
+        "guoling.web": 3
+      }
+    },
+    "cold": {
+      "opened": "2026-12-13T07:58:43.078Z",
+      "kind": "course-v10",
+      "writable": true,
+      "field": {
+        "path": "pages/01-先猜一猜/01-Web 内容.content.html",
+        "contains": true
+      },
+      "exported": "2026-12-13T07:58:43.863Z",
+      "exportedRevision": 3,
+      "currentRevision": 3,
+      "warnings": [],
+      "html": "cold.html"
+    },
+    "end": "2026-12-13T07:58:44.591Z"
+  },
+  "originalProcess": {
+    "stage": "owned-host.stop",
+    "status": "completed",
+    "pid": 56884,
+    "exitCode": 0
+  },
+  "coldProcess": {
+    "stage": "owned-host.stop",
+    "status": "completed",
+    "pid": 36468,
+    "exitCode": 0
+  },
+  "edit": {
+    "method": "project.apply",
+    "match": {
+      "id": "f4",
+      "owner": "先猜一猜",
+      "original": "同一张纸，哪种形状更能承重？",
+      "label": "关联内容",
+      "property": "网页正文"
+    },
+    "status": "applied",
+    "beforeRevision": 2,
+    "revision": 3,
+    "persistence": "recoverable",
+    "appliedChanges": {
+      "affectedTargets": [
+        "c7663e5b-3564-42eb-a89f-94f660f1cc3a"
+      ],
+      "changes": [
+        {
+          "path": [
+            "instances",
+            "c7663e5b-3564-42eb-a89f-94f660f1cc3a",
+            "data",
+            "html"
+          ],
+          "exists": true
+        }
+      ]
+    }
+  },
+  "save": {
+    "status": "saved",
+    "dirty": false,
+    "savedRevision": 3,
+    "currentRevision": 3
+  },
+  "firstPlay": {
+    "start": "2026-12-13T07:58:47.466Z",
+    "browser": "159.0.8154.58",
+    "viewport": {
+      "width": 1440,
+      "height": 810
+    },
+    "errors": [],
+    "external": [],
+    "states": [
+      {
+        "label": "01-intro",
+        "width": 1280,
+        "height": 720,
+        "scrollY": 0,
+        "scrollHeight": 720,
+        "text": "纸桥实验室 · 先观察，再猜想 同一张纸，哪种形状更能承重？ 想一想：纸平平地放着，还是折成波纹形，能承住更多硬币？选一个你的猜想。 平平的纸 折成波纹形的纸 你猜哪一种纸能承住更多硬币？这里只猜一猜，不打分。 平平放着的纸 折成波纹形的纸 看看实测记录 →",
+        "controls": [
+          {
+            "text": "平平放着的纸",
+            "y": 486,
+            "bottom": 554,
+            "inFrame": true
+          },
+          {
+            "text": "折成波纹形的纸",
+            "y": 486,
+            "bottom": 554,
+            "inFrame": true
+          },
+          {
+            "text": "看看实测记录 →",
+            "y": 598,
+            "bottom": 653,
+            "inFrame": true
+          }
+        ],
+        "guesses": [
+          false,
+          false
+        ],
+        "records": []
+      },
+      {
+        "label": "01-chosen",
+        "width": 1280,
+        "height": 720,
+        "scrollY": 0,
+        "scrollHeight": 720,
+        "text": "纸桥实验室 · 先观察，再猜想 同一张纸，哪种形状更能承重？ 想一想：纸平平地放着，还是折成波纹形，能承住更多硬币？选一个你的猜想。 平平的纸 折成波纹形的纸 你猜哪一种纸能承住更多硬币？这里只猜一猜，不打分。 平平放着的纸 折成波纹形的纸 看看实测记录 →",
+        "controls": [
+          {
+            "text": "平平放着的纸",
+            "y": 486,
+            "bottom": 554,
+            "inFrame": true
+          },
+          {
+            "text": "折成波纹形的纸",
+            "y": 486,
+            "bottom": 554,
+            "inFrame": true
+          },
+          {
+            "text": "看看实测记录 →",
+            "y": 598,
+            "bottom": 653,
+            "inFrame": true
+          }
+        ],
+        "guesses": [
+          true,
+          false
+        ],
+        "records": []
+      },
+      {
+        "label": "02-sealed",
+        "width": 1280,
+        "height": 720,
+        "scrollY": 0,
+        "scrollHeight": 720,
+        "text": "纸桥实验室 · 两次实测 分别点开，看看记录 每次点开一条记录。看完两条后，比较平纸和波纹纸各承住了多少枚硬币。 平纸 同一张纸，平放 点开：平纸记录 波纹纸 同一张纸，折成波纹形 点开：波纹纸记录 ← 返回猜一猜 继续看这次发现 →",
+        "controls": [
+          {
+            "text": "点开：平纸记录",
+            "y": 399,
+            "bottom": 454,
+            "inFrame": true
+          },
+          {
+            "text": "点开：波纹纸记录",
+            "y": 415,
+            "bottom": 470,
+            "inFrame": true
+          },
+          {
+            "text": "← 返回猜一猜",
+            "y": 521,
+            "bottom": 576,
+            "inFrame": true
+          },
+          {
+            "text": "继续看这次发现 →",
+            "y": 521,
+            "bottom": 576,
+            "inFrame": true
+          }
+        ],
+        "guesses": [],
+        "records": [
+          {
+            "open": false,
+            "read": "",
+            "coins": null
+          },
+          {
+            "open": false,
+            "read": "",
+            "coins": null
+          }
+        ]
+      },
+      {
+        "label": "02-one",
+        "width": 1280,
+        "height": 720,
+        "scrollY": 0,
+        "scrollHeight": 757,
+        "text": "纸桥实验室 · 两次实测 分别点开，看看记录 每次点开一条记录。看完两条后，比较平纸和波纹纸各承住了多少枚硬币。 平纸 同一张纸，平放 点开：平纸记录 同条件实测记录：承重 2 枚硬币 ● ● 波纹纸 同一张纸，折成波纹形 点开：波纹纸记录 ← 返回猜一猜 继续看这次发现 →",
+        "controls": [
+          {
+            "text": "点开：平纸记录",
+            "y": 399,
+            "bottom": 454,
+            "inFrame": true
+          },
+          {
+            "text": "点开：波纹纸记录",
+            "y": 415,
+            "bottom": 470,
+            "inFrame": true
+          },
+          {
+            "text": "← 返回猜一猜",
+            "y": 656,
+            "bottom": 711,
+            "inFrame": true
+          },
+          {
+            "text": "继续看这次发现 →",
+            "y": 656,
+            "bottom": 711,
+            "inFrame": true
+          }
+        ],
+        "guesses": [],
+        "records": [
+          {
+            "open": true,
+            "read": "2 枚硬币",
+            "coins": 2
+          },
+          {
+            "open": false,
+            "read": "",
+            "coins": null
+          }
+        ]
+      },
+      {
+        "label": "02-both",
+        "width": 1280,
+        "height": 720,
+        "scrollY": 0,
+        "scrollHeight": 773,
+        "text": "纸桥实验室 · 两次实测 分别点开，看看记录 每次点开一条记录。看完两条后，比较平纸和波纹纸各承住了多少枚硬币。 平纸 同一张纸，平放 点开：平纸记录 同条件实测记录：承重 2 枚硬币 ● ● 波纹纸 同一张纸，折成波纹形 点开：波纹纸记录 同条件实测记录：承重 9 枚硬币 ● ● ● ● ● ● ● ● ● ← 返回猜一猜 继续看这次发现 →",
+        "controls": [
+          {
+            "text": "点开：平纸记录",
+            "y": 399,
+            "bottom": 454,
+            "inFrame": true
+          },
+          {
+            "text": "点开：波纹纸记录",
+            "y": 415,
+            "bottom": 470,
+            "inFrame": true
+          },
+          {
+            "text": "← 返回猜一猜",
+            "y": 672,
+            "bottom": 727,
+            "inFrame": false
+          },
+          {
+            "text": "继续看这次发现 →",
+            "y": 672,
+            "bottom": 727,
+            "inFrame": false
+          }
+        ],
+        "guesses": [],
+        "records": [
+          {
+            "open": true,
+            "read": "2 枚硬币",
+            "coins": 2
+          },
+          {
+            "open": true,
+            "read": "9 枚硬币",
+            "coins": 9
+          }
+        ]
+      },
+      {
+        "label": "02-next-scrolled",
+        "width": 1280,
+        "height": 720,
+        "scrollY": 53,
+        "scrollHeight": 773,
+        "text": "纸桥实验室 · 两次实测 分别点开，看看记录 每次点开一条记录。看完两条后，比较平纸和波纹纸各承住了多少枚硬币。 平纸 同一张纸，平放 点开：平纸记录 同条件实测记录：承重 2 枚硬币 ● ● 波纹纸 同一张纸，折成波纹形 点开：波纹纸记录 同条件实测记录：承重 9 枚硬币 ● ● ● ● ● ● ● ● ● ← 返回猜一猜 继续看这次发现 →",
+        "controls": [
+          {
+            "text": "点开：平纸记录",
+            "y": 346,
+            "bottom": 401,
+            "inFrame": true
+          },
+          {
+            "text": "点开：波纹纸记录",
+            "y": 362,
+            "bottom": 417,
+            "inFrame": true
+          },
+          {
+            "text": "← 返回猜一猜",
+            "y": 619,
+            "bottom": 674,
+            "inFrame": true
+          },
+          {
+            "text": "继续看这次发现 →",
+            "y": 619,
+            "bottom": 674,
+            "inFrame": true
+          }
+        ],
+        "guesses": [],
+        "records": [
+          {
+            "open": true,
+            "read": "2 枚硬币",
+            "coins": 2
+          },
+          {
+            "open": true,
+            "read": "9 枚硬币",
+            "coins": 9
+          }
+        ]
+      },
+      {
+        "label": "03-end",
+        "width": 1280,
+        "height": 720,
+        "scrollY": 0,
+        "scrollHeight": 720,
+        "text": "纸桥实验室 · 对照记录，说明发现 这次实验发现了什么？ 平纸 2 枚硬币 波纹纸 9 枚硬币 在这次实测中，折成波纹形的纸承住的硬币比平放的纸多。 这是这次纸张、支撑和硬币实验中的发现。形状可能影响承重；但不能只根据这次实验，就说所有折纸或所有桥都一定会这样。 ← 返回实测记录 返回猜一猜，重新开始",
+        "controls": [
+          {
+            "text": "← 返回实测记录",
+            "y": 503,
+            "bottom": 558,
+            "inFrame": true
+          },
+          {
+            "text": "返回猜一猜，重新开始",
+            "y": 503,
+            "bottom": 558,
+            "inFrame": true
+          }
+        ],
+        "guesses": [],
+        "records": []
+      },
+      {
+        "label": "02-review",
+        "width": 1280,
+        "height": 720,
+        "scrollY": 53,
+        "scrollHeight": 773,
+        "text": "纸桥实验室 · 两次实测 分别点开，看看记录 每次点开一条记录。看完两条后，比较平纸和波纹纸各承住了多少枚硬币。 平纸 同一张纸，平放 点开：平纸记录 同条件实测记录：承重 2 枚硬币 ● ● 波纹纸 同一张纸，折成波纹形 点开：波纹纸记录 同条件实测记录：承重 9 枚硬币 ● ● ● ● ● ● ● ● ● ← 返回猜一猜 继续看这次发现 →",
+        "controls": [
+          {
+            "text": "点开：平纸记录",
+            "y": 346,
+            "bottom": 401,
+            "inFrame": true
+          },
+          {
+            "text": "点开：波纹纸记录",
+            "y": 362,
+            "bottom": 417,
+            "inFrame": true
+          },
+          {
+            "text": "← 返回猜一猜",
+            "y": 619,
+            "bottom": 674,
+            "inFrame": true
+          },
+          {
+            "text": "继续看这次发现 →",
+            "y": 619,
+            "bottom": 674,
+            "inFrame": true
+          }
+        ],
+        "guesses": [],
+        "records": [
+          {
+            "open": true,
+            "read": "2 枚硬币",
+            "coins": 2
+          },
+          {
+            "open": true,
+            "read": "9 枚硬币",
+            "coins": 9
+          }
+        ]
+      },
+      {
+        "label": "01-return",
+        "width": 1280,
+        "height": 720,
+        "scrollY": 0,
+        "scrollHeight": 720,
+        "text": "纸桥实验室 · 先观察，再猜想 同一张纸，哪种形状更能承重？ 想一想：纸平平地放着，还是折成波纹形，能承住更多硬币？选一个你的猜想。 平平的纸 折成波纹形的纸 你猜哪一种纸能承住更多硬币？这里只猜一猜，不打分。 平平放着的纸 折成波纹形的纸 看看实测记录 →",
+        "controls": [
+          {
+            "text": "平平放着的纸",
+            "y": 486,
+            "bottom": 554,
+            "inFrame": true
+          },
+          {
+            "text": "折成波纹形的纸",
+            "y": 486,
+            "bottom": 554,
+            "inFrame": true
+          },
+          {
+            "text": "看看实测记录 →",
+            "y": 598,
+            "bottom": 653,
+            "inFrame": true
+          }
+        ],
+        "guesses": [
+          true,
+          false
+        ],
+        "records": []
+      }
+    ],
+    "route": "flat",
+    "clicks": [
+      {
+        "label": "01-choose",
+        "labelText": "平平放着的纸",
+        "point": [
+          580,
+          585
+        ],
+        "scrolled": 0
+      },
+      {
+        "label": "01-next",
+        "labelText": "看看实测记录 →",
+        "point": [
+          174,
+          704
+        ],
+        "scrolled": 0
+      },
+      {
+        "label": "02-first",
+        "labelText": "点开：平纸记录",
+        "point": [
+          388,
+          480
+        ],
+        "scrolled": 0
+      },
+      {
+        "label": "02-second",
+        "labelText": "点开：波纹纸记录",
+        "point": [
+          1052,
+          498
+        ],
+        "scrolled": 0
+      },
+      {
+        "label": "02-next",
+        "labelText": "继续看这次发现 →",
+        "point": [
+          392,
+          728
+        ],
+        "scrolled": 1
+      },
+      {
+        "label": "03-back",
+        "labelText": "← 返回实测记录",
+        "point": [
+          174,
+          597
+        ],
+        "scrolled": 0
+      },
+      {
+        "label": "02-back",
+        "labelText": "← 返回猜一猜",
+        "point": [
+          162,
+          728
+        ],
+        "scrolled": 0
+      }
+    ],
+    "end": "2026-12-13T07:58:58.601Z"
+  },
+  "secondPlay": {
+    "start": "2026-12-13T07:58:47.405Z",
+    "browser": "159.0.8154.58",
+    "viewport": {
+      "width": 1440,
+      "height": 810
+    },
+    "errors": [],
+    "external": [],
+    "states": [
+      {
+        "label": "01-intro",
+        "width": 1280,
+        "height": 720,
+        "scrollY": 0,
+        "scrollHeight": 720,
+        "text": "纸桥实验室 · 先观察，再猜想 哪座纸桥能托住更多硬币？ 想一想：纸平平地放着，还是折成波纹形，能承住更多硬币？选一个你的猜想。 平平的纸 折成波纹形的纸 你猜哪一种纸能承住更多硬币？这里只猜一猜，不打分。 平平放着的纸 折成波纹形的纸 看看实测记录 →",
+        "controls": [
+          {
+            "text": "平平放着的纸",
+            "y": 486,
+            "bottom": 554,
+            "inFrame": true
+          },
+          {
+            "text": "折成波纹形的纸",
+            "y": 486,
+            "bottom": 554,
+            "inFrame": true
+          },
+          {
+            "text": "看看实测记录 →",
+            "y": 598,
+            "bottom": 653,
+            "inFrame": true
+          }
+        ],
+        "guesses": [
+          false,
+          false
+        ],
+        "records": []
+      },
+      {
+        "label": "01-chosen",
+        "width": 1280,
+        "height": 720,
+        "scrollY": 0,
+        "scrollHeight": 720,
+        "text": "纸桥实验室 · 先观察，再猜想 哪座纸桥能托住更多硬币？ 想一想：纸平平地放着，还是折成波纹形，能承住更多硬币？选一个你的猜想。 平平的纸 折成波纹形的纸 你猜哪一种纸能承住更多硬币？这里只猜一猜，不打分。 平平放着的纸 折成波纹形的纸 看看实测记录 →",
+        "controls": [
+          {
+            "text": "平平放着的纸",
+            "y": 486,
+            "bottom": 554,
+            "inFrame": true
+          },
+          {
+            "text": "折成波纹形的纸",
+            "y": 486,
+            "bottom": 554,
+            "inFrame": true
+          },
+          {
+            "text": "看看实测记录 →",
+            "y": 598,
+            "bottom": 653,
+            "inFrame": true
+          }
+        ],
+        "guesses": [
+          false,
+          true
+        ],
+        "records": []
+      },
+      {
+        "label": "02-sealed",
+        "width": 1280,
+        "height": 720,
+        "scrollY": 0,
+        "scrollHeight": 720,
+        "text": "纸桥实验室 · 两次实测 分别点开，看看记录 每次点开一条记录。看完两条后，比较平纸和波纹纸各承住了多少枚硬币。 平纸 同一张纸，平放 点开：平纸记录 波纹纸 同一张纸，折成波纹形 点开：波纹纸记录 ← 返回猜一猜 继续看这次发现 →",
+        "controls": [
+          {
+            "text": "点开：平纸记录",
+            "y": 399,
+            "bottom": 454,
+            "inFrame": true
+          },
+          {
+            "text": "点开：波纹纸记录",
+            "y": 415,
+            "bottom": 470,
+            "inFrame": true
+          },
+          {
+            "text": "← 返回猜一猜",
+            "y": 521,
+            "bottom": 576,
+            "inFrame": true
+          },
+          {
+            "text": "继续看这次发现 →",
+            "y": 521,
+            "bottom": 576,
+            "inFrame": true
+          }
+        ],
+        "guesses": [],
+        "records": [
+          {
+            "open": false,
+            "read": "",
+            "coins": null
+          },
+          {
+            "open": false,
+            "read": "",
+            "coins": null
+          }
+        ]
+      },
+      {
+        "label": "02-one",
+        "width": 1280,
+        "height": 720,
+        "scrollY": 0,
+        "scrollHeight": 773,
+        "text": "纸桥实验室 · 两次实测 分别点开，看看记录 每次点开一条记录。看完两条后，比较平纸和波纹纸各承住了多少枚硬币。 平纸 同一张纸，平放 点开：平纸记录 波纹纸 同一张纸，折成波纹形 点开：波纹纸记录 同条件实测记录：承重 9 枚硬币 ● ● ● ● ● ● ● ● ● ← 返回猜一猜 继续看这次发现 →",
+        "controls": [
+          {
+            "text": "点开：平纸记录",
+            "y": 399,
+            "bottom": 454,
+            "inFrame": true
+          },
+          {
+            "text": "点开：波纹纸记录",
+            "y": 415,
+            "bottom": 470,
+            "inFrame": true
+          },
+          {
+            "text": "← 返回猜一猜",
+            "y": 672,
+            "bottom": 727,
+            "inFrame": false
+          },
+          {
+            "text": "继续看这次发现 →",
+            "y": 672,
+            "bottom": 727,
+            "inFrame": false
+          }
+        ],
+        "guesses": [],
+        "records": [
+          {
+            "open": false,
+            "read": "",
+            "coins": null
+          },
+          {
+            "open": true,
+            "read": "9 枚硬币",
+            "coins": 9
+          }
+        ]
+      },
+      {
+        "label": "02-both",
+        "width": 1280,
+        "height": 720,
+        "scrollY": 0,
+        "scrollHeight": 773,
+        "text": "纸桥实验室 · 两次实测 分别点开，看看记录 每次点开一条记录。看完两条后，比较平纸和波纹纸各承住了多少枚硬币。 平纸 同一张纸，平放 点开：平纸记录 同条件实测记录：承重 2 枚硬币 ● ● 波纹纸 同一张纸，折成波纹形 点开：波纹纸记录 同条件实测记录：承重 9 枚硬币 ● ● ● ● ● ● ● ● ● ← 返回猜一猜 继续看这次发现 →",
+        "controls": [
+          {
+            "text": "点开：平纸记录",
+            "y": 399,
+            "bottom": 454,
+            "inFrame": true
+          },
+          {
+            "text": "点开：波纹纸记录",
+            "y": 415,
+            "bottom": 470,
+            "inFrame": true
+          },
+          {
+            "text": "← 返回猜一猜",
+            "y": 672,
+            "bottom": 727,
+            "inFrame": false
+          },
+          {
+            "text": "继续看这次发现 →",
+            "y": 672,
+            "bottom": 727,
+            "inFrame": false
+          }
+        ],
+        "guesses": [],
+        "records": [
+          {
+            "open": true,
+            "read": "2 枚硬币",
+            "coins": 2
+          },
+          {
+            "open": true,
+            "read": "9 枚硬币",
+            "coins": 9
+          }
+        ]
+      },
+      {
+        "label": "02-next-scrolled",
+        "width": 1280,
+        "height": 720,
+        "scrollY": 53,
+        "scrollHeight": 773,
+        "text": "纸桥实验室 · 两次实测 分别点开，看看记录 每次点开一条记录。看完两条后，比较平纸和波纹纸各承住了多少枚硬币。 平纸 同一张纸，平放 点开：平纸记录 同条件实测记录：承重 2 枚硬币 ● ● 波纹纸 同一张纸，折成波纹形 点开：波纹纸记录 同条件实测记录：承重 9 枚硬币 ● ● ● ● ● ● ● ● ● ← 返回猜一猜 继续看这次发现 →",
+        "controls": [
+          {
+            "text": "点开：平纸记录",
+            "y": 346,
+            "bottom": 401,
+            "inFrame": true
+          },
+          {
+            "text": "点开：波纹纸记录",
+            "y": 362,
+            "bottom": 417,
+            "inFrame": true
+          },
+          {
+            "text": "← 返回猜一猜",
+            "y": 619,
+            "bottom": 674,
+            "inFrame": true
+          },
+          {
+            "text": "继续看这次发现 →",
+            "y": 619,
+            "bottom": 674,
+            "inFrame": true
+          }
+        ],
+        "guesses": [],
+        "records": [
+          {
+            "open": true,
+            "read": "2 枚硬币",
+            "coins": 2
+          },
+          {
+            "open": true,
+            "read": "9 枚硬币",
+            "coins": 9
+          }
+        ]
+      },
+      {
+        "label": "03-end",
+        "width": 1280,
+        "height": 720,
+        "scrollY": 0,
+        "scrollHeight": 720,
+        "text": "纸桥实验室 · 对照记录，说明发现 这次实验发现了什么？ 平纸 2 枚硬币 波纹纸 9 枚硬币 在这次实测中，折成波纹形的纸承住的硬币比平放的纸多。 这是这次纸张、支撑和硬币实验中的发现。形状可能影响承重；但不能只根据这次实验，就说所有折纸或所有桥都一定会这样。 ← 返回实测记录 返回猜一猜，重新开始",
+        "controls": [
+          {
+            "text": "← 返回实测记录",
+            "y": 503,
+            "bottom": 558,
+            "inFrame": true
+          },
+          {
+            "text": "返回猜一猜，重新开始",
+            "y": 503,
+            "bottom": 558,
+            "inFrame": true
+          }
+        ],
+        "guesses": [],
+        "records": []
+      },
+      {
+        "label": "01-reset",
+        "width": 1280,
+        "height": 720,
+        "scrollY": 0,
+        "scrollHeight": 720,
+        "text": "纸桥实验室 · 先观察，再猜想 哪座纸桥能托住更多硬币？ 想一想：纸平平地放着，还是折成波纹形，能承住更多硬币？选一个你的猜想。 平平的纸 折成波纹形的纸 你猜哪一种纸能承住更多硬币？这里只猜一猜，不打分。 平平放着的纸 折成波纹形的纸 看看实测记录 →",
+        "controls": [
+          {
+            "text": "平平放着的纸",
+            "y": 486,
+            "bottom": 554,
+            "inFrame": true
+          },
+          {
+            "text": "折成波纹形的纸",
+            "y": 486,
+            "bottom": 554,
+            "inFrame": true
+          },
+          {
+            "text": "看看实测记录 →",
+            "y": 598,
+            "bottom": 653,
+            "inFrame": true
+          }
+        ],
+        "guesses": [
+          false,
+          false
+        ],
+        "records": []
+      }
+    ],
+    "route": "wave",
+    "clicks": [
+      {
+        "label": "01-choose",
+        "labelText": "折成波纹形的纸",
+        "point": [
+          848,
+          585
+        ],
+        "scrolled": 0
+      },
+      {
+        "label": "01-next",
+        "labelText": "看看实测记录 →",
+        "point": [
+          174,
+          704
+        ],
+        "scrolled": 0
+      },
+      {
+        "label": "02-first",
+        "labelText": "点开：波纹纸记录",
+        "point": [
+          1052,
+          498
+        ],
+        "scrolled": 0
+      },
+      {
+        "label": "02-second",
+        "labelText": "点开：平纸记录",
+        "point": [
+          388,
+          480
+        ],
+        "scrolled": 0
+      },
+      {
+        "label": "02-next",
+        "labelText": "继续看这次发现 →",
+        "point": [
+          392,
+          728
+        ],
+        "scrolled": 1
+      },
+      {
+        "label": "03-restart",
+        "labelText": "返回猜一猜，重新开始",
+        "point": [
+          435,
+          597
+        ],
+        "scrolled": 0
+      }
+    ],
+    "end": "2026-12-13T07:58:57.840Z"
+  },
+  "r1": {
+    "receipt": {
+      "start": "2026-12-13T07:55:34.536Z",
+      "file": "first-saved-r1.glx",
+      "port": 45464,
+      "initial": {
+        "revision": 1,
+        "title": "纸桥实验室",
+        "assets": 0,
+        "roots": [
+          "先猜一猜",
+          "打开两次实测记录",
+          "这次发现与边界"
+        ],
+        "instances": 6,
+        "types": {
+          "guoling.container.slide": 3,
+          "guoling.web": 3
+        }
+      },
+      "original": {
+        "opened": "2026-12-13T07:55:40.373Z",
+        "kind": "course-v10",
+        "writable": true,
+        "exported": "2026-12-13T07:55:41.168Z",
+        "exportedRevision": 1,
+        "currentRevision": 1,
+        "warnings": [],
+        "html": "original.html"
+      },
+      "end": "2026-12-13T07:55:41.861Z"
+    },
+    "firstRun": {
+      "start": "2026-12-13T07:55:44.691Z",
+      "browser": "159.0.8154.58",
+      "viewport": {
+        "width": 1440,
+        "height": 810
+      },
+      "errors": [],
+      "external": [],
+      "states": [
+        {
+          "label": "01-intro",
+          "width": 1280,
+          "height": 720,
+          "scrollY": 0,
+          "scrollHeight": 720,
+          "text": "纸桥实验室 · 先观察，再猜想 同一张纸，哪种形状更能承重？ 想一想：纸平平地放着，还是折成波纹形，能承住更多硬币？选一个你的猜想。 平平的纸 折成波纹形的纸 你猜哪一种纸能承住更多硬币？这里只猜一猜，不打分。 平平放着的纸 折成波纹形的纸 看看实测记录 →",
+          "controls": [
+            {
+              "text": "平平放着的纸",
+              "y": 486,
+              "bottom": 554,
+              "inFrame": true
+            },
+            {
+              "text": "折成波纹形的纸",
+              "y": 486,
+              "bottom": 554,
+              "inFrame": true
+            },
+            {
+              "text": "看看实测记录 →",
+              "y": 598,
+              "bottom": 653,
+              "inFrame": true
+            }
+          ],
+          "guesses": [
+            false,
+            false
+          ],
+          "records": []
+        },
+        {
+          "label": "01-chosen",
+          "width": 1280,
+          "height": 720,
+          "scrollY": 0,
+          "scrollHeight": 720,
+          "text": "纸桥实验室 · 先观察，再猜想 同一张纸，哪种形状更能承重？ 想一想：纸平平地放着，还是折成波纹形，能承住更多硬币？选一个你的猜想。 平平的纸 折成波纹形的纸 你猜哪一种纸能承住更多硬币？这里只猜一猜，不打分。 平平放着的纸 折成波纹形的纸 看看实测记录 →",
+          "controls": [
+            {
+              "text": "平平放着的纸",
+              "y": 486,
+              "bottom": 554,
+              "inFrame": true
+            },
+            {
+              "text": "折成波纹形的纸",
+              "y": 486,
+              "bottom": 554,
+              "inFrame": true
+            },
+            {
+              "text": "看看实测记录 →",
+              "y": 598,
+              "bottom": 653,
+              "inFrame": true
+            }
+          ],
+          "guesses": [
+            false,
+            true
+          ],
+          "records": []
+        },
+        {
+          "label": "02-sealed",
+          "width": 1280,
+          "height": 720,
+          "scrollY": 0,
+          "scrollHeight": 720,
+          "text": "纸桥实验室 · 两次实测 分别点开，看看记录 每次点开一条记录。看完两条后，比较平纸和波纹纸各承住了多少枚硬币。 平纸 同一张纸，平放 点开：平纸记录 波纹纸 同一张纸，折成波纹形 点开：波纹纸记录 ← 返回猜一猜 继续看这次发现 →",
+          "controls": [
+            {
+              "text": "点开：平纸记录",
+              "y": 399,
+              "bottom": 454,
+              "inFrame": true
+            },
+            {
+              "text": "点开：波纹纸记录",
+              "y": 415,
+              "bottom": 470,
+              "inFrame": true
+            },
+            {
+              "text": "← 返回猜一猜",
+              "y": 521,
+              "bottom": 576,
+              "inFrame": true
+            },
+            {
+              "text": "继续看这次发现 →",
+              "y": 521,
+              "bottom": 576,
+              "inFrame": true
+            }
+          ],
+          "guesses": [],
+          "records": [
+            {
+              "open": false,
+              "read": "",
+              "coins": null
+            },
+            {
+              "open": false,
+              "read": "",
+              "coins": null
+            }
+          ]
+        },
+        {
+          "label": "02-one",
+          "width": 1280,
+          "height": 720,
+          "scrollY": 0,
+          "scrollHeight": 773,
+          "text": "纸桥实验室 · 两次实测 分别点开，看看记录 每次点开一条记录。看完两条后，比较平纸和波纹纸各承住了多少枚硬币。 平纸 同一张纸，平放 点开：平纸记录 波纹纸 同一张纸，折成波纹形 点开：波纹纸记录 同条件实测记录：承重 9 枚硬币 ● ● ● ● ● ● ● ● ● ← 返回猜一猜 继续看这次发现 →",
+          "controls": [
+            {
+              "text": "点开：平纸记录",
+              "y": 399,
+              "bottom": 454,
+              "inFrame": true
+            },
+            {
+              "text": "点开：波纹纸记录",
+              "y": 415,
+              "bottom": 470,
+              "inFrame": true
+            },
+            {
+              "text": "← 返回猜一猜",
+              "y": 672,
+              "bottom": 727,
+              "inFrame": false
+            },
+            {
+              "text": "继续看这次发现 →",
+              "y": 672,
+              "bottom": 727,
+              "inFrame": false
+            }
+          ],
+          "guesses": [],
+          "records": [
+            {
+              "open": false,
+              "read": "",
+              "coins": null
+            },
+            {
+              "open": true,
+              "read": "9 枚硬币",
+              "coins": 9
+            }
+          ]
+        },
+        {
+          "label": "02-both",
+          "width": 1280,
+          "height": 720,
+          "scrollY": 0,
+          "scrollHeight": 773,
+          "text": "纸桥实验室 · 两次实测 分别点开，看看记录 每次点开一条记录。看完两条后，比较平纸和波纹纸各承住了多少枚硬币。 平纸 同一张纸，平放 点开：平纸记录 同条件实测记录：承重 2 枚硬币 ● ● 波纹纸 同一张纸，折成波纹形 点开：波纹纸记录 同条件实测记录：承重 9 枚硬币 ● ● ● ● ● ● ● ● ● ← 返回猜一猜 继续看这次发现 →",
+          "controls": [
+            {
+              "text": "点开：平纸记录",
+              "y": 399,
+              "bottom": 454,
+              "inFrame": true
+            },
+            {
+              "text": "点开：波纹纸记录",
+              "y": 415,
+              "bottom": 470,
+              "inFrame": true
+            },
+            {
+              "text": "← 返回猜一猜",
+              "y": 672,
+              "bottom": 727,
+              "inFrame": false
+            },
+            {
+              "text": "继续看这次发现 →",
+              "y": 672,
+              "bottom": 727,
+              "inFrame": false
+            }
+          ],
+          "guesses": [],
+          "records": [
+            {
+              "open": true,
+              "read": "2 枚硬币",
+              "coins": 2
+            },
+            {
+              "open": true,
+              "read": "9 枚硬币",
+              "coins": 9
+            }
+          ]
+        },
+        {
+          "label": "02-next-scrolled",
+          "width": 1280,
+          "height": 720,
+          "scrollY": 53,
+          "scrollHeight": 773,
+          "text": "纸桥实验室 · 两次实测 分别点开，看看记录 每次点开一条记录。看完两条后，比较平纸和波纹纸各承住了多少枚硬币。 平纸 同一张纸，平放 点开：平纸记录 同条件实测记录：承重 2 枚硬币 ● ● 波纹纸 同一张纸，折成波纹形 点开：波纹纸记录 同条件实测记录：承重 9 枚硬币 ● ● ● ● ● ● ● ● ● ← 返回猜一猜 继续看这次发现 →",
+          "controls": [
+            {
+              "text": "点开：平纸记录",
+              "y": 346,
+              "bottom": 401,
+              "inFrame": true
+            },
+            {
+              "text": "点开：波纹纸记录",
+              "y": 362,
+              "bottom": 417,
+              "inFrame": true
+            },
+            {
+              "text": "← 返回猜一猜",
+              "y": 619,
+              "bottom": 674,
+              "inFrame": true
+            },
+            {
+              "text": "继续看这次发现 →",
+              "y": 619,
+              "bottom": 674,
+              "inFrame": true
+            }
+          ],
+          "guesses": [],
+          "records": [
+            {
+              "open": true,
+              "read": "2 枚硬币",
+              "coins": 2
+            },
+            {
+              "open": true,
+              "read": "9 枚硬币",
+              "coins": 9
+            }
+          ]
+        },
+        {
+          "label": "03-end",
+          "width": 1280,
+          "height": 720,
+          "scrollY": 0,
+          "scrollHeight": 797,
+          "text": "纸桥实验室 · 对照记录，说明发现 这次实验发现了什么？ 平纸 2 枚硬币 波纹纸 9 枚硬币 在这次实测中，折成波纹形的纸承住的硬币比平放的纸多。 这是这次纸张、支撑和硬币实验中的发现。形状可能影响承重；但不能只根据这次实验，就说所有折纸或所有桥都一定会这样。 ← 返回实测记录 返回猜一猜，重新开始",
+          "controls": [
+            {
+              "text": "← 返回实测记录",
+              "y": 696,
+              "bottom": 751,
+              "inFrame": false
+            },
+            {
+              "text": "返回猜一猜，重新开始",
+              "y": 696,
+              "bottom": 751,
+              "inFrame": false
+            }
+          ],
+          "guesses": [],
+          "records": []
+        },
+        {
+          "label": "03-restart-scrolled",
+          "width": 1280,
+          "height": 720,
+          "scrollY": 77,
+          "scrollHeight": 797,
+          "text": "纸桥实验室 · 对照记录，说明发现 这次实验发现了什么？ 平纸 2 枚硬币 波纹纸 9 枚硬币 在这次实测中，折成波纹形的纸承住的硬币比平放的纸多。 这是这次纸张、支撑和硬币实验中的发现。形状可能影响承重；但不能只根据这次实验，就说所有折纸或所有桥都一定会这样。 ← 返回实测记录 返回猜一猜，重新开始",
+          "controls": [
+            {
+              "text": "← 返回实测记录",
+              "y": 619,
+              "bottom": 674,
+              "inFrame": true
+            },
+            {
+              "text": "返回猜一猜，重新开始",
+              "y": 619,
+              "bottom": 674,
+              "inFrame": true
+            }
+          ],
+          "guesses": [],
+          "records": []
+        },
+        {
+          "label": "01-reset",
+          "width": 1280,
+          "height": 720,
+          "scrollY": 0,
+          "scrollHeight": 720,
+          "text": "纸桥实验室 · 先观察，再猜想 同一张纸，哪种形状更能承重？ 想一想：纸平平地放着，还是折成波纹形，能承住更多硬币？选一个你的猜想。 平平的纸 折成波纹形的纸 你猜哪一种纸能承住更多硬币？这里只猜一猜，不打分。 平平放着的纸 折成波纹形的纸 看看实测记录 →",
+          "controls": [
+            {
+              "text": "平平放着的纸",
+              "y": 486,
+              "bottom": 554,
+              "inFrame": true
+            },
+            {
+              "text": "折成波纹形的纸",
+              "y": 486,
+              "bottom": 554,
+              "inFrame": true
+            },
+            {
+              "text": "看看实测记录 →",
+              "y": 598,
+              "bottom": 653,
+              "inFrame": true
+            }
+          ],
+          "guesses": [
+            false,
+            false
+          ],
+          "records": []
+        }
+      ],
+      "route": "wave",
+      "clicks": [
+        {
+          "label": "01-choose",
+          "labelText": "折成波纹形的纸",
+          "point": [
+            848,
+            585
+          ],
+          "scrolled": 0
+        },
+        {
+          "label": "01-next",
+          "labelText": "看看实测记录 →",
+          "point": [
+            174,
+            704
+          ],
+          "scrolled": 0
+        },
+        {
+          "label": "02-first",
+          "labelText": "点开：波纹纸记录",
+          "point": [
+            1052,
+            498
+          ],
+          "scrolled": 0
+        },
+        {
+          "label": "02-second",
+          "labelText": "点开：平纸记录",
+          "point": [
+            388,
+            480
+          ],
+          "scrolled": 0
+        },
+        {
+          "label": "02-next",
+          "labelText": "继续看这次发现 →",
+          "point": [
+            392,
+            728
+          ],
+          "scrolled": 1
+        },
+        {
+          "label": "03-restart",
+          "labelText": "返回猜一猜，重新开始",
+          "point": [
+            435,
+            727
+          ],
+          "scrolled": 1
+        }
+      ],
+      "end": "2026-12-13T07:55:55.785Z"
+    },
+    "recapture": null
+  }
+}

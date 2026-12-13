@@ -1,0 +1,30 @@
+{
+  "completed": [
+    "oak",
+    "shale",
+    "bay",
+    "flint"
+  ],
+  "unfinished": [],
+  "not_observed": [],
+  "missing_usage": [],
+  "batch_elapsed_seconds": 680.045,
+  "sum_author_seconds": 1014.529,
+  "sum_tool_seconds": 203.308,
+  "requests": 59,
+  "tools": 55,
+  "input_tokens": 1955876,
+  "cached_input_tokens": 1844864,
+  "output_tokens": 31823,
+  "reasoning_output_tokens": 8523,
+  "total_tokens": 1987699,
+  "uncached_input_tokens": 111012,
+  "uncached_input_plus_output_tokens": 142835,
+  "document_calls": 43,
+  "document_ms": 2303,
+  "saves": 10,
+  "renders": 10,
+  "render_ms": 112665,
+  "failed_renders": 3,
+  "failed_render_ms": 38765
+}

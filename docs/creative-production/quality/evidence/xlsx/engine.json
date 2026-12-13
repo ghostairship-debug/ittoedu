@@ -1,0 +1,228 @@
+[
+  {
+    "file": "E.xlsx",
+    "sheet": "单次浇灌试算",
+    "input": 8,
+    "iterate": "1",
+    "status": "partial",
+    "diagnostics": [
+      {
+        "code": "formula-iteration-not-supported",
+        "message": "保留原公式：该工作簿启用了迭代计算，当前计算路径不能完整复现其迭代次数与收敛设置。"
+      },
+      {
+        "code": "formula-caches-cleared",
+        "message": "修改与原公式已保留。为避免依赖链显示旧值，公式缓存已清除；本次未宣称完成重算，需在兼容 Office 软件中计算。"
+      }
+    ],
+    "validations": [
+      {
+        "id": "validation-0",
+        "ranges": [
+          "C5"
+        ],
+        "supported": false,
+        "enforce": true,
+        "message": "此区域保留了原件中的复杂数据验证；当前无法可靠解释该规则。"
+      }
+    ],
+    "cells": [
+      {
+        "cell": "C5",
+        "value": 8
+      },
+      {
+        "cell": "F5",
+        "value": null,
+        "formula": "IF(COUNT(H5)=0,\"待核\",IF(H5>0,\"够用\",IF(H5<0,\"不够\",\"刚好够\")))"
+      },
+      {
+        "cell": "H5",
+        "value": null,
+        "formula": "IF(COUNT(H14)=1,C14-H14,\"待定\")",
+        "numberFormat": "\"余 \"#,##0\" 吨\";\"缺 \"#,##0\" 吨\";\"余缺 0 吨\""
+      },
+      {
+        "cell": "E6",
+        "value": null,
+        "formula": "IF(COUNT(H5)=0,\"请在 C5 填 0 或正整数。\",IF(H5<0,\"若不补水，西园至少要少浇 \"&TEXT(-INT(H5/F12),\"#,##0\")&\" 畦。\",IF(H5<F12,\"西园再加 1 畦就要补水 \"&(F12-H5)&\" 吨。\",\"西园还能多浇 \"&INT(H5/F12)&\" 畦。\")))"
+      },
+      {
+        "cell": "H14",
+        "value": null,
+        "formula": "IF(COUNT(H12)=1,SUM(H11:H12),\"待定\")",
+        "numberFormat": "#,##0"
+      }
+    ]
+  },
+  {
+    "file": "雨水花园.xlsx",
+    "sheet": "单次浇灌试算",
+    "input": 8,
+    "iterate": "0",
+    "status": "complete",
+    "diagnostics": [],
+    "validations": [
+      {
+        "id": "validation-0",
+        "ranges": [
+          "C5"
+        ],
+        "supported": false,
+        "enforce": true,
+        "message": "此区域保留了原件中的复杂数据验证；当前无法可靠解释该规则。"
+      }
+    ],
+    "cells": [
+      {
+        "cell": "C5",
+        "value": 8
+      },
+      {
+        "cell": "F5",
+        "value": "不够",
+        "formula": "IF(COUNT(H5)=0,\"待核\",IF(H5>0,\"够用\",IF(H5<0,\"不够\",\"刚好够\")))"
+      },
+      {
+        "cell": "H5",
+        "value": -4,
+        "formula": "IF(COUNT(H14)=1,C14-H14,\"待定\")",
+        "numberFormat": "\"余 \"#,##0\" 吨\";\"缺 \"#,##0\" 吨\";\"余缺 0 吨\""
+      },
+      {
+        "cell": "E6",
+        "value": "若不补水，西园至少要少浇 1 畦。",
+        "formula": "IF(COUNT(H5)=0,\"请在 C5 填 0 或正整数。\",IF(H5<0,\"若不补水，西园至少要少浇 \"&TEXT(-INT(H5/F12),\"#,##0\")&\" 畦。\",IF(H5<F12,\"西园再加 1 畦就要补水 \"&(F12-H5)&\" 吨。\",\"西园还能多浇 \"&INT(H5/F12)&\" 畦。\")))"
+      },
+      {
+        "cell": "H14",
+        "value": 64,
+        "formula": "IF(COUNT(H12)=1,SUM(H11:H12),\"待定\")",
+        "display": "64",
+        "numberFormat": "#,##0"
+      }
+    ]
+  },
+  {
+    "file": "fog-edit.xlsx",
+    "sheet": "调度桌",
+    "input": 123,
+    "iterate": "",
+    "status": "complete",
+    "diagnostics": [],
+    "validations": [
+      {
+        "id": "validation-0",
+        "ranges": [
+          "C5"
+        ],
+        "supported": false,
+        "enforce": true,
+        "message": "此区域保留了原件中的复杂数据验证；当前无法可靠解释该规则。"
+      }
+    ],
+    "charts": [
+      {
+        "sources": [
+          {
+            "role": "values",
+            "seriesIndex": 0,
+            "origin": "worksheet",
+            "formula": "调度桌!$B$12:$B$14",
+            "sheet": "调度桌",
+            "range": "B12:B14"
+          },
+          {
+            "role": "categories",
+            "seriesIndex": 0,
+            "origin": "worksheet",
+            "formula": "调度桌!$A$12:$A$14",
+            "sheet": "调度桌",
+            "range": "A12:A14"
+          },
+          {
+            "role": "seriesName",
+            "seriesIndex": 0,
+            "origin": "worksheet",
+            "formula": "调度桌!$B$11",
+            "sheet": "调度桌",
+            "range": "B11"
+          },
+          {
+            "role": "values",
+            "seriesIndex": 1,
+            "origin": "worksheet",
+            "formula": "调度桌!$C$12:$C$14",
+            "sheet": "调度桌",
+            "range": "C12:C14"
+          },
+          {
+            "role": "categories",
+            "seriesIndex": 1,
+            "origin": "worksheet",
+            "formula": "调度桌!$A$12:$A$14",
+            "sheet": "调度桌",
+            "range": "A12:A14"
+          },
+          {
+            "role": "seriesName",
+            "seriesIndex": 1,
+            "origin": "worksheet",
+            "formula": "调度桌!$C$11",
+            "sheet": "调度桌",
+            "range": "C11"
+          },
+          {
+            "role": "title",
+            "origin": "literal"
+          }
+        ],
+        "warnings": [
+          "原件图表缓存与当前工作表不同，已使用当前工作表值。",
+          "独立数据点样式与手动布局按统一图表样式显示。"
+        ]
+      }
+    ],
+    "cells": [
+      {
+        "cell": "C5",
+        "value": 123,
+        "display": "123",
+        "numberFormat": "0"
+      },
+      {
+        "cell": "H5",
+        "value": "可试排",
+        "formula": "IF(分线底账!$H$10=\"已核\",IF(COUNT(C5)=0,\"请输入\",IF(OR(C5<0,C5>E5,C5<>INT(C5)),\"超出范围\",\"可试排\")),\"先核底账\")"
+      },
+      {
+        "cell": "C8",
+        "value": 202.8,
+        "formula": "IF(H5=\"可试排\",G5*分线底账!$F$8+C5*分线底账!$F$9,\"待核\")",
+        "display": "202.80",
+        "numberFormat": "0.00"
+      },
+      {
+        "cell": "G8",
+        "value": -0.19999999999998863,
+        "formula": "IF(H5=\"可试排\",C8-A8,\"待核\")",
+        "display": "-0.20",
+        "numberFormat": "0.00"
+      },
+      {
+        "cell": "B14",
+        "value": 157,
+        "formula": "IF(H5=\"可试排\",G5,B12)",
+        "display": "157",
+        "numberFormat": "0"
+      },
+      {
+        "cell": "C14",
+        "value": 123,
+        "formula": "IF(H5=\"可试排\",C5,C12)",
+        "display": "123",
+        "numberFormat": "0"
+      }
+    ]
+  }
+]

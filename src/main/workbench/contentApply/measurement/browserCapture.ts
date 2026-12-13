@@ -5,7 +5,7 @@ import type { measuredSlideTextDiagnostics } from './measuredSlideTextDiagnostic
 
 /** Host-owned browser function; author scripts are disabled by the measurement document's CSP. */
 export async function captureHtmlDesignViewport(resourceWaitMs: number, viewportCss = cssUsesViewport, classify = measuredHtmlKind,
-  slideText?: typeof measuredSlideTextDiagnostics): Promise<HtmlDesignCapture> {
+  slideText?: typeof measuredSlideTextDiagnostics, slideChoices?: () => HtmlAssemblyDiagnostic[]): Promise<HtmlDesignCapture> {
   const diagnostics: HtmlAssemblyDiagnostic[] = []
   const styleOf = (style: CSSStyleDeclaration): Record<string, string> => Object.fromEntries(Array.from(style, name => [name, style.getPropertyValue(name)]))
   const inheritedNames=new Set(['color','cursor','direction','visibility','text-align','text-indent','text-transform','white-space','word-break','overflow-wrap','letter-spacing','word-spacing','line-height','list-style-type','list-style-position','quotes','tab-size','writing-mode','text-orientation','text-decoration-color'])
@@ -46,8 +46,93 @@ export async function captureHtmlDesignViewport(resourceWaitMs: number, viewport
   // placement. Only the copy is opened; the returned author attributes stay unchanged.
   const disclosures = [...document.querySelectorAll('details')].map(element => ({ element, open: element.open }))
   for (const { element } of disclosures) element.open = true
-  const all = Array.from(document.body.querySelectorAll('*'))
   const body = document.body
+  const painted = (style: CSSStyleDeclaration) => style.backgroundImage !== 'none'
+    || !['transparent', 'rgba(0, 0, 0, 0)'].includes(style.backgroundColor)
+    || style.boxShadow !== 'none' || parseFloat(style.outlineWidth) > 0 && style.outlineStyle !== 'none'
+    || ['top', 'right', 'bottom', 'left'].some(side => parseFloat(style.getPropertyValue(`border-${side}-width`)) > 0 && style.getPropertyValue(`border-${side}-style`) !== 'none')
+  const untransformed = (node: Element) => {
+    const style = getComputedStyle(node)
+    return ['transform', 'translate', 'rotate', 'scale'].every(name => !style.getPropertyValue(name) || style.getPropertyValue(name) === 'none')
+      && (!style.zoom || style.zoom === '1')
+  }
+  // Fit a single, explicitly flexible slide before measuring answers and freezing
+  // independent frames. Keep the browser's line breaking and native box sizes.
+  const fitPage = (page: HTMLElement) => {
+    const blocks = [...page.children].filter((node): node is HTMLElement => node instanceof HTMLElement && node.offsetHeight > 0)
+    const bottom = () => Math.max(page.getBoundingClientRect().bottom, ...blocks.map(node => node.getBoundingClientRect().bottom))
+    if (bottom() <= innerHeight) return
+    const style = getComputedStyle(page)
+    if (!(style.display === 'block' || style.display === 'flex' && style.flexDirection === 'column')
+      || [body, page, ...page.querySelectorAll('*')].some(node => getComputedStyle(node).position !== 'static' || !untransformed(node))) return
+    const limit = innerHeight - parseFloat(getComputedStyle(body).paddingBottom)
+    const fits = () => bottom() <= limit
+    const originals = new Map<HTMLElement, string | null>()
+    const set = (node: HTMLElement, name: string, px: number) => {
+      if (!originals.has(node)) originals.set(node, node.getAttribute('style'))
+      node.style.setProperty(name, px + 'px', 'important')
+    }
+    const restore = (node: HTMLElement) => {
+      const original = originals.get(node)
+      if (original === null) node.removeAttribute('style')
+      else if (original !== undefined) node.setAttribute('style', original)
+    }
+    // Use measured fits, not a ratio of total heights. One reflow can recover
+    // a whole line. Retain the largest passing setting within five probes.
+    const maximize = (apply: (fraction: number) => void, passes: () => boolean) => {
+      apply(0)
+      if (!passes()) return false
+      let low = 0, high = 1
+      for (let i = 0; i < 5; i++) {
+        const mid = (low + high) / 2
+        apply(mid)
+        if (passes()) low = mid
+        else high = mid
+      }
+      apply(low)
+      return true
+    }
+    const spaces: ((fraction: number) => void)[] = [], text: ((fraction: number) => void)[] = []
+    const label = (node: Element): node is HTMLElement => node instanceof HTMLElement
+      && !node.childElementCount && !!node.textContent?.trim()
+      && !node.matches('button,textarea,a,label,[tabindex],[contenteditable],[data-guoling-nav],guoling-native,guoling-chart')
+    for (const block of blocks) {
+      const css = getComputedStyle(block)
+      const blank = block.matches('p:empty,div:empty') && !painted(css) && !block.matches('[tabindex],[role],[contenteditable]')
+        && ['::before', '::after'].every(pseudo => getComputedStyle(block, pseudo).content === 'none')
+      if (blank && parseFloat(css.minHeight) > 0) set(block, 'min-height', 0)
+      for (const name of ['margin-top', 'margin-bottom']) {
+        const px = parseFloat(css.getPropertyValue(name))
+        if (px > 0 && blank) set(block, name, 0)
+        else if (px > 6) spaces.push(f => set(block, name, 6 + (px - 6) * f))
+      }
+      if (label(block)) {
+        const size = parseFloat(css.fontSize), floor = Math.max(20, size * .6)
+        if (size > floor) text.push(f => set(block, 'font-size', floor + (size - floor) * f))
+      }
+      if (css.display !== 'flex' || css.flexWrap !== 'wrap' || css.flexDirection !== 'row') continue
+      const cells = [...block.children], first = cells[0], last = cells.at(-1)
+      if (!first || !last || cells.length < 2) continue
+      const oneLine = () => first.getBoundingClientRect().top === last.getBoundingClientRect().top && block.scrollWidth <= block.clientWidth
+      const size = parseFloat(getComputedStyle(first).fontSize), width = first.getBoundingClientRect().width
+      if (size <= 20 || oneLine() || !cells.every((cell): cell is HTMLElement => label(cell) && cell.getBoundingClientRect().width === width
+        && parseFloat(getComputedStyle(cell).fontSize) === size)) continue
+      const align = (f: number) => cells.forEach(cell => set(cell, 'font-size', 20 + (size - 20) * f))
+      if (!maximize(align, oneLine)) cells.forEach(restore)
+    }
+    const gap = parseFloat(style.rowGap)
+    if (gap > 6) spaces.push(f => set(page, 'row-gap', 6 + (gap - 6) * f))
+    if (fits() || spaces.length && maximize(f => spaces.forEach(change => change(f)), fits)
+      || text.length && maximize(f => text.forEach(change => change(f)), fits)) return
+    // An unsolved page keeps the author layout and its normal diagnostics.
+    originals.forEach((_, node) => restore(node))
+  }
+  if (slideText) {
+    const page = body.querySelector<HTMLElement>(':scope > [data-guoling-fit="page"]')
+    if (page && [...body.children].every(node => node === page || getComputedStyle(node).display === 'none')) fitPage(page)
+  }
+  if (slideChoices) diagnostics.push(...slideChoices())
+  const all = Array.from(body.querySelectorAll('*'))
   const nodes = [body, ...all]
   // CSSOM serializes used width/height with fewer digits than the layout box.
   // ResizeObserver supplies the actual local border box, before transforms, so
@@ -289,6 +374,30 @@ export async function captureHtmlDesignViewport(resourceWaitMs: number, viewport
     if (complete) elements[index]!.paintStyle = paint
   }
   for (const { element, open } of disclosures) element.open = open
+  // Slide navigation can fall below the fold precisely because the page grew
+  // taller than the slide. A retained document may still scroll to it. Report
+  // the measured position, without treating that as proof of inaccessibility.
+  if (slideText) {
+    const outside = (box: DOMRect) => box.width > 0 && box.height > 0
+      && (box.top < -1 || box.left < -1 || box.right > innerWidth + 1 || box.bottom > innerHeight + 1)
+    for (const control of body.querySelectorAll<HTMLElement>('[data-guoling-nav]')) {
+      if (!control.checkVisibility({ opacityProperty: true, visibilityProperty: true })) continue
+      const initial = control.getBoundingClientRect()
+      const box = outside(initial) ? initial : layoutBoxes.get(control)!
+      if (!outside(box)) continue
+      let scrollParent = control.parentElement
+      while (scrollParent && scrollParent !== body) {
+        const style = styles.get(scrollParent)!
+        if (/auto|scroll/.test(style.overflowY) && scrollParent.scrollHeight > scrollParent.clientHeight + 1
+          || /auto|scroll/.test(style.overflowX) && scrollParent.scrollWidth > scrollParent.clientWidth + 1) break
+        scrollParent = scrollParent.parentElement
+      }
+      if (scrollParent !== body) continue
+      const label = (control.getAttribute('aria-label') || control.innerText || control.dataset.guolingNav || '').trim().replace(/\s+/g, ' ').slice(0, 64)
+      diagnostics.push({ level: 'warning', code: 'html-navigation-outside-viewport', sourcePath: pathOf(control),
+        message: `${box === initial ? '' : '折叠内容展开后，'}导航「${label}」超出 ${innerWidth}×${innerHeight} 首屏，实测 x=${Math.round(box.left)}–${Math.round(box.right)}、y=${Math.round(box.top)}–${Math.round(box.bottom)} px。请核对播放时是否可达。` })
+    }
+  }
   // Geometry/styles came from the reserved copy. HTML/state always comes from
   // the original disclosure state, including ancestors containing a details node.
   for (let index = 0; index < nodes.length; index++) {
@@ -331,10 +440,6 @@ export async function captureHtmlDesignViewport(resourceWaitMs: number, viewport
   // These are observed CSS ownership relationships, not admission rules. A
   // shared browser scope keeps counters and whole-group compositing live.
   const semanticGroups = new Set(['article', 'aside', 'figure', 'fieldset', 'footer', 'header', 'main', 'nav', 'section', 'ul', 'ol', 'li'])
-  const painted = (style: CSSStyleDeclaration) => style.backgroundImage !== 'none'
-    || !['transparent', 'rgba(0, 0, 0, 0)'].includes(style.backgroundColor)
-    || style.boxShadow !== 'none' || parseFloat(style.outlineWidth) > 0 && style.outlineStyle !== 'none'
-    || ['top', 'right', 'bottom', 'left'].some(side => parseFloat(style.getPropertyValue(`border-${side}-width`)) > 0 && style.getPropertyValue(`border-${side}-style`) !== 'none')
   const visiblePaint = (node: Element): boolean => {
     const style = styles.get(node)!, box = layoutBoxes.get(node)!
     return style.display !== 'none' && !['hidden', 'collapse'].includes(style.visibility)
@@ -343,22 +448,45 @@ export async function captureHtmlDesignViewport(resourceWaitMs: number, viewport
         || ['img', 'svg', 'canvas', 'video', 'iframe', 'object', 'embed', 'input', 'button', 'select', 'textarea'].includes(node.localName)
         || [...node.childNodes].some(child => child.nodeType === Node.TEXT_NODE && Boolean(child.textContent?.trim())))
   }
-  const crossesPositionedPaint = (node: Element, context: Element): boolean => {
-    const outside = nodes.filter(other => context.contains(other) && !node.contains(other) && !other.contains(node) && visiblePaint(other))
+  const crossesPositionedPaint = (node: Element, context: Element, clippedDecoration = false): boolean => {
+    const outside = nodes.filter(other => context.contains(other) && !node.contains(other) && !other.contains(node)
+      && (visiblePaint(other) || clippedDecoration && other.matches('guoling-native,guoling-chart')))
     // A sole positioned page shell has no outside paint to interleave with it.
     // Its existing group/frame projection owns the local layout.
     if (!outside.length) return false
     const inside = [node, ...node.querySelectorAll('*')].filter(visiblePaint)
-    const hasEdgePaint = (member: Element) => {
-      const style = styles.get(member)!
-      return style.boxShadow !== 'none' || style.textShadow !== 'none' || parseFloat(style.outlineWidth) > 0 && style.outlineStyle !== 'none'
+    const paintBox = (member: Element) => {
+      const style = styles.get(member)!, box = layoutBoxes.get(member)!
+      if (style.textShadow !== 'none' || parseFloat(style.outlineWidth) > 0 && style.outlineStyle !== 'none') return
+      if (clippedDecoration && (style.filter !== 'none' || style.animationName !== 'none'
+        || Object.keys(elements[indices.get(member)!]!.pseudoElements).length)) return
+      if (style.boxShadow === 'none') return box
+      // A single hard shadow is just the translated border box. Blurs, spread
+      // and multiple shadows still require the shared browser paint scope.
+      const offset = clippedDecoration && /^rgba?\([^)]+\) (-?[\d.]+)px (-?[\d.]+)px 0px 0px$/.exec(style.boxShadow)
+      if (!offset || !linearOf(member)?.isIdentity) return
+      const dx = Number(offset[1]), dy = Number(offset[2])
+      return { left: box.left + Math.min(0, dx), right: box.right + Math.max(0, dx),
+        top: box.top + Math.min(0, dy), bottom: box.bottom + Math.max(0, dy) }
     }
-    // Browser border rectangles do not bound these real paint effects. Keep the
-    // existing common source scope rather than inventing a shadow/outline parser.
-    if ([...inside, ...outside].some(hasEdgePaint)) return true
+    const boxes = outside.map(paintBox).filter(box => box !== undefined)
+    if (boxes.length !== outside.length) return true
     return inside.some(member => {
-      const a = layoutBoxes.get(member)!
-      return outside.some(other => { const b = layoutBoxes.get(other)!; return a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top })
+      const a = paintBox(member)
+      return !a || boxes.some(b => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top)
+    })
+  }
+  // An absolute navigation bar directly on the slide paints above ordinary
+  // flow, including a card border it overlaps. Its own retained frame keeps
+  // that same positioned phase. A second layer could interleave with it.
+  const separateNavigation = (node: Element, context: Element) => {
+    if (!slideText || styles.get(node)!.position !== 'absolute' || node.parentElement?.parentElement !== body
+      || !node.querySelector('[data-guoling-nav]') || node.querySelector('guoling-native,guoling-chart')) return false
+    return nodes.every(other => {
+      if (!context.contains(other) || other.contains(node)) return true
+      const style = styles.get(other)!
+      return style.display === 'none' || style.position === 'static' && !createsContext(other)
+        && !Object.keys(elements[indices.get(other)!]!.pseudoElements).length
     })
   }
   // The measured group already paints its own generated border. It can stay
@@ -411,7 +539,10 @@ export async function captureHtmlDesignViewport(resourceWaitMs: number, viewport
     // outside HTML paint. Ordinary atomic Web may still have such descendants.
     if (!paintRoot(node) && node !== body && blockChildren && ['relative', 'absolute', 'sticky'].includes(style.position)) {
       const context = paintContext(node)
-      if (crossesPositionedPaint(node, context)) retain([context], 'positioned-paint-order')
+      if (crossesPositionedPaint(node, context)) {
+        if (separateNavigation(node, context)) retain([node], 'positioned-navigation')
+        else retain([context], 'positioned-paint-order')
+      }
     }
     if (createsContext(node)) {
       // A detached group cannot give a descendant its original ancestor's
@@ -422,10 +553,14 @@ export async function captureHtmlDesignViewport(resourceWaitMs: number, viewport
         const parentStyle = styles.get(parent)!
         if (semanticGroups.has(parent.localName) || painted(parentStyle) || parent.hasAttribute('aria-label') || parent.hasAttribute('title')) {
           const context = paintContext(parent)
-          // A viewport's own opacity/transform stays on that independently
-          // painted object. Only real outside interleaving gives its HTML
-          // ancestor a shared paint-order responsibility.
-          if (!ownsDescendantPaint(node) || crossesPositionedPaint(node, context)) retain([context], 'ancestor-paint-order')
+          // A static, clipped decoration can keep its own CSS in its measured
+          // box. A crossing paint still needs the original stacking context.
+          const clippedDecoration = style.clipPath.startsWith('polygon(') && style.position === 'static'
+            && style.zIndex === 'auto' && !node.childNodes.length && linearOf(node)?.isIdentity === true
+            && classify(elements, indices.get(node)!).kind === 'decoration' && visiblePaint(node)
+          if (!(ownsDescendantPaint(node) || clippedDecoration) || crossesPositionedPaint(node, context, clippedDecoration))
+            retain([context], 'ancestor-paint-order')
+          else if (clippedDecoration) retain([node], 'clipped-decoration')
           break
         }
         parent = parent.parentElement
@@ -636,17 +771,8 @@ export async function captureHtmlDesignViewport(resourceWaitMs: number, viewport
     return value !== null && typeof value === 'object' && Reflect.get(value, 'unit') === 'px'
       && typeof Reflect.get(value, 'value') === 'number' && Reflect.get(value, 'value') > 0
   }
-  // Only a page-sized source at its slide origin has a known final clipping frame.
-  if (slideText && stage instanceof HTMLElement && stageBox && Math.abs(stageBox.left) < 1 && Math.abs(stageBox.top) < 1
-    && Math.abs(stageBox.width - innerWidth) < 1 && Math.abs(stageBox.height - innerHeight) < 1) {
-    diagnostics.push(...slideText(stage, pathOf))
-  }
+  if (slideText && stage instanceof HTMLElement) diagnostics.push(...slideText(stage, pathOf))
   const stageStyle = stage && styles.get(stage)
-  const untransformed = (node: Element) => {
-    const style = styles.get(node) ?? getComputedStyle(node)
-    return ['transform', 'translate', 'rotate', 'scale'].every(name => !style.getPropertyValue(name) || style.getPropertyValue(name) === 'none')
-      && (!style.zoom || style.zoom === '1')
-  }
   // Transfer only an absolute fixed region's external baseline. Its own style
   // stays live: programmatic left/top/transform changes must still move it.
   const localPlacement = stage && stageStyle?.position === 'absolute'

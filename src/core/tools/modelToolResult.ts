@@ -4,6 +4,7 @@ import type { ExportReceipt, SaveReceipt } from '../../shared/workbench/toolPort
 import { agentFileMutationNames } from './AgentFileTools'
 import { publicOperationReceipt as projectReceipt, publicWriteToolResult } from './publicWriteReceipt'
 import { boundedToolResult } from './modelDeliveryBudget'
+import { officeModelResult } from './officeModelResult'
 import type { ContentApplyRequest, ContentApplyResult, ContentApplySource, ContentObjectDraft } from '../contentApply/planning/types'
 import type { ComponentDefinition, ComponentEdit, ComponentImplementation } from '../../shared/contracts/component-platform'
 import type { ViewCheckReceipt } from './ViewActionTools'
@@ -234,6 +235,8 @@ export function modelToolResult(toolName: string, result: ToolResult, origin?: P
   }
   const source = origin ?? (['project.apply', 'project.read'].includes(toolName) && typeof data?.path === 'string'
     ? { tool: 'project.read', input: { path: data.path } } : undefined)
+  if (toolName === 'office.inspect' || toolName === 'office.create' || toolName === 'office.edit')
+    return officeModelResult(toolName, value, source)
   return boundedToolResult(toolName, value, source)
 }
 

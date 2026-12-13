@@ -183,6 +183,32 @@ it('directly exposes the connected native route in general work, while precise f
   expect(h.calls).toEqual(['delegate.agent'])
 })
 
+it('offers ACP delegation only when the host has its worker route and the run allows writing', async () => {
+  const h = fixture()
+  await h.begin('missing-acp')
+  await h.gateway.loadToolFamilies('missing-acp', ['jobs'], ['delegate.acp'])
+  expect(await h.gateway.resolveRunTool('missing-acp', 'delegate.acp')).toBeNull()
+  expect(await h.names('missing-acp')).toContain('delegate.start')
+
+  h.services.delegation!.startAcp = async input => {
+    h.calls.push('delegate.acp')
+    return { jobId: input.jobId, status: 'running', terminal: false, stopped: false, artifacts: [] }
+  }
+  await h.begin('connected-acp')
+  expect(await h.names('connected-acp')).toContain('delegate.acp')
+  await h.begin('focused-acp')
+  h.gateway.setInitialToolProfile('focused-acp', 'text')
+  expect(await h.names('focused-acp')).not.toContain('delegate.acp')
+  await h.gateway.loadToolFamilies('focused-acp', [], ['delegate.acp'])
+  expect(await h.names('focused-acp')).toContain('delegate.acp')
+  expect(await h.gateway.execute('focused-acp', 'worker', { name: 'delegate.acp',
+    input: { executor: { kind: 'acp', agentId: 'codex' }, goal: '核对资料', delivery: 'text' } }))
+    .toMatchObject({ kind: 'read', data: { status: 'running' } })
+  await h.begin('readonly-acp', 'read-only')
+  expect(await h.gateway.resolveRunTool('readonly-acp', 'delegate.acp')).toBeNull()
+  expect(h.calls).toEqual(['delegate.acp'])
+})
+
 it('loading jobs and media never grants permission to submit write jobs in a read-only run', async () => {
   const h = fixture()
   await h.begin('read-only', 'read-only')

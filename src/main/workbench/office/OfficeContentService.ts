@@ -16,8 +16,9 @@ export async function applyOfficeContent(bytes: Uint8Array | undefined, input: O
   if (request.operation === 'create' && bytes !== undefined) throw new Error('新建操作不能覆盖已有 Office 字节；请使用 edit')
   if (request.operation === 'edit' && bytes === undefined) throw new Error('Office 编辑需要当前文件字节')
   let created = false
+  const diagnostics: OfficeContentResult['diagnostics'] = []
   if (request.operation === 'create') {
-    bytes = request.format === 'docx' ? await createDocx(request) : request.format === 'xlsx' ? await createXlsx(request) : await createPptx(request)
+    bytes = request.format === 'docx' ? await createDocx(request) : request.format === 'xlsx' ? await createXlsx(request, diagnostics) : await createPptx(request, diagnostics)
     created = true
   }
   const pkg = new OfficePackage(bytes!)
@@ -28,17 +29,17 @@ export async function applyOfficeContent(bytes: Uint8Array | undefined, input: O
   if (request.operation === 'edit') {
     if (request.format === 'docx') editDocx(pkg, request)
     else if (request.format === 'xlsx') xlsxProductivity = await applyXlsxEdits(pkg, request.edits)
-    else editPptx(pkg, request)
+    else await editPptx(pkg, request, diagnostics)
   }
   // Human, semantic AI, native edits and candidates use the same calculation
   // inputs. Direct formatting and dimensions keep their existing cached values.
   const calculation = request.format === 'xlsx' && (created || previousInputs !== inputProjection!(pkg))
-    ? await recalculateXlsx(pkg) : undefined
+    ? await recalculateXlsx(pkg, request.operation === 'create' ? request : undefined) : undefined
   if (previous) assertXlsxValidationChanges(previous, pkg)
   return {
     format: request.format, bytes: pkg.save(), changedParts: created ? Object.keys(pkg.parts) : [...pkg.changed],
     ...(xlsxProductivity ? { xlsxProductivity } : {}),
-    diagnostics: calculation?.diagnostics ?? [], ...(calculation ? { calculation: calculation.calculation } : {}),
+    diagnostics: [...diagnostics, ...(calculation?.diagnostics ?? [])], ...(calculation ? { calculation: calculation.calculation } : {}),
   }
 }
 

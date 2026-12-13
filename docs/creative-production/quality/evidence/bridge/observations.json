@@ -1,0 +1,556 @@
+{
+  "timeZone": "UTC",
+  "title": "纸桥实验室",
+  "firstDraft": {
+    "start": "2026-12-13T07:44:17.823Z",
+    "savedAt": "2026-12-13T07:44:26.119Z",
+    "exportAt": "2026-12-13T07:44:28.266Z",
+    "end": "2026-12-13T07:44:29.066Z",
+    "saved": {
+      "status": "saved",
+      "file": "纸桥实验室.glx",
+      "savedRevision": 9,
+      "currentRevision": 9,
+      "dirty": false,
+      "warnings": []
+    },
+    "export": {
+      "status": "written",
+      "format": "html-offline",
+      "file": "纸桥实验室.html",
+      "exportedRevision": 9,
+      "currentRevision": 9,
+      "warnings": [
+        "当前内容存在不能静态确定依赖的动态 HTML 资源；离线依赖尚未确定，原始程序与可用内容继续保留。"
+      ]
+    }
+  },
+  "diagnostics": [
+    "unsupported-dynamic-url-sink",
+    "dynamic-html-preserved",
+    "content-design-viewport",
+    "html-source-program",
+    "content-placement-region"
+  ],
+  "revision": {
+    "start": "2026-12-13T07:46:14.950Z",
+    "savedAt": "2026-12-13T07:46:21.253Z",
+    "exportAt": "2026-12-13T07:46:23.324Z",
+    "end": "2026-12-13T07:46:23.324Z",
+    "saved": {
+      "status": "saved",
+      "file": "纸桥实验室.glx",
+      "savedRevision": 11,
+      "currentRevision": 11,
+      "dirty": false,
+      "warnings": []
+    },
+    "export": {
+      "status": "written",
+      "format": "html-offline",
+      "file": "纸桥实验室.html",
+      "exportedRevision": 11,
+      "currentRevision": 11,
+      "warnings": [
+        "当前内容存在不能静态确定依赖的动态 HTML 资源；离线依赖尚未确定，原始程序与可用内容继续保留。"
+      ]
+    },
+    "trayPath": "global/overlay/01-HTML 程序.content.html",
+    "old": "<strong>多托住 ",
+    "replacement": "<strong>这次多托住 ",
+    "secondStep": "2 / 3  模拟实测"
+  },
+  "initialOffline": {
+    "start": "2026-12-13T07:44:59.448Z",
+    "source": "build-JM9IVH\\work\\纸桥实验室.html",
+    "browser": "159.0.8154.58",
+    "viewport": {
+      "width": 1440,
+      "height": 810
+    },
+    "errors": [],
+    "external": [],
+    "states": [
+      {
+        "label": "01",
+        "act": null,
+        "copy": "平放\n折成波纹\n点一下，选出你的猜想。",
+        "buttons": [
+          "平放",
+          "折成波纹"
+        ],
+        "counts": [],
+        "at": "2026-12-13T07:45:00.948Z"
+      },
+      {
+        "label": "02",
+        "act": "pick0",
+        "xy": [
+          380,
+          577
+        ],
+        "copy": "平放\n折成波纹\n我猜平纸桥能托住更多硬币。\n去看记录",
+        "buttons": [
+          "平放",
+          "折成波纹",
+          "去看记录"
+        ],
+        "counts": [],
+        "at": "2026-12-13T07:45:02.542Z"
+      },
+      {
+        "label": "03",
+        "act": "to1",
+        "xy": [
+          1202,
+          727
+        ],
+        "copy": "揭开平纸桥记录\n揭开波纹纸桥记录\n我猜平纸桥能托住更多硬币。\n想先看哪一座？",
+        "buttons": [
+          "揭开平纸桥记录",
+          "揭开波纹纸桥记录"
+        ],
+        "counts": [],
+        "at": "2026-12-13T07:45:03.485Z"
+      },
+      {
+        "label": "04",
+        "act": "open1",
+        "xy": [
+          1060,
+          577
+        ],
+        "copy": "揭开平纸桥记录\n波纹纸桥\n9 枚\n我猜平纸桥能托住更多硬币。\n另一座呢？再揭开一条记录。",
+        "buttons": [
+          "揭开平纸桥记录"
+        ],
+        "counts": [
+          9
+        ],
+        "at": "2026-12-13T07:45:04.895Z"
+      },
+      {
+        "label": "05",
+        "act": "open0",
+        "xy": [
+          380,
+          577
+        ],
+        "copy": "平纸桥\n2 枚\n波纹纸桥\n9 枚\n我猜平纸桥能托住更多硬币。\n说说发现",
+        "buttons": [
+          "说说发现"
+        ],
+        "counts": [
+          2,
+          9
+        ],
+        "at": "2026-12-13T07:45:05.826Z"
+      },
+      {
+        "label": "06",
+        "act": "to2",
+        "xy": [
+          1202,
+          727
+        ],
+        "copy": "多托住\n7\n枚\n回看记录\n重新猜一次",
+        "buttons": [
+          "回看记录",
+          "重新猜一次"
+        ],
+        "counts": [
+          7
+        ],
+        "at": "2026-12-13T07:45:06.775Z"
+      },
+      {
+        "label": "07",
+        "act": "to1",
+        "xy": [
+          238,
+          727
+        ],
+        "copy": "平纸桥\n2 枚\n波纹纸桥\n9 枚\n我猜平纸桥能托住更多硬币。\n说说发现",
+        "buttons": [
+          "说说发现"
+        ],
+        "counts": [
+          2,
+          9
+        ],
+        "at": "2026-12-13T07:45:07.740Z"
+      },
+      {
+        "label": "08",
+        "act": "reset",
+        "xy": [
+          1188,
+          724
+        ],
+        "copy": "平放\n折成波纹\n点一下，选出你的猜想。",
+        "buttons": [
+          "平放",
+          "折成波纹"
+        ],
+        "counts": [],
+        "at": "2026-12-13T07:45:08.920Z"
+      },
+      {
+        "label": "09",
+        "act": "pick1",
+        "xy": [
+          1060,
+          577
+        ],
+        "copy": "平放\n折成波纹\n我猜波纹纸桥能托住更多硬币。\n去看记录",
+        "buttons": [
+          "平放",
+          "折成波纹",
+          "去看记录"
+        ],
+        "counts": [],
+        "at": "2026-12-13T07:45:09.863Z"
+      },
+      {
+        "label": "10",
+        "act": "open0",
+        "xy": [
+          380,
+          577
+        ],
+        "copy": "平纸桥\n2 枚\n揭开波纹纸桥记录\n我猜波纹纸桥能托住更多硬币。\n另一座呢？再揭开一条记录。",
+        "buttons": [
+          "揭开波纹纸桥记录"
+        ],
+        "counts": [
+          2
+        ],
+        "at": "2026-12-13T07:45:11.027Z"
+      },
+      {
+        "label": "11",
+        "act": "open1",
+        "xy": [
+          1060,
+          577
+        ],
+        "copy": "平纸桥\n2 枚\n波纹纸桥\n9 枚\n我猜波纹纸桥能托住更多硬币。\n说说发现",
+        "buttons": [
+          "说说发现"
+        ],
+        "counts": [
+          2,
+          9
+        ],
+        "at": "2026-12-13T07:45:12.405Z"
+      }
+    ],
+    "end": "2026-12-13T07:45:12.715Z"
+  },
+  "finalOffline": {
+    "start": "2026-12-13T07:46:33.626Z",
+    "source": "revision-FmoG4t\\work\\纸桥实验室.html",
+    "browser": "159.0.8154.58",
+    "viewport": {
+      "width": 1440,
+      "height": 810
+    },
+    "errors": [],
+    "external": [],
+    "states": [
+      {
+        "label": "01",
+        "act": null,
+        "copy": "平放\n折成波纹\n点一下，选出你的猜想。",
+        "buttons": [
+          "平放",
+          "折成波纹"
+        ],
+        "counts": [],
+        "at": "2026-12-13T07:46:35.225Z"
+      },
+      {
+        "label": "02",
+        "act": "pick0",
+        "xy": [
+          380,
+          577
+        ],
+        "copy": "平放\n折成波纹\n我猜平纸桥能托住更多硬币。\n去看记录",
+        "buttons": [
+          "平放",
+          "折成波纹",
+          "去看记录"
+        ],
+        "counts": [],
+        "at": "2026-12-13T07:46:36.650Z"
+      },
+      {
+        "label": "03",
+        "act": "to1",
+        "xy": [
+          1202,
+          727
+        ],
+        "copy": "揭开平纸桥记录\n揭开波纹纸桥记录\n我猜平纸桥能托住更多硬币。\n想先看哪一座？",
+        "buttons": [
+          "揭开平纸桥记录",
+          "揭开波纹纸桥记录"
+        ],
+        "counts": [],
+        "at": "2026-12-13T07:46:37.590Z"
+      },
+      {
+        "label": "04",
+        "act": "open1",
+        "xy": [
+          1060,
+          577
+        ],
+        "copy": "揭开平纸桥记录\n波纹纸桥\n9 枚\n我猜平纸桥能托住更多硬币。\n另一座呢？再揭开一条记录。",
+        "buttons": [
+          "揭开平纸桥记录"
+        ],
+        "counts": [
+          9
+        ],
+        "at": "2026-12-13T07:46:38.989Z"
+      },
+      {
+        "label": "05",
+        "act": "open0",
+        "xy": [
+          380,
+          577
+        ],
+        "copy": "平纸桥\n2 枚\n波纹纸桥\n9 枚\n我猜平纸桥能托住更多硬币。\n说说发现",
+        "buttons": [
+          "说说发现"
+        ],
+        "counts": [
+          2,
+          9
+        ],
+        "at": "2026-12-13T07:46:39.929Z"
+      },
+      {
+        "label": "06",
+        "act": "to2",
+        "xy": [
+          1202,
+          727
+        ],
+        "copy": "这次多托住\n7\n枚\n回看记录\n重新猜一次",
+        "buttons": [
+          "回看记录",
+          "重新猜一次"
+        ],
+        "counts": [
+          7
+        ],
+        "at": "2026-12-13T07:46:40.869Z"
+      },
+      {
+        "label": "07",
+        "act": "to1",
+        "xy": [
+          238,
+          727
+        ],
+        "copy": "平纸桥\n2 枚\n波纹纸桥\n9 枚\n我猜平纸桥能托住更多硬币。\n说说发现",
+        "buttons": [
+          "说说发现"
+        ],
+        "counts": [
+          2,
+          9
+        ],
+        "at": "2026-12-13T07:46:41.799Z"
+      },
+      {
+        "label": "08",
+        "act": "reset",
+        "xy": [
+          1188,
+          724
+        ],
+        "copy": "平放\n折成波纹\n点一下，选出你的猜想。",
+        "buttons": [
+          "平放",
+          "折成波纹"
+        ],
+        "counts": [],
+        "at": "2026-12-13T07:46:42.977Z"
+      },
+      {
+        "label": "09",
+        "act": "pick1",
+        "xy": [
+          1060,
+          577
+        ],
+        "copy": "平放\n折成波纹\n我猜波纹纸桥能托住更多硬币。\n去看记录",
+        "buttons": [
+          "平放",
+          "折成波纹",
+          "去看记录"
+        ],
+        "counts": [],
+        "at": "2026-12-13T07:46:43.925Z"
+      },
+      {
+        "label": "10",
+        "act": "open0",
+        "xy": [
+          380,
+          577
+        ],
+        "copy": "平纸桥\n2 枚\n揭开波纹纸桥记录\n我猜波纹纸桥能托住更多硬币。\n另一座呢？再揭开一条记录。",
+        "buttons": [
+          "揭开波纹纸桥记录"
+        ],
+        "counts": [
+          2
+        ],
+        "at": "2026-12-13T07:46:45.102Z"
+      },
+      {
+        "label": "11",
+        "act": "open1",
+        "xy": [
+          1060,
+          577
+        ],
+        "copy": "平纸桥\n2 枚\n波纹纸桥\n9 枚\n我猜波纹纸桥能托住更多硬币。\n说说发现",
+        "buttons": [
+          "说说发现"
+        ],
+        "counts": [
+          2,
+          9
+        ],
+        "at": "2026-12-13T07:46:46.487Z"
+      }
+    ],
+    "end": "2026-12-13T07:46:46.808Z"
+  },
+  "copyReopenAndEdit": {
+    "start": "2026-12-13T07:46:32.565Z",
+    "file": "纸桥实验室.glx",
+    "port": 45467,
+    "initial": {
+      "revision": 11,
+      "title": "纸桥实验室",
+      "assets": 12,
+      "roots": [
+        "先猜猜",
+        "看记录",
+        "说发现"
+      ],
+      "instances": 30,
+      "types": {
+        "guoling.container.slide": 3,
+        "guoling.html-program": 1,
+        "guoling.image": 11,
+        "guoling.text": 15
+      }
+    },
+    "original": {
+      "opened": "2026-12-13T07:46:38.152Z",
+      "kind": "course-v10",
+      "writable": true,
+      "exported": "2026-12-13T07:46:40.387Z",
+      "exportedRevision": 11,
+      "currentRevision": 11,
+      "warnings": [
+        "当前内容存在不能静态确定依赖的动态 HTML 资源；离线依赖尚未确定，原始程序与可用内容继续保留。"
+      ],
+      "html": "original.html"
+    },
+    "edit": {
+      "field": {
+        "id": "f6",
+        "owner": "先猜猜",
+        "original": "猜一猜，哪座桥能托住更多硬币？",
+        "label": "引导语"
+      },
+      "after": "你觉得哪座桥能托住更多硬币？",
+      "native": [
+        "instance_-2z4feUiR8697Z8p3eIoG"
+      ],
+      "saved": 12,
+      "savedAt": "2026-12-13T07:46:40.971Z",
+      "dirty": false,
+      "changed": [
+        "instance_-2z4feUiR8697Z8p3eIoG"
+      ],
+      "changedFrames": [],
+      "changedStyles": [],
+      "changedAssets": false,
+      "nativeAfter": [
+        "instance_-2z4feUiR8697Z8p3eIoG"
+      ]
+    },
+    "edited": {
+      "revision": 12,
+      "title": "纸桥实验室",
+      "assets": 12,
+      "roots": [
+        "先猜猜",
+        "看记录",
+        "说发现"
+      ],
+      "instances": 30,
+      "types": {
+        "guoling.container.slide": 3,
+        "guoling.html-program": 1,
+        "guoling.image": 11,
+        "guoling.text": 15
+      }
+    },
+    "cold": {
+      "opened": "2026-12-13T07:46:47.449Z",
+      "kind": "course-v10",
+      "writable": true,
+      "field": {
+        "id": "f6",
+        "owner": "先猜猜",
+        "original": "你觉得哪座桥能托住更多硬币？",
+        "label": "引导语"
+      },
+      "exported": "2026-12-13T07:46:49.695Z",
+      "exportedRevision": 12,
+      "currentRevision": 12,
+      "warnings": [
+        "当前内容存在不能静态确定依赖的动态 HTML 资源；离线依赖尚未确定，原始程序与可用内容继续保留。"
+      ],
+      "html": "cold.html"
+    },
+    "end": "2026-12-13T07:46:50.464Z"
+  },
+  "editedOffline": {
+    "start": "2026-12-13T07:47:00.992Z",
+    "source": "run-ql1MDc\\workspace\\cold.html",
+    "browser": "159.0.8154.58",
+    "viewport": {
+      "width": 1440,
+      "height": 810
+    },
+    "errors": [],
+    "external": [],
+    "states": [
+      {
+        "label": "01",
+        "act": null,
+        "copy": "平放\n折成波纹\n点一下，选出你的猜想。",
+        "buttons": [
+          "平放",
+          "折成波纹"
+        ],
+        "counts": [],
+        "at": "2026-12-13T07:47:02.474Z"
+      }
+    ],
+    "end": "2026-12-13T07:47:03.663Z"
+  }
+}

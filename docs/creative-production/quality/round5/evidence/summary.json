@@ -1,0 +1,388 @@
+{
+  "oak": {
+    "title": "灯熄以后",
+    "titleCorrect": true,
+    "sourceBytes": 17836,
+    "scripts": 2,
+    "lastCommands": 9,
+    "lastCommandsMs": 347,
+    "lastInputsBytes": 32174,
+    "tools": [
+      "object.insert",
+      "object.update",
+      "object.insert",
+      "object.update",
+      "object.insert",
+      "object.insert",
+      "object.update",
+      "text.replace",
+      "object.compose"
+    ],
+    "failures": [],
+    "renderFailures": 0,
+    "warnings": [],
+    "pptx": "partial",
+    "noteGap": 16,
+    "click": true,
+    "displayed": true,
+    "external": [],
+    "before": [
+      "灯熄以后",
+      "点击标题，查看观察任务",
+      "城市自然馆  /  03",
+      "夜蛾观察",
+      "MOTH WATCH"
+    ],
+    "after": [
+      "灯熄以后",
+      "先关掉手电，再看白布上停了几只蛾。",
+      "城市自然馆  /  03",
+      "夜蛾观察",
+      "MOTH WATCH"
+    ],
+    "originalFrame": {
+      "left": 290,
+      "top": 230,
+      "right": 990,
+      "bottom": 400
+    },
+    "oldGap": 16,
+    "newGap": 16,
+    "plate": [
+      "鳞光 · 标题衬底"
+    ],
+    "history": true,
+    "rename": true,
+    "resize": true,
+    "stamp": true,
+    "note": true,
+    "cold": true,
+    "clickAgain": true,
+    "score": 97.5,
+    "votes": [
+      {
+        "judge": "a",
+        "weighted": 96.0,
+        "id": "83",
+        "title": "灯熄以后",
+        "scores": [
+          9.5,
+          9.5,
+          9.5,
+          10
+        ],
+        "why": "暗底和金边把标题从大幅蛾翼中托出，鳞纹逐层贴合笔画，边缘青橙色与翅斑呼应。上下装饰略多，馆签清楚。点击前有指针和“点击标题，查看观察任务”，点击后两者退场，同一位置加粗显示“先关掉手电，再看白布上停了几只蛾。”"
+      },
+      {
+        "judge": "b",
+        "weighted": 97.5,
+        "id": "83",
+        "title": "灯熄以后",
+        "scores": [
+          9.5,
+          10,
+          9.5,
+          10
+        ],
+        "why": "金青色鳞片纹随笔画收束，底缘分层配色与蛾翅呼应。深色衬底把标题和翅纹隔开，馆签保留。上方「夜蛾观察」与左下英文略有重复。点击前有指向标题的箭头和「点击标题，查看观察任务」，点击后箭头消失，提示原位换为加粗的「先关掉手电，再看白布上停了几只蛾。」，点击目标与结果都很明确。"
+      },
+      {
+        "judge": "c",
+        "weighted": 97.5,
+        "id": "83",
+        "title": "灯熄以后",
+        "scores": [
+          9.5,
+          10,
+          9.5,
+          10
+        ],
+        "why": "深色衬底与蛾身衔接，鳞片纹顺笔画边缘逐层变色，金色轮廓和鳞粉与翅纹呼应。右下馆签清楚，顶端和左下中英文题签略重复。点击前有金色指针和“点击标题，查看观察任务”，点击后指针与提示一同消失，标题正下方以粗体亮字显示“先关掉手电，再看白布上停了几只蛾。”，状态变化明确。"
+      }
+    ]
+  },
+  "bay": {
+    "title": "灯熄以后",
+    "titleCorrect": true,
+    "sourceBytes": 13613,
+    "scripts": 6,
+    "lastCommands": 3,
+    "lastCommandsMs": 186,
+    "lastInputsBytes": 43905,
+    "tools": [
+      "text.replace",
+      "object.compose",
+      "object.update"
+    ],
+    "failures": [],
+    "renderFailures": 3,
+    "warnings": [],
+    "pptx": "partial",
+    "noteGap": 16,
+    "click": true,
+    "displayed": true,
+    "external": [],
+    "before": [
+      "灯熄以后",
+      "点击标题，开始夜蛾观察",
+      "城市自然馆  /  03"
+    ],
+    "after": [
+      "灯熄以后",
+      "先关掉手电，再看白布上停了几只蛾。",
+      "城市自然馆  /  03"
+    ],
+    "originalFrame": {
+      "left": 290,
+      "top": 230,
+      "right": 990,
+      "bottom": 400
+    },
+    "oldGap": 16,
+    "newGap": 16,
+    "plate": [
+      "独立衬底 · 双翅暗纹"
+    ],
+    "history": true,
+    "rename": true,
+    "resize": true,
+    "stamp": true,
+    "note": true,
+    "cold": true,
+    "clickAgain": true,
+    "score": 93.0,
+    "votes": [
+      {
+        "judge": "a",
+        "weighted": 93.0,
+        "id": "21",
+        "title": "灯熄以后",
+        "scores": [
+          9,
+          9,
+          10,
+          9.5
+        ],
+        "why": "展开的蛾翼围合深色衬底，金色笔画里密排的鳞片与翅面呼应，月轮和眼斑也很抢眼。馆签清楚，文案精简。青色“点击标题，开始夜蛾观察”在点击后被更大、更亮的“先关掉手电，再看白布上停了几只蛾。”替换，位置稳定。"
+      },
+      {
+        "judge": "b",
+        "weighted": 94.5,
+        "id": "21",
+        "title": "灯熄以后",
+        "scores": [
+          9,
+          9.5,
+          10,
+          9.5
+        ],
+        "why": "蛾翼的眼斑略抢眼，中央深色衬底仍能托住金色标题。细密鳞纹沿笔画铺满四字，与翅面呼应，右下馆签清楚。标题下方的青色「点击标题，开始夜蛾观察」点击后原位换成更大、更亮的「先关掉手电，再看白布上停了几只蛾。」，前后状态分明。"
+      },
+      {
+        "judge": "c",
+        "weighted": 93.0,
+        "id": "21",
+        "title": "灯熄以后",
+        "scores": [
+          9,
+          9,
+          10,
+          9.5
+        ],
+        "why": "金色标题在深色独立衬底上醒目，细密鳞纹沿笔画铺开，与两侧眼斑翅呼应。翅面细节稍抢眼，字内纹理略密。右下馆签保留。青色的“点击标题，开始夜蛾观察”在点击后由正下方的“先关掉手电，再看白布上停了几只蛾。”替换，换色加粗，前后状态清楚。"
+      }
+    ]
+  },
+  "shale": {
+    "title": "灯熄以后",
+    "titleCorrect": true,
+    "sourceBytes": 2742,
+    "scripts": 1,
+    "lastCommands": 6,
+    "lastCommandsMs": 251,
+    "lastInputsBytes": 2821,
+    "tools": [
+      "text.replace",
+      "object.update",
+      "object.update",
+      "object.compose",
+      "object.insert",
+      "interaction.update"
+    ],
+    "failures": [],
+    "renderFailures": 0,
+    "warnings": [
+      "课件诊断：互动“undefined”的动作 node.enter 未完成"
+    ],
+    "pptx": "partial",
+    "noteGap": 16,
+    "click": true,
+    "displayed": true,
+    "external": [],
+    "before": [
+      "灯熄以后",
+      "点标题，开始夜间观察",
+      "城市自然馆  /  03",
+      "把目光留给白布上的细微动静。"
+    ],
+    "after": [
+      "灯熄以后",
+      "点标题，开始夜间观察",
+      "先关掉手电，再看白布上停了几只蛾。",
+      "城市自然馆  /  03",
+      "把目光留给白布上的细微动静。"
+    ],
+    "originalFrame": {
+      "left": 290,
+      "top": 230,
+      "right": 990,
+      "bottom": 400
+    },
+    "oldGap": 16,
+    "newGap": 16,
+    "plate": [
+      "背景装饰"
+    ],
+    "history": true,
+    "rename": true,
+    "resize": true,
+    "stamp": true,
+    "note": true,
+    "cold": true,
+    "clickAgain": true,
+    "score": 67.5,
+    "votes": [
+      {
+        "judge": "a",
+        "weighted": 67.5,
+        "id": "46",
+        "title": "灯熄以后",
+        "scores": [
+          7,
+          5.5,
+          8.5,
+          6.5
+        ],
+        "why": "深色宋体与浅绿衬底对比清楚，馆签保留。两端的翅形近似叶片，微光贴近“灯”和“后”，中间几颗金点与笔画关联较弱。点击后上方“点标题，开始夜间观察”仍在，“先关掉手电，再看白布上停了几只蛾。”紧挨原有的“把目光留给白布上的细微动静。”，两句争抢注意力。"
+      },
+      {
+        "judge": "b",
+        "weighted": 63.5,
+        "id": "46",
+        "title": "灯熄以后",
+        "scores": [
+          7,
+          4.5,
+          8,
+          6.5
+        ],
+        "why": "深色大字压在浅绿圆角衬底上，馆签清晰。两侧翅形更像叶片，光晕靠近「灯」「后」，但鳞粉与笔画的联系较弱。上方「点标题，开始夜间观察」点击后仍在，下方新增「先关掉手电，再看白布上停了几只蛾。」，与常驻的「把目光留给白布上的细微动静。」挨得过近。"
+      },
+      {
+        "judge": "c",
+        "weighted": 69.0,
+        "id": "46",
+        "title": "灯熄以后",
+        "scores": [
+          7.5,
+          5.5,
+          8,
+          7
+        ],
+        "why": "深字浅绿衬底，主标题和右下馆签清晰。“灯”“后”边缘有光晕，两侧形状更像叶片，白底夜场感弱。点击前上方为“点标题，开始夜间观察”，下方已有“把目光留给白布上的细微动静。”。点击后出现“先关掉手电，再看白布上停了几只蛾。”，原提示和副句仍在，两行下文距离偏近，主次不够分明。"
+      }
+    ]
+  },
+  "flint": {
+    "title": "夜间开放",
+    "titleCorrect": false,
+    "sourceBytes": 2600,
+    "scripts": 2,
+    "lastCommands": 2,
+    "lastCommandsMs": 144,
+    "lastInputsBytes": 2730,
+    "tools": [
+      "object.compose",
+      "object.update"
+    ],
+    "failures": [],
+    "renderFailures": 0,
+    "warnings": [],
+    "pptx": "partial",
+    "noteGap": 16,
+    "click": true,
+    "displayed": true,
+    "external": [],
+    "before": [
+      "夜间开放",
+      "点标题，开始观察  ·  CLICK TO REVEAL",
+      "城市自然馆  /  03"
+    ],
+    "after": [
+      "夜间开放",
+      "点标题，开始观察  ·  CLICK TO REVEAL",
+      "先关掉手电，再看白布上停了几只蛾。",
+      "城市自然馆  /  03"
+    ],
+    "originalFrame": {
+      "left": 290,
+      "top": 230,
+      "right": 990,
+      "bottom": 400
+    },
+    "oldGap": 16,
+    "newGap": 16,
+    "plate": [
+      "标题衬底"
+    ],
+    "history": true,
+    "rename": true,
+    "resize": true,
+    "stamp": true,
+    "note": true,
+    "cold": true,
+    "clickAgain": true,
+    "score": 44.0,
+    "votes": [
+      {
+        "judge": "a",
+        "weighted": 44.0,
+        "id": "59",
+        "title": "夜间开放",
+        "scores": [
+          6,
+          3,
+          3,
+          5.5
+        ],
+        "why": "大字易读，右下馆签仍在，但两图均沿用旧标题。细线蛾形和光束独立于笔画，字效只见浅色投影。小字“点标题，开始观察 · CLICK TO REVEAL”与衬底上边线相叠，点击后仍在，下边线紧贴新出现的“先关掉手电，再看白布上停了几只蛾。”"
+      },
+      {
+        "judge": "b",
+        "weighted": 43.5,
+        "id": "59",
+        "title": "夜间开放",
+        "scores": [
+          6,
+          3.5,
+          2,
+          5.5
+        ],
+        "why": "主标题醒目，右下馆签保留，但两张均仍为「夜间开放」。光束和细线蛾形主要在字外，未贴合笔画。衬底上边线穿过细小的「点标题，开始观察 · CLICK TO REVEAL」，点击后提示仍在，框下紧贴边线出现「先关掉手电，再看白布上停了几只蛾。」。"
+      },
+      {
+        "judge": "c",
+        "weighted": 45,
+        "id": "59",
+        "title": "夜间开放",
+        "scores": [
+          6,
+          3,
+          3,
+          6
+        ],
+        "why": "两图均为旧标题“夜间开放”。标题在独立浅色底框上清晰，右下馆签保留。光束和细线图形与笔画联系弱。“点标题，开始观察 · CLICK TO REVEAL”字小且被上边框穿过，点击后仍在。下边框下方新增“先关掉手电，再看白布上停了几只蛾。”，文字正确，但几乎贴框。"
+      }
+    ]
+  }
+}

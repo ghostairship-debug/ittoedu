@@ -1,0 +1,52 @@
+{
+  "key": "echo",
+  "viewport": {
+    "width": 840,
+    "height": 1180
+  },
+  "measurement": "Actual changed pixel bounds with each text object hidden in the browser, endpoints inclusive.",
+  "inkLeftTopRightBottom": {
+    "index": [
+      150,
+      42,
+      275,
+      62
+    ],
+    "echo": [
+      107,
+      147,
+      732,
+      462
+    ],
+    "english": [
+      637,
+      40,
+      771,
+      59
+    ]
+  },
+  "checks": [
+    {
+      "a": "index",
+      "b": "echo",
+      "rangeIntersectionXYWH": [
+        150,
+        45,
+        130,
+        21.7
+      ],
+      "blankYRowsBetweenInk": 84
+    },
+    {
+      "a": "english",
+      "b": "echo",
+      "rangeIntersectionXYWH": [
+        673,
+        45,
+        25.5,
+        20.9
+      ],
+      "blankYRowsBetweenInk": 87
+    }
+  ]
+}

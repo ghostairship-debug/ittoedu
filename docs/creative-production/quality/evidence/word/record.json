@@ -1,0 +1,763 @@
+{
+  "date": "2026-12-13",
+  "source": "e2e65ee50",
+  "tools": {
+    "python": "3.12.16",
+    "python-docx": "1.2.0",
+    "Pillow": "13.0.0",
+    "pdfplumber": "0.11.9",
+    "pypdfium2": "5.13.0",
+    "node": "24.14.0"
+  },
+  "notes": [
+    "A4 portrait. The reference cut centre on an exact A4 is 148.5 mm.",
+    "Word ExportAsFixedFormat format=17 OptimizeFor=0 for all. M also sent to Microsoft Print to PDF. Device setting restored. No physical print.",
+    "COM on working copies. Document closed, reopened in the same dedicated Word instance. Output images are direct PDFium renders.",
+    "Coordinates in mm from upper left, rounded after conversion. Table cells in source edits use zero-based indices."
+  ],
+  "word": [
+    {
+      "name": "M",
+      "engine": "Microsoft Word 16.0 16.0.20625",
+      "printer": "Microsoft Print to PDF",
+      "started": "2026-12-13T15:41:18.2505296+08:00",
+      "initialPages": 1,
+      "printBytes": 266005,
+      "tables": 1,
+      "original": "个位是 1。",
+      "replacement": "个位上的数字是 1。",
+      "reopenedPages": 1,
+      "reopenedTables": 1,
+      "replacementVisibleInText": true,
+      "finished": "2026-12-13T15:41:22.1503196+08:00",
+      "route": "ExportAsFixedFormat and PrintOut"
+    },
+    {
+      "name": "E",
+      "engine": "Microsoft Word 16.0 16.0.20625",
+      "printer": "unchanged, no print job",
+      "started": "2026-12-13T15:45:20.3027859+08:00",
+      "initialPages": 1,
+      "printQualityPdfBytes": 132421,
+      "tables": 1,
+      "original": "个位是 4 或 3。",
+      "replacement": "个位可能是 4，也可能是 3。",
+      "reopenedPages": 1,
+      "reopenedTables": 1,
+      "replacementVisibleInText": true,
+      "finished": "2026-12-13T15:45:22.2795611+08:00",
+      "route": "ExportAsFixedFormat"
+    },
+    {
+      "name": "H",
+      "engine": "Microsoft Word 16.0 16.0.20625",
+      "printer": "unchanged, no print job",
+      "started": "2026-12-13T15:42:33.9378322+08:00",
+      "initialPages": 1,
+      "printQualityPdfBytes": 160110,
+      "tables": 1,
+      "original": "夜班编辑",
+      "replacement": "值班编辑",
+      "reopenedPages": 1,
+      "reopenedTables": 1,
+      "replacementVisibleInText": true,
+      "finished": "2026-12-13T15:42:36.5761810+08:00",
+      "route": "ExportAsFixedFormat"
+    },
+    {
+      "name": "S",
+      "engine": "Microsoft Word 16.0 16.0.20625",
+      "printer": "unchanged, no print job",
+      "started": "2026-12-13T15:42:36.6167766+08:00",
+      "initialPages": 4,
+      "printQualityPdfBytes": 359618,
+      "tables": 18,
+      "original": "个人校样",
+      "replacement": "个人初稿",
+      "reopenedPages": 4,
+      "reopenedTables": 18,
+      "replacementVisibleInText": true,
+      "finished": "2026-12-13T15:42:41.2174400+08:00",
+      "route": "ExportAsFixedFormat"
+    },
+    {
+      "name": "F",
+      "engine": "Microsoft Word 16.0 16.0.20625",
+      "printer": "unchanged, no print job",
+      "started": "2026-12-13T15:42:41.2421990+08:00",
+      "initialPages": 2,
+      "printQualityPdfBytes": 268533,
+      "tables": 11,
+      "original": "一张头版",
+      "replacement": "一份头版",
+      "reopenedPages": 2,
+      "reopenedTables": 11,
+      "replacementVisibleInText": true,
+      "finished": "2026-12-13T15:42:43.7031422+08:00",
+      "route": "ExportAsFixedFormat"
+    }
+  ],
+  "measurements_mm": {
+    "E": [
+      {
+        "page": 1,
+        "paper": [
+          210.02,
+          297.01
+        ],
+        "cutY": 148.7,
+        "writingRulesXYWidth": [
+          [
+            67.54,
+            126.51,
+            127.49
+          ],
+          [
+            15.07,
+            140.52,
+            44.97
+          ],
+          [
+            67.54,
+            140.52,
+            127.49
+          ],
+          [
+            67.54,
+            270.55,
+            127.49
+          ],
+          [
+            14.82,
+            284.61,
+            45.22
+          ],
+          [
+            67.29,
+            284.61,
+            127.74
+          ]
+        ]
+      }
+    ],
+    "M": [
+      {
+        "page": 1,
+        "paper": [
+          210.02,
+          297.01
+        ],
+        "cutY": 148.65,
+        "writingRulesXYWidth": [
+          [
+            45.05,
+            112.54,
+            44.97
+          ],
+          [
+            15.07,
+            125.54,
+            179.95
+          ],
+          [
+            15.07,
+            138.53,
+            179.95
+          ],
+          [
+            45.05,
+            258.52,
+            44.97
+          ],
+          [
+            15.07,
+            271.52,
+            179.95
+          ],
+          [
+            14.82,
+            284.56,
+            180.21
+          ]
+        ]
+      }
+    ],
+    "H": [
+      {
+        "page": 1,
+        "paper": [
+          210.02,
+          297.01
+        ],
+        "cutY": 148.61,
+        "shortUnderlinesXYWidth": [
+          [
+            95.65,
+            52.03,
+            31.08
+          ],
+          [
+            138.33,
+            52.03,
+            15.54
+          ],
+          [
+            157.77,
+            52.03,
+            15.49
+          ],
+          [
+            70.08,
+            71.21,
+            15.54
+          ],
+          [
+            109.63,
+            71.21,
+            15.54
+          ],
+          [
+            164.71,
+            71.21,
+            15.49
+          ],
+          [
+            84.01,
+            90.4,
+            15.54
+          ],
+          [
+            144.51,
+            90.4,
+            15.54
+          ],
+          [
+            58.43,
+            109.62,
+            15.54
+          ],
+          [
+            89.47,
+            109.62,
+            11.64
+          ],
+          [
+            116.65,
+            109.62,
+            11.64
+          ],
+          [
+            58.43,
+            128.8,
+            19.44
+          ],
+          [
+            94.08,
+            128.8,
+            19.44
+          ],
+          [
+            137.52,
+            128.8,
+            42.68
+          ],
+          [
+            65.51,
+            137.98,
+            22.22
+          ],
+          [
+            117.37,
+            137.98,
+            29.68
+          ],
+          [
+            154.47,
+            137.98,
+            14.82
+          ],
+          [
+            91.75,
+            200.47,
+            15.54
+          ],
+          [
+            111.19,
+            200.47,
+            15.54
+          ],
+          [
+            149.98,
+            200.47,
+            15.54
+          ],
+          [
+            169.41,
+            200.47,
+            15.49
+          ],
+          [
+            70.08,
+            219.7,
+            15.54
+          ],
+          [
+            104.16,
+            219.7,
+            15.54
+          ],
+          [
+            139.81,
+            219.7,
+            15.54
+          ],
+          [
+            164.25,
+            219.7,
+            15.54
+          ],
+          [
+            66.18,
+            238.88,
+            15.54
+          ],
+          [
+            112.76,
+            238.88,
+            15.54
+          ],
+          [
+            159.34,
+            238.88,
+            15.49
+          ],
+          [
+            81.72,
+            258.06,
+            15.49
+          ],
+          [
+            106.15,
+            258.06,
+            15.54
+          ],
+          [
+            133.29,
+            258.06,
+            15.54
+          ],
+          [
+            165.52,
+            258.06,
+            15.54
+          ],
+          [
+            85.62,
+            277.28,
+            15.49
+          ],
+          [
+            132.15,
+            277.28,
+            15.54
+          ],
+          [
+            61.78,
+            286.43,
+            33.36
+          ],
+          [
+            109.96,
+            286.43,
+            37.09
+          ],
+          [
+            158.15,
+            286.43,
+            14.82
+          ]
+        ]
+      }
+    ],
+    "T": [
+      {
+        "page": 1,
+        "paper": [
+          210.02,
+          297.01
+        ],
+        "cutY": 148.66
+      }
+    ],
+    "X-long": [
+      {
+        "page": 1,
+        "paper": [
+          210.02,
+          297.01
+        ],
+        "cutY": 148.66,
+        "writingRulesXYWidth": [
+          [
+            45.05,
+            112.54,
+            44.97
+          ],
+          [
+            15.07,
+            125.54,
+            179.96
+          ],
+          [
+            15.07,
+            138.53,
+            179.96
+          ],
+          [
+            45.05,
+            258.52,
+            44.97
+          ],
+          [
+            15.07,
+            271.53,
+            179.96
+          ],
+          [
+            14.82,
+            284.56,
+            180.21
+          ]
+        ],
+        "extractedEvenWhenNotVisible": [
+          {
+            "sentenceEnd": "大家找出候鸟电台的频道号。",
+            "top": 40.08,
+            "bottom": 45.03
+          }
+        ],
+        "secondLineSeenInRender": false
+      }
+    ],
+    "T-repair": [
+      {
+        "page": 1,
+        "paper": [
+          210.02,
+          297.01
+        ],
+        "cutY": 148.66,
+        "writingRulesXYWidth": [
+          [
+            45.05,
+            112.54,
+            44.97
+          ],
+          [
+            15.07,
+            125.54,
+            179.96
+          ],
+          [
+            15.07,
+            138.53,
+            179.96
+          ],
+          [
+            45.05,
+            258.52,
+            44.97
+          ],
+          [
+            15.07,
+            271.53,
+            179.96
+          ],
+          [
+            14.82,
+            284.56,
+            180.21
+          ]
+        ],
+        "extractedEvenWhenNotVisible": [
+          {
+            "sentenceEnd": "大家找出候鸟电台的频道号。",
+            "top": 39.28,
+            "bottom": 44.23
+          }
+        ],
+        "secondLineSeenInRender": true
+      }
+    ],
+    "S": [
+      {
+        "page": 1,
+        "paper": [
+          210.02,
+          297.01
+        ],
+        "writingRulesY": [
+          201.4,
+          213.95,
+          236.09,
+          248.62
+        ]
+      },
+      {
+        "page": 2,
+        "paper": [
+          210.02,
+          297.01
+        ],
+        "cross": [
+          105.05,
+          148.57
+        ]
+      },
+      {
+        "page": 3,
+        "paper": [
+          210.02,
+          297.01
+        ],
+        "ticketLinesY": [
+          233.33,
+          253.57,
+          273.85
+        ],
+        "ticketLinesX": [
+          15.96,
+          41.41,
+          66.86,
+          92.3,
+          117.75,
+          143.2,
+          168.61,
+          194.06
+        ],
+        "trayBaseWidths": [
+          88.88,
+          88.83
+        ],
+        "traySideHeights": [
+          30.02,
+          30.02,
+          30.02
+        ]
+      },
+      {
+        "page": 4,
+        "paper": [
+          210.02,
+          297.01
+        ],
+        "cutY": 151.71,
+        "headlineGridX": [
+          15.83,
+          24.77,
+          33.66,
+          42.55,
+          51.48,
+          60.37,
+          69.32,
+          78.21,
+          87.1,
+          96.03,
+          104.93,
+          113.86,
+          122.75,
+          131.68,
+          140.57,
+          149.47,
+          158.4,
+          167.29,
+          176.23,
+          185.12,
+          194.01
+        ]
+      }
+    ],
+    "F": [
+      {
+        "page": 1,
+        "paper": [
+          210.02,
+          297.01
+        ]
+      },
+      {
+        "page": 2,
+        "paper": [
+          210.02,
+          297.01
+        ]
+      }
+    ]
+  },
+  "sourceCellEdit": {
+    "edits": [
+      {
+        "type": "tableCell",
+        "table": 0,
+        "row": 0,
+        "column": 0,
+        "text": "候鸟电台",
+        "readBack": "候鸟电台"
+      },
+      {
+        "type": "tableCell",
+        "table": 0,
+        "row": 1,
+        "column": 0,
+        "text": "雁妈妈要报平安了！快找出候鸟电台的频道号。",
+        "readBack": "雁妈妈要报平安了！快找出候鸟电台的频道号。"
+      },
+      {
+        "type": "tableCell",
+        "table": 0,
+        "row": 3,
+        "column": 1,
+        "text": "十位是 6。",
+        "readBack": "十位是 6。"
+      },
+      {
+        "type": "tableCell",
+        "table": 0,
+        "row": 5,
+        "column": 0,
+        "text": "65",
+        "readBack": "65"
+      },
+      {
+        "type": "tableCell",
+        "table": 0,
+        "row": 5,
+        "column": 1,
+        "text": "67",
+        "readBack": "67"
+      },
+      {
+        "type": "tableCell",
+        "table": 0,
+        "row": 5,
+        "column": 2,
+        "text": "85",
+        "readBack": "85"
+      },
+      {
+        "type": "tableCell",
+        "table": 0,
+        "row": 5,
+        "column": 3,
+        "text": "87",
+        "readBack": "87"
+      },
+      {
+        "type": "tableCell",
+        "table": 0,
+        "row": 13,
+        "column": 0,
+        "text": "候鸟电台",
+        "readBack": "候鸟电台"
+      },
+      {
+        "type": "tableCell",
+        "table": 0,
+        "row": 14,
+        "column": 0,
+        "text": "雁妈妈要报平安了！快找出候鸟电台的频道号。",
+        "readBack": "雁妈妈要报平安了！快找出候鸟电台的频道号。"
+      },
+      {
+        "type": "tableCell",
+        "table": 0,
+        "row": 16,
+        "column": 1,
+        "text": "个位是 7。",
+        "readBack": "个位是 7。"
+      },
+      {
+        "type": "tableCell",
+        "table": 0,
+        "row": 18,
+        "column": 0,
+        "text": "65",
+        "readBack": "65"
+      },
+      {
+        "type": "tableCell",
+        "table": 0,
+        "row": 18,
+        "column": 1,
+        "text": "67",
+        "readBack": "67"
+      },
+      {
+        "type": "tableCell",
+        "table": 0,
+        "row": 18,
+        "column": 2,
+        "text": "85",
+        "readBack": "85"
+      },
+      {
+        "type": "tableCell",
+        "table": 0,
+        "row": 18,
+        "column": 3,
+        "text": "87",
+        "readBack": "87"
+      }
+    ],
+    "unchangedText": 15,
+    "controlCells": 15,
+    "sourceDate": "2026-12-13T07:47:11.813Z"
+  },
+  "sourceRowHeightEdit": {
+    "edits": [
+      {
+        "type": "tableCellStyle",
+        "table": 0,
+        "row": 0,
+        "column": 0,
+        "height": 15,
+        "heightRule": "exact"
+      },
+      {
+        "type": "tableCellStyle",
+        "table": 0,
+        "row": 1,
+        "column": 0,
+        "height": 18,
+        "heightRule": "exact"
+      },
+      {
+        "type": "tableCellStyle",
+        "table": 0,
+        "row": 3,
+        "column": 0,
+        "height": 11,
+        "heightRule": "exact"
+      },
+      {
+        "type": "tableCellStyle",
+        "table": 0,
+        "row": 4,
+        "column": 0,
+        "height": 1,
+        "heightRule": "exact"
+      },
+      {
+        "type": "tableCellStyle",
+        "table": 0,
+        "row": 5,
+        "column": 0,
+        "height": 14,
+        "heightRule": "exact"
+      }
+    ],
+    "changedText": [],
+    "restoredSentence": "在暖风吹来的傍晚，飞过小河和两片树林的雁妈妈终于找到了歇脚的地方。请帮大家找出候鸟电台的频道号。",
+    "sourceDate": "2026-12-13T07:47:35.129Z"
+  }
+}

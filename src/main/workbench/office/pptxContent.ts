@@ -4,32 +4,105 @@ import { createHash } from 'node:crypto'
 import { Buffer } from 'node:buffer'
 import { strToU8 } from 'fflate'
 import { XMLSerializer } from '@xmldom/xmldom'
-import { editAnimationTiming, editChartValue, inspectAnimations, inspectChart } from './pptxAdvanced'
+import { addChart, colors, composePptxSlide, measure } from './pptxComposition'
+import { vectorStrokes, type VectorLine } from './pptxVector'
+import { chartTextWriter, composeChartText } from './officeChartFacts'
+import { syncChartLinks } from './pptxChartLinks'
+import { addPptxTable } from './pptxTable'
+import { paragraphText, replaceParagraphs, replacePptxPhrase } from './pptxParagraphs'
+import { editSpeakerNotes, inspectSpeakerNotes } from './pptxSpeakerNotes'
+import { editAnimationTiming, editChartValue, inspectAnimations, inspectChart, restoreGeneratedChartZeros, setGeneratedBarBaselines } from './pptxAdvanced'
 import { children, descendants, NS, OfficePackage, replaceTextRange, textOf } from './officePackage'
-import type { OfficeContentInspection, OfficeRequest, PptxObjectEdit, PptxObjectFrame, PptxObjectInspection, PptxTextStyle } from '../../../shared/workbench/officeFiles'
+import type { OfficeContentInspection, OfficeDiagnostic, OfficeRequest, PptxObjectEdit, PptxObjectFrame, PptxObjectInspection, PptxTextStyle } from '../../../shared/workbench/officeFiles'
 
 function isPptxConstructor(value: unknown): value is new () => PptxGenJS { return typeof value === 'function' }
 
-export async function createPptx(request: OfficeRequest<'pptx', 'create'>): Promise<Uint8Array> {
+// PptxGenJS only writes preset dashes and omits cap. SVG strokes are appended
+// after the ordinary sketch in drawing order. Names can repeat, dots are preset shapes.
+function applyVectorLines(doc: Document, lines: (VectorLine | undefined)[]) {
+  const paths = descendants(doc, NS.drawing, 'custGeom').slice(-lines.length)
+  lines.forEach((style, index) => {
+    if (!style) return
+    const line = children(paths[index].parentNode as Element, NS.drawing, 'ln')[0]
+    line.setAttribute('cap', style.cap)
+    if (!style.dash) return
+    const custom = doc.createElementNS(NS.drawing, 'a:custDash')
+    for (let i = 0; i < style.dash.length; i += 2) {
+      const stop = doc.createElementNS(NS.drawing, 'a:ds')
+      stop.setAttribute('d', String(style.dash[i]))
+      stop.setAttribute('sp', String(style.dash[i + 1]))
+      custom.appendChild(stop)
+    }
+    const preset = children(line, NS.drawing, 'prstDash')[0]
+    if (preset) line.replaceChild(custom, preset)
+    else line.appendChild(custom)
+  })
+}
+
+export async function createPptx(request: OfficeRequest<'pptx', 'create'>, diagnostics: OfficeDiagnostic[] = []): Promise<Uint8Array> {
   const constructor: unknown = (await import('pptxgenjs')).default
   if (!isPptxConstructor(constructor)) throw new TypeError('PowerPoint 生成库未提供可构造入口')
   const pptx = new constructor()
+  const vectorLines = new Map<number, (VectorLine | undefined)[]>()
   pptx.layout = 'LAYOUT_WIDE'; pptx.author = '果铃'; pptx.subject = request.title ?? ''; pptx.title = request.title ?? ''
-  pptx.theme = { headFontFace: 'Arial', bodyFontFace: 'Arial' }
-  for (const content of request.slides) {
-    const slide = pptx.addSlide()
-    // A blank page has no generated decorations or empty title shapes.
-    if (!content.title && !content.body?.length && !content.notes) continue
-    slide.background = { color: 'F6F8FC' }
-    slide.addShape(pptx.ShapeType.rect, { x: 0, y: 0, w: 0.18, h: 7.5, line: { transparency: 100 }, fill: { color: '2F5EA8' }, objectName: 'accent' })
-    slide.addText(content.title, { x: 0.65, y: 0.6, w: 12, h: 1.15, fontSize: 30, bold: true, color: '183153', margin: 0, breakLine: false, fit: 'shrink', objectName: 'title' })
-    if (content.body?.length) slide.addText(content.body.map(text => ({ text, options: { breakLine: true, bullet: { indent: 22 }, hanging: 4 } })), {
-      x: 0.8, y: 2.05, w: 11.7, h: 4.7, fontSize: 22, color: '334155', paraSpaceAfter: 18, margin: 0, valign: 'top', fit: 'shrink', objectName: 'body',
-    })
-    if (content.notes) slide.addNotes(content.notes)
+  pptx.theme = { headFontFace: 'Microsoft YaHei', bodyFontFace: 'Microsoft YaHei' }
+  for (const [index, page] of composeChartText(request, diagnostics).entries()) {
+    const design = { ...request.design, ...page.design }
+    const palette = colors(design)
+    const paint = (color?: string) => color === 'ink' || color === 'background' || color === 'accent'
+      ? palette[color] : color?.replace('#', '')
+    const sketch: NonNullable<typeof page.sketch> = (page.sketch ?? []).map(pen => ({ ...pen, stroke: paint(pen.stroke), fill: paint(pen.fill) }))
+    if (page.svg) {
+      const issues: OfficeDiagnostic[] = []
+      const strokes = vectorStrokes(page.svg, palette, issues, page.svgLibrary)
+      const lines = strokes.map(stroke => stroke.vector?.line)
+      if (lines.some(Boolean)) vectorLines.set(index, lines)
+      sketch.push(...strokes)
+      for (const issue of issues) diagnostics.push({ ...issue, location: 'slide ' + index + '/' + (issue.location ?? 'svg') })
+    }
+    const slide = composePptxSlide(pptx, { ...page, sketch,
+      chart: page.chart?.box ? undefined : page.chart, table: page.table?.box ? undefined : page.table }, request.design)
+    if (page.chart?.box) addChart(pptx, slide, page.chart.box, page.chart, palette)
+    if (page.table?.box) addPptxTable(slide, { ...page.table, ...page.table.box }, palette)
+    for (const [i, label] of (page.labels ?? []).entries()) {
+      const { text, x, y, w, h, align = 'left', bold = false } = label
+      const { size } = measure(text, w, h, Math.max(1, Math.floor(label.size ?? 22)))
+      const name = 'annotation-' + (i + 1)
+      if (size < 12 && size < (label.size ?? 22)) diagnostics.push({
+        code: 'small-label', location: 'slide ' + index + '/' + name,
+        message: '标注「' + text.slice(0,30) + '」试排字号仅 ' + size + ' 磅，请按用途加宽或精简。',
+      })
+      slide.addText(text, { objectName: name, x: x / 72, y: y / 72, w: w / 72, h: h / 72,
+        margin: 0, valign: 'middle', fit: 'shrink', align, bold, fontSize: size,
+        color: paint(label.color) ?? palette.ink, fontFace: label.fontFace ? colors({ fontFace: label.fontFace }).fontFace : palette.fontFace })
+    }
   }
   const result = await pptx.write({ outputType: 'uint8array' })
   if (!(result instanceof Uint8Array)) throw new Error('PPTX 生成器未返回字节')
+  const hasZeros = request.slides.some(slide => slide.chart?.series.some(series => series.values.includes(0)))
+  const hasBars = request.slides.some(slide => slide.chart && slide.chart.type !== 'line')
+  const hasTables = request.slides.some(slide => slide.table)
+  if (hasZeros || hasBars || hasTables || vectorLines.size || request.chartText === 'linked') {
+    const pkg = new OfficePackage(result)
+    if (hasZeros) restoreGeneratedChartZeros(pkg)
+    if (hasBars) setGeneratedBarBaselines(pkg)
+    if (vectorLines.size || hasTables) {
+      for (const [index, part] of slideParts(pkg).entries()) {
+        const lines = vectorLines.get(index)
+        if (!lines && !request.slides[index].table) continue
+        const doc = pkg.xml(part)
+        if (lines) applyVectorLines(doc, lines)
+        // PptxGenJS numbers tables by slide number. Assign the table the
+        // missing slot in its ordinary sequence (root group = 1, objects = 2…).
+        if (request.slides[index].table) descendants(doc, NS.slide, 'cNvPr').forEach((node, i) => {
+          if (node.getAttribute('name') === 'evidence-table') node.setAttribute('id', String(i + 1))
+        })
+        pkg.write(part)
+      }
+    }
+    if (request.chartText === 'linked') syncChartLinks(pkg, request, inspectPptx(pkg), diagnostics)
+    return pkg.save()
+  }
   return result
 }
 
@@ -73,10 +146,6 @@ export function objects(pkg: OfficePackage, part: string): PptxObject[] {
   return result
 }
 
-function paragraphText(paragraph: Element): string {
-  return descendants(paragraph, NS.drawing, '*')
-    .map(node => node.localName === 'br' ? '\n' : node.localName === 't' ? node.textContent ?? '' : '').join('')
-}
 function propertyContainer(object: PptxObject): Element | undefined {
   return children(object.node, NS.slide, object.kind === 'group' ? 'grpSpPr' : 'spPr')[0]
 }
@@ -187,76 +256,6 @@ function editTransform(object: PptxObject, edit: Extract<PptxObjectEdit, { type:
   return changed
 }
 
-function replaceRuns(runs: Element[], text: string): void {
-  const original = runs.map(run => textOf(run, NS.drawing))
-  if (original.join('') === text) return
-  // Keep unchanged runs on both sides, including their styles and click actions.
-  let first = 0, last = runs.length - 1
-  while (first < last && text.startsWith(original[first])) {
-    text = text.slice(original[first].length)
-    first++
-  }
-  while (last > first && text.endsWith(original[last])) {
-    text = text.slice(0, text.length - original[last].length)
-    last--
-  }
-  for (let index = first; index <= last; index++) {
-    const next = index === first ? text : ''
-    if (original[index] !== next) replaceTextRange(runs[index], NS.drawing, 0, original[index].length, next)
-  }
-}
-
-function replaceLine(paragraph: Element, runs: Element[], before: Element | null, text: string): void {
-  if (!runs.length) {
-    if (!text) return
-    const run = paragraph.ownerDocument.createElementNS(NS.drawing, 'a:r')
-    run.appendChild(paragraph.ownerDocument.createElementNS(NS.drawing, 'a:t'))
-    paragraph.insertBefore(run, before)
-    runs.push(run)
-  }
-  // Match only labels unique in both texts. Repeated labels can point to different slides.
-  const original = runs.map(run => textOf(run, NS.drawing)).join('')
-  if (original === text) return
-  let start = 0
-  for (let index = 1; index < runs.length - 1; index++) {
-    if (index === start || !descendants(runs[index], NS.drawing, 'hlinkClick').length) continue
-    const label = textOf(runs[index], NS.drawing)
-    const at = text.indexOf(label)
-    if (!label || at < 0 || at !== text.lastIndexOf(label) || original.indexOf(label) !== original.lastIndexOf(label)) continue
-    replaceRuns(runs.slice(start, index), text.slice(0, at))
-    start = index + 1
-    text = text.slice(at + label.length)
-  }
-  replaceRuns(runs.slice(start), text)
-}
-
-function replaceParagraphs(body: Element, paragraphs: Element[], text: string, singleParagraph: boolean): boolean {
-  if (!paragraphs.length) throw new Error('PPT 目标没有可编辑文本段落')
-  if (paragraphs.map(paragraphText).join('\n') === text.replace(/\r\n/g, '\n')) return false
-  if (paragraphs.some(paragraph => descendants(paragraph, NS.drawing, 'fld').length)) throw new Error('目标含幻灯片自动域，不能用普通文本替换')
-  const lines = text.split(/\r?\n/)
-  // The panel presents both soft breaks and paragraph boundaries as newlines.
-  const keepBreaks = lines.length === paragraphs.reduce((total, p) => total + 1 + children(p, NS.drawing, 'br').length, 0)
-  if (!keepBreaks && lines.length > paragraphs.length && singleParagraph) throw new Error('段落局部修改不能增加段落；请修改整个文本形状')
-  while (!keepBreaks && lines.length > paragraphs.length) {
-    const paragraph = paragraphs[paragraphs.length - 1].cloneNode(true) as Element
-    body.appendChild(paragraph); paragraphs.push(paragraph)
-  }
-  let line = 0
-  for (const paragraph of paragraphs) {
-    let runs: Element[] = []
-    for (const node of children(paragraph, NS.drawing, '*')) {
-      if (node.localName === 'r') runs.push(node)
-      if (node.localName === 'br') {
-        if (!keepBreaks) { paragraph.removeChild(node); continue }
-        replaceLine(paragraph, runs, node, lines[line++])
-        runs = []
-      }
-    }
-    replaceLine(paragraph, runs, children(paragraph, NS.drawing, 'endParaRPr')[0] ?? null, lines[line++] ?? '')
-  }
-  return true
-}
 function selectedParagraphs(object: PptxObject, index: number | undefined): Element[] {
   if (index === undefined) return [...object.paragraphs]
   const paragraph = object.paragraphs[index]
@@ -415,23 +414,42 @@ function tableCells(object: PptxObject): Element[][] {
   return children(table, NS.drawing, 'tr').map(row => children(row, NS.drawing, 'tc'))
 }
 
-export function editPptx(pkg: OfficePackage, request: OfficeRequest<'pptx', 'edit'>) {
+export async function editPptx(pkg: OfficePackage, request: OfficeRequest<'pptx', 'edit'>, diagnostics: OfficeDiagnostic[] = []) {
   const parts = slideParts(pkg)
-  for (const edit of request.edits) {
+  // Resolve only the text the author supplied for this edit. Apply chart values
+  // first so every reference in one batch sees the same final set of points.
+  const edits = request.chartText
+    ? [...request.edits.filter(e => e.type === 'chartValue'), ...request.edits.filter(e => e.type !== 'chartValue')]
+    : request.edits
+  let write: ReturnType<typeof chartTextWriter> | undefined
+  for (const entry of edits) {
+    let edit = entry
+    if (request.chartText && 'text' in entry && entry.text.includes('{{')) {
+      write ??= chartTextWriter(inspectPptx(pkg), diagnostics)
+      edit = { ...entry, text: write(entry.text, entry.slide) }
+    } else if (request.chartText && entry.type === 'replacePhrase' && entry.to.includes('{{')) {
+      write ??= chartTextWriter(inspectPptx(pkg), diagnostics)
+      edit = { ...entry, to: write(entry.to, entry.slide) }
+    }
     const part = parts[edit.slide]
     if (!part) throw new Error(`PPT 幻灯片不存在：${edit.slide}`)
     if (edit.part !== undefined && edit.part !== part) throw new Error('PPT 幻灯片位置已改变，请重新读取原件后修改')
     if (edit.partVersion !== undefined && edit.partVersion !== pkg.partVersion(part)) throw new Error('PPT 幻灯片内容已改变，请重新读取原件后修改')
     if (edit.type === 'animationTiming') { editAnimationTiming(pkg, part, edit); continue }
+    if (edit.type === 'notes') { editSpeakerNotes(pkg, relationshipOfType(pkg, part, 'notesSlide'), edit); continue }
     const targets = objects(pkg, part).filter(object => edit.shapeId !== undefined ? object.shapeId === edit.shapeId : object.name === edit.shape)
     if (targets.length !== 1) throw new Error(`PPT 对象须唯一：${edit.shapeId ?? edit.shape}（匹配 ${targets.length}）`)
     const object = targets[0]
-    if (edit.type === 'chartValue') { editChartValue(pkg, part, object.node, edit); continue }
+    if (edit.type === 'chartValue') { await editChartValue(pkg, part, object.node, edit); continue }
     let changed = false
     if (edit.type === undefined || edit.type === 'text') {
       const body = children(object.node, NS.slide, 'txBody')[0]
       if (!body) throw new Error('PPT 目标没有可编辑文本段落')
       changed = replaceParagraphs(body, selectedParagraphs(object, edit.paragraph), edit.text, edit.paragraph !== undefined)
+    } else if (edit.type === 'replacePhrase') {
+      const body = children(object.node, NS.slide, 'txBody')[0]
+      if (!body) throw new Error('PPT 目标没有可编辑文本段落')
+      changed = replacePptxPhrase(body, selectedParagraphs(object, edit.paragraph), edit.from, edit.to)
     } else if (edit.type === 'runText') {
       const paragraph = selectedParagraphs(object, edit.paragraph)[0]
       const run = children(paragraph, NS.drawing, 'r')[edit.run]
@@ -468,12 +486,14 @@ export function editPptx(pkg: OfficePackage, request: OfficeRequest<'pptx', 'edi
     }
     if (changed) pkg.write(part)
   }
+  if (request.chartText === 'linked') syncChartLinks(pkg, request, inspectPptx(pkg), diagnostics)
 }
 
 export function inspectPptx(pkg: OfficePackage): Extract<OfficeContentInspection, { format: 'pptx' }> {
   const size = descendants(pkg.xml(pkg.main()), NS.slide, 'sldSz')[0]
   return { format: 'pptx', width: numericAttribute(size, 'cx') / EMU_PER_POINT, height: numericAttribute(size, 'cy') / EMU_PER_POINT,
-    slides: slideParts(pkg).map((part, index) => ({ index, part, partVersion: pkg.partVersion(part), animations: inspectAnimations(pkg, part), shapes: objects(pkg, part).map(object => {
+    slides: slideParts(pkg).map((part, index) => ({ index, part, partVersion: pkg.partVersion(part), ...inspectSpeakerNotes(pkg, relationshipOfType(pkg, part, 'notesSlide')),
+      animations: inspectAnimations(pkg, part), shapes: objects(pkg, part).map(object => {
       const frame = frameOf(object, effectiveTransform(pkg, part, object)), properties = propertyContainer(object)
       const autoFields = object.paragraphs.flatMap((paragraph, paragraphIndex) => children(paragraph, NS.drawing, 'fld').map((field, fieldIndex) => ({
         paragraph: paragraphIndex, field: fieldIndex, id: field.getAttribute('id') ?? '', type: field.getAttribute('type') ?? '',
@@ -488,6 +508,7 @@ export function inspectPptx(pkg: OfficePackage): Extract<OfficeContentInspection
       if (object.kind === 'picture') editable.push('replaceImage', 'imageCrop')
       if (object.kind === 'table') editable.push('tableCell')
       const runs = object.paragraphs.map(paragraph => children(paragraph, NS.drawing, 'r').map(run => ({ text: textOf(run, NS.drawing), style: inspectTextStyle(children(run, NS.drawing, 'rPr')[0]) })))
+      if (runs.some(line => line.some(run => run.text))) editable.push('replacePhrase')
       return { shapeId: object.shapeId, name: object.name, kind: object.kind, groupPath: object.groupPath,
         text: object.paragraphs.map(paragraphText).join('\n'), paragraphs: object.paragraphs.map(paragraphText), frame, runs,
         textStyle: runs[0]?.[0]?.style, fill: colorOf(properties), stroke: colorOf(properties ? children(properties, NS.drawing, 'ln')[0] : undefined),

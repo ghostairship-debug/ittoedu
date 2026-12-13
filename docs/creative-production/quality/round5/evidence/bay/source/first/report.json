@@ -1,0 +1,384 @@
+{
+  "file": "D:\\果铃工作台\\output\\q17\\runs\\bay\\first.glx",
+  "root": "D:\\果铃工作台",
+  "targetName": "标题",
+  "viewport": {
+    "width": 1280,
+    "height": 720
+  },
+  "pages": [
+    {
+      "name": "page.png",
+      "location": "b97d5b28-ab3e-4bd2-88ef-2bba9e758d6e",
+      "objects": [
+        {
+          "id": "instance_F5SZpG3zD5LbhgEAzi4wB",
+          "x": 0,
+          "y": 0,
+          "width": 1280,
+          "height": 720,
+          "text": "",
+          "opacity": "1",
+          "color": "rgb(0, 0, 0)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        {
+          "id": "instance_6ujQDGHpNHZcyjubXuzOk",
+          "x": 220,
+          "y": 160,
+          "width": 840,
+          "height": 310,
+          "text": "",
+          "opacity": "1",
+          "color": "rgb(0, 0, 0)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        {
+          "id": "title",
+          "x": 290,
+          "y": 230,
+          "width": 700,
+          "height": 170,
+          "text": "灯熄以后",
+          "opacity": "1",
+          "color": "rgb(0, 0, 0)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        {
+          "id": "instance_Sb7k7TIih1k727kpJxXf0",
+          "x": 290,
+          "y": 416,
+          "width": 700,
+          "height": 56,
+          "text": "点击标题，开始夜蛾观察",
+          "opacity": "1",
+          "color": "rgb(0, 0, 0)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        {
+          "id": "stamp",
+          "x": 992,
+          "y": 636,
+          "width": 240,
+          "height": 52,
+          "text": "城市自然馆  /  03",
+          "opacity": "1",
+          "color": "rgb(0, 0, 0)",
+          "background": "rgba(0, 0, 0, 0)"
+        }
+      ],
+      "collisions": []
+    }
+  ],
+  "errors": [],
+  "warnings": [],
+  "external": [],
+  "title": "自然馆",
+  "revision": 3,
+  "instances": [
+    {
+      "id": "b97d5b28-ab3e-4bd2-88ef-2bba9e758d6e",
+      "name": "第 1 页",
+      "definitionId": "guoling.container.slide",
+      "kind": "builtin"
+    },
+    {
+      "id": "title",
+      "name": "标题",
+      "frame": {
+        "width": 700,
+        "height": 170,
+        "transform": [
+          1,
+          0,
+          0,
+          1,
+          290,
+          230
+        ]
+      },
+      "definitionId": "guoling.text",
+      "kind": "builtin"
+    },
+    {
+      "id": "stamp",
+      "name": "馆签",
+      "frame": {
+        "width": 240,
+        "height": 52,
+        "transform": [
+          1,
+          0,
+          0,
+          1,
+          992,
+          636
+        ]
+      },
+      "definitionId": "guoling.text",
+      "kind": "builtin"
+    },
+    {
+      "id": "instance_Sb7k7TIih1k727kpJxXf0",
+      "name": "观蛾提示",
+      "frame": {
+        "width": 700,
+        "height": 56,
+        "transform": [
+          1,
+          0,
+          0,
+          1,
+          290,
+          416
+        ]
+      },
+      "frameLink": {
+        "anchorId": "title",
+        "relation": "below",
+        "gap": 16,
+        "align": "stretch"
+      },
+      "definitionId": "guoling.text",
+      "kind": "builtin"
+    },
+    {
+      "id": "instance_7PYqgsnKWlxAlXVQrnnI9",
+      "name": "白布观察任务",
+      "frame": {
+        "width": 700,
+        "height": 56,
+        "transform": [
+          1,
+          0,
+          0,
+          1,
+          290,
+          416
+        ]
+      },
+      "frameLink": {
+        "anchorId": "title",
+        "relation": "below",
+        "gap": 16,
+        "align": "stretch"
+      },
+      "definitionId": "guoling.text",
+      "kind": "builtin"
+    },
+    {
+      "id": "instance_F5SZpG3zD5LbhgEAzi4wB",
+      "name": "月下的双栉触角夜蛾",
+      "frame": {
+        "width": 1280,
+        "height": 720,
+        "transform": [
+          1,
+          0,
+          0,
+          1,
+          0,
+          0
+        ]
+      },
+      "definitionId": "guoling.web",
+      "kind": "builtin"
+    },
+    {
+      "id": "instance_6ujQDGHpNHZcyjubXuzOk",
+      "name": "独立衬底 · 双翅暗纹",
+      "frame": {
+        "width": 840,
+        "height": 310,
+        "transform": [
+          1,
+          0,
+          0,
+          1,
+          220,
+          160
+        ]
+      },
+      "frameLink": {
+        "anchorId": "title",
+        "relation": "behind",
+        "padding": 70
+      },
+      "definitionId": "guoling.web",
+      "kind": "builtin"
+    },
+    {
+      "id": "33df1d55-44b3-47a5-a38c-91510dad4c9f",
+      "name": "互动与动画",
+      "definitionId": "guoling.interactions",
+      "kind": "builtin"
+    }
+  ],
+  "bundle": "D:\\果铃工作台\\output\\q17\\runs\\bay\\first\\compiled-player.iife.js",
+  "html": {
+    "bytes": 1365086,
+    "diagnostics": [],
+    "offlinePrepared": true
+  },
+  "softwareRendering": true,
+  "browser": "159.0.8154.58",
+  "pptx": {
+    "status": "partial",
+    "slideCount": 1,
+    "diagnostics": [
+      {
+        "severity": "warning",
+        "code": "format-difference",
+        "surfaceId": "b97d5b28-ab3e-4bd2-88ef-2bba9e758d6e",
+        "instanceId": "instance_F5SZpG3zD5LbhgEAzi4wB",
+        "message": "PPTX 未表达这些外框 CSS：pointerEvents；专业数据与作者样式仍保存在工程中。"
+      },
+      {
+        "severity": "warning",
+        "code": "runtime-static-capture",
+        "surfaceId": "b97d5b28-ab3e-4bd2-88ef-2bba9e758d6e",
+        "instanceId": "instance_F5SZpG3zD5LbhgEAzi4wB",
+        "message": "已使用宿主提供的实际运行图面；PPTX 中为静态图片，源码和专业数据保留在工程中。"
+      },
+      {
+        "severity": "warning",
+        "code": "format-difference",
+        "surfaceId": "b97d5b28-ab3e-4bd2-88ef-2bba9e758d6e",
+        "instanceId": "instance_6ujQDGHpNHZcyjubXuzOk",
+        "message": "PPTX 未表达这些外框 CSS：pointerEvents；专业数据与作者样式仍保存在工程中。"
+      },
+      {
+        "severity": "warning",
+        "code": "runtime-static-capture",
+        "surfaceId": "b97d5b28-ab3e-4bd2-88ef-2bba9e758d6e",
+        "instanceId": "instance_6ujQDGHpNHZcyjubXuzOk",
+        "message": "已使用宿主提供的实际运行图面；PPTX 中为静态图片，源码和专业数据保留在工程中。"
+      },
+      {
+        "severity": "warning",
+        "code": "format-difference",
+        "surfaceId": "b97d5b28-ab3e-4bd2-88ef-2bba9e758d6e",
+        "instanceId": "title",
+        "message": "PPTX 未表达这些外框 CSS：background、WebkitTextFillColor、WebkitTextStroke、filter；专业数据与作者样式仍保存在工程中。"
+      },
+      {
+        "severity": "warning",
+        "code": "behavior-omitted",
+        "surfaceId": "b97d5b28-ab3e-4bd2-88ef-2bba9e758d6e",
+        "instanceId": "33df1d55-44b3-47a5-a38c-91510dad4c9f",
+        "message": "仅独立的对象点击跳转可映射为 PPTX 页内链接，其他行为和源码保留在工程中。"
+      }
+    ],
+    "slides": [
+      {
+        "page": 1,
+        "nativeText": [
+          "灯熄以后",
+          "点击标题，开始夜蛾观察",
+          "先关掉手电，再看白布上停了几只蛾。",
+          "城市自然馆  /  03"
+        ],
+        "nativeShapesWithoutText": 0,
+        "pictures": 2,
+        "links": 0
+      }
+    ]
+  },
+  "click": {
+    "id": "title",
+    "name": "标题",
+    "box": {
+      "x": 290,
+      "y": 230,
+      "width": 700,
+      "height": 170
+    },
+    "point": {
+      "x": 640,
+      "y": 315
+    },
+    "hit": {
+      "tag": "SPAN",
+      "id": "title"
+    },
+    "event": {
+      "trusted": true,
+      "x": 640,
+      "y": 315,
+      "path": [
+        "title"
+      ]
+    },
+    "appeared": [
+      "instance_7PYqgsnKWlxAlXVQrnnI9"
+    ],
+    "disappeared": [
+      "instance_Sb7k7TIih1k727kpJxXf0"
+    ],
+    "changedPixels": 9178
+  },
+  "after": {
+    "name": "after.png",
+    "location": "b97d5b28-ab3e-4bd2-88ef-2bba9e758d6e",
+    "objects": [
+      {
+        "id": "instance_F5SZpG3zD5LbhgEAzi4wB",
+        "x": 0,
+        "y": 0,
+        "width": 1280,
+        "height": 720,
+        "text": "",
+        "opacity": "1",
+        "color": "rgb(0, 0, 0)",
+        "background": "rgba(0, 0, 0, 0)"
+      },
+      {
+        "id": "instance_6ujQDGHpNHZcyjubXuzOk",
+        "x": 220,
+        "y": 160,
+        "width": 840,
+        "height": 310,
+        "text": "",
+        "opacity": "1",
+        "color": "rgb(0, 0, 0)",
+        "background": "rgba(0, 0, 0, 0)"
+      },
+      {
+        "id": "title",
+        "x": 290,
+        "y": 230,
+        "width": 700,
+        "height": 170,
+        "text": "灯熄以后",
+        "opacity": "1",
+        "color": "rgb(0, 0, 0)",
+        "background": "rgba(0, 0, 0, 0)"
+      },
+      {
+        "id": "instance_7PYqgsnKWlxAlXVQrnnI9",
+        "x": 290,
+        "y": 416,
+        "width": 700,
+        "height": 56,
+        "text": "先关掉手电，再看白布上停了几只蛾。",
+        "opacity": "1",
+        "color": "rgb(0, 0, 0)",
+        "background": "rgba(0, 0, 0, 0)"
+      },
+      {
+        "id": "stamp",
+        "x": 992,
+        "y": 636,
+        "width": 240,
+        "height": 52,
+        "text": "城市自然馆  /  03",
+        "opacity": "1",
+        "color": "rgb(0, 0, 0)",
+        "background": "rgba(0, 0, 0, 0)"
+      }
+    ],
+    "collisions": []
+  },
+  "ok": true,
+  "ms": 6891
+}

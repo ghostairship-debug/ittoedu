@@ -1,0 +1,69 @@
+{
+  "source": "docs/creative-production/quality/evidence/ppt/PS.pptx",
+  "application": {
+    "version": "16.0",
+    "slides": 4,
+    "style": "title left + 6 pt, italic",
+    "edit": "body 5 -> 99"
+  },
+  "linked": {
+    "points": [
+      5,
+      6,
+      7
+    ],
+    "title": "甲线共 18 分钟",
+    "x": 46.8,
+    "italic": false,
+    "body": "首次 5 分钟",
+    "notes": "甲线首末差 2 分钟"
+  },
+  "native": {
+    "points": [
+      5,
+      6,
+      7
+    ],
+    "title": "甲线共 18 分钟",
+    "x": 52.8,
+    "italic": true,
+    "body": "首次 99 分钟",
+    "notes": "甲线首末差 2 分钟"
+  },
+  "request": {
+    "format": "pptx",
+    "chartText": "linked",
+    "edits": [
+      {
+        "type": "chartValue",
+        "slide": 2,
+        "shapeId": "5",
+        "series": 0,
+        "point": 0,
+        "value": 8
+      }
+    ]
+  },
+  "receipt": {
+    "saved": true,
+    "diagnostics": [
+      {
+        "code": "chart-text-review",
+        "location": "slide 0/shape 4 body",
+        "message": "第 1 页 shape 4 body {{甲线（分钟）[1]}} 已被改写，当前图表值为 8，已保留原文，请复核。"
+      }
+    ]
+  },
+  "reopened": {
+    "points": [
+      8,
+      6,
+      7
+    ],
+    "title": "甲线共 21 分钟",
+    "x": 52.8,
+    "italic": true,
+    "body": "首次 99 分钟",
+    "notes": "甲线首末差 -1 分钟"
+  }
+}

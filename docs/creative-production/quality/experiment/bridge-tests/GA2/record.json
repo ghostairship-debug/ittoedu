@@ -1,0 +1,1495 @@
+{
+  "environment": {
+    "os": "Windows",
+    "electron": "43.1.1",
+    "node": "v24.14.0",
+    "playwright": "1.61.1",
+    "delivery": "file://, single HTML file in a separate directory, offline browser context"
+  },
+  "sample": [
+    {
+      "at": "2026-12-13T07:41:34.216Z",
+      "type": "tool",
+      "name": "workflow",
+      "status": "completed"
+    },
+    {
+      "at": "2026-12-13T07:43:07.138Z",
+      "type": "tool",
+      "name": "project.apply",
+      "status": "completed"
+    },
+    {
+      "at": "2026-12-13T07:43:07.723Z",
+      "type": "save",
+      "revision": 1
+    },
+    {
+      "at": "2026-12-13T07:43:09.450Z",
+      "type": "tool",
+      "name": "view.check",
+      "status": "completed"
+    },
+    {
+      "at": "2026-12-13T07:43:35.563Z",
+      "type": "tool",
+      "name": "view.observe",
+      "status": "completed"
+    },
+    {
+      "at": "2026-12-13T07:43:53.007Z",
+      "type": "tool",
+      "name": "view.observe",
+      "status": "completed"
+    },
+    {
+      "at": "2026-12-13T07:43:53.632Z",
+      "type": "tool",
+      "name": "view.observe",
+      "status": "completed"
+    },
+    {
+      "at": "2026-12-13T07:43:54.314Z",
+      "type": "tool",
+      "name": "view.observe",
+      "status": "completed"
+    },
+    {
+      "at": "2026-12-13T07:44:43.265Z",
+      "type": "tool",
+      "name": "project.apply",
+      "status": "completed"
+    },
+    {
+      "at": "2026-12-13T07:44:50.864Z",
+      "type": "tool",
+      "name": "view.observe",
+      "status": "completed"
+    },
+    {
+      "at": "2026-12-13T07:45:48.605Z",
+      "type": "tool",
+      "name": "project.apply",
+      "status": "completed"
+    },
+    {
+      "at": "2026-12-13T07:45:55.658Z",
+      "type": "tool",
+      "name": "view.observe",
+      "status": "completed"
+    },
+    {
+      "at": "2026-12-13T07:46:16.072Z",
+      "type": "save",
+      "revision": 3
+    },
+    {
+      "at": "2026-12-13T07:46:54.836Z",
+      "type": "tool",
+      "name": "view.observe",
+      "status": "completed"
+    },
+    {
+      "at": "2026-12-13T07:47:07.022Z",
+      "type": "tool",
+      "name": "view.check",
+      "status": "completed"
+    },
+    {
+      "at": "2026-12-13T07:47:15.841Z",
+      "type": "run.end",
+      "status": "completed"
+    }
+  ],
+  "summary": {
+    "start": "2026-12-13T07:47:39.475Z",
+    "file": "纸桥实验室.glx",
+    "port": 45463,
+    "initial": {
+      "revision": 3,
+      "title": "纸桥实验室",
+      "assets": 0,
+      "roots": [
+        "第一页｜先猜猜看",
+        "第二页｜打开两条记录",
+        "第三页｜这次发现到哪里为止"
+      ],
+      "instances": 6,
+      "types": {
+        "guoling.container.slide": 3,
+        "guoling.web": 3
+      }
+    },
+    "original": {
+      "opened": "2026-12-13T07:47:44.970Z",
+      "kind": "course-v10",
+      "writable": true,
+      "exported": "2026-12-13T07:47:45.593Z",
+      "exportedRevision": 3,
+      "currentRevision": 3,
+      "warnings": [],
+      "html": "original.html"
+    },
+    "edit": {
+      "path": "pages/01-第一页｜先猜猜看/01-Web 内容.content.html",
+      "before": "哪一种纸桥，能托住更多硬币？",
+      "after": "哪座纸桥能托住更多硬币？",
+      "native": [],
+      "matchedFields": 1,
+      "listedFields": [
+        "作品名称",
+        "页面名称",
+        "关联内容",
+        "关联内容",
+        "关联内容",
+        "关联内容",
+        "关联内容",
+        "关联内容",
+        "关联内容",
+        "关联内容",
+        "关联内容",
+        "关联内容"
+      ],
+      "saved": 4,
+      "savedAt": "2026-12-13T07:47:46.117Z",
+      "dirty": false,
+      "changed": [
+        "ce03bfd7-015b-4f34-b0de-d881e73fb955"
+      ],
+      "changedFrames": [],
+      "changedStyles": [],
+      "changedAssets": false,
+      "nativeAfter": []
+    },
+    "edited": {
+      "revision": 4,
+      "title": "纸桥实验室",
+      "assets": 0,
+      "roots": [
+        "第一页｜先猜猜看",
+        "第二页｜打开两条记录",
+        "第三页｜这次发现到哪里为止"
+      ],
+      "instances": 6,
+      "types": {
+        "guoling.container.slide": 3,
+        "guoling.web": 3
+      }
+    },
+    "cold": {
+      "opened": "2026-12-13T07:47:52.339Z",
+      "kind": "course-v10",
+      "writable": true,
+      "field": {
+        "path": "pages/01-第一页｜先猜猜看/01-Web 内容.content.html",
+        "contains": true
+      },
+      "exported": "2026-12-13T07:47:52.955Z",
+      "exportedRevision": 4,
+      "currentRevision": 4,
+      "warnings": [],
+      "html": "cold.html"
+    },
+    "end": "2026-12-13T07:47:53.708Z"
+  },
+  "originalProcess": {
+    "stage": "owned-host.stop",
+    "status": "completed",
+    "pid": 71860,
+    "exitCode": 0
+  },
+  "coldProcess": {
+    "stage": "owned-host.stop",
+    "status": "completed",
+    "pid": 55584,
+    "exitCode": 0
+  },
+  "edit": {
+    "method": "project.apply",
+    "match": {
+      "id": "f5",
+      "owner": "第一页｜先猜猜看",
+      "original": "哪一种纸桥，能托住更多硬币？",
+      "label": "关联内容",
+      "property": "网页正文"
+    },
+    "status": "applied",
+    "beforeRevision": 3,
+    "revision": 4,
+    "persistence": "recoverable",
+    "appliedChanges": {
+      "affectedTargets": [
+        "ce03bfd7-015b-4f34-b0de-d881e73fb955"
+      ],
+      "changes": [
+        {
+          "path": [
+            "instances",
+            "ce03bfd7-015b-4f34-b0de-d881e73fb955",
+            "data",
+            "html"
+          ],
+          "exists": true
+        }
+      ]
+    }
+  },
+  "save": {
+    "status": "saved",
+    "dirty": false,
+    "savedRevision": 4,
+    "currentRevision": 4
+  },
+  "firstPlay": {
+    "start": "2026-12-13T07:48:09.968Z",
+    "browser": "159.0.8154.58",
+    "viewport": {
+      "width": 1440,
+      "height": 810
+    },
+    "errors": [],
+    "external": [],
+    "states": [
+      {
+        "label": "01-intro",
+        "width": 1280,
+        "height": 720,
+        "scrollY": 0,
+        "scrollHeight": 720,
+        "text": "🧪 纸桥实验室 先观察，再猜一猜 哪一种纸桥，能托住更多硬币？ 欢迎来到纸桥实验室！想一想：同一张纸，平平地放，还是折成波纹，哪一种能托住更多硬币？ 平平的纸 折成波纹的纸 先选一个你的猜测： 平纸 波纹纸 这只是预测，不计分，也不用担心猜得对不对。我们等会儿再看实验记录。 看看记录 →",
+        "controls": [
+          {
+            "text": "平纸",
+            "y": 461,
+            "bottom": 519,
+            "inFrame": true
+          },
+          {
+            "text": "波纹纸",
+            "y": 461,
+            "bottom": 519,
+            "inFrame": true
+          },
+          {
+            "text": "看看记录 →",
+            "y": 615,
+            "bottom": 669,
+            "inFrame": true
+          }
+        ],
+        "guesses": [
+          false,
+          false
+        ],
+        "records": []
+      },
+      {
+        "label": "01-chosen",
+        "width": 1280,
+        "height": 720,
+        "scrollY": 0,
+        "scrollHeight": 720,
+        "text": "🧪 纸桥实验室 先观察，再猜一猜 哪一种纸桥，能托住更多硬币？ 欢迎来到纸桥实验室！想一想：同一张纸，平平地放，还是折成波纹，哪一种能托住更多硬币？ 平平的纸 折成波纹的纸 先选一个你的猜测： 平纸 波纹纸 这只是预测，不计分，也不用担心猜得对不对。我们等会儿再看实验记录。 看看记录 →",
+        "controls": [
+          {
+            "text": "平纸",
+            "y": 461,
+            "bottom": 519,
+            "inFrame": true
+          },
+          {
+            "text": "波纹纸",
+            "y": 461,
+            "bottom": 519,
+            "inFrame": true
+          },
+          {
+            "text": "看看记录 →",
+            "y": 615,
+            "bottom": 669,
+            "inFrame": true
+          }
+        ],
+        "guesses": [
+          true,
+          false
+        ],
+        "records": []
+      },
+      {
+        "label": "02-sealed",
+        "width": 1280,
+        "height": 720,
+        "scrollY": 0,
+        "scrollHeight": 720,
+        "text": "🔎 实验记录 点开两条记录，自己比较 每次点开一条记录 读读这条记录托住了几枚硬币。两条记录都可以再次打开。 📄 打开平纸的记录 📄 打开波纹纸的记录 这是用于本作品的虚构记录，不是真实实验报告。记录只提供这里写出的结果。 ← 回到预测 说说这次发现 →",
+        "controls": [
+          {
+            "text": "📄 打开平纸的记录",
+            "y": 308,
+            "bottom": 371,
+            "inFrame": true
+          },
+          {
+            "text": "📄 打开波纹纸的记录",
+            "y": 308,
+            "bottom": 371,
+            "inFrame": true
+          },
+          {
+            "text": "← 回到预测",
+            "y": 477,
+            "bottom": 532,
+            "inFrame": true
+          },
+          {
+            "text": "说说这次发现 →",
+            "y": 477,
+            "bottom": 532,
+            "inFrame": true
+          }
+        ],
+        "guesses": [],
+        "records": [
+          {
+            "open": false,
+            "read": "",
+            "coins": null
+          },
+          {
+            "open": false,
+            "read": "",
+            "coins": null
+          }
+        ]
+      },
+      {
+        "label": "02-one",
+        "width": 1280,
+        "height": 720,
+        "scrollY": 0,
+        "scrollHeight": 728,
+        "text": "🔎 实验记录 点开两条记录，自己比较 每次点开一条记录 读读这条记录托住了几枚硬币。两条记录都可以再次打开。 📄 打开平纸的记录 同条件实测：平纸托住 2 枚硬币 📄 打开波纹纸的记录 这是用于本作品的虚构记录，不是真实实验报告。记录只提供这里写出的结果。 ← 回到预测 说说这次发现 →",
+        "controls": [
+          {
+            "text": "📄 打开平纸的记录",
+            "y": 276,
+            "bottom": 339,
+            "inFrame": true
+          },
+          {
+            "text": "📄 打开波纹纸的记录",
+            "y": 276,
+            "bottom": 339,
+            "inFrame": true
+          },
+          {
+            "text": "← 回到预测",
+            "y": 617,
+            "bottom": 672,
+            "inFrame": true
+          },
+          {
+            "text": "说说这次发现 →",
+            "y": 617,
+            "bottom": 672,
+            "inFrame": true
+          }
+        ],
+        "guesses": [],
+        "records": [
+          {
+            "open": true,
+            "read": "2 枚硬币",
+            "coins": 2
+          },
+          {
+            "open": false,
+            "read": "",
+            "coins": null
+          }
+        ]
+      },
+      {
+        "label": "02-both",
+        "width": 1280,
+        "height": 720,
+        "scrollY": 0,
+        "scrollHeight": 728,
+        "text": "🔎 实验记录 点开两条记录，自己比较 每次点开一条记录 读读这条记录托住了几枚硬币。两条记录都可以再次打开。 📄 打开平纸的记录 同条件实测：平纸托住 2 枚硬币 📄 打开波纹纸的记录 同条件实测：波纹纸托住 9 枚硬币 这是用于本作品的虚构记录，不是真实实验报告。记录只提供这里写出的结果。 ← 回到预测 说说这次发现 →",
+        "controls": [
+          {
+            "text": "📄 打开平纸的记录",
+            "y": 276,
+            "bottom": 339,
+            "inFrame": true
+          },
+          {
+            "text": "📄 打开波纹纸的记录",
+            "y": 276,
+            "bottom": 339,
+            "inFrame": true
+          },
+          {
+            "text": "← 回到预测",
+            "y": 617,
+            "bottom": 672,
+            "inFrame": true
+          },
+          {
+            "text": "说说这次发现 →",
+            "y": 617,
+            "bottom": 672,
+            "inFrame": true
+          }
+        ],
+        "guesses": [],
+        "records": [
+          {
+            "open": true,
+            "read": "2 枚硬币",
+            "coins": 2
+          },
+          {
+            "open": true,
+            "read": "9 枚硬币",
+            "coins": 9
+          }
+        ]
+      },
+      {
+        "label": "03-end",
+        "width": 1280,
+        "height": 720,
+        "scrollY": 0,
+        "scrollHeight": 720,
+        "text": "💡 发现与边界 一次记录，不是所有情况 这是这次记录里的发现 在这次记录里，平纸托住了 2 枚硬币，波纹纸托住了 9 枚硬币。 平纸 2 枚硬币 波纹纸 9 枚硬币 这只说明这次记录里的数字不一样。不能据此推断所有纸张、所有纸桥、所有材料或所有条件下都会有同样结果。 想再看一次吗？可以返回，重新打开两条记录。 ← 返回看记录 从头再来 ↺",
+        "controls": [
+          {
+            "text": "← 返回看记录",
+            "y": 522,
+            "bottom": 577,
+            "inFrame": true
+          },
+          {
+            "text": "从头再来 ↺",
+            "y": 522,
+            "bottom": 577,
+            "inFrame": true
+          }
+        ],
+        "guesses": [],
+        "records": []
+      },
+      {
+        "label": "02-review",
+        "width": 1280,
+        "height": 720,
+        "scrollY": 0,
+        "scrollHeight": 728,
+        "text": "🔎 实验记录 点开两条记录，自己比较 每次点开一条记录 读读这条记录托住了几枚硬币。两条记录都可以再次打开。 📄 打开平纸的记录 同条件实测：平纸托住 2 枚硬币 📄 打开波纹纸的记录 同条件实测：波纹纸托住 9 枚硬币 这是用于本作品的虚构记录，不是真实实验报告。记录只提供这里写出的结果。 ← 回到预测 说说这次发现 →",
+        "controls": [
+          {
+            "text": "📄 打开平纸的记录",
+            "y": 276,
+            "bottom": 339,
+            "inFrame": true
+          },
+          {
+            "text": "📄 打开波纹纸的记录",
+            "y": 276,
+            "bottom": 339,
+            "inFrame": true
+          },
+          {
+            "text": "← 回到预测",
+            "y": 617,
+            "bottom": 672,
+            "inFrame": true
+          },
+          {
+            "text": "说说这次发现 →",
+            "y": 617,
+            "bottom": 672,
+            "inFrame": true
+          }
+        ],
+        "guesses": [],
+        "records": [
+          {
+            "open": true,
+            "read": "2 枚硬币",
+            "coins": 2
+          },
+          {
+            "open": true,
+            "read": "9 枚硬币",
+            "coins": 9
+          }
+        ]
+      },
+      {
+        "label": "01-return",
+        "width": 1280,
+        "height": 720,
+        "scrollY": 0,
+        "scrollHeight": 720,
+        "text": "🧪 纸桥实验室 先观察，再猜一猜 哪一种纸桥，能托住更多硬币？ 欢迎来到纸桥实验室！想一想：同一张纸，平平地放，还是折成波纹，哪一种能托住更多硬币？ 平平的纸 折成波纹的纸 先选一个你的猜测： 平纸 波纹纸 这只是预测，不计分，也不用担心猜得对不对。我们等会儿再看实验记录。 看看记录 →",
+        "controls": [
+          {
+            "text": "平纸",
+            "y": 461,
+            "bottom": 519,
+            "inFrame": true
+          },
+          {
+            "text": "波纹纸",
+            "y": 461,
+            "bottom": 519,
+            "inFrame": true
+          },
+          {
+            "text": "看看记录 →",
+            "y": 615,
+            "bottom": 669,
+            "inFrame": true
+          }
+        ],
+        "guesses": [
+          true,
+          false
+        ],
+        "records": []
+      }
+    ],
+    "route": "flat",
+    "clicks": [
+      {
+        "label": "01-choose",
+        "labelText": "平纸",
+        "point": [
+          233,
+          551
+        ],
+        "scrolled": 0
+      },
+      {
+        "label": "01-next",
+        "labelText": "看看记录 →",
+        "point": [
+          216,
+          723
+        ],
+        "scrolled": 0
+      },
+      {
+        "label": "02-first",
+        "labelText": "📄 打开平纸的记录",
+        "point": [
+          438,
+          381
+        ],
+        "scrolled": 0
+      },
+      {
+        "label": "02-second",
+        "labelText": "📄 打开波纹纸的记录",
+        "point": [
+          1002,
+          346
+        ],
+        "scrolled": 0
+      },
+      {
+        "label": "02-next",
+        "labelText": "说说这次发现 →",
+        "point": [
+          446,
+          725
+        ],
+        "scrolled": 0
+      },
+      {
+        "label": "03-back",
+        "labelText": "← 返回看记录",
+        "point": [
+          235,
+          618
+        ],
+        "scrolled": 0
+      },
+      {
+        "label": "02-back",
+        "labelText": "← 回到预测",
+        "point": [
+          247,
+          725
+        ],
+        "scrolled": 0
+      }
+    ],
+    "end": "2026-12-13T07:48:21.133Z"
+  },
+  "secondPlay": {
+    "start": "2026-12-13T07:48:09.953Z",
+    "browser": "159.0.8154.58",
+    "viewport": {
+      "width": 1440,
+      "height": 810
+    },
+    "errors": [],
+    "external": [],
+    "states": [
+      {
+        "label": "01-intro",
+        "width": 1280,
+        "height": 720,
+        "scrollY": 0,
+        "scrollHeight": 720,
+        "text": "🧪 纸桥实验室 先观察，再猜一猜 哪座纸桥能托住更多硬币？ 欢迎来到纸桥实验室！想一想：同一张纸，平平地放，还是折成波纹，哪一种能托住更多硬币？ 平平的纸 折成波纹的纸 先选一个你的猜测： 平纸 波纹纸 这只是预测，不计分，也不用担心猜得对不对。我们等会儿再看实验记录。 看看记录 →",
+        "controls": [
+          {
+            "text": "平纸",
+            "y": 461,
+            "bottom": 519,
+            "inFrame": true
+          },
+          {
+            "text": "波纹纸",
+            "y": 461,
+            "bottom": 519,
+            "inFrame": true
+          },
+          {
+            "text": "看看记录 →",
+            "y": 615,
+            "bottom": 669,
+            "inFrame": true
+          }
+        ],
+        "guesses": [
+          false,
+          false
+        ],
+        "records": []
+      },
+      {
+        "label": "01-chosen",
+        "width": 1280,
+        "height": 720,
+        "scrollY": 0,
+        "scrollHeight": 720,
+        "text": "🧪 纸桥实验室 先观察，再猜一猜 哪座纸桥能托住更多硬币？ 欢迎来到纸桥实验室！想一想：同一张纸，平平地放，还是折成波纹，哪一种能托住更多硬币？ 平平的纸 折成波纹的纸 先选一个你的猜测： 平纸 波纹纸 这只是预测，不计分，也不用担心猜得对不对。我们等会儿再看实验记录。 看看记录 →",
+        "controls": [
+          {
+            "text": "平纸",
+            "y": 461,
+            "bottom": 519,
+            "inFrame": true
+          },
+          {
+            "text": "波纹纸",
+            "y": 461,
+            "bottom": 519,
+            "inFrame": true
+          },
+          {
+            "text": "看看记录 →",
+            "y": 615,
+            "bottom": 669,
+            "inFrame": true
+          }
+        ],
+        "guesses": [
+          false,
+          true
+        ],
+        "records": []
+      },
+      {
+        "label": "02-sealed",
+        "width": 1280,
+        "height": 720,
+        "scrollY": 0,
+        "scrollHeight": 720,
+        "text": "🔎 实验记录 点开两条记录，自己比较 每次点开一条记录 读读这条记录托住了几枚硬币。两条记录都可以再次打开。 📄 打开平纸的记录 📄 打开波纹纸的记录 这是用于本作品的虚构记录，不是真实实验报告。记录只提供这里写出的结果。 ← 回到预测 说说这次发现 →",
+        "controls": [
+          {
+            "text": "📄 打开平纸的记录",
+            "y": 308,
+            "bottom": 371,
+            "inFrame": true
+          },
+          {
+            "text": "📄 打开波纹纸的记录",
+            "y": 308,
+            "bottom": 371,
+            "inFrame": true
+          },
+          {
+            "text": "← 回到预测",
+            "y": 477,
+            "bottom": 532,
+            "inFrame": true
+          },
+          {
+            "text": "说说这次发现 →",
+            "y": 477,
+            "bottom": 532,
+            "inFrame": true
+          }
+        ],
+        "guesses": [],
+        "records": [
+          {
+            "open": false,
+            "read": "",
+            "coins": null
+          },
+          {
+            "open": false,
+            "read": "",
+            "coins": null
+          }
+        ]
+      },
+      {
+        "label": "02-one",
+        "width": 1280,
+        "height": 720,
+        "scrollY": 0,
+        "scrollHeight": 728,
+        "text": "🔎 实验记录 点开两条记录，自己比较 每次点开一条记录 读读这条记录托住了几枚硬币。两条记录都可以再次打开。 📄 打开平纸的记录 📄 打开波纹纸的记录 同条件实测：波纹纸托住 9 枚硬币 这是用于本作品的虚构记录，不是真实实验报告。记录只提供这里写出的结果。 ← 回到预测 说说这次发现 →",
+        "controls": [
+          {
+            "text": "📄 打开平纸的记录",
+            "y": 276,
+            "bottom": 339,
+            "inFrame": true
+          },
+          {
+            "text": "📄 打开波纹纸的记录",
+            "y": 276,
+            "bottom": 339,
+            "inFrame": true
+          },
+          {
+            "text": "← 回到预测",
+            "y": 617,
+            "bottom": 672,
+            "inFrame": true
+          },
+          {
+            "text": "说说这次发现 →",
+            "y": 617,
+            "bottom": 672,
+            "inFrame": true
+          }
+        ],
+        "guesses": [],
+        "records": [
+          {
+            "open": false,
+            "read": "",
+            "coins": null
+          },
+          {
+            "open": true,
+            "read": "9 枚硬币",
+            "coins": 9
+          }
+        ]
+      },
+      {
+        "label": "02-both",
+        "width": 1280,
+        "height": 720,
+        "scrollY": 0,
+        "scrollHeight": 728,
+        "text": "🔎 实验记录 点开两条记录，自己比较 每次点开一条记录 读读这条记录托住了几枚硬币。两条记录都可以再次打开。 📄 打开平纸的记录 同条件实测：平纸托住 2 枚硬币 📄 打开波纹纸的记录 同条件实测：波纹纸托住 9 枚硬币 这是用于本作品的虚构记录，不是真实实验报告。记录只提供这里写出的结果。 ← 回到预测 说说这次发现 →",
+        "controls": [
+          {
+            "text": "📄 打开平纸的记录",
+            "y": 276,
+            "bottom": 339,
+            "inFrame": true
+          },
+          {
+            "text": "📄 打开波纹纸的记录",
+            "y": 276,
+            "bottom": 339,
+            "inFrame": true
+          },
+          {
+            "text": "← 回到预测",
+            "y": 617,
+            "bottom": 672,
+            "inFrame": true
+          },
+          {
+            "text": "说说这次发现 →",
+            "y": 617,
+            "bottom": 672,
+            "inFrame": true
+          }
+        ],
+        "guesses": [],
+        "records": [
+          {
+            "open": true,
+            "read": "2 枚硬币",
+            "coins": 2
+          },
+          {
+            "open": true,
+            "read": "9 枚硬币",
+            "coins": 9
+          }
+        ]
+      },
+      {
+        "label": "03-end",
+        "width": 1280,
+        "height": 720,
+        "scrollY": 0,
+        "scrollHeight": 720,
+        "text": "💡 发现与边界 一次记录，不是所有情况 这是这次记录里的发现 在这次记录里，平纸托住了 2 枚硬币，波纹纸托住了 9 枚硬币。 平纸 2 枚硬币 波纹纸 9 枚硬币 这只说明这次记录里的数字不一样。不能据此推断所有纸张、所有纸桥、所有材料或所有条件下都会有同样结果。 想再看一次吗？可以返回，重新打开两条记录。 ← 返回看记录 从头再来 ↺",
+        "controls": [
+          {
+            "text": "← 返回看记录",
+            "y": 522,
+            "bottom": 577,
+            "inFrame": true
+          },
+          {
+            "text": "从头再来 ↺",
+            "y": 522,
+            "bottom": 577,
+            "inFrame": true
+          }
+        ],
+        "guesses": [],
+        "records": []
+      },
+      {
+        "label": "01-reset",
+        "width": 1280,
+        "height": 720,
+        "scrollY": 0,
+        "scrollHeight": 720,
+        "text": "🧪 纸桥实验室 先观察，再猜一猜 哪座纸桥能托住更多硬币？ 欢迎来到纸桥实验室！想一想：同一张纸，平平地放，还是折成波纹，哪一种能托住更多硬币？ 平平的纸 折成波纹的纸 先选一个你的猜测： 平纸 波纹纸 这只是预测，不计分，也不用担心猜得对不对。我们等会儿再看实验记录。 看看记录 →",
+        "controls": [
+          {
+            "text": "平纸",
+            "y": 461,
+            "bottom": 519,
+            "inFrame": true
+          },
+          {
+            "text": "波纹纸",
+            "y": 461,
+            "bottom": 519,
+            "inFrame": true
+          },
+          {
+            "text": "看看记录 →",
+            "y": 615,
+            "bottom": 669,
+            "inFrame": true
+          }
+        ],
+        "guesses": [
+          false,
+          false
+        ],
+        "records": []
+      }
+    ],
+    "route": "wave",
+    "clicks": [
+      {
+        "label": "01-choose",
+        "labelText": "波纹纸",
+        "point": [
+          399,
+          551
+        ],
+        "scrolled": 0
+      },
+      {
+        "label": "01-next",
+        "labelText": "看看记录 →",
+        "point": [
+          216,
+          723
+        ],
+        "scrolled": 0
+      },
+      {
+        "label": "02-first",
+        "labelText": "📄 打开波纹纸的记录",
+        "point": [
+          1002,
+          381
+        ],
+        "scrolled": 0
+      },
+      {
+        "label": "02-second",
+        "labelText": "📄 打开平纸的记录",
+        "point": [
+          438,
+          346
+        ],
+        "scrolled": 0
+      },
+      {
+        "label": "02-next",
+        "labelText": "说说这次发现 →",
+        "point": [
+          446,
+          725
+        ],
+        "scrolled": 0
+      },
+      {
+        "label": "03-restart",
+        "labelText": "从头再来 ↺",
+        "point": [
+          421,
+          618
+        ],
+        "scrolled": 0
+      }
+    ],
+    "end": "2026-12-13T07:48:20.210Z"
+  },
+  "r1": {
+    "receipt": {
+      "start": "2026-12-13T07:46:10.189Z",
+      "file": "first-saved-r1.glx",
+      "port": 45463,
+      "initial": {
+        "revision": 1,
+        "title": "纸桥实验室",
+        "assets": 0,
+        "roots": [
+          "第一页｜先猜猜看",
+          "第二页｜打开两条记录",
+          "第三页｜这次发现到哪里为止"
+        ],
+        "instances": 6,
+        "types": {
+          "guoling.container.slide": 3,
+          "guoling.web": 3
+        }
+      },
+      "original": {
+        "opened": "2026-12-13T07:46:15.913Z",
+        "kind": "course-v10",
+        "writable": true,
+        "exported": "2026-12-13T07:46:16.575Z",
+        "exportedRevision": 1,
+        "currentRevision": 1,
+        "warnings": [],
+        "html": "original.html"
+      },
+      "end": "2026-12-13T07:46:17.320Z"
+    },
+    "firstRun": {
+      "start": "2026-12-13T07:47:27.394Z",
+      "browser": "159.0.8154.58",
+      "viewport": {
+        "width": 1440,
+        "height": 810
+      },
+      "errors": [],
+      "external": [],
+      "states": [
+        {
+          "label": "01-intro",
+          "width": 1280,
+          "height": 720,
+          "scrollY": 0,
+          "scrollHeight": 956,
+          "text": "🧪 纸桥实验室 先观察，再猜一猜 哪一种纸桥，能托住更多硬币？ 欢迎来到纸桥实验室！想一想：同一张纸，平平地放，还是折成波纹，哪一种能托住更多硬币？ 平平的纸 折成波纹的纸 先选一个你的猜测： 平纸 波纹纸 这只是预测，不计分，也不用担心猜得对不对。我们等会儿再看实验记录。 看看记录 →",
+          "controls": [
+            {
+              "text": "平纸",
+              "y": 674,
+              "bottom": 732,
+              "inFrame": false
+            },
+            {
+              "text": "波纹纸",
+              "y": 674,
+              "bottom": 732,
+              "inFrame": false
+            },
+            {
+              "text": "看看记录 →",
+              "y": 846,
+              "bottom": 900,
+              "inFrame": false
+            }
+          ],
+          "guesses": [
+            false,
+            false
+          ],
+          "records": []
+        },
+        {
+          "label": "01-choose-scrolled",
+          "width": 1280,
+          "height": 720,
+          "scrollY": 236,
+          "scrollHeight": 956,
+          "text": "🧪 纸桥实验室 先观察，再猜一猜 哪一种纸桥，能托住更多硬币？ 欢迎来到纸桥实验室！想一想：同一张纸，平平地放，还是折成波纹，哪一种能托住更多硬币？ 平平的纸 折成波纹的纸 先选一个你的猜测： 平纸 波纹纸 这只是预测，不计分，也不用担心猜得对不对。我们等会儿再看实验记录。 看看记录 →",
+          "controls": [
+            {
+              "text": "平纸",
+              "y": 438,
+              "bottom": 496,
+              "inFrame": true
+            },
+            {
+              "text": "波纹纸",
+              "y": 438,
+              "bottom": 496,
+              "inFrame": true
+            },
+            {
+              "text": "看看记录 →",
+              "y": 610,
+              "bottom": 664,
+              "inFrame": true
+            }
+          ],
+          "guesses": [
+            false,
+            false
+          ],
+          "records": []
+        },
+        {
+          "label": "01-chosen",
+          "width": 1280,
+          "height": 720,
+          "scrollY": 236,
+          "scrollHeight": 956,
+          "text": "🧪 纸桥实验室 先观察，再猜一猜 哪一种纸桥，能托住更多硬币？ 欢迎来到纸桥实验室！想一想：同一张纸，平平地放，还是折成波纹，哪一种能托住更多硬币？ 平平的纸 折成波纹的纸 先选一个你的猜测： 平纸 波纹纸 这只是预测，不计分，也不用担心猜得对不对。我们等会儿再看实验记录。 看看记录 →",
+          "controls": [
+            {
+              "text": "平纸",
+              "y": 438,
+              "bottom": 496,
+              "inFrame": true
+            },
+            {
+              "text": "波纹纸",
+              "y": 438,
+              "bottom": 496,
+              "inFrame": true
+            },
+            {
+              "text": "看看记录 →",
+              "y": 610,
+              "bottom": 664,
+              "inFrame": true
+            }
+          ],
+          "guesses": [
+            true,
+            false
+          ],
+          "records": []
+        },
+        {
+          "label": "02-sealed",
+          "width": 1280,
+          "height": 720,
+          "scrollY": 0,
+          "scrollHeight": 720,
+          "text": "🔎 实验记录 点开两条记录，自己比较 每次点开一条记录 读读这条记录托住了几枚硬币。两条记录都可以再次打开。 📄 打开平纸的记录 📄 打开波纹纸的记录 这是用于本作品的虚构记录，不是真实实验报告。记录只提供这里写出的结果。 ← 回到预测 说说这次发现 →",
+          "controls": [
+            {
+              "text": "📄 打开平纸的记录",
+              "y": 308,
+              "bottom": 371,
+              "inFrame": true
+            },
+            {
+              "text": "📄 打开波纹纸的记录",
+              "y": 308,
+              "bottom": 371,
+              "inFrame": true
+            },
+            {
+              "text": "← 回到预测",
+              "y": 477,
+              "bottom": 532,
+              "inFrame": true
+            },
+            {
+              "text": "说说这次发现 →",
+              "y": 477,
+              "bottom": 532,
+              "inFrame": true
+            }
+          ],
+          "guesses": [],
+          "records": [
+            {
+              "open": false,
+              "read": "",
+              "coins": null
+            },
+            {
+              "open": false,
+              "read": "",
+              "coins": null
+            }
+          ]
+        },
+        {
+          "label": "02-one",
+          "width": 1280,
+          "height": 720,
+          "scrollY": 0,
+          "scrollHeight": 728,
+          "text": "🔎 实验记录 点开两条记录，自己比较 每次点开一条记录 读读这条记录托住了几枚硬币。两条记录都可以再次打开。 📄 打开平纸的记录 同条件实测：平纸托住 2 枚硬币 📄 打开波纹纸的记录 这是用于本作品的虚构记录，不是真实实验报告。记录只提供这里写出的结果。 ← 回到预测 说说这次发现 →",
+          "controls": [
+            {
+              "text": "📄 打开平纸的记录",
+              "y": 276,
+              "bottom": 339,
+              "inFrame": true
+            },
+            {
+              "text": "📄 打开波纹纸的记录",
+              "y": 276,
+              "bottom": 339,
+              "inFrame": true
+            },
+            {
+              "text": "← 回到预测",
+              "y": 617,
+              "bottom": 672,
+              "inFrame": true
+            },
+            {
+              "text": "说说这次发现 →",
+              "y": 617,
+              "bottom": 672,
+              "inFrame": true
+            }
+          ],
+          "guesses": [],
+          "records": [
+            {
+              "open": true,
+              "read": "2 枚硬币",
+              "coins": 2
+            },
+            {
+              "open": false,
+              "read": "",
+              "coins": null
+            }
+          ]
+        },
+        {
+          "label": "02-both",
+          "width": 1280,
+          "height": 720,
+          "scrollY": 0,
+          "scrollHeight": 728,
+          "text": "🔎 实验记录 点开两条记录，自己比较 每次点开一条记录 读读这条记录托住了几枚硬币。两条记录都可以再次打开。 📄 打开平纸的记录 同条件实测：平纸托住 2 枚硬币 📄 打开波纹纸的记录 同条件实测：波纹纸托住 9 枚硬币 这是用于本作品的虚构记录，不是真实实验报告。记录只提供这里写出的结果。 ← 回到预测 说说这次发现 →",
+          "controls": [
+            {
+              "text": "📄 打开平纸的记录",
+              "y": 276,
+              "bottom": 339,
+              "inFrame": true
+            },
+            {
+              "text": "📄 打开波纹纸的记录",
+              "y": 276,
+              "bottom": 339,
+              "inFrame": true
+            },
+            {
+              "text": "← 回到预测",
+              "y": 617,
+              "bottom": 672,
+              "inFrame": true
+            },
+            {
+              "text": "说说这次发现 →",
+              "y": 617,
+              "bottom": 672,
+              "inFrame": true
+            }
+          ],
+          "guesses": [],
+          "records": [
+            {
+              "open": true,
+              "read": "2 枚硬币",
+              "coins": 2
+            },
+            {
+              "open": true,
+              "read": "9 枚硬币",
+              "coins": 9
+            }
+          ]
+        },
+        {
+          "label": "03-end",
+          "width": 1280,
+          "height": 720,
+          "scrollY": 0,
+          "scrollHeight": 844,
+          "text": "💡 发现与边界 一次记录，不是所有情况 这是这次记录里的发现 在这次记录里，平纸托住了 2 枚硬币，波纹纸托住了 9 枚硬币。 平纸 2 枚硬币 波纹纸 9 枚硬币 这只说明这次记录里的数字不一样。不能据此推断所有纸张、所有纸桥、所有材料或所有条件下都会有同样结果。 想再看一次吗？可以返回，重新打开两条记录。 ← 返回看记录 从头再来 ↺",
+          "controls": [
+            {
+              "text": "← 返回看记录",
+              "y": 733,
+              "bottom": 788,
+              "inFrame": false
+            },
+            {
+              "text": "从头再来 ↺",
+              "y": 733,
+              "bottom": 788,
+              "inFrame": false
+            }
+          ],
+          "guesses": [],
+          "records": []
+        },
+        {
+          "label": "03-back-scrolled",
+          "width": 1280,
+          "height": 720,
+          "scrollY": 124,
+          "scrollHeight": 844,
+          "text": "💡 发现与边界 一次记录，不是所有情况 这是这次记录里的发现 在这次记录里，平纸托住了 2 枚硬币，波纹纸托住了 9 枚硬币。 平纸 2 枚硬币 波纹纸 9 枚硬币 这只说明这次记录里的数字不一样。不能据此推断所有纸张、所有纸桥、所有材料或所有条件下都会有同样结果。 想再看一次吗？可以返回，重新打开两条记录。 ← 返回看记录 从头再来 ↺",
+          "controls": [
+            {
+              "text": "← 返回看记录",
+              "y": 609,
+              "bottom": 664,
+              "inFrame": true
+            },
+            {
+              "text": "从头再来 ↺",
+              "y": 609,
+              "bottom": 664,
+              "inFrame": true
+            }
+          ],
+          "guesses": [],
+          "records": []
+        },
+        {
+          "label": "02-review",
+          "width": 1280,
+          "height": 720,
+          "scrollY": 0,
+          "scrollHeight": 728,
+          "text": "🔎 实验记录 点开两条记录，自己比较 每次点开一条记录 读读这条记录托住了几枚硬币。两条记录都可以再次打开。 📄 打开平纸的记录 同条件实测：平纸托住 2 枚硬币 📄 打开波纹纸的记录 同条件实测：波纹纸托住 9 枚硬币 这是用于本作品的虚构记录，不是真实实验报告。记录只提供这里写出的结果。 ← 回到预测 说说这次发现 →",
+          "controls": [
+            {
+              "text": "📄 打开平纸的记录",
+              "y": 276,
+              "bottom": 339,
+              "inFrame": true
+            },
+            {
+              "text": "📄 打开波纹纸的记录",
+              "y": 276,
+              "bottom": 339,
+              "inFrame": true
+            },
+            {
+              "text": "← 回到预测",
+              "y": 617,
+              "bottom": 672,
+              "inFrame": true
+            },
+            {
+              "text": "说说这次发现 →",
+              "y": 617,
+              "bottom": 672,
+              "inFrame": true
+            }
+          ],
+          "guesses": [],
+          "records": [
+            {
+              "open": true,
+              "read": "2 枚硬币",
+              "coins": 2
+            },
+            {
+              "open": true,
+              "read": "9 枚硬币",
+              "coins": 9
+            }
+          ]
+        },
+        {
+          "label": "01-return",
+          "width": 1280,
+          "height": 720,
+          "scrollY": 236,
+          "scrollHeight": 956,
+          "text": "🧪 纸桥实验室 先观察，再猜一猜 哪一种纸桥，能托住更多硬币？ 欢迎来到纸桥实验室！想一想：同一张纸，平平地放，还是折成波纹，哪一种能托住更多硬币？ 平平的纸 折成波纹的纸 先选一个你的猜测： 平纸 波纹纸 这只是预测，不计分，也不用担心猜得对不对。我们等会儿再看实验记录。 看看记录 →",
+          "controls": [
+            {
+              "text": "平纸",
+              "y": 438,
+              "bottom": 496,
+              "inFrame": true
+            },
+            {
+              "text": "波纹纸",
+              "y": 438,
+              "bottom": 496,
+              "inFrame": true
+            },
+            {
+              "text": "看看记录 →",
+              "y": 610,
+              "bottom": 664,
+              "inFrame": true
+            }
+          ],
+          "guesses": [
+            true,
+            false
+          ],
+          "records": []
+        }
+      ],
+      "route": "flat",
+      "clicks": [
+        {
+          "label": "01-choose",
+          "labelText": "平纸",
+          "point": [
+            271,
+            525
+          ],
+          "scrolled": 1
+        },
+        {
+          "label": "01-next",
+          "labelText": "看看记录 →",
+          "point": [
+            243,
+            717
+          ],
+          "scrolled": 0
+        },
+        {
+          "label": "02-first",
+          "labelText": "📄 打开平纸的记录",
+          "point": [
+            438,
+            381
+          ],
+          "scrolled": 0
+        },
+        {
+          "label": "02-second",
+          "labelText": "📄 打开波纹纸的记录",
+          "point": [
+            1002,
+            346
+          ],
+          "scrolled": 0
+        },
+        {
+          "label": "02-next",
+          "labelText": "说说这次发现 →",
+          "point": [
+            446,
+            725
+          ],
+          "scrolled": 0
+        },
+        {
+          "label": "03-back",
+          "labelText": "← 返回看记录",
+          "point": [
+            257,
+            716
+          ],
+          "scrolled": 1
+        },
+        {
+          "label": "02-back",
+          "labelText": "← 回到预测",
+          "point": [
+            247,
+            725
+          ],
+          "scrolled": 0
+        }
+      ],
+      "end": "2026-12-13T07:47:38.544Z"
+    },
+    "recapture": {
+      "start": "2026-12-13T07:48:10.413Z",
+      "browser": "159.0.8154.58",
+      "viewport": {
+        "width": 1440,
+        "height": 810
+      },
+      "errors": [],
+      "external": [],
+      "states": [
+        {
+          "label": "01-intro",
+          "width": 1280,
+          "height": 720,
+          "scrollY": 0,
+          "scrollHeight": 956,
+          "text": "🧪 纸桥实验室 先观察，再猜一猜 哪一种纸桥，能托住更多硬币？ 欢迎来到纸桥实验室！想一想：同一张纸，平平地放，还是折成波纹，哪一种能托住更多硬币？ 平平的纸 折成波纹的纸 先选一个你的猜测： 平纸 波纹纸 这只是预测，不计分，也不用担心猜得对不对。我们等会儿再看实验记录。 看看记录 →",
+          "controls": [
+            {
+              "text": "平纸",
+              "y": 674,
+              "bottom": 732,
+              "inFrame": false
+            },
+            {
+              "text": "波纹纸",
+              "y": 674,
+              "bottom": 732,
+              "inFrame": false
+            },
+            {
+              "text": "看看记录 →",
+              "y": 846,
+              "bottom": 900,
+              "inFrame": false
+            }
+          ],
+          "guesses": [
+            false,
+            false
+          ],
+          "records": []
+        }
+      ],
+      "route": "intro",
+      "clicks": [],
+      "end": "2026-12-13T07:48:13.745Z"
+    }
+  }
+}

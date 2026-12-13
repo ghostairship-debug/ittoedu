@@ -178,7 +178,8 @@ export function assemblyContentDraft(assembly: HtmlAssembly, resourceBindings: R
     const ownsSubtree = !object.children.length && !object.decorations.some(decoration => decoration.interleaves)
     const needsSourceScope = object.kind !== 'group' || object.sourceRegions.some(region => region.reason === 'not-laid-out')
     const localProgram = object === assembly.root && object.kind === 'program' && object.sourcePath.length > 0
-    const staticText = options.page && object.kind === 'text' && object.style['animation-name'] === 'none'
+    const staticSlide = options.page && object.style['animation-name'] === 'none'
+    const staticText = staticSlide && object.kind === 'text'
     const singleLabel = staticText && originalContent?.kind === 'element'
       && ['block', 'inline', 'inline-block'].includes(object.style.display ?? '')
       && !['a', 'label', 'summary'].includes(originalContent.tagName)
@@ -187,9 +188,10 @@ export function assemblyContentDraft(assembly: HtmlAssembly, resourceBindings: R
     const sourceScope = localProgram
       ? retainedMeasurementScopeHtml(assembly.source, object.sourcePath, { programOrigin: { x: object.frame.transform[4], y: object.frame.transform[5], viewport: assembly.viewport } })
       : !object.retainedSource && ownsSubtree && needsSourceScope && object.sourceStyle !== undefined && object.sourcePath.length
-      ? retainedMeasurementScopeHtml(assembly.source, object.sourcePath,
-        staticText && (object.style.display === 'block' || singleLabel)
-          ? { measuredBlockFontSize: object.style['font-size'], singleLabel } : undefined) : undefined
+      ? retainedMeasurementScopeHtml(assembly.source, object.sourcePath, {
+        measuredBlock: staticSlide && object.style.display === 'block',
+        measuredBlockFontSize: staticText ? object.style['font-size'] : undefined, singleLabel,
+      }) : undefined
     let html = object.retainedSource?.html ?? sourceScope ?? object.program?.html ?? (content ? contentHtml(content, serialization) : '')
     const retained = sourceScope ? '' : backgroundDecorationHtml(object, serialization) + object.sourceRegions.map(region => region.html).join('')
     if (retained) {

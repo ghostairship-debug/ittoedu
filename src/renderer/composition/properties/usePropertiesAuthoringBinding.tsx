@@ -16,6 +16,7 @@ import type { AssetMeta } from '../../../shared/contracts/media-v1'
 import { useEditorStore } from '../../store/editorStore'
 import { projectWithSlideContentDraft } from '../../store/slices/slideAuthoringSlice'
 import { selectPropertiesAuthoringReadModel } from './PropertiesAuthoringReadModel'
+import { componentInstanceDisplayName } from '../../ui/properties/componentDefinitionPresentation'
 import { componentPropertiesEdits, propertiesEffectiveBackground, propertiesFeedbackTargets, propertiesText } from '../../ui/properties/componentProperties'
 import type { PropertiesContext } from '../../ui/properties/PropertiesContext'
 import type { SlideNativeTextCommands, PropertiesPatch, SlideNativePropertiesContext } from '../../ui/properties/SlideNativePropertiesPanel'
@@ -407,8 +408,21 @@ export function usePropertiesAuthoringBinding({ onReplaceImage }: { readonly onR
     }
     catch (error) { if (isCourseComponentInputFailure(error)) throw error; return error instanceof Error ? error.message : String(error) }
   }, report) : null
+  // A state-specific frame suppresses the link in the editing projection only.
+  const frameLink = selected && (read.baseProject?.instances[selected.id]?.frameLink ?? selected.frameLink)
+  const anchor = frameLink && read.project?.instances[frameLink.anchorId]
+  const statePlacement = read.activeStateId && !read.selectedIsGlobal
   const selectedContext: SlideNativePropertiesContext | null = node && selected ? {
     kind: 'slide-native', draftBindingKey: key, view: node, target: { layerItemId: selected.id },
+    frameLink: frameLink ? {
+      anchorName: anchor ? componentInstanceDisplayName(anchor, read.project?.definitions[anchor.definitionId]) : '已移除的对象',
+      relation: frameLink.relation,
+      overridden: Boolean(statePlacement && !selected.frameLink),
+      detach: statePlacement ? undefined : () => run(() => {
+        const target = liveTarget()
+        submit([{ type: 'instance.patch', instanceId: selected.id, patch: { frameLink: null } }], target)
+      }),
+    } : undefined,
     disabledReason: read.error, contentEditingEnabled: true, spatialMode: read.surface?.kind === 'spatial',
     frameEditingEnabled: Boolean(selected.frame), flowOrSpatial: read.surface?.kind !== 'slide', editingScopeGlobal: read.selectedIsGlobal,
     notices: { surfaceBaseEditing: false, sceneOwner: Boolean(read.surface) && !read.selectedIsGlobal,

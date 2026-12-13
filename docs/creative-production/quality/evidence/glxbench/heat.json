@@ -1,0 +1,249 @@
+{
+  "environment": {
+    "os": "Windows",
+    "electron": "43.1.1",
+    "node": "v24.14.0",
+    "playwright": "1.61.1",
+    "delivery": "file://, single HTML file in a separate directory, offline browser context"
+  },
+  "check": {
+    "start": "2026-12-13T07:37:18.140Z",
+    "file": "热浪中的一间房·精修版.glx",
+    "port": 45462,
+    "initial": {
+      "revision": 10,
+      "title": "热浪中的一间房",
+      "assets": 0,
+      "roots": [
+        "热浪中的一间房"
+      ],
+      "instances": 11,
+      "types": {
+        "builtin:guoling.container.flow": 1,
+        "guoling.document-block": 4,
+        "guoling.text": 5,
+        "guoling.html-program": 1
+      }
+    },
+    "original": {
+      "opened": "2026-12-13T07:37:43.897Z",
+      "kind": "course-v10",
+      "writable": true,
+      "exported": "2026-12-13T07:37:45.697Z",
+      "exportedRevision": 10,
+      "currentRevision": 10,
+      "warnings": [],
+      "html": "original.html"
+    },
+    "edit": {
+      "field": {
+        "id": "f4",
+        "owner": "热浪中的一间房",
+        "original": "中午，两间房都是 28 °C。下午什么时候差得最多？",
+        "label": "文字"
+      },
+      "after": "中午，两间房都是 28 °C。哪个时段温差最大？",
+      "native": [
+        "32b5306b-fdb4-4a3a-bb36-9dec232ac5e5"
+      ],
+      "saved": 11,
+      "savedAt": "2026-12-13T07:37:46.170Z",
+      "dirty": false,
+      "changed": [
+        "32b5306b-fdb4-4a3a-bb36-9dec232ac5e5"
+      ],
+      "changedFrames": [],
+      "changedStyles": [],
+      "changedAssets": false,
+      "nativeAfter": [
+        "32b5306b-fdb4-4a3a-bb36-9dec232ac5e5"
+      ]
+    },
+    "edited": {
+      "revision": 11,
+      "title": "热浪中的一间房",
+      "assets": 0,
+      "roots": [
+        "热浪中的一间房"
+      ],
+      "instances": 11,
+      "types": {
+        "builtin:guoling.container.flow": 1,
+        "guoling.document-block": 4,
+        "guoling.text": 5,
+        "guoling.html-program": 1
+      }
+    },
+    "cold": {
+      "opened": "2026-12-13T07:37:52.439Z",
+      "kind": "course-v10",
+      "writable": true,
+      "field": {
+        "id": "f4",
+        "owner": "热浪中的一间房",
+        "original": "中午，两间房都是 28 °C。哪个时段温差最大？",
+        "label": "文字"
+      },
+      "exported": "2026-12-13T07:37:53.466Z",
+      "exportedRevision": 11,
+      "currentRevision": 11,
+      "warnings": [],
+      "html": "cold.html"
+    },
+    "end": "2026-12-13T07:37:54.158Z"
+  },
+  "process1": {
+    "stage": "owned-host.stop",
+    "status": "completed",
+    "pid": 48296,
+    "exitCode": 0
+  },
+  "process2": {
+    "stage": "owned-host.stop",
+    "status": "completed",
+    "pid": 75140,
+    "exitCode": 0
+  },
+  "operation": {
+    "status": "applied",
+    "beforeRevision": 10,
+    "revision": 11,
+    "persistence": "recoverable",
+    "appliedChanges": {
+      "affectedTargets": [
+        "32b5306b-fdb4-4a3a-bb36-9dec232ac5e5"
+      ],
+      "changes": [
+        {
+          "path": [
+            "instances",
+            "32b5306b-fdb4-4a3a-bb36-9dec232ac5e5",
+            "data",
+            "content"
+          ],
+          "exists": true
+        }
+      ]
+    },
+    "elapsedMs": 69
+  },
+  "save": {
+    "status": "saved",
+    "currentRevision": 11,
+    "savedRevision": 11,
+    "dirty": false,
+    "warnings": [],
+    "elapsedMs": 375
+  },
+  "firstExport": {
+    "status": "written",
+    "currentRevision": 10,
+    "exportedRevision": 10,
+    "format": "html-offline",
+    "warnings": [],
+    "elapsedMs": 1799
+  },
+  "lastExport": {
+    "status": "written",
+    "currentRevision": 11,
+    "exportedRevision": 11,
+    "format": "html-offline",
+    "warnings": [],
+    "elapsedMs": 977
+  },
+  "before": {
+    "start": "2026-12-13T07:38:48.161Z",
+    "browser": "159.0.8154.58",
+    "viewport": {
+      "width": 1440,
+      "height": 810
+    },
+    "errors": [],
+    "external": [],
+    "states": [
+      {
+        "label": "01",
+        "step": ""
+      }
+    ],
+    "end": "2026-12-13T07:38:49.914Z"
+  },
+  "play": {
+    "start": "2026-12-13T07:39:21.891Z",
+    "browser": "159.0.8154.58",
+    "viewport": {
+      "width": 1440,
+      "height": 810
+    },
+    "errors": [],
+    "external": [],
+    "states": [
+      {
+        "label": "01-edited",
+        "time": "14:00",
+        "readings": [
+          "33.0",
+          "30.0",
+          "3.0"
+        ],
+        "gapPx": 50.00199890136719,
+        "aria": "14:00，A 房 33.0°C，B 房 30.0°C"
+      },
+      {
+        "label": "02-1530",
+        "time": "15:30",
+        "readings": [
+          "35.5",
+          "31.5",
+          "4.0"
+        ],
+        "gapPx": 66.66934204101562,
+        "aria": "15:30，A 房 35.5°C，B 房 31.5°C"
+      },
+      {
+        "label": "03-1600",
+        "time": "16:00",
+        "readings": [
+          "36.0",
+          "32.0",
+          "4.0"
+        ],
+        "gapPx": 66.66935729980469,
+        "aria": "16:00，A 房 36.0°C，B 房 32.0°C"
+      },
+      {
+        "label": "04-1630",
+        "time": "16:30",
+        "readings": [
+          "35.5",
+          "32.0",
+          "3.5"
+        ],
+        "gapPx": 58.33567810058594,
+        "aria": "16:30，A 房 35.5°C，B 房 32.0°C"
+      },
+      {
+        "label": "05-body"
+      }
+    ],
+    "end": "2026-12-13T07:39:26.617Z"
+  },
+  "mousePath": [
+    [
+      539,
+      400
+    ],
+    [
+      675,
+      370
+    ],
+    [
+      720,
+      354
+    ],
+    [
+      766,
+      357
+    ]
+  ]
+}

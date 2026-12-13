@@ -11,6 +11,14 @@ import { feedbackDataSchema, visibilityDataSchema } from '../../../components/in
 type SourceResources = { assetIds: string[]; dynamic: boolean }
 type ResourceSyntax = { names: string[]; dynamic: boolean }
 
+/** Only a copied anchor can own the new link. The detached clone already has its last resolved frame. */
+export function rebindCopiedFrameLink(copy: ComponentInstance, ids: ReadonlyMap<string, string>): void {
+  if (!copy.frameLink) return
+  const anchorId = ids.get(copy.frameLink.anchorId)
+  if (anchorId === undefined) delete copy.frameLink
+  else copy.frameLink.anchorId = anchorId
+}
+
 /** Resource names are syntax facts; each source owner resolves its own bindings. */
 function sourceResourceSyntax(ast: SourceSyntaxNode | undefined): ResourceSyntax {
   const names = new Set<string>()

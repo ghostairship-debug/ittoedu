@@ -76,7 +76,7 @@ export interface ToolDefinition {
   manual: { label: string; group: 'read' | 'edit'; targetKinds: readonly ToolTarget['kind'][] }
 }
 /** Non-blocking feedback about the committed result; it never changes the receipt status. */
-export interface ToolAdvisory { step: number; code: 'native-text-shrink' | 'native-text-transparent-background' | 'native-text-low-contrast' | 'html-import-warning' | 'authoring-preserved' | 'insertion-overlap'; message: string; inputField?: string }
+export interface ToolAdvisory { step: number; code: 'native-text-shrink' | 'native-text-transparent-background' | 'native-text-low-contrast' | 'html-import-warning' | 'authoring-preserved' | 'insertion-overlap' | 'frame-geometry'; message: string; inputField?: string }
 /** Host-owned image references; transports prepare these through the resource owner. */
 export interface ToolResultImage {
   kind: 'image'

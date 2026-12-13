@@ -1,0 +1,25 @@
+{
+  "before": {
+    "values": {
+      "B2": 15,
+      "E5": -3,
+      "C14": 3,
+      "C15": 2,
+      "C16": 0,
+      "C17": "未攒够"
+    },
+    "barE5": "linear-gradient(90deg, transparent 74.7%, #486676 74.7%, #486676 75.3%, transparent 75.3%), linear-gradient(90deg, transparent 60%, #FFAB93 60%, #FFAB93 75%, transparent 75%)"
+  },
+  "after": {
+    "values": {
+      "B2": 10,
+      "E5": 2,
+      "C14": 6,
+      "C15": 3,
+      "C16": 1,
+      "C17": "12月6日"
+    },
+    "barE5": "linear-gradient(90deg, transparent 49.7%, #486676 49.7%, #486676 50.3%, transparent 50.3%), linear-gradient(90deg, transparent 50%, #70CCBE 50%, #70CCBE 60%, transparent 60%)"
+  },
+  "status": "complete"
+}

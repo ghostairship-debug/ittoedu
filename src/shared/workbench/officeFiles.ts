@@ -1,3 +1,6 @@
+import { docxCreate } from './docxCreation'
+import { xlsxCreate, cellValue } from './xlsxCreation'
+import { chartText, pptxCreate, pptxToolCreate } from './pptxCreation'
 import { z } from 'zod'
 import { docxParagraphStyleSchema, docxTextStyleSchema } from './docxFormatting'
 import { docxAdvancedEditSchema, docxImageSourceEditSchema, officeImageSource } from './docxAdvancedEditing'
@@ -15,19 +18,10 @@ export type { DocxTableColumnSizing } from './docxAdvancedEditing'
 export const officeFormatSchema = z.enum(['docx', 'xlsx', 'pptx'])
 export type OfficeFormat = z.infer<typeof officeFormatSchema>
 
-const textRun = z.object({ text: z.string(), bold: z.boolean().optional(), italic: z.boolean().optional(), color: z.string().optional() })
-const paragraph = z.object({
-  type: z.literal('paragraph'), text: z.string().optional(), runs: z.array(textRun).optional(),
-  heading: z.enum(['title', 'heading1', 'heading2', 'heading3']).optional(),
-})
-const docxCreate = z.object({
-  format: z.literal('docx'), operation: z.literal('create'), title: z.string().optional(),
-  blocks: z.array(z.union([paragraph, z.object({ type: z.literal('table'), rows: z.array(z.array(z.string())).min(1) })])).min(1),
-})
 const docxTextPosition = z.object({ paragraph: z.number().int().nonnegative(), offset: z.number().int().nonnegative() })
 export type DocxBodyBlock =
   | { type: 'paragraph'; index: number }
-  | { type: 'table'; index: number; rows: number[][][]; paragraphs: number[]; simple: boolean; cellProperties?: DocxTableCellProperties[][]; columnSizing?: DocxTableColumnSizing }
+  | { type: 'table'; index: number; rows: number[][][]; paragraphs: number[]; simple: boolean; cellProperties?: DocxTableCellProperties[][]; columnSizing?: DocxTableColumnSizing; minRowHeightsMm?: (number | null)[] }
   | { type: 'container'; paragraphs: number[]; notice: string }
 const docxEdit = z.object({
   format: z.literal('docx'), operation: z.literal('edit'), edits: z.array(z.union([
@@ -45,13 +39,6 @@ const docxEdit = z.object({
     z.object({ type: z.literal('replaceText'), oldText: z.string().min(1), text: z.string() }),
     docxAdvancedEditSchema,
   ])).min(1),
-})
-const scalar = z.union([z.string(), z.number().finite(), z.boolean(), z.null()])
-const cellValue = z.union([scalar, z.object({ formula: z.string().min(1) })])
-  .describe('公式用对象 {formula:"A1*B1"}。字符串始终按文本写入，包括以 = 开头的字符串。')
-const xlsxCreate = z.object({
-  format: z.literal('xlsx'), operation: z.literal('create'),
-  sheets: z.array(z.object({ name: z.string().min(1), rows: z.array(z.array(cellValue)), columnWidths: z.array(z.number().positive()).optional(), header: z.boolean().optional() })).min(1),
 })
 const xlsxEdit = z.object({
   format: z.literal('xlsx'), operation: z.literal('edit'),
@@ -97,10 +84,6 @@ const xlsxEdit = z.object({
   ])).min(1).refine(edits => edits.length === 1 || !edits.some(edit => 'type' in edit && edit.type === 'rangeTransfer'),
     '区域复制或剪切必须单独提交，请先完成其他修改再重新复制。'),
 })
-const pptxCreate = z.object({
-  format: z.literal('pptx'), operation: z.literal('create'), title: z.string().optional(),
-  slides: z.array(z.object({ title: z.string(), body: z.array(z.string()).optional(), notes: z.string().optional() })).min(1),
-})
 const pptxObjectTarget = z.object({
     slide: z.number().int().nonnegative(),
     shape: z.string().optional().describe('兼容按唯一名称定位；重名时请使用 inspect 返回的 shapeId'),
@@ -122,6 +105,8 @@ function pptxEditSchemas<P extends z.ZodString | z.ZodOptional<z.ZodString>, V e
     // The original text request remains wire compatible. All new operations use the same owner.
     pptxObjectTarget.extend({ type: z.literal('text').optional(), text: z.string(), paragraph: z.number().int().nonnegative().optional() }),
     pptxModernTarget.extend({ type: z.literal('runText'), paragraph: z.number().int().nonnegative(), run: z.number().int().nonnegative(), text: z.string() }),
+    pptxModernTarget.extend({ type: z.literal('replacePhrase'), from: z.string().min(1), to: z.string(),
+      paragraph: z.number().int().nonnegative().optional() }).describe('只替换目标内唯一的原文，可跨文字 run，保持换行结构和其他格式。'),
     pptxModernTarget.extend({
       type: z.literal('transform'),
       x: z.number().finite().optional().describe('对象父坐标中的横向位置，单位磅；沿用inspect的frame单位'), y: z.number().finite().optional().describe('对象父坐标中的纵向位置，单位磅'),
@@ -145,8 +130,13 @@ function pptxEditSchemas<P extends z.ZodString | z.ZodOptional<z.ZodString>, V e
     pptxModernTarget.extend({ type: z.literal('tableCell'), row: z.number().int().nonnegative(), column: z.number().int().nonnegative(), text: z.string() }),
   ]).refine(edit => edit.shapeId !== undefined || edit.shape !== undefined, 'PPT 对象目标需要 shapeId 或 shape')
   const pptxAdvancedEdit = z.union([
+    pptxObjectTarget.omit({ shape: true, shapeId: true }).extend({ part, partVersion,
+      type: z.literal('notes'), notesPart: part.describe('宿主沿用本页的备注部件'), notesVersion: partVersion.describe('宿主沿用已读取的备注版本'),
+      text: z.string().describe('本页完整演讲者备注，换行分段。仅修改已有备注正文，可与图表修改一起提交。'),
+    }),
     pptxModernTarget.extend({
       type: z.literal('chartValue'), chartPart: part, chartVersion: partVersion,
+      axis: z.enum(['x','y']).optional().describe('XY 散点图按 xValues 或 yValues 指定轴。普通系列省略。'),
       series: z.number().int().nonnegative().describe('inspect 返回的系列 index'),
       point: z.number().int().nonnegative().describe('inspect 返回的数值点 index'), value: z.number().finite(),
     }),
@@ -166,11 +156,12 @@ export interface OfficeHistoryEntry { id: string; actor: 'human' | 'ai'; label: 
 export interface OfficeHistorySnapshot { undoDepth: number; redoDepth: number; entries: OfficeHistoryEntry[]; notice?: string }
 export type PptxAdvancedEdit = z.infer<typeof pptxAdvancedEdit>
 const pptxEdit = z.object({
+  chartText,
   format: z.literal('pptx'), operation: z.literal('edit'), edits: z.array(z.union([pptxObjectEdit, pptxAdvancedEdit])).min(1),
 })
 
 /** Semantic tool content does not repeat the mechanical create/edit operation. */
-export const officeCreateContentSchema = z.discriminatedUnion('format', [docxCreate.omit({ operation: true }), xlsxCreate.omit({ operation: true }), pptxCreate.omit({ operation: true })])
+export const officeCreateContentSchema = z.discriminatedUnion('format', [docxCreate.omit({ operation: true }), xlsxCreate.omit({ operation: true }), pptxToolCreate])
 export const officeEditContentSchema = z.discriminatedUnion('format', [docxEdit.omit({ operation: true }), xlsxEdit.omit({ operation: true }), pptxEdit.omit({ operation: true })])
 export const officeAgentEditContentSchema = z.discriminatedUnion('format', [
   docxEdit.omit({ operation: true }).extend({ edits: z.array(z.union([docxImageSourceEditSchema, docxEdit.shape.edits.element])).min(1) }),
@@ -202,8 +193,13 @@ export interface OfficeContentResult {
 export interface PptxObjectFrame { x: number; y: number; width: number; height: number; rotation: number }
 export interface PptxChartInspection {
   part: string; partVersion: string; embeddedWorkbook?: string
-  series: Array<{ index: number; name: string; values: Array<{ index: number; value: number }> }>
+  series: Array<{
+    index: number; name: string; values: PptxChartPoint[]; categories?: string[]; xValues?: PptxChartPoint[]; yValues?: PptxChartPoint[]
+    /** Retain the cache span when it includes slots without an explicit number. */
+    pointCount?: number; xPointCount?: number; yPointCount?: number
+  }>
 }
+interface PptxChartPoint { index: number; value: number }
 export interface PptxAnimationInspection { id: string; duration: string; kind: string; shapeIds: string[]; editable: boolean }
 export interface PptxObjectInspection {
   shapeId: string; name: string; kind: 'shape' | 'picture' | 'table' | 'group' | 'unsupported'
@@ -216,7 +212,7 @@ export interface PptxObjectInspection {
   cells?: string[][]
   chart?: PptxChartInspection
   autoFields?: Array<{ paragraph: number; field: number; id: string; type: string; text: string; xml: string; path: Array<{ name: string; index: number }> }>
-  editable: Array<'text' | 'runText' | 'transform' | 'textStyle' | 'shapeStyle' | 'layer' | 'replaceImage' | 'imageCrop' | 'tableCell'>
+  editable: Array<'text' | 'runText' | 'replacePhrase' | 'transform' | 'textStyle' | 'shapeStyle' | 'layer' | 'replaceImage' | 'imageCrop' | 'tableCell'>
 }
 export type OfficeContentInspection =
   | { format: 'docx'; paragraphs: Array<{ index: number; text: string; style?: DocxParagraphStyle; readonly numbering?: DocxListNumbering; runs?: Array<{ text: string; style: DocxTextStyle; hyperlink?: string }>; images?: DocxInlineImage[]; editable?: boolean; structureEditable?: boolean; paginationSafe?: boolean; notice?: string }>; tables: string[][][]; body?: DocxBodyBlock[]; sections?: DocxSectionSettings[]; outline?: Array<{ index: number; level: number }> }
@@ -230,4 +226,5 @@ export type OfficeContentInspection =
         validation?: XlsxCellValidationFeedback; conditionalStyle?: { color?: string; background?: string };
         style?: { bold?: boolean; italic?: boolean; color?: string; background?: string; horizontal?: 'left' | 'center' | 'right'; wrapText?: boolean;
           fontFamily?: string; fontSize?: number; underline?: boolean; border?: Partial<Record<'left' | 'right' | 'top' | 'bottom', { style: string; color?: string }>> } }> }> }
-  | { format: 'pptx'; width: number; height: number; slides: Array<{ index: number; part: string; partVersion: string; shapes: PptxObjectInspection[]; animations?: PptxAnimationInspection[] }> }
+  | { format: 'pptx'; width: number; height: number; slides: Array<{ index: number; part: string; partVersion: string;
+      notes?: string; notesPart?: string; notesVersion?: string; shapes: PptxObjectInspection[]; animations?: PptxAnimationInspection[] }> }

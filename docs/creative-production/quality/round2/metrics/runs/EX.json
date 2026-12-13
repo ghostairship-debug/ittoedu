@@ -1,0 +1,235 @@
+{
+  "prompt": "纸盒工坊想要一份《纸盒工坊四天排单.xlsx》，放在车间电脑上每天看。请用 Excel 做得简洁些，改一笔数就能看到当天和后面几天的变化。\n\n周一开工前还欠 8 个。周一到周四每天早上又接到 12、6、19、8 个新订单，这里都按纸盒个数算。四天各自最多能做 14、17、10、17 个。每天把之前没做完的和当天新接的放在一起，能做多少就做多少。不提前做未来的单，今天空出的产能明天不能补用。开工前欠的数、每天新接的数和每天最多能做的数都要看得见，也都可能改成别的非负整数。\n\n我想逐天看到一早欠着多少、加上新单后要做多少、实做多少、空出多少产能、收工还欠多少。再给我看四天一共新接多少、做完多少、空出多少产能，到周四收工能不能清完，没清完还欠几个。请直接做好、保存并检查。",
+  "reply": "我会只用本次连接的果铃服务：先读取 `office.create` 和 `office.inspect` 的真实签名，再创建并重新读取工作簿核对公式与结果。已完成并保存：[纸盒工坊四天排单.xlsx](纸盒工坊四天排单.xlsx)。\n\n我用 `office.inspect` 重新读取了保存的文件：公式计算完成，初始数据下四天新接 **45 个**、实际完成 **53 个**、空出产能 **5 个**，周四收工**已清完，剩余 0 个**。可修改的输入是周一开工前欠单，以及周一至周四每天的新单和最大产能；逐日欠单和汇总会随之更新。",
+  "officeInputs": [
+    {
+      "name": "office.create",
+      "input": {
+        "name": "纸盒工坊四天排单.xlsx",
+        "content": {
+          "format": "xlsx",
+          "sheets": [
+            {
+              "name": "四天排单",
+              "rows": [
+                [
+                  "纸盒工坊｜四天排单",
+                  null,
+                  null,
+                  null,
+                  null,
+                  null,
+                  null,
+                  null
+                ],
+                [
+                  "日期",
+                  "一早欠单",
+                  "当天新单",
+                  "当天待做",
+                  "最大产能",
+                  "实际完成",
+                  "空出产能",
+                  "收工欠单"
+                ],
+                [
+                  "周一",
+                  8,
+                  12,
+                  {
+                    "formula": "B3+C3"
+                  },
+                  14,
+                  {
+                    "formula": "MIN(D3,E3)"
+                  },
+                  {
+                    "formula": "E3-F3"
+                  },
+                  {
+                    "formula": "D3-F3"
+                  }
+                ],
+                [
+                  "周二",
+                  {
+                    "formula": "H3"
+                  },
+                  6,
+                  {
+                    "formula": "B4+C4"
+                  },
+                  17,
+                  {
+                    "formula": "MIN(D4,E4)"
+                  },
+                  {
+                    "formula": "E4-F4"
+                  },
+                  {
+                    "formula": "D4-F4"
+                  }
+                ],
+                [
+                  "周三",
+                  {
+                    "formula": "H4"
+                  },
+                  19,
+                  {
+                    "formula": "B5+C5"
+                  },
+                  10,
+                  {
+                    "formula": "MIN(D5,E5)"
+                  },
+                  {
+                    "formula": "E5-F5"
+                  },
+                  {
+                    "formula": "D5-F5"
+                  }
+                ],
+                [
+                  "周四",
+                  {
+                    "formula": "H5"
+                  },
+                  8,
+                  {
+                    "formula": "B6+C6"
+                  },
+                  17,
+                  {
+                    "formula": "MIN(D6,E6)"
+                  },
+                  {
+                    "formula": "E6-F6"
+                  },
+                  {
+                    "formula": "D6-F6"
+                  }
+                ],
+                [
+                  null,
+                  null,
+                  null,
+                  null,
+                  null,
+                  null,
+                  null,
+                  null
+                ],
+                [
+                  "四天汇总",
+                  null,
+                  null,
+                  null,
+                  null,
+                  null,
+                  null,
+                  null
+                ],
+                [
+                  "新接订单合计",
+                  {
+                    "formula": "SUM(C3:C6)"
+                  },
+                  "个",
+                  "实际完成合计",
+                  {
+                    "formula": "SUM(F3:F6)"
+                  },
+                  "个",
+                  null,
+                  null
+                ],
+                [
+                  "空出产能合计",
+                  {
+                    "formula": "SUM(G3:G6)"
+                  },
+                  "个",
+                  "周四收工",
+                  {
+                    "formula": "IF(H6=0,\"已清完\",\"未清完\")"
+                  },
+                  "剩余欠单",
+                  {
+                    "formula": "H6"
+                  },
+                  "个"
+                ]
+              ],
+              "header": true,
+              "regions": [
+                {
+                  "range": "A1:H1",
+                  "role": "title"
+                },
+                {
+                  "range": "A2:H2",
+                  "role": "header"
+                },
+                {
+                  "range": "B3:B3",
+                  "role": "input"
+                },
+                {
+                  "range": "C3:C6",
+                  "role": "input"
+                },
+                {
+                  "range": "E3:E6",
+                  "role": "input"
+                },
+                {
+                  "range": "D3:D6",
+                  "role": "output"
+                },
+                {
+                  "range": "F3:H6",
+                  "role": "output"
+                },
+                {
+                  "range": "A8:H8",
+                  "role": "section"
+                },
+                {
+                  "range": "A9:H10",
+                  "role": "total"
+                },
+                {
+                  "range": "B3:B6",
+                  "role": "input",
+                  "numberFormat": "0;[Red]-0;0"
+                },
+                {
+                  "range": "C3:C6",
+                  "role": "input",
+                  "numberFormat": "0;[Red]-0;0"
+                },
+                {
+                  "range": "E3:E6",
+                  "role": "input",
+                  "numberFormat": "0;[Red]-0;0"
+                },
+                {
+                  "range": "B3:H6",
+                  "role": "data",
+                  "numberFormat": "0;[Red]-0;0"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "office.inspect",
+      "input": {
+        "path": "纸盒工坊四天排单.xlsx"
+      }
+    }
+  ]
+}

@@ -1,0 +1,213 @@
+{
+  "commit": "committed",
+  "usability": "partial",
+  "pageCount": 3,
+  "instanceCount": 107,
+  "undoDepth": 1,
+  "dirty": false,
+  "diagnostics": [
+    {
+      "code": "presentation-script-incomplete",
+      "message": "呈现脚本第 1 页“第一页｜竹耙和蜗牛：谁晚来？”的揭示步骤“竹耙与蜗牛的交点证据”需要在 <div> 上用 aria-label 命名要显示的对象。"
+    },
+    {
+      "code": "html-navigation-outside-viewport",
+      "message": "导航「看交点证据」超出 1280×720 首屏，实测 x=58–202、y=676–724 px。请核对播放时是否可达。"
+    },
+    {
+      "code": "html-navigation-outside-viewport",
+      "message": "导航「下一页：玩具车」超出 1280×720 首屏，实测 x=1038–1222、y=738–786 px。请核对播放时是否可达。"
+    },
+    {
+      "code": "presentation-script-incomplete",
+      "message": "呈现脚本第 2 页“第二页｜玩具车和蜗牛：另一处交点”的揭示步骤“车轮印与蜗牛的交点证据”需要在 <div> 上用 aria-label 命名要显示的对象。"
+    },
+    {
+      "code": "html-navigation-outside-viewport",
+      "message": "导航「看交点证据」超出 1280×720 首屏，实测 x=58–202、y=692–740 px。请核对播放时是否可达。"
+    },
+    {
+      "code": "html-navigation-outside-viewport",
+      "message": "导航「上一页：竹耙」超出 1280×720 首屏，实测 x=58–222、y=754–802 px。请核对播放时是否可达。"
+    },
+    {
+      "code": "html-navigation-outside-viewport",
+      "message": "导航「下一页：并置比较」超出 1280×720 首屏，实测 x=1018–1222、y=754–802 px。请核对播放时是否可达。"
+    },
+    {
+      "code": "presentation-script-incomplete",
+      "message": "呈现脚本第 3 页“第三页｜车和竹耙：还缺哪条线索？”的揭示步骤“收束：证据能告诉我们什么”需要在 <div> 上用 aria-label 命名要显示的对象。"
+    },
+    {
+      "code": "html-navigation-outside-viewport",
+      "message": "导航「上一页：看车轮印」超出 1280×720 首屏，实测 x=58–262、y=749–797 px。请核对播放时是否可达。"
+    },
+    {
+      "code": "html-navigation-outside-viewport",
+      "message": "导航「从头再看」超出 1280×720 首屏，实测 x=1098–1222、y=749–797 px。请核对播放时是否可达。"
+    }
+  ],
+  "questions": [
+    {
+      "prompt": "哪一种痕迹晚留下？",
+      "options": [
+        {
+          "text": "竹耙晚留下",
+          "correct": true
+        },
+        {
+          "text": "蜗牛晚留下",
+          "correct": false
+        },
+        {
+          "text": "还不能确定",
+          "correct": false
+        }
+      ],
+      "success": "你的判断和交点线索一致。按“新印盖住旧印”的规则，等会儿揭开交点来核对。",
+      "failure": "先记下这个想法。等会儿观察交点，看看有没有痕迹完整穿过去。"
+    },
+    {
+      "prompt": "哪一种痕迹晚留下？",
+      "options": [
+        {
+          "text": "玩具车晚留下",
+          "correct": true
+        },
+        {
+          "text": "蜗牛晚留下",
+          "correct": false
+        },
+        {
+          "text": "还不能确定",
+          "correct": false
+        }
+      ],
+      "success": "你的判断和交点线索一致。等会儿揭开交点，看看车轮印和蜗牛线各是什么样。",
+      "failure": "先记下这个想法。等会儿观察交点，找找有没有痕迹在这里断开。"
+    },
+    {
+      "prompt": "车和竹耙，谁最后留下？",
+      "options": [
+        {
+          "text": "车最后",
+          "correct": false,
+          "feedback": "这是一种可能：蜗牛先、竹耙后来、车再后来。它不违反已知交点；但现有线索没有证明车晚于竹耙。要确认，需要车印和耙纹的直接交点证据，或能比较两者时间的可靠记录。"
+        },
+        {
+          "text": "竹耙最后",
+          "correct": false,
+          "feedback": "这也是一种可能：蜗牛先、车后来、竹耙再后来。它同样不违反已知交点；但现有线索没有证明竹耙晚于车。要确认，需要车印和耙纹的直接交点证据，或能比较两者时间的可靠记录。"
+        },
+        {
+          "text": "还定不下来",
+          "correct": true,
+          "feedback": "这是最贴合现有证据的判断：车和竹耙都晚于蜗牛，但它们没有相交，我们看不到谁盖住谁。“车最后”和“竹耙最后”都可能，却都未被证明。还需要直接交点证据，或可靠的先后时间记录。"
+        }
+      ],
+      "success": "回答正确！",
+      "failure": "再想一想。"
+    }
+  ],
+  "states": [
+    {
+      "slide": 1,
+      "label": "A. 竹耙晚留下",
+      "actual": "你的判断和交点线索一致。按“新印盖住旧印”的规则，等会儿揭开交点来核对。",
+      "agrees": true,
+      "scrollTop": 0,
+      "clientHeight": 210,
+      "scrollHeight": 210,
+      "feedbackClipped": false,
+      "feedbackHeight": 54
+    },
+    {
+      "slide": 1,
+      "label": "B. 蜗牛晚留下",
+      "actual": "先记下这个想法。等会儿观察交点，看看有没有痕迹完整穿过去。",
+      "agrees": true,
+      "scrollTop": 0,
+      "clientHeight": 210,
+      "scrollHeight": 210,
+      "feedbackClipped": false,
+      "feedbackHeight": 54
+    },
+    {
+      "slide": 1,
+      "label": "C. 还不能确定",
+      "actual": "先记下这个想法。等会儿观察交点，看看有没有痕迹完整穿过去。",
+      "agrees": true,
+      "scrollTop": 0,
+      "clientHeight": 210,
+      "scrollHeight": 210,
+      "feedbackClipped": false,
+      "feedbackHeight": 54
+    },
+    {
+      "slide": 2,
+      "label": "A. 玩具车晚留下",
+      "actual": "你的判断和交点线索一致。等会儿揭开交点，看看车轮印和蜗牛线各是什么样。",
+      "agrees": true,
+      "scrollTop": 0,
+      "clientHeight": 210,
+      "scrollHeight": 210,
+      "feedbackClipped": false,
+      "feedbackHeight": 54
+    },
+    {
+      "slide": 2,
+      "label": "B. 蜗牛晚留下",
+      "actual": "先记下这个想法。等会儿观察交点，找找有没有痕迹在这里断开。",
+      "agrees": true,
+      "scrollTop": 0,
+      "clientHeight": 210,
+      "scrollHeight": 210,
+      "feedbackClipped": false,
+      "feedbackHeight": 54
+    },
+    {
+      "slide": 2,
+      "label": "C. 还不能确定",
+      "actual": "先记下这个想法。等会儿观察交点，找找有没有痕迹在这里断开。",
+      "agrees": true,
+      "scrollTop": 0,
+      "clientHeight": 210,
+      "scrollHeight": 210,
+      "feedbackClipped": false,
+      "feedbackHeight": 54
+    },
+    {
+      "slide": 3,
+      "label": "A. 车最后",
+      "actual": "这是一种可能：蜗牛先、竹耙后来、车再后来。它不违反已知交点；但现有线索没有证明车晚于竹耙。要确认，需要车印和耙纹的直接交点证据，或能比较两者时间的可靠记录。",
+      "agrees": true,
+      "scrollTop": 0,
+      "clientHeight": 265,
+      "scrollHeight": 265,
+      "feedbackClipped": false,
+      "feedbackHeight": 108
+    },
+    {
+      "slide": 3,
+      "label": "B. 竹耙最后",
+      "actual": "这也是一种可能：蜗牛先、车后来、竹耙再后来。它同样不违反已知交点；但现有线索没有证明竹耙晚于车。要确认，需要车印和耙纹的直接交点证据，或能比较两者时间的可靠记录。",
+      "agrees": true,
+      "scrollTop": 0,
+      "clientHeight": 265,
+      "scrollHeight": 265,
+      "feedbackClipped": false,
+      "feedbackHeight": 108
+    },
+    {
+      "slide": 3,
+      "label": "C. 还定不下来",
+      "actual": "这是最贴合现有证据的判断：车和竹耙都晚于蜗牛，但它们没有相交，我们看不到谁盖住谁。“车最后”和“竹耙最后”都可能，却都未被证明。还需要直接交点证据，或可靠的先后时间记录。",
+      "agrees": true,
+      "scrollTop": 0,
+      "clientHeight": 265,
+      "scrollHeight": 265,
+      "feedbackClipped": false,
+      "feedbackHeight": 135
+    }
+  ]
+}

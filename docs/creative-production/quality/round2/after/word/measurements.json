@@ -1,0 +1,78 @@
+[
+  {
+    "name": "JW",
+    "page": 1,
+    "width": 990,
+    "height": 1400,
+    "textRuns": 38,
+    "paperMm": {
+      "width": 210,
+      "height": 297
+    },
+    "inkBoundsMm": {
+      "left": 11.9,
+      "top": 13.2,
+      "right": 198.1,
+      "bottom": 273.5
+    },
+    "otherRendererMm": {
+      "left": 11.8,
+      "top": 13.1,
+      "right": 198,
+      "bottom": 273.4
+    }
+  },
+  {
+    "name": "JW",
+    "page": 2,
+    "width": 990,
+    "height": 1400,
+    "textRuns": 0,
+    "paperMm": {
+      "width": 210,
+      "height": 297
+    },
+    "inkBoundsMm": {
+      "left": 11.9,
+      "top": 11.9,
+      "right": 198.1,
+      "bottom": 26.3
+    },
+    "otherRendererMm": {
+      "left": 11.8,
+      "top": 11.9,
+      "right": 198,
+      "bottom": 26.4
+    },
+    "rows": [
+      84,
+      85,
+      86,
+      185,
+      186
+    ]
+  },
+  {
+    "name": "FW",
+    "page": 1,
+    "width": 990,
+    "height": 1400,
+    "textRuns": 68,
+    "paperMm": {
+      "width": 210,
+      "height": 297
+    },
+    "inkBoundsMm": {
+      "left": 11.9,
+      "top": 13.2,
+      "right": 198.1,
+      "bottom": 153.2
+    },
+    "otherRendererMm": {
+      "left": 11.8,
+      "top": 13.1,
+      "right": 198,
+      "bottom": 153.2
+    }
+  }
+]

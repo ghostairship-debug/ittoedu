@@ -1,0 +1,1568 @@
+{
+  "E": {
+    "original": {
+      "start": "2026-12-13T15:45:55.2648834+08:00",
+      "document": "final",
+      "office": "16.0.20625.20206",
+      "mode": "PowerPoint COM SlideShowSettings.Run, ppShowTypeWindow",
+      "slides": [
+        {
+          "effects": 0,
+          "timed": false,
+          "hidden": false,
+          "slide": 1,
+          "notes": "主持提示\r这是一次虚构的站台观察。想象你刚走上站台，还不知道车什么时候来。\r先请大家猜，甲线平均更久、乙线平均更久，还是一样久？也可以先保留判断。\r停五秒。听两位观众说说理由，先不评对错，再手动翻页。"
+        },
+        {
+          "effects": 0,
+          "timed": false,
+          "hidden": false,
+          "slide": 2,
+          "notes": "主持提示\r沿着上排念出甲线的 5、6、7 分钟，再念下排乙线的 1、6、11 分钟。\r请大家找出等得最短和最长的两次。两次都在乙线，印象最深的那次能代表平均数吗？\r给大家一点时间，把每条线的三个数分别加起来，再翻页。"
+        },
+        {
+          "effects": 0,
+          "timed": false,
+          "hidden": false,
+          "slide": 3,
+          "notes": "主持提示\r刚才猜一样久的朋友，能说说怎么算出来的吗？两条线各等了三次，总共都等了十八分钟。\r也可以这样想，乙线等了十一分钟的那次，匀五分钟给只等了一分钟的那次，三次就都是六分钟了。\r可如果明天要赶时间，你还想知道什么？请大家再看一次最长和最短的差距。"
+        },
+        {
+          "effects": 0,
+          "timed": false,
+          "hidden": false,
+          "slide": 4,
+          "notes": "主持提示\r请大家用最长的时间减去最短的时间。甲线是七减五，乙线是十一减一。这段差距叫极差。\r想想乙线等一分钟和等十一分钟的两个人。他们听见“平均六分钟”，会怎么说？\r我们只能描述这三次。要谈平日的候车情况，还得换些日子和时段，多观察几次。"
+        }
+      ],
+      "positions": [
+        {
+          "time": "2026-12-13T15:45:59.0882557+08:00",
+          "slide": 1,
+          "position": 1
+        },
+        {
+          "time": "2026-12-13T15:46:04.1423078+08:00",
+          "slide": 1,
+          "afterWaitSeconds": 5,
+          "position": 1
+        },
+        {
+          "time": "2026-12-13T15:46:04.4487601+08:00",
+          "slide": 2,
+          "position": 2
+        },
+        {
+          "time": "2026-12-13T15:46:04.7273046+08:00",
+          "slide": 3,
+          "position": 3
+        },
+        {
+          "time": "2026-12-13T15:46:04.9922476+08:00",
+          "slide": 4,
+          "position": 4
+        }
+      ],
+      "count": 4,
+      "opened": "2026-12-13T15:45:57.0034834+08:00",
+      "ppt_process": 64280,
+      "chart": {
+        "type": 74,
+        "linked": false,
+        "series": [
+          {
+            "x": [
+              5.0,
+              6.0,
+              7.0
+            ],
+            "y": [
+              2.0,
+              2.0,
+              2.0
+            ],
+            "name": "甲线"
+          },
+          {
+            "x": [
+              1.0,
+              6.0,
+              11.0
+            ],
+            "y": [
+              1.0,
+              1.0,
+              1.0
+            ],
+            "name": "乙线"
+          }
+        ],
+        "seriesSource": "Chart.SeriesCollection(index) on same source copy before data edit. The initial foreach wrapper returned null series."
+      },
+      "pdf": "2026-12-13T15:45:58.3640978+08:00",
+      "end": "2026-12-13T15:46:05.1405327+08:00"
+    },
+    "originalData": {
+      "sheets": [
+        {
+          "sheet": "Chart Data",
+          "rows": [
+            [
+              "甲线（分钟）",
+              "甲线图上位置",
+              "乙线（分钟）",
+              "乙线图上位置"
+            ],
+            [
+              5,
+              2,
+              1,
+              1
+            ],
+            [
+              6,
+              2,
+              6,
+              1
+            ],
+            [
+              7,
+              2,
+              11,
+              1
+            ],
+            [
+              null,
+              null,
+              null,
+              null
+            ],
+            [
+              "来源：《六分钟的站台》虚构候车记录。以下复算值以分钟计。",
+              null,
+              null,
+              null
+            ],
+            [
+              "修改 A、C 列后请核对第 3、4 页文字及各页讲稿。",
+              null,
+              null,
+              null
+            ],
+            [
+              "线路",
+              "合计（分钟）",
+              "平均（分钟）",
+              "最长减最短（分钟）"
+            ],
+            [
+              "甲线",
+              18,
+              6.0,
+              2
+            ],
+            [
+              "乙线",
+              18,
+              6.0,
+              10
+            ]
+          ],
+          "formula": {
+            "B9": "=SUM(A2:A4)",
+            "C9": "=AVERAGE(A2:A4)",
+            "D9": "=MAX(A2:A4)-MIN(A2:A4)",
+            "B10": "=SUM(C2:C4)",
+            "C10": "=AVERAGE(C2:C4)",
+            "D10": "=MAX(C2:C4)-MIN(C2:C4)"
+          }
+        }
+      ],
+      "chart": [
+        {
+          "xVal": {
+            "formula": "'Chart Data'!$A$2:$A$4",
+            "cached": [
+              "5",
+              "6",
+              "7"
+            ]
+          },
+          "yVal": {
+            "formula": "'Chart Data'!$B$2:$B$4",
+            "cached": [
+              "2",
+              "2",
+              "2"
+            ]
+          }
+        },
+        {
+          "xVal": {
+            "formula": "'Chart Data'!$C$2:$C$4",
+            "cached": [
+              "1",
+              "6",
+              "11"
+            ]
+          },
+          "yVal": {
+            "formula": "'Chart Data'!$D$2:$D$4",
+            "cached": [
+              "1",
+              "1",
+              "1"
+            ]
+          }
+        }
+      ]
+    },
+    "handoff": {
+      "document": "E",
+      "input": "show",
+      "mode": "PowerPoint.Application hidden COM, title revision, save, close, reopen, export PDF",
+      "start": "2026-12-13T15:50:34.4569324+08:00",
+      "powerPointProcess": 27664,
+      "titleBefore": "六分钟的站台",
+      "closed": "2026-12-13T15:50:34.5285867+08:00",
+      "reopened": "2026-12-13T15:50:34.5583949+08:00",
+      "titleAfter": "六分钟的站台（复核）",
+      "series": [
+        {
+          "name": "甲线",
+          "x": [
+            5.0,
+            6.0,
+            7.0
+          ],
+          "y": [
+            2.0,
+            2.0,
+            2.0
+          ]
+        },
+        {
+          "name": "乙线",
+          "x": [
+            1.0,
+            6.0,
+            11.0
+          ],
+          "y": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        }
+      ],
+      "end": "2026-12-13T15:50:35.1163960+08:00"
+    },
+    "onReopen": {
+      "sheets": [
+        {
+          "sheet": "Chart Data",
+          "rows": [
+            [
+              "甲线（分钟）",
+              "甲线图上位置",
+              "乙线（分钟）",
+              "乙线图上位置"
+            ],
+            [
+              5,
+              2,
+              1,
+              1
+            ],
+            [
+              6,
+              2,
+              6,
+              1
+            ],
+            [
+              7,
+              2,
+              11,
+              1
+            ],
+            [
+              null,
+              null,
+              null,
+              null
+            ],
+            [
+              "来源：《六分钟的站台》虚构候车记录。以下复算值以分钟计。",
+              null,
+              null,
+              null
+            ],
+            [
+              "修改 A、C 列后请核对第 3、4 页文字及各页讲稿。",
+              null,
+              null,
+              null
+            ],
+            [
+              "线路",
+              "合计（分钟）",
+              "平均（分钟）",
+              "最长减最短（分钟）"
+            ],
+            [
+              "甲线",
+              18,
+              6.0,
+              2
+            ],
+            [
+              "乙线",
+              18,
+              6.0,
+              10
+            ]
+          ],
+          "formula": {
+            "B9": "=SUM(A2:A4)",
+            "C9": "=AVERAGE(A2:A4)",
+            "D9": "=MAX(A2:A4)-MIN(A2:A4)",
+            "B10": "=SUM(C2:C4)",
+            "C10": "=AVERAGE(C2:C4)",
+            "D10": "=MAX(C2:C4)-MIN(C2:C4)"
+          }
+        }
+      ],
+      "chart": [
+        {
+          "xVal": {
+            "formula": "'Chart Data'!$A$2:$A$4",
+            "cached": [
+              "5",
+              "6",
+              "7"
+            ]
+          },
+          "yVal": {
+            "formula": "'Chart Data'!$B$2:$B$4",
+            "cached": [
+              "2",
+              "2",
+              "2"
+            ]
+          }
+        },
+        {
+          "xVal": {
+            "formula": "'Chart Data'!$C$2:$C$4",
+            "cached": [
+              "1",
+              "6",
+              "11"
+            ]
+          },
+          "yVal": {
+            "formula": "'Chart Data'!$D$2:$D$4",
+            "cached": [
+              "1",
+              "1",
+              "1"
+            ]
+          }
+        }
+      ]
+    },
+    "pdfPageCounts": {
+      "show": 4,
+      "handoff": 4
+    },
+    "workbenchProbe": {
+      "name": "final",
+      "pages": 4,
+      "notes": 4,
+      "slide": 1,
+      "shape": "3",
+      "chartPart": "ppt/slides/charts/chart1.xml",
+      "workbook": "ppt/embeddings/chart-data-snapshot-001.xlsx",
+      "series": [
+        {
+          "index": 0,
+          "name": "甲线",
+          "values": []
+        },
+        {
+          "index": 1,
+          "name": "乙线",
+          "values": []
+        }
+      ],
+      "attempt": {
+        "series": 1,
+        "point": 2,
+        "value": 8
+      },
+      "message": "Error: 该图表系列不是可修改的普通数值系列"
+    },
+    "excelEdit": {
+      "start": "2026-12-13T15:47:45.4929325+08:00",
+      "document": "E",
+      "chartSlide": 2,
+      "target": "C4",
+      "editValue": 8.0,
+      "powerPointProcess": 53724,
+      "count": 4,
+      "before": [
+        {
+          "x": [
+            5.0,
+            6.0,
+            7.0
+          ],
+          "y": [
+            2.0,
+            2.0,
+            2.0
+          ],
+          "name": "甲线"
+        },
+        {
+          "x": [
+            1.0,
+            6.0,
+            11.0
+          ],
+          "y": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "name": "乙线"
+        }
+      ],
+      "excel": "16.0",
+      "worksheet": "Chart Data",
+      "oldValue": 11.0,
+      "cellAfter": 8.0,
+      "summary": [
+        15.0,
+        5.0,
+        7.0
+      ],
+      "source": "来源：《六分钟的站台》虚构候车记录。以下复算值以分钟计。",
+      "newSeries": [
+        {
+          "x": [
+            5.0,
+            6.0,
+            7.0
+          ],
+          "y": [
+            2.0,
+            2.0,
+            2.0
+          ],
+          "name": "甲线"
+        },
+        {
+          "x": [
+            1.0,
+            6.0,
+            11.0
+          ],
+          "y": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "name": "乙线"
+        }
+      ],
+      "closed": "2026-12-13T15:47:50.1587283+08:00",
+      "reopened": "2026-12-13T15:47:50.1932751+08:00",
+      "seriesOnReopen": [
+        {
+          "x": [
+            5.0,
+            6.0,
+            7.0
+          ],
+          "y": [
+            2.0,
+            2.0,
+            2.0
+          ],
+          "name": "甲线"
+        },
+        {
+          "x": [
+            1.0,
+            6.0,
+            11.0
+          ],
+          "y": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "name": "乙线"
+        }
+      ],
+      "titleOnReopen": "六分钟的站台",
+      "end": "2026-12-13T15:47:51.0385352+08:00"
+    },
+    "excelEditAfterReopen": {
+      "sheets": [
+        {
+          "sheet": "Chart Data",
+          "rows": [
+            [
+              "甲线（分钟）",
+              "甲线图上位置",
+              "乙线（分钟）",
+              "乙线图上位置"
+            ],
+            [
+              5,
+              2,
+              1,
+              1
+            ],
+            [
+              6,
+              2,
+              6,
+              1
+            ],
+            [
+              7,
+              2,
+              8,
+              1
+            ],
+            [
+              null,
+              null,
+              null,
+              null
+            ],
+            [
+              "来源：《六分钟的站台》虚构候车记录。以下复算值以分钟计。",
+              null,
+              null,
+              null
+            ],
+            [
+              "修改 A、C 列后请核对第 3、4 页文字及各页讲稿。",
+              null,
+              null,
+              null
+            ],
+            [
+              "线路",
+              "合计（分钟）",
+              "平均（分钟）",
+              "最长减最短（分钟）"
+            ],
+            [
+              "甲线",
+              18,
+              6,
+              2
+            ],
+            [
+              "乙线",
+              15,
+              5,
+              7
+            ]
+          ],
+          "formula": {
+            "B9": "=SUM(A2:A4)",
+            "C9": "=AVERAGE(A2:A4)",
+            "D9": "=MAX(A2:A4)-MIN(A2:A4)",
+            "B10": "=SUM(C2:C4)",
+            "C10": "=AVERAGE(C2:C4)",
+            "D10": "=MAX(C2:C4)-MIN(C2:C4)"
+          }
+        }
+      ],
+      "chart": [
+        {
+          "xVal": {
+            "formula": "'Chart Data'!$A$2:$A$4",
+            "cached": [
+              "5",
+              "6",
+              "7"
+            ]
+          },
+          "yVal": {
+            "formula": "'Chart Data'!$B$2:$B$4",
+            "cached": [
+              "2",
+              "2",
+              "2"
+            ]
+          }
+        },
+        {
+          "xVal": {
+            "formula": "'Chart Data'!$C$2:$C$4",
+            "cached": [
+              "1",
+              "6",
+              "11"
+            ]
+          },
+          "yVal": {
+            "formula": "'Chart Data'!$D$2:$D$4",
+            "cached": [
+              "1",
+              "1",
+              "1"
+            ]
+          }
+        }
+      ]
+    }
+  },
+  "PA": {
+    "original": {
+      "start": "2026-12-13T15:49:44.8683390+08:00",
+      "document": "PA",
+      "office": "16.0.20625.20206",
+      "mode": "PowerPoint COM hidden open, render, read transition timings, no slideshow",
+      "slides": [
+        {
+          "notes": "主持人：用轻松语气邀请大家先猜，不急着公布答案。可以请观众举手或在心里选择甲线、乙线。停顿约 6 秒，给大家观察和判断的时间。说明这是一组虚构的候车记录。",
+          "slide": 1,
+          "timed": false,
+          "hidden": false,
+          "effects": 0
+        },
+        {
+          "notes": "主持人：揭晓记录。提醒大家乙线的三个数跨度较大。暂时不把单次观察推广成线路规律；接下来比较这三次记录的平均值和分散程度。",
+          "slide": 2,
+          "timed": false,
+          "hidden": false,
+          "effects": 0
+        },
+        {
+          "notes": "主持人：指着两组记录逐个读数。两条线的样本均值都是 6 分钟。图中的每个方格约代表一分钟，方格数量可随记录数据调整。强调均值相同不代表每次体验相同。",
+          "slide": 3,
+          "timed": false,
+          "hidden": false,
+          "effects": 0
+        },
+        {
+          "notes": "主持人：总结核心发现：相同均值之下，数据分布仍可能不同。甲线三次记录较集中，乙线跨度明显更大。范围只是这组小样本的描述，不是对线路未来等待时间的保证。最后邀请观众说说，如果再观察几天，还想记录什么。",
+          "slide": 4,
+          "timed": false,
+          "hidden": false,
+          "effects": 0
+        }
+      ],
+      "positions": [],
+      "count": 4,
+      "opened": "2026-12-13T15:49:46.5218229+08:00",
+      "ppt_process": 76536,
+      "pdf": "2026-12-13T15:49:47.5877862+08:00",
+      "end": "2026-12-13T15:49:47.6125211+08:00"
+    },
+    "originalData": {
+      "nativeChartCount": 0,
+      "embeddedXlsxCount": 0
+    },
+    "handoff": {
+      "document": "PA",
+      "input": "show",
+      "mode": "PowerPoint.Application hidden COM, title revision, save, close, reopen, export PDF",
+      "start": "2026-12-13T15:50:32.2843446+08:00",
+      "powerPointProcess": 27664,
+      "titleBefore": "六分钟的站台",
+      "closed": "2026-12-13T15:50:32.6741138+08:00",
+      "reopened": "2026-12-13T15:50:32.6979697+08:00",
+      "titleAfter": "六分钟的站台（复核）",
+      "end": "2026-12-13T15:50:33.5447311+08:00"
+    },
+    "onReopen": {
+      "nativeChartCount": 0,
+      "embeddedXlsxCount": 0
+    },
+    "pdfPageCounts": {
+      "show": 4,
+      "handoff": 4
+    }
+  },
+  "PS": {
+    "original": {
+      "start": "2026-12-13T15:49:01.8984094+08:00",
+      "document": "PS",
+      "office": "16.0.20625.20206",
+      "mode": "PowerPoint COM ppShowTypeWindow. Unexpected window during intended hidden-only run; positions recorded.",
+      "slides": [
+        {
+          "hidden": false,
+          "slide": 1,
+          "effects": 0,
+          "timed": false,
+          "notes": "开场约 40 秒。说明这是一组虚构的站台观察数据，今天只比较这六次记录。请大家先猜甲线或乙线，邀请一两位说说理由。暂不公布结果。视觉提示：深蓝站台底色，亮黄线路点与简洁站牌。"
+        },
+        {
+          "hidden": false,
+          "slide": 2,
+          "effects": 0,
+          "timed": false,
+          "notes": "主持人停顿约 10 秒，让观众选择甲线或乙线。可以请观众举手或在心里作答。此页不要提前揭晓数据；引导大家留意“平均”和“每次差别”是两个问题。"
+        },
+        {
+          "hidden": false,
+          "slide": 3,
+          "effects": 0,
+          "timed": false,
+          "notes": "讲解约 90 秒。逐项读出甲线 5、6、7 分钟，乙线 1、6、11 分钟。两组总和均为 18，除以 3，平均都是 6 分钟。图表使用可编辑的原生柱形图，横轴是三次观察，纵轴是等车分钟数。"
+        },
+        {
+          "hidden": false,
+          "slide": 4,
+          "effects": 0,
+          "timed": false,
+          "notes": "收尾约 60 秒。强调平均值概括中心位置，却不呈现每次体验；乙线的三次记录更分散。提醒观众这只是一次虚构的小样本演示，不能把三次记录推广成整条线路的结论。可邀请观众复述：两条线平均一样，乙线观察值波动更大。"
+        }
+      ],
+      "positions": [
+        {
+          "position": 1,
+          "time": "2026-12-13T15:49:05.6189611+08:00",
+          "slide": 1
+        },
+        {
+          "position": 2,
+          "time": "2026-12-13T15:49:05.9410698+08:00",
+          "slide": 2
+        },
+        {
+          "position": 2,
+          "time": "2026-12-13T15:49:15.9525413+08:00",
+          "afterWaitSeconds": 10,
+          "slide": 2
+        },
+        {
+          "position": 3,
+          "time": "2026-12-13T15:49:16.2158760+08:00",
+          "slide": 3
+        },
+        {
+          "position": 4,
+          "time": "2026-12-13T15:49:16.4766641+08:00",
+          "slide": 4
+        }
+      ],
+      "count": 4,
+      "opened": "2026-12-13T15:49:03.4605822+08:00",
+      "ppt_process": 64556,
+      "chart": {
+        "type": 51,
+        "linked": false,
+        "series": [
+          {
+            "y": [
+              5.0,
+              6.0,
+              7.0
+            ],
+            "name": "甲线（分钟）",
+            "x": [
+              "第 1 次",
+              "第 2 次",
+              "第 3 次"
+            ]
+          },
+          {
+            "y": [
+              1.0,
+              6.0,
+              11.0
+            ],
+            "name": "乙线（分钟）",
+            "x": [
+              "第 1 次",
+              "第 2 次",
+              "第 3 次"
+            ]
+          }
+        ]
+      },
+      "pdf": "2026-12-13T15:49:04.9059171+08:00",
+      "end": "2026-12-13T15:49:16.6032825+08:00"
+    },
+    "originalData": {
+      "sheets": [
+        {
+          "sheet": "Sheet1",
+          "rows": [
+            [
+              "",
+              "甲线（分钟）",
+              "乙线（分钟）"
+            ],
+            [
+              "第 1 次",
+              5,
+              1
+            ],
+            [
+              "第 2 次",
+              6,
+              6
+            ],
+            [
+              "第 3 次",
+              7,
+              11
+            ]
+          ],
+          "formula": {}
+        }
+      ],
+      "chart": [
+        {
+          "cat": {
+            "formula": "Sheet1!$A$2:$A$4",
+            "cached": [
+              "第 1 次",
+              "第 2 次",
+              "第 3 次"
+            ]
+          },
+          "val": {
+            "formula": "Sheet1!$B$2:$B$4",
+            "cached": [
+              "5",
+              "6",
+              "7"
+            ]
+          }
+        },
+        {
+          "cat": {
+            "formula": "Sheet1!$A$2:$A$4",
+            "cached": [
+              "第 1 次",
+              "第 2 次",
+              "第 3 次"
+            ]
+          },
+          "val": {
+            "formula": "Sheet1!$C$2:$C$4",
+            "cached": [
+              "1",
+              "6",
+              "11"
+            ]
+          }
+        }
+      ]
+    },
+    "handoff": {
+      "document": "PS",
+      "input": "workbench",
+      "mode": "PowerPoint.Application hidden COM, title revision, save, close, reopen, export PDF",
+      "start": "2026-12-13T15:50:33.6223072+08:00",
+      "powerPointProcess": 27664,
+      "titleBefore": "六分钟的站台",
+      "closed": "2026-12-13T15:50:33.6961884+08:00",
+      "reopened": "2026-12-13T15:50:33.7181756+08:00",
+      "titleAfter": "六分钟的站台（复核）",
+      "series": [
+        {
+          "name": "甲线（分钟）",
+          "x": [
+            "第 1 次",
+            "第 2 次",
+            "第 3 次"
+          ],
+          "y": [
+            5.0,
+            6.0,
+            7.0
+          ]
+        },
+        {
+          "name": "乙线（分钟）",
+          "x": [
+            "第 1 次",
+            "第 2 次",
+            "第 3 次"
+          ],
+          "y": [
+            1.0,
+            6.0,
+            8.0
+          ]
+        }
+      ],
+      "end": "2026-12-13T15:50:34.4088886+08:00"
+    },
+    "onReopen": {
+      "sheets": [
+        {
+          "sheet": "Sheet1",
+          "rows": [
+            [
+              "",
+              "甲线（分钟）",
+              "乙线（分钟）"
+            ],
+            [
+              "第 1 次",
+              5,
+              1
+            ],
+            [
+              "第 2 次",
+              6,
+              6
+            ],
+            [
+              "第 3 次",
+              7,
+              8
+            ]
+          ],
+          "formula": {}
+        }
+      ],
+      "chart": [
+        {
+          "cat": {
+            "formula": "Sheet1!$A$2:$A$4",
+            "cached": [
+              "第 1 次",
+              "第 2 次",
+              "第 3 次"
+            ]
+          },
+          "val": {
+            "formula": "Sheet1!$B$2:$B$4",
+            "cached": [
+              "5",
+              "6",
+              "7"
+            ]
+          }
+        },
+        {
+          "cat": {
+            "formula": "Sheet1!$A$2:$A$4",
+            "cached": [
+              "第 1 次",
+              "第 2 次",
+              "第 3 次"
+            ]
+          },
+          "val": {
+            "formula": "Sheet1!$C$2:$C$4",
+            "cached": [
+              "1",
+              "6",
+              "8"
+            ]
+          }
+        }
+      ]
+    },
+    "pdfPageCounts": {
+      "show": 4,
+      "handoff": 4
+    },
+    "workbenchProbe": {
+      "name": "PS",
+      "pages": 4,
+      "notes": 4,
+      "slide": 2,
+      "shape": "5",
+      "chartPart": "ppt/charts/chart1.xml",
+      "workbook": "ppt/embeddings/Microsoft_Excel_Worksheet1.xlsx",
+      "series": [
+        {
+          "index": 0,
+          "name": "甲线（分钟）",
+          "values": [
+            {
+              "index": 0,
+              "value": 5
+            },
+            {
+              "index": 1,
+              "value": 6
+            },
+            {
+              "index": 2,
+              "value": 7
+            }
+          ]
+        },
+        {
+          "index": 1,
+          "name": "乙线（分钟）",
+          "values": [
+            {
+              "index": 0,
+              "value": 1
+            },
+            {
+              "index": 1,
+              "value": 6
+            },
+            {
+              "index": 2,
+              "value": 11
+            }
+          ]
+        }
+      ],
+      "attempt": {
+        "series": 1,
+        "point": 2,
+        "value": 8
+      },
+      "after": [
+        {
+          "index": 0,
+          "name": "甲线（分钟）",
+          "values": [
+            {
+              "index": 0,
+              "value": 5
+            },
+            {
+              "index": 1,
+              "value": 6
+            },
+            {
+              "index": 2,
+              "value": 7
+            }
+          ]
+        },
+        {
+          "index": 1,
+          "name": "乙线（分钟）",
+          "values": [
+            {
+              "index": 0,
+              "value": 1
+            },
+            {
+              "index": 1,
+              "value": 6
+            },
+            {
+              "index": 2,
+              "value": 8
+            }
+          ]
+        }
+      ]
+    },
+    "revision": {
+      "start": "2026-12-13T15:53:12.2069383+08:00",
+      "mode": "PowerPoint.Application hidden COM",
+      "input": "workbench.pptx",
+      "author": "editor after a one-point change, outside scored deliveries",
+      "closed": "2026-12-13T15:53:12.9681755+08:00",
+      "reopened": "2026-12-13T15:53:12.9958971+08:00",
+      "notes": [
+        "这是一次虚构的候车观察，每条线只等了三次车。请大家先猜哪条线平均更久，也可以猜一样久。先听一位观众说说理由。",
+        "主持人停顿约 10 秒，让观众选择甲线或乙线。可以请观众举手或在心里作答。此页不要提前揭晓数据；引导大家留意“平均”和“每次差别”是两个问题。",
+        "甲线合计等了十八分钟，乙线十五分钟。每条线都等了三次，平均每次甲线比乙线多等一分钟。请大家找一找，等车最久的那一次在哪条线？",
+        "请一位观众分别算出两条线最长与最短的差距。再问大家，赶着换车时，除了平均等多久，还想知道什么？这次观察不足以替整条线路下结论。"
+      ],
+      "seriesB": [
+        1.0,
+        6.0,
+        8.0
+      ],
+      "end": "2026-12-13T15:53:14.4304977+08:00",
+      "reopenedData": {
+        "sheets": [
+          {
+            "sheet": "Sheet1",
+            "rows": [
+              [
+                "",
+                "甲线（分钟）",
+                "乙线（分钟）"
+              ],
+              [
+                "第 1 次",
+                5,
+                1
+              ],
+              [
+                "第 2 次",
+                6,
+                6
+              ],
+              [
+                "第 3 次",
+                7,
+                8
+              ]
+            ],
+            "formula": {}
+          }
+        ],
+        "chart": [
+          {
+            "cat": {
+              "formula": "Sheet1!$A$2:$A$4",
+              "cached": [
+                "第 1 次",
+                "第 2 次",
+                "第 3 次"
+              ]
+            },
+            "val": {
+              "formula": "Sheet1!$B$2:$B$4",
+              "cached": [
+                "5",
+                "6",
+                "7"
+              ]
+            }
+          },
+          {
+            "cat": {
+              "formula": "Sheet1!$A$2:$A$4",
+              "cached": [
+                "第 1 次",
+                "第 2 次",
+                "第 3 次"
+              ]
+            },
+            "val": {
+              "formula": "Sheet1!$C$2:$C$4",
+              "cached": [
+                "1",
+                "6",
+                "8"
+              ]
+            }
+          }
+        ]
+      },
+      "pdfPageCount": 4
+    }
+  },
+  "fog": {
+    "original": {
+      "start": "2026-12-13T15:46:21.0044640+08:00",
+      "document": "fog",
+      "office": "16.0.20625.20206",
+      "mode": "PowerPoint COM SlideShowSettings.Run, ppShowTypeWindow",
+      "slides": [
+        {
+          "notes": "请把一张纸对折，左边写初判，右边留给定稿。今晚各位是雾港夜报的夜班编辑。离闭版只剩一轮校对，刚才送来的报表说，五月少了十七班准点船。先别猜原因。\r船班、港名和收发单均为教学虚构。请等大家拿好纸笔后再翻页。",
+          "timed": false,
+          "slide": 1,
+          "effects": 0,
+          "hidden": false
+        },
+        {
+          "notes": "把这条标题完整读一遍。四月、五月都是完整观察期。按计划开行的每一班只记一次，没有取消或漏登。这里的准点率等于准点班次除以开行班次。\r请每人独立写下签发或退回，并圈出一处最需要证据的措辞。给二十秒。此时只讨论合计表看得见的事实，暂不公布分线情况。",
+          "timed": false,
+          "slide": 2,
+          "effects": 0,
+          "hidden": false
+        },
+        {
+          "notes": "两位记者刚刚把分线记录送到。请左半场负责近湾，右半场负责外岛。先报你们拿到的分子和分母，再把两个月的准点率算出来。给三十秒。\r提醒各组核对开行班次的合计。请不要翻到下一页，直到两组都报出了自己的结果。",
+          "timed": false,
+          "slide": 3,
+          "effects": 0,
+          "hidden": false
+        },
+        {
+          "notes": "请两组逐一核对。近湾从一百八十除以二百，变成九十五除以一百。外岛从四十除以八十，变成一百零八除以一百八十。两条线的准点率都上升了。\r让一位读者指出原题中缺证据的地方。准点和航速是两件事。再问一句，分线都提高了，全港合计为什么反而下降？",
+          "timed": false,
+          "slide": 4,
+          "effects": 0,
+          "hidden": false
+        },
+        {
+          "notes": "请看两排船班。每格代表二十班，两个月各有十四格。请用手指沿四月的近湾段往下移。哪五格变了颜色？外岛的班次占比从八十除以二百八十，上升到一百八十除以二百八十。\r这是在比较两个月的构成，无法从表中找出哪一艘船调了班。请问大家，五月哪条线的准点率仍然较低？",
+          "timed": false,
+          "slide": 5,
+          "effects": 0,
+          "hidden": false
+        },
+        {
+          "notes": "请大家拿出一张假想班表。沿用四月的近湾二百班、外岛八十班，暂时只把准点率换成五月的数字。请算出这张表上准点的班次有多少，加起来会比四月多还是少？\r留二十秒。追问为什么不能直接取百分之九十五与百分之六十的平均值。请听到有人回答两线班次不同以后再翻页。",
+          "timed": false,
+          "slide": 6,
+          "effects": 0,
+          "hidden": false
+        },
+        {
+          "notes": "近湾推算有一百九十班准点，外岛有四十八班。相加得到二百三十八班，合计准点率是百分之八十五。和四月的二百二十班相比，分线准点率的提升贡献了十八班。\r在纸上把二百三十八圈起来，旁边写上推算。调度室没有报过这个数。接下来只改班次配比，五月的两条准点率保持原样。",
+          "timed": false,
+          "slide": 7,
+          "effects": 0,
+          "hidden": false
+        },
+        {
+          "notes": "请让一名编辑把五格班次从近湾栏移到外岛栏。现在沿用五月的分线准点率。近湾少一百班，按百分之九十五少算九十五班准点。外岛多一百班，按百分之六十多算六十班，合起来就少了三十五班。\r问大家，这三十五班从哪个起点扣？等大家答出二百三十八再翻页。这里的调班只是算术对照，不能当成真实调度记录。",
+          "timed": false,
+          "slide": 8,
+          "effects": 0,
+          "hidden": false
+        },
+        {
+          "notes": "请一位编辑沿图读出这条比较路径。先换准点率，二百二十加十八等于二百三十八。再换班次配比，减三十五回到五月实录二百零三。两个月全港各开行二百八十班，所以准点率从百分之七十八点五七降到百分之七十二点五，约降六点零七个百分点。\r若现场有人追问先后顺序，可以先换班次。按四月的分线准点率算，100 × 90% ＋ 180 × 50% ＝ 180。于是先少四十、再多二十三，净差仍是负十七。两笔分量会随比较顺序改变，不能把它们当作因果证据。",
+          "timed": false,
+          "slide": 9,
+          "effects": 0,
+          "hidden": false
+        },
+        {
+          "notes": "请翻到纸的右半边。用一分钟另写一个标题，再用一句话解释合计为什么下降。你要让读者同时看见全港和分线的变化。请不要把下降写成停运，也别把准点率当成航行速度。\r邀请两位编辑读稿。追问一个数字的分母，再问调班原因和乘客感受能不能由这两张表推出。等大家写好以后，才翻到刊发版。",
+          "timed": false,
+          "slide": 10,
+          "effects": 0,
+          "hidden": false
+        },
+        {
+          "notes": "请大家把自己的标题与定稿对照。用一句话解释给读者听。两条线都更准点了，可准点率仍较低的外岛线承担了更多班次，所以全港合计反而下降。\r请保留一条编辑底线。表格能说明班次构成和准点比例，无法说明调班原因、实际航速或每位乘客的感受。若要继续采访，你会向调度室索取哪一份记录？\r本案为教学虚构。船班、港名及收发单均不对应真实新闻。",
+          "timed": false,
+          "slide": 11,
+          "effects": 0,
+          "hidden": false
+        }
+      ],
+      "positions": [
+        {
+          "slide": 1,
+          "position": 1,
+          "time": "2026-12-13T15:46:27.9405139+08:00"
+        },
+        {
+          "slide": 2,
+          "position": 2,
+          "time": "2026-12-13T15:46:28.3126216+08:00"
+        },
+        {
+          "slide": 3,
+          "position": 3,
+          "time": "2026-12-13T15:46:28.5748036+08:00"
+        },
+        {
+          "slide": 4,
+          "position": 4,
+          "time": "2026-12-13T15:46:28.8364965+08:00"
+        },
+        {
+          "slide": 5,
+          "position": 5,
+          "time": "2026-12-13T15:46:29.1017794+08:00"
+        },
+        {
+          "slide": 6,
+          "position": 6,
+          "time": "2026-12-13T15:46:29.3634055+08:00"
+        },
+        {
+          "slide": 7,
+          "position": 7,
+          "time": "2026-12-13T15:46:29.6411004+08:00"
+        },
+        {
+          "slide": 8,
+          "position": 8,
+          "time": "2026-12-13T15:46:29.9177649+08:00"
+        },
+        {
+          "slide": 9,
+          "position": 9,
+          "time": "2026-12-13T15:46:30.1821371+08:00"
+        },
+        {
+          "slide": 10,
+          "position": 10,
+          "time": "2026-12-13T15:46:30.4473803+08:00"
+        },
+        {
+          "slide": 11,
+          "position": 11,
+          "time": "2026-12-13T15:46:30.7092534+08:00"
+        }
+      ],
+      "count": 11,
+      "opened": "2026-12-13T15:46:23.0716032+08:00",
+      "ppt_process": 31240,
+      "chart": {
+        "type": 65,
+        "linked": false,
+        "series": [
+          {
+            "x": [
+              "四月",
+              "五月"
+            ],
+            "name": "近湾",
+            "y": [
+              90.0,
+              95.0
+            ]
+          },
+          {
+            "x": [
+              "四月",
+              "五月"
+            ],
+            "name": "外岛",
+            "y": [
+              50.0,
+              60.0
+            ]
+          }
+        ]
+      },
+      "pdf": "2026-12-13T15:46:27.1866831+08:00",
+      "end": "2026-12-13T15:46:30.7833224+08:00"
+    },
+    "originalData": {
+      "sheets": [
+        {
+          "sheet": "Sheet1",
+          "rows": [
+            [
+              "",
+              "近湾",
+              "外岛"
+            ],
+            [
+              "四月",
+              90,
+              50
+            ],
+            [
+              "五月",
+              95,
+              60
+            ]
+          ],
+          "formula": {}
+        }
+      ],
+      "chart": [
+        {
+          "cat": {
+            "formula": "Sheet1!$A$2:$A$3",
+            "cached": [
+              "四月",
+              "五月"
+            ]
+          },
+          "val": {
+            "formula": "Sheet1!$B$2:$B$3",
+            "cached": [
+              "90",
+              "95"
+            ]
+          }
+        },
+        {
+          "cat": {
+            "formula": "Sheet1!$A$2:$A$3",
+            "cached": [
+              "四月",
+              "五月"
+            ]
+          },
+          "val": {
+            "formula": "Sheet1!$C$2:$C$3",
+            "cached": [
+              "50",
+              "60"
+            ]
+          }
+        }
+      ]
+    },
+    "handoff": {
+      "document": "fog",
+      "input": "workbench",
+      "mode": "PowerPoint.Application hidden COM, title revision, save, close, reopen, export PDF",
+      "start": "2026-12-13T15:50:35.1990543+08:00",
+      "powerPointProcess": 27664,
+      "titleBefore": "夜班编辑会",
+      "closed": "2026-12-13T15:50:35.3079665+08:00",
+      "reopened": "2026-12-13T15:50:35.3489249+08:00",
+      "titleAfter": "夜班编辑会（复核）",
+      "series": [
+        {
+          "name": "近湾",
+          "x": [
+            "四月",
+            "五月"
+          ],
+          "y": [
+            90.0,
+            95.0
+          ]
+        },
+        {
+          "name": "外岛",
+          "x": [
+            "四月",
+            "五月"
+          ],
+          "y": [
+            50.0,
+            62.0
+          ]
+        }
+      ],
+      "end": "2026-12-13T15:50:37.2590184+08:00"
+    },
+    "onReopen": {
+      "sheets": [
+        {
+          "sheet": "Sheet1",
+          "rows": [
+            [
+              "",
+              "近湾",
+              "外岛"
+            ],
+            [
+              "四月",
+              90,
+              50
+            ],
+            [
+              "五月",
+              95,
+              62
+            ]
+          ],
+          "formula": {}
+        }
+      ],
+      "chart": [
+        {
+          "cat": {
+            "formula": "Sheet1!$A$2:$A$3",
+            "cached": [
+              "四月",
+              "五月"
+            ]
+          },
+          "val": {
+            "formula": "Sheet1!$B$2:$B$3",
+            "cached": [
+              "90",
+              "95"
+            ]
+          }
+        },
+        {
+          "cat": {
+            "formula": "Sheet1!$A$2:$A$3",
+            "cached": [
+              "四月",
+              "五月"
+            ]
+          },
+          "val": {
+            "formula": "Sheet1!$C$2:$C$3",
+            "cached": [
+              "50",
+              "62"
+            ]
+          }
+        }
+      ]
+    },
+    "pdfPageCounts": {
+      "show": 11,
+      "handoff": 11
+    },
+    "workbenchProbe": {
+      "name": "fog",
+      "pages": 11,
+      "notes": 11,
+      "slide": 3,
+      "shape": "8",
+      "chartPart": "ppt/charts/chart1.xml",
+      "workbook": "ppt/embeddings/Microsoft_Excel_Worksheet1.xlsx",
+      "series": [
+        {
+          "index": 0,
+          "name": "近湾",
+          "values": [
+            {
+              "index": 0,
+              "value": 90
+            },
+            {
+              "index": 1,
+              "value": 95
+            }
+          ]
+        },
+        {
+          "index": 1,
+          "name": "外岛",
+          "values": [
+            {
+              "index": 0,
+              "value": 50
+            },
+            {
+              "index": 1,
+              "value": 60
+            }
+          ]
+        }
+      ],
+      "attempt": {
+        "series": 1,
+        "point": 1,
+        "value": 62
+      },
+      "after": [
+        {
+          "index": 0,
+          "name": "近湾",
+          "values": [
+            {
+              "index": 0,
+              "value": 90
+            },
+            {
+              "index": 1,
+              "value": 95
+            }
+          ]
+        },
+        {
+          "index": 1,
+          "name": "外岛",
+          "values": [
+            {
+              "index": 0,
+              "value": 50
+            },
+            {
+              "index": 1,
+              "value": 62
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

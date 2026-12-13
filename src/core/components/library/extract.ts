@@ -210,6 +210,7 @@ export function extractComponentLibraryEntry(project: CourseProjectV10, resource
   for (const input of options.inputs ?? []) if (!instances[input.instanceId]) throw new Error(`输入角色不属于提炼对象：${input.instanceId}`)
   const referencedStateKeys = new Set<string>()
   for (const instance of Object.values(instances)) {
+    if (instance.frameLink && !instances[instance.frameLink.anchorId]) delete instance.frameLink
     for (const key of componentLibraryStateReferences(instance, definitions[instance.definitionId])) referencedStateKeys.add(key)
     for (const surface of surfaces) for (const state of surface.presentation?.states ?? []) if (state.overrides[instance.id]?.data !== undefined)
       for (const key of componentLibraryStateReferences({ ...instance, data: state.overrides[instance.id]!.data! }, definitions[instance.definitionId])) referencedStateKeys.add(key)

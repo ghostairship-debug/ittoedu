@@ -2,6 +2,7 @@ import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { createHash } from 'node:crypto'
 import { PDFDocument } from 'pdf-lib'
+import type { OfficeFormat } from '../../../shared/workbench/officeFiles'
 import { descendants, NS, OfficePackage } from './officePackage'
 import { WordPreviewError, throwWordPreviewError } from './WordPreviewError'
 
@@ -13,6 +14,7 @@ export interface WordPreviewEngine {
 export interface WordPreviewConversionInput {
   /** An owned disposable copy, never the user's original file. */
   sourcePath: string
+  format?: OfficeFormat
   outputDirectory: string
   profileDirectory: string
   signal?: AbortSignal
@@ -34,6 +36,11 @@ export interface WordPreviewPdf {
 }
 
 const sha256 = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex')
+const roots = {
+  docx: { name: 'document', namespaces: [NS.word, 'http://purl.oclc.org/ooxml/wordprocessingml/main'] },
+  pptx: { name: 'presentation', namespaces: [NS.slide, 'http://purl.oclc.org/ooxml/presentationml/main'] },
+  xlsx: { name: 'workbook', namespaces: [NS.sheet, 'http://purl.oclc.org/ooxml/spreadsheetml/main'] },
+}
 
 /**
  * Creates a disposable paginated projection from a file-owner snapshot.
@@ -41,7 +48,8 @@ const sha256 = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest(
  * this service deliberately accepts no path to an original document and has no writer.
  */
 export class WordPreviewService {
-  constructor(private readonly temporaryRoot: string, private readonly convert: WordPreviewConverter) {}
+  constructor(private readonly temporaryRoot: string, private readonly convert: WordPreviewConverter,
+    private readonly format: OfficeFormat = 'docx') {}
 
   async render(bytes: Uint8Array, options: { signal?: AbortSignal } = {}): Promise<WordPreviewPdf> {
     options.signal?.throwIfAborted()
@@ -49,7 +57,8 @@ export class WordPreviewService {
     let externalContent: number
     try {
       const pkg = new OfficePackage(source), main = pkg.xml(pkg.main()).documentElement
-      if (![NS.word, 'http://purl.oclc.org/ooxml/wordprocessingml/main'].includes(main.namespaceURI ?? '') || main.localName !== 'document') {
+      const root = roots[this.format]
+      if (!root.namespaces.includes(main.namespaceURI ?? '') || main.localName !== root.name) {
         throw new WordPreviewError('invalid_document')
       }
       externalContent = Object.keys(pkg.parts).filter(part => part.endsWith('.rels')).reduce((count, part) => count
@@ -60,14 +69,14 @@ export class WordPreviewService {
     await fs.mkdir(this.temporaryRoot, { recursive: true })
     const directory = await fs.mkdtemp(path.join(this.temporaryRoot, 'word-preview-'))
     try {
-      const sourcePath = path.join(directory, 'document.docx')
+      const sourcePath = path.join(directory, `document.${this.format}`)
       const outputDirectory = path.join(directory, 'rendered')
       const profileDirectory = path.join(directory, 'profile')
       await fs.mkdir(outputDirectory)
       await fs.mkdir(profileDirectory)
       await fs.writeFile(sourcePath, source)
       options.signal?.throwIfAborted()
-      const conversion = await this.convert({ sourcePath, outputDirectory, profileDirectory, signal: options.signal })
+      const conversion = await this.convert({ sourcePath, format: this.format, outputDirectory, profileDirectory, signal: options.signal })
       options.signal?.throwIfAborted()
       // Each invocation has its own empty output directory. An old successful PDF
       // cannot satisfy a failed reload of a newer document version.

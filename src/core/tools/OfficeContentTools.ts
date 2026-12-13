@@ -6,12 +6,20 @@ import { xlsxFindSchema } from '../../shared/workbench/xlsxProductivity'
 import type { ModelJsonObject } from '../../shared/workbench/modelProvider'
 
 const path = z.string().min(1).max(32767)
+const printPreview = z.union([z.boolean(), z.object({ pages: z.array(z.number().int().positive()).min(1) })])
+const writePreview = printPreview.describe('随写入回执查看同版印样，省去单独读取。true 看前两页及末页，或 {pages:[1,3]} 指定纸页（从 1 开始）。省略则写入时不出图。').optional()
+const readPreview = printPreview.describe('使用 page、regions、design、sketch、svg、labels 或 highlights 新建且未随写入取图时，首次整稿读取附印样，false 跳过。true 看前两页及末页，或 {pages:[1,3]} 指定纸页（从 1 开始）。编辑位置仍以 inspection 为准。').optional()
+const trialCell = z.string().regex(/^[a-zA-Z]{1,3}[1-9][0-9]*$/)
+const xlsxTrial = z.object({
+  sheet: z.string().min(1), inputs: z.record(trialCell, z.union([z.number().finite(), z.string(), z.boolean()])),
+  read: z.array(trialCell).min(1),
+}).describe('Excel 只读试算。如 {sheet:"用量",inputs:{C3:10},read:["D3","E3"]}。返回变更前后的结果和公式，不写入原件。')
 export const officeContentSchemas = {
-  'office.inspect': z.object({ path, find: xlsxFindSchema.optional(), object: officeObjectSourceTargetSchema
+  'office.inspect': z.object({ path, preview: readPreview, trial: xlsxTrial.optional(), find: xlsxFindSchema.optional(), object: officeObjectSourceTargetSchema
     .optional().describe('底层修改前读取指定对象的原生内容。页、段落和表格索引从 0 开始。') }).strict()
     .refine(input => !input.find || !input.object, '请分别使用 find 查找文本和 object 读取原生内容。'),
-  'office.create': z.object({ path: path.optional(), name: z.string().min(1).max(200), content: officeCreateContentSchema }).strict(),
-  'office.edit': z.object({ path, expectedVersion: z.string().min(1).max(256).optional(),
+  'office.create': z.object({ path: path.optional(), name: z.string().min(1).max(200), content: officeCreateContentSchema, preview: writePreview }).strict(),
+  'office.edit': z.object({ path, expectedVersion: z.string().min(1).max(256).optional(), preview: writePreview,
     onlySelection: z.boolean().optional().describe('Office 临时编辑卡中，用户明确要求只改选区时设为 true。'), content: officeAgentEditContentSchema }).strict(),
   'office.deepEdit': z.object({ path, expectedVersion: z.string().min(1).max(256).optional(),
     onlySelection: z.boolean().optional().describe('用户明确要求只改选区时设为 true。'), content: officeAgentObjectEditSchema }).strict(),
@@ -43,9 +51,9 @@ export function officeCardMutationSchema(name: string, format?: string): ModelJs
 export const officeContentTools = (Object.keys(officeContentSchemas) as OfficeContentToolName[]).map(name => ({
   name,
   description: ({
-    'office.inspect': '读取当前 DOCX、XLSX 或 PPTX 的共同草稿、表格、工作表、幻灯片对象、图表和动画。仅传 path 读取内容，office.edit 自动绑定此次观察到的版本。XLSX 可传 find:{text,sheets?:"all"|表名数组,areas?,caseSensitive?,exact?,formulas?} 仅返回可见命中 matches。底层编辑可用object:{format:"xlsx",packageParts:true}列部件，用object:{format:"xlsx",packagePart:"xl/workbook.xml"}读部件，format须与文件一致。',
-    'office.create': '用内容新建并保存 Word、Excel 或 PowerPoint 原格式文件。content 提供段落/表格、工作表数据/公式或幻灯片内容；软件负责文件组装、登记和保存。path 为目标目录，省略时用会话所属位置；name 为文件名。',
-    'office.edit': '先用 office.inspect 读取内容。局部修改进入统一撤销历史，已打开文件保留可编辑草稿，写盘以 saved 为准。DOCX 支持正文、样式、表格、图片和页面设置。insertImage 在 after 段落后插图，PPTX replaceImage 原位换图，两者直接传本任务图片 source 或 resource 到 source 字段。imageSize 用 images[].index 定位，单改替代文字只填 image 和 alt。XLSX 支持公式、工作表、chartAdd 图表、crossSummary 可见行交叉汇总到新表、replaceText 跨表替换可见文本常量。不支持的公式保留并报告计算范围。PPTX 沿用零基 slide、shapeId，软件补齐幻灯片及图表部件和版本。chartValue 给出 series、point 和 value，同步数值缓存和内嵌工作簿。animationTiming 仅改可编辑行为时长。',
+    'office.inspect': '读取当前 DOCX、XLSX 或 PPTX 的共同草稿、表格、工作表、幻灯片对象、图表和动画。传 path 读取内容，加 preview:true 取得实际印样及定位线索，office.edit 自动绑定此次观察到的版本。XLSX 可用 trial:{sheet,inputs:{C3:10},read:["D3"]} 在副本试算。传 find:{text,sheets?:"all"|表名数组,areas?,caseSensitive?,exact?,formulas?} 仅返回可见命中 matches。底层编辑可用object:{format:"xlsx",packageParts:true}列部件，用object:{format:"xlsx",packagePart:"xl/workbook.xml"}读部件，format须与文件一致。',
+    'office.create': '用内容新建并保存 Word、Excel 或 PowerPoint 原格式文件。content 提供段落/表格、工作表数据/公式或幻灯片内容；软件负责文件组装、登记和保存。path 为目标目录，省略时用会话所属位置；name 为文件名。最外层加 preview:true 同时返回印样和可编辑位置。',
+    'office.edit': '沿用本任务最近一次读取或写入回执中的版本和位置，未观察时先 office.inspect。最外层加 preview:true 同时查看修改后印样。局部修改进入统一撤销历史，已打开文件保留可编辑草稿，写盘以 saved 为准。DOCX 的 tableRowHeight 用 table、row、minHeightMm 改行高，0 恢复自动。insertImage 在 after 段落后插图，PPTX replaceImage 原位换图，两者直接传本任务图片 source 或 resource 到 source 字段。imageSize 用 images[].index 定位，单改替代文字只填 image 和 alt。XLSX 公式编辑用 {sheet,cell,value:{formula:"A1+B1"}}，字符串不计算。支持工作表、chartAdd 图表、crossSummary 可见行交叉汇总到新表、replaceText 跨表替换可见文本常量。不支持的公式保留并报告计算范围。PPTX 沿用零基 slide、shapeId，软件补齐幻灯片及图表部件和版本。replacePhrase 用 from、to 原位换唯一短语。chartValue 给出 series、point 和 value，同步数值缓存和内嵌工作簿。notes 用 slide 和 text 整页改已有演讲者备注，可与 chartValue 同批提交。animationTiming 仅改可编辑行为时长。',
     'office.deepEdit': '当常规 office.edit 无法表达需要的修改时，按对象或原生 XML 部件修改已打开的 Office 草稿。可增删、重组原生节点并更新依赖关系。先用 office.inspect 读取目标，PPT 对象给 slide 和 shapeId，原生部件给 part，软件沿用观察版本。修改进入当前草稿和统一撤销历史。冲突时按报错位置读取最新稿并修正。',
     'office.acceptCandidate': '接受本任务已就绪的完整 DOCX/XLSX/PPTX 候选。先 office.inspect 读取原件版本及将修改的原生部件；用 compute.run 等既有工具在冻结输入副本上生成候选，原样传回 source。content.changes 声明目标部件、原部件版本和可选 XML 子树，未声明结构必须保全。软件校验实际差异、关系和选区，合并无关人工草稿，对最终 Excel 重算，并进入共同 History；打开的文件保持未保存。不要另行覆盖原件。冲突或无法证明保全时拒绝。路径声明错误且回执确认未修改时，按当前XML纠正声明后可重试同一ready候选；不得扩大目标范围或把拒绝回执报告为修改成功。',
   })[name],

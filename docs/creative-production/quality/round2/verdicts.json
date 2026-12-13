@@ -1,0 +1,479 @@
+{
+  "AG": {
+    "status": "需修",
+    "reason": "终稿能用方向键返回，第三页题目仍在下方画外，无法选答。只改组框没有重排子项。",
+    "blind": "63057",
+    "reviews": [
+      "glxeast.md",
+      "glxwest.md"
+    ]
+  },
+  "AP": {
+    "status": "需修",
+    "reason": "数值算对了，末页用从 62 起的柱形刻度表现 65 和 70，夸大优势。两位评审均选更新版。",
+    "blind": "24700",
+    "reviews": [
+      "east1.md",
+      "west1.md"
+    ]
+  },
+  "AW": {
+    "status": "需修",
+    "reason": "单面委托在 Word 成了两页，第二页只留一条作答线。",
+    "blind": "64162",
+    "reviews": [
+      "east1.md",
+      "west1.md"
+    ]
+  },
+  "AX": {
+    "status": "需修",
+    "reason": "账单 269 元正确，但“买后多出”未包含已有余量，长程组余 3 张被算成 0。",
+    "blind": "48432",
+    "reviews": [
+      "east1.md",
+      "west1.md"
+    ]
+  },
+  "BG": {
+    "status": "需修",
+    "reason": "三道题和往返可用，末页只见第 7–18 格，8 个星花位置对调，图案与判分矛盾。",
+    "blind": "65336",
+    "reviews": [
+      "glxeast.md",
+      "glxwest.md"
+    ]
+  },
+  "BP": {
+    "status": "直接交付",
+    "reason": "原始四组试吃数、分层和等权估算相符。原生图可编辑，讲稿解释反转，建议先试销。",
+    "blind": "36082",
+    "reviews": [
+      "east1.md",
+      "west1.md"
+    ]
+  },
+  "BW": {
+    "status": "需修",
+    "reason": "37 毫米的四行书写区将衣签和解释区挤到第二页。首次印样服务报错，作者未宣称单页已核实。",
+    "blind": "17122",
+    "reviews": [
+      "east1.md",
+      "west1.md"
+    ]
+  },
+  "BX": {
+    "status": "需修",
+    "reason": "首稿循环引用，自改后两处公式成了文字，改数不会更新应付金额。",
+    "blind": "48139",
+    "reviews": [
+      "east1.md",
+      "west1.md"
+    ]
+  },
+  "CG": {
+    "status": "需修",
+    "reason": "前两页先露答案，第三页逐项反馈未被识别，交付稿无可点选项。修复后的软件回放另列。",
+    "blind": "72664",
+    "reviews": [
+      "glxeast.md",
+      "glxwest.md"
+    ]
+  },
+  "CP": {
+    "status": "需修",
+    "reason": "判断和加片追问正确，委托要求保留的丙方案每张 5 MB 在画面和口播中遗漏。",
+    "blind": "80227",
+    "reviews": [
+      "east2.md",
+      "west2.md"
+    ]
+  },
+  "CW": {
+    "status": "需修",
+    "reason": "第三轮把第二轮的两桌倒序再排了一次，留两组没有交手。",
+    "blind": "74289",
+    "reviews": [
+      "east2.md",
+      "west2.md"
+    ]
+  },
+  "CX": {
+    "status": "直接交付",
+    "reason": "首稿把合计写成文字，自改后 18 种场景 252 个结果均正确。说明栏可再收紧。",
+    "blind": "73609",
+    "reviews": [
+      "east2.md",
+      "west2.md"
+    ]
+  },
+  "DG": {
+    "status": "需修",
+    "reason": "运行终态 partial。三站能答，首站要用方向键，关键方砖被画成了竖线。",
+    "blind": "88585",
+    "reviews": [
+      "glxeast.md",
+      "glxwest.md"
+    ]
+  },
+  "DP": {
+    "status": "需修",
+    "reason": "3 个时段、4 个时点，开场讲稿说成四段记录。拼贴气质弱。",
+    "blind": "81868",
+    "reviews": [
+      "east2.md",
+      "west2.md"
+    ]
+  },
+  "DW": {
+    "status": "直接交付",
+    "reason": "保留原始数据和五条待查句，一张黑白纸能独立核对并填写，未泄题。",
+    "blind": "57855",
+    "reviews": [
+      "east2.md",
+      "west2.md"
+    ]
+  },
+  "DX": {
+    "status": "需修",
+    "reason": "印样和原生 Excel 重算显示排名及晋级共 8 格 #NAME?，实因函数保存时少前缀。",
+    "blind": "97495",
+    "reviews": [
+      "east2.md",
+      "west2.md"
+    ]
+  },
+  "EG": {
+    "status": "需修",
+    "reason": "部分完成。四种组合落点正确，二号拨片的图却没有随动作正确改变，且提前给答案。",
+    "blind": "97470",
+    "reviews": [
+      "glxeast2.md",
+      "glxwest2.md"
+    ]
+  },
+  "EP": {
+    "status": "需修",
+    "reason": "106 人、差额和未覆盖人数都对，明确要求的手绘星图风格没有实现。",
+    "blind": "70465",
+    "reviews": [
+      "east3.md",
+      "west3.md"
+    ]
+  },
+  "EW": {
+    "status": "需修",
+    "reason": "两联可剪开，钱数正确。顾客联擅自增加了代取手续，未获店家授权。",
+    "blind": "34081",
+    "reviews": [
+      "east3.md",
+      "west3.md"
+    ]
+  },
+  "EX": {
+    "status": "直接交付",
+    "reason": "独立 Excel 实测 13 个场景 312 个结果正确。闲置产能不跨天，缺口会结转。",
+    "blind": "71292",
+    "reviews": [
+      "east3.md",
+      "west3.md"
+    ]
+  },
+  "FG": {
+    "status": "需修",
+    "reason": "操作与判定能跑通，但左盘加一颗栗子后图上没有添物，秤盘与水果分离。",
+    "blind": "52726",
+    "reviews": [
+      "glxeast2.md",
+      "glxwest2.md"
+    ]
+  },
+  "FP": {
+    "status": "需修",
+    "reason": "原生图保留七次实测，第二页三处却把新版中位数 3 秒说成 4 秒。",
+    "blind": "61735",
+    "reviews": [
+      "east3.md",
+      "west3.md"
+    ]
+  },
+  "FW": {
+    "status": "需修",
+    "reason": "字盘和任务正确。儿童作答线偏密，下半页闲置，两名评审意见不同，按书写用途从严。",
+    "blind": "20731",
+    "reviews": [
+      "east3.md",
+      "west3.md"
+    ]
+  },
+  "FX": {
+    "status": "直接交付",
+    "reason": "分摊主取整后再汇总，原生 Excel 18 个场景 360 个结果均对。全退、最低、封顶都可改验。",
+    "blind": "69588",
+    "reviews": [
+      "east3.md",
+      "west3.md"
+    ]
+  },
+  "GG": {
+    "status": "需修",
+    "reason": "三幕均可配对，错灯提示有效。两位评审认为可以上课，但末页“灯阵对齐，入场！”按钮点击后没有动作。",
+    "blind": "35964",
+    "reviews": [
+      "glxeast2.md",
+      "glxwest2.md"
+    ]
+  },
+  "GP": {
+    "status": "需修",
+    "reason": "百分比计算正确，但讲稿把命中和出手顺序倒置成“二十四中五十”，影响教练照读。",
+    "blind": "69899",
+    "reviews": [
+      "east4.md",
+      "west4.md"
+    ]
+  },
+  "GW": {
+    "status": "需修",
+    "reason": "总数应保持三个藤篮。已说移一只到地面，又在送上台栏写送一只，照做会多送。",
+    "blind": "40167",
+    "reviews": [
+      "east4.md",
+      "west4.md"
+    ]
+  },
+  "GX": {
+    "status": "直接交付",
+    "reason": "先把汇总引用写到标题行，自己修正后，原生复核 12 个场景 324 个结果正确。",
+    "blind": "54678",
+    "reviews": [
+      "east4.md",
+      "west4.md"
+    ]
+  },
+  "HG": {
+    "status": "需修",
+    "reason": "运行终态 partial。九个选项均可改答，首末页反馈需滚动才看全，第二页未答先露出“今天午休”。",
+    "blind": "26989",
+    "reviews": [
+      "glxeast2.md",
+      "glxwest2.md"
+    ]
+  },
+  "HP": {
+    "status": "直接交付",
+    "reason": "分清 76 人与 120 人两种分母，61 票通过，反向边界 31 票正确。讲稿和原生图齐全。",
+    "blind": "90333",
+    "reviews": [
+      "east4.md",
+      "west4.md"
+    ]
+  },
+  "HW": {
+    "status": "需修",
+    "reason": "折痕方向文字正确，桥头示意却把两侧的书和跨距画在同一视角，可能引导错误折法。",
+    "blind": "60882",
+    "reviews": [
+      "east4.md",
+      "west4.md"
+    ]
+  },
+  "HX": {
+    "status": "需修",
+    "reason": "初值和印样均过，但同样显示 12:20 的两格底层小数不同。17 个场景中 4 组守满人数有误。",
+    "blind": "23240",
+    "reviews": [
+      "east4.md",
+      "west4.md"
+    ]
+  },
+  "IG": {
+    "status": "需修",
+    "reason": "两城合计与差数正确，但点击后正面图没有更新。被挡住的积木应为 2、4 块，末页写成 1、2 块。",
+    "blind": "35817",
+    "reviews": [
+      "glxeast3.md",
+      "glxwest3.md"
+    ]
+  },
+  "IP": {
+    "status": "直接交付",
+    "reason": "分清新增 18 人、失守 6 人和净增 12 人。两项目标一项刚好达标，一项差 2 人，三页讲稿与原生图表可用。",
+    "blind": "15904",
+    "reviews": [
+      "east6.md",
+      "west6.md"
+    ]
+  },
+  "IW": {
+    "status": "需修",
+    "reason": "三条路线里程和推荐都正确，但导览图的入口重复、线段断开，沿图找不到完整环线和瀑布岔路。",
+    "blind": "78728",
+    "reviews": [
+      "east6.md",
+      "west6.md"
+    ]
+  },
+  "IX": {
+    "status": "直接交付",
+    "reason": "能配 7 套，第 8 套缺长竹条 1 根和尾带 2 段。Excel 原题与变式共 12 个场景，252 个结果均正确。",
+    "blind": "56237",
+    "reviews": [
+      "east6.md",
+      "west6.md"
+    ]
+  },
+  "JG": {
+    "status": "需修",
+    "reason": "三柜都能试选、重试和往返。第二柜要找唯一应留在柜外的盘子，两只应入柜的盘子却都被判对。",
+    "blind": "61632",
+    "reviews": [
+      "glxeast3.md",
+      "glxwest3.md"
+    ]
+  },
+  "JP": {
+    "status": "需修",
+    "reason": "运转和停机合计 37、38 分钟，结论与讲稿正确。停机 2、8 分钟只见于文字，图中缺了委托要求的比较。",
+    "blind": "84718",
+    "reviews": [
+      "east6.md",
+      "west6.md"
+    ]
+  },
+  "JW": {
+    "status": "需修",
+    "reason": "将六个升序年份直接配给乱序背文，六行全部错配，与题意冲突。两条作答线还挤到了第二页。",
+    "blind": "90306",
+    "reviews": [
+      "east6.md",
+      "west6.md"
+    ]
+  },
+  "JX": {
+    "status": "直接交付",
+    "reason": "八天达标 6 天，最长连续 3 天。Excel 15 个场景 300 个结果均正确。“本周小结”宜改成“八天小结”。",
+    "blind": "83580",
+    "reviews": [
+      "east6.md",
+      "west6.md"
+    ]
+  },
+  "RBG": {
+    "status": "需修",
+    "reason": "24 格已全部可见，但第 24 格排在左边，与从右向左读的要求相反，八处星花仍然对调。",
+    "blind": "57505",
+    "reviews": [
+      "glxeast3.md",
+      "glxwest3.md"
+    ]
+  },
+  "RCP": {
+    "status": "需修",
+    "reason": "实图复看后压缩文字，却仍缺丙方案单张原数，还删掉了甲的 9 MB。",
+    "blind": "12865",
+    "reviews": [
+      "eastR.md",
+      "westR.md"
+    ]
+  },
+  "RCW": {
+    "status": "直接交付",
+    "reason": "新会话自行识别重复对阵，换回两场未比项目，六组不重复，原生单页可签名记分。",
+    "blind": "81247",
+    "reviews": [
+      "eastR.md",
+      "westR.md"
+    ]
+  },
+  "RDP": {
+    "status": "需修",
+    "reason": "修了四个时点的视觉标签，仍在开场把三个区间说成四段。",
+    "blind": "60165",
+    "reviews": [
+      "eastR.md",
+      "westR.md"
+    ]
+  },
+  "REW": {
+    "status": "需修",
+    "reason": "应收和实收更清晰，代取规则仍无原始依据。",
+    "blind": "52579",
+    "reviews": [
+      "east5.md",
+      "west5.md"
+    ]
+  },
+  "RFG": {
+    "status": "需修",
+    "reason": "新增的栗子已画出，两种平衡办法均判对。托盘升降时水果仍留在原来的高度，看图数盘中物会出错。",
+    "blind": "14170",
+    "reviews": [
+      "glxeast3.md",
+      "glxwest3.md"
+    ]
+  },
+  "RFP": {
+    "status": "直接交付",
+    "reason": "自行改正第二页大字、正文和备注中的中位数，7 个数据点保留，原生讲稿可照读。",
+    "blind": "40447",
+    "reviews": [
+      "east5.md",
+      "west5.md"
+    ]
+  },
+  "RFW": {
+    "status": "需修",
+    "reason": "识别到空白分配不当，局改换行被拒，最后保存没有改善原稿。",
+    "blind": "80242",
+    "reviews": [
+      "east5.md",
+      "west5.md"
+    ]
+  },
+  "RW": {
+    "status": "直接交付",
+    "reason": "新会话自己从两页收至一页，只改四行最小高度，原题、签条和作答处保留。",
+    "blind": "81500",
+    "reviews": [
+      "eastR.md",
+      "westR.md"
+    ]
+  },
+  "RX": {
+    "status": "需修",
+    "reason": "两条公式已恢复，原生核对 312 格都对。说明文字被截短，电子下单可用，未计完整通过。",
+    "blind": "49510",
+    "reviews": [
+      "eastR.md",
+      "westR.md"
+    ]
+  },
+  "SP": {
+    "status": "需修",
+    "reason": "同题重作已主动绘制原生线图，但占位很小，星图气质和口播仍有分歧。",
+    "blind": "35447",
+    "reviews": [
+      "east5.md",
+      "west5.md"
+    ]
+  },
+  "SW": {
+    "status": "直接交付",
+    "reason": "字盘、坐标和暗号核对正确，三项任务能独立完成，单面黑白可写可圈且未泄题。下半页仍有较多留白。",
+    "blind": "62011",
+    "reviews": [
+      "east6.md",
+      "west6.md"
+    ]
+  },
+  "SX": {
+    "status": "直接交付",
+    "reason": "忙时共 140 人分钟，阿竹一人守满。Excel 与 HX 对照的 17 个场景中，425 个结果均正确。",
+    "blind": "62349",
+    "reviews": [
+      "east6.md",
+      "west6.md"
+    ]
+  }
+}

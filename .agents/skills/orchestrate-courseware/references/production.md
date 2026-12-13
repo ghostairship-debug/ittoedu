@@ -14,29 +14,36 @@
 
 ## 直接进入当前工程
 
-用户授权制作并保存新讲演时，给呈现任务声明 `output:{path:"作品/02-呈现脚本.md",format:"text",slides:{create:"作品/展览.glx",assetBase:"实际素材目录",save:true}}`。软件保存人读稿、创建工程、装配画面并保存。已有目标工程时沿用其 `project` 和 `firstPage`，保留原有内容。预览可用且作品有明确入口与预期时，宿主实点作者导航和选择题。例如从首页进入正文，或揭示证据再翻页；选择题按实际选项检查反馈与后续推进。
+用户授权制作并保存新讲演时，给呈现任务声明 `output:{path:"作品/02-呈现脚本.md",format:"text",slides:{create:"作品/展览.glx",assetBase:"实际素材目录",save:true}}`。软件保存人读稿、创建工程、绑定空白页、装配画面并保存，再按可用路径实点导航和选择题。已有空白稿时，`slides` 里的 `create` 换成 `project` 和 `firstPage`。
 
-已收到独立保存、带逐幕 HTML 的呈现脚本时，直接用 `project.apply {path:"pages",intent:"surface.add",firstPage:"创建回执中的空白页路径",pagesFrom:"作品/02-呈现脚本.md",assetBase:"实际素材目录"}` 采用各页及共用样式。保存已获授权时，沿文档目标调用 `file.save`。
+已有带逐幕 HTML 的脚本时，直接用 `project.apply {project:文档句柄,path:"pages",intent:"surface.add",firstPage:首个空白页路径,pagesFrom:"作品/02-呈现脚本.md",assetBase:"实际素材目录"}` 采用各页及共用样式。新建用 `file.create {name:"作品名.glx",kind:"course-v10"}`。文档句柄取创建回执的 `data.target`，`firstPage` 取 `data.course.surfaces[0].path` 的页面结构路径（`.json`）。页面正文 `.html` 不能充当结构路径。向已有作品追加页面时省略 `firstPage`。
 
-已有作品继续使用当前工程。新建用 `file.create {name:"作品名.glx",kind:"course-v10"}`。多页设计和正文已就绪时，一次提交一组完成的画面，如 `project.apply {path:"pages",intent:"surface.add",firstPage:"创建回执的首个空白页路径",sharedCss:"这部作品共用的样式",assetBase:"素材目录",pages:[{kind:"slide",title:"场景名",content:"本页 HTML"},…]}`。每页自定构图与表达，共用视觉规则只写一次。内联图文有工作区素材时，`assetBase` 指向已授权的目录，各页可用 `<img src="照片.jpg">` 按相对路径引用。已有 HTML 文件用本页的 `from` 直接采用。宿主测量、收齐资源并装配正式对象，返回页面路径供交互接线、局改和检查使用。需要逐步构思时可先做已确定的一组。Flow、Spatial 和不可拆分的程序沿实际用途选择。
+直接制作一组页面时，把 `pagesFrom` 换成 `sharedCss:"共用样式",pages:[{kind:"slide",title:"场景名",content:"本页 HTML"},…]`。已有 HTML 文件用本页的 `from` 直接采用。内联图文有工作区素材时，让 `assetBase` 指向已授权目录，页内按相对路径引用原图。宿主测量并装配正式对象，返回页面路径供接线和续改。Flow、Spatial 和不可拆分的程序沿实际用途选择。
 
 固定画幅里同时有多行实图、图注和来源时，先给标题与页脚留出实际高度，照片按余下空间分配。CSS grid 可用 `auto minmax(0,1fr) auto` 分配三个区，正文里的图片按实际行高缩放。需要出血的画面仍可延伸，图名、按钮反馈与署名留在可读区域。批量回执指出具体遮挡或裁切时，沿该页路径修正。
 
-把脚本里的推进写进首稿正文。首页邀请观众“接下委托”时，可以直接写 `<button data-guoling-nav="step.next">接下委托</button>`，用本作 CSS 确定位置和外观。返回可用 `step.previous`。按讲者节奏才出现的图注可以写成 `<p aria-label="馆方图注">…</p>`，在该页的 `pages[]` 项加 `reveals:[{title:"查阅来源",show:["馆方图注"]}]`。软件用独立对象的作者名称定位，建立正式、可编辑的命名状态；同一个继续按钮先逐步显示本页证据，再进入下一幕。需要清空进度从头开始时，可明确用 `<button data-guoling-nav="course.restart">重新开始</button>`。普通回看用上一步，避免清除观众记录。答题反馈出现后保留到结语的路径。需要贯穿整作的返回、继续或目录时，在本作构图选定的位置装配一个全局控件。检查路径时从观众看得见的实际入口开始，观察一次页内变化或反馈，再继续到下一幕。[正式导航动作与全局控件](teacher-controller.md)
+把推进写进首稿正文，例如 `<button data-guoling-nav="step.next">接下委托</button>`。按讲者节奏才出现的图注可写成 `<p aria-label="馆方图注">…</p>`，在该页的 `pages[]` 项加 `reveals:[{title:"查阅来源",show:["馆方图注"]}]`。软件按独立对象的名称建立可编辑的命名状态。同一个继续按钮先逐步显示证据，再进入下一幕。可任选先后的入口要各自控制对应内容，不能共用顺序推进。回退一步用 `step.previous`，清空进度重来用 `course.restart`。需要贯穿整作的控件时看[正式导航动作与全局控件](teacher-controller.md)。
+
+## 按提交结果续作
+
+核对本次装配的 `commit`、采用页数和诊断。工作流摘要的 `pageCount` 只计本次采用的页面，完整回执可沿 `sourceId` 取回。
+
+- `not_committed` 表示这次输入没写入。沿原稿和已建空白工程修正失败处。若报 `html-native-declaration-unfulfilled`，把 `guoling-native` 放回能独立测量的外层静态布局，局部脚本可隔离在相邻的 `iframe srcdoc` 中。保留原生题和已成立的内容，用修正后的完整输入重新装配这一批，别用网页单选替掉原生对象。回执为 `unknown` 时先查原操作结果，避免重放。
+- 已提交且 `usability:"partial"` 时，沿 `pageDiagnostics` 定位问题页。遇到 `html-navigation-outside-viewport`，按提示的按钮名和初始或展开状态看实图，实点判断能否继续。固定画幅优先收紧该处留白或重排，保留其他页。别重放 `surface.add`，它会新增页面。
 
 向已观察页面或容器加入新内容，用 `project.apply {path,intent:"insert",content}`，也可用 `from` 采用授权文件或子任务成果来源，软件收齐同组相对依赖。图片和视频用 `media.insert`。已有对象先读当前内容，再以 `project.apply {path,content}` 或 `{path,edits:[{old:"已读且唯一的原文",new:"新文"}]}` 续改；普通正文、样式和脚本优先沿实际 `.content.html`／`.data.json` 修改，保留未要求改变的外框、邻居和人工修改。
 
-首个正式片段进入工程后，后续继续修改当前稿，不维护外部整作再重导覆盖。已有精确目标直接读取，确需内容地图才 `project.list`；分页、版本、冲突和未知结果按真实回执处理，不用重新提交猜测结果。具体参数以当前工具定义为准，工程文件与磁盘文件的区别见[工程文件](../../workbench-usage/references/project-files.md)。
+页面路径已知就用 `project.read` 找到当前对象，确需内容地图才 `project.list`。只改外框用 `object.update`，保留当前正文。具体入口见[工程文件](../../workbench-usage/references/project-files.md)。
 
 ## 检查与交回
 
-自动制作完成后，在同一份工作流结果核对采用页数 `pageCount`、可用性 `usability`、局部 `pageDiagnostics` 及保存版本 `savedRevision`、`dirty`。作者导航检查的 `mode:"entry"` 表示从首页进入，`mode:"reveal"` 表示先做页内揭示。导航和选择的实际播放回执均列出点过的控件和匹配结果，`status:"passed"` 表示该路径的操作及预期已匹配。已覆盖本作关键路径且其余要求已满足，即可带保存结果交付。`failed` 时沿回执定位停下的步骤，处理实际缺陷。`unverified` 时只补缺少的证据。跳过的路径按本作需要决定是否另查。需要完整细节时沿 `sourceId` 读取原回执。
+看同版首屏及关键动作后的实图。焦点是否落在本题的证据上？题目、反馈和下一步能否同时读清、点到？沿用工作流实图，缺图时用 `view.observe` 看正式页，沿最新 `handle` 用 `view.click` 或 `view.input` 实试。无图时只报告已有证据。结构里有文字和尺寸，仍可能折叠、被挡或在屏外。
 
-直接采用 `pagesFrom` 后自行核验时，装配回执的 `playbackChecks` 可带 `reveal` 和 `choice` 两种检查输入。选用与本作目标相关且 `available:true` 的 `input`，在一次 `programmatic.execute` 中依次调用 `tools.call('view.check', input)`，各取 `data.check.status` 及未匹配的步骤。每条从自己的正式起点观察，额外设计的动作按真实入口补查。
+自动检查的 `mode:"entry"` 表示从首页进入，`mode:"reveal"` 表示先做页内揭示。`passed` 只覆盖已匹配的步骤，`failed` 沿停下处找原因，`unverified` 只补所需证据。直接装配时可用 `playbackChecks` 中 `available:true` 的 `input` 调 `view.check`，看 `data.check.status` 和未匹配步骤。
 
-按本次分工核对关键画面、编辑性及尚无证据的必要动作。实质修改后，保存并复验受影响的路径，沿用其余已通过的回执。交回时说明已验证的结果、已知问题与仍待确认的事项。
+补查会改变判断的动作。把初态和变化后同一位置的图案、数量与方向对照起来，再点最后出现的出口。例如任选两份记录时先开右侧，看左侧是否仍合着，再开左侧，读完两条能否继续到结语、按约定回看。试算要选一个能区分参照的输入，核对读数、图形和结论一起变化。改后沿同一动作复看受影响处，其他有效证据沿用。
 
-已有保存分工时沿该分工交回。直接制作的首次生成沿宿主初次保存流程；需要落盘时，用本任务或 `file.open` 返回的整文档目标调用 `file.save`，以实际保存回执交付。正式提交进入恢复稿不等于 GLX 已保存，GLX 保存也不等于 HTML 已导出。用户要求重开、预览或离线交付时，走通对应真实入口及作者设计的主要路径；画面、互动、编辑、保存和导出分别据实说明。具体操作见[文件与保存](../../workbench-usage/references/files-and-delivery.md)，无需为直接制作先组织 Workflow。
+按已有授权和分工保存。需要落盘时，用整文档目标调 `file.save`，确认 `savedRevision` 与 `currentRevision` 一致且 `dirty:false`。用户要求重开或离线交付时，从实际文件走相应路径。工作流仍显示部分完成时，分别说明已保存的可用内容、已补实测的动作和仍缺的结果。`workflow.complete` 不能补足未兑现的原生对象或未执行的检查。具体操作见[文件与保存](../../workbench-usage/references/files-and-delivery.md)。
 
 ## 按当前问题取用方法
 
@@ -44,3 +51,5 @@
 - 素材装配、共享 Runtime、空间锚点和原生覆盖：读[装配方法](material-assembly.md)。局部布局或完整体验示例按需读[表达范例](web-composition-examples.md)，不作为必套模板。
 - 需要宿主端口、`enhance` 或完整 Source 深改时，读[工程文件](../../workbench-usage/references/project-files.md)中对应操作；普通内容修改不先展开默认运行器。
 - 需要真实画面或动作证据时，读[运行与观察](../../workbench-usage/references/observation.md)。承诺刷新或关闭后续玩时，按[本设备学习进度](learning-progress.md)显式接入并验证；普通运行状态不会自动成为存档。
+
+原生题和连续格子越界时，沿回执给出的 sourcePath 回到该范围，用实测反馈高度、可用宽度改局部排法。遇到 html-navigation-text-overlap 看按钮后是否还压着句尾。整组外框只改宽高不会重排内部对象。改完实际点开最占空间的反馈并试回程。

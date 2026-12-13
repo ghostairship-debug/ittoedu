@@ -11,9 +11,8 @@ export const precision = value => Number(Number(value).toFixed(8));
 const interactionStyle = '.teaching-interaction{height:100%;box-sizing:border-box;overflow:auto;padding:20px;border-radius:16px;background:#f1f5f9;font:22px sans-serif;color:#172554}.teaching-interaction button{font:inherit;background:white;border:1px solid #94a3b8;border-radius:6px;padding:8px 14px;margin:6px;cursor:pointer}.teaching-interaction button:focus-visible,.teaching-interaction input:focus-visible{outline:3px solid #2563eb}.teaching-interaction .status{min-height:32px;margin-top:12px}'
 
 /** The generator shares boilerplate; the saved entry contains one mechanism and its editable business code. */
-function interactiveSource(mechanism: RecipeMechanism, body: string, initialize: string, update: string, cleanup = ''): string {
-  return `import { parseRecipeData, clamp, precision } from '${RECIPE_SUPPORT_IMPORT}';
-export default {
+function interactiveObject(mechanism: RecipeMechanism, body: string, initialize: string, update: string, cleanup = ''): string {
+  return `{
   mount({ root, instance, scope, interactions }) {
     if (!root) throw new Error('互动需要内容根元素');
     const doc = root.ownerDocument;
@@ -49,12 +48,27 @@ ${body}
       dispose
     };
   }
-};`
+}`
+}
+
+function interactiveModule(object: string): string {
+  return `import { parseRecipeData, clamp, precision } from '${RECIPE_SUPPORT_IMPORT}';
+export default ${object};`
+}
+
+function interactiveSource(...args: Parameters<typeof interactiveObject>): string {
+  return interactiveModule(interactiveObject(...args))
 }
 
 /** Visible button name used by the saved recipe and its pointer-path check. */
 export function choiceOptionLabel(text: string, index: number): string {
   return String.fromCharCode(65 + index) + '. ' + text
+}
+
+/** The saved Source and the player check resolve feedback from the same selected options. */
+export function choiceFeedback(selected: { feedback?: string }[], fallback: string, multiple = false): string {
+  const details = selected.flatMap(option => option.feedback?.trim() ? [option.feedback] : [])
+  return multiple ? [fallback, ...details].join(' ') : details[0] ?? fallback
 }
 
 const choiceBody = String.raw`
@@ -85,6 +99,7 @@ const choiceBody = String.raw`
 /** Versioned Source for new choices. Historical recipe Source keeps its index/answer contract. */
 const stableChoiceBody = String.raw`
     const optionLabel = ${choiceOptionLabel.toString()};
+    const resolveFeedback = ${choiceFeedback.toString()};
     if (data.contractVersion !== 3) throw new Error('data.contractVersion 应为当前选择题源码对应的 3；请修改该字段或同步修改组件源码。');
     const choiceKey = 'component:' + instance.id + ':choice';
     let chosen = new Set(), submitted = false;
@@ -95,7 +110,8 @@ const stableChoiceBody = String.raw`
     }
     function retain(emit = false) {
       const next = result();
-      feedback = !submitted ? '' : !data.graded ? '已提交选择' : next.correct ? data.success : data.failure;
+      const fallback = !data.graded ? '已提交选择' : next.correct ? data.success : data.failure;
+      feedback = submitted ? resolveFeedback(data.options.filter(option => chosen.has(option.id)), fallback, data.selectionMode === 'multiple') : '';
       scope.state.set(choiceKey, next); scope.state.set(progressKey, next.progress);
       if (emit) scope.events.emit('choice.change', next);
     }
@@ -109,6 +125,36 @@ const stableChoiceBody = String.raw`
       }
       retain();
     }
+    function fitChoice(node, message, restart) {
+      const overflow = () => node.scrollHeight > node.clientHeight || node.scrollWidth > node.clientWidth;
+      if (!node.clientHeight || !overflow()) return;
+      // Reserve the heading's spare width for reset. The options can now wrap
+      // as a group, with no unused trailing margins or separate reset row.
+      const controls = make('div');
+      controls.className = 'choices';
+      for (const control of node.querySelectorAll('button')) {
+        if (control !== restart || !data.prompt) controls.append(control);
+      }
+      node.append(controls);
+      if (data.prompt) node.append(restart);
+      node.append(message);
+      node.classList.add('fit');
+      node.style.lineHeight = '1.2';
+      if (!overflow()) return;
+      // Search actual line breaks, preserving the author's type when possible.
+      // A smaller authored size is never reduced further. Keep scrolling when
+      // even the smallest readable layout cannot hold the full explanation.
+      let high = Math.ceil(parseFloat(getComputedStyle(node).fontSize));
+      if (high <= 18) return;
+      let low = 18;
+      while (high - low > 1) {
+        const mid = Math.floor((high + low) / 2);
+        node.style.fontSize = mid + 'px';
+        if (overflow()) high = mid;
+        else low = mid;
+      }
+      node.style.fontSize = low + 'px';
+    }
     function render() {
       if (!active()) return;
       const node = shell('.teaching-interaction{position:relative}.teaching-interaction .status{overflow-wrap:anywhere}'
@@ -118,7 +164,16 @@ const stableChoiceBody = String.raw`
         + '.teaching-interaction.page-choice button[aria-pressed=true]{background:color-mix(in srgb,currentColor 12%,transparent);border-color:currentColor;box-shadow:inset 0 0 0 1px currentColor}'
         + '.teaching-interaction.page-choice button:focus-visible{outline-color:currentColor}.page-choice .status{margin-top:.4em;min-height:1.35em}'
         + '.page-choice.compact p{margin-bottom:.2em}.page-choice.compact button[data-option-id]{margin-bottom:.16em}.page-choice.compact .status{margin-top:0}'
-        + '.teaching-interaction .status + button{display:block;font-size:.8em;line-height:1.2;padding:0 .5em;margin:0;min-height:24px}');
+        + '.teaching-interaction .status + button{display:block;font-size:.8em;line-height:1.2;padding:0 .5em;margin:0;min-height:24px}'
+        + '.page-choice .status:empty{min-height:0;margin:0}'
+        + '.page-choice.fit{display:grid;grid-template-columns:minmax(0,1fr) auto;grid-auto-rows:max-content;align-content:start;align-items:center;column-gap:.35em;overflow-wrap:anywhere}'
+        + '.page-choice.fit p,.page-choice.fit .status{margin:0;min-height:0}'
+        + '.page-choice.fit .status,.page-choice.fit .choices{grid-column:1/-1}'
+        + '.page-choice.fit .choices{display:flex;flex-wrap:wrap;gap:.2em .35em}'
+        + '.page-choice.fit p~.choices,.page-choice.fit .status:not(:empty){margin-top:.2em}'
+        + '.teaching-interaction.page-choice.fit button{margin:0;min-height:28px;padding:.1em .34em;text-align:start;text-wrap:balance}'
+        + '.page-choice.fit>button{grid-area:1/2;font-size:.85em}'
+        + '.page-choice.fit .status{font-size:min(1em,max(18px,.85em));text-wrap:pretty}');
       // The formal object paints its background, padding and border outside the
       // sandbox. Carry its measured type into the controls without painting twice.
       const paint = current.style || {};
@@ -144,14 +199,17 @@ const stableChoiceBody = String.raw`
         submit.disabled = !chosen.size; node.append(submit);
       }
       status(node, reset);
+      const message = node.lastElementChild, restart = message.previousElementSibling;
       if (feedback) {
-        const message = node.lastElementChild, restart = message.previousElementSibling;
         const lastControl = restart.previousElementSibling;
         // Keep reset beside the last option when it already fits there. A
         // wrapped reset follows the answer so it cannot push feedback away.
         if (!authored || !lastControl || restart.offsetTop >= lastControl.offsetTop + lastControl.offsetHeight)
           node.insertBefore(message, restart);
         if (authored && node.scrollHeight > node.clientHeight) node.classList.add('compact');
+      }
+      if (authored) fitChoice(node, message, restart);
+      if (feedback) {
         // Use the actual wrapped answer. Keep all of it visible when it fits; for
         // a longer explanation open at its first line inside the author's frame.
         const top = message.offsetTop;
@@ -348,13 +406,22 @@ export default { mount({ root, instance, scope }) {
 } };`
 }
 
-export function recipeRuntimeSource(mechanism: RecipeMechanism, canonicalChoice = false, legacyAnswer = false): string {
-  if (mechanism === 'choice' && canonicalChoice) return interactiveSource(mechanism,
+function choiceObject(legacyAnswer = false): string {
+  return interactiveObject('choice',
     legacyAnswer ? stableChoiceBody.replace("if (emit) scope.events.emit('choice.change', next);", "if (emit && next.submitted) scope.events.emit('answer', { correct: next.correct, progress: next.progress });") : stableChoiceBody,
     'restore(); render();',
     `if (nextData.contractVersion !== 3) throw new Error('data.contractVersion 应为当前选择题源码对应的 3；请修改该字段或同步修改组件源码。');
       const incompatible = nextData.selectionMode !== data.selectionMode || [...chosen].some(id => !nextData.options.some(option => option.id === id));
       current = next; data = nextData; if (incompatible) { chosen = new Set(); submitted = false; } retain(); render();`)
+}
+
+/** Passive layout can mount the built-in choice without loading an author module. */
+export function builtinChoiceExpression(): string {
+  return `((parseRecipeData) => (${choiceObject()}))(${parseRecipeData.toString()})`
+}
+
+export function recipeRuntimeSource(mechanism: RecipeMechanism, canonicalChoice = false, legacyAnswer = false): string {
+  if (mechanism === 'choice' && canonicalChoice) return interactiveModule(choiceObject(legacyAnswer))
   if (mechanism === 'background') return backgroundSource()
   if (mechanism === 'choice') return interactiveSource(mechanism, choiceBody, 'reset(); render();', 'current = next; data = nextData; reset(); render();')
   if (mechanism === 'reveal') return interactiveSource(mechanism, revealBody, "reset(); render(); offEnter = interactions?.subscribeTrigger({type:'scene.enter'}, () => { if (active()) { reset(); render(); } }) || (() => {});", 'current = next; data = nextData; reset(); render();', 'offEnter();')

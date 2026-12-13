@@ -9,7 +9,7 @@ import { applicationEventFacts, committedFact, contentApplyFact, currentSave, mo
 import { AgentFileMissingParent, agentFileMutationNames, agentFileTools, isAgentFileTool, type AgentFileContext, type AgentFileMutationName,
   type AgentFileOutcome, type AgentFileToolName } from '../../../core/tools/AgentFileTools'
 import { createCourseFromHtmlInputSchema, createCourseFromHtmlTool } from '../../../core/tools/HtmlImportTools'
-import { familyOfTool, projectTaskToolDefinition, toolCapabilityProfile, toolRegistration, type InitialToolProfile } from '../../../core/tools/ToolCatalog'
+import { familyOfTool, initialHostToolVisible, projectTaskToolDefinition, toolRegistration, type InitialToolProfile } from '../../../core/tools/ToolCatalog'
 import { workbenchServiceSchemas } from '../../../core/tools/WorkbenchServiceTools'
 import { isInsideRoot, permissionLabels, type ExecutionPermissionMode } from '../../../shared/workbench/executionPermission'
 import type { ExecutionEventInput } from '../../../shared/workbench/executionEvents'
@@ -508,7 +508,8 @@ export class ExternalMcpService implements ResidentMcpHandler {
     if (call.method === 'tools/list') {
       session.listChanged = false
       await session.authority
-      return { tools: (await this.catalog(this.scope(session, true), !!this.options.managedConversation && !this.managedActive)).map(tool => ({ name: tool.name, title: tool.label, description: tool.description,
+      const mode = this.options.managedConversation && !this.managedActive ? 'idle' : 'active'
+      return { tools: (await this.catalog(this.scope(session, true), mode)).map(tool => ({ name: tool.name, title: tool.label, description: tool.description,
         inputSchema: mcpObjectInputSchema(tool.schema),
         ...(tool.read ? { annotations: { readOnlyHint: true } } : {}) })) }
     }
@@ -529,19 +530,18 @@ export class ExternalMcpService implements ResidentMcpHandler {
 
   /** Disclosure follows the same run/profile as Engine. A fixed MCP map keeps the
    * small discovery/call envelope, rather than every connected domain schema. */
-  private async catalog(scope: CallScope, managedIdle = false): Promise<HostTool[]> {
+  private async catalog(scope: CallScope, mode: 'active' | 'idle' | 'discovery' = 'active'): Promise<HostTool[]> {
     const services = serviceTools.filter(tool => tool.name !== 'handoff.read' || this.options.managedConversation?.readHandoff)
-    if (managedIdle) return [projectTaskToolDefinition(loadToolDefinition), toolCallDefinition, ...services]
+    if (mode === 'idle') return [projectTaskToolDefinition(loadToolDefinition), toolCallDefinition, ...services]
     const domain = await this.options.gateway.describeRun(scope.runId)
     const selection = this.options.gateway.runCapabilitySelection(scope.runId)
     const hostLoaded = (name: string) => scope.loadedHostNames.has(name)
       || !!familyOfTool(name) && scope.loadedHostFamilies.has(familyOfTool(name)!)
-    const hostVisible = (name: string) => toolCapabilityProfile(name) === 'general'
-      || toolCapabilityProfile(name) === scope.toolProfile || hostLoaded(name)
+    const hostVisible = (name: string) => initialHostToolVisible(name, scope.toolProfile) || hostLoaded(name)
     const tools: HostTool[] = domain.map(tool => ({ name: tool.name, description: tool.description, schema: tool.schema, read: tool.manual.group === 'read', label: tool.manual.label, kind: 'gateway' }))
     for (const tool of agentFileTools) {
       const mutation = (agentFileMutationNames as readonly string[]).includes(tool.name)
-      if (hostVisible(tool.name) && (!mutation || scope.permission !== 'read-only')) tools.push(projectTaskToolDefinition({ name: tool.name,
+      if ((mode === 'discovery' || hostVisible(tool.name)) && (!mutation || scope.permission !== 'read-only')) tools.push(projectTaskToolDefinition({ name: tool.name,
         description: tool.description, schema: tool.inputSchema, read: !mutation, label: fileLabels[tool.name], kind: 'file' as const }, selection.capabilityProfile, hostLoaded(tool.name)))
     }
     if (scope.permission !== 'read-only' && hostVisible(createCourseFromHtmlTool.name)) tools.push({ name: createCourseFromHtmlTool.name, description: createCourseFromHtmlTool.description,
@@ -792,7 +792,7 @@ export class ExternalMcpService implements ResidentMcpHandler {
           // Fixed clients may have initialized while idle, before even general
           // file tools were disclosed. Discover actual ungrouped names here;
           // their schemas remain an explicit names request, not another catalog.
-          const tools = (await this.catalog(scope)).filter(item => !familyOfTool(item.name)
+          const tools = (await this.catalog(scope, 'discovery')).filter(item => !familyOfTool(item.name)
             && !['service', 'load', 'bridge'].includes(item.kind))
             .map(item => ({ name: item.name, description: item.description.split('。', 1)[0]!.slice(0, 200) }))
           this.assertActive(session, runId)

@@ -6,7 +6,7 @@ import { getImageDecoder } from '../imageDecoder'
 
 export type OfficeImageReader = (source: string) => Promise<HostImageInput | null>
 type Part = { part: string; partVersion: string }
-type ObservedPptxTargets = Array<Part & { charts?: Map<string, Part> }>
+type ObservedPptxTargets = Array<Part & { charts?: Map<string, Part>; notesPart?: string; notesVersion?: string }>
 export type OfficeTargets = { slides?: ObservedPptxTargets; parts?: Map<string, string> }
 
 /** Retain only identifiers from the observed revision, never a second slide model. */
@@ -19,10 +19,10 @@ export function rememberOfficeTargets(targets: OfficeTargets, inspection: Office
     const slides = targets.slides ??= []
     const { slide, part, partVersion } = inspection.target
     slides[slide] ??= { part, partVersion }
-  } else if (inspection.format === 'pptx') targets.slides = inspection.slides.map(({ part, partVersion, shapes }) => {
+  } else if (inspection.format === 'pptx') targets.slides = inspection.slides.map(({ part, partVersion, shapes, notesPart, notesVersion }) => {
     const charts = new Map<string, Part>()
     for (const { shapeId, chart } of shapes) if (chart) charts.set(shapeId, { part: chart.part, partVersion: chart.partVersion })
-    return { part, partVersion, charts }
+    return { part, partVersion, charts, notesPart, notesVersion }
   })
 }
 
@@ -67,7 +67,11 @@ export async function resolveOfficeEdit(content: OfficeAgentEditContent, slides?
     const part = edit.part ?? slide?.part, partVersion = edit.partVersion ?? slide?.partVersion
     if ((!part || !partVersion) && edit.type !== undefined && edit.type !== 'text')
       throw new Error('尚未读取目标幻灯片，请用 office.inspect 读取该版本的内容。')
-    if (edit.type === 'chartValue') {
+    if (edit.type === 'notes') {
+      const notesPart = edit.notesPart ?? slide?.notesPart, notesVersion = edit.notesVersion ?? slide?.notesVersion
+      if (!notesPart || !notesVersion) throw new Error('未读取到该页的演讲者备注正文，请用 office.inspect 核对备注。')
+      edits.push({ ...edit, part, partVersion, notesPart, notesVersion })
+    } else if (edit.type === 'chartValue') {
       const chart = slide?.charts?.get(edit.shapeId)
       const chartPart = edit.chartPart ?? chart?.part, chartVersion = edit.chartVersion ?? chart?.partVersion
       if (!chartPart || !chartVersion) throw new Error('未找到已读取的图表，请用 office.inspect 核对页面和对象。')
@@ -77,5 +81,5 @@ export async function resolveOfficeEdit(content: OfficeAgentEditContent, slides?
       edits.push({ ...edit, part, partVersion, image: { contentType: image.mimeType, base64: Buffer.from(image.bytes).toString('base64') } })
     } else edits.push({ ...edit, part, partVersion })
   }
-  return officeEditContentSchema.parse({ format: content.format, edits })
+  return officeEditContentSchema.parse({ format: content.format, ...(content.format === 'pptx' && content.chartText && { chartText: content.chartText }), edits })
 }

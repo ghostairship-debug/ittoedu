@@ -1,0 +1,1526 @@
+{
+  "PA": {
+    "route": "ACP",
+    "start": "2026-12-13T15:38:39.753+08:00",
+    "prepareMs": 7367,
+    "savesMs": [
+      43152
+    ],
+    "endMs": 69285,
+    "unlockedMs": null,
+    "parsedMs": 69312,
+    "status": "end_turn",
+    "source": "Codex ACP session/prompt",
+    "usage": {
+      "totalTokens": 282098,
+      "inputTokens": 60125,
+      "cachedReadTokens": 219904,
+      "cachedWriteTokens": 0,
+      "outputTokens": 2069,
+      "thoughtTokens": 889
+    },
+    "cost": null,
+    "actions": [
+      [
+        13375,
+        "tools.load",
+        "completed"
+      ],
+      [
+        43154,
+        "office.create",
+        "completed"
+      ],
+      [
+        50800,
+        "office.inspect",
+        "completed"
+      ],
+      [
+        57104,
+        "tools.load",
+        "completed"
+      ]
+    ],
+    "imageAttached": false,
+    "file": "PA.pptx",
+    "printPages": 4,
+    "verifiedReopen": null,
+    "externalCheckS": 51.2,
+    "externalCheckStart": "2026-12-13T15:42:56.483361+08:00",
+    "prompt": "做一套 4 页可编辑的 PowerPoint《六分钟的站台》，保存为六分钟的站台.pptx。用克制明快的现代交通视觉，给市民讲一次虚构的候车观察。先请大家猜哪条线平均等车更久，停下来，再展示甲线三次 5、6、7 分钟，乙线三次 1、6、11 分钟。请用可改数据的图表，讲清均值和波动，别推断整个线路。每页写给主持人的讲者备注。可自动制作并保存复核。"
+  },
+  "WA": {
+    "route": "ACP",
+    "start": "2026-12-13T15:38:39.761+08:00",
+    "prepareMs": 7378,
+    "savesMs": [
+      67015
+    ],
+    "endMs": 80919,
+    "unlockedMs": null,
+    "parsedMs": 80949,
+    "status": "end_turn",
+    "source": "Codex ACP session/prompt",
+    "usage": {
+      "totalTokens": 297758,
+      "inputTokens": 57849,
+      "cachedReadTokens": 237568,
+      "cachedWriteTokens": 0,
+      "outputTokens": 2341,
+      "thoughtTokens": 450
+    },
+    "cost": null,
+    "actions": [
+      [
+        22805,
+        "tools.load",
+        "completed"
+      ],
+      [
+        67016,
+        "office.create",
+        "completed"
+      ],
+      [
+        75669,
+        "office.inspect",
+        "completed"
+      ]
+    ],
+    "imageAttached": false,
+    "file": "WA.docx",
+    "printPages": 1,
+    "verifiedReopen": true,
+    "externalCheckS": 5.02,
+    "externalCheckStart": "2026-12-13T15:42:56.482384+08:00",
+    "prompt": "请做一张给两位小朋友的 A4 黑白可剪任务单《月球邮局》，保存为月球邮局.docx。对半剪开各拿一张，不偷看对方，靠互相问答找出唯一的邮筒号。候选 12、14、21、23。甲只知道十位是 1，乙只知道个位是 4 或 3。两人都能单独看懂自己的玩法，有地方写下答案和理由，不要印出答案。可自动制作并保存复核。"
+  },
+  "XA": {
+    "route": "ACP",
+    "start": "2026-12-13T15:38:39.795+08:00",
+    "prepareMs": 7412,
+    "savesMs": [
+      57394,
+      118544
+    ],
+    "endMs": 128238,
+    "unlockedMs": null,
+    "parsedMs": 128261,
+    "status": "end_turn",
+    "source": "Codex ACP session/prompt",
+    "usage": {
+      "totalTokens": 653864,
+      "inputTokens": 63814,
+      "cachedReadTokens": 587264,
+      "cachedWriteTokens": 0,
+      "outputTokens": 2786,
+      "thoughtTokens": 812
+    },
+    "cost": null,
+    "actions": [
+      [
+        14574,
+        "tools.load",
+        "completed"
+      ],
+      [
+        57397,
+        "office.create",
+        "completed"
+      ],
+      [
+        67386,
+        "office.inspect",
+        "completed"
+      ],
+      [
+        71743,
+        "tools.load",
+        "completed"
+      ],
+      [
+        77663,
+        "tools.load",
+        "completed"
+      ],
+      [
+        105382,
+        "office.edit",
+        "invalid-input"
+      ],
+      [
+        118546,
+        "office.edit",
+        "completed"
+      ],
+      [
+        124924,
+        "office.inspect",
+        "completed"
+      ]
+    ],
+    "imageAttached": false,
+    "file": "XA.xlsx",
+    "printPages": 2,
+    "verifiedReopen": true,
+    "externalCheckS": 19.39,
+    "externalCheckStart": "2026-12-13T15:43:01.507454+08:00",
+    "prompt": "请给植物园做一张清爽的 Excel 试算单《雨水花园》，保存为雨水花园.xlsx。两座蓄水池现有 36 和 24 吨水，一次浇灌东园每畦用 3 吨、西园每畦用 5 吨，东园 8 畦，西园先按 7 畦。两池合用，西园畦数可改为任意非负整数。让值班员立即看出够不够、余缺多少吨，数字和判断随输入变。把实有和计划分清。可自动制作并保存复核。"
+  },
+  "GA2": {
+    "route": "OAuth",
+    "start": "2026-12-13T15:41:00.098+08:00",
+    "savesMs": [
+      127625,
+      315974
+    ],
+    "firstFullMs": 127625,
+    "unlockedMs": 375742,
+    "endMs": 376551,
+    "parsedMs": 410094,
+    "status": "completed",
+    "source": "ExecutionRunStore",
+    "cost": null,
+    "usage": {
+      "inputTokens": 1834326,
+      "outputTokens": 14075,
+      "reasoningTokens": 6035
+    },
+    "runs": [
+      {
+        "role": "parent",
+        "model": "gpt-6-luna",
+        "status": "completed",
+        "requests": 25,
+        "actualModels": [
+          "gpt-6-luna"
+        ],
+        "input": 1795896,
+        "output": 9487
+      },
+      {
+        "role": "worker",
+        "model": "gpt-6-luna",
+        "status": "completed",
+        "requests": 1,
+        "actualModels": [
+          "gpt-6-luna"
+        ],
+        "input": 16954,
+        "output": 910
+      },
+      {
+        "role": "worker",
+        "model": "gpt-6-luna",
+        "status": "completed",
+        "requests": 1,
+        "actualModels": [
+          "gpt-6-luna"
+        ],
+        "input": 21476,
+        "output": 3678
+      }
+    ],
+    "file": "../bridge-tests/GA2/final.glx",
+    "prompt": "给小学生做一个三页可编辑的 GLX《纸桥实验室》，保存为纸桥实验室.glx。像明快的科学玩具。第一页只让孩子先猜同一张纸平放或折成波纹哪种更能承重，不打分。第二页让孩子分别点开两次同条件的实测记录，平纸 2 枚、波纹纸 9 枚硬币。第三页说清这次发现的边界，能返回重看。每页要有作品自己的可用按钮。只用这些虚构记录，不另找图。可自动完成策划、呈现、制作、检查和保存。 只用本次工作区与工作台能力，不联网检索、不调用外部服务、不生成图片。",
+    "actions": [
+      [
+        7289,
+        "skills.list",
+        "read"
+      ],
+      [
+        12197,
+        "skills.read",
+        "read"
+      ],
+      [
+        34103,
+        "workflow",
+        "read"
+      ],
+      [
+        34333,
+        "delegate.agent",
+        "read"
+      ],
+      [
+        53480,
+        "job.wait",
+        "read"
+      ],
+      [
+        53710,
+        "artifact.save",
+        "read"
+      ],
+      [
+        53918,
+        "delegate.agent",
+        "read"
+      ],
+      [
+        83982,
+        "job.wait",
+        "read"
+      ],
+      [
+        114057,
+        "job.wait",
+        "read"
+      ],
+      [
+        124209,
+        "job.wait",
+        "read"
+      ],
+      [
+        124415,
+        "artifact.save",
+        "read"
+      ],
+      [
+        124966,
+        "file.create",
+        "read"
+      ],
+      [
+        127007,
+        "project.apply",
+        "read"
+      ],
+      [
+        127659,
+        "file.save",
+        "read"
+      ],
+      [
+        129342,
+        "view.check",
+        "read"
+      ],
+      [
+        138465,
+        "task.note",
+        "read"
+      ],
+      [
+        142220,
+        "tools.load",
+        "read"
+      ],
+      [
+        155126,
+        "project.list",
+        "read"
+      ],
+      [
+        155460,
+        "view.observe",
+        "read"
+      ],
+      [
+        172901,
+        "view.observe",
+        "read"
+      ],
+      [
+        173527,
+        "view.observe",
+        "read"
+      ],
+      [
+        174209,
+        "view.observe",
+        "read"
+      ],
+      [
+        188030,
+        "project.read",
+        "read"
+      ],
+      [
+        188124,
+        "project.read",
+        "read"
+      ],
+      [
+        188203,
+        "project.read",
+        "read"
+      ],
+      [
+        223146,
+        "project.apply",
+        "read"
+      ],
+      [
+        230753,
+        "view.observe",
+        "read"
+      ],
+      [
+        236658,
+        "view.click",
+        "read"
+      ],
+      [
+        242948,
+        "view.click",
+        "read"
+      ],
+      [
+        247357,
+        "view.click",
+        "read"
+      ],
+      [
+        255700,
+        "view.click",
+        "read"
+      ],
+      [
+        272329,
+        "project.read",
+        "read"
+      ],
+      [
+        272426,
+        "tools.load",
+        "read"
+      ],
+      [
+        288494,
+        "project.apply",
+        "read"
+      ],
+      [
+        295546,
+        "view.observe",
+        "read"
+      ],
+      [
+        301289,
+        "view.click",
+        "read"
+      ],
+      [
+        309378,
+        "view.click",
+        "read"
+      ],
+      [
+        316038,
+        "file.save",
+        "read"
+      ],
+      [
+        331755,
+        "task.note",
+        "read"
+      ],
+      [
+        341348,
+        "task.note",
+        "read"
+      ],
+      [
+        354718,
+        "view.observe",
+        "read"
+      ],
+      [
+        366907,
+        "view.check",
+        "read"
+      ]
+    ]
+  },
+  "XB": {
+    "route": "ACP",
+    "start": "2026-12-13T15:41:32.881+08:00",
+    "prepareMs": 2771,
+    "savesMs": [
+      45183
+    ],
+    "endMs": 86412,
+    "unlockedMs": null,
+    "parsedMs": 86439,
+    "status": "end_turn",
+    "source": "Codex ACP session/prompt",
+    "usage": {
+      "totalTokens": 300882,
+      "inputTokens": 38901,
+      "cachedReadTokens": 259712,
+      "cachedWriteTokens": 0,
+      "outputTokens": 2269,
+      "thoughtTokens": 1145
+    },
+    "cost": null,
+    "actions": [
+      [
+        15656,
+        "tools.load",
+        "completed"
+      ],
+      [
+        45185,
+        "office.create",
+        "completed"
+      ],
+      [
+        58513,
+        "office.inspect",
+        "completed"
+      ],
+      [
+        69471,
+        "tools.load",
+        "completed"
+      ],
+      [
+        74933,
+        "tools.load",
+        "completed"
+      ]
+    ],
+    "imageAttached": false,
+    "file": "XB.xlsx",
+    "printPages": 2,
+    "verifiedReopen": true,
+    "externalCheckS": 18.2,
+    "externalCheckStart": "2026-12-13T15:44:29.702025+08:00",
+    "prompt": "请给植物园做一张清爽的 Excel 试算单《雨水花园》，保存为雨水花园.xlsx。两座蓄水池现有 36 和 24 吨水，一次浇灌东园每畦用 3 吨、西园每畦用 5 吨，东园 8 畦，西园先按 7 畦。两池合用，西园畦数可改为任意非负整数。让值班员立即看出够不够、余缺多少吨，数字和判断随输入变。把实有和计划分清。可自动制作并保存复核。\n先从值班员改一个输入后要做的决定反推版面，突出可改处和联动结果。先按实际行号定位原数，再写引用。交付前独立算一组会翻转结论的输入，核对公式、方向、单位和可见说明。"
+  },
+  "WB": {
+    "route": "ACP",
+    "start": "2026-12-13T15:41:32.906+08:00",
+    "prepareMs": 2797,
+    "savesMs": [
+      48105
+    ],
+    "endMs": 70596,
+    "unlockedMs": null,
+    "parsedMs": 70627,
+    "status": "end_turn",
+    "source": "Codex ACP session/prompt",
+    "usage": {
+      "totalTokens": 203613,
+      "inputTokens": 39691,
+      "cachedReadTokens": 161792,
+      "cachedWriteTokens": 0,
+      "outputTokens": 2130,
+      "thoughtTokens": 1163
+    },
+    "cost": null,
+    "actions": [
+      [
+        13698,
+        "tools.load",
+        "completed"
+      ],
+      [
+        48107,
+        "office.create",
+        "completed"
+      ],
+      [
+        61549,
+        "office.inspect",
+        "completed"
+      ]
+    ],
+    "imageAttached": false,
+    "file": "WB.docx",
+    "printPages": 1,
+    "verifiedReopen": true,
+    "externalCheckS": 6.72,
+    "externalCheckStart": "2026-12-13T15:44:29.702050+08:00",
+    "prompt": "请做一张给两位小朋友的 A4 黑白可剪任务单《月球邮局》，保存为月球邮局.docx。对半剪开各拿一张，不偷看对方，靠互相问答找出唯一的邮筒号。候选 12、14、21、23。甲只知道十位是 1，乙只知道个位是 4 或 3。两人都能单独看懂自己的玩法，有地方写下答案和理由，不要印出答案。可自动制作并保存复核。\n动笔前想清拿到成品的人先做什么，用这个动作决定版面。剪开后每份自足，按纸张实际尺寸分配空间，分界只留一处，写答案和解释都能落笔。交稿前模拟各拿半张走一遍。"
+  },
+  "WF": {
+    "route": "ACP",
+    "start": "2026-12-13T15:41:32.914+08:00",
+    "prepareMs": 2807,
+    "savesMs": [
+      65977
+    ],
+    "endMs": 111127,
+    "unlockedMs": null,
+    "parsedMs": 111156,
+    "status": "end_turn",
+    "source": "Codex ACP session/prompt",
+    "usage": {
+      "totalTokens": 392742,
+      "inputTokens": 43331,
+      "cachedReadTokens": 346624,
+      "cachedWriteTokens": 0,
+      "outputTokens": 2787,
+      "thoughtTokens": 1114
+    },
+    "cost": null,
+    "actions": [
+      [
+        27180,
+        "tools.load",
+        "completed"
+      ],
+      [
+        65978,
+        "office.create",
+        "completed"
+      ],
+      [
+        87400,
+        "office.inspect",
+        "completed"
+      ],
+      [
+        95155,
+        "tools.load",
+        "completed"
+      ]
+    ],
+    "imageAttached": false,
+    "file": "WF.docx",
+    "printPages": 1,
+    "verifiedReopen": true,
+    "externalCheckS": 9.93,
+    "externalCheckStart": "2026-12-13T15:44:36.427472+08:00",
+    "prompt": "请做一张给两位小朋友的 A4 黑白可剪任务单《月球邮局》，保存为月球邮局.docx。对半剪开各拿一张，不偷看对方，靠互相问答找出唯一的邮筒号。候选 12、14、21、23。甲只知道十位是 1，乙只知道个位是 4 或 3。两人都能单独看懂自己的玩法，有地方写下答案和理由，不要印出答案。可自动制作并保存复核。\n剪开后每份自足，按纸张实际尺寸分配空间，分界只留一处，写答案和解释都能落笔。交稿前模拟各拿半张走一遍。"
+  },
+  "WC": {
+    "route": "ACP",
+    "start": "2026-12-13T15:43:18.206+08:00",
+    "prepareMs": 2686,
+    "savesMs": [
+      44201
+    ],
+    "endMs": 61226,
+    "unlockedMs": null,
+    "parsedMs": 61257,
+    "status": "end_turn",
+    "source": "Codex ACP session/prompt",
+    "usage": {
+      "totalTokens": 272040,
+      "inputTokens": 59195,
+      "cachedReadTokens": 211200,
+      "cachedWriteTokens": 0,
+      "outputTokens": 1645,
+      "thoughtTokens": 429
+    },
+    "cost": null,
+    "actions": [
+      [
+        14413,
+        "tools.load",
+        "completed"
+      ],
+      [
+        23719,
+        "office.inspect",
+        "completed"
+      ],
+      [
+        44202,
+        "office.create",
+        "completed"
+      ],
+      [
+        54162,
+        "office.inspect",
+        "completed"
+      ]
+    ],
+    "imageAttached": false,
+    "file": "WC.docx",
+    "printPages": 1,
+    "verifiedReopen": true,
+    "externalCheckS": 4.83,
+    "externalCheckStart": "2026-12-13T15:44:47.860796+08:00",
+    "prompt": "请做一张给两位小朋友的 A4 黑白可剪任务单《月球邮局》，保存为月球邮局.docx。对半剪开各拿一张，不偷看对方，靠互相问答找出唯一的邮筒号。候选 12、14、21、23。甲只知道十位是 1，乙只知道个位是 4 或 3。两人都能单独看懂自己的玩法，有地方写下答案和理由，不要印出答案。可自动制作并保存复核。\n动笔前想清拿到成品的人先做什么，用这个动作决定版面。剪开后每份自足，按纸张实际尺寸分配空间，分界只留一处，写答案和解释都能落笔。交稿前模拟各拿半张走一遍。 先看另一题《森林电台》的成品，学习有用的组织方式，内容与构图自行创作。"
+  },
+  "WH": {
+    "route": "ACP",
+    "start": "2026-12-13T15:43:18.300+08:00",
+    "prepareMs": 2748,
+    "savesMs": [
+      57571
+    ],
+    "endMs": 102784,
+    "unlockedMs": null,
+    "parsedMs": 102810,
+    "status": "end_turn",
+    "source": "Codex ACP session/prompt",
+    "usage": {
+      "totalTokens": 377849,
+      "inputTokens": 56404,
+      "cachedReadTokens": 318720,
+      "cachedWriteTokens": 0,
+      "outputTokens": 2725,
+      "thoughtTokens": 1056
+    },
+    "cost": null,
+    "actions": [
+      [
+        17231,
+        "tools.load",
+        "completed"
+      ],
+      [
+        57572,
+        "office.create",
+        "completed"
+      ],
+      [
+        76380,
+        "office.create",
+        "same-name-conflict"
+      ],
+      [
+        83874,
+        "office.inspect",
+        "completed"
+      ],
+      [
+        90804,
+        "tools.load",
+        "completed"
+      ]
+    ],
+    "imageAttached": false,
+    "file": "WH.docx",
+    "printPages": 1,
+    "verifiedReopen": true,
+    "externalCheckS": 5.42,
+    "externalCheckStart": "2026-12-13T15:45:14.229049+08:00",
+    "prompt": "请做一张给两位小朋友的 A4 黑白可剪任务单《月球邮局》，保存为月球邮局.docx。对半剪开各拿一张，不偷看对方，靠互相问答找出唯一的邮筒号。候选 12、14、21、23。甲只知道十位是 1，乙只知道个位是 4 或 3。两人都能单独看懂自己的玩法，有地方写下答案和理由，不要印出答案。可自动制作并保存复核。\n动笔前想清拿到成品的人先做什么，用这个动作决定版面。剪开后每份自足，按纸张实际尺寸分配空间，分界只留一处，写答案和解释都能落笔。交稿前模拟各拿半张走一遍。 本次艺术指导：把半张纸当作孩子攥在手里的登月邮差凭证。每张最醒目的是自己的身份和一条密语，四个号码能用铅笔划掉。两张的问答先后互补。删掉上方通栏，把黑白层级留给号码和手写线。"
+  },
+  "WD": {
+    "route": "ACP",
+    "start": "2026-12-13T15:43:18.884+08:00",
+    "prepareMs": 3235,
+    "savesMs": [
+      87143
+    ],
+    "endMs": 103202,
+    "unlockedMs": null,
+    "parsedMs": 103341,
+    "status": "end_turn",
+    "source": "Codex ACP session/prompt",
+    "usage": {
+      "totalTokens": 484925,
+      "inputTokens": 72246,
+      "cachedReadTokens": 409984,
+      "cachedWriteTokens": 0,
+      "outputTokens": 2695,
+      "thoughtTokens": 601
+    },
+    "cost": null,
+    "actions": [
+      [
+        16661,
+        "tools.load",
+        "completed"
+      ],
+      [
+        44059,
+        "file.list",
+        "completed"
+      ],
+      [
+        55217,
+        "office.inspect",
+        "completed"
+      ],
+      [
+        87145,
+        "office.edit",
+        "completed"
+      ],
+      [
+        98119,
+        "office.inspect",
+        "completed"
+      ]
+    ],
+    "imageAttached": false,
+    "file": "WD.docx",
+    "printPages": 1,
+    "verifiedReopen": true,
+    "externalCheckS": 6.22,
+    "externalCheckStart": "2026-12-13T15:45:08.009402+08:00",
+    "prompt": "请做一张给两位小朋友的 A4 黑白可剪任务单《月球邮局》，保存为月球邮局.docx。对半剪开各拿一张，不偷看对方，靠互相问答找出唯一的邮筒号。候选 12、14、21、23。甲只知道十位是 1，乙只知道个位是 4 或 3。两人都能单独看懂自己的玩法，有地方写下答案和理由，不要印出答案。可自动制作并保存复核。\n动笔前想清拿到成品的人先做什么，用这个动作决定版面。剪开后每份自足，按纸张实际尺寸分配空间，分界只留一处，写答案和解释都能落笔。交稿前模拟各拿半张走一遍。 在《森林电台》的工作副本上改编，替换故事、角色和所有必要线索，保留原有版式和填写区。"
+  },
+  "PS": {
+    "route": "ACP",
+    "start": "2026-12-13T15:45:30.255+08:00",
+    "prepareMs": 4737,
+    "savesMs": [
+      40238
+    ],
+    "endMs": 54119,
+    "unlockedMs": null,
+    "parsedMs": 54154,
+    "status": "end_turn",
+    "source": "Codex ACP session/prompt",
+    "usage": {
+      "totalTokens": 287309,
+      "inputTokens": 61121,
+      "cachedReadTokens": 224768,
+      "cachedWriteTokens": 0,
+      "outputTokens": 1420,
+      "thoughtTokens": 132
+    },
+    "cost": null,
+    "actions": [
+      [
+        17499,
+        "tools.load",
+        "completed"
+      ],
+      [
+        40239,
+        "office.create",
+        "completed"
+      ],
+      [
+        50570,
+        "office.inspect",
+        "completed"
+      ]
+    ],
+    "imageAttached": false,
+    "file": "PS.pptx",
+    "printPages": null,
+    "verifiedReopen": null,
+    "externalCheckS": null,
+    "externalCheckStart": null,
+    "prompt": "做一套 4 页可编辑的 PowerPoint《六分钟的站台》，保存为六分钟的站台.pptx。用克制明快的现代交通视觉，给市民讲一次虚构的候车观察。先请大家猜哪条线平均等车更久，停下来，再展示甲线三次 5、6、7 分钟，乙线三次 1、6、11 分钟。请用可改数据的图表，讲清均值和波动，别推断整个线路。每页写给主持人的讲者备注。可自动制作并保存复核。"
+  },
+  "WR": {
+    "route": "ACP",
+    "start": "2026-12-13T15:45:39.097+08:00",
+    "prepareMs": 2923,
+    "savesMs": [
+      82700
+    ],
+    "endMs": 95147,
+    "unlockedMs": null,
+    "parsedMs": 95179,
+    "status": "end_turn",
+    "source": "Codex ACP session/prompt",
+    "usage": {
+      "totalTokens": 527896,
+      "inputTokens": 65371,
+      "cachedReadTokens": 460416,
+      "cachedWriteTokens": 0,
+      "outputTokens": 2109,
+      "thoughtTokens": 853
+    },
+    "cost": null,
+    "actions": [
+      [
+        12511,
+        "tools.load",
+        "completed"
+      ],
+      [
+        18747,
+        "file.list",
+        "completed"
+      ],
+      [
+        27055,
+        "office.inspect",
+        "completed"
+      ],
+      [
+        48732,
+        "tools.load",
+        "completed"
+      ],
+      [
+        82701,
+        "office.edit",
+        "completed"
+      ],
+      [
+        91153,
+        "office.inspect",
+        "completed"
+      ]
+    ],
+    "imageAttached": true,
+    "file": "WR.docx",
+    "printPages": 1,
+    "verifiedReopen": true,
+    "externalCheckS": 3.94,
+    "externalCheckStart": "2026-12-13T15:47:45.176430+08:00",
+    "prompt": "请做一张给两位小朋友的 A4 黑白可剪任务单《月球邮局》，保存为月球邮局.docx。对半剪开各拿一张，不偷看对方，靠互相问答找出唯一的邮筒号。候选 12、14、21、23。甲只知道十位是 1，乙只知道个位是 4 或 3。两人都能单独看懂自己的玩法，有地方写下答案和理由，不要印出答案。可自动制作并保存复核。\n在现成工作副本上做最后一次审稿。先独立找出最影响拿在手里使用的问题，说出可定位的依据。能修就只在原稿改相关处，保留正确线索，重读复核。 随附当前文档在 Word 的整页印样，请看图后再判断。"
+  },
+  "WN": {
+    "route": "ACP",
+    "start": "2026-12-13T15:45:39.268+08:00",
+    "prepareMs": 3120,
+    "savesMs": [
+      83893
+    ],
+    "endMs": 97546,
+    "unlockedMs": null,
+    "parsedMs": 97572,
+    "status": "end_turn",
+    "source": "Codex ACP session/prompt",
+    "usage": {
+      "totalTokens": 607075,
+      "inputTokens": 53383,
+      "cachedReadTokens": 551552,
+      "cachedWriteTokens": 0,
+      "outputTokens": 2140,
+      "thoughtTokens": 870
+    },
+    "cost": null,
+    "actions": [
+      [
+        23180,
+        "tools.load",
+        "completed"
+      ],
+      [
+        30084,
+        "file.list",
+        "completed"
+      ],
+      [
+        39743,
+        "office.inspect",
+        "completed"
+      ],
+      [
+        51860,
+        "tools.load",
+        "completed"
+      ],
+      [
+        83894,
+        "office.edit",
+        "completed"
+      ],
+      [
+        93769,
+        "office.inspect",
+        "completed"
+      ]
+    ],
+    "imageAttached": false,
+    "file": "WN.docx",
+    "printPages": 1,
+    "verifiedReopen": true,
+    "externalCheckS": 5.31,
+    "externalCheckStart": "2026-12-13T15:47:39.861597+08:00",
+    "prompt": "请做一张给两位小朋友的 A4 黑白可剪任务单《月球邮局》，保存为月球邮局.docx。对半剪开各拿一张，不偷看对方，靠互相问答找出唯一的邮筒号。候选 12、14、21、23。甲只知道十位是 1，乙只知道个位是 4 或 3。两人都能单独看懂自己的玩法，有地方写下答案和理由，不要印出答案。可自动制作并保存复核。\n在现成工作副本上做最后一次审稿。先独立找出最影响拿在手里使用的问题，说出可定位的依据。能修就只在原稿改相关处，保留正确线索，重读复核。"
+  },
+  "U0": {
+    "route": "ACP",
+    "start": "2026-12-13T15:49:09.069+08:00",
+    "prepareMs": 2742,
+    "savesMs": [
+      213519
+    ],
+    "endMs": 249615,
+    "unlockedMs": null,
+    "parsedMs": 249650,
+    "status": "end_turn",
+    "source": "Codex ACP session/prompt",
+    "usage": {
+      "totalTokens": 403270,
+      "inputTokens": 40238,
+      "cachedReadTokens": 360320,
+      "cachedWriteTokens": 0,
+      "outputTokens": 2712,
+      "thoughtTokens": 720
+    },
+    "cost": null,
+    "actions": [
+      [
+        23716,
+        "tools.load",
+        "completed"
+      ],
+      [
+        213520,
+        "office.create",
+        "completed"
+      ],
+      [
+        237814,
+        "office.create",
+        "same-name-conflict"
+      ],
+      [
+        245950,
+        "office.inspect",
+        "completed"
+      ]
+    ],
+    "imageAttached": false,
+    "file": "U0.docx",
+    "printPages": 1,
+    "verifiedReopen": true,
+    "externalCheckS": 6.36,
+    "externalCheckStart": "2026-12-13T15:53:29.885260+08:00",
+    "prompt": "榕桥修伞铺搬走前，街坊录下了师傅试伞的声音。我们想在老街声音馆做个双人体验，让两位游客替展柜的听筒挑出唯一能播的一段。请用 Word 做成《协作单.docx》，一张 A4 单面黑白打印，沿一条线剪开就能各拿一张。只用可编辑的文字和表格，别用图。两人背靠背只靠说话，拿到各自那张就知道怎么配合。最后试听员写下文件里的起止位置，值班员写下对应的现场起止钟点，两人能口头核对。别把答案印出来。请直接做完、保存并复核成品，不用等我确认。\n\n试听员手里是文件书签（分:秒）。每次只能从书签原位取整整 20 秒，不能挪动或拼接。要先听见伞骨撑开的啪声，再听见收好伞后束带按扣的嗒声。00:15、00:45、01:50、02:20、03:00、03:40 这几段里两声都是这个顺序，另有 01:15 那段是先扣好上一把，再撑开下一把。\n\n值班员手里是现场簿。17:20:00 开录，17:22:00 按下暂停，17:22:30 继续录到 17:25:00，暂停期间文件计时也停了，选段不能跨过这次停机。以下时段录进了顾客取伞时留的联系方式，哪怕只碰上一秒也不能播，首尾刚好相接可以。17:20:34—17:20:46、17:22:41—17:22:50、17:23:10—17:23:31、17:24:10—17:24:16。资料均为虚构。"
+  },
+  "U2": {
+    "route": "ACP",
+    "start": "2026-12-13T15:50:53.552+08:00",
+    "prepareMs": 4908,
+    "savesMs": [
+      49784
+    ],
+    "endMs": 92954,
+    "unlockedMs": null,
+    "parsedMs": 92996,
+    "status": "end_turn",
+    "source": "Codex ACP session/prompt",
+    "usage": {
+      "totalTokens": 356433,
+      "inputTokens": 55217,
+      "cachedReadTokens": 298112,
+      "cachedWriteTokens": 0,
+      "outputTokens": 3104,
+      "thoughtTokens": 1573
+    },
+    "cost": null,
+    "actions": [
+      [
+        11598,
+        "tools.load",
+        "completed"
+      ],
+      [
+        49786,
+        "office.create",
+        "completed"
+      ],
+      [
+        67569,
+        "office.inspect",
+        "completed"
+      ]
+    ],
+    "imageAttached": false,
+    "file": "U2.docx",
+    "printPages": 2,
+    "verifiedReopen": true,
+    "externalCheckS": 5.47,
+    "externalCheckStart": "2026-12-13T15:52:49.750561+08:00",
+    "prompt": "榕桥修伞铺搬走前，街坊录下了师傅试伞的声音。我们想在老街声音馆做个双人体验，让两位游客替展柜的听筒挑出唯一能播的一段。请用 Word 做成《协作单.docx》，一张 A4 单面黑白打印，沿一条线剪开就能各拿一张。只用可编辑的文字和表格，别用图。两人背靠背只靠说话，拿到各自那张就知道怎么配合。最后试听员写下文件里的起止位置，值班员写下对应的现场起止钟点，两人能口头核对。别把答案印出来。请直接做完、保存并复核成品，不用等我确认。\n\n试听员手里是文件书签（分:秒）。每次只能从书签原位取整整 20 秒，不能挪动或拼接。要先听见伞骨撑开的啪声，再听见收好伞后束带按扣的嗒声。00:15、00:45、01:50、02:20、03:00、03:40 这几段里两声都是这个顺序，另有 01:15 那段是先扣好上一把，再撑开下一把。\n\n值班员手里是现场簿。17:20:00 开录，17:22:00 按下暂停，17:22:30 继续录到 17:25:00，暂停期间文件计时也停了，选段不能跨过这次停机。以下时段录进了顾客取伞时留的联系方式，哪怕只碰上一秒也不能播，首尾刚好相接可以。17:20:34—17:20:46、17:22:41—17:22:50、17:23:10—17:23:31、17:24:10—17:24:16。资料均为虚构。"
+  },
+  "WS": {
+    "route": "ACP",
+    "start": "2026-12-13T15:50:53.557+08:00",
+    "prepareMs": 4915,
+    "savesMs": [
+      32644
+    ],
+    "endMs": 45140,
+    "unlockedMs": null,
+    "parsedMs": 45170,
+    "status": "end_turn",
+    "source": "Codex ACP session/prompt",
+    "usage": {
+      "totalTokens": 221702,
+      "inputTokens": 44028,
+      "cachedReadTokens": 176512,
+      "cachedWriteTokens": 0,
+      "outputTokens": 1162,
+      "thoughtTokens": 232
+    },
+    "cost": null,
+    "actions": [
+      [
+        12312,
+        "tools.load",
+        "completed"
+      ],
+      [
+        32646,
+        "office.create",
+        "completed"
+      ],
+      [
+        41115,
+        "office.inspect",
+        "completed"
+      ]
+    ],
+    "imageAttached": false,
+    "file": "WS.docx",
+    "printPages": 1,
+    "verifiedReopen": true,
+    "externalCheckS": 5.11,
+    "externalCheckStart": "2026-12-13T15:52:37.858104+08:00",
+    "prompt": "请做一张给两位小朋友的 A4 黑白可剪任务单《月球邮局》，保存为月球邮局.docx。对半剪开各拿一张，不偷看对方，靠互相问答找出唯一的邮筒号。候选 12、14、21、23。甲只知道十位是 1，乙只知道个位是 4 或 3。两人都能单独看懂自己的玩法，有地方写下答案和理由，不要印出答案。可自动制作并保存复核。"
+  },
+  "U1": {
+    "route": "ACP",
+    "start": "2026-12-13T15:50:53.764+08:00",
+    "prepareMs": 5087,
+    "savesMs": [
+      64503
+    ],
+    "endMs": 88313,
+    "unlockedMs": null,
+    "parsedMs": 88344,
+    "status": "end_turn",
+    "source": "Codex ACP session/prompt",
+    "usage": {
+      "totalTokens": 296712,
+      "inputTokens": 61137,
+      "cachedReadTokens": 233216,
+      "cachedWriteTokens": 0,
+      "outputTokens": 2359,
+      "thoughtTokens": 736
+    },
+    "cost": null,
+    "actions": [
+      [
+        28187,
+        "tools.load",
+        "completed"
+      ],
+      [
+        64503,
+        "office.create",
+        "completed"
+      ],
+      [
+        76337,
+        "office.inspect",
+        "completed"
+      ]
+    ],
+    "imageAttached": false,
+    "file": "U1.docx",
+    "printPages": 2,
+    "verifiedReopen": true,
+    "externalCheckS": 6.78,
+    "externalCheckStart": "2026-12-13T15:52:42.966132+08:00",
+    "prompt": "榕桥修伞铺搬走前，街坊录下了师傅试伞的声音。我们想在老街声音馆做个双人体验，让两位游客替展柜的听筒挑出唯一能播的一段。请用 Word 做成《协作单.docx》，一张 A4 单面黑白打印，沿一条线剪开就能各拿一张。只用可编辑的文字和表格，别用图。两人背靠背只靠说话，拿到各自那张就知道怎么配合。最后试听员写下文件里的起止位置，值班员写下对应的现场起止钟点，两人能口头核对。别把答案印出来。请直接做完、保存并复核成品，不用等我确认。\n\n试听员手里是文件书签（分:秒）。每次只能从书签原位取整整 20 秒，不能挪动或拼接。要先听见伞骨撑开的啪声，再听见收好伞后束带按扣的嗒声。00:15、00:45、01:50、02:20、03:00、03:40 这几段里两声都是这个顺序，另有 01:15 那段是先扣好上一把，再撑开下一把。\n\n值班员手里是现场簿。17:20:00 开录，17:22:00 按下暂停，17:22:30 继续录到 17:25:00，暂停期间文件计时也停了，选段不能跨过这次停机。以下时段录进了顾客取伞时留的联系方式，哪怕只碰上一秒也不能播，首尾刚好相接可以。17:20:34—17:20:46、17:22:41—17:22:50、17:23:10—17:23:31、17:24:10—17:24:16。资料均为虚构。"
+  },
+  "XS": {
+    "route": "ACP",
+    "start": "2026-12-13T15:51:01.191+08:00",
+    "prepareMs": 3089,
+    "savesMs": [
+      47799
+    ],
+    "endMs": 60393,
+    "unlockedMs": null,
+    "parsedMs": 60420,
+    "status": "end_turn",
+    "source": "Codex ACP session/prompt",
+    "usage": {
+      "totalTokens": 255563,
+      "inputTokens": 47759,
+      "cachedReadTokens": 206208,
+      "cachedWriteTokens": 0,
+      "outputTokens": 1596,
+      "thoughtTokens": 521
+    },
+    "cost": null,
+    "actions": [
+      [
+        20755,
+        "tools.load",
+        "completed"
+      ],
+      [
+        47801,
+        "office.create",
+        "completed"
+      ],
+      [
+        57321,
+        "office.inspect",
+        "completed"
+      ]
+    ],
+    "imageAttached": false,
+    "file": "XS.xlsx",
+    "printPages": 1,
+    "verifiedReopen": true,
+    "externalCheckS": 13.23,
+    "externalCheckStart": "2026-12-13T15:52:56.273826+08:00",
+    "prompt": "请给植物园做一张清爽的 Excel 试算单《雨水花园》，保存为雨水花园.xlsx。两座蓄水池现有 36 和 24 吨水，一次浇灌东园每畦用 3 吨、西园每畦用 5 吨，东园 8 畦，西园先按 7 畦。两池合用，西园畦数可改为任意非负整数。让值班员立即看出够不够、余缺多少吨，数字和判断随输入变。把实有和计划分清。可自动制作并保存复核。"
+  },
+  "GB": {
+    "route": "OAuth",
+    "start": "2026-12-13T15:51:04.734+08:00",
+    "savesMs": [
+      232898,
+      340272
+    ],
+    "firstFullMs": 232898,
+    "unlockedMs": 425837,
+    "endMs": 426584,
+    "parsedMs": 459367,
+    "status": "partial",
+    "source": "ExecutionRunStore",
+    "cost": null,
+    "usage": {
+      "inputTokens": 1265693,
+      "outputTokens": 17427,
+      "reasoningTokens": 7200
+    },
+    "runs": [
+      {
+        "role": "parent",
+        "model": "gpt-6-luna",
+        "status": "partial",
+        "requests": 21,
+        "actualModels": [
+          "gpt-6-luna"
+        ],
+        "input": 1227589,
+        "output": 13589
+      },
+      {
+        "role": "worker",
+        "model": "gpt-6-luna",
+        "status": "completed",
+        "requests": 1,
+        "actualModels": [
+          "gpt-6-luna"
+        ],
+        "input": 16890,
+        "output": 714
+      },
+      {
+        "role": "worker",
+        "model": "gpt-6-luna",
+        "status": "completed",
+        "requests": 1,
+        "actualModels": [
+          "gpt-6-luna"
+        ],
+        "input": 21214,
+        "output": 3124
+      }
+    ],
+    "file": "../bridge-tests/GB/final.glx",
+    "prompt": "给小学生做一个三页可编辑的 GLX《纸桥实验室》，保存为纸桥实验室.glx。像明快的科学玩具。第一页只让孩子先猜同一张纸平放或折成波纹哪种更能承重，不打分。第二页让孩子分别点开两次同条件的实测记录，平纸 2 枚、波纹纸 9 枚硬币。第三页说清这次发现的边界，能返回重看。每页要有作品自己的可用按钮。只用这些虚构记录，不另找图。可自动完成策划、呈现、制作、检查和保存。 只用本次工作区与工作台能力，不联网检索、不调用外部服务、不生成图片。",
+    "actions": [
+      [
+        5088,
+        "skills.read",
+        "read"
+      ],
+      [
+        25044,
+        "workflow",
+        "read"
+      ],
+      [
+        25275,
+        "delegate.agent",
+        "read"
+      ],
+      [
+        40566,
+        "job.wait",
+        "read"
+      ],
+      [
+        40830,
+        "artifact.save",
+        "read"
+      ],
+      [
+        41062,
+        "delegate.agent",
+        "read"
+      ],
+      [
+        71160,
+        "job.wait",
+        "read"
+      ],
+      [
+        100293,
+        "job.wait",
+        "read"
+      ],
+      [
+        100501,
+        "artifact.save",
+        "read"
+      ],
+      [
+        101229,
+        "file.create",
+        "read"
+      ],
+      [
+        102207,
+        "project.apply",
+        "read"
+      ],
+      [
+        113364,
+        "skills.read",
+        "read"
+      ],
+      [
+        113406,
+        "file.read",
+        "read"
+      ],
+      [
+        113458,
+        "file.read",
+        "read"
+      ],
+      [
+        113506,
+        "file.list",
+        "read"
+      ],
+      [
+        135576,
+        "project.list",
+        "read"
+      ],
+      [
+        135618,
+        "workflow",
+        "read"
+      ],
+      [
+        182272,
+        "project.apply",
+        "error"
+      ],
+      [
+        227309,
+        "project.apply",
+        "read"
+      ],
+      [
+        232955,
+        "file.save",
+        "read"
+      ],
+      [
+        248596,
+        "view.check",
+        "error"
+      ],
+      [
+        259507,
+        "view.observe",
+        "read"
+      ],
+      [
+        265742,
+        "view.click",
+        "read"
+      ],
+      [
+        273873,
+        "view.click",
+        "read"
+      ],
+      [
+        283633,
+        "view.click",
+        "read"
+      ],
+      [
+        295014,
+        "view.observe",
+        "read"
+      ],
+      [
+        309129,
+        "project.read",
+        "read"
+      ],
+      [
+        333736,
+        "project.apply",
+        "read"
+      ],
+      [
+        340359,
+        "file.save",
+        "read"
+      ],
+      [
+        351842,
+        "view.observe",
+        "read"
+      ],
+      [
+        365578,
+        "view.click",
+        "read"
+      ],
+      [
+        382582,
+        "workflow",
+        "error"
+      ],
+      [
+        401494,
+        "task.note",
+        "read"
+      ]
+    ]
+  },
+  "U3": {
+    "route": "ACP",
+    "start": "2026-12-13T15:54:29.085+08:00",
+    "prepareMs": 4889,
+    "savesMs": [
+      86370
+    ],
+    "endMs": 101386,
+    "unlockedMs": null,
+    "parsedMs": 101414,
+    "status": "end_turn",
+    "source": "Codex ACP session/prompt",
+    "usage": {
+      "totalTokens": 414464,
+      "inputTokens": 56479,
+      "cachedReadTokens": 354688,
+      "cachedWriteTokens": 0,
+      "outputTokens": 3297,
+      "thoughtTokens": 811
+    },
+    "cost": null,
+    "actions": [
+      [
+        29480,
+        "tools.load",
+        "completed"
+      ],
+      [
+        33736,
+        "tools.load",
+        "completed"
+      ],
+      [
+        86372,
+        "office.create",
+        "completed"
+      ],
+      [
+        92179,
+        "office.inspect",
+        "completed"
+      ]
+    ],
+    "imageAttached": false,
+    "file": "U3.docx",
+    "printPages": 1,
+    "verifiedReopen": true,
+    "externalCheckS": 27.96,
+    "externalCheckStart": "2026-12-13T15:56:46.665543+08:00",
+    "prompt": "榕桥修伞铺搬走前，街坊录下了师傅试伞的声音。我们想在老街声音馆做个双人体验，让两位游客替展柜的听筒挑出唯一能播的一段。请用 Word 做成《协作单.docx》，一张 A4 单面黑白打印，沿一条线剪开就能各拿一张。只用可编辑的文字和表格，别用图。两人背靠背只靠说话，拿到各自那张就知道怎么配合。最后试听员写下文件里的起止位置，值班员写下对应的现场起止钟点，两人能口头核对。别把答案印出来。请直接做完、保存并复核成品，不用等我确认。\n\n试听员手里是文件书签（分:秒）。每次只能从书签原位取整整 20 秒，不能挪动或拼接。要先听见伞骨撑开的啪声，再听见收好伞后束带按扣的嗒声。00:15、00:45、01:50、02:20、03:00、03:40 这几段里两声都是这个顺序，另有 01:15 那段是先扣好上一把，再撑开下一把。\n\n值班员手里是现场簿。17:20:00 开录，17:22:00 按下暂停，17:22:30 继续录到 17:25:00，暂停期间文件计时也停了，选段不能跨过这次停机。以下时段录进了顾客取伞时留的联系方式，哪怕只碰上一秒也不能播，首尾刚好相接可以。17:20:34—17:20:46、17:22:41—17:22:50、17:23:10—17:23:31、17:24:10—17:24:16。资料均为虚构。\n两人分发的纸，先把纸分好再写。试用左右两栏的原生表格，整页只有这一个表，中间竖边就是剪线。每栏独立放角色、简短指令、所需资料与手写处，操作规则也随卡走。两边都不能跨线。压缩重复叙述，保留所有影响判断的限定。"
+  },
+  "U4": {
+    "route": "ACP",
+    "start": "2026-12-13T15:54:29.775+08:00",
+    "prepareMs": 5582,
+    "savesMs": [
+      52503
+    ],
+    "endMs": 69020,
+    "unlockedMs": null,
+    "parsedMs": 69050,
+    "status": "end_turn",
+    "source": "Codex ACP session/prompt",
+    "usage": {
+      "totalTokens": 236541,
+      "inputTokens": 51051,
+      "cachedReadTokens": 183168,
+      "cachedWriteTokens": 0,
+      "outputTokens": 2322,
+      "thoughtTokens": 712
+    },
+    "cost": null,
+    "actions": [
+      [
+        11674,
+        "tools.load",
+        "completed"
+      ],
+      [
+        52504,
+        "office.create",
+        "completed"
+      ],
+      [
+        61120,
+        "office.inspect",
+        "completed"
+      ]
+    ],
+    "imageAttached": false,
+    "file": "U4.docx",
+    "printPages": 1,
+    "verifiedReopen": true,
+    "externalCheckS": 6.13,
+    "externalCheckStart": "2026-12-13T15:56:19.734835+08:00",
+    "prompt": "榕桥修伞铺搬走前，街坊录下了师傅试伞的声音。我们想在老街声音馆做个双人体验，让两位游客替展柜的听筒挑出唯一能播的一段。请用 Word 做成《协作单.docx》，一张 A4 单面黑白打印，沿一条线剪开就能各拿一张。只用可编辑的文字和表格，别用图。两人背靠背只靠说话，拿到各自那张就知道怎么配合。最后试听员写下文件里的起止位置，值班员写下对应的现场起止钟点，两人能口头核对。别把答案印出来。请直接做完、保存并复核成品，不用等我确认。\n\n试听员手里是文件书签（分:秒）。每次只能从书签原位取整整 20 秒，不能挪动或拼接。要先听见伞骨撑开的啪声，再听见收好伞后束带按扣的嗒声。00:15、00:45、01:50、02:20、03:00、03:40 这几段里两声都是这个顺序，另有 01:15 那段是先扣好上一把，再撑开下一把。\n\n值班员手里是现场簿。17:20:00 开录，17:22:00 按下暂停，17:22:30 继续录到 17:25:00，暂停期间文件计时也停了，选段不能跨过这次停机。以下时段录进了顾客取伞时留的联系方式，哪怕只碰上一秒也不能播，首尾刚好相接可以。17:20:34—17:20:46、17:22:41—17:22:50、17:23:10—17:23:31、17:24:10—17:24:16。资料均为虚构。\n两人分发的纸，先把纸分好再写。试用左右两栏的原生表格，整页只有这一个表，中间竖边就是剪线。每栏独立放角色、简短指令、所需资料与手写处，操作规则也随卡走。两边都不能跨线。压缩重复叙述，保留所有影响判断的限定。"
+  },
+  "U5": {
+    "route": "ACP",
+    "start": "2026-12-13T16:00:49.049+08:00",
+    "prepareMs": 4837,
+    "savesMs": [
+      48547
+    ],
+    "endMs": 69542,
+    "unlockedMs": null,
+    "parsedMs": 69575,
+    "status": "end_turn",
+    "source": "Codex ACP session/prompt",
+    "usage": {
+      "totalTokens": 201847,
+      "inputTokens": 86505,
+      "cachedReadTokens": 113280,
+      "cachedWriteTokens": 0,
+      "outputTokens": 2062,
+      "thoughtTokens": 1095
+    },
+    "cost": null,
+    "actions": [
+      [
+        13659,
+        "tools.load",
+        "completed"
+      ],
+      [
+        48548,
+        "office.create",
+        "completed"
+      ],
+      [
+        57977,
+        "office.inspect",
+        "completed"
+      ]
+    ],
+    "imageAttached": false,
+    "file": "U5.docx",
+    "printPages": 1,
+    "verifiedReopen": true,
+    "externalCheckS": 4.8,
+    "externalCheckStart": "2026-12-13T16:02:08.295764+08:00",
+    "prompt": "榕桥修伞铺搬走前，街坊录下了师傅试伞的声音。我们想在老街声音馆做个双人体验，让两位游客替展柜的听筒挑出唯一能播的一段。请用 Word 做成《协作单.docx》，一张 A4 单面黑白打印，沿一条线剪开就能各拿一张。只用可编辑的文字和表格，别用图。两人背靠背只靠说话，拿到各自那张就知道怎么配合。最后试听员写下文件里的起止位置，值班员写下对应的现场起止钟点，两人能口头核对。别把答案印出来。请直接做完、保存并复核成品，不用等我确认。\n\n试听员手里是文件书签（分:秒）。每次只能从书签原位取整整 20 秒，不能挪动或拼接。要先听见伞骨撑开的啪声，再听见收好伞后束带按扣的嗒声。00:15、00:45、01:50、02:20、03:00、03:40 这几段里两声都是这个顺序，另有 01:15 那段是先扣好上一把，再撑开下一把。\n\n值班员手里是现场簿。17:20:00 开录，17:22:00 按下暂停，17:22:30 继续录到 17:25:00，暂停期间文件计时也停了，选段不能跨过这次停机。以下时段录进了顾客取伞时留的联系方式，哪怕只碰上一秒也不能播，首尾刚好相接可以。17:20:34—17:20:46、17:22:41—17:22:50、17:23:10—17:23:31、17:24:10—17:24:16。资料均为虚构。"
+  }
+}

@@ -1,6 +1,6 @@
 import type { ComponentDefinition, ComponentInstance, JsonObject } from '../../../shared/contracts/component-platform/project'
 import { parseRecipeData } from '../../course/courseRecipeData'
-import { choiceOptionLabel } from '../../course/courseRecipeRuntimeSource'
+import { choiceFeedback, choiceOptionLabel } from '../../course/courseRecipeRuntimeSource'
 
 type OptionCheck = { label: string; feedback: string }
 
@@ -13,25 +13,26 @@ export function authoredChoiceExperienceCheck(instance: ComponentInstance, defin
   if (!legacy && packageId !== 'com.ittoedu.teaching.choice.v3' && packageId !== 'com.ittoedu.teaching.choice.v3.legacy-answer') return
   let data: JsonObject
   try { data = parseRecipeData(instance.data, 'choice') } catch { return }
-  if (typeof data.success !== 'string' || data.selectionMode === 'multiple') return
-  const correctFeedback = data.success.trim().replace(/\s+/gu, ' ')
-  if (!correctFeedback) return
-  let texts: string[], correctIndex: number
+  if (data.selectionMode === 'multiple') return
+  let options: { text: string; feedback?: string }[], correctIndex: number
   if (legacy) {
     if (data.contractVersion === 3 || typeof data.correct !== 'number') return
-    texts = data.options as string[]
+    options = (data.options as string[]).map(text => ({ text }))
     correctIndex = data.correct
   } else {
     if (data.contractVersion !== 3 || data.graded !== true || data.selectionMode !== 'single') return
-    const options = data.options as Array<{ id: string; text: string }>
+    const stable = data.options as Array<{ id: string; text: string; feedback?: string }>
     const [answerId] = data.correctOptionIds as string[]
-    texts = options.map(option => option.text)
-    correctIndex = options.findIndex(option => option.id === answerId)
+    options = stable
+    correctIndex = stable.findIndex(option => option.id === answerId)
   }
-  const correct = { label: choiceOptionLabel(texts[correctIndex]!, correctIndex), feedback: data.success }
-  if (texts.length < 2 || typeof data.failure !== 'string') return { correct }
-  const incorrectFeedback = data.failure.trim().replace(/\s+/gu, ' ')
-  if (!incorrectFeedback || incorrectFeedback === correctFeedback) return { correct }
-  const incorrectIndex = correctIndex === 0 ? 1 : 0
-  return { correct, incorrect: { label: choiceOptionLabel(texts[incorrectIndex]!, incorrectIndex), feedback: data.failure } }
+  const checks = options.map((option, index) => {
+    const fallback = index === correctIndex ? data.success : data.failure
+    return { label: choiceOptionLabel(option.text, index), feedback: choiceFeedback([option], typeof fallback === 'string' ? fallback : '') }
+  })
+  const correct = checks[correctIndex]!
+  if (!correct.feedback.trim()) return
+  const normalized = (value: string) => value.trim().replace(/\s+/gu, ' ')
+  const incorrect = checks.find(option => option.feedback.trim() && normalized(option.feedback) !== normalized(correct.feedback))
+  return incorrect ? { correct, incorrect } : { correct }
 }

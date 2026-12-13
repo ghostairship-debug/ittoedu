@@ -95,6 +95,16 @@ describe('Professional Word editing through the original OOXML owner', () => {
     expect(wordParagraphs(transaction.doc).map(paragraph => paragraph.node.textContent)).toEqual(inspect(result.bytes).paragraphs.map(paragraph => paragraph.text))
   })
 
+  it('counts nested text only once when reading a table cell', async () => {
+    const pkg = new OfficePackage(await fixture()), xml = pkg.xml(pkg.main())
+    const cell = descendants(xml, NS.word, 'tc')[0], paragraph = descendants(cell, NS.word, 'p')[0]
+    const inner = paragraph.cloneNode(true) as Element
+    descendants(inner, NS.word, 't')[0].textContent = 'Inner'
+    const box = xml.createElementNS(NS.word, 'w:txbxContent')
+    box.appendChild(inner); paragraph.appendChild(box); pkg.write(pkg.main())
+    expect(inspect(pkg.save()).tables[0][0][0]).toBe('甲Inner')
+  })
+
   it('rejects range formatting that would reach a nested textbox and leaves source bytes untouched', async () => {
     const original = await fixture(), pkg = new OfficePackage(original), xml = pkg.xml(pkg.main()), outer = descendants(xml, NS.word, 'p')[0]
     const nested = xml.createElementNS(NS.word, 'w:p'), nestedRun = xml.createElementNS(NS.word, 'w:r'), text = xml.createElementNS(NS.word, 'w:t'); text.textContent = 'Protected'
@@ -161,7 +171,7 @@ describe('Professional Word editing through the original OOXML owner', () => {
     bytes = (await applyOfficeContent(bytes, { format: 'docx', operation: 'edit', edits: [{ type: 'tableStructure', table: 0, action: 'splitCell', row: 0, column: 0 }] })).bytes
     inspection = inspect(bytes)
     expect(inspection.tables[0].every(row => row.length === 3)).toBe(true)
-    expect(inspection.tables[0][0][0]).toBe('A1B1A2B2')
+    expect(inspection.tables[0][0][0]).toBe('A1\nB1\nA2\nB2')
     expect(inspection.paragraphs.map(paragraph => paragraph.text).filter(Boolean).join('|')).toBe('Before|A1|B1|A2|B2|C1|C2|A3|B3|C3|After changed')
   })
 

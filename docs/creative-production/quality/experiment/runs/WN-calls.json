@@ -1,0 +1,29 @@
+[
+  {
+    "name": "office.inspect",
+    "input": {
+      "path": "月球邮局.docx"
+    }
+  },
+  {
+    "name": "office.edit",
+    "input": {
+      "path": "月球邮局.docx",
+      "content": {
+        "format": "docx",
+        "edits": [
+          {
+            "type": "deleteParagraph",
+            "index": 4
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "office.inspect",
+    "input": {
+      "path": "月球邮局.docx"
+    }
+  }
+]

@@ -1,0 +1,280 @@
+{
+  "before": {
+    "chars": 36230,
+    "estimatedTokens": 14917
+  },
+  "after": {
+    "chars": 13549,
+    "estimatedTokens": 5941
+  },
+  "pages": [
+    {
+      "before": {
+        "chars": 10383,
+        "estimatedTokens": 4258
+      },
+      "after": {
+        "chars": 1202,
+        "estimatedTokens": 537
+      }
+    },
+    {
+      "before": {
+        "chars": 3855,
+        "estimatedTokens": 1583
+      },
+      "after": {
+        "chars": 2118,
+        "estimatedTokens": 960
+      }
+    },
+    {
+      "before": {
+        "chars": 3868,
+        "estimatedTokens": 1588
+      },
+      "after": {
+        "chars": 2104,
+        "estimatedTokens": 959
+      }
+    },
+    {
+      "before": {
+        "chars": 3872,
+        "estimatedTokens": 1588
+      },
+      "after": {
+        "chars": 2127,
+        "estimatedTokens": 957
+      }
+    },
+    {
+      "before": {
+        "chars": 4155,
+        "estimatedTokens": 1746
+      },
+      "after": {
+        "chars": 4155,
+        "estimatedTokens": 1746
+      }
+    },
+    {
+      "before": {
+        "chars": 9962,
+        "estimatedTokens": 4119
+      },
+      "after": {
+        "chars": 1704,
+        "estimatedTokens": 747
+      }
+    }
+  ],
+  "compactStats": {
+    "saved": true,
+    "ms": 846,
+    "diagnostics": [],
+    "pages": [
+      {
+        "objects": 90,
+        "drawings": 83,
+        "tables": [],
+        "charts": 0,
+        "notesChars": 102
+      },
+      {
+        "objects": 15,
+        "drawings": 8,
+        "tables": [
+          {
+            "cells": [
+              [
+                "两晚对比",
+                "自由场",
+                "跟滑场"
+              ],
+              [
+                "完成 / 到场",
+                "96 / 120",
+                "69 / 120"
+              ],
+              [
+                "完成率",
+                "80%",
+                "57.5%"
+              ],
+              [
+                "整晚报价",
+                "1,260 元",
+                "1,800 元"
+              ]
+            ],
+            "edit": [
+              "layer",
+              "transform",
+              "tableCell"
+            ],
+            "shapeId": "11"
+          }
+        ],
+        "charts": 1,
+        "notesChars": 157
+      },
+      {
+        "objects": 15,
+        "drawings": 8,
+        "tables": [
+          {
+            "cells": [
+              [
+                "完成 / 到场",
+                "自由场",
+                "跟滑场"
+              ],
+              [
+                "初穿",
+                "6 / 20\n30%",
+                "50 / 100\n50%"
+              ],
+              [
+                "穿过",
+                "90 / 100\n90%",
+                "19 / 20\n95%"
+              ]
+            ],
+            "edit": [
+              "layer",
+              "transform",
+              "tableCell"
+            ],
+            "shapeId": "11"
+          }
+        ],
+        "charts": 1,
+        "notesChars": 157
+      },
+      {
+        "objects": 15,
+        "drawings": 8,
+        "tables": [
+          {
+            "cells": [
+              [
+                "预报名",
+                "自由场",
+                "跟滑场"
+              ],
+              [
+                "初穿 80 人",
+                "80×30%＝24",
+                "80×50%＝40"
+              ],
+              [
+                "穿过 40 人",
+                "40×90%＝36",
+                "40×95%＝38"
+              ],
+              [
+                "预计完成",
+                "60 人",
+                "78 人"
+              ]
+            ],
+            "edit": [
+              "layer",
+              "transform",
+              "tableCell"
+            ],
+            "shapeId": "11"
+          }
+        ],
+        "charts": 1,
+        "notesChars": 144
+      },
+      {
+        "objects": 32,
+        "drawings": 12,
+        "tables": [],
+        "charts": 0,
+        "notesChars": 181
+      },
+      {
+        "objects": 84,
+        "drawings": 75,
+        "tables": [],
+        "charts": 0,
+        "notesChars": 161
+      }
+    ]
+  },
+  "checks": {
+    "saved": true,
+    "ms": 840,
+    "diagnostics": [],
+    "pages": [
+      {
+        "objects": 57,
+        "drawings": 57,
+        "tables": [],
+        "charts": 0
+      },
+      {
+        "objects": 65,
+        "drawings": 65,
+        "tables": [],
+        "charts": 0
+      },
+      {
+        "objects": 17,
+        "drawings": 10,
+        "tables": [],
+        "charts": 0,
+        "notesChars": 131
+      },
+      {
+        "objects": 8,
+        "drawings": 0,
+        "tables": [],
+        "charts": 1,
+        "notesChars": 158
+      },
+      {
+        "objects": 5,
+        "drawings": 0,
+        "tables": [
+          {
+            "cells": [
+              [
+                "完成 / 到场",
+                "自由场",
+                "跟滑场"
+              ],
+              [
+                "初穿",
+                "6 / 20\n30%",
+                "50 / 100\n50%"
+              ],
+              [
+                "穿过",
+                "90 / 100\n90%",
+                "19 / 20\n95%"
+              ]
+            ],
+            "edit": [
+              "layer",
+              "transform",
+              "tableCell"
+            ],
+            "shapeId": "5"
+          }
+        ],
+        "charts": 1
+      },
+      {
+        "objects": 14,
+        "drawings": 14,
+        "tables": [],
+        "charts": 0
+      }
+    ]
+  }
+}

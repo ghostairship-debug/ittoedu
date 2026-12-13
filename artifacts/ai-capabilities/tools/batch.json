@@ -43,7 +43,8 @@
                 "surface.remix",
                 "object.insert",
                 "object.layout",
-                "teacher.ensure"
+                "teacher.ensure",
+                "object.compose"
               ],
               "type": "string"
             }

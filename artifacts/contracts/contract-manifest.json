@@ -13,13 +13,13 @@
       "name": "courseProjectV10Schema",
       "file": "course-project-v11.schema.json",
       "sourceOfTruth": "src/shared/contracts/component-platform/schema.ts",
-      "sha256": "af69872b7bc70b9840669f6d8800bb1c968730b24afdb55500109d41c73fa56c"
+      "sha256": "f2716241d20c6f773200122a859ba6f8e3538088ce84a6feda60e5268b54d7ae"
     },
     {
       "name": "publishedCourseV3Schema",
       "file": "published-course-v4.schema.json",
       "sourceOfTruth": "src/shared/contracts/component-platform/published.ts",
-      "sha256": "94cfe0baca2dbadda480badeea9def347d4f255a8deb4e697ccb501232a22ad6"
+      "sha256": "99fed708d831813fce84a28a13f241c006a3ce020a471edd6444b645fc059de4"
     },
     {
       "name": "componentDefinitionSchema",

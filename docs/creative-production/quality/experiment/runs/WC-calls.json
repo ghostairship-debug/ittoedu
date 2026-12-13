@@ -1,0 +1,117 @@
+[
+  {
+    "name": "office.inspect",
+    "input": {
+      "path": "森林电台.docx"
+    }
+  },
+  {
+    "name": "office.create",
+    "input": {
+      "name": "月球邮局.docx",
+      "content": {
+        "format": "docx",
+        "title": "月球邮局",
+        "blocks": [
+          {
+            "type": "paragraph",
+            "text": "月球邮局",
+            "heading": "title"
+          },
+          {
+            "type": "paragraph",
+            "text": "今晚要把月球信件送进正确的邮筒！甲、乙各拿一张，合作找出唯一的邮筒号。"
+          },
+          {
+            "type": "paragraph",
+            "text": "操作：沿中间虚线剪开。各自只看自己的卡，不偷看对方。先按自己的线索划掉不可能的号码；再轮流问线索、听线索。最后各自写答案和理由，一起核对。"
+          },
+          {
+            "type": "paragraph",
+            "text": "甲卡｜月面导航员",
+            "heading": "heading1"
+          },
+          {
+            "type": "paragraph",
+            "text": "我的线索：邮筒号的十位是 1。"
+          },
+          {
+            "type": "paragraph",
+            "text": "候选邮筒号　　12　　　　　14　　　　　21　　　　　23"
+          },
+          {
+            "type": "paragraph",
+            "text": "先问乙：“你的线索是什么？”听完后，把自己的线索告诉乙。"
+          },
+          {
+            "type": "paragraph",
+            "text": "想一想：两条线索都要符合。"
+          },
+          {
+            "type": "paragraph",
+            "text": "我认为邮筒号是：________________"
+          },
+          {
+            "type": "paragraph",
+            "text": "理由（写出怎样用两条线索排除其他号码）："
+          },
+          {
+            "type": "paragraph",
+            "text": "________________________________________________________________"
+          },
+          {
+            "type": "paragraph",
+            "text": "________________________________________________________________"
+          },
+          {
+            "type": "paragraph",
+            "text": "✂ · · · · · · · · · · · · · 沿虚线剪开 · · · · · · · · · · · · ·"
+          },
+          {
+            "type": "paragraph",
+            "text": "乙卡｜星际收信员",
+            "heading": "heading1"
+          },
+          {
+            "type": "paragraph",
+            "text": "我的线索：邮筒号的个位是 4 或 3。"
+          },
+          {
+            "type": "paragraph",
+            "text": "候选邮筒号　　12　　　　　14　　　　　21　　　　　23"
+          },
+          {
+            "type": "paragraph",
+            "text": "听甲问后，先告诉甲自己的线索；再问甲：“你的线索是什么？”"
+          },
+          {
+            "type": "paragraph",
+            "text": "想一想：两条线索都要符合。"
+          },
+          {
+            "type": "paragraph",
+            "text": "我认为邮筒号是：________________"
+          },
+          {
+            "type": "paragraph",
+            "text": "理由（写出怎样用两条线索排除其他号码）："
+          },
+          {
+            "type": "paragraph",
+            "text": "________________________________________________________________"
+          },
+          {
+            "type": "paragraph",
+            "text": "________________________________________________________________"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "office.inspect",
+    "input": {
+      "path": "月球邮局.docx"
+    }
+  }
+]

@@ -5,11 +5,11 @@ import { hostArtifactSaveRegistration } from './HostArtifactTools'
 import { htmlActionToolRegistrations } from './HtmlActionTools'
 import { pptxImportRegistration } from './CourseImportTools'
 import { workbenchServiceToolCatalog, workbenchServiceSchemas } from './WorkbenchServiceTools'
-import { agentFileRegistrations, agentFileSchemas } from './AgentFileTools'
+import { agentFileRegistrations, agentFileSchemas, isAgentFileTool } from './AgentFileTools'
 import { programmaticToolRegistrations } from './ProgrammaticTools'
 import { taskNoteInputSchema } from './TaskNoteTools'
 import { skillReadTool, skillListTool } from './SkillTools'
-import { projectFileRegistrations } from './ProjectFileTools'
+import { projectFileRegistrations, projectFileToolSchemas } from './ProjectFileTools'
 import { documentDeliveryTools } from './DocumentDeliveryTools'
 import { viewObserveTool } from './ViewObserveTools'
 import { viewActionToolRegistrations, viewCheckRegistration } from './ViewActionTools'
@@ -19,6 +19,7 @@ import type { ModelToolCall, ToolDefinition, ToolResult } from '../../shared/wor
 import type { TaskCapabilityProfile } from '../../shared/workbench/taskCapabilities'
 import { contentDependenciesSchema, textFormatInputSchema, objectUpdateInputSchema, objectConvertInputSchema, courseConfigureInputSchema, surfaceConfigureInputSchema, objectStructureInputSchema, objectPlaceInputSchema, objectAuthorInputSchema, interactionUpdateInputSchema, courseLogicInputSchema, courseMediaInputSchema, surfaceRecipeInputSchema, courseProductivityInputSchema, surfaceDuplicateInputSchema, surfaceRemixInputSchema, objectInsertInputSchema, objectLayoutInputSchema, teacherEnsureInputSchema } from './toolSchemas'
 import { coursePresentationInputSchema } from './coursePresentationEdits'
+import { componentComposeDescription, componentComposeInputSchema } from './ComponentComposeTool'
 import { componentFrameSchema } from '../../shared/contracts/component-platform/schema'
 import { htmlPropertyPatchSchema } from '../../shared/html/sourceEditCommands'
 import { handleToolTarget, hasRunDocument, hasRunWrite, hasRunDelivery, projectToolTarget, registeredEffectNames,
@@ -156,6 +157,11 @@ export const canonicalMutationTools = [
     inputSchema: teacherEnsureInputSchema, manual: { label: '准备全局控制台', group: 'edit', targetKinds: ['course-surface'] } },
   { capability: 'write', effect: 'document-edit', family: 'navigation', supports: context => hasRunWrite(context, ['course-surface'], 'course-v10'), targets: handleToolTarget,
     handler: (context, input) => context.mutate({ name: 'teacher.ensure', input }) }),
+  registerCanonical({ name: 'object.compose', description: componentComposeDescription,
+    inputSchema: componentComposeInputSchema, manual: { label: '围绕对象编辑', group: 'edit', targetKinds: ['course-instance'] } },
+  { capability: 'write', effect: 'document-edit', family: 'content', exposure: 'direct',
+    supports: context => hasRunWrite(context, ['course-instance'], 'course-v10'), targets: handleToolTarget,
+    handler: (context, input) => context.mutate({ name: 'object.compose', input }) }),
 ] as const
 export const projectApplyTool = projectFileRegistrations.find(tool => tool.name === 'project.apply')!
 export const canonicalToolRegistrations = [...canonicalMutationTools]
@@ -261,7 +267,7 @@ const glxCatalogNames = new Set(['course.createFromHtml'])
 // Host-bound pages start with their current project paths, semantic edits and
 // preview. Specialized native parameters remain discoverable by exact name;
 // they are not repeated in every independent page worker's first request.
-const glxPageInitialTools = new Set(['project.list', 'project.read', 'project.apply', 'asset.search', 'asset.use'])
+const glxPageInitialTools = new Set(['project.list', 'project.read', 'project.apply', 'object.compose', 'asset.search', 'asset.use'])
 /** Classification of registered capabilities, never of a user's words or of permission. */
 export function toolCapabilityProfile(name: string): TaskCapabilityProfile {
   const registration = toolRegistration(name)
@@ -273,8 +279,17 @@ export function toolCapabilityProfile(name: string): TaskCapabilityProfile {
 export function familyCapabilityProfile(family: ToolFamily): TaskCapabilityProfile {
   return family === 'office' ? 'office' : glxFamilies.has(family) ? 'glx' : 'general'
 }
+export function isFocusedToolProfile(profile: InitialToolProfile): boolean {
+  return profile === 'text' || profile === 'content-edit'
+}
+/** Engine and MCP supply their own connected host tools, outside the document catalog. */
+export function initialHostToolVisible(name: string, profile: InitialToolProfile): boolean {
+  if (isFocusedToolProfile(profile) && (name === 'workflow' || isAgentFileTool(name))) return name === 'file.read'
+  const capability = toolCapabilityProfile(name)
+  return capability === 'general' || capability === profile
+}
 export function visibleRunToolNames(allowed: readonly string[], loadedFamilies: ReadonlySet<ToolFamily>, profile: InitialToolProfile = 'general', loadedNames: ReadonlySet<string> = new Set()): string[] {
-  const core = new Set(['read', 'inspect', 'listChildren', 'text.replace', 'text.format', 'html.update', 'batch', 'file.save',
+  const core = new Set(['read', 'inspect', 'listChildren', 'text.replace', 'text.format', 'html.update', 'batch', 'file.save', 'object.compose',
     ...(profile === 'content-edit' ? ['project.read', 'project.apply'] : [])])
   const direct = allowed.filter(name => {
     if (name === 'batch') return false
@@ -286,10 +301,9 @@ export function visibleRunToolNames(allowed: readonly string[], loadedFamilies: 
     if (capabilityProfile === 'office') return profile === 'office'
     if (capabilityProfile === 'glx' && profile === 'glx-page') return glxPageInitialTools.has(name)
     if (capabilityProfile === 'glx') return profile === 'glx'
-      ? exposure === 'direct' || !registration.family && exposure !== 'deferred' : (profile === 'text' || profile === 'content-edit') && core.has(name)
-    // Collaboration, search, compute and script owners stay available in every task profile.
+      ? exposure === 'direct' || !registration.family && exposure !== 'deferred' : isFocusedToolProfile(profile) && core.has(name)
+    if (isFocusedToolProfile(profile)) return core.has(name) || name === 'delegate.agent' || name === 'delegate.read' || name === 'job.wait'
     if (registration.family === 'jobs' || registration.family === 'external') return true
-    if (profile === 'text' || profile === 'content-edit') return core.has(name)
     return core.has(name) || !registration.family && exposure !== 'deferred' || exposure === 'direct'
   })
   const canBatch = allowed.includes('batch') && mutationNamesIn(direct).length > 0
@@ -434,10 +448,21 @@ const generalToolDescriptions: Readonly<Record<string, string>> = {
   'task.note': '更新本次任务的简短工作笔记：已作取舍、必需待办、可选跟进、待确认问题与风险。remaining 只记录完成当前要求仍必需的事项，followUps 记录可选工作。用户明确续作先前目标时，continuationRunId 使用宿主已提供的历史 runId 或完整 sourceId；宿主承接目标和笔记，不增加权限或重放操作。笔记不是实际完成或保存的证明；只更新当前运行检查点，不改变用户原话、权限、文件与真实回执。',
 }
 
+// Keep complete single-file variants with their real constraints. The optional
+// intent distinguishes ordinary edits from e.g. page creation and program.set.
+const focusedProjectApply = z.union(projectFileToolSchemas['project.apply'].options.filter(({ shape }) =>
+  'edits' in shape || 'content' in shape && shape.intent.isOptional()))
+
 /** Project the same canonical parser for the current task; dispatch accepts the original schema. */
 export function projectTaskToolDefinition<T extends { name: string; description: string; schema?: Record<string, unknown>; inputSchema?: Record<string, unknown> }>(
-  tool: T, profile: TaskCapabilityProfile = 'general', explicitlyLoaded = false): T {
-  if (profile === 'glx' || explicitlyLoaded) return tool
+  tool: T, profile: TaskCapabilityProfile = 'general', explicitlyLoaded = false, initialProfile?: InitialToolProfile): T {
+  if (explicitlyLoaded) return tool
+  if (initialProfile === 'content-edit' && tool.name === 'project.apply') {
+    const schema = describeInput(focusedProjectApply)
+    return { ...tool, description: '修改 project.read 已读的单个工程路径，进入可撤销草稿。局改用 path 和 edits:[{old,new}]，old 须唯一，样式改动用 intent:"style"。整份内容用 content，采用已有来源用 from。批量、页面与其他操作用 tools.load({names:["project.apply"]}) 展开完整定义。',
+      ...('schema' in tool ? { schema } : { inputSchema: schema }) }
+  }
+  if (profile === 'glx') return tool
   let schema: Record<string, unknown> | undefined
   if (tool.name === 'workflow') {
     schema = structuredClone(tool.inputSchema ?? tool.schema ?? {})

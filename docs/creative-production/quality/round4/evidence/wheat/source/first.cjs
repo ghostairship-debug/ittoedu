@@ -1,0 +1,12 @@
+module.exports=async({call,ref})=>{
+  await call('text.replace',{target:await ref('title'),content:'灯熄以后'});
+  await call('object.update',{target:await ref('title'),properties:{appearance:{fontSize:112,color:'#F5E8C9',bold:true,align:'center',verticalAlign:'middle',letterSpacing:8},style:{fontFamily:'Georgia, serif',textShadow:'0 3px 0 #8B583E, 0 10px 30px rgba(248,188,112,.28)'}}});
+  await call('object.insert',{target:await ref('page'),kind:'shape',shapeType:'rectangle',label:'夜色底版',x:0,y:0,width:1280,height:720,index:0,appearance:{fillColor:'#101D2A',borderWidth:0}});
+  await call('object.compose',{target:await ref('title'),add:[
+    {kind:'shape',name:'标题衬底',relation:'behind',padding:28,appearance:{fillColor:'#1D3040',borderColor:'#A46D48',borderWidth:1}},
+    {kind:'art',name:'蛾翼鳞粉字效',relation:'front',padding:0,html:`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 700 170" width="100%" height="100%" style="overflow:visible;pointer-events:none"><defs><linearGradient id="dust" x1="0" y1="1" x2="1" y2="0"><stop stop-color="#D8875D"/><stop offset="1" stop-color="#FFF0C5"/></linearGradient></defs><g fill="none" stroke="url(#dust)" stroke-width="1.4" opacity=".9"><path d="M72 113 C35 84 30 52 46 33 C67 43 81 65 80 94 M72 113 C92 81 105 55 101 31 C79 37 66 56 63 78"/><path d="M612 113 C649 84 654 52 638 33 C617 43 603 65 604 94 M612 113 C592 81 579 55 583 31 C605 37 618 56 621 78"/><path d="M80 96 Q104 79 123 85 M604 96 Q580 79 561 85"/></g><g fill="#F5C68E" opacity=".8"><circle cx="116" cy="77" r="2"/><circle cx="124" cy="68" r="1.4"/><circle cx="132" cy="82" r="1.2"/><circle cx="584" cy="77" r="2"/><circle cx="576" cy="68" r="1.4"/><circle cx="568" cy="82" r="1.2"/><path d="M176 143l3-5 2 5-3 2zM205 31l2-4 2 4-2 2zM523 138l3-5 2 5-3 2zM492 28l2-4 2 4-2 2z"/></g><path d="M136 145 Q350 165 564 145" fill="none" stroke="#A46D48" stroke-width=".8" opacity=".7"/></svg>`},
+    {kind:'text',name:'注解',text:'先关掉手电，再看白布上停了几只蛾。',relation:'below',gap:16,width:700,height:48,appearance:{fontSize:23,color:'#F5D9B3',align:'center',verticalAlign:'middle'},reveal:true}
+  ]});
+  await call('object.insert',{target:await ref('page'),kind:'text',label:'点击提示',text:'点标题，发现今晚的观察任务   ↓',x:390,y:430,width:500,height:48,appearance:{fontSize:22,color:'#E3AA78',align:'center',verticalAlign:'middle'}});
+  await call('object.update',{target:await ref('stamp'),properties:{appearance:{fontSize:18,color:'#F5E8C9',align:'center',verticalAlign:'middle',backgroundColor:'#263A49',bold:true},style:{border:'1px solid #A46D48'}}});
+};

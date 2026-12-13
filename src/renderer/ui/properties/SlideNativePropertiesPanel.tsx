@@ -57,7 +57,7 @@ import type { AssetMeta } from '../../../shared/contracts/media-v1'
 import type { ComponentManifest } from '../../../shared/componentTypes'
 import { NativeColorInput as ColorInput } from './NativeColorPreview'
 import { ComponentPropertiesEditor } from '../ComponentPropertiesEditor'
-import type { ComponentAsset, ComponentDefinition, ComponentInstance, JsonValue } from '../../../shared/contracts/component-platform/project'
+import type { ComponentAsset, ComponentDefinition, ComponentFrameLink, ComponentInstance, JsonValue } from '../../../shared/contracts/component-platform/project'
 import type { ImageData } from '../../../components/image/data'
 import type { ImageTransformOperation } from '../../../shared/imageTransformContract'
 import { ImagePixelTransformProperties } from './ImagePixelTransformProperties'
@@ -171,6 +171,10 @@ export interface SlideNativeNoticesView {
   readonly stateOverrideApplied: boolean
 }
 
+const frameLinkPosition: Record<ComponentFrameLink['relation'], string> = {
+  behind: '背后', front: '前面', above: '上方', below: '下方', left: '左侧', right: '右侧',
+}
+
 export interface SlideNativePropertiesContext {
   readonly kind: 'slide-native'
   readonly draftBindingKey: string
@@ -182,6 +186,12 @@ export interface SlideNativePropertiesContext {
   readonly flowOrSpatial: boolean
   readonly editingScopeGlobal: boolean
   readonly frameEditingEnabled?: boolean
+  readonly frameLink?: {
+    readonly anchorName: string
+    readonly relation: ComponentFrameLink['relation']
+    readonly overridden: boolean
+    readonly detach?: () => void
+  }
   readonly frameDimensionsEditingEnabled?: boolean
   readonly flowLayoutEditingEnabled?: boolean
   readonly runtime?: RuntimePropertiesContext | null
@@ -216,12 +226,14 @@ export interface SlideNativePropertiesContext {
 
 export function CommonNodeProperties({
   node,
+  frameLink,
   showGeometryFields = true,
   showDimensions = true,
   showPlaybackInitialState = true,
   update,
 }: {
   node: PropertiesItemView
+  frameLink?: SlideNativePropertiesContext['frameLink']
   /** Reading layout owns Flow body position; its root X/Y and rotation are not free-frame controls. */
   showGeometryFields?: boolean
   showDimensions?: boolean
@@ -237,6 +249,14 @@ export function CommonNodeProperties({
     <section className="property-section">
       <h3 className="property-title"><SlidersHorizontal size={14} />通用</h3>
       <BufferedInput label="名称" value={node.name} onCommit={(name) => update({ name })} />
+      {frameLink && <div className="property-hint" style={{ marginBottom: 8 }}>
+        <strong>{frameLink.overridden ? '母版跟随' : '跟随'}「{frameLink.anchorName}」 · {frameLinkPosition[frameLink.relation]}</strong>
+        {frameLink.detach && <button type="button" className="text-button" style={{ marginLeft: 6, fontSize: 11 }}
+          disabled={node.locked} title={node.locked ? '请先解锁图层' : '解除关联并保留当前位置'} onClick={frameLink.detach}>解除关联</button>}
+        <div>{frameLink.detach ? '单独移动、缩放或旋转会解除关联。'
+          : frameLink.overridden ? '当前状态已单独定位，不跟随母版。'
+          : '单独移动只会覆盖当前状态的位置。可在母版解除关联。'}</div>
+      </div>}
       {showGeometryFields && <div className="coordinate-grid">
         <BufferedInput label="X" type="number" step={0.1} value={Number(node.x.toFixed(1))} onCommit={(x) => update({ x: Number(x) })} />
         <BufferedInput label="Y" type="number" step={0.1} value={Number(node.y.toFixed(1))} onCommit={(y) => update({ y: Number(y) })} />
@@ -1071,7 +1091,7 @@ export function SlideNativePropertiesPanel({
         notices={notices}
         onClearPresentationOverride={commands.clearPresentationOverride}
       />
-      <CommonNodeProperties node={node} update={update} showGeometryFields={context.frameEditingEnabled !== false}
+      <CommonNodeProperties node={node} frameLink={context.frameLink} update={update} showGeometryFields={context.frameEditingEnabled !== false}
         showDimensions={(context.frameDimensionsEditingEnabled ?? context.frameEditingEnabled) !== false} />
       {animation && <ComponentMotionProperties context={animation} />}
       {afterCommon}

@@ -1,0 +1,397 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>灯熄以后 · 果铃交互海报对照 05</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --paper: #101619;
+    --ink: #f5f3ea;
+    --dim: #afbdc0;
+    --rule: #334045;
+    --gold: #f0d29b;
+    --mint: #a9decd;
+    --gutter: clamp(16px, 2.6vw, 48px);
+  }
+  * { box-sizing: border-box }
+  body {
+    margin: 0; background: var(--paper); color: var(--ink);
+    font: 15px/1.6 "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    font-variant-numeric: tabular-nums;
+  }
+  main { max-width: 1740px; margin: auto; padding-inline: var(--gutter) }
+  h1, h2, h3, p, figure, dl, dd { margin: 0 }
+  a { color: inherit; text-decoration: none }
+  a:hover, button:hover { color: var(--gold) }
+  :focus-visible { outline: 3px solid var(--mint); outline-offset: 3px }
+  button {
+    border: none; padding: 0; color: inherit; background: none; cursor: pointer;
+    font: inherit; touch-action: manipulation;
+  }
+  svg { display: block; flex-shrink: 0 }
+  .icon { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round }
+  .row { display: flex; align-items: center; gap: 12px }
+  .masthead { padding: 24px 0; gap: clamp(18px, 2vw, 36px) }
+  .moth { width: clamp(100px, 10vw, 150px); color: var(--gold) }
+  .edition { color: var(--gold); font-size: 12px; letter-spacing: .12em }
+  h1, h2 { font-family: "Songti SC", "STSong", "SimSun", serif; line-height: 1.2 }
+  h1 { font-size: clamp(36px, 3.6vw, 58px); letter-spacing: .08em; margin-top: 4px }
+  .intro { color: var(--dim); padding-left: 28px; border-left: 1px solid var(--rule) }
+  .intro strong { color: var(--ink); font-weight: 500 }
+  .report { margin-left: auto; white-space: nowrap; font-size: 14px; color: var(--mint); gap: 4px }
+  .toolbar {
+    position: sticky; top: 0; z-index: 1; padding-block: 10px;
+    border-block: 1px solid var(--rule); background: var(--paper);
+  }
+  .switch {
+    display: flex; background: #060c10; border-radius: 9px; padding: 3px;
+    gap: 3px; font-size: 14px;
+  }
+  .switch button {
+    flex: 1 0 auto; white-space: nowrap; color: var(--dim); padding: 7px 16px;
+    border-radius: 6px; text-align: center;
+  }
+  .switch button:hover { color: var(--ink); background: #253035 }
+  .switch button[aria-pressed=true] { background: var(--gold); color: #161b1c; font-weight: 600 }
+  #tip { color: var(--dim); font-size: 14px; margin-left: 4px }
+  nav { margin-left: auto; gap: 20px; font-size: 14px; white-space: nowrap }
+  section { scroll-margin-top: 66px }
+  .pair {
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: var(--gutter);
+    padding: 20px 0 24px; border-bottom: 1px solid var(--rule);
+  }
+  article { display: flex; flex-direction: column }
+  .caption { margin-bottom: 10px }
+  h3 { display: flex; align-items: center; gap: 12px; font-size: 25px; font-weight: 600; line-height: 1.3 }
+  h3 span { font-size: 14px; font-weight: 500; padding: 2px 9px; background: #253035; color: #dce3e5; border-radius: 4px }
+  .updated h3 span { background: #193831; color: var(--mint) }
+  .score { font-size: 13px; color: var(--dim); margin-left: auto }
+  .score b { color: var(--gold); font-size: 24px; line-height: 1; font-weight: 600; margin-inline: 4px }
+  .preview {
+    display: block; position: relative; cursor: zoom-in; overflow: hidden;
+    border-radius: 6px; background: #070d0f; box-shadow: 0 0 0 1px #ffffff15;
+  }
+  img { display: block; width: 100%; aspect-ratio: 16/9; object-fit: contain; height: auto }
+  .preview::after {
+    content: "放大查看"; position: absolute; right: 12px; top: 12px; border-radius: 5px;
+    padding: 5px 11px; font-size: 13px; color: white; background: #091114e6;
+    opacity: 0; pointer-events: none;
+  }
+  .preview:is(:focus-visible, :hover)::after { opacity: 1 }
+  .links { flex-wrap: wrap; gap: 8px 20px; margin: 14px 0 10px; font-size: 14px }
+  .links a { gap: 5px }
+  .links .play { margin-right: auto; color: var(--mint); font-weight: 600 }
+  .links .play:hover { color: var(--gold) }
+  .comment { color: #d8dfe0; margin-bottom: auto; text-wrap: pretty }
+  dl {
+    display: flex; justify-content: space-between; gap: 10px; border-top: 1px solid #293538;
+    padding-top: 10px; margin-top: 14px;
+  }
+  dt { color: var(--dim); font-size: 12px }
+  dd { font-size: 16px; letter-spacing: .01em }
+  #control { padding: 42px 0; display: grid; grid-template-columns: minmax(240px, 1fr) 2.3fr; gap: var(--gutter); align-items: center }
+  h2 { margin: 10px 0 16px; font-size: clamp(25px, 2.2vw, 36px); text-wrap: balance }
+  #control p { color: var(--dim); max-width: 30em }
+  #control .switch { margin-top: 22px; width: fit-content }
+  footer {
+    border-top: 1px solid var(--rule); padding: 20px 0 36px; font-size: 13px;
+    color: var(--dim); display: flex; align-items: baseline; gap: var(--gutter);
+  }
+  footer a { color: var(--mint); white-space: nowrap }
+  footer div { margin-right: auto }
+  dialog {
+    width: min(96vw, 1720px); max-width: none; max-height: 98dvh; padding: 12px;
+    background: var(--paper); color: var(--ink); border: 1px solid var(--rule); border-radius: 10px;
+  }
+  dialog::backdrop { background: #030609ed }
+  body:has(dialog[open]) { overflow: hidden }
+  .viewer-tools { margin-bottom: 12px; flex-wrap: wrap }
+  .viewer-tools strong { font-size: 18px }
+  #original { color: var(--mint); gap: 4px; margin-left: auto; font-size: 14px }
+  #close { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 6px; background: #253035 }
+  #enlarged { max-height: 80dvh; background: #060a0d }
+  @media (max-width: 1120px) {
+    .intro { font-size: 14px; padding-left: 20px }
+    #tip { display: none }
+    .switch button { padding-inline: 12px }
+    .links { gap: 10px }
+    .links .icon:not(.play .icon) { display: none }
+    #control { grid-template-columns: 1fr 2fr }
+  }
+  @media (max-width: 860px) {
+    .masthead { flex-wrap: wrap; padding-block: 18px; gap: 12px }
+    .intro { order: 1; padding: 0; width: 100%; border: none }
+    .intro br { display: none }
+    #control { display: block; padding-block: 26px }
+    #control p { max-width: none }
+    #control .switch { margin: 14px 0 }
+    footer { flex-wrap: wrap; gap: 12px }
+    .viewer-tools { gap: 8px }
+    #enlarged { max-height: 68dvh }
+  }
+  @media (max-width: 760px) {
+    .pair { display: block; padding-block: 16px 22px }
+    article + article { margin-top: 24px }
+    .links { margin: 10px 0 6px }
+    .comment { font-size: 14px }
+    dl { margin-top: 10px; padding-top: 7px }
+    h3 { font-size: 21px }
+    .toolbar { flex-wrap: wrap; gap: 6px; padding-block: 8px }
+    .toolbar .switch { width: 100% }
+    nav { margin-inline: auto }
+    section { scroll-margin-top: 90px }
+    .moth { width: 78px }
+    .edition { letter-spacing: .04em }
+    .viewer-tools .switch { order: 1; width: 100% }
+    .viewer-tools { margin-bottom: 8px }
+    .switch button { padding-inline: 8px }
+  }
+  @media (max-width: 420px) {
+    .moth { width: 58px }
+    .report .icon { display: none }
+    .links, .report { font-size: 13px }
+    dd { font-size: 14px }
+    dialog { padding: 7px }
+  }
+  @media (max-width: 360px) {
+    .moth { display: none }
+    .switch, .links { font-size: 12px }
+    dl { display: grid; grid-template-columns: 1fr 1fr }
+  }
+  .more {padding-block:32px;border-top:1px solid var(--rule)}
+  .more p {color:var(--dim);margin:12px 0}
+  .more h2 {color:var(--gold)}
+  .extras {display:grid;grid-template-columns:1fr 1fr;gap:var(--gutter);align-items:start}
+  .extras img {width:100%;height:auto;display:block;margin-bottom:10px}
+  .extras strong {color:var(--mint)}
+  .extras a[download] {color:var(--gold);white-space:nowrap}
+  .artpair {grid-template-columns:2.5fr 1fr}
+  @media (max-width:720px){.extras{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="arrow" viewBox="0 0 24 24"><path d="M6 18 18 6M6 6h12v12"/></symbol>
+  <symbol id="download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></symbol>
+</svg>
+<main>
+  <header class="masthead row">
+    <svg class="moth" viewBox="0 0 160 100" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" aria-hidden="true">
+      <g id="wing">
+        <path d="M78 42C52 20 33 15 6 18Q13 41 18 45T32 56Q48 63 76 49M42 58Q31 72 50 83Q59 88 64 80T78 52"/>
+        <path d="M76 43Q49 37 11 21M75 47Q45 51 22 45M18 38Q20 25 28 20M24 47Q24 36 34 33M34 55Q33 45 44 39M45 56L58 49M47 71Q62 65 74 54M60 82L70 63"/>
+        <path d="M77 40Q73 25 58 17M69 24L66 15M65 21L56 21M73 29L71 19M74 31L63 28M75 35L67 34"/>
+        <circle cx="49" cy="38" r="9" fill="var(--paper)"/><circle cx="49" cy="38" r="5"/><circle cx="48" cy="37" r="2" fill="currentColor"/>
+        <path d="M45 67Q44 79 55 80M49 65Q53 75 60 76"/>
+      </g>
+      <use href="#wing" transform="translate(160 0) scale(-1 1)"/>
+      <path fill="currentColor" d="M80 36Q70 43 80 70Q90 43 80 36M80 4Q80 14 73 15Q80 16 80 25Q80 16 87 15Q80 14 80 4"/>
+      <circle cx="80" cy="82" r="2"/><path d="M80 89v6"/>
+    </svg>
+    <div>
+      <div class="edition">果铃工作台　/　海报实验 05</div>
+      <h1>灯熄以后</h1>
+    </div>
+    <p class="intro"><strong>一张自然馆夜场海报，四份同题作品。</strong><br>每个模型各用改动前、后的工具创作一次。点击海报可放大对照。</p>
+    <a class="report row" href="README.md">实验报告<svg class="icon" aria-hidden="true"><use href="#arrow"/></svg></a>
+  </header>
+  <div class="toolbar row">
+    <div class="switch" id="stages" role="group" aria-label="同步切换四张海报的画面">
+      <button data-state="page" aria-pressed="true">初始画面</button>
+      <button data-state="after" aria-pressed="false">点击后</button>
+      <button data-state="resized" aria-pressed="false">改字改框后</button>
+    </div>
+    <p id="tip" aria-live="polite"></p>
+    <nav class="row" aria-label="作品索引">
+      <a href="#astra">Astra</a><a href="#luna">Luna</a><a href="#control">上轮控制实验</a>
+    </nav>
+  </div>
+  <section id="astra" class="pair" aria-label="Astra 作品对照"></section>
+  <section id="luna" class="pair" aria-label="Luna 作品对照"></section>
+  <section id="control" aria-labelledby="control-title">
+    <div>
+      <div class="edition">单独对照　/　上轮 87 分稿</div>
+      <h2 id="control-title">只改点击提示</h2>
+      <p>保留上轮 Astra 的双蛾构图。两张图都截于点击标题后，切换时留意观察任务下方的提示。此项单列，不计入本轮创作分数。</p>
+      <div class="switch" id="variants" role="group" aria-label="切换上轮海报的点击提示">
+        <button aria-pressed="true" data-src="../round4/evidence/cobalt/after.png">上轮原稿</button>
+        <button aria-pressed="false" data-src="ablation/after.png">改提示后</button>
+      </div>
+    </div>
+    <a class="preview" href="../round4/evidence/cobalt/after.png" target="_blank" rel="noopener"><img width="1280" height="720" src="../round4/evidence/cobalt/after.png" alt="上轮原稿 · 点击后"></a>
+  </section>
+  <section class="more">
+    <h2>同一份稿，只改一次</h2>
+    <p>两位新的 Luna 都拿到上方 44 分稿和相同的跨题材素材。这里仅展示各自第一次成功写入的结果，单列计分。点图打开演示。</p>
+    <div class="extras">
+      <figure><a href="edits/sand/play.html" target="_blank" rel="noopener"><img src="edits/sand/after.png" alt="原有软件改稿后的揭示"/></a>
+      <figcaption><strong>改前 · 67 分</strong>　<a download href="edits/sand/original.glx">可编辑 GLX ↓</a><p>改正标题。注解间距为 16 像素。新增图案位于实色衬底下方。</p></figcaption></figure>
+      <figure><a href="edits/loam/play.html" target="_blank" rel="noopener"><img src="edits/loam/after.png" alt="新软件改稿后的揭示"/></a>
+      <figcaption><strong>改后 · 75 分</strong>　<a download href="edits/loam/original.glx">可编辑 GLX ↓</a><p>组合时同步改字，加了翅脉和边框。注解被移到下方 54 像素，已脱离跟随。</p></figcaption></figure>
+    </div>
+  </section>
+  <section class="more">
+    <h2>借一种纹理，换一种读法</h2>
+    <p>跨题材工程验证，不参与评分。横版剖面的岩层被裁进竖版标题的笔画。两个工程只复用材质，文字与构图独立。点图看原图。</p>
+    <div class="extras artpair">
+      <figure><a href="transfer/strata/page.png"><img src="transfer/strata/page.png" alt="横版褶皱剖面"/></a><figcaption><strong>褶皱 · 原生矩形</strong>　<a download href="transfer/strata.glx">可编辑 GLX ↓</a></figcaption></figure>
+      <figure><a href="transfer/echo/page.png"><img src="transfer/echo/page.png" alt="竖版回声标题"/></a><figcaption><strong>回声 · 原生文字</strong>　<a download href="transfer/echo.glx">可编辑 GLX ↓</a></figcaption></figure>
+    </div>
+  </section>
+  <footer>
+    <div>
+      <p>盲评只看初始画面和点击后截图，满分 100 分，取评委总分的中位数。每组仅有一件作品。</p>
+      <p>改稿测试在副本上把标题改为「灯熄之后」，标题框宽高各加 32 像素，保存重开后再点标题。</p>
+      <p>累计 Token 含缓存输入。「未缓存＋输出」合计未缓存的输入与全部输出。</p>
+    </div>
+    <a href="brief.md">创作题面</a><a href="protocol.md">实验预登记</a><a href="README.md">完整报告</a>
+  </footer>
+</main>
+<template id="work">
+  <article>
+    <div class="caption row">
+      <h3></h3><span class="score">盲评 <b></b> / 100</span>
+    </div>
+    <a class="preview" target="_blank" rel="noopener"><img width="1280" height="720" alt=""></a>
+    <div class="links row">
+      <a class="play row" target="_blank" rel="noopener">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path fill="currentColor" stroke="none" d="M9 6.8 17 12 9 17.2Z"/></svg>离线演示
+      </a>
+      <a class="row" download="original.glx"><svg class="icon" aria-hidden="true"><use href="#download"/></svg>原稿 GLX</a>
+      <a class="row" download="changed.glx"><svg class="icon" aria-hidden="true"><use href="#download"/></svg>改稿 GLX</a>
+    </div>
+    <p class="comment"></p>
+    <dl>
+      <div><dt>总用时</dt><dd></dd></div>
+      <div><dt>累计 Token</dt><dd></dd></div>
+      <div><dt>未缓存＋输出</dt><dd></dd></div>
+      <div><dt>模型请求</dt><dd></dd></div>
+    </dl>
+  </article>
+</template>
+<dialog aria-labelledby="viewer-title">
+  <div class="viewer-tools row">
+    <strong id="viewer-title"></strong>
+    <div id="phases" class="switch" role="group" aria-label="同一模型改前改后对照"></div>
+    <div id="view-stages" class="switch" role="group" aria-label="切换放大图画面"></div>
+    <a id="original" class="row" target="_blank" rel="noopener">打开原图<svg class="icon" aria-hidden="true"><use href="#arrow"/></svg></a>
+    <button id="close" aria-label="关闭放大图" autofocus><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14M5 19 19 5"/></svg></button>
+  </div>
+  <img id="enlarged" width="1280" height="720" alt="">
+</dialog>
+<script src="data.js"></script>
+<script>
+  const select = selector => document.querySelector(selector);
+  const viewer = select('dialog');
+  const stageButtons = [...select('#stages').children];
+  const variantButtons = [...select('#variants').children];
+  const tips = {
+    page: '打开「离线演示」，点标题试一试。',
+    after: '看标题下方的观察任务和点击提示。',
+    resized: '改为「灯熄之后」，宽高各加 32 px，重开后再点击。'
+  };
+  const works = window.results.map(item => {
+    const card = select('#work').content.firstElementChild.cloneNode(true);
+    const dir = 'evidence/' + item.id + '/';
+    const phase = document.createElement('span');
+    phase.textContent = item.phase;
+    card.querySelector('h3').append(item.model, phase);
+    card.classList.toggle('updated', item.phase === '改后');
+    card.querySelector('.score b').textContent = item.score;
+    card.querySelector('.play').href = dir + 'play.html';
+    for (const link of card.querySelectorAll('[download]')) {
+      link.href = dir + link.download;
+      link.download = item.model + '-' + item.phase + '-' + link.download;
+    }
+    card.querySelector('.comment').textContent = Array.isArray(item.notes) ? item.notes.join(' ') : item.notes;
+    const values = [item.seconds.toLocaleString('zh-CN') + ' 秒', item.tokens.toLocaleString('zh-CN'),
+      item.net.toLocaleString('zh-CN'), item.requests + ' 次'];
+    card.querySelectorAll('dd').forEach((cell, i) => cell.textContent = values[i]);
+    select('#' + item.model.toLowerCase()).append(card);
+    return {item, dir, link: card.querySelector('.preview')};
+  });
+
+  function mark(buttons, active) {
+    for (const button of buttons) button.setAttribute('aria-pressed', button === active);
+  }
+  function setImage(link, src, label) {
+    link.href = src;
+    link.setAttribute('aria-label', '放大查看 ' + label);
+    link.firstElementChild.alt = label;
+    link.firstElementChild.src = src;
+  }
+  function showStage(button) {
+    mark(stageButtons, button);
+    const state = button.dataset.state;
+    select('#tip').textContent = tips[state];
+    for (const {item, dir, link} of works) {
+      setImage(link, dir + state + '.png', item.model + ' ' + item.phase + ' · ' + button.textContent);
+    }
+  }
+  const control = select('#control .preview');
+  function showVariant(button) {
+    mark(variantButtons, button);
+    setImage(control, button.dataset.src, button.textContent + ' · 点击后');
+  }
+  for (const button of stageButtons) button.onclick = () => showStage(button);
+  for (const button of variantButtons) button.onclick = () => showVariant(button);
+  showStage(stageButtons[0]);
+  showVariant(variantButtons[0]);
+
+  function showEnlarged(link) {
+    select('#original').href = link.href;
+    select('#enlarged').alt = link.firstElementChild.alt;
+    select('#enlarged').src = link.href;
+  }
+  function makeSwitch(group, labels, initial, change) {
+    const buttons = labels.map((label, index) => {
+      const button = document.createElement('button');
+      button.textContent = label;
+      button.onclick = () => {
+        mark(buttons, button);
+        change(index);
+      };
+      return button;
+    });
+    group.replaceChildren(...buttons);
+    mark(buttons, buttons[initial]);
+  }
+  function openViewer(link) {
+    const current = works.find(work => work.link === link);
+    const phases = select('#phases');
+    const states = select('#view-stages');
+    // 单独的旧稿实验沿用自己的切换状态，不改变四张新作。
+    phases.style.display = current ? '' : 'none';
+    select('#viewer-title').textContent = current ? current.item.model : '上轮控制实验';
+    const options = current ? stageButtons : variantButtons;
+    if (current) {
+      const pair = works.filter(work => work.item.model === current.item.model);
+      makeSwitch(phases, pair.map(work => work.item.phase), pair.indexOf(current), index => {
+        link = pair[index].link;
+        showEnlarged(link);
+      });
+    }
+    makeSwitch(states, options.map(b => b.textContent), options.findIndex(b => b.getAttribute('aria-pressed') === 'true'), index => {
+      if (current) showStage(options[index]);
+      else showVariant(options[index]);
+      showEnlarged(link);
+    });
+    showEnlarged(link);
+    viewer.showModal();
+  }
+  for (const link of document.querySelectorAll('.preview')) {
+    link.onclick = event => {
+      if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+      event.preventDefault();
+      openViewer(link);
+    };
+  }
+  select('#close').onclick = () => viewer.close();
+  viewer.onclick = event => {
+    if (event.target === viewer) viewer.close();
+  };
+</script>
+</body>
+</html>

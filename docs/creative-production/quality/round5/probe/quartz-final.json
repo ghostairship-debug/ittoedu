@@ -1,0 +1,169 @@
+{
+  "path": "D:\\果铃工作台\\output\\q16\\runs\\quartz\\final\\standAlone.html",
+  "browser": "159.0.8154.58",
+  "offline": true,
+  "errors": [],
+  "remoteRequests": [],
+  "before": {
+    "viewport": {
+      "width": 1280,
+      "height": 720
+    },
+    "objects": [
+      {
+        "id": "title",
+        "ancestors": [
+          "34b47b86-5c39-4cdb-b85f-6fec5026ee65"
+        ],
+        "text": "灯熄以后",
+        "lines": [
+          [
+            390,
+            265.1,
+            484.5,
+            111
+          ]
+        ]
+      },
+      {
+        "id": "instance_LAMYSLu7rO53-WeoDLXoL",
+        "ancestors": [
+          "34b47b86-5c39-4cdb-b85f-6fec5026ee65"
+        ],
+        "text": "↑ 点击标题，查看观察任务",
+        "lines": [
+          [
+            494,
+            431.6,
+            9,
+            19
+          ],
+          [
+            523,
+            430.6,
+            263,
+            22
+          ]
+        ]
+      },
+      {
+        "id": "stamp",
+        "text": "城市自然馆 / 03",
+        "lines": [
+          [
+            1034.2,
+            653,
+            100,
+            20
+          ],
+          [
+            1146,
+            655,
+            8.6,
+            18
+          ],
+          [
+            1166.4,
+            655,
+            22.8,
+            15
+          ]
+        ]
+      },
+      {
+        "id": "instance_rhfkp0Tgd-CI3IpHS_44T",
+        "text": "夜蛾观察",
+        "lines": [
+          [
+            119,
+            48.6,
+            106,
+            22
+          ]
+        ]
+      }
+    ],
+    "collisions": []
+  },
+  "click": {
+    "isTrusted": true,
+    "clientX": 640,
+    "clientY": 315,
+    "id": "title"
+  },
+  "after": {
+    "viewport": {
+      "width": 1280,
+      "height": 720
+    },
+    "objects": [
+      {
+        "id": "title",
+        "ancestors": [
+          "34b47b86-5c39-4cdb-b85f-6fec5026ee65"
+        ],
+        "text": "灯熄以后",
+        "lines": [
+          [
+            390,
+            265.1,
+            484.5,
+            111
+          ]
+        ]
+      },
+      {
+        "id": "instance_FyVlGGZJs8ACurV3Tu9Ja",
+        "ancestors": [
+          "34b47b86-5c39-4cdb-b85f-6fec5026ee65"
+        ],
+        "text": "先关掉手电，再看白布上停了几只蛾。",
+        "lines": [
+          [
+            410.5,
+            429.8,
+            441,
+            26
+          ]
+        ]
+      },
+      {
+        "id": "stamp",
+        "text": "城市自然馆 / 03",
+        "lines": [
+          [
+            1034.2,
+            653,
+            100,
+            20
+          ],
+          [
+            1146,
+            655,
+            8.6,
+            18
+          ],
+          [
+            1166.4,
+            655,
+            22.8,
+            15
+          ]
+        ]
+      },
+      {
+        "id": "instance_rhfkp0Tgd-CI3IpHS_44T",
+        "text": "夜蛾观察",
+        "lines": [
+          [
+            119,
+            48.6,
+            106,
+            22
+          ]
+        ]
+      }
+    ],
+    "collisions": []
+  }
+}

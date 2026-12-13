@@ -13,6 +13,24 @@ interface NativeState {
   settled?: boolean
   version?: string
   reason?: string
+  failurePhase?: string
+}
+
+// The COM reason can contain paths and document text. Expose only known steps.
+const failureSteps = new Map([
+  ['availability', '启动 Word'], ['ownership', '检查独立实例'], ['candidate', '查找独立进程'],
+  ['bootstrap-open', '打开空白验证副本'], ['bootstrap-window', '读取验证窗口'],
+  ['window-owner', '确认窗口与进程归属'], ['owned', '配置只读预览'],
+  ['open', '打开文稿副本'], ['export', '打印导出'], ['cleanup', '清理独立进程'],
+])
+
+/** Thrown only after the helper and any confirmed owner have settled. */
+export class NativeWordPreviewFailure extends WordPreviewError {
+  readonly step: string
+  constructor(phase?: string) {
+    super('conversion')
+    this.step = failureSteps.get(phase ?? '') ?? '处理文稿'
+  }
 }
 
 // The COM document API runs in a disposable PowerShell process. Word is a DCOM
@@ -80,6 +98,7 @@ try{
           # Application.Hwnd is not dependable in all Word versions. Reuse the
           # existing native acceptance pattern: one new PID candidate plus a
           # known macro-free, link-free readonly bootstrap document HWND.
+          $record.phase='candidate'
           $candidates=@(Get-Process WINWORD -ErrorAction SilentlyContinue|Where-Object{$prior -notcontains $_.Id -and $_.StartTime.ToUniversalTime() -ge $createdAfter.AddSeconds(-2)})
           if($candidates.Count -ne 1){throw 'Word did not provide one attributable new process; existing processes were not changed or quit.'}
           if([int]$word.Documents.Count -ne 0){throw 'Documents appeared before the bootstrap ownership probe.'}
@@ -88,8 +107,16 @@ try{
           $record.candidate=@{pid=[int]$candidates[0].Id;startedTicks=$candidates[0].StartTime.ToUniversalTime().Ticks.ToString();confirmed=$false}
           $record.phase='bootstrap-open'
           $bootstrap=$word.Documents.Open($BootstrapFile,$false,$true,$false)
-          $window=[long]$bootstrap.ActiveWindow.Hwnd
+          $record.phase='bootstrap-window'
+          # The hidden window can be created after Open returns. Wait only for
+          # that window, without reopening anything or guessing which PID to own.
+          for($attempt=0;$attempt -lt 10 -and $window -eq 0;$attempt++){
+            if($attempt -gt 0){Start-Sleep -Milliseconds 100}
+            try{$window=[long]$bootstrap.ActiveWindow.Hwnd}catch{}
+          }
+          if($window -eq 0){throw 'The bootstrap window was not ready.'}
         }
+        $record.phase='window-owner'
         [uint32]$wordPid=0
         [void][NativeWordPreviewWindow]::GetWindowThreadProcessId([IntPtr]$window,[ref]$wordPid)
         $process=Get-Process -Id ([int]$wordPid) -ErrorAction Stop
@@ -144,7 +171,7 @@ finally{
       $remaining=Owned-Process $record
       if($null -ne $remaining -and -not $remaining.WaitForExit(1500)){[void](Stop-Owned $record)}
       $record.settled=$true
-    }catch{$record.status='failed';$record.reason='The owned Word process could not be settled.';$record.settled=$false}
+    }catch{$record.status='failed';$record.failurePhase='cleanup';$record.reason='The owned Word process could not be settled.';$record.settled=$false}
   }
   $record.phase='complete';Write-Json $StateFile $record
 }
@@ -268,6 +295,11 @@ async function runNativeWordPreview(input: WordPreviewConversionInput, options: 
   if (state?.status === 'unavailable' && !state.owner) {
     options.log?.(state.reason ?? 'Microsoft Word is unavailable')
     return null
+  }
+  if (state?.status === 'failed' && (!state.owner || state.settled || cleaned)) {
+    const failure = new NativeWordPreviewFailure(state.failurePhase)
+    options.log?.(`Microsoft Word 在“${failure.step}”时失败。`)
+    throw failure
   }
   if (state?.status !== 'converted' || !confirmedOwner(state) || (!state.settled && !cleaned) || !state.version)
     throw new WordPreviewError('conversion')

@@ -84,6 +84,8 @@ export function bindOfficeCardEdit(target: OfficeCardTarget, call: ModelToolCall
       return false
     })
   } else if (selection.format === 'pptx' && content.format === 'pptx') {
+    if (content.chartText === 'linked' && content.edits.some(edit => edit.type === 'chartValue'))
+      throw new Error('联动更新可能涉及选区外的文字与备注，请在选区内仅修改图表，或在全稿编辑时启用关联。')
     matches = content.edits.every(edit => {
       if (!selectedSlide(edit) || !('shapeId' in edit)
         || !edit.shapeId || !selection.shapeIds.includes(edit.shapeId)) return false
@@ -112,7 +114,8 @@ export function officeCardProposal(target: OfficeCardTarget, call: ModelToolCall
   }).join('\n\n')
   if (content.format === 'xlsx') return content.edits.map(edit => {
     if (!('cell' in edit)) return JSON.stringify(edit, null, 2)
-    const value = typeof edit.value === 'object' ? edit.value?.formula ?? '（清空）' : String(edit.value)
+    const value = edit.value === null ? '（清空）' : typeof edit.value !== 'object' ? String(edit.value)
+      : 'time' in edit.value ? edit.value.time : edit.value.formula
     return `${edit.sheet}!${edit.cell} → ${value}`
   }).join('\n')
   const selection = (target.restrictToSelection || onlySelection) && target.selection?.format === 'pptx' ? target.selection : undefined

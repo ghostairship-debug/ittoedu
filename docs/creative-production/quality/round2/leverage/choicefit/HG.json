@@ -1,0 +1,681 @@
+{
+  "instances": 67,
+  "pages": 3,
+  "states": [
+    {
+      "slide": 1,
+      "mode": "start",
+      "x": 669,
+      "y": 262.390625,
+      "w": 557,
+      "h": 250,
+      "clientHeight": 250,
+      "scrollHeight": 250,
+      "scrollTop": 0,
+      "parts": [
+        {
+          "text": "哪份播音稿准确？",
+          "top": 0.875,
+          "bottom": 30.875,
+          "size": "25px",
+          "inside": true
+        },
+        {
+          "text": "A. A｜全校同学请注意：明天午休，请读书会全体成员带上《山里的信》，到小礼堂交流。",
+          "top": 36.75,
+          "bottom": 103.75,
+          "size": "25px",
+          "inside": true
+        },
+        {
+          "text": "B. B｜请读书会全体成员注意：明天午休，到小礼堂交流。",
+          "top": 108.75,
+          "bottom": 175.75,
+          "size": "25px",
+          "inside": true
+        },
+        {
+          "text": "C. C｜请读书会全体成员注意：明天午休，请带上《山里的信》，到小礼堂交流。",
+          "top": 180.75,
+          "bottom": 247.75,
+          "size": "25px",
+          "inside": true
+        },
+        {
+          "text": "重置",
+          "top": 0,
+          "bottom": 31.75,
+          "size": "21.25px",
+          "inside": true
+        }
+      ]
+    },
+    {
+      "slide": 1,
+      "label": "A. A｜全校同学请注意：明天午休，请读书会全体成员带上《山里的信》，到小礼堂交流。",
+      "actual": "再核对原便条：A把通知对象扩大成全校同学；B漏掉了要带的《山里的信》。看看哪一份把对象、时间、书和地点都传到了。可以重新选择。",
+      "agrees": true,
+      "scrollTop": 0,
+      "clientHeight": 250,
+      "scrollHeight": 250,
+      "feedbackClipped": false,
+      "feedbackHeight": 64.78125,
+      "x": 669,
+      "y": 262.390625,
+      "w": 557,
+      "h": 250,
+      "parts": [
+        {
+          "text": "哪份播音稿准确？",
+          "top": 2,
+          "bottom": 26,
+          "size": "20px",
+          "inside": true
+        },
+        {
+          "text": "A. A｜全校同学请注意：明天午休，请读书会全体成员带上《山里的信》，到小礼堂交流。",
+          "top": 32,
+          "bottom": 86,
+          "size": "20px",
+          "inside": true
+        },
+        {
+          "text": "B. B｜请读书会全体成员注意：明天午休，到小礼堂交流。",
+          "top": 90,
+          "bottom": 120,
+          "size": "20px",
+          "inside": true
+        },
+        {
+          "text": "C. C｜请读书会全体成员注意：明天午休，请带上《山里的信》，到小礼堂交流。",
+          "top": 124,
+          "bottom": 178,
+          "size": "20px",
+          "inside": true
+        },
+        {
+          "text": "重置",
+          "top": 0,
+          "bottom": 28,
+          "size": "17px",
+          "inside": true
+        },
+        {
+          "text": "再核对原便条：A把通知对象扩大成全校同学；B漏掉了要带的《山里的信》。看看哪一份把对象、时间、书和地点都传到了。可以重新选择。",
+          "top": 181.59375,
+          "bottom": 246.375,
+          "size": "18px",
+          "inside": true
+        }
+      ]
+    },
+    {
+      "slide": 1,
+      "label": "B. B｜请读书会全体成员注意：明天午休，到小礼堂交流。",
+      "actual": "再核对原便条：A把通知对象扩大成全校同学；B漏掉了要带的《山里的信》。看看哪一份把对象、时间、书和地点都传到了。可以重新选择。",
+      "agrees": true,
+      "scrollTop": 0,
+      "clientHeight": 250,
+      "scrollHeight": 250,
+      "feedbackClipped": false,
+      "feedbackHeight": 64.78125,
+      "x": 669,
+      "y": 262.390625,
+      "w": 557,
+      "h": 250,
+      "parts": [
+        {
+          "text": "哪份播音稿准确？",
+          "top": 2,
+          "bottom": 26,
+          "size": "20px",
+          "inside": true
+        },
+        {
+          "text": "A. A｜全校同学请注意：明天午休，请读书会全体成员带上《山里的信》，到小礼堂交流。",
+          "top": 32,
+          "bottom": 86,
+          "size": "20px",
+          "inside": true
+        },
+        {
+          "text": "B. B｜请读书会全体成员注意：明天午休，到小礼堂交流。",
+          "top": 90,
+          "bottom": 120,
+          "size": "20px",
+          "inside": true
+        },
+        {
+          "text": "C. C｜请读书会全体成员注意：明天午休，请带上《山里的信》，到小礼堂交流。",
+          "top": 124,
+          "bottom": 178,
+          "size": "20px",
+          "inside": true
+        },
+        {
+          "text": "重置",
+          "top": 0,
+          "bottom": 28,
+          "size": "17px",
+          "inside": true
+        },
+        {
+          "text": "再核对原便条：A把通知对象扩大成全校同学；B漏掉了要带的《山里的信》。看看哪一份把对象、时间、书和地点都传到了。可以重新选择。",
+          "top": 181.59375,
+          "bottom": 246.375,
+          "size": "18px",
+          "inside": true
+        }
+      ]
+    },
+    {
+      "slide": 1,
+      "label": "C. C｜请读书会全体成员注意：明天午休，请带上《山里的信》，到小礼堂交流。",
+      "actual": "选对了！依据便条：对象是“读书会全体成员”，时间是“明天午休”，还要带《山里的信》到小礼堂交流。",
+      "agrees": true,
+      "scrollTop": 0,
+      "clientHeight": 250,
+      "scrollHeight": 250,
+      "feedbackClipped": false,
+      "feedbackHeight": 43.1875,
+      "x": 669,
+      "y": 262.390625,
+      "w": 557,
+      "h": 250,
+      "parts": [
+        {
+          "text": "哪份播音稿准确？",
+          "top": 2,
+          "bottom": 26,
+          "size": "20px",
+          "inside": true
+        },
+        {
+          "text": "A. A｜全校同学请注意：明天午休，请读书会全体成员带上《山里的信》，到小礼堂交流。",
+          "top": 32,
+          "bottom": 86,
+          "size": "20px",
+          "inside": true
+        },
+        {
+          "text": "B. B｜请读书会全体成员注意：明天午休，到小礼堂交流。",
+          "top": 90,
+          "bottom": 120,
+          "size": "20px",
+          "inside": true
+        },
+        {
+          "text": "C. C｜请读书会全体成员注意：明天午休，请带上《山里的信》，到小礼堂交流。",
+          "top": 124,
+          "bottom": 178,
+          "size": "20px",
+          "inside": true
+        },
+        {
+          "text": "重置",
+          "top": 0,
+          "bottom": 28,
+          "size": "17px",
+          "inside": true
+        },
+        {
+          "text": "选对了！依据便条：对象是“读书会全体成员”，时间是“明天午休”，还要带《山里的信》到小礼堂交流。",
+          "top": 181.59375,
+          "bottom": 224.78125,
+          "size": "18px",
+          "inside": true
+        }
+      ]
+    },
+    {
+      "slide": 2,
+      "mode": "start",
+      "x": 669,
+      "y": 291.78125,
+      "w": 542,
+      "h": 250,
+      "clientHeight": 250,
+      "scrollHeight": 250,
+      "scrollTop": 0,
+      "parts": [
+        {
+          "text": "周四播报，应说哪个时间？",
+          "top": 0,
+          "bottom": 33,
+          "size": "25px",
+          "inside": true
+        },
+        {
+          "text": "A. 明天午休",
+          "top": 44.25,
+          "bottom": 95.25,
+          "size": "25px",
+          "inside": true
+        },
+        {
+          "text": "B. 今天午休",
+          "top": 44.25,
+          "bottom": 95.25,
+          "size": "25px",
+          "inside": true
+        },
+        {
+          "text": "C. 今天放学后",
+          "top": 44.25,
+          "bottom": 95.25,
+          "size": "25px",
+          "inside": true
+        },
+        {
+          "text": "重置",
+          "top": 103.25,
+          "bottom": 154.25,
+          "size": "25px",
+          "inside": true
+        }
+      ]
+    },
+    {
+      "slide": 2,
+      "label": "A. 明天午休",
+      "actual": "看参照日：便条写在周三，“明天午休”指周四午休。周四播报时要把日期说成“今天”；“今天放学后”又把午休改成了放学后。再选一次试试。",
+      "agrees": true,
+      "scrollTop": 0,
+      "clientHeight": 250,
+      "scrollHeight": 250,
+      "feedbackClipped": false,
+      "feedbackHeight": 76.5,
+      "x": 669,
+      "y": 291.78125,
+      "w": 542,
+      "h": 250,
+      "parts": [
+        {
+          "text": "周四播报，应说哪个时间？",
+          "top": 0.875,
+          "bottom": 30.875,
+          "size": "25px",
+          "inside": true
+        },
+        {
+          "text": "A. 明天午休",
+          "top": 36.75,
+          "bottom": 73.75,
+          "size": "25px",
+          "inside": true
+        },
+        {
+          "text": "B. 今天午休",
+          "top": 36.75,
+          "bottom": 73.75,
+          "size": "25px",
+          "inside": true
+        },
+        {
+          "text": "C. 今天放学后",
+          "top": 36.75,
+          "bottom": 73.75,
+          "size": "25px",
+          "inside": true
+        },
+        {
+          "text": "重置",
+          "top": 0,
+          "bottom": 31.75,
+          "size": "21.25px",
+          "inside": true
+        },
+        {
+          "text": "看参照日：便条写在周三，“明天午休”指周四午休。周四播报时要把日期说成“今天”；“今天放学后”又把午休改成了放学后。再选一次试试。",
+          "top": 78,
+          "bottom": 154.5,
+          "size": "21.25px",
+          "inside": true
+        }
+      ]
+    },
+    {
+      "slide": 2,
+      "label": "B. 今天午休",
+      "actual": "正确！周三便条里的“明天”就是周四；到了周四播报，应说“今天午休”。",
+      "agrees": true,
+      "scrollTop": 0,
+      "clientHeight": 250,
+      "scrollHeight": 250,
+      "feedbackClipped": false,
+      "feedbackHeight": 66,
+      "x": 669,
+      "y": 291.78125,
+      "w": 542,
+      "h": 250,
+      "parts": [
+        {
+          "text": "周四播报，应说哪个时间？",
+          "top": 0,
+          "bottom": 33,
+          "size": "25px",
+          "inside": true
+        },
+        {
+          "text": "A. 明天午休",
+          "top": 44.25,
+          "bottom": 95.25,
+          "size": "25px",
+          "inside": true
+        },
+        {
+          "text": "B. 今天午休",
+          "top": 44.25,
+          "bottom": 95.25,
+          "size": "25px",
+          "inside": true
+        },
+        {
+          "text": "C. 今天放学后",
+          "top": 44.25,
+          "bottom": 95.25,
+          "size": "25px",
+          "inside": true
+        },
+        {
+          "text": "正确！周三便条里的“明天”就是周四；到了周四播报，应说“今天午休”。",
+          "top": 113.25,
+          "bottom": 179.25,
+          "size": "25px",
+          "inside": true
+        },
+        {
+          "text": "重置",
+          "top": 179.25,
+          "bottom": 205.25,
+          "size": "20px",
+          "inside": true
+        }
+      ]
+    },
+    {
+      "slide": 2,
+      "label": "C. 今天放学后",
+      "actual": "看参照日：便条写在周三，“明天午休”指周四午休。周四播报时要把日期说成“今天”；“今天放学后”又把午休改成了放学后。再选一次试试。",
+      "agrees": true,
+      "scrollTop": 0,
+      "clientHeight": 250,
+      "scrollHeight": 250,
+      "feedbackClipped": false,
+      "feedbackHeight": 76.5,
+      "x": 669,
+      "y": 291.78125,
+      "w": 542,
+      "h": 250,
+      "parts": [
+        {
+          "text": "周四播报，应说哪个时间？",
+          "top": 0.875,
+          "bottom": 30.875,
+          "size": "25px",
+          "inside": true
+        },
+        {
+          "text": "A. 明天午休",
+          "top": 36.75,
+          "bottom": 73.75,
+          "size": "25px",
+          "inside": true
+        },
+        {
+          "text": "B. 今天午休",
+          "top": 36.75,
+          "bottom": 73.75,
+          "size": "25px",
+          "inside": true
+        },
+        {
+          "text": "C. 今天放学后",
+          "top": 36.75,
+          "bottom": 73.75,
+          "size": "25px",
+          "inside": true
+        },
+        {
+          "text": "重置",
+          "top": 0,
+          "bottom": 31.75,
+          "size": "21.25px",
+          "inside": true
+        },
+        {
+          "text": "看参照日：便条写在周三，“明天午休”指周四午休。周四播报时要把日期说成“今天”；“今天放学后”又把午休改成了放学后。再选一次试试。",
+          "top": 78,
+          "bottom": 154.5,
+          "size": "21.25px",
+          "inside": true
+        }
+      ]
+    },
+    {
+      "slide": 3,
+      "mode": "start",
+      "x": 669,
+      "y": 262.390625,
+      "w": 557,
+      "h": 275,
+      "clientHeight": 275,
+      "scrollHeight": 275,
+      "scrollTop": 0,
+      "parts": [
+        {
+          "text": "你会播哪一份？",
+          "top": 0.875,
+          "bottom": 30.875,
+          "size": "25px",
+          "inside": true
+        },
+        {
+          "text": "A. A｜请读书会全体成员注意：今天午休，带上《山里的信》，到小礼堂交流。",
+          "top": 36.75,
+          "bottom": 103.75,
+          "size": "25px",
+          "inside": true
+        },
+        {
+          "text": "B. B｜请读书会全体成员注意：今天午休，到阅览室交流，不用带书。",
+          "top": 108.75,
+          "bottom": 175.75,
+          "size": "25px",
+          "inside": true
+        },
+        {
+          "text": "C. C｜请读书会全体成员注意：今天午休，请带上《山里的信》，到阅览室交流。",
+          "top": 180.75,
+          "bottom": 247.75,
+          "size": "25px",
+          "inside": true
+        },
+        {
+          "text": "重置",
+          "top": 0,
+          "bottom": 31.75,
+          "size": "21.25px",
+          "inside": true
+        }
+      ]
+    },
+    {
+      "slide": 3,
+      "label": "A. A｜请读书会全体成员注意：今天午休，带上《山里的信》，到小礼堂交流。",
+      "actual": "回到三条消息逐项核对：A仍用了已改掉的小礼堂；B把同学的猜测当成老师通知，还漏掉便条要求带的《山里的信》。只有地点更新到阅览室，其余照原便条。可以重新选择。",
+      "agrees": true,
+      "scrollTop": 0,
+      "clientHeight": 275,
+      "scrollHeight": 275,
+      "feedbackClipped": false,
+      "feedbackHeight": 64.78125,
+      "x": 669,
+      "y": 262.390625,
+      "w": 557,
+      "h": 275,
+      "parts": [
+        {
+          "text": "你会播哪一份？",
+          "top": 2,
+          "bottom": 26,
+          "size": "20px",
+          "inside": true
+        },
+        {
+          "text": "A. A｜请读书会全体成员注意：今天午休，带上《山里的信》，到小礼堂交流。",
+          "top": 32,
+          "bottom": 86,
+          "size": "20px",
+          "inside": true
+        },
+        {
+          "text": "B. B｜请读书会全体成员注意：今天午休，到阅览室交流，不用带书。",
+          "top": 90,
+          "bottom": 144,
+          "size": "20px",
+          "inside": true
+        },
+        {
+          "text": "C. C｜请读书会全体成员注意：今天午休，请带上《山里的信》，到阅览室交流。",
+          "top": 148,
+          "bottom": 202,
+          "size": "20px",
+          "inside": true
+        },
+        {
+          "text": "重置",
+          "top": 0,
+          "bottom": 28,
+          "size": "17px",
+          "inside": true
+        },
+        {
+          "text": "回到三条消息逐项核对：A仍用了已改掉的小礼堂；B把同学的猜测当成老师通知，还漏掉便条要求带的《山里的信》。只有地点更新到阅览室，其余照原便条。可以重新选择。",
+          "top": 205.59375,
+          "bottom": 270.375,
+          "size": "18px",
+          "inside": true
+        }
+      ]
+    },
+    {
+      "slide": 3,
+      "label": "B. B｜请读书会全体成员注意：今天午休，到阅览室交流，不用带书。",
+      "actual": "回到三条消息逐项核对：A仍用了已改掉的小礼堂；B把同学的猜测当成老师通知，还漏掉便条要求带的《山里的信》。只有地点更新到阅览室，其余照原便条。可以重新选择。",
+      "agrees": true,
+      "scrollTop": 0,
+      "clientHeight": 275,
+      "scrollHeight": 275,
+      "feedbackClipped": false,
+      "feedbackHeight": 64.78125,
+      "x": 669,
+      "y": 262.390625,
+      "w": 557,
+      "h": 275,
+      "parts": [
+        {
+          "text": "你会播哪一份？",
+          "top": 2,
+          "bottom": 26,
+          "size": "20px",
+          "inside": true
+        },
+        {
+          "text": "A. A｜请读书会全体成员注意：今天午休，带上《山里的信》，到小礼堂交流。",
+          "top": 32,
+          "bottom": 86,
+          "size": "20px",
+          "inside": true
+        },
+        {
+          "text": "B. B｜请读书会全体成员注意：今天午休，到阅览室交流，不用带书。",
+          "top": 90,
+          "bottom": 144,
+          "size": "20px",
+          "inside": true
+        },
+        {
+          "text": "C. C｜请读书会全体成员注意：今天午休，请带上《山里的信》，到阅览室交流。",
+          "top": 148,
+          "bottom": 202,
+          "size": "20px",
+          "inside": true
+        },
+        {
+          "text": "重置",
+          "top": 0,
+          "bottom": 28,
+          "size": "17px",
+          "inside": true
+        },
+        {
+          "text": "回到三条消息逐项核对：A仍用了已改掉的小礼堂；B把同学的猜测当成老师通知，还漏掉便条要求带的《山里的信》。只有地点更新到阅览室，其余照原便条。可以重新选择。",
+          "top": 205.59375,
+          "bottom": 270.375,
+          "size": "18px",
+          "inside": true
+        }
+      ]
+    },
+    {
+      "slide": 3,
+      "label": "C. C｜请读书会全体成员注意：今天午休，请带上《山里的信》，到阅览室交流。",
+      "actual": "完整准确！周三便条要求带《山里的信》；周四老师只把地点改到阅览室，并说其他不变，所以对象、今天午休和带书要求都保留。",
+      "agrees": true,
+      "scrollTop": 0,
+      "clientHeight": 275,
+      "scrollHeight": 275,
+      "feedbackClipped": false,
+      "feedbackHeight": 43.1875,
+      "x": 669,
+      "y": 262.390625,
+      "w": 557,
+      "h": 275,
+      "parts": [
+        {
+          "text": "你会播哪一份？",
+          "top": 1.40625,
+          "bottom": 26.59375,
+          "size": "21px",
+          "inside": true
+        },
+        {
+          "text": "A. A｜请读书会全体成员注意：今天午休，带上《山里的信》，到小礼堂交流。",
+          "top": 32.1875,
+          "bottom": 88.75,
+          "size": "21px",
+          "inside": true
+        },
+        {
+          "text": "B. B｜请读书会全体成员注意：今天午休，到阅览室交流，不用带书。",
+          "top": 92.9375,
+          "bottom": 149.5,
+          "size": "21px",
+          "inside": true
+        },
+        {
+          "text": "C. C｜请读书会全体成员注意：今天午休，请带上《山里的信》，到阅览室交流。",
+          "top": 153.6875,
+          "bottom": 210.25,
+          "size": "21px",
+          "inside": true
+        },
+        {
+          "text": "重置",
+          "top": 0,
+          "bottom": 28,
+          "size": "17.85px",
+          "inside": true
+        },
+        {
+          "text": "完整准确！周三便条要求带《山里的信》；周四老师只把地点改到阅览室，并说其他不变，所以对象、今天午休和带书要求都保留。",
+          "top": 213.84375,
+          "bottom": 257.03125,
+          "size": "18px",
+          "inside": true
+        }
+      ]
+    }
+  ]
+}

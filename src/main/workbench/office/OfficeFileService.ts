@@ -264,6 +264,12 @@ export class OfficeFileService {
     }
     return { binding, inspection, observedBytes: bytes }
   }
+  /** Read the published version once. Both structure and any print proof use this snapshot. */
+  private async readPublished(binding: FileArtifactBinding, format: OfficeFormat) {
+    const observedBytes = await this.host.artifacts.read(binding)
+    const inspection = await inspectOfficeContentOffThread(observedBytes, format)
+    return { binding, inspection, observedBytes }
+  }
   async create(destination: OfficeFileDestination, input: Extract<OfficeContentRequest, { operation: 'create' }>, context: OfficeFileContext = {}): Promise<OfficeFileResult> {
     const request = officeContentRequestSchema.parse(input)
     if (request.operation !== 'create') throw new Error('新建 Office 文件需要 create 内容请求')
@@ -279,15 +285,14 @@ export class OfficeFileService {
       if (failure) throw new WorkspaceFilesError(failure.code, failure.message)
       throw new Error('Office 文件尚未保存')
     }
-    let binding: FileArtifactBinding, inspection: OfficeContentInspection
+    let snapshot
     try {
-      binding = await this.host.artifacts.bind(created.targetPath)
-      inspection = await inspectOfficeContentOffThread(await this.host.artifacts.read(binding), request.format)
+      snapshot = await this.readPublished(await this.host.artifacts.bind(created.targetPath), request.format)
     } catch (cause) {
       throw new AgentFileOutcomeUnknown(`Office 文件已创建，但回读结果未确认；请先读取原件，不要重复新建：${cause instanceof Error ? cause.message : String(cause)}`)
     }
     // A stop after publication cannot turn an existing saved file into a claim that no write happened.
-    return { status: 'saved', binding, inspection, diagnostics: [
+    return { status: 'saved', ...snapshot, diagnostics: [
       ...prepared.diagnostics,
       ...(created.error ? [{ code: created.error.code, message: created.error.message }] : []),
     ], ...(prepared.calculation ? { calculation: prepared.calculation } : {}) }
@@ -313,8 +318,8 @@ export class OfficeFileService {
     if (draft) return this.stageContent(draft, binding, current, prepared, request.format, context, undefined, Boolean(transfer))
     if (Buffer.from(current).equals(prepared.bytes)) {
       // Revalidate through the physical owner, but do not manufacture a new file version for a no-op.
-      const { inspection } = await this.inspect(binding, request.format, context)
-      return { status: 'saved', binding, inspection, diagnostics: prepared.diagnostics,
+      const snapshot = await this.inspect(binding, request.format, context)
+      return { status: 'saved', ...snapshot, diagnostics: prepared.diagnostics,
         ...(prepared.calculation ? { calculation: prepared.calculation } : {}) }
     }
     const metadata: ArtifactHistoryMetadata = {
@@ -323,10 +328,10 @@ export class OfficeFileService {
       ...(context.historyGroup ? { historyGroup: context.historyGroup } : {}),
     }
     const saved = await this.host.artifacts.replace(binding, prepared.bytes, context.signal, () => this.beforeDirectWrite(binding, context), metadata)
-    let inspection: OfficeContentInspection
-    try { inspection = await inspectOfficeContentOffThread(await this.host.artifacts.read(saved), request.format) }
+    let snapshot
+    try { snapshot = await this.readPublished(saved, request.format) }
     catch (cause) { throw new AgentFileOutcomeUnknown(`Office 修改已写入，但回读结果未确认；请先读取原件后继续：${cause instanceof Error ? cause.message : String(cause)}`) }
-    return { status: 'saved', binding: saved, inspection, diagnostics: prepared.diagnostics,
+    return { status: 'saved', ...snapshot, diagnostics: prepared.diagnostics,
       ...(prepared.calculation ? { calculation: prepared.calculation } : {}) }
   }
   async editObject(binding: FileArtifactBinding, input: OfficeObjectEdit, context: OfficeFileContext = {}): Promise<OfficeFileResult> {

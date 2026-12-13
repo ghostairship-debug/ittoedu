@@ -1,0 +1,1195 @@
+{
+  "format": "pptx",
+  "chartText": true,
+  "design": {
+    "background": "FFF9EF",
+    "ink": "081E41",
+    "accent": "1649CC",
+    "fontFace": "微软雅黑"
+  },
+  "slides": [
+    {
+      "title": "",
+      "design": {
+        "background": "071939",
+        "ink": "FFF9EF",
+        "accent": "FFAB62"
+      },
+      "artPosition": "bleed",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 960 540\"><rect id=\"night\" x=\"0\" y=\"0\" width=\"960\" height=\"540\" fill=\"#071939\"/><path id=\"wall\" d=\"M461 0 H960 V218 L448 181 Z\" fill=\"#0C2B68\"/><path id=\"roof\" d=\"M498 0 H960 V35 L500 28 Z\" fill=\"#081E41\"/><path id=\"floor\" d=\"M441 195 L960 175 V540 H401 Z\" fill=\"#1649CC\"/><path id=\"wall-shadow\" d=\"M441 195 L960 175 L960 192 L441 201 Z\" fill=\"#092578\"/><path id=\"floor-shade\" d=\"M485 365 L960 315 V540 H416 Z\" fill=\"#103DB4\"/><path id=\"floor-light\" d=\"M562 204 L699 203 L868 540 L641 540 Z\" fill=\"#1A50D3\"/><path id=\"floor-line\" d=\"M466 222 C572 224 860 247 871 370 C877 435 796 493 689 540 H598 C724 498 850 430 846 367 C837 259 574 227 466 226 Z\" fill=\"#FFF9E6\"/><path id=\"far-stripe\" d=\"M460 410 Q674 390 685 365 Q700 341 522 294 Q723 337 706 371 Q694 405 463 449 Z\" fill=\"#709EFF\"/><path id=\"beam\" d=\"M485 132 L960 140 V158 L485 146 Z\" fill=\"#061936\"/><rect id=\"window-frame\" x=\"488\" y=\"30\" width=\"274\" height=\"107\" fill=\"#061936\"/><rect id=\"window-0\" x=\"495\" y=\"37\" width=\"46\" height=\"93\" fill=\"#284A9A\"/><path id=\"pane-light-0\" d=\"M495 37 h46 v9 l-46 49 Z\" fill=\"#315BBD\"/><rect id=\"window-1\" x=\"547\" y=\"37\" width=\"46\" height=\"93\" fill=\"#3255AC\"/><path id=\"pane-light-1\" d=\"M547 37 h46 v9 l-46 49 Z\" fill=\"#3B65CD\"/><rect id=\"window-2\" x=\"599\" y=\"37\" width=\"46\" height=\"93\" fill=\"#284A9A\"/><path id=\"pane-light-2\" d=\"M599 37 h46 v9 l-46 49 Z\" fill=\"#315BBD\"/><rect id=\"window-3\" x=\"651\" y=\"37\" width=\"46\" height=\"93\" fill=\"#284A9A\"/><path id=\"pane-light-3\" d=\"M651 37 h46 v9 l-46 49 Z\" fill=\"#315BBD\"/><rect id=\"window-4\" x=\"703\" y=\"37\" width=\"46\" height=\"93\" fill=\"#284A9A\"/><path id=\"pane-light-4\" d=\"M703 37 h46 v9 l-46 49 Z\" fill=\"#315BBD\"/><path id=\"shops\" d=\"M494 131 V112 H519 V105 H542 V99 H567 V104 H589 V110 H634 V94 H662 V112 H710 V131 Z\" fill=\"#142D67\"/><rect id=\"window-cross\" x=\"492\" y=\"75\" width=\"258\" height=\"6\" fill=\"#0A2151\"/><rect id=\"window-upright\" x=\"540\" y=\"34\" width=\"7\" height=\"99\" fill=\"#071939\"/><rect id=\"window-upright2\" x=\"592\" y=\"34\" width=\"7\" height=\"99\" fill=\"#071939\"/><rect id=\"window-upright3\" x=\"644\" y=\"34\" width=\"7\" height=\"99\" fill=\"#071939\"/><rect id=\"garage-light-hanger\" x=\"560\" y=\"87\" width=\"22\" height=\"4\" fill=\"#071939\"/><circle id=\"red-lamp\" cx=\"571\" cy=\"97\" r=\"10\" fill=\"#E33B35\"/><circle id=\"red-lamp-centre\" cx=\"571\" cy=\"97\" r=\"5\" fill=\"#FF9974\"/><rect id=\"light-reflection\" x=\"563\" y=\"112\" width=\"16\" height=\"3\" fill=\"#E84E4A\"/><rect id=\"pillar\" x=\"681\" y=\"2\" width=\"19\" height=\"190\" fill=\"#071B43\"/><path id=\"heavy-beam\" d=\"M455 0 H480 L656 152 H631 Z\" fill=\"#071939\"/><path id=\"pillar-reflection\" d=\"M685 187 L702 188 L731 257 L711 257 Z\" fill=\"#14389E\"/><path id=\"red-floor\" d=\"M563 207 L580 206 L577 211 L584 214 L559 214 L571 211 Z\" fill=\"#DA5C73\"/><path id=\"thumb-shadow\" d=\"M750 212 C737 243 748 292 765 313 L815 323 C803 278 819 261 810 201 Z\" fill=\"#071939\"/><path id=\"thumb\" d=\"M754 208 C740 247 751 291 771 311 L805 313 C802 284 824 264 803 196 Z\" fill=\"#DC6031\"/><path id=\"post-shadow\" d=\"M852 311 L893 316 L924 521 L883 528 Z\" fill=\"#071939\"/><path id=\"post\" d=\"M860 318 L887 320 L910 513 L883 515 Z\" fill=\"#C34416\"/><path id=\"post-lit\" d=\"M860 318 L870 320 L895 514 L883 516 Z\" fill=\"#FF6926\"/><path id=\"foot\" d=\"M855 511 L926 506 L944 521 L861 530 L849 522 Z\" fill=\"#071939\"/><path id=\"foot-light\" d=\"M858 510 L927 506 L942 516 L867 523 Z\" fill=\"#EF5619\"/><circle id=\"boltL\" cx=\"870\" cy=\"516\" r=\"3\" fill=\"#071939\"/><circle id=\"boltR\" cx=\"925\" cy=\"513\" r=\"3\" fill=\"#071939\"/><path id=\"far-post\" d=\"M526 249 H537 L534 318 H520 Z\" fill=\"#071939\"/><path id=\"far-post-light\" d=\"M527 250 H532 L529 312 H523 Z\" fill=\"#FF6926\"/><path id=\"far-foot\" d=\"M514 311 H542 L544 318 H509 Z\" fill=\"#071939\"/><path id=\"rail-shadow\" d=\"M431 209 Q470 203 514 218 C574 237 764 234 960 279 V366 C777 321 664 319 547 276 Q493 255 431 228 Z\" fill=\"#071939\"/><path id=\"orange-steel\" d=\"M431 212 Q471 207 514 222 C574 241 765 237 960 284 V359 C776 315 665 313 547 271 Q493 251 431 224 Z\" fill=\"#FF6926\"/><path id=\"steel-underside\" d=\"M441 220 Q489 224 521 238 Q561 257 632 267 Q755 286 960 326 V359 C776 315 665 313 547 271 Q493 251 441 224 Z\" fill=\"#B8320F\"/><path id=\"edge-reflection\" d=\"M449 216 Q487 215 516 227 C572 247 754 242 960 292 V304 C754 254 570 254 516 230 Q487 219 449 218 Z\" fill=\"#FFBC73\"/><path id=\"bare-metal\" d=\"M583 247 L610 247 L602 243 L627 245 L625 242 L638 243 L674 246 L705 249 L727 251 L759 255 L785 258 L791 263 L812 268 L803 274 L821 281 L806 285 L815 291 L802 295 L812 302 L792 305 L799 315 L779 313 L783 318 L746 311 L728 306 L719 309 L688 303 L662 298 L655 292 L614 284 L621 280 L602 271 L611 268 L596 260 L601 257 Z\" fill=\"#A1C1D6\"/><path id=\"metal-shadow\" d=\"M611 268 Q680 275 806 285 L815 291 L802 295 L812 302 L792 305 L799 315 L779 313 L783 318 L746 311 L729 306 L719 309 L688 303 L662 298 L655 292 L614 284 L621 280 L602 271 Z\" fill=\"#516C8D\"/><path id=\"metal-edge\" d=\"M614 280 L674 292 L696 290 L766 303 L787 303 L777 311 L759 309 L748 310 L712 302 L672 295 Z\" fill=\"#D8F1FA\"/><path id=\"bright-reflection\" d=\"M602 251 L647 251 L673 254 L678 251 L693 255 L747 259 L790 267 L802 272 L774 273 L769 276 L710 269 L691 269 L648 261 L624 259 Z\" fill=\"#FBFFFF\"/><path id=\"metal-shine\" d=\"M642 286 L684 246 L707 249 L663 294 Z\" fill=\"#E5F6FF\"/><path id=\"metal-shine-fine\" d=\"M674 296 L718 250 L724 251 L682 298 Z\" fill=\"#DBF6FF\"/><path id=\"metal-shine-top\" d=\"M669 260 L680 250 L700 253 L686 265 Z\" fill=\"#FFFFFF\"/><path id=\"nick\" d=\"M824 269 L844 274 L832 278 L822 275 Z\" fill=\"#C3D8EA\"/><path id=\"nick2\" d=\"M567 261 L590 264 L579 268 L566 265 Z\" fill=\"#D5E9F2\"/><path id=\"closed-outline\" d=\"M960 0 V172 L843 205 L815 234 Q792 267 783 275 L779 307 C777 327 755 331 741 321 Q733 343 712 340 Q698 337 690 327 Q662 341 648 317 Q615 326 609 305 L598 259 Q593 240 602 229 L638 186 Q647 176 676 167 L765 138 L871 0 Z\" fill=\"#071939\"/><path id=\"closed-hand\" d=\"M960 0 V162 L840 199 L810 225 Q788 261 775 271 L772 304 Q771 319 758 319 Q744 318 744 301 L744 264 L741 246 L734 272 L736 313 Q736 334 718 333 Q701 332 697 315 L691 263 L696 235 L683 260 L688 312 Q688 325 672 325 Q656 324 653 306 L645 253 L654 226 L637 253 L644 299 Q648 312 634 312 Q618 312 615 300 L604 255 Q601 243 609 232 L643 191 Q650 182 678 173 L769 143 L882 0 Z\" fill=\"#FFB97C\"/><path id=\"back-hand-shade\" d=\"M675 181 L752 167 L779 177 L789 203 L757 263 L767 289 L768 310 Q776 303 775 272 Q794 254 812 225 L845 196 L779 138 L766 143 Z\" fill=\"#FFA669\"/><path id=\"knuckle\" d=\"M610 236 L646 192 L670 182 L752 152 L699 180 L665 197 L644 228 L627 251 Z\" fill=\"#FFD4A1\"/><path id=\"knuckle-2\" d=\"M647 251 L669 211 L699 193 L673 226 L665 246 L669 286 L656 282 Z\" fill=\"#FFD4A1\"/><path id=\"knuckle-3\" d=\"M697 266 L707 228 L726 214 L713 245 L716 282 L701 281 Z\" fill=\"#FFD4A1\"/><path id=\"finger-4-shade\" d=\"M770 258 L798 221 L822 193 L837 201 L809 230 Q793 258 775 273 L771 307 Q768 324 752 316 L757 305 L757 281 Z\" fill=\"#DC6031\"/><path id=\"finger-3-shade\" d=\"M715 242 L733 227 L736 248 L730 263 L736 313 Q734 331 718 333 L707 327 L720 319 L719 262 Z\" fill=\"#DC6031\"/><path id=\"finger-2-shade\" d=\"M684 245 L681 260 L688 312 Q689 326 670 325 L660 318 L674 311 L668 264 Z\" fill=\"#DC6031\"/><path id=\"finger-1-shade\" d=\"M625 253 L641 235 L636 251 L644 299 Q647 315 627 311 L632 303 Z\" fill=\"#DC6031\"/><path id=\"nail-1\" d=\"M618 286 Q625 281 631 283 L633 300 Q628 306 622 301 Z\" fill=\"#FFD4A1\"/><path id=\"nail-2\" d=\"M659 297 Q664 291 675 295 L677 311 Q671 317 663 313 Z\" fill=\"#FFD4A1\"/><path id=\"nail-3\" d=\"M702 300 Q710 296 717 299 L719 319 Q714 325 706 320 Z\" fill=\"#FFD4A1\"/><path id=\"nail-4\" d=\"M746 290 Q751 287 758 289 L758 306 Q754 312 749 309 Z\" fill=\"#FFD4A1\"/><path id=\"closed-cuff\" d=\"M738 145 L805 82 Q870 110 901 194 L833 223 Q807 166 738 145 Z\" fill=\"#071939\"/><path id=\"closed-wristband\" d=\"M753 144 L807 91 Q870 126 889 190 L836 213 Q808 160 753 144 Z\" fill=\"#FFF9E6\"/><path id=\"closed-rib\" d=\"M767 134 L778 124 Q834 145 858 204 L846 209 Q821 156 767 134 Z\" fill=\"#C13913\"/><path id=\"closed-rib-2\" d=\"M787 116 L792 111 Q844 132 874 197 L867 200 Q840 140 787 116 Z\" fill=\"#C13913\"/><path id=\"coat\" d=\"M788 95 L857 0 H960 V173 L882 204 Q862 135 788 95 Z\" fill=\"#071939\"/><path id=\"coat-light\" d=\"M800 94 L868 0 H960 V166 L887 194 Q860 128 800 94 Z\" fill=\"#1649CC\"/><path id=\"coat-seam\" d=\"M807 86 L872 0 H901 L825 97 Z\" fill=\"#A9CEFF\"/><path id=\"coat-fold\" d=\"M851 120 L939 42 L881 105 L937 78 L870 151 Z\" fill=\"#0B3088\"/><path id=\"silver-glint\" d=\"M809 254 L812.36 271.43 L825.17 275 L812.36 277.73 L809 296 L806.06 278.15 L793.25 275 L805.64 271.64 Z\" fill=\"#FFFFFF\"/><path id=\"poster-face\" d=\"M0 0 H505 L437 540 H0 Z\" fill=\"#071939\"/></svg>",
+      "labels": [
+        {
+          "text": "南埠轮滑社　/　阿岑",
+          "x": 42,
+          "y": 35,
+          "w": 402,
+          "h": 39,
+          "size": 19,
+          "color": "A9CEFF",
+          "bold": true,
+          "align": "left",
+          "fontFace": "微软雅黑"
+        },
+        {
+          "text": "6 月 21 日　旧印厂轮滑夜",
+          "x": 44,
+          "y": 139,
+          "w": 424,
+          "h": 43,
+          "size": 23,
+          "color": "FFAB62",
+          "bold": true,
+          "align": "left",
+          "fontFace": "微软雅黑"
+        },
+        {
+          "text": "松开银把手",
+          "x": 35,
+          "y": 188,
+          "w": 440,
+          "h": 117,
+          "size": 78,
+          "color": "FFF9EF",
+          "bold": true,
+          "align": "left",
+          "fontFace": "Noto Sans SC Black"
+        },
+        {
+          "text": "下周六，怎样让更多人",
+          "x": 43,
+          "y": 323,
+          "w": 405,
+          "h": 47,
+          "size": 28,
+          "color": "FFF9EF",
+          "bold": true,
+          "align": "left",
+          "fontFace": "微软雅黑"
+        },
+        {
+          "text": "不扶栏也能滑完一圈？",
+          "x": 43,
+          "y": 368,
+          "w": 405,
+          "h": 47,
+          "size": 28,
+          "color": "FFF9EF",
+          "bold": true,
+          "align": "left",
+          "fontFace": "微软雅黑"
+        },
+        {
+          "text": "弯道见阿岑《旧印厂现场手记》6 月 14 日",
+          "x": 43,
+          "y": 480,
+          "w": 391,
+          "h": 36,
+          "size": 15.5,
+          "color": "A9CEFF",
+          "bold": false,
+          "align": "left",
+          "fontFace": "微软雅黑"
+        }
+      ],
+      "notes": "我是南埠轮滑社的阿岑。旧印厂一号车间，白线拐急弯的地方，有一截橘色扶栏。上面巴掌大一块漆磨没了，亮得能照见人。大家给它起了个名字，叫银把手。下周六，咱们怎样才能让更多人松开手，自己滑完这一圈？今天得选定一场，把钱也定下来。"
+    },
+    {
+      "title": "",
+      "artPosition": "bleed",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 960 540\"><rect id=\"rail\" x=\"700\" y=\"29\" width=\"260\" height=\"12\" fill=\"#FF6926\"/><rect id=\"wear\" x=\"725\" y=\"29\" width=\"46\" height=\"12\" fill=\"#98ADC6\"/><path id=\"reflection\" d=\"M725 41 l13 -12 h10 l-13 12 Z\" fill=\"#E6F6FF\"/><rect id=\"under\" x=\"700\" y=\"38\" width=\"260\" height=\"3\" fill=\"#9E3B19\"/><rect id=\"under-steel\" x=\"725\" y=\"38\" width=\"46\" height=\"3\" fill=\"#516C8D\"/><circle id=\"end\" cx=\"700\" cy=\"35\" r=\"6\" fill=\"#C13913\"/><path id=\"gleam\" d=\"M759 20 L760.6 28.3 L766.7 30 L760.6 31.3 L759 40 L757.6 31.5 L751.5 30 L757.4 28.4 Z\" fill=\"#FFFFFF\"/><rect id=\"table-top\" x=\"494\" y=\"163\" width=\"421\" height=\"2.4\" fill=\"#081E41\"/><rect id=\"table-top2\" x=\"494\" y=\"216\" width=\"421\" height=\"1.7\" fill=\"#081E41\"/><rect id=\"row-one\" x=\"494\" y=\"276\" width=\"421\" height=\"1.5\" fill=\"#B4BDC4\"/><rect id=\"row-two\" x=\"494\" y=\"336\" width=\"421\" height=\"1.5\" fill=\"#B4BDC4\"/><rect id=\"table-bottom\" x=\"494\" y=\"397\" width=\"421\" height=\"2.4\" fill=\"#081E41\"/><rect id=\"source\" x=\"45\" y=\"477\" width=\"870\" height=\"1.2\" fill=\"#A0ADBC\"/></svg>",
+      "labels": [
+        {
+          "text": "两晚实录　/　每晚到场 120 人",
+          "x": 45,
+          "y": 17,
+          "w": 594,
+          "h": 34,
+          "size": 17.4,
+          "color": "C13913",
+          "bold": true,
+          "align": "left",
+          "fontFace": "微软雅黑"
+        },
+        {
+          "text": "自由场少花 540 元，还多了 27 人滑完",
+          "x": 43,
+          "y": 53,
+          "w": 880,
+          "h": 64,
+          "size": 36,
+          "color": "081E41",
+          "bold": true,
+          "align": "left",
+          "fontFace": "Noto Sans SC Black"
+        },
+        {
+          "text": "独立完成人数（人）",
+          "x": 44,
+          "y": 122,
+          "w": 437,
+          "h": 35,
+          "size": 19,
+          "color": "39516B",
+          "bold": true,
+          "align": "center",
+          "fontFace": "微软雅黑"
+        },
+        {
+          "text": "独立完成一圈要在 20 分钟内沿白线滑完，不扶栏、不拉人，每人只记一次。",
+          "x": 43,
+          "y": 412,
+          "w": 877,
+          "h": 49,
+          "size": 22.5,
+          "color": "1649CC",
+          "bold": true,
+          "align": "left",
+          "fontFace": "Noto Sans SC Black"
+        },
+        {
+          "text": "轮场值班组《两晚签到与终点联单》6 月 7 日、14 日　｜　街区小额基金《夜场报价及拨款约定》6 月 17 日",
+          "x": 44,
+          "y": 486,
+          "w": 882,
+          "h": 38,
+          "size": 15.3,
+          "color": "39516B",
+          "bold": false,
+          "align": "left",
+          "fontFace": "微软雅黑"
+        },
+        {
+          "text": "试办日期",
+          "x": 492,
+          "y": 164,
+          "w": 131,
+          "h": 50,
+          "size": 19,
+          "color": "39516B",
+          "bold": true,
+          "align": "left",
+          "fontFace": "微软雅黑"
+        },
+        {
+          "text": "6 月 7 日",
+          "x": 624,
+          "y": 164,
+          "w": 150,
+          "h": 50,
+          "size": 19,
+          "color": "39516B",
+          "bold": true,
+          "align": "center",
+          "fontFace": "微软雅黑"
+        },
+        {
+          "text": "6 月 14 日",
+          "x": 774,
+          "y": 164,
+          "w": 147,
+          "h": 50,
+          "size": 19,
+          "color": "39516B",
+          "bold": true,
+          "align": "center",
+          "fontFace": "微软雅黑"
+        },
+        {
+          "text": "完成 / 到场",
+          "x": 492,
+          "y": 218,
+          "w": 131,
+          "h": 58,
+          "size": 18.5,
+          "color": "39516B",
+          "bold": false,
+          "align": "left",
+          "fontFace": "微软雅黑"
+        },
+        {
+          "text": "{{实际完成[自由场]}} / 120",
+          "x": 624,
+          "y": 218,
+          "w": 150,
+          "h": 58,
+          "size": 21,
+          "color": "081E41",
+          "bold": true,
+          "align": "center",
+          "fontFace": "微软雅黑"
+        },
+        {
+          "text": "{{实际完成[跟滑场]}} / 120",
+          "x": 774,
+          "y": 218,
+          "w": 147,
+          "h": 58,
+          "size": 21,
+          "color": "081E41",
+          "bold": true,
+          "align": "center",
+          "fontFace": "微软雅黑"
+        },
+        {
+          "text": "完成率",
+          "x": 492,
+          "y": 278,
+          "w": 131,
+          "h": 58,
+          "size": 18.5,
+          "color": "39516B",
+          "bold": false,
+          "align": "left",
+          "fontFace": "微软雅黑"
+        },
+        {
+          "text": "80%",
+          "x": 624,
+          "y": 278,
+          "w": 150,
+          "h": 58,
+          "size": 27,
+          "color": "1649CC",
+          "bold": true,
+          "align": "center",
+          "fontFace": "微软雅黑"
+        },
+        {
+          "text": "57.5%",
+          "x": 774,
+          "y": 278,
+          "w": 147,
+          "h": 58,
+          "size": 27,
+          "color": "1649CC",
+          "bold": true,
+          "align": "center",
+          "fontFace": "微软雅黑"
+        },
+        {
+          "text": "整晚报价",
+          "x": 492,
+          "y": 338,
+          "w": 131,
+          "h": 58,
+          "size": 18.5,
+          "color": "39516B",
+          "bold": false,
+          "align": "left",
+          "fontFace": "微软雅黑"
+        },
+        {
+          "text": "1,260 元",
+          "x": 624,
+          "y": 338,
+          "w": 150,
+          "h": 58,
+          "size": 21,
+          "color": "081E41",
+          "bold": true,
+          "align": "center",
+          "fontFace": "微软雅黑"
+        },
+        {
+          "text": "1,800 元",
+          "x": 774,
+          "y": 338,
+          "w": 147,
+          "h": 58,
+          "size": 21,
+          "color": "081E41",
+          "bold": true,
+          "align": "center",
+          "fontFace": "微软雅黑"
+        }
+      ],
+      "chart": {
+        "type": "column",
+        "dataLabels": true,
+        "box": {
+          "x": 35,
+          "y": 162,
+          "w": 453,
+          "h": 243
+        },
+        "categories": [
+          "自由场",
+          "跟滑场"
+        ],
+        "series": [
+          {
+            "name": "实际完成",
+            "values": [
+              96,
+              69
+            ]
+          }
+        ]
+      },
+      "notes": "老许看了这两张成绩单，说：“这还用选吗？”两晚各来一百二十人，都先讲五分钟，再给二十分钟自己试。不扶栏、不拉人，沿白线滑完一整圈，才算一位，滑好几圈也只记一次。七号自由场，教练在原地示范，{{实际完成[自由场]}} 人完成。十四号跟滑场，多请了一名教练，在讲解时带大家滑一圈，{{实际完成[跟滑场]}} 人完成。照这个总数看，选自由场，多了二十七人滑完，还能省五百四十块。"
+    },
+    {
+      "title": "",
+      "artPosition": "bleed",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 960 540\"><rect id=\"rail\" x=\"700\" y=\"29\" width=\"260\" height=\"12\" fill=\"#FF6926\"/><rect id=\"wear\" x=\"762\" y=\"29\" width=\"46\" height=\"12\" fill=\"#98ADC6\"/><path id=\"reflection\" d=\"M762 41 l13 -12 h10 l-13 12 Z\" fill=\"#E6F6FF\"/><rect id=\"under\" x=\"700\" y=\"38\" width=\"260\" height=\"3\" fill=\"#9E3B19\"/><rect id=\"under-steel\" x=\"762\" y=\"38\" width=\"46\" height=\"3\" fill=\"#516C8D\"/><circle id=\"end\" cx=\"700\" cy=\"35\" r=\"6\" fill=\"#C13913\"/><path id=\"gleam\" d=\"M796 20 L797.6 28.3 L803.7 30 L797.6 31.3 L796 40 L794.6 31.5 L788.5 30 L794.4 28.4 Z\" fill=\"#FFFFFF\"/><rect id=\"table-top\" x=\"494\" y=\"163\" width=\"421\" height=\"2.4\" fill=\"#081E41\"/><rect id=\"table-top2\" x=\"494\" y=\"216\" width=\"421\" height=\"1.7\" fill=\"#081E41\"/><rect id=\"row-one\" x=\"494\" y=\"306\" width=\"421\" height=\"1.5\" fill=\"#B4BDC4\"/><rect id=\"table-bottom\" x=\"494\" y=\"397\" width=\"421\" height=\"2.4\" fill=\"#081E41\"/><rect id=\"source\" x=\"45\" y=\"477\" width=\"870\" height=\"1.2\" fill=\"#A0ADBC\"/></svg>",
+      "labels": [
+        {
+          "text": "看清来的人　/　初穿指第一次穿轮滑鞋",
+          "x": 45,
+          "y": 17,
+          "w": 594,
+          "h": 34,
+          "size": 17.4,
+          "color": "C13913",
+          "bold": true,
+          "align": "left",
+          "fontFace": "微软雅黑"
+        },
+        {
+          "text": "下周有 80 人初穿，自由场那晚只有 20 人",
+          "x": 43,
+          "y": 53,
+          "w": 880,
+          "h": 64,
+          "size": 36,
+          "color": "081E41",
+          "bold": true,
+          "align": "left",
+          "fontFace": "Noto Sans SC Black"
+        },
+        {
+          "text": "按穿鞋经历分组的独立完成率（%）",
+          "x": 44,
+          "y": 122,
+          "w": 437,
+          "h": 35,
+          "size": 19,
+          "color": "39516B",
+          "bold": true,
+          "align": "center",
+          "fontFace": "微软雅黑"
+        },
+        {
+          "text": "分开看，初穿和穿过的都是跟滑场完成率高。两晚自选报名，不能断定因果。",
+          "x": 43,
+          "y": 412,
+          "w": 877,
+          "h": 49,
+          "size": 22.5,
+          "color": "1649CC",
+          "bold": true,
+          "align": "left",
+          "fontFace": "Noto Sans SC Black"
+        },
+        {
+          "text": "轮场值班组《两晚签到与终点联单》6 月 7 日、14 日　｜　报名组《6 月 21 日夜场预报名单》6 月 17 日截数",
+          "x": 44,
+          "y": 486,
+          "w": 882,
+          "h": 38,
+          "size": 15.3,
+          "color": "39516B",
+          "bold": false,
+          "align": "left",
+          "fontFace": "微软雅黑"
+        },
+        {
+          "text": "完成 / 到场",
+          "x": 492,
+          "y": 164,
+          "w": 131,
+          "h": 50,
+          "size": 19,
+          "color": "39516B",
+          "bold": true,
+          "align": "left",
+          "fontFace": "微软雅黑"
+        },
+        {
+          "text": "自由场",
+          "x": 624,
+          "y": 164,
+          "w": 150,
+          "h": 50,
+          "size": 19,
+          "color": "39516B",
+          "bold": true,
+          "align": "center",
+          "fontFace": "微软雅黑"
+        },
+        {
+          "text": "跟滑场",
+          "x": 774,
+          "y": 164,
+          "w": 147,
+          "h": 50,
+          "size": 19,
+          "color": "39516B",
+          "bold": true,
+          "align": "center",
+          "fontFace": "微软雅黑"
+        },
+        {
+          "text": "初穿",
+          "x": 492,
+          "y": 218,
+          "w": 131,
+          "h": 88,
+          "size": 18.5,
+          "color": "39516B",
+          "bold": true,
+          "align": "left",
+          "fontFace": "微软雅黑"
+        },
+        {
+          "text": "6 / 20",
+          "x": 624,
+          "y": 221,
+          "w": 150,
+          "h": 41,
+          "size": 21,
+          "color": "081E41",
+          "bold": true,
+          "align": "center",
+          "fontFace": "微软雅黑"
+        },
+        {
+          "text": "{{自由场[初穿]}}%",
+          "x": 624,
+          "y": 262,
+          "w": 150,
+          "h": 41,
+          "size": 22,
+          "color": "1649CC",
+          "bold": true,
+          "align": "center",
+          "fontFace": "微软雅黑"
+        },
+        {
+          "text": "50 / 100",
+          "x": 774,
+          "y": 221,
+          "w": 147,
+          "h": 41,
+          "size": 21,
+          "color": "081E41",
+          "bold": true,
+          "align": "center",
+          "fontFace": "微软雅黑"
+        },
+        {
+          "text": "{{跟滑场[初穿]}}%",
+          "x": 774,
+          "y": 262,
+          "w": 147,
+          "h": 41,
+          "size": 22,
+          "color": "1649CC",
+          "bold": true,
+          "align": "center",
+          "fontFace": "微软雅黑"
+        },
+        {
+          "text": "穿过",
+          "x": 492,
+          "y": 308,
+          "w": 131,
+          "h": 88,
+          "size": 18.5,
+          "color": "39516B",
+          "bold": true,
+          "align": "left",
+          "fontFace": "微软雅黑"
+        },
+        {
+          "text": "90 / 100",
+          "x": 624,
+          "y": 311,
+          "w": 150,
+          "h": 41,
+          "size": 21,
+          "color": "081E41",
+          "bold": true,
+          "align": "center",
+          "fontFace": "微软雅黑"
+        },
+        {
+          "text": "{{自由场[穿过]}}%",
+          "x": 624,
+          "y": 352,
+          "w": 150,
+          "h": 41,
+          "size": 22,
+          "color": "1649CC",
+          "bold": true,
+          "align": "center",
+          "fontFace": "微软雅黑"
+        },
+        {
+          "text": "19 / 20",
+          "x": 774,
+          "y": 311,
+          "w": 147,
+          "h": 41,
+          "size": 21,
+          "color": "081E41",
+          "bold": true,
+          "align": "center",
+          "fontFace": "微软雅黑"
+        },
+        {
+          "text": "{{跟滑场[穿过]}}%",
+          "x": 774,
+          "y": 352,
+          "w": 147,
+          "h": 41,
+          "size": 22,
+          "color": "1649CC",
+          "bold": true,
+          "align": "center",
+          "fontFace": "微软雅黑"
+        }
+      ],
+      "chart": {
+        "type": "column",
+        "dataLabels": true,
+        "box": {
+          "x": 35,
+          "y": 162,
+          "w": 453,
+          "h": 243
+        },
+        "categories": [
+          "初穿",
+          "穿过"
+        ],
+        "series": [
+          {
+            "name": "自由场",
+            "values": [
+              30,
+              90
+            ]
+          },
+          {
+            "name": "跟滑场",
+            "values": [
+              50,
+              95
+            ]
+          }
+        ]
+      },
+      "notes": "可下周来的这一百二十人，更像哪一晚？头一回穿轮滑鞋的就有八十人。自由场主要从老会员群招人，只有二十人初穿。跟滑场主要从街区体验群招人，足有一百人初穿。把头一回穿的放在一起比，自由场三成滑完，跟滑场五成。再比穿过的，九成对九成五。分开一看，两组的结果都反过来了。大家自己挑日子，差距不能全算在教练头上。"
+    },
+    {
+      "title": "",
+      "artPosition": "bleed",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 960 540\"><rect id=\"rail\" x=\"700\" y=\"29\" width=\"260\" height=\"12\" fill=\"#FF6926\"/><rect id=\"wear\" x=\"799\" y=\"29\" width=\"46\" height=\"12\" fill=\"#98ADC6\"/><path id=\"reflection\" d=\"M799 41 l13 -12 h10 l-13 12 Z\" fill=\"#E6F6FF\"/><rect id=\"under\" x=\"700\" y=\"38\" width=\"260\" height=\"3\" fill=\"#9E3B19\"/><rect id=\"under-steel\" x=\"799\" y=\"38\" width=\"46\" height=\"3\" fill=\"#516C8D\"/><circle id=\"end\" cx=\"700\" cy=\"35\" r=\"6\" fill=\"#C13913\"/><path id=\"gleam\" d=\"M833 20 L834.6 28.3 L840.7 30 L834.6 31.3 L833 40 L831.6 31.5 L825.5 30 L831.4 28.4 Z\" fill=\"#FFFFFF\"/><rect id=\"table-top\" x=\"494\" y=\"163\" width=\"421\" height=\"2.4\" fill=\"#081E41\"/><rect id=\"table-top2\" x=\"494\" y=\"216\" width=\"421\" height=\"1.7\" fill=\"#081E41\"/><rect id=\"row-one\" x=\"494\" y=\"276\" width=\"421\" height=\"1.5\" fill=\"#B4BDC4\"/><rect id=\"row-two\" x=\"494\" y=\"336\" width=\"421\" height=\"1.5\" fill=\"#B4BDC4\"/><rect id=\"table-bottom\" x=\"494\" y=\"397\" width=\"421\" height=\"2.4\" fill=\"#081E41\"/><rect id=\"source\" x=\"45\" y=\"477\" width=\"870\" height=\"1.2\" fill=\"#A0ADBC\"/></svg>",
+      "labels": [
+        {
+          "text": "6 月 21 日试算　/　按预报名 120 人到齐",
+          "x": 45,
+          "y": 17,
+          "w": 594,
+          "h": 34,
+          "size": 17.4,
+          "color": "C13913",
+          "bold": true,
+          "align": "left",
+          "fontFace": "微软雅黑"
+        },
+        {
+          "text": "换成下周的名单，跟滑场预计多 18 人滑完",
+          "x": 43,
+          "y": 53,
+          "w": 880,
+          "h": 64,
+          "size": 36,
+          "color": "081E41",
+          "bold": true,
+          "align": "left",
+          "fontFace": "Noto Sans SC Black"
+        },
+        {
+          "text": "预计独立完成人数（人）",
+          "x": 44,
+          "y": 122,
+          "w": 437,
+          "h": 35,
+          "size": 19,
+          "color": "39516B",
+          "bold": true,
+          "align": "center",
+          "fontFace": "微软雅黑"
+        },
+        {
+          "text": "这 18 人里，预计有 16 人来自初穿组，2 人来自穿过组。",
+          "x": 43,
+          "y": 412,
+          "w": 877,
+          "h": 49,
+          "size": 22.5,
+          "color": "1649CC",
+          "bold": true,
+          "align": "left",
+          "fontFace": "Noto Sans SC Black"
+        },
+        {
+          "text": "轮场值班组《两晚签到与终点联单》6 月 7 日、14 日　｜　报名组《6 月 21 日夜场预报名单》6 月 17 日截数",
+          "x": 44,
+          "y": 486,
+          "w": 882,
+          "h": 38,
+          "size": 15.3,
+          "color": "39516B",
+          "bold": false,
+          "align": "left",
+          "fontFace": "微软雅黑"
+        },
+        {
+          "text": "预报名",
+          "x": 492,
+          "y": 164,
+          "w": 131,
+          "h": 50,
+          "size": 19,
+          "color": "39516B",
+          "bold": true,
+          "align": "left",
+          "fontFace": "微软雅黑"
+        },
+        {
+          "text": "自由场",
+          "x": 624,
+          "y": 164,
+          "w": 150,
+          "h": 50,
+          "size": 19,
+          "color": "39516B",
+          "bold": true,
+          "align": "center",
+          "fontFace": "微软雅黑"
+        },
+        {
+          "text": "跟滑场",
+          "x": 774,
+          "y": 164,
+          "w": 147,
+          "h": 50,
+          "size": 19,
+          "color": "39516B",
+          "bold": true,
+          "align": "center",
+          "fontFace": "微软雅黑"
+        },
+        {
+          "text": "初穿 80 人",
+          "x": 492,
+          "y": 218,
+          "w": 131,
+          "h": 58,
+          "size": 18.5,
+          "color": "39516B",
+          "bold": false,
+          "align": "left",
+          "fontFace": "微软雅黑"
+        },
+        {
+          "text": "80×30%＝24",
+          "x": 624,
+          "y": 218,
+          "w": 150,
+          "h": 58,
+          "size": 18.5,
+          "color": "081E41",
+          "bold": true,
+          "align": "center",
+          "fontFace": "微软雅黑"
+        },
+        {
+          "text": "80×50%＝40",
+          "x": 774,
+          "y": 218,
+          "w": 147,
+          "h": 58,
+          "size": 18.5,
+          "color": "081E41",
+          "bold": true,
+          "align": "center",
+          "fontFace": "微软雅黑"
+        },
+        {
+          "text": "穿过 40 人",
+          "x": 492,
+          "y": 278,
+          "w": 131,
+          "h": 58,
+          "size": 18.5,
+          "color": "39516B",
+          "bold": false,
+          "align": "left",
+          "fontFace": "微软雅黑"
+        },
+        {
+          "text": "40×90%＝36",
+          "x": 624,
+          "y": 278,
+          "w": 150,
+          "h": 58,
+          "size": 18.5,
+          "color": "081E41",
+          "bold": true,
+          "align": "center",
+          "fontFace": "微软雅黑"
+        },
+        {
+          "text": "40×95%＝38",
+          "x": 774,
+          "y": 278,
+          "w": 147,
+          "h": 58,
+          "size": 18.5,
+          "color": "081E41",
+          "bold": true,
+          "align": "center",
+          "fontFace": "微软雅黑"
+        },
+        {
+          "text": "预计完成",
+          "x": 492,
+          "y": 338,
+          "w": 131,
+          "h": 58,
+          "size": 18.5,
+          "color": "39516B",
+          "bold": false,
+          "align": "left",
+          "fontFace": "微软雅黑"
+        },
+        {
+          "text": "{{预计完成[自由场]}} 人",
+          "x": 624,
+          "y": 338,
+          "w": 150,
+          "h": 58,
+          "size": 26,
+          "color": "1649CC",
+          "bold": true,
+          "align": "center",
+          "fontFace": "微软雅黑"
+        },
+        {
+          "text": "{{预计完成[跟滑场]}} 人",
+          "x": 774,
+          "y": 338,
+          "w": 147,
+          "h": 58,
+          "size": 26,
+          "color": "1649CC",
+          "bold": true,
+          "align": "center",
+          "fontFace": "微软雅黑"
+        }
+      ],
+      "chart": {
+        "type": "column",
+        "dataLabels": true,
+        "box": {
+          "x": 35,
+          "y": 162,
+          "w": 453,
+          "h": 243
+        },
+        "categories": [
+          "自由场",
+          "跟滑场"
+        ],
+        "series": [
+          {
+            "name": "预计完成",
+            "values": [
+              60,
+              78
+            ]
+          }
+        ]
+      },
+      "notes": "咱们只能整晚用一种办法。所以，就拿报名表上同一批人，把两种办法各算一遍。假定各组还跟试办那晚表现一样。八十人初穿，选自由场预计二十四人滑完，选跟滑场四十人。另四十人穿过，预计分别是三十六和三十八人。合起来，自由场预计 {{预计完成[自由场]}} 人，跟滑场 {{预计完成[跟滑场]}} 人。多出的十八人里，有十六人来自初穿组。这是拿两晚记录做的估算，现场还会有变化。"
+    },
+    {
+      "title": "",
+      "artPosition": "bleed",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 960 540\"><rect id=\"main-panel\" x=\"0\" y=\"0\" width=\"960\" height=\"540\" fill=\"#071939\"/><rect id=\"price-panel\" x=\"0\" y=\"0\" width=\"370\" height=\"451\" fill=\"#153FB0\"/><rect id=\"rail\" x=\"700\" y=\"29\" width=\"260\" height=\"12\" fill=\"#FF6926\"/><rect id=\"wear\" x=\"836\" y=\"29\" width=\"46\" height=\"12\" fill=\"#98ADC6\"/><path id=\"reflection\" d=\"M836 41 l13 -12 h10 l-13 12 Z\" fill=\"#E6F6FF\"/><rect id=\"under\" x=\"700\" y=\"38\" width=\"260\" height=\"3\" fill=\"#9E3B19\"/><rect id=\"under-steel\" x=\"836\" y=\"38\" width=\"46\" height=\"3\" fill=\"#516C8D\"/><circle id=\"end\" cx=\"700\" cy=\"35\" r=\"6\" fill=\"#C13913\"/><path id=\"gleam\" d=\"M870 20 L871.6 28.3 L877.7 30 L871.6 31.3 L870 40 L868.6 31.5 L862.5 30 L868.4 28.4 Z\" fill=\"#FFFFFF\"/><rect id=\"limit-rule\" x=\"411\" y=\"242\" width=\"507\" height=\"2\" fill=\"#6B88AD\"/><rect id=\"entry-rule\" x=\"411\" y=\"309\" width=\"507\" height=\"1.3\" fill=\"#527095\"/><rect id=\"source-line\" x=\"43\" y=\"451\" width=\"874\" height=\"1.5\" fill=\"#789BD3\"/></svg>",
+      "design": {
+        "background": "071939",
+        "ink": "FFF9EF",
+        "accent": "FFAB62"
+      },
+      "labels": [
+        {
+          "text": "按当前名单　/　80 人初穿",
+          "x": 39,
+          "y": 30,
+          "w": 319,
+          "h": 37,
+          "size": 18,
+          "color": "FFF9EF",
+          "bold": true,
+          "align": "left",
+          "fontFace": "微软雅黑"
+        },
+        {
+          "text": "每多一人滑完",
+          "x": 36,
+          "y": 89,
+          "w": 326,
+          "h": 57,
+          "size": 30,
+          "color": "FFF9EF",
+          "bold": true,
+          "align": "left",
+          "fontFace": "Noto Sans SC Black"
+        },
+        {
+          "text": "30",
+          "x": 33,
+          "y": 135,
+          "w": 191,
+          "h": 148,
+          "size": 116,
+          "color": "FFF9EF",
+          "bold": true,
+          "align": "left",
+          "fontFace": "Arial"
+        },
+        {
+          "text": "元",
+          "x": 195,
+          "y": 199,
+          "w": 94,
+          "h": 71,
+          "size": 43,
+          "color": "FFF9EF",
+          "bold": true,
+          "align": "left",
+          "fontFace": "Noto Sans SC Black"
+        },
+        {
+          "text": "1,800 − 1,260 ＝ 540 元",
+          "x": 40,
+          "y": 288,
+          "w": 311,
+          "h": 43,
+          "size": 22,
+          "color": "FFF9EF",
+          "bold": true,
+          "align": "left",
+          "fontFace": "微软雅黑"
+        },
+        {
+          "text": "540 元 ÷ 18 人 ＝ 30 元 / 人",
+          "x": 40,
+          "y": 334,
+          "w": 322,
+          "h": 43,
+          "size": 20,
+          "color": "FFF9EF",
+          "bold": true,
+          "align": "left",
+          "fontFace": "微软雅黑"
+        },
+        {
+          "text": "低于每人 32 元的上限",
+          "x": 40,
+          "y": 388,
+          "w": 315,
+          "h": 48,
+          "size": 23,
+          "color": "FFE299",
+          "bold": true,
+          "align": "left",
+          "fontFace": "微软雅黑"
+        },
+        {
+          "text": "候补换人后",
+          "x": 410,
+          "y": 23,
+          "w": 275,
+          "h": 38,
+          "size": 18,
+          "color": "FFAB62",
+          "bold": true,
+          "align": "left",
+          "fontFace": "微软雅黑"
+        },
+        {
+          "text": "初穿多少人，才选跟滑？",
+          "x": 408,
+          "y": 65,
+          "w": 526,
+          "h": 55,
+          "size": 32,
+          "color": "FFF9EF",
+          "bold": true,
+          "align": "left",
+          "fontFace": "Noto Sans SC Black"
+        },
+        {
+          "text": "设初穿 x 人，穿过 120 − x 人。跟滑预计多完成",
+          "x": 411,
+          "y": 127,
+          "w": 511,
+          "h": 34,
+          "size": 18,
+          "color": "A9CEFF",
+          "bold": false,
+          "align": "left",
+          "fontFace": "微软雅黑"
+        },
+        {
+          "text": "0.20x ＋ 0.05 × (120 − x) ＝ 6 ＋ 0.15x 人",
+          "x": 410,
+          "y": 166,
+          "w": 515,
+          "h": 47,
+          "size": 21,
+          "color": "FFF9EF",
+          "bold": true,
+          "align": "left",
+          "fontFace": "微软雅黑"
+        },
+        {
+          "text": "540 ÷ (6 ＋ 0.15x) ≤ 32，解得 x ≥ 72.5",
+          "x": 410,
+          "y": 251,
+          "w": 517,
+          "h": 50,
+          "size": 22.8,
+          "color": "FFAB62",
+          "bold": true,
+          "align": "left",
+          "fontFace": "Noto Sans SC Black"
+        },
+        {
+          "text": "初穿 72 人",
+          "x": 411,
+          "y": 326,
+          "w": 129,
+          "h": 40,
+          "size": 19,
+          "color": "FFF9EF",
+          "bold": true,
+          "align": "left",
+          "fontFace": "微软雅黑"
+        },
+        {
+          "text": "540 ÷ 16.8 ≈ 32.14 元",
+          "x": 534,
+          "y": 326,
+          "w": 270,
+          "h": 40,
+          "size": 19.4,
+          "color": "FFF9EF",
+          "bold": true,
+          "align": "center",
+          "fontFace": "微软雅黑"
+        },
+        {
+          "text": "选自由场",
+          "x": 808,
+          "y": 326,
+          "w": 110,
+          "h": 40,
+          "size": 19.2,
+          "color": "FFF9EF",
+          "bold": true,
+          "align": "right",
+          "fontFace": "微软雅黑"
+        },
+        {
+          "text": "初穿 73 人",
+          "x": 411,
+          "y": 381,
+          "w": 129,
+          "h": 40,
+          "size": 19,
+          "color": "FFAB62",
+          "bold": true,
+          "align": "left",
+          "fontFace": "微软雅黑"
+        },
+        {
+          "text": "540 ÷ 16.95 ≈ 31.86 元",
+          "x": 534,
+          "y": 381,
+          "w": 270,
+          "h": 40,
+          "size": 19.4,
+          "color": "FFAB62",
+          "bold": true,
+          "align": "center",
+          "fontFace": "微软雅黑"
+        },
+        {
+          "text": "选跟滑场",
+          "x": 808,
+          "y": 381,
+          "w": 110,
+          "h": 40,
+          "size": 19.2,
+          "color": "FFAB62",
+          "bold": true,
+          "align": "right",
+          "fontFace": "微软雅黑"
+        },
+        {
+          "text": "按未取整的预计增量判断。金额仅为展示保留两位小数。",
+          "x": 42,
+          "y": 458,
+          "w": 874,
+          "h": 31,
+          "size": 15.6,
+          "color": "FFF9EF",
+          "bold": true,
+          "align": "left",
+          "fontFace": "微软雅黑"
+        },
+        {
+          "text": "街区小额基金《夜场报价及拨款约定》6 月 17 日　｜　轮场值班组《两晚签到与终点联单》6 月 7 日、14 日",
+          "x": 42,
+          "y": 492,
+          "w": 873,
+          "h": 31,
+          "size": 15.2,
+          "color": "A9CEFF",
+          "bold": false,
+          "align": "left",
+          "fontFace": "微软雅黑"
+        }
+      ],
+      "notes": "跟滑场要多付五百四十块。按这份名单，预计多十八人滑完，每多一人花三十块，低于基金三十二块的上限。换人后怎么算？初穿组两场差二十个百分点，穿过组差五个点。每把一个穿过的名额换成初穿，跟滑场预计就再多零点一五个人的优势。算下来，界线在七十二点五人。七十二人初穿时，拿五百四十直接除以十六点八，约三十二块一毛四，超了。七十三人初穿时，除以十六点九五，约三十一块八毛六，能过。这一步不能先把人数凑整。"
+    },
+    {
+      "title": "",
+      "artPosition": "bleed",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 960 540\"><rect id=\"night\" x=\"0\" y=\"0\" width=\"960\" height=\"540\" fill=\"#071939\"/><path id=\"wall\" d=\"M461 0 H960 V218 L448 181 Z\" fill=\"#0C2B68\"/><path id=\"roof\" d=\"M498 0 H960 V35 L500 28 Z\" fill=\"#081E41\"/><path id=\"floor\" d=\"M441 195 L960 175 V540 H401 Z\" fill=\"#1649CC\"/><path id=\"wall-shadow\" d=\"M441 195 L960 175 L960 192 L441 201 Z\" fill=\"#092578\"/><path id=\"floor-shade\" d=\"M485 365 L960 315 V540 H416 Z\" fill=\"#103DB4\"/><path id=\"floor-light\" d=\"M562 204 L699 203 L868 540 L641 540 Z\" fill=\"#1A50D3\"/><path id=\"floor-line\" d=\"M466 222 C572 224 860 247 871 370 C877 435 796 493 689 540 H598 C724 498 850 430 846 367 C837 259 574 227 466 226 Z\" fill=\"#FFF9E6\"/><path id=\"far-stripe\" d=\"M460 410 Q674 390 685 365 Q700 341 522 294 Q723 337 706 371 Q694 405 463 449 Z\" fill=\"#709EFF\"/><path id=\"beam\" d=\"M485 132 L960 140 V158 L485 146 Z\" fill=\"#061936\"/><rect id=\"window-frame\" x=\"488\" y=\"30\" width=\"274\" height=\"107\" fill=\"#061936\"/><rect id=\"window-0\" x=\"495\" y=\"37\" width=\"46\" height=\"93\" fill=\"#284A9A\"/><path id=\"pane-light-0\" d=\"M495 37 h46 v9 l-46 49 Z\" fill=\"#315BBD\"/><rect id=\"window-1\" x=\"547\" y=\"37\" width=\"46\" height=\"93\" fill=\"#3255AC\"/><path id=\"pane-light-1\" d=\"M547 37 h46 v9 l-46 49 Z\" fill=\"#3B65CD\"/><rect id=\"window-2\" x=\"599\" y=\"37\" width=\"46\" height=\"93\" fill=\"#284A9A\"/><path id=\"pane-light-2\" d=\"M599 37 h46 v9 l-46 49 Z\" fill=\"#315BBD\"/><rect id=\"window-3\" x=\"651\" y=\"37\" width=\"46\" height=\"93\" fill=\"#284A9A\"/><path id=\"pane-light-3\" d=\"M651 37 h46 v9 l-46 49 Z\" fill=\"#315BBD\"/><rect id=\"window-4\" x=\"703\" y=\"37\" width=\"46\" height=\"93\" fill=\"#284A9A\"/><path id=\"pane-light-4\" d=\"M703 37 h46 v9 l-46 49 Z\" fill=\"#315BBD\"/><path id=\"shops\" d=\"M494 131 V112 H519 V105 H542 V99 H567 V104 H589 V110 H634 V94 H662 V112 H710 V131 Z\" fill=\"#142D67\"/><rect id=\"window-cross\" x=\"492\" y=\"75\" width=\"258\" height=\"6\" fill=\"#0A2151\"/><rect id=\"window-upright\" x=\"540\" y=\"34\" width=\"7\" height=\"99\" fill=\"#071939\"/><rect id=\"window-upright2\" x=\"592\" y=\"34\" width=\"7\" height=\"99\" fill=\"#071939\"/><rect id=\"window-upright3\" x=\"644\" y=\"34\" width=\"7\" height=\"99\" fill=\"#071939\"/><rect id=\"garage-light-hanger\" x=\"560\" y=\"87\" width=\"22\" height=\"4\" fill=\"#071939\"/><circle id=\"red-lamp\" cx=\"571\" cy=\"97\" r=\"10\" fill=\"#E33B35\"/><circle id=\"red-lamp-centre\" cx=\"571\" cy=\"97\" r=\"5\" fill=\"#FF9974\"/><rect id=\"light-reflection\" x=\"563\" y=\"112\" width=\"16\" height=\"3\" fill=\"#E84E4A\"/><rect id=\"pillar\" x=\"681\" y=\"2\" width=\"19\" height=\"190\" fill=\"#071B43\"/><path id=\"heavy-beam\" d=\"M455 0 H480 L656 152 H631 Z\" fill=\"#071939\"/><path id=\"pillar-reflection\" d=\"M685 187 L702 188 L731 257 L711 257 Z\" fill=\"#14389E\"/><path id=\"red-floor\" d=\"M563 207 L580 206 L577 211 L584 214 L559 214 L571 211 Z\" fill=\"#DA5C73\"/><path id=\"post-shadow\" d=\"M852 311 L893 316 L924 521 L883 528 Z\" fill=\"#071939\"/><path id=\"post\" d=\"M860 318 L887 320 L910 513 L883 515 Z\" fill=\"#C34416\"/><path id=\"post-lit\" d=\"M860 318 L870 320 L895 514 L883 516 Z\" fill=\"#FF6926\"/><path id=\"foot\" d=\"M855 511 L926 506 L944 521 L861 530 L849 522 Z\" fill=\"#071939\"/><path id=\"foot-light\" d=\"M858 510 L927 506 L942 516 L867 523 Z\" fill=\"#EF5619\"/><circle id=\"boltL\" cx=\"870\" cy=\"516\" r=\"3\" fill=\"#071939\"/><circle id=\"boltR\" cx=\"925\" cy=\"513\" r=\"3\" fill=\"#071939\"/><path id=\"far-post\" d=\"M526 249 H537 L534 318 H520 Z\" fill=\"#071939\"/><path id=\"far-post-light\" d=\"M527 250 H532 L529 312 H523 Z\" fill=\"#FF6926\"/><path id=\"far-foot\" d=\"M514 311 H542 L544 318 H509 Z\" fill=\"#071939\"/><path id=\"rail-shadow\" d=\"M431 209 Q470 203 514 218 C574 237 764 234 960 279 V366 C777 321 664 319 547 276 Q493 255 431 228 Z\" fill=\"#071939\"/><path id=\"orange-steel\" d=\"M431 212 Q471 207 514 222 C574 241 765 237 960 284 V359 C776 315 665 313 547 271 Q493 251 431 224 Z\" fill=\"#FF6926\"/><path id=\"steel-underside\" d=\"M441 220 Q489 224 521 238 Q561 257 632 267 Q755 286 960 326 V359 C776 315 665 313 547 271 Q493 251 441 224 Z\" fill=\"#B8320F\"/><path id=\"edge-reflection\" d=\"M449 216 Q487 215 516 227 C572 247 754 242 960 292 V304 C754 254 570 254 516 230 Q487 219 449 218 Z\" fill=\"#FFBC73\"/><path id=\"bare-metal\" d=\"M583 247 L610 247 L602 243 L627 245 L625 242 L638 243 L674 246 L705 249 L727 251 L759 255 L785 258 L791 263 L812 268 L803 274 L821 281 L806 285 L815 291 L802 295 L812 302 L792 305 L799 315 L779 313 L783 318 L746 311 L728 306 L719 309 L688 303 L662 298 L655 292 L614 284 L621 280 L602 271 L611 268 L596 260 L601 257 Z\" fill=\"#A1C1D6\"/><path id=\"metal-shadow\" d=\"M611 268 Q680 275 806 285 L815 291 L802 295 L812 302 L792 305 L799 315 L779 313 L783 318 L746 311 L729 306 L719 309 L688 303 L662 298 L655 292 L614 284 L621 280 L602 271 Z\" fill=\"#516C8D\"/><path id=\"metal-edge\" d=\"M614 280 L674 292 L696 290 L766 303 L787 303 L777 311 L759 309 L748 310 L712 302 L672 295 Z\" fill=\"#D8F1FA\"/><path id=\"bright-reflection\" d=\"M602 251 L647 251 L673 254 L678 251 L693 255 L747 259 L790 267 L802 272 L774 273 L769 276 L710 269 L691 269 L648 261 L624 259 Z\" fill=\"#FBFFFF\"/><path id=\"metal-shine\" d=\"M642 286 L684 246 L707 249 L663 294 Z\" fill=\"#E5F6FF\"/><path id=\"metal-shine-fine\" d=\"M674 296 L718 250 L724 251 L682 298 Z\" fill=\"#DBF6FF\"/><path id=\"metal-shine-top\" d=\"M669 260 L680 250 L700 253 L686 265 Z\" fill=\"#FFFFFF\"/><path id=\"nick\" d=\"M824 269 L844 274 L832 278 L822 275 Z\" fill=\"#C3D8EA\"/><path id=\"nick2\" d=\"M567 261 L590 264 L579 268 L566 265 Z\" fill=\"#D5E9F2\"/><path id=\"open-palm-contour\" d=\"M960 0 V96 L868 128 Q844 137 816 156 Q796 171 771 181 Q750 189 726 207 L700 224 Q687 231 675 224 Q666 215 676 203 L710 175 L625 194 Q608 196 603 187 Q600 179 610 170 L580 172 Q563 172 562 160 Q560 151 574 145 L566 143 Q554 141 554 129 Q554 117 571 114 L594 109 Q584 103 588 94 Q591 85 605 83 L711 67 Q769 55 812 62 L912 0 Z\" fill=\"#071939\"/><path id=\"open-hand\" d=\"M960 0 V88 L866 122 Q842 131 812 151 Q792 165 767 175 Q742 186 721 202 L696 219 Q686 225 680 219 Q674 213 683 206 L729 167 L628 188 Q613 191 610 184 Q607 177 622 172 L708 148 L588 166 Q572 168 569 161 Q566 153 584 149 L697 127 L578 140 Q560 140 561 129 Q561 121 578 119 L695 100 L609 111 Q596 111 594 101 Q593 93 610 90 L713 73 Q762 62 816 68 L922 0 Z\" fill=\"#FFB97C\"/><path id=\"open-shadow\" d=\"M616 186 L721 153 L754 151 L731 168 L695 202 L682 216 Q687 226 699 216 L723 200 Q754 174 772 173 Q786 166 810 153 L860 123 L846 105 Q822 109 786 125 L756 128 L713 149 L619 175 Q606 180 616 186 Z\" fill=\"#DC6031\"/><path id=\"open-highlight\" d=\"M601 99 Q603 95 624 93 L721 75 Q768 62 813 69 L857 40 L830 90 Q804 78 757 85 L714 88 Z\" fill=\"#FFD4A1\"/><path id=\"index-highlight\" d=\"M570 130 Q576 121 593 122 L688 107 L670 116 L587 130 Z\" fill=\"#FFD4A1\"/><path id=\"finger-crease\" d=\"M688 126 L715 117 L733 119 L717 123 Z\" fill=\"#AC451D\"/><path id=\"finger-crease2\" d=\"M694 101 L722 95 L735 98 L710 99 Z\" fill=\"#AC451D\"/><path id=\"glove-tight\" d=\"M793 68 L850 30 L903 102 L836 136 Q827 87 793 68 Z\" fill=\"#071939\"/><path id=\"wrist-band\" d=\"M802 67 L845 37 Q879 62 889 103 L843 127 Q837 88 802 67 Z\" fill=\"#FFF9E6\"/><path id=\"band-line\" d=\"M814 62 L823 55 Q854 77 861 117 L852 122 Q844 82 814 62 Z\" fill=\"#C13913\"/><path id=\"jacket\" d=\"M839 32 L897 0 H960 V86 L888 110 Q881 68 839 32 Z\" fill=\"#071939\"/><path id=\"jacket-light\" d=\"M851 33 L910 0 H960 V77 L894 101 Q883 60 851 33 Z\" fill=\"#1649CC\"/><path id=\"jacket-seam\" d=\"M865 27 L913 0 H942 L877 39 Z\" fill=\"#A9CEFF\"/><path id=\"jacket-fold\" d=\"M898 100 L936 59 L921 80 L960 61 V81 Z\" fill=\"#0C318C\"/><path id=\"glint-large\" d=\"M736 213 L741.92 243.71 L764.49 250 L741.92 254.81 L736 287 L730.82 255.55 L708.25 250 L730.08 244.08 Z\" fill=\"#FFFFFF\"/><path id=\"glint-small\" d=\"M772 217 L774.24 228.62 L782.78 231 L774.24 232.82 L772 245 L770.04 233.1 L761.5 231 L769.76 228.76 Z\" fill=\"#FFE698\"/><path id=\"glint-low\" d=\"M650 273 L653.2 289.6 L665.4 293 L653.2 295.6 L650 313 L647.2 296 L635 293 L646.8 289.8 Z\" fill=\"#FFFFFF\"/><path id=\"poster-face\" d=\"M0 0 H505 L437 540 H0 Z\" fill=\"#071939\"/></svg>",
+      "design": {
+        "background": "071939",
+        "ink": "FFF9EF",
+        "accent": "FFAB62"
+      },
+      "labels": [
+        {
+          "text": "6 月 21 日　/　提请表决",
+          "x": 40,
+          "y": 25,
+          "w": 418,
+          "h": 43,
+          "size": 20,
+          "color": "A9CEFF",
+          "bold": true,
+          "align": "left",
+          "fontFace": "微软雅黑"
+        },
+        {
+          "text": "整晚跟滑",
+          "x": 35,
+          "y": 78,
+          "w": 424,
+          "h": 80,
+          "size": 54,
+          "color": "FFF9EF",
+          "bold": true,
+          "align": "left",
+          "fontFace": "Noto Sans SC Black"
+        },
+        {
+          "text": "拨款 1,800 元",
+          "x": 35,
+          "y": 155,
+          "w": 438,
+          "h": 78,
+          "size": 50,
+          "color": "FFAB62",
+          "bold": true,
+          "align": "left",
+          "fontFace": "Noto Sans SC Black"
+        },
+        {
+          "text": "初穿满 73 人，按此执行。",
+          "x": 40,
+          "y": 249,
+          "w": 417,
+          "h": 42,
+          "size": 22.5,
+          "color": "FFF9EF",
+          "bold": true,
+          "align": "left",
+          "fontFace": "微软雅黑"
+        },
+        {
+          "text": "72 人及以下改自由场，拨 1,260 元。",
+          "x": 40,
+          "y": 290,
+          "w": 416,
+          "h": 39,
+          "size": 20.5,
+          "color": "FFF9EF",
+          "bold": true,
+          "align": "left",
+          "fontFace": "微软雅黑"
+        },
+        {
+          "text": "“我头一趟是抓着那块亮的，",
+          "x": 27,
+          "y": 359,
+          "w": 421,
+          "h": 44,
+          "size": 24.5,
+          "color": "FFF9EF",
+          "bold": true,
+          "align": "left",
+          "fontFace": "Noto Serif SC"
+        },
+        {
+          "text": "后来我拿它当终点。”",
+          "x": 40,
+          "y": 402,
+          "w": 396,
+          "h": 44,
+          "size": 24.5,
+          "color": "FFF9EF",
+          "bold": true,
+          "align": "left",
+          "fontFace": "Noto Serif SC"
+        },
+        {
+          "text": "小满　见阿岑《旧印厂现场手记》6 月 14 日",
+          "x": 40,
+          "y": 453,
+          "w": 388,
+          "h": 34,
+          "size": 15.5,
+          "color": "A9CEFF",
+          "bold": false,
+          "align": "left",
+          "fontFace": "微软雅黑"
+        },
+        {
+          "text": "拨款据《夜场报价及拨款约定》6 月 17 日",
+          "x": 40,
+          "y": 489,
+          "w": 393,
+          "h": 32,
+          "size": 15.2,
+          "color": "A9CEFF",
+          "bold": false,
+          "align": "left",
+          "fontFace": "微软雅黑"
+        }
+      ],
+      "notes": "我提议，六月二十一日按现在这份名单，整晚办跟滑场，基金全额拨款一千八百元。候补补齐一百二十人以后，初穿满七十三人就照此执行。降到七十二人或更少，就改办整晚自由场，全额拨一千二百六十元。那天换鞋的时候，小满跟我说：“我头一趟是抓着那块亮的，后来我拿它当终点。”她没留下自己的成绩。我希望下周，能有更多人也把那块亮的当成终点。同意这个方案的，请举手。"
+    }
+  ]
+}

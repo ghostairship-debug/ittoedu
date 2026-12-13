@@ -2230,6 +2230,47 @@
             ],
             "type": "object"
           },
+          "frameLink": {
+            "additionalProperties": false,
+            "properties": {
+              "align": {
+                "enum": [
+                  "start",
+                  "center",
+                  "end",
+                  "stretch"
+                ],
+                "type": "string"
+              },
+              "anchorId": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "gap": {
+                "type": "number"
+              },
+              "padding": {
+                "minimum": 0,
+                "type": "number"
+              },
+              "relation": {
+                "enum": [
+                  "behind",
+                  "front",
+                  "below",
+                  "above",
+                  "left",
+                  "right"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "anchorId",
+              "relation"
+            ],
+            "type": "object"
+          },
           "id": {
             "minLength": 1,
             "type": "string"

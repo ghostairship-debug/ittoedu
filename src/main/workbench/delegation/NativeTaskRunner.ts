@@ -132,7 +132,7 @@ function isolatedRequirementsBrief(value: ReturnType<typeof nativeTaskRequiremen
 }
 
 /** Project only a complete host-owned target group; all frozen source files remain intact. */
-function isolatedTargetSourceBrief(request: NativeTaskRequest) {
+function targetSourceBrief(request: NativeTaskRequest) {
   const object = (value: unknown): Record<string, unknown> | undefined =>
     value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined
   const prefix = 'task-target:' + request.runId
@@ -320,8 +320,9 @@ export class NativeTaskRunner {
       : isolated ? { capabilityProfile: isolated.capabilityProfile!, skills: isolated.skills! }
       : { ...(request.intent.capabilityProfile === undefined ? {} : { capabilityProfile: request.intent.capabilityProfile }),
         ...(request.intent.skills === undefined ? {} : { skills: structuredClone(request.intent.skills) }) }
-    // The model needs one local file path; the frozen-source owner keeps its name and provenance.
-    const targetBrief = isolated ? isolatedTargetSourceBrief(request) : undefined
+    // Formal page jobs also own their complete target manifests. A direct
+    // delegation keeps the parent's requirements and the same file.read paths.
+    const targetBrief = isolated || request.nativeTargets ? targetSourceBrief(request) : undefined
     const manuscripts = creationManuscripts(capabilities, request.sources)
     const workflow = isolated?.advisory?.workflow
     const inlineRequirements = (request.intent.delivery === 'files' || isolated?.textProduct)

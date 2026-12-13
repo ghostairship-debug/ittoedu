@@ -1,0 +1,202 @@
+{
+  "classification": "强作者辅助修订示范，不计 Luna 独立通过",
+  "create": {
+    "method": "AgentFileService.executeOffice",
+    "status": "saved",
+    "saved": true,
+    "name": "红松岭带队卡.docx",
+    "diagnostics": [],
+    "readBackTables": [
+      [
+        [
+          "石屏",
+          "←─ 450 米 ─→",
+          "松亭",
+          "←─ 200 米 ─→",
+          "小瀑布"
+        ],
+        [
+          "↑\n400 米\n↓",
+          "",
+          "↑\n300 米\n↓",
+          "",
+          ""
+        ],
+        [
+          "入口",
+          "←─ 450 米 ─→",
+          "鹿坡",
+          "",
+          ""
+        ]
+      ],
+      [
+        [
+          "选线",
+          "行走顺序",
+          "全程",
+          "看瀑布",
+          "2 公里上限"
+        ],
+        [
+          "☐ 甲",
+          "入口→石屏→松亭→小瀑布→松亭→鹿坡→入口",
+          "2000 米",
+          "能",
+          "正好"
+        ],
+        [
+          "☐ 乙",
+          "入口→鹿坡→松亭→石屏→入口",
+          "1600 米",
+          "不能",
+          "余 400 米"
+        ],
+        [
+          "☐ 丙",
+          "入口→石屏→松亭→小瀑布→松亭→石屏→入口",
+          "2100 米",
+          "能",
+          "超 100 米"
+        ]
+      ],
+      [
+        [
+          "出发实点　　　　 人",
+          "返回实点　　　　 人",
+          "领队签名"
+        ]
+      ],
+      [
+        [
+          ""
+        ],
+        [
+          ""
+        ],
+        [
+          ""
+        ]
+      ]
+    ],
+    "computedRoutes": [
+      {
+        "route": "甲",
+        "walk": "入口→石屏→松亭→小瀑布→松亭→鹿坡→入口",
+        "segments": [
+          400,
+          450,
+          200,
+          200,
+          300,
+          450
+        ],
+        "full": 2000,
+        "falls": true,
+        "withinLimit": true,
+        "qualified": true
+      },
+      {
+        "route": "乙",
+        "walk": "入口→鹿坡→松亭→石屏→入口",
+        "segments": [
+          450,
+          300,
+          450,
+          400
+        ],
+        "full": 1600,
+        "falls": false,
+        "withinLimit": true,
+        "qualified": false
+      },
+      {
+        "route": "丙",
+        "walk": "入口→石屏→松亭→小瀑布→松亭→石屏→入口",
+        "segments": [
+          400,
+          450,
+          200,
+          200,
+          450,
+          400
+        ],
+        "full": 2100,
+        "falls": true,
+        "withinLimit": false,
+        "qualified": false
+      }
+    ]
+  },
+  "word": {
+    "renderer": "Microsoft Word 16.0",
+    "source": "红松岭带队卡.docx",
+    "readOnlyProof": true,
+    "nativeTables": 4,
+    "images": 0,
+    "shapes": 0,
+    "pageCount": 1,
+    "pageMm": [
+      210,
+      297
+    ],
+    "printedText": "红松岭带队卡 \n周六看小瀑布，选甲线 全程 2000 米，正好达到 2 公里上限。 \n步道图 各段均可双向通行。图示不按比例。 \n石屏 \n←─ 450 米 ─→ \n松亭 \n←─ 200 米 ─→ \n小瀑布 \n↑ \n400 米 \n↓ \n \n↑ \n300 米 \n↓ \n \n \n入口 \n←─ 450 米 ─→ \n鹿坡 \n \n \n \n小瀑布是岔路尽头。原路回松亭，往返共 400 米。甲线再经鹿坡回入口。 \n路线确认 在所选路线前打勾。三条路线都从入口出发，回到入口结束。 \n选线 \n行走顺序 \n全程 \n看瀑布 \n2 公里上限 \n☐ 甲 \n入口→石屏→松亭→小瀑布→松亭→鹿坡→入口 \n2000 米 \n能 \n正好 \n☐ 乙 \n入口→鹿坡→松亭→石屏→入口 \n1600 米 \n不能 \n余 400 米 \n☐ 丙 \n入口→石屏→松亭→小瀑布→松亭→石屏→入口 \n2100 米 \n能 \n超 100 米 \n \n带队记录 出发和返回时，各清点一次人数。 \n出发实点     人 \n返回实点     人 \n领队签名 \n \n沿路情况 \n \n",
+    "horizontalRulesMm": [
+      {
+        "y": 240.9,
+        "width": 180.1
+      },
+      {
+        "y": 255.1,
+        "width": 180.1
+      },
+      {
+        "y": 269.2,
+        "width": 180.1
+      }
+    ],
+    "nativeWordEdit": {
+      "file": "word-check.docx",
+      "cellNumbering": "1-based",
+      "changes": [
+        {
+          "table": 1,
+          "row": 1,
+          "column": 5,
+          "before": "小瀑布",
+          "after": "小瀑布*"
+        },
+        {
+          "table": 4,
+          "row": 1,
+          "column": 1,
+          "before": "",
+          "after": "* 在小瀑布原路折返。"
+        }
+      ],
+      "savedAndReopened": true,
+      "unrelatedTextUnchanged": true
+    }
+  },
+  "workbenchEdit": {
+    "request": {
+      "path": "interop.docx",
+      "content": {
+        "format": "docx",
+        "edits": [
+          {
+            "type": "paragraph",
+            "index": 0,
+            "text": "红松岭周六带队卡"
+          }
+        ]
+      }
+    },
+    "status": "saved",
+    "saved": true,
+    "readBackTitle": "红松岭周六带队卡",
+    "mapNode": "小瀑布*",
+    "fieldNote": "* 在小瀑布原路折返。",
+    "otherParagraphsAndAllTablesPreserved": true
+  }
+}

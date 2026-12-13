@@ -1,0 +1,29 @@
+{
+  "completed": [
+    "amber",
+    "jade",
+    "coral",
+    "umber"
+  ],
+  "first_input_tokens": 640235,
+  "first_cached_input_tokens": 592384,
+  "first_output_tokens": 26121,
+  "first_reasoning_output_tokens": 7873,
+  "first_total_tokens": 666356,
+  "first_uncached_input_tokens": 47851,
+  "first_uncached_input_plus_output_tokens": 73972,
+  "first_build_input_tokens": 773829,
+  "first_build_cached_input_tokens": 720640,
+  "first_build_output_tokens": 42298,
+  "first_build_reasoning_output_tokens": 9466,
+  "first_build_total_tokens": 816127,
+  "first_build_uncached_input_tokens": 53189,
+  "first_build_uncached_input_plus_output_tokens": 95487,
+  "input_tokens": 2428975,
+  "cached_input_tokens": 2294016,
+  "output_tokens": 60138,
+  "reasoning_output_tokens": 16702,
+  "total_tokens": 2489113,
+  "uncached_input_tokens": 134959,
+  "uncached_input_plus_output_tokens": 195097
+}

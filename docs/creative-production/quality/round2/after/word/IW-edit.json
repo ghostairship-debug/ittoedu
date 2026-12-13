@@ -1,0 +1,111 @@
+{
+  "request": {
+    "format": "docx",
+    "operation": "edit",
+    "edits": [
+      {
+        "type": "paragraph",
+        "index": 5,
+        "text": "                400米          200米（岔路）                450米（手改）"
+      }
+    ]
+  },
+  "reread": [
+    {
+      "index": 3,
+      "text": "                 石屏 ──450米── 松亭 ──300米── 鹿坡",
+      "style": {
+        "spaceAfter": 0,
+        "fontSize": 10
+      },
+      "editable": true,
+      "structureEditable": true,
+      "paginationSafe": true,
+      "runs": [
+        {
+          "text": "                 石屏 ──450米── 松亭 ──300米── 鹿坡",
+          "style": {
+            "fontSize": 10
+          }
+        }
+      ]
+    },
+    {
+      "index": 4,
+      "text": "                   │                 │                         │",
+      "style": {
+        "spaceAfter": 0,
+        "fontSize": 10
+      },
+      "editable": true,
+      "structureEditable": true,
+      "paginationSafe": true,
+      "runs": [
+        {
+          "text": "                   │                 │                         │",
+          "style": {
+            "fontSize": 10
+          }
+        }
+      ]
+    },
+    {
+      "index": 5,
+      "text": "                400米          200米（岔路）                450米（手改）",
+      "style": {
+        "spaceAfter": 0,
+        "fontSize": 10
+      },
+      "editable": true,
+      "structureEditable": true,
+      "paginationSafe": true,
+      "runs": [
+        {
+          "text": "                400米          200米（岔路）                450米（手改）",
+          "style": {
+            "fontSize": 10
+          }
+        }
+      ]
+    },
+    {
+      "index": 6,
+      "text": "                   │                 │                         │",
+      "style": {
+        "spaceAfter": 0,
+        "fontSize": 10
+      },
+      "editable": true,
+      "structureEditable": true,
+      "paginationSafe": true,
+      "runs": [
+        {
+          "text": "                   │                 │                         │",
+          "style": {
+            "fontSize": 10
+          }
+        }
+      ]
+    },
+    {
+      "index": 7,
+      "text": "                 入口              小瀑布（尽头）             入口",
+      "style": {
+        "spaceAfter": 4,
+        "fontSize": 10
+      },
+      "editable": true,
+      "structureEditable": true,
+      "paginationSafe": true,
+      "runs": [
+        {
+          "text": "                 入口              小瀑布（尽头）             入口",
+          "style": {
+            "fontSize": 10
+          }
+        }
+      ]
+    }
+  ],
+  "tablesUnchanged": true
+}

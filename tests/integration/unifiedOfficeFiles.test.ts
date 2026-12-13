@@ -49,6 +49,46 @@ async function pptxFixture() {
 }
 
 describe('native Office content operations', () => {
+  it('keeps line breaks in a printable table and exposes separate paragraph targets', async () => {
+    const created = await applyOfficeContent(undefined, { format: 'docx', operation: 'create',
+      blocks: [{ type: 'table', rows: [['一\r\n\n二', '保留']] }] })
+    const view = inspectOfficeContent(created.bytes, 'docx')
+    if (view.format !== 'docx') throw new Error('wrong format')
+    expect(view.paragraphs.slice(0, 4).map(p => p.text)).toEqual(['一', '', '二', '保留'])
+    const edited = await applyOfficeContent(created.bytes, { format: 'docx', operation: 'edit',
+      edits: [{ type: 'paragraph', index: 2, text: '改' }] })
+    const next = inspectOfficeContent(edited.bytes, 'docx')
+    expect(next.format === 'docx' && next.tables[0][0]).toEqual(['一\n\n改', '保留'])
+  })
+
+  it('reads speaker notes separately and keeps new PowerPoint chart data editable', async () => {
+    const created = await applyOfficeContent(undefined, { format: 'pptx', operation: 'create', slides: [
+      { title: '比较', notes: '停在这里，先猜。', body: ['分钟'], chart: {
+        type: 'column', categories: ['早', '晚'], series: [{ name: '甲', values: [0, -7] }, { name: '乙', values: [2, 5] }],
+      } },
+    ] })
+    const read = (bytes: Uint8Array) => {
+      const view = inspectOfficeContent(bytes, 'pptx')
+      if (view.format !== 'pptx') throw new Error('wrong format')
+      return view.slides[0]
+    }
+    const slide = read(created.bytes)
+    const shape = slide.shapes.find(object => object.chart)!, chart = shape.chart!
+    const embedded = inspectOfficeContent(new OfficePackage(created.bytes).parts[chart.embeddedWorkbook!], 'xlsx')
+    expect(embedded.format === 'xlsx' && embedded.sheets[0].cells.find(cell => cell.cell === 'B2')?.value).toBe(0)
+    expect(slide.notes).toBe('停在这里，先猜。')
+    expect(slide.shapes.map(item => item.text).join('')).not.toContain('先猜')
+    const edit = await applyOfficeContent(created.bytes, { format: 'pptx', operation: 'edit', edits: [{
+      type: 'chartValue', slide: 0, shapeId: shape.shapeId, part: slide.part, partVersion: slide.partVersion,
+      chartPart: chart.part, chartVersion: chart.partVersion, series: 1, point: 1, value: 42,
+    }] })
+    const changed = read(edit.bytes)
+    expect(changed.notes).toBe(slide.notes)
+    expect(changed.shapes.find(item => item.chart)?.chart?.series[1].values[1].value).toBe(42)
+    const book = inspectOfficeContent(new OfficePackage(edit.bytes).parts[chart.embeddedWorkbook!], 'xlsx')
+    expect(book.format === 'xlsx' && book.sheets[0].cells.some(cell => cell.value === 42)).toBe(true)
+  })
+
   it('creates and edits DOCX paragraphs/tables while retaining run styles and unrelated media', async () => {
     const { created, edited } = await docxFixture()
     const inspection = inspectOfficeContent(edited.bytes, 'docx')

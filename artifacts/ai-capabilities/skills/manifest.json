@@ -30,7 +30,7 @@
         "skills/orchestrate-courseware/references/web-composition-examples.md",
         "skills/orchestrate-courseware/scripts/assemble-html.mjs"
       ],
-      "version": "59429e4895b35cdeac404522208ba61448c781830131a241e29f2f2652b17035"
+      "version": "1734db52f605a1120ec37f4c73fec15c481fe917d8e716e923a47f5c9f6173ad"
     },
     {
       "description": "将已有第三方或外来 HTML 保真导入可编辑课件；适用于 HTML 转课件，不承担新课创作与已有工程续改。",
@@ -55,14 +55,19 @@
       "name": "edit-content",
       "path": "skills/edit-content/SKILL.md",
       "references": [],
-      "version": "124e1af2ae1b822b6cf3be8c142ee9e2e273befecc8919c1b49a799428686b1c"
+      "version": "97dfb5ec5fa740a6c930c3dc0db25f3fc3870cf0b0ec0fa67b67cb7d6b0c992d"
     },
     {
-      "description": "新建或局部修改 Word、Excel、PowerPoint 原格式文件；适用于 DOCX 报告与表格、XLSX 数据与公式、PPTX 幻灯片文字，不用于课件导入或软件代码开发。",
+      "description": "新建、看稿和局部修改可编辑的 Word、Excel、PowerPoint 原格式文件，含 DOCX 文稿与印件、XLSX 公式试算、PPTX 图表与讲稿。",
       "name": "office-content",
       "path": "skills/office-content/SKILL.md",
-      "references": [],
-      "version": "305965e4a65f660fc15f370af74d6073abf969d1abdf0734e8b1d9840a608774"
+      "references": [
+        "skills/office-content/references/docx.md",
+        "skills/office-content/references/pptx.md",
+        "skills/office-content/references/source-review.md",
+        "skills/office-content/references/xlsx.md"
+      ],
+      "version": "090ca5b25b3d46cf766710460e22420c209848465f724368ab23ece2d9b008bd"
     },
     {
       "description": "多来源研究并创作有可追溯引用的报告，支持材料阅读、网页核实和已有报告续写。",
@@ -91,7 +96,7 @@
         "skills/workbench-usage/references/selection-and-editing.md",
         "skills/workbench-usage/references/sources-and-continuation.md"
       ],
-      "version": "6aace020d823a693453b437cd615da5c7cb1a81b2e464e49f6c8c1fbb44a5343"
+      "version": "4a04fbe5163e9ccdc3cf698d2b5ff3b7e32566e86499c77bf83c584af126eb54"
     }
   ]
 }

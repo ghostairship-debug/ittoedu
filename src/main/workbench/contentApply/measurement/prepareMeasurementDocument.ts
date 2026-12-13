@@ -1,17 +1,19 @@
 import { parse, serialize, serializeOuter, type DefaultTreeAdapterTypes } from 'parse5'
 import { htmlDocumentKind } from '../../../../shared/html/documentKind'
 import { measuredFragmentDocumentCss } from '../../../../components/web/measuredFragmentBox'
+import { expandMeasurementRepeats } from './expandMeasurementRepeats'
 
 type HtmlElement = DefaultTreeAdapterTypes.Element
 type HtmlNode = DefaultTreeAdapterTypes.ChildNode
 const isElement = (node: HtmlNode): node is HtmlElement => 'tagName' in node
 const attribute = (element: HtmlElement, name: string) => element.attrs.find(item => item.name === name)?.value
 
-export interface PreparedMeasurementDocument {
+export interface PreparedMeasurementDocument extends ReturnType<typeof expandMeasurementRepeats> {
   html: string
   documentKind: 'document' | 'fragment'
   documentProgramReason?: string
   originalElements: Map<string, { attributes: Record<string, string>; sourceHtml: string }>
+  nativeElements: { node: HtmlElement; sourcePath: number[] }[]
 }
 
 /** Keep local images out of CSS token streams. Chromium drops an entire
@@ -33,7 +35,7 @@ export function measurementImageSources(resources: Readonly<Record<string, strin
 
 /** A local semantic scope keeps author CSS/ancestor selectors; only outer placement moves to its frame. */
 export function retainedMeasurementScopeHtml(input: { html: string; themeCss?: string }, sourcePath: readonly number[],
-  options: { programOrigin?: { x: number; y: number; viewport: { width: number; height: number } }; measuredBlockFontSize?: string; singleLabel?: boolean } = {}): string {
+  options: { programOrigin?: { x: number; y: number; viewport: { width: number; height: number } }; measuredBlock?: boolean; measuredBlockFontSize?: string; singleLabel?: boolean } = {}): string {
   if (!sourcePath.length) return input.html
   const document = parse(input.html, { sourceCodeLocationInfo: true })
   const documentKind = htmlDocumentKind(document)
@@ -84,11 +86,20 @@ body[data-guoling-program-viewport]{position:relative!important;left:${-x}px!imp
     current = parent
   }
   if (input.themeCss) appendStyle(input.themeCss, true)
-  // A detached static slide label loses flex/grid blockification and sees a
-  // smaller viewport. Keep its measured type while preserving its inner CSS.
-  if (options.measuredBlockFontSize && /^\d+(?:\.\d+)?px$/.test(options.measuredBlockFontSize)) {
-    const type = `display:block!important;font-size:${options.measuredBlockFontSize}!important`
-    if (options.singleLabel) {
+  // Flattening ancestors removes flex/grid blockification even on an empty
+  // painted item. Only labels need the font measured in the slide viewport.
+  const page = body.childNodes[sourcePath[0]!]
+  // Grid/flex labels keep their inner centering. A detached fitted cell must
+  // not recalculate its viewport-relative type against the cell's own width.
+  const fittedLabel = page && isElement(page) && attribute(page, 'data-guoling-fit') === 'page'
+    && options.measuredBlockFontSize && !scope.childNodes.some(isElement)
+  if (options.measuredBlock || options.singleLabel || fittedLabel) {
+    const type = [
+      options.measuredBlock || options.singleLabel ? 'display:block!important' : '',
+      options.measuredBlockFontSize && /^\d+(?:\.\d+)?px$/.test(options.measuredBlockFontSize)
+        ? `font-size:${options.measuredBlockFontSize}!important` : '',
+    ].filter(Boolean).join(';')
+    if (options.singleLabel || fittedLabel) {
       // Its frame already includes the author's margin and baseline offset.
       // Local overrides must also win over more specific !important selectors.
       const style = scope.attrs.find(item => item.name === 'style')
@@ -112,9 +123,12 @@ body[data-guoling-program-viewport]{position:relative!important;left:${-x}px!imp
 /** Resource preparation remains the existing resource owner's job; only supplied URL bindings are used. */
 export function prepareMeasurementDocument(input: { html: string; themeCss?: string; courseThemeCss?: string; resourceUrls?: Readonly<Record<string, string>> },
   bundledFontStylesheet?: string): PreparedMeasurementDocument {
-  const document = parse(input.html, { sourceCodeLocationInfo: true })
+  let document = parse(input.html, { sourceCodeLocationInfo: true })
   const documentKind = htmlDocumentKind(document)
+  const { sourceHtml, diagnostics } = expandMeasurementRepeats(input.html, document)
+  if (sourceHtml !== input.html) document = parse(sourceHtml, { sourceCodeLocationInfo: true })
   const originalElements = new Map<string, { attributes: Record<string, string>; sourceHtml: string }>()
+  const nativeElements: PreparedMeasurementDocument['nativeElements'] = []
   let body: HtmlElement | undefined, head: HtmlElement | undefined, documentProgramReason: string | undefined
   const resource = (text: string) => text.replace(/cw-resource:([a-zA-Z0-9_.-]+)/g, (reference, key: string) => input.resourceUrls?.[reference] ?? input.resourceUrls?.[key] ?? reference)
   const scan = (node: HtmlNode, path?: number[]): void => {
@@ -123,8 +137,10 @@ export function prepareMeasurementDocument(input: { html: string; themeCss?: str
     if (node.tagName === 'head') head = node
     if (path) {
       const location = node.sourceCodeLocation
+      if (node.tagName === 'guoling-native' && node.namespaceURI === 'http://www.w3.org/1999/xhtml')
+        nativeElements.push({ node, sourcePath: path })
       originalElements.set(path.join('/'), { attributes: Object.fromEntries(node.attrs.map(item => [item.prefix ? `${item.prefix}:${item.name}` : item.name, item.value])),
-        sourceHtml: location ? input.html.slice(location.startOffset, location.endOffset) : serializeOuter(node) })
+        sourceHtml: location ? sourceHtml.slice(location.startOffset, location.endOffset) : serializeOuter(node) })
     }
     if (node.tagName === 'template') return
     if (node.attrs.some(item => /^on[a-z]/i.test(item.name)
@@ -152,5 +168,6 @@ export function prepareMeasurementDocument(input: { html: string; themeCss?: str
   // A fragment is inserted into the standard editor/player document. Its
   // synthetic measurement wrapper must use that same inline formatting mode.
   // Explicit author documents retain their own doctype (including quirks mode).
-  return { html: (documentKind === 'fragment' ? '<!doctype html>' : '') + serialize(document), documentKind, documentProgramReason, originalElements }
+  return { html: (documentKind === 'fragment' ? '<!doctype html>' : '') + serialize(document), documentKind, documentProgramReason,
+    sourceHtml, diagnostics, originalElements, nativeElements }
 }

@@ -1,0 +1,20 @@
+{
+  "priorPids": [
+    38436,
+    77868
+  ],
+  "version": "16.0",
+  "owner": 51556,
+  "JW": {
+    "position": 410,
+    "insert": "手填示例",
+    "onlyRequestedTextChanged": true,
+    "reopened": true,
+    "tableCount": 4
+  },
+  "afterPids": [
+    38436,
+    77868
+  ],
+  "settled": true
+}

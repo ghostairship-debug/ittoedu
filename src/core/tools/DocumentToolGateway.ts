@@ -29,7 +29,8 @@ import { documentDigest } from '../documents/documentDigest'
 import { batchInputSchema, batchInputSchemaFor, canonicalToolRegistration, describeToolFamily, describeTools, familyOfTool, gatewayToolRegistration, mutationCallSchema, mutationNamesIn, selectRunToolNames, toolCatalog, toolEffectTargets, toolFamilies, toolRegistration, visibleRunToolNames, type BatchMutationCall, type InitialToolProfile, type RunToolScope, type ToolFamily } from './ToolCatalog'
 import { viewObserveInputSchema, observationEntryState, observationViewportSchema, observationSnapshotMatches } from '../../shared/workbench/viewObservation'
 import { childTargets, containsTarget, courseAuthorFieldReadPaths, replaceCourseAuthorField, courseInstanceContext, courseInstanceScopeId, instanceWithinScope, courseInstanceTextTarget, mapMarkdownRange, readTarget, readSemanticTarget, targetFootprint, replaceCourseInstanceText, readCourseInstanceText, sliceCourseInstanceText, isCourseInstanceRange, readEditableTargetContent, editableReplacementFormat, recoverEditableTargetAfterReplacement, prepareHtmlAuthorFieldEdit, mapHtmlAuthorFieldTarget, planTextSelectionReplacement, mapExternalCourseTextTarget } from './ToolTargets'
-import { courseInstancePropertyEdits, courseInstanceConversionEdits, courseInstanceDataAppearancePlan, readCourseInstanceAppearance } from './courseInstanceEdits'
+import { composeAdditions } from './ComponentComposeTool'
+import { courseInstancePropertyEdits, courseInstanceConversionEdits, courseInstanceDataAppearancePlan, courseFrameAdvisory, readCourseInstanceAppearance } from './courseInstanceEdits'
 import { formatCourseInstanceText } from './ToolTargets'
 import { formatMarkdownSource } from './textFormatting'
 import { courseSettingsEdits, surfaceSettingsEdits } from '../course/courseSemanticEdits'
@@ -54,7 +55,7 @@ import { interactionRules, remapComponentInteractionData, componentClickInteract
 import { coursePresentationEdits } from './coursePresentationEdits'
 import { isSpatialGraphScopedEdit, spatialGraphItem, spatialGraphDependencyPaths } from '../course/courseSpatialEdits'
 import { courseTextAdvisories } from './courseTextAdvisories'
-import { applyComponentOperation, captureComponentOperation, componentValueAt, presentationComponentEdits, componentFieldIdentityPaths } from '../drivers/courseV10Operations'
+import { applyComponentOperation, captureComponentOperation, changedPresentationFrameFollowers, componentValueAt, presentationComponentEdits, componentFieldIdentityPaths } from '../drivers/courseV10Operations'
 import { equalComponentValue } from '../../shared/componentValue'
 import { imageDataSchema } from '../../components/image/data'
 import type { ComponentEdit, ComponentExpectation, ComponentOperationBatch } from '../../shared/contracts/component-platform/operations'
@@ -736,7 +737,8 @@ export class DocumentToolGateway implements ToolGateway {
           // The production entry uses these project operations. Other content
           // schemas stay with their registered tools until an author needs them.
           for (const name of ['project.list', 'project.read', 'project.apply']) run.loadedNames.add(name)
-        } else if (parsed.data.skill !== 'orchestrate-courseware' && skillCapabilityProfile(parsed.data.skill) === 'glx')
+        } else if (parsed.data.skill !== 'orchestrate-courseware' && skillCapabilityProfile(parsed.data.skill) === 'glx'
+          && !(parsed.data.skill === 'edit-content' && (run.initialToolProfile === 'text' || run.initialToolProfile === 'content-edit')))
           run.loadedFamilies.add('content')
       }
       if (production || parsed.data.skill === 'edit-content') {
@@ -837,7 +839,8 @@ export class DocumentToolGateway implements ToolGateway {
     return {
       definitions: describeTools(names, { batchMutationNames }).map(tool => tool.name === 'skills.read'
         ? { ...tool, description: skillReadTool(skillCatalog).description }
-        : projectTaskToolDefinition(tool, taskCapabilities.capabilityProfile, run.loadedNames.has(tool.name))), names: new Set(names), allowed: new Set(allowed),
+        : projectTaskToolDefinition(tool, taskCapabilities.capabilityProfile, run.loadedNames.has(tool.name)
+          || !!familyOfTool(tool.name) && run.loadedFamilies.has(familyOfTool(tool.name)!), profile)), names: new Set(names), allowed: new Set(allowed),
       availableFamilies: toolFamilies.map(family => ({ family, description: describeToolFamily(family, allowed, scopes) + this.toolFamilyConfiguration(runId, family),
         count: allowed.filter(name => familyOfTool(name) === family).length })).filter(item => item.count > 0),
       ...(names.includes('batch') ? { batchSchema: batchInputSchemaFor(batchMutationNames) } : {}),
@@ -3583,11 +3586,23 @@ export class DocumentToolGateway implements ToolGateway {
     const componentReadPaths = new Map<string, string[]>()
     const componentSplices: ComponentTextSplice[] = []
     const advisories: ToolAdvisory[] = []
+    const noteExample = (index: number, item: { kind: string } & Parameters<typeof professionalAuthoringExample>[1]) => {
+      const example = professionalAuthoringExample(item.kind, item)
+      if (example) advisories.push({ step: index + 1, code: 'authoring-preserved', inputField: example === 'chart' ? 'chart' : 'text',
+        message: `当前插入的是作者${example === 'chart' ? '示例图表（示例数值）' : '示例公式'}，未提供本任务业务内容；这不是已完成的业务结果。可沿本次 ACK 更新真实${example === 'chart' ? '图表数据' : '公式正文'}，无需重新插入。` })
+    }
+    const frameFeedback = new Map<number, string[]>()
     let templateRows: Extract<ToolResult, { kind: 'document-operation' }>['templateRows']
     for (let i = 0; i < mutations.length; i += 1) {
       const mutation = mutations[i]
       try {
       let target = targets[i]
+      if (target.kind === 'course-instance' && mutation.name === 'object.compose') {
+        // Selection supplies the anchor, never a broader grant. Use the ordinary document operation below.
+        const whole: ToolTarget = {kind:'course-instance', surfaceId:target.surfaceId, instanceId:target.instanceId, stateId:target.stateId}
+        if (!this.canWrite(run, snapshot, whole)) throw new ToolError('not-authorized','此操作需要已授权的完整参考对象')
+        target = whole
+      }
       if (target.kind === 'course-instance' && target.authorField && mutation.name !== 'text.replace')
         throw new ToolError('invalid-target', '内部作者字段只授权该字段内容；整对象修改请重新选择整个对象')
       if (sourceField(target) && isSourceDocumentModel(model) && isSourceDocumentModel(snapshot.model)) target = mapAcknowledgedSourceTarget(target, sourceSplices, snapshot.model.source, model.source)
@@ -3754,11 +3769,7 @@ export class DocumentToolGateway implements ToolGateway {
           }
           advisories.push(...(prepared.diagnostics ?? []).map(value => ({ step: i + 1,
             code: value.code === 'insertion-overlap' ? 'insertion-overlap' as const : 'authoring-preserved' as const, message: value.message })))
-          if (mutation.name === 'object.insert') {
-            const example = professionalAuthoringExample(mutation.input.kind, mutation.input)
-            if (example) advisories.push({ step: i + 1, code: 'authoring-preserved', inputField: example === 'chart' ? 'chart' : 'text',
-              message: `当前插入的是作者${example === 'chart' ? '示例图表（示例数值）' : '示例公式'}，未提供本任务业务内容；这不是已完成的业务结果。可沿本次 ACK 更新真实${example === 'chart' ? '图表数据' : '公式正文'}，无需重新插入。` })
-          }
+          if (mutation.name === 'object.insert') noteExample(i, mutation.input)
           // A presentation adapter resolves each stage against the preceding
           // working model; the final Session command is still one atomic batch.
           for (const stage of prepared.stages ?? [prepared.edits]) {
@@ -4115,9 +4126,43 @@ export class DocumentToolGateway implements ToolGateway {
                   ...(parentId !== undefined ? { parentId } : {}), index: input.index }), ...(input.layout ? flowBodyLayoutEdits(project, instanceId, input.layout) : [])]
             }
           }
+        } else if (mutation.name === 'object.compose') {
+          const { appearance, style, add } = mutation.input
+          const properties = courseInstancePropertyEdits(model, target, { appearance, style })
+          edits = properties.edits
+          if (properties.ignoredGeometry.length) frameFeedback.set(i, properties.ignoredGeometry)
+          if (add?.length) {
+            const project = courseInstanceContext(model, target).project
+            const plan = composeAdditions(project, target, add)
+            // Reuse the inspector's CSS / frame policy for new siblings, in the same transaction.
+            for (const [index, item] of add.entries()) {
+              if (!item.style) continue
+              const patch = courseInstancePropertyEdits({ ...model, project: plan.working },
+                { kind: 'course-instance', surfaceId: target.surfaceId, instanceId: plan.ids[index] }, { style: item.style })
+              plan.edits.push(...patch.edits)
+              if (patch.ignoredGeometry.length) advisories.push({ step: i + 1, code: 'frame-geometry', inputField: `add[${index}].style`,
+                message: `第 ${index + 1} 项的 ${patch.ignoredGeometry.join('、')} 由相对位置和外框决定，已保留其余样式。` })
+            }
+            const additions = captureWorkingOperation(project, plan.edits)
+            // The ordinary presentation mapper confines each inserted root to this state.
+            // A click program, however, belongs to the surface.
+            const { surfaceId, stateId } = target
+            const local = stateId && !add.some(item => item.reveal)
+            assertComponentCommandWritable(project, additions, t => this.canWrite(run, snapshot,
+              local && (t.kind === 'course-surface' || t.kind === 'course-instance') && t.surfaceId === surfaceId
+                ? { ...t, stateId } : t))
+            for (const item of add) noteExample(i, item)
+            edits.push(...plan.edits)
+            createdProducts.set(i, plan.ids)
+            for (const message of plan.warnings) advisories.push({step:i+1, code:'insertion-overlap', message})
+            readPaths.push(['instances', target.instanceId, 'frame'])
+          }
         } else if (mutation.name === 'object.update') {
           const properties = await this.resolvedObjectProperties(runId, model, snapshot.documentId, mutation.input.properties)
-          edits = courseInstancePropertyEdits(model, target, properties)
+          const update = courseInstancePropertyEdits(model, target, properties)
+          edits = update.edits
+          if (update.ignoredGeometry.length || properties.frame?.width !== undefined || properties.frame?.height !== undefined)
+            frameFeedback.set(i, update.ignoredGeometry)
           const implementation = mutation.input.properties.implementation
           if (implementation === null || implementation?.kind === 'builtin')
             edits.push({ type: 'implementation.set', instanceId: target.instanceId, implementation })
@@ -4156,6 +4201,12 @@ export class DocumentToolGateway implements ToolGateway {
         const mapped = mapPresentation ? mapWorkingPresentation(model.project, target.surfaceId, target.stateId ?? null, edits) : edits
         for (const expected of captureWorkingOperation(model.project, edits, readPaths).expected) componentReadPaths.set(JSON.stringify(expected.path), expected.path)
         const command = captureWorkingOperation(model.project, mapped, readPaths)
+        if (target.stateId) for (const edit of command.edits) {
+          for (const instanceId of changedPresentationFrameFollowers(model.project, edit)) {
+            if (!this.canWrite(run, snapshot, { kind: 'course-instance', surfaceId: target.surfaceId, stateId: target.stateId, instanceId }))
+              throw new ToolError('not-authorized', '展示状态中的跟随对象超出本次授权范围')
+          }
+        }
         const basis = objectBaselines.get(i)
         if (basis && snapshot.model.kind === 'course-v10') {
           for (const { path } of command.expected) {
@@ -4179,7 +4230,8 @@ export class DocumentToolGateway implements ToolGateway {
         }
         if (mutation.name === 'text.replace' && target.from !== undefined && target.to !== undefined)
           target = { ...target, to: target.from + splice!.inserted }
-        finalTargets.push(target)
+        // Composing around a captured field must not promote its next authoring handle to the enclosing object.
+        finalTargets.push(mutation.name === 'object.compose' ? mapAcknowledgedComponentTarget(targets[i], componentSplices, model) : target)
         continue
       }
       if (mutation.name === 'html.update') {
@@ -4233,7 +4285,7 @@ export class DocumentToolGateway implements ToolGateway {
         const diagnostic = error instanceof z.ZodError ? compactToolInputError(error, mutation, { phase: 'planning',
           ...(mutation.name === 'object.update' && mutation.input.properties.appearance !== undefined
             ? { inputFieldPrefix: 'properties.appearance', inputFieldMap: { appearance: 'properties.appearance', style: 'properties.appearance' } }
-            : mutation.name === 'object.insert' && mutation.input.appearance !== undefined
+            : (mutation.name === 'object.insert' || mutation.name === 'object.compose') && mutation.input.appearance !== undefined
               ? { inputFieldPrefix: 'appearance', inputFieldMap: { style: 'appearance' } } : {}) }) : this.error(error, mutation)
         if (diagnostic.kind !== 'error') throw error
         const details = diagnostic.data && typeof diagnostic.data === 'object' ? diagnostic.data : {}
@@ -4248,6 +4300,12 @@ export class DocumentToolGateway implements ToolGateway {
       if (snapshot.model.kind !== 'course-v10') throw new Error('文档格式在操作中改变')
       const project = snapshot.model.project
       command = captureComponentOperation(project, componentEdits)
+      // A linked sibling can be outside an otherwise valid single-object grant.
+      const linkedChanges = command.edits.filter(edit =>
+        (edit.type === 'frame.set' || edit.type === 'instance.patch' && edit.patch.frameLink !== undefined)
+        && project.instances[edit.instanceId]?.frameLink)
+      if (linkedChanges.length) assertComponentCommandWritable(project, { ...command, edits:linkedChanges },
+        t => this.canWrite(run,snapshot,t))
       const dependencies = mutations.flatMap(mutation => {
         if (!('dependsOn' in mutation.input) || !mutation.input.dependsOn) return []
         const selector = 'project' in mutation.input ? mutation.input.project : undefined
@@ -4271,7 +4329,7 @@ export class DocumentToolGateway implements ToolGateway {
     else throw new ToolError('unsupported-document', '当前文档格式不受支持')
     const acknowledgedTargets = new Map<string, ToolTarget>()
     const aggregateMappings: NonNullable<import('../../shared/workbench/document').DocumentTextChanges['aggregateMappings']> = []
-    for (const group of groups) if (group.target.kind === 'course-instance' && group.target.authorField)
+    for (const group of groups) if (group.target.kind === 'course-instance' && group.target.authorField && mutations[group.start]?.name === 'text.replace')
       acknowledgedTargets.set(documentDigest(group.target), finalTargets[group.start])
     for (const group of groups) if (group.target.kind === 'text-selection') {
       let next: Extract<ToolTarget, { kind: 'text-selection' }>
@@ -4327,10 +4385,11 @@ export class DocumentToolGateway implements ToolGateway {
         if (target) {
           if (!affected.includes(target)) affected.push(target)
           const mutation = mutations[operationIndex]
-          const insertion = mutation?.name === 'object.insert' ? mutation.input : undefined
+          const insertion = mutation?.name === 'object.insert' ? mutation.input
+            : mutation?.name === 'object.compose' ? mutation.input.add?.[ids.indexOf(instanceId)] : undefined
           const contentOrigin = !insertion ? undefined : professionalAuthoringExample(insertion.kind, insertion) ? 'authoring-example' as const
             : insertion.text === '' || insertion.kind === 'table' && insertion.table === undefined ? 'blank' as const
-              : insertion.text !== undefined || Object.hasOwn(insertion, insertion.kind) ? 'provided' as const : 'default' as const
+              : insertion.text !== undefined || insertion.kind === 'art' || Object.hasOwn(insertion, insertion.kind) ? 'provided' as const : 'default' as const
           products.push({ operationIndex, tool: mutations[operationIndex]?.name, target, instanceId, name: instance.name ?? committed.model.project.definitions[instance.definitionId]?.title ?? '',
             role: committed.model.project.definitions[instance.definitionId]?.role ?? 'mixed', container: owningContainer(committed.model.project, instanceId), commit: 'committed',
             ...(contentOrigin ? { contentOrigin } : {}) })
@@ -4346,15 +4405,20 @@ export class DocumentToolGateway implements ToolGateway {
       }
       if (committed.model.kind === 'course-v10') for (const [step, mutation] of mutations.entries()) {
         const target = finalTargets[step]
-        if (target?.kind !== 'course-instance' || !['object.insert', 'object.update', 'text.replace'].includes(mutation.name)) continue
+        if (target?.kind !== 'course-instance' || !['object.insert', 'object.update', 'object.compose', 'text.replace'].includes(mutation.name)) continue
         const data = mutation.name === 'object.update' ? mutation.input.properties.data : undefined
         const appearances = [
-          mutation.name === 'object.insert' ? mutation.input.appearance : undefined,
+          mutation.name === 'object.insert' || mutation.name === 'object.compose' ? mutation.input.appearance : undefined,
           mutation.name === 'object.update' ? mutation.input.properties.appearance : undefined,
           data && typeof data === 'object' && !Array.isArray(data) && 'appearance' in data ? data.appearance : undefined,
         ]
         const suppliedBackgroundColor = appearances.some(appearance => !!appearance && typeof appearance === 'object' && !Array.isArray(appearance) && Object.hasOwn(appearance, 'backgroundColor'))
-        try { advisories.push(...courseTextAdvisories(committed.model.project, target, step, suppliedBackgroundColor)) }
+        try {
+          const ignored = frameFeedback.get(step)
+          const frame = ignored && courseFrameAdvisory(committed.model, target, step + 1, ignored)
+          if (frame) advisories.push(mutation.name === 'object.compose' ? { ...frame, inputField:'style' } : frame)
+          advisories.push(...courseTextAdvisories(committed.model.project, target, step, suppliedBackgroundColor))
+        }
         catch { /* Later batch operations may remove an acknowledged target; preserve the durable ACK. */ }
       }
     }

@@ -1,5 +1,6 @@
 import { componentContainerForInstance, componentContainers, componentSurface, componentSurfaces, containerChildIds, owningContainer } from '../../shared/contracts/component-platform/project'
 import { createProfessionalDocumentIdentityCopy } from '../components/library/professionalCopy'
+import { rebindCopiedFrameLink } from '../components/library/references'
 import type { ComponentInstance, ComponentSurface, CourseProjectV10 } from '../../shared/contracts/component-platform/project'
 import type { ComponentEdit } from '../../shared/contracts/component-platform/operations'
 import { componentDefinitionBuiltinKey } from '../../shared/contracts/component-platform/project'
@@ -133,6 +134,7 @@ export function duplicateSurfaceEdits(project: CourseProjectV10, surfaceId: stri
   const frameIds = frames
   const instances: ComponentInstance[] = [...ids].map(([id, copiedId]) => {
     const copy = structuredClone(project.instances[id]!)
+    rebindCopiedFrameLink(copy, ids)
     if (external.has(id)) copy.data = { rules: familyRules(id) } as unknown as ComponentInstance['data']
     return { ...copy, id: copiedId, data: professionalCopy(rebindData(copy), professionalKey(copy), copy.id),
       ...(copy.container ? { container: rebindCourseContainerCopy(copy.container, ids, (id, data) => project.instances[id]

@@ -8,6 +8,7 @@ import { HTML_PREVIEW_SCHEME } from '../../../protocols'
 import { assembleMeasuredHtml, confirmProgramRootSize, measuredHtmlKind, sourceProgramAssembly, type HtmlAssembly, type HtmlAssemblyDiagnostic, type HtmlDesignCapture } from '../../../../core/contentApply/assembly/htmlAssembly'
 import { captureHtmlDesignViewport } from './browserCapture'
 import { measuredSlideTextDiagnostics } from './measuredSlideTextDiagnostics'
+import { slideChoiceMeasurementScript } from './measureSlideChoices'
 import { measurementImageSources, prepareMeasurementDocument, retainedMeasurementScopeHtml } from './prepareMeasurementDocument'
 import { cssUsesViewport } from '../../../../components/web/measuredFragmentBox'
 import type { HtmlResourceSource } from '../../htmlImport/types'
@@ -45,13 +46,14 @@ export async function measureHtmlAtDesignViewport(request: HtmlDesignMeasurement
   const { width, height } = request.viewport
   if (![width, height].every(value => Number.isSafeInteger(value) && value > 0)) throw new RangeError('Design viewport must have positive integer CSS-pixel dimensions')
   request.signal?.throwIfAborted()
-  const source: HtmlAssembly['source'] = { html: request.html, ...(request.themeCss !== undefined ? { themeCss: request.themeCss } : {}) }
   const origin = `${HTML_PREVIEW_SCHEME}://measurement-${randomUUID()}`
   const stylesheet = `${origin}/bundled-fonts.css`
   const media = measurementImageSources(request.resourceUrls, origin)
   const prepared = prepareMeasurementDocument({ ...request, resourceUrls: media.urls }, stylesheet)
+  const source: HtmlAssembly['source'] = { html: prepared.sourceHtml, ...(request.themeCss !== undefined ? { themeCss: request.themeCss } : {}) }
+  const diagnostics: HtmlAssemblyDiagnostic[] = [...(request.diagnostics ?? []), ...prepared.diagnostics].map(item => ({ ...item }))
   const framing = request.framing ?? (prepared.documentKind === 'document' ? 'viewport' : 'content')
-  if (prepared.documentProgramReason && framing === 'viewport') return sourceProgramAssembly(request.viewport, source, prepared.documentProgramReason, request.diagnostics)
+  if (prepared.documentProgramReason && framing === 'viewport') return sourceProgramAssembly(request.viewport, source, prepared.documentProgramReason, diagnostics)
   const resourceWaitMs = options.resourceWaitMs ?? 10_000, timeoutMs = options.timeoutMs ?? 30_000
   if (![resourceWaitMs, timeoutMs].every(value => Number.isFinite(value) && value > 0)) throw new RangeError('Measurement liveness intervals must be positive')
   await app.whenReady()
@@ -66,7 +68,6 @@ export async function measureHtmlAtDesignViewport(request: HtmlDesignMeasurement
     } catch { /* Failed resource declarations do not reject the usable document. */ }
   }
   configureRestrictedSession(isolated, allowedOrigins)
-  const diagnostics: HtmlAssemblyDiagnostic[] = (request.diagnostics ?? []).map(item => ({ ...item }))
   isolated.webRequest.onErrorOccurred(details => {
     const font = details.resourceType === 'font'
     diagnostics.push({ level: font ? 'info' : 'warning', code: 'html-resource-load',
@@ -117,7 +118,8 @@ export async function measureHtmlAtDesignViewport(request: HtmlDesignMeasurement
         viewPosition: { x: 0, y: 0 }, deviceScaleFactor: 1, viewSize: { width, height }, scale: 1 })
       if(request.layoutSlots)await worker.webContents.executeJavaScript('('+installExistingLayoutSlots.toString()+')('+JSON.stringify(request.layoutSlots)+','+JSON.stringify(media.urls)+')')
       const slideText = request.slidePage ? measuredSlideTextDiagnostics.toString() : 'undefined'
-      return await worker.webContents.executeJavaScript(`(${captureHtmlDesignViewport.toString()})(${JSON.stringify(resourceWaitMs)},(${cssUsesViewport.toString()}),(${measuredHtmlKind.toString()}),(${slideText}))`) as HtmlDesignCapture
+      const slideChoices = request.slidePage && !request.layoutSlots ? slideChoiceMeasurementScript(prepared) : 'undefined'
+      return await worker.webContents.executeJavaScript(`(${captureHtmlDesignViewport.toString()})(${JSON.stringify(resourceWaitMs)},(${cssUsesViewport.toString()}),(${measuredHtmlKind.toString()}),(${slideText}),(${slideChoices}))`) as HtmlDesignCapture
     })()])
     if (capture.viewport.width !== width || capture.viewport.height !== height) capture.diagnostics.push({
       level: 'warning', code: 'html-design-viewport',

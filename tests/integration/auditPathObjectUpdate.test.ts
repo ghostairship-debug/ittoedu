@@ -112,12 +112,27 @@ it('edits observed object paths through public Gateway direct/batch, preserves i
 
     await tool('project.read', { path: paths[1] })
     expect(await human([{ type: 'style.set', instanceId: 'b', path: ['color'], value: '#abcdef' }])).toMatchObject({ status: 'applied' })
+    // A layout correction must retain a concurrent colour edit. Exercise the
+    // genuine conflict separately, with two writers changing the same x.
+    const move: ModelToolCall = { name: 'batch', input: { operations: [
+      { name: 'object.update', input: { path: paths[1], properties: { frame: { x: 265 } } } },
+    ] } }
+    expect(await gateway.preflightBatch('path', move.input)).toBeNull()
+    await apply(move)
+    const moved = course(await snapshot()).instances.b
+    expect(moved.style).toEqual({ ...original.b.style, color: '#abcdef' })
+    expect(moved.frame!.transform[4]).toBe(265)
+    await tool('project.read', { path: paths[1] })
+    expect(await human([{ type: 'frame.set', instanceId: 'b',
+      frame: { ...moved.frame!, transform: [1, 0, 0.2, 1, 320, 31] } }])).toMatchObject({ status: 'applied' })
     const humanChanged = await snapshot()
     const stale: ModelToolCall = { name: 'batch', input: { operations: [
       { name: 'object.update', input: { path: paths[0], properties: { frame: { y: 123 } } } },
       { name: 'object.update', input: { path: paths[1], properties: { frame: { x: 888 } } } },
     ] } }
-    expect(await gateway.preflightBatch('path', stale.input)).toMatchObject({ kind: 'error', code: 'target-conflict' })
+    // Object handles resolve at preflight. The writer compares the requested
+    // fields with their observed versions while preparing the transaction.
+    expect(await gateway.preflightBatch('path', stale.input)).toBeNull()
     expect(await gateway.execute('path', `stale-${++serial}`, stale)).toMatchObject({ kind: 'error', code: 'target-conflict' })
     expect(course(await snapshot()).instances).toEqual(course(humanChanged).instances)
     expect((await snapshot()).undoDepth).toBe(humanChanged.undoDepth)

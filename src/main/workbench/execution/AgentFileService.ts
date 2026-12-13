@@ -13,7 +13,10 @@ import { officeContentSchemas, type OfficeContentToolName } from '../../../core/
 import type { FileArtifactBinding } from '../../../shared/workbench/mediaFiles'
 import type { ExecutionFileContext } from '../../../shared/workbench/fileContext'
 import type { OfficeContentInspection, OfficeFormat } from '../../../shared/workbench/officeFiles'
-import type { OfficeFileService } from '../office/OfficeFileService'
+import { chartFacts } from '../office/officeChartFacts'
+import { sketch } from '../../../shared/workbench/pptxCreation'
+import type { OfficeFileResult, OfficeFileService } from '../office/OfficeFileService'
+import type { WordPreviewPdf } from '../office/WordPreviewService'
 import type { OfficeObjectSourceInspection } from '../../../shared/workbench/officeObjectEdit'
 import { findXlsxMatches } from '../../../shared/workbench/xlsxProductivity'
 import { rememberOfficeTargets, resolveOfficeEdit, resolveOfficeObjectEdit, type OfficeTargets, type OfficeImageReader } from '../office/resolveOfficeEdit'
@@ -63,8 +66,12 @@ export class AgentFileService implements AgentFilePort {
   private readonly grepPages = new FileGrepPages()
   private readonly text: AgentFileText
   private office?: Promise<OfficeFileService>
+  // Retain only the last print per run. Subsequent page requests reuse the
+  // physical layout, never the anchors of a previous inspect or a stale write.
+  private readonly lastPrint = new Map<string, { path: string; version: string; pdf?: WordPreviewPdf }>()
   private readonly officeBindings = new Map<string, Map<string, {
     latest: FileArtifactBinding
+    printOnRead?: boolean
     observed: Map<string, OfficeTargets & { binding: FileArtifactBinding; bytes?: Uint8Array }>
   }>>()
   private readonly capturedOfficeDrafts = new Map<string, Map<string, string>>()
@@ -82,6 +89,7 @@ export class AgentFileService implements AgentFilePort {
     return [...this.hostReadOnlyRoots, ...(context.readOnlyRoots ?? [])]
   }
   releaseRun(runId: string): void {
+    this.lastPrint.delete(runId)
     this.pages.releaseRun(runId); this.grepPages.releaseRun(runId); this.text.releaseRun(runId)
     this.officeBindings.delete(runId); this.capturedOfficeDrafts.delete(runId); this.fileObservations.delete(runId)
     this.officeCards.delete(runId)
@@ -107,7 +115,7 @@ export class AgentFileService implements AgentFilePort {
     return (await this.officeService()).verifyDraftSession(target)
   }
   private officeKey(filename: string): string { return process.platform === 'win32' ? filename.toLowerCase() : filename }
-  private rememberOfficeBinding(runId: string, binding: FileArtifactBinding, bytes?: Uint8Array, inspection?: OfficeContentInspection | OfficeObjectSourceInspection): void {
+  private rememberOfficeBinding(runId: string, binding: FileArtifactBinding, bytes?: Uint8Array, inspection?: OfficeContentInspection | OfficeObjectSourceInspection, printOnRead = false): void {
     let bindings = this.officeBindings.get(runId)
     if (!bindings) { bindings = new Map(); this.officeBindings.set(runId, bindings) }
     const key = this.officeKey(binding.path)
@@ -117,7 +125,7 @@ export class AgentFileService implements AgentFilePort {
       if (inspection) rememberOfficeTargets(revision, inspection)
       observed.set(binding.fileVersion, revision)
     }
-    bindings.set(key, { latest: binding, observed })
+    bindings.set(key, { latest: binding, observed, printOnRead })
   }
   private capturedOfficeSession(runId: string, filename: string): string | undefined {
     const key = this.officeKey(filename)
@@ -432,6 +440,17 @@ export class AgentFileService implements AgentFilePort {
     const data = outcome.data
     if (data && typeof data === 'object' && 'inspection' in data) {
       const inspection = data.inspection as OfficeContentInspection | undefined
+      if (inspection?.format === 'pptx') {
+        const facts = chartFacts(inspection)
+        if (facts) return { ...outcome, data: { ...data, chartFacts: facts } }
+      }
+      if (inspection?.format === 'xlsx') {
+        const textFormulas = inspection.sheets.flatMap(sheet => sheet.cells
+          .filter(cell => !cell.formula && typeof cell.value === 'string' && cell.value.startsWith('='))
+          .map(cell => ({ sheet: sheet.name, cell: cell.cell })))
+        if (textFormulas.length) return { ...outcome, data: { ...data, formulaText: { cells: textFormulas,
+          notice: '这些格以 = 开头，但保存的是文字，不会重算。若意在计算，请用 office.edit 的 {sheet,cell,value:{formula:"A1+B1"}}。原本要展示公式文字则保留。' } } }
+      }
       if (inspection?.format === 'docx') return { ...outcome, data: { ...data, inspection: { ...inspection,
         paragraphs: inspection.paragraphs.map(paragraph => ({ ...paragraph, ...(paragraph.images ? {
           images: paragraph.images.map(({ dataUrl: _pixels, ...metadata }) => metadata),
@@ -445,9 +464,37 @@ export class AgentFileService implements AgentFilePort {
     context.assertActive?.()
     const scope = await this.preflightOffice(context, name, raw)
     const service = await this.officeService()
+    const print = async (binding: FileArtifactBinding, bytes: Uint8Array, preview: true | { pages: number[] }, inspection?: OfficeContentInspection) => {
+      const previous = this.lastPrint.get(context.runId)
+      const snapshot = previous?.path === binding.path && previous.version === binding.fileVersion
+        ? previous : { path: binding.path, version: binding.fileVersion }
+      if (!context.signal?.aborted) this.lastPrint.set(context.runId, snapshot)
+      const { officePrintProof } = await import('../office/officeProof.js')
+      return officePrintProof(bytes, officeFormat(binding.path), preview, inspection, context.signal, snapshot)
+    }
     if (name === 'office.inspect') {
       const filename = scope.paths[0]!, binding = await this.bindOfficeForRun(context.runId, service, filename)
-      const { object, find } = officeContentSchemas[name].parse(raw)
+      const { object, find, preview: requested, trial } = officeContentSchemas[name].parse(raw)
+      // Consume the new design's first proof on a whole-document read, even
+      // if the author first looked up a cell or fixed a formula in this run.
+      const last = this.officeBindings.get(context.runId)?.get(this.officeKey(filename))
+      const pending = last?.printOnRead && last.latest.fileVersion === binding.fileVersion
+      const focused = !!(object || find || trial)
+      const preview = requested ?? (!focused && pending)
+      const keepPending = pending && focused && !preview
+      if (trial && officeFormat(filename) !== 'xlsx') throw new Error('trial 仅用于 XLSX 工作表。')
+      const inspect = async (observedBytes: Uint8Array, data: object, inspection?: OfficeContentInspection) => {
+        const [result, calculation] = await Promise.all([
+          preview && print(binding, observedBytes, preview, inspection),
+          trial && import('../office/xlsxTrial.js').then(({ trialXlsx }) => trialXlsx(observedBytes, trial, inspection, context.signal))
+            .catch(error => ({ status: 'unavailable', error: error instanceof Error ? error.message : '未能完成试算' })),
+        ])
+        context.assertActive?.()
+        if (officeDraftSession(binding.fileVersion)) service.verifyDraftSession(binding)
+        return { data: { path: filename, ...(result ? { preview: result.preview } : {}),
+          ...(calculation ? { trial: calculation } : {}), ...data, writable: this.mayWrite(context, filename) },
+          ...(result && result.proofImages?.length ? { proofImages: result.proofImages } : {}) }
+      }
       if (find && officeFormat(filename) !== 'xlsx') throw new Error('find 仅用于 XLSX 工作表。')
       if (object) {
         if (officeFormat(filename) !== object.format) throw new Error('对象原生结构的格式与当前文件不符。')
@@ -456,22 +503,72 @@ export class AgentFileService implements AgentFilePort {
         const source = await inspectOfficeObjectSourceOffThread(observedBytes, object)
         context.assertActive?.()
         if (officeDraftSession(binding.fileVersion)) service.verifyDraftSession(binding)
-        this.rememberOfficeBinding(context.runId, binding, observedBytes, source)
-        return { data: { path: filename, binding, object: source, writable: this.mayWrite(context, filename) } }
+        this.rememberOfficeBinding(context.runId, binding, observedBytes, source, keepPending)
+        return inspect(observedBytes, { binding, object: source })
       }
       const { observedBytes, ...inspected } = await service.inspect(binding, officeFormat(filename), { actor: 'ai', assertActive: context.assertActive })
       const matches = find && inspected.inspection.format === 'xlsx' ? findXlsxMatches(inspected.inspection.sheets, find) : undefined
-      this.rememberOfficeBinding(context.runId, binding, observedBytes, inspected.inspection)
-      return { data: { path: filename, ...(matches ? { binding, matches } : inspected), writable: this.mayWrite(context, filename) } }
+      this.rememberOfficeBinding(context.runId, binding, observedBytes, inspected.inspection, keepPending)
+      return inspect(observedBytes, matches ? { binding, matches } : inspected, inspected.inspection)
     }
     await this.requireMutationScope(context, scope.paths)
+    const writeOutcome = async (result: OfficeFileResult, preview: boolean | { pages: number[] } | undefined,
+      printOnRead?: boolean, previous?: FileArtifactBinding): Promise<AgentFileOutcome> => {
+      const { observedBytes, ...saved } = result
+      const data = { ...saved, path: saved.binding.path, saved: saved.status === 'saved',
+        ...(previous ? { applied: saved.applied ?? saved.binding.fileVersion !== previous.fileVersion } : {}) }
+      // Only draft edits need a retained merge base. A proof consumes the pending
+      // first print and uses the receipt bytes without another file read.
+      if (!context.signal?.aborted) this.rememberOfficeBinding(context.runId, saved.binding,
+        saved.status === 'draft' ? observedBytes : undefined, saved.inspection, printOnRead && !preview)
+      if (!preview) return { data }
+      try {
+        if (!observedBytes) throw new Error('缺少此次写入的印样快照')
+        const proof = await print(saved.binding, observedBytes, preview, saved.inspection)
+        context.signal?.throwIfAborted()
+        return { data: { ...data, preview: proof.preview }, ...(proof.proofImages?.length ? { proofImages: proof.proofImages } : {}) }
+      } catch (error) {
+        // Cancellation or a missing renderer after commit must preserve the write receipt.
+        const unavailable = context.signal?.aborted ? '印样生成已取消' : error instanceof Error ? error.message : '未能生成实际印样'
+        return { data: { ...data, preview: { unavailable } } }
+      }
+    }
     if (name === 'office.create') {
       const input = officeContentSchemas[name].parse(raw), directory = path.dirname(scope.paths[0]!)
+      const content = input.content
+      if (content.format === 'pptx') {
+        const sources = new Map<string, Promise<string>>()
+        const read = async (source: string) => {
+          const filename = await this.resolveReadPath(context, source)
+          const { data } = await this.text.read(context, filename, Number.MAX_SAFE_INTEGER)
+          return (data as { text: string }).text.replace(/^\uFEFF/, '')
+        }
+        const load = (source: string) => {
+          const cached = sources.get(source) ?? read(source)
+          sources.set(source, cached)
+          return cached
+        }
+        await Promise.all(content.slides.map(async slide => {
+          const [pens, artwork] = await Promise.all([slide.sketchFrom && load(slide.sketchFrom), slide.svgFrom && load(slide.svgFrom)])
+          if (pens !== undefined) {
+            try { slide.sketch = [...sketch.parse(JSON.parse(pens)), ...(slide.sketch ?? [])] }
+            catch { throw new Error('题图文件应为 sketch 笔画数组，请核对 ' + slide.sketchFrom) }
+            delete slide.sketchFrom
+          }
+          if (artwork !== undefined) {
+            if (slide.svg) Object.assign(slide, { svgLibrary: artwork })
+            else slide.svg = artwork
+            delete slide.svgFrom
+          }
+        }))
+      }
       const root = await this.host.files.registerRoot(directory)
       const saved = await service.create({ operationId, workspaceId: root.workspaceId, targetDirectoryId: root.rootEntryId, name: input.name },
-        { ...input.content, operation: 'create' }, { assertActive: context.assertActive })
-      this.rememberOfficeBinding(context.runId, saved.binding, undefined, saved.inspection)
-      return { data: { ...saved, path: saved.binding.path, saved: true } }
+        { ...content, operation: 'create' }, { assertActive: context.assertActive })
+      const printOnRead = content.format === 'docx' ? !!content.page
+        : content.format === 'xlsx' ? content.sheets.some(sheet => !!sheet.regions?.length)
+        : !!content.design || content.slides.some(slide => !!slide.design || !!slide.highlights?.length || !!slide.sketch?.length || !!slide.svg || !!slide.table || !!slide.labels?.length)
+      return writeOutcome(saved, input.preview, printOnRead)
     }
     const input = officeContentSchemas[name].parse(raw), filename = scope.paths[0]!
     const known = this.officeBindings.get(context.runId)?.get(this.officeKey(filename))
@@ -508,10 +605,8 @@ export class AgentFileService implements AgentFilePort {
         bindOfficeCardEdit(card, { name, input: { ...edit, content } }, true)
       result = await service.edit(binding, { ...content, operation: 'edit' }, editContext)
     }
-    const { observedBytes, ...saved } = result
-    this.rememberOfficeBinding(context.runId, saved.binding, observedBytes, saved.inspection)
-    return { data: { ...saved, path: saved.binding.path, saved: saved.status === 'saved',
-      applied: saved.applied ?? saved.binding.fileVersion !== binding.fileVersion } }
+    return writeOutcome(result, 'preview' in input ? input.preview : undefined,
+      known?.printOnRead && known.latest.fileVersion === binding.fileVersion, binding)
   }
   async execute(context: AgentFileContext, name: AgentFileToolName, raw: unknown, operationId: string): Promise<AgentFileOutcome> {
     return this.assemblyOutcome(context, await this.executeWithinScope(context, name, raw, operationId))

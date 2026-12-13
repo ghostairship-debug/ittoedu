@@ -1,0 +1,36 @@
+import { z } from 'zod'
+import { xlsxTimePattern } from './xlsxTime'
+
+export const scalar = z.union([z.string(), z.number().finite(), z.boolean(), z.null()])
+export const cellValue = z.union([
+  scalar, z.object({ formula: z.string().min(1) }),
+  z.object({ time: z.string().regex(xlsxTimePattern, '时刻请用 0:00 到 23:59，如 9:05 或 12:20。') }),
+]).describe('公式用对象 {formula:"A1*B1"}。当天时刻用 {time:"12:20"}，自动换算 Excel 时间并默认显示 h:mm。字符串始终按文本写入，包括以 = 开头的字符串。')
+const range = z.string().regex(/^[A-Z]{1,3}[1-9][0-9]*(?::[A-Z]{1,3}[1-9][0-9]*)?$/i)
+const dataBar = z.object({
+  range, minimum: z.number().finite().optional(), maximum: z.number().finite().optional(),
+}).refine(bar => bar.minimum === undefined || bar.maximum === undefined || bar.minimum < bar.maximum, '数据条的上限应大于下限。')
+
+export function xlsxBarBound(range: string, bound: 'MIN' | 'MAX') {
+  const absolute = range.replace(/([A-Z]+)(\d+)/g, '$$$1$$$2')
+  return `${bound}(0,${absolute})`
+}
+
+const region = z.object({
+  range,
+  role: z.enum(['title', 'section', 'header', 'data', 'input', 'output', 'total', 'note'])
+    .describe('input 为蓝框浅蓝底蓝字，output 为浅青绿底。title、section 仅左端有文字时横向合并。note 逐行将末段文字或公式扩展到区域右侧空列，可在行首另放标签。'),
+  numberFormat: z.string().min(1).max(255).optional(),
+})
+export const xlsxCreate = z.object({
+  format: z.literal('xlsx'), operation: z.literal('create'),
+  sheets: z.array(z.object({
+    name: z.string().min(1), rows: z.array(z.array(cellValue)),
+    fillDown: z.array(z.string()).optional().describe('如 ["D6:F10"]，只写 D6:F6 的公式。逐列向下平移相对引用，保留 $ 锁定和已有值，目标格可省略或用 null。'),
+    dataBars: z.array(dataBar).optional().describe('同单位的数值用原生数据条比较，如 [{"range":"D6:E10"}]。每个区域共用含零的动态刻度，保留数值与公式。固定刻度可指定 minimum、maximum，比例用 0 和 1。'),
+    columnWidths: z.array(z.number().positive()).optional().describe('省略时按内容和公式结果定宽。'),
+    header: z.boolean().optional(),
+    regions: z.array(region).optional().describe('按 A1 区域标注用途，如 [{"range":"B3","role":"input"},{"range":"C3:D3","role":"output"}]。'),
+  })).min(1),
+})
+export type XlsxCreationSheet = z.infer<typeof xlsxCreate>['sheets'][number]

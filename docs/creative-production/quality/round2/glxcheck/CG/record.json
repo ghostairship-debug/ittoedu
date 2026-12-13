@@ -1,0 +1,367 @@
+{
+  "reopen": {
+    "start": "2026-12-13T09:04:57.772Z",
+    "file": "泥滩上的交点.glx",
+    "node": "v24.14.0",
+    "electron": "43.1.1",
+    "builtMain": "2026-12-13T08:50:51.689Z",
+    "revision": 2,
+    "pages": [
+      "第一页｜竹耙和蜗牛：谁晚来？",
+      "第二页｜玩具车和蜗牛：另一处交点",
+      "第三页｜车和竹耙：还缺哪条线索？"
+    ],
+    "objects": {
+      "guoling.container.slide": 3,
+      "guoling.text": 19,
+      "guoling.shape": 6,
+      "guoling.web": 67,
+      "guoling.group": 10,
+      "com.ittoedu.teaching.choice.v3": 2
+    },
+    "original": {
+      "pid": 88708,
+      "start": "2026-12-13T09:04:57.796Z",
+      "opened": "2026-12-13T09:05:00.385Z",
+      "kind": "course-v10",
+      "writable": true,
+      "export": {
+        "at": "2026-12-13T09:05:02.737Z",
+        "status": "written",
+        "exportedRevision": 2,
+        "currentRevision": 2,
+        "warnings": []
+      },
+      "field": {
+        "id": "f4",
+        "owner": "第一页｜竹耙和蜗牛：谁晚来？",
+        "original": "竹耙和蜗牛：谁晚来？"
+      },
+      "exitCode": 0,
+      "end": "2026-12-13T09:05:03.372Z"
+    },
+    "edit": {
+      "at": "2026-12-13T09:05:02.798Z",
+      "before": "竹耙和蜗牛：谁晚来？",
+      "after": "蜗牛和竹耙，谁来得晚？",
+      "status": "applied",
+      "beforeRevision": 2,
+      "revision": 3,
+      "persistence": "recoverable",
+      "appliedChanges": {
+        "affectedTargets": [
+          "571a4729-c078-4ba2-8f50-0df62d646dbb"
+        ],
+        "changes": [
+          {
+            "path": [
+              "instances",
+              "571a4729-c078-4ba2-8f50-0df62d646dbb",
+              "data",
+              "content"
+            ],
+            "exists": true
+          }
+        ]
+      }
+    },
+    "save": {
+      "at": "2026-12-13T09:05:03.005Z",
+      "status": "saved",
+      "savedRevision": 3,
+      "currentRevision": 3,
+      "dirty": false,
+      "warnings": []
+    },
+    "diff": {
+      "revision": 3,
+      "changed": [
+        "571a4729-c078-4ba2-8f50-0df62d646dbb"
+      ],
+      "changedFrames": [],
+      "changedRootOrder": false,
+      "changedAssets": false
+    },
+    "cold": {
+      "pid": 88548,
+      "start": "2026-12-13T09:05:03.396Z",
+      "opened": "2026-12-13T09:05:05.556Z",
+      "kind": "course-v10",
+      "writable": true,
+      "export": {
+        "at": "2026-12-13T09:05:07.832Z",
+        "status": "written",
+        "exportedRevision": 3,
+        "currentRevision": 3,
+        "warnings": []
+      },
+      "field": {
+        "id": "f4",
+        "owner": "第一页｜竹耙和蜗牛：谁晚来？",
+        "original": "蜗牛和竹耙，谁来得晚？",
+        "label": "竹耙和蜗牛：谁晚来？"
+      },
+      "exitCode": 0,
+      "end": "2026-12-13T09:05:08.214Z"
+    },
+    "end": "2026-12-13T09:05:08.215Z"
+  },
+  "original": {
+    "start": "2026-12-13T09:05:51.810Z",
+    "viewport": {
+      "width": 1440,
+      "height": 810
+    },
+    "chrome": "159.0.8154.58",
+    "playwright": "1.61.1",
+    "offline": true,
+    "errors": [],
+    "external": [],
+    "steps": [
+      {
+        "frame": "1-entry",
+        "prompt": "哪一种痕迹晚留下？",
+        "feedback": "",
+        "options": [
+          {
+            "text": "A. 竹耙晚留下",
+            "selected": false
+          },
+          {
+            "text": "B. 蜗牛晚留下",
+            "selected": false
+          },
+          {
+            "text": "C. 还不能确定",
+            "selected": false
+          }
+        ]
+      },
+      {
+        "click": "B. 蜗牛晚留下",
+        "point": [
+          1122,
+          412
+        ]
+      },
+      {
+        "frame": "1-wrong",
+        "prompt": "哪一种痕迹晚留下？",
+        "feedback": "先记下这个想法。等会儿观察交点，看看有没有痕迹完整穿过去。",
+        "options": [
+          {
+            "text": "A. 竹耙晚留下",
+            "selected": false
+          },
+          {
+            "text": "B. 蜗牛晚留下",
+            "selected": true
+          },
+          {
+            "text": "C. 还不能确定",
+            "selected": false
+          }
+        ]
+      },
+      {
+        "click": "A. 竹耙晚留下",
+        "point": [
+          932,
+          412
+        ]
+      },
+      {
+        "frame": "1-right",
+        "prompt": "哪一种痕迹晚留下？",
+        "feedback": "你的判断和交点线索一致。按“新印盖住旧印”的规则，等会儿揭开交点来核对。",
+        "options": [
+          {
+            "text": "A. 竹耙晚留下",
+            "selected": true
+          },
+          {
+            "text": "B. 蜗牛晚留下",
+            "selected": false
+          },
+          {
+            "text": "C. 还不能确定",
+            "selected": false
+          }
+        ]
+      },
+      {
+        "click": "看交点证据",
+        "point": [
+          146,
+          788
+        ]
+      },
+      {
+        "frame": "1-evidence"
+      },
+      {
+        "frame": "2-entry",
+        "prompt": "哪一种痕迹晚留下？",
+        "feedback": "",
+        "options": [
+          {
+            "text": "A. 玩具车晚留下",
+            "selected": false
+          },
+          {
+            "text": "B. 蜗牛晚留下",
+            "selected": false
+          },
+          {
+            "text": "C. 还不能确定",
+            "selected": false
+          }
+        ]
+      },
+      {
+        "click": "B. 蜗牛晚留下",
+        "point": [
+          1146,
+          412
+        ]
+      },
+      {
+        "frame": "2-wrong",
+        "prompt": "哪一种痕迹晚留下？",
+        "feedback": "先记下这个想法。等会儿观察交点，找找有没有痕迹在这里断开。",
+        "options": [
+          {
+            "text": "A. 玩具车晚留下",
+            "selected": false
+          },
+          {
+            "text": "B. 蜗牛晚留下",
+            "selected": true
+          },
+          {
+            "text": "C. 还不能确定",
+            "selected": false
+          }
+        ]
+      },
+      {
+        "click": "A. 玩具车晚留下",
+        "point": [
+          944,
+          412
+        ]
+      },
+      {
+        "frame": "2-right",
+        "prompt": "哪一种痕迹晚留下？",
+        "feedback": "你的判断和交点线索一致。等会儿揭开交点，看看车轮印和蜗牛线各是什么样。",
+        "options": [
+          {
+            "text": "A. 玩具车晚留下",
+            "selected": true
+          },
+          {
+            "text": "B. 蜗牛晚留下",
+            "selected": false
+          },
+          {
+            "text": "C. 还不能确定",
+            "selected": false
+          }
+        ]
+      },
+      {
+        "click": "看交点证据",
+        "point": [
+          146,
+          797
+        ]
+      },
+      {
+        "frame": "2-evidence"
+      },
+      {
+        "frame": "3-entry",
+        "choices": []
+      },
+      {
+        "wheel": 560,
+        "point": [
+          1030,
+          490
+        ]
+      },
+      {
+        "frame": "3-wheel",
+        "choices": []
+      },
+      {
+        "key": "ArrowLeft"
+      },
+      {
+        "frame": "back"
+      }
+    ],
+    "end": "2026-12-13T09:06:03.573Z"
+  },
+  "edited": {
+    "start": "2026-12-13T09:05:51.778Z",
+    "viewport": {
+      "width": 1440,
+      "height": 810
+    },
+    "chrome": "159.0.8154.58",
+    "playwright": "1.61.1",
+    "offline": true,
+    "errors": [],
+    "external": [],
+    "steps": [
+      {
+        "frame": "1-entry",
+        "prompt": "哪一种痕迹晚留下？",
+        "feedback": "",
+        "options": [
+          {
+            "text": "A. 竹耙晚留下",
+            "selected": false
+          },
+          {
+            "text": "B. 蜗牛晚留下",
+            "selected": false
+          },
+          {
+            "text": "C. 还不能确定",
+            "selected": false
+          }
+        ]
+      },
+      {
+        "click": "B. 蜗牛晚留下",
+        "point": [
+          1122,
+          412
+        ]
+      },
+      {
+        "frame": "1-wrong",
+        "prompt": "哪一种痕迹晚留下？",
+        "feedback": "先记下这个想法。等会儿观察交点，看看有没有痕迹完整穿过去。",
+        "options": [
+          {
+            "text": "A. 竹耙晚留下",
+            "selected": false
+          },
+          {
+            "text": "B. 蜗牛晚留下",
+            "selected": true
+          },
+          {
+            "text": "C. 还不能确定",
+            "selected": false
+          }
+        ]
+      }
+    ],
+    "end": "2026-12-13T09:05:55.583Z"
+  }
+}

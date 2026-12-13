@@ -13,6 +13,7 @@ import { toolFailed } from '../../src/core/tools/modelToolResult'
 import type { ToolResult } from '../../src/shared/workbench/tools'
 import type { DocumentSnapshot } from '../../src/shared/workbench/document'
 import type { ExternalFilePort } from '../../src/main/workbench/external/ExternalMcpService'
+import { mcpObjectInputSchema } from '../../src/main/workbench/external/mcpObjectInputSchema'
 import type { AgentFileService } from '../../src/main/workbench/execution/AgentFileService'
 import type { ExternalApproval } from '../../src/main/workbench/external/ExternalMcpService'
 import { callTool, residentMcpFixture, type ResidentToolReply } from '../helpers/residentMcpFixture'
@@ -295,7 +296,12 @@ it('serves a resident session in the current workspace with the built-in tool se
   await f.host.tools.beginRun({ runId: 'builtin-like', actor: 'agent', documents: [], fileAccess: { permission: 'workspace', workspaceRoot: f.root } })
   const builtin = await f.host.tools.describeRun('builtin-like')
   expect(names).toEqual(expect.arrayContaining([...builtin.map(tool => tool.name), ...agentFileTools.map(tool => tool.name),
-    'course.createFromHtml', 'workspace.list', 'workspace.switch', 'workbench.state', 'operation.recent']))
+    'tools.load', 'tools.call', 'workspace.list', 'workspace.switch', 'workbench.state', 'operation.recent']))
+  expect(names).not.toContain('course.createFromHtml')
+  const htmlImport = await callTool(client, 'tools.load', { names: ['course.createFromHtml'] })
+  expect(data(htmlImport)).toMatchObject({ unavailable: [], tools: [{ name: 'course.createFromHtml',
+    inputSchema: { required: ['sourcePath'], properties: { sourcePath: { type: 'string', minLength: 1 } } } }] })
+  expect((await client.listTools()).tools.map(tool => tool.name)).toContain('course.createFromHtml')
   // MCP exposes additive root properties for native discovery; every canonical
   // branch and execution constraint must remain in the transport descriptor.
   for (const tool of builtin) expect(listed.find(item => item.name === tool.name)!.inputSchema).toMatchObject(tool.schema)
@@ -484,8 +490,13 @@ it.each(['workspace', 'read-only'] as const)('narrows only after explicit mapped
   // without replacing the frozen session's read/write authority below.
   const asset = await callTool(client, 'tools.load', { names: ['asset.search'] })
   expect(asset.isError).toBe(false)
+  const assetSchema = describeTools(['asset.search'])[0]!.schema
   expect(data(asset).tools).toEqual([expect.objectContaining({ name: 'asset.search',
-    inputSchema: describeTools(['asset.search'])[0]!.schema })])
+    inputSchema: mcpObjectInputSchema(assetSchema) })])
+  // Both search modes remain constrained by the original union, with fields also visible to root-only clients.
+  expect(data(asset).tools[0].inputSchema).toMatchObject({ ...assetSchema, properties: {
+    query: { type: 'string', minLength: 1 }, packageId: { type: 'string', minLength: 1 },
+  } })
   const withAsset = (await client.listTools()).tools.map(tool => tool.name)
   expect(withAsset.filter(name => !beforeAsset.includes(name))).toEqual(['asset.search'])
   expect(withAsset.filter(name => name !== 'asset.search')).toEqual(beforeAsset)

@@ -10,7 +10,7 @@ import type { Worksheet } from '../../../shared/workbench/xlsxProductivity'
 import 'react-data-grid/lib/styles.css'
 import './xlsxCellGrid.css'
 
-export interface XlsxCellPresentation { display: string; editor: string; formula: boolean; validation?: XlsxCellValidationFeedback; style?: Worksheet['cells'][number]['style'] }
+export interface XlsxCellPresentation { display: string; editor: string; formula: boolean; validation?: XlsxCellValidationFeedback; style?: Worksheet['cells'][number]['style']; dataBar?: string }
 type CellField = HTMLInputElement | HTMLTextAreaElement
 const isCellField = (target: EventTarget | null): target is CellField => target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement
 export interface XlsxCellGridHandle {
@@ -311,7 +311,7 @@ export const XlsxCellGrid = forwardRef<XlsxCellGridHandle, Props>(function XlsxC
           value={rawCell === cell ? value.editor : value.display}
           style={{ fontWeight: value.style?.bold ? 700 : undefined, fontStyle: value.style?.italic ? 'italic' : undefined, fontFamily: value.style?.fontFamily, fontSize: value.style?.fontSize ? `${value.style.fontSize}pt` : undefined,
             ...(value.style?.wrapText ? { resize: 'none', whiteSpace: 'pre-wrap', lineBreak: 'anywhere', lineHeight: 1.35 } as const : {}),
-            textDecoration: value.style?.underline ? 'underline' : undefined, color: value.style?.color, backgroundColor: value.style?.background, textAlign: value.style?.horizontal,
+            textDecoration: value.style?.underline ? 'underline' : undefined, color: value.style?.color, backgroundColor: value.style?.background, backgroundImage: value.dataBar, textAlign: value.style?.horizontal,
             borderLeft: borderCss(value.style?.border?.left), borderRight: borderCss(value.style?.border?.right), borderTop: borderCss(value.style?.border?.top), borderBottom: borderCss(value.style?.border?.bottom) }}
           onFocus={() => { grid.current?.setActivePosition({ idx: columnIndexes.get(number) ?? 1, rowIdx: rowIndex(row) ?? 0 }, { shouldFocus: false }); props.onFocus(cell) }}
           onChange={(event: ChangeEvent<CellField>) => { if (!subordinate && !nonContiguous) { cancelGesture(undefined, false); setRawCell(cell); props.onDraft(cell, event.target.value) } }}

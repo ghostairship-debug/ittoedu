@@ -9,13 +9,13 @@ import { htmlObjectPaintStyle, type HtmlAssemblyObject, type HtmlObjectContent }
 import { jsonValueSchema, type ComponentDefinition } from '../../../../shared/contracts/component-platform'
 import type { ProfessionalGraphicResult } from './professionalGraphics'
 import type { ContentApplyDiagnostic } from './types'
-import { choiceInputSchema, normalizeInteractionInput, createInteractionComponentPackage } from '../../../../core/course/interactionComponentFactory'
+import { choiceInputSchema, feedbackSchema, normalizeInteractionInput, createInteractionComponentPackage } from '../../../../core/course/interactionComponentFactory'
 import { RECIPE_SUPPORT_ID } from '../../../../core/course/courseRecipeRuntimeSource'
 import { parse, type DefaultTreeAdapterTypes } from 'parse5'
 import { UnfulfilledNativeDeclarationError } from '../../../../core/contentApply/planning/UnfulfilledNativeDeclarationError'
 
 type ElementContent = Extract<HtmlObjectContent, { kind: 'element' }>
-const choiceDeclarationInputs = z.object({ choice: choiceInputSchema, feedback: choiceInputSchema.shape.feedback }).strict()
+const choiceDeclarationInputs = z.object({ choice: choiceInputSchema, feedback: feedbackSchema.optional() }).strict()
   .transform(({ choice, feedback }, context) => {
     if (!feedback) return { choice }
     for (const key of ['success', 'failure'] as const) {
@@ -94,23 +94,33 @@ export function typedProfessionalHtmlDraft(object: HtmlAssemblyObject): Professi
   } catch (error) { return preserve(error instanceof Error ? error.message : String(error)) }
 }
 
+function declarationContent(node: DefaultTreeAdapterTypes.Element): ElementContent {
+  return { kind: 'element', tagName: node.tagName, namespace: node.namespaceURI,
+    attributes: Object.fromEntries(node.attrs.map(attribute => [attribute.name, attribute.value])),
+    style: {}, pseudoElements: {}, children: node.childNodes.map(child => 'tagName' in child ? declarationContent(child)
+      : { kind: child.nodeName === '#comment' ? 'comment' : 'text',
+        text: child.nodeName === '#text' ? (child as DefaultTreeAdapterTypes.TextNode).value : '' }) }
+}
+
+/** Only validated data enter the layout probe. Conversion owns invalid declaration diagnostics. */
+export function measuredChoiceData(node: DefaultTreeAdapterTypes.Element) {
+  try {
+    const declaration = nativeDeclaration.parse(declarationValue(declarationContent(node)))
+    if (declaration.nativeType === 'choice') return normalizeInteractionInput('choice', declaration.inputs.choice)
+  } catch { return undefined }
+}
+
 /** Check only the HTML a new draft will keep opaque. Native adapters return
  * before this boundary; old source edits keep their existing consumers. */
 export function assertRetainedHtmlNativeDeclarations(source: string,
   object: Pick<HtmlAssemblyObject, 'label' | 'sourcePath' | 'frame'>, report?: (issue: ContentApplyDiagnostic) => void): void {
-  const content = (node: DefaultTreeAdapterTypes.ChildNode): HtmlObjectContent => 'tagName' in node
-    ? { kind: 'element', tagName: node.tagName, namespace: node.namespaceURI,
-      attributes: Object.fromEntries(node.attrs.map(attribute => [attribute.name, attribute.value])),
-      style: {}, pseudoElements: {}, children: node.childNodes.map(content) }
-    : { kind: node.nodeName === '#comment' ? 'comment' : 'text',
-      text: node.nodeName === '#text' ? (node as DefaultTreeAdapterTypes.TextNode).value : '' }
   const visit = (node: DefaultTreeAdapterTypes.Node): void => {
     if ('tagName' in node) {
       // A script string, template or child document is not a declaration in this scope.
       if (['script', 'style', 'template', 'iframe', 'noscript'].includes(node.tagName)) return
       if (node.tagName === 'guoling-native' && node.namespaceURI === 'http://www.w3.org/1999/xhtml') {
         const requested = typedProfessionalHtmlDraft({ kind: 'web', label: object.label, sourcePath: object.sourcePath,
-          frame: object.frame, style: {}, pseudoElements: {}, content: content(node), children: [], decorations: [], sourceRegions: [] })
+          frame: object.frame, style: {}, pseudoElements: {}, content: declarationContent(node), children: [], decorations: [], sourceRegions: [] })
         if (requested?.kind === 'native') throw new UnfulfilledNativeDeclarationError(object.sourcePath, node.sourceCodeLocation ?? undefined)
         if (requested?.kind === 'web') report?.({ ...requested.diagnostic,
           ...(node.sourceCodeLocation ? { line: node.sourceCodeLocation.startLine, column: node.sourceCodeLocation.startCol } : {}) })

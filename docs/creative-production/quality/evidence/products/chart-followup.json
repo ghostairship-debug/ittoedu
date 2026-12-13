@@ -1,0 +1,314 @@
+{
+  "elapsed_seconds": 0.9381634,
+  "results": [
+    {
+      "file": "B.pptx",
+      "before": {
+        "ids": [
+          {
+            "id": "7",
+            "name": "全港准点率下降，两条航线都变慢了 · edition-02-ink-16"
+          },
+          {
+            "id": "14",
+            "name": "值班编辑 · edition-02-ink-23"
+          }
+        ],
+        "slide": 4,
+        "shapeId": "8",
+        "workbook": "ppt/embeddings/Microsoft_Excel_Worksheet1.xlsx",
+        "cells": [
+          {
+            "cell": "A1",
+            "value": "",
+            "numberFormatId": 0,
+            "style": {
+              "fontFamily": "Geneva",
+              "fontSize": 9
+            }
+          },
+          {
+            "cell": "B1",
+            "value": "近湾",
+            "numberFormatId": 0,
+            "style": {
+              "fontFamily": "Geneva",
+              "fontSize": 9
+            }
+          },
+          {
+            "cell": "C1",
+            "value": "外岛",
+            "numberFormatId": 0,
+            "style": {
+              "fontFamily": "Geneva",
+              "fontSize": 9
+            }
+          },
+          {
+            "cell": "A2",
+            "value": "四月",
+            "numberFormatId": 0,
+            "style": {
+              "fontFamily": "Geneva",
+              "fontSize": 9
+            }
+          },
+          {
+            "cell": "B2",
+            "value": 90,
+            "numberFormatId": 0,
+            "style": {
+              "fontFamily": "Geneva",
+              "fontSize": 9
+            }
+          },
+          {
+            "cell": "C2",
+            "value": 50,
+            "numberFormatId": 0,
+            "style": {
+              "fontFamily": "Geneva",
+              "fontSize": 9
+            }
+          },
+          {
+            "cell": "A3",
+            "value": "五月",
+            "numberFormatId": 0,
+            "style": {
+              "fontFamily": "Geneva",
+              "fontSize": 9
+            }
+          },
+          {
+            "cell": "B3",
+            "value": 95,
+            "numberFormatId": 0,
+            "style": {
+              "fontFamily": "Geneva",
+              "fontSize": 9
+            }
+          },
+          {
+            "cell": "C3",
+            "value": 60,
+            "numberFormatId": 0,
+            "style": {
+              "fontFamily": "Geneva",
+              "fontSize": 9
+            }
+          }
+        ],
+        "series": [
+          {
+            "index": 0,
+            "name": "近湾",
+            "values": [
+              {
+                "index": 0,
+                "value": 90
+              },
+              {
+                "index": 1,
+                "value": 95
+              }
+            ]
+          },
+          {
+            "index": 1,
+            "name": "外岛",
+            "values": [
+              {
+                "index": 0,
+                "value": 50
+              },
+              {
+                "index": 1,
+                "value": 60
+              }
+            ]
+          }
+        ]
+      },
+      "after": {
+        "ids": [
+          {
+            "id": "7",
+            "name": "全港准点率下降，两条航线都变慢了 · edition-02-ink-16"
+          },
+          {
+            "id": "14",
+            "name": "值班编辑 · edition-02-ink-23"
+          }
+        ],
+        "slide": 4,
+        "shapeId": "8",
+        "workbook": "ppt/embeddings/Microsoft_Excel_Worksheet1.xlsx",
+        "cells": [
+          {
+            "cell": "A1",
+            "value": "",
+            "numberFormatId": 0,
+            "style": {
+              "fontFamily": "Geneva",
+              "fontSize": 9
+            }
+          },
+          {
+            "cell": "B1",
+            "value": "近湾",
+            "numberFormatId": 0,
+            "style": {
+              "fontFamily": "Geneva",
+              "fontSize": 9
+            }
+          },
+          {
+            "cell": "C1",
+            "value": "外岛",
+            "numberFormatId": 0,
+            "style": {
+              "fontFamily": "Geneva",
+              "fontSize": 9
+            }
+          },
+          {
+            "cell": "A2",
+            "value": "四月",
+            "numberFormatId": 0,
+            "style": {
+              "fontFamily": "Geneva",
+              "fontSize": 9
+            }
+          },
+          {
+            "cell": "B2",
+            "value": 90,
+            "numberFormatId": 0,
+            "style": {
+              "fontFamily": "Geneva",
+              "fontSize": 9
+            }
+          },
+          {
+            "cell": "C2",
+            "value": 50,
+            "numberFormatId": 0,
+            "style": {
+              "fontFamily": "Geneva",
+              "fontSize": 9
+            }
+          },
+          {
+            "cell": "A3",
+            "value": "五月",
+            "numberFormatId": 0,
+            "style": {
+              "fontFamily": "Geneva",
+              "fontSize": 9
+            }
+          },
+          {
+            "cell": "B3",
+            "value": 94,
+            "numberFormatId": 0,
+            "style": {
+              "fontFamily": "Geneva",
+              "fontSize": 9
+            }
+          },
+          {
+            "cell": "C3",
+            "value": 60,
+            "numberFormatId": 0,
+            "style": {
+              "fontFamily": "Geneva",
+              "fontSize": 9
+            }
+          }
+        ],
+        "series": [
+          {
+            "index": 0,
+            "name": "近湾",
+            "values": [
+              {
+                "index": 0,
+                "value": 90
+              },
+              {
+                "index": 1,
+                "value": 94
+              }
+            ]
+          },
+          {
+            "index": 1,
+            "name": "外岛",
+            "values": [
+              {
+                "index": 0,
+                "value": 50
+              },
+              {
+                "index": 1,
+                "value": 60
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "file": "roundtrip/B.pptx",
+      "before": {
+        "ids": [
+          {
+            "id": "25",
+            "name": "全港准点率下降，两条航线都变慢了 · edition-02-ink-16"
+          },
+          {
+            "id": "32",
+            "name": "值班编辑 · edition-02-ink-23"
+          }
+        ],
+        "slide": 4,
+        "shapeId": "111",
+        "workbook": null,
+        "cells": [],
+        "series": [
+          {
+            "index": 0,
+            "name": "近湾",
+            "values": [
+              {
+                "index": 0,
+                "value": 90
+              },
+              {
+                "index": 1,
+                "value": 95
+              }
+            ]
+          },
+          {
+            "index": 1,
+            "name": "外岛",
+            "values": [
+              {
+                "index": 0,
+                "value": 50
+              },
+              {
+                "index": 1,
+                "value": 60
+              }
+            ]
+          }
+        ]
+      },
+      "error": "Error: 图表数据引用不是本地连续单行或单列范围，原件未修改"
+    }
+  ]
+}

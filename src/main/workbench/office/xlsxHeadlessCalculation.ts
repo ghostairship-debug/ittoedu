@@ -21,9 +21,17 @@ const requiresUnprojectedContext = new Set(['CELL', 'INFO', 'GETPIVOTDATA'])
 export function formulaCode(formula: string): string {
   return formula.replace(/"(?:[^"]|"")*"|'(?:[^']|'')*'/g, ' ')
 }
+/** Excel requires a future-function name immediately followed by "(". Leave
+ * unmatched tokens intact, including spaces that denote range intersection. */
+export function mapXlsxFunctionNames(formula: string, rewrite: (name: string) => string | undefined): string {
+  return formula.replace(/"(?:[^"]|"")*"|'(?:[^']|'')*'|\[(?:'[^\r\n]|[^\]'])*\]|(?<![\p{L}\p{N}_.!$\\\]])([A-Za-z_][A-Za-z_0-9.]*)\s*(?=\()/gu,
+    (match, name: string | undefined) => name ? rewrite(name) ?? match : match)
+}
+export function xlsxFutureFunctionName(name: string): string | undefined {
+  return /^_xlfn\.(?:_xlws\.)?(.+)$/i.exec(name)?.[1]
+}
 function calculationFormula(formula: string): string {
-  return formula.replace(/"(?:[^"]|"")*"|'(?:[^']|'')*'|\b_xlfn\.(?:_xlws\.)?([A-Za-z_][A-Za-z_0-9.]*)(?=\s*\()/gi,
-    (match, functionName: string | undefined) => functionName ?? match)
+  return mapXlsxFunctionNames(formula, xlsxFutureFunctionName)
 }
 
 /** Only an in-memory calculation projection crosses this boundary. The result is
@@ -72,7 +80,7 @@ export async function calculateXlsxHeadless(input: XlsxCalculationInput): Promis
       const code = formulaCode(formula)
       if (/[\[\]{}]/.test(code)) issues.push({ location, code: 'formula-reference-not-supported', message: '保留原公式：当前计算路径不支持外部、结构化或数组引用。' })
       for (const match of code.matchAll(/(?<![\w.])([A-Za-z_][A-Za-z_0-9.]*)\s*\(/g)) {
-        const token = match[1].replace(/^_xlfn\.(?:_xlws\.)?/i, '').toUpperCase()
+        const token = (xlsxFutureFunctionName(match[1]) ?? match[1]).toUpperCase()
         if (!functions.hasExecutor(token)) issues.push({ location, code: 'formula-function-not-supported', message: `保留原公式：计算引擎不支持函数 ${match[1]}。` })
         else if (requiresUnprojectedContext.has(token)) issues.push({ location, code: 'formula-context-not-supported', message: `保留原公式：函数 ${match[1]} 依赖尚未完整投影的文件、样式或透视表上下文。` })
         if (['SUBTOTAL', 'AGGREGATE'].includes(token) && input.sheets.some(sheet => sheet.visibilityUnsupported)) issues.push({ location, code: 'formula-filter-not-supported', message: '保留原公式：当前筛选规则不能可靠投影到隐藏行敏感的计算。' })

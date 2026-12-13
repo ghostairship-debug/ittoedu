@@ -1,4 +1,5 @@
 import { componentContainerForInstance, componentSurface } from '../../shared/contracts/component-platform/project'
+import { frameLinkOrder } from '../../shared/contracts/component-platform/frameLink'
 import type { ComponentEdit } from '../../shared/contracts/component-platform/operations'
 import { componentIsLocked, owningContainer, type ComponentContainer, type CourseProjectV10 } from '../../shared/contracts/component-platform/project'
 import { frameCorners, transformVector, invertMatrix, translateFrame } from '../components/geometry'
@@ -64,9 +65,17 @@ export function courseGeometryEdits(project: CourseProjectV10, instanceIds: read
     x: kind === 'left' ? left - box.left : kind === 'right' ? right - box.right : kind === 'center' ? (left + right - box.left - box.right) / 2 : 0,
     y: kind === 'top' ? top - box.top : kind === 'bottom' ? bottom - box.bottom : kind === 'middle' ? (top + bottom - box.top - box.bottom) / 2 : 0,
   }))
+  const moving = new Set([...deltas].flatMap(([id, delta]) => delta.x || delta.y ? [id] : []))
+  if (moving.size && ids.some(id => !moving.has(id) && project.instances[id].frameLink)) {
+    for (const id of frameLinkOrder(project).order) if (moving.has(project.instances[id].frameLink!.anchorId)) moving.add(id)
+  }
   return boxes.flatMap(box => {
     const delta = deltas.get(box.id)!
-    return delta.x === 0 && delta.y === 0 ? [] : [{ type: 'frame.set' as const, instanceId: box.id,
+    // An already aligned selected follower is a fixed target of this command.
+    // Its anchor may move, even when this object's requested delta is zero.
+    if (delta.x === 0 && delta.y === 0) return moving.has(box.id)
+      ? [{ type: 'frame.set' as const, instanceId: box.id, frame: project.instances[box.id].frame! }] : []
+    return [{ type: 'frame.set' as const, instanceId: box.id,
       frame: translateFrame(project.instances[box.id].frame!, transformVector(invertMatrix(componentParentMatrix(project, box.id)), delta)) }]
   })
 }

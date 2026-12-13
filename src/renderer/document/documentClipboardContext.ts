@@ -9,7 +9,7 @@ import { componentPackageMeta } from '../../shared/componentPackageMeta'
 import { parseComponentPackageFiles } from '../../core/drivers/codecs/importComponentPackage'
 import { courseProjectV10Schema, componentFlowPlacementSchema } from '../../shared/contracts/component-platform/schema'
 import { extractComponentLibraryEntry } from '../../core/components/library'
-import type { CourseObjectClipboardSource } from '../composition/crossSurfaceCommands'
+import { copiedPresentationOverrides, type CourseObjectClipboardSource } from '../../core/course/courseObjectEdits'
 import { componentDefinitionBuiltinKey, owningContainer, resolveComponentPresentation, type CourseProjectV10, type JsonValue } from '../../shared/contracts/component-platform/project'
 import { normalizeWorkProject } from '../../shared/contracts/component-platform/workProjectMigration'
 import type { ComponentLibraryEntry } from '../../shared/contracts/component-platform/library'
@@ -111,7 +111,7 @@ export function createCourseDocumentClipboardContext(source: CourseObjectClipboa
     const presentation = wrapper.container?.presentation
     if (presentation) {
       presentation.states = presentation.states.flatMap(state => {
-        const overrides = Object.fromEntries(Object.entries(state.overrides).filter(([id]) => ids.has(id)))
+        const overrides = copiedPresentationOverrides(source.project, containerId, state, ids)
         const families = stateFamilies.get(containerId)?.get(state.id) ?? {}
         for (const id of ids) if (componentDefinitionBuiltinKey(project.definitions[project.instances[id].definitionId]) === 'guoling.interactions') {
           const data = families[id] ?? { rules: [] }

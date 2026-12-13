@@ -128,7 +128,7 @@ export const workbenchServiceRegistrations = [
     supports: context => supportsWorkbenchService(context, 'delegation') && context.nativeDelegation !== false && context.fileAccess !== 'read',
     targets: () => [], handler: (context, input) => context.host.runNativeDelegate(context.runId, context.operationId, input) }),
   registerService(serviceDescriptor('delegate.acp', 'edit'), { capability: 'write', effect: 'delegation-job', family: 'jobs',
-    supports: context => supportsWorkbenchService(context, 'delegation') && context.fileAccess !== 'read',
+    supports: context => supportsWorkbenchService(context, 'delegation') && context.acpDelegation !== false && context.fileAccess !== 'read',
     targets: () => [], handler: (context, input) => context.host.runAcpDelegate(context.runId, context.operationId, input) }),
   registerService(serviceDescriptor('delegate.models', 'read'), { capability: 'read', effect: null, family: 'jobs', supports: context => supportsWorkbenchService(context, 'delegation'),
     targets: () => [], handler: context => context.host.delegationModels(context.runId) }),

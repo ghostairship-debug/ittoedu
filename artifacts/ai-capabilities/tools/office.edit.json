@@ -1,36 +1,1263 @@
 {
-  "description": "先用 office.inspect 读取内容。局部修改进入统一撤销历史，已打开文件保留可编辑草稿，写盘以 saved 为准。DOCX 支持正文、样式、表格、图片和页面设置。insertImage 在 after 段落后插图，PPTX replaceImage 原位换图，两者直接传本任务图片 source 或 resource 到 source 字段。imageSize 用 images[].index 定位，单改替代文字只填 image 和 alt。XLSX 支持公式、工作表、chartAdd 图表、crossSummary 可见行交叉汇总到新表、replaceText 跨表替换可见文本常量。不支持的公式保留并报告计算范围。PPTX 沿用零基 slide、shapeId，软件补齐幻灯片及图表部件和版本。chartValue 给出 series、point 和 value，同步数值缓存和内嵌工作簿。animationTiming 仅改可编辑行为时长。",
+  "description": "沿用本任务最近一次读取或写入回执中的版本和位置，未观察时先 office.inspect。最外层加 preview:true 同时查看修改后印样。局部修改进入统一撤销历史，已打开文件保留可编辑草稿，写盘以 saved 为准。DOCX 的 tableRowHeight 用 table、row、minHeightMm 改行高，0 恢复自动。insertImage 在 after 段落后插图，PPTX replaceImage 原位换图，两者直接传本任务图片 source 或 resource 到 source 字段。imageSize 用 images[].index 定位，单改替代文字只填 image 和 alt。XLSX 公式编辑用 {sheet,cell,value:{formula:\"A1+B1\"}}，字符串不计算。支持工作表、chartAdd 图表、crossSummary 可见行交叉汇总到新表、replaceText 跨表替换可见文本常量。不支持的公式保留并报告计算范围。PPTX 沿用零基 slide、shapeId，软件补齐幻灯片及图表部件和版本。replacePhrase 用 from、to 原位换唯一短语。chartValue 给出 series、point 和 value，同步数值缓存和内嵌工作簿。notes 用 slide 和 text 整页改已有演讲者备注，可与 chartValue 同批提交。animationTiming 仅改可编辑行为时长。",
   "inputSchema": {
     "$defs": {
       "__schema0": {
         "type": "boolean"
       },
       "__schema1": {
+        "properties": {
+          "pages": {
+            "items": {
+              "$ref": "#/$defs/__schema2"
+            },
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        "required": [
+          "pages"
+        ],
+        "type": "object"
+      },
+      "__schema10": {
+        "maximum": 558.8,
+        "minimum": 1,
+        "type": "number"
+      },
+      "__schema100": {
+        "const": "auto",
+        "type": "string"
+      },
+      "__schema101": {
+        "type": "boolean"
+      },
+      "__schema102": {
+        "type": "boolean"
+      },
+      "__schema103": {
+        "maxLength": 128,
+        "minLength": 1,
+        "type": "string"
+      },
+      "__schema104": {
+        "maximum": 409,
+        "minimum": 1,
+        "type": "number"
+      },
+      "__schema105": {
+        "type": "boolean"
+      },
+      "__schema106": {
+        "pattern": "^(?:[A-Fa-f0-9]{6}|[A-Fa-f0-9]{8})$",
+        "type": "string"
+      },
+      "__schema107": {
+        "pattern": "^(?:[A-Fa-f0-9]{6}|[A-Fa-f0-9]{8})$",
+        "type": "string"
+      },
+      "__schema108": {
+        "enum": [
+          "left",
+          "center",
+          "right"
+        ],
+        "type": "string"
+      },
+      "__schema109": {
+        "maxLength": 255,
+        "minLength": 1,
+        "type": "string"
+      },
+      "__schema11": {
+        "$ref": "#/$defs/__schema12"
+      },
+      "__schema110": {
+        "$ref": "#/$defs/__schema111",
+        "description": "长标题和说明可设为 true，按列宽自动换行。已有固定行高时可同时用 rowHeight 将 height 设为 auto。"
+      },
+      "__schema111": {
+        "type": "boolean"
+      },
+      "__schema112": {
+        "properties": {
+          "color": {
+            "pattern": "^(?:[A-Fa-f0-9]{6}|[A-Fa-f0-9]{8})$",
+            "type": "string"
+          },
+          "line": {
+            "enum": [
+              "thin",
+              "medium",
+              "thick",
+              "dashed",
+              "dotted"
+            ],
+            "type": "string"
+          },
+          "preset": {
+            "enum": [
+              "all",
+              "outside",
+              "none"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "preset"
+        ],
+        "type": "object"
+      },
+      "__schema113": {
+        "anyOf": [
+          {
+            "type": "boolean"
+          },
+          {
+            "const": "linked",
+            "type": "string"
+          }
+        ]
+      },
+      "__schema114": {
+        "anyOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "part": {
+                "$ref": "#/$defs/__schema120"
+              },
+              "partVersion": {
+                "$ref": "#/$defs/__schema122"
+              },
+              "shape": {
+                "$ref": "#/$defs/__schema116"
+              },
+              "shapeId": {
+                "$ref": "#/$defs/__schema118"
+              },
+              "slide": {
+                "$ref": "#/$defs/__schema115"
+              },
+              "source": {
+                "$ref": "#/$defs/__schema14"
+              },
+              "type": {
+                "const": "replaceImage",
+                "type": "string"
+              }
+            },
+            "required": [
+              "slide",
+              "shapeId",
+              "type",
+              "source"
+            ],
+            "type": "object"
+          },
+          {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/__schema124"
+              },
+              {
+                "$ref": "#/$defs/__schema125"
+              },
+              {
+                "$ref": "#/$defs/__schema127"
+              },
+              {
+                "$ref": "#/$defs/__schema132"
+              },
+              {
+                "$ref": "#/$defs/__schema144"
+              },
+              {
+                "$ref": "#/$defs/__schema152"
+              },
+              {
+                "$ref": "#/$defs/__schema157"
+              },
+              {
+                "$ref": "#/$defs/__schema158"
+              },
+              {
+                "$ref": "#/$defs/__schema159"
+              },
+              {
+                "$ref": "#/$defs/__schema165"
+              }
+            ]
+          },
+          {
+            "anyOf": [
+              {
+                "properties": {
+                  "notesPart": {
+                    "$ref": "#/$defs/__schema120",
+                    "description": "宿主沿用本页的备注部件"
+                  },
+                  "notesVersion": {
+                    "$ref": "#/$defs/__schema122",
+                    "description": "宿主沿用已读取的备注版本"
+                  },
+                  "part": {
+                    "$ref": "#/$defs/__schema120"
+                  },
+                  "partVersion": {
+                    "$ref": "#/$defs/__schema122"
+                  },
+                  "slide": {
+                    "$ref": "#/$defs/__schema115"
+                  },
+                  "text": {
+                    "description": "本页完整演讲者备注，换行分段。仅修改已有备注正文，可与图表修改一起提交。",
+                    "type": "string"
+                  },
+                  "type": {
+                    "const": "notes",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "slide",
+                  "type",
+                  "text"
+                ],
+                "type": "object"
+              },
+              {
+                "properties": {
+                  "axis": {
+                    "$ref": "#/$defs/__schema166",
+                    "description": "XY 散点图按 xValues 或 yValues 指定轴。普通系列省略。"
+                  },
+                  "chartPart": {
+                    "$ref": "#/$defs/__schema120"
+                  },
+                  "chartVersion": {
+                    "$ref": "#/$defs/__schema122"
+                  },
+                  "part": {
+                    "$ref": "#/$defs/__schema120"
+                  },
+                  "partVersion": {
+                    "$ref": "#/$defs/__schema122"
+                  },
+                  "point": {
+                    "description": "inspect 返回的数值点 index",
+                    "maximum": 9007199254740991,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "series": {
+                    "description": "inspect 返回的系列 index",
+                    "maximum": 9007199254740991,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "shape": {
+                    "$ref": "#/$defs/__schema116"
+                  },
+                  "shapeId": {
+                    "$ref": "#/$defs/__schema126"
+                  },
+                  "slide": {
+                    "$ref": "#/$defs/__schema115"
+                  },
+                  "type": {
+                    "const": "chartValue",
+                    "type": "string"
+                  },
+                  "value": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "slide",
+                  "shapeId",
+                  "type",
+                  "series",
+                  "point",
+                  "value"
+                ],
+                "type": "object"
+              },
+              {
+                "properties": {
+                  "durationMs": {
+                    "description": "已有动画行为的持续毫秒数；不改变触发和对象关系",
+                    "maximum": 86400000,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "part": {
+                    "$ref": "#/$defs/__schema120"
+                  },
+                  "partVersion": {
+                    "$ref": "#/$defs/__schema122"
+                  },
+                  "slide": {
+                    "$ref": "#/$defs/__schema115"
+                  },
+                  "timingId": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "type": {
+                    "const": "animationTiming",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "slide",
+                  "type",
+                  "timingId",
+                  "durationMs"
+                ],
+                "type": "object"
+              }
+            ]
+          }
+        ]
+      },
+      "__schema115": {
+        "maximum": 9007199254740991,
+        "minimum": 0,
+        "type": "integer"
+      },
+      "__schema116": {
+        "$ref": "#/$defs/__schema117",
+        "description": "兼容按唯一名称定位；重名时请使用 inspect 返回的 shapeId"
+      },
+      "__schema117": {
+        "type": "string"
+      },
+      "__schema118": {
+        "$ref": "#/$defs/__schema119",
+        "description": "inspect 返回的原件形状标识；提供时优先于名称定位"
+      },
+      "__schema119": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "__schema12": {
+        "maximum": 558.8,
+        "minimum": 1,
+        "type": "number"
+      },
+      "__schema120": {
+        "$ref": "#/$defs/__schema121",
+        "description": "可省略，宿主沿用已观察的幻灯片部件"
+      },
+      "__schema121": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "__schema122": {
+        "$ref": "#/$defs/__schema123",
+        "description": "可省略，宿主沿用已观察的部件版本"
+      },
+      "__schema123": {
+        "pattern": "^[a-f0-9]{64}$",
+        "type": "string"
+      },
+      "__schema124": {
+        "properties": {
+          "paragraph": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "part": {
+            "$ref": "#/$defs/__schema120"
+          },
+          "partVersion": {
+            "$ref": "#/$defs/__schema122"
+          },
+          "shape": {
+            "$ref": "#/$defs/__schema116"
+          },
+          "shapeId": {
+            "$ref": "#/$defs/__schema118"
+          },
+          "slide": {
+            "$ref": "#/$defs/__schema115"
+          },
+          "text": {
+            "type": "string"
+          },
+          "type": {
+            "const": "text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "slide",
+          "text"
+        ],
+        "type": "object"
+      },
+      "__schema125": {
+        "properties": {
+          "paragraph": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "part": {
+            "$ref": "#/$defs/__schema120"
+          },
+          "partVersion": {
+            "$ref": "#/$defs/__schema122"
+          },
+          "run": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "shape": {
+            "$ref": "#/$defs/__schema116"
+          },
+          "shapeId": {
+            "$ref": "#/$defs/__schema126"
+          },
+          "slide": {
+            "$ref": "#/$defs/__schema115"
+          },
+          "text": {
+            "type": "string"
+          },
+          "type": {
+            "const": "runText",
+            "type": "string"
+          }
+        },
+        "required": [
+          "slide",
+          "shapeId",
+          "type",
+          "paragraph",
+          "run",
+          "text"
+        ],
+        "type": "object"
+      },
+      "__schema126": {
+        "$ref": "#/$defs/__schema118"
+      },
+      "__schema127": {
+        "description": "只替换目标内唯一的原文，可跨文字 run，保持换行结构和其他格式。",
+        "properties": {
+          "from": {
+            "$ref": "#/$defs/__schema129"
+          },
+          "paragraph": {
+            "$ref": "#/$defs/__schema131"
+          },
+          "part": {
+            "$ref": "#/$defs/__schema120"
+          },
+          "partVersion": {
+            "$ref": "#/$defs/__schema122"
+          },
+          "shape": {
+            "$ref": "#/$defs/__schema116"
+          },
+          "shapeId": {
+            "$ref": "#/$defs/__schema126"
+          },
+          "slide": {
+            "$ref": "#/$defs/__schema115"
+          },
+          "to": {
+            "$ref": "#/$defs/__schema130"
+          },
+          "type": {
+            "$ref": "#/$defs/__schema128"
+          }
+        },
+        "required": [
+          "slide",
+          "shapeId",
+          "type",
+          "from",
+          "to"
+        ],
+        "type": "object"
+      },
+      "__schema128": {
+        "const": "replacePhrase",
+        "type": "string"
+      },
+      "__schema129": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "__schema13": {
+        "maxLength": 1000,
+        "type": "string"
+      },
+      "__schema130": {
+        "type": "string"
+      },
+      "__schema131": {
+        "maximum": 9007199254740991,
+        "minimum": 0,
+        "type": "integer"
+      },
+      "__schema132": {
+        "properties": {
+          "height": {
+            "$ref": "#/$defs/__schema140"
+          },
+          "part": {
+            "$ref": "#/$defs/__schema120"
+          },
+          "partVersion": {
+            "$ref": "#/$defs/__schema122"
+          },
+          "rotation": {
+            "$ref": "#/$defs/__schema142"
+          },
+          "shape": {
+            "$ref": "#/$defs/__schema116"
+          },
+          "shapeId": {
+            "$ref": "#/$defs/__schema126"
+          },
+          "slide": {
+            "$ref": "#/$defs/__schema115"
+          },
+          "type": {
+            "$ref": "#/$defs/__schema133"
+          },
+          "width": {
+            "$ref": "#/$defs/__schema138"
+          },
+          "x": {
+            "$ref": "#/$defs/__schema134"
+          },
+          "y": {
+            "$ref": "#/$defs/__schema136"
+          }
+        },
+        "required": [
+          "slide",
+          "shapeId",
+          "type"
+        ],
+        "type": "object"
+      },
+      "__schema133": {
+        "const": "transform",
+        "type": "string"
+      },
+      "__schema134": {
+        "$ref": "#/$defs/__schema135",
+        "description": "对象父坐标中的横向位置，单位磅；沿用inspect的frame单位"
+      },
+      "__schema135": {
+        "type": "number"
+      },
+      "__schema136": {
+        "$ref": "#/$defs/__schema137",
+        "description": "对象父坐标中的纵向位置，单位磅"
+      },
+      "__schema137": {
+        "type": "number"
+      },
+      "__schema138": {
+        "$ref": "#/$defs/__schema139",
+        "description": "宽度，单位磅"
+      },
+      "__schema139": {
+        "exclusiveMinimum": 0,
+        "type": "number"
+      },
+      "__schema14": {
+        "description": "本任务已授权的图片 source 或 resource，原样引用；不要填文件路径或图片字节。",
+        "minLength": 1,
+        "type": "string"
+      },
+      "__schema140": {
+        "$ref": "#/$defs/__schema141",
+        "description": "高度，单位磅"
+      },
+      "__schema141": {
+        "exclusiveMinimum": 0,
+        "type": "number"
+      },
+      "__schema142": {
+        "$ref": "#/$defs/__schema143",
+        "description": "旋转角，单位度"
+      },
+      "__schema143": {
+        "type": "number"
+      },
+      "__schema144": {
+        "properties": {
+          "paragraph": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "part": {
+            "$ref": "#/$defs/__schema120"
+          },
+          "partVersion": {
+            "$ref": "#/$defs/__schema122"
+          },
+          "run": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "shape": {
+            "$ref": "#/$defs/__schema116"
+          },
+          "shapeId": {
+            "$ref": "#/$defs/__schema126"
+          },
+          "slide": {
+            "$ref": "#/$defs/__schema115"
+          },
+          "style": {
+            "properties": {
+              "bold": {
+                "$ref": "#/$defs/__schema145"
+              },
+              "color": {
+                "$ref": "#/$defs/__schema151"
+              },
+              "fontFamily": {
+                "$ref": "#/$defs/__schema150"
+              },
+              "fontSize": {
+                "$ref": "#/$defs/__schema148"
+              },
+              "italic": {
+                "$ref": "#/$defs/__schema146"
+              },
+              "underline": {
+                "$ref": "#/$defs/__schema147"
+              }
+            },
+            "type": "object"
+          },
+          "type": {
+            "const": "textStyle",
+            "type": "string"
+          }
+        },
+        "required": [
+          "slide",
+          "shapeId",
+          "type",
+          "style"
+        ],
+        "type": "object"
+      },
+      "__schema145": {
+        "type": "boolean"
+      },
+      "__schema146": {
+        "type": "boolean"
+      },
+      "__schema147": {
+        "type": "boolean"
+      },
+      "__schema148": {
+        "$ref": "#/$defs/__schema149",
+        "description": "字号，单位为磅"
+      },
+      "__schema149": {
+        "exclusiveMinimum": 0,
+        "type": "number"
+      },
+      "__schema15": {
+        "properties": {
+          "offset": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "paragraph": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "paragraph",
+          "offset"
+        ],
+        "type": "object"
+      },
+      "__schema150": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "__schema151": {
+        "pattern": "^[a-fA-F0-9]{6}$",
+        "type": "string"
+      },
+      "__schema152": {
+        "properties": {
+          "fill": {
+            "$ref": "#/$defs/__schema154"
+          },
+          "part": {
+            "$ref": "#/$defs/__schema120"
+          },
+          "partVersion": {
+            "$ref": "#/$defs/__schema122"
+          },
+          "shape": {
+            "$ref": "#/$defs/__schema116"
+          },
+          "shapeId": {
+            "$ref": "#/$defs/__schema126"
+          },
+          "slide": {
+            "$ref": "#/$defs/__schema115"
+          },
+          "stroke": {
+            "$ref": "#/$defs/__schema155"
+          },
+          "strokeWidth": {
+            "$ref": "#/$defs/__schema156"
+          },
+          "type": {
+            "$ref": "#/$defs/__schema153"
+          }
+        },
+        "required": [
+          "slide",
+          "shapeId",
+          "type"
+        ],
+        "type": "object"
+      },
+      "__schema153": {
+        "const": "shapeStyle",
+        "type": "string"
+      },
+      "__schema154": {
+        "anyOf": [
+          {
+            "pattern": "^[a-fA-F0-9]{6}$",
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "__schema155": {
+        "anyOf": [
+          {
+            "pattern": "^[a-fA-F0-9]{6}$",
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "__schema156": {
+        "minimum": 0,
+        "type": "number"
+      },
+      "__schema157": {
+        "properties": {
+          "part": {
+            "$ref": "#/$defs/__schema120"
+          },
+          "partVersion": {
+            "$ref": "#/$defs/__schema122"
+          },
+          "position": {
+            "enum": [
+              "front",
+              "back",
+              "forward",
+              "backward"
+            ],
+            "type": "string"
+          },
+          "shape": {
+            "$ref": "#/$defs/__schema116"
+          },
+          "shapeId": {
+            "$ref": "#/$defs/__schema126"
+          },
+          "slide": {
+            "$ref": "#/$defs/__schema115"
+          },
+          "type": {
+            "const": "layer",
+            "type": "string"
+          }
+        },
+        "required": [
+          "slide",
+          "shapeId",
+          "type",
+          "position"
+        ],
+        "type": "object"
+      },
+      "__schema158": {
+        "properties": {
+          "image": {
+            "properties": {
+              "base64": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "contentType": {
+                "enum": [
+                  "image/png",
+                  "image/jpeg",
+                  "image/gif"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "contentType",
+              "base64"
+            ],
+            "type": "object"
+          },
+          "part": {
+            "$ref": "#/$defs/__schema120"
+          },
+          "partVersion": {
+            "$ref": "#/$defs/__schema122"
+          },
+          "shape": {
+            "$ref": "#/$defs/__schema116"
+          },
+          "shapeId": {
+            "$ref": "#/$defs/__schema126"
+          },
+          "slide": {
+            "$ref": "#/$defs/__schema115"
+          },
+          "type": {
+            "const": "replaceImage",
+            "type": "string"
+          }
+        },
+        "required": [
+          "slide",
+          "shapeId",
+          "type",
+          "image"
+        ],
+        "type": "object"
+      },
+      "__schema159": {
+        "properties": {
+          "bottom": {
+            "$ref": "#/$defs/__schema164"
+          },
+          "left": {
+            "$ref": "#/$defs/__schema161"
+          },
+          "part": {
+            "$ref": "#/$defs/__schema120"
+          },
+          "partVersion": {
+            "$ref": "#/$defs/__schema122"
+          },
+          "right": {
+            "$ref": "#/$defs/__schema163"
+          },
+          "shape": {
+            "$ref": "#/$defs/__schema116"
+          },
+          "shapeId": {
+            "$ref": "#/$defs/__schema126"
+          },
+          "slide": {
+            "$ref": "#/$defs/__schema115"
+          },
+          "top": {
+            "$ref": "#/$defs/__schema162"
+          },
+          "type": {
+            "$ref": "#/$defs/__schema160"
+          }
+        },
+        "required": [
+          "slide",
+          "shapeId",
+          "type",
+          "left",
+          "top",
+          "right",
+          "bottom"
+        ],
+        "type": "object"
+      },
+      "__schema16": {
+        "properties": {
+          "runs": {
+            "items": {
+              "properties": {
+                "style": {
+                  "$ref": "#/$defs/__schema17"
+                },
+                "text": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "text"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "style": {
+            "$ref": "#/$defs/__schema27"
+          }
+        },
+        "required": [
+          "runs"
+        ],
+        "type": "object"
+      },
+      "__schema160": {
+        "const": "imageCrop",
+        "type": "string"
+      },
+      "__schema161": {
+        "type": "number"
+      },
+      "__schema162": {
+        "type": "number"
+      },
+      "__schema163": {
+        "type": "number"
+      },
+      "__schema164": {
+        "type": "number"
+      },
+      "__schema165": {
+        "properties": {
+          "column": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "part": {
+            "$ref": "#/$defs/__schema120"
+          },
+          "partVersion": {
+            "$ref": "#/$defs/__schema122"
+          },
+          "row": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "shape": {
+            "$ref": "#/$defs/__schema116"
+          },
+          "shapeId": {
+            "$ref": "#/$defs/__schema126"
+          },
+          "slide": {
+            "$ref": "#/$defs/__schema115"
+          },
+          "text": {
+            "type": "string"
+          },
+          "type": {
+            "const": "tableCell",
+            "type": "string"
+          }
+        },
+        "required": [
+          "slide",
+          "shapeId",
+          "type",
+          "row",
+          "column",
+          "text"
+        ],
+        "type": "object"
+      },
+      "__schema166": {
+        "enum": [
+          "x",
+          "y"
+        ],
+        "type": "string"
+      },
+      "__schema17": {
+        "properties": {
+          "bold": {
+            "$ref": "#/$defs/__schema18"
+          },
+          "color": {
+            "$ref": "#/$defs/__schema24"
+          },
+          "fontFamily": {
+            "$ref": "#/$defs/__schema22"
+          },
+          "fontSize": {
+            "$ref": "#/$defs/__schema23"
+          },
+          "highlight": {
+            "$ref": "#/$defs/__schema25"
+          },
+          "italic": {
+            "$ref": "#/$defs/__schema19"
+          },
+          "strike": {
+            "$ref": "#/$defs/__schema21"
+          },
+          "underline": {
+            "$ref": "#/$defs/__schema20"
+          },
+          "verticalAlign": {
+            "$ref": "#/$defs/__schema26"
+          }
+        },
+        "type": "object"
+      },
+      "__schema18": {
+        "type": "boolean"
+      },
+      "__schema19": {
+        "type": "boolean"
+      },
+      "__schema2": {
+        "exclusiveMinimum": 0,
+        "maximum": 9007199254740991,
+        "type": "integer"
+      },
+      "__schema20": {
+        "type": "boolean"
+      },
+      "__schema21": {
+        "type": "boolean"
+      },
+      "__schema22": {
+        "maxLength": 128,
+        "minLength": 1,
+        "type": "string"
+      },
+      "__schema23": {
+        "maximum": 400,
+        "minimum": 1,
+        "type": "number"
+      },
+      "__schema24": {
+        "pattern": "^(?:[0-9A-Fa-f]{6}|auto)$",
+        "type": "string"
+      },
+      "__schema25": {
+        "enum": [
+          "none",
+          "yellow",
+          "green",
+          "cyan",
+          "magenta",
+          "blue",
+          "red",
+          "darkBlue",
+          "darkCyan",
+          "darkGreen",
+          "darkMagenta",
+          "darkRed",
+          "darkYellow",
+          "darkGray",
+          "lightGray",
+          "black",
+          "white"
+        ],
+        "type": "string"
+      },
+      "__schema26": {
+        "enum": [
+          "baseline",
+          "superscript",
+          "subscript"
+        ],
+        "type": "string"
+      },
+      "__schema27": {
+        "properties": {
+          "alignment": {
+            "$ref": "#/$defs/__schema28"
+          },
+          "bold": {
+            "$ref": "#/$defs/__schema18"
+          },
+          "color": {
+            "$ref": "#/$defs/__schema24"
+          },
+          "firstLineIndent": {
+            "$ref": "#/$defs/__schema32"
+          },
+          "fontFamily": {
+            "$ref": "#/$defs/__schema22"
+          },
+          "fontSize": {
+            "$ref": "#/$defs/__schema23"
+          },
+          "heading": {
+            "$ref": "#/$defs/__schema29"
+          },
+          "highlight": {
+            "$ref": "#/$defs/__schema25"
+          },
+          "indentLeft": {
+            "$ref": "#/$defs/__schema30"
+          },
+          "indentRight": {
+            "$ref": "#/$defs/__schema31"
+          },
+          "italic": {
+            "$ref": "#/$defs/__schema19"
+          },
+          "keepNext": {
+            "$ref": "#/$defs/__schema36"
+          },
+          "lineSpacing": {
+            "$ref": "#/$defs/__schema35"
+          },
+          "list": {
+            "$ref": "#/$defs/__schema38"
+          },
+          "listLevel": {
+            "$ref": "#/$defs/__schema39"
+          },
+          "pageBreakBefore": {
+            "$ref": "#/$defs/__schema37"
+          },
+          "spaceAfter": {
+            "$ref": "#/$defs/__schema34"
+          },
+          "spaceBefore": {
+            "$ref": "#/$defs/__schema33"
+          },
+          "strike": {
+            "$ref": "#/$defs/__schema21"
+          },
+          "underline": {
+            "$ref": "#/$defs/__schema20"
+          },
+          "verticalAlign": {
+            "$ref": "#/$defs/__schema26"
+          }
+        },
+        "type": "object"
+      },
+      "__schema28": {
+        "enum": [
+          "left",
+          "center",
+          "right",
+          "both"
+        ],
+        "type": "string"
+      },
+      "__schema29": {
+        "enum": [
+          "Normal",
+          "Title",
+          "Heading1",
+          "Heading2",
+          "Heading3"
+        ],
+        "type": "string"
+      },
+      "__schema3": {
+        "type": "boolean"
+      },
+      "__schema30": {
+        "maximum": 1440,
+        "minimum": 0,
+        "type": "number"
+      },
+      "__schema31": {
+        "maximum": 1440,
+        "minimum": 0,
+        "type": "number"
+      },
+      "__schema32": {
+        "maximum": 1440,
+        "minimum": -1440,
+        "type": "number"
+      },
+      "__schema33": {
+        "maximum": 1584,
+        "minimum": 0,
+        "type": "number"
+      },
+      "__schema34": {
+        "maximum": 1584,
+        "minimum": 0,
+        "type": "number"
+      },
+      "__schema35": {
+        "maximum": 10,
+        "minimum": 0.5,
+        "type": "number"
+      },
+      "__schema36": {
+        "type": "boolean"
+      },
+      "__schema37": {
+        "type": "boolean"
+      },
+      "__schema38": {
+        "enum": [
+          "none",
+          "bullet",
+          "decimal"
+        ],
+        "type": "string"
+      },
+      "__schema39": {
+        "maximum": 8,
+        "minimum": 0,
+        "type": "integer"
+      },
+      "__schema4": {
         "anyOf": [
           {
             "additionalProperties": false,
             "description": "插入 PNG / JPEG，宽高单位毫米。省略尺寸时按图片比例适配，给出单边时自动计算另一边。",
             "properties": {
               "after": {
-                "$ref": "#/$defs/__schema3"
+                "$ref": "#/$defs/__schema6"
               },
               "alt": {
-                "$ref": "#/$defs/__schema10"
+                "$ref": "#/$defs/__schema13"
               },
               "height": {
-                "$ref": "#/$defs/__schema8"
-              },
-              "name": {
-                "$ref": "#/$defs/__schema4"
-              },
-              "source": {
                 "$ref": "#/$defs/__schema11"
               },
+              "name": {
+                "$ref": "#/$defs/__schema7"
+              },
+              "source": {
+                "$ref": "#/$defs/__schema14"
+              },
               "type": {
-                "$ref": "#/$defs/__schema2"
+                "$ref": "#/$defs/__schema5"
               },
               "width": {
-                "$ref": "#/$defs/__schema6"
+                "$ref": "#/$defs/__schema9"
               }
             },
             "required": [
@@ -45,17 +1272,17 @@
               {
                 "properties": {
                   "end": {
-                    "$ref": "#/$defs/__schema12"
+                    "$ref": "#/$defs/__schema15"
                   },
                   "paragraphs": {
                     "items": {
-                      "$ref": "#/$defs/__schema13"
+                      "$ref": "#/$defs/__schema16"
                     },
                     "minItems": 1,
                     "type": "array"
                   },
                   "start": {
-                    "$ref": "#/$defs/__schema12"
+                    "$ref": "#/$defs/__schema15"
                   },
                   "type": {
                     "const": "replaceRange",
@@ -73,19 +1300,19 @@
               {
                 "properties": {
                   "from": {
-                    "$ref": "#/$defs/__schema39"
+                    "$ref": "#/$defs/__schema42"
                   },
                   "index": {
-                    "$ref": "#/$defs/__schema38"
-                  },
-                  "style": {
                     "$ref": "#/$defs/__schema41"
                   },
+                  "style": {
+                    "$ref": "#/$defs/__schema44"
+                  },
                   "to": {
-                    "$ref": "#/$defs/__schema40"
+                    "$ref": "#/$defs/__schema43"
                   },
                   "type": {
-                    "$ref": "#/$defs/__schema37"
+                    "$ref": "#/$defs/__schema40"
                   }
                 },
                 "required": [
@@ -127,7 +1354,7 @@
                     "type": "integer"
                   },
                   "style": {
-                    "$ref": "#/$defs/__schema24"
+                    "$ref": "#/$defs/__schema27"
                   },
                   "type": {
                     "const": "paragraphStyle",
@@ -241,7 +1468,7 @@
                   {
                     "properties": {
                       "index": {
-                        "$ref": "#/$defs/__schema42"
+                        "$ref": "#/$defs/__schema45"
                       },
                       "kind": {
                         "enum": [
@@ -252,7 +1479,7 @@
                         "type": "string"
                       },
                       "offset": {
-                        "$ref": "#/$defs/__schema42"
+                        "$ref": "#/$defs/__schema45"
                       },
                       "type": {
                         "const": "insertBreak",
@@ -270,22 +1497,22 @@
                   {
                     "properties": {
                       "kind": {
-                        "$ref": "#/$defs/__schema44"
-                      },
-                      "pageNumber": {
                         "$ref": "#/$defs/__schema47"
                       },
+                      "pageNumber": {
+                        "$ref": "#/$defs/__schema50"
+                      },
                       "section": {
-                        "$ref": "#/$defs/__schema42"
+                        "$ref": "#/$defs/__schema45"
                       },
                       "text": {
-                        "$ref": "#/$defs/__schema46"
+                        "$ref": "#/$defs/__schema49"
                       },
                       "type": {
-                        "$ref": "#/$defs/__schema43"
+                        "$ref": "#/$defs/__schema46"
                       },
                       "variant": {
-                        "$ref": "#/$defs/__schema45"
+                        "$ref": "#/$defs/__schema48"
                       }
                     },
                     "required": [
@@ -304,7 +1531,7 @@
                         "type": "integer"
                       },
                       "section": {
-                        "$ref": "#/$defs/__schema42"
+                        "$ref": "#/$defs/__schema45"
                       },
                       "separator": {
                         "type": "boolean"
@@ -329,10 +1556,10 @@
                   {
                     "properties": {
                       "after": {
-                        "$ref": "#/$defs/__schema3"
+                        "$ref": "#/$defs/__schema6"
                       },
                       "alt": {
-                        "$ref": "#/$defs/__schema10"
+                        "$ref": "#/$defs/__schema13"
                       },
                       "base64": {
                         "maxLength": 7340032,
@@ -341,7 +1568,7 @@
                         "type": "string"
                       },
                       "height": {
-                        "$ref": "#/$defs/__schema9"
+                        "$ref": "#/$defs/__schema12"
                       },
                       "mime": {
                         "enum": [
@@ -351,13 +1578,13 @@
                         "type": "string"
                       },
                       "name": {
-                        "$ref": "#/$defs/__schema5"
+                        "$ref": "#/$defs/__schema8"
                       },
                       "type": {
-                        "$ref": "#/$defs/__schema2"
+                        "$ref": "#/$defs/__schema5"
                       },
                       "width": {
-                        "$ref": "#/$defs/__schema7"
+                        "$ref": "#/$defs/__schema10"
                       }
                     },
                     "required": [
@@ -375,19 +1602,19 @@
                     "description": "调整行内图片尺寸（毫米）或替代文字。省略属性保持不变。",
                     "properties": {
                       "alt": {
-                        "$ref": "#/$defs/__schema10"
+                        "$ref": "#/$defs/__schema13"
                       },
                       "height": {
-                        "$ref": "#/$defs/__schema51"
+                        "$ref": "#/$defs/__schema54"
                       },
                       "image": {
-                        "$ref": "#/$defs/__schema49"
+                        "$ref": "#/$defs/__schema52"
                       },
                       "type": {
-                        "$ref": "#/$defs/__schema48"
+                        "$ref": "#/$defs/__schema51"
                       },
                       "width": {
-                        "$ref": "#/$defs/__schema50"
+                        "$ref": "#/$defs/__schema53"
                       }
                     },
                     "required": [
@@ -406,7 +1633,7 @@
                         "type": "string"
                       },
                       "image": {
-                        "$ref": "#/$defs/__schema42"
+                        "$ref": "#/$defs/__schema45"
                       },
                       "type": {
                         "const": "moveImage",
@@ -423,19 +1650,19 @@
                   {
                     "properties": {
                       "from": {
-                        "$ref": "#/$defs/__schema42"
+                        "$ref": "#/$defs/__schema45"
                       },
                       "index": {
-                        "$ref": "#/$defs/__schema42"
+                        "$ref": "#/$defs/__schema45"
                       },
                       "to": {
-                        "$ref": "#/$defs/__schema42"
+                        "$ref": "#/$defs/__schema45"
                       },
                       "type": {
-                        "$ref": "#/$defs/__schema52"
+                        "$ref": "#/$defs/__schema55"
                       },
                       "url": {
-                        "$ref": "#/$defs/__schema53"
+                        "$ref": "#/$defs/__schema56"
                       }
                     },
                     "required": [
@@ -479,17 +1706,44 @@
                   },
                   {
                     "properties": {
-                      "fixed": {
-                        "$ref": "#/$defs/__schema57"
+                      "minHeightMm": {
+                        "description": "本行内容区最小高度（毫米），0 恢复自动行高。印刷高度另加上下内边距。",
+                        "maximum": 558.8,
+                        "minimum": 0,
+                        "type": "number"
+                      },
+                      "row": {
+                        "$ref": "#/$defs/__schema45"
                       },
                       "table": {
-                        "$ref": "#/$defs/__schema42"
+                        "$ref": "#/$defs/__schema45"
                       },
                       "type": {
-                        "$ref": "#/$defs/__schema54"
+                        "const": "tableRowHeight",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "type",
+                      "table",
+                      "row",
+                      "minHeightMm"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "properties": {
+                      "fixed": {
+                        "$ref": "#/$defs/__schema60"
+                      },
+                      "table": {
+                        "$ref": "#/$defs/__schema45"
+                      },
+                      "type": {
+                        "$ref": "#/$defs/__schema57"
                       },
                       "widths": {
-                        "$ref": "#/$defs/__schema55"
+                        "$ref": "#/$defs/__schema58"
                       }
                     },
                     "required": [
@@ -513,7 +1767,7 @@
                         "type": "string"
                       },
                       "column": {
-                        "$ref": "#/$defs/__schema42"
+                        "$ref": "#/$defs/__schema45"
                       },
                       "columnCount": {
                         "maximum": 20,
@@ -521,7 +1775,7 @@
                         "type": "integer"
                       },
                       "row": {
-                        "$ref": "#/$defs/__schema42"
+                        "$ref": "#/$defs/__schema45"
                       },
                       "rowCount": {
                         "maximum": 50,
@@ -529,7 +1783,7 @@
                         "type": "integer"
                       },
                       "table": {
-                        "$ref": "#/$defs/__schema42"
+                        "$ref": "#/$defs/__schema45"
                       },
                       "type": {
                         "const": "tableStructure",
@@ -549,37 +1803,37 @@
                     "additionalProperties": false,
                     "properties": {
                       "border": {
-                        "$ref": "#/$defs/__schema68"
+                        "$ref": "#/$defs/__schema71"
                       },
                       "column": {
-                        "$ref": "#/$defs/__schema42"
+                        "$ref": "#/$defs/__schema45"
                       },
                       "columnCount": {
-                        "$ref": "#/$defs/__schema60"
+                        "$ref": "#/$defs/__schema63"
                       },
                       "fill": {
-                        "$ref": "#/$defs/__schema61"
-                      },
-                      "height": {
                         "$ref": "#/$defs/__schema64"
                       },
+                      "height": {
+                        "$ref": "#/$defs/__schema67"
+                      },
                       "heightRule": {
-                        "$ref": "#/$defs/__schema66"
+                        "$ref": "#/$defs/__schema69"
                       },
                       "row": {
-                        "$ref": "#/$defs/__schema42"
+                        "$ref": "#/$defs/__schema45"
                       },
                       "rowCount": {
-                        "$ref": "#/$defs/__schema59"
+                        "$ref": "#/$defs/__schema62"
                       },
                       "table": {
-                        "$ref": "#/$defs/__schema42"
+                        "$ref": "#/$defs/__schema45"
                       },
                       "type": {
-                        "$ref": "#/$defs/__schema58"
+                        "$ref": "#/$defs/__schema61"
                       },
                       "verticalAlign": {
-                        "$ref": "#/$defs/__schema63"
+                        "$ref": "#/$defs/__schema66"
                       }
                     },
                     "required": [
@@ -630,7 +1884,7 @@
                         "type": "string"
                       },
                       "section": {
-                        "$ref": "#/$defs/__schema42"
+                        "$ref": "#/$defs/__schema45"
                       },
                       "type": {
                         "const": "pageSetup",
@@ -654,1099 +1908,14 @@
           }
         ]
       },
-      "__schema10": {
-        "maxLength": 1000,
-        "type": "string"
-      },
-      "__schema100": {
-        "maximum": 409,
-        "minimum": 1,
-        "type": "number"
-      },
-      "__schema101": {
-        "type": "boolean"
-      },
-      "__schema102": {
-        "pattern": "^(?:[A-Fa-f0-9]{6}|[A-Fa-f0-9]{8})$",
-        "type": "string"
-      },
-      "__schema103": {
-        "pattern": "^(?:[A-Fa-f0-9]{6}|[A-Fa-f0-9]{8})$",
-        "type": "string"
-      },
-      "__schema104": {
-        "enum": [
-          "left",
-          "center",
-          "right"
-        ],
-        "type": "string"
-      },
-      "__schema105": {
-        "maxLength": 255,
-        "minLength": 1,
-        "type": "string"
-      },
-      "__schema106": {
-        "$ref": "#/$defs/__schema107",
-        "description": "长标题和说明可设为 true，按列宽自动换行。已有固定行高时可同时用 rowHeight 将 height 设为 auto。"
-      },
-      "__schema107": {
-        "type": "boolean"
-      },
-      "__schema108": {
-        "properties": {
-          "color": {
-            "pattern": "^(?:[A-Fa-f0-9]{6}|[A-Fa-f0-9]{8})$",
-            "type": "string"
-          },
-          "line": {
-            "enum": [
-              "thin",
-              "medium",
-              "thick",
-              "dashed",
-              "dotted"
-            ],
-            "type": "string"
-          },
-          "preset": {
-            "enum": [
-              "all",
-              "outside",
-              "none"
-            ],
-            "type": "string"
-          }
-        },
-        "required": [
-          "preset"
-        ],
-        "type": "object"
-      },
-      "__schema109": {
-        "anyOf": [
-          {
-            "additionalProperties": false,
-            "properties": {
-              "part": {
-                "$ref": "#/$defs/__schema115"
-              },
-              "partVersion": {
-                "$ref": "#/$defs/__schema117"
-              },
-              "shape": {
-                "$ref": "#/$defs/__schema111"
-              },
-              "shapeId": {
-                "$ref": "#/$defs/__schema113"
-              },
-              "slide": {
-                "$ref": "#/$defs/__schema110"
-              },
-              "source": {
-                "$ref": "#/$defs/__schema11"
-              },
-              "type": {
-                "const": "replaceImage",
-                "type": "string"
-              }
-            },
-            "required": [
-              "slide",
-              "shapeId",
-              "type",
-              "source"
-            ],
-            "type": "object"
-          },
-          {
-            "anyOf": [
-              {
-                "$ref": "#/$defs/__schema119"
-              },
-              {
-                "$ref": "#/$defs/__schema120"
-              },
-              {
-                "$ref": "#/$defs/__schema122"
-              },
-              {
-                "$ref": "#/$defs/__schema134"
-              },
-              {
-                "$ref": "#/$defs/__schema142"
-              },
-              {
-                "$ref": "#/$defs/__schema147"
-              },
-              {
-                "$ref": "#/$defs/__schema148"
-              },
-              {
-                "$ref": "#/$defs/__schema149"
-              },
-              {
-                "$ref": "#/$defs/__schema155"
-              }
-            ]
-          },
-          {
-            "anyOf": [
-              {
-                "properties": {
-                  "chartPart": {
-                    "$ref": "#/$defs/__schema115"
-                  },
-                  "chartVersion": {
-                    "$ref": "#/$defs/__schema117"
-                  },
-                  "part": {
-                    "$ref": "#/$defs/__schema115"
-                  },
-                  "partVersion": {
-                    "$ref": "#/$defs/__schema117"
-                  },
-                  "point": {
-                    "description": "inspect 返回的数值点 index",
-                    "maximum": 9007199254740991,
-                    "minimum": 0,
-                    "type": "integer"
-                  },
-                  "series": {
-                    "description": "inspect 返回的系列 index",
-                    "maximum": 9007199254740991,
-                    "minimum": 0,
-                    "type": "integer"
-                  },
-                  "shape": {
-                    "$ref": "#/$defs/__schema111"
-                  },
-                  "shapeId": {
-                    "$ref": "#/$defs/__schema121"
-                  },
-                  "slide": {
-                    "$ref": "#/$defs/__schema110"
-                  },
-                  "type": {
-                    "const": "chartValue",
-                    "type": "string"
-                  },
-                  "value": {
-                    "type": "number"
-                  }
-                },
-                "required": [
-                  "slide",
-                  "shapeId",
-                  "type",
-                  "series",
-                  "point",
-                  "value"
-                ],
-                "type": "object"
-              },
-              {
-                "properties": {
-                  "durationMs": {
-                    "description": "已有动画行为的持续毫秒数；不改变触发和对象关系",
-                    "maximum": 86400000,
-                    "minimum": 0,
-                    "type": "integer"
-                  },
-                  "part": {
-                    "$ref": "#/$defs/__schema115"
-                  },
-                  "partVersion": {
-                    "$ref": "#/$defs/__schema117"
-                  },
-                  "slide": {
-                    "$ref": "#/$defs/__schema110"
-                  },
-                  "timingId": {
-                    "minLength": 1,
-                    "type": "string"
-                  },
-                  "type": {
-                    "const": "animationTiming",
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "slide",
-                  "type",
-                  "timingId",
-                  "durationMs"
-                ],
-                "type": "object"
-              }
-            ]
-          }
-        ]
-      },
-      "__schema11": {
-        "description": "本任务已授权的图片 source 或 resource，原样引用；不要填文件路径或图片字节。",
-        "minLength": 1,
-        "type": "string"
-      },
-      "__schema110": {
-        "maximum": 9007199254740991,
-        "minimum": 0,
-        "type": "integer"
-      },
-      "__schema111": {
-        "$ref": "#/$defs/__schema112",
-        "description": "兼容按唯一名称定位；重名时请使用 inspect 返回的 shapeId"
-      },
-      "__schema112": {
-        "type": "string"
-      },
-      "__schema113": {
-        "$ref": "#/$defs/__schema114",
-        "description": "inspect 返回的原件形状标识；提供时优先于名称定位"
-      },
-      "__schema114": {
-        "minLength": 1,
-        "type": "string"
-      },
-      "__schema115": {
-        "$ref": "#/$defs/__schema116",
-        "description": "可省略，宿主沿用已观察的幻灯片部件"
-      },
-      "__schema116": {
-        "minLength": 1,
-        "type": "string"
-      },
-      "__schema117": {
-        "$ref": "#/$defs/__schema118",
-        "description": "可省略，宿主沿用已观察的部件版本"
-      },
-      "__schema118": {
-        "pattern": "^[a-f0-9]{64}$",
-        "type": "string"
-      },
-      "__schema119": {
-        "properties": {
-          "paragraph": {
-            "maximum": 9007199254740991,
-            "minimum": 0,
-            "type": "integer"
-          },
-          "part": {
-            "$ref": "#/$defs/__schema115"
-          },
-          "partVersion": {
-            "$ref": "#/$defs/__schema117"
-          },
-          "shape": {
-            "$ref": "#/$defs/__schema111"
-          },
-          "shapeId": {
-            "$ref": "#/$defs/__schema113"
-          },
-          "slide": {
-            "$ref": "#/$defs/__schema110"
-          },
-          "text": {
-            "type": "string"
-          },
-          "type": {
-            "const": "text",
-            "type": "string"
-          }
-        },
-        "required": [
-          "slide",
-          "text"
-        ],
-        "type": "object"
-      },
-      "__schema12": {
-        "properties": {
-          "offset": {
-            "maximum": 9007199254740991,
-            "minimum": 0,
-            "type": "integer"
-          },
-          "paragraph": {
-            "maximum": 9007199254740991,
-            "minimum": 0,
-            "type": "integer"
-          }
-        },
-        "required": [
-          "paragraph",
-          "offset"
-        ],
-        "type": "object"
-      },
-      "__schema120": {
-        "properties": {
-          "paragraph": {
-            "maximum": 9007199254740991,
-            "minimum": 0,
-            "type": "integer"
-          },
-          "part": {
-            "$ref": "#/$defs/__schema115"
-          },
-          "partVersion": {
-            "$ref": "#/$defs/__schema117"
-          },
-          "run": {
-            "maximum": 9007199254740991,
-            "minimum": 0,
-            "type": "integer"
-          },
-          "shape": {
-            "$ref": "#/$defs/__schema111"
-          },
-          "shapeId": {
-            "$ref": "#/$defs/__schema121"
-          },
-          "slide": {
-            "$ref": "#/$defs/__schema110"
-          },
-          "text": {
-            "type": "string"
-          },
-          "type": {
-            "const": "runText",
-            "type": "string"
-          }
-        },
-        "required": [
-          "slide",
-          "shapeId",
-          "type",
-          "paragraph",
-          "run",
-          "text"
-        ],
-        "type": "object"
-      },
-      "__schema121": {
-        "$ref": "#/$defs/__schema113"
-      },
-      "__schema122": {
-        "properties": {
-          "height": {
-            "$ref": "#/$defs/__schema130"
-          },
-          "part": {
-            "$ref": "#/$defs/__schema115"
-          },
-          "partVersion": {
-            "$ref": "#/$defs/__schema117"
-          },
-          "rotation": {
-            "$ref": "#/$defs/__schema132"
-          },
-          "shape": {
-            "$ref": "#/$defs/__schema111"
-          },
-          "shapeId": {
-            "$ref": "#/$defs/__schema121"
-          },
-          "slide": {
-            "$ref": "#/$defs/__schema110"
-          },
-          "type": {
-            "$ref": "#/$defs/__schema123"
-          },
-          "width": {
-            "$ref": "#/$defs/__schema128"
-          },
-          "x": {
-            "$ref": "#/$defs/__schema124"
-          },
-          "y": {
-            "$ref": "#/$defs/__schema126"
-          }
-        },
-        "required": [
-          "slide",
-          "shapeId",
-          "type"
-        ],
-        "type": "object"
-      },
-      "__schema123": {
-        "const": "transform",
-        "type": "string"
-      },
-      "__schema124": {
-        "$ref": "#/$defs/__schema125",
-        "description": "对象父坐标中的横向位置，单位磅；沿用inspect的frame单位"
-      },
-      "__schema125": {
-        "type": "number"
-      },
-      "__schema126": {
-        "$ref": "#/$defs/__schema127",
-        "description": "对象父坐标中的纵向位置，单位磅"
-      },
-      "__schema127": {
-        "type": "number"
-      },
-      "__schema128": {
-        "$ref": "#/$defs/__schema129",
-        "description": "宽度，单位磅"
-      },
-      "__schema129": {
-        "exclusiveMinimum": 0,
-        "type": "number"
-      },
-      "__schema13": {
-        "properties": {
-          "runs": {
-            "items": {
-              "properties": {
-                "style": {
-                  "$ref": "#/$defs/__schema14"
-                },
-                "text": {
-                  "type": "string"
-                }
-              },
-              "required": [
-                "text"
-              ],
-              "type": "object"
-            },
-            "type": "array"
-          },
-          "style": {
-            "$ref": "#/$defs/__schema24"
-          }
-        },
-        "required": [
-          "runs"
-        ],
-        "type": "object"
-      },
-      "__schema130": {
-        "$ref": "#/$defs/__schema131",
-        "description": "高度，单位磅"
-      },
-      "__schema131": {
-        "exclusiveMinimum": 0,
-        "type": "number"
-      },
-      "__schema132": {
-        "$ref": "#/$defs/__schema133",
-        "description": "旋转角，单位度"
-      },
-      "__schema133": {
-        "type": "number"
-      },
-      "__schema134": {
-        "properties": {
-          "paragraph": {
-            "maximum": 9007199254740991,
-            "minimum": 0,
-            "type": "integer"
-          },
-          "part": {
-            "$ref": "#/$defs/__schema115"
-          },
-          "partVersion": {
-            "$ref": "#/$defs/__schema117"
-          },
-          "run": {
-            "maximum": 9007199254740991,
-            "minimum": 0,
-            "type": "integer"
-          },
-          "shape": {
-            "$ref": "#/$defs/__schema111"
-          },
-          "shapeId": {
-            "$ref": "#/$defs/__schema121"
-          },
-          "slide": {
-            "$ref": "#/$defs/__schema110"
-          },
-          "style": {
-            "properties": {
-              "bold": {
-                "$ref": "#/$defs/__schema135"
-              },
-              "color": {
-                "$ref": "#/$defs/__schema141"
-              },
-              "fontFamily": {
-                "$ref": "#/$defs/__schema140"
-              },
-              "fontSize": {
-                "$ref": "#/$defs/__schema138"
-              },
-              "italic": {
-                "$ref": "#/$defs/__schema136"
-              },
-              "underline": {
-                "$ref": "#/$defs/__schema137"
-              }
-            },
-            "type": "object"
-          },
-          "type": {
-            "const": "textStyle",
-            "type": "string"
-          }
-        },
-        "required": [
-          "slide",
-          "shapeId",
-          "type",
-          "style"
-        ],
-        "type": "object"
-      },
-      "__schema135": {
-        "type": "boolean"
-      },
-      "__schema136": {
-        "type": "boolean"
-      },
-      "__schema137": {
-        "type": "boolean"
-      },
-      "__schema138": {
-        "$ref": "#/$defs/__schema139",
-        "description": "字号，单位为磅"
-      },
-      "__schema139": {
-        "exclusiveMinimum": 0,
-        "type": "number"
-      },
-      "__schema14": {
-        "properties": {
-          "bold": {
-            "$ref": "#/$defs/__schema15"
-          },
-          "color": {
-            "$ref": "#/$defs/__schema21"
-          },
-          "fontFamily": {
-            "$ref": "#/$defs/__schema19"
-          },
-          "fontSize": {
-            "$ref": "#/$defs/__schema20"
-          },
-          "highlight": {
-            "$ref": "#/$defs/__schema22"
-          },
-          "italic": {
-            "$ref": "#/$defs/__schema16"
-          },
-          "strike": {
-            "$ref": "#/$defs/__schema18"
-          },
-          "underline": {
-            "$ref": "#/$defs/__schema17"
-          },
-          "verticalAlign": {
-            "$ref": "#/$defs/__schema23"
-          }
-        },
-        "type": "object"
-      },
-      "__schema140": {
-        "minLength": 1,
-        "type": "string"
-      },
-      "__schema141": {
-        "pattern": "^[a-fA-F0-9]{6}$",
-        "type": "string"
-      },
-      "__schema142": {
-        "properties": {
-          "fill": {
-            "$ref": "#/$defs/__schema144"
-          },
-          "part": {
-            "$ref": "#/$defs/__schema115"
-          },
-          "partVersion": {
-            "$ref": "#/$defs/__schema117"
-          },
-          "shape": {
-            "$ref": "#/$defs/__schema111"
-          },
-          "shapeId": {
-            "$ref": "#/$defs/__schema121"
-          },
-          "slide": {
-            "$ref": "#/$defs/__schema110"
-          },
-          "stroke": {
-            "$ref": "#/$defs/__schema145"
-          },
-          "strokeWidth": {
-            "$ref": "#/$defs/__schema146"
-          },
-          "type": {
-            "$ref": "#/$defs/__schema143"
-          }
-        },
-        "required": [
-          "slide",
-          "shapeId",
-          "type"
-        ],
-        "type": "object"
-      },
-      "__schema143": {
-        "const": "shapeStyle",
-        "type": "string"
-      },
-      "__schema144": {
-        "anyOf": [
-          {
-            "pattern": "^[a-fA-F0-9]{6}$",
-            "type": "string"
-          },
-          {
-            "type": "null"
-          }
-        ]
-      },
-      "__schema145": {
-        "anyOf": [
-          {
-            "pattern": "^[a-fA-F0-9]{6}$",
-            "type": "string"
-          },
-          {
-            "type": "null"
-          }
-        ]
-      },
-      "__schema146": {
-        "minimum": 0,
-        "type": "number"
-      },
-      "__schema147": {
-        "properties": {
-          "part": {
-            "$ref": "#/$defs/__schema115"
-          },
-          "partVersion": {
-            "$ref": "#/$defs/__schema117"
-          },
-          "position": {
-            "enum": [
-              "front",
-              "back",
-              "forward",
-              "backward"
-            ],
-            "type": "string"
-          },
-          "shape": {
-            "$ref": "#/$defs/__schema111"
-          },
-          "shapeId": {
-            "$ref": "#/$defs/__schema121"
-          },
-          "slide": {
-            "$ref": "#/$defs/__schema110"
-          },
-          "type": {
-            "const": "layer",
-            "type": "string"
-          }
-        },
-        "required": [
-          "slide",
-          "shapeId",
-          "type",
-          "position"
-        ],
-        "type": "object"
-      },
-      "__schema148": {
-        "properties": {
-          "image": {
-            "properties": {
-              "base64": {
-                "minLength": 1,
-                "type": "string"
-              },
-              "contentType": {
-                "enum": [
-                  "image/png",
-                  "image/jpeg",
-                  "image/gif"
-                ],
-                "type": "string"
-              }
-            },
-            "required": [
-              "contentType",
-              "base64"
-            ],
-            "type": "object"
-          },
-          "part": {
-            "$ref": "#/$defs/__schema115"
-          },
-          "partVersion": {
-            "$ref": "#/$defs/__schema117"
-          },
-          "shape": {
-            "$ref": "#/$defs/__schema111"
-          },
-          "shapeId": {
-            "$ref": "#/$defs/__schema121"
-          },
-          "slide": {
-            "$ref": "#/$defs/__schema110"
-          },
-          "type": {
-            "const": "replaceImage",
-            "type": "string"
-          }
-        },
-        "required": [
-          "slide",
-          "shapeId",
-          "type",
-          "image"
-        ],
-        "type": "object"
-      },
-      "__schema149": {
-        "properties": {
-          "bottom": {
-            "$ref": "#/$defs/__schema154"
-          },
-          "left": {
-            "$ref": "#/$defs/__schema151"
-          },
-          "part": {
-            "$ref": "#/$defs/__schema115"
-          },
-          "partVersion": {
-            "$ref": "#/$defs/__schema117"
-          },
-          "right": {
-            "$ref": "#/$defs/__schema153"
-          },
-          "shape": {
-            "$ref": "#/$defs/__schema111"
-          },
-          "shapeId": {
-            "$ref": "#/$defs/__schema121"
-          },
-          "slide": {
-            "$ref": "#/$defs/__schema110"
-          },
-          "top": {
-            "$ref": "#/$defs/__schema152"
-          },
-          "type": {
-            "$ref": "#/$defs/__schema150"
-          }
-        },
-        "required": [
-          "slide",
-          "shapeId",
-          "type",
-          "left",
-          "top",
-          "right",
-          "bottom"
-        ],
-        "type": "object"
-      },
-      "__schema15": {
-        "type": "boolean"
-      },
-      "__schema150": {
-        "const": "imageCrop",
-        "type": "string"
-      },
-      "__schema151": {
-        "type": "number"
-      },
-      "__schema152": {
-        "type": "number"
-      },
-      "__schema153": {
-        "type": "number"
-      },
-      "__schema154": {
-        "type": "number"
-      },
-      "__schema155": {
-        "properties": {
-          "column": {
-            "maximum": 9007199254740991,
-            "minimum": 0,
-            "type": "integer"
-          },
-          "part": {
-            "$ref": "#/$defs/__schema115"
-          },
-          "partVersion": {
-            "$ref": "#/$defs/__schema117"
-          },
-          "row": {
-            "maximum": 9007199254740991,
-            "minimum": 0,
-            "type": "integer"
-          },
-          "shape": {
-            "$ref": "#/$defs/__schema111"
-          },
-          "shapeId": {
-            "$ref": "#/$defs/__schema121"
-          },
-          "slide": {
-            "$ref": "#/$defs/__schema110"
-          },
-          "text": {
-            "type": "string"
-          },
-          "type": {
-            "const": "tableCell",
-            "type": "string"
-          }
-        },
-        "required": [
-          "slide",
-          "shapeId",
-          "type",
-          "row",
-          "column",
-          "text"
-        ],
-        "type": "object"
-      },
-      "__schema16": {
-        "type": "boolean"
-      },
-      "__schema17": {
-        "type": "boolean"
-      },
-      "__schema18": {
-        "type": "boolean"
-      },
-      "__schema19": {
-        "maxLength": 128,
-        "minLength": 1,
-        "type": "string"
-      },
-      "__schema2": {
-        "const": "insertImage",
-        "type": "string"
-      },
-      "__schema20": {
-        "maximum": 400,
-        "minimum": 1,
-        "type": "number"
-      },
-      "__schema21": {
-        "pattern": "^(?:[0-9A-Fa-f]{6}|auto)$",
-        "type": "string"
-      },
-      "__schema22": {
-        "enum": [
-          "none",
-          "yellow",
-          "green",
-          "cyan",
-          "magenta",
-          "blue",
-          "red",
-          "darkBlue",
-          "darkCyan",
-          "darkGreen",
-          "darkMagenta",
-          "darkRed",
-          "darkYellow",
-          "darkGray",
-          "lightGray",
-          "black",
-          "white"
-        ],
-        "type": "string"
-      },
-      "__schema23": {
-        "enum": [
-          "baseline",
-          "superscript",
-          "subscript"
-        ],
-        "type": "string"
-      },
-      "__schema24": {
-        "properties": {
-          "alignment": {
-            "$ref": "#/$defs/__schema25"
-          },
-          "bold": {
-            "$ref": "#/$defs/__schema15"
-          },
-          "color": {
-            "$ref": "#/$defs/__schema21"
-          },
-          "firstLineIndent": {
-            "$ref": "#/$defs/__schema29"
-          },
-          "fontFamily": {
-            "$ref": "#/$defs/__schema19"
-          },
-          "fontSize": {
-            "$ref": "#/$defs/__schema20"
-          },
-          "heading": {
-            "$ref": "#/$defs/__schema26"
-          },
-          "highlight": {
-            "$ref": "#/$defs/__schema22"
-          },
-          "indentLeft": {
-            "$ref": "#/$defs/__schema27"
-          },
-          "indentRight": {
-            "$ref": "#/$defs/__schema28"
-          },
-          "italic": {
-            "$ref": "#/$defs/__schema16"
-          },
-          "keepNext": {
-            "$ref": "#/$defs/__schema33"
-          },
-          "lineSpacing": {
-            "$ref": "#/$defs/__schema32"
-          },
-          "list": {
-            "$ref": "#/$defs/__schema35"
-          },
-          "listLevel": {
-            "$ref": "#/$defs/__schema36"
-          },
-          "pageBreakBefore": {
-            "$ref": "#/$defs/__schema34"
-          },
-          "spaceAfter": {
-            "$ref": "#/$defs/__schema31"
-          },
-          "spaceBefore": {
-            "$ref": "#/$defs/__schema30"
-          },
-          "strike": {
-            "$ref": "#/$defs/__schema18"
-          },
-          "underline": {
-            "$ref": "#/$defs/__schema17"
-          },
-          "verticalAlign": {
-            "$ref": "#/$defs/__schema23"
-          }
-        },
-        "type": "object"
-      },
-      "__schema25": {
-        "enum": [
-          "left",
-          "center",
-          "right",
-          "both"
-        ],
-        "type": "string"
-      },
-      "__schema26": {
-        "enum": [
-          "Normal",
-          "Title",
-          "Heading1",
-          "Heading2",
-          "Heading3"
-        ],
-        "type": "string"
-      },
-      "__schema27": {
-        "maximum": 1440,
-        "minimum": 0,
-        "type": "number"
-      },
-      "__schema28": {
-        "maximum": 1440,
-        "minimum": 0,
-        "type": "number"
-      },
-      "__schema29": {
-        "maximum": 1440,
-        "minimum": -1440,
-        "type": "number"
-      },
-      "__schema3": {
-        "maximum": 9007199254740991,
-        "minimum": -1,
-        "type": "integer"
-      },
-      "__schema30": {
-        "maximum": 1584,
-        "minimum": 0,
-        "type": "number"
-      },
-      "__schema31": {
-        "maximum": 1584,
-        "minimum": 0,
-        "type": "number"
-      },
-      "__schema32": {
-        "maximum": 10,
-        "minimum": 0.5,
-        "type": "number"
-      },
-      "__schema33": {
-        "type": "boolean"
-      },
-      "__schema34": {
-        "type": "boolean"
-      },
-      "__schema35": {
-        "enum": [
-          "none",
-          "bullet",
-          "decimal"
-        ],
-        "type": "string"
-      },
-      "__schema36": {
-        "maximum": 8,
-        "minimum": 0,
-        "type": "integer"
-      },
-      "__schema37": {
+      "__schema40": {
         "const": "textStyle",
         "type": "string"
       },
-      "__schema38": {
-        "maximum": 9007199254740991,
-        "minimum": 0,
-        "type": "integer"
-      },
-      "__schema39": {
-        "maximum": 9007199254740991,
-        "minimum": 0,
-        "type": "integer"
-      },
-      "__schema4": {
-        "$ref": "#/$defs/__schema5"
-      },
-      "__schema40": {
-        "maximum": 9007199254740991,
-        "minimum": 0,
-        "type": "integer"
-      },
       "__schema41": {
-        "$ref": "#/$defs/__schema14"
+        "maximum": 9007199254740991,
+        "minimum": 0,
+        "type": "integer"
       },
       "__schema42": {
         "maximum": 9007199254740991,
@@ -1754,17 +1923,30 @@
         "type": "integer"
       },
       "__schema43": {
+        "maximum": 9007199254740991,
+        "minimum": 0,
+        "type": "integer"
+      },
+      "__schema44": {
+        "$ref": "#/$defs/__schema17"
+      },
+      "__schema45": {
+        "maximum": 9007199254740991,
+        "minimum": 0,
+        "type": "integer"
+      },
+      "__schema46": {
         "const": "sectionStory",
         "type": "string"
       },
-      "__schema44": {
+      "__schema47": {
         "enum": [
           "header",
           "footer"
         ],
         "type": "string"
       },
-      "__schema45": {
+      "__schema48": {
         "enum": [
           "default",
           "first",
@@ -1772,37 +1954,36 @@
         ],
         "type": "string"
       },
-      "__schema46": {
+      "__schema49": {
         "maxLength": 3000,
         "type": "string"
       },
-      "__schema47": {
-        "type": "boolean"
-      },
-      "__schema48": {
-        "const": "imageSize",
-        "type": "string"
-      },
-      "__schema49": {
-        "$ref": "#/$defs/__schema42",
-        "description": "沿用inspect回执images[].index，正文全局零基图片序号，不是段落序号"
-      },
       "__schema5": {
-        "maxLength": 200,
-        "minLength": 1,
+        "const": "insertImage",
         "type": "string"
       },
       "__schema50": {
-        "$ref": "#/$defs/__schema7"
+        "type": "boolean"
       },
       "__schema51": {
-        "$ref": "#/$defs/__schema9"
+        "const": "imageSize",
+        "type": "string"
       },
       "__schema52": {
+        "$ref": "#/$defs/__schema45",
+        "description": "沿用inspect回执images[].index，正文全局零基图片序号，不是段落序号"
+      },
+      "__schema53": {
+        "$ref": "#/$defs/__schema10"
+      },
+      "__schema54": {
+        "$ref": "#/$defs/__schema12"
+      },
+      "__schema55": {
         "const": "hyperlink",
         "type": "string"
       },
-      "__schema53": {
+      "__schema56": {
         "anyOf": [
           {
             "maxLength": 2048,
@@ -1814,58 +1995,60 @@
           }
         ]
       },
-      "__schema54": {
+      "__schema57": {
         "const": "tableColumnWidths",
         "type": "string"
       },
-      "__schema55": {
+      "__schema58": {
         "items": {
-          "$ref": "#/$defs/__schema56"
+          "$ref": "#/$defs/__schema59"
         },
         "maxItems": 20,
         "minItems": 1,
         "type": "array"
       },
-      "__schema56": {
+      "__schema59": {
         "maximum": 558.8,
         "minimum": 5,
         "type": "number"
       },
-      "__schema57": {
+      "__schema6": {
+        "maximum": 9007199254740991,
+        "minimum": -1,
+        "type": "integer"
+      },
+      "__schema60": {
         "type": "boolean"
       },
-      "__schema58": {
+      "__schema61": {
         "const": "tableCellStyle",
         "type": "string"
       },
-      "__schema59": {
+      "__schema62": {
         "maximum": 50,
         "minimum": 1,
         "type": "integer"
       },
-      "__schema6": {
-        "$ref": "#/$defs/__schema7"
-      },
-      "__schema60": {
+      "__schema63": {
         "maximum": 20,
         "minimum": 1,
         "type": "integer"
       },
-      "__schema61": {
+      "__schema64": {
         "anyOf": [
           {
-            "$ref": "#/$defs/__schema62"
+            "$ref": "#/$defs/__schema65"
           },
           {
             "type": "null"
           }
         ]
       },
-      "__schema62": {
+      "__schema65": {
         "pattern": "^[0-9a-fA-F]{6}$",
         "type": "string"
       },
-      "__schema63": {
+      "__schema66": {
         "enum": [
           "top",
           "center",
@@ -1873,34 +2056,37 @@
         ],
         "type": "string"
       },
-      "__schema64": {
-        "$ref": "#/$defs/__schema65",
+      "__schema67": {
+        "$ref": "#/$defs/__schema68",
         "description": "行高（毫米），对所选范围内每一整行生效"
       },
-      "__schema65": {
+      "__schema68": {
         "maximum": 558.8,
         "minimum": 1,
         "type": "number"
       },
-      "__schema66": {
-        "$ref": "#/$defs/__schema67",
+      "__schema69": {
+        "$ref": "#/$defs/__schema70",
         "description": "配合 height 使用。默认 atLeast 为最小行高，exact 固定行高，内容过长可能被裁切"
       },
-      "__schema67": {
+      "__schema7": {
+        "$ref": "#/$defs/__schema8"
+      },
+      "__schema70": {
         "enum": [
           "atLeast",
           "exact"
         ],
         "type": "string"
       },
-      "__schema68": {
+      "__schema71": {
         "additionalProperties": false,
         "properties": {
           "color": {
-            "$ref": "#/$defs/__schema62"
+            "$ref": "#/$defs/__schema65"
           },
           "side": {
-            "$ref": "#/$defs/__schema69",
+            "$ref": "#/$defs/__schema72",
             "description": "只改每个选中单元格的指定边，省略时改四边"
           },
           "style": {
@@ -1925,7 +2111,7 @@
         ],
         "type": "object"
       },
-      "__schema69": {
+      "__schema72": {
         "enum": [
           "top",
           "left",
@@ -1934,19 +2120,14 @@
         ],
         "type": "string"
       },
-      "__schema7": {
-        "maximum": 558.8,
-        "minimum": 1,
-        "type": "number"
-      },
-      "__schema70": {
+      "__schema73": {
         "anyOf": [
           {
             "anyOf": [
               {
                 "properties": {
                   "range": {
-                    "$ref": "#/$defs/__schema71"
+                    "$ref": "#/$defs/__schema74"
                   },
                   "rule": {
                     "anyOf": [
@@ -1955,13 +2136,13 @@
                           {
                             "properties": {
                               "allowBlank": {
-                                "$ref": "#/$defs/__schema75"
+                                "$ref": "#/$defs/__schema78"
                               },
                               "kind": {
-                                "$ref": "#/$defs/__schema72"
+                                "$ref": "#/$defs/__schema75"
                               },
                               "values": {
-                                "$ref": "#/$defs/__schema73"
+                                "$ref": "#/$defs/__schema76"
                               }
                             },
                             "required": [
@@ -1973,25 +2154,24 @@
                           {
                             "properties": {
                               "allowBlank": {
-                                "$ref": "#/$defs/__schema80"
+                                "$ref": "#/$defs/__schema83"
                               },
                               "kind": {
-                                "$ref": "#/$defs/__schema76"
+                                "$ref": "#/$defs/__schema79"
                               },
                               "maximum": {
-                                "$ref": "#/$defs/__schema78"
+                                "$ref": "#/$defs/__schema81"
                               },
                               "minimum": {
-                                "$ref": "#/$defs/__schema77"
+                                "$ref": "#/$defs/__schema80"
                               },
                               "whole": {
-                                "$ref": "#/$defs/__schema79"
+                                "$ref": "#/$defs/__schema82"
                               }
                             },
                             "required": [
                               "kind",
-                              "minimum",
-                              "maximum"
+                              "minimum"
                             ],
                             "type": "object"
                           }
@@ -2021,26 +2201,26 @@
               {
                 "properties": {
                   "range": {
-                    "$ref": "#/$defs/__schema71"
+                    "$ref": "#/$defs/__schema74"
                   },
                   "rule": {
                     "anyOf": [
                       {
                         "properties": {
                           "fillColor": {
-                            "$ref": "#/$defs/__schema84"
+                            "$ref": "#/$defs/__schema87"
                           },
                           "fontColor": {
-                            "$ref": "#/$defs/__schema86"
+                            "$ref": "#/$defs/__schema89"
                           },
                           "maximum": {
-                            "$ref": "#/$defs/__schema83"
+                            "$ref": "#/$defs/__schema86"
                           },
                           "operator": {
-                            "$ref": "#/$defs/__schema81"
+                            "$ref": "#/$defs/__schema84"
                           },
                           "value": {
-                            "$ref": "#/$defs/__schema82"
+                            "$ref": "#/$defs/__schema85"
                           }
                         },
                         "required": [
@@ -2078,7 +2258,7 @@
                 "additionalProperties": false,
                 "properties": {
                   "groupColumn": {
-                    "$ref": "#/$defs/__schema88"
+                    "$ref": "#/$defs/__schema91"
                   },
                   "method": {
                     "description": "count 统计非空值，其余方法统计数值",
@@ -2092,7 +2272,7 @@
                     "type": "string"
                   },
                   "range": {
-                    "$ref": "#/$defs/__schema87",
+                    "$ref": "#/$defs/__schema90",
                     "description": "首行是字段名的连续区域。按可见行分组，汇总快照写入新工作表。"
                   },
                   "sheet": {
@@ -2100,14 +2280,14 @@
                     "type": "string"
                   },
                   "splitColumn": {
-                    "$ref": "#/$defs/__schema88"
+                    "$ref": "#/$defs/__schema91"
                   },
                   "type": {
                     "const": "crossSummary",
                     "type": "string"
                   },
                   "valueColumn": {
-                    "$ref": "#/$defs/__schema88"
+                    "$ref": "#/$defs/__schema91"
                   }
                 },
                 "required": [
@@ -2124,7 +2304,7 @@
                 "additionalProperties": false,
                 "properties": {
                   "areas": {
-                    "$ref": "#/$defs/__schema92",
+                    "$ref": "#/$defs/__schema95",
                     "description": "在各指定表内限定一个或多个 A1 区域"
                   },
                   "caseSensitive": {
@@ -2141,10 +2321,10 @@
                   "sheets": {
                     "anyOf": [
                       {
-                        "$ref": "#/$defs/__schema89"
+                        "$ref": "#/$defs/__schema92"
                       },
                       {
-                        "$ref": "#/$defs/__schema90"
+                        "$ref": "#/$defs/__schema93"
                       }
                     ],
                     "description": "指定工作表名称数组或 all。仅替换可见行列中的纯文本常量。"
@@ -2268,13 +2448,16 @@
               "value": {
                 "anyOf": [
                   {
-                    "$ref": "#/$defs/__schema93"
+                    "$ref": "#/$defs/__schema96"
                   },
                   {
-                    "$ref": "#/$defs/__schema94"
+                    "$ref": "#/$defs/__schema97"
+                  },
+                  {
+                    "$ref": "#/$defs/__schema98"
                   }
                 ],
-                "description": "公式用对象 {formula:\"A1*B1\"}。字符串始终按文本写入，包括以 = 开头的字符串。"
+                "description": "公式用对象 {formula:\"A1*B1\"}。当天时刻用 {time:\"12:20\"}，自动换算 Excel 时间并默认显示 h:mm。字符串始终按文本写入，包括以 = 开头的字符串。"
               }
             },
             "required": [
@@ -2395,10 +2578,10 @@
               "height": {
                 "anyOf": [
                   {
-                    "$ref": "#/$defs/__schema95"
+                    "$ref": "#/$defs/__schema99"
                   },
                   {
-                    "$ref": "#/$defs/__schema96"
+                    "$ref": "#/$defs/__schema100"
                   }
                 ],
                 "description": "行高（磅）。auto 恢复自动行高，合并单元格可显式设置足够的行高。"
@@ -2574,37 +2757,37 @@
               "style": {
                 "properties": {
                   "bold": {
-                    "$ref": "#/$defs/__schema97"
-                  },
-                  "border": {
-                    "$ref": "#/$defs/__schema108"
-                  },
-                  "fillColor": {
-                    "$ref": "#/$defs/__schema103"
-                  },
-                  "fontColor": {
-                    "$ref": "#/$defs/__schema102"
-                  },
-                  "fontFamily": {
-                    "$ref": "#/$defs/__schema99"
-                  },
-                  "fontSize": {
-                    "$ref": "#/$defs/__schema100"
-                  },
-                  "horizontal": {
-                    "$ref": "#/$defs/__schema104"
-                  },
-                  "italic": {
-                    "$ref": "#/$defs/__schema98"
-                  },
-                  "numberFormat": {
-                    "$ref": "#/$defs/__schema105"
-                  },
-                  "underline": {
                     "$ref": "#/$defs/__schema101"
                   },
-                  "wrapText": {
+                  "border": {
+                    "$ref": "#/$defs/__schema112"
+                  },
+                  "fillColor": {
+                    "$ref": "#/$defs/__schema107"
+                  },
+                  "fontColor": {
                     "$ref": "#/$defs/__schema106"
+                  },
+                  "fontFamily": {
+                    "$ref": "#/$defs/__schema103"
+                  },
+                  "fontSize": {
+                    "$ref": "#/$defs/__schema104"
+                  },
+                  "horizontal": {
+                    "$ref": "#/$defs/__schema108"
+                  },
+                  "italic": {
+                    "$ref": "#/$defs/__schema102"
+                  },
+                  "numberFormat": {
+                    "$ref": "#/$defs/__schema109"
+                  },
+                  "underline": {
+                    "$ref": "#/$defs/__schema105"
+                  },
+                  "wrapText": {
+                    "$ref": "#/$defs/__schema110"
                   }
                 },
                 "type": "object"
@@ -2702,49 +2885,51 @@
           }
         ]
       },
-      "__schema71": {
+      "__schema74": {
         "pattern": "^[A-Z]{1,3}[1-9][0-9]*(?::[A-Z]{1,3}[1-9][0-9]*)?$",
         "type": "string"
       },
-      "__schema72": {
+      "__schema75": {
         "const": "list",
         "type": "string"
       },
-      "__schema73": {
+      "__schema76": {
         "items": {
-          "$ref": "#/$defs/__schema74"
+          "$ref": "#/$defs/__schema77"
         },
         "maxItems": 255,
         "minItems": 1,
         "type": "array"
       },
-      "__schema74": {
+      "__schema77": {
         "minLength": 1,
         "type": "string"
       },
-      "__schema75": {
+      "__schema78": {
         "type": "boolean"
       },
-      "__schema76": {
+      "__schema79": {
         "const": "number",
         "type": "string"
       },
-      "__schema77": {
-        "type": "number"
-      },
-      "__schema78": {
-        "type": "number"
-      },
-      "__schema79": {
-        "type": "boolean"
-      },
       "__schema8": {
-        "$ref": "#/$defs/__schema9"
+        "maxLength": 200,
+        "minLength": 1,
+        "type": "string"
       },
       "__schema80": {
-        "type": "boolean"
+        "type": "number"
       },
       "__schema81": {
+        "type": "number"
+      },
+      "__schema82": {
+        "type": "boolean"
+      },
+      "__schema83": {
+        "type": "boolean"
+      },
+      "__schema84": {
         "enum": [
           "greaterThan",
           "lessThan",
@@ -2753,61 +2938,59 @@
         ],
         "type": "string"
       },
-      "__schema82": {
-        "type": "number"
-      },
-      "__schema83": {
-        "type": "number"
-      },
-      "__schema84": {
-        "$ref": "#/$defs/__schema85"
-      },
       "__schema85": {
+        "type": "number"
+      },
+      "__schema86": {
+        "type": "number"
+      },
+      "__schema87": {
+        "$ref": "#/$defs/__schema88"
+      },
+      "__schema88": {
         "pattern": "^(?:[A-Fa-f0-9]{6}|[A-Fa-f0-9]{8})$",
         "type": "string"
       },
-      "__schema86": {
-        "$ref": "#/$defs/__schema85"
+      "__schema89": {
+        "$ref": "#/$defs/__schema88"
       },
-      "__schema87": {
+      "__schema9": {
+        "$ref": "#/$defs/__schema10"
+      },
+      "__schema90": {
         "pattern": "^\\$?[A-Z]{1,3}\\$?[1-9]\\d*(?::\\$?[A-Z]{1,3}\\$?[1-9]\\d*)?$",
         "type": "string"
       },
-      "__schema88": {
+      "__schema91": {
         "description": "工作表中的绝对列号，A 列为 1",
         "maximum": 16384,
         "minimum": 1,
         "type": "integer"
       },
-      "__schema89": {
+      "__schema92": {
         "const": "all",
         "type": "string"
       },
-      "__schema9": {
-        "maximum": 558.8,
-        "minimum": 1,
-        "type": "number"
-      },
-      "__schema90": {
+      "__schema93": {
         "items": {
-          "$ref": "#/$defs/__schema91"
+          "$ref": "#/$defs/__schema94"
         },
         "minItems": 1,
         "type": "array"
       },
-      "__schema91": {
+      "__schema94": {
         "minLength": 1,
         "type": "string"
       },
-      "__schema92": {
+      "__schema95": {
         "items": {
-          "$ref": "#/$defs/__schema87"
+          "$ref": "#/$defs/__schema90"
         },
         "maxItems": 32,
         "minItems": 1,
         "type": "array"
       },
-      "__schema93": {
+      "__schema96": {
         "anyOf": [
           {
             "type": "string"
@@ -2823,7 +3006,7 @@
           }
         ]
       },
-      "__schema94": {
+      "__schema97": {
         "properties": {
           "formula": {
             "minLength": 1,
@@ -2835,25 +3018,22 @@
         ],
         "type": "object"
       },
-      "__schema95": {
+      "__schema98": {
+        "properties": {
+          "time": {
+            "pattern": "^(?:[01]?\\d|2[0-3]):[0-5]\\d$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "time"
+        ],
+        "type": "object"
+      },
+      "__schema99": {
         "maximum": 409,
         "minimum": 0,
         "type": "number"
-      },
-      "__schema96": {
-        "const": "auto",
-        "type": "string"
-      },
-      "__schema97": {
-        "type": "boolean"
-      },
-      "__schema98": {
-        "type": "boolean"
-      },
-      "__schema99": {
-        "maxLength": 128,
-        "minLength": 1,
-        "type": "string"
       }
     },
     "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -2865,7 +3045,7 @@
             "properties": {
               "edits": {
                 "items": {
-                  "$ref": "#/$defs/__schema1"
+                  "$ref": "#/$defs/__schema4"
                 },
                 "minItems": 1,
                 "type": "array"
@@ -2885,7 +3065,7 @@
             "properties": {
               "edits": {
                 "items": {
-                  "$ref": "#/$defs/__schema70"
+                  "$ref": "#/$defs/__schema73"
                 },
                 "minItems": 1,
                 "type": "array"
@@ -2903,9 +3083,13 @@
           },
           {
             "properties": {
+              "chartText": {
+                "$ref": "#/$defs/__schema113",
+                "description": "本次写入用 {{系列名[分类名]}} 或 {{系列名[1]}} 从 1 起取值，或 {{系列名.median}} 取 sum、mean、median、min、max、count、minLabel、maxLabel、delta（末减首）。用全稿唯一的系列名。true 仅本次取数。创建和编辑都用 linked 时，果铃更新未被手改的引用，编辑器外改图不自动更新。"
+              },
               "edits": {
                 "items": {
-                  "$ref": "#/$defs/__schema109"
+                  "$ref": "#/$defs/__schema114"
                 },
                 "minItems": 1,
                 "type": "array"
@@ -2929,13 +3113,24 @@
         "type": "string"
       },
       "onlySelection": {
-        "$ref": "#/$defs/__schema0",
+        "$ref": "#/$defs/__schema3",
         "description": "Office 临时编辑卡中，用户明确要求只改选区时设为 true。"
       },
       "path": {
         "maxLength": 32767,
         "minLength": 1,
         "type": "string"
+      },
+      "preview": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/__schema0"
+          },
+          {
+            "$ref": "#/$defs/__schema1"
+          }
+        ],
+        "description": "随写入回执查看同版印样，省去单独读取。true 看前两页及末页，或 {pages:[1,3]} 指定纸页（从 1 开始）。省略则写入时不出图。"
       }
     },
     "required": [

@@ -1,10 +1,13 @@
 import type { FlowTextContent } from '../../document/content'
 import type { ComponentFrame } from './frame'
+import { resolveFrameLinks, type ComponentFrameLink } from './frameLink'
 import type { CourseStateDeclaration, CourseStateCondition } from '../course-state/types'
 import type { ProjectDesignTokens, CourseTheme } from '../design-v1/types'
 import type { ProjectPlaybackSettings } from '../playback-v1/types'
 import type { AssetSource, ProjectMediaSettings } from '../media-v1/types'
 import type { ComponentAuthorRecord } from './runtime'
+
+export { invalidFrameLinks, resolveFrameLinks, resolveLinkedFrame, type ComponentFrameLink } from './frameLink'
 
 export type JsonValue = null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue }
 export type JsonObject = { [key: string]: JsonValue }
@@ -80,6 +83,8 @@ export interface ComponentInstance<Data = JsonValue> {
   authoring?: ComponentAuthoring
   style?: JsonObject
   frame?: ComponentFrame
+  /** Geometry follows a sibling. Ownership and stacking still come from the parent. */
+  frameLink?: ComponentFrameLink
   /** The sole ownership and ordering relation; parent indexes are derived. */
   childIds?: string[]
   /** Container authoring belongs to this same instance; surfaces are derived views. */
@@ -359,11 +364,17 @@ export function resolveComponentPresentation(project: CourseProjectV10, surfaceI
   const state = surface?.kind === 'slide' ? surface.presentation?.states.find(value => value.id === stateId) : undefined
   if (!surface || !state) return project
   const instances = { ...project.instances }
+  let frameChanged = false
   for (const [id, override] of Object.entries(state.overrides)) if (instances[id]) {
     const { frame, ...fields } = override
     const instance = { ...instances[id], ...fields }
-    if (frame === null) delete instance.frame
-    else if (frame !== undefined) instance.frame = frame
+    if (frame !== undefined) {
+      frameChanged = true
+      // A manually placed state overrides this link only in the projection.
+      delete instance.frameLink
+      if (frame === null) delete instance.frame
+      else instance.frame = frame
+    }
     instances[id] = instance
   }
   const order = state.order?.filter(id => surface.childIds.includes(id))
@@ -376,5 +387,6 @@ export function resolveComponentPresentation(project: CourseProjectV10, surfaceI
   const { id: _id, title: _title, childIds, ...container } = projectedSurface
   const containerInstance = instances[surface.id]
   instances[surface.id] = { ...containerInstance, childIds, container }
-  return { ...project, instances }
+  const projection = { ...project, instances }
+  return frameChanged ? resolveFrameLinks(projection) : projection
 }

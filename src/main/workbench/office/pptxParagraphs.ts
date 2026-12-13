@@ -1,0 +1,131 @@
+import { children, descendants, NS, replaceTextRange, textOf } from './officePackage'
+
+function* paragraphFragments(paragraph: Element) {
+  for (const node of descendants(paragraph, NS.drawing, '*')) {
+    if (node.localName === 'br') yield { run: node, text: '\n' }
+    if (node.localName === 't') yield { run: node.parentNode as Element, text: node.textContent ?? '' }
+  }
+}
+
+export function paragraphText(paragraph: Element): string {
+  return Array.from(paragraphFragments(paragraph), fragment => fragment.text).join('')
+}
+
+interface RunSpan { run: Element; start: number; text: string }
+
+function runChanges(spans: RunSpan[], text: string) {
+  const original = spans.map(span => span.text)
+  if (original.join('') === text) return []
+  // Keep unchanged runs on both sides, including their styles and click actions.
+  let first = 0, last = spans.length - 1
+  while (first < last && text.startsWith(original[first])) {
+    text = text.slice(original[first].length)
+    first++
+  }
+  while (last > first && text.endsWith(original[last])) {
+    text = text.slice(0, text.length - original[last].length)
+    last--
+  }
+  return spans.slice(first, last + 1).map((span, index) => ({ ...span, next: index === 0 ? text : '' }))
+}
+
+function applyRunChanges(changes: ReturnType<typeof runChanges>) {
+  for (const { run, start, text, next } of changes) {
+    if (text !== next) replaceTextRange(run, NS.drawing, start, text.length, next)
+  }
+}
+
+function replaceRuns(runs: Element[], text: string): void {
+  const spans = runs.map(run => ({ run, start: 0, text: textOf(run, NS.drawing) }))
+  applyRunChanges(runChanges(spans, text))
+}
+
+/** Match the exact text exposed by inspection. Edit only overlapping run slices
+ * so a match at a style boundary never inherits the preceding run's link. */
+export function replacePptxPhrase(body: Element, paragraphs: Element[], from: string, to: string): boolean {
+  if (!from) throw new Error('PPT 局部替换的原文不能为空')
+  const fragments = paragraphs.flatMap((paragraph, i) =>
+    i ? [{ run: body, text: '\n' }, ...paragraphFragments(paragraph)] : [...paragraphFragments(paragraph)])
+  const original = fragments.map(fragment => fragment.text).join('')
+  const start = original.indexOf(from)
+  if (start < 0) throw new Error('PPT 目标中未找到原文，请重新读取并逐字指定')
+  if (original.lastIndexOf(from) !== start) throw new Error('PPT 目标中的原文不唯一，请补充上下文或指定段落')
+  to = to.replace(/\r\n/g, '\n')
+  if (from === to) return false
+
+  const lines = from.split('\n').map((): RunSpan[] => [])
+  const replacements = to.split('\n')
+  if (lines.length !== replacements.length) throw new Error('PPT 局部替换须保留换行数，调整段落请用整段文本修改')
+  let cursor = 0, line = 0
+  for (const { run, text } of fragments) {
+    let left = Math.max(0, start - cursor)
+    const right = Math.min(text.length, start + from.length - cursor)
+    cursor += text.length
+    if (left >= right) continue
+    text.slice(left, right).split('\n').forEach((piece, i) => {
+      if (i) line++
+      if (piece) lines[line].push({ run, start: left, text: piece })
+      left += piece.length + 1
+    })
+  }
+  const changes = lines.flatMap((spans, i) => {
+    if (!spans.length && replacements[i]) throw new Error('PPT 局部替换不能在空白行插入文字，请用整段文本修改')
+    return runChanges(spans, replacements[i])
+  })
+  if (changes.some(({ run }) => run.localName !== 'r')) throw new Error('PPT 原文包含自动域，不能替换自动域内容')
+  // A literal newline inside a:t can put two slices in the same run.
+  applyRunChanges(changes.reverse())
+  return true
+}
+
+function replaceLine(paragraph: Element, runs: Element[], before: Element | null, text: string): void {
+  if (!runs.length) {
+    if (!text) return
+    const run = paragraph.ownerDocument.createElementNS(NS.drawing, 'a:r')
+    run.appendChild(paragraph.ownerDocument.createElementNS(NS.drawing, 'a:t'))
+    paragraph.insertBefore(run, before)
+    runs.push(run)
+  }
+  // Match only labels unique in both texts. Repeated labels can point to different slides.
+  const original = runs.map(run => textOf(run, NS.drawing)).join('')
+  if (original === text) return
+  let start = 0
+  for (let index = 1; index < runs.length - 1; index++) {
+    if (index === start || !descendants(runs[index], NS.drawing, 'hlinkClick').length) continue
+    const label = textOf(runs[index], NS.drawing)
+    const at = text.indexOf(label)
+    if (!label || at < 0 || at !== text.lastIndexOf(label) || original.indexOf(label) !== original.lastIndexOf(label)) continue
+    replaceRuns(runs.slice(start, index), text.slice(0, at))
+    start = index + 1
+    text = text.slice(at + label.length)
+  }
+  replaceRuns(runs.slice(start), text)
+}
+
+export function replaceParagraphs(body: Element, paragraphs: Element[], text: string, singleParagraph: boolean): boolean {
+  if (!paragraphs.length) throw new Error('PPT 目标没有可编辑文本段落')
+  if (paragraphs.map(paragraphText).join('\n') === text.replace(/\r\n/g, '\n')) return false
+  if (paragraphs.some(paragraph => descendants(paragraph, NS.drawing, 'fld').length)) throw new Error('目标含幻灯片自动域，不能用普通文本替换')
+  const lines = text.split(/\r?\n/)
+  // The panel presents both soft breaks and paragraph boundaries as newlines.
+  const keepBreaks = lines.length === paragraphs.reduce((total, p) => total + 1 + children(p, NS.drawing, 'br').length, 0)
+  if (!keepBreaks && lines.length > paragraphs.length && singleParagraph) throw new Error('段落局部修改不能增加段落；请修改整个文本形状')
+  while (!keepBreaks && lines.length > paragraphs.length) {
+    const paragraph = paragraphs[paragraphs.length - 1].cloneNode(true) as Element
+    body.appendChild(paragraph); paragraphs.push(paragraph)
+  }
+  let line = 0
+  for (const paragraph of paragraphs) {
+    let runs: Element[] = []
+    for (const node of children(paragraph, NS.drawing, '*')) {
+      if (node.localName === 'r') runs.push(node)
+      if (node.localName === 'br') {
+        if (!keepBreaks) { paragraph.removeChild(node); continue }
+        replaceLine(paragraph, runs, node, lines[line++])
+        runs = []
+      }
+    }
+    replaceLine(paragraph, runs, children(paragraph, NS.drawing, 'endParaRPr')[0] ?? null, lines[line++] ?? '')
+  }
+  return true
+}

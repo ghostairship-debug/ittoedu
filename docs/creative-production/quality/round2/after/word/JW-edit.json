@@ -1,0 +1,72 @@
+{
+  "request": {
+    "format": "docx",
+    "operation": "edit",
+    "edits": [
+      {
+        "type": "tableCellStyle",
+        "table": 1,
+        "row": 1,
+        "column": 0,
+        "rowCount": 6,
+        "height": 17.5,
+        "heightRule": "atLeast"
+      }
+    ]
+  },
+  "before": [
+    [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    [
+      0,
+      19,
+      19,
+      19,
+      19,
+      19,
+      19
+    ],
+    [
+      14.01
+    ],
+    [
+      14.01,
+      14.01
+    ]
+  ],
+  "after": [
+    [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    [
+      0,
+      17.5,
+      17.5,
+      17.5,
+      17.5,
+      17.5,
+      17.5
+    ],
+    [
+      14.01
+    ],
+    [
+      14.01,
+      14.01
+    ]
+  ],
+  "allParagraphsAndTablesUnchanged": true
+}

@@ -11,6 +11,8 @@ import { componentDefinitionBuiltinKey, componentIsLocked, resolveComponentPrese
 import { componentOperationBatchSchema, componentAuthoringSchema, componentInstanceSchema, courseProjectV10Schema, jsonValueSchema } from '../../shared/contracts/component-platform/schema'
 import { componentInteractionDataSchema } from '../../shared/componentInteractionData'
 import type { ComponentFrame } from '../../shared/contracts/component-platform/frame'
+import { frameLinkOrder, resolveLinkedFrame } from '../../shared/contracts/component-platform/frameLink'
+import type { ComponentPresentation } from '../../shared/contracts/component-platform/project'
 import { DEFAULT_SLIDE_CANVAS, sharedSlideFrameMapping } from '../../shared/slideCanvas'
 import { IDENTITY_MATRIX, multiplyMatrices, type AffineMatrix } from '../components/geometry'
 import { isNativeFlowLayoutGroup } from '../../shared/flowNativeLayout'
@@ -300,8 +302,150 @@ function deletedPresentationData(project: CourseProjectV10, surfaceId: string, r
   return changes
 }
 
+function sameFrame(a: ComponentFrame, b: ComponentFrame) {
+  const near = (x: number, y: number) => Math.abs(x - y) <= 1e-8 * Math.max(1, Math.abs(x), Math.abs(y))
+  return near(a.width, b.width) && near(a.height, b.height) && a.transform.every((value, i) => near(value, b.transform[i]))
+}
+
+/** Evaluate explicit frames against their final anchors in dependency order.
+ * A manual placement wins only where the requested and following frames diverge. */
+function planLinkedFrames(project: CourseProjectV10, structure: CourseProjectV10, edits: ComponentEdit[], paths: string[][] = []) {
+  const moved = new Set<string>(), declared = new Set<string>(), affected = new Set<string>()
+  const following = new Set<string>(), detached = new Set<string>(), extra: ComponentEdit[] = []
+  for (const edit of edits) {
+    if (edit.type === 'instance.insert') {
+      for (const instance of edit.instances) if (instance.frameLink) declared.add(instance.id)
+    } else if (edit.type === 'instance.patch' && edit.patch.frameLink !== undefined) declared.add(edit.instanceId)
+    else if (edit.type === 'frame.set' || edit.type === 'instance.move' && edit.frame) moved.add(edit.instanceId)
+    if (edit.type === 'instance.remove' || edit.type === 'instance.move') affected.add(edit.instanceId)
+    if (edit.type === 'surface.remove') affected.add(edit.surfaceId)
+  }
+  for (const id of moved) affected.add(id)
+  for (const id of declared) affected.add(id)
+  if (!affected.size || !declared.size && !Object.values(structure.instances).some(instance => instance.frameLink
+    && (affected.has(instance.id) || affected.has(instance.frameLink.anchorId)))) return
+  const view = structure === project ? { ...project, instances: { ...project.instances } } : structure
+  for (const edit of edits) {
+    if (!('instanceId' in edit) || !Object.hasOwn(view.instances, edit.instanceId)) continue
+    const current = view.instances[edit.instanceId]
+    if (edit.type === 'frame.set' || edit.type === 'instance.move' && edit.frame)
+      view.instances[edit.instanceId] = { ...current, frame: edit.frame ?? undefined }
+    else if (edit.type === 'instance.patch' && edit.patch.frameLink !== undefined)
+      view.instances[edit.instanceId] = { ...current, frameLink: edit.patch.frameLink ?? undefined }
+  }
+  for (const id of declared) if (project.instances[id]?.frameLink && !view.instances[id]?.frameLink) detached.add(id)
+  const { invalid, order } = frameLinkOrder(view)
+  for (const id of [...invalid, ...order]) {
+    const instance = view.instances[id], link = instance.frameLink!
+    if (!affected.has(id) && !affected.has(link.anchorId)) continue
+    affected.add(id)
+    paths.push(['instances', id, 'id'], ['instances', id, 'definitionId'], ['@owner', id],
+      ['instances', id, 'frame'], ['instances', id, 'frameLink'], ['@owner', link.anchorId], ['instances', link.anchorId, 'frame'])
+    if (invalid.has(id) && declared.has(id)) throw new Error('跟随关系需要同一布局下有外框的有效对象，且不能循环跟随')
+    // A selected follower's new width/height can itself be a manual edit.
+    // Compare against what following alone would have done to its old frame.
+    const source = !declared.has(id) && project.instances[id]?.frame || instance.frame!
+    const desired = !invalid.has(id) && resolveLinkedFrame(view.instances[link.anchorId].frame!, source, link)
+    if (!desired || moved.has(id) && !declared.has(id) && !sameFrame(instance.frame!, desired)) {
+      view.instances[id] = { ...instance, frameLink: undefined }
+      detached.add(id)
+      extra.push({ type: 'instance.patch', instanceId: id, patch: { frameLink: null } })
+    } else {
+      following.add(id)
+      if (!equalComponentValue(instance.frame, desired)) {
+        view.instances[id] = { ...instance, frame: desired }
+        extra.push({ type: 'frame.set', instanceId: id, frame: desired })
+      }
+    }
+  }
+  return { view, extra, following, detached }
+}
+
+function editedPresentation(edit: ComponentEdit) {
+  if (edit.type === 'surface.presentation.set') return { id: edit.surfaceId, presentation: edit.presentation }
+  if (edit.type === 'container.patch' && edit.patch.presentation !== undefined)
+    return { id: edit.instanceId, presentation: edit.patch.presentation }
+}
+
+/** Preserve state-specific positions on unlink, without freezing an ordinary
+ * base frame into every state or replacing an explicit state placement. */
+function preserveDetachedFrames(project: CourseProjectV10, view: CourseProjectV10, detached: Set<string>, edits: ComponentEdit[],
+  extra: ComponentEdit[], paths: string[][]) {
+  const ids = [...detached].filter(id => view.instances[id]?.frame && equalComponentValue(owningContainer(project, id), owningContainer(view, id)))
+  if (!ids.length) return
+  const anchors = new Set<string>()
+  for (const id of ids) {
+    let anchor = project.instances[id].frameLink?.anchorId
+    while (anchor && !anchors.has(anchor)) {
+      anchors.add(anchor)
+      anchor = project.instances[anchor]?.frameLink?.anchorId
+    }
+  }
+  const changed = new Map<string, ComponentPresentation | null>()
+  for (const edit of edits) {
+    const change = editedPresentation(edit)
+    if (change) changed.set(change.id, change.presentation)
+  }
+  for (const surface of componentContainers(project)) {
+    if (!surface.presentation || !view.instances[surface.id]) continue
+    const target = changed.has(surface.id) ? changed.get(surface.id) : surface.presentation
+    if (!target) continue
+    let copy: ComponentPresentation | undefined
+    for (const previous of surface.presentation.states) {
+      if (!Object.keys(previous.overrides).some(id => anchors.has(id) && previous.overrides[id].frame !== undefined)) continue
+      const index = target.states.findIndex(state => state.id === previous.id)
+      if (index < 0) continue
+      const effective = resolveComponentPresentation(project, surface.id, previous.id)
+      for (const id of ids) {
+        const frame = effective.instances[id].frame
+        if (!frame || previous.overrides[id]?.frame !== undefined || target.states[index].overrides[id]?.frame !== undefined
+          || equalComponentValue(frame, project.instances[id].frame) || equalComponentValue(frame, view.instances[id].frame)) continue
+        copy ??= structuredClone(target)
+        const override = copy.states[index].overrides[id] ??= {}
+        override.frame = frame
+      }
+    }
+    if (copy) {
+      paths.push(['@surface', surface.id, 'id'], ['@surface', surface.id, 'presentation'])
+      extra.push({ type: 'surface.presentation.set', surfaceId: surface.id, presentation: copy })
+    }
+  }
+}
+
+/** Use the same effective state projections for lock checks and write scope. */
+export function changedPresentationFrameFollowers(project: CourseProjectV10, edit: ComponentEdit): string[] {
+  const change = editedPresentation(edit)
+  if (!change) return []
+  const { id, presentation } = change, surface = project.instances[id]
+  if (!surface?.container) return []
+  const old = surface.container.presentation
+  const fields = new Set<string>()
+  const states = presentation?.states.filter(state => {
+    const before = old?.states.find(item => item.id === state.id)
+    let changed = false
+    for (const key of new Set([...Object.keys(state.overrides), ...Object.keys(before?.overrides ?? {})])) {
+      if (equalComponentValue(before?.overrides[key]?.frame, state.overrides[key]?.frame)) continue
+      fields.add(key)
+      changed = true
+    }
+    return changed
+  })
+  if (!states?.length) return []
+  const linked = Object.values(project.instances).filter(instance => instance.frameLink)
+  if (!linked.some(instance => fields.has(instance.id) || fields.has(instance.frameLink!.anchorId))) return []
+  const next = { ...project, instances: { ...project.instances,
+    [id]: { ...surface, container: { ...surface.container, presentation: presentation ?? undefined } } } }
+  const changed = new Set<string>()
+  for (const state of states) {
+    const before = resolveComponentPresentation(project, id, state.id), after = resolveComponentPresentation(next, id, state.id)
+    for (const follower of linked) if (!equalComponentValue(before.instances[follower.id].frame, after.instances[follower.id].frame))
+      changed.add(follower.id)
+  }
+  return [...changed]
+}
+
 /** The same dependency description is used for capture and host coverage checks. */
-function dependencyPaths(project: CourseProjectV10, edits: ComponentEdit[]): string[][] {
+function componentPlan(project: CourseProjectV10, edits: ComponentEdit[]) {
   const paths: string[][] = []
   // Read later structural dependencies from the batch's current ownership. Expectations
   // are still captured exclusively from the original project, including absent new IDs.
@@ -314,6 +458,8 @@ function dependencyPaths(project: CourseProjectV10, edits: ComponentEdit[]): str
   }
   const instanceDependency = (id: string) => { paths.push(['instances', id, 'id'], ['instances', id, 'definitionId'], ['@owner', id]) }
   for (const edit of edits) {
+    for (const id of changedPresentationFrameFollowers(project, edit))
+      paths.push(['instances', id, 'frameLink'], ['instances', id, 'frame'], ['@owner', id])
     if (edit.type === 'project.title.set') { paths.push(['title']); continue }
     if (edit.type === 'project.entry.set') {
       paths.push(['entry'], ['rootIds'])
@@ -425,7 +571,10 @@ function dependencyPaths(project: CourseProjectV10, edits: ComponentEdit[]): str
       }
     }
   }
-  return [...new Map(paths.map(path => [JSON.stringify(path), path])).values()]
+  const links = planLinkedFrames(project, structure, edits, paths)
+  if (links?.detached.size) preserveDetachedFrames(project, links.view, links.detached, edits, links.extra, paths)
+  const prepared = links?.extra.length ? [...edits, ...links.extra] : edits
+  return { edits: prepared, paths: [...new Map(paths.map(path => [JSON.stringify(path), path])).values()] }
 }
 
 export function prepareComponentTextRelationships(project: CourseProjectV10, edits: ComponentEdit[], options: TextRelationshipPlanOptions = {}): ComponentEdit[] {
@@ -438,8 +587,9 @@ export function prepareComponentTextRelationships(project: CourseProjectV10, edi
       || edit.type === 'data.set' && inline(edit.value) || edit.type === 'instance.insert' && edit.instances.some(instance => inline(instance.data)
         || instance.attachments?.some(attachment => attachment.target.kind === 'text-range'))
       || edit.type === 'surface.presentation.set' && edit.presentation?.states.some(state => Object.values(state.overrides).some(override => inline(override.data))))) return edits
-  const final = applyComponentOperationCandidate(project, { type: 'component-platform.apply', edits,
-    expected: dependencyPaths(project, edits).map(path => ({ path, ...structuredClone(componentValueAt(project, path)) })) }, undefined, localComponentEdits(edits))
+  const plan = componentPlan(project, edits)
+  const final = applyComponentOperationCandidate(project, { type: 'component-platform.apply', edits: plan.edits,
+    expected: plan.paths.map(path => ({ path, ...structuredClone(componentValueAt(project, path)) })) }, undefined, localComponentEdits(plan.edits))
   const attachmentSources = new Map(Object.values(project.instances).flatMap(instance => instance.attachments ? [[instance.id, instance.attachments] as const] : []))
   const affectedInstanceIds = new Set<string>()
   const insertedInstances = new Map<string, { instance: CourseProjectV10['instances'][string]; owner?: ComponentContainer }>()
@@ -518,9 +668,10 @@ export function prepareComponentTextRelationships(project: CourseProjectV10, edi
 
 export function captureComponentOperation(project: CourseProjectV10, edits: ComponentEdit[], readPaths: readonly string[][] = [],
   options: { deferTextRelationships?: boolean; resources?: DocumentResources } = {}): ComponentOperationBatch {
-  const bounds=expandFreeGroupBounds(project,options.deferTextRelationships ? edits : prepareComponentTextRelationships(project, edits))
-  const prepared=bounds.edits
-  return { type: 'component-platform.apply', edits: structuredClone(prepared), expected: [...new Map([...dependencyPaths(project, prepared), ...bounds.reads, ...readPaths].map(path => [JSON.stringify(path), path])).values()]
+  const initial = componentPlan(project, options.deferTextRelationships ? edits : prepareComponentTextRelationships(project, edits))
+  const bounds = expandFreeGroupBounds(project, initial.edits)
+  const prepared = bounds.edits === initial.edits ? initial : componentPlan(project, bounds.edits)
+  return { type: 'component-platform.apply', edits: structuredClone(prepared.edits), expected: [...new Map([...prepared.paths, ...bounds.reads, ...readPaths].map(path => [JSON.stringify(path), path])).values()]
     .map(path => ({ path, ...structuredClone(componentValueAt(project, path, options.resources)) })) }
 }
 
@@ -543,9 +694,14 @@ export function checkComponentExpectations(project: CourseProjectV10, command: C
     }
     if (actual.exists !== expected.exists || actual.exists && !equalComponentValue(actual.value, expected.value)) throw new ComponentOperationConflict(expected.path)
   }
-  for (const path of dependencyPaths(project, command.edits)) if (!captured.has(JSON.stringify(path))) {
+  const plan = componentPlan(project, command.edits)
+  for (const path of plan.paths) if (!captured.has(JSON.stringify(path))) {
     throw new ComponentOperationConflict(path, `局部操作缺少已捕获基线：${path.join('.')}`)
   }
+  // Never add an unapproved write after a command has crossed the Gateway.
+  const missing = plan.edits[command.edits.length]
+  if (missing?.type === 'surface.presentation.set') throw new ComponentOperationConflict(['@surface', missing.surfaceId, 'presentation'])
+  if (missing && 'instanceId' in missing) throw new ComponentOperationConflict(['instances', missing.instanceId, 'frameLink'], '跟随关系已变化，请重新应用操作')
 }
 
 function writeField(root: unknown, path: string[], value: JsonValue): void {
@@ -614,6 +770,9 @@ export function resizeComponentSurfacesEdits(project: CourseProjectV10, input: {
       const desired = transform ? frames(view, surface.childIds, transform) : new Map<string, ComponentFrame | undefined>()
       if (globalMatrix) for (const pair of frames(view, globalRoots, globalMatrix)) desired.set(...pair)
       for (const [id, frame] of desired) {
+        // A projected follower will move with the resized anchor. Writing its
+        // projection here would permanently detach it in this state.
+        if (view.instances[id].frameLink) continue
         const base = baseFrames.has(id) ? baseFrames.get(id) : project.instances[id].frame
         // State parents may add/remove a frame; compensate their children against the resized base once.
         if (state.overrides[id]?.frame !== undefined || !equalComponentValue(frame, base))
@@ -634,6 +793,9 @@ export function presentationComponentEdits(project: CourseProjectV10, surfaceId:
   if (!original || !original.states.some(value => value.id === stateId)) throw new Error('捕获的展示状态已不存在')
   const presentation = structuredClone(original), state = presentation.states.find(value => value.id === stateId)!
   const effective = resolveComponentPresentation(project, surfaceId, stateId)
+  const frames = edits.filter(edit => edit.type === 'frame.set' || edit.type === 'instance.move' && edit.frame)
+  const following = frames.some(edit => 'instanceId' in edit && effective.instances[edit.instanceId]?.frameLink)
+    ? planLinkedFrames(effective, effective, frames)?.following : undefined
   const result: ComponentEdit[] = []
   let changed = false
   for (const edit of edits) {
@@ -662,7 +824,7 @@ export function presentationComponentEdits(project: CourseProjectV10, surfaceId:
         state.order = order.filter(id => id !== edit.instanceId)
         if (edit.index > state.order.length) throw new Error('状态层序位置已不存在')
         state.order.splice(edit.index, 0, edit.instanceId)
-        if (edit.frame) (state.overrides[edit.instanceId] ??= {}).frame = structuredClone(edit.frame)
+        if (edit.frame && !following?.has(edit.instanceId)) (state.overrides[edit.instanceId] ??= {}).frame = structuredClone(edit.frame)
         changed = true; continue
       }
     }
@@ -671,6 +833,7 @@ export function presentationComponentEdits(project: CourseProjectV10, surfaceId:
     }
     if (edit.type === 'instance.patch' && edit.patch.visible === undefined && edit.patch.playbackInitialVisibility === undefined) { result.push(edit); continue }
     if (containingSurfaceId(project, edit.instanceId) !== surfaceId) { result.push(edit); continue }
+    if (edit.type === 'frame.set' && following?.has(edit.instanceId)) continue
     const override = state.overrides[edit.instanceId] ??= {}
     if (edit.type === 'data.set') {
       if (!edit.path.length) override.data = structuredClone(edit.value)
@@ -909,6 +1072,7 @@ function applyComponentOperationCandidate(project: CourseProjectV10, raw: Compon
       const surfaceId = edit.type === 'surface.presentation.set' ? edit.surfaceId : edit.instanceId
       const presentation = edit.type === 'surface.presentation.set' ? edit.presentation : edit.patch.presentation
       const old = next.instances[surfaceId]?.container?.presentation
+      for (const id of changedPresentationFrameFollowers(next, edit)) requireUnlocked(id)
       for (const state of [...(old?.states ?? []), ...(presentation?.states ?? [])]) {
         const before = old?.states.find(value => value.id === state.id), after = presentation?.states.find(value => value.id === state.id)
         for (const id of new Set([...Object.keys(before?.overrides ?? {}), ...Object.keys(after?.overrides ?? {})])) {
@@ -1046,8 +1210,10 @@ function applyComponentOperationCandidate(project: CourseProjectV10, raw: Compon
     }
     else if (edit.type === 'frame.set') { if (edit.frame === null) delete instance.frame; else instance.frame = structuredClone(edit.frame) }
     else if (edit.type === 'instance.patch') {
-      const { visibility, name, viewportPinned, stateBindings, ...patch } = edit.patch
+      const { visibility, name, viewportPinned, stateBindings, frameLink, ...patch } = edit.patch
       Object.assign(instance, patch)
+      if (frameLink === null) delete instance.frameLink
+      else if (frameLink !== undefined) instance.frameLink = structuredClone(frameLink)
       if (stateBindings === null) delete instance.stateBindings
       else if (stateBindings !== undefined) instance.stateBindings = structuredClone(stateBindings)
       if (viewportPinned === null) delete instance.viewportPinned

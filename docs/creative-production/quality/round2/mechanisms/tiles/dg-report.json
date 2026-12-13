@@ -1,0 +1,132 @@
+{
+  "originalTiles": 108,
+  "revision": 8,
+  "samples": [
+    {
+      "frame": {
+        "width": 26,
+        "height": 26,
+        "transform": [
+          1,
+          0,
+          0,
+          1,
+          6,
+          6
+        ]
+      },
+      "definition": "guoling.web",
+      "original": {
+        "display": "block",
+        "width": 26,
+        "height": 26,
+        "border": "1px",
+        "background": "rgb(245, 201, 95)",
+        "parent": "grid",
+        "centerVisible": true
+      },
+      "isolated": {
+        "display": "inline",
+        "width": 2,
+        "height": 23,
+        "border": "1px",
+        "background": "rgb(245, 201, 95)",
+        "parent": "contents",
+        "centerVisible": false
+      },
+      "assembled": {
+        "display": "block",
+        "width": 26,
+        "height": 26,
+        "border": "1px",
+        "background": "rgb(245, 201, 95)",
+        "parent": "contents",
+        "centerVisible": true
+      }
+    },
+    {
+      "frame": {
+        "width": 30,
+        "height": 30,
+        "transform": [
+          1,
+          0,
+          0,
+          1,
+          6,
+          6
+        ]
+      },
+      "definition": "guoling.web",
+      "original": {
+        "display": "block",
+        "width": 30,
+        "height": 30,
+        "border": "1px",
+        "background": "rgb(245, 201, 95)",
+        "parent": "grid",
+        "centerVisible": true
+      },
+      "isolated": {
+        "display": "inline",
+        "width": 2,
+        "height": 23,
+        "border": "1px",
+        "background": "rgb(245, 201, 95)",
+        "parent": "contents",
+        "centerVisible": false
+      },
+      "assembled": {
+        "display": "block",
+        "width": 30,
+        "height": 30,
+        "border": "1px",
+        "background": "rgb(245, 201, 95)",
+        "parent": "contents",
+        "centerVisible": true
+      }
+    },
+    {
+      "frame": {
+        "width": 34,
+        "height": 34,
+        "transform": [
+          1,
+          0,
+          0,
+          1,
+          6,
+          6
+        ]
+      },
+      "definition": "guoling.web",
+      "original": {
+        "display": "block",
+        "width": 34,
+        "height": 34,
+        "border": "1px",
+        "background": "rgb(245, 201, 95)",
+        "parent": "grid",
+        "centerVisible": true
+      },
+      "isolated": {
+        "display": "inline",
+        "width": 2,
+        "height": 23,
+        "border": "1px",
+        "background": "rgb(245, 201, 95)",
+        "parent": "contents",
+        "centerVisible": false
+      },
+      "assembled": {
+        "display": "block",
+        "width": 34,
+        "height": 34,
+        "border": "1px",
+        "background": "rgb(245, 201, 95)",
+        "parent": "contents",
+        "centerVisible": true
+      }
+    }
+  ]
+}

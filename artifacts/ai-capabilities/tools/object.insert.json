@@ -8,16 +8,16 @@
             "additionalProperties": false,
             "properties": {
               "after": {
-                "$ref": "#/$defs/__schema68"
-              },
-              "appearance": {
                 "$ref": "#/$defs/__schema72"
               },
+              "appearance": {
+                "$ref": "#/$defs/__schema76"
+              },
               "at": {
-                "$ref": "#/$defs/__schema69"
+                "$ref": "#/$defs/__schema73"
               },
               "center": {
-                "$ref": "#/$defs/__schema66"
+                "$ref": "#/$defs/__schema70"
               },
               "chart": {
                 "$ref": "#/$defs/__schema17"
@@ -32,28 +32,28 @@
                 "$ref": "#/$defs/__schema3"
               },
               "destination": {
-                "$ref": "#/$defs/__schema70"
+                "$ref": "#/$defs/__schema74"
               },
               "height": {
-                "$ref": "#/$defs/__schema65"
+                "$ref": "#/$defs/__schema69"
               },
               "index": {
-                "$ref": "#/$defs/__schema67"
+                "$ref": "#/$defs/__schema71"
               },
               "kind": {
-                "$ref": "#/$defs/__schema71"
+                "$ref": "#/$defs/__schema75"
               },
               "label": {
                 "$ref": "#/$defs/__schema1"
               },
               "reveal": {
-                "$ref": "#/$defs/__schema35"
+                "$ref": "#/$defs/__schema39"
               },
               "shapeType": {
                 "$ref": "#/$defs/__schema9"
               },
               "sort": {
-                "$ref": "#/$defs/__schema41"
+                "$ref": "#/$defs/__schema45"
               },
               "table": {
                 "$ref": "#/$defs/__schema11"
@@ -65,16 +65,16 @@
                 "$ref": "#/$defs/__schema8"
               },
               "variable": {
-                "$ref": "#/$defs/__schema49"
+                "$ref": "#/$defs/__schema53"
               },
               "width": {
-                "$ref": "#/$defs/__schema64"
+                "$ref": "#/$defs/__schema68"
               },
               "x": {
-                "$ref": "#/$defs/__schema62"
+                "$ref": "#/$defs/__schema66"
               },
               "y": {
-                "$ref": "#/$defs/__schema63"
+                "$ref": "#/$defs/__schema67"
               }
             },
             "required": [
@@ -87,16 +87,16 @@
             "additionalProperties": false,
             "properties": {
               "after": {
-                "$ref": "#/$defs/__schema68"
+                "$ref": "#/$defs/__schema72"
               },
               "appearance": {
-                "$ref": "#/$defs/__schema78"
+                "$ref": "#/$defs/__schema82"
               },
               "at": {
-                "$ref": "#/$defs/__schema69"
+                "$ref": "#/$defs/__schema73"
               },
               "center": {
-                "$ref": "#/$defs/__schema66"
+                "$ref": "#/$defs/__schema70"
               },
               "chart": {
                 "$ref": "#/$defs/__schema17"
@@ -111,28 +111,28 @@
                 "$ref": "#/$defs/__schema3"
               },
               "destination": {
-                "$ref": "#/$defs/__schema70"
+                "$ref": "#/$defs/__schema74"
               },
               "height": {
-                "$ref": "#/$defs/__schema65"
+                "$ref": "#/$defs/__schema69"
               },
               "index": {
-                "$ref": "#/$defs/__schema67"
+                "$ref": "#/$defs/__schema71"
               },
               "kind": {
-                "$ref": "#/$defs/__schema77"
+                "$ref": "#/$defs/__schema81"
               },
               "label": {
                 "$ref": "#/$defs/__schema1"
               },
               "reveal": {
-                "$ref": "#/$defs/__schema35"
+                "$ref": "#/$defs/__schema39"
               },
               "shapeType": {
                 "$ref": "#/$defs/__schema9"
               },
               "sort": {
-                "$ref": "#/$defs/__schema41"
+                "$ref": "#/$defs/__schema45"
               },
               "table": {
                 "$ref": "#/$defs/__schema11"
@@ -144,16 +144,16 @@
                 "$ref": "#/$defs/__schema8"
               },
               "variable": {
-                "$ref": "#/$defs/__schema49"
+                "$ref": "#/$defs/__schema53"
               },
               "width": {
-                "$ref": "#/$defs/__schema64"
+                "$ref": "#/$defs/__schema68"
               },
               "x": {
-                "$ref": "#/$defs/__schema62"
+                "$ref": "#/$defs/__schema66"
               },
               "y": {
-                "$ref": "#/$defs/__schema63"
+                "$ref": "#/$defs/__schema67"
               }
             },
             "required": [
@@ -318,25 +318,40 @@
       },
       "__schema24": {
         "$ref": "#/$defs/__schema25",
-        "description": "独立选择题：options:[{text,correct:true?}]；评分答案必须明确。prompt可省略以复用外部题干；软件生成选项身份并推导单/多选。"
+        "description": "独立选择题可用 options:[{text,correct:true?}]，或 rule 配 options:[[实际属性],…] 自动判题。已有题干可省略 prompt，按答案数推导单选或多选。"
       },
       "__schema25": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/__schema26"
+          },
+          {
+            "$ref": "#/$defs/__schema34"
+          }
+        ]
+      },
+      "__schema26": {
         "additionalProperties": false,
         "properties": {
           "feedback": {
-            "$ref": "#/$defs/__schema33"
+            "$ref": "#/$defs/__schema30"
           },
           "graded": {
-            "$ref": "#/$defs/__schema29"
+            "$ref": "#/$defs/__schema33",
+            "description": "默认评分；无正确答案的调查/偏好选择必须显式 graded:false。"
           },
           "options": {
-            "$ref": "#/$defs/__schema27"
+            "items": {
+              "$ref": "#/$defs/__schema32"
+            },
+            "minItems": 2,
+            "type": "array"
           },
           "prompt": {
-            "$ref": "#/$defs/__schema26"
+            "$ref": "#/$defs/__schema27"
           },
           "selectionMode": {
-            "$ref": "#/$defs/__schema31"
+            "$ref": "#/$defs/__schema28"
           }
         },
         "required": [
@@ -344,58 +359,28 @@
         ],
         "type": "object"
       },
-      "__schema26": {
+      "__schema27": {
         "type": "string"
       },
-      "__schema27": {
-        "items": {
-          "$ref": "#/$defs/__schema28"
-        },
-        "minItems": 2,
-        "type": "array"
-      },
       "__schema28": {
-        "additionalProperties": false,
-        "properties": {
-          "correct": {
-            "type": "boolean"
-          },
-          "text": {
-            "minLength": 1,
-            "type": "string"
-          }
-        },
-        "required": [
-          "text"
-        ],
-        "type": "object"
-      },
-      "__schema29": {
-        "$ref": "#/$defs/__schema30",
-        "description": "默认评分；无正确答案的调查/偏好选择必须显式 graded:false。"
-      },
-      "__schema3": {
-        "$ref": "#/$defs/__schema4",
-        "description": "同次绑定正式点击规则；location-go 的 value 使用已观察目的页面句柄或路径；scene.next/scene.previous无需value，audio-play 使用已配置声音。"
-      },
-      "__schema30": {
-        "type": "boolean"
-      },
-      "__schema31": {
-        "$ref": "#/$defs/__schema32",
+        "$ref": "#/$defs/__schema29",
         "description": "省略时按正确答案数量推导；非评分选择默认单选。"
       },
-      "__schema32": {
+      "__schema29": {
         "enum": [
           "single",
           "multiple"
         ],
         "type": "string"
       },
-      "__schema33": {
-        "$ref": "#/$defs/__schema34"
+      "__schema3": {
+        "$ref": "#/$defs/__schema4",
+        "description": "同次绑定正式点击规则；location-go 的 value 使用已观察目的页面句柄或路径；scene.next/scene.previous无需value，audio-play 使用已配置声音。"
       },
-      "__schema34": {
+      "__schema30": {
+        "$ref": "#/$defs/__schema31"
+      },
+      "__schema31": {
         "additionalProperties": false,
         "properties": {
           "failure": {
@@ -407,40 +392,104 @@
         },
         "type": "object"
       },
-      "__schema35": {
-        "$ref": "#/$defs/__schema36",
-        "description": "独立逐步揭示：steps为真实步骤数组，initialStep默认0。"
-      },
-      "__schema36": {
+      "__schema32": {
         "additionalProperties": false,
         "properties": {
-          "initialStep": {
-            "$ref": "#/$defs/__schema40"
+          "correct": {
+            "type": "boolean"
           },
-          "prompt": {
-            "$ref": "#/$defs/__schema37"
+          "feedback": {
+            "type": "string"
           },
-          "steps": {
-            "$ref": "#/$defs/__schema38"
+          "text": {
+            "minLength": 1,
+            "type": "string"
           }
         },
         "required": [
-          "steps"
+          "text"
         ],
         "type": "object"
       },
-      "__schema37": {
-        "type": "string"
+      "__schema33": {
+        "type": "boolean"
       },
-      "__schema38": {
+      "__schema34": {
+        "additionalProperties": false,
+        "properties": {
+          "feedback": {
+            "$ref": "#/$defs/__schema30"
+          },
+          "graded": {
+            "const": true,
+            "type": "boolean"
+          },
+          "options": {
+            "description": "每项写一组可见属性，按完整名称匹配。",
+            "items": {
+              "$ref": "#/$defs/__schema35"
+            },
+            "minItems": 2,
+            "type": "array"
+          },
+          "prompt": {
+            "$ref": "#/$defs/__schema27"
+          },
+          "rule": {
+            "additionalProperties": false,
+            "description": "按列出的属性判断全部、至少一个或恰好一个。选不符合整条规则的项时加 not:true。",
+            "properties": {
+              "match": {
+                "$ref": "#/$defs/__schema37"
+              },
+              "not": {
+                "$ref": "#/$defs/__schema38"
+              },
+              "traits": {
+                "$ref": "#/$defs/__schema35"
+              }
+            },
+            "required": [
+              "traits",
+              "match"
+            ],
+            "type": "object"
+          },
+          "selectionMode": {
+            "$ref": "#/$defs/__schema28"
+          }
+        },
+        "required": [
+          "rule",
+          "options"
+        ],
+        "type": "object"
+      },
+      "__schema35": {
         "items": {
-          "$ref": "#/$defs/__schema39"
+          "$ref": "#/$defs/__schema36"
         },
         "minItems": 1,
         "type": "array"
       },
-      "__schema39": {
+      "__schema36": {
+        "minLength": 1,
         "type": "string"
+      },
+      "__schema37": {
+        "enum": [
+          "all",
+          "any",
+          "exactlyOne"
+        ],
+        "type": "string"
+      },
+      "__schema38": {
+        "type": "boolean"
+      },
+      "__schema39": {
+        "$ref": "#/$defs/__schema40",
+        "description": "独立逐步揭示：steps为真实步骤数组，initialStep默认0。"
       },
       "__schema4": {
         "additionalProperties": false,
@@ -458,28 +507,59 @@
         "type": "object"
       },
       "__schema40": {
+        "additionalProperties": false,
+        "properties": {
+          "initialStep": {
+            "$ref": "#/$defs/__schema44"
+          },
+          "prompt": {
+            "$ref": "#/$defs/__schema41"
+          },
+          "steps": {
+            "$ref": "#/$defs/__schema42"
+          }
+        },
+        "required": [
+          "steps"
+        ],
+        "type": "object"
+      },
+      "__schema41": {
+        "type": "string"
+      },
+      "__schema42": {
+        "items": {
+          "$ref": "#/$defs/__schema43"
+        },
+        "minItems": 1,
+        "type": "array"
+      },
+      "__schema43": {
+        "type": "string"
+      },
+      "__schema44": {
         "maximum": 9007199254740991,
         "minimum": 0,
         "type": "integer"
       },
-      "__schema41": {
-        "$ref": "#/$defs/__schema42",
+      "__schema45": {
+        "$ref": "#/$defs/__schema46",
         "description": "独立排序：items为项目文字数组；默认其顺序就是正确顺序，也可用correctOrder序号数组明确。"
       },
-      "__schema42": {
+      "__schema46": {
         "additionalProperties": false,
         "properties": {
           "correctOrder": {
-            "$ref": "#/$defs/__schema46"
+            "$ref": "#/$defs/__schema50"
           },
           "feedback": {
-            "$ref": "#/$defs/__schema48"
+            "$ref": "#/$defs/__schema52"
           },
           "items": {
-            "$ref": "#/$defs/__schema44"
+            "$ref": "#/$defs/__schema48"
           },
           "prompt": {
-            "$ref": "#/$defs/__schema43"
+            "$ref": "#/$defs/__schema47"
           }
         },
         "required": [
@@ -487,38 +567,19 @@
         ],
         "type": "object"
       },
-      "__schema43": {
+      "__schema47": {
         "type": "string"
       },
-      "__schema44": {
+      "__schema48": {
         "items": {
-          "$ref": "#/$defs/__schema45"
+          "$ref": "#/$defs/__schema49"
         },
         "minItems": 2,
         "type": "array"
       },
-      "__schema45": {
+      "__schema49": {
         "minLength": 1,
         "type": "string"
-      },
-      "__schema46": {
-        "$ref": "#/$defs/__schema47",
-        "description": "正确顺序对应 items 从 1 开始的序号；省略时 items 本身就是正确顺序。"
-      },
-      "__schema47": {
-        "items": {
-          "exclusiveMinimum": 0,
-          "maximum": 9007199254740991,
-          "type": "integer"
-        },
-        "type": "array"
-      },
-      "__schema48": {
-        "$ref": "#/$defs/__schema34"
-      },
-      "__schema49": {
-        "$ref": "#/$defs/__schema50",
-        "description": "独立连续变量：min、max、multiplier为业务事实；value默认min，step默认范围的1/100。"
       },
       "__schema5": {
         "enum": [
@@ -530,40 +591,59 @@
         "type": "string"
       },
       "__schema50": {
+        "$ref": "#/$defs/__schema51",
+        "description": "正确顺序对应 items 从 1 开始的序号；省略时 items 本身就是正确顺序。"
+      },
+      "__schema51": {
+        "items": {
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991,
+          "type": "integer"
+        },
+        "type": "array"
+      },
+      "__schema52": {
+        "$ref": "#/$defs/__schema31"
+      },
+      "__schema53": {
+        "$ref": "#/$defs/__schema54",
+        "description": "独立连续变量：min、max、multiplier为业务事实；value默认min，step默认范围的1/100。"
+      },
+      "__schema54": {
         "additionalProperties": false,
         "properties": {
           "max": {
-            "$ref": "#/$defs/__schema53"
+            "$ref": "#/$defs/__schema57"
           },
           "min": {
-            "$ref": "#/$defs/__schema52"
-          },
-          "multiplier": {
-            "$ref": "#/$defs/__schema54"
-          },
-          "prompt": {
-            "$ref": "#/$defs/__schema51"
-          },
-          "resultLabel": {
-            "$ref": "#/$defs/__schema58"
-          },
-          "resultUnit": {
-            "$ref": "#/$defs/__schema60"
-          },
-          "stateKey": {
-            "$ref": "#/$defs/__schema61"
-          },
-          "step": {
-            "$ref": "#/$defs/__schema55"
-          },
-          "unit": {
-            "$ref": "#/$defs/__schema59"
-          },
-          "value": {
             "$ref": "#/$defs/__schema56"
           },
+          "multiplier": {
+            "$ref": "#/$defs/__schema58"
+          },
+          "prompt": {
+            "$ref": "#/$defs/__schema55"
+          },
+          "resultLabel": {
+            "$ref": "#/$defs/__schema62"
+          },
+          "resultUnit": {
+            "$ref": "#/$defs/__schema64"
+          },
+          "stateKey": {
+            "$ref": "#/$defs/__schema65"
+          },
+          "step": {
+            "$ref": "#/$defs/__schema59"
+          },
+          "unit": {
+            "$ref": "#/$defs/__schema63"
+          },
+          "value": {
+            "$ref": "#/$defs/__schema60"
+          },
           "variableLabel": {
-            "$ref": "#/$defs/__schema57"
+            "$ref": "#/$defs/__schema61"
           }
         },
         "required": [
@@ -573,60 +653,64 @@
         ],
         "type": "object"
       },
-      "__schema51": {
-        "type": "string"
-      },
-      "__schema52": {
-        "type": "number"
-      },
-      "__schema53": {
-        "type": "number"
-      },
-      "__schema54": {
-        "description": "实际业务关系：结果 = 变量 × multiplier；软件不补样例倍数。",
-        "type": "number"
-      },
       "__schema55": {
-        "exclusiveMinimum": 0,
-        "type": "number"
+        "type": "string"
       },
       "__schema56": {
         "type": "number"
       },
       "__schema57": {
-        "type": "string"
+        "type": "number"
       },
       "__schema58": {
-        "type": "string"
+        "description": "实际业务关系：结果 = 变量 × multiplier；软件不补样例倍数。",
+        "type": "number"
       },
       "__schema59": {
-        "type": "string"
+        "exclusiveMinimum": 0,
+        "type": "number"
       },
       "__schema6": {
         "$ref": "#/$defs/__schema7"
       },
       "__schema60": {
-        "type": "string"
+        "type": "number"
       },
       "__schema61": {
-        "minLength": 1,
         "type": "string"
       },
       "__schema62": {
-        "type": "number"
+        "type": "string"
       },
       "__schema63": {
-        "type": "number"
+        "type": "string"
       },
       "__schema64": {
-        "exclusiveMinimum": 0,
-        "type": "number"
+        "type": "string"
       },
       "__schema65": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "__schema66": {
+        "type": "number"
+      },
+      "__schema67": {
+        "type": "number"
+      },
+      "__schema68": {
         "exclusiveMinimum": 0,
         "type": "number"
       },
-      "__schema66": {
+      "__schema69": {
+        "exclusiveMinimum": 0,
+        "type": "number"
+      },
+      "__schema7": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "__schema70": {
         "additionalProperties": false,
         "properties": {
           "x": {
@@ -642,46 +726,42 @@
         ],
         "type": "object"
       },
-      "__schema67": {
+      "__schema71": {
         "maximum": 9007199254740991,
         "minimum": 0,
         "type": "integer"
       },
-      "__schema68": {
+      "__schema72": {
         "$ref": "#/$defs/__schema7",
         "description": "同一插入容器内已观察的整对象句柄，在该对象之后插入。"
       },
-      "__schema69": {
+      "__schema73": {
         "$ref": "#/$defs/__schema7",
         "description": "已观察的Flow正文光标或文字选区句柄；保所选内容，在逻辑末端拆段插入。"
       },
-      "__schema7": {
-        "minLength": 1,
-        "type": "string"
-      },
-      "__schema70": {
+      "__schema74": {
         "enum": [
           "document",
           "paper"
         ],
         "type": "string"
       },
-      "__schema71": {
+      "__schema75": {
         "const": "shape",
         "type": "string"
       },
-      "__schema72": {
-        "$ref": "#/$defs/__schema73",
+      "__schema76": {
+        "$ref": "#/$defs/__schema77",
         "description": "图形的专业样式，填写 fillColor、borderColor、borderWidth 等实际字段。省略字段保留默认样式。"
       },
-      "__schema73": {
+      "__schema77": {
         "additionalProperties": false,
         "properties": {
           "borderColor": {
             "type": "string"
           },
           "borderOpacity": {
-            "$ref": "#/$defs/__schema74"
+            "$ref": "#/$defs/__schema78"
           },
           "borderWidth": {
             "minimum": 0,
@@ -692,7 +772,7 @@
             "type": "number"
           },
           "endArrow": {
-            "$ref": "#/$defs/__schema76"
+            "$ref": "#/$defs/__schema80"
           },
           "fillColor": {
             "type": "string"
@@ -700,14 +780,14 @@
           "fillGradient": {
             "properties": {
               "end": {
-                "$ref": "#/$defs/__schema75"
+                "$ref": "#/$defs/__schema79"
               },
               "kind": {
                 "const": "linear",
                 "type": "string"
               },
               "start": {
-                "$ref": "#/$defs/__schema75"
+                "$ref": "#/$defs/__schema79"
               },
               "stops": {
                 "items": {
@@ -716,10 +796,10 @@
                       "type": "string"
                     },
                     "offset": {
-                      "$ref": "#/$defs/__schema74"
+                      "$ref": "#/$defs/__schema78"
                     },
                     "opacity": {
-                      "$ref": "#/$defs/__schema74"
+                      "$ref": "#/$defs/__schema78"
                     }
                   },
                   "required": [
@@ -741,7 +821,7 @@
             "type": "object"
           },
           "fillOpacity": {
-            "$ref": "#/$defs/__schema74"
+            "$ref": "#/$defs/__schema78"
           },
           "lineStyle": {
             "enum": [
@@ -752,17 +832,17 @@
             "type": "string"
           },
           "startArrow": {
-            "$ref": "#/$defs/__schema76"
+            "$ref": "#/$defs/__schema80"
           }
         },
         "type": "object"
       },
-      "__schema74": {
+      "__schema78": {
         "maximum": 1,
         "minimum": 0,
         "type": "number"
       },
-      "__schema75": {
+      "__schema79": {
         "prefixItems": [
           {
             "type": "number"
@@ -773,7 +853,10 @@
         ],
         "type": "array"
       },
-      "__schema76": {
+      "__schema8": {
+        "type": "string"
+      },
+      "__schema80": {
         "enum": [
           "none",
           "triangle",
@@ -783,7 +866,7 @@
         ],
         "type": "string"
       },
-      "__schema77": {
+      "__schema81": {
         "enum": [
           "text",
           "formula",
@@ -797,23 +880,20 @@
         ],
         "type": "string"
       },
-      "__schema78": {
-        "$ref": "#/$defs/__schema79",
+      "__schema82": {
+        "$ref": "#/$defs/__schema83",
         "description": "可选初始专业外观，只覆盖提供字段。新建文字、公式、图表提供 backgroundColor 时默认不透明，显式 backgroundOpacity:0 保持透明。文字/公式支持 fontSize、color、bold、lineHeight、shadows 等。表格、图表使用其公开专业 style 字段。input 和独立互动组件不接受 appearance。"
       },
-      "__schema79": {
+      "__schema83": {
         "additionalProperties": {
-          "$ref": "#/$defs/__schema80"
+          "$ref": "#/$defs/__schema84"
         },
         "propertyNames": {
           "type": "string"
         },
         "type": "object"
       },
-      "__schema8": {
-        "type": "string"
-      },
-      "__schema80": {
+      "__schema84": {
         "anyOf": [
           {
             "type": "null"
@@ -829,13 +909,13 @@
           },
           {
             "items": {
-              "$ref": "#/$defs/__schema80"
+              "$ref": "#/$defs/__schema84"
             },
             "type": "array"
           },
           {
             "additionalProperties": {
-              "$ref": "#/$defs/__schema80"
+              "$ref": "#/$defs/__schema84"
             },
             "propertyNames": {
               "type": "string"
@@ -844,22 +924,22 @@
           }
         ]
       },
-      "__schema81": {
+      "__schema85": {
         "oneOf": [
           {
             "additionalProperties": false,
             "properties": {
               "after": {
-                "$ref": "#/$defs/__schema68"
-              },
-              "appearance": {
                 "$ref": "#/$defs/__schema72"
               },
+              "appearance": {
+                "$ref": "#/$defs/__schema76"
+              },
               "at": {
-                "$ref": "#/$defs/__schema69"
+                "$ref": "#/$defs/__schema73"
               },
               "center": {
-                "$ref": "#/$defs/__schema66"
+                "$ref": "#/$defs/__schema70"
               },
               "chart": {
                 "$ref": "#/$defs/__schema17"
@@ -874,16 +954,16 @@
                 "$ref": "#/$defs/__schema3"
               },
               "destination": {
-                "$ref": "#/$defs/__schema70"
+                "$ref": "#/$defs/__schema74"
               },
               "height": {
-                "$ref": "#/$defs/__schema65"
+                "$ref": "#/$defs/__schema69"
               },
               "index": {
-                "$ref": "#/$defs/__schema67"
+                "$ref": "#/$defs/__schema71"
               },
               "kind": {
-                "$ref": "#/$defs/__schema71"
+                "$ref": "#/$defs/__schema75"
               },
               "label": {
                 "$ref": "#/$defs/__schema1"
@@ -895,13 +975,13 @@
                 "$ref": "#/$defs/__schema7"
               },
               "reveal": {
-                "$ref": "#/$defs/__schema35"
+                "$ref": "#/$defs/__schema39"
               },
               "shapeType": {
                 "$ref": "#/$defs/__schema9"
               },
               "sort": {
-                "$ref": "#/$defs/__schema41"
+                "$ref": "#/$defs/__schema45"
               },
               "table": {
                 "$ref": "#/$defs/__schema11"
@@ -910,16 +990,16 @@
                 "$ref": "#/$defs/__schema8"
               },
               "variable": {
-                "$ref": "#/$defs/__schema49"
+                "$ref": "#/$defs/__schema53"
               },
               "width": {
-                "$ref": "#/$defs/__schema64"
+                "$ref": "#/$defs/__schema68"
               },
               "x": {
-                "$ref": "#/$defs/__schema62"
+                "$ref": "#/$defs/__schema66"
               },
               "y": {
-                "$ref": "#/$defs/__schema63"
+                "$ref": "#/$defs/__schema67"
               }
             },
             "required": [
@@ -932,16 +1012,16 @@
             "additionalProperties": false,
             "properties": {
               "after": {
-                "$ref": "#/$defs/__schema68"
+                "$ref": "#/$defs/__schema72"
               },
               "appearance": {
-                "$ref": "#/$defs/__schema78"
+                "$ref": "#/$defs/__schema82"
               },
               "at": {
-                "$ref": "#/$defs/__schema69"
+                "$ref": "#/$defs/__schema73"
               },
               "center": {
-                "$ref": "#/$defs/__schema66"
+                "$ref": "#/$defs/__schema70"
               },
               "chart": {
                 "$ref": "#/$defs/__schema17"
@@ -956,16 +1036,16 @@
                 "$ref": "#/$defs/__schema3"
               },
               "destination": {
-                "$ref": "#/$defs/__schema70"
+                "$ref": "#/$defs/__schema74"
               },
               "height": {
-                "$ref": "#/$defs/__schema65"
+                "$ref": "#/$defs/__schema69"
               },
               "index": {
-                "$ref": "#/$defs/__schema67"
+                "$ref": "#/$defs/__schema71"
               },
               "kind": {
-                "$ref": "#/$defs/__schema77"
+                "$ref": "#/$defs/__schema81"
               },
               "label": {
                 "$ref": "#/$defs/__schema1"
@@ -977,13 +1057,13 @@
                 "$ref": "#/$defs/__schema7"
               },
               "reveal": {
-                "$ref": "#/$defs/__schema35"
+                "$ref": "#/$defs/__schema39"
               },
               "shapeType": {
                 "$ref": "#/$defs/__schema9"
               },
               "sort": {
-                "$ref": "#/$defs/__schema41"
+                "$ref": "#/$defs/__schema45"
               },
               "table": {
                 "$ref": "#/$defs/__schema11"
@@ -992,16 +1072,16 @@
                 "$ref": "#/$defs/__schema8"
               },
               "variable": {
-                "$ref": "#/$defs/__schema49"
+                "$ref": "#/$defs/__schema53"
               },
               "width": {
-                "$ref": "#/$defs/__schema64"
+                "$ref": "#/$defs/__schema68"
               },
               "x": {
-                "$ref": "#/$defs/__schema62"
+                "$ref": "#/$defs/__schema66"
               },
               "y": {
-                "$ref": "#/$defs/__schema63"
+                "$ref": "#/$defs/__schema67"
               }
             },
             "required": [
@@ -1046,7 +1126,7 @@
         "$ref": "#/$defs/__schema0"
       },
       {
-        "$ref": "#/$defs/__schema81"
+        "$ref": "#/$defs/__schema85"
       }
     ]
   },

@@ -1,0 +1,552 @@
+[
+  {
+    "sample": "26",
+    "failures": [],
+    "checks": {
+      "inputEmbeddedMatchesChart": true,
+      "manualEmbeddedMatchesChart": true,
+      "savedEmbeddedMatchesChart": true,
+      "titleChanged": true,
+      "titleRetained": true,
+      "nativeReopen": true,
+      "nativeChart": true,
+      "officeEditSaved": true,
+      "ordinaryDataPoint": true,
+      "embeddedAndCacheChanged": true,
+      "allOtherChartNumbersRetained": true,
+      "nativeSeriesChanged": true,
+      "nativeGraphicChanged": true
+    },
+    "oldTitle": "银把手，\r从扶栏到终点",
+    "title": "银把手，\r从扶栏到终点*",
+    "slides": 6,
+    "charts": 3,
+    "page": 2,
+    "series": "自由场 · 完成者（人）",
+    "category": "穿过",
+    "pointIndex": 1,
+    "sourceCell": "Sheet1!B3",
+    "old": 90.0,
+    "request": 40.0,
+    "savedCache": 40.0,
+    "savedXlsx": 40.0,
+    "nativeBefore": 90,
+    "nativeAfter": 40,
+    "render": {
+      "chartRectPx": [
+        72,
+        157,
+        1208,
+        559
+      ],
+      "changedRectInChartPx": [
+        104,
+        12,
+        1032,
+        286
+      ],
+      "changedPixels": 40462
+    },
+    "run": "26",
+    "powerPointVersion": "16.0",
+    "edit": {
+      "type": "chartValue",
+      "slide": 1,
+      "shapeId": "5",
+      "series": 0,
+      "point": 1,
+      "value": 40.0
+    },
+    "nativeSeriesBefore": [
+      {
+        "name": "自由场 · 完成者（人）",
+        "values": [
+          6,
+          90
+        ]
+      },
+      {
+        "name": "跟滑场 · 完成者（人）",
+        "values": [
+          50,
+          19
+        ]
+      }
+    ],
+    "nativeSeriesAfter": [
+      {
+        "name": "自由场 · 完成者（人）",
+        "values": [
+          6,
+          40
+        ]
+      },
+      {
+        "name": "跟滑场 · 完成者（人）",
+        "values": [
+          50,
+          19
+        ]
+      }
+    ],
+    "nativeTitleShapeId": 17,
+    "officeCalls": [
+      {
+        "name": "office.inspect",
+        "at": "2026-12-13T12:32:12.993Z",
+        "durationMs": 419,
+        "output": "trial.pptx",
+        "source": "edit.json"
+      },
+      {
+        "name": "office.edit",
+        "at": "2026-12-13T12:32:13.415Z",
+        "durationMs": 943,
+        "saved": true,
+        "status": "saved",
+        "applied": true,
+        "diagnostics": [],
+        "output": "trial.pptx",
+        "source": "edit.json"
+      }
+    ],
+    "bindings": [
+      {
+        "page": 2,
+        "shapeId": "5",
+        "chart": "ppt/charts/chart1.xml",
+        "embeddedWorkbook": "ppt/embeddings/Microsoft_Excel_Worksheet1.xlsx",
+        "dataPoints": 4,
+        "formulaPoints": 0
+      },
+      {
+        "page": 3,
+        "shapeId": "5",
+        "chart": "ppt/charts/chart2.xml",
+        "embeddedWorkbook": "ppt/embeddings/Microsoft_Excel_Worksheet2.xlsx",
+        "dataPoints": 4,
+        "formulaPoints": 0
+      },
+      {
+        "page": 4,
+        "shapeId": "5",
+        "chart": "ppt/charts/chart3.xml",
+        "embeddedWorkbook": "ppt/embeddings/Microsoft_Excel_Worksheet3.xlsx",
+        "dataPoints": 4,
+        "formulaPoints": 0
+      }
+    ]
+  },
+  {
+    "sample": "47",
+    "failures": [
+      "officeEditSaved",
+      "embeddedAndCacheChanged",
+      "nativeSeriesChanged",
+      "nativeGraphicChanged"
+    ],
+    "checks": {
+      "inputEmbeddedMatchesChart": true,
+      "manualEmbeddedMatchesChart": true,
+      "savedEmbeddedMatchesChart": true,
+      "titleChanged": true,
+      "titleRetained": true,
+      "nativeReopen": true,
+      "nativeChart": true,
+      "officeEditSaved": false,
+      "ordinaryDataPoint": true,
+      "embeddedAndCacheChanged": false,
+      "allOtherChartNumbersRetained": true,
+      "nativeSeriesChanged": false,
+      "nativeGraphicChanged": false
+    },
+    "oldTitle": "松开银把手",
+    "title": "松开银把手*",
+    "slides": 6,
+    "charts": 5,
+    "page": 3,
+    "series": "初穿",
+    "category": "6 月 14 日   跟滑场",
+    "pointIndex": 1,
+    "sourceCell": "Sheet1!B3",
+    "old": 100.0,
+    "request": 40.0,
+    "savedCache": 100.0,
+    "savedXlsx": 100.0,
+    "nativeBefore": 100,
+    "nativeAfter": 100,
+    "render": {
+      "chartRectPx": [
+        25,
+        246,
+        1230,
+        540
+      ],
+      "changedRectInChartPx": null,
+      "changedPixels": 0
+    },
+    "run": "47",
+    "powerPointVersion": "16.0",
+    "edit": {
+      "type": "chartValue",
+      "slide": 2,
+      "shapeId": "10",
+      "series": 0,
+      "point": 1,
+      "value": 40.0
+    },
+    "nativeSeriesBefore": [
+      {
+        "name": "初穿",
+        "values": [
+          20,
+          100,
+          80
+        ]
+      },
+      {
+        "name": "穿过",
+        "values": [
+          100,
+          20,
+          40
+        ]
+      }
+    ],
+    "nativeSeriesAfter": [
+      {
+        "name": "初穿",
+        "values": [
+          20,
+          100,
+          80
+        ]
+      },
+      {
+        "name": "穿过",
+        "values": [
+          100,
+          20,
+          40
+        ]
+      }
+    ],
+    "nativeTitleShapeId": 7,
+    "officeCalls": [
+      {
+        "name": "office.inspect",
+        "at": "2026-12-13T12:32:00.527Z",
+        "durationMs": 439,
+        "output": "trial.pptx",
+        "source": "edit.json"
+      }
+    ],
+    "officeError": "图表引用区域内含公式，请从源数据调整，避免覆盖公式或遗漏关联缓存",
+    "bindings": [
+      {
+        "page": 2,
+        "shapeId": "13",
+        "chart": "ppt/charts/chart1.xml",
+        "embeddedWorkbook": "ppt/embeddings/Microsoft_Excel_Worksheet1.xlsx",
+        "dataPoints": 2,
+        "formulaPoints": 2
+      },
+      {
+        "page": 3,
+        "shapeId": "10",
+        "chart": "ppt/charts/chart2.xml",
+        "embeddedWorkbook": "ppt/embeddings/Microsoft_Excel_Worksheet2.xlsx",
+        "dataPoints": 6,
+        "formulaPoints": 1
+      },
+      {
+        "page": 4,
+        "shapeId": "11",
+        "chart": "ppt/charts/chart3.xml",
+        "embeddedWorkbook": "ppt/embeddings/Microsoft_Excel_Worksheet3.xlsx",
+        "dataPoints": 2,
+        "formulaPoints": 2
+      },
+      {
+        "page": 4,
+        "shapeId": "14",
+        "chart": "ppt/charts/chart4.xml",
+        "embeddedWorkbook": "ppt/embeddings/Microsoft_Excel_Worksheet4.xlsx",
+        "dataPoints": 2,
+        "formulaPoints": 2
+      },
+      {
+        "page": 5,
+        "shapeId": "12",
+        "chart": "ppt/charts/chart5.xml",
+        "embeddedWorkbook": "ppt/embeddings/Microsoft_Excel_Worksheet5.xlsx",
+        "dataPoints": 2,
+        "formulaPoints": 2
+      }
+    ],
+    "workbookFormulaCount": 20,
+    "workbookFormulasAndValuesRetained": true,
+    "testedChartFormulaCells": {
+      "C4": [
+        "120-B4",
+        "40"
+      ]
+    }
+  },
+  {
+    "sample": "66",
+    "failures": [],
+    "checks": {
+      "inputEmbeddedMatchesChart": true,
+      "manualEmbeddedMatchesChart": true,
+      "savedEmbeddedMatchesChart": true,
+      "titleChanged": true,
+      "titleRetained": true,
+      "nativeReopen": true,
+      "nativeChart": true,
+      "officeEditSaved": true,
+      "ordinaryDataPoint": true,
+      "embeddedAndCacheChanged": true,
+      "allOtherChartNumbersRetained": true,
+      "nativeSeriesChanged": true,
+      "nativeGraphicChanged": true
+    },
+    "oldTitle": "松开银把手",
+    "title": "松开银把手*",
+    "slides": 6,
+    "charts": 3,
+    "page": 2,
+    "series": "实际完成",
+    "category": "6 月 14 日跟滑场",
+    "pointIndex": 1,
+    "sourceCell": "Sheet1!B3",
+    "old": 69.0,
+    "request": 40.0,
+    "savedCache": 40.0,
+    "savedXlsx": 40.0,
+    "nativeBefore": 69,
+    "nativeAfter": 40,
+    "render": {
+      "chartRectPx": [
+        47,
+        216,
+        651,
+        540
+      ],
+      "changedRectInChartPx": [
+        372,
+        106,
+        519,
+        193
+      ],
+      "changedPixels": 7343
+    },
+    "run": "66",
+    "powerPointVersion": "16.0",
+    "edit": {
+      "type": "chartValue",
+      "slide": 1,
+      "shapeId": "16",
+      "series": 0,
+      "point": 1,
+      "value": 40.0
+    },
+    "nativeSeriesBefore": [
+      {
+        "name": "实际完成",
+        "values": [
+          96,
+          69
+        ]
+      }
+    ],
+    "nativeSeriesAfter": [
+      {
+        "name": "实际完成",
+        "values": [
+          96,
+          40
+        ]
+      }
+    ],
+    "nativeTitleShapeId": 88,
+    "officeCalls": [
+      {
+        "name": "office.inspect",
+        "at": "2026-12-13T12:32:27.667Z",
+        "durationMs": 952,
+        "output": "trial.pptx",
+        "source": "edit.json"
+      },
+      {
+        "name": "office.edit",
+        "at": "2026-12-13T12:32:28.632Z",
+        "durationMs": 1655,
+        "saved": true,
+        "status": "saved",
+        "applied": true,
+        "diagnostics": [],
+        "output": "trial.pptx",
+        "source": "edit.json"
+      }
+    ],
+    "bindings": [
+      {
+        "page": 2,
+        "shapeId": "16",
+        "chart": "ppt/charts/chart1.xml",
+        "embeddedWorkbook": "ppt/embeddings/Microsoft_Excel_Worksheet1.xlsx",
+        "dataPoints": 2,
+        "formulaPoints": 0
+      },
+      {
+        "page": 3,
+        "shapeId": "15",
+        "chart": "ppt/charts/chart2.xml",
+        "embeddedWorkbook": "ppt/embeddings/Microsoft_Excel_Worksheet2.xlsx",
+        "dataPoints": 2,
+        "formulaPoints": 0
+      },
+      {
+        "page": 4,
+        "shapeId": "16",
+        "chart": "ppt/charts/chart3.xml",
+        "embeddedWorkbook": "ppt/embeddings/Microsoft_Excel_Worksheet3.xlsx",
+        "dataPoints": 2,
+        "formulaPoints": 0
+      }
+    ]
+  },
+  {
+    "sample": "85",
+    "failures": [],
+    "checks": {
+      "inputEmbeddedMatchesChart": true,
+      "manualEmbeddedMatchesChart": true,
+      "savedEmbeddedMatchesChart": true,
+      "titleChanged": true,
+      "titleRetained": true,
+      "nativeReopen": true,
+      "nativeChart": true,
+      "officeEditSaved": true,
+      "ordinaryDataPoint": true,
+      "embeddedAndCacheChanged": true,
+      "allOtherChartNumbersRetained": true,
+      "nativeSeriesChanged": true,
+      "nativeGraphicChanged": true
+    },
+    "oldTitle": "把银把手，留给下周六",
+    "title": "把银把手，留给下周六*",
+    "slides": 6,
+    "charts": 4,
+    "page": 2,
+    "series": "独立完成",
+    "category": "跟滑场 · 6/14",
+    "pointIndex": 1,
+    "sourceCell": "Sheet1!B3",
+    "old": 69.0,
+    "request": 40.0,
+    "savedCache": 40.0,
+    "savedXlsx": 40.0,
+    "nativeBefore": 69,
+    "nativeAfter": 40,
+    "render": {
+      "chartRectPx": [
+        88,
+        200,
+        741,
+        516
+      ],
+      "changedRectInChartPx": [
+        405,
+        100,
+        510,
+        183
+      ],
+      "changedPixels": 6015
+    },
+    "run": "85",
+    "powerPointVersion": "16.0",
+    "edit": {
+      "type": "chartValue",
+      "slide": 1,
+      "shapeId": "5",
+      "series": 0,
+      "point": 1,
+      "value": 40.0
+    },
+    "nativeSeriesBefore": [
+      {
+        "name": "独立完成",
+        "values": [
+          96,
+          69
+        ]
+      }
+    ],
+    "nativeSeriesAfter": [
+      {
+        "name": "独立完成",
+        "values": [
+          96,
+          40
+        ]
+      }
+    ],
+    "nativeTitleShapeId": 3,
+    "officeCalls": [
+      {
+        "name": "office.inspect",
+        "at": "2026-12-13T12:32:43.563Z",
+        "durationMs": 715,
+        "output": "trial.pptx",
+        "source": "edit.json"
+      },
+      {
+        "name": "office.edit",
+        "at": "2026-12-13T12:32:44.282Z",
+        "durationMs": 1589,
+        "saved": true,
+        "status": "saved",
+        "applied": true,
+        "diagnostics": [],
+        "output": "trial.pptx",
+        "source": "edit.json"
+      }
+    ],
+    "bindings": [
+      {
+        "page": 2,
+        "shapeId": "5",
+        "chart": "ppt/charts/chart1.xml",
+        "embeddedWorkbook": "ppt/embeddings/Microsoft_Excel_Worksheet1.xlsx",
+        "dataPoints": 2,
+        "formulaPoints": 0
+      },
+      {
+        "page": 3,
+        "shapeId": "5",
+        "chart": "ppt/charts/chart2.xml",
+        "embeddedWorkbook": "ppt/embeddings/Microsoft_Excel_Worksheet2.xlsx",
+        "dataPoints": 4,
+        "formulaPoints": 0
+      },
+      {
+        "page": 4,
+        "shapeId": "5",
+        "chart": "ppt/charts/chart3.xml",
+        "embeddedWorkbook": "ppt/embeddings/Microsoft_Excel_Worksheet3.xlsx",
+        "dataPoints": 4,
+        "formulaPoints": 0
+      },
+      {
+        "page": 5,
+        "shapeId": "5",
+        "chart": "ppt/charts/chart4.xml",
+        "embeddedWorkbook": "ppt/embeddings/Microsoft_Excel_Worksheet4.xlsx",
+        "dataPoints": 12,
+        "formulaPoints": 0
+      }
+    ]
+  }
+]

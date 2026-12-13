@@ -2,6 +2,7 @@
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { PDFDocument } from 'pdf-lib'
 import PptxGenJS from 'pptxgenjs'
 import sharp from 'sharp'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -11,6 +12,7 @@ import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionR
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
 import { applyOfficeContent, inspectOfficeContent } from '../../src/main/workbench/office/OfficeContentService'
 import { OfficeFileService } from '../../src/main/workbench/office/OfficeFileService'
+import * as proofPdf from '../../src/main/workbench/office/officeProofPdf'
 import { descendants, NS, OfficePackage } from '../../src/main/workbench/office/officePackage'
 import type { ModelEvent, ModelProvider, ModelRequest, ModelSelection } from '../../src/shared/workbench/modelProvider'
 import { complexPptxFixture } from '../helpers/officeComplexFixture20261103'
@@ -40,12 +42,12 @@ async function fixture(provider: ModelProvider, auxiliary: Pick<HostToolServices
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'unified-office-engine-')); roots.push(directory)
   const workspace = path.join(directory, 'workspace'), lesson = path.join(workspace, 'lesson'); await fs.mkdir(lesson, { recursive: true })
   const host = new DocumentHostService(path.join(directory, 'owner'))
-  host.tools.configureHostServices({ ...auxiliary, office: { execute: async ({ grant, operationId, name, input, candidateBytes, readImage, approvedPaths, assertActive }) => {
+  host.tools.configureHostServices({ ...auxiliary, office: { execute: async ({ grant, operationId, name, input, candidateBytes, readImage, approvedPaths, assertActive, signal }) => {
     const access = grant.fileAccess!
     const result = await host.agentFiles.executeOffice({ runId: grant.runId, workspaceRoot: access.workspaceRoot!,
       permission: access.permission, conversationHome: access.conversationHome, conversationHomeRoot: access.conversationHomeRoot,
-      boundPaths: Object.values(access.boundPaths ?? {}), approvedOutsidePaths: approvedPaths, assertActive }, name, input, operationId, candidateBytes, readImage)
-    return { kind: 'read', data: result.data }
+      boundPaths: Object.values(access.boundPaths ?? {}), approvedOutsidePaths: approvedPaths, assertActive, signal }, name, input, operationId, candidateBytes, readImage)
+    return { kind: 'read', data: result.data, proofImages: result.proofImages }
   } } })
   const engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, files: host.agentFiles, provider,
     runs: new ExecutionRunStore(path.join(directory, 'runs')), events: new ExecutionEventStore({ directory: path.join(directory, 'events') }) })
@@ -53,6 +55,56 @@ async function fixture(provider: ModelProvider, auxiliary: Pick<HostToolServices
 }
 
 describe('Office content tools in the general execution engine', () => {
+  it.each(['supported', 'unsupported'] as const)('delivers ordered Office print pages with vision %s and keeps the structural read', async vision => {
+    const pdf = await PDFDocument.create()
+    pdf.addPage([200, 100]).drawText('Budget')
+    pdf.addPage([100, 200]).drawText('Notes')
+    const print = vi.spyOn(proofPdf, 'renderOfficePdf').mockResolvedValue({
+      pdfBytes: await pdf.save(), pageCount: 2, pages: [], sourceSha256: '', engine: { name: 'fixture', version: '1' }, notices: [],
+    })
+    const requests: ModelRequest[] = []
+    const f = await fixture({ async *stream(request) {
+      requests.push(request)
+      if (requests.length === 1) yield complete(request, 'load', 'tools.load', { families: ['office'] })
+      else if (requests.length === 2) yield complete(request, 'inspect', 'office.inspect', { path: 'lesson/budget.xlsx', preview: { pages: [2, 1] } })
+      else if (requests.length === 3 && vision === 'supported') {
+        const sourceId = JSON.stringify(request.messages).match(/sourceId=(run:[^:]+:tool:[^）]+)/)?.[1]
+        yield complete(request, 'read-proof', 'context.read', { sourceId, imageIndexes: [1] })
+      } else yield complete(request)
+    } })
+    const book = await applyOfficeContent(undefined, { format: 'xlsx', operation: 'create', sheets: [{ name: 'Budget', rows: [['Budget', 10]] }] })
+    await fs.writeFile(path.join(f.lesson, 'budget.xlsx'), book.bytes)
+    const model = structuredClone(selection)
+    model.connection.capabilities.vision = vision
+    const started = await f.engine.start({ conversationId: 'conversation', taskId: 'inspect', instruction: '核对预算表。',
+      documents: [], workspaceRoot: f.workspace, permission: 'read-only', selection: model })
+    const final = await f.engine.wait(started.runId)
+    expect(final.status, JSON.stringify(final.failure)).toBe('completed')
+    expect(print).toHaveBeenCalledTimes(1)
+    const messages = requests[2]!.messages
+    const receipt = messages.find(item => item.role === 'tool' && item.tool_call_id === 'inspect')
+    expect(JSON.parse(String(receipt?.content))).toMatchObject({ kind: 'read', data: {
+      inspection: { sheets: [{ name: 'Budget' }] }, preview: { pages: [{ page: 2 }, { page: 1 }] },
+    } })
+    const parts = messages.flatMap(item => Array.isArray(item.content) ? item.content : []) as Array<{
+      text?: string; image_url?: { url: string; detail?: string } }>
+    const images = parts.flatMap(part => part.image_url ? [part.image_url] : [])
+    if (vision === 'unsupported') {
+      expect(images).toHaveLength(0)
+      expect(JSON.stringify(messages)).toContain('尚未看图')
+      return
+    }
+    expect(parts.filter(part => part.text?.startsWith('打印页')).map(part => part.text)).toEqual(['打印页 2', '打印页 1'])
+    expect(images.map(image => image.detail)).toEqual(['high', 'high'])
+    const sizes = await Promise.all(images.map(image => sharp(Buffer.from(image.url.split(',')[1]!, 'base64')).metadata()))
+    expect(sizes).toMatchObject([{ format: 'png', width: 700, height: 1400 }, { format: 'png', width: 1400, height: 700 }])
+    const reply = requests[3]!.messages.find(message => message.role === 'tool' && message.tool_call_id === 'read-proof')
+    expect(JSON.parse(String(reply?.content))).toMatchObject({ kind: 'read', data: { imagesPrepared: 1 } })
+    const reread = requests[3]!.messages.findLast(message => Array.isArray(message.content))?.content
+    expect(reread).toHaveLength(2)
+    expect(Array.isArray(reread) && reread[1]).toEqual({ type: 'image_url', image_url: images[1] })
+  }, 30_000)
+
   it('uses authorized image references in Word and PowerPoint without sending pixels or part versions through the model', async () => {
     // Keep the PNG large enough to exercise the real worker's Base64 validation.
     const bytes = await sharp({ create: { width: 1600, height: 800, channels: 3, background: 'red' } }).png({ compressionLevel: 0 }).toBuffer()

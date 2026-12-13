@@ -66,10 +66,29 @@ body{margin:0;font:20px/1.55 sans-serif}
 <div><span class="data-label">实际记录</span></div><div><span class="kicker">待审标题</span></div>
 <a href="#end" style="display:inline-block;letter-spacing:.14em;text-shadow:1px 1px red">跳转</a><button id="end">结束</button></section>`
 
-it.each(['choice', 'cover', 'card', 'labels'])('keeps measured %s paint and interaction through compiled playback', async kind => {
+const paper = `<style>
+body{margin:0}.scene{background:#effaff;padding:32px}
+.sheets{display:grid;grid-template-columns:1fr 1fr;gap:20px}
+.sheet{background:white;padding:20px;box-shadow:0 8px 0 #d9f1fb}
+.paper{width:260px;height:94px;margin:auto;background:#dff6ff}
+.wavy{background:repeating-linear-gradient(135deg,#69bfdf 0 16px,#dff6ff 16px 32px);clip-path:polygon(0 50%,25% 0,50% 50%,75% 0,100% 50%,100% 100%,0 100%)}
+</style><div class="scene"><div class="sheets"><div class="sheet"><div class="paper"></div></div>
+<div class="sheet"><div class="paper wavy" aria-hidden="true"></div></div></div>
+<guoling-native style="display:block;min-height:190px;margin-top:30px"><script type="application/json">
+{"nativeType":"choice","inputs":{"choice":{"graded":false,"prompt":"猜一猜","options":[{"text":"平放"},{"text":"波纹"}]}}}
+</script></guoling-native><button data-guoling-nav="step.next">继续</button></div>`
+
+it.each(['choice', 'cover', 'card', 'labels', 'paper'])('keeps measured %s paint and interaction through compiled playback', async kind => {
   const input = kind === 'choice' && process.env.GUOLING_TEST_NATIVE_CHOICE_HTML
   let html = input ? readFileSync(input, 'utf8') : kind === 'choice' ? fixture : cover
   if (kind === 'card') html = process.env.GUOLING_TEST_CONTROL_CARD_HTML ? readFileSync(process.env.GUOLING_TEST_CONTROL_CARD_HTML, 'utf8') : card
+  if (kind === 'paper') {
+    html = paper
+    if (process.env.GUOLING_TEST_PAPER_SCRIPT) {
+      const { pages, sharedCss } = parsePresentationScriptPages(readFileSync(process.env.GUOLING_TEST_PAPER_SCRIPT, 'utf8'))
+      html = applyPageDraftStyle(pages[0]!.content!, sharedCss)
+    }
+  }
   if (kind === 'labels') {
     html = labels
     if (process.env.GUOLING_TEST_LABEL_SCRIPT) {
@@ -134,9 +153,14 @@ it.each(['choice', 'cover', 'card', 'labels'])('keeps measured %s paint and inte
       return assembleMeasuredHtml(capture, { html: source }, prepared.documentKind === 'fragment' ? 'content' : 'viewport')
     }
     const assembly = await measure(html)
-    const hasChoice = kind === 'choice' || kind === 'card'
+    const hasChoice = kind === 'choice' || kind === 'card' || kind === 'paper'
     const bounds = hasChoice ? await page.locator('guoling-native').boundingBox() : null
-    const inputBounds = hasChoice ? await page.locator('textarea').boundingBox() : null
+    const inputBounds = kind === 'choice' || kind === 'card' ? await page.locator('textarea').boundingBox() : null
+    const readWave = (node: Element) => {
+      const style = getComputedStyle(node)
+      return { clip: style.clipPath, fill: style.backgroundImage, width: style.width, height: style.height }
+    }
+    const wave = kind === 'paper' ? await page.locator('.paper.wavy').evaluate(readWave) : null
     const headingSize = kind === 'choice' ? await page.locator('h2').evaluate(node => getComputedStyle(node).fontSize) : ''
     if (kind === 'cover') {
       expect(assembly.root.frame).toMatchObject(viewport)
@@ -215,6 +239,22 @@ it.each(['choice', 'cover', 'card', 'labels'])('keeps measured %s paint and inte
         if (cls === 'data-label') expect(report).toMatchObject({ padding: '3px', border: '1px' })
       }
       if (html === labels) expect(await (await locate('a[href="#end"]')).evaluate(node => getComputedStyle(node).display)).toBe('inline-block')
+      return
+    }
+    if (kind === 'paper') {
+      expect(wave?.clip).toContain('polygon(')
+      expect(await (await locate('.paper.wavy')).evaluate(readWave)).toEqual(wave)
+      await page.locator('[data-option-id]').nth(1).click()
+      expect(await page.locator('.teaching-interaction .status').innerText()).toContain('已提交选择')
+      if (process.env.GUOLING_TEST_PAPER_SHOT) await page.screenshot({ path: process.env.GUOLING_TEST_PAPER_SHOT })
+      await (await locate('[data-guoling-nav="step.next"]')).click()
+      await expect.poll(() => page.evaluate(() => (window as any).player.navigation.read().locationId)).toBe('next')
+      const overlap = await measure(paper.replace('margin-top:30px', 'margin-top:-100px'))
+      expect(overlap.root.retainedSource?.reason).toContain('ancestor-paint-order')
+      expect(() => assemblyContentDraft(overlap, {}, { definitions: blank.definitions, createFormulaId: randomUUID,
+        page: { ...viewport, adoptBackground: true } })).toThrow(/guoling-native/)
+      const shadow = await measure(paper.replace('margin-top:30px', 'margin-top:30px;box-shadow:0 -100px 0 red'))
+      expect(shadow.root.retainedSource?.reason).toContain('ancestor-paint-order')
       return
     }
     const note = await locate('textarea')

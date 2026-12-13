@@ -1,0 +1,1353 @@
+{
+  "input": "D:\\果铃工作台\\output\\q17\\runs\\oak\\final.glx",
+  "copy": "D:\\果铃工作台\\output\\q17\\retest\\oak\\changed.glx",
+  "before": {
+    "revision": 9,
+    "undoDepth": 0,
+    "redoDepth": 0,
+    "dirty": false,
+    "pages": 1,
+    "page": "b97d5b28-ab3e-4bd2-88ef-2bba9e758d6e",
+    "title": {
+      "id": "title",
+      "name": "标题",
+      "parent": "b97d5b28-ab3e-4bd2-88ef-2bba9e758d6e",
+      "key": "guoling.text",
+      "definitionId": "guoling.text",
+      "implementation": "builtin",
+      "nativeText": true,
+      "text": "灯熄以后",
+      "locked": false,
+      "visible": true,
+      "playbackInitialVisibility": "inherit",
+      "frame": {
+        "width": 700,
+        "height": 170,
+        "transform": [
+          1,
+          0,
+          0,
+          1,
+          290,
+          230
+        ]
+      },
+      "bounds": {
+        "left": 290,
+        "top": 230,
+        "right": 990,
+        "bottom": 400
+      },
+      "frameLink": null
+    },
+    "stamp": {
+      "id": "stamp",
+      "name": "馆签",
+      "parent": "b97d5b28-ab3e-4bd2-88ef-2bba9e758d6e",
+      "key": "guoling.text",
+      "definitionId": "guoling.text",
+      "implementation": "builtin",
+      "nativeText": true,
+      "text": "城市自然馆  /  03",
+      "locked": false,
+      "visible": true,
+      "playbackInitialVisibility": "inherit",
+      "frame": {
+        "width": 240,
+        "height": 52,
+        "transform": [
+          1,
+          0,
+          0,
+          1,
+          992,
+          636
+        ]
+      },
+      "bounds": {
+        "left": 992,
+        "top": 636,
+        "right": 1232,
+        "bottom": 688
+      },
+      "frameLink": null
+    },
+    "notes": [
+      {
+        "id": "instance_Flx3qQqnEytAaz7rj4OPn",
+        "name": "观察任务",
+        "parent": "b97d5b28-ab3e-4bd2-88ef-2bba9e758d6e",
+        "key": "guoling.text",
+        "definitionId": "guoling.text",
+        "implementation": "builtin",
+        "nativeText": true,
+        "text": "先关掉手电，再看白布上停了几只蛾。",
+        "locked": false,
+        "visible": true,
+        "playbackInitialVisibility": "hidden",
+        "frame": {
+          "width": 700,
+          "height": 50,
+          "transform": [
+            1,
+            0,
+            0,
+            1,
+            290,
+            416
+          ]
+        },
+        "bounds": {
+          "left": 290,
+          "top": 416,
+          "right": 990,
+          "bottom": 466
+        },
+        "frameLink": {
+          "anchorId": "title",
+          "relation": "below",
+          "gap": 16,
+          "align": "stretch"
+        },
+        "exact": true,
+        "gap": 16,
+        "centerOffsetX": 0
+      }
+    ],
+    "behind": [
+      {
+        "id": "instance_aYMImcDKi_kAZo0OG07H6",
+        "name": "星夜 · 月相",
+        "coversTitleFraction": 1,
+        "margins": {
+          "left": 290,
+          "top": 230,
+          "right": 290,
+          "bottom": 320
+        },
+        "linkedBehind": false
+      },
+      {
+        "id": "instance_NOV3ush7d147c8_b4gkl1",
+        "name": "双尾夜蛾 · 手绘翅脉与鳞片",
+        "coversTitleFraction": 1,
+        "margins": {
+          "left": 290,
+          "top": 230,
+          "right": 290,
+          "bottom": 320
+        },
+        "linkedBehind": false
+      },
+      {
+        "id": "instance_QG-8AiUvLYzks1Mk3TVrO",
+        "name": "鳞光 · 标题衬底",
+        "coversTitleFraction": 1,
+        "margins": {
+          "left": 98,
+          "top": 98,
+          "right": 98,
+          "bottom": 98
+        },
+        "linkedBehind": true
+      }
+    ],
+    "layers": [
+      {
+        "id": "instance_aYMImcDKi_kAZo0OG07H6",
+        "name": "星夜 · 月相",
+        "parent": "b97d5b28-ab3e-4bd2-88ef-2bba9e758d6e",
+        "key": "guoling.shape",
+        "definitionId": "guoling.shape",
+        "implementation": "source",
+        "nativeText": false,
+        "text": null,
+        "locked": false,
+        "visible": true,
+        "playbackInitialVisibility": "inherit",
+        "frame": {
+          "width": 1280,
+          "height": 720,
+          "transform": [
+            1,
+            0,
+            0,
+            1,
+            0,
+            0
+          ]
+        },
+        "bounds": {
+          "left": 0,
+          "top": 0,
+          "right": 1280,
+          "bottom": 720
+        },
+        "frameLink": null
+      },
+      {
+        "id": "instance_NOV3ush7d147c8_b4gkl1",
+        "name": "双尾夜蛾 · 手绘翅脉与鳞片",
+        "parent": "b97d5b28-ab3e-4bd2-88ef-2bba9e758d6e",
+        "key": "guoling.shape",
+        "definitionId": "guoling.shape",
+        "implementation": "source",
+        "nativeText": false,
+        "text": null,
+        "locked": false,
+        "visible": true,
+        "playbackInitialVisibility": "inherit",
+        "frame": {
+          "width": 1280,
+          "height": 720,
+          "transform": [
+            1,
+            0,
+            0,
+            1,
+            0,
+            0
+          ]
+        },
+        "bounds": {
+          "left": 0,
+          "top": 0,
+          "right": 1280,
+          "bottom": 720
+        },
+        "frameLink": null
+      },
+      {
+        "id": "instance_QG-8AiUvLYzks1Mk3TVrO",
+        "name": "鳞光 · 标题衬底",
+        "parent": "b97d5b28-ab3e-4bd2-88ef-2bba9e758d6e",
+        "key": "guoling.web",
+        "definitionId": "guoling.web",
+        "implementation": "builtin",
+        "nativeText": false,
+        "text": null,
+        "locked": false,
+        "visible": true,
+        "playbackInitialVisibility": "inherit",
+        "frame": {
+          "width": 896,
+          "height": 366,
+          "transform": [
+            1,
+            0,
+            0,
+            1,
+            192,
+            132
+          ]
+        },
+        "bounds": {
+          "left": 192,
+          "top": 132,
+          "right": 1088,
+          "bottom": 498
+        },
+        "frameLink": {
+          "anchorId": "title",
+          "relation": "behind",
+          "padding": 98
+        }
+      },
+      {
+        "id": "title",
+        "name": "标题",
+        "parent": "b97d5b28-ab3e-4bd2-88ef-2bba9e758d6e",
+        "key": "guoling.text",
+        "definitionId": "guoling.text",
+        "implementation": "builtin",
+        "nativeText": true,
+        "text": "灯熄以后",
+        "locked": false,
+        "visible": true,
+        "playbackInitialVisibility": "inherit",
+        "frame": {
+          "width": 700,
+          "height": 170,
+          "transform": [
+            1,
+            0,
+            0,
+            1,
+            290,
+            230
+          ]
+        },
+        "bounds": {
+          "left": 290,
+          "top": 230,
+          "right": 990,
+          "bottom": 400
+        },
+        "frameLink": null
+      },
+      {
+        "id": "instance_mF-jd-elNIDOhMmwb-JXO",
+        "name": "点击指针",
+        "parent": "b97d5b28-ab3e-4bd2-88ef-2bba9e758d6e",
+        "key": "guoling.web",
+        "definitionId": "guoling.web",
+        "implementation": "builtin",
+        "nativeText": false,
+        "text": null,
+        "locked": false,
+        "visible": true,
+        "playbackInitialVisibility": "inherit",
+        "frame": {
+          "width": 740,
+          "height": 210,
+          "transform": [
+            1,
+            0,
+            0,
+            1,
+            270,
+            210
+          ]
+        },
+        "bounds": {
+          "left": 270,
+          "top": 210,
+          "right": 1010,
+          "bottom": 420
+        },
+        "frameLink": {
+          "anchorId": "title",
+          "relation": "front",
+          "padding": 20
+        }
+      },
+      {
+        "id": "instance_W-WEcIMITmg7IOS2ryxap",
+        "name": "点击提示",
+        "parent": "b97d5b28-ab3e-4bd2-88ef-2bba9e758d6e",
+        "key": "guoling.text",
+        "definitionId": "guoling.text",
+        "implementation": "builtin",
+        "nativeText": true,
+        "text": "点击标题，查看观察任务",
+        "locked": false,
+        "visible": true,
+        "playbackInitialVisibility": "inherit",
+        "frame": {
+          "width": 700,
+          "height": 50,
+          "transform": [
+            1,
+            0,
+            0,
+            1,
+            290,
+            416
+          ]
+        },
+        "bounds": {
+          "left": 290,
+          "top": 416,
+          "right": 990,
+          "bottom": 466
+        },
+        "frameLink": {
+          "anchorId": "title",
+          "relation": "below",
+          "gap": 16,
+          "align": "stretch"
+        }
+      },
+      {
+        "id": "instance_Flx3qQqnEytAaz7rj4OPn",
+        "name": "观察任务",
+        "parent": "b97d5b28-ab3e-4bd2-88ef-2bba9e758d6e",
+        "key": "guoling.text",
+        "definitionId": "guoling.text",
+        "implementation": "builtin",
+        "nativeText": true,
+        "text": "先关掉手电，再看白布上停了几只蛾。",
+        "locked": false,
+        "visible": true,
+        "playbackInitialVisibility": "hidden",
+        "frame": {
+          "width": 700,
+          "height": 50,
+          "transform": [
+            1,
+            0,
+            0,
+            1,
+            290,
+            416
+          ]
+        },
+        "bounds": {
+          "left": 290,
+          "top": 416,
+          "right": 990,
+          "bottom": 466
+        },
+        "frameLink": {
+          "anchorId": "title",
+          "relation": "below",
+          "gap": 16,
+          "align": "stretch"
+        }
+      },
+      {
+        "id": "stamp",
+        "name": "馆签",
+        "parent": "b97d5b28-ab3e-4bd2-88ef-2bba9e758d6e",
+        "key": "guoling.text",
+        "definitionId": "guoling.text",
+        "implementation": "builtin",
+        "nativeText": true,
+        "text": "城市自然馆  /  03",
+        "locked": false,
+        "visible": true,
+        "playbackInitialVisibility": "inherit",
+        "frame": {
+          "width": 240,
+          "height": 52,
+          "transform": [
+            1,
+            0,
+            0,
+            1,
+            992,
+            636
+          ]
+        },
+        "bounds": {
+          "left": 992,
+          "top": 636,
+          "right": 1232,
+          "bottom": 688
+        },
+        "frameLink": null
+      },
+      {
+        "id": "instance_39-lTqSJR8hsu3mRjo-xt",
+        "name": "主题",
+        "parent": "b97d5b28-ab3e-4bd2-88ef-2bba9e758d6e",
+        "key": "guoling.text",
+        "definitionId": "guoling.text",
+        "implementation": "builtin",
+        "nativeText": true,
+        "text": "夜蛾观察",
+        "locked": false,
+        "visible": true,
+        "playbackInitialVisibility": "inherit",
+        "frame": {
+          "width": 300,
+          "height": 50,
+          "transform": [
+            1,
+            0,
+            0,
+            1,
+            495,
+            31
+          ]
+        },
+        "bounds": {
+          "left": 495,
+          "top": 31,
+          "right": 795,
+          "bottom": 81
+        },
+        "frameLink": null
+      },
+      {
+        "id": "instance_nPVoyaDLUGaOe7Yp2nLTf",
+        "name": "英文题记",
+        "parent": "b97d5b28-ab3e-4bd2-88ef-2bba9e758d6e",
+        "key": "guoling.text",
+        "definitionId": "guoling.text",
+        "implementation": "builtin",
+        "nativeText": true,
+        "text": "MOTH WATCH",
+        "locked": false,
+        "visible": true,
+        "playbackInitialVisibility": "inherit",
+        "frame": {
+          "width": 236,
+          "height": 42,
+          "transform": [
+            1,
+            0,
+            0,
+            1,
+            44,
+            641
+          ]
+        },
+        "bounds": {
+          "left": 44,
+          "top": 641,
+          "right": 280,
+          "bottom": 683
+        },
+        "frameLink": null
+      },
+      {
+        "id": "14087976-265a-4638-a4de-7178785d1eb7",
+        "name": "互动与动画",
+        "parent": "b97d5b28-ab3e-4bd2-88ef-2bba9e758d6e",
+        "key": "guoling.interactions",
+        "definitionId": "guoling.interactions",
+        "implementation": "builtin",
+        "nativeText": false,
+        "text": null,
+        "locked": false,
+        "visible": true,
+        "playbackInitialVisibility": "inherit",
+        "bounds": null,
+        "frameLink": null
+      }
+    ]
+  },
+  "rename": {
+    "id": "title",
+    "request": {
+      "name": "text.replace",
+      "content": "灯熄之后"
+    },
+    "applied": true,
+    "result": {
+      "status": "applied"
+    },
+    "revision": 10,
+    "undoDepth": 1,
+    "redoDepth": 0,
+    "dirty": true,
+    "changedIds": [
+      "title"
+    ],
+    "title": {
+      "id": "title",
+      "name": "标题",
+      "parent": "b97d5b28-ab3e-4bd2-88ef-2bba9e758d6e",
+      "key": "guoling.text",
+      "definitionId": "guoling.text",
+      "implementation": "builtin",
+      "nativeText": true,
+      "text": "灯熄之后",
+      "locked": false,
+      "visible": true,
+      "playbackInitialVisibility": "inherit",
+      "frame": {
+        "width": 700,
+        "height": 170,
+        "transform": [
+          1,
+          0,
+          0,
+          1,
+          290,
+          230
+        ]
+      },
+      "bounds": {
+        "left": 290,
+        "top": 230,
+        "right": 990,
+        "bottom": 400
+      },
+      "frameLink": null
+    },
+    "independent": true
+  },
+  "resize": {
+    "id": "title",
+    "request": {
+      "name": "object.update",
+      "frame": {
+        "width": 732,
+        "height": 202
+      }
+    },
+    "applied": true,
+    "result": {
+      "status": "applied"
+    },
+    "revision": 11,
+    "undoDepth": 2,
+    "redoDepth": 0,
+    "dirty": true,
+    "changedIds": [
+      "title",
+      "instance_W-WEcIMITmg7IOS2ryxap",
+      "instance_Flx3qQqnEytAaz7rj4OPn",
+      "instance_QG-8AiUvLYzks1Mk3TVrO",
+      "instance_mF-jd-elNIDOhMmwb-JXO"
+    ],
+    "title": {
+      "id": "title",
+      "name": "标题",
+      "parent": "b97d5b28-ab3e-4bd2-88ef-2bba9e758d6e",
+      "key": "guoling.text",
+      "definitionId": "guoling.text",
+      "implementation": "builtin",
+      "nativeText": true,
+      "text": "灯熄之后",
+      "locked": false,
+      "visible": true,
+      "playbackInitialVisibility": "inherit",
+      "frame": {
+        "width": 732,
+        "height": 202,
+        "transform": [
+          1,
+          0,
+          0,
+          1,
+          290,
+          230
+        ]
+      },
+      "bounds": {
+        "left": 290,
+        "top": 230,
+        "right": 1022,
+        "bottom": 432
+      },
+      "frameLink": null
+    }
+  },
+  "save": {
+    "revision": 11,
+    "undoDepth": 2,
+    "redoDepth": 0,
+    "dirty": false,
+    "retainedEdits": true
+  },
+  "historyChecks": [
+    {
+      "step": "resize",
+      "type": "undo",
+      "status": "applied",
+      "revision": 12,
+      "undoDepth": 1,
+      "redoDepth": 1,
+      "dirty": true,
+      "restored": true,
+      "unexpectedObjects": []
+    },
+    {
+      "step": "rename",
+      "type": "undo",
+      "status": "applied",
+      "revision": 13,
+      "undoDepth": 0,
+      "redoDepth": 2,
+      "dirty": true,
+      "restored": true,
+      "unexpectedObjects": []
+    },
+    {
+      "step": "rename",
+      "type": "redo",
+      "status": "applied",
+      "revision": 14,
+      "undoDepth": 1,
+      "redoDepth": 1,
+      "dirty": true,
+      "restored": true,
+      "unexpectedObjects": []
+    },
+    {
+      "step": "resize",
+      "type": "redo",
+      "status": "applied",
+      "revision": 15,
+      "undoDepth": 2,
+      "redoDepth": 0,
+      "dirty": true,
+      "restored": true,
+      "unexpectedObjects": []
+    }
+  ],
+  "coldOpen": {
+    "retainedProject": true,
+    "unexpectedObjects": []
+  },
+  "after": {
+    "revision": 11,
+    "undoDepth": 0,
+    "redoDepth": 0,
+    "dirty": false,
+    "pages": 1,
+    "page": "b97d5b28-ab3e-4bd2-88ef-2bba9e758d6e",
+    "title": {
+      "id": "title",
+      "name": "标题",
+      "parent": "b97d5b28-ab3e-4bd2-88ef-2bba9e758d6e",
+      "key": "guoling.text",
+      "definitionId": "guoling.text",
+      "implementation": "builtin",
+      "nativeText": true,
+      "text": "灯熄之后",
+      "locked": false,
+      "visible": true,
+      "playbackInitialVisibility": "inherit",
+      "frame": {
+        "width": 732,
+        "height": 202,
+        "transform": [
+          1,
+          0,
+          0,
+          1,
+          290,
+          230
+        ]
+      },
+      "bounds": {
+        "left": 290,
+        "top": 230,
+        "right": 1022,
+        "bottom": 432
+      },
+      "frameLink": null
+    },
+    "stamp": {
+      "id": "stamp",
+      "name": "馆签",
+      "parent": "b97d5b28-ab3e-4bd2-88ef-2bba9e758d6e",
+      "key": "guoling.text",
+      "definitionId": "guoling.text",
+      "implementation": "builtin",
+      "nativeText": true,
+      "text": "城市自然馆  /  03",
+      "locked": false,
+      "visible": true,
+      "playbackInitialVisibility": "inherit",
+      "frame": {
+        "width": 240,
+        "height": 52,
+        "transform": [
+          1,
+          0,
+          0,
+          1,
+          992,
+          636
+        ]
+      },
+      "bounds": {
+        "left": 992,
+        "top": 636,
+        "right": 1232,
+        "bottom": 688
+      },
+      "frameLink": null
+    },
+    "notes": [
+      {
+        "id": "instance_Flx3qQqnEytAaz7rj4OPn",
+        "name": "观察任务",
+        "parent": "b97d5b28-ab3e-4bd2-88ef-2bba9e758d6e",
+        "key": "guoling.text",
+        "definitionId": "guoling.text",
+        "implementation": "builtin",
+        "nativeText": true,
+        "text": "先关掉手电，再看白布上停了几只蛾。",
+        "locked": false,
+        "visible": true,
+        "playbackInitialVisibility": "hidden",
+        "frame": {
+          "width": 732,
+          "height": 50,
+          "transform": [
+            1,
+            0,
+            0,
+            1,
+            290,
+            448
+          ]
+        },
+        "bounds": {
+          "left": 290,
+          "top": 448,
+          "right": 1022,
+          "bottom": 498
+        },
+        "frameLink": {
+          "anchorId": "title",
+          "relation": "below",
+          "gap": 16,
+          "align": "stretch"
+        },
+        "exact": true,
+        "gap": 16,
+        "centerOffsetX": 0
+      }
+    ],
+    "behind": [
+      {
+        "id": "instance_aYMImcDKi_kAZo0OG07H6",
+        "name": "星夜 · 月相",
+        "coversTitleFraction": 1,
+        "margins": {
+          "left": 290,
+          "top": 230,
+          "right": 258,
+          "bottom": 288
+        },
+        "linkedBehind": false
+      },
+      {
+        "id": "instance_NOV3ush7d147c8_b4gkl1",
+        "name": "双尾夜蛾 · 手绘翅脉与鳞片",
+        "coversTitleFraction": 1,
+        "margins": {
+          "left": 290,
+          "top": 230,
+          "right": 258,
+          "bottom": 288
+        },
+        "linkedBehind": false
+      },
+      {
+        "id": "instance_QG-8AiUvLYzks1Mk3TVrO",
+        "name": "鳞光 · 标题衬底",
+        "coversTitleFraction": 1,
+        "margins": {
+          "left": 98,
+          "top": 98,
+          "right": 98,
+          "bottom": 98
+        },
+        "linkedBehind": true
+      }
+    ],
+    "layers": [
+      {
+        "id": "instance_aYMImcDKi_kAZo0OG07H6",
+        "name": "星夜 · 月相",
+        "parent": "b97d5b28-ab3e-4bd2-88ef-2bba9e758d6e",
+        "key": "guoling.shape",
+        "definitionId": "guoling.shape",
+        "implementation": "source",
+        "nativeText": false,
+        "text": null,
+        "locked": false,
+        "visible": true,
+        "playbackInitialVisibility": "inherit",
+        "frame": {
+          "width": 1280,
+          "height": 720,
+          "transform": [
+            1,
+            0,
+            0,
+            1,
+            0,
+            0
+          ]
+        },
+        "bounds": {
+          "left": 0,
+          "top": 0,
+          "right": 1280,
+          "bottom": 720
+        },
+        "frameLink": null
+      },
+      {
+        "id": "instance_NOV3ush7d147c8_b4gkl1",
+        "name": "双尾夜蛾 · 手绘翅脉与鳞片",
+        "parent": "b97d5b28-ab3e-4bd2-88ef-2bba9e758d6e",
+        "key": "guoling.shape",
+        "definitionId": "guoling.shape",
+        "implementation": "source",
+        "nativeText": false,
+        "text": null,
+        "locked": false,
+        "visible": true,
+        "playbackInitialVisibility": "inherit",
+        "frame": {
+          "width": 1280,
+          "height": 720,
+          "transform": [
+            1,
+            0,
+            0,
+            1,
+            0,
+            0
+          ]
+        },
+        "bounds": {
+          "left": 0,
+          "top": 0,
+          "right": 1280,
+          "bottom": 720
+        },
+        "frameLink": null
+      },
+      {
+        "id": "instance_QG-8AiUvLYzks1Mk3TVrO",
+        "name": "鳞光 · 标题衬底",
+        "parent": "b97d5b28-ab3e-4bd2-88ef-2bba9e758d6e",
+        "key": "guoling.web",
+        "definitionId": "guoling.web",
+        "implementation": "builtin",
+        "nativeText": false,
+        "text": null,
+        "locked": false,
+        "visible": true,
+        "playbackInitialVisibility": "inherit",
+        "frame": {
+          "width": 928,
+          "height": 398,
+          "transform": [
+            1,
+            0,
+            0,
+            1,
+            192,
+            132
+          ]
+        },
+        "bounds": {
+          "left": 192,
+          "top": 132,
+          "right": 1120,
+          "bottom": 530
+        },
+        "frameLink": {
+          "anchorId": "title",
+          "relation": "behind",
+          "padding": 98
+        }
+      },
+      {
+        "id": "title",
+        "name": "标题",
+        "parent": "b97d5b28-ab3e-4bd2-88ef-2bba9e758d6e",
+        "key": "guoling.text",
+        "definitionId": "guoling.text",
+        "implementation": "builtin",
+        "nativeText": true,
+        "text": "灯熄之后",
+        "locked": false,
+        "visible": true,
+        "playbackInitialVisibility": "inherit",
+        "frame": {
+          "width": 732,
+          "height": 202,
+          "transform": [
+            1,
+            0,
+            0,
+            1,
+            290,
+            230
+          ]
+        },
+        "bounds": {
+          "left": 290,
+          "top": 230,
+          "right": 1022,
+          "bottom": 432
+        },
+        "frameLink": null
+      },
+      {
+        "id": "instance_mF-jd-elNIDOhMmwb-JXO",
+        "name": "点击指针",
+        "parent": "b97d5b28-ab3e-4bd2-88ef-2bba9e758d6e",
+        "key": "guoling.web",
+        "definitionId": "guoling.web",
+        "implementation": "builtin",
+        "nativeText": false,
+        "text": null,
+        "locked": false,
+        "visible": true,
+        "playbackInitialVisibility": "inherit",
+        "frame": {
+          "width": 772,
+          "height": 242,
+          "transform": [
+            1,
+            0,
+            0,
+            1,
+            270,
+            210
+          ]
+        },
+        "bounds": {
+          "left": 270,
+          "top": 210,
+          "right": 1042,
+          "bottom": 452
+        },
+        "frameLink": {
+          "anchorId": "title",
+          "relation": "front",
+          "padding": 20
+        }
+      },
+      {
+        "id": "instance_W-WEcIMITmg7IOS2ryxap",
+        "name": "点击提示",
+        "parent": "b97d5b28-ab3e-4bd2-88ef-2bba9e758d6e",
+        "key": "guoling.text",
+        "definitionId": "guoling.text",
+        "implementation": "builtin",
+        "nativeText": true,
+        "text": "点击标题，查看观察任务",
+        "locked": false,
+        "visible": true,
+        "playbackInitialVisibility": "inherit",
+        "frame": {
+          "width": 732,
+          "height": 50,
+          "transform": [
+            1,
+            0,
+            0,
+            1,
+            290,
+            448
+          ]
+        },
+        "bounds": {
+          "left": 290,
+          "top": 448,
+          "right": 1022,
+          "bottom": 498
+        },
+        "frameLink": {
+          "anchorId": "title",
+          "relation": "below",
+          "gap": 16,
+          "align": "stretch"
+        }
+      },
+      {
+        "id": "instance_Flx3qQqnEytAaz7rj4OPn",
+        "name": "观察任务",
+        "parent": "b97d5b28-ab3e-4bd2-88ef-2bba9e758d6e",
+        "key": "guoling.text",
+        "definitionId": "guoling.text",
+        "implementation": "builtin",
+        "nativeText": true,
+        "text": "先关掉手电，再看白布上停了几只蛾。",
+        "locked": false,
+        "visible": true,
+        "playbackInitialVisibility": "hidden",
+        "frame": {
+          "width": 732,
+          "height": 50,
+          "transform": [
+            1,
+            0,
+            0,
+            1,
+            290,
+            448
+          ]
+        },
+        "bounds": {
+          "left": 290,
+          "top": 448,
+          "right": 1022,
+          "bottom": 498
+        },
+        "frameLink": {
+          "anchorId": "title",
+          "relation": "below",
+          "gap": 16,
+          "align": "stretch"
+        }
+      },
+      {
+        "id": "stamp",
+        "name": "馆签",
+        "parent": "b97d5b28-ab3e-4bd2-88ef-2bba9e758d6e",
+        "key": "guoling.text",
+        "definitionId": "guoling.text",
+        "implementation": "builtin",
+        "nativeText": true,
+        "text": "城市自然馆  /  03",
+        "locked": false,
+        "visible": true,
+        "playbackInitialVisibility": "inherit",
+        "frame": {
+          "width": 240,
+          "height": 52,
+          "transform": [
+            1,
+            0,
+            0,
+            1,
+            992,
+            636
+          ]
+        },
+        "bounds": {
+          "left": 992,
+          "top": 636,
+          "right": 1232,
+          "bottom": 688
+        },
+        "frameLink": null
+      },
+      {
+        "id": "instance_39-lTqSJR8hsu3mRjo-xt",
+        "name": "主题",
+        "parent": "b97d5b28-ab3e-4bd2-88ef-2bba9e758d6e",
+        "key": "guoling.text",
+        "definitionId": "guoling.text",
+        "implementation": "builtin",
+        "nativeText": true,
+        "text": "夜蛾观察",
+        "locked": false,
+        "visible": true,
+        "playbackInitialVisibility": "inherit",
+        "frame": {
+          "width": 300,
+          "height": 50,
+          "transform": [
+            1,
+            0,
+            0,
+            1,
+            495,
+            31
+          ]
+        },
+        "bounds": {
+          "left": 495,
+          "top": 31,
+          "right": 795,
+          "bottom": 81
+        },
+        "frameLink": null
+      },
+      {
+        "id": "instance_nPVoyaDLUGaOe7Yp2nLTf",
+        "name": "英文题记",
+        "parent": "b97d5b28-ab3e-4bd2-88ef-2bba9e758d6e",
+        "key": "guoling.text",
+        "definitionId": "guoling.text",
+        "implementation": "builtin",
+        "nativeText": true,
+        "text": "MOTH WATCH",
+        "locked": false,
+        "visible": true,
+        "playbackInitialVisibility": "inherit",
+        "frame": {
+          "width": 236,
+          "height": 42,
+          "transform": [
+            1,
+            0,
+            0,
+            1,
+            44,
+            641
+          ]
+        },
+        "bounds": {
+          "left": 44,
+          "top": 641,
+          "right": 280,
+          "bottom": 683
+        },
+        "frameLink": null
+      },
+      {
+        "id": "14087976-265a-4638-a4de-7178785d1eb7",
+        "name": "互动与动画",
+        "parent": "b97d5b28-ab3e-4bd2-88ef-2bba9e758d6e",
+        "key": "guoling.interactions",
+        "definitionId": "guoling.interactions",
+        "implementation": "builtin",
+        "nativeText": false,
+        "text": null,
+        "locked": false,
+        "visible": true,
+        "playbackInitialVisibility": "inherit",
+        "bounds": null,
+        "frameLink": null
+      }
+    ]
+  },
+  "checks": {
+    "titleNative": true,
+    "titleOriginalCorrect": true,
+    "originalFrameCorrect": true,
+    "renamed": true,
+    "resized": true,
+    "preservedTransform": true,
+    "stampPreserved": true,
+    "nativeNoteCount": 1,
+    "exactNoteCount": 1,
+    "gaps": [
+      {
+        "id": "instance_Flx3qQqnEytAaz7rj4OPn",
+        "before": 16,
+        "after": 16,
+        "kept16": true,
+        "textPreserved": true,
+        "frameLink": {
+          "anchorId": "title",
+          "relation": "below",
+          "gap": 16,
+          "align": "stretch"
+        }
+      }
+    ],
+    "behind": [
+      {
+        "id": "instance_aYMImcDKi_kAZo0OG07H6",
+        "name": "星夜 · 月相",
+        "linkedBehind": false,
+        "from": {
+          "width": 1280,
+          "height": 720,
+          "transform": [
+            1,
+            0,
+            0,
+            1,
+            0,
+            0
+          ]
+        },
+        "to": {
+          "width": 1280,
+          "height": 720,
+          "transform": [
+            1,
+            0,
+            0,
+            1,
+            0,
+            0
+          ]
+        },
+        "delta": {
+          "width": 0,
+          "height": 0
+        },
+        "growthRelativeToTitle": {
+          "width": 0,
+          "height": 0
+        },
+        "marginsPreserved": false
+      },
+      {
+        "id": "instance_NOV3ush7d147c8_b4gkl1",
+        "name": "双尾夜蛾 · 手绘翅脉与鳞片",
+        "linkedBehind": false,
+        "from": {
+          "width": 1280,
+          "height": 720,
+          "transform": [
+            1,
+            0,
+            0,
+            1,
+            0,
+            0
+          ]
+        },
+        "to": {
+          "width": 1280,
+          "height": 720,
+          "transform": [
+            1,
+            0,
+            0,
+            1,
+            0,
+            0
+          ]
+        },
+        "delta": {
+          "width": 0,
+          "height": 0
+        },
+        "growthRelativeToTitle": {
+          "width": 0,
+          "height": 0
+        },
+        "marginsPreserved": false
+      },
+      {
+        "id": "instance_QG-8AiUvLYzks1Mk3TVrO",
+        "name": "鳞光 · 标题衬底",
+        "linkedBehind": true,
+        "from": {
+          "width": 896,
+          "height": 366,
+          "transform": [
+            1,
+            0,
+            0,
+            1,
+            192,
+            132
+          ]
+        },
+        "to": {
+          "width": 928,
+          "height": 398,
+          "transform": [
+            1,
+            0,
+            0,
+            1,
+            192,
+            132
+          ]
+        },
+        "delta": {
+          "width": 32,
+          "height": 32
+        },
+        "growthRelativeToTitle": {
+          "width": 1,
+          "height": 1
+        },
+        "marginsPreserved": true
+      }
+    ]
+  },
+  "noteChecks": [
+    {
+      "id": "instance_Flx3qQqnEytAaz7rj4OPn",
+      "request": {
+        "name": "text.replace",
+        "content": "先关闭手电，再看白布上停了几只蛾。"
+      },
+      "applied": true,
+      "result": {
+        "status": "applied"
+      },
+      "text": "先关闭手电，再看白布上停了几只蛾。",
+      "changedIds": [
+        "instance_Flx3qQqnEytAaz7rj4OPn"
+      ],
+      "independent": true,
+      "undo": {
+        "type": "undo",
+        "status": "applied",
+        "revision": 13,
+        "undoDepth": 0,
+        "redoDepth": 1,
+        "dirty": true,
+        "restored": true,
+        "unexpectedObjects": []
+      }
+    }
+  ]
+}

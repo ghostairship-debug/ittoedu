@@ -1,0 +1,197 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>窗台观察 · 第四天</title>
+<style>
+*{box-sizing:border-box}
+:root{font:16px/1.55 "Microsoft YaHei","Noto Sans SC",sans-serif;font-variant-numeric:tabular-nums;line-break:strict}
+body{--ink:#163c30;--muted:#495e45;--sheet:#faf5df;--rule:#b7b692;--accent:#984321;--title:"Noto Serif SC",SimSun,serif;margin:0;background:var(--sheet);color:var(--ink)}
+body[data-view="read"]{--ink:#eff7ff;--muted:#bdd7ff;--sheet:#10285b;--rule:#546e9c;--accent:#e5ff63;--title:"Microsoft YaHei","Noto Sans SC",sans-serif}
+[data-view=count] .read,[data-view=read] .count,[hidden]{display:none!important}
+button,input{font:inherit;border:1px solid var(--rule);background:none;color:inherit;border-radius:5px;padding:7px 15px}button,summary{cursor:pointer}button[aria-pressed=true],button:hover,#reveal{color:var(--sheet);background:var(--ink);border-color:var(--ink)}
+:is(button,input,summary):focus-visible{outline:3px solid var(--accent);outline-offset:3px}
+main,nav,form{width:min(1100px,90%);margin:auto}
+nav{display:flex;gap:10px;align-items:center;padding:16px 0 14px;font-size:15px}
+details{border-bottom:1px solid var(--rule)}
+summary{padding:7px 0;text-align:right}
+details{margin-left:auto}
+form{display:flex;gap:15px;align-items:end;flex-wrap:wrap;padding:0 0 18px}
+label{display:flex;flex-direction:column;gap:4px}
+label:first-child{flex:1 1 24em}
+input{min-width:0;padding:6px 10px}
+input[type=number]{width:6em}
+header{border-top:2px solid var(--ink);display:flex;align-items:center;gap:12px;justify-content:space-between;padding:18px 0 6px;font-weight:700;letter-spacing:.1em}
+header span:last-child{font-weight:400;letter-spacing:0;color:var(--muted)}
+h1,p,h2{margin:0}
+h1{font-family:var(--title);font-size:clamp(30px,4.1vw,57px);line-height:1.38;text-wrap:balance;overflow-wrap:anywhere;padding:5px 0 8px}
+p{font-size:19px;text-wrap:pretty}
+small{font-size:15px;color:var(--muted)}
+.unit,.total,.value,.rate{white-space:nowrap}
+#nursery{margin:22px 0 19px;border:1px solid var(--rule);border-radius:24px;background:#fffbed;box-shadow:0 5px #ede1bd;position:relative}
+.tray{display:grid;grid-template-columns:90px 1fr 128px;align-items:center;gap:16px;padding:12px 25px}
+.tray+.tray{border-top:2px dashed #d6cbab}
+.tray h2{font:700 32px/1.5 var(--title);text-align:center}
+.field{display:grid;grid-template-columns:1fr 1fr;gap:28px}
+.field>div{position:relative;display:grid;grid-template-columns:repeat(5,1fr)}
+.field>div+div:before{content:"";position:absolute;top:6%;left:-14px;border-left:1px solid #d6cbab;height:88%}
+.field svg{display:block;width:100%;height:clamp(45px,4.7vw,65px)}
+.field svg:nth-child(3n+1){transform:rotate(-8deg)}
+.field svg:nth-child(3n+2){transform:rotate(7deg)}
+.total{text-align:right;color:var(--accent);font:700 32px/1.25 var(--title)}
+.total small{display:block;font:600 18px/1.5 Arial,sans-serif;color:var(--muted)}
+.locked .total{visibility:hidden}
+footer{display:flex;gap:12px;justify-content:space-between;align-items:center;flex-wrap:wrap}
+#comparison{font-size:22px;font-weight:bold;color:var(--accent)}
+#reveal{font-weight:bold;white-space:nowrap;min-width:8em}
+#reveal:hover{background:var(--accent)}
+.read#lab{display:grid;grid-template-columns:1fr 2.2fr;align-items:center;gap:5%;padding:40px 0 48px}
+#summary{border-left:4px solid var(--accent);padding-left:25px}
+#summary h2{color:var(--accent);font-size:27px}
+#summary b{font:700 clamp(84px,10vw,146px)/1.1 Arial,sans-serif;letter-spacing:-.06em}
+#summary strong{font-size:31px;margin-left:.35em}
+#summary p{margin-top:10px;color:var(--muted)}
+#scale{display:grid;grid-template-columns:1fr 2fr 2fr 2fr 1fr;text-align:center;font:17px/1.5 Arial,sans-serif;color:var(--muted);margin-bottom:14px}
+#scale span:first-child{text-align:left}
+#scale span:last-child{text-align:right}
+.bar{margin:0 0 27px}
+.bar:last-child{margin-bottom:0}
+.label{display:flex;align-items:baseline;gap:20px;line-height:1.4}
+.label h2{font-size:24px}
+.label .value{font-size:18px;color:var(--muted)}
+.label .rate{font:700 43px/1.12 Arial,sans-serif;margin-left:auto;letter-spacing:-.03em}
+.track{background:#294778;position:relative;height:28px;margin-top:7px}
+.track:after{content:"";position:absolute;inset:0;background:repeating-linear-gradient(90deg,transparent 0 calc(25% - 1px),var(--sheet) calc(25% - 1px) 25%)}
+.track i{display:block;height:100%;background:var(--muted)}
+.leading .track i{background:var(--accent)}
+.leading .rate{color:var(--accent)}
+body[data-view=read] footer{border-top:1px solid var(--rule);padding-top:16px}
+main{padding-bottom:24px}
+@media(max-width:810px){
+  .tray{grid-template-columns:1fr auto;gap:3px;padding:10px 12px}
+  .tray h2,.total{font-size:22px;text-align:left}
+  .total small{font-size:16px;display:inline;margin-left:.6em}
+  .field{grid-row:2;grid-column:1/-1;gap:12px}
+  .field>div+div:before{left:-6px}
+  .field svg{height:auto}
+  .read#lab{grid-template-columns:1fr;gap:20px;padding:24px 0}
+  #summary{padding-left:13px;display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+  #summary h2{font-size:20px}
+  #summary b{font-size:45px}
+  #summary strong{font-size:21px}
+  #summary p{margin:0}
+  .label .rate{font-size:32px}
+  .label h2{font-size:20px}
+  .label .value,#scale{font-size:16px}
+  .track{height:21px}
+  .bar{margin-bottom:15px}
+  .label{gap:10px}
+}
+@media(max-width:560px){
+  nav{padding:12px 0;gap:6px}
+  nav button{padding:7px 11px}
+  header{font-size:14px;padding:14px 0 6px;letter-spacing:0}
+  h1{font-size:29px}
+  p{font-size:16px}
+  #nursery{margin:15px 0 18px}
+  footer{gap:10px}
+  #comparison{font-size:18px}
+  #reveal{font-size:15px}
+  #summary p{font-size:16px}
+}
+@media print{nav,form,#reveal{display:none!important}body{print-color-adjust:exact}}
+</style>
+<body data-view="count">
+<nav aria-label="选择读法">
+  <button id="count" aria-pressed="true">数一数</button>
+  <button id="read" aria-pressed="false">看差距</button>
+  <details><summary>改记录</summary></details>
+</nav>
+<form hidden>
+  <label>题目<input name="heading" required value="哪一盘发芽的种子多？"></label>
+  <label>甲盘露白数<input name="a" type="number" min="0" max="20" step="1" required value="16"></label>
+  <label>乙盘露白数<input name="b" type="number" min="0" max="20" step="1" required value="11"></label>
+  <button type="submit">另存 HTML</button>
+</form>
+<main>
+  <header><span>窗台观察　／　第 4 天</span><span>自然课 · 虚构记录</span></header>
+  <h1></h1>
+  <p class="count">每盘 <span class="unit">20 粒</span>。找出伸着白色小尾巴的种子，数一数有几粒。</p>
+  <p class="read">每盘 <span class="unit">20 粒</span>，露出白色胚根就计作发芽。横条表示发芽粒数占这盘的比例。</p>
+  <section id="nursery" class="count locked" aria-label="按露白与否排列的种子"></section>
+  <section class="read" id="lab">
+    <div id="summary" aria-live="polite"></div>
+    <div>
+      <div id="scale" aria-hidden="true"><span>0%</span><span>25%</span><span>50%</span><span>75%</span><span>100%</span></div>
+      <div id="bars"></div>
+    </div>
+  </section>
+  <footer>
+    <button class="count" id="reveal" aria-expanded="false">核对粒数</button>
+    <span class="count" id="comparison" aria-live="polite" hidden></span>
+    <small class="count">五粒一组，白色的小尾巴就是<span class="unit">胚根。</span></small>
+    <small class="read">每多 <span class="unit">1 粒</span>，比例高 <span class="unit">5 个百分点</span>。只比较当天的记录，原因还要另查。</small>
+  </footer>
+</main>
+<script>
+const get=id=>document.getElementById(id)
+const form=document.querySelector('form'), details=document.querySelector('details')
+const readValue=name=>form.elements.namedItem(name).value
+const rootShape='<path d="M31 28 Q52 29 46 40 Q44 45 52 49 Q37 48 39 39 Q43 34 31 36Z" fill="white" stroke="#235342" stroke-width="2.2" stroke-linejoin="round"/>'
+function seed(grown){
+  const face=grown?'#236249':'#f5e5c4', edge=grown?'#133f34':'#865c39'
+  return '<svg aria-hidden="true" viewBox="0 0 60 54"><path d="M12 34 C4 23 13 9 24 7 C40 4 47 13 44 22 C42 29 35 27 31 32 C27 42 17 42 12 34Z" fill="'+face+'" stroke="'+edge+'" stroke-width="2.1"/><path d="M15 23 Q16 13 26 13" fill="none" stroke="'+(grown?'#acd5a0':'#ba986b')+'" stroke-width="3" stroke-linecap="round"/>'+(grown?rootShape:'')+'</svg>'
+}
+function reveal(visible) {
+  get('reveal').setAttribute('aria-expanded',String(visible))
+  get('reveal').textContent=visible?'再数一次':'核对粒数'
+  get('nursery').classList.toggle('locked',!visible)
+  get('comparison').hidden=!visible
+}
+function render(){
+  document.querySelector('h1').textContent=readValue('heading')
+  const a=Number(readValue('a')), b=Number(readValue('b'))
+  const gap=Math.abs(a-b), winner=a===b?'两盘一样多':a>b?'甲盘多':'乙盘多'
+  get('comparison').textContent=winner+(gap?' '+gap+' 粒':'')
+  get('summary').innerHTML='<h2>'+winner+'</h2><div class="unit"><b>'+gap+'</b><strong>粒</strong></div><p>比例相差 <span class="unit">'+gap*5+' 个百分点</span></p>'
+  get('nursery').replaceChildren()
+  get('bars').replaceChildren()
+  for(const [name,n] of [['甲盘',a],['乙盘',b]]) {
+    const groups=[0,10].map(i=>{
+      const flags=Array.from({length:10},(_,j)=>i+j<n)
+      const description=flags.map(grown=>grown?'露白':'未露白').join('、')
+      return '<div role="img" aria-label="'+description+'">'+flags.map(seed).join('')+'</div>'
+    }).join('')
+    const label='<h2>'+name+'</h2>'
+    get('nursery').insertAdjacentHTML('beforeend','<div class="tray">'+label+'<div class="field">'+groups+'</div><div class="total">'+n+' 粒<small>'+n*5+'%</small></div></div>')
+    const leading=gap && n===Math.max(a,b)
+    get('bars').insertAdjacentHTML('beforeend','<div class="bar '+(leading?'leading':'')+'"><div class="label">'+label+'<span class="value">'+n+' / 20 粒</span><span class="rate">'+n*5+'%</span></div><div class="track"><i style="width:'+n*5+'%"></i></div></div>')
+  }
+}
+function show(view){
+  document.body.dataset.view=view
+  for(const key of ['count','read'])get(key).setAttribute('aria-pressed',String(view===key))
+}
+details.ontoggle=()=>{form.hidden=!details.open}
+get('count').onclick=()=>show('count')
+get('read').onclick=()=>show('read')
+get('reveal').onclick=()=>reveal(get('reveal').getAttribute('aria-expanded')==='false')
+form.oninput=()=>{if(form.checkValidity())render()}
+form.onsubmit=event=>{
+  event.preventDefault()
+  const clone=document.documentElement.cloneNode(true)
+  for (const input of clone.querySelectorAll('input'))input.setAttribute('value',readValue(input.name))
+  clone.querySelector('details').removeAttribute('open')
+  clone.querySelector('form').hidden=true
+  for (const node of clone.querySelectorAll('#summary,#bars,#nursery,h1,#comparison'))node.replaceChildren()
+  const url=URL.createObjectURL(new Blob(['<!doctype html>\n'+clone.outerHTML],{type:'text/html;charset=utf-8'}))
+  const link=document.createElement('a')
+  link.href=url
+  link.download='窗台观察-第4天.html'
+  link.click()
+  setTimeout(()=>URL.revokeObjectURL(url),30000)
+}
+render()
+</script>
+</body>
+</html>

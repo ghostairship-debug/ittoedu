@@ -5,7 +5,7 @@ import type { DocxBodyBlock, DocxParagraphStyle, DocxTextStyle, OfficeContentIns
 import { docxTextStyleKeys } from '../../../shared/workbench/docxFormatting'
 import { applyDocxParagraphFormatting, applyDocxRunStyle, readDocxNumbering, readDocxParagraphFormatting, readDocxRunStyle } from './docxDirectFormatting'
 import { applyDocxHyperlink, applyDocxPageSetup, readDocxHyperlink, readDocxSections } from './docxLinksAndPages'
-import { editDocxTableStructure, insertDocxTable, readDocxTableLayout, styleDocxTableCells } from './docxTableEditing'
+import { editDocxTableStructure, insertDocxTable, readDocxTableLayout, resizeDocxTableRow, styleDocxTableCells } from './docxTableEditing'
 import { readDocxTableColumnSizing, resizeDocxTableColumns } from './docxTableSizing'
 import { inspectDocxImages, insertDocxImage, resizeDocxImage } from './docxImages'
 import { moveDocxImage } from './docxImageMove'
@@ -14,22 +14,7 @@ import { readDocxOutline } from './docxOutline'
 import { insertDocxBreak } from './docxBreaks'
 import { readDocxPaginationSafety } from './docxPaginationSafety'
 
-export async function createDocx(request: OfficeRequest<'docx', 'create'>): Promise<Uint8Array> {
-  const { Document: WordDocument, HeadingLevel, Packer, Paragraph, Table, TableCell, TableRow, TextRun, WidthType } = await import('docx')
-  const headings = { title: HeadingLevel.TITLE, heading1: HeadingLevel.HEADING_1, heading2: HeadingLevel.HEADING_2, heading3: HeadingLevel.HEADING_3 }
-  const blocks = request.blocks.map(block => block.type === 'paragraph'
-    ? new Paragraph({
-      heading: block.heading ? headings[block.heading] : undefined,
-      children: (block.runs ?? [{ text: block.text ?? '' }]).map(run => new TextRun({ text: run.text, bold: run.bold, italics: run.italic, color: run.color })),
-      spacing: { after: 160 },
-    })
-    : new Table({ width: { size: 100, type: WidthType.PERCENTAGE }, rows: block.rows.map(row => new TableRow({ children: row.map(text => new TableCell({ children: [new Paragraph(text)] })) })) }))
-  return new Uint8Array(await Packer.toBuffer(new WordDocument({
-    title: request.title, creator: '果铃',
-    styles: { default: { document: { run: { font: 'Arial', size: 22 }, paragraph: { spacing: { line: 280 } } } } },
-    sections: [{ children: blocks }],
-  })))
-}
+export { createDocx } from './docxComposition'
 
 export function wordBody(pkg: OfficePackage): { main: string; body: Element } {
   const main = pkg.main()
@@ -42,7 +27,7 @@ function replace(container: Element, replacement: string, start = 0, length = te
   if (descendants(container, NS.word, 'fldChar').length || descendants(container, NS.word, 'instrText').length || descendants(container, NS.word, 'fldSimple').length) {
     throw new Error('目标包含 Word 域；此文本操作不能替换自动计算的域内容')
   }
-  if (/[\r\n\t]/.test(replacement)) throw new Error('换行请使用新增段落。')
+  if (/\t/.test(replacement)) throw new Error('普通文字替换不支持制表符，请改用空格或表格。')
   const texts = descendants(container, NS.word, 't')
   if (!texts.length) { replaceTextRange(container, NS.word, start, length, replacement); return }
   let offset = 0, inserted = false
@@ -164,9 +149,30 @@ function ensureParagraphStyle(pkg: OfficePackage, heading: NonNullable<DocxParag
 function replaceParagraph(paragraph: Element, text: string) {
   const original = textOf(paragraph, NS.word)
   if (original === text) return
+  if (/[\r\n]/.test(text)) {
+    if (!structureEditable(paragraph)) throw new Error('此段含受保护对象或分节，不能拆段。要留书写空间，请对该段用 paragraphStyle 设置 spaceAfter（磅）。')
+    const lines = text.split(/\r\n?|\n/)
+    if (!lines.every(completeCharacters)) throw new Error('段落边界不能拆开一个 Unicode 字符。')
+    // Apply only the actual text diff first. Splitting from the end keeps all
+    // unchanged runs (including differently styled lines) on their original text.
+    const joined = lines.join('')
+    replaceParagraph(paragraph, joined)
+    let offset = joined.length
+    for (let i = lines.length - 1; i > 0; i--) {
+      offset -= lines[i].length
+      const next = splitParagraph(paragraph, offset)
+      for (const name of ['paraId', 'textId']) next.removeAttributeNS('http://schemas.microsoft.com/office/word/2010/wordml', name)
+      const properties = children(next, NS.word, 'pPr')[0]
+      if (properties) for (const page of children(properties, NS.word, 'pageBreakBefore')) properties.removeChild(page)
+      paragraph.parentNode!.insertBefore(next, paragraph.nextSibling)
+    }
+    return
+  }
   let start = 0, end = 0
   while (start < original.length && start < text.length && original[start] === text[start]) start++
   while (end < original.length - start && end < text.length - start && original[original.length - end - 1] === text[text.length - end - 1]) end++
+  if (splitsCharacter(original, start)) start--
+  if (splitsCharacter(original, original.length - end)) end--
   replace(paragraph, text.slice(start, text.length - end), start, original.length - start - end)
 }
 function editNotice(paragraph: Element): string | undefined {
@@ -344,7 +350,7 @@ function inspectBody(body: Element, paragraphs: Element[], tables: Element[]): D
     if (element.namespaceURI === NS.word && element.localName === 'tbl') {
       const rows = children(element, NS.word, 'tr').map(row => children(row, NS.word, 'tc').map(indexes))
       const members = indexes(element), layout = readDocxTableLayout(element), simple = layout.simple && !descendants(element, NS.word, 'tbl').length && rows.flat(2).length === members.length
-      return [{ type: 'table', index: tableIndex.get(element)!, rows, paragraphs: members, simple, cellProperties: layout.properties, columnSizing: readDocxTableColumnSizing(element) }]
+      return [{ type: 'table', index: tableIndex.get(element)!, rows, paragraphs: members, simple, cellProperties: layout.properties, minRowHeightsMm: layout.minRowHeightsMm, columnSizing: readDocxTableColumnSizing(element) }]
     }
     return [{ type: 'container', paragraphs: element.namespaceURI === NS.word && element.localName === 'p' ? [paragraphIndex.get(element)!, ...indexes(element)] : indexes(element), notice: '复杂原件结构保留；可在下方修改受支持的文字。' }]
   })
@@ -352,7 +358,8 @@ function inspectBody(body: Element, paragraphs: Element[], tables: Element[]): D
 
 export function editDocx(pkg: OfficePackage, request: OfficeRequest<'docx', 'edit'>) {
   const { main, body } = wordBody(pkg)
-  // Reuse only paragraph identities. Text and offsets are read after each edit.
+  // Consecutive plain paragraph edits target the original identities even if a
+  // replacement adds lines. Explicit structural steps advance the index below.
   let index: Element[] | undefined
   const paragraphs = () => index ??= descendants(body, NS.word, 'p')
   for (const edit of request.edits) {
@@ -371,6 +378,7 @@ export function editDocx(pkg: OfficePackage, request: OfficeRequest<'docx', 'edi
     else if (edit.type === 'moveImage') moveDocxImage(pkg, body, edit)
     else if (edit.type === 'insertTable') insertDocxTable(body, edit)
     else if (edit.type === 'tableColumnWidths') resizeDocxTableColumns(body, edit)
+    else if (edit.type === 'tableRowHeight') resizeDocxTableRow(body, edit)
     else if (edit.type === 'tableStructure') editDocxTableStructure(body, edit)
     else if (edit.type === 'tableCellStyle') styleDocxTableCells(body, edit)
     else if (edit.type === 'pageSetup') applyDocxPageSetup(body, edit)
@@ -402,8 +410,8 @@ export function editDocx(pkg: OfficePackage, request: OfficeRequest<'docx', 'edi
         for (const section of descendants(clone, NS.word, 'sectPr')) section.parentNode?.removeChild(section)
         paragraph.appendChild(clone)
       }
-      replace(paragraph, edit.text)
       body.insertBefore(paragraph, target ? target.nextSibling : body.firstChild)
+      replaceParagraph(paragraph, edit.text)
     } else if (edit.type === 'deleteParagraph') {
       const target = paragraphs()[edit.index]
       if (!target || target.parentNode !== body) throw new Error('删除段落目前仅支持正文段落；不能删除表格中必需的段落。')
@@ -428,12 +436,24 @@ export function editDocx(pkg: OfficePackage, request: OfficeRequest<'docx', 'edi
         return result
       })
       if (matches.length !== 1) throw new Error(`Word 替换目标须唯一，当前匹配 ${matches.length} 处；请使用段落位置`)
-      replace(matches[0].paragraph, edit.text, matches[0].index, edit.oldText.length)
+      const { paragraph, index: start } = matches[0]
+      if (/[\r\n]/.test(edit.text)) {
+        const original = textOf(paragraph, NS.word)
+        replaceParagraph(paragraph, original.slice(0, start) + edit.text + original.slice(start + edit.oldText.length))
+      } else if (edit.oldText !== edit.text) replace(paragraph, edit.text, start, edit.oldText.length)
     }
     if (edit.type !== 'textStyle' && edit.type !== 'paragraphStyle' && edit.type !== 'hyperlink' && edit.type !== 'paragraph'
       && !(edit.type === 'replaceRange' && edit.start.paragraph === edit.end.paragraph && edit.paragraphs.length === 1)) index = undefined
   }
   pkg.write(main)
+}
+
+function cellText(cell: Element) {
+  const paragraphs = children(cell, NS.word, 'p')
+  // A nested text box or table already contributes its text to the outer cell.
+  return paragraphs.length === descendants(cell, NS.word, 'p').length
+    ? paragraphs.map(paragraph => textOf(paragraph, NS.word)).join('\n')
+    : textOf(cell, NS.word)
 }
 
 export function inspectDocx(pkg: OfficePackage): Extract<OfficeContentInspection, { format: 'docx' }> {
@@ -454,7 +474,7 @@ export function inspectDocx(pkg: OfficePackage): Extract<OfficeContentInspection
       return { index, text: textOf(paragraph, NS.word), ...paragraphStyle(paragraph, runs.map(run => run.style), resolveList, defaultStyle), editable: !notice, structureEditable: structureEditable(paragraph), paginationSafe: pagination.get(paragraph) === true, ...(images.has(paragraph) ? { images: images.get(paragraph) } : {}),
         runs, ...(notice ? { notice } : {}) }
     }),
-    tables: tables.map(table => children(table, NS.word, 'tr').map(row => children(row, NS.word, 'tc').map(cell => textOf(cell, NS.word)))),
+    tables: tables.map(table => children(table, NS.word, 'tr').map(row => children(row, NS.word, 'tc').map(cellText))),
     body: inspectBody(body, paragraphs, tables), sections: readDocxSections(body).map((section, index) => ({ ...section, ...furniture[index] })),
   }
 }

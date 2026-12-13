@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>散场以后 · 小剧场值班单</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#25164a;background:#ece9ff;font:17px/1.55 "Microsoft YaHei",sans-serif}
+main{max-width:970px;margin:4vh auto 0;padding:0 24px}header,.row,.cols,.options{display:flex;align-items:center;justify-content:space-between;gap:10px}
+header{padding:14px 0;font-weight:bold}button{border:1px solid;border-radius:5px;color:inherit;background:transparent;min-height:44px;padding:7px 14px;font:inherit;cursor:pointer}
+button:hover,button[aria-pressed=true]{background:#36217f;color:#fff}button:focus-visible,input:focus-visible{outline:3px solid #dc521d;outline-offset:3px}
+section{padding:clamp(16px,4vw,45px);background:white;border-radius:7px}section+section{border-top:2px dashed #ddd3ff;background:#fff9d6}
+h1{font-size:clamp(28px,4vw,46px);line-height:1.32;letter-spacing:-.03em;margin:0 0 22px}h2{font-size:21px;margin:0}p{margin:12px 0 0}
+.cols{align-items:start;gap:5%}.ticket{flex:1}.ticket b{font:700 clamp(48px,8vw,86px)/1 Arial;letter-spacing:-.06em;margin-right:9px}.ticket p{margin:6px 0}
+.track{height:18px;background:#edeaf8;margin-top:12px}.track i{display:block;height:100%;background:#5f3dce}small,footer{color:#554d72;font-size:14px}footer{padding:18px 0}
+.options{justify-content:flex-start;flex-wrap:wrap;margin-top:20px}label{font-weight:bold}input{accent-color:#5331bf;width:100%;cursor:pointer;margin:12px 0;height:24px}
+#reply{font-size:16px}#result{font-size:20px;font-weight:bold}#trial{padding-top:24px;padding-bottom:24px}
+#examples{justify-content:flex-start;gap:8px;flex-wrap:wrap}#examples button{font-size:15px}#examples:before{content:"试排";margin-right:6px}
+#headline{overflow-wrap:anywhere}[hidden]{display:none!important}
+@media(max-width:560px){main{margin:0 auto;padding:0 12px}body{font-size:15px}.row{flex-wrap:wrap}.options button{padding:6px 9px}header{font-size:14px}.ticket p{font-size:14px}.ticket b{font-size:45px}#result,h2{font-size:17px}button{padding:6px 10px}.track{height:10px}}
+</style>
+</head>
+<body>
+<main>
+<header><span>散场以后　/　小剧场值班单</span><button id="mode">直接看简报</button></header>
+<section>
+<h1 id="headline"></h1>
+<div class="cols" id="tickets"></div>
+<div class="options" id="ask" aria-label="你的初判">
+<button>升了</button><button>降了</button><button>持平</button><button>暂不能判断</button>
+</div>
+<p id="reply" role="status"></p>
+</section>
+<section id="trial" hidden>
+<div class="row"><h2>假设周六换一个厅</h2><button id="restore">回到实际席数</button></div>
+<label for="seats" id="seatlabel"></label>
+<input id="seats" type="range" step="1">
+<div class="row" id="examples"></div>
+<p id="result" role="status"></p>
+</section>
+<footer>虚构记录。每人一座，上座率按入场人数除以当晚开放席位计算。</footer>
+</main>
+<script>
+// 改稿时只改这两行实绩。席数为正整数，入场人数不超过席数。
+const fri={day:'周五',count:72,seats:90}
+const sat={day:'周六',count:84,seats:120}
+const el=id=>document.getElementById(id)
+const pct=x=>Number((x*100).toFixed(2))+'%'
+const rate=x=>x.count/x.seats
+const compare=(a,b)=>a.count*b.seats-b.count*a.seats
+const describe=(a,b)=>compare(a,b)>0?'提高':compare(a,b)<0?'下降':'持平'
+const direction=describe(sat,fri)
+const seats=el('seats')
+seats.min=Math.max(1,sat.count)
+seats.max=Math.max(sat.seats*1.5, fri.seats, Number(seats.min)+1)
+const ticket=(record,open)=>'<article class="ticket"><strong>'+record.day+' · 入场</strong><p><b>'+record.count+'</b>人</p>'+
+ (open?'<div class="track"><i style="width:'+pct(rate(record))+'"></i></div><p>开放 '+record.seats+' 席 · '+pct(rate(record))+'</p>':'')+'</article>'
+function render(open,answer){
+ el('headline').textContent=open?'周六上座率'+direction:'周六的上座率变了吗？'
+ el('tickets').innerHTML=ticket(fri,open)+ticket(sat,open)
+ el('ask').hidden=open
+ el('trial').hidden=!open
+ el('mode').textContent=open?'重新判断':'直接看简报'
+ const matched=answer===({提高:'升了',下降:'降了',持平:'持平'})[direction]
+ const why=answer==='暂不能判断'?'你的判断有依据，缺的正是两晚的开放席数。':matched?'你猜中了结果，但原先只知道人数。':'你选了“'+answer+'”。只看人数还不能下结论。'
+ el('reply').textContent=open?(answer?why:'')+'两晚实绩各按当晚的席数算。换厅只改下方试算。':'检票员先报了两晚的入场人数。'
+ seats.value=sat.seats
+ update()
+}
+function update(){
+ const n=Number(seats.value), hypothetical={count:sat.count,seats:n}
+ el('seatlabel').textContent='仍有 '+sat.count+' 人入场，开放 '+n+' 席'
+ const change=describe(hypothetical,fri)
+ el('result').textContent='试算　'+pct(rate(hypothetical))+'，'+(change==='持平'?'与周五持平':'比周五'+(change==='提高'?'高':'低'))+'。'
+}
+for(const n of [...new Set([fri.seats,sat.count*fri.seats/fri.count,sat.seats])]){
+ if(!Number.isInteger(n)||n<Number(seats.min)||n>Number(seats.max))continue
+ const button=document.createElement('button')
+ button.textContent=n+' 席'
+ button.onclick=()=>{seats.value=n;update()}
+ el('examples').append(button)
+}
+el('mode').onclick=()=>render(el('trial').hidden)
+el('ask').onclick=event=>{if(event.target.tagName==='BUTTON')render(true,event.target.textContent)}
+el('restore').onclick=()=>{seats.value=sat.seats;update()}
+seats.oninput=update
+render(false)
+</script>
+</body>
+</html>
+

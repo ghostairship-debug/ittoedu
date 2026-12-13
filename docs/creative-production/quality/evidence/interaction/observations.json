@@ -1,0 +1,432 @@
+{
+  "start": "2026-12-13T07:38:52.974Z",
+  "reveals": {
+    "two": {
+      "input": [
+        {
+          "title": "第一封",
+          "show": [
+            "近湾四月",
+            "近湾五月"
+          ]
+        },
+        {
+          "title": "第二封",
+          "show": [
+            "外岛四月",
+            "外岛五月"
+          ]
+        }
+      ],
+      "base": [
+        {
+          "id": "c0",
+          "name": "近湾四月",
+          "visible": false
+        },
+        {
+          "id": "c1",
+          "name": "近湾五月",
+          "visible": false
+        },
+        {
+          "id": "c2",
+          "name": "外岛四月",
+          "visible": false
+        },
+        {
+          "id": "c3",
+          "name": "外岛五月",
+          "visible": false
+        }
+      ],
+      "edits": [
+        {
+          "type": "surface.presentation.set",
+          "surfaceId": "page",
+          "presentation": {
+            "states": [
+              {
+                "id": "s1",
+                "title": "第一封",
+                "overrides": {
+                  "c0": {
+                    "visible": true
+                  },
+                  "c1": {
+                    "visible": true
+                  }
+                }
+              },
+              {
+                "id": "s2",
+                "title": "第二封",
+                "overrides": {
+                  "c0": {
+                    "visible": true
+                  },
+                  "c1": {
+                    "visible": true
+                  },
+                  "c2": {
+                    "visible": true
+                  },
+                  "c3": {
+                    "visible": true
+                  }
+                }
+              }
+            ]
+          }
+        }
+      ],
+      "diag": []
+    },
+    "repeated": {
+      "input": [
+        {
+          "title": "第一封",
+          "show": [
+            "近湾四月",
+            "近湾五月"
+          ]
+        },
+        {
+          "title": "第二封",
+          "show": [
+            "近湾四月",
+            "近湾五月"
+          ]
+        }
+      ],
+      "base": [
+        {
+          "id": "c0",
+          "name": "近湾四月",
+          "visible": false
+        },
+        {
+          "id": "c1",
+          "name": "近湾五月",
+          "visible": false
+        },
+        {
+          "id": "c2",
+          "name": "外岛四月",
+          "visible": true
+        },
+        {
+          "id": "c3",
+          "name": "外岛五月",
+          "visible": true
+        }
+      ],
+      "edits": [
+        {
+          "type": "surface.presentation.set",
+          "surfaceId": "page",
+          "presentation": {
+            "states": [
+              {
+                "id": "s1",
+                "title": "第一封",
+                "overrides": {
+                  "c0": {
+                    "visible": true
+                  },
+                  "c1": {
+                    "visible": true
+                  }
+                }
+              },
+              {
+                "id": "s2",
+                "title": "第二封",
+                "overrides": {
+                  "c0": {
+                    "visible": true
+                  },
+                  "c1": {
+                    "visible": true
+                  }
+                }
+              }
+            ]
+          }
+        }
+      ],
+      "diag": []
+    }
+  },
+  "charts": {
+    "old": {
+      "title": "分线准点率（%）",
+      "categories": [
+        {
+          "id": "a",
+          "label": "四月"
+        },
+        {
+          "id": "b",
+          "label": "五月"
+        }
+      ],
+      "chartType": "bar",
+      "series": [
+        {
+          "id": "ser_sxp-cOgDda47Tfd_0p-8O",
+          "name": "近湾",
+          "color": "#006E73",
+          "points": [
+            {
+              "id": "pt_mfBljdDCc6jUW33S4PmIi",
+              "categoryId": "a",
+              "value": 90
+            },
+            {
+              "id": "pt_H-xEkPbFys2RUZfodREZB",
+              "categoryId": "b",
+              "value": 95
+            }
+          ]
+        },
+        {
+          "id": "ser_RXnE1iXrQIPnDQ4ys9sMr",
+          "name": "外岛",
+          "color": "#BE4A06",
+          "points": [
+            {
+              "id": "pt_DM6H7g_Pva6uiqLuFTU4_",
+              "categoryId": "a",
+              "value": 50
+            },
+            {
+              "id": "pt_rCSg3jnHMe7itjN1AD_q_",
+              "categoryId": "b",
+              "value": 60
+            }
+          ]
+        }
+      ],
+      "style": {
+        "backgroundColor": "#ffffff",
+        "backgroundOpacity": 0,
+        "fontFamily": "Microsoft YaHei",
+        "fontSize": 18,
+        "textColor": "#1f2937",
+        "showLegend": true,
+        "legendPosition": "bottom",
+        "showDataLabels": true,
+        "showCategoryAxis": true,
+        "showValueAxis": true,
+        "showGridLines": true,
+        "valueMin": 0,
+        "valueMax": 100
+      }
+    },
+    "guessed": {
+      "title": "分线准点率（%）",
+      "categories": [
+        {
+          "id": "a",
+          "label": "四月"
+        },
+        {
+          "id": "b",
+          "label": "五月"
+        }
+      ],
+      "chartType": "bar",
+      "series": [
+        {
+          "id": "ser_sxp-cOgDda47Tfd_0p-8O",
+          "name": "远线",
+          "color": "#006E73",
+          "points": [
+            {
+              "id": "pt_mfBljdDCc6jUW33S4PmIi",
+              "categoryId": "a",
+              "value": 50
+            },
+            {
+              "id": "pt_H-xEkPbFys2RUZfodREZB",
+              "categoryId": "b",
+              "value": 60
+            }
+          ]
+        },
+        {
+          "id": "ser_RXnE1iXrQIPnDQ4ys9sMr",
+          "name": "短线",
+          "color": "#BE4A06",
+          "points": [
+            {
+              "id": "pt_DM6H7g_Pva6uiqLuFTU4_",
+              "categoryId": "a",
+              "value": 90
+            },
+            {
+              "id": "pt_rCSg3jnHMe7itjN1AD_q_",
+              "categoryId": "b",
+              "value": 95
+            }
+          ]
+        }
+      ],
+      "style": {
+        "backgroundColor": "#ffffff",
+        "backgroundOpacity": 0,
+        "fontFamily": "Microsoft YaHei",
+        "fontSize": 18,
+        "textColor": "#1f2937",
+        "showLegend": true,
+        "legendPosition": "bottom",
+        "showDataLabels": true,
+        "showCategoryAxis": true,
+        "showValueAxis": true,
+        "showGridLines": true,
+        "valueMin": 0,
+        "valueMax": 100
+      }
+    },
+    "linked": {
+      "title": "分线准点率（%）",
+      "categories": [
+        {
+          "id": "a",
+          "label": "四月"
+        },
+        {
+          "id": "b",
+          "label": "五月"
+        }
+      ],
+      "chartType": "bar",
+      "series": [
+        {
+          "id": "ser_RXnE1iXrQIPnDQ4ys9sMr",
+          "name": "远线",
+          "color": "#BE4A06",
+          "points": [
+            {
+              "id": "pt_DM6H7g_Pva6uiqLuFTU4_",
+              "categoryId": "a",
+              "value": 50
+            },
+            {
+              "id": "pt_rCSg3jnHMe7itjN1AD_q_",
+              "categoryId": "b",
+              "value": 60
+            }
+          ]
+        },
+        {
+          "id": "ser_sxp-cOgDda47Tfd_0p-8O",
+          "name": "短线",
+          "color": "#006E73",
+          "points": [
+            {
+              "id": "pt_mfBljdDCc6jUW33S4PmIi",
+              "categoryId": "a",
+              "value": 90
+            },
+            {
+              "id": "pt_H-xEkPbFys2RUZfodREZB",
+              "categoryId": "b",
+              "value": 95
+            }
+          ]
+        }
+      ],
+      "style": {
+        "backgroundColor": "#ffffff",
+        "backgroundOpacity": 0,
+        "fontFamily": "Microsoft YaHei",
+        "fontSize": 18,
+        "textColor": "#1f2937",
+        "showLegend": true,
+        "legendPosition": "bottom",
+        "showDataLabels": true,
+        "showCategoryAxis": true,
+        "showValueAxis": true,
+        "showGridLines": true,
+        "valueMin": 0,
+        "valueMax": 100
+      }
+    }
+  },
+  "matches": {
+    "guessed": [
+      {
+        "name": "远线",
+        "series": false,
+        "color": false,
+        "points": [
+          false,
+          false
+        ]
+      },
+      {
+        "name": "短线",
+        "series": false,
+        "color": false,
+        "points": [
+          false,
+          false
+        ]
+      }
+    ],
+    "linked": [
+      {
+        "name": "远线",
+        "series": true,
+        "color": true,
+        "points": [
+          true,
+          true
+        ]
+      },
+      {
+        "name": "短线",
+        "series": true,
+        "color": true,
+        "points": [
+          true,
+          true
+        ]
+      }
+    ]
+  },
+  "external": {
+    "version": "5.6.0",
+    "noId": {
+      "oldNames": [
+        "近湾",
+        "外岛"
+      ],
+      "nextNames": [
+        "远线",
+        "短线"
+      ],
+      "oldIndices": [
+        -1,
+        -1
+      ]
+    },
+    "withId": {
+      "oldNames": [
+        "near",
+        "far"
+      ],
+      "nextNames": [
+        "far",
+        "near"
+      ],
+      "oldIndices": [
+        1,
+        0
+      ]
+    }
+  },
+  "end": "2026-12-13T07:38:53.045Z"
+}

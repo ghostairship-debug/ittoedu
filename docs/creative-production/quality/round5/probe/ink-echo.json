@@ -1,0 +1,454 @@
+{
+  "path": "D:\\果铃工作台\\output\\q17\\transfer\\echo",
+  "browser": "159.0.8154.58",
+  "offline": true,
+  "previousReview": [
+    {
+      "name": "page.png",
+      "可见文字相交": [
+        "声音实验室",
+        "回声"
+      ],
+      "位置": [
+        150,
+        45,
+        130,
+        21.7
+      ]
+    },
+    {
+      "name": "page.png",
+      "可见文字相交": [
+        "E C H O",
+        "回声"
+      ],
+      "位置": [
+        673,
+        45,
+        25.5,
+        20.9
+      ]
+    }
+  ],
+  "probe": {
+    "viewport": {
+      "width": 840,
+      "height": 1180
+    },
+    "objects": [
+      {
+        "id": "index",
+        "text": "声音实验室",
+        "lines": [
+          [
+            150,
+            41.7,
+            126,
+            21
+          ]
+        ]
+      },
+      {
+        "id": "english",
+        "text": "E C H O",
+        "lines": [
+          [
+            636.5,
+            39.9,
+            16,
+            20
+          ],
+          [
+            673,
+            39.9,
+            19,
+            20
+          ],
+          [
+            713,
+            39.9,
+            17,
+            20
+          ],
+          [
+            751,
+            39.9,
+            21,
+            20
+          ]
+        ]
+      },
+      {
+        "id": "echo",
+        "text": "回声",
+        "lines": [
+          [
+            104.8,
+            144.8,
+            627.4,
+            317.4
+          ]
+        ]
+      },
+      {
+        "id": "voice",
+        "text": "原声",
+        "lines": [
+          [
+            86,
+            700.1,
+            47,
+            23
+          ]
+        ]
+      },
+      {
+        "id": "repeat",
+        "text": "回声",
+        "lines": [
+          [
+            87,
+            889.1,
+            46,
+            23
+          ]
+        ]
+      },
+      {
+        "id": "wall",
+        "text": "墙面",
+        "lines": [
+          [
+            738,
+            919.2,
+            47,
+            21
+          ]
+        ]
+      },
+      {
+        "id": "question",
+        "text": "只喊了一声，怎么听见两声？",
+        "lines": [
+          [
+            61,
+            1016.8,
+            561,
+            46
+          ]
+        ]
+      },
+      {
+        "id": "explain",
+        "text": "声音传到墙面，再反射回来。晚到的那一声就是回声。",
+        "lines": [
+          [
+            62,
+            1097.9,
+            608,
+            25
+          ]
+        ]
+      }
+    ],
+    "collisions": []
+  },
+  "samples": [
+    {
+      "id": "index",
+      "metrics": [
+        {
+          "text": "声音实验室",
+          "font": "bold 22px \"Noto Sans SC\"",
+          "spacing": "4px",
+          "range": [
+            150,
+            34.6875,
+            280,
+            66.6875
+          ],
+          "fontMetrics": [
+            26,
+            6,
+            130
+          ],
+          "inkMetrics": [
+            19,
+            2,
+            0,
+            126
+          ],
+          "inkY": [
+            41.6875,
+            62.6875
+          ]
+        }
+      ],
+      "pixelsWithinRange": [
+        150,
+        42,
+        276,
+        63
+      ]
+    },
+    {
+      "id": "english",
+      "metrics": [
+        {
+          "text": "E C H O",
+          "font": "bold 27px Arial",
+          "spacing": "6px",
+          "range": [
+            635.484375,
+            35.875,
+            778,
+            65.875
+          ],
+          "fontMetrics": [
+            24,
+            6,
+            142.51171875
+          ],
+          "inkMetrics": [
+            20,
+            0,
+            -1,
+            136.51025390625
+          ],
+          "inkY": [
+            39.875,
+            59.875
+          ]
+        }
+      ],
+      "pixelsWithinRange": [
+        637,
+        40,
+        772,
+        60
+      ]
+    },
+    {
+      "id": "echo",
+      "metrics": [
+        {
+          "text": "回声",
+          "font": "bold 333px \"Noto Sans SC\"",
+          "spacing": "3px",
+          "range": [
+            84,
+            45,
+            756,
+            527
+          ],
+          "fontMetrics": [
+            386,
+            96,
+            672
+          ],
+          "inkMetrics": [
+            286.171875,
+            31.21875,
+            -20.8125,
+            648.1875
+          ],
+          "inkY": [
+            144.828125,
+            462.21875
+          ]
+        }
+      ],
+      "pixelsWithinRange": [
+        107,
+        147,
+        733,
+        463
+      ]
+    },
+    {
+      "id": "voice",
+      "metrics": [
+        {
+          "text": "原声",
+          "font": "bold 23px \"Noto Sans SC\"",
+          "spacing": "2px",
+          "range": [
+            86,
+            693.125,
+            136,
+            727.125
+          ],
+          "fontMetrics": [
+            27,
+            7,
+            50
+          ],
+          "inkMetrics": [
+            20,
+            3,
+            0,
+            47
+          ],
+          "inkY": [
+            700.125,
+            723.125
+          ]
+        }
+      ],
+      "pixelsWithinRange": [
+        86,
+        700,
+        133,
+        723
+      ]
+    },
+    {
+      "id": "repeat",
+      "metrics": [
+        {
+          "text": "回声",
+          "font": "bold 23px \"Noto Sans SC\"",
+          "spacing": "2px",
+          "range": [
+            86,
+            882.125,
+            136,
+            916.125
+          ],
+          "fontMetrics": [
+            27,
+            7,
+            50
+          ],
+          "inkMetrics": [
+            20,
+            3,
+            -1,
+            47
+          ],
+          "inkY": [
+            889.125,
+            912.125
+          ]
+        }
+      ],
+      "pixelsWithinRange": [
+        87,
+        889,
+        133,
+        912
+      ]
+    },
+    {
+      "id": "wall",
+      "metrics": [
+        {
+          "text": "墙面",
+          "font": "22px \"Noto Sans SC\"",
+          "spacing": "3px",
+          "range": [
+            738,
+            912.1875,
+            788,
+            944.1875
+          ],
+          "fontMetrics": [
+            26,
+            6,
+            50
+          ],
+          "inkMetrics": [
+            19,
+            2,
+            0,
+            47
+          ],
+          "inkY": [
+            919.1875,
+            940.1875
+          ]
+        }
+      ],
+      "pixelsWithinRange": [
+        738,
+        919,
+        785,
+        940
+      ]
+    },
+    {
+      "id": "question",
+      "metrics": [
+        {
+          "text": "只喊了一声，怎么听见两声？",
+          "font": "bold 45px \"Noto Sans SC\"",
+          "spacing": "0px",
+          "range": [
+            60,
+            1003.796875,
+            645,
+            1068.796875
+          ],
+          "fontMetrics": [
+            52,
+            13,
+            585
+          ],
+          "inkMetrics": [
+            39,
+            7,
+            -1,
+            562
+          ],
+          "inkY": [
+            1016.796875,
+            1062.796875
+          ]
+        }
+      ],
+      "pixelsWithinRange": [
+        61,
+        1017,
+        622,
+        1063
+      ]
+    },
+    {
+      "id": "explain",
+      "metrics": [
+        {
+          "text": "声音传到墙面，再反射回来。晚到的那一声就是回声。",
+          "font": "26px \"Noto Sans SC\"",
+          "spacing": "0px",
+          "range": [
+            62,
+            1089.9375,
+            686,
+            1126.9375
+          ],
+          "fontMetrics": [
+            30,
+            7,
+            624
+          ],
+          "inkMetrics": [
+            22,
+            3,
+            0,
+            608
+          ],
+          "inkY": [
+            1097.9375,
+            1122.9375
+          ]
+        }
+      ],
+      "pixelsWithinRange": [
+        62,
+        1098,
+        670,
+        1123
+      ]
+    }
+  ]
+}

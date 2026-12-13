@@ -1,0 +1,210 @@
+{
+  "scopes": [
+    [],
+    [],
+    []
+  ],
+  "commit": "committed",
+  "usability": "partial",
+  "warnings": [
+    "原生题「哪一组是能反复织出整条纹样的最短一组？」超出 1280×720 画面，实测 x=51–1214、y=521–726 px。请将题框放回画面内。",
+    "导航「下一页 →」超出 1280×720 首屏，实测 x=1080–1214、y=924–966 px。请核对播放时是否可达。",
+    "新内容边界 (51.1875,21.59375)–(1213.8125,966.453125) 超出父容器 (0,0)–(1280,720)；内容与原对象保留，可修改正式 frame 或源码。",
+    "导航「← 上一页」超出 1280×720 首屏，实测 x=51–185、y=850–893 px。请核对播放时是否可达。",
+    "导航「下一页 →」超出 1280×720 首屏，实测 x=1080–1214、y=850–893 px。请核对播放时是否可达。",
+    "新内容边界 (51.1875,21.59375)–(1213.8125,893.21875) 超出父容器 (0,0)–(1280,720)；内容与原对象保留，可修改正式 frame 或源码。",
+    "原生题「从右端开始，向左看前三格，依次是什么？」超出 1280×720 画面，实测 x=51–1214、y=958–1163 px。请将题框放回画面内。",
+    "导航「← 上一页」超出 1280×720 首屏，实测 x=51–185、y=1360–1403 px。请核对播放时是否可达。",
+    "新内容边界 (51.1875,21.59375)–(1213.8125,1403.359375) 超出父容器 (0,0)–(1280,720)；内容与原对象保留，可修改正式 frame 或源码。"
+  ],
+  "pageDiagnostics": [
+    {
+      "level": "warning",
+      "code": "html-choice-outside-viewport",
+      "sourcePath": [
+        0,
+        11,
+        1
+      ],
+      "message": "原生题「哪一组是能反复织出整条纹样的最短一组？」超出 1280×720 画面，实测 x=51–1214、y=521–726 px。请将题框放回画面内。",
+      "surfaceId": "027ba95e-cc1e-4c3f-9a29-3fb83443e87b",
+      "path": "pages/01-第一幕｜找出最短花样.json"
+    },
+    {
+      "level": "warning",
+      "code": "html-navigation-outside-viewport",
+      "sourcePath": [
+        0,
+        15,
+        2
+      ],
+      "message": "导航「下一页 →」超出 1280×720 首屏，实测 x=1080–1214、y=924–966 px。请核对播放时是否可达。",
+      "surfaceId": "027ba95e-cc1e-4c3f-9a29-3fb83443e87b",
+      "path": "pages/01-第一幕｜找出最短花样.json"
+    },
+    {
+      "level": "warning",
+      "code": "insertion-container-overflow",
+      "repairable": true,
+      "message": "新内容边界 (51.1875,21.59375)–(1213.8125,966.453125) 超出父容器 (0,0)–(1280,720)；内容与原对象保留，可修改正式 frame 或源码。",
+      "surfaceId": "027ba95e-cc1e-4c3f-9a29-3fb83443e87b",
+      "path": "pages/01-第一幕｜找出最短花样.json"
+    },
+    {
+      "level": "warning",
+      "code": "html-navigation-outside-viewport",
+      "sourcePath": [
+        0,
+        13,
+        1
+      ],
+      "message": "导航「← 上一页」超出 1280×720 首屏，实测 x=51–185、y=850–893 px。请核对播放时是否可达。",
+      "surfaceId": "8f9c78e9-2b72-4414-9a31-8175e2a5ab90",
+      "path": "pages/02-第二幕｜不用一格一格数到47.json"
+    },
+    {
+      "level": "warning",
+      "code": "html-navigation-outside-viewport",
+      "sourcePath": [
+        0,
+        13,
+        3
+      ],
+      "message": "导航「下一页 →」超出 1280×720 首屏，实测 x=1080–1214、y=850–893 px。请核对播放时是否可达。",
+      "surfaceId": "8f9c78e9-2b72-4414-9a31-8175e2a5ab90",
+      "path": "pages/02-第二幕｜不用一格一格数到47.json"
+    },
+    {
+      "level": "warning",
+      "code": "insertion-container-overflow",
+      "repairable": true,
+      "message": "新内容边界 (51.1875,21.59375)–(1213.8125,893.21875) 超出父容器 (0,0)–(1280,720)；内容与原对象保留，可修改正式 frame 或源码。",
+      "surfaceId": "8f9c78e9-2b72-4414-9a31-8175e2a5ab90",
+      "path": "pages/02-第二幕｜不用一格一格数到47.json"
+    },
+    {
+      "level": "warning",
+      "code": "html-choice-outside-viewport",
+      "sourcePath": [
+        0,
+        15,
+        1
+      ],
+      "message": "原生题「从右端开始，向左看前三格，依次是什么？」超出 1280×720 画面，实测 x=51–1214、y=958–1163 px。请将题框放回画面内。",
+      "surfaceId": "9a249485-0a93-41b7-8f57-6a5ffabea254",
+      "path": "pages/03-第三幕｜从织带右端往回看.json"
+    },
+    {
+      "level": "warning",
+      "code": "html-navigation-outside-viewport",
+      "sourcePath": [
+        0,
+        19,
+        1
+      ],
+      "message": "导航「← 上一页」超出 1280×720 首屏，实测 x=51–185、y=1360–1403 px。请核对播放时是否可达。",
+      "surfaceId": "9a249485-0a93-41b7-8f57-6a5ffabea254",
+      "path": "pages/03-第三幕｜从织带右端往回看.json"
+    },
+    {
+      "level": "warning",
+      "code": "insertion-container-overflow",
+      "repairable": true,
+      "message": "新内容边界 (51.1875,21.59375)–(1213.8125,1403.359375) 超出父容器 (0,0)–(1280,720)；内容与原对象保留，可修改正式 frame 或源码。",
+      "surfaceId": "9a249485-0a93-41b7-8f57-6a5ffabea254",
+      "path": "pages/03-第三幕｜从织带右端往回看.json"
+    }
+  ],
+  "undoDepth": 1,
+  "dirty": false,
+  "pageCount": 3,
+  "instanceCount": 118,
+  "choices": [
+    {
+      "mode": "choice",
+      "contractVersion": 3,
+      "prompt": "哪一组是能反复织出整条纹样的最短一组？",
+      "options": [
+        {
+          "id": "option_K011f6tGRJP-PTjSkYt6i",
+          "text": "叶"
+        },
+        {
+          "id": "option_hwZQ_OGpACHhlQNaYXQJ6",
+          "text": "叶、月"
+        },
+        {
+          "id": "option_gkl3yQ7KUk0jQ1alNUJb1",
+          "text": "叶、月、叶"
+        },
+        {
+          "id": "option_3_pLO2sfYKFJzvmmESMOz",
+          "text": "叶、月、叶、星、花"
+        }
+      ],
+      "correctOptionIds": [
+        "option_3_pLO2sfYKFJzvmmESMOz"
+      ],
+      "graded": true,
+      "selectionMode": "single",
+      "success": "对！五格一组，叶、月、叶、星、花接起来正好重复。再检查更短的长度：1格不行，格1是叶、格2是月；2格不行，格2是月、格4是星；3格不行，格1是叶、格4是星；4格不行，格1是叶、格5是花。所以最短周期是5格。",
+      "failure": "先别只看开头几格像不像。候选小组要反复接上整条纹样；逐一比对：长度1在格1和2就不同，长度2在格2和4不同，长度3在格1和4不同，长度4在格1和5不同。再选能接出整条纹样的最短一组。"
+    },
+    {
+      "mode": "choice",
+      "contractVersion": 3,
+      "prompt": "按这个规律一直编下去，第47格是什么？",
+      "options": [
+        {
+          "id": "option_KncFdPYjPeAirh52vjTFQ",
+          "text": "叶"
+        },
+        {
+          "id": "option_vnt5dChYBy9jZMK5GsXQd",
+          "text": "月"
+        },
+        {
+          "id": "option_XwZm9HFhyx-W0wIY_maXo",
+          "text": "星"
+        },
+        {
+          "id": "option_IKvORGuHmL9L5lG--7DDZ",
+          "text": "花"
+        }
+      ],
+      "correctOptionIds": [
+        "option_vnt5dChYBy9jZMK5GsXQd"
+      ],
+      "graded": true,
+      "selectionMode": "single",
+      "success": "对！47 = 9 × 5 + 2。9组是45格；第46格是新一组第1格“叶”，第47格是第2格“月”。只要算它在五格循环里的位置，不必逐格数到47。",
+      "failure": "想一想47除以5：47 = 9 × 5 + 2，前9组是45格。余下的2格是新一组里的第2格，不是把余数直接当图案；第46格是第1格“叶”，第47格是第2格。再选一次。"
+    },
+    {
+      "mode": "choice",
+      "contractVersion": 3,
+      "prompt": "从右端开始，向左看前三格，依次是什么？",
+      "options": [
+        {
+          "id": "option_37Q67s83sasPJU_OoHs_7",
+          "text": "星、叶、月"
+        },
+        {
+          "id": "option_GCm2OGC7eeGdEKbbWXDsk",
+          "text": "月、叶、星"
+        },
+        {
+          "id": "option_1GhYvt_rHDQBTNiikFFdc",
+          "text": "星、花、星"
+        }
+      ],
+      "correctOptionIds": [
+        "option_37Q67s83sasPJU_OoHs_7"
+      ],
+      "graded": true,
+      "selectionMode": "single",
+      "success": "对！24 = 4 × 5 + 4，所以第24格是循环第4项“星”；第23格是“叶”，第22格是“月”。从右端向左依次是星、叶、月，格号仍从左端起。",
+      "failure": "从右端看要先读第24格，不是把循环正向读过去。24 = 4 × 5 + 4，所以第24格是“星”；往左的第23格是“叶”，第22格是“月”。按24、23、22格再试一次。"
+    }
+  ]
+}

@@ -6,7 +6,7 @@ import type { DocumentResources } from '../../shared/workbench/document'
 import { translateFrame, reparentFrame, composeMatrices, frameCorners, IDENTITY_MATRIX, type AffineMatrix } from '../components/geometry'
 import { extractComponentLibraryEntry, selectedRangePopoverAttachments } from '../components/library'
 import { rebindComponentLibraryImplementation } from '../components/library/rebindSource'
-import { createComponentReferenceCapture, rebindAuthoringAssets, rebindProfessionalAssets, rebindWebAssets, sourceAssetIds, sourceModuleBindings } from '../components/library/references'
+import { createComponentReferenceCapture, rebindAuthoringAssets, rebindCopiedFrameLink, rebindProfessionalAssets, rebindWebAssets, sourceAssetIds, sourceModuleBindings } from '../components/library/references'
 import type { LibraryDiagnostic, LibraryExtractResult } from '../components/library/types'
 import { associatedComponentInteractionRules, componentInteractionDataSchema, componentRuleEdits, createComponentInteractionCopyIdentities, interactionBehavior, interactionRules, remapComponentInteractionData } from '../../shared/componentInteractionData'
 import { remapComponentInputData } from '../../components/input/authoring'
@@ -215,6 +215,22 @@ export interface CourseObjectPastePlan {
 /** Derives one canonical clone batch; callers combine it with their own document edits. */
 export function prepareCourseObjectPaste(source: CourseObjectClipboardSource, destination: CourseObjectPasteDestination): CourseObjectPastePlan {
   return prepareCourseObjectPasteWithExtraction(source, destination, extractCourseObjectPasteSource)
+}
+
+/** Preserve each state's effective placement only where copying severs a frame link. */
+export function copiedPresentationOverrides(project: CourseProjectV10, surfaceId: string, state: ComponentPresentation['states'][number],
+  copied: ReadonlySet<string>) {
+  const overrides: typeof state.overrides = Object.create(null)
+  let view: CourseProjectV10 | undefined
+  for (const id of copied) {
+    if (Object.hasOwn(state.overrides, id)) overrides[id] = state.overrides[id]
+    const instance = project.instances[id]
+    if (!instance?.frameLink || copied.has(instance.frameLink.anchorId) || overrides[id]?.frame !== undefined) continue
+    view ??= resolveComponentPresentation(project, surfaceId, state.id)
+    const frame = view.instances[id].frame
+    if (frame && !equalComponentValue(frame, instance.frame)) overrides[id] = { ...overrides[id], frame }
+  }
+  return overrides
 }
 
 interface CourseObjectPasteSourceClosure {
@@ -488,6 +504,7 @@ function prepareCourseObjectPasteWithExtraction(source: CourseObjectClipboardSou
   }
   const instances = copiedIds.map(id => {
     const item = structuredClone(source.project.instances[id])
+    rebindCopiedFrameLink(item, idMap)
     if (rangePopovers.has(id)) item.attachments = structuredClone(rangePopovers.get(id)!)
     return { ...item, id: mapId(id), data: professionalKey(id) === 'guoling.interactions'
       ? rebindRules(item.data, id)
@@ -694,10 +711,13 @@ function prepareCourseObjectPasteWithExtraction(source: CourseObjectClipboardSou
   }
   // A normal copy keeps every named author state; the current render projection is never its source.
   const presentations = new Map<string, ComponentPresentation>()
+  const presentationReads = new Set<string>()
   for (const sourceSurface of componentContainers(source.project)) for (const state of sourceSurface.presentation?.states ?? []) {
+    const overrides = copiedPresentationOverrides(source.project, sourceSurface.id, state, copied)
+    const owned = Object.keys(overrides)
+    if (sameDocument && (owned.length || externalBehaviors.some(id => Object.hasOwn(state.overrides, id)))) presentationReads.add(sourceSurface.id)
     // A copied container keeps its own local states in its canonical payload.
     if (idMap.has(sourceSurface.id)) continue
-    const owned = copiedIds.filter(id => Object.hasOwn(state.overrides, id))
     const ordered = state.order?.filter(id => idMap.has(id)) ?? []
     const changesCopiedRules = externalBehaviors.some(id => state.overrides[id]?.data !== undefined
       && !equalComponentValue(selectedRules(id, state), selectedRules(id)))
@@ -725,7 +745,7 @@ function prepareCourseObjectPasteWithExtraction(source: CourseObjectClipboardSou
       presentation.states.push(copiedState)
     }
     for (const id of owned) {
-      const original = source.project.instances[id], override = structuredClone(state.overrides[id])
+      const original = source.project.instances[id], override = structuredClone(overrides[id])
       if (override.authoring) override.authoring = rebindAuthoringAssets(override.authoring, identities)
       if (override.data !== undefined) {
         const data = professionalKey(id) === 'guoling.interactions'
@@ -769,6 +789,5 @@ function prepareCourseObjectPasteWithExtraction(source: CourseObjectClipboardSou
   return { edits, idMap, professionalIdentities: professionalCopy.identities, assetIds, rootIds: selected, diagnostics,
     readPaths: sameDocument ? [...copiedIds.map(id => ['instances', id]),
       ...externalBehaviors.flatMap(id => [['instances', id, 'data'], ['instances', id, 'attachments'], ['@owner', id]]),
-      ...componentContainers(source.project).filter(surface => surface.presentation?.states.some(state =>
-        [...copiedIds, ...externalBehaviors].some(id => Object.hasOwn(state.overrides, id)))).map(surface => ['@surface', surface.id, 'presentation'])] : [] }
+      ...[...presentationReads].map(surfaceId => ['@surface', surfaceId, 'presentation'])] : [] }
 }

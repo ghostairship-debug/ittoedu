@@ -1,0 +1,198 @@
+{
+  "pages": 1,
+  "notes": null,
+  "notesKept": false,
+  "titleObjectKept": false,
+  "bodyObjectKept": false,
+  "shapes": [
+    {
+      "shapeId": "4",
+      "name": "",
+      "kind": "shape",
+      "text": "",
+      "editable": [
+        "layer",
+        "transform",
+        "text",
+        "runText",
+        "textStyle",
+        "shapeStyle"
+      ],
+      "frame": {
+        "x": 0,
+        "y": 0,
+        "width": 959.9811023622048,
+        "height": 540,
+        "rotation": 0
+      }
+    },
+    {
+      "shapeId": "5",
+      "name": "",
+      "kind": "shape",
+      "text": "",
+      "editable": [
+        "layer",
+        "transform",
+        "text",
+        "runText",
+        "textStyle",
+        "shapeStyle"
+      ],
+      "frame": {
+        "x": 0,
+        "y": 0,
+        "width": 959.9811023622048,
+        "height": 540,
+        "rotation": 0
+      }
+    },
+    {
+      "shapeId": "6",
+      "name": "",
+      "kind": "shape",
+      "text": "",
+      "editable": [
+        "layer",
+        "transform",
+        "text",
+        "runText",
+        "textStyle",
+        "shapeStyle"
+      ],
+      "frame": {
+        "x": 0,
+        "y": 0,
+        "width": 12.954330708661418,
+        "height": 539.9433070866141,
+        "rotation": 0
+      }
+    },
+    {
+      "shapeId": "7",
+      "name": "",
+      "kind": "shape",
+      "text": "四月、五月全港都开了二百八十班船，准点船却从二百二十班变成二",
+      "editable": [
+        "layer",
+        "transform",
+        "text",
+        "runText",
+        "textStyle",
+        "shapeStyle"
+      ],
+      "frame": {
+        "x": 46.77165354330709,
+        "y": 54.36850393700787,
+        "width": 838.8566929133858,
+        "height": 33.61889763779528,
+        "rotation": 0
+      }
+    },
+    {
+      "shapeId": "8",
+      "name": "",
+      "kind": "shape",
+      "text": "百零三班。只看这份合计，就能断言近湾、外岛两条航线都变慢了吗？",
+      "editable": [
+        "layer",
+        "transform",
+        "text",
+        "runText",
+        "textStyle",
+        "shapeStyle"
+      ],
+      "frame": {
+        "x": 46.77165354330709,
+        "y": 84.61417322834646,
+        "width": 866.8062992125984,
+        "height": 33.61889763779528,
+        "rotation": 0
+      }
+    },
+    {
+      "shapeId": "9",
+      "name": "",
+      "kind": "shape",
+      "text": "•",
+      "editable": [
+        "layer",
+        "transform",
+        "text",
+        "runText",
+        "textStyle",
+        "shapeStyle"
+      ],
+      "frame": {
+        "x": 57.571653543307086,
+        "y": 150.71811023622047,
+        "width": 21.968503937007874,
+        "height": 21.968503937007874,
+        "rotation": 0
+      }
+    },
+    {
+      "shapeId": "10",
+      "name": "",
+      "kind": "shape",
+      "text": "两个月的开行班次相同。",
+      "editable": [
+        "layer",
+        "transform",
+        "text",
+        "runText",
+        "textStyle",
+        "shapeStyle"
+      ],
+      "frame": {
+        "x": 79.56850393700788,
+        "y": 147.54330708661416,
+        "width": 241.6251968503937,
+        "height": 26.447244094488187,
+        "rotation": 0
+      }
+    },
+    {
+      "shapeId": "11",
+      "name": "",
+      "kind": "shape",
+      "text": "•",
+      "editable": [
+        "layer",
+        "transform",
+        "text",
+        "runText",
+        "textStyle",
+        "shapeStyle"
+      ],
+      "frame": {
+        "x": 57.571653543307086,
+        "y": 195.08031496062992,
+        "width": 21.968503937007874,
+        "height": 21.968503937007874,
+        "rotation": 0
+      }
+    },
+    {
+      "shapeId": "12",
+      "name": "",
+      "kind": "shape",
+      "text": "签发之前，你还需要哪一份记录？",
+      "editable": [
+        "layer",
+        "transform",
+        "text",
+        "runText",
+        "textStyle",
+        "shapeStyle"
+      ],
+      "frame": {
+        "x": 79.56850393700788,
+        "y": 191.90551181102362,
+        "width": 329.4708661417323,
+        "height": 26.447244094488187,
+        "rotation": 0
+      }
+    }
+  ]
+}

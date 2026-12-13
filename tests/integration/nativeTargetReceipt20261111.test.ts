@@ -12,7 +12,7 @@ import type { ExecutionRunRecord, ExecutionStart, ExecutionToolRecord } from '..
 import type { ModelSelection } from '../../src/shared/workbench/modelProvider'
 import type { NativeDocumentGrant, PreparedTaskSource } from '../../src/shared/workbench/toolPorts'
 
-it('persists a two-page Job identity before execution, compacts its brief and cold-settles original commits without source files', async () => {
+it.each(['ordinary', 'isolated'] as const)('compacts the %s two-page Job brief and cold-settles the original commits without source files', async mode => {
   const root = await fs.mkdtemp(path.join(tmpdir(), 'native-target-receipt-'))
   const runId = 'parent', jobId = 'two-page-job', childRunId = 'two-page-child', goal = 'Produce exactly these two formal pages'
   const paths = ['pages/01-original.html', 'pages/02-original.html']
@@ -22,9 +22,11 @@ it('persists a two-page Job identity before execution, compacts its brief and co
   const selection = { model: 'no-provider-fixture', connection: { id: 'fixture-only' } } as ModelSelection
   const record = (id: string, input: ExecutionStart): ExecutionRunRecord => ({ schemaVersion: 1, runId: id, version: 1,
     input, status: 'running', createdAt: 1, updatedAt: 1, messages: [], initialMessageCount: 0, requests: [], tools: [] })
-  const parent = record(runId, { conversationId: 'parent', taskId: 'parent-task', instruction: goal, selection,
+  const parent = record(runId, { conversationId: 'parent', taskId: 'parent-task', instruction: 'Original full parent requirements', selection,
     permission: 'workspace', documents: [{ documentId: grant.documentId, epoch: grant.epoch, revision: grant.revision, writable: [{ kind: 'document' }] }] })
   const sources: PreparedTaskSource[] = [], version = 'document:document:original-epoch:6'
+  sources.push({ source: 'facts.md', name: 'facts.md', version: 'facts-v1',
+    mimeType: 'text/plain', bytes: new TextEncoder().encode('Explicit facts for both pages') })
   const shared = { projectPath: 'project.json', path: '__target/project.json', kind: 'structure' }
   sources.push({ source: 'project:document#project:project.json', name: shared.path, version,
     mimeType: 'application/json', bytes: new TextEncoder().encode('{}') })
@@ -43,7 +45,7 @@ it('persists a two-page Job identity before execution, compacts its brief and co
   let child!: ExecutionRunRecord, resumedChild: ExecutionRunRecord | undefined
   const engine: NativeExecutionEnginePort = {
     read: vi.fn(async id => id === runId ? parent : id === childRunId ? child : id === resumedChild?.runId ? resumedChild! : null),
-    workflowHandoff: async () => ({ name: 'two-pages', revision: 1,
+    workflowHandoff: async () => mode === 'ordinary' ? undefined : ({ name: 'two-pages', revision: 1,
       current: { id: 'worker', task: goal, inputs: {} }, context: { mode: 'isolated', capabilityProfile: 'general', skills: [] } }),
     start: vi.fn(async (input, _continuation, onPrepared, options) => {
       // The real Engine maps stable scopes to the current document revision at
@@ -59,7 +61,11 @@ it('persists a two-page Job identity before execution, compacts its brief and co
       const brief = JSON.parse(input.instruction.slice(input.instruction.indexOf(marker) + marker.length))
       const targets = brief.sources.filter((source: { source: string }) => source.source.startsWith('task-target:'))
       expect(targets).toHaveLength(2)
-      expect(brief.sources).toHaveLength(3) // two target summaries plus the one requirements source
+      expect(brief.goal).toBe(goal)
+      if (mode === 'ordinary') expect(brief.requirements[0].text).toBe(parent.input.instruction)
+      else expect(brief.requirements[0].mode).toBe('isolated')
+      expect(brief.sources).toHaveLength(4) // two summaries, the requirements and explicit user facts
+      expect(brief.sources).toContainEqual(expect.objectContaining({ source: 'facts.md', path: 'facts.md', version: 'facts-v1' }))
       for (const target of targets) {
         expect(target).not.toHaveProperty('text')
         expect(target.summary.inputs.fileCount).toBe(3)
@@ -90,7 +96,7 @@ it('persists a two-page Job identity before execution, compacts its brief and co
   const service = new DelegationJobService(options)
   try {
     await service.startNative({ runId, jobId, taskId: 'formal-two-pages', permission: 'workspace', documentGrant: grant, sources,
-      intent: { goal, delivery: 'document', target: { path: paths[0]!, paths: paths.slice(1) } } })
+      intent: { goal, delivery: 'document', sources: ['facts.md'], target: { path: paths[0]!, paths: paths.slice(1) } } })
     const ready = await service.wait(runId, jobId, 5000)
     expect(ready, ready.reason).toMatchObject({ status: 'ready', candidateComplete: true, artifacts: [],
       target: { path: paths[0], paths: paths.slice(1) }, documentDelivery: { status: 'committed', revision: 8 } })

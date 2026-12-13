@@ -1,0 +1,194 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>灯熄以后 · 果铃原生海报创作对照</title>
+<style>
+  * { box-sizing: border-box }
+  :root { color-scheme: dark; --line: #324744; --dim: #afc4c0; --gold: #f4d294; --ice: #9bdacb }
+  body { margin: 0; background: #0e1a1b; color: #f3f5f0; font: 15px/1.6 "Segoe UI","Microsoft YaHei",sans-serif; font-variant-numeric: tabular-nums }
+  main { width: min(1540px, 94%); margin: auto; padding-bottom: 50px }
+  header { display: flex; gap: 24px; align-items: center; padding: 30px 0 20px }
+  header svg { width: 116px; flex: none; color: var(--gold) }
+  h1,h2,h3,p { margin: 0 }
+  h1 { font: 600 clamp(32px,3.6vw,52px)/1.35 "Songti SC","SimSun",serif; letter-spacing: .08em }
+  header small { color: var(--gold); letter-spacing: .13em }
+  p,small,summary,footer { color: var(--dim) }
+  a { color: var(--ice); text-decoration-thickness: 1px; text-underline-offset: .22em }
+  a:hover,summary:hover { color: var(--gold) }
+  :focus-visible { outline: 3px solid var(--gold); outline-offset: 3px }
+  .toolbar { position: sticky; top: 0; z-index: 1; background: #0e1a1b; border-block: 1px solid var(--line); display: flex; align-items: center; flex-wrap: wrap; gap: 8px 20px; padding: 12px 0 }
+  .switch { display: flex; gap: 4px; background: #061112; padding: 4px; border-radius: 10px }
+  button { border: 0; border-radius: 7px; padding: 7px 18px; background: none; color: var(--dim); cursor: pointer; font: inherit }
+  button:hover { color: white }
+  [aria-pressed=true],[aria-pressed=true]:hover { background: var(--gold); color: #132020; font-weight: bold }
+  nav { display: flex; gap: 16px; margin-left: auto; font-size: 14px }
+  .notice { font-size: 14px }
+  section { scroll-margin-top: 94px; padding-top: 24px }
+  h2 { display: inline; font-size: 22px }
+  section > p { display: inline; margin-left: 10px; font-size: 14px }
+  .pair { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 20px; margin-top: 12px }
+  article { border: 1px solid var(--line); border-radius: 12px; background: #142526; display: flex; flex-direction: column }
+  .label,.links { padding: 11px 16px; display: flex; align-items: center; gap: 8px 16px; flex-wrap: wrap }
+  h3 { font-size: 17px }
+  h3 a { color: inherit; text-decoration: none }
+  h3 a::after { content: " ↗"; color: var(--ice); font-weight: normal }
+  .score { margin-left: auto; color: var(--gold); font-size: 14px }
+  .score b { font-size: 21px }
+  .preview { display: block; background: #071112 }
+  img { display: block; width: 100%; aspect-ratio: 16/9; height: auto; object-fit: contain }
+  .comment { padding: 12px 16px 0; color: #e1e9e6 }
+  .links { margin-top: auto; font-size: 14px }
+  .links span { margin-right: auto; color: var(--dim) }
+  details { padding: 9px 16px 12px; border-top: 1px solid var(--line); font-size: 14px }
+  summary { cursor: pointer }
+  table { width: 100%; text-align: right; border-collapse: collapse; margin-block: 8px }
+  th,td { padding-block: 4px; border-bottom: 1px solid var(--line) }
+  th { font-weight: 500; color: var(--dim) }
+  tr > :first-child { text-align: left }
+  #engineering,footer { margin-top: 30px; border-top: 1px solid var(--line) }
+  #engineering h2 { color: var(--gold) }
+  footer { padding-top: 16px; font-size: 14px }
+  footer p + p { margin-top: 6px }
+  @media (max-width: 1020px) {
+    .notice { order: 1; width: 100% }
+    section { scroll-margin-top: 118px }
+    .pair { gap: 12px }
+  }
+  @media (max-width: 740px) {
+    .pair { grid-template-columns: 1fr }
+    header { padding-top: 18px }
+    header svg { display: none }
+    section > p { display: block; margin: 2px 0 0 }
+    .toolbar { gap: 6px; padding: 8px 0 }
+    .switch { flex: 1 0 auto }
+    button { flex: 1; padding: 6px 9px }
+    nav { gap: 12px }
+    .notice { font-size: 13px }
+    section { scroll-margin-top: 138px }
+    .label,.links { padding: 10px 12px }
+    .comment { padding: 10px 12px 0 }
+    .links { gap: 4px 12px }
+    .links span { flex-basis: 100% }
+    details { padding-inline: 12px }
+  }
+</style>
+<main>
+  <header>
+    <svg viewBox="0 0 120 88" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+      <g id="wing">
+        <path d="M58 35Q35 7 3 18Q10 50 35 48Q19 62 37 76Q52 76 58 45M56 37Q37 21 10 22M56 39Q34 41 29 61M58 32Q55 14 43 8M55 20L54 12M52 15L44 13"/>
+        <circle cx="26" cy="33" r="6"/><circle cx="26" cy="33" r="2" fill="currentColor"/>
+        <path d="M49 51Q40 53 36 64"/>
+      </g>
+      <use href="#wing" transform="translate(120 0) scale(-1 1)"/>
+      <ellipse cx="60" cy="44" rx="3.3" ry="18"/>
+    </svg>
+    <div>
+      <small>果铃工作台　/　原生海报创作实验　04</small>
+      <h1>灯熄以后</h1>
+      <p>同一张夜场海报初稿，两种模型各用改动前后的工具创作一次。四份作品只反映这道题的表现。</p>
+    </div>
+  </header>
+  <div class="toolbar">
+    <div class="switch" role="group" aria-label="同步切换所有截图">
+      <button data-state="page" aria-pressed="true">点击前</button>
+      <button data-state="after" aria-pressed="false">点击后</button>
+      <button data-state="resized" aria-pressed="false">改框后</button>
+    </div>
+    <p class="notice">此处为静态截图。点标题或图片看原图，选「打开演示」体验交互。</p>
+    <nav aria-label="跳转到对照组"><a href="#astra">Astra</a><a href="#luna">Luna</a><a href="#engineering">工程验证</a></nav>
+  </div>
+  <section id="astra">
+    <h2>GPT-6.3 Astra</h2>
+    <p>推理档 ultra · 本题盲评分下降 9 分</p>
+    <div class="pair"></div>
+  </section>
+  <section id="luna">
+    <h2>GPT-6 Luna</h2>
+    <p>推理档 medium · 本题盲评分上升 3 分，改后稿点击时出现叠字</p>
+    <div class="pair"></div>
+  </section>
+  <section id="engineering">
+    <h2>事后工程验证</h2>
+    <p>主会话另做的两份样例，均复测了重开、改名改框和点击。未参加盲评，不计入创作统计。</p>
+    <div class="pair"></div>
+  </section>
+  <footer>
+    <p>三位独立评审只看匿名作品的点击前后截图。每项满分 10 分，视觉层次与可读性、原创与题意各乘 3，信息准确与克制、互动揭示各乘 2。总分满分 100 分，取三人总分的中位数。</p>
+    <p>改框测试将「灯熄以后」改为「灯熄之后」，标题框宽高各加 32 像素，变为 732 × 202。观察任务的文字保持不变。</p>
+    <p>耗时取各创作会话起止时间差，包含工具交互。累计 Token 包含缓存输入，不能直接折算为费用。<a href="brief.md">查看题面</a>　<a href="protocol.md">查看预登记</a></p>
+  </footer>
+</main>
+<script>
+  const entries = [
+    { group: 'astra', id: 'quartz', title: '改前 · 蛾翼环抱', blind: 52,
+      note: '蛾翼和眼斑围住金色标题，细鳞贴合笔画。点击后，观察任务原位替换提示。',
+      seconds: 585, requests: 33, tokens: '1,490,668', cached: '1,440,640', output: '13,665',
+      votes: [[9.5,9.5,10,9.5],[9.5,9.5,10,10],[9.5,9,10,9.5]] },
+    { group: 'astra', id: 'cobalt', title: '改后 · 双蛾相望', blind: 31,
+      note: '两只夜蛾在对角呼应，金色鳞纹沿笔画铺开。点击后，任务下方仍保留揭晓提示。',
+      seconds: 281, requests: 14, tokens: '469,731', cached: '445,440', output: '7,973',
+      votes: [[8.5,8.5,10,8],[8.5,8.5,10,8],[9,9,10,8]] },
+    { group: 'luna', id: 'reed', title: '改前 · 星点衬板', blind: 68,
+      note: '浅色标题清楚，白底上的馆签较难辨认。点击后，任务条压住衬板下沿，原提示仍在。',
+      seconds: 202, requests: 15, tokens: '419,032', cached: '381,952', output: '2,567',
+      votes: [[5.5,3,10,6],[5,3.5,9,7],[5,2.5,9.5,6.5]] },
+    { group: 'luna', id: 'wheat', title: '改后 · 夜蓝金线', blind: 94,
+      note: '深蓝背景让馆签更清楚。提示箭头朝下，点击后，观察任务和橙色提示重叠。',
+      seconds: 141, requests: 8, tokens: '217,425', cached: '203,648', output: '2,756',
+      votes: [[6,5,10,3],[6.5,5,10,3],[6.5,5.5,10,3]] },
+    { group: 'engineering', id: 'transfer', title: 'Astra 改前稿 · 迁移原画与字效',
+      note: '把改前稿接入新机制，原生写入从 14 次减至 6 次。点击前、点击后两张截图分别与旧稿逐像素比较，差异均为 0。' },
+    { group: 'engineering', id: 'exchange', title: 'Luna 改后稿 · 提示与任务交替显示',
+      note: '主会话把提示箭头改为向上指向标题。点击后提示先退场，观察任务再出现在同一位置，宽度跟随标题框，消除了叠字。' }
+  ];
+  const cards = entries.map(entry => {
+    const card = document.createElement('article');
+    const dir = 'evidence/' + entry.id + '/';
+    const totals = entry.votes?.map(([v,o,a,i]) => 3*v + 3*o + 2*a + 2*i);
+    const median = totals ? [...totals].sort((a,b) => a-b)[1] : '';
+    const time = Math.floor(entry.seconds/60) + ' 分 ' + entry.seconds%60 + ' 秒';
+    card.innerHTML = `
+      <div class="label">
+        <h3><a target="_blank" rel="noopener">${entry.title}</a></h3>
+        ${totals ? `<span class="score">盲评　<b>${median}</b> / 100</span>` : ''}
+      </div>
+      <a class="preview" target="_blank" rel="noopener"><img width="1280" height="720"></a>
+      <p class="comment">${entry.note}</p>
+      <div class="links">
+        ${totals ? `<span>${time} · ${entry.requests} 次请求</span>` : ''}
+        <a href="${dir}play.html" target="_blank" rel="noopener">打开演示</a>
+        <a href="${dir}original.glx" download="${entry.id}-original.glx">${totals ? '原稿' : '验证稿'} GLX</a>
+        <a href="${dir}changed.glx" download="${entry.id}-changed.glx">改框版 GLX</a>
+      </div>
+      ${totals ? `<details>
+        <summary>盲评明细与用量 · 匿名编号 ${entry.blind}</summary>
+        <table aria-label="${entry.title}的分项评分">
+          <thead><tr><th>评审</th><th>视觉</th><th>原创</th><th>准确</th><th>互动</th><th>加权</th></tr></thead>
+          <tbody>${entry.votes.map((row,i) => `<tr><th>${'ABC'[i]}</th>${row.map(n => `<td>${n}</td>`).join('')}<td>${totals[i]}</td></tr>`).join('')}</tbody>
+        </table>
+        <p>累计 ${entry.tokens} Token，其中缓存输入 ${entry.cached}，输出 ${entry.output}。</p>
+      </details>` : ''}`;
+    document.querySelector('#' + entry.group + ' .pair').append(card);
+    return {card, dir, entry};
+  });
+  const buttons = document.querySelectorAll('.switch button');
+  function show(button) {
+    for (const item of buttons) item.setAttribute('aria-pressed', item === button);
+    for (const {card, dir, entry} of cards) {
+      const src = dir + button.dataset.state + '.png';
+      const label = entry.title + ' · ' + button.textContent;
+      const img = card.querySelector('img');
+      img.alt = label + '截图';
+      img.src = src;
+      for (const link of card.querySelectorAll('h3 a, .preview')) {
+        link.href = src;
+        link.title = '查看原图 · ' + label;
+      }
+    }
+  }
+  for (const button of buttons) button.addEventListener('click', () => show(button));
+  show(buttons[0]);
+</script>
+</html>

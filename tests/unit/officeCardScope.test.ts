@@ -21,6 +21,14 @@ describe('Office AI card write scope', () => {
     expect(() => bindOfficeCardEdit(target, edit('cut', 'Data', 'C3:D3', 'C5'))).not.toThrow()
     expect(() => bindOfficeCardEdit(target, edit('cut', 'Data', 'B3:C3', 'C5'))).toThrow('选区')
   })
+  it('keeps chart edits within the selected object when linked text may live on other slides', () => {
+    const target = bind({ format: 'pptx', page: 0, part: 'ppt/slides/slide1.xml', shapeIds: ['5'] })
+    const edit = (chartText?: boolean | 'linked') => ({ name: 'office.edit', input: { path: target.path,
+      content: { format: 'pptx', chartText, edits: [{ type: 'chartValue', slide: 0, shapeId: '5', series: 0, point: 0, value: 8 }] } } })
+    expect(() => bindOfficeCardEdit(target, edit('linked'))).toThrow('选区外的文字与备注')
+    expect(() => bindOfficeCardEdit(target, edit(true))).not.toThrow()
+    expect(() => bindOfficeCardEdit(target, edit())).not.toThrow()
+  })
   it('allows native insertion inside the selected shape and rejects an insertion beside it', () => {
     const target = bind({ format: 'pptx', page: 0, part: 'ppt/slides/slide1.xml', shapeIds: ['1'] })
     const insert = (steps: { name: string; index: number }[]) => ({ name: 'office.deepEdit', input: { path: target.path, content: {

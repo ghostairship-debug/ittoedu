@@ -4,6 +4,10 @@ import type { DocumentModel } from '../../shared/workbench/document'
 import type { ComponentEdit } from '../../shared/contracts/component-platform/operations'
 import { componentDefinitionBuiltinKey, type JsonValue } from '../../shared/contracts/component-platform/project'
 import { equalComponentValue } from '../../shared/componentValue'
+import { isOuterGeometryStyle } from '../../shared/componentStylePatch'
+import { componentFlowStylePolicy } from '../../shared/flowNativeLayout'
+import type { ToolAdvisory } from '../../shared/workbench/tools'
+import { flowObjectExtent } from '../components/geometry/flowObjectExtent'
 import type { objectConvertOptionsInputSchema, objectUpdatePropertiesInputSchema } from './toolSchemas'
 import { courseInstanceContext, type CourseInstanceTarget } from './ToolTargets'
 import { parseTableData, tableCellContent } from '../../components/table/data'
@@ -67,7 +71,7 @@ export function courseInstanceDataAppearancePlan(model: DocumentModel, target: C
 
 /** Selected instance properties use the same public operations as the inspector. */
 export function courseInstancePropertyEdits(model: DocumentModel, target: CourseInstanceTarget,
-  properties: Omit<z.infer<typeof objectUpdatePropertiesInputSchema>, 'implementation'>): ComponentEdit[] {
+  properties: z.infer<typeof objectUpdatePropertiesInputSchema>): { edits: ComponentEdit[]; ignoredGeometry: string[] } {
   if (target.authorField || target.dataPath || target.from !== undefined || target.to !== undefined) throw new Error('属性修改需要整对象授权，文字范围请使用 text.replace 或 text.format')
   const { project, instance } = courseInstanceContext(model, target)
   if (instance.locked && Object.keys(properties).some(key => key !== 'locked')) throw new Error('所选对象已锁定，请先解锁')
@@ -103,13 +107,43 @@ export function courseInstancePropertyEdits(model: DocumentModel, target: Course
   edits.push(...dataAppearance.appearanceEdits)
   // CSS null remains an explicit cleared value under the existing style contract.
   const style = { ...properties.style, ...(properties.opacity !== undefined ? { opacity: properties.opacity } : {}) }
-  for (const [name, value] of Object.entries(style)) if (!equalComponentValue(instance.style?.[name], value))
-    edits.push({ type: 'style.set', instanceId: instance.id, path: [name], value })
+  const ignoredGeometry: string[] = []
+  const override = properties.implementation === undefined ? instance.implementationOverride : properties.implementation
+  const implementation = override ?? project.definitions[instance.definitionId]?.implementation
+  // Native free placement is owned by frame. Source components may consume style as their own input.
+  const allowsLayout = instance.frame && implementation?.kind === 'builtin' && Object.keys(style).some(isOuterGeometryStyle)
+    ? componentFlowStylePolicy(project, { ...instance, viewportPinned: properties.viewportPinned ?? instance.viewportPinned }, style) : undefined
+  for (const [name, value] of Object.entries(style)) {
+    if (allowsLayout && value !== null && isOuterGeometryStyle(name) && !allowsLayout(name)) {
+      ignoredGeometry.push(name)
+      continue
+    }
+    if (!equalComponentValue(instance.style?.[name], value))
+      edits.push({ type: 'style.set', instanceId: instance.id, path: [name], value })
+  }
   const patch = { ...(properties.viewportPinned !== undefined ? { viewportPinned: properties.viewportPinned } : {}), ...(properties.visible !== undefined ? { visible: properties.visible } : {}),
     ...(properties.playbackInitialVisibility !== undefined ? { playbackInitialVisibility: properties.playbackInitialVisibility } : {}),
     ...(properties.locked !== undefined ? { locked: properties.locked } : {}), ...(properties.label !== undefined ? { name: properties.label } : {}) }
   if (Object.keys(patch).length) edits.push({ type: 'instance.patch', instanceId: instance.id, patch })
-  return edits
+  return { edits, ignoredGeometry }
+}
+
+/** Report the committed local geometry, including later edits in the same batch. */
+export function courseFrameAdvisory(model: DocumentModel, target: CourseInstanceTarget, step: number,
+  ignoredGeometry: string[]): ToolAdvisory | undefined {
+  const { project, instance } = courseInstanceContext(model, target)
+  const frame = instance.frame
+  if (!frame || !ignoredGeometry.length && !instance.childIds?.length) return
+  const notes = []
+  if (ignoredGeometry.length) notes.push(`${ignoredGeometry.map(name => 'style.' + name).join('、')} 未应用。外框位置和尺寸用 properties.frame，旋转用 properties.rotation。`)
+  notes.push(`当前局部 frame ${JSON.stringify(frame)}。`)
+  if (instance.childIds?.length) {
+    const extent = flowObjectExtent(project, instance.id)!
+    if (extent.x < 0 || extent.y < 0 || extent.width > frame.width || extent.height > frame.height)
+      notes.push(`含子对象的局部外框范围为 x=${extent.x}…${extent.x + extent.width}，y=${extent.y}…${extent.y + extent.height}。`)
+    notes.push('改外框宽高不会缩放或重排子对象。可逐层调整子对象 frame，母版同层对象可用 object.layout 的 reflow 重排。')
+  }
+  return { step, code: 'frame-geometry', inputField: ignoredGeometry.length ? 'properties.style' : 'properties.frame', message: notes.join('') }
 }
 
 export type CourseInstanceConversionInput = z.infer<typeof objectConvertOptionsInputSchema>

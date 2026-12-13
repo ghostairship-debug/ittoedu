@@ -99,10 +99,11 @@ it('reports one local shape error with the real batch index and target in execut
       { name: 'object.update', input: { target: h.target, properties: { frame: { width: 'wide' } } } },
     ] }
     const expected = { kind: 'error', code: 'invalid-input', data: { tool: 'object.update', operationIndex: 1, target: h.target,
-      field: 'properties.frame.width', expected: expect.stringContaining('number'), read: { name: 'read', input: { target: h.target, detail: 'object' } } } }
+      field: 'properties.frame.width', expected: expect.stringContaining('number'), repair: { kind: 'input' } } }
     const result = await h.call('batch', input)
     expect(result).toMatchObject(expected)
     if (result.kind !== 'error') throw new Error('Expected input diagnostic')
+    expect(result.data).not.toHaveProperty('read')
     expect(result.message).toContain('operations[1]')
     expect(result.message.length).toBeLessThan(400)
     expect(result.message).not.toContain('invalid_union')
@@ -118,10 +119,12 @@ it('keeps actual project.apply file paths when a single or batch content value h
     const path = componentProjectFiles(h.project, h.resources).find(file => file.binding?.kind === 'instance-source' && file.binding.instanceId === 'text' && !file.authorSource?.dependencyId)!.path
     const result = await h.call('project.apply', { path, content: 23 })
     expect(result).toMatchObject({ kind: 'error', code: 'invalid-input', data: { tool: 'project.apply', target: path,
-      field: 'content', expected: expect.stringContaining('string'), read: { name: 'project.read', input: { path } } } })
+      path, field: 'content', expected: expect.stringContaining('string'), repair: { kind: 'input' } } })
+    expect(result).not.toHaveProperty('data.read')
     const batch = await h.call('project.apply', { operations: [{ path, content: h.source }, { path, content: 23 }] })
     expect(batch).toMatchObject({ kind: 'error', code: 'invalid-input', data: { tool: 'project.apply', target: path, operationIndex: 1,
-      field: 'content', expected: expect.stringContaining('string'), read: { name: 'project.read', input: { path } } } })
+      path, field: 'content', expected: expect.stringContaining('string'), repair: { kind: 'input' } } })
+    expect(batch).not.toHaveProperty('data.read')
     expect(h.session.read()).toEqual(before)
   } finally { await h.gateway.stop('semantic') }
 })

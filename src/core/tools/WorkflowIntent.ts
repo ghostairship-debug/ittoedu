@@ -118,7 +118,7 @@ export function compileWorkflowPlan(raw: WorkflowPlan, previous?: WorkflowDefini
       + '宿主已预备声明路径的父目录。写好候选文件后结束本项，宿主封存、验证并保存到父工作区。' : ''
     const slideManuscript = slides ? '\n这份 Markdown 直接形成可播放的 Slides。每幕用标题命名，在独立的顶层 html 围栏内自由构图。共用样式放在 css 围栏，讲者说明放在围栏外。'
       + '按钮 data-guoling-nav="step.next" 推进一步，data-guoling-nav="step.previous" 回看。整作第一步不能再回退，末页重新开始用 data-guoling-nav="course.restart"（重置进度）。'
-      + '将 aria-label 和 data-guoling-reveal="步骤名" 标在要稍后出现的证据正文上，触发按钮另用 step.next，展示后继续到下一幕。原生选择题自带题干。评分题给正确项标 correct:true，只收集初判用 inputs.choice.graded:false 且不标答案。给反馈和重置留空间。隔离页面不能用 localStorage。跨幕取回初判用共享程序，需要关闭后继续时查阅学习进度接口。' : ''
+      + '将 aria-label 和 data-guoling-reveal="步骤名" 标在要稍后出现的证据正文上，触发按钮另用 step.next，展示后继续到下一幕。原生选择题自带题干。只收集初判用 inputs.choice.graded:false 且不标答案。评分题给正确项标 correct:true，或用 rule:{traits:[…],match:"all"|"any"|"exactlyOne"} 配 options:[[实际属性],…] 自动生成文字、答案和理由，选不符合的在 rule 加 not:true。给反馈和重置留空间。隔离页面不能用 localStorage。跨幕取回初判用共享程序，需要关闭后继续时查阅学习进度接口。' : ''
     nodes.push({ id, label: task.name, kind: 'worker', task: task.task + contract + slideManuscript,
       ...(needs.length ? { needs } : {}), ...(plan.shared ? { shared: plan.shared } : {}),
       ...(task.capabilityProfile ? { capabilityProfile: task.capabilityProfile } : {}),

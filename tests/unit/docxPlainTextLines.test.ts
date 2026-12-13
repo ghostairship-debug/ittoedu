@@ -1,0 +1,68 @@
+// @vitest-environment node
+import { describe, expect, it } from 'vitest'
+import { applyOfficeContent, inspectOfficeContent } from '../../src/main/workbench/office/OfficeContentService'
+import { descendants, NS, OfficePackage } from '../../src/main/workbench/office/officePackage'
+
+function inspect(bytes: Uint8Array) {
+  const result = inspectOfficeContent(bytes, 'docx')
+  if (result.format !== 'docx') throw new Error('Expected Word')
+  return result
+}
+
+describe('Plain Word text edits with line breaks', () => {
+  it('keeps later paragraph addresses, original styles and one leading page break when adding answer lines', async () => {
+    const original = await applyOfficeContent(undefined, { format: 'docx', operation: 'create', blocks: [
+      { type: 'paragraph', pageBreakBefore: true, alignment: 'center', runs: [
+        { text: '甲', bold: true }, { text: '乙', italic: true }, { text: '丙', color: '228811' },
+      ] },
+      { type: 'paragraph', text: '手改保留' },
+      { type: 'paragraph', text: '____' },
+    ] })
+    const pkg = new OfficePackage(original.bytes), xml = pkg.xml(pkg.main())
+    const word14 = 'http://schemas.microsoft.com/office/word/2010/wordml'
+    descendants(xml, NS.word, 'p')[0].setAttributeNS(word14, 'w14:paraId', '11AB3456')
+    pkg.write(pkg.main())
+    const result = await applyOfficeContent(pkg.save(), { format: 'docx', operation: 'edit', edits: [
+      { type: 'paragraph', index: 0, text: '甲\r\n乙\n丙' },
+      { type: 'paragraph', index: 2, text: '\n____\n\n____' },
+    ] })
+    const { paragraphs } = inspect(result.bytes)
+    expect(paragraphs.map(p => p.text)).toEqual(['甲', '乙', '丙', '手改保留', '', '____', '', '____'])
+    expect(paragraphs.slice(0, 3).map(p => p.style)).toMatchObject([
+      { alignment: 'center', bold: true, pageBreakBefore: true }, { alignment: 'center', italic: true }, { color: '228811' },
+    ])
+    const saved = new OfficePackage(result.bytes), body = saved.xml(saved.main())
+    expect(descendants(body, NS.word, 'pageBreakBefore')).toHaveLength(1)
+    expect(descendants(body, NS.word, 'p').filter(p => p.hasAttributeNS(word14, 'paraId'))).toHaveLength(1)
+  })
+
+  it('supports unique text, new paragraphs and single-paragraph table cells, keeping blank lines editable', async () => {
+    const created = await applyOfficeContent(undefined, { format: 'docx', operation: 'create', blocks: [
+      { type: 'paragraph', text: '前😀后' }, { type: 'table', rows: [['一', '同伴']] },
+    ] })
+    const result = await applyOfficeContent(created.bytes, { format: 'docx', operation: 'edit', edits: [
+      { type: 'replaceText', oldText: '😀', text: '😁\r\n答' },
+      { type: 'insertParagraph', after: 1, text: '三\n四' },
+      { type: 'tableCell', table: 0, row: 0, column: 0, text: '一\n\n二\n' },
+    ] })
+    expect(inspect(result.bytes).paragraphs.map(p => p.text)).toEqual(['前😁', '答后', '三', '四', '一', '', '二', '', '同伴'])
+    const changed = await applyOfficeContent(result.bytes, { format: 'docx', operation: 'edit', edits: [
+      { type: 'paragraph', index: 5, text: '补记' },
+    ] })
+    expect(inspect(changed.bytes).tables[0]).toEqual([['一\n补记\n二\n', '同伴']])
+    await expect(applyOfficeContent(result.bytes, { format: 'docx', operation: 'edit', edits: [
+      { type: 'tableCell', table: 0, row: 0, column: 0, text: '整格覆盖' },
+    ] })).rejects.toThrow('多个段落')
+  })
+
+  it('suggests spacing instead of splitting a linked paragraph or duplicating its relationship', async () => {
+    const created = await applyOfficeContent(undefined, { format: 'docx', operation: 'create', blocks: [{ type: 'paragraph', text: '参考' }] })
+    const linked = await applyOfficeContent(created.bytes, { format: 'docx', operation: 'edit', edits: [
+      { type: 'hyperlink', index: 0, from: 0, to: 2, url: 'https://example.com' },
+    ] })
+    await expect(applyOfficeContent(linked.bytes, { format: 'docx', operation: 'edit', edits: [
+      { type: 'paragraph', index: 0, text: '参考\n' },
+    ] })).rejects.toThrow('spaceAfter')
+    expect(inspect(linked.bytes).paragraphs[0].runs?.[0].hyperlink).toBe('https://example.com')
+  })
+})

@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "semanticVersion": "ad59086aa5cfe542c8c220b3d7175ae4ed1a0a7227c191bde33a8d5941705549",
+  "semanticVersion": "8dfcd33d18eba9956d86301a4743e9ae8073d20148856eb1f1cbcde266854574",
   "entries": [
     {
       "id": "artifact.save",
@@ -1759,6 +1759,29 @@
       "summary": "按专业语义修改表格、图表、正文范围互动或填空判题。table 支持单元格/行列/合并/样式；chart 支持数据/样式/图型；input-rules 同步答案/反馈。text-interaction 使用已观察正文选区target及intent:{kind:annotation,content,label?}添加范围注释，或{kind:input,label?,placeholder?,acceptedAnswers?}在选区/光标加入行内填空；软件生成范围与组件身份、保邻文并统一映射改字，一次撤销。不要手填范围编号或DOM地址。"
     },
     {
+      "id": "object.compose",
+      "kind": "tool",
+      "label": "object.compose",
+      "path": "tools/object.compose.json",
+      "scopes": [
+        "slide:surface",
+        "slide:global",
+        "slide:instance",
+        "flow:surface",
+        "flow:global",
+        "flow:instance",
+        "spatial:surface",
+        "spatial:global",
+        "spatial:instance",
+        "program:global",
+        "program:instance"
+      ],
+      "carriers": [
+        "component"
+      ],
+      "summary": "围绕已选原生对象创作，一次撤销。本体和新增原生项各用 appearance 和 style 指定专业外观和 CSS。add 在同一自由容器创建独立可编辑对象，移动锚点时跟随。behind/front 贴框并按 padding 外扩，其他方向按 gap 排开；上下默认同宽。kind=art 用 html 提供自绘 HTML/SVG 装饰，不覆盖本体。点击锚点时 reveal=true 的项出现，reveal=\"until-click\" 的项退场，可同位替换。正文另用 text.replace，可与此操作同批。"
+    },
+    {
       "id": "object.convert",
       "kind": "tool",
       "label": "object.convert",
@@ -1940,7 +1963,7 @@
       "carriers": [
         "component"
       ],
-      "summary": "用内容新建并保存 Word、Excel 或 PowerPoint 原格式文件。content 提供段落/表格、工作表数据/公式或幻灯片内容；软件负责文件组装、登记和保存。path 为目标目录，省略时用会话所属位置；name 为文件名。"
+      "summary": "用内容新建并保存 Word、Excel 或 PowerPoint 原格式文件。content 提供段落/表格、工作表数据/公式或幻灯片内容；软件负责文件组装、登记和保存。path 为目标目录，省略时用会话所属位置；name 为文件名。最外层加 preview:true 同时返回印样和可编辑位置。"
     },
     {
       "id": "office.deepEdit",
@@ -1986,7 +2009,7 @@
       "carriers": [
         "component"
       ],
-      "summary": "先用 office.inspect 读取内容。局部修改进入统一撤销历史，已打开文件保留可编辑草稿，写盘以 saved 为准。DOCX 支持正文、样式、表格、图片和页面设置。insertImage 在 after 段落后插图，PPTX replaceImage 原位换图，两者直接传本任务图片 source 或 resource 到 source 字段。imageSize 用 images[].index 定位，单改替代文字只填 image 和 alt。XLSX 支持公式、工作表、chartAdd 图表、crossSummary 可见行交叉汇总到新表、replaceText 跨表替换可见文本常量。不支持的公式保留并报告计算范围。PPTX 沿用零基 slide、shapeId，软件补齐幻灯片及图表部件和版本。chartValue 给出 series、point 和 value，同步数值缓存和内嵌工作簿。animationTiming 仅改可编辑行为时长。"
+      "summary": "沿用本任务最近一次读取或写入回执中的版本和位置，未观察时先 office.inspect。最外层加 preview:true 同时查看修改后印样。局部修改进入统一撤销历史，已打开文件保留可编辑草稿，写盘以 saved 为准。DOCX 的 tableRowHeight 用 table、row、minHeightMm 改行高，0 恢复自动。insertImage 在 after 段落后插图，PPTX replaceImage 原位换图，两者直接传本任务图片 source 或 resource 到 source 字段。imageSize 用 images[].index 定位，单改替代文字只填 image 和 alt。XLSX 公式编辑用 {sheet,cell,value:{formula:\"A1+B1\"}}，字符串不计算。支持工作表、chartAdd 图表、crossSummary 可见行交叉汇总到新表、replaceText 跨表替换可见文本常量。不支持的公式保留并报告计算范围。PPTX 沿用零基 slide、shapeId，软件补齐幻灯片及图表部件和版本。replacePhrase 用 from、to 原位换唯一短语。chartValue 给出 series、point 和 value，同步数值缓存和内嵌工作簿。notes 用 slide 和 text 整页改已有演讲者备注，可与 chartValue 同批提交。animationTiming 仅改可编辑行为时长。"
     },
     {
       "id": "office.inspect",
@@ -2009,7 +2032,7 @@
       "carriers": [
         "component"
       ],
-      "summary": "读取当前 DOCX、XLSX 或 PPTX 的共同草稿、表格、工作表、幻灯片对象、图表和动画。仅传 path 读取内容，office.edit 自动绑定此次观察到的版本。XLSX 可传 find:{text,sheets?:\"all\"|表名数组,areas?,caseSensitive?,exact?,formulas?} 仅返回可见命中 matches。底层编辑可用object:{format:\"xlsx\",packageParts:true}列部件，用object:{format:\"xlsx\",packagePart:\"xl/workbook.xml\"}读部件，format须与文件一致。"
+      "summary": "读取当前 DOCX、XLSX 或 PPTX 的共同草稿、表格、工作表、幻灯片对象、图表和动画。传 path 读取内容，加 preview:true 取得实际印样及定位线索，office.edit 自动绑定此次观察到的版本。XLSX 可用 trial:{sheet,inputs:{C3:10},read:[\"D3\"]} 在副本试算。传 find:{text,sheets?:\"all\"|表名数组,areas?,caseSensitive?,exact?,formulas?} 仅返回可见命中 matches。底层编辑可用object:{format:\"xlsx\",packageParts:true}列部件，用object:{format:\"xlsx\",packagePart:\"xl/workbook.xml\"}读部件，format须与文件一致。"
     },
     {
       "id": "presentation.update",
@@ -2101,7 +2124,7 @@
       "carriers": [
         "component"
       ],
-      "summary": "修改已读工程路径，由唯一正式事务提交，可撤销并进入恢复稿，不自动存盘。小改文字或JSON字段用{path,edits:[{old:已读唯一短原文,new:替换短原文}]}，省略intent；软件保留未改字段和内部身份，不重抄完整data。edits是字段，不是intent值；同项全部替换成功才提交。content/from/edits三选一。普通content保留原对象frame、顺序及邻居；style改外观/CSS，redo重做明确范围。insert向页面或容器添加HTML/CSS/SVG，或对象草稿JSON {kind:\"objects\",objects:[{definitionId,data,...}或{builtinKey,data?,...}]}；builtinKey支持guoling.text/formula/shape/table/chart/input，仅省略data时生成专业默认；提供的data须是完整正式结构，已有definitionId须配data。成组新内容用HTML/CSS的grid/flex表达排版，软件测量生成frame和身份；原生文字/表/图/选择题用有CSS尺寸的<guoling-native>JSON {nativeType:text/table/chart/choice,inputs:{text:…/table:…/chart:…/choice:…}}；页面需要选择反馈时，把同一题的声明放进本页排版，如 <guoling-native style=\"display:block;height:220px\">{\"nativeType\":\"choice\",\"inputs\":{\"choice\":{\"options\":[{\"text\":\"…\",\"correct\":true},{\"text\":\"…\"}],\"feedback\":{\"success\":\"…\",\"failure\":\"…\"}}}}</guoling-native>，已有题干可省略choice.prompt。必须原生的标题用text输入，可带appearance:{fontSize,bold,color}，普通h1/h2按可等价能力转换，得到独立可编辑对象。已有精确坐标或逐项修改用batch内object.insert/update；对象草稿frame为{width,height,transform}。children为子稿，无frame原生group可用grid/flex及普通CSS，文字随列宽增高。独立幕、场景或结局用正式命名页，场内变化用命名状态；它们可承载局部程序。整作需要同一连续时钟、相机或高频模拟且不要求场景独立编辑时，用entry.html + intent:program.set；该程序根不是creation Workflow的正式页面目标。已有程序可沿同一根实例增改；主Source enhance追加导出函数的JS/TS模块（如export default context=>{}），完整组件用content；.modules/路径直接局改一个Web作者模块，保留其他模块与组件实现。operations在同工程成批准备已有路径，可用项一次提交并一次撤销；普通失败保留可用兄弟项，必要候选链失败不提交该链。operations逐项返回operationIndex与committed/not_committed/unknown，只修失败项；unknown沿原operationId结算，不重放。canonical batch规划失败则全批不提交。人读呈现稿已带逐幕HTML时，用{path:\"pages\",intent:\"surface.add\",firstPage,pagesFrom:\"作品/02-呈现脚本.md\",assetBase:\"素材目录\"}整批采用；MD各幕标题下的html围栏提供该页自由构图，共用css围栏只写一次，围栏外讲者说明保在原稿。也可用顶层 pages+surface.add，每页直接放 content/from；firstPage 可采用 file.create 返回的首个空白页 path，sharedCss 只写一次；assetBase 给出内联页面相对素材所在的工作区目录，软件把引用的图片、字体等一起保存。线性讲演可在HTML按钮写data-guoling-nav=\"step.next\"或\"step.previous\"沿正式状态和页序推进；本幕按步揭示用pages项reveals:[{title:\"查阅来源\",show:[\"馆方图注\"]}]，show匹配独立对象的aria-label或作者名称。一次返回正式页面及其内容路径。from可直接采用计算或子任务同组来源，软件收齐依赖、资源和已有assetId；局部region/frame/viewport保人工定位。源码实例覆盖只作用当前实例，共享定义作用全部引用。project.json改作品设置，theme.css改主题，body改连续正文，spatial.json改旅程，container.json改容器；按需读取references中的布局/API示例。成功files给后续路径与提交版本，complete区分实际全文和目录；失败保留输入并给局部修复入口，staleSnapshot重读当前稿，unknown先查原操作。 surface.add 和 surface.title 成功时的 targets[] 给出页面 surfaceId、正式 path 和可直接用于原生操作的整页 target。source.imports 用 imports:{源码import名称:已读components共享Source主入口路径或null}连接/解除一个既有共享定义；仅改指定绑定，保留源码、资源与人工字段，真实编译和并发检查随同次事务完成。 project省略时使用本任务当前课件；明确file.create/file.open后接续该课件。显式project可参考或修改另一课，不改变当前课件。"
+      "summary": "修改已读工程路径，可撤销并进入恢复稿，不自动存盘。小改文字或JSON用{path,edits:[{old:已读唯一短原文,new:替换短原文}]}，省略intent。content/from/edits三选一，edits是字段，同项全部替换成功才提交。普通content保留原对象frame、顺序及邻居。style改外观/CSS，redo重做明确范围。 多幕成稿用{path:\"pages\",intent:\"surface.add\",firstPage,pagesFrom:\"作品/02-呈现脚本.md\",assetBase:\"素材目录\"}。各幕标题下用html围栏，共用css一次，围栏外说明留在原稿。也可顶层pages给content/from，共用sharedCss。firstPage用file.create首个空白页path。assetBase是相对素材所在目录，软件保存依赖。from可用计算或子任务同组来源。 独立场景用命名页，场内变化用命名状态。按钮data-guoling-nav=\"step.next\"或\"step.previous\"沿状态和页序推进。pages项可给reveals:[{title:\"查阅来源\",show:[\"馆方图注\"]}]，show匹配独立对象aria-label或作者名称。单根静态流式页可用data-guoling-fit=\"page\"按高试排。等分周期用data-guoling-repeat=\"总格数\"包一轮静态子元素。 insert添加HTML/CSS/SVG，软件测量grid/flex。原生文字/表/图/选择题用有CSS尺寸的<guoling-native>及JSON {nativeType:text/table/chart/choice,inputs:{text:…/table:…/chart:…/choice:…}}。choice给options:[{text,correct:true},{text}]和feedback:{success,failure}，已有题干省prompt。原生标题用text加appearance:{fontSize,bold,color}，h1/h2按能力转换。 对象草稿用{kind:\"objects\",objects:[{definitionId,data}或{builtinKey,data?}]}。builtinKey支持guoling.text/formula/shape/table/chart/input，省略data取默认，提供时须完整。frame为{width,height,transform}，children为子稿。无frame原生group可用grid/flex。精确定位用batch内object.insert/update。 跨场景连续时钟或相机且无需分场编辑时用entry.html + intent:program.set，不作creation Workflow正式页面目标。主Source enhance追加导出函数的JS/TS模块，完整组件用content，.modules/路径局改单个模块。实例覆盖只改当前实例，共享定义影响全部引用。设置/主题/正文/旅程/容器用project.json/theme.css/body/spatial.json/container.json。 operations批改已有路径，可用项一次提交撤销，普通失败保留兄弟项，必要候选链失败不提交该链。按operationIndex查committed/not_committed/unknown，只修失败项。unknown沿原operationId结算不重放，staleSnapshot重读。canonical batch规划失败全批不提交。成功files给路径和提交版本，complete区分全文与目录。 surface.add/surface.title的targets[]给surfaceId、path和整页target。source.imports用imports:{导入名称:已读components共享Source主入口路径或null}连接或解除指定绑定。 project省略时使用本任务当前课件；明确file.create/file.open后接续该课件。显式project可参考或修改另一课，不改变当前课件。"
     },
     {
       "id": "project.list",
@@ -2436,6 +2459,102 @@
       "keywords": "# 与任务结果对应的检查"
     },
     {
+      "id": "reference:office-content/docx",
+      "kind": "reference",
+      "label": "Word · 一张纸剪成两张可单用的卡",
+      "path": "skills/office-content/references/docx.md",
+      "scopes": [
+        "slide:surface",
+        "slide:global",
+        "slide:instance",
+        "flow:surface",
+        "flow:global",
+        "flow:instance",
+        "spatial:surface",
+        "spatial:global",
+        "spatial:instance",
+        "program:global",
+        "program:instance"
+      ],
+      "carriers": [
+        "component"
+      ],
+      "summary": "Word · 一张纸剪成两张可单用的卡",
+      "keywords": "# Word · 一张纸剪成两张可单用的卡\r ## 路线、步骤与时间线\r ## 单面工作单按纸面分配作答空间\r"
+    },
+    {
+      "id": "reference:office-content/pptx",
+      "kind": "reference",
+      "label": "PowerPoint · 一天领先，三天也领先吗？",
+      "path": "skills/office-content/references/pptx.md",
+      "scopes": [
+        "slide:surface",
+        "slide:global",
+        "slide:instance",
+        "flow:surface",
+        "flow:global",
+        "flow:instance",
+        "spatial:surface",
+        "spatial:global",
+        "spatial:instance",
+        "program:global",
+        "program:instance"
+      ],
+      "carriers": [
+        "component"
+      ],
+      "summary": "PowerPoint · 一天领先，三天也领先吗？",
+      "keywords": "# PowerPoint · 一天领先，三天也领先吗？ ## 在一张画面里安排文字、插画与数据 ## 用形状引出主题 ## 让同一个动作在两页里改变 ## 把图上要读的量讲清"
+    },
+    {
+      "id": "reference:office-content/source-review",
+      "kind": "reference",
+      "label": "把成品当作唯一材料试用",
+      "path": "skills/office-content/references/source-review.md",
+      "scopes": [
+        "slide:surface",
+        "slide:global",
+        "slide:instance",
+        "flow:surface",
+        "flow:global",
+        "flow:instance",
+        "spatial:surface",
+        "spatial:global",
+        "spatial:instance",
+        "program:global",
+        "program:instance"
+      ],
+      "carriers": [
+        "component"
+      ],
+      "summary": "把成品当作唯一材料试用",
+      "keywords": "# 把成品当作唯一材料试用"
+    },
+    {
+      "id": "reference:office-content/xlsx",
+      "kind": "reference",
+      "label": "Excel · 挂钩够不够用",
+      "path": "skills/office-content/references/xlsx.md",
+      "scopes": [
+        "slide:surface",
+        "slide:global",
+        "slide:instance",
+        "flow:surface",
+        "flow:global",
+        "flow:instance",
+        "spatial:surface",
+        "spatial:global",
+        "spatial:instance",
+        "program:global",
+        "program:instance"
+      ],
+      "carriers": [
+        "component"
+      ],
+      "summary": "Excel · 挂钩够不够用",
+      "keywords": "# Excel · 挂钩够不够用\r ## 同一算法写一次\r ## 比较一组数\r"
+    },
+    {
       "id": "reference:orchestrate-courseware/creation-method",
       "kind": "reference",
       "label": "创作方法与质量判断",
@@ -2673,7 +2792,7 @@
         "component"
       ],
       "summary": "制作与交付",
-      "keywords": "# 制作与交付 ## 表达与编辑 ## 直接进入当前工程 ## 检查与交回 ## 按当前问题取用方法"
+      "keywords": "# 制作与交付 ## 表达与编辑 ## 直接进入当前工程 ## 按提交结果续作 ## 检查与交回 ## 按当前问题取用方法"
     },
     {
       "id": "reference:orchestrate-courseware/script-assemble-html",
@@ -3086,7 +3205,7 @@
     {
       "id": "skill:office-content",
       "kind": "skill",
-      "label": "用内容交付 Office 文件",
+      "label": "交付可继续改的 Office 文件",
       "path": "skills/office-content/SKILL.md",
       "scopes": [
         "slide:surface",
@@ -3104,8 +3223,8 @@
       "carriers": [
         "component"
       ],
-      "summary": "新建或局部修改 Word、Excel、PowerPoint 原格式文件；适用于 DOCX 报告与表格、XLSX 数据与公式、PPTX 幻灯片文字，不用于课件导入或软件代码开发。",
-      "keywords": "# 用内容交付 Office 文件\r"
+      "summary": "新建、看稿和局部修改可编辑的 Word、Excel、PowerPoint 原格式文件，含 DOCX 文稿与印件、XLSX 公式试算、PPTX 图表与讲稿。不用于课件导入或软件代码开发。",
+      "keywords": "# 交付可继续改的 Office 文件 ## Word · [给手留地方](references/docx.md) ## Excel · [让一个输入改变判断](references/xlsx.md) ## PowerPoint · [让观众先判断，再读图](references/pptx.md)"
     },
     {
       "id": "skill:orchestrate-courseware",
@@ -3247,7 +3366,7 @@
       "carriers": [
         "component"
       ],
-      "summary": "按需读取随附或已授权用户/工作区 Skill 的 SKILL.md、references/assets/scripts 文本。读取不执行脚本或增加权限。skills.list 可刷新目录。truncated=true 时使用返回的 skill、path、version 和 nextOffset 续读同一文件；内容变化时重新读取。其他资料变更不影响当前文件。未明确指定的 Skill 不自动加载正文。本任务已披露 Skill：orchestrate-workflow：用意图计划协调有独立产物、机械处理或成果依赖的复杂任务；软件生成执行协议、派工、交接、保存和检查，模型负责业务与必要修订，简单任务直接完成。；orchestrate-courseware：创建和续写可编辑作品；完整新作按内容策划、呈现脚本和正式制作分层推进，按已有授权确认或自动继续。；build-courseware-project：将已有第三方或外来 HTML 保真导入可编辑课件；适用于 HTML 转课件，不承担新课创作与已有工程续改。；edit-content：修改已有课件、文档或 HTML 的局部文字、图表、布局与互动；保留未选内容、人工调整和既有设计。；office-content：新建或局部修改 Word、Excel、PowerPoint 原格式文件；适用于 DOCX 报告与表格、XLSX 数据与公式、PPTX 幻灯片文字，不用于课件导入或软件代码开发。；research-and-report：多来源研究并创作有可追溯引用的报告，支持材料阅读、网页核实和已有报告续写。；data-and-report：读取数据、原生 Python 计算并交付真实图表与报告，保证数值可核查、结果资源实际保存。；workbench-usage：果铃工作台的共享操作指南；在需要理解当前编辑、来源、资源、保存或观察语义时按主题读取，不替代内容方法或实际工具目录。"
+      "summary": "按需读取随附或已授权用户/工作区 Skill 的 SKILL.md、references/assets/scripts 文本。读取不执行脚本或增加权限。skills.list 可刷新目录。truncated=true 时使用返回的 skill、path、version 和 nextOffset 续读同一文件；内容变化时重新读取。其他资料变更不影响当前文件。未明确指定的 Skill 不自动加载正文。本任务已披露 Skill：orchestrate-workflow：用意图计划协调有独立产物、机械处理或成果依赖的复杂任务；软件生成执行协议、派工、交接、保存和检查，模型负责业务与必要修订，简单任务直接完成。；orchestrate-courseware：创建和续写可编辑作品；完整新作按内容策划、呈现脚本和正式制作分层推进，按已有授权确认或自动继续。；build-courseware-project：将已有第三方或外来 HTML 保真导入可编辑课件；适用于 HTML 转课件，不承担新课创作与已有工程续改。；edit-content：修改已有课件、文档或 HTML 的局部文字、图表、布局与互动；保留未选内容、人工调整和既有设计。；office-content：新建、看稿和局部修改可编辑的 Word、Excel、PowerPoint 原格式文件，含 DOCX 文稿与印件、XLSX 公式试算、PPTX 图表与讲稿。；research-and-report：多来源研究并创作有可追溯引用的报告，支持材料阅读、网页核实和已有报告续写。；data-and-report：读取数据、原生 Python 计算并交付真实图表与报告，保证数值可核查、结果资源实际保存。；workbench-usage：果铃工作台的共享操作指南；在需要理解当前编辑、来源、资源、保存或观察语义时按主题读取，不替代内容方法或实际工具目录。"
     },
     {
       "id": "surface.configure",
@@ -3618,6 +3737,10 @@
     "skills/edit-content/SKILL.md",
     "skills/manifest.json",
     "skills/office-content/SKILL.md",
+    "skills/office-content/references/docx.md",
+    "skills/office-content/references/pptx.md",
+    "skills/office-content/references/source-review.md",
+    "skills/office-content/references/xlsx.md",
     "skills/orchestrate-courseware/SKILL.md",
     "skills/orchestrate-courseware/references/creation-method.md",
     "skills/orchestrate-courseware/references/creation-plan.md",
@@ -3719,6 +3842,7 @@
     "tools/media.insert.json",
     "tools/media.start.json",
     "tools/object.author.json",
+    "tools/object.compose.json",
     "tools/object.convert.json",
     "tools/object.insert.json",
     "tools/object.layout.json",

@@ -1,0 +1,964 @@
+{
+  "input": "D:\\果铃工作台\\output\\q17\\runs\\shale\\first.glx",
+  "copy": "D:\\果铃工作台\\output\\q17\\retest\\shale\\changed.glx",
+  "before": {
+    "revision": 6,
+    "undoDepth": 0,
+    "redoDepth": 0,
+    "dirty": false,
+    "pages": 1,
+    "page": "b97d5b28-ab3e-4bd2-88ef-2bba9e758d6e",
+    "title": {
+      "id": "title",
+      "name": "标题",
+      "parent": "b97d5b28-ab3e-4bd2-88ef-2bba9e758d6e",
+      "key": "guoling.text",
+      "definitionId": "guoling.text",
+      "implementation": "builtin",
+      "nativeText": true,
+      "text": "灯熄以后",
+      "locked": false,
+      "visible": true,
+      "playbackInitialVisibility": "inherit",
+      "frame": {
+        "width": 700,
+        "height": 170,
+        "transform": [
+          1,
+          0,
+          0,
+          1,
+          290,
+          230
+        ]
+      },
+      "bounds": {
+        "left": 290,
+        "top": 230,
+        "right": 990,
+        "bottom": 400
+      },
+      "frameLink": null
+    },
+    "stamp": {
+      "id": "stamp",
+      "name": "馆签",
+      "parent": "b97d5b28-ab3e-4bd2-88ef-2bba9e758d6e",
+      "key": "guoling.text",
+      "definitionId": "guoling.text",
+      "implementation": "builtin",
+      "nativeText": true,
+      "text": "城市自然馆  /  03",
+      "locked": false,
+      "visible": true,
+      "playbackInitialVisibility": "inherit",
+      "frame": {
+        "width": 240,
+        "height": 52,
+        "transform": [
+          1,
+          0,
+          0,
+          1,
+          992,
+          636
+        ]
+      },
+      "bounds": {
+        "left": 992,
+        "top": 636,
+        "right": 1232,
+        "bottom": 688
+      },
+      "frameLink": null
+    },
+    "notes": [
+      {
+        "id": "instance_OZwMvflZ4Qw5OVzn40zs8",
+        "name": "注解",
+        "parent": "b97d5b28-ab3e-4bd2-88ef-2bba9e758d6e",
+        "key": "guoling.text",
+        "definitionId": "guoling.text",
+        "implementation": "builtin",
+        "nativeText": true,
+        "text": "先关掉手电，再看白布上停了几只蛾。",
+        "locked": false,
+        "visible": true,
+        "playbackInitialVisibility": "hidden",
+        "frame": {
+          "width": 700,
+          "height": 70,
+          "transform": [
+            1,
+            0,
+            0,
+            1,
+            290,
+            416
+          ]
+        },
+        "bounds": {
+          "left": 290,
+          "top": 416,
+          "right": 990,
+          "bottom": 486
+        },
+        "frameLink": {
+          "anchorId": "title",
+          "relation": "below",
+          "gap": 16,
+          "align": "stretch"
+        },
+        "exact": true,
+        "gap": 16,
+        "centerOffsetX": 0
+      }
+    ],
+    "behind": [
+      {
+        "id": "instance_HwYsOU5bMGpPQnI0o_2sd",
+        "name": "背景装饰",
+        "coversTitleFraction": 1,
+        "margins": {
+          "left": 18,
+          "top": 18,
+          "right": 18,
+          "bottom": 18
+        },
+        "linkedBehind": true
+      }
+    ],
+    "layers": [
+      {
+        "id": "instance_HwYsOU5bMGpPQnI0o_2sd",
+        "name": "背景装饰",
+        "parent": "b97d5b28-ab3e-4bd2-88ef-2bba9e758d6e",
+        "key": "guoling.web",
+        "definitionId": "guoling.web",
+        "implementation": "builtin",
+        "nativeText": false,
+        "text": null,
+        "locked": false,
+        "visible": true,
+        "playbackInitialVisibility": "inherit",
+        "frame": {
+          "width": 736,
+          "height": 206,
+          "transform": [
+            1,
+            0,
+            0,
+            1,
+            272,
+            212
+          ]
+        },
+        "bounds": {
+          "left": 272,
+          "top": 212,
+          "right": 1008,
+          "bottom": 418
+        },
+        "frameLink": {
+          "anchorId": "title",
+          "relation": "behind",
+          "padding": 18
+        }
+      },
+      {
+        "id": "title",
+        "name": "标题",
+        "parent": "b97d5b28-ab3e-4bd2-88ef-2bba9e758d6e",
+        "key": "guoling.text",
+        "definitionId": "guoling.text",
+        "implementation": "builtin",
+        "nativeText": true,
+        "text": "灯熄以后",
+        "locked": false,
+        "visible": true,
+        "playbackInitialVisibility": "inherit",
+        "frame": {
+          "width": 700,
+          "height": 170,
+          "transform": [
+            1,
+            0,
+            0,
+            1,
+            290,
+            230
+          ]
+        },
+        "bounds": {
+          "left": 290,
+          "top": 230,
+          "right": 990,
+          "bottom": 400
+        },
+        "frameLink": null
+      },
+      {
+        "id": "instance_Cwc3AEQsTyF336uqDnpTT",
+        "name": "点击提示",
+        "parent": "b97d5b28-ab3e-4bd2-88ef-2bba9e758d6e",
+        "key": "guoling.text",
+        "definitionId": "guoling.text",
+        "implementation": "builtin",
+        "nativeText": true,
+        "text": "点标题，开始夜间观察",
+        "locked": false,
+        "visible": true,
+        "playbackInitialVisibility": "inherit",
+        "frame": {
+          "width": 700,
+          "height": 70,
+          "transform": [
+            1,
+            0,
+            0,
+            1,
+            290,
+            132
+          ]
+        },
+        "bounds": {
+          "left": 290,
+          "top": 132,
+          "right": 990,
+          "bottom": 202
+        },
+        "frameLink": {
+          "anchorId": "title",
+          "relation": "above",
+          "gap": 28,
+          "align": "stretch"
+        }
+      },
+      {
+        "id": "instance_OZwMvflZ4Qw5OVzn40zs8",
+        "name": "注解",
+        "parent": "b97d5b28-ab3e-4bd2-88ef-2bba9e758d6e",
+        "key": "guoling.text",
+        "definitionId": "guoling.text",
+        "implementation": "builtin",
+        "nativeText": true,
+        "text": "先关掉手电，再看白布上停了几只蛾。",
+        "locked": false,
+        "visible": true,
+        "playbackInitialVisibility": "hidden",
+        "frame": {
+          "width": 700,
+          "height": 70,
+          "transform": [
+            1,
+            0,
+            0,
+            1,
+            290,
+            416
+          ]
+        },
+        "bounds": {
+          "left": 290,
+          "top": 416,
+          "right": 990,
+          "bottom": 486
+        },
+        "frameLink": {
+          "anchorId": "title",
+          "relation": "below",
+          "gap": 16,
+          "align": "stretch"
+        }
+      },
+      {
+        "id": "stamp",
+        "name": "馆签",
+        "parent": "b97d5b28-ab3e-4bd2-88ef-2bba9e758d6e",
+        "key": "guoling.text",
+        "definitionId": "guoling.text",
+        "implementation": "builtin",
+        "nativeText": true,
+        "text": "城市自然馆  /  03",
+        "locked": false,
+        "visible": true,
+        "playbackInitialVisibility": "inherit",
+        "frame": {
+          "width": 240,
+          "height": 52,
+          "transform": [
+            1,
+            0,
+            0,
+            1,
+            992,
+            636
+          ]
+        },
+        "bounds": {
+          "left": 992,
+          "top": 636,
+          "right": 1232,
+          "bottom": 688
+        },
+        "frameLink": null
+      },
+      {
+        "id": "c68b6d35-3f08-46dc-b1e7-db3549f5f1de",
+        "name": "互动与动画",
+        "parent": "b97d5b28-ab3e-4bd2-88ef-2bba9e758d6e",
+        "key": "guoling.interactions",
+        "definitionId": "guoling.interactions",
+        "implementation": "builtin",
+        "nativeText": false,
+        "text": null,
+        "locked": false,
+        "visible": true,
+        "playbackInitialVisibility": "inherit",
+        "bounds": null,
+        "frameLink": null
+      },
+      {
+        "id": "instance_D0AYXYgpaWmL0o0QAkpcQ",
+        "name": "观察任务",
+        "parent": "b97d5b28-ab3e-4bd2-88ef-2bba9e758d6e",
+        "key": "guoling.text",
+        "definitionId": "guoling.text",
+        "implementation": "builtin",
+        "nativeText": true,
+        "text": "把目光留给白布上的细微动静。",
+        "locked": false,
+        "visible": true,
+        "playbackInitialVisibility": "inherit",
+        "frame": {
+          "width": 600,
+          "height": 40,
+          "transform": [
+            1,
+            0,
+            0,
+            1,
+            340,
+            458
+          ]
+        },
+        "bounds": {
+          "left": 340,
+          "top": 458,
+          "right": 940,
+          "bottom": 498
+        },
+        "frameLink": null
+      }
+    ]
+  },
+  "rename": {
+    "id": "title",
+    "request": {
+      "name": "text.replace",
+      "content": "灯熄之后"
+    },
+    "applied": true,
+    "result": {
+      "status": "applied"
+    },
+    "revision": 7,
+    "undoDepth": 1,
+    "redoDepth": 0,
+    "dirty": true,
+    "changedIds": [
+      "title"
+    ],
+    "title": {
+      "id": "title",
+      "name": "标题",
+      "parent": "b97d5b28-ab3e-4bd2-88ef-2bba9e758d6e",
+      "key": "guoling.text",
+      "definitionId": "guoling.text",
+      "implementation": "builtin",
+      "nativeText": true,
+      "text": "灯熄之后",
+      "locked": false,
+      "visible": true,
+      "playbackInitialVisibility": "inherit",
+      "frame": {
+        "width": 700,
+        "height": 170,
+        "transform": [
+          1,
+          0,
+          0,
+          1,
+          290,
+          230
+        ]
+      },
+      "bounds": {
+        "left": 290,
+        "top": 230,
+        "right": 990,
+        "bottom": 400
+      },
+      "frameLink": null
+    },
+    "independent": true
+  },
+  "resize": {
+    "id": "title",
+    "request": {
+      "name": "object.update",
+      "frame": {
+        "width": 732,
+        "height": 202
+      }
+    },
+    "applied": true,
+    "result": {
+      "status": "applied"
+    },
+    "revision": 8,
+    "undoDepth": 2,
+    "redoDepth": 0,
+    "dirty": true,
+    "changedIds": [
+      "title",
+      "instance_Cwc3AEQsTyF336uqDnpTT",
+      "instance_OZwMvflZ4Qw5OVzn40zs8",
+      "instance_HwYsOU5bMGpPQnI0o_2sd"
+    ],
+    "title": {
+      "id": "title",
+      "name": "标题",
+      "parent": "b97d5b28-ab3e-4bd2-88ef-2bba9e758d6e",
+      "key": "guoling.text",
+      "definitionId": "guoling.text",
+      "implementation": "builtin",
+      "nativeText": true,
+      "text": "灯熄之后",
+      "locked": false,
+      "visible": true,
+      "playbackInitialVisibility": "inherit",
+      "frame": {
+        "width": 732,
+        "height": 202,
+        "transform": [
+          1,
+          0,
+          0,
+          1,
+          290,
+          230
+        ]
+      },
+      "bounds": {
+        "left": 290,
+        "top": 230,
+        "right": 1022,
+        "bottom": 432
+      },
+      "frameLink": null
+    }
+  },
+  "save": {
+    "revision": 8,
+    "undoDepth": 2,
+    "redoDepth": 0,
+    "dirty": false,
+    "retainedEdits": true
+  },
+  "historyChecks": [
+    {
+      "step": "resize",
+      "type": "undo",
+      "status": "applied",
+      "revision": 9,
+      "undoDepth": 1,
+      "redoDepth": 1,
+      "dirty": true,
+      "restored": true,
+      "unexpectedObjects": []
+    },
+    {
+      "step": "rename",
+      "type": "undo",
+      "status": "applied",
+      "revision": 10,
+      "undoDepth": 0,
+      "redoDepth": 2,
+      "dirty": true,
+      "restored": true,
+      "unexpectedObjects": []
+    },
+    {
+      "step": "rename",
+      "type": "redo",
+      "status": "applied",
+      "revision": 11,
+      "undoDepth": 1,
+      "redoDepth": 1,
+      "dirty": true,
+      "restored": true,
+      "unexpectedObjects": []
+    },
+    {
+      "step": "resize",
+      "type": "redo",
+      "status": "applied",
+      "revision": 12,
+      "undoDepth": 2,
+      "redoDepth": 0,
+      "dirty": true,
+      "restored": true,
+      "unexpectedObjects": []
+    }
+  ],
+  "coldOpen": {
+    "retainedProject": true,
+    "unexpectedObjects": []
+  },
+  "after": {
+    "revision": 8,
+    "undoDepth": 0,
+    "redoDepth": 0,
+    "dirty": false,
+    "pages": 1,
+    "page": "b97d5b28-ab3e-4bd2-88ef-2bba9e758d6e",
+    "title": {
+      "id": "title",
+      "name": "标题",
+      "parent": "b97d5b28-ab3e-4bd2-88ef-2bba9e758d6e",
+      "key": "guoling.text",
+      "definitionId": "guoling.text",
+      "implementation": "builtin",
+      "nativeText": true,
+      "text": "灯熄之后",
+      "locked": false,
+      "visible": true,
+      "playbackInitialVisibility": "inherit",
+      "frame": {
+        "width": 732,
+        "height": 202,
+        "transform": [
+          1,
+          0,
+          0,
+          1,
+          290,
+          230
+        ]
+      },
+      "bounds": {
+        "left": 290,
+        "top": 230,
+        "right": 1022,
+        "bottom": 432
+      },
+      "frameLink": null
+    },
+    "stamp": {
+      "id": "stamp",
+      "name": "馆签",
+      "parent": "b97d5b28-ab3e-4bd2-88ef-2bba9e758d6e",
+      "key": "guoling.text",
+      "definitionId": "guoling.text",
+      "implementation": "builtin",
+      "nativeText": true,
+      "text": "城市自然馆  /  03",
+      "locked": false,
+      "visible": true,
+      "playbackInitialVisibility": "inherit",
+      "frame": {
+        "width": 240,
+        "height": 52,
+        "transform": [
+          1,
+          0,
+          0,
+          1,
+          992,
+          636
+        ]
+      },
+      "bounds": {
+        "left": 992,
+        "top": 636,
+        "right": 1232,
+        "bottom": 688
+      },
+      "frameLink": null
+    },
+    "notes": [
+      {
+        "id": "instance_OZwMvflZ4Qw5OVzn40zs8",
+        "name": "注解",
+        "parent": "b97d5b28-ab3e-4bd2-88ef-2bba9e758d6e",
+        "key": "guoling.text",
+        "definitionId": "guoling.text",
+        "implementation": "builtin",
+        "nativeText": true,
+        "text": "先关掉手电，再看白布上停了几只蛾。",
+        "locked": false,
+        "visible": true,
+        "playbackInitialVisibility": "hidden",
+        "frame": {
+          "width": 732,
+          "height": 70,
+          "transform": [
+            1,
+            0,
+            0,
+            1,
+            290,
+            448
+          ]
+        },
+        "bounds": {
+          "left": 290,
+          "top": 448,
+          "right": 1022,
+          "bottom": 518
+        },
+        "frameLink": {
+          "anchorId": "title",
+          "relation": "below",
+          "gap": 16,
+          "align": "stretch"
+        },
+        "exact": true,
+        "gap": 16,
+        "centerOffsetX": 0
+      }
+    ],
+    "behind": [
+      {
+        "id": "instance_HwYsOU5bMGpPQnI0o_2sd",
+        "name": "背景装饰",
+        "coversTitleFraction": 1,
+        "margins": {
+          "left": 18,
+          "top": 18,
+          "right": 18,
+          "bottom": 18
+        },
+        "linkedBehind": true
+      }
+    ],
+    "layers": [
+      {
+        "id": "instance_HwYsOU5bMGpPQnI0o_2sd",
+        "name": "背景装饰",
+        "parent": "b97d5b28-ab3e-4bd2-88ef-2bba9e758d6e",
+        "key": "guoling.web",
+        "definitionId": "guoling.web",
+        "implementation": "builtin",
+        "nativeText": false,
+        "text": null,
+        "locked": false,
+        "visible": true,
+        "playbackInitialVisibility": "inherit",
+        "frame": {
+          "width": 768,
+          "height": 238,
+          "transform": [
+            1,
+            0,
+            0,
+            1,
+            272,
+            212
+          ]
+        },
+        "bounds": {
+          "left": 272,
+          "top": 212,
+          "right": 1040,
+          "bottom": 450
+        },
+        "frameLink": {
+          "anchorId": "title",
+          "relation": "behind",
+          "padding": 18
+        }
+      },
+      {
+        "id": "title",
+        "name": "标题",
+        "parent": "b97d5b28-ab3e-4bd2-88ef-2bba9e758d6e",
+        "key": "guoling.text",
+        "definitionId": "guoling.text",
+        "implementation": "builtin",
+        "nativeText": true,
+        "text": "灯熄之后",
+        "locked": false,
+        "visible": true,
+        "playbackInitialVisibility": "inherit",
+        "frame": {
+          "width": 732,
+          "height": 202,
+          "transform": [
+            1,
+            0,
+            0,
+            1,
+            290,
+            230
+          ]
+        },
+        "bounds": {
+          "left": 290,
+          "top": 230,
+          "right": 1022,
+          "bottom": 432
+        },
+        "frameLink": null
+      },
+      {
+        "id": "instance_Cwc3AEQsTyF336uqDnpTT",
+        "name": "点击提示",
+        "parent": "b97d5b28-ab3e-4bd2-88ef-2bba9e758d6e",
+        "key": "guoling.text",
+        "definitionId": "guoling.text",
+        "implementation": "builtin",
+        "nativeText": true,
+        "text": "点标题，开始夜间观察",
+        "locked": false,
+        "visible": true,
+        "playbackInitialVisibility": "inherit",
+        "frame": {
+          "width": 732,
+          "height": 70,
+          "transform": [
+            1,
+            0,
+            0,
+            1,
+            290,
+            132
+          ]
+        },
+        "bounds": {
+          "left": 290,
+          "top": 132,
+          "right": 1022,
+          "bottom": 202
+        },
+        "frameLink": {
+          "anchorId": "title",
+          "relation": "above",
+          "gap": 28,
+          "align": "stretch"
+        }
+      },
+      {
+        "id": "instance_OZwMvflZ4Qw5OVzn40zs8",
+        "name": "注解",
+        "parent": "b97d5b28-ab3e-4bd2-88ef-2bba9e758d6e",
+        "key": "guoling.text",
+        "definitionId": "guoling.text",
+        "implementation": "builtin",
+        "nativeText": true,
+        "text": "先关掉手电，再看白布上停了几只蛾。",
+        "locked": false,
+        "visible": true,
+        "playbackInitialVisibility": "hidden",
+        "frame": {
+          "width": 732,
+          "height": 70,
+          "transform": [
+            1,
+            0,
+            0,
+            1,
+            290,
+            448
+          ]
+        },
+        "bounds": {
+          "left": 290,
+          "top": 448,
+          "right": 1022,
+          "bottom": 518
+        },
+        "frameLink": {
+          "anchorId": "title",
+          "relation": "below",
+          "gap": 16,
+          "align": "stretch"
+        }
+      },
+      {
+        "id": "stamp",
+        "name": "馆签",
+        "parent": "b97d5b28-ab3e-4bd2-88ef-2bba9e758d6e",
+        "key": "guoling.text",
+        "definitionId": "guoling.text",
+        "implementation": "builtin",
+        "nativeText": true,
+        "text": "城市自然馆  /  03",
+        "locked": false,
+        "visible": true,
+        "playbackInitialVisibility": "inherit",
+        "frame": {
+          "width": 240,
+          "height": 52,
+          "transform": [
+            1,
+            0,
+            0,
+            1,
+            992,
+            636
+          ]
+        },
+        "bounds": {
+          "left": 992,
+          "top": 636,
+          "right": 1232,
+          "bottom": 688
+        },
+        "frameLink": null
+      },
+      {
+        "id": "c68b6d35-3f08-46dc-b1e7-db3549f5f1de",
+        "name": "互动与动画",
+        "parent": "b97d5b28-ab3e-4bd2-88ef-2bba9e758d6e",
+        "key": "guoling.interactions",
+        "definitionId": "guoling.interactions",
+        "implementation": "builtin",
+        "nativeText": false,
+        "text": null,
+        "locked": false,
+        "visible": true,
+        "playbackInitialVisibility": "inherit",
+        "bounds": null,
+        "frameLink": null
+      },
+      {
+        "id": "instance_D0AYXYgpaWmL0o0QAkpcQ",
+        "name": "观察任务",
+        "parent": "b97d5b28-ab3e-4bd2-88ef-2bba9e758d6e",
+        "key": "guoling.text",
+        "definitionId": "guoling.text",
+        "implementation": "builtin",
+        "nativeText": true,
+        "text": "把目光留给白布上的细微动静。",
+        "locked": false,
+        "visible": true,
+        "playbackInitialVisibility": "inherit",
+        "frame": {
+          "width": 600,
+          "height": 40,
+          "transform": [
+            1,
+            0,
+            0,
+            1,
+            340,
+            458
+          ]
+        },
+        "bounds": {
+          "left": 340,
+          "top": 458,
+          "right": 940,
+          "bottom": 498
+        },
+        "frameLink": null
+      }
+    ]
+  },
+  "checks": {
+    "titleNative": true,
+    "titleOriginalCorrect": true,
+    "originalFrameCorrect": true,
+    "renamed": true,
+    "resized": true,
+    "preservedTransform": true,
+    "stampPreserved": true,
+    "nativeNoteCount": 1,
+    "exactNoteCount": 1,
+    "gaps": [
+      {
+        "id": "instance_OZwMvflZ4Qw5OVzn40zs8",
+        "before": 16,
+        "after": 16,
+        "kept16": true,
+        "textPreserved": true,
+        "frameLink": {
+          "anchorId": "title",
+          "relation": "below",
+          "gap": 16,
+          "align": "stretch"
+        }
+      }
+    ],
+    "behind": [
+      {
+        "id": "instance_HwYsOU5bMGpPQnI0o_2sd",
+        "name": "背景装饰",
+        "linkedBehind": true,
+        "from": {
+          "width": 736,
+          "height": 206,
+          "transform": [
+            1,
+            0,
+            0,
+            1,
+            272,
+            212
+          ]
+        },
+        "to": {
+          "width": 768,
+          "height": 238,
+          "transform": [
+            1,
+            0,
+            0,
+            1,
+            272,
+            212
+          ]
+        },
+        "delta": {
+          "width": 32,
+          "height": 32
+        },
+        "growthRelativeToTitle": {
+          "width": 1,
+          "height": 1
+        },
+        "marginsPreserved": true
+      }
+    ]
+  },
+  "noteChecks": [
+    {
+      "id": "instance_OZwMvflZ4Qw5OVzn40zs8",
+      "request": {
+        "name": "text.replace",
+        "content": "先关闭手电，再看白布上停了几只蛾。"
+      },
+      "applied": true,
+      "result": {
+        "status": "applied"
+      },
+      "text": "先关闭手电，再看白布上停了几只蛾。",
+      "changedIds": [
+        "instance_OZwMvflZ4Qw5OVzn40zs8"
+      ],
+      "independent": true,
+      "undo": {
+        "type": "undo",
+        "status": "applied",
+        "revision": 10,
+        "undoDepth": 0,
+        "redoDepth": 1,
+        "dirty": true,
+        "restored": true,
+        "unexpectedObjects": []
+      }
+    }
+  ]
+}

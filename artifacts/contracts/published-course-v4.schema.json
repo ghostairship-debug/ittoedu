@@ -1652,6 +1652,47 @@
             ],
             "additionalProperties": false
           },
+          "frameLink": {
+            "type": "object",
+            "properties": {
+              "anchorId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "relation": {
+                "type": "string",
+                "enum": [
+                  "behind",
+                  "front",
+                  "below",
+                  "above",
+                  "left",
+                  "right"
+                ]
+              },
+              "gap": {
+                "type": "number"
+              },
+              "padding": {
+                "type": "number",
+                "minimum": 0
+              },
+              "align": {
+                "type": "string",
+                "enum": [
+                  "start",
+                  "center",
+                  "end",
+                  "stretch"
+                ]
+              }
+            },
+            "required": [
+              "anchorId",
+              "relation"
+            ],
+            "additionalProperties": false
+          },
           "childIds": {
             "type": "array",
             "items": {

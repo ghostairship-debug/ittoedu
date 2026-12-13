@@ -1,0 +1,1401 @@
+{
+  "kind": "read",
+  "data": {
+    "status": "saved",
+    "binding": {
+      "path": "<workspace>\\final.pptx",
+      "fileVersion": "d56a66637d91fc5adcbe951cb90aff0b80665037de456e48f8a8d7dd7df71a3b",
+      "bindingVersion": 1
+    },
+    "diagnostics": [],
+    "path": "<workspace>\\final.pptx",
+    "saved": true,
+    "chartFacts": [
+      {
+        "slide": 1,
+        "shapeId": "16",
+        "series": 0,
+        "name": "实际完成",
+        "count": 2,
+        "sum": 165,
+        "mean": 82.5,
+        "median": 82.5,
+        "min": 69,
+        "max": 96
+      },
+      {
+        "slide": 2,
+        "shapeId": "15",
+        "series": 0,
+        "name": "完成率之差（百分点）",
+        "count": 2,
+        "sum": 25,
+        "mean": 12.5,
+        "median": 12.5,
+        "min": 5,
+        "max": 20
+      },
+      {
+        "slide": 3,
+        "shapeId": "16",
+        "series": 0,
+        "name": "预计完成",
+        "count": 2,
+        "sum": 138,
+        "mean": 69,
+        "median": 69,
+        "min": 60,
+        "max": 78
+      }
+    ],
+    "inspection": {
+      "format": "pptx",
+      "width": 960,
+      "height": 540,
+      "slides": [
+        {
+          "index": 0,
+          "part": "ppt/slides/slide1.xml",
+          "partVersion": "024619de17c4d835f5d5aab847e7913ae2508107acdbdbcc2bbfd5a704d7a445",
+          "notes": "我是南埠轮滑社的阿岑。旧印厂一号车间，白线拐急弯的地方，有一截橘色扶栏。上面巴掌大一块漆磨没了，亮得能照见人。我们叫它银把手。下周六，怎样让更多人松开手，自己滑完这一圈？咱们今天得选定一场，把钱也定下来。",
+          "notesPart": "ppt/notesSlides/notesSlide1.xml",
+          "notesVersion": "06cee28bcde5ca1ec2259bd25b811c17ea7bec90cc736d79daa1bc229866b4b9",
+          "animations": [],
+          "shapes": [
+            {
+              "shapeId": "3",
+              "name": "sketch-night"
+            },
+            {
+              "shapeId": "4",
+              "name": "sketch-wall"
+            },
+            {
+              "shapeId": "5",
+              "name": "sketch-roof"
+            },
+            {
+              "shapeId": "6",
+              "name": "sketch-floor"
+            },
+            {
+              "shapeId": "7",
+              "name": "sketch-wall-shadow"
+            },
+            {
+              "shapeId": "8",
+              "name": "sketch-floor-shade"
+            },
+            {
+              "shapeId": "9",
+              "name": "sketch-floor-light"
+            },
+            {
+              "shapeId": "10",
+              "name": "sketch-floor-line"
+            },
+            {
+              "shapeId": "11",
+              "name": "sketch-far-stripe"
+            },
+            {
+              "shapeId": "12",
+              "name": "sketch-beam"
+            },
+            {
+              "shapeId": "13",
+              "name": "sketch-window-frame"
+            },
+            {
+              "shapeId": "14",
+              "name": "sketch-window-0"
+            },
+            {
+              "shapeId": "15",
+              "name": "sketch-pane-light-0"
+            },
+            {
+              "shapeId": "16",
+              "name": "sketch-window-1"
+            },
+            {
+              "shapeId": "17",
+              "name": "sketch-pane-light-1"
+            },
+            {
+              "shapeId": "18",
+              "name": "sketch-window-2"
+            },
+            {
+              "shapeId": "19",
+              "name": "sketch-pane-light-2"
+            },
+            {
+              "shapeId": "20",
+              "name": "sketch-window-3"
+            },
+            {
+              "shapeId": "21",
+              "name": "sketch-pane-light-3"
+            },
+            {
+              "shapeId": "22",
+              "name": "sketch-window-4"
+            },
+            {
+              "shapeId": "23",
+              "name": "sketch-pane-light-4"
+            },
+            {
+              "shapeId": "24",
+              "name": "sketch-shops"
+            },
+            {
+              "shapeId": "25",
+              "name": "sketch-window-cross"
+            },
+            {
+              "shapeId": "26",
+              "name": "sketch-window-upright"
+            },
+            {
+              "shapeId": "27",
+              "name": "sketch-window-upright2"
+            },
+            {
+              "shapeId": "28",
+              "name": "sketch-window-upright3"
+            },
+            {
+              "shapeId": "29",
+              "name": "sketch-garage-light-hanger"
+            },
+            {
+              "shapeId": "30",
+              "name": "sketch-red-lamp"
+            },
+            {
+              "shapeId": "31",
+              "name": "sketch-red-lamp-centre"
+            },
+            {
+              "shapeId": "32",
+              "name": "sketch-light-reflection"
+            },
+            {
+              "shapeId": "33",
+              "name": "sketch-pillar"
+            },
+            {
+              "shapeId": "34",
+              "name": "sketch-heavy-beam"
+            },
+            {
+              "shapeId": "35",
+              "name": "sketch-pillar-reflection"
+            },
+            {
+              "shapeId": "36",
+              "name": "sketch-red-floor"
+            },
+            {
+              "shapeId": "37",
+              "name": "sketch-thumb-shadow"
+            },
+            {
+              "shapeId": "38",
+              "name": "sketch-thumb"
+            },
+            {
+              "shapeId": "39",
+              "name": "sketch-post-shadow"
+            },
+            {
+              "shapeId": "40",
+              "name": "sketch-post"
+            },
+            {
+              "shapeId": "41",
+              "name": "sketch-post-lit"
+            },
+            {
+              "shapeId": "42",
+              "name": "sketch-foot"
+            },
+            {
+              "shapeId": "43",
+              "name": "sketch-foot-light"
+            },
+            {
+              "shapeId": "44",
+              "name": "sketch-boltL"
+            },
+            {
+              "shapeId": "45",
+              "name": "sketch-boltR"
+            },
+            {
+              "shapeId": "46",
+              "name": "sketch-far-post"
+            },
+            {
+              "shapeId": "47",
+              "name": "sketch-far-post-light"
+            },
+            {
+              "shapeId": "48",
+              "name": "sketch-far-foot"
+            },
+            {
+              "shapeId": "49",
+              "name": "sketch-rail-shadow"
+            },
+            {
+              "shapeId": "50",
+              "name": "sketch-orange-steel"
+            },
+            {
+              "shapeId": "51",
+              "name": "sketch-steel-underside"
+            },
+            {
+              "shapeId": "52",
+              "name": "sketch-edge-reflection"
+            },
+            {
+              "shapeId": "53",
+              "name": "sketch-bare-metal"
+            },
+            {
+              "shapeId": "54",
+              "name": "sketch-metal-shadow"
+            },
+            {
+              "shapeId": "55",
+              "name": "sketch-metal-edge"
+            },
+            {
+              "shapeId": "56",
+              "name": "sketch-bright-reflection"
+            },
+            {
+              "shapeId": "57",
+              "name": "sketch-metal-shine"
+            },
+            {
+              "shapeId": "58",
+              "name": "sketch-metal-shine-fine"
+            },
+            {
+              "shapeId": "59",
+              "name": "sketch-metal-shine-top"
+            },
+            {
+              "shapeId": "60",
+              "name": "sketch-nick"
+            },
+            {
+              "shapeId": "61",
+              "name": "sketch-nick2"
+            },
+            {
+              "shapeId": "62",
+              "name": "sketch-closed-outline"
+            },
+            {
+              "shapeId": "63",
+              "name": "sketch-closed-hand"
+            },
+            {
+              "shapeId": "64",
+              "name": "sketch-back-hand-shade"
+            },
+            {
+              "shapeId": "65",
+              "name": "sketch-knuckle"
+            },
+            {
+              "shapeId": "66",
+              "name": "sketch-knuckle-2"
+            },
+            {
+              "shapeId": "67",
+              "name": "sketch-knuckle-3"
+            },
+            {
+              "shapeId": "68",
+              "name": "sketch-finger-4-shade"
+            },
+            {
+              "shapeId": "69",
+              "name": "sketch-finger-3-shade"
+            },
+            {
+              "shapeId": "70",
+              "name": "sketch-finger-2-shade"
+            },
+            {
+              "shapeId": "71",
+              "name": "sketch-finger-1-shade"
+            },
+            {
+              "shapeId": "72",
+              "name": "sketch-nail-1"
+            },
+            {
+              "shapeId": "73",
+              "name": "sketch-nail-2"
+            },
+            {
+              "shapeId": "74",
+              "name": "sketch-nail-3"
+            },
+            {
+              "shapeId": "75",
+              "name": "sketch-nail-4"
+            },
+            {
+              "shapeId": "76",
+              "name": "sketch-closed-cuff"
+            },
+            {
+              "shapeId": "77",
+              "name": "sketch-closed-wristband"
+            },
+            {
+              "shapeId": "78",
+              "name": "sketch-closed-rib"
+            },
+            {
+              "shapeId": "79",
+              "name": "sketch-closed-rib-2"
+            },
+            {
+              "shapeId": "80",
+              "name": "sketch-coat"
+            },
+            {
+              "shapeId": "81",
+              "name": "sketch-coat-light"
+            },
+            {
+              "shapeId": "82",
+              "name": "sketch-coat-seam"
+            },
+            {
+              "shapeId": "83",
+              "name": "sketch-coat-fold"
+            },
+            {
+              "shapeId": "84",
+              "name": "sketch-silver-glint"
+            },
+            {
+              "shapeId": "85",
+              "name": "sketch-poster-face"
+            },
+            {
+              "shapeId": "86",
+              "text": "南埠轮滑社　/　阿岑"
+            },
+            {
+              "shapeId": "87",
+              "text": "6 月 21 日　旧印厂轮滑夜"
+            },
+            {
+              "shapeId": "88",
+              "text": "松开银把手"
+            },
+            {
+              "shapeId": "89",
+              "text": "下周六，怎样让更多人"
+            },
+            {
+              "shapeId": "90",
+              "text": "不扶栏也能滑完一圈？"
+            },
+            {
+              "shapeId": "91",
+              "text": "阿岑《旧印厂现场手记》6 月 14 日"
+            },
+            {
+              "shapeId": "92",
+              "text": "报名组《6 月 21 日夜场预报名单》6 月 17 日"
+            }
+          ]
+        },
+        {
+          "index": 1,
+          "part": "ppt/slides/slide2.xml",
+          "partVersion": "2f64c84cb695830cbad15368a059d9c3c8335f5050b5196d6d464fda56ce5878",
+          "notes": "老许看了这两张成绩单，说：“这还用选吗？”两晚各来一百二十人，都先讲五分钟，再给二十分钟自己试。不扶栏、不拉人，沿白线滑完一圈，才算一位，每人只记一次。七号自由场，教练在原地示范，96 人完成。十四号跟滑场，多请了一名教练，在讲解时带大家滑一圈，69 人完成。照总数看，选自由场多了二十七人滑完，还能省五百四十块。",
+          "notesPart": "ppt/notesSlides/notesSlide2.xml",
+          "notesVersion": "b7310854f9c348e64ec16af0e248efa6f367697cf23c00d81773564bcd68036d",
+          "animations": [],
+          "shapes": [
+            {
+              "shapeId": "3",
+              "name": "sketch-rail"
+            },
+            {
+              "shapeId": "4",
+              "name": "sketch-wear"
+            },
+            {
+              "shapeId": "5",
+              "name": "sketch-reflection"
+            },
+            {
+              "shapeId": "6",
+              "name": "sketch-under"
+            },
+            {
+              "shapeId": "7",
+              "name": "sketch-under-steel"
+            },
+            {
+              "shapeId": "8",
+              "name": "sketch-end"
+            },
+            {
+              "shapeId": "9",
+              "name": "sketch-gleam"
+            },
+            {
+              "shapeId": "10",
+              "name": "sketch-table-top"
+            },
+            {
+              "shapeId": "11",
+              "name": "sketch-table-top2"
+            },
+            {
+              "shapeId": "12",
+              "name": "sketch-row-one"
+            },
+            {
+              "shapeId": "13",
+              "name": "sketch-row-two"
+            },
+            {
+              "shapeId": "14",
+              "name": "sketch-table-bottom"
+            },
+            {
+              "shapeId": "15",
+              "name": "sketch-source"
+            },
+            {
+              "shapeId": "16",
+              "kind": "unsupported",
+              "chart": {
+                "part": "ppt/charts/chart1.xml",
+                "partVersion": "a1c441704d7b1e94ecce172443e9dc192668c5e46d628d66c9c51afe70114b79",
+                "embeddedWorkbook": "ppt/embeddings/Microsoft_Excel_Worksheet1.xlsx",
+                "series": [
+                  {
+                    "index": 0,
+                    "name": "实际完成",
+                    "values": [
+                      {
+                        "index": 0,
+                        "value": 96
+                      },
+                      {
+                        "index": 1,
+                        "value": 69
+                      }
+                    ],
+                    "categories": [
+                      "6 月 7 日自由场",
+                      "6 月 14 日跟滑场"
+                    ]
+                  }
+                ]
+              }
+            },
+            {
+              "shapeId": "17",
+              "text": "两晚实录　/　每晚到场 120 人"
+            },
+            {
+              "shapeId": "18",
+              "text": "自由场少花 540 元，还多了 27 人滑完"
+            },
+            {
+              "shapeId": "19",
+              "text": "两晚各有多少人独立滑完一圈？"
+            },
+            {
+              "shapeId": "20",
+              "text": "20 分钟内，不扶栏、不拉人，沿白线滑完一圈。每人只记一次。"
+            },
+            {
+              "shapeId": "21",
+              "text": "轮场值班组《两晚签到与终点联单》6 月 7 日、14 日　｜　街区小额基金《夜场报价及拨款约定》6 月 17 日"
+            },
+            {
+              "shapeId": "22",
+              "text": "两晚对比"
+            },
+            {
+              "shapeId": "23",
+              "text": "自由场"
+            },
+            {
+              "shapeId": "24",
+              "text": "跟滑场"
+            },
+            {
+              "shapeId": "25",
+              "text": "完成 / 到场"
+            },
+            {
+              "shapeId": "26",
+              "text": "96 / 120"
+            },
+            {
+              "shapeId": "27",
+              "text": "69 / 120"
+            },
+            {
+              "shapeId": "28",
+              "text": "完成率"
+            },
+            {
+              "shapeId": "29",
+              "text": "80%"
+            },
+            {
+              "shapeId": "30",
+              "text": "57.5%"
+            },
+            {
+              "shapeId": "31",
+              "text": "整晚报价"
+            },
+            {
+              "shapeId": "32",
+              "text": "1,260 元"
+            },
+            {
+              "shapeId": "33",
+              "text": "1,800 元"
+            }
+          ]
+        },
+        {
+          "index": 2,
+          "part": "ppt/slides/slide3.xml",
+          "partVersion": "e3b3a5859b0cf1e9832f6baeb2a61e48410e8a350001beb14c5834e2d79f9b57",
+          "notes": "可下周来的这一百二十人，更像哪一晚？头一回穿轮滑鞋的就有八十人。自由场主要从老会员群招人，只有二十人初穿。跟滑场主要从街区体验群招人，一百人初穿。单看初穿组，三成对五成，跟滑场高出 20 个百分点。再看穿过的，九成对九成五，跟滑场也高出 5 个点。分开一看，两组都反过来了。大家自己挑日子，差距不能全算在教练头上。",
+          "notesPart": "ppt/notesSlides/notesSlide3.xml",
+          "notesVersion": "ddceff06d51e58c919d3bad3789d808aeb9a45379784c72d12c77297fe0bcd1e",
+          "animations": [],
+          "shapes": [
+            {
+              "shapeId": "3",
+              "name": "sketch-rail"
+            },
+            {
+              "shapeId": "4",
+              "name": "sketch-wear"
+            },
+            {
+              "shapeId": "5",
+              "name": "sketch-reflection"
+            },
+            {
+              "shapeId": "6",
+              "name": "sketch-under"
+            },
+            {
+              "shapeId": "7",
+              "name": "sketch-under-steel"
+            },
+            {
+              "shapeId": "8",
+              "name": "sketch-end"
+            },
+            {
+              "shapeId": "9",
+              "name": "sketch-gleam"
+            },
+            {
+              "shapeId": "10",
+              "name": "sketch-table-top"
+            },
+            {
+              "shapeId": "11",
+              "name": "sketch-table-top2"
+            },
+            {
+              "shapeId": "12",
+              "name": "sketch-row-one"
+            },
+            {
+              "shapeId": "13",
+              "name": "sketch-table-bottom"
+            },
+            {
+              "shapeId": "14",
+              "name": "sketch-source"
+            },
+            {
+              "shapeId": "15",
+              "kind": "unsupported",
+              "chart": {
+                "part": "ppt/charts/chart2.xml",
+                "partVersion": "ed375e442e2e741ccae61af8965256111de70deadf01886a1413fb64c93dd1d4",
+                "embeddedWorkbook": "ppt/embeddings/Microsoft_Excel_Worksheet2.xlsx",
+                "series": [
+                  {
+                    "index": 0,
+                    "name": "完成率之差（百分点）",
+                    "values": [
+                      {
+                        "index": 0,
+                        "value": 20
+                      },
+                      {
+                        "index": 1,
+                        "value": 5
+                      }
+                    ],
+                    "categories": [
+                      "初穿",
+                      "穿过"
+                    ]
+                  }
+                ]
+              }
+            },
+            {
+              "shapeId": "16",
+              "text": "下周名单　/　初穿指第一次穿轮滑鞋"
+            },
+            {
+              "shapeId": "17",
+              "text": "下周有 80 人初穿，自由场那晚只有 20 人"
+            },
+            {
+              "shapeId": "18",
+              "text": "跟滑场比自由场高多少？"
+            },
+            {
+              "shapeId": "19",
+              "text": "两组都是跟滑场完成率高。两晚招人渠道不同，大家又自选日期，不能断定因果。"
+            },
+            {
+              "shapeId": "20",
+              "text": "轮场值班组《两晚签到与终点联单》6 月 7 日、14 日　｜　报名组《6 月 21 日夜场预报名单》6 月 17 日截数"
+            },
+            {
+              "shapeId": "21",
+              "text": "完成 / 到场"
+            },
+            {
+              "shapeId": "22",
+              "text": "自由场"
+            },
+            {
+              "shapeId": "23",
+              "text": "跟滑场"
+            },
+            {
+              "shapeId": "24",
+              "text": "初穿"
+            },
+            {
+              "shapeId": "25",
+              "text": "6 / 20"
+            },
+            {
+              "shapeId": "26",
+              "text": "30%"
+            },
+            {
+              "shapeId": "27",
+              "text": "50 / 100"
+            },
+            {
+              "shapeId": "28",
+              "text": "50%"
+            },
+            {
+              "shapeId": "29",
+              "text": "穿过"
+            },
+            {
+              "shapeId": "30",
+              "text": "90 / 100"
+            },
+            {
+              "shapeId": "31",
+              "text": "90%"
+            },
+            {
+              "shapeId": "32",
+              "text": "19 / 20"
+            },
+            {
+              "shapeId": "33",
+              "text": "95%"
+            }
+          ]
+        },
+        {
+          "index": 3,
+          "part": "ppt/slides/slide4.xml",
+          "partVersion": "6739c73cae41fe900ac13f21490f41b6d76ade774480065f603b0b975911c988",
+          "notes": "整晚只能用一种办法，就拿同一份名单各算一遍。假定各组表现跟试办那晚一样。八十人初穿，选自由场预计二十四人滑完，选跟滑场四十人。另四十人穿过，预计分别是三十六和三十八人。合起来，自由场预计 60 人，跟滑场 78 人。多出的十八人里，十六人来自初穿组。这是两晚记录推出来的，现场还会有变化。",
+          "notesPart": "ppt/notesSlides/notesSlide4.xml",
+          "notesVersion": "e42f20c272e6984d131abb4f7d7991d3ed45845b25ff97dcb642e6336c19dff7",
+          "animations": [],
+          "shapes": [
+            {
+              "shapeId": "3",
+              "name": "sketch-rail"
+            },
+            {
+              "shapeId": "4",
+              "name": "sketch-wear"
+            },
+            {
+              "shapeId": "5",
+              "name": "sketch-reflection"
+            },
+            {
+              "shapeId": "6",
+              "name": "sketch-under"
+            },
+            {
+              "shapeId": "7",
+              "name": "sketch-under-steel"
+            },
+            {
+              "shapeId": "8",
+              "name": "sketch-end"
+            },
+            {
+              "shapeId": "9",
+              "name": "sketch-gleam"
+            },
+            {
+              "shapeId": "10",
+              "name": "sketch-table-top"
+            },
+            {
+              "shapeId": "11",
+              "name": "sketch-table-top2"
+            },
+            {
+              "shapeId": "12",
+              "name": "sketch-row-one"
+            },
+            {
+              "shapeId": "13",
+              "name": "sketch-row-two"
+            },
+            {
+              "shapeId": "14",
+              "name": "sketch-table-bottom"
+            },
+            {
+              "shapeId": "15",
+              "name": "sketch-source"
+            },
+            {
+              "shapeId": "16",
+              "kind": "unsupported",
+              "chart": {
+                "part": "ppt/charts/chart3.xml",
+                "partVersion": "8c7a70ca6fba602e0e2bd867d0eb43528e0c1bfe517de9f90369425ce01b06f1",
+                "embeddedWorkbook": "ppt/embeddings/Microsoft_Excel_Worksheet3.xlsx",
+                "series": [
+                  {
+                    "index": 0,
+                    "name": "预计完成",
+                    "values": [
+                      {
+                        "index": 0,
+                        "value": 60
+                      },
+                      {
+                        "index": 1,
+                        "value": 78
+                      }
+                    ],
+                    "categories": [
+                      "自由场",
+                      "跟滑场"
+                    ]
+                  }
+                ]
+              }
+            },
+            {
+              "shapeId": "17",
+              "text": "6 月 21 日试算　/　按预报名 120 人到齐"
+            },
+            {
+              "shapeId": "18",
+              "text": "换成下周的名单，跟滑场预计多 18 人滑完"
+            },
+            {
+              "shapeId": "19",
+              "text": "下周预计多少人独立滑完一圈？"
+            },
+            {
+              "shapeId": "20",
+              "text": "沿用试办完成率估算，多出的 18 人里，16 人来自初穿组，2 人来自穿过组。"
+            },
+            {
+              "shapeId": "21",
+              "text": "轮场值班组《两晚签到与终点联单》6 月 7 日、14 日　｜　报名组《6 月 21 日夜场预报名单》6 月 17 日截数"
+            },
+            {
+              "shapeId": "22",
+              "text": "预报名"
+            },
+            {
+              "shapeId": "23",
+              "text": "自由场"
+            },
+            {
+              "shapeId": "24",
+              "text": "跟滑场"
+            },
+            {
+              "shapeId": "25",
+              "text": "初穿 80 人"
+            },
+            {
+              "shapeId": "26",
+              "text": "80×30%＝24"
+            },
+            {
+              "shapeId": "27",
+              "text": "80×50%＝40"
+            },
+            {
+              "shapeId": "28",
+              "text": "穿过 40 人"
+            },
+            {
+              "shapeId": "29",
+              "text": "40×90%＝36"
+            },
+            {
+              "shapeId": "30",
+              "text": "40×95%＝38"
+            },
+            {
+              "shapeId": "31",
+              "text": "预计完成"
+            },
+            {
+              "shapeId": "32",
+              "text": "60 人"
+            },
+            {
+              "shapeId": "33",
+              "text": "78 人"
+            }
+          ]
+        },
+        {
+          "index": 4,
+          "part": "ppt/slides/slide5.xml",
+          "partVersion": "eef5b82890fa92c91b46f4b81d2aeeda7213ca3fbb054a3e3d25facaf884ee02",
+          "notes": "跟滑场多付五百四十块，预计多十八人滑完。每多一人花三十块，低于基金三十二块的上限。换人后怎么算？初穿组差二十个百分点，穿过组差五个点。每把一个穿过的名额换成初穿，跟滑场的预计优势就多零点一五人。算下来，界线在七十二点五人。七十二人初穿时，拿五百四十除以十六点八，约三十二块一毛四，超了。七十三人时，除以十六点九五，约三十一块八毛六，能过。这一步不能先把人数凑整。",
+          "notesPart": "ppt/notesSlides/notesSlide5.xml",
+          "notesVersion": "df6dc1315d5385b14ffccb26ad25915075fcc603785e941bfeda6723a3805758",
+          "animations": [],
+          "shapes": [
+            {
+              "shapeId": "3",
+              "name": "sketch-main-panel"
+            },
+            {
+              "shapeId": "4",
+              "name": "sketch-price-panel"
+            },
+            {
+              "shapeId": "5",
+              "name": "sketch-rail"
+            },
+            {
+              "shapeId": "6",
+              "name": "sketch-wear"
+            },
+            {
+              "shapeId": "7",
+              "name": "sketch-reflection"
+            },
+            {
+              "shapeId": "8",
+              "name": "sketch-under"
+            },
+            {
+              "shapeId": "9",
+              "name": "sketch-under-steel"
+            },
+            {
+              "shapeId": "10",
+              "name": "sketch-end"
+            },
+            {
+              "shapeId": "11",
+              "name": "sketch-gleam"
+            },
+            {
+              "shapeId": "12",
+              "name": "sketch-limit-rule"
+            },
+            {
+              "shapeId": "13",
+              "name": "sketch-entry-rule"
+            },
+            {
+              "shapeId": "14",
+              "name": "sketch-source-line"
+            },
+            {
+              "shapeId": "15",
+              "text": "按当前名单　/　80 人初穿"
+            },
+            {
+              "shapeId": "16",
+              "text": "预计每多一人滑完"
+            },
+            {
+              "shapeId": "17",
+              "text": "30"
+            },
+            {
+              "shapeId": "18",
+              "text": "元"
+            },
+            {
+              "shapeId": "19",
+              "text": "1,800 − 1,260 ＝ 540 元"
+            },
+            {
+              "shapeId": "20",
+              "text": "540 元 ÷ 18 人 ＝ 30 元 / 人"
+            },
+            {
+              "shapeId": "21",
+              "text": "低于每人 32 元的上限"
+            },
+            {
+              "shapeId": "22",
+              "text": "候补换人后"
+            },
+            {
+              "shapeId": "23",
+              "text": "初穿多少人，才选跟滑？"
+            },
+            {
+              "shapeId": "24",
+              "text": "初穿 x 人，穿过 120 − x 人。跟滑场预计多滑完"
+            },
+            {
+              "shapeId": "25",
+              "text": "20% × x ＋ 5% × (120 − x) ＝ 6 ＋ 0.15x 人"
+            },
+            {
+              "shapeId": "26",
+              "text": "540 ÷ (6 ＋ 0.15x) ≤ 32，解得 x ≥ 72.5"
+            },
+            {
+              "shapeId": "27",
+              "text": "初穿 72 人"
+            },
+            {
+              "shapeId": "28",
+              "text": "540 ÷ 16.8 ≈ 32.14 元"
+            },
+            {
+              "shapeId": "29",
+              "text": "选自由场"
+            },
+            {
+              "shapeId": "30",
+              "text": "初穿 73 人"
+            },
+            {
+              "shapeId": "31",
+              "text": "540 ÷ 16.95 ≈ 31.86 元"
+            },
+            {
+              "shapeId": "32",
+              "text": "选跟滑场"
+            },
+            {
+              "shapeId": "33",
+              "text": "按预计增加的人数原值判断。表中两笔近似金额保留两位小数。"
+            },
+            {
+              "shapeId": "34",
+              "text": "街区小额基金《夜场报价及拨款约定》6 月 17 日　｜　轮场值班组《两晚签到与终点联单》6 月 7 日、14 日"
+            }
+          ]
+        },
+        {
+          "index": 5,
+          "part": "ppt/slides/slide6.xml",
+          "partVersion": "5533c68e7b1bd5a9451e75a06c808498aec2af6281624a1c6eb7ff75ce8ad973",
+          "notes": "我提议，六月二十一日整晚办跟滑场，基金全额拨款一千八百元。候补补齐一百二十人以后，初穿满七十三人就照此执行。降到七十二人或更少，就改办整晚自由场，拨一千二百六十元。那天换鞋时，小满跟我说：“我头一趟是抓着那块亮的，后来我拿它当终点。”她没留下自己的成绩。我希望下周，能有更多人也把那块亮的当成终点。同意这个方案的，请举手。",
+          "notesPart": "ppt/notesSlides/notesSlide6.xml",
+          "notesVersion": "14bde84d2adf58c66b03d0b85d5ed00aa6a0b959cf170bce647c2fd81745bddc",
+          "animations": [],
+          "shapes": [
+            {
+              "shapeId": "3",
+              "name": "sketch-night"
+            },
+            {
+              "shapeId": "4",
+              "name": "sketch-wall"
+            },
+            {
+              "shapeId": "5",
+              "name": "sketch-roof"
+            },
+            {
+              "shapeId": "6",
+              "name": "sketch-floor"
+            },
+            {
+              "shapeId": "7",
+              "name": "sketch-wall-shadow"
+            },
+            {
+              "shapeId": "8",
+              "name": "sketch-floor-shade"
+            },
+            {
+              "shapeId": "9",
+              "name": "sketch-floor-light"
+            },
+            {
+              "shapeId": "10",
+              "name": "sketch-floor-line"
+            },
+            {
+              "shapeId": "11",
+              "name": "sketch-far-stripe"
+            },
+            {
+              "shapeId": "12",
+              "name": "sketch-beam"
+            },
+            {
+              "shapeId": "13",
+              "name": "sketch-window-frame"
+            },
+            {
+              "shapeId": "14",
+              "name": "sketch-window-0"
+            },
+            {
+              "shapeId": "15",
+              "name": "sketch-pane-light-0"
+            },
+            {
+              "shapeId": "16",
+              "name": "sketch-window-1"
+            },
+            {
+              "shapeId": "17",
+              "name": "sketch-pane-light-1"
+            },
+            {
+              "shapeId": "18",
+              "name": "sketch-window-2"
+            },
+            {
+              "shapeId": "19",
+              "name": "sketch-pane-light-2"
+            },
+            {
+              "shapeId": "20",
+              "name": "sketch-window-3"
+            },
+            {
+              "shapeId": "21",
+              "name": "sketch-pane-light-3"
+            },
+            {
+              "shapeId": "22",
+              "name": "sketch-window-4"
+            },
+            {
+              "shapeId": "23",
+              "name": "sketch-pane-light-4"
+            },
+            {
+              "shapeId": "24",
+              "name": "sketch-shops"
+            },
+            {
+              "shapeId": "25",
+              "name": "sketch-window-cross"
+            },
+            {
+              "shapeId": "26",
+              "name": "sketch-window-upright"
+            },
+            {
+              "shapeId": "27",
+              "name": "sketch-window-upright2"
+            },
+            {
+              "shapeId": "28",
+              "name": "sketch-window-upright3"
+            },
+            {
+              "shapeId": "29",
+              "name": "sketch-garage-light-hanger"
+            },
+            {
+              "shapeId": "30",
+              "name": "sketch-red-lamp"
+            },
+            {
+              "shapeId": "31",
+              "name": "sketch-red-lamp-centre"
+            },
+            {
+              "shapeId": "32",
+              "name": "sketch-light-reflection"
+            },
+            {
+              "shapeId": "33",
+              "name": "sketch-pillar"
+            },
+            {
+              "shapeId": "34",
+              "name": "sketch-heavy-beam"
+            },
+            {
+              "shapeId": "35",
+              "name": "sketch-pillar-reflection"
+            },
+            {
+              "shapeId": "36",
+              "name": "sketch-red-floor"
+            },
+            {
+              "shapeId": "37",
+              "name": "sketch-post-shadow"
+            },
+            {
+              "shapeId": "38",
+              "name": "sketch-post"
+            },
+            {
+              "shapeId": "39",
+              "name": "sketch-post-lit"
+            },
+            {
+              "shapeId": "40",
+              "name": "sketch-foot"
+            },
+            {
+              "shapeId": "41",
+              "name": "sketch-foot-light"
+            },
+            {
+              "shapeId": "42",
+              "name": "sketch-boltL"
+            },
+            {
+              "shapeId": "43",
+              "name": "sketch-boltR"
+            },
+            {
+              "shapeId": "44",
+              "name": "sketch-far-post"
+            },
+            {
+              "shapeId": "45",
+              "name": "sketch-far-post-light"
+            },
+            {
+              "shapeId": "46",
+              "name": "sketch-far-foot"
+            },
+            {
+              "shapeId": "47",
+              "name": "sketch-rail-shadow"
+            },
+            {
+              "shapeId": "48",
+              "name": "sketch-orange-steel"
+            },
+            {
+              "shapeId": "49",
+              "name": "sketch-steel-underside"
+            },
+            {
+              "shapeId": "50",
+              "name": "sketch-edge-reflection"
+            },
+            {
+              "shapeId": "51",
+              "name": "sketch-bare-metal"
+            },
+            {
+              "shapeId": "52",
+              "name": "sketch-metal-shadow"
+            },
+            {
+              "shapeId": "53",
+              "name": "sketch-metal-edge"
+            },
+            {
+              "shapeId": "54",
+              "name": "sketch-bright-reflection"
+            },
+            {
+              "shapeId": "55",
+              "name": "sketch-metal-shine"
+            },
+            {
+              "shapeId": "56",
+              "name": "sketch-metal-shine-fine"
+            },
+            {
+              "shapeId": "57",
+              "name": "sketch-metal-shine-top"
+            },
+            {
+              "shapeId": "58",
+              "name": "sketch-nick"
+            },
+            {
+              "shapeId": "59",
+              "name": "sketch-nick2"
+            },
+            {
+              "shapeId": "60",
+              "name": "sketch-open-palm-contour"
+            },
+            {
+              "shapeId": "61",
+              "name": "sketch-open-hand"
+            },
+            {
+              "shapeId": "62",
+              "name": "sketch-open-shadow"
+            },
+            {
+              "shapeId": "63",
+              "name": "sketch-open-highlight"
+            },
+            {
+              "shapeId": "64",
+              "name": "sketch-index-highlight"
+            },
+            {
+              "shapeId": "65",
+              "name": "sketch-finger-crease"
+            },
+            {
+              "shapeId": "66",
+              "name": "sketch-finger-crease2"
+            },
+            {
+              "shapeId": "67",
+              "name": "sketch-glove-tight"
+            },
+            {
+              "shapeId": "68",
+              "name": "sketch-wrist-band"
+            },
+            {
+              "shapeId": "69",
+              "name": "sketch-band-line"
+            },
+            {
+              "shapeId": "70",
+              "name": "sketch-jacket"
+            },
+            {
+              "shapeId": "71",
+              "name": "sketch-jacket-light"
+            },
+            {
+              "shapeId": "72",
+              "name": "sketch-jacket-seam"
+            },
+            {
+              "shapeId": "73",
+              "name": "sketch-jacket-fold"
+            },
+            {
+              "shapeId": "74",
+              "name": "sketch-glint-large"
+            },
+            {
+              "shapeId": "75",
+              "name": "sketch-glint-small"
+            },
+            {
+              "shapeId": "76",
+              "name": "sketch-glint-low"
+            },
+            {
+              "shapeId": "77",
+              "name": "sketch-poster-face"
+            },
+            {
+              "shapeId": "78",
+              "text": "6 月 21 日　/　提请表决"
+            },
+            {
+              "shapeId": "79",
+              "text": "整晚跟滑"
+            },
+            {
+              "shapeId": "80",
+              "text": "拨款 1,800 元"
+            },
+            {
+              "shapeId": "81",
+              "text": "初穿满 73 人，按此执行。"
+            },
+            {
+              "shapeId": "82",
+              "text": "72 人及以下改自由场，拨 1,260 元。"
+            },
+            {
+              "shapeId": "83",
+              "text": "“我头一趟是抓着那块亮的，"
+            },
+            {
+              "shapeId": "84",
+              "text": "后来我拿它当终点。”"
+            },
+            {
+              "shapeId": "85",
+              "text": "小满，录自《旧印厂现场手记》6 月 14 日"
+            },
+            {
+              "shapeId": "86",
+              "text": "拨款据《夜场报价及拨款约定》6 月 17 日"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "modelDelivery": {
+    "complete": false,
+    "tool": "office.create",
+    "notice": "Office 紧凑回执，省略部分样式、布局和重复信息。完整结果保留在原工具。"
+  }
+}

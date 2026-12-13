@@ -1,0 +1,504 @@
+{
+  "file": "D:\\果铃工作台\\output\\q17\\runs\\loam\\first.glx",
+  "root": "D:\\果铃工作台",
+  "targetName": "标题",
+  "viewport": {
+    "width": 1280,
+    "height": 720
+  },
+  "pages": [
+    {
+      "name": "page.png",
+      "location": "b97d5b28-ab3e-4bd2-88ef-2bba9e758d6e",
+      "objects": [
+        {
+          "id": "instance_hVoXH7jftKerd6pp3cGsO",
+          "x": 0,
+          "y": 0,
+          "width": 1280,
+          "height": 720,
+          "text": "",
+          "opacity": "1",
+          "color": "rgb(0, 0, 0)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        {
+          "id": "instance_1i2NUKsvmqoPreKjB00mT",
+          "x": 266,
+          "y": 206,
+          "width": 748,
+          "height": 218,
+          "text": "",
+          "opacity": "1",
+          "color": "rgb(0, 0, 0)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        {
+          "id": "instance_kJMrkochVW6-_Dwzs5Ckf",
+          "x": 262,
+          "y": 202,
+          "width": 756,
+          "height": 226,
+          "text": "",
+          "opacity": "1",
+          "color": "rgb(0, 0, 0)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        {
+          "id": "title",
+          "x": 290,
+          "y": 230,
+          "width": 700,
+          "height": 170,
+          "text": "灯熄以后",
+          "opacity": "1",
+          "color": "rgb(18, 54, 66)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        {
+          "id": "instance_yKiNBfR0ObW-cV7Nf1ynw",
+          "x": 272,
+          "y": 212,
+          "width": 736,
+          "height": 206,
+          "text": "",
+          "opacity": "1",
+          "color": "rgb(0, 0, 0)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        {
+          "id": "instance_419Wt5ORmiFpUGX_YGNnN",
+          "x": 290,
+          "y": 194,
+          "width": 700,
+          "height": 24,
+          "text": "点标题，开始观察  ·  CLICK TO REVEAL",
+          "opacity": "1",
+          "color": "rgb(0, 0, 0)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        {
+          "id": "stamp",
+          "x": 992,
+          "y": 636,
+          "width": 240,
+          "height": 52,
+          "text": "城市自然馆  /  03",
+          "opacity": "1",
+          "color": "rgb(0, 0, 0)",
+          "background": "rgba(0, 0, 0, 0)"
+        }
+      ],
+      "collisions": []
+    }
+  ],
+  "errors": [],
+  "warnings": [],
+  "external": [],
+  "title": "自然馆",
+  "revision": 4,
+  "instances": [
+    {
+      "id": "b97d5b28-ab3e-4bd2-88ef-2bba9e758d6e",
+      "name": "第 1 页",
+      "definitionId": "guoling.container.slide",
+      "kind": "builtin"
+    },
+    {
+      "id": "title",
+      "name": "标题",
+      "frame": {
+        "width": 700,
+        "height": 170,
+        "transform": [
+          1,
+          0,
+          0,
+          1,
+          290,
+          230
+        ]
+      },
+      "definitionId": "guoling.text",
+      "kind": "builtin"
+    },
+    {
+      "id": "stamp",
+      "name": "馆签",
+      "frame": {
+        "width": 240,
+        "height": 52,
+        "transform": [
+          1,
+          0,
+          0,
+          1,
+          992,
+          636
+        ]
+      },
+      "definitionId": "guoling.text",
+      "kind": "builtin"
+    },
+    {
+      "id": "instance_1i2NUKsvmqoPreKjB00mT",
+      "name": "标题衬底",
+      "frame": {
+        "width": 748,
+        "height": 218,
+        "transform": [
+          1,
+          0,
+          0,
+          1,
+          266,
+          206
+        ]
+      },
+      "frameLink": {
+        "anchorId": "title",
+        "relation": "behind",
+        "padding": 24
+      },
+      "definitionId": "guoling.shape",
+      "kind": "builtin"
+    },
+    {
+      "id": "instance_419Wt5ORmiFpUGX_YGNnN",
+      "name": "点击提示",
+      "frame": {
+        "width": 700,
+        "height": 24,
+        "transform": [
+          1,
+          0,
+          0,
+          1,
+          290,
+          194
+        ]
+      },
+      "frameLink": {
+        "anchorId": "title",
+        "relation": "above",
+        "gap": 12
+      },
+      "definitionId": "guoling.text",
+      "kind": "builtin"
+    },
+    {
+      "id": "instance_pAtdo4QA5DzYat53iZ2Oy",
+      "name": "观察任务",
+      "frame": {
+        "width": 590,
+        "height": 52,
+        "transform": [
+          1,
+          0,
+          0,
+          1,
+          345,
+          454
+        ]
+      },
+      "definitionId": "guoling.text",
+      "kind": "builtin"
+    },
+    {
+      "id": "instance_hVoXH7jftKerd6pp3cGsO",
+      "name": "整页背景",
+      "frame": {
+        "width": 1280,
+        "height": 720,
+        "transform": [
+          1,
+          0,
+          0,
+          1,
+          0,
+          0
+        ]
+      },
+      "definitionId": "guoling.web",
+      "kind": "builtin"
+    },
+    {
+      "id": "instance_yKiNBfR0ObW-cV7Nf1ynw",
+      "name": "前景装饰",
+      "frame": {
+        "width": 736,
+        "height": 206,
+        "transform": [
+          1,
+          0,
+          0,
+          1,
+          272,
+          212
+        ]
+      },
+      "frameLink": {
+        "anchorId": "title",
+        "relation": "front",
+        "padding": 18
+      },
+      "definitionId": "guoling.web",
+      "kind": "builtin"
+    },
+    {
+      "id": "f231c730-a958-4720-8bc2-bc7aad899c4d",
+      "name": "互动与动画",
+      "definitionId": "guoling.interactions",
+      "kind": "builtin"
+    },
+    {
+      "id": "instance_kJMrkochVW6-_Dwzs5Ckf",
+      "name": "背景装饰",
+      "frame": {
+        "width": 756,
+        "height": 226,
+        "transform": [
+          1,
+          0,
+          0,
+          1,
+          262,
+          202
+        ]
+      },
+      "frameLink": {
+        "anchorId": "title",
+        "relation": "behind",
+        "padding": 28
+      },
+      "definitionId": "guoling.web",
+      "kind": "builtin"
+    }
+  ],
+  "bundle": "D:\\果铃工作台\\output\\q17\\runs\\loam\\first\\compiled-player.iife.js",
+  "html": {
+    "bytes": 1842295,
+    "diagnostics": [],
+    "offlinePrepared": true
+  },
+  "softwareRendering": false,
+  "browser": "159.0.8154.58",
+  "pptx": {
+    "status": "partial",
+    "slideCount": 1,
+    "diagnostics": [
+      {
+        "severity": "warning",
+        "code": "format-difference",
+        "surfaceId": "b97d5b28-ab3e-4bd2-88ef-2bba9e758d6e",
+        "instanceId": "instance_hVoXH7jftKerd6pp3cGsO",
+        "message": "PPTX 未表达这些外框 CSS：pointerEvents；专业数据与作者样式仍保存在工程中。"
+      },
+      {
+        "severity": "warning",
+        "code": "runtime-static-capture",
+        "surfaceId": "b97d5b28-ab3e-4bd2-88ef-2bba9e758d6e",
+        "instanceId": "instance_hVoXH7jftKerd6pp3cGsO",
+        "message": "已使用宿主提供的实际运行图面；PPTX 中为静态图片，源码和专业数据保留在工程中。"
+      },
+      {
+        "severity": "warning",
+        "code": "format-difference",
+        "surfaceId": "b97d5b28-ab3e-4bd2-88ef-2bba9e758d6e",
+        "instanceId": "instance_kJMrkochVW6-_Dwzs5Ckf",
+        "message": "PPTX 未表达这些外框 CSS：pointerEvents；专业数据与作者样式仍保存在工程中。"
+      },
+      {
+        "severity": "warning",
+        "code": "runtime-static-capture",
+        "surfaceId": "b97d5b28-ab3e-4bd2-88ef-2bba9e758d6e",
+        "instanceId": "instance_kJMrkochVW6-_Dwzs5Ckf",
+        "message": "已使用宿主提供的实际运行图面；PPTX 中为静态图片，源码和专业数据保留在工程中。"
+      },
+      {
+        "severity": "warning",
+        "code": "format-difference",
+        "surfaceId": "b97d5b28-ab3e-4bd2-88ef-2bba9e758d6e",
+        "instanceId": "title",
+        "message": "PPTX 未表达这些外框 CSS：fontFamily、textShadow、color、fontWeight、letterSpacing；专业数据与作者样式仍保存在工程中。"
+      },
+      {
+        "severity": "warning",
+        "code": "format-difference",
+        "surfaceId": "b97d5b28-ab3e-4bd2-88ef-2bba9e758d6e",
+        "instanceId": "instance_yKiNBfR0ObW-cV7Nf1ynw",
+        "message": "PPTX 未表达这些外框 CSS：pointerEvents；专业数据与作者样式仍保存在工程中。"
+      },
+      {
+        "severity": "warning",
+        "code": "runtime-static-capture",
+        "surfaceId": "b97d5b28-ab3e-4bd2-88ef-2bba9e758d6e",
+        "instanceId": "instance_yKiNBfR0ObW-cV7Nf1ynw",
+        "message": "已使用宿主提供的实际运行图面；PPTX 中为静态图片，源码和专业数据保留在工程中。"
+      },
+      {
+        "severity": "warning",
+        "code": "format-difference",
+        "surfaceId": "b97d5b28-ab3e-4bd2-88ef-2bba9e758d6e",
+        "instanceId": "instance_pAtdo4QA5DzYat53iZ2Oy",
+        "message": "PPTX 未表达这些外框 CSS：color、fontWeight、fontSize、letterSpacing、background、padding、border、boxShadow；专业数据与作者样式仍保存在工程中。"
+      },
+      {
+        "severity": "warning",
+        "code": "format-difference",
+        "surfaceId": "b97d5b28-ab3e-4bd2-88ef-2bba9e758d6e",
+        "instanceId": "stamp",
+        "message": "PPTX 未表达这些外框 CSS：border、padding；专业数据与作者样式仍保存在工程中。"
+      },
+      {
+        "severity": "warning",
+        "code": "behavior-omitted",
+        "surfaceId": "b97d5b28-ab3e-4bd2-88ef-2bba9e758d6e",
+        "instanceId": "f231c730-a958-4720-8bc2-bc7aad899c4d",
+        "message": "仅独立的对象点击跳转可映射为 PPTX 页内链接，其他行为和源码保留在工程中。"
+      }
+    ],
+    "slides": [
+      {
+        "page": 1,
+        "nativeText": [
+          "灯熄以后",
+          "点标题，开始观察  ·  CLICK TO REVEAL",
+          "先关掉手电，再看白布上停了几只蛾。",
+          "城市自然馆  /  03"
+        ],
+        "nativeShapesWithoutText": 1,
+        "pictures": 3,
+        "links": 0
+      }
+    ]
+  },
+  "click": {
+    "id": "title",
+    "name": "标题",
+    "box": {
+      "x": 290,
+      "y": 230,
+      "width": 700,
+      "height": 170
+    },
+    "point": {
+      "x": 640,
+      "y": 315
+    },
+    "hit": {
+      "tag": "SPAN",
+      "id": "title"
+    },
+    "event": {
+      "trusted": true,
+      "x": 640,
+      "y": 315,
+      "path": [
+        "title"
+      ]
+    },
+    "appeared": [
+      "instance_pAtdo4QA5DzYat53iZ2Oy"
+    ],
+    "disappeared": [],
+    "changedPixels": 46264
+  },
+  "after": {
+    "name": "after.png",
+    "location": "b97d5b28-ab3e-4bd2-88ef-2bba9e758d6e",
+    "objects": [
+      {
+        "id": "instance_hVoXH7jftKerd6pp3cGsO",
+        "x": 0,
+        "y": 0,
+        "width": 1280,
+        "height": 720,
+        "text": "",
+        "opacity": "1",
+        "color": "rgb(0, 0, 0)",
+        "background": "rgba(0, 0, 0, 0)"
+      },
+      {
+        "id": "instance_1i2NUKsvmqoPreKjB00mT",
+        "x": 266,
+        "y": 206,
+        "width": 748,
+        "height": 218,
+        "text": "",
+        "opacity": "1",
+        "color": "rgb(0, 0, 0)",
+        "background": "rgba(0, 0, 0, 0)"
+      },
+      {
+        "id": "instance_kJMrkochVW6-_Dwzs5Ckf",
+        "x": 262,
+        "y": 202,
+        "width": 756,
+        "height": 226,
+        "text": "",
+        "opacity": "1",
+        "color": "rgb(0, 0, 0)",
+        "background": "rgba(0, 0, 0, 0)"
+      },
+      {
+        "id": "title",
+        "x": 290,
+        "y": 230,
+        "width": 700,
+        "height": 170,
+        "text": "灯熄以后",
+        "opacity": "1",
+        "color": "rgb(18, 54, 66)",
+        "background": "rgba(0, 0, 0, 0)"
+      },
+      {
+        "id": "instance_yKiNBfR0ObW-cV7Nf1ynw",
+        "x": 272,
+        "y": 212,
+        "width": 736,
+        "height": 206,
+        "text": "",
+        "opacity": "1",
+        "color": "rgb(0, 0, 0)",
+        "background": "rgba(0, 0, 0, 0)"
+      },
+      {
+        "id": "instance_419Wt5ORmiFpUGX_YGNnN",
+        "x": 290,
+        "y": 194,
+        "width": 700,
+        "height": 24,
+        "text": "点标题，开始观察  ·  CLICK TO REVEAL",
+        "opacity": "1",
+        "color": "rgb(0, 0, 0)",
+        "background": "rgba(0, 0, 0, 0)"
+      },
+      {
+        "id": "instance_pAtdo4QA5DzYat53iZ2Oy",
+        "x": 345,
+        "y": 454,
+        "width": 590,
+        "height": 52,
+        "text": "先关掉手电，再看白布上停了几只蛾。",
+        "opacity": "1",
+        "color": "rgb(22, 59, 69)",
+        "background": "rgba(246, 242, 224, 0.9)"
+      },
+      {
+        "id": "stamp",
+        "x": 992,
+        "y": 636,
+        "width": 240,
+        "height": 52,
+        "text": "城市自然馆  /  03",
+        "opacity": "1",
+        "color": "rgb(0, 0, 0)",
+        "background": "rgba(0, 0, 0, 0)"
+      }
+    ],
+    "collisions": []
+  },
+  "ok": true,
+  "ms": 8730
+}

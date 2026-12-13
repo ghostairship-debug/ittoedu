@@ -3,7 +3,7 @@ import { strToU8 } from 'fflate'
 import { children, descendants, NS, OfficePackage, textOf } from './officePackage'
 import type { OfficeCalculation, OfficeCellValue, OfficeContentInspection, OfficeDiagnostic, OfficeRequest } from '../../../shared/workbench/officeFiles'
 import type { XlsxPrimitiveEdit } from '../../../shared/workbench/xlsxProductivity'
-import { calculateXlsxHeadless, type XlsxCalculationSheet } from './xlsxHeadlessCalculation'
+import { calculateXlsxHeadless, mapXlsxFunctionNames, xlsxFutureFunctionName, type XlsxCalculationSheet } from './xlsxHeadlessCalculation'
 import { editXlsxObject } from './xlsxObjectCompiler'
 import { shiftA1Range, shiftAxisInterval, shiftFormulaReferences, type XlsxAxisChange } from './xlsxFormulaReferences'
 import { editXlsxRules, inspectXlsxRules } from './xlsxRuleEngine'
@@ -11,26 +11,106 @@ import { xlsxConditionalStyle, xlsxRuleContains, xlsxValidationFeedback } from '
 import { transferXlsxRange } from './xlsxRangeTransfer'
 import { inspectXlsxCharts } from './xlsxChartInspection'
 import { addXlsxChart } from './xlsxChartWriter'
+import { composeXlsxSheet, sizeXlsxSheet } from './xlsxComposition'
+import type { XlsxCreationSheet } from '../../../shared/workbench/xlsxCreation'
+import { translateFormula } from '../../../shared/workbench/xlsxRelativeReferences'
+import { xlsxFormulaReader } from './xlsxFormulaReader'
+import { isXlsxTime, isXlsxTimeFormat, xlsxTimeFormat, xlsxTimeSerial } from '../../../shared/workbench/xlsxTime'
 
-export async function createXlsx(request: OfficeRequest<'xlsx', 'create'>): Promise<Uint8Array> {
+// Expand the service's parsed copy once. Both layout passes then see the same
+// ordinary, individually editable formulas, including rows omitted by the caller.
+function fillDown(input: XlsxCreationSheet, diagnostics: OfficeDiagnostic[]) {
+  function skipped(ref: string, message: string) {
+    diagnostics.push({ code: 'xlsx-fill-skipped', location: `${input.name}!${ref}`, message })
+  }
+  for (const range of input.fillDown ?? []) {
+    let area
+    try {
+      if (range.split(':').length !== 2) throw new Error('请用 D6:F10 这样的区域指定首行公式和末行。')
+      area = checkedRange(range)
+    } catch (error) {
+      skipped(range, `未向下填充：${error instanceof Error ? error.message : String(error)}`)
+      continue
+    }
+    const { first, last } = area
+    for (let column = first.column; column <= last.column; column++) {
+      const label = columnLabel(column)
+      const source = input.rows[first.row - 1]?.[column - 1]
+      if (!isFormula(source) || !normalizeFormula(source.formula)) {
+        skipped(label + first.row, `未填充 ${range} 的 ${label} 列，首格需要 {formula:"…"}。`)
+        continue
+      }
+      for (let row = first.row + 1; row <= last.row; row++) {
+        let formula
+        try { formula = translateFormula(source.formula, row - first.row, 0) }
+        catch (error) {
+          skipped(label + first.row, `未填充 ${label}${row}:${label}${last.row}：${error instanceof Error ? error.message : String(error)}`)
+          break
+        }
+        const line = input.rows[row - 1] ??= []
+        // ExcelJS treats a missing index zero as a one-based array.
+        if (!line.length && column > 1) line.push(null)
+        const current = line[column - 1]
+        if (current == null) line[column - 1] = { formula }
+        else if (!isFormula(current) || current.formula !== formula)
+          skipped(label + row, '已保留原有内容，未向下填充该格。')
+      }
+    }
+  }
+}
+
+export async function createXlsx(request: OfficeRequest<'xlsx', 'create'>, diagnostics: OfficeDiagnostic[] = []): Promise<Uint8Array> {
   const { default: ExcelJS } = await import('exceljs')
   const workbook = new ExcelJS.Workbook()
   workbook.creator = '果铃'
   for (const input of request.sheets) {
+    if (input.fillDown?.length) fillDown(input, diagnostics)
     const sheet = workbook.addWorksheet(input.name)
-    for (const inputRow of input.rows) sheet.addRow(inputRow.map(value => isFormula(value) ? { formula: normalizeFormula(value.formula) } : value))
-    input.columnWidths?.forEach((width, index) => { sheet.getColumn(index + 1).width = width })
-    if (input.header && input.rows.length) {
-      sheet.getRow(1).font = { bold: true, color: { argb: 'FFFFFFFF' } }
-      sheet.getRow(1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF2F5EA8' } }
-      sheet.views = [{ state: 'frozen', ySplit: 1 }]
-    }
+    for (const inputRow of input.rows) sheet.addRow(inputRow.map(value => isFormula(value)
+      ? { formula: normalizeFormula(value.formula) } : isXlsxTime(value) ? xlsxTimeSerial(value.time) : value))
+    composeXlsxSheet(sheet, input, creationLayout)
   }
   return new Uint8Array(await workbook.xlsx.writeBuffer())
 }
 
-function isFormula(value: OfficeCellValue): value is { formula: string } { return typeof value === 'object' && value !== null }
-function normalizeFormula(value: string) { return value.trim().replace(/^=/, '') }
+function isFormula(value: OfficeCellValue): value is { formula: string } { return typeof value === 'object' && value !== null && 'formula' in value }
+// [MS-XLSX] §2.2.3. Excel needs the on-disk spelling even when it already
+// knows the function. A dot alone is no indicator (e.g. WORKDAY.INTL).
+const futureFunctions = new Set(`
+  ACOT ACOTH AGGREGATE ARABIC BASE BETA.DIST BETA.INV BINOM.DIST BINOM.DIST.RANGE BINOM.INV
+  BITAND BITLSHIFT BITOR BITRSHIFT BITXOR BYCOL BYROW CEILING.MATH CEILING.PRECISE
+  CHISQ.DIST CHISQ.DIST.RT CHISQ.INV CHISQ.INV.RT CHISQ.TEST CHOOSECOLS CHOOSEROWS COMBINA
+  CONCAT CONFIDENCE.NORM CONFIDENCE.T COT COTH COVARIANCE.P COVARIANCE.S CSC CSCH DAYS DECIMAL
+  DROP ERF.PRECISE ERFC.PRECISE EXPAND EXPON.DIST F.DIST F.DIST.RT F.INV F.INV.RT F.TEST
+  FIELDVALUE FILTERXML FLOOR.MATH FLOOR.PRECISE FORECAST.ETS FORECAST.ETS.CONFINT
+  FORECAST.ETS.SEASONALITY FORECAST.ETS.STAT FORECAST.LINEAR FORMULATEXT GAMMA GAMMA.DIST
+  GAMMA.INV GAMMALN.PRECISE GAUSS HSTACK HYPGEOM.DIST IFNA IFS IMAGE IMCOSH IMCOT IMCSC
+  IMCSCH IMSEC IMSECH IMSINH IMTAN ISFORMULA ISOMITTED ISOWEEKNUM LAMBDA LET LOGNORM.DIST
+  LOGNORM.INV MAKEARRAY MAP MAXIFS MINIFS MODE.MULT MODE.SNGL MUNIT NEGBINOM.DIST NORM.DIST
+  NORM.INV NORM.S.DIST NORM.S.INV NUMBERVALUE PDURATION PERCENTILE.EXC PERCENTILE.INC
+  PERCENTRANK.EXC PERCENTRANK.INC PERMUTATIONA PHI POISSON.DIST PQSOURCE PYTHON_STR PYTHON_TYPE
+  PYTHON_TYPENAME QUARTILE.EXC QUARTILE.INC QUERYSTRING RANDARRAY RANK.AVG RANK.EQ REDUCE RRI
+  SCAN SEC SECH SEQUENCE SHEET SHEETS SKEW.P SORTBY STDEV.P STDEV.S SWITCH T.DIST T.DIST.2T
+  T.DIST.RT T.INV T.INV.2T T.TEST TAKE TEXTAFTER TEXTBEFORE TEXTJOIN TEXTSPLIT TOCOL TOROW
+  UNICHAR UNICODE UNIQUE VAR.P VAR.S VSTACK WEBSERVICE WEIBULL.DIST WRAPCOLS WRAPROWS XLOOKUP
+  XMATCH XOR Z.TEST
+`.trim().split(/\s+/))
+const worksheetFunctions = new Set(['FILTER', 'PY', 'SORT'])
+function storedFunction(name: string) {
+  const upper = (xlsxFutureFunctionName(name) ?? name).toUpperCase()
+  if (futureFunctions.has(upper)) return '_xlfn.' + upper
+  if (worksheetFunctions.has(upper)) return '_xlfn._xlws.' + upper
+}
+function normalizeFormula(value: string) {
+  return mapXlsxFunctionNames(value.trim().replace(/^=/, ''), storedFunction)
+}
+function editableFormula(value: string) {
+  // Only hide prefixes we can re-create when the user writes the formula back.
+  return mapXlsxFunctionNames(value, name => {
+    const plain = xlsxFutureFunctionName(name)
+    return plain && storedFunction(plain)?.toUpperCase() === name.toUpperCase() ? plain : undefined
+  })
+}
 export function address(value: string): { name: string; row: number; column: number } {
   const name = value.toUpperCase()
   const match = /^([A-Z]{1,3})([1-9]\d*)$/.exec(name)
@@ -288,6 +368,7 @@ function checkedRange(value: string) {
   if ((range.last.row - range.first.row + 1) * (range.last.column - range.first.column + 1) > 20000) throw new Error('单次范围操作最多支持 20,000 个单元格，请缩小选择范围。')
   return range
 }
+const creationLayout = { parse: checkedRange, display: basicNumberDisplay }
 function assertSheetOperation(sheet: Sheet, permission: string) {
   const protection = children(sheet.xml.documentElement, NS.sheet, 'sheetProtection')[0]
   if (protection && ['1', 'true', 'on'].includes(protection.getAttribute('sheet') ?? '') && !['0', 'false', 'off'].includes(protection.getAttribute(permission) ?? '')) throw new Error('工作表受保护，当前不能执行该操作。')
@@ -522,8 +603,9 @@ function changeSheetAxis(pkg: OfficePackage, sheet: Sheet, change: XlsxAxisChang
 
 /** Compile a run of ordinary cell writes against the current sheet. A run may
  * add regular formulas, but cannot create/delete merged or shared ranges. */
-function editCells(sheet: Sheet, edits: readonly Extract<XlsxEdit, { cell: string }>[]) {
+function editCells(pkg: OfficePackage, sheet: Sheet, edits: readonly Extract<XlsxEdit, { cell: string }>[]) {
   const writer = xlsxCellWriter(sheet)
+  const timeStyles = new Map<string, string>()
   const groups = descendants(sheet.xml, NS.sheet, 'f').flatMap(node => {
     const ref = node.getAttribute('ref')
     return ref ? [cellRange(ref.replaceAll('$', ''))] : []
@@ -542,7 +624,22 @@ function editCells(sheet: Sheet, edits: readonly Extract<XlsxEdit, { cell: strin
     if (formulas.length && isFormula(edit.value) && formulas[0].textContent === normalizeFormula(edit.value.formula)) continue
     clearCellValue(cell, true)
     if (isFormula(edit.value)) cell.appendChild(element(sheet.xml, 'f', normalizeFormula(edit.value.formula)))
-    else writeScalar(cell, edit.value)
+    else if (isXlsxTime(edit.value)) {
+      writeScalar(cell, xlsxTimeSerial(edit.value.time))
+      // Preserve explicit formats. Give general cells a clock format, reusing
+      // the existing style compiler so fills, borders and fonts remain intact.
+      const style = cell.getAttribute('s') || '0'
+      if (!timeStyles.has(style)) {
+        const part = xlsxStylePart(pkg)
+        const formats = part && children(pkg.xml(part).documentElement, NS.sheet, 'cellXfs')[0]
+        const current = formats && children(formats, NS.sheet, 'xf')[Number(style)]
+        if (current && !Number(current.getAttribute('numFmtId')))
+          applyRangeStyle(pkg, sheet, { type: 'rangeStyle', sheet: sheet.name, range: point.name, style: { numberFormat: xlsxTimeFormat } })
+        timeStyles.set(style, cell.getAttribute('s') || '0')
+      }
+      const nextStyle = timeStyles.get(style)!
+      if (nextStyle !== style) cell.setAttribute('s', nextStyle)
+    } else writeScalar(cell, edit.value)
   }
   updateDimension(sheet)
 }
@@ -633,7 +730,7 @@ export function editXlsx(pkg: OfficePackage, request: Omit<OfficeRequest<'xlsx',
       batch.push(next)
       index++
     }
-    editCells(sheet, batch)
+    editCells(pkg, sheet, batch)
     pkg.write(sheet.part)
   }
 }
@@ -654,7 +751,7 @@ function removeCalculationChain(pkg: OfficePackage) {
   }
 }
 
-export async function recalculateXlsx(pkg: OfficePackage): Promise<{ calculation: OfficeCalculation; diagnostics: OfficeDiagnostic[] }> {
+export async function recalculateXlsx(pkg: OfficePackage, creation?: OfficeRequest<'xlsx', 'create'>): Promise<{ calculation: OfficeCalculation; diagnostics: OfficeDiagnostic[] }> {
   const allSheets = sheets(pkg), strings = sharedStrings(pkg)
   const workbook = pkg.xml(pkg.main())
   const date1904 = ['1', 'true', 'on'].includes(children(workbook.documentElement, NS.sheet, 'workbookPr')[0]?.getAttribute('date1904') ?? '')
@@ -671,6 +768,7 @@ export async function recalculateXlsx(pkg: OfficePackage): Promise<{ calculation
     }
     if (descendants(sheet.xml, NS.sheet, 'tableParts').length) calcSheet.visibilityUnsupported = true
     model.push(calcSheet)
+    const readFormula = xlsxFormulaReader(sheet.xml)
     for (const cell of descendants(sheet.xml, NS.sheet, 'c')) {
       const ref = cell.getAttribute('r') ?? '', point = address(ref)
       let value = cellScalar(cell, strings)
@@ -681,13 +779,14 @@ export async function recalculateXlsx(pkg: OfficePackage): Promise<{ calculation
           : (date - Date.UTC(1899, 11, 31)) / 86400000 + (date >= Date.UTC(1900, 2, 1) ? 1 : 0)
       }
       const formula = children(cell, NS.sheet, 'f')[0]
+      const expression = formula && readFormula(formula, point)
       if (formula) {
         formulas.push({ sheet, cell, ref, key: `${sheet.part}:${point.row}:${point.column}` })
-        if ((formula.hasAttribute('t') && formula.getAttribute('t') !== 'normal') || !formula.textContent)
+        if (!expression)
           diagnostics.push({ code: 'formula-not-supported', location: `${sheet.name}!${ref}`, message: '保留原公式：当前计算路径不能安全展开共享、数组或空公式。' })
       }
       calcSheet.cells.push({ row: point.row, column: point.column, value: formula ? null : value,
-        ...(formula ? { formula: formula.textContent ?? '' } : {}), ...(cell.getAttribute('t') === 'e' ? { error: true } : {}) })
+        ...(formula ? { formula: expression ?? '' } : {}), ...(cell.getAttribute('t') === 'e' ? { error: true } : {}) })
     }
   }
   const names = descendants(workbook, NS.sheet, 'definedName').map(node => {
@@ -720,6 +819,29 @@ export async function recalculateXlsx(pkg: OfficePackage): Promise<{ calculation
     pkg.write(sheet.part)
   }
   if (!complete) diagnostics.push({ code: 'formula-caches-cleared', message: '修改与原公式已保留。为避免依赖链显示旧值，公式缓存已清除；本次未宣称完成重算，需在兼容 Office 软件中计算。' })
+  // Only the creator owns automatic sizing. Later recalculation must respect manual dimensions.
+  if (creation && complete && formulas.length) {
+    for (const [index, sheet] of allSheets.entries()) {
+      const input = creation.sheets[index]
+      const measured = sizeXlsxSheet(input, creationLayout, (row, column) => results.get(`${sheet.part}:${row}:${column}`)?.value)
+      if (!measured.hasFormulas) continue
+      const columns = descendants(sheet.xml, NS.sheet, 'col')
+      for (const [column, width] of measured.widths) {
+        const current = columns.find(node => Number(node.getAttribute('min')) <= column && Number(node.getAttribute('max')) >= column)
+        if (Number(current?.getAttribute('width')) !== width) setColumnProperties(sheet, column, { width: String(width) })
+      }
+      for (const row of descendants(sheet.xml, NS.sheet, 'row')) {
+        const height = measured.heights.get(Number(row.getAttribute('r')))
+        if (height) { row.setAttribute('ht', String(height)); row.setAttribute('customHeight', '1') }
+      }
+      for (const cell of measured.wrap) {
+        if (cell.role || !isFormula(input.rows[cell.row - 1][cell.column - 1])) continue
+        applyRangeStyle(pkg, sheet, { type: 'rangeStyle', sheet: sheet.name, range: columnLabel(cell.column) + cell.row, style: { wrapText: true } })
+      }
+      children(sheet.xml.documentElement, NS.sheet, 'pageSetup')[0]?.setAttribute('orientation', measured.orientation)
+      pkg.write(sheet.part)
+    }
+  }
   removeCalculationChain(pkg)
   const main = pkg.main(); const root = pkg.xml(main).documentElement
   let calc = children(root, NS.sheet, 'calcPr')[0]
@@ -730,6 +852,23 @@ export async function recalculateXlsx(pkg: OfficePackage): Promise<{ calculation
 
 function basicNumberDisplay(value: number, code: string, date1904: boolean, formula: boolean): string | undefined {
   // Keep complex native format codes intact and show the raw value when the preview cannot represent them.
+  if (isXlsxTimeFormat(code) && value >= 0) {
+    // The minute is rounded for display only. Comparisons use the stored value.
+    const minute = Math.round((value % 1) * 1440) % 1440
+    return String(Math.floor(minute / 60)).padStart(code === 'hh:mm' ? 2 : 1, '0') + ':' + String(minute % 60).padStart(2, '0')
+  }
+  if (code.includes('"')) {
+    // A three-section format may put the sign into a label and use a literal for zero.
+    const sections = code.split(';')
+    if (sections.length !== 3) return undefined
+    const section = sections[value > 0 ? 0 : value < 0 ? 1 : 2]
+    const literal = /^"([^"]*)"$/.exec(section)
+    if (literal) return literal[1]
+    const parts = /^(?:"([^"]*)")?((?:0|#,##0)(?:\.0{1,20})?%?)(?:"([^"]*)")?$/.exec(section)
+    if (!parts) return undefined
+    const number = basicNumberDisplay(Math.abs(value), parts[2], date1904, formula)
+    return number === undefined ? undefined : (parts[1] ?? '') + number + (parts[3] ?? '')
+  }
   if (['yyyy-mm-dd', 'mm-dd-yy', 'm/d/yy', 'yyyy/m/d'].includes(code)) {
     const serial = Math.floor(value)
     if (!date1904 && serial === 60) return '1900-02-29'
@@ -755,7 +894,7 @@ export function inspectXlsx(pkg: OfficePackage): Extract<OfficeContentInspection
   const styles = xlsxStylePart(pkg)
   const styleRoot = styles && pkg.parts[styles] ? pkg.xml(styles).documentElement : undefined
   const formats = styleRoot && children(styleRoot, NS.sheet, 'cellXfs')[0]
-  const numberFormats = new Map<string | null, string | null>([['1', '0'], ['2', '0.00'], ['3', '#,##0'], ['4', '#,##0.00'], ['9', '0%'], ['10', '0.00%'], ['14', 'mm-dd-yy'], ['49', '@'],
+  const numberFormats = new Map<string | null, string | null>([['1', '0'], ['2', '0.00'], ['3', '#,##0'], ['4', '#,##0.00'], ['9', '0%'], ['10', '0.00%'], ['14', 'mm-dd-yy'], ['20', xlsxTimeFormat], ['49', '@'],
     ...(styleRoot ? descendants(styleRoot, NS.sheet, 'numFmt').map(node => [node.getAttribute('numFmtId'), node.getAttribute('formatCode')] as [string | null, string | null]) : [])])
   const styleCodes = formats ? children(formats, NS.sheet, 'xf').map(node => numberFormats.get(node.getAttribute('numFmtId'))) : []
   const xfs = formats ? children(formats, NS.sheet, 'xf') : []
@@ -765,7 +904,9 @@ export function inspectXlsx(pkg: OfficePackage): Extract<OfficeContentInspection
   const date1904 = ['1', 'true', 'on'].includes(children(pkg.xml(pkg.main()).documentElement, NS.sheet, 'workbookPr')[0]?.getAttribute('date1904') ?? '')
   let errorCount = 0
   const errorExamples: string[] = []
-  const inspectedSheets = workbookSheets.map(sheet => { const rules = inspectXlsxRules(pkg, sheet), charts = inspectXlsxCharts(pkg, sheet, workbookSheets, cell => cellScalar(cell, strings)); return { name: sheet.name, part: sheet.part, sheetId: sheet.sheetId,
+  const inspectedSheets = workbookSheets.map(sheet => { const rules = inspectXlsxRules(pkg, sheet), charts = inspectXlsxCharts(pkg, sheet, workbookSheets, cell => cellScalar(cell, strings))
+    const readFormula = xlsxFormulaReader(sheet.xml)
+    return { name: sheet.name, part: sheet.part, sheetId: sheet.sheetId,
     ...(sheet.state ? { state: sheet.state } : {}),
     ...(charts.length ? { charts } : {}),
     ...(rules.dataValidations.length ? { dataValidations: rules.dataValidations } : {}), ...(rules.conditionalFormats.length ? { conditionalFormats: rules.conditionalFormats } : {}),
@@ -813,7 +954,7 @@ export function inspectXlsx(pkg: OfficePackage): Extract<OfficeContentInspection
     const source = kind === 's' ? items[Number(children(cell, NS.sheet, 'v')[0]?.textContent)] : children(cell, NS.sheet, 'is')[0]
     const skipTextReplace = typeof value === 'string' && !formula &&
       (kind === 'd' || kind === 'e' || !!source && children(source, NS.sheet, '*').some(node => node.localName !== 't'))
-    return { cell: cell.getAttribute('r') ?? '', value, ...(skipTextReplace ? { skipTextReplace: true as const } : {}), ...(formula ? { formula: formula.textContent ?? '' } : {}),
+    return { cell: cell.getAttribute('r') ?? '', value, ...(skipTextReplace ? { skipTextReplace: true as const } : {}), ...(formula ? { formula: editableFormula(readFormula(formula, point) ?? formula.textContent ?? '') } : {}),
       ...(validation ? { validation } : {}), ...(conditionalStyle ? { conditionalStyle } : {}),
       ...(numberFormat ? { numberFormat } : {}), ...(numberFormatId !== undefined && Number.isInteger(numberFormatId) && numberFormatId >= 0 ? { numberFormatId } : {}),
       ...(display !== undefined ? { display } : {}), ...(Object.keys(style).length ? { style } : {}) }

@@ -1,0 +1,644 @@
+{
+  "instances": 118,
+  "pages": 3,
+  "states": [
+    {
+      "slide": 1,
+      "mode": "start",
+      "x": 51.1875,
+      "y": 520.75,
+      "w": 1163,
+      "h": 205,
+      "clientHeight": 205,
+      "scrollHeight": 205,
+      "scrollTop": 0,
+      "parts": [
+        {
+          "text": "哪一组是能反复织出整条纹样的最短一组？",
+          "top": 0.796875,
+          "bottom": 46.390625,
+          "size": "38px",
+          "inside": true
+        },
+        {
+          "text": "A. 叶",
+          "top": 54.78125,
+          "bottom": 109.96875,
+          "size": "38px",
+          "inside": true
+        },
+        {
+          "text": "B. 叶、月",
+          "top": 54.78125,
+          "bottom": 109.96875,
+          "size": "38px",
+          "inside": true
+        },
+        {
+          "text": "C. 叶、月、叶",
+          "top": 54.78125,
+          "bottom": 109.96875,
+          "size": "38px",
+          "inside": true
+        },
+        {
+          "text": "D. 叶、月、叶、星、花",
+          "top": 54.78125,
+          "bottom": 109.96875,
+          "size": "38px",
+          "inside": true
+        },
+        {
+          "text": "重置",
+          "top": 0,
+          "bottom": 47.1875,
+          "size": "32.3px",
+          "inside": true
+        }
+      ]
+    },
+    {
+      "slide": 1,
+      "label": "A. 叶",
+      "actual": "先别只看开头几格像不像。候选小组要反复接上整条纹样；逐一比对：长度1在格1和2就不同，长度2在格2和4不同，长度3在格1和4不同，长度4在格1和5不同。再选能接出整条纹样的最短一组。",
+      "agrees": true,
+      "scrollTop": 0,
+      "clientHeight": 205,
+      "scrollHeight": 205,
+      "feedbackClipped": false,
+      "feedbackHeight": 100.96875,
+      "x": 51.1875,
+      "y": 520.75,
+      "w": 1163,
+      "h": 205,
+      "parts": [
+        {
+          "text": "哪一组是能反复织出整条纹样的最短一组？",
+          "top": 0.828125,
+          "bottom": 40.421875,
+          "size": "33px",
+          "inside": true
+        },
+        {
+          "text": "A. 叶",
+          "top": 47.84375,
+          "bottom": 96.03125,
+          "size": "33px",
+          "inside": true
+        },
+        {
+          "text": "B. 叶、月",
+          "top": 47.84375,
+          "bottom": 96.03125,
+          "size": "33px",
+          "inside": true
+        },
+        {
+          "text": "C. 叶、月、叶",
+          "top": 47.84375,
+          "bottom": 96.03125,
+          "size": "33px",
+          "inside": true
+        },
+        {
+          "text": "D. 叶、月、叶、星、花",
+          "top": 47.84375,
+          "bottom": 96.03125,
+          "size": "33px",
+          "inside": true
+        },
+        {
+          "text": "重置",
+          "top": 0,
+          "bottom": 41.25,
+          "size": "28.05px",
+          "inside": true
+        },
+        {
+          "text": "先别只看开头几格像不像。候选小组要反复接上整条纹样；逐一比对：长度1在格1和2就不同，长度2在格2和4不同，长度3在格1和4不同，长度4在格1和5不同。再选能接出整条纹样的最短一组。",
+          "top": 101.640625,
+          "bottom": 202.609375,
+          "size": "28.05px",
+          "inside": true
+        }
+      ]
+    },
+    {
+      "slide": 1,
+      "label": "B. 叶、月",
+      "actual": "先别只看开头几格像不像。候选小组要反复接上整条纹样；逐一比对：长度1在格1和2就不同，长度2在格2和4不同，长度3在格1和4不同，长度4在格1和5不同。再选能接出整条纹样的最短一组。",
+      "agrees": true,
+      "scrollTop": 0,
+      "clientHeight": 205,
+      "scrollHeight": 205,
+      "feedbackClipped": false,
+      "feedbackHeight": 100.96875,
+      "x": 51.1875,
+      "y": 520.75,
+      "w": 1163,
+      "h": 205,
+      "parts": [
+        {
+          "text": "哪一组是能反复织出整条纹样的最短一组？",
+          "top": 0.828125,
+          "bottom": 40.421875,
+          "size": "33px",
+          "inside": true
+        },
+        {
+          "text": "A. 叶",
+          "top": 47.84375,
+          "bottom": 96.03125,
+          "size": "33px",
+          "inside": true
+        },
+        {
+          "text": "B. 叶、月",
+          "top": 47.84375,
+          "bottom": 96.03125,
+          "size": "33px",
+          "inside": true
+        },
+        {
+          "text": "C. 叶、月、叶",
+          "top": 47.84375,
+          "bottom": 96.03125,
+          "size": "33px",
+          "inside": true
+        },
+        {
+          "text": "D. 叶、月、叶、星、花",
+          "top": 47.84375,
+          "bottom": 96.03125,
+          "size": "33px",
+          "inside": true
+        },
+        {
+          "text": "重置",
+          "top": 0,
+          "bottom": 41.25,
+          "size": "28.05px",
+          "inside": true
+        },
+        {
+          "text": "先别只看开头几格像不像。候选小组要反复接上整条纹样；逐一比对：长度1在格1和2就不同，长度2在格2和4不同，长度3在格1和4不同，长度4在格1和5不同。再选能接出整条纹样的最短一组。",
+          "top": 101.640625,
+          "bottom": 202.609375,
+          "size": "28.05px",
+          "inside": true
+        }
+      ]
+    },
+    {
+      "slide": 1,
+      "label": "C. 叶、月、叶",
+      "actual": "先别只看开头几格像不像。候选小组要反复接上整条纹样；逐一比对：长度1在格1和2就不同，长度2在格2和4不同，长度3在格1和4不同，长度4在格1和5不同。再选能接出整条纹样的最短一组。",
+      "agrees": true,
+      "scrollTop": 0,
+      "clientHeight": 205,
+      "scrollHeight": 205,
+      "feedbackClipped": false,
+      "feedbackHeight": 100.96875,
+      "x": 51.1875,
+      "y": 520.75,
+      "w": 1163,
+      "h": 205,
+      "parts": [
+        {
+          "text": "哪一组是能反复织出整条纹样的最短一组？",
+          "top": 0.828125,
+          "bottom": 40.421875,
+          "size": "33px",
+          "inside": true
+        },
+        {
+          "text": "A. 叶",
+          "top": 47.84375,
+          "bottom": 96.03125,
+          "size": "33px",
+          "inside": true
+        },
+        {
+          "text": "B. 叶、月",
+          "top": 47.84375,
+          "bottom": 96.03125,
+          "size": "33px",
+          "inside": true
+        },
+        {
+          "text": "C. 叶、月、叶",
+          "top": 47.84375,
+          "bottom": 96.03125,
+          "size": "33px",
+          "inside": true
+        },
+        {
+          "text": "D. 叶、月、叶、星、花",
+          "top": 47.84375,
+          "bottom": 96.03125,
+          "size": "33px",
+          "inside": true
+        },
+        {
+          "text": "重置",
+          "top": 0,
+          "bottom": 41.25,
+          "size": "28.05px",
+          "inside": true
+        },
+        {
+          "text": "先别只看开头几格像不像。候选小组要反复接上整条纹样；逐一比对：长度1在格1和2就不同，长度2在格2和4不同，长度3在格1和4不同，长度4在格1和5不同。再选能接出整条纹样的最短一组。",
+          "top": 101.640625,
+          "bottom": 202.609375,
+          "size": "28.05px",
+          "inside": true
+        }
+      ]
+    },
+    {
+      "slide": 1,
+      "label": "D. 叶、月、叶、星、花",
+      "actual": "对！五格一组，叶、月、叶、星、花接起来正好重复。再检查更短的长度：1格不行，格1是叶、格2是月；2格不行，格2是月、格4是星；3格不行，格1是叶、格4是星；4格不行，格1是叶、格5是花。所以最短周期是5格。",
+      "agrees": true,
+      "scrollTop": 0,
+      "clientHeight": 205,
+      "scrollHeight": 205,
+      "feedbackClipped": false,
+      "feedbackHeight": 100.96875,
+      "x": 51.1875,
+      "y": 520.75,
+      "w": 1163,
+      "h": 205,
+      "parts": [
+        {
+          "text": "哪一组是能反复织出整条纹样的最短一组？",
+          "top": 0.828125,
+          "bottom": 40.421875,
+          "size": "33px",
+          "inside": true
+        },
+        {
+          "text": "A. 叶",
+          "top": 47.84375,
+          "bottom": 96.03125,
+          "size": "33px",
+          "inside": true
+        },
+        {
+          "text": "B. 叶、月",
+          "top": 47.84375,
+          "bottom": 96.03125,
+          "size": "33px",
+          "inside": true
+        },
+        {
+          "text": "C. 叶、月、叶",
+          "top": 47.84375,
+          "bottom": 96.03125,
+          "size": "33px",
+          "inside": true
+        },
+        {
+          "text": "D. 叶、月、叶、星、花",
+          "top": 47.84375,
+          "bottom": 96.03125,
+          "size": "33px",
+          "inside": true
+        },
+        {
+          "text": "重置",
+          "top": 0,
+          "bottom": 41.25,
+          "size": "28.05px",
+          "inside": true
+        },
+        {
+          "text": "对！五格一组，叶、月、叶、星、花接起来正好重复。再检查更短的长度：1格不行，格1是叶、格2是月；2格不行，格2是月、格4是星；3格不行，格1是叶、格4是星；4格不行，格1是叶、格5是花。所以最短周期是5格。",
+          "top": 101.640625,
+          "bottom": 202.609375,
+          "size": "28.05px",
+          "inside": true
+        }
+      ]
+    },
+    {
+      "slide": 2,
+      "mode": "start",
+      "x": 51.1875,
+      "y": 447.515625,
+      "w": 1163,
+      "h": 205,
+      "clientHeight": 205,
+      "scrollHeight": 205,
+      "scrollTop": 0,
+      "parts": [
+        {
+          "text": "按这个规律一直编下去，第47格是什么？",
+          "top": 0,
+          "bottom": 51.296875,
+          "size": "38px",
+          "inside": true
+        },
+        {
+          "text": "A. 叶",
+          "top": 68.390625,
+          "bottom": 137.6875,
+          "size": "38px",
+          "inside": true
+        },
+        {
+          "text": "B. 月",
+          "top": 68.390625,
+          "bottom": 137.6875,
+          "size": "38px",
+          "inside": true
+        },
+        {
+          "text": "C. 星",
+          "top": 68.390625,
+          "bottom": 137.6875,
+          "size": "38px",
+          "inside": true
+        },
+        {
+          "text": "D. 花",
+          "top": 68.390625,
+          "bottom": 137.6875,
+          "size": "38px",
+          "inside": true
+        },
+        {
+          "text": "重置",
+          "top": 68.390625,
+          "bottom": 137.6875,
+          "size": "38px",
+          "inside": true
+        }
+      ]
+    },
+    {
+      "slide": 2,
+      "label": "A. 叶",
+      "actual": "想一想47除以5：47 = 9 × 5 + 2，前9组是45格。余下的2格是新一组里的第2格，不是把余数直接当图案；第46格是第1格“叶”，第47格是第2格。再选一次。",
+      "agrees": true,
+      "scrollTop": 0,
+      "clientHeight": 205,
+      "scrollHeight": 205,
+      "feedbackClipped": false,
+      "feedbackHeight": 75.46875,
+      "x": 51.1875,
+      "y": 447.515625,
+      "w": 1163,
+      "h": 205,
+      "parts": [
+        {
+          "text": "按这个规律一直编下去，第47格是什么？",
+          "top": 0.8125,
+          "bottom": 45.203125,
+          "size": "37px",
+          "inside": true
+        },
+        {
+          "text": "A. 叶",
+          "top": 53.40625,
+          "bottom": 107.171875,
+          "size": "37px",
+          "inside": true
+        },
+        {
+          "text": "B. 月",
+          "top": 53.40625,
+          "bottom": 107.171875,
+          "size": "37px",
+          "inside": true
+        },
+        {
+          "text": "C. 星",
+          "top": 53.40625,
+          "bottom": 107.171875,
+          "size": "37px",
+          "inside": true
+        },
+        {
+          "text": "D. 花",
+          "top": 53.40625,
+          "bottom": 107.171875,
+          "size": "37px",
+          "inside": true
+        },
+        {
+          "text": "重置",
+          "top": 0,
+          "bottom": 46.015625,
+          "size": "31.45px",
+          "inside": true
+        },
+        {
+          "text": "想一想47除以5：47 = 9 × 5 + 2，前9组是45格。余下的2格是新一组里的第2格，不是把余数直接当图案；第46格是第1格“叶”，第47格是第2格。再选一次。",
+          "top": 113.453125,
+          "bottom": 188.921875,
+          "size": "31.45px",
+          "inside": true
+        }
+      ]
+    },
+    {
+      "slide": 2,
+      "label": "B. 月",
+      "actual": "对！47 = 9 × 5 + 2。9组是45格；第46格是新一组第1格“叶”，第47格是第2格“月”。只要算它在五格循环里的位置，不必逐格数到47。",
+      "agrees": true,
+      "scrollTop": 0,
+      "clientHeight": 205,
+      "scrollHeight": 205,
+      "feedbackClipped": false,
+      "feedbackHeight": 77.5,
+      "x": 51.1875,
+      "y": 447.515625,
+      "w": 1163,
+      "h": 205,
+      "parts": [
+        {
+          "text": "按这个规律一直编下去，第47格是什么？",
+          "top": 0.796875,
+          "bottom": 46.390625,
+          "size": "38px",
+          "inside": true
+        },
+        {
+          "text": "A. 叶",
+          "top": 54.78125,
+          "bottom": 109.96875,
+          "size": "38px",
+          "inside": true
+        },
+        {
+          "text": "B. 月",
+          "top": 54.78125,
+          "bottom": 109.96875,
+          "size": "38px",
+          "inside": true
+        },
+        {
+          "text": "C. 星",
+          "top": 54.78125,
+          "bottom": 109.96875,
+          "size": "38px",
+          "inside": true
+        },
+        {
+          "text": "D. 花",
+          "top": 54.78125,
+          "bottom": 109.96875,
+          "size": "38px",
+          "inside": true
+        },
+        {
+          "text": "重置",
+          "top": 0,
+          "bottom": 47.1875,
+          "size": "32.3px",
+          "inside": true
+        },
+        {
+          "text": "对！47 = 9 × 5 + 2。9组是45格；第46格是新一组第1格“叶”，第47格是第2格“月”。只要算它在五格循环里的位置，不必逐格数到47。",
+          "top": 116.421875,
+          "bottom": 193.921875,
+          "size": "32.3px",
+          "inside": true
+        }
+      ]
+    },
+    {
+      "slide": 2,
+      "label": "C. 星",
+      "actual": "想一想47除以5：47 = 9 × 5 + 2，前9组是45格。余下的2格是新一组里的第2格，不是把余数直接当图案；第46格是第1格“叶”，第47格是第2格。再选一次。",
+      "agrees": true,
+      "scrollTop": 0,
+      "clientHeight": 205,
+      "scrollHeight": 205,
+      "feedbackClipped": false,
+      "feedbackHeight": 75.46875,
+      "x": 51.1875,
+      "y": 447.515625,
+      "w": 1163,
+      "h": 205,
+      "parts": [
+        {
+          "text": "按这个规律一直编下去，第47格是什么？",
+          "top": 0.8125,
+          "bottom": 45.203125,
+          "size": "37px",
+          "inside": true
+        },
+        {
+          "text": "A. 叶",
+          "top": 53.40625,
+          "bottom": 107.171875,
+          "size": "37px",
+          "inside": true
+        },
+        {
+          "text": "B. 月",
+          "top": 53.40625,
+          "bottom": 107.171875,
+          "size": "37px",
+          "inside": true
+        },
+        {
+          "text": "C. 星",
+          "top": 53.40625,
+          "bottom": 107.171875,
+          "size": "37px",
+          "inside": true
+        },
+        {
+          "text": "D. 花",
+          "top": 53.40625,
+          "bottom": 107.171875,
+          "size": "37px",
+          "inside": true
+        },
+        {
+          "text": "重置",
+          "top": 0,
+          "bottom": 46.015625,
+          "size": "31.45px",
+          "inside": true
+        },
+        {
+          "text": "想一想47除以5：47 = 9 × 5 + 2，前9组是45格。余下的2格是新一组里的第2格，不是把余数直接当图案；第46格是第1格“叶”，第47格是第2格。再选一次。",
+          "top": 113.453125,
+          "bottom": 188.921875,
+          "size": "31.45px",
+          "inside": true
+        }
+      ]
+    },
+    {
+      "slide": 2,
+      "label": "D. 花",
+      "actual": "想一想47除以5：47 = 9 × 5 + 2，前9组是45格。余下的2格是新一组里的第2格，不是把余数直接当图案；第46格是第1格“叶”，第47格是第2格。再选一次。",
+      "agrees": true,
+      "scrollTop": 0,
+      "clientHeight": 205,
+      "scrollHeight": 205,
+      "feedbackClipped": false,
+      "feedbackHeight": 75.46875,
+      "x": 51.1875,
+      "y": 447.515625,
+      "w": 1163,
+      "h": 205,
+      "parts": [
+        {
+          "text": "按这个规律一直编下去，第47格是什么？",
+          "top": 0.8125,
+          "bottom": 45.203125,
+          "size": "37px",
+          "inside": true
+        },
+        {
+          "text": "A. 叶",
+          "top": 53.40625,
+          "bottom": 107.171875,
+          "size": "37px",
+          "inside": true
+        },
+        {
+          "text": "B. 月",
+          "top": 53.40625,
+          "bottom": 107.171875,
+          "size": "37px",
+          "inside": true
+        },
+        {
+          "text": "C. 星",
+          "top": 53.40625,
+          "bottom": 107.171875,
+          "size": "37px",
+          "inside": true
+        },
+        {
+          "text": "D. 花",
+          "top": 53.40625,
+          "bottom": 107.171875,
+          "size": "37px",
+          "inside": true
+        },
+        {
+          "text": "重置",
+          "top": 0,
+          "bottom": 46.015625,
+          "size": "31.45px",
+          "inside": true
+        },
+        {
+          "text": "想一想47除以5：47 = 9 × 5 + 2，前9组是45格。余下的2格是新一组里的第2格，不是把余数直接当图案；第46格是第1格“叶”，第47格是第2格。再选一次。",
+          "top": 113.453125,
+          "bottom": 188.921875,
+          "size": "31.45px",
+          "inside": true
+        }
+      ]
+    }
+  ]
+}

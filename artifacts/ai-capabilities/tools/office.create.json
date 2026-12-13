@@ -1,92 +1,203 @@
 {
-  "description": "用内容新建并保存 Word、Excel 或 PowerPoint 原格式文件。content 提供段落/表格、工作表数据/公式或幻灯片内容；软件负责文件组装、登记和保存。path 为目标目录，省略时用会话所属位置；name 为文件名。",
+  "description": "用内容新建并保存 Word、Excel 或 PowerPoint 原格式文件。content 提供段落/表格、工作表数据/公式或幻灯片内容；软件负责文件组装、登记和保存。path 为目标目录，省略时用会话所属位置；name 为文件名。最外层加 preview:true 同时返回印样和可编辑位置。",
   "inputSchema": {
     "$defs": {
       "__schema0": {
+        "properties": {
+          "fitOnePage": {
+            "$ref": "#/$defs/__schema3",
+            "description": "单页工作单按纸面余高分配作答空间。含空单元格的记录行省略 minRowHeightsMm 即可，也支持 writingLines 和独占一段的下划线。保留指定行高下限，放不下时仍自然分页。"
+          },
+          "fontSize": {
+            "$ref": "#/$defs/__schema1"
+          },
+          "lineSpacing": {
+            "$ref": "#/$defs/__schema2"
+          },
+          "marginMm": {
+            "exclusiveMaximum": 105,
+            "minimum": 0,
+            "type": "number"
+          },
+          "orientation": {
+            "enum": [
+              "portrait",
+              "landscape"
+            ],
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "__schema1": {
+        "maximum": 400,
+        "minimum": 1,
+        "type": "number"
+      },
+      "__schema10": {
+        "maximum": 50,
+        "minimum": 0,
+        "type": "integer"
+      },
+      "__schema11": {
+        "items": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "properties": {
+                "alignment": {
+                  "$ref": "#/$defs/__schema8"
+                },
+                "bold": {
+                  "$ref": "#/$defs/__schema5"
+                },
+                "color": {
+                  "$ref": "#/$defs/__schema7"
+                },
+                "fill": {
+                  "pattern": "^[0-9A-Fa-f]{6}$",
+                  "type": "string"
+                },
+                "fontSize": {
+                  "$ref": "#/$defs/__schema1"
+                },
+                "italic": {
+                  "$ref": "#/$defs/__schema6"
+                },
+                "lineSpacing": {
+                  "$ref": "#/$defs/__schema2"
+                },
+                "spaceAfter": {
+                  "$ref": "#/$defs/__schema9"
+                },
+                "text": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "text"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "type": "array"
+      },
+      "__schema12": {
+        "items": {
+          "exclusiveMinimum": 0,
+          "type": "number"
+        },
+        "type": "array"
+      },
+      "__schema13": {
+        "minimum": 0,
+        "type": "number"
+      },
+      "__schema14": {
+        "items": {
+          "minimum": 0,
+          "type": "number"
+        },
+        "type": "array"
+      },
+      "__schema15": {
+        "enum": [
+          "grid",
+          "columns",
+          "rows",
+          "none"
+        ],
+        "type": "string"
+      },
+      "__schema16": {
+        "const": "flow",
+        "type": "string"
+      },
+      "__schema17": {
+        "description": "按顺序写步骤或地点。某一步有旁支时，用 {text, branch:{text,label}} 写出分支终点和连线标注。",
+        "items": {
+          "$ref": "#/$defs/__schema18"
+        },
+        "minItems": 2,
+        "type": "array"
+      },
+      "__schema18": {
         "anyOf": [
           {
-            "properties": {
-              "heading": {
-                "enum": [
-                  "title",
-                  "heading1",
-                  "heading2",
-                  "heading3"
-                ],
-                "type": "string"
-              },
-              "runs": {
-                "items": {
-                  "properties": {
-                    "bold": {
-                      "type": "boolean"
-                    },
-                    "color": {
-                      "type": "string"
-                    },
-                    "italic": {
-                      "type": "boolean"
-                    },
-                    "text": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "text"
-                  ],
-                  "type": "object"
-                },
-                "type": "array"
-              },
-              "text": {
-                "type": "string"
-              },
-              "type": {
-                "const": "paragraph",
-                "type": "string"
-              }
-            },
-            "required": [
-              "type"
-            ],
-            "type": "object"
+            "type": "string"
           },
           {
             "properties": {
-              "rows": {
-                "items": {
-                  "$ref": "#/$defs/__schema1"
+              "branch": {
+                "properties": {
+                  "label": {
+                    "type": "string"
+                  },
+                  "text": {
+                    "type": "string"
+                  }
                 },
-                "minItems": 1,
-                "type": "array"
+                "required": [
+                  "text"
+                ],
+                "type": "object"
               },
-              "type": {
-                "const": "table",
+              "text": {
                 "type": "string"
               }
             },
             "required": [
-              "type",
-              "rows"
+              "text"
             ],
             "type": "object"
           }
         ]
       },
-      "__schema1": {
+      "__schema19": {
+        "$ref": "#/$defs/__schema20",
+        "description": "按顺序标在相邻两步之间，例如距离或用时。空串表示只画箭头。"
+      },
+      "__schema2": {
+        "maximum": 10,
+        "minimum": 0.5,
+        "type": "number"
+      },
+      "__schema20": {
         "items": {
           "type": "string"
         },
         "type": "array"
       },
-      "__schema2": {
+      "__schema21": {
+        "$ref": "#/$defs/__schema22",
+        "description": "从末步回到首步。首步只写一次，回程标注放在 labels 最后一项。"
+      },
+      "__schema22": {
+        "type": "boolean"
+      },
+      "__schema23": {
+        "$ref": "#/$defs/__schema24",
+        "description": "所有连线（含旁支）双向通行。默认沿步骤顺序单向。"
+      },
+      "__schema24": {
+        "type": "boolean"
+      },
+      "__schema25": {
         "properties": {
           "columnWidths": {
-            "items": {
-              "exclusiveMinimum": 0,
-              "type": "number"
-            },
-            "type": "array"
+            "$ref": "#/$defs/__schema34",
+            "description": "省略时按内容和公式结果定宽。"
+          },
+          "dataBars": {
+            "$ref": "#/$defs/__schema30",
+            "description": "同单位的数值用原生数据条比较，如 [{\"range\":\"D6:E10\"}]。每个区域共用含零的动态刻度，保留数值与公式。固定刻度可指定 minimum、maximum，比例用 0 和 1。"
+          },
+          "fillDown": {
+            "$ref": "#/$defs/__schema29",
+            "description": "如 [\"D6:F10\"]，只写 D6:F6 的公式。逐列向下平移相对引用，保留 $ 锁定和已有值，目标格可省略或用 null。"
           },
           "header": {
             "type": "boolean"
@@ -95,18 +206,25 @@
             "minLength": 1,
             "type": "string"
           },
+          "regions": {
+            "$ref": "#/$defs/__schema35",
+            "description": "按 A1 区域标注用途，如 [{\"range\":\"B3\",\"role\":\"input\"},{\"range\":\"C3:D3\",\"role\":\"output\"}]。"
+          },
           "rows": {
             "items": {
               "items": {
                 "anyOf": [
                   {
-                    "$ref": "#/$defs/__schema3"
+                    "$ref": "#/$defs/__schema26"
                   },
                   {
-                    "$ref": "#/$defs/__schema4"
+                    "$ref": "#/$defs/__schema27"
+                  },
+                  {
+                    "$ref": "#/$defs/__schema28"
                   }
                 ],
-                "description": "公式用对象 {formula:\"A1*B1\"}。字符串始终按文本写入，包括以 = 开头的字符串。"
+                "description": "公式用对象 {formula:\"A1*B1\"}。当天时刻用 {time:\"12:20\"}，自动换算 Excel 时间并默认显示 h:mm。字符串始终按文本写入，包括以 = 开头的字符串。"
               },
               "type": "array"
             },
@@ -119,7 +237,7 @@
         ],
         "type": "object"
       },
-      "__schema3": {
+      "__schema26": {
         "anyOf": [
           {
             "type": "string"
@@ -135,7 +253,7 @@
           }
         ]
       },
-      "__schema4": {
+      "__schema27": {
         "properties": {
           "formula": {
             "minLength": 1,
@@ -147,16 +265,339 @@
         ],
         "type": "object"
       },
-      "__schema5": {
+      "__schema28": {
         "properties": {
+          "time": {
+            "pattern": "^(?:[01]?\\d|2[0-3]):[0-5]\\d$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "time"
+        ],
+        "type": "object"
+      },
+      "__schema29": {
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      },
+      "__schema3": {
+        "type": "boolean"
+      },
+      "__schema30": {
+        "items": {
+          "properties": {
+            "maximum": {
+              "$ref": "#/$defs/__schema33"
+            },
+            "minimum": {
+              "$ref": "#/$defs/__schema32"
+            },
+            "range": {
+              "$ref": "#/$defs/__schema31"
+            }
+          },
+          "required": [
+            "range"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "__schema31": {
+        "pattern": "^[A-Z]{1,3}[1-9][0-9]*(?::[A-Z]{1,3}[1-9][0-9]*)?$",
+        "type": "string"
+      },
+      "__schema32": {
+        "type": "number"
+      },
+      "__schema33": {
+        "type": "number"
+      },
+      "__schema34": {
+        "items": {
+          "exclusiveMinimum": 0,
+          "type": "number"
+        },
+        "type": "array"
+      },
+      "__schema35": {
+        "items": {
+          "properties": {
+            "numberFormat": {
+              "maxLength": 255,
+              "minLength": 1,
+              "type": "string"
+            },
+            "range": {
+              "$ref": "#/$defs/__schema31"
+            },
+            "role": {
+              "description": "input 为蓝框浅蓝底蓝字，output 为浅青绿底。title、section 仅左端有文字时横向合并。note 逐行将末段文字或公式扩展到区域右侧空列，可在行首另放标签。",
+              "enum": [
+                "title",
+                "section",
+                "header",
+                "data",
+                "input",
+                "output",
+                "total",
+                "note"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "range",
+            "role"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "__schema36": {
+        "anyOf": [
+          {
+            "type": "boolean"
+          },
+          {
+            "const": "linked",
+            "type": "string"
+          }
+        ]
+      },
+      "__schema37": {
+        "description": "底色、文字色、强调色用六位 RGB，可带 #。可指定本机字体。单页仅覆盖指定项。",
+        "properties": {
+          "accent": {
+            "$ref": "#/$defs/__schema41"
+          },
+          "background": {
+            "$ref": "#/$defs/__schema38"
+          },
+          "fontFace": {
+            "$ref": "#/$defs/__schema42"
+          },
+          "ink": {
+            "$ref": "#/$defs/__schema40"
+          }
+        },
+        "type": "object"
+      },
+      "__schema38": {
+        "$ref": "#/$defs/__schema39"
+      },
+      "__schema39": {
+        "pattern": "^#?[a-fA-F0-9]{6}$",
+        "type": "string"
+      },
+      "__schema4": {
+        "anyOf": [
+          {
+            "properties": {
+              "alignment": {
+                "$ref": "#/$defs/__schema8"
+              },
+              "bold": {
+                "$ref": "#/$defs/__schema5"
+              },
+              "color": {
+                "$ref": "#/$defs/__schema7"
+              },
+              "fontSize": {
+                "$ref": "#/$defs/__schema1"
+              },
+              "heading": {
+                "enum": [
+                  "title",
+                  "heading1",
+                  "heading2",
+                  "heading3"
+                ],
+                "type": "string"
+              },
+              "italic": {
+                "$ref": "#/$defs/__schema6"
+              },
+              "lineSpacing": {
+                "$ref": "#/$defs/__schema2"
+              },
+              "pageBreakBefore": {
+                "type": "boolean"
+              },
+              "runs": {
+                "items": {
+                  "properties": {
+                    "bold": {
+                      "$ref": "#/$defs/__schema5"
+                    },
+                    "color": {
+                      "type": "string"
+                    },
+                    "fontSize": {
+                      "$ref": "#/$defs/__schema1"
+                    },
+                    "italic": {
+                      "$ref": "#/$defs/__schema6"
+                    },
+                    "text": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "text"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "spaceAfter": {
+                "$ref": "#/$defs/__schema9"
+              },
+              "text": {
+                "type": "string"
+              },
+              "type": {
+                "const": "paragraph",
+                "type": "string"
+              },
+              "writingLines": {
+                "$ref": "#/$defs/__schema10",
+                "description": "在本段下方留几行手写横线。每行至少 14 毫米，生成可编辑的单列表格，无需另打下划线。"
+              }
+            },
+            "required": [
+              "type"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "borders": {
+                "$ref": "#/$defs/__schema15",
+                "description": "网格、仅列间虚线、仅行间虚线或无框。"
+              },
+              "columnWeights": {
+                "$ref": "#/$defs/__schema12",
+                "description": "各列宽度比例，按正文宽度分配。如 [1,1] 两栏等宽。"
+              },
+              "minRowHeightsMm": {
+                "$ref": "#/$defs/__schema14",
+                "description": "各行内容区最小高度（毫米），0 随文字撑高。印刷高度另加上下内边距。"
+              },
+              "paddingMm": {
+                "$ref": "#/$defs/__schema13",
+                "description": "单元格每边内边距，打印排版默认 2 毫米。"
+              },
+              "rows": {
+                "items": {
+                  "$ref": "#/$defs/__schema11"
+                },
+                "minItems": 1,
+                "type": "array"
+              },
+              "type": {
+                "const": "table",
+                "type": "string"
+              }
+            },
+            "required": [
+              "type",
+              "rows"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "用原生可编辑表格画短流程、时间线或路线。软件负责节点、箭头和标注对齐，无需空格拼图。",
+            "properties": {
+              "bidirectional": {
+                "$ref": "#/$defs/__schema23"
+              },
+              "labels": {
+                "$ref": "#/$defs/__schema19"
+              },
+              "loop": {
+                "$ref": "#/$defs/__schema21"
+              },
+              "steps": {
+                "$ref": "#/$defs/__schema17"
+              },
+              "type": {
+                "$ref": "#/$defs/__schema16"
+              }
+            },
+            "required": [
+              "type",
+              "steps"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "__schema40": {
+        "$ref": "#/$defs/__schema39"
+      },
+      "__schema41": {
+        "$ref": "#/$defs/__schema39"
+      },
+      "__schema42": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "__schema43": {
+        "properties": {
+          "artPosition": {
+            "$ref": "#/$defs/__schema49",
+            "description": "插画居左、居右或铺底。省略则按画幅和文字量试排。"
+          },
           "body": {
             "items": {
               "type": "string"
             },
             "type": "array"
           },
+          "chart": {
+            "$ref": "#/$defs/__schema60",
+            "description": "原生图表含内嵌工作簿。按内容和点数选择图文并排或上下排列。"
+          },
+          "design": {
+            "$ref": "#/$defs/__schema37"
+          },
+          "highlights": {
+            "$ref": "#/$defs/__schema59",
+            "description": "突出显示的文字或带单位的数字。给一项作主角，给两三项并排比较。均为可单独编辑的文本，不随图表自动改数。"
+          },
+          "labels": {
+            "$ref": "#/$defs/__schema50",
+            "description": "附加原生文字标注，按整页 960×540 磅左上角给 x,y,w,h，自动适应框。size 为字号上限。可在底图上自由编排。"
+          },
           "notes": {
             "type": "string"
+          },
+          "sketch": {
+            "description": "可编辑原生题图。逐笔给局部 [x,y] 坐标，向右向下。单点画圆，多点连线，dots 为节点半径，width 为线宽，stroke 为线色，fill 填色并闭合，smooth 平滑。按宽高比和页面留白排图。",
+            "items": {
+              "$ref": "#/$defs/__schema44"
+            },
+            "type": "array"
+          },
+          "sketchFrom": {
+            "$ref": "#/$defs/__schema71",
+            "description": "参考库或工作区中的题图 JSON 文件路径，内容为 sketch 笔画数组。由软件读入并排成可编辑图形，另给 sketch 可在同一坐标系追加笔画。"
+          },
+          "svg": {
+            "$ref": "#/$defs/__schema48",
+            "description": "自绘 SVG 路径、几何和分组转为原生可改形状。用 viewBox 定画幅，颜色可引用 var(--accent)、var(--ink)、var(--background)。文字另用 labels。"
+          },
+          "svgFrom": {
+            "$ref": "#/$defs/__schema70",
+            "description": "工作区或参考库的 SVG 路径。单独给出时使用整图，同时给 svg 时只取其中用 <use href=\"#组名\"/> 借用的局部。"
+          },
+          "table": {
+            "$ref": "#/$defs/__schema55",
+            "description": "原生可编辑表格。rows 首行为表头，emphasis 指定强调行（1 为首条数据）。省略 box 随正文与图表排版，列宽可用 columnWeights 给比例。"
           },
           "title": {
             "type": "string"
@@ -166,6 +607,362 @@
           "title"
         ],
         "type": "object"
+      },
+      "__schema44": {
+        "properties": {
+          "dots": {
+            "exclusiveMinimum": 0,
+            "type": "number"
+          },
+          "fill": {
+            "$ref": "#/$defs/__schema47"
+          },
+          "points": {
+            "items": {
+              "$ref": "#/$defs/__schema45"
+            },
+            "minItems": 1,
+            "type": "array"
+          },
+          "smooth": {
+            "type": "boolean"
+          },
+          "stroke": {
+            "$ref": "#/$defs/__schema47"
+          },
+          "width": {
+            "exclusiveMinimum": 0,
+            "type": "number"
+          }
+        },
+        "required": [
+          "points"
+        ],
+        "type": "object"
+      },
+      "__schema45": {
+        "items": {
+          "$ref": "#/$defs/__schema46"
+        },
+        "maxItems": 2,
+        "minItems": 2,
+        "type": "array"
+      },
+      "__schema46": {
+        "type": "number"
+      },
+      "__schema47": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/__schema39"
+          },
+          {
+            "enum": [
+              "ink",
+              "accent",
+              "background"
+            ],
+            "type": "string"
+          }
+        ]
+      },
+      "__schema48": {
+        "type": "string"
+      },
+      "__schema49": {
+        "enum": [
+          "left",
+          "right",
+          "bleed"
+        ],
+        "type": "string"
+      },
+      "__schema5": {
+        "type": "boolean"
+      },
+      "__schema50": {
+        "items": {
+          "properties": {
+            "align": {
+              "enum": [
+                "left",
+                "center",
+                "right"
+              ],
+              "type": "string"
+            },
+            "bold": {
+              "type": "boolean"
+            },
+            "color": {
+              "$ref": "#/$defs/__schema47"
+            },
+            "fontFace": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "h": {
+              "$ref": "#/$defs/__schema54"
+            },
+            "size": {
+              "minimum": 1,
+              "type": "number"
+            },
+            "text": {
+              "type": "string"
+            },
+            "w": {
+              "$ref": "#/$defs/__schema53"
+            },
+            "x": {
+              "$ref": "#/$defs/__schema51"
+            },
+            "y": {
+              "$ref": "#/$defs/__schema52"
+            }
+          },
+          "required": [
+            "x",
+            "y",
+            "w",
+            "h",
+            "text"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "__schema51": {
+        "type": "number"
+      },
+      "__schema52": {
+        "type": "number"
+      },
+      "__schema53": {
+        "exclusiveMinimum": 0,
+        "type": "number"
+      },
+      "__schema54": {
+        "exclusiveMinimum": 0,
+        "type": "number"
+      },
+      "__schema55": {
+        "properties": {
+          "box": {
+            "$ref": "#/$defs/__schema58"
+          },
+          "columnWeights": {
+            "items": {
+              "exclusiveMinimum": 0,
+              "type": "number"
+            },
+            "type": "array"
+          },
+          "emphasis": {
+            "items": {
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": "array"
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/$defs/__schema56"
+            },
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        "required": [
+          "rows"
+        ],
+        "type": "object"
+      },
+      "__schema56": {
+        "items": {
+          "$ref": "#/$defs/__schema57"
+        },
+        "minItems": 1,
+        "type": "array"
+      },
+      "__schema57": {
+        "type": "string"
+      },
+      "__schema58": {
+        "properties": {
+          "h": {
+            "$ref": "#/$defs/__schema54"
+          },
+          "w": {
+            "$ref": "#/$defs/__schema53"
+          },
+          "x": {
+            "$ref": "#/$defs/__schema51"
+          },
+          "y": {
+            "$ref": "#/$defs/__schema52"
+          }
+        },
+        "required": [
+          "x",
+          "y",
+          "w",
+          "h"
+        ],
+        "type": "object"
+      },
+      "__schema59": {
+        "items": {
+          "properties": {
+            "label": {
+              "type": "string"
+            },
+            "value": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "value"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "__schema6": {
+        "type": "boolean"
+      },
+      "__schema60": {
+        "properties": {
+          "box": {
+            "$ref": "#/$defs/__schema62"
+          },
+          "categories": {
+            "$ref": "#/$defs/__schema65"
+          },
+          "dataLabels": {
+            "$ref": "#/$defs/__schema63"
+          },
+          "series": {
+            "$ref": "#/$defs/__schema67"
+          },
+          "type": {
+            "$ref": "#/$defs/__schema61"
+          }
+        },
+        "required": [
+          "type",
+          "categories",
+          "series"
+        ],
+        "type": "object"
+      },
+      "__schema61": {
+        "enum": [
+          "column",
+          "bar",
+          "line"
+        ],
+        "type": "string"
+      },
+      "__schema62": {
+        "$ref": "#/$defs/__schema58",
+        "description": "仅在自由构图时指定图表外框，960×540 磅。给出后由作者留出该区，其余内容自动排版时不避让。"
+      },
+      "__schema63": {
+        "$ref": "#/$defs/__schema64",
+        "description": "在数据点旁显示数值。少量柱形或条形默认标数。"
+      },
+      "__schema64": {
+        "type": "boolean"
+      },
+      "__schema65": {
+        "items": {
+          "$ref": "#/$defs/__schema66"
+        },
+        "minItems": 1,
+        "type": "array"
+      },
+      "__schema66": {
+        "type": "string"
+      },
+      "__schema67": {
+        "items": {
+          "$ref": "#/$defs/__schema68"
+        },
+        "minItems": 1,
+        "type": "array"
+      },
+      "__schema68": {
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "values": {
+            "items": {
+              "$ref": "#/$defs/__schema69"
+            },
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "values"
+        ],
+        "type": "object"
+      },
+      "__schema69": {
+        "type": "number"
+      },
+      "__schema7": {
+        "pattern": "^(?:[0-9A-Fa-f]{6}|auto)$",
+        "type": "string"
+      },
+      "__schema70": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "__schema71": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "__schema72": {
+        "type": "boolean"
+      },
+      "__schema73": {
+        "properties": {
+          "pages": {
+            "items": {
+              "$ref": "#/$defs/__schema74"
+            },
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        "required": [
+          "pages"
+        ],
+        "type": "object"
+      },
+      "__schema74": {
+        "exclusiveMinimum": 0,
+        "maximum": 9007199254740991,
+        "type": "integer"
+      },
+      "__schema8": {
+        "enum": [
+          "left",
+          "center",
+          "right",
+          "both"
+        ],
+        "type": "string"
+      },
+      "__schema9": {
+        "maximum": 1584,
+        "minimum": 0,
+        "type": "number"
       }
     },
     "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -177,7 +974,7 @@
             "properties": {
               "blocks": {
                 "items": {
-                  "$ref": "#/$defs/__schema0"
+                  "$ref": "#/$defs/__schema4"
                 },
                 "minItems": 1,
                 "type": "array"
@@ -185,6 +982,10 @@
               "format": {
                 "const": "docx",
                 "type": "string"
+              },
+              "page": {
+                "$ref": "#/$defs/__schema0",
+                "description": "A4 打印排版。{} 为纵向、四边各 12 毫米、正文 11 磅单倍行距、黑色标题、表格等宽列。"
               },
               "title": {
                 "type": "string"
@@ -204,7 +1005,7 @@
               },
               "sheets": {
                 "items": {
-                  "$ref": "#/$defs/__schema2"
+                  "$ref": "#/$defs/__schema25"
                 },
                 "minItems": 1,
                 "type": "array"
@@ -218,13 +1019,20 @@
           },
           {
             "properties": {
+              "chartText": {
+                "$ref": "#/$defs/__schema36",
+                "description": "本次写入用 {{系列名[分类名]}} 或 {{系列名[1]}} 从 1 起取值，或 {{系列名.median}} 取 sum、mean、median、min、max、count、minLabel、maxLabel、delta（末减首）。用全稿唯一的系列名。true 仅本次取数。创建和编辑都用 linked 时，果铃更新未被手改的引用，编辑器外改图不自动更新。"
+              },
+              "design": {
+                "$ref": "#/$defs/__schema37"
+              },
               "format": {
                 "const": "pptx",
                 "type": "string"
               },
               "slides": {
                 "items": {
-                  "$ref": "#/$defs/__schema5"
+                  "$ref": "#/$defs/__schema43"
                 },
                 "minItems": 1,
                 "type": "array"
@@ -250,6 +1058,17 @@
         "maxLength": 32767,
         "minLength": 1,
         "type": "string"
+      },
+      "preview": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/__schema72"
+          },
+          {
+            "$ref": "#/$defs/__schema73"
+          }
+        ],
+        "description": "随写入回执查看同版印样，省去单独读取。true 看前两页及末页，或 {pages:[1,3]} 指定纸页（从 1 开始）。省略则写入时不出图。"
       }
     },
     "required": [

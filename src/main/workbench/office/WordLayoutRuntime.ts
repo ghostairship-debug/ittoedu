@@ -2,11 +2,11 @@ import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
 import { pathToFileURL } from 'node:url'
-import { runPythonProcess } from '../compute/nativePythonProcess'
+import { pythonEnvironment, runPythonProcess } from '../compute/nativePythonProcess'
 import type { WordPreviewConverter } from './WordPreviewService'
 import { WordPreviewError, throwWordPreviewError } from './WordPreviewError'
 import { projectDocxDisplayMath } from './docxMathLayoutProjection'
-import { tryNativeWordPreview } from './nativeWordPreview'
+import { NativeWordPreviewFailure, tryNativeWordPreview } from './nativeWordPreview'
 
 // Published by TDF and PortableApps. Standard includes Simplified/Traditional Chinese.
 // https://bn.libreoffice.org/download/portable-versions/
@@ -19,8 +19,8 @@ export const WORD_LAYOUT_RELEASE = Object.freeze({
 
 export interface WordLayoutRuntimeInfo { executable: string; version: string }
 export interface WordLayoutRuntimeOptions {
-  /** Application-owned user-data directory, independent of the project and original documents. */
-  directory: string
+  /** Application-owned user-data directory. Without it, only installed candidates are used. */
+  directory?: string
   /** Shipped 7-Zip executable with NSIS support; never a development node_modules path in a release. */
   extractorPath?: string
   /** A host may provide selected local candidates. Empty explicitly requests a managed runtime. */
@@ -37,14 +37,14 @@ export class WordLayoutRuntime {
   private readonly run: typeof runPythonProcess
   constructor(private readonly options: WordLayoutRuntimeOptions) { this.run = options.run ?? runPythonProcess }
 
-  ensure(signal: AbortSignal, log: (line: string) => void = () => {}): Promise<WordLayoutRuntimeInfo> {
+  ensure(signal: AbortSignal, log: (line: string) => void = () => {}, localOnly = false): Promise<WordLayoutRuntimeInfo> {
     let entered = false
     const work = this.tail.catch(() => undefined).then(async () => {
       signal.throwIfAborted(); entered = true
       const current = this.ready && await this.inspect(this.ready.executable, signal)
       if (current) return this.ready = current
       this.ready = undefined
-      return this.ready = await this.prepare(signal, log)
+      return this.ready = await this.prepare(signal, log, localOnly)
     })
     this.tail = work.catch(() => undefined)
     return new Promise<WordLayoutRuntimeInfo>((resolve, reject) => {
@@ -121,18 +121,19 @@ export class WordLayoutRuntime {
     }
   }
 
-  private async prepare(signal: AbortSignal, log: (line: string) => void): Promise<WordLayoutRuntimeInfo> {
+  private async prepare(signal: AbortSignal, log: (line: string) => void, localOnly: boolean): Promise<WordLayoutRuntimeInfo> {
     for (const executable of this.candidates()) {
       const installed = await this.inspect(executable, signal)
       if (installed) return installed
     }
+    if (!this.options.directory) throw new WordPreviewError('component')
     const destination = path.join(this.options.directory, `libreoffice-${WORD_LAYOUT_RELEASE.version}`)
     const managed = await this.managedExecutable(destination)
     if (managed) {
       const installed = await this.inspect(managed, signal)
       if (installed) return installed
     }
-    if (process.platform !== 'win32' || process.arch !== 'x64')
+    if (localOnly || process.platform !== 'win32' || process.arch !== 'x64')
       throw new WordPreviewError('component')
     const extractorPath = this.options.extractorPath
     const extractorAvailable = extractorPath && await fs.stat(extractorPath).then(stat => stat.isFile(), () => false)
@@ -179,50 +180,68 @@ export const PREVIEW_PROFILE = `<?xml version="1.0" encoding="UTF-8"?>
   <item oor:path="/org.openoffice.Office.Common/Security/Scripting">
     <prop oor:name="DisableMacrosExecution" oor:op="fuse"><value>true</value></prop>
     <prop oor:name="MacroSecurityLevel" oor:op="fuse"><value>3</value></prop>
+    <prop oor:name="BlockUntrustedRefererLinks" oor:op="fuse"><value>true</value></prop>
   </item>
   <item oor:path="/org.openoffice.Office.Writer/Content/Update">
     <prop oor:name="Link" oor:op="fuse"><value>0</value></prop>
   </item>
 </oor:items>`
 
+const pdfExports = {
+  docx: { filter: 'pdf:writer_pdf_Export', notice: '当前使用兼容排版预览；复杂表格、公式等版式可能与 Microsoft Word 存在差异。' },
+  pptx: { filter: 'pdf:impress_pdf_Export', notice: '当前为 LibreOffice 静态打印页，字体、排版可能与 PowerPoint 有差异，动画与切换效果无法在打印页中检查。' },
+  xlsx: { filter: 'pdf:calc_pdf_Export', notice: '当前为 LibreOffice 打印页，分页可能与 Excel 有差异。打印范围外的单元格可能未显示，一张工作表可能跨多页。' },
+}
+
 export function createWordPreviewConverter(runtime: WordLayoutRuntime, options: {
   log?(line: string): void
   run?: typeof runPythonProcess
   nativeConverter?: typeof tryNativeWordPreview | null
+  localOnly?: boolean
 } = {}): WordPreviewConverter {
   return async input => {
     const signal = input.signal ?? new AbortController().signal
     signal.throwIfAborted()
-    const native = options.nativeConverter === undefined ? tryNativeWordPreview : options.nativeConverter
-    try {
-      const converted = native && await native(input, { run: options.run, log: options.log })
-      if (converted) return converted
-    } catch { throwWordPreviewError(signal, 'conversion') }
-    const info = await runtime.ensure(signal, options.log)
+    const format = input.format ?? 'docx'
+    if (format === 'docx') {
+      const native = options.nativeConverter === undefined ? tryNativeWordPreview : options.nativeConverter
+      try {
+        const converted = native && await native(input, { run: options.run, log: options.log })
+        if (converted) return converted
+      } catch (error) {
+        signal.throwIfAborted()
+        if (error instanceof NativeWordPreviewFailure) throw error
+        throw new WordPreviewError('conversion')
+      }
+    }
+    const info = await runtime.ensure(signal, options.log, options.localOnly)
     const userProfile = path.join(input.profileDirectory, 'user')
     await fs.mkdir(userProfile, { recursive: true })
     await fs.writeFile(path.join(userProfile, 'registrymodifications.xcu'), PREVIEW_PROFILE)
     let result: Awaited<ReturnType<typeof runPythonProcess>>
     try {
-      const snapshot = await fs.readFile(input.sourcePath), projection = projectDocxDisplayMath(snapshot)
       let conversionPath = input.sourcePath
-      if (projection !== snapshot) {
-        const directory = path.join(path.dirname(input.sourcePath), 'projection')
-        await fs.mkdir(directory, { recursive: true })
-        conversionPath = path.join(directory, path.basename(input.sourcePath))
-        await fs.writeFile(conversionPath, projection)
+      if (format === 'docx') {
+        const snapshot = await fs.readFile(input.sourcePath), projection = projectDocxDisplayMath(snapshot)
+        if (projection !== snapshot) {
+          const directory = path.join(path.dirname(input.sourcePath), 'projection')
+          await fs.mkdir(directory, { recursive: true })
+          conversionPath = path.join(directory, path.basename(input.sourcePath))
+          await fs.writeFile(conversionPath, projection)
+        }
       }
       signal.throwIfAborted()
+      // A cancelled soffice process can leave lu*.tmp outside UserInstallation.
+      // Keep its scratch in the same disposable tree as its isolated profile.
+      const scratch = input.profileDirectory
       result = await (options.run ?? runPythonProcess)(info.executable, [
-      `-env:UserInstallation=${pathToFileURL(input.profileDirectory).href}`,
-      '--headless', '--nologo', '--nodefault', '--norestore',
-      '--convert-to', 'pdf:writer_pdf_Export', '--outdir', input.outputDirectory, conversionPath,
-    ], { cwd: input.outputDirectory, signal }) }
-    catch { throwWordPreviewError(signal, 'conversion') }
+        `-env:UserInstallation=${pathToFileURL(input.profileDirectory).href}`,
+        '--headless', '--nologo', '--nodefault', '--norestore',
+        '--convert-to', pdfExports[format].filter, '--outdir', input.outputDirectory, conversionPath,
+      ], { cwd: input.outputDirectory, signal, env: pythonEnvironment({ TMP: scratch, TEMP: scratch, TMPDIR: scratch }) })
+    } catch { throwWordPreviewError(signal, 'conversion') }
     signal.throwIfAborted()
     if (result.code !== 0) throw new WordPreviewError('conversion')
-    return { engine: { name: 'LibreOffice', version: info.version }, notices: [
-      '当前使用兼容排版预览；复杂表格、公式等版式可能与 Microsoft Word 存在差异。',
-    ] }
+    return { engine: { name: 'LibreOffice', version: info.version }, notices: [pdfExports[format].notice] }
   }
 }

@@ -62,11 +62,15 @@ export function readDocxTableLayout(table: Element) {
   const tblPr = child(table, 'tblPr'), bidi = tblPr && child(tblPr, 'bidiVisual')
   const rtl = !!bidi && !['0', 'off', 'false'].includes(bidi.getAttributeNS(NS.word, 'val') ?? '')
   const rows = children(table, NS.word, 'tr'), cells: LayoutCell[][] = [], properties: DocxTableCellProperties[][] = []
+  const minRowHeightsMm: (number | null)[] = []
   let previousMerges = new Map<number, LayoutCell>()
   for (const [rowIndex, row] of rows.entries()) {
     let column = 0
     const trPr = child(row, 'trPr'), height = trPr && child(trPr, 'trHeight')
     const twips = Number(height?.getAttributeNS(NS.word, 'val')), rule = height?.getAttributeNS(NS.word, 'hRule') || 'atLeast'
+    const heightMm = Number.isInteger(twips) && twips > 0 ? Math.round(twips * 25.4 / 1440 * 100) / 100 : 0
+    // Fixed rows have no editable minimum. Preserve their exact height in cellProperties.
+    minRowHeightsMm.push(rule === 'exact' ? null : rule === 'atLeast' ? heightMm : 0)
     const rowCells: LayoutCell[] = [], nextMerges = new Map<number, LayoutCell>()
     for (const cell of children(row, NS.word, 'tc')) {
       const props = child(cell, 'tcPr'), spanNode = props && child(props, 'gridSpan'), colspan = Number(spanNode?.getAttributeNS(NS.word, 'val') ?? 1)
@@ -76,8 +80,8 @@ export function readDocxTableLayout(table: Element) {
       const entry: LayoutCell = { node: cell, row: rowIndex, column, properties: { colspan: Number.isInteger(colspan) && colspan > 0 ? colspan : 1, rowspan: 1 } }
       const fill = props && child(props, 'shd')?.getAttributeNS(NS.word, 'fill')
       if (fill && /^[0-9a-fA-F]{6}$/.test(fill)) entry.properties.fill = fill
-      if (Number.isInteger(twips) && twips > 0 && (rule === 'exact' || rule === 'atLeast')) {
-        entry.properties.height = Math.round(twips * 25.4 / 1440 * 100) / 100
+      if (heightMm && (rule === 'exact' || rule === 'atLeast')) {
+        entry.properties.height = heightMm
         entry.properties.heightRule = rule
       }
       const align = props && child(props, 'vAlign')?.getAttributeNS(NS.word, 'val')
@@ -102,7 +106,7 @@ export function readDocxTableLayout(table: Element) {
     cells.push(rowCells); properties.push(rowCells.map(cell => cell.properties)); previousMerges = nextMerges
   }
   if (!rows.length || columns < 1 || hasOpaqueChildren(table, ['tblPr', 'tblGrid', 'tr'])) simple = false
-  return { simple, rows, cells, properties, columns, rtl }
+  return { simple, rows, cells, properties, columns, rtl, minRowHeightsMm }
 }
 
 function emptyCell(xml: Document, template?: Element) {
@@ -239,13 +243,28 @@ export function editDocxTableStructure(body: Element, edit: Extract<DocxAdvanced
   }
 }
 
+function setRowHeight(row: Element, height: number, rule: 'exact' | 'atLeast' = 'atLeast') {
+  if (height === 0) {
+    const properties = child(row, 'trPr'), existing = properties && child(properties, 'trHeight')
+    if (existing) properties.removeChild(existing)
+    return
+  }
+  const rowHeight = ensure(ensure(row, 'trPr'), 'trHeight')
+  rowHeight.setAttributeNS(NS.word, 'w:val', String(Math.round(height * 1440 / 25.4)))
+  rowHeight.setAttributeNS(NS.word, 'w:hRule', rule)
+}
+
+export function resizeDocxTableRow(body: Element, edit: Extract<DocxAdvancedEdit, { type: 'tableRowHeight' }>) {
+  const row = tableAt(body, edit.table).rows[edit.row]
+  if (!row) throw docxEditError('表格行不存在，请刷新文档后重试。')
+  setRowHeight(row, edit.minHeightMm)
+}
+
 export function styleDocxTableCells(body: Element, edit: Extract<DocxAdvancedEdit, { type: 'tableCellStyle' }>) {
   const { cells, rows, columns, rtl } = tableAt(body, edit.table), height = edit.rowCount ?? 1, width = edit.columnCount ?? 1
   if (edit.row + height > rows.length || edit.column + width > columns) throw docxEditError('单元格样式范围不存在。')
   if (edit.height !== undefined) for (const row of rows.slice(edit.row, edit.row + height)) {
-    const rowHeight = ensure(ensure(row, 'trPr'), 'trHeight')
-    rowHeight.setAttributeNS(NS.word, 'w:val', String(Math.round(edit.height * 1440 / 25.4)))
-    rowHeight.setAttributeNS(NS.word, 'w:hRule', edit.heightRule ?? 'atLeast')
+    setRowHeight(row, edit.height, edit.heightRule)
   }
   if (edit.fill === undefined && !edit.verticalAlign && !edit.border) return
   for (const row of cells.slice(edit.row, edit.row + height)) for (const cell of row) {

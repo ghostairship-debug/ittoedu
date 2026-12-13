@@ -219,7 +219,7 @@ it.each(['creation-plan.md', 'presentation-script.md'] as const)(
       expect(run.tools[0]!.result).toMatchObject({ kind: 'read', data: { loaded: [], tools: [{ name: 'project.read' }], unavailable: [] } })
       for (const request of requests) {
         const system = request.messages.filter(message => message.role === 'system').map(message => message.content).join('\n')
-        for (const guidance of ['创建完整新作时，先读', 'GLX 创作先按', 'project.apply', 'surface.add', 'course.logic', 'playback.hostNavigation'])
+        for (const guidance of ['创建完整新作时', 'GLX 创作先按', 'project.apply', 'surface.add', 'course.logic', 'playback.hostNavigation'])
           expect(system, guidance).not.toContain(guidance)
       }
       expect((await host.internalAPI.read(session.documentId)).revision).toBe(source.revision)

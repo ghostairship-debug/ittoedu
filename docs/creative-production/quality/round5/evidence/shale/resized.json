@@ -1,0 +1,414 @@
+{
+  "file": "output/q17/retest/shale/changed.glx",
+  "root": "D:\\果铃工作台",
+  "targetName": "标题",
+  "viewport": {
+    "width": 1280,
+    "height": 720
+  },
+  "pages": [
+    {
+      "name": "page.png",
+      "location": "b97d5b28-ab3e-4bd2-88ef-2bba9e758d6e",
+      "objects": [
+        {
+          "id": "instance_HwYsOU5bMGpPQnI0o_2sd",
+          "x": 272,
+          "y": 212,
+          "width": 768,
+          "height": 238,
+          "text": "",
+          "opacity": "1",
+          "color": "rgb(0, 0, 0)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        {
+          "id": "title",
+          "x": 290,
+          "y": 230,
+          "width": 732,
+          "height": 202,
+          "text": "灯熄之后",
+          "opacity": "1",
+          "color": "rgb(0, 0, 0)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        {
+          "id": "instance_Cwc3AEQsTyF336uqDnpTT",
+          "x": 290,
+          "y": 132,
+          "width": 732,
+          "height": 70,
+          "text": "点标题，开始夜间观察",
+          "opacity": "1",
+          "color": "rgb(0, 0, 0)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        {
+          "id": "stamp",
+          "x": 992,
+          "y": 636,
+          "width": 240,
+          "height": 52,
+          "text": "城市自然馆  /  03",
+          "opacity": "1",
+          "color": "rgb(0, 0, 0)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        {
+          "id": "instance_D0AYXYgpaWmL0o0QAkpcQ",
+          "x": 340,
+          "y": 458,
+          "width": 600,
+          "height": 40,
+          "text": "把目光留给白布上的细微动静。",
+          "opacity": "1",
+          "color": "rgb(0, 0, 0)",
+          "background": "rgba(0, 0, 0, 0)"
+        }
+      ],
+      "collisions": []
+    }
+  ],
+  "errors": [],
+  "warnings": [
+    "课件诊断：互动“92c1df75-a89f-4888-9112-6edbdec4573f”的动作 node.enter 未完成"
+  ],
+  "external": [],
+  "title": "自然馆",
+  "revision": 8,
+  "instances": [
+    {
+      "id": "b97d5b28-ab3e-4bd2-88ef-2bba9e758d6e",
+      "name": "第 1 页",
+      "definitionId": "guoling.container.slide",
+      "kind": "builtin"
+    },
+    {
+      "id": "title",
+      "name": "标题",
+      "frame": {
+        "width": 732,
+        "height": 202,
+        "transform": [
+          1,
+          0,
+          0,
+          1,
+          290,
+          230
+        ]
+      },
+      "definitionId": "guoling.text",
+      "kind": "builtin"
+    },
+    {
+      "id": "stamp",
+      "name": "馆签",
+      "frame": {
+        "width": 240,
+        "height": 52,
+        "transform": [
+          1,
+          0,
+          0,
+          1,
+          992,
+          636
+        ]
+      },
+      "definitionId": "guoling.text",
+      "kind": "builtin"
+    },
+    {
+      "id": "instance_Cwc3AEQsTyF336uqDnpTT",
+      "name": "点击提示",
+      "frame": {
+        "width": 732,
+        "height": 70,
+        "transform": [
+          1,
+          0,
+          0,
+          1,
+          290,
+          132
+        ]
+      },
+      "frameLink": {
+        "anchorId": "title",
+        "relation": "above",
+        "gap": 28,
+        "align": "stretch"
+      },
+      "definitionId": "guoling.text",
+      "kind": "builtin"
+    },
+    {
+      "id": "instance_OZwMvflZ4Qw5OVzn40zs8",
+      "name": "注解",
+      "frame": {
+        "width": 732,
+        "height": 70,
+        "transform": [
+          1,
+          0,
+          0,
+          1,
+          290,
+          448
+        ]
+      },
+      "frameLink": {
+        "anchorId": "title",
+        "relation": "below",
+        "gap": 16,
+        "align": "stretch"
+      },
+      "definitionId": "guoling.text",
+      "kind": "builtin"
+    },
+    {
+      "id": "instance_HwYsOU5bMGpPQnI0o_2sd",
+      "name": "背景装饰",
+      "frame": {
+        "width": 768,
+        "height": 238,
+        "transform": [
+          1,
+          0,
+          0,
+          1,
+          272,
+          212
+        ]
+      },
+      "frameLink": {
+        "anchorId": "title",
+        "relation": "behind",
+        "padding": 18
+      },
+      "definitionId": "guoling.web",
+      "kind": "builtin"
+    },
+    {
+      "id": "c68b6d35-3f08-46dc-b1e7-db3549f5f1de",
+      "name": "互动与动画",
+      "definitionId": "guoling.interactions",
+      "kind": "builtin"
+    },
+    {
+      "id": "instance_D0AYXYgpaWmL0o0QAkpcQ",
+      "name": "观察任务",
+      "frame": {
+        "width": 600,
+        "height": 40,
+        "transform": [
+          1,
+          0,
+          0,
+          1,
+          340,
+          458
+        ]
+      },
+      "definitionId": "guoling.text",
+      "kind": "builtin"
+    }
+  ],
+  "bundle": "output\\q17\\retest\\shale\\rendered\\compiled-player.iife.js",
+  "html": {
+    "bytes": 1272786,
+    "diagnostics": [],
+    "offlinePrepared": true
+  },
+  "browser": "159.0.8154.58",
+  "pptx": {
+    "status": "partial",
+    "slideCount": 1,
+    "diagnostics": [
+      {
+        "severity": "warning",
+        "code": "format-difference",
+        "surfaceId": "b97d5b28-ab3e-4bd2-88ef-2bba9e758d6e",
+        "instanceId": "instance_HwYsOU5bMGpPQnI0o_2sd",
+        "message": "PPTX 未表达这些外框 CSS：pointerEvents；专业数据与作者样式仍保存在工程中。"
+      },
+      {
+        "severity": "warning",
+        "code": "runtime-static-capture",
+        "surfaceId": "b97d5b28-ab3e-4bd2-88ef-2bba9e758d6e",
+        "instanceId": "instance_HwYsOU5bMGpPQnI0o_2sd",
+        "message": "已使用宿主提供的实际运行图面；PPTX 中为静态图片，源码和专业数据保留在工程中。"
+      },
+      {
+        "severity": "warning",
+        "code": "format-difference",
+        "surfaceId": "b97d5b28-ab3e-4bd2-88ef-2bba9e758d6e",
+        "instanceId": "title",
+        "message": "PPTX 未表达这些外框 CSS：textShadow；专业数据与作者样式仍保存在工程中。"
+      },
+      {
+        "severity": "warning",
+        "code": "format-difference",
+        "surfaceId": "b97d5b28-ab3e-4bd2-88ef-2bba9e758d6e",
+        "instanceId": "stamp",
+        "message": "PPTX 未表达这些外框 CSS：border、borderRadius、letterSpacing；专业数据与作者样式仍保存在工程中。"
+      },
+      {
+        "severity": "warning",
+        "code": "behavior-omitted",
+        "surfaceId": "b97d5b28-ab3e-4bd2-88ef-2bba9e758d6e",
+        "instanceId": "c68b6d35-3f08-46dc-b1e7-db3549f5f1de",
+        "message": "仅独立的对象点击跳转可映射为 PPTX 页内链接，其他行为和源码保留在工程中。"
+      }
+    ],
+    "slides": [
+      {
+        "page": 1,
+        "nativeText": [
+          "灯熄之后",
+          "点标题，开始夜间观察",
+          "先关掉手电，再看白布上停了几只蛾。",
+          "城市自然馆  /  03",
+          "把目光留给白布上的细微动静。"
+        ],
+        "nativeShapesWithoutText": 0,
+        "pictures": 1,
+        "links": 0
+      }
+    ]
+  },
+  "click": {
+    "id": "title",
+    "name": "标题",
+    "box": {
+      "x": 290,
+      "y": 230,
+      "width": 732,
+      "height": 202
+    },
+    "point": {
+      "x": 656,
+      "y": 331
+    },
+    "hit": {
+      "tag": "SPAN",
+      "id": "title"
+    },
+    "event": {
+      "trusted": true,
+      "x": 656,
+      "y": 331,
+      "path": [
+        "title"
+      ]
+    },
+    "appeared": [
+      "instance_OZwMvflZ4Qw5OVzn40zs8"
+    ],
+    "disappeared": [],
+    "changedPixels": 3381
+  },
+  "review": [
+    {
+      "name": "after.png",
+      "可见文字相交": [
+        "先关掉手电，再看白布上停了几只蛾。",
+        "把目光留给白布上的细微动静。"
+      ],
+      "位置": [
+        493,
+        467.6,
+        294,
+        23.7
+      ]
+    }
+  ],
+  "after": {
+    "name": "after.png",
+    "location": "b97d5b28-ab3e-4bd2-88ef-2bba9e758d6e",
+    "objects": [
+      {
+        "id": "instance_HwYsOU5bMGpPQnI0o_2sd",
+        "x": 272,
+        "y": 212,
+        "width": 768,
+        "height": 238,
+        "text": "",
+        "opacity": "1",
+        "color": "rgb(0, 0, 0)",
+        "background": "rgba(0, 0, 0, 0)"
+      },
+      {
+        "id": "title",
+        "x": 290,
+        "y": 230,
+        "width": 732,
+        "height": 202,
+        "text": "灯熄之后",
+        "opacity": "1",
+        "color": "rgb(0, 0, 0)",
+        "background": "rgba(0, 0, 0, 0)"
+      },
+      {
+        "id": "instance_Cwc3AEQsTyF336uqDnpTT",
+        "x": 290,
+        "y": 132,
+        "width": 732,
+        "height": 70,
+        "text": "点标题，开始夜间观察",
+        "opacity": "1",
+        "color": "rgb(0, 0, 0)",
+        "background": "rgba(0, 0, 0, 0)"
+      },
+      {
+        "id": "instance_OZwMvflZ4Qw5OVzn40zs8",
+        "x": 290,
+        "y": 448,
+        "width": 732,
+        "height": 70,
+        "text": "先关掉手电，再看白布上停了几只蛾。",
+        "opacity": "1",
+        "color": "rgb(0, 0, 0)",
+        "background": "rgba(0, 0, 0, 0)"
+      },
+      {
+        "id": "stamp",
+        "x": 992,
+        "y": 636,
+        "width": 240,
+        "height": 52,
+        "text": "城市自然馆  /  03",
+        "opacity": "1",
+        "color": "rgb(0, 0, 0)",
+        "background": "rgba(0, 0, 0, 0)"
+      },
+      {
+        "id": "instance_D0AYXYgpaWmL0o0QAkpcQ",
+        "x": 340,
+        "y": 458,
+        "width": 600,
+        "height": 40,
+        "text": "把目光留给白布上的细微动静。",
+        "opacity": "1",
+        "color": "rgb(0, 0, 0)",
+        "background": "rgba(0, 0, 0, 0)"
+      }
+    ],
+    "collisions": [
+      {
+        "a": "instance_OZwMvflZ4Qw5OVzn40zs8",
+        "b": "instance_D0AYXYgpaWmL0o0QAkpcQ",
+        "rect": [
+          493,
+          467.6,
+          294,
+          23.7
+        ]
+      }
+    ]
+  },
+  "ok": true,
+  "ms": 4040
+}

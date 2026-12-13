@@ -264,6 +264,14 @@ export function htmlActionPageOperation(input: HtmlPageOperation): HtmlPageState
   // Observe rendered text once, at its text/control owner. Container innerText and
   // textContent repeat descendants and can expose hidden source or offscreen results.
   // This is intentionally separate from action preparation and its fingerprint.
+  // Chromium can return nonempty boxes for a collapsed details body. Its
+  // ::details-content hides direct text and all children except the first summary.
+  const hiddenDetailsContent = (node: Node) => {
+    const owner = node.parentElement
+    return owner?.localName === 'details' && !owner.hasAttribute('open')
+      && owner.querySelector(':scope > summary') !== node
+      && getComputedStyle(owner, '::details-content').contentVisibility === 'hidden'
+  }
   const observationRect = (rect: Pick<DOMRect, 'left' | 'top' | 'right' | 'bottom'>, element: Element) => {
     let left = Math.max(0, rect.left), top = Math.max(0, rect.top)
     let right = Math.min(innerWidth, rect.right), bottom = Math.min(innerHeight, rect.bottom)
@@ -275,7 +283,7 @@ export function htmlActionPageOperation(input: HtmlPageOperation): HtmlPageState
     if (visibility === 'hidden' || visibility === 'collapse') return null
     for (let parent: Element | null = element; parent; parent = parentOf(parent)) {
       const style = getComputedStyle(parent)
-      if (style.display === 'none' || style.opacity === '0' || style.contentVisibility === 'hidden') return null
+      if (style.display === 'none' || style.opacity === '0' || style.contentVisibility === 'hidden' || hiddenDetailsContent(parent)) return null
       if (style.display === 'contents') continue
       const clip = overflowRect(parent, element)
       if (/(hidden|clip|scroll|auto)/.test(style.overflowX)) { left = Math.max(left, clip.left); right = Math.min(right, clip.right) }
@@ -293,7 +301,7 @@ export function htmlActionPageOperation(input: HtmlPageOperation): HtmlPageState
       && paintEdge(visible.right) === paintEdge(rect.right) && paintEdge(visible.bottom) === paintEdge(rect.bottom)
   const renderedText = (node: Text): string => {
     const parent = textParent(node)
-    if (!parent || parent.closest('script,style,noscript,template')) return ''
+    if (!parent || parent.closest('script,style,noscript,template') || hiddenDetailsContent(node)) return ''
     const text = node.data
     const range = document.createRange()
     range.selectNodeContents(node)

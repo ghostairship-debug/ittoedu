@@ -1,0 +1,164 @@
+{
+  "quartz": {
+    "stage": "final",
+    "score": 96.0,
+    "versions": 4,
+    "allCalls": 53,
+    "lastCalls": 14,
+    "titleMs": [
+      24
+    ],
+    "lastMs": 445,
+    "renderMs": [
+      14266,
+      11230,
+      14954,
+      7378
+    ],
+    "titleHitAndShown": true,
+    "offline": true,
+    "historyAndCold": true,
+    "independent": true,
+    "oldGap": 16,
+    "newGap": -16,
+    "plates": {
+      "光晕衬底": false
+    },
+    "promptOut": 1,
+    "pptx": "partial"
+  },
+  "cobalt": {
+    "stage": "final",
+    "score": 87.0,
+    "versions": 2,
+    "allCalls": 14,
+    "lastCalls": 7,
+    "titleMs": [
+      30
+    ],
+    "lastMs": 448,
+    "renderMs": [
+      5233,
+      6010
+    ],
+    "titleHitAndShown": true,
+    "offline": true,
+    "historyAndCold": true,
+    "independent": true,
+    "oldGap": 16,
+    "newGap": 16,
+    "plates": {
+      "月下花丛与双蛾": false,
+      "双翼卷须衬底": true
+    },
+    "promptOut": 0,
+    "pptx": "partial"
+  },
+  "reed": {
+    "stage": "first",
+    "score": 57.5,
+    "versions": 3,
+    "allCalls": 22,
+    "lastCalls": 8,
+    "titleMs": [
+      50
+    ],
+    "lastMs": 258,
+    "renderMs": [
+      16555,
+      7248,
+      11249
+    ],
+    "titleHitAndShown": true,
+    "offline": true,
+    "historyAndCold": true,
+    "independent": true,
+    "oldGap": 7,
+    "newGap": -25,
+    "plates": {
+      "暮蓝标题衬底": false
+    },
+    "promptOut": 0,
+    "pptx": "partial"
+  },
+  "wheat": {
+    "stage": "first",
+    "score": 60.5,
+    "versions": 2,
+    "allCalls": 11,
+    "lastCalls": 6,
+    "titleMs": [
+      51
+    ],
+    "lastMs": 263,
+    "renderMs": [
+      11257,
+      11257
+    ],
+    "titleHitAndShown": true,
+    "offline": true,
+    "historyAndCold": true,
+    "independent": true,
+    "oldGap": 16,
+    "newGap": 16,
+    "plates": {
+      "夜色底版": false,
+      "标题衬底": true
+    },
+    "promptOut": 0,
+    "pptx": "partial"
+  },
+  "transfer": {
+    "stage": "final",
+    "score": null,
+    "versions": 2,
+    "allCalls": 15,
+    "lastCalls": 6,
+    "titleMs": [
+      66
+    ],
+    "lastMs": 1215,
+    "renderMs": [
+      16186,
+      15766
+    ],
+    "titleHitAndShown": true,
+    "offline": true,
+    "historyAndCold": true,
+    "independent": true,
+    "oldGap": 16,
+    "newGap": 16,
+    "plates": {
+      "展翅夜蛾与星盘": false,
+      "光晕衬底": true
+    },
+    "promptOut": 1,
+    "pptx": "partial"
+  },
+  "exchange": {
+    "stage": "first",
+    "score": null,
+    "versions": 1,
+    "allCalls": 5,
+    "lastCalls": 5,
+    "titleMs": [
+      68
+    ],
+    "lastMs": 268,
+    "renderMs": [
+      12985
+    ],
+    "titleHitAndShown": true,
+    "offline": true,
+    "historyAndCold": true,
+    "independent": true,
+    "oldGap": 16,
+    "newGap": 16,
+    "plates": {
+      "夜色底版": false,
+      "标题衬底": true
+    },
+    "promptOut": 1,
+    "pptx": "partial"
+  }
+}

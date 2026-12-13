@@ -4,6 +4,7 @@ import { XMLSerializer } from '@xmldom/xmldom'
 import { UserFacingError } from '../../../shared/errors'
 import { children, descendants, NS, type OfficePackage } from './officePackage'
 import { address, cellScalar, sharedStrings, sheets, xlsxStylePart } from './xlsxContent'
+import { xlsxBarBound } from '../../../shared/workbench/xlsxCreation'
 import { xlsxConditionalFormatRuleSchema, xlsxDataValidationRuleSchema, xlsxRuleContains, xlsxRuleRange, xlsxValidationDescription, xlsxValidationFeedback,
   type XlsxConditionalFormatRule, type XlsxConditionalInspection, type XlsxDataValidationRule, type XlsxRuleEdit, type XlsxRuleScalar, type XlsxValidationInspection } from '../../../shared/workbench/xlsxRules'
 
@@ -31,10 +32,14 @@ function validation(node: Element, index: number): XlsxValidationInspection {
       const parsed = xlsxDataValidationRuleSchema.safeParse({ kind: 'list', values: source.slice(1, -1).replaceAll('""', '"').split(','), allowBlank })
       if (parsed.success) rule = parsed.data
     }
-    if ((type === 'whole' || type === 'decimal') && (!node.getAttribute('operator') || node.getAttribute('operator') === 'between') && second.length === 1) {
-      const minimum = numeric(source), maximum = numeric(second[0].textContent)
-      const parsed = xlsxDataValidationRuleSchema.safeParse({ kind: 'number', minimum, maximum, whole: type === 'whole', allowBlank })
-      if (parsed.success) rule = parsed.data
+    if (type === 'whole' || type === 'decimal') {
+      const operator = node.getAttribute('operator') || 'between'
+      const maximum = second.length === 1 ? numeric(second[0].textContent) : undefined
+      // A non-literal upper bound in a between rule is not an open interval.
+      if ((operator === 'between' && maximum !== undefined) || (operator === 'greaterThanOrEqual' && second.length === 0)) {
+        const parsed = xlsxDataValidationRuleSchema.safeParse({ kind: 'number', minimum: numeric(source), maximum, whole: type === 'whole', allowBlank })
+        if (parsed.success) rule = parsed.data
+      }
     }
   }
   return { id: `validation-${index}`, ranges: refs, supported: !!rule, enforce, ...(rule ? { rule } : {}),
@@ -67,23 +72,69 @@ function parseCondition(node: Element, refs: string[], dxf?: Element): XlsxCondi
   return parsed.success ? parsed.data : undefined
 }
 
+const x14 = 'http://schemas.microsoft.com/office/spreadsheetml/2009/9/main'
+
+// Excel stores the positive colour and the signed scale in two parts of one
+// rule. Join by native id, leaving unrelated extensions to the usual fallback.
+function inspectDataBar(node: Element, refs: string[], extensions: Map<string, Element>) {
+  if (node.getAttribute('type') !== 'dataBar' || refs.length !== 1 || !validRanges(refs)) return
+  const base = children(node, NS.sheet, 'dataBar')[0]
+  const id = descendants(node, x14, 'id')[0]?.textContent
+  const extension = id && extensions.get(id)
+  if (!base || !extension || extensionRanges(extension).join(' ') !== refs[0] ||
+    ['0', 'false'].includes(base.getAttribute('showValue') ?? '')) return
+  const bar = descendants(extension, x14, 'dataBar')[0]
+  if (!bar || bar.getAttribute('gradient') !== '0' || enabled(bar.getAttribute('border')) ||
+    (bar.getAttribute('axisPosition') || 'auto') !== 'auto' || bar.getAttribute('direction') === 'rightToLeft' ||
+    Number(bar.getAttribute('minLength') || 0) !== 0 || Number(bar.getAttribute('maxLength') || 100) !== 100) return
+  const positive = color(children(base, NS.sheet, 'color')[0])
+  const negative = color(children(bar, x14, 'negativeFillColor')[0])
+  const axis = color(children(bar, x14, 'axisColor')[0])
+  const limits = children(bar, x14, 'cfvo')
+  if (!positive || !negative || !axis || limits.length !== 2) return
+  const bounds = limits.map((limit, index) => {
+    const type = limit.getAttribute('type'), value = limit.textContent?.trim()
+    if (type === 'num') return numeric(value) ?? null
+    if (type === (index ? 'autoMax' : 'autoMin') ||
+      type === 'formula' && value === xlsxBarBound(refs[0], index ? 'MAX' : 'MIN')) return undefined
+    return null
+  })
+  const [minimum, maximum] = bounds
+  if (minimum === null || maximum === null) return
+  return { extension, dataBar: { minimum, maximum, color: positive, negativeColor: negative, axisColor: axis } }
+}
+
 export function inspectXlsxRules(pkg: OfficePackage, sheet: Sheet): { dataValidations: XlsxValidationInspection[]; conditionalFormats: XlsxConditionalInspection[] } {
   const validations = children(sheet.xml.documentElement, NS.sheet, 'dataValidations')[0]
   const dataValidations: XlsxValidationInspection[] = validations ? children(validations, NS.sheet, 'dataValidation').map(validation) : []
   dataValidations.push(...extensionRules(sheet, 'dataValidation').map((node, index) => ({ id: `validation-extension-${index}`, ranges: extensionRanges(node), supported: false, enforce: enabled(node.getAttribute('showErrorMessage')) && (!node.getAttribute('errorStyle') || node.getAttribute('errorStyle') === 'stop'), message: '原件包含扩展数据验证；当前保留规则，不能可靠解释其条件。' })))
   const stylePart = xlsxStylePart(pkg), styleRoot = stylePart ? pkg.xml(stylePart).documentElement : undefined
   const dxfs = styleRoot && children(styleRoot, NS.sheet, 'dxfs')[0], records = dxfs ? children(dxfs, NS.sheet, 'dxf') : []
+  const extensions = new Set(extensionRules(sheet, 'conditionalFormatting'))
+  const bars = new Map<string, Element>()
+  for (const extension of extensions) {
+    const rules = children(extension, x14, 'cfRule'), id = rules[0]?.getAttribute('id')
+    if (id && rules.length === 1 && rules[0].getAttribute('type') === 'dataBar') bars.set(id, extension)
+  }
   const conditionalFormats: XlsxConditionalInspection[] = children(sheet.xml.documentElement, NS.sheet, 'conditionalFormatting').flatMap((container, index) => {
     const refs = ranges(container)
     const nodes = children(container, NS.sheet, 'cfRule')
     if (!nodes.length) return [{ id: `conditional-${index}-0`, ranges: refs, supported: false, priority: 0, message: '原件条件格式容器无法可靠解释；当前保留原内容。' }]
     return nodes.map((node, ruleIndex) => {
-      const rule = noUnknownChildren(container, ['cfRule']) && knownAttributes(container, ['sqref']) ? parseCondition(node, refs, node.hasAttribute('dxfId') ? records[Number(node.getAttribute('dxfId'))] : undefined) : undefined, priority = Number(node.getAttribute('priority')) || 0
+      const simple = noUnknownChildren(container, ['cfRule']) && knownAttributes(container, ['sqref'])
+      const priority = Number(node.getAttribute('priority')) || 0
+      const bar = simple && inspectDataBar(node, refs, bars)
+      if (bar) {
+        extensions.delete(bar.extension)
+        return { id: `conditional-${index}-${ruleIndex}`, ranges: refs, supported: true, priority, dataBar: bar.dataBar,
+          message: '数据条共用刻度，随数值变化。可在 Excel 中调整规则。' }
+      }
+      const rule = simple ? parseCondition(node, refs, node.hasAttribute('dxfId') ? records[Number(node.getAttribute('dxfId'))] : undefined) : undefined
       return { id: `conditional-${index}-${ruleIndex}`, ranges: refs, supported: !!rule, priority, ...(rule ? { rule } : {}),
         message: rule ? `数值${rule.operator === 'between' ? `介于 ${rule.value} 至 ${rule.maximum}` : rule.operator === 'greaterThan' ? `大于 ${rule.value}` : rule.operator === 'lessThan' ? `小于 ${rule.value}` : `等于 ${rule.value}`}时应用颜色。` : '此区域保留了原件中的复杂条件格式；当前显示不代替原软件的完整规则效果。' }
     })
   })
-  conditionalFormats.push(...extensionRules(sheet, 'conditionalFormatting').map((node, index) => ({ id: `conditional-extension-${index}`, ranges: extensionRanges(node), supported: false, priority: 0, message: '原件包含扩展条件格式；当前保留规则，显示不代替原软件的完整规则效果。' })))
+  conditionalFormats.push(...Array.from(extensions, (node, index) => ({ id: `conditional-extension-${index}`, ranges: extensionRanges(node), supported: false, priority: 0, message: '原件包含扩展条件格式；当前保留规则，显示不代替原软件的完整规则效果。' })))
   return { dataValidations, conditionalFormats }
 }
 
@@ -155,7 +206,11 @@ export function editXlsxRules(pkg: OfficePackage, sheet: Sheet, edit: XlsxRuleEd
       node.setAttribute('sqref', ref); node.setAttribute('type', rule.kind === 'list' ? 'list' : rule.whole ? 'whole' : 'decimal'); node.setAttribute('allowBlank', rule.allowBlank === false ? '0' : '1'); node.setAttribute('showErrorMessage', '1'); node.setAttribute('errorStyle', 'stop'); node.setAttribute('showInputMessage', '1')
       const message = xlsxValidationDescription(rule).slice(0, 255); node.setAttribute('errorTitle', '输入不符合规则'); node.setAttribute('error', message); node.setAttribute('promptTitle', '数据验证'); node.setAttribute('prompt', message)
       if (rule.kind === 'list') node.appendChild(element(sheet.xml, 'formula1', '"' + rule.values.join(',').replaceAll('"', '""') + '"'))
-      else { node.setAttribute('operator', 'between'); node.appendChild(element(sheet.xml, 'formula1', String(rule.minimum))); node.appendChild(element(sheet.xml, 'formula2', String(rule.maximum))) }
+      else {
+        node.setAttribute('operator', rule.maximum === undefined ? 'greaterThanOrEqual' : 'between')
+        node.appendChild(element(sheet.xml, 'formula1', String(rule.minimum)))
+        if (rule.maximum !== undefined) node.appendChild(element(sheet.xml, 'formula2', String(rule.maximum)))
+      }
       container.appendChild(node)
     }
     if (container) { const count = children(container, NS.sheet, 'dataValidation').length; if (count) container.setAttribute('count', String(count)); else root.removeChild(container) }

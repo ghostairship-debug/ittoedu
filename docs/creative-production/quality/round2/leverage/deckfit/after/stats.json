@@ -1,0 +1,125 @@
+[
+  {
+    "code": "SP",
+    "source": "docs/creative-production/quality/round2/metrics/runs/SP.json",
+    "bytes": 30433,
+    "ms": 87.93310000000002,
+    "info": [
+      {
+        "title": "星空夜只留两项",
+        "body": 24,
+        "heading": 40,
+        "highlight": 50,
+        "label": 22,
+        "art": [
+          289.19677165354335,
+          252
+        ]
+      },
+      {
+        "title": "两项组合，望远镜搭配覆盖最多",
+        "body": 22,
+        "heading": 40,
+        "highlight": 38,
+        "label": 22,
+        "art": [
+          210,
+          170.3773228346457
+        ],
+        "chart": {
+          "x": 486,
+          "y": 118,
+          "width": 420,
+          "height": 221,
+          "rotation": 0
+        }
+      },
+      {
+        "title": "推荐方案下，14 人未被覆盖",
+        "body": 24,
+        "heading": 40,
+        "highlight": 76,
+        "label": 22,
+        "art": [
+          254,
+          222.50519685039367
+        ]
+      }
+    ]
+  },
+  {
+    "code": "IP",
+    "source": "docs/creative-production/quality/round2/metrics/runs/IP.json",
+    "bytes": 34702,
+    "ms": 14.694699999999955,
+    "info": [
+      {
+        "title": "复测：净增 12 人，变化不止 12 人",
+        "body": 18,
+        "heading": 40,
+        "highlight": 35,
+        "label": 22,
+        "chart": {
+          "x": 54,
+          "y": 240,
+          "width": 304,
+          "height": 266,
+          "rotation": 0
+        }
+      },
+      {
+        "title": "把 60 人的去向逐个对上",
+        "body": 21,
+        "heading": 40,
+        "chart": {
+          "x": 54,
+          "y": 118,
+          "width": 310,
+          "height": 388,
+          "rotation": 0
+        }
+      },
+      {
+        "title": "目标检查：一项达到，一项还差 2 人",
+        "body": 24,
+        "heading": 40,
+        "highlight": 44,
+        "label": 22
+      }
+    ]
+  },
+  {
+    "code": "FP",
+    "source": "docs/creative-production/quality/round2/metrics/runs/FP.json",
+    "bytes": 28270,
+    "ms": 10.555199999999957,
+    "info": [
+      {
+        "title": "七个任务，逐次对照",
+        "body": 22,
+        "heading": 40,
+        "chart": {
+          "x": 54,
+          "y": 118,
+          "width": 852,
+          "height": 301,
+          "rotation": 0
+        }
+      },
+      {
+        "title": "为什么平均数和中位数意见相反",
+        "body": 24,
+        "heading": 40,
+        "highlight": 75,
+        "label": 22
+      },
+      {
+        "title": "按约定数达标：下一轮带新版",
+        "body": 24,
+        "heading": 40,
+        "highlight": 104,
+        "label": 22
+      }
+    ]
+  }
+]

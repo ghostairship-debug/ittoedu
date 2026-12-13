@@ -9,7 +9,7 @@ import type { measuredSlideTextDiagnostics } from '../../src/main/workbench/cont
 let browser: Browser, page: Page
 beforeAll(async () => {
   const bundle = await build({ stdin: { contents: "export {captureHtmlDesignViewport} from './src/main/workbench/contentApply/measurement/browserCapture';export {measuredSlideTextDiagnostics} from './src/main/workbench/contentApply/measurement/measuredSlideTextDiagnostics';", resolveDir: process.cwd(), loader: 'ts' }, bundle: true, write: false, platform: 'browser', format: 'iife', globalName: 'PrecisionCapture', target: 'es2022' })
-  browser = await chromium.launch({ headless: true })
+  browser = await chromium.launch({ headless: true, executablePath: process.env.GUOLING_TEST_CHROMIUM_EXECUTABLE })
   page = await browser.newPage({ viewport: { width: 1280, height: 720 } })
   await page.addScriptTag({ content: bundle.outputFiles[0]!.text })
 })
@@ -37,6 +37,23 @@ it('reports clipped slide captions and text covered by opaque footer paint', asy
   ])
   expect(layout(await capture(stage.replace('background:white', 'background:transparent'), true))).toHaveLength(1)
   expect(layout(await capture(stage.replace('overflow:hidden', 'overflow:auto'), true))).toEqual([])
+})
+
+it('locates a clipped row once on a padded slide and reports its actual equal-width budget', async () => {
+  const items = Array.from({ length: 8 }, (_, i) => `<div><b>${8 - i}</b><span>abc</span></div>`).join('')
+  const html = `<style>
+    body{padding:24px 64px;overflow:hidden}
+    .strip{display:flex;direction:rtl;justify-content:center;gap:16px}
+    .strip>div{display:grid;place-items:center;min-width:180px}
+    </style><main><section class="strip">${items}</section></main>`
+  const clipped = async (source: string) => (await capture(source, true)).diagnostics.filter(d => d.code === 'html-text-clipped')
+  expect(await clipped(html)).toEqual([expect.objectContaining({
+    level: 'warning', sourcePath: [0, 0], message: expect.stringMatching(/\.strip.*8 项.*1552px.*1152px.*180px.*16px.*5 项.*130px/),
+  })])
+  expect(await clipped(html.replace('180px', '130px'))).toEqual([])
+  expect(await clipped(html.replace('direction:rtl', 'overflow:auto'))).toEqual([])
+  expect(await clipped('<main style="margin:48px"><b style="position:absolute;left:1320px">Outside</b></main>'))
+    .toEqual([expect.objectContaining({ message: expect.stringContaining('Outside') })])
 })
 
 it('keeps the actual subpixel widths of the frozen one-line example instead of CSSOM serialization', async () => {

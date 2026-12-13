@@ -1,0 +1,310 @@
+{
+  "since_utc": "2026-12-13T12:08:06.572Z",
+  "groups": {
+    "commission": 115643,
+    "development": 50621412,
+    "integration": 56421801,
+    "production": 2489113,
+    "review": 1753031,
+    "validation": 7537759
+  },
+  "rows": [
+    {
+      "agent": "art_assets",
+      "group": "development",
+      "last_snapshot_utc": "2026-12-13T12:31:39.484Z",
+      "input_tokens": 3733772,
+      "cached_input_tokens": 3665536,
+      "cache_write_input_tokens": 0,
+      "output_tokens": 25784,
+      "reasoning_output_tokens": 4364,
+      "total_tokens": 3759556
+    },
+    {
+      "agent": "audit_decks",
+      "group": "validation",
+      "last_snapshot_utc": "2026-12-13T12:33:31.780Z",
+      "input_tokens": 643653,
+      "cached_input_tokens": 596096,
+      "cache_write_input_tokens": 0,
+      "output_tokens": 4127,
+      "reasoning_output_tokens": 83,
+      "total_tokens": 647780
+    },
+    {
+      "agent": "commission",
+      "group": "commission",
+      "last_snapshot_utc": "2026-12-13T12:11:30.048Z",
+      "input_tokens": 111372,
+      "cached_input_tokens": 99712,
+      "cache_write_input_tokens": 0,
+      "output_tokens": 4271,
+      "reasoning_output_tokens": 1438,
+      "total_tokens": 115643
+    },
+    {
+      "agent": "data_bind",
+      "group": "development",
+      "last_snapshot_utc": "2026-12-13T12:38:23.303Z",
+      "input_tokens": 8618169,
+      "cached_input_tokens": 8514176,
+      "cache_write_input_tokens": 0,
+      "output_tokens": 41164,
+      "reasoning_output_tokens": 12815,
+      "total_tokens": 8659333
+    },
+    {
+      "agent": "editcheck",
+      "group": "validation",
+      "last_snapshot_utc": "2026-12-13T12:36:15.346Z",
+      "input_tokens": 2906663,
+      "cached_input_tokens": 2860160,
+      "cache_write_input_tokens": 0,
+      "output_tokens": 14500,
+      "reasoning_output_tokens": 1377,
+      "total_tokens": 2921163
+    },
+    {
+      "agent": "excel_visual",
+      "group": "development",
+      "last_snapshot_utc": "2026-12-13T12:36:57.052Z",
+      "input_tokens": 9460188,
+      "cached_input_tokens": 9328000,
+      "cache_write_input_tokens": 0,
+      "output_tokens": 33926,
+      "reasoning_output_tokens": 5886,
+      "total_tokens": 9494114
+    },
+    {
+      "agent": "glx_semantics",
+      "group": "development",
+      "last_snapshot_utc": "2026-12-13T12:19:30.686Z",
+      "input_tokens": 3228082,
+      "cached_input_tokens": 3150848,
+      "cache_write_input_tokens": 0,
+      "output_tokens": 17661,
+      "reasoning_output_tokens": 3917,
+      "total_tokens": 3245743
+    },
+    {
+      "agent": "harvest",
+      "group": "development",
+      "last_snapshot_utc": "2026-12-13T12:31:44.044Z",
+      "input_tokens": 623180,
+      "cached_input_tokens": 595968,
+      "cache_write_input_tokens": 0,
+      "output_tokens": 4998,
+      "reasoning_output_tokens": 499,
+      "total_tokens": 628178
+    },
+    {
+      "agent": "label_height",
+      "group": "development",
+      "last_snapshot_utc": "2026-12-13T12:31:14.212Z",
+      "input_tokens": 1168438,
+      "cached_input_tokens": 1119872,
+      "cache_write_input_tokens": 0,
+      "output_tokens": 6251,
+      "reasoning_output_tokens": 898,
+      "total_tokens": 1174689
+    },
+    {
+      "agent": "local_edit",
+      "group": "development",
+      "last_snapshot_utc": "2026-12-13T12:16:01.638Z",
+      "input_tokens": 1955068,
+      "cached_input_tokens": 1910016,
+      "cache_write_input_tokens": 0,
+      "output_tokens": 12725,
+      "reasoning_output_tokens": 3778,
+      "total_tokens": 1967793
+    },
+    {
+      "agent": "main",
+      "group": "integration",
+      "last_snapshot_utc": "2026-12-13T12:51:06.067Z",
+      "input_tokens": 56348517,
+      "cached_input_tokens": 56060672,
+      "cache_write_input_tokens": 0,
+      "output_tokens": 73284,
+      "reasoning_output_tokens": 9172,
+      "total_tokens": 56421801
+    },
+    {
+      "agent": "make_amber",
+      "group": "production",
+      "last_snapshot_utc": "2026-12-13T12:30:42.782Z",
+      "input_tokens": 1126129,
+      "cached_input_tokens": 1099008,
+      "cache_write_input_tokens": 0,
+      "output_tokens": 26204,
+      "reasoning_output_tokens": 6844,
+      "total_tokens": 1152333
+    },
+    {
+      "agent": "make_coral",
+      "group": "production",
+      "last_snapshot_utc": "2026-12-13T12:23:15.286Z",
+      "input_tokens": 444960,
+      "cached_input_tokens": 410496,
+      "cache_write_input_tokens": 0,
+      "output_tokens": 9825,
+      "reasoning_output_tokens": 2139,
+      "total_tokens": 454785
+    },
+    {
+      "agent": "make_jade",
+      "group": "production",
+      "last_snapshot_utc": "2026-12-13T12:21:44.499Z",
+      "input_tokens": 286482,
+      "cached_input_tokens": 230784,
+      "cache_write_input_tokens": 0,
+      "output_tokens": 6439,
+      "reasoning_output_tokens": 1561,
+      "total_tokens": 292921
+    },
+    {
+      "agent": "make_umber",
+      "group": "production",
+      "last_snapshot_utc": "2026-12-13T12:27:57.619Z",
+      "input_tokens": 571404,
+      "cached_input_tokens": 553728,
+      "cache_write_input_tokens": 0,
+      "output_tokens": 17670,
+      "reasoning_output_tokens": 6158,
+      "total_tokens": 589074
+    },
+    {
+      "agent": "native_vector",
+      "group": "development",
+      "last_snapshot_utc": "2026-12-13T12:29:54.044Z",
+      "input_tokens": 5804099,
+      "cached_input_tokens": 5718272,
+      "cache_write_input_tokens": 0,
+      "output_tokens": 31878,
+      "reasoning_output_tokens": 7850,
+      "total_tokens": 5835977
+    },
+    {
+      "agent": "readability",
+      "group": "validation",
+      "last_snapshot_utc": "2026-12-13T12:44:36.524Z",
+      "input_tokens": 192637,
+      "cached_input_tokens": 177792,
+      "cache_write_input_tokens": 0,
+      "output_tokens": 1048,
+      "reasoning_output_tokens": 49,
+      "total_tokens": 193685
+    },
+    {
+      "agent": "renderbench",
+      "group": "validation",
+      "last_snapshot_utc": "2026-12-13T12:12:35.069Z",
+      "input_tokens": 456061,
+      "cached_input_tokens": 444160,
+      "cache_write_input_tokens": 0,
+      "output_tokens": 6151,
+      "reasoning_output_tokens": 518,
+      "total_tokens": 462212
+    },
+    {
+      "agent": "review_a",
+      "group": "review",
+      "last_snapshot_utc": "2026-12-13T12:32:10.507Z",
+      "input_tokens": 322770,
+      "cached_input_tokens": 286976,
+      "cache_write_input_tokens": 0,
+      "output_tokens": 2184,
+      "reasoning_output_tokens": 153,
+      "total_tokens": 324954
+    },
+    {
+      "agent": "review_b",
+      "group": "review",
+      "last_snapshot_utc": "2026-12-13T12:32:26.173Z",
+      "input_tokens": 476275,
+      "cached_input_tokens": 439680,
+      "cache_write_input_tokens": 0,
+      "output_tokens": 2228,
+      "reasoning_output_tokens": 179,
+      "total_tokens": 478503
+    },
+    {
+      "agent": "review_c",
+      "group": "review",
+      "last_snapshot_utc": "2026-12-13T12:32:34.722Z",
+      "input_tokens": 473208,
+      "cached_input_tokens": 436224,
+      "cache_write_input_tokens": 0,
+      "output_tokens": 2117,
+      "reasoning_output_tokens": 156,
+      "total_tokens": 475325
+    },
+    {
+      "agent": "review_d",
+      "group": "review",
+      "last_snapshot_utc": "2026-12-13T12:32:46.833Z",
+      "input_tokens": 471889,
+      "cached_input_tokens": 435200,
+      "cache_write_input_tokens": 0,
+      "output_tokens": 2360,
+      "reasoning_output_tokens": 296,
+      "total_tokens": 474249
+    },
+    {
+      "agent": "usage_logger",
+      "group": "validation",
+      "last_snapshot_utc": "2026-12-13T12:41:24.425Z",
+      "input_tokens": 2530731,
+      "cached_input_tokens": 2501504,
+      "cache_write_input_tokens": 0,
+      "output_tokens": 24051,
+      "reasoning_output_tokens": 3877,
+      "total_tokens": 2554782
+    },
+    {
+      "agent": "viewer",
+      "group": "validation",
+      "last_snapshot_utc": "2026-12-13T12:25:45.668Z",
+      "input_tokens": 586394,
+      "cached_input_tokens": 573696,
+      "cache_write_input_tokens": 0,
+      "output_tokens": 12948,
+      "reasoning_output_tokens": 1977,
+      "total_tokens": 599342
+    },
+    {
+      "agent": "visual_compare",
+      "group": "validation",
+      "last_snapshot_utc": "2026-12-13T12:44:27.674Z",
+      "input_tokens": 158120,
+      "cached_input_tokens": 143488,
+      "cache_write_input_tokens": 0,
+      "output_tokens": 675,
+      "reasoning_output_tokens": 12,
+      "total_tokens": 158795
+    },
+    {
+      "agent": "visual_layers",
+      "group": "development",
+      "last_snapshot_utc": "2026-12-13T12:39:09.656Z",
+      "input_tokens": 12553055,
+      "cached_input_tokens": 12396416,
+      "cache_write_input_tokens": 0,
+      "output_tokens": 42183,
+      "reasoning_output_tokens": 11404,
+      "total_tokens": 12595238
+    },
+    {
+      "agent": "word_graph",
+      "group": "development",
+      "last_snapshot_utc": "2026-12-13T12:19:53.244Z",
+      "input_tokens": 3241517,
+      "cached_input_tokens": 3173504,
+      "cache_write_input_tokens": 0,
+      "output_tokens": 19274,
+      "reasoning_output_tokens": 6067,
+      "total_tokens": 3260791
+    }
+  ]
+}

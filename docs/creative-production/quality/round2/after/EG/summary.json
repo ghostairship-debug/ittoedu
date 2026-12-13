@@ -1,0 +1,122 @@
+{
+  "scopes": [
+    [
+      "positioned-navigation"
+    ],
+    [
+      "positioned-navigation"
+    ],
+    [
+      "positioned-navigation"
+    ]
+  ],
+  "commit": "committed",
+  "usability": "partial",
+  "warnings": [
+    "原生题「选好两个拨片的设置后发射：这次能到猫头鹰窝吗？」可用高度 315px，首屏需 423px、选 A 后需 465px、选 B 后需 492px、选 C 后需 492px、选 D 后需 465px，需在题内滚动。请给题框本身至少 492px 总高，或调整内容与字号。题框外留白不用于显示反馈。",
+    "导航「从头再玩」在 y=650–702 px 遮住「每次都从入口重新追踪整条实际路线。到达目标后，说说弹珠经过了哪两个岔口；没到时，指出第一次偏离目标的是哪一个岔口，再调整重试。」的文字，实测行框 x=883–1207、y=647–671 px。",
+    "新内容边界 (0,0)–(1280,738.875) 超出父容器 (0,0)–(1280,720)；内容与原对象保留，可修改正式 frame 或源码。"
+  ],
+  "pageDiagnostics": [
+    {
+      "level": "warning",
+      "code": "html-choice-content-overflow",
+      "sourcePath": [
+        0,
+        5,
+        3,
+        5
+      ],
+      "message": "原生题「选好两个拨片的设置后发射：这次能到猫头鹰窝吗？」可用高度 315px，首屏需 423px、选 A 后需 465px、选 B 后需 492px、选 C 后需 492px、选 D 后需 465px，需在题内滚动。请给题框本身至少 492px 总高，或调整内容与字号。题框外留白不用于显示反馈。",
+      "surfaceId": "a430cd84-a556-4cdd-a28a-016b5bbf693e",
+      "path": "pages/03-第3页｜挑战猫头鹰窝：自己摆拨片、自己发射.json"
+    },
+    {
+      "level": "warning",
+      "code": "html-navigation-text-overlap",
+      "sourcePath": [
+        0,
+        5,
+        3,
+        7
+      ],
+      "message": "导航「从头再玩」在 y=650–702 px 遮住「每次都从入口重新追踪整条实际路线。到达目标后，说说弹珠经过了哪两个岔口；没到时，指出第一次偏离目标的是哪一个岔口，再调整重试。」的文字，实测行框 x=883–1207、y=647–671 px。",
+      "surfaceId": "a430cd84-a556-4cdd-a28a-016b5bbf693e",
+      "path": "pages/03-第3页｜挑战猫头鹰窝：自己摆拨片、自己发射.json"
+    },
+    {
+      "level": "warning",
+      "code": "insertion-container-overflow",
+      "repairable": true,
+      "message": "新内容边界 (0,0)–(1280,738.875) 超出父容器 (0,0)–(1280,720)；内容与原对象保留，可修改正式 frame 或源码。",
+      "surfaceId": "a430cd84-a556-4cdd-a28a-016b5bbf693e",
+      "path": "pages/03-第3页｜挑战猫头鹰窝：自己摆拨片、自己发射.json"
+    }
+  ],
+  "undoDepth": 1,
+  "dirty": false,
+  "pageCount": 3,
+  "instanceCount": 130,
+  "choices": [
+    {
+      "mode": "choice",
+      "contractVersion": 3,
+      "prompt": "按现在的拨片方向，弹珠最后会落进哪个窝？",
+      "options": [
+        {
+          "id": "option_cS-KnBNfcwxlSzKyM4CDj",
+          "text": "狐狸窝"
+        },
+        {
+          "id": "option_2mxE4ZSh0VgbpGU3_BJxS",
+          "text": "兔子窝"
+        },
+        {
+          "id": "option_9gRA2wKdfFCbHFIU7b02Q",
+          "text": "猫头鹰窝"
+        }
+      ],
+      "correctOptionIds": [],
+      "graded": false,
+      "selectionMode": "single",
+      "success": "回答正确！",
+      "failure": "再想一想。"
+    },
+    {
+      "mode": "choice",
+      "contractVersion": 3,
+      "prompt": "选好两个拨片的设置后发射：这次能到猫头鹰窝吗？",
+      "options": [
+        {
+          "id": "option_uEPxkOaVVzb_uNfhWH6wJ",
+          "text": "1号左、2号左——会到狐狸窝；在岔口1左转，未到岔口2。",
+          "feedback": "路线：入口 → 岔口1 → 左转 → 狐狸窝。目标是猫头鹰窝，所以在岔口1偏离了目标。把1号改向右再试。"
+        },
+        {
+          "id": "option_bUYUPWr6lSQuQEo4E-GdA",
+          "text": "1号左、2号右——会到狐狸窝；在岔口1左转，未到岔口2。",
+          "feedback": "路线：入口 → 岔口1 → 左转 → 狐狸窝。虽然2号朝右，弹珠没走到岔口2；在岔口1就偏离了目标。把1号改向右再试。"
+        },
+        {
+          "id": "option_GUY5KCdx4SNT_ewK1MGbc",
+          "text": "1号右、2号左——会到兔子窝；在岔口2左转。",
+          "feedback": "路线：入口 → 岔口1 → 右转 → 岔口2 → 左转 → 兔子窝。先经过岔口1是对的，但在岔口2左转，偏离了猫头鹰窝。把2号改向右再试。"
+        },
+        {
+          "id": "option_dQl4iLi8y5JdwOSI-VMFc",
+          "text": "1号右、2号右——会到猫头鹰窝。",
+          "feedback": "路线：入口 → 岔口1 → 右转 → 岔口2 → 右转 → 猫头鹰窝。两个岔口都按顺序走对了，成功到达目标！"
+        }
+      ],
+      "correctOptionIds": [],
+      "graded": false,
+      "selectionMode": "single",
+      "success": "回答正确！",
+      "failure": "再想一想。"
+    }
+  ],
+  "states": [
+    "试验甲",
+    "试验乙"
+  ]
+}

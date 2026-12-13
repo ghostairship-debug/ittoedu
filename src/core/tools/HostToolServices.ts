@@ -48,9 +48,11 @@ export interface HostToolServices {
     readResource(runId: string, resourceId: string): Promise<{ mimeType: string; bytes: Uint8Array }>
   }
   office?: {
-    execute(input: { grant: ToolRunGrant; operationId: string; name: OfficeContentToolName; input: unknown;
+    execute(input: { grant: ToolRunGrant; operationId: string; name: OfficeContentToolName; input: unknown; signal?: AbortSignal
       readImage(source: string): Promise<HostImageInput | null>
-      candidateBytes?: Uint8Array; approvedPaths?: readonly string[]; assertActive(): void }): Promise<ToolResult>
+      candidateBytes?: Uint8Array; approvedPaths?: readonly string[]; assertActive(): void }): Promise<ToolResult & {
+        proofImages?: import('./AgentFileTools').AgentFileOutcome['proofImages']
+      }>
   }
   pptxImport?: {
     import(input: { grant: ToolRunGrant; operationId: string; requestDigest: string; path: string; destination?: string; assertActive(): void }): Promise<ToolResult>
@@ -287,13 +289,14 @@ interface CachedResult { runId: string; name: string; promise: Promise<ToolResul
 /** Service work prepares resources; the Gateway owns canonical document operations. */
 export class HostToolCoordinator {
   private readonly jobs = new Map<string, ImageJob>()
-  private readonly runs = new Map<string, { grant: ToolRunGrant; stopped: boolean;
+  private readonly runs = new Map<string, { grant: ToolRunGrant; stopped: boolean; officePreview?: AbortController;
     computeJobs: Set<string>; pendingCompute: Set<Promise<ComputeJobSnapshot>>; continuationReads: Set<string>;
     delegationJobs: Set<string>; pendingDelegation: Set<Promise<HostDelegationSnapshot>> }>()
   private readonly results = new Map<string, CachedResult>()
   private readonly reissuedImages = new Map<string, { runId: string; promise: Promise<string> }>()
   private readonly approvedPaths = new Map<string, { runId: string; paths: readonly string[] }>()
   private readonly htmlResources = new Map<string, Set<string>>()
+  private readonly officeProofs = new Map<string, Map<string, Uint8Array>>()
   private localToolsAvailable?: boolean
   constructor(private services: HostToolServices, private readonly registry: DocumentRegistry, private readonly authority: HostAuthority) {}
   configure(services: HostToolServices) { this.services = services; this.localToolsAvailable = undefined }
@@ -357,10 +360,25 @@ export class HostToolCoordinator {
         candidateBytes = artifact.bytes
         this.writableRun(runId)
       }
-      return this.services.office!.execute({ grant: run.grant, operationId, name, input,
+      const { proofImages, ...result } = await this.services.office!.execute({ grant: run.grant, operationId, name, input,
+        signal: (run.officePreview ??= new AbortController()).signal,
         readImage: source => this.readImageReference(runId, source),
         ...(candidateBytes ? { candidateBytes } : {}),
         approvedPaths: this.approvedPaths.get(operationId)?.paths, assertActive: () => { this.serviceRun(runId) } })
+      if (result.kind !== 'read' || !proofImages?.length) return result
+      // A committed write can settle after stop. Keep its receipt without
+      // recreating image handles that were already released with the run.
+      if (name !== 'office.inspect' && run.stopped) return result
+      this.serviceRun(runId)
+      const resources = this.officeProofs.get(runId) ?? new Map<string, Uint8Array>()
+      this.officeProofs.set(runId, resources)
+      const images = proofImages.map(({ page, bytes }): ToolResultImage => {
+        const resourceId = 'office-proof:' + crypto.randomUUID()
+        resources.set(resourceId, bytes)
+        return { kind: 'image', source: 'observation', resourceId, mimeType: 'image/png', byteLength: bytes.byteLength,
+          label: '打印页 ' + page, detail: 'high' }
+      })
+      return { ...result, images }
     }
     if (name === 'office.inspect') return execute()
     const previous = this.results.get(operationId)
@@ -449,6 +467,7 @@ export class HostToolCoordinator {
       projectFiles: !!this.services.projectFiles, jobs: !!this.services.jobs,
       compute: !!this.services.compute, delegation: !!this.services.delegation, web: !!this.services.web,
       nativeDelegation: !!this.services.delegation?.startNative && (this.services.delegation.nativeAvailable?.() ?? true),
+      acpDelegation: !!this.services.delegation?.startAcp,
       localTools: !!this.services.delegation?.prepareLocal && this.localToolsAvailable !== false,
       mcp: !!this.services.mcp, media: !!this.services.media, openImages: !!this.services.openImages, assetLibrary: !!this.services.assetLibrary }
   }
@@ -549,6 +568,12 @@ export class HostToolCoordinator {
     return `${image.source}:${runId}:${image.resourceId}`
   }
   readObservationResource(input: { runId: string; resourceId: string }): Promise<{ mimeType: string; bytes: Uint8Array }> {
+    if (input.resourceId.startsWith('office-proof:')) {
+      this.serviceRun(input.runId)
+      const bytes = this.officeProofs.get(input.runId)?.get(input.resourceId)
+      if (!bytes) return Promise.reject(new Error('此打印页不属于当前任务或已释放'))
+      return Promise.resolve({ mimeType: 'image/png', bytes: Uint8Array.from(bytes) })
+    }
     if (this.htmlResources.get(input.runId)?.has(input.resourceId) && this.services.htmlActions) {
       this.serviceRun(input.runId)
       return this.services.htmlActions.readResource(input.runId, input.resourceId)
@@ -1377,7 +1402,7 @@ export class HostToolCoordinator {
   }
   async stop(runId: string) {
     const run = this.runs.get(runId)
-    if (run) run.stopped = true
+    if (run) { run.stopped = true; run.officePreview?.abort() }
     for (const job of this.jobs.values()) if (job.runId === runId && job.kind === 'image') job.controller.abort()
     try {
       await Promise.allSettled([
@@ -1403,6 +1428,7 @@ export class HostToolCoordinator {
     for (const [id, entry] of this.approvedPaths) if (entry.runId === runId) this.approvedPaths.delete(id)
     for (const [id, entry] of this.reissuedImages) if (entry.runId === runId) this.reissuedImages.delete(id)
     this.htmlResources.delete(runId)
+    this.officeProofs.delete(runId)
     for (const [id, entry] of this.results) if (entry.runId === runId && !entry.pending && !entry.uncertain && !entry.receipt) this.results.delete(id)
   }
   /** Counts the actual structures, including receipts which recovery still consumes. */

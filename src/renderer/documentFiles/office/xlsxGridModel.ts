@@ -1,4 +1,5 @@
 import type { OfficeCellValue } from '../../../shared/workbench/officeFiles'
+import { isXlsxTimeFormat, xlsxTimePattern, xlsxTimeSerial } from '../../../shared/workbench/xlsxTime'
 import { translateFormula } from '../../../shared/workbench/xlsxRelativeReferences'
 export { translateFormula } from '../../../shared/workbench/xlsxRelativeReferences'
 
@@ -6,12 +7,13 @@ import { cellName, rangeContains, type CellRange } from '../../../shared/workben
 export * from '../../../shared/workbench/xlsxCoordinates'
 
 export const XLSX_DEFAULT_COLUMN_PIXELS = 128
-export function inputValue(value: string, numberFormat?: string): OfficeCellValue {
+export function inputValue(value: string, numberFormat?: string): Exclude<OfficeCellValue, { time: string }> {
   if (numberFormat === '@') return value || null
   if (/^[+-]?\d{16,}$/.test(value)) return value
   if (value.startsWith('=')) return { formula: value.slice(1) }
   if (value === '') return null
   if (value.startsWith("'")) return value.slice(1)
+  if (isXlsxTimeFormat(numberFormat) && xlsxTimePattern.test(value)) return xlsxTimeSerial(value)
   if (/^(true|false)$/i.test(value)) return value.toLowerCase() === 'true'
   // Identifiers such as 00123 retain their visible spelling.
   if (/^[+-]?(?:0|[1-9]\d*)(?:\.\d+)?(?:e[+-]?\d+)?$/i.test(value) && Number.isFinite(Number(value))) return Number(value)
@@ -51,7 +53,7 @@ export function fillRange(range: CellRange, direction: 'down' | 'right', read: (
     if (rangeContains(seed, { row, column })) continue
     const origin = { row: seed.first.row + (row - seed.first.row) % height, column: seed.first.column + (column - seed.first.column) % width }
     const value = read(cellName(origin))
-    result.push({ cell: cellName({ row, column }), value: typeof value === 'object' && value !== null ? { formula: translateFormula(value.formula, row - origin.row, column - origin.column) } : value })
+    result.push({ cell: cellName({ row, column }), value: typeof value === 'object' && value !== null && 'formula' in value ? { formula: translateFormula(value.formula, row - origin.row, column - origin.column) } : value })
   }
   return result
 }

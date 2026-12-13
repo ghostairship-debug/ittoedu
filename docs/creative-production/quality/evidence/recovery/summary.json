@@ -1,0 +1,83 @@
+{
+  "scopes": [
+    [
+      "clipped-decoration",
+      "state-css"
+    ],
+    [
+      "clipped-decoration",
+      "state-css",
+      "state-css",
+      "state-css",
+      "state-css"
+    ],
+    [
+      "clipped-decoration",
+      "state-css",
+      "state-css"
+    ]
+  ],
+  "commit": "committed",
+  "usability": "partial",
+  "warnings": [
+    "新内容边界 (0,0)–(1280,749.296875) 超出父容器 (0,0)–(1280,720)；内容与原对象保留，可修改正式 frame 或源码。",
+    "新内容边界 (0,0)–(1280,853.296875) 超出父容器 (0,0)–(1280,720)；内容与原对象保留，可修改正式 frame 或源码。",
+    "新内容边界 (0,0)–(1280,854.796875) 超出父容器 (0,0)–(1280,720)；内容与原对象保留，可修改正式 frame 或源码。"
+  ],
+  "pageDiagnostics": [
+    {
+      "level": "warning",
+      "code": "insertion-container-overflow",
+      "repairable": true,
+      "message": "新内容边界 (0,0)–(1280,749.296875) 超出父容器 (0,0)–(1280,720)；内容与原对象保留，可修改正式 frame 或源码。",
+      "surfaceId": "cfe94e56-cfca-4dc2-9bab-44baef6989e6",
+      "path": "pages/01-第1页｜先猜一猜.json"
+    },
+    {
+      "level": "warning",
+      "code": "insertion-container-overflow",
+      "repairable": true,
+      "message": "新内容边界 (0,0)–(1280,853.296875) 超出父容器 (0,0)–(1280,720)；内容与原对象保留，可修改正式 frame 或源码。",
+      "surfaceId": "1b706286-4574-4939-bb27-cd9fa36e0489",
+      "path": "pages/02-第2页｜打开两次实测记录.json"
+    },
+    {
+      "level": "warning",
+      "code": "insertion-container-overflow",
+      "repairable": true,
+      "message": "新内容边界 (0,0)–(1280,854.796875) 超出父容器 (0,0)–(1280,720)；内容与原对象保留，可修改正式 frame 或源码。",
+      "surfaceId": "5361268e-e51a-47fe-9b33-02391ac7fbdd",
+      "path": "pages/03-第3页｜这次发现了什么？.json"
+    }
+  ],
+  "undoDepth": 1,
+  "dirty": false,
+  "pageCount": 3,
+  "instanceCount": 55,
+  "choices": [
+    {
+      "mode": "choice",
+      "contractVersion": 3,
+      "prompt": "你猜哪一种纸能承住更多硬币？",
+      "options": [
+        {
+          "id": "option_Com2TSAemWWiaRKw4HSEo",
+          "text": "平平放着的纸"
+        },
+        {
+          "id": "option_EXvlyNMIiiMmRo4j2PJWa",
+          "text": "折成波纹形的纸"
+        }
+      ],
+      "correctOptionIds": [],
+      "graded": false,
+      "selectionMode": "single",
+      "success": "回答正确！",
+      "failure": "再想一想。"
+    }
+  ],
+  "states": [
+    "平纸实测记录",
+    "波纹纸实测记录"
+  ]
+}

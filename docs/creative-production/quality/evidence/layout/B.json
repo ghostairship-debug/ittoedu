@@ -1,0 +1,132 @@
+{
+  "started": "2026-12-13T07:38:35.310Z",
+  "saveMs": 47,
+  "reopenMs": 13,
+  "changedParts": [
+    "ppt/slides/slide1.xml"
+  ],
+  "diagnostics": [],
+  "tags": [
+    "<a:normAutofit xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\"/>",
+    "<a:normAutofit xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\"/>"
+  ],
+  "noteContent": "留出十秒，等听众报出需要的证据。1",
+  "titleKept": true,
+  "bodyKept": true,
+  "notesKept": true,
+  "shapes": [
+    {
+      "name": "accent",
+      "shapeId": "2",
+      "text": "",
+      "frame": {
+        "x": 0,
+        "y": 0,
+        "width": 12.96,
+        "height": 540,
+        "rotation": 0
+      },
+      "editable": [
+        "layer",
+        "transform",
+        "shapeStyle"
+      ]
+    },
+    {
+      "name": "title",
+      "shapeId": "3",
+      "text": "四月、五月全港都开了二百八十班船，准点船却从二百二十班变成二百零三班。只看这份合计，就能断言近湾、外岛两条航线都变慢了吗？",
+      "frame": {
+        "x": 46.8,
+        "y": 43.2,
+        "width": 864,
+        "height": 82.8,
+        "rotation": 0
+      },
+      "textStyle": {
+        "bold": true,
+        "fontSize": 30,
+        "color": "183153"
+      },
+      "editable": [
+        "layer",
+        "transform",
+        "text",
+        "runText",
+        "textStyle",
+        "shapeStyle"
+      ]
+    },
+    {
+      "name": "body",
+      "shapeId": "4",
+      "text": "两个月的开行班次相同。\n签发之前，你还需要哪一份记录？",
+      "frame": {
+        "x": 57.6,
+        "y": 147.6,
+        "width": 842.4,
+        "height": 338.4,
+        "rotation": 0
+      },
+      "textStyle": {
+        "fontSize": 22,
+        "color": "334155"
+      },
+      "editable": [
+        "layer",
+        "transform",
+        "text",
+        "runText",
+        "textStyle",
+        "shapeStyle"
+      ]
+    }
+  ],
+  "renderMs": 27289,
+  "totalMs": 27696,
+  "pages": 1,
+  "lines": [
+    {
+      "str": "四月、五月全港都开了二百八十班船，准点船却从二百二十班变成二",
+      "font": "monospace",
+      "size": 28.006,
+      "x": 46.772,
+      "baseline": 82.375
+    },
+    {
+      "str": "百零三班。只看这份合计，就能断言近湾、外岛两条航线都变慢了吗？",
+      "font": "monospace",
+      "size": 28.006,
+      "x": 46.772,
+      "baseline": 112.62
+    },
+    {
+      "str": "•",
+      "font": "monospace",
+      "size": 21.997,
+      "x": 57.572,
+      "baseline": 165.969
+    },
+    {
+      "str": "两个月的开行班次相同。",
+      "font": "monospace",
+      "size": 21.997,
+      "x": 79.569,
+      "baseline": 169.54000000000002
+    },
+    {
+      "str": "•",
+      "font": "monospace",
+      "size": 21.997,
+      "x": 57.572,
+      "baseline": 210.33100000000002
+    },
+    {
+      "str": "签发之前，你还需要哪一份记录？",
+      "font": "monospace",
+      "size": 21.997,
+      "x": 79.569,
+      "baseline": 213.902
+    }
+  ]
+}

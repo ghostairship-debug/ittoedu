@@ -1,0 +1,401 @@
+{
+  "before": [
+    {
+      "mode": "range",
+      "explicit": false,
+      "status": "completed",
+      "tools": 29,
+      "bytes": 46370,
+      "sizes": {
+        "ask_user": 2746,
+        "batch": 1299,
+        "context.read": 754,
+        "file.copy": 1114,
+        "file.create": 1069,
+        "file.grep": 725,
+        "file.list": 733,
+        "file.mkdir": 485,
+        "file.move": 544,
+        "file.observe": 675,
+        "file.open": 522,
+        "file.patch": 869,
+        "file.read": 668,
+        "file.reconcile": 852,
+        "file.rename": 391,
+        "file.search": 796,
+        "file.trash": 378,
+        "file.write": 1050,
+        "inspect": 778,
+        "listChildren": 736,
+        "programmatic.execute": 1007,
+        "programmatic.read": 937,
+        "read": 1059,
+        "task.note": 3978,
+        "task.setMode": 652,
+        "text.format": 1105,
+        "text.replace": 1255,
+        "tools.load": 823,
+        "workflow": 18340
+      },
+      "subset": 6994,
+      "editOnly": 2081,
+      "kept": [
+        "ask_user",
+        "read",
+        "text.format",
+        "text.replace",
+        "tools.load"
+      ],
+      "first": {
+        "len": 4,
+        "bytes": 9329,
+        "msgs": [
+          [
+            "system",
+            7505
+          ],
+          [
+            "system",
+            532
+          ],
+          [
+            "user",
+            52
+          ],
+          [
+            "user",
+            1235
+          ]
+        ]
+      }
+    },
+    {
+      "mode": "object",
+      "explicit": false,
+      "status": "completed",
+      "tools": 31,
+      "bytes": 59815,
+      "sizes": {
+        "ask_user": 2746,
+        "batch": 1299,
+        "context.read": 754,
+        "file.copy": 1114,
+        "file.create": 1069,
+        "file.grep": 725,
+        "file.list": 733,
+        "file.mkdir": 485,
+        "file.move": 544,
+        "file.observe": 675,
+        "file.open": 522,
+        "file.patch": 869,
+        "file.read": 668,
+        "file.reconcile": 852,
+        "file.rename": 391,
+        "file.search": 796,
+        "file.trash": 378,
+        "file.write": 1050,
+        "inspect": 778,
+        "listChildren": 736,
+        "programmatic.execute": 1007,
+        "programmatic.read": 937,
+        "project.apply": 11920,
+        "project.read": 1523,
+        "read": 1059,
+        "task.note": 3978,
+        "task.setMode": 652,
+        "text.format": 1105,
+        "text.replace": 1255,
+        "tools.load": 823,
+        "workflow": 18340
+      },
+      "subset": 6994,
+      "editOnly": 2081,
+      "kept": [
+        "ask_user",
+        "read",
+        "text.format",
+        "text.replace",
+        "tools.load"
+      ],
+      "first": {
+        "len": 4,
+        "bytes": 9576,
+        "msgs": [
+          [
+            "system",
+            7752
+          ],
+          [
+            "system",
+            532
+          ],
+          [
+            "user",
+            52
+          ],
+          [
+            "user",
+            1235
+          ]
+        ]
+      }
+    },
+    {
+      "mode": "range",
+      "explicit": true,
+      "status": "completed",
+      "tools": 40,
+      "bytes": 87713,
+      "sizes": {
+        "ask_user": 2746,
+        "asset.search": 1085,
+        "asset.use": 1969,
+        "batch": 1370,
+        "context.read": 754,
+        "course.productivity": 2949,
+        "course.recipes": 290,
+        "file.copy": 1114,
+        "file.create": 1069,
+        "file.grep": 725,
+        "file.list": 733,
+        "file.mkdir": 485,
+        "file.move": 544,
+        "file.observe": 675,
+        "file.open": 522,
+        "file.patch": 869,
+        "file.read": 668,
+        "file.reconcile": 852,
+        "file.rename": 391,
+        "file.search": 796,
+        "file.trash": 378,
+        "file.write": 1050,
+        "inspect": 778,
+        "listChildren": 736,
+        "object.insert": 16282,
+        "programmatic.execute": 1007,
+        "programmatic.read": 937,
+        "project.apply": 11920,
+        "project.list": 1314,
+        "project.read": 1523,
+        "read": 1059,
+        "surface.recipe": 2185,
+        "surface.remix": 1070,
+        "surface.remix.inspect": 674,
+        "task.note": 3978,
+        "task.setMode": 652,
+        "text.format": 1105,
+        "text.replace": 1255,
+        "tools.load": 823,
+        "workflow": 18340
+      },
+      "subset": 6994,
+      "editOnly": 2081,
+      "kept": [
+        "ask_user",
+        "read",
+        "text.format",
+        "text.replace",
+        "tools.load"
+      ],
+      "first": {
+        "len": 5,
+        "bytes": 18149,
+        "msgs": [
+          [
+            "system",
+            7907
+          ],
+          [
+            "system",
+            532
+          ],
+          [
+            "user",
+            8417
+          ],
+          [
+            "user",
+            52
+          ],
+          [
+            "user",
+            1235
+          ]
+        ]
+      }
+    }
+  ],
+  "after": [
+    {
+      "mode": "range",
+      "explicit": true,
+      "status": "completed",
+      "tools": 15,
+      "bytes": 22610,
+      "sizes": {
+        "ask_user": 2746,
+        "batch": 1316,
+        "context.read": 754,
+        "file.read": 668,
+        "inspect": 778,
+        "listChildren": 736,
+        "object.compose": 4780,
+        "programmatic.execute": 1007,
+        "programmatic.read": 937,
+        "read": 1059,
+        "task.note": 3978,
+        "task.setMode": 652,
+        "text.format": 1105,
+        "text.replace": 1255,
+        "tools.load": 823
+      },
+      "subset": 6994,
+      "editOnly": 2081,
+      "kept": [
+        "ask_user",
+        "read",
+        "text.format",
+        "text.replace",
+        "tools.load"
+      ],
+      "first": {
+        "len": 5,
+        "bytes": 16071,
+        "msgs": [
+          [
+            "system",
+            5829
+          ],
+          [
+            "system",
+            532
+          ],
+          [
+            "user",
+            8417
+          ],
+          [
+            "user",
+            52
+          ],
+          [
+            "user",
+            1235
+          ]
+        ]
+      }
+    },
+    {
+      "mode": "object",
+      "explicit": false,
+      "status": "completed",
+      "tools": 17,
+      "bytes": 27149,
+      "sizes": {
+        "ask_user": 2746,
+        "batch": 1316,
+        "context.read": 754,
+        "file.read": 668,
+        "inspect": 778,
+        "listChildren": 736,
+        "object.compose": 4780,
+        "programmatic.execute": 1007,
+        "programmatic.read": 937,
+        "project.apply": 3014,
+        "project.read": 1523,
+        "read": 1059,
+        "task.note": 3978,
+        "task.setMode": 652,
+        "text.format": 1105,
+        "text.replace": 1255,
+        "tools.load": 823
+      },
+      "subset": 6994,
+      "editOnly": 2081,
+      "kept": [
+        "ask_user",
+        "read",
+        "text.format",
+        "text.replace",
+        "tools.load"
+      ],
+      "first": {
+        "len": 4,
+        "bytes": 7684,
+        "msgs": [
+          [
+            "system",
+            5860
+          ],
+          [
+            "system",
+            532
+          ],
+          [
+            "user",
+            52
+          ],
+          [
+            "user",
+            1235
+          ]
+        ]
+      }
+    },
+    {
+      "mode": "range",
+      "explicit": false,
+      "status": "completed",
+      "tools": 15,
+      "bytes": 22610,
+      "sizes": {
+        "ask_user": 2746,
+        "batch": 1316,
+        "context.read": 754,
+        "file.read": 668,
+        "inspect": 778,
+        "listChildren": 736,
+        "object.compose": 4780,
+        "programmatic.execute": 1007,
+        "programmatic.read": 937,
+        "read": 1059,
+        "task.note": 3978,
+        "task.setMode": 652,
+        "text.format": 1105,
+        "text.replace": 1255,
+        "tools.load": 823
+      },
+      "subset": 6994,
+      "editOnly": 2081,
+      "kept": [
+        "ask_user",
+        "read",
+        "text.format",
+        "text.replace",
+        "tools.load"
+      ],
+      "first": {
+        "len": 4,
+        "bytes": 7653,
+        "msgs": [
+          [
+            "system",
+            5829
+          ],
+          [
+            "system",
+            532
+          ],
+          [
+            "user",
+            52
+          ],
+          [
+            "user",
+            1235
+          ]
+        ]
+      }
+    }
+  ]
+}

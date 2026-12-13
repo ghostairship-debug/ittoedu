@@ -1,0 +1,52 @@
+{
+  "key": "strata",
+  "viewport": {
+    "width": 1440,
+    "height": 810
+  },
+  "measurement": "Actual changed pixel bounds with each text object hidden in the browser, endpoints inclusive.",
+  "inkLeftTopRightBottom": {
+    "chapter": [
+      121,
+      53,
+      272,
+      73
+    ],
+    "topic": [
+      55,
+      100,
+      284,
+      209
+    ],
+    "guide": [
+      61,
+      234,
+      392,
+      259
+    ]
+  },
+  "checks": [
+    {
+      "a": "chapter",
+      "b": "topic",
+      "rangeIntersectionXYWH": [
+        121,
+        66.6,
+        156,
+        11.1
+      ],
+      "blankYRowsBetweenInk": 26
+    },
+    {
+      "a": "topic",
+      "b": "guide",
+      "rangeIntersectionXYWH": [
+        61,
+        225.9,
+        216,
+        5.7
+      ],
+      "blankYRowsBetweenInk": 24
+    }
+  ]
+}

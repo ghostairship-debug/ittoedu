@@ -439,9 +439,9 @@ export function installWorkbenchToolServices(context: { getMainWindow(): Browser
     } },
     htmlActions: { execute: (runId, document, action) => workbenchHtmlActions().executeDocumentAction(runId, document, action),
       readResource: (runId, resourceId) => workbenchHtmlActions().readResource(runId, resourceId) },
-    office: { execute: async ({ grant, operationId, name, input, candidateBytes, readImage, approvedPaths, assertActive }) => {
-      const result = await host.agentFiles.executeOffice(fileContext(grant.runId, approvedPaths, assertActive), name, input, operationId, candidateBytes, readImage)
-      return { kind: 'read', data: result.data }
+    office: { execute: async ({ grant, operationId, name, input, candidateBytes, readImage, approvedPaths, assertActive, signal }) => {
+      const result = await host.agentFiles.executeOffice({ ...fileContext(grant.runId, approvedPaths, assertActive), signal }, name, input, operationId, candidateBytes, readImage)
+      return { kind: 'read', data: result.data, proofImages: result.proofImages }
     } },
     artifacts: {
       portableHtml: group => preparePortableHtml(group, host.compilation),

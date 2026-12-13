@@ -28,6 +28,7 @@ export function parseRecipeData(value: unknown, mechanism: RecipeMechanism): Jso
         const option = item as Record<string, unknown>
         if (typeof option.id !== 'string' || !option.id) fail(`data.options[${index}].id`, '非空字符串')
         if (typeof option.text !== 'string') fail(`data.options[${index}].text`, '字符串')
+        if (option.feedback !== undefined && typeof option.feedback !== 'string') fail(`data.options[${index}].feedback`, '字符串')
         return option
       })
       const ids = options.map(option => option.id), answers = strings('correctOptionIds')
@@ -92,7 +93,7 @@ export function recipeDataSchema(mechanism: RecipeMechanism, canonicalChoice = f
   if (mechanism === 'reveal') Object.assign(properties, { steps: strings('步骤'), initialStep: { title: '初始显示步数', type: 'integer', minimum: 0 } })
   else if (mechanism === 'choice' && canonicalChoice) Object.assign(properties, {
     contractVersion: { title: '互动合同', type: 'integer', enum: [3] }, prompt: string('题干'),
-    options: { title: '选项', type: 'array', items: { type: 'object', properties: { id: string('稳定身份'), text: string('文字') }, required: ['id', 'text'] } },
+    options: { title: '选项', type: 'array', items: { type: 'object', properties: { id: string('稳定身份'), text: string('文字'), feedback: string('选中反馈') }, required: ['id', 'text'] } },
     selectionMode: { title: '单选 / 多选', type: 'string', enum: ['single', 'multiple'] }, graded: { title: '评分', type: 'boolean' },
     correctOptionIds: strings('正确答案身份'),
   })

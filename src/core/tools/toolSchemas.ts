@@ -67,7 +67,7 @@ const objectInsertOptionsSchema = z.object({
   text: z.string().optional(), shapeType: shapeDataSchema.shape.shapeType.optional(), chartType: z.enum(['bar', 'line', 'area', 'pie', 'donut']).optional(),
   table: tableContentInputSchema.optional().describe('表格的完整可见文字矩阵 {rows:[[...]],headerRowCount?}；软件分配行列/单元格身份，仅 kind=table 使用。'),
   chart: chartTableDataSchema.optional().describe('图表分类与系列数值；软件分配分类、系列和点身份，仅 kind=chart 使用。'),
-  choice: interactionBusinessInputSchemas.choice.optional().describe('独立选择题：options:[{text,correct:true?}]；评分答案必须明确。prompt可省略以复用外部题干；软件生成选项身份并推导单/多选。'),
+  choice: interactionBusinessInputSchemas.choice.optional().describe('独立选择题可用 options:[{text,correct:true?}]，或 rule 配 options:[[实际属性],…] 自动判题。已有题干可省略 prompt，按答案数推导单选或多选。'),
   reveal: interactionBusinessInputSchemas.reveal.optional().describe('独立逐步揭示：steps为真实步骤数组，initialStep默认0。'),
   sort: interactionBusinessInputSchemas.sort.optional().describe('独立排序：items为项目文字数组；默认其顺序就是正确顺序，也可用correctOrder序号数组明确。'),
   variable: interactionBusinessInputSchemas.variable.optional().describe('独立连续变量：min、max、multiplier为业务事实；value默认min，step默认范围的1/100。'),

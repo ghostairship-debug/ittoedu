@@ -1,5 +1,5 @@
 {
-  "description": "读取当前 DOCX、XLSX 或 PPTX 的共同草稿、表格、工作表、幻灯片对象、图表和动画。仅传 path 读取内容，office.edit 自动绑定此次观察到的版本。XLSX 可传 find:{text,sheets?:\"all\"|表名数组,areas?,caseSensitive?,exact?,formulas?} 仅返回可见命中 matches。底层编辑可用object:{format:\"xlsx\",packageParts:true}列部件，用object:{format:\"xlsx\",packagePart:\"xl/workbook.xml\"}读部件，format须与文件一致。",
+  "description": "读取当前 DOCX、XLSX 或 PPTX 的共同草稿、表格、工作表、幻灯片对象、图表和动画。传 path 读取内容，加 preview:true 取得实际印样及定位线索，office.edit 自动绑定此次观察到的版本。XLSX 可用 trial:{sheet,inputs:{C3:10},read:[\"D3\"]} 在副本试算。传 find:{text,sheets?:\"all\"|表名数组,areas?,caseSensitive?,exact?,formulas?} 仅返回可见命中 matches。底层编辑可用object:{format:\"xlsx\",packageParts:true}列部件，用object:{format:\"xlsx\",packagePart:\"xl/workbook.xml\"}读部件，format须与文件一致。",
   "inputSchema": {
     "$defs": {
       "__schema0": {
@@ -8,10 +8,21 @@
         "type": "string"
       },
       "__schema1": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/__schema2"
+          },
+          {
+            "$ref": "#/$defs/__schema3"
+          }
+        ],
+        "description": "使用 page、regions、design、sketch、svg、labels 或 highlights 新建且未随写入取图时，首次整稿读取附印样，false 跳过。true 看前两页及末页，或 {pages:[1,3]} 指定纸页（从 1 开始）。编辑位置仍以 inspection 为准。"
+      },
+      "__schema10": {
         "additionalProperties": false,
         "properties": {
           "areas": {
-            "$ref": "#/$defs/__schema4",
+            "$ref": "#/$defs/__schema13",
             "description": "在各指定表内限定一个或多个 A1 区域"
           },
           "caseSensitive": {
@@ -21,11 +32,11 @@
             "type": "boolean"
           },
           "formulas": {
-            "$ref": "#/$defs/__schema6",
+            "$ref": "#/$defs/__schema15",
             "description": "查公式原文而非显示值，公式只读"
           },
           "sheets": {
-            "$ref": "#/$defs/__schema2",
+            "$ref": "#/$defs/__schema11",
             "description": "工作表名称数组，默认查找整个工作簿"
           },
           "text": {
@@ -39,125 +50,7 @@
         ],
         "type": "object"
       },
-      "__schema10": {
-        "minLength": 1,
-        "type": "string"
-      },
       "__schema11": {
-        "additionalProperties": false,
-        "properties": {
-          "kind": {
-            "const": "paragraph",
-            "type": "string"
-          },
-          "paragraph": {
-            "$ref": "#/$defs/__schema12"
-          }
-        },
-        "required": [
-          "kind",
-          "paragraph"
-        ],
-        "type": "object"
-      },
-      "__schema12": {
-        "maximum": 9007199254740991,
-        "minimum": 0,
-        "type": "integer"
-      },
-      "__schema13": {
-        "additionalProperties": false,
-        "properties": {
-          "kind": {
-            "const": "run",
-            "type": "string"
-          },
-          "paragraph": {
-            "$ref": "#/$defs/__schema12"
-          },
-          "run": {
-            "$ref": "#/$defs/__schema12"
-          }
-        },
-        "required": [
-          "kind",
-          "paragraph",
-          "run"
-        ],
-        "type": "object"
-      },
-      "__schema14": {
-        "additionalProperties": false,
-        "properties": {
-          "kind": {
-            "const": "table",
-            "type": "string"
-          },
-          "table": {
-            "$ref": "#/$defs/__schema12"
-          }
-        },
-        "required": [
-          "kind",
-          "table"
-        ],
-        "type": "object"
-      },
-      "__schema15": {
-        "additionalProperties": false,
-        "properties": {
-          "kind": {
-            "const": "row",
-            "type": "string"
-          },
-          "row": {
-            "$ref": "#/$defs/__schema12"
-          },
-          "table": {
-            "$ref": "#/$defs/__schema12"
-          }
-        },
-        "required": [
-          "kind",
-          "table",
-          "row"
-        ],
-        "type": "object"
-      },
-      "__schema16": {
-        "additionalProperties": false,
-        "properties": {
-          "column": {
-            "$ref": "#/$defs/__schema12"
-          },
-          "kind": {
-            "const": "cell",
-            "type": "string"
-          },
-          "row": {
-            "$ref": "#/$defs/__schema12"
-          },
-          "table": {
-            "$ref": "#/$defs/__schema12"
-          }
-        },
-        "required": [
-          "kind",
-          "table",
-          "row",
-          "column"
-        ],
-        "type": "object"
-      },
-      "__schema17": {
-        "enum": [
-          "docx",
-          "xlsx",
-          "pptx"
-        ],
-        "type": "string"
-      },
-      "__schema2": {
         "anyOf": [
           {
             "const": "all",
@@ -165,37 +58,37 @@
           },
           {
             "items": {
-              "$ref": "#/$defs/__schema3"
+              "$ref": "#/$defs/__schema12"
             },
             "minItems": 1,
             "type": "array"
           }
         ]
       },
-      "__schema3": {
+      "__schema12": {
         "minLength": 1,
         "type": "string"
       },
-      "__schema4": {
+      "__schema13": {
         "items": {
-          "$ref": "#/$defs/__schema5"
+          "$ref": "#/$defs/__schema14"
         },
         "maxItems": 32,
         "minItems": 1,
         "type": "array"
       },
-      "__schema5": {
+      "__schema14": {
         "pattern": "^\\$?[A-Z]{1,3}\\$?[1-9]\\d*(?::\\$?[A-Z]{1,3}\\$?[1-9]\\d*)?$",
         "type": "string"
       },
-      "__schema6": {
+      "__schema15": {
         "type": "boolean"
       },
-      "__schema7": {
-        "$ref": "#/$defs/__schema8",
+      "__schema16": {
+        "$ref": "#/$defs/__schema17",
         "description": "底层修改前读取指定对象的原生内容。页、段落和表格索引从 0 开始。"
       },
-      "__schema8": {
+      "__schema17": {
         "anyOf": [
           {
             "oneOf": [
@@ -203,7 +96,7 @@
                 "additionalProperties": false,
                 "properties": {
                   "dependency": {
-                    "$ref": "#/$defs/__schema9"
+                    "$ref": "#/$defs/__schema18"
                   },
                   "format": {
                     "const": "pptx",
@@ -239,7 +132,7 @@
                 "additionalProperties": false,
                 "properties": {
                   "dependency": {
-                    "$ref": "#/$defs/__schema9"
+                    "$ref": "#/$defs/__schema18"
                   },
                   "format": {
                     "const": "docx",
@@ -249,19 +142,19 @@
                     "description": "段落、文字段、表格、行、单元格索引均从 0 开始，使用原件检查返回的位置。",
                     "oneOf": [
                       {
-                        "$ref": "#/$defs/__schema11"
+                        "$ref": "#/$defs/__schema20"
                       },
                       {
-                        "$ref": "#/$defs/__schema13"
+                        "$ref": "#/$defs/__schema22"
                       },
                       {
-                        "$ref": "#/$defs/__schema14"
+                        "$ref": "#/$defs/__schema23"
                       },
                       {
-                        "$ref": "#/$defs/__schema15"
+                        "$ref": "#/$defs/__schema24"
                       },
                       {
-                        "$ref": "#/$defs/__schema16"
+                        "$ref": "#/$defs/__schema25"
                       }
                     ]
                   }
@@ -276,7 +169,7 @@
                 "additionalProperties": false,
                 "properties": {
                   "dependency": {
-                    "$ref": "#/$defs/__schema9"
+                    "$ref": "#/$defs/__schema18"
                   },
                   "format": {
                     "const": "xlsx",
@@ -313,7 +206,7 @@
             "additionalProperties": false,
             "properties": {
               "format": {
-                "$ref": "#/$defs/__schema17"
+                "$ref": "#/$defs/__schema26"
               },
               "packagePart": {
                 "description": "读取指定现有原生包部件",
@@ -331,7 +224,7 @@
             "additionalProperties": false,
             "properties": {
               "format": {
-                "$ref": "#/$defs/__schema17"
+                "$ref": "#/$defs/__schema26"
               },
               "packageParts": {
                 "const": true,
@@ -347,22 +240,223 @@
           }
         ]
       },
-      "__schema9": {
-        "$ref": "#/$defs/__schema10",
+      "__schema18": {
+        "$ref": "#/$defs/__schema19",
         "description": "读取该对象实际引用的包内部件路径，从对象源码回执的 relationships[].part 取得。"
+      },
+      "__schema19": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "__schema2": {
+        "type": "boolean"
+      },
+      "__schema20": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "const": "paragraph",
+            "type": "string"
+          },
+          "paragraph": {
+            "$ref": "#/$defs/__schema21"
+          }
+        },
+        "required": [
+          "kind",
+          "paragraph"
+        ],
+        "type": "object"
+      },
+      "__schema21": {
+        "maximum": 9007199254740991,
+        "minimum": 0,
+        "type": "integer"
+      },
+      "__schema22": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "const": "run",
+            "type": "string"
+          },
+          "paragraph": {
+            "$ref": "#/$defs/__schema21"
+          },
+          "run": {
+            "$ref": "#/$defs/__schema21"
+          }
+        },
+        "required": [
+          "kind",
+          "paragraph",
+          "run"
+        ],
+        "type": "object"
+      },
+      "__schema23": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "const": "table",
+            "type": "string"
+          },
+          "table": {
+            "$ref": "#/$defs/__schema21"
+          }
+        },
+        "required": [
+          "kind",
+          "table"
+        ],
+        "type": "object"
+      },
+      "__schema24": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "const": "row",
+            "type": "string"
+          },
+          "row": {
+            "$ref": "#/$defs/__schema21"
+          },
+          "table": {
+            "$ref": "#/$defs/__schema21"
+          }
+        },
+        "required": [
+          "kind",
+          "table",
+          "row"
+        ],
+        "type": "object"
+      },
+      "__schema25": {
+        "additionalProperties": false,
+        "properties": {
+          "column": {
+            "$ref": "#/$defs/__schema21"
+          },
+          "kind": {
+            "const": "cell",
+            "type": "string"
+          },
+          "row": {
+            "$ref": "#/$defs/__schema21"
+          },
+          "table": {
+            "$ref": "#/$defs/__schema21"
+          }
+        },
+        "required": [
+          "kind",
+          "table",
+          "row",
+          "column"
+        ],
+        "type": "object"
+      },
+      "__schema26": {
+        "enum": [
+          "docx",
+          "xlsx",
+          "pptx"
+        ],
+        "type": "string"
+      },
+      "__schema3": {
+        "properties": {
+          "pages": {
+            "items": {
+              "$ref": "#/$defs/__schema4"
+            },
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        "required": [
+          "pages"
+        ],
+        "type": "object"
+      },
+      "__schema4": {
+        "exclusiveMinimum": 0,
+        "maximum": 9007199254740991,
+        "type": "integer"
+      },
+      "__schema5": {
+        "description": "Excel 只读试算。如 {sheet:\"用量\",inputs:{C3:10},read:[\"D3\",\"E3\"]}。返回变更前后的结果和公式，不写入原件。",
+        "properties": {
+          "inputs": {
+            "$ref": "#/$defs/__schema7"
+          },
+          "read": {
+            "$ref": "#/$defs/__schema9"
+          },
+          "sheet": {
+            "$ref": "#/$defs/__schema6"
+          }
+        },
+        "required": [
+          "sheet",
+          "inputs",
+          "read"
+        ],
+        "type": "object"
+      },
+      "__schema6": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "__schema7": {
+        "additionalProperties": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "string"
+            },
+            {
+              "type": "boolean"
+            }
+          ]
+        },
+        "propertyNames": {
+          "$ref": "#/$defs/__schema8"
+        },
+        "type": "object"
+      },
+      "__schema8": {
+        "pattern": "^[a-zA-Z]{1,3}[1-9][0-9]*$",
+        "type": "string"
+      },
+      "__schema9": {
+        "items": {
+          "$ref": "#/$defs/__schema8"
+        },
+        "minItems": 1,
+        "type": "array"
       }
     },
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "additionalProperties": false,
     "properties": {
       "find": {
-        "$ref": "#/$defs/__schema1"
+        "$ref": "#/$defs/__schema10"
       },
       "object": {
-        "$ref": "#/$defs/__schema7"
+        "$ref": "#/$defs/__schema16"
       },
       "path": {
         "$ref": "#/$defs/__schema0"
+      },
+      "preview": {
+        "$ref": "#/$defs/__schema1"
+      },
+      "trial": {
+        "$ref": "#/$defs/__schema5"
       }
     },
     "required": [

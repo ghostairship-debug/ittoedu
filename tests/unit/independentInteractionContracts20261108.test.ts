@@ -5,6 +5,7 @@ import { JSDOM } from 'jsdom'
 import { build } from 'esbuild'
 import { choiceInputSchema, createInteractionComponentPackage, normalizeInteractionInput, prepareInteractionComponentInsertion } from '../../src/core/course/interactionComponentFactory'
 import { parseRecipeData } from '../../src/core/course/courseRecipeData'
+import { authoredChoiceExperienceCheck } from '../../src/core/projectFiles/componentPlatform/choiceExperienceCheck'
 import { createSortComponentPackage, planCourseRecipeEdits, recipeDefaults } from '../../src/core/course/courseRecipeEdits'
 import { objectInsertInputSchema } from '../../src/core/tools/toolSchemas'
 import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
@@ -26,7 +27,7 @@ async function savedRuntime(data: JsonObject, options?: Parameters<typeof create
   if (implementation.kind !== 'source') throw new Error('Expected saved editable Source')
   const compiled = await createEsbuildComponentCompiler().compile(componentCompilationInput(reopened.project, implementation, reopened.resources))
   if (compiled.status !== 'ready') throw new Error(JSON.stringify(compiled.diagnostics))
-  return { instance, source: (await importSource(compiled.artifact.code)).default as ComponentRuntimeImplementation }
+  return { instance, definition: reopened.project.definitions[instance.definitionId], source: (await importSource(compiled.artifact.code)).default as ComponentRuntimeImplementation }
 }
 function harness(instance: ComponentInstance, source: ComponentRuntimeImplementation) {
   const dom = new JSDOM('<div id="root"></div>'), root = dom.window.document.getElementById('root')!
@@ -81,15 +82,45 @@ it('cold-opens saved choice Source and retains stable answers through reorder, p
   } finally { host.dom.window.close() }
 })
 
+it('keeps distinct option explanations across save, reopen, changing answers and reset', async () => {
+  const data = normalizeInteractionInput('choice', { prompt: '车和竹耙，谁最后留下？', options: [
+    { text: '车最后', feedback: '缺少车晚于耙的证据。' },
+    { text: '耙最后', feedback: '缺少耙晚于车的证据。' },
+    { text: '还定不下来', correct: true, feedback: '两者没有直接交点。' },
+    { text: '都比蜗牛早' },
+  ], feedback: { failure: '请再核对交点。' } })
+  const { instance, definition, source } = await savedRuntime(data)
+  expect(authoredChoiceExperienceCheck(instance, definition)).toEqual({
+    correct: { label: 'C. 还定不下来', feedback: '两者没有直接交点。' },
+    incorrect: { label: 'A. 车最后', feedback: '缺少车晚于耙的证据。' },
+  })
+  const host = harness(instance, source), mounted = await host.mount()
+  const status = () => host.root.querySelector('[role=status]')?.textContent
+  try {
+    expect(host.root.querySelector('p')?.textContent).toBe(data.prompt)
+    expect(status()).toBe('')
+    host.click('A. 车最后'); expect(status()).toBe('缺少车晚于耙的证据。')
+    host.click('B. 耙最后'); expect(status()).toBe('缺少耙晚于车的证据。')
+    host.click('C. 还定不下来'); expect(status()).toBe('两者没有直接交点。')
+    host.click('D. 都比蜗牛早'); expect(status()).toBe('请再核对交点。')
+    host.click('重置'); expect(status()).toBe('已重置')
+    expect(host.root.querySelector('[aria-pressed=true]')).toBeNull()
+  } finally { await mounted.dispose(); host.dom.window.close() }
+})
+
 it('uses explicit multiple-choice submission and resets incompatible mode changes without duplicate answer events', async () => {
-  const value = normalizeInteractionInput('choice', { options: [{ text: 'A', correct: true }, { text: 'B', correct: true }, { text: 'C' }] })
+  const value = normalizeInteractionInput('choice', { options: [
+    { text: 'A', correct: true, feedback: '依据甲。' }, { text: 'B', correct: true, feedback: '依据乙。' }, { text: 'C', feedback: '未选项。' },
+  ] })
   const { instance, source } = await savedRuntime(value), options = value.options as { id: string; text: string }[]
   const host = harness(instance, source), mounted = await host.mount()
   try {
     host.option(options[0].id); host.option(options[1].id)
     expect(host.events.map(event => event.name)).toEqual(['choice.change', 'choice.change'])
     expect(host.events[1].value).toMatchObject({ submitted: false, correct: null })
+    expect(host.root.querySelector('[role=status]')?.textContent).toBe('')
     host.click('提交选择')
+    expect(host.root.querySelector('[role=status]')?.textContent).toBe('回答正确！ 依据甲。 依据乙。')
     expect(host.events[2]).toMatchObject({ name: 'choice.change', value: { optionIds: [options[0].id, options[1].id], submitted: true, correct: true } })
     await mounted.update({ ...instance, data: { ...value, selectionMode: 'single', correctOptionIds: [options[0].id] } })
     expect(host.state.get(`component:${instance.id}:choice`)).toMatchObject({ optionIds: [], submitted: false })

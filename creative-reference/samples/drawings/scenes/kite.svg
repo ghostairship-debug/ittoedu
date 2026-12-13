@@ -1,0 +1,116 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="540" viewBox="0 0 960 540"
+     style="--ink:#172F42;--accent:#DD5336;--background:#FFF5DA;background:var(--background)">
+  <defs>
+    <g id="meadow">
+      <path id="far-bank" fill="var(--ink)" fill-opacity=".065" d="M418 465C535 458 549 401 663 421C781 443 808 380 913 386L922 459Z"/>
+      <path id="near-bank" fill="var(--accent)" fill-opacity=".17" d="M406 477Q613 422 727 445Q850 473 931 431L923 474Q645 500 406 477Z"/>
+      <path id="hill" fill="none" stroke="var(--ink)" stroke-width="1.7" d="M724 430Q838 401 903 414M423 458Q470 448 503 448"/>
+      <path id="breeze" stroke="var(--accent)" stroke-width="2.2" fill="none" d="M456 170C478 154 529 146 560 152C610 162 627 138 612 129C598 120 579 141 600 156C623 172 658 147 678 129M492 172Q521 165 548 168M603 107Q581 102 564 114"/>
+      <path id="swallows" fill="var(--ink)" d="M655 87Q679 81 685 91Q688 72 714 66Q689 80 687 101Q673 88 655 87ZM711 111Q721 105 733 112Q740 100 752 100Q740 107 735 117Q723 111 711 111Z"/>
+      <g id="grass" fill="var(--ink)">
+        <path d="M848 475Q843 446 834 433Q849 442 848 475ZM851 476Q857 443 883 436Q862 453 851 476ZM877 475Q875 456 868 449Q881 455 877 475ZM879 475Q887 454 905 454Q892 459 879 475Z"/>
+        <path d="M414 478Q408 454 397 454Q410 453 414 478ZM416 478Q415 461 428 440Q419 467 416 478ZM418 479Q423 462 430 463Z"/>
+        <path fill="none" stroke="var(--ink)" stroke-width="2" d="M850 476Q846 420 871 389M879 476Q888 427 909 418M416 476Q416 444 409 436"/>
+        <path fill="var(--accent)" d="M866 400Q863 378 887 369Q883 394 866 400ZM899 425Q904 405 924 407Q919 423 899 425ZM411 442Q395 439 397 423Q411 426 411 442Z"/>
+      </g>
+      <path id="soil" fill="none" stroke="var(--ink)" stroke-width="2" d="M393 480Q546 476 596 479M620 484Q716 480 784 486M812 478L918 476"/>
+    </g>
+    <g id="kite">
+      <path id="sail" fill="var(--accent)" d="M0-67Q-24-31-86-15Q-39 12 0 101Q39 12 86-15Q24-31 0-67Z"/>
+      <path id="sail-fold" fill="var(--ink)" d="M0-67Q24-31 86-15Q40-22 0-22ZM0-22V101Q-39 12-86-15Q-40-22 0-22Z"/>
+      <path id="wing-mark" fill="var(--background)" d="M-69-14Q-23-13 0 3Q23-13 69-14Q19 2 0 35Q-19 2-69-14ZM-35-23Q0-26 0-46Q0-26 35-23Q15-20 0-13Q-15-20-35-23Z"/>
+      <path id="wing-tips" fill="var(--background)" d="M-48 3Q-18 14-5 42Q-23 18-48 3ZM48 3Q18 14 5 42Q23 18 48 3Z"/>
+      <path id="keel" fill="none" stroke="var(--ink)" stroke-width="2.2" d="M0-68V100M-85-15Q0-30 85-15"/>
+      <circle fill="var(--background)" cx="0" cy="-23" r="6"/>
+      <circle fill="var(--ink)" cx="0" cy="-23" r="2.8"/>
+    </g>
+    <g id="bow">
+      <path fill="var(--accent)" d="M-15-7L0-2L15-7L13 7L0 2L-13 7Z"/>
+      <circle fill="var(--ink)" cx="0" cy="0" r="3.4"/>
+    </g>
+    <g id="face">
+      <path id="hair" fill="var(--ink)" d="M-7 27C-26 23-46 6-38-17Q-48-9-54-13C-32-18-28-38 0-35Q-9-42-15-41Q-1-48 15-36Q38-33 34-17L27-7L10 1L8 21Z"/>
+      <path id="profile" fill="var(--background)" stroke="var(--ink)" stroke-width="2.7" d="M-25 35L-12 13Q-25 10-20-2Q-16-8-9-3L-7 0Q6-2 10-22Q18-16 29-17L31-3L38 3L31 6Q30 27 20 26L9 24L6 41Z"/>
+      <path fill="var(--ink)" d="M9 24L-1 19L8 33ZM-13-7Q-6-24 19-27Q9-4-7 6L-9-3Z"/>
+      <path id="smile" stroke="var(--ink)" stroke-width="2.2" fill="none" d="M-16 6Q-16-1-11 4M16-9Q21-14 26-11M20 11Q24 16 30 12"/>
+      <circle id="eye" fill="var(--ink)" cx="23" cy="-4" r="2.3"/>
+      <ellipse fill="var(--accent)" cx="12" cy="6" rx="5.7" ry="3.3" transform="rotate(-16 12 6)"/>
+      <path fill="none" stroke="var(--background)" stroke-width="1.9" d="M-32-9Q-27-23-13-25M-26-6Q-20-18-12-18"/>
+    </g>
+    <g id="reel" stroke="var(--ink)" stroke-width="2.5">
+      <path fill="var(--background)" d="M-26-5H28V5H-26Z"/>
+      <rect x="-15" y="-12" width="30" height="24" fill="var(--background)"/>
+      <path fill="none" stroke-width="1.5" d="M-10-12V12M-5-12V12M0-12V12M5-12V12M10-12V12"/>
+      <path fill="var(--accent)" d="M-18-17H-13V17H-18ZM13-17H18V17H13Z"/>
+    </g>
+    <g id="shoe">
+      <path fill="var(--background)" stroke="var(--ink)" stroke-width="2.5" d="M-11-33L10-30L13-11L-11-9Z"/>
+      <path fill="var(--accent)" stroke="var(--ink)" stroke-width="2.5" d="M-12-16Q-3-10 7-17L11-22Q25-13 37-13Q49-12 45-1L-15 0Z"/>
+      <path stroke="var(--ink)" stroke-width="2.5" fill="none" d="M-14-5H46M19-18L14-12M25-16L20-10"/>
+      <path fill="var(--background)" d="M-7-12Q0-8 6-11L4-7H-7Z"/>
+    </g>
+    <g id="before">
+      <path id="resting-tail" fill="none" stroke="var(--ink)" stroke-width="2.2" d="M798 427C800 473 731 446 735 466C739 480 820 454 830 474"/>
+      <use href="#bow" transform="translate(798 435) rotate(20) scale(.74)"/>
+      <use href="#bow" transform="translate(753 457) rotate(80) scale(.68)"/>
+      <use href="#bow" transform="translate(802 466) rotate(82) scale(.76)"/>
+      <use href="#kite" transform="translate(774 331) rotate(-14)"/>
+
+      <g id="kneeling-legs">
+        <use href="#shoe" transform="translate(492 438) rotate(141)"/>
+        <use href="#shoe" transform="translate(655 482)"/>
+        <path fill="var(--ink)" d="M511 383L538 373Q572 357 639 354Q669 353 670 381L672 454L632 459L626 393L574 416L607 438Q633 457 612 473Q596 481 504 460L510 423L549 429Q498 412 511 383Z"/>
+        <path fill="none" stroke="var(--background)" stroke-width="2.2" d="M551 401L603 438M521 428L516 460M634 448L670 443M634 385Q650 389 650 406"/>
+      </g>
+      <path fill="none" stroke="var(--background)" stroke-width="5.6" d="M612 375C644 478 756 405 774 331"/>
+      <path id="loose-line" fill="none" stroke="var(--ink)" stroke-width="2.4" d="M612 375C644 478 756 405 774 331"/>
+      <path id="lower-sleeve" fill="var(--accent)" d="M540 327Q568 296 594 326L622 348L679 327L692 355Q618 392 601 384L564 366Z"/>
+      <path fill="none" stroke="var(--ink)" stroke-width="2.5" d="M568 362L601 384Q618 392 692 355M668 332L679 360M661 335L672 363"/>
+      <path id="holding-wing" fill="var(--background)" stroke="var(--ink)" stroke-width="2.6" d="M678 330Q679 314 688 314L693 330L702 324Q714 324 707 334L697 344L690 350Z"/>
+      <use href="#face" transform="translate(579 269) rotate(15) scale(.94)"/>
+      <path id="bent-coat" fill="var(--accent)" d="M547 290Q575 290 591 312Q606 327 580 374L572 393Q527 383 484 393Q490 332 547 290Z"/>
+      <path id="collar-low" fill="var(--ink)" d="M543 288Q564 284 586 312L581 324Q553 306 535 303Z"/>
+      <path id="low-scarf" fill="var(--ink)" d="M542 290Q481 261 462 300L446 314L467 313L470 328Q489 289 542 301Z"/>
+      <path fill="none" stroke="var(--background)" stroke-width="2.4" d="M468 294L478 306M475 289L484 301M545 295Q561 297 577 310M492 377Q525 372 553 378"/>
+      <use href="#reel" transform="translate(609 375) rotate(-23)"/>
+      <path fill="var(--background)" stroke="var(--ink)" stroke-width="2.4" d="M569 369Q577 371 584 364Q590 362 597 366Q599 370 592 372L601 384Q606 392 593 396Q581 397 569 388Z"/>
+      <path id="low-arm" fill="var(--accent)" d="M550 312Q532 314 525 350Q523 371 541 382L572 400L586 369L554 355L569 335Z"/>
+      <path fill="none" stroke="var(--ink)" stroke-width="2.6" d="M540 316Q528 331 525 350Q523 371 541 382L572 400L586 369L554 355L565 335M561 393L574 364M554 390L568 361"/>
+    </g>
+    <g id="after">
+      <path id="flying-tail" fill="none" stroke="var(--ink)" stroke-width="2.4" d="M796 193C772 267 910 221 881 282C865 315 787 283 768 342"/>
+      <use href="#bow" transform="translate(800 223) rotate(-39) scale(.94)"/>
+      <use href="#bow" transform="translate(851 244) rotate(-76)"/>
+      <use href="#bow" transform="translate(881 282) rotate(26)"/>
+      <use href="#bow" transform="translate(822 303) rotate(76) scale(.95)"/>
+      <use href="#bow" transform="translate(773 331) rotate(32) scale(.8)"/>
+      <use href="#kite" transform="translate(827 97) rotate(18)"/>
+      <path id="taut-line" fill="none" stroke="var(--ink)" stroke-width="2.4" d="M664 284L678 192Q762 156 827 97"/>
+      <g id="stride">
+        <use href="#shoe" transform="translate(469 454) rotate(29)"/>
+        <use href="#shoe" transform="translate(658 482)"/>
+        <path fill="var(--ink)" d="M538 336L610 320Q664 344 669 380L676 452L632 457L623 393L587 376L549 420L494 460L469 425L520 390Z"/>
+        <path fill="none" stroke="var(--background)" stroke-width="2.1" d="M618 375Q642 376 646 405M482 416L506 451M631 446L674 441M587 376L571 368"/>
+      </g>
+      <path id="release-hand" fill="var(--background)" stroke="var(--ink)" stroke-width="2.5" d="M642 209L652 196L649 176Q650 169 656 174L663 188L682 167Q691 164 687 174L676 187L693 178Q700 179 696 186L685 195L692 193Q697 199 685 207L666 215L658 225Z"/>
+      <path fill="none" stroke="var(--ink)" stroke-width="2" d="M663 189Q675 190 675 200M679 198L687 193"/>
+      <path id="high-sleeve" fill="var(--accent)" d="M578 251L614 235L644 197L670 219L642 262Q636 269 625 274L591 290Z"/>
+      <path fill="none" stroke="var(--ink)" stroke-width="2.6" d="M632 211L660 234M637 205L665 228M595 286L626 273Q636 269 642 262L669 220"/>
+      <use href="#face" transform="translate(553 212) rotate(-21) scale(.92)"/>
+      <path id="upright-coat" fill="var(--accent)" d="M535 255Q550 236 583 237Q598 249 606 285L620 333Q572 364 506 349Q521 327 521 296Q519 269 535 255Z"/>
+      <path fill="none" stroke="var(--background)" stroke-width="2.5" d="M516 340Q563 349 605 330M586 245Q600 267 603 293"/>
+      <path id="flying-scarf" fill="var(--ink)" d="M542 255C491 297 457 227 417 252L435 233L421 217C481 207 484 277 544 242Z"/>
+      <path fill="none" stroke="var(--background)" stroke-width="2.4" d="M453 223L446 246M461 227L454 249"/>
+      <path id="collar-high" fill="var(--ink)" d="M530 246Q564 248 583 226L594 241Q568 266 531 262Z"/>
+      <path fill="none" stroke="var(--background)" stroke-width="2.2" d="M543 255Q568 254 586 237"/>
+      <use href="#reel" transform="translate(667 288) rotate(-18)"/>
+      <path id="grip" fill="var(--background)" stroke="var(--ink)" stroke-width="2.6" d="M621 300L633 294Q635 282 642 281L651 282Q655 287 646 288L654 303Q654 311 643 312L625 318Z"/>
+      <path fill="none" stroke="var(--ink)" stroke-width="2" d="M643 287L647 299M646 304L652 302"/>
+      <path id="front-arm" fill="var(--accent)" d="M536 278Q531 290 555 319Q566 336 584 332L638 317L627 284L581 294L561 267Q546 263 536 278Z"/>
+      <path fill="none" stroke="var(--ink)" stroke-width="2.7" d="M535 279Q531 291 555 319Q566 336 584 332L638 317L627 284L581 294L563 270M614 287L625 320M607 289L619 322M581 294L575 306"/>
+      <path id="lift" fill="none" stroke="var(--accent)" stroke-width="3" d="M737 187L751 167M743 196L761 174M761 192L768 182"/>
+    </g>
+  </defs>
+  <use href="#meadow"/>
+  <use href="#after"/>
+</svg>

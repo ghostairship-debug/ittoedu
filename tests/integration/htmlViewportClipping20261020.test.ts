@@ -3,6 +3,28 @@ import { chromium } from 'playwright'
 import { expect, it } from 'vitest'
 import { htmlActionScript, type HtmlPageActionResult, type HtmlPageState } from '../../src/main/workbench/observation/HtmlActionPageScript'
 
+it('reports only the expanded record when adjacent details stretch to the same height', async () => {
+  const browser = await chromium.launch({ headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH })
+  try {
+    const page = await browser.newPage()
+    await page.setContent(`<!doctype html><style>main { display:flex } details { flex:1; overflow:hidden }</style>
+      <main><details><summary>平纸</summary><p>2 枚</p></details>
+      <details><summary><span>波纹纸</span></summary>试验记录<div><span>9 枚</span><button aria-label="记录结果"></button></div></details></main>`)
+    const read = async () => await page.evaluate(htmlActionScript({ type: 'observe' })) as HtmlPageState
+    await page.getByText('平纸').click()
+    const first = await read()
+    expect(first.structure).toEqual(['平纸', '2 枚', '波纹纸'])
+    expect(first.elements.some(element => element.label === '记录结果')).toBe(false)
+    const second = first.elements.find(element => element.tag === 'summary' && element.label === '波纹纸')!
+    const click = await page.evaluate(htmlActionScript({ type: 'click', path: second.path, fingerprint: second.fingerprint })) as HtmlPageActionResult
+    expect(click.applied).toBe(true)
+    await page.mouse.click(click.point!.x, click.point!.y)
+    const both = await read()
+    expect(both.structure).toContain('9 枚')
+    expect(both.elements.some(element => element.label === '记录结果')).toBe(true)
+  } finally { await browser.close() }
+})
+
 it('reports only readable status text when the final line barely enters a scroll container', async () => {
   const browser = await chromium.launch({ headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH })
   try {

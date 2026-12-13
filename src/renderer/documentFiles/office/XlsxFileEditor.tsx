@@ -12,6 +12,7 @@ import type { OfficeEditorHandle } from './officeEditorHandle'
 import type { OfficeLeafEditorProps } from './officeLeafEditorProps'
 import { xlsxConditionalFormatRuleSchema, xlsxConditionalStyle, xlsxDataValidationRuleSchema, xlsxRuleContains, xlsxValidationFeedback, type XlsxCellValidationFeedback, type XlsxConditionalFormatRule } from '../../../shared/workbench/xlsxRules'
 import { XlsxCellGrid, type XlsxCellGridHandle } from './XlsxCellGrid'
+import { xlsxDataBarBackgrounds } from './xlsxDataBars'
 import { cellName, columnName, columnWidthCharacters, columnWidthPixels, fillRange, inputValue, parsedMergedRanges, parseTsv, position, rangeBetween, rangeContains, XLSX_DEFAULT_COLUMN_PIXELS, type CellRange } from './xlsxGridModel'
 import { createXlsxClipboard, planXlsxClipboardPaste, readXlsxClipboard, settleXlsxClipboardCut, type XlsxPendingCut } from './xlsxClipboardModel'
 import { QuickBarButton } from '../../editing/quickbar/SelectionQuickBar'
@@ -66,6 +67,7 @@ export const XlsxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
   const chartSheet = snapshot.inspection.format === 'xlsx' ? snapshot.inspection.sheets.find(value => sheet?.part ? value.part === sheet.part : value.name === sheet?.name) : undefined
   if (sheet) selectedSheetPart.current = sheet.part
   const index = useMemo(() => indexWorksheet(sheet), [sheet])
+  const barBackgrounds = useMemo(() => xlsxDataBarBackgrounds(sheet), [sheet])
   const { cells, invalid: invalidCells, merged: mergedRanges } = index
   const dirty = drafts.current.size > 0 || columnDrafts.current.size > 0
   const selected = position(selectedCell) ?? { row: 1, column: 1 }
@@ -96,7 +98,7 @@ export const XlsxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
     const pending = drafts.current.get(draftKey(sheet?.name ?? '', cell)), original = cells.get(cell), input = pending ? parseInput(cell, pending.text) : original?.value ?? null
     const conditional = typeof input === 'object' && input !== null ? undefined : xlsxConditionalStyle(input, sheet?.conditionalFormats ?? [], cell)
     return { display: displayText(cell), editor: editorText(cell), formula: pending ? typeof input === 'object' && input !== null : original?.formula !== undefined,
-      style: { ...original?.style, ...conditional }, validation: validationFeedback(cell) }
+      style: { ...original?.style, ...conditional }, dataBar: pending ? undefined : barBackgrounds.get(cell), validation: validationFeedback(cell) }
   }
   const selectedValidation = sheet?.dataValidations?.find(rule => xlsxRuleContains(rule.ranges, selectedCell)), selectedCondition = sheet?.conditionalFormats?.find(rule => xlsxRuleContains(rule.ranges, selectedCell))
   const selectedFeedback = validationFeedback(selectedCell), listChoices = selectedValidation?.rule?.kind === 'list' ? selectedValidation.rule.values : undefined
@@ -106,7 +108,7 @@ export const XlsxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
     if (!rule) return
     setValidationKind(rule.kind); setValidationBlank(rule.allowBlank !== false)
     if (rule.kind === 'list') setValidationList(rule.values.join('\n'))
-    else { setValidationMinimum(String(rule.minimum)); setValidationMaximum(String(rule.maximum)); setValidationWhole(rule.whole ?? false) }
+    else { setValidationMinimum(String(rule.minimum)); setValidationMaximum(String(rule.maximum ?? '')); setValidationWhole(rule.whole ?? false) }
   }, [selectedCell, sheet?.name, JSON.stringify(selectedValidation?.rule)])
   useEffect(() => {
     const rule = selectedCondition?.rule
@@ -407,8 +409,8 @@ export const XlsxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
     if (!sheet || !requireSingleArea('设置或清除数据验证')) return
     if (clear) { void commit([{ type: 'dataValidation', sheet: sheet.name, range: rangeRef, rule: null }]); return }
     const rule = xlsxDataValidationRuleSchema.safeParse(validationKind === 'list' ? { kind: 'list', values: validationList.split(/\r?\n/), allowBlank: validationBlank }
-      : { kind: 'number', minimum: validationMinimum.trim() ? Number(validationMinimum) : NaN, maximum: validationMaximum.trim() ? Number(validationMaximum) : NaN, whole: validationWhole, allowBlank: validationBlank })
-    if (!rule.success) { setError(validationKind === 'list' ? '列表请每行填写一个非空选项，不能包含逗号或非法字符；选项与分隔逗号总长最多为 255 个字符。' : '请填写有限的最小值与最大值，且最大值不小于最小值。'); return }
+      : { kind: 'number', minimum: validationMinimum.trim() ? Number(validationMinimum) : NaN, maximum: validationMaximum.trim() ? Number(validationMaximum) : undefined, whole: validationWhole, allowBlank: validationBlank })
+    if (!rule.success) { setError(validationKind === 'list' ? '列表请每行填写一个非空选项，不能包含逗号或非法字符；选项与分隔逗号总长最多为 255 个字符。' : '请填写最小值。最大值留空表示无上限，填写时不能小于最小值。'); return }
     void commit([{ type: 'dataValidation', sheet: sheet.name, range: rangeRef, rule: rule.data }])
   }
   function applyCondition(clear = false) {
@@ -523,7 +525,7 @@ export const XlsxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
                 {validationKind === 'number' && <>
                   <input aria-label="数据验证最小值" placeholder="最小值" type="number" step="any" value={validationMinimum} disabled={busy || !sheet} onChange={event => setValidationMinimum(event.target.value)} />
                   至
-                  <input aria-label="数据验证最大值" placeholder="最大值" type="number" step="any" value={validationMaximum} disabled={busy || !sheet} onChange={event => setValidationMaximum(event.target.value)} />
+                  <input aria-label="数据验证最大值" placeholder="无上限" title="最大值留空表示无上限" type="number" step="any" value={validationMaximum} disabled={busy || !sheet} onChange={event => setValidationMaximum(event.target.value)} />
                 </>}
               </RibbonRow>
               <RibbonRow>
