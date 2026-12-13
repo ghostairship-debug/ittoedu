@@ -22,7 +22,8 @@ it('uses the same completed frame paint for a read-only DOM sample and its immed
       return undefined
     } }
   const png = Uint8Array.of(1, 2, 3)
-  current.contents = { mainFrame: frame, isDestroyed: () => false, async capturePage() {
+  current.contents = { mainFrame: frame, isDestroyed: () => false,
+    beginFrameSubscription: () => current.order.push('start frames'), endFrameSubscription: () => current.order.push('end frames'), async capturePage() {
     current.order.push('pixels')
     return { getSize: () => ({ width: 640, height: 480 }), isEmpty: () => false, toPNG: () => png }
   } }
@@ -33,7 +34,7 @@ it('uses the same completed frame paint for a read-only DOM sample and its immed
   const observed = await port.observeAndCapture(context, 'root')
   expect(observed.state.title).toBe('ready')
   expect(observed.capture.png).toEqual(png)
-  expect(current.order).toEqual(['paint', 'dom', 'pixels'])
+  expect(current.order).toEqual(['start frames', 'paint', 'dom', 'pixels', 'end frames'])
   await port.capture(context, 'root')
-  expect(current.order.slice(3)).toEqual(['paint', 'pixels'])
+  expect(current.order.slice(5)).toEqual(['paint', 'pixels'])
 })

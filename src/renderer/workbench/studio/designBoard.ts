@@ -56,15 +56,20 @@ export function groupedSelection(layers: DesignLayer[], layer: DesignLayer, isol
   return !isolated && layer.group ? layers.filter(l => l.group === layer.group).map(l => l.id) : [layer.id]
 }
 export function cloneLayers(layers: DesignLayer[], offset: number, preserveLocks = false) {
+  // Alt-select can copy just one member. Only recreate groups that still have peers.
+  const seen = new Set<string>()
   const groups = new Map<string, string>()
-  return layers.map(layer => {
-    if (layer.group && !groups.has(layer.group)) groups.set(layer.group, crypto.randomUUID())
-    return { ...layer, id: crypto.randomUUID(), group: layer.group && groups.get(layer.group),
-      x: layer.x + offset, y: layer.y + offset, locked: preserveLocks && layer.locked }
-  })
+  for (const { group } of layers) {
+    if (!group) continue
+    if (seen.has(group) && !groups.has(group)) groups.set(group, crypto.randomUUID())
+    seen.add(group)
+  }
+  return layers.map(layer => ({ ...layer, id: crypto.randomUUID(), group: layer.group && groups.get(layer.group),
+    x: layer.x + offset, y: layer.y + offset, locked: preserveLocks && layer.locked }))
 }
 
-export type Alignment = 'left' | 'center' | 'right' | 'top' | 'middle' | 'bottom' | 'spaceX' | 'spaceY'
+export const alignmentModes = ['left', 'center', 'right', 'top', 'middle', 'bottom', 'spaceX', 'spaceY'] as const
+export type Alignment = typeof alignmentModes[number]
 /** Align rendered extents (including rotation), leaving stack order unchanged. */
 export function alignLayers(board: DesignBoard, ids: readonly string[], mode: Alignment): DesignLayer[] {
   const horizontal = ['left', 'center', 'right', 'spaceX'].includes(mode)

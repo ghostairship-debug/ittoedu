@@ -8,6 +8,7 @@ const efforts = Object.freeze({
   // whether the real provider accepts these strengths. This is not a capability claim.
   'gpt-6-luna': Object.freeze(['none', 'low', 'medium', 'high', 'xhigh', 'max']),
   'gpt-6.1-sol': Object.freeze(['low', 'medium', 'high', 'xhigh']),
+  'gpt-6.2-sol': Object.freeze(['high']),
 });
 
 function resolveOAuthAcceptanceSelection(model = 'gpt-6-luna', effort) {

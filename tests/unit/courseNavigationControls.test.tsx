@@ -1,12 +1,12 @@
+import { useState } from 'react'
 import { componentSurfaces } from '../../src/shared/contracts/component-platform/project'
 import { appendRootContainers, setRootContainers, testContainerInstance } from '../helpers/glxWorkFixture'
 import { afterEach, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { useState } from 'react'
 import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
 import { ComponentNavigationOwner } from '../../src/renderer/components/ComponentNavigationOwner'
 import { CourseNavigationControls } from '../../src/renderer/ui/workspaces/CourseNavigationControls'
-import { CourseAdvancedChrome, CourseEditorChromeContext, CourseEditorFrame, CourseNavigationToolbarHost } from '../../src/renderer/documents/CourseEditorChromeContext'
+import { CourseEditorChromeContext, CourseEditorFrame, CourseNavigationToolbarHost } from '../../src/renderer/documents/CourseEditorChromeContext'
 import { createCrossSurfaceCommands, type CrossSurfaceCommandPorts } from '../../src/renderer/composition/crossSurfaceCommands'
 
 afterEach(cleanup)
@@ -21,15 +21,15 @@ it('uses the same toolbar for a program root, mixed-root navigation and explicit
   const owner = new ComponentNavigationOwner({ project: () => project, surfaceId: () => current,
     interactive: () => false, select: id => { current = id } })
   try {
-    render(<CourseEditorChromeContext.Provider value={{ documentId: 'current', mode: 'light', setMode: () => {} }}>
-      <CourseEditorFrame lightTools={<CourseNavigationToolbarHost mode="light" />}>
+    render(<CourseEditorChromeContext.Provider value={{ documentId: 'current' }}>
+      <CourseEditorFrame toolbar={<CourseNavigationToolbarHost />}>
         <main aria-label="程序画布"><CourseNavigationControls canvasMode="edit" onCanvasModeChange={() => {}}
           navigation={owner.editorPort()} resetPlayback={reset} report={report}>
           <button onClick={selectProgram}>选择程序</button>
         </CourseNavigationControls></main>
       </CourseEditorFrame>
     </CourseEditorChromeContext.Provider>)
-    await waitFor(() => expect(screen.getByTestId('course-try-run-chrome').parentElement).toHaveAttribute('data-toolbar-mode', 'light'))
+    await waitFor(() => expect(screen.getByTestId('course-try-run-chrome').parentElement).toHaveClass('course-navigation-toolbar-host'))
     expect(screen.getByRole('main', { name: '程序画布' })).not.toContainElement(screen.getByTestId('course-try-run-chrome'))
     expect(screen.getAllByTestId('course-try-run-chrome')).toHaveLength(1)
     fireEvent.click(screen.getByRole('button', { name: '下一步' }))
@@ -92,36 +92,33 @@ it('keeps five controls in edit/run, advances actual steps before pages, and res
   } finally { owner.dispose() }
 })
 
-it('moves the same live navigation to the active toolbar without duplicating controls or losing the current state', async () => {
+it('retains one live navigation and the current state across workbench rerenders', async () => {
   const project = createBlankCourseProjectV10('工具栏导航'), first = componentSurfaces(project)[0]
   testContainerInstance(project, 0).container!.presentation = { states: [{ id: 'first', title: '第一步', overrides: {} }, { id: 'second', title: '第二步', overrides: {} }] }
   const owner = new ComponentNavigationOwner({ project: () => project, surfaceId: () => first.id, interactive: () => false, select: () => {} })
   const report = vi.fn()
   function Frame() {
-    const [mode, setMode] = useState<'light' | 'deep'>('light')
-    return <CourseEditorChromeContext.Provider value={{ documentId: 'current', mode, setMode }}>
-      <button onClick={() => setMode(mode === 'light' ? 'deep' : 'light')}>切换工具栏</button>
-      <CourseEditorFrame lightTools={<CourseNavigationToolbarHost mode="light" />}>
-        <CourseAdvancedChrome><CourseNavigationToolbarHost mode="deep" /></CourseAdvancedChrome>
+    return <CourseEditorChromeContext.Provider value={{ documentId: 'current' }}>
+      <CourseEditorFrame toolbar={<CourseNavigationToolbarHost />}>
         <main aria-label="作品画布"><CourseNavigationControls canvasMode="edit" onCanvasModeChange={() => {}}
           navigation={owner.editorPort()} report={report} /></main>
       </CourseEditorFrame>
     </CourseEditorChromeContext.Provider>
   }
   try {
-    render(<Frame />)
-    await waitFor(() => expect(screen.getByTestId('course-try-run-chrome').parentElement).toHaveAttribute('data-toolbar-mode', 'light'))
+    const view = render(<Frame />)
+    await waitFor(() => expect(screen.getByTestId('course-try-run-chrome').parentElement).toHaveClass('course-navigation-toolbar-host'))
     expect(screen.getByRole('main', { name: '作品画布' })).not.toContainElement(screen.getByTestId('course-try-run-chrome'))
     fireEvent.click(screen.getByRole('button', { name: '下一步' }))
     await waitFor(() => expect(owner.currentStateId()).toBe('first'))
-    fireEvent.click(screen.getByRole('button', { name: '切换工具栏' }))
-    await waitFor(() => expect(screen.getByTestId('course-try-run-chrome').parentElement).toHaveAttribute('data-toolbar-mode', 'deep'))
+    view.rerender(<Frame />)
+    await waitFor(() => expect(screen.getByTestId('course-try-run-chrome').parentElement).toHaveClass('course-navigation-toolbar-host'))
     expect(screen.getAllByTestId('course-try-run-chrome')).toHaveLength(1)
     expect(owner.currentStateId()).toBe('first')
     fireEvent.click(screen.getByRole('button', { name: '下一步' }))
     await waitFor(() => expect(owner.currentStateId()).toBe('second'))
-    fireEvent.click(screen.getByRole('button', { name: '切换工具栏' }))
-    await waitFor(() => expect(screen.getByTestId('course-try-run-chrome').parentElement).toHaveAttribute('data-toolbar-mode', 'light'))
+    view.rerender(<Frame />)
+    await waitFor(() => expect(screen.getByTestId('course-try-run-chrome').parentElement).toHaveClass('course-navigation-toolbar-host'))
     expect(owner.currentStateId()).toBe('second')
     expect(report).not.toHaveBeenCalled()
   } finally { owner.dispose() }

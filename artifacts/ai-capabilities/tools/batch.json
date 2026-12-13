@@ -21,6 +21,7 @@
             },
             "name": {
               "enum": [
+                "html.update",
                 "text.replace",
                 "text.format",
                 "object.update",

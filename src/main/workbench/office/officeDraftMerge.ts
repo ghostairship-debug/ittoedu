@@ -5,6 +5,7 @@ import { NS, OfficePackage } from './officePackage'
 import { OfficeDraftMergeConflict } from './officeDraftMergeError'
 import { inspectPartRelationships, validateOfficePackageChanges } from './officeNativeDependencies'
 import { address, recalculateXlsx, sheets, updateDimension } from './xlsxContent'
+import { applyXlsxEdits } from './xlsxProductivity'
 import { assertXlsxValidationChanges } from './xlsxRuleEngine'
 import type { OfficeContentResult } from '../../../shared/workbench/officeFiles'
 import { mergedDocumentSource, planDocumentSourceMerge } from '../../../shared/document/sourceMerge'
@@ -301,6 +302,8 @@ export function mergeOfficeDraft(baseBytes: Uint8Array, proposedBytes: Uint8Arra
 export async function mergeOfficeContent(base: Uint8Array, proposed: OfficeContentResult, latest: Uint8Array, objectEdit?: OfficeObjectEdit): Promise<OfficeContentResult> {
   const unchanged = () => ({ ...proposed, bytes: latest, changedParts: [], calculation: undefined })
   if (equalBytes(base, proposed.bytes) || equalBytes(latest, proposed.bytes)) return unchanged()
+  if (proposed.xlsxProductivity)
+    await applyXlsxEdits(new OfficePackage(base), proposed.xlsxProductivity, new OfficePackage(latest))
   if (objectEdit?.format === 'xlsx' && 'style' in objectEdit) {
     const pkg = new OfficePackage(latest)
     const { changed, conflicts } = compareXlsxStyleEdit(new OfficePackage(base), new OfficePackage(proposed.bytes), pkg, objectEdit)

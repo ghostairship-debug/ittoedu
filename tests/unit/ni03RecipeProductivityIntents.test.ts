@@ -171,7 +171,7 @@ function reference() {
 it('uses the full formal copy for reference and remix: named states, rule families, scope, shared assets and opaque author data survive', async () => {
   const { project, surface, resources } = reference(), original = structuredClone(project)
   const slots = inspectCourseRemixSlots(project, surface.id)
-  expect(slots.slots.map(slot => slot.original)).toEqual(['旧头强调旧尾'])
+  expect(slots.slots.map(slot => slot.original)).toEqual(['旧头强调旧尾', '填写答案', '', '提交', 'answer'])
   const cloned = prepareCourseReferenceClone(project, surface.id)
   expect(cloned.surface.title).toBe(`${surface.name} 副本`)
   expect(cloned.edits.some(edit => edit.type === 'instance.patch' && edit.instanceId === 'decoration')).toBe(true)
@@ -227,7 +227,7 @@ it.each(['新头强调新尾', ''])('applies partial remix intent with explicit 
   project.instances.second = { id: 'second', definitionId: TEXT_DEFINITION.id, name: '保留正文', data: json(createTextComponentData({ inlines: [{ type: 'text', text: '保留第二正文', style: { italic: true } }] })), frame: { width: 260, height: 80, transform: [1, 0, .1, 1, 500, 160] } }
   surface.childIds.push('second')
   const before = structuredClone(project), observed = inspectCourseRemixSlots(project, surface.id)
-  expect(observed.slots.map(slot => slot.instanceId)).toEqual(['text', 'second'])
+  expect(observed.slots.filter(slot => slot.property === '正文').map(slot => slot.instanceId)).toEqual(['text', 'second'])
   const plan = planCourseStyleRemixEdits(project, surface.id, { [observed.slots[0].id]: replacement })
   const model = await sessionPlan(project, plan.edits, resources), firstId = plan.instanceIds.get('text')!, secondId = plan.instanceIds.get('second')!
   expect(textComponentDataSchema.parse(model.project.instances[firstId].data).content.inlines.map(inline => inline.type === 'text' ? inline.text : '').join('')).toBe(replacement)
@@ -270,10 +270,10 @@ it('inspects remix slots without form-required issues and preserves genuine stru
   project.instances.mixed = { id: 'mixed', definitionId: TEXT_DEFINITION.id, name: '混合公式', data: json(createTextComponentData({ inlines: [{ type: 'text', text: '保留公式' }, { type: 'math', formulaId: 'math-a', latex: 'x^2', accessibleText: 'x平方' }] })) }
   surface.childIds.push('mixed')
   const before = structuredClone(project), observed = inspectCourseRemixSlots(project, surface.id)
-  expect(observed.slots).toHaveLength(1)
+  expect(observed.slots.filter(slot => slot.instanceId === 'mixed')).toMatchObject([{ original: '保留公式' }])
   expect(observed.slots[0]).toMatchObject({ instanceId: 'text', original: '旧头强调旧尾' })
   expect(observed.slots[0]).not.toHaveProperty('issue')
-  expect(observed.issues).toEqual(['混合公式：保留公式混排，请在原页局部精修'])
+  expect(observed.issues).toEqual(expect.arrayContaining([expect.stringContaining('自定义组件'), '混合公式：保留公式，可分段改写相邻文字']))
   expect(previewCourseStyleRemix(project, surface.id, {}).slots[0].issue).toBe('请填写此槽位')
   expect(project).toEqual(before)
 })

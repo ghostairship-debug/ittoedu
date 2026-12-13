@@ -57,15 +57,17 @@ export function decodeMaterial(bytes: Uint8Array): string {
 // Only user-created operation templates interpret {{fields}}. Imported source
 // material always remains plain text, including HTML and template delimiters.
 const placeholder = /\{\{([^{}\r\n]+)\}\}/g
-export function templateFields(entries: readonly StudioEntry[]) {
+export function templateFields(entries: readonly StudioEntry[], only?: ReadonlySet<string>) {
   const fields = new Set<string>()
   for (const item of entries) {
     if (item.kind !== 'template') continue
     for (const match of item.text.matchAll(placeholder)) {
       const field = match[1].trim()
-      if (field) fields.add(field)
+      if (!field || (only && !only.has(field))) continue
+      fields.add(field)
       // A file marked as a template can contain thousands of distinct fields.
       if (fields.size > 256) throw new Error('组合中有超过 256 个参数，请减少模板数量或将原文保存为项目资料。')
+      if (fields.size === only?.size) return [...fields]
     }
   }
   return [...fields]

@@ -79,6 +79,23 @@ it('references the controlled workspace entry rather than a decorative filename 
   expect(input).toHaveValue('看看 ')
   expect(sendKey).not.toHaveBeenCalled()
 })
+it('keeps a button-opened picker through textarea selection events until the file click', async () => {
+  vi.stubGlobal('desktopAPI', { workspaceFiles: async ({ type }: { type: string }) => type === 'root'
+    ? { workspaceId: 'space', rootEntryId: 'root' }
+    : { entries: [{ status: 'accessible', entryId: 'entry', kind: 'file', name: '同伴建议.md' }] } })
+  const { input, sendKey, referenceEntries } = fixture()
+  fireEvent.change(input, { target: { value: '保留这段话' } })
+  fireEvent.click(screen.getByRole('button', { name: '引用文件与选区' }))
+  const option = await screen.findByRole('option', { name: /同伴建议/ })
+  fireEvent.mouseDown(option)
+  fireEvent.mouseUp(option)
+  fireEvent.select(input)
+  fireEvent.click(option)
+  expect(referenceEntries).toHaveBeenCalledWith('space', ['entry'])
+  expect(input).toHaveValue('保留这段话')
+  expect(sendKey).not.toHaveBeenCalled()
+})
+
 it('IME confirmation and candidate Escape never send; normal Enter is delegated after closing', async () => {
   vi.stubGlobal('desktopAPI', { skillCatalog: vi.fn(async () => ({ entries: [], warnings: [] })) })
   const { input, sendKey } = fixture()

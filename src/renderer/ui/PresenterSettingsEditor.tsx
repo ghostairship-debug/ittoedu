@@ -95,14 +95,16 @@ export function PresenterSettingsEditor({
 
   useEffect(() => {
     if (!detecting) return undefined
+    let pendingModifier: DetectedKey | null = null
     const capture = (event: KeyboardEvent): void => {
       event.preventDefault()
       event.stopPropagation()
       if (event.key === 'Escape') {
+        pendingModifier = null
         setDetecting(false)
         return
       }
-      setDetected({
+      const pressed: DetectedKey = {
         key: event.key,
         code: event.code,
         altKey: event.altKey,
@@ -110,11 +112,29 @@ export function PresenterSettingsEditor({
         shiftKey: event.shiftKey,
         metaKey: event.metaKey,
         repeat: event.repeat,
-      })
+      }
+      // A modifier can start a chord or be a remote's entire signal. Preserve
+      // its keydown flags for the player, since keyup has already cleared them.
+      if (['Control', 'Shift', 'Alt', 'Meta', 'AltGraph'].includes(event.key)) {
+        if (!event.repeat) pendingModifier = pressed
+        return
+      }
+      pendingModifier = null
+      setDetected(pressed)
       if (!event.repeat) setDetecting(false)
     }
+    const release = (event: KeyboardEvent): void => {
+      if (!pendingModifier || event.key !== pendingModifier.key) return
+      setDetected(pendingModifier)
+      pendingModifier = null
+      setDetecting(false)
+    }
     window.addEventListener('keydown', capture, true)
-    return () => window.removeEventListener('keydown', capture, true)
+    window.addEventListener('keyup', release, true)
+    return () => {
+      window.removeEventListener('keydown', capture, true)
+      window.removeEventListener('keyup', release, true)
+    }
   }, [detecting])
 
   const update = (patch: Partial<ProjectPresenterSettings>): void => {

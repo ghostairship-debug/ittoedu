@@ -1,0 +1,300 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>光纤的纵向剖视</title>
+  <style>
+    html,body { margin:0; width:100%; height:100%; overflow:hidden; background:#f4f1e9 }
+    canvas { display:block; width:100%; height:100% }
+  </style>
+</head>
+<body>
+<canvas role="img" aria-label="光纤纵向剖视示意。折射率较高的纤芯被包层包围，群青光迹在两条纤芯边界之间往返。"></canvas>
+<script>
+(() => {
+  'use strict';
+
+  const canvas = document.querySelector('canvas');
+  const ctx = canvas.getContext('2d', { alpha: false });
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+  const width = 1424;
+  const height = 354;
+  const paper = '#F4F1E9';
+  const ink = '#292647';
+  const blue = '#3642C0';
+  const left = 101;
+  const right = 1290;
+  const axis = 178;
+  const cladding = 78;
+  const core = 32;
+  const plate = document.createElement('canvas');
+  plate.width = width;
+  plate.height = height;
+  const base = plate.getContext('2d', { alpha: false });
+
+  function linear(context, x0, y0, x1, y1, stops) {
+    const gradient = context.createLinearGradient(x0, y0, x1, y1);
+    for (const [place, shade] of stops) gradient.addColorStop(place, shade);
+    return gradient;
+  }
+
+  function radial(context, x, y, radius, stops) {
+    const gradient = context.createRadialGradient(x, y, 0, x, y, radius);
+    for (const [place, shade] of stops) gradient.addColorStop(place, shade);
+    context.fillStyle = gradient;
+    context.fillRect(x - radius, y - radius, radius * 2, radius * 2);
+  }
+
+  function path(context, points, paint, weight) {
+    context.beginPath();
+    context.moveTo(...points[0]);
+    for (const point of points.slice(1)) context.lineTo(...point);
+    context.strokeStyle = paint;
+    context.lineWidth = weight;
+    context.stroke();
+  }
+
+  function ellipse(context, x, y, rx, ry, fill, edge, weight = 1) {
+    context.beginPath();
+    context.ellipse(x, y, rx, ry, 0, 0, Math.PI * 2);
+    if (fill) {
+      context.fillStyle = fill;
+      context.fill();
+    }
+    if (edge) {
+      context.strokeStyle = edge;
+      context.lineWidth = weight;
+      context.stroke();
+    }
+  }
+
+  function arc(context, x, y, rx, ry, start, end, paint, weight) {
+    context.beginPath();
+    context.ellipse(x, y, rx, ry, 0, start, end);
+    context.strokeStyle = paint;
+    context.lineWidth = weight;
+    context.stroke();
+  }
+
+  function tubeBand(context, radius, lensDepth, fill, rimTop, rimBottom) {
+    const upper = axis - radius;
+    const lower = axis + radius;
+    context.beginPath();
+    context.moveTo(left, upper);
+    context.lineTo(right, upper);
+    context.ellipse(right, axis, lensDepth, radius, 0, -Math.PI / 2, Math.PI / 2);
+    context.lineTo(left, lower);
+    context.ellipse(left, axis, lensDepth, radius, 0, Math.PI / 2, 3 * Math.PI / 2);
+    context.closePath();
+    context.fillStyle = fill;
+    context.fill();
+    path(context, [[left, upper], [right, upper]], rimTop, 1.25);
+    path(context, [[left, lower], [right, lower]], rimBottom, 1.25);
+  }
+
+  function grain(context) {
+    let seed = 7197;
+    const noise = () => {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      return seed / 4294967296;
+    };
+    for (let i = 0; i < 15500; i++) {
+      const x = noise() * width;
+      const y = noise() * height;
+      const scale = noise();
+      context.fillStyle = i % 3 ? '#594a3339' : '#ffffff44';
+      context.globalAlpha = .19 * scale;
+      context.fillRect(x, y, .45 + scale * 1.2, .65);
+    }
+    context.globalAlpha = 1;
+  }
+
+  function drawGlass() {
+    base.fillStyle = paper;
+    base.fillRect(0, 0, width, height);
+    grain(base);
+
+    base.save();
+    base.translate(764, 264);
+    base.scale(1, .042);
+    radial(base, 0, 0, 633, [[0, '#4e3c2926'], [.68, '#4e3c2911'], [1, '#4e3c2900']]);
+    base.restore();
+    base.save();
+    base.translate(1214, 270);
+    base.scale(1, .085);
+    radial(base, 0, 0, 183, [[0, '#61567928'], [.40, '#65588516'], [1, '#65588500']]);
+    base.restore();
+
+    const edgeTone = linear(base, left, 0, right, 0, [
+      [0, '#7e74687a'], [.36, '#6c728549'], [.75, '#53527643'], [1, '#5e588d83'],
+    ]);
+    const outer = linear(base, 0, axis - cladding, 0, axis + cladding, [
+      [0, '#83796052'], [.035, '#d5cbbe6d'], [.095, '#fffdfce8'],
+      [.21, '#f2efec88'], [.59, '#e2e1f235'], [.83, '#6f729a2e'],
+      [.925, '#fdfbfff0'], [1, '#76729c5d'],
+    ]);
+    tubeBand(base, cladding, 27, outer, edgeTone, '#5a55803f');
+    ellipse(base, left, axis, 26, cladding, null, '#544b6556');
+    ellipse(base, left + 3, axis, 22, cladding - 3, null, '#ffffffc9');
+    path(base, [[left + 7, axis - cladding + 10], [right - 4, axis - cladding + 10]],
+      linear(base, left, 0, right, 0, [[0, '#ffffff00'], [.21, '#ffffffec'], [.77, '#ffffff47'], [1, '#ffffffb1']]), 2.2);
+    path(base, [[left + 7, axis + cladding - 7], [right - 4, axis + cladding - 7]], '#fffdfca8', 1.8);
+
+    const inner = linear(base, 0, axis - core, 0, axis + core, [
+      [0, '#7485df5e'], [.17, '#eef0ff66'], [.43, '#f7f7ff50'], [.78, '#c2c9f465'],
+      [1, '#7180d258'],
+    ]);
+    tubeBand(base, core, 14, inner, '#7c89c991', '#626bb08a');
+    ellipse(base, left, axis, 13, core, '#d7d8f54f', '#6171bb87');
+    arc(base, left, axis, 13, core, -.9, .94, '#ffffffda', 1.5);
+
+    // Concentric faces at the near end keep the core and cladding separate.
+    ellipse(base, right, axis, 27, cladding,
+      linear(base, right - 28, axis - 54, right + 24, axis + 57, [
+        [0, '#dcd5c8bb'], [.29, '#fdfcfff4'], [.56, '#e4e7f0a3'], [.81, '#fbf7f5e0'], [1, '#9da0ca88'],
+      ]), '#5c557f91', 1.2);
+    ellipse(base, right + 1, axis, 22, cladding - 4, null, '#fffffff4', 1.3);
+    ellipse(base, right + 1, axis, 14, core, '#d2d9ff7b', '#505ca6bf', 1.2);
+    ellipse(base, right + 2, axis, 11, core - 4, null, '#fdfdffd9', 1.3);
+    arc(base, right, axis, 27, cladding, -.91, .93, '#ffffffd6', 2.2);
+    arc(base, right, axis, 27, cladding, .97, 2.67, '#a3a0c286', 1.1);
+
+    // Unobtrusive printed leaders. The title and their copy live in the Slide.
+    path(base, [[305, 52], [352, 52], [404, 118]], '#62595588', 1);
+    path(base, [[1113, 330], [1100, 330], [1043, 205]], '#62595588', 1);
+    ellipse(base, 404, 118, 3.1, 3.1, paper, ink, 1);
+    ellipse(base, 1043, 205, 3.1, 3.1, paper, ink, 1);
+  }
+
+  function makeRay() {
+    const points = [[left, axis + 6]];
+    let x = left;
+    let y = axis + 6;
+    // Shallow ray representing total internal reflection in a fiber.
+    let slope = -.21;
+    while (x < right) {
+      const wall = axis + (slope < 0 ? -core : core);
+      const wallX = x + (wall - y) / slope;
+      const nextX = Math.min(wallX, right);
+      y = nextX === wallX ? wall : y + (nextX - x) * slope;
+      x = nextX;
+      points.push([x, y]);
+      slope = -slope;
+    }
+    return points;
+  }
+
+  const ray = makeRay();
+  let length = 0;
+  const edges = ray.slice(1).map((b, index) => {
+    const a = ray[index];
+    const from = length;
+    length += Math.hypot(b[0] - a[0], b[1] - a[1]);
+    return { a, b, from, to: length };
+  });
+
+  function at(edge, distance) {
+    const t = (distance - edge.from) / (edge.to - edge.from);
+    return [
+      edge.a[0] + (edge.b[0] - edge.a[0]) * t,
+      edge.a[1] + (edge.b[1] - edge.a[1]) * t,
+    ];
+  }
+
+  function drawPulse(distance) {
+    const tailLength = 104;
+    for (const edge of edges) {
+      const start = Math.max(edge.from, distance - tailLength);
+      const end = Math.min(edge.to, distance);
+      if (start >= end) continue;
+      const a = at(edge, start);
+      const b = at(edge, end);
+      const low = 1 - (distance - start) / tailLength;
+      const high = 1 - (distance - end) / tailLength;
+      path(ctx, [a, b], linear(ctx, a[0], a[1], b[0], b[1], [
+        [0, 'rgba(58,64,201,' + (.26 * low) + ')'],
+        [1, 'rgba(66,80,222,' + (.48 * high) + ')'],
+      ]), 12);
+      path(ctx, [a, b], linear(ctx, a[0], a[1], b[0], b[1], [
+        [0, 'rgba(247,245,255,' + (.90 * low) + ')'],
+        [1, 'rgba(253,252,255,' + (.99 * high) + ')'],
+      ]), 2.5);
+      if (distance <= edge.to && distance >= edge.from) {
+        const [x, y] = b;
+        radial(ctx, x, y, 18, [[0, '#fafaffef'], [.18, '#939dff9e'], [1, '#5d6cf800']]);
+        ellipse(ctx, x, y, 3.6, 3.6, '#faf8ff', blue, 1.2);
+      }
+      if (edge === edges.at(-1)) continue;
+      const age = distance - edge.to;
+      if (age > 0 && age < 55) {
+        const [x, y] = edge.b;
+        const accent = 1 - age / 55;
+        radial(ctx, x, y, 19, [
+          [0, 'rgba(74,86,213,' + (.32 * accent) + ')'], [1, '#4a56d500'],
+        ]);
+        const v = y === axis - core ? 1 : -1;
+        arc(ctx, x, y + 1.4 * v, 7 + age * .24, 3 + age * .09,
+          v > 0 ? 0 : Math.PI, v > 0 ? Math.PI : Math.PI * 2,
+          'rgba(67,73,176,' + (.49 * accent) + ')', 1.15);
+      }
+    }
+  }
+
+  function paint(time, animate) {
+    ctx.drawImage(plate, 0, 0);
+    ctx.save();
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+    path(ctx, ray, '#fcfaffcc', 6);
+    path(ctx, ray, blue, 2.25);
+    for (const [x, y] of ray.slice(1, -1)) ellipse(ctx, x, y, 2.55, 2.55, paper, blue, 1.2);
+    if (animate) drawPulse(time * 465 % (length + 355) - 115);
+    ctx.restore();
+  }
+
+  let frame = 0;
+  let onscreen = false;
+  let previous = null;
+  let elapsed = .94;
+  const canAnimate = () => onscreen && !document.hidden && !reduced.matches;
+
+  function fit() {
+    const dpi = Math.min(devicePixelRatio || 1, 2);
+    canvas.width = Math.max(1, Math.round(canvas.clientWidth * dpi));
+    canvas.height = Math.max(1, Math.round(canvas.clientHeight * dpi));
+    const scale = Math.min(canvas.width / width, canvas.height / height);
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.fillStyle = paper;
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.setTransform(scale, 0, 0, scale, (canvas.width - scale * width) / 2, (canvas.height - scale * height) / 2);
+    paint(elapsed, canAnimate());
+  }
+
+  function tick(now) {
+    if (previous !== null) elapsed += Math.min((now - previous) / 1000, .05);
+    previous = now;
+    paint(elapsed, true);
+    frame = requestAnimationFrame(tick);
+  }
+
+  function reconcileMotion() {
+    cancelAnimationFrame(frame);
+    previous = null;
+    paint(elapsed, canAnimate());
+    if (canAnimate()) frame = requestAnimationFrame(tick);
+  }
+
+  drawGlass();
+  fit();
+  new ResizeObserver(fit).observe(canvas);
+  new IntersectionObserver(([entry]) => {
+    onscreen = entry.isIntersecting;
+    reconcileMotion();
+  }).observe(canvas);
+  reduced.addEventListener('change', reconcileMotion);
+  document.addEventListener('visibilitychange', reconcileMotion);
+})();
+</script>
+</body>
+</html>

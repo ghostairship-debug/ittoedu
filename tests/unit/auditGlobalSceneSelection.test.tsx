@@ -53,7 +53,7 @@ function authoring() {
 }
 function CurrentSelection({ enabled = true }: { enabled?: boolean }) {
   const view = useEditorStore(state => state.courseView)
-  return <CourseEditorChromeContext.Provider value={{ documentId: view.activeDocumentId, mode: 'light', setMode() {} }}>
+  return <CourseEditorChromeContext.Provider value={{ documentId: view.activeDocumentId }}>
     <main><NativeSelectionContext documentId={view.activeDocumentId} revision={view.snapshot?.revision ?? 0} surfaceId={view.surfaceId}
       itemIds={view.selectedInstanceIds} stateId={view.activeStateId} enabled={enabled} bounds={() => ({ left: 200, top: 200, width: 120, height: 40 })} /></main>
   </CourseEditorChromeContext.Provider>

@@ -1,11 +1,4 @@
-function bytesToBase64(bytes: Uint8Array): string {
-  let binary = ''
-  const chunkSize = 0x8000
-  for (let offset = 0; offset < bytes.length; offset += chunkSize) {
-    binary += String.fromCharCode(...bytes.subarray(offset, offset + chunkSize))
-  }
-  return btoa(binary)
-}
+import { bytesToBase64 } from '../../shared/base64'
 
 function captureError(cause: unknown): Error {
   return cause instanceof Error ? cause : new Error(String(cause))

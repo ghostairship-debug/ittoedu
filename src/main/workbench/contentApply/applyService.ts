@@ -380,6 +380,8 @@ export class ContentApplyService {
         const viewport = this.designViewport(project, request)
         diagnostics.push({ level: 'info', code: 'content-design-viewport',
           message: `本次按${contentPlacementRegion(request) ? '明确局部区域' : request.target.kind === 'instance' || request.target.container.kind === 'instance' ? '当前对象/容器' : '页面默认'}视口 ${viewport.width}×${viewport.height} 准备内容；采用回执提供实际对象 frame/viewport。` })
+        const pageSurfaceId = request.target.kind === 'container' && ['insert', 'redo'].includes(request.intent) ? surfaceId : undefined
+        const pageSurface = pageSurfaceId ? componentSurface(project, pageSurfaceId) : undefined
         let assembly: HtmlAssembly
         try {
           if (Object.keys(records).length) assembly = sourceProgramAssembly(viewport, { html: prepared.html,
@@ -410,6 +412,7 @@ export class ContentApplyService {
             const themeHtml = prepareMeasurementDocument({ html: '', courseThemeCss, resourceUrls }).html
             const themeSources = htmlResourceSources(extractHtmlResources({ html: themeHtml }).remoteReferences)
             assembly = await this.options.measure({ html: prepared.html, viewport,
+              slidePage: pageSurface?.kind === 'slide' && request.target.kind === 'container' && request.target.container.kind === 'surface' && !contentPlacementRegion(request),
               framing: htmlAssemblyFraming(request), courseThemeCss,
               themeCss: request.source.themeCss, resourceSources: [...prepared.resourceSources, ...themeSources], resourceUrls, signal })
             if (assembly.root.kind !== 'program' || assembly.diagnostics.some(item => item.code === 'html-program-shell-size')) {
@@ -429,9 +432,14 @@ export class ContentApplyService {
             message: `实测装配不可用，已保留可运行源码，运行结果待观察：${error instanceof Error ? error.message : String(error)}`,
           } as ContentApplyDiagnostic])
         }
-        diagnostics.push(...assembly.diagnostics)
-        const pageSurfaceId = request.target.kind === 'container' && ['insert', 'redo'].includes(request.intent) ? surfaceId : undefined
-        const pageSurface = pageSurfaceId ? componentSurface(project, pageSurfaceId) : undefined
+        let originalElements: ReturnType<typeof prepareMeasurementDocument>['originalElements'] | undefined
+        for (const issue of assembly.diagnostics) {
+          if (issue.code !== 'html-image-collapsed' || !issue.sourcePath) { diagnostics.push(issue); continue }
+          // Map the measured DOM path back to this occurrence's authored filename, before resource admission.
+          originalElements ??= prepareMeasurementDocument({ html: htmlForAssembly(request) }).originalElements
+          const reference = originalElements.get(issue.sourcePath.join('/'))?.attributes.src
+          diagnostics.push({ ...issue, ...(reference && !reference.startsWith('data:') ? { reference } : {}), repairable: true })
+        }
         const assembled = assemblyContentDraft(assembly, resources.bindings, {
           admittedResourceBindings: Object.fromEntries(Object.keys(resources.urls).map(reference => [reference, resources.bindings[reference]!])),
           modules: prepared.modules, createFormulaId: this.createId, definitions: project.definitions, flow: this.flowBodyTarget(project, request),
@@ -618,12 +626,23 @@ export class ContentApplyService {
 
   private planSurfaceApply(project: CourseProjectV10, request: SurfaceApplyRequest, options: ContentApplyPlanOptions): ContentApplyPlan {
     const edits: ComponentEdit[] = [], insertedIds: string[] = []
+    const reads: string[][] = []
     if (request.intent === 'surface.add') {
       const pages = 'pages' in request ? request.pages : [request]
       if (!pages.length) throw new Error('批量建页需要至少一个页面')
       let planning = structuredClone(project)
-      for (const page of pages) {
+      for (const [pageIndex, page] of pages.entries()) {
         const roots = componentSurfaces(planning)
+        if (pageIndex === 0 && 'firstPageId' in request && request.firstPageId !== undefined) {
+          const first = roots[0]
+          if (!first || first.id !== request.firstPageId || first.kind !== page.kind || first.childIds.length || first.presentation?.states.length)
+            throw new Error('firstPage 需要对应当前首个同类型空白页。已有内容或命名状态的页面可沿原页面路径续改。')
+          if (page.beforeSurfaceId !== undefined) throw new Error('复用首个空白页时请省略 pages[0].before。')
+          reads.push(['rootIds'], ['@surface', first.id, 'kind'], ['@surface', first.id, 'childIds'], ['@surface', first.id, 'presentation'])
+          if (page.title !== undefined && page.title.trim() !== first.title)
+            edits.push({ type: 'surface.title.set', surfaceId: first.id, title: page.title.trim() })
+          continue
+        }
         const index = page.beforeSurfaceId === undefined ? roots.length
           : roots.findIndex(surface => surface.id === page.beforeSurfaceId)
         if (index < 0) throw new Error('插入位置的页面已不存在')
@@ -652,7 +671,7 @@ export class ContentApplyService {
         if (nextIndex !== index) edits.push({ type: 'surface.move', surfaceId: surface.id, index: nextIndex })
       }
     }
-    return { command: captureComponentOperation(project, edits, [], options), input: request, insertedIds,
+    return { command: captureComponentOperation(project, edits, reads, options), input: request, insertedIds,
       diagnostics: [], usability: 'usable' }
   }
 

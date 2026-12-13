@@ -1,5 +1,6 @@
 import { nanoid } from 'nanoid'
 import {
+  type ClipboardEvent,
   useEffect,
   useRef,
   useState,
@@ -10,6 +11,8 @@ import type {
   NativeChartContent,
 } from '../../../shared/contracts/native-v1/types'
 import type { ChartCandidateData } from '../../course/chartContentOperations'
+import { chartSeriesColors } from '../../../components/chart/contentOperations'
+import { parseTsv } from '../../documentFiles/office/xlsxGridModel'
 import type { ChartCanvasTextPort } from '../../authoring/chartCanvasTextBridge'
 import { ColorInput } from '../ColorInput'
 import { NativeColorInput, NativeColorPreviewContext } from './NativeColorPreview'
@@ -58,17 +61,6 @@ const CHART_TYPE_OPTIONS: ReadonlyArray<{ value: ChartType; label: string }> = [
   { value: 'donut', label: '环形图' },
 ]
 
-const DRAFT_SERIES_COLORS = [
-  '#2563eb',
-  '#dc2626',
-  '#16a34a',
-  '#d97706',
-  '#7c3aed',
-  '#0891b2',
-  '#db2777',
-  '#65a30d',
-] as const
-
 function isCircularType(type: ChartType): boolean {
   return type === 'pie' || type === 'donut'
 }
@@ -93,6 +85,7 @@ interface ChartDataDraft {
 }
 
 function draftFromView(node: ChartPropertiesView): ChartDataDraft {
+  const colors = chartSeriesColors(node.series.map(series => series.color || undefined))
   return {
     categories: node.categories.map((category) => ({
       key: category.id,
@@ -103,7 +96,7 @@ function draftFromView(node: ChartPropertiesView): ChartDataDraft {
       key: series.id,
       id: series.id,
       name: series.name,
-      color: series.color || DRAFT_SERIES_COLORS[seriesIndex % DRAFT_SERIES_COLORS.length]!,
+      color: colors[seriesIndex]!,
       values: node.categories.map((category) => {
         const point = series.points.find((candidate) => candidate.categoryId === category.id)
         return point ? String(point.value) : ''
@@ -221,6 +214,7 @@ export function ChartProperties({
   const composingRef = useRef(false)
   const resumeRequired = useRef(false)
   const blurPendingRef = useRef(false)
+  const resetButtonRef = useRef<HTMLButtonElement>(null)
   const baselineRef = useRef(draftSignature(node))
   const signatureRef = useRef(draftSignature(node))
   const preparedCanvasCommit = useRef<{ signature: string; raw: string; nodeId: string; bindingKey: string } | null>(null)
@@ -493,18 +487,21 @@ export function ChartProperties({
 
   const addSeries = () => {
     markDirty()
-    setDraft((current) => ({
-      categories: current.categories,
-      series: [
-        ...current.series,
-        {
+    setDraft(current => {
+      const names = new Set(current.series.map(series => series.name.trim()))
+      let number = current.series.length + 1
+      while (names.has(`系列 ${number}`)) number++
+      const colors = chartSeriesColors([...current.series.map(series => series.color), undefined])
+      return {
+        categories: current.categories,
+        series: [...current.series, {
           key: nanoid(8),
-          name: `系列 ${current.series.length + 1}`,
-          color: DRAFT_SERIES_COLORS[current.series.length % DRAFT_SERIES_COLORS.length]!,
+          name: `系列 ${number}`,
+          color: colors[current.series.length]!,
           values: current.categories.map(() => ''),
-        },
-      ],
-    }))
+        }],
+      }
+    })
   }
 
   const removeSeries = (key: string) => {
@@ -556,6 +553,30 @@ export function ChartProperties({
           : series
       )),
     }))
+  }
+
+  const pasteValues = (event: ClipboardEvent<HTMLInputElement>, row: number, column: number) => {
+    const text = event.clipboardData.getData('text/plain')
+    if (!/[\t\r\n]/.test(text)) return
+    const rows = parseTsv(text)
+    if (rows.length === 1 && rows[0]!.length === 1) return
+    // A single-line input would silently concatenate numbers from adjacent rows.
+    event.preventDefault()
+    event.stopPropagation()
+    const current = draftRef.current
+    const missingRows = row + rows.length - current.categories.length
+    const missingColumns = rows.reduce((max, cells) => Math.max(max, column + cells.length - current.series.length), 0)
+    if (missingRows > 0 || missingColumns > 0) {
+      const missing = [missingRows > 0 && `${missingRows} 个分类`, missingColumns > 0 && `${missingColumns} 个系列`].filter(Boolean).join('、')
+      setApplyError(circular && missingColumns > 0
+        ? `粘贴范围还需 ${missing}。饼图和环形图仅支持一个系列，请只复制一列数值。`
+        : `粘贴范围超出数据表，请先添加 ${missing} 再粘贴。`)
+      return
+    }
+    markDirty()
+    const series = current.series.map(item => ({ ...item, values: [...item.values] }))
+    rows.forEach((cells, y) => cells.forEach((value, x) => { series[column + x]!.values[row + y] = value }))
+    setDraft({ ...current, series })
   }
 
   return (
@@ -631,7 +652,9 @@ export function ChartProperties({
             queueMicrotask(() => applyDraft())
           }
         }}
-        onBlur={() => {
+        onBlur={event => {
+          // Focus moves before the Reset click can discard the draft.
+          if (event.relatedTarget === resetButtonRef.current) return
           if (composingRef.current) blurPendingRef.current = true
           else applyDraft()
         }}
@@ -696,7 +719,7 @@ export function ChartProperties({
                 </small>
               )}
             </div>
-            {draft.series.map((series) => {
+            {draft.series.map((series, seriesIndex) => {
               const error = validation.cellErrors[`value:${series.key}:${category.key}`]
               return (
                 <div key={series.key} className="chart-data-grid__cell">
@@ -706,6 +729,7 @@ export function ChartProperties({
                     inputMode="decimal"
                     value={series.values[categoryIndex] ?? ''}
                     aria-invalid={error ? true : undefined}
+                    onPaste={event => pasteValues(event, categoryIndex, seriesIndex)}
                     onChange={(event) => patchValue(series.key, categoryIndex, event.currentTarget.value)}
                   />
                   {error && (
@@ -757,6 +781,7 @@ export function ChartProperties({
           应用数据
         </button>
         <button
+          ref={resetButtonRef}
           type="button"
           className="secondary-button"
           disabled={!dirty}

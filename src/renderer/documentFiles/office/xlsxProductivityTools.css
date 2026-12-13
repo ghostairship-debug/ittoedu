@@ -1,15 +1,16 @@
 .office-xlsx-tools {
   display: grid;
   gap: 10px;
-  margin-block: 12px;
-  padding: 14px;
-  background: var(--panel-bg, #fff);
-  color: var(--text-primary, #192e32);
-  border: 1px solid var(--border, #dfe7e8);
-  border-radius: var(--radius-md, 10px);
+  margin-block: 10px;
+  padding: 12px;
+  background: var(--panel-bg);
+  color: var(--text-primary);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
 }
-.office-xlsx-tools p, .office-xlsx-find span { color: var(--text-secondary, #506569); font-size: 12px; margin: 0; }
-.office-xlsx-tools > div:not(.office-xlsx-chart__table), .office-xlsx-tools label, .office-xlsx-replace {
+.office-xlsx-tools > * { min-width: 0; }
+.office-xlsx-tools p, .office-xlsx-find span { color: var(--text-secondary); font-size: 12px; margin: 0; }
+.office-xlsx-tools > div:not(.office-xlsx-chart__table), .office-xlsx-tools label {
   display: flex;
   gap: 8px;
   align-items: center;
@@ -17,31 +18,36 @@
   min-width: 0;
 }
 .office-xlsx-tools label { white-space: nowrap; }
-.office-xlsx-tools label select { max-width: 70%; }
-.office-xlsx-tools input:not([type="checkbox"]), .office-xlsx-tools select,
-.office-xlsx-find input:not([type="checkbox"]) {
-  border-radius: var(--radius-sm, 6px);
-  border: 1px solid var(--border-strong, #bdcccf);
-  padding: 5px 8px;
+.office-xlsx-tools label select { width: 70%; }
+.office-xlsx-tools input:not([type="checkbox"]), .office-xlsx-tools select {
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  padding: 3px 7px;
   color: inherit;
-  background: var(--panel-bg-elevated, #fff);
+  background: var(--surface-muted);
   min-width: 0;
+  height: 30px;
   font: inherit;
 }
 .office-xlsx-tools input:not([type="checkbox"]) { flex: 1; }
-.office-xlsx-tools input[type="checkbox"], .office-xlsx-find input[type="checkbox"] { accent-color: var(--accent, #08776b); }
+.office-xlsx-tools input[type="checkbox"] { accent-color: var(--accent); margin: 0; }
 .office-xlsx-tools button {
-  background: var(--accent, #08776b);
+  background: var(--accent);
   border: 0;
-  color: var(--on-accent, #fff);
-  border-radius: var(--radius-sm, 6px);
-  padding: 7px 12px;
+  color: var(--on-accent);
+  border-radius: var(--radius-sm);
+  padding: 4px 12px;
+  min-height: 30px;
   cursor: pointer;
   font: inherit;
 }
 .office-xlsx-tools button:disabled { opacity: .5; cursor: default; }
-.office-xlsx-tools button:hover:enabled { background: var(--accent-hover, #055c53); }
-.office-xlsx-tools > * { min-width: 0; }
-.office-xlsx-find select { max-width: 18em; }
-.office-xlsx-find .office-xlsx-replace { flex-basis: 100%; flex-wrap: wrap; justify-content: flex-start; }
-.office-xlsx-stats { margin-left: auto; white-space: nowrap; font-variant-numeric: tabular-nums; color: var(--accent, #08776b); padding-inline: 8px; font-size: 12px; }
+.office-xlsx-tools button:hover:enabled { background: var(--accent-hover); }
+.office-xlsx-find select { width: 94px; }
+.office-xlsx-find input:not([type=checkbox]) { width: 143px; }
+.office-xlsx-find span[role=status] {
+  max-width: 150px;
+  margin-right: auto;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}

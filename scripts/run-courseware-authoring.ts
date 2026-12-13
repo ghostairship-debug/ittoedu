@@ -657,9 +657,19 @@ async function patchDialogs(
   }, values)
 }
 
-async function clickBaseState(page: Page): Promise<void> {
-  const base = page.getByRole('button', { name: '母版，所有命名状态的继承源' })
-  if (await base.count() && await base.getAttribute('aria-pressed') !== 'true') await base.click()
+async function selectAuthoringScene(page: Page, sceneId: string): Promise<void> {
+  const pages = page.getByTestId('top-toolbar').getByRole('button', { name: '页面', exact: true })
+  if (await pages.getAttribute('aria-expanded') !== 'true') await pages.click()
+  const scene = page.getByTestId(`scene-item-${sceneId}`)
+  await scene.click()
+  await scene.and(page.locator('[aria-current="page"]')).waitFor({ state: 'visible' })
+  await pages.click()
+
+  const navigation = page.getByRole('navigation', { name: '场景与页面导航' })
+  const expand = navigation.getByRole('button', { name: '展开页面导航' })
+  if (await expand.isVisible()) await expand.click()
+  const base = navigation.locator('[data-current-card="true"]').getByRole('button', { name: '母版，所有命名状态的继承源' })
+  if (await base.getAttribute('aria-pressed') !== 'true') await base.click()
 }
 
 /**
@@ -667,7 +677,7 @@ async function clickBaseState(page: Page): Promise<void> {
  * Selecting a layer opens Properties after a short rename guard; let that land first.
  */
 async function openEditorTab(page: Page, name: '图层' | '属性'): Promise<void> {
-  const tab = page.getByRole('tab', { name, exact: true })
+  const tab = page.getByRole('tablist', { name: '编辑工具' }).getByRole('tab', { name, exact: true })
   const deadline = Date.now() + (name === '属性' ? 1_500 : 0)
   do {
     if (await tab.getAttribute('aria-expanded') === 'true') return
@@ -676,22 +686,14 @@ async function openEditorTab(page: Page, name: '图层' | '属性'): Promise<voi
   await tab.click()
 }
 
-async function showEditorPanel(page: Page, name: '页面与图层' | '属性与素材' | null): Promise<void> {
-  const controls = page.getByLabel('面板切换', { exact: true })
-  if (!await controls.isVisible()) return
-  if (name) {
-    const button = controls.getByRole('button', { name, exact: true })
-    if (await button.getAttribute('aria-expanded') !== 'true') await button.click()
-  } else {
-    const close = controls.getByRole('button', { name: '关闭面板', exact: true })
-    if (await close.isVisible()) await close.click()
-  }
-}
-
 async function openProject(page: Page, app: ElectronApplication, projectPath: string, htmlPath: string): Promise<void> {
   await page.getByText('正在处理…', { exact: true }).waitFor({ state: 'hidden' })
   await patchDialogs(app, { projectOpen: projectPath, htmlSave: htmlPath })
-  await page.getByRole('button', { name: '打开工程（Ctrl+O）' }).click()
+  const toolbar = page.getByTestId('top-toolbar')
+  await toolbar.getByLabel('课件', { exact: true }).click()
+  await toolbar.getByRole('button', { name: /^打开工程/ }).click()
+  await page.locator('.workspace-document-tabs')
+    .getByRole('tab', { name: path.basename(projectPath), exact: true, selected: true }).waitFor({ state: 'visible' })
   await page.getByTestId('canvas-stage').waitFor({ state: 'visible' })
 }
 
@@ -754,7 +756,7 @@ async function previewScreenshot(
   networkErrors: string[],
 ): Promise<Buffer> {
   const overlay = page.getByTestId('course-preview-overlay')
-  await page.getByRole('button', { name: '整课预览', exact: true }).click()
+  await page.getByTestId('top-toolbar').getByRole('button', { name: '整课预览', exact: true }).click()
   await overlay.waitFor({ state: 'visible', timeout: 30_000 })
   try {
     const stage = overlay.locator('[data-component-model-player]')
@@ -1012,12 +1014,9 @@ async function execute(options: Options): Promise<AuthoringReceipt> {
     await installElectronOfflineGuard(app)
     const page = await app.firstWindow()
     await enforceOffline(page, errors)
-    // The document bridge hydrates its initial untitled V10 document before
-    // workspace actions can use the current document and History owner.
+    await page.getByLabel('新建标签页', { exact: true }).click()
+    await page.getByRole('group', { name: '新建文件' }).getByRole('button', { name: '新建 果铃工程', exact: true }).click()
     await page.getByTestId('canvas-stage').waitFor({ state: 'visible' })
-    await page.getByRole('button', { name: '在编辑器中打开', exact: true }).click()
-    await page.getByRole('button', { name: '新建 果铃工程（Ctrl+N）', exact: true }).click()
-    await page.getByRole('button', { name: '打开工程（Ctrl+O）' }).waitFor({ state: 'visible' })
     await openProject(page, app, baselineProject, baselineHtml)
     await patchDialogs(app, {
       projectOpen: baselineProject,
@@ -1121,12 +1120,8 @@ async function execute(options: Options): Promise<AuthoringReceipt> {
           probeProject,
           withInitialState(await readFile(projectPath), target.sceneId, observedStateId),
         )
-        await page.getByRole('button', { name: '新建 果铃工程（Ctrl+N）' }).click()
         await openProject(page, app, probeProject, beforeHtml)
-        await showEditorPanel(page, '页面与图层')
-        await page.getByTestId(`scene-item-${target.sceneId}`).click()
-        await showEditorPanel(page, null)
-        await clickBaseState(page)
+        await selectAuthoringScene(page, target.sceneId)
         await patchDialogs(app, { projectOpen: probeProject, htmlSave: beforeHtml })
         await exportHtml(page, beforeHtml)
         const beforePlayer = await previewScreenshot(app, page, sceneIndex, receipt.errors)
@@ -1137,7 +1132,6 @@ async function execute(options: Options): Promise<AuthoringReceipt> {
           bounds.x + ((node.x + node.width / 2) / 1280) * bounds.width,
           bounds.y + ((node.y + node.height / 2) / 720) * bounds.height,
         )
-        await showEditorPanel(page, '属性与素材')
         await openEditorTab(page, '图层')
         const selected = page.getByTestId(`node-item-${target.nodeId}`)
         const selectedClass = await selected.getAttribute('class')
@@ -1147,20 +1141,20 @@ async function execute(options: Options): Promise<AuthoringReceipt> {
         receipt.selectedNodeId = target.nodeId
         receipt.canvasSelectionVerified = true
         await selected.locator('.node-name').click()
-        await showEditorPanel(page, '属性与素材')
         await openEditorTab(page, '属性')
         const text = page.getByRole('textbox', { name: '文字内容' })
         if (await text.inputValue() !== node.text) throw new Error('selected text does not match Project binding')
         await text.fill(probe)
         await text.press('Tab')
-        await page.getByRole('button', { name: '撤销（Ctrl+Z）', exact: true }).click()
+        const toolbar = page.getByTestId('top-toolbar')
+        await toolbar.getByRole('button', { name: '撤销', exact: true }).click()
         await page.waitForFunction(expected => [...document.querySelectorAll('textarea')].some(input => input.value === expected), node.text)
         receipt.undoVerified = true
-        await page.getByRole('button', { name: '重做（Ctrl+Y / Ctrl+Shift+Z）', exact: true }).click()
+        await toolbar.getByRole('button', { name: '重做', exact: true }).click()
         await page.waitForFunction(expected => [...document.querySelectorAll('textarea')].some(input => input.value === expected), probe)
         receipt.redoVerified = true
         const beforeSaveHash = await hashFile(probeProject)
-        await page.getByRole('button', { name: '保存（Ctrl+S）' }).click()
+        await toolbar.getByRole('button', { name: '保存', exact: true }).click()
         const deadline = Date.now() + 20_000
         let outputHash = beforeSaveHash
         while (outputHash === beforeSaveHash && Date.now() < deadline) {
@@ -1174,16 +1168,15 @@ async function execute(options: Options): Promise<AuthoringReceipt> {
         if (resourceFingerprint(savedBytes) !== inputResources) throw new Error('Editor authoring changed unrelated original resource bytes')
         receipt.resourcesPreserved = true
         receipt.saved = true
-        await page.getByRole('button', { name: '新建 果铃工程（Ctrl+N）' }).click()
+        // Reopening a retained tab would only activate the live document.
+        const tabs = page.locator('.workspace-document-tabs')
+        const filename = path.basename(probeProject)
+        await tabs.getByRole('button', { name: `关闭 ${filename}`, exact: true }).click()
+        await tabs.getByRole('tab', { name: filename, exact: true }).waitFor({ state: 'detached' })
         await openProject(page, app, probeProject, probeHtml)
-        await showEditorPanel(page, '页面与图层')
-        await page.getByTestId(`scene-item-${target.sceneId}`).click()
-        await showEditorPanel(page, null)
-        await clickBaseState(page)
-        await showEditorPanel(page, '属性与素材')
+        await selectAuthoringScene(page, target.sceneId)
         await openEditorTab(page, '图层')
         await page.getByTestId(`node-item-${target.nodeId}`).locator('.node-name').click()
-        await showEditorPanel(page, '属性与素材')
         await openEditorTab(page, '属性')
         if (await page.getByRole('textbox', { name: '文字内容' }).inputValue() !== probe) {
           throw new Error('edited value did not survive Editor reopen')

@@ -20,6 +20,7 @@ import type { TaskCapabilityProfile } from '../../shared/workbench/taskCapabilit
 import { contentDependenciesSchema, textFormatInputSchema, objectUpdateInputSchema, objectConvertInputSchema, courseConfigureInputSchema, surfaceConfigureInputSchema, objectStructureInputSchema, objectPlaceInputSchema, objectAuthorInputSchema, interactionUpdateInputSchema, courseLogicInputSchema, courseMediaInputSchema, surfaceRecipeInputSchema, courseProductivityInputSchema, surfaceDuplicateInputSchema, surfaceRemixInputSchema, objectInsertInputSchema, objectLayoutInputSchema, teacherEnsureInputSchema } from './toolSchemas'
 import { coursePresentationInputSchema } from './coursePresentationEdits'
 import { componentFrameSchema } from '../../shared/contracts/component-platform/schema'
+import { htmlPropertyPatchSchema } from '../../shared/html/sourceEditCommands'
 import { handleToolTarget, hasRunDocument, hasRunWrite, hasRunDelivery, projectToolTarget, registeredEffectNames,
   toolRegistrationFor, type ResolvedToolTarget, type RunToolScope, type ToolFamily, type ToolSupportContext, type ToolTargetResolver } from './ToolRegistration'
 export { toolFamilies } from './ToolRegistration'
@@ -48,6 +49,13 @@ export const officeToolRegistrations = officeContentTools.map(tool => registerOf
 }))
 export function officeToolRegistration(name: string) { return officeToolRegistrations.find(tool => tool.name === name) }
 export const canonicalMutationTools = [
+  registerCanonical({ name: 'html.update', description: '修改独立 HTML 拾取的元素。只传要改的行内样式 style、属性 attributes 或直接文字 text，软件负责合并、转义及保留子元素。style 用 CSS 属性名和值，attributes 可用字段见 editableAttributes，null 移除单项。仅当选区给出 text 时可用 text。需要重写结构时，read 读取完整选中源码后用 text.replace。',
+    inputSchema: z.object({ target: target.optional().describe('省略时修改当前卡片选中的元素。'),
+      style: htmlPropertyPatchSchema.optional(), attributes: htmlPropertyPatchSchema.optional(), text: z.string().optional() }).strict(),
+    manual: { label: '修改网页元素', group: 'edit', targetKinds: ['markdown-range'] } },
+  { capability: 'write', effect: 'document-edit', supports: context => (context.htmlElement ?? !context.scopes) && hasRunWrite(context, ['markdown-range'], 'text'),
+    targets: (input, resolver) => input.target ? handleToolTarget({ target: input.target }, resolver) : undefined,
+    handler: (context, input) => context.mutate({ name: 'html.update', input }) }),
   registerCanonical({ name: 'text.replace', description: '替换已授权文字字段或精确范围；保留范围外文字及富文本格式。Project V11 使用宿主捕获的组件文字字段句柄，展示状态仍固定在原目标。对象样式使用 object.update；纯文本文档保持纯文本。',
     inputSchema: z.object({ target: target.optional().describe('省略时使用本次文字卡由宿主固定的默认目标；其它任务必须提供。'), content: z.string(), dependsOn: contentDependenciesSchema, format: z.enum(['text', 'html']).optional().describe('原生富文本省略时，普通正文沿用选区文字格式，HTML 标记或实体按 HTML 替换；text 将内容视为纯文字并沿用选区格式，html 按内容所带格式替换。') }).strict(), manual: { label: '替换正文', group: 'edit', targetKinds: ['markdown-range', 'html-author-field', 'course-instance', 'text-selection'] } },
   { capability: 'write', effect: 'document-edit', supports: context => hasRunWrite(context, ['markdown-range', 'html-author-field', 'course-instance', 'text-selection']), targets: (input, resolver) => input.target ? handleToolTarget({ target: input.target }, resolver) : undefined,
@@ -126,8 +134,8 @@ export const canonicalMutationTools = [
     inputSchema: surfaceRecipeInputSchema, manual: { label: '应用互动预置', group: 'edit', targetKinds: ['course-surface'] } },
   { capability: 'write', effect: 'document-edit', family: 'content', supports: context => hasRunWrite(context, ['course-surface'], 'course-v10'), targets: handleToolTarget,
     handler: (context, input) => context.mutate({ name: 'surface.recipe', input }) }),
-  registerCanonical({ name: 'course.productivity', description: '按普通查找替换或项目颜色意图修改内容，软件扫描并复用人工批量编辑算法；无需逐字段生成补丁。target 是已观察页面；page 只改本页，surface 包含全局层，course 扫描整课。后两种范围需要整课授权。',
-    inputSchema: courseProductivityInputSchema, manual: { label: '批量内容与颜色', group: 'edit', targetKinds: ['course-surface'] } },
+  registerCanonical({ name: 'course.productivity', description: '批量修改文字或项目颜色。模板副本已有定稿 Markdown 对照表时，用副本文档 target，request 填 {kind:"fields",scope:"course",table:{from,columns:{page,original,replacement}}}，列名使用原表名称。回执 templateRows 给出匹配行数及问题行。手填时用 surface.remix.inspect(scope=course) 返回的 target，request 中以 replacements 提供字段引用与新文字。普通查找替换及颜色在 course 范围可用文档或页面 target；page 改本页，surface 包含全局层，course 与 surface 需要整课授权。',
+    inputSchema: courseProductivityInputSchema, manual: { label: '批量内容与颜色', group: 'edit', targetKinds: ['document', 'course-surface'] } },
   { capability: 'write', effect: 'document-edit', family: 'content', supports: context => hasRunWrite(context, ['course-surface'], 'course-v10'), targets: handleToolTarget,
     handler: (context, input) => context.mutate({ name: 'course.productivity', input }) }),
   registerCanonical({ name: 'surface.remix', description: '完整复制已观察参考页，再替换 surface.remix.inspect 返回的正文槽位。可同次指定新页 title 与 placement=end，省去复制后的改名和移动；省略时仍放在参考页后。保留人工布局、富文本、互动、展示状态与内部引用，软件维护复制身份；需要整课写入授权。',
@@ -266,7 +274,7 @@ export function familyCapabilityProfile(family: ToolFamily): TaskCapabilityProfi
   return family === 'office' ? 'office' : glxFamilies.has(family) ? 'glx' : 'general'
 }
 export function visibleRunToolNames(allowed: readonly string[], loadedFamilies: ReadonlySet<ToolFamily>, profile: InitialToolProfile = 'general', loadedNames: ReadonlySet<string> = new Set()): string[] {
-  const core = new Set(['read', 'inspect', 'listChildren', 'text.replace', 'text.format', 'batch', 'file.save',
+  const core = new Set(['read', 'inspect', 'listChildren', 'text.replace', 'text.format', 'html.update', 'batch', 'file.save',
     ...(profile === 'content-edit' ? ['project.read', 'project.apply'] : [])])
   const direct = allowed.filter(name => {
     if (name === 'batch') return false
@@ -293,7 +301,7 @@ const readableKinds: ToolDefinition['manual']['targetKinds'] = ['document', 'mar
 export interface GatewayToolHandlers {
   readTarget(name: 'read' | 'inspect' | 'listChildren', input: { target: string; detail?: 'semantic' | 'object'; state?: string | null; cursor?: string; limit?: number }): Promise<ToolResult>
   readRecipes(): Promise<ToolResult>
-  inspectRemix(input: { target: string }): Promise<ToolResult>
+  inspectRemix(input: { target: string; scope?: 'course' }): Promise<ToolResult>
   readSkill(input: unknown): Promise<ToolResult>
   listSkills(input: unknown): Promise<ToolResult>
   observe(input: unknown): Promise<ToolResult>
@@ -305,7 +313,7 @@ export const gatewayToolRegistrations = [
   registerGateway({ name: 'course.recipes', description: '读取现有教学配方及各正文槽位的名称、说明和默认示例；与人工界面共用同一目录。', inputSchema: z.object({}).strict(), manual: { label: '教学配方目录', group: 'read', targetKinds: ['document'] } },
     { capability: 'read', effect: null, family: 'content', supports: context => hasRunDocument(context, 'course-v10'), targets: () => [],
       handler: context => context.readRecipes() }),
-  registerGateway({ name: 'surface.remix.inspect', description: '读取参考页可替换的正文槽位、原文及局部问题。capacity 仅说明原框尺寸或原排版，不是文字适配检查结果。后续 surface.remix 使用返回的槽位引用，不需提供对象身份或字段路径。', inputSchema: z.object({ target }).strict(), manual: { label: '读取参考页槽位', group: 'read', targetKinds: ['course-surface'] } },
+  registerGateway({ name: 'surface.remix.inspect', description: '用文档或页面 target 和 scope=course 一次读取全课原生文字和可定位的网页正文，返回 target 与 fields 供 course.productivity 的 fields 请求填写。程序动态文字需用画布选区或 Source 工具。省略 scope 时读取单个参考页的正文槽位，用于 surface.remix 另建改写页。capacity 说明原框尺寸或原排版。', inputSchema: z.object({ target, scope: z.literal('course').optional() }).strict(), manual: { label: '读取参考文字字段', group: 'read', targetKinds: ['document', 'course-surface'] } },
     { capability: 'read', effect: null, family: 'content', supports: context => hasRunDocument(context, 'course-v10'), targets: handleToolTarget,
       handler: (context, input) => context.inspectRemix(input) }),
   registerGateway({ name: 'read', description: '直接读取已知目标的语义正文，省略detail不附工程目录或源码；detail=object显式读取完整目标属性。返回 data.target 对应本次读取的当前基线。nextCursor 续读仍配原调用的 target。本任务已回执的修改由软件续接既有目标，目标未改变、未冲突时不需为每次操作重读或刷新句柄；外部修改仍明确冲突。', inputSchema: z.object({ ...page, detail: z.enum(['semantic', 'object']).optional() }).strict(), manual: { label: '读取', group: 'read', targetKinds: readableKinds } },

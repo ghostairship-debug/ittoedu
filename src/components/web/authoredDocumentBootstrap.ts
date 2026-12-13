@@ -32,8 +32,10 @@ export interface AuthoredDocumentPrograms {
 }
 
 /** Explicit function inputs keep the serialized parser bootstrap self-contained. */
-export function authoredDocumentProgramsSource(input: AuthoredDocumentPrograms): string {
-  return `(${installAuthoredDocumentPrograms.toString()})(${JSON.stringify(input)},${input.published ? `{options:(${createPreparedJavaScriptImportOptionsValidator.toString()}),resolver:(${webModuleResolverSource()}),nativeImport:function(url,options){${preparedJavaScriptNativeImportBody}}}` : 'undefined'},${createWebResourceUrlLease.toString()},${createLocalStageLayout.toString()},${input.blobFrames ? installOwnedDocumentBlobCarriers.toString() : 'undefined'},${input.blobFrames ? installHtmlBlobCapture.toString() : 'undefined'})`
+export function authoredDocumentProgramsSource(input: AuthoredDocumentPrograms, resourceProperty?: string): string {
+  const serialized = JSON.stringify(resourceProperty ? { ...input, resources: {} } : input)
+  const prepared = resourceProperty ? `Object.assign(${serialized},{resources:window[${JSON.stringify(resourceProperty)}]})` : serialized
+  return `(${installAuthoredDocumentPrograms.toString()})(${prepared},${input.published ? `{options:(${createPreparedJavaScriptImportOptionsValidator.toString()}),resolver:(${webModuleResolverSource()}),nativeImport:function(url,options){${preparedJavaScriptNativeImportBody}}}` : 'undefined'},${createWebResourceUrlLease.toString()},${createLocalStageLayout.toString()},${input.blobFrames ? installOwnedDocumentBlobCarriers.toString() : 'undefined'},${input.blobFrames ? installHtmlBlobCapture.toString() : 'undefined'})`
 }
 
 /** Runs synchronously in the child's parser, before any authored script. */
@@ -125,6 +127,8 @@ export function authoredDocumentBootstrap(data: WebRuntimeData, options: {
   resources: Record<string, string>
   /** The existing trusted editor observation fact; activity alone does not grant editing. */
   authoring?: boolean
+  /** Standalone HTML needs the parser and script lifecycle, without the editor bridge. */
+  programsOnly?: boolean
   themeCss?: string
   resourceCss?: string
   /** Internal projection of child documents inside a fragment carrier. */
@@ -261,7 +265,7 @@ export function authoredDocumentBootstrap(data: WebRuntimeData, options: {
   const style = [fonts.faces ? `<style data-component-bundled-faces>${fonts.faces.replace(/<\/style/gi, '<\\/style')}</style>` : '',
     fonts.theme ? `<style data-component-initial-theme>${fonts.theme.replace(/<\/style/gi, '<\\/style')}</style>` : '', data.css ? `<style${marker ? ` data-component-resource-bindings="${quote(marker)}"` : ''}>${data.css.replace(/<\/style/gi, '<\\/style')}</style>` : ''].join('')
   const textBootstrap = `${domTextOverrideRealmSource()}(${installParsedPageTextOverrides.toString()})(${JSON.stringify(programs.textOverrides ?? [])},${JSON.stringify(property)},createPageTextOverrides);(${installOwnedDocumentBridge.toString()})(${JSON.stringify(property)},${Boolean(documentPath)},${refreshWebResourceReferences.toString()});${documentPath ? `(${installOwnedDocumentAuthoring.toString()})(${JSON.stringify(property)},${JSON.stringify(authoringPath)},${domAuthoringFactorySource()},{input:(${installAuthoringInputArbitration.toString()}),caret:(${authoringCaretOffset.toString()}),pendingPath:${JSON.stringify(authoringPath.includes('ambiguous:') ? undefined : authoringPendingPath)},blobCarriers:()=>window[${JSON.stringify(property)}]?.blobCarriers,refreshResources:${refreshWebResourceReferences.toString()},resolveResource:(reference,bindings)=>window[${JSON.stringify(property)}]?.resourceLease?.resolve(reference,bindings),matchesResource:(reference,liveUrl,bindings)=>window[${JSON.stringify(property)}]?.resourceLease?.matches(reference,liveUrl,bindings)??false,resourceReference:(liveUrl,bindings)=>window[${JSON.stringify(property)}]?.resourceLease?.reverse(liveUrl,bindings),runtimeResources:resources=>{const lease=window[${JSON.stringify(property)}]?.resourceLease;return lease?(Object.keys(resources).length?lease.update(resources):lease.urls):resources}},(${createAuthoringFrameGeometry.toString()}));` : ''}`
-  const bootstrap = `<meta charset="utf-8"><script>${(textBootstrap + options.bridge(programs)
+  const bootstrap = `<meta charset="utf-8"><script>${((options.programsOnly ? '' : textBootstrap) + options.bridge(programs)
     + `;document.write(window[${JSON.stringify(property)}].project(${JSON.stringify(style)}));`).replace(/<\/script/gi, '<\\/script')}</script>`
   // The opaque document first obtains its own short URLs, then the native
   // parser consumes the original remaining markup in the same script order.
@@ -272,6 +276,9 @@ export function authoredDocumentBootstrap(data: WebRuntimeData, options: {
   for (const edit of edits.sort((a, b) => b.start - a.start)) result = result.slice(0, edit.start) + edit.value + result.slice(edit.end)
   if (options.nestedOnly) return result
   const at = result.indexOf(boundary), tail = result.slice(at + boundary.length)
+  // Without software resource addresses the parser can consume the original
+  // tail directly, including large inline media and author script bodies.
+  if (!tail.includes('guoling-resource:')) return result.slice(0, at) + tail
   const write = `document.write(window[${JSON.stringify(property)}].project(${JSON.stringify(tail)}))`
   return result.slice(0, at) + `<script>${write.replace(/<\/script/gi, '<\\/script')}</script>`
 }

@@ -1,0 +1,66 @@
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { afterEach, expect, it, vi } from 'vitest'
+import { StudioStoryboard } from '../../src/renderer/workbench/studio/StudioStoryboard'
+import { emptyStory, type StoryShot } from '../../src/renderer/workbench/studio/storyboard'
+import { readStoryDraft, saveStoryDraft } from '../../src/renderer/workbench/studio/storyboardStorage'
+
+vi.mock('../../src/renderer/workbench/studio/StudioObjectAi', () => ({ StudioObjectAi: () => null }))
+vi.mock('../../src/renderer/workbench/studio/storyboardStorage', () => ({
+  readStoryDraft: vi.fn(), saveStoryDraft: vi.fn(async () => {}),
+}))
+vi.mock('../../src/renderer/workbench/studio/storyboardMedia', () => ({
+  inspectShot: async () => ({ poster: '' }), preparePreview: async () => () => false, webmSupported: () => false,
+}))
+afterEach(() => { cleanup(); vi.clearAllMocks() })
+
+const click = async (button: HTMLElement) => act(async () => { fireEvent.click(button) })
+const seek = (time: string) => fireEvent.change(screen.getByLabelText('播放位置'), { target: { value: time } })
+const trim = async (end: string) => {
+  const field = screen.getByLabelText('出点（秒）')
+  fireEvent.change(field, { target: { value: end } })
+  await act(async () => { fireEvent.blur(field) })
+}
+
+async function openVideo() {
+  const project = emptyStory()
+  const shot: StoryShot = { id: crypto.randomUUID(), asset: crypto.randomUUID(), name: '课堂.webm', mime: 'video/webm',
+    duration: 4, start: 0, end: 4, caption: '', fit: 'contain', muted: false }
+  project.story.shots.push(shot)
+  project.media.set(shot.asset, new Blob(['video'], { type: shot.mime }))
+  vi.mocked(readStoryDraft).mockResolvedValueOnce({ ...project, revision: null })
+  render(<StudioStoryboard workspaceId="lesson" onInsert={() => {}} />)
+  await screen.findByLabelText('镜头字幕')
+}
+
+it('keeps the playhead and subtitle redo when a split and reordered clip is dropped back on itself', async () => {
+  await openVideo()
+  seek('1')
+  await click(screen.getByText('分割'))
+  seek('2')
+  await click(screen.getByText('分割'))
+  await trim('3.5')
+  await click(screen.getByText('前移'))
+  seek('1.3')
+  await act(async () => { fireEvent.change(screen.getByLabelText('镜头字幕'), { target: { value: '课堂讨论' } }) })
+  await click(screen.getByLabelText('撤销分镜编辑'))
+  const saves = vi.mocked(saveStoryDraft).mock.calls.length
+  const clip = screen.getByLabelText('镜头序列').querySelector<HTMLElement>('[aria-pressed="true"]')!
+  const dataTransfer = { files: [], effectAllowed: 'all' }
+  fireEvent.dragStart(clip, { dataTransfer })
+  await act(async () => { fireEvent.drop(clip, { dataTransfer }) })
+  expect(screen.getByLabelText('播放位置')).toHaveValue('1.3')
+  expect(saveStoryDraft).toHaveBeenCalledTimes(saves)
+  await click(screen.getByLabelText('重做分镜编辑'))
+  expect(vi.mocked(saveStoryDraft).mock.lastCall![2].story.shots.map(s => [s.start, s.end, s.caption]))
+    .toEqual([[0, 1, ''], [2, 3.5, '课堂讨论'], [1, 2, '']])
+})
+
+it('keeps a trim available for redo when restore is pressed on an already full clip', async () => {
+  await openVideo()
+  await trim('3')
+  await click(screen.getByLabelText('撤销分镜编辑'))
+  await click(screen.getByText('恢复全片'))
+  expect(screen.getByLabelText('重做分镜编辑')).toBeEnabled()
+  await click(screen.getByLabelText('重做分镜编辑'))
+  expect(screen.getByLabelText('出点（秒）')).toHaveValue(3)
+})

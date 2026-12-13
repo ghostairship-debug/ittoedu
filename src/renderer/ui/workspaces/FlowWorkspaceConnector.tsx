@@ -23,6 +23,6 @@ export function FlowWorkspaceConnector({ onDropWorkspaceMedia, onSelectImageAsse
   return <FlowLocationWorkspace documentId={courseView.activeDocumentId} project={project} surfaceId={surface.id}
     canvasMode={canvasMode} editingScope={editingScope === 'global' ? 'global' : 'scene'}
     beforeNavigate={() => useEditorStore.getState().commitTextEdit()}
-    onCanvasModeChange={mode => { void useEditorStore.getState().commitTextEdit().then(() => setCanvasMode(mode)).catch(error => setStatus(error instanceof Error ? error.message : String(error))) }}
+    onCanvasModeChange={setCanvasMode}
     onDropWorkspaceMedia={onDropWorkspaceMedia} onSelectImageAsset={onSelectImageAsset} onSelectMediaAsset={onSelectMediaAsset} onStatus={setStatus} />
 }

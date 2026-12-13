@@ -32,7 +32,32 @@ function runStyle(properties: Element | undefined): TextRunStyle {
   return style
 }
 
-type Numbering = { numId: string; ordered: boolean; level: string; start: number }
+type Numbering = { numId: string; ordered: boolean; level: string; start: number; format?: string; restartAfter?: number }
+const index = (doc: Document | undefined, item: string, key: string) =>
+  new Map(doc ? descendants(doc, NS.word, item).map(node => [val(node, key)!, node]) : [])
+
+/** Both the editable Word view and Flow import resolve the same concrete list and level overrides. */
+export function docxNumbering(numbering: Document | undefined, issues?: string[]) {
+  const nums = index(numbering, 'num', 'numId'), abstractNums = index(numbering, 'abstractNum', 'abstractNumId')
+  const listCache = new Map<string, Numbering>()
+  return (numId: string, level: string): Numbering => {
+    const key = numId + ':' + level
+    if (listCache.has(key)) return listCache.get(key)!
+    const num = nums.get(numId), abstract = abstractNums.get(val(first(num, 'abstractNumId')) ?? '')
+    const matches = (node: Element) => (val(node, 'ilvl') ?? '0') === level
+    const override = num && children(num, NS.word, 'lvlOverride').find(matches)
+    const overridden = first(override, 'lvl'), defined = abstract && children(abstract, NS.word, 'lvl').find(matches)
+    const format = val(first(overridden, 'numFmt')) ?? val(first(defined, 'numFmt'))
+    const start = Number(val(first(override, 'startOverride')) ?? val(first(overridden, 'start')) ?? val(first(defined, 'start')) ?? 1)
+    const restart = val(first(overridden, 'lvlRestart')) ?? val(first(defined, 'lvlRestart'))
+    const restartAfter = Number(restart?.trim() || undefined)
+    if (format && !['bullet', 'decimal'].includes(format)) issues?.push('特殊编号已简化为数字列表，原编号样式保留在 Word 中。')
+    const value: Numbering = { numId, level, format, ordered: format !== 'bullet', start: Number.isSafeInteger(start) && start >= 0 ? start : 1 }
+    if (Number.isInteger(restartAfter) && restartAfter >= 0 && restartAfter <= Number(level)) value.restartAfter = restartAfter
+    listCache.set(key, value)
+    return value
+  }
+}
 
 /** Index once per package. Styles and list definitions may be stored under arbitrary relationship targets. */
 export function docxFlowStyles(pkg: OfficePackage, main: string, relationships: Map<string, string>, issues: string[]) {
@@ -47,11 +72,8 @@ export function docxFlowStyles(pkg: OfficePackage, main: string, relationships: 
   const styles = readPart('styles'), numbering = readPart('numbering')
   const links = new Map(rels.filter(rel => rel.getAttribute('TargetMode') === 'External' && rel.getAttribute('Type')?.endsWith('/hyperlink'))
     .map(rel => [rel.getAttribute('Id')!, rel.getAttribute('Target')!]))
-  const index = (doc: Document | undefined, item: string, key: string) =>
-    new Map(doc ? descendants(doc, NS.word, item).map(node => [val(node, key)!, node]) : [])
   const definitions = index(styles, 'style', 'styleId')
-  const nums = index(numbering, 'num', 'numId'), abstractNums = index(numbering, 'abstractNum', 'abstractNumId')
-  const listCache = new Map<string, Numbering>()
+  const list = docxNumbering(numbering, issues)
   const defaultStyle = [...definitions].find(([, node]) => val(node, 'type') === 'paragraph' && enabled(val(node, 'default') ?? '0'))?.[0]
   const defaultRun = styles && first(descendants(styles, NS.word, 'rPrDefault')[0], 'rPr')
   const defaultPara = styles && first(descendants(styles, NS.word, 'pPrDefault')[0], 'pPr')
@@ -77,20 +99,6 @@ export function docxFlowStyles(pkg: OfficePackage, main: string, relationships: 
     }
     cache.set(key, result)
     return result
-  }
-  function list(numId: string, level: string): Numbering {
-    const key = numId + ':' + level
-    if (listCache.has(key)) return listCache.get(key)!
-    const num = nums.get(numId), abstract = abstractNums.get(val(first(num, 'abstractNumId')) ?? '')
-    const matches = (node: Element) => (val(node, 'ilvl') ?? '0') === level
-    const override = num && children(num, NS.word, 'lvlOverride').find(matches)
-    const overridden = first(override, 'lvl'), defined = abstract && children(abstract, NS.word, 'lvl').find(matches)
-    const format = val(first(overridden, 'numFmt')) ?? val(first(defined, 'numFmt'))
-    const start = Number(val(first(override, 'startOverride')) ?? val(first(overridden, 'start')) ?? val(first(defined, 'start')) ?? 1)
-    if (format && !['bullet', 'decimal'].includes(format)) issues.push('特殊编号已简化为数字列表，原编号样式保留在 Word 中。')
-    const value = { numId, level, ordered: format !== 'bullet', start: Number.isSafeInteger(start) && start >= 0 ? start : 1 }
-    listCache.set(key, value)
-    return value
   }
   function paragraph(p: Element) {
     const direct = first(p, 'pPr'), style = resolve(val(first(direct, 'pStyle')) ?? defaultStyle)

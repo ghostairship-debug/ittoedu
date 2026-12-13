@@ -131,8 +131,15 @@ export function SceneThumbnail({ locationId }: { locationId?: string; scene?: ob
     const label = (target: HTMLElement, instance: ComponentInstance, reason: string) => {
       target.dataset.thumbnailDiagnostic = reason
       const definition = project.definitions[instance.definitionId]
-      target.textContent = definition?.title ?? instance.name ?? instance.definitionId
-      Object.assign(target.style, { border: '1px solid #5b9cff', background: '#e6efff', color: '#244778', display: 'grid', placeItems: 'center', fontSize: '20px', overflow: 'hidden' })
+      // A transparent animation or shared web layer may cover the entire slide.
+      // Keep the static diagnostic legible without painting over every object below it.
+      const caption = dom.createElement('span')
+      caption.textContent = instance.name || definition?.title || instance.definitionId
+      Object.assign(caption.style, { maxWidth: '100%', overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis',
+        background: '#e6efff', color: '#244778', padding: '2px 6px', fontSize: '20px' })
+      target.replaceChildren(caption)
+      Object.assign(target.style, { boxSizing: 'border-box', border: '1px solid #5b9cff', background: 'rgb(91 156 255 / 7%)',
+        display: 'grid', placeItems: 'end', overflow: 'hidden' })
       diagnostics.push((definition?.title ?? instance.definitionId) + '：' + reason)
       element.title = diagnostics.join('\n')
     }

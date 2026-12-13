@@ -1,4 +1,5 @@
 import { IDENTITY_MATRIX, reparentFrame, type AffineFrame } from '../../components/geometry'
+import { htmlDocumentKind } from '../../../shared/html/documentKind'
 
 export interface HtmlAssemblyDiagnostic {
   level: 'info' | 'warning' | 'error'
@@ -31,6 +32,8 @@ export interface MeasuredHtmlElement {
   children: MeasuredHtmlChild[]
   frame?: AffineFrame
   geometryIssue?: string
+  /** A decoded slide image whose positive percentage size resolved to zero in the author layout. */
+  collapsedImage?: { width: number; height: number; naturalWidth: number; naturalHeight: number }
 }
 
 export interface HtmlDesignCapture {
@@ -54,7 +57,7 @@ export interface HtmlDesignCapture {
   /** Inert head data has no measured body box, but remains authored source. */
   documentData?: string[]
   /** Actual DOM relationships, resolved before descendants can become separate objects. */
-  sourceScopes?: { index: number; reason: string; html?: string }[]
+  sourceScopes?: { index: number; reason: string; html?: string; nativeSlot?: { index: number; placeholder: string } }[]
   elements: MeasuredHtmlElement[]
   diagnostics: HtmlAssemblyDiagnostic[]
 }
@@ -91,7 +94,7 @@ export interface HtmlAssemblyObject {
   /** Program source is retained, never converted to a static image. */
   program?: { html: string; reason: string }
   /** Static interactive HTML/CSS keeps one browser document, without computed child styles. */
-  retainedSource?: { html: string; reason: string }
+  retainedSource?: { html: string; reason: string; nativeSlot?: { object: HtmlAssemblyObject; placeholder: string } }
   children: HtmlAssemblyObject[]
   /** Pure paint has no text/media role, but participates in the same measured paint order. */
   decorations: { sourcePath: readonly number[]; frame: AffineFrame; content: HtmlObjectContent;
@@ -172,11 +175,14 @@ export function measuredHtmlKind(elements: readonly MeasuredHtmlElement[], index
   }
   const textOf = (at: number): string => elements[at]!.children.map(child => child.kind === 'element'
     ? nonContent.has(elements[child.index]!.tagName) ? '' : textOf(child.index) : child.kind === 'text' ? child.text : '').join('')
+  const layoutBox = (parent: MeasuredHtmlElement, child: MeasuredHtmlElement): boolean =>
+    /^(?:inline-)?(?:flex|grid)$/.test(child.parentDisplay ?? parent.style.display ?? '')
+    || /^(?:block|flow-root|inline-block|(?:inline-)?(?:flex|grid))$/.test(child.style.display ?? '')
   const inline = (at: number): boolean => {
     const value = elements[at]!
     return inlineTags.has(value.tagName) && !programReason(value) && !['absolute', 'fixed'].includes(value.style.position ?? '')
       && ['transform', 'rotate', 'scale'].every(name => !value.style[name] || value.style[name] === 'none')
-      && value.children.every(child => child.kind !== 'element' || inline(child.index))
+      && value.children.every(child => child.kind !== 'element' || !layoutBox(value, elements[child.index]!) && inline(child.index))
   }
   const value = elements[index]!, reason = programReason(value)
   if (reason) return { kind: 'program', programReason: reason }
@@ -196,8 +202,16 @@ export function measuredHtmlKind(elements: readonly MeasuredHtmlElement[], index
   if (!children.length && value.children.some(child => child.kind === 'element'
     && elements[child.index]!.tagName === 'script'
     && /^application\/(?:ld\+)?json(?:\s*;|\s*$)/i.test(elements[child.index]!.attributes.type ?? ''))) return { kind: 'web', dataReason: 'inert-data' }
-  if (textOf(index).trim() && children.every(child => inline(child.index))) return { kind: 'text' }
-  if (value.children.some(child => child.kind === 'text' && child.text.trim())) return { kind: 'web' }
+  if (textOf(index).trim() && children.every(child => inline(child.index))) {
+    // A span can own a row or a grid cell. Flattening it into a text run loses
+    // both that placement and its independent canvas/authoring target.
+    const boxes = children.filter(child => layoutBox(value, elements[child.index]!))
+    if (!boxes.length) return { kind: 'text' }
+    if (boxes.length !== children.length || boxes.some(child => !elements[child.index]!.frame)) return { kind: 'web' }
+  }
+  // A shared link or a mixture of anonymous text and boxes still needs its local DOM.
+  if (value.tagName === 'a' && value.attributes.href !== undefined
+    || value.children.some(child => child.kind === 'text' && child.text.trim())) return { kind: 'web' }
   return { kind: children.length ? 'group' : 'decoration' }
 }
 
@@ -207,10 +221,14 @@ export function assembleMeasuredHtml(capture: HtmlDesignCapture, source: HtmlAss
   const sourceScopes = new Map(capture.sourceScopes?.map(scope => [scope.index, scope]))
   const documentScope = sourceScopes.get(capture.body)
   if (documentScope) {
+    // A scrolling page needs a real document. Fragment hosts otherwise size
+    // body to one frame and truncate its paint below the first viewport.
+    const html = documentScope.reason.includes('scrolling-page-background') && htmlDocumentKind(source.html) === 'fragment'
+      ? '<!doctype html><style>body{margin:0;min-height:100%;height:auto}</style>' + source.html : source.html
     diagnostics.push({ level: 'info', code: 'html-semantic-source-scope', message: `关联的 ${documentScope.reason} 保留本次完整输入，后代不再拆分。`, sourcePath: [] })
     return { viewport: { ...capture.viewport }, source, diagnostics, flowCoupled: true,
       root: { kind: measuredHtmlKind(capture.elements, capture.body, true).kind === 'program' ? 'program' : 'web', label: '关联内容', sourcePath: [], frame: { ...capture.viewport, transform: IDENTITY_MATRIX },
-        style: {}, pseudoElements: {}, retainedSource: { html: source.html, reason: documentScope.reason }, children: [], decorations: [], sourceRegions: [] } }
+        style: {}, pseudoElements: {}, retainedSource: { html, reason: documentScope.reason }, children: [], decorations: [], sourceRegions: [] } }
   }
   const element = (index: number) => capture.elements[index]!
   const textOf = (index: number): string => element(index).children.map(child => child.kind === 'element' ? NON_CONTENT.has(element(child.index).tagName) ? '' : textOf(child.index) : child.kind === 'text' ? child.text : '').join('')
@@ -251,7 +269,11 @@ export function assembleMeasuredHtml(capture: HtmlDesignCapture, source: HtmlAss
     const classification = measuredHtmlKind(capture.elements, index, sourceScopes.has(index)), kind = classification.kind
     if (!value.frame || value.geometryIssue) {
       parent.sourceRegions.push({ sourcePath: value.sourcePath, html: value.sourceHtml, reason: value.geometryIssue ?? 'not-laid-out' })
-      if (value.geometryIssue) diagnostics.push({ level: 'warning', code: 'html-source-region', message: `局部 ${value.tagName} 保留源码：${value.geometryIssue}`, sourcePath: value.sourcePath })
+      if (kind === 'image' && value.collapsedImage) {
+        const { width, height, naturalWidth, naturalHeight } = value.collapsedImage
+        diagnostics.push({ level: 'error', code: 'html-image-collapsed', sourcePath: value.sourcePath,
+          message: `图片「${value.attributes.alt || value.attributes['aria-label'] || 'img'}」已解码为 ${naturalWidth}×${naturalHeight}，但原排版的百分比尺寸实测为 ${width}×${height} px，图片不可见。请给容器分配可用空间。` })
+      } else if (value.geometryIssue) diagnostics.push({ level: 'warning', code: 'html-source-region', message: `局部 ${value.tagName} 保留源码：${value.geometryIssue}`, sourcePath: value.sourcePath })
       else if (classification.dataReason) diagnostics.push({ level: 'info', code: 'html-data-source-region',
         message: `${value.tagName} 的作者数据没有可用的独立测量框，已保留原始源码。`, sourcePath: value.sourcePath })
       return
@@ -289,11 +311,16 @@ export function assembleMeasuredHtml(capture: HtmlDesignCapture, source: HtmlAss
     const scope = sourceScopes.get(index)
     if (scope) {
       object.retainedSource = { html: scope.html ?? value.sourceHtml, reason: scope.reason }
+      if (scope.nativeSlot && kind === 'web') {
+        append(scope.nativeSlot.index, object, value.frame.transform)
+        const child = object.children.pop()
+        if (child) object.retainedSource.nativeSlot = { object: child, placeholder: scope.nativeSlot.placeholder }
+      }
       // The retained document paints its own root. Its formal frame alone owns external placement.
       object.style = {}
       object.paintStyle = {}
       object.pseudoElements = {}
-      diagnostics.push({ level: 'info', code: 'html-semantic-source-scope', message: `关联的 ${scope.reason} 保留在同一 Web 文档，后代不再拆分。`, sourcePath: value.sourcePath })
+      diagnostics.push({ level: 'info', code: 'html-semantic-source-scope', message: `关联的 ${scope.reason} 保留在同一 Web 文档。`, sourcePath: value.sourcePath })
     } else if (kind === 'group') {
       const shell = contentOf(index, true)
       if (shell.kind === 'element') object.content = { ...shell, style: object.style, children: [] }

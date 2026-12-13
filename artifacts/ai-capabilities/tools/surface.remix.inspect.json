@@ -1,9 +1,13 @@
 {
-  "description": "读取参考页可替换的正文槽位、原文及局部问题。capacity 仅说明原框尺寸或原排版，不是文字适配检查结果。后续 surface.remix 使用返回的槽位引用，不需提供对象身份或字段路径。",
+  "description": "用文档或页面 target 和 scope=course 一次读取全课原生文字和可定位的网页正文，返回 target 与 fields 供 course.productivity 的 fields 请求填写。程序动态文字需用画布选区或 Source 工具。省略 scope 时读取单个参考页的正文槽位，用于 surface.remix 另建改写页。capacity 说明原框尺寸或原排版。",
   "inputSchema": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "additionalProperties": false,
     "properties": {
+      "scope": {
+        "const": "course",
+        "type": "string"
+      },
       "target": {
         "maxLength": 100,
         "minLength": 1,
@@ -18,8 +22,9 @@
   "invocation": "静态目录只说明已登记接口；当前运行是否可调用、文档范围、写权限、短句柄和服务配置，以宿主本轮发现与实际回执为准。",
   "manual": {
     "group": "read",
-    "label": "读取参考页槽位",
+    "label": "读取参考文字字段",
     "targetKinds": [
+      "document",
       "course-surface"
     ]
   },

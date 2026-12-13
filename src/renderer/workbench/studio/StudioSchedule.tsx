@@ -102,6 +102,7 @@ function SchedulePanel({ workspaceId, api, settingsAPI, onCreated }: StudioSched
   const [error, setError] = useState(''), [status, setStatus] = useState('')
   const [busy, setBusy] = useState(false), [confirmed, setConfirmed] = useState(false)
   const [deleting, setDeleting] = useState('')
+  const cancelDelete = useRef<HTMLButtonElement>(null)
   useEffect(() => {
     let live = true
     const reload = () => {
@@ -170,7 +171,7 @@ function SchedulePanel({ workspaceId, api, settingsAPI, onCreated }: StudioSched
   return <section className="studio-schedule" aria-label="本地定时任务">
     <div className="studio-schedule__form">
       <h3><CalendarClock size={18} /> 定时任务</h3>
-      <p>只在果铃打开且当前工作区已加载时运行。依照本机时区（{scheduleZone()}）执行，错过后不补发。</p>
+      <p className="studio-schedule__note">只在果铃打开且当前工作区已加载时运行。依照本机时区（{scheduleZone()}）执行，错过后不补发。</p>
       <fieldset disabled={busy} onChange={() => { setStatus(''); setConfirmed(false) }}>
         <label>任务内容<textarea rows={4} value={text} onChange={event => setText(event.target.value)}
           placeholder="例如，每周一整理本工作区的项目进展，在会话里列出待办。" /></label>
@@ -185,32 +186,42 @@ function SchedulePanel({ workspaceId, api, settingsAPI, onCreated }: StudioSched
       <div className="studio-schedule__consent">
         <strong>只读 · 内置助手可用模型</strong><span>{route?.model ?? '未选择模型'}</span>
         <p>指令保存在本机。每次新建会话，不附带打开的文档。任务可读取工作区资料并发送给所选模型，可能消耗额度。更换模型配置后需重新创建计划。</p>
+      </div>
+      <div className="studio-schedule__actions">
         <label><input type="checkbox" checked={confirmed} disabled={busy || !route} onChange={e => setConfirmed(e.target.checked)} />
           我授权按上述计划自动提交任务</label>
+        <button type="button" className="studio-schedule__create" disabled={busy || !route || !text.trim() || !time || !confirmed}
+          onClick={() => void create()}>启用计划</button>
       </div>
-      <button type="button" className="studio-schedule__create" disabled={busy || !route || !text.trim() || !time || !confirmed}
-        onClick={() => void create()}>启用计划</button>
       {error ? <p role="alert">{error}</p> : status && <p role="status">{status}</p>}
     </div>
     <div className="studio-schedule__list">
       <h3>当前工作区 · {tasks.length}</h3>
-      {!tasks.length && <p>尚无计划。到点后可在会话列表查看以“定时”开头的结果。</p>}
+      {!tasks.length && <p className="studio-schedule__empty">尚无计划。到点后可在会话列表查看以“定时”开头的结果。</p>}
       {tasks.map(task => <article key={task.id}>
-        <div><strong>{labels[task.frequency]}</strong><span>{task.paused ? '已暂停' : task.next ? '已启用' : '无后续安排'}</span></div>
+        <div className="studio-schedule__summary"><strong>{labels[task.frequency]}</strong>
+          <span data-state={task.paused ? 'paused' : task.next ? 'active' : 'ended'}>{task.paused ? '已暂停' : task.next ? '已启用' : '无后续安排'}</span>
+        </div>
         <p className="studio-schedule__task">{task.text}</p>
         <p>{task.model}</p>
-        {task.next && !task.paused && <p>下次 · {dateLabel(task.next)}</p>}
+        {task.next && <p>{task.paused ? '原定' : '下次'} · {dateLabel(task.next)}</p>}
         {task.last && <p>最近 · {dateLabel(task.last.scheduled)} · {states[task.last.status]} {task.last.message}</p>}
         {task.skipped && <p>上次任务未结束，已跳过 {dateLabel(task.skipped)}</p>}
-        <div className="studio-schedule__buttons">
-          {deleting === task.id ? <>
-            <button type="button" disabled={busy} onClick={() => setDeleting('')}>取消</button>
-            <button type="button" disabled={busy} onClick={() => void changeTask(task, true)}>确认删除计划</button>
-          </> : <>
-            {task.next && <button type="button" disabled={busy} onClick={() => void changeTask(task)}>
+        <div className="studio-schedule__buttons" onKeyDown={event => {
+          if (deleting !== task.id || event.key !== 'Escape' || event.nativeEvent.isComposing) return
+          event.preventDefault(); event.stopPropagation()
+          cancelDelete.current?.focus()
+          setDeleting('')
+        }}>
+          {deleting === task.id
+            ? <button key="confirm" type="button" className="studio-schedule__remove" disabled={busy} onClick={() => void changeTask(task, true)}>确认删除计划</button>
+            : task.next && <button type="button" disabled={busy} onClick={() => void changeTask(task)}>
               {task.paused ? <Play size={13} /> : <Pause size={13} />}{task.paused ? '恢复' : '暂停'}</button>}
-            <button type="button" disabled={busy} onClick={() => setDeleting(task.id)}><Trash2 size={13} />删除</button>
-          </>}
+          {/* Keep the focused delete button as cancel so a held Enter cannot confirm. */}
+          <button type="button" ref={deleting === task.id ? cancelDelete : null} disabled={busy}
+            onClick={() => setDeleting(deleting === task.id ? '' : task.id)}>
+            {deleting === task.id ? '取消' : <><Trash2 size={13} />删除</>}
+          </button>
         </div>
       </article>)}
     </div>

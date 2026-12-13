@@ -158,6 +158,28 @@ export function courseObjectDescendants(project: CourseProjectV10, roots: readon
   roots.forEach(visit)
   return [...found]
 }
+
+/** Restore sibling paint order without changing the selection or interleaving different parents. */
+function copiedRootsInLayerOrder(project: CourseProjectV10, copied: ReadonlySet<string>): string[] {
+  const roots: string[] = [], slots = new Map<readonly string[], number[]>()
+  for (const id of copied) {
+    const owner = owningContainer(project, id)
+    if (owner?.kind === 'instance' && copied.has(owner.instanceId)) continue
+    if (owner) {
+      const siblings = containerChildIds(project, owner), positions = slots.get(siblings) ?? []
+      positions.push(roots.length)
+      slots.set(siblings, positions)
+    }
+    roots.push(id)
+  }
+  for (const [siblings, positions] of slots) {
+    if (positions.length < 2) continue
+    let next = 0
+    for (const id of siblings) if (copied.has(id)) roots[positions[next++]!] = id
+  }
+  return roots
+}
+
 export interface CourseObjectClipboardSource {
   /** Software document identity; absent clipboard contexts receive imported resource identities. */
   documentId?: string
@@ -552,7 +574,7 @@ function prepareCourseObjectPasteWithExtraction(source: CourseObjectClipboardSou
   const paperOrigin = surface?.kind === 'flow' ? destination.flowPaperOrigin : undefined
   const paperRoots: Array<{ id: string; frame: ComponentFrame; instance: typeof instances[number] }> = []
   // Attached behaviors may be independently owned; each cloned instance is inserted exactly once.
-  const graphRoots = copiedIds.filter(id => { const owner = owningContainer(source.project,id); return owner?.kind !== 'instance' || !idMap.has(owner.instanceId) })
+  const graphRoots = copiedRootsInLayerOrder(source.project, copied)
   for (const oldRoot of graphRoots) {
     const owner = destination.keepOwner ? owningContainer(project, oldRoot) ?? destination.container : destination.container
     const rootId = mapId(oldRoot), root = instances.find(item => item.id === rootId)!

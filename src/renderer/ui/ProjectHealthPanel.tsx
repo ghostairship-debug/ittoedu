@@ -8,6 +8,7 @@ import {
   X,
 } from 'lucide-react'
 import { useMemo } from 'react'
+import { FitRow } from './FitRow'
 import { collectComponentProjectHealth } from '../../core/components/componentProjectHealth'
 import {
   summarizeCourseProjectHealth,
@@ -127,11 +128,11 @@ function OpenProjectHealthPanel({
           </button>
         </header>
 
-        <div className="project-health-summary" aria-label="工程检查摘要">
+        <FitRow className="project-health-summary" aria-label="工程检查摘要">
           <span className="is-error"><CircleAlert size={15} />{summary.error} 个错误</span>
           <span className="is-warning"><AlertTriangle size={15} />{summary.warning} 个提醒</span>
           <span className="is-info"><Info size={15} />{summary.info} 个建议</span>
-        </div>
+        </FitRow>
 
         <div className="project-health-panel__body">
           {diagnostics.length === 0 ? (

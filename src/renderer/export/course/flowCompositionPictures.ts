@@ -1,4 +1,5 @@
 import type { PublishedCompositionLayerItem, PublishedCourseV2Payload, PublishedFlowSurface } from '../../../shared/publishedCourseTypes'
+import { base64ToBytes } from '../../../shared/base64'
 import { capturePublishedCourseV2Stage } from '../playerCapture'
 import type { FlowPrintNode } from './flowPrintPlan'
 
@@ -45,7 +46,7 @@ export async function sliceFlowCompositionPicture(dataUrl: string, id: string, w
     context.drawImage(image, 0, y, image.naturalWidth, pixels, 0, 0, canvas.width, canvas.height)
     const picture = canvas.toDataURL('image/png')
     pictures.push({ assetId: `composition-print:${id}:${pictures.length}`, width: canvas.width, height: canvas.height,
-      dataUrl: picture, bytes: Uint8Array.from(atob(picture.slice(picture.indexOf(',') + 1)), char => char.charCodeAt(0)) })
+      dataUrl: picture, bytes: base64ToBytes(picture.slice(picture.indexOf(',') + 1)) })
     canvas.width = 1; canvas.height = 1
   }
   return pictures

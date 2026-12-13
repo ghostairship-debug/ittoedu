@@ -532,27 +532,42 @@ async function findPortableEditorPage(browser: Browser): Promise<Page> {
   while (Date.now() < deadline) {
     for (const context of browser.contexts()) {
       for (const page of context.pages()) {
-        if (await page.locator('[data-testid="canvas-stage"] canvas').count()) {
+        if (await page.getByLabel('新建标签页', { exact: true }).isVisible()) {
           return page
         }
       }
     }
     await new Promise((resolve) => setTimeout(resolve, 100))
   }
-  throw new Error('便携版已启动，但主窗口 Phaser 画布未加载')
+  throw new Error('便携版已启动，但主窗口工作台未加载')
 }
 
 async function enterPackagedEditor(page: Page): Promise<void> {
-  const canvas = page.getByRole('main', { name: '课件画布' })
-  if (await canvas.isVisible()) return
-  const emptyContent = page.getByRole('region', { name: '没有打开的文件' })
-  await emptyContent.getByRole('button', { name: '新建课件', exact: true })
+  await page.getByLabel('新建标签页', { exact: true }).click({ timeout: 30_000 })
+  await page.getByRole('group', { name: '新建文件' })
+    .getByRole('button', { name: '新建 果铃工程', exact: true })
     .click({ timeout: 30_000 })
-  await page.getByRole('button', { name: '深度编辑', exact: true })
-    .click({ timeout: 30_000 })
-  await canvas.waitFor({ state: 'visible', timeout: 30_000 })
-  await page.locator('[data-testid="canvas-stage"] canvas')
+  await page.getByRole('main', { name: '画布', exact: true }).getByTestId('canvas-stage')
     .waitFor({ state: 'visible', timeout: 30_000 })
+}
+
+async function openPackagedProject(page: Page, filename: string, title: string): Promise<void> {
+  const toolbar = page.getByTestId('top-toolbar')
+  const menu = toolbar.getByLabel('课件', { exact: true })
+  await menu.click()
+  await toolbar.getByRole('button', { name: /^打开工程/ }).click()
+  await page.locator('.workspace-document-tabs')
+    .getByRole('tab', { name: path.basename(filename), exact: true, selected: true })
+    .waitFor({ state: 'visible', timeout: 20_000 })
+  await menu.click()
+  await toolbar.getByRole('button', { name: '重命名', exact: true })
+    .filter({ hasText: title }).waitFor({ timeout: 20_000 })
+  await menu.click()
+}
+
+async function openEditorTool(page: Page, name: '组件' | '元素' | '属性'): Promise<void> {
+  const tab = page.getByRole('tablist', { name: '编辑工具' }).getByRole('tab', { name, exact: true })
+  if (await tab.getAttribute('aria-expanded') !== 'true') await tab.click()
 }
 
 async function closeElectronApplication(
@@ -681,7 +696,7 @@ async function verifyPortableStartup(): Promise<void> {
     assert(!security.hasProcess, '便携版渲染器暴露了 process')
     pass(
       '便携版启动',
-      '主窗口、冻结 preload API 与 Phaser 画布已从 courseware-editor://app/index.html 加载',
+      '主窗口、冻结 preload API 与课件画布已从 courseware-editor://app/index.html 加载',
     )
   } finally {
     await browser?.close().catch(() => undefined)
@@ -741,10 +756,10 @@ async function verifyUnpackedWorkflows(): Promise<void> {
       },
       sampleComponent,
     )
-    await componentRun.page.getByRole('tab', { name: '组件', exact: true }).click()
+    await openEditorTool(componentRun.page, '组件')
     await componentRun.page.getByTestId('import-external-components').click()
     await componentRun.page.getByText('已添加 1 个组件到当前画布').waitFor({ timeout: 20_000 })
-    await componentRun.page.getByRole('tab', { name: '组件', exact: true }).click()
+    await openEditorTool(componentRun.page, '组件')
     await componentRun.page
       .getByTestId('component-package-com.example.sample-counter')
       .waitFor({ timeout: 20_000 })
@@ -757,10 +772,10 @@ async function verifyUnpackedWorkflows(): Promise<void> {
         throw new Error(`正式包组件导入后未入列：${String(error)}；URL：${componentRun.page.url()}；页面：${visible.slice(0, 5000)}；对话框：${dialogs.join(' | ')}；控制台：${componentRun.consoleErrors.join(' | ')}；页面错误：${componentRun.pageErrors.join(' | ')}；截图：${screenshot}`)
       })
 
-    await componentRun.page.getByRole('tab', { name: '元素' }).click()
-    await componentRun.page.getByRole('tab', { name: '常用' }).click()
+    await openEditorTool(componentRun.page, '元素')
+    await componentRun.page.getByRole('tab', { name: '常用', exact: true }).click()
     await componentRun.page.getByTestId('add-text').click()
-    await componentRun.page.getByRole('tab', { name: '属性' }).click()
+    await openEditorTool(componentRun.page, '属性')
     const fontInput = componentRun.page.getByRole('combobox', { name: '字体' })
     const initialFont = await fontInput.inputValue()
     assert(initialFont.trim().length > 0, '目录版字体框默认值为空')
@@ -821,16 +836,9 @@ async function verifyUnpackedWorkflows(): Promise<void> {
         pptxPath: exportedPptx,
       },
     )
-    await projectRun.page
-      .getByRole('button', { name: '打开工程（Ctrl+O）' })
-      .click()
-    await projectRun.page.getByRole('tab', { name: path.basename(sampleProject), exact: true })
-      .waitFor({ state: 'visible', timeout: 20_000 })
-    if (await projectRun.page.getByRole('button', { name: '深度编辑', exact: true }).isVisible()) {
-      await projectRun.page.getByRole('button', { name: '深度编辑', exact: true }).click()
-    }
-    await projectRun.page.getByRole('button', { name: '重命名课件' })
-      .filter({ hasText: '示例互动课件' }).waitFor({ timeout: 20_000 })
+    await openPackagedProject(projectRun.page, sampleProject, '示例互动课件')
+    const pages = projectRun.page.getByTestId('top-toolbar').getByRole('button', { name: '页面', exact: true })
+    if (await pages.getAttribute('aria-expanded') !== 'true') await pages.click()
     const sceneItems = projectRun.page.locator('[data-testid^="scene-item-"]:visible')
     await sceneItems.first().waitFor({ state: 'visible', timeout: 20_000 })
     const sceneCount = await sceneItems.count()
@@ -851,6 +859,7 @@ async function verifyUnpackedWorkflows(): Promise<void> {
         .find((element) => element.getClientRects().length > 0)
         ?.getAttribute('aria-current') === 'page'
     ))
+    await pages.click()
     pass('示例工程打开', '目录版 GUI 已打开且可切换两个 V9 Slide 位置')
 
     await fs.rm(exportedHtml, { force: true })
@@ -995,14 +1004,7 @@ async function verifyMixedSurfacePackagedExports(): Promise<string> {
         return { canceled: false, filePath: args.destinations[format] }
       }
     }, { project: exportReadyProject, destinations })
-    await packaged.page.getByRole('button', { name: '打开工程（Ctrl+O）' }).click()
-    await packaged.page.getByRole('tab', { name: path.basename(exportReadyProject), exact: true })
-      .waitFor({ state: 'visible', timeout: 20_000 })
-    if (await packaged.page.getByRole('button', { name: '深度编辑', exact: true }).isVisible()) {
-      await packaged.page.getByRole('button', { name: '深度编辑', exact: true }).click()
-    }
-    await packaged.page.getByRole('button', { name: '重命名课件' })
-      .filter({ hasText: mixed.project.title }).waitFor({ timeout: 20_000 })
+    await openPackagedProject(packaged.page, exportReadyProject, mixed.project.title)
     await packaged.page.getByTestId('export-menu-trigger').click()
     assert(await packaged.page.getByTestId('export-docx').isEnabled(),
       '三表面工程中的 Flow DOCX 导出入口未启用')

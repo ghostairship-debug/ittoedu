@@ -3,6 +3,9 @@ import { isCourseComponentInputFailure, settleCourseComponentInput, type CourseC
 import {
   createContext,
   Fragment,
+  type ChangeEvent,
+  type CompositionEvent,
+  type KeyboardEvent,
   type ReactNode,
   useContext,
   useLayoutEffect,
@@ -275,6 +278,7 @@ interface BufferedInputProps {
   title?: string
   placeholder?: string
   allowEmpty?: boolean
+  preserveWhitespace?: boolean
   validate?(value: string): string | null
   onCommit(value: string): void | Promise<void>
 }
@@ -298,6 +302,7 @@ function BufferedPropertyInput({
   title,
   placeholder,
   allowEmpty = false,
+  preserveWhitespace = false,
   validate,
   onCommit,
 }: BufferedInputProps) {
@@ -430,7 +435,7 @@ function BufferedPropertyInput({
       }
       next = String(parsed)
     } else if (allowEmpty || candidate.trim()) {
-      next = candidate.trim()
+      next = preserveWhitespace ? candidate : candidate.trim()
     } else {
       setCommitError('请输入非空内容；输入已保留。')
       return false
@@ -557,13 +562,19 @@ function BufferedPropertyInput({
       }
     },
   })
+  // A text input strips pasted line breaks before React can observe them.
+  // Keep one textarea mounted while a page field grows from one line to many.
+  const multiline = preserveWhitespace && (/[\r\n]/.test(draft)
+    || (sessionRef.current.phase !== 'idle' && /[\r\n]/.test(sessionRef.current.baseline)))
+  const Input = preserveWhitespace ? 'textarea' : 'input'
   return (
     <div className="form-field">
       <label>{label}</label>
-      <input
-        className="form-input"
+      <Input
+        className={multiline ? 'form-textarea' : 'form-input'}
         aria-label={label}
-        type={type === 'number' ? 'text' : type}
+        type={preserveWhitespace ? undefined : 'text'}
+        rows={preserveWhitespace && !multiline ? 1 : undefined}
         inputMode={type === 'number' ? 'decimal' : undefined}
         role={type === 'number' ? 'spinbutton' : undefined}
         aria-valuenow={type === 'number' && draft.trim() && Number.isFinite(Number(draft)) ? Number(draft) : undefined}
@@ -578,7 +589,7 @@ function BufferedPropertyInput({
         title={stale ? '属性草稿对应的编辑目标已经改变，请按 Esc 放弃草稿后重试。' : title}
         placeholder={placeholder}
         onFocus={beginSession}
-        onChange={(event) => {
+        onChange={(event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
           if (rejectStale()) return
           resumeRequired.current = false
           if (sessionRef.current.phase === 'idle') beginSession()
@@ -595,7 +606,7 @@ function BufferedPropertyInput({
           sessionRef.current.phase = 'composing'
           setSessionEpoch(epoch => epoch + 1)
         }}
-        onCompositionEnd={(event) => {
+        onCompositionEnd={(event: CompositionEvent<HTMLInputElement | HTMLTextAreaElement>) => {
           if (rejectStale()) {
             sessionRef.current.phase = 'editing'
             sessionRef.current.draft = event.currentTarget.value
@@ -621,7 +632,7 @@ function BufferedPropertyInput({
           }
           commit(undefined, Boolean(session.failureEdited))
         }}
-        onKeyDown={(event) => {
+        onKeyDown={(event: KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>) => {
           const session = sessionRef.current
           if (
             session.phase === 'composing'
@@ -639,7 +650,8 @@ function BufferedPropertyInput({
             session.draft = String(Number(next.toPrecision(15)))
             setDraft(session.draft)
           }
-          if (event.key === 'Enter') {
+          if (event.key === 'Enter' && (!multiline || event.ctrlKey || event.metaKey)) {
+            if (preserveWhitespace) event.preventDefault()
             commit(undefined, true)
             event.currentTarget.blur()
           }
@@ -650,6 +662,7 @@ function BufferedPropertyInput({
           }
         }}
       />
+      {multiline && <small>Enter 换行，Ctrl+Enter 或 ⌘+Enter 提交</small>}
       {commitError && <small role="alert">{commitError}</small>}
     </div>
   )

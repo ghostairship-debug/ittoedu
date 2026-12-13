@@ -2,7 +2,7 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { JSDOM, VirtualConsole } from 'jsdom'
 import { unzipSync, strFromU8 } from 'fflate'
-import { restoreSerializedResourcePool, serializeResourcePool } from '../../src/shared/serializedResourcePool'
+import { createResourcePoolSerializer, restoreSerializedResourcePool, serializeResourcePool } from '../../src/shared/serializedResourcePool'
 import { buildComponentSingleHtml, buildCompiledSingleHtml } from '../../src/core/publish/componentPlatform/buildSingleHtml'
 import type { CompiledCoursePlayback } from '../../src/core/publish/componentPlatform/compiledContract'
 import type { PublishedCourseV4 } from '../../src/shared/contracts/component-platform/published'
@@ -27,6 +27,57 @@ afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); fixture.media = '
 const runtime = 'var CoursewareCompiledPlayer={mountCompiledCourse:function(course){window.received=course;return {}}};var CoursewarePlayer={mountPublishedCourseV4:CoursewareCompiledPlayer.mountCompiledCourse};'
 const artifact = (extra: Record<string, unknown> = {}) => ({ format: 'compiled-course-v2', title: 'Packed <resource>', course: { assets: {} }, ...extra }) as unknown as CompiledCoursePlayback
 const body = (dom: JSDOM, id: string) => JSON.parse(dom.window.document.getElementById(id)!.textContent!)
+
+it('pools encoded script literals with data URLs and restores Unicode source and adjacent offsets exactly', async () => {
+  const encoded = Buffer.from(Uint8Array.from({ length: 24579 }, (_, index) => index * 19 % 251)).toString('base64')
+  const input = artifact({
+    html: `中文🌊<script>const bytes=Uint8Array.from(atob("${encoded}"), c=>c.charCodeAt(0));</script>`,
+    webPrograms: { one: { source: `atob('${encoded}');/* 原稿 */atob("${encoded}")` }, two: { source: `const original="${encoded}";` } },
+    font: `data:font/ttf;base64,${encoded}`,
+    untouched: 'A'.repeat(100),
+  })
+  const before = structuredClone(input), packed = serializeResourcePool(input)
+  expect(input).toEqual(before)
+  expect(packed.pool!.content).toEqual([encoded])
+  expect(JSON.stringify(packed.data)).not.toContain(encoded)
+  expect(restoreSerializedResourcePool(structuredClone(packed.data), packed.pool)).toEqual(before)
+  const html = buildCompiledSingleHtml(input, runtime)
+  expect(html.split(encoded)).toHaveLength(2)
+  const dom = new JSDOM(html, { runScripts: 'dangerously' })
+  await (dom.window as any).coursePlayerReady
+  expect((dom.window as any).received).toEqual(before)
+  dom.window.close()
+})
+
+it('does not invent a pool for unique encoded bodies or duplicate short ordinary source literals', () => {
+  const input = { unique: 'A'.repeat(4096), short: ['abc123', 'abc123', 'A'.repeat(1023), 'A'.repeat(1023)], source: ['atob("AQID")', 'atob("AQID")'] }
+  const result = serializeResourcePool(input)
+  expect(result.data).toBe(input)
+  expect(result.pool).toBeUndefined()
+})
+
+it('reuses source scans across wrappers while recomputing each payload and recognizing source edits', () => {
+  const pass = createResourcePoolSerializer()
+  const original = 'A'.repeat(2048), updated = 'B'.repeat(2048)
+  const author = { html: `<p>作者🌊</p><script>atob('${original}')</script>` }
+  const matches = vi.spyOn(String.prototype, 'matchAll')
+  const first = pass({ project: { author }, instance: author })
+  expect(first.pool?.content).toEqual([original])
+  expect(matches).toHaveBeenCalledTimes(1)
+
+  const single = { author }
+  expect(pass(single)).toEqual({ data: single })
+  const moved = { selected: [author, author] }
+  const packed = pass(moved)
+  expect(restoreSerializedResourcePool(structuredClone(packed.data), packed.pool)).toEqual(moved)
+  expect(matches).toHaveBeenCalledTimes(1)
+
+  author.html = `<script>/* 改稿 */ atob('${updated}')</script>`
+  const changed = pass(moved)
+  expect(changed.pool?.content).toEqual([updated])
+  expect(restoreSerializedResourcePool(structuredClone(changed.data), changed.pool)).toEqual(moved)
+  expect(matches).toHaveBeenCalledTimes(2)
+})
 
 it('stores one base64 body across IDs, MIME labels and nested source while restoring every original string exactly', async () => {
   const bytes = Uint8Array.from({ length: 49157 }, (_, index) => index * 17 % 256)
@@ -80,7 +131,7 @@ it('projects packed compiled-v2 preview assets through the same decoder and remo
   dom.window.close()
 })
 
-it('writes shared Web binaries once, externalizes passive compiled media, and loads fallback only for file://', async () => {
+it('writes shared Web binaries once, reads HTTP bytes once, and preserves file or blocked-fetch fallback', async () => {
   const project = createBlankCourseProjectV10('Web resource packing'), bytes = new Uint8Array([71, 73, 70, 56, 57, 97, 1, 2, 3])
   project.global = { underlay: [], overlay: [] }; project.instances = {}; project.definitions = { image: { id: 'image', role: 'content', implementation: { kind: 'builtin', key: 'guoling.image' } } }
   setRootContainers(project, [{ id: 'page', title: 'Page', kind: 'slide', childIds: ['one', 'two'], designSize: { width: 800, height: 600 } }])
@@ -103,9 +154,15 @@ it('writes shared Web binaries once, externalizes passive compiled media, and lo
   const files = unzipSync(result.bytes), html = strFromU8(files['index.html']!), fallback = strFromU8(files['course-assets.js']!)
   expect(Object.keys(files).filter(path => path.startsWith('assets/'))).toHaveLength(1)
   expect(fallback.split(Buffer.from(bytes).toString('base64'))).toHaveLength(2)
-  const requests: string[] = []
-  for (const url of ['https://course.example/index.html', 'file:///offline/index.html']) {
+  const requests: string[] = [], fetches: string[] = []
+  for (const url of ['https://course.example/index.html', 'file:///offline/index.html', 'https://course.example/fallback.html']) {
+    requests.length = 0; fetches.length = 0
     const page = new JSDOM(html, { url, runScripts: 'dangerously', virtualConsole: new VirtualConsole(), beforeParse(window) {
+      window.fetch = async input => {
+        fetches.push(String(input))
+        if (url.endsWith('/fallback.html')) throw new TypeError('Fixture: host connect-src blocks asset fetch')
+        return { ok: true, arrayBuffer: async () => bytes.slice().buffer } as Response
+      }
       const append = window.HTMLHeadElement.prototype.appendChild
       window.HTMLHeadElement.prototype.appendChild = function<T extends Node>(node: T): T {
         if ((node as unknown as HTMLScriptElement).tagName === 'SCRIPT') {
@@ -128,7 +185,9 @@ it('writes shared Web binaries once, externalizes passive compiled media, and lo
       expect(requests).toEqual([]); expect(received.options.preparedAssetBytes).toBeUndefined()
       const [first, second] = await Promise.all([received.options.prepareAssetBytes(), received.options.prepareAssetBytes()])
       expect(first).toBe(second)
-      expect(requests.filter(url => url.endsWith('/course-assets.js'))).toHaveLength(1)
+      expect(requests.filter(url => url.endsWith('/course-assets.js'))).toHaveLength(url.endsWith('/fallback.html') ? 1 : 0)
+      expect(fetches).toHaveLength(1)
+      expect(fetches[0]).toContain('https://course.example/assets/')
       expect([...first.one]).toEqual([...bytes]); expect(first.one).toBe(first.two)
     }
     else {

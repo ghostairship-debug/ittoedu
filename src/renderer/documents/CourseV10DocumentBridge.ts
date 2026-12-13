@@ -12,6 +12,7 @@ import { containerEditingPath, editingLevelInstanceId, groupEditingPath, normali
 import { isNativeFlowLayoutGroup } from '../../shared/flowNativeLayout'
 import { authorFieldFromSpot, interactionInstanceIds, interactionSelectionIdentity, type CourseInteractionSelection } from './interactionSelection'
 import type { ComponentAuthorSpot } from '../../shared/contracts/component-platform/runtime'
+import { projectCourseAdjustment, type CourseAdjustment } from './courseAdjustment'
 
 export interface CapturedCourseTarget {
   readonly documentId: string
@@ -98,6 +99,7 @@ export interface CourseDocumentActivationResult {
 export interface CourseV10ViewState {
   documents: readonly DocumentSnapshot[]
   snapshot: DocumentSnapshot | null
+  recentAdjustment?: CourseAdjustment
   project: CourseProjectV10 | null
   editingProject: CourseProjectV10 | null
   activeStateId: string | null
@@ -204,7 +206,7 @@ export class CourseV10DocumentBridge {
       rootInstanceId: selected.rootInstanceId, editingContainerId: selected.editingContainerId, activeGroupId: selected.activeGroupId, editingPlane: selected.editingPlane,
       presentationStates: selected.presentationStates, activeStateId: selected.presentationStates[selected.surfaceId ?? ''] ?? null }
     this.state = { ...this.state, views: this.state.views.map(view => view.documentId === documentId ? { ...view, ...update } : view),
-      ...(this.state.activeDocumentId === documentId ? { ...update, interactionSelection: selected.target, editingPath: selected.path,
+      ...(this.state.activeDocumentId === documentId ? { ...update, recentAdjustment: undefined, interactionSelection: selected.target, editingPath: selected.path,
         editingProject: this.editingProjection(this.state.project, selected.presentationStates) } : {}) }
     for (const listener of this.listeners) listener()
   }
@@ -246,6 +248,7 @@ export class CourseV10DocumentBridge {
         const view = projection.read()
         return view.committed ? [{ ...view.committed, dirty: view.committed.dirty || !projection.canRelease() }] : []
       }), snapshot: active?.committed ?? null,
+      recentAdjustment: projectCourseAdjustment(this.state, active),
       views: [...this.projections.values()].flatMap(projection => {
         const previous = views.get(projection.documentId)
         if (changedDocumentId && projection.documentId !== changedDocumentId && previous) return [previous]
@@ -345,13 +348,13 @@ export class CourseV10DocumentBridge {
       instanceIds, rootInstanceId, editingContainerId, activeGroupId, editingPlane }
     return () => capturedCourseViewIsCurrent(this.state, scope)
   }
-  private async activateAtNavigation(documentId: string, navigation: number, activateIf?: () => boolean): Promise<boolean> {
+  private async activateAtNavigation(documentId: string, navigation: number, activateIf?: () => boolean, initialSnapshot?: DocumentSnapshot): Promise<boolean> {
     let projection = this.projections.get(documentId)
     if (!projection) {
       let pending = this.attaching.get(documentId)
       if (!pending) {
         const api = this.host()
-        pending = DocumentProjection.attach(api, documentId, new CourseV10Driver()).then(async value => {
+        pending = DocumentProjection.attach(api, documentId, new CourseV10Driver(), initialSnapshot).then(async value => {
           if (api !== this.api) { value.dispose(); throw new Error('文档视图已关闭') }
           if (value.read().committed?.model.kind !== 'course-v10') { value.dispose(); throw new Error('此视图只支持 Project V10') }
           this.projections.set(documentId, value)
@@ -388,9 +391,17 @@ export class CourseV10DocumentBridge {
   }
   async open(path: string, activateIf?: () => boolean): Promise<CourseDocumentActivationResult> {
     const host = this.host(), navigation = ++this.navigation, scopeIsCurrent = this.captureViewScope()
-    const snapshot = await host.open(path)
-    const activated = host === this.api && await this.activateAtNavigation(snapshot.documentId, navigation, () => scopeIsCurrent() && activateIf?.() !== false)
-    return { documentId: snapshot.documentId, activated }
+    // The open receipt already carries the full model and media. Reuse it
+    // only if the event stream did not advance this session before attachment.
+    const changedWhileOpening = new Set<string>()
+    const stopOpening = host.subscribe(event => changedWhileOpening.add(event.type === 'changed' ? event.snapshot.documentId
+      : event.type === 'state' || event.type === 'updated' ? event.head.documentId : event.documentId))
+    try {
+      const snapshot = await host.open(path)
+      const activated = host === this.api && await this.activateAtNavigation(snapshot.documentId, navigation,
+        () => scopeIsCurrent() && activateIf?.() !== false, changedWhileOpening.has(snapshot.documentId) ? undefined : snapshot)
+      return { documentId: snapshot.documentId, activated }
+    } finally { stopOpening() }
   }
   async edit(edits: ComponentEdit[], historyGroup?: string, documentId?: string) {
     return this.editCaptured(this.capture(edits, this.captureOwnedTarget(documentId)), historyGroup)
@@ -528,16 +539,20 @@ export class CourseV10DocumentBridge {
     for (const [id, projection] of this.projections) if (!documentIds || documentIds.includes(id)) snapshots.push(await projection.drain())
     return snapshots
   }
+  async synchronize(documentId: string): Promise<void> {
+    await this.projection(documentId).synchronize()
+  }
   async flushInput(documentIds?: readonly string[]): Promise<void> {
     for (const [id, projection] of this.projections) if (!documentIds || documentIds.includes(id)) await projection.flushInput()
   }
   async save(saveAs = false, directory?: SaveDirectoryContext, documentId?: string): Promise<boolean> {
     const projection = this.projection(documentId)
-    await projection.drain()
+    // The host captures the authoritative revision in its save queue. Flush
+    // pending input without requesting another copy of every embedded asset.
+    await projection.flushInput()
     const saved = await this.host().saveWithDialog(projection.documentId, saveAs, directory)
     if (!saved) return false
-    await projection.reattach()
-    this.publish({}, projection.documentId)
+    projection.acceptSaveResult(saved)
     return true
   }
   async close(documentId: string): Promise<boolean> {

@@ -1,4 +1,4 @@
-import { NodeSelection, type EditorState } from 'prosemirror-state'
+import { NodeSelection, TextSelection, type EditorState } from 'prosemirror-state'
 import type { ResolvedPos } from 'prosemirror-model'
 import { fromEditorDocument } from './documentAdapter'
 import { changeDocumentTable, type DocumentTableCell, type DocumentTableCommand, type DocumentTableSelection } from './documentTableCommands'
@@ -11,6 +11,7 @@ export interface DocumentTableEditorTarget {
   tablePosition: number
   anchor: { kind: 'cell'; cell: DocumentTableCell } | { kind: 'header'; columnId: string } | null
   head: { kind: 'cell'; cell: DocumentTableCell } | { kind: 'header'; columnId: string } | null
+  cellText?: TextSelection
 }
 
 function tableAt(position: ResolvedPos): { tableId: string; tablePosition: number } | null {
@@ -60,7 +61,9 @@ export function resolveDocumentTableEditorTarget(state: EditorState): DocumentTa
     ? { tableId: state.doc.nodeAt(selection.from)!.attrs.id as string, tablePosition: selection.from } : null)
   const headTable = tableAt(headPos) ?? (selection.from === selection.to ? anchorTable : null)
   if (!anchorTable || !headTable || anchorTable.tablePosition !== headTable.tablePosition) return null
-  return { ...anchorTable, anchor: slotAt(anchorPos), head: slotAt(headPos) }
+  const target: DocumentTableEditorTarget = { ...anchorTable, anchor: slotAt(anchorPos), head: slotAt(headPos) }
+  if (target.anchor && selection instanceof TextSelection && anchorPos.sameParent(headPos)) target.cellText = selection
+  return target
 }
 
 /** Produce one canonical document for the host's existing single transaction and History entry. */
@@ -85,19 +88,15 @@ export function changeDocumentTableFromEditorState(
         return next
       }
       if (!target.anchor || !target.head) throw new Error('请选择表格单元格')
-      if (target.anchor.kind === 'header') {
-        const columnId = target.anchor.columnId
+      if (target.anchor.kind === 'header' || target.head.kind === 'header') {
+        const columnId = target.anchor.kind === 'header' ? target.anchor.columnId : target.anchor.cell.columnId
         if (!table.columns.some(column => column.id === columnId)) throw new Error('表格选区已失效')
         if (command === 'insert-column-left') return changeFlowTableStructure(table, { kind: 'insert-column', beforeId: columnId }, createId)
         if (command === 'insert-column-right') return changeFlowTableStructure(table, { kind: 'insert-column', afterId: columnId }, createId)
         if (command === 'delete-column') return changeFlowTableStructure(table, { kind: 'delete-column', id: columnId }, createId)
         throw new Error('请选择表格数据行')
       }
-      const cell = (point: NonNullable<DocumentTableEditorTarget['anchor']>): DocumentTableCell => {
-        if (point.kind === 'cell') return point.cell
-        throw new Error('请选择表格数据行')
-      }
-      const selection: DocumentTableSelection = { anchor: cell(target.anchor), head: cell(target.head) }
+      const selection: DocumentTableSelection = { anchor: target.anchor.cell, head: target.head.cell }
       return changeDocumentTable(table, selection, command, createId)
     }
     const children = documentBlockChildren(block)

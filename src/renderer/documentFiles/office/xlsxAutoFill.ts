@@ -35,7 +35,8 @@ function seriesValue(coefficient: bigint, exponent: number): number {
 /** Number formats are evidence about the raw seed, never values parsed from display text. */
 function numericFormat(cell: XlsxAutoFillCell): boolean {
   const id = cell.numberFormatId, code = cell.numberFormat?.trim()
-  if (id === 0 || code === 'General' && id === undefined) return true
+  // Resetting the format in the ribbon writes General as a custom numFmt.
+  if (id === 0 || code === 'General' && (id === undefined || id >= 164)) return true
   if (id !== undefined && ((id >= 1 && id <= 11) || (id >= 37 && id <= 44) || id === 48)) return true
   // Date/time, text, fractional and unknown built-in formats do not infer a series.
   if (id === undefined || id < 164 || !code) return false

@@ -56,8 +56,8 @@ export function Workspace({
     if (instance?.name == null && id === view.rootInstanceId && view.project?.title != null) return view.project.title
     return componentInstanceDisplayName(instance, instance ? view.project?.definitions[instance.definitionId] : undefined)
   })
-  const scopeControls = view.activeDocumentId && (view.editingContainerId || canEnterSelected) ? <nav aria-label="容器编辑位置"
-    style={{ display: 'flex', gap: 8, alignItems: 'center', padding: '6px 10px', flex: '0 0 auto' }}>
+  const scopeLabel = (editingPlane ? editingPlane === 'underlay' ? '共享底层 / ' : '共享浮层 / ' : '') + editingLabels.join(' / ')
+  const scopeControls = view.activeDocumentId && (view.editingContainerId || canEnterSelected) ? <nav aria-label="容器编辑位置" className="canvas-container-path">
     {view.editingContainerId && <button type="button" data-testid="container-edit-return" onClick={() => {
       const documentId = view.activeDocumentId!
       void useEditorStore.getState().navigateCourseView(() => {
@@ -67,7 +67,7 @@ export function Workspace({
         if (returnShared) bridge.selectInstances(documentId, [view.editingContainerId!])
       })
     }}>返回上层</button>}
-    <span>{editingPlane ? editingPlane === 'underlay' ? '共享底层 / ' : '共享浮层 / ' : ''}{editingLabels.join(' / ')}</span>
+    <span title={scopeLabel}>{scopeLabel}</span>
     {canEnterSelected && selected && selected.id !== view.surfaceId && <button type="button" data-testid="container-edit-enter" onClick={() => {
       const documentId = view.activeDocumentId!, containerId = selected.id
       void useEditorStore.getState().navigateCourseView(() => {
@@ -75,7 +75,7 @@ export function Workspace({
       })
     }}>进入容器编辑</button>}
   </nav> : null
-  const retainedView = retained.length ? <details style={{ padding: '4px 10px', fontSize: 12 }}>
+  const retainedView = retained.length ? <details className="canvas-retained-text">
     <summary>保留的文字原稿（{retained.length}）</summary>
     <p>这些输入尚未应用，当前内容可以继续编辑。可复制原文后在对应位置接续。</p>
     {retained.map((record, index) => {
@@ -353,7 +353,7 @@ function ProgramWorkspace({ rootInstanceId, onSelectImageAsset }: { rootInstance
         await runtime.resetPlayback(playing)
       }} report={message => state().setError(message)}>
       <button type="button" onClick={() => runtime.selectInstances([rootInstanceId])}>选择程序</button>
-      {canvasMode === 'edit' && <span role="status">单击选中，拖动对象；双击编辑，Esc 完成编辑</span>}
+      {canvasMode === 'edit' && <span role="status" className="program-edit-hint">单击选中，拖动对象，双击编辑，按 Esc 完成编辑</span>}
     </CourseNavigationControls>
     <div ref={viewport} data-program-viewport="" style={{ position: 'relative', flex: 1, minWidth: 0, minHeight: 0, overflow: 'hidden' }}>
       {runtime.project.global.underlay.map(id => runtime.renderInstance(id, shownProject, 'free'))}
@@ -366,7 +366,7 @@ function ProgramWorkspace({ rootInstanceId, onSelectImageAsset }: { rootInstance
       {canvasMode === 'edit' && nativeText.editor}
       {canvasMode === 'edit' && (authorTarget ? <SlideLayerSelectionOverlay targets={[authorTarget]} scale={1} surfaceToPointer={IDENTITY_MATRIX}
         movable={fieldTransformable} resizable={fieldTransformable} rotatable={fieldTransformable} />
-        : authorBounds ? <div data-program-field-selection="" aria-hidden="true" style={{ position: 'fixed', ...authorBounds, border: '1px solid #2563eb', pointerEvents: 'none' }} />
+        : authorBounds ? <div data-program-field-selection="" aria-hidden="true" style={{ position: 'fixed', ...authorBounds, border: '1px solid var(--accent)', pointerEvents: 'none' }} />
           : selectedTargets.length > 0 ? <SlideLayerSelectionOverlay targets={selectedTargets} scale={1} surfaceToPointer={IDENTITY_MATRIX}
             movable={movable} resizable={movable} rotatable={movable} /> : null)}
     </div>

@@ -59,8 +59,8 @@ export function prepareCourseInsertion(target: CapturedCourseTarget, options: Co
 }
 
 export function captureCourseInsertionTarget(kernel: EditorStoreKernel): CapturedCourseTarget {
-  const target = kernel.captureTarget()
-  return target
+  // Borrow the immutable projection. Command capture still detaches the edits and their read set.
+  return kernel.captureOwnedTarget?.() ?? kernel.captureTarget()
 }
 export async function commitCourseInsertion(kernel: EditorStoreKernel, target: CapturedCourseTarget, definition: ComponentDefinition,
   instances: ComponentInstance[], options: CourseInsertionOptions = {}, additional: ComponentEdit[] = [],
@@ -110,7 +110,8 @@ function assetEdits(target: CapturedCourseTarget, items: readonly ImportedAssetB
     const bytes = Object.hasOwn(target.project.assets, item.meta.id) ? target.resources.assets[item.meta.id] : additions.get(item.meta.id)?.bytes
     if (existing) {
       if (!bytes || !equalComponentValue(metadata(existing, bytes, existing), metadata(item.meta, item.bytes, existing))
-        || bytes.byteLength !== item.bytes.byteLength || !bytes.every((value, index) => value === item.bytes[index])) {
+        || bytes.byteLength !== item.bytes.byteLength
+        || (bytes !== item.bytes && !bytes.every((value, index) => value === item.bytes[index]))) {
         throw new Error('素材身份已存在，元数据或字节不同；请使用新的素材身份')
       }
       continue
@@ -223,18 +224,18 @@ export function readCourseAudioSettings(view: Pick<CourseV10ViewState, 'project'
   return courseAudioSettings(view.project)
 }
 export async function updateCourseAudioSettings(kernel: EditorStoreKernel, patch: ProjectAudioSettingsPatch): Promise<void> {
-  const target = kernel.captureTarget()
+  const target = captureCourseInsertionTarget(kernel)
   await kernel.editCaptured(kernel.capture(courseAudioSettingsEdits(target.project, patch), target))
 }
 export async function updateCourseSound(kernel: EditorStoreKernel, soundId: string, patch: Partial<Omit<SoundDefinition, 'id'>> | null): Promise<void> {
-  const target = kernel.captureTarget()
+  const target = captureCourseInsertionTarget(kernel)
   await kernel.editCaptured(kernel.capture(courseSoundEdits(target.project, soundId, patch), target))
 }
 export async function importCourseSounds(kernel: EditorStoreKernel, target: CapturedCourseTarget, items: ImportedAssetBatchItem[]): Promise<void> {
   await kernel.editCaptured(kernel.capture([...assetEdits(target, items), ...courseSoundImportEdits(target.project, items.map(item => item.meta))], target))
 }
 export async function removeCourseAsset(kernel: EditorStoreKernel, assetId: string): Promise<void> {
-  const target = kernel.captureTarget()
+  const target = captureCourseInsertionTarget(kernel)
   await kernel.editCaptured(kernel.capture([{ type: 'asset.remove', assetId }], target))
 }
 export async function ensureCourseTeacherController(kernel: EditorStoreKernel, target = captureCourseInsertionTarget(kernel), origin?: 'slide-authoring', options:Parameters<typeof prepareCourseTeacherControllerEdits>[4]={}): Promise<CourseInsertionResult> {

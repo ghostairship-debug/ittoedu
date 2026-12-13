@@ -6,6 +6,8 @@ import { modelToolWireName } from '../providers/OpenAIChatProvider'
 export interface ObservationModelInput {
   toolCallId: string
   toolName?: string
+  /** Zero-based index of the real post-action frame within its original view.check receipt. */
+  checkStep?: number
   target: string
   observation: ObservationResult
   bytes: Uint8Array
@@ -20,18 +22,27 @@ export function observationModelMessage(input: ObservationModelInput): ModelChat
     throw new Error('观察图像资源与回执不符')
   const identity = observation.identity
   return { role: 'user', content: [
-    { type: 'text', text: `工具 ${input.toolName ?? 'view.observe'} 的真实画面。toolCallId=${input.toolCallId}; target=${input.target}; documentId=${identity.documentId}; epoch=${identity.epoch}; revision=${identity.revision}; locationId=${identity.locationId}; viewGeneration=${identity.viewGeneration ?? ''}; generation=${observation.generation ?? ''}; resourceId=${observation.image.resourceId}; source=${observation.source}。这是捕获时的画面；操作只使用最新观察回执的元素句柄。` },
+    { type: 'text', text: `工具 ${input.toolName ?? 'view.observe'} 的真实画面。toolCallId=${input.toolCallId}; ${input.checkStep === undefined ? '' : `check.steps[${input.checkStep}]; `}target=${input.target}; documentId=${identity.documentId}; epoch=${identity.epoch}; revision=${identity.revision}; locationId=${identity.locationId}; viewGeneration=${identity.viewGeneration ?? ''}; generation=${observation.generation ?? ''}; resourceId=${observation.image.resourceId}; source=${observation.source}。这是捕获时的画面；操作只使用最新观察回执的元素句柄。` },
     { type: 'image_url', image_url: { url: `data:image/png;base64,${Buffer.from(bytes).toString('base64')}`, detail: input.detail ?? 'auto' } },
   ] }
 }
 
-export function appendObservationModelMessages(messages: ModelChatMessage[], observations: readonly ObservationModelInput[]): void {
-  if (!observations.length) return
+export function appendObservationModelMessages(messages: ModelChatMessage[], observations: readonly ObservationModelInput[], skipUnreadable = false): number {
+  let delivered = 0
   const content = observations.flatMap(observation => {
-    const message = observationModelMessage(observation)
-    return message.role === 'user' && Array.isArray(message.content) ? message.content : []
+    try {
+      const message = observationModelMessage(observation)
+      if (message.role === 'user' && Array.isArray(message.content)) {
+        delivered++
+        return message.content
+      }
+    } catch (error) {
+      if (!skipUnreadable) throw error
+    }
+    return []
   })
-  messages.push({ role: 'user', content })
+  if (delivered) messages.push({ role: 'user', content })
+  return delivered
 }
 
 const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value)

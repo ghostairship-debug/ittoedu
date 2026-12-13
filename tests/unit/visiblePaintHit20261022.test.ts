@@ -34,6 +34,33 @@ it('reads foreground paint rather than pointer-event eligibility and reveals the
   expect(result).toEqual({ hidden: false, front: 'cover', restored: true, shown: 'Visible later' })
 })
 
+it('keeps visible decoration selectable but exposes the page through clear pixels of a passive canvas', async () => {
+  await html(`<canvas class="box" aria-hidden="true" width="480" height="240" style="pointer-events:none"></canvas>`)
+  const result = await page.evaluate(() => {
+    const canvas = document.querySelector('canvas')!, ctx = canvas.getContext('2d')!
+    const hit = (x: number) => (window as any).HitLab.componentPaintStack(document.documentElement, x, 60).includes(canvas)
+    ctx.fillStyle = 'rgba(0,0,100,.08)'
+    ctx.fillRect(240, 0, 240, 240)
+    const clear = hit(80), painted = hit(200)
+    const author = (window as any).HitLab.createDomAuthoring(document.documentElement, { records: () => ({}) })
+    const batched = [80, 200].map(x => author.paintedElementAt(x, 60) === canvas)
+    author.dispose()
+    ctx.clearRect(0, 0, 480, 240)
+    const erased = hit(200)
+    canvas.style.background = 'white'
+    const background = hit(80)
+    canvas.style.background = 'transparent'
+    canvas.style.pointerEvents = 'auto'
+    const interactive = hit(80)
+    canvas.style.pointerEvents = 'none'
+    canvas.style.borderLeft = '120px solid transparent'
+    ctx.fillRect(0, 0, 50, 240)
+    const bordered = hit(150)
+    return { clear, painted, erased, background, interactive, batched, bordered }
+  })
+  expect(result).toEqual({ clear: false, painted: true, erased: false, background: true, interactive: true, batched: [false, true], bordered: true })
+})
+
 it('honours empty-content pseudo covers, transparent text and open shadow foregrounds', async () => {
   await html(`<style>#cover::before{content:"";position:absolute;inset:0;background:#fff;pointer-events:none!important}</style>
     <p class="box" style="margin:0;font:30px sans-serif">Behind</p><div id="cover" class="box"></div><span id="ghost" style="position:absolute;left:320px;top:20px;color:transparent">Invisible</span><div id="shadow" style="position:absolute;left:20px;top:200px"></div>`)

@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<title>玻璃光导封面插画</title>
+<style>
+  html, body { margin: 0; background: #0b1115; }
+  canvas { display: block; width: 850px; height: 620px; }
+</style>
+<canvas width="1700" height="1240" aria-label="一束琥珀色光在透明玻璃光导内反射"></canvas>
+<script type="module">
+  const context = document.querySelector('canvas').getContext('2d');
+  context.scale(2, 2);
+
+  function linear(x1, y1, x2, y2, stops) {
+    const gradient = context.createLinearGradient(x1, y1, x2, y2);
+    for (const [offset, color] of stops) gradient.addColorStop(offset, color);
+    return gradient;
+  }
+
+  function radial(x, y, radius, stops) {
+    const gradient = context.createRadialGradient(x, y, 0, x, y, radius);
+    for (const [offset, color] of stops) gradient.addColorStop(offset, color);
+    return gradient;
+  }
+
+  function trace(points) {
+    context.beginPath();
+    for (const [index, point] of points.entries()) {
+      if (index === 0) context.moveTo(...point);
+      else context.lineTo(...point);
+    }
+  }
+
+  function plane(points, fill, rim) {
+    trace(points);
+    context.closePath();
+    context.fillStyle = fill;
+    context.fill();
+    if (rim) {
+      context.lineWidth = 0.9;
+      context.strokeStyle = rim;
+      context.stroke();
+    }
+  }
+
+  function line(points, color, width = 1) {
+    trace(points);
+    context.strokeStyle = color;
+    context.lineWidth = width;
+    context.stroke();
+  }
+
+  const base = '#0b1115';
+  context.fillStyle = base;
+  context.fillRect(0, 0, 850, 620);
+  context.fillStyle = radial(459, 300, 364, [[0, '#193239'], [.56, '#102027'], [1, base]]);
+  context.fillRect(0, 0, 850, 620);
+
+  context.save();
+  context.beginPath();
+  context.ellipse(446, 463, 333, 43, 0, 0, Math.PI * 2);
+  context.filter = 'blur(16px)';
+  context.fillStyle = '#02080a';
+  context.fill();
+  context.restore();
+  const top = [[103, 209], [145, 166], [758, 166], [716, 209]];
+  const left = [[103, 209], [145, 166], [145, 400], [103, 443]];
+  const face = [[103, 209], [716, 209], [716, 443], [103, 443]];
+  const side = [[716, 209], [758, 166], [758, 400], [716, 443]];
+  plane([[103, 443], [716, 443], [758, 400], [145, 400]], '#174844', '#387069');
+  plane(left, linear(100, 229, 146, 388, [[0, '#315656'], [1, '#143639']]), '#6eaf9f');
+  plane(side, linear(702, 201, 762, 443, [[0, '#4b7772'], [.34, '#2b4e4d'], [.82, '#123133'], [1, '#2e6863']]), '#74a199');
+  plane(face, linear(0, 209, 0, 443, [[0, '#285552'], [.06, '#23534f'], [.33, '#173733'], [.77, '#113034'], [.97, '#276361'], [1, '#3f7b72']]), '#72afaa');
+  plane(top, linear(400, 166, 400, 209, [[0, '#375958'], [.07, '#284a47'], [.55, '#223d40'], [.95, '#6b9a91'], [1, '#60948d']]), '#719d92');
+  line([[110, 217], [706, 217], [747, 176]], '#66a79c80');
+  line([[113, 429], [704, 429], [748, 388]], '#64b7a471');
+  line([[146, 173], [744, 173]], '#afcbc681');
+  line([[105, 438], [714, 438]], '#7ce3c667', 2);
+  line([[759, 170], [759, 399]], '#abe5c34f', 2);
+
+  context.save();
+  trace(face);
+  context.closePath();
+  context.clip();
+  for (const [offset, width, tint] of [[178, 7, '#d8fff222'], [205, 28, '#bce7e71c'], [224, 12, '#8fd3cb26'], [656, 15, '#93dccc3a']]) {
+    plane([[offset, 206], [offset + width, 206], [offset + width + 161, 445], [offset + 161, 445]], tint);
+  }
+  const path = [[117, 309], [218, 212], [453, 437], [688, 212], [715, 238]];
+  context.lineJoin = 'round';
+  context.lineCap = 'round';
+  context.shadowColor = '#ff9a43';
+  context.shadowBlur = 30;
+  line(path, '#ffaf647f', 4.5);
+  context.shadowBlur = 0;
+  line(path, '#ffb25f', 2.2);
+  line(path, '#fff1bb', 1);
+  for (const [x, y] of path.slice(0, -1)) {
+    context.fillStyle = radial(x, y, 25, [[0, '#fff5bfe0'], [.16, '#ffa8607c'], [.5, '#ff9b4f27'], [1, '#ff9b4f00']]);
+    context.fillRect(x - 25, y - 25, 50, 50);
+  }
+  context.restore();
+  plane([[80, 309], [107, 309], [107, 333], [80, 333]], linear(0, 309, 0, 333, [[0, '#849397'], [.13, '#34464a'], [.8, '#17282d'], [1, '#5b6b6b']]), '#889992');
+  context.fillStyle = '#ffc879';
+  context.fillRect(102, 315, 5, 13);
+  context.fillStyle = radial(105, 319, 28, [[0, '#ffbd84'], [.23, '#ff953e70'], [1, '#ff9b4f00']]);
+  context.fillRect(77, 291, 56, 56);
+
+  const grain = context.getImageData(0, 0, 1700, 1240);
+  let random = 919;
+  for (let i = 0; i < grain.data.length; i += 4) {
+    random = (Math.imul(random, 1664525) + 1013904223) >>> 0;
+    const offset = (random >>> 29) - 3.5;
+    grain.data[i] += offset;
+    grain.data[i + 1] += offset;
+    grain.data[i + 2] += offset;
+  }
+  context.putImageData(grain, 0, 0);
+</script>

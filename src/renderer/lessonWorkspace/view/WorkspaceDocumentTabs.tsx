@@ -1,27 +1,43 @@
 import { useLayoutEffect, useRef, useState } from 'react'
-import { FileCode2, FileText, Images, Layers, Plus, Presentation, Search, Table2, X } from 'lucide-react'
+import { ChevronDown, FileCode2, FileText, Images, Layers, MessageSquare, Presentation, Table2, X } from 'lucide-react'
 import { useDismissableDetails } from '../../ui/useDismissableDetails'
 import type { LessonWorkspaceViewProps } from './lessonWorkspaceViewTypes'
 import type { WorkbenchLayoutController } from './useWorkbenchLayoutPrefs'
 import type { LessonFileTab } from '../controller/useDocumentTabsController'
 import { useContextMenu } from '../../editing/commands/CommandMenu'
 import { documentTabCommands } from './documentTabCommands'
-import { OfficeCreateButtons } from './OfficeCreateMenu'
+import { useWorkbenchSurface } from './WorkbenchSurface'
+import { sections } from '../../workbench/studio/studioSections'
+import './workspaceDocumentTabs.css'
+
 export function WorkspaceDocumentTabs({ props, layout, hidden = false }: { props: LessonWorkspaceViewProps; layout: WorkbenchLayoutController; hidden?: boolean }) {
  const { state, actions, tabs } = props;
- const newTabMenu = useRef<HTMLDetailsElement>(null)
- useDismissableDetails(newTabMenu)
+ const surface = useWorkbenchSurface()
+ const showingDocument = !surface || surface.mode === 'document'
  const tabList = useRef<HTMLDivElement>(null);
  useLayoutEffect(() => {
-  const list = tabList.current, active = list?.querySelector<HTMLElement>('[aria-selected="true"]');
-  if (!list || !active || hidden) return;
-  const item = active.closest('.lesson-workbench-tab') ?? active;
-  const bounds = item.getBoundingClientRect(), viewport = list.getBoundingClientRect();
-  if (bounds.left < viewport.left) list.scrollLeft += bounds.left - viewport.left;
-  else if (bounds.right > viewport.right) list.scrollLeft += bounds.right - viewport.right;
- }, [tabs.activeTab, tabs.tabs, hidden]);
- const [newTabMenuOpen, setNewTabMenuOpen] = useState(false);
- const [newDocName, setNewDocName] = useState('');
+  const list = tabList.current
+  if (!list || hidden) return
+  const active = list.querySelector<HTMLElement>('[role=tab][aria-selected=true]')
+  const item = active?.closest('.lesson-workbench-tab') ?? active
+  const fit = () => {
+    list.dataset.overflow = String(list.scrollWidth > list.clientWidth)
+    if (!item) return
+    const bounds = item.getBoundingClientRect(), viewport = list.getBoundingClientRect()
+    if (bounds.left < viewport.left) list.scrollLeft += bounds.left - viewport.left
+    else if (bounds.right > viewport.right) list.scrollLeft += bounds.right - viewport.right
+  }
+  fit()
+  if (typeof ResizeObserver === 'undefined') return
+  let frame = 0
+  const observer = new ResizeObserver(() => {
+    cancelAnimationFrame(frame)
+    frame = requestAnimationFrame(fit)
+  })
+  observer.observe(list)
+  if (item) observer.observe(item)
+  return () => { observer.disconnect(); cancelAnimationFrame(frame) }
+ }, [tabs.activeTab, tabs.tabs, hidden, surface?.mode, surface?.section, surface?.studioTabs, surface?.studioTitle])
  const [renaming, setRenaming] = useState<LessonFileTab | null>(null), [renameName, setRenameName] = useState('');
  const renameTab = async () => {
    if (!renaming?.documentId) throw new Error('这个标签没有可重命名的文档')
@@ -33,15 +49,22 @@ export function WorkspaceDocumentTabs({ props, layout, hidden = false }: { props
    tabs.updateDirty(renaming.path, saved.dirty); setRenaming(null); actions.refreshTree()
  }
  const tabLabels = distinguishTabNames(tabs.tabs);
- const revealContent = () => { layout.setContentClosed(false); actions.setMobilePane('workbench') }
- const createMarkdown = async () => {
-   await tabs.createMarkdown(newDocName.trim() || undefined)
-   revealContent(); setNewDocName(''); setNewTabMenuOpen(false)
+ const revealContent = () => {
+   if (surface) surface.showDocument()
+   else { layout.setContentClosed(false); actions.setMobilePane('workbench') }
  }
  const tabMenu = useContextMenu();
  // Closing stops at the first tab that asks the teacher to keep a draft.
  const closeTabs = (targets: readonly LessonFileTab[]) => {
-   void actions.run(async () => { for (const target of targets) if (!(await tabs.closeTab(target))) return });
+   void actions.run(async () => {
+     for (const target of targets) {
+       if (await tabs.closeTab(target)) continue
+       // Office prompts are inside the document, even if its tab was already
+       // active behind chat or Studio. A second close must reveal it again.
+       if (!target.officeWindowSuspended && (target.kind === 'word' || target.kind === 'spreadsheet' || target.kind === 'presentation')) revealContent()
+       return
+     }
+   })
  };
  const openTabMenu = (at: { x: number; y: number }, tab: LessonFileTab, index: number) => {
    const all = [...tabs.tabs];
@@ -88,14 +111,18 @@ export function WorkspaceDocumentTabs({ props, layout, hidden = false }: { props
 
  return (
       <div className="workspace-document-tabs" hidden={hidden}>
-      {!state.lesson && !tabs.tabs.length && <span className="workspace-home-label"><Layers size={15} aria-hidden="true" />工作台</span>}
+      {surface && <button type="button" className="workspace-home-link" aria-label="返回果铃对话" title="返回果铃对话"
+        aria-pressed={surface.mode === 'home'} onClick={surface.showChat}>
+        <MessageSquare size={16} aria-hidden="true" />
+      </button>}
+      {!surface && !state.lesson && !tabs.tabs.length && <span className="workspace-home-label"><Layers size={15} aria-hidden="true" />工作台</span>}
       <div ref={tabList} role="tablist" aria-label="打开的文件">
         {state.lesson && (
           <button
             type="button"
             role="tab"
-            aria-selected={tabs.activeTab === "materials"}
-            onClick={() => tabs.setActiveTab("materials")}
+            aria-selected={showingDocument && tabs.activeTab === "materials"}
+            onClick={() => { tabs.setActiveTab("materials"); revealContent() }}
           >
             材料
           </button>
@@ -105,82 +132,34 @@ export function WorkspaceDocumentTabs({ props, layout, hidden = false }: { props
             key={tab.id}
             tab={tab}
             label={tabLabels[index]!}
-            active={tabs.activeTab === tab.id}
+            active={showingDocument && tabs.activeTab === tab.id}
             onSelect={() => { tabs.setActiveTab(tab.id); revealContent() }}
             onMenu={at => openTabMenu(at, tab, index)}
-            onClose={() => {
-              void actions.run(async () => {
-                await tabs.closeTab(tab);
-              });
-            }}
+            onClose={() => closeTabs([tab])}
           />
         ))}
-      </div>
-        {tabs.tabs.length > 1 && <TabSearch
-          files={tabs.tabs} labels={tabLabels} active={tabs.activeTab}
-          select={id => { tabs.setActiveTab(id); revealContent() }} />}
-        <details ref={newTabMenu}
-          className="lesson-new-tab lesson-workspace-more"
-          open={newTabMenuOpen}
-          onToggle={(event) =>
-            setNewTabMenuOpen(
-              (event.currentTarget as HTMLDetailsElement).open,
-            )
-          }
-        >
-          <summary aria-label="新建标签页" title="新建文档或 果铃工程">
-            <Plus size={17} aria-hidden="true" />
-          </summary>
-          {newTabMenuOpen && (
-            <div
-              className="lesson-popover-backdrop"
-              aria-hidden="true"
-              onClick={() => setNewTabMenuOpen(false)}
-            />
-          )}
-          <div className="lesson-new-tab-popover">
-            <p className="lesson-eyebrow">新建</p>
-            <label>
-              文档名
-              <input
-                value={newDocName}
-                onChange={(event) => setNewDocName(event.target.value)}
-                placeholder="未命名文档"
-              />
-            </label>
-            <button
-              type="button"
-              disabled={state.busy}
-              onClick={() => {
-                void actions.run(createMarkdown);
-              }}
-            >
-              新建 MD 文档
+        {surface?.studioTabs.map(id => {
+          const [, label, Icon] = sections.find(([key]) => key === id)!
+          const selected = surface.mode === 'studio' && surface.section === id
+          const title = id === 'design' && surface.studioTitle ? surface.studioTitle : label
+          return <div key={id} className="lesson-workbench-tab" data-selected={selected}>
+            <button type="button" role="tab" aria-selected={selected} aria-label={label} title={title} onClick={() => surface.openStudio(id)}>
+              <Icon size={15} aria-hidden="true" className="workspace-tab-icon" />
+              <span>{title}</span>
             </button>
-            <button type="button" disabled={state.busy} onClick={() => void actions.run(async () => {
-              await tabs.createText(newDocName.trim() || undefined); revealContent(); setNewDocName(''); setNewTabMenuOpen(false)
-            })}>新建 TXT 文档</button>
-            <button
-              type="button"
-              disabled={state.busy}
-              onClick={() => {
-                setNewTabMenuOpen(false);
-                void actions.run(async () => { await actions.newCourse(); revealContent() });
-              }}
-            >
-              新建 果铃工程
+            {selected && id === 'design' && <div ref={surface.mountStudioMenu} className="workspace-studio-menu-host" />}
+            <button type="button" className="lesson-icon-button" aria-label={'关闭 ' + label + ' 标签页'}
+              title={'关闭 ' + label} onClick={() => surface.closeStudio(id)}>
+              <X size={14} aria-hidden="true" />
             </button>
-            <OfficeCreateButtons busy={state.busy} onCreate={format => {
-              setNewTabMenuOpen(false)
-              void actions.run(async () => {
-                if (await actions.createOffice(format, newDocName.trim() || undefined)) {
-                  revealContent()
-                  setNewDocName('')
-                }
-              })
-            }} />
           </div>
-        </details>
+        })}
+      </div>
+        {tabs.tabs.length + Number(Boolean(state.lesson)) + (surface?.studioTabs.length ?? 0) > 1 && <TabSearch
+          files={tabs.tabs} labels={tabLabels} active={showingDocument ? tabs.activeTab : null}
+          materials={Boolean(state.lesson)}
+          select={id => { tabs.setActiveTab(id); revealContent() }} />}
+
         {tabMenu.element}
         {renaming && <div className="lesson-modal-backdrop" role="presentation"><form className="lesson-modal" role="dialog" aria-modal="true" aria-label="重命名文档" onSubmit={event => { event.preventDefault(); void actions.run(renameTab) }}>
           <h3>重命名</h3><label>名称<input aria-label="文档名称" autoFocus value={renameName} onChange={event => setRenameName(event.target.value)} onFocus={event => { const suffix = event.target.value.lastIndexOf('.'); event.target.setSelectionRange(0, suffix > 0 ? suffix : event.target.value.length) }} /></label>
@@ -232,7 +211,7 @@ function TabButton({
 }
 
 /** Give colliding basenames the shortest directory suffix that identifies each tab. */
-function distinguishTabNames(tabs: readonly LessonFileTab[]): string[] {
+export function distinguishTabNames(tabs: readonly LessonFileTab[]): string[] {
   const labels = tabs.map(tab => tab.name)
   const groups = new Map<string, number[]>()
   tabs.forEach((tab, index) => {
@@ -260,7 +239,7 @@ function distinguishTabNames(tabs: readonly LessonFileTab[]): string[] {
 }
 
 
-function TabIcon({ tab }: { tab: LessonFileTab }) {
+export function TabIcon({ tab }: { tab: LessonFileTab }) {
   const Icon = tab.kind === 'presentation' ? Presentation
     : tab.kind === 'spreadsheet' ? Table2
     : tab.kind === 'course' ? Layers
@@ -269,25 +248,33 @@ function TabIcon({ tab }: { tab: LessonFileTab }) {
   return <Icon size={15} aria-hidden="true" className="workspace-tab-icon" data-format={tab.kind} />
 }
 
-function TabSearch({ files, labels, active, select }: {
+function TabSearch({ files, labels, active, select, materials }: {
   files: readonly LessonFileTab[]
   labels: readonly string[]
   active: string | null
+  materials: boolean
   select(id: string): void
 }) {
   const ref = useRef<HTMLDetailsElement>(null)
+  const surface = useWorkbenchSurface()
   const input = useRef<HTMLInputElement>(null)
   const [query, setQuery] = useState('')
   useDismissableDetails(ref)
   const search = query.trim().toLocaleLowerCase()
   const results = files.map((tab, index) => ({ tab, label: labels[index]! }))
     .filter(({ tab, label }) => !search || [label, tab.path].some(part => part.toLocaleLowerCase().includes(search)))
-  const activate = (id: string) => {
+  const showMaterials = materials && '材料'.includes(search)
+  const tools = surface?.studioTabs.flatMap(id => {
+    const [, label, Icon] = sections.find(([key]) => key === id)!
+    const title = id === 'design' && surface.studioTitle ? surface.studioTitle : label
+    return [title, label].some(part => part.toLocaleLowerCase().includes(search)) ? [{ id, title, Icon }] : []
+  }) ?? []
+  const activate = (action: () => void) => {
     if (ref.current) ref.current.open = false
-    select(id)
+    action()
     ref.current?.querySelector('summary')?.focus()
   }
-  return <details ref={ref} className="workspace-tab-search lesson-workspace-more"
+  return <details ref={ref} name="workspace-window-menu" className="workspace-tab-search lesson-workspace-more"
     onToggle={event => {
       if (event.currentTarget.open) input.current?.focus()
       else setQuery('')
@@ -302,20 +289,27 @@ function TabSearch({ files, labels, active, select }: {
       const next = index + (event.key === 'ArrowDown' ? 1 : -1)
       controls[(next + controls.length) % controls.length]?.focus()
     }}>
-    <summary aria-label="查找打开的标签页" title="查找打开的标签页"><Search size={15} aria-hidden="true" /></summary>
+    <summary aria-label="查找打开的标签页" title="查找打开的标签页"><ChevronDown size={16} aria-hidden="true" /></summary>
     <div className="workspace-tab-search__panel">
       <input ref={input} type="search" aria-label="按文件名或路径查找" placeholder="搜索文件名或路径"
         autoComplete="off" value={query} onChange={event => setQuery(event.target.value)}
         onKeyDown={event => {
-          if (event.nativeEvent.isComposing || event.key !== 'Enter' || !results[0]) return
+          if (event.nativeEvent.isComposing || event.key !== 'Enter') return
           event.preventDefault()
-          activate(results[0].tab.id)
+          ref.current?.querySelector('button')?.click()
         }} />
-      {!results.length && <p role="status">没有匹配的标签页</p>}
+      {!showMaterials && !results.length && !tools.length && <p role="status">没有匹配的标签页</p>}
+      {showMaterials && <button type="button" aria-current={active === 'materials' ? 'page' : undefined}
+        onClick={() => activate(() => select('materials'))}><Layers size={15} aria-hidden="true" />材料</button>}
       {results.map(({ tab, label }) => <button key={tab.id} type="button"
         title={tab.path || label} aria-current={active === tab.id ? 'page' : undefined}
-        onClick={() => activate(tab.id)}>
+        onClick={() => activate(() => select(tab.id))}>
         <TabIcon tab={tab} /><span>{label}</span>{tab.dirty && <i aria-label="未保存" />}
+      </button>)}
+      {tools.map(({ id, title, Icon }) => <button key={id} type="button" title={title}
+        aria-current={surface?.mode === 'studio' && surface.section === id ? 'page' : undefined}
+        onClick={() => activate(() => surface?.openStudio(id))}>
+        <Icon size={15} aria-hidden="true" /><span>{title}</span>
       </button>)}
     </div>
   </details>

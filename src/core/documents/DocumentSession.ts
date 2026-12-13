@@ -25,7 +25,7 @@ export interface CreateDocumentSession {
 
 /** Observes actual captured save revisions; never changes the save acknowledgement. */
 export type DocumentSaveProgress =
-  | { status: 'saving'; revision: number; binding: DocumentBinding }
+  | { status: 'saving'; revision: number; binding: DocumentBinding; projectId?: string }
   | { status: 'saved'; savedRevision: number; currentRevision: number; binding: DocumentBinding; warnings: string[] }
   | { status: 'failed'; revision: number; binding: DocumentBinding; error: unknown }
 export type DocumentSaveObserver = (progress: DocumentSaveProgress) => void
@@ -291,6 +291,7 @@ export class DocumentSession {
   }
 
   async drain(): Promise<DocumentSnapshot> { await this.tail; return this.read() }
+  async drainHead(): Promise<DocumentSnapshotHead> { await this.tail; return this.readHead() }
 
   /** Identity-only reads never clone the document or its resources. */
   readIdentity() {
@@ -689,7 +690,8 @@ export class DocumentSession {
         this.saving = true
         this.saveError = null
         this.notifyState()
-        observe({ status: 'saving', revision: snapshot.revision, binding: structuredClone(snapshot.binding) })
+        observe({ status: 'saving', revision: snapshot.revision, binding: structuredClone(snapshot.binding),
+          ...(snapshot.model.kind === 'course-v10' ? { projectId: snapshot.model.project.id } : {}) })
         return snapshot
       })
       let persistenceCalled = false

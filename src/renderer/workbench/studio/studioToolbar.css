@@ -1,0 +1,47 @@
+.studio-toolbar.studio-tool-row {
+  position: relative;
+  flex: none;
+  gap: 8px;
+  overflow: clip;
+  min-width: 0;
+  height: 40px;
+}
+.studio-tool-group { display: flex; align-items: center; gap: 3px; min-width: 0; }
+.studio-tool-row > .studio-tool-group { flex: none; width: max-content; }
+.studio-tool-row > .studio-tool-group[data-empty=true] { position: absolute; visibility: hidden; }
+.studio-tool-row > [data-right=true]:not([data-empty=true]) { margin-left: auto; }
+.studio-tool-row > [data-right=true]:not([data-empty=true]) ~ [data-right=true] { margin-left: 0; }
+.studio-tool-group > :is(button, select, input) { height: 30px; flex: none; }
+.studio-tool-group > button:has(> svg:only-child):not(.studio-run) { min-width: 30px; padding-inline: 6px; }
+.studio-tool-popover {
+  --menu-width: 248px;
+  position: fixed;
+  inset: auto;
+  top: calc(anchor(bottom) + 5px);
+  left: clamp(8px, anchor(left), 100vw - var(--menu-width) - 8px);
+  box-sizing: border-box;
+  margin: 0;
+  padding: 6px;
+  width: min(var(--menu-width), 100vw - 16px);
+  max-height: min(75dvh, 520px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--panel-bg-elevated);
+  box-shadow: var(--shadow-md);
+  color: var(--text-primary);
+  font-size: 13px;
+  line-height: 1.5;
+  font-weight: 400;
+  white-space: normal;
+  -webkit-app-region: no-drag;
+}
+.studio-tool-popover:popover-open { display: flex; flex-direction: column; gap: 4px; }
+.studio-tool-popover > .studio-tool-group { flex: none; flex-wrap: wrap; }
+.studio-tool-popover > .studio-tool-group + .studio-tool-group { border-top: 1px solid var(--border); padding-top: 4px; }
+.studio-tool-popover > .studio-tool-group[data-group=more] { flex-direction: column; align-items: stretch; }
+.studio-tool-popover > .studio-tool-group[data-group=more] > button { justify-content: flex-start; }
+.studio-tool-popover > .studio-tool-group > :is(select, input) { max-width: 100%; }
+.studio-tool-popover :is(button, select, input) { font-size: 13px; }

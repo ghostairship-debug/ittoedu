@@ -8,6 +8,7 @@ import { htmlTargetNode, type HtmlEditingTarget, type HtmlSourceSelection } from
 import { HtmlSourceAnalysis } from './htmlSourceAnalysis'
 import type { DocumentHostAPI } from '../../../shared/workbench/desktop'
 import { HtmlTextDraftRecovery } from './htmlTextDraftRecovery'
+import { FitRow } from '../../ui/FitRow'
 
 export interface HtmlDocumentEditorProps {
   tabId: string
@@ -174,7 +175,7 @@ export const HtmlDocumentEditor = forwardRef<HtmlDocumentEditorHandle, HtmlDocum
   </>
   return <div className="html-document-editor" onCompositionStartCapture={() => { composing.current = true }}
     onCompositionEndCapture={() => { composing.current = false; setViewIssue(null) }}>
-    {(mode === 'source' || !lease) && <div role="toolbar" aria-label="HTML 文档工具" className="html-document-editor__toolbar">{viewControls}</div>}
+    {(mode === 'source' || !lease) && <FitRow role="toolbar" aria-label="HTML 文档工具" outerClassName="document-toolbar-shell" className="document-toolbar html-document-editor__toolbar">{viewControls}</FitRow>}
     {viewIssue && <p role="alert">{viewIssue}</p>}
     {recoveryIssue && <p role="alert">{recoveryIssue}<button type="button" onClick={() => { void recovery.persist().catch(() => {}) }}>重试保全原稿</button></p>}
     {retained.length > 0 && <details open={retained.some(draft => Boolean(draft.issue))} style={{ flex: '0 0 auto', maxHeight: '35%', overflow: 'auto' }}>

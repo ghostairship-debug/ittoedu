@@ -1,15 +1,26 @@
-import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type MouseEvent as ReactMouseEvent } from 'react'
+import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type ClipboardEvent, type MouseEvent as ReactMouseEvent } from 'react'
 import { DataGrid, type Column, type ColumnWidths, type DataGridHandle } from 'react-data-grid'
+import { placeQuickBar, type QuickBarBounds, type QuickBarRect } from '../../editing/quickbar/placeQuickBar'
 import { cellName, columnName, parsedMergedRanges, position, rangeBetween, rangeContains, type CellRange } from './xlsxGridModel'
 import { XLSX_CLIPBOARD_MIME, type XlsxClipboardSnapshot } from './xlsxClipboardModel'
 import { parseXlsxSelectionRange } from '../../../shared/workbench/xlsxSelection'
 import { addXlsxGridSelection, extendXlsxGridSelection, singleXlsxGridSelection, xlsxGridSelectionLabel, type XlsxGridSelection, type XlsxSelectionChange } from './xlsxGridSelection'
 import type { XlsxCellValidationFeedback } from '../../../shared/workbench/xlsxRules'
+import type { Worksheet } from '../../../shared/workbench/xlsxProductivity'
 import 'react-data-grid/lib/styles.css'
 import './xlsxCellGrid.css'
 
-export interface XlsxCellPresentation { display: string; editor: string; formula: boolean; validation?: XlsxCellValidationFeedback; style?: { bold?: boolean; italic?: boolean; color?: string; background?: string; horizontal?: 'left' | 'center' | 'right'; fontFamily?: string; fontSize?: number; underline?: boolean; border?: Partial<Record<'left' | 'right' | 'top' | 'bottom', { style: string; color?: string }>> } }
-export interface XlsxCellGridHandle { jump(cell: string): void; selectRange(range: string): void; editCell(): void; viewport(): HTMLElement | null; selectionRect(): DOMRect | null }
+export interface XlsxCellPresentation { display: string; editor: string; formula: boolean; validation?: XlsxCellValidationFeedback; style?: Worksheet['cells'][number]['style'] }
+type CellField = HTMLInputElement | HTMLTextAreaElement
+const isCellField = (target: EventTarget | null): target is CellField => target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement
+export interface XlsxCellGridHandle {
+  jump(cell: string): void
+  selectRange(range: string): void
+  editCell(): void
+  viewport(): HTMLElement | null
+  selectionRect(): DOMRect | null
+  barAboveOffset(anchor: QuickBarRect, bounds: QuickBarBounds, size: { width: number; height: number }, readText: (cell: string) => string): number | undefined
+}
 interface Props {
   sheetName: string; rowCount: number; columnCount: number; busy: boolean; selectedCell: string; gestureVersion: string
   mergedRanges?: string[]
@@ -35,6 +46,8 @@ interface GridGesture {
   kind: 'select' | 'fill'; before: XlsxGridSelection; source: CellRange; anchor: string; end: string
   version: string; target: CellRange; direction?: 'down' | 'right'; additive?: boolean
 }
+const rowHeadingWidth = 56, columnHeadingHeight = 30
+const minWidth = 36, maxWidth = 1790
 const rowKey = (row: number) => row
 function borderCss(edge?: { style: string; color?: string }): string | undefined {
   if (!edge) return undefined
@@ -47,44 +60,98 @@ export const XlsxCellGrid = forwardRef<XlsxCellGridHandle, Props>(function XlsxC
   const grid = useRef<DataGridHandle>(null), extensionTarget = useRef<string | null>(null)
   const navigationPending = useRef(false), composing = useRef(false), mounted = useRef(true)
   const gesture = useRef<GridGesture | null>(null)
+  const pan = useRef<{ pointer: number; x: number; y: number } | null>(null)
   const plainPaste = useRef(false)
   useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
   const [selection, setSelection] = useState(() => singleXlsxGridSelection(props.selectedCell)), [rawCell, setRawCell] = useState<string | null>(null)
   const [engaged, setEngaged] = useState(false)
   const [dragPreview, setDragPreview] = useState<CellRange | null>(null)
   const rowHeight = useMemo(() => props.rowHeight ? (row: number) => Math.max(2, props.rowHeight!(row)) : 30, [props.rowHeight])
-  const rows = useMemo(() => { const hidden = new Set(props.hiddenRows); return Array.from({ length: props.rowCount }, (_, index) => index + 1).filter(row => !hidden.has(row)) }, [props.rowCount, props.hiddenRows])
+  // Fresh workbook inspections include a new empty array even on unfiltered sheets.
+  const hiddenRows = props.hiddenRows?.length ? props.hiddenRows : undefined
+  const { rows, rowIndex } = useMemo(() => {
+    const rows: number[] = [], hidden = hiddenRows && new Set(hiddenRows)
+    const indexes = hidden && new Map<number, number>()
+    for (let row = 1; row <= props.rowCount; row++) {
+      if (hidden?.has(row)) continue
+      indexes?.set(row, rows.length)
+      rows.push(row)
+    }
+    const rowIndex = (row: number) => indexes ? indexes.get(row) : row >= 1 && row <= rows.length ? row - 1 : undefined
+    return { rows, rowIndex }
+  }, [props.rowCount, hiddenRows])
   const visibleColumns = useMemo(() => Array.from({ length: props.columnCount }, (_, index) => index + 1).filter(column => !props.hiddenColumns?.some(range => column >= range.min && column <= range.max)), [props.columnCount, props.hiddenColumns])
-  const rowIndexes = useMemo(() => new Map(rows.map((row, index) => [row, index])), [rows])
   const columnIndexes = useMemo(() => new Map(visibleColumns.map((column, index) => [column, index + 1])), [visibleColumns])
   const merges = useMemo(() => parsedMergedRanges(props.mergedRanges), [props.mergedRanges])
+  const mergeStarts = useMemo(() => new Set(merges.map(merge => merge.first.column)), [merges])
   const cutRange = useMemo(() => parsedMergedRanges(props.cutRange ? [props.cutRange] : [])[0], [props.cutRange])
   const ranges = useMemo(() => selection.areas.map(parseXlsxSelectionRange), [selection.areas])
   const range = ranges[selection.active], nonContiguous = ranges.length > 1, multiple = nonContiguous || selection.anchor !== selection.end
   const paintedRanges = dragPreview ? gesture.current?.additive ? [...ranges, dragPreview] : [dragPreview] : ranges
   const merged = (cell: string) => { const target = position(cell)!; return merges.find(value => rangeContains(value, target)) }
-  const input = (cell: string) => grid.current?.element?.querySelector<HTMLInputElement>(`[data-cell="${cell}"]`)
+  const input = (cell: string) => grid.current?.element?.querySelector<CellField>(`[data-cell="${cell}"]`)
   const selectionLabel = xlsxGridSelectionLabel(selection.areas)
   const selectionCallback = useRef(props.onSelection); selectionCallback.current = props.onSelection
   useEffect(() => { selectionCallback.current(engaged && !rawCell && !dragPreview ? [...selection.areas] : null) }, [engaged, selection.areas, rawCell, dragPreview])
   useEffect(() => () => selectionCallback.current(null), [])
   function select(cell: string, extend = false, focus = true) {
     const target = position(cell)!
-    target.row = rows[rowIndexes.get(target.row) ?? Math.max(0, rows.findIndex(row => row > target.row))] ?? rows[0] ?? 1
+    target.row = rows[rowIndex(target.row) ?? Math.max(0, rows.findIndex(row => row > target.row))] ?? rows[0] ?? 1
     target.column = visibleColumns[(columnIndexes.get(target.column) ?? (visibleColumns.findIndex(column => column > target.column) + 1)) - 1] ?? visibleColumns[0] ?? 1
     cell = cellName(target)
     const changed: XlsxSelectionChange = extend ? extendXlsxGridSelection(selection, cell) : { selection: singleXlsxGridSelection(cell) }
     if (changed.message) props.onNotice(changed.message)
     if (changed.selection === selection) return
-    extensionTarget.current = cell
-    setRawCell(null)
-    setSelection(changed.selection)
-    props.onFocus(cell)
-    grid.current?.setActivePosition({ idx: columnIndexes.get(target.column) ?? 1, rowIdx: rowIndexes.get(target.row) ?? 0 }, { shouldFocus: focus })
+    restoreSelection(changed.selection, focus)
   }
-  useImperativeHandle(ref, () => ({ jump: cell => { cancelGesture(undefined, false); select(cell) }, selectRange: value => { cancelGesture(undefined, false); const area = parseXlsxSelectionRange(value); restoreSelection(singleXlsxGridSelection(cellName(area.first), cellName(area.last))); setEngaged(true) }, editCell: () => editRaw(selection.end), viewport: () => grid.current?.element ?? null,
-    selectionRect: () => input(selection.end)?.getBoundingClientRect() ?? null }))
-  useLayoutEffect(() => { const target = position(props.selectedCell)!; grid.current?.setActivePosition({ idx: columnIndexes.get(target.column) ?? 1, rowIdx: rowIndexes.get(target.row) ?? 0 }, { shouldFocus: false }) }, [rowIndexes, columnIndexes])
+  function selectionRect() {
+    const rect = input(selection.end)?.getBoundingClientRect(), viewport = grid.current?.element
+    if (!rect || !viewport) return null
+    const bounds = viewport.getBoundingClientRect()
+    // Virtualized inputs can remain mounted underneath the sticky headings.
+    if (rect.right <= bounds.left + rowHeadingWidth || rect.bottom <= bounds.top + columnHeadingHeight) return null
+    return rect
+  }
+  function barAboveOffset(anchor: QuickBarRect, bounds: QuickBarBounds, size: { width: number; height: number }, readText: (cell: string) => string) {
+    if (multiple || !size.width) return
+    const index = rowIndex(range.first.row), column = columnIndexes.get(range.first.column)
+    if (!index || !column) return
+    const above = placeQuickBar(anchor, bounds, size)
+    if (above.placement !== 'above') return
+    const offset = bounds.bottom - bounds.top
+    const below = placeQuickBar(anchor, bounds, size, 8, offset)
+    if (below.placement !== 'below') return
+
+    // Right-edge clamping can move the bar left of its anchor. Walk only the
+    // visible columns its actual width touches, using the same limits as RDG.
+    const left = Math.max(above.left, bounds.left + rowHeadingWidth), right = Math.min(above.left + size.width, bounds.right)
+    const width = (i: number) => Math.max(minWidth, Math.min(maxWidth, widths.get(columnName(visibleColumns[i]))!.width))
+    let i = column - 1, x = anchor.left
+    while (i > 0 && x > left) x -= width(--i)
+    const covered: number[] = []
+    for (; i < visibleColumns.length && x < right; i++) {
+      x += width(i)
+      if (x > left) covered.push(visibleColumns[i])
+    }
+    const height = (row: number) => typeof rowHeight === 'number' ? rowHeight : rowHeight(row)
+    const occupied = (direction: -1 | 1, top: number) => {
+      const bottom = top + size.height
+      const visibleTop = Math.max(top, bounds.top + columnHeadingHeight)
+      let edge = direction < 0 ? anchor.top : anchor.top + height(rows[index])
+      for (let j = index + direction; j >= 0 && j < rows.length; j += direction) {
+        if (direction < 0 ? edge <= visibleTop : edge >= bottom) break
+        const row = rows[j], next = edge + direction * height(row)
+        if (Math.min(edge, next) < bottom && Math.max(edge, next) > visibleTop
+          && covered.some(column => readText(cellName({ row, column })))) return true
+        edge = next
+      }
+      return false
+    }
+    if (occupied(-1, above.top) && !occupied(1, below.top)) return offset
+  }
+  useImperativeHandle(ref, () => ({ jump: cell => { cancelGesture(undefined, false); select(cell) }, selectRange: value => { cancelGesture(undefined, false); const area = parseXlsxSelectionRange(value); restoreSelection(singleXlsxGridSelection(cellName(area.first), cellName(area.last))); setEngaged(true) }, editCell: () => editRaw(selection.end), viewport: () => grid.current?.element ?? null, barAboveOffset,
+    selectionRect }))
+  useLayoutEffect(() => { const target = position(props.selectedCell)!; grid.current?.setActivePosition({ idx: columnIndexes.get(target.column) ?? 1, rowIdx: rowIndex(target.row) ?? 0 }, { shouldFocus: false }) }, [rowIndex, columnIndexes])
   function editRaw(cell: string) {
     cancelGesture(undefined, false)
     if (nonContiguous) { select(cell); props.onNotice('已恢复单区并进入当前单元格编辑。') }
@@ -110,10 +177,13 @@ export const XlsxCellGrid = forwardRef<XlsxCellGridHandle, Props>(function XlsxC
       }
     }
   }
-  function restoreSelection(value: XlsxGridSelection) {
+  function restoreSelection(value: XlsxGridSelection, focus = true) {
     const point = position(value.end)!
     extensionTarget.current = value.end; setRawCell(null); setSelection(value); props.onFocus(value.end)
-    grid.current?.setActivePosition({ idx: columnIndexes.get(point.column) ?? 1, rowIdx: rowIndexes.get(point.row) ?? 0 }, { shouldFocus: true })
+    grid.current?.setActivePosition({ idx: columnIndexes.get(point.column) ?? 1, rowIdx: rowIndex(point.row) ?? 0 }, { shouldFocus: focus })
+    // RDG only scrolls when the requested cell is already active. Our mousedown cancels native focus.
+    const field = focus && input(value.end)
+    if (field && field.tabIndex === 0 && field !== document.activeElement) field.focus({ preventScroll: true })
   }
   function cancelGesture(message?: string, restore = true) {
     const current = gesture.current
@@ -126,8 +196,8 @@ export const XlsxCellGrid = forwardRef<XlsxCellGridHandle, Props>(function XlsxC
     const viewport = grid.current?.element
     if (!viewport) return null
     const bounds = viewport.getBoundingClientRect()
-    if (event.clientX < bounds.left + 56 || event.clientX >= bounds.left + viewport.clientWidth || event.clientY < bounds.top + 30 || event.clientY >= bounds.top + viewport.clientHeight) return null
-    const target = document.elementFromPoint(event.clientX, event.clientY), field = target?.closest('.office-xlsx-cell')?.querySelector<HTMLInputElement>('[data-cell]')
+    if (event.clientX < bounds.left + rowHeadingWidth || event.clientX >= bounds.left + viewport.clientWidth || event.clientY < bounds.top + columnHeadingHeight || event.clientY >= bounds.top + viewport.clientHeight) return null
+    const target = document.elementFromPoint(event.clientX, event.clientY), field = target?.closest('.office-xlsx-cell')?.querySelector<CellField>('[data-cell]')
     return field && viewport.contains(field) ? field.dataset.cell ?? null : null
   }
   function fullyVisible(value: CellRange): boolean {
@@ -136,7 +206,7 @@ export const XlsxCellGrid = forwardRef<XlsxCellGridHandle, Props>(function XlsxC
     const bounds = viewport.getBoundingClientRect()
     return [value.first, value.last].every(point => {
       const field = input(cellName(point)), rect = field?.getBoundingClientRect()
-      return !!rect && rect.left >= bounds.left + 55 && rect.right <= bounds.left + viewport.clientWidth + 1 && rect.top >= bounds.top + 29 && rect.bottom <= bounds.top + viewport.clientHeight + 1
+      return !!rect && rect.left >= bounds.left + rowHeadingWidth - 1 && rect.right <= bounds.left + viewport.clientWidth + 1 && rect.top >= bounds.top + columnHeadingHeight - 1 && rect.bottom <= bounds.top + viewport.clientHeight + 1
     })
   }
   function startFill(event: ReactMouseEvent<HTMLButtonElement>) {
@@ -213,7 +283,7 @@ export const XlsxCellGrid = forwardRef<XlsxCellGridHandle, Props>(function XlsxC
   useEffect(() => { if (gesture.current && (props.busy || gesture.current.version !== props.gestureVersion)) cancelGesture('输入或工作簿已变化，请重新拖动；未修改单元格。') }, [props.busy, props.gestureVersion])
   function copy(event: ClipboardEvent<HTMLDivElement>, mode: 'copy' | 'cut') {
     if (nonContiguous) { event.preventDefault(); props.onNotice('多区域选择暂不支持复制或剪切，请先选择一个连续区域。'); return }
-    const field = event.target instanceof HTMLInputElement ? event.target : null
+    const field = isCellField(event.target) ? event.target : null
     // Preserve ordinary substring copying while editing a single cell.
     if (!multiple && field && field.selectionStart !== field.selectionEnd) { props.onCancelCut(); return }
     event.preventDefault()
@@ -222,24 +292,29 @@ export const XlsxCellGrid = forwardRef<XlsxCellGridHandle, Props>(function XlsxC
     if (captured) { event.clipboardData.setData('text/plain', captured.text); event.clipboardData.setData(XLSX_CLIPBOARD_MIME, captured.data) }
   }
   const widths: ColumnWidths = new Map(visibleColumns.map(column => [columnName(column), { type: 'resized' as const, width: props.columnWidth(column) }]))
-  const columns: Column<number>[] = [{ key: 'row', name: '', width: 56, frozen: true, cellClass: 'office-xlsx-row-number', headerCellClass: 'office-xlsx-row-number', renderCell: ({ row }) => row }, ...visibleColumns.map((number): Column<number> => {
+  const columns: Column<number>[] = [{ key: 'row', name: '', width: rowHeadingWidth, frozen: true,
+    cellClass: row => paintedRanges.some(area => area.first.row <= row && row <= area.last.row) ? 'office-xlsx-row-number is-in-range' : 'office-xlsx-row-number',
+    headerCellClass: 'office-xlsx-row-number', renderCell: ({ row }) => row }, ...visibleColumns.map((number): Column<number> => {
     const key = columnName(number)
     return {
-      key, name: key, width: props.columnWidth(number), minWidth: 36, maxWidth: 1790, resizable: !props.busy && !nonContiguous,
+      key, name: key, width: props.columnWidth(number), minWidth, maxWidth, resizable: !props.busy && !nonContiguous,
+      headerCellClass: paintedRanges.some(area => area.first.column <= number && number <= area.last.column) ? 'is-in-range' : undefined,
       cellClass: row => 'office-xlsx-cell' + (paintedRanges.some(area => rangeContains(area, { row, column: number })) ? ' office-xlsx-cell--selected' : '') + (dragPreview && rangeContains(dragPreview, { row, column: number }) ? ' office-xlsx-cell--preview' : '') + (cutRange && rangeContains(cutRange, { row, column: number }) ? ' office-xlsx-cell--cut' : ''),
-      colSpan: args => { if (args.type !== 'ROW') return; const merge = merges.find(value => value.first.column === number && args.row >= value.first.row && args.row <= value.last.row); return merge ? visibleColumns.filter(column => column >= number && column <= merge.last.column).length : undefined },
+      colSpan: !mergeStarts.has(number) ? undefined : args => { if (args.type !== 'ROW') return; const merge = merges.find(value => value.first.column === number && args.row >= value.first.row && args.row <= value.last.row); return merge ? visibleColumns.filter(column => column >= number && column <= merge.last.column).length : undefined },
       renderCell: ({ row, tabIndex }) => {
         const cell = key + row, value = props.cell(cell), merge = merged(cell), subordinate = !!merge && cellName(merge.first) !== cell
-        return <><input data-cell={cell} aria-label={`${props.sheetName}!${cell}`} className="office-xlsx-cell-input" tabIndex={tabIndex}
+        const Field = value.style?.wrapText ? 'textarea' : 'input'
+        return <><Field data-cell={cell} aria-label={`${props.sheetName}!${cell}`} className="office-xlsx-cell-input" tabIndex={tabIndex}
           disabled={props.busy} readOnly={subordinate || nonContiguous} aria-invalid={value.validation?.state === 'invalid' || undefined} data-validation-state={value.validation?.state}
           title={nonContiguous ? '多区域可批量设置格式；单击恢复单区后编辑内容。' : subordinate ? `合并单元格，请编辑 ${cellName(merge!.first)}` : [value.formula ? value.editor : '', value.validation?.message ?? ''].filter(Boolean).join(' · ') || undefined}
           placeholder={subordinate ? `合并：${cellName(merge!.first)}` : undefined}
           value={rawCell === cell ? value.editor : value.display}
           style={{ fontWeight: value.style?.bold ? 700 : undefined, fontStyle: value.style?.italic ? 'italic' : undefined, fontFamily: value.style?.fontFamily, fontSize: value.style?.fontSize ? `${value.style.fontSize}pt` : undefined,
+            ...(value.style?.wrapText ? { resize: 'none', whiteSpace: 'pre-wrap', lineBreak: 'anywhere', lineHeight: 1.35 } as const : {}),
             textDecoration: value.style?.underline ? 'underline' : undefined, color: value.style?.color, backgroundColor: value.style?.background, textAlign: value.style?.horizontal,
             borderLeft: borderCss(value.style?.border?.left), borderRight: borderCss(value.style?.border?.right), borderTop: borderCss(value.style?.border?.top), borderBottom: borderCss(value.style?.border?.bottom) }}
-          onFocus={() => { grid.current?.setActivePosition({ idx: columnIndexes.get(number) ?? 1, rowIdx: rowIndexes.get(row) ?? 0 }, { shouldFocus: false }); props.onFocus(cell) }}
-          onChange={event => { if (!subordinate && !nonContiguous) { cancelGesture(undefined, false); setRawCell(cell); props.onDraft(cell, event.target.value) } }}
+          onFocus={() => { grid.current?.setActivePosition({ idx: columnIndexes.get(number) ?? 1, rowIdx: rowIndex(row) ?? 0 }, { shouldFocus: false }); props.onFocus(cell) }}
+          onChange={(event: ChangeEvent<CellField>) => { if (!subordinate && !nonContiguous) { cancelGesture(undefined, false); setRawCell(cell); props.onDraft(cell, event.target.value) } }}
           onCompositionStart={() => { if (nonContiguous) { props.onNotice('请先单击恢复单区，再输入内容。'); return } cancelGesture(undefined, false); composing.current = true; setRawCell(cell); props.onComposition(true) }} onCompositionEnd={() => { composing.current = false; props.onComposition(false) }} />
           {engaged && !rawCell && !props.busy && !dragPreview && !subordinate && !nonContiguous && cell === cellName(range.last) && <button type="button" className="office-xlsx-fill-handle" aria-label="拖拽填充内容与公式" title="向下或向右拖动；至少两个数值种子可延伸等差序列，公式按相对引用填充，保留目标格式" tabIndex={-1} onMouseDown={startFill} onClick={event => { event.preventDefault(); event.stopPropagation() }} />}
         </>
@@ -250,9 +325,36 @@ export const XlsxCellGrid = forwardRef<XlsxCellGridHandle, Props>(function XlsxC
     const text = event.clipboardData.getData('text/plain'), internal = plainPaste.current ? '' : event.clipboardData.getData(XLSX_CLIPBOARD_MIME); plainPaste.current = false
     if (nonContiguous) { event.preventDefault(); props.onNotice('多区域选择暂不支持粘贴，请先选择一个连续区域。'); return }
     if (props.busy || gesture.current || navigationPending.current) { event.preventDefault(); return }
-    if (internal || multiple || rawCell !== selection.end || /[\t\r\n]/.test(text) || !(event.target instanceof HTMLInputElement)) { event.preventDefault(); props.onPaste(text, cellName(range.first), internal) }
-  }}>
-    <DataGrid ref={grid} className="office-xlsx-grid" aria-label={props.sheetName || '工作表'} columns={columns} rows={rows} rowKeyGetter={rowKey} rowHeight={rowHeight} headerRowHeight={30}
+    if (!internal && !text && !event.clipboardData.types.includes('text/plain')) {
+      event.preventDefault()
+      props.onNotice('剪贴板中没有可粘贴的文本或单元格，原内容已保留。')
+      return
+    }
+    if (internal || multiple || rawCell !== selection.end || /[\t\r\n]/.test(text) || !isCellField(event.target)) { event.preventDefault(); props.onPaste(text, cellName(range.first), internal) }
+  }}
+      onPointerDownCapture={event => {
+        const viewport = grid.current?.element
+        if (event.button !== 1 || gesture.current || !viewport?.contains(event.target as Node)) return
+        // Capture on the viewport, since virtual cells can disappear during the drag.
+        event.preventDefault(); event.stopPropagation()
+        viewport.setPointerCapture(event.pointerId)
+        viewport.dataset.panning = 'true'
+        pan.current = { pointer: event.pointerId, x: viewport.scrollLeft + event.clientX, y: viewport.scrollTop + event.clientY }
+      }}
+      onPointerMove={event => {
+        const origin = pan.current
+        if (origin?.pointer !== event.pointerId) return
+        if (!(event.buttons & 4)) { grid.current?.element?.releasePointerCapture(event.pointerId); return }
+        grid.current?.element?.scrollTo(origin.x - event.clientX, origin.y - event.clientY)
+      }}
+      onLostPointerCapture={event => {
+        if (pan.current?.pointer !== event.pointerId) return
+        pan.current = null
+        if (grid.current?.element) delete grid.current.element.dataset.panning
+      }}
+      onAuxClick={event => { if (event.button === 1) event.preventDefault() }}
+  >
+    <DataGrid ref={grid} className="office-xlsx-grid" aria-label={props.sheetName || '工作表'} columns={columns} rows={rows} rowKeyGetter={rowKey} rowHeight={rowHeight} headerRowHeight={columnHeadingHeight}
       columnWidths={widths} onColumnWidthsChange={() => { /* Width changes are already staged by onColumnResize. */ }}
       onColumnResize={(column, width) => { const cell = position(column.key + '1'); if (cell && !props.busy && !nonContiguous) props.onColumnWidth(cell.column, width) }}
       onCellMouseDown={({ column, row }, event) => {
@@ -294,9 +396,9 @@ export const XlsxCellGrid = forwardRef<XlsxCellGridHandle, Props>(function XlsxC
         if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'v') plainPaste.current = event.shiftKey
         if (!args.column || args.column.key === 'row') return
         if (composing.current || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) { event.preventGridDefault(); return }
-        const cell = args.column.key + args.row, point = position(cell)!, field = event.target instanceof HTMLInputElement
+        const cell = args.column.key + args.row, point = position(cell)!, field = isCellField(event.target)
         const arrow = { ArrowLeft: [0, -1], ArrowRight: [0, 1], ArrowUp: [-1, 0], ArrowDown: [1, 0] }[event.key]
-        const nextVisible = (rowOffset: number, columnOffset: number) => cellName({ row: rows[Math.max(0, Math.min(rows.length - 1, (rowIndexes.get(point.row) ?? 0) + rowOffset))] ?? point.row,
+        const nextVisible = (rowOffset: number, columnOffset: number) => cellName({ row: rows[Math.max(0, Math.min(rows.length - 1, (rowIndex(point.row) ?? 0) + rowOffset))] ?? point.row,
           column: visibleColumns[Math.max(0, Math.min(visibleColumns.length - 1, (columnIndexes.get(point.column) ?? 1) - 1 + columnOffset))] ?? point.column })
         if ((event.key === 'Enter' || event.key === 'Tab' || arrow) && (props.busy || navigationPending.current)) { event.preventDefault(); event.preventGridDefault(); return }
         if (field && rawCell === cell && event.shiftKey && arrow) { event.preventGridDefault(); return }
@@ -314,6 +416,6 @@ export const XlsxCellGrid = forwardRef<XlsxCellGridHandle, Props>(function XlsxC
           requestAnimationFrame(() => { const target = input(cell); target?.focus(); if (target) target.setSelectionRange(target.value.length, target.value.length) })
         }
       }} />
-    <div className="office-xlsx-selection-status" aria-live="polite" title={selection.areas.join('；')}>{dragPreview ? `${cellName(dragPreview.first)}:${cellName(dragPreview.last)} · ${gesture.current?.kind === 'fill' ? '填充' : '选择'}预览` : selectionLabel}<span>Shift + 单击扩展 · Ctrl/Command 添加或移除选区 · 普通单击恢复单区 · F2 编辑</span></div>
+    <div className="office-xlsx-selection-status" aria-live="polite" title={selection.areas.join('；')}>{dragPreview ? `${cellName(dragPreview.first)}:${cellName(dragPreview.last)} · ${gesture.current?.kind === 'fill' ? '填充' : '选择'}预览` : selectionLabel}<span>中键拖动平移 · F2 编辑 · Shift + 单击扩展 · Ctrl/⌘ + 单击增减选区</span></div>
   </div>
 })

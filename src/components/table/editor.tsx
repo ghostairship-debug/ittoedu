@@ -40,8 +40,9 @@ export function TableComponentEditor({ instanceId, data, onEdit, onUndo, onRedo 
     const colStart = Math.min(...chosen.map(value => value.columnIndex))
     const colEnd = Math.max(...chosen.map(value => value.columnIndex + value.columnSpan - 1))
     void apply({ kind: 'merge', region: {
-      rowIds: data.rows.slice(rowStart, rowEnd + 1).map(value => value.id),
-      columnIds: data.columns.slice(colStart, colEnd + 1).map(value => value.id),
+      // Selection indices include the optional column header above the authored rows.
+      rowIds: layout.rows.slice(rowStart, rowEnd + 1).map(value => value.id),
+      columnIds: layout.columns.slice(colStart, colEnd + 1).map(value => value.id),
     } })
   }
   return <section aria-label="表格专业编辑">

@@ -1,9 +1,11 @@
 import type { HtmlDesignCapture, HtmlAssemblyDiagnostic, MeasuredHtmlChild, MeasuredHtmlElement } from '../../../../core/contentApply/assembly/htmlAssembly'
 import { measuredHtmlKind } from '../../../../core/contentApply/assembly/htmlAssembly'
 import { cssUsesViewport } from '../../../../components/web/measuredFragmentBox'
+import type { measuredSlideTextDiagnostics } from './measuredSlideTextDiagnostics'
 
 /** Host-owned browser function; author scripts are disabled by the measurement document's CSP. */
-export async function captureHtmlDesignViewport(resourceWaitMs: number, viewportCss = cssUsesViewport, classify = measuredHtmlKind): Promise<HtmlDesignCapture> {
+export async function captureHtmlDesignViewport(resourceWaitMs: number, viewportCss = cssUsesViewport, classify = measuredHtmlKind,
+  slideText?: typeof measuredSlideTextDiagnostics): Promise<HtmlDesignCapture> {
   const diagnostics: HtmlAssemblyDiagnostic[] = []
   const styleOf = (style: CSSStyleDeclaration): Record<string, string> => Object.fromEntries(Array.from(style, name => [name, style.getPropertyValue(name)]))
   const inheritedNames=new Set(['color','cursor','direction','visibility','text-align','text-indent','text-transform','white-space','word-break','overflow-wrap','letter-spacing','word-spacing','line-height','list-style-type','list-style-position','quotes','tab-size','writing-mode','text-orientation','text-decoration-color'])
@@ -179,6 +181,17 @@ export async function captureHtmlDesignViewport(resourceWaitMs: number, viewport
       else frame = { width, height, transform: [a, b, c, d, e, f] }
     }
     const pseudoElements: MeasuredHtmlElement['pseudoElements'] = {}
+    let collapsedImage: MeasuredHtmlElement['collapsedImage']
+    if (slideText && element instanceof HTMLImageElement && !frame && !geometryIssue
+      && element.naturalWidth > 0 && element.naturalHeight > 0 && (width > 0 || height > 0)
+      && !element.closest('[hidden],[aria-hidden="true"],[data-guoling-reveal]')
+      && element.checkVisibility({ opacityProperty: true, visibilityProperty: true })) {
+      const axis = width === 0 ? 'width' : height === 0 ? 'height' : undefined
+      const typed = (element as Element & { computedStyleMap?(): { get(name: string): unknown } }).computedStyleMap?.()
+      const dimension = axis && String(typed?.get(axis))
+      if (dimension?.endsWith('%') && parseFloat(dimension) > 0)
+        collapsedImage = { width, height, naturalWidth: element.naturalWidth, naturalHeight: element.naturalHeight }
+    }
     for (const pseudo of ['::before', '::after']) {
       const computed = getComputedStyle(element, pseudo)
       if (!['none', 'normal', ''].includes(computed.content)) pseudoElements[pseudo] = styleOf(computed)
@@ -187,7 +200,7 @@ export async function captureHtmlDesignViewport(resourceWaitMs: number, viewport
       attributes: Object.fromEntries(Array.from(element.attributes, attribute => [attribute.name, attribute.value])), sourceHtml: element.outerHTML,
       sourceStyle:'style' in element ? Object.fromEntries(Array.from((element as HTMLElement).style,name=>[name,(element as HTMLElement).style.getPropertyValue(name)+((element as HTMLElement).style.getPropertyPriority(name)?' !important':'')])) : {}, inheritedStyle:inheritedOf(style),
       style: styleOf(style), parentDisplay: element.parentElement ? (styles.get(element.parentElement) ?? getComputedStyle(element.parentElement)).display : undefined,
-      pseudoElements, frame, geometryIssue,
+      pseudoElements, frame, geometryIssue, ...(collapsedImage ? { collapsedImage } : {}),
       children: Array.from(element.childNodes).flatMap<MeasuredHtmlChild>(child => {
         if (child instanceof Element) return [{ kind: 'element' as const, index: indices.get(child)! }]
         if (child.nodeType === Node.TEXT_NODE) return [{ kind: 'text' as const, text: child.textContent ?? '' }]
@@ -198,7 +211,8 @@ export async function captureHtmlDesignViewport(resourceWaitMs: number, viewport
   const pageStyle = styleOf(getComputedStyle(document.documentElement))
   const bodyStyle = styles.get(body)!
   // CSS propagates the body's background to the document canvas if html has no own background.
-  if (pageStyle['background-image'] === 'none' && ['transparent', 'rgba(0, 0, 0, 0)'].includes(pageStyle['background-color'] ?? 'transparent')) {
+  const htmlBackground = pageStyle['background-image'] !== 'none' || !['transparent', 'rgba(0, 0, 0, 0)'].includes(pageStyle['background-color'] ?? 'transparent')
+  if (!htmlBackground) {
     for (const name of Array.from(bodyStyle).filter(name => name.startsWith('background-'))) pageStyle[name] = bodyStyle.getPropertyValue(name)
   }
   const sourceRules:string[]=[]
@@ -233,6 +247,7 @@ export async function captureHtmlDesignViewport(resourceWaitMs: number, viewport
     }
   }
   for (const sheet of Array.from(document.styleSheets)) {
+    if (sheet.ownerNode instanceof Element && sheet.ownerNode.hasAttribute('data-guoling-measurement-fonts')) continue
     if (sheet.media.mediaText) mediaQueries.add(sheet.media.mediaText)
     const sourceOwned = !(sheet.ownerNode instanceof Element && sheet.ownerNode.hasAttribute('data-guoling-measurement-course-theme'))
     try {
@@ -346,6 +361,29 @@ export async function captureHtmlDesignViewport(resourceWaitMs: number, viewport
       return outside.some(other => { const b = layoutBoxes.get(other)!; return a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top })
     })
   }
+  // The measured group already paints its own generated border. It can stay
+  // behind the detached children if its unpainted interior encloses them all.
+  // A native placeholder counts even when its JSON has no browser paint.
+  const outsideBorder = (node: Element, pseudo: Record<string, string>): boolean => {
+    const style = styles.get(node)!
+    if (!node.querySelector('guoling-native,guoling-chart') || style.position === 'static' || !linearOf(node)?.isIdentity
+      || pseudo.content !== '""' || pseudo.position !== 'absolute' || pseudo['pointer-events'] !== 'none'
+      || pseudo['background-color'] !== 'rgba(0, 0, 0, 0)' || pseudo['outline-style'] !== 'none'
+      || ['background-image', 'border-image-source', 'box-shadow', 'filter', 'backdrop-filter', 'transform',
+        'translate', 'rotate', 'scale', 'animation-name'].some(name => pseudo[name] && pseudo[name] !== 'none')
+      || ['top-left', 'top-right', 'bottom-left', 'bottom-right'].some(corner => pseudo['border-' + corner + '-radius'] !== '0px')) return false
+    const rect = layoutBoxes.get(node)!
+    const px = (name: string) => parseFloat(pseudo[name]!)
+    const left = rect.left + parseFloat(style.borderLeftWidth) + px('left') + px('margin-left') + px('border-left-width')
+    const top = rect.top + parseFloat(style.borderTopWidth) + px('top') + px('margin-top') + px('border-top-width')
+    const inset = (side: string) => pseudo['box-sizing'] === 'border-box' ? -px('border-' + side + '-width') : px('padding-' + side)
+    const right = left + px('width') + inset('left') + inset('right')
+    const bottom = top + px('height') + inset('top') + inset('bottom')
+    return [...node.querySelectorAll('*')].every(child => {
+      const box = layoutBoxes.get(child)!
+      return !box.width || !box.height || box.left >= left && box.top >= top && box.right <= right && box.bottom <= bottom
+    })
+  }
   for (const node of nodes) {
     const style = styles.get(node)!, measured = elements[indices.get(node)!]!
     if (style.display === 'none' || ['hidden', 'collapse'].includes(style.visibility)) continue
@@ -364,7 +402,7 @@ export async function captureHtmlDesignViewport(resourceWaitMs: number, viewport
     }
     if (Object.values(measured.pseudoElements).some(pseudo => /\b(?:counter|counters|attr)\(/.test(pseudo.content ?? ''))) {
       retain([body], 'generated-content-context')
-    } else if (Object.keys(measured.pseudoElements).length && node.children.length) retain([node], 'generated-paint')
+    } else if (node.children.length && Object.values(measured.pseudoElements).some(pseudo => !outsideBorder(node, pseudo))) retain([node], 'generated-paint')
     if (node.children.length && (Number(style.opacity || '1') < 1
       || ['filter', 'clip-path', 'mask-image', '-webkit-mask-image'].some(name => Boolean(style.getPropertyValue(name) && style.getPropertyValue(name) !== 'none')))) retain([node], 'group-compositing')
     if (style.backdropFilter && style.backdropFilter !== 'none' || style.mixBlendMode && style.mixBlendMode !== 'normal') retain([paintContext(node, 'backdrop')], 'shared-compositing')
@@ -433,8 +471,12 @@ export async function captureHtmlDesignViewport(resourceWaitMs: number, viewport
   const checkedAnchors = new Set<HTMLInputElement>()
   const potentialSelector = (selector: string) => selector.replace(state, '').replace(/::[\w-]+(?:\([^)]*\))?/g, '')
   const matches = (selector: string): Element[] => Array.from(document.querySelectorAll(selector))
-  for (const selectorText of selectors) {
+  for (const rule of authorRules) {
+    const selectorText = rule.selectorText
     if (!selectorText.match(state)) continue
+    const properties = Array.from(rule.style)
+    if (properties.every(name => name === 'cursor')) continue
+    const localPaint = properties.every(name => /^(?:cursor|color|background(?:-.+)?|outline(?:-.+)?|border-(?:(?:top|right|bottom|left)-)?color|text-shadow|box-shadow)$/.test(name))
     // The browser resolves ordinary selectors. Nested functional state selectors
     // need their complete input context; no arbitrary CSS dependency parser is introduced.
     if (/:[\w-]+\([^)]*(?::(?:checked|indeterminate|disabled|enabled|required|optional|valid|invalid|user-valid|user-invalid|read-only|read-write|placeholder-shown|focus|hover|active|open)\b|\[open\])/.test(selectorText)) {
@@ -447,7 +489,11 @@ export async function captureHtmlDesignViewport(resourceWaitMs: number, viewport
         const targets = matches(potentialSelector(selector).trim() || '*')
         const anchors = found.flatMap(match => matches(potentialSelector(selector.slice(0, match.index)).trim() || '*'))
         if (selector.includes(':checked')) for (const anchor of anchors) if (anchor instanceof HTMLInputElement && ['radio', 'checkbox'].includes(anchor.type)) checkedAnchors.add(anchor)
-        if (targets.length || anchors.length) retain([...anchors, ...targets], 'state-css')
+        // A self-state paint rule such as .nav:focus-visible gives each button its
+        // own outline. Matching the same rule doesn't link the buttons' DOMs.
+        if (localPaint && found.length === 1 && found[0]!.index! + found[0]![0].length === selector.trimEnd().length) {
+          for (const target of targets) retain([target], 'state-css')
+        } else retain([...anchors, ...targets], 'state-css')
       } catch { retain([body], 'state-css-context') }
     }
   }
@@ -531,25 +577,70 @@ export async function captureHtmlDesignViewport(resourceWaitMs: number, viewport
       retain([closed], [...reasons, 'selector-layout-context'].join(', '))
     }
   }
-  const sourceScopes = [...scopes].filter(([root]) => ![...scopes.keys()].some(parent => parent !== root && parent.contains(root)))
-    .map(([root, reasons]) => {
-      const horizontal = root.scrollWidth - root.clientWidth, vertical = root.scrollHeight - root.clientHeight
-      if (horizontal > 1 || vertical > 1) diagnostics.push({ level: 'warning', code: 'html-source-scope-overflow',
-        message: `关联的 ${root.localName} 初始内容超出已测框：横向 ${Math.max(0, horizontal)}px，纵向 ${Math.max(0, vertical)}px；原内容与溢出样式保留。`, sourcePath: pathOf(root) })
-      return { index: indices.get(root)!, reason: [...reasons].join(', ') }
-    })
-  // A program may render more content after startup. Its temporary child bounds
-  // are not its stage size; an explicitly sized root is an authored region.
   const stageRoots = [...body.children].filter(node => !['script', 'style', 'template', 'link', 'meta'].includes(node.localName)
     && (styles.get(node) ?? getComputedStyle(node)).display !== 'none')
   const stage = stageRoots.length === 1 ? stageRoots[0] : undefined
+  const stageBox = stage?.getBoundingClientRect()
+  // A single retained page still depends on the body painted over its HTML
+  // canvas. Detaching its only child would clear the body and place any
+  // below-the-fold controls outside the slide, with no document to scroll.
+  if (slideText && stage && stageBox && scopes.has(stage) && htmlBackground && bodyStyle.backgroundImage !== 'none'
+    && Math.abs(stageBox.left) < 1 && Math.abs(stageBox.top) < 1 && stageBox.width >= document.documentElement.clientWidth - 1
+    && stageBox.height >= innerHeight - 1 && !stage.querySelector('guoling-native,guoling-chart,iframe,canvas,object,embed')) {
+    const scrolling = stageBox.bottom > innerHeight + 1
+    retain([body], scrolling ? 'scrolling-page-background' : 'document-background')
+    if (scrolling) diagnostics.push({ level: 'warning', code: 'html-source-scope-overflow',
+      message: `页面内容比设计视口高 ${Math.ceil(stageBox.bottom - innerHeight)}px，已保留完整文档与原始背景。请检查首屏外的内容和操作。`, sourcePath: pathOf(stage) })
+  }
+  // Keep a real label/control pair in one DOM. A separate static declaration
+  // can occupy its measured slot if reserving it leaves that DOM in place.
+  const nativeSlot = (root: Element, reasons: Set<string>) => {
+    if (!slideText || root === body || reasons.size !== 1 || !reasons.has('label-control') || !root.querySelector(':scope > textarea')) return
+    const declarations = root.querySelectorAll('guoling-native'), node = declarations[0]
+    if (declarations.length !== 1 || !node || node.parentElement !== root || !linearOf(root)?.isIdentity
+      || root.querySelector('iframe,canvas,object,embed,form,details') || classify(elements, indices.get(root)!, true).kind !== 'web') return
+    const index = indices.get(node)!, style = styles.get(node)!, box = layoutBoxes.get(node)!, parent = layoutBoxes.get(root)!
+    if (!elements[index]!.frame || style.display !== 'block' || style.position !== 'static' || !linearOf(node)?.isIdentity
+      || style.visibility !== 'visible' || style.opacity !== '1' || box.left < parent.left || box.right > parent.right
+      || box.top < parent.top || box.bottom > parent.bottom || scopes.has(node)) return
+    const siblings = [...root.querySelectorAll('*')].filter(other => !node.contains(other))
+    if (siblings.some(other => {
+      const rect = layoutBoxes.get(other)!
+      return rect.width && rect.height && rect.left < box.right && rect.right > box.left && rect.top < box.bottom && rect.bottom > box.top
+    })) return
+    const spacer = document.createElement('div')
+    spacer.setAttribute('aria-hidden', 'true')
+    spacer.style.cssText = `visibility:hidden;pointer-events:none;box-sizing:border-box;height:${box.height}px;margin:${style.margin}`
+    node.replaceWith(spacer)
+    try {
+      if ([root, ...siblings].some(other => {
+        const rect = layoutBoxes.get(other)!, next = other.getBoundingClientRect()
+        return rect.x !== next.x || rect.y !== next.y || rect.width !== next.width || rect.height !== next.height
+      })) return
+      return { index, placeholder: spacer.outerHTML }
+    } finally { spacer.replaceWith(node) }
+  }
+  const sourceScopes = [...scopes].filter(([root]) => ![...scopes.keys()].some(parent => parent !== root && parent.contains(root)))
+    .map(([root, reasons]) => {
+      const horizontal = root.scrollWidth - root.clientWidth, vertical = root.scrollHeight - root.clientHeight
+      if (!slideText && (horizontal > 1 || vertical > 1)) diagnostics.push({ level: 'warning', code: 'html-source-scope-overflow',
+        message: `关联的 ${root.localName} 初始内容超出已测框：横向 ${Math.max(0, horizontal)}px，纵向 ${Math.max(0, vertical)}px；原内容与溢出样式保留。`, sourcePath: pathOf(root) })
+      const slot = nativeSlot(root, reasons)
+      return { index: indices.get(root)!, reason: [...reasons].join(', '), ...(slot ? { nativeSlot: slot } : {}) }
+    })
+  // A program may render more content after startup. Its temporary child bounds
+  // are not its stage size; an explicitly sized root is an authored region.
   const typedStyle = (stage as Element & { computedStyleMap?(): { get(name: string): unknown } } | undefined)?.computedStyleMap?.()
   const fixedLength = (name: string) => {
     const value = typedStyle?.get(name)
     return value !== null && typeof value === 'object' && Reflect.get(value, 'unit') === 'px'
       && typeof Reflect.get(value, 'value') === 'number' && Reflect.get(value, 'value') > 0
   }
-  const stageBox = stage?.getBoundingClientRect()
+  // Only a page-sized source at its slide origin has a known final clipping frame.
+  if (slideText && stage instanceof HTMLElement && stageBox && Math.abs(stageBox.left) < 1 && Math.abs(stageBox.top) < 1
+    && Math.abs(stageBox.width - innerWidth) < 1 && Math.abs(stageBox.height - innerHeight) < 1) {
+    diagnostics.push(...slideText(stage, pathOf))
+  }
   const stageStyle = stage && styles.get(stage)
   const untransformed = (node: Element) => {
     const style = styles.get(node) ?? getComputedStyle(node)

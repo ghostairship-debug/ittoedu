@@ -1,11 +1,9 @@
 import { CourseEditorChromeContext } from '../../documents/CourseEditorChromeContext'
-import { useContentEditorMode } from '../../documents/useContentEditorMode'
 import { useLayoutEffect, useState } from 'react'
 import { officeFocus } from '../../workbench/officeFocus'
 import type { LessonWorkspaceViewProps } from './lessonWorkspaceViewTypes'
 import type { WorkbenchLayoutController } from './useWorkbenchLayoutPrefs'
 import type { LessonWorkspace } from '../../../shared/lessonWorkspace'
-import { WorkspaceDocumentTabs } from './WorkspaceDocumentTabs'
 import { WorkspaceDocumentStatus } from './WorkspaceDocumentStatus'
 import { LessonDocumentEditor } from '../../documentFiles/LessonDocumentEditor'
 import { MediaFileEditor } from '../../documentFiles/media/MediaFileEditor'
@@ -15,9 +13,7 @@ import { DocxFileEditor } from '../../documentFiles/office/DocxFileEditor'
 import { XlsxFileEditor } from '../../documentFiles/office/XlsxFileEditor'
 import { OfficeSelectionHost } from '../../documentFiles/office/OfficeSelectionTools'
 import './officeFileView.css'
-import { usePptxPicker } from './usePptxPicker'
-import { flushSync } from 'react-dom'
-import { WorkspaceStart } from './WorkspaceStart'
+import { useWorkbenchSurface } from './WorkbenchSurface'
 function relativeFile(lesson: LessonWorkspace, filename: string) {
   const root = lesson.identity.normalizedDirectory.replace(/[\\/]$/, "");
   const lower = (value: string) => value.replace(/\\/g, "/").toLowerCase();
@@ -26,12 +22,14 @@ function relativeFile(lesson: LessonWorkspace, filename: string) {
     : null;
 }
 
-export function WorkspaceContentHost({ props, layout, editorFocus, enterEditor, exitEditor }: {
- props: LessonWorkspaceViewProps; layout: WorkbenchLayoutController; editorFocus: boolean; enterEditor(): void; exitEditor(): void;
+export function WorkspaceContentHost({ props, layout }: {
+ props: LessonWorkspaceViewProps; layout: WorkbenchLayoutController;
 }) {
   const { state, actions, tabs } = props;
   const [externalNotice, setExternalNotice] = useState<string | null>(null);
   const [layoutPreview, setLayoutPreview] = useState<string | null>(null);
+  const surface = useWorkbenchSurface()
+  const visible = !surface || surface.mode === 'document'
   const activeFileTab =
     tabs.tabs.find((tab) => tab.id === tabs.activeTab) ?? null;
   useLayoutEffect(() => {
@@ -39,14 +37,10 @@ export function WorkspaceContentHost({ props, layout, editorFocus, enterEditor, 
       const binding = tab.pptxSnapshot?.binding ?? tab.officeSnapshot?.binding ?? tab.mediaSnapshot?.binding
       return { path: tab.path, name: tab.name, format: tab.name.split('.').pop()?.toLowerCase() ?? tab.kind,
         fileVersion: binding?.fileVersion, bindingVersion: binding?.bindingVersion, documentId: tab.documentId }
-    }), activeFileTab?.path ?? null)
-  }, [tabs.tabs, tabs.activeTab])
+    }), visible ? activeFileTab?.path ?? null : null)
+  }, [tabs.tabs, tabs.activeTab, visible])
   const fileSession = tabs.activeDocumentTarget()?.getEditor()?.session;
-  const chrome = useContentEditorMode(activeFileTab?.documentId ?? null, editorFocus, enterEditor, exitEditor);
-  const showDocumentHeader = (activeFileTab?.kind === 'material' || activeFileTab?.kind === 'media') && !editorFocus;
-  const pptx = usePptxPicker(file => {
-    void actions.run(async () => { if (!await actions.newCourseFromPptx(file)) return; layout.setContentClosed(false); actions.setMobilePane('workbench') });
-  });
+  const showDocumentHeader = activeFileTab?.kind === 'material' || activeFileTab?.kind === 'media';
   const openWordLayout = (tabId: string) => void actions.run(async () => {
     const target = tabs.tabs.find(tab => tab.id === tabId)
     if (!target || !await tabs.prepareOfficeFiles([target.path])) return
@@ -74,7 +68,7 @@ export function WorkspaceContentHost({ props, layout, editorFocus, enterEditor, 
 
   return (
     <CourseEditorChromeContext.Provider value={{
-      ...chrome,
+      documentId: activeFileTab?.documentId ?? null,
       workbench: {
         documentStatus: <WorkspaceDocumentStatus api={props.documentPort.documents} documentId={activeFileTab?.documentId} session={fileSession} />,
       },
@@ -83,7 +77,7 @@ export function WorkspaceContentHost({ props, layout, editorFocus, enterEditor, 
       className="lesson-workspace-workbench"
       aria-label="课例工作台"
     >
-      {showDocumentHeader && <div className="workbench-layout-bar">
+      {visible && showDocumentHeader && <div className="workbench-layout-bar">
         <span
           className="workbench-layout-bar__title"
           title={activeFileTab?.path || undefined}
@@ -95,24 +89,16 @@ export function WorkspaceContentHost({ props, layout, editorFocus, enterEditor, 
         {activeFileTab?.path && <button type="button" className="workbench-open-external"
           title={`在系统应用中打开 ${activeFileTab.path}`} onClick={() => { void openActiveExternal() }}>外部打开 ↗</button>}
       </div>}
-      {externalNotice && !editorFocus && (
+      {visible && externalNotice && (
         <p role="alert" className="workbench-external-notice">
           {externalNotice}
         </p>
       )}
-      <WorkspaceDocumentTabs props={props} layout={layout} hidden={editorFocus} />
-      {pptx.element}
-      {!state.lesson && tabs.tabs.length === 0 && <WorkspaceStart host={props} pickPptx={pptx.pick}
-        openStudio={window.desktopAPI?.execution ? section => {
-          flushSync(() => { layout.setChatClosed(false); actions.setMobilePane('chat') })
-          window.dispatchEvent(new CustomEvent('guoling:open-studio', { detail: section }))
-        } : undefined}
-        revealFiles={() => { layout.setExplorerOpen(true); actions.setMobilePane('navigation') }} />}
-
+      <div className="workspace-studio-host" ref={surface?.mountStudio} hidden={surface?.mode !== 'studio'} />
       {state.lesson && (
         <div
           className="lesson-file-tab"
-          hidden={tabs.activeTab !== "materials"}
+          hidden={!visible || tabs.activeTab !== "materials"}
         >
           {props.renderMaterials?.(state.lesson) ?? (
             <section className="lesson-workbench-empty">
@@ -123,13 +109,13 @@ export function WorkspaceContentHost({ props, layout, editorFocus, enterEditor, 
           )}
         </div>
       )}
-      <div className="lesson-course-tab" hidden={!tabs.isCourseActive}>
+      <div className="lesson-course-tab" hidden={!visible || !tabs.isCourseActive}>
         {props.children}
       </div>
       {tabs.tabs.filter(tab => tab.kind !== "course").map((tab) => (
         <div
           key={tab.id}
-          hidden={tabs.activeTab !== tab.id}
+          hidden={!visible || tabs.activeTab !== tab.id}
           className={`lesson-file-tab${tab.kind === "document" && /\.html?$/i.test(tab.path || tab.name) ? " lesson-file-tab--html" : tab.kind === "document" && /\.(md|markdown)$/i.test(tab.path || tab.name) ? " lesson-file-tab--markdown" : ""}`}
         >
           {tab.kind === "document" ? (
@@ -137,7 +123,7 @@ export function WorkspaceContentHost({ props, layout, editorFocus, enterEditor, 
               <LessonDocumentEditor
                 ref={tabs.editorRef(tab.id)}
                 sessionKey={tab.id}
-                active={tabs.activeTab === tab.id}
+                active={visible && tabs.activeTab === tab.id}
                 documentId={tab.documentId}
                 documentRef={{
                   kind: "lesson",
@@ -156,7 +142,7 @@ export function WorkspaceContentHost({ props, layout, editorFocus, enterEditor, 
               <LessonDocumentEditor
                 ref={tabs.editorRef(tab.id)}
                 sessionKey={tab.id}
-                active={tabs.activeTab === tab.id}
+                active={visible && tabs.activeTab === tab.id}
                 documentId={tab.documentId}
                 documentRef={{ kind: "file", path: tab.path || tab.name }}
                 port={props.documentPort}
@@ -198,7 +184,7 @@ export function WorkspaceContentHost({ props, layout, editorFocus, enterEditor, 
               </div>}
               {tab.pptxSnapshot?.editingError && <p className="office-file-view__message" role="alert">{tab.pptxSnapshot.editingError}</p>}
               {tab.kind === 'presentation' && tab.pptxSnapshot ? <PptxFileEditor
-                ref={tabs.officeEditorRef(tab.id)} snapshot={tab.pptxSnapshot} name={tab.name} active={tabs.activeTab === tab.id && !layout.prefs.contentClosed}
+                ref={tabs.officeEditorRef(tab.id)} snapshot={tab.pptxSnapshot} name={tab.name} active={visible && tabs.activeTab === tab.id && !layout.prefs.contentClosed}
                 autoSave={Boolean(tab.officeAutoSave)} onAutoSaveChange={enabled => tabs.setOfficeAutoSave(tab.id, enabled)} onSave={() => tabs.saveOffice(tab.id)} onSaveAs={() => tabs.saveOfficeAs(tab.id)}
                 onCommit={(binding, bytes) => tabs.commitPptx(tab.id, binding, bytes)}
                 onEdit={edits => tabs.editPptx(tab.id, edits)}
@@ -217,14 +203,14 @@ export function WorkspaceContentHost({ props, layout, editorFocus, enterEditor, 
                     { type: 'application/vnd.openxmlformats-officedocument.presentationml.presentation' })
                   if (await actions.newCourseFromPptx(file)) { layout.setContentClosed(false); actions.setMobilePane('workbench') }
                 }} /> : tab.kind === 'word' && layoutPreview !== tab.path && tab.officeSnapshot ? <DocxFileEditor
-                  ref={tabs.officeEditorRef(tab.id)} snapshot={tab.officeSnapshot} name={tab.name} active={tabs.activeTab === tab.id && !layout.prefs.contentClosed}
+                  ref={tabs.officeEditorRef(tab.id)} snapshot={tab.officeSnapshot} name={tab.name} active={visible && tabs.activeTab === tab.id && !layout.prefs.contentClosed}
                   autoSave={Boolean(tab.officeAutoSave)} onAutoSaveChange={enabled => tabs.setOfficeAutoSave(tab.id, enabled)} onSave={() => tabs.saveOffice(tab.id)} onSaveAs={() => tabs.saveOfficeAs(tab.id)}
                   onEdit={(binding, content) => tabs.editOffice(tab.id, binding, content)}
                   onFocusChange={({ cell, ...focus }) => officeFocus.updateLocation(tab.path, { ...focus, ...(cell ? { range: cell } : {}) })}
                   onUndo={async () => { await tabs.moveOfficeHistory(tab.id, 'undo') }} onRedo={async () => { await tabs.moveOfficeHistory(tab.id, 'redo') }}
                   onDirtyChange={dirty => tabs.updateDirty(tab.id, dirty)}
                 /> : tab.kind === 'spreadsheet' && tab.officeSnapshot ? <XlsxFileEditor
-                  ref={tabs.officeEditorRef(tab.id)} snapshot={tab.officeSnapshot} name={tab.name} active={tabs.activeTab === tab.id && !layout.prefs.contentClosed}
+                  ref={tabs.officeEditorRef(tab.id)} snapshot={tab.officeSnapshot} name={tab.name} active={visible && tabs.activeTab === tab.id && !layout.prefs.contentClosed}
                   autoSave={Boolean(tab.officeAutoSave)} onAutoSaveChange={enabled => tabs.setOfficeAutoSave(tab.id, enabled)} onSave={() => tabs.saveOffice(tab.id)} onSaveAs={() => tabs.saveOfficeAs(tab.id)}
                   onEdit={(binding, content) => tabs.editOffice(tab.id, binding, content)}
                   onFocusChange={({ cell, ...focus }) => officeFocus.updateLocation(tab.path, { ...focus, ...(cell ? { range: cell } : {}) })}
@@ -236,7 +222,7 @@ export function WorkspaceContentHost({ props, layout, editorFocus, enterEditor, 
                   onSave={async () => { await tabs.saveOffice(tab.id) }}
                   onSaveAs={async () => { if (await tabs.saveOfficeAs(tab.id)) setLayoutPreview(null) }}
                   sourceSha256={tab.docxSnapshot.sourceSha256} engine={tab.docxSnapshot.engine} notices={tab.docxSnapshot.notices}
-                  active={tabs.activeTab === tab.id && !layout.prefs.contentClosed}
+                  active={visible && tabs.activeTab === tab.id && !layout.prefs.contentClosed}
                   onReload={async () => { await tabs.reloadDocx(tab.id) }}
                   onOpenExternal={async () => {
                     const result = await props.operation({ operation: 'open-external', path: tab.path })

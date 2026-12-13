@@ -21,7 +21,7 @@ export interface SelectionCapture {
   /** Only used to map a live Markdown highlight; never a writer or an authorization. */
   source?: string
 }
-export interface ContextualEditRequest { selection: SelectionCapture; instruction: string; contentOutput?: ExecutionContentOutput }
+export interface ContextualEditRequest { selection: SelectionCapture; instruction: string; contentOutput?: ExecutionContentOutput; draftOnly?: boolean }
 export function captureSelection(snapshot: DocumentSnapshot, targets: readonly ExecutionSelectionTarget[], label: string, source?: string): SelectionCapture {
   if (!targets.length) throw new Error('没有选中内容，请先选择明确的修改范围。')
   for (const target of targets) {
@@ -215,15 +215,21 @@ export class SelectionContextController {
     this.pinned = next; this.notify()
   }
   onRequest(handler: (request: ContextualEditRequest) => void) { this.requestHandler = handler; return () => { if (this.requestHandler === handler) this.requestHandler = undefined } }
-  async request(selection: SelectionCapture, instruction: string, contentOnly = false) {
-    if (!instruction.trim() || !selection.targets.length) throw new Error('请选择内容并输入修改要求。')
+  request(selection: SelectionCapture, instruction: string, contentOnly = false) {
+    return this.deliver(selection, instruction, contentOnly ? 'content' : 'edit')
+  }
+  addToDraft(selection: SelectionCapture, instruction = '') {
+    return this.deliver(selection, instruction, 'draft')
+  }
+  private async deliver(selection: SelectionCapture, instruction: string, intent: 'draft' | 'content' | 'edit') {
+    if ((intent !== 'draft' && !instruction.trim()) || !selection.targets.length) throw new Error('请选择内容并输入修改要求。')
     const snapshot = await this.prepare(selection.documentId)
     if (snapshot.epoch !== selection.epoch || snapshot.revision !== selection.revision) throw new Error('选中的内容已改变，请重新选择后发送。')
     captureSelection(snapshot, selection.targets, selection.label)
     if (!this.requestHandler) throw new Error('统一创作助手尚未就绪。')
     const target = selection.targets.length === 1 ? selection.targets[0] : undefined
-    const contentOutput = contentOnly && target ? prepareExecutionContentOutput(snapshot, target) : undefined
-    this.requestHandler({ selection: structuredClone(selection), instruction, ...(contentOutput ? { contentOutput } : {}) })
+    const contentOutput = intent === 'content' && target ? prepareExecutionContentOutput(snapshot, target) : undefined
+    this.requestHandler({ selection: structuredClone(selection), instruction, ...(intent === 'draft' ? { draftOnly: true } : {}), ...(contentOutput ? { contentOutput } : {}) })
   }
 }
 export const workbenchSelection = new SelectionContextController()

@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>地出 · 一扇窗之外</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="paper.js" defer></script>
+  <script src="experience.js" defer></script>
+</head>
+<body>
+  <header class="mast">
+    <button class="wordmark" type="button" data-section="start" aria-label="回到地出开头">
+      <span class="mark" aria-hidden="true"></span>
+      <span>地出 <small lang="en">EARTHRISE</small></span>
+    </button>
+    <nav aria-label="作品章节" class="sections">
+      <button type="button" data-section="start" aria-current="step">目击</button>
+      <button type="button" data-section="field">同秒调查</button>
+      <button type="button" data-section="roll">窗号与快门</button>
+      <button type="button" data-section="archive">档案</button>
+    </nav>
+    <button class="sources-trigger" type="button" id="sources-open">史料与署名 <span aria-hidden="true">↗</span></button>
+  </header>
+  <main class="main" id="work" data-scene="start">
+    <article class="feature">
+      <div class="readout"><span class="signal" aria-hidden="true"></span><span id="context">阿波罗 8 号 · 绕月第 4 圈</span></div>
+      <div class="story" aria-labelledby="scene-title">
+        <p class="kicker" id="kicker" lang="en">24 DEC 1968 / LUNAR ORBIT</p>
+        <h1 id="scene-title" tabindex="-1">地球从<br>一扇窗消失</h1>
+        <p class="lead" id="lead">威廉·安德斯从月缘上看见了地球。拍完第一张黑白照片后，他再望向 5 号窗，却以为错过了。</p>
+      </div>
+      <div class="article-actions">
+        <button type="button" class="forward" id="forward"><span>进入 5 号窗</span><span class="arrow" aria-hidden="true">↗</span></button>
+        <button type="button" class="text-button" id="aside-action" hidden></button>
+      </div>
+      <aside class="transcript" id="transcript" hidden>
+        <button type="button" class="audio-button" id="audio-button" aria-pressed="false">
+          <span class="audio-icon" aria-hidden="true">▷</span><span id="audio-label">播放舱内实录</span>
+        </button>
+        <p id="transcript-copy"><q>我想我们错过了。</q><br><span>安德斯 · 舱内录音译文</span></p>
+        <audio id="voice" preload="none"></audio>
+      </aside>
+    </article>
+
+    <div class="view-column">
+      <figure class="experience" aria-labelledby="view-title">
+        <div class="camera" id="camera">
+          <div class="plot" id="plot">
+            <img class="shot" id="shot" src="media/recon-window5-2502.jpg" alt="NASA 重建：5 号窗外，地球从月缘露出">
+            <img class="shot outgoing" id="outgoing" alt="" hidden>
+            <div class="rim-set" id="rim-set">
+              <img class="shot rim" id="rim" src="media/recon-window5-border.png" alt="">
+              <i class="reflection" aria-hidden="true"></i>
+            </div>
+            <div class="exterior" id="exterior" hidden>
+              <img class="shot" id="exterior-shot" src="media/recon-exterior-3541.jpg" alt="NASA 同秒舱外重建：地球位于飞船右边、月缘上方">
+            </div>
+            <div class="view-fold" id="view-fold" hidden aria-hidden="true"></div>
+            <div class="old-edge" id="old-edge" hidden aria-hidden="true"></div>
+            <button class="aperture-button" type="button" id="aperture-button" aria-label="移开原窗缘的分析遮挡" hidden><span aria-hidden="true">↔</span></button>
+            <button class="crop-box" id="crop-box" type="button" aria-label="移动取景框，方向键可微调" hidden>
+              <span class="corner a"></span><span class="corner b"></span><span class="corner c"></span><span class="corner d"></span>
+            </button>
+            <div class="target-pair" id="target-pair" hidden aria-hidden="true"><i></i><i></i></div>
+            <div class="film" id="film" hidden>
+              <img id="film-photo" alt="">
+            </div>
+            <div class="shutter" id="shutter" aria-hidden="true"></div>
+          </div>
+          <div class="archive-panel" id="archive-panel" hidden>
+            <div class="archive-meta"><span>APOLLO 08 / AS08</span><span>1968.12.24</span></div>
+            <div class="archive-detail">
+              <button class="return-proof" id="return-proof" type="button">
+                <canvas id="archive-crop" width="440" height="258" hidden></canvas>
+                <img id="archive-fallback" src="media/recon-exterior-3541.jpg" alt="">
+                <span id="archive-proof-label">返回同秒取证 ↗</span>
+              </button>
+              <div class="archive-index" aria-label="三张地出照片">
+                <button type="button" data-print="0"><img src="media/earthrise-01-as08-13-2329-registered.png" alt=""><span>2329 · 黑白</span></button>
+                <button type="button" data-print="1"><img src="media/earthrise-hero-nasa-display.jpg" alt=""><span>2383 · 彩色</span></button>
+                <button type="button" data-print="2"><img src="media/earthrise-03-as08-14-2384-registered.png" alt=""><span>2384 · 彩色</span></button>
+              </div>
+            </div>
+            <canvas class="paper" id="paper" aria-hidden="true" hidden></canvas>
+            <button class="paper-grip" id="paper-grip" type="button"><span aria-hidden="true">⌞</span><span>揭开档案封页</span></button>
+          </div>
+        </div>
+        <figcaption class="frame-label">
+          <div><span class="eyeline" id="source-type">NASA SVS 重建</span><span id="view-title">5 号窗 · 拍下黑白照片的时刻</span></div>
+          <time id="timecode" aria-label="任务经过时间">075:47:42.367</time>
+        </figcaption>
+      </figure>
+
+      <div class="lab" id="lab" hidden>
+        <div class="measure">
+          <label for="view-range">同秒视角</label><span id="range-value">5 号窗</span>
+          <input type="range" id="view-range" min="0" max="100" value="0" aria-valuetext="5 号窗">
+          <div class="range-ends">
+            <button type="button" id="view-window">5 号窗</button>
+            <button type="button" id="view-exterior">舱外</button>
+          </div>
+        </div>
+        <div class="collect">
+          <button type="button" id="widen">移开窗缘</button>
+          <button type="button" id="suggest" hidden>标出参照</button>
+          <button type="button" id="save-proof" hidden>留下裁片 <span aria-hidden="true">＋</span></button>
+        </div>
+        <p class="field-note" id="field-note" aria-live="polite">检查 5 号窗的边界，再拉到舱外。任务时钟停在同一秒。</p>
+      </div>
+      <div class="roll-controls" id="roll-controls" hidden>
+        <p id="time-summary">沿任务时钟拨动，观察地球先后从哪扇窗重新出现。</p>
+        <div class="timesteps" aria-label="任务时刻">
+          <button type="button" data-frame="2502"><time>47:42</time><small>5 号窗 · 黑白底片</small></button>
+          <button type="button" data-frame="3541"><time>48:17</time><small>5 号窗 · 地球离窗</small></button>
+          <button type="button" data-frame="3961"><time>48:31</time><small>3 号窗 · 重新看见</small></button>
+          <button type="button" data-frame="4224"><time>48:40</time><small>4 号窗 · 首幅彩照</small></button>
+        </div>
+      </div>
+      <div class="tray" id="tray" hidden aria-label="本次留下的裁片"></div>
+    </div>
+  </main>
+  <footer class="bottom"><span>1968 年 12 月 24 日 · 绕月第 4 圈</span><span lang="en">APOLLO 8 / 1968</span></footer>
+  <dialog class="source-dialog" id="sources">
+    <form method="dialog"><button type="submit" aria-label="关闭史料">×</button></form>
+    <h2>史料与署名</h2>
+    <p>任务时标采用 MET（自发射起经过的时间）。首张黑白照片和首幅彩照的拍摄时刻以 NASA SVS 的画面配准为准。</p>
+    <dl>
+      <dt>历史照片 · NASA / William Anders</dt>
+      <dd>AS08-13-2329、AS08-14-2383、AS08-14-2384。首幅彩照用 NASA 的展示扫描；另两幅保留 SVS 提供的配准图。</dd>
+      <dt>视角与姿态 · NASA Scientific Visualization Studio</dt>
+      <dd>Ernie Wright 根据舷窗影像线索、LRO 月面地形与阿波罗 8 号同期底片制作。窗缘拖动是本作提供的分析层。舷窗和舱外画面是重建。</dd>
+      <dt>舱内声音 · NASA Johnson / Apollo Flight Journal</dt>
+      <dd>从任务经过约 075:47:37 开始的独立实录中节录。画面中的曝光转场是无声的呈现。</dd>
+    </dl>
+    <p>“飞船转动”还可从连续的垂直月面照片验证。研究者将相邻底片与 LRO 地形配准，反推出飞船朝向以及每张照片的窗号。</p>
+    <div class="source-links">
+      <a href="https://svs.gsfc.nasa.gov/4129/" target="_blank" rel="noreferrer">NASA · 窗号与重建方法 ↗</a>
+      <a href="https://science.nasa.gov/resource/apollo-8s-iconic-earthrise/" target="_blank" rel="noreferrer">NASA · 首幅彩照原档 ↗</a>
+      <a href="https://apollojournals.org/afj/ap08fj/16day4_orbit4.html" target="_blank" rel="noreferrer">任务记录与舱音 ↗</a>
+    </div>
+  </dialog>
+  <dialog class="print-dialog" id="print-dialog">
+    <form method="dialog"><button type="submit" aria-label="放回照片">×</button></form>
+    <figure><img id="print-image" alt=""><figcaption id="print-caption"></figcaption></figure>
+  </dialog>
+  <div id="assets" hidden aria-hidden="true">
+    <img data-asset="w2502" src="media/recon-window5-2502.jpg" alt="">
+    <img data-asset="w3541" src="media/recon-window5-3541.jpg" alt="">
+    <img data-asset="w3961" src="media/recon-window3-3961.jpg" alt="">
+    <img data-asset="w4224" src="media/recon-window4-4224.jpg" alt="">
+    <img data-asset="outside" src="media/recon-exterior-3541.jpg" alt="">
+    <img data-asset="rim5" src="media/recon-window5-border.png" alt="">
+    <img data-asset="rim4" src="media/recon-window4-border.png" alt="">
+    <img data-asset="first" src="media/earthrise-01-as08-13-2329-registered.png" alt="">
+    <img data-asset="color" src="media/earthrise-hero-nasa-display.jpg" alt="">
+    <img data-asset="third" src="media/earthrise-03-as08-14-2384-registered.png" alt="">
+    <audio data-asset="missed" preload="none" src="media/apollo8-onboard-we-missed-it.mp3"></audio>
+    <audio data-asset="film" preload="none" src="media/apollo8-onboard-color-film.mp3"></audio>
+  </div>
+</body>
+</html>

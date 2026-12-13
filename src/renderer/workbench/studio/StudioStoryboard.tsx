@@ -1,10 +1,16 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { ArrowLeft, ArrowRight, Clapperboard, Copy, Download, FileArchive, Film, ImagePlus, Pause, Play, Redo2, RotateCcw, Scissors, Square, Trash2, Undo2 } from 'lucide-react'
-import { archiveStory, emptyStory, frameSizes, maxShots, maxSources, minSeconds, moveShot, openStoryArchive, storyboardTypes, storyPrompt, storyTime, storyTimeline, validateStory, type Story, type StoryProject, type StoryShot } from './storyboard'
+import { createPortal } from 'react-dom'
+import { ArrowLeft, ArrowRight, Clapperboard, Copy, Download, FileArchive, Film, ImagePlus, MessageSquarePlus, Pause, Play, Redo2, RotateCcw, Scissors, SlidersHorizontal, Square, Trash2, Undo2 } from 'lucide-react'
+import { useWorkbenchSurface } from '../../lessonWorkspace/view/WorkbenchSurface'
+import { StudioToolbar } from './StudioToolbar'
+import { StudioZoom, useStudioViewport } from './StudioViewport'
+import { archiveStory, emptyStory, frameSizes, hasShotLength, maxShots, maxSources, minSeconds, moveShot, openStoryArchive, storyboardTypes, storyPrompt, storyTime, storyTimeline, validateStory, type Story, type StoryProject, type StoryShot } from './storyboard'
 import { loadDesign } from './designStorage'
 import { designPng } from './designRender'
 import { readStoryDraft, saveStoryDraft, type StoryDraft } from './storyboardStorage'
 import { inspectShot, playStory, preparePreview, webmSupported } from './storyboardMedia'
+import { StudioObjectAi } from './StudioObjectAi'
+import { applyTimeline, resolveClip, resolveTimeline, timelineHint, timelineItem, timelineSummary } from './storyboardAi'
 import './studioStoryboard.css'
 
 interface Props {
@@ -29,13 +35,28 @@ function Seconds({ label, min, max, value, onChange }: {
     }}/></label>
 }
 
-function ShotPanel({ shot, index, count, splitAt, onPatch, onMove, onDuplicate, onRemove, onSplit }: {
-  shot: StoryShot; index: number; count: number; splitAt: number
-  onPatch(patch: Partial<StoryShot>): void; onMove(to: number): void; onDuplicate(): void; onRemove(): void; onSplit(): void
+function ShotPanel({ workspaceId, busy, shot, index, count, splitAt, crowded, onPatch, onMove, onDuplicate, onRemove, onSplit }: {
+  workspaceId: string; busy: boolean; shot: StoryShot; index: number; count: number; splitAt: number; crowded: boolean
+  onPatch(patch: Partial<StoryShot>, typing?: boolean): string | undefined
+  onMove(to: number): void; onDuplicate(): void; onRemove(): void; onSplit(): void
 }) {
   const isVideo = shot.duration !== null
+  const values = { caption: shot.caption, fit: shot.fit, end: shot.end }
   return <aside className="story-inspector">
-    <div className="studio-row"><strong>镜头 {index + 1}</strong><span>{storyTime(shot.end - shot.start)}</span></div>
+    <div className="studio-row story-inspector-title">
+      <strong>镜头 {index + 1}</strong><span>{storyTime(shot.end - shot.start)}</span>
+      <StudioObjectAi tool="storyboard" scope={'storyboard:' + workspaceId} label="当前镜头" disabled={busy}
+        items={[{ id: shot.id, label: (isVideo ? '视频镜头 ' : '静帧镜头 ') + (index + 1),
+          values: isVideo ? { ...values, start: shot.start, muted: shot.muted } : values }]}
+        hint={'caption 为字幕，最多 300 字。fit 用 contain 完整显示或 cover 裁切铺满。指定片长可用 intent.seconds，软件根据入点计算出点。' +
+          (isVideo ? `start 和 end 为原片入点和出点（秒），范围 0 至 ${shot.duration}，至少保留 ${minSeconds} 秒。muted 表示静音。`
+            : `end 为静帧停留时长（秒），范围 ${minSeconds} 至 3600。`)}
+        resolve={(changes, intent) => resolveClip(shot, changes, intent)}
+        apply={([{ patch }]) => {
+          const error = onPatch(patch)
+          if (error) throw new Error(error)
+        }}/>
+    </div>
     <p title={shot.name}>{shot.name}</p>
     <div className="story-fields">
       {isVideo && <Seconds label="入点（秒）" min={0} max={shot.end - minSeconds} value={shot.start} onChange={start => onPatch({ start })}/>}
@@ -44,18 +65,20 @@ function ShotPanel({ shot, index, count, splitAt, onPatch, onMove, onDuplicate, 
     </div>
     {isVideo && <div className="studio-row">
       <label><input type="checkbox" checked={shot.muted} onChange={e => onPatch({ muted: e.target.checked })}/> 静音</label>
-      <button type="button" onClick={() => onPatch({ start: 0, end: shot.duration! })}><RotateCcw size={13}/>恢复全片</button>
+      <button type="button" disabled={shot.start === 0 && shot.end === shot.duration}
+        onClick={() => onPatch({ start: 0, end: shot.duration! })}><RotateCcw size={13}/>恢复全片</button>
     </div>}
     <label>画面适配<select value={shot.fit} onChange={event => onPatch({ fit: event.target.value as StoryShot['fit'] })}>
       <option value="contain">完整显示</option><option value="cover">裁切铺满</option>
     </select></label>
-    <label>镜头字幕<textarea maxLength={300} rows={4} value={shot.caption} placeholder="在这段画面底部显示…" onChange={e => onPatch({ caption: e.target.value })}/></label>
+    <label>镜头字幕<textarea maxLength={300} rows={4} value={shot.caption} placeholder="在这段画面底部显示…" onChange={e => onPatch({ caption: e.target.value }, true)}/></label>
+    {crowded && <small role="status">字幕占画面较多，建议减少换行或分到多个镜头。</small>}
     <div className="story-actions">
       <button type="button" onClick={() => onMove(index - 1)} disabled={!index}><ArrowLeft size={15}/>前移</button>
       <button type="button" onClick={() => onMove(index + 1)} disabled={index >= count - 1}>后移<ArrowRight size={15}/></button>
       <button type="button" onClick={onDuplicate} disabled={count >= maxShots}><Copy size={15}/>复制</button>
       <button type="button" onClick={onSplit} title="将播放头移至镜头中间进行分割"
-        disabled={count >= maxShots || splitAt - shot.start < minSeconds || shot.end - splitAt < minSeconds}><Scissors size={15}/>分割</button>
+        disabled={count >= maxShots || !hasShotLength(shot.start, splitAt) || !hasShotLength(splitAt, shot.end)}><Scissors size={15}/>分割</button>
       <button type="button" onClick={onRemove}><Trash2 size={15}/>删除镜头</button>
     </div>
   </aside>
@@ -75,9 +98,14 @@ export function StudioStoryboard(props: Props) {
 }
 
 function WorkspaceStoryboard({ workspaceId, onInsert }: Props) {
+  const surface = useWorkbenchSurface()
+  const inspectorHost = surface?.storyboardInspectorHost
   const [project, setProject] = useState<StoryProject>(emptyStory)
   const [posters, setPosters] = useState<Record<string, string>>({})
   const [cursor, setCursor] = useState(0)
+  const [crowded, setCrowded] = useState(false)
+  const [localPanel, setLocalPanel] = useState(true)
+  const panel = inspectorHost ? surface?.inspectorVisible : localPanel
   const [job, setJob] = useState<Job | ''>('')
   const [ready, setReady] = useState(false)
   const [error, setError] = useState('')
@@ -98,6 +126,7 @@ function WorkspaceStoryboard({ workspaceId, onInsert }: Props) {
   const current = rows[position]
   const shot = current?.shot
   const [width, height] = frameSizes[story.ratio]
+  const view = useStudioViewport(shot ? story.ratio : undefined, width, height)
   const busy = !!job || !!confirm || !ready
   const playing = job === '正在预览' || job === '正在合成'
 
@@ -131,14 +160,14 @@ function WorkspaceStoryboard({ workspaceId, onInsert }: Props) {
       void preparePreview(previewSource, from, abort.signal).then(render => {
         if (abort.signal.aborted) return
         renderPreview.current = render
-        render(target, selected.current)
+        setCrowded(render(target, selected.current))
       }).catch(e => { if (!abort.signal.aborted) setError(message(e)) })
     }, 35)
     return () => { clearTimeout(timer); abort.abort(); renderPreview.current = null }
   }, [previewSource, from, playing])
   useLayoutEffect(() => {
     selected.current = shot
-    if (shot && canvas.current && !playing) renderPreview.current?.(canvas.current, shot)
+    setCrowded(!!(shot && canvas.current && !playing && renderPreview.current?.(canvas.current, shot)))
   }, [shot, width, height, playing])
   useEffect(() => {
     timeline.current?.querySelector('[aria-pressed=true]')?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
@@ -167,7 +196,11 @@ function WorkspaceStoryboard({ workspaceId, onInsert }: Props) {
       void saveStoryDraft(workspaceId, before, changed).then(() => {
         if (draft.current === changed) setSaved(true)
       }).catch(e => setStorageError(previous => previous || message(e)))
-    } catch (e) { setError(message(e)) }
+    } catch (e) {
+      const reason = message(e)
+      setError(reason)
+      return reason
+    }
   }
   function undo(redo: boolean) {
     const { undo, redo: future } = history.current
@@ -177,9 +210,10 @@ function WorkspaceStoryboard({ workspaceId, onInsert }: Props) {
     opposite.push({ project, time: cursor })
     commit(target.project, target.time, undefined, true)
   }
-  function setShots(shots: StoryShot[], to: number, editing?: string) {
+  function setShots(shots: StoryShot[], to: number) {
+    if (shots === story.shots) return
     const row = storyTimeline(shots)[Math.min(to, shots.length - 1)]
-    commit({ story: { ...story, shots }, media }, editing ? cursor : row?.start ?? 0, editing)
+    return commit({ story: { ...story, shots }, media }, row?.start ?? 0)
   }
   function move(from: number, to: number) { setShots(moveShot(story.shots, from, to), to) }
 
@@ -246,6 +280,31 @@ function WorkspaceStoryboard({ workspaceId, onInsert }: Props) {
     })
   }
   const splitAt = round(previewAt)
+  const inspector = shot ? <fieldset disabled={busy} hidden={!inspectorHost && !localPanel} className="story-inspector-host">
+    <ShotPanel key={shot.id} workspaceId={workspaceId} busy={busy} shot={shot} index={position} count={rows.length} splitAt={splitAt} crowded={crowded}
+      onPatch={(patch, typing) => {
+        const next = [...story.shots]
+        next[position] = { ...shot, ...patch }
+        if (next[position].start !== shot.start || next[position].end !== shot.end) return setShots(next, position)
+        return commit({ story: { ...story, shots: next }, media }, cursor, typing ? 'caption-' + shot.id : undefined)
+      }}
+      onMove={to => move(position, to)}
+      onDuplicate={() => {
+        const next = [...story.shots]
+        next.splice(position + 1, 0, { ...shot, id: crypto.randomUUID() })
+        setShots(next, position + 1)
+      }}
+      onRemove={() => setShots(story.shots.filter(s => s.id !== shot.id), position)}
+      onSplit={() => {
+        const next = [...story.shots]
+        const right = shot.duration === null ? { end: round(shot.end - splitAt) } : { start: splitAt }
+        next.splice(position, 1, { ...shot, end: splitAt }, { ...shot, id: crypto.randomUUID(), ...right })
+        setShots(next, position + 1)
+      }}/>
+  </fieldset> : null
+  const progress = job === '正在合成' ? '正在合成，请保持窗口可见' : job || status ||
+    (storageError ? '本机未保存' : saved ? '已保存在本机' : ready ? '保存中…' : '正在读取')
+  const summary = progress + ' · ' + rows.length + ' 个镜头'
   return <section className="storyboard" aria-label="视频分镜" onBlur={() => { history.current.editing = undefined }}
     onDragOver={e => { if (e.dataTransfer.types.includes('Files')) e.preventDefault() }}
     onDrop={e => {
@@ -255,63 +314,59 @@ function WorkspaceStoryboard({ workspaceId, onInsert }: Props) {
       onChange={e => { importFiles(Array.from(e.target.files ?? [])); e.target.value = '' }}/>
     <input ref={open} hidden aria-label="选择分镜工程" type="file" accept=".zip"
       onChange={e => { const file = e.target.files?.[0]; if (file) importProject(file); e.target.value = '' }}/>
-    <div className="studio-toolbar">
-      <input aria-label="分镜标题" disabled={busy} value={story.title} maxLength={125} placeholder="未命名分镜"
-        onChange={e => commit({ story: { ...story, title: e.target.value }, media }, cursor, 'title')}/>
-      <select aria-label="画幅" disabled={busy} value={story.ratio} onChange={e => commit({
-        story: { ...story, ratio: e.target.value as Story['ratio'] }, media }, cursor)}>
+    <StudioToolbar className="story-toolbar" groups={[
+      { id: 'title', content: <>
+        <input aria-label="分镜标题" className="story-title" disabled={busy} value={story.title} maxLength={125} placeholder="未命名分镜"
+          onChange={e => commit({ story: { ...story, title: e.target.value }, media }, cursor, 'title')}/>
+        <span className="story-status" role="status" title={summary}>{summary}</span>
+      </> },
+      { id: 'history', content: <>
+        <button type="button" title="撤销分镜编辑" aria-label="撤销分镜编辑" onClick={() => undo(false)} disabled={busy || !history.current.undo.length}><Undo2 size={16}/></button>
+        <button type="button" title="重做分镜编辑" aria-label="重做分镜编辑" onClick={() => undo(true)} disabled={busy || !history.current.redo.length}><Redo2 size={16}/></button>
+      </> },
+      { id: 'media', priority: 6, content: <button type="button" disabled={busy} onClick={() => add.current?.click()}><ImagePlus size={16}/>添加素材</button> },
+      { id: 'design', priority: 3, content: <button type="button" disabled={busy} onClick={() => importFiles('design')}
+        title="将该工作区当前设计的已保存画面作为新镜头，后续修改互不影响">加入当前设计</button> },
+      { id: 'ratio', priority: 2, content: <select aria-label="画幅" title={'画幅 · ' + width + ' × ' + height}
+        disabled={busy} value={story.ratio} onChange={e => commit({ story: { ...story, ratio: e.target.value as Story['ratio'] }, media }, cursor)}>
         {Object.keys(frameSizes).map(key => <option key={key}>{key}</option>)}
-      </select>
-      <button type="button" aria-label="撤销分镜编辑" onClick={() => undo(false)} disabled={busy || !history.current.undo.length}><Undo2 size={16}/></button>
-      <button type="button" aria-label="重做分镜编辑" onClick={() => undo(true)} disabled={busy || !history.current.redo.length}><Redo2 size={16}/></button>
-      <span/>
-      <button type="button" disabled={busy} onClick={() => add.current?.click()}><ImagePlus size={16}/>添加素材</button>
-      <button type="button" disabled={busy} onClick={() => importFiles('design')} title="将该工作区当前设计的已保存画面作为新镜头，后续修改互不影响">加入当前设计</button>
-      <button type="button" disabled={busy} onClick={() => open.current?.click()}><FileArchive size={15}/>打开工程</button>
-      <button type="button" disabled={busy || !rows.length} onClick={() => void run('正在打包', async signal => {
-        const bytes = await archiveStory(project)
-        signal.throwIfAborted()
-        if (await saveFile(story, 'zip', bytes)) setStatus('工程与素材已打包')
-      })}><Download size={15}/>导出工程</button>
-      <button type="button" className="studio-run" disabled={busy || !rows.length || !webmSupported()} onClick={() => play(true)}
-        title={webmSupported() ? '本机实时合成，合成期间请保持窗口可见' : '当前环境不支持 WebM 录制'}><Film size={16}/>导出 WebM</button>
-    </div>
-    {(storageError || error) && <div className="story-alert" role="alert">{storageError || error}</div>}
+      </select> },
+      ...(shot ? [{ id: 'zoom', priority: 4, right: true, content: <StudioZoom view={view}/> }] : []),
+      { id: 'project', priority: 1, right: true, content: <>
+        <button type="button" disabled={busy} onClick={() => open.current?.click()}><FileArchive size={15}/>打开工程</button>
+        <button type="button" disabled={busy || !rows.length} onClick={() => void run('正在打包', async signal => {
+          const bytes = await archiveStory(project)
+          signal.throwIfAborted()
+          if (await saveFile(story, 'zip', bytes)) setStatus('工程与素材已打包')
+        })}><Download size={15}/>导出工程</button>
+      </> },
+      ...(inspectorHost || shot ? [{ id: 'inspector', right: true, content:
+        <button type="button" className="studio-inspector-toggle" aria-pressed={panel} aria-label="镜头设置" title="显示或收起镜头设置"
+          onClick={() => inspectorHost ? surface?.toggleInspector?.() : setLocalPanel(!localPanel)}><SlidersHorizontal size={15}/><span>镜头设置</span></button> }] : []),
+    ]} primary={<button type="button" className="studio-run" aria-label="导出 WebM" disabled={busy || !rows.length || !webmSupported()}
+      onClick={() => play(true)} title={webmSupported() ? '本机实时合成，合成期间请保持窗口可见' : '当前环境不支持 WebM 录制'}>
+      <Film size={16}/><span>导出 WebM</span>
+    </button>}/>
+    {storageError && <div className="story-alert" role="alert">{storageError}</div>}
+    {error && <div className="story-alert" role="alert">{error}</div>}
     {confirm && <div className="story-confirm">打开「{confirm.story.title || '未命名分镜'}」将替换当前分镜，包括 {rows.length} 个镜头。
       <button type="button" onClick={() => setConfirm(undefined)}>取消</button>
       <button type="button" className="studio-run" onClick={() => { commit(confirm, 0); setConfirm(undefined) }}>确认打开</button>
     </div>}
     <div className="story-work">
-      <div className="story-preview">
-        {shot ? <canvas width={width} height={height} ref={canvas} aria-label="分镜合成预览"/> :
+      {shot
+        ? <div className="story-preview" {...view.surface} title="拖动平移 · 滚轮缩放 · 按 0 居中">
+            <canvas width={width} height={height} ref={canvas} style={view.style} aria-label="分镜合成预览"/>
+          </div>
+        : <div className="story-preview">
           <div className="story-empty">
             <Clapperboard size={40} strokeWidth={1.5}/>
             <strong>{ready ? '拖入图片或视频，编排第一组镜头' : '正在读取本机分镜'}</strong>
             <span>支持 JPG、PNG、WebP、MP4、WebM 和 OGG，合计最多 128 MB</span>
             <button className="studio-run" type="button" disabled={busy} onClick={() => add.current?.click()}>选择本机文件</button>
-          </div>}
-      </div>
-      {shot && <fieldset disabled={busy} className="story-inspector-host">
-        <ShotPanel key={shot.id} shot={shot} index={position} count={rows.length} splitAt={splitAt}
-          onPatch={patch => {
-            const next = [...story.shots]
-            next[position] = { ...shot, ...patch }
-            setShots(next, position, 'caption' in patch ? 'caption-' + shot.id : undefined)
-          }}
-          onMove={to => move(position, to)}
-          onDuplicate={() => {
-            const next = [...story.shots]
-            next.splice(position + 1, 0, { ...shot, id: crypto.randomUUID() })
-            setShots(next, position + 1)
-          }}
-          onRemove={() => setShots(story.shots.filter(s => s.id !== shot.id), position)}
-          onSplit={() => {
-            const next = [...story.shots]
-            const right = shot.duration === null ? { end: round(shot.end - splitAt) } : { start: splitAt }
-            next.splice(position, 1, { ...shot, end: splitAt }, { ...shot, id: crypto.randomUUID(), ...right })
-            setShots(next, position + 1)
-          }}/>
-      </fieldset>}
+          </div>
+        </div>}
+      {inspectorHost ? createPortal(inspector ?? <p className="story-inspector-empty">添加素材后，可在这里设置镜头时长、画面和字幕。</p>, inspectorHost) : inspector}
     </div>
     {rows.length > 0 && <div className="story-timeline">
       <div className="story-controls">
@@ -323,6 +378,20 @@ function WorkspaceStoryboard({ workspaceId, onInsert }: Props) {
         <input type="range" aria-label="播放位置" min={0} max={total} step=".01" value={cursor} disabled={busy}
           onChange={e => setCursor(Number(e.currentTarget.value))}/>
         <time>{storyTime(total)}</time>
+        <StudioObjectAi tool="storyboard" scope={'timeline:' + workspaceId} label="整条分镜" buttonLabel="AI 编排分镜"
+          selectionReference={false} disabled={busy} items={story.shots.map(timelineItem)}
+          hint={`当前画幅 ${story.ratio}，总时长 ${round(total)} 秒。${timelineHint}`}
+          resolve={(changes, intent) => resolveTimeline(story.shots, changes, intent)}
+          summary={changes => timelineSummary(story.shots, changes)}
+          apply={changes => {
+            const next = applyTimeline(story.shots, changes)
+            const reason = setShots(next, next.findIndex(item => item.id === shot.id))
+            if (reason) throw new Error(reason)
+          }}/>
+        <button type="button" className="story-to-draft" title="仅将镜头时间、文件名与字幕写入 AI 草稿" aria-label="分镜写入草稿"
+          disabled={busy} onClick={() => { try { onInsert(storyPrompt(story)) } catch (e) { setError(message(e)) } }}>
+          <MessageSquarePlus size={15}/><span>分镜写入草稿</span>
+        </button>
       </div>
       <div className="story-clips" ref={timeline} role="list" aria-label="镜头序列">
         {rows.map(({ shot: item, start, end }, i) =>
@@ -346,10 +415,5 @@ function WorkspaceStoryboard({ workspaceId, onInsert }: Props) {
           </div>)}
       </div>
     </div>}
-    <footer className="studio-footer">
-      <span role="status">{job || status || (storageError ? '本机未保存' : saved ? '已保存在本机' : ready ? '保存中…' : '')} · {rows.length} 个镜头</span>
-      <span>{job === '正在合成' ? '正在本机实时合成，请保持窗口可见' : '仅将镜头时间、文件名与字幕写入 AI 草稿'}</span>
-      <button type="button" className="studio-run" disabled={busy || !rows.length} onClick={() => { try { onInsert(storyPrompt(story)) } catch (e) { setError(message(e)) } }}>分镜写入草稿</button>
-    </footer>
   </section>
 }

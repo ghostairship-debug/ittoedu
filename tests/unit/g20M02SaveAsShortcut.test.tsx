@@ -46,4 +46,12 @@ it('M02 routes Ctrl+Shift+S to exactly one Save As even when the editor also han
     outsideEditor.dispatchEvent(new KeyboardEvent('keydown', { key: 'S', ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true }))
   })
   expect(saveAs).toHaveBeenCalledTimes(2)
+  act(() => result.current.setDocumentVisible(false))
+  await act(async () => {
+    for (const key of ['s', 'w']) outsideEditor.dispatchEvent(new KeyboardEvent('keydown', { key, ctrlKey: true, bubbles: true, cancelable: true }))
+    expect(await result.current.saveActiveDocument()).toBe('none')
+  })
+  expect(result.current.activeTab).toBe(id)
+  expect(flush).not.toHaveBeenCalled()
+  expect(saveAs).toHaveBeenCalledTimes(2)
 })

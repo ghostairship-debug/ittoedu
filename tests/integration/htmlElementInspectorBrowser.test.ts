@@ -10,7 +10,7 @@ import { DocumentHostService } from '../../src/main/workbench/DocumentHostServic
 import { HtmlSourceEditService } from '../../src/main/workbench/htmlPreview/HtmlSourceEditService'
 import type { HtmlPreviewRequest } from '../../src/shared/workbench/htmlPreview'
 
-it('picks a link in a separate origin, applies a single source transaction and preserves a runnable program across history and cold open', async () => {
+it('applies inspected links, hands the updated element to a visible AI card and preserves a runnable program across history and cold open', async () => {
   const [bundle, agent] = await Promise.all(['tests/helpers/htmlShortcutBrowserHarness.tsx', 'src/player/htmlPreview/htmlPreviewAgent.ts']
     .map((file, i) => build({ entryPoints: [path.resolve(file)], bundle: true, format: 'iife', platform: 'browser',
       globalName: i ? undefined : 'HtmlShortcutFixture', target: 'es2022', write: false, outfile: 'fixture.js',
@@ -36,7 +36,7 @@ it('picks a link in a separate origin, applies a single source transaction and p
     const read = () => host.internalAPI.read(initial.documentId)
     await page.route('http://localhost/workbench', route => route.fulfill({ contentType: 'text/html; charset=utf-8',
       body: '<!doctype html><style>html,body,#editor,.html-preview-pane{margin:0;width:100%;height:100%}</style><div id="editor"></div>' }))
-    await page.route(lease.url, async route => {
+    await page.route(lease.url + '**', async route => {
       const { model } = await read()
       if (model.kind !== 'text') throw new Error('Expected text source')
       await route.fulfill({ contentType: 'text/html; charset=utf-8',
@@ -54,7 +54,7 @@ it('picks a link in a separate origin, applies a single source transaction and p
     await page.addScriptTag({ content: bundle.outputFiles.find(file => file.path.endsWith('.js'))!.text })
     const mountInput: { initial: unknown; lease: unknown } = { initial, lease }
     await page.evaluate(({ initial, lease }) => {
-      ;(window as any).HtmlShortcutFixture.mountHtmlShortcutHarness(document.getElementById('editor'), initial, lease)
+      ;(window as any).htmlInspector = (window as any).HtmlShortcutFixture.mountHtmlShortcutHarness(document.getElementById('editor'), initial, lease, true)
     }, mountInput)
     const frame = page.frameLocator('iframe[title="HTML 预览"]')
     const pick = async (selector: string) => {
@@ -78,6 +78,32 @@ it('picks a link in a separate origin, applies a single source transaction and p
     expect(await frame.locator('a:first-child').evaluate(el => getComputedStyle(el).borderRadius)).toBe('14px')
     expect(await frame.locator('a:nth-child(2)').getAttribute('href')).toBe('#keep')
     expect(await fs.readFile(filename, 'utf8')).toBe(source)
+    await page.getByRole('button', { name: '拾取元素' }).click()
+    await pick('a:nth-child(2)')
+    await page.getByLabel('链接地址').fill('javascript:void(0)')
+    const applyAndOpen = page.getByRole('button', { name: '应用并交给 AI' })
+    await applyAndOpen.click()
+    await page.getByRole('alert').filter({ hasText: '请填写网页链接' }).waitFor()
+    expect(await page.getByRole('dialog').count()).toBe(0)
+    await page.getByLabel('链接地址').fill('#second-longer')
+    await page.getByLabel('文字', { exact: true }).fill('New & Longer')
+    await applyAndOpen.click()
+    await frame.getByText('New & Longer').waitFor()
+    await page.getByRole('dialog', { name: /AI 修改/ }).waitFor()
+    expect(await page.getByLabel('元素属性与定位').count()).toBe(0)
+    await page.getByLabel('AI 修改要求').fill('继续调整这一项')
+    const applied = await read()
+    if (applied.model.kind !== 'text') throw new Error('Expected HTML')
+    const changed = '<a class="action" href="#second-longer">New &amp; Longer</a>'
+    const from = applied.model.source.indexOf(changed)
+    expect(from).toBeGreaterThan(0)
+    expect(applied.undoDepth).toBe(2)
+    expect(await page.evaluate(() => (window as any).htmlInspector.cards())).toMatchObject([{
+      documentId: initial.documentId, epoch: initial.epoch, draft: '继续调整这一项', entries: [],
+      pickedElement: true, target: { kind: 'markdown-range', from, to: from + changed.length },
+    }])
+    await host.internalAPI.dispatch({ documentId: applied.documentId, epoch: applied.epoch, baseRevision: applied.revision,
+      operationId: randomUUID(), actor: 'human', mutation: { type: 'undo' } })
     for (const type of ['undo', 'redo'] as const) {
       const current = await read()
       await host.internalAPI.dispatch({ documentId: current.documentId, epoch: current.epoch, baseRevision: current.revision,

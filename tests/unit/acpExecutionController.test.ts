@@ -5,6 +5,7 @@ import type { AcpHostSnapshot } from '../../src/shared/workbench/acp';
 import type { AcpSendInput } from '../../src/shared/workbench/acpDesktop';
 import type { ConversationRecord } from '../../src/shared/workbench/conversations';
 import type { ExecutionEventInput } from '../../src/shared/workbench/executionEvents';
+import { executionDesktopRequestSchema } from '../../src/shared/workbench/executionDesktop';
 
 const tick = () => new Promise<void>(resolve => setImmediate(resolve));
 function deferred<T>() {
@@ -60,6 +61,35 @@ function fixture() {
 afterEach(() => vi.restoreAllMocks());
 
 describe('ACP submission acceptance', () => {
+  it('passes frozen task choices and the prepared references to the native host', async () => {
+    const f = fixture(), preparing = deferred<void>();
+    const documents = [{ documentId: 'task-document', epoch: 'epoch', revision: 4, writable: [],
+      selection: [{ kind: 'markdown-range' as const, from: 2, to: 5 }] }];
+    const fileContext = { openFiles: [{ path: 'unrelated.glx', format: 'glx', active: true }],
+      references: [{ path: 'notes.md', scope: 'file' as const, pinned: true }] };
+    const skills = ['orchestrate-courseware#references/creation-plan.md'];
+    const input: AcpSendInput = { ...f.input, documents: [], fileContext, capabilityProfile: 'general', skills };
+    f.options.prepareDocuments = async () => { await preparing.promise; return documents; };
+    const sending = f.controller.send(input); await tick();
+    skills[0] = 'orchestrate-courseware#references/production.md';
+    fileContext.references[0].path = 'later-selection.glx';
+    preparing.resolve(); await sending;
+    assert.deepEqual(f.prompt.mock.calls[0]?.[1], { taskId: input.submissionId, documents,
+      fileContext: { openFiles: [{ path: 'unrelated.glx', format: 'glx', active: true }],
+        references: [{ path: 'notes.md', scope: 'file', pinned: true }] },
+      capabilityProfile: 'general', skills: ['orchestrate-courseware#references/creation-plan.md'] });
+    assert.match(f.prompt.mock.calls[0]?.[0] ?? '', /task-document/);
+    f.native.resolve({ stopReason: 'end_turn' }); await f.controller.dispose();
+  });
+
+  it('accepts explicit task capability choices through the existing strict ACP IPC contract', () => {
+    const input = { type: 'acp-send', workspaceId: 'workspace', conversationId: 'conversation',
+      submissionId: '00000000-0000-4000-8000-000000000001', expectedRevision: 1, text: 'Work', documents: [], permission: 'read-only',
+      capabilityProfile: 'general', skills: ['orchestrate-courseware#references/presentation-script.md'] };
+    assert.deepEqual(executionDesktopRequestSchema.parse(input), input);
+    assert.equal(executionDesktopRequestSchema.safeParse({ ...input, capabilityProfile: 'unrestricted' }).success, false);
+  });
+
   it('confirms an accepted submission while its original native turn is still running', async () => {
     const f = fixture();
     let preparations = 0;

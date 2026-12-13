@@ -2,17 +2,17 @@
 import { expect, it } from 'vitest'
 import { z } from 'zod'
 import { officeCardMutationSchema, officeContentSchemas } from '../../src/core/tools/OfficeContentTools'
-import { officeEditContentSchema } from '../../src/shared/workbench/officeFiles'
-import { officeObjectEditSchema } from '../../src/shared/workbench/officeObjectEdit'
+import { officeAgentEditContentSchema } from '../../src/shared/workbench/officeFiles'
+import { officeAgentObjectEditSchema } from '../../src/shared/workbench/officeObjectEdit'
 
 for (const format of ['docx', 'xlsx', 'pptx'] as const) it(`describes every existing ${format} edit and native dependency operation in a smaller bound-card schema`, () => {
   const edit: any = officeCardMutationSchema('office.edit', format), deep: any = officeCardMutationSchema('office.deepEdit', format)
-  const regular = officeEditContentSchema.options.find(branch => branch.shape.format.safeParse(format).success)!
+  const regular = officeAgentEditContentSchema.options.find(branch => branch.shape.format.safeParse(format).success)!
   const expectedRegular: any = z.toJSONSchema(regular); delete expectedRegular.$schema
   // Every constraint and operation comes from the same formal schema. A card
   // must not lose uncommon edits merely because its manual editor lacks them.
   expect(edit.properties.content).toEqual(expectedRegular)
-  const matching = officeObjectEditSchema.options.filter(branch => branch.shape.format.safeParse(format).success)
+  const matching = officeAgentObjectEditSchema.options.filter(branch => branch.shape.format.safeParse(format).success)
   expect(deep.properties.content.anyOf).toHaveLength(matching.length)
   for (const [index, branch] of matching.entries()) {
     const expected: any = z.toJSONSchema(branch.extend({ format: z.literal(format) })); delete expected.$schema
@@ -32,5 +32,5 @@ for (const format of ['docx', 'xlsx', 'pptx'] as const) it(`describes every exis
 it('keeps ordinary Agent schemas and unknown formats unchanged', () => {
   expect(officeCardMutationSchema('office.edit')).toBeUndefined()
   expect(officeCardMutationSchema('office.edit', 'docm')).toBeUndefined()
-  expect(officeEditContentSchema.options.map(branch => branch.shape.format.value)).toEqual(['docx', 'xlsx', 'pptx'])
+  expect(officeAgentEditContentSchema.options.map(branch => branch.shape.format.value)).toEqual(['docx', 'xlsx', 'pptx'])
 })

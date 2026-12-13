@@ -1,12 +1,24 @@
 import type { ComponentAsset, ComponentAuthorGeometry, ComponentAuthorSpot, ComponentAuthorField, ComponentAuthorRecord, ComponentEdit, CourseProjectV10, JsonValue } from '../../../shared/contracts/component-platform'
 import type { DocumentResources } from '../../../shared/workbench/document'
-import { decodeHtmlEntities, indexHtmlElements, scanHtmlSource } from '../../../shared/html/htmlSourceScanner'
+import { decodeHtmlEntities, indexHtmlElements, scanHtmlSource, type HtmlSourceScan } from '../../../shared/html/htmlSourceScanner'
 import { componentSourceOwnerIsShared } from '../source/sourceAuthoringEdits'
 import { assertAuthorRecordBinding, prepareWebAuthoringRecordEdits } from '../../../components/web/authoringRecords'
 import { encodeAuthorSourceText, readAuthorSourceText } from './sourceAuthorText'
 import { equalComponentValue } from '../../../shared/componentValue'
 import { locateHtmlAuthorRecordSource } from '../../../shared/html/htmlSourceLocator'
 import { imageDataSchema, replaceImageSource } from '../../../components/image/data'
+
+const authorHtmlScans = new WeakMap<object, { source: string; scan: HtmlSourceScan }>()
+
+/** All spots in the same author value can validate against one exact source scan. */
+function scanAuthorHtml(data: JsonValue | undefined, source: string): HtmlSourceScan {
+  if (!data || typeof data !== 'object') return scanHtmlSource(source)
+  const cached = authorHtmlScans.get(data)
+  if (cached?.source === source) return cached.scan
+  const scan = scanHtmlSource(source)
+  authorHtmlScans.set(data, { source, scan })
+  return scan
+}
 
 function usesRecordOwner(project: CourseProjectV10, spot: ComponentAuthorField & { instanceId: string }): boolean {
   if (!spot.authorKey || !spot.binding) return false
@@ -53,7 +65,7 @@ function authorSpotPresentationEdits(project: CourseProjectV10, spot: ComponentA
     if (typeof source !== 'string' || source !== original) throw new Error('精确HTML源地址已变化，本次手势未写入，请重新操作')
     if (instance.authoring?.records?.[spot.authorKey] !== undefined) throw new Error('原作者记录尚未唯一绑定，本次手势未写入')
     authorSpotEdit(project, spot, spot.initialValue)
-    const region = spot.sourceRegion, scan = scanHtmlSource(source)
+    const region = spot.sourceRegion, scan = scanAuthorHtml(data, source)
     const owner = indexHtmlElements(source, scan.tokens).elements.filter(element => spot.kind === 'image'
       ? element.startTag.start <= region.start && element.startTag.end >= region.end
       : element.content.start <= region.start && element.content.end >= region.end)
@@ -105,7 +117,7 @@ export function authorSpotStyleEdits(project: CourseProjectV10, spot: ComponentA
   const previous = instance.authoring?.records?.[spot.authorKey]
   authorSpotEdit(project, { ...spot, sourceRegion: region, initialValue: spot.sourceRegion ? spot.initialValue : previous!.binding.baseline },
     spot.sourceRegion ? spot.initialValue : previous!.binding.baseline)
-  const scan = scanHtmlSource(source), index = indexHtmlElements(source, scan.tokens)
+  const scan = scanAuthorHtml(instance.data, source), index = indexHtmlElements(source, scan.tokens)
   const owner = index.elements.filter(element => element.content.start <= region.start && element.content.end >= region.end)
     .sort((a, b) => a.full.end - a.full.start - (b.full.end - b.full.start))[0]
   if (!owner || owner.name !== spot.binding.path.at(-1)?.tag) throw new Error('精确HTML父元素已变化，请重新选择')
@@ -163,7 +175,7 @@ export function authorSpotEdit(project: CourseProjectV10, spot: ComponentAuthorF
     const raw = source.slice(region.start, region.end)
     let replacement = value
     if (region.encoding && region.kind === 'data') {
-      const tokens = scanHtmlSource(source).tokens
+      const tokens = scanAuthorHtml(instance.data, source).tokens
       const attribute = tokens.flatMap(token => token.attributes ?? []).find(item => item.valueSpan?.start === region.start && item.valueSpan.end === region.end)
       const text = tokens.some(token => token.kind === 'text' && token.span.start <= region.start && token.span.end >= region.end)
       if ((region.encoding === 'html-text' ? !text : !attribute) || decodeHtmlEntities(raw) !== spot.initialValue)

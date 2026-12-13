@@ -73,6 +73,24 @@ function textStyleKey(style: ResolvedTextStyle): string {
 }
 
 export interface PptxTextLink { start: number; end: number; url: string; tooltip?: string }
+
+/** PptxGenJS skips splitting runs ending in a newline and adds a break before
+ * style changes in other multiline runs. Mark only the authored line endings. */
+export function pptxRichTextLines(runs: PptxGenJS.TextProps[]): PptxGenJS.TextProps[] {
+  if (runs.length < 2 && !runs[0]?.text?.endsWith('\n')) return runs
+  return runs.flatMap((run, index) => {
+    if (!run.text?.includes('\n')) return run
+    const lines = run.text.split(/\r?\n/)
+    const last = lines.length - 1
+    if (!lines[last] && index < runs.length - 1) lines.pop()
+    return lines.map((text, i) => ({ text, options: { ...run.options, breakLine: i < last } }))
+  })
+}
+
+function pptxCornerRadius(node: TextNode | ShapeNode, scale: CanvasScale) {
+  return clamp(node.style.cornerRadius * scale.x, 0, Math.min(node.width * scale.x, node.height * scale.y) / 2)
+}
+
 function pptxTextRuns(node: TextNode, fontSize: number, links: PptxTextLink[]): PptxGenJS.TextProps[] {
   const characters = Array.from(node.text)
   const boundaries = new Set<number>([0, characters.length])
@@ -164,23 +182,15 @@ export function addPptxTextNode(
     ? verticalRendered?.fontSize ??
       renderTextNodeCanvas(node, node.width).fontSize
     : node.style.fontSize
-  const backgroundAlpha = node.opacity * node.style.backgroundOpacity
-  const cornerRatio = Math.min(effectiveNode.width, effectiveNode.height) > 0
-    ? clamp(
-        node.style.cornerRadius /
-          Math.min(effectiveNode.width, effectiveNode.height),
-        0,
-        1,
-      )
-    : 0
+  const backgroundAlpha = node.opacity * node.style.backgroundOpacity * pptxColorAlpha(node.style.backgroundColor)
 
-  slide.addText(pptxTextRuns(node, renderedFontSize, links), {
+  slide.addText(pptxRichTextLines(pptxTextRuns(node, renderedFontSize, links)), {
     flipH: node.flipX,
     flipV: node.flipY,
     ...pptxNodePosition(effectiveNode, scale),
     objectName: pptxObjectName(node),
     shape: node.style.cornerRadius > 0 ? 'roundRect' : 'rect',
-    rectRadius: cornerRatio,
+    rectRadius: pptxCornerRadius(effectiveNode, scale),
     rotate: pptxRotation(node.rotation),
     margin: node.style.padding * PIXELS_TO_POINTS,
     align: node.style.align,
@@ -269,7 +279,7 @@ function shapeLine(node: ShapeNode): PptxGenJS.ShapeLineProps {
   }
   return {
     color: pptxColor(node.style.borderColor),
-    transparency: pptxTransparency(node.opacity * node.style.borderOpacity),
+    transparency: pptxTransparency(node.opacity * node.style.borderOpacity * pptxColorAlpha(node.style.borderColor)),
     width: Math.max(0.1, node.style.borderWidth * PIXELS_TO_POINTS),
     dashType: node.style.lineStyle === 'dotted'
       ? 'sysDot'
@@ -291,7 +301,7 @@ function shapeFill(node: ShapeNode): PptxGenJS.ShapeFillProps {
   }
   return {
     color: pptxColor(node.style.fillColor),
-    transparency: pptxTransparency(node.opacity * node.style.fillOpacity),
+    transparency: pptxTransparency(node.opacity * node.style.fillOpacity * pptxColorAlpha(node.style.fillColor)),
   }
 }
 
@@ -469,13 +479,7 @@ export function addPptxShapeNode(
     objectName,
     fill: shapeFill(node),
     line: shapeLine(node),
-    rectRadius: node.shapeType === 'rounded-rectangle'
-      ? clamp(
-          node.style.cornerRadius * scale.x,
-          0,
-          Math.min(node.width * scale.x, node.height * scale.y) / 2,
-        )
-      : undefined,
+    rectRadius: node.shapeType === 'rounded-rectangle' ? pptxCornerRadius(node, scale) : undefined,
   })
   return []
 }

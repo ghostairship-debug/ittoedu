@@ -14,11 +14,13 @@ HTML 引用相对图片、样式等文件时，先在已授权目录中用正式
 
 进入正式制作后，完整新作在同一工程形成整作布局框架，独立主场景从首批就进入正式页面，场景内翻卡、揭示和反馈保局部状态，再沿当前框架接力素材和互动；不把整课封成一页大程序再另加导航。已确定的页面、原生内容和布局以跨页批次提交；框架含真实标题、关键正文、关系与所需素材/操作空间。分幕图片的外框随本幕景别和证据决定。父任务只对位置已确定的图片直接应用，其他图片把就绪来源交给负责本幕构图的制作组。连续模拟按共享状态保适当持续程序，不为分页拆坏机制。未知机制按需局部试验，已确定结构不等待它反复精修。
 
+共同字体与颜色沿正式 `course.configure.settings.designTokens` 采用；`theme.css` 承接 Web 字号、间距和共用样式，原生对象仍沿自身 appearance／数据输入落实，不能假定主题覆盖全部原生对象。有理由的局部变式按内容采用，共同基准实质变化时同步相关使用处。
+
 装配到已有区域前读取该对象/容器的当前内容与frame，按实际可用尺寸准备素材及程序内部视口；继续沿同一对象改内容，保留未要求改的外框和邻居。软件提供正式几何和身份，不凭旧策划猜尺寸或为改内容另建同位置对象。新建/明确重做范围可重新设计区域，普通接力修改不重新排整页。采用新片段时，`project.apply` 的可选 `region:{width,height,transform:[1,0,0,1,x,y]}` 将局部尺寸交给测量、位置交给正式frame，单项、`operations` 及新页首稿均可使用。百分比、`vw/vh` 和响应式布局以这个局部视口运行，不要求固定像素根；省略区域仍可表达整页或有意重叠。已有对象的 `content/redo` 保留当前frame，明确移动或缩放用 `object.update`。数量图示的标注、比例与几何由同一组数据和单位尺度推导；固定比例图保留纵横比，最后一次几何修改后核对实际呈现。素材插入和编译成功尚不证明内部视口、文字裁切或操作结果已正确，按受影响属性观察实际画面与后态。
 
 独立子任务可以用 `delegate.agent` 的 `target:{project?,path,region?}` 指向已观察页面或对象，宿主冻结当前frame、内部视口及相关外围事实；纯素材任务可省略。模型给清楚表达目标、操作后果、反馈及必要共同约定，软件负责冻结来源与目标，不让父子重复转抄整课或各算一套位置。子任务返回的实际 `source` 可直接交 `project.apply.from`，宿主收齐同组相对依赖并沿本次区域装配；父模型检查集成后的画面和主动作，不需复制长源码或逐文件保存登记。
 
-`file.create` 或 `file.open` 返回整文档目标。普通新course-v10自带一个空Slide，分页作品框架计入并复用或改名它；其余页面在整课授权下用 `project.apply {path:"pages",intent:"surface.add",pages:[{kind:"slide",title:页面名称},…]}` 批量建立。完整程序作品可直接用 `project.apply {path:"entry.html",intent:"program.set",content:完整HTML}` 或 `from` 建立真实 Source 根入口，软件采用同组资源，使用实际视口，不要求附带Slide；仅未动过的工厂空白页可随该操作替换，已有内容保留。后续沿同一 `entry.html` 或实际对象文件续改。单页或数组中的每页可同时携带 `content` 或授权源文件 `from` 首稿，软件建页并装配内容，一次提交/撤销；已有空白页保留。用 `file.create` 回执的 `data.course.surfaces[]`、建页或改名回执的 `data.targets[]` 中实际 `path` 或 `target` 直接续写。接手已有工程且尚无目标时，用 `listChildren {target:整文档句柄,limit:100}` 取得各页 `target`，更长目录按回执分页。用 `batch` 跨同一课件的已授权页面装配，软件分配身份并一次提交/撤销。冲突或明确刷新诊断才取新事实。
+`file.create` 或 `file.open` 返回整文档目标。普通新course-v10自带一个空Slide，分页作品框架计入并复用或改名它；其余页面在整课授权下用 `project.apply {path:"pages",intent:"surface.add",pages:[{kind:"slide",title:页面名称},…]}` 批量建立。完整程序作品可直接用 `project.apply {path:"entry.html",intent:"program.set",content:完整HTML}` 或 `from` 建立真实 Source 根入口，软件采用同组资源，使用实际视口，不要求附带Slide；仅未动过的工厂空白页可随该操作替换，已有内容保留。后续沿同一 `entry.html` 或实际对象文件续改。单页或数组中的每页可同时携带 `content` 或授权源文件 `from` 首稿，软件建页并装配内容，一次提交/撤销；已有空白页保留。用 `file.create` 回执的 `data.course.surfaces[]`、建页或改名回执的 `data.targets[]` 中实际 `path` 或 `target` 直接续写。接手已有工程且尚无目标时，用 `listChildren {target:整文档句柄,limit:100}` 取得各页 `target`，更长目录按回执分页。用 `batch` 跨同一课件的已授权页面装配，软件分配身份并一次提交/撤销。冲突或明确刷新诊断才取新事实。 `program.set` 回执中的 `rootCount`、`containerCount`、`replacedFactoryEmptyRoot` 说明实际形态后果，用于核对已有内容保全，不能代替画面和接手体验。
 
 新建或明确重做的自由范围，也可向已观察的页面结构路径用`project.apply intent:"insert"`／`"redo"`整段提交普通HTML/CSS/SVG构图，软件测量并装配可保真的独立内容，共同依赖保合理整体。已观察且同一工程内的多个页面、内容或源码，用 `project.apply {operations:[{path:"实际页面或内容路径",intent:"insert",content:"实际内容"},…]}` 同批提交；每项沿用原 content/from/edits 输入，软件准备内容并在同一次正式事务装配，逐项返回诊断和当前路径。此批只引用已有正式路径；新页面的已确定首稿可随 `surface.add` 提交，真正依赖新对象回执的部分才接下一批。首段入工程后沿实际对象和源文续改，不维护外部HTML同步。两条入口按表达需要选择，不为方法强迫输入格式。独立讲解和局部程序已经确定时，从第一批就按各自合理范围表达，可用同批operations向同页插入多个片段，无需先提交整页脚本再拆分。软件会把可确定的固定单根程序的实测页面位置交给正式frame，保留原内部坐标和脚本；不要再为同一片段手工归零一次、补frame一次。普通续改继续保留已读人工frame，未知耦合脚本仍保整体。
 
@@ -32,7 +34,7 @@ HTML 引用相对图片、样式等文件时，先在已授权目录中用正式
 
 独立内容链接/按钮的目的页已知时，插入可直接带 `click:{action:"location-go",value:"已观察的目的页句柄"}`；同批跨页插入全部已确定入口，软件同时生成正式导航规则，无需先写导航程序、复制再移动，或等待新对象句柄另绑一批。现有对象继续用 `interaction.update`。
 
-持续导航沿 `project.list` 返回的 `global/overlay.json` 结构路径一次装配，`region` 给导航实际区域与局部视口，普通 HTML 内经 `window.courseNavigationReady` 读取正式场景与当前进度、执行正式动作；不逐页复制导航、拼内部身份或重复注册键盘。软件维护注入、资源、订阅和销毁，设计及接口边界见[导航与控制](teacher-controller.md)。全局底层同理使用实际 `global/underlay.json` 路径，已有导航与人工布局仍沿当前对象续改。
+持续导航沿 `project.list` 返回的 `global/overlay.json` 结构路径一次装配，`region` 给导航实际区域与局部视口，普通 HTML 内经 `window.courseNavigationReady` 读取正式场景与当前进度、执行正式动作；不逐页复制导航、拼内部身份或重复注册键盘。软件维护注入、资源、订阅和销毁，设计及接口边界见[导航与控制](teacher-controller.md)。已有导航与人工布局仍沿当前对象续改。
 
 软件准备专业数据、容器和身份。正文可独立插入；公式用 `kind:"formula"`，简单图形用 `kind:"shape"` 与实际 `shapeType`。Flow 正文插入可选 `destination:"document"`，纸张浮层选 `"paper"`。需要专业表格、图表或填空时同样使用已有类型，再依实际对象能力填写内容。不要把 `object.author` 当插入入口，或把 `object.place` 当图片入口。
 
@@ -40,9 +42,19 @@ HTML 引用相对图片、样式等文件时，先在已授权目录中用正式
 
 要调文字外观，直接用插入回执 `products[].target` 接 `object.update`，批次按 `operationIndex` 找对象；绑定动作可用同条回执的 `instanceId`。接手已有对象时也可使用 `project.list/read` 返回的对象路径。例如 `properties.appearance={fontSize:40,color:"#15384d"}`；局部位置尺寸用 `properties.frame`，多对象对齐或分布用 `object.layout`，结果是一次性几何排列；普通组仍可自由手调。需要组合或解除一层时使用同一工具的 `group`/`ungroup`，保留成员身份，具体保全与权限以回执为准。 已有正文与人改仅需重新构图时，用 `object.layout` 的 `reflow` 提交临时 HTML/CSS 槽位；软件注入当前内容并只采用几何。参数及并发保全边界见工作台的工程文件说明。复用已观察对象的外观可用 `appearanceFrom`，不反复转抄所有样式。已确定且独立的内容可同批调用准备；需要前一回执的新目标时顺序推进。
 
+## 共享 Runtime 与原生覆盖
+
+呈现脚本确有持续空间、共享过程或跨幕运动时，沿当前工程实际 `global/underlay.json` 结构路径装配共享 Runtime，给出其设计区域；全局层承载持续绘制、运动与跨幕过程，正式场景、页内状态、入口和进度沿现有导航。原生文字、媒体、控件和状态按各幕内容装配，局部组使用已经交付的空间、锚点和状态接口。
+
+用脚本的坐标与锚点承接原生覆盖。高频绘制和临时相机状态留在 Runtime，按实际时间更新；仅在动作或有意义的状态变化时跨层传递必要数据。全幅绘制层让前景控件保持可操作，直接操纵的局部使用有界操作区域。核对正式切换时共享实例和对象是否延续，并同时看命中、绘制与实际反馈；动画回调次数只作诊断。首稿与终稿沿同一持续结构，检查与润色按实际要求安排。
+
+同一科学模型只维护一个可读源码模块，由相关实验引用；跨幕传实际结果，不在每页复制计算与状态。`project.list` 提供当前 `.modules/` 路径，局改作者模块即可，不为找模块重写整份 data.json。频繁共同变化的画面、状态、声音和计算可以保留在同一局部程序。
+
 ## 场景与状态接线
 
-正式场景、命名状态、共享状态与具体接线可直接读取[原生场景、状态和互动示例](native-scene-interaction.md)。
+同一 Slide 内可独立进入、回看和编辑的揭示、证据对照或选择后果，用 `presentation.update` 建立命名状态，设置初始画面，共用标题和底图，只覆盖各状态实际变化的文字、媒体、位置或可见性。用 `interaction.update` 的 `presentation.set` 将入口和返回按钮接到正式状态 ID。联动的局部 Runtime 读取 `context.interactions.currentStateId()`，让正式状态成为该分支的唯一来源；拖动位置、实时计算和连续运动仍由 Runtime 维护。需被跨场景条件引用的线索或选择用 `course.logic` 声明共享值。
+
+正式动作、对象进退场和场景转场沿 `interaction.update`。复杂动画改当前源码或参数，普通过渡可用宿主已有快照；不把手动时间轴、全局暂停或任意运行状态热换恢复作为通用前置。沿本次检查分工实点代表路径，核对进入状态、可见内容和回走结果；具体输入见[原生场景、状态和互动示例](native-scene-interaction.md)。
 
 ## 专业表格与图表数据
 
@@ -121,12 +133,6 @@ async mount(context) {
 
 复杂实验保留一个局部程序，内部有自己的图形、控制项和反馈；实验外标题、知识说明和其他素材继续独立。跨页记录或导航只使用已观察的宿主能力，不以界面文案假装联动。成功装配回执的 `files` 给当前路径和 `frame/viewport`，软件生成的短 Source 入口及本次明确写入的主 Source 还返回 `content`；可直接沿这些当前事实接续，不为确认刚写的同一源码再读一遍。未返回内容的路径仍按需读取，`staleSnapshot` 表示提交后另有修改，需要读取当前稿；不为改文案重读默认运行器和其依赖包。
 
-完整组件 Source 的 `mount(context)` 须返回 `update(nextInstance)` 和 `dispose()`；更新依赖数据时消费完整实例并保留无关运行状态，纯静态绘制可用空 `update`。
-
-接入局部业务或宿主端口时，可向当前实例主 Source 路径用 `project.apply intent:"enhance"` 提交普通模块，导出 default 函数或具名 `enhance(context)`。软件等待原实现挂载、组合增强并维护其更新/销毁生命周期；模型只写本次业务。`context` 提供当前 `root/instance/scope`、局部委托监听 `listen(type,selector,listener)`、首值与后续值共用的 `observe(key,render)`，以及显式状态别名 `bindings`。回执 `enhancementPath` 是实际业务模块，后续沿该路径用普通 `content` 或局部 `edits` 续改；完整 Source 的 `content` 编辑继续有效。
-
-对象的 `object.update.properties.stateBindings` 将业务别名映射到已声明的标量 `courseState.key`；只合并提供项，单项 `null` 删除该别名，整体 `null` 清空。增强使用 `bindings.get/set/observe(alias)`，其中 `observe` 立即给首值并自动管理后续订阅。同课普通复制保持共享，已有托管输入键复制映射时同步重绑；软件不扫描改写任意 JS 字符串。结构化 JSON 运行状态继续由局部业务显式使用 `scope.state`。
-
-`scope.state/events.subscribe` 和 `teacherController.subscribe` 已随挂载自动清理，无需重复包 `scope.cleanup`；原始 state/tc 订阅不回放当前值，首次显示另读 `get/read`，或对状态使用增强的 `observe`。`listen` 自动清理局部 DOM 监听，自行建立的其他监听、定时器或 Observer 等资源按需交给 `scope.cleanup`。普通暂停、跨页保留当前挂载；销毁、取消或重置时清理，不把每次离页当成程序重建。
+需要接入宿主端口、添加 `enhance`、绑定共享状态或完整深改 Source 时，沿当前实例或共享定义的实际源码入口继续；操作与更新/清理合同统一见[工程文件](../../workbench-usage/references/project-files.md)。普通正文、样式和脚本仍改当前 `.content.html`，不用为内容修改重写运行器。
 
 装配后看最重要片段的真实画面与操作，发现放大、裁切、滚动条、默认字号不合适或图文条件不一致就修该素材及必要的正式frame。根据实际可用范围调整构图、信息量和控件，保留可读字号与明确反馈；仅隐藏滚动条或缩小全部文字不能证明内容放得下。沿回执给出的当前正文、Source及诊断续改；高层入口确实不能完成时使用已有源码或文件入口，保留原输入与正式目标，不用整页截图掩盖局部问题，也不把一次插入成功当作视觉与互动已经通过。

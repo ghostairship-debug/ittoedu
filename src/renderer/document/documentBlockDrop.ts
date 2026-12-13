@@ -53,19 +53,31 @@ export function documentBlockDropTarget(content: DocumentContent, root: HTMLElem
   find(content.blocks)
   if (!found) return null
   const destination = documentBlockContainerAt(content, root, point, excluded,cachedRects), { rect } = destination
-  const candidates = destination.blocks.filter(block => !excluded.has(block.id) && rect(block))
+  const candidates: { id: string; bounds: DOMRect }[] = []
+  for (const block of destination.blocks) {
+    if (excluded.has(block.id)) continue
+    const bounds = rect(block)
+    if (bounds) candidates.push({ id: block.id, bounds })
+  }
   if (!candidates.length) {
     const bounds = destination.parent && rect(destination.parent)
     return bounds ? { targetId: destination.parent!.id, side: 'inside', top: bounds.top, left: bounds.left, width: bounds.width } : null
   }
+  const edge = ({ id, bounds }: typeof candidates[number], side: 'before' | 'after'): DocumentBlockDropTarget => ({
+    targetId: id, side, top: side === 'before' ? bounds.top : bounds.bottom, left: bounds.left, width: bounds.width,
+  })
+  // A float can extend above or below its following paragraph. Outside the
+  // whole visible group, anchor to the first or last block in reading order.
+  if (candidates.every(({ bounds }) => point.y < bounds.top)) return edge(candidates[0]!, 'before')
+  if (candidates.every(({ bounds }) => point.y > bounds.bottom)) return edge(candidates[candidates.length - 1]!, 'after')
   let closest: DocumentBlockDropTarget | null = null, distance = Infinity
   for (const block of candidates) {
-    const bounds = rect(block)!
+    const bounds = block.bounds
     for (const side of ['before', 'after'] as const) {
       const top = side === 'before' ? bounds.top : bounds.bottom
       if (Math.abs(point.y - top) < distance) {
         distance = Math.abs(point.y - top)
-        closest = { targetId: block.id, side, top, left: bounds.left, width: bounds.width }
+        closest = edge(block, side)
       }
     }
   }

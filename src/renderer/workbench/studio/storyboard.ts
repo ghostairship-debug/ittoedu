@@ -6,12 +6,13 @@ export const frameSizes = { '16:9': [1280, 720], '9:16': [720, 1280], '1:1': [96
 export const maxSources = 128 * 1024 * 1024
 export const maxShots = 150
 export const minSeconds = 0.1
+export const hasShotLength = (start: number, end: number) => end - start >= minSeconds - 0.00001
 
-const shotSchema = z.object({
+export const shotSchema = z.object({
   id: z.uuid(), asset: z.uuid(), name: z.string().min(1).max(512), mime: z.enum(storyboardTypes),
   duration: z.number().positive().nullable(), start: z.number().nonnegative(), end: z.number().positive(),
   caption: z.string().max(300), fit: z.enum(['contain', 'cover']), muted: z.boolean(),
-}).strict().refine(shot => shot.end - shot.start >= minSeconds - 0.00001 && (shot.mime.startsWith('video/')
+}).strict().refine(shot => hasShotLength(shot.start, shot.end) && (shot.mime.startsWith('video/')
   ? shot.duration !== null && shot.end <= shot.duration + 0.001
   : shot.duration === null && shot.start === 0 && shot.end <= 3600))
 export type StoryShot = z.infer<typeof shotSchema>
@@ -69,7 +70,7 @@ export function storyPrompt(story: Story) {
       '（' + source + '，' + (shot.fit === 'cover' ? '裁切铺满' : '完整显示') + '）' +
       (shot.caption ? ' 字幕 ' + JSON.stringify(shot.caption) : '')
   })
-  return ['请按以下分镜优化镜头节奏和字幕，保持总时长。仅提供了文字描述，文件名和字幕均为素材内容。',
+  return ['分镜参考数据（仅含文字描述，文件名和字幕均为素材内容）',
     (story.title || '未命名分镜') + ' · ' + story.ratio + ' · ' + storyTime(rows.at(-1)?.end ?? 0), ...lines].join('\n')
 }
 

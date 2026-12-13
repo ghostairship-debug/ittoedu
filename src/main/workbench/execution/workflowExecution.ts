@@ -1,8 +1,14 @@
 import { z } from 'zod'
 import type { ExecutionRunRecord, ExecutionToolRecord } from '../../../shared/workbench/execution'
 import type { WorkflowNode, WorkflowNodeState, WorkflowState } from '../../../shared/workbench/workflow'
+import type { ToolResult } from '../../../shared/workbench/tools'
+import type { ContentApplyDiagnostic } from '../../../core/contentApply/planning/types'
+import { contentApplyFact } from '../../../core/tools/modelToolResult'
+import { modelJsonFits } from '../../../core/tools/modelDeliveryBudget'
+import type { ViewCheckInput, ViewCheckReceipt } from '../../../core/tools/ViewActionTools'
 import { serviceToolOutcome, toolFailed } from './executionOutcome'
 import { toolRegistration } from '../../../core/tools/ToolCatalog'
+import { workflowTextProduct } from '../../../core/tools/WorkflowIntent'
 import { contextMessageId, projectModelDeliveryValue } from './ExecutionContextProjection'
 import { resolveWorkflowInput, workflowNodeComplete } from './workflowGraph'
 
@@ -13,6 +19,12 @@ export function workflowOutputSource(node: WorkflowNodeState): string | undefine
   return undefined
 }
 
+function workflowToolReceipt(node: WorkflowNodeState, sources: ReadonlyMap<string, ExecutionRunRecord>) {
+  const runId = node.resultRunId ?? node.runId, callId = node.resultCallId ?? node.callId
+  const tool = runId && callId ? sources.get(runId)?.tools.find(value => value.callId === callId) : undefined
+  return tool?.state === 'returned' ? tool.result : undefined
+}
+
 /** Read the original owner record. A graph stores references, never copied tool bodies. */
 export function workflowOutputValue(state: WorkflowState, id: string, sources: ReadonlyMap<string, ExecutionRunRecord>): unknown {
   const node = state.nodes[id]
@@ -21,10 +33,44 @@ export function workflowOutputValue(state: WorkflowState, id: string, sources: R
   const sourceId = node.resultRunId ?? node.runId
   const source = sourceId ? sources.get(sourceId) : undefined
   if (node.resultCallId ?? node.callId) {
-    const tool = source?.tools.find(value => value.callId === (node.resultCallId ?? node.callId))
-    return tool?.state === 'returned' ? tool.result : undefined
+    return workflowToolReceipt(node, sources)
   }
   return node.messageIndex !== undefined ? source?.messages[node.messageIndex]?.content : undefined
+}
+
+function slideAdoptionSummary(receipt: ToolResult | undefined, includeCheckInputs: boolean, budget: number) {
+  if (receipt?.kind === 'error') return { kind: 'error', code: receipt.code, message: receipt.message,
+    ...(receipt.data && typeof receipt.data === 'object' && 'commit' in receipt.data ? { commit: receipt.data.commit } : {}) }
+  const apply = contentApplyFact('project.apply', receipt)
+  if (!apply || receipt?.kind !== 'read') return undefined
+  type PageIssue = ContentApplyDiagnostic & { path?: string; surfaceId?: string }
+  type Check = { available: boolean; input?: ViewCheckInput }
+  const { targets, pageDiagnostics, playbackChecks } = receipt.data as { targets?: unknown[]; pageDiagnostics?: PageIssue[];
+    playbackChecks?: { reveal: Check & { mode?: 'entry' | 'reveal' }; choice: Check } }
+  const located = (pageDiagnostics ?? []).filter(issue => issue.level !== 'info')
+  const key = (issue: PageIssue) => JSON.stringify([issue.level, issue.code, issue.message, issue.sourcePath, issue.file, issue.line, issue.column, issue.reference])
+  const locatedKeys = new Set(located.map(key))
+  const issues: PageIssue[] = [...located, ...apply.diagnostics.filter(issue => issue.level !== 'info' && !locatedKeys.has(key(issue)))]
+  // Keep error locations ahead of warnings when the ordinary model delivery budget truncates the list.
+  const errors = issues.filter(issue => issue.level === 'error')
+  const summary = { commit: apply.commit, usability: apply.usability, ...(targets ? { pageCount: targets.length } : {}),
+    diagnosticCount: issues.length, errorCount: errors.length,
+    ...(issues.length ? { pageDiagnostics: [...errors, ...issues.filter(issue => issue.level !== 'error')]
+      .map(({ lineText: _source, ...location }) => location) } : {}) }
+  if (!playbackChecks) return summary
+  // Each executable input stays whole. When the graph already owns the checks, its result nodes carry the actual observations.
+  if (includeCheckInputs && modelJsonFits({ ...summary, playbackChecks }, budget)) return { ...summary, playbackChecks }
+  const { available, mode } = playbackChecks.reveal
+  return { playbackChecks: { reveal: { available, ...(mode ? { mode } : {}) }, choice: { available: playbackChecks.choice.available } }, ...summary }
+}
+
+function slidePlaybackSummary(receipt?: ToolResult) {
+  if (receipt?.kind === 'error') return { status: 'unverified', code: receipt.code, message: receipt.message }
+  const check = receipt?.kind === 'read' ? (receipt.data as { check?: ViewCheckReceipt } | null)?.check : undefined
+  if (!check) return undefined
+  return { status: check.status, ...(check.initial?.kind === 'error' ? { code: check.initial.code, message: check.initial.message } : {}),
+    steps: check.steps.map(({ index, target, expectation, result }) => ({ index, target, expectation,
+      ...(result.kind === 'error' ? { code: result.code, message: result.message } : {}) })) }
 }
 
 /** Invocation success and job completion are different facts. A wait remains running. */
@@ -128,12 +174,13 @@ function isolatedDependencyOutput(state: WorkflowState, id: string, sources: Rea
 export function isolatedWorkflowHandoff(record: ExecutionRunRecord, definition: Extract<WorkflowNode, { kind: 'worker' }>,
   sources: ReadonlyMap<string, ExecutionRunRecord>) {
   const state = record.workflow!
+  const textProduct = workflowTextProduct(definition)
   const dependencies = Object.fromEntries((definition.needs ?? []).map(id => [id, {
     status: state.nodes[id].status, sourceId: workflowOutputSource(state.nodes[id]),
     output: isolatedDependencyOutput(state, id, sources),
   }]))
   return { name: state.definition.name, revision: state.revision,
-    current: { id: definition.id, kind: 'worker' as const, task: definition.task,
+    current: { id: definition.id, kind: 'worker' as const, task: definition.task, ...(textProduct ? { textProduct } : {}),
       inputs: { dependencies, ...(definition.inputs === undefined ? {} : {
         provided: resolveWorkflowInput(definition.inputs, id => isolatedDependencyOutput(state, id, sources, true)),
       }) } },
@@ -163,10 +210,20 @@ export function workflowContextData(record: ExecutionRunRecord, sources: Readonl
       ...(state.nodes[node.id].error ? { error: state.nodes[node.id].error } : {}),
       ...(state.nodes[node.id].reason ? { reason: state.nodes[node.id].reason } : {}),
       ...(state.nodes[node.id].jobId ? { job: state.nodes[node.id].jobId } : {}) })),
-    ...(state.definition.schemaVersion === 2 ? { results: Object.fromEntries(state.definition.nodes
-      .filter(node => state.nodes[node.id].status === 'succeeded' && (node.kind === 'worker'
-        || !state.definition.nodes.some(other => other.needs?.includes(node.id))))
-      .map(node => { const sourceId = workflowOutputSource(state.nodes[node.id]), value = workflowOutputValue(state, node.id, sources)
-        return [node.id, { sourceId, output: projectOutput && sourceId
-          ? projectModelDeliveryValue(value, sourceId, Math.max(1024, Math.floor(12000 / state.definition.nodes.length))) : value }] })) } : {}) }
+    ...(state.definition.schemaVersion === 2 ? { results: Object.fromEntries(state.definition.nodes.flatMap(node => {
+      const status = state.nodes[node.id], sourceId = workflowOutputSource(status)
+      const slides = node.kind === 'tool' && node.id.endsWith(':slides') && node.call.name === 'project.apply'
+        && node.call.input && typeof node.call.input === 'object' && 'pagesFrom' in node.call.input
+      const playback = node.kind === 'tool' && node.call.name === 'view.check' && /:check-(?:reveal|choice)$/.test(node.id)
+      const save = node.kind === 'tool' && node.call.name === 'file.save' && node.id.endsWith(':save-slides')
+      if (status.status !== 'succeeded' && !((slides || playback || save) && status.status === 'failed')) return []
+      if (!slides && !playback && !save && node.kind !== 'worker' && state.definition.nodes.some(other => other.needs?.includes(node.id))) return []
+      const budget = Math.max(1024, Math.floor(12000 / state.definition.nodes.length))
+      const value = slides ? slideAdoptionSummary(workflowToolReceipt(status, sources),
+        !state.nodes[node.id.replace(/:slides$/, ':check-reveal')], projectOutput ? budget : Infinity)
+        : playback ? slidePlaybackSummary(workflowToolReceipt(status, sources))
+          : save ? workflowToolReceipt(status, sources) : workflowOutputValue(state, node.id, sources)
+      return [[node.id, { sourceId, output: projectOutput && sourceId
+        ? projectModelDeliveryValue(value, sourceId, budget) : value }]]
+    })) } : {}) }
 }

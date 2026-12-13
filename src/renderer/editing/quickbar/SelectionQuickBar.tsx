@@ -30,7 +30,7 @@ export interface SelectionQuickBarProps {
   /** A different selection closes open popovers. */
   selectionKey?: string
   /** Distance kept above the selection, e.g. to leave a rotation handle reachable. */
-  aboveOffset?: number
+  aboveOffset?: number | ((anchor: QuickBarRect, bounds: QuickBarBounds, size: { width: number; height: number }) => number | undefined)
   children: ReactNode
 }
 
@@ -78,7 +78,8 @@ export function SelectionQuickBar({ anchor, bounds, label, suspended = false, se
   }, [open])
   if (!anchor || !bounds) return null
   const measured = size ?? { width: 0, height: 34 }
-  const position = placeQuickBar(anchor, bounds, measured, 8, aboveOffset)
+  const offset = typeof aboveOffset === 'function' ? aboveOffset(anchor, bounds, measured) : aboveOffset
+  const position = placeQuickBar(anchor, bounds, measured, 8, offset)
   // Popovers may leave the selection's editor; only the window limits them.
   const spaceAbove = position.top - 8, spaceBelow = window.innerHeight - position.top - measured.height - 8
   const direction = spaceBelow >= spaceAbove ? 'down' : 'up'
@@ -152,7 +153,10 @@ export function QuickBarPopoverButton({ children, popoverLabel, popupRole = 'dia
     const node = popup.current, toolbar = hasOwner ? node?.closest<HTMLElement>('[data-selection-quick-bar]') : anchor.current
     if (!node || !toolbar) return
     const rect = toolbar.getBoundingClientRect(), left = rect.left, width = node.getBoundingClientRect().width
-    const next = Math.max(8, Math.min(left, window.innerWidth - width - 8)) - left
+    // The popup is positioned relative to the whole bar. Follow its own
+    // trigger so a right-hand tool doesn't hide the text at the left edge.
+    const triggerLeft = anchor.current?.getBoundingClientRect().left ?? left
+    const next = Math.max(8, Math.min(triggerLeft, window.innerWidth - width - 8)) - left
     setHorizontal(previous => previous === next ? previous : next)
     if (!hasOwner) {
       const above = Math.max(0, rect.top - 8), below = Math.max(0, window.innerHeight - rect.bottom - 8)

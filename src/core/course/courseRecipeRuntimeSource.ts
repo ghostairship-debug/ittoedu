@@ -52,7 +52,13 @@ ${body}
 };`
 }
 
+/** Visible button name used by the saved recipe and its pointer-path check. */
+export function choiceOptionLabel(text: string, index: number): string {
+  return String.fromCharCode(65 + index) + '. ' + text
+}
+
 const choiceBody = String.raw`
+    const optionLabel = ${choiceOptionLabel.toString()};
     let chosen = new Set();
     function reset() { chosen = new Set(); feedback = ''; scope.state.set(progressKey, 0); }
     function render() {
@@ -60,7 +66,7 @@ const choiceBody = String.raw`
       const node = shell('.teaching-interaction button[aria-pressed=true]{background:#dbeafe;border-color:#2563eb}');
       const multiple = data.selectionMode === 'multiple';
       data.options.forEach((text, index) => {
-        const option = button(String.fromCharCode(65 + index) + '. ' + text, () => {
+        const option = button(optionLabel(text, index), () => {
           if (multiple) { chosen.has(index) ? chosen.delete(index) : chosen.add(index); feedback = ''; }
           else { chosen = new Set([index]); answer(index === data.correct); }
         });
@@ -78,6 +84,7 @@ const choiceBody = String.raw`
 
 /** Versioned Source for new choices. Historical recipe Source keeps its index/answer contract. */
 const stableChoiceBody = String.raw`
+    const optionLabel = ${choiceOptionLabel.toString()};
     if (data.contractVersion !== 3) throw new Error('data.contractVersion 应为当前选择题源码对应的 3；请修改该字段或同步修改组件源码。');
     const choiceKey = 'component:' + instance.id + ':choice';
     let chosen = new Set(), submitted = false;
@@ -104,10 +111,28 @@ const stableChoiceBody = String.raw`
     }
     function render() {
       if (!active()) return;
-      const node = shell('.teaching-interaction button[aria-pressed=true]{background:#dbeafe;border-color:#2563eb}');
+      const node = shell('.teaching-interaction{position:relative}.teaching-interaction .status{overflow-wrap:anywhere}'
+        + '.teaching-interaction button[aria-pressed=true]{background:#dbeafe;border-color:#2563eb}'
+        + '.teaching-interaction.page-choice{background:transparent;padding:0;border-radius:0}'
+        + '.page-choice p{margin:0 0 .45em}.teaching-interaction.page-choice button{color:inherit;background:transparent;border-color:currentColor;margin:0 .4em .32em 0;max-width:100%;white-space:normal;overflow-wrap:anywhere}'
+        + '.teaching-interaction.page-choice button[aria-pressed=true]{background:color-mix(in srgb,currentColor 12%,transparent);border-color:currentColor;box-shadow:inset 0 0 0 1px currentColor}'
+        + '.teaching-interaction.page-choice button:focus-visible{outline-color:currentColor}.page-choice .status{margin-top:.4em;min-height:1.35em}'
+        + '.page-choice.compact p{margin-bottom:.2em}.page-choice.compact button[data-option-id]{margin-bottom:.16em}.page-choice.compact .status{margin-top:0}'
+        + '.teaching-interaction .status + button{display:block;font-size:.8em;line-height:1.2;padding:0 .5em;margin:0;min-height:24px}');
+      // The formal object paints its background, padding and border outside the
+      // sandbox. Carry its measured type into the controls without painting twice.
+      const paint = current.style || {};
+      let authored = Boolean(paint.background || paint['background-color'] || paint.backgroundColor || paint['background-image'] || paint.backgroundImage);
+      for (const property of ['color','font-family','font-size','font-weight','font-style','line-height','letter-spacing','text-align']) {
+        const value = paint[property] ?? paint[property.replace(/-([a-z])/g, (_, letter) => letter.toUpperCase())];
+        if (typeof value !== 'string' && typeof value !== 'number') continue;
+        authored = true;
+        node.style.setProperty(property, typeof value === 'number' && ['font-size','letter-spacing'].includes(property) ? value + 'px' : String(value));
+      }
+      if (authored) node.classList.add('page-choice');
       const multiple = data.selectionMode === 'multiple';
       data.options.forEach((option, index) => {
-        const control = button(String.fromCharCode(65 + index) + '. ' + option.text, () => {
+        const control = button(optionLabel(option.text, index), () => {
           if (multiple) { chosen.has(option.id) ? chosen.delete(option.id) : chosen.add(option.id); submitted = false; }
           else { chosen = new Set([option.id]); submitted = true; }
           retain(true);
@@ -119,6 +144,20 @@ const stableChoiceBody = String.raw`
         submit.disabled = !chosen.size; node.append(submit);
       }
       status(node, reset);
+      if (feedback) {
+        const message = node.lastElementChild, restart = message.previousElementSibling;
+        const lastControl = restart.previousElementSibling;
+        // Keep reset beside the last option when it already fits there. A
+        // wrapped reset follows the answer so it cannot push feedback away.
+        if (!authored || !lastControl || restart.offsetTop >= lastControl.offsetTop + lastControl.offsetHeight)
+          node.insertBefore(message, restart);
+        if (authored && node.scrollHeight > node.clientHeight) node.classList.add('compact');
+        // Use the actual wrapped answer. Keep all of it visible when it fits; for
+        // a longer explanation open at its first line inside the author's frame.
+        const top = message.offsetTop;
+        if (node.clientHeight) node.scrollTop = Math.min(top, Math.max(0, top + message.offsetHeight - node.clientHeight));
+        if (node.scrollHeight > node.clientHeight) node.tabIndex = 0;
+      }
     }`
 
 const revealBody = String.raw`

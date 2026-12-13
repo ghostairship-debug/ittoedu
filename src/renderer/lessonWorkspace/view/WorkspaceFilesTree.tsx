@@ -1,6 +1,7 @@
 import { isNativeProjectFilename } from '../../../shared/nativeProjectFile'
 import { fileCapabilities } from '../../../shared/workbench/sourceFileKind'
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type DragEvent } from 'react'
+import { createPortal } from 'react-dom'
+import { createContext, useContext, useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type DragEvent } from 'react'
 import { ChevronDown, ChevronRight, File, FileCode2, FileText, Folder, FolderOpen, Plus, Presentation, RotateCw } from 'lucide-react'
 import type { LessonDesktopRequest, LessonDesktopResult, LessonDirectoryEntry } from '../../../shared/lessonDesktopContract'
 import { type RegisteredWorkspaceRoot, type WorkspaceFilesAPI, type WorkspaceFilesRequest, type WorkspaceListItem, type WorkspaceOperationResult } from '../../../shared/workbench/workspaceFiles'
@@ -13,6 +14,9 @@ import { snapshotWorkspaceDrop } from './workspaceDropFiles'
 import { parseWorkspaceEntryDrag, WORKSPACE_ENTRIES_DRAG_TYPE, writeWorkspaceEntryDrag } from '../workspaceMediaDrag'
 import { CommandMenuItems, ContextMenu, moveMenuFocus } from '../../editing/commands/CommandMenu'
 import { explorerContextCommands, explorerNewCommands, type ExplorerCommandPorts } from './explorerCommands'
+
+/** The header stays fixed as the file tree scrolls. Its controls still belong to this tree. */
+export const WorkspaceFileToolsHost = createContext<HTMLDivElement | null>(null)
 
 type Entry = Extract<WorkspaceListItem, { status: 'accessible' }>
 type Dialog = 'create-markdown' | 'create-course' | 'create-text' | 'create-html' | 'mkdir' | 'rename' | 'copy' | 'move' | 'trash'
@@ -36,6 +40,7 @@ export function WorkspaceFilesTree({ directory, files, operation, refreshVersion
   onImportHtml?(directory: SaveDirectoryContext, sourceEntryId?: string): void
   onImportFlow?(directory: SaveDirectoryContext, sourceEntryId?: string): void
 }) {
+  const toolsHost = useContext(WorkspaceFileToolsHost)
   const [root, setRoot] = useState<RegisteredWorkspaceRoot>()
   const [pages, setPages] = useState<Record<string, WorkspaceListItem[]>>({})
   const [expanded, setExpanded] = useState(new Set<string>()), [selection, setSelection] = useState(new Set<string>())
@@ -223,14 +228,19 @@ export function WorkspaceFilesTree({ directory, files, operation, refreshVersion
     const directoryEntryId = row.entry.kind === 'directory' ? row.entry.entryId : row.parentId
     setMenu(undefined); setParentId(directoryEntryId)
     if (root) onSaveDirectoryChange?.({ workspaceId: root.workspaceId, directoryEntryId })
-    if (event?.shiftKey && anchor) {
-      const from = rows.findIndex(value => value.entry.entryId === anchor), to = rows.findIndex(value => value.entry.entryId === row.entry.entryId)
-      setSelection(new Set(rows.slice(Math.max(0, Math.min(from, to)), Math.max(from, to) + 1).map(value => value.entry.entryId)))
-    } else if (event?.ctrlKey || event?.metaKey) setSelection(value => { const next = new Set(value); if (next.has(row.entry.entryId)) next.delete(row.entry.entryId); else next.add(row.entry.entryId); return next })
-    else setSelection(new Set([row.entry.entryId]))
-    if (!event?.shiftKey) setAnchor(row.entry.entryId)
+    // A collapsed folder or cleared selection leaves no visible range to extend.
+    const from = event?.shiftKey && anchor && selection.has(anchor) ? rows.findIndex(value => value.entry.entryId === anchor) : -1
+    if (from >= 0) {
+      const to = rows.findIndex(value => value.entry.entryId === row.entry.entryId)
+      setSelection(new Set(rows.slice(Math.min(from, to), Math.max(from, to) + 1).map(value => value.entry.entryId)))
+    } else {
+      if (event?.ctrlKey || event?.metaKey) setSelection(value => { const next = new Set(value); if (next.has(row.entry.entryId)) next.delete(row.entry.entryId); else next.add(row.entry.entryId); return next })
+      else setSelection(new Set([row.entry.entryId]))
+      setAnchor(row.entry.entryId)
+    }
+    const ticket = ++scopeTicket.current
     if (root && onScope) {
-      const ticket = ++scopeTicket.current, generation = epoch.current
+      const generation = epoch.current
       void files({ type: 'resolve', workspaceId: root.workspaceId, entryId: row.entry.entryId })
         .then(value => { if (ticket === scopeTicket.current && generation === epoch.current) onScope(value.resolvedPath, row.entry.kind === 'file' ? 'file' : 'folder', root.workspaceId) })
         .catch(reason => { if (ticket === scopeTicket.current && generation === epoch.current) setError(message(reason)) })
@@ -488,25 +498,36 @@ export function WorkspaceFilesTree({ directory, files, operation, refreshVersion
       </button>
     </div>{entry.kind === 'directory' && expanded.has(entry.entryId) && renderEntries(entry.entryId)}
   </li>)}</ul>
-  return <div className="workspace-files-tree" aria-busy={busy}>
+  const rootButton = root && <button type="button" className="workspace-tree-root" aria-label="工作空间根目录" aria-pressed={selection.size === 0 && targetDirectory === root.rootEntryId} title={root.resolvedPath} onKeyDown={toolsHost ? keyboard : undefined} data-drop={dropTarget === root.rootEntryId} {...droppable(root.rootEntryId)} onClick={() => { ++scopeTicket.current; onScope?.(root.resolvedPath, 'folder', root.workspaceId); setSelection(new Set()); setParentId(root.rootEntryId); onSaveDirectoryChange?.({ workspaceId: root.workspaceId, directoryEntryId: root.rootEntryId }); setMenu(undefined) }} onContextMenu={event => { event.preventDefault(); setSelection(new Set()); setParentId(root.rootEntryId); setMenu({ x: event.clientX, y: event.clientY, directoryEntryId: root.rootEntryId, htmlImport: 'pick' }) }}>{!toolsHost && <Folder size={16} aria-hidden="true" />}<span>{toolsHost ? '工作空间文件' : root.resolvedPath.replace(/[\\/]+$/, '').split(/[\\/]/).at(-1) || root.resolvedPath}</span></button>
+  const fileActions = (
     <div role="toolbar" aria-label="文件管理" className="workspace-files-primary-actions">
       <details ref={createMenu} className="workspace-files-create-menu">
-        <summary aria-label="新建文件或文件夹" onClick={event => {
+        <summary aria-label="新建文件或文件夹" title="新建文件或文件夹" onClick={event => {
           if (createMenu.current?.open) { setCreateAt(undefined); return }
           const rect = event.currentTarget.getBoundingClientRect()
           setCreateAt({ left: Math.max(0, Math.min(rect.left, window.innerWidth - 200)), top: rect.bottom + 4 })
-        }}><Plus size={15} aria-hidden="true" /><span>新建</span><ChevronDown size={12} aria-hidden="true" /></summary>
+        }}><Plus size={15} aria-hidden="true" />{!toolsHost && <><span>新建</span><ChevronDown size={12} aria-hidden="true" /></>}</summary>
         <div className="workspace-files-create-options command-menu" role="menu" aria-label="新建" style={createAt} onKeyDown={moveMenuFocus}>
           <CommandMenuItems items={explorerNewCommands(blocked, commandPorts)} onRun={item => item.run()} />
         </div>
       </details>
-      <button type="button" title="刷新文件列表" disabled={busy || !root} onClick={() => { void refresh().catch(reason => setError(message(reason))) }}><RotateCw size={14} aria-hidden="true" /><span>刷新</span></button>
+      <button type="button" title="刷新文件列表" aria-label="刷新" disabled={busy || !root} onClick={() => { void refresh().catch(reason => setError(message(reason))) }}><RotateCw size={14} aria-hidden="true" />{!toolsHost && <span>刷新</span>}</button>
     </div>
+  )
+  const feedback = <>
     {notice && <p role="status">{busy ? '正在处理文件…' : notice}</p>}{busy && !notice && <p role="status">正在处理文件…</p>}
     {error && <p role="alert">{error}</p>}
     {results && results.status !== 'success' && <ul className="workspace-file-results" aria-label="文件操作结果">{results.items.map((item, index) => <li key={index} data-status={item.status}>{item.sourcePath?.split(/[\\/]/).pop() ?? item.targetPath?.split(/[\\/]/).pop() ?? '文件'}：{item.status === 'success' ? '已完成' : item.error?.message ?? (item.status === 'cancelled' ? '已取消' : '未完成')}</li>)}</ul>}
+  </>
+  return <div className="workspace-files-tree" aria-busy={busy}>
+    {toolsHost ? createPortal(<>
+      {rootButton ?? <strong>工作空间文件</strong>}
+      {fileActions}
+    </>, toolsHost) : fileActions}
+    {!dialog && feedback}
     <div role="tree" aria-label="工作空间文件" aria-multiselectable="true" onKeyDown={keyboard} onContextMenu={event => { if (!root || (event.target instanceof Element && event.target.closest('.lesson-tree-row, .workspace-tree-root'))) return; event.preventDefault(); setSelection(new Set()); setParentId(root.rootEntryId); setMenu({ x: event.clientX, y: event.clientY, directoryEntryId: root.rootEntryId, htmlImport: 'pick' }) }}>
-      {root && <><button type="button" className="workspace-tree-root" aria-label="工作空间根目录" aria-pressed={selection.size === 0 && targetDirectory === root.rootEntryId} title={root.resolvedPath} data-drop={dropTarget === root.rootEntryId} {...droppable(root.rootEntryId)} onClick={() => { ++scopeTicket.current; onScope?.(root.resolvedPath, 'folder', root.workspaceId); setSelection(new Set()); setParentId(root.rootEntryId); onSaveDirectoryChange?.({ workspaceId: root.workspaceId, directoryEntryId: root.rootEntryId }); setMenu(undefined) }} onContextMenu={event => { event.preventDefault(); setSelection(new Set()); setParentId(root.rootEntryId); setMenu({ x: event.clientX, y: event.clientY, directoryEntryId: root.rootEntryId, htmlImport: 'pick' }) }}><Folder size={16} aria-hidden="true" /><span>{root.resolvedPath.replace(/[\\/]+$/, '').split(/[\\/]/).at(-1) || root.resolvedPath}</span></button>{renderEntries(root.rootEntryId)}</>}
+      {!toolsHost && rootButton}
+      {root && renderEntries(root.rootEntryId)}
     </div>
     {menu && <ContextMenu at={menu} label="文件菜单" onClose={() => setMenu(undefined)}
       items={explorerContextCommands({ blocked, selected: selected.length, pptx: false, flowImport: Boolean(onImportFlow && single?.kind === 'file' && /\.(docx?|md|markdown|txt)$/i.test(single.name)), htmlImport: onImportHtml ? menu.htmlImport : null, externalFile: Boolean(menu.sourceEntryId), externalBlocked: !operation ? '当前界面不能调用系统应用' : menu.sourceName && !fileCapabilities(menu.sourceName).externalOpenAllowed ? '不能从果铃运行可执行文件或系统快捷方式' : null, clipboard: clipboard?.ids.length ?? 0 }, commandPorts)} />}
@@ -517,6 +538,7 @@ export function WorkspaceFilesTree({ directory, files, operation, refreshVersion
       {(dialog === 'rename' || dialog === 'mkdir' || dialog.startsWith('create-')) && <label>名称<input autoFocus aria-label="文件名称" value={name} onChange={event => setName(event.target.value)} onFocus={event => { if (dialog !== 'rename') { const [start, end] = getStemSelectionRange(event.currentTarget.value); event.currentTarget.setSelectionRange(start, end) } }} /></label>}
       {(dialog === 'copy' || dialog === 'move') && <><label>目标文件夹<select aria-label="目标文件夹" value={destination} onChange={event => { void browse(event.target.value).catch(reason => setError(message(reason))) }}>{destinations.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label><p>选择文件夹后可继续进入其子目录。</p></>}
       {dialog === 'copy' && !retry && <label>复制内容<select aria-label="复制内容" value={copyVersion} onChange={event => setCopyVersion(event.target.value as 'disk' | 'current')}><option value="disk">磁盘版本</option><option value="current">当前稿（不保存源文件）</option></select></label>}
+      {feedback}
       {results?.items.some(item => item.error?.code === 'same-name-conflict') && single && (dialog === 'copy' || dialog === 'move') && <button type="button" disabled={busy} onClick={() => action('rename')}>先重命名当前文件</button>}
       {retry ? <><p>未完成的文档引用本地附件。连同资源复制到目标目录，源素材会保留。已完成项不会重复操作。</p><button type="button" disabled={busy} onClick={() => { if (retry.type === 'move' || retry.type === 'copy') void run({ ...retry, operationId: crypto.randomUUID(), resourcePolicy: 'copy' }) }}>连同资源继续</button></> : <button type="button" disabled={busy || ((dialog === 'rename' || dialog === 'mkdir' || dialog.startsWith('create-')) && !name.trim())} onClick={submit}>确认</button>}
       <button type="button" disabled={busy} onClick={close}>取消</button>

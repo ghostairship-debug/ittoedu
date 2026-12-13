@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { PDFDocumentProxy, RenderTask } from 'pdfjs-dist'
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 
@@ -22,7 +22,7 @@ export function PdfPagePreview({ bytes, page, onReady }: { bytes: Uint8Array; pa
   useEffect(() => {
     let live = true
     let destroy: (() => Promise<void>) | undefined
-    setLoaded(null); ready.current?.(false); setError(null)
+    setLoaded(null); setError(null)
     void (async () => {
       try {
         const pdfjs = await import('pdfjs-dist')
@@ -36,28 +36,58 @@ export function PdfPagePreview({ bytes, page, onReady }: { bytes: Uint8Array; pa
     })()
     return () => { live = false; void destroy?.().catch(() => {}) }
   }, [bytes])
-  useEffect(() => {
-    if (!renderWidth || loaded?.bytes !== bytes) return
+  useLayoutEffect(() => {
+    // getPage can fail before PDF.js touches the old pixels. Hide them before
+    // the new page number paints, but keep the same page visible on resize.
+    if (canvas.current) canvas.current.style.visibility = 'hidden'
+  }, [bytes, page])
+  useLayoutEffect(() => {
+    ready.current?.(false)
+    const target = canvas.current
+    if (!target || !renderWidth || loaded?.bytes !== bytes) return
     let live = true
     let render: RenderTask | undefined
-    ready.current?.(false); setError(null)
+    setError(null)
     void (async () => {
+      let buffer: HTMLCanvasElement | undefined
       try {
         // PDF.js owns this canvas until its cancelled render settles. A quick
         // page/width change must not start a competing render on the same one.
         await rendered.current
         if (!live) return
         const source = await loaded.document.getPage(page + 1)
+        if (!live) return
         const initial = source.getViewport({ scale: 1 })
         const viewport = source.getViewport({ scale: Math.min(renderWidth * window.devicePixelRatio / initial.width,
           3600 / Math.max(initial.width, initial.height)) })
-        if (!live || !canvas.current) return
-        canvas.current.width = Math.ceil(viewport.width); canvas.current.height = Math.ceil(viewport.height)
-        render = source.render({ canvas: canvas.current, viewport })
+        const width = Math.ceil(viewport.width), height = Math.ceil(viewport.height)
+        const samePage = target.style.visibility !== 'hidden'
+        if (samePage && target.width === width && target.height === height) {
+          ready.current?.(true)
+          return
+        }
+        // Resizing a canvas clears it immediately. Keep the last complete page
+        // scaled by CSS until PDF.js finishes the replacement, even across cancellations.
+        const display = samePage ? target.getContext('2d') : null
+        if (display) buffer = document.createElement('canvas')
+        const surface = buffer ?? target
+        surface.width = width; surface.height = height
+        render = source.render({ canvas: surface, viewport })
         rendered.current = render.promise.then(() => {}, () => {})
         await render.promise
-        if (live) ready.current?.(true)
+        if (live) {
+          if (buffer && display) {
+            target.width = width; target.height = height
+            display.drawImage(buffer, 0, 0)
+          }
+          target.style.visibility = ''
+          ready.current?.(true)
+        }
       } catch (reason) { if (live) setError(reason instanceof Error ? reason.message : String(reason)) }
+      finally {
+        render = undefined
+        if (buffer) buffer.width = 0
+      }
     })()
     return () => { live = false; render?.cancel() }
   }, [bytes, page, loaded, renderWidth])

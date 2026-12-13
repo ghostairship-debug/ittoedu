@@ -1,11 +1,12 @@
 import { EditorView } from '@codemirror/view'
 import type { VisualRegion } from '../../../shared/workbench/visualRegion'
 import { inspectHtmlPreview } from '../../documentFiles/html/htmlRegionTargets'
+import { mediaRegionTarget, type MediaRegionTarget } from '../../documentFiles/media/mediaRegionTarget'
 import { regionShapeId } from '../../documentFiles/office/pptxRegionShapes'
 import { intersection, maskBounds, maskSamples, type Box, type Mask } from './regionGeometry'
 
 type Candidate = VisualRegion['candidates'][number]
-interface Anchor { bounds: Box; visible: Box; candidate: Candidate; frame?: HTMLIFrameElement }
+interface Anchor { bounds: Box; visible: Box; candidate: Candidate; frame?: HTMLIFrameElement; media?: MediaRegionTarget }
 
 function describe(element: Element): Candidate | undefined {
   const attribute = (name: string) => element.getAttribute(name)
@@ -66,7 +67,9 @@ export function freezeRegionTargets(root: HTMLElement, viewport: Box): Anchor[] 
     const candidate = describe(node)
     if (!candidate || candidate.id.length > 256) continue
     const local = (rect: Box) => ({ x: rect.x - viewport.x, y: rect.y - viewport.y, width: rect.width, height: rect.height })
-    anchors.push({ candidate, bounds: local(rect), visible: local(visible), ...(node instanceof HTMLIFrameElement ? { frame: node } : {}) })
+    const media = candidate.kind === 'media' ? mediaRegionTarget(node) : undefined
+    anchors.push({ candidate, bounds: local(rect), visible: local(visible), ...(node instanceof HTMLIFrameElement ? { frame: node } : {}),
+      ...(media ? { media } : {}) })
   }
   return anchors.sort((a, b) => a.bounds.width * a.bounds.height - b.bounds.width * b.bounds.height)
 }

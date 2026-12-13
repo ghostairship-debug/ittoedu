@@ -32,7 +32,7 @@ export async function mountImagePanelBrowserHarness(host: HTMLElement, api: Docu
     const renderProject = projectWithSlideContentDraft(resolveComponentPresentation(current.model.project, current.surfaceId, current.activeStateId), draft,
       { documentId: current.documentId, epoch, surfaceId: current.surfaceId, activeStateId: current.activeStateId })
     const kind = componentSurface(renderProject, current.surfaceId ?? '')?.kind
-    return <CourseEditorActionsContext.Provider value={actions}><CourseEditorChromeContext.Provider value={{ documentId: current.documentId, mode: 'deep', setMode() {} }}>
+    return <CourseEditorActionsContext.Provider value={actions}><CourseEditorChromeContext.Provider value={{ documentId: current.documentId }}>
       <CourseV10RuntimeView documentId={current.documentId} model={current.model} surfaceId={current.surfaceId}
         activeStateId={current.activeStateId} selectedInstanceId={current.selectedInstanceId} selectedInstanceIds={current.selectedInstanceIds}
         player={false} renderProject={renderProject} bridge={bridge} report={message => errors.push(message)}

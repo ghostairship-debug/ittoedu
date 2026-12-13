@@ -1,14 +1,23 @@
 import { Suspense, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { BookOpen, CalendarClock, Clapperboard, PanelsTopLeft, Copy, Download, FilePlus2, GitFork, ListPlus, Play, Plus, Redo2, Trash2, Undo2, Upload, X } from 'lucide-react'
-import { compileStudioPlan, isStudioSource, studioPlanSchema, studioInstruction, studioKinds, studioLabels, studioRequiresWrite, type StudioNode, type StudioPlan } from '../../../shared/workbench/studioPlan'
+import { useWorkbenchSurface } from '../../lessonWorkspace/view/WorkbenchSurface'
+import { StudioToolbar } from './StudioToolbar'
+import { PanelRight, Copy, Download, FilePlus2, ListPlus, Play, Plus, Redo2, Trash2, Undo2, Upload, X } from 'lucide-react'
+import { compileStudioPlan, isStudioFile, isStudioSource, studioDeliveryName, studioDeliverySelection, studioNodeSchema,
+  studioPlanSchema, studioInstruction, studioKinds, studioLabels, studioRequiresWrite, type StudioNode, type StudioPlan } from '../../../shared/workbench/studioPlan'
 import type { WorkflowState } from '../../../shared/workbench/workflow'
+import { FitRow } from '../../ui/FitRow'
 import { arrange, collectionSchema, connect, makeNode, readBoard, removeNode, researchPlan, template, type Board, type StudioCollection } from './board'
 import { kindIcon, StudioCanvas } from './StudioCanvas'
+import { StudioObjectAi } from './StudioObjectAi'
+import { sections, type StudioSection } from './studioSections'
 import './studio.css'
+
+export type { StudioSection } from './studioSections'
 
 interface Props {
   workspaceId: string
+  conversationId?: string
   disabledReason?: string
   route: string
   draft: string
@@ -19,7 +28,9 @@ interface Props {
   library?: ReactNode
   design?: ReactNode
   storyboard?: ReactNode
-  initialSection?: 'board' | 'design' | 'storyboard'
+  openSections?: readonly StudioSection[]
+  initialSection?: StudioSection
+  onSectionChange?(section: StudioSection): void
   readOnly?: boolean
   runningPlan?: StudioPlan
 }
@@ -39,32 +50,57 @@ function restore(key: string) {
 }
 
 export default function WorkflowStudio(props: Props) {
+  const surface = useWorkbenchSurface()
   const key = 'guoling.studio.v1:' + props.workspaceId
   const [initial] = useState(() => restore(key))
   const [data, setData] = useState<StudioCollection>(initial.data)
   const saved = useRef(initial.text ?? null)
   const [storageError, setStorageError] = useState('')
-  const [section, setSection] = useState<'board' | 'schedule' | 'library' | 'design' | 'storyboard'>(props.initialSection ?? 'board')
+  const [section, setSection] = useState<StudioSection>(props.initialSection ?? 'board')
+  const [localTabs, setVisited] = useState<StudioSection[]>([section])
+  const visited = props.openSections ?? localTabs
   const board = data.items.find(entry => entry.id === data.active)!.board
   const { plan } = board
   const [id, setId] = useState(plan.nodes[0].id)
   const node = plan.nodes.find(n => n.id === id) ?? plan.nodes[0]
+  const taskLabel = node.kind === 'webpage' ? '公开网址' : isStudioSource(node.kind) ? '检索词' : '任务内容'
   const history = useRef<{ past: Board[]; future: Board[]; field?: string }>({ past: [], future: [] })
-  const dialog = useRef<HTMLDialogElement>(null)
+  const studio = useRef<HTMLElement>(null)
+  const reviewPanel = useRef<HTMLElement>(null)
+  const returnFocus = useRef<HTMLElement | null>(null)
   const file = useRef<HTMLInputElement>(null)
   const [error, setError] = useState('')
-  const [batch, setBatch] = useState<string | null>(null)
-  const [deleting, setDeleting] = useState(false)
-  const [review, setReview] = useState(false)
+  const [batch, setBatch] = useState('')
+  const [confirmation, setConfirmation] = useState<'delete' | 'batch' | 'review' | null>(null)
+  const deleting = confirmation === 'delete', review = confirmation === 'review'
+  const cancel = () => { if (confirmation === 'batch') setBatch(''); setConfirmation(null) }
   const [menu, setMenu] = useState(false)
   const [includeDraft, setIncludeDraft] = useState(false)
+  const [delivery, setDelivery] = useState<StudioPlan['delivery']>()
   const [viewportKey, resetView] = useState(0)
+  const modal = section === 'board' && confirmation !== null
   useLayoutEffect(() => {
-    const element = dialog.current!
-    element.showModal?.()
-    if (!element.open) element.open = true
-    return () => element.close?.()
-  }, [])
+    if (props.initialSection) setSection(props.initialSection)
+    if (!studio.current?.contains(document.activeElement)) studio.current?.focus({ preventScroll: true })
+  }, [props.initialSection])
+  useLayoutEffect(() => {
+    if (!props.openSections) setVisited(current => current.includes(section) ? current : [...current, section])
+    setMenu(false)
+    setConfirmation(null)
+  }, [section, props.conversationId])
+  // The adjacent assistant can still edit or replace its draft during review.
+  useLayoutEffect(() => { setIncludeDraft(false) }, [props.draft, review])
+  useLayoutEffect(() => {
+    if (modal) {
+      returnFocus.current = document.activeElement as HTMLElement
+      const panel = reviewPanel.current
+      if (panel) (panel.querySelector('textarea') ?? panel).focus({ preventScroll: true })
+    } else if (returnFocus.current) {
+      if (document.activeElement === document.body || studio.current?.contains(document.activeElement))
+        returnFocus.current.focus({ preventScroll: true })
+      returnFocus.current = null
+    }
+  }, [modal])
   useEffect(() => {
     if (initial.blocked || initial.text && initial.data === data) return
     try {
@@ -93,15 +129,20 @@ export default function WorkflowStudio(props: Props) {
     const stack = history.current, value = (redo ? stack.future : stack.past).pop()
     if (value) { (redo ? stack.past : stack.future).push(board); stack.field = undefined; put(value) }
   }
-  const switchTo = (active: string, items = data.items) => {
-    const value = items.find(entry => entry.id === active)!
-    setData({ active, items }); setId(value.board.plan.nodes[0].id)
+  const resetEditor = (next: Board) => {
+    setId(next.plan.nodes[0].id)
     history.current = { past: [], future: [] }
-    setError(''); setBatch(null); setDeleting(false); setMenu(false); setReview(false); setIncludeDraft(false)
+    setError(''); cancel(); setMenu(false); setIncludeDraft(false)
+  }
+  const switchTo = (active: string, items = data.items) => {
+    setData({ active, items })
+    resetEditor(items.find(entry => entry.id === active)!.board)
   }
   const create = (board: Board) => {
     const id = crypto.randomUUID()
-    switchTo(id, [...data.items, { id, board }])
+    // An import may finish after further edits or another import.
+    setData(current => ({ active: id, items: [...current.items, { id, board }] }))
+    resetEditor(board)
   }
   const updateNode = (patch: Partial<StudioNode>, field?: string) => {
     const nodes = plan.nodes.map(n => n === node ? { ...n, ...patch } : n)
@@ -135,73 +176,130 @@ export default function WorkflowStudio(props: Props) {
       create(readBoard(JSON.parse(await value.text())))
     } catch { setError('无法读取这个工作流，请检查 JSON 文件与节点连线。原画布未改变。') }
   }
-  const modal = batch !== null || review || deleting
   const disabledReason = props.disabledReason ?? (props.readOnly && studioRequiresWrite(plan)
     ? '只读权限只支持检索节点。运行创作节点前，请在助手中选择合适的权限。' : undefined)
   const hasDraft = Boolean(props.draft.trim() && props.draft !== studioInstruction(plan))
-  const finalPlan = includeDraft && hasDraft ? { ...plan, brief: [plan.brief, props.draft].filter(Boolean).join('\n') } : plan
+  const finalPlan: StudioPlan = { ...plan, ...(review && delivery ? { delivery } : {}),
+    ...(includeDraft && hasDraft ? { brief: [plan.brief, props.draft].filter(Boolean).join('\n') } : {}) }
   let matches = false
   try {
     const submitted = props.runningPlan
-    // A checked conversation draft may have been appended to the common brief only for this run.
-    const comparable = submitted && (!plan.brief || submitted.brief.startsWith(plan.brief + '\n'))
-      && JSON.stringify(studioPlanSchema.parse({ ...submitted, brief: plan.brief })) === JSON.stringify(studioPlanSchema.parse(plan)) ? submitted : plan
+    // The draft suffix and delivery selection belong to the reviewed run, not the reusable board.
+    const comparable = submitted && (!plan.brief || submitted.brief === plan.brief || submitted.brief.startsWith(plan.brief + '\n'))
+      && JSON.stringify(studioPlanSchema.parse({ ...submitted, brief: plan.brief, delivery: undefined })) === JSON.stringify(studioPlanSchema.parse(plan)) ? submitted : plan
     matches = !!props.workflow && JSON.stringify(compileStudioPlan(comparable)) === JSON.stringify(props.workflow.definition)
   } catch { /* Draft can be incomplete. */ }
   const state = matches ? props.workflow : undefined
+  const publication = state?.nodes[node.id + ':save']
   const confirm = () => {
     try {
       compileStudioPlan(finalPlan)
-      if (review) props.onRun(finalPlan)
-      else { setReview(true); setError('') }
+      if (review) { setConfirmation(null); props.onRun(finalPlan) }
+      else { setDelivery(studioDeliverySelection(plan)); setConfirmation('review'); setError('') }
     } catch (e) { fail(e) }
   }
   const stats = plan.nodes.reduce((m, n) => { m[n.kind] = (m[n.kind] ?? 0) + 1; return m }, {} as Record<string, number>)
-  return createPortal(<dialog ref={dialog} className="studio" aria-label="工作流画布"
-    onCancel={e => { e.preventDefault(); if (review) setReview(false); else if (batch !== null) setBatch(null); else if (deleting) setDeleting(false); else props.onClose() }}
+  const inspector = <aside className="studio-inspector" inert={modal}>
+    <label>流程名称<input maxLength={120} value={plan.name} onChange={e => change({ ...board, plan: { ...plan, name: e.target.value } }, 'name')}/></label>
+    <label>共同要求<textarea rows={3} value={plan.brief} maxLength={16000} placeholder="给所有创作节点的背景和目标"
+      onChange={e => change({ ...board, plan: { ...plan, brief: e.target.value } }, 'brief')}/></label>
+    <hr/>
+    <div className="studio-row"><strong>节点 {plan.nodes.indexOf(node) + 1}</strong>
+      <StudioObjectAi tool="board" scope={`workflow:${props.workspaceId}:${data.active}`} label="工作流节点" disabled={modal}
+        items={[{ id: node.id, label: studioLabels[node.kind], values: { label: node.label, task: node.task } }]}
+        hint={`label 为节点名称，最多 100 字。task 为${taskLabel}，最多 16000 字。` +
+          (node.kind === 'webpage' ? '请使用完整的 HTTP 或 HTTPS 公开网址。' : '')}
+        apply={([{ patch }]) => {
+          const result = studioNodeSchema.safeParse({ ...node, ...patch })
+          if (!result.success) throw new Error('节点名称最多 100 字，内容最多 16000 字。')
+          const { label, task } = result.data
+          if (node.kind === 'webpage' && 'task' in patch && task.trim()) {
+            // Check just this URL. Other nodes and the workflow name may still be drafts.
+            compileStudioPlan({ name: studioLabels.webpage, brief: '', nodes: [{ ...node, label: studioLabels.webpage, task }] })
+          }
+          updateNode({ label, task })
+        }}/>
+      <button title="删除节点" disabled={plan.nodes.length === 1} onClick={() => change(removeNode(board, node.id))}><Trash2 size={15}/></button></div>
+    <label>节点类型<select value={node.kind} onChange={e => updateNode({ kind: e.target.value as StudioNode['kind'] })}>
+      {studioKinds.map(kind => <option key={kind} value={kind}>{studioLabels[kind]}</option>)}</select></label>
+    <label>节点名称<input value={node.label} maxLength={100} onChange={e => updateNode({ label: e.target.value }, 'label')}/></label>
+    <label>{taskLabel}
+      <textarea rows={5} maxLength={16000} value={node.task} placeholder="说明这个节点要做什么" onChange={e => updateNode({ task: e.target.value }, 'task')}/></label>
+    {node.kind === 'webpage' && <small>输入完整的 HTTP 或 HTTPS 公开网址，不使用浏览器登录状态。</small>}
+    {node.kind === 'files' && <small>下游接收文件路径等检索信息，不会自动取得文件内容。</small>}
+    {node.kind === 'image' && <small>每张上游图片的首个结果会作为参考图。无上游时生成新图。</small>}
+    {!isStudioSource(node.kind) && plan.nodes.length > 1 && <fieldset>
+      <legend>接收上游结果</legend>{plan.nodes.filter(other => other !== node && ((node.kind === 'image') === (other.kind === 'image'))).map(other =>
+        <label key={other.id}><input type="checkbox" checked={node.needs.includes(other.id)} onChange={() => {
+          try { change(connect(board, other.id, node.id)) } catch (e) { fail(e) }
+        }}/>{other.label}</label>)}
+    </fieldset>}
+    {state?.nodes[node.id]?.error && <p role="alert">{state.nodes[node.id].error}</p>}
+    {publication && props.runningPlan?.delivery && <small>{publication.status === 'succeeded' ? '已保存' : '交付目标'} · {studioDeliveryName(node, plan.nodes.indexOf(node), props.runningPlan.delivery.key)}</small>}
+    {publication?.error && <p role="alert">{publication.error}</p>}
+  </aside>
+  return <section ref={studio} className="studio" aria-label="工作流画布" tabIndex={-1}
     onKeyDown={event => {
       event.stopPropagation()
+      if (event.defaultPrevented || event.nativeEvent.isComposing) return
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        if (modal) cancel()
+        else if (menu) setMenu(false)
+        else if (!props.openSections) props.onClose()
+        return
+      }
       if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) return
       if (!modal && section === 'board' && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z') {
         event.preventDefault(); undo(event.shiftKey)
       }
     }}>
-    <header className="studio-header" inert={modal}>
-      <nav aria-label="创作工具">
-        <button type="button" aria-pressed={section === 'board'} onClick={() => setSection('board')}><GitFork size={16}/>工作流画布</button>
-        {props.design && <button type="button" aria-pressed={section === 'design'} onClick={() => setSection('design')}><PanelsTopLeft size={16}/>设计画布</button>}
-        {props.storyboard && <button type="button" aria-pressed={section === 'storyboard'} onClick={() => setSection('storyboard')}><Clapperboard size={16}/>分镜剪辑</button>}
-        {props.schedule && <button type="button" aria-pressed={section === 'schedule'} onClick={() => setSection('schedule')}><CalendarClock size={16}/>定时任务</button>}
-        {props.library && <button type="button" aria-pressed={section === 'library'} onClick={() => setSection('library')}><BookOpen size={16}/>项目资料</button>}
-      </nav>
+    {!props.openSections && <header className="studio-header" inert={modal}>
+      <FitRow className="studio-nav" role="navigation" aria-label="创作工具">
+        {sections.map(([key, name, Icon]) => (key === 'board' || props[key]) &&
+          <button key={key} type="button" aria-pressed={section === key} onClick={() => {
+            setSection(key); props.onSectionChange?.(key)
+          }}><Icon size={15}/>{name}</button>)}
+      </FitRow>
       <button type="button" onClick={props.onClose} aria-label="关闭工作流画布"><X size={18}/></button>
-    </header>
-    {section !== 'board' ? <div className="studio-other"><Suspense fallback={<span role="status">正在加载创作工具…</span>}>{props[section]}</Suspense></div> :
-    <div className="studio-editor" onBlur={() => { history.current.field = undefined }}>
-      <div className="studio-toolbar" inert={modal}>
-        <select aria-label="选择工作流" value={data.active} onChange={e => switchTo(e.target.value)}>
+    </header>}
+    {sections.map(([key]) => key !== 'board' && visited.includes(key) &&
+      <div key={key} className="studio-other" hidden={section !== key}>
+        <Suspense fallback={<span role="status">正在加载创作工具…</span>}>{props[key]}</Suspense>
+      </div>)}
+    {visited.includes('board') && <div className="studio-editor" hidden={section !== 'board'} onBlur={() => { history.current.field = undefined }}>
+      <div inert={modal}>
+        <StudioToolbar className="studio-board-toolbar" groups={[
+          { id: 'board', priority: 4, content: <select aria-label="选择工作流" value={data.active} onChange={e => switchTo(e.target.value)}>
           {data.items.map((item, index) => <option key={item.id} value={item.id}>{index + 1} · {item.board.plan.name || '未命名'}</option>)}
-        </select>
-        <select value="" aria-label="从模板新建" onChange={e => { if (e.target.value) create(template(e.target.value as Parameters<typeof template>[0])) }}>
+        </select> },
+          { id: 'new', priority: 2, content: <select value="" aria-label="从模板新建" onChange={e => { if (e.target.value) create(template(e.target.value as Parameters<typeof template>[0])) }}>
           <option value="">新建工作流</option>
           <option value="blank">空白画布</option><option value="research">并行调研</option><option value="story">网页、演示与讲义</option>
           <option value="app">轻应用开发与复核</option><option value="report">调研、报告与演示</option>
           <option value="visual">多图变体</option><option value="data">数据分析</option>
-        </select>
-        <button title="复制流程" onClick={() => create({ ...board, plan: { ...plan, name: (plan.name.slice(0, 115) + ' 副本') } })}><Copy size={16}/></button>
-        <button title="导入工作流" onClick={() => file.current?.click()}><Upload size={16}/></button>
+        </select> },
+          { id: 'files', priority: 1, content: <>
+            <button title="复制流程" onClick={() => create({ ...board, plan: { ...plan, name: (plan.name.slice(0, 115) + ' 副本') } })}><Copy size={16}/></button>
+            <button title="导入工作流" onClick={() => file.current?.click()}><Upload size={16}/></button>
+            <button title="导出工作流" onClick={() => void exportFile()}><Download size={16}/></button>
+            <button title="删除流程" disabled={data.items.length < 2} onClick={() => setConfirmation('delete')}><Trash2 size={16}/></button>
+          </> },
+          { id: 'stats', priority: 0, content: <small title="拖动空白处平移，点节点右侧连接点选择下游">{plan.nodes.length} 个节点 · {plan.nodes.reduce((count, n) => count + n.needs.length, 0)} 条连线</small> },
+          { id: 'history', right: true, content: <>
+            <button title="撤销" disabled={!history.current.past.length} onClick={() => undo(false)}><Undo2 size={16}/></button>
+            <button title="重做" disabled={!history.current.future.length} onClick={() => undo(true)}><Redo2 size={16}/></button>
+          </> },
+          ...(surface?.boardInspectorHost ? [{ id: 'panel', content:
+            <button type="button" className="studio-inspector-toggle" aria-label="节点属性" aria-pressed={surface.inspectorVisible}
+              title="显示或收起节点属性" onClick={surface.toggleInspector}><PanelRight size={16}/><span>节点属性</span></button> }] : []),
+        ]} primary={<button className="studio-run" onClick={confirm}><Play size={14}/>运行流程</button>} />
         <input hidden type="file" accept=".json" ref={file} onChange={e => { const selected = e.target.files?.[0]; e.target.value = ''; if (selected) void importFile(selected) }}/>
-        <button title="导出工作流" onClick={() => void exportFile()}><Download size={16}/></button>
-        <button title="删除流程" disabled={data.items.length < 2} onClick={() => setDeleting(true)}><Trash2 size={16}/></button>
-        <span/>
-        <button title="撤销" disabled={!history.current.past.length} onClick={() => undo(false)}><Undo2 size={16}/></button>
-        <button title="重做" disabled={!history.current.future.length} onClick={() => undo(true)}><Redo2 size={16}/></button>
-        <button className="studio-run" onClick={confirm}><Play size={14}/>运行流程</button>
       </div>
       <div className="studio-world" inert={modal}>
         <div className="studio-tools">
           <button aria-expanded={menu} onClick={() => setMenu(!menu)}><Plus size={16}/>添加节点</button>
-          <button onClick={() => { setBatch(''); setMenu(false) }}><ListPlus size={16}/>批量调研</button>
+          <button onClick={() => { setConfirmation('batch'); setMenu(false) }}><ListPlus size={16}/>批量调研</button>
           {menu && <div className="studio-palette">{studioKinds.map(kind => {
             const Icon = kindIcon[kind]
             return <button key={kind} onClick={() => add(kind)}><Icon size={15}/>{studioLabels[kind]}</button>
@@ -209,56 +307,41 @@ export default function WorkflowStudio(props: Props) {
         </div>
         <StudioCanvas key={data.active + viewportKey} board={board} selected={node.id} onSelect={value => { setId(value); setMenu(false) }}
           onChange={change} onError={setError} workflow={state}/>
-        <aside className="studio-inspector">
-          <label>流程名称<input maxLength={120} value={plan.name} onChange={e => change({ ...board, plan: { ...plan, name: e.target.value } }, 'name')}/></label>
-          <label>共同要求<textarea rows={3} value={plan.brief} maxLength={16000} placeholder="给所有创作节点的背景和目标"
-            onChange={e => change({ ...board, plan: { ...plan, brief: e.target.value } }, 'brief')}/></label>
-          <hr/>
-          <div className="studio-row"><strong>节点 {plan.nodes.indexOf(node) + 1}</strong>
-            <button title="删除节点" disabled={plan.nodes.length === 1} onClick={() => change(removeNode(board, node.id))}><Trash2 size={15}/></button></div>
-          <label>节点类型<select value={node.kind} onChange={e => updateNode({ kind: e.target.value as StudioNode['kind'] })}>
-            {studioKinds.map(kind => <option key={kind} value={kind}>{studioLabels[kind]}</option>)}</select></label>
-          <label>节点名称<input value={node.label} maxLength={100} onChange={e => updateNode({ label: e.target.value }, 'label')}/></label>
-          <label>{node.kind === 'webpage' ? '公开网址' : isStudioSource(node.kind) ? '检索词' : '任务内容'}
-            <textarea rows={5} maxLength={16000} value={node.task} placeholder="说明这个节点要做什么" onChange={e => updateNode({ task: e.target.value }, 'task')}/></label>
-          {node.kind === 'webpage' && <small>输入完整的 HTTP 或 HTTPS 公开网址，不使用浏览器登录状态。</small>}
-          {node.kind === 'files' && <small>下游接收文件路径等检索信息，不会自动取得文件内容。</small>}
-          {node.kind === 'image' && <small>每张上游图片的首个结果会作为参考图。无上游时生成新图。</small>}
-          {!isStudioSource(node.kind) && plan.nodes.length > 1 && <fieldset>
-            <legend>接收上游结果</legend>{plan.nodes.filter(other => other !== node && ((node.kind === 'image') === (other.kind === 'image'))).map(other =>
-              <label key={other.id}><input type="checkbox" checked={node.needs.includes(other.id)} onChange={() => {
-                try { change(connect(board, other.id, node.id)) } catch (e) { fail(e) }
-              }}/>{other.label}</label>)}
-          </fieldset>}
-          {state?.nodes[node.id]?.error && <p role="alert">{state.nodes[node.id].error}</p>}
-        </aside>
+        {surface?.boardInspectorHost ? createPortal(inspector, surface.boardInspectorHost) : inspector}
       </div>
-      <footer className="studio-footer"><span>{plan.nodes.length} 个节点 · {plan.nodes.reduce((count, n) => count + n.needs.length, 0)} 条连线</span>
-        <span>拖动节点调整布局，点右侧连接点选择下游</span>
-        <span>{storageError || (initial.blocked ? '无法读取本地画布，请导出备份' : '保存在本机工作区')}</span></footer>
-      {(batch !== null || review || deleting) && <div className="studio-overlay">
-        <section role="region" className="studio-review">
+      {(storageError || initial.blocked) && <div role="alert" className="studio-error">{storageError || '无法读取本地画布，请导出备份'}</div>}
+      {modal && <div className="studio-overlay">
+        <section ref={reviewPanel} role="dialog" aria-label={deleting ? '删除流程' : review ? '运行流程' : '批量调研'} tabIndex={-1} className="studio-review">
           {deleting ? <><h3>删除“{plan.name}”？</h3><p>删除本地流程后无法恢复。已执行的任务和交付文件会保留。</p>
-            <div><button onClick={() => setDeleting(false)}>取消</button><button onClick={() => {
+            <div><button onClick={cancel}>取消</button><button onClick={() => {
               const items = data.items.filter(item => item.id !== data.active)
               switchTo(items[0].id, items)
             }}>确认删除</button></div></> :
-          batch !== null ? <><h3>并行检索与汇总</h3><label>每行填写一个检索词或完整网址，分别检索或读取
+          confirmation === 'batch' ? <><h3>并行检索与汇总</h3><label>每行填写一个检索词或完整网址，分别检索或读取
             <textarea rows={7} value={batch} onChange={e => setBatch(e.target.value)} placeholder={'例如，比较多个市场或研究问题'}/></label>
-            <div><button onClick={() => setBatch(null)}>取消</button><button className="studio-run" onClick={() => {
+            <div><button onClick={cancel}>取消</button><button className="studio-run" onClick={() => {
               try { create(researchPlan(batch.split('\n'))) } catch (e) { fail(e) }
             }}><FilePlus2 size={15}/>新建工作流</button></div></> :
           <><h3>运行“{plan.name}”</h3><p>{props.route}</p>
             <p>{Object.entries(stats).map(([kind, count]) => studioLabels[kind as StudioNode['kind']] + ' × ' + count).join(' · ')}</p>
             <p>{stats.webpage ? '将访问所列公开网址，请在运行前核对。' : ''}主助手会收到当前引用和附件。创作节点会收到共同要求和直接上游的结果，运行会消耗模型额度。{stats.image ? '共同要求也将发给已配置的图片服务。' : ''}</p>
+            {delivery && <>
+              <strong>本次交付到工作区</strong>
+              <p>勾选的文件将另存为新文件。未勾选的文件仅作候选，仍可供下游使用。</p>
+              {plan.nodes.map((item, index) => isStudioFile(item.kind) && <label key={item.id}>
+                <input type="checkbox" checked={delivery.nodes.includes(item.id)} onChange={event => {
+                  setDelivery({ ...delivery, nodes: event.target.checked ? [...delivery.nodes, item.id] : delivery.nodes.filter(id => id !== item.id) })
+                }}/>{studioDeliveryName(item, index, delivery.key)}
+              </label>)}
+            </>}
             {hasDraft && <label><input type="checkbox" checked={includeDraft} onChange={e => setIncludeDraft(e.target.checked)}/>将当前草稿加入共同要求一并发送</label>}
             <details><summary>检查完整任务</summary><pre>{studioInstruction(finalPlan)}</pre></details>
             {disabledReason && <p role="alert">{disabledReason}</p>}
-            <div><button onClick={() => setReview(false)}>返回画布</button>
+            <div><button onClick={cancel}>返回画布</button>
               <button disabled={!!disabledReason || hasDraft && !includeDraft} className="studio-run" onClick={confirm}>确认运行</button></div></>}
         </section>
       </div>}
       {error && <button className="studio-error" role="alert" onClick={() => setError('')}>{error}<X size={14}/></button>}
     </div>}
-  </dialog>, document.body)
+  </section>
 }

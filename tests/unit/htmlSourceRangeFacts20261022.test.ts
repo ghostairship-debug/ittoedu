@@ -7,7 +7,7 @@ import type { HtmlPreviewEditContext } from '../../src/main/workbench/htmlPrevie
 import { DocumentSession } from '../../src/core/documents/DocumentSession'
 import { TextDriver } from '../../src/core/drivers/TextDriver'
 import { HtmlSourceEditService } from '../../src/main/workbench/htmlPreview/HtmlSourceEditService'
-import { applyHtmlSourceEdit } from '../../src/main/workbench/htmlPreview/htmlSourceEdits'
+import { applyHtmlSourceEdit } from '../../src/shared/html/htmlSourceEdits'
 import { patchHtmlAuthoringRecords, readHtmlAuthoringRecords, extractHtmlAuthoringRecords } from '../../src/shared/html/htmlAuthoringRecords'
 import { decorateHtmlFrameAuthoring } from '../../src/shared/html/htmlFrameAuthoring'
 import { inspectHtmlSource, flattenHtmlSourceNodes } from '../../src/shared/html/htmlSourceStructure'

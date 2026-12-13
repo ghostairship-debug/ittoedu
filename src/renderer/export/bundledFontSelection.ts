@@ -39,7 +39,10 @@ export function bundledFontCharacterUse(payload:unknown):BundledFontCharacterUse
    if (hasFreeTextControl(value,scriptSource)
       || /\b(?:String\.from(?:CharCode|CodePoint)|fetch\s*\(|XMLHttpRequest|WebSocket|document\.write\s*\()/u.test(value)) dynamic=true;
    const decoded=value.replace(/&#(?:x([0-9a-f]+)|(\d+));?/gi,(_all,hex,decimal)=>String.fromCodePoint(Math.min(0x10ffff,Number.parseInt(hex??decimal,hex?16:10))))
-      .replace(/\\u\{([0-9a-f]+)\}|\\u([0-9a-f]{4})/gi,(_all,braced,plain)=>String.fromCodePoint(Number.parseInt(braced??plain,16)))
+      .replace(/\\u\{([0-9a-f]+)\}|\\u([0-9a-f]{4})/gi,(literal,braced,plain)=>{
+        const point=Number.parseInt(braced??plain,16)
+        return point<=0x10ffff?String.fromCodePoint(point):literal
+      })
       .replace(/\\([0-9a-f]{1,6})\s/gi,(_all,hex)=>String.fromCodePoint(Math.min(0x10ffff,Number.parseInt(hex,16))));
    for(const character of decoded)codePoints.add(character.codePointAt(0)!);
  };

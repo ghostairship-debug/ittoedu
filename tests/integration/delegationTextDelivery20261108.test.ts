@@ -79,21 +79,75 @@ it('does not seal a progress summary when the executor has no authoritative fina
   await expect(h.service.readArtifact('parent', input.jobId, 'report.md')).rejects.toMatchObject({ code: 'artifact-not-ready' })
 })
 
-it.each(['progress', 'truncated', 'failed'] as const)('does not promote %s child text into a completed text delivery', async mode => {
+async function settleChild(journal: Pick<ExecutionRunRecord, 'status' | 'requests' | 'messages'> & { tools?: ExecutionRunRecord['tools'] }) {
   const root = await fs.mkdtemp(path.join(tmpdir(), 'guoling-text-final-'))
   roots.push(root)
   const selection = { model: 'fixture', connection: { id: 'fixture' } } as ModelSelection
   const parent: ExecutionRunRecord = { schemaVersion: 1, runId: 'parent', version: 1, status: 'running',
     createdAt: 0, updatedAt: 0, messages: [], tools: [], requests: [], initialMessageCount: 0,
     input: { conversationId: 'fixture', taskId: 'fixture', instruction: 'fixture', selection, permission: 'workspace', documents: [] } }
-  const child: ExecutionRunRecord = { ...parent, runId: 'child', status: mode === 'failed' ? 'failed' : 'completed', initialMessageCount: 0,
-    messages: [{ role: 'assistant', content: '仅进度或截断正文' }], tools: [],
-    requests: [{ requestId: 'request', state: 'completed', finishReason: mode === 'truncated' ? 'length' : 'stop',
-      ...(mode !== 'progress' ? { assistantMessageIndex: 0 } : {}) }] }
+  const child: ExecutionRunRecord = { ...parent, runId: 'child', ...journal }
   const port = { read: async () => parent, start: async () => child, wait: async () => child,
     subscribe: () => () => {}, stop: async () => child } as unknown as NativeExecutionEnginePort
   const runner = new NativeTaskRunner({ engine: () => port })
-  const settled = await runner.run({ ...input, copyRoot: root, sources: [] })
+  return runner.run({ ...input, copyRoot: root, sources: [] })
+}
+
+it('seals the Responses final_answer body and preserves the original public commentary in history', async () => {
+  const notice = '我会先梳理馆方记录。'
+  const beginning = '我会怎样解释这张照片？\n', ending = '\n这是展签的第一句。\n'
+  const message = { role: 'assistant' as const, content: notice + beginning + ending, nativeResponses: {
+    protocol: 'chatgpt-responses', responseId: 'response', output: [
+      { type: 'message', phase: 'commentary', content: [{ type: 'output_text', text: notice }] },
+      { type: 'message', phase: 'final_answer', content: [{ type: 'output_text', text: beginning }, { type: 'output_text', text: ending }] },
+    ],
+  } }
+  const request = { requestId: 'final', state: 'completed' as const, finishReason: 'stop', assistantMessageIndex: 0 }
+  const settled = await settleChild({ status: 'completed', messages: [message], requests: [request] })
+  expect(settled.textDelivery).toEqual({ text: beginning + ending, complete: true })
+  expect(message.content).toBe(notice + beginning + ending)
+  const commentary = { ...message, content: notice, nativeResponses: { ...message.nativeResponses, output: message.nativeResponses.output.slice(0, 1) } }
+  expect((await settleChild({ status: 'completed', messages: [commentary], requests: [request] })).textDelivery).toBeUndefined()
+})
+
+it.each(['progress', 'truncated', 'failed'] as const)('does not promote %s child text into a completed text delivery', async mode => {
+  const settled = await settleChild({ status: mode === 'failed' ? 'failed' : 'completed',
+    messages: [{ role: 'assistant', content: '仅进度或截断正文' }],
+    requests: [{ requestId: 'request', state: 'completed', finishReason: mode === 'truncated' ? 'length' : 'stop',
+      ...(mode !== 'progress' ? { assistantMessageIndex: 0 } : {}) }] })
   expect(settled).toMatchObject({ status: 'failed', candidateComplete: false, childRunId: 'child' })
   expect(settled.textDelivery).toBeUndefined()
+})
+
+it.each(['suffix', 'complete', 'tool-arguments'] as const)('settles a %s continuation against the original length stop', async mode => {
+  const prefix = '# 呈现脚本\n第 1 页到第 10 页\n'
+  const final = (mode === 'complete' ? prefix : '') + '第 11 页到第 12 页\n'
+  const settled = await settleChild({ status: 'completed', messages: [
+    { role: 'assistant', content: prefix }, { role: 'assistant', content: final },
+  ], requests: [
+    { requestId: 'limited', state: 'completed', finishReason: 'length', assistantMessageIndex: 0,
+      ...(mode === 'tool-arguments' ? { argumentDrafts: [{ state: 'incomplete-prefix' as const,
+        toolName: 'file.read', argumentsText: '{"path":' }] } : {}) },
+    { requestId: 'final', state: 'completed', finishReason: 'stop', assistantMessageIndex: 1 },
+  ] })
+  expect(settled).toMatchObject({ status: 'verified', candidateComplete: mode !== 'suffix',
+    textDelivery: { text: final, complete: mode !== 'suffix' } })
+  if (mode === 'suffix') expect(settled.reason).toContain('文件交付')
+})
+
+it('accepts the full manuscript after a tool call even when earlier process text was truncated', async () => {
+  const final = '# 呈现脚本\n经资料核对后的全稿。'
+  const settled = await settleChild({ status: 'completed', messages: [
+    { role: 'assistant', content: '接下来需要确认这份材料的' },
+    { role: 'assistant', content: '', tool_calls: [{ id: 'lookup', type: 'function',
+      function: { name: 'file.read', arguments: '{"path":"source.md"}' } }] },
+    { role: 'tool', tool_call_id: 'lookup', content: 'verified source' },
+    { role: 'assistant', content: final },
+  ], requests: [
+    { requestId: 'planning', state: 'completed', finishReason: 'length', assistantMessageIndex: 0 },
+    { requestId: 'lookup', state: 'completed', finishReason: 'tool_calls', assistantMessageIndex: 1 },
+    { requestId: 'final', state: 'completed', finishReason: 'stop', assistantMessageIndex: 3 },
+  ], tools: [{ callId: 'lookup:0', providerCallId: 'lookup', requestId: 'lookup', state: 'returned',
+    call: { name: 'file.read', input: { path: 'source.md' } }, result: { kind: 'read', data: { text: 'verified source' } } }] })
+  expect(settled).toMatchObject({ status: 'verified', candidateComplete: true, textDelivery: { text: final, complete: true } })
 })

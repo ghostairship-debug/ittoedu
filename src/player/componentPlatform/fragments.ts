@@ -1,9 +1,38 @@
+import type { TeacherControllerPort } from '../../shared/contracts/component-platform'
+import { isAuthorNavigationAction } from '../../shared/html/authorNavigation'
+
 /** Runtime state only; the source HTML and its fragment classes remain author data. */
 export const componentFragmentStateKey = (instanceId: string): string => `__component.fragment.${instanceId}`
 
-/** One DOM projection for native Web realms and compiled local documents. */
-export function createComponentFragmentProjection(root: HTMLElement, progress: () => unknown, flowContent: () => boolean) {
+/** The isolated document receives both functions without depending on module scope. */
+export const createComponentFragmentProjection = projectFragments.bind(null, isAuthorNavigationAction)
+export function componentFragmentProjectionSource() {
+  return `(${projectFragments.toString()}).bind(null, ${isAuthorNavigationAction.toString()})`
+}
+
+function projectFragments(acceptsAction: typeof isAuthorNavigationAction, root: HTMLElement, progress: () => unknown, flowContent: () => boolean,
+  bindControl?: TeacherControllerPort['bindControl']) {
   const hiddenStyles = new WeakMap<HTMLElement, { property: 'display' | 'visibility'; value: string; priority: string }>()
+  const controls = new Map<HTMLButtonElement, { action: string; sceneId?: string; release(): void }>()
+  const syncControls = () => {
+    if (!bindControl) return
+    for (const [button, entry] of controls) {
+      if (root.contains(button) && button.dataset.guolingNav === entry.action
+        && (entry.action !== 'scene.go' || button.dataset.guolingPageId === entry.sceneId)) continue
+      entry.release()
+      controls.delete(button)
+    }
+    for (const button of root.querySelectorAll<HTMLButtonElement>('button[data-guoling-nav]')) {
+      const action = button.dataset.guolingNav
+      if (controls.has(button)) continue
+      if (acceptsAction(action))
+        controls.set(button, { action, release: bindControl(button, { type: action }) })
+      else if (action === 'scene.go' && button.dataset.guolingPageId) {
+        const sceneId = button.dataset.guolingPageId
+        controls.set(button, { action, sceneId, release: bindControl(button, { type: action, sceneId }) })
+      }
+    }
+  }
   const restore = (element: HTMLElement) => {
     const previous = hiddenStyles.get(element)
     if (!previous) return
@@ -26,8 +55,14 @@ export function createComponentFragmentProjection(root: HTMLElement, progress: (
     })
   }
   const Observer = root.ownerDocument.defaultView?.MutationObserver
-  const observer = Observer && new Observer(apply)
-  observer?.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] })
-  apply()
-  return { apply, dispose() { observer?.disconnect(); root.querySelectorAll<HTMLElement>('.fragment').forEach(restore) } }
+  const refresh = () => { apply(); syncControls() }
+  const observer = Observer && new Observer(refresh)
+  observer?.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'data-guoling-nav', 'data-guoling-page-id'] })
+  refresh()
+  return { apply, dispose() {
+    observer?.disconnect()
+    for (const entry of controls.values()) entry.release()
+    controls.clear()
+    root.querySelectorAll<HTMLElement>('.fragment').forEach(restore)
+  } }
 }

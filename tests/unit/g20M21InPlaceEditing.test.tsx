@@ -34,7 +34,7 @@ async function openWith(add: () => unknown, kind: 'slide' | 'spatial' = 'slide')
 function CurrentSelection({ documentId, actions = { replaceImage: vi.fn(), replaceVideo: vi.fn() } }: { documentId: string; actions?: CourseEditorActions }) {
   const view = useEditorStore(current => current.courseView)
   const bounds = (id: string) => { const frame = view.editingProject?.instances[id]?.frame; return frame ? { left: 100 + frame.transform[4] / 2, top: 100 + frame.transform[5] / 2, width: frame.width / 2, height: frame.height / 2 } : null }
-  return <CourseEditorActionsContext.Provider value={actions}><CourseEditorChromeContext.Provider value={{ documentId, mode: 'light', setMode() {} }}>
+  return <CourseEditorActionsContext.Provider value={actions}><CourseEditorChromeContext.Provider value={{ documentId }}>
     <main data-testid="workspace"><NativeSelectionContext documentId={documentId} revision={view.snapshot?.revision ?? 0} locationId={view.surfaceId} itemIds={view.selectedInstanceIds} enabled bounds={bounds} /></main>
   </CourseEditorChromeContext.Provider></CourseEditorActionsContext.Provider>
 }

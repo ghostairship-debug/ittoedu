@@ -37,6 +37,7 @@
 .selection-quick-bar .runtime-page-text__list { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
 .selection-quick-bar .runtime-page-text__row { display: grid; gap: 2px; }
 .selection-quick-bar .runtime-page-text__original { overflow: hidden; color: var(--text-secondary); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
-.selection-quick-bar .runtime-page-text__row input { box-sizing: border-box; width: 100%; padding: 5px 8px; border: 1px solid #c9d2dd; border-radius: 6px; background: var(--panel-bg); color: var(--text-primary); font: inherit; font-size: 13px; }
-.selection-quick-bar .runtime-page-text__row input:focus { outline: 2px solid var(--accent); outline-offset: 0; }
-.selection-quick-bar .runtime-page-text__row input:disabled { background: #f3f5f8; color: var(--text-secondary); }
+.selection-quick-bar .runtime-page-text__row textarea { box-sizing: border-box; width: 100%; padding: 5px 8px; border: 1px solid #c9d2dd; border-radius: 6px; background: var(--panel-bg); color: var(--text-primary); font: inherit; font-size: 13px; line-height: 20px; }
+.selection-quick-bar .runtime-page-text__row textarea[rows="1"] { resize: none; white-space: pre; overflow: hidden; }
+.selection-quick-bar .runtime-page-text__row textarea:focus { outline: 2px solid var(--accent); outline-offset: 0; }
+.selection-quick-bar .runtime-page-text__row textarea:disabled { background: #f3f5f8; color: var(--text-secondary); }

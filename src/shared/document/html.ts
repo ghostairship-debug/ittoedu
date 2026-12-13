@@ -189,7 +189,7 @@ export interface FlowParseResult { blocks: Block[]; diagnostics: PageDiagnostic[
 export class FlowContentError extends Error {}
 
 /** Model HTML -> Flow blocks with fresh identities. Unsupported pieces are reported, never silently dropped. */
-export function parseFlowHtml(html: string, options: { parse?: PageParsePort; assets: Assets; requireResolvedAssets?: boolean; instanceByPath?(path: string): string | undefined }): FlowParseResult {
+export function parseFlowHtml(html: string, options: { parse?: PageParsePort; assets: Assets; requireResolvedAssets?: boolean; preserveMissingTableHeader?: boolean; instanceByPath?(path: string): string | undefined }): FlowParseResult {
   const diagnostics: PageDiagnostic[] = []
   const warn = (code: string, message: string) => { if (!diagnostics.some(item => item.message === message)) diagnostics.push({ level: 'warning', code, message }) }
   const parsed = (options.parse ?? parseDocumentHtml)({ html })
@@ -321,29 +321,38 @@ export function parseFlowHtml(html: string, options: { parse?: PageParsePort; as
     element.children.forEach(child => visit(child, false))
     // Without a <thead>, a first row of <th> cells is the header.
     if (!headerRows.length && rows[0]?.children.every(child => child.kind !== 'element' || tagOf(child) === 'th')) headerRows.push(rows.shift()!)
-    // The formal table has one header row. Keep a multi-row header as ordinary
-    // rows (including its merges) rather than dropping its later rows.
-    const multiHeader = headerRows.length > 1
-    if (multiHeader) {
-      rows.unshift(...headerRows.splice(0))
-      warn('flow-table-header', '多行表头已完整保留为表格行；原表头结构保留在原文中')
-    }
     const cellsOf = (row: ElementNode) => row.children.filter((child): child is ElementNode => tagOf(child) === 'td' || tagOf(child) === 'th')
+    const rowSpanOf = (cell: ElementNode, remaining: number) => {
+      const span = Number(cell.attributes.rowspan ?? 1)
+      return span === 0 ? remaining : Math.max(1, Math.min(remaining, Math.floor(span) || 1))
+    }
+    // Formal headers have one independent cell per column. Keep spanning
+    // headings in the physical grid so a later row cannot shift to the left.
+    const firstHeader = headerRows[0]
+    const crossesRow = firstHeader && rows[0] && groups.get(firstHeader) === groups.get(rows[0])
+    const headerInGrid = headerRows.length > 1 || firstHeader && cellsOf(firstHeader).some(cell =>
+      Number(cell.attributes.colspan) > 1 || (crossesRow && rowSpanOf(cell, 2) > 1))
+    if (headerInGrid) {
+      warn('flow-table-header', headerRows.length > 1 ? '多行表头已完整保留为表格行；原表头结构保留在原文中' : '含合并单元格的表头已作为表格行保留。')
+      rows.unshift(...headerRows.splice(0))
+    }
     const grid: { node: ElementNode; anchor: boolean; rowSpan: number; columnSpan: number }[][] = rows.map(() => [])
+    let groupEnd = 0
     rows.forEach((row, rowIndex) => {
+      if (rowIndex === groupEnd) {
+        groupEnd++
+        while (groupEnd < rows.length && groups.get(rows[groupEnd]!) === groups.get(row)) groupEnd++
+      }
       let column = 0
       for (const cell of cellsOf(row)) {
         while (grid[rowIndex]![column]) column++
-        let groupEnd = rowIndex + 1
-        while (groupEnd < rows.length && groups.get(rows[groupEnd]!) === groups.get(row)) groupEnd++
-        const declaredSpan = Number(cell.attributes.rowspan ?? 1)
-        const rowSpan = Math.max(1, Math.min(groupEnd - rowIndex, declaredSpan === 0 ? groupEnd - rowIndex : Math.floor(declaredSpan) || 1))
+        const rowSpan = rowSpanOf(cell, groupEnd - rowIndex)
         const columnSpan = Math.max(1, Math.floor(Number(cell.attributes.colspan)) || 1)
         for (let r = 0; r < rowSpan; r++) for (let c = 0; c < columnSpan; c++) grid[rowIndex + r]![column + c] = { node: cell, anchor: !r && !c, rowSpan, columnSpan }
         column += columnSpan
       }
     })
-    const headerCells = headerRows[0] ? cellsOf(headerRows[0]).flatMap(cell => [cell, ...Array.from({ length: Math.max(1, Number(cell.attributes.colspan) || 1) - 1 }, () => undefined)]) : []
+    const headerCells = headerRows[0] ? cellsOf(headerRows[0]) : []
     const width = Math.max(1, headerCells.length, ...grid.map(row => row.length))
     const columns = Array.from({ length: width }, (_, index) => ({ id: stableFlowId('col'), header: headerCells[index] ? content(headerCells[index]!.children) : { inlines: [] } }))
     const rowIds = rows.map(() => stableFlowId('row'))
@@ -355,9 +364,10 @@ export function parseFlowHtml(html: string, options: { parse?: PageParsePort; as
       if (cell.rowSpan > 1 || cell.columnSpan > 1) merges.push({ rowIds: rowIds.slice(rowIndex, rowIndex + cell.rowSpan), columnIds: columns.slice(columnIndex, columnIndex + cell.columnSpan).map(value => value.id) })
       return [column.id, content(cell.node.children)]
     })) }))
-    const header = element.attributes['data-header']
+    // A synthetic header would shift a pasted grid down and overwrite an extra row.
+    const header = element.attributes['data-header'] ?? (options.preserveMissingTableHeader && !headerRows.length ? 'off' : undefined)
     return { id: stableFlowId('block'), type: 'table', ...(caption ? { caption: content(caption.children) } : {}),
-      ...(multiHeader ? { headerEnabled: false } : header === 'on' || header === 'off' ? { headerEnabled: header === 'on' } : {}),
+      ...(headerInGrid ? { headerEnabled: false } : header === 'on' || header === 'off' ? { headerEnabled: header === 'on' } : {}),
       columns, rows: tableRows, ...(merges.length ? { merges } : {}) }
   }
 

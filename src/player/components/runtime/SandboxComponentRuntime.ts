@@ -12,7 +12,7 @@ import { teacherControllerActionSchema, type TeacherControllerAction, type Teach
 import { htmlPreviewTargetReportSchema } from '../../../shared/workbench/htmlPreview'
 import type { locateHtmlSourceTarget } from '../../../shared/html/htmlSourceLocator'
 import type { ComponentMotionContext, ComponentMotionOutcome, ComponentMotionProgram, ComponentMotionTask, MotionFrame, MotionKeyframe, MotionTiming } from '../../../shared/contracts/component-platform/motion'
-import { componentFragmentStateKey, createComponentFragmentProjection } from '../../componentPlatform/fragments'
+import { componentFragmentProjectionSource, componentFragmentStateKey, type createComponentFragmentProjection } from '../../componentPlatform/fragments'
 import type { ComponentBootstrapInput, ComponentBootstrapLease } from '../../../shared/ipcTypes'
 import { interactionActionSchema, interactionTriggerSchema } from '../../../shared/contracts/interaction-v1/schema'
 import { htmlDocumentKind } from '../../../shared/html/documentKind'
@@ -20,7 +20,7 @@ import { isMeasuredWebFragmentBox, measuredFragmentExtent } from '../../../compo
 import { authoredDocumentBootstrap, authoredDocumentProgramsSource } from '../../../components/web/authoredDocumentBootstrap'
 import { webRuntimeTargetProfile, type RuntimeTargetProfile, type WebRuntimeData } from '../../../components/web/moduleGraph'
 import { refreshWebResourceReferences } from '../../../components/web/resources'
-import { createWebResourceUrlLease } from '../../../components/web/resourceUrlLease'
+import { createWebResourceUrlLease, webRuntimeResourceAddress } from '../../../components/web/resourceUrlLease'
 import { installCourseNavigationReady } from '../../../components/web/courseNavigation'
 import { installCourseProgressReady } from '../../../components/web/courseProgress'
 import type { ComponentProgressPort } from '../../../shared/contracts/component-platform'
@@ -33,13 +33,20 @@ import type { LightEditTextOverride } from '../../../shared/contracts/runtime/li
 import { invertMatrix, multiplyMatrices, transformPoint, type AffineMatrix } from '../../../core/components/geometry'
 import { componentClientMatrix, componentClientMatrixRealmSource } from './componentClientMatrix'
 import { projectComponentGeometry } from './componentGeometry'
+import { restoreSerializedResourcePool, type SerializedResourcePool } from '../../../shared/serializedResourcePool'
 
 export interface RuntimeTargetSnapshot { reference: ComponentTarget; instanceId: string; value?: JsonValue }
+export interface RuntimeTargetSnapshotTransport { targets: RuntimeTargetSnapshot[]; targetResourcePool?: SerializedResourcePool }
 export interface ComponentBootstrapTransport {
   createComponentBootstrap(input: ComponentBootstrapInput): Promise<ComponentBootstrapLease>
   releaseComponentBootstrap(input: { leaseId: string }): Promise<void>
 }
-export interface SandboxRuntimeSnapshots { state(): Record<string, JsonValue>; targets(profile: RuntimeTargetProfile): RuntimeTargetSnapshot[]; /** World-backed carriers send a small invalidation, then read their own profile. */ targetChanges?: boolean; instance?(value: ComponentInstance): ComponentInstance<JsonValue | WebRuntimeData> | Promise<ComponentInstance<JsonValue | WebRuntimeData>>; webInstance?(value: ComponentInstance): ComponentInstance<JsonValue | WebRuntimeData> | Promise<ComponentInstance<JsonValue | WebRuntimeData>>; teacherController?: TeacherControllerPort; htmlAuthoring?: boolean; authorHtml?(instance: ComponentInstance): string | undefined; nativeDocument?: boolean; builtinKey?: string; connectOrigins?(): readonly string[]; themeCss?(): string; resources?(): Record<string, string>; resourceBindings?: Readonly<Record<string, string>>; bootstrap?: ComponentBootstrapTransport; hostAdapter?: SandboxRuntimeHostAdapter }
+type SandboxResourceTable = Record<string, string | Blob>
+export interface SandboxRuntimeSnapshots { state(): Record<string, JsonValue>; targets(profile: RuntimeTargetProfile): RuntimeTargetSnapshot[]; /** Trusted port transport; never decoded or mutated in the host. */ targetTransport?(profile: RuntimeTargetProfile): RuntimeTargetSnapshotTransport; /** World-backed carriers send a small invalidation, then read their own profile. */ targetChanges?: boolean; instance?(value: ComponentInstance): ComponentInstance<JsonValue | WebRuntimeData> | Promise<ComponentInstance<JsonValue | WebRuntimeData>>; webInstance?(value: ComponentInstance): ComponentInstance<JsonValue | WebRuntimeData> | Promise<ComponentInstance<JsonValue | WebRuntimeData>>; teacherController?: TeacherControllerPort; htmlAuthoring?: boolean; authorHtml?(instance: ComponentInstance): string | undefined; nativeDocument?: boolean; builtinKey?: string; connectOrigins?(): readonly string[]; themeCss?(): string; resources?(): Record<string, string>; /** Immutable binary transport for a compiled playback document's initial parser. */ resourceBlobs?(): SandboxResourceTable; resourceBindings?: Readonly<Record<string, string>>; bootstrap?: ComponentBootstrapTransport; hostAdapter?: SandboxRuntimeHostAdapter;
+  /** Complete authorized table for direct realms. Static child documents keep their parser-time string transport. */
+  resourceTransport?(): SandboxResourceTable
+  resourceThemeCss?(): string
+}
 
 export interface SandboxRuntimeHostAdapter {
   clientMatrix?(element: HTMLElement): readonly [number, number, number, number, number, number] | null
@@ -55,7 +62,7 @@ export function componentAuthorPaintAtPoint(root: Element, x: number, y: number)
 }
 
 /** Serialized trusted bridge only. Author code arrives through its dedicated port. */
-function contentRealmBridge(nonce: string, fragmentBox: { navigationBinder: typeof createNavigationControlBinder; resourceFactory: typeof createWebResourceUrlLease; navigationReady: typeof installCourseNavigationReady; progressReady: typeof installCourseProgressReady; isMeasured: typeof isMeasuredWebFragmentBox; extent: typeof measuredFragmentExtent; refreshResources: typeof refreshWebResourceReferences; fragments: typeof createComponentFragmentProjection; authoring: typeof createDomAuthoring; paintAt: typeof componentAuthorPaintAtPoint; clientMatrix: typeof componentClientMatrix; ownedAuthoring: typeof installOwnedDocumentAuthoring; input: typeof installAuthoringInputArbitration; caret: typeof authoringCaretOffset; frameGeometry: typeof createAuthoringFrameGeometry; textOverrides(roots: readonly Node[], rules: readonly LightEditTextOverride[]): DomTextOverrideController }, authoredDocument?: { release(): void; resourceLease?: ReturnType<typeof createWebResourceUrlLease>; blobCarriers?: OwnedDocumentBlobCarriers; transportFragment?: boolean; setActivity?(value: { active: boolean; visible: boolean; playing: boolean }): void; onDiagnostic?(listener: (message: string) => void): () => void }) {
+function contentRealmBridge(nonce: string, fragmentBox: { restoreResources: typeof restoreSerializedResourcePool; navigationBinder: typeof createNavigationControlBinder; resourceFactory: typeof createWebResourceUrlLease; navigationReady: typeof installCourseNavigationReady; progressReady: typeof installCourseProgressReady; isMeasured: typeof isMeasuredWebFragmentBox; extent: typeof measuredFragmentExtent; refreshResources: typeof refreshWebResourceReferences; fragments: typeof createComponentFragmentProjection; authoring: typeof createDomAuthoring; paintAt: typeof componentAuthorPaintAtPoint; clientMatrix: typeof componentClientMatrix; ownedAuthoring: typeof installOwnedDocumentAuthoring; input: typeof installAuthoringInputArbitration; caret: typeof authoringCaretOffset; frameGeometry: typeof createAuthoringFrameGeometry; textOverrides(roots: readonly Node[], rules: readonly LightEditTextOverride[]): DomTextOverrideController }, authoredDocument?: { release(): void; resourceLease?: ReturnType<typeof createWebResourceUrlLease>; blobCarriers?: OwnedDocumentBlobCarriers; transportFragment?: boolean; setActivity?(value: { active: boolean; visible: boolean; playing: boolean }): void; onDiagnostic?(listener: (message: string) => void): () => void }) {
   let resourceLease = authoredDocument?.resourceLease ?? fragmentBox.resourceFactory(window)
   const retiredResourceLeases = new Set<ReturnType<typeof createWebResourceUrlLease>>()
   const navigationReady = fragmentBox.navigationReady(window)
@@ -106,10 +113,13 @@ function contentRealmBridge(nonce: string, fragmentBox: { navigationBinder: type
   }
   let updateResourceCss: (value: unknown) => void = () => {}
   let states: Record<string, JsonValue> = {}, targets: RuntimeTargetSnapshot[] = []
+  const readTargets = (message: Message) => fragmentBox.restoreResources(message.targets, message.targetResourcePool as SerializedResourcePool | undefined) as RuntimeTargetSnapshot[]
   const snapshotValue = <Value,>(value: Value): Value => value !== null && typeof value === 'object' ? structuredClone(value) : value
   let stateWriteSequence = 0
   const pendingStateWrites = new Map<string, { writeId: number; stateNotified: boolean; eventNotified: boolean }>()
   let resourceUrls: Record<string, string> = {}
+  let binaryResourceTransport = false
+  let binaryResources: SandboxResourceTable = {}
   let resourceBindings: Readonly<Record<string, string>> = {}
   let webContent = false
   const currentBindings = () => ({ ...resourceBindings,
@@ -162,7 +172,7 @@ function contentRealmBridge(nonce: string, fragmentBox: { navigationBinder: type
   const writeCourseTheme = (value: unknown) => {
     // Main has projected the immutable faces into this lease's resource URLs.
     // A later course-theme event must not restore the editor document's URLs.
-    courseStyle.textContent = typeof value === 'string' ? value.replace(/\/\* guoling-bundled-font-faces:start \*\/[\s\S]*?\/\* guoling-bundled-font-faces:end \*\//g, '') : ''
+    courseStyle.textContent = typeof value === 'string' ? resourceLease.project(value.replace(/\/\* guoling-bundled-font-faces:start \*\/[\s\S]*?\/\* guoling-bundled-font-faces:end \*\//g, '')) : ''
     if (!fragmentThemeCanvas || !courseStyle.sheet) return
     // The course canvas paints once in the formal surface/group. A framed builtin Web
     // fragment has an implicit transport document, not another authored canvas.
@@ -446,8 +456,18 @@ function contentRealmBridge(nonce: string, fragmentBox: { navigationBinder: type
   }
   const receive = async (message: Message) => {
     try {
+      let resourceTable = (message.resourceBlobs ?? message.resources) as SandboxResourceTable | undefined
+      if (Array.isArray(message.resourceIds)) {
+        // A cloned Blob is a different JS object. Preserve the child's handle
+        // for unchanged resources, including URLs already in media elements.
+        const changed = resourceTable ?? {}
+        binaryResources = Object.fromEntries((message.resourceIds as string[]).map(id =>
+          [id, Object.hasOwn(changed, id) ? changed[id] : binaryResources[id]]))
+        resourceTable = binaryResources
+      }
       if (message.type === 'prepare') {
-        resourceUrls = resourceLease.update(message.resources as Record<string, string> ?? {})
+        binaryResourceTransport = message.binaryResourceTransport === true
+        if (resourceTable) resourceUrls = resourceLease.update(resourceTable)
         const artifact = message.artifact as CompiledComponentModule
         sourceStyle = document.createElement('style'); sourceStyle.textContent = resourceLease.project(artifact.css); document.head.append(sourceStyle)
         const url = URL.createObjectURL(new Blob([artifact.code], { type: 'text/javascript' }))
@@ -457,11 +477,15 @@ function contentRealmBridge(nonce: string, fragmentBox: { navigationBinder: type
           if (typeof implementation?.mount !== 'function') throw new Error('组件模块需要导出 mount(context) 或 default { mount(context) }')
         } finally { URL.revokeObjectURL(url) }
         reply(message.id, undefined, { document: implementation.document === 'web' ? 'web' : undefined, fontFaceCss: bundledFaces.map(face => face.textContent ?? '').join('\n') }); return
-      } else if (message.type === 'document') {
+      } else if (message.type === 'document' || message.type === 'initialize-document') {
         // The actual module selected this lifecycle. Preserve its namespace and port;
         // neither module top-level effects nor mount are replayed for parser setup.
-        if (implementation.document !== 'web' || typeof message.html !== 'string') throw new Error('Source 未声明 Web 文档准备')
+        const initial = message.type === 'initialize-document'
+        if ((initial ? Boolean(implementation || authoredDocument) : implementation.document !== 'web') || typeof message.html !== 'string') throw new Error('Source 未声明 Web 文档准备')
         const property = `__guoling_adopt_${nonce.replace(/-/g, '_')}`
+        const resourceProperty = `__guoling_resources_${nonce.replace(/-/g, '_')}`
+        const parserResources = initial ? resourceTable : binaryResourceTransport ? resourceLease.transport() : undefined
+        if (parserResources) Object.defineProperty(window, resourceProperty, { configurable: true, value: parserResources })
         Object.defineProperty(window, property, { configurable: true, value: adoptDocument })
         try {
           // document.close() can expose complete before its deferred modules and
@@ -471,11 +495,12 @@ function contentRealmBridge(nonce: string, fragmentBox: { navigationBinder: type
           document.write(message.html); document.close(); await parsed
           if (!authoredDocument) throw new Error('Web 文档桥尚未连接；原源码已保留')
           if (sourceStyle) document.head.append(sourceStyle)
-        } finally { Reflect.deleteProperty(window, property) }
+        } finally { Reflect.deleteProperty(window, property); if (parserResources) Reflect.deleteProperty(window, resourceProperty) }
       } else if (message.type === 'mount') {
+        targets = readTargets(message)
         if (authoredDocument && document.readyState === 'loading') await new Promise<void>(resolve => document.addEventListener('DOMContentLoaded', () => resolve(), { once: true }))
         document.querySelector('style[data-component-initial-theme]')?.remove()
-        resourceUrls = resourceLease.update(message.resources as Record<string, string> ?? {})
+        if (resourceTable) resourceUrls = resourceLease.update(resourceTable)
         resourceBindings = message.resourceBindings as Record<string, string> ?? {}
         layoutInput = message.layout as ComponentLayoutInput | undefined
         sourceViewport = message.sourceViewport as typeof sourceViewport
@@ -488,7 +513,7 @@ function contentRealmBridge(nonce: string, fragmentBox: { navigationBinder: type
         observeHtml = message.htmlAuthoring === true
         generation = message.generation as number
         pendingStateWrites.clear()
-        states = message.state as Record<string, JsonValue>; targets = message.targets as RuntimeTargetSnapshot[]
+        states = message.state as Record<string, JsonValue>
         controller = new AbortController(); active = true
         setActivity(message.activity)
         for (const diagnostic of nativeDiagnostics.splice(0)) send({ type: 'event.emit', name: 'component.diagnostic', value: { instanceId: instance.id, ...diagnostic } })
@@ -773,7 +798,7 @@ function contentRealmBridge(nonce: string, fragmentBox: { navigationBinder: type
               return css.backgroundImage !== 'none' || !/^(?:transparent|rgba\(0, 0, 0, 0\))$/.test(css.backgroundColor)
                 || paintsOutsideBox(element, css)
             })
-            if ((webContent || ownsNativeSlots) && paintsCanvas) rects.push(new DOMRect(0, 0, innerWidth, innerHeight))
+            let coversViewport = (webContent || ownsNativeSlots) && paintsCanvas
             // CSS animation can move paint without a DOM mutation. Keep its
             // canvas intact until the browser reports the final geometry.
             if (webContent || ownsNativeSlots) {
@@ -783,14 +808,21 @@ function contentRealmBridge(nonce: string, fragmentBox: { navigationBinder: type
                 const finished = () => { followedAnimations.delete(animation); enqueue() }
                 void animation.finished.then(finished, finished)
               }
-              if (animations.some(animation => !['finished', 'idle'].includes(animation.playState)))
-                rects.push(new DOMRect(0, 0, innerWidth, innerHeight))
+              if (animations.some(animation => !['finished', 'idle'].includes(animation.playState))) coversViewport = true
             }
-            for (const element of document.body.querySelectorAll<HTMLElement>('*')) {
+            // The iframe clips all descendant paint to its viewport already.
+            // Once that whole viewport participates in hit testing, additional
+            // descendant style/geometry reads cannot change the resulting clip.
+            // Keep animation completion observers above so transparency returns
+            // to its precise geometry when a moving presentation settles.
+            if (coversViewport) rects.push(new DOMRect(0, 0, innerWidth, innerHeight))
+            else for (const element of document.body.querySelectorAll<HTMLElement>('*')) {
               if (['style', 'script', 'template'].includes(element.localName)) continue
               const css = getComputedStyle(element)
               if (css.display === 'none' || css.visibility === 'hidden' || css.visibility === 'collapse' || Number(css.opacity) === 0) continue
-              if ((webContent || ownsNativeSlots) && paintsOutsideBox(element, css)) { rects.push(new DOMRect(0, 0, innerWidth, innerHeight)); continue }
+              if ((webContent || ownsNativeSlots) && paintsOutsideBox(element, css)) {
+                rects.length = 0; rects.push(new DOMRect(0, 0, innerWidth, innerHeight)); break
+              }
               const painted = [...element.childNodes].some(node => node.nodeType === Node.TEXT_NODE && node.textContent?.trim())
                 || /^(?:button|input|select|textarea|img|video|canvas|iframe|svg|summary)$/.test(element.localName)
                 || css.backgroundImage !== 'none' || !/^(?:transparent|rgba\(0, 0, 0, 0\))$/.test(css.backgroundColor)
@@ -874,7 +906,7 @@ function contentRealmBridge(nonce: string, fragmentBox: { navigationBinder: type
         }
         if (root && webContent) {
           const fragmentKey = String(message.fragmentStateKey)
-          const fragments = fragmentBox.fragments(root, () => states[fragmentKey], () => layoutInput?.mode === 'flow-content')
+          const fragments = fragmentBox.fragments(root, () => states[fragmentKey], () => layoutInput?.mode === 'flow-content', teacherController?.bindControl)
           subscribe('state', fragmentKey, fragments.apply)
           layoutListeners.add(fragments.apply)
           cleanups.add(() => { layoutListeners.delete(fragments.apply); fragments.dispose() })
@@ -1016,13 +1048,13 @@ function contentRealmBridge(nonce: string, fragmentBox: { navigationBinder: type
           painted: Boolean(authorKey) || fragmentBox.paintAt(document.documentElement, x, y) })
       } else if (message.type === 'update') {
         if (!active) return
+        if (resourceTable) resourceUrls = resourceLease.update(resourceTable)
         writeCourseTheme(message.themeCss)
-        resourceUrls = resourceLease.update(message.resources as Record<string, string> ?? {})
         instance = runtimeInstance(message.instance as ComponentInstance)
         refreshInlineSlots?.()
         updateResourceCss(message.resourceCss)
         originalHtml = typeof message.authorHtml === 'string' ? message.authorHtml : undefined
-        targets = message.targets as RuntimeTargetSnapshot[]
+        if (Array.isArray(message.targets)) targets = readTargets(message)
         const nextStates = message.state as Record<string, JsonValue>
         for (const name of pendingStateWrites.keys()) nextStates[name] = states[name]
         states = nextStates
@@ -1095,12 +1127,21 @@ function contentRealmBridge(nonce: string, fragmentBox: { navigationBinder: type
         if (pending.eventNotified || corrected)
           for (const listener of listeners.get('event:__runtime.state') ?? []) listener({ name: message.name, value: snapshotValue(message.value) })
         return
+      } else if (message.type === 'resources.snapshot') {
+        if (resourceTable) resourceUrls = resourceLease.update(resourceTable)
+        if (active) {
+          writeCourseTheme(message.themeCss)
+          refreshCurrentResources()
+          contentAuthoring?.refresh()
+          ownedAuthoring?.update()
+        }
+        return
       } else if (message.type === 'notification') {
         if (!active) return
         const kind = message.kind as string, name = message.name as string
         if (kind === 'event' && name === '__runtime.activity') setActivity(message.value)
         if (kind === 'event' && name === '__runtime.theme') writeCourseTheme(message.value)
-        if (kind === 'event' && name === '__runtime.resources') {
+        if (kind === 'event' && name === '__runtime.resources' && !binaryResourceTransport) {
           resourceUrls = resourceLease.update(message.value as Record<string, string> ?? {})
           refreshCurrentResources()
           contentAuthoring?.refresh()
@@ -1125,7 +1166,8 @@ function contentRealmBridge(nonce: string, fragmentBox: { navigationBinder: type
         for (const listener of listeners.get(`${kind}:${name}`) ?? []) listener(snapshotValue(message.value))
         return
       } else if (message.type === 'targets.snapshot') {
-        if (active && Array.isArray(message.targets)) targets = message.targets as RuntimeTargetSnapshot[]
+        // A newer snapshot can arrive while mount is waiting for the owned document.
+        if (Array.isArray(message.targets)) targets = readTargets(message)
         return
       } else if (message.type === 'teacher.snapshot') {
         if (!active) return
@@ -1209,8 +1251,19 @@ export async function preparePublishedNativeComponent(artifact: CompiledComponen
   // The author module still arrives over a dedicated port and is loaded by the child.
   const realmClientMatrix = componentClientMatrixRealmSource()
   const bridge = (programs?: import('../../../components/web/authoredDocumentBootstrap').AuthoredDocumentPrograms) =>
-    `(function(){${programs ? `const authored=${authoredDocumentProgramsSource(programs)};` : ''}(${contentRealmBridge.toString()})(${JSON.stringify(nonce)}, {navigationBinder:(${createNavigationControlBinder.toString()}),resourceFactory:(${createWebResourceUrlLease.toString()}),navigationReady:(${installCourseNavigationReady.toString()}),progressReady:(${installCourseProgressReady.toString()}),isMeasured:(${isMeasuredWebFragmentBox.toString()}),extent:(${measuredFragmentExtent.toString()}),fragments:(${createComponentFragmentProjection.toString()}),refreshResources:(${refreshWebResourceReferences.toString()}),authoring:${domAuthoringFactorySource()},paintAt:(root,x,y)=>(${componentPaintStack.toString()})(root,x,y).length>0,clientMatrix:${realmClientMatrix},ownedAuthoring:(${installOwnedDocumentAuthoring.toString()}),input:(${installAuthoringInputArbitration.toString()}),caret:(${authoringCaretOffset.toString()}),frameGeometry:(${createAuthoringFrameGeometry.toString()}),textOverrides:(roots,rules)=>{${domTextOverrideRealmSource()}return createPageTextOverrides(roots,rules)}}${programs ? ',authored' : ''})})()`
+    `(function(){${programs ? `const authored=${authoredDocumentProgramsSource(programs)};` : ''}(${contentRealmBridge.toString()})(${JSON.stringify(nonce)}, {restoreResources:(${restoreSerializedResourcePool.toString()}),navigationBinder:(${createNavigationControlBinder.toString()}),resourceFactory:(${createWebResourceUrlLease.toString()}),navigationReady:(${installCourseNavigationReady.toString()}),progressReady:(${installCourseProgressReady.toString()}),isMeasured:(${isMeasuredWebFragmentBox.toString()}),extent:(${measuredFragmentExtent.toString()}),fragments:${componentFragmentProjectionSource()},refreshResources:(${refreshWebResourceReferences.toString()}),authoring:${domAuthoringFactorySource()},paintAt:(root,x,y)=>(${componentPaintStack.toString()})(root,x,y).length>0,clientMatrix:${realmClientMatrix},ownedAuthoring:(${installOwnedDocumentAuthoring.toString()}),input:(${installAuthoringInputArbitration.toString()}),caret:(${authoringCaretOffset.toString()}),frameGeometry:(${createAuthoringFrameGeometry.toString()}),textOverrides:(roots,rules)=>{${domTextOverrideRealmSource()}return createPageTextOverrides(roots,rules)}}${programs ? ',authored' : ''})})()`
   let runtimeBuiltinKey = snapshots.builtinKey, sourceWebDocument = false
+  let useResourceTransport = false
+  let deliveredResources: SandboxResourceTable | undefined
+  const readResources = (): SandboxResourceTable => (useResourceTransport ? snapshots.resourceTransport?.() : snapshots.resources?.()) ?? {}
+  const readThemeCss = () => (useResourceTransport ? snapshots.resourceThemeCss?.() : undefined) ?? snapshots.themeCss?.()
+  const resourceMessage = (resources = readResources()) => {
+    const ids = Object.keys(resources)
+    const changes = ids.filter(id => resources[id] !== deliveredResources?.[id])
+    if (deliveredResources && ids.length === Object.keys(deliveredResources).length && changes.length === 0) return {}
+    deliveredResources = { ...resources }
+    return useResourceTransport ? { resourceIds: ids, resourceBlobs: Object.fromEntries(changes.map(id => [id, resources[id]])) } : { resources }
+  }
   const pendingDocumentKeys: Record<string, string> = {}
   const readAuthorHtml = (instance: ComponentInstance | undefined): string | undefined => {
     if (!instance) return undefined
@@ -1228,7 +1281,7 @@ export async function preparePublishedNativeComponent(artifact: CompiledComponen
     const projected = await project?.(instance) ?? instance
     const data = projected.data as WebRuntimeData
     if (!['guoling.web', 'guoling.html-program'].includes(runtimeBuiltinKey ?? '')
-      || !data || typeof data.html !== 'string' || htmlDocumentKind(data.html) === 'document' || snapshots.nativeDocument) return projected
+      || !data || typeof data.html !== 'string' || useResourceTransport || htmlDocumentKind(data.html) === 'document' || snapshots.nativeDocument) return projected
     return { ...projected, data: { ...data, html: authoredDocumentBootstrap(data, {
       nonce, instanceId: instance.id, nestedOnly: true, pendingDocumentKeys, resources: snapshots.resources?.() ?? {}, authoring: snapshots.htmlAuthoring === true,
       bridge: authoredDocumentProgramsSource,
@@ -1277,10 +1330,17 @@ export async function preparePublishedNativeComponent(artifact: CompiledComponen
   }
   // A full realm can retain author-created handlers/timers across content updates.
   // Only its existing retirement lifecycle may reset this transport choice.
-  let targetProfile: RuntimeTargetProfile | undefined
-  const targetsFor = (instance: ComponentInstance<JsonValue | WebRuntimeData>) => {
-    if (targetProfile !== 'full') targetProfile = webRuntimeTargetProfile(runtimeBuiltinKey, instance.data)
-    return snapshots.targets(targetProfile)
+  let targetProfile: RuntimeTargetProfile = 'references'
+  let lastTargetTransport: RuntimeTargetSnapshotTransport | undefined
+  let targetMountSent = false
+  const targetMessageFor = (instance?: ComponentInstance<JsonValue | WebRuntimeData>): RuntimeTargetSnapshotTransport | undefined => {
+    const previousProfile = targetProfile
+    if (instance && targetProfile !== 'full') targetProfile = webRuntimeTargetProfile(runtimeBuiltinKey, instance.data)
+    const transport = snapshots.targetTransport?.(targetProfile)
+    if (!transport) return { targets: snapshots.targets(targetProfile) }
+    if (snapshots.targetChanges && targetProfile === previousProfile && transport === lastTargetTransport) return
+    lastTargetTransport = transport
+    return transport
   }
   let readyResolve!: () => void, readyReject!: (error: Error) => void
   const ready = new Promise<void>((resolve, reject) => { readyResolve = resolve; readyReject = reject })
@@ -1373,6 +1433,7 @@ export async function preparePublishedNativeComponent(artifact: CompiledComponen
     if (disposed) return
     if (scope) port.postMessage({ type: 'cancel', generation: scope.generation })
     disposed = true
+    lastTargetTransport = undefined
     const error = new Error('组件运行已取消')
     for (const id of [...inlineSlots.keys()]) releaseInlineSlot(id)
     inlineOverlay?.remove(); inlineOverlay = undefined; inlinePort = undefined
@@ -1858,6 +1919,10 @@ export async function preparePublishedNativeComponent(artifact: CompiledComponen
     ]), implementation: {
       async mount(context) {
         scope = context.scope
+        const data = context.instance.data && typeof context.instance.data === 'object' && !Array.isArray(context.instance.data) ? context.instance.data : undefined
+        // Owned child parsers still serialize their parser-time directory. Leave
+        // their established transport intact for this entire author generation.
+        useResourceTransport = Boolean(snapshots.resourceTransport && !(typeof data?.html === 'string' && /<iframe[\t\n\f\r />]/i.test(data.html)))
         // World replays the current instance fact synchronously. Cache it before any asynchronous preparation.
         subscriptions.set('runtime-activity', scope.events.subscribe('__runtime.activity', value => {
           if (!value || typeof value !== 'object' || Array.isArray(value)) return
@@ -1889,17 +1954,26 @@ export async function preparePublishedNativeComponent(artifact: CompiledComponen
           scope.cleanup(() => { resize.disconnect(); window.removeEventListener('resize', refresh); window.removeEventListener('scroll', refresh, true) })
         }
         subscriptions.set('course-theme', scope.events.subscribe('__runtime.theme', value => {
-          if (scope?.isActive() && !disposed) port.postMessage({ type: 'notification', kind: 'event', name: '__runtime.theme', value })
+          if (scope?.isActive() && !disposed) port.postMessage({ type: 'notification', kind: 'event', name: '__runtime.theme', value: readThemeCss() ?? value })
         }))
-        subscriptions.set('course-resources', scope.events.subscribe('__runtime.resources', value => {
-          if (scope?.isActive() && !disposed) port.postMessage({ type: 'notification', kind: 'event', name: '__runtime.resources', value })
-        }))
+        if (useResourceTransport) {
+          subscriptions.set('course-resources', scope.events.subscribe('__runtime.resources.changed', () => {
+            if (!targetMountSent || !scope?.isActive() || disposed) return
+            const message = resourceMessage()
+            if (message.resourceBlobs) port.postMessage({ type: 'resources.snapshot', ...message, themeCss: readThemeCss() })
+          }))
+        } else {
+          subscriptions.set('course-resources', scope.events.subscribe('__runtime.resources', value => {
+            if (scope?.isActive() && !disposed) port.postMessage({ type: 'notification', kind: 'event', name: '__runtime.resources', value })
+          }))
+        }
         subscriptions.set('course-state', scope.events.subscribe('__runtime.state', value => {
           if (scope?.isActive() && !disposed) port.postMessage({ type: 'notification', kind: 'event', name: '__runtime.state', value })
         }))
         subscriptions.set('course-targets', scope.events.subscribe(snapshots.targetChanges ? '__runtime.targets.changed' : '__runtime.targets', value => {
-          if (scope?.isActive() && !disposed) port.postMessage({ type: 'targets.snapshot',
-            targets: snapshots.targetChanges && authorInstance ? targetsFor(authorInstance) : value })
+          if (!targetMountSent || !scope?.isActive() || disposed) return
+          const transport = snapshots.targetChanges ? targetMessageFor() : { targets: value }
+          if (transport) port.postMessage({ type: 'targets.snapshot', ...transport })
         }))
         if (runtimeTeacherController) subscriptions.set('teacher', runtimeTeacherController.subscribe(() => {
           refreshSourceViewport()
@@ -1907,7 +1981,6 @@ export async function preparePublishedNativeComponent(artifact: CompiledComponen
         }))
         let authorHtml = readAuthorHtml(context.instance)
         // Classify author syntax independently of editor target observation.
-        const data = context.instance.data && typeof context.instance.data === 'object' && !Array.isArray(context.instance.data) ? context.instance.data : undefined
         let web = ['guoling.web', 'guoling.html-program'].includes(runtimeBuiltinKey ?? '')
         const updateFramePointer = (instance: ComponentInstance) => {
           iframe.style.pointerEvents = (instance.style?.pointerEvents ?? instance.style?.['pointer-events']) === 'none' ? 'none' : 'auto'
@@ -1917,17 +1990,23 @@ export async function preparePublishedNativeComponent(artifact: CompiledComponen
         let documentKind = snapshots.nativeDocument && authorDocumentKind ? 'document' : authorDocumentKind
         let projected = await projectInstance(context.instance)
         if (signal.aborted || !scope.isActive()) throw new Error('组件挂载已取消')
-        const resources = snapshots.resources?.() ?? {}
-        const faces = splitInstalledBundledFontFaceCss(snapshots.themeCss?.() ?? '').faces
+        const resources = readResources()
+        const parserResources = useResourceTransport ? Object.fromEntries(Object.keys(resources).map(id => [id, webRuntimeResourceAddress(id)])) : resources as Record<string, string>
+        const faces = splitInstalledBundledFontFaceCss(readThemeCss() ?? '').faces
         const transportFragment = snapshots.nativeDocument && authorDocumentKind === 'fragment'
         const nativeData = projected.data as WebRuntimeData
         const parserData = transportFragment ? { ...nativeData, html: `<!doctype html><html><head><style id="component-defaults">html,body{width:100%;height:100%;margin:0}</style></head><body>${nativeData.html}</body></html>` } : nativeData
-        const html = documentKind === 'document' && context.root
-          ? authoredDocumentBootstrap(parserData, { nonce, instanceId: context.instance.id, bridge, resources, pendingDocumentKeys, authoring: snapshots.htmlAuthoring === true, themeCss: snapshots.themeCss?.(), transportFragment, resourceCss: typeof data?.css === 'string' ? data.css : undefined })
-          : `<!doctype html><meta charset="utf-8">${faces ? `<style data-component-bundled-faces>${faces.replace(/<\/style/gi, '<\\/style')}</style>` : ''}<style id="component-defaults">html,body,#component-root{width:100%;height:100%;margin:0}</style><div id="component-root"></div><script>${bridge().replace(/<\/script/gi, '<\\/script')}</script>`
+        const binaryParser = Boolean((useResourceTransport || snapshots.resourceBlobs) && documentKind === 'document' && context.root)
+        const adoptParser = (programs: import('../../../components/web/authoredDocumentBootstrap').AuthoredDocumentPrograms, withTransport: boolean) =>
+          `window[${JSON.stringify(`__guoling_adopt_${nonce.replace(/-/g, '_')}`)}](${authoredDocumentProgramsSource(programs, withTransport ? `__guoling_resources_${nonce.replace(/-/g, '_')}` : undefined)})`
+        const emptyHtml = `<!doctype html><meta charset="utf-8">${faces ? `<style data-component-bundled-faces>${faces.replace(/<\/style/gi, '<\\/style')}</style>` : ''}<style id="component-defaults">html,body,#component-root{width:100%;height:100%;margin:0}</style><div id="component-root"></div><script>${bridge().replace(/<\/script/gi, '<\\/script')}</script>`
+        const parserHtml = documentKind === 'document' && context.root
+          ? authoredDocumentBootstrap(parserData, { nonce, instanceId: context.instance.id, bridge: binaryParser ? programs => adoptParser(programs, true) : bridge, resources: parserResources, pendingDocumentKeys, authoring: snapshots.htmlAuthoring === true, themeCss: readThemeCss(), transportFragment, resourceCss: typeof data?.css === 'string' ? data.css : undefined })
+          : emptyHtml
+        const html = binaryParser ? emptyHtml : parserHtml
         lease = bootstrapApi ? await bootstrapApi.createComponentBootstrap!({ leaseId, html, connectOrigins: [...(snapshots.connectOrigins?.() ?? [])],
           resourceSources: hasWebContentData(data) && Array.isArray(data?.resourceSources) ? data.resourceSources as unknown as ComponentBootstrapInput['resourceSources'] : undefined,
-          remoteAssetUrls: Object.values(resources).filter(url => /^https?:/i.test(url)) }) : undefined
+          remoteAssetUrls: Object.values(resources).filter((url): url is string => typeof url === 'string' && /^https?:/i.test(url)) }) : undefined
         if (signal.aborted || !scope.isActive()) {
           if (lease) await bootstrapApi!.releaseComponentBootstrap!({ leaseId })
           lease = undefined; throw new Error('组件挂载已取消')
@@ -1941,7 +2020,12 @@ export async function preparePublishedNativeComponent(artifact: CompiledComponen
         } else { iframe.hidden = true; document.body.append(iframe) }
         iframe.src = htmlUrl
         await ready
-        const prepared = await request('prepare', { artifact, resources: snapshots.resources?.() })
+        if (binaryParser) {
+          const transport = useResourceTransport ? resourceMessage(resources) : { resourceBlobs: snapshots.resourceBlobs!() }
+          await request('initialize-document', { html: parserHtml, ...transport })
+          if (!useResourceTransport) deliveredResources = { ...resources }
+        } else if (documentKind === 'document' && context.root) deliveredResources = { ...resources }
+        const prepared = await request('prepare', { artifact, binaryResourceTransport: useResourceTransport, ...resourceMessage() })
         sourceWebDocument = prepared?.document === 'web'
         if (signal.aborted || !scope.isActive()) throw new Error('组件挂载已取消')
         if (!web && prepared?.document === 'web' && hasWebContentData(data)) {
@@ -1953,9 +2037,9 @@ export async function preparePublishedNativeComponent(artifact: CompiledComponen
           authorHtml = readAuthorHtml(context.instance)
           if (signal.aborted || !scope.isActive()) throw new Error('组件挂载已取消')
           if (documentKind === 'document' && context.root) await request('document', { html: authoredDocumentBootstrap(projected.data as WebRuntimeData, {
-            nonce, instanceId: context.instance.id, resources, pendingDocumentKeys, authoring: snapshots.htmlAuthoring === true, resourceCss: typeof data.css === 'string' ? data.css : undefined,
-            themeCss: `${prepared.fontFaceCss ?? ''}\n${splitInstalledBundledFontFaceCss(snapshots.themeCss?.() ?? '').theme}`,
-            bridge: programs => `window[${JSON.stringify(`__guoling_adopt_${nonce.replace(/-/g, '_')}`)}](${authoredDocumentProgramsSource(programs)})`,
+            nonce, instanceId: context.instance.id, resources: parserResources, pendingDocumentKeys, authoring: snapshots.htmlAuthoring === true, resourceCss: typeof data.css === 'string' ? data.css : undefined,
+            themeCss: `${prepared.fontFaceCss ?? ''}\n${splitInstalledBundledFontFaceCss(readThemeCss() ?? '').theme}`,
+            bridge: programs => adoptParser(programs, useResourceTransport),
           }) })
         }
         if (!web && context.root && context.instance.frame) {
@@ -1968,18 +2052,20 @@ export async function preparePublishedNativeComponent(artifact: CompiledComponen
           scope.cleanup(() => { resize.disconnect(); window.removeEventListener('resize', refresh); window.removeEventListener('scroll', refresh, true) })
         }
         if (signal.aborted || !scope.isActive()) throw new Error('组件挂载已取消')
-        await request('mount', { instance: projected, generation: scope.generation, runScopeId: scope.runScopeId,
+        const mount = request('mount', { instance: projected, generation: scope.generation, runScopeId: scope.runScopeId,
           activity,
-          visual: Boolean(context.root), state: snapshots.state(), targets: targetsFor(projected), teacher: teacherSnapshot(), htmlAuthoring: snapshots.htmlAuthoring,
+          visual: Boolean(context.root), state: snapshots.state(), ...targetMessageFor(projected), teacher: teacherSnapshot(), htmlAuthoring: snapshots.htmlAuthoring,
           media: Boolean(mediaPort), interaction: interactionSnapshot(),
           inline: Boolean(inlinePort && context.root),
           measure: Boolean(scope.measure), progress: Boolean(scope.progress),
           layout: layoutPort?.read(),
           sourceViewport,
-          fragmentStateKey: componentFragmentStateKey(context.instance.id), themeCss: snapshots.themeCss?.(), resources: snapshots.resources?.(), resourceBindings: snapshots.resourceBindings,
+          fragmentStateKey: componentFragmentStateKey(context.instance.id), themeCss: readThemeCss(), ...resourceMessage(), resourceBindings: snapshots.resourceBindings,
           authorHtml, documentKind, builtinKey: runtimeBuiltinKey,
           measuredWebFragment: snapshots.builtinKey === 'guoling.web' && authorDocumentKind === 'fragment',
           resourceCss: typeof data?.css === 'string' ? data.css : undefined })
+        targetMountSent = true
+        await mount
         if (!scope.isActive()) throw new Error('组件挂载已取消')
         return { update: async instance => {
           const previousData = authorInstance?.data, nextData = instance.data
@@ -1988,7 +2074,7 @@ export async function preparePublishedNativeComponent(artifact: CompiledComponen
             && ownedDocumentExecutionSource(previousData.html) === ownedDocumentExecutionSource(nextData.html)
           authorInstance = instance
           for (const [id, slot] of inlineSlots) if (!instance.childIds?.includes(slot.childId)) releaseInlineSlot(id)
-          updateFramePointer(instance); const projected = await projectInstance(instance); return request('update', { instance: projected, preserveHtml, state: snapshots.state(), targets: targetsFor(projected), themeCss: snapshots.themeCss?.(), resources: snapshots.resources?.(), interaction: interactionSnapshot(),
+          updateFramePointer(instance); const projected = await projectInstance(instance); return request('update', { instance: projected, preserveHtml, state: snapshots.state(), ...targetMessageFor(projected), themeCss: readThemeCss(), ...resourceMessage(), interaction: interactionSnapshot(),
             resourceCss: instance.data && typeof instance.data === 'object' && !Array.isArray(instance.data) && typeof instance.data.css === 'string' ? instance.data.css : undefined,
             authorHtml: readAuthorHtml(instance) }).then(() => undefined) },
           updatePlacement: frame => {

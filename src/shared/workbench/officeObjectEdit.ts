@@ -51,7 +51,16 @@ const packagePartEditSchema = z.strictObject({
     .describe('从原生部件读取回执沿用路径及版本。可编辑标题、样式、工作簿等无法通过对象句柄定位的 XML。'),
   native: officeNativeObjectEditSchema,
 })
-export const officeObjectEditSchema = z.union([pptxObjectEditSchema, docxObjectEditSchema, xlsxObjectEditSchema, docxNativeEditSchema, xlsxNativeEditSchema, packagePartEditSchema])
+const wordAndSheetEdits = [docxObjectEditSchema, xlsxObjectEditSchema, docxNativeEditSchema, xlsxNativeEditSchema] as const
+export const officeObjectEditSchema = z.union([pptxObjectEditSchema, ...wordAndSheetEdits, packagePartEditSchema])
+export const officeAgentObjectEditSchema = z.union([
+  pptxObjectEditSchema.extend({ target: pptxObjectTargetSchema.partial({ part: true, partVersion: true })
+    .describe('沿用当前检查回执中的 slide 和 shapeId，软件绑定部件和版本。') }),
+  ...wordAndSheetEdits,
+  packagePartEditSchema.extend({ packagePart: packagePartEditSchema.shape.packagePart.partial({ partVersion: true })
+    .describe('使用已检查的原生部件路径 part，软件绑定该部件的版本。') }),
+])
+export type OfficeAgentObjectEdit = z.infer<typeof officeAgentObjectEditSchema>
 export type OfficeObjectEdit = z.infer<typeof officeObjectEditSchema>
 export type PptxObjectEditSource = z.infer<typeof pptxObjectEditSchema>
 export type PptxObjectPathStep = z.infer<typeof nativeObjectPathStepSchema>

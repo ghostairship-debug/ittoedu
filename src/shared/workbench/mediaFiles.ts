@@ -13,6 +13,9 @@ const quarterTurn = z.union([z.literal(90), z.literal(180), z.literal(270)])
 const pageIndex = z.number().int().nonnegative()
 const adjustment = z.number().finite().min(0).max(2)
 const margin = z.number().int().min(0).max(4096)
+const block = z.number().int().min(2).max(160)
+// A painted mask is one gesture, even when it contains several disjoint areas.
+const rectangles = z.array(rectangle).min(1)
 export const maxPlacedImageBytes = 24 * 1024 * 1024
 export const mediaFileOperationSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('image.crop'), rectangle }).strict(),
@@ -23,7 +26,8 @@ export const mediaFileOperationSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('image.expand'), left: margin, top: margin, right: margin, bottom: margin, color,
     fill: z.enum(['background', 'copy', 'mirror']) }).strict().refine(op => op.left + op.top + op.right + op.bottom > 0),
   z.object({ type: z.literal('image.mosaic'), points: z.array(point).min(1).max(100000),
-    strokeWidth: fraction.positive().max(0.4), block: z.number().int().min(2).max(160) }).strict(),
+    strokeWidth: fraction.positive().max(0.4), block }).strict(),
+  z.object({ type: z.literal('image.mosaic-region'), rectangles, block }).strict(),
   z.object({ type: z.literal('image.place'), rectangle, fit: z.enum(['contain', 'cover', 'fill']), opacity: fraction.positive(),
     bytes: z.instanceof(Uint8Array).refine(bytes => bytes.byteLength > 0 && bytes.byteLength <= maxPlacedImageBytes) }).strict(),
   z.object({ type: z.literal('image.rectangle'), rectangle, color, strokeWidth: z.number().finite().positive().max(0.1) }).strict(),
@@ -32,6 +36,7 @@ export const mediaFileOperationSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('pdf.delete-page'), page: pageIndex }).strict(),
   z.object({ type: z.literal('pdf.rotate-page'), page: pageIndex, degrees: quarterTurn }).strict(),
   z.object({ type: z.literal('pdf.highlight'), page: pageIndex, rectangle, color }).strict(),
+  z.object({ type: z.literal('pdf.highlight-region'), page: pageIndex, rectangles, color }).strict(),
   z.object({ type: z.literal('pdf.ink'), page: pageIndex, points: z.array(point).min(2), color,
     strokeWidth: z.number().finite().positive().max(0.1) }).strict(),
 ])

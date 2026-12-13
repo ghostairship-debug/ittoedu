@@ -54,9 +54,11 @@ export type EditorState = EditorOwnedState
     createCourseDocumentFrom(project: CourseProjectV10, resources?: DocumentResources, activateIf?: () => boolean): Promise<void | boolean | CourseDocumentActivationResult>
     openCourseDocument(path: string, activateIf?: () => boolean, openIf?: () => boolean): Promise<void | boolean | CourseDocumentActivationResult>
     drainCourseDocument(documentId?: string): Promise<DocumentSnapshot>
+    synchronizeCourseDocument(documentId: string): Promise<void>
     drainAllCourseDocuments(documentIds?: readonly string[]): Promise<DocumentSnapshot[]>
     flushAllCourseDocuments(documentIds?: readonly string[]): Promise<void>
     undoLatestAgentCourseDocument(): Promise<boolean>
+    /** Read-only lifecycle projection, like snapshot(). Use drainCourseDocument for a detached model. */
     saveCourseDocument(saveAs?: boolean, directory?: SaveDirectoryContext, documentId?: string): Promise<DocumentSnapshot | null>
     restoreCourseDocument(documentId: string): Promise<void>
     listCourseRecovery(): Promise<DocumentSnapshot[]>
@@ -172,11 +174,15 @@ export const useEditorStore = create<EditorState>((set, get) => {
     for (const id of targets) { await courseInputs.restore(id); await flushDrafts(id) }
     return targets
   }
-  const drainActive = async (documentId?: string, mode: 'save' | 'preserve' = 'save'): Promise<DocumentSnapshot> => {
+  const synchronizeCourseDocument = async (documentId: string, mode: 'save' | 'preserve' = 'save') => {
+    await courseInputs.restore(documentId)
+    await flushDrafts(documentId, mode)
+    await courseBridge.synchronize(documentId)
+  }
+  const drainActive = async (documentId?: string): Promise<DocumentSnapshot> => {
     const id = documentId ?? courseBridge.read().activeDocumentId
     if (!id) throw new Error('当前没有已打开的课件')
-    await courseInputs.restore(id)
-    await flushDrafts(id, mode)
+    await flushDocumentDrafts([id])
     const [snapshot] = await courseBridge.drain([id])
     if (!snapshot) throw new Error('课件文档已关闭')
     return snapshot
@@ -188,7 +194,7 @@ export const useEditorStore = create<EditorState>((set, get) => {
       return { snapshot, records: { advanced: advancedDrafts.preserve(documentId), properties: preservePropertiesDrafts(documentId) },
         flowDraft: get().flowDocumentDrafts?.[documentId] }
     },
-    drain: drainActive,
+    drain: synchronizeCourseDocument,
     restore(documentId, epoch, records) {
       const result = advancedDrafts.restore(documentId, records.advanced)
       const properties = restorePropertiesDrafts(documentId, records.properties, epoch)
@@ -245,6 +251,7 @@ export const useEditorStore = create<EditorState>((set, get) => {
       return await courseBridge.create({ kind: 'course-v10', project, resources }, activateIf)
     },
     drainCourseDocument: drainActive,
+    synchronizeCourseDocument,
     async drainAllCourseDocuments(ids) {
       const targets = await flushDocumentDrafts(ids)
       return courseBridge.drain(targets)
@@ -253,14 +260,14 @@ export const useEditorStore = create<EditorState>((set, get) => {
     async undoLatestAgentCourseDocument() {
       const target = courseBridge.captureLatestAgentUndoTarget()
       if (!target) return false
-      await drainActive(target.documentId)
+      await synchronizeCourseDocument(target.documentId)
       return courseBridge.undoLatestAgent(target)
     },
     async saveCourseDocument(saveAs, directory, documentId) {
       const id = documentId ?? courseBridge.read().activeDocumentId
       if (!id) return null
-      if (courseBridge.read().documents.find(value => value.documentId === id)?.humanEditingBlocked)
-        throw new Error('AI 正在生成此作品；任务结算后可保存或另存。')
+      const target = courseBridge.read().documents.find(value => value.documentId === id)
+      if (target?.humanEditingBlocked) throw new Error('AI 正在生成此作品；任务结算后可保存或另存。')
       await courseInputs.restore(id)
       const draft = get().flowDocumentDrafts?.[id], edit = get().slideContentEdit
       if (draft?.composing || edit?.target.documentId === id && edit.composing) throw new Error('请先完成正在输入的文字')
@@ -270,7 +277,12 @@ export const useEditorStore = create<EditorState>((set, get) => {
       if (!await courseBridge.save(saveAs, directory, id)) return null
       if (advancedDrafts.hasDirty(id) || hasPropertiesDrafts(id) || get().flowDocumentDrafts?.[id])
         get().setStatus('当前工程内容已保存，另有尚未应用的原稿已保留。')
-      return (await courseBridge.drain([id]))[0] ?? null
+      // Keep the final authority check. The lifecycle reads binding and dirty state
+      // from the projection and does not need another copy of the media.
+      const saved = () => courseBridge.read().documents.find(value => value.documentId === id && value.epoch === target?.epoch)
+      if (!saved()) return null
+      await courseBridge.synchronize(id)
+      return saved() ?? null
     },
     restoreCourseDocument: id => courseBridge.restore(id),
     listCourseRecovery: () => courseBridge.recoverable(),

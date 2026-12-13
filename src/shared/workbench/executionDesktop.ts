@@ -14,6 +14,7 @@ import { approvalDecisionSchema, executionPermissionModeSchema, type ApprovalDec
 import { lessonAuthoringMaterialSelectionSchema } from '../lessonAuthoring'
 import { componentAuthorRecordSchema, jsonValueSchema } from '../contracts/component-platform/schema'
 import type { ComponentAuthorField } from '../contracts/component-platform/runtime'
+import { taskCapabilitySelectionSchema } from './taskCapabilities'
 
 const id = z.string().min(1), index = z.number().int().nonnegative()
 const componentAuthorFieldSchema: z.ZodType<Omit<ComponentAuthorField, 'initialValue'> & { initialValue: string }> = z.object({
@@ -49,7 +50,7 @@ export const executionSelectionTargetSchema = z.discriminatedUnion('kind', [
 ])
 export type ExecutionSelectionTarget = z.infer<typeof executionSelectionTargetSchema>
 export const executionContentOutputSchema = z.object({ kind: z.literal('content'), documentId: id,
-  target: executionEditTargetSchema }).strict()
+  target: executionEditTargetSchema, htmlElement: z.literal(true).optional() }).strict()
 export const executionMaterialsSchema = z.object({ target: z.object({ lessonId: id, rootPath: id }).strict(),
   selections: z.array(lessonAuthoringMaterialSelectionSchema) }).strict()
 export type ExecutionMaterials = z.infer<typeof executionMaterialsSchema>
@@ -104,7 +105,7 @@ export function captureRendererTiming(): RendererTimingStamp {
 }
 export const executionDesktopRequestSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('acp'), request: acpDesktopRequestSchema }).strict(),
-  z.object({ type: z.literal('acp-send'), ...identity, submissionId: z.uuid(), expectedRevision: index, text: z.string().refine(value => value.trim().length > 0), documents: z.array(executionDocumentReferenceSchema), permission: executionPermissionModeSchema, fileContext: executionFileContextSchema.optional() }).strict(),
+  z.object({ type: z.literal('acp-send'), ...identity, ...taskCapabilitySelectionSchema.shape, submissionId: z.uuid(), expectedRevision: index, text: z.string().refine(value => value.trim().length > 0), documents: z.array(executionDocumentReferenceSchema), permission: executionPermissionModeSchema, fileContext: executionFileContextSchema.optional() }).strict(),
   z.object({ type: z.literal('workspace'), root: z.string().min(1).max(32767).nullable() }).strict(),
   z.object({ type: z.literal('conversations'), workspaceId: id }).strict(),
   z.object({ type: z.literal('create-conversation'), workspaceId: id, title: z.string().optional(), home: conversationHomeSchema.optional(),

@@ -131,6 +131,7 @@ test('actual model uses the selected Word image reference, changes only its alte
     facts.initial = { binding: before.binding, history: before.history, paragraph: 5, image: initialImage }
 
     facts.phase = 'gui-image-reference'; persist()
+    await editor().getByRole('tab', { name: '插入', exact: true }).click()
     await picture().scrollIntoViewIfNeeded(); await picture().click()
     await expect(editor().getByLabel('文档图片', { exact: true })).toHaveValue('1')
     const tools = page.getByRole('toolbar', { name: '选中内容快捷工具', exact: true })
@@ -184,7 +185,9 @@ test('actual model uses the selected Word image reference, changes only its alte
     facts.history = { before: before.history, applied: applied.history, undone: undone.history, redone: redone.history }
 
     facts.phase = 'manual-image-size'; persist()
+    await editor().getByRole('tab', { name: '插入', exact: true }).click()
     await picture().click(); await expect(editor().getByLabel('文档图片', { exact: true })).toHaveValue('1')
+    await editor().getByRole('tab', { name: '图片格式', exact: true }).click()
     await editor().getByRole('checkbox', { name: '锁定比例', exact: true }).uncheck()
     await editor().getByLabel('图片宽（毫米）', { exact: true }).fill('50'); await editor().getByLabel('图片高（毫米）', { exact: true }).fill('25')
     await expect(editor().getByLabel('图片替代文字', { exact: true })).toHaveValue(alternativeText)
@@ -211,7 +214,9 @@ test('actual model uses the selected Word image reference, changes only its alte
     await chooseM20Workspace(app, page, workspace); await m20Row(page, name).dblclick(); await expect(picture()).toBeVisible({ timeout: 45000 }); await expect(picture()).toHaveAttribute('alt', alternativeText)
     const cold = await current(); expect(cold.inspection).toEqual(savedState.inspection); expect(imageOf(cold)).toMatchObject({ width: 50, height: 25, alt: alternativeText }); expect(cold.history.undoDepth).toBe(beforeDepth + 2)
     expect(Uint8Array.from(cold.bytes)).toEqual(Uint8Array.from(saved)); preserved(Uint8Array.from(cold.bytes), 'manual'); expect(readFileSync(source)).toEqual(original); expect(errors).toEqual([])
-    await picture().click(); await expect(editor().getByLabel('图片宽（毫米）', { exact: true })).toHaveValue('50'); await expect(editor().getByLabel('图片高（毫米）', { exact: true })).toHaveValue('25')
+    await picture().click()
+    await editor().getByRole('tab', { name: '图片格式', exact: true }).click()
+    await expect(editor().getByLabel('图片宽（毫米）', { exact: true })).toHaveValue('50'); await expect(editor().getByLabel('图片高（毫米）', { exact: true })).toHaveValue('25')
     await page.screenshot({ path: join(directory, 'model-image-cold.png'), fullPage: true })
     facts.cold = { binding: cold.binding, history: cold.history, image: imageOf(cold), bytesSha256: hash(Uint8Array.from(cold.bytes)) }
     facts.nativePlan = join(directory, 'native-plan.json'); facts.status = 'passed'; facts.phase = 'complete'; facts.errors = errors; persist()

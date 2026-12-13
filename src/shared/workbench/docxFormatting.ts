@@ -30,5 +30,24 @@ export const docxParagraphStyleSchema = docxTextStyleSchema.extend({
 })
 export type DocxParagraphStyle = z.infer<typeof docxParagraphStyleSchema>
 
+/** w:lvlRestart names a one-based parent level. Zero keeps numbering continuous. */
+export type DocxListNumbering = { numId: string; level: number; start: number; restartAfter?: number }
+
+export function createDocxListCounter() {
+  const lists = new Map<string, Map<number, { next: number; restartAfter?: number }>>()
+  return ({ numId, level, start, restartAfter }: DocxListNumbering, ordered: boolean) => {
+    let levels = lists.get(numId)
+    if (!levels) lists.set(numId, levels = new Map())
+    // A bullet can also restart its numbered children. Without a declared
+    // restart level, retain the existing reset on any shallower item.
+    for (const [depth, child] of levels) {
+      if (depth > level && (child.restartAfter === undefined || child.restartAfter === level + 1)) levels.delete(depth)
+    }
+    const ordinal = levels.get(level)?.next ?? start
+    if (ordered) levels.set(level, { next: ordinal + 1, restartAfter })
+    return ordinal
+  }
+}
+
 export const docxTextStyleKeys = ['bold', 'italic', 'underline', 'strike', 'fontFamily', 'fontSize', 'color', 'highlight', 'verticalAlign'] as const
 export const docxParagraphPropertyKeys = ['alignment', 'heading', 'indentLeft', 'indentRight', 'firstLineIndent', 'spaceBefore', 'spaceAfter', 'lineSpacing', 'keepNext', 'pageBreakBefore', 'list', 'listLevel'] as const

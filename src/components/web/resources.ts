@@ -314,8 +314,9 @@ export function resolveWebResourceBindings(instance: ComponentInstance, resolve:
   // Host-owned author edits override a token locally; authored HTML keeps its
   // original binding table and both declarations remain part of resource closure.
   if (instance.authoring?.resourceBindings) data.resourceBindings = { ...data.resourceBindings, ...instance.authoring.resourceBindings }
+  const bindings = Object.entries(data.resourceBindings ?? {})
   const urls = new Map<string, string>()
-  for (const [reference, assetId] of Object.entries(data.resourceBindings ?? {})) {
+  for (const [reference, assetId] of bindings) {
     if (!/^cw-resource:[a-zA-Z0-9_.-]+$/.test(reference)) { report?.(`${instance.id} 资源引用键不是完整token：${reference}；原内容已保留`); continue }
     const url = resolve(assetId)
     if (!url) { report?.(`${instance.id} Web 内容资源尚不可用：${assetId}；其余内容继续运行`); continue }
@@ -404,7 +405,9 @@ export function resolveWebResourceBindings(instance: ComponentInstance, resolve:
   for (const edit of edits.sort((a, b) => b.start - a.start)) html = html.slice(0, edit.start) + edit.value + html.slice(edit.end)
   return html
   }
-  const html = projectHtml(data.html)
+  // An unbound document has no fields to project. Keep the parser for classic
+  // source markers and srcdoc, whose decoded markup can contain those markers.
+  const html = bindings.length || /srcdoc|data-guoling-classic-source/i.test(data.html) ? projectHtml(data.html) : data.html
   const graph = moduleGraph ? { ...moduleGraph, modules: Object.fromEntries(Object.entries(moduleGraph.modules).map(([path, module]) => {
     const edits: { start: number; end: number; value: string }[] = []
     let code = resolveWebJavaScriptResources(module.code, reference => urls.get(reference), true, edit => edits.push(edit))

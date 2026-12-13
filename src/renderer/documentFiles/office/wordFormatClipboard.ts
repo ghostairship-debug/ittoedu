@@ -1,18 +1,19 @@
 import type { EditorState } from 'prosemirror-state'
 import type { DocxParagraphStyle, DocxTextStyle } from '../../../shared/workbench/officeFiles'
 import { docxParagraphPropertyKeys } from '../../../shared/workbench/docxFormatting'
-import { wordFormatting, wordSelectedParagraphs, type WordEdit } from './wordEditorModel'
+import { wordFormatting, wordFormattingParagraphs, type WordEdit } from './wordEditorModel'
 
 export type WordCopiedFormat = { text: DocxTextStyle; paragraph: DocxParagraphStyle }
+
 /** Copy only properties represented by the editor; mixed text properties remain unset. */
 export function copyWordFormat(state: EditorState): WordCopiedFormat | null {
-  const paragraphs = wordSelectedParagraphs(state), first = paragraphs[0]
+  const paragraphs = wordFormattingParagraphs(state), first = paragraphs[0]
   if (!first || paragraphs.some(paragraph => paragraph.node.attrs.editable === false)) return null
   const style = first.node.attrs.style as DocxParagraphStyle
   return { text: { ...wordFormatting(state) }, paragraph: Object.fromEntries(docxParagraphPropertyKeys.filter(key => style[key] !== undefined).map(key => [key, style[key]])) }
 }
 export function applyWordCopiedFormat(state: EditorState, format: WordCopiedFormat): WordEdit[] {
-  const paragraphs = wordSelectedParagraphs(state)
+  const paragraphs = wordFormattingParagraphs(state)
   if (paragraphs.some(paragraph => paragraph.node.attrs.editable === false)) throw new Error('所选范围包含保留的原件结构，请选择可编辑文字。')
   const edits: WordEdit[] = []
   for (const paragraph of paragraphs) {

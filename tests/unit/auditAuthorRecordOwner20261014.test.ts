@@ -5,7 +5,7 @@ import { expect, it } from 'vitest'
 import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
 import { CourseV10Driver } from '../../src/core/drivers/CourseV10Driver'
 import { applyComponentOperation, captureComponentOperation, presentationComponentEdits } from '../../src/core/drivers/courseV10Operations'
-import { authorSpotEdits, authorSpotImageEdits } from '../../src/core/components/authoring/componentAuthorEdits'
+import { authorSpotEditCapabilities, authorSpotEdits, authorSpotImageEdits } from '../../src/core/components/authoring/componentAuthorEdits'
 import { prepareWebAuthoringRecordEdits } from '../../src/components/web/authoringRecords'
 import { resolveComponentPresentation, type ComponentAuthorSpot, type JsonValue } from '../../src/shared/contracts/component-platform'
 import { planContentApply } from '../../src/main/workbench/contentApply/application/plan'
@@ -97,6 +97,16 @@ it('writes an exact source title after a geometry edit without taking over the t
   rebound.instances.source.data = { html: '<p id="title">标题</p>' }
   rebound.instances.source.authoring!.records!.title.binding = { ...binding, path: [{ tag: 'p', index: 1, attributes: { id: 'other' } }] }
   expect(() => authorSpotEdits(rebound, precise, '错改', resources)).toThrow('绑定已变化')
+})
+it('revalidates the precise region when the HTML changes within the same author data object', () => {
+  const prefix = '<p>     ', data = { html: prefix + '标题</p>' }, project = fixture(data)
+  const field: ComponentAuthorSpot = { ...spot,
+    sourceRegion: { kind: 'data', path: ['html'], start: prefix.length, end: prefix.length + 2, encoding: 'html-text' } }
+  expect(authorSpotEditCapabilities(project, field, resources).content).toBe(true)
+  expect(authorSpotEdits(project, field, '新标题', resources)[0]).toMatchObject({ value: prefix + '新标题</p>' })
+  data.html = '<script>标题</script>'
+  expect(authorSpotEditCapabilities(project, field, resources).content).toBe(false)
+  expect(() => authorSpotEdits(project, field, '新标题', resources)).toThrow('HTML内容已变化')
 })
 it('keeps state-local author edits and an explicit empty state separate through serialization', () => {
   let project = fixture(3)

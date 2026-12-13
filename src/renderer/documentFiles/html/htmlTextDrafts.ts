@@ -2,6 +2,7 @@ import { mapMarkdownRange } from '../../../core/tools/ToolTargets'
 import type { HtmlSelectedTarget } from './htmlPreviewController'
 import type { ComponentAuthorRecord } from '../../../shared/contracts/component-platform/runtime'
 import { patchHtmlAuthoringRecords, readHtmlAuthoringRecords } from '../../../shared/html/htmlAuthoringRecords'
+import { scanHtmlSource } from '../../../shared/html/htmlSourceScanner'
 import { equalComponentValue } from '../../../shared/componentValue'
 import type { HtmlSourceAnalysis } from './htmlSourceAnalysis'
 
@@ -20,6 +21,32 @@ export interface HtmlTextDraft {
 }
 type PreparedTextDrafts = { source: string; drafts: Array<{ id: number; value: string; from: number; to: number }> }
 const sourceChanged = '原文字已变化，草稿仍保留。要保留这次修改，请复制草稿，重新选择文字并粘贴、应用，再点击“放弃这份草稿”移除旧草稿后保存；不需要这次修改可直接放弃。'
+const alternativeIssue = '此处有多份未应用文字稿，均已保留；请选择需要的内容。'
+
+function sameDraft(draft: HtmlTextDraft, other: Omit<HtmlTextDraft, 'id'>) {
+  return draft.from === other.from && draft.to === other.to && draft.source === other.source
+    && draft.original === other.original && draft.value === other.value
+    && equalComponentValue(draft.authoring ?? draft.sourceAuthoring ?? null, other.authoring ?? other.sourceAuthoring ?? null)
+}
+
+function distinctDrafts(drafts: readonly HtmlTextDraft[]) {
+  const unique: HtmlTextDraft[] = []
+  for (const draft of drafts) if (!unique.some(other => sameDraft(other, draft))) unique.push(draft)
+  return unique
+}
+
+// Separate recovery snapshots can converge on one field only after mapping.
+function withAlternatives(drafts: readonly HtmlTextDraft[]) {
+  return drafts.map(draft => {
+    const shared = drafts.some(other => other.id !== draft.id && (draft.authoring
+      ? draft.authoring.authorKey === other.authoring?.authorKey
+      : !other.authoring && draft.from === other.from && draft.to === other.to && draft.source === other.source)
+      && !sameDraft(draft, other))
+    if (shared) return draft.alternative && draft.issue === alternativeIssue ? draft
+      : { ...draft, alternative: true, issue: alternativeIssue }
+    return draft.alternative ? { ...draft, alternative: false, issue: draft.issue === alternativeIssue ? undefined : draft.issue } : draft
+  })
+}
 
 function textRange(target: HtmlSelectedTarget, source: string) {
   if (target.report.kind !== 'text' || target.resolved.status !== 'editable') return null
@@ -69,19 +96,29 @@ export class HtmlTextDrafts {
   setAnalysis(value: HtmlSourceAnalysis) { this.analysis = value }
   private recordsSource: string | undefined
   private records: ReturnType<typeof readHtmlAuthoringRecords> | undefined
+  private completeText(source: string, { from, to }: { from: number; to: number }) {
+    // The preview edits a whole text node. A prefix or suffix of a longer
+    // value (including the empty substring) is not an applied edit.
+    const { tokens } = this.analysis?.source === source ? this.analysis.scan : scanHtmlSource(source)
+    if (from === to) return tokens.some((token, index) => token.span.end === from
+      && token.kind !== 'text' && tokens[index + 1]?.kind !== 'text')
+    return tokens.some(token => token.kind === 'text' && token.span.start === from && token.span.end === to)
+  }
   private mapped(draft: HtmlTextDraft, source: string) {
-    return mapped(draft, source, () => {
+    const range = mapped(draft, source, () => {
       if (source !== this.recordsSource || !this.records) {
         this.records = this.analysis?.source === source ? this.analysis.authoring.authoringRecords : readHtmlAuthoringRecords(source)
         this.recordsSource = source
       }
       return this.records
     })
+    if (!draft.authoring && draft.source !== source && !this.completeText(source, range)) throw new Error(sourceChanged)
+    return range
   }
   readonly subscribe = (listener: () => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener) } }
   readonly read = () => this.drafts
   private publish(drafts: readonly HtmlTextDraft[]) {
-    this.drafts = drafts
+    this.drafts = withAlternatives(drafts)
     if (!drafts.length) { this.recordsSource = undefined; this.records = undefined }
     for (const listener of this.listeners) listener()
   }
@@ -90,16 +127,8 @@ export class HtmlTextDrafts {
   restore(records: readonly Omit<HtmlTextDraft, 'id'>[]): void {
     const drafts = [...this.drafts]
     for (const record of records) {
-      if (drafts.some(draft => draft.source === record.source && draft.from === record.from && draft.to === record.to
-        && draft.original === record.original && draft.value === record.value
-        && equalComponentValue(draft.authoring ?? draft.sourceAuthoring ?? null, record.authoring ?? record.sourceAuthoring ?? null))) continue
-      const sameTarget = (draft: HtmlTextDraft) => record.authoring
-        ? draft.authoring?.authorKey === record.authoring.authorKey
-        : !draft.authoring && draft.source === record.source && draft.from === record.from && draft.to === record.to
-      const alternative = drafts.some(sameTarget)
-      if (alternative) for (let index = 0; index < drafts.length; index++) if (sameTarget(drafts[index]!))
-        drafts[index] = { ...drafts[index]!, alternative: true, issue: '此处有多份未应用文字稿，均已保留；请选择需要的内容。' }
-      drafts.push({ ...record, id: ++this.sequence, ...(alternative ? { alternative: true, issue: '此处有多份未应用文字稿，均已保留；请选择需要的内容。' } : {}) })
+      if (drafts.some(draft => sameDraft(draft, record))) continue
+      drafts.push({ ...record, id: ++this.sequence })
     }
     if (drafts.length !== this.drafts.length) this.publish(drafts)
   }
@@ -166,22 +195,24 @@ export class HtmlTextDrafts {
       })
       this.prepared.splice(0, acknowledged + 1)
     }
-    const next = drafts.flatMap(draft => {
-      if (draft.alternative) return [draft]
+    const next = distinctDrafts(drafts.flatMap(draft => {
+      // Alternatives stay pending, but their addresses must follow disjoint
+      // edits so they still compete with newer snapshots of the same field.
+      if (draft.alternative && draft.source === source) return [draft]
       // Recovery can outlive the input's successful commit. Compare against the
       // exact intended value before treating that own change as a conflict.
-      try {
-        const intended = draft.authoring ? null : draft.source.slice(0, draft.from)
-          + encoded(draft.value, draft.source, draft.source.slice(draft.from, draft.to)) + draft.source.slice(draft.to)
+      if (!draft.alternative) try {
         if (draft.authoring) {
           const records = this.analysis?.source === source ? this.analysis.authoring.authoringRecords : readHtmlAuthoringRecords(source)
           const record = records[draft.authoring.authorKey]
           if (record?.overrides.text === draft.value && equalComponentValue(record.binding, draft.authoring.record.binding)
             && equalComponentValue(record.scope ?? {}, draft.authoring.record.scope ?? {})) return []
-        } else if (intended !== null) {
+        } else if (draft.source !== source) {
           const value = encoded(draft.value, draft.source, draft.source.slice(draft.from, draft.to))
+          const intended = draft.source.slice(0, draft.from) + value + draft.source.slice(draft.to)
+          if (intended === source) return []
           const range = mapMarkdownRange(intended, source, { kind: 'markdown-range', from: draft.from, to: draft.from + value.length })
-          if (source.slice(range.from, range.to) === value) return []
+          if (source.slice(range.from, range.to) === value && this.completeText(source, range)) return []
         }
       } catch { /* The intended value is not in the current source; retain the original input. */ }
       try {
@@ -190,21 +221,20 @@ export class HtmlTextDrafts {
       } catch {
         return [draft.issue ? draft : { ...draft, issue: sourceChanged }]
       }
-    })
+    }))
     if (next.length !== this.drafts.length || next.some((draft, index) => draft !== this.drafts[index])) this.publish(next)
   }
 
   prepare(source: string, sourceChangeHints?: Array<{ from: number; to: number; inserted: number }>, retained = false): { ready: boolean; source: string } {
-    const located = this.drafts.map(draft => {
-      if (draft.alternative) return draft
-      try { return { ...draft, ...this.rangeForSave(draft, source), issue: undefined } }
+    const located = withAlternatives(this.drafts.map(draft => {
+      try { return { ...draft, source, ...this.rangeForSave(draft, source), issue: undefined } }
       catch { return { ...draft, issue: sourceChanged } }
-    })
+    }))
     const next = this.drafts.map((draft, index) => draft.issue === located[index]!.issue
       ? draft : { ...draft, issue: located[index]!.issue })
     if (next.some((draft, index) => draft !== this.drafts[index])) this.publish(next)
     if (!retained && located.some(draft => draft.issue)) return { ready: false, source }
-    const applicable = located.filter(draft => !draft.issue)
+    const applicable = distinctDrafts(located.filter(draft => !draft.issue))
     const sorted = applicable.filter(draft => !draft.authoring).sort((a, b) => a.from - b.from)
     const submitted: PreparedTextDrafts['drafts'] = []
     const staticChanges: Array<{ from: number; to: number; inserted: number }> = []
@@ -238,7 +268,21 @@ export class HtmlTextDrafts {
         changed = true
         submitted.push({ id: draft.id, value: draft.value, from: 0, to: 0 })
       }
-      if (changed) result = patchHtmlAuthoringRecords(result, records, {}, sourceChangeHints)
+      if (changed) {
+        const changes = sourceChangeHints ?? [], start = changes.length
+        result = patchHtmlAuthoringRecords(result, records, {}, changes)
+        // The save receipt refers to the final source, after wrapper scripts
+        // and embedded frame attributes have moved the static text nodes.
+        for (const span of submitted.slice(0, sorted.length)) {
+          for (let index = start; index < changes.length; index++) {
+            const { from, to, inserted } = changes[index]!
+            if (to > span.from) continue
+            const shift = inserted - (to - from)
+            span.from += shift
+            span.to += shift
+          }
+        }
+      }
     }
     if (submitted.length) {
       const prepared = { source: result, drafts: submitted }

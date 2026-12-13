@@ -1,4 +1,5 @@
 import { memo, useMemo, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { ArrowRight, Copy, FileText, Sparkles } from 'lucide-react'
 import { executionDetailKeys, executionProjectionChange, executionProjectionToken, type ExecutionEventSearchPage, type ExecutionBlobRef, type ExecutionContent, type ExecutionItem, type ExecutionProjection } from '../../shared/workbench/executionEvents'
 import { ExecutionTimelineReadModel, readableExecutionData, readableExecutionText } from './executionTimelineModel'
 import type { ExecutionTimelineBodyPage, ExecutionTimelineBodyRequest, ExecutionTimelineBodyWindow, ExecutionTimelineGroupPage,
@@ -64,7 +65,7 @@ function ReplyCopyAction({ text, readText, version }: { text?: string; readText?
     catch { setResult('failed') }
   }
   return <div className="execution-reply__actions">
-    <button type="button" title="复制这段已收到的完整内容" onClick={() => void copy()}>复制内容</button>
+    <button type="button" aria-label="复制内容" title="复制这段已收到的完整内容" onClick={() => void copy()}><Copy size={14} /></button>
     {result === 'copied' && <small role="status">已复制</small>}
     {result === 'failed' && <small role="alert">复制失败，请重试。</small>}
   </div>
@@ -72,9 +73,10 @@ function ReplyCopyAction({ text, readText, version }: { text?: string; readText?
 function TextContent({ text, reply = false }: { text: string; reply?: boolean }) {
   const [limit, setLimit] = useState(TEXT_PAGE)
   const safe = useMemo(() => reply ? text : readableExecutionText(text), [text, reply])
-  return <>{reply && safe.length > 0 && <ReplyCopyAction text={safe} />}
+  return <>
     {reply ? <ExecutionReplyContent text={safe.slice(0, limit)} /> : <pre className="execution-timeline__content">{safe.slice(0, limit)}</pre>}
-    {safe.length > limit && <button type="button" onClick={() => setLimit(value => value + TEXT_PAGE)}>继续读取内容（剩余 {safe.length - limit} 字符）</button>}</>
+    {safe.length > limit && <button type="button" onClick={() => setLimit(value => value + TEXT_PAGE)}>继续读取内容（剩余 {safe.length - limit} 字符）</button>}
+    {reply && safe.length > 0 && <ReplyCopyAction text={safe} />}</>
 }
 function BlobContent({ content, readBlob, reply = false }: { content: Extract<ExecutionContent, { kind: 'blob' }>; readBlob?: (ref: ExecutionBlobRef) => Promise<string>; reply?: boolean }) {
   const [text, setText] = useState<string | null>(null), [error, setError] = useState(''), [busy, setBusy] = useState(false)
@@ -109,13 +111,14 @@ function WindowTextContent({ item, part, readBody, snapshotVersion }: { item: Di
   }, [item.runId, item.itemId, item.sequence, part.part, limit, readBody, snapshotVersion])
   const shown = loaded && loadedSnapshot.current === snapshotVersion && loaded.sequence >= item.sequence ? loaded : part
   const reply = item.type === 'text'
-  return <>{reply && shown.total > 0 && <ReplyCopyAction version={item.sequence} readText={async () => {
-    const page = await readBody({ runId: item.runId, itemId: item.itemId, part: part.part, complete: true })
-    return page.text
-  }} />}
+  return <>
     {reply ? <ExecutionReplyContent text={shown.text} /> : <pre className="execution-timeline__content">{shown.text}</pre>}
     {shown.hasMore && <button type="button" onClick={() => setLimit(value => value + TEXT_PAGE)}>继续读取内容（剩余 {shown.total - shown.offset - shown.text.length} 字符）</button>}
-    {error && <p role="alert">{error}</p>}</>
+    {error && <p role="alert">{error}</p>}
+    {reply && shown.total > 0 && <ReplyCopyAction version={item.sequence} readText={async () => {
+      const page = await readBody({ runId: item.runId, itemId: item.itemId, part: part.part, complete: true })
+      return page.text
+    }} />}</>
 }
 function WindowBodyContent({ item, body, readBody, readBlob, snapshotVersion }: { item: DisplayItem; body: ExecutionTimelineBodyWindow; readBody: ReadBody; snapshotVersion?: object } & Pick<ExecutionTimelineProps, 'readBlob'>) {
   return <>{body.parts.map((part, index) => part.kind === 'text' ? <WindowTextContent key={part.part} item={item} part={part} readBody={readBody} snapshotVersion={snapshotVersion} />
@@ -194,9 +197,10 @@ const TimelineItemCard = memo(function TimelineItemCard({ item, conversationId, 
     {isCollapsible ? <details open={expanded} onToggle={event => { if (event.currentTarget.open !== expanded) onExpanded(event.currentTarget.open) }}>
       <summary><strong>{heading}</strong>{displayedStatus && <span> · {savedFile ? '已保存' : displayedStatus}</span>}</summary>
       {source && <small>{source}</small>}{item.data.toolName && <small>工具：{item.data.toolName}</small>}{expanded && body}
-    </details> : <><header><strong>{heading}</strong>{displayedStatus && <span> · {displayedStatus}</span>}</header>{source && <small>{source}</small>}{body}</>}
+    </details> : <><Sparkles className="execution-timeline__reply-mark" size={17} aria-hidden="true" />
+      {heading !== titles.text && <header><strong>{heading}</strong></header>}{source && <small>{source}</small>}{body}</>}
     {savedFile && onOpenSavedFile && <button type="button" className="execution-timeline__file-result" title={item.data.documentName}
-      onClick={() => onOpenSavedFile(item.runId, item.itemId)}><span>{item.data.documentName ? `打开文件：${readableExecutionData(item.data.documentName)}` : '打开文件'}</span></button>}
+      onClick={() => onOpenSavedFile(item.runId, item.itemId)}><FileText size={15} /><span>{item.data.documentName ? `打开文件：${readableExecutionData(item.data.documentName)}` : '打开文件'}</span><ArrowRight size={14} /></button>}
     {delegation && isExecutionDelegationItem(item) && <ExecutionDelegationCard item={item} conversationId={conversationId} delegation={delegation} />}
   </article>
 }, (previous, next) =>
@@ -327,8 +331,8 @@ function ControlledTimeline({ window: control, readBlob, onLocateDocument, onOpe
   const facts = useMemo(() => new Map([...page.itemFacts, ...visibleEntries.flatMap(entry => entry.kind === 'tools' ? entry.itemFacts : [])]
     .map(fact => [JSON.stringify([fact.runId, fact.itemId]), fact])), [page.itemFacts, visibleEntries])
   const activityText = page.end === page.total && (page.activity.busy || page.activity.waitingRuns > 0)
-    ? `${page.status} · ${[page.activity.activeRuns ? `${page.activity.activeRuns} 个任务进行中` : '', page.activity.waitingRuns ? `${page.activity.waitingRuns} 个任务等待你的选择` : '',
-      page.activity.externalTools ? `${page.activity.externalTools} 个外部工具执行中` : ''].filter(Boolean).join(' · ')}` : ''
+    ? [page.status, page.activity.activeRuns ? `${page.activity.activeRuns} 个任务进行中` : '', page.activity.waitingRuns ? `${page.activity.waitingRuns} 个任务等待你的选择` : '',
+      page.activity.externalTools ? `${page.activity.externalTools} 个外部工具执行中` : ''].filter(Boolean).join(' · ') : ''
   // Window producers stamp every changed item with its durable event sequence. Full
   // public snapshots additionally carry a local epoch, since they need not use it.
   // Compare only mounted content/facts and rendered page controls, never the cursor.
@@ -381,6 +385,7 @@ function ControlledTimeline({ window: control, readBlob, onLocateDocument, onOpe
     scroller.current = host ?? null
     if (!node || !host) return
     const observe = () => {
+      if (!host.clientHeight) return
       top.current = host.scrollTop
       follow.current = pageRef.current.end >= pageRef.current.total && host.scrollHeight - host.scrollTop - host.clientHeight < 40
       setFollowing(follow.current)
@@ -408,14 +413,20 @@ function ControlledTimeline({ window: control, readBlob, onLocateDocument, onOpe
     if (host && prepend.current) { host.scrollTop = prepend.current.top + host.scrollHeight - prepend.current.height; prepend.current = null }
     else maintainReadingPosition()
   }, [layoutVersion])
-  // A child detail can grow asynchronously after its parent item has rendered.
-  // Reuse the current reading anchor and bottom-follow state for that change.
+  // Reflow after moving the assistant or reopening its transcript must retain
+  // the reader's anchor, including replies received while the card was closed.
   useEffect(() => {
-    if (!delegation || typeof ResizeObserver === 'undefined' || !region.current) return
-    const resize = new ResizeObserver(maintainReadingPosition)
+    const host = scroller.current
+    if (!host || typeof ResizeObserver === 'undefined' || !region.current) return
+    const resize = new ResizeObserver(() => {
+      if (!host.clientHeight) return
+      maintainReadingPosition()
+      probeVisibility.current()
+    })
     resize.observe(region.current)
+    resize.observe(host)
     return () => resize.disconnect()
-  }, [Boolean(delegation)])
+  }, [])
   const latest = () => { follow.current = true; setFollowing(true); anchor.current = null; void requestPage({}) }
   useLayoutEffect(() => {
     if (!latestRequest || latestRequest === latestSeen.current || latestRequest.conversationId !== page.conversationId) return
@@ -469,9 +480,9 @@ function ControlledTimeline({ window: control, readBlob, onLocateDocument, onOpe
       const host = scroller.current; if (host) prepend.current = { height: host.scrollHeight, top: host.scrollTop }
       follow.current = false; setFollowing(false); void requestPage({ start: Math.max(0, page.start - PAGE_SIZE), limit: PAGE_SIZE })
     }}>读取更早记录（前面还有 {page.start} 条）</button>}
-    {page.total === 0 && <p className="execution-timeline__empty">这段会话还没有执行记录。</p>}
+    {page.total === 0 && <p className="execution-timeline__empty">当前会话暂无消息</p>}
     {visibleEntries.map(entry => {
-      if (entry.kind === 'message') return <article className="execution-assistant__user-message" aria-label="用户消息" key={entry.message.messageId}><strong>你</strong><p>{entry.message.text}</p></article>
+      if (entry.kind === 'message') return <article className="execution-assistant__user-message" aria-label="用户消息" key={entry.message.messageId}><p>{entry.message.text}</p></article>
       if (entry.kind === 'item') return card(entry.item)
       return <article key={entry.key} className="execution-timeline__tool-group" data-execution-item={`${entry.runId}:${entry.firstItemId}`} aria-label="工具组">
         <details open={expanded.has(entry.key)} onToggle={event => { if (event.currentTarget.open !== expanded.has(entry.key)) toggle(entry.key, event.currentTarget.open) }}>

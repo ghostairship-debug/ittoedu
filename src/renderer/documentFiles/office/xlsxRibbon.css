@@ -1,0 +1,34 @@
+.office-xlsx-ribbon .office-ribbon__row { justify-content: center; }
+.office-xlsx-ribbon.office-xlsx-format select:is([aria-label="单元格边框"], [aria-label="水平对齐"], [aria-label="数字格式"]) {
+  width: 96px;
+}
+.office-xlsx-ribbon.office-xlsx-format label.office-xlsx-color {
+  box-sizing: border-box;
+  width: 26px;
+  height: 26px;
+}
+.office-xlsx-ribbon.office-xlsx-format .office-xlsx-color input[type=color] {
+  height: 100%;
+  width: 100%;
+}
+.office-xlsx-ribbon.office-xlsx-format .office-xlsx-color input[type=color]::-webkit-color-swatch-wrapper {
+  padding: 20px 4px 2px;
+}
+.office-xlsx-data .office-ribbon__row label { gap: 3px; }
+.office-xlsx-data input[aria-label="筛选匹配值"] { width: 86px; }
+.office-xlsx-data input[type=number] { width: 59px; }
+.office-xlsx-data input[type=color] { width: 25px; height: 25px; }
+.office-xlsx-data textarea {
+  box-sizing: border-box;
+  resize: none;
+  width: 95px;
+  height: 54px;
+  padding: 2px 5px;
+  font: inherit;
+  line-height: 16px;
+  background: var(--surface-muted);
+  color: inherit;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  scrollbar-width: thin;
+}

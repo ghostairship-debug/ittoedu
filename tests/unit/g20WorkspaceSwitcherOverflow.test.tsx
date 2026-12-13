@@ -15,11 +15,11 @@ describe('workspace switcher with long recent history', () => {
       actions: { run, openWorkspace, setMobilePane: vi.fn() },
     } as unknown as LessonWorkspaceViewProps
     const layout = { prefs: DEFAULT_PREFS } as WorkbenchLayoutController
-    render(<WorkspaceChrome props={props} layout={layout} exitEditor={vi.fn()} />)
+    render(<WorkspaceChrome props={props} layout={layout} />)
 
     fireEvent.click(screen.getByLabelText('切换工作空间'))
     const recent = screen.getByRole('group', { name: '最近使用的工作空间' })
-    expect(recent.querySelectorAll('button')).toHaveLength(30)
+    expect(recent.querySelectorAll('button[aria-pressed]')).toHaveLength(30)
     const choose = screen.getByRole('button', { name: '选择其他工作空间文件夹…' })
     const create = screen.getByRole('button', { name: '新建工作空间' })
     expect(recent.contains(choose)).toBe(false)
@@ -31,5 +31,26 @@ describe('workspace switcher with long recent history', () => {
     fireEvent.click(screen.getByLabelText('切换工作空间'))
     fireEvent.click(screen.getByRole('button', { name: '新建工作空间' }))
     expect(openWorkspace).toHaveBeenCalledWith(undefined, true)
+  })
+
+  it('removes an inactive workspace without switching or closing the menu', () => {
+    const openWorkspace = vi.fn(async () => {})
+    const removeWorkspace = vi.fn(async () => {})
+    const run = vi.fn(async (action: () => Promise<void>) => action())
+    const props = {
+      state: { workspace: '/workspace/current', recent: ['/workspace/current', '/workspace/recent-0'] },
+      actions: { run, openWorkspace, removeWorkspace, setMobilePane: vi.fn() },
+    } as unknown as LessonWorkspaceViewProps
+    const layout = { prefs: DEFAULT_PREFS } as WorkbenchLayoutController
+    render(<WorkspaceChrome props={props} layout={layout} />)
+
+    fireEvent.click(screen.getByLabelText('切换工作空间'))
+    fireEvent.click(screen.getByRole('button', { name: '删除工作空间 recent-0' }))
+
+    expect(removeWorkspace).toHaveBeenCalledExactlyOnceWith('/workspace/recent-0')
+    expect(openWorkspace).not.toHaveBeenCalled()
+    expect(screen.getByLabelText('切换工作空间').parentElement).toHaveAttribute('open')
+    expect(screen.getByRole('button', { name: '选择其他工作空间文件夹…' })).toBeVisible()
+    expect(screen.getByRole('button', { name: '新建工作空间' })).toBeVisible()
   })
 })

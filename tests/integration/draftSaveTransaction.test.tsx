@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi, type MockInstance } from 'vitest'
 import type { DesktopAPI, PreserveAndCloseResult } from '@/shared/ipcTypes'
 import type { CourseProjectV10 } from '@/shared/contracts/component-platform/project'
@@ -19,14 +19,11 @@ vi.mock('@/renderer/ui/Workspace', () => ({ Workspace: function DraftWorkspace()
     onUndo={() => useEditorStore.getState().undo()} onRedo={() => useEditorStore.getState().redo()} /> : <div />
 } }))
 vi.mock('@/renderer/ui/ScenePanel', () => ({ ScenePanel: () => <div /> }))
-vi.mock('@/renderer/ui/SceneStateStrip', () => ({ SceneStateStrip: () => null }))
+vi.mock('@/renderer/ui/BottomSceneNavigator', () => ({ CourseBottomNavigation: () => null }))
 vi.mock('@/renderer/ui/ProjectHealthPanel', () => ({ ProjectHealthPanel: () => null }))
 vi.mock('@/renderer/ui/RightSidebar', () => ({ RightSidebar: () => null }))
-vi.mock('@/renderer/ui/TopToolbar', () => ({ TopToolbar: (props: { busy: boolean; onNew(): void; onSave(saveAs?: boolean): void }) => <div>
-  <button data-testid="save-project" disabled={props.busy} onClick={() => props.onSave(false)}>保存</button>
-  <button data-testid="new-project" disabled={props.busy} onClick={props.onNew}>新建</button>
-</div> }))
 vi.mock('@/renderer/export/loadPlayerBundle', () => ({ loadPlayerBundle: () => '/* persistence fixture */' }))
+vi.mock('@/renderer/export/loadCompiledPlayerBundle', () => ({ loadCompiledPlayerBundle: () => '/* persistence fixture */' }))
 vi.mock('@/renderer/ui/coursePlayerTryRun', () => ({ attachPublishedCourseStageFit: vi.fn(() => () => {}), mountPublishedCourseTryRun: vi.fn(async () => ({ destroy: async () => {} })) }))
 import App from '@/renderer/App'
 
@@ -83,6 +80,7 @@ function savedProject(): CourseProjectV10 {
   if (model.kind !== 'course-v10') throw new Error('Expected V10 archive')
   return model.project
 }
+const courseTools = () => within(screen.getByTestId('top-toolbar'))
 async function mountApp() {
   render(<App />)
   await waitFor(() => expect(useEditorStore.getState().courseView.activeDocumentId).toBe(host.first.documentId))
@@ -108,17 +106,17 @@ it('saves the focused draft, retains newer input during the write, then saves th
   await typeDraft(id, '写盘版本 A')
   host.controls.save = () => gate.promise
   const calls = vi.spyOn(host.api, 'save')
-  fireEvent.click(screen.getByTestId('save-project'))
+  fireEvent.click(courseTools().getByLabelText('保存'))
   await waitFor(() => expect(calls).toHaveBeenCalledOnce())
   expect(textOf(formalProject(), id)).toBe('写盘版本 A')
   await typeDraft(id, '写盘期间版本 B')
   await act(async () => { gate.resolve(); await gate.promise })
-  await waitFor(() => expect(screen.getByTestId('save-project')).not.toBeDisabled())
+  await waitFor(() => expect(courseTools().getByLabelText('保存')).not.toBeDisabled())
   expect(textOf(savedProject(), id)).toBe('写盘版本 A')
   expect(textOf(formalProject(), id)).toBe('写盘版本 A')
   expect(selectHasUnsavedCourseChanges(useEditorStore.getState())).toBe(true)
   expect(useEditorStore.getState().statusMessage).toBe('已保存启动保存时的版本；后续修改尚未保存')
-  fireEvent.click(screen.getByTestId('save-project'))
+  fireEvent.click(courseTools().getByLabelText('保存'))
   await waitFor(() => expect(calls).toHaveBeenCalledTimes(2))
   await waitFor(() => expect(selectHasUnsavedCourseChanges(useEditorStore.getState())).toBe(false))
   expect(textOf(savedProject(), id)).toBe('写盘期间版本 B')
@@ -127,16 +125,19 @@ it('saves the focused draft, retains newer input during the write, then saves th
 })
 
 it('refuses closing when newer focused input appears during preparation and preserves both versions on the original document', async () => {
-  let armed = false, reads = 0
   const gate = deferred(); releases.push(gate.resolve)
-  const read = host.api.read
-  host.api.read = vi.fn(async documentId => { if (armed && ++reads === 2) await gate.promise; return read(documentId) })
   const id = await mountApp()
   await typeDraft(id, '关闭版本 A')
   const save = vi.spyOn(host.api, 'save')
-  armed = true
+  // Pause after the owner's draft capture, before its final input comparison.
+  const bridge = useEditorStore.getState().courseBridge
+  const flush = bridge.flushInput.bind(bridge)
+  const flushing = vi.spyOn(bridge, 'flushInput').mockImplementationOnce(async ids => {
+    await flush(ids)
+    await gate.promise
+  })
   const pending = closeHandler!([host.first.documentId])
-  await waitFor(() => expect(reads).toBe(2))
+  await waitFor(() => expect(flushing).toHaveBeenCalledWith([host.first.documentId]))
   await typeDraft(id, '关闭期间版本 B')
   gate.resolve()
   await expect(pending).resolves.toMatchObject({ ready: false })
@@ -153,7 +154,7 @@ it('keeps a failed save recoverable, retries it, and admits the original draft b
   const previousArchive = host.disk.get('saved.glx')!.slice()
   await typeDraft(id, '写盘失败仍保留')
   host.controls.save = async () => { throw new Error('disk full') }
-  fireEvent.click(screen.getByTestId('save-project'))
+  fireEvent.click(courseTools().getByLabelText('保存'))
   await waitFor(() => expect(useEditorStore.getState().errorMessage).toMatch(/disk full/))
   expect(textOf(formalProject(), id)).toBe('写盘失败仍保留')
   expect(host.first.read().dirty).toBe(true)
@@ -162,11 +163,13 @@ it('keeps a failed save recoverable, retries it, and admits the original draft b
   expect(recovery.dirty).toBe(true); expect(textOf(recovery.model.project, id)).toBe('写盘失败仍保留')
   expect(host.disk.get('saved.glx')).toEqual(previousArchive)
   host.controls.save = undefined
-  fireEvent.click(screen.getByTestId('save-project'))
+  fireEvent.click(courseTools().getByLabelText('保存'))
   await waitFor(() => expect(host.first.read().dirty).toBe(false))
   expect(textOf(savedProject(), id)).toBe('写盘失败仍保留')
   await typeDraft(id, '新建前原文保留')
-  fireEvent.click(screen.getByTestId('new-project'))
+  fireEvent.click(courseTools().getByLabelText('课件'))
+  fireEvent.click(courseTools().getByText('新建其他类型'))
+  fireEvent.click(courseTools().getByTestId('new-flow-project'))
   await waitFor(() => expect(useEditorStore.getState().courseView.activeDocumentId).not.toBe(host.first.documentId))
   expect(textOf(formalProject(), id)).toBe('新建前原文保留'); expect(host.first.read().dirty).toBe(true)
   expect(useEditorStore.getState().courseView.project!.instances[id]).toBeUndefined()

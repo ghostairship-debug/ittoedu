@@ -11,6 +11,7 @@ import { DocumentHostService } from '../../src/main/workbench/DocumentHostServic
 import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
 import { createCourseSurface } from '../../src/core/course/courseSurfaceStructure'
 import { componentProjectFiles } from '../../src/core/projectFiles/componentPlatform'
+import { modelToolResult } from '../../src/core/tools/modelToolResult'
 import { WEB_DEFINITION } from '../../src/components/web/data'
 import { TEXT_DEFINITION, createTextData } from '../../src/components/text'
 import { courseAuthorData } from '../../src/renderer/media/commitCourseMediaAuthoring'
@@ -85,6 +86,61 @@ it('creates all mixed page targets in one public call and history entry, then sa
     expect((await test.cold('batch-pages')).model).toEqual(model.snapshot.model)
   } finally { await test.dispose() }
 })
+
+it('authors twelve pages in one write using the initial page, preserving its identity, native objects and editable HTML on reopen', async () => {
+  const test = await setup(createBlankCourseProjectV10('章节作品'))
+  try {
+    const opened = await test.host.tools.completeOpenedDocument('author', { documentId: test.snapshot.documentId, writable: true },
+      { includeCourseSurfaces: true })
+    const first = opened.course!.surfaces[0]!
+    const sharedCss = '.caption { color: #244e61; }'
+    const photoDirectory = path.join(test.root, '照片')
+    await fs.mkdir(photoDirectory)
+    const imageFile = path.join(photoDirectory, '月缘.jpg')
+    await sharp({ create: { width: 16, height: 9, channels: 3, background: '#6d90a3' } }).jpeg().toFile(imageFile)
+    const pages = Array.from({ length: 12 }, (_, index) => ({
+      kind: 'slide', title: `镜头 ${index + 1}`,
+      content: index === 1 ? '<img src="月缘.jpg" alt="月缘"><button class="caption" onclick="this.textContent=42">测量</button>'
+        : JSON.stringify({ kind: 'objects', objects: [
+          { builtinKey: 'guoling.text', inputs: { text: `观察 ${index + 1}` } },
+          { builtinKey: 'guoling.text', inputs: { text: `依据 ${index + 1}` } },
+        ] }),
+    }))
+    const input = { path: 'pages', intent: 'surface.add', firstPage: first.path, sharedCss, assetBase: '照片', pages }
+    const receipt = await test.tool('project.apply', input)
+    expect(receipt, JSON.stringify(receipt)).toMatchObject({ kind: 'read', data: { commit: 'committed' } })
+    const { targets, contents, insertedIds } = (receipt as any).data
+    expect((modelToolResult('project.apply', receipt) as any).data.targets).toEqual(targets)
+    const model = await test.read()
+    expect(model.snapshot.undoDepth).toBe(1)
+    expect(targets.map((page: any) => page.title)).toEqual(pages.map(page => page.title))
+    expect(targets[0].surfaceId).toBe(first.surfaceId)
+    expect(insertedIds).toEqual(model.project.rootIds.slice(1))
+    expect(contents.map((page: any) => page.surfaceId)).toEqual(model.project.rootIds)
+    expect(contents.every((page: any) => page.commit === 'committed')).toBe(true)
+    const firstText = model.project.instances[model.project.instances[first.surfaceId].childIds![0]].data
+    expect(firstText).toMatchObject({ content: { inlines: [{ type: 'text', text: '观察 1' }] } })
+    const button = model.project.instances[model.project.instances[targets[1].surfaceId].childIds![0]].data
+    expect(JSON.stringify(button)).toContain(sharedCss)
+    expect(JSON.stringify(button)).toContain('this.textContent=42')
+    const photoAsset = Object.values(model.project.assets).find(asset => asset.mimeType === 'image/jpeg')
+    expect(photoAsset).toBeDefined()
+    expect(JSON.stringify(button)).toContain(photoAsset!.id)
+    await fs.unlink(imageFile)
+    const reopened = (await test.cold()).model
+    expect(reopened).toEqual(model.snapshot.model)
+    if (reopened.kind !== 'course-v10') throw new Error('Expected a reopened course')
+    expect(await sharp(reopened.resources.assets[photoAsset!.id]).metadata()).toMatchObject({ width: 16, height: 9, format: 'jpeg' })
+
+    const beforeRetry = (await test.read()).snapshot
+    const retry = await test.tool('project.apply', { ...input, firstPage: targets[0].path })
+    expect(retry).toMatchObject({ kind: 'read', data: { commit: 'not_committed' } })
+    expect((await test.read()).snapshot.revision).toBe(beforeRetry.revision)
+    await test.history('undo')
+    expect((await test.read()).project.rootIds).toEqual([first.surfaceId])
+    expect((await test.read()).project.instances[first.surfaceId].childIds).toEqual([])
+  } finally { await test.dispose() }
+}, 30_000)
 
 it('redo of independent HTML preserves original object/frame, external rules, state and attachments through undo/save', async () => {
   const project = createBlankCourseProjectV10('局部重做')

@@ -95,7 +95,7 @@ describe('product identity configuration', () => {
       readFile(path.join(root, 'index.html'), 'utf8'),
       readFile(path.join(root, 'vite.renderer.config.ts'), 'utf8'),
       readFile(path.join(root, 'vite.player.config.ts'), 'utf8'),
-      readFile(path.join(root, 'src', 'renderer', 'ui', 'TopToolbar.tsx'), 'utf8'),
+      readFile(path.join(root, 'src', 'renderer', 'lessonWorkspace', 'view', 'WorkspaceChrome.tsx'), 'utf8'),
       readFile(path.join(root, '启动果铃工作台.cmd'), 'utf8'),
     ])
 

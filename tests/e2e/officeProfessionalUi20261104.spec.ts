@@ -65,7 +65,7 @@ test('native Word supports professional formatting, links, table structure and p
     await toolbar.getByLabel('字号（磅）', { exact: true }).press('Tab'); await ready(editor)
     await toolbar.getByLabel('文字颜色', { exact: true }).fill('#147d91'); await ready(editor)
     await toolbar.getByLabel('段落样式', { exact: true }).selectOption('Heading1'); await ready(editor)
-    await editor.getByText('段落与列表', { exact: true }).click()
+    await editor.getByRole('tab', { name: '段落', exact: true }).click()
     await editor.getByLabel('段落列表', { exact: true }).selectOption('decimal'); await ready(editor)
     await editor.getByLabel('段落行距', { exact: true }).selectOption('1.5'); await ready(editor)
     const formatted = await working(page, f.file)
@@ -76,7 +76,7 @@ test('native Word supports professional formatting, links, table structure and p
     expect(inspectOfficeContent(readFileSync(f.file), 'docx')).toEqual(initial)
 
     facts.phase = 'link-and-table'
-    await editor.getByText('插入、表格与页面', { exact: true }).click()
+    await editor.getByRole('tab', { name: '插入', exact: true }).click()
     const probes = process.env.GUOLING_WORD_SELECTION_PROBE === '1' ? facts.selectionProbe = [] as unknown[] : undefined
     await selectParagraph(page, first, probes)
     await editor.getByLabel('链接地址', { exact: true }).fill('https://example.com/project')
@@ -93,6 +93,7 @@ test('native Word supports professional formatting, links, table structure and p
     await table.locator('td').nth(1).getByRole('textbox').fill('负责人'); await ready(editor)
     await table.locator('td').nth(0).click(); await page.keyboard.press('Home')
     await table.locator('td').nth(1).click({ modifiers: ['Shift'] })
+    await editor.getByRole('tab', { name: '表格', exact: true }).click()
     await editor.getByRole('button', { name: '合并所选单元格', exact: true }).click(); await ready(editor)
     await expect(table.locator('td[colspan="2"]')).toHaveCount(1)
     await table.locator('td[colspan="2"]').click()
@@ -103,6 +104,7 @@ test('native Word supports professional formatting, links, table structure and p
     await expect(table.locator('tr')).toHaveCount(3)
 
     facts.phase = 'page-layout-and-history'
+    await editor.getByRole('tab', { name: '布局', exact: true }).click()
     await editor.getByLabel('纸张方向', { exact: true }).selectOption('landscape')
     await editor.getByLabel('左边距（毫米）', { exact: true }).fill('15')
     await editor.getByRole('button', { name: '应用页面设置', exact: true }).click(); await ready(editor)
@@ -150,15 +152,15 @@ test('native PPT table controls retain input focus and playback starts at the cu
     await chooseM20Workspace(app, page, f.workspace); await m20Row(page, f.name).dblclick()
     const editor = page.locator('.pptx-editor'), stage = editor.getByTestId('pptx-edit-surface')
     await expect(stage).toContainText('Complex original title', { timeout: 45000 })
-    await editor.getByRole('button', { name: '插入对象', exact: true }).click()
+    await editor.getByRole('tab', { name: '插入', exact: true }).click()
     await editor.getByRole('button', { name: '插入表格', exact: true }).click()
     await page.getByRole('button', { name: '更多对象与文字操作', exact: true }).click()
-    const height = page.getByLabel('所选表格行高（厘米）', { exact: true })
+    const height = page.locator('.pptx-selection-more').getByLabel('所选表格行高（厘米）', { exact: true })
     await height.fill('2'); await height.press('End'); await height.press('Period'); await height.press('5')
     await expect(height).toBeFocused(); await expect(height).toHaveValue('2.5')
     await height.press('Tab')
-    await page.getByLabel('单元格填充颜色', { exact: true }).fill('#147d91')
-    await page.getByLabel('单元格垂直对齐', { exact: true }).selectOption('middle')
+    await page.locator('.pptx-selection-more').getByLabel('单元格填充颜色', { exact: true }).fill('#147d91')
+    await page.locator('.pptx-selection-more').getByLabel('单元格垂直对齐', { exact: true }).selectOption('middle')
     await editor.getByRole('button', { name: '保存', exact: true }).click()
     await expect.poll(() => strFromU8(unzipSync(readFileSync(f.file))['ppt/slides/slide1.xml']).includes('147D91')).toBe(true)
     const after = unzipSync(readFileSync(f.file))

@@ -198,6 +198,18 @@ const proof = (): CreationReviewHostEvidence => ({ candidateId: candidate.id, jo
 const evaluate = (result = reply(), evidence?: CreationReviewHostEvidence, attempt = 0) =>
   data(evaluateCreationReview({ candidate, reply: result, review, attempt }, evidence)) as unknown as CreationReviewGate
 
+it('binds native assessments to the verified child without a model copy of the candidate ID', () => {
+  const contract = JSON.parse(creationReviewGoal(candidate, review).split('\n')[1]!)
+  expect(contract.output).not.toHaveProperty('candidateId')
+  const result = reply()
+  data(result).snapshot.summary = JSON.stringify({ assessments: report('pass').assessments })
+  expect(evaluate(result, proof())).toMatchObject({ candidateId: candidate.id, verdict: 'pass', next: 'accept' })
+  expect(evaluate(result)).toMatchObject({ verdict: 'unverified', next: 'stop' })
+  expect(evaluate(result, { ...proof(), childRunId: 'unrelated' })).toMatchObject({ verdict: 'unverified', next: 'stop' })
+  data(result).snapshot.summary = JSON.stringify({ ...report('pass'), candidateId: 'candidate:other' })
+  expect(evaluate(result, proof())).toMatchObject({ verdict: 'unverified', next: 'stop' })
+})
+
 it('requires host journal proof rather than model self-reported actions or native summary alone', () => {
   const result = reply(), before = JSON.stringify(result)
   expect(evaluate(result)).toMatchObject({ verdict: 'unverified', next: 'stop' })

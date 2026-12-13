@@ -48,19 +48,81 @@ it('CA016 retains composing text and its state, then commits before selecting an
 })
 
 it('CA017 advances a successor only through its own ACK and continues rejecting external text changes', async () => {
-  const h = await createV10StoreHost(textProject()), d = drafts(h), gate = deferred()
-  let first = true
-  h.controls.after = async () => { if (first) { first = false; await gate.promise } }
+  const h = await createV10StoreHost(textProject()), d = drafts(h), gate = deferred(), entered = deferred()
+  const baselines: string[] = []
+  h.controls.after = async () => {
+    baselines.push(text(d.read().slideContentEdit?.originalData))
+    if (baselines.length === 1) { entered.resolve(); await gate.promise }
+  }
   d.slice.beginSlideDataEdit('text'); d.slice.updateSlideDataDraft(data('first'))
-  const accepted = d.slice.commitTextEdit(); await Promise.resolve(); await Promise.resolve()
-  d.slice.updateSlideDataDraft(data('first plus typing')); gate.resolve(); await accepted
-  expect(text(d.read().slideContentEdit?.originalData)).toBe('first')
-  await d.slice.commitTextEdit(); expect(text(h.model().project.instances.text.data)).toBe('first plus typing')
+  const accepted = d.slice.commitTextEdit()
+  await entered.promise
+  d.slice.updateSlideDataDraft(data('first plus typing'))
+  gate.resolve()
+  await accepted
+  h.controls.after = undefined
+  // Closing the editor drains both drafts. Observe the successor while its
+  // own acknowledgement is pending, before the owner releases the draft.
+  expect(baselines).toEqual(['original', 'first'])
+  expect(d.read().slideContentEdit).toBeNull()
+  expect(text(h.model().project.instances.text.data)).toBe('first plus typing')
   d.slice.beginSlideDataEdit('text'); d.slice.updateSlideDataDraft(data('human input'))
   await h.kernel.edit([{ type: 'data.set', instanceId: 'text', path: ['content'], value: { inlines: [{ type: 'text', text: 'external' }] } }])
   await expect(d.slice.commitTextEdit()).rejects.toThrow()
   expect(text(d.read().slideContentEdit?.data)).toBe('human input'); expect(text(h.model().project.instances.text.data)).toBe('external')
   h.bridge.dispose()
+})
+
+it('keeps the original media during composition and commits only the final word', async () => {
+  const project = textProject(true), video = new Uint8Array(64 * 1024)
+  project.assets.video = { id: 'video', kind: 'video', filename: 'clip.mp4', mimeType: 'video/mp4',
+    path: 'assets/clip.mp4', byteLength: video.byteLength, width: 800, height: 600 }
+  const h = await createV10StoreHost(project, { assets: { video }, components: {} })
+  try {
+    const before = h.kernel.readResources().assets.video
+    h.bridge.beginComposition('text', ['content'])
+    const pendingBytes = h.kernel.readResources().assets.video
+    await h.bridge.updateComposition(data('guo').content)
+    expect(text(h.kernel.readEditingDocument().instances.text.data)).toBe('guo')
+    expect(text(h.model().project.instances.text.data)).toBe('original')
+    await h.bridge.updateComposition(data('果').content)
+    await h.bridge.endComposition()
+    expect(text(h.model().project.instances.text.data)).toBe('果')
+    expect(h.first.read().undoDepth).toBe(1)
+    await h.bridge.undo()
+    expect(text(h.model().project.instances.text.data)).toBe('original')
+    expect(pendingBytes === before).toBe(true)
+  } finally { h.bridge.dispose() }
+})
+
+it('cancels a shared text draft and commits the next one as a single property edit', async () => {
+  const h = await createV10StoreHost(textProject(), undefined, false)
+  const store = () => useEditorStore.getState()
+  await store().connectCourseDocuments(h.api)
+  store().selectNode('text')
+  const hook = renderHook(() => usePropertiesAuthoringBinding({ onReplaceImage() {} }))
+  const commands = () => {
+    const context = hook.result.current
+    if (context.kind !== 'slide-native') throw new Error('Expected slide')
+    return context.commands.text
+  }
+  await act(async () => {
+    commands().beginEdit('properties')
+    commands().updateDraft('临时')
+    commands().cancelEdit()
+  })
+  expect(text(h.model().project.instances.text.data)).toBe('original')
+  expect(store().slideContentEdit).toBeNull()
+  await act(async () => {
+    commands().beginEdit('properties')
+    commands().updateDraft('正式')
+    commands().updateDraft('正式文字')
+    await commands().commitEdit('正式文字')
+  })
+  expect(text(h.model().project.instances.text.data)).toBe('正式文字')
+  expect(h.first.read().undoDepth).toBe(1)
+  await act(async () => { await store().courseBridge.undo() })
+  expect(text(h.model().project.instances.text.data)).toBe('original')
 })
 
 it('CA069 Esc uses the last own ACK and does not overwrite accepted external Flow text', async () => {

@@ -1,0 +1,305 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>偏振片对照</title>
+<style>
+  :root{color-scheme:dark;--paper:#e4eeec;--muted:#a4b6b4;--accent:#d9f6ec;--teal:#6ad8c6;--rule:#344744;--black:#0a1212}
+  *{box-sizing:border-box}
+  body{margin:0;background:#0a1111;color:var(--paper);font:15px/1.55 "Microsoft YaHei","PingFang SC",system-ui,sans-serif}
+  main{width:min(1376px,100%);margin:auto;padding:clamp(24px,5vw,72px)}
+  .kicker,.label,.sign,.unit{font-size:12px;letter-spacing:.15em;color:var(--muted)}
+  .kicker{display:flex;align-items:center;gap:11px;color:var(--teal)}
+  .kicker::before{content:"";width:18px;height:1px;background:var(--teal)}
+  header{display:grid;grid-template-columns:minmax(0,1fr) minmax(260px,36%);align-items:end;gap:12px clamp(22px,4vw,64px);margin:0 0 clamp(26px,4vw,48px)}
+  h1,h2,p{margin:0}
+  h1{font-size:clamp(38px,5.25vw,76px);line-height:1.08;letter-spacing:-.065em;font-weight:650;margin-top:13px;color:#f3f8f5}
+  header p{max-width:34em;color:var(--muted);padding-bottom:2px;text-wrap:pretty}
+  .work{display:grid;grid-template-columns:minmax(0,1fr) minmax(244px,28%);gap:clamp(16px,2.7vw,36px);align-items:start}
+  .bench{min-width:0;border:1px solid var(--rule);border-radius:5px;overflow:hidden;background:#0d1817}
+  .figure{position:relative;aspect-ratio:2.22;margin:0;background:#142420;min-height:0;overflow:hidden;isolation:isolate}
+  canvas{display:block;width:100%;height:100%}
+  .turn{position:absolute;left:50%;top:48%;width:24%;height:54%;transform:translate(-50%,-50%);border-radius:50%;cursor:grab;touch-action:none}
+  .turn:active{cursor:grabbing}
+  .turn:focus-visible{outline:1px dashed #d2f2e9;outline-offset:4px}
+  .sign{position:absolute;bottom:9%;white-space:nowrap;font-size:clamp(8px,1vw,11px);color:#b4c4c1;transform:translateX(-50%);pointer-events:none}
+  .sign:nth-of-type(1){left:13%}.sign:nth-of-type(2){left:50%}.sign:nth-of-type(3){left:87%}
+  .adjust{display:grid;grid-template-columns:minmax(0,1fr) minmax(108px,25%);gap:16px;align-items:center;border-top:1px solid var(--rule);padding:clamp(16px,2.4vw,30px)}
+  .range-head{display:flex;align-items:center;justify-content:space-between;gap:5px;font-size:13px;color:var(--muted)}
+  .range-head output,.measure output,.sample strong,.change strong{color:var(--accent);font:500 19px/1.1 Consolas,monospace;font-variant-numeric:tabular-nums}
+  input[type=range]{width:100%;height:24px;margin:5px 0 0;accent-color:#9de1d1;cursor:ew-resize}
+  .ticks{display:flex;justify-content:space-between;color:var(--muted);font:11px Consolas,monospace}
+  .measure{border-left:1px solid var(--rule);padding-left:clamp(12px,2vw,20px)}
+  .measure .label{letter-spacing:.07em;display:block}
+  .measure output{display:block;line-height:1.18;font-size:clamp(28px,4.2vw,52px);white-space:nowrap;letter-spacing:-.07em}
+  .measure .unit{letter-spacing:0;color:var(--muted)}
+  aside{border-top:1px solid var(--rule);padding-top:16px}
+  h2{font-size:19px;font-weight:650}
+  .aside-intro{font-size:13px;color:var(--muted);margin:5px 0 15px}
+  .sample{padding:14px 13px;display:grid;grid-template-columns:30px minmax(0,1fr);gap:12px;align-items:center;border:1px solid var(--rule);border-radius:4px;background:#0e1918;margin-top:8px}
+  .sample.is-preview{border-color:#79a99b;background:#152824}
+  .index{align-self:start;line-height:30px;text-align:center;background:#213432;color:#cae8e0;font:14px/30px Consolas,monospace;border-radius:2px}
+  .snapshot{min-height:28px;display:flex;align-items:center;justify-content:space-between;gap:7px;color:var(--muted);font-size:13px}
+  .sample strong{font-size:17px;white-space:nowrap}
+  .actions{display:flex;flex-wrap:wrap;gap:5px;margin-top:9px}
+  button{font:inherit;color:inherit}
+  .actions button{border:1px solid #4c625e;background:#203431;border-radius:3px;padding:4px 9px;min-height:32px;color:#dcf0ec;font-size:12px;cursor:pointer;white-space:nowrap}
+  .actions button:hover,.actions button[aria-pressed=true]{background:#385751}
+  .actions button:disabled{opacity:.44;cursor:default}
+  :focus-visible{outline:2px solid #aadfce;outline-offset:3px}
+  .change{display:grid;grid-template-columns:1fr auto;gap:6px;padding:14px 0;border-bottom:1px solid var(--rule);min-height:51px;color:var(--muted);font-size:13px}
+  .change strong{align-self:center;font-size:14px;white-space:nowrap}
+  .method{margin-top:16px;max-width:70ch;color:var(--muted);font-size:13px}
+  .sr-only{position:absolute;overflow:hidden;width:1px;height:1px;clip-path:inset(50%);white-space:nowrap}
+  @media(max-width:800px){header{grid-template-columns:1fr}.work{grid-template-columns:1fr}aside{display:grid;grid-template-columns:1fr 1fr;gap:0 10px}aside h2,.aside-intro,.change{grid-column:1/-1}}
+  @media(max-width:390px){main{padding:20px 14px}.sample{padding:8px;gap:8px;grid-template-columns:24px 1fr}.index{line-height:25px}.snapshot{flex-wrap:wrap}}
+</style>
+<main>
+  <header>
+    <div><div id="study" class="kicker"></div><h1 id="heading"></h1></div>
+    <p id="instruction"></p>
+  </header>
+  <div class="work">
+    <section class="bench" aria-label="偏振片测光台">
+      <figure class="figure">
+        <canvas id="instrument" width="880" height="396" aria-hidden="true"></canvas>
+        <div class="turn" id="turn" role="slider" tabindex="0" aria-label="偏振片旋钮" aria-valuemin="0" aria-valuemax="90" aria-valuenow="24"></div>
+        <span class="sign">已偏振入射光</span><span class="sign" id="objectLabel"></span><span class="sign">测光器</span>
+      </figure>
+      <div class="adjust">
+        <div>
+          <div class="range-head"><label id="inputLabel" for="control"></label><output id="angle" for="control"></output></div>
+          <input id="control" type="range" min="0" max="90" step="1">
+          <div class="ticks"><span>0°</span><span>45°</span><span>90°</span></div>
+        </div>
+        <div class="measure"><span class="label" id="resultLabel"></span><output id="reading" for="control"></output><span class="unit" id="resultUnit"></span></div>
+      </div>
+    </section>
+    <aside aria-labelledby="recordTitle">
+      <h2 id="recordTitle">两次观察</h2>
+      <p class="aside-intro">转到两种角度，各存一次。点回看，把仪器转回那次记录。</p>
+      <section class="sample" data-record="A" aria-label="记录 A"><span class="index">A</span><div><p class="snapshot"><span>待记录</span><strong></strong></p><div class="actions"><button class="save" type="button" aria-label="存为记录 A">记一笔</button><button class="recall" type="button" aria-label="回看记录 A" aria-pressed="false" disabled>回看</button></div></div></section>
+      <section class="sample" data-record="B" aria-label="记录 B"><span class="index">B</span><div><p class="snapshot"><span>待记录</span><strong></strong></p><div class="actions"><button class="save" type="button" aria-label="存为记录 B">记一笔</button><button class="recall" type="button" aria-label="回看记录 B" aria-pressed="false" disabled>回看</button></div></div></section>
+      <p class="change"><span>相对记录 A 的变化</span><strong id="difference">—</strong></p>
+    </aside>
+  </div>
+  <p class="method" id="method"></p>
+  <div id="announcement" class="sr-only" role="status"></div>
+</main>
+<script>
+  // Replace this small scenario block to teach another instrument or change a model parameter.
+  const scenario = {
+    label: '光学实验／偏振',
+    title: '给光调一道门',
+    instruction: '入射光保持不变。转动场景里的偏振片，找出哪个角度让接收器最暗。',
+    objectLabel: '转动偏振片',
+    inputLabel: '片轴角度',
+    resultLabel: '透过光强',
+    resultUnit: '相对固定入射光',
+    unit: '%',
+    differenceUnit: ' 个百分点',
+    initialAngle: 24,
+    sourceAxis: 0,
+    peakTransmission: 1,
+    measure(angle) {
+      const difference = (angle - this.sourceAxis) * Math.PI / 180;
+      return 100 * this.peakTransmission * Math.cos(difference) ** 2;
+    },
+    describe() {
+      const model = this.peakTransmission === 1 ? '马吕斯定律的理想情形' : `马吕斯定律，对齐时的透过率取为 ${Math.round(this.peakTransmission * 100)}%`;
+      return `入射光的偏振方向固定在 ${this.sourceAxis}°。两轴越接近垂直，透过的光越少。这里采用${model}。`;
+    },
+  };
+</script>
+<script>
+  const byId = id => document.getElementById(id);
+  const slider = byId('control');
+  const canvas = byId('instrument');
+  const ctx = canvas.getContext('2d');
+  const turn = byId('turn');
+  const records = new Map();
+  const motion = matchMedia('(prefers-reduced-motion: reduce)');
+  const formatter = new Intl.NumberFormat('zh-CN',{maximumFractionDigits:1});
+  let shown = scenario.initialAngle;
+  let animation = 0;
+  let preview = null;
+  let drag = null;
+
+  document.title = `${scenario.title} · ${scenario.resultLabel}`;
+  for (const [id,value] of Object.entries({study:scenario.label,heading:scenario.title,instruction:scenario.instruction,objectLabel:scenario.objectLabel,inputLabel:scenario.inputLabel,resultLabel:scenario.resultLabel,resultUnit:scenario.resultUnit,method:scenario.describe()})) byId(id).textContent = value;
+
+  function fill(x,y,width,height,paint) {
+    ctx.fillStyle = paint;
+    ctx.fillRect(x,y,width,height);
+  }
+  function gradient(x0,y0,x1,y1,stops) {
+    const paint = ctx.createLinearGradient(x0,y0,x1,y1);
+    stops.forEach(([stop,color]) => paint.addColorStop(stop,color));
+    return paint;
+  }
+  function joint(x,y,r,paint) {
+    ctx.beginPath();ctx.arc(x,y,r,0,Math.PI*2);ctx.fillStyle=paint;ctx.fill();
+  }
+  function stroke(x0,y0,x1,y1,paint,width) {
+    ctx.beginPath();ctx.moveTo(x0,y0);ctx.lineTo(x1,y1);ctx.strokeStyle=paint;ctx.lineWidth=width;ctx.stroke();
+  }
+  function beam(start,end,y,strength) {
+    if (strength < .002) return;
+    const flare = gradient(0,y-23,0,y+23,[[0,'#8ce4d500'],[.48,`rgba(107,229,206,${strength*.34})`],[.5,`rgba(165,255,230,${strength*.55})`],[.52,`rgba(107,229,206,${strength*.28})`],[1,'#8ce4d500']]);
+    fill(start,y-23,end-start,46,flare);
+    stroke(start,y,end,y,`rgba(215,255,242,${strength})`,2.2);
+  }
+  function draw(angle,result) {
+    if (!ctx) return;
+    const w=880, h=396, x=440, y=190;
+    ctx.setTransform(canvas.width/w,0,0,canvas.height/h,0,0);
+    const lighting=ctx.createRadialGradient(x,150,42,x,190,500);
+    [[0,'#2b4340'],[.53,'#132321'],[1,'#091311']].forEach(([stop,paint])=>lighting.addColorStop(stop,paint));
+    fill(0,0,w,h,lighting);
+    for(let t=30;t<w;t+=23) stroke(t,0,t,h,'#d2ffdc09',1);
+    for(let t=8;t<h;t+=23) stroke(0,t,w,t,'#d2ffdc08',1);
+    fill(0,y+78,w,3,gradient(0,0,w,0,[[0,'#95b29b00'],[.5,'#a3bc9a46'],[1,'#95b29b00']]));
+    const shadow=ctx.createRadialGradient(x,y+103,15,x,y+103,125);
+    shadow.addColorStop(0,'#030807c9');shadow.addColorStop(1,'#03080700');
+    ctx.save();ctx.translate(0,(y+103)*.67);ctx.scale(1,.33);joint(x,y+103,125,shadow);ctx.restore();
+    const finish = gradient(0,y-33,0,y+33,[[0,'#5c6760'],[.23,'#263533'],[.55,'#0c1715'],[.91,'#253b35'],[1,'#718b80']]);
+    const metalX=[61,741];
+    for(const bx of metalX){
+      fill(bx,y-32,77,64,finish);
+      for(let rail=1;rail<=6;rail++) stroke(bx+rail*11,y-26,bx+rail*11,y+26,'#050d0cd9',2);
+      fill(bx+61,y-31,12,62,'#728c8237');
+    }
+    beam(138,x,y,1);
+    beam(x,741,y,result/100);
+    joint(748,y,12,'#111e1b');
+    joint(748,y,6,`rgba(155,255,225,${result/110+.08})`);
+    ctx.save();ctx.translate(x,y);ctx.rotate(angle*Math.PI/180);
+    for (const [r,paint] of [[103,'#121b1a'],[101,gradient(-80,-85,78,80,[[0,'#a9c2b8'],[.22,'#384b47'],[.47,'#0b1717'],[.78,'#768d82'],[1,'#324542']])],[93,'#111d1b'],[86,gradient(-56,-75,46,77,[[0,'#6e8b83'],[.33,'#263e39'],[.62,'#102621'],[1,'#5b8277']])],[82,gradient(-55,-75,65,80,[[0,'#456c637f'],[.24,'#25403fee'],[.62,'#19302bef'],[1,'#adc1aeaf']])]]) joint(0,0,r,paint);
+    for(let tick=0;tick<60;tick++){
+      const a=tick*Math.PI/30;const length=tick%5===0?9:4;
+      stroke(Math.cos(a)*98,Math.sin(a)*98,Math.cos(a)*(98-length),Math.sin(a)*(98-length),tick%5===0?'#bfddd699':'#b1c7bf49',1.3);
+    }
+    ctx.save();ctx.beginPath();ctx.arc(0,0,81,0,Math.PI*2);ctx.clip();
+    for(let t=-85;t<=85;t+=6) stroke(t,-82,t,82,'#9ce6d139',1);
+    fill(-85,-16,170,32,gradient(0,-16,0,16,[[0,'#c9fdf300'],[.48,'#c9fdf338'],[1,'#c9fdf300']]));
+    ctx.restore();
+    stroke(0,-77,0,77,'#d5faeec9',1.6);joint(0,-95,4,'#dcf8e6');
+    ctx.restore();
+  }
+
+  function render(angle) {
+    shown = angle;
+    const shownAngle = Math.round(angle);
+    slider.value = shownAngle;
+    const result = scenario.measure(angle);
+    const accessibleValue = `${formatter.format(angle)}°`;
+    byId('angle').textContent = accessibleValue;
+    byId('reading').textContent = `${formatter.format(result)}${scenario.unit}`;
+    slider.setAttribute('aria-valuetext', `${shownAngle}°`);
+    turn.setAttribute('aria-valuenow', String(shownAngle));
+    turn.setAttribute('aria-valuetext', accessibleValue);
+    draw(angle,result);
+  }
+
+  function resize() {
+    const view = canvas.getBoundingClientRect();
+    const ratio = Math.min(devicePixelRatio || 1, 2);
+    canvas.width = Math.max(1, Math.round(view.width * ratio));
+    canvas.height = Math.max(1, Math.round(view.height * ratio));
+    render(shown);
+  }
+
+  function showPreview(key) {
+    preview = key;
+    for(const [recordId,record] of records) {
+      const active = key === recordId;
+      record.card.classList.toggle('is-preview',active);
+      record.recall.setAttribute('aria-pressed',String(active));
+    }
+    const first = records.get('A').value;
+    const second = records.get('B').value;
+    const change = first && second ? (second.result - first.result) : null;
+    byId('difference').textContent = change === null ? '—' : `${change > .05 ? '+' : ''}${formatter.format(Math.abs(change)<.05?0:change)}${scenario.differenceUnit}`;
+  }
+
+  function go(angle,key=null) {
+    cancelAnimationFrame(animation);
+    animation = 0;
+    showPreview(key);
+    const start = shown;
+    if (key===null || motion.matches || Math.abs(start-angle)<.5) {
+      render(angle);
+      return;
+    }
+    const started = performance.now();
+    function animate(now) {
+      const progress = Math.min(1,(now-started)/420);
+      render(start+(angle-start)*(1-(1-progress)**3));
+      animation = progress<1 ? requestAnimationFrame(animate) : 0;
+    }
+    animation = requestAnimationFrame(animate);
+  }
+
+  for(const card of document.querySelectorAll('[data-record]')) {
+    const key=card.dataset.record;
+    const recall=card.querySelector('.recall');
+    const record={card,recall,value:null};
+    records.set(key,record);
+    card.querySelector('.save').addEventListener('click',event=>{
+      const input=Math.round(shown);
+      go(input);
+      const result=scenario.measure(input);
+      const resultText=`${formatter.format(result)}${scenario.unit}`;
+      record.value={input,result};
+      card.querySelector('.snapshot span').textContent=`${input}°`;
+      card.querySelector('.snapshot strong').textContent=resultText;
+      event.currentTarget.textContent='重新记录';
+      recall.disabled=false;
+      showPreview(key);
+      byId('announcement').textContent=`记录 ${key}，${input}°，${resultText}。`;
+    });
+    recall.addEventListener('click',()=>{
+      go(record.value.input,key);
+      byId('announcement').textContent=`回看记录 ${key}，${record.value.input}°，${formatter.format(record.value.result)}${scenario.unit}。`;
+    });
+  }
+
+  slider.addEventListener('input',()=>go(slider.valueAsNumber));
+  turn.addEventListener('keydown',event=>{
+    if(event.key==='Home'||event.key==='End') {
+      event.preventDefault();
+      go(event.key==='Home'?0:90);
+      return;
+    }
+    const delta={ArrowRight:1,ArrowUp:1,ArrowLeft:-1,ArrowDown:-1}[event.key];
+    if(!delta) return;
+    event.preventDefault();
+    go(Math.min(90,Math.max(0,Math.round(shown)+delta*(event.shiftKey?5:1))));
+  });
+  function pointerAngle(event) {
+    const face=turn.getBoundingClientRect();
+    return Math.atan2(event.clientY-face.top-face.height/2,event.clientX-face.left-face.width/2)*180/Math.PI;
+  }
+  turn.addEventListener('pointerdown',event=>{
+    if(event.button!==0 || drag) return;
+    turn.setPointerCapture(event.pointerId);
+    const rotation=pointerAngle(event);
+    drag={id:event.pointerId,rotation,value:shown};
+    go(Math.round(shown));
+  });
+  turn.addEventListener('pointermove',event=>{
+    if(drag?.id!==event.pointerId) return;
+    const rotation=pointerAngle(event);
+    drag.value=Math.min(90,Math.max(0,drag.value+((rotation-drag.rotation+540)%360-180)));
+    drag.rotation=rotation;
+    go(Math.round(drag.value));
+  });
+  turn.addEventListener('lostpointercapture',()=>{drag=null;});
+  motion.addEventListener('change',()=>{
+    if(motion.matches && animation && preview) go(records.get(preview).value.input,preview);
+  });
+  new ResizeObserver(resize).observe(canvas);
+  resize();
+</script>
+</html>

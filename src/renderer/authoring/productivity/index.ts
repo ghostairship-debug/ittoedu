@@ -1,6 +1,5 @@
 import type { ComponentEdit } from '../../../shared/contracts/component-platform/operations'
 import { captureComponentOperation, presentationComponentEdits } from '../../../core/drivers/courseV10Operations'
-import { equalComponentValue } from '../../../shared/componentValue'
 import { createCourseProductivityPreview, planCourseProductivityEdits } from '../../../core/course/courseProductivityEdits'
 import type { CourseProjectV10 } from '../../../shared/contracts/component-platform/project'
 import type { CapturedComponentOperation, CapturedCourseTarget } from '../../documents/CourseV10DocumentBridge'
@@ -27,10 +26,8 @@ export function designProductionStep(context: ProductivityContext, edits: Compon
 export function applyProductivityPreview(context: ProductivityContext, preview: ProductivityPreview, selectedIds: readonly string[]): ProductivityApplyResult {
   try {
     if (context.target.documentId !== preview.target.documentId || context.target.epoch !== preview.target.epoch || context.target.surfaceId !== preview.target.surfaceId || context.target.activeStateId !== preview.target.activeStateId) throw new Error('预览目标已改变，请重新预览')
-    const fresh = createProductivityPreview(context, preview.request)
-    if (!equalComponentValue(fresh.items, preview.items)) throw new Error('内容已变化，请重新预览')
     const document=preview.request.scope==='course' ? context.target.project : context.document
-    const result = planCourseProductivityEdits(document, context.target.surfaceId, preview.request, { selectedIds })
+    const result = planCourseProductivityEdits(document, context.target.surfaceId, preview.request, { selectedIds, previewItems: preview.items })
     const step=preview.request.scope==='course' ? {...captureComponentOperation(context.target.project,result.edits),documentId:context.target.documentId,epoch:context.target.epoch,originSurfaceId:context.target.surfaceId} : designProductionStep(context,result.edits)
     return { ok: true, step: result.edits.length ? step : null }
   } catch (error) { return { ok: false, reason: error instanceof Error ? error.message : '批量修改失败' } }

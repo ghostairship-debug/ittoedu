@@ -15,6 +15,7 @@ import type {
 import {
   PIXELS_TO_POINTS,
   pptxColor,
+  pptxColorAlpha,
   pptxFontFace,
   pptxNodePosition,
   pptxObjectName,
@@ -202,7 +203,7 @@ export function addPptxChartNode(
     chartArea: {
       fill: {
         color: pptxColor(style.backgroundColor, 'FFFFFF'),
-        transparency: pptxTransparency(style.backgroundOpacity),
+        transparency: pptxTransparency(style.backgroundOpacity * pptxColorAlpha(style.backgroundColor)),
       },
     },
   }

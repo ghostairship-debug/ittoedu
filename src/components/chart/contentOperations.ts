@@ -22,6 +22,20 @@ export interface ChartCandidateData {
   }[]
 }
 
+const SERIES_COLORS = ['#2563eb', '#dc2626', '#16a34a', '#d97706', '#7c3aed', '#0891b2', '#db2777', '#65a30d'] as const
+
+/** Reserve authored colors before assigning the available palette to new series. */
+export function chartSeriesColors(colors: readonly (string | undefined)[]): string[] {
+  const used = new Set(colors.map(color => color?.trim().toLowerCase()))
+  return colors.map((color, index) => {
+    if (color !== undefined) return color
+    const preferred = SERIES_COLORS[index % SERIES_COLORS.length]!
+    const next = used.has(preferred) ? SERIES_COLORS.find(candidate => !used.has(candidate)) ?? preferred : preferred
+    used.add(next)
+    return next
+  })
+}
+
 /** Observed ids win. Ordinary value edits reuse matching labels/names, then in-place renames. */
 function retainedIds<T extends { readonly id?: string }, U extends { id: string }>(
   inputs: readonly T[], previous: readonly U[], label: (input: T) => string, oldLabel: (value: U) => string,
@@ -181,10 +195,12 @@ export function replaceChartTableData(chart: ChartData, candidateData: ChartCand
   // Build series matching old IDs if available
   const oldSerMap = new Map(chart.series.map((s) => [s.id, s]))
   const seriesIds = retainedIds(candidateData.series, chart.series, input => input.name, value => value.name)
+  const existingSeries = seriesIds.map(id => id ? oldSerMap.get(id) : undefined)
+  const colors = chartSeriesColors(candidateData.series.map((input, index) => input.color ?? existingSeries[index]?.color))
   const nextSeries: ChartSeries[] = candidateData.series.map((serInput, index) => {
-    const existingSer = seriesIds[index] ? oldSerMap.get(seriesIds[index]!) : undefined
+    const existingSer = existingSeries[index]
     const serId = existingSer ? existingSer.id : `ser_${idFactory()}`
-    const color = serInput.color ?? existingSer?.color ?? '#2563eb'
+    const color = colors[index]!
 
     const points: ChartPoint[] = nextCategories.map((cat, catIdx) => {
       const val = serInput.values[catIdx]!

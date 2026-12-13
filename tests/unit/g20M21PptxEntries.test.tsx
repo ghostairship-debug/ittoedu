@@ -144,9 +144,9 @@ it('cancels a pending content import and ignores its late success after later wo
   fireEvent.click(screen.getByLabelText('切换工作空间'))
   fireEvent.click(screen.getByRole('button', { name: '选择其他工作空间文件夹…' }))
   await waitFor(() => expect(screen.getByLabelText('切换工作空间')).toHaveAttribute('title', '/workspace/later'))
-  const resources = within(screen.getByRole('tablist', { name: '工作台区域' })).getByRole('tab', { name: '资源管理器与会话列表' })
+  const resources = within(screen.getByRole('navigation', { name: '工作空间导航' })).getByRole('button', { name: '收起资源管理器' })
   fireEvent.click(resources)
-  expect(resources).toHaveAttribute('aria-selected', 'true')
+  expect(resources).toHaveAttribute('aria-expanded', 'false')
   expect(foreground?.()).toBe(false)
   // Deliberately deliver success despite cancellation. The real controller must
   // retain later navigation rather than relying on a guard in this callback.
@@ -154,7 +154,7 @@ it('cancels a pending content import and ignores its late success after later wo
   expect(fixture.completed).toHaveBeenCalledOnce()
   expect(fixture.onNewProject).not.toHaveBeenCalled()
   expect(screen.getByLabelText('切换工作空间')).toHaveAttribute('title', '/workspace/later')
-  expect(resources).toHaveAttribute('aria-selected', 'true')
+  expect(resources).toHaveAttribute('aria-expanded', 'false')
   expect(screen.getByRole('region', { name: '没有打开的文件' })).toBeInTheDocument()
   expect(screen.queryByText('正在导入 PPT…')).toBeNull()
   expect(document.querySelector('.lesson-workspace-error')).toBeNull()

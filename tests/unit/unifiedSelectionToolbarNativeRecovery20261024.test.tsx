@@ -107,7 +107,7 @@ it('routes an explicit edit of the currently selected native image to its existi
     const documentId = store().courseView.activeDocumentId!, id = store().courseView.selectedInstanceIds[0]!, before = host.registry.get(documentId).read()
     function CurrentSelection() {
       const view = useEditorStore(state => state.courseView)
-      return <CourseEditorChromeContext.Provider value={{ documentId, mode: 'light', setMode() {} }}><main data-testid="canvas">
+      return <CourseEditorChromeContext.Provider value={{ documentId }}><main data-testid="canvas">
         <NativeSelectionContext documentId={documentId} revision={view.snapshot?.revision ?? 0} surfaceId={view.surfaceId} itemIds={view.selectedInstanceIds} enabled
           bounds={() => ({ left: 100, top: 100, width: 320, height: 180 })} />
       </main></CourseEditorChromeContext.Provider>

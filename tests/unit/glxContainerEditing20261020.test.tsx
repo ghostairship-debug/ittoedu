@@ -290,7 +290,7 @@ it('reuses Slide container projections and restores local inspection views while
   const heights = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(720)
   const views = new Map<string, ContainerEditorViewState>(), bind = vi.fn(), delegated = vi.fn(() => <div data-testid="slide-container-preview" />)
   let observation: { readZoom(): number; setZoom(value: number): void } | undefined
-  let snapshot: SlideWorkspaceSnapshot = { project, documentId: 'slide-scope', surfaceId: 'reading', selectedInstanceIds: [],
+  let snapshot: SlideWorkspaceSnapshot = { project, resources: { assets: {}, components: {} }, documentId: 'slide-scope', surfaceId: 'reading', selectedInstanceIds: [],
     canvasMode: 'edit', contentEdit: null, drawTool: null, activation: 0, activeStateId: null, assetUrls: {}, editingScope: 'scene' }
   const ports = { read: () => snapshot, report() {}, onElement: bind, onTargetElement() {},
     registerObservation: (_id: string, binding: typeof observation) => { observation = binding; return () => {} },

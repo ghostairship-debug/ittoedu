@@ -49,6 +49,7 @@ describe('content-addressed GLX storage over existing logical resources', () => 
     expect(opened.resources.assets.second[0]).toBe(82)
     expect(opened.resources.components.ownerA['assets/picture.webp'][0]).toBe(82)
     expect(initial.resources.assets.first[0]).toBe(82)
+    expect(openCourseProjectV10Archive(archive).resources.assets.first[0]).toBe(82)
   })
 
   it('reads existing path archives and preserves an asset whose logical name is the index filename', () => {

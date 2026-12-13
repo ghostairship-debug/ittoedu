@@ -1,9 +1,9 @@
 import { z } from 'zod'
-import { studioLabels, studioLevels, studioPlanSchema, type StudioKind, type StudioNode, type StudioPlan } from '../../../shared/workbench/studioPlan'
+import { studioLabels, studioLevels, studioBoardPlanSchema, type StudioKind, type StudioNode, type StudioPlan } from '../../../shared/workbench/studioPlan'
 
 export const position = z.object({ x: z.number().finite().min(0).max(60000), y: z.number().finite().min(0).max(60000) }).strict()
 export type Point = z.infer<typeof position>
-export const boardSchema = z.object({ version: z.literal(1), plan: studioPlanSchema,
+export const boardSchema = z.object({ version: z.literal(1), plan: studioBoardPlanSchema,
   positions: z.record(z.string().regex(/^n[\w-]{1,64}$/), position) }).strict()
 export type Board = z.infer<typeof boardSchema>
 export const collectionSchema = z.object({ active: z.string(), items: z.array(z.object({ id: z.string(), board: boardSchema })).min(1) })

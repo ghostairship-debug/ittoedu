@@ -25,6 +25,8 @@ import { resolveWebResourceBindings } from '../../src/components/web/resources'
 import type { DocumentHostAPI } from '../../src/shared/workbench/desktop'
 import type { DocumentEvent } from '../../src/shared/workbench/document'
 import { placeQuickBar } from '../../src/renderer/editing/quickbar/placeQuickBar'
+import * as paintHit from '../../src/components/web/paintHit'
+import * as editorSession from '../../src/renderer/document/editorSession'
 
 // Quickbar/AI is U7's consumer. This check exercises the original workspace gesture and rich text routes.
 const selectionProbe = vi.hoisted(() => ({ bounds: null as null | ((id: string) => { left: number; top: number; width: number; height: number } | null) }))
@@ -72,7 +74,7 @@ it.each([true, false])('anchors the quick bar to the clicked internal author tar
   Object.defineProperty(HTMLElement.prototype, 'setPointerCapture', { configurable: true, value() {} })
   Object.defineProperty(HTMLElement.prototype, 'releasePointerCapture', { configurable: true, value() {} })
   const ports: SlideWorkspacePorts = {
-    read: () => { const v = h.bridge.read(); return { project: v.editingProject, documentId: v.activeDocumentId, surfaceId: v.surfaceId, selectedInstanceIds: v.selectedInstanceIds,
+    read: () => { const v = h.bridge.read(); return { project: v.editingProject, resources: v.snapshot!.model.resources, documentId: v.activeDocumentId, surfaceId: v.surfaceId, selectedInstanceIds: v.selectedInstanceIds,
       activation: v.activation, activeStateId: v.activeStateId, assetUrls: {}, canvasMode: 'edit', contentEdit: null, drawTool: null } },
     authorSpots: () => [spot], beginSpotEdit: async () => { open(); return {} as never },
     capture: () => kernel.captureTarget(), commit: async () => {}, edit: async () => {}, select: ids => kernel.selectInstances(ids), selectSurface() {},
@@ -114,7 +116,7 @@ it('commits the final internal pointer sample as one undoable resize and leaves 
   const commit = vi.fn((edits: Parameters<SlideWorkspacePorts['commit']>[0], target: Parameters<SlideWorkspacePorts['commit']>[1], group?: string) => kernel.editCaptured(kernel.capture(edits, target), group))
   const report = vi.fn()
   const ports: SlideWorkspacePorts = {
-    read: () => { const v = h.bridge.read(); return { project: v.editingProject, documentId: v.activeDocumentId, surfaceId: v.surfaceId, selectedInstanceIds: v.selectedInstanceIds,
+    read: () => { const v = h.bridge.read(); return { project: v.editingProject, resources: v.snapshot!.model.resources, documentId: v.activeDocumentId, surfaceId: v.surfaceId, selectedInstanceIds: v.selectedInstanceIds,
       interactionSelection: v.interactionSelection, activation: v.activation, activeStateId: v.activeStateId, assetUrls: {}, canvasMode: 'edit', contentEdit: null, drawTool: null } },
     authorSpots: () => [spot], selectAuthorSpot: value => h.bridge.selectAuthorSpot(h.bridge.read().activeDocumentId!, value),
     capture: documentId => kernel.captureTarget(documentId), commit,
@@ -279,7 +281,9 @@ it('replaces an HTML spot image through a managed resource binding and reopens i
   } finally { h.bridge.dispose() }
 })
 it('keeps original Slide interactions on the V10 writer', async () => {
-  const h = await host(), kernel = createEditorStoreKernel({ bridge: h.bridge, commit() {} })
+  const project = fixture()
+  project.instances.shape.data = { ...defaultShapeData('line'), lineGeometry: { kind: 'straight', start: [0, 0.5], end: [1, 0.5] } }
+  const h = await host(project), kernel = createEditorStoreKernel({ bridge: h.bridge, commit() {} })
   let owned = createInitialSlideOwnedState(), mode: 'edit' | 'run' = 'edit', uiVersion = 0
   const uiListeners = new Set<() => void>(), update = () => { uiVersion++; uiListeners.forEach(listener => listener()) }
   const slice = createSlideAuthoringSlice(kernel, { read: () => owned, patch: patch => { owned = { ...owned, ...patch }; update() } })
@@ -295,11 +299,14 @@ it('keeps original Slide interactions on the V10 writer', async () => {
   const rangeRects = Object.getOwnPropertyDescriptor(Range.prototype, 'getClientRects')
   Object.defineProperty(Range.prototype, 'getBoundingClientRect', { configurable: true, value: () => rect })
   Object.defineProperty(Range.prototype, 'getClientRects', { configurable: true, value: () => Object.assign([rect], { item: (index: number) => index === 0 ? rect : null }) })
-  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) { return this.classList.contains('canvas-stage-stack') ? rect : { ...rect, width: 960, height: 640 } })
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+    if (this.style.visibility === 'hidden' && this.querySelector('[data-text-component-content]')) return { ...rect, width: 240, height: 34 }
+    return this.classList.contains('canvas-stage-stack') ? rect : { ...rect, width: 960, height: 640 }
+  })
   Object.defineProperty(HTMLElement.prototype, 'setPointerCapture', { configurable: true, value() {} })
   Object.defineProperty(HTMLElement.prototype, 'releasePointerCapture', { configurable: true, value() {} })
   const ports: SlideWorkspacePorts = {
-    read: () => { const v = h.bridge.read(); return { project: v.editingProject, documentId: v.activeDocumentId, surfaceId: v.surfaceId,
+    read: () => { const v = h.bridge.read(); return { project: v.editingProject, resources: v.snapshot!.model.resources, documentId: v.activeDocumentId, surfaceId: v.surfaceId,
       selectedInstanceIds: v.selectedInstanceIds, activation: v.activation, activeStateId: v.activeStateId, assetUrls: {},
       epoch: v.snapshot?.epoch, canvasMode: mode, contentEdit: owned.slideContentEdit, drawTool: owned.slideDrawTool } },
     registerObservation: (id, binding) => { expect(id).toBe('slide'); observation.current = binding; return () => { observation.current = null; releaseObservation() } },
@@ -308,6 +315,7 @@ it('keeps original Slide interactions on the V10 writer', async () => {
     edit: (edits, group) => kernel.edit(edits, group), select: ids => kernel.selectInstances(ids), selectSurface: id => kernel.selectSurface(id),
     setCanvasMode: value => { mode = value; update() }, setDrawTool: tool => { owned = { ...owned, slideDrawTool: tool }; update() }, report() {},
     paste() {}, selectAll: () => kernel.selectInstances(['text', 'shape']), beginTextEdit: slice.beginSlideDataEdit,
+    setTextComposing: slice.setSlideTextEditComposing, commitTextInput: slice.commitSlideContentInput,
     updateDataDraft: slice.updateSlideDataDraft, commitTextEdit: slice.commitSlideContentEdit, cancelTextEdit: slice.cancelTextEdit,
     undo: () => { void kernel.navigateHistory('undo') }, redo: () => { void kernel.navigateHistory('redo') },
     onElement() {}, onTargetElement() {}, addTextNode() {}, addFormulaNode() {}, addRectangleNode() {}, addShapeNode() {},
@@ -330,6 +338,15 @@ it('keeps original Slide interactions on the V10 writer', async () => {
     expect(observation.current!.readZoom()).toBe(1)
     expect(navigationChanged).toHaveBeenCalled()
     const workspace = screen.getByRole('main', { name: '画布' })
+    // jsdom has no paint stack. Supply the mounted node under the pointer
+    // using the same stage rectangle as the actual drag and context menu.
+    vi.spyOn(paintHit, 'componentPaintStack').mockImplementation((root, x, y) => {
+      const [dx, dy] = [(x - rect.left) / 2, (y - rect.top) / 2]
+      const frame = h.bridge.read().project!.instances.text.frame!
+      const [, , , , left, top] = frame.transform
+      return dx >= left && dx <= left + frame.width && dy >= top && dy <= top + frame.height
+        ? [root.querySelector('[data-component-instance="text"]')!] : []
+    })
     const beforeDrawing = structuredClone(h.bridge.read().project)
     act(() => ports.setDrawTool('line'))
     expect(workspace).toHaveStyle({ cursor: 'crosshair' })
@@ -345,13 +362,28 @@ it('keeps original Slide interactions on the V10 writer', async () => {
     expect(document.querySelector('.canvas-line-overlay line[stroke-dasharray="6 4"]')).toBeNull()
     fireEvent.pointerUp(workspace, { pointerId: 9, button: 0, clientX: 1760, clientY: 1060 })
     expect(drawShapeNode).not.toHaveBeenCalled()
+    act(() => ports.select(['shape']))
+    const endpoint = () => document.querySelector('[data-line-handle="end"]')!
+    const endX = endpoint().getAttribute('cx')
+    fireEvent.pointerDown(endpoint(), { pointerId: 10, button: 0, clientX: 1260, clientY: 730 })
+    fireEvent.pointerMove(workspace, { pointerId: 10, buttons: 1, clientX: 1340, clientY: 760, altKey: true })
+    expect(endpoint().getAttribute('cx')).not.toBe(endX)
+    fireEvent(window, new Event('blur'))
+    expect(endpoint().getAttribute('cx')).toBe(endX)
+    fireEvent.pointerUp(workspace, { pointerId: 10, button: 0, clientX: 1340, clientY: 760 })
+    act(() => ports.setDrawTool('line'))
+    fireEvent.pointerDown(workspace, { pointerId: 11, button: 0, clientX: 1800, clientY: 1100 })
+    fireEvent.pointerMove(workspace, { pointerId: 11, buttons: 1, clientX: 1700, clientY: 1040 })
+    fireEvent(window, new Event('blur'))
+    expect(document.querySelector('.canvas-line-overlay line[stroke-dasharray="6 4"]')).toBeNull()
+    act(() => ports.setDrawTool(null))
     expect(h.first.read().undoDepth).toBe(0)
     expect(h.bridge.read().project).toEqual(beforeDrawing)
     const beforeNeighbor = structuredClone(h.bridge.read().project!.instances.shape)
     fireEvent.pointerDown(workspace, { pointerId: 1, button: 0, clientX: 260, clientY: 200 })
     fireEvent.pointerMove(workspace, { pointerId: 1, buttons: 1, clientX: 300, clientY: 240, altKey: true })
     expect(h.first.read().undoDepth).toBe(0)
-    expect(document.querySelector('[data-component-instance="text"]')).toHaveStyle({ transform: 'matrix(1,0,0,1,120,80)' })
+    await waitFor(() => expect(document.querySelector('[data-component-instance="text"]')).toHaveStyle({ transform: 'matrix(1,0,0,1,120,80)' }))
     fireEvent.pointerUp(workspace, { pointerId: 1, button: 0, clientX: 300, clientY: 240, altKey: true })
     await waitFor(() => expect(h.first.read().undoDepth).toBe(1))
     expect(h.bridge.read().project!.instances.text.frame!.transform[4]).toBeCloseTo(120, 8)
@@ -360,16 +392,20 @@ it('keeps original Slide interactions on the V10 writer', async () => {
     await act(async () => { await kernel.navigateHistory('undo') })
     expect(h.bridge.read().project!.instances.text.frame!.transform).toEqual([1, 0, 0, 1, 100, 60])
     fireEvent.contextMenu(workspace, { clientX: 1820, clientY: 1100 })
-    expect(screen.getByRole('menuitem', { name: '在此插入文字' })).toBeVisible()
+    expect(await screen.findByRole('menuitem', { name: '在此插入文字' })).toBeVisible()
     fireEvent.keyDown(document, { key: 'Escape' })
+    const editor = vi.spyOn(editorSession, 'createLayoutEditor')
     fireEvent.doubleClick(workspace, { clientX: 260, clientY: 200 })
     await waitFor(() => expect(document.querySelector('[data-component-professional-editor] .ProseMirror')).not.toBeNull())
     const rich = document.querySelector<HTMLElement>('[data-component-professional-editor] .ProseMirror')!
+    const view = editor.mock.results.at(-1)!.value.view
+    expect(view.dom).toBe(rich)
     fireEvent.compositionStart(rich)
     expect(owned.slideContentEdit?.composing).toBe(true)
+    act(() => view.dispatch(view.state.tr.insertText('人工修订', 1, view.state.doc.content.size - 1)))
     await expect(slice.commitSlideContentEdit()).rejects.toThrow('请先完成正在输入的文字')
-    fireEvent.compositionEnd(rich)
-    await act(async () => { await Promise.resolve(); slice.updateSlideDataDraft(createTextData('人工修订'), false); await slice.commitSlideContentEdit() })
+    await act(async () => { fireEvent.compositionEnd(rich) })
+    await act(async () => { await slice.commitSlideContentEdit() })
     expect(h.first.read().undoDepth).toBe(1)
     const current = h.bridge.read().project!
     expect(current.instances.text.data).toMatchObject({ content: { inlines: [{ type: 'text', text: '人工修订' }] } })
@@ -378,7 +414,8 @@ it('keeps original Slide interactions on the V10 writer', async () => {
     const reopened = await h.driver.load(bytes)
     if (reopened.kind !== 'course-v10') throw new Error('Expected V10')
     expect(reopened.project.instances).toEqual(current.instances)
-    fireEvent.click(screen.getByRole('button', { name: '当前位置试运行' }))
+    fireEvent.click(screen.getByRole('button', { name: '试运行' }))
+    expect(ports.read().canvasMode).toBe('run')
     expect(document.querySelector('.canvas-stage-stack')).toHaveStyle({ visibility: 'visible' })
     expect(document.querySelector('[data-component-instance="text"]')).toBeVisible()
   } finally {
@@ -423,7 +460,7 @@ it('waits for the property draft ACK before selecting the neighbor from the same
   Object.defineProperty(HTMLElement.prototype, 'setPointerCapture', { configurable: true, value() {} })
   Object.defineProperty(HTMLElement.prototype, 'releasePointerCapture', { configurable: true, value() {} })
   const ports: SlideWorkspacePorts = {
-    read: () => { const v = h.bridge.read(); return { project: v.editingProject, documentId: v.activeDocumentId, surfaceId: v.surfaceId,
+    read: () => { const v = h.bridge.read(); return { project: v.editingProject, resources: v.snapshot!.model.resources, documentId: v.activeDocumentId, surfaceId: v.surfaceId,
       selectedInstanceIds: v.selectedInstanceIds, activation: v.activation, activeStateId: v.activeStateId, assetUrls: {},
       epoch: v.snapshot?.epoch, canvasMode: 'edit', contentEdit: owned.slideContentEdit, drawTool: owned.slideDrawTool } },
     capture: () => kernel.captureTarget(), commit: (edits, target, group) => kernel.editCaptured(kernel.capture(edits, target), group),
@@ -459,12 +496,14 @@ it('waits for the property draft ACK before selecting the neighbor from the same
     expect(input).toHaveFocus()
     const workspace = screen.getByRole('main', { name: '画布' })
     const frame = neighbor.frame!, clientX = rect.left + 2 * (frame.transform[4] + frame.width / 2), clientY = rect.top + 2 * (frame.transform[5] + frame.height / 2)
+    const paint = vi.spyOn(paintHit, 'componentPaintStack').mockImplementation((root, x, y) =>
+      x === clientX && y === clientY ? [root.querySelector('[data-component-instance="shape"]')!] : [])
     const down = new PointerEvent('pointerdown', { pointerId: 7, button: 0, clientX, clientY, bubbles: true, cancelable: true })
     fireEvent(workspace, down)
     // A non-cancelled pointerdown permits the browser mousedown to blur the field.
     if (!down.defaultPrevented) act(() => input.blur())
     fireEvent.pointerUp(workspace, { pointerId: 7, button: 0, clientX, clientY })
-    expect(events).toEqual(['property-blur', 'commit'])
+    await waitFor(() => expect(events).toEqual(['property-blur', 'commit']))
     expect(h.bridge.read().selectedInstanceIds).toEqual(['text'])
     expect(screen.getByLabelText('文字内容')).toBe(input)
     expect(owned.slideContentEdit).not.toBeNull()
@@ -472,6 +511,7 @@ it('waits for the property draft ACK before selecting the neighbor from the same
     await waitFor(() => expect(h.bridge.read().selectedInstanceIds).toEqual(['shape']))
     expect(owned.slideContentEdit).toBeNull()
     expect(events).toEqual(['property-blur', 'commit', 'select'])
+    expect(paint).toHaveBeenCalledTimes(1)
     expect(screen.queryByLabelText('文字内容')).toBeNull()
     expect(h.first.read().undoDepth).toBe(1)
     expect(dispatch).toHaveBeenCalledTimes(1)

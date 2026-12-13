@@ -1,4 +1,5 @@
 import { componentContainers } from '../../shared/contracts/component-platform/project'
+import { FitRow } from './FitRow'
 import {
   AreaChart,
   BarChart3,
@@ -409,7 +410,7 @@ export function ElementsTab({
             onChange={(event) => setSearchQuery(event.currentTarget.value)}
           />
         </label>
-        <div className="add-category-tabs" role="tablist" aria-label="元素内容分类">
+        <FitRow className="add-category-tabs" role="tablist" aria-label="元素内容分类">
           {categories.map((category) => (
             <button
               type="button"
@@ -425,7 +426,7 @@ export function ElementsTab({
               {category.label}
             </button>
           ))}
-        </div>
+        </FitRow>
       </div>
       <>
         {showQuickAdd && (
@@ -441,7 +442,7 @@ export function ElementsTab({
             style={{
               margin: '-4px 0 10px',
               color: 'var(--text-secondary)',
-              fontSize: 11,
+              fontSize: 12,
               lineHeight: 1.5,
             }}
           >

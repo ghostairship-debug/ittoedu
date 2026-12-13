@@ -94,6 +94,7 @@ export class AcpExecutionController {
   }
 
   send(input: AcpSendInput): Promise<AcpDesktopResult> {
+    input = structuredClone(input);
     const pending = this.submissions.get(input.submissionId);
     if (pending) return pending.text === input.text ? pending.result : Promise.reject(new Error('相同提交身份已绑定不同消息'));
     const result = this.acceptOrRecover(input);
@@ -150,7 +151,8 @@ export class AcpExecutionController {
       + JSON.stringify(documents.map(({ documentId, epoch, revision, writable, selection }) => ({ documentId, epoch, revision, writable, selection }))) : input.text;
     const fileContext = formatExecutionFileContext(input.fileContext);
     const prompt = documentPrompt + (fileContext ? '\n\n' + fileContext : '');
-    this.settlingTurn = this.host.prompt(prompt).then(async result => {
+    this.settlingTurn = this.host.prompt(prompt, { taskId: turn.taskId, documents, fileContext: input.fileContext,
+      capabilityProfile: input.capabilityProfile, skills: input.skills }).then(async result => {
       const cancelled = result.stopReason === 'cancelled';
       if (turn.finalText) await this.options.update(current => current.messages.some(message => message.messageId === `${turn.taskId}:reply`) ? null : ({
         messages: [...current.messages, { messageId: `${turn.taskId}:reply`, role: 'assistant', text: turn.finalText, createdAt: Date.now(), attachmentIds: [], runId: turn.runId }] }));

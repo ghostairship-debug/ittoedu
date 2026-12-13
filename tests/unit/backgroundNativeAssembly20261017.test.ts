@@ -220,3 +220,27 @@ it('retains complex local source independently and keeps an executable document 
   expect(data(executable).html).toContain('onclick=')
   expect(harness.current().assets).toEqual({})
 }, 20000)
+
+it('preserves ancestor image sizing when the measured frame has only padding and border', async () => {
+  const harness = await authoring()
+  const picture = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="1920" height="1080"></svg>')
+  const html = `<style>
+    .slide .frame { box-sizing:border-box; width:990px; height:18px; padding:8px; border:1px solid }
+    .slide .frame img { display:block; width:100%; height:100%; object-fit:contain }
+  </style><div class="slide"><div class="frame"><img alt="Jellyfish" src="${picture}"></div><p>Photo credit</p></div>`
+  expect(await harness.apply(html)).toMatchObject({ commit: 'committed' })
+  const instances = Object.values(harness.current().instances)
+  const owner = instances.find(instance => String(data(instance).html ?? '').includes('alt="Jellyfish"'))!
+  expect(owner.frame).toMatchObject({ width: 990, height: 18 })
+  expect(instances.some(instance => text(instance) === 'Photo credit')).toBe(true)
+  const page = await browser.newPage({ viewport: { width: 990, height: 18 } })
+  try {
+    await page.setContent(`<!doctype html><style>${data(owner).css}</style>${data(owner).html}`)
+    await expect(page.locator('img').count()).resolves.toBe(1)
+    expect(await page.locator('img').evaluate(element => {
+      const { x, y, width, height } = element.getBoundingClientRect()
+      return { x, y, width, height }
+    })).toEqual({ x: 9, y: 9, width: 972, height: 0 })
+    expect(await page.getByText('Photo credit').count()).toBe(0)
+  } finally { await page.close() }
+}, 20000)

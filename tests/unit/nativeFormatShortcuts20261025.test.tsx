@@ -43,7 +43,7 @@ it('routes a selected native text object through its existing format owner and k
   f.store().selectNodes(['text'])
   function Current() {
     const view = useEditorStore(state => state.courseView)
-    return <CourseEditorChromeContext.Provider value={{ documentId: f.documentId, mode: 'light', setMode() {} }}><main tabIndex={0} data-testid="keys-root">
+    return <CourseEditorChromeContext.Provider value={{ documentId: f.documentId }}><main tabIndex={0} data-testid="keys-root">
       <NativeSelectionContext documentId={f.documentId} revision={view.snapshot?.revision ?? 0} surfaceId={view.surfaceId} itemIds={view.selectedInstanceIds} enabled />
       <input aria-label="属性文字" /><div className="ProseMirror" contentEditable suppressContentEditableWarning>Rich range</div>
     </main></CourseEditorChromeContext.Provider>
@@ -68,7 +68,7 @@ it('formats only the exact registered plain author field through the same formal
   f.store().courseBridge.selectAuthorSpot(f.documentId, f.spot, f.surfaceId)
   function Current() {
     const view = useEditorStore(state => state.courseView)
-    return <CourseEditorChromeContext.Provider value={{ documentId: f.documentId, mode: 'light', setMode() {} }}><main data-testid="keys-root">
+    return <CourseEditorChromeContext.Provider value={{ documentId: f.documentId }}><main data-testid="keys-root">
       <NativeSelectionContext documentId={f.documentId} revision={view.snapshot?.revision ?? 0} surfaceId={view.surfaceId} itemIds={view.selectedInstanceIds}
         stateId={view.activeStateId} enabled textEditing authorSpot={f.spot} />
       <div data-author-field-identity={identity}><CanvasPlainTextEditor presentation="inline" bounds={{ x: 0, y: 0, width: 200, height: 40 }}
@@ -110,7 +110,7 @@ it('settles source-field typing and its ACK successor before formatting the acce
   function Current() {
     const view = useEditorStore(state => state.courseView), draft = useEditorStore(state => state.slideContentEdit)
     const host = useRef<HTMLDivElement>(null)
-    return <CourseEditorChromeContext.Provider value={{ documentId: f.documentId, mode: 'light', setMode() {} }}><main>
+    return <CourseEditorChromeContext.Provider value={{ documentId: f.documentId }}><main>
       <div ref={host} />
       <NativeSelectionContext documentId={f.documentId} revision={view.snapshot?.revision ?? 0} surfaceId={view.surfaceId} itemIds={view.selectedInstanceIds}
         stateId={view.activeStateId} enabled textEditing={Boolean(draft)} authorSpot={spot} />

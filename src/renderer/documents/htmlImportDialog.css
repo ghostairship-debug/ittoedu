@@ -1,0 +1,34 @@
+.modal.html-import-dialog {
+  display: flex;
+  flex-direction: column;
+  width: min(500px, 100%);
+  padding: 0;
+}
+.html-import-dialog > h2 { padding: 16px 18px 8px; }
+.html-import-dialog__fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  overflow: auto;
+  padding: 2px 18px 16px;
+  overscroll-behavior: contain;
+}
+.html-import-dialog__fields > p {
+  margin: 0;
+  overflow-wrap: anywhere;
+  color: var(--text-secondary);
+  user-select: text;
+}
+.html-import-dialog__fields > label { display: grid; grid-template-columns: minmax(0, 1fr); gap: 5px; }
+.html-import-dialog__fields > label > select { min-width: 0; width: 100%; text-overflow: ellipsis; }
+.html-import-dialog__fields > [role=alert] {
+  color: var(--danger);
+  padding: 8px 10px;
+  background: var(--danger-soft);
+  border-radius: var(--radius-sm);
+}
+.modal.html-import-dialog[role=dialog] > .modal__actions { flex: none; margin: 0; }
+@media (max-height: 320px) {
+  .html-import-dialog__fields { gap: 8px; padding-bottom: 10px; }
+  .html-import-dialog__fields > label { grid-template-columns: 4.5em minmax(0, 1fr); align-items: center; }
+}

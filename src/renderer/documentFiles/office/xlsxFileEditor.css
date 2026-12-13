@@ -1,0 +1,148 @@
+.office-sheet-editor :is(.office-leaf-toolbar,.office-xlsx-commandbar,.office-sheet-formula,.office-sheet-tabs) {
+  font-size: 13px;
+}
+.office-sheet-editor .office-ribbon__file button,
+.office-xlsx-commandbar button, .office-xlsx-group-buttons button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.office-xlsx-commandbar {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  min-height: 40px;
+  background: var(--panel-bg);
+}
+.office-xlsx-commandbar :is(button,select,input:not([type=checkbox])),
+.office-xlsx-group-buttons button, .office-sheet-formula select, .office-xlsx-rule-summary button {
+  box-sizing: border-box;
+  font: inherit;
+  color: var(--text-primary);
+  height: 29px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--panel-bg);
+  padding: 3px 6px;
+}
+.office-xlsx-commandbar label { display: flex; align-items: center; gap: 4px; }
+.office-xlsx-commandbar input[type=checkbox] { accent-color: var(--accent); margin: 0; }
+.office-xlsx-commandbar input[type=number] { width: 70px; }
+.office-xlsx-commandbar input[type=color] { width: 29px; padding: 2px; }
+.office-xlsx-commandbar input[type=color]::-webkit-color-swatch-wrapper { padding: 1px; }
+.office-xlsx-commandbar input[type=color]::-webkit-color-swatch { border: 1px solid var(--border-strong); border-radius: 3px; }
+.office-sheet-editor .office-xlsx-commandbar :disabled { opacity: .45; cursor: default; }
+.office-xlsx-divider { width: 1px; height: 18px; background: var(--border); margin-inline: 3px; }
+.office-xlsx-format { gap: 3px; }
+.office-xlsx-format select[aria-label="字体"] { width: 98px; }
+.office-xlsx-format select[aria-label="单元格边框"] { width: 61px; }
+.office-xlsx-format input[type=number] { width: 60px; }
+.office-sheet-editor :is(.office-xlsx-commandbar,.office-ribbon__file) button.office-xlsx-icon {
+  width: 29px;
+  height: 29px;
+  padding: 0;
+  border-color: transparent;
+}
+.office-xlsx-format label.office-xlsx-color {
+  display: grid;
+  position: relative;
+  place-items: center;
+  width: 29px;
+  height: 29px;
+  padding-bottom: 4px;
+  border-radius: var(--radius-sm);
+  color: var(--text-secondary);
+}
+.office-xlsx-format .office-xlsx-color input[type=color] {
+  position: absolute;
+  inset: 0;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  cursor: pointer;
+}
+.office-xlsx-format .office-xlsx-color input[type=color]::-webkit-color-swatch-wrapper { padding: 22px 5px 3px; }
+.office-xlsx-format .office-xlsx-color input[type=color]::-webkit-color-swatch { border: none; box-shadow: 0 0 0 .5px var(--border-strong); }
+.office-xlsx-format .office-xlsx-color:hover, .office-xlsx-group-buttons button:hover { background: var(--panel-bg-hover); }
+.office-sheet-editor :is(.office-ribbon__file,.office-xlsx-group-buttons,.office-xlsx-commandbar) button[aria-expanded=true] {
+  color: var(--green-deep);
+  background: var(--accent-soft);
+}
+.office-sheet-editor .office-sheet-formula {
+  min-height: 40px;
+  gap: 6px;
+  padding: 5px 10px;
+}
+.office-sheet-editor .office-sheet-formula > input { height: 29px; padding: 3px 7px; }
+.office-sheet-editor .office-sheet-formula > input:first-child { width: 82px; font-variant-numeric: tabular-nums; }
+.office-sheet-editor .office-sheet-formula > input:nth-of-type(2) { flex: 1; background: var(--panel-bg); }
+.office-sheet-editor .office-sheet-formula > input[aria-invalid=true] { border-color: var(--danger); }
+.office-sheet-editor .office-sheet-formula > span { font: italic 600 16px Georgia, serif; color: var(--accent); margin-inline: 3px; }
+.office-sheet-editor .office-sheet-formula > select { max-width: 20%; }
+.office-sheet-formula > .office-xlsx-group-buttons { width: min(272px,42%); }
+.office-xlsx-group-buttons > .fit-row__content { justify-content: flex-end; gap: 2px; }
+.office-xlsx-group-buttons button { border-color: transparent; color: var(--text-secondary); }
+.office-xlsx-group-buttons button[aria-expanded=true] > svg { transform: rotate(180deg); }
+.office-xlsx-layout-tools, .office-xlsx-notices, .office-xlsx-find {
+  flex: none;
+  min-width: 0;
+  overflow: auto;
+  scrollbar-width: thin;
+  overscroll-behavior: contain;
+  max-height: 22%;
+}
+.office-xlsx-layout-tools .office-xlsx-commandbar { gap: 8px; }
+.office-xlsx-layout-tools > .fit-row, .office-xlsx-find { border-bottom: 1px solid var(--border); }
+.office-xlsx-layout-tools strong { color: var(--green-deep); font-weight: 600; }
+.office-xlsx-rules textarea {
+  resize: vertical;
+  width: 155px;
+  max-height: 110px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 4px 6px;
+  background: var(--surface-muted);
+  color: inherit;
+  font: inherit;
+}
+.office-xlsx-notices { max-height: 13%; }
+.office-xlsx-rule-summary,.office-xlsx-validation-feedback {
+  margin: 0;
+  padding: 5px 10px;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  color: var(--text-secondary);
+  background: var(--panel-bg);
+}
+.office-xlsx-rule-summary button { margin-left: 8px; color: var(--green-deep); }
+.office-xlsx-validation-feedback[data-state=invalid] { color: var(--danger); background: var(--danger-soft); }
+.office-xlsx-validation-feedback[data-state=unsupported] { color: var(--apricot); background: var(--apricot-soft); }
+.office-sheet-editor .office-sheet-tabs {
+  min-width: 0;
+  min-height: 40px;
+  padding: 5px 10px;
+  gap: 8px;
+}
+.office-sheet-tabs > .fit-row { flex: 1; }
+.office-sheet-tabs > select { flex: none; }
+.office-xlsx-tablist { gap: 3px; }
+.office-sheet-tabs .office-xlsx-tablist button { flex: none; border-color: transparent; color: var(--text-secondary); }
+.office-sheet-tabs .office-xlsx-tablist button[aria-pressed=true] {
+  border-color: transparent;
+  color: var(--green-deep);
+  background: var(--accent-soft);
+  box-shadow: inset 0 -2px var(--accent);
+}
+.office-xlsx-stats {
+  max-width: 44%;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  font-variant-numeric: tabular-nums;
+  color: var(--green-deep);
+  font-size: 12px;
+}

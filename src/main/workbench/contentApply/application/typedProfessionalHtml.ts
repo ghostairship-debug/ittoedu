@@ -8,16 +8,28 @@ import { parseProfessionalContentInputs, professionalContentInputsSchema } from 
 import { htmlObjectPaintStyle, type HtmlAssemblyObject, type HtmlObjectContent } from '../../../../core/contentApply/assembly/htmlAssembly'
 import { jsonValueSchema, type ComponentDefinition } from '../../../../shared/contracts/component-platform'
 import type { ProfessionalGraphicResult } from './professionalGraphics'
+import type { ContentApplyDiagnostic } from './types'
 import { choiceInputSchema, normalizeInteractionInput, createInteractionComponentPackage } from '../../../../core/course/interactionComponentFactory'
 import { RECIPE_SUPPORT_ID } from '../../../../core/course/courseRecipeRuntimeSource'
 import { parse, type DefaultTreeAdapterTypes } from 'parse5'
 import { UnfulfilledNativeDeclarationError } from '../../../../core/contentApply/planning/UnfulfilledNativeDeclarationError'
 
 type ElementContent = Extract<HtmlObjectContent, { kind: 'element' }>
+const choiceDeclarationInputs = z.object({ choice: choiceInputSchema, feedback: choiceInputSchema.shape.feedback }).strict()
+  .transform(({ choice, feedback }, context) => {
+    if (!feedback) return { choice }
+    for (const key of ['success', 'failure'] as const) {
+      if (feedback[key] !== undefined && choice.feedback?.[key] !== undefined && feedback[key] !== choice.feedback[key]) {
+        context.addIssue({ code: 'custom', path: ['feedback', key], message: `inputs.feedback.${key} 与 inputs.choice.feedback.${key} 不一致。` })
+        return z.NEVER
+      }
+    }
+    return { choice: { ...choice, feedback: { ...choice.feedback, ...feedback } } }
+  })
 const nativeDeclaration = z.union([
   z.object({ nativeType: z.enum(['text', 'chart', 'table']), inputs: professionalContentInputsSchema }).strict(),
   z.object({ nativeType: z.enum(['chart', 'table']), data: z.unknown() }).strict(),
-  z.object({ nativeType: z.literal('choice'), inputs: z.object({ choice: choiceInputSchema }).strict() }).strict(),
+  z.object({ nativeType: z.literal('choice'), inputs: choiceDeclarationInputs }).strict(),
 ])
 
 /** Read data only. Author code and ordinary HTML tables are never inferred as declarations. */
@@ -85,7 +97,7 @@ export function typedProfessionalHtmlDraft(object: HtmlAssemblyObject): Professi
 /** Check only the HTML a new draft will keep opaque. Native adapters return
  * before this boundary; old source edits keep their existing consumers. */
 export function assertRetainedHtmlNativeDeclarations(source: string,
-  object: Pick<HtmlAssemblyObject, 'label' | 'sourcePath' | 'frame'>): void {
+  object: Pick<HtmlAssemblyObject, 'label' | 'sourcePath' | 'frame'>, report?: (issue: ContentApplyDiagnostic) => void): void {
   const content = (node: DefaultTreeAdapterTypes.ChildNode): HtmlObjectContent => 'tagName' in node
     ? { kind: 'element', tagName: node.tagName, namespace: node.namespaceURI,
       attributes: Object.fromEntries(node.attrs.map(attribute => [attribute.name, attribute.value])),
@@ -100,6 +112,8 @@ export function assertRetainedHtmlNativeDeclarations(source: string,
         const requested = typedProfessionalHtmlDraft({ kind: 'web', label: object.label, sourcePath: object.sourcePath,
           frame: object.frame, style: {}, pseudoElements: {}, content: content(node), children: [], decorations: [], sourceRegions: [] })
         if (requested?.kind === 'native') throw new UnfulfilledNativeDeclarationError(object.sourcePath, node.sourceCodeLocation ?? undefined)
+        if (requested?.kind === 'web') report?.({ ...requested.diagnostic,
+          ...(node.sourceCodeLocation ? { line: node.sourceCodeLocation.startLine, column: node.sourceCodeLocation.startCol } : {}) })
       }
     }
     if ('childNodes' in node) node.childNodes.forEach(visit)

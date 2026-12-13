@@ -37,7 +37,7 @@ export async function buildComponentPptx(input: ComponentPptxInput, options: Bui
   pptx.layout = 'COMPONENT_CANVAS'; pptx.author = APP_NAME; pptx.company = APP_COMPANY; pptx.title = model.title
   pptx.subject = '果铃统一组件专业输出'; pptx.theme = { headFontFace: 'Microsoft YaHei', bodyFontFace: 'Microsoft YaHei' }
   const extensions: PptxShapeExtensions = new Map()
-  const slideGroups: PptxSlideGroups = new Map()
+  const drawingPlans: PptxSlideGroups = new Map()
   const pageLinks = new Map<number, PptxPageLinks>()
   let links: PptxPageLinks
   let current = model
@@ -137,7 +137,13 @@ export async function buildComponentPptx(input: ComponentPptxInput, options: Bui
           drawingChildren.push(objectName); return { ...props, objectName }
         }
         const target: PptxDrawingTarget = { addText: (text, props) => { slide.addText(text, record(props ?? {})) }, addImage: props => { slide.addImage(record(props)) },
-          addShape: (type, props) => { slide.addShape(type, record(props ?? {})) }, addTable: (rows, props) => { slide.addTable(rows, record(props ?? {})) }, addChart: (type, data, props) => { slide.addChart(type, data, record(props ?? {})) } }
+          addShape: (type, props) => { slide.addShape(type, record(props ?? {})) },
+          addTable: (rows, props) => {
+            slide.addTable(rows, record(props ?? {}))
+            // Even ungrouped tables need the slide's drawing-ID allocation pass.
+            drawingPlans.set(pages.length + 1, [])
+          },
+          addChart: (type, data, props) => { slide.addChart(type, data, record(props ?? {})) } }
         let done = false
         if (implementation.kind === 'builtin') {
           for (const message of drawContainerStyle(target, instance, frame)) warn(surface, instance, message)
@@ -248,7 +254,7 @@ export async function buildComponentPptx(input: ComponentPptxInput, options: Bui
     await drawBackground(surfacePaint, 'surface')
     for (const id of [...surface.childIds, ...current.global.overlay]) await visit(slide, surface, id, contain, children)
     const groups = children.filter((child): child is PptxEditableGroup => typeof child !== 'string')
-    if (groups.length) slideGroups.set(pages.length + 1, groups)
+    if (groups.length) drawingPlans.set(pages.length + 1, groups)
     if (links.needed) pageLinks.set(pages.length + 1, links)
     pages.push({ id: surface.id, surfaceId: surface.id, title: surface.title })
   }
@@ -264,14 +270,15 @@ export async function buildComponentPptx(input: ComponentPptxInput, options: Bui
   }
   // PptxGenJS owns native construction. Keep its intermediate package stored
   // when editable-group/shape passes still need the XML; compress only once.
-  const needsParts = slideGroups.size > 0 || extensions.size > 0 || pageLinks.size > 0
+  const needsParts = drawingPlans.size > 0 || extensions.size > 0 || pageLinks.size > 0
   const output = new Uint8Array(await pptx.write({ outputType: 'arraybuffer', compression: !needsParts }) as ArrayBuffer)
   let bytes = output
   if (needsParts) {
     const files = unzipSync(output)
-    applyPptxEditableGroupsToParts(files, slideGroups)
-    applyPptxShapeExtensionsToParts(files, extensions)
+    // Groups and links need the temporary shape names until both have been resolved.
+    applyPptxEditableGroupsToParts(files, drawingPlans)
     for (const [page, targets] of pageLinks) targets.apply(files, page, pages)
+    applyPptxShapeExtensionsToParts(files, extensions)
     bytes = zipSync(files)
   }
   return { bytes, slideCount: pages.length + Number(credits.length > 0), pages,

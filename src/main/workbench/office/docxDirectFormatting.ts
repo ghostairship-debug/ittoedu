@@ -3,6 +3,7 @@ import path from 'node:path'
 import { strToU8 } from 'fflate'
 import { docxTextStyleKeys, type DocxParagraphStyle, type DocxTextStyle } from '../../../shared/workbench/docxFormatting'
 import { children, descendants, NS, OfficePackage } from './officePackage'
+import { docxNumbering } from './docxFlowStyles'
 
 const order: Record<string, string[]> = {
   pPr: 'pStyle keepNext keepLines pageBreakBefore framePr widowControl numPr suppressLineNumbers pBdr shd tabs suppressAutoHyphens kinsoku wordWrap overflowPunct topLinePunct autoSpaceDE autoSpaceDN bidi adjustRightInd snapToGrid spacing ind contextualSpacing mirrorIndents suppressOverlap jc textDirection textAlignment textboxTightWrap outlineLvl divId cnfStyle rPr sectPr pPrChange'.split(' '),
@@ -84,6 +85,45 @@ function numberingPart(pkg: OfficePackage) {
   const relation = descendants(pkg.xml(relName), NS.relationship, 'Relationship').find(item => item.getAttribute('Type')?.endsWith('/numbering'))
   return relation ? pkg.relationships(main).get(relation.getAttribute('Id') ?? '') : undefined
 }
+function appendListLevels(abstract: Element, kind: 'bullet' | 'decimal', first: number) {
+  const xml = abstract.ownerDocument
+  for (let level = first; level < 9; level++) {
+    const definition = element(xml, 'lvl'); definition.setAttributeNS(NS.word, 'w:ilvl', String(level))
+    definition.appendChild(element(xml, 'start', '1')); definition.appendChild(element(xml, 'numFmt', kind))
+    definition.appendChild(element(xml, 'lvlText', kind === 'bullet' ? ['•', '◦', '▪'][level % 3] : `%${level + 1}.`)); definition.appendChild(element(xml, 'lvlJc', 'left'))
+    const paragraph = element(xml, 'pPr'), indent = element(xml, 'ind')
+    indent.setAttributeNS(NS.word, 'w:left', String(720 * (level + 1))); indent.setAttributeNS(NS.word, 'w:hanging', '360'); paragraph.appendChild(indent); definition.appendChild(paragraph)
+    abstract.appendChild(definition)
+  }
+}
+
+// Flow and other single-level lists have no child definitions. Preserve the
+// concrete counter (including startOverride) and its existing first level.
+function extendSingleLevelList(pkg: OfficePackage, numId: string) {
+  const part = numberingPart(pkg)
+  if (!part || !pkg.parts[part]) return
+  const xml = pkg.xml(part), root = xml.documentElement, nums = children(root, NS.word, 'num')
+  const num = nums.find(item => item.getAttributeNS(NS.word, 'numId') === numId)
+  if (!num) return
+  const abstractId = value(num, 'abstractNumId'), abstracts = children(root, NS.word, 'abstractNum')
+  let abstract = abstracts.find(item => item.getAttributeNS(NS.word, 'abstractNumId') === abstractId)
+  if (!abstract || value(abstract, 'multiLevelType') !== 'singleLevel') return
+  const levels = children(abstract, NS.word, 'lvl')
+  if (levels.length !== 1 || levels[0].getAttributeNS(NS.word, 'ilvl') !== '0') return
+  const kind = value(levels[0], 'numFmt')
+  if (kind !== 'decimal' && kind !== 'bullet') return
+  if (nums.some(item => item !== num && value(item, 'abstractNumId') === abstractId)) {
+    const id = Math.max(-1, ...abstracts.map(item => Number(item.getAttributeNS(NS.word, 'abstractNumId')))) + 1
+    abstract = abstract.cloneNode(true) as Element
+    abstract.setAttributeNS(NS.word, 'w:abstractNumId', String(id))
+    root.insertBefore(abstract, nums[0])
+    set(num, 'abstractNumId', String(id))
+  }
+  set(abstract, 'multiLevelType', 'multilevel')
+  appendListLevels(abstract, kind, 1)
+  pkg.write(part)
+}
+
 function ensureList(pkg: OfficePackage, kind: 'bullet' | 'decimal') {
   let part = numberingPart(pkg)
   if (!part) {
@@ -107,14 +147,7 @@ function ensureList(pkg: OfficePackage, kind: 'bullet' | 'decimal') {
     const id = Math.max(-1, ...abstracts.map(item => Number(item.getAttributeNS(NS.word, 'abstractNumId')))) + 1
     abstract = element(xml, 'abstractNum'); abstract.setAttributeNS(NS.word, 'w:abstractNumId', String(id))
     abstract.appendChild(element(xml, 'multiLevelType', 'multilevel')); abstract.appendChild(element(xml, 'name', `Guoling ${kind}`))
-    for (let level = 0; level < 9; level++) {
-      const definition = element(xml, 'lvl'); definition.setAttributeNS(NS.word, 'w:ilvl', String(level))
-      definition.appendChild(element(xml, 'start', '1')); definition.appendChild(element(xml, 'numFmt', kind))
-      definition.appendChild(element(xml, 'lvlText', kind === 'bullet' ? ['•', '◦', '▪'][level % 3] : `%${level + 1}.`)); definition.appendChild(element(xml, 'lvlJc', 'left'))
-      const paragraph = element(xml, 'pPr'), indent = element(xml, 'ind')
-      indent.setAttributeNS(NS.word, 'w:left', String(720 * (level + 1))); indent.setAttributeNS(NS.word, 'w:hanging', '360'); paragraph.appendChild(indent); definition.appendChild(paragraph)
-      abstract.appendChild(definition)
-    }
+    appendListLevels(abstract, kind, 0)
     root.insertBefore(abstract, nums[0] ?? null)
   }
   const abstractId = abstract.getAttributeNS(NS.word, 'abstractNumId')!
@@ -127,7 +160,17 @@ function ensureList(pkg: OfficePackage, kind: 'bullet' | 'decimal') {
   return num.getAttributeNS(NS.word, 'numId')!
 }
 
-export function readDocxParagraphFormatting(pkg: OfficePackage, paragraph: Element, runs = descendants(paragraph, NS.word, 'r').map(readDocxRunStyle)): DocxParagraphStyle {
+export function readDocxNumbering(pkg: OfficePackage) {
+  let resolve: ReturnType<typeof docxNumbering> | undefined
+  return (numId: string, level: string) => {
+    if (!resolve) {
+      const part = numberingPart(pkg)
+      resolve = docxNumbering(part && pkg.parts[part] ? pkg.xml(part) : undefined)
+    }
+    return resolve(numId, level)
+  }
+}
+export function readDocxParagraphFormatting(paragraph: Element, runs: DocxTextStyle[], resolveList: ReturnType<typeof readDocxNumbering>) {
   const properties = children(paragraph, NS.word, 'pPr')[0], style: DocxParagraphStyle = {}
   for (const [key, propertyName, attributeName] of [['indentLeft', 'ind', 'left'], ['indentRight', 'ind', 'right'], ['spaceBefore', 'spacing', 'before'], ['spaceAfter', 'spacing', 'after']] as const) {
     const setting = attr(properties, propertyName, attributeName)
@@ -140,19 +183,16 @@ export function readDocxParagraphFormatting(pkg: OfficePackage, paragraph: Eleme
   if (line !== undefined && (!rule || rule === 'auto')) style.lineSpacing = Number(line) / 240
   for (const key of ['keepNext', 'pageBreakBefore'] as const) { const setting = value(properties, key); if (setting !== undefined) style[key] = enabled(setting) }
   const numPr = properties && children(properties, NS.word, 'numPr')[0], numId = value(numPr, 'numId'), level = value(numPr, 'ilvl') ?? '0'
+  const list = numId && numId !== '0' ? resolveList(numId, level) : undefined
   if (numId === '0') style.list = 'none'
-  else if (numId) {
-    const part = numberingPart(pkg)
-    if (part && pkg.parts[part]) {
-      const xml = pkg.xml(part), num = descendants(xml, NS.word, 'num').find(item => item.getAttributeNS(NS.word, 'numId') === numId)
-      const abstract = descendants(xml, NS.word, 'abstractNum').find(item => item.getAttributeNS(NS.word, 'abstractNumId') === value(num, 'abstractNumId'))
-      const definition = abstract && children(abstract, NS.word, 'lvl').find(item => item.getAttributeNS(NS.word, 'ilvl') === level)
-      const kind = value(definition, 'numFmt')
-      if (kind === 'bullet' || kind === 'decimal') { style.list = kind; style.listLevel = Number(level) }
-    }
+  else if (list?.format === 'bullet' || list?.format === 'decimal') {
+    style.list = list.format
+    style.listLevel = Number(level)
   }
   for (const key of docxTextStyleKeys) if (runs.length && runs[0][key] !== undefined && runs.every(run => run[key] === runs[0][key])) Object.assign(style, { [key]: runs[0][key] })
-  return style
+  return { style, ...(list && style.listLevel !== undefined
+    ? { numbering: { numId: list.numId, level: style.listLevel, start: list.start,
+      ...(list.restartAfter !== undefined ? { restartAfter: list.restartAfter } : {}) } } : {}) }
 }
 
 export function applyDocxParagraphFormatting(pkg: OfficePackage, paragraph: Element, style: DocxParagraphStyle) {
@@ -180,7 +220,9 @@ export function applyDocxParagraphFormatting(pkg: OfficePackage, paragraph: Elem
     set(numPr, 'ilvl', String(style.listLevel ?? 0)); set(numPr, 'numId', style.list === 'none' ? '0' : ensureList(pkg, style.list))
   } else if (style.listLevel !== undefined) {
     const numPr = children(properties, NS.word, 'numPr')[0]
-    if (!numPr || !value(numPr, 'numId') || value(numPr, 'numId') === '0') throw docxEditError('请先为段落应用项目符号或编号。')
+    const numId = value(numPr, 'numId')
+    if (!numPr || !numId || numId === '0') throw docxEditError('请先为段落应用项目符号或编号。')
+    if (style.listLevel > 0) extendSingleLevelList(pkg, numId)
     set(numPr, 'ilvl', String(style.listLevel))
   }
   if (docxTextStyleKeys.some(key => style[key] !== undefined)) {

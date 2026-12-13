@@ -91,6 +91,7 @@ export interface AudioElementRegistration {
 /** Internal playback adapter; an opaque content realm supplies JSON commands and status. */
 export interface ManagedMediaPlayback extends EventTarget {
   readonly paused: boolean
+  readonly ended?: boolean
   currentTime: number
   loop: boolean
   volume: number
@@ -147,6 +148,7 @@ interface ManagedVoice {
   fadeGain: number
   fadeTimer: ReturnType<typeof setTimeout> | null
   playing: boolean
+  resumable: boolean
   stopping: boolean
   requestId: number
   disposeListeners(): void
@@ -431,6 +433,7 @@ export class AudioManager implements CourseAudioApi {
       fadeGain: options.fadeInMs && options.fadeInMs > 0 ? 0 : 1,
       fadeTimer: null,
       playing: false,
+      resumable: false,
       stopping: false,
       requestId: 0,
       disposeListeners() {},
@@ -445,6 +448,10 @@ export class AudioManager implements CourseAudioApi {
     if (this.destroyed || this.captureMode) return false
     const matched = this.matchingVoices(target)
     for (const voice of matched) {
+      // The pause event may arrive after a subsequent resume command.
+      if (voice.playing || !voice.element.paused || voice.pendingUnlock || this.backgroundPausedVoices.has(voice)) {
+        voice.resumable = !voice.element.ended
+      }
       if (voice.definition.channel === 'music') {
         // An explicit author/user pause supersedes a temporary video pause and
         // must not be undone when that video later releases its interruption.
@@ -458,7 +465,8 @@ export class AudioManager implements CourseAudioApi {
   resume(target: AudioTarget, fadeInMs = 0): boolean {
     if (this.destroyed || this.captureMode) return false
     const matched = this.matchingVoices(target)
-    matched.forEach((voice) => this.attemptPlay(voice, fadeInMs))
+    // Component controls stay registered even before their first play and after stop.
+    for (const voice of matched) if (voice.resumable && !voice.element.ended) this.attemptPlay(voice, fadeInMs)
     return matched.length > 0
   }
 
@@ -563,7 +571,7 @@ export class AudioManager implements CourseAudioApi {
         defaultVolume: clampUnit(options.volume, 1), defaultLoop: element.loop },
       element, lifetime: options.channel === 'music' || surfaceId === null ? 'course' : 'scene', sceneId: surfaceId ?? this.currentSceneId,
       volume: clampUnit(options.volume, 1), pendingUnlock: false, pendingFadeInMs: 0, fadeGain: 1,
-      fadeTimer: null, playing: !element.paused, stopping: false, requestId: 0, disposeListeners() {},
+      fadeTimer: null, playing: !element.paused, resumable: false, stopping: false, requestId: 0, disposeListeners() {},
     }
     voice.disposeListeners = this.bindVoiceEvents(voice)
     this.voices.push(voice); this.applyVoiceVolume(voice); this.updateMusicDuckGain()
@@ -701,6 +709,7 @@ export class AudioManager implements CourseAudioApi {
 
   private attemptPlay(voice: ManagedVoice, requestedFadeInMs = 0): boolean {
     if (voice.stopping || !this.voices.includes(voice) || this.playbackPaused || this.isPlaybackActive?.() === false) return false
+    voice.resumable = false
     const requestId = ++voice.requestId
     const duration = fadeDuration(requestedFadeInMs)
     this.cancelVoiceFade(voice)
@@ -754,6 +763,7 @@ export class AudioManager implements CourseAudioApi {
         this.backgroundPausedVoices.add(voice); voice.element.pause(); return
       }
       voice.playing = true
+      voice.resumable = false
       voice.pendingUnlock = false
       this.consumePendingFadeIn(voice)
       this.updateMusicDuckGain()
@@ -762,12 +772,14 @@ export class AudioManager implements CourseAudioApi {
     const onPause = () => {
       if (voice.stopping || !voice.playing) return
       voice.playing = false
+      voice.resumable = !voice.element.ended
       this.updateMusicDuckGain()
       this.events.emit<AudioPlaybackEvent>('audio:pause', this.playbackEvent(voice))
     }
     const onEnded = () => {
       if (voice.stopping) return
       voice.playing = false
+      voice.resumable = false
       if (!voice.external) this.removeVoice(voice)
       this.updateMusicDuckGain()
       this.events.emit<AudioPlaybackEvent>('audio:ended', this.playbackEvent(voice))
@@ -821,6 +833,7 @@ export class AudioManager implements CourseAudioApi {
   private finishStopVoice(voice: ManagedVoice): void {
     if (voice.stopping || !this.voices.includes(voice)) return
     voice.stopping = true
+    voice.resumable = false
     voice.pendingUnlock = false
     try {
       voice.element.pause()

@@ -1,0 +1,149 @@
+[
+  {
+    "file": "noto-sans-sc-500.ttf",
+    "derivedFrom": "tools/font-temp/noto-sans-sc-500-full.ttf",
+    "family": "Noto Sans SC",
+    "weight": 500,
+    "purpose": "Body copy, labels, explanations, and standard interface text",
+    "format": "TrueType",
+    "variable": false,
+    "bytes": 234316,
+    "sha256": "d966580e3627fad1b58153dc3a071faecbc77d6c56a66742a489a4485e139fce",
+    "requestedUniqueCharacters": 698,
+    "requestedHanCharacters": 580,
+    "supportedRequestedCharacters": 694,
+    "unicodeCmapEntries": 694,
+    "glyphCount": 1060,
+    "missingVisibleCharacters": [
+      {
+        "character": "₀",
+        "codepoint": "U+2080"
+      },
+      {
+        "character": "↺",
+        "codepoint": "U+21BA"
+      },
+      {
+        "character": "⛶",
+        "codepoint": "U+26F6"
+      }
+    ],
+    "missingWhitespace": [
+      "U+000A"
+    ],
+    "missingHanCharacters": [],
+    "license": "SIL Open Font License 1.1",
+    "licenseFile": "Noto-OFL.txt",
+    "nameTableLicensePreserved": {
+      "0": true,
+      "13": true,
+      "14": true
+    },
+    "copyright": "© 2014-2021 Adobe (http://www.adobe.com/), with Reserved Font Name 'Source'.",
+    "checks": {
+      "sourceAvailableRequestedCharactersRetained": true,
+      "noMissingHanCharacters": true,
+      "copyrightAndLicensePreserved": true,
+      "correctWeight": true,
+      "staticFont": true
+    }
+  },
+  {
+    "file": "noto-sans-sc-700.ttf",
+    "derivedFrom": "tools/font-temp/noto-sans-sc-700-full.ttf",
+    "family": "Noto Sans SC",
+    "weight": 700,
+    "purpose": "Emphasis, key figures, and bold interface labels",
+    "format": "TrueType",
+    "variable": false,
+    "bytes": 235012,
+    "sha256": "c7108de16e55805ebd7cbd130335df7e71e860a1e61856df8ef51a294bd74c25",
+    "requestedUniqueCharacters": 698,
+    "requestedHanCharacters": 580,
+    "supportedRequestedCharacters": 694,
+    "unicodeCmapEntries": 694,
+    "glyphCount": 1060,
+    "missingVisibleCharacters": [
+      {
+        "character": "₀",
+        "codepoint": "U+2080"
+      },
+      {
+        "character": "↺",
+        "codepoint": "U+21BA"
+      },
+      {
+        "character": "⛶",
+        "codepoint": "U+26F6"
+      }
+    ],
+    "missingWhitespace": [
+      "U+000A"
+    ],
+    "missingHanCharacters": [],
+    "license": "SIL Open Font License 1.1",
+    "licenseFile": "Noto-OFL.txt",
+    "nameTableLicensePreserved": {
+      "0": true,
+      "13": true,
+      "14": true
+    },
+    "copyright": "© 2014-2021 Adobe (http://www.adobe.com/), with Reserved Font Name 'Source'.",
+    "checks": {
+      "sourceAvailableRequestedCharactersRetained": true,
+      "noMissingHanCharacters": true,
+      "copyrightAndLicensePreserved": true,
+      "correctWeight": true,
+      "staticFont": true
+    }
+  },
+  {
+    "file": "noto-serif-sc-500.ttf",
+    "derivedFrom": "tools/font-temp/noto-serif-sc-500-full.ttf",
+    "family": "Noto Serif SC",
+    "weight": 500,
+    "purpose": "Serif display headings and selected editorial text",
+    "format": "TrueType",
+    "variable": false,
+    "bytes": 320068,
+    "sha256": "21ed63f640391f02ba827a58b440a3730e6309b6deece638a48a2f20befc8b84",
+    "requestedUniqueCharacters": 698,
+    "requestedHanCharacters": 580,
+    "supportedRequestedCharacters": 694,
+    "unicodeCmapEntries": 694,
+    "glyphCount": 1060,
+    "missingVisibleCharacters": [
+      {
+        "character": "₀",
+        "codepoint": "U+2080"
+      },
+      {
+        "character": "↺",
+        "codepoint": "U+21BA"
+      },
+      {
+        "character": "⛶",
+        "codepoint": "U+26F6"
+      }
+    ],
+    "missingWhitespace": [
+      "U+000A"
+    ],
+    "missingHanCharacters": [],
+    "license": "SIL Open Font License 1.1",
+    "licenseFile": "Noto-OFL.txt",
+    "nameTableLicensePreserved": {
+      "0": true,
+      "13": true,
+      "14": true
+    },
+    "copyright": "© 2017-2023 Adobe (http://www.adobe.com/).",
+    "checks": {
+      "sourceAvailableRequestedCharactersRetained": true,
+      "noMissingHanCharacters": true,
+      "copyrightAndLicensePreserved": true,
+      "correctWeight": true,
+      "staticFont": true
+    }
+  }
+]

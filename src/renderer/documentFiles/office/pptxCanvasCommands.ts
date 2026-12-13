@@ -1,6 +1,7 @@
 import { copyElements, isElementDescendantOf, outermostSelectedElementIds, queryRunProps, queryTableGrid, slideOfElement, writableLayerSiblingIds } from '@web-ppt/edit-core'
 import type { AlignEdge, Command, Editor, ElementClipboardPayload, ElementId, ElementLayerTarget, ParagraphPropertyInput, RunPropertiesState, RunPropertyOverrides, Selection, SetCellPropsCommand, SlideId, TableCellRef, TextRange } from '@web-ppt/edit-core'
 import type { TableRow } from '@web-ppt/core'
+import type { PptxTableCell } from '../../../shared/workbench/fileContext'
 
 /** These helpers only compose SDK commands; the existing File owner still commits bytes/history. */
 export function pptxSelectionIds(editor: Editor, slideId: SlideId, selection: Selection = editor.selection): ElementId[] {
@@ -49,23 +50,40 @@ export function formatPptxObjectText(editor: Editor, slideId: SlideId, format: P
   return true
 }
 
-export function pptxFocus(editor: Editor, slideId: SlideId) {
+export function pptxFocus(editor: Editor, slideId: SlideId, table?: ReturnType<typeof queryPptxTableSelection>) {
   const part = editor.doc.slides[slideId]?.origin?.part
-  return {
-    page: editor.doc.slideOrder.indexOf(slideId), part,
-    shapeIds: pptxSelectionIds(editor, slideId).flatMap(id => {
-      const origin = editor.doc.elements[id]?.meta.origin
-      // Inherited layout/master objects are not writable slide-shape references.
-      return origin && part && origin.part === part && !editor.doc.elements[id]?.meta.inherited ? [String(origin.spid)] : []
-    }),
-  }
+  const shapeIds = pptxSelectionIds(editor, slideId).flatMap(id => {
+    const origin = editor.doc.elements[id]?.meta.origin
+    // Inherited layout/master objects are not writable slide-shape references.
+    return origin && part && origin.part === part && !editor.doc.elements[id]?.meta.inherited ? [String(origin.spid)] : []
+  })
+  const selection = editor.selection
+  const tableCells = shapeIds.length === 1 && (selection.kind === 'table' || selection.kind === 'text' && selection.cell)
+    ? (table === undefined ? queryPptxTableSelection(editor, slideId) : table)?.tableCells : undefined
+  return { page: editor.doc.slideOrder.indexOf(slideId), part, shapeIds, ...(tableCells ? { tableCells } : {}) }
 }
 
-export function restorePptxSelection(editor: Editor, slideId: SlideId, shapeIds: readonly string[]): void {
+function selectPptxElements(editor: Editor, ids: ElementId[]): void {
+  if (!ids.length) { editor.select({ kind: 'none' }); return }
+  // The SDK also uses the entered group as the destination for duplicate and paste.
+  const parent = editor.doc.elements[ids[0]].parent
+  const enteredGroup = editor.doc.elements[parent]?.src.kind === 'group' && ids.every(id => editor.doc.elements[id].parent === parent)
+    ? parent : null
+  editor.select({ kind: 'elements', ids, enteredGroup })
+}
+
+export function restorePptxSelection(editor: Editor, slideId: SlideId, shapeIds: readonly string[], tableCells?: readonly PptxTableCell[]): void {
   const part = editor.doc.slides[slideId]?.origin?.part, wanted = new Set(shapeIds)
   const ids = Object.values(editor.doc.elements).filter(record => record.meta.origin?.part === part
     && wanted.has(String(record.meta.origin?.spid)) && slideOfElement(editor.doc, record.id) === slideId).map(record => record.id)
-  editor.select(ids.length ? { kind: 'elements', ids, enteredGroup: null } : { kind: 'none' })
+  if (ids.length === 1 && tableCells?.length && editor.doc.elements[ids[0]].src.kind === 'table') {
+    const grid = queryTableGrid(editor.doc, ids[0])
+    if (tableCells.every(({ row, column }) => grid.rows[row] && grid.columns[column])) {
+      editor.select({ kind: 'table', id: ids[0], cells: tableCells.map(({ row, column }) => ({ r: row, c: column })) })
+      return
+    }
+  }
+  selectPptxElements(editor, ids)
 }
 
 export function selectPptxContextTarget(editor: Editor, slideId: SlideId, targetId: ElementId | null): void {
@@ -79,7 +97,7 @@ export function selectPptxContextTarget(editor: Editor, slideId: SlideId, target
     if (!parent || !editor.doc.elements[parent]) break
     id = parent
   }
-  editor.select(writable(editor, id) ? { kind: 'elements', ids: [id], enteredGroup } : { kind: 'none' })
+  selectPptxElements(editor, writable(editor, id) ? [id] : [])
 }
 
 export function selectAllPptxObjects(editor: Editor, slideId: SlideId): void {
@@ -215,11 +233,13 @@ export function queryPptxTableSelection(editor: Editor, slideId: SlideId) {
     for (let column = c; column <= (merge?.toColumn ?? c); column++) columns.add(column)
     cells.set(r + ':' + c, { ref: { row: grid.rows[r].id, column: grid.columns[c].id }, r, c })
   }
-  const values = [...cells.values()].map(({ r, c }) => element.rows[r]?.cells[c])
+  const anchors = [...cells.values()]
+  const values = anchors.map(({ r, c }) => element.rows[r]?.cells[c])
   const common = <T,>(items: T[]): T | null => items.length && items.every(value => value === items[0]) ? items[0] : null
   const heightScale = element.rows.reduce((total, row) => total + row.height, 0) / grid.rows.reduce((total, row) => total + row.height, 0)
   const widthScale = element.colWidths.reduce((total, width) => total + width, 0) / grid.columns.reduce((total, column) => total + column.width, 0)
-  return { id, cells: [...cells.values()].map(cell => cell.ref), wholeTable: !selected.length,
+  return { id, cells: anchors.map(cell => cell.ref), wholeTable: !selected.length,
+    tableCells: selected.length ? anchors.map(({ r, c }) => ({ row: r, column: c })) : undefined,
     heightScale, widthScale,
     rows: [...rows].sort((a, b) => a - b).map(row => ({ ...grid.rows[row], height: element.rows[row].height })),
     columns: [...columns].sort((a, b) => a - b).map(column => ({ ...grid.columns[column], width: element.colWidths[column] })),

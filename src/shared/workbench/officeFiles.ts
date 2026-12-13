@@ -1,9 +1,10 @@
 import { z } from 'zod'
 import { docxParagraphStyleSchema, docxTextStyleSchema } from './docxFormatting'
-import { docxAdvancedEditSchema } from './docxAdvancedEditing'
+import { docxAdvancedEditSchema, docxImageSourceEditSchema, officeImageSource } from './docxAdvancedEditing'
 import type { DocxTableCellProperties, DocxTableColumnSizing, DocxSectionSettings, DocxInlineImage } from './docxAdvancedEditing'
-import type { DocxParagraphStyle, DocxTextStyle } from './docxFormatting'
+import type { DocxListNumbering, DocxParagraphStyle, DocxTextStyle } from './docxFormatting'
 import { xlsxRuleEditSchema } from './xlsxRules'
+import { xlsxProductivityEditSchema } from './xlsxProductivity'
 import { xlsxRangeTransferEditSchema } from './xlsxRangeTransfer'
 import type { XlsxValidationInspection, XlsxConditionalInspection, XlsxCellValidationFeedback } from './xlsxRules'
 import type { XlsxChartInspection } from './xlsxCharts'
@@ -47,6 +48,7 @@ const docxEdit = z.object({
 })
 const scalar = z.union([z.string(), z.number().finite(), z.boolean(), z.null()])
 const cellValue = z.union([scalar, z.object({ formula: z.string().min(1) })])
+  .describe('公式用对象 {formula:"A1*B1"}。字符串始终按文本写入，包括以 = 开头的字符串。')
 const xlsxCreate = z.object({
   format: z.literal('xlsx'), operation: z.literal('create'),
   sheets: z.array(z.object({ name: z.string().min(1), rows: z.array(z.array(cellValue)), columnWidths: z.array(z.number().positive()).optional(), header: z.boolean().optional() })).min(1),
@@ -55,6 +57,7 @@ const xlsxEdit = z.object({
   format: z.literal('xlsx'), operation: z.literal('edit'),
   edits: z.array(z.union([
     xlsxRuleEditSchema,
+    xlsxProductivityEditSchema,
     xlsxRangeTransferEditSchema,
     z.strictObject({
       type: z.literal('chartAdd'), sheet: z.string().min(1),
@@ -68,7 +71,8 @@ const xlsxEdit = z.object({
     z.object({ type: z.literal('sheetDelete'), sheet: z.string() }),
     z.object({ type: z.literal('sheetMove'), sheet: z.string(), index: z.number().int().nonnegative() }),
     z.object({ type: z.literal('columnWidth'), sheet: z.string(), column: z.number().int().min(1).max(16384), width: z.number().finite().min(0).max(255) }),
-    z.object({ type: z.literal('rowHeight'), sheet: z.string(), row: z.number().int().min(1).max(1048576), height: z.number().finite().min(0).max(409) }),
+    z.object({ type: z.literal('rowHeight'), sheet: z.string(), row: z.number().int().min(1).max(1048576),
+      height: z.union([z.number().finite().min(0).max(409), z.literal('auto')]).describe('行高（磅）。auto 恢复自动行高，合并单元格可显式设置足够的行高。') }),
     z.object({ type: z.literal('rowHidden'), sheet: z.string(), row: z.number().int().min(1).max(1048576), hidden: z.boolean() }),
     z.object({ type: z.enum(['insertRows', 'deleteRows']), sheet: z.string(), index: z.number().int().min(1).max(1048576), count: z.number().int().min(1).max(20000) }),
     z.object({ type: z.enum(['insertColumns', 'deleteColumns']), sheet: z.string(), index: z.number().int().min(1).max(16384), count: z.number().int().min(1).max(16384) }),
@@ -80,6 +84,7 @@ const xlsxEdit = z.object({
         fontColor: z.string().regex(/^(?:[A-Fa-f0-9]{6}|[A-Fa-f0-9]{8})$/).optional(),
         fillColor: z.string().regex(/^(?:[A-Fa-f0-9]{6}|[A-Fa-f0-9]{8})$/).optional(),
         horizontal: z.enum(['left', 'center', 'right']).optional(), numberFormat: z.string().min(1).max(255).optional(),
+        wrapText: z.boolean().optional().describe('长标题和说明可设为 true，按列宽自动换行。已有固定行高时可同时用 rowHeight 将 height 设为 auto。'),
         border: z.object({ preset: z.enum(['all', 'outside', 'none']), color: z.string().regex(/^(?:[A-Fa-f0-9]{6}|[A-Fa-f0-9]{8})$/).optional(), line: z.enum(['thin', 'medium', 'thick', 'dashed', 'dotted']).optional() }).optional(),
       }).refine(style => Object.values(style).some(value => value !== undefined), '请选择单元格格式'),
     }),
@@ -101,57 +106,64 @@ const pptxObjectTarget = z.object({
     shape: z.string().optional().describe('兼容按唯一名称定位；重名时请使用 inspect 返回的 shapeId'),
     shapeId: z.string().min(1).optional().describe('inspect 返回的原件形状标识；提供时优先于名称定位'),
     /** Use the part and version returned by inspection to reject stale slide targets. */
-    part: z.string().min(1).optional().describe('原样沿用 inspect 返回的幻灯片 part，防止幻灯片顺序变化后误改'),
-    partVersion: z.string().regex(/^[a-f0-9]{64}$/).optional().describe('原样沿用 inspect 返回的 partVersion，不能自行生成或复用旧值'),
+    part: z.string().min(1).optional().describe('可省略，宿主沿用已观察的幻灯片部件'),
+    partVersion: z.string().regex(/^[a-f0-9]{64}$/).optional().describe('可省略，宿主沿用已观察的部件版本'),
 })
-const pptxModernTarget = pptxObjectTarget.required({ shapeId: true, part: true, partVersion: true })
 const pptxTextStyle = z.object({
   bold: z.boolean().optional(), italic: z.boolean().optional(), underline: z.boolean().optional(),
   fontSize: z.number().finite().positive().optional().describe('字号，单位为磅'),
   fontFamily: z.string().trim().min(1).optional(), color: z.string().regex(/^[a-fA-F0-9]{6}$/).optional(),
 }).refine(style => Object.values(style).some(value => value !== undefined), '请提供至少一个文字样式属性')
-const pptxObjectEdit = z.union([
-  // The original text request remains wire compatible. All new operations use the same owner.
-  pptxObjectTarget.extend({ type: z.literal('text').optional(), text: z.string(), paragraph: z.number().int().nonnegative().optional() }),
-  pptxModernTarget.extend({ type: z.literal('runText'), paragraph: z.number().int().nonnegative(), run: z.number().int().nonnegative(), text: z.string() }),
-  pptxModernTarget.extend({
-    type: z.literal('transform'),
-    x: z.number().finite().optional().describe('对象父坐标中的横向位置，单位磅；沿用inspect的frame单位'), y: z.number().finite().optional().describe('对象父坐标中的纵向位置，单位磅'),
-    width: z.number().finite().positive().optional().describe('宽度，单位磅'), height: z.number().finite().positive().optional().describe('高度，单位磅'),
-    rotation: z.number().finite().optional().describe('旋转角，单位度'),
-  }).refine(edit => ['x', 'y', 'width', 'height', 'rotation'].some(key => edit[key as keyof typeof edit] !== undefined), '请提供至少一个几何属性'),
-  pptxModernTarget.extend({ type: z.literal('textStyle'), paragraph: z.number().int().nonnegative().optional(), run: z.number().int().nonnegative().optional(), style: pptxTextStyle }),
-  pptxModernTarget.extend({
-    type: z.literal('shapeStyle'), fill: z.string().regex(/^[a-fA-F0-9]{6}$/).nullable().optional(),
-    stroke: z.string().regex(/^[a-fA-F0-9]{6}$/).nullable().optional(), strokeWidth: z.number().finite().nonnegative().optional(),
-  }).refine(edit => edit.fill !== undefined || edit.stroke !== undefined || edit.strokeWidth !== undefined, '请提供至少一个形状样式属性'),
-  pptxModernTarget.extend({ type: z.literal('layer'), position: z.enum(['front', 'back', 'forward', 'backward']) }),
-  pptxModernTarget.extend({
-    type: z.literal('replaceImage'),
-    image: z.object({ contentType: z.enum(['image/png', 'image/jpeg', 'image/gif']), base64: z.string().min(1) }),
-  }),
-  pptxModernTarget.extend({
-    type: z.literal('imageCrop'),
-    left: z.number().finite(), top: z.number().finite(), right: z.number().finite(), bottom: z.number().finite(),
-  }).refine(edit => edit.left + edit.right < 100 && edit.top + edit.bottom < 100, '裁切后须保留可见图片区域'),
-  pptxModernTarget.extend({ type: z.literal('tableCell'), row: z.number().int().nonnegative(), column: z.number().int().nonnegative(), text: z.string() }),
-]).refine(edit => edit.shapeId !== undefined || edit.shape !== undefined, 'PPT 对象目标需要 shapeId 或 shape')
+// The agent may leave package details to the host. The writer still requires
+// the original part/version pairs, and both paths use identical edit fields.
+function pptxEditSchemas<P extends z.ZodString | z.ZodOptional<z.ZodString>, V extends z.ZodString | z.ZodOptional<z.ZodString>>(part: P, partVersion: V) {
+  const pptxModernTarget = pptxObjectTarget.required({ shapeId: true }).extend({ part, partVersion })
+  const pptxObjectEdit = z.union([
+    // The original text request remains wire compatible. All new operations use the same owner.
+    pptxObjectTarget.extend({ type: z.literal('text').optional(), text: z.string(), paragraph: z.number().int().nonnegative().optional() }),
+    pptxModernTarget.extend({ type: z.literal('runText'), paragraph: z.number().int().nonnegative(), run: z.number().int().nonnegative(), text: z.string() }),
+    pptxModernTarget.extend({
+      type: z.literal('transform'),
+      x: z.number().finite().optional().describe('对象父坐标中的横向位置，单位磅；沿用inspect的frame单位'), y: z.number().finite().optional().describe('对象父坐标中的纵向位置，单位磅'),
+      width: z.number().finite().positive().optional().describe('宽度，单位磅'), height: z.number().finite().positive().optional().describe('高度，单位磅'),
+      rotation: z.number().finite().optional().describe('旋转角，单位度'),
+    }).refine(edit => ['x', 'y', 'width', 'height', 'rotation'].some(key => edit[key as keyof typeof edit] !== undefined), '请提供至少一个几何属性'),
+    pptxModernTarget.extend({ type: z.literal('textStyle'), paragraph: z.number().int().nonnegative().optional(), run: z.number().int().nonnegative().optional(), style: pptxTextStyle }),
+    pptxModernTarget.extend({
+      type: z.literal('shapeStyle'), fill: z.string().regex(/^[a-fA-F0-9]{6}$/).nullable().optional(),
+      stroke: z.string().regex(/^[a-fA-F0-9]{6}$/).nullable().optional(), strokeWidth: z.number().finite().nonnegative().optional(),
+    }).refine(edit => edit.fill !== undefined || edit.stroke !== undefined || edit.strokeWidth !== undefined, '请提供至少一个形状样式属性'),
+    pptxModernTarget.extend({ type: z.literal('layer'), position: z.enum(['front', 'back', 'forward', 'backward']) }),
+    pptxModernTarget.extend({
+      type: z.literal('replaceImage'),
+      image: z.object({ contentType: z.enum(['image/png', 'image/jpeg', 'image/gif']), base64: z.string().min(1) }),
+    }),
+    pptxModernTarget.extend({
+      type: z.literal('imageCrop'),
+      left: z.number().finite(), top: z.number().finite(), right: z.number().finite(), bottom: z.number().finite(),
+    }).refine(edit => edit.left + edit.right < 100 && edit.top + edit.bottom < 100, '裁切后须保留可见图片区域'),
+    pptxModernTarget.extend({ type: z.literal('tableCell'), row: z.number().int().nonnegative(), column: z.number().int().nonnegative(), text: z.string() }),
+  ]).refine(edit => edit.shapeId !== undefined || edit.shape !== undefined, 'PPT 对象目标需要 shapeId 或 shape')
+  const pptxAdvancedEdit = z.union([
+    pptxModernTarget.extend({
+      type: z.literal('chartValue'), chartPart: part, chartVersion: partVersion,
+      series: z.number().int().nonnegative().describe('inspect 返回的系列 index'),
+      point: z.number().int().nonnegative().describe('inspect 返回的数值点 index'), value: z.number().finite(),
+    }),
+    pptxObjectTarget.omit({ shape: true, shapeId: true }).extend({ part, partVersion,
+      type: z.literal('animationTiming'), timingId: z.string().min(1),
+      durationMs: z.number().int().nonnegative().max(86400000).describe('已有动画行为的持续毫秒数；不改变触发和对象关系'),
+    }),
+  ])
+  return { pptxObjectEdit, pptxAdvancedEdit }
+}
+const { part, partVersion } = pptxObjectTarget.shape
+const { pptxObjectEdit, pptxAdvancedEdit } = pptxEditSchemas(part.unwrap(), partVersion.unwrap())
+const agentPptx = pptxEditSchemas(part, partVersion)
 export type PptxObjectEdit = z.infer<typeof pptxObjectEdit>
 export type PptxTextStyle = z.infer<typeof pptxTextStyle>
 export interface OfficeHistoryEntry { id: string; actor: 'human' | 'ai'; label: string; at: string }
 export interface OfficeHistorySnapshot { undoDepth: number; redoDepth: number; entries: OfficeHistoryEntry[]; notice?: string }
-
-const pptxAdvancedEdit = z.union([
-  pptxModernTarget.extend({
-    type: z.literal('chartValue'), chartPart: z.string().min(1), chartVersion: z.string().regex(/^[a-f0-9]{64}$/),
-    series: z.number().int().nonnegative().describe('inspect 返回的系列 index'),
-    point: z.number().int().nonnegative().describe('inspect 返回的数值点 index'), value: z.number().finite(),
-  }),
-  pptxObjectTarget.omit({ shape: true, shapeId: true }).required({ part: true, partVersion: true }).extend({
-    type: z.literal('animationTiming'), timingId: z.string().min(1),
-    durationMs: z.number().int().nonnegative().max(86400000).describe('已有动画行为的持续毫秒数；不改变触发和对象关系'),
-  }),
-])
 export type PptxAdvancedEdit = z.infer<typeof pptxAdvancedEdit>
 const pptxEdit = z.object({
   format: z.literal('pptx'), operation: z.literal('edit'), edits: z.array(z.union([pptxObjectEdit, pptxAdvancedEdit])).min(1),
@@ -160,6 +172,15 @@ const pptxEdit = z.object({
 /** Semantic tool content does not repeat the mechanical create/edit operation. */
 export const officeCreateContentSchema = z.discriminatedUnion('format', [docxCreate.omit({ operation: true }), xlsxCreate.omit({ operation: true }), pptxCreate.omit({ operation: true })])
 export const officeEditContentSchema = z.discriminatedUnion('format', [docxEdit.omit({ operation: true }), xlsxEdit.omit({ operation: true }), pptxEdit.omit({ operation: true })])
+export const officeAgentEditContentSchema = z.discriminatedUnion('format', [
+  docxEdit.omit({ operation: true }).extend({ edits: z.array(z.union([docxImageSourceEditSchema, docxEdit.shape.edits.element])).min(1) }),
+  xlsxEdit.omit({ operation: true }),
+  pptxEdit.omit({ operation: true }).extend({ edits: z.array(z.union([
+    pptxObjectTarget.required({ shapeId: true }).extend({ type: z.literal('replaceImage'), source: officeImageSource }).strict(),
+    agentPptx.pptxObjectEdit, agentPptx.pptxAdvancedEdit,
+  ])).min(1) }),
+])
+export type OfficeAgentEditContent = z.infer<typeof officeAgentEditContentSchema>
 export type OfficeCreateContent = z.infer<typeof officeCreateContentSchema>
 export type OfficeEditContent = z.infer<typeof officeEditContentSchema>
 
@@ -175,6 +196,7 @@ export interface OfficeCalculation {
 }
 export interface OfficeContentResult {
   format: OfficeFormat; bytes: Uint8Array; changedParts: string[]; diagnostics: OfficeDiagnostic[]; calculation?: OfficeCalculation
+  xlsxProductivity?: OfficeRequest<'xlsx', 'edit'>['edits']
 }
 /** Coordinates are points in the object's parent space; 72 points equal one inch. */
 export interface PptxObjectFrame { x: number; y: number; width: number; height: number; rotation: number }
@@ -197,8 +219,8 @@ export interface PptxObjectInspection {
   editable: Array<'text' | 'runText' | 'transform' | 'textStyle' | 'shapeStyle' | 'layer' | 'replaceImage' | 'imageCrop' | 'tableCell'>
 }
 export type OfficeContentInspection =
-  | { format: 'docx'; paragraphs: Array<{ index: number; text: string; style?: DocxParagraphStyle; runs?: Array<{ text: string; style: DocxTextStyle; hyperlink?: string }>; images?: DocxInlineImage[]; editable?: boolean; structureEditable?: boolean; paginationSafe?: boolean; notice?: string }>; tables: string[][][]; body?: DocxBodyBlock[]; sections?: DocxSectionSettings[]; outline?: Array<{ index: number; level: number }> }
-  | { format: 'xlsx'; sheets: Array<{ name: string; part?: string; sheetId?: string; mergedRanges?: string[];
+  | { format: 'docx'; paragraphs: Array<{ index: number; text: string; style?: DocxParagraphStyle; readonly numbering?: DocxListNumbering; runs?: Array<{ text: string; style: DocxTextStyle; hyperlink?: string }>; images?: DocxInlineImage[]; editable?: boolean; structureEditable?: boolean; paginationSafe?: boolean; notice?: string }>; tables: string[][][]; body?: DocxBodyBlock[]; sections?: DocxSectionSettings[]; outline?: Array<{ index: number; level: number }> }
+  | { format: 'xlsx'; diagnostics?: OfficeDiagnostic[]; sheets: Array<{ name: string; part?: string; sheetId?: string; state?: 'hidden' | 'veryHidden'; mergedRanges?: string[];
       columnWidths?: Array<{ min: number; max: number; width: number }>; rowHeights?: Array<{ row: number; height: number }>;
       hiddenRows?: number[]; hiddenColumns?: Array<{ min: number; max: number }>;
       autoFilter?: { range: string; columns: Array<{ column: number; values: string[] }> };
@@ -206,6 +228,6 @@ export type OfficeContentInspection =
       charts?: XlsxChartInspection[];
       cells: Array<{ cell: string; value: string | number | boolean | null; formula?: string; numberFormat?: string; numberFormatId?: number; display?: string; skipTextReplace?: true;
         validation?: XlsxCellValidationFeedback; conditionalStyle?: { color?: string; background?: string };
-        style?: { bold?: boolean; italic?: boolean; color?: string; background?: string; horizontal?: 'left' | 'center' | 'right';
+        style?: { bold?: boolean; italic?: boolean; color?: string; background?: string; horizontal?: 'left' | 'center' | 'right'; wrapText?: boolean;
           fontFamily?: string; fontSize?: number; underline?: boolean; border?: Partial<Record<'left' | 'right' | 'top' | 'bottom', { style: string; color?: string }>> } }> }> }
   | { format: 'pptx'; width: number; height: number; slides: Array<{ index: number; part: string; partVersion: string; shapes: PptxObjectInspection[]; animations?: PptxAnimationInspection[] }> }

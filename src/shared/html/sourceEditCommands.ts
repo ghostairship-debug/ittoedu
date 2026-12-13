@@ -8,12 +8,12 @@ export const htmlSourceAddressSchema = z.object({
 }).strict().refine(value => value.to >= value.from, '源码区间无效')
 export type HtmlSourceAddress = z.infer<typeof htmlSourceAddressSchema>
 
-const patch = z.record(z.string().min(1), z.string().nullable())
+export const htmlPropertyPatchSchema = z.record(z.string().min(1), z.string().nullable())
 export const htmlSourceEditLeafCommandSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('text'), target: htmlSourceAddressSchema, text: z.string() }).strict(),
-  z.object({ type: z.literal('attributes'), target: htmlSourceAddressSchema, patch }).strict(),
-  z.object({ type: z.literal('style'), target: htmlSourceAddressSchema, patch }).strict(),
-  z.object({ type: z.literal('stylesheet'), target: htmlSourceAddressSchema, patch }).strict(),
+  z.object({ type: z.literal('attributes'), target: htmlSourceAddressSchema, patch: htmlPropertyPatchSchema }).strict(),
+  z.object({ type: z.literal('style'), target: htmlSourceAddressSchema, patch: htmlPropertyPatchSchema }).strict(),
+  z.object({ type: z.literal('stylesheet'), target: htmlSourceAddressSchema, patch: htmlPropertyPatchSchema }).strict(),
   z.object({ type: z.literal('move'), target: htmlSourceAddressSchema, parent: htmlSourceAddressSchema,
     index: z.number().int().nonnegative() }).strict(),
   z.object({ type: z.literal('remove'), target: htmlSourceAddressSchema }).strict(),

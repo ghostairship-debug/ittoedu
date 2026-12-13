@@ -35,14 +35,21 @@ export function createSlideLightEditingPort(owner: SlideLightEditingOwner) {
       throw new Error('选择或文档已改变，请重新打开当前操作。')
     }
   }
-  const capturePage = (): SlideLightPageTarget | null => {
-    if (!kernel.readView().project || kernel.readView().pending) return null
-    const target = kernel.captureTarget()
+  const pageForSelection = (owned: boolean): SlideLightPageTarget | null => {
+    const view = kernel.readView()
+    if (!view.project || view.pending) return null
+    const target = owned && kernel.captureOwnedTarget ? kernel.captureOwnedTarget() : kernel.captureTarget()
     return componentContainers(target.editingProject).find(surface => surface.id === target.surfaceId)?.kind === 'slide' ? { ...target, kind: 'page' } : null
   }
-  const captureObject = (): SlideLightObjectTarget | null => {
-    const page = capturePage()
-    return page?.instanceId && page.instanceIds.length === 1 ? { ...page, kind: 'object', instanceId: page.instanceId, itemId: page.instanceId } : null
+  const objectOnPage = (page: SlideLightPageTarget | null): SlideLightObjectTarget | null =>
+    page?.instanceId && page.instanceIds.length === 1 ? { ...page, kind: 'object', instanceId: page.instanceId, itemId: page.instanceId } : null
+  const capturePage = () => pageForSelection(false)
+  const captureObject = () => objectOnPage(capturePage())
+  // The quick bar renders both menus on each keystroke. Read one immutable
+  // projection for both; commands still capture their actual edits and reads.
+  const readSelection = () => {
+    const page = pageForSelection(true)
+    return { page, object: objectOnPage(page) }
   }
   const viewPage = (target: SlideLightPageTarget): SlideLightPageView => {
     const surface = componentContainers(target.editingProject).find(value => value.id === target.surfaceId)
@@ -103,7 +110,7 @@ export function createSlideLightEditingPort(owner: SlideLightEditingOwner) {
       default: throw new Error('当前对象操作不可用')
     }
   }
-  return { capturePage, captureObject, viewPage, viewObject, runPage, runObject, placeAudio }
+  return { readSelection, capturePage, captureObject, viewPage, viewObject, runPage, runObject, placeAudio }
 }
 export type SlideLightEditingPort = ReturnType<typeof createSlideLightEditingPort>
 

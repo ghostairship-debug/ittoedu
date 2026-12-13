@@ -1,5 +1,6 @@
 import { Box, Check, ChevronLeft, Download, Info, Library, LocateFixed, MoreVertical, RefreshCw, Search, ShieldAlert, Trash2, Upload, X } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { FitRow } from './FitRow'
 import type { AvailableComponentCatalogPackage, AvailableHtmlComponent, ComponentCatalogSnapshot } from '../../shared/componentCatalog'
 import { componentDefinitionBuiltinKey, componentSurface, componentSurfaces, type ComponentDefinition, type CourseProjectV10 } from '../../shared/contracts/component-platform/project'
 import type { FlowDeepInsertPort } from './RightSidebar'
@@ -194,12 +195,12 @@ export function ComponentLibraryDialog({ catalog, components, project, navigatio
       <div><h2 id="component-library-title">组件与资产库</h2><p>按用途查找，跨分类勾选，再从底部添加所选内容。</p></div>
       <button type="button" className="secondary-button" disabled={!onRefresh || adding} onClick={onRefresh}><RefreshCw size={14} />刷新</button>
     </header>
-    <div className="component-library__tools">
+    <FitRow className="component-library__tools">
       <label className="component-library__search"><Search size={16} aria-hidden="true" /><input type="search" aria-label="搜索组件" placeholder="搜索名称、用途或标签" value={query} onChange={event => setQuery(event.currentTarget.value)} /></label>
       <select aria-label="筛选来源" value={source} onChange={event => setSource(event.currentTarget.value)}><option value="">全部来源</option>{sources.map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select>
       <select aria-label="筛选学科" value={subject} onChange={event => setSubject(event.currentTarget.value)}><option value="">全部学科</option>{subjects.map(value => <option key={value} value={value}>{value}</option>)}</select>
       <select aria-label="筛选学段" value={schoolStage} onChange={event => setSchoolStage(event.currentTarget.value)}><option value="">全部学段</option>{stages.map(value => <option key={value} value={value}>{value}</option>)}</select>
-    </div>
+    </FitRow>
     <div className="component-library__body">
       <nav className="component-library__subjects" aria-label="组件用途分类">
         <button type="button" aria-pressed={!category} className={!category ? 'is-active' : ''} onClick={() => setCategory('')}><span>全部组件与资产</span><small>{filterComponentLibraryCards(cards, { ...filters, category: '' }).length}</small></button>
@@ -234,10 +235,12 @@ export function ComponentLibraryDialog({ catalog, components, project, navigatio
     <footer className="component-library__footer">
       {addError && <div className="component-library__issues" role="alert">{addError}</div>}
       {selectedUnavailable && <div className="component-library__issues" role="status">{available(selectedUnavailable).reason}</div>}
-      <div className="component-library__selection-summary"><span role="status">已选择 {selected.length} 项</span>{description && <small>{description}</small>}</div>
-      {selected.length > 0 && <button type="button" className="secondary-button" disabled={adding} onClick={() => setSelectedIds(new Set())}>清空选择</button>}
-      {hasPages && <label className="component-library__placement">页面与模板位置<select aria-label="容器与模板添加位置" value={placement} disabled={adding} onChange={event => setPlacement(event.currentTarget.value as 'default' | 'local')}><option value="default">添加为独立页面</option><option value="local">放入当前容器</option></select></label>}
-      <button type="button" className="primary-button" disabled={!selected.length || !onAdd || adding || Boolean(selectedUnavailable)} onClick={() => void add()}>{adding ? '正在添加…' : `添加所选${selected.length ? `（${selected.length}）` : ''}`}</button>
+      <FitRow className="component-library__actions">
+        <div className="component-library__selection-summary"><span role="status">已选择 {selected.length} 项</span>{description && <small>{description}</small>}</div>
+        {selected.length > 0 && <button type="button" className="secondary-button" disabled={adding} onClick={() => setSelectedIds(new Set())}>清空选择</button>}
+        {hasPages && <label className="component-library__placement">页面与模板位置<select aria-label="容器与模板添加位置" value={placement} disabled={adding} onChange={event => setPlacement(event.currentTarget.value as 'default' | 'local')}><option value="default">添加为独立页面</option><option value="local">放入当前容器</option></select></label>}
+        <button type="button" className="primary-button" disabled={!selected.length || !onAdd || adding || Boolean(selectedUnavailable)} onClick={() => void add()}>{adding ? '正在添加…' : `添加所选${selected.length ? `（${selected.length}）` : ''}`}</button>
+      </FitRow>
     </footer>
     {details && <div className="modal-backdrop" data-testid="component-details-dialog"><section className="modal component-details-dialog" role="dialog" aria-modal="true" aria-labelledby="component-details-title"><div className="component-details-dialog__header"><div><span>{libraryTypeLabels[details.library?.itemType ?? 'component']}</span><h2 id="component-details-title">{details.title}</h2></div><button type="button" className="icon-button" aria-label="关闭组件详情" onClick={() => setDetails(null)}><X size={17} /></button></div><p className="component-details-dialog__description">{details.description}</p><dl className="component-details-dialog__list"><div><dt>来源</dt><dd>{details.sourceLabel}</dd></div><div><dt>身份</dt><dd>{details.id}</dd></div><div><dt>学科</dt><dd>{librarySubjectLabel(details)}</dd></div><div><dt>学段</dt><dd>{libraryStageLabel(details)}</dd></div><div><dt>版本</dt><dd>{details.library?.version ?? '随软件提供'}</dd></div><div><dt>添加位置</dt><dd>{componentLibraryPlacementLabel(details, placement === 'local')}</dd></div><div><dt>可编辑内容</dt><dd>{details.library?.editable.map(value => libraryEditableLabels[value]).join('、') || '使用现有编辑功能'}</dd></div></dl><div className="modal__actions"><button type="button" className="primary-button" onClick={() => setDetails(null)}>完成</button></div></section></div>}
   </div>

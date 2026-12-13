@@ -437,6 +437,9 @@ export function webModuleCompilationInput(data: WebData): {
   documentContexts: Record<string, Pick<WebModuleResolutionContext, 'namespace' | 'bindings'>>
   providedModulePaths: readonly string[]
 } | undefined {
+  // Without an explicit module type, character references or a nested document,
+  // plain HTML cannot contribute a module entry. Avoid parsing large classic pages.
+  if (!data.modules && !/module|srcdoc|&[a-z#]/i.test(data.html)) return undefined
   const files: Record<string, string> = Object.create(null), entries: Record<string, string> = Object.create(null)
   const providedModulePaths = new Set<string>()
   const documents: Array<{ path: string; keys: string[]; bindings: Record<string, string> }> = []

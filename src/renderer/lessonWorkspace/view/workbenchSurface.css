@@ -1,0 +1,82 @@
+/* The composer is a single DOM subtree. A bottom placement never takes a
+   track (or changes the editor's observed width/height) when opening. */
+.lesson-workspace-shell .workspace-grid {
+  grid-template-rows: minmax(0, 1fr);
+  margin: 0;
+  background: var(--panel-bg);
+  --assistant-clearance: 0px;
+}
+.workspace-grid[data-floating=true] { --assistant-clearance: 70px; }
+.workspace-grid > .workspace-grid-splitter--assistant { grid-column: -3; }
+.workspace-grid > .workspace-inspectors {
+  grid-column: 4; grid-row: 1; min-width: 0; min-height: 0; overflow: hidden;
+  position: relative; background: var(--panel-bg); border-left: 1px solid var(--border);
+}
+.workspace-grid[data-pinned=false] > .workspace-inspectors {
+  grid-column: 3 / 4; position: absolute; inset: 46px 6px calc(var(--assistant-clearance) + 6px) auto;
+  z-index: 15; width: min(255px, 100% - 12px); border: 1px solid var(--border);
+  border-radius: 10px; box-shadow: var(--shadow-md);
+}
+.workspace-grid .studio-side-host[hidden], .workspace-grid .workspace-inspectors[hidden] { display: none; }
+.workspace-grid .studio-side-host > :is(.studio-inspector, .story-inspector-host, .design-panel) {
+  flex: 1; height: 100%; width: 100%; min-height: 0; min-width: 0; border-left: 0; zoom: 1;
+}
+.workspace-studio-host { position: relative; flex: 1; min-width: 0; min-height: 0; overflow: hidden; }
+.workspace-studio-host[hidden], .workspace-region--assistant[hidden] { display: none; }
+.workspace-studio-standalone { position: fixed; inset: 0; z-index: 100; background: var(--panel-bg); }
+.workspace-region--assistant { background: var(--panel-bg); flex-direction: column; }
+.workspace-region--assistant[data-dock=home] { grid-column: 3; grid-row: 1; }
+.workspace-region--assistant[data-dock=right] { grid-column: -2; grid-row: 1; }
+.workspace-grid-splitter { background: var(--surface-muted); }
+.workspace-grid-splitter > .workbench-splitter { width: 100%; }
+.workspace-region--assistant[data-dock=bottom] {
+  grid-column: 3 / 4;
+  grid-row: 1;
+  position: absolute;
+  inset: auto 10px 8px;
+  width: min(740px, calc(100% - 20px));
+  margin: auto;
+  max-height: calc(100% - 32px);
+  z-index: 18;
+  border-radius: var(--radius-lg);
+  border: 1.5px solid var(--accent);
+  box-sizing: border-box;
+  box-shadow: 0 4px 18px #0a3e451c, 0 1px 5px #0a3e4512;
+  overflow: visible;
+}
+.workspace-region--assistant[data-dock=bottom]:focus-within { box-shadow: 0 0 0 3px var(--accent-soft), 0 4px 18px #0a3e451c; }
+.workspace-region--assistant[data-dock=bottom] .lesson-workspace-chat { background: transparent; border-radius: inherit; }
+.workspace-region--assistant[data-dock=bottom][data-expanded=true] { height: clamp(288px, 40vh, 410px); }
+/* The short flat top joins the long base through two sloping shoulders.
+   Leave the hit area taller than the visible tab, away from the text caret. */
+.workspace-region--assistant .assistant-grip {
+  position: absolute; z-index: 1; left: 50%; top: -22px; transform: translateX(-50%);
+  display: grid; place-items: start center; width: 68px; height: 30px; padding: 4px 0 0;
+  color: var(--on-accent); background: none; border: 0; border-radius: 10px;
+  touch-action: none; cursor: ns-resize; user-select: none;
+}
+.workspace-region--assistant .assistant-grip::before {
+  content: ''; position: absolute; top: 4px; left: 0; width: 68px; height: 19px;
+  background: var(--accent);
+  clip-path: path('M 0 19 Q 5 19 8 15 L 17 4 Q 20 0 25 0 H 43 Q 48 0 51 4 L 60 15 Q 63 19 68 19 Z');
+}
+.workspace-region--assistant .assistant-grip svg { position: relative; pointer-events: none; }
+.workspace-region--assistant .assistant-grip:is(:hover,:focus-visible)::before { background: var(--accent-hover); }
+.workspace-region--assistant .assistant-grip:focus-visible { outline: 2px solid var(--accent-edge); outline-offset: 1px; }
+.workspace-region--assistant[data-dock=bottom][data-expanded=false] {
+  height: 48px; padding: 0 7px; border-radius: 24px; flex-direction: row; align-items: center;
+}
+.workspace-region--assistant[data-dock=bottom][data-expanded=false] .lesson-workspace-chat {
+  height: 100%; border-radius: inherit;
+}
+.workspace-grid > .workspace-region--resources { background: var(--surface-muted); }
+.workspace-grid > .workspace-region--assistant[data-dock=right] .execution-assistant { border: 0; }
+.lesson-workspace-shell .lesson-file-tab:not([hidden]) { padding: 0; }
+.workbench-layout-bar { flex-wrap: nowrap; min-width: 0; gap: 8px; }
+.workbench-layout-bar button { white-space: nowrap; }
+@media (max-width: 920px) {
+  .workspace-region--assistant[data-dock=bottom][data-expanded=false] {
+    width: calc(100% - 16px); inset-inline: 8px; padding-inline: 5px;
+  }
+}
+

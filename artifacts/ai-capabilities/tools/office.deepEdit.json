@@ -1,5 +1,5 @@
 {
-  "description": "当常规 office.edit 无法表达需要的修改时，按对象或原生 XML 部件修改已打开的 Office 草稿。可增删、重组原生节点并更新依赖关系。先用 office.inspect 读取位置及版本。修改直接进入当前草稿和统一撤销历史。发生实际冲突时，按报错位置读取最新稿并在本任务修正。",
+  "description": "当常规 office.edit 无法表达需要的修改时，按对象或原生 XML 部件修改已打开的 Office 草稿。可增删、重组原生节点并更新依赖关系。先用 office.inspect 读取目标，PPT 对象给 slide 和 shapeId，原生部件给 part，软件沿用观察版本。修改进入当前草稿和统一撤销历史。冲突时按报错位置读取最新稿并修正。",
   "inputSchema": {
     "$defs": {
       "__schema0": {
@@ -428,7 +428,7 @@
               },
               "target": {
                 "additionalProperties": false,
-                "description": "原样沿用当前检查回执中的页索引、部件、部件版本和形状 ID",
+                "description": "沿用当前检查回执中的 slide 和 shapeId，软件绑定部件和版本。",
                 "properties": {
                   "part": {
                     "$ref": "#/$defs/__schema2"
@@ -445,8 +445,6 @@
                 },
                 "required": [
                   "slide",
-                  "part",
-                  "partVersion",
                   "shapeId"
                 ],
                 "type": "object"
@@ -583,7 +581,7 @@
               },
               "packagePart": {
                 "additionalProperties": false,
-                "description": "从原生部件读取回执沿用路径及版本。可编辑标题、样式、工作簿等无法通过对象句柄定位的 XML。",
+                "description": "使用已检查的原生部件路径 part，软件绑定该部件的版本。",
                 "properties": {
                   "part": {
                     "$ref": "#/$defs/__schema41"
@@ -593,8 +591,7 @@
                   }
                 },
                 "required": [
-                  "part",
-                  "partVersion"
+                  "part"
                 ],
                 "type": "object"
               }

@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#090e10">
+  <title>玻璃里的闪电 · 界面实验室</title>
+  <style>/* __STYLES__ */</style>
+</head>
+<body data-stage="cover">
+  <header class="mast frame">
+    <button class="brand quiet" id="home" title="返回封面"><span class="mono-mark" aria-hidden="true"></span><span>界面实验室</span></button>
+    <nav id="steps" aria-label="实验进度" hidden>
+      <button class="step quiet" data-for="seek"><span>01</span>留住光</button><span class="step-line"></span>
+      <button class="step quiet" data-for="expose" disabled><span>02</span>送达</button><span class="step-line"></span>
+      <button class="step quiet" data-for="compare" disabled><span>03</span>换掉边界</button>
+    </nav>
+    <button class="quiet sound" id="sound" aria-pressed="false"><span aria-hidden="true"></span><b>音效关</b></button>
+  </header>
+
+  <main class="frame layout">
+    <section id="cover" aria-labelledby="title">
+      <div class="cover-art" aria-hidden="true"><img src="__HERO__" alt="" fetchpriority="high"><i></i></div>
+      <div class="cover-copy">
+        <p class="eyebrow">实时光学实验</p>
+        <h1 id="title">玻璃里的<span>闪电</span></h1>
+        <p class="cover-lead">亲手把一束光送过玻璃。<br>然后，只改变它碰到的那条边界。</p>
+        <button class="primary" id="start">进入实验<span aria-hidden="true">↗</span></button>
+      </div>
+      <div class="cover-caption"><span>玻璃 / 空气</span></div>
+    </section>
+
+    <section id="lab" aria-labelledby="lab-title" hidden>
+      <header class="lab-heading">
+        <div><h2 id="lab-title" tabindex="-1">让光留在玻璃里</h2><p id="instructions">拖动亮环，找出光在什么角度停止漏出。</p></div>
+        <div class="reading" id="readings" aria-label="入射角与临界角">
+          <div><span>入射角</span><strong id="incidence">32.0°</strong></div>
+          <i></i>
+          <div><span id="critical-label">空气界面 · 临界角</span><strong id="critical">41.8°</strong></div>
+        </div>
+      </header>
+      <figure id="scene" class="scene" aria-label="可操作的玻璃试验台">
+        <canvas id="glass" aria-hidden="true"></canvas>
+        <div class="scene-legend" aria-hidden="true"><span></span><span id="medium">玻璃 / 空气</span></div>
+        <span class="ghost-key" id="ghost-key" hidden>干态留影</span>
+        <span id="impact" class="impact" aria-hidden="true" hidden></span>
+        <span id="drag-hint" class="drag-hint" aria-hidden="true">拖动亮环</span>
+      </figure>
+      <div id="console" class="console">
+        <div class="outcome">
+          <p id="result" aria-live="polite">一部分光从玻璃漏了出去。</p>
+          <p id="explain">入射角从垂直于界面的法线量起。</p>
+        </div>
+        <div class="commands">
+          <button id="fire" class="secondary" hidden>曝光<span aria-hidden="true">⦿</span></button>
+          <button id="replay" class="secondary" hidden>重播<span aria-hidden="true">↻</span></button>
+          <button id="advance" class="primary" disabled>装入挡片<span aria-hidden="true">→</span></button>
+        </div>
+      </div>
+      <div class="instruments" id="controls">
+        <label id="aim-control" class="dial" for="aim"><span>光束方向 <output id="aim-output">−58°</output></span><input id="aim" type="range" min="-68" max="68" step=".1" value="-58"></label>
+        <label id="height-control" class="dial" for="height" hidden><span>发射器高度 <output id="height-output">50%</output></span><input id="height" type="range" min="384" max="502" step="1" value="443"></label>
+        <label id="fluid-control" class="dial fluid" for="fluid" hidden><span>浸润液前沿 <output id="fluid-output">0%</output></span><input id="fluid" type="range" min="0" max="1000" step="1" value="0"><small><span>干态</span><span>浸润</span></small></label>
+        <button class="quiet lock" id="lock" hidden>恢复固定角度</button>
+        <button class="quiet reset" id="reset">重新实验</button>
+      </div>
+    </section>
+
+    <section id="record" aria-labelledby="record-title" hidden>
+      <header class="record-heading">
+        <div><p class="eyebrow">观测记录</p><h2 id="record-title" tabindex="-1">同一束光，<br>两种边界。</h2></div>
+        <p id="record-summary"></p>
+      </header>
+      <div class="print-pair">
+        <article class="print"><canvas id="dry-print" aria-hidden="true"></canvas><header><h3>空气界面</h3><p>临界角 <strong>41.8°</strong></p></header></article>
+        <article class="print wet"><canvas id="wet-print" aria-hidden="true"></canvas><header><h3>浸润液界面</h3><p>临界角 <strong>78.5°</strong></p></header></article>
+      </div>
+      <div class="record-actions"><button class="primary" id="return">返回比较<span aria-hidden="true">↖</span></button><details><summary>这个实验的原理与模型</summary><p>入射角从法线量起。光由折射率较大的介质射向另一介质时，只有入射角大于临界角才会全反射。空气、玻璃、浸润液的模型折射率分别取 1.00、1.50、1.47。光路按二维模型计算，脉冲与显影使用演示速度。<a href="https://openstax.org/books/university-physics-volume-3/pages/1-4-total-internal-reflection" target="_blank" rel="noreferrer">OpenStax · 全反射 ↗</a></p></details></div>
+    </section>
+  </main>
+  <footer class="frame footer"><span>玻璃里的闪电</span><span>二维光学模型</span></footer>
+  <script>/* __OPTICS__ */</script>
+  <script>/* __RENDERER__ */</script>
+  <script>/* __LAB__ */</script>
+</body>
+</html>

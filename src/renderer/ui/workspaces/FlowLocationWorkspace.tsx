@@ -4,6 +4,7 @@ import type { FlowWorkspaceProps } from '../FlowWorkspace'
 import { FlowWorkspace } from '../FlowWorkspace'
 import { useCourseV10Runtime } from '../../components/CourseV10RuntimeView'
 import { CourseNavigationControls } from './CourseNavigationControls'
+import { FitRow } from '../FitRow'
 export type FlowCanvasMode = 'edit' | 'run'
 export type FlowEditingScope = 'scene' | 'global'
 export interface FlowTryRunSession { destroy(): void | Promise<void> }
@@ -21,6 +22,7 @@ export function FlowLocationWorkspace(props: FlowLocationWorkspaceProps) {
     return () => runtime.setPlaying(false)
   }, [runtime.documentId, runtime.setPlaying, props.canvasMode])
   const [toolbarContainer, setToolbarContainer] = useState<HTMLDivElement | null>(null)
+  const [viewControlsContainer, setViewControlsContainer] = useState<HTMLDivElement | null>(null)
   const [header, setHeader] = useState<HTMLDivElement | null>(null)
   const [headerHeight, setHeaderHeight] = useState(44)
   useLayoutEffect(() => {
@@ -32,14 +34,18 @@ export function FlowLocationWorkspace(props: FlowLocationWorkspaceProps) {
     return () => observer.disconnect()
   }, [header])
   const surface = componentSurface(props.project, props.surfaceId)
+  const label = props.editingScope === 'global' ? '全局层 · 视口浮层' : surface?.title
   const nested = !props.project.rootIds.includes(props.surfaceId)
   const editorNavigation = runtime.navigation.editorPort()
   const navigation = nested ? editorNavigation.forContainer?.(props.surfaceId) ?? editorNavigation : editorNavigation
   return <main className={`workspace workspace--${props.canvasMode} workspace--flow`} data-testid="flow-workspace-shell"
     data-flow-not-slide-stage="true" style={{ '--flow-workspace-header-height': `${headerHeight}px` } as CSSProperties}>
     <div ref={setHeader} className="flow-workspace-header">
-      <div ref={setToolbarContainer} className="flow-workspace-toolbar-host" data-testid="flow-workspace-toolbar-host" />
-      <div className={`canvas-label${props.editingScope === 'global' ? ' canvas-label--global' : ''}`}>{props.editingScope === 'global' ? '全局层 · 视口浮层' : surface?.title}</div>
+      <FitRow outerClassName="flow-workspace-format">
+        <div ref={setToolbarContainer} className="flow-workspace-toolbar-host" data-testid="flow-workspace-toolbar-host" />
+        <div className={`canvas-label${props.editingScope === 'global' ? ' canvas-label--global' : ''}`}><span title={label}>{label}</span></div>
+      </FitRow>
+      <div ref={setViewControlsContainer} className="flow-workspace-view" />
       <CourseNavigationControls canvasMode={props.canvasMode} onCanvasModeChange={props.onCanvasModeChange}
         navigation={navigation} beforeNavigate={props.beforeNavigate}
         resetPlayback={async playing => {
@@ -48,6 +54,6 @@ export function FlowLocationWorkspace(props: FlowLocationWorkspaceProps) {
         }}
         report={message => props.onStatus?.(message)} />
     </div>
-    <div className="canvas-viewport"><FlowWorkspace {...props} toolbarContainer={toolbarContainer} readOnly={props.canvasMode === 'run'} /></div>
+    <div className="canvas-viewport"><FlowWorkspace {...props} toolbarContainer={toolbarContainer} viewControlsContainer={viewControlsContainer} readOnly={props.canvasMode === 'run'} /></div>
   </main>
 }

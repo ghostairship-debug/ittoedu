@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react'
 import { ArrowDown, ArrowUp, Check, FileInput, Library, Pencil, Plus, Search, Trash2, X } from 'lucide-react'
 import { blankEntry, composeLibrary, decodeMaterial, libraryKey, libraryKinds, readLibrary, templateFields, updateLibrary, type StudioEntry } from './studioLibraryStore'
 import './studioLibrary.css'
+import { StudioObjectAi } from './StudioObjectAi'
 
 type Props = { workspaceId: string; onInsert(text: string): void }
 const message = (reason: unknown) => reason instanceof Error ? reason.message : '资料操作失败。'
@@ -41,13 +42,24 @@ function WorkspaceLibrary({ workspaceId, onInsert }: Props) {
     const byId = new Map(items.map(item => [item.id, item]))
     return chosen.flatMap(id => byId.get(id) ?? [])
   }, [chosen, items])
-  const { fields, text, warning } = useMemo(() => {
-    let fields: string[] = []
-    try {
-      fields = templateFields(selected)
-      return { fields, text: composeLibrary(selected, values), warning: '' }
-    } catch (reason) { return { fields, text: '', warning: message(reason) } }
-  }, [selected, values])
+  const { fields, fieldWarning } = useMemo(() => {
+    try { return { fields: templateFields(selected), fieldWarning: '' } }
+    catch (reason) { return { fields: [], fieldWarning: message(reason) } }
+  }, [selected])
+  useEffect(() => {
+    setValues(current => {
+      if (!current.size) return current
+      // An oversized selection still owns its existing values. Only look up those keys.
+      const active = new Set(fieldWarning ? templateFields(selected, new Set(current.keys())) : fields)
+      const kept = new Map([...current].filter(([key]) => active.has(key)))
+      return kept.size === current.size ? current : kept
+    })
+  }, [selected, fields, fieldWarning])
+  const { text, warning } = useMemo(() => {
+    if (fieldWarning) return { text: '', warning: fieldWarning }
+    try { return { text: composeLibrary(selected, values), warning: '' } }
+    catch (reason) { return { text: '', warning: message(reason) } }
+  }, [selected, values, fieldWarning])
   const matching = useMemo(() => {
     const term = query.trim().toLowerCase()
     return items.filter(item => (filter === 'all' || item.kind === filter)
@@ -98,6 +110,7 @@ function WorkspaceLibrary({ workspaceId, onInsert }: Props) {
   }
   function insert() {
     if (!selected.length || busy || editing || warning) return
+    setError(''); setNotice('')
     try {
       onInsert(text)
       setNotice('已插入助手草稿，请检查后发送。')
@@ -106,26 +119,34 @@ function WorkspaceLibrary({ workspaceId, onInsert }: Props) {
   const draft = editing?.draft
   return <section className="studio-library" aria-label="项目资料与指令库">
     <header>
-      <div><h3><Library size={18}/>项目资料与指令库</h3><p>仅保存在本机当前工作区。勾选并插入后，内容才会进入助手草稿。</p></div>
+      <h3><Library size={18}/>项目资料与指令库</h3>
       {!editing && <div className="lib-actions">
         <input hidden ref={picker} type="file" accept="text/*,.md,.markdown,.csv,.tsv,.json,.jsonl,.yaml,.yml,.srt,.vtt,.log" aria-label="选择文本文件" onChange={importText}/>
         <button type="button" disabled={busy || !workspaceId} onClick={() => picker.current?.click()}><FileInput size={15}/>导入文本</button>
         <button type="button" className="lib-primary" disabled={busy || !workspaceId} onClick={() => edit(blankEntry())}><Plus size={15}/>新建条目</button>
       </div>}
     </header>
+    <p className="lib-note">条目保存在本机当前工作区。插入草稿可引用条目，使用 AI 修改时会发送当前标题和正文。</p>
     {error && <p role="alert">{error}</p>}
     {notice && <p role="status">{notice}</p>}
     {draft ? <form className="lib-edit" onSubmit={event => { event.preventDefault(); if (!deleting) void save() }}>
-      <div className="lib-actions">
+      <div className="lib-actions lib-bar">
         <select aria-label="资料类别" disabled={busy} value={draft.kind} onChange={e => patch({ kind: e.target.value as StudioEntry['kind'] })}>
           {Object.entries(libraryKinds).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
         </select>
         <input required autoFocus aria-label="条目标题" placeholder="给条目起个名字" disabled={busy} value={draft.title} onChange={e => patch({ title: e.target.value })}/>
+        <StudioObjectAi tool="library" scope={'library:' + workspaceId} label="资料条目" disabled={busy || deleting || !draft.text.trim()}
+          items={[{ id: draft.id, label: libraryKinds[draft.kind], values: { title: draft.title, text: draft.text } }]}
+          hint="修改本机条目草稿的标题或正文，保留原有模板占位符。"
+          apply={([{ patch: changes }]) => {
+            patch({ title: String(changes.title ?? draft.title), text: String(changes.text ?? draft.text) })
+            setNotice('已应用到条目草稿。点击保存条目后生效。')
+          }}/>
       </div>
-      {draft.source && <p>来源为 {draft.source}。保存的是文本副本，不会修改源文件。</p>}
-      {draft.kind === 'template' && <p>{'用 {{读者}} 等占位符添加参数，组合时填写。'}</p>}
+      {draft.source && <p className="lib-note">来源为 {draft.source}。保存的是文本副本，不会修改源文件。</p>}
+      {draft.kind === 'template' && <p className="lib-note">{'用 {{读者}} 等占位符添加参数，组合时填写。'}</p>}
       <textarea required disabled={busy} aria-label="条目内容" value={draft.text} onChange={e => patch({ text: e.target.value })} placeholder="输入或粘贴项目资料、术语、品牌规范或常用指令…" />
-      <div className="lib-actions">
+      <div className="lib-actions lib-bar lib-footer">
         {editing.before && <button type="button" className="lib-danger" disabled={busy} onClick={() => deleting ? void save(true) : setDeleting(true)}>
           <Trash2 size={15}/>{deleting ? '确认删除本机条目' : '删除'}
         </button>}
@@ -134,7 +155,7 @@ function WorkspaceLibrary({ workspaceId, onInsert }: Props) {
       </div>
     </form> : <div className="lib-body">
       <div className="lib-pool">
-        <div className="lib-actions">
+        <div className="lib-actions lib-bar">
           <label className="lib-search"><Search size={15}/><input type="search" aria-label="搜索项目资料" value={query} placeholder="搜索标题、正文或来源" onChange={e => setQuery(e.target.value)}/></label>
           <select aria-label="筛选类别" value={filter} onChange={e => setFilter(e.target.value)}>
             <option value="all">全部类别</option>
@@ -144,9 +165,9 @@ function WorkspaceLibrary({ workspaceId, onInsert }: Props) {
         <div className="lib-list">
           {matching.map(item => <div className="lib-item" data-selected={chosen.includes(item.id)} key={item.id}>
             <label><input type="checkbox" checked={chosen.includes(item.id)} onChange={() => toggle(item.id)} aria-label={'选择 ' + item.title}/>
-              <span><strong>{item.title}</strong><small>{libraryKinds[item.kind]} · {item.text.length.toLocaleString()} 字符</small><p>{item.text.slice(0, 240)}</p></span>
+              <span><strong>{item.title}</strong><small>{libraryKinds[item.kind]} · {item.text.length.toLocaleString()} 字符</small><span className="lib-excerpt">{item.text.slice(0, 240)}</span></span>
             </label>
-            <button type="button" className="lib-icon" aria-label={'编辑 ' + item.title} onClick={() => edit(item, item)}><Pencil size={15}/></button>
+            <button type="button" className="lib-icon" disabled={busy} aria-label={'编辑 ' + item.title} onClick={() => edit(item, item)}><Pencil size={15}/></button>
           </div>)}
           {!matching.length && <p className="lib-empty">{items.length ? '没有匹配的条目，试试其他关键词。' : '导入一个文本文件，或新建条目后粘贴常用内容。'}</p>}
         </div>
@@ -156,7 +177,7 @@ function WorkspaceLibrary({ workspaceId, onInsert }: Props) {
         </details>
       </div>
       <div className="lib-assembly">
-        <div className="lib-actions"><strong>组合预览 · {selected.length}</strong>
+        <div className="lib-actions lib-bar"><strong>组合预览 · {selected.length}</strong>
           {!!selected.length && <button type="button" className="lib-end" onClick={() => { setChosen([]); setValues(new Map()) }}>清空选择</button>}
         </div>
         {!!selected.length && <div className="lib-selection">
@@ -166,10 +187,10 @@ function WorkspaceLibrary({ workspaceId, onInsert }: Props) {
             <button type="button" className="lib-icon" disabled={i === selected.length - 1} aria-label={'下移 ' + item.title} onClick={() => move(i, 1)}><ArrowDown size={14}/></button>
             <button type="button" className="lib-icon" aria-label={'移除 ' + item.title} onClick={() => toggle(item.id)}><X size={14}/></button>
           </div>)}
-          {fields.map(key => <label key={key}>{key}<input value={values.get(key) ?? ''} placeholder="留空保留占位符" onChange={e => setValues(new Map(values).set(key, e.target.value))}/></label>)}
+          {fields.map(key => <label key={key}><span>{key}</span><input value={values.get(key) ?? ''} placeholder="留空保留占位符" onChange={e => setValues(new Map(values).set(key, e.target.value))}/></label>)}
         </div>}
         {warning ? <p role="alert">{warning}</p> : <textarea readOnly value={text} aria-label="即将插入的内容" placeholder="勾选左侧的资料和模板，按选择顺序组合。可调整顺序后一次插入。" />}
-        <div className="lib-actions"><small>{text.length.toLocaleString()} 字符</small>
+        <div className="lib-actions lib-bar lib-footer"><small>{text.length.toLocaleString()} 字符</small>
           <button type="button" className="lib-primary lib-end" disabled={!selected.length || busy || !!warning} onClick={insert}>插入助手草稿</button>
         </div>
       </div>

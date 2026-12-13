@@ -14,6 +14,7 @@ export type ToolFamily = typeof toolFamilies[number]
 export type ToolSupportContext = Partial<Record<'componentContent' | 'images' | 'skills' | 'deliveries' | 'observations' | 'viewActions'
   | 'projectFiles' | 'files' | 'office' | 'artifacts' | 'materials' | 'htmlActions' | 'pptxImport' | 'jobs' | 'compute' | 'delegation' | 'nativeDelegation' | 'localTools' | 'web' | 'mcp' | 'media' | 'openImages' | 'assetLibrary', boolean>> & {
   scopes?: readonly RunToolScope[]
+  htmlElement?: boolean
   standaloneImage?: boolean
   projectFilesAccess?: 'read' | 'write'
   fileAccess?: 'read' | 'write'

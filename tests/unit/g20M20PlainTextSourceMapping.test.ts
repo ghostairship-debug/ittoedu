@@ -19,6 +19,11 @@ describe('M20 plain text source mapping', () => {
     expect(reconcileEditorText(source, 'first\nsecond\nTHIRD\nrest')).toBe('first\r\nsecond\nTHIRD\rrest')
   })
 
+  it('uses the nearest line ending when adding lines at the end of a mixed document', () => {
+    const source = 'first\rsecond\nthird\r\nlast'
+    expect(reconcileEditorText(source, editorText(source) + '\nadded\n')).toBe(source + '\r\nadded\r\n')
+  })
+
   it('applies simultaneous changes against the same original source', () => {
     const source = 'a\r\nb\nc\r\n'
     const state = EditorState.create({ doc: source })

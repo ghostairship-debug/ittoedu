@@ -5,7 +5,8 @@ import type { WorkspaceMediaSource } from './workspaceMediaSourceContext'
 import { readWorkspaceMediaDrag } from './workspaceMediaDrag'
 
 export type WorkspaceMediaPlacement =
-  | { surface: 'slide' | 'spatial'; x: number; y: number }
+  | { surface: 'slide'; x: number; y: number; container?: ComponentContainer }
+  | { surface: 'spatial'; x: number; y: number }
   | { surface: 'flow'; destination: 'paper'; x: number; y: number }
   | { surface: 'flow'; destination?: 'document'; afterBlockId: string | null; container?: ComponentContainer; index?: number }
 

@@ -53,6 +53,7 @@ export interface ActiveDocumentTarget {
   getContextualEditTarget(): ContextualEditTarget | null
 }
 export interface DocumentTabsController {
+  setDocumentVisible(visible: boolean): void
   isCourseActive: boolean
   createMarkdown(name?: string): Promise<void>
   createText(name?: string): Promise<void>
@@ -111,6 +112,8 @@ export function useDocumentTabsController({ documentPort, courseDocuments, media
 }): DocumentTabsController {
   const [tabs, setTabs] = useState<LessonFileTab[]>([])
   const [activeTab, setActiveState] = useState('')
+  // Switching to Studio or chat keeps live editors mounted, without giving hidden files keyboard commands.
+  const documentVisible = useRef(true)
   const activeTabRef = useRef(activeTab)
   function setActive(id: string) { activeTabRef.current = id; setActiveState(id) }
   const navigation = useRef(0)
@@ -221,6 +224,7 @@ export function useDocumentTabsController({ documentPort, courseDocuments, media
     return true
   }
   async function saveActiveDocument(): Promise<'course' | 'document' | 'none'> {
+    if (!documentVisible.current) return 'none'
     const tab = tabsRef.current.find(item => item.id === activeTab)
     if (!tab) return 'none'
     if (tab.kind === 'course') return 'course'
@@ -849,7 +853,7 @@ export function useDocumentTabsController({ documentPort, courseDocuments, media
   }
   useEffect(() => {
     const keydown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.isComposing || !(event.ctrlKey || event.metaKey)) return
+      if (!documentVisible.current || event.defaultPrevented || event.isComposing || !(event.ctrlKey || event.metaKey)) return
       const tab = tabsRef.current.find(item => item.id === activeTab)
       if (!tab) return
       const key = event.key.toLowerCase()
@@ -893,7 +897,7 @@ export function useDocumentTabsController({ documentPort, courseDocuments, media
     }
     return drafts
   }
-  return { tabs, activeTab, captureNavigationIdentity: () => String(navigation.current), cancelNavigation, showCurrentCourse, isCourseActive: tabs.some(tab => tab.id === activeTab && tab.kind === 'course'), createMarkdown, createText, setActiveTab, focusDocument, openTab, closeTab, removeTab, registerEditor, editorRef, mediaEditorRef, mediaFiles: requestMediaFiles, updateMediaSnapshot, reloadPptx, editPptx, commitPptx, officeEditorRef, movePptxHistory, reloadDocx, reloadOffice, editOffice, moveOfficeHistory, updateDirty, flushAll, prepareOfficeFiles, captureOfficeForImport, saveOffice, saveOfficeAs, setOfficeAutoSave, resolveOfficeClose, saveActiveDocument, drainAll, captureMediaDrafts, preserveAll, hasDirtyInputs, suspendForClose, resumeAfterCloseCancelled, closeAll, disposeDocuments, activeDocumentTarget, selectionChanged, sendContextualCommand }
+  return { tabs, activeTab, setDocumentVisible(visible) { documentVisible.current = visible }, captureNavigationIdentity: () => String(navigation.current), cancelNavigation, showCurrentCourse, isCourseActive: tabs.some(tab => tab.id === activeTab && tab.kind === 'course'), createMarkdown, createText, setActiveTab, focusDocument, openTab, closeTab, removeTab, registerEditor, editorRef, mediaEditorRef, mediaFiles: requestMediaFiles, updateMediaSnapshot, reloadPptx, editPptx, commitPptx, officeEditorRef, movePptxHistory, reloadDocx, reloadOffice, editOffice, moveOfficeHistory, updateDirty, flushAll, prepareOfficeFiles, captureOfficeForImport, saveOffice, saveOfficeAs, setOfficeAutoSave, resolveOfficeClose, saveActiveDocument, drainAll, captureMediaDrafts, preserveAll, hasDirtyInputs, suspendForClose, resumeAfterCloseCancelled, closeAll, disposeDocuments, activeDocumentTarget, selectionChanged, sendContextualCommand }
 }
 
 function isOfficeTab(tab: LessonFileTab) {

@@ -41,7 +41,7 @@ export function ConfirmDialog({
   return (
     <div className="modal-backdrop" role="presentation" onMouseDown={onCancel}>
       <section
-        className="modal"
+        className={details ? 'modal modal--with-details' : 'modal'}
         role="alertdialog"
         aria-modal="true"
         aria-labelledby="confirm-title"
@@ -49,7 +49,7 @@ export function ConfirmDialog({
         onMouseDown={(event) => event.stopPropagation()}
       >
         <div className="modal__body">
-          <div className="modal__icon">
+          <div className={danger ? 'modal__icon' : 'modal__icon modal__icon--warning'}>
             <AlertTriangle size={23} />
           </div>
           <div>

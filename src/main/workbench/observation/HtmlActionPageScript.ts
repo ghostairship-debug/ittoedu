@@ -285,6 +285,12 @@ export function htmlActionPageOperation(input: HtmlPageOperation): HtmlPageState
   }
   const normalizedText = (text: string) => text.replace(/\s+/g, ' ').trim()
   const clippedTextNodes = new Set<Text>()
+  // Scrolled line boxes can extend a fraction of a CSS pixel past the clip
+  // while both edges snap to the very same boundary in the captured bitmap.
+  const paintEdge = (coordinate: number) => Math.round(coordinate * window.devicePixelRatio)
+  const containsTextRect = (visible: ReturnType<typeof observationRect>, rect: DOMRect) =>
+    visible && paintEdge(visible.left) === paintEdge(rect.left) && paintEdge(visible.top) === paintEdge(rect.top)
+      && paintEdge(visible.right) === paintEdge(rect.right) && paintEdge(visible.bottom) === paintEdge(rect.bottom)
   const renderedText = (node: Text): string => {
     const parent = textParent(node)
     if (!parent || parent.closest('script,style,noscript,template')) return ''
@@ -295,16 +301,18 @@ export function htmlActionPageOperation(input: HtmlPageOperation): HtmlPageState
     if (typeof range.getClientRects !== 'function') return observationRect(parent.getBoundingClientRect(), parent) ? text : ''
     const rects = Array.from(range.getClientRects()).filter(rect => rect.width > 0 && rect.height > 0)
     if (!rects.some(rect => observationRect(rect, parent))) return ''
-    if (rects.every(rect => {
-      const visible = observationRect(rect, parent)
-      return visible && visible.left === rect.left && visible.top === rect.top && visible.right === rect.right && visible.bottom === rect.bottom
-    })) return text
+    if (rects.every(rect => containsTextRect(observationRect(rect, parent), rect))) return text
     // A wrapping text node can straddle the viewport or a scroll container.
     // Only that partial node needs glyph ranges, so its hidden tail stays hidden.
+    // A sliver of the last line in a scrollable status must not certify the whole feedback.
+    const status = !!parent.closest('[role="status"]')
     let result = '', previous = -1
     for (let index = 0; index < text.length; index += 1) {
       range.setStart(node, index); range.setEnd(node, index + 1)
-      if (!Array.from(range.getClientRects()).some(rect => observationRect(rect, parent))) continue
+      if (!Array.from(range.getClientRects()).some(rect => {
+        const visible = observationRect(rect, parent)
+        return status ? containsTextRect(visible, rect) : !!visible
+      })) continue
       if (previous >= 0 && previous !== index - 1) result += ' '
       result += text[index]; previous = index
     }

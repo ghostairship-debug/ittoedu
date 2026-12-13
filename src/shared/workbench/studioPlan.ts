@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import type { WorkflowDefinition, WorkflowNode } from './workflow'
+import { workflowSaveNode, type WorkflowDefinition, type WorkflowNode } from './workflow'
 
 export const studioKinds = ['worker', 'search', 'webpage', 'files', 'image', 'html', 'docx', 'xlsx', 'pptx'] as const
 const nodeId = z.string().regex(/^n[\w-]{1,64}$/)
@@ -7,10 +7,14 @@ export const studioNodeSchema = z.object({
   id: nodeId, label: z.string().max(100), task: z.string().max(16000),
   kind: z.enum(studioKinds), needs: z.array(nodeId).max(100),
 }).strict()
-export const studioPlanSchema = z.object({
+export const studioBoardPlanSchema = z.object({
   name: z.string().max(120), brief: z.string().max(16000),
   nodes: z.array(studioNodeSchema).min(1).max(100),
 }).strict()
+// Only a reviewed run carries this selection. Old submissions keep their original graph and text.
+export const studioPlanSchema = studioBoardPlanSchema.extend({
+  delivery: z.object({ key: z.string().regex(/^[a-f0-9]{12}$/), nodes: z.array(nodeId).max(100) }).strict().optional(),
+})
 export type StudioPlan = z.infer<typeof studioPlanSchema>
 export type StudioNode = z.infer<typeof studioNodeSchema>
 export type StudioKind = StudioNode['kind']
@@ -20,6 +24,21 @@ export const studioLabels: Record<StudioKind, string> = {
 }
 
 export const isStudioSource = (kind: StudioKind) => kind === 'files' || kind === 'search' || kind === 'webpage'
+export const isStudioFile = (kind: StudioKind) => ['html', 'docx', 'xlsx', 'pptx'].includes(kind)
+
+export function studioDeliverySelection(plan: StudioPlan): StudioPlan['delivery'] {
+  const files = plan.nodes.filter(node => isStudioFile(node.kind))
+  if (!files.length) return undefined
+  const upstream = new Set(plan.nodes.flatMap(node => node.needs))
+  return { key: crypto.randomUUID().replaceAll('-', '').slice(0, 12),
+    nodes: files.filter(node => !upstream.has(node.id)).map(node => node.id) }
+}
+
+/** A label is never a path. The position disambiguates identical labels within this run. */
+export function studioDeliveryName(node: StudioNode, index: number, key: string): string {
+  const stem = [...node.label.trim().replace(/[^\p{L}\p{N}_-]+/gu, '-')].slice(0, 36).join('')
+  return [String(index + 1).padStart(2, '0'), stem, key].join('-') + '.' + node.kind
+}
 
 export function studioLevels(nodes: StudioNode[]): Map<string, number> {
   const pending = new Map(nodes.map(node => [node.id, node]))
@@ -50,6 +69,10 @@ export function compileStudioPlan(value: StudioPlan): WorkflowDefinition {
   const plan = studioPlanSchema.parse(value)
   studioLevels(plan.nodes)
   if (!plan.name.trim()) throw new Error('请为流程命名')
+  const delivery = plan.delivery
+  if (delivery && plan.nodes.filter(node => isStudioFile(node.kind) && delivery.nodes.includes(node.id)).length !== delivery.nodes.length)
+    throw new Error('交付选择包含重复或失效的文件节点，请重新核对。')
+  const saves: WorkflowNode[] = []
   const nodes = plan.nodes.map((node, index): WorkflowNode => {
     const task = node.task.trim(), label = node.label.trim()
     if (!task || !label) throw new Error('请补全第 ' + (index + 1) + ' 个节点的名称和内容')
@@ -72,13 +95,17 @@ export function compileStudioPlan(value: StudioPlan): WorkflowDefinition {
         ? { name: 'image.edit', input: { prompt, references } }
         : { name: 'image.generate', input: { prompt } } }
     }
-    const output = node.kind === 'worker' ? undefined : node.id + '.' + node.kind
-    return { ...common, kind: 'worker', task: output ? task + '\n请生成并验证候选文件 ' + output : task,
+    const published = delivery?.nodes.includes(node.id) ? studioDeliveryName(node, index, delivery.key) : undefined
+    const output = published ?? (node.kind === 'worker' ? undefined : node.id + '.' + node.kind)
+    const product = delivery && output ? { file: output, ...(published && node.kind === 'html' ? { portableHtml: true as const } : {}) } : undefined
+    if (published && product) saves.push(workflowSaveNode(node.id, label, product))
+    // Current workers get the exact filename from outputs. Preserve the old task text only for frozen graphs.
+    return { ...common, kind: 'worker', task: !delivery && output ? task + '\n请生成并验证候选文件 ' + output : task,
       ...(plan.brief.trim() ? { shared: plan.brief.trim() } : {}),
       capabilityProfile: ['docx', 'xlsx', 'pptx'].includes(node.kind) ? 'office' : 'general',
-      delegation: output ? { outputs: [output] } : { delivery: 'text' } }
+      delegation: output ? { outputs: [output] } : { delivery: 'text' }, ...(product ? { product } : {}) }
   })
-  return { schemaVersion: 2, name: plan.name.trim(), nodes }
+  return { schemaVersion: 2, name: plan.name.trim(), nodes: [...nodes, ...saves] }
 }
 
 const summaryEnd = '按此工作流执行，汇总实际结果，列出来源和可用成果。'
@@ -89,7 +116,9 @@ export function studioInstruction(plan: StudioPlan): string {
   const order = new Map(plan.nodes.map((node, i) => [node.id, i + 1]))
   return ['/workflow ' + plan.name.trim(), plan.brief.trim(), ...plan.nodes.map((node, i) =>
     (i + 1) + '. ' + node.label.trim() + '（' + studioLabels[node.kind] +
-      (node.needs.length ? '，依赖 ' + node.needs.map(id => order.get(id)).join('、') : '') + '）\n' + node.task.trim()),
+      (node.needs.length ? '，依赖 ' + node.needs.map(id => order.get(id)).join('、') : '') +
+      (plan.delivery && isStudioFile(node.kind) ? plan.delivery.nodes.includes(node.id)
+        ? '，交付文件 ' + studioDeliveryName(node, i, plan.delivery.key) : '，仅作候选' : '') + '）\n' + node.task.trim()),
   summaryEnd].filter(Boolean).join('\n\n')
 }
 

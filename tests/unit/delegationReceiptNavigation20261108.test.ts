@@ -78,6 +78,27 @@ it('keeps explicit operation and populated-surface ownership without turning fai
   expect(payload(modelToolResult('project.apply', arbitrary)).fileNavigation).toBeUndefined()
 })
 
+it('delivers measured text loss and all twelve page addresses before bulky object directories and session changes', () => {
+  const targets = Array.from({ length: 12 }, (_, index) => ({ surfaceId: randomUUID(), target: randomUUID(),
+    title: `档案镜头 ${index + 1}`, order: index, kind: 'slide', path: `pages/${index + 1}-观测记录.json` }))
+  const contents = targets.map(({ surfaceId, path }) => ({ surfaceId, path, commit: 'committed', insertedIds: ['object'],
+    files: Array.from({ length: 8 }, (_, index) => file(`${path.slice(0, -5)}/独立对象${index}.data.json`)) }))
+  const receipt = { status: 'applied', documentId: randomUUID(), operationId: randomUUID(), beforeRevision: 0, revision: 1, persistence: 'recoverable',
+    appliedChanges: { affectedTargets: [], changes: contents.flatMap(page => page.files.map(({ path }) => ({ path: [path], exists: true }))) } }
+  const pageDiagnostics = [
+    { level: 'warning', code: 'html-text-clipped', message: '图注“第二排”行框 y=737–766，超出 720px 页面。', surfaceId: targets[1].surfaceId, path: targets[1].path },
+    { level: 'warning', code: 'html-footer-text-overlap', message: '末行“保留空白”与页脚在 y=638–647 重叠。', surfaceId: targets[11].surfaceId, path: targets[11].path },
+  ]
+  const result: ToolResult = { kind: 'read', data: { path: targets[0].path, commit: 'committed', usability: 'partial', delivery: 'not_requested', pageDiagnostics,
+    diagnostics: targets.map(() => ({ level: 'info', code: 'content-design-viewport', message: '页面按默认设计视口进行真实装配。' })),
+    insertedIds: targets.slice(1).map(page => page.surfaceId), receipt, targets, contents } }
+  for (const projected of [modelToolResult('project.apply', result), final(result)]) {
+    expect(payload(projected).targets).toEqual(targets)
+    expect(payload(projected).pageDiagnostics).toEqual(pageDiagnostics)
+    expect(modelJsonBytes(projected)).toBeLessThanOrEqual(MODEL_DELIVERY_BYTES)
+  }
+})
+
 it('uses the delivered native data paths for actual Gateway read/update without a directory read or adopting an unread human baseline', async () => {
   let project = createBlankCourseProjectV10('native receipt continuation')
   const surfaceId = project.rootIds[0]!, added: string[] = []

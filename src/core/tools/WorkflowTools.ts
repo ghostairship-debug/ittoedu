@@ -149,11 +149,12 @@ export const workflowTool: ModelToolDefinition = {
 
 /** Return an isolated structural definition; graph semantics remain with the
  * existing execution owner. Other actions do not introduce a new definition. */
-export function resolveWorkflowDefinition(raw: unknown, previous?: WorkflowDefinition): WorkflowDefinition | undefined {
+export function resolveWorkflowDefinition(raw: unknown, previous?: WorkflowDefinition, supportsSlidePlayback = true): WorkflowDefinition | undefined {
   const input = workflowInputSchema.parse(raw)
   // Creation compilation uses the same graph owner, in the main composition layer.
   if (input.action === 'start' && 'preset' in input && input.preset === 'creation') return undefined
-  if ((input.action === 'start' || input.action === 'revise') && 'plan' in input) return compileWorkflowPlan(input.plan, input.action === 'revise' ? previous : undefined)
+  if ((input.action === 'start' || input.action === 'revise') && 'plan' in input)
+    return compileWorkflowPlan(input.plan, input.action === 'revise' ? previous : undefined, supportsSlidePlayback)
   if (input.action === 'start' && 'preset' in input && input.preset === 'parallel') {
     const nodes: WorkflowDefinition['nodes'] = input.tasks.flatMap(({ check, ...worker }) => [
       { ...worker, kind: 'worker' as const },

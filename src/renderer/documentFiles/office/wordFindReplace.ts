@@ -19,11 +19,16 @@ export function wordFindMatches(state: EditorState, query: string, matchCase: bo
     if (!paragraph.node.attrs.editable) continue
     const original = paragraph.node.textContent
     let boundaries: Set<number> | undefined
-    for (const match of original.matchAll(pattern)) {
-      const start = match.index!, end = start + match[0].length
+    for (let match = pattern.exec(original); match; match = pattern.exec(original)) {
+      const start = match.index, end = pattern.lastIndex
       if (wholeWord) {
         boundaries ??= new Set([original.length, ...Array.from(segmenter.segment(original), item => item.index)])
-        if (!boundaries.has(start) || !boundaries.has(end)) continue
+        if (!boundaries.has(start) || !boundaries.has(end)) {
+          // A rejected substring can overlap a valid phrase, as in “Chad had had”.
+          pattern.lastIndex = start + 1
+          while (!boundaries.has(pattern.lastIndex)) pattern.lastIndex++
+          continue
+        }
       }
       matches.push({ from: paragraph.from + start, to: paragraph.from + end, paragraph: paragraph.index })
     }

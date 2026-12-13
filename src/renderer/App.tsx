@@ -1,6 +1,6 @@
 import { componentSurfaces, componentContainers } from '../shared/contracts/component-platform/project'
 import { captureCourseDocumentReference, workbenchSelection } from './workbench/SelectionContextController'
-import { CourseAdvancedChrome, CourseEditorFrame, useCourseEditorChrome } from './documents/CourseEditorChromeContext'
+import { CourseEditorFrame } from './documents/CourseEditorChromeContext'
 import { CourseLightToolbar } from './documents/CourseLightToolbar'
 import { openCoursePageProperties } from './composition/properties/openCoursePageProperties'
 import { HtmlImportDialog, type HtmlImportDestination } from './documents/HtmlImportDialog'
@@ -43,7 +43,7 @@ import { readComponentInteractionSounds, setComponentClickInteraction } from './
 import { flowBodyIds } from './componentPlatform/surfaces/flow/documentProjection'
 import { capturedCourseViewIsCurrent, isCourseComponentInputFailure, settleCourseComponentInput, type CapturedCourseTarget, type CourseUnconfirmedInputIdentity } from './documents/CourseV10DocumentBridge'
 import { exportPdfWithSignal } from './export/pdfExportClient'
-import { courseInsertionViewPlacement } from './media/commitCourseMediaAuthoring'
+import { captureCourseInsertionTarget, courseInsertionViewPlacement } from './media/commitCourseMediaAuthoring'
 import type { ComponentLibraryEntry } from '../shared/contracts/component-platform/library'
 import { createComponentElementCardNavigation } from './workbench/elementCards/ElementCardIndicator'
 import type { FlowDeepInsertPayload } from './ui/RightSidebar'
@@ -145,7 +145,6 @@ function CourseWorkspaces(props: ComponentProps<typeof Workspace>) {
   const report = useEditorStore(state => state.setError)
   const preview = useEditorStore(state => state.previewBackgroundColor)
   const contentDraft = useEditorStore(state => state.slideContentEdit)
-  const chrome = useCourseEditorChrome()
   return <>{view.views.map(document => {
     const active = document.documentId === view.activeDocumentId
     const epoch = view.documents.find(snapshot => snapshot.documentId === document.documentId)?.epoch
@@ -163,7 +162,7 @@ function CourseWorkspaces(props: ComponentProps<typeof Workspace>) {
         onSelect={id => bridge.selectInstances(document.documentId, id ? [id] : [])}
         onSelectInstances={(ids, surfaceId) => bridge.selectInstances(document.documentId, ids, surfaceId)}
         onSurfaceSelect={id => bridge.selectSurface(document.documentId, id)}
-        projectionKey={`${active}:${document.surfaceId}:${chrome.mode}`}
+        projectionKey={`${active}:${document.surfaceId}`}
         renderWorkspace={() => active ? <Workspace {...props} /> : null} />
     </div>
   })}</>
@@ -247,13 +246,18 @@ export default function App() {
   const [materialsOpen, setMaterialsOpen] = useState(false)
   const [designTool, setDesignTool] = useState<{ kind: 'recipe' | 'productivity' | 'pptx'; context: ProductivityContext } | null>(null)
   const hasFlowSurface = useEditorStore(state => Boolean((state.courseView.project == null ? undefined : componentContainers(state.courseView.project).some(surface => surface.kind === 'flow'))))
+  // These internal dialogs read immutable models. The command writer captures the edited values.
+  const captureDesignTarget = (documentId?: string) => {
+    const kernel = useEditorStore.getState().courseKernel
+    return kernel.captureOwnedTarget?.(documentId) ?? kernel.captureTarget(documentId)
+  }
   const openDesignTool = (kind: 'recipe' | 'productivity' | 'pptx') => {
     const documentId = useEditorStore.getState().courseView.activeDocumentId
     if (!documentId) { setError('请先打开一份 果铃工程'); return }
     void run(async () => {
-      await drainCourseDocument(documentId)
-      const context = useEditorStore.getState().readDesignProductionContext(documentId)
-      if (context) setDesignTool({ kind, context })
+      await useEditorStore.getState().synchronizeCourseDocument(documentId)
+      const target = captureDesignTarget(documentId)
+      setDesignTool({ kind, context: { document: target.editingProject, target } })
     }, '当前工程输入尚未确认。')
   }
 
@@ -742,7 +746,7 @@ export default function App() {
       if (!route.available) { state.setStatus(route.reason); return }
       void state.navigateCourseView(() => {
         selectCourseProjectDiagnosticRoute(state.courseKernel, route, state.setEditingScope)
-        state.setActiveTab(route.tab)
+        proEditorRailController.open(route.tab)
       })
     },
     compileComponent: input => desktopApi().compileComponent(input),
@@ -1019,8 +1023,24 @@ export default function App() {
     return () => clearTimeout(timer)
   }, [busy, courseAutoSaveEnabled, courseSaveKey, courseSnapshot, saveCourseProject])
 
-  const courseCommonTools = (toolbarMode: 'light' | 'deep') => <CourseLightToolbar
-    toolbarMode={toolbarMode}
+  const courseToolbar = <CourseLightToolbar
+    projectMenu={<TopToolbar
+      busy={busy || !!courseSnapshot?.humanEditingBlocked}
+      onNewSpatial={courseProjectLifecycle.newSpatialProject}
+      onNewFlow={courseProjectLifecycle.newFlowProject}
+      onNewProgram={() => { void courseProjectLifecycle.newProjectFrom(async () => {
+        await loadBuiltinComponentSource('guoling.html-program')
+        return { project: createBlankProgramProject(), resources: { components: {}, assets: {} } }
+      }) }}
+      onOpen={courseProjectLifecycle.openProject}
+      recentProjects={courseProjectLifecycle.recentProjects}
+      onOpenRecent={courseProjectLifecycle.openRecentProject}
+      healthSummary={projectHealthSummary}
+      onOpenHealth={() => setProjectHealthOpen(true)}
+      onOpenRecipes={() => openDesignTool('recipe')}
+      onOpenProductivity={() => openDesignTool('productivity')}
+      onOpenMaterials={() => setMaterialsOpen(true)}
+    />}
     documentId={courseConnection.activeDocumentId}
     isCurrentDocument={id => useEditorStore.getState().courseView.activeDocumentId === id}
     canUndo={canUndoCourse} canRedo={canRedoCourse}
@@ -1041,13 +1061,13 @@ export default function App() {
     } : undefined}
     onReplaceImage={() => { void mediaImport.selectAndImportImage('replace') }}
     onAddText={() => { void (async () => {
-      const before = useEditorStore.getState(), target = before.courseKernel.captureTarget()
-      await before.addTextNode()
-      await drainCourseDocument(target.documentId)
+      const before = useEditorStore.getState(), target = captureCourseInsertionTarget(before.courseKernel)
+      const inserted = await before.addTextNode()
+      await before.synchronizeCourseDocument(target.documentId)
       const after = useEditorStore.getState(), view = after.courseView
-      if (view.activeDocumentId !== target.documentId || view.surfaceId !== target.surfaceId) return
+      if (view.activeDocumentId !== target.documentId || view.snapshot?.epoch !== target.epoch || view.surfaceId !== target.surfaceId) return
       const id = view.selectedInstanceId
-      if (!id || target.instanceIds.includes(id)) return
+      if (!id || target.instanceIds.includes(id) || (typeof inserted === 'string' && id !== inserted)) return
       const instance = view.project?.instances[id]
       const definition = instance && view.project?.definitions[instance.definitionId]
       if (definition?.implementation.kind !== 'builtin' || definition.implementation.key !== 'guoling.text') return
@@ -1076,13 +1096,12 @@ export default function App() {
     mode={courseCanvasMode}
     busy={busy || courseSnapshot?.humanEditingBlocked} hasFlowSurface={hasFlowSurface}
     onPreview={courseDelivery.openPreview} onExport={courseDelivery.exportCourse} onExportSettings={courseDelivery.openExportSettings}
-    onToggleProperties={() => { useEditorStore.getState().setActiveTab('properties'); proEditorRailController.toggle('properties') }}
     onOpenPageProperties={insertSurface ? () => { void openCoursePageProperties({ kernel: useEditorStore.getState().courseKernel,
       drain: id => drainCourseDocument(id), open: surfaceId => {
         const current = useEditorStore.getState()
         current.setEditingScope('scene')
         if ((current.courseView.project == null ? undefined : componentContainers(current.courseView.project).find(surface => surface.id === surfaceId)?.kind) === 'spatial') current.setSpatialGraphSelection(null, surfaceId)
-        current.setActiveTab('properties'); proEditorRailController.open('properties')
+        proEditorRailController.open('properties')
       },
     }).catch(error => setError(readableError(error, '打开页面属性失败。'))) } : undefined}
     elementCards={elementCardNavigation}
@@ -1107,10 +1126,13 @@ export default function App() {
         } }}
       prepareCourseDocuments={ids => useEditorStore.getState().flushAllCourseDocuments(ids)}
       captureCourseDocument={async (writable, prepare = true) => {
-        const state = useEditorStore.getState(), { activeDocumentId, surfaceId } = state.courseView
+        const state = useEditorStore.getState(), { activeDocumentId, surfaceId, snapshot } = state.courseView
         if (!activeDocumentId) throw new Error('当前没有打开的课件。')
+        // The automatic reference follows the committed view. Only submitting
+        // a task must drain the document and verify its authoritative snapshot.
+        if (!prepare && snapshot?.documentId !== activeDocumentId) return []
         return [await captureCourseDocumentReference({ documentId: activeDocumentId, surfaceId }, writable,
-          id => prepare ? state.drainCourseDocument(id) : rawDocuments!.read(id))]
+          id => !prepare && snapshot ? Promise.resolve(snapshot) : state.drainCourseDocument(id))]
       }}
       onOpenProject={(path, foreground, isCurrent) => courseProjectLifecycle.openRecentProject(path, { origin: 'lesson', foreground, isCurrent })} onNewProject={foreground => courseProjectLifecycle.newProject({ origin: 'lesson', foreground })} onNewProjectFromPptx={newProjectFromPptx} onDirtyChange={setLessonDirty} onActiveDocumentChange={setActiveWorkspaceDocument}
       onImportHtml={(directory, sourceEntryId) => { void openHtmlImport(directory, sourceEntryId) }} onImportFlow={openFlowImport}
@@ -1118,32 +1140,7 @@ export default function App() {
         {flowRecovery.retained.length + preservedInputCount > 0 && <button type="button" title="查看保留的输入原稿" onClick={() => setRetainedFlowOpen(true)}><FileClock size={14} />输入原稿 ({flowRecovery.retained.length + preservedInputCount})</button>}
       </>}
 >
-    <BundledFontBoundary><CourseEditorFrame lightTools={courseCommonTools('light')} readOnly={courseSnapshot?.humanEditingBlocked}>
-      <CourseAdvancedChrome><TopToolbar
-        commonTools={courseCommonTools('deep')}
-        busy={busy || !!courseSnapshot?.humanEditingBlocked}
-        onNew={courseProjectLifecycle.newProject}
-        onNewSpatial={courseProjectLifecycle.newSpatialProject}
-        onNewFlow={courseProjectLifecycle.newFlowProject}
-        onNewProgram={() => { void courseProjectLifecycle.newProjectFrom(async () => {
-          await loadBuiltinComponentSource('guoling.html-program')
-          return { project: createBlankProgramProject(), resources: { components: {}, assets: {} } }
-        }) }}
-        onOpen={courseProjectLifecycle.openProject}
-        recentProjects={courseProjectLifecycle.recentProjects}
-        onOpenRecent={courseProjectLifecycle.openRecentProject}
-        onSave={(saveAs) => void courseProjectLifecycle.saveProject(saveAs)}
-        healthSummary={projectHealthSummary}
-        onOpenHealth={() => setProjectHealthOpen(true)}
-        onOpenRecipes={() => openDesignTool('recipe')}
-        onOpenProductivity={() => openDesignTool('productivity')}
-        onImportPptx={() => openDesignTool('pptx')}
-        onImportFlow={() => { void openFlowImport() }} onImportHtml={() => { void openHtmlImport() }}
-        onOpenMaterials={() => setMaterialsOpen(true)}
-        onPreview={courseDelivery.openPreview}
-        onExport={courseDelivery.exportCourse}
-        onExportSettings={courseDelivery.openExportSettings}
-      /></CourseAdvancedChrome>
+    <BundledFontBoundary><CourseEditorFrame toolbar={courseToolbar} readOnly={courseSnapshot?.humanEditingBlocked}>
       {courseDelivery.exportSettingsOpen && <CourseExportSettingsDialog pages={courseDelivery.exportSettingsPages}
         onCancel={courseDelivery.closeExportSettings} onConfirm={courseDelivery.confirmExportSettings} />}
       <EditorPanelLayout
@@ -1343,19 +1340,19 @@ export default function App() {
         if (!document || !locationId || state.projectPath !== projectPath || document.id !== material.workspace.projectId) throw new Error('工程已变化，请重新打开材料库')
         const receipt = await insertMaterialCitation(state.courseKernel, createMaterialCitationRequest({ kernel: state.courseKernel, material }))
         if (receipt.status !== 'committed') throw new Error('材料引用未提交')
-        await drainCourseDocument(receipt.documentId)
+        await useEditorStore.getState().synchronizeCourseDocument(receipt.documentId)
       }} />}
       {designTool?.kind === 'recipe' && <div className="modal-backdrop" role="presentation">
         <section className="design-production-dialog" role="dialog" aria-modal="true" aria-label="新建配方页">
           <header><h2>新建配方页</h2><button type="button" aria-label="关闭配方" onClick={() => setDesignTool(null)}><X size={18} /></button></header>
           <RecipePanel project={activeCourseDocument ?? designTool.context.document}
             locationId={courseConnection.surfaceId ?? designTool.context.target.surfaceId ?? ''}
-            sessionGeneration={courseConnection.activation} captureTarget={() => courseKernel.captureTarget()}
+            sessionGeneration={courseConnection.activation} captureTarget={captureDesignTarget}
             error={errorMessage ?? undefined}
             onApply={input => { void run(async () => {
               const result = await applyRecipe(courseKernel, input)
               if (!result.ok) throw new Error(result.reason)
-              await drainCourseDocument(input.target.documentId)
+              await useEditorStore.getState().synchronizeCourseDocument(input.target.documentId)
               setDesignTool(null)
             }, '配方页创建失败。') }} />
         </section>

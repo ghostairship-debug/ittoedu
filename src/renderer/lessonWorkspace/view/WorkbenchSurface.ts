@@ -1,0 +1,37 @@
+import { createContext, useContext, type ReactNode, type RefObject } from 'react'
+import type { StudioSection } from '../../workbench/studio/WorkflowStudio'
+
+/** View placement only. Tabs, conversations and Studio each retain their own state. */
+export interface WorkbenchSurface {
+  mode: 'home' | 'document' | 'studio'
+  hasDocument: boolean
+  section: StudioSection | null
+  studioTabs: readonly StudioSection[]
+  studioReference: RefObject<(() => string) | null>
+  studioEdit?: RefObject<((instruction: string) => void) | null>
+  canvasReference?: RefObject<(() => string) | null>
+  studioTitle?: string
+  setStudioTitle?(name: string): void
+  studioMenuHost?: HTMLElement | null
+  mountStudioMenu?(element: HTMLDivElement | null): void
+  inspectorHost?: HTMLElement | null
+  storyboardInspectorHost?: HTMLElement | null
+  boardInspectorHost?: HTMLElement | null
+  inspectorVisible?: boolean
+  showInspector?(): void
+  toggleInspector?(): void
+  assistantDock?: 'bottom' | 'right'
+  setAssistantDock?(dock: 'bottom' | 'right'): void
+  studioHost: HTMLElement | null
+  mountStudio(element: HTMLDivElement | null): void
+  openStudio(section: StudioSection): void
+  closeStudio(section?: StudioSection): void
+  showChat(): void
+  showDocument(): void
+  expand(): void
+  expanded: boolean
+  setExpanded(open: boolean): void
+  welcomeActions: ReactNode
+}
+export const WorkbenchSurfaceContext = createContext<WorkbenchSurface | null>(null)
+export function useWorkbenchSurface() { return useContext(WorkbenchSurfaceContext) }

@@ -4,6 +4,28 @@ import { prepareComponentProjectFileSource, type ComponentProjectFile } from '..
 import { isSourceDocumentModel, type DocumentSnapshot } from '../../../shared/workbench/document'
 import type { PreparedTaskSource } from '../../../shared/workbench/toolPorts'
 import { sourceResourceFiles } from '../documentSourceResources'
+import { MODEL_DELIVERY_BYTES, modelJsonBytes } from '../../../core/tools/modelDeliveryBudget'
+import { coursewarePlanningStage, type TaskCapabilitySelection } from '../../../shared/workbench/taskCapabilities'
+
+/** Supply short author manuscripts with their frozen references on the first turn.
+ * Long documents keep the normal file reader and its complete paging contract. */
+export function creationManuscripts(selection: TaskCapabilitySelection, sources: readonly PreparedTaskSource[]): Map<string, string> {
+  const texts = new Map<string, string>()
+  if (!coursewarePlanningStage(selection) && !selection.skills?.includes('orchestrate-courseware#references/production.md')) return texts
+  let remaining = MODEL_DELIVERY_BYTES
+  const decoder = new TextDecoder('utf-8', { fatal: true })
+  for (const source of sources) {
+    if (!/\.(?:md|markdown|txt)$/i.test(source.name) || source.source.includes('#project:') || source.source.includes('#resource:')
+      || source.modelRole === 'standard-runtime' || source.bytes.byteLength > remaining) continue
+    let manuscript: string
+    try { manuscript = decoder.decode(source.bytes) } catch { continue }
+    const size = modelJsonBytes(manuscript)
+    if (size > remaining) continue
+    texts.set(source.name, manuscript)
+    remaining -= size
+  }
+  return texts
+}
 
 export interface TaskInputFreezeOptions { signal?: AbortSignal; sourceVersion?: 'current' | 'disk'; modelRepresentation?: boolean }
 export interface TaskInputFreezePorts {

@@ -1,0 +1,7 @@
+.studio-object-ai { padding: 0; border: 0; background: transparent; color: var(--text-primary); max-height: 94dvh; border-radius: 12px; }
+.studio-object-ai::backdrop { background: rgb(12 22 40 / 22%); }
+.studio-object-ai .element-ai-card { width: min(390px, 90vw); max-height: 90dvh; }
+.studio-object-ai .studio-send-error { margin: 0; padding: 8px 12px; background: var(--panel-bg); color: var(--danger); }
+.studio-object-ai .studio-change { padding: 6px 0; white-space: pre-wrap; line-height: 1.6; }
+.studio-object-ai .element-ai-card__reply > button { padding: 6px 12px; background: #5747bb; color: white; border: 0; border-radius: 6px; cursor: pointer; }
+.studio-object-ai .element-ai-card__reply [role=alert] { margin-top: 5px; color: var(--danger, #bc3333); }

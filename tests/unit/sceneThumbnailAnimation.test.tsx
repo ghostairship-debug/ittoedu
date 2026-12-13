@@ -18,7 +18,7 @@ it('draws playback-hidden content at its stable authored frame and opacity witho
   const before = host.registry.get(store().courseView.activeDocumentId!).read()
   const { container } = render(<SceneThumbnail locationId={componentSurfaces(project)[0].id} />)
   await waitFor(() => expect(container.textContent).toContain('作者内容'))
-  const content = container.querySelector('.scene-thumbnail > div > div') as HTMLElement
+  const content = container.querySelector('.scene-thumbnail > div > div:has([data-text-component])') as HTMLElement
   expect(content.style.width).toBe('400px'); expect(content.style.height).toBe('200px')
   expect(content.style.transform).toBe('matrix(1,0,0,1,280,160)'); expect(content.style.opacity).toBe('0.64')
   expect(content.style.display).not.toBe('none')

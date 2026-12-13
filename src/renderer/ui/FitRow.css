@@ -1,0 +1,44 @@
+.fit-row {
+  width: 100%;
+  min-width: 0;
+}
+.fit-row[data-scroll] {
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+}
+:where(.fit-row__content) {
+  display: flex;
+  align-items: center;
+}
+.fit-row > .fit-row__content {
+  box-sizing: border-box;
+  width: max-content;
+  min-width: 100%;
+  max-width: none;
+  flex-wrap: nowrap;
+  white-space: nowrap;
+  overflow: visible;
+}
+
+/* Only the scrolling fallback clips inline quick-bar menus. Anchor them to the
+   trigger in the viewport, keeping their existing DOM owner and focus handling. */
+.fit-row[data-scroll] .selection-quick-bar__anchor {
+  anchor-scope: --fit-trigger;
+}
+.fit-row[data-scroll] .selection-quick-bar__anchor > button {
+  anchor-name: --fit-trigger;
+}
+.fit-row[data-scroll] .selection-quick-bar__anchor > .selection-quick-bar__popover {
+  position: fixed;
+  position-anchor: --fit-trigger;
+  inset: auto !important; /* Replace the inline offset relative to the toolbar. */
+  position-area: bottom span-right;
+  position-try-fallbacks: flip-inline;
+  justify-self: start;
+  margin-block: 6px;
+}
+.fit-row[data-scroll] .selection-quick-bar__anchor > .selection-quick-bar__popover--up {
+  position-area: top span-right;
+}

@@ -1,4 +1,5 @@
 import { componentContainers } from '../../shared/contracts/component-platform/project'
+import { FitRow } from './FitRow'
 import { Braces, Code2, CopyPlus, Play, ShieldCheck, WandSparkles } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import type { ComponentEdit, ComponentInstance, CourseProjectV10 } from '../../shared/contracts/component-platform'
@@ -278,7 +279,7 @@ export function CodeDocumentEditor({ title, description, value, bindingKey, lang
         if (!inputOwner.current.isCurrent(draft.key)) { parkCodeDraft(owner, draft); return }
         render(); void apply()
       }, 0) }} />
-    {!readOnly && <div className="developer-card__actions">
+    {!readOnly && <FitRow className="developer-card__actions">
       {language === 'json' && <button className="secondary-button" disabled={draft.composing || draft.busy} onClick={() => {
         try { change(JSON.stringify(JSON.parse(draft.value), null, 2)) } catch (error) { draft.message = `格式化失败：${errorMessage(error)}`; render() }
       }}><WandSparkles size={13} />格式化</button>}
@@ -300,7 +301,7 @@ export function CodeDocumentEditor({ title, description, value, bindingKey, lang
         } catch (error) { draft.message = errorMessage(error) }
         finally { draft.busy = false; render() }
       })() }}>放弃草稿</button>
-    </div>}
+    </FitRow>}
     {stale && <p role="status" data-testid="code-document-stale">草稿属于原文档与原对象；应用仍只提交捕获的目标。</p>}
     {draft.message && <p className="developer-card__message" role="status">{draft.message}</p>}
   </section>
@@ -402,10 +403,10 @@ export function DeveloperTab() {
     <header className="developer-workbench-header"><div className="developer-workbench-title"><Code2 size={19} /><div><strong>工程开发工作台</strong><span>编辑课件组件、行为与工程数据。</span></div></div>
       <div className="developer-workbench-meta"><label>作用域<select aria-label="开发作用范围" value={scope} onChange={event => setScope(event.target.value as typeof scope)}><option value="scene">当前页面</option><option value="global">全局层</option></select></label>
         <button className="secondary-button" onClick={() => setCanvasMode('run')}><Play size={13} />试运行</button></div></header>
-    <div className="developer-workspace-tabs" role="tablist" aria-label="开发工作区">{sections.map(value => <button key={value.id} role="tab" aria-selected={section === value.id} className={section === value.id ? 'is-active' : ''} onClick={() => {
+    <FitRow className="developer-workspace-tabs" role="tablist" aria-label="开发工作区">{sections.map(value => <button key={value.id} role="tab" aria-selected={section === value.id} className={section === value.id ? 'is-active' : ''} onClick={() => {
       if (value.id === 'runtime' || value.id === 'component') setVisitedSources(current => current.has(value.id) ? current : new Set([...current, value.id]))
       setSection(value.id)
-    }}><span>{value.label}</span><small>{value.status}</small></button>)}</div>
+    }}><span>{value.label}</span><small>{value.status}</small></button>)}</FitRow>
     <div className="developer-workspace-content" role="tabpanel" aria-label={sections.find(value => value.id === section)?.label}>
       {visitedSources.has('runtime') && <div hidden={section !== 'runtime'}><ComponentSourceEditor instance={runtime} implementation={runtimeImplementation} bridge={kernel.bridge} documentId={documentId} report={report} /></div>}
       {section === 'runtime' && (!runtime &&

@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "semanticVersion": "566c336330e7e5fcace3f3d9f5c1f5fc6bbbb7e32ea17decf35104554563dc18",
+  "semanticVersion": "ad59086aa5cfe542c8c220b3d7175ae4ed1a0a7227c191bde33a8d5941705549",
   "entries": [
     {
       "id": "artifact.save",
@@ -422,7 +422,7 @@
       "carriers": [
         "component"
       ],
-      "summary": "按普通查找替换或项目颜色意图修改内容，软件扫描并复用人工批量编辑算法；无需逐字段生成补丁。target 是已观察页面；page 只改本页，surface 包含全局层，course 扫描整课。后两种范围需要整课授权。"
+      "summary": "批量修改文字或项目颜色。模板副本已有定稿 Markdown 对照表时，用副本文档 target，request 填 {kind:\"fields\",scope:\"course\",table:{from,columns:{page,original,replacement}}}，列名使用原表名称。回执 templateRows 给出匹配行数及问题行。手填时用 surface.remix.inspect(scope=course) 返回的 target，request 中以 replacements 提供字段引用与新文字。普通查找替换及颜色在 course 范围可用文档或页面 target；page 改本页，surface 包含全局层，course 与 surface 需要整课授权。"
     },
     {
       "id": "course.recipes",
@@ -675,7 +675,7 @@
       "carriers": [
         "component"
       ],
-      "summary": "把 sources 复制到 destination 文件夹，逐项返回成功或失败；不默认覆盖。sourceVersion=disk（默认）复制磁盘版本，未保存的源在 outcome 标记 copied=disk-version；sourceVersion=current 序列化当前已提交的编辑草稿，源文件保持未保存，不先保存源文件。flushFirst=true 等价 current。"
+      "summary": "把 sources 复制到已有文件夹 destination，保留原名，逐项返回结果，目标已存在时不覆盖。单个源可用 name 指定副本名称（含后缀，不含路径）。同目录改编可直接传 {\"sources\":[\"母稿.glx\"],\"destination\":\".\",\"name\":\"改编稿.glx\"}。sourceVersion=disk（默认）复制磁盘版本，未保存的源在 outcome 标记 copied=disk-version。sourceVersion=current 序列化当前已提交的编辑草稿，源文件保持未保存，不先保存源文件。flushFirst=true 等价 current。"
     },
     {
       "id": "file.create",
@@ -1138,6 +1138,29 @@
       "summary": "可用 viewport:{width,height} 指定隔离预览 CSS 尺寸；后续省略沿用，尺寸变更不与 cursor 同传，新观察使用新句柄并保留同版本运行状态。观察本任务冻结的当前 HTML 文档在受管预览中的真实状态和截图；返回本次观察的 generation 和短元素句柄。无 cursor 时新捕获；query 过滤元素，offset/limit 分页，detail 默认 overview，full 返回所需完整详情。cursor 续页沿用原 generation 和过滤条件；旧 cursor 失效时直接 html.observe 携原 query 重新捕获，无需先查目录。优先复用当前版本预览；没有可用预览时由宿主准备任务独立预览，不切换用户标签。源码修改后重新观察；未观察到真实画面时明确失败。purpose 默认 required；用户明确要求的检查必须保持 required，仅你自行添加的可选诊断可用 diagnostic。诊断不可用保留未验证说明，不表示检查通过，也不改变权限。"
     },
     {
+      "id": "html.update",
+      "kind": "tool",
+      "label": "html.update",
+      "path": "tools/html.update.json",
+      "scopes": [
+        "slide:surface",
+        "slide:global",
+        "slide:instance",
+        "flow:surface",
+        "flow:global",
+        "flow:instance",
+        "spatial:surface",
+        "spatial:global",
+        "spatial:instance",
+        "program:global",
+        "program:instance"
+      ],
+      "carriers": [
+        "component"
+      ],
+      "summary": "修改独立 HTML 拾取的元素。只传要改的行内样式 style、属性 attributes 或直接文字 text，软件负责合并、转义及保留子元素。style 用 CSS 属性名和值，attributes 可用字段见 editableAttributes，null 移除单项。仅当选区给出 text 时可用 text。需要重写结构时，read 读取完整选中源码后用 text.replace。"
+    },
+    {
       "id": "image.edit",
       "kind": "tool",
       "label": "image.edit",
@@ -1549,7 +1572,7 @@
       "carriers": [
         "component"
       ],
-      "summary": "读取授权材料，软件按需准备并缓存所需页段，无需先 material.extract。attachmentId 用原材料；可指定 pages 和 representation=text/image，省略时优先正文。representationId 只用于回读明确命中的表示。返回真实出处、缺口及未读页段；截断后将 nextCursor 传给 cursor，仍使用同一原材料。图片进入下一轮输入，准备好图片不表示模型已理解。不会自动全件 OCR 或执行文件内容。"
+      "summary": "直接给工作区文件 path 或已授权材料 attachmentId，软件登记并读取所需页段，无需先 list 或 extract。可指定 pages 和 representation=text/image，省略时优先正文。续读用返回的 attachmentId 与 nextCursor，representationId 仅供回读命中表示。图片进入下一轮输入，准备好图片不表示已理解。不会自动全件 OCR 或执行文件内容。"
     },
     {
       "id": "mcp.discover",
@@ -1940,7 +1963,7 @@
       "carriers": [
         "component"
       ],
-      "summary": "当常规 office.edit 无法表达需要的修改时，按对象或原生 XML 部件修改已打开的 Office 草稿。可增删、重组原生节点并更新依赖关系。先用 office.inspect 读取位置及版本。修改直接进入当前草稿和统一撤销历史。发生实际冲突时，按报错位置读取最新稿并在本任务修正。"
+      "summary": "当常规 office.edit 无法表达需要的修改时，按对象或原生 XML 部件修改已打开的 Office 草稿。可增删、重组原生节点并更新依赖关系。先用 office.inspect 读取目标，PPT 对象给 slide 和 shapeId，原生部件给 part，软件沿用观察版本。修改进入当前草稿和统一撤销历史。冲突时按报错位置读取最新稿并修正。"
     },
     {
       "id": "office.edit",
@@ -1963,7 +1986,7 @@
       "carriers": [
         "component"
       ],
-      "summary": "局部修改 Office 内容，保全非目标结构，进入统一撤销历史。已打开的文件修改进入可编辑草稿，是否已写入原件以 saved 回执为准。先 office.inspect：DOCX支持正文、段落/字符格式、列表、表格、行内图片和页面设置。图片替代文字使用imageSize的alt，image沿用images[].index；只改alt时width/height沿用该图片的当前毫米值，不要改所在段落文字。XLSX支持单元格/公式及工作表管理，复杂依赖无法安全维护时拒绝；PPTX对象沿用零基slide、shapeId、part/partVersion。chartValue还须沿用chartPart/chartVersion及系列/点index，同步数值缓存和内嵌工作簿；animationTiming只修改inspect标为editable的已有行为时长。软件沿用本次读取的文件版本；不支持的公式保留并报告计算范围。不扩大文件写入授权。"
+      "summary": "先用 office.inspect 读取内容。局部修改进入统一撤销历史，已打开文件保留可编辑草稿，写盘以 saved 为准。DOCX 支持正文、样式、表格、图片和页面设置。insertImage 在 after 段落后插图，PPTX replaceImage 原位换图，两者直接传本任务图片 source 或 resource 到 source 字段。imageSize 用 images[].index 定位，单改替代文字只填 image 和 alt。XLSX 支持公式、工作表、chartAdd 图表、crossSummary 可见行交叉汇总到新表、replaceText 跨表替换可见文本常量。不支持的公式保留并报告计算范围。PPTX 沿用零基 slide、shapeId，软件补齐幻灯片及图表部件和版本。chartValue 给出 series、point 和 value，同步数值缓存和内嵌工作簿。animationTiming 仅改可编辑行为时长。"
     },
     {
       "id": "office.inspect",
@@ -1986,7 +2009,7 @@
       "carriers": [
         "component"
       ],
-      "summary": "读取当前 DOCX、XLSX 或 PPTX 的共同草稿、表格、工作表、幻灯片对象、图表和动画。仅传path读取内容；列部件用object:{format:\"xlsx\",packageParts:true}，读取单个部件用object:{format:\"xlsx\",packagePart:\"xl/workbook.xml\"}，format须与文件一致。packageParts/packagePart放在object内。按返回的binding.fileVersion、部件版本及对象身份修改；Office修改后的回读继续使用本工具。"
+      "summary": "读取当前 DOCX、XLSX 或 PPTX 的共同草稿、表格、工作表、幻灯片对象、图表和动画。仅传 path 读取内容，office.edit 自动绑定此次观察到的版本。XLSX 可传 find:{text,sheets?:\"all\"|表名数组,areas?,caseSensitive?,exact?,formulas?} 仅返回可见命中 matches。底层编辑可用object:{format:\"xlsx\",packageParts:true}列部件，用object:{format:\"xlsx\",packagePart:\"xl/workbook.xml\"}读部件，format须与文件一致。"
     },
     {
       "id": "presentation.update",
@@ -2078,7 +2101,7 @@
       "carriers": [
         "component"
       ],
-      "summary": "修改已读工程路径，由唯一正式事务提交，可撤销并进入恢复稿，不自动存盘。小改文字或JSON字段用{path,edits:[{old:已读唯一短原文,new:替换短原文}]}，省略intent；软件保留未改字段和内部身份，不重抄完整data。edits是字段，不是intent值；同项全部替换成功才提交。content/from/edits三选一。普通content保留原对象frame、顺序及邻居；style改外观/CSS，redo重做明确范围。insert向页面或容器添加HTML/CSS/SVG，或对象草稿JSON {kind:\"objects\",objects:[{definitionId,data,...}或{builtinKey,data?,...}]}；builtinKey支持guoling.text/formula/shape/table/chart/input，仅省略data时生成专业默认；提供的data须是完整正式结构，已有definitionId须配data。成组新内容用HTML/CSS的grid/flex表达排版，软件测量生成frame和身份；原生文字/表/图/选择题用有CSS尺寸的<guoling-native>JSON {nativeType:text/table/chart/choice,inputs:{text:…/table:…/chart:…/choice:…}}；必须原生的标题用text输入，可带appearance:{fontSize,bold,color}，普通h1/h2按可等价能力转换，得到独立可编辑对象。已有精确坐标或逐项修改用batch内object.insert/update；对象草稿frame为{width,height,transform}。children为子稿，无frame原生group可用grid/flex及普通CSS，文字随列宽增高。独立幕、场景或结局用正式命名页，场内变化用命名状态；它们可承载局部程序。整作需要同一连续时钟、相机或高频模拟且不要求场景独立编辑时，用entry.html + intent:program.set；该程序根不是creation Workflow的正式页面目标。已有程序可沿同一根实例增改；主Source enhance追加导出函数的JS/TS模块（如export default context=>{}），完整组件用content；.modules/路径直接局改一个Web作者模块，保留其他模块与组件实现。operations在同工程成批准备已有路径，可用项一次提交并一次撤销；普通失败保留可用兄弟项，必要候选链失败不提交该链。operations逐项返回operationIndex与committed/not_committed/unknown，只修失败项；unknown沿原operationId结算，不重放。canonical batch规划失败则全批不提交。批量新页使用顶层pages+surface.add，支持各页首稿。from可直接采用计算或子任务同组来源，软件收齐依赖、资源和已有assetId；局部region/frame/viewport保人工定位。源码实例覆盖只作用当前实例，共享定义作用全部引用。project.json改作品设置，theme.css改主题，body改连续正文，spatial.json改旅程，container.json改容器；按需读取references中的布局/API示例。成功files给后续路径与提交版本，complete区分实际全文和目录；失败保留输入并给局部修复入口，staleSnapshot重读当前稿，unknown先查原操作。 surface.add 和 surface.title 成功时的 targets[] 给出页面 surfaceId、正式 path 和可直接用于原生操作的整页 target。source.imports 用 imports:{源码import名称:已读components共享Source主入口路径或null}连接/解除一个既有共享定义；仅改指定绑定，保留源码、资源与人工字段，真实编译和并发检查随同次事务完成。 project省略时使用本任务当前课件；明确file.create/file.open后接续该课件。显式project可参考或修改另一课，不改变当前课件。"
+      "summary": "修改已读工程路径，由唯一正式事务提交，可撤销并进入恢复稿，不自动存盘。小改文字或JSON字段用{path,edits:[{old:已读唯一短原文,new:替换短原文}]}，省略intent；软件保留未改字段和内部身份，不重抄完整data。edits是字段，不是intent值；同项全部替换成功才提交。content/from/edits三选一。普通content保留原对象frame、顺序及邻居；style改外观/CSS，redo重做明确范围。insert向页面或容器添加HTML/CSS/SVG，或对象草稿JSON {kind:\"objects\",objects:[{definitionId,data,...}或{builtinKey,data?,...}]}；builtinKey支持guoling.text/formula/shape/table/chart/input，仅省略data时生成专业默认；提供的data须是完整正式结构，已有definitionId须配data。成组新内容用HTML/CSS的grid/flex表达排版，软件测量生成frame和身份；原生文字/表/图/选择题用有CSS尺寸的<guoling-native>JSON {nativeType:text/table/chart/choice,inputs:{text:…/table:…/chart:…/choice:…}}；页面需要选择反馈时，把同一题的声明放进本页排版，如 <guoling-native style=\"display:block;height:220px\">{\"nativeType\":\"choice\",\"inputs\":{\"choice\":{\"options\":[{\"text\":\"…\",\"correct\":true},{\"text\":\"…\"}],\"feedback\":{\"success\":\"…\",\"failure\":\"…\"}}}}</guoling-native>，已有题干可省略choice.prompt。必须原生的标题用text输入，可带appearance:{fontSize,bold,color}，普通h1/h2按可等价能力转换，得到独立可编辑对象。已有精确坐标或逐项修改用batch内object.insert/update；对象草稿frame为{width,height,transform}。children为子稿，无frame原生group可用grid/flex及普通CSS，文字随列宽增高。独立幕、场景或结局用正式命名页，场内变化用命名状态；它们可承载局部程序。整作需要同一连续时钟、相机或高频模拟且不要求场景独立编辑时，用entry.html + intent:program.set；该程序根不是creation Workflow的正式页面目标。已有程序可沿同一根实例增改；主Source enhance追加导出函数的JS/TS模块（如export default context=>{}），完整组件用content；.modules/路径直接局改一个Web作者模块，保留其他模块与组件实现。operations在同工程成批准备已有路径，可用项一次提交并一次撤销；普通失败保留可用兄弟项，必要候选链失败不提交该链。operations逐项返回operationIndex与committed/not_committed/unknown，只修失败项；unknown沿原operationId结算，不重放。canonical batch规划失败则全批不提交。人读呈现稿已带逐幕HTML时，用{path:\"pages\",intent:\"surface.add\",firstPage,pagesFrom:\"作品/02-呈现脚本.md\",assetBase:\"素材目录\"}整批采用；MD各幕标题下的html围栏提供该页自由构图，共用css围栏只写一次，围栏外讲者说明保在原稿。也可用顶层 pages+surface.add，每页直接放 content/from；firstPage 可采用 file.create 返回的首个空白页 path，sharedCss 只写一次；assetBase 给出内联页面相对素材所在的工作区目录，软件把引用的图片、字体等一起保存。线性讲演可在HTML按钮写data-guoling-nav=\"step.next\"或\"step.previous\"沿正式状态和页序推进；本幕按步揭示用pages项reveals:[{title:\"查阅来源\",show:[\"馆方图注\"]}]，show匹配独立对象的aria-label或作者名称。一次返回正式页面及其内容路径。from可直接采用计算或子任务同组来源，软件收齐依赖、资源和已有assetId；局部region/frame/viewport保人工定位。源码实例覆盖只作用当前实例，共享定义作用全部引用。project.json改作品设置，theme.css改主题，body改连续正文，spatial.json改旅程，container.json改容器；按需读取references中的布局/API示例。成功files给后续路径与提交版本，complete区分实际全文和目录；失败保留输入并给局部修复入口，staleSnapshot重读当前稿，unknown先查原操作。 surface.add 和 surface.title 成功时的 targets[] 给出页面 surfaceId、正式 path 和可直接用于原生操作的整页 target。source.imports 用 imports:{源码import名称:已读components共享Source主入口路径或null}连接/解除一个既有共享定义；仅改指定绑定，保留源码、资源与人工字段，真实编译和并发检查随同次事务完成。 project省略时使用本任务当前课件；明确file.create/file.open后接续该课件。显式project可参考或修改另一课，不改变当前课件。"
     },
     {
       "id": "project.list",
@@ -2578,7 +2601,7 @@
         "component"
       ],
       "summary": "从材料到正式对象",
-      "keywords": "# 从材料到正式对象 ## 普通内容直接装配 ## 场景与状态接线 ## 专业表格与图表数据 ### 专业数据接入局部计算 ## 图示、图片与局部程序"
+      "keywords": "# 从材料到正式对象 ## 普通内容直接装配 ## 共享 Runtime 与原生覆盖 ## 场景与状态接线 ## 专业表格与图表数据 ### 专业数据接入局部计算 ## 图示、图片与局部程序"
     },
     {
       "id": "reference:orchestrate-courseware/native-scene-interaction",
@@ -2626,7 +2649,7 @@
         "component"
       ],
       "summary": "呈现脚本：把内容变成观众经历",
-      "keywords": "# 呈现脚本：把内容变成观众经历 ## 让表达服务这部作品 ## 写出实际呈现 ## 传递决定，也保留判断空间 ## 按需要深化与收口"
+      "keywords": "# 呈现脚本：把内容变成观众经历 ## 让表达服务这部作品 ## 写出实际呈现 ## 选定页内落点与连续过程 ## 传递决定，也保留判断空间 ## 按需要深化与收口"
     },
     {
       "id": "reference:orchestrate-courseware/production",
@@ -2650,7 +2673,7 @@
         "component"
       ],
       "summary": "制作与交付",
-      "keywords": "# 制作与交付 ## 体验记录与正式载体 ## 分组、共享决定与协作 ## 必要检查与停止 ## 作者路径与导航 ## 布局、素材与正式装配 ## 回执与来源 ## 保存、交付与续改"
+      "keywords": "# 制作与交付 ## 表达与编辑 ## 直接进入当前工程 ## 检查与交回 ## 按当前问题取用方法"
     },
     {
       "id": "reference:orchestrate-courseware/script-assemble-html",
@@ -3130,7 +3153,7 @@
         "component"
       ],
       "summary": "用意图计划协调有独立产物、机械处理或成果依赖的复杂任务；软件生成执行协议、派工、交接、保存和检查，模型负责业务与必要修订，简单任务直接完成。",
-      "keywords": "# 按任务需要组织 Workflow"
+      "keywords": "# 按任务需要组织 Workflow ## 选择任务与阶段 ## 正式作品的制作编排 ## 继续、修订与收口"
     },
     {
       "id": "skill:research-and-report",
@@ -3339,7 +3362,7 @@
       "carriers": [
         "component"
       ],
-      "summary": "读取参考页可替换的正文槽位、原文及局部问题。capacity 仅说明原框尺寸或原排版，不是文字适配检查结果。后续 surface.remix 使用返回的槽位引用，不需提供对象身份或字段路径。"
+      "summary": "用文档或页面 target 和 scope=course 一次读取全课原生文字和可定位的网页正文，返回 target 与 fields 供 course.productivity 的 fields 请求填写。程序动态文字需用画布选区或 Source 工具。省略 scope 时读取单个参考页的正文槽位，用于 surface.remix 另建改写页。capacity 说明原框尺寸或原排版。"
     },
     {
       "id": "teacher.ensure",
@@ -3669,6 +3692,7 @@
     "tools/html.input.json",
     "tools/html.navigate.json",
     "tools/html.observe.json",
+    "tools/html.update.json",
     "tools/image.edit.json",
     "tools/image.fetch.json",
     "tools/image.generate.json",

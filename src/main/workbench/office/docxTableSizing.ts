@@ -1,6 +1,6 @@
 import type { DocxAdvancedEdit, DocxTableColumnSizing } from '../../../shared/workbench/docxAdvancedEditing'
 import { children, descendants, NS } from './officePackage'
-import { readDocxTableLayout } from './docxTableEditing'
+import { readDocxTableGrid, readDocxTableLayout, writeDocxTableCellWidth } from './docxTableEditing'
 import { docxEditError } from './docxEditErrors'
 
 const child = (element: Element, name: string) => children(element, NS.word, name)[0]
@@ -24,17 +24,16 @@ function zeroSpacing(properties: Element | undefined) {
 
 /** Read the existing grid without repairing, normalizing or rewriting any node. */
 export function readDocxTableColumnSizing(table: Element): DocxTableColumnSizing {
-  const layout = readDocxTableLayout(table), grids = children(table, NS.word, 'tblGrid'), grid = grids[0]
-  const columns = grid ? children(grid, NS.word, 'gridCol') : []
-  const twips = columns.map(column => Number(column.getAttributeNS(NS.word, 'w')))
-  const validGrid = grids.length === 1 && attributes(grid, []) && elements(grid).length === columns.length && columns.length === layout.columns &&
-    columns.every((column, index) => attributes(column, ['w']) && !elements(column).length && Number.isInteger(twips[index]) && twips[index] > 0)
+  const layout = readDocxTableLayout(table)
+  const { grid, columns, twips, complete, total, fixedWidth } = readDocxTableGrid(table, layout.columns)
+  const validGrid = complete && attributes(grid, []) && elements(grid).length === columns.length &&
+    columns.every(column => attributes(column, ['w']) && !elements(column).length)
   const widths = validGrid ? twips.map(width => Math.round(width * 25.4 / 1440 * 100) / 100) : []
   const unsupported = (message: string): DocxTableColumnSizing => ({ widths, editable: false, convertible: false, message })
   if (!layout.simple || layout.rows.length > 1000 || layout.columns > 20 || layout.cells.some(row => row.some(cell => cell.properties.colspan !== 1 || cell.properties.rowspan !== 1 || cell.properties.skip))) return unsupported('合并、嵌套或不规则表格的原尺寸保留；普通规则表格可调整列宽。')
   // Eligibility uses the original integer units. Independently rounded display
   // millimeters can exceed the total by 0.01 even for a legal 31680-twip grid.
-  if (!validGrid || twips.some(width => width < minimumColumnTwips) || twips.reduce((total, width) => total + width, 0) > maximumTableTwips) return unsupported('原件网格尺寸不完整或超出当前列宽范围，已保留原尺寸。')
+  if (!validGrid || twips.some(width => width < minimumColumnTwips) || total > maximumTableTwips) return unsupported('原件网格尺寸不完整或超出当前列宽范围，已保留原尺寸。')
   const properties = child(table, 'tblPr')
   if (children(table, NS.word, 'tblPr').length > 1 || !ordinaryProperties(properties, tableProperties) || !zeroSpacing(properties)) return unsupported('此表格含特殊布局或未知表属性，原尺寸已保留。')
   const layoutElement = properties && child(properties, 'tblLayout'), mode = layoutElement?.getAttributeNS(NS.word, 'type') ?? 'autofit'
@@ -48,12 +47,15 @@ export function readDocxTableColumnSizing(table: Element): DocxTableColumnSizing
     if (children(row, NS.word, 'trPr').length > 1 || overrides.length > 1 || !ordinaryProperties(overrides[0], ['tblBorders', 'shd', 'tblCellMar', 'tblLook']) || !ordinaryProperties(rowProps, rowProperties) || !zeroSpacing(rowProps)) return unsupported('此表格含行级布局覆盖或未知行属性，原尺寸已保留。')
     for (const [column, cell] of layout.cells[rowIndex].entries()) {
       const props = child(cell.node, 'tcPr'), cellWidth = props && child(props, 'tcW')
-      if (!props || children(cell.node, NS.word, 'tcPr').length !== 1 || !ordinaryProperties(props, cellProperties) || !cellWidth || !attributes(cellWidth, ['w', 'type']) || elements(cellWidth).length || cellWidth.getAttributeNS(NS.word, 'type') !== 'dxa' || Number(cellWidth.getAttributeNS(NS.word, 'w')) !== twips[column]) return unsupported('单元格宽度与原件网格不一致，已保留原尺寸。')
-      const direction = child(props, 'textDirection')
+      // office.create writes a complete grid with no per-cell preferred widths.
+      // An omitted tcW has no conflicting width to preserve when fixing the grid.
+      if (children(cell.node, NS.word, 'tcPr').length > 1 || !ordinaryProperties(props, cellProperties) ||
+        cellWidth && (!attributes(cellWidth, ['w', 'type']) || elements(cellWidth).length || cellWidth.getAttributeNS(NS.word, 'type') !== 'dxa' || Number(cellWidth.getAttributeNS(NS.word, 'w')) !== twips[column])) return unsupported('单元格宽度与原件网格不一致，已保留原尺寸。')
+      const direction = props && child(props, 'textDirection')
       if (direction && direction.getAttributeNS(NS.word, 'val') !== 'lrTb') return unsupported('竖排单元格的原尺寸保留；普通横排表格可调整列宽。')
     }
   }
-  const editable = mode === 'fixed' && widthType === 'dxa' && Math.abs(preferredWidth - twips.reduce((total, width) => total + width, 0)) <= 1
+  const editable = !!fixedWidth
   return { widths, editable, convertible: !editable,
     message: editable ? '拖动表格列边界调整宽度；Esc 取消。' : '原件采用自动、百分比或不同首选宽度；可显式固定为原网格列宽后调整。' }
 }
@@ -85,8 +87,5 @@ export function resizeDocxTableColumns(body: Element, edit: Extract<DocxAdvanced
   width.setAttributeNS(NS.word, 'w:type', 'dxa'); width.setAttributeNS(NS.word, 'w:w', String(twips.reduce((total, value) => total + value, 0)))
   layout.setAttributeNS(NS.word, 'w:type', 'fixed')
   children(grid, NS.word, 'gridCol').forEach((column, index) => column.setAttributeNS(NS.word, 'w:w', String(twips[index])))
-  for (const row of children(table, NS.word, 'tr')) children(row, NS.word, 'tc').forEach((cell, index) => {
-    const cellWidth = child(child(cell, 'tcPr')!, 'tcW')!
-    cellWidth.setAttributeNS(NS.word, 'w:type', 'dxa'); cellWidth.setAttributeNS(NS.word, 'w:w', String(twips[index]))
-  })
+  for (const row of children(table, NS.word, 'tr')) children(row, NS.word, 'tc').forEach((cell, index) => writeDocxTableCellWidth(cell, twips[index]))
 }

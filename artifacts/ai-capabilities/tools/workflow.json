@@ -205,6 +205,62 @@
                         "type": "string"
                       },
                       "type": "array"
+                    },
+                    "slides": {
+                      "anyOf": [
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "assetBase": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "create": {
+                              "description": "新讲演的工作区相对文件名，如 展览.glx。软件在呈现稿就绪后创建工程、绑定首个空白页。",
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "save": {
+                              "const": true,
+                              "type": "boolean"
+                            }
+                          },
+                          "required": [
+                            "create",
+                            "save"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "assetBase": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "firstPage": {
+                              "description": "file.create 回执中首个空白页的正式结构 path。",
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "project": {
+                              "description": "file.open/create 返回的 data.target 文档短句柄；不是文件路径、documentId 或正文 writableTarget。",
+                              "maxLength": 200,
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "save": {
+                              "type": "boolean"
+                            }
+                          },
+                          "required": [
+                            "project",
+                            "firstPage"
+                          ],
+                          "type": "object"
+                        }
+                      ],
+                      "description": "按稿装配原生 Slides。授权新建和保存时只需 create 和 save:true，已有空白稿沿用 project 和 firstPage。"
                     }
                   },
                   "required": [

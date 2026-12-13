@@ -7,7 +7,7 @@ import { uiDocumentEvent } from '../../src/main/workbench/uiDocumentSnapshot'
 import type { DocumentHostAPI } from '../../src/shared/workbench/desktop'
 import type { DocumentHostEvent, DocumentOperation } from '../../src/shared/workbench/document'
 
-async function fixture() {
+async function fixture(withHead = false) {
   const session = await DocumentSession.create({ documentId: 'events', epoch: 'epoch', model: { kind: 'text', source: 'before',
     resources: { assets: { retained: new Uint8Array(512 * 1024).fill(7) }, components: {} } },
     binding: { kind: 'file', path: 'C:/event.txt', version: null, bindingVersion: 1 } }, createTextDriver(), {
@@ -21,16 +21,43 @@ async function fixture() {
     if (!drop) for (const listener of listeners) listener(transported)
   })
   const read = vi.fn(async () => session.read())
-  const api = { read, subscribe(listener: (event: DocumentHostEvent) => void) { listeners.add(listener); return () => { listeners.delete(listener) } },
+  const readHead = vi.fn(() => session.drainHead())
+  const api = { read, ...(withHead ? { readHead } : {}), subscribe(listener: (event: DocumentHostEvent) => void) { listeners.add(listener); return () => { listeners.delete(listener) } },
     dispatch(operation: DocumentOperation) { return session.execute(operation) }, async lookup(_id: string, operationId: string) { return session.lookupOperation(operationId) },
   } as unknown as DocumentHostAPI
   const projection = await DocumentProjection.attach(api, session.documentId)
   const replace = (id: string, source: string) => session.execute({ ...session.readIdentity(), operationId: id, baseRevision: session.readIdentity().revision,
     actor: 'external', mutation: { type: 'command', command: { type: 'markdown.replace', source } } })
-  return { session, projection, events, read, replace, drop: (value: boolean) => { drop = value } }
+  return { session, projection, events, read, readHead, replace, drop: (value: boolean) => { drop = value } }
 }
 
 describe('accepted document updates across the existing UI event stream', () => {
+  it('refreshes live access without recopying media and refetches a missing update even at the same revision', async () => {
+    const h = await fixture(true)
+    try {
+      const model = h.projection.read().committed!.model
+      h.drop(true)
+      h.session.setHumanEditingGuard(() => true)
+      await h.projection.synchronize()
+      expect(h.projection.read().committed!.humanEditingBlocked).toBe(true)
+      expect(h.projection.read().committed!.model).toBe(model)
+      expect(h.readHead).toHaveBeenCalledTimes(1)
+      expect(h.read).toHaveBeenCalledTimes(1) // initial attachment only
+      const detached = await h.projection.drain()
+      detached.model.resources.assets.retained![0] = 0
+      expect(model.resources.assets.retained![0]).toBe(7)
+      h.session.setHumanEditingGuard(() => false)
+      await h.session.save()
+      await h.projection.synchronize()
+      expect(h.read).toHaveBeenCalledTimes(2)
+      expect(h.projection.read().committed).toMatchObject({ dirty: false, humanEditingBlocked: false, revision: detached.revision })
+      await h.replace('outside', 'external change')
+      await h.projection.synchronize()
+      expect(h.read).toHaveBeenCalledTimes(3)
+      expect(h.projection.read().committed!.model).toMatchObject({ source: 'external change' })
+    } finally { h.projection.dispose() }
+  })
+
   it('retains content and resources on a same-revision read while accepting actual metadata', async () => {
     const h = await fixture(), model = h.projection.read().committed!.model
     await h.projection.drain()

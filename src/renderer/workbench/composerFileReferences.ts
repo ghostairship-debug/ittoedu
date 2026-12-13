@@ -1,5 +1,5 @@
 import type { ExecutionFileContext, ExecutionFileReference } from '../../shared/workbench/fileContext'
-import { focusPathKey, type FocusedWorkbenchFile } from './officeFocus'
+import { focusPathKey, pptxTableCellsLabel, type FocusedWorkbenchFile } from './officeFocus'
 
 export type FileReferenceChoice = ExecutionFileReference['scope'] | 'focus'
 export type ExplicitFileReferenceScope = ExecutionFileReference['scope']
@@ -59,6 +59,7 @@ export function refreshFileContextVersions(captured: ExecutionFileContext, curre
 export function fileReferenceLabel(reference: ExecutionFileReference): string {
   const focus = reference.focus
   if (reference.scope === 'object' && focus?.image !== undefined) return `图片 ${focus.image + 1}${focus.imageName ? ` · ${focus.imageName}` : ''}`
+  if (reference.scope === 'object' && focus?.tableCells?.length && focus.page !== undefined) return `第 ${focus.page + 1} 页 · ${pptxTableCellsLabel(focus.tableCells)}`
   if (reference.scope === 'object') return `第 ${focus?.page !== undefined ? focus.page + 1 : '?'} 页 · ${focus?.shapeIds?.length ?? 0} 个对象`
   if (reference.scope === 'page') return `第 ${focus?.page !== undefined ? focus.page + 1 : '?'} 页`
   if (reference.scope === 'range') return `单元格 ${focus?.ranges?.join('、') ?? focus?.range ?? ''}`

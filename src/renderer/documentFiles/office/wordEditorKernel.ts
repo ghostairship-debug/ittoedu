@@ -1,10 +1,10 @@
 import { Fragment, Slice } from 'prosemirror-model'
-import { EditorState, Selection, TextSelection } from 'prosemirror-state'
+import { EditorState, Plugin, Selection, TextSelection } from 'prosemirror-state'
 import { EditorView } from 'prosemirror-view'
 import { baseKeymap, splitBlock, toggleMark } from 'prosemirror-commands'
 import { keymap } from 'prosemirror-keymap'
 import { tableEditing } from 'prosemirror-tables'
-import { toWordEditorDocument, wordEditorSchema, wordParagraphs, wordTransactionEdits, wordHtmlPasteTransaction, wordHtmlPasteMeta, type WordEdit, type WordInspection } from './wordEditorModel'
+import { toWordEditorDocument, wordEditorSchema, wordListDecorations, wordParagraphs, wordTransactionEdits, wordHtmlPasteTransaction, wordHtmlPasteMeta, type WordEdit, type WordInspection } from './wordEditorModel'
 import { wordImagePlugin, wordImagePosition } from './wordImagePlugin'
 import { captureWordToolbarSelection } from './wordToolbarSelection'
 import { wordTableResizing } from './wordTableResizing'
@@ -34,7 +34,8 @@ export function createWordEditor(element: HTMLElement, inspection: WordInspectio
   let editable = true
   let pendingHtmlPaste: { error?: string } | undefined
   const tableResize = wordTableResizing({ resize: (table, widths, version) => options.resizeTableColumns?.(table, widths, version) ?? Promise.resolve(false), version: () => options.readVersion?.() ?? '', error: options.error })
-  const plugins = [wordListKeyboard(options.error), keymap({
+  // The file editor sets view-level decorations independently when search opens or closes.
+  const plugins = [wordListKeyboard(options.error), new Plugin({ props: { decorations: wordListDecorations() } }), keymap({
     'Mod-s': () => { options.save(); return true },
     'Mod-z': () => { options.history(false); return true }, 'Mod-y': () => { options.history(true); return true }, 'Shift-Mod-z': () => { options.history(true); return true },
     'Mod-b': toggleMark(wordEditorSchema.marks.bold), 'Mod-i': toggleMark(wordEditorSchema.marks.italic), 'Mod-u': toggleMark(wordEditorSchema.marks.underline),
@@ -62,8 +63,8 @@ export function createWordEditor(element: HTMLElement, inspection: WordInspectio
     },
     clipboardTextParser(text, context) {
       pendingHtmlPaste = undefined
-      const style = context.parent.type === wordEditorSchema.nodes.paragraph ? context.parent.attrs.style : {}
-      const paragraphs = text.replace(/\r\n?/g, '\n').split('\n').map(line => wordEditorSchema.nodes.paragraph.create({ style }, line ? wordEditorSchema.text(line, context.marks()) : undefined))
+      const { style, numbering } = context.parent.attrs
+      const paragraphs = text.replace(/\r\n?/g, '\n').split('\n').map(line => wordEditorSchema.nodes.paragraph.create({ style, numbering }, line ? wordEditorSchema.text(line, context.marks()) : undefined))
       return new Slice(Fragment.from(paragraphs), 1, 1)
     },
     handleDOMEvents: {

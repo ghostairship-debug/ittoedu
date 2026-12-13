@@ -8,6 +8,7 @@ import { AgentFileService } from '../../src/main/workbench/execution/AgentFileSe
 import type { AgentFileContext } from '../../src/core/tools/AgentFileTools'
 import { applyOfficeContent, inspectOfficeContent } from '../../src/main/workbench/office/OfficeContentService'
 import { OfficeFileService } from '../../src/main/workbench/office/OfficeFileService'
+import { complexPptxFixture } from '../helpers/officeComplexFixture20261103'
 
 const roots: string[] = []
 afterEach(async () => {
@@ -37,6 +38,61 @@ function deferred() {
 }
 
 describe('Office agent file authority and observed versions', () => {
+  it('binds short PPT targets to observed revisions and validates explicit preconditions and card selection', async () => {
+    const f = await fixture(), filename = path.join(f.workspace, 'chart.pptx')
+    await fs.writeFile(filename, await complexPptxFixture())
+    const office = new OfficeFileService(f.host), opened = await office.bindWorking(filename, true)
+    const read = async () => {
+      const result = await office.inspect(await office.bindWorking(filename), 'pptx')
+      if (result.inspection.format !== 'pptx') throw new Error('expected PPTX')
+      return result.inspection.slides[0]
+    }
+    const slide = await read(), chart = slide.shapes.find(s => s.chart)!, title = slide.shapes.find(s => s.name === 'title')!
+    const change = { type: 'chartValue', slide: 0, shapeId: chart.shapeId, series: 0, point: 1, value: 45 }
+    const edit = (edits: unknown[], id: string) => f.files.executeOffice(f.context, 'office.edit',
+      { path: filename, content: { format: 'pptx', edits } }, id)
+    await f.files.executeOffice(f.context, 'office.inspect', { path: filename }, 'read')
+    await expect(edit([{ ...change, chartVersion: '0'.repeat(64) }], 'bad-chart')).rejects.toThrow('图表身份或版本')
+    await expect(edit([{ ...change, partVersion: '0'.repeat(64) }], 'bad-slide')).rejects.toThrow('幻灯片内容已改变')
+    await office.edit(opened, { format: 'pptx', operation: 'edit', edits: [{ slide: 0, shapeId: title.shapeId, text: 'Human' }] }, { actor: 'human' })
+    await expect(edit([{ type: 'runText', slide: 0, shapeId: title.shapeId, paragraph: 0, run: 0, text: 'AI' }], 'conflict')).rejects.toThrow('冲突')
+    await edit([change], 'chart')
+    await edit([{ ...change, point: 0, value: 99 }, { type: 'animationTiming', slide: 0, timingId: '2', durationMs: 650 }], 'followup')
+    const updated = await read()
+    expect(updated.shapes.find(s => s.chart)?.chart?.series[0].values.map(point => point.value)).toEqual([99, 45, 33])
+    expect(updated.shapes.find(s => s.shapeId === title.shapeId)?.text).toBe('Human')
+    expect(updated.animations?.find(a => a.id === '2')?.duration).toBe('650')
+    f.files.captureOfficeDraftTargets(f.context.runId, { references: [], openFiles: [], officeCard: {
+      ...opened, restrictToSelection: true, selection: { format: 'pptx', page: 0, part: slide.part, shapeIds: [title.shapeId] },
+    } })
+    await expect(edit([change], 'outside')).rejects.toThrow('选区')
+  })
+
+  it('does not apply surrounding edits if the task cannot read the requested image', async () => {
+    const f = await fixture(), filename = path.join(f.workspace, 'lesson.docx')
+    await f.files.executeOffice(f.context, 'office.inspect', { path: filename }, 'read')
+    await expect(f.files.executeOffice(f.context, 'office.edit', { path: filename, content: {
+      format: 'docx', edits: [...editedContent.edits, { type: 'insertImage', after: 0, source: 'material:other-run' }],
+    } }, 'denied', undefined, async () => { throw new Error('未授权图片') })).rejects.toThrow('未授权图片')
+    expect(inspectOfficeContent(await fs.readFile(filename), 'docx')).toMatchObject({ paragraphs: [{ text: 'Before' }] })
+  })
+
+  it('resolves a native part version only from the observed file and retains explicit stale guards', async () => {
+    const f = await fixture(), filename = path.join(f.workspace, 'lesson.docx')
+    const office = new OfficeFileService(f.host)
+    await office.bindWorking(filename, true)
+    const part = 'word/document.xml'
+    const update = (id: string, partVersion?: string) => f.files.executeOffice(f.context, 'office.deepEdit', {
+      path: filename, content: { format: 'docx', packagePart: { part, partVersion },
+        native: { path: [{ name: 'w:body' }, { name: 'w:p' }], xml: '<w:p><w:r><w:t>Revised</w:t></w:r></w:p>' } },
+    }, id)
+    await f.files.executeOffice(f.context, 'office.inspect', { path: filename }, 'regular')
+    await expect(update('unobserved')).rejects.toThrow('未观察到目标部件')
+    await f.files.executeOffice(f.context, 'office.inspect', { path: filename, object: { format: 'docx', packagePart: part } }, 'native')
+    await expect(update('stale', '0'.repeat(64))).rejects.toThrow('部件版本已改变')
+    expect((await update('observed')).data).toMatchObject({ status: 'draft', inspection: { paragraphs: [{ text: 'Revised' }] } })
+  })
+
   it('keeps a captured open Office session across draft revisions and rejects disk fallback after close', async () => {
     const f = await fixture(), filename = path.join(f.workspace, 'lesson.docx')
     const office = new OfficeFileService(f.host), draft = await office.bindWorking(filename, true)

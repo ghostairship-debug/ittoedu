@@ -47,15 +47,17 @@ export function useLessonWorkspaceController(props: LessonWorkspaceControllerPro
   current.current = { lesson, lessons }
   const workspaceGeneration = useRef(0), projectListing = useRef(0), projectPicker = useRef(0)
   const workspaceRef = useRef(workspace); workspaceRef.current = workspace
+  const latestRecentWrite = useRef<string[] | undefined>(undefined)
   const actionTicket = useRef(0)
   const courseImport = useRef<AbortController | null>(null)
 
   useEffect(() => {
     let live = true
     let generation = workspaceGeneration.current
+    const startingRecent = latestRecentWrite.current
     void props.lessonOperation({ operation: 'recent-workspaces' })
       .then(async result => {
-        if (!live) return
+        if (!live || startingRecent !== latestRecentWrite.current) return
         const list = result.recent ?? []
         setRecent(list)
         // 启动默认回到上一次的工作空间；无记录或记录已失效时留在着陆页。
@@ -94,6 +96,17 @@ export function useLessonWorkspaceController(props: LessonWorkspaceControllerPro
     setStandalone(true)
     setMobilePane('workbench')
   }
+  function setWorkspaceContext(directory: string | null, nextLessons: LessonWorkspace[]) {
+    workspaceRef.current = directory
+    ++projectListing.current; ++projectPicker.current
+    setWorkspace(directory); setStandalone(false); setSelectedDirectory(directory); setLessons(nextLessons); setLesson(null)
+    setProjects([]); setActiveDirectory(null); setProjectNotice(null); setProjectFolder(null); setProjectName('')
+  }
+  function updateRecent(list: string[] | undefined) {
+    if (!list) return
+    latestRecentWrite.current = list
+    setRecent(list)
+  }
   async function openWorkspace(directory?: string, create = false, onOpened?: () => void) {
     props.tabs.cancelNavigation()
     cancelNewCourseFromPptx()
@@ -101,14 +114,14 @@ export function useLessonWorkspaceController(props: LessonWorkspaceControllerPro
     await stopAndFlush()
     if (generation !== workspaceGeneration.current) return
     const result = await props.lessonOperation(directory ? { operation: 'open-workspace', directory } : { operation: 'choose-workspace', create })
+    updateRecent(result.recent)
     if (generation !== workspaceGeneration.current || result.cancelled || !result.directory) return
     const listing = await props.lessonOperation({ operation: 'list-lessons', directory: result.directory })
     if (generation !== workspaceGeneration.current) return
+    if (result.recent && latestRecentWrite.current !== result.recent &&
+        !latestRecentWrite.current?.some(item => sameWorkspacePath(item, result.directory))) return
     try { localStorage.setItem(LAST_WORKSPACE_KEY, result.directory) } catch { /* 隐私模式等场景下无法持久化，忽略 */ }
-    workspaceRef.current = result.directory
-    ++projectListing.current; ++projectPicker.current
-    setWorkspace(result.directory); setStandalone(false); setSelectedDirectory(result.directory); setLessons(listing.lessons ?? []); setLesson(null)
-    setProjects([]); setActiveDirectory(null); setProjectNotice(null); setProjectFolder(null); setProjectName('')
+    setWorkspaceContext(result.directory, listing.lessons ?? [])
     onOpened?.()
     try {
       await loadProjects(result.directory)
@@ -118,6 +131,21 @@ export function useLessonWorkspaceController(props: LessonWorkspaceControllerPro
       setActiveDirectory({ kind: 'workspace' })
     }
     catch (reason) { if (generation === workspaceGeneration.current) setError((reason as Error).message) }
+  }
+  async function removeWorkspace(directory: string) {
+    if (sameWorkspacePath(directory, workspaceRef.current)) {
+      props.tabs.cancelNavigation()
+      cancelNewCourseFromPptx()
+      const generation = ++workspaceGeneration.current
+      await stopAndFlush()
+      if (generation !== workspaceGeneration.current) return
+    }
+    const result = await props.lessonOperation({ operation: 'remove-workspace', directory })
+    updateRecent(result.recent)
+    try {
+      if (sameWorkspacePath(localStorage.getItem(LAST_WORKSPACE_KEY), directory)) localStorage.removeItem(LAST_WORKSPACE_KEY)
+    } catch { /* 隐私模式等场景下无法持久化，忽略 */ }
+    if (sameWorkspacePath(directory, workspaceRef.current)) setWorkspaceContext(null, [])
   }
   async function loadProjects(root?: string) {
     const directory = root ?? workspaceRef.current
@@ -305,7 +333,7 @@ export function useLessonWorkspaceController(props: LessonWorkspaceControllerPro
     state: { workspace, standalone, recent, selectedDirectory, lessons, lesson, name, creating, error, busy, importingCourse, treeVersion, explorerOpen, mobilePane, projects, activeDirectory, projectFolder, projectName, projectNotice },
     actions: {
       captureNavigationIdentity: () => String(workspaceGeneration.current),
-      newCourse: newStandaloneProject, newCourseFromPptx, cancelNewCourseFromPptx, run, openWorkspace, activate, createLesson, createOffice, openFile, newStandaloneProject, detachLesson, showProject,
+      newCourse: newStandaloneProject, newCourseFromPptx, cancelNewCourseFromPptx, run, openWorkspace, removeWorkspace, activate, createLesson, createOffice, openFile, newStandaloneProject, detachLesson, showProject,
       loadProjects, createLessonProject, removeProject, pickProjectFolder, cancelProjectPick, openDirectoryContext,
       setSelectedDirectory, setName, setCreating, refreshTree: () => { if (workspace) { setSelectedDirectory(workspace); setTreeVersion(value => value + 1) } },
       setExplorerOpen, setMobilePane,

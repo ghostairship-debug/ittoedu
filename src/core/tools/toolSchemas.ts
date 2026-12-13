@@ -41,6 +41,17 @@ export const surfaceRecipeInputSchema = z.object({ target: semanticId, recipeId:
   height: z.number().finite().positive().optional().describe('current-page的题干与互动组合区域高度；x/y是区域左上角，省略沿已有插入默认。'),
 }).strict()
 export const courseProductivityInputSchema = z.object({ target: semanticId, request: z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('fields'), scope: z.literal('course'), replacements: z.record(semanticId, z.string()).optional()
+    .describe('手填时提供 surface.remix.inspect(scope=course) 的字段引用和新文字。'),
+    table: z.object({ from: semanticId.describe('任务已授权的 Markdown 对照表文件路径。'),
+      columns: z.object({ page: semanticId, original: semanticId, replacement: semanticId }).strict()
+        .describe('填写实际表头。page 列采用从 1 起的页码或完整页面名称。'),
+      lineBreak: semanticId.optional().describe('仅当业务表用特定文字表示换行时，填写该字面标记。'),
+    }).strict().optional().describe('有馆方等用户定稿对照表时直接采用整表，target 用副本的文档句柄，无需逐行誊写。'),
+  }).strict().superRefine((request, context) => {
+    if (Boolean(request.replacements) === Boolean(request.table))
+      context.addIssue({ code: 'custom', message: 'fields 需要提供 replacements 或 table 其中一种。' })
+  }),
   z.object({ kind: z.literal('text'), scope: z.enum(['page', 'surface', 'course']), find: z.string().min(1), replacement: z.string() }).strict(),
   z.object({ kind: z.literal('color'), scope: z.enum(['page', 'surface', 'course']), tokenId: semanticId,
     property: z.enum(['text', 'fill', 'stroke', 'background', 'all']) }).strict(),

@@ -1,16 +1,18 @@
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import { createPortal } from 'react-dom'
-import { Brush, Check, Redo2, Scan, SquareDashed, Undo2, X } from 'lucide-react'
+import { Brush, Check, Redo2, Scan, Sparkles, SquareDashed, Undo2, X } from 'lucide-react'
 import type { ExecutionDocumentReference } from '../../../shared/workbench/executionDesktop'
 import { visualRegionSchema, type VisualRegion } from '../../../shared/workbench/visualRegion'
 import type { RegionFrame } from './captureRegionFrame'
-import { cropRegion, rectangle, selectionBounds, type Mark, type Point } from './regionGeometry'
+import { cropRegion, rectangle, regionMask, selectionBounds, type Mark, type Point } from './regionGeometry'
+import { MediaRegionAi, openMediaRegion } from './MediaRegionAi'
 import './visualRegion.css'
 
 type AddRegion = (bytes: Uint8Array, region: VisualRegion) => void
-export function VisualRegionButton({ documents, disabled, add, report }: {
+export function VisualRegionButton({ documents, disabled, add, report, allowMediaEdit = false }: {
   documents: readonly ExecutionDocumentReference[]
   disabled: boolean
+  allowMediaEdit?: boolean
   add: AddRegion
   report(message: string): void
 }) {
@@ -33,9 +35,9 @@ export function VisualRegionButton({ documents, disabled, add, report }: {
   const close = () => { setFrame(undefined); button.current?.focus() }
   return <>
     <button ref={button} type="button" className="visual-region-trigger" disabled={disabled || loading}
-      title="框选画面或自由涂抹，引用到本条消息" aria-label="框选画面" aria-haspopup="dialog" aria-busy={loading}
+      title={allowMediaEdit ? '框选画面或自由涂抹，引用画面或修改图片、PDF 选区' : '框选画面或自由涂抹，引用到本条消息'} aria-label="框选画面" aria-haspopup="dialog" aria-busy={loading}
       onClick={() => void open()}><Scan size={16} /></button>
-    {frame && createPortal(<RegionPicker frame={frame} close={close} disabled={disabled}
+    {frame && createPortal(<RegionPicker frame={frame} close={close} disabled={disabled} allowMediaEdit={allowMediaEdit}
       add={(bytes, region) => { add(bytes, region); setFrame(undefined) }} />, document.body)}
   </>
 }
@@ -47,12 +49,16 @@ function MarkView({ mark }: { mark: Mark }) {
       strokeWidth={mark.size} strokeLinecap="round" strokeLinejoin="round" />
 }
 
-export function RegionPicker({ frame, close, add, disabled }: { frame: RegionFrame; close(): void; add: AddRegion; disabled: boolean }) {
+export function RegionPicker({ frame, close, add, disabled, allowMediaEdit = false }: {
+  frame: RegionFrame; close(): void; add: AddRegion; disabled: boolean; allowMediaEdit?: boolean
+}) {
   const dialog = useRef<HTMLDialogElement>(null), gesture = useRef<{ pointer: number; mark: Mark } | null>(null)
   const [mode, setMode] = useState<Mark['mode']>('rectangle'), [size, setSize] = useState(44)
   const [marks, setMarks] = useState<Mark[]>([]), [redo, setRedo] = useState<Mark[]>([])
   const [pending, setPending] = useState<Mark>(), [cursor, setCursor] = useState<Point>()
   const [saving, setSaving] = useState(false), [error, setError] = useState('')
+  const [edit, setEdit] = useState<ReturnType<typeof openMediaRegion>>()
+  const page = allowMediaEdit ? frame.anchors.find(anchor => anchor.media) : undefined
   const live = useRef(false), addRef = useRef(add), disabledRef = useRef(disabled)
   addRef.current = add; disabledRef.current = disabled
   const { width, height } = frame.bounds, viewport = { width, height }
@@ -70,6 +76,12 @@ export function RegionPicker({ frame, close, add, disabled }: { frame: RegionFra
   }
   const restore = () => {
     if (!gesture.current && redo.length) { setMarks([...marks, redo[redo.length - 1]]); setRedo(redo.slice(0, -1)) }
+  }
+  const modify = () => {
+    if (!page?.media || !crop || disabled || saving || gesture.current) return
+    setError('')
+    try { setEdit(openMediaRegion(page.media, regionMask(marks, crop).mask, page.visible, page.bounds)) }
+    catch (failure) { setError((failure as Error).message) }
   }
   const submit = async () => {
     if (!crop || disabled || saving || gesture.current) return
@@ -90,7 +102,7 @@ export function RegionPicker({ frame, close, add, disabled }: { frame: RegionFra
   }
   useEffect(() => {
     const keydown = (event: KeyboardEvent) => {
-      if (event.isComposing) return
+      if (edit || event.isComposing) return
       const key = event.key.toLowerCase()
       if (key === 'escape') { event.preventDefault(); event.stopPropagation(); if (gesture.current) cancelStroke(); else close() }
       if ((event.ctrlKey || event.metaKey) && (key === 'z' || key === 'y')) {
@@ -101,8 +113,7 @@ export function RegionPicker({ frame, close, add, disabled }: { frame: RegionFra
     window.addEventListener('keydown', keydown, true)
     return () => window.removeEventListener('keydown', keydown, true)
   })
-  const position = (event: ReactPointerEvent<SVGSVGElement>) => {
-    const box = event.currentTarget.getBoundingClientRect()
+  const position = (event: Pick<PointerEvent, 'clientX' | 'clientY'>, box: DOMRect) => {
     return { x: Math.max(0, Math.min(width, (event.clientX - box.left) * width / box.width)),
       y: Math.max(0, Math.min(height, (event.clientY - box.top) * height / box.height)) }
   }
@@ -110,20 +121,24 @@ export function RegionPicker({ frame, close, add, disabled }: { frame: RegionFra
     if (saving || gesture.current || event.button !== 0) return
     event.preventDefault()
     event.currentTarget.setPointerCapture(event.pointerId)
-    const point = position(event)
+    const point = position(event, event.currentTarget.getBoundingClientRect())
     const mark: Mark = mode === 'rectangle' ? { mode, start: point, end: point } : { mode, size, points: [point] }
     gesture.current = { pointer: event.pointerId, mark }
     setPending(mark); setError('')
   }
   const move = (event: ReactPointerEvent<SVGSVGElement>, finish = false) => {
-    const current = gesture.current, point = position(event)
+    const current = gesture.current, box = event.currentTarget.getBoundingClientRect(), point = position(event, box)
     if (mode === 'brush') setCursor(point)
     if (!current || event.pointerId !== current.pointer) return
     const mark = current.mark
     if (mark.mode === 'rectangle') mark.end = point
     else {
-      const last = mark.points[mark.points.length - 1]
-      if (Math.hypot(last.x - point.x, last.y - point.y) >= 1) mark.points.push(point)
+      const append = (sample: Point) => {
+        const last = mark.points[mark.points.length - 1]
+        if (Math.hypot(last.x - sample.x, last.y - sample.y) >= 1) mark.points.push(sample)
+      }
+      for (const sample of event.nativeEvent.getCoalescedEvents?.() ?? []) append(position(sample, box))
+      append(point)
     }
     if (!finish) { setPending({ ...mark }); return }
     cancelStroke()
@@ -167,10 +182,16 @@ export function RegionPicker({ frame, close, add, disabled }: { frame: RegionFra
       </svg>
     </div>
     <div className="visual-region-footer">
-      {error ? <span role="alert">{error}</span> : <span role="status">{crop ? `${marks.length} 笔 · ${crop.width} × ${crop.height} · 仅附所选像素和定位线索` : '可多次框选或涂抹，按 Esc 取消'}</span>}
+      {error ? <span role="alert">{error}</span> : <span role="status">{crop ? `${marks.length} 笔 · ${crop.width} × ${crop.height} · ${page ? '加入消息仅供参考' : '仅附所选像素和定位线索'}` : '可多次框选或涂抹，按 Esc 取消'}</span>}
       <button type="button" onClick={close}><X size={15} />取消</button>
+      {page && <button type="button" className="visual-region-edit" disabled={!crop || !!pending || disabled || saving}
+        onClick={modify}><Sparkles size={15} />AI 修改选区</button>}
       <button type="button" className="visual-region-confirm" disabled={!crop || !!pending || disabled || saving} onClick={() => void submit()}>
         <Check size={15} />{saving ? '处理中…' : '加入消息'}</button>
     </div>
+    {edit && <MediaRegionAi edit={edit} disabled={disabled || !allowMediaEdit} close={applied => {
+      if (applied) close()
+      else setEdit(undefined)
+    }} />}
   </dialog>
 }

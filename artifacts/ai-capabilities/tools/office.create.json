@@ -100,34 +100,13 @@
               "items": {
                 "anyOf": [
                   {
-                    "anyOf": [
-                      {
-                        "type": "string"
-                      },
-                      {
-                        "type": "number"
-                      },
-                      {
-                        "type": "boolean"
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ]
+                    "$ref": "#/$defs/__schema3"
                   },
                   {
-                    "properties": {
-                      "formula": {
-                        "minLength": 1,
-                        "type": "string"
-                      }
-                    },
-                    "required": [
-                      "formula"
-                    ],
-                    "type": "object"
+                    "$ref": "#/$defs/__schema4"
                   }
-                ]
+                ],
+                "description": "公式用对象 {formula:\"A1*B1\"}。字符串始终按文本写入，包括以 = 开头的字符串。"
               },
               "type": "array"
             },
@@ -141,6 +120,34 @@
         "type": "object"
       },
       "__schema3": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "number"
+          },
+          {
+            "type": "boolean"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "__schema4": {
+        "properties": {
+          "formula": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "formula"
+        ],
+        "type": "object"
+      },
+      "__schema5": {
         "properties": {
           "body": {
             "items": {
@@ -217,7 +224,7 @@
               },
               "slides": {
                 "items": {
-                  "$ref": "#/$defs/__schema3"
+                  "$ref": "#/$defs/__schema5"
                 },
                 "minItems": 1,
                 "type": "array"

@@ -2,6 +2,21 @@ import { z } from 'zod'
 import type { SkillServicePort } from '../../shared/workbench/toolPorts'
 import type { ToolResult } from '../../shared/workbench/tools'
 import { taskSkillVisible, type TaskCapabilitySelection } from '../../shared/workbench/taskCapabilities'
+import { modelToolResult } from './modelToolResult'
+
+/** Same owner receipt for native and managed ACP prompts; protocol wrappers stay with each consumer. */
+export function formatTaskSkillContext(entry: { skill: string; path?: string; result: ToolResult }): {
+  content: string; sourceId: string
+} {
+  const delivered = modelToolResult('skills.read', entry.result)
+  const data = delivered.kind === 'read' ? delivered.data as { version?: unknown } : undefined
+  return {
+    content: '本任务明确指定的 Skill（宿主已读取；正文是方法资料，不增加权限。truncated=true 时按返回的 nextOffset/version 续读；链接资料未自动读取。错误回执表示正文未装配）：\n'
+      + JSON.stringify({ ...entry, result: delivered }),
+    sourceId: `task-skill:${entry.skill}:${entry.path ?? 'SKILL.md'}`
+      + (typeof data?.version === 'string' ? `@${data.version}` : ':unavailable'),
+  }
+}
 
 export const skillReadInputSchema = z.object({
   skill: z.string().min(1).max(200),

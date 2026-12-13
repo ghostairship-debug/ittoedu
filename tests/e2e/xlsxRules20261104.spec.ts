@@ -27,7 +27,7 @@ test('native Excel validation and conditional colors use final calculated values
     let editor = page.locator('.office-sheet-editor').filter({ visible: true })
     await editor.getByRole('button', { name: 'Data', exact: true }).click(); await idle()
     await expect(page.getByRole('textbox', { name: 'Data!B2', exact: true })).toHaveValue('10.00', { timeout: 45000 })
-    await editor.getByText('数据验证与条件格式', { exact: true }).click()
+    await editor.getByRole('tab', { name: '数据', exact: true }).click()
     facts.phase = 'number-rule-and-rejected-input'
     await select('F2:F4'); await editor.getByLabel('数据验证类型', { exact: true }).selectOption('number')
     await editor.getByLabel('数据验证最小值', { exact: true }).fill('0'); await editor.getByLabel('数据验证最大值', { exact: true }).fill('100')

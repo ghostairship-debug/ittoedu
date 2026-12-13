@@ -16,13 +16,13 @@ export async function saveDocumentWithDialog(
   saveAs = false,
   suggestedDirectory?: SaveDirectoryContext,
 ): Promise<DocumentSnapshot | null> {
-  const current = await documents.registry.get(documentId).drain()
+  const current = await documents.registry.get(documentId).drainIdentity()
   if (!saveAs && current.binding.kind === 'file') return documents.saveToPath(documentId)
   const currentName = current.binding.kind === 'file' ? current.binding.path : current.binding.suggestedName
-  const isHtml = current.model.kind === 'text' && /\.html?$/i.test(currentName)
-  const extension = current.model.kind === 'markdown' ? 'md' : isHtml ? /\.htm$/i.test(currentName) ? 'htm' : 'html' : current.model.kind === 'text' ? 'txt' : 'glx'
+  const isHtml = current.kind === 'text' && /\.html?$/i.test(currentName)
+  const extension = current.kind === 'markdown' ? 'md' : isHtml ? /\.htm$/i.test(currentName) ? 'htm' : 'html' : current.kind === 'text' ? 'txt' : 'glx'
   let defaultPath: string
-  if (current.binding.kind === 'file') defaultPath = current.model.kind === 'course-v10' ? nativeProjectFilename(current.binding.path) : current.binding.path
+  if (current.binding.kind === 'file') defaultPath = current.kind === 'course-v10' ? nativeProjectFilename(current.binding.path) : current.binding.path
   else {
     let directory: string
     if (suggestedDirectory) {
@@ -38,11 +38,11 @@ export async function saveDocumentWithDialog(
   const result = await dialog.showSaveDialog(window, {
     title: saveAs ? '另存文档' : '保存文档',
     defaultPath,
-    filters: [{ name: current.model.kind === 'markdown' ? 'Markdown 文档' : isHtml ? 'HTML 文档' : current.model.kind === 'text' ? '文本文档' : '果铃工程', extensions: [extension] }],
+    filters: [{ name: current.kind === 'markdown' ? 'Markdown 文档' : isHtml ? 'HTML 文档' : current.kind === 'text' ? '文本文档' : '果铃工程', extensions: [extension] }],
     properties: ['showOverwriteConfirmation'],
   })
   if (result.canceled || !result.filePath) return null
-  const selected = current.model.kind === 'course-v10' ? nativeProjectSaveSelection(result.filePath)
+  const selected = current.kind === 'course-v10' ? nativeProjectSaveSelection(result.filePath)
     : { path: result.filePath, overwriteConfirmed: true }
   return documents.saveToPath(documentId, selected.path, selected.overwriteConfirmed)
 }

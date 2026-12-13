@@ -172,6 +172,13 @@ export function CourseV10RuntimeView(props: CourseV10RuntimeViewProps) {
       }
       finally { entry.consumers.delete(signal) }
     }
+    const resourceAddress = (id: string) => runtime.assetUrl(id) ? webRuntimeResourceAddress(id) : undefined
+    const resources = {
+      resources: () => runtime.resourceUrls(),
+      resourceTransport: () => runtime.resourceTransport(),
+      themeCss: () => runtime.themeCss(),
+      resourceThemeCss: () => runtime.themeCss(resourceAddress),
+    }
     const mounted = createV10ModelPlayer({ runScopeId: `document:${documentId}:${crypto.randomUUID()}`,
       fontFaceCss: installedBundledFontFaceCss(document),
       report: diagnostic,
@@ -183,8 +190,16 @@ export function CourseV10RuntimeView(props: CourseV10RuntimeViewProps) {
         const graph = (projected.data as unknown as WebRuntimeData).moduleGraph
         if (signal.aborted) throw new Error('组件源码准备已取消')
         const prepared = await prepareSandboxComponent({ format: 'esm', code: webContentRealmSource(), css: '', diagnostics: [] }, signal,
-        { builtinKey: _key, state: () => runtime.stateSnapshot(), targetChanges: true, targets: profile => runtime.targetSnapshots(profile), instance: async value => resolveWebResourceBindings((value.data as unknown as WebRuntimeData).moduleGraph ? value : await projectWebModuleGraph(value, input => window.desktopAPI.compileComponent(input), diagnostic), id => runtime.contentAssetUrl(id) ? webRuntimeResourceAddress(id) : undefined, diagnostic), htmlAuthoring: true, teacherController,
-          connectOrigins: () => current.current.project.logic?.network?.connectOrigins ?? [], themeCss: () => runtime.themeCss(), resources: () => runtime.resourceUrls() })
+        { builtinKey: _key, state: () => runtime.stateSnapshot(), targetChanges: true, targets: profile => runtime.targetSnapshots(profile),targetTransport: profile => runtime.targetSnapshotTransport(profile),
+          instance: async value => {
+            // Reuse the initial projection even when it found no modules. An edit
+            // which arrived during preparation still needs its own module graph.
+            const withModules = value.data === instance.data ? { ...value, data: projected.data }
+              : (value.data as unknown as WebRuntimeData).moduleGraph ? value
+              : await projectWebModuleGraph(value, input => window.desktopAPI.compileComponent(input), diagnostic)
+            return resolveWebResourceBindings(withModules, resourceAddress, diagnostic)
+          }, htmlAuthoring: true, teacherController,
+          connectOrigins: () => current.current.project.logic?.network?.connectOrigins ?? [], ...resources })
         return { ...prepared, webModuleGraph: graph }
       },
       resolveSource: async (implementation, signal) => {
@@ -194,12 +209,12 @@ export function CourseV10RuntimeView(props: CourseV10RuntimeViewProps) {
         if (signal.aborted) throw new Error('组件源码准备已取消')
         if (compilation.status === 'failed') throw new Error(compilation.diagnostics.map(value => `${value.file ?? ''}:${value.line ?? ''} ${value.message}`).join('\n'))
         return prepareSandboxComponent(compilation.artifact, signal, { htmlAuthoring: true,
-          webInstance: async value => hasWebContentData(value.data) ? resolveWebResourceBindings(value.data.moduleGraph ? value : await projectWebModuleGraph(value, input => window.desktopAPI.compileComponent(input), diagnostic), id => runtime.contentAssetUrl(id) ? webRuntimeResourceAddress(id) : undefined, diagnostic, implementation.resourceBindings) : value, state: () => runtime.stateSnapshot(), targetChanges: true, targets: profile => runtime.targetSnapshots(profile), teacherController,
+          webInstance: async value => hasWebContentData(value.data) ? resolveWebResourceBindings(value.data.moduleGraph ? value : await projectWebModuleGraph(value, input => window.desktopAPI.compileComponent(input), diagnostic), resourceAddress, diagnostic, implementation.resourceBindings) : value, state: () => runtime.stateSnapshot(), targetChanges: true, targets: profile => runtime.targetSnapshots(profile),targetTransport: profile => runtime.targetSnapshotTransport(profile), teacherController,
           authorHtml: instance => {
             const key = componentDefinitionBuiltinKey(current.current.project.definitions[instance.definitionId]), data = instance.data
             return ['guoling.web', 'guoling.html-program'].includes(key ?? '') && data && typeof data === 'object' && !Array.isArray(data) && typeof data.html === 'string' ? data.html : undefined
           },
-          connectOrigins: () => current.current.project.logic?.network?.connectOrigins ?? [], themeCss: () => runtime.themeCss(), resources: () => runtime.resourceUrls(), resourceBindings: implementation.resourceBindings })
+          connectOrigins: () => current.current.project.logic?.network?.connectOrigins ?? [], ...resources, resourceBindings: implementation.resourceBindings })
       },
     })
     const runtime = mounted.runtime

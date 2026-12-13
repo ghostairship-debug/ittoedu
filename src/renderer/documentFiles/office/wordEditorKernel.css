@@ -1,57 +1,142 @@
-.office-word-prosemirror{outline:none;white-space:pre-wrap;overflow-wrap:anywhere}
-.office-word-prosemirror .office-word-paragraph{margin:0 0 12px;padding:2px 4px;border-left:2px solid transparent}
-.office-word-prosemirror .office-word-paragraph:focus-within{border-left-color:#4285c5}
+.office-word-prosemirror {
+  outline: none;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  cursor: text;
+  user-select: text;
+}
+.office-word-prosemirror .office-word-paragraph {
+  outline: none;
+  min-height: 1.6em;
+  line-height: 1.65;
+  margin: 0 0 12px;
+  padding: 2px 4px;
+  border-left: 2px solid transparent;
+}
+.office-word-prosemirror .office-word-paragraph:focus-within { border-left-color: var(--accent); }
+.office-word-paragraph[contenteditable=false] { color: #566174; background: #f7f8fa; }
 .office-word-prosemirror h1{font-size:1.6em;font-weight:500}.office-word-prosemirror h2{font-size:1.3em;font-weight:500}.office-word-prosemirror h3{font-size:1.1em;font-weight:500}
 .office-word-prosemirror table{border-collapse:collapse;table-layout:fixed;width:100%;margin:16px 0;overflow:visible}
 .office-word-prosemirror td,.office-word-prosemirror th{border:1px solid #c9d2de;min-width:50px;vertical-align:top;box-sizing:border-box;padding:7px;position:relative}
 .office-word-prosemirror td>.office-word-paragraph:last-child,.office-word-prosemirror th>.office-word-paragraph:last-child{margin-bottom:0}
-.office-word-prosemirror .selectedCell:after{position:absolute;inset:0;background:#94bff547;content:'';pointer-events:none}
+.office-word-prosemirror .selectedCell:after{position:absolute;inset:0;background:#0a887326;content:'';pointer-events:none}
 .office-word-prosemirror .tableWrapper{position:relative;max-width:100%;overflow:visible}
 .office-word-prosemirror table[data-word-table-index] td,.office-word-prosemirror table[data-word-table-index] th{min-width:0}
-.office-word-prosemirror .column-resize-handle{position:absolute;right:-3px;top:0;bottom:0;width:6px;background:#4383c788;pointer-events:none;z-index:2}
+.office-word-prosemirror .column-resize-handle{position:absolute;right:-3px;top:0;bottom:0;width:6px;background:#08776b88;pointer-events:none;z-index:2}
 .office-word-prosemirror.resize-cursor,.office-word-prosemirror.resize-cursor *{cursor:col-resize!important}
 .office-word-prosemirror .column-resize-dragging{user-select:none}
-.office-word-prosemirror .ProseMirror-selectednode{outline:2px solid #68a0da}
+.office-word-prosemirror .ProseMirror-selectednode{outline:2px solid #08776b}
 .office-word-prosemirror .office-word-preserved{border:1px dashed #c9d2de;padding:10px;margin:12px 0;background:#f9fafc}
 .office-word-preserved>small{display:block;color:#657488;margin-bottom:9px}
 .office-word-prosemirror [contenteditable=false]{cursor:default}
 .office-word-prosemirror.ProseMirror-hideselection *::selection{background:transparent}
-.office-word-prosemirror{counter-reset:word-list}
 .office-word-list-bullet,.office-word-list-decimal{position:relative}
 .office-word-list-bullet::before{content:'•';position:absolute;right:calc(100% + 8px)}
-.office-word-list-decimal{counter-increment:word-list}
-.office-word-list-decimal::before{content:counter(word-list) '.';position:absolute;right:calc(100% + 8px)}
+.office-word-list-decimal::before{content:attr(data-word-number) '.';position:absolute;right:calc(100% + 8px);white-space:nowrap;text-indent:0}
 .office-word-page-break{border-top:1px dashed #aebacc!important;padding-top:18px!important}
-.office-word-number-field,.office-word-color-field{display:inline-flex;align-items:center;gap:5px;white-space:nowrap;font-size:12px}
-.office-word-number-field input{width:64px;min-width:0}
-.office-word-color-field input{width:30px;height:28px;padding:2px;min-width:0}
-.office-word-format-details{border-bottom:1px solid #e2e7ee;background:#fafbfd}
-.office-word-format-details summary{cursor:pointer;padding:7px 14px;font-size:12px;color:#485d74}
-.office-word-find input:not([type=checkbox]){min-width:100px;width:160px}
 .office-word-hyperlink{color:#1665ac;text-decoration:underline;text-underline-offset:2px}
-.office-word-editor>.office-leaf-toolbar{flex-wrap:wrap}
-.office-word-editor .office-word-format-details .office-leaf-toolbar{flex-wrap:wrap}
 .office-word-inline-image{display:inline-block;position:relative;vertical-align:middle;line-height:0;max-width:100%;margin:4px 2px;cursor:pointer}
 .office-word-inline-image img{display:block;object-fit:contain;max-width:none;user-select:none}
-.office-word-inline-image[data-selected]{outline:2px solid #2d73bf;outline-offset:2px}
-.office-word-image-resize-handle{position:absolute;right:-5px;bottom:-5px;width:12px!important;height:12px!important;min-width:0!important;padding:0!important;border:1px solid #fff!important;background:#2d73bf!important;border-radius:1px;cursor:nwse-resize;opacity:0}
+.office-word-inline-image[data-selected]{outline:2px solid #08776b;outline-offset:2px}
+.office-word-image-resize-handle{position:absolute;right:-5px;bottom:-5px;width:12px!important;height:12px!important;min-width:0!important;padding:0!important;border:1px solid #fff!important;background:#08776b!important;border-radius:1px;cursor:nwse-resize;opacity:0}
 .office-word-inline-image:hover .office-word-image-resize-handle,.office-word-inline-image[data-selected] .office-word-image-resize-handle,.office-word-image-resize-handle:focus-visible{opacity:1}
-.office-word-page-guide-toggle{font-size:12px;white-space:nowrap}
-.office-word-story{border:1px dashed #c8d1df;border-radius:4px;padding:8px 10px;margin:0 0 18px;background:#fbfcfe;color:#506177}
-.office-word-story-footer{margin:22px 0 0}
-.office-word-story:focus-within{border-color:#5289c2;background:#fff}
-.office-word-story-caption{display:flex;justify-content:space-between;gap:12px;font-size:10px;margin-bottom:5px}
-.office-word-story-line{display:flex;align-items:center;gap:8px}
-.office-word-story-line>input{flex:1;min-width:0;width:100%;border:0;border-bottom:1px solid transparent;background:transparent;outline:none;color:inherit;font:inherit;padding:5px 0}
-.office-word-story-line>input:focus{border-bottom-color:#8baed3}
-.office-word-page-field{padding:2px 7px;background:#eaf0f7;border:1px solid #c6d6e8;border-radius:3px;font-size:11px;white-space:nowrap}
-.office-word-story-actions{display:flex;align-items:center;justify-content:flex-end;gap:9px;font-size:11px;margin-top:4px}
-.office-word-story-actions>label{display:flex;align-items:center;gap:4px}.office-word-story-actions>button{font-size:11px;padding:3px 8px}
-.office-word-workspace{display:flex;flex:1;min-height:0}.office-word-workspace>.office-leaf-scroll{flex:1;min-width:0}
-.office-word-outline{flex:0 0 210px;max-width:32%;min-width:140px;overflow:auto;border-right:1px solid var(--border);padding:12px;background:#f7f9fc;font-size:12px}
-.office-word-outline-title{display:flex;align-items:center;justify-content:space-between;margin-bottom:10px}.office-word-outline-title>button{font-size:11px;border:0;background:transparent;color:var(--text-secondary);cursor:pointer}
-.office-word-outline>input{width:100%;box-sizing:border-box;min-width:0;margin-bottom:10px;padding:6px;border:1px solid #ccd6e3;border-radius:4px}
-.office-word-outline ol{list-style:none;margin:0;padding:0}.office-word-outline li{margin:2px 0}.office-word-outline li button{display:flex;align-items:center;gap:7px;width:100%;padding:7px 6px;text-align:left;border:1px solid transparent;border-radius:4px;background:transparent;color:#41546d;cursor:pointer}
-.office-word-outline li button:hover{background:#eaf0f8}.office-word-outline li button[aria-current=location]{background:#e0ebf9;border-color:#bfd3ec;color:#215c99}.office-word-outline li small{opacity:.6;font-size:10px}.office-word-outline li span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.office-word-outline-sections{display:flex;flex-direction:column;gap:5px;margin-top:18px;border-top:1px solid var(--border);padding-top:12px}.office-word-outline-sections>button{text-align:left;font-size:11px;padding:6px;border:0;background:transparent;color:var(--text-secondary);cursor:pointer}
 .office-word-paragraph[data-section-break]::after{content:attr(data-section-break);display:block;border-bottom:1px dashed #8cabc9;margin-top:12px;padding:4px;color:#607c98;font:11px sans-serif;text-align:center;user-select:none;pointer-events:none}
+
+/* Editor controls are independent of the paper's zoom and typography. */
+.office-word-editor .fit-row { flex: none; background: var(--panel-bg); }
+.office-word-editor .office-ribbon__inserts { border-bottom: 1px solid var(--border); }
+.office-ribbon__inserts > .office-leaf-toolbar { flex-wrap: nowrap; border: 0; }
+.office-ribbon__inserts > .office-leaf-toolbar + .office-leaf-toolbar { position: relative; }
+.office-ribbon__inserts > .office-leaf-toolbar + .office-leaf-toolbar::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  height: 19px;
+  width: 1px;
+  background: var(--border);
+}
+.office-word-editor .office-leaf-toolbar select { max-width: 200px; }
+.office-word-editor .office-word-number-field input { width: 70px; padding-inline: 5px; }
+.office-word-editor .office-word-color-field input { width: 30px; height: 29px; padding: 2px; }
+.office-word-format .selection-quick-bar__button { min-width: 29px; }
+.office-word-format select { field-sizing: content; min-width: 70px; }
+.office-word-format select[aria-label="段落样式"] { margin-left: auto; }
+@container office (width < 910px) {
+  .office-ribbon__inserts > .office-leaf-toolbar { padding-inline: 6px; }
+  .office-word-editor .office-leaf-toolbar { gap: 3px; }
+  .office-word-editor .office-leaf-toolbar > :is(button,select) { padding-inline: 5px; }
+}
+@container office (width < 1020px) {
+  .office-ribbon__inserts .office-leaf-hint { display: none; }
+}
+.office-word-editor .office-leaf-toolbar button[aria-expanded=true] {
+  color: var(--green-deep);
+  background: var(--accent-soft);
+}
+.office-word-format-details summary { cursor: pointer; }
+.office-word-format-details .fit-row { background: transparent; }
+.office-word-editor .office-leaf-toolbar .office-leaf-hint { color: var(--text-muted); }
+.office-word-editor .office-word-find input:not([type=checkbox]) { width: clamp(96px, 16cqw, 186px); }
+.office-word-find [role=status] { margin-inline: 4px auto; color: var(--text-muted); }
+.office-word-editor .office-word-find { background: var(--surface-muted); }
+
+/* Keep the outline independently scrollable and leave room for a page at 570px. */
+.office-word-workspace { display: flex; flex: 1; min-height: 0; }
+.office-word-outline {
+  flex: 0 0 clamp(124px, 22cqw, 210px);
+  min-width: 0;
+  overflow: auto;
+  padding: clamp(8px, 1.2cqw, 14px);
+  padding-bottom: calc(12px + var(--assistant-clearance, 0px));
+  border-right: 1px solid var(--border);
+  background: var(--panel-bg);
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+}
+.office-word-outline-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+.office-word-outline button {
+  min-height: 29px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  padding: 4px 6px;
+  background: transparent;
+  color: var(--text-secondary);
+  text-align: left;
+}
+.office-word-outline button:hover { background: var(--panel-bg-hover); }
+.office-word-outline button[aria-current=location] { background: var(--accent-soft); color: var(--green-deep); }
+.office-word-outline > input {
+  width: 100%;
+  margin-bottom: 8px;
+  min-height: 30px;
+  padding: 4px 8px;
+}
+.office-word-outline ol { list-style: none; margin: 0; padding: 0; }
+.office-word-outline li { margin: 2px 0; }
+.office-word-outline li button { display: flex; align-items: center; gap: 6px; width: 100%; }
+.office-word-outline li small { opacity: .7; font-size: 11px; }
+.office-word-outline li span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.office-word-outline-sections {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+.office-word-story { background: #fff; color: #42585c; border: 1px solid #dbe4e5; padding: 10px 14px; margin-bottom: 12px; cursor: default; }
+.office-word-story:focus-within { border-color: #65b5a8; }
+.office-word-story-caption, .office-word-story-actions, .office-word-story-line { display: flex; align-items: center; gap: 8px; }
+.office-word-story-caption { justify-content: space-between; margin-bottom: 5px; font-size: 12px; }
+.office-word-story-line > input { flex: 1; min-width: 0; padding: 5px 0; border: 0; border-bottom: 1px solid transparent; background: transparent; color: inherit; outline: none; }
+.office-word-story-line > input:focus { border-bottom-color: #65b5a8; }
+.office-word-page-field { padding: 2px 7px; background: #e4f4f0; border-radius: 4px; font-size: 12px; white-space: nowrap; }
+.office-word-story-actions { justify-content: flex-end; margin-top: 4px; }
+.office-word-story-actions > label { display: flex; align-items: center; gap: 4px; }
+.office-word-story-actions > button { min-height: 28px; padding: 3px 8px; background: #edf4f3; border: 0; border-radius: 6px; }
+.office-word-paper + .office-word-story { margin-top: 28px; }

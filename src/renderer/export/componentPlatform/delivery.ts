@@ -7,6 +7,7 @@ import { buildComponentPrintHtml, composeComponentPrintHtml } from './print'
 import type { SingleHtmlExportMode } from '../course/coursePackagePreflight'
 import { uniqueFlowDocxFilename } from '../docxFilename'
 import type { PdfPrintImage } from '../course/pdfPrintHtml'
+import { base64ToBytes } from '../../../shared/base64'
 import { bytesToDataUrl } from '../base64'
 import { resolveCourseProjectDeliveryFindingRoute } from '../../diagnostics/projectHealthNavigation'
 import { componentDeliveryPages } from './deliveryPages'
@@ -25,7 +26,7 @@ export interface ComponentOutputCapture {
 function captureBytes(image: PdfPrintImage) {
   const [header, data] = image.dataUrl.split(',')
   if (!header?.includes(';base64') || !data) throw new Error('实际捕获没有返回图片字节')
-  return { bytes: Uint8Array.from(atob(data), char => char.charCodeAt(0)), mimeType: header.slice(5).split(';')[0]!, width: image.width, height: image.height }
+  return { bytes: base64ToBytes(data), mimeType: header.slice(5).split(';')[0]!, width: image.width, height: image.height }
 }
 
 /** Every format consumes this one drained snapshot. No live store reads or reimport. */

@@ -25,6 +25,22 @@ async function fixture() {
 }
 
 describe('Word native outline and safe caret breaks', () => {
+  it('navigates headings applied by the ribbon when the built-in style has no explicit outline level', async () => {
+    const created = await applyOfficeContent(undefined, { format: 'docx', operation: 'create', blocks: [
+      { type: 'paragraph', text: '校园读书节' }, { type: 'paragraph', text: '活动安排', heading: 'heading2' },
+    ] })
+    const edited = await applyOfficeContent(created.bytes, { format: 'docx', operation: 'edit', edits: [
+      { type: 'paragraphStyle', index: 0, style: { heading: 'Heading1' } },
+    ] })
+    const reopened = new OfficePackage(edited.bytes)
+    expect(wordDocumentOutline(toWordEditorDocument(inspect(edited.bytes)))).toEqual([
+      { index: 0, level: 0, text: '校园读书节' }, { index: 1, level: 1, text: '活动安排' },
+    ])
+    property(properties(descendants(bodyOf(reopened), NS.word, 'p')[0]), 'outlineLvl', '9')
+    reopened.write(reopened.main())
+    expect(inspect(reopened.save()).outline).toEqual([{ index: 1, level: 1 }])
+  })
+
   it('reads localized outline inheritance, direct overrides and cycles without rewriting source style IDs', async () => {
     const created = await applyOfficeContent(undefined, { format: 'docx', operation: 'create', blocks: ['自定义三级标题', '普通覆盖段', '循环样式段', '缺值大纲', '一级标题'].map(text => ({ type: 'paragraph' as const, text })) })
     const pkg = new OfficePackage(created.bytes), paragraphs = descendants(bodyOf(pkg), NS.word, 'p')

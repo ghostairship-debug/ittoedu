@@ -16,11 +16,12 @@ import type { WorkProjectMigrationMap } from '../../shared/contracts/component-p
 import { isSourceDocumentModel, type DocumentDispatchOptions, type DocumentDriver, type DocumentEvent, type DocumentKind, type DocumentModel, type DocumentSnapshot, type DocumentOperation, type DocumentOperationResult } from '../../shared/workbench/document'
 import { DesktopOperationError } from '../errors'
 import { authoringDraftRecoverySchema, documentHostRequestSchema, type AuthoringDraftRecovery, type AuthoringDraftWrite, type AuthoringRecoveryClaim, type DocumentHostRequest, type DocumentHostAPI, type DocumentFileObservation, type DocumentRecoverySummary, type ReconcileDocumentFile } from '../../shared/workbench/desktop'
-import { createDocumentJournal, readDocumentFileVersion, type PublishedSourceObservation } from './documentJournal'
+import { createDocumentJournal, readDocumentFileVersion, readVersionedBinaryDocument, type PublishedSourceObservation } from './documentJournal'
 import { captureDocumentSaveModel, prepareDocumentSave, readSourceResource } from './documentSourceResources'
 import type { HtmlResourceSource } from './htmlImport/types'
 import { readHtmlMediaDirectory } from './htmlImport/readHtmlClosure'
-import { DocumentToolGateway } from '../../core/tools/DocumentToolGateway'
+import { DocumentToolGateway, type DocumentToolGatewayOptions } from '../../core/tools/DocumentToolGateway'
+import { readUtf8File } from './readUtf8File'
 import { WorkspaceFiles, type WorkspaceFilesDependencies } from './WorkspaceFiles'
 import { DocumentFileCoordinator } from './DocumentFileCoordinator'
 import { FileArtifactService } from './FileArtifactService'
@@ -30,7 +31,7 @@ import { createBlankCourseProjectV10 } from '../../core/course/createCourseProje
 import { InMemoryComponentCompilation } from '../../core/components/compilation/InMemoryComponentCompilation'
 import { createEsbuildComponentCompiler } from './contentApply/compilation/esbuildComponentCompiler'
 import { ContentApplyService, type ContentApplyPlanOptions } from './contentApply/applyService'
-import { readComponentProjectFileInput, prepareComponentProjectFileSource } from './projectFiles/componentPlatformFileInput'
+import { readComponentProjectFileInput, readInlinePageDraftInput, readPresentationScriptFile, prepareComponentProjectFileSource } from './projectFiles/componentPlatformFileInput'
 import { AgentFileService } from './execution/AgentFileService'
 import { HostArtifactDeliveryService } from './execution/HostArtifactDeliveryService'
 import { verifyContentResourceDiagnostic } from './contentApply/resources/verifyContentResourceDiagnostic'
@@ -114,12 +115,18 @@ export class DocumentHostService {
     this.registry = new DocumentRegistry({ persistence: this.journal, drivers: this.drivers, createId: randomUUID, bindingKey: binding => canonicalKey(binding.path),
       onClosed: () => { if (this.registry.size === 0) this.compilation.clear() } })
     this.compilation = new InMemoryComponentCompilation(createEsbuildComponentCompiler())
+    const currentSource = (filename: string) => this.currentSource(filename)
+    const resolveRunFilePath: NonNullable<DocumentToolGatewayOptions['resolveFilePath']> = (from, fileAccess, runId) => {
+      if (!fileAccess?.workspaceRoot) throw new Error('读取文件需要本任务的工作空间范围')
+      return this.agentFiles.resolveReadPath({ runId, workspaceRoot: fileAccess.workspaceRoot, permission: fileAccess.permission ?? 'workspace',
+        assemblyRoot: fileAccess.assemblyRoot, readOnlyRoots: fileAccess.assemblyReadRoots,
+        boundPaths: Object.values(fileAccess.boundPaths ?? {}) }, from)
+    }
     this.tools = new DocumentToolGateway(this.registry, this.drivers, randomUUID, { prepareImage: prepareImageResource, prepareMedia: prepareMediaResource,
-      resolveFilePath: (from, fileAccess, runId) => {
-        if (!fileAccess?.workspaceRoot) throw new Error('观察相对 HTML 路径需要本任务的工作空间范围')
-        return this.agentFiles.resolveReadPath({ runId, workspaceRoot: fileAccess.workspaceRoot, permission: fileAccess.permission ?? 'workspace',
-          assemblyRoot: fileAccess.assemblyRoot, readOnlyRoots: fileAccess.assemblyReadRoots,
-          boundPaths: Object.values(fileAccess.boundPaths ?? {}) }, from)
+      resolveFilePath: resolveRunFilePath,
+      readRunTextFile: async (from, fileAccess, runId) => {
+        const filename = await resolveRunFilePath(from, fileAccess, runId)
+        return await currentSource(filename) ?? (await readUtf8File(filename)).text
       },
       prepareInput: documentId => this.prepareDocumentInput(documentId),
       measureExistingLayout: async request=>{
@@ -131,12 +138,9 @@ export class DocumentHostService {
       componentContent: {
         verifyDiagnostic: (snapshot, diagnostic) => verifyContentResourceDiagnostic({ project: snapshot.model.project,
           resources: snapshot.model.resources, diagnostic }),
-        source: (from, fileAccess, sourceHtml?: string) => readComponentProjectFileInput({ from, fileAccess, sourceHtml,
-          currentSource: async (filename: string) => {
-            const snapshot = await this.readOpenedSource(filename)
-            return snapshot && isSourceDocumentModel(snapshot.model) ? snapshot.model.source : undefined
-          },
-        }),
+        source: (from, fileAccess, sourceHtml, sharedCss) => readComponentProjectFileInput({ from, fileAccess, sourceHtml, sharedCss, currentSource }),
+        presentationScript: (from, fileAccess) => readPresentationScriptFile(from, fileAccess, currentSource),
+        inlinePage: (assetBase, content, fileAccess) => readInlinePageDraftInput({ assetBase, content, fileAccess, currentSource }),
         prepareSource: prepareComponentProjectFileSource,
         plan: (input, options?: ContentApplyPlanOptions) => new ContentApplyService({
           session: { project: () => input.baseline.model.project, resources: () => input.baseline.model.resources,
@@ -514,12 +518,13 @@ export class DocumentHostService {
       return this.attach(current)
     }
     const kind = this.kind(canonical)
-    const version = await readDocumentFileVersion(canonical, kind)
+    const archive = kind === 'course-v10' ? await readVersionedBinaryDocument(canonical) : undefined
+    const version = archive === undefined ? await readDocumentFileVersion(canonical, kind) : archive?.version ?? null
     if (version === null) throw new Error('文档已不存在')
     let observation: HtmlDiskObservation | undefined
     const session = await this.registry.open({ kind: 'file', path: canonical, version, bindingVersion: 1 }, async () => {
       const driver = this.drivers.find(value => value.kind === kind)!
-      const loaded = await loadDocumentModel(driver, new Uint8Array(await fs.readFile(canonical)))
+      const loaded = await loadDocumentModel(driver, archive?.bytes ?? new Uint8Array(await fs.readFile(canonical)))
       const { model } = loaded
       const captured = await this.captureDiskModel(model, { kind: 'file', path: canonical, version, bindingVersion: 1 })
       model.resources = captured.model.resources
@@ -651,13 +656,7 @@ export class DocumentHostService {
       documentName = progress.binding.kind === 'file' ? path.basename(progress.binding.path) : progress.binding.suggestedName
       if (progress.status === 'saving') {
         enteredSession = true; observedRevision = progress.revision
-        // Course receipts need the captured project identity; source save facts
-        // use only the lightweight revision/binding facts already supplied here.
-        if (initial.kind === 'course-v10') {
-          // The observer runs synchronously inside the session's captured-save turn.
-          const captured = this.registry.get(documentId).read()
-          savingProjectId = captured.model.kind === 'course-v10' ? captured.model.project.id : undefined
-        }
+        savingProjectId = progress.projectId
         this.publishSave({ ...base, documentName, time: Date.now(), status: 'saving', revision: progress.revision })
       } else if (progress.status === 'saved') {
         terminal = true
@@ -765,6 +764,7 @@ export class DocumentHostService {
       case 'create': return this.attach(await this.registry.create(input.model, input.suggestedName))
       case 'open': return this.open(input.path)
       case 'read': return this.registry.get(input.documentId).drain()
+      case 'read-head': return this.registry.get(input.documentId).drainHead()
       case 'read-authoring-drafts': return this.readAuthoringDrafts(input.documentId)
       case 'write-authoring-drafts': return this.writeAuthoringDrafts(input.documentId, input.drafts, input.epoch)
       case 'claim-authoring-drafts': return this.claimAuthoringDrafts(input.documentId, input.epoch, input.records)

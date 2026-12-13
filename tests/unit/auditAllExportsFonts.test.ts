@@ -88,6 +88,27 @@ it('CA196: dev fonts match only the current installed descriptor files and prese
   service.dispose()
 })
 
+it('serves the shipped variable weight and unicode range in passive measurement documents', async () => {
+  const { root, service } = fontFixture()
+  const dependencies = realpathSync(path.resolve('node_modules'))
+  const family = resolveBundledFontDescriptors(dependencies).find(item => item.family === 'Noto Sans SC')!
+  const face = family.faces.find(item => item.file.includes('-latin-'))!
+  const emitted = 'assets/noto-latin-test.woff2'
+  copyFileSync(path.join(dependencies, face.specifier), path.join(root, emitted))
+  const manifest = bundledFontOutputManifest([{ ...family, faces: [face] }], [{ fileName: emitted, names: [face.file], originalFileNames: [] }])
+  writeFileSync(path.join(root, 'bundled-font-manifest.json'), JSON.stringify(manifest))
+  const deployed = new BundledFontRealmResources({ rendererDirectory: root, dependencyDirectory: path.join(root, 'no-dependencies') })
+  const dev = new BundledFontRealmResources({ rendererDirectory: root, dependencyDirectory: dependencies, developmentOrigin: 'http://127.0.0.1:5173' })
+  for (const resources of [deployed, dev]) {
+    const { css, files } = resources.forDocument(), key = `bundled-fonts/${face.file}`
+    expect(css).toContain(`url(${key})`)
+    expect(css).toContain(`font-weight: ${family.weight};`)
+    expect(css).toContain(`unicode-range: ${face.unicodeRange};`)
+    expect(await resources.read(files.get(key)!)).toBeDefined()
+  }
+  service.dispose()
+})
+
 it('CA196: font faces and dynamic theme remain separate projections at every desktop entry', () => {
   const source = readFileSync(path.resolve('src/renderer/components/SandboxComponentImplementation.ts'), 'utf8')
   expect(source).toContain('data-component-bundled-faces')

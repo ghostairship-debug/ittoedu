@@ -1,14 +1,22 @@
-import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from 'react'
-import { AlignCenterHorizontal, AlignCenterVertical, AlignEndHorizontal, AlignEndVertical, AlignStartHorizontal, AlignStartVertical, ArrowDown, ArrowUp, Circle, Copy, Download, Eye, EyeOff, Group, ImagePlus, Layers, Lock, LockOpen, Plus, Redo2, Sparkles, Square, Trash2, Type, Undo2, Ungroup } from 'lucide-react'
+import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
+import { AlignCenterHorizontal, AlignCenterVertical, AlignEndHorizontal, AlignEndVertical, AlignStartHorizontal, AlignStartVertical, ArrowDown, ArrowUp, Check, ChevronDown, ChevronRight, Circle, Copy, Download, Ellipsis, Eye, EyeOff, FileDown, FileUp, Focus, Group, Hand, ImagePlus, Layers, Lock, LockOpen, MessageSquarePlus, Minus, MousePointer2, Plus, Redo2, Sparkles, Square, Trash2, Type, Undo2, Ungroup, X } from 'lucide-react'
+import { placeQuickBar, rotatedBoundingBox, unionBoxes } from '../../editing/quickbar/placeQuickBar'
+import { useWorkbenchSurface } from '../../lessonWorkspace/view/WorkbenchSurface'
+import { StudioPopover, StudioToolbar } from './StudioToolbar'
+import { useStudioViewport } from './StudioViewport'
 import { alignLayers, blendNames, type Blend, cloneLayers, designContext, groupedSelection, newDesign, newLayer, type Alignment, type DesignBoard, type DesignDesk, type DesignLayer, type LayerKind } from './designBoard'
 import { loadDesign, saveDesign } from './designStorage'
-import { decodeDesignImage, designPng, renderDesign } from './designRender'
+import { decodeDesignImage, designPng, renderDesign, type TextOverflow } from './designRender'
 import { packDesign, unpackDesign } from './designArchive'
+import { applyDesignLayers, designLayerHint, designLayerItem, layerRanges, layerTextLimit, resolveDesignLayout } from './designLayerAi'
+import { StudioObjectAi } from './StudioObjectAi'
 import './studioDesign.css'
 
 interface Props { workspaceId: string; onInsert(text: string): void }
-type History = { before: DesignDesk[]; after: DesignDesk[]; field?: string }
-type Gesture = { id: number; startX: number; startY: number; targets: string[]; resizing: boolean; base: DesignBoard; next?: DesignBoard }
+type DesignEdit = { from: DesignDesk; to: DesignDesk }
+type History = { before: DesignEdit[]; after: DesignEdit[]; field?: string }
+type Gesture = { id: number; startX: number; startY: number; targets: string[]; resizing: boolean; next?: DesignBoard }
 const sizes = [['海报', 1080, 1440], ['宽屏', 1920, 1080], ['方形', 1080, 1080], ['竖屏', 1080, 1920]] as const
 const alignments = [
   ['left', '左对齐', AlignStartVertical], ['center', '水平居中', AlignCenterVertical], ['right', '右对齐', AlignEndVertical],
@@ -16,6 +24,26 @@ const alignments = [
 ] as const
 const message = (reason: unknown) => reason instanceof Error ? reason.message : '设计操作失败。'
 const limit = (n: number, min: number, max: number) => Math.max(min, Math.min(max, n))
+
+function SelectionActions({ chosen, view, children }: {
+  chosen: DesignLayer[]; view: ReturnType<typeof useStudioViewport>; children: ReactNode
+}) {
+  const bar = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const area = view.surface.ref.current, node = bar.current
+    if (!node || !area) return
+    const anchor = unionBoxes(chosen.map(layer => rotatedBoundingBox({
+      left: view.style.left + layer.x * view.scale, top: view.style.top + layer.y * view.scale,
+      width: layer.width * view.scale, height: layer.height * view.scale, rotation: layer.rotation,
+    })))!
+    const position = placeQuickBar(anchor, { left: 0, top: 0, right: area.clientWidth, bottom: area.clientHeight },
+      { width: node.offsetWidth, height: node.offsetHeight })
+    node.style.left = position.left + 'px'
+    node.style.top = position.top + 'px'
+  }, [chosen, view])
+  return <div className="design-selection" ref={bar} role="toolbar" aria-label="选区操作"
+    onPointerDown={event => event.stopPropagation()}>{children}</div>
+}
 
 function Numeric({ label, value, min = -64000, max = 64000, set }: {
   label: string; value: number; min?: number; max?: number; set(value: number): void
@@ -35,19 +63,61 @@ function Numeric({ label, value, min = -64000, max = 64000, set }: {
 export function StudioDesign(props: Props) {
   return <DesignEditor key={props.workspaceId} {...props} />
 }
+function canvasSnapshot(board: DesignBoard, selected: string[]) {
+  return '【' + (board.name || '未命名设计') + ' · 画布快照】\n' + designContext(board, selected)
+}
+
 function DesignEditor({ workspaceId, onInsert }: Props) {
+  const surface = useWorkbenchSurface()
+  const { inspectorHost, studioMenuHost, setStudioTitle } = surface ?? {}
   const [desk, setDesk] = useState<DesignDesk>(), [error, setError] = useState(''), [status, setStatus] = useState('正在打开本机设计…')
+  const [saveError, setSaveError] = useState('')
+  const [exported, setExported] = useState('')
+  const [clippedText, setClippedText] = useState<Map<string, TextOverflow>>(() => new Map())
+  const [floatingTools, setFloatingTools] = useState(false)
   const [selected, select] = useState<string[]>([]), [preview, setPreview] = useState<DesignBoard>()
-  const [zoom, setZoom] = useState(1), [bounds, setBounds] = useState({ width: 800, height: 580 })
+  const [hand, setHand] = useState(false), [panel, setPanel] = useState(true)
+  const [layersOpen, setLayersOpen] = useState(true), [propertiesOpen, setPropertiesOpen] = useState(true)
   const [busy, setBusy] = useState(false), [images, setImages] = useState(new Map<Blob, HTMLImageElement>())
   const owner = useRef({ revision: 0 }), saveTick = useRef(0), alive = useRef(false)
-  const canvas = useRef<HTMLCanvasElement>(null), area = useRef<HTMLDivElement>(null), stage = useRef<HTMLDivElement>(null)
+  const canvas = useRef<HTMLCanvasElement>(null), stage = useRef<HTMLDivElement>(null)
   const project = useRef<HTMLInputElement>(null)
   const fileInput = useRef<HTMLInputElement>(null), textInput = useRef<HTMLTextAreaElement>(null)
   const stack = useRef<History>({ before: [], after: [] }), gesture = useRef<Gesture | undefined>(undefined)
   const board = desk?.boards.find(item => item.id === desk.active), visible = preview ?? board
-  const fit = visible ? Math.min((bounds.width - 48) / visible.width, (bounds.height - 48) / visible.height, 2) : 1
-  const scale = Math.max(.01, fit * zoom)
+  const canvasReference = surface?.mode === 'studio' && surface.section === 'design' ? surface.canvasReference : null
+  useLayoutEffect(() => {
+    if (!canvasReference || !board) return
+    canvasReference.current = () => canvasSnapshot(board, selected)
+    return () => { canvasReference.current = null }
+  }, [canvasReference, board, selected])
+  const view = useStudioViewport(board?.id, board?.width ?? 1, board?.height ?? 1, {
+    editing: () => !!gesture.current, onTap: () => { if (!hand) select([]) },
+  })
+  const { scale } = view
+  const { left, top, width, height } = view.style
+  useLayoutEffect(() => {
+    const area = view.surface.ref.current, editor = area?.closest<HTMLElement>('.design-editor')
+    if (!area || !editor || !board || !studioMenuHost || surface?.inspectorVisible || !area.closest('.workspace-grid[data-nav-collapsed=true]')) {
+      setFloatingTools(false)
+      return
+    }
+    // Estimate the full-height fit against the editor, whose height never changes
+    // when the row joins/leaves layout. A manual pan or zoom restores the row.
+    const gutter = editor.clientWidth < 830 ? 16 : 28
+    const fittedWidth = (editor.clientHeight - 2 * gutter) * board.width / board.height
+    const centered = Math.abs(width + 2 * left - area.clientWidth) < 1
+      && Math.abs(height + 2 * top - area.clientHeight) < 1 && Math.abs(top - gutter) < 1
+    setFloatingTools(centered && editor.clientHeight >= 340 && editor.clientWidth >= fittedWidth + 212)
+  }, [left, top, width, height, board?.width, board?.height, studioMenuHost, surface?.inspectorVisible])
+  useEffect(() => {
+    if (!exported) return
+    const timer = window.setTimeout(() => setExported(''), 3000)
+    return () => window.clearTimeout(timer)
+  }, [exported])
+  useLayoutEffect(() => {
+    if (board) setStudioTitle?.(board.name || '未命名设计')
+  }, [setStudioTitle, board?.name])
 
   useEffect(() => {
     let active = true
@@ -59,14 +129,6 @@ function DesignEditor({ workspaceId, onInsert }: Props) {
     }).catch(reason => { if (active) { setError(message(reason)); setStatus('') } })
     return () => { active = false; alive.current = false }
   }, [workspaceId])
-  useLayoutEffect(() => {
-    const node = area.current
-    if (!node) return
-    const update = () => setBounds({ width: Math.max(100, node.clientWidth), height: Math.max(100, node.clientHeight) })
-    const observer = new ResizeObserver(update)
-    observer.observe(node); update()
-    return () => observer.disconnect()
-  }, [!!board])
   useEffect(() => {
     let active = true
     if (!board) return
@@ -78,24 +140,29 @@ function DesignEditor({ workspaceId, onInsert }: Props) {
     return () => { active = false }
   }, [board, images])
   useLayoutEffect(() => {
-    if (canvas.current && visible) renderDesign(canvas.current, visible, images,
+    if (!canvas.current || !visible) return
+    const clipped = renderDesign(canvas.current, visible, images,
       Math.min(scale * window.devicePixelRatio, 2400 / Math.max(visible.width, visible.height)))
+    setClippedText(prev => prev.size === clipped.size && [...clipped].every(([id, value]) => prev.get(id) === value) ? prev : clipped)
   }, [visible, scale, images])
 
   if (!desk || !board || !visible) return <p className="design-loading" role={error ? 'alert' : 'status'}>{error || status}</p>
   const chosen = visible.layers.filter(l => selected.includes(l.id)), single = chosen.length === 1 ? chosen[0] : undefined
+  const overflow = single && clippedText.get(single.id)
   const editable = chosen.filter(l => !l.locked)
   const drawing = !!preview
   const put = (next: DesignDesk) => {
     setDesk(next); setError(''); setStatus('正在保存…')
     const tick = ++saveTick.current
     void saveDesign(workspaceId, owner.current, next).then(() => {
-      if (alive.current && tick === saveTick.current) setStatus('已保存在本机')
-    }).catch(reason => { if (alive.current && tick === saveTick.current) { setStatus('尚未保存'); setError(message(reason)) } })
+      if (alive.current && tick === saveTick.current) { setSaveError(''); setStatus('已保存在本机') }
+    }).catch(reason => { if (alive.current && tick === saveTick.current) { setStatus('尚未保存'); setSaveError(message(reason)) } })
   }
   const commit = (next: DesignDesk, field?: string) => {
     const history = stack.current
-    if (!field || field !== history.field) history.before = [...history.before.slice(-59), desk]
+    const last = history.before.at(-1)
+    if (last && field && field === history.field) last.to = next
+    else history.before = [...history.before.slice(-59), { from: desk, to: next }]
     history.field = field; history.after = []
     put(next)
   }
@@ -107,15 +174,22 @@ function DesignEditor({ workspaceId, onInsert }: Props) {
     layers(board.layers.map(l => selected.includes(l.id) && !l.locked ? { ...l, ...edits } : l), field && selected.join(',') + field)
   const undo = (redo = false) => {
     if (busy || gesture.current) return
-    const history = stack.current, next = (redo ? history.after : history.before).pop()
-    if (!next) return
-    history.field = undefined; (redo ? history.before : history.after).push(desk)
+    const history = stack.current, edit = (redo ? history.after : history.before).pop()
+    if (!edit) return
+    const next = redo ? edit.to : edit.from
+    history.field = undefined; (redo ? history.before : history.after).push(edit)
     if (next.active !== desk.active) select([])
     else select(selected.filter(id => next.boards.find(b => b.id === next.active)?.layers.some(l => l.id === id)))
     put(next)
   }
-  const switchTo = (active: string, boards = desk.boards) => {
-    setZoom(1); select([]); commit({ active, boards })
+  const switchTo = (active: string, boards?: DesignBoard[]) => {
+    select([])
+    if (boards) commit({ active, boards })
+    else {
+      // Navigation persists the open board but is not an edit or a redo barrier.
+      stack.current.field = undefined
+      put({ ...desk, active })
+    }
   }
   const create = (example: boolean) => {
     const next = newDesign(example)
@@ -124,10 +198,17 @@ function DesignEditor({ workspaceId, onInsert }: Props) {
   const append = (items: DesignLayer[]) => {
     layers([...board.layers, ...items]); select(items.map(l => l.id))
   }
+  const showProperties = (editText = false) => {
+    if (!inspectorHost) setPanel(true)
+    else if (!surface?.inspectorVisible) surface?.showInspector?.()
+    setPropertiesOpen(true)
+    if (editText) requestAnimationFrame(() => textInput.current?.select())
+  }
   const insert = (type: LayerKind) => {
+    setHand(false)
     const width = board.width * (type === 'text' ? .62 : .32), height = type === 'text' ? board.height * .2 : Math.min(width, board.height * .42)
     append([newLayer(type, { width, height, fontSize: Math.max(1, Math.round(board.width / 20)), x: (board.width - width) / 2, y: (board.height - height) / 2 })])
-    if (type === 'text') requestAnimationFrame(() => textInput.current?.select())
+    if (type === 'text' && panelVisible) showProperties(true)
   }
   const addImages = async (files: File[]) => {
     if (!files.length || busy || gesture.current) return
@@ -149,14 +230,19 @@ function DesignEditor({ workspaceId, onInsert }: Props) {
     } catch (reason) { setError(message(reason)) }
     finally { setBusy(false) }
   }
-  const duplicate = () => { if (chosen.length) append(cloneLayers(chosen, Math.round(board.width * .02))) }
+  const duplicate = () => {
+    if (!chosen.length) return
+    // Keep the usual diagonal step, but a wide banner can be shorter than that step.
+    const offset = Math.max(1, Math.round(Math.min(board.width * .02, board.height * .05)))
+    append(cloneLayers(chosen, offset))
+  }
   const remove = () => { if (editable.length) { layers(board.layers.filter(l => !editable.includes(l))); select([]) } }
   const move = (direction: number) => {
     const next = [...board.layers]
     for (let i = direction > 0 ? next.length - 2 : 1; i >= 0 && i < next.length; i -= direction) {
       if (editable.includes(next[i]) && !editable.includes(next[i + direction])) [next[i], next[i + direction]] = [next[i + direction], next[i]]
     }
-    layers(next)
+    if (next.some((layer, i) => layer !== board.layers[i])) layers(next)
   }
   const align = (mode: Alignment) => layers(alignLayers(board, selected, mode))
   const choose = (layer: DesignLayer, toggle: boolean, isolate: boolean) => {
@@ -166,20 +252,22 @@ function DesignEditor({ workspaceId, onInsert }: Props) {
     select(ids); return ids
   }
   const begin = (e: PointerEvent<HTMLDivElement>, layer: DesignLayer, resizing: boolean) => {
-    if (busy || e.button || gesture.current) return
+    if (busy || e.button || !e.isPrimary || gesture.current) return
     e.stopPropagation(); e.preventDefault()
     stage.current?.focus({ preventScroll: true })
     const toggle = !resizing && (e.shiftKey || e.metaKey || e.ctrlKey)
     const targets = selected.includes(layer.id) && !toggle && !e.altKey ? selected : choose(layer, toggle, e.altKey)
     if (toggle || layer.locked || !targets.length) return
     e.currentTarget.setPointerCapture(e.pointerId)
-    gesture.current = { id: e.pointerId, startX: e.clientX, startY: e.clientY, base: board, targets, resizing }
+    gesture.current = { id: e.pointerId, startX: e.clientX, startY: e.clientY, targets, resizing }
   }
   const movePointer = (e: PointerEvent) => {
     const pointer = gesture.current
     if (!pointer || pointer.id !== e.pointerId) return
     const dx = (e.clientX - pointer.startX) / scale, dy = (e.clientY - pointer.startY) / scale
-    pointer.next = { ...pointer.base, layers: pointer.base.layers.map(l => {
+    // Focusing the stage can commit a numeric input. Use the committed board,
+    // never the pointer-down closure or a previous transient preview.
+    pointer.next = { ...board, layers: board.layers.map(l => {
       if (!pointer.targets.includes(l.id) || l.locked) return l
       if (!pointer.resizing) return { ...l, x: Math.round(l.x + dx), y: Math.round(l.y + dy) }
       const r = l.rotation * Math.PI / 180, c = Math.cos(r), s = Math.sin(r)
@@ -214,7 +302,7 @@ function DesignEditor({ workspaceId, onInsert }: Props) {
       const bytes = await packDesign(board)
       const saved = await window.desktopAPI.exportBinary({ extension: 'json', bytes,
         suggestedName: (board.name || '画布').replace(/[\\/:*?"<>|]/g, '_') + '.design.json' })
-      if (saved) setStatus('已导出含全部图层和图片的设计文件')
+      if (saved) setExported('已导出含全部图层和图片的设计文件')
     } catch (reason) { setError(message(reason)) }
     finally { setBusy(false) }
   }
@@ -224,12 +312,192 @@ function DesignEditor({ workspaceId, onInsert }: Props) {
       const blob = await designPng(board, images)
       const saved = await window.desktopAPI.exportBinary({ extension: 'png', suggestedName: blob.name,
         bytes: new Uint8Array(await blob.arrayBuffer()) })
-      if (saved) setStatus('已导出 PNG')
+      if (saved) setExported('已导出 PNG')
     } catch (reason) { setError(message(reason)) }
     finally { setBusy(false) }
   }
   const input = (target: EventTarget) => target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement
   const haveGroup = chosen.some(layer => !!layer.group)
+  const panelVisible = inspectorHost ? !!surface?.inspectorVisible : panel
+  const dimensions = `${visible.width} × ${visible.height} px`
+  const feedback = busy ? '处理中…' : saveError ? '尚未保存' : status
+  const insertDraft = (selectionOnly: boolean) => {
+    try {
+      const snapshot = selectionOnly && chosen.length === editable.length ? surface?.studioReference.current?.() : null
+      onInsert(snapshot ?? (selectionOnly ? designContext({ ...board, layers: chosen }, selected) : canvasSnapshot(board, selected)))
+    } catch (reason) { setError(message(reason)) }
+  }
+  const designActions = <>
+    <button type="button" onClick={() => create(false)}><Plus size={15}/>新画布</button>
+    <button type="button" title="复制为独立设计" onClick={() => {
+      const copy = { ...board, id: crypto.randomUUID(), name: board.name + ' · 副本', layers: cloneLayers(board.layers, 0, true) }
+      switchTo(copy.id, [...desk.boards, copy])
+    }}><Copy size={15}/>另建副本</button>
+  </>
+  const manageDesign = <>
+    <button type="button" onClick={() => create(true)}>使用海报示例</button>
+    <button type="button" disabled={desk.boards.length < 2} onClick={() => {
+      if (!window.confirm('将此设计从本机移除？本次操作可以撤销。')) return
+      const keep = desk.boards.filter(item => item !== board)
+      switchTo(keep[0].id, keep)
+    }}>移除此设计</button>
+  </>
+  const files = <>
+    <button type="button" onClick={() => project.current?.click()}><FileUp size={15}/>导入设计</button>
+    <button type="button" title="包含全部可编辑图层、隐藏图层及原始图片" onClick={() => void exportProject()}><FileDown size={15}/>导出可编辑设计</button>
+  </>
+  const reference = <button type="button" disabled={drawing} title="把整个画布的图层坐标、文字、名称和样式加入草稿，不包含图片文件"
+    onClick={() => insertDraft(false)}><Sparkles size={15}/>引用到消息</button>
+  const tools = <>
+    <button type="button" title="选择对象" aria-label="选择对象" aria-pressed={!hand && !view.space} onClick={() => setHand(false)}><MousePointer2 size={16}/></button>
+    <button type="button" title="平移画布（空格）" aria-label="平移画布" aria-pressed={hand || view.space} onClick={() => setHand(true)}><Hand size={16}/></button>
+  </>
+  const insertions = <>
+    <button type="button" title="插入图片，也可拖入或粘贴" aria-label="插入图片" onClick={() => fileInput.current?.click()}><ImagePlus size={16}/><span>图片</span></button>
+    <button type="button" title="插入文字" aria-label="文字" onClick={() => insert('text')}><Type size={16}/><span>文字</span></button>
+  </>
+  const shapes = <>
+    <button type="button" title="插入矩形" aria-label="矩形" onClick={() => insert('rectangle')}><Square size={15}/><span>矩形</span></button>
+    <button type="button" title="插入椭圆" aria-label="椭圆" onClick={() => insert('ellipse')}><Circle size={15}/><span>椭圆</span></button>
+  </>
+  const textFormat = single?.type === 'text' && <div className="design-row design-text-format">
+    <Numeric label="字号" {...layerRanges.fontSize} value={single.fontSize} set={fontSize => patch({ fontSize })}/>
+    <button type="button" aria-pressed={single.bold} onClick={() => patch({ bold: !single.bold })}>粗体</button>
+    <select aria-label="文本对齐" value={single.align} onChange={e => patch({ align: e.target.value as DesignLayer['align'] })}>
+      <option value="left">居左</option><option value="center">居中</option><option value="right">居右</option>
+    </select>
+  </div>
+  const formatting = !!studioMenuHost && !!textFormat && !single?.locked
+  const historyButtons = <>
+    <button type="button" disabled={!stack.current.before.length} aria-label="撤销设计" title="撤销设计（Ctrl+Z）" onClick={() => undo()}><Undo2 size={16}/></button>
+    <button type="button" disabled={!stack.current.after.length} aria-label="重做设计" title="重做设计（Ctrl+Y）" onClick={() => undo(true)}><Redo2 size={16}/></button>
+  </>
+  const zoomButtons = <>
+    <button type="button" title="适应画布并居中（0）" aria-label="适应画布并居中" onClick={view.reset}><Focus size={16}/></button>
+    <button type="button" aria-label="缩小画布" title="缩小画布" onClick={() => view.zoom(1 / 1.25)}><Minus size={15}/></button>
+    <StudioPopover label="画布缩放" title={dimensions} className="design-zoom" button={<>{Math.round(scale * 100)}%<ChevronDown size={12}/></>}>
+      <span>{dimensions}</span>
+      <button type="button" onClick={view.reset}>适应画布并居中</button>
+      {[.5, 1, 2].map(ratio => <button type="button" key={ratio} onClick={() => view.zoom(ratio / scale)}>{ratio * 100}%</button>)}
+    </StudioPopover>
+    <button type="button" aria-label="放大画布" title="放大画布" onClick={() => view.zoom(1.25)}><Plus size={15}/></button>
+  </>
+  const layerButton = <button type="button" className="studio-inspector-toggle" aria-label="图层" aria-pressed={panelVisible} title="显示或收起图层与属性"
+      onClick={inspectorHost ? surface?.toggleInspector : () => setPanel(!panel)}><Layers size={16}/><span>图层</span></button>
+  const exportButton = <button type="button" className="studio-run" title="导出 PNG" aria-label="导出 PNG" disabled={drawing}
+    onClick={() => void exportPng()}><Download size={15}/>导出</button>
+  const inspector = <aside className="design-panel" aria-label="图层与属性" inert={busy || undefined} hidden={!inspectorHost && !panel}>
+    <div className="design-panel-title">
+      <button type="button" aria-expanded={layersOpen} onClick={() => setLayersOpen(!layersOpen)}>
+        {layersOpen ? <ChevronDown size={14}/> : <ChevronRight size={14}/>}图层 {board.layers.length}
+      </button>
+      <span>Shift 多选 · Alt 单选</span>
+    </div>
+    <div className="design-layers" hidden={!layersOpen}>
+      {[...board.layers].reverse().map(layer => <div key={layer.id} data-active={selected.includes(layer.id)}>
+        <button type="button" aria-label={layer.hidden ? '显示 ' + layer.name : '隐藏 ' + layer.name} onClick={() => layers(board.layers.map(l => l === layer ? { ...l, hidden: !l.hidden } : l))}>
+          {layer.hidden ? <EyeOff size={14}/> : <Eye size={14}/>}
+        </button>
+        <button type="button" onClick={e => {
+          choose(layer, e.shiftKey || e.ctrlKey || e.metaKey, e.altKey)
+          showProperties()
+        }} title={layer.name}>
+          {layer.group && <Group size={13}/>}<span>{layer.name || '未命名图层'}</span>
+        </button>
+        <button type="button" aria-label={layer.locked ? '解锁 ' + layer.name : '锁定 ' + layer.name} onClick={() => layers(board.layers.map(l => l === layer ? { ...l, locked: !l.locked } : l))}>
+          {layer.locked ? <Lock size={14}/> : <LockOpen size={14}/>}
+        </button>
+      </div>)}
+    </div>
+    <div className="design-panel-title">
+      <button type="button" aria-expanded={propertiesOpen} onClick={() => setPropertiesOpen(!propertiesOpen)}>
+        {propertiesOpen ? <ChevronDown size={14}/> : <ChevronRight size={14}/>}
+        {chosen.length ? `图层属性 · ${chosen.length}` : '画布属性'}
+      </button>
+      {!!chosen.length && <button type="button" onClick={() => { select([]); setPropertiesOpen(true) }}>画布设置</button>}
+    </div>
+    <div className="design-properties" hidden={!propertiesOpen}>
+      {!chosen.length && <>
+        <input value={board.name} aria-label="设计名称" onChange={e => update({ name: e.target.value }, 'name')}/>
+        <div className="design-grid">
+          <Numeric label="画布宽" value={board.width} min={16} max={6144} set={width => update({ width })}/>
+          <Numeric label="画布高" value={board.height} min={16} max={6144} set={height => update({ height })}/>
+        </div>
+        <div className="design-row design-sizes">{sizes.map(([label, width, height]) => <button type="button" key={label} aria-pressed={board.width === width && board.height === height} title={`${width} × ${height}`} onClick={() => update({ width, height })}>{label}</button>)}</div>
+        <div className="design-row"><label>底色<input type="color" value={board.background} onChange={e => update({ background: e.target.value, transparent: false }, 'background')}/></label>
+          <label><input type="checkbox" checked={board.transparent} onChange={e => update({ transparent: e.target.checked })}/>透明背景</label></div>
+        {!studioMenuHost && <>
+          <div className="design-row">{files}</div>
+          <div className="design-row">{manageDesign}</div>
+          <span className="design-status" role="status">{feedback}</span>
+        </>}
+      </>}
+      {!!chosen.length && <>
+        <div className="design-row">
+          <button type="button" aria-label="复制图层" onClick={duplicate}><Copy size={15}/></button>
+          <button type="button" aria-label="上移图层" disabled={!editable.length} onClick={() => move(1)}><ArrowUp size={15}/></button>
+          <button type="button" aria-label="下移图层" disabled={!editable.length} onClick={() => move(-1)}><ArrowDown size={15}/></button>
+          <button type="button" aria-label="删除图层" disabled={!editable.length} onClick={remove}><Trash2 size={15}/></button>
+          <button type="button" disabled={editable.length !== chosen.length || !haveGroup && chosen.length < 2}
+            onClick={() => patch({ group: haveGroup ? undefined : crypto.randomUUID() })}>
+            {haveGroup ? <><Ungroup size={14}/>解组</> : <><Group size={14}/>组合</>}
+          </button>
+        </div>
+        <fieldset disabled={!editable.length}>
+          {single && <>
+            <input value={single.name} aria-label="图层名称" onChange={e => patch({ name: e.target.value }, 'name')}/>
+            {single.type === 'text' && <>
+              <textarea ref={textInput} rows={2} maxLength={layerTextLimit} aria-label="图层文字" value={single.text} onChange={e => patch({ text: e.target.value }, 'text')}/>
+              {overflow && <div className="design-overflow">
+                <span role="status">{overflow === 'corner' ? '文字靠近圆角，可能被裁切。可减小圆角或调整对齐。'
+                  : '文字超出图层，导出会裁切。'}{overflow === 'manual' && '可增大宽高或减小字号。'}</span>
+                {typeof overflow === 'number' && <button type="button" onClick={() => patch({ height: overflow })}>增高至 {overflow} px</button>}
+              </div>}
+              {!formatting && textFormat}
+            </>}
+            <div className="design-grid">
+              {(['x', 'y', 'width', 'height', 'rotation', 'radius'] as const).map((key, i) => <Numeric key={key} value={single[key]} label={['X', 'Y', '宽', '高', '旋转', '圆角'][i]}
+                {...layerRanges[key]} set={value => patch({ [key]: value })}/>)}
+            </div>
+          </>}
+          <div className="design-row design-appearance">
+            {single?.type === 'image' ? <select aria-label="适应方式" value={single.fit} onChange={e => patch({ fit: e.target.value as DesignLayer['fit'] })}>
+              <option value="contain">完整显示</option><option value="cover">裁切填满</option><option value="fill">拉伸</option>
+            </select> : <label>颜色<input type="color" value={editable[0]?.color ?? '#000000'} onChange={e => patch({ color: e.target.value }, 'color')}/></label>}
+            <button type="button" aria-pressed={!!editable[0]?.flip} onClick={() => patch({ flip: !editable[0]?.flip })}>水平翻转</button>
+            <button type="button" aria-pressed={!!editable[0]?.flipY} onClick={() => patch({ flipY: !editable[0]?.flipY })}>垂直翻转</button>
+          </div>
+          <details>
+            <summary>混合、描边和渐变</summary>
+            <div className="design-row">
+              <label>混合模式<select value={editable[0]?.blend ?? 'source-over'} onChange={e => patch({ blend: e.target.value as Blend })}>
+                {Object.entries(blendNames).map(([value, name]) => <option key={value} value={value}>{name}</option>)}
+              </select></label>
+            </div>
+            <div className="design-row">
+              <Numeric label="内描边" value={editable[0]?.borderWidth ?? 0} min={0} max={200} set={borderWidth => patch({ borderWidth })}/>
+              <input type="color" aria-label="描边颜色" value={editable[0]?.border ?? '#182e30'} onChange={e => patch({ border: e.target.value }, 'border')}/>
+            </div>
+            {single && (single.type === 'rectangle' || single.type === 'ellipse') && <div className="design-row">
+              <label><input type="checkbox" checked={!!single.gradient}
+                onChange={e => patch({ gradient: e.target.checked ? '#f5ca7e' : undefined })}/>线性渐变</label>
+              {single.gradient && <>
+                <input type="color" aria-label="渐变终点" value={single.gradient} onChange={e => patch({ gradient: e.target.value }, 'gradient')}/>
+                <Numeric label="角度" value={single.gradientAngle ?? 45} min={-360} max={360} set={gradientAngle => patch({ gradientAngle })}/>
+              </>}
+            </div>}
+          </details>
+          <label>不透明度<input type="range" min={0} max={100} value={Math.round((editable[0]?.opacity ?? 1) * 100)}
+            onChange={e => patch({ opacity: Number(e.target.value) / 100 }, 'opacity')}/>{Math.round((editable[0]?.opacity ?? 1) * 100)}%</label>
+          <div className="design-row">{alignments.map(([key, label, Icon]) =>
+            <button key={key} title={label} aria-label={label} type="button" onClick={() => align(key)}><Icon size={15}/></button>)}</div>
+          {editable.length >= 3 && <div className="design-row">
+            <button type="button" onClick={() => align('spaceX')}>水平等距</button><button type="button" onClick={() => align('spaceY')}>垂直等距</button>
+          </div>}
+        </fieldset>
+      </>}
+    </div>
+  </aside>
   return <section className="design-editor" aria-label="多图层设计" inert={busy || undefined}
     onBlur={() => { stack.current.field = undefined }}
     onDragOver={e => { if (e.dataTransfer.types.includes('Files')) e.preventDefault() }}
@@ -250,167 +518,97 @@ function DesignEditor({ workspaceId, onInsert }: Props) {
       else return
       event.preventDefault(); event.stopPropagation()
     }}>
-    <div className="studio-toolbar">
-      <select aria-label="切换设计" value={board.id} onChange={e => switchTo(e.target.value)}>
-        {desk.boards.map(item => <option key={item.id} value={item.id}>{item.name || '未命名设计'}</option>)}
-      </select>
-      <button type="button" onClick={() => create(false)}><Plus size={15}/>新画布</button>
-      <button type="button" title="复制为独立设计" onClick={() => {
-        const copy = { ...board, id: crypto.randomUUID(), name: board.name + ' · 副本', layers: cloneLayers(board.layers, 0, true) }
-        switchTo(copy.id, [...desk.boards, copy])
-      }}>另建副本</button>
-      <button type="button" disabled={!stack.current.before.length} aria-label="撤销设计" onClick={() => undo()}><Undo2 size={16}/></button>
-      <button type="button" disabled={!stack.current.after.length} aria-label="重做设计" onClick={() => undo(true)}><Redo2 size={16}/></button>
-      <span/>
-      <button type="button" disabled={drawing} title="把图层坐标、文字、名称和样式加入草稿，不包含图片文件" onClick={() => {
-        try { onInsert(designContext(board, selected)) } catch (reason) { setError(message(reason)) }
-      }}><Sparkles size={15}/>引用到消息</button>
-      <button type="button" className="studio-run" disabled={drawing} onClick={() => void exportPng()}><Download size={15}/>导出 PNG</button>
-    </div>
-    <div className="design-main">
-      <div className="design-stage-wrap">
-        <div className="design-palette">
-          <button type="button" onClick={() => fileInput.current?.click()}><ImagePlus size={16}/>插入图片</button>
-          <input ref={fileInput} type="file" multiple hidden aria-label="导入设计图片" accept="image/png,image/jpeg,image/webp,image/avif"
-            onChange={e => { void addImages(Array.from(e.target.files ?? [])); e.target.value = '' }} />
-          <button type="button" onClick={() => insert('text')}><Type size={16}/>文字</button>
-          <button type="button" onClick={() => insert('rectangle')}><Square size={15}/>矩形</button>
-          <button type="button" onClick={() => insert('ellipse')}><Circle size={15}/>椭圆</button>
-        </div>
-        <div className="design-area" ref={area} onPointerDown={e => { if (e.target === e.currentTarget) select([]) }}>
-          <div tabIndex={0} ref={stage} className="design-stage" aria-label="设计画布" style={{ width: visible.width * scale, height: visible.height * scale }}
-            onPointerDown={() => select([])} onPointerMove={movePointer} onPointerUp={event => { if (gesture.current?.id === event.pointerId) finish() }}
-            onPointerCancel={event => { if (gesture.current?.id === event.pointerId) finish(true) }}
-            onLostPointerCapture={event => { if (gesture.current?.id === event.pointerId) finish(true) }}>
-            <canvas ref={canvas}/>
-            {visible.layers.filter(l => !l.hidden).map(l => <div key={l.id} className="design-hit" data-selected={selected.includes(l.id)}
-              data-locked={l.locked} data-layer-id={l.id} title={l.name} style={{ left: l.x * scale, top: l.y * scale, width: l.width * scale,
-                height: l.height * scale, transform: `rotate(${l.rotation}deg)`,
-                borderRadius: l.type === 'ellipse' ? '50%' : l.radius * scale }}
-              onDoubleClick={() => { select([l.id]); if (l.type === 'text') requestAnimationFrame(() => textInput.current?.select()) }}
-              onPointerDown={e => begin(e, l, false)}>
-              {!l.locked && single?.id === l.id && <div className="design-resize" title="拖动调整大小，Shift 保持比例" onPointerDown={e => begin(e, l, true)}/>}
-            </div>)}
-          </div>
-        </div>
-        <div className="design-zoom">
-          <span>{visible.width} × {visible.height}</span>
-          <button type="button" aria-label="缩小画布" onClick={() => setZoom(Math.max(.2, zoom / 1.25))}>−</button>
-          <button type="button" title="适应窗口" onClick={() => setZoom(1)}>{Math.round(scale * 100)}%</button>
-          <button type="button" aria-label="放大画布" onClick={() => setZoom(Math.min(8, zoom * 1.25))}>+</button>
-        </div>
+    <input ref={fileInput} type="file" multiple hidden aria-label="导入设计图片" accept="image/png,image/jpeg,image/webp,image/avif"
+      onChange={e => { void addImages(Array.from(e.target.files ?? [])); e.target.value = '' }} />
+    <input ref={project} type="file" aria-label="打开设计文件" hidden accept=".json" onChange={e => {
+      const file = e.target.files?.[0]; e.target.value = ''
+      if (file) void importProject(file)
+    }} />
+    {studioMenuHost && createPortal(<StudioPopover label="切换设计" className="design-switch" disabled={busy || drawing}
+      title={`切换设计 · ${feedback}`} button={<>
+        <ChevronDown size={14}/>
+        <span role="status" className="design-save" data-unsaved={!!saveError} aria-label={feedback}>
+          {saveError ? '!' : status === '正在保存…' ? '•' : status === '已保存在本机' ? <Check size={10} strokeWidth={3}/> : null}
+        </span>
+      </>}>
+      <span className="design-status">{feedback}</span>
+      <div className="design-list">
+        {desk.boards.map(item => <button type="button" key={item.id} aria-pressed={item.id === board.id}
+          title={item.name || '未命名设计'} onClick={() => { if (item !== board) switchTo(item.id) }}>
+          <span>{item.name || '未命名设计'}</span>{item === board && <Check size={15}/>}
+        </button>)}
       </div>
-      <aside className="design-panel">
-        <div className="design-panel-title"><strong>{chosen.length ? `已选 ${chosen.length} 层` : '画布设置'}</strong>
-          {!!chosen.length && <button type="button" onClick={() => select([])}>画布设置</button>}</div>
-        {!chosen.length && <>
-          <input value={board.name} aria-label="设计名称" onChange={e => update({ name: e.target.value }, 'name')}/>
-          <div className="design-grid">
-            <Numeric label="画布宽" value={board.width} min={16} max={6144} set={width => update({ width })}/>
-            <Numeric label="画布高" value={board.height} min={16} max={6144} set={height => update({ height })}/>
-          </div>
-          <div className="design-row">{sizes.map(([label, width, height]) => <button type="button" key={label} title={`${width} × ${height}`} onClick={() => update({ width, height })}>{label}</button>)}</div>
-          <div className="design-row"><label>底色<input type="color" value={board.background} onChange={e => update({ background: e.target.value, transparent: false }, 'background')}/></label>
-            <label><input type="checkbox" checked={board.transparent} onChange={e => update({ transparent: e.target.checked })}/>透明背景</label></div>
-          <div className="design-row">
-            <input ref={project} type="file" aria-label="打开设计文件" hidden accept=".json" onChange={e => {
-              const file = e.target.files?.[0]; e.target.value = ''
-              if (file) void importProject(file)
-            }} />
-            <button type="button" onClick={() => project.current?.click()}>导入设计</button>
-            <button type="button" title="包含全部可编辑图层、隐藏图层及原始图片" onClick={() => void exportProject()}>导出可编辑设计</button>
-          </div>
-          <div className="design-row">
-            <button type="button" onClick={() => create(true)}>使用海报示例</button>
-            <button type="button" disabled={desk.boards.length < 2} onClick={() => {
-              if (!window.confirm('将此设计从本机移除？本次操作可以撤销。')) return
-              const keep = desk.boards.filter(item => item !== board)
-              switchTo(keep[0].id, keep)
-            }}>移除此设计</button>
-          </div>
-        </>}
-        {!!chosen.length && <>
-          <div className="design-row">
-            <button type="button" aria-label="复制图层" onClick={duplicate}><Copy size={15}/></button>
-            <button type="button" aria-label="上移图层" disabled={!editable.length} onClick={() => move(1)}><ArrowUp size={15}/></button>
-            <button type="button" aria-label="下移图层" disabled={!editable.length} onClick={() => move(-1)}><ArrowDown size={15}/></button>
-            <button type="button" aria-label="删除图层" disabled={!editable.length} onClick={remove}><Trash2 size={15}/></button>
-            <button type="button" disabled={editable.length !== chosen.length || !haveGroup && chosen.length < 2}
-              onClick={() => patch({ group: haveGroup ? undefined : crypto.randomUUID() })}>
-              {haveGroup ? <><Ungroup size={14}/>解组</> : <><Group size={14}/>组合</>}
-            </button>
-          </div>
-          <fieldset disabled={!editable.length}>
-            {single && <>
-              <input value={single.name} aria-label="图层名称" onChange={e => patch({ name: e.target.value }, 'name')}/>
-              {single.type === 'text' && <>
-                <textarea ref={textInput} rows={2} maxLength={100000} aria-label="图层文字" value={single.text} onChange={e => patch({ text: e.target.value }, 'text')}/>
-                <div className="design-row">
-                  <Numeric label="字号" min={1} max={2000} value={single.fontSize} set={fontSize => patch({ fontSize })}/>
-                  <button type="button" aria-pressed={single.bold} onClick={() => patch({ bold: !single.bold })}>粗体</button>
-                  <select aria-label="文本对齐" value={single.align} onChange={e => patch({ align: e.target.value as DesignLayer['align'] })}>
-                    <option value="left">居左</option><option value="center">居中</option><option value="right">居右</option>
-                  </select>
-                </div>
-              </>}
-              <div className="design-grid">
-                {(['x', 'y', 'width', 'height', 'rotation', 'radius'] as const).map((key, i) => <Numeric key={key} value={single[key]} label={['X', 'Y', '宽', '高', '旋转', '圆角'][i]}
-                  min={i < 2 ? -64000 : i < 4 ? 1 : i === 4 ? -360 : 0} max={i === 4 ? 360 : 64000} set={value => patch({ [key]: value })}/>)}
-              </div>
-            </>}
-            <div className="design-row">
-              {single?.type === 'image' ? <select aria-label="适应方式" value={single.fit} onChange={e => patch({ fit: e.target.value as DesignLayer['fit'] })}>
-                <option value="contain">完整显示</option><option value="cover">裁切填满</option><option value="fill">拉伸</option>
-              </select> : <label>颜色<input type="color" value={editable[0]?.color ?? '#000000'} onChange={e => patch({ color: e.target.value }, 'color')}/></label>}
-              <button type="button" aria-pressed={!!editable[0]?.flip} onClick={() => patch({ flip: !editable[0]?.flip })}>水平翻转</button>
-              <button type="button" aria-pressed={!!editable[0]?.flipY} onClick={() => patch({ flipY: !editable[0]?.flipY })}>垂直翻转</button>
-            </div>
-            <details>
-              <summary>混合、描边和渐变</summary>
-              <div className="design-row">
-                <label>混合模式<select value={editable[0]?.blend ?? 'source-over'} onChange={e => patch({ blend: e.target.value as Blend })}>
-                  {Object.entries(blendNames).map(([value, name]) => <option key={value} value={value}>{name}</option>)}
-                </select></label>
-              </div>
-              <div className="design-row">
-                <Numeric label="内描边" value={editable[0]?.borderWidth ?? 0} min={0} max={200} set={borderWidth => patch({ borderWidth })}/>
-                <input type="color" aria-label="描边颜色" value={editable[0]?.border ?? '#182e30'} onChange={e => patch({ border: e.target.value }, 'border')}/>
-              </div>
-              {single && (single.type === 'rectangle' || single.type === 'ellipse') && <div className="design-row">
-                <label><input type="checkbox" checked={!!single.gradient}
-                  onChange={e => patch({ gradient: e.target.checked ? '#f5ca7e' : undefined })}/>线性渐变</label>
-                {single.gradient && <>
-                  <input type="color" aria-label="渐变终点" value={single.gradient} onChange={e => patch({ gradient: e.target.value }, 'gradient')}/>
-                  <Numeric label="角度" value={single.gradientAngle ?? 45} min={-360} max={360} set={gradientAngle => patch({ gradientAngle })}/>
-                </>}
-              </div>}
-            </details>
-            <label>不透明度<input type="range" min={0} max={100} value={Math.round((editable[0]?.opacity ?? 1) * 100)}
-              onChange={e => patch({ opacity: Number(e.target.value) / 100 }, 'opacity')}/>{Math.round((editable[0]?.opacity ?? 1) * 100)}%</label>
-            <div className="design-row">{alignments.map(([key, label, Icon]) =>
-              <button key={key} title={label} aria-label={label} type="button" onClick={() => align(key)}><Icon size={15}/></button>)}</div>
-            {editable.length >= 3 && <div className="design-row">
-              <button type="button" onClick={() => align('spaceX')}>水平等距</button><button type="button" onClick={() => align('spaceY')}>垂直等距</button>
-            </div>}
-          </fieldset>
-        </>}
-        <div className="design-panel-title"><strong><Layers size={14}/> 图层</strong><span>Shift 多选 · Alt 单选</span></div>
-        <div className="design-layers">
-          {[...board.layers].reverse().map(layer => <div key={layer.id} data-active={selected.includes(layer.id)}>
-            <button type="button" aria-label={layer.hidden ? '显示 ' + layer.name : '隐藏 ' + layer.name} onClick={() => layers(board.layers.map(l => l === layer ? { ...l, hidden: !l.hidden } : l))}>
-              {layer.hidden ? <EyeOff size={14}/> : <Eye size={14}/>}
-            </button>
-            <button type="button" onClick={e => choose(layer, e.shiftKey || e.ctrlKey || e.metaKey, e.altKey)} title={layer.name}>
-              {layer.group && <Group size={13}/>}<span>{layer.name || '未命名图层'}</span>
-            </button>
-            <button type="button" aria-label={layer.locked ? '解锁 ' + layer.name : '锁定 ' + layer.name} onClick={() => layers(board.layers.map(l => l === layer ? { ...l, locked: !l.locked } : l))}>
-              {layer.locked ? <Lock size={14}/> : <LockOpen size={14}/>}
-            </button>
+      {designActions}
+      <div className="design-manage">{manageDesign}</div>
+    </StudioPopover>, studioMenuHost)}
+    {!floatingTools && <StudioToolbar className="design-toolbar" groups={[
+      ...studioMenuHost ? [] : [{ id: 'switch', priority: 2, content: <>
+        <select aria-label="切换设计" title={board.name} value={board.id} onChange={e => switchTo(e.target.value)}>
+          {desk.boards.map(item => <option key={item.id} value={item.id}>{item.name || '未命名设计'}</option>)}
+        </select>
+        {designActions}
+      </> }],
+      { id: 'history', content: historyButtons },
+      { id: 'tools', priority: 7, content: tools },
+      { id: 'insert', priority: 5, content: insertions },
+      formatting ? { id: 'format', priority: 8, content: textFormat } : { id: 'shapes', priority: 3, content: shapes },
+      ...studioMenuHost ? [] : [{ id: 'reference', priority: 1, content: reference }],
+      { id: 'zoom', priority: 6, right: true, content: zoomButtons },
+      { id: 'layers', right: true, content: layerButton },
+    ]} more={studioMenuHost && <>{formatting && shapes}{reference}{files}</>} primary={exportButton}/>}
+    <div className="design-main">
+      <div className="design-area" {...view.surface} data-hand={hand || view.space} title="拖动平移 · 滚轮缩放 · 按 0 居中">
+        <div tabIndex={-1} ref={stage} className="design-stage" aria-label="设计画布" style={view.style}
+          onPointerMove={movePointer} onPointerUp={event => { if (gesture.current?.id === event.pointerId) finish() }}
+          onPointerCancel={event => { if (gesture.current?.id === event.pointerId) finish(true) }}
+          onLostPointerCapture={event => { if (gesture.current?.id === event.pointerId) finish(true) }}>
+          <canvas ref={canvas}/>
+          {visible.layers.filter(l => !l.hidden).map(l => <div key={l.id} className="design-hit" data-selected={selected.includes(l.id)}
+            data-locked={l.locked} data-layer-id={l.id} title={l.name} style={{ left: l.x * scale, top: l.y * scale, width: l.width * scale,
+              height: l.height * scale, transform: `rotate(${l.rotation}deg)`,
+              borderRadius: l.type === 'ellipse' ? '50%' : l.radius * scale }}
+            onDoubleClick={() => { select([l.id]); showProperties(l.type === 'text') }}
+            onPointerDown={e => begin(e, l, false)}>
+            {!l.locked && single?.id === l.id && <div className="design-resize" title="拖动调整大小，Shift 保持比例" onPointerDown={e => begin(e, l, true)}/>}
           </div>)}
         </div>
-      </aside>
+        {floatingTools && <>
+          <div className="design-float-tools" role="toolbar" aria-label="画布工具" onPointerDown={e => e.stopPropagation()}>
+            {tools}<hr/>{insertions}{shapes}<hr/>{historyButtons}
+          </div>
+          <div className="design-float-actions design-toolbar" role="toolbar" aria-label="设计操作" onPointerDown={e => e.stopPropagation()}>
+            {exportButton}
+            <div className="design-float-menus">{layerButton}
+              <StudioPopover label="更多" button={<Ellipsis size={17}/>}>
+                <div className="studio-tool-group" data-group="more">{formatting && textFormat}{reference}{files}</div>
+              </StudioPopover>
+            </div>
+            <hr/>{zoomButtons}
+          </div>
+        </>}
+        {!!chosen.length && !drawing && <SelectionActions chosen={chosen} view={view}>
+          <StudioObjectAi tool="design" scope={`${workspaceId}:${board.id}`} label="设计图层"
+            items={editable.map(designLayerItem)} hint={designLayerHint(board)} disabled={busy || !editable.length}
+            resolve={(changes, intent) => resolveDesignLayout(board, editable, changes, intent)}
+            apply={changes => {
+              if (busy || gesture.current) throw new Error('请先结束当前设计操作。')
+              layers(applyDesignLayers(board, editable, changes))
+            }}/>
+          <button type="button" title="只将所选图层的快照加入草稿" onClick={() => insertDraft(true)}>
+            <MessageSquarePlus size={14}/>加入对话
+          </button>
+        </SelectionActions>}
+      </div>
+      {inspectorHost ? createPortal(inspector, inspectorHost) : inspector}
+      {(error || saveError || busy || exported) && <div className="design-notice">
+        {saveError && <div role="alert">
+          <span>尚未保存 · {saveError}</span>
+          <button type="button" onClick={() => put(desk)}>重试保存</button>
+          <button type="button" onClick={() => void exportProject()}>导出副本</button>
+        </div>}
+        {error && <div role="alert"><span>{error}</span><button type="button" aria-label="关闭提示" onClick={() => setError('')}><X size={15}/></button></div>}
+        {(busy || exported) && <span role="status">{busy ? '处理中…' : exported}</span>}
+      </div>}
     </div>
-    <footer className="studio-footer"><span role={error ? 'alert' : 'status'}>{error || (busy ? '处理中…' : status)}</span>
-      <span>可拖入或粘贴多张图片 · 按方向键微调 · 双击编辑文字</span></footer>
   </section>
 }

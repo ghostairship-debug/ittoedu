@@ -1,5 +1,6 @@
 import { createTestProjectFromLegacy } from '../helpers/glxWorkFixture'
 import { componentSurfaces } from '../../src/shared/contracts/component-platform/project'
+import { composeMatrices, frameCorners } from '../../src/core/components/geometry'
 import { setRootContainers, testContainerInstance, appendRootContainers } from '../helpers/glxWorkFixture'
 import { afterEach, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
@@ -185,7 +186,7 @@ it('opens Flow page settings from an object and persists numeric paper width thr
   await useEditorStore.getState().connectCourseDocuments(api);dispose.push(async()=>useEditorStore.getState().courseBridge.dispose())
   await useEditorStore.getState().courseBridge.activate(first.documentId)
   useEditorStore.getState().setEditingScope('scene');useEditorStore.getState().selectNodes(['neighbor'])
-  render(<CourseEditorChromeContext.Provider value={{documentId:first.documentId,mode:'light',setMode(){}}}>
+  render(<CourseEditorChromeContext.Provider value={{documentId:first.documentId}}>
     <CourseLightToolbar documentId={first.documentId} isCurrentDocument={id=>useEditorStore.getState().courseView.activeDocumentId===id}
       canUndo={false} canRedo={false} undo={()=>{}} redo={()=>{}} save={()=>{}} saveAs={()=>{}} onReplaceImage={()=>{}}
       onAddText={()=>{}} onAddImage={()=>{}} onAddVideo={()=>{}} onAddAudio={()=>{}} insertSurface="flow" editingScope="scene" spatialScope={null} mode="edit"
@@ -194,7 +195,8 @@ it('opens Flow page settings from an object and persists numeric paper width thr
     <PropertiesTab onReplaceImage={()=>{}} />
   </CourseEditorChromeContext.Provider>)
   expect(screen.queryByTestId('flow-page-properties')).toBeNull()
-  fireEvent.click(screen.getByRole('button',{name:'页面属性'}))
+  fireEvent.click(screen.getByRole('button',{name:'更多工具'}))
+  fireEvent.click(screen.getByRole('menuitem',{name:'页面属性'}))
   await waitFor(()=>expect(screen.getByRole('spinbutton',{name:'纸面宽度'})).toHaveValue('900'))
   expect(useEditorStore.getState().courseView.selectedInstanceIds).toEqual([])
   const width=screen.getByRole('spinbutton',{name:'纸面宽度'})
@@ -243,7 +245,7 @@ it.each(['slide','flow','spatial'] as const)('opens %s page properties from a se
   useEditorStore.getState().selectNodes(['neighbor'])
   const initial=structuredClone(useEditorStore.getState().courseKernel.readDocument())
   function ContextKind(){const context=usePropertiesContext({onReplaceImage(){}});return <output data-testid="page-properties-kind">{context.kind}</output>}
-  render(<CourseEditorChromeContext.Provider value={{documentId:first.documentId,mode:'light',setMode(){}}}>
+  render(<CourseEditorChromeContext.Provider value={{documentId:first.documentId}}>
     <CourseLightToolbar documentId={first.documentId} isCurrentDocument={id=>useEditorStore.getState().courseView.activeDocumentId===id}
       canUndo={false} canRedo={false} undo={()=>{}} redo={()=>{}} save={()=>{}} saveAs={()=>{}} onReplaceImage={()=>{}}
       onAddText={()=>{}} onAddImage={()=>{}} onAddVideo={()=>{}} onAddAudio={()=>{}} insertSurface={kind} editingScope="global" spatialScope={kind==='spatial'?'global':null} mode="edit"
@@ -256,7 +258,8 @@ it.each(['slide','flow','spatial'] as const)('opens %s page properties from a se
     <ContextKind/><PropertiesTab onReplaceImage={()=>{}} />
   </CourseEditorChromeContext.Provider>)
   expect(screen.getByTestId('page-properties-kind')).toHaveTextContent(kind==='flow'?'flow-block':'slide-native')
-  fireEvent.click(screen.getByRole('button',{name:'页面属性'}))
+  fireEvent.click(screen.getByRole('button',{name:'更多工具'}))
+  fireEvent.click(screen.getByRole('menuitem',{name:'页面属性'}))
   await waitFor(()=>expect(screen.getByTestId('page-properties-kind')).toHaveTextContent(kind==='slide'?'empty-scene':`${kind}-page`))
   expect(useEditorStore.getState().courseView.selectedInstanceIds).toEqual([])
   expect(useEditorStore.getState().courseKernel.readDocument()).toEqual(initial)
@@ -357,6 +360,31 @@ it('retains a dirty draft when the captured target changes and refuses to retarg
   expect(first).not.toHaveBeenCalled();expect(second).not.toHaveBeenCalled()
   discardPropertiesDrafts('property-target-switch')
 })
+// A free group expands to include its rotated members. Its origin may shift, so
+// verify the member's position on the slide and the sibling's full transform.
+function expectGroupEdit(before: CourseProjectV10, after: CourseProjectV10, member: 'text' | 'shape', x: number, y: number) {
+  const original = before.instances.group, group = after.instances.group
+  const source = original.frame!, bounds = group.frame!
+  expect(group).toEqual({ ...original, frame: bounds })
+  expect(bounds.transform.slice(0, 4)).toEqual(source.transform.slice(0, 4))
+  expect(bounds.width).toBeGreaterThanOrEqual(source.width)
+  expect(bounds.height).toBeGreaterThanOrEqual(source.height)
+  for (const id of original.childIds!) {
+    const child = after.instances[id].frame!
+    const actual = composeMatrices(bounds.transform, child.transform)
+    const expected = composeMatrices(source.transform, id === member
+      ? [child.transform[0], child.transform[1], child.transform[2], child.transform[3], x, y]
+      : before.instances[id].frame!.transform)
+    actual.forEach((value, i) => expect(value).toBeCloseTo(expected[i]!, 7))
+    for (const point of frameCorners(child)) {
+      expect(point.x).toBeGreaterThanOrEqual(-1e-7)
+      expect(point.y).toBeGreaterThanOrEqual(-1e-7)
+      expect(point.x).toBeLessThanOrEqual(bounds.width + 1e-7)
+      expect(point.y).toBeLessThanOrEqual(bounds.height + 1e-7)
+    }
+  }
+  expect(after.instances.neighbor).toEqual(before.instances.neighbor)
+}
 it('commits original text/shape properties and affine frame through one Session, undoes/redoes and reopens',async()=>{
   const directory=await mkdtemp(path.join(tmpdir(),'guoling-properties-'));dispose.push(()=>rm(directory,{recursive:true,force:true}))
   const service=new DocumentHostService(path.join(directory,'recovery')), project=fixture()
@@ -369,10 +397,11 @@ it('commits original text/shape properties and affine frame through one Session,
     ...componentPropertiesEdits(before.instances.shape,before.definitions.shape,{x:85,y:97,rotation:70,style:{fillColor:'#123456'}})]
   await kernel.edit(edits)
   const changed=kernel.readDocument(), [a,b,c,d]=changed.instances.shape.frame!.transform,[oldA,oldB,oldC,oldD]=frame.transform
-  expect(changed.instances.shape.frame!.transform.slice(4)).toEqual([85,97]);expect(Math.atan2(b,a)*180/Math.PI).toBeCloseTo(70)
+  expectGroupEdit(before,changed,'shape',85,97)
+  expect(Math.atan2(b,a)*180/Math.PI).toBeCloseTo(70)
   expect(a*a+b*b).toBeCloseTo(oldA*oldA+oldB*oldB);expect(c*c+d*d).toBeCloseTo(oldC*oldC+oldD*oldD);expect(a*c+b*d).toBeCloseTo(oldA*oldC+oldB*oldD)
   expect(changed.instances.shape.data).toMatchObject({style:{fillColor:'#123456'}});expect(changed.instances.text.data).toMatchObject({appearance:{bold:true,fontSize:32}})
-  expect(changed.instances.group).toEqual(before.instances.group);expect(changed.instances.neighbor).toEqual(before.instances.neighbor);expect((await service.internalAPI.read(first.documentId)).undoDepth).toBe(1)
+  expect((await service.internalAPI.read(first.documentId)).undoDepth).toBe(1)
   await kernel.navigateHistory('undo');expect(kernel.readDocument().instances).toEqual(before.instances)
   await kernel.navigateHistory('redo');expect(kernel.readDocument().instances).toEqual(changed.instances)
   const filename=path.join(directory,'属性.h5lesson');await service.internalAPI.save(first.documentId,filename)
@@ -778,10 +807,10 @@ it('coalesces canvas text and measured frame with original property position and
   const project=useEditorStore.getState().courseKernel.readDocument(),changed=project.instances.text
   expect(changed.data).toMatchObject({content:{inlines:[{type:'text',text:'文字和框架共用草稿'}]}})
   expect(changed.frame).toMatchObject({height:180,width:220})
-  const [a,b,c,d,tx,ty]=changed.frame!.transform,[oldA,oldB,oldC,oldD]=frame.transform
-  expect([tx,ty]).toEqual([85,42]);expect(Math.atan2(b,a)*180/Math.PI).toBeCloseTo(70)
+  const [a,b,c,d]=changed.frame!.transform,[oldA,oldB,oldC,oldD]=frame.transform
+  expectGroupEdit(fixture(),project,'text',85,42)
+  expect(Math.atan2(b,a)*180/Math.PI).toBeCloseTo(70)
   expect(a*a+b*b).toBeCloseTo(oldA*oldA+oldB*oldB);expect(c*c+d*d).toBeCloseTo(oldC*oldC+oldD*oldD);expect(a*c+b*d).toBeCloseTo(oldA*oldC+oldB*oldD)
-  expect(project.instances.group).toEqual(fixture().instances.group);expect(project.instances.neighbor).toEqual(fixture().instances.neighbor)
   expect((await service.internalAPI.read(first.documentId)).undoDepth).toBe(1)
   await act(async()=>{await useEditorStore.getState().courseKernel.navigateHistory('undo')})
   expect(useEditorStore.getState().courseKernel.readDocument().instances.text).toEqual(fixture().instances.text)

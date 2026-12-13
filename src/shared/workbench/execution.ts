@@ -25,10 +25,14 @@ export interface ExecutionContentOutput {
   kind: 'content'
   documentId: string
   target: EditTarget
+  /** The inspector picked a complete HTML element, not an arbitrary source selection. */
+  htmlElement?: true
 }
 
 /** Main freezes this from the user's action; model output never supplies authority. */
 export interface ExecutionStart extends TaskCapabilitySelection {
+  /** Local Studio drafts accept a proposal through the owning editor, without tools. */
+  studioProposal?: true
   /** Explicit user intent frozen for this task, independent of an already compiled workflow. */
   orchestration?: ExecutionOrchestration
   /** Original composer text when command parsing supplied the planning instruction below. */

@@ -1,13 +1,21 @@
 import { useRef, useState } from 'react'
+import { BetweenHorizontalStart, FilePlus2, SeparatorHorizontal } from 'lucide-react'
 import type { DocxSectionSettings } from '../../../shared/workbench/docxAdvancedEditing'
+import { RibbonButton, RibbonGroup } from './OfficeRibbon'
 import { currentWordOutlineEntry, type WordOutlineEntry } from './wordDocumentOutline'
+
+function outlineSearchText(value: string) {
+  return value.trim().replace(/\s+/gu, ' ').toLocaleLowerCase()
+}
 
 export function WordDocumentOutline({ entries, sections, paragraph, onNavigate, onSection, onClose }: {
   entries: WordOutlineEntry[]; sections: DocxSectionSettings[]; paragraph?: number;
   onNavigate(index: number): void; onSection(section: number, paragraph: number): void; onClose(): void;
 }) {
   const [filter, setFilter] = useState(''), list = useRef<HTMLOListElement>(null)
-  const visible = entries.filter(entry => entry.text.toLocaleLowerCase().includes(filter.toLocaleLowerCase())), current = currentWordOutlineEntry(entries, paragraph)
+  const query = outlineSearchText(filter)
+  const visible = query ? entries.filter(entry => outlineSearchText(entry.text).includes(query)) : entries
+  const current = currentWordOutlineEntry(entries, paragraph)
   return <nav className="office-word-outline" aria-label="文档大纲">
     <div className="office-word-outline-title"><strong>文档大纲</strong><button type="button" aria-label="收起文档大纲" onClick={onClose}>收起</button></div>
     <input aria-label="筛选大纲标题" placeholder="筛选标题" value={filter} onChange={event => setFilter(event.target.value)} />
@@ -24,10 +32,13 @@ export function WordDocumentOutline({ entries, sections, paragraph, onNavigate, 
 }
 
 export function WordBreakControls({ disabled, onInsert }: { disabled: boolean; onInsert(kind: 'page' | 'nextPage' | 'continuous'): void }) {
-  return <div className="office-leaf-toolbar" role="toolbar" aria-label="Word 分页与分节">
-    <button type="button" disabled={disabled} title="在光标处分为两段，后段从新页开始（Ctrl+Enter）" onClick={() => onInsert('page')}>在光标处分页</button>
-    <button type="button" disabled={disabled} title="新节从下一页开始，沿用页面与页眉页脚设置，页码继续编号" onClick={() => onInsert('nextPage')}>插入下一页分节</button>
-    <button type="button" disabled={disabled} title="新节从下一段继续，沿用页面与页眉页脚设置，页码继续编号" onClick={() => onInsert('continuous')}>插入连续分节</button>
-    <span className="office-leaf-hint">将光标放入普通正文；分节标记可在连续编辑视图中定位。</span>
-  </div>
+  const hint = '将光标放入普通正文，分节标记可在连续编辑视图中定位。'
+  return <RibbonGroup label="分页与分节" toolbarLabel="Word 分页与分节">
+    <RibbonButton icon={SeparatorHorizontal} label="在光标处分页" caption="分页" disabled={disabled}
+      title={`在光标处分为两段，后段从新页开始（Ctrl+Enter）\n${hint}`} onClick={() => onInsert('page')} />
+    <RibbonButton icon={FilePlus2} label="插入下一页分节" caption="下页分节" style={{ paddingInline: 3 }} disabled={disabled}
+      title={`新节从下一页开始，沿用页面与页眉页脚设置，页码继续编号\n${hint}`} onClick={() => onInsert('nextPage')} />
+    <RibbonButton icon={BetweenHorizontalStart} label="插入连续分节" caption="连续分节" style={{ paddingInline: 3 }} disabled={disabled}
+      title={`新节从下一段继续，沿用页面与页眉页脚设置，页码继续编号\n${hint}`} onClick={() => onInsert('continuous')} />
+  </RibbonGroup>
 }

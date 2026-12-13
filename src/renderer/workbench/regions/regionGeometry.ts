@@ -54,11 +54,16 @@ function paintMask(ctx: CanvasRenderingContext2D, marks: readonly Mark[]) {
 export interface Mask { crop: Box; rgba: Uint8ClampedArray }
 
 // Pixel centres in frozen viewport coordinates, including under fractional layout/zoom.
-export function maskBounds(mask: Mask, target: Box): Box | undefined {
-  const { crop, rgba } = mask
+function maskLimits(crop: Box, target: Box) {
   const left = Math.max(0, Math.ceil(target.x - crop.x - 0.5)), top = Math.max(0, Math.ceil(target.y - crop.y - 0.5))
   const right = Math.min(crop.width, Math.ceil(target.x + target.width - crop.x - 0.5))
   const bottom = Math.min(crop.height, Math.ceil(target.y + target.height - crop.y - 0.5))
+  return { left, top, right, bottom }
+}
+
+export function maskBounds(mask: Mask, target: Box): Box | undefined {
+  const { crop, rgba } = mask
+  const { left, top, right, bottom } = maskLimits(crop, target)
   if (left >= right || top >= bottom) return
   let minX = right, maxX = left - 1, minY = bottom, maxY = top - 1
   for (let y = top; y < bottom; y++) {
@@ -72,6 +77,36 @@ export function maskBounds(mask: Mask, target: Box): Box | undefined {
   }
   if (maxX < minX) return
   return intersection(target, { x: minX + crop.x, y: minY + crop.y, width: maxX - minX + 1, height: maxY - minY + 1 })
+}
+
+/** Preserve every painted run, merging matching rows. The viewport clip limits what
+ * can be changed, but coordinates remain relative to the entire (possibly zoomed) page. */
+export function mediaMaskRectangles({ crop, rgba }: Mask, visible: Box, page: Box): Box[] {
+  const { left, top, right, bottom } = maskLimits(crop, visible)
+  const runs: Box[] = []
+  let previous = new Map<number, Box>()
+  for (let y = top; y < bottom; y++) {
+    const row = y * crop.width, current = new Map<number, Box>()
+    let x = left
+    while (x < right) {
+      if (!rgba[(row + x) * 4 + 3]) { x++; continue }
+      const start = x++
+      while (x < right && rgba[(row + x) * 4 + 3]) x++
+      let run = previous.get(start)
+      if (run && run.width === x - start) run.height++
+      else {
+        run = { x: crop.x + start, y: crop.y + y, width: x - start, height: 1 }
+        runs.push(run)
+      }
+      current.set(start, run)
+    }
+    previous = current
+  }
+  return runs.map(run => {
+    const box = intersection(run, visible)!
+    return { x: (box.x - page.x) / page.width, y: (box.y - page.y) / page.height,
+      width: Math.min(1, box.width / page.width), height: Math.min(1, box.height / page.height) }
+  })
 }
 
 /** At most one actual selected pixel per tile, nearest to centre. Never probe the rectangular gaps. */
@@ -102,15 +137,19 @@ function context(width: number, height: number) {
   return ctx
 }
 
-/** Source-in discards pixels outside the painted selection before any attachment is created. */
-export async function cropRegion(image: HTMLImageElement, viewport: Size, marks: readonly Mark[], crop: Box) {
+export function regionMask(marks: readonly Mark[], crop: Box) {
   const mask = context(crop.width, crop.height)
   mask.translate(-crop.x, -crop.y)
   paintMask(mask, marks)
-  const rgba = mask.getImageData(0, 0, crop.width, crop.height).data
+  return { canvasContext: mask, mask: { crop, rgba: mask.getImageData(0, 0, crop.width, crop.height).data } }
+}
+
+/** Source-in discards pixels outside the painted selection before any attachment is created. */
+export async function cropRegion(image: HTMLImageElement, viewport: Size, marks: readonly Mark[], crop: Box) {
+  const { canvasContext, mask } = regionMask(marks, crop)
   const scale = Math.min(image.naturalWidth / viewport.width, image.naturalHeight / viewport.height, 2560 / Math.max(crop.width, crop.height))
-  const output = scale === 1 ? mask : context(Math.max(1, Math.round(crop.width * scale)), Math.max(1, Math.round(crop.height * scale)))
-  if (output !== mask) {
+  const output = scale === 1 ? canvasContext : context(Math.max(1, Math.round(crop.width * scale)), Math.max(1, Math.round(crop.height * scale)))
+  if (output !== canvasContext) {
     output.scale(output.canvas.width / crop.width, output.canvas.height / crop.height)
     output.translate(-crop.x, -crop.y)
     paintMask(output, marks)
@@ -118,5 +157,5 @@ export async function cropRegion(image: HTMLImageElement, viewport: Size, marks:
   output.globalCompositeOperation = 'source-in'
   output.drawImage(image, 0, 0, viewport.width, viewport.height)
   const blob = await new Promise<Blob>((resolve, reject) => output.canvas.toBlob(value => value ? resolve(value) : reject(new Error('生成选区图片失败。')), 'image/png'))
-  return { bytes: new Uint8Array(await blob.arrayBuffer()), mask: { crop, rgba } }
+  return { bytes: new Uint8Array(await blob.arrayBuffer()), mask }
 }

@@ -2,6 +2,7 @@ import { componentContainers, componentSurface } from '../../../shared/contracts
 import type { ComponentContainer, ComponentEdit, ComponentSpatialAuthoring, ComponentSpatialPose } from '../../../shared/contracts/component-platform'
 import { prepareCourseElementEdits, type CourseElementKind, type CourseInsertionOptions } from '../../../core/course/courseElementInsertion'
 import { professionalElementDefaultSize } from '../../../core/course/professionalElementDefaults'
+import { captureCourseInsertionTarget } from '../../media/commitCourseMediaAuthoring'
 import type { CapturedCourseTarget } from '../../documents/CourseV10DocumentBridge'
 import type { EditorStoreKernel } from '../editorStoreKernel'
 import { fitSpatialComponentWorld } from '../../componentPlatform/surfaces/spatial/cameraCommands'
@@ -51,7 +52,7 @@ export function createSpatialAuthoringSlice(kernel: EditorStoreKernel, ports: {
     kernel.setFeedback({ errorMessage: error instanceof Error ? error.message : String(error), statusMessage: null }); throw error
   })
   const insert = async (kind: CourseElementKind, options: CourseInsertionOptions = {}, x?: number, y?: number) => {
-    const frozen = target(), surface = componentContainers(frozen.project).find(value => value.id === frozen.surfaceId && value.kind === 'spatial')
+    const frozen = captureCourseInsertionTarget(kernel), surface = componentContainers(frozen.project).find(value => value.id === frozen.surfaceId && value.kind === 'spatial')
     if (!surface) throw new Error('请先选择一个空间页面')
     const view = read(surface.id, frozen.documentId), global = view.scope === 'global'
     const container: ComponentContainer = global ? { kind: 'global', plane: 'overlay' } : { kind: 'surface', surfaceId: surface.id }

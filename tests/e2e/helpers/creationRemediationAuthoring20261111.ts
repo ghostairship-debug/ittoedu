@@ -4,7 +4,7 @@ import { textComponentDataSchema } from '../../../src/components/text/data'
 import { plainDocumentText } from '../../../src/shared/document/content'
 import type { CreationRemediationExpectations } from './creationRemediationPolicy20261111'
 
-async function activateObservedPage(editor: Locator, rootId: string) {
+export async function activateObservedPage(editor: Locator, rootId: string) {
   const editorMode = await editor.getAttribute('data-editor-mode')
   // Deep editing exposes ScenePanel's vertical course tree; the workbench
   // exposes BottomSceneNavigator. Use the real current surface's controls.

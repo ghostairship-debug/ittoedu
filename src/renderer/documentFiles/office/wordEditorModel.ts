@@ -1,8 +1,11 @@
 import { Fragment, Schema, type Node as ProseMirrorNode, type Slice } from 'prosemirror-model'
 import { TextSelection, type EditorState, type Transaction } from 'prosemirror-state'
+import { ReplaceStep } from 'prosemirror-transform'
+import { Decoration, DecorationSet } from 'prosemirror-view'
 import { tableNodes } from 'prosemirror-tables'
+import type { DocxTableCellProperties } from '../../../shared/workbench/docxAdvancedEditing'
 import type { DocxParagraphStyle, DocxTextStyle, OfficeContentInspection, OfficeEditContent } from '../../../shared/workbench/officeFiles'
-import { docxParagraphPropertyKeys, docxTextStyleKeys } from '../../../shared/workbench/docxFormatting'
+import { createDocxListCounter, docxParagraphPropertyKeys, docxTextStyleKeys } from '../../../shared/workbench/docxFormatting'
 import { readWordHtmlColor, readWordHtmlFontFamily, readWordHtmlFontSize, readWordHtmlHighlight, readWordHtmlHyperlink, readWordHtmlParagraph, wordHighlightColors } from './wordHtmlFormatting'
 
 export type WordInspection = Extract<OfficeContentInspection, { format: 'docx' }>
@@ -32,11 +35,22 @@ function marksStyle(marks: readonly { type: { name: string }; attrs: Record<stri
   return Object.fromEntries([...flags.map(key => [key, marks.some(mark => mark.type.name === key)]),
     ...valueKeys.flatMap(key => { const mark = marks.find(item => item.type.name === key); return mark ? [[key, mark.attrs.value]] : [] })]) as DocxTextStyle
 }
-const paragraphAttrs = { index: { default: 0 }, style: { default: {} }, images: { default: [] }, outlineLevel: { default: null }, sectionBreakAfter: { default: null }, paginationSafe: { default: false }, editable: { default: true }, structureEditable: { default: true }, notice: { default: null } }
+const paragraphAttrs = { index: { default: 0 }, style: { default: {} }, numbering: { default: null }, images: { default: [] }, outlineLevel: { default: null }, sectionBreakAfter: { default: null }, paginationSafe: { default: false }, editable: { default: true }, structureEditable: { default: true }, notice: { default: null } }
+function cellBorderCSS(border: NonNullable<DocxTableCellProperties['border']>) {
+  if (border.style === 'none') return 'none'
+  const color = /^[0-9a-fA-F]{6}$/.test(border.color) ? `#${border.color}` : 'currentColor'
+  return `${border.width}pt ${border.style === 'dashed' ? 'dashed' : 'solid'} ${color}`
+}
 const wordTableNodes = tableNodes({ tableGroup: 'block', cellContent: 'paragraph+', cellAttributes: {
   hiddenParagraphsBefore: { default: 0 },
   fill: { default: null, setDOMAttr: (value, attrs) => { if (value && /^[0-9a-fA-F]{6}$/.test(String(value))) attrs.style = `${attrs.style ?? ''};background-color:#${value}` } },
-  border: { default: null, setDOMAttr: (value, attrs) => { if (value) { const border = value as { style: string; color: string; width: number }; attrs.style = `${attrs.style ?? ''};border:${border.style === 'none' ? 'none' : `${border.width}pt solid #${border.color}`}` } } },
+  verticalAlign: { default: null, setDOMAttr: (value, attrs) => { if (value) attrs.style = `${attrs.style ?? ''};vertical-align:${value === 'center' ? 'middle' : value}` } },
+  border: { default: null, setDOMAttr: (value, attrs) => { if (value) attrs.style = `${attrs.style ?? ''};border:${cellBorderCSS(value as NonNullable<DocxTableCellProperties['border']>)}` } },
+  borders: { default: null, setDOMAttr: (value, attrs) => {
+    if (value) for (const [side, border] of Object.entries(value as NonNullable<DocxTableCellProperties['borders']>)) {
+      if (border) attrs.style = `${attrs.style ?? ''};border-${side}:${cellBorderCSS(border)}`
+    }
+  } },
 } })
 
 /** A projection of an existing DOCX. It is never serialized as a new Office package. */
@@ -57,7 +71,9 @@ export const wordEditorSchema = new Schema({
     },
     ...wordTableNodes,
     table: { ...wordTableNodes.table, attrs: { tableIndex: { default: -1 }, columnSizing: { default: null } } },
-    table_row: { ...wordTableNodes.table_row, attrs: { hiddenParagraphsAfter: { default: 0 } } },
+    table_row: { ...wordTableNodes.table_row, attrs: { hiddenParagraphsAfter: { default: 0 }, height: { default: null }, heightRule: { default: null } },
+      // Allow overflowing text to stay editable. Native Word layout handles exact-height clipping.
+      toDOM: node => node.attrs.height ? ['tr', { style: `height:${node.attrs.height}mm`, 'data-height-rule': node.attrs.heightRule }, 0] : ['tr', 0] },
     container: { group: 'block', content: 'paragraph*', isolating: true, attrs: { notice: { default: '' } },
       toDOM: node => ['section', { class: 'office-word-preserved' }, ['small', { contenteditable: 'false' }, node.attrs.notice], ['div', 0]] },
   },
@@ -83,7 +99,7 @@ export function toWordEditorDocument(inspection: WordInspection): ProseMirrorNod
     const value = paragraphs.get(index)
     if (!value) throw new Error(`Word 段落投影不存在：${index}`)
     const runs = value.runs ?? [{ text: value.text, style: value.style ?? {} }]
-    return wordEditorSchema.nodes.paragraph.create({ index, style: Object.fromEntries(docxParagraphPropertyKeys.filter(key => value.style?.[key] !== undefined).map(key => [key, value.style![key]])),
+    return wordEditorSchema.nodes.paragraph.create({ index, numbering: value.numbering ?? null, style: Object.fromEntries(docxParagraphPropertyKeys.filter(key => value.style?.[key] !== undefined).map(key => [key, value.style![key]])),
       images: value.images ?? [], outlineLevel: outline.get(index) ?? null, sectionBreakAfter: sectionEnds.get(index) ?? null, paginationSafe: value.paginationSafe === true, editable: value.editable !== false, structureEditable: value.structureEditable === true, notice: value.notice ?? null },
     runs.filter(run => run.text.length).map(run => wordEditorSchema.text(run.text, [...textMarks(run.style), ...('hyperlink' in run && run.hyperlink ? [wordEditorSchema.marks.hyperlink.create({ href: run.hyperlink })] : [])])))
   }
@@ -99,10 +115,12 @@ export function toWordEditorDocument(inspection: WordInspection): ProseMirrorNod
         if (properties?.skip) { hidden += cell.length; return }
         cells.push(wordEditorSchema.nodes.table_cell.create({ colspan: properties?.colspan ?? 1, rowspan: properties?.rowspan ?? 1,
           colwidth: widths?.length === span ? widths.map(width => width * 96 / 25.4) : null,
-          hiddenParagraphsBefore: hidden, fill: properties?.fill ?? null, border: properties?.border ?? null }, cell.map(paragraph)))
+          hiddenParagraphsBefore: hidden, fill: properties?.fill ?? null, verticalAlign: properties?.verticalAlign ?? null,
+          border: properties?.border ?? null, borders: properties?.borders ?? null }, cell.map(paragraph)))
         hidden = 0
       })
-      return wordEditorSchema.nodes.table_row.create({ hiddenParagraphsAfter: hidden }, cells)
+      const rowStyle = block.cellProperties?.[rowIndex]?.[0]
+      return wordEditorSchema.nodes.table_row.create({ hiddenParagraphsAfter: hidden, height: rowStyle?.height ?? null, heightRule: rowStyle?.heightRule ?? null }, cells)
     }))
     return wordEditorSchema.nodes.container.create({ notice: block.type === 'table' ? '复杂表格保留在原件中；下方显示可编辑文字。' : block.notice }, block.paragraphs.map(paragraph))
   })
@@ -130,6 +148,30 @@ export function wordParagraphs(doc: ProseMirrorNode) {
   paragraphIndex.set(doc, new WeakRef(result))
   return result
 }
+
+/** Keep counters out of paragraph text and style edits. A split copies the list identity,
+ * so both splitting and joining can derive the current numbers from document order. */
+export function wordListDecorations() {
+  let previous: ProseMirrorNode | undefined, decorations = DecorationSet.empty
+  return ({ doc }: EditorState) => {
+    if (doc === previous) return decorations
+    const nextListNumber = createDocxListCounter(), markers: Decoration[] = []
+    for (const { node, pos } of wordParagraphs(doc)) {
+      const style = node.attrs.style as DocxParagraphStyle
+      if (!style.list || style.list === 'none') continue
+      const numbering = node.attrs.numbering as WordInspection['paragraphs'][number]['numbering'] | null
+      const level = style.listLevel ?? 0
+      const ordinal = nextListNumber(numbering?.level === level ? numbering
+        : { numId: numbering?.numId ?? style.list, level, start: 1 }, style.list === 'decimal')
+      if (style.list !== 'decimal') continue
+      markers.push(Decoration.node(pos, pos + node.nodeSize, { 'data-word-number': String(ordinal) }))
+    }
+    decorations = DecorationSet.create(doc, markers)
+    previous = doc
+    return decorations
+  }
+}
+
 export function wordSelectedParagraphs(state: EditorState) {
   const paragraphs = wordParagraphs(state.doc)
   const ranges = state.selection.ranges
@@ -144,6 +186,13 @@ export function wordSelectedParagraphs(state: EditorState) {
   let end = lo
   while (end < paragraphs.length && paragraphs[end].from <= $to.pos) end++
   return paragraphs.slice(lo, end)
+}
+/** Structural commands need both endpoints. Paragraph formatting includes a
+ * selected paragraph mark, but not the following paragraph at offset zero. */
+export function wordFormattingParagraphs(state: EditorState) {
+  const paragraphs = wordSelectedParagraphs(state)
+  return !state.selection.empty && state.selection.ranges.length === 1 && paragraphs.at(-1)?.from === state.selection.to
+    ? paragraphs.slice(0, -1) : paragraphs
 }
 export function wordFormatting(state: EditorState): DocxTextStyle {
   const samples: ProseMirrorNode[] = []
@@ -226,8 +275,30 @@ function pastedHyperlinks(content: Fragment) {
 /** Translate each PM step against its own before-document, keeping sequential OOXML indices exact. */
 export function wordTransactionEdits(transaction: Transaction): WordEdit[] {
   const edits: WordEdit[] = []
+  let prefix: { paragraphs: WordParagraph[]; ordinal: number; end: number } | undefined
   transaction.steps.forEach((step, stepIndex) => {
-    const before = transaction.docs[stepIndex], after = transaction.docs[stepIndex + 1] ?? transaction.doc, data = step.toJSON()
+    const before = transaction.docs[stepIndex]
+    // Replace All walks backwards. A closed text slice inside one paragraph
+    // leaves the structure and every position before the edited range intact.
+    if (step instanceof ReplaceStep && !step.slice.openStart && !step.slice.openEnd
+      && (!step.slice.size || step.slice.content.firstChild?.isText)
+      && transaction.getMeta(wordHtmlPasteMeta) !== stepIndex && transaction.getMeta(wordParagraphSplitMeta) !== stepIndex) {
+      if (!prefix || step.to > prefix.end) {
+        const paragraphs = wordParagraphs(before)
+        prefix = { paragraphs, ordinal: paragraphs.length - 1, end: before.content.size }
+      }
+      while (prefix.ordinal >= 0 && prefix.paragraphs[prefix.ordinal].from > step.from) prefix.ordinal--
+      const paragraph = prefix.paragraphs[prefix.ordinal]
+      if (paragraph && step.to <= paragraph.to) {
+        if (!paragraph.node.attrs.editable) throw new Error('此范围包含只读的域、修订或复杂文字结构，尚未应用。')
+        const position = (pos: number) => ({ paragraph: paragraph.index, offset: pos - paragraph.from })
+        edits.push({ type: 'replaceRange', start: position(step.from), end: position(step.to), paragraphs: [{ runs: inlineRuns(step.slice.content) }] })
+        prefix.end = step.from
+        return
+      }
+    }
+    prefix = undefined
+    const after = transaction.docs[stepIndex + 1] ?? transaction.doc, data = step.toJSON()
     const oldParagraphs = wordParagraphs(before), newParagraphs = wordParagraphs(after)
     if (JSON.stringify(skeleton(before)) !== JSON.stringify(skeleton(after))) throw new Error('原件表格和复杂对象的结构尚未改变；可继续编辑其中的文字。')
     if (data.stepType === 'addMark' || data.stepType === 'removeMark') {
@@ -283,10 +354,15 @@ export function wordTransactionEdits(transaction: Transaction): WordEdit[] {
           return { runs: paragraph.runs.map(run => ({ ...run, style: { color: 'auto', highlight: 'none', ...run.style } })), ...(Object.keys(style).length ? { style } : {}) }
         })
       }
-      if (transaction.getMeta(wordParagraphSplitMeta) === stepIndex) {
+      const listSplit = transaction.getMeta(wordParagraphSplitMeta) === stepIndex
+      if (listSplit) {
         if (data.from !== data.to || start.index !== end.index || paragraphs.length !== 2 || paragraphs.some(paragraph => paragraph.runs.length || JSON.stringify(paragraph.style) !== JSON.stringify(start.node.attrs.style))) {
           throw new Error('列表续写无法安全映射到原件段落，尚未应用。')
         }
+      }
+      // Plain text and list splits inherit pPr in the range writer. Reapplying the
+      // displayed list kind would assign a new numId and discard the original start.
+      if (listSplit || (!htmlPaste && transaction.getMeta('paste'))) {
         replacement = paragraphs.map(paragraph => ({ runs: paragraph.runs }))
       }
       edits.push({ type: 'replaceRange', start: { paragraph: start.index, offset: start.offset }, end: { paragraph: end.index, offset: end.offset }, paragraphs: replacement })

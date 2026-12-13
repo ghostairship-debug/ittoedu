@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><title>第一张，是黑白的</title><meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+/* editorial style */
+.first .left { position:absolute; left:105px; top:120px; width:466px }
+.first .left .credit { margin-bottom:107px; color:var(--soft) }
+.first h1 { font-size:88px; line-height:1.12; margin-bottom:38px }
+.first .body { font-size:28px; line-height:1.62; max-width:423px }
+.first .archive { position:absolute; left:602px; top:67px; width:1243px; height:866px; overflow:hidden; animation:photo-open 980ms cubic-bezier(.2,.67,.3,1) both }
+.first .archive img { position:absolute; max-width:none; width:1760px; height:auto; left:-94px; top:-43px }
+.first .metadata { position:absolute; left:602px; bottom:65px; display:flex; gap:39px; color:var(--soft) }
+.first .nav { position:absolute; left:105px; bottom:106px }
+@keyframes photo-open { from { clip-path:inset(10% 16%); transform:translateX(19px); opacity:.45 } to { clip-path:inset(0); transform:none; opacity:1 } }
+</style></head><body>
+<main class="stage first">
+  <header class="left">
+    <p class="credit">03　/　第一张底片</p>
+    <h1 class="serif">第一张，<br>是黑白的。</h1>
+    <p class="body">地球刚从月缘升起。安德斯用装着黑白胶卷的相机先拍了一张，然后去找彩色胶卷。</p>
+  </header>
+  <figure class="archive">
+    <img src="media/earthrise-01-as08-13-2329-registered.png" alt="第一张黑白地出照片，一小部分地球贴在灰色月缘上方" />
+  </figure>
+  <p class="metadata credit"><span>AS08-13-2329 · 原照</span><span>NASA / Bill Anders · 幅面经 SVS 配准</span></p>
+  <button class="next nav" type="button" data-nav-next>回到 5 号窗<span class="arrow" aria-hidden="true">↗</span></button>
+</main>
+<script>
+/* editorial runtime */
+</script></body></html>

@@ -39,7 +39,7 @@ function fixture(kind: 'slide' | 'flow' | 'spatial') {
 
 it('shows only globals in the Slide global editor, retains mounted local content, and restores the full scene for normal editing and try-run', () => {
   const { project, before } = fixture('slide'), onElement = vi.fn()
-  let snapshot: SlideWorkspaceSnapshot = { project, documentId: 'doc', surfaceId: 'page', activation: 0,
+  let snapshot: SlideWorkspaceSnapshot = { project, resources: { assets: {}, components: {} }, documentId: 'doc', surfaceId: 'page', activation: 0,
     selectedInstanceIds: [], activeStateId: null, assetUrls: {}, canvasMode: 'edit', editingScope: 'scene', contentEdit: null, drawTool: null }
   const ports = { read: () => snapshot, onElement, onTargetElement() {}, commitTextEdit: async () => {}, select() {}, report() {},
     setCanvasMode() {}, setDrawTool() {} } as unknown as SlideWorkspacePorts

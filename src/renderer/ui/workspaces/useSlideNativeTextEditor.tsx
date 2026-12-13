@@ -246,10 +246,17 @@ export function useSlideNativeTextEditor(ports: Ports, contextKey: string) {
     }
     if (kind === 'guoling.chart') {
       const svg = [...(p.host()?.querySelectorAll<SVGSVGElement>('svg[data-native-chart-id]') ?? [])].find(node => node.dataset.nativeChartId === instanceId)
-      const text = [...(svg?.querySelectorAll<SVGTextElement>('[data-chart-text], [data-chart-category-id], [data-chart-series-id]') ?? [])].find(node => {
+      let text: SVGTextElement | undefined, nearest = Infinity
+      for (const node of svg?.querySelectorAll<SVGTextElement>('[data-chart-text], [data-chart-category-id], [data-chart-series-id]') ?? []) {
         const box = node.getBoundingClientRect()
-        return client.x >= box.left - 6 && client.x <= box.right + 6 && client.y >= box.top - 6 && client.y <= box.bottom + 6
-      })
+        const dx = Math.max(box.left - client.x, 0, client.x - box.right)
+        const dy = Math.max(box.top - client.y, 0, client.y - box.bottom)
+        if (dx > 6 || dy > 6) continue
+        // Prefer a direct hit over a neighbour's padding. Equal distances keep document order.
+        const distance = dx * dx + dy * dy
+        if (distance < nearest) { text = node; nearest = distance }
+        if (distance === 0) break
+      }
       if (!text) return null
       const request = fieldRequest(instanceId, definitionId, context, text.dataset.chartCategoryId ? 'category' : text.dataset.chartSeriesId ? 'series' : 'title',
         text.dataset.chartCategoryId ?? text.dataset.chartSeriesId ?? '', client)

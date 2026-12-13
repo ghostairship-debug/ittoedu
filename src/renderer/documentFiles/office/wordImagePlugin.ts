@@ -29,6 +29,7 @@ function imageWidget(view: EditorView, getPos: () => number | undefined, image: 
   wrapper.className = 'office-word-inline-image'; wrapper.contentEditable = 'false'; wrapper.dataset.wordImageIndex = String(image.index)
   picture.src = image.dataUrl; picture.alt = image.alt ?? image.name; picture.draggable = false; picture.style.width = `${image.width}mm`; picture.style.height = `${image.height}mm`
   handle.type = 'button'; handle.className = 'office-word-image-resize-handle'; handle.setAttribute('aria-label', `拖动调整图片大小：${image.name}`); handle.title = '拖动角点等比例调整图片大小'
+  handle.style.touchAction = 'none'
   wrapper.append(picture, handle)
   const select = () => {
     // Publish the image context in the same transaction as its text anchor.
@@ -37,28 +38,39 @@ function imageWidget(view: EditorView, getPos: () => number | undefined, image: 
   }
   picture.addEventListener('mousedown', event => { event.preventDefault(); select() })
   handle.addEventListener('pointerdown', event => {
-    if (actions.editable?.() === false || !actions.resize) return
+    const win = view.dom.ownerDocument.defaultView
+    if (!win || event.button !== 0 || event.isPrimary === false || actions.editable?.() === false || !actions.resize) return
     event.preventDefault(); event.stopPropagation(); select()
+    if (wordSelectedImage(view.state)?.image.index !== image.index) return
+    dragCleanup.get(wrapper)?.()
     const rectangle = picture.getBoundingClientRect(), startX = event.clientX, startY = event.clientY, pointerId = event.pointerId
     let width = image.width, height = image.height
     const restore = () => { picture.style.width = `${image.width}mm`; picture.style.height = `${image.height}mm` }
     const move = (next: PointerEvent) => {
       if (next.pointerId !== pointerId) return
       const dx = next.clientX - startX, dy = next.clientY - startY
+      if (!dx && !dy) { width = image.width; height = image.height; restore(); return }
       const scale = Math.max(1 / Math.min(image.width, image.height), Math.min(558.8 / Math.max(image.width, image.height), 1 + (Math.abs(dx) >= Math.abs(dy) ? dx / Math.max(1, rectangle.width) : dy / Math.max(1, rectangle.height))))
       width = Math.round(image.width * scale * 100) / 100; height = Math.round(image.height * scale * 100) / 100
       picture.style.width = `${width}mm`; picture.style.height = `${height}mm`
     }
-    const cleanup = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', finish); window.removeEventListener('pointercancel', cancel); dragCleanup.delete(wrapper) }
+    const cleanup = () => {
+      win.removeEventListener('pointermove', move); win.removeEventListener('pointerup', finish)
+      win.removeEventListener('pointercancel', cancelPointer); win.removeEventListener('blur', cancel)
+      dragCleanup.delete(wrapper)
+    }
     const finish = (next: PointerEvent) => {
       if (next.pointerId !== pointerId) return
+      move(next)
       cleanup()
       if (width === image.width && height === image.height) { restore(); return }
       void actions.resize!(image.index, width, height).then(applied => { if (!applied) restore() }, restore)
     }
-    const cancel = (next: PointerEvent) => { if (next.pointerId === pointerId) { cleanup(); restore() } }
-    dragCleanup.set(wrapper, () => { cleanup(); restore() })
-    window.addEventListener('pointermove', move); window.addEventListener('pointerup', finish); window.addEventListener('pointercancel', cancel)
+    const cancel = () => { cleanup(); restore() }
+    const cancelPointer = (next: PointerEvent) => { if (next.pointerId === pointerId) cancel() }
+    dragCleanup.set(wrapper, cancel)
+    win.addEventListener('pointermove', move); win.addEventListener('pointerup', finish)
+    win.addEventListener('pointercancel', cancelPointer); win.addEventListener('blur', cancel)
   })
   return wrapper
 }
@@ -127,7 +139,9 @@ export function wordImagePlugin(actions: WordImageActions) {
       const update = () => {
         const selected = wordSelectedImage(view.state)?.image.index
         for (const element of view.dom.querySelectorAll<HTMLElement>('.office-word-inline-image')) {
-          if (selected !== undefined && element.dataset.wordImageIndex === String(selected)) element.dataset.selected = 'true'
+          const active = selected !== undefined && element.dataset.wordImageIndex === String(selected)
+          if (!active || !view.editable) dragCleanup.get(element)?.()
+          if (active) element.dataset.selected = 'true'
           else element.removeAttribute('data-selected')
         }
       }

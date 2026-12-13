@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
+import { FitRow } from '../ui/FitRow'
 import type { DocumentSnapshot } from '../../shared/workbench/document'
 import type { DocumentHostAPI, DocumentRecoverySummary } from '../../shared/workbench/desktop'
 import './workspaceRecoveryPanel.css'
@@ -36,6 +38,7 @@ export function WorkspaceRecoveryPanel({ api, onRestored, captureNavigationIdent
   const [busy, setBusy] = useState<string | null>(null)
   const [open, setOpen] = useState(false)
   const container = useRef<HTMLDivElement>(null)
+  const panel = useRef<HTMLElement>(null)
   const inFlight = useRef<string | null>(null)
   const request = useRef(0)
   const operationGeneration = useRef(0)
@@ -72,8 +75,13 @@ export function WorkspaceRecoveryPanel({ api, onRestored, captureNavigationIdent
   useEffect(() => { if (!items.length && !loadError) setOpen(false) }, [items.length, loadError])
   useEffect(() => {
     if (!open) return
-    const dismiss = (event: PointerEvent) => { if (event.target instanceof Node && !container.current?.contains(event.target)) setOpen(false) }
-    const escape = (event: KeyboardEvent) => { if (event.key === 'Escape') setOpen(false) }
+    const dismiss = (event: PointerEvent) => {
+      if (event.target instanceof Node && !container.current?.contains(event.target) && !panel.current?.contains(event.target)) setOpen(false)
+    }
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') { setOpen(false); container.current?.querySelector('button')?.focus() }
+    }
+    panel.current?.focus()
     window.addEventListener('pointerdown', dismiss)
     window.addEventListener('keydown', escape)
     return () => { window.removeEventListener('pointerdown', dismiss); window.removeEventListener('keydown', escape) }
@@ -144,15 +152,15 @@ export function WorkspaceRecoveryPanel({ api, onRestored, captureNavigationIdent
     <button type="button" aria-expanded={open} aria-controls="workspace-recovery-panel-details" onClick={() => setOpen(value => !value)}>
       {items.length ? `恢复稿（${items.length}）` : '恢复稿'}{loadError ? ' · 列表读取失败' : ''}
     </button>
-    {open && <aside id="workspace-recovery-panel-details" className="workspace-recovery-panel" aria-label="未保存文档的恢复稿">
+    {open && createPortal(<aside ref={panel} tabIndex={-1} id="workspace-recovery-panel-details" className="workspace-recovery-panel" aria-label="未保存文档的恢复稿">
     <div className="workspace-recovery-panel__header">
       <div><h2>发现未保存的恢复稿</h2><p>恢复稿保存在本机；恢复后仍需保存到文件。原文件若已移动或删除，可将恢复内容另存。</p></div>
-      <div className="workspace-recovery-panel__header-actions">
+      <FitRow className="workspace-recovery-panel__header-actions">
         <button type="button" disabled={busy !== null} onClick={() => void refresh()}>刷新列表</button>
-        <button type="button" disabled={busy !== null || !items.some(item => !item.restored && !item.snapshot.recoveryUnavailable)}
+        <button type="button" className="recovery-discard" disabled={busy !== null || !items.some(item => !item.restored && !item.snapshot.recoveryUnavailable)}
           title="丢弃全部尚未恢复的恢复稿，保留用户文件" onClick={() => void discard(items.filter(item => !item.restored && !item.snapshot.recoveryUnavailable).map(item => item.snapshot.documentId))}>丢弃全部恢复稿</button>
-        <button type="button" onClick={() => setOpen(false)}>关闭</button>
-      </div>
+        <button type="button" onClick={() => { setOpen(false); container.current?.querySelector('button')?.focus() }}>关闭</button>
+      </FitRow>
     </div>
     {loadError && <p role="alert">{loadError}。请重试读取。</p>}
     <ul>{items.map(item => {
@@ -162,16 +170,16 @@ export function WorkspaceRecoveryPanel({ api, onRestored, captureNavigationIdent
           {item.snapshot.binding.kind === 'file' && <small title={item.snapshot.binding.path}>{item.snapshot.binding.path}</small>}</div>
         {item.snapshot.recoveryUnavailable && <p role="alert">{item.snapshot.recoveryUnavailable}</p>}
         {item.error && <p role="alert">{item.error}</p>}
-        <div className="workspace-recovery-panel__actions">
+        <FitRow className="workspace-recovery-panel__actions">
           {item.snapshot.recoveryUnavailable ? <button type="button" disabled={busy !== null} onClick={() => void restore(id, false, 'saved')}>保留损坏记录后打开已保存稿</button> : <>
           <button type="button" disabled={busy !== null} onClick={() => void restore(id, item.restored)}>{item.restored ? '打开已恢复稿' : item.snapshot.rawInputOnly ? '打开文件并接续原始输入' : '恢复并打开'}</button>
           {!item.restored && !item.snapshot.rawInputOnly && item.snapshot.binding.kind === 'file' && <button type="button" disabled={busy !== null}
             title="保留内容与撤销历史，重新选择保存位置；不改动原文件" onClick={() => void restore(id, false, 'unbound')}>恢复为未命名稿</button>}
-          {!item.restored && <button type="button" disabled={busy !== null} title="只丢弃这份恢复稿，保留用户文件" onClick={() => void discard([id])}>丢弃恢复稿</button>}
+          {!item.restored && <button type="button" className="recovery-discard" disabled={busy !== null} title="只丢弃这份恢复稿，保留用户文件" onClick={() => void discard([id])}>丢弃恢复稿</button>}
           </>}
-        </div>
+        </FitRow>
       </li>
     })}</ul>
-    </aside>}
+    </aside>, document.body)}
   </div>
 }

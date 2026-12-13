@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest'
 import type { Component } from 'grapesjs'
 import { createHtmlGrapesProjection } from '../../src/renderer/documentFiles/html/htmlGrapesProjection'
-import { applyHtmlSourceEdit } from '../../src/main/workbench/htmlPreview/htmlSourceEdits'
+import { applyHtmlSourceEdit } from '../../src/shared/html/htmlSourceEdits'
 import { inspectHtmlSource, flattenHtmlSourceNodes } from '../../src/shared/html/htmlSourceStructure'
 import type { HtmlSourceEditCommand } from '../../src/shared/html/sourceEditCommands'
 

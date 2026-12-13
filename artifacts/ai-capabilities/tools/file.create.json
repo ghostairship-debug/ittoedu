@@ -21,6 +21,11 @@
         "maxLength": 32767,
         "minLength": 1,
         "type": "string"
+      },
+      "prepareParent": {
+        "const": true,
+        "description": "在工作区内按需创建目标父目录。",
+        "type": "boolean"
       }
     },
     "required": [

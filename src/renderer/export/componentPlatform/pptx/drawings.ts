@@ -17,7 +17,7 @@ import { disclosureDataSchema } from '../../../../components/disclosure'
 import { popoverDataSchema } from '../../../../components/popover'
 import type { ImageNode, ShapeNode, TextNode } from '../../../../shared/contracts/native-v1/types'
 import { renderImageNodeCanvas } from '../../../../shared/imageEffects'
-import { addPptxTextNode, addPptxShapeNode, type PptxTextLink } from '../../pptxTextAndShape'
+import { addPptxTextNode, addPptxShapeNode, pptxRichTextLines, type PptxTextLink } from '../../pptxTextAndShape'
 import { addPptxTableNode, addPptxChartNode } from '../../pptxTableAndChart'
 import { pptxColor, pptxColorAlpha, pptxRotation, pptxTransparency, type PptxDrawingTarget } from '../../pptxShared'
 import type { PptxShapeExtensions } from '../../pptxShapeGeometry'
@@ -78,7 +78,7 @@ export function drawProfessional(target: PptxDrawingTarget, key: string, instanc
       warnings.push('文字的着重号或从左到右竖排由现有专业渲染器输出静态图面；其余文字保持可编辑，原文字与样式保留在工程中。')
     }, addText: (text, options) => target.addText(text, { ...options,
       line: style.borderWidth && style.borderOpacity ? { color: pptxColor(style.borderColor),
-        width: style.borderWidth * frame.scaleY * 0.75, transparency: pptxTransparency(node.opacity * style.borderOpacity) }
+        width: style.borderWidth * frame.scaleY * 0.75, transparency: pptxTransparency(node.opacity * style.borderOpacity * pptxColorAlpha(style.borderColor)) }
         : options?.line,
     }) }, node, pixelScale, links)
     if (Math.abs(frame.scaleX - frame.scaleY) > 1e-7) warnings.push('PPTX 文字保留框和字号，横向非均匀缩放的字形比例无法原生表达。')
@@ -94,7 +94,7 @@ export function drawProfessional(target: PptxDrawingTarget, key: string, instanc
       borderWidth: data.style.borderWidth * frame.scaleY, cellPadding: data.style.cellPadding * frame.scaleY },
       ...base(instance, frame), type: 'table' as const }
     const layout = buildNativeTableLayout(node, { width: node.width, height: node.height })
-    const richRuns = (content: FlowTextContent): PptxGenJS.TextProps[] => content.inlines.map(inline => {
+    const richRuns = (content: FlowTextContent): PptxGenJS.TextProps[] => pptxRichTextLines(content.inlines.map(inline => {
       const style = inline.style
       const textStyle = inline.type === 'text' ? inline.style : undefined
       if (inline.type === 'math') warnings.push('表格公式在 PPTX 中保留可编辑的替代说明文字；原公式保留在工程和 DOCX 的 OMML 中。')
@@ -112,7 +112,7 @@ export function drawProfessional(target: PptxDrawingTarget, key: string, instanc
           ...(textStyle?.fontFamily ? { fontFace: textStyle.fontFamily } : inline.code ? { fontFace: 'Consolas' } : {}) } : {}),
         ...(inline.link ? { hyperlink: { url: inline.link.href, ...(inline.link.title ? { tooltip: inline.link.title } : {}) } } : {}),
       } }
-    })
+    }))
     // The native mapper remains the sole owner of merge geometry and effective cell
     // styles; replace only its disposable text payload with formal rich content.
     warnings.push(...addPptxTableNode({ ...target, addTable: (rows, options) => target.addTable(rows.map((row, ri) => row.map((cell, ci) => {

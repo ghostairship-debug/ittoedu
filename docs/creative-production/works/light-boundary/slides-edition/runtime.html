@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>界面实验台</title>
+<style>/* __CSS__ */</style>
+</head>
+<body>
+<main id="optical-runtime" data-scene="cover" aria-label="界面实验台">
+  <section id="cover-panel" class="cover-panel" aria-label="开启实验">
+    <div class="start-wrap"><button id="start" class="primary" disabled>打开实验台 <span>↗</span></button></div>
+    <p>光导截面 · 微距影像</p>
+  </section>
+  <section id="lab-panel" class="lab-panel" aria-label="光学实验" hidden>
+    <figure id="bench-panel" class="bench-panel">
+      <canvas id="optical-bench" aria-hidden="true"></canvas>
+      <div class="readouts">
+        <div><span>入射角</span><strong id="incidence">32.0°</strong></div>
+        <i></i>
+        <div><span id="critical-label">临界角 · 空气</span><strong id="critical">41.8°</strong></div>
+      </div>
+      <span id="solid-key" class="key">玻璃光导</span>
+      <span id="ghost-key" class="key" hidden>干态光路</span>
+      <span id="aim-guide" class="aim-guide" hidden>拖动亮环</span>
+    </figure>
+    <div class="lab-rail">
+      <div class="rail-copy">
+        <p id="result" role="status">一部分光从长边漏出。</p>
+        <span id="hint">尽量让光擦着界面走。</span>
+      </div>
+      <div class="rail-actions">
+        <button class="subtle" id="back">返回</button>
+        <button class="secondary" id="fire" hidden>曝光 <span>⦿</span></button>
+        <button class="secondary" id="replay" hidden>重播加液 <span>↻</span></button>
+        <button class="primary" id="advance" disabled>装入挡片 <span>→</span></button>
+      </div>
+    </div>
+    <div class="rails">
+      <label id="aim-field" class="slider" for="aim"><span>光束方向 <output id="aim-value">−58.0°</output></span><input id="aim" type="range" min="-68" max="68" step=".1" value="-58"></label>
+      <label id="height-field" class="slider" for="height" hidden><span>发射器高度 <output id="height-value">50%</output></span><input id="height" type="range" min="384" max="502" step="1" value="443"></label>
+      <label id="fluid-field" class="slider liquid" for="fluid" hidden><span>浸润前沿 <output id="fluid-value">0%</output></span><input id="fluid" type="range" min="0" max="1000" step="1" value="0"></label>
+      <button class="subtle sound" id="sound" aria-pressed="false">音效关</button>
+      <button class="subtle" id="reset">重新实验</button>
+    </div>
+  </section>
+  <section id="record-panel" class="record-panel" aria-label="观测记录" hidden>
+    <p id="record-summary" aria-live="polite"></p>
+    <div class="prints">
+      <article class="print"><canvas id="dry-print" aria-hidden="true"></canvas><h3>空气界面</h3><p>临界角 <strong>41.8°</strong></p></article>
+      <article class="print wet"><canvas id="wet-print" aria-hidden="true"></canvas><h3>浸润液界面</h3><p>临界角 <strong>78.5°</strong></p></article>
+    </div>
+    <div class="record-actions">
+      <button class="secondary" id="return">回到原反射点 <span>↖</span></button>
+      <button class="primary" id="to-applications" hidden>从实验到应用 <span>→</span></button>
+    </div>
+  </section>
+  <section id="applications-panel" class="applications-panel" aria-label="应用解释" hidden>
+    <canvas id="fibre-plot" role="img" aria-label="光纤纵向剖面。脉冲在纤芯和包层的边界处反射，沿纤芯传到另一端。" hidden></canvas>
+    <button id="application-return" class="secondary">返回我的观测记录 <span>↖</span></button>
+  </section>
+  <canvas id="optical-transition" aria-hidden="true" hidden></canvas>
+</main>
+<script>/* __OPTICS__ */</script>
+<script>/* __RENDERER__ */</script>
+<script>/* __MOTION__ */</script>
+<script>/* __FIBRE__ */</script>
+<script>/* __EXPERIMENT__ */</script>
+</body>
+</html>

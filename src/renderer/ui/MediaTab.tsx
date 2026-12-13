@@ -1,4 +1,5 @@
 import { componentContainers } from '../../shared/contracts/component-platform/project'
+import { FitRow } from './FitRow'
 import {
   ImageIcon,
   Music2,
@@ -512,7 +513,7 @@ export function MediaTab({
       className={`media-tab${embedded ? ' media-tab--embedded' : ''}`}
       data-testid="media-tab"
     >
-      <div className="media-toolbar" aria-label="导入媒体">
+      <FitRow className="media-toolbar" aria-label="导入媒体">
           {onImportImage && (
             <button type="button" className="media-import-button" onClick={onImportImage}>
               <Upload size={15} />
@@ -527,7 +528,7 @@ export function MediaTab({
             <Upload size={15} />
             导入视频
           </button>
-      </div>
+      </FitRow>
 
       {showAdvancedAudioSettings && (
         <GlobalAudioSettings

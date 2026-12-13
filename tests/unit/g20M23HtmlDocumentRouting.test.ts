@@ -15,7 +15,7 @@ import { EditorView } from '@codemirror/view'
 const native = vi.hoisted(() => ({ showSaveDialog: vi.fn() }))
 vi.mock('electron', () => ({ app: { getPath: () => '/tmp' }, dialog: { showSaveDialog: native.showSaveDialog } }))
 beforeEach(() => { vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} }) })
-afterEach(() => { cleanup(); vi.unstubAllGlobals() })
+afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
 it('starts HTML in an isolated preview and keeps its iframe when switching to source', async () => {
   const workspaceFiles = vi.fn(async (request: { type: string }) => request.type === 'html-preview.open'
@@ -102,6 +102,42 @@ it('reloads a changed HTML source with a fresh lease while keeping the view and 
   await waitFor(() => expect(workspaceFiles).toHaveBeenCalledWith({ type: 'html-preview.release', leaseId: 'lease-2', tabId: 'tab' }))
 })
 
+async function editingFrame(frame: HTMLIFrameElement, leaseId = 'lease', loadId = 'load', resume = false) {
+  Object.defineProperty(frame, 'offsetWidth', { configurable: true, value: 800 })
+  Object.defineProperty(frame, 'offsetHeight', { configurable: true, value: 600 })
+  vi.spyOn(frame, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 800, 600))
+  const messages = vi.spyOn(frame.contentWindow!, 'postMessage').mockImplementation(() => {})
+  let seq = 0
+  const send = (message: { event: string; [key: string]: unknown }) => act(() => {
+    window.dispatchEvent(new MessageEvent('message', { source: frame.contentWindow,
+      data: { protocol: 1, leaseId, loadId, ...(message.event === 'ready' ? {} : { seq: ++seq }), ...message } }))
+  })
+  const acknowledge = async (enabled: boolean) => {
+    const request = () => messages.mock.calls.map(([message]) => message as { type?: string; requestId?: string; enabled?: boolean })
+      .filter(message => message.type === 'html-preview.edit-mode').at(-1)
+    await waitFor(() => expect(request()).toMatchObject({ enabled, requestId: expect.any(String) }))
+    send({ event: 'edit-mode-ready', requestId: request()!.requestId, enabled })
+  }
+  fireEvent.load(frame)
+  send({ event: 'ready', sectionCount: 0, sectionsAmbiguous: false })
+  if (!resume) {
+    await acknowledge(false)
+    fireEvent.click(screen.getByRole('button', { name: '编辑' }))
+  }
+  await acknowledge(true)
+  return (handle: string) => {
+    send({ event: 'targets', intent: 'edit', targets: [{ handle, kind: 'text',
+      domPath: [{ name: 'html', index: 0 }, { name: 'body', index: 1 }, { name: 'p', index: 0 }],
+      sectionOrder: null, rawText: 'old', attributeName: null, rect: { x: 0, y: 0, width: 40, height: 20 }, scriptCreated: false }] })
+    return screen.findByRole('textbox', { name: '编辑此处文字' })
+  }
+}
+
+function typeInline(input: HTMLElement, value: string) {
+  input.textContent = value
+  fireEvent.input(input)
+}
+
 it('retains light-edit input through hiding, source view and reload, including typing between optimistic save and ACK', async () => {
   const original = '<p>old</p>'
   const snapshot = (source: string, revision = 1) => ({ documentId: 'doc', epoch: 'epoch', revision,
@@ -109,8 +145,10 @@ it('retains light-edit input through hiding, source view and reload, including t
     binding: { kind: 'file', path: '/lesson/page.html', version: 'v1', bindingVersion: 1 } }) as DocumentSnapshot
   const lease = { leaseId: 'lease', documentId: 'doc', epoch: 'epoch', revision: 1, bindingVersion: 1,
     loadId: 'load', url: `courseware-preview://${'a'.repeat(32)}.${'a'.repeat(32)}.app/${'a'.repeat(64)}/file/page.html` }
+  const replacement = { ...lease, leaseId: 'lease-2', loadId: 'load-2', url: lease.url.replace('page.html', 'replacement.html') }
+  let opens = 0
   const workspaceFiles = vi.fn(async (request: { type: string; revision?: number; targets?: Array<{ handle: string }> }) => {
-    if (request.type === 'html-preview.open') return lease
+    if (request.type === 'html-preview.open') return ++opens === 1 ? lease : replacement
     if (request.type === 'html-preview.resolve-target') return { revision: request.revision, targets: [{
       handle: request.targets![0].handle, status: 'editable', locator: { documentId: 'doc', epoch: 'epoch',
         revision: request.revision, bindingVersion: 1, targetKind: 'text', elementSpan: { start: 0, end: 10 },
@@ -123,31 +161,22 @@ it('retains light-edit input through hiding, source view and reload, including t
     onDraft: vi.fn(), onUndo: vi.fn(), onRedo: vi.fn(), onPendingDraftChange: vi.fn() }
   const mounted = render(createElement(HtmlDocumentEditor, props))
   const frame = await screen.findByTitle('HTML 预览') as HTMLIFrameElement
-  let seq = 0
-  const send = (message: { event: string; [key: string]: unknown }) => act(() => {
-    window.dispatchEvent(new MessageEvent('message', { source: frame.contentWindow,
-      data: { protocol: 1, leaseId: 'lease', loadId: 'load', ...(message.event === 'ready' ? {} : { seq: ++seq }), ...message } }))
-  })
-  const select = (handle: string) => send({ event: 'targets', targets: [{ handle, kind: 'text',
-    domPath: [{ name: 'html', index: 0 }, { name: 'body', index: 1 }, { name: 'p', index: 0 }],
-    sectionOrder: null, rawText: 'old', attributeName: null, rect: { x: 0, y: 0, width: 40, height: 20 }, scriptCreated: false }] })
-  select('first-frame')
-  let input = await screen.findByRole('textbox', { name: 'HTML 文字' }) as HTMLTextAreaElement
-  fireEvent.change(input, { target: { value: 'new < & >' } })
+  const edit = await editingFrame(frame)
+  typeInline(await edit('first-frame'), 'new < & >')
   await waitFor(() => expect(props.onPendingDraftChange).toHaveBeenLastCalledWith(true))
   mounted.rerender(createElement(HtmlDocumentEditor, { ...props, active: false }))
   mounted.rerender(createElement(HtmlDocumentEditor, props))
-  expect((screen.getByRole('textbox', { name: 'HTML 文字' }) as HTMLTextAreaElement).value).toBe('new < & >')
+  expect((await edit('first-frame')).textContent).toBe('new < & >')
   fireEvent.click(screen.getByRole('button', { name: '源码' }))
   fireEvent.click(screen.getByRole('button', { name: '预览' }))
-  expect((screen.getByRole('textbox', { name: 'HTML 文字' }) as HTMLTextAreaElement).value).toBe('new < & >')
+  expect((await edit('first-frame')).textContent).toBe('new < & >')
+  fireEvent.click(screen.getByLabelText('预览更多操作'))
   fireEvent.click(screen.getByRole('button', { name: '重新加载预览' }))
-  expect(screen.queryByRole('textbox', { name: 'HTML 文字' })).toBeNull()
-  fireEvent.load(frame)
-  send({ event: 'ready', sectionCount: 0, sectionsAmbiguous: false })
-  select('replacement-frame')
-  input = await screen.findByRole('textbox', { name: 'HTML 文字' }) as HTMLTextAreaElement
-  expect(input.value).toBe('new < & >')
+  expect(screen.queryByRole('textbox', { name: '编辑此处文字' })).toBeNull()
+  await waitFor(() => expect(frame.getAttribute('src')).toBe(replacement.url))
+  const editAgain = await editingFrame(frame, replacement.leaseId, replacement.loadId, true)
+  const input = await editAgain('replacement-frame')
+  expect(input.textContent).toBe('new < & >')
   expect(props.onDraft).not.toHaveBeenCalled()
   expect(workspaceFiles.mock.calls.some(([request]) => request.type === 'html-preview.edit')).toBe(false)
   fireEvent.compositionStart(input)
@@ -155,19 +184,23 @@ it('retains light-edit input through hiding, source view and reload, including t
   fireEvent.compositionEnd(input)
   let flushed!: ReturnType<HtmlDocumentEditorHandle['flush']>
   act(() => { flushed = ref.current!.flush() })
-  expect(flushed).toEqual({ ready: true, source: '<p>new &lt; &amp; &gt;</p>' })
+  expect(flushed).toEqual({ ready: true, source: '<p>new &lt; &amp; &gt;</p>',
+    sourceChangeHints: [{ from: 3, to: 6, inserted: 'new &lt; &amp; &gt;'.length }] })
   expect(props.onPendingDraftChange).toHaveBeenLastCalledWith(true)
   // session.edit publishes source before the canonical snapshot/ACK has changed.
   mounted.rerender(createElement(HtmlDocumentEditor, { ...props, source: flushed.source }))
   expect(props.onPendingDraftChange).toHaveBeenLastCalledWith(true)
-  fireEvent.change(screen.getByRole('textbox', { name: 'HTML 文字' }), { target: { value: 'typed after save' } })
+  typeInline(screen.getByRole('textbox', { name: '编辑此处文字' }), 'typed after save')
   let newer!: ReturnType<HtmlDocumentEditorHandle['flush']>
   act(() => { newer = ref.current!.flush() })
-  expect(newer).toEqual({ ready: true, source: '<p>typed after save</p>' })
+  expect(newer).toEqual({ ready: true, source: '<p>typed after save</p>',
+    sourceChangeHints: [{ from: 3, to: flushed.source.length - 4, inserted: 'typed after save'.length }] })
   mounted.rerender(createElement(HtmlDocumentEditor, { ...props, source: newer.source, committed: snapshot(flushed.source, 2) }))
   expect(screen.queryByText(/原文字已变化，草稿仍保留/)).toBeNull()
   expect(props.onPendingDraftChange).toHaveBeenLastCalledWith(true)
-  act(() => { expect(ref.current!.flush()).toEqual(newer) })
+  // The output stays the same. This flush now starts from the second optimistic source.
+  act(() => { expect(ref.current!.flush()).toEqual({ ...newer,
+    sourceChangeHints: [{ from: 3, to: newer.source.length - 4, inserted: 'typed after save'.length }] }) })
   mounted.rerender(createElement(HtmlDocumentEditor, { ...props, source: newer.source, committed: snapshot(newer.source, 3) }))
   await waitFor(() => expect(props.onPendingDraftChange).toHaveBeenLastCalledWith(false))
   mounted.unmount(); cleanup()
@@ -185,10 +218,8 @@ it('keeps a conflicting draft accessible when its source text changes and blocks
   const props = { ref, tabId: 'tab', committed, source: '<p>old</p>', onDraft: vi.fn(), onUndo: vi.fn(), onRedo: vi.fn() }
   const mounted = render(createElement(HtmlDocumentEditor, props))
   const frame = await screen.findByTitle('HTML 预览') as HTMLIFrameElement
-  act(() => { window.dispatchEvent(new MessageEvent('message', { source: frame.contentWindow, data: { protocol: 1, leaseId: 'lease', loadId: 'load', seq: 1,
-    event: 'targets', targets: [{ handle: 'text', kind: 'text', domPath: [{ name: 'p', index: 0 }], sectionOrder: null, rawText: 'old',
-      attributeName: null, rect: { x: 0, y: 0, width: 40, height: 20 }, scriptCreated: false }] } })) })
-  fireEvent.change(await screen.findByRole('textbox', { name: 'HTML 文字' }), { target: { value: 'my draft' } })
+  const edit = await editingFrame(frame)
+  typeInline(await edit('text'), 'my draft')
   const changed = '<p>external</p>'
   mounted.rerender(createElement(HtmlDocumentEditor, { ...props, source: changed,
     committed: { ...committed, revision: 2, model: { ...committed.model, source: changed } } as DocumentSnapshot }))
@@ -233,9 +264,12 @@ it('creates an HTML file through the existing file service request and opens its
   }) as WorkspaceFilesAPI
   render(createElement(WorkspaceFilesTree, { directory: '/lesson', files, onFile, onDirectory: vi.fn() }))
   await screen.findByRole('tree', { name: '工作空间文件' })
-  fireEvent.click(screen.getByRole('menuitem', { name: '新建 HTML 文档' }))
+  fireEvent.click(screen.getByLabelText('新建文件或文件夹'))
+  expect(screen.queryByRole('menuitem', { name: '新建 HTML 文档' })).toBeNull()
+  fireEvent.click(screen.getByRole('menuitem', { name: '新建 TXT 文档' }))
   const name = await screen.findByRole('textbox', { name: '文件名称' })
-  expect((name as HTMLInputElement).value).toBe('新建 HTML 文档.html')
+  expect((name as HTMLInputElement).value).toBe('新建文本文档.txt')
+  fireEvent.change(name, { target: { value: '新建 HTML 文档.html' } })
   fireEvent.click(screen.getByRole('button', { name: '确认' }))
   await waitFor(() => expect(requests).toEqual(expect.arrayContaining([expect.objectContaining({ type: 'create-text', name: '新建 HTML 文档.html' })])))
   await waitFor(() => expect(onFile).toHaveBeenCalledWith({ name: '新建 HTML 文档.html', kind: 'file', path: '/lesson/新建 HTML 文档.html' }))

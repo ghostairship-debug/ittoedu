@@ -68,7 +68,7 @@ it('reads the entire media selection before one callback, and rejects a failed m
   const raw = JSON.stringify({ version: 1, workspaceId: 'workspace', entryIds: ['first', 'second'] })
   const commit = vi.fn(async (_request: WorkspaceMediaDropRequest) => ({ ok: true }))
   const failed = await deliverWorkspaceMediaDrop(raw, source, { surface: 'slide', x: 200, y: 100 }, target, commit)
-  expect(failed).toEqual({ ok: false, reason: '第二张图片已经损坏' })
+  expect(failed).toEqual({ ok: false, reason: '“second.png”：第二张图片已经损坏' })
   expect(commit).not.toHaveBeenCalled()
   rejectSecond = false
   expect(await deliverWorkspaceMediaDrop(raw, source, { surface: 'slide', x: 200, y: 100 }, target, commit)).toEqual({ ok: true })

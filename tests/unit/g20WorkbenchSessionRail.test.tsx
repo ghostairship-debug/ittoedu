@@ -8,7 +8,6 @@ import type { ConversationRecord } from '../../src/shared/workbench/conversation
 import type { ExecutionDesktopAPI } from '../../src/shared/workbench/executionDesktop'
 import { WorkspaceGrid } from '../../src/renderer/lessonWorkspace/view/WorkspaceGrid'
 import { resolveWorkbenchWidths, useWorkbenchLayoutPrefs, type WorkbenchLayoutController } from '../../src/renderer/lessonWorkspace/view/useWorkbenchLayoutPrefs'
-import type { ProEditorPanel } from '../../src/renderer/ui/proEditorRailController'
 
 const record = (conversationId: string, title: string): ConversationRecord => ({
   conversationId, workspaceId: 'space', title, messages: [], attachmentIds: [],
@@ -72,32 +71,36 @@ it('shows the one live assistant session list in the left dock with searchable p
   expect(screen.getByTestId('right-assistant').querySelectorAll('.execution-assistant')).toHaveLength(1)
 })
 
-it('hides resource and session sections independently and keeps one assistant mounted through pro rail changes', () => {
+it('hides resource and session sections independently and keeps one assistant mounted through layout and dock changes', () => {
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
   let layout!: WorkbenchLayoutController
-  function Harness({ panel }: { panel: ProEditorPanel }) {
+  function Harness() {
     layout = useWorkbenchLayoutPrefs()
-    return <WorkspaceGrid layout={layout} editorFocus proPanel={panel} mobilePane="workbench" selectPane={() => {}}
+    return <WorkspaceGrid layout={layout} mobilePane="workbench" selectPane={() => {}}
       resources={<input aria-label="left rail state" defaultValue="retained" />}
       content={<div>document</div>} assistant={<input aria-label="AI composer state" defaultValue="unfinished prompt" />} />
   }
-  const view = render(<Harness panel={null} />)
+  const view = render(<Harness />)
   const assistant = screen.getByLabelText('AI composer state')
   const grid = view.container.querySelector('.workspace-grid')
-  expect(grid).toHaveAttribute('data-editor-focus', 'true')
-  expect(grid).toHaveAttribute('data-pro-panel', '')
-  expect(grid).toHaveAttribute('data-chat-closed', 'false')
+  expect(grid).toHaveAttribute('data-nav-collapsed', 'false')
+  expect(grid).toHaveAttribute('data-floating', 'true')
+  act(() => layout.applyPreset('content'))
+  expect(grid).toHaveAttribute('data-chat-closed', 'true')
   expect(grid).toHaveStyle({ gridTemplateColumns: '0px 0px minmax(0,1fr) 0px 0px' })
-  view.rerender(<Harness panel="ai" />)
-  expect(view.container.querySelector('.workspace-grid')).toHaveAttribute('data-pro-panel', 'ai')
-  view.rerender(<Harness panel="resources" />)
-  view.rerender(<Harness panel="conversations" />)
+  act(() => layout.applyPreset('content-ai'))
+  expect(grid).toHaveAttribute('data-chat-closed', 'false')
+  expect(grid).toHaveAttribute('data-floating', 'false')
+  act(() => layout.applyPreset('standard'))
   expect(screen.getByLabelText('AI composer state')).toBe(assistant)
   expect(assistant).toHaveValue('unfinished prompt')
 
   act(() => layout.setExplorerOpen(false))
   expect(resolveWorkbenchWidths(layout.prefs, 1600).nav).toBeGreaterThan(0)
   act(() => layout.setConversationsOpen(false))
+  // Group toggles leave the workspace switcher and both restore controls reachable.
+  expect(resolveWorkbenchWidths(layout.prefs, 1600).nav).toBeGreaterThan(0)
+  act(() => layout.toggleNav())
   expect(resolveWorkbenchWidths(layout.prefs, 1600).nav).toBe(0)
   act(() => layout.setConversationsOpen(true))
   expect(resolveWorkbenchWidths(layout.prefs, 1600).nav).toBeGreaterThan(0)

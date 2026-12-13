@@ -1,10 +1,85 @@
-.image-edit-panel { position: fixed; z-index: 1500; width: 290px; max-width: calc(100vw - 16px); max-height: calc(100vh - 16px); overflow: auto; box-sizing: border-box; padding: 12px; border: 1px solid var(--border-strong); border-radius: 10px; background:var(--panel-bg); color: var(--text-primary); box-shadow: 0 6px 24px #17203326; font: 13px/1.5 sans-serif; pointer-events: auto; }
-.image-edit-panel__heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
-.image-edit-panel__buttons { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 8px; }
-.image-edit-panel button, .image-edit-panel input, .image-edit-panel select { font: inherit; }
-.image-edit-panel button { padding: 4px 8px; border: 1px solid var(--border-strong); border-radius: 5px; color: inherit; background: var(--surface-muted); cursor: pointer; }
-.image-edit-panel button:disabled { opacity: .5; cursor: default; }
-.image-edit-panel button[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent-edge); }
-.image-edit-panel label { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 7px 0; }
-.image-edit-panel input { width: 78px; }
-.image-edit-panel summary { cursor: pointer; padding: 5px 0; }
+.image-edit-panel {
+  box-sizing: border-box;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  color: var(--text-primary);
+  background: var(--panel-bg-elevated);
+  box-shadow: var(--shadow-md);
+  font-size: 13px;
+  line-height: 1.5;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  overflow-wrap: anywhere;
+}
+.image-edit-panel--floating {
+  position: fixed;
+  z-index: 1500;
+  width: min(288px, calc(100vw - 16px));
+  overflow: auto;
+  pointer-events: auto;
+}
+.image-edit-panel__heading {
+  position: sticky;
+  top: -12px;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: -4px 0 10px;
+  padding: 4px 0 8px;
+  border-bottom: 1px solid var(--border);
+  background: var(--panel-bg-elevated);
+}
+.image-edit-panel__heading > strong { font-size: 14px; font-weight: 600; }
+.image-edit-panel__buttons {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(104px, 100%), 1fr));
+  gap: 6px;
+  margin-bottom: 10px;
+}
+.image-edit-panel__buttons:empty { display: none; }
+.image-edit-panel__buttons > button:only-child { grid-column: 1 / -1; }
+.image-edit-panel :is(.image-edit-panel__heading, .image-edit-panel__buttons) > button {
+  min-height: 30px;
+  padding: 4px 7px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  color: var(--text-primary);
+  background: var(--surface-muted);
+  font: inherit;
+}
+.image-edit-panel :is(.image-edit-panel__heading, .image-edit-panel__buttons) > button:not(:disabled):is(:hover, [aria-pressed=true]) {
+  border-color: var(--accent-edge);
+  background: var(--accent-soft);
+  color: var(--green-deep);
+}
+.image-edit-panel .image-edit-panel__heading > button {
+  padding-inline: 12px; border-color: transparent; color: var(--on-accent); background: var(--accent);
+}
+.image-edit-panel .image-edit-panel__heading > button:not(:disabled):hover { color: var(--on-accent); background: var(--accent-hover); }
+.image-edit-panel > label, .image-edit-panel > details > label {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 45%);
+  align-items: center;
+  gap: 6px;
+  margin: 6px 0;
+  color: var(--text-secondary);
+}
+.image-edit-panel label > :is(input,select) {
+  width: 100%;
+  min-width: 0;
+  height: 30px;
+  padding: 4px 7px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-muted);
+  color: var(--text-primary);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+}
+.image-edit-panel > details { margin-top: 8px; border-top: 1px solid var(--border); }
+.image-edit-panel > details > summary { padding: 8px 0 2px; cursor: pointer; font-weight: 600; }
+.image-edit-panel > p { margin: 8px 0; color: var(--text-secondary); }
+.image-edit-panel > p[role=alert] { color: var(--danger); user-select: text; }

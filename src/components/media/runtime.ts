@@ -162,6 +162,7 @@ function createMediaRuntimeImplementation(kind: MediaKind, options: MediaRuntime
         else if (metadataReady && current.data.autoplay && !hasStarted) void play()
       })
       const playback: ManagedMediaPlayback = {
+        get ended() { return clipEnded || media.ended },
         get paused() { return media.paused }, get currentTime() { return media.currentTime }, set currentTime(value) { seek(value) },
         get loop() { return effectiveLoop }, set loop(value) { effectiveLoop = value; syncLoop() },
         get volume() { return media.volume }, set volume(value) { media.volume = value },

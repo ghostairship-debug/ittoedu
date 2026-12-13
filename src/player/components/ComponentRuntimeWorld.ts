@@ -28,8 +28,11 @@ import { measureComponentGeometry } from './runtime/componentGeometry'
 import { isContentProgramImplementation } from '../../shared/contentProgramImplementation'
 import { ComponentProgressStore } from './runtime/ComponentProgressStore'
 import type { ComponentRuntimeObservation } from '../../shared/componentRuntimeObservation'
+import { createResourcePoolSerializer, restoreSerializedResourcePool, type SerializedResourcePool } from '../../shared/serializedResourcePool'
 
 type Listener = (value: JsonValue | undefined) => void
+type TargetSnapshot = { reference: ComponentTarget; instanceId: string; value?: JsonValue }
+type TargetSnapshotTransport = { targets: TargetSnapshot[]; targetResourcePool?: SerializedResourcePool }
 const snapshotValue = <Value extends JsonValue | undefined>(value: Value): Value => value !== null && typeof value === 'object' ? structuredClone(value) : value
 
 export interface ComponentProjectionAttachment {
@@ -41,6 +44,14 @@ export interface ComponentProjectionAttachment {
   prepare?(): void
   defer?: boolean
 }
+
+/** Changes between immutable projections produced by the compiled player. */
+export interface CompiledWorldChanges {
+  readonly instanceIds: ReadonlySet<string>
+  readonly resourcesChanged?: boolean
+  readonly targetSnapshotChanged?: boolean
+}
+
 /** A run owns transient state and leases. It never writes author data or History. */
 export class ComponentRuntimeWorld {
   readonly host: ComponentRuntimeHost
@@ -67,7 +78,7 @@ export class ComponentRuntimeWorld {
   private readonly referencedAssetUrls = new Map<string, string>()
   private readonly resolveAssetUrl?: (id: string) => string | undefined
   private readonly isAssetPending?: (id: string) => boolean
-  private readonly assetContents = new Map<string, { source: Uint8Array; mimeType: string }>()
+  private readonly assetContents = new Map<string, { source: Uint8Array; mimeType: string; blob: Blob }>()
   private readonly themeMarker = `component-${nanoid()}`
   private readonly fontFaceCss: string
   private themeStyle?: HTMLStyleElement
@@ -107,6 +118,9 @@ export class ComponentRuntimeWorld {
   private readonly onProjectionCommit?: () => void
   private projectionTargetsChanged = false
   private targetProject?: CourseProjectV10
+  private visibilityTopology?: CourseProjectV10
+  private readonly targetSnapshotCache = new Map<RuntimeTargetProfile, TargetSnapshotTransport>()
+  private readonly serializeTargetResourcePool = createResourcePoolSerializer()
   private readonly activities = new Map<string, ComponentRuntimeActivity>()
   private readonly observed = new Map<string, HTMLElement>()
   private readonly diagnosticViews = new Map<string, HTMLDetailsElement>()
@@ -305,7 +319,7 @@ export class ComponentRuntimeWorld {
           const mounted = await resolved.mount({ ...context, teacherController: controllerForScope(context.scope,context.root) })
           if (implementation.key !== 'guoling.navigation') return mounted
           let current = context.instance
-          context.scope.events.subscribe('__runtime.resources', () => {
+          context.scope.events.subscribe('__runtime.resources.changed', () => {
             try { void Promise.resolve(mounted.update(current)).catch(error => this.report(String(error))) }
             catch (error) { this.report(String(error)) }
           })
@@ -384,7 +398,7 @@ export class ComponentRuntimeWorld {
         this.interactions.surfaceChanged()
       }
       if (this.mode !== 'edit' || this.playing) {
-        const project = this.project
+        const project = this.visibilityTopology
         if (project !== visibilityProject) {
           visibilityProject = project
           visibilityBindings = project && this.navigation?.forContainer ? Object.values(project.instances)
@@ -563,20 +577,20 @@ export class ComponentRuntimeWorld {
   authorSpots(): readonly ComponentAuthorSpot[] { return [...this.spots.values()].map(spot => structuredClone(spot)) }
   subscribeAuthorSpots = (listener: () => void): (() => void) => { this.spotListeners.add(listener); return () => { this.spotListeners.delete(listener) } }
 
-  private target(reference: ComponentTarget) {
+  private target(reference: ComponentTarget, detached = true) {
     const project = this.project
     if (!project) return null
     if(reference.kind==='text-range'){
       const instance=project.instances[reference.instanceId],range=instance&&documentRangeAt(instance.data,reference.dataPath,reference.rangeId)
       if(!range)return null
-      const runtime=this,read=()=>JSON.parse(JSON.stringify({inlines:documentRangeAt(runtime.project?.instances[reference.instanceId]?.data,reference.dataPath,reference.rangeId)?.content.inlines.filter(inline=>inline.rangeIds?.includes(reference.rangeId))??[]})) as JsonValue
+      const runtime=this,read=()=>{const value={inlines:documentRangeAt(runtime.project?.instances[reference.instanceId]?.data,reference.dataPath,reference.rangeId)?.content.inlines.filter(inline=>inline.rangeIds?.includes(reference.rangeId))??[]};return(detached?JSON.parse(JSON.stringify(value)):value) as JsonValue}
       const elements=()=>documentRangeElements(runtime.targetElements.get(reference.instanceId)??runtime.projectionRoots.get(reference.instanceId),reference.rangeId,documentRangeAt(runtime.project?.instances[reference.instanceId]?.data,reference.dataPath,reference.rangeId)?.path)
       return {instanceId:reference.instanceId,get element(){return elements()[0]},get elements(){return elements()},read,emit:(name:string,value:JsonValue)=>runtime.emit(name,value)}
     }
     const read = () => {
-      if (reference.kind === 'project') return JSON.parse(JSON.stringify(this.readInstanceData&&this.project?{...this.project,instances:Object.fromEntries(Object.entries(this.project.instances).map(([id,instance])=>[id,{...instance,data:this.readInstanceData!(instance)}]))}:this.project)) as JsonValue
-       if (reference.kind === 'surface') return JSON.parse(JSON.stringify(this.project && componentSurface(this.project, reference.surfaceId) || null)) as JsonValue
-      const instance=this.project?.instances[reference.instanceId];return structuredClone(instance?(this.readInstanceData?.(instance)??instance.data):null)
+      if (reference.kind === 'project') {const value=this.readInstanceData&&this.project?{...this.project,instances:Object.fromEntries(Object.entries(this.project.instances).map(([id,instance])=>[id,{...instance,data:this.readInstanceData!(instance)}]))}:this.project;return(detached?JSON.parse(JSON.stringify(value)):value) as JsonValue}
+      if (reference.kind === 'surface') {const value=this.project && componentSurface(this.project, reference.surfaceId) || null;return(detached?JSON.parse(JSON.stringify(value)):value) as JsonValue}
+      const instance=this.project?.instances[reference.instanceId],value=instance?(this.readInstanceData?.(instance)??instance.data):null;return detached?structuredClone(value):value
     }
     const id = reference.kind === 'instance' ? reference.instanceId : reference.kind === 'surface' ? reference.surfaceId : project.id
     if (reference.kind === 'instance' && !project.instances[id] || reference.kind === 'surface' && !componentSurface(project, id)) return null
@@ -964,31 +978,48 @@ export class ComponentRuntimeWorld {
       if (signal.aborted) abort()
     })
   }
-  async sync(project: CourseProjectV10, resources: DocumentResources): Promise<void> {
+  async sync(project: CourseProjectV10, resources: DocumentResources, changes?: CompiledWorldChanges): Promise<void> {
     if (this.reset) await this.reset
     if (this.retired) return
+    const previousProject = this.project
+    const previousResources = this.documentResources
+    const incremental = previousProject && this.mode === 'play' && !this.authoringEnabled ? changes : undefined
+    const instanceIds = incremental ? [...incremental.instanceIds] : Object.keys(project.instances)
+    const prepareResources = !incremental || incremental.resourcesChanged === true
+      || previousResources !== resources || previousProject?.assets !== project.assets
+    // A sync establishes the current author/presentation input before any
+    // target-change listener or asynchronous mount reads its snapshot.
     this.project = project; this.documentResources = resources
+    if (!incremental) this.visibilityTopology = project
+    if (prepareResources) this.prepareResources(project, resources)
+    const snapshotChanged = incremental
+      ? (incremental.targetSnapshotChanged ?? this.targetProject !== project) || this.publishedResourceVersion !== this.resourceVersion
+      : this.targetProject !== project
+    if (snapshotChanged || (!incremental && (this.mode !== 'edit' || this.readInstanceData))) this.targetSnapshotCache.clear()
     for (const [id, binding] of this.inlineBindings) {
+      if (incremental && !incremental.instanceIds.has(id) && !incremental.instanceIds.has(binding.ownerId)) continue
       if (project.instances[binding.ownerId]?.childIds?.includes(id)) continue
       this.inlineBindings.delete(id)
       if (!project.instances[id]) continue
       this.bindProjection(id, this.defaultProjectionRoots.get(id) ?? null)
       this.bindEffectiveTarget(id, this.defaultTargetElements.get(id) ?? null)
     }
-    if (this.targetProject !== project) {
-      this.targetProject = project
+    this.targetProject = project
+    if (snapshotChanged) {
       // Managed realms resolve their own existing target profile on this small
       // invalidation. Explicit author subscriptions keep the full event value.
       this.emit('__runtime.targets.changed', null)
       if (this.eventListeners.get('__runtime.targets')?.size) this.emit('__runtime.targets', this.targetSnapshots('full') as unknown as JsonValue)
     }
-    for (const layout of this.layouts.values()) layout.sync()
-    this.prepareResources(project, resources)
+    if (incremental) for (const id of instanceIds) this.layouts.get(id)?.sync()
+    else for (const layout of this.layouts.values()) layout.sync()
     if (this.publishedResourceVersion !== this.resourceVersion) {
       this.publishedResourceVersion = this.resourceVersion
+      this.emit('__runtime.resources.changed', this.resourceVersion)
       if (this.eventListeners.get('__runtime.resources')?.size) this.emit('__runtime.resources', this.resourceUrls())
     }
-    const themeText = this.themeCss()
+    const themeText = !incremental || prepareResources || previousProject?.theme !== project.theme
+      || previousProject?.designTokens !== project.designTokens ? this.themeCss() : this.themeText
     const owner = this.roots.values().next().value?.ownerDocument ?? this.targetElements.values().next().value?.ownerDocument
     if (owner) {
       if (!this.themeStyle) { this.themeStyle = owner.createElement('style'); owner.head.append(this.themeStyle) }
@@ -1013,8 +1044,9 @@ export class ComponentRuntimeWorld {
       this.implementations.set('guoling.audio', createAudioRuntimeImplementation(mediaOptions) as ComponentRuntimeImplementation)
       this.implementations.set('guoling.video', createVideoRuntimeImplementation(mediaOptions) as ComponentRuntimeImplementation)
     } else if (this.mediaSettings !== project.media) { this.audioManager.updateProject(project); this.mediaSettings = project.media }
-    for (const declaration of project.logic?.courseState ?? []) if (!this.state.has(declaration.key)) this.state.set(declaration.key, structuredClone(declaration.defaultValue))
-    const boundIds = new Set([...this.synced, ...this.pendingSync, ...this.roots.keys(), ...this.defaultProjectionRoots.keys(), ...this.defaultTargetElements.keys(), ...this.inlineBindings.keys()])
+    if (!incremental || previousProject?.logic !== project.logic)
+      for (const declaration of project.logic?.courseState ?? []) if (!this.state.has(declaration.key)) this.state.set(declaration.key, structuredClone(declaration.defaultValue))
+    const boundIds = incremental ? instanceIds : new Set([...this.synced, ...this.pendingSync, ...this.roots.keys(), ...this.defaultProjectionRoots.keys(), ...this.defaultTargetElements.keys(), ...this.inlineBindings.keys()])
     for (const id of boundIds) if (!project.instances[id]) {
       this.inlineBindings.delete(id); this.defaultProjectionRoots.delete(id); this.defaultTargetElements.delete(id)
       this.synced.delete(id); this.pendingSync.delete(id); await this.host.dispose(this.runScopeId, id)
@@ -1028,14 +1060,19 @@ export class ComponentRuntimeWorld {
       this.notifySpots()
     }
     // Each Host reports its located failure. Healthy peers remain mounted and usable.
-    await Promise.allSettled(Object.keys(project.instances).map(id => this.syncInstance(id)))
+    await Promise.allSettled(instanceIds.map(id => this.syncInstance(id)))
     if (this.projectionTargetsChanged) {
       this.projectionTargetsChanged = false
       await Promise.allSettled(Object.values(project.instances).filter(instance => project.definitions[instance.definitionId]?.role === 'behavior')
         .map(instance => this.host.refreshTargets(this.runScopeId, instance.id, () => this.behaviorCanProject(instance.id))))
     }
-    if (this.mode !== 'edit' || this.playing) this.interactions.applyAllVisibility()
-    this.refreshActivity()
+    if (incremental) {
+      if (instanceIds.length) this.interactions.applyInstanceVisibility(instanceIds)
+      for (const id of instanceIds) this.refreshActivity(id)
+    } else {
+      if (this.mode !== 'edit' || this.playing) this.interactions.applyAllVisibility()
+      this.refreshActivity()
+    }
   }
   stateSnapshot(): Record<string, JsonValue> { return Object.fromEntries([...this.state].map(([name, value]) => [name, snapshotValue(value)])) }
   /** Shared by signature preparation and the renderer's actual compiler call. */
@@ -1046,6 +1083,7 @@ export class ComponentRuntimeWorld {
   /** Prepare local assets before a placement paints its background. */
   prepareResources(project: CourseProjectV10, resources: DocumentResources): void {
     if (this.retired) return
+    const previousVersion = this.resourceVersion
     for (const [id, url] of this.assetUrls) if (!project.assets[id] || !resources.assets[id]) { URL.revokeObjectURL(url); this.assetUrls.delete(id); this.contentAssetUrls.delete(id); this.assetContents.delete(id); this.resourceVersion++ }
     for (const [id, asset] of Object.entries(project.assets)) if (resources.assets[id]) {
       const source = resources.assets[id], mimeType = asset.mimeType ?? 'application/octet-stream'
@@ -1053,26 +1091,29 @@ export class ComponentRuntimeWorld {
       // Document/Published inputs retain immutable bytes. Navigation can reuse
       // their identity before making the one detached Blob/data-URL snapshot.
       if (previous?.mimeType === mimeType && previous.source === source) continue
-      const bytes = Uint8Array.from(source)
+      const buffer = source.buffer
+      const bytes = buffer instanceof ArrayBuffer ? new Uint8Array(buffer, source.byteOffset, source.byteLength) : Uint8Array.from(source)
       const previousUrl = this.assetUrls.get(id)
       if (previousUrl) URL.revokeObjectURL(previousUrl)
-      this.assetContents.set(id, { source, mimeType })
-      this.assetUrls.set(id, URL.createObjectURL(new Blob([bytes], { type: mimeType })))
+      const blob = new Blob([bytes], { type: mimeType })
+      this.assetContents.set(id, { source, mimeType, blob })
+      this.assetUrls.set(id, URL.createObjectURL(blob))
       // A native-only consumer needs a Blob, not an additional data URL. A
       // content realm still receives all authorized assets when it asks below.
       this.contentAssetUrls.delete(id)
       this.resourceVersion++
     }
+    if (previousVersion !== this.resourceVersion) this.targetSnapshotCache.clear()
   }
   /** Same-document content uses the host's installed fonts and only scopes course rules. */
-  courseThemeCss(): string { return this.project ? courseThemeStyleText({ designTokens: this.project.designTokens ?? { fonts: [], colors: [] }, theme: this.project.theme }, id => this.contentAssetUrl(id)) : '' }
-  themeCss(): string {
-    return [this.fontFaceCss, this.courseThemeCss()].filter(Boolean).join('\n')
+  courseThemeCss(resolveAsset: (id: string) => string | undefined = id => this.contentAssetUrl(id)): string { return this.project ? courseThemeStyleText({ designTokens: this.project.designTokens ?? { fonts: [], colors: [] }, theme: this.project.theme }, resolveAsset) : '' }
+  themeCss(resolveAsset?: (id: string) => string | undefined): string {
+    return [this.fontFaceCss, this.courseThemeCss(resolveAsset)].filter(Boolean).join('\n')
   }
   private referencedAssetUrl(id: string): string | undefined {
     if (this.retired) return undefined
     const url = this.resolveAssetUrl?.(id)
-    if (url && this.referencedAssetUrls.get(id) !== url) { this.referencedAssetUrls.set(id, url); this.resourceVersion++ }
+    if (url && this.referencedAssetUrls.get(id) !== url) { this.referencedAssetUrls.set(id, url); this.resourceVersion++; this.targetSnapshotCache.clear() }
     return url
   }
   assetUrl(id: string): string | undefined { return this.assetUrls.get(id) ?? this.referencedAssetUrl(id) }
@@ -1094,6 +1135,15 @@ export class ComponentRuntimeWorld {
     // available directory; native consumers no longer pay this representation.
     for (const id of this.assetContents.keys()) this.contentAssetUrl(id)
     return Object.fromEntries([...this.referencedAssetUrls, ...this.contentAssetUrls].filter(([id]) => this.project?.assets[id]))
+  }
+  /** Borrow the immutable byte snapshots for a port; never send host Blob URLs. */
+  resourceBlobs(): Record<string, Blob> {
+    return Object.fromEntries([...this.assetContents].filter(([id]) => this.project?.assets[id]).map(([id, asset]) => [id, asset.blob]))
+  }
+  /** A realm creates its own URLs from the same immutable backing bytes. */
+  resourceTransport(): Record<string, string | Blob> {
+    const referenced = Object.fromEntries([...this.referencedAssetUrls].filter(([id]) => this.project?.assets[id]))
+    return { ...referenced, ...this.resourceBlobs() }
   }
   targetElement(id: string): HTMLElement | undefined { return this.targetElements.get(id) ?? this.projectionRoots.get(id)?.parentElement ?? undefined }
   contentElement(id: string): HTMLElement | undefined { return this.projectionRoots.get(id) }
@@ -1192,13 +1242,34 @@ export class ComponentRuntimeWorld {
   targetSnapshots(profile: 'full'): Array<{ reference: ComponentTarget; instanceId: string; value: JsonValue }>
   targetSnapshots(profile: RuntimeTargetProfile): Array<{ reference: ComponentTarget; instanceId: string; value?: JsonValue }>
   targetSnapshots(profile: RuntimeTargetProfile = 'full'): Array<{ reference: ComponentTarget; instanceId: string; value?: JsonValue }> {
-    if (!this.project) return []
+    const transport = this.targetSnapshotTransport(profile)
+    // Public readers retain complete independent values. Restore only a copy;
+    // the cached carrier remains packed for every other reader and realm.
+    return restoreSerializedResourcePool(structuredClone(transport.targets), transport.targetResourcePool) as TargetSnapshot[]
+  }
+  /** Borrowed by the trusted bridge only; MessagePort owns the receiving copy. */
+  targetSnapshotTransport(profile: RuntimeTargetProfile): TargetSnapshotTransport {
+    if (!this.project) return { targets: [] }
+    const cached = this.targetSnapshotCache.get(profile)
+    if (cached) return cached
     const references: ComponentTarget[] = [{ kind: 'project' }, ...componentContainers(this.project).map(surface => ({ kind: 'surface' as const, surfaceId: surface.id })),
       ...Object.keys(this.project.instances).map(instanceId => ({ kind: 'instance' as const, instanceId })),
       ...Object.values(this.project.instances).flatMap(instance=>allDocumentTextSlots(instance.data).flatMap(slot=>[...documentTextRanges(slot.content).keys()].map(rangeId=>({kind:'text-range' as const,instanceId:instance.id,dataPath:slot.path,rangeId}))))]
-    if (profile === 'references') return references.map(reference => ({ reference,
+    const snapshot = profile === 'references' ? references.map(reference => ({ reference,
       instanceId: reference.kind === 'instance'||reference.kind==='text-range' ? reference.instanceId : reference.kind === 'surface' ? reference.surfaceId : this.project!.id }))
-    return references.flatMap(reference => { const target = this.target(reference); return target ? [{ reference, instanceId: target.instanceId, value: target.read() }] : [] })
+      : references.flatMap(reference => { const target = this.target(reference, false); return target ? [{ reference, instanceId: target.instanceId, value: target.read() }] : [] })
+    // Repeated embedded sources/fonts cross the port once per payload. Keep
+    // only this compact carrier, not another retained full snapshot beside it.
+    const packed = profile === 'references' ? { data: snapshot } : this.serializeTargetResourcePool(snapshot)
+    // Pack before detaching: cloning the full project first copies megabytes of
+    // immutable source only to remove those same carriers immediately after.
+    // Keep each target's existing JSON/structured-clone semantics, including
+    // optional fields, and detach even when no resource pool was necessary.
+    const targets = (packed.data as TargetSnapshot[]).map(target => profile === 'references' ? target : { ...target,
+      value: target.reference.kind === 'instance' ? structuredClone(target.value) : JSON.parse(JSON.stringify(target.value)) })
+    const transport = { targets, ...(packed.pool ? { targetResourcePool: packed.pool } : {}) }
+    this.targetSnapshotCache.set(profile, transport)
+    return transport
   }
   dispose(): Promise<void> {
     if (this.disposal) return this.disposal
@@ -1207,7 +1278,8 @@ export class ComponentRuntimeWorld {
   }
   private async disposeWorld(): Promise<void> {
     this.progress.dispose()
-    this.project = undefined; this.documentResources = undefined
+    this.project = undefined; this.documentResources = undefined; this.visibilityTopology = undefined
+    this.targetSnapshotCache.clear()
     this.stopNavigation?.(); this.disconnectNavigationRuntime?.(); this.spots.clear(); this.spotPreviews.clear(); this.notifySpots(); this.spotListeners.clear()
     this.interactions.dispose(); this.audioManager?.destroy(); this.audioEvents.dispose(); this.resumeMedia = undefined
     await this.host.disposeScope(this.runScopeId)

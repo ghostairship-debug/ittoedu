@@ -8,18 +8,23 @@ import path from 'node:path'
 import { promises as fs, realpathSync } from 'node:fs'
 import type { AgentFileContext, AgentFileMutationName, AgentFileOutcome, AgentFileService as AgentFilePort, AgentFileToolName } from '../../../core/tools/AgentFileTools'
 import { AgentFileMissingParent, AgentFileOutcomeUnknown, agentFileSchemas } from '../../../core/tools/AgentFileTools'
+import { scopedArtifactParent } from './HostArtifactDeliveryService'
 import { officeContentSchemas, type OfficeContentToolName } from '../../../core/tools/OfficeContentTools'
 import type { FileArtifactBinding } from '../../../shared/workbench/mediaFiles'
 import type { ExecutionFileContext } from '../../../shared/workbench/fileContext'
 import type { OfficeContentInspection, OfficeFormat } from '../../../shared/workbench/officeFiles'
 import type { OfficeFileService } from '../office/OfficeFileService'
+import type { OfficeObjectSourceInspection } from '../../../shared/workbench/officeObjectEdit'
+import { findXlsxMatches } from '../../../shared/workbench/xlsxProductivity'
+import { rememberOfficeTargets, resolveOfficeEdit, resolveOfficeObjectEdit, type OfficeTargets, type OfficeImageReader } from '../office/resolveOfficeEdit'
+import { bindOfficeCardEdit } from './officeCardScope'
 import { officeDraftSession } from '../office/OfficeDrafts'
 import { isSourceDocumentModel, type DocumentSnapshot } from '../../../shared/workbench/document'
 import { isInsideRoot } from '../../../shared/workbench/executionPermission'
 import type { DocumentHostService } from '../DocumentHostService'
 import { createBlankCourseProjectV10 } from '../../../core/course/createCourseProjectV10'
 import { createCourseProjectV10Archive } from '../../../core/drivers/codecs/courseProjectV10Archive'
-import { validateWorkspaceEntryName } from '../WorkspaceFiles'
+import { transferEntryName, validateWorkspaceEntryName } from '../WorkspaceFiles'
 
 export function startDirectory(context: Pick<AgentFileContext, 'workspaceRoot' | 'conversationHomeRoot' | 'conversationHome'>): { directory: string; fallback: boolean } {
   return { directory: context.workspaceRoot, fallback: false }
@@ -60,7 +65,7 @@ export class AgentFileService implements AgentFilePort {
   private office?: Promise<OfficeFileService>
   private readonly officeBindings = new Map<string, Map<string, {
     latest: FileArtifactBinding
-    observed: Map<string, { binding: FileArtifactBinding; bytes: Uint8Array }>
+    observed: Map<string, OfficeTargets & { binding: FileArtifactBinding; bytes?: Uint8Array }>
   }>>()
   private readonly capturedOfficeDrafts = new Map<string, Map<string, string>>()
   private readonly officeCards = new Map<string, NonNullable<ExecutionFileContext['officeCard']>>()
@@ -102,12 +107,16 @@ export class AgentFileService implements AgentFilePort {
     return (await this.officeService()).verifyDraftSession(target)
   }
   private officeKey(filename: string): string { return process.platform === 'win32' ? filename.toLowerCase() : filename }
-  private rememberOfficeBinding(runId: string, binding: FileArtifactBinding, bytes?: Uint8Array): void {
+  private rememberOfficeBinding(runId: string, binding: FileArtifactBinding, bytes?: Uint8Array, inspection?: OfficeContentInspection | OfficeObjectSourceInspection): void {
     let bindings = this.officeBindings.get(runId)
     if (!bindings) { bindings = new Map(); this.officeBindings.set(runId, bindings) }
     const key = this.officeKey(binding.path)
     const observed = bindings.get(key)?.observed ?? new Map()
-    if (bytes) observed.set(binding.fileVersion, { binding, bytes })
+    if (bytes || inspection?.format === 'pptx') {
+      const revision = { ...observed.get(binding.fileVersion), binding, ...(bytes ? { bytes } : {}) }
+      if (inspection) rememberOfficeTargets(revision, inspection)
+      observed.set(binding.fileVersion, revision)
+    }
     bindings.set(key, { latest: binding, observed })
   }
   private capturedOfficeSession(runId: string, filename: string): string | undefined {
@@ -178,6 +187,11 @@ export class AgentFileService implements AgentFilePort {
     if (context.permission === 'read-only') throw new Error('只读任务不能创建文件')
     validateWorkspaceEntryName(input.name)
     createKind(input.name, input.kind)
+    if (input.prepareParent && input.path) {
+      const directory = await scopedArtifactParent(context.workspaceRoot, path.resolve(context.workspaceRoot, input.path))
+      await this.requireMutationScope(context, [path.join(directory, input.name)])
+      return { directory, outside: false }
+    }
     const { directory } = await this.directory(context, input.path, true)
     return { directory, outside: !this.inWriteRoot(context, directory) }
   }
@@ -221,7 +235,8 @@ export class AgentFileService implements AgentFilePort {
       const input = agentFileSchemas[name].parse(raw)
       const sources = await Promise.all(input.sources.map(value => this.filenameOrDirectory(context, value, name === 'file.move')))
       const destination = (await this.directory(context, input.destination, true)).directory
-      paths = [...sources, ...sources.map(source => path.join(destination, path.basename(source)))]
+      const copyName = 'name' in input && typeof input.name === 'string' ? input.name : undefined
+      paths = [...sources, ...sources.map(source => path.join(destination, transferEntryName(source, sources.length, copyName)))]
     }
     return { paths, outside: paths.some(value => !this.inWriteRoot(context, value)) }
   }
@@ -410,8 +425,8 @@ export class AgentFileService implements AgentFilePort {
       && isInsideRoot(context.assemblyRoot, data.path)
       ? { ...outcome, data: { ...data, purpose: 'assembly' as const } } : outcome
   }
-  async executeOffice(context: AgentFileContext, name: OfficeContentToolName, raw: unknown, operationId: string, candidateBytes?: Uint8Array): Promise<AgentFileOutcome> {
-    const outcome = this.assemblyOutcome(context, await this.executeOfficeWithinScope(context, name, raw, operationId, candidateBytes))
+  async executeOffice(context: AgentFileContext, name: OfficeContentToolName, raw: unknown, operationId: string, candidateBytes?: Uint8Array, readImage?: OfficeImageReader): Promise<AgentFileOutcome> {
+    const outcome = this.assemblyOutcome(context, await this.executeOfficeWithinScope(context, name, raw, operationId, candidateBytes, readImage))
     // Inline image bytes belong to the renderer snapshot, not the model's text
     // context or repeated tool journal. Keep their original identity and geometry.
     const data = outcome.data
@@ -425,14 +440,15 @@ export class AgentFileService implements AgentFilePort {
     }
     return outcome
   }
-  private async executeOfficeWithinScope(context: AgentFileContext, name: OfficeContentToolName, raw: unknown, operationId: string, candidateBytes?: Uint8Array): Promise<AgentFileOutcome> {
+  private async executeOfficeWithinScope(context: AgentFileContext, name: OfficeContentToolName, raw: unknown, operationId: string, candidateBytes?: Uint8Array, readImage?: OfficeImageReader): Promise<AgentFileOutcome> {
     if (!context.workspaceRoot || !path.isAbsolute(context.workspaceRoot)) throw new Error('任务缺少已冻结的工作空间位置')
     context.assertActive?.()
     const scope = await this.preflightOffice(context, name, raw)
     const service = await this.officeService()
     if (name === 'office.inspect') {
       const filename = scope.paths[0]!, binding = await this.bindOfficeForRun(context.runId, service, filename)
-      const { object } = officeContentSchemas[name].parse(raw)
+      const { object, find } = officeContentSchemas[name].parse(raw)
+      if (find && officeFormat(filename) !== 'xlsx') throw new Error('find 仅用于 XLSX 工作表。')
       if (object) {
         if (officeFormat(filename) !== object.format) throw new Error('对象原生结构的格式与当前文件不符。')
         const { inspectOfficeObjectSourceOffThread } = await import('../office/officeContentWorker.js')
@@ -440,12 +456,13 @@ export class AgentFileService implements AgentFilePort {
         const source = await inspectOfficeObjectSourceOffThread(observedBytes, object)
         context.assertActive?.()
         if (officeDraftSession(binding.fileVersion)) service.verifyDraftSession(binding)
-        this.rememberOfficeBinding(context.runId, binding, observedBytes)
+        this.rememberOfficeBinding(context.runId, binding, observedBytes, source)
         return { data: { path: filename, binding, object: source, writable: this.mayWrite(context, filename) } }
       }
       const { observedBytes, ...inspected } = await service.inspect(binding, officeFormat(filename), { actor: 'ai', assertActive: context.assertActive })
-      this.rememberOfficeBinding(context.runId, binding, observedBytes)
-      return { data: { path: filename, ...inspected, writable: this.mayWrite(context, filename) } }
+      const matches = find && inspected.inspection.format === 'xlsx' ? findXlsxMatches(inspected.inspection.sheets, find) : undefined
+      this.rememberOfficeBinding(context.runId, binding, observedBytes, inspected.inspection)
+      return { data: { path: filename, ...(matches ? { binding, matches } : inspected), writable: this.mayWrite(context, filename) } }
     }
     await this.requireMutationScope(context, scope.paths)
     if (name === 'office.create') {
@@ -453,7 +470,7 @@ export class AgentFileService implements AgentFilePort {
       const root = await this.host.files.registerRoot(directory)
       const saved = await service.create({ operationId, workspaceId: root.workspaceId, targetDirectoryId: root.rootEntryId, name: input.name },
         { ...input.content, operation: 'create' }, { assertActive: context.assertActive })
-      this.rememberOfficeBinding(context.runId, saved.binding)
+      this.rememberOfficeBinding(context.runId, saved.binding, undefined, saved.inspection)
       return { data: { ...saved, path: saved.binding.path, saved: true } }
     }
     const input = officeContentSchemas[name].parse(raw), filename = scope.paths[0]!
@@ -467,19 +484,32 @@ export class AgentFileService implements AgentFilePort {
       actor: 'ai' as const, operationId, historyGroup: context.runId }
     if (name === 'office.acceptCandidate') {
       const candidate = officeContentSchemas[name].parse(raw), card = this.officeCards.get(context.runId)
-      if (!candidateBytes || !observed) throw new Error('候选缺少已授权成果或本任务观察过的原件版本；请先 office.inspect')
+      if (!candidateBytes || !observed?.bytes) throw new Error('候选缺少已授权成果或本任务观察过的原件版本；请先 office.inspect')
       const restricted = card?.restrictToSelection || candidate.onlySelection
       if (restricted && !card?.selection) throw new Error('候选缺少可证明的冻结选区')
       const { observedBytes, ...saved } = await service.acceptFileCandidate(binding, candidateBytes, candidate.content,
         { ...editContext, ...(restricted ? { selection: card!.selection } : {}) })
-      this.rememberOfficeBinding(context.runId, saved.binding, observedBytes)
+      this.rememberOfficeBinding(context.runId, saved.binding, observedBytes, saved.inspection)
       return { data: { ...saved, path: saved.binding.path, saved: saved.status === 'saved',
         applied: saved.applied ?? saved.binding.fileVersion !== binding.fileVersion } }
     }
-    const { observedBytes, ...saved } = name === 'office.deepEdit'
-      ? await service.editObject(binding, officeContentSchemas[name].parse(raw).content, editContext)
-      : await service.edit(binding, { ...officeContentSchemas[name].parse(raw).content, operation: 'edit' }, editContext)
-    this.rememberOfficeBinding(context.runId, saved.binding, observedBytes)
+    const card = this.officeCards.get(context.runId)
+    let result
+    if (name === 'office.deepEdit') {
+      const edit = officeContentSchemas[name].parse(raw)
+      const content = resolveOfficeObjectEdit(edit.content, observed)
+      if (content.format === 'pptx' && card && (card.restrictToSelection || edit.onlySelection))
+        bindOfficeCardEdit(card, { name, input: { ...edit, content } }, true)
+      result = await service.editObject(binding, content, editContext)
+    } else {
+      const edit = officeContentSchemas[name].parse(raw)
+      const content = await resolveOfficeEdit(edit.content, observed?.slides, readImage)
+      if (content.format === 'pptx' && card && (card.restrictToSelection || edit.onlySelection))
+        bindOfficeCardEdit(card, { name, input: { ...edit, content } }, true)
+      result = await service.edit(binding, { ...content, operation: 'edit' }, editContext)
+    }
+    const { observedBytes, ...saved } = result
+    this.rememberOfficeBinding(context.runId, saved.binding, observedBytes, saved.inspection)
     return { data: { ...saved, path: saved.binding.path, saved: saved.status === 'saved',
       applied: saved.applied ?? saved.binding.fileVersion !== binding.fileVersion } }
   }
@@ -547,7 +577,7 @@ export class AgentFileService implements AgentFilePort {
       const destructiveSources = name === 'file.rename' ? 1 : name === 'file.trash' ? scope.paths.length
         : name === 'file.move' ? agentFileSchemas[name].parse(raw).sources.length : 0
       await this.requireMutationScope(context, scope.paths, sourceCount, destructiveSources)
-      return this.organize(context, name, raw, operationId, scope.paths)
+      return this.organize(context, name, raw, operationId, scope.paths, sourceCount)
     }
     const input = creationInput(raw)
     const kind = createKind(input.name, input.kind)
@@ -571,12 +601,14 @@ export class AgentFileService implements AgentFilePort {
     return receipt ? { data: { ...receipt.details, status: 'saved', path: receipt.path, operation: receipt.operation,
       historical: true, currentContentVerified: false } } : null
   }
-  private async createPreparedFile(context: AgentFileContext, input: { path?: string; name: string; kind?: 'markdown' | 'text' | 'html' | 'course-v10' },
+  private async createPreparedFile(context: AgentFileContext, input: ReturnType<typeof creationInput>,
     kind: 'markdown' | 'text' | 'html' | 'course-v10', bytes: Uint8Array, operationId: string,
     creation?: { requestDigest: string; issues: readonly { page?: number; type: string; message: string }[] }): Promise<AgentFileOutcome> {
     if (context.permission === 'read-only') throw new Error('只读任务不能创建文件')
     input = creationInput(input)
     const preflight = await this.preflightCreate(context, input)
+    if (input.prepareParent && input.path)
+      await scopedArtifactParent(context.workspaceRoot, preflight.directory, () => context.assertActive?.())
     const { directory, fallback } = await this.directory(context, input.path, true)
     if (directory !== preflight.directory) throw new Error('目标文件夹已改变，请重新确认')
     if (preflight.outside && context.permission !== 'full' && context.approvedOutsideDirectory !== directory
@@ -640,8 +672,13 @@ export class AgentFileService implements AgentFilePort {
     return current
   }
   private async organize(context: AgentFileContext, name: 'file.mkdir' | 'file.copy' | 'file.move' | 'file.rename' | 'file.trash',
-    raw: unknown, operationId: string, scoped: string[]): Promise<AgentFileOutcome> {
-    const root = await this.rootFor(context, scoped)
+    raw: unknown, operationId: string, scoped: string[], copySources: number): Promise<AgentFileOutcome> {
+    // Installed examples may live on a different volume. Keep both handles
+    // inside their own roots after the ordinary read and write checks above.
+    const library = copySources && scoped.slice(copySources).every(target => isInsideRoot(context.workspaceRoot, target))
+      ? this.hostReadOnlyRoots.find(root => scoped.slice(0, copySources).every(source => source !== root && isInsideRoot(root, source)))
+      : undefined
+    const root = library ? await this.host.files.registerRoot(library) : await this.rootFor(context, scoped)
     if (name === 'file.mkdir') {
       const input = agentFileSchemas[name].parse(raw), target = scoped[0]!
       const parent = await this.entryId(root, path.dirname(target))
@@ -656,9 +693,10 @@ export class AgentFileService implements AgentFilePort {
         sourceEntryId: source, name: input.name }, context.assertActive) } }
     }
     const sources = name === 'file.trash' ? scoped : scoped.slice(0, agentFileSchemas[name].parse(raw).sources.length)
-    const destination = name === 'file.trash' ? undefined : await this.entryId(root, path.dirname(scoped[sources.length]!))
-    const sourceVersion = name === 'file.copy'
-      ? agentFileSchemas['file.copy'].parse(raw).sourceVersion ?? ((raw as { flushFirst?: unknown }).flushFirst === true ? 'current' : 'disk') : undefined
+    const targetRoot = library ? await this.host.files.registerRoot(context.workspaceRoot) : root
+    const destination = name === 'file.trash' ? undefined : await this.entryId(targetRoot, path.dirname(scoped[sources.length]!))
+    const copy = name === 'file.copy' ? agentFileSchemas[name].parse(raw) : undefined
+    const sourceVersion = copy?.sourceVersion ?? (copy?.flushFirst ? 'current' : 'disk')
     const items: Array<{ status: 'success' | 'partial' | 'failed' | 'cancelled'; sourcePath?: string; targetPath?: string;
       affectedPaths: string[]; copied?: 'disk-version' | 'current-draft'; error?: { code: string; message: string } }> = []
     const entries: string[] = []
@@ -676,7 +714,8 @@ export class AgentFileService implements AgentFilePort {
       const receipt = name === 'file.trash'
         ? await this.host.files.trash({ operationId, workspaceId: root.workspaceId, entryIds: entries }, context.assertActive)
         : name === 'file.copy'
-          ? await this.host.files.copy({ operationId, workspaceId: root.workspaceId, sourceEntryIds: entries, targetDirectoryId: destination!, sourceVersion, resourcePolicy }, context.assertActive)
+          ? await this.host.files.copy({ operationId, workspaceId: root.workspaceId, sourceEntryIds: entries,
+            ...(library ? { targetWorkspaceId: targetRoot.workspaceId } : {}), targetDirectoryId: destination!, name: copy?.name, sourceVersion, resourcePolicy }, context.assertActive)
           : await this.host.files.move({ operationId, workspaceId: root.workspaceId, sourceEntryIds: entries, targetDirectoryId: destination!, resourcePolicy }, context.assertActive)
       items.push(...receipt.items.map(item => ({ ...item,
         ...(name === 'file.copy' && sourceVersion === 'disk' && item.status === 'success' && this.host.registry.list().some(snapshot => snapshot.binding.kind === 'file'

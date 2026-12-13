@@ -2,6 +2,9 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { installCourseNavigationReady, type WebCourseNavigation } from '../../src/components/web/courseNavigation'
 import { createNavigationControlBinder } from '../../src/player/behaviors/navigation/bindNavigationControl'
 import { navigationCoverage } from '../../src/player/behaviors/navigation/navigationControls'
+import { createComponentFragmentProjection } from '../../src/player/componentPlatform/fragments'
+import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
+import { pagePlaybackChecks } from '../../src/core/projectFiles/componentPlatform/pagePlaybackChecks'
 import type { TeacherControllerAction, TeacherControllerSnapshot } from '../../src/shared/contracts/component-platform'
 
 const snapshot = (): TeacherControllerSnapshot => ({ locationId: 'b', interactive: true,
@@ -13,11 +16,51 @@ const snapshot = (): TeacherControllerSnapshot => ({ locationId: 'b', interactiv
   zoom: 1, muted: false, fullscreen: false })
 afterEach(() => { document.body.replaceChildren(); vi.restoreAllMocks() })
 
+it('identifies an authored entry and return as page navigation in a deck without reveals', () => {
+  const project = createBlankCourseProjectV10()
+  const entry = project.rootIds[0]!
+  project.rootIds.push('second')
+  project.instances.second = { ...project.instances[entry]!, id: 'second', childIds: ['back'] }
+  project.instances[entry]!.childIds = ['open']
+  project.definitions.web = { id: 'web', role: 'content', implementation: { kind: 'builtin', key: 'guoling.web' } }
+  project.instances.open = { id: 'open', definitionId: 'web', data: { html: '<button data-guoling-nav="step.next">开始</button>' } }
+  project.instances.back = { id: 'back', definitionId: 'web', data: { html: '<button data-guoling-nav="step.previous">返回</button>' } }
+  const targets = [{ surfaceId: entry, path: 'pages/cover.json' }]
+  expect(pagePlaybackChecks(project, targets).reveal).toMatchObject({ mode: 'entry', available: true, input: { steps: [
+    { target: { label: '开始', role: 'button' }, expect: { locationId: 'second' } },
+    { target: { label: '返回', role: 'button' }, expect: { locationId: entry } },
+  ] } })
+  project.instances.back!.data = { html: '<a href="#first">返回</a>' }
+  const forward = pagePlaybackChecks(project, targets).reveal
+  expect(forward.available && forward.input.steps).toHaveLength(1)
+})
+
 it('recognizes authored page arrows without imposing a page-internal step sequence or an extra directory', () => {
   expect(navigationCoverage(snapshot(), { actions: [{ type: 'scene.previous' }, { type: 'scene.next' }] }))
     .toMatchObject({ previous: true, next: true, needsDirectory: false })
   expect(navigationCoverage(snapshot(), { actions: [{ type: 'scene.next', containerId: 'unrelated' }] }).next).toBe(false)
   expect(navigationCoverage(snapshot(), { actions: [{ type: 'scene.go', sceneId: 'missing' }] }).next).toBe(false)
+})
+
+it('binds only explicitly declared HTML navigation buttons and releases the previous binding when markup changes', async () => {
+  const root = document.createElement('main')
+  root.innerHTML = '<button data-guoling-nav="step.next">继续</button><button>继续</button>' +
+    '<button data-guoling-nav="unrecognized">其他</button><div data-guoling-nav="step.next">普通正文</div>'
+  document.body.append(root)
+  const execute = vi.fn(async () => true)
+  const binder = createNavigationControlBinder({ root, live: () => true, read: snapshot, canExecute: () => true, execute,
+    report: () => {}, remove: () => {} })
+  const projection = createComponentFragmentProjection(root, () => 0, () => false, binder.bind)
+  const next = root.querySelector('button')!
+  try {
+    root.querySelectorAll<HTMLElement>('button, div').forEach(element => element.click())
+    expect(execute.mock.calls).toEqual([[{ type: 'step.next' }]])
+    next.dataset.guolingNav = 'step.previous'
+    await Promise.resolve()
+    next.click()
+    expect(execute.mock.calls).toEqual([[{ type: 'step.next' }], [{ type: 'step.previous' }]])
+  } finally { projection.dispose(); next.click(); binder.dispose() }
+  expect(execute).toHaveBeenCalledTimes(2)
 })
 
 it('the parser-time HTML navigation proxy preserves real bindings, shadow ownership and teardown', async () => {

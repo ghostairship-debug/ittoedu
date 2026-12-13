@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { ExecutionAssistant } from '../../src/renderer/workbench/ExecutionAssistant'
+import { WorkbenchSurfaceContext, type WorkbenchSurface } from '../../src/renderer/lessonWorkspace/view/WorkbenchSurface'
 import { pendingApproval } from '../../src/renderer/workbench/executionTimelineModel'
 import type { ConversationRecord, WorkspaceRecord } from '../../src/shared/workbench/conversations'
 import type { ExecutionDesktopAPI, ExecutionSubmissionRecord } from '../../src/shared/workbench/executionDesktop'
@@ -110,6 +111,90 @@ it('M07-T07 "+" offers attachments and references; referencing a missing selecti
   expect(within(chips).getByRole('button', { name: '移除引用 已绑定文档 文档' })).toBeInTheDocument()
   fireEvent.keyDown(document, { key: 'Escape' })
   expect(screen.queryByRole('menu', { name: '添加内容' })).toBeNull()
+})
+
+it('switches and creates conversations on the canvas without leaving the editor or replacing an unsent draft', async () => {
+  const second = { ...conversation, conversationId: 'c2', title: '海报配色', inputDraft: '青绿' }
+  const records = new Map([[conversation.conversationId, conversation], [second.conversationId, second]])
+  const desktop = api([], {
+    workspace: async () => ({ workspace, conversations: [...records.values()] }),
+    conversation: async (_, id) => records.get(id) ?? null,
+    draft: async ({ conversationId, text, expectedRevision }) => {
+      const saved = { ...records.get(conversationId)!, inputDraft: text, revision: expectedRevision + 1 }
+      records.set(conversationId, saved)
+      return saved
+    },
+    createConversation: async () => ({ ...conversation, conversationId: 'c3', title: '新会话' }),
+  })
+  const surface: WorkbenchSurface = {
+    mode: 'studio', hasDocument: false, section: 'design', studioTabs: ['design'], studioHost: null,
+    studioReference: { current: null }, mountStudio: vi.fn(), openStudio: vi.fn(), closeStudio: vi.fn(),
+    showChat: vi.fn(), showDocument: vi.fn(), expand: vi.fn(), expanded: false, setExpanded: vi.fn(), welcomeActions: null,
+  }
+  render(<WorkbenchSurfaceContext.Provider value={surface}>
+    <ExecutionAssistant root="C:/workspace" api={desktop} settingsAPI={settingsAPI()} captureDocuments={vi.fn(async () => [])} prepareSend={vi.fn(async () => true)} />
+  </WorkbenchSurfaceContext.Provider>)
+  const side = within(screen.getByRole('complementary', { name: '会话列表' }))
+  const input = () => screen.getByRole('textbox', { name: '给果铃AI发消息' })
+  await waitFor(() => expect(side.getByRole('button', { name: '海报配色' })).toBeEnabled())
+  fireEvent.change(input(), { target: { value: '这是第一条会话的草稿' } })
+  fireEvent.click(side.getByRole('button', { name: '海报配色' }))
+  await waitFor(() => expect(input()).toHaveValue('青绿'))
+  expect(surface.expand).toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button', { name: '切换会话 · 海报配色' }))
+  const picker = within(screen.getByRole('dialog', { name: '切换会话' }))
+  fireEvent.change(picker.getByRole('textbox', { name: '筛选会话' }), { target: { value: '权限' } })
+  expect(picker.queryByRole('button', { name: '海报配色' })).toBeNull()
+  expect(side.getByRole('button', { name: '海报配色' })).toHaveAttribute('aria-current', 'page')
+  fireEvent.click(picker.getByRole('button', { name: '权限会话' }))
+  await waitFor(() => expect(input()).toHaveValue('这是第一条会话的草稿'))
+  expect(screen.queryByRole('dialog', { name: '切换会话' })).toBeNull()
+  fireEvent.click(side.getByRole('button', { name: '新建会话' }))
+  await screen.findByRole('button', { name: '切换会话 · 新会话' })
+  expect(input()).toHaveValue('')
+  expect(surface.showChat).not.toHaveBeenCalled()
+  expect(desktop.send).not.toHaveBeenCalled()
+})
+
+it('changes settings and inspects a Studio selection from the collapsed composer without opening history or sending', async () => {
+  const desktop = api([])
+  const snapshot = '【设计图层 · 选区快照】\n主标题 {"x":10,"fontSize":18}'
+  const surface: WorkbenchSurface = {
+    mode: 'studio', hasDocument: false, section: 'design', studioTabs: ['design'], studioHost: null,
+    studioReference: { current: () => snapshot }, mountStudio: vi.fn(), openStudio: vi.fn(), closeStudio: vi.fn(),
+    showChat: vi.fn(), showDocument: vi.fn(), expand: vi.fn(), expanded: false, setExpanded: vi.fn(), welcomeActions: null,
+    assistantDock: 'bottom', setAssistantDock: vi.fn(),
+  }
+  render(<WorkbenchSurfaceContext.Provider value={surface}>
+    <ExecutionAssistant root="C:/workspace" api={desktop} settingsAPI={settingsAPI()} captureDocuments={vi.fn(async () => [])} prepareSend={vi.fn(async () => true)} />
+  </WorkbenchSurfaceContext.Provider>)
+  const input = await screen.findByRole('textbox', { name: '给果铃AI发消息' })
+  await waitFor(() => expect(input).not.toHaveAttribute('readonly'))
+  fireEvent.change(input, { target: { value: '保留草稿' } })
+  const configure = screen.getByRole('button', { name: '配置' })
+  fireEvent.click(configure)
+  const panel = screen.getByRole('dialog', { name: '助手配置' })
+  expect(within(panel).getByRole('button', { name: '切换模型' })).toHaveTextContent('fixture-model')
+  fireEvent.click(within(panel).getByRole('button', { name: '权限：完全访问' }))
+  fireEvent.click(screen.getByRole('menuitemradio', { name: /^只读/ }))
+  fireEvent.click(configure)
+  expect(within(panel).getByRole('button', { name: '权限：只读' })).toBeVisible()
+  fireEvent.click(within(panel).getByRole('button', { name: /对话位置/ }))
+  fireEvent.click(screen.getByRole('menuitemradio', { name: '右侧固定' }))
+  expect(surface.setAssistantDock).toHaveBeenCalledWith('right')
+  fireEvent.click(screen.getByRole('button', { name: '添加' }))
+  fireEvent.click(screen.getByRole('menuitem', { name: '引用当前选区' }))
+  expect(input).toHaveValue('保留草稿')
+  fireEvent.change(input, { target: { value: '改一下标题' } })
+  fireEvent.blur(input)
+  await waitFor(() => expect(desktop.draft).toHaveBeenCalledWith(expect.objectContaining({ text: '改一下标题\n\n' + snapshot })))
+  fireEvent.click(screen.getByRole('button', { name: /查看引用与附件 · 主标题 · 共 1 项/ }))
+  fireEvent.click(within(screen.getByRole('dialog', { name: '引用与附件' })).getByText('主标题'))
+  expect(screen.getByText(/"fontSize":18/)).toBeVisible()
+  fireEvent.click(screen.getByRole('button', { name: '移除选区快照 主标题' }))
+  expect(input).toHaveValue('改一下标题')
+  expect(surface.expand).not.toHaveBeenCalled()
+  expect(desktop.send).not.toHaveBeenCalled()
 })
 
 it('switches the scope of a long PPT filename and pins the chosen page across navigation', async () => {

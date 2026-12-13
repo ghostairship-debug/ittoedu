@@ -1,12 +1,13 @@
 import {hostNavigationExplicitlyHidden} from '../../shared/contracts/playback-v1'
-import {allDocumentTextSlots,inlineComponentIds,documentInlineChildIds} from '../../shared/document/textInteraction'
 import {isMeasuredWebFragmentBox,measuredFragmentRootCss} from '../../components/web/measuredFragmentBox'
 import {restorePublishedWebMarkup} from '../../core/publish/componentPlatform/compactWebStyles'
 import type {CompiledCoursePlayback} from '../../core/publish/componentPlatform/compiledContract'
 import {compiledViewSignature,compiledProgramSignature} from '../../core/publish/componentPlatform/compiledContract'
+import {createCompiledPlaybackIndex} from '../../core/publish/componentPlatform/compiledPlaybackIndex'
 import type {CourseProjectV11,ComponentRuntimeImplementation,ComponentInstance,MountedComponent} from '../../shared/contracts/component-platform'
-import {resolveComponentBackground, resolveComponentSurfaceBackground,owningContainer,componentDefinitionBuiltinKey,componentSurface,componentContainers} from '../../shared/contracts/component-platform'
-import {publishedComponentModel,resolveModelPlayerPresentation} from './publishedProjection'
+import {resolveComponentBackground,resolveComponentPresentation,resolveComponentSurfaceBackground,componentDefinitionBuiltinKey,componentSurface,componentContainers} from '../../shared/contracts/component-platform'
+import {publishedComponentModel} from './publishedProjection'
+import type {DocumentResources} from '../../shared/workbench/document'
 import {ComponentRuntimeWorld} from '../components/ComponentRuntimeWorld'
 import {ComponentNavigationOwner} from '../../renderer/components/ComponentNavigationOwner'
 import {createCompiledContentEnvironment} from './compiledContentEnvironment'
@@ -38,8 +39,34 @@ import {createWebResourceUrlLease,webRuntimeResourceAddress} from '../../compone
 import {componentFragmentStateKey,createComponentFragmentProjection} from './fragments'
 
 interface SurfaceView {root:HTMLElement;host:HTMLElement;content:HTMLElement;view:PlaybackViewSession;camera?:ComponentSpatialCameraPort;off:()=>void;cancelReading?:()=>void;toc?:ReturnType<typeof mountComponentFlowToc>}
+interface NativeProjectionEntry {
+  data: ComponentInstance['data']
+  authoring: ComponentInstance['authoring']
+  nativeData: WebRuntimeData
+  resources: Readonly<Record<string, Uint8Array>>
+  projected: ComponentInstance['data']
+}
 type Factory=(globals:Record<string,unknown>)=>Record<string,any>|Promise<Record<string,any>>
 type WebFactory=(globals:Record<string,unknown>)=>unknown
+function samePresentationInstance(left:ComponentInstance|undefined,right:ComponentInstance|undefined):boolean{
+ if(left===right)return true
+ if(!left||!right||Object.keys(left).length!==Object.keys(right).length)return false
+ return Object.entries(left).every(([key,value])=>{
+  if(!Object.hasOwn(right,key))return false
+  const next=Reflect.get(right,key)
+  if(value===next)return true
+  if(key==='childIds')return !!left.childIds&&!!right.childIds&&left.childIds.length===right.childIds.length
+    &&left.childIds.every((id,index)=>id===right.childIds![index])
+  if(key==='container'&&left.container&&right.container){
+   const {background,...leftFields}=left.container
+   const {background:nextBackground,...rightFields}=right.container
+   return Object.keys(leftFields).length===Object.keys(rightFields).length
+    &&Object.entries(leftFields).every(([field,entry])=>entry===Reflect.get(rightFields,field))
+    &&(background===nextBackground||JSON.stringify(background)===JSON.stringify(nextBackground))
+  }
+  return false
+ })
+}
 function waitForSourceValue<T>(pending:PromiseLike<T>,signal:AbortSignal,retire?:(value:T)=>void|Promise<void>):Promise<T|undefined>{
  return new Promise((resolve,reject)=>{
   const cleanup=()=>signal.removeEventListener('abort',cancel)
@@ -55,12 +82,14 @@ export async function mountCompiledCourse(artifact:CompiledCoursePlayback,root:H
  const hasPresentation=Boolean(artifact.course.instances[artifact.course.entry?.rootInstanceId??'']?.container)
  const hostRoot=root;if(hasPresentation)root=createPlaybackNavigationContent(hostRoot)
  const dom=root.ownerDocument,browser=dom.defaultView!,controller=new AbortController(),report=(message:string,diagnostic?:{severity:'warning'|'error';code?:string;instanceId?:string})=>options.report?.(message,diagnostic)
- const assetLease=createWebResourceUrlLease(),views=new Map<string,SurfaceView>()
+ const assetLease=createWebResourceUrlLease(),nativeResourceLease=createWebResourceUrlLease(),views=new Map<string,SurfaceView>()
+ const nativeProjectionCache=new Map<string,NativeProjectionEntry>()
  let stopped=false,world!:ComponentRuntimeWorld,navigation!:ComponentNavigationOwner,
   observer:ResizeObserver|undefined,pointerChrome:ReturnType<typeof mountPlaybackNavigationChrome>|undefined,
   navigationTasks:ReturnType<ComponentNavigationOwner['createKeyTasks']>|undefined,keys:ReturnType<typeof attachComponentPlatformNavigationKeys>|undefined,
   offPlacement:(()=>void)|undefined,offNavigation:(()=>void)|undefined,removeLayoutListeners:(()=>void)|undefined,disposal:Promise<void>|undefined
  let preparedAssets=options.preparedAssetBytes??{},nativeAssetPreparation:Promise<void>|undefined
+ let playbackResources:DocumentResources={assets:preparedAssets,components:{}}
  const dispose=():Promise<void>=>{
   if(disposal)return disposal
   stopped=true
@@ -69,7 +98,7 @@ export async function mountCompiledCourse(artifact:CompiledCoursePlayback,root:H
    const attempt=async(action:()=>unknown|Promise<unknown>)=>{try{await action()}catch(error){if(!failed){failed=true;firstError=error}}}
    await attempt(()=>controller.abort());await attempt(()=>observer?.disconnect());await attempt(()=>offPlacement?.());await attempt(()=>offNavigation?.())
    await attempt(()=>keys?.destroy());await attempt(()=>pointerChrome?.destroy());await attempt(()=>navigationTasks?.dispose());await attempt(()=>navigation?.dispose());await attempt(()=>removeLayoutListeners?.())
-   await attempt(()=>world?.dispose());await attempt(()=>assetLease.release())
+   await attempt(()=>world?.dispose());nativeProjectionCache.clear();await attempt(()=>assetLease.release());await attempt(()=>nativeResourceLease.release())
    for(const view of views.values()){await attempt(()=>view.off());await attempt(()=>view.toc?.destroy());await attempt(()=>view.camera?.dispose());await attempt(()=>view.view.destroy())}
    await attempt(()=>root!==hostRoot?root.remove():root.querySelector('[data-compiled-course]')?.remove())
    if(failed)throw firstError
@@ -78,18 +107,25 @@ export async function mountCompiledCourse(artifact:CompiledCoursePlayback,root:H
  try{
  // The captured Published V4 data is projected into the shared runtime model only.
  const original:CourseProjectV11=publishedComponentModel(artifact.course).project
+ let playbackIndex=artifact.playbackIndex??createCompiledPlaybackIndex(original)
  const assetSources=Object.fromEntries(Object.entries(artifact.course.assets).flatMap(([id,asset])=>asset.url?[[id,new URL(asset.url,dom.baseURI).href]]:[]))
  const assetUrls=assetLease.update(assetSources)
  const nativeResourceUrls=()=>Object.fromEntries(Object.entries({...assetSources,...world.resourceUrls()}).map(([id,url])=>[id,url.startsWith('blob:')&&assetSources[id]?assetSources[id]:url]))
+ const nativeResourceBlobs=()=>{
+  const prepared=world.resourceBlobs()
+  nativeResourceLease.update(Object.fromEntries(Object.entries(assetSources).filter(([id])=>!prepared[id])))
+  return{...nativeResourceLease.transport(),...prepared}
+ }
  const prepareNativeResources=async(signal:AbortSignal)=>{
   if(options.prepareAssetBytes&&!options.preparedAssetBytes){
    nativeAssetPreparation??=options.prepareAssetBytes().then(bytes=>{
     if(stopped||controller.signal.aborted)return
     preparedAssets=bytes
+    playbackResources={assets:preparedAssets,components:{}}
     // The original synchronous resources.url capability exposes a complete
     // directory in opaque realms. Prepare its captured bytes only when such a
     // consumer actually mounts; world.sync here would await its own resolver.
-    world.prepareResources(project,{assets:preparedAssets,components:{}})
+    world.prepareResources(project,playbackResources)
    })
    await waitForSourceValue(nativeAssetPreparation,signal)
   }
@@ -105,7 +141,6 @@ export async function mountCompiledCourse(artifact:CompiledCoursePlayback,root:H
  for(const node of shell.querySelectorAll<HTMLElement>('[data-compiled-runtime-root]'))roots.set(node.dataset.compiledRuntimeRoot!,node)
  let activeRootId=original.entry?.rootInstanceId??original.rootIds[0]??null
  let surfaceId=componentSurface(original,activeRootId??'')?.id??null,stateId=componentSurface(original,surfaceId??'')?.presentation?.initialStateId??null,project=original,ready:Promise<void>=Promise.resolve()
- const rootOwner=(id:string):string|null=>{let current=id,owner=owningContainer(original,current);while(owner?.kind==='instance'){current=owner.instanceId;owner=owningContainer(original,current)}return owner?.kind==='project'?current:null}
  const programRoots=new Map([...shell.querySelectorAll<HTMLElement>('[data-compiled-program-root]')].map(element=>[element.dataset.compiledProgramRoot!,element]))
  const webFactories=new Map(Object.entries(artifact.webPrograms).map(([id,entries])=>[id,entries.map(entry=>({...entry,factories:entry.program.scriptFactories.map(code=>new Function(`return (${code})`)() as WebFactory),classicPrograms:entry.program.classicPrograms.map(program=>({index:program.index,kind:program.kind,activate:new Function(`return (${program.factorySource})`)() as WebFactory})),handlerFactories:entry.program.handlerFactories.map(code=>new Function(`return (${code})`)() as WebFactory)}))]))
  // Share code; each instance creates its own module namespace and lexical state.
@@ -127,7 +162,19 @@ export async function mountCompiledCourse(artifact:CompiledCoursePlayback,root:H
  const webEntry=(instance:ComponentInstance)=>webFactories.get(instance.id)?.find(entry=>entry.signature===compiledProgramSignature(instance))
  const sourceAuthorHtml=(instance:ComponentInstance)=>{const key=componentDefinitionBuiltinKey(original.definitions[instance.definitionId]),data=instance.data;return ['guoling.web','guoling.html-program'].includes(key??'')&&data&&typeof data==='object'&&!Array.isArray(data)&&typeof data.html==='string'?data.html:undefined}
  const currentWebData=(data:WebRuntimeData,instance:ComponentInstance)=>{const current=instance.data as unknown as WebRuntimeData;return{...data,resourceBindings:current.resourceBindings,textOverrides:current.textOverrides,resourceSources:current.resourceSources}}
- const nativeInstance=(instance:ComponentInstance)=>{const data=webEntry(instance)?.program.nativeData;if(!data)return instance;return resolveWebResourceBindings({...instance,data:{...currentWebData(data,instance),html:nativeDeliveryAssets(data.html),css:data.css&&nativeDeliveryAssets(data.css)} as any},id=>(assetSources[id]??world?.contentAssetUrl(id))?webRuntimeResourceAddress(id):undefined,report)}
+ const nativeInstance=(instance:ComponentInstance)=>{
+  const data=webEntry(instance)?.program.nativeData
+  if(!data){nativeProjectionCache.delete(instance.id);return instance}
+  const previous=nativeProjectionCache.get(instance.id)
+  // The compiled artifact and author projection are immutable run inputs. A
+  // navigation observation must not parse every retained program again. Keep
+  // only data cached so the caller's current placement/style/owner stay intact.
+  if(previous?.data===instance.data&&previous.authoring===instance.authoring
+   &&previous.nativeData===data&&previous.resources===preparedAssets)return{...instance,data:previous.projected}
+  const projected=resolveWebResourceBindings({...instance,data:{...currentWebData(data,instance),html:nativeDeliveryAssets(data.html),css:data.css&&nativeDeliveryAssets(data.css)} as any},id=>(assetSources[id]??world?.contentAssetUrl(id))?webRuntimeResourceAddress(id):undefined,report)
+  nativeProjectionCache.set(instance.id,{data:instance.data,authoring:instance.authoring,nativeData:data,resources:preparedAssets,projected:projected.data})
+  return projected
+ }
  const authorContent=(root:HTMLElement,read:()=>ComponentInstance,web=false,resourceRoot:HTMLElement=root)=>{
   const pageText=web?new DomTextOverrides([root],(read().data as unknown as WebRuntimeData).textOverrides??[]):undefined
   const bindings=()=>web?webBindings(read()):read().authoring?.resourceBindings??{}
@@ -146,15 +193,15 @@ export async function mountCompiledCourse(artifact:CompiledCoursePlayback,root:H
   refresh()
   return{refresh,dispose(){author.dispose();pageText?.destroy()}}
  }
- const nativeSnapshots=():SandboxRuntimeSnapshots=>({state:()=>world.stateSnapshot(),targetChanges:true,targets:profile=>world.targetSnapshots(profile),teacherController:teacher,authorHtml:sourceAuthorHtml,themeCss:()=>world.themeCss(),resources:nativeResourceUrls,connectOrigins:()=>original.logic?.network?.connectOrigins??[]})
+ const nativeSnapshots=():SandboxRuntimeSnapshots=>({state:()=>world.stateSnapshot(),targetChanges:true,targets:profile=>world.targetSnapshots(profile),targetTransport: profile => world.targetSnapshotTransport(profile),teacherController:teacher,authorHtml:sourceAuthorHtml,themeCss:()=>world.themeCss(id=>(assetSources[id]??world.assetUrl(id))?webRuntimeResourceAddress(id):undefined),resources:nativeResourceUrls,resourceBlobs:nativeResourceBlobs,resourceTransport:nativeResourceBlobs,connectOrigins:()=>original.logic?.network?.connectOrigins??[]})
  const connectFragments=(context:import('../../shared/contracts/component-platform').ComponentRuntimeContext,root:HTMLElement)=>{
-  const key=componentFragmentStateKey(context.instance.id),projection=createComponentFragmentProjection(root,()=>context.scope.state.get(key),()=>context.layout?.read().mode==='flow-content')
+  const key=componentFragmentStateKey(context.instance.id),projection=createComponentFragmentProjection(root,()=>context.scope.state.get(key),()=>context.layout?.read().mode==='flow-content',context.teacherController?.bindControl)
   context.scope.cleanup(context.scope.state.subscribe(key,projection.apply));context.scope.cleanup(projection.dispose)
   if(context.layout)context.scope.cleanup(context.layout.subscribe(projection.apply))
  }
  world=new ComponentRuntimeWorld(`compiled:${artifact.id}`,{mode:'play',progressPersistence:options.progressPersistence,authoring:false,readInstanceData:instance=>{const program=webEntry(instance)?.program;if(program?.nativeData)return nativeInstance(instance).data;const source=program?.semanticData;return source?{...currentWebData(source.data,instance),html:replaceAssets(restorePublishedWebMarkup(source.data.html,source.declarations,dom),instance),css:source.data.css&&replaceAssets(source.data.css,instance)} as any:instance.data},fixedViewport:instance=>webEntry(instance)?.program.fixedViewport,teacherController:teacher,studentNavigation:navigation,builtins,report,fontFaceCss:options.fontFaceCss,resolveAssetUrl:id=>assetUrls[id],
   resolveSource:async(implementation,signal)=>{
-   const key=implementation.source??'',factory=sourceFactories.get(key)
+   const ownKey=implementation.source??'',key=artifact.sourceAliases?.[ownKey]??ownKey,factory=sourceFactories.get(key)
    if(factory){let webDocument=false;return{isWebDocument:()=>webDocument,implementation:{mount:async context=>{
     const env=createCompiledContentEnvironment(context,{html:'',css:[world.courseThemeCss(),replaceAssets(artifact.sourceStyles[key]??'',context.instance)].join('\n')});context.scope.cleanup(env.dispose)
     try{
@@ -185,7 +232,7 @@ export async function mountCompiledCourse(artifact:CompiledCoursePlayback,root:H
       dispose:async()=>{author?.dispose();await mounted.dispose()}}
     }catch(error){env.dispose();throw error}
    }}}}
-   const source=artifact.nativeSources?.[implementation.source??'']
+   const source=artifact.nativeSources?.[key]
    if(!source)throw new Error('此局部程序尚未成功编译；原源码保留在作者工程，详见交付诊断')
    await prepareNativeResources(signal)
    return preparePublishedNativeComponent({format:'esm',code:source.code,css:nativeDeliveryAssets(source.css),diagnostics:[]},signal,{...nativeSnapshots(),resourceBindings:implementation.resourceBindings,webInstance:value=>hasWebContentData(value.data)?resolveWebResourceBindings(value,id=>(assetSources[id]??world.contentAssetUrl(id))?webRuntimeResourceAddress(id):undefined,report,implementation.resourceBindings):value})
@@ -210,7 +257,8 @@ export async function mountCompiledCourse(artifact:CompiledCoursePlayback,root:H
   const content=roots.get(id)!,stage=node.querySelector<HTMLElement>(':scope > [data-compiled-stage]')!,children=stage.querySelector<HTMLElement>(':scope > [data-compiled-children]')!,flow=node.dataset.compiledPlacement==='flow',surface=componentSurface(project,surfaceId??'')
   // The flow outer is the available reading lane. Content may retain the
   // authored width of a fixed local composition and cannot size its own fit.
-  const presentation=resolveComponentOuterPresentation(project,instance,{placement:flow?'flow':'free',purpose:'playback',availableInlineSize:node.parentElement?.clientWidth||surface?.flow?.layout.readingWidth||860,inlineSize:node.clientWidth||instance.frame?.width||surface?.flow?.layout.readingWidth||860,flowLayout:surface?.flow?.layout})
+  const inlineSize=(flow?node.clientWidth:0)||instance.frame?.width||surface?.flow?.layout.readingWidth||860
+  const presentation=resolveComponentOuterPresentation(project,instance,{placement:flow?'flow':'free',purpose:'playback',availableInlineSize:flow?node.parentElement?.clientWidth||surface?.flow?.layout.readingWidth||860:undefined,inlineSize,flowLayout:surface?.flow?.layout})
   applyComponentPaintStyle(node,instance,project.definitions[instance.definitionId]);applyComponentPresentationStyle(node,presentation.outerStyle);applyComponentPresentationStyle(stage,presentation.stageStyle);applyComponentPresentationStyle(content,presentation.contentStyle);applyComponentPresentationStyle(children,presentation.childrenStyle)
   if(original.rootIds.includes(id)&&!instance.container){Object.assign(node.style,{position:'absolute',inset:'0',width:'100%',height:'100%',transform:'none'});Object.assign(stage.style,{position:'absolute',inset:'0',height:'100%'});Object.assign(content.style,{position:'absolute',inset:'0',height:'100%'})}
   return presentation
@@ -225,21 +273,30 @@ export async function mountCompiledCourse(artifact:CompiledCoursePlayback,root:H
    const surface=componentSurface(project,containerId),paper=view.content.querySelector<HTMLElement>('[data-compiled-flow-paper]');if(surface?.kind!=='flow'||!paper)return
   const rect=paper.getBoundingClientRect(),zoom=view.view.fitScale(surface.id)*view.view.state.zoom,blocks:FlowParagraphBlockRect[]=[]
    const visit=(ids:readonly string[],depth:number)=>{for(const id of ids){const instance=project.instances[id],node=targets.get(id);if(!instance||!node||instance.flowPlacement)continue;const box=node.getBoundingClientRect();if(box.width&&box.height)blocks.push({blockId:id,depth,x:(box.x-rect.x)/zoom,y:(box.y-rect.y)/zoom,width:box.width/zoom,height:box.height/zoom});if(!instance.container)visit(instance.childIds??[],depth+1)}};visit(surface.childIds,0)
-  for(const id of surface.childIds){const instance=project.instances[id],anchor=instance?.flowPlacement?.paragraphAnchor,node=targets.get(id);if(!anchor||!node||!instance.frame)continue;const ancestors:string[]=[];let owner=owningContainer(project,anchor.blockId);while(owner?.kind==='instance'){ancestors.push(owner.instanceId);owner=owningContainer(project,owner.instanceId)}const frame=instance.frame,placed=flowParagraphAnchoredFrame(anchor,{x:frame.transform[4],y:frame.transform[5],width:frame.width,height:frame.height},paper.clientWidth,blocks,ancestors);if(placed)node.style.transform=`matrix(${frame.transform.slice(0,4).join(',')},${placed.x},${placed.y})`}
+  for(const id of surface.childIds){const instance=project.instances[id],anchor=instance?.flowPlacement?.paragraphAnchor,node=targets.get(id);if(!anchor||!node||!instance.frame)continue;const ancestors:string[]=[];let owner=playbackIndex.parents[anchor.blockId];while(typeof owner==='string'){ancestors.push(owner);owner=playbackIndex.parents[owner]}const frame=instance.frame,placed=flowParagraphAnchoredFrame(anchor,{x:frame.transform[4],y:frame.transform[5],width:frame.width,height:frame.height},paper.clientWidth,blocks,ancestors);if(placed)node.style.transform=`matrix(${frame.transform.slice(0,4).join(',')},${placed.x},${placed.y})`}
  }
+  const activeContainers=()=>activeRootId?playbackIndex.containers[activeRootId]??[]:[]
+  const activeMembers=()=>activeRootId?playbackIndex.members[activeRootId]??[]:[]
+  const flowNodes=new Map<string,HTMLElement[]>()
+  for(const [id,node]of targets){
+   const owner=playbackIndex.roots[id]
+   if(!owner||node.dataset.compiledPlacement!=='flow')continue
+   const nodes=flowNodes.get(owner)??[]
+   nodes.push(node);flowNodes.set(owner,nodes)
+  }
   const relayout=()=>{if(stopped)return
-   for(const [id,view]of views)if(rootOwner(id)===activeRootId){
+   for(const id of activeContainers()){const view=views.get(id);if(!view)continue
     const scroll=view.toc&&view.content.querySelector<HTMLElement>('[data-flow-paper-scroll]')
     if(scroll)scroll.style.marginLeft=`${flowRuntimeTocShellLayout(view.toc!.open).articleInsetPx}px`
     view.view.resize()
    }
-   for(const [id,node]of targets)if(node.dataset.compiledPlacement==='flow'&&node.style.display!=='none'&&rootOwner(id)===activeRootId&&project.instances[id])placeNode(id,node,project.instances[id])
-   for(const [id,view]of views){if(rootOwner(id)!==activeRootId)continue;
+   for(const node of flowNodes.get(activeRootId??'')??[]){const id=node.dataset.compiledNode!;if(node.style.display!=='none'&&project.instances[id])placeNode(id,node,project.instances[id])}
+   for(const id of activeContainers()){const view=views.get(id);if(!view)continue
     const instance=project.instances[id],flow=targets.get(id)?.dataset.compiledPlacement==='flow',natural=instance&&resolveComponentContainerSizing(instance,flow?'flow':'free')?.naturalHeight
     Object.assign(view.root.style,{position:natural?'relative':'absolute',inset:natural?'auto':'0px'})
     const paper=view.content.querySelector<HTMLElement>('[data-compiled-flow-paper]'),scroll=paper?.parentElement
     if(paper&&scroll){Object.assign(scroll.style,{position:natural?'relative':'absolute',inset:natural?'auto':'0px',overflow:natural?'visible':'auto'});paper.style.minHeight=natural?'0px':'100%';if(natural){const css=browser.getComputedStyle(scroll),height=Math.ceil(paper.scrollHeight+(parseFloat(css.paddingTop)||0)+(parseFloat(css.paddingBottom)||0));view.root.style.height=`${height}px`}else view.root.style.height='100%'}
-    view.view.resize();if(view.camera){const size=viewport(id);const worldNode=view.content.querySelector<HTMLElement>('[data-component-spatial-world]');if(worldNode)worldNode.style.transform=`matrix(${componentSpatialCameraMatrix(view.camera.read(),{x:0,y:0,...size}).join(',')})`;const graph=view.content.querySelector<SVGSVGElement>('[data-compiled-spatial-graph]');if(graph)paintComponentSpatialGraph(dom,project,id,graph,view.camera.read(),size)}paintFlowAnchors(view,id)}paintGlobals()}
+    if(paper)view.view.resize();if(view.camera){const size=viewport(id);const worldNode=view.content.querySelector<HTMLElement>('[data-component-spatial-world]');if(worldNode)worldNode.style.transform=`matrix(${componentSpatialCameraMatrix(view.camera.read(),{x:0,y:0,...size}).join(',')})`;const graph=view.content.querySelector<SVGSVGElement>('[data-compiled-spatial-graph]');if(graph)paintComponentSpatialGraph(dom,project,id,graph,view.camera.read(),size)}paintFlowAnchors(view,id)}paintGlobals()}
   for(const surface of componentContainers(original)){const section=shell.querySelector<HTMLElement>(`[data-compiled-surface="${CSS.escape(surface.id)}"]`);if(!section)continue;const content=section.querySelector<HTMLElement>(':scope > [data-compiled-surface-content]')!,view=new PlaybackViewSession({chrome:!hostNavigationExplicitlyHidden(artifact.course.playback)}),viewportElement=(section.dataset.pageBackdrop='transparent',view.mount(section)),host=dom.createElement('div');viewportElement.append(host);host.append(content);section.dataset.pageBackdrop='transparent';if(surface.designSize){host.dataset.canvasWidth=String(surface.designSize.width);host.dataset.canvasHeight=String(surface.designSize.height)}view.register({id:surface.id,kind:surface.kind,root:host,content,onObservationChange:paintGlobals});view.activate(surface.id)
   const releases:Array<()=>void>=[],entry:SurfaceView={root:section,host,content,view,off:()=>releases.forEach(off=>off())};views.set(surface.id,entry)
   const flowScroll=content.querySelector<HTMLElement>('[data-flow-paper-scroll]'),flowBody=content.querySelector<HTMLElement>('[data-compiled-flow-body]')
@@ -251,9 +308,9 @@ export async function mountCompiledCourse(artifact:CompiledCoursePlayback,root:H
   releases.push(reading.dispose)
   if(flowScroll&&flowBody)releases.push(observeFlowReading(flowScroll,flowBody,navigation.changed))
   if(flowBody){const bilateral=observeFlowBilateralLayout(flowBody,{
-    textRoots:()=>[...targets].flatMap(([id,node])=>{const instance=project.instances[id];return instance&&flowBody.contains(node)
+    textRoots:()=>((playbackIndex.members[playbackIndex.roots[surface.id]??'']??[]).flatMap(id=>{const instance=project.instances[id],node=targets.get(id);return instance&&node&&flowBody.contains(node)
       &&componentDefinitionBuiltinKey(project.definitions[instance.definitionId])==='guoling.text'&&!instance.implementationOverride
-      ?[node.querySelector<HTMLElement>('[data-compiled-runtime-root]')??node]:[]}),
+      ?[node.querySelector<HTMLElement>('[data-compiled-runtime-root]')??node]:[]})),
     apply:gaps=>applyFlowBilateralDomGaps(flowBody,gaps),error:message=>report(message,{severity:'error',code:'flow-bilateral-layout'}),
   });releases.push(()=>bilateral.destroy())}
   if(surface.kind==='spatial'){const camera=createComponentSpatialCameraPort(surface.spatial?.home??{x:0,y:0,zoom:1}),session={frameId:null as string|null,stepIndex:null as number|null};entry.camera=camera;releases.push(camera.subscribe(relayout),bindSpatialInput(content,camera),navigation.registerCamera(surface.id,camera,{frameId:()=>session.frameId,selectFrame:value=>{session.frameId=value},stepIndex:()=>session.stepIndex,selectStep:index=>{session.stepIndex=index},viewport:()=>viewport(surface.id)}))}
@@ -262,31 +319,182 @@ export async function mountCompiledCourse(artifact:CompiledCoursePlayback,root:H
  for(const [id,element]of roots)world.bind(id,element)
  for(const [id,element]of targets)world.bindTarget(id,element)
  world.bindTarget(artifact.id,shell);for(const [id,view]of views)world.bindTarget(id,view.root)
- let previousInline=new Set<string>()
- const staticSignatures=new Map<string,string>(),sectionStates=new Map<string,boolean>()
-  async function update(){
-  if(stopped)return
-  const changedTextRanges:string[]=[]
-   project=resolveModelPlayerPresentation(original,navigation)
-   for(const [id,view]of views){const visible=rootOwner(id)===activeRootId;if(!visible&&!view.root.hidden)view.cancelReading?.();view.root.hidden=!visible;view.root.style.display=visible?'':'none'}
-   for(const [id,element]of programRoots)element.hidden=id!==activeRootId
-   const surface=componentSurface(project,surfaceId??'')
-  applyComponentBackgroundPaint(shell,resolveComponentBackground(project),id=>assetUrls[id])
-  const currentInline=new Set(Object.values(project.instances).flatMap(owner=>allDocumentTextSlots(owner.data).flatMap(slot=>inlineComponentIds(slot.content)).concat(documentInlineChildIds(original,owner.id).filter(id=>!project.instances[id]?.frame&&!project.instances[id]?.flowPlacement)).filter(id=>owner.childIds?.includes(id))))
-   for(const [id,node]of targets){if(currentInline.has(id)){node.style.display='none';continue}node.style.display='';if(previousInline.has(id)){world.bind(id,roots.get(id)!);world.bindTarget(id,node)}const instance=project.instances[id];if(!instance)continue;const ownerRoot=rootOwner(id);if(ownerRoot&&ownerRoot!==activeRootId)continue
-   const content=roots.get(id)!,stage=node.querySelector<HTMLElement>(':scope > [data-compiled-stage]')!,presentation=placeNode(id,node,instance)
-   if(presentation.section&&sectionStates.get(id)!==presentation.section.collapsedByDefault){sectionStates.set(id,presentation.section.collapsedByDefault);(stage as HTMLDetailsElement).open=presentation.section.open}
-   const variants=artifact.staticViews[id],signature=variants&&compiledViewSignature(instance);if(variants&&signature&&staticSignatures.get(id)!==signature){const markup=variants.find(value=>value.signature===signature)?.html;if(markup!==undefined){for(const child of [...content.childNodes])if(!(child instanceof browser.HTMLElement&&child.dataset.componentInstanceId))child.remove();const template=dom.createElement('template');template.innerHTML=replaceAssets(markup);content.prepend(template.content);staticSignatures.set(id,signature);changedTextRanges.push(id)}}
+ let presentedRoot:string|null|undefined,selectedStates=new Map<string,string|null>()
+ let lastResources:DocumentResources|undefined
+ const inlineChildren=new Set<string>()
+ const painted=new Map<string,ComponentInstance>(),paintedContainers=new Map<string,ComponentInstance>()
+ const staticVariants=new Map<string,number>(),sectionStates=new Map<string,boolean>()
+ for(const [id,content]of roots)if(content.dataset.compiledStaticVariant!==undefined)
+  staticVariants.set(id,Number(content.dataset.compiledStaticVariant))
+
+ function projectSelection(refresh:boolean):Set<string>{
+  const selections=new Map(playbackIndex.presentationContainers.map(id=>[id,navigation.currentStateId(id)]))
+  if(!refresh&&[...selections].every(([id,state])=>state===(selectedStates.get(id)??null)))return new Set()
+  let next=original
+  const candidates=new Set<string>()
+  for(const [id,state]of selections){
+   const old=selectedStates.get(id)
+   if(old)for(const target of playbackIndex.stateTargets[id]?.[old]??[])candidates.add(target)
+   if(state){
+    next=resolveComponentPresentation(next,id,state)
+    for(const target of playbackIndex.stateTargets[id]?.[state]??[])candidates.add(target)
+   }
   }
-   for(const container of componentContainers(project))if(rootOwner(container.id)===activeRootId){const view=views.get(container.id);if(view)applyComponentBackgroundPaint(view.root,resolveComponentSurfaceBackground(project,container),id=>assetUrls[id]);if(container.kind==='flow'){const paper=view?.content.querySelector<HTMLElement>('[data-compiled-flow-paper]');if(paper){paper.style.width='100%';paper.style.padding=flowPaperPadding(container.flow?.layout);paper.style.containerType='inline-size';const scroll=paper.parentElement;if(scroll)scroll.style.padding=flowScrollPadding(container.flow?.layout);paper.style.maxWidth=flowPaperMaxWidth(container.flow?.layout??{readingWidth:860,wideContentWidth:1100});}}}
-  // State.order changes display order, while ordinary updates leave it intact.
-  // Only move changed layers, parking native roots through the shared World.
+  selectedStates=selections
+  const changed=new Set<string>()
+  for(const id of candidates){
+   if(!samePresentationInstance(project.instances[id],next.instances[id]))changed.add(id)
+   else if(next!==original&&next.instances[id])next.instances[id]=project.instances[id]
+  }
+  if(changed.size||refresh)project=next
+  return changed
+ }
+
+ function updateInline(changed:ReadonlySet<string>,rebuild:boolean):Set<string>{
+  const owners=new Set(rebuild?Object.keys(playbackIndex.inline):[])
+  for(const id of changed){
+   if(Object.hasOwn(playbackIndex.inline,id))owners.add(id)
+   const parent=playbackIndex.parents[id]
+   if(parent&&Object.hasOwn(playbackIndex.inline,parent))owners.add(parent)
+  }
+  const changedChildren=new Set<string>()
+  const unchecked=rebuild?new Set(inlineChildren):undefined
+  const place=(id:string,inline:boolean)=>{
+   unchecked?.delete(id)
+   if(inline===inlineChildren.has(id))return
+   const node=targets.get(id)
+   painted.delete(id)
+   if(inline){inlineChildren.add(id);if(node)node.style.display='none'}
+   else{
+    inlineChildren.delete(id)
+    if(node){node.style.display='';world.bind(id,roots.get(id)!);world.bindTarget(id,node)}
+   }
+   changedChildren.add(id)
+  }
+  for(const owner of owners){
+   const entry=playbackIndex.inline[owner]
+   let current=entry.base
+   for(const [container,state]of selectedStates){
+    const ids=state&&entry.states[container]?.[state]
+    if(ids)current=ids
+   }
+   for(const id of entry.authored){
+    const instance=project.instances[id]
+    place(id,current.includes(id)||!instance?.frame&&!instance?.flowPlacement)
+   }
+  }
+  for(const id of unchecked??[])place(id,false)
+  return changedChildren
+ }
+
+ function showRoot(id:string,visible:boolean){
+  for(const container of playbackIndex.containers[id]??[]){
+   const view=views.get(container)
+   if(!view)continue
+   if(!visible&&!view.root.hidden)view.cancelReading?.()
+   view.root.hidden=!visible;view.root.style.display=visible?'':'none'
+  }
+  const program=programRoots.get(id)
+  if(program)program.hidden=!visible
+ }
+
+ function paintNodes(ids:ReadonlySet<string>):string[]{
+  const changedTextRanges:string[]=[]
+  for(const id of ids){
+   const node=targets.get(id),instance=project.instances[id],content=roots.get(id)
+   if(!node||!content||!instance||inlineChildren.has(id)||painted.get(id)===instance)continue
+   painted.set(id,instance)
+   const presentation=placeNode(id,node,instance)
+   const stage=node.querySelector<HTMLElement>(':scope > [data-compiled-stage]')!
+   if(presentation.section&&sectionStates.get(id)!==presentation.section.collapsedByDefault){
+    sectionStates.set(id,presentation.section.collapsedByDefault);(stage as HTMLDetailsElement).open=presentation.section.open
+   }
+   const variants=artifact.staticViews[id]
+   if(!variants)continue
+   const signature=compiledViewSignature(instance),variant=variants.findIndex(view=>view.signature===signature)
+   if(variant<0||staticVariants.get(id)===variant)continue
+   for(const child of [...content.childNodes])if(!(child instanceof browser.HTMLElement&&child.dataset.componentInstanceId))child.remove()
+   const template=dom.createElement('template')
+   template.innerHTML=replaceAssets(variants[variant].html)
+   content.prepend(template.content);staticVariants.set(id,variant);changedTextRanges.push(id)
+  }
+  return changedTextRanges
+ }
+
+ function paintContainers(){
   const orderedLayers=new Map<HTMLElement,HTMLElement[]>()
-   for(const container of componentContainers(project))if(rootOwner(container.id)===activeRootId)for(const id of container.childIds){const node=targets.get(id),parent=node?.parentElement;if(node&&parent){const list=orderedLayers.get(parent)??[];list.push(node);orderedLayers.set(parent,list)}}
-  const changedLayers=[...orderedLayers].filter(([parent,list])=>{const members=new Set(list),current=[...parent.children].filter(node=>members.has(node as HTMLElement));return current.some((node,index)=>node!==list[index])})
-  if(changedLayers.length){world.beforeProjectionMutation();try{for(const [parent,list]of changedLayers)for(const node of list)parent.append(node)}finally{world.afterProjectionMutation()}}
-  previousInline=currentInline
-  relayout();await world.sync(project,{assets:preparedAssets,components:{}});for(const id of changedTextRanges)world.notifyTextRanges(id);relayout();navigation.changed()
+  for(const id of activeContainers()){
+   const instance=project.instances[id],view=views.get(id),container=componentSurface(project,id)
+   if(!container||!view||paintedContainers.get(id)===instance)continue
+   const previous=paintedContainers.get(id)
+   paintedContainers.set(id,instance)
+   applyComponentBackgroundPaint(view.root,resolveComponentSurfaceBackground(project,container),id=>assetUrls[id])
+   if(container.kind==='flow'){
+    const paper=view.content.querySelector<HTMLElement>('[data-compiled-flow-paper]')
+    if(paper){
+     paper.style.width='100%';paper.style.padding=flowPaperPadding(container.flow?.layout);paper.style.containerType='inline-size'
+     if(paper.parentElement)paper.parentElement.style.padding=flowScrollPadding(container.flow?.layout)
+     paper.style.maxWidth=flowPaperMaxWidth(container.flow?.layout??{readingWidth:860,wideContentWidth:1100})
+    }
+   }
+   if(previous?.childIds===instance.childIds)continue
+   for(const childId of container.childIds){
+    const node=targets.get(childId),parent=node?.parentElement
+    if(!node||!parent)continue
+    const list=orderedLayers.get(parent)??[]
+    list.push(node);orderedLayers.set(parent,list)
+   }
+  }
+  const changedLayers=[...orderedLayers].filter(([parent,list])=>{
+   const members=new Set(list),current=[...parent.children].filter(node=>members.has(node as HTMLElement))
+   return current.some((node,index)=>node!==list[index])
+  })
+  if(changedLayers.length){
+   world.beforeProjectionMutation()
+   try{for(const [parent,list]of changedLayers)for(const node of list)parent.append(node)}
+   finally{world.afterProjectionMutation()}
+  }
+ }
+
+ async function update(refresh=false){
+  if(stopped)return
+  const initial=presentedRoot===undefined,oldRoot=presentedRoot,rootChanged=oldRoot!==activeRootId
+  // Explicit host refresh can expose in-place source binding edits. Navigation only changes the compiled presentation.
+  if(refresh){playbackIndex=createCompiledPlaybackIndex(original);painted.clear();paintedContainers.clear()}
+  const changed=projectSelection(refresh)
+  if(initial){
+   for(const id of original.rootIds)showRoot(id,id===activeRootId)
+   applyComponentBackgroundPaint(shell,resolveComponentBackground(project),id=>assetUrls[id])
+  }else if(rootChanged){
+   if(oldRoot)showRoot(oldRoot,false)
+   if(activeRootId)showRoot(activeRootId,true)
+  }
+  presentedRoot=activeRootId
+  const inlineChanged=updateInline(changed,initial||refresh)
+  const dirty=new Set([...changed,...inlineChanged])
+  // The ancestor's frame, placement or visibility can affect mounted children
+  // even when their own authored fields are identical.
+  for(const id of dirty)for(const child of project.instances[id]?.childIds??[])dirty.add(child)
+  const visible=new Set([...dirty].filter(id=>playbackIndex.roots[id]===null||playbackIndex.roots[id]===activeRootId))
+  if(initial||refresh)for(const id of playbackIndex.globals)visible.add(id)
+  if(rootChanged||refresh)for(const id of activeMembers())visible.add(id)
+  const changedTextRanges=paintNodes(visible)
+  const geometryChanged=initial||refresh||rootChanged||visible.size>0
+  if(geometryChanged){paintContainers();relayout()}
+  if(rootChanged){
+   for(const id of activeMembers())dirty.add(id)
+   if(oldRoot)for(const id of playbackIndex.members[oldRoot]??[])dirty.add(id)
+  }
+  const resourcesChanged=lastResources!==playbackResources
+  lastResources=playbackResources
+  await world.sync(project,playbackResources,initial||refresh?undefined:{
+   instanceIds:dirty,resourcesChanged,targetSnapshotChanged:changed.size>0,
+  })
+  if(stopped)return
+  for(const id of changedTextRanges)world.notifyTextRanges(id)
+  // Natural heights can change when a newly visible Flow mounts its live media or content.
+  if(geometryChanged&&activeContainers().some(id=>project.instances[id]?.container?.kind==='flow'))relayout()
+  navigation.changed()
  }
  ready=update();await ready
  await navigation.initializeSpatialPlayback(controller.signal)
@@ -295,7 +503,7 @@ export async function mountCompiledCourse(artifact:CompiledCoursePlayback,root:H
   observer=typeof browser.ResizeObserver==='function'?new browser.ResizeObserver(relayout):undefined;observer?.observe(root);for(const view of views.values()){observer?.observe(view.root);const body=view.content.querySelector('[data-compiled-flow-body]');if(body)observer?.observe(body)}root.addEventListener('load',relayout,true);root.addEventListener('toggle',relayout,true);removeLayoutListeners=()=>{root.removeEventListener('load',relayout,true);root.removeEventListener('toggle',relayout,true)};void dom.fonts?.ready.then(relayout)
  offPlacement=teacher.subscribePlacement?.(paintGlobals);offNavigation=teacher.subscribe(paintGlobals)
  for(const diagnostic of artifact.diagnostics)report(`${diagnostic.instanceId??''} ${diagnostic.message}`,{severity:diagnostic.blocking===false?'warning':'error',code:diagnostic.code,instanceId:diagnostic.instanceId})
- return {runtime:world,navigation,ready,next:()=>navigation.execute({type:'step.next'}),previous:()=>navigation.execute({type:'step.previous'}),go:(id:string,targetStateId?:string)=>navigation.execute({type:'scene.go',sceneId:id,targetStateId}),camera:(id:string)=>views.get(id)?.camera,observation:(id:string)=>views.get(id)?.view,update,
+ return {runtime:world,navigation,ready,next:()=>navigation.execute({type:'step.next'}),previous:()=>navigation.execute({type:'step.previous'}),go:(id:string,targetStateId?:string)=>navigation.execute({type:'scene.go',sceneId:id,targetStateId}),camera:(id:string)=>views.get(id)?.camera,observation:(id:string)=>views.get(id)?.view,update:()=>update(true),
   dispose,
  }
  }catch(error){try{await dispose()}catch{/* Preserve the initialization failure over any later cleanup error. */}throw error}

@@ -86,6 +86,7 @@ export async function parsePptxImportPackage(pkg: PptxPackage, canvas: SlideCanv
     return image
   }
   const shared = new Map<string, LayerItem[]>()
+  let formatNumber: typeof import('@web-ppt/core').formatDrawingAutoNumber | undefined
   const sounds: Record<string, SoundDefinition> = {}
   let objectCount = 0
   const report = (error: unknown, page: number, action: string) => {
@@ -293,12 +294,27 @@ export async function parsePptxImportPackage(pkg: PptxPackage, canvas: SlideCanv
             }))
             if (alignments.size > 1 || !['l', 'ctr', 'r'].includes([...alignments][0] ?? 'l')) pptxReject('段落对齐', '仅支持文本框内统一的左/中/右对齐')
             let baseStyle: TextRunStyle | undefined
+            const counters: { scheme: string; start: number; value: number }[] = []
             for (const [pIndex, paragraph] of paragraphs.entries()) {
               if (pIndex) appendText('\n')
               const pPr = child(paragraph, 'pPr')
               const bullet = pPr && child(pPr, 'buChar'), numbering = pPr && child(pPr, 'buAutoNum')
               if (bullet) appendText(`${bullet.getAttribute('char') ?? '•'} `)
-              if (numbering) appendText(`${numeric(numbering, 'startAt', 1) + pIndex}. `)
+              // A parent item ends its sublists. Plain text and character bullets also end their own level.
+              const depth = Number(pPr?.getAttribute('lvl') ?? 0)
+              const level = Number.isInteger(depth) && depth >= 0 && depth <= 8 ? depth : 0
+              counters.length = numbering ? level + 1 : level
+              if (numbering) {
+                const scheme = numbering.getAttribute('type') || 'arabicPeriod'
+                const previous = counters[level]?.scheme === scheme ? counters[level] : undefined
+                // A list style or generator can repeat the same startAt on every paragraph.
+                const specified = Number(numbering.getAttribute('startAt'))
+                const start = Number.isInteger(specified) && specified >= 1 && specified <= 32767 ? specified : previous?.start ?? 1
+                const value = previous?.start === start ? previous.value + 1 : start
+                counters[level] = { scheme, start, value }
+                formatNumber ??= (await import('@web-ppt/core')).formatDrawingAutoNumber
+                appendText(`${formatNumber(scheme, value)} `)
+              }
               for (const run of xmlChildren(paragraph)) {
                 if (run.localName === 'br') { appendText('\n'); continue }
                 if (['pPr', 'endParaRPr'].includes(run.localName)) continue

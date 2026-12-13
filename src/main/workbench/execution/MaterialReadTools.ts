@@ -13,7 +13,7 @@ import type { LessonMaterialTarget } from '../../../shared/materialExtraction'
 import { MATERIAL_EXTRACTION_LIMITS } from '../../../shared/materialExtraction'
 import { prepareImageResource } from '../admittedImageResource'
 
-import { materialListSchema, materialReadSchema, materialFindSchema, materialExtractSchema, type MaterialToolName } from '../../../core/tools/MaterialTools'
+import { materialListSchema, materialReadSchema, materialFindSchema, materialExtractSchema, materialSchemas, type MaterialToolName } from '../../../core/tools/MaterialTools'
 export { materialListSchema, materialReadSchema, materialFindSchema, materialExtractSchema, materialSchemas, materialTools } from '../../../core/tools/MaterialTools'
 export type { MaterialToolName } from '../../../core/tools/MaterialTools'
 
@@ -109,6 +109,30 @@ const location = (snapshot: AttachmentSnapshot, representation: AttachmentRepres
     ...(locator.page && snapshot.coverage?.format !== 'pptx' ? { page: locator.page } : {}),
     ...(locator.paragraph ? { paragraph: locator.paragraph } : {}) }
 }
+/** Resolve a workspace path once. Paging and later image references use this
+ * exact snapshot even if the user edits the original in the meantime. */
+export async function readRunMaterial(service: AttachmentService, ids: Set<string>, runId: string,
+  name: MaterialToolName, raw: unknown, readFile: (path: string) => Promise<{ name: string; path: string; bytes: Uint8Array }>,
+  signal?: AbortSignal) {
+  signal?.throwIfAborted()
+  let input = raw
+  if (name === 'material.list' || name === 'material.read') {
+    const { path: source, ...rest } = materialSchemas[name].parse(raw)
+    if (source) {
+      const file = await readFile(source)
+      signal?.throwIfAborted()
+      const snapshot = await service.receiveBytes({ name: file.name, bytes: file.bytes,
+        source: { kind: 'workspace', authorizationId: runId, pathHint: file.path } }, { signal })
+      ids.add(snapshot.id)
+      input = { ...rest, attachmentId: snapshot.id }
+    }
+  }
+  const result = await dispatchMaterialTool(service, ids, name, input, signal)
+  const admittedSourceIds = 'admittedSourceIds' in result ? result.admittedSourceIds : undefined
+  for (const id of admittedSourceIds ?? []) ids.add(id)
+  return { kind: 'read' as const, data: { ...result.data, ...(admittedSourceIds ? { admittedSourceIds } : {}) } }
+}
+
 /** Both clients dispatch against this owner with source IDs resolved by their frozen
  * task grant. Reading a source never changes a document target or its write grant.
  */
@@ -317,11 +341,12 @@ async function preparedSnapshot(service: AttachmentService, ids: ReadonlySet<str
   signal?.throwIfAborted()
   return { source, snapshot }
 }
-function unreadPages(snapshot: AttachmentSnapshot) {
+function unreadPages(snapshot: AttachmentSnapshot, startedAt?: number) {
   const covered = snapshot.coverage?.selectedPages, total = snapshot.coverage?.totalPages
   if (!covered || !total) return []
   const ranges: { from: number; to: number }[] = []
-  if (covered.from > 1) ranges.push({ from: 1, to: covered.from - 1 })
+  const first = Math.min(startedAt ?? covered.from, covered.from)
+  if (first > 1) ranges.push({ from: 1, to: first - 1 })
   if (covered.to < total) ranges.push({ from: covered.to + 1, to: total })
   return ranges
 }
@@ -398,7 +423,8 @@ async function readPreparedMaterial(service: AttachmentService, ids: ReadonlySet
     ...(nextPage ? { nextPage } : { index, offset }) }) : undefined
   signal?.throwIfAborted()
   return { data: { attachmentId: source.id, name: source.name, originalDigest: source.digest, source: source.source,
-    sections, coverage: snapshot.coverage, gaps: preparedGaps(snapshot), unreadPages: unreadPages(snapshot),
+    sections, coverage: snapshot.coverage, gaps: preparedGaps(snapshot),
+    unreadPages: unreadPages(snapshot, cursor ? input.pages?.from ?? source.coverage?.selectedPages?.from ?? 1 : undefined),
     truncated, ...(nextCursor ? { nextCursor } : {}), wholeSourceRead: false,
     observation: imagePrepared ? 'text-ranges-and-images-prepared-for-next-request' : 'returned-material-ranges' },
     admittedSourceIds: [snapshot.id] }

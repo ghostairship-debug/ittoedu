@@ -16,6 +16,7 @@ import type { DesignProductionStep } from '../authoring/productivity'
 import type { PptxImportDraft, PptxGroupDraft, PptxRunLink } from '../../shared/workbench/pptxImport'
 import { composeMatrices, rotationMatrix, scaleMatrix, translationMatrix } from '../../core/components/geometry'
 import { pptxPageKey } from './pptxLinks'
+import { withPptxCellRuns } from './pptxTableImport'
 import { createImageNode, createShapeNode } from '../../core/tools/nativeNodeFactories'
 import { sceneNodeToCourseLayerItem } from '../../shared/courseProjectModel'
 
@@ -80,7 +81,7 @@ function importedData(item: ParsedItem, links: PptxRunLink[] = []): { definition
       return { definition: IMAGE_DEFINITION, data: json(imageDataSchema.parse({ ...data, originalAssetId: data.assetId, alt: item.label })) }
     }
     case 'shape': return { definition: SHAPE_DEFINITION, data: json(shapeDataSchema.parse(content.data)) }
-    case 'table': return { definition: TABLE_DEFINITION, data: json(parseTableData(content.data)) }
+    case 'table': return { definition: TABLE_DEFINITION, data: json(parseTableData(withPptxCellRuns(content.data))) }
     case 'chart': return { definition: CHART_DEFINITION, data: json(chartDataSchema.parse(content.data)) }
     case 'video': return { definition: VIDEO_DEFINITION, data: json(videoDataSchema.parse({ ...content.data, title: item.label })) }
     default: throw new Error('此专业对象尚未提供导入适配')

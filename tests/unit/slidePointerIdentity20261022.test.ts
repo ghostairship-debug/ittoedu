@@ -13,12 +13,33 @@ function fixture() {
   const surface = testContainerInstance(project, 0); surface.childIds = ['first', 'other']
   let ids: readonly string[] = []
   const select = vi.fn((next: readonly string[]) => { ids = next }), report = vi.fn()
+  const commit = vi.fn(async () => {})
   const controller = createSlideWorkspaceAuthoringController({
     read: () => ({ project, documentId: 'document', surfaceId: surface.id, selectedInstanceIds: ids, activeStateId: null }),
-    select, report, capture: () => ({ documentId: 'document', surfaceId: surface.id, activeStateId: null } as never), async commit() {},
+    select, report, capture: () => ({ documentId: 'document', surfaceId: surface.id, activeStateId: null } as never), commit,
   })
-  return { project, controller, select, report }
+  return { project, controller, select, report, commit }
 }
+
+it('moves a multi-selection from a member body, but narrows it on a click only', async () => {
+  const f = fixture(), down = { x: 40, y: 30 }, moved = { x: 80, y: 45, altKey: true }
+  f.select(['first', 'other'])
+  f.controller.pointerDown(down, matrix)
+  expect(Object.keys(f.controller.pointerMove(moved, matrix).preview)).toEqual(['first', 'other'])
+  await f.controller.pointerUp(moved, matrix)
+  expect(f.commit).toHaveBeenCalledTimes(1)
+  expect(f.commit).toHaveBeenCalledWith([
+    expect.objectContaining({ instanceId: 'first', frame: expect.objectContaining({ transform: [1, 0, 0, 1, 50, 25] }) }),
+    expect.objectContaining({ instanceId: 'other', frame: expect.objectContaining({ transform: [1, 0, 0, 1, 340, 25] }) }),
+  ], expect.anything(), expect.any(String))
+  f.controller.pointerDown(down, matrix)
+  f.controller.cancelGesture()
+  expect(f.select).toHaveBeenCalledTimes(1)
+  f.controller.pointerDown(down, matrix)
+  await f.controller.pointerUp({ ...down, x: 41 }, matrix)
+  expect(f.select).toHaveBeenLastCalledWith(['first'])
+  expect(f.commit).toHaveBeenCalledTimes(1)
+})
 
 it('resolves the original object ID after ACK even when another object takes its old screen position', () => {
   const f = fixture(), down = { x: 40, y: 30 }, hit = f.controller.captureHit(down, matrix)

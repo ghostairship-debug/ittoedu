@@ -1,0 +1,233 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>玻璃里的闪电 · 片头</title>
+<style>
+  :root { color-scheme:light; font-family:"Noto Sans SC","Microsoft YaHei","PingFang SC",sans-serif; }
+  * { box-sizing:border-box; }
+  html,body { width:100%; height:100%; margin:0; overflow:hidden; background:#f4f1e9; }
+  .frame { position:absolute; left:50%; top:50%; width:1600px; height:900px; overflow:hidden; transform:translate(-50%,-50%) scale(var(--fit,1)); }
+  canvas { position:absolute; inset:0; width:100%; height:100%; }
+  header { position:absolute; left:123px; top:174px; color:#22212a; }
+  h1 { font:550 74px/1.08 "Noto Serif SC","Songti SC",SimSun,serif; margin:0; letter-spacing:-.065em; }
+  h1 span { display:block; color:#2d39a8; font-size:152px; line-height:1.16; letter-spacing:-.085em; }
+  p { color:#534e4c; font-size:25px; line-height:1.6; margin:20px 0 0 4px; }
+  #enter { position:absolute; left:108px; top:635px; display:flex; align-items:center; gap:14px; padding:0 16px; height:62px; border:0; background:transparent; color:#28348f; cursor:grab; font-family:inherit; font-size:23px; font-weight:600; line-height:1.1; touch-action:none; }
+  #enter::before { content:""; width:22px; height:22px; border-radius:100%; background:#3642c0; box-shadow:0 0 0 4px #f4f1e9,0 0 0 5px #3642c055; transition:transform .14s ease,box-shadow .14s ease; }
+  #enter span { padding:5px 0 6px; border-bottom:1px solid #3642c06b; background:#f0ede3; }
+  #enter:hover::before,#enter:focus-visible::before { transform:scale(1.13); box-shadow:0 0 0 5px #f4f1e9,0 0 0 6px #3642c0; }
+  #enter:active { cursor:grabbing; }
+  #enter:active::before { transform:translateX(var(--pull,0px)) scale(.89); }
+  #enter:focus-visible { outline:2px solid #3642c0; outline-offset:1px; }
+  @media (prefers-reduced-motion:reduce) { #enter::before { transition:none; } }
+</style>
+</head>
+<body>
+<main class="frame">
+  <canvas width="1600" height="900" aria-hidden="true"></canvas>
+  <header>
+    <h1>玻璃里的<span>闪电</span></h1>
+    <p>拉住一束光。<br>看看它会在底片上留下什么。</p>
+  </header>
+  <button id="enter" type="button"><span>拉光 · 开始</span></button>
+</main>
+<script>
+(() => {
+  const width = 1600, height = 900;
+  const frame = document.querySelector('.frame');
+  const button = document.getElementById('enter');
+  const canvas = document.querySelector('canvas');
+  const ctx = canvas.getContext('2d', { alpha: false });
+  const plateTexture = document.createElement('canvas');
+  const texture = plateTexture.getContext('2d');
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)');
+  const bounds = [[-315,-233],[283,-233],[321,-196],[321,239],[-315,239]];
+  const filmOutline = [[-201,-139],[167,-139],[205,-101],[205,140],[-201,140]];
+  let dpi = 1;
+  let elapsed = 0;
+  let prior = 0;
+  let handle = 0;
+  let shown = true;
+
+  const clamp = value => Math.max(0, Math.min(1, value));
+  function ramp(time, start, stop) {
+    const value = clamp((time - start)/(stop - start));
+    return value * value * (3 - 2 * value);
+  }
+  function polygon(c, points) {
+    c.beginPath();
+    c.moveTo(...points[0]);
+    for (const point of points.slice(1)) c.lineTo(...point);
+    c.closePath();
+  }
+  function linear(c, x0, y0, x1, y1, stops) {
+    const fill = c.createLinearGradient(x0,y0,x1,y1);
+    for (const [at,color] of stops) fill.addColorStop(at,color);
+    return fill;
+  }
+  function shade(c,x,y,r,stops) {
+    const fill = c.createRadialGradient(x,y,0,x,y,r);
+    for (const [at,color] of stops) fill.addColorStop(at,color);
+    c.fillStyle = fill;
+    c.fillRect(x-r,y-r,r*2,r*2);
+  }
+  function line(c,x0,y0,x1,y1,color,size) {
+    c.beginPath(); c.moveTo(x0,y0); c.lineTo(x1,y1);
+    c.strokeStyle = color; c.lineWidth = size; c.stroke();
+  }
+
+  plateTexture.width = width; plateTexture.height = height;
+  texture.fillStyle = linear(texture,0,0,1490,930,[
+    [0,'#faf8f1'],[.42,'#f4f1e9'],[.81,'#eae5d8'],[1,'#f1ede5']
+  ]);
+  texture.fillRect(0,0,width,height);
+  shade(texture,670,70,1000,[[0,'#fffdf9b8'],[1,'#fffdf900']]);
+  const paper = texture.getImageData(0,0,width,height);
+  let seed = 805093;
+  for (let i=0; i<paper.data.length; i+=4) {
+    seed = (Math.imul(seed,1664525)+1013904223)>>>0;
+    const powder = (((seed>>>24)%17)-8) * .59;
+    paper.data[i] += powder; paper.data[i+1] += powder; paper.data[i+2] += powder;
+  }
+  texture.putImageData(paper,0,0);
+
+  function drawPlate(time) {
+    const position = ramp(time,0,3.4);
+    const rotation = -.31 + position*.19;
+    const light = ramp(time,.25,2.8);
+    const size = .9 + position*.10;
+    ctx.save();
+    ctx.translate(1128 - 9*position,430+22*position);
+    ctx.rotate(rotation); ctx.scale(size,size);
+    const under = bounds.map(([x,y]) => [x+9,y+12]);
+    polygon(ctx,under);
+    ctx.shadowColor = '#28212f42'; ctx.shadowBlur = 30; ctx.shadowOffsetX = 18; ctx.shadowOffsetY = 31;
+    ctx.fillStyle='#a1a1a25d'; ctx.fill();
+    ctx.shadowColor='transparent';
+    ctx.fillStyle=linear(ctx,0,-230,0,260,[[0,'#70788e3f'],[1,'#30375462']]);
+    ctx.fill();
+    polygon(ctx,bounds);
+    ctx.fillStyle=linear(ctx,-315,-243,320,260,[
+      [0,'#ffffffe5'],[.19,'#fbfafa87'],[.51,'#c5d1e32e'],[.81,'#a4b0cc42'],[1,'#fdfcf9b5']
+    ]);
+    ctx.fill();
+    ctx.lineWidth=2.1; ctx.strokeStyle='#fdfcf9'; ctx.stroke();
+    ctx.save();
+    polygon(ctx,bounds); ctx.clip();
+    shade(ctx,-270+light*260,-225,509,[[0,'#fffdfadd'],[.48,'#e7eef49e'],[1,'#e7eef400']]);
+    const pass = -430 + light*970;
+    ctx.fillStyle=linear(ctx,pass-170,0,pass+220,115,[
+      [0,'#fffffc00'],[.38,'#fffffc08'],[.5,'#fffffc8c'],[.65,'#fffffc1d'],[1,'#fffffc00']
+    ]);
+    ctx.fillRect(-330,-246,660,500);
+    ctx.restore();
+    line(ctx,-313,239,320,239,'#4d547b72',2.5);
+    line(ctx,320,-194,320,238,'#626c985c',2);
+    line(ctx,-311,-228,281,-228,'#ffffffde',1.1);
+    line(ctx,-300,229,315,229,'#fffdfadd',1.3);
+    line(ctx,281,-233,321,-196,'#faf9ff',2.1);
+
+    const impression = ramp(time,1,3.75);
+    ctx.save();
+    ctx.translate(47,-2);
+    ctx.rotate(.02+impression*.10);
+    polygon(ctx,filmOutline);
+    ctx.shadowColor='#20285255'; ctx.shadowBlur=20; ctx.shadowOffsetX=9; ctx.shadowOffsetY=14;
+    ctx.fillStyle='#28396c70'; ctx.fill();
+    ctx.shadowColor='transparent';
+    ctx.fillStyle=linear(ctx,-172,-100,217,163,[
+      [0,'#5b6facb8'],[.28,'#4a5b9fdc'],[.63,'#303e79e7'],[1,'#28345adb']
+    ]);
+    ctx.fill();
+    ctx.lineWidth=1.2; ctx.strokeStyle='#d9e3fb90'; ctx.stroke();
+    ctx.save();
+    polygon(ctx,filmOutline); ctx.clip();
+    shade(ctx,-20,40,270,[[0,'#4153aaa5'],[.55,'#576aa62d'],[1,'#39477500']]);
+    const track = [[-208,75],[-97,-135],[47,137],[191,-135],[208,-103]];
+    const across = ramp(time,.85,3.62);
+    const litTo = -221 + across*439;
+    ctx.save();
+    ctx.beginPath(); ctx.rect(-222,-150,Math.max(0,litTo+222),310); ctx.clip();
+    for (const [size,color] of [[19,'#f9f7e226'],[7,'#c6d5ff60'],[2.6,'#f9f5df'],[.95,'#fffdf6']]) {
+      ctx.beginPath(); ctx.moveTo(...track[0]); for(const point of track.slice(1)) ctx.lineTo(...point);
+      ctx.lineWidth=size; ctx.lineCap='round'; ctx.lineJoin='round'; ctx.strokeStyle=color; ctx.stroke();
+    }
+    ctx.restore();
+    if (time>.85 && time<3.68) {
+      const focus = track.slice(1).findIndex(([x])=>x>=litTo);
+      if(focus>=0) {
+        const a=track[focus], b=track[focus+1];
+        const y=a[1]+(b[1]-a[1])*clamp((litTo-a[0])/(b[0]-a[0]));
+        shade(ctx,litTo,y,47,[[0,'#fffff9dd'],[.29,'#dbe5ff7a'],[1,'#dbe5ff00']]);
+      }
+    }
+    ctx.restore();
+    line(ctx,-192,132,196,132,'#f5f2ef51',.8);
+    line(ctx,167,-139,205,-101,'#fbf8e9',1.25);
+    ctx.restore();
+    ctx.restore();
+  }
+
+  function render() {
+    ctx.setTransform(dpi,0,0,dpi,0,0);
+    ctx.drawImage(plateTexture,0,0);
+    const entrance = reduce.matches ? 4 : elapsed;
+    ctx.beginPath();
+    ctx.moveTo(135,666);
+    ctx.lineTo(472,666);
+    ctx.lineTo(791,527);
+    ctx.strokeStyle = linear(ctx,139,666,796,529,[[0,'#3947be84'],[.52,'#4552c731'],[1,'#646fc600']]);
+    ctx.lineWidth = 1.8; ctx.stroke();
+    drawPlate(entrance);
+  }
+  function animate(now) {
+    handle = 0;
+    if (!shown || document.hidden) return;
+    elapsed = Math.min(4,elapsed+(prior ? Math.min((now-prior)/1000,.07) : 0));
+    prior = now;
+    render();
+    if (elapsed < 4 && !reduce.matches) handle=requestAnimationFrame(animate);
+  }
+  function restart() {
+    cancelAnimationFrame(handle); handle=0; prior=0;
+    if (shown && !document.hidden) handle=requestAnimationFrame(animate);
+  }
+  function resize() {
+    frame.style.setProperty('--fit',Math.min(innerWidth/width,innerHeight/height));
+    dpi = Math.min(1.5, Math.max(1, devicePixelRatio));
+    canvas.width=Math.round(width*dpi); canvas.height=Math.round(height*dpi);
+    render();
+  }
+  new IntersectionObserver(entries => {
+    shown = entries[0].isIntersecting;
+    restart();
+  }).observe(canvas);
+  addEventListener('resize',resize);
+  document.addEventListener('visibilitychange',restart);
+  reduce.addEventListener('change',restart);
+  resize();
+  restart();
+
+  let grip = null;
+  button.addEventListener('pointerdown',event => {
+    if (event.button !== 0) return;
+    grip = event.clientX;
+    button.setPointerCapture(event.pointerId);
+  });
+  button.addEventListener('pointermove',event => {
+    if (grip === null) return;
+    const offset = Math.max(-10,Math.min(18,event.clientX-grip));
+    button.style.setProperty('--pull',offset + 'px');
+  });
+  button.addEventListener('lostpointercapture',() => {
+    grip = null;
+    button.style.removeProperty('--pull');
+  });
+
+  window.courseNavigationReady?.then(nav => nav.bindControl(button,{type:'step.next'}));
+})();
+</script>
+</body>
+</html>

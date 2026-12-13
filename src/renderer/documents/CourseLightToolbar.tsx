@@ -1,19 +1,20 @@
-import { MoreHorizontal, Save, SaveAll, Undo2, Redo2, Plus, SlidersHorizontal, MonitorPlay } from 'lucide-react'
-import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
+import { MoreHorizontal, Save, SaveAll, Undo2, Redo2, Plus, MonitorPlay, PanelsTopLeft } from 'lucide-react'
+import { Fragment, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { usePropertiesContext } from '../ui/properties/PropertiesContextAdapter'
 import { ExportMenu, type ExportFormat } from '../ui/ExportMenu'
 import { CourseImportMenu } from '../ui/CourseImportMenu'
 import type { SingleHtmlExportMode } from '../export/course/coursePackagePreflight'
-import { CourseNavigationToolbarHost, useCourseEditorChrome, type CourseEditorMode } from './CourseEditorChromeContext'
-import { useProEditorRailState } from '../ui/proEditorRailController'
+import { CourseNavigationToolbarHost, useCourseEditorChrome } from './CourseEditorChromeContext'
+import { proEditorRailController, useProEditorRailState } from '../ui/proEditorRailController'
+import { FitRow } from '../ui/FitRow'
 import { ElementCardIndicator, type ElementCardNavigation } from '../workbench/elementCards/ElementCardIndicator'
 import { FlowInsertMenu } from '../ui/flow/FlowInsertMenu'
 import type { FlowInsertCommand } from '../ui/flow/flowInsertCommands'
 import './courseEditorChrome.css'
+import '../ui/courseToolbar.css'
 
 export interface CourseLightToolbarProps {
-  /** The same tools appear in both work positions; only their navigation slot differs. */
-  toolbarMode?: CourseEditorMode
+  projectMenu?: ReactNode
   documentId: string | null
   isCurrentDocument(id: string): boolean
   canUndo: boolean
@@ -44,19 +45,16 @@ export interface CourseLightToolbarProps {
   spatialScope: 'world' | 'surface' | 'global' | null
   mode: 'edit' | 'run'
   reportError(message: string): void
-  /** Whole-course preview and export, the same actions as the editor toolbar (M21). */
+  /** Whole-course preview and export. */
   busy?: boolean
   hasFlowSurface?: boolean
   onPreview?(): void
   onExport?(format: ExportFormat, singleHtmlMode?: SingleHtmlExportMode): void
   onExportSettings?(): void
-  onToggleProperties?(): void
   onOpenPageProperties?(): void
   /** Finds the elements of AI cards that are working or waiting (M15); shows the top bar's indicator. */
   elementCards?: ElementCardNavigation
 }
-
-const COMPACT_WIDTH = 500
 
 export type LightShapeType = 'rectangle' | 'rounded-rectangle' | 'ellipse' | 'triangle' | 'line' | 'arrow-right'
 /** The shapes a teacher reaches for most; the editor's element library has the rest. */
@@ -76,27 +74,13 @@ function useDismiss(open: boolean, ref: RefObject<HTMLElement | null>, close: ()
   }, [open])
 }
 
-/**
- * Width changes determine density and wrapping; selection tools never add or remove a toolbar row.
- * Both modes host the same surface navigation controls. Explicit entry is the only route into the full editor.
- */
 export function CourseLightToolbar(props: CourseLightToolbarProps) {
-  const toolbarMode = props.toolbarMode ?? 'light'
-  const insertMenuId = `course-${toolbarMode}-insert-menu`
+  const insertMenuId = 'course-insert-menu'
   const chrome = useCourseEditorChrome()
   const { activePanel } = useProEditorRailState()
   const context = usePropertiesContext({ onReplaceImage: props.onReplaceImage })
   const [insertOpen, setInsertOpen] = useState(false), [moreOpen, setMoreOpen] = useState(false)
-  const insertRef = useRef<HTMLDivElement>(null), moreRef = useRef<HTMLDivElement>(null), toolbarRef = useRef<HTMLDivElement>(null)
-  // Only very narrow widths put optional commands into more; ordinary widths retain them visibly.
-  const [compact, setCompact] = useState(false)
-  useEffect(() => {
-    const element = toolbarRef.current
-    if (!element || typeof ResizeObserver === 'undefined') return
-    const observer = new ResizeObserver(() => setCompact(element.clientWidth > 0 && element.clientWidth < COMPACT_WIDTH))
-    observer.observe(element)
-    return () => observer.disconnect()
-  }, [])
+  const insertRef = useRef<HTMLDivElement>(null), moreRef = useRef<HTMLDivElement>(null)
   useDismiss(insertOpen, insertRef, () => setInsertOpen(false))
   useDismiss(moreOpen, moreRef, () => setMoreOpen(false))
   const invoke = (action: () => unknown) => {
@@ -121,25 +105,26 @@ export function CourseLightToolbar(props: CourseLightToolbarProps) {
   const undoLatestAgent = props.undoLatestAgent
   const fitWorld = context.kind === 'spatial-page' || context.kind === 'spatial-graph' ? context.commands.fitWorldContent : null
   const overflow: ReactNode[] = [
-    ...(compact ? [
-      <button key="redo" type="button" role="menuitem" disabled={props.busy || !props.canRedo || !editing} onClick={() => more(props.redo)}>重做</button>,
-      ...(props.onPreview ? [<button key="preview" type="button" role="menuitem" disabled={props.busy} onClick={() => { if (props.onPreview) more(props.onPreview) }}>整课预览</button>] : []),
-    ] : []),
+    editing && props.onOpenPageProperties && <button key="page" type="button" role="menuitem" onClick={() => more(props.onOpenPageProperties!)}>页面属性</button>,
     <button key="agent" type="button" role="menuitem" disabled={props.busy || !props.canUndoLatestAgent || !undoLatestAgent || !editing} onClick={() => { if (undoLatestAgent) more(undoLatestAgent) }}>撤销最近 AI 修改</button>,
     ...(fitWorld ? [
       <button key="fit-visible" type="button" role="menuitem" onClick={() => more(() => fitWorld('visible'))}>适配可见内容</button>,
       <button key="fit-all" type="button" role="menuitem" onClick={() => more(() => fitWorld('all'))}>适配全部内容</button>,
     ] : []),
   ]
-  return <div ref={toolbarRef} className="course-light-tools" data-compact={compact} data-toolbar-mode={toolbarMode} aria-label="常用工具">
+  return <FitRow className="course-light-tools" data-testid="top-toolbar" aria-label="常用工具">
     <div className="course-light-tools__row">
+      <Fragment key={props.documentId}>{props.projectMenu}</Fragment>
+      <button type="button" className="course-light-tools__pages" aria-label="页面" title="页面列表"
+        aria-controls="embedded-editor-structure" aria-expanded={activePanel === 'structure'}
+        onClick={() => invoke(() => proEditorRailController.toggle('structure'))}><PanelsTopLeft size={16} aria-hidden="true" />页面</button>
       <span className="file-save-pair">
         <button type="button" aria-label="保存" title="保存（Ctrl+S）" disabled={props.busy} onClick={() => invoke(props.save)}><Save size={17} /></button>
         <button type="button" aria-label="另存为" title="另存为" disabled={props.busy} onClick={() => invoke(props.saveAs)}><SaveAll size={17} /></button>
       </span>
       <label className="course-light-tools__autosave" title="自动保存当前文件，未命名文档需要先手动保存一次"><input type="checkbox" role="switch" checked={props.autoSave ?? false} disabled={!props.setAutoSave} onChange={event => props.setAutoSave?.(event.currentTarget.checked)} />自动保存</label>
       <button type="button" aria-label="撤销" title="撤销（Ctrl+Z）" disabled={props.busy || !props.canUndo || !editing} onClick={() => invoke(props.undo)}><Undo2 size={17} /></button>
-      {!compact && <button type="button" aria-label="重做" title="重做（Ctrl+Y）" disabled={props.busy || !props.canRedo || !editing} onClick={() => invoke(props.redo)}><Redo2 size={17} /></button>}
+      <button type="button" aria-label="重做" title="重做（Ctrl+Y）" disabled={props.busy || !props.canRedo || !editing} onClick={() => invoke(props.redo)}><Redo2 size={17} /></button>
       <div className="course-light-tools__insert" ref={insertRef}>
         <button type="button" aria-label="插入" aria-expanded={insertOpen} aria-controls={insertMenuId} disabled={props.busy || !editing} title={editing ? '插入' : '运行状态下不能插入内容'} data-flow-preserve-caret={flowInsertMenu ? true : undefined} onMouseDown={flowInsertMenu ? event => event.preventDefault() : undefined} onClick={() => setInsertOpen(open => !open)}><Plus size={18} /></button>
         {insertOpen && editing && <div id={insertMenuId} className="course-light-tools__insert-menu" aria-label="插入内容">
@@ -173,17 +158,13 @@ export function CourseLightToolbar(props: CourseLightToolbarProps) {
         </div>}
       </div>
       <div className="course-light-tools__document-actions">
-        {editing && props.onToggleProperties && <button type="button" aria-expanded={activePanel === 'properties'} aria-controls="embedded-editor-properties"
-          aria-label="属性" title="属性" onClick={() => invoke(props.onToggleProperties!)}><SlidersHorizontal size={17} /></button>}
-        {editing && props.onOpenPageProperties && <button type="button" aria-label="页面属性" title="页面属性"
-          onClick={() => invoke(props.onOpenPageProperties!)}>页面属性</button>}
         {props.elementCards && <ElementCardIndicator documentId={props.documentId} navigation={props.elementCards} />}
         {chrome.workbench && <span className="course-light-tools__status">{chrome.workbench.documentStatus}</span>}
-        <CourseNavigationToolbarHost mode={toolbarMode} />
-        {!compact && props.onPreview && <button type="button" aria-label="整课预览" title="整课预览" disabled={props.busy} onClick={() => { if (props.onPreview) invoke(props.onPreview) }}><MonitorPlay size={18} /></button>}
+        <CourseNavigationToolbarHost />
+        {props.onPreview && <button type="button" aria-label="整课预览" title="整课预览" disabled={props.busy} onClick={() => { if (props.onPreview) invoke(props.onPreview) }}><MonitorPlay size={18} /></button>}
         <div className="course-transfer-actions" role="group" aria-label="导入与导出">
         <CourseImportMenu busy={props.busy} onFlow={props.onImportFlow} onPptx={props.onImportPptx} onHtml={props.onImportHtml} />
-        {props.onExport && <ExportMenu variant={toolbarMode === 'deep' ? 'toolbar' : 'light'} busy={props.busy ?? false} hasFlowSurface={props.hasFlowSurface ?? false}
+        {props.onExport && <ExportMenu busy={props.busy ?? false} hasFlowSurface={props.hasFlowSurface ?? false}
           onExportSettings={props.onExportSettings ? () => invoke(props.onExportSettings!) : undefined}
           onExport={(format, mode) => invoke(() => { if (mode) props.onExport?.(format, mode); else props.onExport?.(format) })} />}
         </div>
@@ -191,8 +172,7 @@ export function CourseLightToolbar(props: CourseLightToolbarProps) {
           <button type="button" aria-label="更多工具" title="更多工具" aria-haspopup="menu" aria-expanded={moreOpen} onClick={() => setMoreOpen(open => !open)}><MoreHorizontal size={15} /></button>
           {moreOpen && <div className="course-light-tools__more-menu" role="menu" aria-label="更多工具">{overflow}</div>}
         </div>
-        {chrome.workbench && toolbarMode === 'light' && <button type="button" aria-label="在编辑器中打开" className="workbench-editor-focus" title="在编辑器中打开：图层、完整属性、交互、组件和开发工具" onClick={() => chrome.setMode('deep')}>在编辑器中打开</button>}
       </div>
     </div>
-  </div>
+  </FitRow>
 }

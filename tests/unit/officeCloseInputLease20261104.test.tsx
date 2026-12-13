@@ -5,7 +5,6 @@ import { afterEach, expect, test, vi } from 'vitest'
 import { useDocumentTabsController } from '../../src/renderer/lessonWorkspace/controller/useDocumentTabsController'
 import { WorkspaceContentHost } from '../../src/renderer/lessonWorkspace/view/WorkspaceContentHost'
 
-vi.mock('../../src/renderer/documents/useContentEditorMode', () => ({ useContentEditorMode: () => ({}) }))
 vi.mock('../../src/renderer/lessonWorkspace/view/WorkspaceDocumentTabs', () => ({ WorkspaceDocumentTabs: () => null }))
 vi.mock('../../src/renderer/lessonWorkspace/view/WorkspaceDocumentStatus', () => ({ WorkspaceDocumentStatus: () => null }))
 vi.mock('../../src/renderer/lessonWorkspace/view/usePptxPicker', () => ({ usePptxPicker: () => ({ element: null }) }))
@@ -27,7 +26,7 @@ test('delayed close freezes the actual editor host and failure or window cancell
     controller = useDocumentTabsController({ documentPort: {} as never })
     const props = { state: { lesson: null }, actions: {}, tabs: controller, documentPort: {} } as never
     const layout = { prefs: { contentClosed: false } } as never
-    return <WorkspaceContentHost props={props} layout={layout} editorFocus={false} enterEditor={() => {}} exitEditor={() => {}} />
+    return <WorkspaceContentHost props={props} layout={layout} />
   }
   render(<App />)
   await act(async () => { await controller.openTab({ path: 'book.docx', name: 'book.docx', kind: 'word', lesson: null }) })

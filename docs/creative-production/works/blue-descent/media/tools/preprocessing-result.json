@@ -1,0 +1,62 @@
+{
+  "clip": {
+    "programs": [],
+    "stream_groups": [],
+    "streams": [
+      {
+        "codec_name": "h264",
+        "codec_type": "video",
+        "width": 1920,
+        "height": 1080,
+        "pix_fmt": "yuv420p",
+        "r_frame_rate": "30000/1001",
+        "nb_frames": "329"
+      }
+    ],
+    "format": {
+      "duration": "10.977633",
+      "size": "12258881",
+      "tags": {
+        "compatible_brands": "isomiso2avc1mp41;mp42isomavc1",
+        "major_brand": "isom;mp42",
+        "minor_version": "512;0",
+        "creation_time": "2016-05-04T15:17:04.000000Z;2016-05-04T15:17:04.000000Z",
+        "comment": "Excerpt 21.0-32.0 seconds from the NOAA original; audio removed; intended for repeat playback, not a seamless loop.",
+        "title": "Crossota jellyfish at Enigma Seamount - NOAA 2016",
+        "artist": "NOAA Ocean Exploration",
+        "credit": "NOAA Ocean Exploration, 2016 Deepwater Exploration of the Marianas",
+        "copyright": "Public domain; NOAA Ocean Exploration",
+        "source": "https://oceanexplorer.noaa.gov/multimedia/video-playlist-best-jellyfish/",
+        "original_url": "https://oceanexplorer.noaa.gov/wp-content/uploads/2018/07/0424-jelly-1920x1080-2.mp4",
+        "encoder": "Lavf63.1.102"
+      }
+    }
+  },
+  "clipSha256": "57ca4e64019f1159f2ce47cad73f255af3bf300b220ba864157faf705b43423b",
+  "poster": {
+    "file": "jellyfish-crossota-poster.jpg",
+    "size": [
+      1920,
+      1080
+    ],
+    "bytes": 348081,
+    "sha256": "b3919f09d969be5494adeac209d1159837ffc40abba649b07fe88e93aa0e79a9"
+  },
+  "atoms": [
+    "ftyp",
+    "moov",
+    "free",
+    "mdat"
+  ],
+  "checks": {
+    "onlyVideoStream": true,
+    "fullHd": true,
+    "yuv420p": true,
+    "faststart": true,
+    "sourceUnmodified": true
+  },
+  "requestedCutSeconds": [
+    21.0,
+    32.0
+  ]
+}

@@ -1,6 +1,7 @@
 import { componentSurfaces } from '../../src/shared/contracts/component-platform/project'
 import { createTestProjectFromLegacy, testContainerInstance } from '../helpers/glxWorkFixture'
-import { afterEach, expect, it } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
+import { parse } from 'parse5'
 import { createDomAuthoring } from '../../src/components/web/authoringDom'
 import { refreshWebResourceReferences, resolveWebResourceBindings, webResourceReferenceMarker } from '../../src/components/web/resources'
 import { extractComponentLibraryEntry } from '../../src/core/components/library/extract'
@@ -15,6 +16,11 @@ import { buildPublishedCourseV3 } from '../../src/core/publish/componentPlatform
 import { resolveComponentPresentation, type ComponentInstance, type CourseProjectV10 } from '../../src/shared/contracts/component-platform/project'
 import type { ComponentAuthorRecord } from '../../src/shared/contracts/component-platform/runtime'
 import type { DocumentResources } from '../../src/shared/workbench/document'
+
+vi.mock('parse5', async importOriginal => {
+  const original = await importOriginal<typeof import('parse5')>()
+  return { ...original, parse: vi.fn(original.parse) }
+})
 
 afterEach(() => document.body.replaceChildren())
 const token = 'cw-resource:replacement'
@@ -63,6 +69,28 @@ function mountedImage(instance: ComponentInstance, urls: Record<string, string>)
     return root.querySelector('#photo')?.getAttribute('src') ?? null
   } finally { consumer.dispose(); root.remove() }
 }
+
+it('preserves a self-contained program and its delivery fields without a resource-projection parse', () => {
+  const data = {
+    html: '<!doctype html><audio id="voice"></audio><script>voice.src = URL.createObjectURL(makeAudio())</script>',
+    css: 'audio{width:100%}', channel: 'document assembly', resourceBindings: {},
+    publishedModuleBundle: 'module bundle', publishedDocumentBundles: { '0': 'nested bundle' },
+  }
+  const resolve = vi.fn(() => undefined)
+  vi.mocked(parse).mockClear()
+  expect(resolveWebResourceBindings({ id: 'program', definitionId: 'program', data }, resolve).data).toEqual(data)
+  expect(parse).not.toHaveBeenCalled()
+  expect(resolve).not.toHaveBeenCalled()
+})
+
+it('keeps the existing projection for encoded classic source markers inside unbound srcdoc', () => {
+  const html = `<iframe SRCDOC="<script d&#97;ta-guoling-classic-source=' &quot;window.playMedia()&quot; '></script>"></iframe>`
+  const instance = { id: 'nested', definitionId: 'nested', data: { html } }
+  const projected = resolveWebResourceBindings(instance, () => undefined).data as { html: string }
+  const root = document.createElement('div'); root.innerHTML = projected.html
+  const child = document.createElement('div'); child.innerHTML = root.querySelector('iframe')!.getAttribute('srcdoc')!
+  expect(child.querySelector('script')?.getAttribute('data-guoling-classic-source')).toBe('"window.playMedia()"')
+})
 
 it.each(['definition', 'override'] as const)('closes %s Source image records through library archive, another project, cold reopen and Published states', async sourceOwner => {
   const { project, resources } = fixture(sourceOwner)

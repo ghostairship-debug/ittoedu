@@ -1,4 +1,5 @@
 import type { DesignBoard, DesignLayer } from './designBoard'
+import { canvasTextLines } from './canvasText'
 
 export async function decodeDesignImage(blob: Blob): Promise<HTMLImageElement> {
   if (!['image/png', 'image/jpeg', 'image/webp', 'image/avif'].includes(blob.type)) throw new Error('支持 PNG、JPEG、WebP 和 AVIF 图片。')
@@ -11,25 +12,42 @@ export async function decodeDesignImage(blob: Blob): Promise<HTMLImageElement> {
   } finally { URL.revokeObjectURL(src) }
 }
 
-function drawText(ctx: CanvasRenderingContext2D, layer: DesignLayer) {
+/** A number is a height that fits the remaining lines without moving the first one off its anchor. */
+export type TextOverflow = number | 'manual' | 'corner'
+
+function drawText(ctx: CanvasRenderingContext2D, layer: DesignLayer, boardHeight: number): TextOverflow | undefined {
   const { width, fontSize, align } = layer
   ctx.font = `${layer.bold ? 700 : 400} ${fontSize}px system-ui, sans-serif`
   ctx.textAlign = align; ctx.textBaseline = 'middle'
   const left = align === 'left' ? 0 : align === 'right' ? width : width / 2
   let y = fontSize * .65
-  for (const paragraph of layer.text.split('\n')) {
-    let line = ''
-    for (const char of paragraph) {
-      if (line && ctx.measureText(line + char).width > width) {
-        ctx.fillText(line, left, y); y += fontSize * 1.25; line = ''
-        if (y > layer.height + fontSize) return
+  const room = layer.rotation || layer.flipY || layer.y < 0 ? 0 : boardHeight - layer.y
+  const radius = Math.min(layer.radius, width / 2, layer.height / 2)
+  let nearCorner = false
+  let overflow: TextOverflow | undefined
+  for (const line of canvasTextLines(ctx, layer.text, width)) {
+    const visible = y <= layer.height + fontSize
+    if (line.trim()) {
+      // Stop measuring once neither drawing nor a one-click fit is possible.
+      if (!visible && (overflow === 'manual' || y > room + fontSize)) return 'manual'
+      const metrics = ctx.measureText(line)
+      const bottom = y + metrics.actualBoundingBoxDescent
+      if (radius && !nearCorner) {
+        // roundRect clips against a quarter circle. The ink bounds can touch
+        // that arc even when all lines fit the rectangular layer.
+        const dx = Math.min(left - metrics.actualBoundingBoxLeft, width - left - metrics.actualBoundingBoxRight)
+        const dy = Math.min(y - metrics.actualBoundingBoxAscent, layer.height - bottom)
+        nearCorner = dx < radius && dy < radius && (radius - dx) ** 2 + (radius - dy) ** 2 > radius ** 2
       }
-      line += char
+      if (overflow !== 'manual' && (metrics.width > width || bottom > layer.height)) {
+        const height = Math.ceil(Math.max(bottom, y + fontSize * .6))
+        overflow = metrics.width > width || height > room ? 'manual' : height
+      }
+      if (visible) ctx.fillText(line, left, y)
     }
-    ctx.fillText(line, left, y)
     y += fontSize * 1.25
-    if (y > layer.height + fontSize) return
   }
+  return overflow ?? (nearCorner ? 'corner' : undefined)
 }
 
 export function renderDesign(canvas: HTMLCanvasElement, board: DesignBoard, images: Map<Blob, HTMLImageElement>, scale: number, exporting = false) {
@@ -41,6 +59,7 @@ export function renderDesign(canvas: HTMLCanvasElement, board: DesignBoard, imag
   ctx.setTransform(width / board.width, 0, 0, height / board.height, 0, 0)
   ctx.clearRect(0, 0, board.width, board.height)
   if (!board.transparent) { ctx.fillStyle = board.background; ctx.fillRect(0, 0, board.width, board.height) }
+  const clippedText = new Map<string, TextOverflow>()
   for (const layer of board.layers) {
     if (layer.hidden) continue
     const { width: w, height: h } = layer
@@ -57,7 +76,10 @@ export function renderDesign(canvas: HTMLCanvasElement, board: DesignBoard, imag
       else ctx.roundRect(0, 0, w, h, layer.radius)
       ctx.clip()
       ctx.fillStyle = layer.color
-      if (layer.type === 'text') drawText(ctx, layer)
+      if (layer.type === 'text') {
+        const overflow = drawText(ctx, layer, board.height)
+        if (overflow !== undefined) clippedText.set(layer.id, overflow)
+      }
       else if (layer.image) {
         const image = images.get(layer.image)
         if (!image) { if (exporting) throw new Error('图片尚未就绪，未导出不完整的画布。'); continue }
@@ -82,6 +104,7 @@ export function renderDesign(canvas: HTMLCanvasElement, board: DesignBoard, imag
       }
     } finally { ctx.restore() }
   }
+  return clippedText
 }
 
 /** Snapshot visible layers at document resolution, never the zoomed editor or its selection. */

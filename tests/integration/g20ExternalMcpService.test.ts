@@ -113,7 +113,10 @@ it('loads exact names and families together over real MCP while diagnosing unava
   expect((await client.listTools()).tools.some(tool => tool.name === 'object.author')).toBe(true)
   const combined = await callTool(client, 'tools.load', { families: ['interaction'], names: ['object.place', 'another.unknown'] })
   expect(combined.isError, JSON.stringify(combined.structuredContent.result)).toBe(false)
-  expect(data(combined)).toMatchObject({ loaded: ['interaction'], tools: [expect.objectContaining({ name: 'object.place' })],
+  expect(data(combined)).toMatchObject({ loaded: ['interaction'], tools: expect.arrayContaining([
+    expect.objectContaining({ name: 'object.place', inputSchema: expect.any(Object) }),
+    expect.objectContaining({ name: 'interaction.update', inputSchema: expect.any(Object) }),
+  ]),
     unavailable: [{ name: 'another.unknown', code: 'unknown-tool' }] })
   expect((await client.listTools()).tools.some(tool => tool.name === 'interaction.update')).toBe(true)
 })

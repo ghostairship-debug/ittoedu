@@ -1,5 +1,6 @@
 import { AlertCircle, AlertTriangle, CheckCircle2, FileJson } from 'lucide-react'
 import { useEffect, useRef } from 'react'
+import { FitRow } from './FitRow'
 import type {
   ComponentDeliveryReport,
   ComponentDeliveryFinding,
@@ -66,7 +67,7 @@ export function ExportPreflightDialog({
         onMouseDown={(event) => event.stopPropagation()}
       >
         <header className="export-preflight__header">
-          <div className={`modal__icon${summary.canExport ? '' : ' modal__icon--warning'}`}>
+          <div className={summary.canExport ? 'modal__icon modal__icon--success' : 'modal__icon'}>
             {summary.canExport
               ? <CheckCircle2 size={23} />
               : <AlertTriangle size={23} />}
@@ -110,7 +111,7 @@ export function ExportPreflightDialog({
             )
           })}
         </div>
-        <footer className="modal__actions modal__actions--three">
+        <FitRow className="modal__actions modal__actions--three">
           <button type="button" className="secondary-button" onClick={onCancel}>
             返回编辑
           </button>
@@ -136,7 +137,7 @@ export function ExportPreflightDialog({
               去修复
             </button>
           )}
-        </footer>
+        </FitRow>
       </section>
     </div>
   )

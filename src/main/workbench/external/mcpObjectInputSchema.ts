@@ -1,4 +1,5 @@
 type Schema = Record<string, unknown>
+type ObjectBranch = Schema & { properties: Schema }
 const record = (value: unknown): value is Schema => !!value && typeof value === 'object' && !Array.isArray(value)
 
 // A copied property keeps ordinary root JSON pointers valid because the original
@@ -10,24 +11,40 @@ function relocatable(value: unknown): boolean {
     && (key !== '$ref' || typeof child === 'string' && child.startsWith('#/')) && relocatable(child))
 }
 
+function objectBranches(value: unknown, root: Schema, active = new Set<string>()): ObjectBranch[] | null {
+  if (!record(value)) return null
+  // The object.insert descriptor shares nested unions through root JSON pointers.
+  if (Object.keys(value).length === 1 && typeof value.$ref === 'string') {
+    const match = /^#\/\$defs\/([^/]+)$/.exec(value.$ref)
+    const name = match?.[1].replace(/~1/g, '/').replace(/~0/g, '~')
+    const definitions = root.$defs
+    if (!name || !record(definitions) || !Object.hasOwn(definitions, name) || active.has(name)) return null
+    active.add(name)
+    const branches = objectBranches(definitions[name], root, active)
+    active.delete(name)
+    return branches
+  }
+  if (value.type === 'object' && record(value.properties)) return [value as ObjectBranch]
+  if ((value.type !== undefined && value.type !== 'object') || (value !== root && value.$id !== undefined)) return null
+  const variants = value.oneOf ?? value.anyOf
+  if (!Array.isArray(variants) || !variants.length) return null
+  const branches: ObjectBranch[] = []
+  for (const variant of variants) {
+    const leaves = objectBranches(variant, root, active)
+    if (!leaves) return null
+    branches.push(...leaves)
+  }
+  return branches
+}
+
 /** Present object-union fields to MCP clients that index only root properties.
  * The original union remains authoritative; added constraints are redundant.
  * Ordinary schemas and unfamiliar union shapes are returned without mutation.
  */
 export function mcpObjectInputSchema(schema: Schema): Schema {
-  if (schema.type !== 'object' || schema.properties !== undefined || schema.unevaluatedProperties !== undefined) return schema
-  const variants = schema.oneOf ?? schema.anyOf
-  if (!Array.isArray(variants) || !variants.length) return schema
-  // The canonical object.insert catalog reuses whole branches through root $defs.
-  // Resolve only this known pointer form; leave scoped or unfamiliar refs alone.
-  const resolved = variants.map(branch => {
-    if (!record(branch) || Object.keys(branch).length !== 1 || typeof branch.$ref !== 'string') return branch
-    const match = /^#\/\$defs\/([^/]+)$/.exec(branch.$ref)
-    const name = match?.[1].replace(/~1/g, '/').replace(/~0/g, '~')
-    return name && record(schema.$defs) && Object.hasOwn(schema.$defs, name) ? schema.$defs[name] : branch
-  })
-  if (!resolved.every(branch => record(branch) && branch.type === 'object' && record(branch.properties))) return schema
-  const branches = resolved as Array<Schema & { properties: Schema }>
+  if (schema.properties !== undefined || schema.unevaluatedProperties !== undefined) return schema
+  const branches = objectBranches(schema, schema)
+  if (!branches) return schema
   const keys = [...new Set(branches.flatMap(branch => Object.keys(branch.properties)))]
   const properties: Schema = {}
   for (const key of keys) {
@@ -46,6 +63,6 @@ export function mcpObjectInputSchema(schema: Schema): Schema {
   const common = (Array.isArray(branches[0].required) ? branches[0].required : [])
     .filter((key): key is string => typeof key === 'string' && branches.every(branch => Array.isArray(branch.required) && branch.required.includes(key)))
   const required = [...new Set([...(Array.isArray(schema.required) ? schema.required : []), ...common])]
-  return { ...schema, properties, ...(required.length ? { required } : {}) }
+  return { ...schema, type: 'object', properties, ...(required.length ? { required } : {}) }
 }
 

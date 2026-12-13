@@ -57,15 +57,18 @@ function cache(node: Element | undefined): string[] | undefined {
 export function inspectXlsxCharts(pkg: OfficePackage, sheet: Sheet, workbookSheets: Sheet[], readScalar: (cell: Element) => Scalar): XlsxChartInspection[] {
   const drawings = children(sheet.xml.documentElement, NS.sheet, 'drawing')
   if (!drawings.length) return []
-  const cellMaps = new Map<string, Map<string, Element | null>>()
-  function cellMap(source: Sheet) {
-    let cells = cellMaps.get(source.part)
-    if (!cells) {
-      cells = new Map()
+  const sheetData = new Map<string, { cells: Map<string, Element | null>; hiddenRows: Set<number>; hiddenColumns: Element[] }>()
+  function sourceData(source: Sheet) {
+    let data = sheetData.get(source.part)
+    if (!data) {
+      const cells = new Map<string, Element | null>()
       for (const cell of descendants(source.xml, NS.sheet, 'c')) { const ref = cell.getAttribute('r')?.toUpperCase() ?? ''; cells.set(ref, cells.has(ref) ? null : cell) }
-      cellMaps.set(source.part, cells)
+      const hiddenRows = new Set(descendants(source.xml, NS.sheet, 'row').filter(row => ['1', 'true', 'on'].includes(row.getAttribute('hidden') ?? '')).map(row => Number(row.getAttribute('r'))))
+      const hiddenColumns = descendants(source.xml, NS.sheet, 'col').filter(column => ['1', 'true', 'on'].includes(column.getAttribute('hidden') ?? ''))
+      data = { cells, hiddenRows, hiddenColumns }
+      sheetData.set(source.part, data)
     }
-    return cells
+    return data
   }
   function readRange(formula: string, visibleOnly: boolean): { values: Scalar[]; sheet: string; range: string } {
     const match = /^=?\s*(?:'((?:[^']|'')+)'|([^'!\[\]:]+))!\$?([A-Z]{1,3})\$?([1-9]\d*)(?::\$?([A-Z]{1,3})\$?([1-9]\d*))?\s*$/i.exec(formula)
@@ -76,9 +79,7 @@ export function inspectXlsxCharts(pkg: OfficePackage, sheet: Sheet, workbookShee
     if (matching.length !== 1) return reject('图表引用的工作表无法唯一定位；未使用旧图表缓存。')
     const source = matching[0], first = coordinate(match[3], match[4]), last = coordinate(match[5] ?? match[3], match[6] ?? match[4])
     if (first.row > last.row || first.column > last.column || first.row !== last.row && first.column !== last.column || Math.max(last.row - first.row, last.column - first.column) >= 200) return reject('图表仅显示不超过 200 点的连续单行或单列数据。')
-    const hiddenRows = new Set(descendants(source.xml, NS.sheet, 'row').filter(row => ['1', 'true', 'on'].includes(row.getAttribute('hidden') ?? '')).map(row => Number(row.getAttribute('r'))))
-    const hiddenColumns = descendants(source.xml, NS.sheet, 'col').filter(column => ['1', 'true', 'on'].includes(column.getAttribute('hidden') ?? ''))
-    const cells = cellMap(source), values: Scalar[] = []
+    const { cells, hiddenRows, hiddenColumns } = sourceData(source), values: Scalar[] = []
     for (let row = first.row; row <= last.row; row++) for (let column = first.column; column <= last.column; column++) {
       const ref = columnName(column) + row, cell = cells.get(ref)
       if (visibleOnly && (hiddenRows.has(row) || hiddenColumns.some(node => column >= Number(node.getAttribute('min')) && column <= Number(node.getAttribute('max'))))) return reject(`图表引用 ${source.name}!${ref} 的隐藏行列；此图表要求仅绘制可见数据，暂不猜测筛选后的图形。`)
@@ -159,7 +160,13 @@ export function inspectXlsxCharts(pkg: OfficePackage, sheet: Sheet, workbookShee
       if (!node) return ''
       const direct = child(node, 'v'), rich = child(node, 'rich')
       if (direct) { sources.push({ role, ...(seriesIndex === undefined ? {} : { seriesIndex }), origin: 'literal' }); return text(direct.textContent ?? '') }
-      if (rich) { sources.push({ role, origin: 'literal' }); return text(descendants(rich, NS.drawing, 't').map(entry => entry.textContent ?? '').join(''), role === 'title' ? 1000 : 500) }
+      if (rich) {
+        sources.push({ role, origin: 'literal' })
+        const paragraphs = children(rich, NS.drawing, 'p')
+        const content = (paragraphs.length ? paragraphs : [rich]).map(paragraph => descendants(paragraph, NS.drawing, '*')
+          .map(entry => entry.localName === 'br' ? '\n' : entry.localName === 't' ? entry.textContent ?? '' : '').join('')).join('\n')
+        return text(content, role === 'title' ? 1000 : 500)
+      }
       const content = values(node, false, role, seriesIndex)
       if (content.length !== 1) return reject('图表标题或系列名称没有唯一文本。')
       return String(content[0])
@@ -172,16 +179,23 @@ export function inspectXlsxCharts(pkg: OfficePackage, sheet: Sheet, workbookShee
     }
     const sourceSeries = children(kind, CHART, 'ser')
     if (!sourceSeries.length || sourceSeries.length > 20 || (chartType === 'pie' || chartType === 'donut') && sourceSeries.length !== 1) return reject('图表系列数量不受支持。')
+    const order = (source: Element) => Number(value(child(source, 'order')))
+    if (sourceSeries.every(source => Number.isFinite(order(source)))) sourceSeries.sort((a, b) => order(a) - order(b))
     let labels: string[] | undefined
     const series: NativeChartSeries[] = sourceSeries.map((source, index) => {
       const points = values(child(source, 'val'), true, 'values', index) as number[]
-      const categories = child(source, 'cat') ? values(child(source, 'cat'), false, 'categories', index).map(String) : points.map((_, point) => String(point + 1))
-      if (categories.length !== points.length || labels && JSON.stringify(labels) !== JSON.stringify(categories)) return reject('图表系列之间的分类或数据点数量不一致。')
-      labels ??= categories
+      const categorySource = child(source, 'cat')
+      if (categorySource) {
+        const categories = values(categorySource, false, 'categories', index).map(String)
+        if (labels && JSON.stringify(labels) !== JSON.stringify(categories)) return reject('图表系列之间的分类或数据点数量不一致。')
+        labels ??= categories
+      }
       const name = label(child(source, 'tx'), 'seriesName', index) || `系列 ${index + 1}`
       return { id: `series-${index}`, name, color: color(source, index), points: points.map((point, category) => ({ id: `point-${index}-${category}`, categoryId: `category-${category}`, value: point })) }
     })
-    const categories = labels!.map((label, index) => ({ id: `category-${index}`, label }))
+    // The category axis is shared. Number it only when no series supplies labels.
+    const categories = (labels ?? series[0].points.map((_, point) => String(point + 1))).map((label, index) => ({ id: `category-${index}`, label }))
+    if (series.some(entry => entry.points.length !== categories.length)) return reject('图表系列之间的分类或数据点数量不一致。')
     if (horizontal && value(child(child(categoryAxis, 'scaling'), 'orientation')) !== 'maxMin') { categories.reverse(); series.forEach(entry => entry.points.reverse()) }
     const title = label(child(child(chart, 'title'), 'tx'), 'title'), legend = child(chart, 'legend'), legendPosition = value(child(legend, 'legendPos')) ?? 'r'
     const style = { backgroundColor: '#ffffff', backgroundOpacity: 1, fontFamily: 'Microsoft YaHei, Noto Sans SC, sans-serif', fontSize: 20, textColor: '#1f2937', showLegend: !!legend,

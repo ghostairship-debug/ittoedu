@@ -68,7 +68,7 @@ export class ImageFileEditSession {
         pipeline = pipeline.extend({ top, bottom, left, right, extendWith: fill, background: color })
       } else if (operation.type === 'image.place') {
         pipeline = pipeline.composite([await placeImage(operation, crop(operation.rectangle, width, height))])
-      } else if (operation.type === 'image.mosaic') {
+      } else if (operation.type === 'image.mosaic' || operation.type === 'image.mosaic-region') {
         pipeline = pipeline.composite([await mosaicPatch(working, width, height, operation)])
       } else if (operation.type === 'image.rectangle' || operation.type === 'image.ink') {
         const stroke = operation.strokeWidth * Math.min(width, height)

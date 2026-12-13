@@ -10,12 +10,13 @@ const archive = z.object({
   board: z.object({ layers: z.array(z.object({ image: z.number().int().nonnegative().optional() }).passthrough()).max(2000) }).passthrough(),
 }).strict()
 
-// Keep one copy of each embedded image even if its layer has been duplicated.
+// Duplicated layers share a Blob. Importing or pasting the same file again creates a new one.
 export async function packDesign(board: DesignBoard) {
-  const images = [...new Set(board.layers.flatMap(l => l.image ? [l.image] : []))]
-  if (images.reduce((n, f) => n + Math.ceil(f.size / 3) * 4, 0) > limit || images.length > 1000 || board.layers.length > 2000) throw new Error(tooLarge)
-  const assets: string[] = []
-  for (const image of images) {
+  if (board.layers.length > 2000) throw new Error(tooLarge)
+  const images = new Map<Blob, number>(), urls = new Map<string, number>()
+  let assetBytes = 0
+  for (const { image } of board.layers) {
+    if (!image || images.has(image)) continue
     const url = await new Promise<string>((resolve, reject) => {
       const reader = new FileReader()
       reader.onload = () => resolve(String(reader.result))
@@ -23,9 +24,17 @@ export async function packDesign(board: DesignBoard) {
       reader.readAsDataURL(image)
     })
     if (!mime.test(url)) throw new Error('设计中存在不支持的图片类型。')
-    assets.push(url)
+    let index = urls.get(url)
+    if (index === undefined) {
+      assetBytes += url.length
+      if (assetBytes > limit || urls.size >= 1000) throw new Error(tooLarge)
+      index = urls.size
+      urls.set(url, index)
+    }
+    images.set(image, index)
   }
-  const layers = board.layers.map(({ image, ...layer }) => image ? { ...layer, image: images.indexOf(image) } : layer)
+  const assets = [...urls.keys()]
+  const layers = board.layers.map(({ image, ...layer }) => image ? { ...layer, image: images.get(image) } : layer)
   const bytes = new TextEncoder().encode(JSON.stringify({ format: 'guoling.design', version: 1, board: { ...board, layers }, assets }))
   if (bytes.byteLength > limit) throw new Error(tooLarge)
   return bytes

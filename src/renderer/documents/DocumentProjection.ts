@@ -263,7 +263,9 @@ export class DocumentProjection {
       command: captureComponentOperation(model.project, [{ type: 'data.set', instanceId, path, value: field.value! }]) }
     if (!this.queue.length) { this.expectedEpoch = this.state.committed!.epoch; this.expectedRevision = this.state.committed!.revision }
     ++this.projectionVersion
-    this.update({ composing: { instanceId, path: [...path] }, retainedComposition: null, draft: structuredClone(model) })
+    // The field and command above are detached. Until the first change the
+    // draft is the unchanged projection, just as in rebuildComponentDraft.
+    this.update({ composing: { instanceId, path: [...path] }, retainedComposition: null, draft: model })
   }
   /** IME updates a buffer through the same driver without producing operations or History. */
   updateComposition(value: JsonValue): Promise<void> {
@@ -363,6 +365,13 @@ export class DocumentProjection {
         this.dispose()
       }
     }
+  }
+
+  /** A delayed save reply belongs to the existing subscription. It cannot
+   * reconnect a closed view or clear an outstanding input error. */
+  acceptSaveResult(snapshot: DocumentSnapshot): void {
+    if (this.disposed || !this.state.connected) return
+    this.accept(snapshot)
   }
 
   /** An open caller may reuse its snapshot if it observed no same-document
@@ -642,7 +651,7 @@ export class DocumentProjection {
     return result
   }
 
-  async undo(): Promise<DocumentOperationResult> { await this.drain(); return this.enqueue({ type: 'undo' }) }
+  async undo(): Promise<DocumentOperationResult> { await this.synchronize(); return this.enqueue({ type: 'undo' }) }
   async undoLatestAgent(expectedTopOperationId?: string, assertCurrent?: () => void): Promise<DocumentOperationResult> {
     const snapshot = await this.drain()
     assertCurrent?.()
@@ -651,10 +660,15 @@ export class DocumentProjection {
     }
     return this.enqueue({ type: 'undo', expectedTopOperationId: snapshot.undoHead.operationId }, undefined, undefined, snapshot)
   }
-  async redo(): Promise<DocumentOperationResult> { await this.drain(); return this.enqueue({ type: 'redo' }) }
+  async redo(): Promise<DocumentOperationResult> { await this.synchronize(); return this.enqueue({ type: 'redo' }) }
   async drain(): Promise<DocumentSnapshot> {
     while (this.precommitGate) await this.precommitGate
     return this.drainForPrecommit()
+  }
+  /** Wait for the same authority as drain, without exporting a detached model to the caller. */
+  async synchronize(): Promise<void> {
+    while (this.precommitGate) await this.precommitGate
+    await this.synchronizeForPrecommit()
   }
   /** Main reads its own fresh canonical snapshot after this input-only acknowledgement. */
   async flushInput(): Promise<void> {
@@ -691,14 +705,28 @@ export class DocumentProjection {
   }
   /** The precommit owner reads the same authority while its own gate is held. */
   async drainForPrecommit(): Promise<DocumentSnapshot> {
+    return structuredClone(await this.synchronizeForPrecommit())
+  }
+  private async readAuthority(): Promise<DocumentSnapshot> {
+    const current = this.state.committed
+    if (current?.sequence !== undefined && this.api.readHead) {
+      // Save can prepare new resources without advancing revision. Only the same durable
+      // sequence can reuse the immutable model. Live access and save facts still come from Main.
+      const { kind, projectId: _projectId, ...head } = await this.api.readHead(this.documentId)
+      if (head.documentId === this.documentId && head.epoch === current.epoch && head.revision === current.revision
+        && head.sequence === current.sequence && kind === current.model.kind) return { ...head, model: current.model }
+    }
+    return this.api.read(this.documentId)
+  }
+  private async synchronizeForPrecommit(): Promise<DocumentSnapshot> {
     for (;;) {
       await this.flushInputForPrecommit()
-      try { this.accept(await this.api.read(this.documentId)) }
+      try { this.accept(await this.readAuthority()) }
       catch (error) {
         this.problem({ kind: 'disconnected', code: 'snapshot-unavailable', message: '无法读取当前权威文档；未确认输入已保留。' })
         throw error
       }
-      if (!this.queue.length && !this.previewTail) return structuredClone(this.state.committed!)
+      if (!this.queue.length && !this.previewTail) return this.state.committed!
     }
   }
   /** Inspect only this input's original operation. Unlike reattach, this never

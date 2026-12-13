@@ -192,7 +192,10 @@ export class ElementChangeTracker {
     if (this.source) {
       if (!isSourceDocumentModel(before) || !isSourceDocumentModel(after)) { this.invalidate(); return }
       const command = operation.mutation.type === 'command' ? operation.mutation.command : null
-      if (this.target.kind !== 'text-selection') {
+      // A single HTML element edit may also update a separate author record.
+      // Track those changes independently so the intervening source stays unowned.
+      const multipleSourceEdits = before.kind === 'text' && (own || inverse) && (operation.textChanges?.source.length ?? 0) > 1
+      if (this.target.kind !== 'text-selection' && !multipleSourceEdits) {
         const exact = command?.type === 'markdown.splice' ? { from: command.from, to: command.to, inserted: command.text.length } : undefined
         this.source.advance(before.source, after.source, own, inverse, exact, provenance)
         return
@@ -200,7 +203,9 @@ export class ElementChangeTracker {
       // Session supplies canonical splice coordinates. Recover each inserted segment
       // from its final committed position; the gaps never become an owned inverse.
       const acknowledged = (own || inverse || !!provenance) && operation.textChanges?.aggregateMappings?.find(mapping => documentDigest(mapping.before) === documentDigest(this.target))
-      const splices = operation.textChanges?.source
+      // Authoring wrappers can be removed and reinserted in the same transaction.
+      // Keep only the net changes for a single source range.
+      const splices = this.target.kind === 'text-selection' ? operation.textChanges?.source : undefined
       const stages: { before: string; after: string; from: number; to: number; inserted: number }[] = []
       let current = before.source
       if (splices?.length) for (let index = 0; index < splices.length; index++) {

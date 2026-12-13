@@ -11,7 +11,7 @@ afterEach(cleanup)
 
 function mount(overrides: Partial<CourseLightToolbarProps> = {}, workbench = false) {
   const actions = {
-    text: vi.fn(), image: vi.fn(), video: vi.fn(), audio: vi.fn(), error: vi.fn(), setMode: vi.fn(),
+    text: vi.fn(), image: vi.fn(), video: vi.fn(), audio: vi.fn(), error: vi.fn(),
   }
   const props: CourseLightToolbarProps = {
     documentId: 'document-1', isCurrentDocument: id => id === 'document-1',
@@ -21,7 +21,7 @@ function mount(overrides: Partial<CourseLightToolbarProps> = {}, workbench = fal
     mode: 'edit', reportError: actions.error,
     ...overrides,
   }
-  render(<CourseEditorChromeContext.Provider value={{ documentId: 'document-1', mode: 'light', setMode: actions.setMode, ...(workbench ? { workbench: { documentStatus: <span>已保存</span> } } : {}) }}>
+  render(<CourseEditorChromeContext.Provider value={{ documentId: 'document-1', ...(workbench ? { workbench: { documentStatus: <span>已保存</span> } } : {}) }}>
     <CourseLightToolbar {...props} />
   </CourseEditorChromeContext.Provider>)
   return actions
@@ -93,23 +93,22 @@ it('M21 inserts shapes and formulas from the workbench, saying where they go and
   expect(screen.getByRole('button', { name: '插入公式' })).toBeDisabled()
 })
 
-it('M21 keeps one fixed toolbar row with 另存为 and a single editor entry at the end', () => {
+it('keeps one fixed toolbar row with a page toggle and no editor switch', () => {
   const saveAs = vi.fn(), undoLatestAgent = vi.fn()
-  const actions = mount({ saveAs, canUndoLatestAgent: true, undoLatestAgent }, true)
+  mount({ saveAs, canUndoLatestAgent: true, undoLatestAgent }, true)
   const toolbar = screen.getByLabelText('常用工具')
   const labels = [...toolbar.querySelectorAll(':scope > .course-light-tools__row button')].map(button => button.getAttribute('aria-label') ?? button.textContent)
-  expect(labels).toEqual(['保存', '另存为', '撤销', '重做', '插入', '更多工具', '在编辑器中打开'])
+  expect(labels).toEqual(['页面', '保存', '另存为', '撤销', '重做', '插入', '更多工具'])
   fireEvent.click(screen.getByRole('button', { name: '另存为' }))
   expect(saveAs).toHaveBeenCalledOnce()
   fireEvent.click(screen.getByRole('button', { name: '更多工具' }))
   fireEvent.click(screen.getByRole('menuitem', { name: '撤销最近 AI 修改' }))
   expect(undoLatestAgent).toHaveBeenCalledOnce()
   expect(screen.queryByRole('button', { name: '深度编辑' })).toBeNull()
-  fireEvent.click(screen.getByRole('button', { name: '在编辑器中打开' }))
-  expect(actions.setMode).toHaveBeenCalledWith('deep')
+  expect(screen.queryByRole('button', { name: '在编辑器中打开' })).toBeNull()
 })
 
-it('keeps Save As next to Save while moving optional commands into "⋯" on a narrow workbench', () => {
+it('keeps Save As, redo and preview in the fitted row on a narrow workbench', () => {
   let report: (() => void) | undefined
   vi.stubGlobal('ResizeObserver', class { constructor(callback: () => void) { report = callback } observe() {} disconnect() {} })
   const width = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(420)
@@ -120,18 +119,22 @@ it('keeps Save As next to Save while moving optional commands into "⋯" on a na
     const save = screen.getByRole('button', { name: /^保存$/ })
     const copy = screen.getByRole('button', { name: '另存为' })
     expect(save.nextElementSibling).toBe(copy)
-    expect(screen.queryByRole('button', { name: '整课预览' })).toBeNull()
+    const preview = screen.getByRole('button', { name: '整课预览' })
+    expect(save.closest('.fit-row')).not.toBeNull()
+    expect(preview.closest('.fit-row')).toBe(save.closest('.fit-row'))
     fireEvent.click(copy)
     expect(saveAs).toHaveBeenCalledOnce()
     fireEvent.click(screen.getByRole('button', { name: '更多工具' }))
     expect(screen.queryByRole('menuitem', { name: '另存为' })).toBeNull()
-    expect(screen.getByRole('menuitem', { name: '重做' })).toBeEnabled()
-    fireEvent.click(screen.getByRole('menuitem', { name: '整课预览' }))
+    expect(screen.queryByRole('menuitem', { name: '重做' })).toBeNull()
+    expect(screen.queryByRole('menuitem', { name: '整课预览' })).toBeNull()
+    expect(screen.getByRole('button', { name: '重做' })).toBeEnabled()
+    fireEvent.click(preview)
     expect(onPreview).toHaveBeenCalledOnce()
   } finally { width.mockRestore(); vi.unstubAllGlobals() }
 })
 
-it('M21 puts 整课预览 and 导出 in the top bar, before the editor entry, with the editor’s export formats', () => {
+it('keeps 整课预览、导入、导出 together in the toolbar with every export format', () => {
   const onPreview = vi.fn(), onExport = vi.fn()
   mount({ onPreview, onExport, hasFlowSurface: false }, true)
   const row = screen.getByLabelText('常用工具')
@@ -139,16 +142,14 @@ it('M21 puts 整课预览 and 导出 in the top bar, before the editor entry, wi
   expect(order.indexOf('整课预览')).toBeGreaterThan(order.indexOf('插入'))
   expect(order.indexOf('导入')).toBe(order.indexOf('整课预览') + 1)
   expect(order.indexOf('导出')).toBe(order.indexOf('导入') + 1)
-  expect(order.indexOf('在编辑器中打开')).toBeGreaterThan(order.indexOf('导出'))
+  expect(order).not.toContain('在编辑器中打开')
   fireEvent.click(screen.getByRole('button', { name: '整课预览' }))
   expect(onPreview).toHaveBeenCalledOnce()
-  fireEvent.click(screen.getByTestId('light-export-menu-trigger'))
+  fireEvent.click(screen.getByTestId('export-menu-trigger'))
   const formats = screen.getByRole('menu', { name: '选择导出格式' })
   expect([...formats.querySelectorAll('[role="menuitem"] strong')].map(element => element.textContent)).toEqual(
     ['单文件 HTML', '网页包', 'PowerPoint（PPTX）', 'PDF', 'DOCX 讲义'])
-  expect(screen.getByTestId('light-export-docx')).toBeDisabled()
-  fireEvent.click(screen.getByTestId('light-export-single-html'))
+  expect(screen.getByTestId('export-docx')).toBeDisabled()
+  fireEvent.click(screen.getByTestId('export-single-html'))
   expect(onExport).toHaveBeenCalledWith('single-html', 'offline-portable')
-  // No project check in the workbench.
-  expect(screen.queryByRole('button', { name: /工程检查/ })).toBeNull()
 })

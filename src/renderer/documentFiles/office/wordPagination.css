@@ -1,18 +1,67 @@
-.office-word-page-navigation{display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding:6px 10px;min-height:30px;flex-shrink:0;border-bottom:1px solid #d9e0e8;background:#f8fafc;font-size:12px;color:#53657a}
-.office-word-page-navigation>span{flex:1;min-width:160px}
-.office-word-page-navigation button,.office-word-page-navigation input{font:inherit;border:1px solid #ccd6e2;border-radius:4px;background:white;color:inherit;padding:4px 8px}
-.office-word-page-navigation button:disabled{opacity:.45}
-.office-word-page-navigation label{display:flex;align-items:center;gap:4px}
-.office-word-page-navigation input{width:52px}
-.office-word-pagination-canvas{margin:0 auto;padding-bottom:24px}
-.office-word-pagination-canvas>.office-leaf-hint{font-size:12px;margin:0 0 12px}
-.office-word-pagination-canvas>.office-word-story{background:white;padding:10px 14px;margin:0 0 12px;border:1px solid #d9e2ec}
-.office-word-pagination-canvas>.office-word-paper+.office-word-story{margin-top:28px}
-.office-word-paper--paged{position:relative;background:transparent;box-shadow:none}
-.office-word-pagination-host{position:relative;z-index:1}
-.office-word-page-shells{position:absolute;inset:0;pointer-events:none;user-select:none;z-index:0}
-.office-word-page-shell{position:absolute;left:0;width:100%;background:white;box-shadow:0 2px 14px #2639561a}
-.office-word-page-shell>span{position:absolute;right:6px;bottom:-20px;font:11px/16px system-ui,sans-serif;color:#66778c;white-space:nowrap}
-.office-word-prosemirror[data-word-pagination-flow]{display:flow-root}
-.office-word-prosemirror[data-word-pagination-flow]>.tableWrapper{display:flow-root}
-.office-word-prosemirror .office-word-page-space{display:block;box-sizing:border-box;margin:0!important;padding:0!important;border:0!important;min-height:0;pointer-events:none;user-select:none;overflow:hidden}
+.office-word-page-navigation { flex: none; }
+.office-word-page-tools {
+  display: flex;
+  align-items: center;
+  min-height: 40px;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+.office-word-page-guide-toggle { margin-inline: 4px 8px; }
+.office-word-page-tools input[type=number] { width: 56px; padding-inline: 4px; }
+.office-word-page-tools [data-word-page-count] { color: var(--text-primary); }
+.office-word-page-tools [data-word-page-count="0"] {
+  max-width: 30em;
+  font-size: 12px;
+  white-space: normal;
+}
+.office-word-workspace .office-leaf-scroll {
+  cursor: grab;
+  padding-bottom: calc(12px + var(--assistant-clearance, 0px));
+  scroll-padding-bottom: var(--assistant-clearance, 0px);
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+  overscroll-behavior: contain;
+}
+.office-word-workspace .office-leaf-scroll[data-panning],
+.office-word-workspace .office-leaf-scroll[data-panning] * { cursor: grabbing; }
+.office-word-workspace .office-leaf-scroll > .office-leaf-hint { margin: 0 auto 12px; text-align: center; }
+.office-word-pagination-canvas { margin: 0 auto; padding-bottom: 24px; }
+.office-word-paper {
+  position: relative;
+  width: 100%;
+  min-height: 900px;
+  padding: 44px 54px;
+  background: #fff;
+  color: #17212e;
+  color-scheme: light;
+  font: 14px/1.5 system-ui,sans-serif;
+  box-shadow: var(--shadow-md);
+}
+.office-word-paper--paged { background: transparent; box-shadow: none; }
+.office-word-pagination-host { position: relative; z-index: 1; }
+.office-word-page-shells { position: absolute; inset: 0; pointer-events: none; user-select: none; z-index: 0; }
+.office-word-page-shell { position: absolute; left: 0; width: 100%; background: #fff; box-shadow: var(--shadow-md); }
+.office-word-page-shell > span {
+  position: absolute;
+  right: 6px;
+  bottom: -20px;
+  font: 12px/16px system-ui,sans-serif;
+  padding-inline: 4px;
+  border-radius: 3px;
+  background: #eaf0f1;
+  color: #506569;
+  white-space: nowrap;
+}
+.office-word-prosemirror[data-word-pagination-flow] { display: flow-root; }
+.office-word-prosemirror[data-word-pagination-flow] > .tableWrapper { display: flow-root; }
+.office-word-prosemirror .office-word-page-space {
+  display: block;
+  box-sizing: border-box;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+  min-height: 0;
+  pointer-events: none;
+  user-select: none;
+  overflow: hidden;
+}

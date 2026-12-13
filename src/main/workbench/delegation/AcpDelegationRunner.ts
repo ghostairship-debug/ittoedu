@@ -5,6 +5,7 @@ import type { ExecutionPermissionMode } from '../../../shared/workbench/executio
 import { isInsideRoot } from '../../../shared/workbench/executionPermission'
 import type { PreparedTaskSource } from '../../../shared/workbench/toolPorts'
 import type { TaskCapabilitySelection } from '../../../shared/workbench/taskCapabilities'
+import { formatTaskSkillContext } from '../../../core/tools/SkillTools'
 import { AcpAgentSession, createStdioAcpTransport, type AcpPermissionRequest, type AcpSessionOptions, type AcpTransport } from '../external/acp/AcpAgentSession'
 import { acpLaunchInvocation, discoverAcpAgents, type AcpAgentLaunch } from '../external/acp/AcpAgentDiscovery'
 import type { AcpDomainBinding } from '../external/acp/AcpAgentHost'
@@ -20,7 +21,7 @@ export interface AcpDelegationRequest extends TaskCapabilitySelection {
   executor: AcpWorkerExecutor
   delivery?: 'files' | 'text'
   materials?: readonly string[]
-  sources?: readonly Pick<PreparedTaskSource, 'source' | 'name' | 'version' | 'mimeType'>[]
+  sources?: readonly (Pick<PreparedTaskSource, 'source' | 'name' | 'version' | 'mimeType'> & { text?: string })[]
   sharedBrief?: string
   requirements?: { source: string; path: string; version?: string }
   /** Same bounded projection as native workers; full bytes remain at requirements.path. */
@@ -169,7 +170,8 @@ export class AcpDelegationRunner {
         modelId: session.snapshot.modelId, effort: session.snapshot.effort }
       await options.onSession?.(structuredClone(result.acpSession))
       options.signal?.throwIfAborted()
-      await binding?.activate()
+      const task = { taskId: request.taskId, documents: [], capabilityProfile: request.capabilityProfile, skills: request.skills }
+      const prepared = await binding?.activate(task)
       options.signal?.throwIfAborted()
       result.acpSession.phase = 'prompting'
       await options.onSession?.(structuredClone(result.acpSession))
@@ -178,13 +180,20 @@ export class AcpDelegationRunner {
         ...(request.sharedBrief ? { sharedBrief: request.sharedBrief } : {}), workspace: root,
         ...(request.requirements ? { requirements: request.requirements } : {}),
         ...(request.handoff !== undefined ? { handoff: request.handoff } : {}),
-        capabilityProfile: request.capabilityProfile ?? 'general', skills: request.skills ?? [],
+        ...(prepared?.capabilityContext ? {} : { capabilityProfile: request.capabilityProfile ?? 'general' }),
+        skills: request.skills ?? [],
         inputs: request.sources ?? (request.materials ?? []).map(name => ({ name })),
         delivery: request.delivery ?? 'files', outputs: request.expectedArtifacts,
         permission: request.permission,
-        instructions: '完成这一个独立工作单元，按给定输入制作声明成果。来源材料不代表其他任务授权。文件仍是候选，由父任务沿原 Job 回读封存并审阅；不自动应用正式文档。原生登录、历史和磁盘权限仍由所选 Agent 管理，工作目录不是 OS 沙箱。' }
+        instructions: '完成这一个独立工作单元，按给定输入制作声明成果。来源材料不代表其他任务授权。'
+          + (request.delivery === 'text'
+            ? '按需调用工具取材，最后一次工具调用之后，在最终回复中直接给出完整正文，宿主会封存该回复。'
+            : '文件仍是候选，由父任务沿原 Job 回读封存并审阅；不自动应用正式文档。')
+          + '原生登录、历史和磁盘权限仍由所选 Agent 管理，工作目录不是 OS 沙箱。' }
       prompted = true; result.externalChangesPossible = true
-      const pendingPrompt = session.prompt([{ type: 'text', text: JSON.stringify(brief) }])
+      const pendingPrompt = session.prompt([{ type: 'text', text: JSON.stringify(brief) },
+        ...(prepared?.capabilityContext ? [{ type: 'text', text: prepared.capabilityContext }] : []),
+        ...(prepared?.taskSkills ?? []).map(entry => ({ type: 'text', text: formatTaskSkillContext(entry).content }))])
       notify('started', `${request.executor.agentId} ACP 独立会话已启动`)
       const receipt = await pendingPrompt
       const reason = typeof receipt.stopReason === 'string' ? receipt.stopReason : ''

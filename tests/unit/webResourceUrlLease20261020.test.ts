@@ -33,7 +33,18 @@ it('keeps one original resource payload in the parser table and compact addresse
   const html = authoredDocumentBootstrap(projected.data as any, { nonce: 'lease-proof', instanceId: original.id,
     resources: { 'asset-one': image }, resourceCss: (original.data as any).css, bridge: authoredDocumentProgramsSource })
   expect(html.split(image).length - 1).toBe(1)
-  expect(html).toContain('document.write(')
+  expect(html).toContain('<script>document.write(window["__guoling_parser_lease_proof"].project(')
   expect(html).toContain('cw-resource:picture')
   expect(original.data).toMatchObject({ html: expect.stringContaining('src="cw-resource:picture"') })
+})
+
+it('leaves a resource-independent authored tail to the native parser after bootstrap', () => {
+  const leading = '<!doctype html><html><head data-author="head">'
+  const tail = '<script type="application/json" id="payload">{"text":"保持原文"}</script></head>'
+    + '<body><script>window.first = document.getElementById("payload").textContent;</script></body></html>'
+  const html = authoredDocumentBootstrap({ html: leading + tail }, {
+    nonce: 'native-tail', instanceId: 'web', resources: { image: 'data:image/png;base64,AA==' }, bridge: authoredDocumentProgramsSource,
+  })
+  expect(html.startsWith(leading + '<meta charset="utf-8"><script>')).toBe(true)
+  expect(html.endsWith(tail)).toBe(true)
 })

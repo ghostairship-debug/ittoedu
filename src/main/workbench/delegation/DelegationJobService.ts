@@ -20,6 +20,7 @@ import { NativeTaskCapacity } from './NativeTaskCapacity'
 import { SnapshotCaptureMetrics, type SnapshotCapturePerformance } from './snapshotCaptureMetrics'
 import { FrozenSnapshotFiles, linkFrozenFile } from './frozenSnapshotFiles'
 import { nativeTaskRequirementsContext } from './nativeTaskRequirements'
+import { creationManuscripts } from './freezeTaskInputs'
 import type { AcpDelegationIntent, NativeCollaborationPeer, NativeDelegationMessage, NativeTaskTargetReceipt } from '../../../shared/workbench/delegation'
 import { captureNativeTaskTargetReceipt, nativeTaskTargetReceiptContexts } from './frozenNativeTaskTargetContexts'
 import { resolveTaskSourceBindings, validateSealedTaskModuleBindings, TaskSourceBindingError,
@@ -632,24 +633,30 @@ export class DelegationJobService {
       sources = textDelivery ? allSources : this.nativeTaskSources(allSources, task.expectedArtifacts)
       acceptedRequirements = requirements ? sources.at(-1) : undefined
       requirementsContext = acceptedRequirements ? nativeTaskRequirementsContext(acceptedRequirements) : undefined
+      if (textDelivery && requirementsContext?.textProduct) task.expectedArtifacts = [artifactName(requirementsContext.textProduct)]
       task.materials = sources.map(source => source.name)
-      return this.createTaskCopy(input.jobId, copyRoot, sources, true, signal, copyRoot, task.expectedArtifacts)
-    }, (active, onEvent, actual) => this.acpRunner.run({ runId: input.runId, jobId: input.jobId, taskId: input.taskId,
-      goal: input.intent.goal, copyRoot: actual, permission: input.permission, executor: input.intent.executor,
-      delivery: input.intent.delivery, sharedBrief: input.intent.sharedBrief ?? requirementsContext?.sharedBrief, materials: task.materials,
-      capabilityProfile: requirementsContext?.capabilityProfile ?? input.intent.capabilityProfile,
-      skills: requirementsContext?.skills ?? input.intent.skills,
-      ...(acceptedRequirements ? { requirements: { source: acceptedRequirements.source, path: acceptedRequirements.name, version: acceptedRequirements.version } } : {}),
-      ...(requirementsContext?.advisory?.workflow !== undefined ? { handoff: requirementsContext.advisory.workflow } : {}),
-      sources: sources.map(({ source, name, version, mimeType }) => ({ source, name, version, mimeType })),
-      expectedArtifacts: textDelivery ? [] : task.expectedArtifacts }, {
-      signal: active.controller.signal, onEvent,
-      onSession: async receipt => { await this.update(input.jobId, job => { job.acpSession = structuredClone(receipt) }) },
-      onDomainRun: async runId => { await this.update(input.jobId, job => { job.externalRunIds = [...new Set([...(job.externalRunIds ?? []), runId])] }) },
-      onReceipt: receipt => this.persistAcpReceipt(input.jobId, actual, task.expectedArtifacts, textDelivery, active.controller.signal, receipt),
-      verify: async ({ artifacts }) => ({ accepted: artifacts.length === task.expectedArtifacts.length && artifacts.every(value => value.bytes > 0),
-        detail: 'ACP 声明成果已从原工作副本完整回读；等待父任务审阅和正式交付。' }),
-    }), false, scope, textDelivery, { acpIntent: input.intent,
+      return this.createTaskCopy(input.jobId, copyRoot, sources, true, signal, copyRoot, textDelivery ? [] : task.expectedArtifacts)
+    }, (active, onEvent, actual) => {
+      const skills = requirementsContext?.skills ?? input.intent.skills
+      const manuscripts = creationManuscripts({ skills }, sources)
+      return this.acpRunner.run({ runId: input.runId, jobId: input.jobId, taskId: input.taskId,
+        goal: input.intent.goal, copyRoot: actual, permission: input.permission, executor: input.intent.executor,
+        delivery: input.intent.delivery, sharedBrief: input.intent.sharedBrief ?? requirementsContext?.sharedBrief, materials: task.materials,
+        capabilityProfile: requirementsContext?.capabilityProfile ?? input.intent.capabilityProfile,
+        skills,
+        ...(acceptedRequirements ? { requirements: { source: acceptedRequirements.source, path: acceptedRequirements.name, version: acceptedRequirements.version } } : {}),
+        ...(requirementsContext?.advisory?.workflow !== undefined ? { handoff: requirementsContext.advisory.workflow } : {}),
+        sources: sources.map(({ source, name, version, mimeType }) => ({ source, name, version, mimeType,
+          ...(manuscripts.has(name) ? { text: manuscripts.get(name) } : {}) })),
+        expectedArtifacts: textDelivery ? [] : task.expectedArtifacts }, {
+        signal: active.controller.signal, onEvent,
+        onSession: async receipt => { await this.update(input.jobId, job => { job.acpSession = structuredClone(receipt) }) },
+        onDomainRun: async runId => { await this.update(input.jobId, job => { job.externalRunIds = [...new Set([...(job.externalRunIds ?? []), runId])] }) },
+        onReceipt: receipt => this.persistAcpReceipt(input.jobId, actual, task.expectedArtifacts, textDelivery, active.controller.signal, receipt),
+        verify: async ({ artifacts }) => ({ accepted: artifacts.length === task.expectedArtifacts.length && artifacts.every(value => value.bytes > 0),
+          detail: 'ACP 声明成果已从原工作副本完整回读；等待父任务审阅和正式交付。' }),
+      })
+    }, false, scope, textDelivery, { acpIntent: input.intent,
       capture: async signal => {
         if (this.nativeRunner?.requirements) {
           const { executor: _executor, ...intent } = input.intent
@@ -785,7 +792,9 @@ export class DelegationJobService {
       // A new worker owns explicit inputs and targets. The ordinary delegate's
       // default parent focus contributes only this JSON source (no source files),
       // and must not turn an unrelated open document into worker context.
-      const isolated = requirements && nativeTaskRequirementsContext(requirements).mode === 'isolated'
+      const context = requirements && nativeTaskRequirementsContext(requirements)
+      const isolated = context?.mode === 'isolated'
+      if (textDelivery && context?.textProduct) task.expectedArtifacts = [artifactName(context.textProduct)]
       const allSources = prepared.filter(source => !(isolated && !input.intent.target && source.source.startsWith('task-target:')))
       if (requirements) {
         const names = new Set(allSources.map(source => source.name))
@@ -807,7 +816,7 @@ export class DelegationJobService {
         if (nativeTargets) { job.nativeTargets = nativeTargets; delete job.targetContext }
         else job.targetContext = targetContext })
       signal.throwIfAborted()
-      if (!from) return this.createTaskCopy(input.jobId, copyRoot, sources, true, signal, copyRoot, task.expectedArtifacts)
+      if (!from) return this.createTaskCopy(input.jobId, copyRoot, sources, true, signal, copyRoot, textDelivery ? [] : task.expectedArtifacts)
       const previous = await this.serial(from.jobId, () => this.load(from.jobId))
       signal.throwIfAborted()
       if (!previous || previous.runId !== from.runId || previous.executionKind !== 'native')
@@ -1292,7 +1301,7 @@ export class DelegationJobService {
       if (!result.textDelivery?.text.trim())
         throw new DelegationJobError('text-delivery-missing', '原生文字子任务没有可封存的最终正文；未采用进度消息或摘要代替成果')
       result.candidateComplete = result.textDelivery.complete
-      artifacts.push(await this.snapshotArtifactBytes(jobId, 'report.md', new TextEncoder().encode(result.textDelivery.text)))
+      artifacts.push(await this.snapshotArtifactBytes(jobId, expectedArtifacts[0]!, new TextEncoder().encode(result.textDelivery.text)))
     } else if (!result.documentDelivery) {
       const frozenBindings = (await this.load(jobId))?.frozenModuleBindings?.entries ?? []
       const metrics = this.active.get(jobId)?.snapshotMetrics
@@ -1401,7 +1410,7 @@ export class DelegationJobService {
     job.exitCode = result.exitCode
     if (job.nativeIntent?.delivery === 'text' || job.acpIntent?.delivery === 'text') {
       const completeness = result.candidateComplete === true ? '完整' : result.candidateComplete === false ? '不完整' : '完整程度未确认'
-      const report = job.status === 'ready' && !job.stopped ? job.artifacts.find(artifact => artifact.name === 'report.md') : undefined
+      const report = job.status === 'ready' && !job.stopped ? job.artifacts.find(artifact => artifact.name === job.expectedArtifacts[0]) : undefined
       job.summary = report && job.frozenReview ? result.textDelivery?.text : report
         ? `文字成果已封存（${completeness}）；正文按需读取 source=${delegationArtifactSource(job.jobId, report.name)}。`
         : `文字交付 ${job.status}；候选${completeness}；无可交付的封存正文。`

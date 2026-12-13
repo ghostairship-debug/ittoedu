@@ -1,4 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react'
+import { createPortal } from 'react-dom'
+import { FitRow } from '../ui/FitRow'
+import './ExecutionSettingsPanel.css'
 import type { ExecutionConnectionView, ExecutionProfile, ExecutionRole, ExecutionRoleSelection, ExecutionSettingsView } from '../../shared/workbench/executionSettings'
 import { DEFAULT_NATIVE_CONCURRENCY_LIMIT, MAX_NATIVE_CONCURRENCY_LIMIT, executionRoles } from '../../shared/workbench/executionSettings'
 import { executionNativeConcurrencySchema, executionSettingsConnectionSchema, executionSettingsRolesSchema, type DiscoveredModels, type DiscoveredReasoningEffort, type ExecutionSettingsAPI, type SaveExecutionConnectionDesktop } from '../../shared/workbench/executionSettingsDesktop'
@@ -78,11 +81,16 @@ function verifiedRoleCandidates(settings: ExecutionSettingsView, entry: Executio
 }
 const field: CSSProperties = { display: 'grid', gap: 5, minWidth: 0 }
 const grid: CSSProperties = { display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(min(250px,100%),1fr))', gap: 12 }
+const settingsSections = [
+  ['account', '账号登录'], ['agents', '子任务'], ['models', '模型角色'],
+  ['advanced', '高级模型'], ['connections', '连接管理'], ['services', '更多服务'],
+] as const
 
 /** Only edits next-task settings. Saving a connection never claims that a model has been verified. */
 export function ExecutionSettingsPanel({ open, entry = 'default', onClose, api: suppliedAPI, onSaved }: ExecutionSettingsPanelProps) {
   const api = suppliedAPI ?? window.desktopAPI?.executionSettings
   const dialog = useRef<HTMLElement>(null), generation = useRef(0)
+  const [currentSection, setCurrentSection] = useState('account')
   const [settings, setSettings] = useState<ExecutionSettingsView | null>(null)
   const [selectedId, setSelectedId] = useState('')
   const [connection, setConnection] = useState<ConnectionDraft>(blankConnection)
@@ -132,6 +140,7 @@ export function ExecutionSettingsPanel({ open, entry = 'default', onClose, api: 
     setImageConnectionId(''); setImageModel(''); setConfirmImageUnification(false)
     if (!open) return
     const priorFocus = document.activeElement as HTMLElement | null
+    setCurrentSection('account')
     dialog.current?.querySelector<HTMLButtonElement>('button')?.focus()
     setSettings(null); setSelectedId(''); setConnection(entry === 'chatgpt-oauth' ? oauthConnection() : blankConnection()); setRoles(roleDrafts())
     if (!api) { setError('当前环境没有模型连接设置服务。'); return }
@@ -220,12 +229,20 @@ export function ExecutionSettingsPanel({ open, entry = 'default', onClose, api: 
   if (!open) return null
 
   const close = () => { if (!busy) { setApiKey(''); onClose() } }
-  const jumpTo = (section: 'account' | 'agents' | 'models' | 'connections' | 'services') => {
+  const jumpTo = (section: typeof settingsSections[number][0]) => {
     const target = dialog.current?.querySelector<HTMLElement>(`[data-settings-section="${section}"]`)
     if (!target) return
     if (target instanceof HTMLDetailsElement) target.open = true
+    setCurrentSection(section)
     target.scrollIntoView?.({ block: 'start' })
     target.focus({ preventScroll: true })
+  }
+  const followScroll = (body: HTMLElement) => {
+    const top = body.getBoundingClientRect().top + 28
+    const sections = [...body.querySelectorAll<HTMLElement>('[data-settings-section]')]
+    const current = body.scrollTop + body.clientHeight >= body.scrollHeight - 1
+      ? sections.at(-1) : sections.reverse().find(section => section.getBoundingClientRect().top <= top)
+    setCurrentSection(current?.dataset.settingsSection ?? 'account')
   }
   const keys = (event: KeyboardEvent<HTMLElement>) => {
     if (event.nativeEvent.isComposing) return
@@ -469,7 +486,7 @@ export function ExecutionSettingsPanel({ open, entry = 'default', onClose, api: 
      const catalogError = chosen && catalogErrors[catalogKey(chosen)]
      const noChoices = choices.length === 0
      const modelLabel = role === 'conversation' ? '主力模型' : imageRole ? `${roleLabels[role]}图片模型` : `${roleLabels[role]}模型`
-     const section = <section key={role} aria-label={`${roleLabels[role]}配置`} style={{ borderTop: '1px solid var(--border-color, #d0d5dd)', paddingTop: 12, minWidth: 0 }}>
+     const section = <section key={role} aria-label={`${roleLabels[role]}配置`} className="settings-model">
       <h3 style={{ fontSize: 14, margin: '0 0 8px' }}>{roleLabels[role]}</h3>
       {imageRole && <p style={{ margin: '0 0 10px', fontSize: 13 }}>图片使用本次任务冻结的 ChatGPT OAuth 或已启用 OpenAI Images API 的连接。可点选目录中的图片模型或手动填写准确 ID；保存名称不代表能力已验证。API 路径当前仅支持单张参考图编辑。</p>}
       <div style={grid}>
@@ -518,12 +535,12 @@ export function ExecutionSettingsPanel({ open, entry = 'default', onClose, api: 
               key={`${roles[role].model}:${roles[role].capabilityModel}`} parameters={parameters ?? {}} resolved={resolved} disabled={busy || !parameters}
               onChange={next => patchRole(role, { parameters: JSON.stringify(next, null, 2) })} />
             : resolved.kind === 'budget' ? <small>该型号使用数值控制思考；当前连接的参数格式尚未识别。</small>
-            : resolved.choices.length > 0 ? <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-              <span>{resolved.kind === 'toggle' ? '思考模式' : '推理强度'}</span>
+            : resolved.choices.length > 0 ? <><span>{resolved.kind === 'toggle' ? '思考模式' : '推理强度'}</span>
+              <FitRow className="settings-effort">
               <button type="button" aria-pressed={effort === undefined} onClick={() => chooseRoleEffort(role, undefined, resolved)}>默认</button>
               {resolved.choices.map(choice => <button type="button" key={choice.effort} aria-pressed={effort === choice.effort}
                 onClick={() => chooseRoleEffort(role, choice.effort, resolved)}>{choice.label ?? effortLabels[choice.effort]}</button>)}
-            </div> : <small>尚未识别可调思考。若这是供应商别名，可选择对应参考型号。</small>}
+            </FitRow></> : <small>尚未识别可调思考。若这是供应商别名，可选择对应参考型号。</small>}
           <details open={Boolean(roles[role].capabilityModel)}><summary>参考型号</summary>
             <ModelReferencePicker models={modelKnowledge} label={`${roleLabels[role]}参考型号`}
               value={reference ? knowledgeKey(reference) : roles[role].capabilityModel} disabled={busy}
@@ -553,49 +570,52 @@ export function ExecutionSettingsPanel({ open, entry = 'default', onClose, api: 
     return section
 
   }
-  return <div className="modal-backdrop" role="presentation">
-    <section ref={dialog} className="modal execution-settings-panel" role="dialog" aria-modal="true" aria-labelledby="execution-settings-title" onKeyDown={keys}
-      style={{ width: 'min(920px, calc(100vw - 32px))', maxHeight: '90vh', overflow: 'hidden', padding: 0, display: 'flex', flexDirection: 'column' }}>
+  return createPortal(<div className="modal-backdrop execution-settings-layer" role="presentation">
+    <section ref={dialog} className="modal execution-settings-panel" role="dialog" aria-modal="true" aria-labelledby="execution-settings-title" onKeyDown={keys}>
       <header className="execution-settings-panel__header">
         <h2 id="execution-settings-title" style={{ margin: 0 }}>模型与连接</h2>
         <button type="button" className="secondary-button execution-settings-panel__close" onClick={close} disabled={busy} aria-label="关闭模型连接设置" title="关闭模型连接设置">×</button>
       </header>
       {entry === 'default' && <nav className="settings-index" aria-label="设置导航">
-        <button type="button" onClick={() => jumpTo('account')}>账号登录</button>
-        <button type="button" onClick={() => jumpTo('agents')}>子任务</button>
-        <button type="button" onClick={() => jumpTo('models')}>模型角色</button>
-        <button type="button" onClick={() => jumpTo('connections')}>连接管理</button>
-        <button type="button" onClick={() => jumpTo('services')}>更多服务</button>
+        <FitRow className="settings-actions">
+          {settingsSections.map(([id, label]) => <button key={id} type="button"
+            aria-current={currentSection === id ? 'location' : undefined} onClick={() => jumpTo(id)}>{label}</button>)}
+        </FitRow>
       </nav>}
-      <div className="execution-settings-panel__body">
-      <p data-settings-section="account" tabIndex={-1} style={{ margin: 0 }}>登录后为未配置的主力、压缩和图片角色推荐模型；已有选择和未保存的手动修改保留。下次任务生效，计费按所选连接。</p>
-      <section aria-label="ChatGPT 登录" style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center' }}>
+      <div className="execution-settings-panel__body" onScroll={entry === 'default' ? event => followScroll(event.currentTarget) : undefined}>
+      <section aria-label="ChatGPT 登录" className="settings-account" data-settings-section="account" tabIndex={-1}>
+        <div>
+        <h3>ChatGPT 账号</h3>
+        <p>登录后为未配置的主力、压缩和图片角色推荐模型；已有选择和未保存的手动修改保留。下次任务生效，计费按所选连接。</p>
         {loggedInAccounts.length > 0 && <small>已登录 ChatGPT：{loggedInAccounts.map(item => `${item.connection.accountId} · ${billingLabels[item.connection.billing.kind]}`).join('；')}</small>}
         {entry === 'chatgpt-oauth' && <p style={{ margin: 0 }}>通过系统浏览器登录当前账号，读取模型目录；此过程不会发起生成。</p>}
+        </div>
+        <div>
         {oauthImageConnections.length > 1 && <label style={field}>ChatGPT 账号<select aria-label="ChatGPT 账号" value={loginConnection?.connection.id ?? ''} onChange={event => choose(oauthImageConnections.find(item => item.connection.id === event.target.value))}>
           {oauthImageConnections.map(item => <option key={item.connection.id} value={item.connection.id}>{item.connection.accountId}{item.hasCredential ? '（已登录）' : '（未登录）'}</option>)}
         </select></label>}
         <button type="button" className="primary-button" disabled={busy || !settings?.secureStorageAvailable || Boolean(loginId)} onClick={() => void startLogin(true)}>
           {loginConnection?.hasCredential ? '重新登录 ChatGPT' : '登录 ChatGPT'}
         </button>
+        {loginId && <button type="button" className="secondary-button" onClick={() => void cancelLogin()}>取消 ChatGPT 登录</button>}
+        </div>
       </section>
-      {error && <p role="alert" style={{ color: 'var(--danger, #b42318)', margin: 0 }}>{error}</p>}
-      {status && <p role="status" style={{ margin: 0 }}>{status}</p>}
-      {loginId && <button type="button" className="secondary-button" onClick={() => void cancelLogin()} style={{ justifySelf: 'start' }}>取消 ChatGPT 登录</button>}
       {settings && !settings.secureStorageAvailable && <p role="alert">系统安全凭据存储不可用，无法修改模型角色或读取密钥；免 Key 搜索设置仍可保存，原配置保留。</p>}
       {entry === 'default' && <fieldset data-settings-section="agents" tabIndex={-1} disabled={busy || !settings} style={{ border: 0, padding: 0, margin: 0, display: 'grid', gap: 8 }}>
         <legend style={{ fontWeight: 600 }}>子任务协作</legend>
-        <label style={field}>子任务并发上限<input type="number" min={1} max={MAX_NATIVE_CONCURRENCY_LIMIT} step={1}
+        <FitRow className="settings-actions">
+        <label className="settings-count">子任务并发上限<input type="number" min={1} max={MAX_NATIVE_CONCURRENCY_LIMIT} step={1}
           value={nativeConcurrency} onChange={event => setNativeConcurrency(event.target.value)} /></label>
+        <button type="button" className="secondary-button" onClick={() => void saveNativeConcurrency()}>保存子任务设置</button>
+        </FitRow>
         <small>默认 10，可设为 1–32；新任务生效。同一任务树共享上限，超出的子任务排队。</small>
-        <button type="button" className="secondary-button" onClick={() => void saveNativeConcurrency()} style={{ justifySelf: 'start' }}>保存子任务设置</button>
       </fieldset>}
       <fieldset data-settings-section="models" tabIndex={-1} disabled={busy || !settings || !settings.secureStorageAvailable} style={{ border: 0, padding: 0, margin: 0, display: 'grid', gap: 12 }}>
         <legend style={{ fontWeight: 600, marginBottom: 10 }}>下次任务使用的模型</legend>
         <div className="execution-settings-primary-models" role="group" aria-label="默认模型配置" style={grid}>
           {renderRole('conversation')}
           {renderRole('compression')}
-      <section aria-label="图片服务配置" style={{ borderTop: '1px solid var(--border-color, #d0d5dd)', paddingTop: 12, minWidth: 0 }}>
+      <section aria-label="图片服务配置" className="settings-model">
         <h3 style={{ fontSize: 14, margin: '0 0 8px' }}>图片模型{imageRolesDiffer ? '（生成与编辑分别配置）' : ''}</h3>
       <fieldset disabled={busy || !settings || !settings.secureStorageAvailable} style={{ border: 0, padding: 0, margin: 0, display: 'grid', gap: 10 }}>
         {imageRolesDiffer && <p style={{ margin: 0 }}>当前图片生成与编辑分别使用不同配置。下面的选择不会改动它们，除非您明确确认统一。</p>}
@@ -623,18 +643,17 @@ export function ExecutionSettingsPanel({ open, entry = 'default', onClose, api: 
       </section>
         </div>
         <button type="button" className="primary-button" onClick={() => void saveRoles()} style={{ justifySelf: 'start' }}>保存模型角色</button>
-        <details><summary>高级模型配置</summary><div style={{ display: 'grid', gap: 10, marginTop: 10 }}>
+        <details data-settings-section="advanced" tabIndex={-1}><summary>高级模型配置</summary><div style={{ display: 'grid', gap: 10, marginTop: 10 }}>
           {(['vision', 'imageGenerate', 'imageEdit'] as const).map(role => <details key={role}><summary>高级：{roleLabels[role]}{role === 'vision' && !roles[role].connectionId ? '（默认跟随主力模型）' : ''}</summary>{renderRole(role)}</details>)}
         </div></details>
       </fieldset>
       {entry === 'default' && <details data-settings-section="connections" tabIndex={-1}><summary>连接详情</summary>
-      <fieldset disabled={busy || !settings || Boolean(loginId)} style={{ border: 0, padding: 0, margin: 0, display: 'grid', gap: 12 }}>
-        <legend style={{ fontWeight: 600, marginBottom: 10 }}>连接</legend>
-        <div role="group" aria-label="快速接入" style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+      <fieldset aria-label="连接" disabled={busy || !settings || Boolean(loginId)} style={{ border: 0, padding: 0, margin: 0, display: 'grid', gap: 12 }}>
+        <FitRow role="group" aria-label="快速接入" className="settings-actions">
           {connectionPresets.map(preset => <button type="button" key={preset.label} className="secondary-button" onClick={() => {
             setSelectedId(''); setApiKey(''); setConnection({ ...preset.connection }); setModels([]); setStatus(''); setError('')
           }}>{preset.label}</button>)}
-        </div>
+        </FitRow>
         <label style={field}>选择连接<select aria-label="选择连接" value={selectedId} onChange={event => choose(settings?.connections.find(entry => entry.connection.id === event.target.value))}>
           <option value="">新建连接</option>
           {settings?.connections.map(entry => <option key={entry.connection.id} value={entry.connection.id}>{entry.connection.provider} · {entry.connection.accountId}{entry.revoked ? '（已撤销）' : !entry.hasCredential ? '（未接通）' : ''}</option>)}
@@ -672,12 +691,12 @@ export function ExecutionSettingsPanel({ open, entry = 'default', onClose, api: 
           placeholder={selected?.hasCredential ? '仅改账号名称可留空保留密钥；更换供应商、API 地址或协议需重新输入' : '可先保存配置，输入密钥后才可发起请求'} /></label>
           : <p style={{ margin: 0 }}>{selected?.hasCredential && !hasConnectionChanges ? 'ChatGPT 账号已登录。' : '尚未完成正式登录。先保存连接，再通过系统浏览器登录当前 ChatGPT 账号。'}</p>}
         <small>{selected?.hasCredential ? '凭据已安全保存。' : '此连接尚未接通凭据。'}</small>
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+        <FitRow className="settings-actions">
           <button type="button" className="primary-button" onClick={() => void saveConnection()} disabled={!settings?.secureStorageAvailable}>保存连接</button>
           {connection.authKind === 'oauth' && <button type="button" className="primary-button" onClick={() => void startLogin()} disabled={!selected || hasConnectionChanges || !settings?.secureStorageAvailable}>登录当前 ChatGPT 账号</button>}
           <button type="button" className="secondary-button" onClick={() => void discover()} disabled={!selected?.hasCredential || selected.revoked || !settings?.secureStorageAvailable || hasConnectionChanges}>读取模型目录</button>
           <button type="button" className="secondary-button" onClick={() => void revoke()} disabled={!selected?.hasCredential}>{connection.authKind === 'oauth' ? '退出 ChatGPT 连接' : '撤销凭据'}</button>
-        </div>
+        </FitRow>
         {hasConnectionChanges && <small>先保存当前连接修改，再读取该连接的模型目录。</small>}
         {models.length > 0 && <details open><summary>模型目录</summary><div style={{ maxHeight: 140, overflow: 'auto' }}>{models.map(model => <div key={model}><code>{model}</code></div>)}</div></details>}
       </fieldset>
@@ -688,6 +707,10 @@ export function ExecutionSettingsPanel({ open, entry = 'default', onClose, api: 
       {entry === 'default' && settings && api && <SearchSettingsSection settings={settings} api={api} onSaved={value => { setSettings(value); setProfileRevision(value.profile.revision); onSaved?.(value) }} />}
       {entry === 'default' && <details><summary>可选：Pixabay 图库</summary><PixabaySettingsSection /></details>}
       </div>
+      {(error || status) && <footer className="settings-feedback">
+        {error && <p role="alert">{error}</p>}
+        {status && <p role="status">{status}</p>}
+      </footer>}
     </section>
-  </div>
+  </div>, document.body)
 }

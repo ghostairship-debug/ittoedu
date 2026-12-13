@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { FlipHorizontal2, FlipVertical2 } from 'lucide-react'
+import { FitRow } from '../../ui/FitRow'
 import { maxPlacedImageBytes, type MediaFileOperation, type MediaRectangle } from '../../../shared/workbench/mediaFiles'
 import './imageTools.css'
 
@@ -112,10 +114,11 @@ export function useImageTools(mode: GestureMode, setMode: (mode: GestureMode) =>
     toolbar: <>
       {tools.map(([id, label]) => <button key={id} type="button" aria-pressed={mode === id} disabled={disabled}
         onClick={() => setMode(mode === id ? 'select' : id)}>{label}</button>)}
-      <button type="button" disabled={disabled} onClick={() => apply({ type: 'image.flip', direction: 'horizontal' })}>水平翻转</button>
-      <button type="button" disabled={disabled} onClick={() => apply({ type: 'image.flip', direction: 'vertical' })}>垂直翻转</button>
+      <span className="document-toolbar__divider" />
+      <button type="button" title="水平翻转" aria-label="水平翻转" disabled={disabled} onClick={() => apply({ type: 'image.flip', direction: 'horizontal' })}><FlipHorizontal2 size={16} /></button>
+      <button type="button" title="垂直翻转" aria-label="垂直翻转" disabled={disabled} onClick={() => apply({ type: 'image.flip', direction: 'vertical' })}><FlipVertical2 size={16} /></button>
     </>,
-    controls: body && <div className="image-tools-panel" role="group" aria-label="图片工具选项">{body}</div>,
+    controls: body && <FitRow outerClassName="document-toolbar-shell" className="document-toolbar image-tools-panel" role="group" aria-label="图片工具选项">{body}</FitRow>,
     draw: mode !== 'select' && mode !== 'adjust' && mode !== 'expand' && (!placing || !!payload),
     mosaic: { strokeWidth: stroke / 100, block },
     place: (rectangle: MediaRectangle) => {

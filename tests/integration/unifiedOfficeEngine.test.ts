@@ -2,6 +2,8 @@
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import PptxGenJS from 'pptxgenjs'
+import sharp from 'sharp'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
@@ -34,15 +36,15 @@ function complete(request: ModelRequest, id?: string, name?: string, input?: unk
     finishReason: calls.length ? 'tool_calls' : 'stop', toolCalls: calls.map(call => ({ id: call.id, name: call.function.name, argumentsText: call.function.arguments })),
     assistant: { role: 'assistant', content: calls.length ? '' : '已完成。', ...(calls.length ? { tool_calls: calls } : {}) } }
 }
-async function fixture(provider: ModelProvider, auxiliary: Pick<HostToolServices, 'compute'> = {}) {
+async function fixture(provider: ModelProvider, auxiliary: Pick<HostToolServices, 'compute' | 'materials'> = {}) {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'unified-office-engine-')); roots.push(directory)
   const workspace = path.join(directory, 'workspace'), lesson = path.join(workspace, 'lesson'); await fs.mkdir(lesson, { recursive: true })
   const host = new DocumentHostService(path.join(directory, 'owner'))
-  host.tools.configureHostServices({ ...auxiliary, office: { execute: async ({ grant, operationId, name, input, candidateBytes, approvedPaths, assertActive }) => {
+  host.tools.configureHostServices({ ...auxiliary, office: { execute: async ({ grant, operationId, name, input, candidateBytes, readImage, approvedPaths, assertActive }) => {
     const access = grant.fileAccess!
     const result = await host.agentFiles.executeOffice({ runId: grant.runId, workspaceRoot: access.workspaceRoot!,
       permission: access.permission, conversationHome: access.conversationHome, conversationHomeRoot: access.conversationHomeRoot,
-      boundPaths: Object.values(access.boundPaths ?? {}), approvedOutsidePaths: approvedPaths, assertActive }, name, input, operationId, candidateBytes)
+      boundPaths: Object.values(access.boundPaths ?? {}), approvedOutsidePaths: approvedPaths, assertActive }, name, input, operationId, candidateBytes, readImage)
     return { kind: 'read', data: result.data }
   } } })
   const engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, files: host.agentFiles, provider,
@@ -51,6 +53,59 @@ async function fixture(provider: ModelProvider, auxiliary: Pick<HostToolServices
 }
 
 describe('Office content tools in the general execution engine', () => {
+  it('uses authorized image references in Word and PowerPoint without sending pixels or part versions through the model', async () => {
+    // Keep the PNG large enough to exercise the real worker's Base64 validation.
+    const bytes = await sharp({ create: { width: 1600, height: 800, channels: 3, background: 'red' } }).png({ compressionLevel: 0 }).toBuffer()
+    const source = 'material:authorized-picture'
+    const readResource = vi.fn(async ({ resourceId }: { resourceId: string }) => {
+      if (resourceId !== source) throw new Error('材料图片未授权')
+      return { bytes, mimeType: 'image/png' }
+    })
+    const deck = new PptxGenJS()
+    const originalImage = await sharp({ create: { width: 48, height: 24, channels: 3, background: 'blue' } }).png().toBuffer()
+    deck.addSlide().addImage({ data: 'data:image/png;base64,' + originalImage.toString('base64'), x: 1, y: 1, w: 4, h: 2 })
+    const original = await deck.write({ outputType: 'uint8array' }) as Uint8Array
+    const before = inspectOfficeContent(original, 'pptx')
+    if (before.format !== 'pptx') throw new Error('expected PPTX')
+    const picture = before.slides[0].shapes.find(item => item.kind === 'picture')!
+    const word = 'lesson/images.docx', ppt = 'lesson/images.pptx'
+    let turn = 0
+    const f = await fixture({ async *stream(request) {
+      switch (++turn) {
+        case 1: yield complete(request, 'load', 'tools.load', { families: ['office'] }); break
+        case 2: yield complete(request, 'create', 'office.create', { path: 'lesson', name: 'images.docx',
+          content: { format: 'docx', blocks: [{ type: 'paragraph', text: 'Illustration' }] } }); break
+        case 3: yield complete(request, 'insert', 'office.edit', { path: word,
+          content: { format: 'docx', edits: [{ type: 'insertImage', source, after: 0, width: 60 }] } }); break
+        case 4: yield complete(request, 'describe', 'office.edit', { path: word,
+          content: { format: 'docx', edits: [{ type: 'imageSize', image: 0, alt: 'red block' }] } }); break
+        case 5: yield complete(request, 'inspect', 'office.inspect', { path: ppt }); break
+        case 6: yield complete(request, 'replace', 'office.edit', { path: ppt,
+          content: { format: 'pptx', edits: [{ type: 'replaceImage', source, slide: 0, shapeId: picture.shapeId }] } }); break
+        default: yield complete(request)
+      }
+    } }, { materials: { readResource, admit: vi.fn(), read: vi.fn() } })
+    await fs.writeFile(path.join(f.workspace, ppt), original)
+    const started = await f.engine.start({ conversationId: 'conversation', taskId: 'office-images', instruction: '把同一张图片插入文稿并替换演示稿中的图片。',
+      documents: [], workspaceRoot: f.workspace, permission: 'workspace', selection })
+    const final = await f.engine.wait(started.runId)
+    expect(final.status, JSON.stringify(final.failure)).toBe('completed')
+    expect(readResource).toHaveBeenCalledWith({ runId: started.runId, resourceId: source })
+    expect(JSON.stringify(final.tools).includes(bytes.toString('base64'))).toBe(false)
+    const doc = inspectOfficeContent(await fs.readFile(path.join(f.workspace, word)), 'docx')
+    if (doc.format !== 'docx') throw new Error('expected Word')
+    const inserted = doc.paragraphs.flatMap(p => p.images ?? [])[0]
+    expect(inserted).toMatchObject({ alt: 'red block', width: 60, height: 30 })
+    const wordImage = Buffer.from(inserted.dataUrl.split(',')[1], 'base64')
+    expect(await sharp(wordImage).metadata()).toMatchObject({ format: 'png', width: 1600, height: 800 })
+    const saved = await fs.readFile(path.join(f.workspace, ppt)), pkg = new OfficePackage(saved)
+    const rel = descendants(pkg.xml(before.slides[0].part), NS.drawing, 'blip')[0].getAttributeNS(NS.officeRelationship, 'embed')!
+    const replacement = pkg.relationships(before.slides[0].part).get(rel)!
+    expect(await sharp(pkg.parts[replacement]).metadata()).toMatchObject({ format: 'png', width: 1600, height: 800 })
+    expect((await sharp(pkg.parts[replacement]).stats()).channels[0].mean).toBe(255)
+    expect(inspectOfficeContent(saved, 'pptx')).toMatchObject({ slides: [{ shapes: [{ shapeId: picture.shapeId, frame: picture.frame }] }] })
+  }, 30_000)
+
   it('uses authorized reference reads and compute candidates in ordinary Office cards while strict cards reject native writers', async () => {
     const original = await applyOfficeContent(undefined, { format: 'docx', operation: 'create', blocks: [
       { type: 'paragraph', text: 'Original' }, { type: 'paragraph', text: 'Keep neighbor' },
@@ -222,7 +277,7 @@ describe('Office content tools in the general execution engine', () => {
     const movedX = chart.frame!.x + 72
     const relationship = 'rIdOfficeDepth'
     const url = 'https://example.org/lesson'
-    const target = { slide: 0, part: page.part, partVersion: page.partVersion, shapeId: title.shapeId }
+    const target = { slide: 0, shapeId: title.shapeId }
     let turn = 0, filename = '', office: OfficeFileService
     const provider: ModelProvider = { async *stream(request) {
       turn++
@@ -425,7 +480,8 @@ describe('Office content tools in the general execution engine', () => {
       expect.objectContaining({ cell: 'B1', value: 12, display: '12.00' }), expect.objectContaining({ cell: 'C1', value: 'Keep' }),
     ]) }] })
     expect(await office.history(draft)).toMatchObject({ undoDepth: 1 })
-    expect(inspectOfficeContent(await fs.readFile(filename), 'xlsx')).toMatchObject({ sheets: [{ cells: expect.arrayContaining([{ cell: 'B1', value: 10 }]) }] })
+    const originalCell = expect.objectContaining({ cell: 'B1', value: 10, numberFormatId: 0 })
+    expect(inspectOfficeContent(await fs.readFile(filename), 'xlsx')).toMatchObject({ sheets: [{ cells: expect.arrayContaining([originalCell]) }] })
     await office.saveWorking(draft)
     const reopened = new OfficeFileService(new DocumentHostService(path.join(path.dirname(f.workspace), 'owner')))
     const current = await reopened.bindWorking(filename, true)
@@ -433,7 +489,7 @@ describe('Office content tools in the general execution engine', () => {
       expect.objectContaining({ cell: 'B1', value: 12, display: '12.00' }),
     ]) }] })
     const undone = await reopened.moveHistory(current, 'undo')
-    expect(undone.inspection).toMatchObject({ sheets: [{ cells: expect.arrayContaining([{ cell: 'B1', value: 10 }]) }] })
+    expect(undone.inspection).toMatchObject({ sheets: [{ cells: expect.arrayContaining([originalCell]) }] })
   }, 20_000)
 
   it('reports an unknown Office commit after a reopen failure and ends without replaying it', async () => {
@@ -546,16 +602,18 @@ describe('Office content tools in the general execution engine', () => {
       if (turn === 1) {
         expect(names).toContain('tools.load')
         expect(names.filter(name => name.startsWith('office.'))).toEqual([])
-        expect(JSON.stringify(request.tools?.find(tool => tool.name === 'tools.load')?.inputSchema)).toContain('office')
-        yield complete(request, 'load-office', 'tools.load', { families: ['office'] })
+        yield complete(request, 'discover-office', 'tools.load', {})
       } else if (turn === 2) {
+        expect(JSON.stringify(request.messages)).toContain('office')
+        yield complete(request, 'load-office', 'tools.load', { families: ['office'] })
+      } else if (turn === 3) {
         expect(names).toEqual(expect.arrayContaining(['office.inspect', 'office.create', 'office.edit']))
         yield complete(request, 'create-word', 'office.create', { path: 'lesson', name: 'lesson.docx', content: { format: 'docx', blocks: [
           { type: 'paragraph', heading: 'title', text: '实验讨论' },
           { type: 'paragraph', text: '先预测结果，再操作观察。' },
           { type: 'paragraph', text: '观察后解释结论。' },
         ] } })
-      } else if (turn === 3) {
+      } else if (turn === 4) {
         // The model supplies meaningful content, not OOXML, bindings, revisions or paragraph bookkeeping.
         yield complete(request, 'edit-word', 'office.edit', { path: 'lesson/lesson.docx', content: { format: 'docx', edits: [
           { type: 'replaceText', oldText: '预测结果', text: '预测并说明理由' },
@@ -567,14 +625,15 @@ describe('Office content tools in the general execution engine', () => {
       documents: [], workspaceRoot: f.workspace, conversationHome: { kind: 'folder', path: 'lesson' }, permission: 'workspace', selection })
     const final = await f.engine.wait(started.runId)
     expect(final.status, JSON.stringify({ failure: final.failure, tools: final.tools.map(tool => tool.result) })).toBe('completed')
-    expect(final.tools.map(tool => tool.call.name)).toEqual(['tools.load', 'office.create', 'office.edit'])
-    expect(final.tools[0].result).toMatchObject({ kind: 'read', data: { loaded: ['office'] } })
-    for (const tool of final.tools.slice(1)) expect(tool.result).toMatchObject({ kind: 'read', data: { status: 'saved', saved: true } })
+    expect(final.tools.map(tool => tool.call.name)).toEqual(['tools.load', 'tools.load', 'office.create', 'office.edit'])
+    expect(final.tools[0].result).toMatchObject({ kind: 'read', data: { available: expect.arrayContaining([expect.objectContaining({ family: 'office' })]) } })
+    expect(final.tools[1].result).toMatchObject({ kind: 'read', data: { loaded: ['office'] } })
+    for (const tool of final.tools.slice(2)) expect(tool.result).toMatchObject({ kind: 'read', data: { status: 'saved', saved: true } })
     const reopened = inspectOfficeContent(await fs.readFile(path.join(f.lesson, 'lesson.docx')), 'docx')
     expect(reopened).toMatchObject({ paragraphs: [{ text: '实验讨论' }, { text: '先预测并说明理由，再操作观察。' }, { text: '观察后解释结论。' }] })
     expect(f.host.registry.list()).toHaveLength(0)
     expect(await fs.readdir(f.lesson)).toEqual(['lesson.docx'])
-    expect(turn).toBe(4)
+    expect(turn).toBe(5)
   })
 
   it('advertises only inspection for a read-only task and reads the real DOCX without a text session', async () => {

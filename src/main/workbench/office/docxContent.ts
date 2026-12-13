@@ -3,7 +3,7 @@ import { strToU8 } from 'fflate'
 import { children, descendants, NS, OfficePackage, replaceTextRange, textOf } from './officePackage'
 import type { DocxBodyBlock, DocxParagraphStyle, DocxTextStyle, OfficeContentInspection, OfficeRequest } from '../../../shared/workbench/officeFiles'
 import { docxTextStyleKeys } from '../../../shared/workbench/docxFormatting'
-import { applyDocxParagraphFormatting, applyDocxRunStyle, readDocxParagraphFormatting, readDocxRunStyle } from './docxDirectFormatting'
+import { applyDocxParagraphFormatting, applyDocxRunStyle, readDocxNumbering, readDocxParagraphFormatting, readDocxRunStyle } from './docxDirectFormatting'
 import { applyDocxHyperlink, applyDocxPageSetup, readDocxHyperlink, readDocxSections } from './docxLinksAndPages'
 import { editDocxTableStructure, insertDocxTable, readDocxTableLayout, styleDocxTableCells } from './docxTableEditing'
 import { readDocxTableColumnSizing, resizeDocxTableColumns } from './docxTableSizing'
@@ -92,14 +92,15 @@ function valueOf(container: Element | undefined, name: string): string | undefin
   const node = container && children(container, NS.word, name)[0]
   return node ? node.getAttributeNS(NS.word, 'val') ?? 'true' : undefined
 }
-function paragraphStyle(pkg: OfficePackage, paragraph: Element, runStyles: DocxTextStyle[], defaultStyle?: string): DocxParagraphStyle {
+function paragraphStyle(paragraph: Element, runStyles: DocxTextStyle[], resolveList: ReturnType<typeof readDocxNumbering>, defaultStyle?: string) {
   const pPr = children(paragraph, NS.word, 'pPr')[0]
-  const style: DocxParagraphStyle = readDocxParagraphFormatting(pkg, paragraph, runStyles)
+  const formatting = readDocxParagraphFormatting(paragraph, runStyles, resolveList)
+  const { style } = formatting
   const heading = valueOf(pPr, 'pStyle'), alignment = valueOf(pPr, 'jc')
   if (heading && heading === defaultStyle) style.heading = 'Normal'
   else if (heading && ['Normal', 'Title', 'Heading1', 'Heading2', 'Heading3'].includes(heading)) style.heading = heading as DocxParagraphStyle['heading']
   if (alignment && ['left', 'center', 'right', 'both'].includes(alignment)) style.alignment = alignment as DocxParagraphStyle['alignment']
-  return style
+  return formatting
 }
 function applyParagraphStyle(pkg: OfficePackage, paragraph: Element, style: DocxParagraphStyle) {
   const pPr = property(paragraph, 'pPr')
@@ -283,8 +284,8 @@ function splitParagraph(paragraph: Element, offset: number): Element {
   }
   return right
 }
-function replaceRange(pkg: OfficePackage, body: Element, edit: WordReplacement) {
-  const paragraphs = descendants(body, NS.word, 'p'), first = paragraphs[edit.start.paragraph], last = paragraphs[edit.end.paragraph]
+function replaceRange(pkg: OfficePackage, paragraphs: Element[], edit: WordReplacement) {
+  const first = paragraphs[edit.start.paragraph], last = paragraphs[edit.end.paragraph]
   if (!first || !last || edit.start.paragraph > edit.end.paragraph || edit.start.paragraph === edit.end.paragraph && edit.start.offset > edit.end.offset) throw new Error('Word 文字范围不存在。')
   if (edit.start.offset > textOf(first, NS.word).length || edit.end.offset > textOf(last, NS.word).length) throw new Error('Word 文字位置已失效。')
   const selected = paragraphs.slice(edit.start.paragraph, edit.end.paragraph + 1)
@@ -351,12 +352,15 @@ function inspectBody(body: Element, paragraphs: Element[], tables: Element[]): D
 
 export function editDocx(pkg: OfficePackage, request: OfficeRequest<'docx', 'edit'>) {
   const { main, body } = wordBody(pkg)
+  // Reuse only paragraph identities. Text and offsets are read after each edit.
+  let index: Element[] | undefined
+  const paragraphs = () => index ??= descendants(body, NS.word, 'p')
   for (const edit of request.edits) {
     if (edit.type === 'insertBreak') insertDocxBreak(body, edit, splitParagraph)
     else if (edit.type === 'replaceRange') {
-      replaceRange(pkg, body, edit)
+      replaceRange(pkg, paragraphs(), edit)
     } else if (edit.type === 'hyperlink') {
-      const target = descendants(body, NS.word, 'p')[edit.index]
+      const target = paragraphs()[edit.index]
       if (!target || edit.from < 0 || edit.to <= edit.from || edit.to > textOf(target, NS.word).length) throw new Error('链接文字范围不存在。')
       if (editNotice(target)) throw new Error(editNotice(target))
       if (splitsCharacter(textOf(target, NS.word), edit.from) || splitsCharacter(textOf(target, NS.word), edit.to)) throw new Error('链接范围必须落在完整字符的边界。')
@@ -373,23 +377,23 @@ export function editDocx(pkg: OfficePackage, request: OfficeRequest<'docx', 'edi
     else if (edit.type === 'sectionStory') applyDocxSectionStory(pkg, body, edit)
     else if (edit.type === 'sectionColumns') applyDocxSectionColumns(body, edit)
     else if (edit.type === 'textStyle') {
-      const target = descendants(body, NS.word, 'p')[edit.index]
+      const target = paragraphs()[edit.index]
       if (!target) throw new Error(`Word 段落不存在：${edit.index}`)
       formatRange(target, edit.from, edit.to, edit.style)
     } else if (edit.type === 'paragraph') {
-      const target = descendants(body, NS.word, 'p')[edit.index]
+      const target = paragraphs()[edit.index]
       if (!target) throw new Error(`Word 段落不存在：${edit.index}`)
       if (editNotice(target)) throw new Error(editNotice(target))
       replaceParagraph(target, edit.text)
     } else if (edit.type === 'paragraphStyle') {
-      const target = descendants(body, NS.word, 'p')[edit.index]
+      const target = paragraphs()[edit.index]
       if (!target) throw new Error(`Word 段落不存在：${edit.index}`)
       if (descendants(target, NS.word, 'p').length && docxTextStyleKeys.some(key => edit.style[key] !== undefined)) {
         throw new Error('此段包含嵌套文本框；请定位文本框内的段落设置文字格式，避免扩大修改范围。')
       }
       applyParagraphStyle(pkg, target, edit.style)
     } else if (edit.type === 'insertParagraph') {
-      const target = edit.after < 0 ? undefined : descendants(body, NS.word, 'p')[edit.after]
+      const target = edit.after < 0 ? undefined : paragraphs()[edit.after]
       if (edit.after >= 0 && (!target || target.parentNode !== body)) throw new Error('新增段落目前仅支持正文段落；表格和嵌套内容请使用对应结构操作。')
       const paragraph = wordElement(body.ownerDocument, 'p')
       const previousProperties = target && children(target, NS.word, 'pPr')[0]
@@ -401,7 +405,7 @@ export function editDocx(pkg: OfficePackage, request: OfficeRequest<'docx', 'edi
       replace(paragraph, edit.text)
       body.insertBefore(paragraph, target ? target.nextSibling : body.firstChild)
     } else if (edit.type === 'deleteParagraph') {
-      const target = descendants(body, NS.word, 'p')[edit.index]
+      const target = paragraphs()[edit.index]
       if (!target || target.parentNode !== body) throw new Error('删除段落目前仅支持正文段落；不能删除表格中必需的段落。')
       if (['drawing', 'pict', 'object', 'sectPr', 'bookmarkStart', 'bookmarkEnd', 'commentRangeStart', 'commentRangeEnd', 'commentReference', 'footnoteReference', 'endnoteReference', 'fldChar', 'instrText', 'fldSimple', 'ins', 'del', 'moveFrom', 'moveTo'].some(name => descendants(target, NS.word, name).length)) {
         throw new Error('此段含对象、范围标记或分节结构，不能用简单段落删除破坏关联；请先通过专业结构操作处理。')
@@ -426,6 +430,8 @@ export function editDocx(pkg: OfficePackage, request: OfficeRequest<'docx', 'edi
       if (matches.length !== 1) throw new Error(`Word 替换目标须唯一，当前匹配 ${matches.length} 处；请使用段落位置`)
       replace(matches[0].paragraph, edit.text, matches[0].index, edit.oldText.length)
     }
+    if (edit.type !== 'textStyle' && edit.type !== 'paragraphStyle' && edit.type !== 'hyperlink' && edit.type !== 'paragraph'
+      && !(edit.type === 'replaceRange' && edit.start.paragraph === edit.end.paragraph && edit.paragraphs.length === 1)) index = undefined
   }
   pkg.write(main)
 }
@@ -434,6 +440,7 @@ export function inspectDocx(pkg: OfficePackage): Extract<OfficeContentInspection
   const { body } = wordBody(pkg)
   const paragraphs = descendants(body, NS.word, 'p'), tables = descendants(body, NS.word, 'tbl'), images = inspectDocxImages(pkg, body)
   const pagination = readDocxPaginationSafety(body, images, pkg)
+  const resolveList = readDocxNumbering(pkg)
   const defaultStyle = readDefaultParagraphStyle(pkg)
   const furniture = readDocxPageFurniture(pkg, body)
   return {
@@ -444,7 +451,7 @@ export function inspectDocx(pkg: OfficePackage): Extract<OfficeContentInspection
         const hyperlink = readDocxHyperlink(pkg, run)
         return { text: textOf(run, NS.word), style: runStyle(run), ...(hyperlink ? { hyperlink } : {}) }
       })
-      return { index, text: textOf(paragraph, NS.word), style: paragraphStyle(pkg, paragraph, runs.map(run => run.style), defaultStyle), editable: !notice, structureEditable: structureEditable(paragraph), paginationSafe: pagination.get(paragraph) === true, ...(images.has(paragraph) ? { images: images.get(paragraph) } : {}),
+      return { index, text: textOf(paragraph, NS.word), ...paragraphStyle(paragraph, runs.map(run => run.style), resolveList, defaultStyle), editable: !notice, structureEditable: structureEditable(paragraph), paginationSafe: pagination.get(paragraph) === true, ...(images.has(paragraph) ? { images: images.get(paragraph) } : {}),
         runs, ...(notice ? { notice } : {}) }
     }),
     tables: tables.map(table => children(table, NS.word, 'tr').map(row => children(row, NS.word, 'tc').map(cell => textOf(cell, NS.word)))),

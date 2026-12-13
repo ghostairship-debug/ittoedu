@@ -13,7 +13,7 @@ export function previewStyleRemix(context: ProductivityContext, sourceSceneId: s
     // Renderer measurement uses the common rich-text planner and retains the authored frame.
     for (const [index, slot] of slots.entries()) {
       const original = context.document.instances[slot.instanceId]!
-      if (slot.issue || !original.frame || slot.dataPath.length !== 1 || slot.dataPath[0] !== 'content') continue
+      if (slot.issue || !slot.replacement.trim() || !original.frame || slot.dataPath.length !== 1 || slot.dataPath[0] !== 'content') continue
       const data = textComponentDataSchema.safeParse(original.data)
       if (!data.success) continue
       const next = { ...data.data, content: replaceCourseRemixText(data.data.content, slot.replacement) }
@@ -26,11 +26,10 @@ export function previewStyleRemix(context: ProductivityContext, sourceSceneId: s
 export function applyStyleRemix(context: ProductivityContext, preview: StyleRemixPreview, _assetFiles: Readonly<Record<string, Uint8Array>> = {}): ProductivityApplyResult {
   try {
     if (context.target.documentId !== preview.target.documentId || context.target.epoch !== preview.target.epoch) throw new Error('预览目标已改变')
-    const replacements = Object.fromEntries(preview.slots.map(slot => [slot.id, slot.replacement]))
+    const replacements = Object.fromEntries(preview.slots.filter(slot => slot.replacement.trim()).map(slot => [slot.id, slot.replacement]))
     const checked = previewStyleRemix(context, preview.sourceSceneId, replacements)
     const content = (slots: RemixSlot[]) => slots.map(({ warning: _warning, ...slot }) => slot)
     if (!equalComponentValue(content(checked.slots), content(preview.slots))) throw new Error('参考内容已变化，请重新预览')
-    // This form asks for every slot; the shared planner also accepts partial public intent.
     const failures = checked.slots.filter(slot => slot.issue).map(slot => `${slot.label}：${slot.issue}`)
     if (!checked.slots.length || failures.length) throw new Error(failures.join('\n') || '没有可替换的文字槽位')
     const plan = planCourseStyleRemixEdits(context.document, preview.sourceSceneId, replacements)

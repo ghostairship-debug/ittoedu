@@ -19,13 +19,21 @@ export function readDocxOutline(pkg: OfficePackage, paragraphs: Element[]): Arra
   const styleLevel = (id?: string | null) => {
     if (!id) return undefined
     if (cached.has(id)) return cached.get(id)
-    const seen = new Set<string>(); let current: string | undefined | null = id, level: number | undefined
+    const seen = new Set<string>()
+    let current: string | undefined | null = id, level: number | undefined, builtInLevel: number | undefined
     while (current && !seen.has(current) && seen.size < 64) {
       seen.add(current); const style = byId.get(current)
       if (!style) break
       level = levelOf(children(style, NS.word, 'pPr')[0]); if (level !== undefined) break
+      // The docx writer's built-in Heading styles can omit outlineLvl. Explicit
+      // paragraph or inherited levels, including body text (9), take precedence.
+      const heading = /^Heading([1-9])$/.exec(current)
+      if (heading && children(style, NS.word, 'name')[0]?.getAttributeNS(NS.word, 'val')?.toLowerCase() === `heading ${heading[1]}`) {
+        builtInLevel ??= Number(heading[1]) - 1
+      }
       current = children(style, NS.word, 'basedOn')[0]?.getAttributeNS(NS.word, 'val')
     }
+    level ??= builtInLevel
     cached.set(id, level); return level
   }
   return paragraphs.flatMap((paragraph, index) => {

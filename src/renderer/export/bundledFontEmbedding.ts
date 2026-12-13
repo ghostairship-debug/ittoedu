@@ -191,7 +191,7 @@ export function collectBundledFontFamiliesInUse(value: unknown): string[] {
     for (const match of declarations.matchAll(/(?:^|[;{}])\s*(font-family|font)\s*:\s*((?:"(?:\\.|[^"])*"|'(?:\\.|[^'])*'|[^;{}])*)/gi)) {
       const families = match[1]!.toLowerCase() === 'font-family' ? match[2]!
         : /(?:\d+(?:\.\d+)?(?:px|pt|pc|em|rem|%|vh|vw)|xx?-small|small|medium|large|xx?-large|smaller|larger)(?:\s*\/\s*[^\s]+)?\s+(.+)$/i.exec(match[2]!)?.[1]
-      if (families) stack(families)
+      if (families) stack(families.replace(/!\s*important\s*$/i, ''))
     }
   }
   const html = (value: string) => {

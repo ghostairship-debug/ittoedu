@@ -1,10 +1,10 @@
-.execution-delegation{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;margin-top:7px;min-width:0;max-width:100%;box-sizing:border-box;font-size:12px}
+.execution-delegation{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;margin-top:7px;min-width:0;max-width:100%;box-sizing:border-box;font-size:13px;color:var(--text-primary)}
 .execution-delegation *{box-sizing:border-box}
 .execution-delegation>*,.execution-delegation__detail>*,.execution-delegation__composer>*{min-width:0;max-width:100%}
 .execution-delegation header{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .execution-delegation header>strong{min-width:0;overflow-wrap:anywhere}
 .execution-delegation button,.execution-delegation textarea{font:inherit;min-width:0;max-width:100%}
-.execution-delegation button{white-space:normal;overflow-wrap:anywhere}
+.execution-delegation button{white-space:normal;overflow-wrap:anywhere;min-height:28px;padding:5px 8px}
 .execution-delegation__summary{display:flex;align-items:center;justify-content:space-between;gap:10px;text-align:left;width:100%;padding:7px 8px;border:1px solid var(--border);border-radius:6px;background:var(--panel-bg);cursor:pointer}
 .execution-delegation__summary[aria-expanded="true"]{border-color:var(--accent);background:var(--accent-soft)}
 .execution-delegation__summary span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -24,6 +24,6 @@
 .execution-delegation__candidates pre{min-width:0;max-width:100%;max-height:320px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text;background:var(--panel-bg);border:1px solid var(--border);padding:8px;border-radius:5px}
 .execution-delegation__composer{display:grid;grid-template-columns:minmax(0,1fr);gap:7px}
 .execution-delegation__composer label{display:grid;grid-template-columns:minmax(0,1fr);gap:5px}
-.execution-delegation__composer textarea{width:100%;box-sizing:border-box;resize:vertical;min-height:60px;border:1px solid var(--border-strong);border-radius:6px;padding:7px;background:var(--panel-bg)}
+.execution-delegation__composer textarea{width:100%;box-sizing:border-box;resize:vertical;min-height:60px;border:1px solid var(--border-strong);border-radius:var(--radius-sm);padding:7px;background:var(--panel-bg);color:var(--text-primary)}
 .execution-delegation__composer>div{display:flex;flex-wrap:wrap;gap:7px}
 .execution-delegation [role="alert"]{color:var(--danger)}

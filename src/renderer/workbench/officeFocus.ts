@@ -1,15 +1,10 @@
+import type { ExecutionFileReference, PptxTableCell } from '../../shared/workbench/fileContext'
+
 /** Transient editor focus. References and discovery never grant file write access. */
-export interface OfficeFocusLocation {
-  page?: number
-  part?: string
-  shapeIds?: string[]
-  sheet?: string
-  range?: string
-  ranges?: string[]
-  paragraphId?: string
-  paragraph?: number
-  image?: number
-  imageName?: string
+export type OfficeFocusLocation = NonNullable<ExecutionFileReference['focus']>
+
+export function pptxTableCellsLabel(cells: readonly PptxTableCell[]) {
+  return cells.length === 1 ? `表格第 ${cells[0].row + 1} 行第 ${cells[0].column + 1} 列` : `表格的 ${cells.length} 个单元格`
 }
 
 export interface OpenWorkbenchFile {

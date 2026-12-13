@@ -74,6 +74,9 @@ export const COURSE_OBJECT_CLIPBOARD_MIME = 'application/x-guoling-course-object
 /** Clipboard is transient user input; selection/history remain solely in Bridge/Session. */
 export function createCrossSurfaceCommands(ports: CrossSurfaceCommandPorts) {
   const { kernel } = ports
+  // Command planning only reads immutable projection facts. kernel.capture
+  // detaches proposed edits and their actual dependencies before dispatch.
+  const commandTarget = (id?: string) => kernel.captureOwnedTarget?.(id) ?? kernel.captureTarget(id)
   let clipboard: ObjectClipboard | null = null
   let clipboardToken: string | null = null
   const report = (error: unknown) => kernel.setFeedback({ errorMessage: error instanceof Error ? error.message : String(error), statusMessage: null })
@@ -94,7 +97,7 @@ export function createCrossSurfaceCommands(ports: CrossSurfaceCommandPorts) {
       return result
     } catch (error) { report(error) }
   }
-  const write = async (edits: ComponentEdit[], target = kernel.captureTarget(), selectedIds?: readonly string[], readPaths: readonly string[][] = []) => {
+  const write = async (edits: ComponentEdit[], target = commandTarget(), selectedIds?: readonly string[], readPaths: readonly string[][] = []) => {
     if (!edits.length) return
     await kernel.editCaptured(kernel.capture(edits, target, readPaths))
     if (selectedIds && capturedCourseViewIsCurrent(kernel.readView(), target)) kernel.selectInstances(selectedIds, target.surfaceId, target.documentId)
@@ -127,7 +130,7 @@ export function createCrossSurfaceCommands(ports: CrossSurfaceCommandPorts) {
   const changeCourseDirectory = async (operation: () => Promise<import('../store/slices/courseStructureSlice').CourseStructureResult>) => {
     let result: import('../store/slices/courseStructureSlice').CourseStructureResult = { ok: false, reason: '当前输入尚未保全或编辑位置已切换' }
     await navigateCourseView(async documentId => {
-      const target = kernel.captureTarget(documentId)
+      const target = commandTarget(documentId)
       result = await operation()
       if (result.ok && result.activatedLocationId && capturedCourseViewIsCurrent(kernel.readView(), target)) {
         kernel.selectSurface(result.activatedLocationId, documentId)
@@ -162,7 +165,7 @@ export function createCrossSurfaceCommands(ports: CrossSurfaceCommandPorts) {
       else if (!document.execCommand(command)) throw new Error('当前环境无法执行系统剪贴板命令，请使用画布快捷键')
       return
     }
-    const requested = kernel.captureTarget(), activation = kernel.readView().activation, requestedScope = scope()
+    const requested = commandTarget(), activation = kernel.readView().activation, requestedScope = scope()
     const sameIntent = () => {
       const view = kernel.readView()
       return view.activeDocumentId === requested.documentId && view.snapshot?.epoch === requested.epoch
@@ -176,7 +179,7 @@ export function createCrossSurfaceCommands(ports: CrossSurfaceCommandPorts) {
     requireIntent()
     // Input ACK may update this course. The intent stays bound to the original
     // session and selection; copied content includes the admitted input.
-    const target = kernel.captureTarget(requested.documentId)
+    const target = commandTarget(requested.documentId)
     const execute = () => {
       requireIntent()
       let seen = false
@@ -202,12 +205,14 @@ export function createCrossSurfaceCommands(ports: CrossSurfaceCommandPorts) {
     try { await ports.requestClipboard(command, requestId) }
     finally { window.removeEventListener(COURSE_OBJECT_CLIPBOARD_COMMAND_EVENT, dispatch) }
   })
-  const remove = async (ids: readonly string[], target = kernel.captureTarget()) => {
+  const remove = async (ids: readonly string[], target = commandTarget()) => {
     const roots = selectedRoots(target.project, ids)
-    await write(courseObjectRemovalEdits(target.project, roots), target, target.instanceIds.filter(id => !descendants(target.project, roots, false).includes(id)))
+    const edits = courseObjectRemovalEdits(target.project, roots)
+    const removed = new Set(descendants(target.project, roots, false))
+    await write(edits, target, target.instanceIds.filter(id => !removed.has(id)))
   }
-  const captureClipboard = (ids: readonly string[], target = kernel.captureTarget()): ObjectClipboard => {
-    const project = structuredClone(target.project), roots = selectedRoots(project, ids)
+  const captureClipboard = (ids: readonly string[], target = commandTarget()): ObjectClipboard => {
+    const project = target.project, roots = selectedRoots(project, ids)
     const page = componentContainers(project).find(value => value.id === target.surfaceId)?.kind === 'flow' ? captureFlowMenuPage() : null
     const paperFrames: ObjectClipboard['paperFrames'] = {}
     if (page?.ok && page.documentId === target.documentId && page.surfaceId === target.surfaceId
@@ -217,12 +222,12 @@ export function createCrossSurfaceCommands(ports: CrossSurfaceCommandPorts) {
         if (frame) paperFrames[id] = frame
       }
     }
-    return { documentId: target.documentId, project, roots, resources: structuredClone(target.resources), paperFrames,
+    return { documentId: target.documentId, project, roots, resources: target.resources, paperFrames,
       matrices: Object.fromEntries(roots.map(id => [id, componentParentMatrix(project, id)])) }
   }
   const paste = async (source: ObjectClipboard, keepOwner: boolean) => {
     if (!source.roots.length) throw new Error('请先复制对象')
-    const target = kernel.captureTarget(), project = target.editingProject
+    const target = commandTarget(), project = target.editingProject
     const sourceOwner=owningContainer(source.project,source.roots[0])
     const selectedOwner=target.instanceId?owningContainer(project,target.instanceId):null
     const global = scope() === 'global'
@@ -244,7 +249,7 @@ export function createCrossSurfaceCommands(ports: CrossSurfaceCommandPorts) {
     } catch (error) { if (moving) source.moveAvailable = true; throw error }
   }
   const layout = async (kind: 'left'|'center'|'right'|'top'|'middle'|'bottom'|'horizontal'|'vertical') => {
-    const target = kernel.captureTarget()
+    const target = commandTarget()
     const intent = kind === 'horizontal' || kind === 'vertical' ? { kind: 'distribute' as const, axis: kind } : { kind: 'align' as const, alignment: kind }
     const shown = requestMixedGlobalGeometry({ documentId: target.documentId, surfaceId: target.surfaceId,
       project: target.editingProject, instanceIds: target.instanceIds, intent })
@@ -302,7 +307,7 @@ export function createCrossSurfaceCommands(ports: CrossSurfaceCommandPorts) {
       commands.selectNodes(scope()==='global' ? [...project.global.underlay,...project.global.overlay] : surface()?.childIds ?? root?.childIds ?? (root ? [root.id] : []))
     },
     updateNodes(patches: Array<{ nodeId: string; patch: EditorCanvasNodePatch }>) { run(async () => {
-      const target = kernel.captureTarget(), edits: ComponentEdit[] = []
+      const target = commandTarget(), edits: ComponentEdit[] = []
       for (const { nodeId, patch } of patches) {
         const item = target.editingProject.instances[nodeId]
         if (!item) throw new Error('对象已不存在')
@@ -336,7 +341,7 @@ export function createCrossSurfaceCommands(ports: CrossSurfaceCommandPorts) {
         return
       }
       if (selection?.kind === 'document') throw new Error('当前选择是正文范围，不能按独立对象移动；请使用正文读序或布局操作。')
-      const target = kernel.captureTarget()
+      const target = commandTarget()
       await write(selectedRoots(target.editingProject, target.instanceIds).filter(id => !componentIsLocked(target.editingProject,id) && target.editingProject.instances[id].frame).map(instanceId => {
         const delta = transformVector(invertMatrix(componentParentMatrix(target.editingProject, instanceId)), { x: dx, y: dy })
         return { type: 'frame.set', instanceId, frame: translateFrame(target.editingProject.instances[instanceId].frame!, delta) as ComponentFrame }
@@ -347,7 +352,7 @@ export function createCrossSurfaceCommands(ports: CrossSurfaceCommandPorts) {
     copySelectedNodes() { requestClipboard('copy') },
     cutSelectedNodes() { requestClipboard('cut') },
     pasteNodes() { requestClipboard('paste') },
-    copyCourseClipboard(data: DataTransfer | null, cut = false, target = kernel.captureTarget()): boolean {
+    copyCourseClipboard(data: DataTransfer | null, cut = false, target = commandTarget()): boolean {
       if (!data) return false
       if (kernel.readView().interactionSelection && kernel.readView().interactionSelection?.kind !== 'objects') {
         report(new Error('当前内容不能作为独立对象复制或剪切，请进入文字编辑或明确选择整体。'))
@@ -383,11 +388,11 @@ export function createCrossSurfaceCommands(ports: CrossSurfaceCommandPorts) {
     duplicateNode(id: string) { run(() => paste(captureClipboard([id]), true)) },
     deleteNode(id: string) { run(() => remove([id])) }, deleteSelectedNodes() { run(() => { objectSelection(); return remove(kernel.readView().selectedInstanceIds) }) },
     reorderNodes(ids: string[]) { run(async () => {
-      const target = kernel.captureTarget()
+      const target = commandTarget()
       await write(courseObjectOrderEdits(target.editingProject, ids), target)
     }) },
     moveCandidateLayerOwner(id: string, targetId: string) { run(async () => {
-      const target = kernel.captureTarget(), owner = owningContainer(target.project,targetId)
+      const target = commandTarget(), owner = owningContainer(target.project,targetId)
       if (!owner) throw new Error('目标图层已不存在')
       const reparent = !sameContainer(owningContainer(target.project, id), owner), project = reparent ? target.project : target.editingProject
       await write(courseObjectMoveEdits(project, id, owner, containerChildIds(project, owner).indexOf(targetId)),

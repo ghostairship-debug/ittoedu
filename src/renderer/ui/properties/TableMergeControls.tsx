@@ -16,7 +16,10 @@ export function TableMergeControls({ table, onMerge, onSplit }: {
     <summary>合并与拆分单元格</summary>
     <p className="property-hint">选择矩形的两个角。合并后文字按行汇入左上角；拆分后文字保留在左上角。</p>
     {['起始行', '起始列', '结束行', '结束列'].map((label, index) => <label key={label} className="form-field">
-      <span>{label}</span><select aria-label={label} className="form-input" value={indices[index]} onChange={event => setBounds(current => current.map((value, i) => i === index ? Number(event.currentTarget.value) : value))}>
+      <span>{label}</span><select aria-label={label} className="form-input" value={indices[index]} onChange={event => {
+        const selected = Number(event.currentTarget.value)
+        setBounds(current => current.map((value, i) => i === index ? selected : value))
+      }}>
         {Array.from({ length: counts[index]! }, (_, i) => <option key={i} value={i}>{i + 1}</option>)}
       </select>
     </label>)}

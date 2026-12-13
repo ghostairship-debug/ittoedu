@@ -20,11 +20,11 @@ import { testContainerInstance } from '../helpers/glxWorkFixture'
 
 const table = { rows: [['方案', '用量'], ['原先', '30'], ['改进', '18']], headerRowCount: 1 }
 const chart = { categories: [{ label: '原先' }, { label: '改进' }], series: [{ name: '用量', values: [30, 18] }] }
-const choice = { options: [{ text: '减少40%', correct: true }, { text: '减少60%' }], feedback: { success: '用减少量除以原用量。' } }
+const choice = { options: [{ text: '减少40%', correct: true }, { text: '减少60%' }], feedback: { success: '用减少量除以原用量。', failure: '先求出减少量，再与原用量比较。' } }
 const declared = (nativeType: string, inputs: unknown) => `<guoling-native aria-label="${nativeType}"><script type="application/json">${JSON.stringify({ nativeType, inputs })}</script></guoling-native>`
 const html = `<!doctype html><html><head><style>
 html,body{margin:0;width:1280px;height:720px}.panel{position:absolute;left:40px;top:30px;width:1120px;height:440px;display:grid;grid-template-columns:repeat(2,1fr);grid-template-rows:60px 200px 140px;gap:20px}
-h1{grid-column:1/-1;margin:0;font:32px/40px Arial;color:#123456}guoling-native{display:block;min-width:0;height:100%}guoling-native[aria-label=choice]{grid-column:1/-1}
+h1{grid-column:1/-1;margin:0;font:32px/40px Arial;color:#123456}guoling-native{display:block;min-width:0;height:100%}guoling-native[aria-label=choice]{grid-column:1/-1;color:#f2e7cb;background-color:#164747;font:20px/26px Georgia}
 </style></head><body><section class="panel" aria-label="节水探究"><h1>节水探究</h1>${declared('table', { table })}${declared('chart', { chart })}${declared('choice', { choice })}</section></body></html>`
 const localFrames = {
   h1: { width: 1120, height: 60, transform: [1, 0, 0, 1, 0, 0] },
@@ -47,6 +47,7 @@ function capture(): HtmlDesignCapture {
       : node.tagName === 'body' ? { width: 1280, height: 720, transform: [1, 0, 0, 1, 0, 0] as const }
         : node.tagName === 'section' ? { width: 1120, height: 440, transform: [1, 0, 0, 1, 40, 30] as const } : undefined
     const style: Record<string, string> = node.tagName === 'h1' ? { display: 'block', 'font-size': '32px', 'font-family': 'Arial', color: '#123456', 'line-height': '40px' }
+      : key === 'choice' ? { display: 'block', 'font-size': '20px', 'font-family': 'Georgia', color: '#f2e7cb', 'line-height': '26px', 'background-color': '#164747' }
       : { display: node.tagName === 'section' ? 'grid' : node.tagName === 'script' ? 'none' : 'block' }
     elements.push({ tagName: node.tagName, namespace: node.namespaceURI, sourcePath, attributes, sourceHtml: serializeOuter(node),
       style, pseudoElements: {}, frame, children: [] })
@@ -141,9 +142,19 @@ it('assembles one CSS title/table/chart/choice composition and executes the form
   const mounted = await source.mount({ root, instance: h.activity, scope })
   try {
     const answer = (h.activity.data as JsonObject).correctOptionIds as string[]
+    const shell = root.querySelector<HTMLElement>('.page-choice')!
+    expect(shell.style.fontFamily).toBe('Georgia')
+    expect(shell.style.fontSize).toBe('20px')
+    expect(shell.style.color).toBe('rgb(242, 231, 203)')
+    expect(h.activity.style?.['background-color']).toBe('#164747')
     root.querySelector<HTMLButtonElement>(`[data-option-id="${answer[0]}"]`)!.click()
     expect(events).toEqual([{ name: 'choice.change', value: { instanceId: h.activity.id, optionIds: answer, submitted: true, correct: true, progress: 1 } }])
     expect(root.textContent).toContain(choice.feedback.success)
+    root.querySelector<HTMLButtonElement>(`[data-option-id]:not([data-option-id="${answer[0]}"])`)!.click()
+    expect(events.at(-1)?.value).toMatchObject({ submitted: true, correct: false })
+    const feedback = root.querySelector('[role="status"]')!
+    expect(feedback.textContent).toBe(choice.feedback.failure)
+    expect(feedback.nextElementSibling?.textContent).toBe('重置')
   } finally { await mounted.dispose(); dom.window.close() }
 })
 

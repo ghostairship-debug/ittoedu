@@ -1,0 +1,330 @@
+/* Scope the common frame to the workbench dialogs. The player, model settings
+   and editor-specific overlays own their layout and do not use this frame. */
+.modal-backdrop:has(> .modal:not(.execution-settings-panel)),
+.lesson-modal-backdrop, .project-health-backdrop {
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  padding: clamp(8px, 2vw, 20px);
+  background: var(--scrim);
+  backdrop-filter: blur(3px);
+  -webkit-app-region: no-drag;
+}
+.modal-backdrop > .modal:not(.execution-settings-panel),
+.lesson-modal-backdrop > .lesson-modal, .project-health-backdrop > .project-health-panel,
+.formula-edit-dialog-backdrop > .formula-edit-dialog, .modal[role="region"] {
+  min-width: 0;
+  max-width: 100%;
+  max-height: 100%;
+  overflow: auto;
+  scrollbar-width: thin;
+  color: var(--text-primary);
+  background: var(--panel-bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-lg);
+  font-size: 13px;
+  line-height: 1.55;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.modal .modal__title, .modal .copyable-summary-dialog__header h2,
+.modal .component-details-dialog__header h2, .project-health-panel__header h2,
+.modal.material-library > header h2, .modal[aria-labelledby="html-import-title"] > h2,
+.modal[aria-labelledby="flow-component-choice-title"] > h2, .modal[role="region"] > h2,
+.lesson-modal-backdrop .lesson-modal > h3 {
+  margin: 0;
+  font-size: 16px;
+  line-height: 1.45;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+.modal .modal__message, .project-health-panel__header p {
+  margin: 5px 0 0;
+  line-height: 1.65;
+  font-size: 13px;
+  color: var(--text-secondary);
+  user-select: text;
+}
+.modal .modal__body, .export-preflight__header {
+  display: grid;
+  grid-template-columns: 34px minmax(0, 1fr);
+  align-items: start;
+  gap: 12px;
+  padding: 18px;
+}
+.modal .modal__icon { width: 34px; height: 34px; border-radius: 9px; }
+.modal .modal__icon--success { color: var(--accent); background: var(--accent-soft); }
+.modal.modal--with-details, .modal.copyable-summary-dialog { width: min(660px, 100%); }
+.modal .modal__details { margin: 0 18px 16px; }
+.modal .modal__details summary, .copyable-summary-dialog details summary { cursor: pointer; color: var(--accent); }
+.modal .modal__details pre, .modal.copyable-summary-dialog .copyable-summary-dialog__content {
+  background: var(--surface-muted);
+  color: var(--text-primary);
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  font: 13px/1.6 Consolas, "Microsoft YaHei", monospace;
+  user-select: text;
+  scrollbar-width: thin;
+}
+.modal.copyable-summary-dialog .copyable-summary-dialog__content {
+  min-height: min(240px, 36dvh);
+  height: min(44dvh, 420px);
+}
+.modal .copyable-summary-dialog__header {
+  display: flex;
+  gap: 10px;
+  padding: 12px 16px;
+}
+.copyable-summary-dialog__header h2 { flex: 1; min-width: 0; }
+.copyable-summary-dialog__header > span { flex: none; }
+.copyable-summary-dialog details summary { padding: 8px 18px; border-top: 1px solid var(--border); }
+
+/* Keep long messages selectable and let commands retain their intrinsic sizes. */
+.modal .modal__actions, .lesson-modal > .lesson-modal-actions, .project-health-panel__footer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 16px;
+  border-top: 1px solid var(--border);
+  background: var(--surface-muted);
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+.modal > .modal__actions { flex-wrap: wrap; }
+.modal .modal__actions > button,
+.lesson-modal .lesson-modal-actions > button, .lesson-modal > button:only-of-type,
+.project-health-panel__footer-actions > button, .project-health-issue > button, .export-preflight__item > button,
+.formula-edit-dialog .formula-authoring-actions > button, .modal.material-library button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  flex: none;
+  min-height: 30px;
+  padding: 4px 11px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  color: var(--text-primary);
+  background: var(--panel-bg);
+  white-space: nowrap;
+  font-size: 13px;
+  line-height: 20px;
+  font-weight: 500;
+}
+:is(.modal__actions, .lesson-modal-actions, .export-preflight__item) > button:hover:not(:disabled),
+.formula-edit-dialog .formula-authoring-actions > button:hover:not(:disabled),
+.project-health-issue > button:hover:not(:disabled), .project-health-panel__footer-actions > button:hover:not(:disabled) {
+  background: var(--panel-bg-hover);
+  border-color: var(--accent-edge);
+}
+.modal .modal__actions > .primary-button, .lesson-modal .lesson-modal-actions > button[type="submit"],
+.lesson-modal > button:only-of-type, .formula-edit-dialog .formula-authoring-actions > .primary-button {
+  background: var(--accent);
+  border-color: transparent;
+  color: var(--on-accent);
+}
+.modal .modal__actions > .primary-button:hover:not(:disabled), .lesson-modal .lesson-modal-actions > button[type="submit"]:hover:not(:disabled),
+.lesson-modal > button:only-of-type:hover:not(:disabled), .formula-edit-dialog .formula-authoring-actions > .primary-button:hover:not(:disabled) {
+  background: var(--accent-hover);
+}
+.modal .modal__actions > .danger-button { background: var(--danger-solid); border-color: transparent; color: white; }
+.modal .modal__actions > .danger-button:hover:not(:disabled) { background: color-mix(in srgb, var(--danger-solid) 88%, black); }
+:is(.copyable-summary-dialog__header, .component-details-dialog__header, .project-health-panel__header, .formula-edit-dialog__header) > button,
+.course-export__pages li > button, .toast[role="alert"] > .icon-button {
+  display: inline-grid;
+  place-items: center;
+  padding: 0;
+  width: 30px;
+  height: 30px;
+  flex: none;
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-sm);
+  color: var(--text-secondary);
+}
+:is(.copyable-summary-dialog__header, .component-details-dialog__header, .project-health-panel__header, .formula-edit-dialog__header) > button:hover,
+.course-export__pages li > button:hover:not(:disabled), .toast[role="alert"] > .icon-button:hover {
+  background: var(--panel-bg-hover);
+  color: var(--text-primary);
+}
+
+/* Export format chooser and the page-order editor. */
+.export-menu:not(.course-import-menu) .export-menu__title { font-size: 13px; font-weight: 600; letter-spacing: normal; }
+.export-menu:not(.course-import-menu) .export-menu__item strong { font-size: 13px; font-weight: 600; }
+.export-menu:not(.course-import-menu) .export-menu__item small {
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+  white-space: normal;
+  overflow: visible;
+}
+.export-menu:not(.course-import-menu) .export-menu__item > svg { color: var(--accent); }
+.modal.course-export, .modal.modal--preflight {
+  width: min(600px, 100%);
+  display: flex;
+  flex-direction: column;
+}
+.modal.modal--preflight { width: min(760px, 100%); }
+.course-export__header { padding: 15px 18px 12px; }
+.course-export__options { gap: 12px; padding: 0 18px 14px; }
+.course-export__options label { display: flex; align-items: center; gap: 7px; flex: 1 0 auto; }
+.course-export__options label select { flex: 1; }
+.modal .course-export__options select, .modal[aria-labelledby="html-import-title"] label select,
+.lesson-modal-backdrop .lesson-modal > label > input {
+  height: 32px;
+  padding: 0 8px;
+  background: var(--panel-bg);
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+  font: inherit;
+}
+.course-export__summary {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  min-height: 38px;
+  padding: 0 18px;
+  border-block: 1px solid var(--border);
+  background: var(--surface-muted);
+}
+.course-export__summary span { color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+.course-export__pages, .export-preflight__list, .project-health-panel__body {
+  overflow: auto;
+  scrollbar-width: thin;
+  min-height: min(80px, 28dvh);
+}
+.course-export__pages {
+  margin: 0;
+  padding: 0;
+  max-height: min(46dvh, 480px);
+}
+.course-export__pages li {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding: 4px 12px 4px 18px;
+  min-height: 40px;
+}
+.course-export__pages li + li { border-top: 1px solid var(--border); }
+.course-export__pages li:hover { background: var(--accent-faint); }
+.course-export__pages li > button { font-size: 17px; }
+.course-export__pages label { flex: 1; min-width: 0; display: flex; gap: 9px; align-items: center; cursor: pointer; }
+.course-export__pages input { margin: 0; flex: none; accent-color: var(--accent); }
+.course-export__pages input:not(:checked) + span { color: var(--text-muted); }
+
+/* Both reports use the same row layout for a finding, its code and the locate action. */
+.modal--preflight > .fit-row, .modal--preflight > header, .course-export > :not(ol),
+.project-health-panel > :is(header, footer, .fit-row) { flex: none; }
+.modal--preflight .export-preflight__list {
+  gap: 0;
+  padding: 0;
+  border-top: 1px solid var(--border);
+}
+:is(.export-preflight__list, .project-health-list) > :is(.export-preflight__item, .project-health-issue) {
+  padding: 12px 18px;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  border-radius: 0;
+  background: var(--panel-bg);
+  color: var(--text-primary);
+}
+.export-preflight__item.is-error, .project-health-issue.is-error { --finding-color: var(--danger); }
+.export-preflight__item.is-warning, .project-health-issue.is-warning { --finding-color: var(--apricot); }
+.export-preflight__item.is-info, .project-health-issue.is-info { --finding-color: var(--info); }
+:is(.export-preflight__item, .project-health-issue) > svg { margin-top: 2px; color: var(--finding-color); }
+:is(.export-preflight__item, .project-health-issue) strong { font-size: 13px; color: var(--finding-color); }
+.export-preflight__item > div, .project-health-issue__content { line-height: 1.55; min-width: 0; user-select: text; }
+.project-health-issue__content small { font-size: 13px; color: var(--text-secondary); }
+.project-health-issue__content small:last-child, .export-preflight__item small {
+  font: 12px/1.5 Consolas, "Microsoft YaHei", monospace;
+  color: var(--text-muted);
+}
+.project-health-backdrop > .project-health-panel { max-height: min(760px, 100%); }
+.project-health-panel__header { padding: 14px 18px; align-items: start; }
+.project-health-panel .project-health-summary { padding: 7px 18px; gap: 16px; min-height: 40px; }
+.project-health-summary span { padding: 0; border-radius: 0; font-size: 13px; background: transparent; }
+.project-health-panel__body { padding: 0; }
+.project-health-panel__body h3 {
+  margin: 0;
+  padding: 9px 18px;
+  background: var(--surface-muted);
+  border-bottom: 1px solid var(--border);
+  font-size: 13px;
+  font-weight: 600;
+}
+.project-health-list { gap: 0; }
+.project-health-panel__footer-actions { flex: none; }
+.project-health-panel__footer > span { min-width: 0; }
+
+/* Project creation, tab renaming, import notices, and component metadata. */
+.lesson-modal-backdrop > .lesson-modal {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  width: min(440px, 100%);
+  gap: 12px;
+  margin: 0;
+  padding: 16px 18px 0;
+}
+.lesson-modal-backdrop .lesson-modal > :is(p, label, ul) {
+  margin: 0;
+  min-width: 0;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--text-secondary);
+  white-space: normal;
+}
+.lesson-modal-backdrop .lesson-modal > p { overflow: visible; user-select: text; }
+.lesson-modal-backdrop .lesson-modal > ul { padding-left: 20px; overflow: auto; max-height: 46dvh; user-select: text; }
+.lesson-modal > button:only-of-type { justify-self: end; margin-bottom: 14px; }
+.lesson-modal > .lesson-modal-actions { margin: 2px -18px 0; }
+.modal[aria-labelledby="html-import-title"] > label { grid-template-columns: minmax(0, 1fr); }
+.modal[aria-labelledby="html-import-title"] .modal__actions { margin: 16px -24px -24px; }
+.modal[aria-labelledby="html-import-title"] [role="alert"] { color: var(--danger); user-select: text; }
+.modal[aria-labelledby="flow-component-choice-title"], .modal[role="region"] { padding: 16px 18px 0; }
+.modal[aria-labelledby="flow-component-choice-title"] > .modal__actions, .modal[role="region"] > .modal__actions { margin: 12px -18px 0; }
+.modal[aria-labelledby="flow-component-choice-title"] .secondary-button { margin: 3px; }
+.modal[role="region"] { max-height: calc(100dvh - 80px); }
+.modal.component-details-dialog { width: min(640px, 100%); }
+.component-details-dialog__header span, .component-details-dialog__list dt { font-size: 13px; }
+.component-details-dialog__list > div { background: var(--surface-muted); }
+.component-details-dialog__list { padding-bottom: 16px; }
+.modal.material-library fieldset { min-width: 0; margin: 0; }
+.modal.material-library fieldset > div { flex-wrap: wrap; }
+
+/* Formula editor chrome only. The rendered formula and preview paper retain their own styles. */
+.formula-edit-dialog-backdrop {
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  padding: 12px;
+  background: var(--scrim);
+}
+.formula-edit-dialog__header > div { min-width: 0; }
+.formula-edit-dialog .formula-edit-dialog__header strong { font-size: 15px; }
+.formula-edit-dialog .formula-authoring-editor { background: transparent; padding: 0; border: 0; }
+.formula-edit-dialog :is(.formula-edit-dialog__header span, .form-field label, .property-hint, .formula-template-group > span,
+  .formula-template-button, .formula-authoring-preview__label, .formula-authoring-message, .formula-linear-help) { font-size: 13px; }
+.formula-edit-dialog :is(.formula-template-button, .formula-symbol-button) { border-radius: var(--radius-sm); min-height: 30px; }
+.formula-edit-dialog .formula-authoring-message--error { color: var(--danger); }
+.formula-edit-dialog .formula-authoring-actions { margin: 0 -12px; padding: 8px 12px; background: var(--surface-muted); }
+
+/* Only the explanatory text in the preview header belongs to the desktop UI. */
+.course-preview-chrome .course-preview-notices, .toast[role="alert"] .toast__content {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  line-height: 1.6;
+  font-size: 13px;
+  scrollbar-width: thin;
+  user-select: text;
+}
+.course-preview-chrome .course-preview-notices > summary { font-weight: 600; color: var(--accent); }
+.course-preview-chrome .course-preview-notices li + li { margin-top: 5px; }
+.toast[role="alert"] {
+  background: var(--danger-soft);
+  border-color: color-mix(in srgb, var(--danger) 30%, transparent);
+  color: var(--danger);
+  gap: 8px;
+  padding: 10px;
+}
+.toast[role="alert"] > svg { flex: none; margin-top: 4px; }
+.toast[role="alert"] .toast__content { max-height: 40dvh; overflow: auto; padding-block: 3px; }
+.toast[role="alert"] .toast__content button { margin: 6px 4px 0 0; padding: 4px 8px; }

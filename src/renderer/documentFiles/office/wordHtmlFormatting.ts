@@ -50,27 +50,46 @@ export function readWordHtmlHyperlink(value: string | null): string | undefined 
     return (parsed.protocol === 'http:' || parsed.protocol === 'https:') && parsed.hostname || parsed.protocol === 'mailto:' && parsed.pathname ? url : undefined
   } catch { return undefined }
 }
+function inheritedStyle(element: HTMLElement, property: 'textAlign' | 'textIndent' | 'lineHeight' | 'fontSize') {
+  for (let node: HTMLElement | null = element; node; node = node.parentElement) {
+    const value = node.style[property] || (property === 'textAlign' && node.getAttribute('align'))
+    if (value && value !== 'inherit' && value !== 'unset') return value
+  }
+  return ''
+}
+
+// em lengths and percentage line heights inherit as lengths computed on the
+// declaring element, even if the child paragraph uses a different font size.
+function resolveParagraphLengths(element: HTMLElement) {
+  const css = element.style
+  const indent = css.textIndent.match(/^([+-]?(?:\d+(?:\.\d+)?|\.\d+))em$/i)
+  const line = css.lineHeight.match(/^((?:\d+(?:\.\d+)?|\.\d+))(em|%)$/i)
+  if (!indent && !line) return
+  const font = points(inheritedStyle(element, 'fontSize'))
+  if (indent && font) css.textIndent = Number(indent[1]) * font + 'pt'
+  if (line) {
+    const ratio = Number(line[1]) / (line[2] === '%' ? 100 : 1)
+    css.lineHeight = font ? ratio * font + 'pt' : String(ratio)
+  }
+}
 export function readWordHtmlParagraph(element: HTMLElement): { style: DocxParagraphStyle } {
   const css = element.style, list = element.getAttribute('data-word-paste-list'), level = Number(element.getAttribute('data-word-paste-level'))
   const style: DocxParagraphStyle = { heading: /^H[1-3]$/.test(element.tagName) ? element.tagName === 'H1' ? 'Heading1' : element.tagName === 'H2' ? 'Heading2' : 'Heading3' : 'Normal', list: list === 'bullet' || list === 'decimal' ? list : 'none', listLevel: Number.isInteger(level) && level >= 0 && level <= 8 ? level : 0 }
-  let alignment = css.textAlign || element.getAttribute('align') || ''
-  for (let parent = element.parentElement; !alignment && parent; parent = parent.parentElement) alignment = parent.style.textAlign || parent.getAttribute('align') || ''
-  alignment = alignment.toLowerCase()
+  const alignment = inheritedStyle(element, 'textAlign').toLowerCase()
   style.alignment = alignment === 'center' || alignment === 'right' ? alignment : alignment === 'justify' ? 'both' : 'left'
   for (const [property, value, minimum, maximum] of [
-    ['indentLeft', css.marginLeft, 0, 1440], ['indentRight', css.marginRight, 0, 1440], ['firstLineIndent', css.textIndent, -1440, 1440],
+    ['indentLeft', css.marginLeft, 0, 1440], ['indentRight', css.marginRight, 0, 1440], ['firstLineIndent', inheritedStyle(element, 'textIndent'), -1440, 1440],
     ['spaceBefore', css.marginTop, 0, 1584], ['spaceAfter', css.marginBottom, 0, 1584],
   ] as const) {
     const parsed = points(value)
     if (parsed !== undefined && parsed >= minimum && parsed <= maximum) style[property] = parsed
   }
-  const line = css.lineHeight.trim()
+  const line = inheritedStyle(element, 'lineHeight').trim()
   let ratio: number | undefined
   if (/^(?:\d+(?:\.\d+)?|\.\d+)%?$/.test(line)) ratio = Number.parseFloat(line) / (line.endsWith('%') ? 100 : 1)
-  else {
+  else if (line) {
     const height = points(line)
-    let font: number | undefined
-    for (let node: HTMLElement | null = element; node && font === undefined; node = node.parentElement) font = points(node.style.fontSize)
+    const font = points(inheritedStyle(element, 'fontSize'))
     if (height !== undefined && font !== undefined && font > 0) ratio = height / font
   }
   if (ratio !== undefined && ratio >= 0.5 && ratio <= 10) style.lineSpacing = Math.round(ratio * 1000) / 1000
@@ -78,7 +97,7 @@ export function readWordHtmlParagraph(element: HTMLElement): { style: DocxParagr
 }
 
 const styles = ['color', 'background-color', 'font-family', 'font-size', 'font-weight', 'font-style', 'text-decoration', 'text-align', 'margin-top', 'margin-right', 'margin-bottom', 'margin-left', 'text-indent', 'line-height', 'list-style-type'] as const
-const inheritedStyles = ['color', 'font-family', 'font-size', 'font-weight', 'font-style', 'text-align', 'line-height'] as const
+const inheritedStyles = ['color', 'font-family', 'font-size', 'font-weight', 'font-style', 'text-align', 'text-indent', 'line-height'] as const
 function copyStyles(from: HTMLElement, to: HTMLElement, properties: readonly string[] = styles) {
   const values = new Map(styles.map(property => [property as string, to.style.getPropertyValue(property)]))
   for (const property of properties) { const value = from.style.getPropertyValue(property); if (value) values.set(property, value) }
@@ -94,15 +113,16 @@ export function normalizeWordClipboardHtml(html: string): { html: string; error?
   for (const element of template.content.querySelectorAll('script,style,link,meta,base,iframe,object,embed,svg,math,img,video,audio,source,input,button,select,textarea')) element.remove()
   for (const element of Array.from(template.content.querySelectorAll<HTMLElement>('*'))) {
     if (element.hidden || element.style.display === 'none' || element.style.visibility === 'hidden') { element.remove(); continue }
+    const align = element.getAttribute('align')
+    if (align && /^(left|center|right|justify)$/i.test(align) && !element.style.textAlign) element.style.textAlign = align.toLowerCase()
+    resolveParagraphLengths(element)
     const style = document.createElement('span'); copyStyles(element, style)
     const legacyColor = element.tagName === 'FONT' ? readWordHtmlColor(element.getAttribute('color') ?? '') : undefined
     if (legacyColor && !style.style.color) style.setAttribute('style', `${style.getAttribute('style') ?? ''};color:#${legacyColor}`)
     const href = readWordHtmlHyperlink(element.getAttribute('href') ?? element.getAttribute('data-hyperlink'))
-    const align = element.getAttribute('align')
     const listAttributes = ['start', 'type', 'reversed', 'value'].flatMap(name => element.hasAttribute(name) ? [[name, element.getAttribute(name)!]] : [])
     for (const attribute of Array.from(element.attributes)) element.removeAttribute(attribute.name)
     if (style.getAttribute('style')) element.setAttribute('style', style.getAttribute('style')!)
-    if (align && /^(left|center|right|justify)$/i.test(align)) element.setAttribute('align', align)
     if (href && element.tagName === 'A') element.setAttribute('href', href)
     if (href && element.tagName === 'SPAN') element.setAttribute('data-hyperlink', href)
     if (/^(UL|OL|LI)$/.test(element.tagName)) for (const [name, value] of listAttributes) element.setAttribute(name, value)

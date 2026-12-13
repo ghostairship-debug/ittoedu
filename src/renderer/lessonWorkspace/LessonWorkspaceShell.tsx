@@ -68,9 +68,6 @@ export const LessonWorkspaceShell = forwardRef<LessonWorkspaceShellHandle, Lesso
   }, [workspace.state.workspace, props.onSaveDirectoryChange])
   const dirty = tabs.tabs.some(tab => tab.dirty)
   useEffect(() => { props.onDirtyChange?.(dirty) }, [dirty, props.onDirtyChange])
-  const activeTab = tabs.tabs.find(tab => tab.id === tabs.activeTab)
-  const activeKind = activeTab?.kind, activeName = activeTab?.name
-  useEffect(() => { props.onActiveDocumentChange?.(activeKind && activeName ? { kind: activeKind, name: activeName } : null) }, [activeKind, activeName, props.onActiveDocumentChange])
   useImperativeHandle(ref, () => ({
     captureNavigationIdentity: captureNavigationIdentity.current,
     cancelNavigation: tabs.cancelNavigation,
@@ -89,6 +86,6 @@ export const LessonWorkspaceShell = forwardRef<LessonWorkspaceShellHandle, Lesso
     showProject: workspace.actions.showProject,
   }), [tabs, workspace.actions, workspace.state.lesson])
   return <LessonWorkspaceView state={workspace.state} actions={workspace.actions} operation={props.lessonOperation} workspaceFiles={props.workspaceFiles} documentPort={props.documentPort} tabs={tabs} projectPath={props.projectPath} onSaveDirectoryChange={props.onSaveDirectoryChange} onImportHtml={props.onImportHtml} onImportFlow={props.onImportFlow}
-    toolbarExtras={props.toolbarExtras}
+    toolbarExtras={props.toolbarExtras} onActiveDocumentChange={props.onActiveDocumentChange}
     renderAssistant={props.renderAssistant} renderMaterial={props.renderMaterial} renderMaterials={props.renderMaterials}>{props.children}</LessonWorkspaceView>
 })

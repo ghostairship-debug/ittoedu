@@ -24,7 +24,7 @@ import { buildSpatialPropertiesOwner } from '../../ui/properties/SpatialProperti
 import type { BackgroundPreviewTarget } from '../../authoring/backgroundPreview'
 import { buildCourseGlobalPropertiesOwner } from '../../ui/properties/CourseGlobalPropertiesContextBuilder'
 import { buildRuntimePropertiesContexts } from '../../ui/properties/RuntimePropertiesContextBuilder'
-import { applyComponentOperation, captureComponentOperation } from '../../../core/drivers/courseV10Operations'
+import { applyValidatedComponentOperation, beginComponentOperationPlanning, captureComponentOperation } from '../../../core/drivers/courseV10Operations'
 import { surfaceSettingsEdits } from '../../../core/course/courseSemanticEdits'
 import { coursePresentationEdits } from '../../../core/tools/coursePresentationEdits'
 import { componentDataEdits, componentTableDataEdits } from '../../../core/course/componentDataEdits'
@@ -100,7 +100,9 @@ export function usePropertiesAuthoringBinding({ onReplaceImage }: { readonly onR
   }
   const liveTarget = (): CapturedCourseTarget => {
     requireLiveSelection()
-    return { ...kernel.captureTarget(read.documentId ?? undefined), surfaceId: read.surface?.id ?? null, activeStateId: read.activeStateId }
+    const id = read.documentId ?? undefined
+    const target = kernel.captureOwnedTarget?.(id) ?? kernel.captureTarget(id)
+    return { ...target, surfaceId: read.surface?.id ?? null, activeStateId: read.activeStateId }
   }
   const sharedDraftFor = (target: CapturedCourseTarget) => {
     const draft = useEditorStore.getState().slideContentEdit
@@ -127,7 +129,9 @@ export function usePropertiesAuthoringBinding({ onReplaceImage }: { readonly onR
     if (shared && draftEdits.length) {
       const project = { ...target.editingProject, instances: { ...target.editingProject.instances,
         [shared.instanceId]: editingInstance(target, shared.instanceId)! } }
-      const next = applyComponentOperation(project, captureComponentOperation(project, draftEdits))
+      // These are provisional changes to one shared draft. Its owner validates
+      // the final command on commit, including presentation-state overrides.
+      const next = beginComponentOperationPlanning(project).apply(captureComponentOperation(project, draftEdits), target.resources)
       useEditorStore.getState().updateSlideDataDraft(next.instances[shared.instanceId].data)
       const frameEdits = draftEdits.filter((edit): edit is Extract<ComponentEdit, { type: 'frame.set' }> => edit.type === 'frame.set')
       if (frameEdits.length) useEditorStore.getState().updateSlideFrameDraft(frameEdits.at(-1)!.frame)
@@ -229,9 +233,15 @@ export function usePropertiesAuthoringBinding({ onReplaceImage }: { readonly onR
         { inlines: edit.replacement ? [{ type: 'text', text: edit.replacement, ...(inherited ? { style: inherited } : {}) }] : [] })
       if (session.composing && !session.sharedDraft) return kernel.bridge.updateComposition(json(session.current.content), session.target.documentId)
       const edits: ComponentEdit[] = [{ type: 'data.set', instanceId: session.instanceId, path: ['content'], value: json(session.current.content) }]
+      // Canvas drafts own their own baseline and cancellation. Only the direct
+      // Flow writer needs the accepted project for a later conditional revert.
+      if (session.sharedDraft && sharedDraftFor(target)?.instanceId === session.instanceId) {
+        session.pending = submit(edits, target, session.group)
+        return session.pending
+      }
       const command = kernel.capture(edits, target), owner = session
       const { documentId: _documentId, epoch: _epoch, ...operation } = command
-      const acceptedProject = applyComponentOperation(target.project, operation)
+      const acceptedProject = applyValidatedComponentOperation(target.project, operation)
       owner.pending = submit(edits, target, owner.group).then(() => {
         owner.target = { ...target, project: acceptedProject,
           editingProject: resolveComponentPresentation(acceptedProject, target.surfaceId, target.activeStateId) }
@@ -321,7 +331,11 @@ export function usePropertiesAuthoringBinding({ onReplaceImage }: { readonly onR
     const data = textComponentDataSchema.parse({ content }), edit = rangeReplacement(propertiesText(data), text)
     if (edit.replacement.includes('\uFFFC')) throw new Error('表格公式保持为原子；新增公式请使用正文专业编辑器。')
     let offset = 0
-    const style = content.inlines.find(inline => { offset += inline.type === 'text' ? Array.from(inline.text).length : 1; return offset >= edit.start })?.style
+    const style = content.inlines.find(inline => {
+      offset += inline.type === 'text' ? Array.from(inline.text).length : 1
+      // Insertions inherit the left run. Replacements start with the first selected character.
+      return edit.start === edit.end ? offset >= edit.start : offset > edit.start
+    })?.style
     return replaceTextComponentRange(data, edit.start, edit.end, { inlines: edit.replacement ? [{ type: 'text', text: edit.replacement, ...(style ? { style } : {}) }] : [] }).content
   }
   const table: SlideNativePropertiesContext['commands']['table'] = node?.type === 'table' ? {

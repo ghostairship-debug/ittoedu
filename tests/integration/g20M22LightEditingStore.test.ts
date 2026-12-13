@@ -26,6 +26,22 @@ async function fixture() {
   return { host, session, documentId, project, pageId: page.id, controls, port }
 }
 
+it('reads both quick menus from the same live projection and keeps explicit snapshots independent', async () => {
+  const f = await fixture()
+  const { object, page } = f.port.readSelection()
+  expect(page?.project).toBe(store().courseView.project)
+  expect(object?.resources).toBe(store().courseKernel.readResources())
+  expect(page?.resources).toBe(object?.resources)
+  expect(f.port.capturePage()?.resources).not.toBe(page?.resources)
+  expect(f.port.captureObject()?.project).not.toBe(object?.project)
+  const command = f.port.viewObject(object!).commands.find(value => value.id === 'slide.opacity.50')!
+  await f.port.runObject(object!, command)
+  expect(store().courseView.project!.instances.text.style?.opacity).toBe(.5)
+  expect(object!.project.instances.text.style?.opacity).toBeUndefined()
+  store().selectNode('neighbor')
+  await expect(f.port.runObject(object!, command)).rejects.toThrow('选择或文档已改变')
+})
+
 it('commits actual object, empty-page background and audio actions once each, preserves neighbors, and reopens and undoes the resulting bytes', async () => {
   const f = await fixture(), target = f.port.captureObject()!, before = f.session.read()
   const opacity = f.port.viewObject(target).commands.find(value => value.id === 'slide.opacity.50')!

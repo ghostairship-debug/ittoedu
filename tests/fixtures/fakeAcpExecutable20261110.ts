@@ -43,7 +43,7 @@ createInterface({ input: process.stdin }).on('line', async line => {
     if (brief.goal.includes('unknown-after-write')) { log('unacknowledged-effect'); process.exit(0); return }
     setTimeout(() => {
       update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'final:' + brief.goal } })
-      reply(id, { stopReason: 'end_turn' }); pending = undefined
+      reply(id, { stopReason: brief.goal.includes('truncated-manuscript') ? 'max_tokens' : 'end_turn' }); pending = undefined
     }, 25)
     return
   }

@@ -10,13 +10,11 @@ import type { HtmlPreviewEditContext, HtmlPreviewEditPort } from './HtmlPreviewS
 import { escapeHtmlAttribute, escapeHtmlText, createHtmlSourceLocator, locateHtmlSourceTarget } from './htmlSourceLocator'
 import { prepareHtmlImage } from './htmlImagePreparation'
 import { replaceSrcsetUrls } from '../../../shared/html/responsiveImage'
-import type { HtmlSourceEditCommand, HtmlSourceEditOutcome } from '../../../shared/html/sourceEditCommands'
-import { applyHtmlSourceEdit, type HtmlSourceEditResult } from './htmlSourceEdits'
+import type { HtmlSourceEditOutcome } from '../../../shared/html/sourceEditCommands'
+import { applyHtmlSourceEdit, exitGeometryStyleProperty, prepareHtmlSourceEdit } from '../../../shared/html/htmlSourceEdits'
 import { analyzeHtmlAuthoringRecords, patchHtmlAuthoringRecords, readHtmlAuthoringRecords } from '../../../shared/html/htmlAuthoringRecords'
 import { neededHtmlFrameSources } from '../../../shared/html/htmlFrameAuthoring'
 import { prepareHtmlFramePassiveResources } from './htmlFramePassiveResources'
-import type { ComponentAuthorGeometry } from '../../../shared/contracts/component-platform/runtime'
-import { equalComponentValue } from '../../../shared/componentValue'
 
 type ResolveRequest = Extract<HtmlPreviewRequest, { type: 'html-preview.resolve-target' }>
 type EditRequest = Extract<HtmlPreviewRequest, { type: 'html-preview.edit' }>
@@ -90,15 +88,6 @@ function applySplices(source: string, edits: Splice[], changes?: Array<{ from: n
   return source
 }
 
-function exitGeometryStyleProperty(geometry: ComponentAuthorGeometry | undefined, name: string): void {
-  if (!geometry) return
-  if (name === 'width') delete geometry.width
-  if (name === 'height') delete geometry.height
-  if (name === 'translate') { delete geometry.translateX; delete geometry.translateY }
-  if (name === 'scale') { delete geometry.scaleX; delete geometry.scaleY }
-  if (name === 'rotate') delete geometry.rotation
-}
-
 export class HtmlSourceEditService implements HtmlPreviewEditPort {
   private readonly records = new Map<string, EditRecord>()
   private readonly sources = new Map<string, { source: string; revision: number; locator: ReturnType<typeof createHtmlSourceLocator> }>()
@@ -111,62 +100,6 @@ export class HtmlSourceEditService implements HtmlPreviewEditPort {
     this.sources.delete(`${leaseId}\0${loadId}`)
   }
 
-  private prepareSourceEdit(source: string, command: HtmlSourceEditCommand): HtmlSourceEditResult {
-    const edit = applyHtmlSourceEdit(source, command)
-    if (!edit.ok || !edit.changed) return edit
-      const records = readHtmlAuthoringRecords(source)
-      const beforeSource = createHtmlSourceLocator(source), afterSource = createHtmlSourceLocator(edit.source)
-      const commands = command.type === 'batch' ? command.commands : [command]
-      let changedRecords = false
-      for (const [key, record] of Object.entries(records)) {
-        const before = beforeSource.locateAuthorRecord(record, key)
-        if (!before) continue
-        const content = commands.find(command => command.type === 'text' && before.valueSpan
-          && command.target.from === before.valueSpan.start && command.target.to === before.valueSpan.end)
-        const styles = commands.filter(command => (command.type === 'style' || command.type === 'attributes')
-          && command.target.from === before.elementSpan.start && command.target.to === before.elementSpan.end)
-        const moved = commands.some(command => command.type === 'move'
-          && command.target.from <= before.elementSpan.start && command.target.to >= before.elementSpan.end)
-        if (!content && !styles.length && !moved) continue
-        const after = afterSource.locateAuthorRecord(record, key, true)
-        if (!after) continue
-        const overrides = { ...record.overrides, ...(record.overrides.style ? { style: { ...record.overrides.style } } : {}),
-          ...(record.overrides.geometry ? { geometry: { ...record.overrides.geometry } } : {}) }
-        if (content?.type === 'text') delete overrides.text
-        for (const style of styles) if (style.type === 'style') {
-          for (const name of Object.keys(style.patch)) {
-            if (overrides.style) delete overrides.style[name]
-            exitGeometryStyleProperty(overrides.geometry, name)
-          }
-        } else if (style.type === 'attributes' && Object.hasOwn(style.patch, 'src')) delete overrides.src
-        let path = record.binding.path, scope = record.scope
-        if (moved) {
-          path = after.path.map((step, index) => {
-            const original = record.binding.path[index], oldSource = before.path[index]
-            const sameParent = oldSource?.tag === step.tag && equalComponentValue(oldSource?.attributes ?? {}, step.attributes ?? {})
-            const last = index === after.path.length - 1 ? record.binding.path.at(-1) : undefined
-            const sameTarget = last && (last.attributes?.['data-cw-author-key'] === key || last.attributes?.id === step.attributes?.id)
-            const attributes = sameTarget ? last.attributes : sameParent ? original?.attributes : step.attributes
-            return { tag: step.tag, index: step.index, ...(attributes ? { attributes } : {}) }
-          })
-          if (record.binding.path.at(-1)?.attributes?.['data-cw-author-key'] === key) {
-            path = path.map((step, index) => ({ tag: step.tag, index: step.index,
-              ...(index === path.length - 1 ? { attributes: { 'data-cw-author-key': key } } : {}) }))
-          }
-          scope = { ...record.scope }
-          for (const name of new Set([...Object.keys(before.scope), ...Object.keys(after.scope)])) {
-            if (before.scope[name] === after.scope[name]) continue
-            if (after.scope[name] === undefined) delete scope[name]; else scope[name] = after.scope[name]!
-          }
-        }
-        records[key] = { ...record, ...(scope ? { scope } : {}),
-          binding: { ...record.binding, path, baseline: after.value }, overrides }
-        changedRecords = true
-      }
-      const changes = [...edit.changes]
-      const updated = changedRecords ? patchHtmlAuthoringRecords(edit.source, records, {}, changes) : edit.source
-    return { ok: true, source: updated, changed: updated !== source, changes }
-  }
   /** Source remains the only formal HTML state; visual controls produce an ordinary canonical text transaction. */
   async editSource(request: SourceEditRequest, context: HtmlPreviewEditContext): Promise<HtmlSourceEditOutcome> {
     return this.dependencies.withFileAccess(async () => {
@@ -174,7 +107,7 @@ export class HtmlSourceEditService implements HtmlPreviewEditPort {
       if (!matchingSnapshot(snapshot, request, context)) return { status: 'rejected', reason: 'stale-revision' }
       if (snapshot.model.kind !== 'text') return { status: 'rejected', reason: 'not-editable' }
       const source = snapshot.model.source
-      const edit = this.prepareSourceEdit(source, request.command)
+      const edit = prepareHtmlSourceEdit(source, request.command)
       if (!edit.ok) return { status: 'rejected', reason: edit.reason, message: edit.message }
       if (!edit.changed) return { status: 'unchanged', revision: snapshot.revision }
       const updated = edit.source
@@ -311,7 +244,7 @@ export class HtmlSourceEditService implements HtmlPreviewEditPort {
       if (located.status !== 'editable') return { status: 'rejected', reason: 'source-changed' }
       const locator = located.locator
       if (request.change.kind === 'style') {
-        const edit = this.prepareSourceEdit(source, { type: 'style', target: { kind: 'element', from: locator.elementSpan.start, to: locator.elementSpan.end }, patch: request.change.patch })
+        const edit = prepareHtmlSourceEdit(source, { type: 'style', target: { kind: 'element', from: locator.elementSpan.start, to: locator.elementSpan.end }, patch: request.change.patch })
         if (!edit.ok) return { status: 'rejected', reason: edit.reason }
         const result = await this.dependencies.execute({ documentId: snapshot.documentId, epoch: snapshot.epoch,
           operationId: request.operationId, baseRevision: snapshot.revision, actor: 'human',

@@ -26,6 +26,8 @@
 
 上表路径只是形状示例，名称和序号由软件从当前工程生成，不手工登记或推算。
 
+共享 Runtime 可沿 `project.list` 返回的全局底层结构路径用 `project.apply` 的 `insert` 装配，给出实际区域。GLX 保存可编辑的 Source、参数、正式场景和原生对象。共享 Runtime 从正式导航获取场景，临时相机和动画状态留在播放层。局部续改沿实际对象与绑定接续，交付文件的用途见[文件与保存](files-and-delivery.md)。
+
 完整 HTML 程序作品可在同一工程使用 `project.apply {path:"entry.html",intent:"program.set",content:"完整 HTML"}`，或以 `from` 提交已授权来源及其相对资源闭包。软件建立或更新真实 Source 根和作品入口，按实际运行视口显示；已有内容根保留，仅全新未动过的工厂空白页可被替换。已有程序沿 `entry.html`、返回的 `.content.html`、`.data.json` 或源码路径继续修改，不创建第二份作品。三类容器仍可独立作为根或嵌入其他实例，进入容器编辑不会重建作品。
 
 长文本分页规则不同：`file.read` 将回执 `nextCursor` 传给 `cursor`；`project.read` 将回执 `nextOffset` 传给 `offset`，可设 `limit`。工程续页读取固定来源；省略offset新读当前稿，`refresh:true`可在指定offset局部刷新当前稿，按回执basis/revision/currentRevision区分。`project.read {path,query:"字面内容"}`直接搜索当前未保存文件，返回命中附近、行列、offset和版本；此时limit为命中数。`full:true`请求完整来源，超过实际交付容量仍返回 `complete:false/nextOffset`，可续读全部，不表示文件受大小限制或模型已读完整内容。不要混用游标和偏移。写结果只给最小提交/目标/版本事实，已提交 Source 正文不默认回显；`complete:true`才表示所附短入口全文实际交付，元数据不升级未读人工值。内置大结果按 context/programmatic 原引用续读；外部 MCP 大结果可用回执的 `operation.read {ticket,path,offset,limit}` 读取同连接当前授权范围的冻结原值，不重放原调用。

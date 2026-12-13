@@ -1,5 +1,6 @@
 import { isNativeProjectFilename } from '../../../shared/nativeProjectFile'
 import type { ExecutionRunRecord, ExecutionToolRecord } from '../../../shared/workbench/execution'
+import type { ModelChatMessage, ModelJsonObject } from '../../../shared/workbench/modelProvider'
 import type { ToolResult } from '../../../shared/workbench/tools'
 import type { DocumentToolGateway } from '../../../core/tools/DocumentToolGateway'
 import { USER_QUESTION_TOOL } from '../../../shared/workbench/userQuestion'
@@ -9,6 +10,7 @@ import type { ViewCheckInput, ViewCheckReceipt } from '../../../core/tools/ViewA
 import type { ActionReceiptFacts, ObservationResult } from '../../../shared/workbench/toolPorts'
 import { agentFileMutationNames } from '../../../core/tools/AgentFileTools'
 import { resolveJobArtifactSource } from '../../../core/tools/HostArtifactTools'
+import { workflowArtifactSource } from './workflowArtifacts'
 import path from 'node:path'
 import { toolRegistration } from '../../../core/tools/ToolCatalog'
 import { committedFact, contentApplyFact, currentExport, currentSave, exportFact, knownApplication, operationFact, saveFact, serviceToolOutcome, toolFailed } from '../../../core/tools/modelToolResult'
@@ -36,9 +38,27 @@ export function trustedRunDocumentIds(record: ExecutionRunRecord): string[] {
   return [...ids]
 }
 
+/** Responses can put commentary and the final answer in the same completed
+ * request. History retains both; a text artifact uses only the manuscript. */
+export function textDeliveryBody(message: ModelChatMessage): string | null {
+  const native = message.nativeResponses
+  if (native && typeof native === 'object' && !Array.isArray(native) && Array.isArray(native.output)) {
+    const messages = native.output.filter((item): item is ModelJsonObject =>
+      !!item && typeof item === 'object' && !Array.isArray(item) && item.type === 'message')
+    if (messages.some(item => item.phase === 'commentary' || item.phase === 'final_answer')) {
+      const parts = messages.filter(item => item.phase === 'final_answer')
+        .flatMap(item => Array.isArray(item.content) ? item.content : [])
+      const text = parts.flatMap(part => part && typeof part === 'object' && !Array.isArray(part)
+        && part.type === 'output_text' && typeof part.text === 'string' ? [part.text] : []).join('')
+      return text.trim() ? text : null
+    }
+  }
+  return typeof message.content === 'string' && message.content.trim() ? message.content : null
+}
+
 /** The last conversation request must have naturally ended this run. Process text,
  * previous-run context and interrupted/truncated attempts remain timeline facts. */
-export function executionFinalReply(record: ExecutionRunRecord): string | null {
+export function executionFinalReply(record: ExecutionRunRecord, delivery?: 'text'): string | null {
   if (!['completed', 'partial'].includes(record.status)) return null
   const request = record.requests.filter(value => value.kind === undefined).at(-1)
   if (!request || request.state !== 'completed' || request.finishReason !== 'stop'
@@ -46,8 +66,9 @@ export function executionFinalReply(record: ExecutionRunRecord): string | null {
   const index = request.assistantMessageIndex
   if (index === undefined || !Number.isSafeInteger(index) || index < record.initialMessageCount) return null
   const message = record.messages[index]
-  return message?.role === 'assistant' && (!Array.isArray(message.tool_calls) || message.tool_calls.length === 0)
-    && typeof message.content === 'string' && message.content.trim() ? message.content : null
+  if (message?.role !== 'assistant' || Array.isArray(message.tool_calls) && message.tool_calls.length) return null
+  if (delivery === 'text') return textDeliveryBody(message)
+  return typeof message.content === 'string' && message.content.trim() ? message.content : null
 }
 
 export { serviceToolOutcome, toolFailed, type ServiceToolOutcome } from '../../../core/tools/modelToolResult'
@@ -177,6 +198,25 @@ function delegationArtifactApplied(input: unknown, result: ToolResult | undefine
     const content = contents.find(value => jobArtifactRecord(value) && value.surfaceId === target.surfaceId)
     return jobArtifactRecord(content) && delegationArtifactApplied(page, { kind: 'read', data: content }, pending)
   })
+}
+
+/** A reviewed canvas can request a named candidate without publishing it. Use the frozen graph
+ * and its own sealed job receipt, never an edited graph, a filename in text or a missing save. */
+function studioCandidateSealed(record: ExecutionRunRecord, launch: ExecutionToolRecord, pending: PendingJob): boolean {
+  const graph = record.input.workflow, state = record.workflow
+  if (!graph || !state || record.input.orchestration !== 'workflow' || pending.kind !== 'delegation'
+    || launch.origin !== 'host' || launch.call.name !== 'delegate.agent') return false
+  const producer = graph.nodes.find(node => state.nodes[node.id]?.callId === launch.callId
+    && state.nodes[node.id]!.runId === ((launch as SettledExecutionTool).sourceRunId ?? record.runId))
+  if (producer?.kind !== 'worker' || !producer.product || graph.nodes.some(node => node.id === producer.id + ':save')) return false
+  const node = state.nodes[producer.id]!
+  if (node.status !== 'succeeded' || node.jobId !== pending.id) return false
+  const receipt = node.resultCallId ? record.tools.find(tool => tool.callId === node.resultCallId
+    && ((tool as SettledExecutionTool).sourceRunId ?? record.runId) === (node.resultRunId ?? node.runId)) : launch
+  if (receipt?.origin !== 'host' || receipt.state !== 'returned') return false
+  try {
+    return resolveJobArtifactSource(workflowArtifactSource(receipt.result, producer.product.file))?.job === pending.id
+  } catch { return false }
 }
 
 function formalDocumentJobReceipt(tool: ExecutionToolRecord, pending: PendingJob): boolean {
@@ -334,7 +374,7 @@ function unresolvedToolFailures(record: ExecutionRunRecord): ExecutionToolRecord
       &&!optionalObservationFailure(tool)&&!record.tools.slice(index+1).some(later=>sameObservedTarget(tool,later)))return true
     const pending=pendingJob(tool)
     if(pending){
-      if(formalDocumentJobReceipt(tool,pending))return false
+      if(formalDocumentJobReceipt(tool,pending)||studioCandidateSealed(record,tool,pending))return false
       const later=record.tools.slice(index+1)
       if(later.some(receipt=>terminalJobReceipt(receipt,pending,record)))return false
       const observation=later.slice().reverse().flatMap(receipt=>{
@@ -429,7 +469,7 @@ function hasConfirmedOutput(record:ExecutionRunRecord):boolean {
     ||toolRegistration(tool.call.name)?.capability==='resource'&&delivered(tool))
     ||record.tools.some((tool,index)=>{
       const pending=pendingJob(tool)
-      return !!pending&&(formalDocumentJobReceipt(tool,pending)
+      return !!pending&&(formalDocumentJobReceipt(tool,pending)||studioCandidateSealed(record,tool,pending)
         ||record.tools.slice(index+1).some(receipt=>terminalJobReceipt(receipt,pending,record)))
     })
 }

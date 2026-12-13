@@ -56,6 +56,23 @@ describe('Studio design board', () => {
     expect(data.selected).toEqual([layers[0].id])
   })
 
+  it('keeps CRLF, intentional blank lines and whole graphemes in preview and export, warning only for cropped text', () => {
+    const ctx = { setTransform: vi.fn(), clearRect: vi.fn(), fillRect: vi.fn(), beginPath: vi.fn(), roundRect: vi.fn(),
+      clip: vi.fn(), save: vi.fn(), restore: vi.fn(), translate: vi.fn(), rotate: vi.fn(), fillText: vi.fn(),
+      measureText: (text: string) => ({ width: [...text].length * 10, actualBoundingBoxDescent: 3 }) }
+    const canvas = { getContext: () => ctx } as unknown as HTMLCanvasElement
+    const title = newLayer('text', { text: '秋天\r\n到啦\r\n\r\n好', width: 20, height: 47, fontSize: 10 })
+    const icon = newLayer('text', { text: 'A👩🏽‍🚀e\u0301B', width: 20, height: 80, fontSize: 10 })
+    const cut = newLayer('text', { text: '第一\n第二', width: 20, height: 20, fontSize: 10 })
+    const board = { ...newDesign(), layers: [title, icon, cut, newLayer('text', { hidden: true, height: 1 })] }
+    for (const scale of [.5, 1]) {
+      ctx.fillText.mockClear()
+      expect(renderDesign(canvas, board, new Map(), scale, scale === 1)).toEqual(new Map<string, string | number>([[icon.id, 'manual'], [cut.id, 25]]))
+      expect(ctx.fillText.mock.calls.slice(0, 3)).toEqual([['秋天', 0, 6.5], ['到啦', 0, 19], ['好', 0, 44]])
+      expect(ctx.fillText.mock.calls.slice(3).map(([text]) => text)).toEqual(['A', '👩🏽‍🚀', 'e\u0301', 'B', '第一', '第二'])
+    }
+  })
+
   it('renders the same clipped image fit and transforms during preview and export, and refuses missing images', () => {
     const ctx = { setTransform: vi.fn(), clearRect: vi.fn(), fillRect: vi.fn(), beginPath: vi.fn(), roundRect: vi.fn(),
       clip: vi.fn(), save: vi.fn(), restore: vi.fn(), translate: vi.fn(), scale: vi.fn(), rotate: vi.fn(), drawImage: vi.fn() }

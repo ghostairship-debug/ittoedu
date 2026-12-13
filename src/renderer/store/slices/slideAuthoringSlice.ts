@@ -112,7 +112,7 @@ export function createSlideAuthoringSlice(kernel: EditorStoreKernel, ports: Slid
   const insertionContainer = (target: CapturedCourseTarget): ComponentContainer => ports.readEditingScope?.() === 'global'
     ? { kind: 'global', plane: 'overlay' }
     : resolveInsertionContainer(target)
-  const insertElement = async (kind: CourseElementKind, options: CourseInsertionOptions = {}, target = kernel.captureTarget()) => {
+  const insertElement = async (kind: CourseElementKind, options: CourseInsertionOptions = {}, target = captureInputTarget()) => {
     const result = await insertCourseElement(kernel, target, kind, { ...options, origin: 'slide-authoring', container: insertionContainer(target) })
     return result.instanceIds[0]
   }

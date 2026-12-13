@@ -77,6 +77,27 @@ export function cardPosition(card: ElementCardView, node: HTMLElement | null, re
     target: { left: Math.max(rect.left, clip.left), top: Math.max(rect.top, clip.top), width: Math.min(rect.right, clip.right) - Math.max(rect.left, clip.left), height: Math.min(rect.bottom, clip.bottom) - Math.max(rect.top, clip.top) } }
 }
 
+/** An editor that replaces its selection popover on commit can anchor the card to a persistent control. */
+export function openTextCard(value: TextCardStart, anchor: HTMLElement | null, selectionIdentity: string,
+  stable = true, rect = anchor?.getBoundingClientRect()) {
+  const documentId = value.capture.documentId
+  const position = { left: rect?.left ?? 24, top: (rect?.bottom ?? 24) + 8 }
+  const requested = rebindKey ? elementCards.view(rebindKey) : null
+  let key: string
+  if (requested?.kind === 'text') {
+    elementCards.rebindText(requested.key, { documentId, ...value, anchor: position })
+    key = requested.key
+    setRebind(null)
+  } else {
+    if (rebindKey) setRebind(null)
+    const same = elementCards.texts().find(card => card.documentId === documentId && card.textLost === null
+      && elementCards.matchesTextCapture(card.key, value.capture, value.contentOutput?.htmlElement))
+    key = same?.key ?? elementCards.openText({ documentId, ...value, anchor: position })
+    if (same) elementCards.revealText(key, position)
+  }
+  attachAnchor(key, anchor, value.target, selectionIdentity, stable, documentId)
+}
+
 /**
  * The quick bar's "AI 修改" for selected text in a Markdown document or a Flow page (M15): it opens a text card
  * under the bar. The card stays until it is closed, so follow-ups and undo keep working while the AI changes the
@@ -110,22 +131,8 @@ export function TextAiButton({ documentId, selectionIdentity, start, disabledRea
       const textAnchor = selectedElement?.closest<HTMLElement>('.ProseMirror p,.ProseMirror h1,.ProseMirror h2,[data-block-id],.cm-line') ?? selectedElement
       const rect = anchor.current?.getBoundingClientRect()
       void start().then(value => {
-        if (latestIdentity.current !== openingIdentity) throw new Error('选区已变化，请重新选中文字再试。')
-        const position = { left: rect?.left ?? 24, top: (rect?.bottom ?? 24) + 8 }
-        const requested = rebindKey ? elementCards.view(rebindKey) : null
-        let key: string
-        if (requested?.kind === 'text') {
-          elementCards.rebindText(requested.key, { documentId, ...value, anchor: position })
-          key = requested.key
-          setRebind(null)
-        } else {
-          if (rebindKey) setRebind(null)
-          const same = elementCards.texts().find(card => card.documentId === documentId && card.textLost === null
-            && elementCards.matchesTextCapture(card.key, value.capture))
-          key = same?.key ?? elementCards.openText({ documentId, ...value, anchor: position })
-          if (same) elementCards.revealText(key, position)
-        }
-        attachAnchor(key, textAnchor ?? anchor.current, value.target, openingIdentity, Boolean(textAnchor), documentId)
+        if (latestIdentity.current !== openingIdentity || value.capture.documentId !== documentId) throw new Error('选区已变化，请重新选中文字再试。')
+        openTextCard(value, textAnchor ?? anchor.current, openingIdentity, Boolean(textAnchor), rect)
       }).catch(reason => setError(reason instanceof Error ? reason.message : String(reason)))
         .finally(() => { if (requestedKey && rebindKey === requestedKey) setRebind(null) })
     }} />

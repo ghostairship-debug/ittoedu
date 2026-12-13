@@ -89,6 +89,36 @@ describe('ACP product host', () => {
     await host.dispose();
   });
 
+  it('delivers the prepared task methods before the first native prompt without a client discovery call', async () => {
+    const ready = deferred();
+    const task = { taskId: 'task-methods', documents: [], capabilityProfile: 'glx' as const,
+      skills: ['orchestrate-courseware#references/production.md', 'user/long-method', 'workspace/missing'] };
+    const taskSkills = [
+      { skill: 'orchestrate-courseware', path: 'references/production.md', result: { kind: 'read' as const,
+        data: { path: 'references/production.md', version: 'production-v1', content: '当前单元的制作方法', truncated: false } } },
+      { skill: 'user/long-method', result: { kind: 'read' as const,
+        data: { path: 'SKILL.md', version: 'custom-v2', content: '已读取的首页', truncated: true, nextOffset: 64000 } } },
+      { skill: 'workspace/missing', result: { kind: 'error' as const, code: 'skill-not-found', message: '正文不存在' } },
+    ];
+    let activatedTask: unknown;
+    const { host, agent } = fixture(new NativeAgent(), { activate: async input => {
+      activatedTask = structuredClone(input); await ready.promise;
+      return { taskSkills, capabilityContext: '当前任务能力：glx。tools.load 发现；tools.call 调用。' };
+    } });
+    await host.selectAgent('codex');
+    const prompting = host.prompt('制作当前单元', task); await tick();
+    assert.deepEqual(activatedTask, task);
+    assert.equal(agent.sent.some(message => message.method === 'session/prompt'), false);
+    ready.resolve(); await tick();
+    const content = agent.sent.find(message => message.method === 'session/prompt')?.params?.prompt as Array<{ text: string }>;
+    const methods = content.filter(block => block.text.startsWith('本任务明确指定的 Skill'))
+      .map(block => JSON.parse(block.text.slice(block.text.indexOf('\n') + 1)));
+    assert.deepEqual(methods, taskSkills);
+    assert.equal(content.at(-1)?.text, '制作当前单元');
+    assert.equal(content.filter(block => block.text.includes('当前任务能力：glx')).length, 1);
+    agent.finish(); await prompting; await host.dispose();
+  });
+
   it('waits for revocation before cancellation and for settlement before activating the replacement', async () => {
     const revoke = deferred(), settle = deferred(); let gated = false;
     const { host, agent, order } = fixture(new NativeAgent(), {
@@ -194,9 +224,12 @@ describe('ACP product host', () => {
     await host.dispose();
   });
 
-  it('does not send a prompt whose lease activation finishes after the user stops it', async () => {
+  it('does not send a prompt whose task preparation finishes after the user stops it', async () => {
     const activated = deferred();
-    const { host, agent } = fixture(new NativeAgent(), { activate: () => activated.promise });
+    const { host, agent } = fixture(new NativeAgent(), { activate: async () => {
+      await activated.promise;
+      return { taskSkills: [{ skill: 'user/method', result: { kind: 'read', data: { content: '迟到的正文' } } }], capabilityContext: '' };
+    } });
     await host.selectAgent('codex');
     const prompt = host.prompt('Work');
     const failed = assert.rejects(prompt, /会话已被停止/);

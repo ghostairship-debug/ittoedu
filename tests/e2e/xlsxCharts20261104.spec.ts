@@ -46,7 +46,11 @@ test('native Excel column chart displays current source data across edits, share
     return { ...result, inspection: result.inspection }
   }
   const showData = async () => { await editor().getByRole('navigation', { name: '工作表' }).getByRole('button', { name: 'Data', exact: true }).click(); await expect(cell('B2')).toBeVisible() }
-  const showChart = async () => { await editor().getByRole('button', { name: /^工作表图表/ }).click(); await expect(panel()).toBeVisible() }
+  const showChart = async () => {
+    await editor().getByRole('tab', { name: '插入', exact: true }).click()
+    await editor().getByRole('button', { name: /^工作表图表/ }).click()
+    await expect(panel()).toBeVisible()
+  }
   try {
     const runtime = await runtimeIdentity(app); facts.runtime = runtime; expect(runtime.buildInfo.buildId).not.toBe('source-unbuilt')
     await chooseM20Workspace(app, page, workspace); await m20Row(page, name).dblclick(); await expect(editor()).toBeVisible({ timeout: 45000 }); await showData()

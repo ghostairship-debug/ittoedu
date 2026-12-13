@@ -1,8 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import {
-  Boxes, Code2, FolderTree, Layers3, MessagesSquare, MousePointer2,
-  Settings2, Sparkles, Workflow, X,
-} from 'lucide-react'
+import { Boxes, Code2, Layers3, MousePointer2, Settings2, Workflow, X } from 'lucide-react'
 import { ElementsTab } from './ElementsTab'
 import type { CapturedFlowMenuTarget, FlowInsertCommand } from './flow/flowInsertCommands'
 import { NodesTab } from './NodesTab'
@@ -13,15 +10,13 @@ import { ComponentsTab } from './ComponentsTab'
 import type { ComponentLibraryAddOptions } from '../components/insertComponentPackages'
 import { useEditorStore } from '../store/editorStore'
 import type { SidebarTab } from '../store/slices/editorShellSlice'
-import {
-  isProEditorTool, proEditorRailController, useProEditorRailState,
-  type ProEditorPanel,
-} from './proEditorRailController'
+import { isProEditorTool, proEditorRailController, useProEditorRailState } from './proEditorRailController'
 import type {
   AvailableComponentCatalogPackage,
   ComponentCatalogSnapshot,
 } from '../../shared/componentCatalog'
 import './proEditorRail.css'
+import './courseToolPanels.css'
 
 export interface FlowDeepInsertPayload {
   readonly assetId?: string; readonly packageId?: string; readonly presetId?: string; readonly sourceInstanceId?: string
@@ -60,12 +55,6 @@ const sidebarTabs = [
   { id: 'developer', label: '开发', icon: Code2 },
 ] as const satisfies ReadonlyArray<{ id: SidebarTab; label: string; icon: typeof MousePointer2 }>
 
-const workspaceButtons = [
-  { id: 'ai', label: '果铃AI', icon: Sparkles },
-  { id: 'resources', label: '资源管理器', icon: FolderTree },
-  { id: 'conversations', label: '会话列表', icon: MessagesSquare },
-] as const
-
 export function RightSidebar({
   onFlowInsert,
   onAddImage,
@@ -83,53 +72,38 @@ export function RightSidebar({
   onExtractSelection,
   onDeleteCatalogComponent,
 }: RightSidebarProps) {
-  const activeTab = useEditorStore((state) => state.activeTab)
   const generating = useEditorStore(state => state.courseView.snapshot?.humanEditingBlocked === true)
-  const setActiveTab = useEditorStore((state) => state.setActiveTab)
   const { activePanel } = useProEditorRailState()
-  const expanded = isProEditorTool(activePanel)
+  const activeTab = isProEditorTool(activePanel) ? activePanel : null
   const [visited, setVisited] = useState<ReadonlySet<SidebarTab>>(() => new Set())
-  const railButtons = useRef<Partial<Record<ProEditorPanel & string, HTMLButtonElement>>>({})
+  const railButtons = useRef<Partial<Record<SidebarTab, HTMLButtonElement>>>({})
 
-  // Domain commands may select another tool while a panel is open. Follow that
-  // selection without forcing a closed panel open after a canvas click.
   useEffect(() => {
-    if (expanded && activePanel !== activeTab) proEditorRailController.open(activeTab)
-  }, [activePanel, activeTab, expanded])
-  useEffect(() => {
-    if (!expanded) return
+    if (!activeTab) return
     setVisited((current) => current.has(activeTab) ? current : new Set([...current, activeTab]))
-  }, [activeTab, expanded])
+  }, [activeTab])
 
-  const activateTool = (tab: SidebarTab) => {
-    if (activePanel === tab) {
-      proEditorRailController.close(tab)
-    } else {
-      setActiveTab(tab)
-      proEditorRailController.open(tab)
-    }
-  }
   const closePanel = () => {
-    const previous = activePanel
-    proEditorRailController.close()
-    if (previous) railButtons.current[previous]?.focus()
+    if (!activeTab) return
+    proEditorRailController.close(activeTab)
+    railButtons.current[activeTab]?.focus()
   }
 
   return (
     <aside
       inert={generating || undefined}
-      className={`panel right-sidebar${expanded ? ' right-sidebar--expanded' : ''}${
+      className={`panel right-sidebar${activeTab ? ' right-sidebar--expanded' : ''}${
         activeTab === 'developer' ? ' right-sidebar--developer' : ''
       }`}
       aria-label="编辑面板"
       onKeyDown={(event) => {
-        if (event.key !== 'Escape' || !activePanel) return
+        if (event.key !== 'Escape' || event.defaultPrevented || !activeTab) return
         event.preventDefault()
         event.stopPropagation()
         closePanel()
       }}
     >
-      <div className="sidebar-tabs" role="tablist" aria-label="专业编辑工具" aria-orientation="vertical">
+      <div className="sidebar-tabs" role="tablist" aria-label="编辑工具" aria-orientation="vertical">
         {sidebarTabs.map((tab) => {
           const Icon = tab.icon
           return <button
@@ -138,34 +112,17 @@ export function RightSidebar({
             type="button"
             role="tab"
             aria-selected={activeTab === tab.id}
-            aria-expanded={activePanel === tab.id}
+            aria-expanded={activeTab === tab.id}
             aria-controls="pro-editor-tool-panel"
-            className={`sidebar-tab${activePanel === tab.id ? ' sidebar-tab--active' : ''}`}
-            onClick={() => activateTool(tab.id)}
+            className={`sidebar-tab${activeTab === tab.id ? ' sidebar-tab--active' : ''}`}
+            onClick={() => proEditorRailController.toggle(tab.id)}
           >
             <Icon size={17} aria-hidden="true" />
-            <span>{tab.label}</span>
+            <span className={tab.label.length > 4 ? 'sidebar-tab__long-label' : undefined}>{tab.label}</span>
           </button>
         })}
       </div>
-      <div className="sidebar-utility-tabs" aria-label="工作空间与助手">
-        {workspaceButtons.map((item) => {
-          const Icon = item.icon
-          return <button
-            key={item.id}
-            ref={(node) => { railButtons.current[item.id] = node ?? undefined }}
-            type="button"
-            className={`sidebar-tab${activePanel === item.id ? ' sidebar-tab--active' : ''}`}
-            aria-pressed={activePanel === item.id}
-            title={item.label}
-            onClick={() => proEditorRailController.toggle(item.id)}
-          >
-            <Icon size={17} aria-hidden="true" />
-            <span>{item.label}</span>
-          </button>
-        })}
-      </div>
-      <div className="sidebar-content" id="pro-editor-tool-panel" hidden={!expanded}>
+      <div className="sidebar-content" id="pro-editor-tool-panel" hidden={!activeTab}>
         <header className="sidebar-content__header">
           <strong>{sidebarTabs.find((tab) => tab.id === activeTab)?.label}</strong>
           <button type="button" aria-label="收起编辑面板" onClick={closePanel}><X size={16} /></button>

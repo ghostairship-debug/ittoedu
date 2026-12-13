@@ -57,6 +57,8 @@ export interface ContentChangeRequest {
   intent: ContentApplyIntent
   target: ContentApplyTarget
   source: ContentApplySource
+  /** Optional ordered reveals on a new Slide. Names refer to objects in this draft. */
+  reveals?: { title: string; show: string[] }[]
   /** Source/file preparation findings travel with the same canonical application. */
   diagnostics?: ContentApplyDiagnostic[]
   projection?: HtmlContentProjection
@@ -73,7 +75,7 @@ export interface ContentChangeRequest {
 /** Paths are resolved by the project-file adapter; identities remain software-owned. */
 export type SurfaceApplyRequest =
   | { intent: 'surface.add'; kind: 'slide' | 'flow' | 'spatial'; title?: string; beforeSurfaceId?: string }
-  | { intent: 'surface.add'; pages: { kind: 'slide' | 'flow' | 'spatial'; title?: string; beforeSurfaceId?: string }[] }
+  | { intent: 'surface.add'; firstPageId?: string; pages: { kind: 'slide' | 'flow' | 'spatial'; title?: string; beforeSurfaceId?: string }[] }
   | { intent: 'surface.move'; surfaceId: string; beforeSurfaceId?: string }
   | { intent: 'surface.remove'; surfaceId: string }
   | { intent: 'surface.title'; surfaceId: string; title: string }

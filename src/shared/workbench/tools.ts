@@ -64,7 +64,7 @@ export interface ToolRunGrant {
   webAuthorization?: { origins: readonly string[]; actions: readonly ('submit' | 'upload' | 'download')[] }
   materialIds?: readonly string[]
   /** Frozen by the visible content action; omitted model targets resolve only here. */
-  contentOutput?: { kind: 'content'; documentId: string; target: ToolTarget }
+  contentOutput?: { kind: 'content'; documentId: string; target: ToolTarget; htmlElement?: true }
 }
 
 /** Transport assigns callId outside the model arguments. */
@@ -98,6 +98,7 @@ export interface PreparedToolImage {
 }
 export type ToolResult =
   | { kind: 'document-operation'; result: DocumentOperationResult; affected: readonly string[]; advisories?: readonly ToolAdvisory[];
+      templateRows?: { total: number; matched: number; issues: { row: number; page: string; original: string; matches: number; reason: string; from?: string }[] };
       products?: { operationIndex: number; tool?: string; target: string; instanceId: string; name: string; role: string;
         contentOrigin?: 'provided' | 'blank' | 'default' | 'authoring-example';
         container: import('../contracts/component-platform/project').ComponentContainer | null; commit: 'committed' }[];

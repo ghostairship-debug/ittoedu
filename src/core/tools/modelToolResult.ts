@@ -221,9 +221,14 @@ export function modelToolResult(toolName: string, result: ToolResult, origin?: P
     // Build from the original operations before their individual bounds can
     // erase later files. Preserve this same index on subsequent projections.
     const navigation = Array.isArray(data.fileNavigation) ? data.fileNavigation : contentApplyFileNavigation(result)
-    if (navigation.length) {
+    const pageDiagnostics = Array.isArray(data.pageDiagnostics) ? data.pageDiagnostics : []
+    if (navigation.length || pageDiagnostics.length) {
       const { fileNavigation: _previous, ...rest } = data
-      data = { fileNavigation: navigation, ...rest }
+      // Whole-page addresses let the author continue a newly created deck, even
+      // when individual object directories and change records need pagination.
+      data = { ...(data.playbackChecks ? { playbackChecks: data.playbackChecks } : {}), ...(pageDiagnostics.length ? { pageDiagnostics } : {}),
+        ...(Array.isArray(rest.contents) && Array.isArray(rest.targets) ? { targets: rest.targets } : {}),
+        ...(navigation.length ? { fileNavigation: navigation } : {}), ...rest }
       value = { ...value, data } as ToolResult
     }
   }

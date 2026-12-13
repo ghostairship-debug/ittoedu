@@ -3,7 +3,7 @@
  * Self contained because the same reader is embedded in HTML content realms.
  */
 export function componentPaintStack(root: Element | ShadowRoot, x: number, y: number, ignore = '', shadowOf?: (element: Element) => ShadowRoot | null | undefined,
-  scope?: { prepared: Map<Element | ShadowRoot, { inline: HTMLElement[]; styles: string[] }>; restore: Array<() => void>;
+  scope?: { prepared: Map<Element | ShadowRoot, { inline: HTMLElement[]; styles: string[]; passiveCanvases?: Set<Element> }>; restore: Array<() => void>;
     paint: Map<Element, (x: number, y: number) => boolean>; shown: Map<Element, boolean> }): Element[] {
   const doc = root.ownerDocument, win = doc.defaultView
   if (!win) return []
@@ -12,6 +12,10 @@ export function componentPaintStack(root: Element | ShadowRoot, x: number, y: nu
   let elements: Element[]
   try {
     if (!prepared) {
+      // Batched reads keep the temporary stylesheet until the end. A single hit can
+      // check the original style on just the element under the pointer after restoration.
+      const passiveCanvases = scope && new Set([...root.querySelectorAll('canvas[aria-hidden="true"]')]
+        .filter(canvas => win.getComputedStyle(canvas).pointerEvents === 'none'))
       const rule = new win.CSSStyleSheet(), previousSheets = [...tree.adoptedStyleSheets]
       const priority = ':is(*,#guoling-hit#guoling-hit#guoling-hit#guoling-hit)'
       rule.replaceSync(`${priority},${priority}::before,${priority}::after{pointer-events:auto!important}${ignore ? `${priority}:is(${ignore}),${priority}:is(${ignore}) *,${priority}:is(${ignore})::before,${priority}:is(${ignore})::after{pointer-events:none!important}` : ''}`)
@@ -21,7 +25,7 @@ export function componentPaintStack(root: Element | ShadowRoot, x: number, y: nu
       const inline = [root, ...root.querySelectorAll('[style]')].filter((element): element is HTMLElement =>
         element instanceof win.HTMLElement && element.style.getPropertyPriority('pointer-events') === 'important'
         && element.style.pointerEvents === 'none' && !(ignore && element.closest(ignore)))
-      prepared = { inline, styles: inline.map(element => element.getAttribute('style')!) }
+      prepared = { inline, passiveCanvases, styles: inline.map(element => element.getAttribute('style')!) }
       scope?.prepared.set(root, prepared)
     }
     for (const element of prepared.inline) element.style.setProperty('pointer-events', 'auto', 'important')
@@ -80,6 +84,31 @@ export function componentPaintStack(root: Element | ShadowRoot, x: number, y: nu
         && (element.localName !== 'line' && color(style.fill) && Number(style.fillOpacity || '1') > 0
           || color(style.stroke) && Number(style.strokeOpacity || '1') > 0 && parseFloat(style.strokeWidth || '1') > 0)
       return (x, y) => fill || border(x, y)
+    }
+    if (element instanceof win.HTMLCanvasElement && element.getAttribute('aria-hidden') === 'true'
+      && (prepared?.passiveCanvases?.has(element) ?? style.pointerEvents === 'none')
+      && rect.width && rect.height && style.objectFit === 'fill'
+      && !['top', 'right', 'bottom', 'left'].some(side => parseFloat(style.getPropertyValue('padding-' + side))
+        || parseFloat(style.getPropertyValue('border-' + side + '-width')))) {
+      // Read just the hit pixel of a decorative overlay. Never acquire or change
+      // the author's rendering context. Keep normal box hits for ambiguous transforms.
+      for (let parent: Element | null = element; parent; parent = parent.parentElement ?? (parent.getRootNode() as ShadowRoot).host ?? null) {
+        const css = win.getComputedStyle(parent)
+        if (css.transform !== 'none' || css.rotate !== 'none' || css.scale !== 'none') return () => true
+      }
+      const pixel = doc.createElement('canvas')
+      pixel.width = pixel.height = 1
+      const context = pixel.getContext('2d', { willReadFrequently: true })
+      return (x, y) => {
+        if (!context) return true
+        const col = Math.floor((x - rect.left) * element.width / rect.width)
+        const row = Math.floor((y - rect.top) * element.height / rect.height)
+        try {
+          context.clearRect(0, 0, 1, 1)
+          context.drawImage(element, col, row, 1, 1, 0, 0, 1, 1)
+          return context.getImageData(0, 0, 1, 1).data[3] !== 0
+        } catch { return true }
+      }
     }
     if (/^(img|video|canvas|iframe|object|embed|input|button|select|textarea)$/.test(element.localName)) return () => true
     const boxes: DOMRect[] = []

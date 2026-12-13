@@ -5,6 +5,8 @@ import { acpLaunchInvocation, discoverAcpAgents, type AcpAgentLaunch } from './A
 import { acpConfigurationControls } from './AcpConfiguration';
 import { acpHandoffContent, emptyAcpHandoff } from './AcpHandoff';
 import { AcpAgentRuntime } from './AcpAgentRuntime';
+import { formatTaskSkillContext } from '../../../../core/tools/SkillTools';
+import type { ManagedTaskPreparationInput, ManagedTaskPreparationResult } from '../ExternalMcpService';
 
 type ExternalAgentId = Exclude<AcpAgentId, 'builtin'>;
 type JsonObject = Record<string, unknown>;
@@ -18,8 +20,8 @@ export interface AcpDomainBinding {
   /** Thin transport alternatives to the same private domain service for stdio-only Agents. */
   stdioMcpServers?: JsonObject[];
   handoff: AcpStructuredHandoff;
-  /** Open the existing domain execution lease before each prompt. */
-  activate(): Promise<void>;
+  /** Open the current task's revocable lease and prepare its explicitly selected methods before each prompt. */
+  activate(task?: ManagedTaskPreparationInput): Promise<ManagedTaskPreparationResult | void>;
   /** Revoke domain mutations synchronously at the owner, then acknowledge completion. Idempotent. */
   revoke(reason: string): Promise<void>;
   /** Wait for in-flight commits and preserve their receipts, including conflict outcomes. */
@@ -215,7 +217,7 @@ export class AcpAgentHost {
     } finally { this.transition = undefined; this.publish(); }
   }
 
-  prompt(text: string): Promise<JsonObject> {
+  prompt(text: string, task?: ManagedTaskPreparationInput): Promise<JsonObject> {
     if (!text.trim()) return Promise.reject(new Error('请输入消息'));
     if (this.state.phase !== 'ready' || !this.session || !this.binding || this.transition || this.prompting) return Promise.reject(new Error('所选 Agent 尚未就绪，请先连接或完成认证'));
     const session = this.session, binding = this.binding, generation = this.generation;
@@ -223,10 +225,13 @@ export class AcpAgentHost {
     const run = (async () => {
       let activated = false;
       try {
-        await binding.activate(); activated = true;
+        const prepared = await binding.activate(task); activated = true;
         this.assertGeneration(generation);
         const handoff = this.handoff && acpHandoffContent(this.handoff);
-        const content = [...(handoff ? [handoff] : []), { type: 'text', text }];
+        const content = [...(handoff ? [handoff] : []),
+          ...(prepared?.capabilityContext ? [{ type: 'text', text: prepared.capabilityContext }] : []),
+          ...(prepared?.taskSkills ?? []).map(entry => ({ type: 'text', text: formatTaskSkillContext(entry).content })),
+          { type: 'text', text }];
         const result = await session.prompt(content);
         this.handoff = undefined;
         return result;

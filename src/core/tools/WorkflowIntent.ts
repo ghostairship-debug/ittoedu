@@ -1,8 +1,9 @@
 import { z } from 'zod'
 import { documentDigest } from '../documents/documentDigest'
-import { taskCapabilitySelectionSchema } from '../../shared/workbench/taskCapabilities'
-import type { WorkflowDefinition, WorkflowNode, WorkflowProductContract } from '../../shared/workbench/workflow'
+import { coursewarePlanningStage, taskCapabilitySelectionSchema } from '../../shared/workbench/taskCapabilities'
+import { workflowSaveNode, type WorkflowDefinition, type WorkflowNode, type WorkflowProductContract } from '../../shared/workbench/workflow'
 import type { AcpWorkerExecutor } from '../../shared/workbench/acp'
+import { fileSaveInputSchema } from './DocumentDeliveryTools'
 
 const text = z.string().trim().min(1)
 export const workflowWorkerExecutorSchema = z.object({
@@ -16,8 +17,11 @@ export const workflowProductSchema = z.object({
   file: relativePath,
   format: z.enum(['json', 'text']).optional(),
   requiredKeys: z.array(text).optional(),
+  portableHtml: z.literal(true).optional(),
 }).strict().refine(value => !value.requiredKeys?.length || value.format === 'json',
   { path: ['requiredKeys'], message: 'requiredKeys requires an explicit JSON product format' })
+  .refine(value => !value.portableHtml || /\.html?$/i.test(value.file) && value.format !== 'json',
+    { path: ['portableHtml'], message: 'Single-file packaging needs an HTML entry.' })
 export const workflowPlanSchema = z.object({
   name: text.optional(),
   shared: text.optional().describe('Only the shared business/design agreements needed by these tasks.'),
@@ -31,6 +35,14 @@ export const workflowPlanSchema = z.object({
       path: relativePath.describe('The relative file to deliver to the parent workspace. Software supplies candidate identity and saves the sealed original bytes.'),
       format: z.enum(['json', 'text']).optional(),
       requiredKeys: z.array(text).optional().describe('Optional top-level JSON keys; business correctness still needs its own evidence.'),
+      slides: z.union([z.object({
+        create: relativePath.describe('新讲演的工作区相对文件名，如 展览.glx。软件在呈现稿就绪后创建工程、绑定首个空白页。'),
+        assetBase: text.optional(), save: z.literal(true),
+      }).strict(), z.object({
+        project: fileSaveInputSchema.shape.target,
+        firstPage: text.describe('file.create 回执中首个空白页的正式结构 path。'),
+        assetBase: text.optional(), save: z.boolean().optional(),
+      }).strict()]).optional().describe('按稿装配原生 Slides。授权新建和保存时只需 create 和 save:true，已有空白稿沿用 project 和 firstPage。'),
     }).strict().optional(),
     check: z.object({ name: text, input: z.json() }).strict().optional()
       .describe('Optional existing deterministic tool call after delivery; reusable procedures should supply this.'),
@@ -43,21 +55,33 @@ export class WorkflowIntentError extends Error {
   readonly code = 'workflow-protocol'
 }
 export function workflowTaskIdentity(name: string): string { return 'task:' + documentDigest(name) }
+const slidePlaybackChecks = ['reveal', 'choice'] as const
+function savedSlideOutputs(id: string): string[] {
+  return [id + ':save-slides', ...slidePlaybackChecks.map(kind => id + ':check-' + kind)]
+}
 
 /** Compile once into the existing graph. This owns no execution state or permissions. */
-export function compileWorkflowPlan(raw: WorkflowPlan, previous?: WorkflowDefinition): WorkflowDefinition {
+export function compileWorkflowPlan(raw: WorkflowPlan, previous?: WorkflowDefinition, supportsSlidePlayback = true): WorkflowDefinition {
   const plan = workflowPlanSchema.parse(raw)
   const tasks = new Map(plan.tasks.map(task => [task.name, task]))
   const priorTasks = new Map((previous?.nodes ?? []).filter(node => node.kind === 'worker' && node.label
     && node.id === workflowTaskIdentity(node.label)).map(node => [node.label!, node]))
   if (tasks.size !== plan.tasks.length) throw new WorkflowIntentError('Task names must be unique')
-  const outputs = plan.tasks.flatMap(task => task.output ? [task.output.path.replace(/\\/g, '/').toLowerCase()] : [])
+  const outputs = plan.tasks.flatMap(({ output }) => !output ? [] : output.slides && 'create' in output.slides
+    ? [output.path, output.slides.create] : [output.path]).map(file => file.replace(/\\/g, '/').toLowerCase())
   if (new Set(outputs).size !== outputs.length) throw new WorkflowIntentError('Independent tasks cannot deliver to the same output path')
-  const finalId = (name: string) => {
+  const previousIds = new Set(previous?.nodes.map(node => node.id))
+  const deliveryIds = (name: string): string[] => {
     const task = tasks.get(name), id = workflowTaskIdentity(name)
-    if (task) return id + (task.check ? ':check' : task.output ? ':save' : '')
-    return previous!.nodes.some(node => node.id === id + ':check') ? id + ':check'
-      : previous!.nodes.some(node => node.id === id + ':save') ? id + ':save' : id
+    if (task) {
+      if (task.check) return [id + ':check']
+      if (task.output?.slides) return !task.output.slides.save ? [id + ':slides']
+        : supportsSlidePlayback ? savedSlideOutputs(id) : [id + ':save-slides']
+      return task.output ? [id + ':save'] : []
+    }
+    if (previousIds.has(id + ':check')) return [id + ':check']
+    if (previousIds.has(id + ':save-slides')) return savedSlideOutputs(id).filter(nodeId => previousIds.has(nodeId))
+    return [id + ':slides', id + ':save'].filter(nodeId => previousIds.has(nodeId)).slice(0, 1)
   }
   const visiting = new Set<string>(), visited = new Set<string>()
   function visit(name: string): void {
@@ -76,31 +100,79 @@ export function compileWorkflowPlan(raw: WorkflowPlan, previous?: WorkflowDefini
   const nodes: WorkflowNode[] = []
   for (const task of plan.tasks) {
     const id = workflowTaskIdentity(task.name)
-    const needs = [...new Set((task.after ?? []).flatMap(name => [workflowTaskIdentity(name), finalId(name)]))]
+    const needs = [...new Set((task.after ?? []).flatMap(name => [workflowTaskIdentity(name), ...deliveryIds(name)]))]
     const materials = [...new Set(task.materials ?? plan.materials ?? [])]
     const output = task.output
     const file = output?.path.replace(/\\/g, '/')
-    const format = output?.format ?? (file?.toLowerCase().endsWith('.json') ? 'json' : undefined)
+    const slides = output?.slides
+    const format = output?.format ?? (slides ? 'text' : file?.toLowerCase().endsWith('.json') ? 'json' : undefined)
+    if (slides && (format !== 'text' || !file || !/\.(?:md|markdown)$/i.test(file)))
+      throw new WorkflowIntentError('output.slides 需要 .md 或 .markdown 呈现脚本，可省略 format 或使用 text。')
     if (output?.requiredKeys?.length && format !== 'json') throw new WorkflowIntentError('requiredKeys requires a JSON output')
     const product: WorkflowProductContract | undefined = file ? { file, ...(format ? { format } : {}),
       ...(output?.requiredKeys ? { requiredKeys: output.requiredKeys } : {}) } : undefined
-    const contract = product ? '\n交付文件：' + product.file + (format === 'json' ? '。写入完整有效 JSON，不含 Markdown 围栏。' : '。')
+    const manuscript = product?.format === 'text' && (slides !== undefined || coursewarePlanningStage(task) !== undefined)
+    const contract = manuscript ? '\n最终回复直接交付完整稿件正文。宿主按原路径“' + product.file + '”封存并保存；取材后即可交稿，无需另写文件或复读自检。'
+      : product ? '\n交付文件：' + product.file + (format === 'json' ? '。写入完整有效 JSON，不含 Markdown 围栏。' : '。')
       + (product.requiredKeys?.length ? 'JSON 顶层必须是对象并含字段：' + product.requiredKeys.join('、') + '。' : '')
       + '宿主已预备声明路径的父目录。写好候选文件后结束本项，宿主封存、验证并保存到父工作区。' : ''
-    nodes.push({ id, label: task.name, kind: 'worker', task: task.task + contract,
+    const slideManuscript = slides ? '\n这份 Markdown 直接形成可播放的 Slides。每幕用标题命名，在独立的顶层 html 围栏内自由构图。共用样式放在 css 围栏，讲者说明放在围栏外。'
+      + '按钮 data-guoling-nav="step.next" 推进一步，data-guoling-nav="step.previous" 回看。整作第一步不能再回退，末页重新开始用 data-guoling-nav="course.restart"（重置进度）。'
+      + '将 aria-label 和 data-guoling-reveal="步骤名" 标在要稍后出现的证据正文上，触发按钮另用 step.next，展示后继续到下一幕。原生选择题自带题干。评分题给正确项标 correct:true，只收集初判用 inputs.choice.graded:false 且不标答案。给反馈和重置留空间。隔离页面不能用 localStorage。跨幕取回初判用共享程序，需要关闭后继续时查阅学习进度接口。' : ''
+    nodes.push({ id, label: task.name, kind: 'worker', task: task.task + contract + slideManuscript,
       ...(needs.length ? { needs } : {}), ...(plan.shared ? { shared: plan.shared } : {}),
       ...(task.capabilityProfile ? { capabilityProfile: task.capabilityProfile } : {}),
       ...(task.skills ? { skills: task.skills } : {}),
       ...(task.executor ? { executor: task.executor } : {}),
-      delegation: { ...(product ? { delivery: 'files', outputs: [product.file] } : { delivery: 'text' }), sources: materials },
+      delegation: { ...(product && !manuscript ? { delivery: 'files', outputs: [product.file] } : { delivery: 'text' }), sources: materials },
       ...(product ? { product } : {}),
     })
-    if (product) nodes.push({ id: id + ':save', label: task.name + ' · 保存', kind: 'tool', needs: [id],
-      call: { name: 'artifact.save', input: { source: { $artifact: { node: id, name: product.file } }, destination: product.file } } })
+    if (product) nodes.push(workflowSaveNode(id, task.name, product))
+    let delivered = product ? id + ':save' : id
+    if (slides && product) {
+      const createId = id + ':create-slides'
+      if ('create' in slides) {
+        const parts = slides.create.replace(/\\/g, '/').split('/'), name = parts.pop()!
+        if (!/\.glx$/i.test(name)) throw new WorkflowIntentError('slides.create 需要新讲演的 .glx 文件名。')
+        nodes.push({ id: createId, label: task.name + ' · 新建讲演', kind: 'tool', needs: [delivered],
+          call: { name: 'file.create', input: { kind: 'course-v10', path: parts.join('/') || '.', name, ...(parts.length ? { prepareParent: true } : {}) } } })
+        delivered = createId
+      }
+      const created = (...path: string[]) => ({ $ref: { node: createId, path: ['data', ...path] } })
+      const project = 'create' in slides ? created('target') : slides.project
+      const firstPage = 'create' in slides ? created('course', 'surfaces', '0', 'path') : slides.firstPage
+      nodes.push({ id: id + ':slides', label: task.name + ' · 装配 Slides', kind: 'tool', needs: [delivered],
+        call: { name: 'project.apply', input: { project, path: 'pages', intent: 'surface.add',
+          firstPage, pagesFrom: product.file, ...(slides.assetBase ? { assetBase: slides.assetBase } : {}) } } })
+      delivered = id + ':slides'
+      if (slides.save) {
+        const label = task.name + ' · 保存 Slides' + (supportsSlidePlayback ? '' : '（当前宿主未提供观察能力，未执行播放检查）')
+        nodes.push({ id: id + ':save-slides', label, kind: 'tool', needs: [delivered],
+          call: { name: 'file.save', input: { target: project } } })
+        delivered = id + ':save-slides'
+        // The run has one active preview. Each available check observes and acts before the next starts.
+        for (const kind of supportsSlidePlayback ? slidePlaybackChecks : []) {
+          const path = ['data', 'playbackChecks', kind]
+          const checkId = id + ':check-' + kind
+          nodes.push({ id: checkId, label: task.name + (kind === 'reveal' ? ' · 验证作者导航' : ' · 验证选择反馈'),
+            kind: 'tool', needs: [delivered], when: { node: id + ':slides', path: [...path, 'available'], equals: true },
+            call: { name: 'view.check', input: { $ref: { node: id + ':slides', path: [...path, 'input'] } } } })
+          delivered = checkId
+        }
+      }
+    }
     if (task.check) nodes.push({ id: id + ':check', label: task.name + ' · 检查', kind: 'tool',
-      needs: [product ? id + ':save' : id], call: task.check })
+      needs: [delivered], call: task.check })
   }
   return { schemaVersion: 2, name: plan.name ?? '任务编排', nodes }
+}
+
+/** Only a named text product uses the terminal reply as its sealed artifact.
+ * Persisted file workers retain their original delivery and publication contract. */
+export function workflowTextProduct(node: Extract<WorkflowNode, { kind: 'worker' }>): string | undefined {
+  const delegation = node.delegation
+  return node.product?.format === 'text' && delegation && typeof delegation === 'object' && !Array.isArray(delegation)
+    && delegation.delivery === 'text' ? node.product.file : undefined
 }
 
 /** Contract checks concern bytes/shape, not whether the creative/business result is correct. */

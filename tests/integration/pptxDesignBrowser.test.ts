@@ -18,12 +18,15 @@ it('edits a real PPTX canvas in Chromium, paints visible thumbnails and hands sa
   const bundle = await build({ stdin: { contents: `
     import { createRoot } from 'react-dom/client'
     import './src/renderer/styles/variables.css'
+    import './src/renderer/styles/editorChrome.css'
+    import './src/renderer/documentFiles/office/officeLeafEditor.css'
     import { PptxFileEditor } from './src/renderer/documentFiles/office/PptxFileEditor'
     const snapshot = { binding: {path: '/demo.pptx', bindingVersion: 1, fileVersion: 'one'},
       bytes: Uint8Array.from(atob('${bytes}'), c => c.charCodeAt(0)) }
     let draft
     createRoot(document.getElementById('app')).render(<PptxFileEditor name="四季与节气.pptx" snapshot={snapshot}
       onDirtyChange={() => {}} onUndo={async () => {}} onRedo={async () => {}} onReload={async () => {}}
+      onEdit={async () => {}} onSaveAs={async () => {}} onAutoSaveChange={() => {}}
       onCommit={async (binding, bytes) => { draft = bytes; return { binding, bytes } }}
       onImportToCourse={() => { window.converted = Array.from(draft) }} />)
   `, resolveDir: process.cwd(), loader: 'tsx' }, jsx: 'automatic', bundle: true, format: 'iife', platform: 'browser',
@@ -46,14 +49,35 @@ it('edits a real PPTX canvas in Chromium, paints visible thumbnails and hands sa
     await page.getByLabel('幻灯片缩放').selectOption('0')
     const box = (await page.locator('.pptx-editor__surface').boundingBox())!
     await page.mouse.click(box.x + box.width * .75, box.y + box.height * .4)
-    await page.getByRole('button', { name: '版式、背景和演讲者备注' }).click()
+    const screenshot = process.env.GUOLING_PPTX_SCREENSHOT
+    if (screenshot) await page.screenshot({ path: screenshot.replace(/\.png$/, '-home.png') })
+    await page.setViewportSize({ width: 570, height: 680 })
+    async function checkTab(name: string) {
+      await page.getByRole('tab', { name, exact: true }).click()
+      const panel = page.getByRole('tabpanel', { name, exact: true })
+      await panel.waitFor()
+      await expect.poll(() => page.locator('.pptx-editor__head .fit-row:visible').evaluateAll(rows =>
+        rows.every(row => !row.hasAttribute('data-scroll') && row.scrollWidth <= row.clientWidth + 1))).toBe(true)
+      if (screenshot) await page.screenshot({ path: screenshot.replace(/\.png$/, '-' + name + '-570.png') })
+    }
+    await checkTab('开始')
+    const canvas = await page.locator('.pptx-editor__surface').boundingBox()
+    await checkTab('形状')
+    expect(await page.getByLabel('形状填充颜色', { exact: true }).inputValue()).toBe('#e7b854')
+    await checkTab('插入')
+    expect(await page.locator('.pptx-editor__surface').boundingBox()).toEqual(canvas)
+    await checkTab('设计')
     await page.getByLabel('点击对象跳转到幻灯片').selectOption({ label: '第 2 页' })
     await page.getByLabel('演讲者备注', { exact: true }).fill('留给学生的第一个问题')
-    await page.getByRole('button', { name: '切换和动画' }).click()
+    await checkTab('放映')
     await page.getByLabel('幻灯片切换效果').selectOption('fade')
     await page.getByLabel('为选中对象添加动画').selectOption('entrance:fade')
+    await page.getByRole('button', { name: '动画顺序和计时' }).click()
     await page.getByLabel('动画时长 1').selectOption('1000')
-    if (process.env.GUOLING_PPTX_SCREENSHOT) await page.screenshot({ path: process.env.GUOLING_PPTX_SCREENSHOT })
+    const popup = (await page.getByRole('dialog', { name: '动画顺序和计时' }).boundingBox())!
+    expect(popup.x + popup.width).toBeLessThanOrEqual(570)
+    expect(popup.y + popup.height).toBeLessThanOrEqual(680)
+    if (screenshot) await page.screenshot({ path: screenshot })
     await page.getByRole('button', { name: '转为 Slides' }).click()
     await page.waitForFunction(() => Boolean(Reflect.get(window, 'converted')))
     const saved = await page.evaluate(() => Reflect.get(window, 'converted') as number[])
@@ -66,5 +90,10 @@ it('edits a real PPTX canvas in Chromium, paints visible thumbnails and hands sa
       expect(querySlideAnimations(doc, [first]).value).toMatchObject([{ effect: 'fade', durationMs: 1000 }])
       expect(queryElementLink(doc, [doc.slides[first].children[1]]).value).toEqual({ kind: 'slide', slideId: second })
     } finally { reopened.dispose() }
+    await page.getByRole('tab', { name: '插入' }).click()
+    await page.getByRole('button', { name: '插入表格' }).click()
+    await checkTab('表格')
+    await page.getByRole('button', { name: '表格添加行' }).click()
+    expect(errors).toEqual([])
   } finally { await browser.close() }
 }, 60000)

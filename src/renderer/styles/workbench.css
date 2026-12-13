@@ -124,13 +124,6 @@
 
 /* All three working regions stay mounted across layout changes. The 5px resize
    tracks remain part of the layout controller's width calculation. */
-.workspace-grid[data-editor-focus=false] { margin: 0 7px 7px; }
-.workspace-grid[data-editor-focus=false] > .workspace-region {
-  background: var(--panel-bg);
-  border: 1px solid var(--border);
-  border-radius: 13px;
-  box-shadow: var(--shadow-sm);
-}
 .workspace-grid .lesson-workspace-navigation,
 .workspace-grid .lesson-workspace-chat { border: 0; }
 .workspace-grid .workbench-splitter::after { background: transparent; }
@@ -148,8 +141,7 @@
 .lesson-workspace-navigation .lesson-workspace-pane[data-collapsed=false] > header { height: var(--chrome-height); }
 .lesson-workspace-pane > header strong { display: inline-flex; align-items: center; gap: 8px; }
 .lesson-workspace-pane > header strong svg { color: var(--text-secondary); }
-.lesson-workspace-pane > header .lesson-icon-button,
-.execution-assistant__sessions > header > button {
+.lesson-workspace-pane > header .lesson-icon-button {
   width: 26px;
   min-height: 26px;
   display: grid;
@@ -167,33 +159,9 @@
 .workspace-files-tree .workspace-tree-row { margin-block: 1px; min-height: 30px; }
 .workspace-files-tree .workspace-tree-row .lesson-tree-row { min-height: 30px; padding-block: 4px; }
 .workspace-files-tree .lesson-directory-tree .lesson-directory-tree { padding-left: 13px; margin-left: 8px; border-left: 1px solid var(--border); }
-.workspace-files-tree .workspace-files-primary-actions { gap: 2px; flex-wrap: wrap; }
+.workspace-files-tree .workspace-files-primary-actions { gap: 2px; flex-wrap: nowrap; }
 .workspace-files-tree .workspace-files-create-menu > summary { background: var(--accent-soft); color: var(--green-deep); }
 .lesson-workspace-navigation .lesson-workspace-sessions { border-bottom: 0; }
-.lesson-workspace-pane .execution-assistant__sessions {
-  display: grid;
-  grid-template-columns: minmax(0,1fr) auto;
-  grid-template-rows: auto minmax(0,1fr);
-  gap: 8px 4px;
-  border: none;
-  padding: 0 10px 8px;
-}
-.lesson-workspace-pane .execution-assistant__sessions > header { grid-area: 1 / 2; padding: 0; }
-.lesson-workspace-pane .execution-assistant__sessions > input {
-  grid-area: 1 / 1;
-  background: var(--surface-muted);
-  border: 1px solid transparent;
-  color: var(--text-primary);
-  font-size: 12px;
-  padding: 7px 10px;
-}
-.lesson-workspace-pane .execution-assistant__sessions > nav { grid-area: 2 / 1 / 3 / 3; }
-.execution-assistant__session-row { border-radius: 8px; }
-.execution-assistant__session-row:hover { background: var(--surface-muted); }
-.execution-assistant__session-row:has([aria-current=page]) { background: var(--accent-soft); }
-.execution-assistant__session-row > button { padding: 8px; }
-.execution-assistant__session-row .execution-assistant__session-menu > button { color: var(--text-secondary); }
-.execution-assistant__session-row > button.is-active { color: var(--green-deep); background: transparent; }
 
 /* File tabs and overflow. */
 .lesson-workspace-workbench .workspace-document-tabs {
@@ -230,75 +198,6 @@
 .workspace-tab-search__panel button[aria-current=page] { background: var(--accent-soft); color: var(--green-deep); }
 .workspace-tab-search__panel button span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .workspace-tab-search__panel button i { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--apricot); }
-
-/* Conversation and task events. */
-.execution-assistant .execution-assistant__header {
-  min-height: var(--chrome-height);
-  padding: 5px 12px;
-  background: var(--panel-bg);
-}
-.execution-assistant__header .execution-assistant__heading { gap: 3px; }
-.execution-assistant__header .execution-assistant__title > strong { font-size: 13px; }
-.execution-assistant__heading .execution-assistant__header-action,
-.execution-assistant__heading .execution-assistant__more > summary { display: grid; place-items: center; width: 28px; height: 28px; padding: 0; }
-.execution-assistant .execution-assistant__main,
-.execution-assistant .execution-assistant__history { background: var(--panel-bg); }
-.execution-assistant .execution-assistant__history { padding: 14px 15px 16px; }
-.execution-assistant .execution-assistant__history:has(> .execution-assistant__welcome) { align-items: flex-start; }
-.execution-assistant__history .execution-assistant__welcome { margin-block: auto; padding: 12px 4px; }
-.execution-assistant__history .execution-assistant__welcome-mark {
-  display: grid; place-items: center; width: 32px; height: 32px; margin-bottom: 12px;
-  background: var(--accent-soft); color: var(--accent); border-radius: 10px; font-size: 20px;
-}
-.execution-assistant__history .execution-assistant__welcome h2 { font-size: 18px; }
-.execution-assistant__welcome .execution-assistant__welcome-connect {
-  background: var(--surface-muted); border-radius: 10px; padding: 8px 10px;
-}
-.execution-assistant__welcome .execution-assistant__welcome-connect p { font-size: 12px; }
-.execution-assistant__welcome-connect .primary-button { min-height: 28px; font-size: 12px; }
-.execution-assistant__welcome .execution-assistant__welcome-examples button { flex: 1 0 auto; padding: 8px 12px; color: var(--text-secondary); }
-.execution-assistant__history .execution-assistant__user-message {
-  margin: 8px 0 4px auto;
-  padding: 10px 13px;
-  color: var(--text-primary);
-  background: var(--accent-soft);
-  border: none;
-  border-radius: 14px 14px 4px;
-}
-.execution-assistant__history :is(.execution-timeline__card,.execution-assistant__submission) { border-radius: var(--radius-md); }
-.execution-assistant__history .execution-timeline__card--text {
-  padding: 6px 2px; max-width: 100%; border: 0; box-shadow: none; background: transparent;
-}
-.execution-assistant__history .execution-reply { line-height: 1.75; }
-.execution-assistant__history .execution-reply pre { border: 1px solid var(--border); border-radius: 8px; }
-.execution-assistant__history .execution-reply th { background: var(--surface-muted); }
-.execution-assistant .execution-assistant__composer {
-  background: var(--panel-bg-elevated);
-  box-shadow: var(--shadow-md);
-  padding: 8px 10px;
-  margin: 6px 12px 12px;
-  border-radius: var(--radius-lg);
-  border-color: var(--border-strong);
-}
-.execution-assistant .execution-assistant__composer:focus-within {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px var(--accent-faint), var(--shadow-md);
-}
-.execution-assistant__composer .execution-assistant__input-row {
-  display: grid;
-  grid-template-columns: auto minmax(0,1fr);
-  align-items: end;
-  padding-bottom: 0;
-  background: transparent;
-}
-.execution-assistant__composer .execution-assistant__input-row > textarea { grid-column: 1 / -1; grid-row: 1; padding: 5px 3px; font-size: 14px; line-height: 1.65; }
-.execution-assistant__input-row .execution-assistant__plus { position: relative; left: auto; bottom: auto; grid-column: 1; }
-.execution-assistant__input-row .execution-assistant__plus-button { background: var(--surface-muted); color: var(--text-primary); font-size: 19px; border-radius: 9px; }
-.execution-assistant__composer .execution-assistant__input-row > .execution-assistant__actions { position: static; max-width: 100%; grid-column: 2; }
-.execution-assistant__composer .execution-assistant__input-row > .execution-assistant__actions > button { border-radius: 9px; }
-.execution-assistant__composer .execution-assistant__toolbar { padding-top: 5px; margin-top: 2px; border-top: 1px solid var(--border); }
-.execution-assistant__composer .execution-assistant__composer-hint { font-size: 11px; text-align: center; color: var(--text-muted); padding: 0; }
-.execution-assistant__composer :is(.execution-assistant__chip,.attachment-composer__reference) { border-radius: 8px; }
 
 /* Menus, floating controls and dialogs. */
 :is(.lesson-new-tab-popover,.lesson-layout-popover,.lesson-workspace-switcher-popover,.workspace-files-create-options,
@@ -353,61 +252,9 @@
 .lesson-modal-actions { margin-top: 6px; }
 .lesson-modal-actions button[type=submit] { color: var(--on-accent); background: var(--accent); border-color: transparent; }
 .lesson-modal-actions button[type=submit]:hover:not(:disabled) { background: var(--accent-hover); }
-.execution-settings-panel .execution-settings-panel__header { padding-block: 12px; border-bottom: 0; }
-.execution-settings-panel .execution-settings-panel__close { width: 30px; height: 30px; min-height: 30px; font-size: 21px; background: transparent; border: none; }
-.execution-settings-panel .settings-index {
-  display: flex; gap: 6px; flex: none; flex-wrap: wrap; padding: 0 24px 12px; border-bottom: 1px solid var(--border);
-}
-.execution-settings-panel .settings-index > button {
-  padding: 6px 11px; background: var(--surface-muted); border: 0; border-radius: 8px; color: var(--text-secondary); font-size: 13px;
-}
-.execution-settings-panel .settings-index > button:hover { background: var(--accent-soft); color: var(--green-deep); }
-.execution-settings-panel .execution-settings-panel__body { font-size: 13px; line-height: 1.6; gap: 18px; scroll-padding-block: 20px; }
-.execution-settings-panel .execution-settings-panel__body > p { color: var(--text-secondary); }
-.execution-settings-panel [data-settings-section] { border-radius: 6px; }
-.execution-settings-panel [data-settings-section]:focus-visible { outline: 1px solid var(--accent-edge); outline-offset: 4px; }
-.execution-settings-panel :is(legend,[data-settings-section=services]) { font-size: 15px; color: var(--text-primary); margin: 0 0 7px; padding: 0; }
-.execution-settings-panel [data-settings-section=agents] input { max-width: 184px; }
-.execution-settings-panel .execution-settings-primary-models > section {
-  padding: 14px; background: var(--surface-muted); border: 1px solid var(--border); border-radius: var(--radius-md);
-}
-.execution-settings-panel .execution-settings-primary-models > section select { background: var(--panel-bg); }
-.execution-settings-panel .execution-settings-panel__body summary { cursor: pointer; font-weight: 500; color: var(--green-deep); }
-.execution-settings-panel .execution-settings-panel__body small { font-size: 12px; color: var(--text-secondary); }
-.execution-settings-panel .execution-settings-panel__body [role=alert] { color: var(--danger); }
-.execution-settings-panel .execution-settings-panel__body [role=status] { color: var(--success); }
-.execution-settings-panel .execution-settings-panel__body > details { padding: 12px 14px; background: var(--surface-muted); border-radius: 10px; }
-.execution-settings-panel .execution-settings-panel__body > details[open] > summary { margin-bottom: 12px; }
-.execution-settings-panel .execution-settings-panel__body > details[open] :is(input,select) { background: var(--panel-bg); }
-
-/* Collapse labels, never the corresponding commands. */
-@media (max-width: 1080px) {
-  .lesson-workspace-toolbar .lesson-workspace-toolbar-actions > button[aria-pressed] > span,
-  .lesson-workspace-toolbar .lesson-layout-menu > summary > span { display: none; }
-  .lesson-workspace-toolbar .lesson-workspace-toolbar-actions > button[aria-pressed],
-  .lesson-workspace-toolbar .lesson-layout-menu > summary { padding-inline: 6px; }
-  .lesson-workspace-toolbar .lesson-workspace-toolbar-actions { flex-wrap: wrap; max-width: 72%; flex-shrink: 1; }
-}
 @media (max-width: 860px) {
-  .lesson-workspace-shell .lesson-workspace-toolbar { padding-block: 6px; gap: 4px; }
-  .lesson-workspace-toolbar .lesson-workspace-toolbar-actions { gap: 2px; }
-  .lesson-workspace-toolbar .lesson-workspace-switcher > summary strong { max-width: min(130px, 20vw); }
-  .workspace-grid[data-editor-focus=false] { margin: 0 5px 5px; }
-  .workspace-grid .lesson-workspace-pane-switcher { background: var(--surface-muted); }
-  .workspace-grid .lesson-workspace-pane-switcher button { background: transparent; color: var(--text-secondary); border: 0; }
-  .workspace-grid .lesson-workspace-pane-switcher button[aria-selected=true] { background: var(--panel-bg); color: var(--accent); }
   .lesson-workspace-toolbar .workspace-recovery-panel { position: fixed; right: 14px; top: 58px; }
   .lesson-workspace-toolbar .lesson-layout-popover { max-height: calc(100dvh - 82px); }
-}
-@media (max-height: 600px) {
-  .execution-assistant__history .execution-assistant__welcome-mark { display: none; }
-  .execution-assistant .execution-assistant__history { padding-block: 4px; }
-  .execution-assistant__history .execution-assistant__welcome { padding-block: 6px; }
-  .execution-assistant__welcome .execution-assistant__welcome-connect,
-  .execution-assistant__welcome .execution-assistant__welcome-examples { margin-top: 6px; }
-  .execution-assistant__composer .execution-assistant__input-row > textarea { min-height: 48px; }
-  .execution-assistant__composer .execution-assistant__composer-hint { display: none; }
-  .execution-assistant .execution-assistant__composer { margin: 5px 8px 8px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .lesson-workspace-toolbar button,.workspace-document-tabs button,.lesson-workspace-navigation button,

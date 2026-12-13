@@ -1,7 +1,7 @@
 import {createComponentReferenceCapture} from '../../components/library/references'
 import { componentBackgroundAssetIds } from '../../../shared/componentBackgroundPaint'
 import { resolveComponentPresentation, resolveComponentBackground } from '../../../shared/contracts/component-platform/project'
-import type { ComponentAsset, ComponentImplementation, CourseProjectV10, JsonObject } from '../../../shared/contracts/component-platform/project'
+import type { ComponentAsset, ComponentImplementation, ComponentInstance, CourseProjectV10, JsonObject } from '../../../shared/contracts/component-platform/project'
 import type { PublishedCourseV4, PublishedDefinition, PublishedImplementation, PublishedInstance } from '../../../shared/contracts/component-platform/published'
 import { publishedCourseV4Schema } from '../../../shared/contracts/component-platform/published'
 import { courseProjectV11Schema } from '../../../shared/contracts/component-platform/schema'
@@ -222,8 +222,10 @@ export async function buildPublishedCourseV4(
   }
 
   // A state's effective Web program uses the same compiler and cache as its base.
+  const versions: CourseProjectV10[] = [project]
   for (const [containerId, containerInstance] of Object.entries(instances)) for (const [stateIndex, state] of (containerInstance.container?.presentation?.states ?? []).entries()) {
     const effective = resolveComponentPresentation(project, containerId, state.id)
+    versions.push(effective)
     for (const [id, override] of Object.entries(state.overrides)) if (override.data !== undefined && effective.instances[id])
       override.data = (await prepareWebInstance(effective.instances[id], ['instances', containerId, 'container', 'presentation', 'states', stateIndex, 'overrides', id, 'data'])).data
   }
@@ -231,19 +233,23 @@ export async function buildPublishedCourseV4(
   const assetIds=new Set<string>()
   const resources={assets:{...sources.assetBytes},components:sources.componentFiles??{}}
   const references=createComponentReferenceCapture(project,resources)
-  const versions=[project,...Object.values(project.instances).flatMap(instance=>(instance.container?.presentation?.states??[]).map(state=>resolveComponentPresentation(project,instance.id,state.id)))]
-  const runtimeAssets = (instance: typeof project.instances[string], version: CourseProjectV10) => {
-    // Every effective state is visited below. Do not also collect its raw editor
-    // override as a container dependency (including restore-original image refs).
-    const current = instance.container?.presentation ? { ...instance, container: { ...instance.container, presentation: undefined } } : instance
-    return runtimeImageAssetIds(current, version.definitions[current.definitionId], references.componentAssetIds(current,version.definitions[current.definitionId],version))
-  }
-  const demands = publishedImageDemands(versions, runtimeAssets)
-  const embeddedUrls = new Map<string, string>()
-  for(const version of versions)for(const instance of Object.values(version.instances)){
-    for(const id of runtimeAssets(instance,version))assetIds.add(id)
+  // Presentation projections share unchanged instances, definitions and assets.
+  // Only the references are reusable: ancestor geometry can change in each state.
+  const runtimeAssets = new Map<ComponentInstance, string[]>()
+  for (const version of versions) for (const instance of Object.values(version.instances)) {
+    if (!runtimeAssets.has(instance)) {
+      // Resolve the effective states separately, excluding their raw editor
+      // overrides (including restore-original image references) from the container.
+      const current = instance.container?.presentation ? { ...instance, container: { ...instance.container, presentation: undefined } } : instance
+      const definition = version.definitions[current.definitionId]
+      const ids = runtimeImageAssetIds(current, definition, references.componentAssetIds(current, definition, version))
+      runtimeAssets.set(instance, ids)
+      for (const id of ids) assetIds.add(id)
+    }
     if(instance.container)for(const id of componentBackgroundAssetIds(resolveComponentBackground(version,instance.container)))assetIds.add(id)
   }
+  const demands = options.deliveryAsset ? publishedImageDemands(versions, instance => runtimeAssets.get(instance)!) : undefined
+  const embeddedUrls = new Map<string, string>()
   for(const id of componentBackgroundAssetIds(project.background))assetIds.add(id)
   for(const asset of Object.values(project.theme?.assets??{}))assetIds.add(asset.assetId)
   for(const sound of Object.values(project.media?.audio.sounds??{}))assetIds.add(sound.assetId)
@@ -269,7 +275,7 @@ export async function buildPublishedCourseV4(
     }
     try {
       let deliveryBytes:Uint8Array=Uint8Array.from(bytes),deliveryAsset=asset
-      if(options.deliveryAsset)try{const encoded=await options.deliveryAsset(asset,deliveryBytes,options.imageDemands?.[id] ?? demands.get(id));check();if(encoded){deliveryBytes=encoded.bytes;deliveryAsset={...asset,mimeType:encoded.mimeType,byteLength:encoded.bytes.length,...(encoded.filename?{filename:encoded.filename}:{}),...(encoded.width ? {width:encoded.width} : {}),...(encoded.height ? {height:encoded.height} : {}),remote:undefined};const{path:_path,...metadata}=deliveryAsset;assets[id]=metadata}}
+      if(options.deliveryAsset)try{const encoded=await options.deliveryAsset(asset,deliveryBytes,options.imageDemands?.[id] ?? demands?.get(id));check();if(encoded){deliveryBytes=encoded.bytes;deliveryAsset={...asset,mimeType:encoded.mimeType,byteLength:encoded.bytes.length,...(encoded.filename?{filename:encoded.filename}:{}),...(encoded.width ? {width:encoded.width} : {}),...(encoded.height ? {height:encoded.height} : {}),remote:undefined};const{path:_path,...metadata}=deliveryAsset;assets[id]=metadata}}
       catch(error){options.signal?.throwIfAborted();diagnostics.push({code:'asset-encoding-warning',severity:'warning',message:`资源 ${id} 的交付编码未完成，保留可用原始字节：${String(error)}`,path:['assets',id]})}
       let url: string | undefined
       if (options.assetUrl) url = await options.assetUrl(deliveryAsset,deliveryBytes)

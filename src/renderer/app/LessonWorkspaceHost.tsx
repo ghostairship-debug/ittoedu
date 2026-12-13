@@ -1,3 +1,4 @@
+import { CourseEditorChromeContext } from '../documents/CourseEditorChromeContext'
 import { captureDocumentReference, workbenchSelection } from '../workbench/SelectionContextController'
 import { prepareSendDocuments } from './prepareSendDocuments'
 import type { CourseDocumentsPort } from '../lessonWorkspace/controller/useDocumentTabsController'
@@ -74,7 +75,11 @@ export const LessonWorkspaceHost = forwardRef<LessonWorkspaceShellHandle, Lesson
     const stopClosed = documents?.subscribe(event => { if (event.type === 'closed') workbenchSelection.closeDocument(event.documentId, event.epoch) })
     return () => { stopClosed?.(); stopFallback() }
   }, [api?.documents, documents, props.courseDocuments?.documents, props.prepareCourseDocuments])
-  if (!api?.lesson || !api.workspaceFiles || !port) return <><p role="alert">工作台服务不可用，请重新打开应用。</p>{props.children}</>
+  if (!api?.lesson || !api.workspaceFiles || !port) return <CourseEditorChromeContext.Provider
+    value={{ documentId: props.courseDocuments?.activeDocumentId ?? null }}>
+    <p role="alert">工作台服务不可用，请重新打开应用。</p>
+    {props.children}
+  </CourseEditorChromeContext.Provider>
   const material = (sourcePath: string | undefined, lesson: LessonWorkspace | null) => {
     const service = api.lessonMaterials
     if (!lesson || !service) return <p>请先打开课例，再添加或读取材料。</p>

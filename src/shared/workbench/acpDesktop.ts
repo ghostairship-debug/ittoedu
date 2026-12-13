@@ -4,6 +4,7 @@ import { executionPermissionModeSchema } from './executionPermission';
 import type { AcpHostSnapshot } from './acp';
 import type { ConversationRecord } from './conversations';
 import type { ExecutionDocumentReference } from './executionDesktop';
+import type { TaskCapabilitySelection } from './taskCapabilities';
 
 const identity = { workspaceId: z.string().min(1), conversationId: z.string().min(1) };
 export const acpDesktopRequestSchema = z.discriminatedUnion('action', [
@@ -21,7 +22,7 @@ export const acpDesktopRequestSchema = z.discriminatedUnion('action', [
 export type AcpDesktopRequest = z.infer<typeof acpDesktopRequestSchema>;
 export interface AcpDesktopResult { snapshot: AcpHostSnapshot; conversation: ConversationRecord }
 export interface AcpSnapshotEvent { workspaceId: string; conversationId: string; snapshot: AcpHostSnapshot }
-export interface AcpSendInput {
+export interface AcpSendInput extends TaskCapabilitySelection {
   workspaceId: string;
   conversationId: string;
   submissionId: string;

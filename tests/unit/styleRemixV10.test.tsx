@@ -9,6 +9,7 @@ import path from 'node:path'
 import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
 import { CourseV10Driver } from '../../src/core/drivers/CourseV10Driver'
 import { TEXT_DEFINITION, createTextComponentData, textComponentDataSchema, textDataEdit } from '../../src/components/text'
+import { WEB_DEFINITION } from '../../src/components/web/data'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { CourseV10DocumentBridge } from '../../src/renderer/documents/CourseV10DocumentBridge'
 import { createEditorStoreKernel } from '../../src/renderer/store/editorStoreKernel'
@@ -35,7 +36,7 @@ function authoredContent(project: CourseProjectV10) {
   return content
 }
 
-async function fixture(mixedFormula = false) {
+async function fixture(mixedFormula = false, withWeb = false) {
   // The real Main journal owns bytes in the Node realm; jsdom supplies the UI.
   vi.stubGlobal('Uint8Array', new NodeTextEncoder().encode('').constructor)
   const directory = await mkdtemp(path.join(tmpdir(), 'guoling-r4-remix-'))
@@ -51,6 +52,12 @@ async function fixture(mixedFormula = false) {
       { type: 'text', text: '保留', style: { italic: true } }, { type: 'text', text: '旧尾' },
     ] }))), frame: { width: 300, height: 70, transform: [1, .2, .3, 1, 35, 42] } }
   testContainerInstance(project, surface.id).childIds.push('text')
+  if (withWeb) {
+    project.definitions[WEB_DEFINITION.id] = WEB_DEFINITION
+    project.instances.web = { id: 'web', name: '网页图注', definitionId: WEB_DEFINITION.id,
+      data: { html: '<b>观察</b><p>先看图</p><script>let mark="观察"</script>' } }
+    testContainerInstance(project, surface.id).childIds.push('web')
+  }
   if (mixedFormula) {
     project.instances.mixed = { id: 'mixed', definitionId: TEXT_DEFINITION.id, name: '混合公式',
       data: JSON.parse(JSON.stringify(createTextComponentData({ inlines: [
@@ -90,7 +97,7 @@ it('selects a V10 formatted reference, awaits its captured ACK and creates one e
   const onCommit = vi.fn(async (step: DesignProductionStep) => await ack.promise && current.actions.commitDesignProduction(step))
   render(<ProductivityDialog getContext={() => current.context} getAssetFiles={() => ({})} onCommit={onCommit} onClose={onClose} />)
   fillRemix(current.surface.id)
-  expect(screen.getByText('混合公式：保留公式混排，请在原页局部精修')).toBeVisible()
+  expect(screen.getByText('混合公式：保留公式，可分段改写相邻文字')).toBeVisible()
   const commit = screen.getByRole('button', { name: '确认新增改写页' })
   expect(commit).toBeEnabled()
   fireEvent.click(commit)
@@ -148,6 +155,28 @@ it('selects a V10 formatted reference, awaits its captured ACK and creates one e
   expect(textComponentDataSchema.parse(edited.model.project.instances[copy.id]!.data)).toEqual(data)
   expect(edited.model.project.instances.text).toEqual(before.instances.text)
   expect(current.context.document).toEqual(before)
+})
+
+it('lets the author fill one web field, keeping the other web and native text in the independent copy', async () => {
+  const current = await fixture(false, true)
+  const onCommit = vi.fn((step: DesignProductionStep) => current.actions.commitDesignProduction(step))
+  render(<ProductivityDialog getContext={() => current.context} getAssetFiles={() => ({})} onCommit={onCommit} onClose={vi.fn()} />)
+  fireEvent.change(screen.getByLabelText('生产力操作'), { target: { value: 'remix' } })
+  fireEvent.change(screen.getByLabelText('样板来源'), { target: { value: current.surface.id } })
+  const fields = screen.getAllByLabelText('替换槽位 网页图注')
+  expect(fields).toHaveLength(2)
+  fireEvent.change(fields[0]!, { target: { value: '记录 <现象>' } })
+  fireEvent.click(screen.getByRole('button', { name: '预览样板改写' }))
+  const commit = screen.getByRole('button', { name: '确认新增改写页' })
+  expect(commit).toBeEnabled()
+  await act(async () => { fireEvent.click(commit); await onCommit.mock.results[0]!.value })
+  const snapshot = current.host.registry.get(current.documentId).read()
+  if (snapshot.model.kind !== 'course-v10') throw new Error('Expected GLX')
+  const next = snapshot.model.project, [text, web] = componentSurfaces(next)[1]!.childIds
+  expect(next.instances[web!]!.data).toEqual({ html: '<b>记录 &lt;现象&gt;</b><p>先看图</p><script>let mark="观察"</script>' })
+  expect(next.instances[text!]!.data).toEqual(current.project.instances.text!.data)
+  expect(next.instances.web).toEqual(current.project.instances.web)
+  expect(snapshot.undoDepth).toBe(1)
 })
 
 it.each(['false', 'reject'])('retains the reference, replacement and preview after a deferred %s ACK', async outcome => {

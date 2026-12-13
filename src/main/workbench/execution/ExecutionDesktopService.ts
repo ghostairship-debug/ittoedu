@@ -675,6 +675,9 @@ export class ExecutionDesktopService {
 
   private async prepareSubmission(input: ExecutionSendInput, current: ConversationRecord, digest: string,
     frozenContext?: InputContext['context']): Promise<StoredExecutionSubmission> {
+    const studioProposal = current.element?.documentId.startsWith('studio:') && !input.documents.length && !input.fileContext
+    if (studioProposal && (input.permission !== 'read-only' || input.orchestration || input.studioPlan))
+      throw refused('请在画布中核对修改建议，运行流程需从工作流画布发起。')
     const workflow = input.studioPlan ? freezeStudioPlan(input.studioPlan, input.text, input.mode) : undefined
     const instruction = input.orchestration === 'workflow' ? parseExecutionCommand(input.text).instruction : input.text
     const attachments = [...input.attachments ?? []]
@@ -826,7 +829,7 @@ export class ExecutionDesktopService {
         ...(input.fileContext ? { fileContext: structuredClone(input.fileContext) } : {}),
         ...(input.webAuthorization ? { webAuthorization: structuredClone(input.webAuthorization) } : {}),
         ...(visionSelection ? { visionSelection } : {}), ...(visionUnavailableReason ? { visionUnavailableReason } : {}),
-        permission, workspaceRoot: space.rootPath, boundReadPaths: [...new Set(boundReadPaths)],
+        permission, ...(studioProposal ? { studioProposal: true as const } : { workspaceRoot: space.rootPath, boundReadPaths: [...new Set(boundReadPaths)] }),
         ...(input.disclosedSettings ? { disclosedSettings: input.disclosedSettings } : {}),
         selectionSource: { role: selection.role as 'conversation' | 'vision', reason: selectionReason, profileRevision: selection.profileRevision },
         inputContext: { id: `${input.submissionId}:input`, capturedAt: now, instruction, attachments,

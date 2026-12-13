@@ -81,6 +81,22 @@ it('CA-197 rebuilds read/find derived grants from actual original-linked receipt
   const h = Object.assign(Object.create(ExecutionEngine.prototype), { continuationLineage: async () => [record], options: { materials: { readSnapshot: async (id: string) => [original, derived, foreign].find(item => item.id === id) } } })
   expect([...(await h.materialSourceIds(record))]).toEqual(['original', 'derived'])
 })
+it('resumes only frozen path reads from the continued task, even after the original file changes', async () => {
+  const { service } = await fixture()
+  const receipt = async (runId: string, path: string) => {
+    const original = await service.receiveBytes({ name: path, bytes: new TextEncoder().encode(path),
+      source: { kind: 'workspace', authorizationId: runId, pathHint: path } })
+    return { state: 'returned', call: { name: 'material.read', input: { path } },
+      result: { kind: 'read', data: { attachmentId: original.id, originalDigest: original.digest } } }
+  }
+  const accepted = await receipt('prior', '原始稿.txt'), unrelated = await receipt('other', '其他稿.txt')
+  const prior = { runId: 'prior', tools: [accepted, unrelated] }
+  const next = { runId: 'next', taskContinuedFrom: 'prior', input: { conversationId: 'c' }, tools: [] }
+  const engine = Object.assign(Object.create(ExecutionEngine.prototype), { continuationLineage: async () => [next, prior],
+    options: { materials: service } })
+  expect([...await engine.materialSourceIds(next)]).toEqual([accepted.result.data.attachmentId])
+  expect([...await engine.materialSourceIds({ ...next, taskContinuedFrom: undefined })]).toEqual([])
+})
 it('CA-262 returns a healthy material and a per-record diagnostic when a neighboring saved record is corrupt', async () => {
   const { directory } = await fixture(), target = { rootPath: directory, lessonId: 'lesson' }, owner = new LessonMaterials(async () => {})
   const healthy = await owner.import(target, { title: 'healthy', original: Uint8Array.of(1), extraction: { version: 1, format: 'text', extractorVersion: 'fixture', fragments: [{ ...text(), locator: { part: 'a.txt' } } as any], assets: [], gaps: [] } })

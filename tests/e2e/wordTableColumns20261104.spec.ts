@@ -35,7 +35,7 @@ test('Word table columns explicitly fix a native grid and drag at 75% with Escap
     const before = await current(); expect(sizing(before)).toMatchObject({ editable: false, convertible: true })
     await expect(table).toHaveAttribute('data-word-table-resizable', 'false')
     await table.locator('td').first().getByRole('textbox').click()
-    await editor.getByText('插入、表格与页面', { exact: true }).click()
+    await editor.getByRole('tab', { name: '表格', exact: true }).click()
     const controls = editor.getByRole('toolbar', { name: 'Word 表格操作', exact: true })
     await expect(controls.getByLabel('表格列宽状态', { exact: true })).toContainText('原件采用自动')
 
@@ -44,7 +44,6 @@ test('Word table columns explicitly fix a native grid and drag at 75% with Escap
     await expect(table).toHaveAttribute('data-word-table-resizable', 'true')
     const fixed = await current(); expect(sizing(fixed)).toMatchObject({ editable: true, convertible: false, widths: sizing(before).widths })
     expect(fixed.history.undoDepth).toBe(before.history.undoDepth + 1); expect(readFileSync(file)).toEqual(original)
-    await editor.getByText('插入、表格与页面', { exact: true }).click()
     await editor.getByLabel('页面缩放', { exact: true }).selectOption('75')
     await table.scrollIntoViewIfNeeded()
 

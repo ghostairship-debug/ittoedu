@@ -84,7 +84,7 @@ async function mount(initial = project(), spots: ComponentAuthorSpot[] = []) {
   const commit = vi.fn<SlideWorkspacePorts['commit']>((edits, target, group) => h.kernel.editCaptured(h.kernel.capture(edits, target), group))
   const begin = vi.fn(slice.beginSlideDataEdit), beginSpot = vi.fn(slice.beginSlideSpotEdit), report = vi.fn()
   const ports: SlideWorkspacePorts = {
-    read() { const v = h.bridge.read(); return { project: v.editingProject, documentId: v.activeDocumentId, epoch: v.snapshot?.epoch,
+    read() { const v = h.bridge.read(); return { project: v.editingProject, resources: v.snapshot!.model.resources, documentId: v.activeDocumentId, epoch: v.snapshot?.epoch,
       rootInstanceId: v.rootInstanceId, editingContainerId: v.editingContainerId, activeGroupId: v.activeGroupId, surfaceId: v.surfaceId,
       selectedInstanceIds: v.selectedInstanceIds, interactionSelection: v.interactionSelection, activation: v.activation,
       activeStateId: v.activeStateId, assetUrls: {}, canvasMode: 'edit', contentEdit: owned.slideContentEdit, drawTool: null } },

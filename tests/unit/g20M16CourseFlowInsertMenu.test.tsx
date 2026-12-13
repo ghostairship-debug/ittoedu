@@ -17,7 +17,7 @@ function mount(overrides: Partial<CourseLightToolbarProps> = {}) {
     insertSurface: 'flow', editingScope: 'scene', spatialScope: null, mode: 'edit', reportError: error,
     flowInsertMenu: { onInsert }, ...overrides,
   }
-  render(<CourseEditorChromeContext.Provider value={{ documentId: 'flow-document', mode: 'light', setMode: vi.fn() }}>
+  render(<CourseEditorChromeContext.Provider value={{ documentId: 'flow-document' }}>
     <CourseLightToolbar {...props} />
   </CourseEditorChromeContext.Provider>)
   return { onInsert, oldText, error }

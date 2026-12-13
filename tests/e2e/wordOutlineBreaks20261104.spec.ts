@@ -34,11 +34,13 @@ test('native Word outline navigates a safe body split, preserves protected objec
     await chooseM20Workspace(app, page, workspace); await m20Row(page, name).dblclick()
     let editor = page.locator('.office-word-editor').filter({ visible: true })
     const format = editor.getByRole('toolbar', { name: 'Word 正文格式', exact: true }), breaks = editor.getByRole('toolbar', { name: 'Word 分页与分节', exact: true })
+    const layoutTab = editor.getByRole('tab', { name: '布局', exact: true })
     const fifth = editor.getByRole('textbox', { name: '第 5 段', exact: true })
     await expect(fifth).toHaveText('Table below.', { timeout: 45000 })
 
     facts.phase = 'protected-boundary-refusal'
     const beforeProtected = await current(), protectedParagraph = editor.getByRole('textbox', { name: '第 3 段', exact: true })
+    await layoutTab.click()
     await protectedParagraph.click(); await page.keyboard.press('Home')
     await expect(breaks.getByRole('button', { name: '在光标处分页', exact: true })).toBeDisabled()
     await expect(breaks.getByRole('button', { name: '插入连续分节', exact: true })).toBeDisabled()
@@ -48,6 +50,7 @@ test('native Word outline navigates a safe body split, preserves protected objec
     facts.protectedRefusal = { inspectionParagraph: 2, disabledControls: true, workingBytesUnchanged: true, historyUnchanged: true }
 
     facts.phase = 'heading-outline-navigation'
+    await editor.getByRole('tab', { name: '开始', exact: true }).click()
     await fifth.click(); await page.keyboard.press('Home'); await page.keyboard.press('Shift+End')
     await format.getByLabel('段落样式', { exact: true }).selectOption('Heading1'); await idle()
     const outline = editor.getByRole('navigation', { name: '文档大纲', exact: true })
@@ -67,6 +70,7 @@ test('native Word outline navigates a safe body split, preserves protected objec
 
     facts.phase = 'continuous-section-and-independent-header'
     const sixth = editor.getByRole('textbox', { name: '第 6 段', exact: true })
+    await layoutTab.click()
     await sixth.click(); await page.keyboard.press('End')
     await breaks.getByRole('button', { name: '插入连续分节', exact: true }).click(); await idle()
     const sectioned = await current()
@@ -76,7 +80,7 @@ test('native Word outline navigates a safe body split, preserves protected objec
     await outline.getByRole('button', { name: '定位第 2 节', exact: true }).click()
     const newSectionBody = editor.getByRole('textbox', { name: '第 7 段', exact: true })
     await expect(newSectionBody).toHaveText(''); await newSectionBody.fill('第二节执行内容')
-    await editor.getByText('页眉页脚与分栏', { exact: true }).click()
+    await editor.getByRole('tab', { name: '页眉页脚与分栏', exact: true }).click()
     await editor.getByLabel('页眉页脚节', { exact: true }).selectOption('1')
     await editor.getByRole('textbox', { name: '页眉文字', exact: true }).fill('第二节独立页眉')
     await editor.getByRole('textbox', { name: '页眉文字', exact: true }).press('Enter'); await idle()
@@ -175,7 +179,7 @@ test('Word image inserts through the picker, resizes on canvas, retains shared h
     expect((await current()).bytes).toEqual(before.bytes); expect((await current()).history).toEqual(before.history)
 
     facts.phase = 'actionable-page-refusal'
-    await editor.getByText('插入、表格与页面', { exact: true }).click()
+    await editor.getByRole('tab', { name: '布局', exact: true }).click()
     const leftMargin = editor.getByRole('spinbutton', { name: '左边距（毫米）', exact: true })
     const rightMargin = editor.getByRole('spinbutton', { name: '右边距（毫米）', exact: true })
     await leftMargin.fill('200'); await rightMargin.fill('200')
@@ -185,9 +189,9 @@ test('Word image inserts through the picker, resizes on canvas, retains shared h
     expect((await current()).bytes).toEqual(before.bytes); expect((await current()).history).toEqual(before.history)
     facts.refusal = { visible: '页边距之和必须小于纸张尺寸。', inputRetained: true, documentAndHistoryUnchanged: true }
     await leftMargin.fill(String(before.inspection.sections![0].margins.left)); await rightMargin.fill(String(before.inspection.sections![0].margins.right))
-    await editor.getByText('插入、表格与页面', { exact: true }).click()
 
     facts.phase = 'ordinary-paragraph-image-picker'
+    await editor.getByRole('tab', { name: '插入', exact: true }).click()
     await fifth.click(); await page.keyboard.press('End')
     const images = editor.getByRole('toolbar', { name: 'Word 图片操作', exact: true })
     const chooser = page.waitForEvent('filechooser')

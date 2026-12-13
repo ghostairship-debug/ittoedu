@@ -60,7 +60,8 @@ export function duplicateSurfaceEdits(project: CourseProjectV10, surfaceId: stri
   const states = new Map((source.presentation?.states ?? []).map(state => [state.id, createId()]))
   const frames = new Map((source.spatial?.frames ?? []).map(frame => [frame.id, createId()]))
   const stateId = (id: string) => states.get(id) ?? frames.get(id) ?? id
-  const stateIdAt = (scopeId: string | undefined, id: string) => scopeId === surfaceId ? stateId(id) : id
+  // Interaction actions already carry the copied container ID. Inferred scopes and navigation buttons still use the source.
+  const stateIdAt = (scopeId: string | undefined, id: string) => scopeId === surfaceId || scopeId === copiedSurfaceId ? stateId(id) : id
   const scopeFor = (instance: ComponentInstance) => {
     const attached = instance.attachments?.find(value => value.instanceId === instance.id)?.target
     return attached?.kind === 'surface' ? attached.surfaceId
@@ -106,7 +107,6 @@ export function duplicateSurfaceEdits(project: CourseProjectV10, surfaceId: stri
         for (const { action } of rule.actions) {
           if (action.type === 'presentation.set') action.stateId = stateIdAt(action.containerId ?? scope, action.stateId)
           if (action.type === 'scene.go' && action.sceneId === copiedSurfaceId && action.targetStateId) action.targetStateId = stateId(action.targetStateId)
-          if ('containerId' in action && action.containerId) action.containerId = copiedSurfaces.get(action.containerId) ?? action.containerId
         }
       }
       return JSON.parse(JSON.stringify(data)) as ComponentInstance['data']
@@ -123,6 +123,7 @@ export function duplicateSurfaceEdits(project: CourseProjectV10, surfaceId: stri
       if (action.type === 'scene.go' && typeof action.sceneId === 'string') {
         mapped.sceneId = copiedSurfaces.get(action.sceneId) ?? action.sceneId
         if (typeof action.targetStateId === 'string') mapped.targetStateId = stateIdAt(action.sceneId, action.targetStateId)
+        if (typeof action.targetInstanceId === 'string') mapped.targetInstanceId = ids.get(action.targetInstanceId) ?? action.targetInstanceId
       }
       return { ...button, action: mapped }
     }) }

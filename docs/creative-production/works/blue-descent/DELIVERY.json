@@ -1,0 +1,177 @@
+{
+  "schemaVersion": 1,
+  "title": "深蓝之下 · 一次4000米的下潜",
+  "deliveredAt": "2026-11-20 00:43:11 Asia/Shanghai",
+  "mode": "slides",
+  "revision": 121,
+  "canvas": {
+    "width": 1600,
+    "height": 900
+  },
+  "durationMinutes": 20,
+  "sceneCount": 20,
+  "objects": {
+    "nativeText": 133,
+    "nativeShapes": 36,
+    "photoInstances": 5,
+    "gradientGraphicInstances": 3,
+    "localPrograms": 19,
+    "globalPrograms": 2,
+    "nativeFeedbackStates": 3
+  },
+  "artifacts": [
+    {
+      "file": "深蓝之下.glx",
+      "kind": "native-editable-slides",
+      "bytes": 30192472,
+      "sha256": "cdee34617c7020a4b6ec3ea56558843dcbfec90f3f8b50ac0fa868b31501423b",
+      "path": "delivery/深蓝之下.glx"
+    },
+    {
+      "file": "深蓝之下.html",
+      "kind": "offline-html",
+      "bytes": 30069675,
+      "sha256": "aca76856b24a3211992e7ccb29d81d1c3ccfcf7f87d983bf71369c1e0f43cc48",
+      "path": "delivery/深蓝之下.html"
+    }
+  ],
+  "contents": [
+    {
+      "path": "README.md",
+      "bytes": 11930,
+      "sha256": "306b8c8f64355bc493db9542a0000eb85eb76f2f3ca6cbaaef6ef11aec1d5a1d"
+    },
+    {
+      "path": "01-创作策划.md",
+      "bytes": 36465,
+      "sha256": "9f2a859b006391355d89d684295f20a5ea4068446acd01ab7ce99a4ac683320e"
+    },
+    {
+      "path": "02-呈现脚本.md",
+      "bytes": 41882,
+      "sha256": "07e808b83aa76d33513cbe019210bb3be843751d907fc2c7f95d0d8994709819"
+    },
+    {
+      "path": "validation/RESULTS.json",
+      "bytes": 12248,
+      "sha256": "697bc03817be0f5f6fa596602235eb462d3a49c21cfcc37fb847ab5f57da8154"
+    },
+    {
+      "path": "src/gateway.mjs",
+      "bytes": 4479,
+      "sha256": "d86126ce3e5b9a9cfee56d69bc98f4de13a8ce7fa4878209060d1185eb449800"
+    },
+    {
+      "path": "src/programs.mjs",
+      "bytes": 22805,
+      "sha256": "ea1b068a7ff74071bd0e64ba9533c8d3cb64f745d7c89fd648972ff1598a98f6"
+    },
+    {
+      "path": "src/diagrams.mjs",
+      "bytes": 19197,
+      "sha256": "01d52925036242fcb76ac615215bcc53c3506bb07c9294270698aff94114aa42"
+    },
+    {
+      "path": "src/sources.mjs",
+      "bytes": 8832,
+      "sha256": "cc075218f97e227eae7c82d31ff1cbcb1d405afe768cfaf74604bb892585d038"
+    },
+    {
+      "path": "src/deck.mjs",
+      "bytes": 19583,
+      "sha256": "69b90cf0cc794d557c51646bf32e675dd1c5069fc70bf74360267fe63c544755"
+    },
+    {
+      "path": "src/assemble.mjs",
+      "bytes": 10670,
+      "sha256": "61744ed5ef2f0f34f8b452289aa57af786fbce0e40b6e927688181004f316feb"
+    },
+    {
+      "path": "media/hero-surface.jpg",
+      "bytes": 441475,
+      "sha256": "99391181af2d9f191225fee99d6aa343f9a760acbd2c39d9a1c2e7aa08a57bc8"
+    },
+    {
+      "path": "media/vent-black-smoker-noaa.jpg",
+      "bytes": 919963,
+      "sha256": "ce17169aae7f468a0255e6fb2be5fa452734ba7d98335bad9323f67b88eb642e"
+    },
+    {
+      "path": "media/jellyfish-crossota-noaa.jpg",
+      "bytes": 758381,
+      "sha256": "d4189ec25c48433d1008f369f1f24382d9bf093c5457464015f29cf154b9328b"
+    },
+    {
+      "path": "media/tubeworms-tempus-fugit-noaa.jpg",
+      "bytes": 1434418,
+      "sha256": "620a3d2a3eab9e0bc4bb5b3e97d29e6892005155f6eb7571f070d63bda9288a7"
+    },
+    {
+      "path": "media/rov-deep-discoverer-noaa.jpg",
+      "bytes": 490983,
+      "sha256": "b17800c65bb9632d1a85086dcc9826e8ad227aa73e802a3bdf081cbc9f30e4b0"
+    },
+    {
+      "path": "media/jellyfish-crossota-loop.mp4",
+      "bytes": 12258881,
+      "sha256": "57ca4e64019f1159f2ce47cad73f255af3bf300b220ba864157faf705b43423b"
+    },
+    {
+      "path": "media/jellyfish-crossota-poster.jpg",
+      "bytes": 348081,
+      "sha256": "b3919f09d969be5494adeac209d1159837ffc40abba649b07fe88e93aa0e79a9"
+    },
+    {
+      "path": "media/noto-sans-sc-500.ttf",
+      "bytes": 234316,
+      "sha256": "d966580e3627fad1b58153dc3a071faecbc77d6c56a66742a489a4485e139fce"
+    },
+    {
+      "path": "media/noto-sans-sc-700.ttf",
+      "bytes": 235012,
+      "sha256": "c7108de16e55805ebd7cbd130335df7e71e860a1e61856df8ef51a294bd74c25"
+    },
+    {
+      "path": "media/noto-serif-sc-500.ttf",
+      "bytes": 320068,
+      "sha256": "21ed63f640391f02ba827a58b440a3730e6309b6deece638a48a2f20befc8b84"
+    },
+    {
+      "path": "media/Noto-OFL.txt",
+      "bytes": 4301,
+      "sha256": "6a73f9541c2de74158c0e7cf6b0a58ef774f5a780bf191f2d7ec9cc53efe2bf2"
+    },
+    {
+      "path": "media/media-sources.json",
+      "bytes": 28410,
+      "sha256": "a45a547b3d333e076bd9e92ca1096fbd1c6ffaa9ceed600556f0fb3179a09f99"
+    },
+    {
+      "path": "media/ASSET-NOTES.md",
+      "bytes": 4734,
+      "sha256": "d1776389e3ea0969f431694a2547316ccfea19eac15b664b57d500c1e0a8c3e6"
+    },
+    {
+      "path": "delivery/深蓝之下.glx",
+      "bytes": 30192472,
+      "sha256": "cdee34617c7020a4b6ec3ea56558843dcbfec90f3f8b50ac0fa868b31501423b"
+    },
+    {
+      "path": "delivery/深蓝之下.html",
+      "bytes": 30069675,
+      "sha256": "aca76856b24a3211992e7ccb29d81d1c3ccfcf7f87d983bf71369c1e0f43cc48"
+    }
+  ],
+  "validation": "validation/RESULTS.json",
+  "sourceAndLicenseNotes": "media/ASSET-NOTES.md",
+  "referenceRole": "Complete authored scientific feature; local methods can be studied without copying theme, scene count, IDs or whole project.",
+  "exclusions": [
+    "raw full-length source video",
+    "portable processing tools",
+    "full font source files",
+    "QA screenshots",
+    "browser profiles",
+    "editability probe copies",
+    "intermediate exports"
+  ]
+}

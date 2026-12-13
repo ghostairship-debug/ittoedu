@@ -132,6 +132,7 @@ test('current Word GUI preserves the exact two-page source through common draft,
     await expect(editor.getByRole('textbox', { name: '第 1 段', exact: true })).toHaveText(originalTitle, { timeout: 45000 })
     await expect(editor.getByRole('switch', { name: '自动保存', exact: true })).not.toBeChecked()
     const initial = await inspect(page)
+    await editor.getByRole('tab', { name: '视图', exact: true }).click()
     await editor.getByRole('button', { name: '版式预览', exact: true }).click()
     await ready(previewFor(page), 1, expectedSourceSha256)
     await capturePages(page, 'original', expectedSourceSha256)
@@ -147,6 +148,7 @@ test('current Word GUI preserves the exact two-page source through common draft,
     expect(fileHash(file)).toBe(expectedSourceSha256)
     // The actual layout button calls the existing prepareOfficeFiles/flush path.
     // It stages one common draft; it is not an implicit file save.
+    await editor.getByRole('tab', { name: '视图', exact: true }).click()
     await editor.getByRole('button', { name: '版式预览', exact: true }).click()
     await expect(previewFor(page)).toBeVisible({ timeout: 60000 })
     await expect(previewFor(page)).toContainText('未保存稿')
@@ -197,6 +199,7 @@ test('current Word GUI preserves the exact two-page source through common draft,
     await chooseM20Workspace(app, page, workspace); await m20Row(page, name).dblclick()
     editor = page.locator('.office-word-editor').filter({ visible: true })
     await expect(editor.getByRole('textbox', { name: '第 1 段', exact: true })).toHaveText(originalTitle + suffix, { timeout: 45000 })
+    await editor.getByRole('tab', { name: '视图', exact: true }).click()
     await editor.getByRole('button', { name: '版式预览', exact: true }).click()
     await ready(previewFor(page), 1, savedHash)
     const coldPages = await capturePages(page, 'cold-offline', savedHash)

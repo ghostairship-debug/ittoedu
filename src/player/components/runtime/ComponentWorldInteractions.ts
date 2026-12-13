@@ -11,7 +11,7 @@ import type { ComponentMotionPort, ComponentMotionTask } from '../../../shared/c
 import { isGlobalTeacherController } from '../../../shared/teacherControllerViewportGeometry'
 import { componentAudioSounds } from '../../../shared/componentAudioSounds'
 import { resolveComponentEase } from './componentEasing'
-import { instanceContainerId, instanceWorkRootId, isWithinContainer } from './containerScopes'
+import { instanceContainerId, instanceWorkRootId, isWithinContainer, runtimeInstanceOwner } from './containerScopes'
 
 type ActionContext = Parameters<ComponentInteractionPorts['executeAction']>[1]
 type TriggerListener = Parameters<ComponentInteractionPorts['subscribeTrigger']>[1]
@@ -216,14 +216,16 @@ export class ComponentWorldInteractions {
       for (const id of surfaces) includeSubtree(id)
       if (includeGlobal) for (const id of [...project.global.underlay, ...project.global.overlay]) includeSubtree(id)
     }
-    const ids = surfaces ? [...scopedIds] : Object.keys(project.instances)
+    this.applyInstanceVisibility(surfaces ? [...scopedIds] : Object.keys(project.instances), state)
+  }
+  applyInstanceVisibility(ids: readonly string[], state = this.world.navigation?.read()): void {
     let changed = false
     for (const id of ids) changed = this.applyVisibility(id, state, false) || changed
     if (changed) this.world.notifyVisibility?.()
     this.publishStableVisibility(state?.locationId ?? '', ids)
     this.refreshClickAffordances()
   }
-  private publishStableVisibility(surfaceId = this.currentSurfaceId(), ids = Object.keys(this.world.project()?.instances ?? {})): void {
+  private publishStableVisibility(surfaceId = this.currentSurfaceId(), ids: readonly string[] = Object.keys(this.world.project()?.instances ?? {})): void {
     const project = this.world.project()
     for (const id of ids) {
       const element = this.world.element(id)
@@ -233,8 +235,8 @@ export class ComponentWorldInteractions {
       if (visible) visible = this.canPresent(id, surfaceId)
       // A motion lease defers activation for a visible item. Only actual hiding rearms it.
       if (visible && this.leases.has(id)) continue
-      let owner = visible && project ? owningContainer(project, id) : undefined
-      while (owner?.kind === 'instance' && !this.leases.has(owner.instanceId)) owner = owningContainer(project!, owner.instanceId)
+      let owner = visible && project ? runtimeInstanceOwner(project, id) : undefined
+      while (owner?.kind === 'instance' && !this.leases.has(owner.instanceId)) owner = runtimeInstanceOwner(project!, owner.instanceId)
       if (owner?.kind === 'instance') continue
       const previous = this.stableVisibility.get(id)
       this.stableVisibility.set(id, { element, visible })

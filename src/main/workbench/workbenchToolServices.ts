@@ -5,11 +5,11 @@ import { resolveRendererEntryUrl } from '../rendererEntry'
 import type { BrowserWindow } from 'electron'
 import type { HostToolServices } from '../../core/tools/HostToolServices'
 import { artifactDeliverySource } from '../../core/tools/HostArtifactTools'
+import { preparePortableHtml } from './htmlImport/preparePortableHtml'
 import type { ToolRunGrant } from '../../shared/workbench/tools'
 import type { AgentFileContext } from '../../core/tools/AgentFileTools'
 import { AgentFileOutcomeUnknown } from '../../core/tools/AgentFileTools'
-import { materialListSchema } from '../../core/tools/MaterialTools'
-import { dispatchMaterialTool, readMaterialImageSource } from './execution/MaterialReadTools'
+import { dispatchMaterialTool, readMaterialImageSource, readRunMaterial } from './execution/MaterialReadTools'
 import { attachmentsDesktopService } from './attachments/attachmentsDesktopService'
 import type { ExportBuildReply, ExportBuildProgress, ExportBuildRequest } from '../../shared/workbench/toolPorts'
 import type { ModelConnectionSnapshot } from '../../shared/workbench/modelProvider'
@@ -439,11 +439,12 @@ export function installWorkbenchToolServices(context: { getMainWindow(): Browser
     } },
     htmlActions: { execute: (runId, document, action) => workbenchHtmlActions().executeDocumentAction(runId, document, action),
       readResource: (runId, resourceId) => workbenchHtmlActions().readResource(runId, resourceId) },
-    office: { execute: async ({ grant, operationId, name, input, candidateBytes, approvedPaths, assertActive }) => {
-      const result = await host.agentFiles.executeOffice(fileContext(grant.runId, approvedPaths, assertActive), name, input, operationId, candidateBytes)
+    office: { execute: async ({ grant, operationId, name, input, candidateBytes, readImage, approvedPaths, assertActive }) => {
+      const result = await host.agentFiles.executeOffice(fileContext(grant.runId, approvedPaths, assertActive), name, input, operationId, candidateBytes, readImage)
       return { kind: 'read', data: result.data }
     } },
     artifacts: {
+      portableHtml: group => preparePortableHtml(group, host.compilation),
       assemblyDestination: ({ grant, job, name }) => {
         const access = fileContext(grant.runId)
         if (!access.assemblyRoot) throw new Error('当前任务没有内部装配目录，请明确 destination')
@@ -508,20 +509,8 @@ export function installWorkbenchToolServices(context: { getMainWindow(): Browser
         const ids = materialIds.get(runId)
         if (!ids) throw new Error('材料读取任务已停止')
         const attachments = (await attachmentsDesktopService()).attachments
-        let input = raw
-        if (name === 'material.list') {
-          const requested = materialListSchema.parse(raw)
-          if (requested.path) {
-            const file = await host.agentFiles.readAuthorizedFile(fileContext(runId), requested.path)
-            const snapshot = await attachments.receiveBytes({ name: file.name, bytes: file.bytes,
-              source: { kind: 'workspace', authorizationId: runId, pathHint: file.path } }, { signal: deliverySignals.get(runId)?.signal })
-            ids.add(snapshot.id)
-            input = { attachmentId: snapshot.id, offset: requested.offset, limit: requested.limit }
-          }
-        }
-        const result = await dispatchMaterialTool(attachments, ids, name, input, deliverySignals.get(runId)?.signal)
-        if ('admittedSourceIds' in result) for (const id of result.admittedSourceIds ?? []) ids.add(id)
-        return { kind: 'read', data: { ...result.data, ...('admittedSourceIds' in result ? { admittedSourceIds: result.admittedSourceIds } : {}) } }
+        return readRunMaterial(attachments, ids, runId, name, raw,
+          source => host.agentFiles.readAuthorizedFile(fileContext(runId), source), deliverySignals.get(runId)?.signal)
       },
       readResource: async ({ runId, resourceId }) => {
         const ids = materialIds.get(runId)

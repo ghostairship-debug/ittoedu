@@ -22,7 +22,7 @@ vi.mock('../../src/renderer/store/editorStore', async () => {
     const state = useSyncExternalStore(listener => { store.listeners.add(listener); return () => { store.listeners.delete(listener) } }, () => store.state)
     return select(state)
   }, { getState: () => store.state })
-  return { useEditorStore }
+  return { useEditorStore, selectEditingScope: (state: Record<string, unknown>) => state.editingScope }
 })
 
 let dispose: (() => Promise<void>) | undefined
@@ -55,6 +55,7 @@ it('selects the page from card padding while retaining child controls, menus, dr
   const addState = vi.fn(async () => undefined), deleteState = vi.fn(async () => undefined)
   const addCamera = vi.fn(async () => undefined), renameCamera = vi.fn(async () => undefined), deleteCamera = vi.fn(async () => undefined)
   refresh({ editingScope: 'global', spatialViewStates: {}, courseBridge: bridge, setEditingScope, setError: error,
+    navigateCourseView: (select: (id: string) => void) => select(documentId),
     activateSpatialCameraFrame: camera, activateFlowHeading: vi.fn(), renameCourseSurface: rename,
     reorderCourseSurfaces: reorder, addCourseContent: add, addPresentationState: addState, deletePresentationState: deleteState,
     addSpatialCameraFrameFromSession: addCamera, renameSpatialCameraFrame: renameCamera, deleteSpatialCameraFrame: deleteCamera })

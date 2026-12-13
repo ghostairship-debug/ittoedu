@@ -10,6 +10,7 @@ export const lessonDesktopRequestSchema = z.discriminatedUnion('operation', [
   z.object({ operation: z.literal('choose-project-directory'), directory }).strict(),
   z.object({ operation: z.literal('recent-workspaces') }).strict(),
   z.object({ operation: z.literal('open-workspace'), directory }).strict(),
+  z.object({ operation: z.literal('remove-workspace'), directory }).strict(),
   z.object({ operation: z.literal('list-directory'), directory }).strict(),
   z.object({ operation: z.literal('open-project'), path: directory }).strict(),
   z.object({ operation: z.literal('open-external'), path: directory }).strict(),

@@ -9,8 +9,9 @@ import { elementCards } from './elementCards/elementCardController'
 import './selectionContext.css'
 import { lazy, Suspense, forwardRef, useCallback, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent } from 'react'
 import { createPortal } from 'react-dom'
-import { Workflow, File, Folder, Plus, MoreHorizontal, Sparkles, Pin, PinOff, X, Send, Square, ListPlus, Pencil, Pause, Monitor, Hand, Play, Settings, ChevronDown } from 'lucide-react'
+import { Workflow, File, Folder, Plus, MoreHorizontal, Sparkles, Pin, PinOff, X, Paperclip, Send, MessageSquare, Square, ListPlus, Pencil, Pause, Monitor, Hand, Play, Settings, ChevronDown, ChevronRight, SlidersHorizontal, PanelRight, PanelBottom, History, Box, Zap, Shield, Bot, MousePointer2, FileText, Plug } from 'lucide-react'
 import { ConversationInput } from './ConversationInput'
+import { studioDraftReferences, studioReferenceChoices } from './studioDraftReferences'
 import { dispatchRevealInExplorer } from './revealInExplorer'
 import { useDismissableDetails } from '../ui/useDismissableDetails'
 import { type ConversationRecord } from '../../shared/workbench/conversations'
@@ -21,7 +22,7 @@ import type { ExecutionTimelineEntryPage, ExecutionTimelinePageRequest, Executio
 import type { InputAttachmentReference } from '../../shared/workbench/attachments'
 import type { ExecutionConnectionView, ExecutionRoleSelection, ExecutionSettingsView } from '../../shared/workbench/executionSettings'
 import type { DiscoveredModel, DiscoveredModels, DiscoveredReasoningEffort, ExecutionSettingsAPI } from '../../shared/workbench/executionSettingsDesktop'
-import { readModelReasoningEffort, resolveModelReasoning, withModelReasoning, withoutManagedModelReasoning } from '../../shared/workbench/modelReasoning'
+import { readModelReasoningEffort, readModelThinkingBudget, resolveModelReasoning, withModelReasoning, withoutManagedModelReasoning } from '../../shared/workbench/modelReasoning'
 import { ModelThinkingBudgetControl } from './ModelThinkingBudgetControl'
 import { ModelReferencePicker } from './ModelReferencePicker'
 import { findModelKnowledgeReference, type ModelKnowledgeEntry } from '../../shared/workbench/modelKnowledge'
@@ -46,6 +47,8 @@ import { userMessageWindow } from './userMessageWindow'
 import { isExecutionInputError } from '../../shared/workbench/executionInputMessages'
 import './executionAssistant.css'
 import { bodyStreamingLabel, bodyStreamingRecord, configuredBodyStreamingAlternatives } from '../../shared/workbench/bodyStreaming'
+import { useWorkbenchSurface } from '../lessonWorkspace/view/WorkbenchSurface'
+import type { StudioSection } from './studio/WorkflowStudio'
 import { useWorkbenchSessionDock } from './WorkbenchSessionPortal'
 import { ConfirmDialog } from '../ui/ConfirmDialog'
 import { TaskBrowserViewport } from './browserEmbedded/TaskBrowserViewport'
@@ -163,7 +166,6 @@ function defaultExecutionAPI(): ExecutionDesktopAPI | undefined {
 
 export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, ExecutionAssistantProps>(function ExecutionAssistant({ root, captureDocuments, captureMaterials, prepareSend, api: suppliedAPI, settingsAPI: suppliedSettingsAPI, externalAPI: suppliedExternalAPI, onLocateDocument }, ref) {
   const sessionDock = useWorkbenchSessionDock()
-  const sessionScope = sessionDock.scope
   const selectionVersion = useSyncExternalStore(workbenchSelection.subscribe, workbenchSelection.readVersion)
   const fileFocusVersion = useSyncExternalStore(officeFocus.subscribe, officeFocus.readVersion)
   const api = suppliedAPI ?? defaultExecutionAPI()
@@ -178,7 +180,8 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
   const acpExternal = Boolean(acpState && acpState.selectedAgentId !== 'builtin')
   const nativeMode = acpExternal && acpState ? findAcpConfigurationControl(acpState, 'mode') : undefined
   const nativePermissionMode = acpState?.selectedAgentId === 'codex' || acpState?.selectedAgentId === 'claude'
-  const nativeModeLabel = nativeMode?.type === 'select' ? nativeMode.options.find(option => option.value === nativeMode.currentValue)?.name ?? nativeMode.currentValue : undefined
+  const nativeModeLabel = nativeMode?.type === 'select' ? nativeMode.options.find(option => option.value === nativeMode.currentValue)?.name ?? nativeMode.currentValue
+    : nativeMode ? nativeMode.currentValue ? '开启' : '关闭' : undefined
   const nativeModeChange = useRef(false)
   // Only an unconfirmed request pointer; the Main conversation remains the execution truth.
   const pendingAcpSubmissions = useRef(new Map<string, PendingAcpSubmission>())
@@ -224,7 +227,6 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
   const removedFileAutomatic = useRef(new Set<string>())
   const [attachments, setAttachments] = useState<InputAttachmentReference[]>([])
   const [permission, setPermissionState] = useState<ExecutionPermissionMode>(DEFAULT_PERMISSION_MODE)
-  const [permissionOpen, setPermissionOpen] = useState(false), [plusOpen, setPlusOpen] = useState(false)
   const [contextFrozen, setContextFrozen] = useState(false)
   const [projection, setProjection] = useState<ExecutionProjection>(() => emptyExecutionProjection(''))
   const [timelinePage, setTimelinePage] = useState<ExecutionTimelineEntryPage | null>(null)
@@ -236,15 +238,14 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
   const [run, setRun] = useState<ExecutionRunRecord | null>(null)
   const [settings, setSettings] = useState<ExecutionSettingsView | null>(null)
   const [settingsOpen, setSettingsOpen] = useState(false)
-  const [studioOpen, setStudioOpen] = useState<false | 'board' | 'design' | 'storyboard'>(false)
-  useEffect(() => {
-    const show = (event: Event) => {
-      const section = (event as CustomEvent<unknown>).detail
-      setStudioOpen(section === 'design' || section === 'storyboard' ? section : 'board')
-    }
-    window.addEventListener('guoling:open-studio', show)
-    return () => window.removeEventListener('guoling:open-studio', show)
-  }, [])
+  const surface = useWorkbenchSurface()
+  const panelControls = !!surface && surface.mode !== 'home'
+  const rightDock = surface?.assistantDock === 'right'
+  const dockLabel = rightDock ? '移到底部' : '固定到右侧'
+  const [standaloneStudio, setStandaloneStudio] = useState<StudioSection | null>(null)
+  const studioOpen = surface ? surface.section : standaloneStudio
+  const openStudio = surface?.openStudio ?? setStandaloneStudio
+  const closeStudio = surface?.closeStudio ?? (() => setStandaloneStudio(null))
   const refreshScheduledConversations = () => {
     const ticket = generation.current
     void api?.conversations(workspaceId).then(records => {
@@ -261,8 +262,10 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
   const [reviewCheckpoint, setReviewCheckpoint] = useState<UserCheckpointIndex | null>(null)
   const [checkpointBusy, setCheckpointBusy] = useState(false)
   const [forkAdvisory, setForkAdvisory] = useState<{ conversationId: string; remaining: string[] } | null>(null)
-  const [modelMenuOpen, setModelMenuOpen] = useState(false)
-  const [effortMenuOpen, setEffortMenuOpen] = useState(false)
+  type Popup = 'references' | 'plus' | 'config' | 'permission' | 'native' | 'model' | 'effort' | 'dock' | 'sessions'
+  const [popup, setPopup] = useState<Popup | null>(null)
+  const modelMenuOpen = popup === 'model', effortMenuOpen = popup === 'effort'
+  const plusOpen = popup === 'plus', permissionOpen = popup === 'permission', configOpen = popup === 'config'
   const [modelQuery, setModelQuery] = useState('')
   const [favoriteBusy, setFavoriteBusy] = useState(false)
   const [favoriteError, setFavoriteError] = useState('')
@@ -271,21 +274,22 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
   const [modelKnowledge, setModelKnowledge] = useState<ModelKnowledgeEntry[]>([])
   const [knowledgeError, setKnowledgeError] = useState('')
   const catalogRequested = useRef(new Set<string>())
-  const [modelMenuPosition, setModelMenuPosition] = useState({ left: 0, bottom: 0, width: 320 })
   const moreRef = useRef<HTMLDetailsElement>(null)
   useDismissableDetails(moreRef)
-  const plusRef = useRef<HTMLDivElement>(null), permissionRef = useRef<HTMLDivElement>(null), popupRef = useRef<HTMLDivElement>(null)
-  const [popupPosition, setPopupPosition] = useState({ left: 8, bottom: 8 })
+  const popupRef = useRef<HTMLDivElement>(null), popupAnchor = useRef<HTMLElement | null>(null)
+  const [popupPosition, setPopupPosition] = useState<React.CSSProperties>({ left: 8, bottom: 8, width: 280, maxHeight: 320 })
+  const configButton = useRef<HTMLButtonElement>(null), permissionButton = useRef<HTMLButtonElement>(null)
+  const mentionButton = useRef<HTMLButtonElement>(null)
   const modelButtonRef = useRef<HTMLButtonElement>(null), modelSummaryId = useId()
   const effortButtonRef = useRef<HTMLButtonElement>(null), nativeModelRef = useRef<HTMLDivElement>(null)
   const toolbarRef = useRef<HTMLDivElement>(null)
-  const modelMenuRef = useRef<HTMLDivElement>(null)
   const [submissions, setSubmissions] = useState<ExecutionSubmissionRecord[]>([])
   const [userHistoryOffsets, setUserHistoryOffsets] = useState<Record<string, number>>({})
   const userHistoryOffset = active ? userHistoryOffsets[active.conversationId] ?? 0 : 0
   const userHistoryOffsetRef = useRef(userHistoryOffset); userHistoryOffsetRef.current = userHistoryOffset
   const [latestRequest, setLatestRequest] = useState<ExecutionTimelineProps['latestRequest']>()
   const [sessionSearch, setSessionSearch] = useState('')
+  const [pickerSearch, setPickerSearch] = useState('')
   const [sessionMenuId, setSessionMenuId] = useState<string | null>(null)
   const [renamingId, setRenamingId] = useState<string | null>(null)
   const [renameDraft, setRenameDraft] = useState('')
@@ -345,80 +349,59 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
       : [...owners, { conversation: active, directory: root ?? undefined, value: attachments }])
     setAttachmentBusy(attachmentBusyOwners.has(active.conversationId))
   }, [active, attachments, root, attachmentBusyOwners])
-  useEffect(() => {
-    if (!modelMenuOpen && !effortMenuOpen) return
-    const dismiss = (event: PointerEvent) => {
-      const target = event.target as Node
-      if (!modelButtonRef.current?.contains(target) && !effortButtonRef.current?.contains(target) && !modelMenuRef.current?.contains(target)) { setModelMenuOpen(false); setEffortMenuOpen(false) }
-    }
-    const escape = (event: globalThis.KeyboardEvent) => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); setModelMenuOpen(false); setEffortMenuOpen(false); (effortMenuOpen ? effortButtonRef : modelButtonRef).current?.focus() } }
-    document.addEventListener('pointerdown', dismiss)
-    document.addEventListener('keydown', escape)
-    return () => { document.removeEventListener('pointerdown', dismiss); document.removeEventListener('keydown', escape) }
-  }, [modelMenuOpen, effortMenuOpen])
-  useEffect(() => {
-    if (!plusOpen && !permissionOpen) return
-    const dismiss = (event: PointerEvent) => {
-      const target = event.target as Node
-      if (!plusRef.current?.contains(target)) setPlusOpen(false)
-      if (!permissionRef.current?.contains(target)) setPermissionOpen(false)
-    }
-    const close = () => { setPlusOpen(false); setPermissionOpen(false) }
-    const escape = (event: globalThis.KeyboardEvent) => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); const trigger = plusOpen ? plusRef.current?.querySelector<HTMLButtonElement>('button') : permissionRef.current?.querySelector<HTMLButtonElement>('button'); close(); trigger?.focus() } }
-    document.addEventListener('pointerdown', dismiss); document.addEventListener('keydown', escape); window.addEventListener('resize', close)
-    return () => { document.removeEventListener('pointerdown', dismiss); document.removeEventListener('keydown', escape); window.removeEventListener('resize', close) }
-  }, [plusOpen, permissionOpen])
-  useLayoutEffect(() => {
-    if (plusOpen || permissionOpen) popupRef.current?.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus()
-  }, [plusOpen, permissionOpen])
-  useLayoutEffect(() => {
-    if (modelMenuOpen || effortMenuOpen) modelMenuRef.current?.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus()
-  }, [modelMenuOpen, effortMenuOpen])
-  // The composer scrolls, so its popups are fixed above their button; keep an open popup inside the window.
-  useLayoutEffect(() => {
-    const node = popupRef.current
-    if (!node) return
-    const left = Math.max(8, Math.min(popupPosition.left, window.innerWidth - node.offsetWidth - 8))
-    if (left !== popupPosition.left) setPopupPosition(value => ({ ...value, left }))
-  }, [plusOpen, permissionOpen, popupPosition.left])
-  const togglePopup = (kind: 'plus' | 'permission', anchor: HTMLElement) => {
+  const closePopup = () => {
+    setPopup(null)
+    popupAnchor.current?.focus()
+  }
+  const togglePopup = (kind: Popup, button: HTMLElement | null) => {
+    const anchor = panelControls && kind !== 'plus' && kind !== 'references' && kind !== 'sessions' ? configButton.current : button
+    if (!anchor || popup === kind) { setPopup(null); return }
+    if (kind === 'model') { setModelQuery(''); setFavoriteError('') }
+    popupAnchor.current = anchor
     const rect = anchor.getBoundingClientRect()
-    setPopupPosition({ left: rect.left, bottom: Math.max(8, window.innerHeight - rect.top + 6) })
-    setModelMenuOpen(false); setEffortMenuOpen(false)
-    setPlusOpen(value => kind === 'plus' && !value); setPermissionOpen(value => kind === 'permission' && !value)
-  }
-  const toggleModelMenu = () => {
-    setEffortMenuOpen(false)
-    setPlusOpen(false); setPermissionOpen(false)
-    if (!modelMenuOpen) {
-      setModelQuery('')
-      setFavoriteError('')
-      const rect = modelButtonRef.current?.getBoundingClientRect()
-      if (rect) {
-        const width = Math.min(340, window.innerWidth - 16)
-        setModelMenuPosition({ left: Math.max(8, Math.min(rect.right - width, window.innerWidth - width - 8)),
-          bottom: Math.max(8, window.innerHeight - rect.top + 6), width })
-      }
+    if (kind === 'sessions') {
+      const top = rect.bottom + 4, width = Math.min(320, window.innerWidth - 16)
+      setPickerSearch('')
+      setPopupPosition({ left: Math.max(8, Math.min(rect.left, window.innerWidth - width - 8)), top, width,
+        maxHeight: Math.min(340, window.innerHeight - top - 8) })
+      setPopup(kind)
+      return
     }
-    setModelMenuOpen(value => !value)
+    const width = Math.min(kind === 'references' ? 420 : kind === 'model' ? 340 : kind === 'config' ? 264 : kind === 'plus' ? 248 : 320, window.innerWidth - 16)
+    const left = kind === 'plus' ? rect.left : panelControls ? rect.left + (rect.width - width) / 2 : rect.right - width
+    const bottom = Math.max(8, window.innerHeight - rect.top + (panelControls ? 16 : 6))
+    setPopupPosition({ left: Math.max(8, Math.min(left, window.innerWidth - width - 8)), bottom, width,
+      maxHeight: Math.max(0, window.innerHeight - bottom - 8) })
+    setPopup(kind)
   }
-
-  const toggleEffortMenu = () => {
-    setPlusOpen(false); setPermissionOpen(false); setModelMenuOpen(false)
-    const rect = effortButtonRef.current?.getBoundingClientRect()
-    if (rect) {
-      const width = Math.min(320, window.innerWidth - 16)
-      setModelMenuPosition({ left: Math.max(8, Math.min(rect.right - width, window.innerWidth - width - 8)),
-        bottom: Math.max(8, window.innerHeight - rect.top + 6), width })
+  const toggleModelMenu = () => togglePopup('model', modelButtonRef.current)
+  const toggleEffortMenu = () => togglePopup('effort', effortButtonRef.current)
+  useEffect(() => {
+    if (!popup) return
+    const dismiss = (event: PointerEvent) => {
+      const target = event.target as HTMLElement
+      if (!popupAnchor.current?.contains(target) && !popupRef.current?.contains(target)
+        && !(target instanceof Element && target.closest('.acp-menu'))) setPopup(null)
     }
-    setEffortMenuOpen(value => !value)
-  }
+    const escape = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || document.querySelector('.acp-menu')) return
+      event.preventDefault(); event.stopPropagation(); closePopup()
+    }
+    const close = () => setPopup(null)
+    document.addEventListener('pointerdown', dismiss); document.addEventListener('keydown', escape); window.addEventListener('resize', close)
+    return () => {
+      document.removeEventListener('pointerdown', dismiss); document.removeEventListener('keydown', escape); window.removeEventListener('resize', close)
+    }
+  }, [popup])
+  useLayoutEffect(() => {
+    if (popup) popupRef.current?.querySelector<HTMLElement>('input:not(:disabled), button:not(:disabled)')?.focus({ preventScroll: true })
+  }, [popup])
 
   const applyConversation = (conversation: ConversationRecord) => {
     setLatestRequest(undefined)
     setHistorySearchOpen(false)
     setPendingRestore(null)
-    setModelMenuOpen(false)
+    setPopup(null)
     if (moreRef.current) moreRef.current.open = false
     setActive(conversation); activeRef.current = conversation
     updateFilePins(filePinsByConversation.current.get(conversation.conversationId) ?? [])
@@ -542,14 +525,14 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
     if (activeRef.current?.conversationId === current.conversationId) {
       setAcpState(result.snapshot); setConversations(value => updateConversation(value, result.conversation))
       if (activeRef.current.revision <= result.conversation.revision) { setActive(result.conversation); activeRef.current = result.conversation }
-      setModelMenuOpen(false)
+      setPopup(null)
     }
     return result
   }
-  const chooseNativeMode = async (value: string) => {
+  const chooseNativeMode = async (value: string | boolean) => {
     if (!nativeMode || nativeModeChange.current) return
     nativeModeChange.current = true; setBusy(true)
-    try { await operateAcp({ action: 'configure', values: { [nativeMode.id]: value } } as AcpDesktopRequest); setPermissionOpen(false) }
+    try { await operateAcp({ action: 'configure', values: { [nativeMode.id]: value } } as AcpDesktopRequest); closePopup() }
     catch (failure) { setError(failure instanceof Error ? failure.message : '原生设置未保存') }
     finally { nativeModeChange.current = false; setBusy(false) }
   }
@@ -929,8 +912,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
   useEffect(() => { elementCards.setWorkspace(workspaceId || null); return () => elementCards.setWorkspace(null) }, [workspaceId])
   useEffect(() => { elementCards.setPermission(permission) }, [permission])
   const choosePermission = (value: ExecutionPermissionMode) => {
-    setPermissionState(value); setPermissionOpen(false)
-    permissionRef.current?.querySelector<HTMLButtonElement>('button')?.focus()
+    setPermissionState(value); closePopup()
     try { if (workspaceId) window.localStorage.setItem(permissionKey(workspaceId), value) } catch { /* This session keeps the choice. */ }
   }
   const conversationSelection = settings?.profile.roles.conversation
@@ -1045,13 +1027,14 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
       || resolvedReasoning?.toolRequirement === 'responses-when-thinking' && selectedEffort !== 'none')
   useLayoutEffect(() => {
     const row = toolbarRef.current
-    if (!row) return
+    if (!row || panelControls) return
     let live = true
     const fit = () => {
       if (!live || row.clientWidth === 0) return
-      row.style.setProperty('--composer-option-font', '11px')
+      row.removeAttribute('data-clip')
+      row.style.setProperty('--composer-option-font', '13px')
       if (row.scrollWidth <= row.clientWidth) return
-      let low = 1, high = 11
+      let low = 10, high = 13
       for (let step = 0; step < 9; step++) {
         const size = (low + high) / 2
         row.style.setProperty('--composer-option-font', size + 'px')
@@ -1059,13 +1042,14 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
         else low = size
       }
       row.style.setProperty('--composer-option-font', low + 'px')
+      row.toggleAttribute('data-clip', low === 10)
     }
     fit()
     const resize = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(fit)
     resize?.observe(row)
     void document.fonts?.ready.then(fit)
     return () => { live = false; resize?.disconnect() }
-  }, [modelSummary, selectedEffort, nativeModeLabel, acpState?.configuration])
+  }, [panelControls, modelSummary, selectedEffort, nativeModeLabel, acpState?.configuration])
 
   const chooseEffort = (effort?: DiscoveredReasoningEffort) => {
     if (!conversationSelection || !resolvedReasoning) return
@@ -1085,7 +1069,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
       && selected.capabilityModel === choice.capabilityModel
       && selected.followOAuthDefault === choice.followOAuthDefault
       && JSON.stringify(selected.parameters ?? {}) === JSON.stringify(choice.parameters ?? {})) {
-      if (!keepMenuOpen) { setModelMenuOpen(false); setEffortMenuOpen(false); (effortMenuOpen ? effortButtonRef : modelButtonRef).current?.focus() }
+      if (!keepMenuOpen) { closePopup() }
       return
     }
     const entry = settings.connections.find(value => value.connection.id === choice.connectionId)
@@ -1104,7 +1088,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
         || actual.capabilityModel !== choice.capabilityModel
         || JSON.stringify(actual.parameters ?? {}) !== JSON.stringify(choice.parameters ?? {})) {
         setError('模型配置在切换时发生变化，请查看当前模型后重试。')
-      } else if (!keepMenuOpen) { setModelMenuOpen(false); setEffortMenuOpen(false); (effortMenuOpen ? effortButtonRef : modelButtonRef).current?.focus() }
+      } else if (!keepMenuOpen) { closePopup() }
     } catch {
       const refreshed = await settingsAPI.read().catch(() => null)
       if (refreshed) setSettings(refreshed)
@@ -1181,7 +1165,11 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
   }
 
   const select = async (conversation: ConversationRecord) => {
-    if (!active || conversation.workspaceId !== workspaceId || conversation.conversationId === active.conversationId || busy) return
+    if (!active || conversation.workspaceId !== workspaceId || busy) return
+    if (popup === 'sessions') closePopup()
+    setSessionMenuId(null)
+    if (panelControls) surface.expand()
+    if (conversation.conversationId === active.conversationId) return
     const ticket = generation.current
     setBusy(true); setError('')
     try {
@@ -1196,6 +1184,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
 
   const create = async () => {
     if (!api || !workspaceId || busy) return
+    if (panelControls) surface.expand()
     const ticket = generation.current
     setBusy(true); setError('')
     try {
@@ -1333,11 +1322,18 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
     const clicked = !retry ? captureRendererTiming() : undefined
     const selected = activeRef.current
     if (!api || !selected || submittingRef.current || attachmentBusy || !retry && !continueRun && !studioPlan && !draftRef.current.trim() && attachmentsRef.current.length === 0) return
+    if (surface?.mode !== 'home') surface?.expand()
     const beforeSend = draftRef.current
     const submittedText = studioPlan ? studioInstruction(studioPlan) : beforeSend
     if (!retry && !continueRun && isStudioInstruction(submittedText)) {
-      if (submissions.some(item => item.conversationId === selected.conversationId && item.text === submittedText
-        && (item.state === 'starting' || item.failure?.code === 'ack-unconfirmed'))) {
+      if (submissions.some(item => {
+        if (item.conversationId !== selected.conversationId || (item.state !== 'starting' && item.failure?.code !== 'ack-unconfirmed')) return false
+        if (item.text === submittedText) return true
+        if (!studioPlan?.delivery || !item.studioPlan?.delivery) return false
+        // A fresh review assigns new filenames. It cannot replace an unconfirmed send of the same work.
+        return item.text === beforeSend || item.text === studioInstruction({ ...studioPlan,
+          delivery: { ...studioPlan.delivery, key: item.studioPlan.delivery.key } })
+      })) {
         setError('此工作流还没有回执，请点击“用同一提交确认”，避免重复运行。')
         return
       }
@@ -1513,16 +1509,33 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
       } else setError(failure instanceof Error ? failure.message : '消息尚未发送；草稿已保留。')
     } finally { submittingRef.current = false; setBusy(false) }
   }
+  const pinDraftContext = (conversationId: string, refs: ExecutionDocumentReference[]) => {
+    documentsRef.current = refs; setDocuments(refs); workbenchSelection.setPinned(refs)
+    documentsByConversation.current.set(conversationId, refs)
+    frozenByConversation.current.set(conversationId, true)
+    contextFrozenRef.current = true; setContextFrozen(true)
+  }
   const contextualHandler = useRef<(request: ContextualEditRequest) => void>(() => {})
   contextualHandler.current = request => {
     if (!activeRef.current || busy || submittingRef.current) throw new Error('助手尚未就绪，请稍后再发送。')
+    if (request.draftOnly) {
+      const added = splitComposerReferences([selectionReference(request.selection, true)])
+        .filter(ref => ref.selection?.some(target => target.kind !== 'course-surface'))
+      const refs = pinReferences(documentsRef.current, added)
+      pinDraftContext(activeRef.current.conversationId, refs)
+      if (request.instruction) {
+        const next = [draftRef.current, request.instruction].filter(Boolean).join('\n\n')
+        draftRef.current = next; setDraft(next)
+      }
+      surface?.expand()
+      requestAnimationFrame(() => composerRef.current?.focus())
+      void persist(refs).catch(() => setError('引用草稿未保存，请重试。'))
+      return
+    }
     if (draftRef.current.trim() || attachmentsRef.current.length || contextFrozenRef.current) throw new Error('主输入框已有草稿或固定引用，请先发送或取消该草稿后再提交局部修改。')
     const refs = [selectionReference(request.selection, true)]
-    documentsRef.current = refs; setDocuments(refs); workbenchSelection.setPinned(refs)
+    pinDraftContext(activeRef.current.conversationId, refs)
     capturePromise.current = null
-    documentsByConversation.current.set(activeRef.current.conversationId, refs)
-    frozenByConversation.current.set(activeRef.current.conversationId, true)
-    contextFrozenRef.current = true; setContextFrozen(true)
     draftRef.current = request.instruction; setDraft(request.instruction)
     void submit('queue', undefined, undefined, undefined, request.contentOutput)
   }
@@ -1532,7 +1545,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
     const owner = activeRef.current, ticket = generation.current
     if (!owner) return
     const stillOwned = () => ticket === generation.current && activeRef.current?.workspaceId === owner.workspaceId && activeRef.current?.conversationId === owner.conversationId
-    setPlusOpen(false)
+    setPopup(null)
     try {
       const captured = await captureDocuments(true, false)
       if (!stillOwned()) return
@@ -1546,15 +1559,14 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
       const base = documentsRef.current.filter(reference => !captured.some(value => value.documentId === reference.documentId
         && (replaceStale && value.epoch !== reference.epoch || wholeDocument && !reference.pinned)))
       const refs = pinReferences(base, added)
-      setDocuments(refs); documentsRef.current = refs; contextFrozenRef.current = true; setContextFrozen(true)
-      documentsByConversation.current.set(owner.conversationId, refs); frozenByConversation.current.set(owner.conversationId, true)
+      pinDraftContext(owner.conversationId, refs)
       await persist(refs)
     } catch (failure) { if (stillOwned()) setError(failure instanceof Error ? failure.message : '选区未改变。') }
   }
   const changeFocusedReference = async (choice: FileReferenceChoice) => {
     const current = officeFocus.current()
     if (!current || current.documentId) { await changeSelection(choice === 'focus' || choice === 'object' || choice === 'range', false, choice === 'file'); return }
-    setPlusOpen(false)
+    setPopup(null)
     if (!activeRef.current) return
     try {
       // Pinning observes focus only. Sending prepares bytes and refreshes this same target's
@@ -1741,85 +1753,306 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
     setUserHistoryOffsets(value => ({ ...value, [active.conversationId]: offsetFromLatest }))
   }
 
-  const filteredConversations = conversations.filter(conversation => (conversation.title || '新会话').toLocaleLowerCase().includes(sessionSearch.trim().toLocaleLowerCase()))
-  const sessionList = <aside className="execution-assistant__sessions" aria-label="会话列表">
-    <header><strong>会话列表</strong><button type="button" aria-label="新建会话" title="新建会话" onClick={() => void create()} disabled={busy || !workspaceId}><Plus size={16} /></button></header>
-    <input aria-label="搜索会话" value={sessionSearch} onChange={event => { setSessionSearch(event.target.value); setSessionMenuId(null) }} placeholder="搜索会话" />
-    <nav aria-label="工作空间会话">
+  const renderSessions = (picker: boolean) => {
+    // Searching the temporary picker must not filter the sidebar when it reopens.
+    const search = picker ? pickerSearch : sessionSearch
+    const setSearch = picker ? setPickerSearch : setSessionSearch
+    const query = search.trim().toLocaleLowerCase()
+    const filteredConversations = conversations.filter(conversation => (conversation.title || '新会话').toLocaleLowerCase().includes(query))
+    return <>
+    <input aria-label={picker ? '筛选会话' : '搜索会话'} value={search} onChange={event => { setSearch(event.target.value); setSessionMenuId(null) }}
+      onKeyDown={event => {
+        if (event.key === 'Enter' && !event.nativeEvent.isComposing && filteredConversations.length === 1) {
+          event.preventDefault()
+          void select(filteredConversations[0])
+        }
+      }} placeholder="搜索会话" />
+    <nav aria-label={picker ? '可切换会话' : '工作空间会话'}>
       {filteredConversations.length === 0 && <div className="execution-assistant__session-empty">
-        <p>{sessionSearch.trim() ? '没有匹配的会话。' : '还没有会话，点击“新建会话”开始。'}</p>
-        {sessionSearch.trim() && <button type="button" onClick={() => setSessionSearch('')}>清除搜索</button>}
+        <p>{query ? '没有匹配的会话。' : '还没有会话，点击“新建会话”开始。'}</p>
+        {query && <button type="button" onClick={() => setSearch('')}>清除搜索</button>}
       </div>}
       {filteredConversations.map(conversation => <div className="execution-assistant__session-row" key={conversation.conversationId}>
-      {renamingId === conversation.conversationId ? <form onSubmit={event => { event.preventDefault(); void renameConversationItem(conversation, renameDraft) }}
+      {!picker && renamingId === conversation.conversationId ? <form onSubmit={event => { event.preventDefault(); void renameConversationItem(conversation, renameDraft) }}
         onKeyDown={event => { if (event.key === 'Escape') { event.preventDefault(); setRenamingId(null) } }}>
         <input aria-label={`重命名 ${conversation.title || '新会话'}`} autoFocus value={renameDraft} onChange={event => setRenameDraft(event.target.value)} />
         <button type="submit" disabled={busy || !renameDraft.trim()}>保存</button>
         <button type="button" onClick={() => setRenamingId(null)}>取消</button>
       </form> : <button type="button" className={conversation.conversationId === active?.conversationId ? 'is-active' : ''}
         aria-current={conversation.conversationId === active?.conversationId ? 'page' : undefined}
-        onClick={() => void select(conversation)} disabled={busy} aria-label={conversation.title || '新会话'} title={conversation.title || '新会话'}><span className="execution-assistant__session-title">{conversation.title || '新会话'}</span></button>}
-      <div className="execution-assistant__session-menu">
+        onClick={() => void select(conversation)} disabled={busy} aria-label={conversation.title || '新会话'} title={conversation.title || '新会话'}><MessageSquare size={14} aria-hidden="true"/><span className="execution-assistant__session-title">{conversation.title || '新会话'}</span></button>}
+      {!picker && <div className="execution-assistant__session-menu">
         <button type="button" aria-label={`管理会话 ${conversation.title || '新会话'}`} aria-expanded={sessionMenuId === conversation.conversationId}
           onClick={() => setSessionMenuId(value => value === conversation.conversationId ? null : conversation.conversationId)} disabled={busy}>⋯</button>
         {sessionMenuId === conversation.conversationId && <div role="menu" aria-label={`会话操作 ${conversation.title || '新会话'}`}>
           <button type="button" role="menuitem" onClick={() => { setRenameDraft(conversation.title || '新会话'); setRenamingId(conversation.conversationId); setSessionMenuId(null) }}>重命名</button>
           <button type="button" role="menuitem" onClick={() => void removeConversationItem(conversation)}>删除会话</button>
         </div>}
-      </div>
+      </div>}
     </div>)}</nav>
+    </>
+  }
+  const sessionList = <aside className="execution-assistant__sessions" aria-label="会话列表">
+    <header><strong>会话列表</strong><button type="button" aria-label="新建会话" title="新建会话" onClick={() => void create()} disabled={busy || !workspaceId}><Plus size={16} /></button></header>
+    {renderSessions(false)}
   </aside>
 
   const insertStudioDraft = (text: string) => {
     if (!active || activeRef.current?.conversationId !== active.conversationId || submittingRef.current)
       throw new Error('当前会话暂时无法插入，请等待会话就绪。')
     const next = [draftRef.current, text].filter(Boolean).join('\n\n')
-    setDraft(next); draftRef.current = next; setStudioOpen(false)
+    setDraft(next); draftRef.current = next
+    if (!surface) closeStudio()
+    else if (!studioDraftReferences(text).snapshots.length) surface.expand()
     requestAnimationFrame(() => composerRef.current?.focus())
   }
   const isEmptySession = Boolean(
     active &&
     active.messages.length === 0 &&
-    !draft &&
-    !active.inputDraft &&
-    attachments.length === 0 &&
-    active.inputAttachments.length === 0 &&
-    (active.attachmentIds?.length ?? 0) === 0 &&
-    active.frozenContextRefs.length === 0 &&
     active.runIndex.builtinRunIds.length === 0 &&
     active.runIndex.externalRunIds.length === 0
   )
-  return <section className={`execution-assistant${sessionDock.inWorkspace ? ' execution-assistant--docked' : ''}`} aria-label="创作助手">
-    {workspaceId && api && <StudioClock workspaceId={workspaceId} api={api} settingsAPI={settingsAPI} onCreated={refreshScheduledConversations} />}
-    {studioOpen && workspaceId && api && <Suspense fallback={<span role="status">正在打开工作流…</span>}>
-      <WorkflowStudio initialSection={studioOpen} key={workspaceId} workspaceId={workspaceId} route={[(conversationSelection?.model ?? '尚未连接模型'), permissionLabels[permission]].join(' · ')}
+  const showWelcome = !panelControls && (isEmptySession || !active && surface?.mode === 'home')
+    && (selectedTimelinePage?.total ?? projection.items.length) === 0 && submissions.length === 0 && !historySearchOpen
+  const studio = studioOpen && workspaceId && api && <Suspense fallback={<span role="status">正在打开工作流…</span>}>
+      <WorkflowStudio openSections={surface?.studioTabs} initialSection={studioOpen} key={workspaceId} workspaceId={workspaceId} route={[(conversationSelection?.model ?? '尚未连接模型'), permissionLabels[permission]].join(' · ')}
         disabledReason={!active ? '请先新建会话。' : acpExternal ? '请切回果铃内置助手后运行。' : !configured ? '请先连接对话模型。'
           : busy || pendingAcp || attachmentBusy || api.acp && !acpState ? '正在同步会话，请稍后再运行。' : undefined}
         readOnly={permission === 'read-only'} runningPlan={run ? submissions.find(item => item.runId === run.runId)?.studioPlan : undefined}
-        draft={draft} workflow={run?.workflow} onClose={() => setStudioOpen(false)}
+        draft={draft} workflow={run?.workflow} onClose={closeStudio} onSectionChange={openStudio} conversationId={active?.conversationId}
         onRun={plan => {
           if (!active || activeRef.current?.conversationId !== active.conversationId || draft !== draftRef.current || submittingRef.current) return
-          setStudioOpen(false)
+          if (surface) surface.expand(); else closeStudio()
           void submit('queue', undefined, undefined, undefined, undefined, plan)
         }}
         library={<StudioLibrary workspaceId={workspaceId} onInsert={insertStudioDraft}/>}
         design={<StudioDesign workspaceId={workspaceId} onInsert={insertStudioDraft}/>}
         storyboard={<StudioStoryboard workspaceId={workspaceId} onInsert={insertStudioDraft}/>}
         schedule={<StudioSchedule workspaceId={workspaceId} api={api} settingsAPI={settingsAPI} onCreated={refreshScheduledConversations}/>} />
-    </Suspense>}
+    </Suspense>
+  const displayDraft = useMemo(() => studioDraftReferences(draft), [draft])
+  const updateText = (value: string) => { setDraft(value); draftRef.current = value }
+  const firstDocument = documents[0]
+  const firstFile = fileReferences[0]
+  const firstReference = displayDraft.snapshots[0]?.name
+    ?? (firstFile ? fileReferenceLabel(firstFile) + ' · ' + firstFile.path.split(/[\\/]/).at(-1)
+      : firstDocument && (documentReferenceDetails[referenceIdentity(firstDocument)]?.location || firstDocument.displayLabel || documentNames[firstDocument.documentId]))
+  const referenceDetails = <>
+    {panelControls && displayDraft.snapshots.map((snapshot, index) => <details className="attachment-composer__reference" key={index}>
+      <summary><strong>{snapshot.name}</strong><span className="attachment-composer__source">{snapshot.kind}</span>
+        <button type="button" disabled={busy} aria-label={'移除' + snapshot.kind + ' ' + snapshot.name} onClick={event => {
+          event.preventDefault()
+          updateText(displayDraft.compose(displayDraft.body, index))
+          void persist().catch(() => setError('引用草稿未保存，请重试。'))
+        }}>×</button>
+      </summary>
+      <pre>{snapshot.text}</pre>
+    </details>)}
+    {fileReferences.length > 0 && <div className="execution-assistant__references" aria-label="本条消息的文件引用">
+      {fileReferences.map(value => {
+        const identity = fileReferenceIdentity(value), name = value.path.split(/[\\/]/).at(-1) ?? value.path
+        const focused = currentFile && focusPathKey(currentFile.path) === focusPathKey(value.path) ? currentFile : undefined
+        return <div className="execution-assistant__chip" key={identity}>
+          {panelControls && <small>{value.pinned ? '已固定' : '跟随当前选区'}</small>}
+          <ReferenceFilename name={name} path={value.path} />
+          <ReferenceScopePicker name={name} path={value.path} label={fileReferenceLabel(value)} location={fileReferenceLocation(value)}
+            options={fileScopeOptions(value.path, focused)} disabled={busy} onSelect={choice => switchFileScope(value, choice)} />
+          <button type="button" aria-label={`${value.pinned ? '取消固定' : '固定'} ${name}`} disabled={busy} title={value.pinned ? '取消固定' : '固定引用'}
+            onClick={() => updateFilePins(value.pinned ? filePinsRef.current.filter(item => fileReferenceIdentity(item) !== identity)
+              : [...filePinsRef.current, { ...value, pinned: true }])}>{value.pinned ? <Pin size={13} /> : <PinOff size={13} />}</button>
+          <button type="button" aria-label={`移除文件引用 ${name}`} title="仅移除本次输入的引用" disabled={busy} onClick={() => {
+            removedFileAutomatic.current.add(identity)
+            updateFilePins(filePinsRef.current.filter(item => fileReferenceIdentity(item) !== identity))
+            setReferenceTurn(turn => turn + 1)
+          }}><X size={13} /></button>
+        </div>
+      })}
+    </div>}
+    {(documents.length > 0 || contextFrozen) && <div className="execution-assistant__references" aria-label="本条消息的引用">
+      {documents.map(value => {
+        const identity = referenceIdentity(value), name = documentNames[value.documentId] ?? '已绑定文档'
+        const file = openFiles.find(file => file.documentId === value.documentId)
+        const details = documentReferenceDetails[identity]
+        const path = file?.path ?? details?.path
+        const choices = documentScopeOptions(value, currentDocuments.find(current => current.documentId === value.documentId),
+          file?.format === 'glx' || file?.format === 'flow' || Boolean(value.selection?.some(target => 'surfaceId' in target || target.kind === 'course-object')))
+        return <div className="execution-assistant__chip" key={identity}>
+          {panelControls && <small>{value.pinned ? '已固定' : '跟随当前选区'}</small>}
+          <ReferenceFilename name={name} path={path} />
+          <ReferenceScopePicker name={name} path={path} label={value.selection?.length ? value.displayLabel ?? '所选内容' : '整个文档'}
+            location={details?.location ?? documentReferenceLocation(value)}
+            options={choices.map(option => ({ ...option, available: Boolean(option.target) }))} disabled={busy}
+            onSelect={choice => { const target = choices.find(option => option.id === choice)?.target; if (target) switchDocumentScope(value, target) }} />
+          <button type="button" aria-label={`${value.pinned ? '取消固定' : '固定'} ${name} ${value.displayLabel ?? ''}`} disabled={busy} onClick={() => {
+            const toggled = documentsRef.current.map(reference => referenceIdentity(reference) === referenceIdentity(value) ? { ...reference, pinned: !reference.pinned } : reference)
+            const refs = mergeAutomaticReferences(toggled, splitComposerReferences(currentDocuments), removedAutomatic.current)
+            documentsRef.current = refs; setDocuments(refs); const frozen = refs.some(reference => reference.pinned); contextFrozenRef.current = frozen; setContextFrozen(frozen)
+            void persist(refs).catch(() => setError('引用草稿未保存，请重试。'))
+          }} title={value.pinned ? '取消固定' : '固定引用'}>{value.pinned ? <Pin size={13} /> : <PinOff size={13} />}</button>
+          <button type="button" aria-label={`移除引用 ${name}${value.displayLabel ? ` ${value.displayLabel}` : ''}`} title="移除引用" disabled={busy} onClick={() => void removeDocumentReferences(referenceIdentity(value))}><X size={13} /></button>
+        </div>
+      })}
+      {contextFrozen && documents.length === 0 && <span className="execution-assistant__chip is-muted">本条消息不引用文档</span>}
+    </div>}
+  </>
+  const agentSwitch = api?.acp && acpState && <div className="execution-assistant__agent-switch">{panelControls && <><Bot size={16}/>助手</>}<AcpAgentSelector snapshot={acpState}
+            onSelect={agentId => operateAcp({ action: 'select', agentId } as AcpDesktopRequest)}
+            onInstall={agentId => operateAcp({ action: 'install', agentId } as AcpDesktopRequest)}
+            onAuthenticate={methodId => operateAcp({ action: 'authenticate', methodId } as AcpDesktopRequest)} /></div>
+  const thinkingBudget = resolvedReasoning && readModelThinkingBudget(conversationSelection?.parameters, resolvedReasoning)
+  const effortSummary = thinkingBudget?.type === 'enabled' ? thinkingBudget.budgetTokens + ' tokens'
+    : thinkingBudget?.type === 'disabled' ? '关闭' : resolvedReasoning?.kind === 'fixed' ? '固定开启'
+    : effortOptions.find(choice => choice.effort === selectedEffort)?.label ?? (selectedEffort ? effortLabels[selectedEffort] : '默认')
+  const nativeLabel = nativePermissionMode ? '原生权限' : 'Agent 工作模式'
+  const showNativeSummary = !panelControls && nativeModeLabel
+  const controls = <>
+    {panelControls && (agentSwitch || <div className="execution-assistant__agent-switch"><Bot size={16}/>助手<span>果铃 AI</span></div>)}
+    {acpExternal && acpState && <div className="execution-assistant__native-controls" ref={nativeModelRef}>
+      {(['model', 'effort'] as const).map(kind => findAcpConfigurationControl(acpState, kind) && <div key={kind}>
+        {panelControls && (kind === 'model' ? <><Box size={16}/>模型</> : <><Zap size={16}/>思考强度</>)}
+        <AcpConfigurationPicker snapshot={acpState} kind={kind} onConfigure={values => operateAcp({ action: 'configure', values } as AcpDesktopRequest)} />
+      </div>)}
+    </div>}
+      {!acpExternal && <div className="execution-assistant__composer-model" aria-label="当前模型" title={modelDescription}>
+        <span className={configured ? 'is-ready' : 'is-unavailable'} aria-hidden="true" />
+
+        <button ref={modelButtonRef} type="button" aria-label="切换模型" aria-describedby={modelSummaryId} aria-expanded={modelMenuOpen} aria-controls="assistant-model-choices" onClick={toggleModelMenu}>
+          {panelControls && <><Box size={16}/>模型</>}<span id={modelSummaryId}>{modelSummary}{!configured && conversationSelection ? ' · 不可用' : ''}</span>
+          {panelControls ? <ChevronRight size={14}/> : <span aria-hidden="true">▾</span>}
+        </button>
+        {modelMenuOpen && createPortal(<div ref={popupRef} id="assistant-model-choices" className="execution-assistant__model-menu" role="group" aria-label="对话模型选择"
+          data-unconfigured={modelGroups.length === 0} style={popupPosition}>
+          <strong>下次任务使用</strong>
+          <div className="execution-assistant__model-list" role="group" aria-label="全部连接与模型">
+              <input aria-label="搜索模型" value={modelQuery} onChange={event => setModelQuery(event.target.value)} placeholder="搜索模型或连接" />
+              {matchingModelGroups.map(group => {
+                const key = group.entry ? `${group.id}:${group.entry.connection.revision}` : undefined
+                const available = group.entry?.hasCredential && !group.entry.revoked
+                return <div className="execution-assistant__model-group" key={group.id} role="group" aria-label={`连接 ${group.label}`}>
+                  <strong>{group.label}</strong>
+                  {!available && <small>连接不可用</small>}
+                  {group.options.map(modelChoice)}
+                  {group.options.length === 0 && <p>{!available ? '该连接当前不可用。'
+                    : key && !modelCatalogs[key] && !modelCatalogErrors[key] ? '正在读取模型目录…' : '暂无匹配的模型。'}</p>}
+                  {key && modelCatalogErrors[key] && <div className="execution-assistant__catalog-error"><p>{modelCatalogErrors[key]}</p>
+                    <button type="button" onClick={() => { if (group.entry) refreshModelCatalog(group.entry) }}>重试目录</button></div>}
+                </div>
+              })}
+              {matchingModelGroups.length === 0 && <p>{query ? '没有匹配的模型或连接。' : '还没有连接。可以接入 API 或登录 ChatGPT。'}</p>}
+          </div>
+          {favoriteError && <p role="alert">{favoriteError}</p>}
+          <p>{bodyStreamingLabel(bodyStreaming)}</p>
+          <button type="button" className="execution-assistant__manage-models" onClick={() => { setPopup(null); setSettingsEntry('chatgpt-oauth'); setSettingsOpen(true) }}>登录 ChatGPT（OAuth）…</button>
+          <button type="button" className="execution-assistant__manage-models" onClick={() => { setPopup(null); setSettingsEntry('default'); setSettingsOpen(true) }}>管理模型与连接…</button>
+        </div>, document.body)}
+      </div>}
+      {!acpExternal && (!panelControls || conversationSelection) && <div className="execution-assistant__composer-effort">
+        <button ref={effortButtonRef} type="button" aria-label="切换思考强度" aria-expanded={effortMenuOpen}
+          aria-controls="assistant-effort-choices" title="思考强度" onClick={toggleEffortMenu}>
+          {panelControls && <><Zap size={16}/>思考强度</>}<span>{effortSummary}</span>{panelControls ? <ChevronRight size={14}/> : <ChevronDown size={11} />}
+        </button>
+        {effortMenuOpen && createPortal(<div ref={popupRef} id="assistant-effort-choices"
+          className="execution-assistant__model-menu execution-assistant__effort-menu" role="group" aria-label="思考强度选择"
+          style={popupPosition}>
+          {conversationSelection && <div className="execution-assistant__model-effort" role="group" aria-label="推理强度">
+            <strong>{resolvedReasoning?.kind === 'toggle' ? '思考模式' : '推理强度'}</strong>
+            {resolvedReasoning?.kind !== 'budget' && resolvedReasoning?.kind !== 'fixed' && <div>
+              <button type="button" aria-pressed={selectedEffort === undefined} disabled={busy} onClick={() => chooseEffort()}>默认</button>
+              {effortOptions.map(choice => <button type="button" key={choice.effort}
+                aria-pressed={selectedEffort === choice.effort} disabled={busy} title={'description' in choice && typeof choice.description === 'string' ? choice.description : undefined}
+                onClick={() => chooseEffort(choice.effort)}>{choice.label ?? effortLabels[choice.effort]}</button>)}
+            </div>}
+            {resolvedReasoning?.kind === 'fixed' && <small>该模型固定启用思考，没有可调档位。</small>}
+            {resolvedReasoning?.format === 'anthropic-budget' && <ModelThinkingBudgetControl
+              key={`${conversationSelection.model}:${conversationSelection.capabilityModel ?? ''}`}
+              parameters={conversationSelection.parameters ?? {}} resolved={resolvedReasoning} disabled={busy}
+              onChange={parameters => void switchConversationModel({ ...conversationSelection, parameters }, true)} />}
+            {resolvedReasoning?.kind === 'budget' && resolvedReasoning.format !== 'anthropic-budget'
+              && <small>该型号使用数值控制思考；当前连接的参数格式尚未识别。</small>}
+            {effortSource === 'documented' && <small>模型文档补充；当前连接目录未声明，实际支持尚未验证。</small>}
+            {effortSource === 'models.dev' && <small>根据型号资料提供选项；当前连接的实际执行以服务商为准。</small>}
+            {effortSource === 'directory' && effortOptions.length === 0 && <small>此连接目录未提供可选强度，使用模型默认值。</small>}
+            {reasoningToolsNeedResponses && <small>该模型上游的工具调用在此模式下要求 Responses；当前使用 Chat 兼容连接，中转兼容性需以实际服务为准。</small>}
+            {effortSource === 'unknown' && <small>尚未识别这个型号。若供应商使用别名，可选择对应参考型号后直接设置思考。</small>}
+            {(effortSource === 'unknown' || conversationSelection.capabilityModel) && <div className="execution-assistant__model-reference">
+              <ModelReferencePicker models={modelKnowledge} value={referenceModel ? knowledgeKey(referenceModel) : conversationSelection.capabilityModel ?? ''}
+                disabled={busy} onChange={chooseReferenceModel} />
+              <small>只用于识别能力；仍请求 {conversationSelection.model}，使用当前连接。</small>
+            </div>}
+            {knowledgeError && <small>{knowledgeError}</small>}
+          </div>}
+        </div>, document.body)}
+      </div>}
+    {panelControls && nativeModeLabel && <button type="button" aria-label={nativeLabel + '：' + nativeModeLabel} aria-haspopup="menu"
+      onClick={event => togglePopup('native', event.currentTarget)}><Bot size={16}/>{nativeLabel}<span>{nativeModeLabel}</span><ChevronRight size={14}/></button>}
+    <div className="execution-assistant__permission">
+      <button type="button" ref={permissionButton} className="execution-assistant__permission-button"
+        aria-label={showNativeSummary ? nativeLabel + '：' + nativeModeLabel : (acpExternal ? '果铃工具' : '') + '权限：' + permissionLabels[permission]}
+        aria-haspopup="menu" aria-expanded={permissionOpen}
+        title={showNativeSummary ? nativeMode!.name + '：' + nativeModeLabel : permissionLabels[permission] + '：' + permissionDescriptions[permission]}
+        onClick={event => togglePopup('permission', event.currentTarget)}>
+        {panelControls ? <><Shield size={16}/>{acpExternal ? '果铃工具权限' : '工具权限'}<span>{permissionShortLabels[permission]}</span><ChevronRight size={14}/></>
+          : nativeModeLabel ? <><span>{nativeModeLabel}</span><ChevronDown size={11} /></> : <><span aria-hidden="true">{permission === 'read-only' ? '👁' : permission === 'ask' ? '✋' : '✓'}</span>{permissionShortLabels[permission]}</>}
+      </button>
+      {(permissionOpen || popup === 'native') && createPortal(<div ref={popupRef} className="execution-assistant__popup execution-assistant__popup--permission"
+        role="menu" aria-label={permissionOpen ? '权限模式' : nativeLabel} style={popupPosition}>
+        {nativeMode && (!panelControls || popup === 'native') && <div className="execution-assistant__native-mode" role="group" aria-label={nativePermissionMode ? '原生权限模式' : 'Agent 工作模式'}>
+          <strong>{nativePermissionMode ? '原生权限' : '工作模式'}</strong>
+          {(nativeMode.type === 'select' ? nativeMode.options : [{ value: true, name: '开启', description: '' }, { value: false, name: '关闭', description: '' }]).map(option =>
+            <button type="button" key={String(option.value)} role="menuitemradio" aria-checked={nativeMode.currentValue === option.value}
+              disabled={busy || acpState?.phase !== 'ready'} title={option.description} onClick={() => { void chooseNativeMode(option.value) }}>
+              <span>{option.name}</span>{option.description && <small>{option.description}</small>}
+            </button>)}
+        </div>}
+        {permissionOpen && <>
+          {acpExternal && <strong className="execution-assistant__tool-permission-label">果铃工具访问</strong>}
+          {executionPermissionModes.map(mode => <button type="button" role="menuitemradio" aria-checked={mode === permission} key={mode} onClick={() => choosePermission(mode)}>
+            <span>{permissionLabels[mode]}</span><small>{permissionDescriptions[mode]}</small></button>)}
+          <p>{acpExternal ? '工具访问仅控制果铃工具，原生 Agent 按自己的权限运行。' : '只影响之后发送的任务；正在运行的任务保持发送时的权限。'}</p>
+        </>}
+      </div>, document.body)}
+    </div>
+    {panelControls && <>
+      {surface.setAssistantDock && <button type="button" className="execution-assistant__dock-choice" aria-haspopup="menu"
+        onClick={event => togglePopup('dock', event.currentTarget)}><MessageSquare size={16}/>对话位置<span>{rightDock ? '右侧固定' : '底部悬浮'}</span><ChevronRight size={14}/></button>}
+      {popup === 'dock' && createPortal(<div ref={popupRef} className="execution-assistant__popup" role="menu" aria-label="对话位置" style={popupPosition}>
+        {(['bottom', 'right'] as const).map(dock => <button key={dock} type="button" role="menuitemradio" aria-checked={dock === surface.assistantDock}
+          onClick={() => { closePopup(); surface.setAssistantDock?.(dock) }}><span>{dock === 'bottom' ? '底部悬浮' : '右侧固定'}</span></button>)}
+      </div>, document.body)}
+      {externalAPI && <button type="button" onClick={() => { closePopup(); setExternalOpen(true) }}><Plug size={16}/>外部工具（MCP）<ChevronRight size={14}/></button>}
+      <button type="button" onClick={() => { closePopup(); setSettingsEntry('default'); setSettingsOpen(true) }}><Settings size={16}/>全部设置<ChevronRight size={14}/></button>
+    </>}
+  </>
+  return <section className={`execution-assistant${sessionDock.inWorkspace ? ' execution-assistant--docked' : ''}`} aria-label="创作助手">
+    {workspaceId && api && <StudioClock workspaceId={workspaceId} api={api} settingsAPI={settingsAPI} onCreated={refreshScheduledConversations} />}
+    {studio && (surface ? surface.studioHost && createPortal(studio, surface.studioHost) : <div className="workspace-studio-standalone">{studio}</div>)}
     {recoveryIssues.length > 0 && <details className="execution-assistant__notice"><summary>{recoveryIssues.length} 项历史恢复需处理；其他会话可继续使用</summary>{recoveryIssues.map((message, index) => <p key={index}>{message}</p>)}</details>}
     {sessionDock.inWorkspace ? sessionDock.target && createPortal(sessionList, sessionDock.target) : sessionList}
     <div className="execution-assistant__main">
       <header className="execution-assistant__header">
         <div className="execution-assistant__heading">
-          <div className="execution-assistant__title"><strong title={active?.title || '新会话'}>{active?.title || '新会话'}</strong></div>
-          <button type="button" className="execution-assistant__header-action" aria-label="打开工作流画布" title="工作流、设计画布、分镜剪辑、定时任务与项目资料" disabled={!workspaceId} onClick={() => setStudioOpen('board')}><Workflow size={16}/></button>
+          <div className="execution-assistant__title">
+            {panelControls ? <button type="button" className="execution-assistant__session-switch" disabled={!workspaceId || busy}
+              aria-label={'切换会话 · ' + (active?.title || '新会话')} title={'切换会话 · ' + (active?.title || '新会话')}
+              aria-haspopup="dialog" aria-expanded={popup === 'sessions'} onClick={event => togglePopup('sessions', event.currentTarget)}>
+              <strong>{active?.title || '新会话'}</strong><ChevronDown size={15}/>
+            </button> : <strong title={active?.title || '新会话'}>{active?.title || '新会话'}</strong>}
+            {panelControls && popup === 'sessions' && createPortal(<div ref={popupRef} role="dialog" aria-label="切换会话"
+              className="execution-assistant__popup execution-assistant__sessions" style={popupPosition}>{renderSessions(true)}</div>, document.body)}
+          </div>
+          {!panelControls && <button type="button" className="execution-assistant__header-action" aria-label="打开工作流画布" title="工作流、设计画布、分镜剪辑、定时任务与项目资料" disabled={!workspaceId} onClick={() => openStudio('board')}><Workflow size={16}/></button>}
           <button type="button" className="execution-assistant__header-action" aria-label="新建果铃AI会话" title="新建会话" disabled={busy || !workspaceId} onClick={() => void create()}><Plus size={16} /></button>
-          {!api?.acp && <button type="button" className="execution-assistant__header-action" aria-label="模型与连接设置" title="模型与连接设置" onClick={() => { setSettingsEntry('default'); setSettingsOpen(true) }}><Settings size={16} /></button>}
+          {panelControls && <button type="button" className="execution-assistant__header-action" aria-label="搜索历史" title="搜索历史" aria-pressed={historySearchOpen}
+            onClick={() => setHistorySearchOpen(value => !value)} disabled={!active || !api}><History size={16}/></button>}
+          {panelControls && surface.setAssistantDock && <button type="button" className="execution-assistant__header-action" aria-label={dockLabel} title={dockLabel}
+            onClick={() => surface.setAssistantDock?.(rightDock ? 'bottom' : 'right')}>{rightDock ? <PanelBottom size={16}/> : <PanelRight size={16}/>}</button>}
+          {!panelControls && !api?.acp && <button type="button" className="execution-assistant__header-action" aria-label="模型与连接设置" title="模型与连接设置" onClick={() => { setSettingsEntry('default'); setSettingsOpen(true) }}><Settings size={16} /></button>}
           <details className="execution-assistant__more" ref={moreRef}>
             <summary aria-label="会话更多操作" title="会话更多操作"><MoreHorizontal size={18} /></summary>
             <div className="execution-assistant__more-menu" aria-label="会话次级操作">
-              <button type="button" onClick={() => { moreRef.current!.open = false; setHistorySearchOpen(value => !value) }} disabled={!active || !api}>搜索历史</button>
+              {panelControls
+                ? <button type="button" disabled={!workspaceId} onClick={() => { moreRef.current!.open = false; openStudio('board') }}>打开工作流画布</button>
+                : <button type="button" onClick={() => { moreRef.current!.open = false; setHistorySearchOpen(value => !value) }} disabled={!active || !api}>搜索历史</button>}
               <button type="button" onClick={() => { moreRef.current!.open = false; setReviewRunId(value => value ? null : active?.runIndex.builtinRunIds.at(-1) ?? null) }}
                 disabled={!active?.runIndex.builtinRunIds.length || !reviewLoader || !reviewRollback}>审阅本次变更</button>
               <button type="button" onClick={() => { moreRef.current!.open = false; setExternalOpen(true) }} disabled={!externalAPI}>外部AI客户端接入（MCP）</button>
@@ -1834,16 +2067,17 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
       </section>}
       {error && <p className="execution-assistant__error" role="alert">{error}</p>}
       <div className="execution-assistant__history">
-        {isEmptySession && (selectedTimelinePage?.total ?? projection.items.length) === 0 && submissions.length === 0 && !historySearchOpen ? <section className="execution-assistant__welcome" aria-label="开始创作">
-          <span className="execution-assistant__welcome-mark" aria-hidden="true">✦</span>
-          <h2>告诉我想做什么</h2>
-          <p>描述目标，或拖入材料，我们一起完善内容。</p>
+        {showWelcome ? <section className="execution-assistant__welcome" aria-label="开始创作">
+          <span className="execution-assistant__welcome-mark" aria-hidden="true"><Sparkles size={32} /></span>
+          <h2>今天想做点什么？</h2>
+          <p>说说你的想法，或打开文件继续创作。</p>
+          {surface?.mode === 'home' && surface.welcomeActions}
           {!configured && !acpExternal && <div className="execution-assistant__welcome-connect"><p>连接模型后即可开始对话。</p>
             <button type="button" className="primary-button" onClick={() => { setSettingsEntry('default'); setSettingsOpen(true) }}>连接模型</button></div>}
-          <div className="execution-assistant__welcome-examples" aria-label="试试这些任务">
+          {surface?.mode !== 'home' && <div className="execution-assistant__welcome-examples" aria-label="试试这些任务">
             {['帮我整理材料，提炼重点并给出清晰的结构。', '帮我制作一份演示，先和我确认主题与内容。'].map((text, index) => <button type="button" key={text} disabled={!active || busy}
               onClick={() => { setDraft(text); draftRef.current = text; composerRef.current?.focus() }}>{index === 0 ? '整理材料' : '制作演示'}<span aria-hidden="true">↗</span></button>)}
-          </div>
+          </div>}
         </section> : <>
         {userHistory.windowCount > 1 && <section aria-label="用户消息历史">
           <header>
@@ -1917,11 +2151,8 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
         </div>}
         {acpExternal && acpState && <AcpPermissionRequests snapshot={acpState}
           onPermission={(id, optionId) => operateAcp({ action: 'permission', id, optionId } as AcpDesktopRequest)} />}
-      {api?.acp && acpState && <div className="execution-assistant__agent-switch"><AcpAgentSelector snapshot={acpState}
-            onSelect={agentId => operateAcp({ action: 'select', agentId } as AcpDesktopRequest)}
-            onInstall={agentId => operateAcp({ action: 'install', agentId } as AcpDesktopRequest)}
-            onAuthenticate={methodId => operateAcp({ action: 'authenticate', methodId } as AcpDesktopRequest)} /></div>}
       <footer className="execution-assistant__composer">
+        {!panelControls && agentSwitch}
 
         {pendingAcp && <div className="execution-assistant__reference-notice" role="status">
           <p>上一条原生消息的接收结果尚未确认。核对原提交只读取结果；当前新输入会保留。</p>
@@ -1932,83 +2163,89 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
           <div><button type="button" disabled={busy} onClick={() => void changeSelection(false, true)}>重新引用当前文档</button>
             <button type="button" disabled={busy} onClick={() => void changeSelection(true, true)}>重新引用当前选区</button></div>
         </div>}
-        {fileReferences.length > 0 && <div className="execution-assistant__references" aria-label="本条消息的文件引用">
-          {fileReferences.map(value => {
-            const identity = fileReferenceIdentity(value), name = value.path.split(/[\\/]/).at(-1) ?? value.path
-            const focused = currentFile && focusPathKey(currentFile.path) === focusPathKey(value.path) ? currentFile : undefined
-            return <div className="execution-assistant__chip" key={identity}>
-              <ReferenceFilename name={name} path={value.path} />
-              <ReferenceScopePicker name={name} path={value.path} label={fileReferenceLabel(value)} location={fileReferenceLocation(value)}
-                options={fileScopeOptions(value.path, focused)} disabled={busy} onSelect={choice => switchFileScope(value, choice)} />
-              <button type="button" aria-label={`${value.pinned ? '取消固定' : '固定'} ${name}`} disabled={busy} title={value.pinned ? '取消固定' : '固定引用'}
-                onClick={() => updateFilePins(value.pinned ? filePinsRef.current.filter(item => fileReferenceIdentity(item) !== identity)
-                  : [...filePinsRef.current, { ...value, pinned: true }])}>{value.pinned ? <Pin size={13} /> : <PinOff size={13} />}</button>
-              <button type="button" aria-label={`移除文件引用 ${name}`} title="仅移除本次输入的引用" disabled={busy} onClick={() => {
-                removedFileAutomatic.current.add(identity)
-                updateFilePins(filePinsRef.current.filter(item => fileReferenceIdentity(item) !== identity))
-                setReferenceTurn(turn => turn + 1)
-              }}><X size={13} /></button>
-            </div>
-          })}
-        </div>}
-        {(documents.length > 0 || contextFrozen) && <div className="execution-assistant__references" aria-label="本条消息的引用">
-          {documents.map(value => {
-            const identity = referenceIdentity(value), name = documentNames[value.documentId] ?? '已绑定文档'
-            const file = openFiles.find(file => file.documentId === value.documentId)
-            const details = documentReferenceDetails[identity]
-            const path = file?.path ?? details?.path
-            const choices = documentScopeOptions(value, currentDocuments.find(current => current.documentId === value.documentId),
-              file?.format === 'glx' || file?.format === 'flow' || Boolean(value.selection?.some(target => 'surfaceId' in target || target.kind === 'course-object')))
-            return <div className="execution-assistant__chip" key={identity}>
-              <ReferenceFilename name={name} path={path} />
-              <ReferenceScopePicker name={name} path={path} label={value.selection?.length ? value.displayLabel ?? '所选内容' : '整个文档'}
-                location={details?.location ?? documentReferenceLocation(value)}
-                options={choices.map(option => ({ ...option, available: Boolean(option.target) }))} disabled={busy}
-                onSelect={choice => { const target = choices.find(option => option.id === choice)?.target; if (target) switchDocumentScope(value, target) }} />
-              <button type="button" aria-label={`${value.pinned ? '取消固定' : '固定'} ${name} ${value.displayLabel ?? ''}`} disabled={busy} onClick={() => {
-                const toggled = documentsRef.current.map(reference => referenceIdentity(reference) === referenceIdentity(value) ? { ...reference, pinned: !reference.pinned } : reference)
-                const refs = mergeAutomaticReferences(toggled, splitComposerReferences(currentDocuments), removedAutomatic.current)
-                documentsRef.current = refs; setDocuments(refs); const frozen = refs.some(reference => reference.pinned); contextFrozenRef.current = frozen; setContextFrozen(frozen)
-                void persist(refs).catch(() => setError('引用草稿未保存，请重试。'))
-              }} title={value.pinned ? '取消固定' : '固定引用'}>{value.pinned ? <Pin size={13} /> : <PinOff size={13} />}</button>
-              <button type="button" aria-label={`移除引用 ${name}${value.displayLabel ? ` ${value.displayLabel}` : ''}`} title="移除引用" disabled={busy} onClick={() => void removeDocumentReferences(referenceIdentity(value))}><X size={13} /></button>
-            </div>
-          })}
-          {contextFrozen && documents.length === 0 && <span className="execution-assistant__chip is-muted">本条消息不引用文档</span>}
-        </div>}
+        {!panelControls && referenceDetails}
         {(active && !attachmentOwners.some(owner => owner.conversation.conversationId === active.conversationId)
           ? [...attachmentOwners, { conversation: active, directory: root ?? undefined, value: attachments }] : attachmentOwners).map(owner => <div key={owner.conversation.conversationId} hidden={owner.conversation.conversationId !== active?.conversationId}>
         <AttachmentComposer workspaceDirectory={owner.directory} value={owner.conversation.conversationId === active?.conversationId ? attachments : owner.value}
+          renderReferences={!panelControls || owner.conversation.conversationId !== active?.conversationId ? undefined : (summary, details) => {
+            const count = summary.count + fileReferences.length + documents.length + displayDraft.snapshots.length
+            const first = summary.error ? '附件出错' : summary.preparing ? '准备中' : summary.first ?? firstReference ?? '引用'
+            const label = '查看引用与附件 · ' + first + ' · 共 ' + count + ' 项'
+            const opened = popup === 'references'
+            if (!count && !summary.error && !summary.preparing && !opened) return null
+            return <>
+              <button type="button" className="execution-assistant__reference-summary" aria-label={label} title={label}
+                data-error={summary.error} aria-haspopup="dialog" aria-expanded={opened} onClick={event => togglePopup('references', event.currentTarget)}>
+                <Paperclip size={14}/><span>{first}</span><strong>{summary.error ? '!' : count || '…'}</strong>
+              </button>
+              {opened && createPortal(<div ref={popupRef} className="execution-assistant__popup execution-assistant__reference-panel"
+                role="dialog" aria-label="引用与附件" style={popupPosition}>
+                <header>引用与附件 · {count}<button type="button" aria-label="关闭引用与附件" onClick={closePopup}><X size={15}/></button></header>
+                {details}{referenceDetails}
+                {!count && !summary.error && !summary.preparing && <p>没有引用或附件。</p>}
+              </div>, document.body)}
+            </>
+          }}
           disabled={owner.conversation.conversationId !== active?.conversationId || busy}
           onBusyChange={value => setAttachmentBusyOwners(current => {
             if (current.has(owner.conversation.conversationId) === value) return current
             const next = new Set(current); if (value) next.add(owner.conversation.conversationId); else next.delete(owner.conversation.conversationId); return next
           })} onChange={(value, previous) => changeOwnedAttachments(owner.conversation, previous, value)}>
           {actions => owner.conversation.conversationId !== active?.conversationId ? null : <div className="execution-assistant__input-row">
-            <div className="execution-assistant__plus" ref={plusRef}>
-              <button type="button" className="execution-assistant__plus-button" aria-label="添加" aria-haspopup="menu" aria-expanded={plusOpen}
-                disabled={!active || busy} onClick={event => togglePopup('plus', event.currentTarget)}>+</button>
-              {plusOpen && <div ref={popupRef} className="execution-assistant__popup" role="menu" aria-label="添加内容" style={{ left: popupPosition.left, bottom: popupPosition.bottom }}>
-                <button type="button" role="menuitem" disabled={!actions.canAdd} onClick={() => { setPlusOpen(false); actions.addFiles() }}>添加附件（图片或文档）</button>
-                <button type="button" role="menuitem" disabled={!actions.canReference} onClick={() => { setPlusOpen(false); actions.referenceWorkspace() }}>引用工作空间文件</button>
-                <button type="button" role="menuitem" onClick={() => void changeFocusedReference('file')}>{currentFileScopes ? '引用当前文件' : '引用当前文档'}</button>
-                <button type="button" role="menuitem" onClick={() => void changeFocusedReference('focus')}>引用当前选区</button>
-                {currentFileScopes?.filter(option => option.id !== 'file').map(option => <button key={option.id} type="button" role="menuitem"
-                  disabled={!option.available} onClick={() => void changeFocusedReference(option.id)}>引用{option.label}</button>)}
-                <p>也可以直接粘贴或拖入图片、文档。</p>
-              </div>}
+            <div className="execution-assistant__plus">
+              <button type="button" className="execution-assistant__plus-button" aria-label="添加" title="添加材料与引用" aria-haspopup="menu" aria-expanded={plusOpen}
+                disabled={!active || busy} onClick={event => togglePopup('plus', event.currentTarget)}><Plus size={20}/></button>
+              {createPortal(<div ref={plusOpen ? popupRef : null} className="execution-assistant__popup execution-assistant__add-menu"
+                role="menu" aria-label="添加内容" hidden={!plusOpen} style={popupPosition}>
+                {!acpExternal && <>
+                  <button type="button" role="menuitem" disabled={!actions.canAdd} onClick={() => { setPopup(null); actions.addFiles() }}><Paperclip size={16}/>添加附件（图片或文档）</button>
+                  <button type="button" role="menuitem" disabled={!actions.canReference} onClick={() => { setPopup(null); mentionButton.current?.click() }}><Folder size={16}/>引用工作空间文件</button>
+                </>}
+                {surface?.mode === 'studio' ? studioReferenceChoices(surface).map(({ id, label, detail, source }) => <button key={id} type="button" role="menuitem" title={detail} onClick={() => {
+                  setPopup(null)
+                  const snapshot = source.current?.()
+                  if (!snapshot) { setError(label + '已变更，请重新选择。'); return }
+                  try { insertStudioDraft(snapshot) } catch (e) { setError((e as Error).message) }
+                }}>{id === 'studio-canvas' ? <FileText size={16}/> : <MousePointer2 size={16}/>}引用{label}</button>) : (!surface || surface.hasDocument) && <>
+                  <button type="button" role="menuitem" onClick={() => void changeFocusedReference('file')}><FileText size={16}/>{currentFileScopes ? '引用当前文件' : '引用当前文档'}</button>
+                  <button type="button" role="menuitem" onClick={() => void changeFocusedReference('focus')}><MousePointer2 size={16}/>引用当前选区</button>
+                  {currentFileScopes?.filter(option => option.id !== 'file').map(option => <button key={option.id} type="button" role="menuitem"
+                    disabled={!option.available} onClick={() => void changeFocusedReference(option.id)}><FileText size={16}/>引用{option.label}</button>)}
+                </>}
+                {!acpExternal && window.desktopAPI?.captureAuthoringObservation && (!surface || surface.mode === 'document') &&
+                  <div onClick={() => setPopup(null)}><VisualRegionButton documents={currentDocuments} allowMediaEdit={permission !== 'read-only'} disabled={!actions.canAdd || busy || attachmentBusy}
+                    report={setError} add={(bytes, region) => { actions.addRegion(bytes, region); requestAnimationFrame(() => composerRef.current?.focus()) }} /></div>}
+                <p>{acpExternal ? '原生助手支持文字和当前内容。添加本地材料请切回果铃内置助手。' : '也可以直接粘贴或拖入图片、文档。'}</p>
+              </div>, document.body)}
             </div>
-            <ConversationInput inputRef={composerRef} value={draft} disabled={!active} readOnly={busy} workspaceDirectory={owner.directory} actions={actions}
-              onFocus={() => { setPlusOpen(false); setPermissionOpen(false) }}
+            <ConversationInput inputRef={composerRef} mentionRef={mentionButton} value={panelControls ? displayDraft.body : draft} disabled={!active} readOnly={busy}
+              workspaceDirectory={owner.directory} actions={actions} allowAttachments={!acpExternal} onStudioReference={insertStudioDraft}
+              onFocus={() => setPopup(null)}
               onCompositionStart={() => { composingRef.current = true }} onCompositionEnd={() => { composingRef.current = false }} onKeyDown={onComposerKeyDown}
-              onChange={value => { setDraft(value); draftRef.current = value }} onBlur={() => { void persist().catch(failure => setError(failure instanceof Error ? failure.message : '草稿未保存，请重试。')) }}
-              onModel={acpExternal ? () => nativeModelRef.current?.querySelector<HTMLButtonElement>('button[aria-label="切换模型"]')?.click() : toggleModelMenu} onPermission={() => { const anchor = permissionRef.current?.querySelector<HTMLButtonElement>('button'); if (anchor) togglePopup('permission', anchor) }}
+              onChange={value => updateText(panelControls ? displayDraft.compose(value) : value)} onBlur={() => { void persist().catch(failure => setError(failure instanceof Error ? failure.message : '草稿未保存，请重试。')) }}
+              onModel={acpExternal ? () => {
+                const choose = () => nativeModelRef.current?.querySelector<HTMLButtonElement>('button[aria-label="切换模型"]')?.click()
+                if (panelControls) { togglePopup('config', configButton.current); requestAnimationFrame(choose) } else choose()
+              } : toggleModelMenu} onPermission={() => togglePopup('permission', permissionButton.current)}
               onNewConversation={() => void create()} onReference={selection => void changeFocusedReference(selection ? 'focus' : 'file')}
               onReferencePage={() => void changeFocusedReference('page')} onReferenceObject={() => void changeFocusedReference('object')} />
             {owner.conversation.conversationId === active?.conversationId && <div className="execution-assistant__actions">
-            {!acpExternal && window.desktopAPI?.captureAuthoringObservation && <VisualRegionButton
-              documents={currentDocuments} disabled={!actions.canAdd || busy || attachmentBusy} report={setError}
-              add={(bytes, region) => { actions.addRegion(bytes, region); requestAnimationFrame(() => composerRef.current?.focus()) }} />}
+            {!acpExternal && surface?.mode === 'studio' && surface.section !== 'schedule' && permission !== 'read-only'
+              && displayDraft.body.trim() && !attachments.length && !documents.length && !fileReferences.length &&
+              <button type="button" className="studio-selection-edit" aria-label="预览当前选区修改" title="用输入框中的要求修改当前选区，预览后再应用。保留对话草稿。"
+                disabled={busy || attachmentBusy} onClick={() => {
+                  const edit = surface.studioEdit?.current
+                  if (!edit) { surface.expand(); setError('请先选择可编辑的图层、镜头、工作流节点或资料条目。'); return }
+                  if (displayDraft.snapshots.length && (displayDraft.snapshots.length !== 1
+                    || displayDraft.snapshots[0]!.text !== surface.studioReference.current?.())) {
+                    surface.expand()
+                    setError('草稿引用与当前选区不同。请移除旧引用或用发送按钮继续讨论。')
+                    return
+                  }
+                  setError('')
+                  try { edit(displayDraft.body.trim()) }
+                  catch (error) { surface.expand(); setError(error instanceof Error ? error.message : '无法打开选区修改。') }
+                }}><Pencil size={16}/></button>}
             {acpExternal && (acpState?.phase === 'prompting' || acpState?.phase === 'authenticating') && <button type="button" aria-label="停止原生 Agent" title="停止原生 Agent" onClick={() => { void operateAcp({ action: 'cancel' }).catch(failure => setError(failure instanceof Error ? failure.message : '停止未完成')) }}><Square size={15} /></button>}
             {run && run.status === 'running' && api?.browserControl && taskBrowser?.runId === run.runId
               && taskBrowser.state !== 'stopped' && (taskBrowser.pageUrl || taskBrowser.state === 'human' || taskBrowser.state === 'transition')
@@ -2023,107 +2260,18 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
             {!acpExternal && run && ['queued', 'running'].includes(run.status) && <button type="button" onClick={() => { composerRef.current?.focus(); void submit('adjust') }}
               disabled={!active || busy || attachmentBusy || !draft.trim() || attachments.length > 0 || permission !== recordedPermissionMode(run.input.permission)}
               aria-label="调整当前任务" title="在原任务的范围内继续；新增材料或权限请加入队列。"><Pencil size={15} /></button>}
-            <button type="button" className="primary-button" aria-label={!acpExternal && run && ['queued', 'running', 'stopping'].includes(run.status) ? '加入队列' : '发送'} title={!acpExternal && run && ['queued', 'running', 'stopping'].includes(run.status) ? '加入队列' : '发送'} onClick={() => { composerRef.current?.focus(); void submit('queue') }} disabled={!active || busy || Boolean(acpState && ['installing', 'switching', 'authenticating'].includes(acpState.phase)) || Boolean(pendingAcp) || attachmentBusy || Boolean(api?.acp && !acpState) || acpExternal && acpState?.phase !== 'ready' || (!draft.trim() && attachments.length === 0)}>{!acpExternal && run && ['queued', 'running', 'stopping'].includes(run.status) ? <ListPlus size={16} /> : <Send size={16} />}</button>
+            <button type="button" className="primary-button" aria-label={!acpExternal && run && ['queued', 'running', 'stopping'].includes(run.status) ? '加入队列' : '发送'} title={!acpExternal && run && ['queued', 'running', 'stopping'].includes(run.status) ? '加入队列' : '发送'} onClick={() => { composerRef.current?.focus(); void submit('queue') }} disabled={!active || busy || Boolean(acpState && ['installing', 'switching', 'authenticating'].includes(acpState.phase)) || Boolean(pendingAcp) || attachmentBusy || Boolean(api?.acp && !acpState) || acpExternal && acpState?.phase !== 'ready' || (!draft.trim() && attachments.length === 0)}>{!acpExternal && run && ['queued', 'running', 'stopping'].includes(run.status) ? <ListPlus size={16} /> : <Send size={17} />}</button>
           </div>}
           </div>}
         </AttachmentComposer></div>)}
-        <div className="execution-assistant__toolbar" ref={toolbarRef}>
-          <div className="execution-assistant__permission" ref={permissionRef}>
-            <button type="button" className="execution-assistant__permission-button" aria-label={nativeModeLabel ? `${nativePermissionMode ? '原生权限' : 'Agent 工作模式'}：${nativeModeLabel}` : `${acpExternal ? '果铃工具' : ''}权限：${permissionLabels[permission]}`} aria-haspopup="menu" aria-expanded={permissionOpen}
-              title={nativeModeLabel ? `${nativeMode!.name}：${nativeModeLabel}` : `${permissionLabels[permission]}：${permissionDescriptions[permission]}`} onClick={event => togglePopup('permission', event.currentTarget)}>
-              {nativeModeLabel ? <><span>{nativeModeLabel}</span><ChevronDown size={11} /></> : <><span aria-hidden="true">{permission === 'read-only' ? '👁' : permission === 'ask' ? '✋' : '✓'}</span>{permissionShortLabels[permission]}</>}</button>
-            {permissionOpen && <div ref={popupRef} className="execution-assistant__popup execution-assistant__popup--permission" role="menu" aria-label="权限模式"
-              style={{ left: popupPosition.left, bottom: popupPosition.bottom }}>
-              {nativeMode?.type === 'select' && <div className="execution-assistant__native-mode" role="group" aria-label={nativePermissionMode ? '原生权限模式' : 'Agent 工作模式'}>
-                <strong>{nativePermissionMode ? '原生权限' : '工作模式'}</strong>
-                {nativeMode.options.map(option => <button type="button" key={option.value} role="menuitemradio" aria-checked={nativeMode.currentValue === option.value}
-                  disabled={busy || acpState?.phase !== 'ready'} title={option.description} onClick={() => { void chooseNativeMode(option.value) }}>
-                  <span>{option.name}</span>{option.description && <small>{option.description}</small>}
-                </button>)}
-              </div>}
-              {acpExternal && <strong className="execution-assistant__tool-permission-label">果铃工具访问</strong>}
-              {executionPermissionModes.map(mode => <button type="button" role="menuitemradio" aria-checked={mode === permission} key={mode} onClick={() => choosePermission(mode)}>
-                <span>{permissionLabels[mode]}</span><small>{permissionDescriptions[mode]}</small></button>)}
-              <p>{acpExternal ? '工具访问仅控制果铃工具；原生 Agent 按自己的权限运行。' : '只影响之后发送的任务；正在运行的任务保持发送时的权限。'}</p>
-            </div>}
-          </div>
-          {acpExternal && acpState && <div className="execution-assistant__native-controls" ref={nativeModelRef}>
-            <AcpConfigurationPicker snapshot={acpState} kind="model" onConfigure={values => operateAcp({ action: 'configure', values } as AcpDesktopRequest)} />
-            <AcpConfigurationPicker snapshot={acpState} kind="effort" onConfigure={values => operateAcp({ action: 'configure', values } as AcpDesktopRequest)} />
-          </div>}
-          {!acpExternal && <div className="execution-assistant__composer-model" aria-label="当前模型" title={modelDescription}>
-            <span className={configured ? 'is-ready' : 'is-unavailable'} aria-hidden="true" />
-            {/* Like common agents, the model summary itself opens the model menu. */}
-            <button ref={modelButtonRef} type="button" aria-label="切换模型" aria-describedby={modelSummaryId} aria-expanded={modelMenuOpen} aria-controls="assistant-model-choices" onClick={toggleModelMenu}>
-              <span id={modelSummaryId}>{modelSummary}{!configured && conversationSelection ? ' · 不可用' : ''}</span>
-              <span aria-hidden="true">▾</span>
-            </button>
-            {modelMenuOpen && createPortal(<div ref={modelMenuRef} id="assistant-model-choices" className="execution-assistant__model-menu" role="group" aria-label="对话模型选择"
-              style={{ left: modelMenuPosition.left, bottom: modelMenuPosition.bottom, width: modelMenuPosition.width }}>
-              <strong>下次任务使用</strong>
-              <div className="execution-assistant__model-list" role="group" aria-label="全部连接与模型">
-                  <input aria-label="搜索模型" value={modelQuery} onChange={event => setModelQuery(event.target.value)} placeholder="搜索模型或连接" />
-                  {matchingModelGroups.map(group => {
-                    const key = group.entry ? `${group.id}:${group.entry.connection.revision}` : undefined
-                    const available = group.entry?.hasCredential && !group.entry.revoked
-                    return <div className="execution-assistant__model-group" key={group.id} role="group" aria-label={`连接 ${group.label}`}>
-                      <strong>{group.label}</strong>
-                      {!available && <small>连接不可用</small>}
-                      {group.options.map(modelChoice)}
-                      {group.options.length === 0 && <p>{!available ? '该连接当前不可用。'
-                        : key && !modelCatalogs[key] && !modelCatalogErrors[key] ? '正在读取模型目录…' : '暂无匹配的模型。'}</p>}
-                      {key && modelCatalogErrors[key] && <div className="execution-assistant__catalog-error"><p>{modelCatalogErrors[key]}</p>
-                        <button type="button" onClick={() => { if (group.entry) refreshModelCatalog(group.entry) }}>重试目录</button></div>}
-                    </div>
-                  })}
-                  {matchingModelGroups.length === 0 && <p>{query ? '没有匹配的模型或连接。' : '还没有连接。可以接入 API 或登录 ChatGPT。'}</p>}
-              </div>
-              {favoriteError && <p role="alert">{favoriteError}</p>}
-              <p>{bodyStreamingLabel(bodyStreaming)}</p>
-              <button type="button" className="execution-assistant__manage-models" onClick={() => { setModelMenuOpen(false); setSettingsEntry('chatgpt-oauth'); setSettingsOpen(true) }}>登录 ChatGPT（OAuth）…</button>
-              <button type="button" className="execution-assistant__manage-models" onClick={() => { setModelMenuOpen(false); setSettingsEntry('default'); setSettingsOpen(true) }}>管理模型与连接…</button>
-            </div>, document.body)}
-          </div>}
-          {!acpExternal && <div className="execution-assistant__composer-effort">
-            <button ref={effortButtonRef} type="button" aria-label="切换思考强度" aria-expanded={effortMenuOpen}
-              aria-controls="assistant-effort-choices" title="思考强度" onClick={toggleEffortMenu}>
-              {selectedEffort ? effortLabels[selectedEffort] : '默认'}<ChevronDown size={11} />
-            </button>
-            {effortMenuOpen && createPortal(<div ref={modelMenuRef} id="assistant-effort-choices"
-              className="execution-assistant__model-menu execution-assistant__effort-menu" role="group" aria-label="思考强度选择"
-              style={{ left: modelMenuPosition.left, bottom: modelMenuPosition.bottom, width: modelMenuPosition.width,
-                maxHeight: Math.max(0, window.innerHeight - modelMenuPosition.bottom - 8) }}>
-              {conversationSelection && <div className="execution-assistant__model-effort" role="group" aria-label="推理强度">
-                <strong>{resolvedReasoning?.kind === 'toggle' ? '思考模式' : '推理强度'}</strong>
-                {resolvedReasoning?.kind !== 'budget' && resolvedReasoning?.kind !== 'fixed' && <div>
-                  <button type="button" aria-pressed={selectedEffort === undefined} disabled={busy} onClick={() => chooseEffort()}>默认</button>
-                  {effortOptions.map(choice => <button type="button" key={choice.effort}
-                    aria-pressed={selectedEffort === choice.effort} disabled={busy} title={'description' in choice && typeof choice.description === 'string' ? choice.description : undefined}
-                    onClick={() => chooseEffort(choice.effort)}>{choice.label ?? effortLabels[choice.effort]}</button>)}
-                </div>}
-                {resolvedReasoning?.kind === 'fixed' && <small>该模型固定启用思考，没有可调档位。</small>}
-                {resolvedReasoning?.format === 'anthropic-budget' && <ModelThinkingBudgetControl
-                  key={`${conversationSelection.model}:${conversationSelection.capabilityModel ?? ''}`}
-                  parameters={conversationSelection.parameters ?? {}} resolved={resolvedReasoning} disabled={busy}
-                  onChange={parameters => void switchConversationModel({ ...conversationSelection, parameters }, true)} />}
-                {resolvedReasoning?.kind === 'budget' && resolvedReasoning.format !== 'anthropic-budget'
-                  && <small>该型号使用数值控制思考；当前连接的参数格式尚未识别。</small>}
-                {effortSource === 'documented' && <small>模型文档补充；当前连接目录未声明，实际支持尚未验证。</small>}
-                {effortSource === 'models.dev' && <small>根据型号资料提供选项；当前连接的实际执行以服务商为准。</small>}
-                {effortSource === 'directory' && effortOptions.length === 0 && <small>此连接目录未提供可选强度，使用模型默认值。</small>}
-                {reasoningToolsNeedResponses && <small>该模型上游的工具调用在此模式下要求 Responses；当前使用 Chat 兼容连接，中转兼容性需以实际服务为准。</small>}
-                {effortSource === 'unknown' && <small>尚未识别这个型号。若供应商使用别名，可选择对应参考型号后直接设置思考。</small>}
-                {(effortSource === 'unknown' || conversationSelection.capabilityModel) && <div className="execution-assistant__model-reference">
-                  <ModelReferencePicker models={modelKnowledge} value={referenceModel ? knowledgeKey(referenceModel) : conversationSelection.capabilityModel ?? ''}
-                    disabled={busy} onChange={chooseReferenceModel} />
-                  <small>只用于识别能力；仍请求 {conversationSelection.model}，使用当前连接。</small>
-                </div>}
-                {knowledgeError && <small>{knowledgeError}</small>}
-              </div>}
-            </div>, document.body)}
-          </div>}
-
-        </div>
+        {panelControls ? <>
+          <button ref={configButton} type="button" className="execution-assistant__config" aria-label="配置" title="配置助手、模型和权限"
+            aria-haspopup="dialog" aria-expanded={Boolean(popup && !plusOpen && popup !== 'references')} onClick={event => togglePopup('config', event.currentTarget)}>
+            <SlidersHorizontal size={17}/><span>配置</span>
+          </button>
+          {createPortal(<div ref={configOpen ? popupRef : null} className="execution-assistant__popup execution-assistant__config-panel"
+            role="dialog" aria-label="助手配置" hidden={!configOpen} style={popupPosition}>{controls}</div>, document.body)}
+        </> : <div className="execution-assistant__toolbar" ref={toolbarRef}>{controls}</div>}
         <small id="assistant-composer-hint" className="execution-assistant__composer-hint">Enter 发送 · Shift + Enter 换行</small>
       </footer>
     </div>

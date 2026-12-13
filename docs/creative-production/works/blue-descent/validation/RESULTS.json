@@ -1,0 +1,464 @@
+{
+  "schemaVersion": 1,
+  "title": "深蓝之下 · 一次4000米的下潜",
+  "finalRevision": 121,
+  "verifiedAt": "2026-11-20 00:43:11 Asia/Shanghai",
+  "environment": {
+    "browser": "installed Chromium 1234",
+    "headless": true,
+    "offline": true,
+    "designViewport": {
+      "width": 1600,
+      "height": 900
+    },
+    "additionalViewport": {
+      "width": 1280,
+      "height": 720
+    },
+    "officialObservationViewport": {
+      "width": 1440,
+      "height": 810
+    }
+  },
+  "status": "passed-within-recorded-scope",
+  "coverage": [
+    {
+      "name": "offline-open",
+      "revision": 119,
+      "passed": true
+    },
+    {
+      "name": "authored-next-and-motion",
+      "revision": 119,
+      "passed": true
+    },
+    {
+      "name": "colour-two-lighting-conditions",
+      "revision": 119,
+      "passed": true
+    },
+    {
+      "name": "counterillumination-dark-match-bright",
+      "revision": 119,
+      "passed": true
+    },
+    {
+      "name": "hydrostatic-pressure-three-depths",
+      "revision": 119,
+      "passed": true
+    },
+    {
+      "name": "real-video-play-pause-replay",
+      "revision": 119,
+      "passed": true
+    },
+    {
+      "name": "native-presentation-state-choices",
+      "revision": 119,
+      "passed": true
+    },
+    {
+      "name": "all-source-groups-and-29-exact-links",
+      "revision": 119,
+      "passed": true
+    },
+    {
+      "name": "return-to-opening",
+      "revision": 119,
+      "passed": true
+    },
+    {
+      "name": "all-20-scenes-layout-and-fonts",
+      "revision": 119,
+      "passed": true
+    },
+    {
+      "name": "1280-by-720-projection",
+      "revision": 119,
+      "passed": true
+    },
+    {
+      "name": "reduced-motion-video-is-manual",
+      "revision": 119,
+      "passed": true
+    },
+    {
+      "name": "marine-snow-correct-visible-control",
+      "revision": 121,
+      "passed": true
+    },
+    {
+      "name": "colour-natural-lines-and-two-conditions",
+      "revision": 121,
+      "passed": true
+    },
+    {
+      "name": "pressure-layout-and-values",
+      "revision": 121,
+      "passed": true
+    },
+    {
+      "name": "native-keyboard-next",
+      "revision": 121,
+      "passed": true
+    },
+    {
+      "name": "fullscreen-control",
+      "revision": 121,
+      "passed": true
+    },
+    {
+      "name": "final-fonts-and-actual-video",
+      "revision": 121,
+      "passed": true
+    },
+    {
+      "name": "stable-input-authored-navigation-chain",
+      "revision": 121,
+      "passed": true
+    },
+    {
+      "name": "visible-route-button-bounds",
+      "revision": 121,
+      "passed": true
+    },
+    {
+      "name": "fresh-official-host-open-final-revision",
+      "revision": 121,
+      "passed": true
+    }
+  ],
+  "layout": {
+    "revision": 119,
+    "sceneCount": 20,
+    "nativeTextOverflowCount": 0,
+    "pages": [
+      {
+        "key": "opening",
+        "nativeTextOverflowCount": 0
+      },
+      {
+        "key": "route",
+        "nativeTextOverflowCount": 0
+      },
+      {
+        "key": "producers",
+        "nativeTextOverflowCount": 0
+      },
+      {
+        "key": "twilight",
+        "nativeTextOverflowCount": 0
+      },
+      {
+        "key": "colour",
+        "nativeTextOverflowCount": 0
+      },
+      {
+        "key": "counterlight",
+        "nativeTextOverflowCount": 0
+      },
+      {
+        "key": "bioluminescence",
+        "nativeTextOverflowCount": 0
+      },
+      {
+        "key": "pressure",
+        "nativeTextOverflowCount": 0
+      },
+      {
+        "key": "adaptation",
+        "nativeTextOverflowCount": 0
+      },
+      {
+        "key": "snow",
+        "nativeTextOverflowCount": 0
+      },
+      {
+        "key": "consumption",
+        "nativeTextOverflowCount": 0
+      },
+      {
+        "key": "crossota",
+        "nativeTextOverflowCount": 0
+      },
+      {
+        "key": "arrival",
+        "nativeTextOverflowCount": 0
+      },
+      {
+        "key": "vents",
+        "nativeTextOverflowCount": 0
+      },
+      {
+        "key": "chemosynthesis",
+        "nativeTextOverflowCount": 0
+      },
+      {
+        "key": "symbiosis",
+        "nativeTextOverflowCount": 0
+      },
+      {
+        "key": "energy",
+        "nativeTextOverflowCount": 0
+      },
+      {
+        "key": "evidence",
+        "nativeTextOverflowCount": 0
+      },
+      {
+        "key": "return",
+        "nativeTextOverflowCount": 0
+      },
+      {
+        "key": "sources",
+        "nativeTextOverflowCount": 0
+      }
+    ],
+    "finalChangedPagesVisuallyReviewed": [
+      "route",
+      "colour",
+      "pressure",
+      "sources"
+    ]
+  },
+  "finalFonts": {
+    "revision": 121,
+    "sampledPages": 7,
+    "errorFaces": 0,
+    "failedRequests": 0,
+    "unhandledErrors": 0
+  },
+  "actualVideo": {
+    "width": 1920,
+    "height": 1080,
+    "duration": 10.977633,
+    "muted": true
+  },
+  "navigation": {
+    "revision": 121,
+    "steps": [
+      {
+        "label": "章节：压力与身体",
+        "from": "route",
+        "to": "pressure",
+        "before": {
+          "location": "5219cf05-c86b-4313-a1ae-9338c63b71a8",
+          "canExecute": true
+        },
+        "location": "087160a3-7835-4ec8-9754-25100432c8dd",
+        "frameBounds": {
+          "x": 78,
+          "y": 245,
+          "width": 1435,
+          "height": 530
+        },
+        "clickedMs": 189,
+        "locationMs": 5426,
+        "readyMs": 6109,
+        "passed": true
+      },
+      {
+        "label": "上一幕",
+        "from": "pressure",
+        "to": "bioluminescence",
+        "before": {
+          "location": "087160a3-7835-4ec8-9754-25100432c8dd",
+          "canExecute": true
+        },
+        "location": "091c9b25-f01b-4333-b9cc-350b43847ed3",
+        "frameBounds": {
+          "x": 0,
+          "y": 812,
+          "width": 1600,
+          "height": 88
+        },
+        "clickedMs": 6424,
+        "locationMs": 6943,
+        "readyMs": 7763,
+        "passed": true
+      },
+      {
+        "label": "航线总览",
+        "from": "bioluminescence",
+        "to": "route",
+        "before": {
+          "location": "091c9b25-f01b-4333-b9cc-350b43847ed3",
+          "canExecute": true
+        },
+        "location": "5219cf05-c86b-4313-a1ae-9338c63b71a8",
+        "frameBounds": {
+          "x": 0,
+          "y": 812,
+          "width": 1600,
+          "height": 88
+        },
+        "clickedMs": 29,
+        "locationMs": 8483,
+        "readyMs": 9163,
+        "passed": true
+      },
+      {
+        "label": "下一幕",
+        "from": "route",
+        "to": "producers",
+        "before": {
+          "location": "5219cf05-c86b-4313-a1ae-9338c63b71a8",
+          "canExecute": true
+        },
+        "location": "453fdf7c-e73b-4323-b415-a1c2475fc26c",
+        "frameBounds": {
+          "x": 0,
+          "y": 812,
+          "width": 1600,
+          "height": 88
+        },
+        "clickedMs": 29,
+        "locationMs": 8363,
+        "readyMs": 9085,
+        "passed": true
+      }
+    ],
+    "pageErrors": [],
+    "consoleErrors": [],
+    "failedRequests": [],
+    "note": "Timings include browser rendering and automation observation. This is not a performance benchmark. Clicks are issued after View Transition releases input."
+  },
+  "routeButtonBounds": {
+    "sceneId": "5219cf05-c86b-4313-a1ae-9338c63b71a8",
+    "frameBounds": {
+      "x": 78,
+      "y": 245,
+      "width": 1435,
+      "height": 530
+    },
+    "frame": {
+      "width": 1435,
+      "height": 530,
+      "title": "下潜航线"
+    },
+    "buttons": [
+      {
+        "text": "01光与可见性先改变看见世界的条件↗",
+        "scene": "2",
+        "x": 760.546875,
+        "y": 4.015625,
+        "width": 674.4375,
+        "height": 103.59375,
+        "right": 1434.984375,
+        "bottom": 107.609375,
+        "inside": true,
+        "nonzero": true
+      },
+      {
+        "text": "02压力与身体理解高压，而不只畏惧数字↗",
+        "scene": "7",
+        "x": 760.546875,
+        "y": 108.609375,
+        "width": 674.4375,
+        "height": 103.59375,
+        "right": 1434.984375,
+        "bottom": 212.203125,
+        "inside": true,
+        "nonzero": true
+      },
+      {
+        "text": "03来自上方的食物沿着一粒海洋雪继续下潜↗",
+        "scene": "9",
+        "x": 760.546875,
+        "y": 213.203125,
+        "width": 674.4375,
+        "height": 103.59375,
+        "right": 1434.984375,
+        "bottom": 316.796875,
+        "inside": true,
+        "nonzero": true
+      },
+      {
+        "text": "04海底的生产者把热液、微生物与动物接起来↗",
+        "scene": "12",
+        "x": 760.546875,
+        "y": 317.796875,
+        "width": 674.4375,
+        "height": 103.59375,
+        "right": 1434.984375,
+        "bottom": 421.390625,
+        "inside": true,
+        "nonzero": true
+      },
+      {
+        "text": "05把观察变成证据带着更好的问题返航↗",
+        "scene": "17",
+        "x": 760.546875,
+        "y": 422.390625,
+        "width": 674.4375,
+        "height": 103.59375,
+        "right": 1434.984375,
+        "bottom": 525.984375,
+        "inside": true,
+        "nonzero": true
+      }
+    ]
+  },
+  "coldOpen": {
+    "revision": 121,
+    "title": "深蓝之下",
+    "navigation": {
+      "status": "passed",
+      "steps": [
+        {
+          "index": 0,
+          "expectation": "matched"
+        },
+        {
+          "index": 1,
+          "expectation": "matched"
+        }
+      ]
+    },
+    "pressureObservation": {
+      "render": "captured",
+      "errors": []
+    },
+    "originalUnchanged": true
+  },
+  "nativeEditability": {
+    "sourceRevision": 119,
+    "copySavedRevision": 120,
+    "method": "Change a native title in an independent copy, save, close the owned session, reopen in another new session, read persisted text.",
+    "persistedText": "深蓝之上",
+    "formalOriginalUnchanged": true
+  },
+  "resolvedFindings": [
+    {
+      "issue": "Inherited theme font URLs inside HTML iframes generated failed resource requests.",
+      "resolution": "Each program uses its embedded FontFace and removes unused inherited font rules within that iframe only.",
+      "evidence": "Final revision sampled seven pages; zero errored font faces, failed requests or uncaught errors."
+    },
+    {
+      "issue": "The first navigation probe clicked after location commit while View Transition still blocked live DOM input.",
+      "resolution": "Select a visible nonzero frame and wait for transition completion before the next click.",
+      "evidence": "Final four-step authored button chain passed; all five route buttons have nonzero bounds entirely within the frame."
+    },
+    {
+      "issue": "The first snow-resume probe used an outdated button label.",
+      "resolution": "Use the actual visible label 继续观察沉降.",
+      "evidence": "Paused canvas remains stable; resumed canvas changes."
+    }
+  ],
+  "scopeNotes": [
+    "Full 20-scene layout and broad interaction coverage were recorded at revision 119; final typography, source scope, spacing, changed pages and navigation were verified at revision 121.",
+    "The first route-bounds result from the earlier final probe had zero-size hidden-frame measurements and is superseded by routeButtonBounds above.",
+    "All 29 source/media URLs are authored and reachable from the grouped index; external sites require a network connection.",
+    "Desktop landscape is the validated presentation target. Mobile portrait and every browser/low-performance device are outside the claimed coverage.",
+    "The current creation source matches the finalized design and passes syntax checks; the entire from-scratch reconstruction was not independently rerun after the last polish."
+  ],
+  "repositoryEvidence": [
+    "output\\blue-descent-20261119\\edit-xfDICf\\verification\\report.json",
+    "output\\blue-descent-20261119\\edit-xfDICf\\verification-final\\report.json",
+    "output/blue-descent-probe/nav-debug/button-chain-report.json",
+    "output/blue-descent-probe/nav-debug/route-debug-report.json",
+    "output\\blue-descent-20261119\\edit-xfDICf\\cold-final-r121\\summary.json",
+    "output\\blue-descent-20261119\\edit-xfDICf\\editability-write",
+    "output\\blue-descent-20261119\\edit-xfDICf\\editability-cold"
+  ]
+}

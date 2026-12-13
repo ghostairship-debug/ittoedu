@@ -33,7 +33,7 @@ vi.mock('../../src/renderer/app/LessonWorkspaceHost', async () => {
 })
 vi.mock('../../src/renderer/ui/Workspace', () => ({ Workspace: () => <div data-testid="course-paint" /> }))
 vi.mock('../../src/renderer/ui/ScenePanel', () => ({ ScenePanel: () => null }))
-vi.mock('../../src/renderer/ui/SceneStateStrip', () => ({ SceneStateStrip: () => null }))
+vi.mock('../../src/renderer/ui/BottomSceneNavigator', () => ({ CourseBottomNavigation: () => null }))
 vi.mock('../../src/renderer/ui/RightSidebar', () => ({ RightSidebar: () => null }))
 vi.mock('../../src/renderer/ui/TopToolbar', () => ({ TopToolbar: () => null }))
 vi.mock('../../src/renderer/export/loadPlayerBundle', () => ({ loadPlayerBundle: () => '/* not exercised by entry tests */' }))
@@ -124,6 +124,7 @@ describe('G20 default workspace entry has no embedded CLI dependency', () => {
       }
     })
     const tabs: DocumentTabsController = {
+      setDocumentVisible: vi.fn(),
       captureNavigationIdentity: () => '0',
       cancelNavigation: vi.fn(),
       showCurrentCourse: vi.fn(),

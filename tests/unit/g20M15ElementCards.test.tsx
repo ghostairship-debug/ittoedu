@@ -10,7 +10,7 @@ import type { ConversationElementScope, ConversationRecord } from '../../src/sha
 import type { DocumentHostAPI } from '../../src/shared/workbench/desktop'
 import type { DocumentSnapshot } from '../../src/shared/workbench/document'
 import type { ExecutionRunRecord } from '../../src/shared/workbench/execution'
-import type { ElementChangeView, ElementRevertResult, ExecutionDesktopAPI, ExecutionSelectionTarget, ExecutionSendInput, ExecutionSubmissionRecord } from '../../src/shared/workbench/executionDesktop'
+import { executionDesktopRequestSchema, type ElementChangeView, type ElementRevertResult, type ExecutionDesktopAPI, type ExecutionSelectionTarget, type ExecutionSendInput, type ExecutionSubmissionRecord } from '../../src/shared/workbench/executionDesktop'
 import type { ExecutionEvent } from '../../src/shared/workbench/executionEvents'
 import type { ExecutionSettingsView } from '../../src/shared/workbench/executionSettings'
 import type { ExecutionSettingsAPI } from '../../src/shared/workbench/executionSettingsDesktop'
@@ -78,6 +78,16 @@ function executionFixture() {
       submissions.push(submission)
       if (runId) runs.set(runId, run(input.conversationId, runId))
       return { submission: structuredClone(submission), conversation: structuredClone(saved), ...(runId ? { run: structuredClone(runs.get(runId)!) } : {}) }
+    }),
+    submission: vi.fn(async (input: Parameters<ExecutionDesktopAPI['submission']>[0]) => {
+      executionDesktopRequestSchema.parse({ type: 'submission', ...input })
+      return structuredClone(submissions.find(value => value.submissionId === input.submissionId) ?? null)
+    }),
+    deleteSubmission: vi.fn(async (input: Parameters<ExecutionDesktopAPI['deleteSubmission']>[0]) => {
+      executionDesktopRequestSchema.parse({ type: 'delete-submission', ...input })
+      const item = submissions.find(value => value.submissionId === input.submissionId)!
+      item.state = 'cancelled'
+      return structuredClone(item)
     }),
     submissions: vi.fn(async () => structuredClone(submissions)),
     run: vi.fn(async (runId: string) => structuredClone(runs.get(runId) ?? null)),
@@ -712,7 +722,6 @@ it('keeps the next draft while a previous request completes, and cancels pending
 it('keeps a lost send ACK attached to its original submission until explicitly confirmed', async () => {
   const f = executionFixture(), d = documentsFixture()
   const api = f.execution
-  api.submission = vi.fn(async input => f.submissions.find(value => value.submissionId === input.submissionId) ?? null)
   const actual = f.api.send.getMockImplementation()!
   let lose = true
   f.api.send.mockImplementation(async input => {
@@ -731,8 +740,68 @@ it('keeps a lost send ACK attached to its original submission until explicitly c
   await cards.confirmSend(key)
   expect(f.api.send.mock.calls[1]![0].submissionId).toBe(originalId)
   expect(f.submissions).toHaveLength(1)
-  expect(cards.view(key)).toMatchObject({ unconfirmed: false, draft: '' })
+  expect(cards.view(key)).toMatchObject({ unconfirmed: false, draft: '', busy: true, entries: [{ state: 'running' }] })
+  expect(cards.view(key)?.entries[0].failure).toBeUndefined()
   cards.forgetDocument('doc')
+})
+
+it.each(['send', 'confirm'])('keeps the draft and unlocks a Studio card when Main refuses the %s', async stage => {
+  const f = executionFixture(), cards = new ElementCardController({ execution: () => f.execution, settings: () => settings() })
+  cards.setWorkspace('workspace')
+  const key = cards.openStudio('镜头', (_, instruction) => '仅提案 ' + instruction)
+  cards.setDraft(key, '改字幕')
+  const refused = executionInputMessages['disclosed-settings-changed'][0]
+  if (stage === 'confirm') f.api.send.mockRejectedValueOnce(new Error('lost ACK'))
+  f.api.send.mockRejectedValueOnce(new Error(refused))
+  if (stage === 'confirm') {
+    await expect(cards.send(key, '改字幕')).rejects.toThrow('lost ACK')
+    await expect(cards.confirmSend(key)).rejects.toThrow(refused)
+  } else await expect(cards.send(key, '改字幕')).rejects.toThrow(refused)
+  expect(cards.view(key)).toMatchObject({ draft: '改字幕', busy: false, unconfirmed: false, entries: [{ state: 'failed', failure: refused }] })
+  await cards.closeTransient(key)
+  expect(cards.view(key)).toBeNull()
+})
+
+it.each(['', '下一条'])('confirms an accepted Studio request once and retains only the newer input "%s"', async next => {
+  const f = executionFixture(), cards = new ElementCardController({ execution: () => f.execution, settings: () => settings() })
+  cards.setWorkspace('workspace')
+  const instruction = '/workflow 调整节点'
+  const context = vi.fn((_id: string, text: string) => '仅提案 ' + text)
+  const key = cards.openStudio('节点', context)
+  cards.setDraft(key, instruction)
+  const send = f.api.send.getMockImplementation()!
+  f.api.send.mockImplementationOnce(async input => { await send(input); throw new Error('lost ACK') })
+  f.api.submission.mockRejectedValueOnce(new Error('offline'))
+  await expect(cards.send(key, instruction)).rejects.toThrow('lost ACK')
+  const request = f.api.send.mock.calls[0]![0]
+  expect(context).toHaveBeenCalledWith(request.submissionId, instruction)
+  expect(request).toMatchObject({ permission: 'read-only', documents: [], text: '仅提案 ' + instruction })
+  if (next) cards.setDraft(key, next)
+  await cards.confirmSend(key)
+  expect(f.api.send).toHaveBeenCalledTimes(1)
+  expect(cards.view(key)).toMatchObject({ unconfirmed: false, draft: next, busy: true, entries: [{ state: 'running', text: instruction }] })
+  f.finish(request.conversationId, 'run-1', { state: 'none', fields: [] })
+  await waitFor(() => expect(cards.view(key)).toMatchObject({ busy: false, entries: [{ state: 'completed' }] }))
+  await cards.closeTransient(key)
+})
+
+it('cancels a queued submission by its IPC identity when stopped while awaiting the send ACK', async () => {
+  const f = executionFixture(), cards = new ElementCardController({ execution: () => f.execution, settings: () => settings() })
+  cards.setWorkspace('workspace')
+  const key = cards.openStudio('镜头', (_, instruction) => '仅提案 ' + instruction)
+  f.control.next = 'queued'
+  let release!: () => void
+  const gate = new Promise<void>(resolve => { release = resolve })
+  const send = f.api.send.getMockImplementation()!
+  f.api.send.mockImplementationOnce(async input => { const result = await send(input); await gate; return result })
+  const sent = cards.send(key, '改字幕')
+  await waitFor(() => expect(f.submissions).toHaveLength(1))
+  await cards.stop(key)
+  release()
+  await sent
+  expect(f.api.deleteSubmission).toHaveBeenCalledTimes(1)
+  expect(cards.view(key)).toMatchObject({ busy: false, entries: [{ state: 'cancelled' }] })
+  await cards.closeTransient(key)
 })
 
 it('retains control while a submitted text-card request awaits ACK and closes it afterwards', async () => {

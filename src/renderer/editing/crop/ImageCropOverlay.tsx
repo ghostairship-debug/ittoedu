@@ -33,7 +33,7 @@ export function ImageCropOverlay({ screen, sourceToClient, image, source, onComm
     const left = Math.min(...points.map(point => point.x)), top = Math.min(...points.map(point => point.y))
     return { left, top, width: Math.max(...points.map(point => point.x)) - left, height: Math.max(...points.map(point => point.y)) - top }
   }
-  const drag = useRef<{ handle: CropHandle; x: number; y: number; start: CropRect } | null>(null)
+  const drag = useRef<{ pointerId: number; handle: CropHandle; x: number; y: number; start: CropRect } | null>(null)
   const done = useRef(false)
   const latest = useRef({ box, onCommit, onCancel, image }); latest.current = { box, onCommit, onCancel, image }
   const commit = () => {
@@ -49,24 +49,34 @@ export function ImageCropOverlay({ screen, sourceToClient, image, source, onComm
   useEffect(() => {
     const keys = (event: KeyboardEvent) => {
       if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); cancel() }
-      else if (event.key === 'Enter') { event.preventDefault(); event.stopPropagation(); commit() }
+      else if (event.key === 'Enter') {
+        event.stopPropagation()
+        if (event.target instanceof HTMLButtonElement && event.target.closest('.image-crop__bar')) return
+        event.preventDefault(); commit()
+      }
     }
     window.addEventListener('keydown', keys, true)
     return () => window.removeEventListener('keydown', keys, true)
   }, [])
   const start = (handle: CropHandle) => (event: ReactPointerEvent<HTMLElement>) => {
     event.preventDefault(); event.stopPropagation()
+    if (drag.current || event.button !== 0) return
     event.currentTarget.setPointerCapture(event.pointerId)
-    drag.current = { handle, x: event.clientX, y: event.clientY, start: box }
+    drag.current = { pointerId: event.pointerId, handle, x: event.clientX, y: event.clientY, start: box }
   }
   const move = (event: ReactPointerEvent<HTMLElement>) => {
     const current = drag.current
-    if (!current) return
+    if (!current || current.pointerId !== event.pointerId) return
     const dx = event.clientX - current.x, dy = event.clientY - current.y
-    setBox(dragCropBox(current.start, current.handle, inverse[0] * dx + inverse[2] * dy, inverse[1] * dx + inverse[3] * dy, geometry.whole, 8 / Math.min(scale, scaleY)))
+    const next = dx || dy ? dragCropBox(current.start, current.handle,
+      inverse[0] * dx + inverse[2] * dy, inverse[1] * dx + inverse[3] * dy, geometry.whole, 8 / Math.min(scale, scaleY)) : current.start
+    if ((next.width !== current.start.width || next.height !== current.start.height)
+      && document.activeElement?.closest('.image-crop__bar')) event.currentTarget.focus({ preventScroll: true })
+    setBox(next)
   }
   const end = (event: ReactPointerEvent<HTMLElement>) => {
-    if (!drag.current) return
+    if (!drag.current || drag.current.pointerId !== event.pointerId) return
+    if (event.type === 'pointerup') move(event)
     drag.current = null
     if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId)
   }
@@ -75,7 +85,10 @@ export function ImageCropOverlay({ screen, sourceToClient, image, source, onComm
   const barBelow = keptScreen.top + keptScreen.height + 44 < window.innerHeight
   return createPortal(<div className="image-crop" role="dialog" aria-label="裁剪图片" onContextMenu={event => event.preventDefault()}>
     {/* A press outside the kept part finishes, as clicking away from a crop does. */}
-    <div className="image-crop__backdrop" data-testid="image-crop-backdrop" onPointerDown={event => { event.preventDefault(); commit() }} />
+    <div className="image-crop__backdrop" data-testid="image-crop-backdrop" onPointerDown={event => {
+      event.preventDefault()
+      if (!drag.current && event.button === 0) commit()
+    }} />
     <div style={{ position: 'absolute', left: 0, top: 0, width: image.frame.width, height: image.frame.height, pointerEvents: 'none', transformOrigin: '0 0', transform: `matrix(${matrix.join(',')})` }}>
     {imageUrl
       ? <img className="image-crop__whole" src={imageUrl} alt="" draggable={false} style={{ ...whole, transform: flip }} />
@@ -85,13 +98,16 @@ export function ImageCropOverlay({ screen, sourceToClient, image, source, onComm
         style={{ left: whole.left - kept.left, top: whole.top - kept.top, width: whole.width, height: whole.height, transform: flip }} />}
     </div>
     <div className="image-crop__frame" data-testid="image-crop-box" style={kept}>
-      {HANDLES.map(handle => <span key={handle} className={`image-crop__handle image-crop__handle--${handle}`} role="slider"
+      {HANDLES.map(handle => <span key={handle} className={`image-crop__handle image-crop__handle--${handle}`} role="slider" tabIndex={-1}
         aria-label={`裁剪${HANDLE_LABEL[handle]}边`} aria-valuenow={Math.round(handle.includes('w') || handle.includes('e') ? box.width : box.height)}
         style={{ boxSizing: 'border-box', width: 12 / scale, height: 12 / scaleY, marginLeft: -6 / scale, marginTop: -6 / scaleY, borderWidth: 2 / Math.max(scale, scaleY) }}
-        data-handle={handle} onPointerDown={start(handle)} onPointerMove={move} onPointerUp={end} onPointerCancel={end} />)}
+        data-handle={handle} onPointerDown={start(handle)} onPointerMove={move} onPointerUp={end} onPointerCancel={end} onLostPointerCapture={end} />)}
     </div>
     </div>
-    <div className="image-crop__bar" role="toolbar" aria-label="裁剪" style={{ left: keptScreen.left, top: barBelow ? keptScreen.top + keptScreen.height + 8 : Math.max(4, keptScreen.top - 40) }}>
+    <div className="image-crop__bar" role="toolbar" aria-label="裁剪" style={{
+      left: `clamp(8px, ${keptScreen.left}px, calc(100% - var(--crop-bar-width) - 8px))`,
+      top: `clamp(4px, ${barBelow ? keptScreen.top + keptScreen.height + 8 : keptScreen.top - 44}px, calc(100% - 40px))`,
+    }}>
       <button type="button" onClick={commit}>完成</button>
       <button type="button" onClick={() => setBox(geometry.whole)}>显示整张图</button>
       <button type="button" onClick={cancel}>取消</button>

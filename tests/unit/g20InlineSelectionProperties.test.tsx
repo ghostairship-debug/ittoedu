@@ -28,7 +28,7 @@ it('keeps professional text formatting when the canvas selects its registered ri
     const view = useEditorStore(state => state.courseView), content = textComponentDataSchema.parse(view.editingProject!.instances[id]!.data).content
     const authorSpot: ComponentAuthorSpot = { id: `professional:${id}`, instanceId: id, mountGeneration: 1, kind: 'text',
       dataPath: ['content'], initialValue: JSON.parse(JSON.stringify(content)), localBounds: { width: 120, height: 40, transform: [1, 0, 0, 1, 0, 0] } }
-    return <CourseEditorChromeContext.Provider value={{ documentId, mode: 'light', setMode() {} }}><main>
+    return <CourseEditorChromeContext.Provider value={{ documentId }}><main>
       <NativeSelectionContext documentId={documentId} revision={view.snapshot?.revision ?? 0} surfaceId={view.surfaceId}
         itemIds={[id]} authorSpot={authorSpot} enabled bounds={() => ({ left: 200, top: 200, width: 120, height: 40 })} />
     </main></CourseEditorChromeContext.Provider>
@@ -65,7 +65,7 @@ it('M21 quick bar edits a selected object and a legal multi-selection through ex
     const revision = useEditorStore(state => state.courseView.snapshot?.revision ?? 0)
     const itemIds = useEditorStore(selectSelectedNodeIds)
     const locationId = useEditorStore(selectActiveCourseLocationId)
-    return <CourseEditorChromeContext.Provider value={{ documentId, mode: 'light', setMode() {} }}>
+    return <CourseEditorChromeContext.Provider value={{ documentId }}>
       <main><NativeSelectionContext documentId={documentId} revision={revision} locationId={locationId} itemIds={itemIds} enabled bounds={box} /></main>
     </CourseEditorChromeContext.Provider>
   }
@@ -145,7 +145,7 @@ it('edits the same global teacher-controller from Slide and Flow and places its 
   Object.defineProperty(window, 'desktopAPI', { configurable: true, value: { documents: host.api } })
   function CurrentSelection() {
     const view = useEditorStore(state => state.courseView)
-    return <CourseEditorChromeContext.Provider value={{ documentId, mode: 'light', setMode() {} }}>
+    return <CourseEditorChromeContext.Provider value={{ documentId }}>
       <main data-testid="flow-main"><div data-component-instance-id={controllerId} data-testid="controller-card" /><div data-controller-authoring-id={controllerId} data-testid="controller-footprint" />
         <NativeSelectionContext documentId={documentId} revision={view.snapshot?.revision ?? 0} locationId={view.surfaceId} itemIds={view.selectedInstanceIds} enabled />
       </main>

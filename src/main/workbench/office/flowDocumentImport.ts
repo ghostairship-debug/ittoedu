@@ -7,6 +7,7 @@ import { prepareImageResource } from '../admittedImageResource'
 import { parseDocumentMarkdown } from '../../../shared/document/markdown'
 import { documentContentSchema, documentInlineSchema, type DocumentBlock, type FlowInline, type FlowTextContent } from '../../../shared/document/content'
 import { docxFlowStyles } from './docxFlowStyles'
+import { createDocxListCounter } from '../../../shared/workbench/docxFormatting'
 import type { NativeTableCellStyle } from '../../../shared/contracts/native-v1/types'
 import type { FlowImportedTableLayout, FlowImportResult } from '../../../shared/workbench/flowImportDesktop'
 import { OMML_NAMESPACE } from '../../../shared/document/omml'
@@ -70,7 +71,7 @@ export async function importFlowDocument(filename: string, bytes: Uint8Array): P
     if (!body) throw new Error('DOCX 没有可读取的正文')
     const relationships = pkg.relationships(main)
     const styles = docxFlowStyles(pkg, main, relationships, result.issues)
-    const listCounters = new Map<string, number>()
+    const nextListNumber = createDocxListCounter()
     const paragraph = async (p: Element): Promise<{ block: DocumentBlock; images: DocumentBlock[]; list: ReturnType<typeof styles.paragraph>['list'] }> => {
       const { inherited, level, quote, textAlign, lineSpacing, list } = styles.paragraph(p)
       const fields: { instruction: string; target?: string }[] = []
@@ -152,13 +153,10 @@ export async function importFlowDocument(filename: string, bytes: Uint8Array): P
           }
           if (parsed.list && parsed.block.type === 'paragraph') {
             const key = `${parsed.list.numId}:${parsed.list.level}`, last = result.blocks.at(-1)
-            const start = listCounters.get(key) ?? parsed.list.start
             const list = parsed.list
+            const start = nextListNumber({ ...list, level: Number(list.level) }, list.ordered)
             if (key === listKey && last?.type === 'list' && last.items.length < 10000) last.items.push({ id: parsed.block.id, content: parsed.block.content })
             else result.blocks.push({ id: id(), type: 'list', ordered: list.ordered, ...(list.ordered && start !== 1 ? { start } : {}), items: [{ id: parsed.block.id, content: parsed.block.content }] })
-            listCounters.set(key, start + 1)
-            // Nested counters restart after an item at a shallower level.
-            for (let depth = Number(list.level) + 1; depth <= 8 && depth >= 1; depth++) listCounters.delete(list.numId + ':' + depth)
             listKey = key
             if (parsed.list.level !== '0') result.issues.push('嵌套列表已按阅读顺序保留，缩进层级简化。')
           } else { result.blocks.push(parsed.block); listKey = '' }

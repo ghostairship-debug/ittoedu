@@ -34,7 +34,7 @@ describe('Word formatting and file-input cancellation boundaries', () => {
       set src(_value: string) { queueMicrotask(() => this.onload?.()) }
     })
     const onInsert = vi.fn(async () => {}), onError = vi.fn()
-    const view = render(<WordImageControls images={[]} selectedImage={null} busy={false} onSelect={vi.fn()} onInsert={onInsert} onResize={vi.fn(async () => true)} onError={onError} />)
+    const view = render(<WordImageControls images={[]} selectedImage={null} busy={false} onSelect={vi.fn()} onInsert={onInsert} onError={onError} />)
     fireEvent.change(screen.getByLabelText('插入图片文件'), { target: { files: [file] } }); view.unmount()
     await act(async () => { resolveBytes(new Uint8Array([1, 2, 3]).buffer); await Promise.resolve(); await Promise.resolve() })
     expect(onInsert).not.toHaveBeenCalled(); expect(onError).not.toHaveBeenCalled()

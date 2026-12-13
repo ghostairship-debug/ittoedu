@@ -92,7 +92,7 @@ export function PptxImportForm({ getContext, onCommit, onClose }: ProductivityDi
         <ul>{preview.draft.issues.map((issue, index) => <li key={index}>第 {issue.page} 页：{issueLabels[issue.type] ?? issue.type} — {issue.message}</li>)}</ul>
         <p>不支持的复杂内容可在源软件转换后重试，或另存图片并通过图片入口补入。本次不会自动生成图片。确认后可整体撤销。</p>
       </section>}
-      <button type="button" disabled={busy} onClick={() => { void commit() }}>确认导入可用内容</button>
+      <button className="design-production-dialog__submit" type="button" disabled={busy} onClick={() => { void commit() }}>确认导入可用内容</button>
     </div>}
     {message && <p role="alert" style={{ whiteSpace: 'pre-wrap' }}>{message}</p>}
   </div>

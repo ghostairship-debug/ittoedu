@@ -9,6 +9,7 @@ import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import sharp from 'sharp'
 import { afterEach, expect, it } from 'vitest'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
+import { DelegationJobService } from '../../src/main/workbench/delegation/DelegationJobService'
 import { ExecutionDesktopService } from '../../src/main/workbench/execution/ExecutionDesktopService'
 import { ExecutionSettingsStore } from '../../src/main/workbench/providers/ExecutionSettingsStore'
 import { attachmentHostToolServices } from '../helpers/attachmentHostToolServices'
@@ -64,7 +65,9 @@ it('S08-T02 sends two distinct image cards as decoded image bytes while read sta
   const conversationConnection = await settings.saveConnection({ apiKey: 'local-only', connection: { provider: 'local-fixture', protocol: 'openai-chat', baseURL: endpoint, accountId: 'conversation', authKind: 'api-key', billing: { kind: 'unknown' }, capabilities: { tools: 'supported', stream: 'supported', vision: 'unsupported', reasoning: 'unknown' } } })
   const visionConnection = await settings.saveConnection({ apiKey: 'local-only', connection: { provider: 'local-fixture', protocol: 'openai-chat', baseURL: endpoint, accountId: 'vision', authKind: 'api-key', billing: { kind: 'unknown' }, capabilities: { tools: 'supported', stream: 'supported', vision: 'supported', reasoning: 'unknown' } } })
   await settings.saveProfile({ roles: { conversation: { connectionId: conversationConnection.connection.id, model: 'fixture-chat' }, vision: { connectionId: visionConnection.connection.id, model: 'fixture-vision' }, imageGenerate: null, imageEdit: null } })
-  const service = new ExecutionDesktopService({ directory: root, documents, settings, authorizeWorkspaceRoot: async value => ({ resolvedPath: value }) })
+  const service = new ExecutionDesktopService({ directory: root, documents, settings, authorizeWorkspaceRoot: async value => ({ resolvedPath: value }),
+    delegation: new DelegationJobService({ directory: path.join(root, 'jobs'), copyRootBase: path.join(root, 'copies'),
+      runner: { run: async () => { throw new Error('Unexpected delegation') } } }) })
   const materialServices = attachmentHostToolServices(service.attachments, documents)
   documents.tools.configureHostServices(materialServices)
   const workspace = await service.operate({ type: 'workspace', root: null }) as { workspace: { workspaceId: string } }
@@ -92,18 +95,19 @@ it('S08-T02 sends two distinct image cards as decoded image bytes while read sta
   expect(draft.inputAttachments).toEqual(attachments)
   const sent = await service.operate({ type: 'send', ...identity, submissionId: randomUUID(), expectedRevision: draft.revision, text: '', documents: [], attachments }) as { run: ExecutionRunRecord; conversation: ConversationRecord }
   const run = await service.engine.wait(sent.run.runId)
-  expect(run.status).toBe('completed')
+  expect(run.status, JSON.stringify({ failure: run.failure, errors })).toBe('completed')
   expect(errors).toEqual([])
   expect(requests).toHaveLength(1)
   expect(requests[0]!.path).toBe('/v1/chat/completions')
 
   const body = JSON.parse(requests[0]!.raw) as { model: string; messages: { role: string; content: unknown }[] }
   expect(body.model).toBe('fixture-vision')
-  const user = body.messages.at(-1)
+  const user = body.messages.find(message => message.role === 'user' && Array.isArray(message.content))
   expect(user?.role).toBe('user')
-  const content = user?.content as { type: string; image_url?: { url: string } }[]
-  expect(content).toHaveLength(2)
-  for (const [index, part] of content.entries()) {
+  const content = user?.content as { type: string; text?: string; image_url?: { url: string } }[]
+  expect(content.map(item => item.type)).toEqual(['text', 'image_url', 'text', 'image_url'])
+  for (const [index, part] of content.filter(item => item.type === 'image_url').entries()) {
+    expect(content[2 * index]!.text).toContain([first.name, second.name][index])
     expect(part.type).toBe('image_url')
     const match = part.image_url?.url.match(/^data:image\/png;base64,([A-Za-z0-9+/]+={0,2})$/)
     expect(match).toBeTruthy()
@@ -113,16 +117,14 @@ it('S08-T02 sends two distinct image cards as decoded image bytes while read sta
     expect(decoded.info.width).toBe([4, 7][index])
     expect(decoded.info.height).toBe([5, 3][index])
   }
-  expect(JSON.stringify(user)).not.toContain('红色截图.png')
-  expect(JSON.stringify(user)).not.toContain('蓝色参考.png')
   expect(JSON.stringify(user)).not.toContain('pathHint')
 
   expect(run.initialPayload).toMatchObject({ payloadDigest: digest(requests[0]!.raw), selectionSource: { role: 'vision' }, userText: null,
     totals: { imageBytes: firstBytes.length + secondBytes.length, representationBytes: firstBytes.length + secondBytes.length },
     delivery: { status: 'sent' }, readStatus: 'unknown' })
   expect(run.initialPayload?.explicitAttachments).toMatchObject([
-    { attachmentId: first.id, representationId: 'original-image', name: first.name, originalDigest: digest(firstBytes), representationDigest: digest(firstBytes), contentIndex: 0, provenance: { originalDigest: digest(firstBytes), complete: true } },
-    { attachmentId: second.id, representationId: 'original-image', name: second.name, originalDigest: digest(secondBytes), representationDigest: digest(secondBytes), contentIndex: 1, provenance: { originalDigest: digest(secondBytes), complete: true } },
+    { attachmentId: first.id, representationId: 'original-image', name: first.name, originalDigest: digest(firstBytes), representationDigest: digest(firstBytes), contentIndex: 1, provenance: { originalDigest: digest(firstBytes), complete: true } },
+    { attachmentId: second.id, representationId: 'original-image', name: second.name, originalDigest: digest(secondBytes), representationDigest: digest(secondBytes), contentIndex: 3, provenance: { originalDigest: digest(secondBytes), complete: true } },
   ])
   expect(run.tools).toEqual([])
   expect(sent.conversation.messages[0]).toMatchObject({ role: 'user', text: '', attachmentIds: [first.id, second.id] })
@@ -193,6 +195,22 @@ it('S08-T02 sends two distinct image cards as decoded image bytes while read sta
     input: { attachmentId: randomUUID(), representationId: 'original-image' } })).toMatchObject({ kind: 'error' })
   expect(await documents.tools.execute(scopedRun, randomUUID(), { name: 'material.list', input: { path: '/private/ungranted.png' } }))
     .toMatchObject({ kind: 'error', code: 'not-authorized' })
+  expect(await documents.tools.execute(scopedRun, randomUUID(), { name: 'material.read', input: { path: '原图.png' } }))
+    .toMatchObject({ kind: 'error', code: 'not-authorized' })
+  const workspaceRun = randomUUID()
+  await fs.writeFile(path.join(root, '原图.png'), firstBytes)
+  await documents.tools.beginRun({ runId: workspaceRun, actor: 'agent', documents: [],
+    fileAccess: { workspaceRoot: root, permission: 'workspace' } })
+  const direct = await documents.tools.execute(workspaceRun, randomUUID(), { name: 'material.read',
+    input: { path: '原图.png', representation: 'image' } })
+  expect(direct).toMatchObject({ kind: 'read', data: { name: '原图.png', originalDigest: digest(firstBytes),
+    sections: [expect.objectContaining({ kind: 'image', width: 4, height: 5 })] } })
+  if (direct.kind !== 'read') throw new Error('Missing image result')
+  const { attachmentId } = direct.data as { attachmentId: string }
+  await fs.writeFile(path.join(root, '原图.png'), secondBytes)
+  expect(await documents.tools.execute(workspaceRun, randomUUID(), { name: 'material.read', input: { attachmentId } }))
+    .toMatchObject({ kind: 'read', data: { originalDigest: digest(firstBytes) } })
+  await documents.tools.stop(workspaceRun)
   const readResource = materialServices.materials!.readResource!
   expect(Buffer.from((await readResource({ runId: scopedRun, resourceId: materialImageSource(first.id, 'original-image') })).bytes)).toEqual(firstBytes)
   await expect(readResource({ runId: otherRun, resourceId: materialImageSource(first.id, 'original-image') })).rejects.toThrow('材料不在当前')

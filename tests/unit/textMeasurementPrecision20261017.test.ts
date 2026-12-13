@@ -3,23 +3,41 @@ import { afterAll, beforeAll, expect, it } from 'vitest'
 import { build } from 'esbuild'
 import { chromium, type Browser, type Page } from 'playwright'
 import type { HtmlDesignCapture } from '../../src/core/contentApply/assembly/htmlAssembly'
+import type { captureHtmlDesignViewport } from '../../src/main/workbench/contentApply/measurement/browserCapture'
+import type { measuredSlideTextDiagnostics } from '../../src/main/workbench/contentApply/measurement/measuredSlideTextDiagnostics'
 
 let browser: Browser, page: Page
 beforeAll(async () => {
-  const bundle = await build({ stdin: { contents: "export {captureHtmlDesignViewport} from './src/main/workbench/contentApply/measurement/browserCapture';export {cssUsesViewport} from './src/components/web/measuredFragmentBox';", resolveDir: process.cwd(), loader: 'ts' }, bundle: true, write: false, platform: 'browser', format: 'iife', globalName: 'PrecisionCapture', target: 'es2022' })
+  const bundle = await build({ stdin: { contents: "export {captureHtmlDesignViewport} from './src/main/workbench/contentApply/measurement/browserCapture';export {measuredSlideTextDiagnostics} from './src/main/workbench/contentApply/measurement/measuredSlideTextDiagnostics';", resolveDir: process.cwd(), loader: 'ts' }, bundle: true, write: false, platform: 'browser', format: 'iife', globalName: 'PrecisionCapture', target: 'es2022' })
   browser = await chromium.launch({ headless: true })
   page = await browser.newPage({ viewport: { width: 1280, height: 720 } })
   await page.addScriptTag({ content: bundle.outputFiles[0]!.text })
 })
 afterAll(async () => { await browser?.close() })
 
-async function capture(html: string) {
+async function capture(html: string, slide = false): Promise<HtmlDesignCapture> {
   await page.setContent(`<!doctype html><style>body{margin:0}</style>${html}`)
-  return page.evaluate(() => {
-    const api = (window as unknown as { PrecisionCapture: { captureHtmlDesignViewport(wait: number, css: unknown): Promise<HtmlDesignCapture>; cssUsesViewport: unknown } }).PrecisionCapture
-    return api.captureHtmlDesignViewport(200, api.cssUsesViewport)
-  })
+  return page.evaluate(checkSlide => {
+    const api = (window as unknown as { PrecisionCapture: { captureHtmlDesignViewport: typeof captureHtmlDesignViewport; measuredSlideTextDiagnostics: typeof measuredSlideTextDiagnostics } }).PrecisionCapture
+    return api.captureHtmlDesignViewport(200, undefined, undefined, checkSlide ? api.measuredSlideTextDiagnostics : undefined)
+  }, slide)
 }
+
+it('reports clipped slide captions and text covered by opaque footer paint', async () => {
+  const stage = `<main style="width:1280px;height:720px;position:relative;overflow:hidden;font:32px Arial">
+    <span style="position:absolute;top:740px">Missing caption</span>
+    <div aria-hidden="true" style="position:absolute;top:750px">Decoration</div>
+    <span style="position:absolute;top:640px">Hidden by footer</span>
+    <div style="position:absolute;top:100px;height:20px;overflow:auto"><p style="margin-top:750px">Scrollable text</p></div>
+    <footer style="position:absolute;top:640px;width:500px;height:50px;background:white"></footer></main>`
+  const layout = (measured: HtmlDesignCapture) => measured.diagnostics.filter(d => ['html-text-clipped', 'html-footer-text-overlap'].includes(d.code))
+  expect(layout(await capture(stage, true))).toEqual([
+    expect.objectContaining({ code: 'html-text-clipped', message: expect.stringContaining('Missing caption') }),
+    expect.objectContaining({ code: 'html-footer-text-overlap', message: expect.stringContaining('Hidden by footer') }),
+  ])
+  expect(layout(await capture(stage.replace('background:white', 'background:transparent'), true))).toHaveLength(1)
+  expect(layout(await capture(stage.replace('overflow:hidden', 'overflow:auto'), true))).toEqual([])
+})
 
 it('keeps the actual subpixel widths of the frozen one-line example instead of CSSOM serialization', async () => {
   const measured = await capture(`<div style="position:relative;width:1280px;height:720px;font-family:'Microsoft YaHei',sans-serif"><p id="parameters" style="position:absolute;left:52px;top:489px;font-size:22px;margin:0">P = 30 毫米　f = 0.6（60%）　I = 20 毫米</p><p id="result" style="position:absolute;left:52px;top:532px;font-size:28px;font-weight:bold;margin:0">3000 升总雨量 = 800 升入渗 + 2200 升径流</p></div>`)

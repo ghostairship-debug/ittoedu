@@ -24,7 +24,7 @@ it('offers an explicit whole-page delete on all root cards, preserving the other
     const before = session.read()
     const label = card.kind === 'slide' ? '整个演示场景' : card.kind === 'flow' ? '流式页' : '无限画布'
     const button = screen.getByRole('button', { name: `删除${label}：${card.page.label}` })
-    expect(button).toHaveTextContent('删除整页')
+    expect(button).toHaveAttribute('title', expect.stringContaining(`删除${label}及`))
     fireEvent.click(button)
     const dialog = screen.getByRole('alertdialog', { name: `删除${label}？` })
     expect(dialog).toHaveTextContent(card.kind === 'slide' ? '命名状态' : card.kind === 'flow' ? '全部正文' : '全部对象和镜头')

@@ -7,6 +7,8 @@ import { selectActiveSlideContentEdit, useEditorStore } from '../../store/editor
 import { useCourseV10Runtime } from '../../components/CourseV10RuntimeView'
 import { SlideLocationWorkspace, type SlideWorkspaceSnapshot, type SlideWorkspacePorts } from './SlideLocationWorkspace'
 import { insertNativeMediaDrop } from '../../app/useMediaImport'
+import { componentContainers } from '../../../shared/contracts/component-platform/project'
+import { componentBackgroundAssetIds } from '../../../shared/componentBackgroundPaint'
 
 interface SlideWorkspaceConnectorProps {
   onAddImage(x?: number, y?: number): void
@@ -18,8 +20,19 @@ interface SlideWorkspaceConnectorProps {
 export function SlideWorkspaceConnector(props: SlideWorkspaceConnectorProps) {
   const runtime = useCourseV10Runtime()
   const runtimeRef = useRef(runtime); runtimeRef.current = runtime
-  const mimeTypes = useMemo(() => Object.fromEntries(Object.values(runtime.project.assets).map(asset => [asset.id, asset.mimeType ?? 'application/octet-stream'])), [runtime.project.assets])
-  const assetUrls = useAssetObjectUrls(runtime.resources.assets, mimeTypes)
+  const backgroundAssets = useMemo(() => {
+    const files: Record<string, Uint8Array> = {}, mimeTypes: Record<string, string> = {}
+    const ids = new Set([...componentBackgroundAssetIds(runtime.project.background),
+      ...componentContainers(runtime.project).flatMap(surface => componentBackgroundAssetIds(surface.background))])
+    for (const id of ids) {
+      const bytes = runtime.resources.assets[id]
+      if (!bytes) continue
+      files[id] = bytes
+      mimeTypes[id] = runtime.project.assets[id]?.mimeType ?? 'application/octet-stream'
+    }
+    return { files, mimeTypes }
+  }, [runtime.project, runtime.resources.assets])
+  const assetUrls = useAssetObjectUrls(backgroundAssets.files, backgroundAssets.mimeTypes)
   const assetUrlsRef = useRef(assetUrls); assetUrlsRef.current = assetUrls
   const source = useEditorStore(useShallow(state => ({
     courseView: state.courseView, canvasMode: state.canvasMode,
@@ -29,6 +42,7 @@ export function SlideWorkspaceConnector(props: SlideWorkspaceConnectorProps) {
     const state = useEditorStore.getState(), view = state.courseBridge.read()
     return {
       project: view.activeDocumentId === runtime.documentId ? runtimeRef.current.project : null,
+      resources: runtimeRef.current.resources,
       documentId: view.activeDocumentId, epoch: view.snapshot?.epoch, surfaceId: view.surfaceId, selectedInstanceIds: view.selectedInstanceIds,
       interactionSelection: view.interactionSelection,
       rootInstanceId: view.rootInstanceId, editingContainerId: view.editingContainerId, activeGroupId: view.activeGroupId,
@@ -38,6 +52,7 @@ export function SlideWorkspaceConnector(props: SlideWorkspaceConnectorProps) {
   }
   const snapshot: SlideWorkspaceSnapshot = {
     project: source.courseView.activeDocumentId === runtime.documentId ? runtime.project : null,
+    resources: runtime.resources,
     documentId: source.courseView.activeDocumentId, epoch: source.courseView.snapshot?.epoch, surfaceId: source.courseView.surfaceId, selectedInstanceIds: source.courseView.selectedInstanceIds,
     interactionSelection: source.courseView.interactionSelection,
     rootInstanceId: source.courseView.rootInstanceId, editingContainerId: source.courseView.editingContainerId, activeGroupId: source.courseView.activeGroupId,
@@ -56,6 +71,7 @@ export function SlideWorkspaceConnector(props: SlideWorkspaceConnectorProps) {
     return {
       read, report,
       capture: documentId => state().courseBridge.captureTarget(documentId ?? runtime.documentId),
+      captureGestureTarget: documentId => state().courseBridge.captureOwnedTarget(documentId ?? runtime.documentId),
       commit: (edits, target, group) => state().courseBridge.editCaptured(state().courseBridge.capture(edits, target), group),
       edit: (edits, group) => runtime.edit(edits, group),
       select: ids => runtime.selectInstances(ids),
@@ -73,11 +89,7 @@ export function SlideWorkspaceConnector(props: SlideWorkspaceConnectorProps) {
         await current.resetPlayback(playing, scope && !current.project.rootIds.includes(scope) ? scope : undefined)
         if (state().courseView.activeDocumentId !== runtime.documentId) runtime.setPlaying(false)
       },
-      setCanvasMode: mode => {
-        if (state().courseView.snapshot?.humanEditingBlocked) { state().setCanvasMode(mode); return }
-        if (mode === 'run') safe(state().commitSlideContentEdit().then(() => state().setCanvasMode(mode)))
-        else state().setCanvasMode(mode)
-      },
+      setCanvasMode: mode => state().setCanvasMode(mode),
       setDrawTool: tool => state().setSlideDrawTool(tool),
       paste: () => { safe(state().pasteNodes()) }, selectAll: () => state().selectAllNodes(),
       beginTextEdit: id => state().beginSlideDataEdit(id),

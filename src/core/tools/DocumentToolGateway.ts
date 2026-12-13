@@ -36,7 +36,8 @@ import { courseSettingsEdits, surfaceSettingsEdits } from '../course/courseSeman
 import { courseConfigureInputSchema, objectUpdatePropertiesInputSchema } from './toolSchemas'
 import { duplicateSurfaceEdits } from '../course/courseSurfaceStructure'
 import { RECIPE_CATALOG, planCourseRecipeEdits } from '../course/courseRecipeEdits'
-import { inspectCourseRemixSlots, planCourseStyleRemixEdits, planCourseProductivityEdits } from '../course/courseProductivityEdits'
+import { inspectCourseRemixSlots, inspectCourseTemplateFields, planCourseTemplateFieldEdits, planCourseStyleRemixEdits, planCourseProductivityEdits, type CourseTemplateField } from '../course/courseProductivityEdits'
+import { planCourseTemplateTableEdits } from '../course/courseTemplateTable'
 import { prepareCourseTeacherControllerEdits } from '../course/courseElementInsertion'
 import { planCourseElementInsertion, CourseInsertionError } from '../course/courseElementInsertPlan'
 import { prepareCourseFlowColumns } from '../course/courseFlowLayoutEdits'
@@ -76,6 +77,9 @@ import { coursewarePlanningStage, profileSkillNames, selectedTaskSkill, skillCap
 import { ComponentProjectFileCoordinator, componentProjectSettings, componentProjectFileSchemas, componentProjectFiles, prepareComponentProjectFileSource, componentProjectSurfaceId, componentFileContentSource, canonicalComponentFileEdits, type ComponentProjectSnapshot, type ComponentProjectFileInput, type ComponentProjectFile, type ComponentProjectFileScope } from '../projectFiles/componentPlatform'
 import type { ContentApplyRequest, ContentApplyResult, ContentApplySource, ContentApplyIntent, ContentApplyDiagnostic, ContentApplyPlan, ContentApplyPlanOptions } from '../contentApply/planning/types'
 import { readHtmlAuthoringRecords } from '../../shared/html/htmlAuthoringRecords'
+import { htmlElementCommand, selectedHtmlElement } from '../../shared/html/htmlElementProperties'
+import { prepareHtmlSourceEdit } from '../../shared/html/htmlSourceEdits'
+import { applyPageDraftStyle } from '../../shared/html/pageDraftStyle'
 import { planAggregateMarkdownTextEdit } from '../../shared/document/aggregateTextEdit'
 import type { SpatialViewportCapture } from '../../shared/workbench/spatialViewport'
 import { courseInteractionRuleReference, type CourseAuthoringReference } from '../course/courseAuthoringReferences'
@@ -137,6 +141,8 @@ interface Handle {
   historyConflict?: boolean
   /** A conflict may still have an exact current range for an explicit reread. */
   recoveryTarget?: ToolTarget
+  templateFields?: ReadonlyMap<string, CourseTemplateField>
+  remixSlots?: ReturnType<typeof inspectCourseRemixSlots>['slots']
   source?: string
   writable: boolean
   readOnly?: boolean
@@ -149,6 +155,15 @@ export function documentSnapshotFacts(snapshot: DocumentSnapshot) {
   return { documentId: snapshot.documentId, epoch: snapshot.epoch, revision: snapshot.revision, dirty: snapshot.dirty,
     kind: snapshot.model.kind, ...(snapshot.binding.kind === 'file' ? { path: snapshot.binding.path } : { suggestedName: snapshot.binding.suggestedName }) }
 }
+// Isolated manuscript tasks consume materials and deliver text. Job management
+// and connected-service catalogs remain available via exact name or family.
+function deferredPlanningTool(name: string): boolean {
+  const family = familyOfTool(name)
+  if (family === 'jobs') return !['delegate.message', 'job.wait'].includes(name)
+  if (family === 'external') return !['web.search', 'web.open'].includes(name)
+  return false
+}
+
 function sourceField(target: ToolTarget): boolean { return target.kind === 'text-selection' ? target.fragments.every(fragment => sourceField(fragment.target)) : target.kind === 'markdown-range' || target.kind === 'html-author-field' && Boolean(target.source) }
 function componentRange(target: ToolTarget): boolean { return target.kind === 'course-instance' && Boolean(target.authorField) || isCourseInstanceRange(target) || target.kind === 'text-selection' && target.fragments.some(fragment => isCourseInstanceRange(fragment.target)) }
 function mapSourceTarget(before: string, after: string, target: ToolTarget): ToolTarget {
@@ -194,6 +209,7 @@ function writableKinds(model: DocumentModel, writable: readonly ToolTarget[]): T
 export interface DocumentToolGatewayOptions { prepareImage?: PrepareImageResourcePort; prepareMedia?: PrepareMediaResourcePort; services?: HostToolServices;
   /** Main's existing read path owner canonicalizes a physical path; virtual project paths stay in their owner. */
   resolveFilePath?(from: string, fileAccess: ToolRunGrant['fileAccess'], runId: string): Promise<string>
+  readRunTextFile?(from: string, fileAccess: ToolRunGrant['fileAccess'], runId: string): Promise<string>
   prepareSpatialViewport?(documentId: string, surfaceId: string): Promise<SpatialViewportCapture>
   measureExistingLayout?(request:ExistingLayoutRequest):Promise<readonly ExistingLayoutMeasurement[]>
   prepareInput?(documentId: string): Promise<void>
@@ -202,7 +218,9 @@ export interface DocumentToolGatewayOptions { prepareImage?: PrepareImageResourc
     verifyDiagnostic?(snapshot: ComponentProjectSnapshot, diagnostic: Pick<ContentApplyDiagnostic, 'code' | 'instanceId' | 'reference'>): Promise<{
       state: 'resolved' | 'unresolved' | 'unknown'; code: string; instanceId?: string; reference?: string; assetId?: string; reason: string }>
     apply(input: { baseline: ComponentProjectSnapshot; request: ContentApplyRequest; operationId: string; requestDigest: string; runId: string; runLeaseId: string; actor: ToolRunGrant['actor']; readExpectations?: ComponentExpectation[]; assertActive(): void }): Promise<ContentApplyResult>
-    source(from: string, fileAccess: ToolRunGrant['fileAccess'], sourceHtml?: string): Promise<ComponentProjectFileInput>
+    source(from: string, fileAccess: ToolRunGrant['fileAccess'], sourceHtml?: string, sharedCss?: string): Promise<ComponentProjectFileInput>
+    presentationScript?(from: string, fileAccess: ToolRunGrant['fileAccess']): Promise<{ markdown: string; directory: string }>
+    inlinePage?(assetBase: string, content: string, fileAccess: ToolRunGrant['fileAccess']): Promise<ComponentProjectFileInput>
     prepareSource?(input: ComponentProjectFileInput, file: ComponentProjectFile, intent: ContentApplyIntent,
       resources?: { readImage(source: string): Promise<HostImageInput | null> }): Promise<ContentApplySource>
   }
@@ -306,14 +324,30 @@ export class DocumentToolGateway implements ToolGateway {
         const prepared = await this.prepareSettingsBackground(runId, settings.background)
         return [...prepared.resources, ...courseSettingsEdits(snapshot.model.project, { ...settings, background: prepared.background })]
       },
-      source: async (runId, from, snapshot, sourceHtml) => {
+      source: async (runId, from, snapshot, sourceHtml, sharedCss) => {
         const run = this.run(runId), port = this.options.componentContent
         if (run.stopped || !port) throw new ToolError('service-unavailable', '内容源服务不可用')
         if (this.images.has(from) || this.hostTools.isImageSource(from)) {
           const file = await this.readImageResource(runId, snapshot.documentId, from)
           return { filename: file.filename, bytes: file.bytes }
         }
-        const result = await this.readComponentSource(runId, from, sourceHtml)
+        const result = await this.readComponentSource(runId, from, sourceHtml, sharedCss)
+        if (run.stopped) throw new ToolError('run-stopped', '任务已停止')
+        return result
+      },
+      presentationScript: async (runId, from) => {
+        const run = this.run(runId), read = this.options.componentContent?.presentationScript
+        if (!read) throw new ToolError('service-unavailable', '当前宿主无法读取呈现脚本。')
+        if (run.stopped) throw new ToolError('run-stopped', '任务已停止')
+        const result = await read(from, run.grant.fileAccess)
+        if (run.stopped) throw new ToolError('run-stopped', '任务已停止')
+        return result
+      },
+      inlinePage: async (runId, assetBase, content) => {
+        const run = this.run(runId), port = this.options.componentContent
+        if (!port?.inlinePage) throw new ToolError('service-unavailable', '当前宿主无法读取内联页面的素材目录。')
+        if (run.stopped) throw new ToolError('run-stopped', '任务已停止')
+        const result = await port.inlinePage(assetBase, content, run.grant.fileAccess)
         if (run.stopped) throw new ToolError('run-stopped', '任务已停止')
         return result
       },
@@ -332,12 +366,14 @@ export class DocumentToolGateway implements ToolGateway {
     })
   }
 
-  private async readComponentSource(runId: string, from: string, sourceHtml?: string): Promise<ComponentProjectFileInput> {
+  private async readComponentSource(runId: string, from: string, sourceHtml?: string, sharedCss?: string): Promise<ComponentProjectFileInput> {
     const run = this.run(runId), port = this.options.componentContent
     if (run.stopped) throw new ToolError('run-stopped', '任务已停止')
     if (!port) throw new ToolError('service-unavailable', '内容源服务不可用')
     const group = await this.hostTools.readArtifactGroup(runId, from)
-    const input = group ?? await port.source(from, run.grant.fileAccess, sourceHtml)
+    const input = group ?? await port.source(from, run.grant.fileAccess, sourceHtml, sharedCss)
+    if (group && sharedCss && group.text !== undefined && /\.html?$/i.test(group.filename))
+      input.text = applyPageDraftStyle(group.text, sharedCss)
     if (run.stopped) throw new ToolError('run-stopped', '任务已停止')
     return input
   }
@@ -695,8 +731,14 @@ export class DocumentToolGateway implements ToolGateway {
       if (skillCapabilityProfile(parsed.data.skill) === 'office') run.loadedFamilies.add('office')
       // The root routes planning stages; only its production reference discloses authoring.
       // Reading a page method must still preserve the compact native/content schema.
-      if ((production || parsed.data.skill !== 'orchestrate-courseware' && skillCapabilityProfile(parsed.data.skill) === 'glx')
-        && run.initialToolProfile !== 'glx-page') run.loadedFamilies.add('content')
+      if (run.initialToolProfile !== 'glx-page') {
+        if (production) {
+          // The production entry uses these project operations. Other content
+          // schemas stay with their registered tools until an author needs them.
+          for (const name of ['project.list', 'project.read', 'project.apply']) run.loadedNames.add(name)
+        } else if (parsed.data.skill !== 'orchestrate-courseware' && skillCapabilityProfile(parsed.data.skill) === 'glx')
+          run.loadedFamilies.add('content')
+      }
       if (production || parsed.data.skill === 'edit-content') {
         run.courseAuthoring = production
       } else if (parsed.data.skill === 'build-courseware-project') {
@@ -768,6 +810,7 @@ export class DocumentToolGateway implements ToolGateway {
       ? run.grant.fileAccess.permission === 'read-only' ? 'read' as const : 'write' as const : undefined
     const support = {
       ...this.hostTools.supportContext(), componentContent: !!this.options.componentContent,
+      htmlElement: run.grant.contentOutput?.htmlElement === true,
       courseAuthoring: run.courseAuthoring, workbenchServices: !!run.grant.fileAccess,
       fileAccess: run.grant.fileAccess?.permission === 'read-only' ? 'read' as const : 'write' as const,
     }
@@ -777,8 +820,9 @@ export class DocumentToolGateway implements ToolGateway {
     const allowed = toolCatalog.filter(tool => tool.supports(support)).map(tool => tool.name)
     run.toolScopes = scopes
     const profile = run.initialToolProfile ?? (scopes.some(scope => scope.kind === 'course-v10') ? 'glx' : 'general')
+    const planning = !!run.taskCapabilities && !!coursewarePlanningStage(run.taskCapabilities)
     const initial = new Set(visibleRunToolNames(selectRunToolNames(scopes, { standaloneImage, projectFiles }, support),
-      new Set(), profile))
+      new Set(), profile).filter(name => !planning || !deferredPlanningTool(name)))
     const names = visibleRunToolNames(allowed, run.loadedFamilies, profile, run.loadedNames)
       .filter(name => initial.has(name) || run.loadedNames.has(name)
         || !!familyOfTool(name) && run.loadedFamilies.has(familyOfTool(name)!))
@@ -1379,7 +1423,7 @@ export class DocumentToolGateway implements ToolGateway {
           })
         } else if (mutation.name === 'course.configure' && target.kind === 'document') {
           paths = Object.keys(mutation.input.settings).map(field => [field])
-        } else if (mutation.name === 'text.replace' || mutation.name === 'text.format') {
+        } else if (mutation.name === 'text.replace' || mutation.name === 'text.format' || mutation.name === 'html.update') {
           const snapshot = await this.registry.get(handle.documentId).drain()
           const fields = target.kind === 'text-selection' ? target.fragments.map(fragment => fragment.target) : [target]
           paths = fields.flatMap(field => {
@@ -2003,7 +2047,7 @@ export class DocumentToolGateway implements ToolGateway {
     const handles = Promise.all(mutations.map(async (mutation, operationIndex) => {
       try {
       if (mutation.name === 'object.layout') return this.handle(runId, mutation.input.targets[0])
-      if (mutation.name === 'text.replace') {
+      if (mutation.name === 'text.replace' || mutation.name === 'html.update') {
         const target = mutation.input.target ?? this.run(runId).contentTarget
         if (!target) throw new ToolError('invalid-target', '当前任务没有默认文字目标；请使用已观察的可写目标')
         return this.handle(runId, target)
@@ -2222,6 +2266,10 @@ export class DocumentToolGateway implements ToolGateway {
     target: ToolTarget; basis?: ComponentProjectSnapshot
   } {
     const target = handle.target
+    // The template reader captures each selected field's identity and text. Unrelated
+    // edits in the meantime can coexist with the field-local comparison during planning.
+    if (mutation.name === 'course.productivity' && mutation.input.request.kind === 'fields')
+      return { target: this.resolve(handle, snapshot, true, false) }
     if (snapshot.model.kind !== 'course-v10' || target.kind !== 'course-instance' || target.authorField || target.dataPath
       || target.from !== undefined || (mutation.name !== 'text.replace' && mutation.name !== 'text.format' && mutation.name !== 'object.update')
       || !handle.conflicted && handle.revision === snapshot.revision)
@@ -3246,11 +3294,27 @@ export class DocumentToolGateway implements ToolGateway {
         const handle = this.handle(runId, input.target)
         await this.options.prepareInput?.(handle.documentId)
         const snapshot = await this.registry.get(handle.documentId).drain(), target = this.resolve(handle, snapshot, false)
-        if (snapshot.model.kind !== 'course-v10' || target.kind !== 'course-surface') throw new ToolError('invalid-target', '参考改写需要已观察页面')
+        if (snapshot.model.kind !== 'course-v10') throw new ToolError('invalid-target', '参考改写需要果铃工程')
+        if (input.scope === 'course') {
+          if (target.kind !== 'document' && target.kind !== 'course-surface') throw new ToolError('invalid-target', '整课模板字段需要已观察文档或页面')
+          const document = { kind: 'document' } as const
+          const writable = handle.writable && this.canWrite(this.run(runId), snapshot, document)
+          const inspected = this.capture(runId, snapshot, document, writable, handle.readOnly)
+          const fields = new Map(inspectCourseTemplateFields(snapshot.model.project).map((field, index) => [`f${index + 1}`, field]))
+          this.handle(runId, inspected).templateFields = fields
+          return { kind: 'read', data: { target: inspected, fields: Array.from(fields, ([id, field]) => ({
+            id, owner: field.owner, original: field.original,
+            ...(field.label !== field.original ? { label: field.label } : {}),
+            ...(field.property !== '正文' ? { property: field.property } : {}),
+          })) } }
+        }
+        if (target.kind !== 'course-surface') throw new ToolError('invalid-target', '参考页改写需要已观察页面')
         const preview = inspectCourseRemixSlots(snapshot.model.project, target.surfaceId)
-        return { kind: 'read', data: { target: this.refreshReadHandle(handle, snapshot, target), label: preview.sourceLabel,
+        const inspected = this.refreshReadHandle(handle, snapshot, target)
+        this.handle(runId, inspected).remixSlots = preview.slots
+        return { kind: 'read', data: { target: inspected, label: preview.sourceLabel,
           slots: preview.slots.map(slot => ({ id: slot.id, label: slot.label, original: slot.original, capacity: slot.capacity,
-            ...('issue' in slot && typeof slot.issue === 'string' && slot.issue ? { issue: slot.issue } : {}) })), issues: preview.issues } }
+            ...(slot.property !== '正文' ? { property: slot.property } : {}) })), issues: preview.issues } }
       },
       readSkill: input => this.readSkill(runId, input),
       listSkills: input => this.hostTools.listSkills(runId, input, this.runCapabilitySelection(runId)),
@@ -3519,6 +3583,7 @@ export class DocumentToolGateway implements ToolGateway {
     const componentReadPaths = new Map<string, string[]>()
     const componentSplices: ComponentTextSplice[] = []
     const advisories: ToolAdvisory[] = []
+    let templateRows: Extract<ToolResult, { kind: 'document-operation' }>['templateRows']
     for (let i = 0; i < mutations.length; i += 1) {
       const mutation = mutations[i]
       try {
@@ -3711,12 +3776,40 @@ export class DocumentToolGateway implements ToolGateway {
           continue
         }
         if (mutation.name === 'surface.recipe' || mutation.name === 'surface.remix' || mutation.name === 'course.productivity') {
-          if (target.kind !== 'course-surface') throw new ToolError('invalid-target', '此操作需要已观察页面')
           const localRecipe = mutation.name === 'surface.recipe' && mutation.input.placement === 'current-page'
           if (!localRecipe && (mutation.name !== 'course.productivity' || mutation.input.request.scope !== 'page') && !this.canWrite(run, snapshot, { kind: 'document' }))
             throw new ToolError('not-authorized', '此操作涉及整课或全局内容，需要整课授权')
           let edits: ComponentEdit[], nextTarget: ToolTarget = target, readPaths: string[][] = []
-          if (mutation.name === 'surface.recipe') {
+          if (mutation.name === 'course.productivity') {
+            const request = mutation.input.request
+            if (request.kind === 'fields') {
+              if (target.kind !== 'document') throw new ToolError('invalid-target', '整课模板填写需要副本文档的 target')
+              if (request.table) {
+                if (!this.options.readRunTextFile) throw new ToolError('service-unavailable', '当前宿主没有业务表文件读取服务')
+                const source = await this.options.readRunTextFile(request.table.from, run.grant.fileAccess, runId)
+                const plan = planCourseTemplateTableEdits(model.project, source, request.table)
+                edits = plan.edits
+                templateRows ??= { total: 0, matched: 0, issues: [] }
+                templateRows.total += plan.receipt.total
+                templateRows.matched += plan.receipt.matched
+                templateRows.issues.push(...plan.receipt.issues.map(issue => ({ ...issue, from: request.table!.from })))
+              } else {
+                const fields = handles[i].templateFields
+                if (!fields || !request.replacements) throw new ToolError('invalid-target', '请使用 surface.remix.inspect(scope=course) 返回的 target 与字段引用')
+                edits = planCourseTemplateFieldEdits(model.project, fields, request.replacements)
+              }
+            } else {
+              if (target.kind !== 'course-surface' && !(target.kind === 'document' && request.scope === 'course'))
+                throw new ToolError('invalid-target', '整课操作需要已观察文档或页面；局部操作需要已观察页面')
+              const surfaceId = target.kind === 'course-surface' ? target.surfaceId : null
+              const stateId = target.kind === 'course-surface' ? target.stateId ?? null : null
+              const project = request.scope === 'course' ? model.project : resolveComponentPresentation(model.project, surfaceId, stateId)
+              const result = planCourseProductivityEdits(project, surfaceId, request)
+              edits = request.scope === 'course' ? result.edits : mapWorkingPresentation(model.project, surfaceId, stateId, result.edits)
+              advisories.push(...result.unsupported.map(message => ({ step: i + 1, code: 'authoring-preserved' as const, message })))
+            }
+          } else if (target.kind !== 'course-surface') throw new ToolError('invalid-target', '此操作需要已观察页面')
+          else if (mutation.name === 'surface.recipe') {
             if (localRecipe && target.stateId) throw new ToolError('state-placement-unsupported', '局部互动属于基础内容，请选择基础页面，不在命名展示状态中插入。')
             const result = planCourseRecipeEdits(model.project, { ...mutation.input, surfaceId: target.surfaceId, stateId: target.stateId }, { createId: this.createId })
             if (!result.ok) throw new ToolError('invalid-content', result.reason)
@@ -3724,16 +3817,10 @@ export class DocumentToolGateway implements ToolGateway {
               throw new ToolError('not-authorized', '新增共享状态会修改整课逻辑，需要整课授权；可使用已声明的数值状态或保留组件独立值。')
             edits = result.edits; readPaths = result.readPaths; nextTarget = { kind: 'course-surface', surfaceId: result.createdLocationId }
             createdProducts.set(i, edits.flatMap(edit => edit.type === 'instance.insert' ? edit.rootIds : []))
-          } else if (mutation.name === 'surface.remix') {
-            const result = planCourseStyleRemixEdits(model.project, target.surfaceId, mutation.input.replacements, this.createId,
-              { title: mutation.input.title, placement: mutation.input.placement })
-            edits = result.edits; readPaths = result.readPaths; nextTarget = { kind: 'course-surface', surfaceId: result.createdSurfaceId }
           } else {
-            const project = mutation.input.request.scope==='course' ? model.project : resolveComponentPresentation(model.project, target.surfaceId, target.stateId ?? null)
-            const result = planCourseProductivityEdits(project, target.surfaceId, mutation.input.request)
-            edits = result.edits
-            advisories.push(...result.unsupported.map(message => ({ step: i + 1, code: 'authoring-preserved' as const, message })))
-            if(mutation.input.request.scope!=='course')edits = mapWorkingPresentation(model.project, target.surfaceId, target.stateId ?? null, edits)
+            const result = planCourseStyleRemixEdits(model.project, target.surfaceId, mutation.input.replacements, this.createId,
+              { title: mutation.input.title, placement: mutation.input.placement, observed: handles[i].remixSlots ?? [] })
+            edits = result.edits; readPaths = result.readPaths; nextTarget = { kind: 'course-surface', surfaceId: result.createdSurfaceId }
           }
           const command = captureWorkingOperation(model.project, edits, readPaths)
           model = await applyPlanned(command); componentEdits.push(...command.edits)
@@ -4095,6 +4182,27 @@ export class DocumentToolGateway implements ToolGateway {
         finalTargets.push(target)
         continue
       }
+      if (mutation.name === 'html.update') {
+        if (!run.grant.contentOutput?.htmlElement || run.grant.contentOutput.documentId !== snapshot.documentId
+          || model.kind !== 'text' || target.kind !== 'markdown-range'
+          || !/\.html?$/i.test(snapshot.binding.kind === 'file' ? snapshot.binding.path : snapshot.binding.suggestedName))
+          throw new ToolError('invalid-target', '请使用独立 HTML 预览中拾取的元素。')
+        const node = selectedHtmlElement(model.source, target)
+        if (!node) throw new ToolError('invalid-target', '选区已不是完整的 HTML 元素，请重新拾取或编辑源码。')
+        const before = model.source
+        const edit = prepareHtmlSourceEdit(before, htmlElementCommand(node, mutation.input))
+        if (!edit.ok) throw new ToolError('invalid-content', edit.message)
+        if (edit.changed) {
+          model = await applyPlanned({ type: 'markdown.replace', source: edit.source })
+          sourceSplices.push(...edit.changes)
+          for (let j = 0; j < finalTargets.length; j++) {
+            const previous = finalTargets[j]
+            if (sourceField(previous)) finalTargets[j] = mapAcknowledgedSourceTarget(previous, edit.changes, before, edit.source)
+          }
+        }
+        finalTargets.push(edit.changed ? mapAcknowledgedRange(target, edit.changes) : target)
+        continue
+      }
       if (isSourceDocumentModel(model) && mutation.name === 'text.replace' && target.kind === 'html-author-field') {
         if (mutation.input.format === 'html') throw new ToolError('invalid-content', 'HTML 作者字段接受正文，不接受 HTML 标记')
         const beforeSource = model.source
@@ -4251,6 +4359,7 @@ export class DocumentToolGateway implements ToolGateway {
       }
     }
     return { kind: 'document-operation', result, affected, ...(products.length ? { products } : {}),
+      ...(templateRows && committed ? { templateRows } : {}),
       ...(states.length ? { states } : {}), ...(advisories.length ? { advisories } : {}) }
   }
 

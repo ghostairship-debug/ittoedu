@@ -16,9 +16,11 @@ export function NavigationTransitionFields({ transition, onChange }: {
       { value: 'slide', label: '滑入' }, { value: 'zoom', label: '轻缩放' },
       ...(custom ? [{ value: 'custom', label: '自定义关键帧' }] : []),
     ]} onChange={value => {
-      if (value === 'custom') { onChange({ ...transition, effect: undefined }); return }
+      // Zero bypasses both tracks at playback. Restore defaults only when choosing an active effect.
+      const durationMs = transition?.durationMs === 0 ? undefined : transition?.durationMs
+      if (value === 'custom') { onChange({ ...transition, effect: undefined, durationMs }); return }
       onChange(value === 'none' ? { ...transition, effect: 'none' }
-        : { effect: value as 'fade' | 'slide' | 'zoom', durationMs: transition?.durationMs ?? 240,
+        : { effect: value as 'fade' | 'slide' | 'zoom', durationMs: durationMs ?? 240,
           easing: transition?.easing ?? 'ease-out', ...(value === 'slide' ? { direction: transition?.direction ?? 'left' } : {}) })
     }} />
     {effect === 'custom' && <p className="property-hint">自定义关键帧和各轨道时序保持原配置；选择预置会改用对应效果。</p>}

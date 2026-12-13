@@ -24,7 +24,7 @@ it('keeps field menus and edit requests precise when switching fields inside the
     const view = useEditorStore(state => state.courseView)
     const selected = view.interactionSelection
     const liveSpot = selected?.kind === 'author-field' ? { ...spot(selected.field.dataPath![2] === '0' ? 'labelA' : 'labelB'), ...selected.field } : undefined
-    return <CourseEditorChromeContext.Provider value={{ documentId, mode: 'light', setMode() {} }}><main data-testid="canvas">
+    return <CourseEditorChromeContext.Provider value={{ documentId }}><main data-testid="canvas">
       <NativeSelectionContext documentId={documentId} revision={view.snapshot?.revision ?? 0} surfaceId={view.surfaceId} itemIds={view.selectedInstanceIds}
         enabled authorSpot={liveSpot} authorBounds={() => ({ left: 100, top: 100, width: 80, height: 30 })} />
     </main></CourseEditorChromeContext.Provider>

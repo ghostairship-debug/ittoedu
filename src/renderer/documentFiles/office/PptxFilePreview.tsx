@@ -3,6 +3,8 @@ import type { Presentation, Slide } from '@web-ppt/core'
 import type { Viewer } from '@web-ppt/viewer-core'
 import type { OfficeContentInspection, OfficeHistorySnapshot, PptxObjectEdit, PptxObjectInspection } from '../../../shared/workbench/officeFiles'
 import { PptxObjectPanel } from './PptxObjectPanel'
+import { FitRow } from '../../ui/FitRow'
+import { centerPptxViewport, fitPptxViewport, usePptxPan } from './pptxViewport'
 import './pptxFilePreview.css'
 
 export interface PptxFilePreviewProps {
@@ -42,6 +44,16 @@ interface ObjectDrag {
   pointer: number; mode: 'move' | 'resize'; x: number; y: number; startX: number; startY: number
   rect: SelectionRect; object: PptxObjectInspection; identity: { slide: number; part: string; partVersion: string; shapeId: string }
   inverse: DOMMatrix | null; pointsPerUnit: number
+}
+
+function disposeViewer(viewer: Viewer) {
+  viewer.onAnimStep = null
+  viewer.onChange = null
+  // The SDK's destroy() detaches the DOM but leaves delayed media commands
+  // alive. Settling the current animation first cancels those pending timers.
+  try {
+    if (viewer.animationDone > 0 && viewer.state.animate) viewer.finishAnimations()
+  } finally { viewer.destroy() }
 }
 
 /** Policy applies only to a disposable render projection; the original OOXML is untouched. */
@@ -97,10 +109,12 @@ export function PptxFilePreview({ bytes, name, active = true, initialSlide = 0, 
   const surface = useRef<HTMLDivElement>(null)
   const viewer = useRef<Viewer | null>(null)
   const rememberedIndex = useRef(Math.max(0, Math.trunc(initialSlide) || 0))
+  const rememberedStep = useRef(0)
   const pageListener = useRef(onPageChange); pageListener.current = onPageChange
   const [loaded, setLoaded] = useState<LoadedPresentation | null>(null)
   const [page, setPage] = useState(emptyPage)
   const [playing, setPlaying] = useState(startPlaying)
+  const pan = usePptxPan(viewport, active && Boolean(loaded) && !playing)
   const [retry, setRetry] = useState(0)
   const [error, setError] = useState<string | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
@@ -119,6 +133,10 @@ export function PptxFilePreview({ bytes, name, active = true, initialSlide = 0, 
   const editing = Boolean(onEdit && inspection)
   useEffect(() => { draftListener.current?.(fieldDirty) }, [fieldDirty])
   useEffect(() => () => draftListener.current?.(false), [])
+  useEffect(() => { rememberedStep.current = 0 }, [loaded, playing])
+  useEffect(() => {
+    if (active && playing) viewport.current?.focus({ preventScroll: true })
+  }, [active, playing])
 
   useEffect(() => {
     let live = true
@@ -154,7 +172,7 @@ export function PptxFilePreview({ bytes, name, active = true, initialSlide = 0, 
       live = false
       if (viewer.current && viewer.current.presentation === presentation) {
         for (const media of Array.from(surface.current?.querySelectorAll<HTMLMediaElement>('video,audio') ?? [])) media.pause()
-        viewer.current.destroy(); viewer.current = null
+        disposeViewer(viewer.current); viewer.current = null
       }
       presentation?.dispose?.()
     }
@@ -175,7 +193,7 @@ export function PptxFilePreview({ bytes, name, active = true, initialSlide = 0, 
     const playbackError = (event: Event) => {
       if (current && viewer.current === current) {
         for (const media of Array.from(container.querySelectorAll<HTMLMediaElement>('video,audio'))) media.pause()
-        current.destroy(); viewer.current = null
+        disposeViewer(current); viewer.current = null
       }
       fail((event as CustomEvent<unknown>).detail ?? '当前动画无法播放')
     }
@@ -218,16 +236,19 @@ export function PptxFilePreview({ bytes, name, active = true, initialSlide = 0, 
           index: Math.min(rememberedIndex.current, loaded.presentation.slides.length - 1), animate: playing, autoAdvance: playing, skipHidden: playing,
           media: 'player', textMode: 'auto',
         })
+        // Resume a hidden tab at its last click without replaying sounds or media commands.
+        if (rememberedStep.current > 0) {
+          current.finishAnimations()
+          for (let step = current.animationDone; step > rememberedStep.current; step--) current.prev()
+        }
         viewer.current = current
         current.onChange = sync; current.onAnimStep = sync
         current.onLinkClick = href => { setLinkNotice(`外部链接：${href}。可用系统应用打开原件后访问。`); return true }
         const fit = () => {
           if (!current || !live) return
-          const width = Math.max(1, available.clientWidth - 32), height = Math.max(1, available.clientHeight - 32)
-          const scale = Math.min(width / loaded.presentation.width, height / loaded.presentation.height)
-          container.style.width = `${loaded.presentation.width * scale}px`
-          container.style.height = `${loaded.presentation.height * scale}px`
+          const scale = fitPptxViewport(available, container, loaded.presentation)
           current.setZoom(scale)
+          centerPptxViewport(available)
         }
         observer = new ResizeObserver(fit); observer.observe(available); fit(); sync()
       } catch (reason) { fail(reason) }
@@ -237,7 +258,8 @@ export function PptxFilePreview({ bytes, name, active = true, initialSlide = 0, 
       container.removeEventListener('web-ppt-playback-error', playbackError)
       for (const media of [...previousMedia, ...Array.from(container.querySelectorAll<HTMLMediaElement>('video,audio'))]) media.pause()
       if (current && viewer.current === current) {
-        rememberedIndex.current = current.index; current.destroy(); viewer.current = null
+        rememberedIndex.current = current.index; rememberedStep.current = current.animationDone
+        disposeViewer(current); viewer.current = null
       }
       for (const font of registeredFonts) document.fonts.delete(font)
       container.replaceChildren()
@@ -253,7 +275,8 @@ export function PptxFilePreview({ bytes, name, active = true, initialSlide = 0, 
       const element = Array.from(container.querySelectorAll('[data-el]')).find(node => node.getAttribute('data-el') === selected.shapeId)
       if (!element) { setSelectionRect(null); return }
       const bounds = element.getBoundingClientRect(), parent = available.getBoundingClientRect()
-      const next = { left: bounds.left - parent.left, top: bounds.top - parent.top, width: bounds.width, height: bounds.height }
+      const next = { left: bounds.left - parent.left + available.scrollLeft, top: bounds.top - parent.top + available.scrollTop,
+        width: bounds.width, height: bounds.height }
       setSelectionRect(previous => previous && (Object.keys(next) as Array<keyof SelectionRect>).every(key => Math.abs(previous[key] - next[key]) < .1) ? previous : next)
     }
     const schedule = () => { cancelAnimationFrame(ticket); ticket = requestAnimationFrame(refresh) }
@@ -268,7 +291,7 @@ export function PptxFilePreview({ bytes, name, active = true, initialSlide = 0, 
     if (!current || error) return
     try { operation(current) }
     catch (reason) {
-      current.destroy(); viewer.current = null
+      disposeViewer(current); viewer.current = null
       setError(reason instanceof Error ? reason.message : String(reason))
     }
   }
@@ -327,7 +350,8 @@ export function PptxFilePreview({ bytes, name, active = true, initialSlide = 0, 
     let inverse: DOMMatrix | null = null
     try { inverse = parent instanceof SVGGraphicsElement ? parent.getScreenCTM()?.inverse() ?? null : null } catch { /* use the visible slide scale */ }
     const bounds = element.getBoundingClientRect(), view = viewport.current.getBoundingClientRect()
-    const rect = { left: bounds.left - view.left, top: bounds.top - view.top, width: bounds.width, height: bounds.height }
+    const rect = { left: bounds.left - view.left + viewport.current.scrollLeft, top: bounds.top - view.top + viewport.current.scrollTop,
+      width: bounds.width, height: bounds.height }
     const pointsPerUnit = inverse ? (inspection!.width / (loaded?.presentation.width ?? inspection!.width))
       : inspection!.width / Math.max(1, surface.current.getBoundingClientRect().width)
     const point = inverse ? new DOMPoint(event.clientX, event.clientY).matrixTransform(inverse) : new DOMPoint(event.clientX, event.clientY)
@@ -365,7 +389,7 @@ export function PptxFilePreview({ bytes, name, active = true, initialSlide = 0, 
   const ready = loaded?.bytes === bytes && page.count > 0 && !error
   const notice = ready && loaded ? loaded.notices.get(page.index) : undefined
   return <section className="pptx-file-preview" aria-label={`${name} PPTX ${editing ? '对象共编' : editorPlayback ? '播放' : '只读预览'}`} hidden={!active} onKeyDown={keydown}>
-    <header className="pptx-file-preview__toolbar">
+    <FitRow className="pptx-file-preview__toolbar" outerClassName="pptx-file-preview__bar" role="toolbar" aria-label="演示文稿预览工具">
       <span className="pptx-file-preview__identity"><strong title={name}>{name}</strong><span>{editing ? busy ? '正在保存…' : fieldDirty ? '有未应用输入' : '原演示文稿 · 已自动保存' : editorPlayback ? '原演示文稿 · 播放' : '原演示文稿 · 只读'}</span></span>
       <div className="pptx-file-preview__actions">
         {editing && <><button type="button" disabled={busy || fieldDirty || !history?.undoDepth || !onUndo} onClick={() => onUndo && void runAction(onUndo)}>撤销</button><button type="button" disabled={busy || fieldDirty || !history?.redoDepth || !onRedo} onClick={() => onRedo && void runAction(onRedo)}>重做</button></>}
@@ -373,15 +397,15 @@ export function PptxFilePreview({ bytes, name, active = true, initialSlide = 0, 
         {onOpenExternal && <button type="button" disabled={busy} onClick={() => void runAction(onOpenExternal)}>用系统应用打开</button>}
         <button type="button" disabled={busy || fieldDirty} onClick={() => void runAction(async () => { await onReload?.(); setRetry(value => value + 1) })}>重新载入</button>
       </div>
-    </header>
-    <div className="pptx-file-preview__navigation" role="group" aria-label="幻灯片导航">
+    </FitRow>
+    <FitRow className="pptx-file-preview__navigation" outerClassName="pptx-file-preview__bar" role="group" aria-label="幻灯片导航">
       <button type="button" disabled={fieldDirty || !ready || page.index === 0 && page.done === 0} onClick={() => navigate(current => current.prev())}>{playing ? '上一步' : '上一页'}</button>
       <span aria-live="polite">{ready ? `第 ${page.index + 1} / ${page.count} 页` : 'PPTX 预览'}</span>
       <button type="button" disabled={fieldDirty || !ready || page.index === page.count - 1 && !page.pending} onClick={() => navigate(current => current.next())}>{playing ? '下一步' : '下一页'}</button>
       <button type="button" aria-pressed={playing} disabled={fieldDirty || !ready} onClick={() => setPlaying(value => !value)}>{playing ? '结束播放' : '播放动画'}</button>
       {playing && ready && <span className="pptx-file-preview__step">本页动画 {page.done} / {page.total}</span>}
       {editing && !playing && <label className="pptx-file-preview__object-picker">当前对象 <select aria-label="选择幻灯片对象" disabled={!ready || busy} value={selected?.shapeId ?? ''} onChange={event => { if (event.target.value) selectObject(event.target.value); else if (!fieldDirty) setSelection(null) }}><option value="">点击画面或从此选择</option>{currentSlide?.shapes.map((object, index) => <option key={object.shapeId} value={object.shapeId}>{object.name || `对象 ${index + 1}`}</option>)}</select></label>}
-    </div>
+    </FitRow>
     <div className="pptx-file-preview__messages">
       <p>{editing ? '可选择原件对象修改。应用与拖动结束后自动保存；人工与 AI 修改共用撤销历史。' : editorPlayback ? '点击“返回编辑”可继续修改当前演示文稿。播放时按空格推进动画。' : '修改内容请导入为果铃作品，或用系统应用编辑原件。'} 复杂对象与动画可能与 PowerPoint 不同。</p>
       {notice?.unsupported.length ? <p role="status">本页包含受限对象：{[...new Set(notice.unsupported)].join('、')}。请在原应用核对显示。</p> : null}
@@ -396,7 +420,9 @@ export function PptxFilePreview({ bytes, name, active = true, initialSlide = 0, 
       {error && <p role="alert">PPTX 预览失败：{error}。可重新载入或用系统应用打开原件。</p>}
     </div>
     <div className="pptx-file-preview__body">
-    <div className="pptx-file-preview__viewport" ref={viewport} tabIndex={0} aria-label="幻灯片画面；选择对象可移动，播放时空格推进动画" onPointerMove={pointerMove} onPointerUp={event => endDrag(event)} onPointerCancel={event => endDrag(event, true)}>
+    <div className="pptx-file-preview__viewport" ref={viewport} tabIndex={0} aria-label="幻灯片画面；选择对象可移动，播放时空格推进动画"
+      {...pan.events} data-playing={playing} onPointerMove={event => { pan.events.onPointerMove(event); pointerMove(event) }}
+      onPointerUp={event => endDrag(event)} onPointerCancel={event => endDrag(event, true)}>
       {!ready && !error && <p className="pptx-file-preview__loading" role="status">正在载入演示文稿…</p>}
       <div className="pptx-file-preview__surface" ref={surface} aria-hidden={Boolean(error)} onPointerDown={surfacePointerDown} />
       {editing && !playing && ready && selected && selectionRect && <div className="pptx-file-preview__selection" style={selectionRect} aria-label={`已选择 ${selected.name || '对象'}`} onPointerDown={event => startDrag(event, selected, 'move')}>

@@ -83,7 +83,9 @@ async function fixture() {
   const compilation = new InMemoryComponentCompilation(createEsbuildComponentCompiler())
   const measure = vi.fn(async (request: HtmlDesignMeasurementRequest): Promise<HtmlAssembly> => {
     const second = request.html.includes('second-draft'), values = inputs(second), style = { 'font-size': '28px', 'font-family': 'Arial', color: '#123456', 'line-height': '36px' }
-    return { viewport: request.viewport, source: { html: request.html }, diagnostics: [], root: { kind: 'group', label: '首稿', sourcePath: [],
+    const diagnostics: HtmlAssembly['diagnostics'] = second ? [{ level: 'warning', code: 'html-text-clipped',
+      message: '图注“第二张图”行框 y=737–766，超出 720px 页面。', sourcePath: [1] }] : []
+    return { viewport: request.viewport, source: { html: request.html }, diagnostics, root: { kind: 'group', label: '首稿', sourcePath: [],
       frame: frame(0, 0, request.viewport.width, request.viewport.height), style: {}, pseudoElements: {}, decorations: [], sourceRegions: [], children: [
         { kind: 'text', label: '首稿标题', sourcePath: [0], frame: frame(30, 30, 600, 60), style, pseudoElements: {}, children: [], decorations: [], sourceRegions: [],
           content: { kind: 'element', tagName: 'h1', attributes: {}, style, pseudoElements: {}, children: [{ kind: 'text', text: '原生首稿' + (second ? 'B' : 'A') }] } },
@@ -178,6 +180,8 @@ it('keeps draft content ownership on the correct surfaces when empty pages occur
     expect(after.model.project.instances.old).toEqual(before.model.project.instances.old); expect(JSON.stringify(ack)).not.toContain(secret)
     expect(ack.contents, 'only populated draft pages emit content receipts').toHaveLength(2)
     expect(ack.contents.map((content: any) => content.surfaceId)).toEqual([surfaceIds[1], surfaceIds[3]])
+    expect(ack.pageDiagnostics).toEqual([{ level: 'warning', code: 'html-text-clipped', message: '图注“第二张图”行框 y=737–766，超出 720px 页面。',
+      sourcePath: [1], surfaceId: surfaceIds[3], path: ack.targets[3].path }])
     await continueNative(h, ack.contents[0], surfaceIds[1]); await continueNative(h, ack.contents[1], surfaceIds[3], true)
     const aPaths = new Set(ack.contents[0].files.map((file: any) => file.path)), bPaths = ack.contents[1].files.map((file: any) => file.path)
     expect(bPaths.every((path: string) => !aPaths.has(path))).toBe(true)

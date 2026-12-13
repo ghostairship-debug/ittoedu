@@ -3,6 +3,30 @@ import { chromium } from 'playwright'
 import { expect, it } from 'vitest'
 import { htmlActionScript, type HtmlPageActionResult, type HtmlPageState } from '../../src/main/workbench/observation/HtmlActionPageScript'
 
+it('reports only readable status text when the final line barely enters a scroll container', async () => {
+  const browser = await chromium.launch({ headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH })
+  try {
+    const page = await browser.newPage()
+    await page.setContent('<style>body {margin:0} main {width:200px;overflow:auto} [role=status] {width:5ch;word-break:break-all;font:20px/28px monospace;padding-bottom:50px}</style><main><div role="status">ABCDEFGHIJ</div></main>')
+    const lines = await page.getByRole('status').evaluate(element => {
+      const range = document.createRange()
+      range.selectNodeContents(element.firstChild!)
+      return [...range.getClientRects()].map(rect => ({ top: rect.top, bottom: rect.bottom }))
+    })
+    expect(lines).toHaveLength(2)
+    const read = async (height: number) => {
+      await page.locator('main').evaluate((element, pixels) => { element.style.height = pixels + 'px' }, height)
+      const snapshot = await page.evaluate(htmlActionScript({ type: 'observe' })) as HtmlPageState
+      return snapshot.elements.find(element => element.role === 'status')
+    }
+    expect(await read(lines[1]!.top + 2)).toMatchObject({ text: 'ABCDE', label: 'ABCDE' })
+    // The last line and the scroll clip share their painted edge.
+    expect(await read(lines[1]!.bottom - 1 / 16)).toMatchObject({ text: 'ABCDEFGHIJ', label: 'ABCDEFGHIJ' })
+    // All characters fit even though the status element's padding still overflows.
+    expect(await read(lines[1]!.bottom + 1)).toMatchObject({ text: 'ABCDEFGHIJ', label: 'ABCDEFGHIJ' })
+  } finally { await browser.close() }
+})
+
 it('observes and acts on viewport-propagated body overflow while retaining ordinary zero-height clipping', async () => {
   const browser = await chromium.launch({ headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH })
   try {

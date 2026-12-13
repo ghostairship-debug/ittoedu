@@ -2,7 +2,8 @@ import { useEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { Copy, X } from 'lucide-react'
 import type { DocumentSnapshot } from '../../../shared/workbench/document'
 import type { HtmlPreviewLease } from '../../../shared/workbench/htmlPreview'
-import type { HtmlSourceAddress, HtmlSourceEditLeafCommand } from '../../../shared/html/sourceEditCommands'
+import type { HtmlSourceAddress } from '../../../shared/html/sourceEditCommands'
+import { elementAttributeLabels, elementAttributeNames, elementTextNode, htmlElementCommand } from '../../../shared/html/htmlElementProperties'
 import { prepareExecutionContentOutput } from '../../../core/tools/ToolTargets'
 import { captureSelection, workbenchSelection } from '../../workbench/SelectionContextController'
 import { TextAiButton } from '../../workbench/elementCards/ElementTextCards'
@@ -14,11 +15,13 @@ import './htmlElementInspector.css'
 type Hit = Awaited<ReturnType<typeof inspectHtmlAt>>[number]
 interface InspectorProps {
   frame: RefObject<HTMLIFrameElement | null>
+  view?: { left: number; top: number; scale: number }
   committed: DocumentSnapshot
   analysis: HtmlSourceAnalysis
   lease: HtmlPreviewLease
   select(address: HtmlSourceAddress | null): void
   reveal?(address: HtmlSourceAddress): void
+  continueWithAi?(revision: number, probe: Hit['probe']): void
   close(): void
 }
 
@@ -29,27 +32,32 @@ const groups = [
   ['排版', { 'font-size': '字号', 'font-weight': '字重', 'line-height': '行高', 'text-align': '对齐' }],
   ['矢量', { fill: '填色', stroke: '描边', 'stroke-width': '描边宽度' }],
 ] as const
-const attributes = { title: '提示文字', 'aria-label': '无障碍名称', alt: '替代文字', placeholder: '占位文字', href: '链接地址' }
 
-function SourceAction({ committed, analysis, reveal, address, label }: Pick<InspectorProps, 'committed' | 'analysis' | 'reveal'>
-  & { address: HtmlSourceAddress; label: string }) {
+export async function prepareHtmlSourceCard(committed: DocumentSnapshot, analysis: HtmlSourceAnalysis, address: HtmlSourceAddress, label: string) {
+  const snapshot = await workbenchSelection.prepare(committed.documentId)
+  if (snapshot.documentId !== committed.documentId || snapshot.epoch !== committed.epoch || snapshot.revision !== committed.revision ||
+    snapshot.model.kind !== 'text' || snapshot.model.source !== analysis.source) throw new Error('源码已改变，请重新拾取。')
+  const { from, to } = address
+  const target = { kind: 'markdown-range' as const, from, to }
+  const output = prepareExecutionContentOutput(snapshot, target)
+  return { label, target, content: analysis.source.slice(from, to), capture: captureSelection(snapshot, [target], label, analysis.source),
+    contentOutput: output && address.kind === 'element' ? { ...output, htmlElement: true as const } : output }
+}
+
+function SourceAction({ committed, analysis, reveal, address, label, applyFirst, busy }: Pick<InspectorProps, 'committed' | 'analysis' | 'reveal'>
+  & { address: HtmlSourceAddress; label: string; applyFirst?: () => void; busy: boolean }) {
   const { from, to } = address
   const line = useMemo(() => lineAt(analysis.source, from), [analysis, from])
   return <div className="html-inspector__actions">
-    {reveal && <button type="button" onClick={() => reveal(address)}>定位源码 · 第 {line} 行</button>}
-    <TextAiButton documentId={committed.documentId} selectionIdentity={JSON.stringify([committed.documentId, committed.epoch, committed.revision, from, to])}
-      start={async () => {
-        const snapshot = await workbenchSelection.prepare(committed.documentId)
-        if (snapshot.epoch !== committed.epoch || snapshot.revision !== committed.revision ||
-          snapshot.model.kind !== 'text' || snapshot.model.source !== analysis.source) throw new Error('源码已改变，请重新拾取。')
-        const target = { kind: 'markdown-range' as const, from, to }
-        return { label, target, content: analysis.source.slice(from, to), capture: captureSelection(snapshot, [target], label, analysis.source),
-          contentOutput: prepareExecutionContentOutput(snapshot, target) }
-      }} />
+    {reveal && <button type="button" disabled={busy} onClick={() => reveal(address)}>定位源码 · 第 {line} 行</button>}
+    {applyFirst ? <button type="button" disabled={busy} onClick={applyFirst}
+      title="应用当前修改并打开 AI 修改卡，填写要求后再发送">应用并交给 AI</button>
+      : <TextAiButton documentId={committed.documentId} selectionIdentity={JSON.stringify([committed.documentId, committed.epoch, committed.revision, from, to])}
+        start={() => prepareHtmlSourceCard(committed, analysis, address, label)} />}
   </div>
 }
 
-function ElementProperties({ hit, analysis, committed, lease, reveal, close, select }: Omit<InspectorProps, 'frame'> & { hit: Hit }) {
+function ElementProperties({ hit, analysis, committed, lease, reveal, close, select, continueWithAi }: Omit<InspectorProps, 'frame' | 'view'> & { hit: Hit }) {
   const { probe, node } = hit
   const label = probeLabel(probe)
   const computed = Object.fromEntries(probe.styles)
@@ -59,8 +67,7 @@ function ElementProperties({ hit, analysis, committed, lease, reveal, close, sel
   const clues = useMemo(() => htmlSourceClues(analysis, probe), [analysis, probe])
   const selectedClue = clue !== null ? clues[clue] : undefined
   const address = selectedClue?.address ?? node?.address
-  const text = node?.children.length === 1 && node.children[0].kind === 'text' && probe.directText &&
-    !['textarea', 'title', 'noscript', 'template'].includes(node.name) ? node.children[0] : undefined
+  const text = node?.children.length === 1 && probe.directText ? elementTextNode(node) : undefined
   const change = (key: string, value: string) => { setError(''); setEdits(old => ({ ...old, [key]: value })) }
   const copy = async () => {
     const { x, y, width, height } = probe.rect
@@ -69,17 +76,17 @@ function ElementProperties({ hit, analysis, committed, lease, reveal, close, sel
     try { await navigator.clipboard.writeText(JSON.stringify(location)); setStatus('已复制位置，可粘贴到对话中') }
     catch { setError('复制失败，可在下方选择元素路径。') }
   }
-  const apply = async () => {
+  const hasEdits = Object.keys(edits).length > 0
+  const apply = async (openAi = false) => {
     if (busy || !node?.address) return
     setBusy(true); setError('')
     try {
       const style: Record<string, string | null> = {}, attrs: Record<string, string | null> = {}
-      const commands: HtmlSourceEditLeafCommand[] = []
+      let nextText: string | undefined
       for (const [key, raw] of Object.entries(edits)) {
         if (key === 'text') {
-          if (text?.address && raw !== text.value) commands.push({ type: 'text', target: text.address, text: raw })
-        } else if (Object.hasOwn(attributes, key)) {
-          if (key === 'href' && /^\s*(?:javascript|data|vbscript):/i.test(raw.replace(/[\t\r\n]/g, ''))) throw new Error('请填写网页链接、相对地址或页面锚点。')
+          if (text?.address && raw !== text.value) nextText = raw
+        } else if (Object.hasOwn(elementAttributeLabels, key)) {
           if (raw !== (node.attributes[key] ?? '')) attrs[key] = raw || null
         } else {
           const value = raw.trim()
@@ -87,14 +94,13 @@ function ElementProperties({ hit, analysis, committed, lease, reveal, close, sel
           style[key] = value || null
         }
       }
-      if (Object.keys(attrs).length) commands.push({ type: 'attributes', target: node.address, patch: attrs })
-      if (Object.keys(style).length) commands.push({ type: 'style', target: node.address, patch: style })
-      if (!commands.length) { setStatus('没有需要应用的修改'); return }
-      const outcome = await window.desktopAPI.workspaceFiles!({ type: 'html-preview.edit-source', operationId: crypto.randomUUID(),
+      const changed = nextText !== undefined || Object.keys(attrs).length || Object.keys(style).length
+      const outcome = changed ? await window.desktopAPI.workspaceFiles!({ type: 'html-preview.edit-source', operationId: crypto.randomUUID(),
         documentId: committed.documentId, epoch: committed.epoch, baseRevision: committed.revision,
         bindingVersion: lease.bindingVersion, leaseId: lease.leaseId, loadId: lease.loadId,
-        command: commands.length === 1 ? commands[0] : { type: 'batch', commands } })
+        command: htmlElementCommand(node, { text: nextText, attributes: attrs, style }) }) : { status: 'unchanged' as const, revision: committed.revision }
       if (outcome.status === 'rejected') setError(outcome.message ?? '文档已改变，属性未写入。请重新拾取。')
+      else if (openAi && continueWithAi) continueWithAi(outcome.revision, probe)
       else if (outcome.status === 'unchanged') setStatus('没有需要应用的修改')
       else close()
     } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)) }
@@ -111,7 +117,7 @@ function ElementProperties({ hit, analysis, committed, lease, reveal, close, sel
     <code title={probeSelector(probe)}>{probeSelector(probe)}</code>
     {!node && <p>运行时元素或结构已变化。可复制位置，或核对下方源码线索后再交给 AI。</p>}
     {!!clues.length && <label className="html-inspector__clues">修改范围
-      <select value={clue ?? ''} onChange={event => {
+      <select value={clue ?? ''} disabled={busy} onChange={event => {
         const index = event.currentTarget.value === '' ? null : Number(event.currentTarget.value)
         setClue(index)
         select(index === null ? node?.address ?? null : clues[index].address)
@@ -121,7 +127,8 @@ function ElementProperties({ hit, analysis, committed, lease, reveal, close, sel
       </select>
     </label>}
     {selectedClue && <p>仅选中{selectedClue.label}片段，修改可能影响其他元素。<code>{selectedClue.preview}</code></p>}
-    {address && <SourceAction committed={committed} analysis={analysis} reveal={reveal} address={address}
+    {address && <SourceAction committed={committed} analysis={analysis} reveal={reveal} address={address} busy={busy}
+      applyFirst={hasEdits && !selectedClue && continueWithAi ? () => void apply(true) : undefined}
       label={selectedClue ? label + ' 相关' + selectedClue.label : label + ' 元素源码'} />}
     {node && !selectedClue && <fieldset disabled={busy}>
       {text && <label>文字<textarea aria-label="文字" rows={2} value={edits.text ?? text.value} onChange={event => change('text', event.target.value)} /></label>}
@@ -135,16 +142,14 @@ function ElementProperties({ hit, analysis, committed, lease, reveal, close, sel
         </div>
       </details>)}
       <details open={['a', 'input', 'img', 'textarea'].includes(node.name)}><summary>元素属性</summary>
-        {Object.entries(attributes).filter(([key]) =>
-          key === 'href' ? node.name === 'a' : key === 'alt' ? node.name === 'img' :
-            key === 'placeholder' ? ['input', 'textarea'].includes(node.name) : true)
-          .map(([key, title]) => <label key={key}>{title}<input aria-label={title} value={edits[key] ?? node.attributes[key] ?? ''}
+        {elementAttributeNames(node.name)
+          .map(key => <label key={key}>{elementAttributeLabels[key]}<input aria-label={elementAttributeLabels[key]} value={edits[key] ?? node.attributes[key] ?? ''}
             onChange={event => change(key, event.target.value)} /></label>)}
       </details>
       <p>灰字为当前显示值。输入后清空可移除行内样式。</p>
       <div className="html-inspector__actions html-inspector__footer">
         <button type="button" onClick={() => { setEdits({}); setError(''); setStatus('') }}>重置</button>
-        <button type="button" disabled={!Object.keys(edits).length} onClick={() => void apply()}>应用到元素</button>
+        <button type="button" disabled={!hasEdits} onClick={() => void apply()}>应用到元素</button>
       </div>
     </fieldset>}
     {error ? <p role="alert">{error}</p> : status && <p role="status">{status}</p>}
@@ -152,7 +157,7 @@ function ElementProperties({ hit, analysis, committed, lease, reveal, close, sel
 }
 
 /** This surface intercepts only an explicit pick. The untrusted page cannot open a card or request a write. */
-export function HtmlElementInspector({ frame, ...props }: InspectorProps) {
+export function HtmlElementInspector({ frame, view = { left: 0, top: 0, scale: 1 }, ...props }: InspectorProps) {
   const [hits, setHits] = useState<Hit[]>([]), [index, setIndex] = useState(0)
   const [left, setLeft] = useState(false), [error, setError] = useState('')
   const serial = useRef(0)
@@ -174,7 +179,8 @@ export function HtmlElementInspector({ frame, ...props }: InspectorProps) {
     <div className="html-inspector__picker" tabIndex={0} ref={el => { if (el && !hits.length) el.focus({ preventScroll: true }) }}
       onClick={event => void pick(event.clientX, event.clientY)} aria-label="从预览拾取元素">
       {!hit && <span role="status">{error || '点击元素查看样式与源码，按 Esc 退出'}</span>}
-      {hit && <div className="html-inspector__outline" style={{ left: hit.probe.rect.x, top: hit.probe.rect.y, width: hit.probe.rect.width, height: hit.probe.rect.height }} />}
+      {hit && <div className="html-inspector__outline" style={{ left: view.left + hit.probe.rect.x * view.scale, top: view.top + hit.probe.rect.y * view.scale,
+        width: hit.probe.rect.width * view.scale, height: hit.probe.rect.height * view.scale }} />}
     </div>
     {hit && <aside aria-label="元素属性与定位" style={left ? { left: 10 } : { right: 10 }}>
       {hits.length > 1 && <nav aria-label="元素层级">

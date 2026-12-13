@@ -22,7 +22,7 @@ function fixture(editable = true) {
     host.querySelector('td')!.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0, buttons: 1, clientX: 200 }))
   }
   const move = () => window.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, buttons: 1, clientX: 200 + 20 * 96 / 25.4 * 2 }))
-  const finish = () => window.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, buttons: 0 }))
+  const finish = () => window.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, buttons: 0, clientX: 200 + 20 * 96 / 25.4 * 2 }))
   return { host, inspection, editor, resized, changed, error, start, move, finish, setVersion: () => { version = 'external-change' } }
 }
 describe('Word table direct column resizing', () => {

@@ -79,6 +79,7 @@ export function SpatialWorkspaceConnector({ onDropWorkspaceMedia, onSelectImageA
     resolveBackgroundAsset={id => runtime.world.assetUrl(id) ?? undefined}
     onViewportChange={size => state().setSpatialViewport(size, surface.id, runtime.documentId)}
     captureTarget={() => state().courseKernel.captureTarget(runtime.documentId)}
+    captureGestureTarget={() => state().courseBridge.captureOwnedTarget(runtime.documentId)}
     onEdits={(edits, captured = state().courseKernel.captureTarget(runtime.documentId)) => state().courseKernel.editCaptured(state().courseKernel.capture(edits, captured))}
     onSelect={ids => runtime.selectInstances(ids, surface.id)}
     onSelectCanvas={(ids, groupId) => state().courseBridge.selectInstances(runtime.documentId, ids, surface.id, groupId)}
@@ -88,7 +89,7 @@ export function SpatialWorkspaceConnector({ onDropWorkspaceMedia, onSelectImageA
       state().setSpatialGraphSelection(selection, surface.id)
       if (selection) proEditorRailController.open('properties')
     }}
-    onCanvasModeChange={mode => { safe(state().commitTextEdit().then(() => state().setCanvasMode(mode))) }}
+    onCanvasModeChange={mode => state().setCanvasMode(mode)}
     onResetPlayback={async playing => {
       await state().commitTextEdit()
       await runtime.resetPlayback(playing, nested ? surface.id : undefined)

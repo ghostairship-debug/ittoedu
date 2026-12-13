@@ -44,3 +44,173 @@
 .workspace-context-menu button { text-align:left; border:0; background:transparent; padding:5px 9px; }
 .workspace-context-menu button:hover:not(:disabled) { background:var(--green-soft,#dde9e2); }
 .workspace-files-tree button:focus-visible, .workspace-files-create-menu>summary:focus-visible, .workspace-tree-root:focus-visible { outline:2px solid var(--green,#245b46); outline-offset:-2px; }
+
+/* Keep file and conversation actions above their own scroll regions. */
+.workspace-grid .lesson-workspace-navigation {
+  background: var(--surface-muted);
+  color: var(--text-primary);
+}
+.workspace-sidebar-groups {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.lesson-workspace-navigation .workspace-sidebar-groups .lesson-workspace-files {
+  min-height: 36px;
+  border: none;
+}
+.lesson-workspace-navigation .workspace-sidebar-groups .lesson-workspace-pane > header {
+  box-sizing: border-box;
+  height: 40px;
+  padding: 4px 8px;
+  white-space: nowrap;
+  gap: 0;
+  justify-content: start;
+  color: var(--text-secondary);
+}
+.lesson-workspace-navigation .workspace-sidebar-groups .lesson-workspace-pane[data-collapsed=true] > header { height: 36px; }
+.lesson-workspace-navigation .lesson-workspace-files .lesson-pane-body {
+  padding: 0 8px 8px;
+  scrollbar-width: thin;
+  overscroll-behavior: contain;
+}
+.workspace-sidebar-groups .workspace-group-toggle,
+.workspace-file-tools-host .workspace-tree-root,
+.workspace-file-tools-host .workspace-files-primary-actions > button,
+.workspace-file-tools-host .workspace-files-create-menu > summary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  color: var(--text-secondary);
+  background: transparent;
+  cursor: pointer;
+}
+.workspace-sidebar-groups .workspace-group-toggle { min-width: 18px; flex: none; }
+.workspace-sidebar-groups .workspace-group-toggle strong,
+.workspace-file-tools-host .workspace-tree-root {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+.workspace-file-tools-host {
+  display: flex;
+  align-items: center;
+  flex: 1;
+  min-width: 0;
+  justify-content: space-between;
+}
+.workspace-file-tools-host .workspace-tree-root {
+  padding: 0 3px;
+  min-width: 0;
+  text-align: left;
+}
+.workspace-file-tools-host .workspace-tree-root[data-drop=true] {
+  color: var(--accent);
+  background: var(--accent-soft);
+  outline: 2px solid var(--accent);
+}
+.workspace-file-tools-host .workspace-files-primary-actions {
+  display: flex;
+  flex-direction: row-reverse;
+  align-items: center;
+  flex: none;
+  gap: 1px;
+}
+.workspace-file-tools-host .workspace-files-primary-actions > button,
+.workspace-file-tools-host .workspace-files-create-menu > summary { width: 25px; }
+.workspace-file-tools-host .workspace-files-primary-actions > button:disabled { opacity: .45; cursor: default; }
+.workspace-file-tools-host .workspace-files-create-options {
+  max-height: min(340px, calc(100dvh - 200px));
+  overflow: auto;
+  scrollbar-width: thin;
+}
+.workspace-sidebar-groups .workspace-group-toggle:hover,
+.workspace-file-tools-host .workspace-tree-root:hover,
+.workspace-file-tools-host .workspace-files-primary-actions > button:hover:not(:disabled),
+.workspace-file-tools-host .workspace-files-create-menu:is(:hover, [open]) > summary {
+  background: var(--panel-bg-hover);
+  color: var(--accent);
+}
+.workspace-grid .workspace-sidebar-groups .lesson-workspace-section-splitter {
+  position: relative;
+  background: transparent;
+}
+.workspace-sidebar-groups .lesson-workspace-section-splitter::before {
+  position: absolute;
+  content: '';
+  height: 1px;
+  inset: 2px 9px auto;
+  background: var(--border);
+}
+.lesson-workspace-navigation .workspace-sidebar-groups .lesson-workspace-sessions {
+  position: relative;
+  min-height: 0;
+  min-width: 0;
+}
+.workspace-sidebar-groups .workspace-sessions-toggle {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  z-index: 1;
+}
+.workspace-sidebar-groups .workspace-sessions-toggle[aria-expanded=false] { top: 3px; }
+.workspace-sidebar-groups .lesson-workspace-sessions[data-collapsed=true] { border-top: 1px solid var(--border); }
+.workspace-sidebar-groups .workspace-sessions-toggle[aria-expanded=true] strong { display: none; }
+.workspace-sidebar-groups .lesson-workspace-sessions:has(.workbench-session-dock:empty) .workspace-sessions-toggle strong { display: inline; }
+.workspace-sidebar-groups .workspace-files-tree .lesson-directory-tree .lesson-directory-tree {
+  padding-left: 12px;
+  margin: 0;
+  border: 0;
+}
+.workspace-sidebar-groups .workspace-files-tree .workspace-tree-row {
+  box-sizing: border-box;
+  min-height: 33px;
+  margin: 2px 0;
+  border-radius: 6px;
+}
+.workspace-sidebar-groups .workspace-tree-row .lesson-tree-row { min-height: 33px; gap: 7px; padding: 5px 3px; }
+.workspace-sidebar-groups .workspace-tree-row .workspace-tree-toggle { width: 18px; }
+.workspace-sidebar-groups .workspace-files-tree [data-kind=file] > .workspace-tree-row > .lesson-tree-row { padding-left: 21px; }
+.workspace-sidebar-groups .workspace-files-tree [data-kind=directory] > .workspace-tree-row > .lesson-tree-row { font-weight: 550; }
+.workspace-sidebar-groups .workspace-tree-row:hover { background: var(--panel-bg-hover); }
+.workspace-sidebar-groups .workspace-files-tree [aria-selected=true] > .workspace-tree-row { background: var(--accent-soft); }
+.workspace-sidebar-groups .workspace-files-tree .workspace-tree-row [aria-pressed=true] { color: var(--green-deep); }
+.workspace-sidebar-groups .workspace-files-tree .workspace-tree-row button { white-space: nowrap; }
+.workspace-sidebar-groups .workspace-files-tree .workspace-file-dialog {
+  position: fixed;
+  z-index: 202;
+  top: min(172px, 32vh);
+  left: 9px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  padding: 14px;
+  margin: 0;
+  width: min(302px, calc(100vw - 18px));
+  box-sizing: border-box;
+  max-height: calc(68vh - 10px);
+  overflow: auto;
+  border-radius: 10px;
+  background: var(--panel-bg-elevated);
+  box-shadow: var(--shadow-md);
+}
+.workspace-sidebar-groups .workspace-file-dialog :is(label,p,ul),
+.workspace-sidebar-groups .workspace-file-dialog button:not(:last-child):not(:nth-last-child(2)) { grid-column: 1 / -1; }
+.workspace-sidebar-groups .workspace-file-dialog button:last-child { grid-column: 2; }
+.workspace-sidebar-groups .workspace-file-dialog button:nth-last-child(2) {
+  justify-self: end;
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent);
+}
+.workspace-sidebar-groups .workspace-file-dialog label { min-width: 0; }
+.workspace-sidebar-groups .workspace-file-dialog input,
+.workspace-sidebar-groups .workspace-file-dialog select { padding: 6px 8px; }

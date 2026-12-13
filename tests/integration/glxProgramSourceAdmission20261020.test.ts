@@ -12,7 +12,9 @@ import { CourseV10Driver } from '../../src/core/drivers/CourseV10Driver'
 import { InMemoryComponentCompilation } from '../../src/core/components/compilation/InMemoryComponentCompilation'
 import { createEsbuildComponentCompiler } from '../../src/main/workbench/contentApply/compilation/esbuildComponentCompiler'
 import { ContentApplyService } from '../../src/main/workbench/contentApply/applyService'
-import { readComponentProjectFileInput, prepareComponentProjectFileSource } from '../../src/main/workbench/projectFiles/componentPlatformFileInput'
+import { readComponentProjectFileInput, prepareComponentProjectFileSource, readInlinePageDraftInput } from '../../src/main/workbench/projectFiles/componentPlatformFileInput'
+import { applyPageDraftStyle } from '../../src/shared/html/pageDraftStyle'
+import { htmlDocumentKind } from '../../src/shared/html/documentKind'
 import { componentSurface } from '../../src/shared/contracts/component-platform/project'
 import type { CourseProjectV10, JsonObject } from '../../src/shared/contracts/component-platform'
 import type { DocumentOperation } from '../../src/shared/workbench/document'
@@ -98,6 +100,81 @@ it('admits the authorized current HTML closure into an unframed Source root and 
     if (cold.kind !== 'course-v10') throw new Error('Expected cold work project')
     expect(cold.project.instances[rootId]!.data).toEqual(data)
     expect(cold.resources.assets).toEqual(model.resources.assets)
+  } finally { await fs.rm(root, { recursive: true, force: true }) }
+})
+
+it('places batch CSS before page styles while preserving authored fragment and document structure', () => {
+  const local = '<style>h1{color:blue}</style><h1>Slide</h1>'
+  const css = 'h1{color:red}h1::before{content:"</STYLE>"}'
+  const style = '<style>h1{color:red}h1::before{content:"<\\/STYLE>"}</style>'
+  expect(applyPageDraftStyle(local, css)).toBe(style + local)
+  expect(htmlDocumentKind(applyPageDraftStyle(local, css))).toBe('fragment')
+  const head = '<!DOCTYPE html><html lang="zh"><head><meta charset="utf-8">'
+  const body = '</head><body><script>const tag = "<head>"</script></body></html>'
+  expect(applyPageDraftStyle(head + local.slice(0, local.indexOf('<h1>')) + body, css))
+    .toBe(head + style + local.slice(0, local.indexOf('<h1>')) + body)
+  expect(applyPageDraftStyle('{"kind":"objects","objects":[]}', css)).toBe('{"kind":"objects","objects":[]}')
+})
+
+it('admits files referenced only by a batch stylesheet relative to the HTML page and cold opens the styled source', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'guoling-page-style-'))
+  try {
+    const html = '<!doctype html><main>Observe the spectrum</main><script>document.querySelector("main").onclick=()=>{}</script>'
+    await fs.mkdir(path.join(root, 'lesson', 'art'), { recursive: true })
+    await fs.writeFile(path.join(root, 'lesson', 'entry.html'), html)
+    await fs.writeFile(path.join(root, 'lesson', 'art', 'colors.css'), 'main{color:#a11244;background-image:url(mark.svg)}')
+    await fs.writeFile(path.join(root, 'lesson', 'art', 'mark.svg'), '<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12"><circle cx="6" cy="6" r="3"/></svg>')
+    const sharedCss = '@import "art/colors.css";'
+    const input = await readComponentProjectFileInput({ from: 'lesson/entry.html', sharedCss,
+      fileAccess: { permission: 'workspace', workspaceRoot: root } })
+    expect(input.diagnostics).toEqual([])
+    expect(new Set(input.siblingFiles?.keys())).toEqual(new Set(['art/colors.css', 'art/mark.svg']))
+    expect(new TextDecoder().decode(input.bytes)).toBe(html)
+    const project = createBlankProgramProject('Spectrum'), rootId = project.entry!.rootInstanceId
+    const source = await prepareComponentProjectFileSource(input, { path: 'entry.html', kind: 'html',
+      target: { kind: 'instance', instanceId: rootId } }, 'content')
+    const harness = await authoring(project)
+    expect(await harness.service.apply({ intent: 'content', target: { kind: 'instance', instanceId: rootId }, source }))
+      .toMatchObject({ commit: 'committed' })
+    const cold = await harness.coldOpen()
+    if (cold.kind !== 'course-v10') throw new Error('Expected cold work project')
+    const data = cold.project.instances[rootId]!.data as JsonObject
+    expect(data.html).toEqual(expect.stringContaining('#a11244'))
+    expect(data.html).toEqual(expect.stringContaining('Observe the spectrum'))
+    expect(data.html).not.toEqual(expect.stringContaining('@import'))
+    const bindings = Object.values(data.resourceBindings as Record<string, string>)
+    expect(bindings.length).toBeGreaterThan(0)
+    expect(bindings.every(assetId => cold.resources.assets[assetId]?.byteLength > 0)).toBe(true)
+  } finally { await fs.rm(root, { recursive: true, force: true }) }
+})
+
+it('captures inline HTML, CSS and font/image references at an authorized asset directory without opening an HTML file', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'guoling-inline-assets-'))
+  try {
+    const workspace = path.join(root, 'workspace'), assets = path.join(workspace, 'assets')
+    const outside = path.join(root, 'private')
+    await fs.mkdir(assets, { recursive: true })
+    await fs.mkdir(outside)
+    await fs.symlink(outside, path.join(workspace, 'alias'), process.platform === 'win32' ? 'junction' : 'dir')
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="5" height="5"><circle r="2"/></svg>'
+    await fs.writeFile(path.join(assets, 'chip.svg'), svg)
+    await fs.writeFile(path.join(assets, 'print.css'), '@font-face{font-family:Print;src:url(ink.woff2)}')
+    await fs.writeFile(path.join(assets, 'ink.woff2'), new Uint8Array([119, 79, 70, 50]))
+    await fs.writeFile(path.join(outside, 'other.svg'), svg)
+    const content = applyPageDraftStyle('<h1>Print</h1><img src="chip.svg">', '@import "print.css";')
+    const fileAccess = { permission: 'workspace' as const, workspaceRoot: workspace }
+    const reads: string[] = []
+    const input = await readInlinePageDraftInput({ content, assetBase: 'assets', fileAccess,
+      async currentSource(filename) { reads.push(filename); return undefined } })
+    expect(input.text).toBe(content)
+    expect(input.diagnostics).toEqual([])
+    expect(new Set(input.siblingFiles?.keys())).toEqual(new Set(['print.css', 'ink.woff2', 'chip.svg']))
+    expect(reads.map(filename => path.basename(filename)).sort()).toEqual(['chip.svg', 'ink.woff2', 'print.css'])
+    for (const assetBase of ['../private', 'alias'])
+      await expect(readInlinePageDraftInput({ content, assetBase, fileAccess })).rejects.toThrow(/授权工作空间外/)
+    const blocked = await readInlinePageDraftInput({ content: '<img src="../alias/other.svg"><img src="chip.svg">', assetBase: 'assets', fileAccess })
+    expect([...blocked.siblingFiles!.keys()]).toEqual(['chip.svg'])
+    expect(blocked.diagnostics).toEqual(expect.arrayContaining([expect.objectContaining({ code: 'missing-relative-resource' })]))
   } finally { await fs.rm(root, { recursive: true, force: true }) }
 })
 

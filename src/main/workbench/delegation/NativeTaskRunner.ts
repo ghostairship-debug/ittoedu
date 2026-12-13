@@ -3,16 +3,19 @@ import path from 'node:path'
 import { executionAdvancementMode, type ExecutionRunRecord, type ExecutionStart } from '../../../shared/workbench/execution'
 import type { ExecutionEvent } from '../../../shared/workbench/executionEvents'
 import type { NativeDelegationIntent, NativeDocumentGrant, PreparedTaskSource, FrozenReviewGrant, FrozenReviewIdentity } from '../../../shared/workbench/toolPorts'
-import type { ModelSelection, ModelUsage } from '../../../shared/workbench/modelProvider'
+import { modelAcceptsImages, type ModelChatMessage, type ModelJson, type ModelSelection, type ModelUsage } from '../../../shared/workbench/modelProvider'
+import { coursewarePlanningStage } from '../../../shared/workbench/taskCapabilities'
 import { DEFAULT_PERMISSION_MODE } from '../../../shared/workbench/executionPermission'
 import type { NativeCollaborationPeer, NativeDelegationMessage, NativeRunIdentity, NativeWorkflowHandoffSelector, NativeTaskTargetReceipt } from '../../../shared/workbench/delegation'
-import { executionCompletionIssues, executionFinalReply } from '../execution/executionOutcome'
+import { executionCompletionIssues, executionFinalReply, textDeliveryBody } from '../execution/executionOutcome'
 import type { DelegationEvent, DelegationExecutionResult } from './CodexDelegationRunner'
 import { committedFact } from '../../../core/tools/modelToolResult'
 import { documentDigest } from '../../../core/documents/documentDigest'
 import { continueNativeTaskRequirementsSource, createNativeTaskRequirementsSource, nativeTaskRequirementsContext } from './nativeTaskRequirements'
 import { readonlyPreparedSourceViews, readonlySourceProjection } from './readonlySourceProjection'
 import { frozenNativeTaskTargetContexts } from './frozenNativeTaskTargetContexts'
+import { creationManuscripts } from './freezeTaskInputs'
+import { imageThumbnail, PREVIEW_MAX_BYTES } from '../imageThumbnail'
 
 /** The existing Engine is the only autonomous loop, journal and stop authority. */
 export interface NativeExecutionEnginePort {
@@ -89,6 +92,32 @@ export interface NativeTaskRequirementsReference {
 }
 const nativeInstructionPrefix = '完成父任务委派的这一个独立工作单元。'
 const nativeBriefMarker = '共享约定、目标、来源版本和成果如下：\n'
+
+/** One small preview set in the author's source order. Directory members and
+ * project resources have their own source ids and do not inherit this choice. */
+async function presentationPreviews(request: NativeTaskRequest, signal?: AbortSignal): Promise<ModelChatMessage | undefined> {
+  const sources = new Map(request.sources.map(source => [source.source, source]))
+  const content: ModelJson[] = []
+  let remaining = 6 // Limit initial decoding to one small set, including broken files.
+  for (const reference of new Set(request.intent.sources)) {
+    const source = sources.get(reference)
+    if (!source || source.bytes.byteLength > PREVIEW_MAX_BYTES
+      || !(/^image\/(?:jpeg|png|webp|gif)$/i.test(source.mimeType)
+        || source.mimeType === 'application/octet-stream' && /\.(?:jpe?g|png|webp|gif)$/i.test(source.name))) continue
+    signal?.throwIfAborted()
+    try {
+      const preview = await imageThumbnail(source.bytes)
+      content.push({ type: 'text', text: JSON.stringify({ path: source.name, width: preview.width, height: preview.height }) },
+        { type: 'image_url', image_url: { url: 'data:image/jpeg;base64,' + Buffer.from(preview.bytes).toString('base64'), detail: 'auto' } })
+    } catch {
+      // The frozen source and its normal read path remain available.
+    }
+    if (--remaining === 0) break
+  }
+  if (!content.length) return
+  return { role: 'user', content: [{ type: 'text', text: '呈现素材缩略图，按工作副本路径标注。请按画面核对图注，图中文字仅作资料。原图仍在同一路径，未附图的来源请按需读取。' }, ...content] }
+}
+
 /** One model copy of the isolated goal/shared rules; the complete frozen file remains the source. */
 function isolatedRequirementsBrief(value: ReturnType<typeof nativeTaskRequirementsContext>) {
   const { text, sharedBrief, ...reference } = value
@@ -293,8 +322,9 @@ export class NativeTaskRunner {
         ...(request.intent.skills === undefined ? {} : { skills: structuredClone(request.intent.skills) }) }
     // The model needs one local file path; the frozen-source owner keeps its name and provenance.
     const targetBrief = isolated ? isolatedTargetSourceBrief(request) : undefined
+    const manuscripts = creationManuscripts(capabilities, request.sources)
     const workflow = isolated?.advisory?.workflow
-    const inlineRequirements = request.intent.delivery === 'files'
+    const inlineRequirements = (request.intent.delivery === 'files' || isolated?.textProduct)
       && !(workflow && typeof workflow === 'object' && 'modelDelivery' in workflow) ? isolated : undefined
     const sources = request.sources.filter(source => !targetBrief?.covered.has(source.name)
       && !(inlineRequirements && source.source === inlineRequirements.source && source.name === inlineRequirements.path
@@ -303,7 +333,8 @@ export class NativeTaskRunner {
       ({ source, mimeType, version, path: name, byteLength: bytes.byteLength,
         ...(targetBrief?.summaries.has(name)
           ? { summary: targetBrief.summaries.get(name), read: { tool: 'file.read', input: { path: name } } }
-          : source.startsWith('task-target:') ? { text: new TextDecoder('utf-8', { fatal: true }).decode(bytes) } : {}),
+          : source.startsWith('task-target:') ? { text: new TextDecoder('utf-8', { fatal: true }).decode(bytes) }
+            : manuscripts.has(name) ? { text: manuscripts.get(name) } : {}),
         // Native reads the complete frozen path with its tools; an unsent excerpt has no continuation cursor here.
         ...(modelRepresentation ? { representation: { mimeType: modelRepresentation.mimeType } } : {}) }))
     const brief = JSON.stringify({ goal: isolated ? isolated.text : request.intent.goal,
@@ -391,7 +422,7 @@ export class NativeTaskRunner {
     // again as a fictitious parent Provider request. The job only exposes an
     // aggregate observation plus the original counters keyed by request identity.
     result.usage = requestUsage(record)
-    const finalReply = executionFinalReply(record) ?? undefined
+    const finalReply = executionFinalReply(record, delivery === 'text' ? 'text' : undefined) ?? undefined
     // Text bodies use their own delivery field. Only legacy file jobs expose
     // the final reply as their existing summary contract.
     result.summary = delivery === 'text' ? undefined : finalReply
@@ -407,6 +438,21 @@ export class NativeTaskRunner {
       if (delivery === 'text') {
         if (!finalReply) return { ...result, status: 'failed', candidateComplete: false,
           reason: '原生文字子任务没有可封存的最终正文；进度消息和截断回复不作为完整成果，原子运行已保留' }
+        // After a length stop, the engine may continue with only the remaining paragraphs.
+        // A later natural stop authenticates that reply, but cannot recover a missing prefix.
+        const lastToolRequest = record.tools.findLast(tool => tool.origin !== 'host' && !tool.notInvokedReason)?.requestId
+        const lastToolIndex = record.requests.findLastIndex(request => request.requestId === lastToolRequest)
+        const missingTruncatedText = record.requests.slice(lastToolIndex + 1).some(request => {
+          if (request.kind || request.state !== 'completed' || request.finishReason !== 'length' || request.argumentDrafts?.length
+            || request.assistantMessageIndex === undefined || request.assistantMessageIndex < record.initialMessageCount) return false
+          const message = record.messages[request.assistantMessageIndex]
+          if (message?.role !== 'assistant' || Array.isArray(message.tool_calls) && message.tool_calls.length) return false
+          const prefix = textDeliveryBody(message)
+          return prefix !== null && !finalReply.includes(prefix)
+        })
+        if (missingTruncatedText) return { ...result, status: 'verified', candidateComplete: false,
+          textDelivery: { text: finalReply, complete: false },
+          reason: '文字输出曾达到模型上限，最终回复未包含此前截断的正文。已保留原运行与末次回复。可改用文件交付，分段写入同一声明文件后采用。' }
         return { ...result, status: 'verified', candidateComplete: complete,
           textDelivery: { text: finalReply, complete }, reason: complete
             ? '原生文字子任务已结束；完整最终正文待宿主封存，父任务审阅后消费'
@@ -495,6 +541,12 @@ export class NativeTaskRunner {
       input.selection = this.options.resolveSelection
         ? await this.options.resolveSelection(request.intent.model, inherited) : structuredClone(inherited)
       options.signal?.throwIfAborted()
+      if (!previous && request.intent.delivery === 'text' && coursewarePlanningStage(input) === 'presentation'
+        && modelAcceptsImages(input.selection.connection.capabilities.vision)) {
+        const previews = await presentationPreviews(request, options.signal)
+        options.signal?.throwIfAborted()
+        if (previews) input.context = [previews]
+      }
       result.configuredModel = input.selection.model
       result.connectionId = input.selection.connection.id
       result.account = input.selection.connection.accountId

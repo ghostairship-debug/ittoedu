@@ -3,6 +3,7 @@ import { useEffect, useId, useRef, useState } from 'react'
 import type { CourseEditorDropdownAction, CourseEditorLayoutResult } from '../course/courseEditorLayout'
 import { CommandMenuItems, moveMenuFocus } from '../editing/commands/CommandMenu'
 import { newPageCommands } from '../editing/commands/pageCommands'
+import './courseToolbar.css'
 
 export interface AddCourseContentMenuProps {
   layout: CourseEditorLayoutResult
@@ -56,7 +57,7 @@ export function AddCourseContentMenu({ layout, disabled = false, onPrimary, onAd
     <div className="add-content-menu" data-testid="add-content-menu">
       <button type="button" className="secondary-button add-content-menu__toggle" data-testid="add-content-primary"
         aria-label="新建页面" aria-haspopup="menu" aria-expanded={open} aria-controls={menuId} title="新建页面" disabled={disabled}
-        onClick={() => setOpen(value => !value)}><Plus size={14} aria-hidden="true" />新建页面<ChevronDown size={14} aria-hidden="true" /></button>
+        onClick={() => { setPlacement('bottom'); setOpen(value => !value) }}><Plus size={14} aria-hidden="true" />新建页面<ChevronDown size={14} aria-hidden="true" /></button>
       {open && <div ref={panelRef} id={menuId} className={`add-content-menu__panel add-content-menu__panel--${placement}`}
         role="menu" aria-label="新建页面" onKeyDown={moveMenuFocus}>
         <CommandMenuItems items={items} onRun={item => { setOpen(false); if (!disabled) item.run() }} />

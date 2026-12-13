@@ -9,7 +9,7 @@ import { HtmlSourceEditService } from '../../src/main/workbench/htmlPreview/Html
 import type { HtmlPreviewEditContext } from '../../src/main/workbench/htmlPreview/HtmlPreviewService'
 import type { HtmlSourceEditCommand } from '../../src/shared/html/sourceEditCommands'
 import { inspectHtmlSource, flattenHtmlSourceNodes } from '../../src/shared/html/htmlSourceStructure'
-import { applyHtmlSourceEdit } from '../../src/main/workbench/htmlPreview/htmlSourceEdits'
+import { applyHtmlSourceEdit } from '../../src/shared/html/htmlSourceEdits'
 
 const roots: string[] = []
 afterEach(async () => { for (const root of roots.splice(0)) await fs.rm(root, { recursive: true, force: true, maxRetries: 3 }) })

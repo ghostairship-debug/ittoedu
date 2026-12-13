@@ -1,4 +1,5 @@
 export interface QuickBarRect { left: number; top: number; width: number; height: number }
+export type QuickBarAnchor = QuickBarRect & { rotationHandles?: readonly QuickBarRect[] }
 export interface QuickBarBounds { left: number; top: number; right: number; bottom: number }
 export type QuickBarPlacement = 'above' | 'below' | 'inside'
 
@@ -7,25 +8,33 @@ export type QuickBarPlacement = 'above' | 'below' | 'inside'
  * aligned to the selection's left edge. When neither side fits (a selection taller than the view) it is pinned
  * inside the top of the selection. The bar never leaves `bounds` and never participates in layout.
  */
-export function placeQuickBar(anchor: QuickBarRect, bounds: QuickBarBounds, size: { width: number; height: number }, gap = 8, aboveOffset = gap): { left: number; top: number; placement: QuickBarPlacement } {
+export function placeQuickBar(anchor: QuickBarAnchor, bounds: QuickBarBounds, size: { width: number; height: number }, gap = 8, aboveOffset = gap): { left: number; top: number; placement: QuickBarPlacement } {
   const leftEdge = bounds.left + gap, rightEdge = bounds.right - gap
   const topEdge = bounds.top + gap, bottomEdge = bounds.bottom - gap
   const width = Math.min(size.width, Math.max(0, rightEdge - leftEdge))
   const left = Math.max(leftEdge, Math.min(anchor.left, rightEdge - width))
+  // Panning keeps the selection, even when its frame is entirely beyond the viewport.
+  const lastTop = Math.max(topEdge, bottomEdge - size.height)
   // `aboveOffset` clears handles drawn above a selection, such as a canvas object's rotation handle.
   const above = anchor.top - aboveOffset - size.height
-  if (above >= topEdge) return { left, top: above, placement: 'above' }
-  const below = anchor.top + anchor.height + gap
+  if (above >= topEdge) return { left, top: Math.min(above, lastTop), placement: 'above' }
+  let below = Math.max(anchor.top + anchor.height + gap, topEdge)
+  // A rotated selection can put the handle below its frame, under the flipped bar.
+  for (const handle of anchor.rotationHandles ?? []) {
+    if (handle.left < left + size.width && handle.left + handle.width > left &&
+      handle.top < below + size.height && handle.top + handle.height > below) below = handle.top + handle.height + gap
+  }
   if (below + size.height <= bottomEdge) return { left, top: below, placement: 'below' }
-  return { left, top: Math.max(topEdge, Math.min(anchor.top + gap, bottomEdge - size.height)), placement: 'inside' }
+  return { left, top: Math.max(topEdge, Math.min(anchor.top + gap, lastTop)), placement: 'inside' }
 }
 
 /** Axis-aligned box of a rectangle rotated (degrees) about its centre. */
 export function rotatedBoundingBox(box: QuickBarRect & { rotation?: number }): QuickBarRect {
-  const rotation = box.rotation ?? 0
+  // Exact quarter turns must not flip a just-fitting toolbar to the opposite side.
+  const rotation = Math.abs((box.rotation ?? 0) % 180)
   if (!rotation) return { left: box.left, top: box.top, width: box.width, height: box.height }
   const radians = rotation * Math.PI / 180
-  const cos = Math.abs(Math.cos(radians)), sin = Math.abs(Math.sin(radians))
+  const cos = rotation === 90 ? 0 : Math.abs(Math.cos(radians)), sin = Math.sin(radians)
   const width = box.width * cos + box.height * sin, height = box.width * sin + box.height * cos
   const centerX = box.left + box.width / 2, centerY = box.top + box.height / 2
   return { left: centerX - width / 2, top: centerY - height / 2, width, height }

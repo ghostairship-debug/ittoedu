@@ -89,11 +89,11 @@ function at(root: Element, steps: readonly PptxObjectPathStep[], location: strin
   return node
 }
 
-function masked(root: Element, targets: readonly Element[]): string {
+function masked(root: Element, targets: readonly Element[], contentsOnly = false): string {
   const selected = new Set(targets)
   const walk = (node: Node): unknown => {
     if (node.nodeType !== 1) return canonical(node)
-    if (selected.has(node as Element)) return ['OfficeCandidateTarget']
+    if (selected.has(node as Element)) return contentsOnly ? canonical(node.cloneNode(false)) : ['OfficeCandidateTarget']
     const own = canonical(node) as unknown[]
     return [...own.slice(0, 3), Array.from(node.childNodes).map(walk)]
   }
@@ -143,9 +143,17 @@ function assertSelection(before: OfficePackage, after: OfficePackage, parts: rea
         if (properties.length !== 1 || !properties[0]!.parentNode?.parentNode) return fail('无法唯一定位所选 PPT 对象：' + id)
         return properties[0]!.parentNode!.parentNode as Element
       })
+      if (selection.tableCells) {
+        const table = descendants(targets[0], NS.drawing, 'tbl')[0] ?? fail('无法定位所选 PPT 表格')
+        const rows = children(table, NS.drawing, 'tr').map(row => children(row, NS.drawing, 'tc'))
+        const cells = selection.tableCells.map(({ row, column }) => rows[row]?.[column] ?? fail('所选 PPT 单元格不存在'))
+        // Keep merge and span attributes visible to the comparison. A cell edit
+        // may change its content and formatting, never the neighboring grid.
+        return masked(root, cells, true)
+      }
       return masked(root, targets)
     })
-    if (masks[0] !== masks[1]) fail('候选改变了所选 PPT 对象之外的内容')
+    if (masks[0] !== masks[1]) fail(selection.tableCells ? '候选改变了所选 PPT 单元格之外的内容或表格结构' : '候选改变了所选 PPT 对象之外的内容')
   }
 }
 

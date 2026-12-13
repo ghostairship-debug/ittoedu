@@ -75,12 +75,12 @@ export function HtmlLightEditOverlay({ target, committed, position, value, onVal
       if (event.key !== 'Escape' || busy || event.nativeEvent.isComposing || event.keyCode === 229) return
       event.preventDefault(); event.stopPropagation(); onClose()
     }}
-    className={`html-preview-light-edit${target.report.kind === 'image' ? ' image-edit-panel' : ''}`}  style={{ left: placed.left, top: placed.top, boxSizing: 'border-box', maxHeight: 'min(60vh, 420px, calc(100% - 16px))' }}>
+    className={`html-preview-light-edit${target.report.kind === 'image' ? ' image-edit-panel' : ''}`} style={{ left: placed.left, top: placed.top }}>
     {target.report.kind === 'image' ? <ImageEditControls replace={target.resolved.status === 'editable' && !busy ? () => { void submit() } : undefined} close={onClose}><p>此处保留HTML布局，支持替换图片及下方已有尺寸属性。</p></ImageEditControls> : <div className="html-preview-light-edit__heading">编辑文字</div>}
     {target.resolved.status !== 'editable' && <p>这个位置暂时无法定位，请重新选择要修改的文字或图片。</p>}
     {target.report.kind === 'text' && target.resolved.status === 'editable' && <textarea aria-label="HTML 文字" value={value} disabled={busy}
       onChange={event => onValue(event.target.value)} rows={Math.min(8, Math.max(2, value.split('\n').length))} />}
-    {onStyle && target.resolved.status === 'editable' && <details>
+    {onStyle && target.resolved.status === 'editable' && <details className="html-preview-light-edit__properties">
       <summary>文字与尺寸属性</summary>
       <label>行距<input aria-label="HTML 行距" placeholder="1.5 / 24px" value={lineHeight} disabled={busy}
         onChange={event => setLineHeight(event.target.value)} /></label>

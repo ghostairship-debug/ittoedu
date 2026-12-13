@@ -1,48 +1,73 @@
 import { useEffect, useRef, useState } from 'react'
-import { Folder, FolderOpen, FolderTree, MessagesSquare, ChevronUp, ChevronDown } from 'lucide-react'
+import { Folder, FolderOpen, ChevronRight, ChevronDown } from 'lucide-react'
 import type { LessonWorkspaceViewProps } from './lessonWorkspaceViewTypes'
 import type { WorkbenchLayoutController } from './useWorkbenchLayoutPrefs'
 import { LessonDirectoryTree } from './LessonDirectoryTree'
 import { WorkbenchSplitter } from './WorkbenchSplitter'
 import { WorkbenchSessionDock } from '../../workbench/WorkbenchSessionPortal'
-import { useWorkbenchSessionDock, type ConversationScope } from '../../workbench/WorkbenchSessionPortal'
-import type { ProEditorPanel } from '../../ui/proEditorRailController'
-export function WorkspaceResources({ props, layout, editorFocus = false, proPanel = null }: {
- props: LessonWorkspaceViewProps; layout: WorkbenchLayoutController; editorFocus?: boolean; proPanel?: ProEditorPanel
+import { useWorkbenchSurface } from './WorkbenchSurface'
+import { WorkspaceFileToolsHost } from './WorkspaceFilesTree'
+export function WorkspaceResources({ props, layout }: {
+ props: LessonWorkspaceViewProps; layout: WorkbenchLayoutController
 }) {
  const { state, actions } = props
- const navigation = useRef<HTMLElement>(null)
+ const surface = useWorkbenchSurface()
+ const navigation = useRef<HTMLDivElement>(null)
+ const [fileTools, setFileTools] = useState<HTMLDivElement | null>(null)
  const [height, setHeight] = useState(700)
  useEffect(() => {
    if (!navigation.current || typeof ResizeObserver === 'undefined') return
    const observer = new ResizeObserver(() => setHeight(navigation.current?.clientHeight || 700))
    observer.observe(navigation.current); return () => observer.disconnect()
  }, [])
- const sessionDock = useWorkbenchSessionDock()
- useEffect(() => { sessionDock.setScope?.(null) }, [state.workspace])
- const explorerOpen = editorFocus ? proPanel === 'resources' : layout.prefs.explorerOpen
- const conversationsOpen = editorFocus ? proPanel === 'conversations' : layout.prefs.conversationsOpen
- return <nav ref={navigation} className="lesson-workspace-navigation" aria-label="工作空间导航" data-explorer-open={explorerOpen} data-conversations-open={conversationsOpen}>
-   <section className="lesson-workspace-pane lesson-workspace-files" data-collapsed={!explorerOpen} aria-label="资源管理器">
-     <header><strong><FolderTree size={15} aria-hidden="true" />资源管理器</strong>{!editorFocus && <button type="button" className="lesson-icon-button" title={explorerOpen ? '向上收起资源管理器' : '向下展开资源管理器'} aria-label={explorerOpen ? '收起资源管理器' : '展开资源管理器'} onClick={() => layout.setExplorerOpen(!explorerOpen)}>{explorerOpen ? <ChevronUp size={15} /> : <ChevronDown size={15} />}</button>}</header>
+ const { explorerOpen, conversationsOpen } = layout.prefs
+ const split = explorerOpen && conversationsOpen && !!state.workspace
+ const toolbar = surface && explorerOpen && state.workspace && props.workspaceFiles
+ const selectFile = (entry: Parameters<typeof actions.openFile>[0]) => {
+   if (surface) surface.showDocument()
+   else { layout.setContentClosed(false); actions.setMobilePane('workbench') }
+   void actions.run(() => actions.openFile(entry))
+ }
+ return <nav className="lesson-workspace-navigation" aria-label="工作空间导航" data-explorer-open={explorerOpen} data-conversations-open={conversationsOpen}>
+   <div className="workspace-sidebar-groups" ref={navigation}>
+   <section className="lesson-workspace-pane lesson-workspace-files" data-collapsed={!explorerOpen} aria-label="资源管理器"
+     style={explorerOpen && conversationsOpen && !state.workspace ? { flex: '0 0 auto' } : undefined}>
+     <header>
+       <button type="button" className="workspace-group-toggle"
+         aria-label={explorerOpen ? '收起资源管理器' : '展开资源管理器'} title={explorerOpen ? '收起资源管理器' : '展开资源管理器'}
+         aria-expanded={explorerOpen} onClick={() => layout.setExplorerOpen(!explorerOpen)}>
+         {explorerOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+         {!toolbar && <strong>工作空间文件</strong>}
+       </button>
+       {toolbar && <div ref={setFileTools} className="workspace-file-tools-host" />}
+     </header>
      {explorerOpen && (state.workspace ? <div className="lesson-pane-body">
-       {!props.workspaceFiles && <button type="button" className="workspace-tree-root" aria-label="工作空间根目录" title={`${state.workspace} · 显示全部会话`} onClick={() => sessionDock.setScope?.(null)}><Folder size={16} aria-hidden="true" /><span>{state.workspace.replace(/[\\/]+$/, '').split(/[\\/]/).at(-1) || state.workspace}</span></button>}
+       {!props.workspaceFiles && <button type="button" className="workspace-tree-root" aria-label="工作空间根目录" title={state.workspace} onClick={() => actions.setSelectedDirectory(state.workspace!)}><Folder size={16} aria-hidden="true" /><span>{state.workspace.replace(/[\\/]+$/, '').split(/[\\/]/).at(-1) || state.workspace}</span></button>}
+       <WorkspaceFileToolsHost.Provider value={fileTools}>
        <LessonDirectoryTree refreshVersion={state.treeVersion} files={props.workspaceFiles} directory={state.workspace} operation={props.operation}
-         onFile={entry => { layout.setContentClosed(false); actions.setMobilePane('workbench'); void actions.run(() => actions.openFile(entry)) }}
+         onFile={selectFile}
          onDirectory={actions.setSelectedDirectory} onSaveDirectoryChange={props.onSaveDirectoryChange} onImportHtml={props.onImportHtml} onImportFlow={props.onImportFlow} />
+       </WorkspaceFileToolsHost.Provider>
      </div> : <div className="lesson-pane-body workspace-empty-files"><p>打开文件夹后可管理文件。</p>
        <button type="button" onClick={() => void actions.run(() => actions.openWorkspace())}><FolderOpen size={16} aria-hidden="true" />打开文件夹</button>
      </div>)}
    </section>
-   <div className="lesson-workspace-section-splitter" hidden={!explorerOpen || !conversationsOpen}
+   <div className="lesson-workspace-section-splitter" hidden={!split}
      onPointerDownCapture={layout.beginResize} onPointerUp={layout.endResize} onPointerCancel={layout.endResize} onLostPointerCapture={layout.endResize}>
      <WorkbenchSplitter label="调整资源管理器与会话列表高度" orientation="horizontal" direction={-1} value={height * layout.prefs.sessionsRatio}
-       onResizeDelta={delta => layout.setSessionsRatio(layout.prefs.sessionsRatio + delta / Math.max(1, height - 72))} />
+       onResizeDelta={delta => layout.setSessionsRatio(layout.prefs.sessionsRatio + delta / Math.max(1, height))} />
    </div>
    <section className="lesson-workspace-pane lesson-workspace-sessions" data-collapsed={!conversationsOpen} aria-label="会话管理区"
-     style={explorerOpen && conversationsOpen ? { flex: `0 0 ${layout.prefs.sessionsRatio * 100}%`, maxHeight: 'none' } : undefined}>
-     <header><strong><MessagesSquare size={15} aria-hidden="true" />工作空间会话</strong>{!editorFocus && <button type="button" className="lesson-icon-button" title={conversationsOpen ? '向下收起会话列表' : '向上展开会话列表'} aria-label={conversationsOpen ? '收起会话列表' : '展开会话列表'} onClick={() => layout.setConversationsOpen(!conversationsOpen)}>{conversationsOpen ? <ChevronDown size={15} /> : <ChevronUp size={15} />}</button>}</header>
+     style={conversationsOpen ? { flex: split ? `0 0 ${layout.prefs.sessionsRatio * 100}%` : '1 1 auto', maxHeight: 'none' } : undefined}>
+     <button type="button" className="workspace-group-toggle workspace-sessions-toggle"
+       aria-label={conversationsOpen ? '收起会话列表' : '展开会话列表'}
+       title={conversationsOpen ? '收起会话列表' : '展开会话列表'}
+       aria-expanded={conversationsOpen} onClick={() => layout.setConversationsOpen(!conversationsOpen)}>
+       {conversationsOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+       <strong>会话</strong>
+     </button>
      <div hidden={!conversationsOpen} className="workbench-session-region"><WorkbenchSessionDock /></div>
    </section>
+   </div>
  </nav>
 }

@@ -142,7 +142,16 @@ export async function readHtmlClosure(input: ReadHtmlClosureInput): Promise<Read
     const bytes = await readBytes(htmlFile)
     html = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('utf8')
   }
-  return captureHtmlClosure({ html, javascriptAnalysisCache: input.javascriptAnalysisCache,
+  return captureHtmlDirectoryClosure({ ...input, html, base, root })
+}
+
+/** Capture a source string and its relative files using the caller's resolved directory and resource root. */
+export async function captureHtmlDirectoryClosure(input: {
+  html: string; base: string; root: string
+} & Pick<ReadHtmlClosureInput, 'currentSource' | 'readFile' | 'javascriptAnalysisCache' | 'onJavaScriptAnalysis'>): Promise<ReadHtmlClosureResult> {
+  const { base, root } = input
+  const readBytes = input.readFile ?? readFile
+  return captureHtmlClosure({ html: input.html, javascriptAnalysisCache: input.javascriptAnalysisCache,
     onJavaScriptAnalysis: input.onJavaScriptAnalysis,
     readRelativeDirectory: reference => readHtmlMediaDirectory(base, root, reference, readBytes), readRelative: async reference => {
     const filename = resolve(base, reference)

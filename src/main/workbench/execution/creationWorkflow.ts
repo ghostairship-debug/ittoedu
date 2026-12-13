@@ -92,7 +92,6 @@ export function buildCreationWorkflow(raw: CreationWorkflowIntent, request?: str
   }
   const shared = [
     `整体体验（${input.design.mode}）：${input.design.summary}`, input.design.shared,
-    '按本单元相关内容、呈现脚本与素材制作已授权页面。承接已确定的设计意图、理由和共用决定，未规定的局部表现可自主发展；发现核心内容冲突时说明具体影响。沿写入回执接续目标和对象。完成当前内容、视觉和交互要求后交回，宿主核对并保存正式版本。保留人工修改及原生编辑边界。',
   ].filter(Boolean).join('\n')
   const nodes: WorkflowNode[] = [{ id: 'design', label: '整体体验决定', kind: 'tool', call: { name: 'task.note', input: {
     experienceFlow: { target: input.project, mode: input.design.mode, summary: input.design.summary },
@@ -127,7 +126,7 @@ export function buildCreationWorkflow(raw: CreationWorkflowIntent, request?: str
       ...(necessary.conditions ? { conditions: necessary.conditions.filter(condition => unit.paths.some(path => conditionsForScope(necessary, path).includes(condition))) } : {}) }) : ''].filter(Boolean).join('\n')
     nodes.push({ id, label: unit.name, kind: 'worker', needs: ['design', ...(unit.after ?? []).map(name => `${workflowTaskIdentity(name)}:candidate`)],
       task: unit.task, shared: unitShared + (verify ? '\n交回前，' + verify
-        + '。本单元只检查未分配给独立检查者的范围。' + FIRST_DRAFT_REVIEW_GUIDANCE + '本单元交回后由父任务统一保存。' : ''),
+        + '。本单元只检查未分配给独立检查者的范围。' + FIRST_DRAFT_REVIEW_GUIDANCE : ''),
       capabilityProfile: 'glx', skills: ['orchestrate-courseware#references/production.md'],
       delegation: { delivery: 'document', role: 'producer', target: target(input.project, unit.paths),
         ...(unit.materials?.length ? { sources: [...unit.materials] } : {}) } })
@@ -511,7 +510,8 @@ export function creationReviewGoal(candidate: CreationCandidate, review: Creatio
       ...(candidate.necessary ? { necessary: { conditions: candidate.necessary.requirements.conditions?.filter(condition =>
         candidate.scopes.some(scope => conditionsForScope(candidate.necessary!.requirements, scope.path).includes(condition))),
       assessments: candidate.necessary.assessments } } : {}),
-      output: { candidateId: candidate.id, assessments: checks.map(check => ({ check, verdict: 'pass | blocking | unverified',
+      output: { ...(interactive || candidate.storage === 'document' ? {} : { candidateId: candidate.id }),
+        assessments: checks.map(check => ({ check, verdict: 'pass | blocking | unverified',
         issues: [{ severity: 'blocking | advisory', scope: '使用给定path', description: '证据显示的实际症状或操作结果及其影响',
           ...(context?.draft ? { defect: { kind: 'render | visual | interaction | requirement',
             target: '稳定对象名（同一问题沿用原 target）', expected: '修复后的可见结果（同一问题沿用原 expected）',
@@ -883,7 +883,11 @@ export function evaluateCreationReview(input: CreationReviewGateInput, hostEvide
     } else {
     const parsed = object(readonlyVerdict(input.reply, candidate, hostEvidence))
     if (!parsed) fail('creation-review-protocol', '独立检查身份或判断格式无效')
-    verdict = scopedReviewVerdict(parsed, candidate, input.review, scopes)
+    // readonlyVerdict has already matched the native job, child and frozen
+    // candidate. Detached reports still need their own identity, and an
+    // explicitly conflicting identity must never be silently replaced.
+    verdict = scopedReviewVerdict(hostEvidence ? { candidateId: hostEvidence.candidateId, ...parsed } : parsed,
+      candidate, input.review, scopes)
     if (hostEvidence) hostReview = { jobId: hostEvidence.jobId, childRunId: hostEvidence.childRunId, candidateId: candidate.id }
     const checks = requiredChecks(input.review)
     const trusted = checks.includes('interaction') || candidate.storage === 'document' && checks.includes('visual')

@@ -1,6 +1,7 @@
 import { createDocx, editDocx, inspectDocx } from './docxContent'
 import { createPptx, editPptx, inspectPptx } from './pptxContent'
-import { createXlsx, editXlsx, inspectXlsx, recalculateXlsx } from './xlsxContent'
+import { createXlsx, inspectXlsx, recalculateXlsx } from './xlsxContent'
+import { applyXlsxEdits } from './xlsxProductivity'
 import { xlsxCalculationInputs } from './xlsxCalculationInputs'
 import { assertXlsxValidationChanges } from './xlsxRuleEngine'
 import { OfficePackage } from './officePackage'
@@ -23,9 +24,10 @@ export async function applyOfficeContent(bytes: Uint8Array | undefined, input: O
   const previous = request.format === 'xlsx' && !created ? new OfficePackage(bytes!) : undefined
   const inputProjection = request.format === 'xlsx' ? xlsxCalculationInputs : undefined
   const previousInputs = inputProjection && !created ? inputProjection(pkg) : undefined
+  let xlsxProductivity: OfficeContentResult['xlsxProductivity']
   if (request.operation === 'edit') {
     if (request.format === 'docx') editDocx(pkg, request)
-    else if (request.format === 'xlsx') editXlsx(pkg, request)
+    else if (request.format === 'xlsx') xlsxProductivity = await applyXlsxEdits(pkg, request.edits)
     else editPptx(pkg, request)
   }
   // Human, semantic AI, native edits and candidates use the same calculation
@@ -35,6 +37,7 @@ export async function applyOfficeContent(bytes: Uint8Array | undefined, input: O
   if (previous) assertXlsxValidationChanges(previous, pkg)
   return {
     format: request.format, bytes: pkg.save(), changedParts: created ? Object.keys(pkg.parts) : [...pkg.changed],
+    ...(xlsxProductivity ? { xlsxProductivity } : {}),
     diagnostics: calculation?.diagnostics ?? [], ...(calculation ? { calculation: calculation.calculation } : {}),
   }
 }

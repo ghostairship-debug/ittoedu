@@ -43,12 +43,13 @@ test('Word list keyboard preserves table Tab, changes levels, continues committe
     const fifth = editor.getByRole('textbox', { name: '第 5 段', exact: true })
     await expect(fifth).toHaveText('Table below.', { timeout: 45000 })
     const before = await current(), undo = editor.getByRole('button', { name: '撤销', exact: true }), redo = editor.getByRole('button', { name: '重做', exact: true })
-    await editor.getByText('段落与列表', { exact: true }).click()
     const list = editor.getByLabel('段落列表', { exact: true }), level = editor.getByLabel('列表级别', { exact: true })
 
     facts.phase = 'table-list-tab-navigation'
     const table = editor.getByRole('table', { name: '表格 1', exact: true }), firstCell = table.locator('td').nth(0).getByRole('textbox'), secondCell = table.locator('td').nth(1).getByRole('textbox')
-    await firstCell.click(); await page.keyboard.press('Home'); await list.selectOption('bullet')
+    await firstCell.click(); await page.keyboard.press('Home')
+    await editor.getByRole('tab', { name: '段落', exact: true }).click()
+    await list.selectOption('bullet')
     await expect(firstCell).toHaveClass(/office-word-list-bullet/); const cellList = await committed(before)
     const firstIndex = await firstCell.getAttribute('data-paragraph-index'), secondIndex = await secondCell.getAttribute('data-paragraph-index')
     await firstCell.click(); await page.keyboard.press('Tab'); await expect.poll(selectionParagraph).toBe(secondIndex)

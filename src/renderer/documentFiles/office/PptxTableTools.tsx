@@ -7,7 +7,7 @@ const uniform = (values: number[]) => values.every(value => Math.abs(value - val
 function colorInput(value: string | null) {
   if (/^#[a-f0-9]{6}$/i.test(value ?? '')) return value!
   const rgb = /^rgb\(\s*(\d+),\s*(\d+),\s*(\d+)\s*\)$/.exec(value ?? '')
-  return rgb ? '#' + rgb.slice(1).map(part => Number(part).toString(16).padStart(2, '0')).join('') : '#ffffff'
+  return rgb ? '#' + rgb.slice(1).map(part => Number(part).toString(16).padStart(2, '0')).join('') : null
 }
 
 function Dimension({ label, value, apply }: { label: string; value: number | null; apply(value: number): void }) {
@@ -22,13 +22,15 @@ function Dimension({ label, value, apply }: { label: string; value: number | nul
 }
 
 export function PptxTableTools({ selection, onFormat }: { selection: TableSelection; onFormat(format: PptxTableFormat): void }) {
-  const { rows, columns } = selection
+  const { rows, columns } = selection, fill = colorInput(selection.fill)
+  const fillCells = (color: string) => onFormat({ kind: 'cells', props: { fill: { type: 'solid', color } } })
   return <div className="pptx-editor__tools" role="group" aria-label="表格单元格与尺寸">
     <span>{selection.wholeTable ? '整张表格' : '所选单元格'}</span>
-    <label className="pptx-editor__color">填充<input type="color" aria-label="单元格填充颜色"
-      value={colorInput(selection.fill)}
-      onChange={event => onFormat({ kind: 'cells', props: { fill: { type: 'solid', color: event.target.value } } })} /></label>
+    <label className="pptx-editor__color">{fill ? '填充' : '选色'}<input type="color" aria-label="单元格填充颜色"
+      value={fill ?? '#ffffff'} onChange={event => fillCells(event.target.value)} /></label>
     <button type="button" onClick={() => onFormat({ kind: 'cells', props: { fill: { type: 'none' } } })}>无填充</button>
+    {/* Re-selecting the picker's white placeholder fires no change for mixed or transparent cells. */}
+    {!fill && <button type="button" onClick={() => fillCells('#ffffff')}>白色填充</button>}
     <select aria-label="单元格垂直对齐" value={selection.vAlign ?? ''} onChange={event => onFormat({ kind: 'cells', props: { vAlign: event.target.value as 'top' | 'middle' | 'bottom' } })}>
       <option value="" disabled>混合对齐</option><option value="top">顶端对齐</option><option value="middle">垂直居中</option><option value="bottom">底端对齐</option>
     </select>

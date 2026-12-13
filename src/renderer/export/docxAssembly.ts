@@ -16,6 +16,8 @@ import { flowImageDimensions } from './imageDimensions'
 import { resolveFlowDocxPageBox } from './flowPageBox'
 import { rotationToDrawingMlDegree } from './drawingMlRotation'
 import { outputXmlText, hasUnsupportedXmlText } from './xmlText'
+import { wordRunTextXml, wordTextBoxParagraphs } from './course/flowDocxRunText'
+import { WordListNumbering } from './course/flowDocxNumbering'
 import type { BuildFlowPrintPlanOptions, FlowPrintNode, FlowPrintPlan } from './course/flowPrintPlan'
 import type {
   BuildFlowDocxProjectionOptions,
@@ -83,7 +85,7 @@ interface BuildContext {
   nextRelationshipId: number
   nextDrawingId: number
   hyperlinks: Map<string, string>
-  numberedLists: Array<{ id: number; start: number }>
+  numbering: WordListNumbering
   resolveAsset: (assetId: string) => FlowDocxAsset | undefined
   anchoredMap: Map<string, FlowDocxProjectedItem[]>
 }
@@ -121,11 +123,6 @@ function wordXmlTextWarnings(nodes: readonly FlowPrintNode[]): string[] {
   return nodes.filter(hasUnsupportedXmlText).map(node => `${'blockId' in node ? `${node.blockId}: ` : ''}DOCX XML 无法表示的文字字符已局部替换为 U+FFFD；作者原文保留在工程。`)
 }
 
-function numberingXml(context: BuildContext): string {
-  return NUMBERING.replace(/<w:num w:numId="2">[\s\S]*?<\/w:num>/, context.numberedLists.map(({ id, start }) =>
-    `<w:num w:numId="${id}"><w:abstractNumId w:val="1"/><w:lvlOverride w:ilvl="0"><w:startOverride w:val="${start}"/></w:lvlOverride></w:num>`).join(''))
-}
-
 /** Authored text styles are CSS pixels; OOXML sizes and offsets are half-points. */
 const wordHalfPoints = (pixels: number): number => Math.round(pixels * 72 / 96 * 2)
 const WORD_DOCUMENT_TITLE_HALF_POINTS = 40
@@ -133,7 +130,6 @@ const WORD_DOCUMENT_TITLE_HALF_POINTS = 40
 export const WORD_DOCUMENT_TITLE_LINE_HEIGHT_PX = WORD_DOCUMENT_TITLE_HALF_POINTS / 1.5 * 1.2
 
 function run(text: string, options: TextRunStyle = {}): string {
-  const preserve = /^\s|\s$|\s{2}/.test(text) ? ' xml:space="preserve"' : ''
   const fontFamily = options.fontFamily ? wordFontFamily(options.fontFamily) : ''
   const fontSize = options.fontSize !== undefined ? wordHalfPoints(options.fontSize) : 0
   const color = options.color ? wordColor(options.color) : null
@@ -157,8 +153,7 @@ function run(text: string, options: TextRunStyle = {}): string {
     highlight ? `<w:shd w:val="clear" w:color="auto" w:fill="${highlight}"/>` : '',
   ].filter(Boolean).join('')
   const properties = declarations ? `<w:rPr>${declarations}</w:rPr>` : ''
-  const content = text.split('\t').map(part => `<w:t${preserve}>${xml(part)}</w:t>`).join('<w:tab/>')
-  return `<w:r>${properties}${content}</w:r>`
+  return `<w:r>${properties}${wordRunTextXml(text)}</w:r>`
 }
 
 function richRuns(
@@ -180,7 +175,9 @@ function styledMath(latex: string, display: boolean, style?: { color?: string; f
 
 function documentRuns(content: FlowTextContent, baseStyle: TextRunStyle, context: BuildContext): string {
   return content.inlines.map(inline => {
-    let result = inline.type === 'math' ? styledMath(inline.latex, false, inline.style) : (inline.type === 'component' ? inline.accessibleText : inline.text).split('\n').map(text => run(text, { ...baseStyle, ...(inline.type === 'text' && inline.code ? { fontFamily: 'Consolas' } : {}), ...inline.style })).join('<w:r><w:br/></w:r>')
+    let result = inline.type === 'math' ? styledMath(inline.latex, false, inline.style)
+      : run(inline.type === 'component' ? inline.accessibleText : inline.text,
+        { ...baseStyle, ...(inline.type === 'text' && inline.code ? { fontFamily: 'Consolas' } : {}), ...inline.style })
     const href = inline.link?.href
     if (href?.startsWith('#') && href.length > 1) result = `<w:hyperlink w:anchor="${xml(href.slice(1))}">${result}</w:hyperlink>`
     else if (href && /^(?:https?:\/\/|mailto:)[^\s]+$/i.test(href)) {
@@ -363,25 +360,7 @@ function textBoxGraphicXml(
   const alignVal = options.align === 'center' ? 'center' : options.align === 'right' ? 'right' : 'left'
   const jcXml = alignVal !== 'left' ? `<w:jc w:val="${alignVal}"/>` : ''
 
-  const lines = text.split(/\r?\n/)
-  const paragraphsXml = options.bodyXml ?? lines.map((line) => {
-    const runsXml = options.runs && options.runs.length > 0
-      ? richRuns(line, options.runs, {
-          fontFamily: options.fontFamily,
-          fontSize: options.fontSize,
-          color: options.color,
-          bold: options.bold,
-          italic: options.italic,
-        })
-      : run(line, {
-          fontFamily: options.fontFamily,
-          fontSize: options.fontSize,
-          color: options.color,
-          bold: options.bold,
-          italic: options.italic,
-        })
-    return `<w:p>${jcXml ? `<w:pPr>${jcXml}</w:pPr>` : ''}${runsXml}</w:p>`
-  }).join('')
+  const paragraphsXml = options.bodyXml ?? wordTextBoxParagraphs(text, options, jcXml, run)
 
   const inset = Math.round((options.padding ?? 0) * 9525)
   const bodyPr = options.bodyXml !== undefined
@@ -603,8 +582,7 @@ function renderPrintNode(
         disposition: 'preserved',
         detail: node.ordered ? 'Numbered list' : 'Bullet list',
       })
-      const numberingId = node.ordered ? context.numberedLists.length + 2 : 1
-      if (node.ordered) context.numberedLists.push({ id: numberingId, start: node.start ?? 1 })
+      const numberingId = context.numbering.register(node.ordered, node.start)
       return node.items.map((item, index) => paragraph(item.content, {
         context,
         numbering: { id: numberingId },
@@ -699,8 +677,6 @@ const STYLES = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:styles
   + '<w:style w:type="paragraph" w:styleId="GuolingFlowTitle"><w:name w:val="果铃 Flow 标题"/><w:basedOn w:val="Title"/><w:next w:val="Normal"/></w:style>'
   + Array.from({ length: 6 }, (_, index) => `<w:style w:type="paragraph" w:styleId="Heading${index + 1}"><w:name w:val="heading ${index + 1}"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/><w:pPr><w:keepNext/><w:spacing w:before="${320 - index * 20}" w:after="120"/><w:outlineLvl w:val="${index}"/></w:pPr><w:rPr><w:b/><w:sz w:val="${34 - index * 2}"/></w:rPr></w:style>`).join('')
   + '<w:style w:type="paragraph" w:styleId="Quote"><w:name w:val="Quote"/><w:pPr><w:ind w:left="480" w:right="480"/></w:pPr><w:rPr><w:i/><w:color w:val="475569"/></w:rPr></w:style><w:style w:type="paragraph" w:styleId="Caption"><w:name w:val="Caption"/><w:pPr><w:jc w:val="center"/></w:pPr><w:rPr><w:i/><w:color w:val="64748B"/></w:rPr></w:style><w:style w:type="paragraph" w:styleId="CalloutTitle"><w:name w:val="Callout Title"/><w:pPr><w:shd w:fill="EAF3FF"/></w:pPr></w:style><w:style w:type="paragraph" w:styleId="CalloutText"><w:name w:val="Callout Text"/><w:pPr><w:ind w:left="240"/><w:shd w:fill="F4F8FF"/></w:pPr></w:style><w:style w:type="paragraph" w:styleId="FormulaFallback"><w:name w:val="Formula Fallback"/><w:rPr><w:i/><w:color w:val="7C3AED"/></w:rPr></w:style><w:style w:type="paragraph" w:styleId="Code"><w:name w:val="Code"/><w:pPr><w:shd w:fill="F1F5F9"/></w:pPr><w:rPr><w:rFonts w:ascii="Consolas" w:eastAsia="Microsoft YaHei" w:hAnsi="Consolas"/></w:rPr></w:style><w:style w:type="table" w:styleId="TableGrid"><w:name w:val="Table Grid"/><w:tblPr><w:tblBorders><w:top w:val="single" w:sz="4" w:color="B8C2D1"/><w:left w:val="single" w:sz="4" w:color="B8C2D1"/><w:bottom w:val="single" w:sz="4" w:color="B8C2D1"/><w:right w:val="single" w:sz="4" w:color="B8C2D1"/><w:insideH w:val="single" w:sz="4" w:color="B8C2D1"/><w:insideV w:val="single" w:sz="4" w:color="B8C2D1"/></w:tblBorders></w:tblPr></w:style></w:styles>'
-
-const NUMBERING = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:numbering xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:abstractNum w:abstractNumId="0"><w:multiLevelType w:val="singleLevel"/><w:lvl w:ilvl="0"><w:numFmt w:val="bullet"/><w:lvlText w:val="•"/><w:lvlJc w:val="left"/><w:pPr><w:tabs><w:tab w:val="num" w:pos="720"/></w:tabs><w:ind w:left="720" w:hanging="360"/></w:pPr></w:lvl></w:abstractNum><w:abstractNum w:abstractNumId="1"><w:multiLevelType w:val="singleLevel"/><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%1."/><w:lvlJc w:val="left"/><w:pPr><w:tabs><w:tab w:val="num" w:pos="720"/></w:tabs><w:ind w:left="720" w:hanging="360"/></w:pPr></w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num><w:num w:numId="2"><w:abstractNumId w:val="1"/></w:num></w:numbering>'
 
 const PACKAGE_RELS = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/><Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/extended-properties" Target="docProps/app.xml"/></Relationships>'
 
@@ -800,7 +776,7 @@ export function buildFlowDocxPartsFromPlan(
     nextRelationshipId: 3,
     nextDrawingId: 1,
     hyperlinks: new Map(),
-    numberedLists: [],
+    numbering: new WordListNumbering(),
     chartImages: options.chartImages ?? new Map(),
     resolveAsset: options.resolveAsset ?? (() => undefined),
     anchoredMap: new Map(),
@@ -823,7 +799,7 @@ export function buildFlowDocxPartsFromPlan(
     '_rels/.rels': strToU8(PACKAGE_RELS),
     'word/document.xml': strToU8(documentXml),
     'word/styles.xml': strToU8(STYLES),
-    'word/numbering.xml': strToU8(numberingXml(context)),
+    'word/numbering.xml': strToU8(context.numbering.xml()),
     'word/_rels/document.xml.rels': strToU8(wordRelationships(context, null)),
     'docProps/core.xml': strToU8(core),
     'docProps/app.xml': strToU8(app),
@@ -851,7 +827,7 @@ export function buildFlowDocxFromProjection(
     nextRelationshipId: 3,
     nextDrawingId: 1,
     hyperlinks: new Map(),
-    numberedLists: [],
+    numbering: new WordListNumbering(),
     chartImages: options.chartImages ?? new Map(),
     resolveAsset: options.resolveAsset ?? (() => undefined),
     anchoredMap: new Map(projection.anchoredGroups.map((g) => [g.blockId, g.items])),
@@ -984,7 +960,7 @@ export function buildFlowDocxFromProjection(
     '_rels/.rels': strToU8(PACKAGE_RELS),
     'word/document.xml': strToU8(documentXml),
     'word/styles.xml': strToU8(STYLES),
-    'word/numbering.xml': strToU8(numberingXml(context)),
+    'word/numbering.xml': strToU8(context.numbering.xml()),
     'word/_rels/document.xml.rels': strToU8(wordRelationships(context, footerRelId, headerRelId)),
     'docProps/core.xml': strToU8(core),
     'docProps/app.xml': strToU8(app),

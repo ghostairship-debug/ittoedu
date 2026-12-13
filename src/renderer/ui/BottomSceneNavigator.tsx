@@ -1,16 +1,15 @@
 import { componentSurface } from '../../shared/contracts/component-platform/project'
-import { Globe2, MoreHorizontal, Plus, Trash2 } from 'lucide-react'
+import { ChevronDown, ChevronUp, Globe2, MoreHorizontal, Plus, Trash2 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent, type MouseEvent as ReactMouseEvent } from 'react'
 import type { ComponentSurface, CourseProjectV10 } from '../../shared/contracts/component-platform/project'
 import type { CapturedComponentOperation, CapturedCourseTarget } from '../documents/CourseV10DocumentBridge'
-import { useCourseEditorChrome } from '../documents/CourseEditorChromeContext'
 import { useContextMenu, type MenuCommand } from '../editing/commands/CommandMenu'
 import { newPageCommands, pageCardCommands, type NewPageKind } from '../editing/commands/pageCommands'
 import { useEditorStore } from '../store/editorStore'
 import { LAST_COURSE_PAGE_REASON } from '../store/slices/courseStructureSlice'
 import { ConfirmDialog } from './ConfirmDialog'
 import { buildCourseTreeView, type CourseTreeNode } from './ScenePanel'
-import { SceneStateStrip, SceneStateButtons } from './SceneStateStrip'
+import { SceneStateButtons } from './SceneStateStrip'
 import { SceneThumbnail } from './SceneThumbnail'
 import { changeCourseEditingScope } from './courseEditingScope'
 import './bottomSceneNavigator.css'
@@ -31,11 +30,7 @@ export function buildBottomSceneCards(project: CourseProjectV10): NavigatorCard[
   })
 }
 
-export function CourseBottomNavigation({ documentId }: { documentId: string | null }) {
-  const { mode } = useCourseEditorChrome()
-  const isSlide = useEditorStore(state => Boolean(state.courseView.project && componentSurface(state.courseView.project, state.courseView.surfaceId ?? '')?.kind === 'slide'))
-  return mode === 'light' ? <BottomSceneNavigator documentId={documentId} /> : isSlide ? <SceneStateStrip /> : null
-}
+export { BottomSceneNavigator as CourseBottomNavigation }
 const PAGE_DRAG_TYPE = 'application/x-guoling-page-card'
 
 function RenameField({ label, value, onCommit, onCancel, blocked }: { label: string; value: string; onCommit(name: string): void; onCancel(): void; blocked?: boolean }) {
@@ -61,15 +56,17 @@ export function BottomSceneNavigator({ documentId }: { documentId: string | null
   const editingScope = useEditorStore(state => state.editingScope)
   const canvasMode = useEditorStore(state => state.canvasMode)
   const authorBlocked = canvasMode === 'run' || view.snapshot?.humanEditingBlocked === true
-  const spatialViews = useEditorStore(state => state.spatialViewStates)
+  const activeCameraId = useEditorStore(state => documentId && view.surfaceId
+    ? state.spatialViewStates[documentId]?.[view.surfaceId]?.activeCameraFrameId ?? null : null)
   const track = useRef<HTMLOListElement>(null)
   const cards = useMemo(() => view.project ? buildBottomSceneCards(view.project) : [], [view.project])
   const menu = useContextMenu()
+  const [collapsed, setCollapsed] = useState(false)
   const [renaming, setRenaming] = useState<string | null>(null)
   const [renamingCamera, setRenamingCamera] = useState<{ surfaceId: string; frameId: string; title: string; target: CapturedCourseTarget } | null>(null)
   const [pendingDelete, setPendingDelete] = useState<{ card: NavigatorCard; captured: CapturedComponentOperation } | null>(null)
   const [drag, setDrag] = useState<{ key: string; over: string | null } | null>(null)
-  useEffect(() => { track.current?.querySelector<HTMLElement>('[data-current-card="true"]')?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' }) }, [view.rootInstanceId, view.surfaceId, view.activeDocumentId])
+  useEffect(() => { track.current?.querySelector<HTMLElement>('[data-current-card="true"]')?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' }) }, [view.rootInstanceId, view.surfaceId, view.activeDocumentId, collapsed, editingScope])
   if (!view.project || !cards.length || !documentId) return null
   const project = view.project
   const liveStore = (writing = false) => {
@@ -177,12 +174,13 @@ export function BottomSceneNavigator({ documentId }: { documentId: string | null
     'data-drop-target': drag?.over === card.key || undefined,
   })
   const globalEditing = editingScope === 'global'
-  return <nav className="bottom-scene-nav" aria-label="场景与页面导航">
+  const toggleLabel = collapsed ? '展开页面导航' : '收起页面导航'
+  const currentSurface = view.surfaceId ? componentSurface(project, view.surfaceId) : undefined
+  return <nav className="bottom-scene-nav" data-collapsed={collapsed} aria-label="场景与页面导航">
     <button type="button" className="bottom-scene-nav__scope" aria-label={globalEditing ? '返回当前内容' : '全局层（整课）'}
       aria-pressed={globalEditing} disabled={canvasMode === 'run'} title={canvasMode === 'run' ? '请先返回编辑模式' : globalEditing ? '返回进入全局层前的当前内容' : '编辑跨页面共用的全局元素'}
       onClick={() => { if (liveStore()) void changeCourseEditingScope(globalEditing ? 'scene' : 'global') }}>
-      <Globe2 size={20} aria-hidden="true" /><strong>{globalEditing ? '返回当前内容' : '全局层'}</strong>
-      <small>{globalEditing ? '正在编辑全局层' : `${project.global.underlay.length + project.global.overlay.length} 个整课元素`}</small>
+      <Globe2 size={collapsed ? 15 : 18} aria-hidden="true" /><strong>{globalEditing ? '返回当前内容' : '全局层'}</strong>
     </button>
     <ol ref={track} className="bottom-scene-nav__track">
     {cards.map(card => {
@@ -190,21 +188,30 @@ export function BottomSceneNavigator({ documentId }: { documentId: string | null
       const localActive = view.surfaceId === card.key && editingScope !== 'global'
       const renamingCard = renaming === card.key
       const children = card.kind === 'flow' || card.kind === 'program' ? card.page.children : card.page.children.flatMap(group => group.children)
-      const activeCamera = spatialViews[documentId]?.[card.key]?.activeCameraFrameId ?? null
-      const cameraChild = children.find(child => child.frameId === activeCamera)
+      const cameraChild = localActive && activeCameraId ? children.find(child => child.frameId === activeCameraId) : undefined
+      const nestedSlide = active && !localActive && currentSurface?.kind === 'slide' ? currentSurface : null
+      const slideId = nestedSlide?.id ?? (card.kind === 'slide' ? card.key : null)
+      const pageType = card.kind === 'slide' ? '演示页' : card.kind === 'flow' ? '流式布局' : card.kind === 'program' ? '程序' : '无限画布'
       return <li key={card.key} className={'bottom-scene-card' + (card.kind !== 'slide' ? ' bottom-scene-card--' + card.kind : '') + (active ? ' bottom-scene-card--active' : '')}
         data-current-card={active} data-kind={card.kind} data-testid={(card.kind === 'slide' ? 'bottom-scene-' : card.kind === 'program' ? 'bottom-program-' : 'bottom-page-') + card.key}
         onClick={event => { if (!(event.target as Element).closest('button, input')) goTo(card.page) }}
         onContextMenu={event => openMenu(event, card.kind === 'program' ? '程序操作' : '页面操作', cardCommands(card))} {...dragProps(card)}>
-        <div className="bottom-scene-card__header"><button type="button" className="bottom-scene-card__main" aria-current={active ? 'page' : undefined} aria-label={(card.kind === 'program' ? '程序 ' : '页面 ') + card.number + '：' + card.page.label} onClick={() => goTo(card.page)}>
-          {card.kind === 'slide' ? <SceneThumbnail locationId={card.key} /> : <span className="bottom-scene-card__surface-mark" aria-hidden="true">{card.kind === 'flow' ? '文' : card.kind === 'program' ? '程' : '空'}</span>}
-        </button><div className="bottom-scene-card__identity"><div className="bottom-scene-card__meta"><small>{String(card.number).padStart(2, '0')} · {card.kind === 'slide' ? '演示页' : card.kind === 'flow' ? '流式布局' : card.kind === 'program' ? '程序' : '无限画布'}</small><button type="button" className="bottom-scene-card__delete" aria-label={`删除${deleteScopeName(card)}：${card.page.label}`}
-          title={project.rootIds.length <= 1 ? LAST_COURSE_PAGE_REASON : `删除${deleteScopeName(card)}及${deleteScopeContents(card)}`}
-          disabled={canvasMode === 'run' || project.rootIds.length <= 1} onClick={() => requestDelete(card)}>
-          <Trash2 size={12} aria-hidden="true" />
-        </button></div>{!renamingCard && <strong title={card.page.label}>{card.page.label}</strong>}</div></div>
-        {renamingCard && <RenameField blocked={authorBlocked} label={card.kind === 'program' ? '程序名称' : '页面名称'} value={card.page.label} onCommit={name => { setRenaming(null); renameCard(card, name) }} onCancel={() => setRenaming(null)} />}
-        {card.kind === 'slide' ? <SceneStateButtons documentId={documentId} surfaceId={card.key} compact /> : <div className="bottom-scene-card__children" role="group" aria-label={card.page.label + '的' + (card.kind === 'flow' ? '标题与章节' : card.kind === 'program' ? '容器' : '镜头')}>
+        <div className="bottom-scene-card__header">
+          {renamingCard ? <RenameField blocked={authorBlocked} label={card.kind === 'program' ? '程序名称' : '页面名称'} value={card.page.label} onCommit={name => { setRenaming(null); renameCard(card, name) }} onCancel={() => setRenaming(null)} /> :
+            <button type="button" className="bottom-scene-card__main" aria-current={active ? 'page' : undefined} aria-label={(card.kind === 'program' ? '程序 ' : '页面 ') + card.number + '：' + card.page.label} title={card.page.label} onClick={() => goTo(card.page)}>
+              {!collapsed && (card.kind === 'slide' ? <SceneThumbnail locationId={card.key} /> : <span className="bottom-scene-card__surface-mark" aria-hidden="true">{card.kind === 'flow' ? '文' : card.kind === 'program' ? '程' : '空'}</span>)}
+              <span className="bottom-scene-card__identity">
+                <small>{String(card.number).padStart(2, '0')}{!collapsed && ' · ' + pageType}</small>
+                <strong>{card.page.label}</strong>
+              </span>
+            </button>}
+          {!collapsed && <button type="button" className="bottom-scene-card__delete" aria-label={`删除${deleteScopeName(card)}：${card.page.label}`}
+            title={project.rootIds.length <= 1 ? LAST_COURSE_PAGE_REASON : `删除${deleteScopeName(card)}及${deleteScopeContents(card)}`}
+            disabled={authorBlocked || project.rootIds.length <= 1} onClick={() => requestDelete(card)}>
+            <Trash2 size={13} aria-hidden="true" />
+          </button>}
+        </div>
+        {!collapsed && (slideId ? <SceneStateButtons key={slideId} documentId={documentId} surfaceId={slideId} nested={!!nestedSlide} /> : <div className="bottom-scene-card__children" role="group" aria-label={card.page.label + '的' + (card.kind === 'flow' ? '标题与章节' : card.kind === 'program' ? '容器' : '镜头')}>
           {card.kind === 'spatial' && <>
             <button type="button" className="bottom-scene-card__tool" aria-label="从当前画面添加镜头" title="从当前画面添加镜头" disabled={authorBlocked || !localActive} onClick={() => {
               const target = captureCamera(card.key)
@@ -219,19 +226,25 @@ export function BottomSceneNavigator({ documentId }: { documentId: string | null
               const edit = renamingCamera; setRenamingCamera(null)
               void liveStore(true)?.renameSpatialCameraFrame(edit.surfaceId, edit.frameId, name, edit.target)
             }} onCancel={() => setRenamingCamera(null)} /> : <button key={child.id} type="button" className="bottom-scene-card__child" data-kind={child.kind}
-            aria-current={active && (child.instanceId ? view.selectedInstanceId === child.instanceId : activeCamera === child.frameId) ? 'location' : undefined}
+            aria-current={active && (child.instanceId
+              ? view.selectedInstanceId === child.instanceId || view.editingContainerId === child.instanceId
+              : child === cameraChild) ? 'location' : undefined}
             title={child.label} onClick={() => goTo(child)}
             onDoubleClick={child.frameId ? () => startCameraRename(card, child) : undefined}
             onContextMenu={child.frameId ? event => openMenu(event, '镜头操作', cameraCommands(card, child)) : undefined}>
             {child.kind === 'flow-heading' ? '标题 · ' : child.kind === 'flow-section' ? '章节 · ' : child.kind === 'container' ? '容器 · ' : '镜头 · '}{child.label}</button>)}
-        </div>}
+        </div>)}
       </li>
     })}
-    <li className="bottom-scene-nav__add"><button type="button" disabled={authorBlocked} className="bottom-scene-nav__add-button" aria-label="新建页面" title="新建页面" aria-haspopup="menu" onClick={event => {
+  </ol>
+  <button type="button" disabled={authorBlocked} className="bottom-scene-nav__add-button" aria-label="新建页面" title="新建页面" aria-haspopup="menu" onClick={event => {
       const rect = event.currentTarget.getBoundingClientRect()
       menu.open({ x: rect.left, y: rect.top - 4, above: true }, '新建页面', newPageCommands(kind => addPage(kind)))
-    }}><Plus size={18} aria-hidden="true" /></button></li>
-  </ol>{menu.element}
+    }}><Plus size={18} aria-hidden="true" /></button>
+  <button type="button" className="bottom-scene-nav__toggle" title={toggleLabel} aria-label={toggleLabel} aria-expanded={!collapsed} onClick={() => setCollapsed(value => !value)}>
+    {collapsed ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+  </button>
+  {menu.element}
   <ConfirmDialog open={pendingDelete !== null} title={pendingDelete ? `删除${deleteScopeName(pendingDelete.card)}？` : '删除整页？'} message={pendingDelete ? `“${pendingDelete.card.page.label}”的${deleteScopeContents(pendingDelete.card)}将被删除。此操作可以撤销。` : ''} confirmLabel={pendingDelete?.card.kind === 'program' ? '删除程序' : '删除整页'} danger onCancel={() => setPendingDelete(null)} onConfirm={() => {
     const pending = pendingDelete; setPendingDelete(null)
     if (pending) {

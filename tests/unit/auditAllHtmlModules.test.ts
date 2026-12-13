@@ -13,6 +13,11 @@ const bytes = (source: string) => new TextEncoder().encode(source)
 const identityTransform = async (source: string) => ({ code: source, warnings: [] })
 const project = (): CourseProjectV10 => (createTestProjectFromLegacy({ schemaVersion: 10, id: 'modules', revision: 0, title: 'Modules', definitions: {}, instances: {}, surfaces: [], global: { underlay: [], overlay: [] }, assets: {} }))
 describe('R39/R41/R42/R87 native source counterexamples', () => {
+  it('recognizes a module type written with an HTML character reference', () => {
+    const prepared = webModuleCompilationInput({ html: '<script type="m&#111;dule">export const answer = 42</script>' })
+    expect(prepared?.input.files[prepared.input.entry]).toContain('export const answer = 42')
+  })
+
   it('closes nested media URL objects through extraction, compilation and runtime resource binding', async () => {
     const png = Uint8Array.from(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==', 'base64'))
     const wav = new Uint8Array(46), header = new DataView(wav.buffer)

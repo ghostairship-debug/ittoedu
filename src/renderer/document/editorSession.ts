@@ -9,6 +9,7 @@ import type { DocumentPoint, DocumentSelection } from '../../shared/document/por
 import { toEditorDocument, fromEditorDocument, renewEditorIdentities, editorPositionToPoint, readEditorMath } from './documentAdapter'
 import { documentEditorSchema as schema } from './editorSchema'
 import { CellSelection, tableEditing } from 'prosemirror-tables'
+import { pasteDocumentTable } from './documentTablePaste'
 import { Fragment, Slice } from 'prosemirror-model'
 import { dropPoint } from 'prosemirror-transform'
 import { parseFlowHtml } from '../../shared/document/html'
@@ -485,23 +486,49 @@ export function createLayoutEditor(element: HTMLElement, initial: LayoutEditorOp
     },
     handlePaste: (_view, event, parsedSlice) => {
       boundary()
-      const slotPaste=(slice:Slice)=>{
-        if(tablePlugin.props.handlePaste?.call(tablePlugin,view,event,slice))return true
-        if(view.state.selection.$from.parent.type.name!=='slot')return false
-        const nodes:import('prosemirror-model').Node[]=[]
-        slice.content.forEach(node=>{
-          if(nodes.length)nodes.push(schema.nodes.hard_break.create())
-          if(node.isInline)nodes.push(node)
-          else node.descendants(child=>{if(child.isInline){nodes.push(child);return false}return true})
+      const { selection } = view.state
+      const inParagraph = selection instanceof TextSelection && selection.$from.sameParent(selection.$to)
+        && selection.$from.parent.type === schema.nodes.paragraph
+      // The default clipboard parser collapses consecutive newlines and skips
+      // empty paragraphs. Keep each line, joining the outer two to the caret.
+      const pasteWithBlankLines = (text: string) => {
+        if (!inParagraph || !/[\r\n]/.test(text)) return false
+        const lines = text.split(/\r\n?|\n/)
+        if (!lines.includes('')) return false
+        const paragraphs = lines.map(line => schema.nodes.paragraph.create(null, line ? schema.text(line) : undefined))
+        const slice = new Slice(Fragment.fromArray(paragraphs), 1, 1)
+        view.dispatch(flowSelectionTransaction(view.state).replaceSelection(slice).scrollIntoView().setMeta('paste', true).setMeta('uiEvent', 'paste'))
+        return true
+      }
+      const slotPaste = (slice: Slice) => {
+        if (pasteDocumentTable(view, slice, options.diagnostic)) return true
+        if (tablePlugin.props.handlePaste?.call(tablePlugin, view, event, slice)) return true
+        if (view.state.selection.$from.parent.type !== schema.nodes.slot) return false
+        // One slot can hold many lines. Separate actual text blocks (including
+        // list items and empty paragraphs), never runs within the same line.
+        const nodes: import('prosemirror-model').Node[] = []
+        let started = false
+        slice.content.descendants(node => {
+          if (node.isTextblock) {
+            if (started) nodes.push(schema.nodes.hard_break.create())
+            started = true
+          } else if (node.isInline) {
+            nodes.push(node)
+            return false
+          }
         })
-        view.dispatch(flowSelectionTransaction(view.state).replaceSelection(new Slice(Fragment.from(nodes),0,0)).scrollIntoView())
+        if (!nodes.length) {
+          options.diagnostic('此处只能粘贴文字或行内内容，原文已保留。')
+          return true
+        }
+        view.dispatch(flowSelectionTransaction(view.state).replaceSelection(new Slice(Fragment.from(nodes), 0, 0)).scrollIntoView())
         return true
       }
       if (plainPastePending) {
         clearPlainPaste()
         const text = event.clipboardData?.getData('text/plain') ?? ''
         event.preventDefault()
-        if (text) view.pasteText(text, new Event('paste') as ClipboardEvent)
+        if (text && !pasteWithBlankLines(text)) view.pasteText(text, new Event('paste') as ClipboardEvent)
         return true
       }
       const data = event.clipboardData?.getData(clipboardType)
@@ -509,9 +536,15 @@ export function createLayoutEditor(element: HTMLElement, initial: LayoutEditorOp
         const html=event.clipboardData?.getData('text/html')
         if(html && view.state.selection.$from.parent.type.name!=='code_block') {
           try {
-            const parsed=parseFlowHtml(html,{assets:{}})
+            const parsed = parseFlowHtml(html, { assets: {}, preserveMissingTableHeader: selection.$from.parent.type === schema.nodes.slot || selection instanceof CellSelection })
             if(!parsed.blocks.length)return false
-            const slice=new Slice(toEditorDocument({blocks:parsed.blocks}).content,0,0)
+            const fragment = toEditorDocument({ blocks: parsed.blocks }).content
+            const single = fragment.childCount === 1 ? fragment.firstChild : null
+            // If surrounding text remains, its paragraph owns the alignment.
+            // An empty or wholly replaced paragraph can take the source style.
+            const inline = inParagraph && selection.to - selection.from < selection.$from.parent.content.size
+              && single?.type === schema.nodes.paragraph && single.content.size > 0
+            const slice = new Slice(inline ? single.content : fragment, 0, 0)
             event.preventDefault()
             if(!slotPaste(slice))view.dispatch(flowSelectionTransaction(view.state).replaceSelection(slice).scrollIntoView())
             parsed.diagnostics.forEach(value=>options.diagnostic(value.message))
@@ -522,7 +555,8 @@ export function createLayoutEditor(element: HTMLElement, initial: LayoutEditorOp
         const text = event.clipboardData?.getData('text/plain') ?? ''
         // Explicit fences carry structure in rich document paste. Within a code block, or
         // for explicit plain paste above, keep the user's literal input.
-        if (view.state.selection.$from.parent.type.name === 'code_block' || !/^ {0,3}(?:`{3,}|~{3,})[^\n]*\n/m.test(text)) return false
+        if (selection.$from.parent.type === schema.nodes.code_block) return false
+        if (!/^ {0,3}(?:`{3,}|~{3,})[^\n]*\n/m.test(text)) return pasteWithBlankLines(text)
         const parsed = parseDocumentMarkdown(text, { createId: () => crypto.randomUUID(), target: 'file', recoverUnsupportedBlocks: true })
         if (parsed.status !== 'valid') { options.diagnostic(parsed.diagnostics.map(value => value.message).join('；')); return false }
         const fragment = toEditorDocument(parsed.document.content).content

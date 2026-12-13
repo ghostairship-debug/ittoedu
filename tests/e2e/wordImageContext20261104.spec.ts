@@ -29,6 +29,8 @@ test('Word picture click and list selection provide image context, explicit refe
   try {
     await chooseM20Workspace(app, page, workspace); await m20Row(page, name).dblclick()
     const editor = page.locator('.office-word-editor').filter({ visible: true })
+    const insertTab = editor.getByRole('tab', { name: '插入', exact: true })
+    await insertTab.click({ timeout: 45000 })
     await expect(editor.getByLabel('文档图片', { exact: true })).toBeEnabled({ timeout: 45000 })
     const initial = await current(), imageName = 'word-image-direct-120x60.png'
     const owner = initial.inspection.paragraphs.find(paragraph => paragraph.images?.some(image => image.name === imageName))!
@@ -87,6 +89,7 @@ test('Word picture click and list selection provide image context, explicit refe
 
     facts.phase = 'resize-inspect-and-save'
     const width = Math.round((image.width + 1) * 100) / 100
+    await editor.getByRole('tab', { name: '图片格式', exact: true }).click()
     await editor.getByLabel('图片宽（毫米）', { exact: true }).fill(String(width))
     await editor.getByRole('button', { name: '应用图片尺寸', exact: true }).click()
     await expect(editor).toHaveAttribute('aria-busy', 'false')
@@ -96,6 +99,7 @@ test('Word picture click and list selection provide image context, explicit refe
     expect(resized.binding.fileVersion).not.toBe(initial.binding.fileVersion)
     expect(resized.binding.bindingVersion).toBeGreaterThan(initial.binding.bindingVersion)
     expect(resizedImage.part).toBe(image.part)
+    await insertTab.click()
     await expect(editor.getByLabel('文档图片', { exact: true })).toHaveValue(String(resizedImage.index))
     await expect(refs).toContainText(`图片 ${resizedImage.index + 1} · ${resizedImage.name}`)
     expect(readFileSync(file)).toEqual(sourceBytes)

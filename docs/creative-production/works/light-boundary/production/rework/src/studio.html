@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>玻璃里的闪电 · 光印工作间</title>
+<style>
+  :root { color-scheme:light; font-family:'Microsoft YaHei','PingFang SC','Noto Sans CJK SC',sans-serif; --paper:#f4f1e9; --ink:#22212a; --ink-soft:#575563; --blue:#3642c0; --accent:#a15035; }
+  * { box-sizing:border-box; }
+  html,body { width:100%; height:100%; margin:0; overflow:hidden; background:var(--paper); }
+  [hidden] { display:none !important; }
+  #studio { position:absolute; top:50%; left:50%; width:1600px; height:900px; color:var(--ink); transform:translate(-50%,-50%) scale(var(--scale,1)); overflow:hidden; }
+  canvas#board { position:absolute; inset:0; display:block; width:100%; height:100%; touch-action:none; }
+  button { appearance:none; border:0; color:inherit; font:inherit; background:transparent; margin:0; cursor:pointer; touch-action:manipulation; }
+  button:disabled { cursor:default; opacity:.55; }
+  button:focus-visible { outline:2px solid var(--blue); outline-offset:5px; }
+  .brand { position:absolute; top:64px; left:99px; margin:0; font-family:'Songti SC','SimSun',serif; font-size:26px; line-height:1.2; letter-spacing:.065em; pointer-events:none; }
+  .brand::before { content:''; position:absolute; left:-21px; top:2px; width:8px; height:18px; background:var(--blue); transform:skew(-15deg); }
+  .top-tools { position:absolute; top:49px; right:86px; display:flex; gap:25px; align-items:center; }
+  .text-action { min-height:52px; padding:3px 2px; text-decoration:underline; text-underline-offset:6px; text-decoration-color:currentColor; color:var(--blue); font-size:20px; }
+  .text-action:hover { color:var(--ink); }
+  .text-action.quiet { font-size:17px; color:var(--ink-soft); }
+  .margin { position:absolute; left:99px; top:135px; width:620px; pointer-events:none; }
+  .margin h1 { font-size:46px; font-family:'Songti SC','SimSun',serif; font-weight:600; letter-spacing:-.025em; margin:0 0 9px; line-height:1.14; }
+  .margin p { margin:0; color:var(--ink-soft); font-size:20px; line-height:1.43; }
+  #studio[data-stage="0"] .margin { top:131px; }
+  #studio[data-stage="0"] .margin h1 { font-size:43px; }
+  #studio[data-stage="1"] .margin h1 { font-size:33px; }
+  #studio[data-stage="2"] .margin { top:742px; width:550px; }
+  #studio[data-stage="2"] .margin h1 { display:none; }
+  #studio[data-stage="2"] #live-note { top:780px; }
+  #studio[data-stage="2"] .context-control { top:822px; }
+  #studio[data-stage="3"] .margin { left:auto; right:83px; top:124px; width:375px; }
+  #studio[data-stage="3"] .margin h1 { font-size:34px; }
+  #studio[data-stage="3"] .margin p { display:inline; padding:2px 3px; background:#f4f1e9f5; box-decoration-break:clone; }
+  #studio[data-stage="4"] .margin { top:105px; width:700px; }
+  #studio[data-stage="4"] .margin h1 { font-size:53px; }
+  #studio[data-stage="4"][data-developing="true"] { --ink:#f4e7d7; --ink-soft:#d2bdad; --blue:#c4c3ff; }
+  .object-handle { position:absolute; z-index:3; box-sizing:border-box; min-width:54px; height:54px; padding:0; transform:translate(-50%,-50%); display:grid; place-items:center; color:var(--blue); overflow:visible; touch-action:none; cursor:grab; }
+  .object-handle:active { cursor:grabbing; }
+  .object-handle i { display:block; width:18px; height:18px; border-radius:50%; background:var(--blue); border:2px solid #fffdfa; box-shadow:0 0 0 1px #3642c080; pointer-events:none; }
+  .object-handle b { position:absolute; font-weight:500; font-size:18px; line-height:1; left:47px; color:var(--blue); white-space:nowrap; pointer-events:none; padding:6px 7px; background:#f4f1e9eb; }
+  .object-handle:not(:hover):not(:focus-visible) b[data-subtle] { opacity:0; }
+  .object-handle:hover i,.object-handle:focus-visible i { box-shadow:0 0 0 5px #3642c02a; }
+  #source i { width:13px; height:26px; background:#f3efe6; border-color:#26242b; border-radius:3px; box-shadow:none; }
+  #source b { left:auto; right:42px; }
+  #wet i { width:18px; height:25px; background:#dae0ff; border-color:#5962aa; border-radius:46% 46% 45% 45%; box-shadow:0 2px 5px #353e661c; }
+  #mirror i { width:17px; height:17px; background:#f4f1e9; border-color:var(--blue); box-shadow:0 0 0 1px #3642c034; }
+  #mirror b { left:auto; right:46px; }
+  #place-film { width:93px; height:59px; }
+  #place-film i { width:79px; height:44px; background:#e1deff; border:0; border-radius:0; clip-path:polygon(0 0,84% 0,100% 25%,100% 100%,0 100%); box-shadow:none; }
+  #place-film b { left:auto; right:101px; }
+  .socket { position:absolute; z-index:2; transform:translate(-50%,-50%); padding:0 8px; min-width:83px; min-height:54px; color:var(--blue); background:#f4f1e9e6; border:1px dashed #3642c088; font-size:18px; }
+  .socket:hover,.socket:focus-visible { background:#e4e4fa; }
+  .quick-compare { display:flex; align-items:center; gap:19px; }
+  .quick-compare .text-action { font-size:18px; }
+  .quick-compare [aria-pressed="true"] { color:var(--ink); text-decoration-thickness:2px; }
+  #align-help,#adjust,#compare-first { font-size:18px; }
+  .context { position:absolute; pointer-events:none; min-height:45px; max-width:620px; font-size:19px; line-height:1.48; color:var(--ink-soft); }
+  .context strong { display:inline; color:var(--ink); font-weight:650; margin-right:.5em; }
+  .context p { margin:0; }
+  #live-note { left:99px; top:710px; }
+  #studio[data-stage="4"] #live-note { top:707px; }
+  .context-control { position:absolute; left:98px; top:776px; display:flex; align-items:center; gap:24px; }
+  #controls { position:absolute; right:93px; top:700px; display:flex; justify-content:flex-end; align-items:center; gap:22px; }
+  #studio[data-stage="4"] #controls { top:788px; }
+  .commit { min-height:55px; display:flex; align-items:center; gap:26px; padding:5px 17px 5px 18px; font-size:22px; font-weight:550; color:white; background:var(--blue); border-radius:2px; transition:background .15s,transform .15s; }
+  .commit:not(:disabled):hover { background:#272f93; }
+  .commit:not(:disabled):active { transform:translateY(2px) scale(.985); }
+  .arrow { font-size:23px; line-height:1; }
+  #guide { position:absolute; z-index:2; color:var(--ink); background:#f6f1e6e8; border-bottom:1px solid #3b3a4244; padding:7px 9px; font-size:17px; line-height:1.1; pointer-events:none; box-shadow:0 3px 12px #33272712; transform:translateY(-50%); }
+  #guide[data-leaking="true"] { color:var(--accent); border-color:#a1503577; }
+  .print-row { position:absolute; left:650px; top:762px; display:flex; gap:13px; align-items:flex-start; }
+  .print-sample { width:126px; min-height:83px; display:grid; align-items:center; justify-items:center; gap:5px; padding:5px 6px; text-align:center; line-height:1.2; font-size:16px; color:var(--ink-soft); cursor:default; }
+  .print-sample canvas { display:block; width:112px; height:47px; background:#f8f5ed; box-shadow:0 1px 2px #24213630; }
+  .print-sample:disabled { opacity:1; }
+  #studio[data-stage="4"] .print-sample { cursor:grab; touch-action:none; }
+  .print-sample[aria-pressed="true"] { color:var(--blue); box-shadow:inset 0 -2px var(--blue); }
+  #split { cursor:ew-resize; }
+  #split i { height:29px; width:12px; border-radius:3px; }
+  #split b { left:42px; }
+  #paper-lift { pointer-events:none; position:absolute; z-index:7; width:152px; height:67px; transform:translate(-35%,-45%) rotate(-5deg); box-shadow:1px 11px 22px #15132736; }
+  #motion-label { position:absolute; bottom:66px; left:99px; color:#302d3e; background:#faf7ee; box-shadow:0 7px 40px #1513271a; padding:13px 19px; font-size:21px; pointer-events:none; }
+  #studio[data-replay="true"] .margin,#studio[data-replay="true"] #live-note { opacity:0; }
+  #studio[data-replay="true"] .print-row,#studio[data-replay="true"] #controls,#studio[data-replay="true"] .context-control { visibility:hidden; }
+  @media (prefers-reduced-motion:reduce) { *,*::before,*::after { transition:none !important; } }
+</style>
+</head>
+<body>
+<main id="studio" data-stage="0" aria-label="玻璃里的闪电 · 光印工作间">
+  <canvas id="board" width="1600" height="900" aria-hidden="true"></canvas>
+  <p class="brand">玻璃里的闪电</p>
+  <div class="top-tools">
+    <button type="button" class="text-action quiet" id="sound" aria-pressed="false">开启声音</button>
+    <button type="button" class="text-action quiet" id="clear" hidden>重新留片</button>
+  </div>
+  <header class="margin">
+    <h1 id="title">光可以转弯。</h1>
+    <p id="prompt">把蓝点往右拖，让光沿着玻璃反射。</p>
+  </header>
+  <button type="button" class="object-handle" id="source" data-tool="source" role="slider" aria-label="发射点高度" hidden><i></i><b data-subtle>上下移动</b></button>
+  <button type="button" class="object-handle" id="aim" data-tool="aim" role="slider" aria-label="拖动蓝点调整光束方向"><i></i><b>拖动蓝点</b></button>
+  <button type="button" class="object-handle" id="wet" data-tool="wet" role="slider" aria-label="折射片沿玻璃的位置" hidden><i></i><b>移折射片</b></button>
+  <button type="button" class="object-handle" id="mirror" data-tool="mirror" role="slider" aria-label="半透片角度" hidden><i></i><b>转半透片</b></button>
+  <button type="button" class="object-handle" id="place-film" data-tool="placeFilm" aria-label="拾起副感光片" hidden><i></i><b>放一张片</b></button>
+  <button type="button" class="socket" id="upper" aria-label="副片放上方" hidden>放上方</button>
+  <button type="button" class="socket" id="lower" aria-label="副片放下方" hidden>放下方</button>
+  <button type="button" class="object-handle" id="split" data-tool="split" role="slider" aria-label="拖动分界线比较底片" hidden><i></i><b>左右拖动</b></button>
+  <div id="guide" aria-hidden="true" hidden></div>
+  <div class="context" id="live-note" role="status"><p id="feedback"></p></div>
+  <div class="context-control">
+    <div id="wet-choices" class="quick-compare" aria-label="比较折射片位置" hidden>
+      <button type="button" class="text-action" id="wet-cover" aria-pressed="false">盖住反射点</button>
+      <button type="button" class="text-action" id="wet-miss" aria-pressed="false">错开反射点</button>
+    </div>
+    <button type="button" class="text-action" id="adjust" hidden>重放折射片</button>
+    <button type="button" class="text-action" id="align-help" hidden>帮我对准直行光</button>
+    <button type="button" class="text-action" id="compare-first" hidden>比较加液前后</button>
+    <button type="button" class="text-action" id="complete-stack" hidden>三次叠印</button>
+    <button type="button" class="text-action" id="replay-print" hidden>重走这束光</button>
+  </div>
+  <div id="controls">
+    <button type="button" id="trial" class="text-action" hidden>试光</button>
+    <button type="button" id="commit" class="commit" hidden><span id="commit-text">留这束</span><span class="arrow" aria-hidden="true">↗</span></button>
+    <button type="button" id="review" class="text-action" hidden>光后来去了哪里 ↗</button>
+  </div>
+  <div id="prints" class="print-row" aria-label="接触印样"></div>
+  <canvas id="paper-lift" width="152" height="67" hidden></canvas>
+  <div id="motion-label" hidden>在你刚才用过的边沿</div>
+</main>
+<script>/* __OPTICS__ */</script>
+<script>/* __SPLITTER__ */</script>
+<script>/* __VOYAGE__ */</script>
+<script>/* __SCORE__ */</script>
+<script>/* __ART__ */</script>
+<script>/* __LIGHT__ */</script>
+<script>/* __PRINT__ */</script>
+<script>/* __STUDIO__ */</script>
+</body>
+</html>

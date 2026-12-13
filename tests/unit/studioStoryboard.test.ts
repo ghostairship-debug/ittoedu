@@ -2,6 +2,7 @@
 import { expect, it } from 'vitest'
 import { zipSync } from 'fflate'
 import { archiveStory, emptyStory, moveShot, openStoryArchive, storyPrompt, storyTime, storyTimeline, validateStory, type StoryShot } from '../../src/renderer/workbench/studio/storyboard'
+import { applyTimeline, resolveClip, resolveTimeline, timelineSummary } from '../../src/renderer/workbench/studio/storyboardAi'
 
 function project() {
   const value = emptyStory()
@@ -27,6 +28,42 @@ it('persists one embedded source across splits, trims and reordered shots, witho
   expect(storyTime(59.999)).toEqual('01:00.00')
   expect(storyPrompt({ ...restored.story, shots })).toContain('00:05.05–00:07.15')
   expect(storyPrompt(restored.story)).not.toContain(shots[0].asset)
+  expect(storyPrompt(restored.story)).not.toMatch(/请按|优化镜头|保持总时长/)
+})
+
+it('computes video out points from the chosen in point and respects real source bounds', () => {
+  const shots = project().story.shots
+  const [first] = shots
+  expect(resolveClip(first, [{ id: first.id, patch: { start: 2.1 } }], { seconds: 4.4 }))
+    .toEqual([{ id: first.id, patch: { start: 2.1, end: 6.5 } }])
+  expect(() => resolveClip(first, [], { seconds: 8 })).toThrow('超过')
+  expect(() => resolveTimeline(shots, [], { totalSeconds: 13 })).toThrow('目标总时长')
+  expect(() => resolveTimeline(shots, [], { order: [1, 1] })).toThrow('编号')
+  expect(() => resolveTimeline(shots, [{ id: first.id, patch: { seconds: 8 } }], { totalSeconds: 9 })).toThrow('超出')
+  expect(() => resolveTimeline(shots, [], { totalSeconds: 0.15 })).toThrow('目标总时长')
+})
+
+it('keeps declared lengths fixed, redistributes around video limits, and rounds the full timeline only once', () => {
+  const shots = project().story.shots
+  const [first, second] = shots
+  const still: StoryShot = { ...first, mime: 'image/png', id: crypto.randomUUID(), duration: null, start: 0, end: 3 }
+  const all = [...shots, still]
+  const apply = (intent: object) => applyTimeline(all, resolveTimeline(all, [], intent))
+  const changes = resolveTimeline(all, [{ id: first.id, patch: { seconds: 2 } }],
+    { order: [3, 2, 1], totalSeconds: 10, weights: [1, 10, 1] })
+  const arranged = applyTimeline(all, changes)
+  expect(timelineSummary(all, changes)).toContain('第 2 镜已到原片末尾')
+  expect(arranged.map(x => x.id)).toEqual([still.id, second.id, first.id])
+  expect(arranged[1]).toEqual(second)
+  expect(arranged[0].end).toBeCloseTo(2.95)
+  expect(arranged[2]).toEqual({ ...first, end: 3.1 })
+  const even = apply({ weights: [1, 1, 1], totalSeconds: 1 })
+  expect(storyTimeline(even).at(-1)?.end).toBeCloseTo(1, 8)
+  expect(even[0].end).toBe(1.434)
+  const retained = apply({ weights: [10, 0.001, 1], totalSeconds: 'keep' })
+  expect(retained[1].end).toBe(3.3)
+  expect(retained[0].end).toBe(first.duration)
+  expect(storyTimeline(retained).at(-1)?.end).toBeCloseTo(10.15, 8)
 })
 
 it('rejects invalid durations, malformed links and foreign ZIP entries before replacing the current project', () => {

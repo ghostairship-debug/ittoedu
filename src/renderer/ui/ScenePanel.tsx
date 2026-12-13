@@ -177,12 +177,12 @@ function CourseTreeNodeRow({ node, depth, activeSurfaceId, selectedInstanceId, a
     <SortableContext items={node.children.map(child => child.id)} strategy={verticalListSortingStrategy}>{nested}</SortableContext>
   </div>
   const label = editing ? <input autoFocus disabled={authorBlocked} className="scene-name-input" value={draft} maxLength={80} onChange={event => setDraft(event.target.value)}
-    onBlur={commitRename} onClick={event => event.stopPropagation()} onKeyDown={event => { event.stopPropagation(); if (event.nativeEvent.isComposing) return; if (event.key === 'Enter') event.currentTarget.blur(); if (event.key === 'Escape') setEditing(false) }} /> : <span>{node.label}</span>
+    onBlur={commitRename} onClick={event => event.stopPropagation()} onKeyDown={event => { event.stopPropagation(); if (event.nativeEvent.isComposing) return; if (event.key === 'Enter') event.currentTarget.blur(); if (event.key === 'Escape') setEditing(false) }} /> : <span title={node.label}>{node.label}</span>
   const row = <><button type="button" className={'course-page-tree__label' + (active ? ' is-active' : '') + (node.instanceId ? ' course-page-tree__label--heading' : '')}
     aria-current={active ? 'page' : undefined} data-testid={node.kind === 'flow-page' ? 'flow-page-' + node.surfaceId : node.instanceId ? 'flow-heading-' + node.instanceId : node.frameId ? 'spatial-camera-' + node.id : 'scene-item-' + node.id}
     data-heading-level={node.kind === 'flow-heading' ? 1 : node.kind === 'flow-section' ? 2 : undefined} onClick={() => onActivate(node)}
     onDoubleClick={startRename} onContextMenu={event => { const items = commands(); if (items.length) { event.preventDefault(); menu.open({ x: event.clientX, y: event.clientY }, isPage ? '页面操作' : '位置操作', items) } }}>
-    {(isPage || isProgram || node.kind === 'container') && <FileText size={14} />}{label}{thumbnailStateName && <small>缩略图 · {thumbnailStateName}</small>}</button>{menu.element}
+    {(isPage || isProgram || node.kind === 'container') && <FileText size={15} />}<span className="course-page-tree__identity">{label}{thumbnailStateName && <small title={thumbnailStateName}>缩略图 · {thumbnailStateName}</small>}</span></button>{menu.element}
     {(isPage || isProgram || node.frameId) && <button type="button" className="icon-button icon-button--danger" aria-label={'删除' + (isProgram ? '程序' : isPage ? '页面' : '镜头') + '“' + node.label + '”'}
       title={(isPage || isProgram) && (project?.rootIds.length ?? 0) === 1 ? isProgram ? '这是最后一项作品内容，不能删除' : LAST_COURSE_PAGE_REASON : '删除'} disabled={authorBlocked || (isPage || isProgram) && (project?.rootIds.length ?? 0) === 1}
       onClick={event => { event.stopPropagation(); onDelete(node) }}><Trash2 size={14} /></button>}</>

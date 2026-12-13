@@ -2,12 +2,10 @@ import { componentContainers } from '../../../shared/contracts/component-platfor
 import { componentDefinitionBuiltinKey, type CourseProjectV10, type JsonValue } from '../../../shared/contracts/component-platform/project'
 import { componentAuthorRecordsSchema } from '../../../shared/contracts/component-platform/schema'
 
-/** Adopt the known Web author's previous record placement once when opening an archive.
- * Arbitrary Source business data is never interpreted as host metadata. */
-export function normalizeWebAuthoring(project: CourseProjectV10): CourseProjectV10 {
-  const next = structuredClone(project)
-  for (const instance of Object.values(next.instances)) {
-    const key = componentDefinitionBuiltinKey(next.definitions[instance.definitionId])
+/** Adopt the previous Web record placement on an exclusively owned archive model. */
+export function normalizeOwnedWebAuthoring(project: CourseProjectV10): void {
+  for (const instance of Object.values(project.instances)) {
+    const key = componentDefinitionBuiltinKey(project.definitions[instance.definitionId])
     if (key !== 'guoling.web' && key !== 'guoling.html-program') continue
     const data = instance.data
     const canonical = instance.authoring !== undefined
@@ -20,7 +18,7 @@ export function normalizeWebAuthoring(project: CourseProjectV10): CourseProjectV
     }
     const authoring = adopt(data)
     if (authoring && instance.authoring === undefined) instance.authoring = authoring
-    for (const surface of componentContainers(next)) for (const state of surface.presentation?.states ?? []) {
+    for (const surface of componentContainers(project)) for (const state of surface.presentation?.states ?? []) {
       const override = state.overrides[instance.id]
       if (override?.data === undefined) continue
       const authoring = adopt(override.data)
@@ -28,5 +26,4 @@ export function normalizeWebAuthoring(project: CourseProjectV10): CourseProjectV
       if (override.authoring === undefined && (authoring || legacy || !canonical)) override.authoring = authoring ?? {}
     }
   }
-  return next
 }

@@ -51,6 +51,7 @@ export function uiDocumentResult(input: DocumentHostRequest, result: unknown): u
       const observation = result as DocumentFileObservation
       return { ...observation, model: observation.model ? uiDocumentModel(observation.model) : null }
     }
+    case 'read-head':
     case 'reveal':
     case 'recovery-summaries':
     case 'read-authoring-drafts':

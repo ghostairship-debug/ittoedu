@@ -97,6 +97,7 @@ test('Word whole-block editing pages preserve one document/History through navig
       await m20Row(page, fallback).dblclick(); const fallbackEditor = page.locator('.office-word-editor').filter({ visible: true })
       await expect(fallbackEditor.getByRole('navigation', { name: 'Word 编辑页导航' })).toContainText(message, { timeout: 45000 })
       await expect(fallbackEditor.locator('[data-word-editing-page]')).toHaveCount(0); await expect(fallbackEditor.locator('.office-word-page-space')).toHaveCount(0)
+      await fallbackEditor.getByRole('tab', { name: '视图', exact: true }).click()
       await expect(fallbackEditor.getByRole('button', { name: '版式预览', exact: true })).toBeEnabled()
       expect(hash(readFileSync(join(workspace, fallback)))).toBe(fallbackHashes[fallback])
     }
@@ -104,6 +105,7 @@ test('Word whole-block editing pages preserve one document/History through navig
     facts.phase = 'real-text-common-draft'
     const title = editor.getByRole('textbox', { name: '第 1 段', exact: true }); await title.scrollIntoViewIfNeeded(); await title.click(); await page.keyboard.press('End'); await page.keyboard.insertText('（人工复核）')
     await expect(title).toHaveText('分页编辑验证（人工复核）'); await ready(editor); expect(hash(readFileSync(file))).toBe(originalSha)
+    await editor.getByRole('tab', { name: '视图', exact: true }).click()
     await editor.getByRole('button', { name: '版式预览', exact: true }).click()
     const preview = page.locator('.docx-file-preview').filter({ visible: true }); await expect(preview).toContainText('未保存稿', { timeout: 60000 })
     const draft = await current(); expect(draft.dirty).toBe(true); expect(draft.history.undoDepth).toBe(before.history.undoDepth + 1); expect(draft.inspection.paragraphs).toHaveLength(before.inspection.paragraphs.length); expect(hash(readFileSync(file))).toBe(originalSha)

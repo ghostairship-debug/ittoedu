@@ -5,12 +5,13 @@ import { capturePlainTextSelection, workbenchSelection } from '../workbench/Sele
 import { TextAiButton } from '../workbench/elementCards/ElementTextCards'
 import { prepareDocumentTextEdit } from '../document/documentSelectionCommands'
 import { SelectionQuickBar } from '../editing/quickbar/SelectionQuickBar'
+import { visibleBounds } from '../editing/quickbar/placeQuickBar'
 import { cancelEditPreview, useEditPreviews } from '../workbench/EditPreviewProjection'
 import { sourcePreviewEffect, sourcePreviewExtensions } from '../document/editPreviewWidgets'
-import { Compartment, EditorState } from '@codemirror/state'
+import { Compartment, EditorState, type ChangeSet, type Text as EditorText } from '@codemirror/state'
 import { defaultHighlightStyle, syntaxHighlighting } from '@codemirror/language'
 import { EditorView, keymap } from '@codemirror/view'
-import { applyEditorChanges, editorText, reconcileEditorText, sourceOffset, editorOffset } from './plainTextSourceMapping'
+import { applyEditorChanges, editorText, sourceOffset, editorOffset } from './plainTextSourceMapping'
 import { loadSourceLanguage } from './sourceLanguage'
 
 export interface PlainTextDocumentEditorHandle {
@@ -32,6 +33,16 @@ export interface PlainTextDocumentEditorProps {
   onSelectionRange?(range: { revision: number; from: number; to: number } | null): void
 }
 
+function rangeRect(editor: EditorView | null, source: string, range: { from: number; to: number }) {
+  if (!editor) return null
+  try {
+    const a = editor.coordsAtPos(editorOffset(source, range.from)), b = editor.coordsAtPos(editorOffset(source, range.to))
+    if (!a || !b) return null
+    const left = Math.min(a.left, b.left), top = Math.min(a.top, b.top)
+    return new DOMRect(left, top, Math.max(1, Math.max(a.right, b.right) - left), Math.max(a.bottom, b.bottom) - top)
+  } catch { return null }
+}
+
 /** Exact source editing with optional language coloring; source text is always authoritative. */
 export const PlainTextDocumentEditor = forwardRef<PlainTextDocumentEditorHandle, PlainTextDocumentEditorProps>(function PlainTextDocumentEditor(props, ref) {
   const latest = useRef(props); latest.current = props
@@ -42,7 +53,7 @@ export const PlainTextDocumentEditor = forwardRef<PlainTextDocumentEditorHandle,
   const previews = useEditPreviews(props.documentId, props.revision)
   const draft = useRef(props.source)
   const syncing = useRef(false)
-  const composing = useRef(false)
+  const composing = useRef<false | 'active' | 'ending'>(false)
   const language = useRef(new Compartment())
   const filename = props.filename ?? (props.snapshot?.binding.kind === 'file' ? props.snapshot.binding.path : props.snapshot?.binding.suggestedName) ?? ''
   useImperativeHandle(ref, () => ({ flush: () => ({ ready: !composing.current, source: draft.current }), revealRange: target => {
@@ -58,6 +69,17 @@ export const PlainTextDocumentEditor = forwardRef<PlainTextDocumentEditorHandle,
   useEffect(() => {
     const parent = host.current
     if (!parent) return
+    const publishSelection = (editor: EditorView) => {
+      const current = editor.state.selection.main, source = draft.current
+      const from = sourceOffset(source, current.from), to = current.empty ? from : sourceOffset(source, current.to)
+      latest.current.onSelectionRange?.({ revision: latest.current.revision, from, to })
+      const target: DocumentContextSelection | null = from === to ? null : { mode: 'source', revision: String(latest.current.revision), source, selection: null, ranges: [{ from, to, before: source.slice(from, to) }], label: '所选文字' }
+      setSelection(target)
+      const id = latest.current.documentId
+      if (id && latest.current.active !== false) workbenchSelection.observeSnapshot(id, latest.current.revision, latest.current.snapshot,
+        snapshot => target ? capturePlainTextSelection(snapshot, target) : null, () => latest.current.active !== false && view.current === editor)
+    }
+    let composition: { before: EditorText; changes: ChangeSet } | undefined
     const editor = new EditorView({ parent, state: EditorState.create({ doc: draft.current, extensions: [
       EditorView.lineWrapping,
       language.current.of([]),
@@ -70,24 +92,37 @@ export const PlainTextDocumentEditor = forwardRef<PlainTextDocumentEditorHandle,
         { key: 'Mod-Shift-z', run: () => { latest.current.onRedo(); return true } },
       ]),
       EditorView.domEventHandlers({
-        compositionstart: () => { composing.current = true },
-        compositionend: (_event, current) => { composing.current = false; queueMicrotask(() => { if (view.current === current) { draft.current = reconcileEditorText(draft.current, current.state.doc.toString()); latest.current.onDraft(draft.current) } }) },
+        compositionstart: () => { composing.current = 'active' },
+        compositionend: (_event, current) => {
+          // Include the final replacement CodeMirror can deliver just after compositionend.
+          composing.current = 'ending'
+          queueMicrotask(() => {
+            if (view.current !== current || composing.current !== 'ending') return
+            const pending = composition
+            composition = undefined
+            composing.current = false
+            // A cancelled replacement can restore the visible text but cover mixed raw line endings.
+            if (pending && !pending.before.eq(current.state.doc)) {
+              draft.current = applyEditorChanges(draft.current, pending.changes)
+              latest.current.onDraft(draft.current)
+            }
+            publishSelection(current)
+          })
+        },
       }),
       EditorView.updateListener.of(update => {
-        if (composing.current) return
+        if (composing.current) {
+          if (update.docChanged) {
+            if (composition) composition.changes = composition.changes.compose(update.changes)
+            else composition = { before: update.startState.doc, changes: update.changes }
+          }
+          return
+        }
         if (update.docChanged && !syncing.current) {
           draft.current = applyEditorChanges(draft.current, update.changes)
           latest.current.onDraft(draft.current)
         }
-        if (!update.selectionSet && !update.docChanged) return
-        const current = update.state.selection.main, source = draft.current
-        const from = sourceOffset(source, current.from), to = sourceOffset(source, current.to)
-        latest.current.onSelectionRange?.({ revision: latest.current.revision, from, to })
-        const target: DocumentContextSelection | null = from === to ? null : { mode: 'source', revision: String(latest.current.revision), source, selection: null, ranges: [{ from, to, before: source.slice(from, to) }], label: '所选文字' }
-        setSelection(target)
-        const id = latest.current.documentId
-        if (id && latest.current.active !== false) workbenchSelection.observeSnapshot(id, latest.current.revision, latest.current.snapshot,
-          snapshot => target ? capturePlainTextSelection(snapshot, target) : null, () => latest.current.active !== false && view.current === update.view)
+        if (update.selectionSet || update.docChanged) publishSelection(update.view)
       }),
     ] }) })
     view.current = editor
@@ -115,7 +150,9 @@ export const PlainTextDocumentEditor = forwardRef<PlainTextDocumentEditorHandle,
     let from = 0, before = previous.length, after = visible.length
     while (from < before && from < after && previous[from] === visible[from]) from++
     while (before > from && after > from && previous[before - 1] === visible[after - 1]) { before--; after-- }
-    editor.dispatch({ changes: { from, to: before, insert: visible.slice(from, after) }, effects: sourcePreviewEffect.of(null) })
+    // A line-ending-only reload keeps the visible selection but changes its raw offsets.
+    editor.dispatch({ changes: { from, to: before, insert: visible.slice(from, after) },
+      selection: previous === visible ? editor.state.selection : undefined, effects: sourcePreviewEffect.of(null) })
     syncing.current = false
   }, [props.source, props.revision])
   useEffect(() => {
@@ -128,18 +165,27 @@ export const PlainTextDocumentEditor = forwardRef<PlainTextDocumentEditorHandle,
     if (!props.documentId || props.active === false) return
     return workbenchSelection.registerTargetView(props.documentId, {
       root: () => view.current?.dom ?? null,
-      rect: target => {
-        if (target.kind !== 'markdown-range') return null
-        try { const a = view.current?.coordsAtPos(editorOffset(draft.current, target.from)), b = view.current?.coordsAtPos(editorOffset(draft.current, target.to)); return a && b ? new DOMRect(Math.min(a.left,b.left), Math.min(a.top,b.top), Math.max(1,Math.max(a.right,b.right)-Math.min(a.left,b.left)), Math.max(a.bottom,b.bottom)-Math.min(a.top,b.top)) : null } catch { return null }
-      },
+      rect: target => target.kind === 'markdown-range' ? rangeRect(view.current, draft.current, target) : null,
       select: target => { if (target.kind !== 'markdown-range' || !view.current) return false; view.current.dispatch({ selection: { anchor: editorOffset(draft.current, target.from), head: editorOffset(draft.current, target.to) }, scrollIntoView: true }); view.current.focus(); return true },
     })
   }, [props.documentId, props.active])
   const selected = selection?.ranges?.[0]
-  let anchor: DOMRect | null = null
-  try { const a = selected && view.current?.coordsAtPos(editorOffset(draft.current, selected.from)), b = selected && view.current?.coordsAtPos(editorOffset(draft.current, selected.to)); if (a && b) anchor = new DOMRect(Math.min(a.left,b.left), Math.min(a.top,b.top), Math.max(1,Math.max(a.right,b.right)-Math.min(a.left,b.left)), Math.max(a.bottom,b.bottom)-Math.min(a.top,b.top)) } catch { /* The current source projection has no screen box while hidden. */ }
+  const [placement, setPlacement] = useState<{ anchor: DOMRect; bounds: ReturnType<typeof visibleBounds> } | null>(null)
+  useEffect(() => {
+    const editor = view.current
+    if (!selected || !editor || props.active === false) { setPlacement(null); return }
+    const update = () => {
+      const anchor = rangeRect(editor, draft.current, selected), bounds = visibleBounds(editor.scrollDOM)
+      setPlacement(anchor && anchor.top < bounds.bottom && anchor.bottom > bounds.top ? { anchor, bounds } : null)
+    }
+    update()
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(update)
+    observer?.observe(editor.scrollDOM)
+    editor.scrollDOM.addEventListener('scroll', update)
+    return () => { observer?.disconnect(); editor.scrollDOM.removeEventListener('scroll', update) }
+  }, [selected, props.active])
   return <><div ref={host} className="plain-text-document-editor" />
-    {props.active !== false && props.documentId && selection && <SelectionQuickBar anchor={anchor} bounds={{ left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight }} label="文本选区操作" selectionKey={JSON.stringify(selected)}>
+    {props.active !== false && props.documentId && selection && placement && <SelectionQuickBar {...placement} label="文本选区操作" selectionKey={JSON.stringify(selected)}>
       <TextAiButton documentId={props.documentId} selectionIdentity={JSON.stringify(selected)} start={() => prepareDocumentTextEdit(props.documentId!, selection, capturePlainTextSelection)} />
     </SelectionQuickBar>}
     {issue && <div role="alert">{issue}</div>}

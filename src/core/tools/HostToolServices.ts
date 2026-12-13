@@ -49,6 +49,7 @@ export interface HostToolServices {
   }
   office?: {
     execute(input: { grant: ToolRunGrant; operationId: string; name: OfficeContentToolName; input: unknown;
+      readImage(source: string): Promise<HostImageInput | null>
       candidateBytes?: Uint8Array; approvedPaths?: readonly string[]; assertActive(): void }): Promise<ToolResult>
   }
   pptxImport?: {
@@ -61,6 +62,7 @@ export interface HostToolServices {
     readResource(input: { runId: string; resourceId: string }): Promise<{ mimeType: string; bytes: Uint8Array }>
   }
   artifacts?: {
+    portableHtml?(group: ComponentProjectFileInput): Promise<Uint8Array>
     /** Named job files default to this run's internal assembly; explicit destinations bypass it. */
     assemblyDestination?(input: { grant: ToolRunGrant; job: string; name: string }): Promise<string> | string
     preflight?(input: { grant: ToolRunGrant; destination: string; prepareParent?: boolean }): Promise<{ path: string; parent: string; outsideWorkspace: boolean; approvalRequired: boolean }>
@@ -356,6 +358,7 @@ export class HostToolCoordinator {
         this.writableRun(runId)
       }
       return this.services.office!.execute({ grant: run.grant, operationId, name, input,
+        readImage: source => this.readImageReference(runId, source),
         ...(candidateBytes ? { candidateBytes } : {}),
         approvedPaths: this.approvedPaths.get(operationId)?.paths, assertActive: () => { this.serviceRun(runId) } })
     }
@@ -397,7 +400,11 @@ export class HostToolCoordinator {
     if (product && (resolved.kind !== 'delegation' || resolved.name !== product.file
       || resolved.destination.replace(/\\/g, '/') !== product.file))
       throw new ToolError('workflow-product-contract', '正式发布必须使用原作业声明的文件及目标路径')
-    const source = resolved.kind === 'media-resource' ? await this.readMediaSource(runId, resolved.resource)
+    const group = product?.portableHtml ? await this.readArtifactGroup(runId, input.source) : undefined
+    if (product?.portableHtml && (!group || !service.portableHtml))
+      throw new ToolError('workflow-product-contract', '当前宿主无法打包 HTML 及其封存依赖，原候选保留')
+    const source = group ? { bytes: await service.portableHtml!(group) }
+      : resolved.kind === 'media-resource' ? await this.readMediaSource(runId, resolved.resource)
       : resolved.kind === 'image' ? await this.readGeneratedImageReference(runId, input.source)
       : resolved.kind === 'image-resource' ? await this.readImageReference(runId, resolved.resource)
       : resolved.kind === 'compute' ? await this.readComputeArtifact(runId, resolved.job, resolved.name)

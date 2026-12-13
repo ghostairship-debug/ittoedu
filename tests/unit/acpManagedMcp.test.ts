@@ -28,6 +28,7 @@ function managedFixture(readHandoff?: NonNullable<ExternalMcpServiceOptions['man
     gateway: { beginRun: async ({ runId }: { runId: string }) => { begun.push(runId); await beforeBegin?.(); },
       stop: async (runId: string) => { stopped.push(runId); await beforeStop?.(); }, subscribeCatalogChanges: () => () => undefined,
       describe: async () => [], describeRun: async () => [], availableToolFamilies: async () => [], runFileAccess: () => ({ boundPaths: {} }),
+      runCapabilitySelection: () => ({ capabilityProfile: 'general' }), prepareTaskSkills: async () => [],
       captureHostOperation: () => undefined, operationIdentity: (_run: string, ticket: string) => ticket },
     files: { preflightMutation: async () => ({ paths: [process.cwd()], outside: false }), releaseRun: () => undefined,
       execute: async (context: { assertActive(): void }) => { await beforeWrite?.(); context.assertActive(); writeCount++; contents = 'agent version'; return { data: { saved: true } }; } },

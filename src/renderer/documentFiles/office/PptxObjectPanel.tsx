@@ -35,6 +35,7 @@ export function PptxObjectPanel({ object, slide, disabled, onApply, onDirtyChang
   const [baseline, setBaseline] = useState(() => valueFor(object, {}))
   const [draft, setDraft] = useState(() => valueFor(object, {}))
   const [error, setError] = useState<string | null>(null)
+  const [applying, setApplying] = useState(false)
   const [stale, setStale] = useState(false)
   const [reset, setReset] = useState(0)
   const forceReset = useRef(false)
@@ -59,13 +60,14 @@ export function PptxObjectPanel({ object, slide, disabled, onApply, onDirtyChang
   const update = <K extends keyof Draft>(key: K, value: Draft[K]) => { setDraft(previous => ({ ...previous, [key]: value })); setError(null) }
   const discard = () => { forceReset.current = true; setReset(value => value + 1); setError(null) }
   const changed = (key: keyof Draft) => JSON.stringify(draft[key]) !== JSON.stringify(baseline[key])
-  const commit = async (edits: PptxObjectEdit[]) => {
-    setError(null)
+  const commit = async (edits: PptxObjectEdit[] | (() => Promise<PptxObjectEdit[]>)) => {
+    setError(null); setApplying(true)
     try {
       if (stale) throw new Error('这个对象已经有新的修改。当前输入已保留，请先核对原件；不会自动覆盖。')
-      await onApply(edits)
+      await onApply(typeof edits === 'function' ? await edits() : edits)
       forceReset.current = true; setReset(value => value + 1)
     } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)) }
+    finally { setApplying(false) }
   }
   const apply = async () => {
     const edits: PptxObjectEdit[] = [], scopeTarget = parseScope(scope)
@@ -93,9 +95,9 @@ export function PptxObjectPanel({ object, slide, disabled, onApply, onDirtyChang
       if (draft.cells[row][column] !== baseline.cells[row]?.[column]) edits.push({ ...target(), type: 'tableCell', row, column, text: draft.cells[row][column] })
     if (edits.length) await commit(edits)
   }
-  const replaceImage = async (file: File | undefined) => {
+  const replaceImage = (file: File | undefined) => {
     if (!file) return
-    try {
+    return commit(async () => {
       const data = await new Promise<string>((resolve, reject) => {
         const reader = new FileReader()
         reader.onload = () => resolve(String(reader.result)); reader.onerror = () => reject(new Error('无法读取所选图片'))
@@ -103,15 +105,15 @@ export function PptxObjectPanel({ object, slide, disabled, onApply, onDirtyChang
       })
       const match = /^data:(image\/(?:png|jpeg|gif));base64,(.+)$/s.exec(data)
       if (!match) throw new Error('请选择 PNG、JPEG 或 GIF 图片')
-      await commit([{ ...target(), type: 'replaceImage', image: { contentType: match[1] as 'image/png' | 'image/jpeg' | 'image/gif', base64: match[2] } }])
-    } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)) }
+      return [{ ...target(), type: 'replaceImage', image: { contentType: match[1] as 'image/png' | 'image/jpeg' | 'image/gif', base64: match[2] } }]
+    })
   }
   const numeric = (key: 'x' | 'y' | 'width' | 'height' | 'rotation' | 'left' | 'top' | 'right' | 'bottom', label: string) => <label key={key}>{label}<input type="number" step="any" value={draft[key]} onChange={event => update(key, event.target.value)} /></label>
   return <aside className="pptx-object-panel" aria-label="演示文稿对象编辑">
     <header><strong>{object.name || kinds[object.kind]}</strong><span>{kinds[object.kind]}</span></header>
     {stale && <p role="alert">原件中的这个对象已更新。当前输入保留，应用前请核对。</p>}
     {error && <p role="alert">{error}</p>}
-    <fieldset disabled={disabled}>
+    <fieldset disabled={disabled || applying}>
       {can('text') && <section>
         <label>文字范围<select aria-label="文字范围" value={scope} onChange={event => {
           if (dirty) { setError('请先应用或取消当前修改，再切换文字范围'); return }

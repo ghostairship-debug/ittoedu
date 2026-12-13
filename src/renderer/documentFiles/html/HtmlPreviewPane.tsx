@@ -3,10 +3,11 @@ import { editorShortcut } from '../../../shared/editorShortcuts'
 import { isEditorTextInputEvent, isEditorTextInputTarget } from '../../course/editorActionRouting'
 import { decodeHtmlEntities } from '../../../shared/html/htmlSourceScanner'
 import type { DocumentSnapshot } from '../../../shared/workbench/document'
-import type { HtmlPreviewEditOutcome, HtmlPreviewLease } from '../../../shared/workbench/htmlPreview'
+import type { HtmlElementProbe, HtmlPreviewEditOutcome, HtmlPreviewLease } from '../../../shared/workbench/htmlPreview'
 import { HtmlLightEditOverlay } from './HtmlLightEditOverlay'
-import { registerHtmlInspection } from './htmlRegionTargets'
-import { HtmlElementInspector } from './HtmlElementInspector'
+import { probeLabel, registerHtmlInspection, resolveHtmlProbe } from './htmlRegionTargets'
+import { HtmlElementInspector, prepareHtmlSourceCard } from './HtmlElementInspector'
+import { openTextCard } from '../../workbench/elementCards/ElementTextCards'
 import type { HtmlSourceAddress } from '../../../shared/html/sourceEditCommands'
 import { HtmlPreviewController, type HtmlPreviewGesture, type HtmlSelectedTarget } from './htmlPreviewController'
 import type { HtmlTextDrafts } from './htmlTextDrafts'
@@ -20,6 +21,9 @@ import { workbenchSelection } from '../../workbench/SelectionContextController'
 import { htmlNodePath, htmlTargetFromPreview, htmlTargetNode, type HtmlEditingTarget } from './htmlEditingTarget'
 import { CanvasPlainTextEditor, type CanvasPlainTextEditorHandle, type PlainTextSelectionIntent } from '../../ui/CanvasPlainTextEditor'
 import { HtmlSelectionToolbar, type HtmlSelectionToolbarHandle } from './HtmlSelectionToolbar'
+import { Hand } from 'lucide-react'
+import { FitRow } from '../../ui/FitRow'
+import { useDocumentCanvas } from '../DocumentCanvas'
 
 const HtmlStructureEditor = lazy(() => import('./HtmlStructureEditor').then(module => ({ default: module.HtmlStructureEditor })))
 
@@ -79,6 +83,7 @@ export function HtmlPreviewPane({ lease, committed, analysis: providedAnalysis, 
   const selectedTarget = useRef<HtmlSelectedTarget | null>(null)
   const activeRef = useRef(active); activeRef.current = active
   const targetPublisher = useRef(onTargetChange); targetPublisher.current = onTargetChange
+  const currentTarget = useRef(target); currentTarget.current = target
   const synchronizingTarget = useRef(false)
   const locatedTarget = useRef<string | null>(null)
   const currentRevision = useRef(committed.revision); currentRevision.current = committed.revision
@@ -95,7 +100,7 @@ export function HtmlPreviewPane({ lease, committed, analysis: providedAnalysis, 
   const [selected, setSelected] = useState<HtmlSelectedTarget | null>(null)
   const [issue, setIssue] = useState<string | null>(null)
   const [responsiveNotice, setResponsiveNotice] = useState<string | null>(null)
-  const [position, setPosition] = useState({ left: 8, top: 8 })
+  const [hand, setHand] = useState(false)
   const [page, setPage] = useState(0)
   const [pageCount, setPageCount] = useState(0)
   const [ambiguous, setAmbiguous] = useState(false)
@@ -112,7 +117,8 @@ export function HtmlPreviewPane({ lease, committed, analysis: providedAnalysis, 
   const inlineSubmitting = useRef<Promise<boolean> | null>(null)
   const clipboardWrite = useRef<Promise<void> | null>(null)
   const clipboardScope = useRef({})
-  const [inlineComposing, setInlineComposing] = useState(false)
+  const [composition, setComposition] = useState<{ target: HtmlSelectedTarget; source: string; leftPage: boolean } | null>(null)
+  const inlineComposing = composition !== null
   const inlineEditor = useRef<CanvasPlainTextEditorHandle>(null)
   const selectionCommands = useRef<HtmlSelectionToolbarHandle>(null)
   const selectAllOnEdit = useRef(false)
@@ -133,6 +139,31 @@ export function HtmlPreviewPane({ lease, committed, analysis: providedAnalysis, 
     return () => { clear(); unregister() }
   }, [committed.documentId, active])
   const [inspecting, setInspecting] = useState(false)
+  const inspectorButton = useRef<HTMLButtonElement>(null)
+  const [appliedSelection, setAppliedSelection] = useState<{ documentId: string; epoch: string; revision: number; probe: HtmlElementProbe }>()
+  // The document update and command receipt can arrive in either order. The picker
+  // itself is retired on a source change, while this toolbar survives a preview reload.
+  useEffect(() => {
+    if (!appliedSelection) return
+    const { documentId, epoch, revision, probe } = appliedSelection
+    if (!active || documentId !== committed.documentId || epoch !== committed.epoch) { setAppliedSelection(undefined); return }
+    if (committed.revision < revision) return
+    // Inspector commands can change the text, but never the path, id or classes.
+    const address = committed.revision === revision && resolveHtmlProbe(analysis, { ...probe, directText: '' })?.address
+    if (!address) {
+      setAppliedSelection(undefined)
+      setIssue('属性操作已完成，原元素位置已变化。请重新拾取后再交给 AI。')
+      return
+    }
+    let live = true
+    void prepareHtmlSourceCard(committed, analysis, address, probeLabel(probe) + ' 元素源码').then(value => {
+      if (!live || !inspectorButton.current) return
+      openTextCard(value, inspectorButton.current, JSON.stringify([documentId, epoch, revision, address.from, address.to]))
+    }).catch(error => {
+      if (live) setIssue('属性操作已完成，未能打开 AI 修改卡。' + (error instanceof Error ? error.message : String(error)))
+    }).finally(() => { if (live) setAppliedSelection(undefined) })
+    return () => { live = false }
+  }, [appliedSelection, active, committed.documentId, committed.epoch, committed.revision, analysis])
   const canInspect = active && frameReady && !stale && !modeIssue && !modePending && !pendingSourceDraft && !retainedDrafts.length
   useEffect(() => {
     const iframe = frame.current, broker = controller.current
@@ -146,6 +177,7 @@ export function HtmlPreviewPane({ lease, committed, analysis: providedAnalysis, 
   const transform = useRef<{ pointerId: number; authorKey: string; broker: HtmlPreviewController; gesture: LocalAuthorTransformGesture;
     target: HtmlSelectedTarget; origin: { x: number; y: number }; started: boolean; frame: ComponentFrame | null; geometry: ComponentAuthorGeometry | null } | null>(null)
   const transformFrame = useRef(0)
+  const canvas = useDocumentCanvas(undefined, hand, contentEditing || inspecting || !!transform.current)
   const transformPointIntent = useRef<{ x: number; y: number; shift: boolean; alt: boolean } | null>(null)
   const cancelTransform = () => {
     if (transformFrame.current) cancelAnimationFrame(transformFrame.current)
@@ -233,19 +265,17 @@ export function HtmlPreviewPane({ lease, committed, analysis: providedAnalysis, 
     else previewTransform(point)
   }
   const selectedBox = (() => {
-    const geometry = selected?.report.geometry, iframe = frame.current, owner = container.current
-    if (!selected || !iframe || !owner) return null
+    const geometry = selected?.report.geometry
+    if (!selected) return null
     if (!geometry) {
-      const box = iframe.getBoundingClientRect(), outer = owner.getBoundingClientRect()
-      const sx = box.width / iframe.offsetWidth, sy = box.height / iframe.offsetHeight, rect = selected.report.rect
-      return { left: box.left - outer.left + rect.x * sx, top: box.top - outer.top + rect.y * sy, width: rect.width * sx, height: rect.height * sy, points: undefined }
+      const rect = selected.report.rect
+      return { left: canvas.left + rect.x * canvas.scale, top: canvas.top + rect.y * canvas.scale,
+        width: rect.width * canvas.scale, height: rect.height * canvas.scale, points: undefined }
     }
     const local = gestureFrame ?? geometry.frame, matrix = frameToSpaceMatrix(local, geometry.parentToInstance)
     const points = [{ x: 0, y: 0 }, { x: local.width, y: 0 }, { x: local.width, y: local.height }, { x: 0, y: local.height }].map(point => transformPoint(matrix, point))
-    const box = iframe.getBoundingClientRect(), outer = owner.getBoundingClientRect()
-    const sx = box.width / iframe.offsetWidth, sy = box.height / iframe.offsetHeight
-    const xs = points.map(point => box.left - outer.left + (point.x + iframe.clientLeft) * sx)
-    const ys = points.map(point => box.top - outer.top + (point.y + iframe.clientTop) * sy)
+    const xs = points.map(point => canvas.left + point.x * canvas.scale)
+    const ys = points.map(point => canvas.top + point.y * canvas.scale)
     const left = Math.min(...xs), top = Math.min(...ys)
     return { left, top, width: Math.max(...xs) - left, height: Math.max(...ys) - top, points: xs.map((x, index) => ({ x: x - left, y: ys[index]! - top })) }
   })()
@@ -295,12 +325,22 @@ export function HtmlPreviewPane({ lease, committed, analysis: providedAnalysis, 
     const instance = new HtmlPreviewController(iframe, lease, {
       onTarget(target, message) {
         const changed = target?.report.handle !== selectedTarget.current?.report.handle
+        // A cleared field can still be waiting for its post-write refresh.
+        // Its receipt owns the old draft, never the next field's editor.
+        if (changed) inlineSubmitting.current = null
         if (changed || target?.resolved.status !== 'editable') selectAllOnEdit.current = false
         if (!synchronizingTarget.current) {
           if (target) {
             const value = htmlTargetFromPreview(target, target.resolved.status === 'editable' ? target.resolved.locator.revision : currentRevision.current)
-            locatedTarget.current = targetStamp(value, lease.loadId)
-            targetPublisher.current?.(value)
+            // Locating a source caret or range highlights its entire text node.
+            // Only an explicit hit in the preview should expand that range.
+            const prior = currentTarget.current
+            const locatingSource = !target.intent && prior?.revision === value.revision && prior.source?.kind === 'text'
+              && value.source?.kind === 'text' && value.source.from <= prior.source.from && value.source.to >= prior.source.to
+            if (!locatingSource) {
+              locatedTarget.current = targetStamp(value, lease.loadId)
+              targetPublisher.current?.(value)
+            }
           } else if (selectedTarget.current) { locatedTarget.current = null; targetPublisher.current?.(null) }
         }
         selectedTarget.current = target
@@ -311,13 +351,6 @@ export function HtmlPreviewPane({ lease, committed, analysis: providedAnalysis, 
         // refreshes must not pull focus out of a toolbar or another input.
         const focused = iframe.ownerDocument.activeElement
         if (target && changed && (focused === iframe || !isEditorTextInputTarget(focused))) container.current?.focus({ preventScroll: true })
-        if (target && container.current) {
-          const outer = container.current.getBoundingClientRect()
-          const inner = iframe.getBoundingClientRect()
-          const sx = inner.width / iframe.offsetWidth, sy = inner.height / iframe.offsetHeight
-          setPosition({ left: Math.max(8, Math.min(container.current.clientWidth - 230, inner.left - outer.left + target.report.rect.x * sx)),
-            top: Math.max(8, Math.min(container.current.clientHeight - 36, inner.top - outer.top + (target.report.rect.y + target.report.rect.height) * sy + 4)) })
-        }
       },
       onReady(count, isAmbiguous) {
         instance.setVisibility(activeRef.current)
@@ -335,7 +368,17 @@ export function HtmlPreviewPane({ lease, committed, analysis: providedAnalysis, 
         setModeIssue(null)
       },
       onEditModeError(message) { setModePending(false); setModeIssue(message); setSelected(null) },
-      onPage(index, scroll) { view.current = { index, scroll }; setPage(index) },
+      onPage(index, scroll) {
+        // Scroll notifications share this event. Retire hits only across pages.
+        if (index !== view.current.index) {
+          clipboardScope.current = {}
+          // Scripted pagination can precede compositionend. Retire the hit now
+          // but keep the composing DOM until its final input reaches the draft.
+          setComposition(input => input && !input.leftPage ? { ...input, leftPage: true } : input)
+          instance.clearSelection()
+        }
+        view.current = { index, scroll }; setPage(index)
+      },
       onEditing() { pendingEdit.current = { beforeSource: latestSource.current } },
       onApplied(revision, patch, beforeValue) {
         if (patch.rewroteResponsive) setResponsiveNotice('已把旧备用图指向新图（可撤销）')
@@ -450,10 +493,18 @@ export function HtmlPreviewPane({ lease, committed, analysis: providedAnalysis, 
       if (!retainSelection) { contentEditingRef.current = false; setContentEditing(false) }
     }
     if (value === target.report.rawText) { complete(); return Promise.resolve(true) }
-    const pending = broker.editText(value, target).then(result => {
-      if (result.status === 'applied' || result.status === 'unchanged') { textDrafts.applied(target, inputSource, value); complete(); return true }
-      setIssue('这处文字尚未应用，原稿已保留；可重新定位，其他内容可继续编辑。'); return false
-    }).catch(() => { setIssue('这处文字尚未应用，原稿已保留；可稍后重试或在源码中修改。'); return false }).finally(() => { inlineSubmitting.current = null })
+    const pending: Promise<boolean> = broker.editText(value, target).then(result => {
+      if (result.status === 'applied' || result.status === 'unchanged') {
+        textDrafts.applied(target, inputSource, value)
+        if (inlineSubmitting.current === pending) complete()
+        return true
+      }
+      if (inlineSubmitting.current === pending) setIssue('这处文字尚未应用，原稿已保留；可重新定位，其他内容可继续编辑。')
+      return false
+    }).catch(() => {
+      if (inlineSubmitting.current === pending) setIssue('这处文字尚未应用，原稿已保留；可稍后重试或在源码中修改。')
+      return false
+    }).finally(() => { if (inlineSubmitting.current === pending) inlineSubmitting.current = null })
     inlineSubmitting.current = pending
     return pending
   }
@@ -466,13 +517,11 @@ export function HtmlPreviewPane({ lease, committed, analysis: providedAnalysis, 
     // preview mode. The business program is enabled only after the real ACK.
     editModeRef.current = next; setModeIssue(null); setModePending(true); setSelected(null); controller.current?.setEditMode(next)
   }
-  const inlineBox = (() => {
-    const iframe = frame.current, outer = container.current
-    if (!selected || !iframe || !outer) return null
-    const box = iframe.getBoundingClientRect(), owner = outer.getBoundingClientRect(), sx = box.width / iframe.offsetWidth, sy = box.height / iframe.offsetHeight
-    return { left: box.left - owner.left + selected.report.rect.x * sx, top: box.top - owner.top + selected.report.rect.y * sy,
-      transform: `scale(${sx},${sy})`, transformOrigin: 'top left' }
-  })()
+  const departing = composition?.leftPage ? composition : null
+  const inlineTarget = departing?.target ?? (contentEditing ? selected : null)
+  const inlineSource = departing?.source ?? source
+  const inlineBox = inlineTarget && { left: canvas.left + inlineTarget.report.rect.x * canvas.scale,
+    top: canvas.top + inlineTarget.report.rect.y * canvas.scale, transform: `scale(${canvas.scale})`, transformOrigin: 'top left' }
   const canTransform = Boolean(selected?.report.geometry && selectedBox && selected.resolved.status === 'editable' && selected.report.authoring?.authorKey)
   const handlePosition = (handle: FreeResizeHandle) => {
     const corners = selectedBox?.points
@@ -508,15 +557,15 @@ export function HtmlPreviewPane({ lease, committed, analysis: providedAnalysis, 
     return current
   }
   const quickBar = (() => {
-    if (!selectedBox || !container.current) return null
-    const rect = container.current.getBoundingClientRect()
+    if (!selectedBox || !canvas.viewport.ref.current) return null
+    const rect = canvas.viewport.ref.current.getBoundingClientRect()
     return { anchor: { left: rect.left + selectedBox.left, top: rect.top + selectedBox.top, width: selectedBox.width, height: selectedBox.height },
       bounds: { left: Math.max(0, rect.left), top: Math.max(0, rect.top), right: Math.min(window.innerWidth, rect.right), bottom: Math.min(window.innerHeight, rect.bottom) } }
   })()
   const ownsSelectedClipboard = (event: ReactClipboardEvent<HTMLDivElement>) => {
     const range = window.getSelection()
     const nativeRange = range?.toString() && container.current?.contains(range.anchorNode) && container.current.contains(range.focusNode)
-    return active && editMode && !contentEditing && !inlineComposing && !event.defaultPrevented && !isEditorTextInputEvent(event.nativeEvent)
+    return active && editMode && !hand && !contentEditing && !inlineComposing && !event.defaultPrevented && !isEditorTextInputEvent(event.nativeEvent)
       && !nativeRange && selectedTarget.current?.report.kind === 'text'
   }
   const applySelectedText = (value: string) => {
@@ -556,8 +605,9 @@ export function HtmlPreviewPane({ lease, committed, analysis: providedAnalysis, 
       if (!text) return
       event.preventDefault(); event.stopPropagation(); applySelectedText(text)
     }} onPointerCancel={cancelTransform} onKeyDown={event => {
+      if (event.key === 'Escape' && hand) { event.preventDefault(); event.stopPropagation(); setHand(false); return }
       if (event.key === 'Escape' && transform.current) cancelTransform()
-      if (!active || !editMode || event.defaultPrevented || inlineComposing || event.nativeEvent.isComposing || event.keyCode === 229 || isEditorTextInputEvent(event.nativeEvent)) return
+      if (!active || !editMode || hand || event.defaultPrevented || inlineComposing || event.nativeEvent.isComposing || event.keyCode === 229 || isEditorTextInputEvent(event.nativeEvent)) return
       if (event.key === 'Escape') {
         event.preventDefault(); event.stopPropagation(); controller.current?.clearSelection(); return
       }
@@ -576,29 +626,37 @@ export function HtmlPreviewPane({ lease, committed, analysis: providedAnalysis, 
         else { selectAllOnEdit.current = true; controller.current?.beginContentEditing() }
       }
     }}>
-    <div className="html-preview-pane__toolbar" role="toolbar" aria-label="HTML 分页">
-      {toolbarLeading}
-      <button type="button" className="html-preview-pane__edit" aria-pressed={editMode} disabled={!frameReady || modePending || inlineComposing || Boolean(modeIssue)}
-        onClick={() => { setInspecting(false); void setEditing(!editModeRef.current) }}>{editMode ? '完成编辑' : '编辑'}</button>
-      <button type="button" aria-pressed={inspecting} disabled={!canInspect || contentEditing}
-        title={contentEditing || pendingSourceDraft || retainedDrafts.length ? '请先完成当前输入' : '直接调整容器、图形等元素，定位相关源码'}
-        onClick={() => {
-          controller.current?.clearSelection()
-          setStructureOpen(false)
-          setInspecting(value => !value)
-        }}>拾取元素</button>
-      {editMode && !inspecting && <span role="status" className="html-preview-pane__edit-hint">单击选中，拖动对象，双击编辑；Esc 完成编辑</span>}
-      {pageCount > 1 && <div className="html-preview-pane__pages" role="group" aria-label="页面导航">
-        <button type="button" disabled={page === 0} onClick={() => controller.current?.navigate(page - 1)}>上一页</button>
-        <span>{page + 1} / {pageCount}</span>
-        <button type="button" disabled={page >= pageCount - 1} onClick={() => controller.current?.navigate(page + 1)}>下一页</button>
-      </div>}
-      <button type="button" aria-pressed={structureOpen} onClick={() => { setInspecting(false); setStructureMounted(true); setStructureOpen(value => !value) }}>结构与样式</button>
-      <details className="html-preview-pane__more"><summary aria-label="预览更多操作">更多</summary>
-        <button type="button" title="重新加载当前源码；页面内运行状态将重置，文档和未发送输入保持不变" onClick={event => { event.currentTarget.closest('details')?.removeAttribute('open'); refreshPreservingView() }}>重新加载预览</button>
-      </details>
-      {ambiguous && <span role="status">分页结构不明确，按连续页面预览。</span>}
+    <div className="html-preview-pane__bars" role="toolbar" aria-label="HTML 分页">
+      {toolbarLeading && <FitRow className="document-toolbar html-document-editor__toolbar">{toolbarLeading}</FitRow>}
+      <FitRow className="document-toolbar html-preview-pane__toolbar">
+        <button type="button" title="平移画布 · 按 Esc 返回" aria-label="平移画布" aria-pressed={hand}
+          disabled={contentEditing || inspecting} onClick={() => setHand(!hand)}><Hand size={16} /></button>
+        <button type="button" className="html-preview-pane__edit" aria-pressed={editMode} disabled={!frameReady || modePending || inlineComposing || Boolean(modeIssue)}
+          onClick={() => { setHand(false); setInspecting(false); void setEditing(!editModeRef.current) }}>{editMode ? '完成编辑' : '编辑'}</button>
+        <button ref={inspectorButton} type="button" aria-pressed={inspecting} disabled={!canInspect || contentEditing}
+          title={contentEditing || pendingSourceDraft || retainedDrafts.length ? '请先完成当前输入' : '直接调整容器、图形等元素，定位相关源码'}
+          onClick={() => {
+            controller.current?.clearSelection()
+            setHand(false)
+            setStructureOpen(false)
+            setInspecting(value => !value)
+          }}>拾取元素</button>
+        {pageCount > 1 && <div className="html-preview-pane__pages" role="group" aria-label="页面导航">
+          <button type="button" disabled={page === 0} onClick={() => controller.current?.navigate(page - 1)}>上一页</button>
+          <span>{page + 1} / {pageCount}</span>
+          <button type="button" disabled={page >= pageCount - 1} onClick={() => controller.current?.navigate(page + 1)}>下一页</button>
+        </div>}
+        <button type="button" aria-pressed={structureOpen} onClick={() => { setHand(false); setInspecting(false); setStructureMounted(true); setStructureOpen(value => !value) }}>结构与样式</button>
+        <details className="html-preview-pane__more"><summary aria-label="预览更多操作">更多</summary>
+          <button type="button" title="重新加载当前源码；页面内运行状态将重置，文档和未发送输入保持不变" onClick={event => { event.currentTarget.closest('details')?.removeAttribute('open'); refreshPreservingView() }}>重新加载预览</button>
+        </details>
+        {canvas.controls}
+      </FitRow>
     </div>
+    {editMode && <span role="status" className="html-preview-pane__edit-hint">
+      {hand ? '拖动画布，按 Esc 返回编辑' : inspecting ? '点击元素查看样式与源码，按 Esc 退出' : '单击选中，拖动对象，双击编辑，按 Esc 完成编辑'}
+    </span>}
+    {ambiguous && <span className="html-preview-pane__notice" role="status">分页结构不明确，按连续页面预览。</span>}
     {responsiveNotice && <p role="status" className="html-preview-pane__notice">{responsiveNotice}</p>}
     {(modePending || modeIssue || !frameReady) && <p role={modeIssue ? 'alert' : 'status'} className="html-preview-pane__notice">
       {modeIssue ?? (modePending ? '正在准备编辑模式…' : '正在连接预览…')}
@@ -609,63 +667,77 @@ export function HtmlPreviewPane({ lease, committed, analysis: providedAnalysis, 
     {stale && <div role="status" className="html-preview-pane__notice">
       源码已从其他编辑入口变化。<button type="button" onClick={refreshPreservingView}>刷新预览</button>
     </div>}
-    <div className="html-preview-pane__body">
-    <iframe ref={frame} title="HTML 预览" src={lease.url} sandbox="allow-scripts allow-same-origin" referrerPolicy="no-referrer"
-      style={{ pointerEvents: modePending || modeIssue ? 'none' : undefined }}
-      onLoad={() => controller.current?.frameLoaded()} onError={() => { setModePending(false); setModeIssue('预览未能加载。可重新连接或切换源码，文档和输入均保留。') }} />
-    {inspecting && canInspect && <HtmlElementInspector key={lease.loadId + ':' + committed.revision}
-      frame={frame} analysis={analysis} committed={committed} lease={lease} close={() => setInspecting(false)}
-      select={address => {
-        const value = address ? { revision: committed.revision, source: address } : null
-        locatedTarget.current = value ? targetStamp(value, lease.loadId) : null
-        targetPublisher.current?.(value)
-      }}
-      reveal={onRevealSource ? address => { setInspecting(false); onRevealSource(address) } : undefined} />}
-    {structureMounted && <Suspense fallback={structureOpen && active ? <p role="status">正在加载结构与样式…</p> : null}>
-    <HtmlStructureEditor committed={committed} lease={lease} analysis={analysis} active={active && structureOpen} target={target ?? null}
-      onTargetChange={(value, node, path) => {
-        controller.current?.clearSelection()
-        targetPublisher.current?.(value)
-        if (path) controller.current?.selectSource(path, node.name === 'img' ? 'image' : node.kind === 'text' ? 'text' : null, node.value)
-      }}
-      pendingDraft={pendingSourceDraft} beforeSourceEdit={async () => !retainedDrafts.length || await preserveTextDrafts?.() === true} loading={!frameReady} />
-    </Suspense>}
+    <div className="html-preview-pane__workspace">
+      <div className="html-preview-pane__body document-canvas" {...canvas.viewport}>
+        <iframe ref={frame} title="HTML 预览" src={lease.url} sandbox="allow-scripts allow-same-origin" referrerPolicy="no-referrer"
+          style={{ pointerEvents: hand || modePending || modeIssue ? 'none' : undefined, left: canvas.left, top: canvas.top,
+            width: canvas.width, height: canvas.height, transform: `scale(${canvas.scale})` }}
+          onLoad={() => controller.current?.frameLoaded()} onError={() => { setModePending(false); setModeIssue('预览未能加载。可重新连接或切换源码，文档和输入均保留。') }} />
+        {inspecting && canInspect && <HtmlElementInspector key={lease.loadId + ':' + committed.revision}
+          frame={frame} view={canvas} analysis={analysis} committed={committed} lease={lease} close={() => setInspecting(false)}
+          continueWithAi={(revision, probe) => {
+            setInspecting(false)
+            setAppliedSelection({ documentId: committed.documentId, epoch: committed.epoch, revision, probe })
+          }}
+          select={address => {
+            const value = address ? { revision: committed.revision, source: address } : null
+            locatedTarget.current = value ? targetStamp(value, lease.loadId) : null
+            targetPublisher.current?.(value)
+          }}
+          reveal={onRevealSource ? address => { setInspecting(false); onRevealSource(address) } : undefined} />}
+        {selected && selectedBox && active && editMode && <div aria-label="HTML 对象选框"
+          style={{ left: selectedBox.left, top: selectedBox.top, width: selectedBox.width, height: selectedBox.height,
+            position: 'absolute', border: selectedBox.points ? undefined : '1px solid var(--accent)', pointerEvents: 'none', boxSizing: 'border-box', zIndex: 10 }}>
+          {selectedBox.points && <svg width="100%" height="100%" style={{ position: 'absolute', overflow: 'visible' }} aria-hidden="true">
+            <polygon points={selectedBox.points.map(point => `${point.x},${point.y}`).join(' ')} fill="none" stroke="var(--accent)" strokeWidth="1" />
+          </svg>}
+          {canTransform && !hand && !contentEditing && (['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'] as const).map(handle => <button key={handle} type="button"
+            aria-label={`缩放 HTML 对象 ${handle}`} onPointerDown={event => beginTransform(event, 'resize', handle)}
+            onLostPointerCapture={() => { if (transform.current) cancelTransform() }}
+            style={{ position: 'absolute', ...handlePosition(handle),
+              width: 10, height: 10, padding: 0, border: '1px solid var(--accent)', background: 'var(--panel-bg)', pointerEvents: 'auto',
+              cursor: handleCursor(handle), touchAction: 'none' }} />)}
+        </div>}
+        {selected && quickBar && active && editMode && !hand && !(contentEditing && selected.report.kind === 'image') && <HtmlSelectionToolbar
+          key={selected.report.handle} commands={selectionCommands} target={selected} committed={committed} lease={lease} {...quickBar} editing={contentEditing} composing={inlineComposing}
+          style={{ ...selected.report.textStyle, ...selected.report.authoring?.record.overrides.style,
+            ...analysis.authoring.authoringRecords[selected.report.authoring?.authorKey ?? '']?.overrides.style }}
+          onEdit={() => contentEditing ? finishContentEditing() : controller.current?.beginContentEditing()} prepareTarget={prepareSelectedTarget}
+          onStyle={async patch => { const target = await prepareSelectedTarget(); return controller.current!.editStyle(patch, target) }} />}
+        {inlineTarget?.report.kind === 'text' && inlineTarget.resolved.status === 'editable' && inlineBox && active && editMode && <div data-component-professional-editor="" aria-hidden={departing ? true : undefined}
+          style={{ ...inlineBox, position: 'absolute', zIndex: 20, pointerEvents: departing ? 'none' : 'auto', opacity: departing ? 0 : undefined }}>
+          <CanvasPlainTextEditor key={inlineTarget.report.handle} editorRef={inlineEditor} presentation="inline" bounds={{ x: 0, y: 0, width: inlineTarget.report.rect.width, height: inlineTarget.report.rect.height }}
+            onFormatShortcut={!departing && inlineTarget.report.geometry ? format => selectionCommands.current?.toggleFormat(format) : undefined}
+            multiline label="编辑此处文字" textStyle={inlineTarget.report.textStyle} selectionIntent={departing ? undefined : inlineSelection} initialCaret={inlineTarget.report.selection?.anchor}
+            value={textDrafts.find(inlineTarget, inlineSource)?.value ?? inlineTarget.report.rawText}
+            onDraftChange={(value, composing) => {
+              setComposition(input => composing ? input ?? { target: inlineTarget, source: inlineSource, leftPage: false } : null)
+              textDrafts.change(inlineTarget, inlineSource, value)
+            }}
+            onCommit={value => { if (!departing && selectedTarget.current?.report.handle === inlineTarget.report.handle) void finishInline(value) }}
+            onCancel={finishContentEditing} />
+        </div>}
+        {selected && selectedBox && selected.report.kind !== 'text' && editMode && contentEditing && <HtmlLightEditOverlay target={selected} committed={committed} lease={lease}
+          position={{ left: selectedBox.left, top: selectedBox.top + selectedBox.height + 4 }}
+          value={textDrafts.find(selected, source)?.value ?? selected.report.rawText}
+          onValue={value => textDrafts.change(selected, source, value)}
+          onText={async value => {
+            const result = await controller.current!.editText(value)
+            if (result.status === 'applied' || result.status === 'unchanged') textDrafts.applied(selected, source, value)
+            return result
+          }} onImage={image => controller.current!.editImage(image, selected)} onStyle={patch => controller.current!.editStyle(patch)}
+          onClose={() => controller.current?.setContentEditing(false)} />}
+      </div>
+      {structureMounted && <Suspense fallback={structureOpen && active ? <p role="status">正在加载结构与样式…</p> : null}>
+        <HtmlStructureEditor committed={committed} lease={lease} analysis={analysis} active={active && structureOpen} target={target ?? null}
+          onTargetChange={(value, node, path) => {
+            controller.current?.clearSelection()
+            targetPublisher.current?.(value)
+            if (path) controller.current?.selectSource(path, node.name === 'img' ? 'image' : node.kind === 'text' ? 'text' : null, node.value)
+          }}
+          pendingDraft={pendingSourceDraft} beforeSourceEdit={async () => !retainedDrafts.length || await preserveTextDrafts?.() === true} loading={!frameReady} />
+      </Suspense>}
     </div>
-    {selected && selectedBox && active && editMode && <div aria-label="HTML 对象选框"
-      style={{ left: selectedBox.left, top: selectedBox.top, width: selectedBox.width, height: selectedBox.height,
-        position: 'absolute', border: selectedBox.points ? undefined : '1px solid #1677ff', pointerEvents: 'none', boxSizing: 'border-box', zIndex: 10 }}>
-      {selectedBox.points && <svg width="100%" height="100%" style={{ position: 'absolute', overflow: 'visible' }} aria-hidden="true">
-        <polygon points={selectedBox.points.map(point => `${point.x},${point.y}`).join(' ')} fill="none" stroke="#1677ff" strokeWidth="1" />
-      </svg>}
-      {canTransform && !contentEditing && (['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'] as const).map(handle => <button key={handle} type="button"
-        aria-label={`缩放 HTML 对象 ${handle}`} onPointerDown={event => beginTransform(event, 'resize', handle)}
-        onLostPointerCapture={() => { if (transform.current) cancelTransform() }}
-        style={{ position: 'absolute', ...handlePosition(handle),
-          width: 10, height: 10, padding: 0, border: '1px solid #1677ff', background: '#fff', pointerEvents: 'auto',
-          cursor: handleCursor(handle), touchAction: 'none' }} />)}
-    </div>}
-    {selected && quickBar && active && editMode && !(contentEditing && selected.report.kind === 'image') && <HtmlSelectionToolbar
-      key={selected.report.handle} commands={selectionCommands} target={selected} committed={committed} lease={lease} {...quickBar} editing={contentEditing} composing={inlineComposing}
-      style={{ ...selected.report.textStyle, ...selected.report.authoring?.record.overrides.style,
-        ...analysis.authoring.authoringRecords[selected.report.authoring?.authorKey ?? '']?.overrides.style }}
-      onEdit={() => contentEditing ? finishContentEditing() : controller.current?.beginContentEditing()} prepareTarget={prepareSelectedTarget}
-      onStyle={async patch => { const target = await prepareSelectedTarget(); return controller.current!.editStyle(patch, target) }} />}
-    {selected?.report.kind === 'text' && selected.resolved.status === 'editable' && inlineBox && active && editMode && contentEditing && <div data-component-professional-editor="" style={{ ...inlineBox, position: 'absolute', zIndex: 20, pointerEvents: 'auto' }}>
-      <CanvasPlainTextEditor key={selected.report.handle} editorRef={inlineEditor} presentation="inline" bounds={{ x: 0, y: 0, width: selected.report.rect.width, height: selected.report.rect.height }}
-        onFormatShortcut={selected.report.geometry ? format => selectionCommands.current?.toggleFormat(format) : undefined}
-        multiline label="编辑此处文字" textStyle={selected.report.textStyle} selectionIntent={inlineSelection} initialCaret={selected.report.selection?.anchor}
-        value={textDrafts.find(selected, source)?.value ?? selected.report.rawText}
-        onDraftChange={(value, composing) => { setInlineComposing(composing); textDrafts.change(selected, source, value) }} onCommit={value => { void finishInline(value) }} onCancel={finishContentEditing} />
-    </div>}
-    {selected && selected.report.kind !== 'text' && editMode && contentEditing && <HtmlLightEditOverlay target={selected} committed={committed} lease={lease} position={position}
-      value={textDrafts.find(selected, source)?.value ?? selected.report.rawText}
-      onValue={value => textDrafts.change(selected, source, value)}
-      onText={async value => {
-        const result = await controller.current!.editText(value)
-        if (result.status === 'applied' || result.status === 'unchanged') textDrafts.applied(selected, source, value)
-        return result
-      }} onImage={image => controller.current!.editImage(image, selected)} onStyle={patch => controller.current!.editStyle(patch)}
-      onClose={() => controller.current?.setContentEditing(false)} />}
     {issue && <p role="alert" className="html-preview-pane__notice">{issue}</p>}
   </div>
 }

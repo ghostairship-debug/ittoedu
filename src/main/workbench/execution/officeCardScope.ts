@@ -23,7 +23,11 @@ export function validateOfficeCardPath(target: OfficeCardTarget, filename: strin
     throw new Error('此编辑卡仅能操作打开时选中的文件。')
 }
 
-export function bindOfficeCardEdit(target: OfficeCardTarget, call: ModelToolCall): ModelToolCall {
+export function bindOfficeCardEdit(target: OfficeCardTarget, call: ModelToolCall, resolved = false): ModelToolCall {
+  // Before binding, a short target has only the observed page number. At
+  // commit the actual part must match, even for the legacy text operation.
+  const selectedSlide = ({ part, slide }: { part?: string; slide: number }) => target.selection?.format === 'pptx'
+    && (part === undefined ? !resolved && slide === target.selection.page : part === target.selection.part)
   if (call.name === 'office.acceptCandidate') {
     if (!target.selection) throw new Error('当前引用没有可精确限定的选区。')
     // Actual candidate bytes are checked by the package owner against this frozen selection.
@@ -36,8 +40,8 @@ export function bindOfficeCardEdit(target: OfficeCardTarget, call: ModelToolCall
     const selection = target.selection
     const native = content.format === 'pptx' ? content.edit : 'native' in content ? content.native : undefined
     if (native?.insert && !native.path.length) throw new Error('该操作会在选区外插入同级对象。')
-    if (selection?.format === 'pptx' && content.format === 'pptx' && !selection.text
-      && content.target.part === selection.part
+    if (selection?.format === 'pptx' && content.format === 'pptx' && !selection.text && !selection.tableCells
+      && selectedSlide(content.target)
       && selection.shapeIds.includes(content.target.shapeId)) return call
     if (selection?.format === 'xlsx' && content.format === 'xlsx'
       && content.target.sheet === selection.sheet && xlsxSelectionContains(xlsxSelectionRectangles(selection), content.target.cell)) return call
@@ -69,6 +73,8 @@ export function bindOfficeCardEdit(target: OfficeCardTarget, call: ModelToolCall
         return edit.targetSheet === selection.sheet && inside(target)
           && (edit.mode === 'copy' || edit.sheet === selection.sheet && inside(source))
       }
+      if ('type' in edit && edit.type === 'replaceText') return edit.sheets !== 'all'
+        && edit.sheets.every(name => name === selection.sheet) && !!edit.areas?.every(area => xlsxSelectionCovers(areas, area))
       if (!('sheet' in edit) || edit.sheet !== selection.sheet) return false
       if ('cell' in edit) return xlsxSelectionContains(areas, edit.cell)
       if (edit.type === 'rangeStyle' || edit.type === 'mergeCells' || edit.type === 'unmergeCells' || edit.type === 'sortRange'
@@ -79,8 +85,10 @@ export function bindOfficeCardEdit(target: OfficeCardTarget, call: ModelToolCall
     })
   } else if (selection.format === 'pptx' && content.format === 'pptx') {
     matches = content.edits.every(edit => {
-      if (edit.part !== selection.part || !('shapeId' in edit)
+      if (!selectedSlide(edit) || !('shapeId' in edit)
         || !edit.shapeId || !selection.shapeIds.includes(edit.shapeId)) return false
+      if (selection.tableCells) return edit.type === 'tableCell' && edit.slide === selection.page
+        && selection.tableCells.some(cell => cell.row === edit.row && cell.column === edit.column)
       if (!selection.text) return true
       if (edit.type !== 'runText' && edit.type !== 'textStyle') return false
       const run = selection.text.find(value => value.paragraph === edit.paragraph && value.run === edit.run)
@@ -109,6 +117,8 @@ export function officeCardProposal(target: OfficeCardTarget, call: ModelToolCall
   }).join('\n')
   const selection = (target.restrictToSelection || onlySelection) && target.selection?.format === 'pptx' ? target.selection : undefined
   return content.edits.map(edit => {
+    if (edit.type === 'tableCell')
+      return `第 ${edit.slide + 1} 页 · 表格 ${edit.shapeId} 第 ${edit.row + 1} 行第 ${edit.column + 1} 列改为\n${edit.text || '（清空单元格）'}`
     if (edit.type !== 'runText' && edit.type !== 'text') return JSON.stringify(edit, null, 2)
     const span = edit.type === 'runText' && selection?.page === edit.slide && selection.shapeIds.includes(edit.shapeId)
       ? selection.text?.find(value => value.paragraph === edit.paragraph && value.run === edit.run) : undefined

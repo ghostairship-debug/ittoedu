@@ -32,9 +32,28 @@ export function applyPptxEditableGroupsToParts(files: Record<string, Uint8Array>
     const path = `ppt/slides/slide${index}.xml`
     const dom = new DOMParser().parseFromString(strFromU8(files[path]!), 'application/xml')
     const tree = dom.getElementsByTagNameNS(p, 'spTree')[0]!
-    const drawings = new Map<string, Element>()
+    // PptxGenJS numbers tables by table ordinal × slide number, unlike every
+    // other drawing. Reserve existing non-table targets first, then give only
+    // conflicting tables and newly created groups fresh IDs from the same pool.
+    const reserved = new Set<string>(), tables: Element[] = []
     let nextId = 1
-    for (const identity of Array.from(tree.getElementsByTagNameNS(p, 'cNvPr'))) nextId = Math.max(nextId, Number(identity.getAttribute('id')) + 1)
+    for (const identity of Array.from(tree.getElementsByTagNameNS(p, 'cNvPr'))) {
+      const id = identity.getAttribute('id')!
+      nextId = Math.max(nextId, Number(id) + 1)
+      const drawing = identity.parentElement?.parentElement
+      if (drawing?.localName === 'graphicFrame' && drawing.getElementsByTagNameNS(a, 'tbl').length) tables.push(identity)
+      else reserved.add(id)
+    }
+    let changed = false
+    for (const table of tables) {
+      const id = table.getAttribute('id')!
+      if (reserved.has(id)) {
+        table.setAttribute('id', String(nextId++))
+        changed = true
+      } else reserved.add(id)
+    }
+    if (!groups.length && !changed) continue
+    const drawings = new Map<string, Element>()
     for (const drawing of Array.from(tree.children)) {
       const identity = drawing.getElementsByTagNameNS(p, 'cNvPr')[0]
       if (identity) drawings.set(identity.getAttribute('name')!, drawing)

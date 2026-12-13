@@ -2,14 +2,14 @@ import { readFileSync } from 'node:fs'
 import { transform } from 'lightningcss'
 import { describe, expect, it } from 'vitest'
 
-// Selection tools stay in the floating quick bar; available width can now change toolbar density/line count.
+// Selection tools stay in the floating quick bar while FitRow scales the main row.
 describe('course light toolbar row', () => {
   const css = readFileSync('src/renderer/documents/courseEditorChrome.css', 'utf8')
   const rule = (selector: string) => css.split('\n').find(line => line.startsWith(`${selector} {`)) ?? ''
 
-  it('retains a minimum height while allowing width-driven wrapping', () => {
-    expect(rule('.course-light-tools')).toMatch(/[{;]\s*min-height:\s*44px/)
-    expect(rule('.course-light-tools__row')).toMatch(/flex-wrap:\s*wrap/)
+  it('keeps the controls on one measurable line for FitRow', () => {
+    expect(rule('.course-light-tools')).toMatch(/[{;]\s*min-height:\s*42px/)
+    expect(rule('.course-light-tools__row')).toMatch(/flex-wrap:\s*nowrap/)
   })
 
   it('has no selection row left to grow or collapse', () => {

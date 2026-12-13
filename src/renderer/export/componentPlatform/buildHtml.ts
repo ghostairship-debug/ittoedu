@@ -2,8 +2,8 @@ import type { DocumentSnapshot } from '../../../shared/workbench/document'
 import type { ComponentCompilationInput } from '../../../core/components/compilation/types'
 import { buildPublishedCourseV3 } from '../../../core/publish/componentPlatform'
 import { buildCompiledSingleHtml } from '../../../core/publish/componentPlatform/buildSingleHtml'
-import { componentAssetDataUrl } from '../../../core/publish/componentPlatform/resourceUrl'
-import { createResourceContentIndex } from '../../../shared/resourceContent'
+import { base64ToBytes, bytesToBase64 } from '../../../shared/base64'
+import { createResourceContentIndex, type ResourceContent } from '../../../shared/resourceContent'
 import { scanHtmlSource } from '../../../shared/html/htmlSourceScanner'
 import { mapSrcsetUrls } from '../../../shared/html/responsiveImage'
 import type { CompiledCoursePlayback } from '../../../core/publish/componentPlatform/compiledContract'
@@ -11,7 +11,9 @@ import { loadCompiledPlayerBundle } from '../loadCompiledPlayerBundle'
 import {compileCoursePlayback} from '../../../core/publish/componentPlatform/compileCoursePlayback'
 import {renderCompiledBuiltin} from './renderCompiledBuiltin'
 import {beginDeliveryImageEncoding} from './encodeDeliveryImage'
-import { zipSync, strToU8 } from 'fflate'
+import {beginDeliveryVideoEncoding} from './encodeDeliveryVideo'
+import { shouldStoreMedia } from '../../../shared/zipMedia'
+import { zipSync, strToU8, type Zippable } from 'fflate'
 import type { SingleHtmlExportMode } from '../course/coursePackagePreflight'
 import { prepareBundledFontEmbedding, resolveEmbeddedBundledFonts, bundledFontDataUrlCss, bundledFontRelativeUrlCss,
   bundledFontPackageFiles, bundledFontNoticeHtmlComment, bundledFontNoticeMarkdown, unavailableEmbeddedBundledFontFamilies } from '../bundledFontEmbedding'
@@ -29,11 +31,13 @@ export async function buildComponentPublished(snapshot: DocumentSnapshot, compil
   if (snapshot.model.kind !== 'course-v10') throw new Error('此导出入口只支持果铃作品工程')
   const model = snapshot.model
   const images = imageDelivery ? beginDeliveryImageEncoding(document, snapshot) : undefined
+  const videos = imageDelivery ? beginDeliveryVideoEncoding(signal) : undefined
   let success = false
   try {
     const result = await buildPublishedCourseV3({ project: model.project, assetBytes: model.resources.assets, componentFiles: model.resources.components }, {
       compilation: { compile }, assetUrl, singleHtmlMode, signal, onProgress, imageDemands,
-      ...(images ? { deliveryAsset: (asset, bytes, demand) => images.encode(asset, bytes, signal, demand) } : {}),
+      ...(images ? { deliveryAsset: async (asset, bytes, demand) =>
+        await images.encode(asset, bytes, signal, demand) ?? await videos!.encode(asset, bytes) } : {}),
     })
     success = true
     return result
@@ -57,11 +61,11 @@ export async function buildComponentHtml(snapshot: DocumentSnapshot, compile: Co
 
 /** Save the same P0 into a package; actual resource bytes are separate ZIP entries. */
 export async function buildComponentWebPackage(snapshot: DocumentSnapshot, compile: ComponentCompilePort, signal?: AbortSignal, onProgress?: () => void,imageDemands?: DeliveryImageDemands) {
-  const files: Record<string, Uint8Array> = {}
+  const files: Zippable = {}
   const content = createResourceContentIndex(), preparedAssets: Record<string, string> = {}, preparedContent: Record<string, string> = {}
   const addresses = new Map<string, string>()
-  const writeAsset = (id: string, bytes: Uint8Array, mimeType = 'application/octet-stream', sourceName = '') => {
-    const stored = content.add(bytes), mime = mimeType.toLowerCase().split(';', 1)[0]!, key = `${stored.sha256}:${mime}`
+  const writeAsset = (id: string, stored: ResourceContent, mimeType = 'application/octet-stream', sourceName = '') => {
+    const mime = mimeType.toLowerCase().split(';', 1)[0]!, key = `${stored.sha256}:${mime}`
     let filename = addresses.get(key)
     if (!filename) {
       const extension = ({ 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/avif': 'avif', 'image/gif': 'gif', 'image/svg+xml': 'svg', 'font/woff2': 'woff2', 'font/woff': 'woff', 'font/ttf': 'ttf', 'font/otf': 'otf', 'audio/mpeg': 'mp3', 'audio/ogg': 'ogg', 'audio/wav': 'wav', 'video/mp4': 'mp4', 'video/webm': 'webm', 'text/css': 'css', 'text/javascript': 'js', 'application/javascript': 'js' } as Record<string, string>)[mime]
@@ -69,37 +73,42 @@ export async function buildComponentWebPackage(snapshot: DocumentSnapshot, compi
       // MIME participates only in the transport address. Logical IDs still
       // share the same content bytes, without serving CSS/JS as the wrong type.
       filename = `assets/${stored.sha256}.${mime.replace(/[^a-z0-9]/g, '_')}.${extension}`
-      files[filename] = stored.bytes; addresses.set(key, filename)
+      const store = mime === 'font/woff2' || /^(image|audio|video)\//.test(mime) && shouldStoreMedia(stored.bytes)
+      files[filename] = store ? [stored.bytes, { level: 0 }] : stored.bytes
+      addresses.set(key, filename)
     }
     preparedAssets[id] = stored.sha256
-    preparedContent[stored.sha256] ??= componentAssetDataUrl(stored.bytes).split(',')[1]!
+    preparedContent[stored.sha256] ??= bytesToBase64(stored.bytes)
     return filename
   }
   const result = await buildComponentPublished(snapshot, compile, (asset, bytes) => {
     signal?.throwIfAborted()
-    return writeAsset(asset.id, bytes, asset.mimeType, asset.filename ?? asset.path)
+    return writeAsset(asset.id, content.add(bytes), asset.mimeType, asset.filename ?? asset.path)
   }, undefined, signal, onProgress,true,imageDemands)
   signal?.throwIfAborted()
   await prepareBundledFontEmbedding(result.payload)
   signal?.throwIfAborted()
   const fonts = resolveEmbeddedBundledFonts(result.payload)
-  Object.assign(files, bundledFontPackageFiles(fonts, 'fonts'))
+  // WOFF2 data already uses Brotli compression. Keep text and fallback scripts compressed.
+  for (const [name, bytes] of Object.entries(bundledFontPackageFiles(fonts, 'fonts'))) {
+    files[name] = name.endsWith('.woff2') ? [bytes, { level: 0 }] : bytes
+  }
   if (fonts.length) files['THIRD_PARTY_NOTICES.md'] = strToU8(bundledFontNoticeMarkdown(fonts, 'fonts'))
   const compiled=await compileCoursePlayback(result.payload,{document,signal,renderBuiltin:(instance,key,project)=>renderCompiledBuiltin(instance,key,project,document)})
   externalizeCompiledMedia(compiled, (_url, mimeType, bytes) => {
     signal?.throwIfAborted()
-    const digest = content.add(bytes).sha256
-    let id = `delivery-${digest}`
+    const stored = content.add(bytes)
+    let id = `delivery-${stored.sha256}`
     let suffix = 0
-    while (compiled.course.assets[id]) id = `delivery-${digest}-${++suffix}`
-    compiled.course.assets[id] = { id, mimeType, url: writeAsset(id, bytes, mimeType) }
+    while (compiled.course.assets[id]) id = `delivery-${stored.sha256}-${++suffix}`
+    compiled.course.assets[id] = { id, mimeType, url: writeAsset(id, stored, mimeType) }
     return `cw-delivery:${encodeURIComponent(id)}`
   })
   // Classic scripts work beside file:// documents, where fetch cannot read
   // package files. HTTP never loads this fallback. Each binary is encoded and
   // decoded once even when several logical IDs refer to it.
   const preparedAssetScriptUrl = Object.keys(preparedAssets).length ? './course-assets.js' : undefined
-  if (preparedAssetScriptUrl) files['course-assets.js'] = strToU8(`(function(){var content=${JSON.stringify(preparedContent)},ids=${JSON.stringify(preparedAssets).replace(/</g, '\\u003c')},cache={},assets={};Object.keys(ids).forEach(function(id){Object.defineProperty(assets,id,{enumerable:true,get:function(){var hash=ids[id];return cache[hash]||(cache[hash]=Uint8Array.from(atob(content[hash]),function(character){return character.charCodeAt(0);}));}});});window.CoursewarePreparedAssetBytes=assets;})();`)
+  if (preparedAssetScriptUrl) files['course-assets.js'] = strToU8(`(function(){var content=${JSON.stringify(preparedContent)},ids=${JSON.stringify(preparedAssets).replace(/</g, '\\u003c')},cache={},assets={};function decode(hash){if(cache[hash])return cache[hash];if(typeof Uint8Array.fromBase64==='function')return cache[hash]=Uint8Array.fromBase64(content[hash]);var binary=atob(content[hash]),bytes=new Uint8Array(binary.length);for(var index=0;index<binary.length;index++)bytes[index]=binary.charCodeAt(index);return cache[hash]=bytes;}Object.keys(ids).forEach(function(id){Object.defineProperty(assets,id,{enumerable:true,get:function(){return decode(ids[id]);}});});window.CoursewarePreparedAssetBytes=assets;})();`)
   // Opaque content documents cannot fetch host fonts on an ordinary static
   // server without CORS. Keep their existing portable face CSS in one cacheable
   // classic script, separate from the file:// asset fallback and main HTML.
@@ -117,16 +126,22 @@ export async function buildComponentWebPackage(snapshot: DocumentSnapshot, compi
  * Runtime's existing delivery tokens resolve in the consuming iframe's realm. */
 function externalizeCompiledMedia(artifact: CompiledCoursePlayback, register: (url: string, mimeType: string, bytes: Uint8Array) => string) {
   const urls = new Map<string, string>()
-  const resource = (url: string): string | undefined => {
-    if (urls.has(url)) return urls.get(url)
+  const resource = (reference: string): string | undefined => {
+    // A fragment selects a view in the media. Split before decoding so %23
+    // inside the resource (for example an SVG fill color) stays in its bytes.
+    const hash = reference.indexOf('#')
+    const url = hash < 0 ? reference : reference.slice(0, hash)
+    const fragment = hash < 0 ? '' : reference.slice(hash)
+    const cached = urls.get(url)
+    if (cached) return cached + fragment
     const match = /^data:((?:image|audio|video|font)\/[^;,]+|application\/(?:font-woff|vnd\.ms-fontobject))(;[^,]*)?,([\s\S]*)$/i.exec(url)
     if (!match) return
     let bytes: Uint8Array
     try {
-      bytes = /;base64(?:;|$)/i.test(match[2] ?? '') ? Uint8Array.from(atob(match[3]!), character => character.charCodeAt(0)) : new TextEncoder().encode(decodeURIComponent(match[3]!))
+      bytes = /;base64(?:;|$)/i.test(match[2] ?? '') ? base64ToBytes(match[3]!) : new TextEncoder().encode(decodeURIComponent(match[3]!))
     } catch { return undefined }
     const projected = register(url, match[1]!.toLowerCase(), bytes)
-    urls.set(url, projected); return projected
+    urls.set(url, projected); return projected + fragment
   }
   const css = (source: string) => source.replace(/url\(\s*(?:"([^"]*)"|'([^']*)'|([^\s)]*))\s*\)/gi, (all, double, single, bare) => {
     const projected = resource(double ?? single ?? bare)

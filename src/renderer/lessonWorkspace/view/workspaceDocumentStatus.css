@@ -1,3 +1,30 @@
-.workspace-document-status { font-size: 12px; color: var(--text-secondary, #64748b); min-width: 0; }
-.workspace-document-status[data-save-state="failed"] { color: var(--danger, #b42318); }
-.workspace-document-status__error { margin-left: 8px; overflow-wrap: anywhere; }
+.workspace-document-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.workspace-document-status__label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+.workspace-document-status__label::before {
+  content: '';
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--border-strong);
+}
+.workspace-document-status[data-save-state="saved"] .workspace-document-status__label::before { background: var(--success); }
+.workspace-document-status[data-save-state="saving"] .workspace-document-status__label::before { background: var(--info); }
+.workspace-document-status[data-save-state="dirty"] .workspace-document-status__label::before { background: var(--apricot); }
+.workspace-document-status[data-save-state="failed"] { color: var(--danger); }
+.workspace-document-status[data-save-state="failed"] .workspace-document-status__label::before { background: var(--danger); }
+.workspace-document-status__error { white-space: normal; overflow-wrap: anywhere; }
+.workspace-document-status details { white-space: normal; overflow-wrap: anywhere; }
+.workspace-document-status summary { color: var(--apricot); cursor: pointer; white-space: nowrap; }

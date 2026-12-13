@@ -12,6 +12,8 @@ import { DelegationJobService } from '../../src/main/workbench/delegation/Delega
 import { NativeTaskRunner } from '../../src/main/workbench/delegation/NativeTaskRunner'
 import { AcpDelegationRunner } from '../../src/main/workbench/delegation/AcpDelegationRunner'
 import { HostJobService } from '../../src/main/workbench/jobs/HostJobService'
+import { artifactDeliverySource, delegationArtifactSource } from '../../src/core/tools/HostArtifactTools'
+import { compileWorkflowPlan, workflowTaskIdentity } from '../../src/core/tools/WorkflowIntent'
 import { emptyAcpHandoff } from '../../src/main/workbench/external/acp/AcpHandoff'
 import type { ImageGenerationService } from '../../src/main/workbench/images/ImageGenerationService'
 import type { ModelEvent, ModelProvider, ModelRequest, ModelSelection } from '../../src/shared/workbench/modelProvider'
@@ -73,7 +75,14 @@ async function fixture() {
     host = new DocumentHostService(path.join(directory, 'documents')); files = new AgentFileService(host)
     delegation = new DelegationJobService(jobOptions); services.push(delegation)
     const jobs = new HostJobService({ delegation, images: {} as ImageGenerationService })
-    host.tools.configureHostServices({ jobs, delegation: {
+    host.tools.configureHostServices({ jobs, artifacts: {
+      lookup: (runId, operationId) => host.artifactDeliveries.lookup(operationId, runId),
+      preflight: ({ grant, destination, prepareParent }) => host.artifactDeliveries.preflight({
+        workspaceRoot: grant.fileAccess!.workspaceRoot!, permission: grant.fileAccess!.permission, destination, prepareParent }),
+      save: ({ grant, operationId, source, bytes, assertActive, prepareParent }) => host.artifactDeliveries.deliver({
+        runId: grant.runId, operationId, workspaceRoot: grant.fileAccess!.workspaceRoot!, permission: grant.fileAccess!.permission,
+        destination: source.destination, ...artifactDeliverySource(source), bytes, assertActive, prepareParent }),
+    }, delegation: {
       availability: () => ({ ready: true, reason: 'fixture ACP' }), acpAvailability: executor => delegation.acpAvailability(executor),
       nativeAvailable: () => delegation.nativeAvailable(), startManaged: input => delegation.startManaged(input),
       startNative: input => delegation.startNative(input), startAcp: input => delegation.startAcp(input),
@@ -154,6 +163,34 @@ it('mixes native work, independent Codex/OpenCode ACP workers and a mechanical j
   expect(accepted.find(value => value.agentId === 'opencode')?.capabilityProfile).toBe('office')
   expect(ended.workflow!.nodes.join.startedAt!).toBeGreaterThanOrEqual(ended.workflow!.nodes.openRead.finishedAt!)
   expect(JSON.parse(await fs.readFile(path.join(h.workspaceRoot, 'joined.json'), 'utf8')).goal).toBe('CODEX_BRANCH')
+}, 20_000)
+
+it('publishes a named ACP manuscript, passes its exact text and version, and retains a truncated successor as partial', async () => {
+  const h = await fixture(), planPath = '稿件/内容策划.md', scriptPath = '稿件/呈现脚本.md'
+  const definition = compileWorkflowPlan({ tasks: [
+    { name: '策划', task: 'write-opening', skills: ['orchestrate-courseware#references/creation-plan.md'],
+      executor: { kind: 'acp', agentId: 'codex', modelId: 'fixture-small' }, output: { path: planPath, format: 'text' } },
+    { name: '脚本', task: 'truncated-manuscript', after: ['策划'], skills: ['orchestrate-courseware#references/presentation-script.md'],
+      executor: { kind: 'acp', agentId: 'opencode' }, output: { path: scriptPath, format: 'text' } },
+  ] })
+  const ended = await h.finish(await h.start(definition))
+  expect(ended.status, JSON.stringify(ended.workflow)).toBe('partial')
+  const prompts = (await h.audit()).filter(value => value.method === 'accepted')
+  expect(prompts.map(value => value.agentId)).toEqual(['codex', 'opencode'])
+  const plan = ended.workflow!.nodes[workflowTaskIdentity('策划')]!, script = ended.workflow!.nodes[workflowTaskIdentity('脚本')]!
+  const written = await fs.readFile(path.join(h.workspaceRoot, planPath), 'utf8')
+  expect(written).toBe('final:' + prompts[0]!.goal)
+  const first = await h.delegation.status(ended.runId, plan.jobId!)
+  expect(first).toMatchObject({ executionKind: 'acp', delivery: 'text', candidateComplete: true, actualModel: 'fixture-small',
+    acpSession: { stopReason: 'end_turn' }, outputNames: [planPath], artifacts: [{ name: planPath }] })
+  expect(prompts[1]!.inputs).toContainEqual(expect.objectContaining({ name: `jobs/${plan.jobId}/${planPath}`,
+    source: delegationArtifactSource(plan.jobId!, planPath), version: first.artifacts[0]!.digest, text: written }))
+  expect(await h.delegation.status(ended.runId, script.jobId!)).toMatchObject({ status: 'ready', delivery: 'text',
+    candidateComplete: false, acpSession: { stopReason: 'max_tokens' }, outputNames: [scriptPath] })
+  expect(Buffer.from((await h.delegation.readArtifact(ended.runId, script.jobId!, scriptPath)).bytes).toString()).toBe('final:' + prompts[1]!.goal)
+  expect(script.status).toBe('failed')
+  await expect(fs.stat(path.join(h.workspaceRoot, scriptPath))).rejects.toMatchObject({ code: 'ENOENT' })
+  expect(ended.tools.some(tool => tool.call.name === 'delegate.read')).toBe(false)
 }, 20_000)
 
 it('cancels the original ACP job through Engine stop and never admits its successor', async () => {

@@ -1,0 +1,676 @@
+{
+  "schemaVersion": 1,
+  "purpose": "《深蓝之下：一次4000米的下潜》真实海洋影像来源、许可与内容边界",
+  "verifiedOn": "2026-11-19",
+  "basePath": "docs/creative-production/works/blue-descent/media/",
+  "licenseSummary": {
+    "status": "Public domain",
+    "authority": "NOAA Ocean Exploration",
+    "policyUrl": "https://oceanexplorer.noaa.gov/faqs/",
+    "basis": "NOAA FAQ states that site material is public domain and freely distributable unless otherwise noted. The selected source captions identify NOAA Ocean Exploration and show no separate copyright restriction.",
+    "requirements": [
+      "按各项credit字段署名；空间不足可使用NOAA Ocean Exploration。",
+      "保留原始文件中嵌入的元数据；本清单原文件均按下载字节保存。",
+      "尽可能附sourcePage链接。"
+    ],
+    "useForOfflineArtifact": true,
+    "appliesOnlyTo": [
+      "vent-black-smoker-noaa.jpg",
+      "jellyfish-crossota-noaa.jpg",
+      "tubeworms-tempus-fugit-noaa.jpg",
+      "rov-deep-discoverer-noaa.jpg",
+      "jellyfish-crossota-noaa-original.mp4",
+      "jellyfish-crossota-loop.mp4",
+      "jellyfish-crossota-poster.jpg"
+    ],
+    "excludes": [
+      "hero-surface.jpg",
+      "Noto font files and Noto-OFL.txt"
+    ]
+  },
+  "assets": [
+    {
+      "file": "vent-black-smoker-noaa.jpg",
+      "type": "image/jpeg",
+      "width": 1920,
+      "height": 1080,
+      "bytes": 919963,
+      "sha256": "ce17169aae7f468a0255e6fb2be5fa452734ba7d98335bad9323f67b88eb642e",
+      "titleZh": "马里亚纳弧后扩张中心的黑烟囱",
+      "sourcePage": "https://oceanexplorer.noaa.gov/multimedia/edu-themes-vents-and-volcanoes-media-multimedia-smoker/",
+      "downloadUrl": "https://oceanexplorer.noaa.gov/wp-content/uploads/2025/04/1605vent-hires.jpg",
+      "credit": "NOAA Ocean Exploration, 2016 Deepwater Exploration of the Marianas",
+      "license": "Public domain; NOAA source caption has no separate copyright restriction",
+      "licenseUrl": "https://oceanexplorer.noaa.gov/faqs/",
+      "expedition": "2016 Deepwater Exploration of the Marianas, EX1605 Leg 1, Dive 11",
+      "captureDateUtcRange": [
+        "2016-05-01",
+        "2016-05-02"
+      ],
+      "location": "Mariana back-arc spreading center, Southern Marianas",
+      "depthContextMeters": 3290,
+      "depthPrecision": "约数为所在海底区域，不是该图逐帧深度。Dive 11起始海底深度3292m、最深3296.6m；活跃烟囱高逾30m。",
+      "depthEvidenceUrl": "https://repository.library.noaa.gov/view/noaa/21309/noaa_21309_DS1.pdf",
+      "observedContent": "活跃热液烟囱及含矿物颗粒的深色热液羽流。",
+      "keyFacts": [
+        "官方图注报告喷口液体温度339°C；海水背景温度约2°C。",
+        "所谓黑烟由热液与冷海水相遇后矿物析出形成，不是燃烧。"
+      ],
+      "suggestedUse": "热液喷口/化能合成章节；主体偏中右，左侧有深蓝留白。",
+      "caveats": [
+        "不可标为4000m现场照片。",
+        "339°C只指测得的喷口液体，不代表整个深海环境。"
+      ],
+      "metadataPreserved": true,
+      "visuallyReviewed": true,
+      "includeInFinalPackage": true
+    },
+    {
+      "file": "jellyfish-crossota-noaa.jpg",
+      "type": "image/jpeg",
+      "width": 1920,
+      "height": 1080,
+      "bytes": 758381,
+      "sha256": "d4189ec25c48433d1008f369f1f24382d9bf093c5457464015f29cf154b9328b",
+      "titleZh": "约3700米的Crossota属水母",
+      "sourcePage": "https://archive.oceanexplorer.noaa.gov/okeanos/explorations/ex1605/logs/may11/welcome.html",
+      "additionalSourcePage": "https://www.noaa.gov/stories/beauty-in-motion-jellyfish-thats-turning-heads",
+      "downloadUrl": "https://archive.oceanexplorer.noaa.gov/okeanos/explorations/ex1605/logs/may11/media/1605jellyfish-hires.jpg",
+      "credit": "NOAA Office of Ocean Exploration and Research, 2016 Deepwater Exploration of the Marianas",
+      "license": "Public domain; NOAA source caption has no separate copyright restriction",
+      "licenseUrl": "https://oceanexplorer.noaa.gov/faqs/",
+      "expedition": "2016 Deepwater Exploration of the Marianas, Dive 4",
+      "captureDate": "2016-04-24",
+      "location": "Informally named Enigma Seamount, near the Marianas Trench Marine National Monument",
+      "depthMetersApprox": 3700,
+      "observedContent": "Crossota属水螅水母；伞体内红色放射管、黄色结构及两组长短触手。",
+      "suggestedUse": "深海生命/悬停捕食章节；主体偏左，上部和右侧深蓝留白。",
+      "caveats": [
+        "官方来源未将此镜头确认为生物自发光记录；不可把ROV照明下的明亮结构当作生物自发光证据。",
+        "可描述为约3700m发现，不能改成4000m。",
+        "物种仅鉴定到Crossota属，不确定到种。"
+      ],
+      "metadataPreserved": true,
+      "visuallyReviewed": true,
+      "includeInFinalPackage": true
+    },
+    {
+      "file": "tubeworms-tempus-fugit-noaa.jpg",
+      "type": "image/jpeg",
+      "width": 1920,
+      "height": 1080,
+      "bytes": 1434418,
+      "sha256": "620a3d2a3eab9e0bc4bb5b3e97d29e6892005155f6eb7571f070d63bda9288a7",
+      "titleZh": "Tempus Fugit热液区的管虫群落",
+      "sourcePage": "https://oceanexplorer.noaa.gov/multimedia/daily-image-media-20200714/",
+      "downloadUrl": "https://oceanexplorer.noaa.gov/wp-content/uploads/2020/07/20200714-hires.jpg",
+      "credit": "NOAA Ocean Exploration, Galápagos Rift Expedition 2011",
+      "license": "Public domain; NOAA source caption has no separate copyright restriction",
+      "licenseUrl": "https://oceanexplorer.noaa.gov/faqs/",
+      "expedition": "Galápagos Rift Expedition 2011",
+      "captureYear": 2011,
+      "location": "Tempus Fugit vent field, Galápagos Rift",
+      "depthContextMeters": 2560,
+      "depthPrecision": "2011任务日志给出的探测着底深度约2560m；该图逐帧深度未单独标注。",
+      "depthEvidenceUrl": "https://archive.oceanexplorer.noaa.gov/okeanos/explorations/ex1103/logs/july24/july24.html",
+      "observedContent": "Riftia管虫密集群落；海葵和贻贝在邻近位置定居。",
+      "suggestedUse": "化能合成生态系统/热液生命近景；细节丰富，适合全幅或并列图，避免把大量正文覆盖在生物上。",
+      "caveats": [
+        "照片来自2011年航次；2020/07网址是后来发布路径，不是拍摄年份。",
+        "不可标为4000m现场照片。",
+        "官方任务日志与后期每日图对发现日期和场地尺度的表述不完全一致，因此不把发现日/精确面积用作此作品关键断言。"
+      ],
+      "metadataPreserved": true,
+      "visuallyReviewed": true,
+      "includeInFinalPackage": true
+    },
+    {
+      "file": "rov-deep-discoverer-noaa.jpg",
+      "type": "image/jpeg",
+      "width": 1920,
+      "height": 1080,
+      "bytes": 490983,
+      "sha256": "b17800c65bb9632d1a85086dcc9826e8ad227aa73e802a3bdf081cbc9f30e4b0",
+      "titleZh": "Deep Discoverer照亮4755米深的断层壁",
+      "sourcePage": "https://oceanexplorer.noaa.gov/multimedia/deep-discoverer/",
+      "downloadUrl": "https://oceanexplorer.noaa.gov/wp-content/uploads/2025/08/ex2503-dd2.jpg",
+      "credit": "NOAA Ocean Exploration, 2025 Beyond the Blue",
+      "license": "Public domain; NOAA source caption has no separate copyright restriction",
+      "licenseUrl": "https://oceanexplorer.noaa.gov/faqs/",
+      "expedition": "Beyond the Blue: Papahānaumokuākea ROV and Mapping (EX2503), Dive 02",
+      "captureYear": 2025,
+      "location": "Murray Fracture Zone, Papahānaumokuākea region",
+      "depthMeters": 4755,
+      "observedContent": "无人遥控潜器Deep Discoverer以灯光照亮陡峭断层壁。",
+      "suggestedUse": "深海研究/继续探索的结尾；画面有大量自然暗部及中部蓝色照明。",
+      "caveats": [
+        "这是无人遥控潜器，不是载人潜水器。",
+        "实际来源深度4755m，不能把它写成此次虚构下潜的4000m实录。"
+      ],
+      "metadataPreserved": true,
+      "visuallyReviewed": true,
+      "includeInFinalPackage": true
+    },
+    {
+      "file": "jellyfish-crossota-noaa-original.mp4",
+      "type": "video/mp4",
+      "width": 1920,
+      "height": 1080,
+      "bytes": 48766249,
+      "sha256": "4a43dac46c276edd8ceb258dea9cfaa3afc800d8b21a8725910739a54b22148d",
+      "titleZh": "约3700米Crossota水母的原始发布视频",
+      "sourcePage": "https://oceanexplorer.noaa.gov/multimedia/video-playlist-best-jellyfish/",
+      "downloadUrl": "https://oceanexplorer.noaa.gov/wp-content/uploads/2018/07/0424-jelly-1920x1080-2.mp4",
+      "credit": "NOAA Ocean Exploration, 2016 Deepwater Exploration of the Marianas",
+      "license": "Public domain; NOAA source caption has no separate copyright restriction",
+      "licenseUrl": "https://oceanexplorer.noaa.gov/faqs/",
+      "captureDate": "2016-04-24",
+      "location": "Enigma Seamount",
+      "depthMetersApprox": 3700,
+      "durationSeconds": 42.752,
+      "videoCodec": "H.264",
+      "frameRate": "30000/1001",
+      "audioCodec": "AAC",
+      "recommendedExcerptSeconds": {
+        "start": 21,
+        "end": 32,
+        "duration": 11
+      },
+      "suggestedUse": "取21–32秒侧视水母片段，按需静音，适合10–15秒的真实深海观察片段；视频不是无缝循环。",
+      "caveats": [
+        "0–8秒包含片头/黑场；约34秒后为片尾，勿直接把整段设为背景循环。",
+        "建议剪辑保留原文件，并在衍生片段中继承来源元数据及清晰署名。",
+        "不能把这段画面的明亮颜色描述为已证实的生物自发光。",
+        "文件URL的2018是发布存储路径，不是现场拍摄年份。"
+      ],
+      "metadataPreserved": true,
+      "visuallyReviewed": true,
+      "includeInFinalPackage": false
+    }
+  ],
+  "candidateSelectionNotes": [
+    {
+      "candidate": "Marine Snow (NOAA National Ocean Service)",
+      "status": "not downloaded",
+      "reason": "检索所得静帧为720×720或1280×720，画面表现力不足；优先保留4张全高清主视觉。",
+      "reference": "https://commons.wikimedia.org/wiki/File:Marinesnow-splash.jpg"
+    },
+    {
+      "candidate": "2025 Hafa Adai black smoker (Ocean Exploration Trust)",
+      "status": "not downloaded",
+      "reason": "优先选择可直接按NOAA发布许可与航次日志核定深度的2016照片，避免额外第三方权利核验。",
+      "reference": "https://oceanexplorer.noaa.gov/multimedia/hafa-adai-nydrothermal-vent-field/"
+    },
+    {
+      "candidate": "2023 West Coast jellyfish",
+      "status": "not downloaded",
+      "reason": "优先选择有配套高清动态影像、形态清晰且深度明确的2016 Crossota。",
+      "reference": "https://oceanexplorer.noaa.gov/multimedia/jellyfish/"
+    }
+  ],
+  "sourceNotes": "四张NOAA照片与水母视频均为真实科考影像。hero-surface.jpg是本会话生成的AI情境插画，非科考照片，不对应真实物种或航次身份。各影像的来源深度必须与4000米叙事目标区分；字体另按SIL OFL 1.1登记。",
+  "derivedAssets": [
+    {
+      "file": "jellyfish-crossota-loop.mp4",
+      "derivedFrom": "jellyfish-crossota-noaa-original.mp4",
+      "sourceIntervalSeconds": [
+        21,
+        32
+      ],
+      "durationSeconds": 10.977633,
+      "bytes": 12258881,
+      "width": 1920,
+      "height": 1080,
+      "videoCodec": "H.264",
+      "pixelFormat": "yuv420p",
+      "frameRate": "30000/1001",
+      "frameCount": 329,
+      "audio": false,
+      "crf": 20,
+      "preset": "slow",
+      "faststart": true,
+      "sha256": "57ca4e64019f1159f2ce47cad73f255af3bf300b220ba864157faf705b43423b",
+      "metadata": {
+        "compatible_brands": "isomiso2avc1mp41;mp42isomavc1",
+        "major_brand": "isom;mp42",
+        "minor_version": "512;0",
+        "creation_time": "2016-05-04T15:17:04.000000Z;2016-05-04T15:17:04.000000Z",
+        "comment": "Excerpt 21.0-32.0 seconds from the NOAA original; audio removed; intended for repeat playback, not a seamless loop.",
+        "title": "Crossota jellyfish at Enigma Seamount - NOAA 2016",
+        "artist": "NOAA Ocean Exploration",
+        "credit": "NOAA Ocean Exploration, 2016 Deepwater Exploration of the Marianas",
+        "copyright": "Public domain; NOAA Ocean Exploration",
+        "source": "https://oceanexplorer.noaa.gov/multimedia/video-playlist-best-jellyfish/",
+        "original_url": "https://oceanexplorer.noaa.gov/wp-content/uploads/2018/07/0424-jelly-1920x1080-2.mp4",
+        "encoder": "Lavf63.1.102"
+      },
+      "seamlessLoop": false,
+      "includeInFinalPackage": true
+    },
+    {
+      "file": "jellyfish-crossota-poster.jpg",
+      "derivedFrom": "jellyfish-crossota-loop.mp4",
+      "frame": "first decoded frame",
+      "width": 1920,
+      "height": 1080,
+      "bytes": 348081,
+      "sha256": "b3919f09d969be5494adeac209d1159837ffc40abba649b07fe88e93aa0e79a9",
+      "metadata": "EXIF author, copyright, source URL, and cut information embedded",
+      "includeInFinalPackage": true
+    }
+  ],
+  "preparedFonts": [
+    {
+      "file": "tools/font-temp/noto-sans-sc-500-full.ttf",
+      "family": "Noto Sans SC",
+      "weight": 500,
+      "variable": false,
+      "bytes": 10589588,
+      "sha256": "949423d64570e91e8cc8a4e0c9184bdb4b98e19e81fddc8e506bbf1be18672e6",
+      "copyright": "© 2014-2021 Adobe (http://www.adobe.com/), with Reserved Font Name 'Source'.",
+      "postScriptName": "NotoSansSC-Medium",
+      "status": "Full static temporary instance awaiting text subsetting; exclude from final package",
+      "includeInFinalPackage": false
+    },
+    {
+      "file": "tools/font-temp/noto-sans-sc-700-full.ttf",
+      "family": "Noto Sans SC",
+      "weight": 700,
+      "variable": false,
+      "bytes": 10585904,
+      "sha256": "27c5cabd4c9a53408a09715fdff53a799bd114cf6ecf4f955a5b93c8404688b5",
+      "copyright": "© 2014-2021 Adobe (http://www.adobe.com/), with Reserved Font Name 'Source'.",
+      "postScriptName": "NotoSansSC-Bold",
+      "status": "Full static temporary instance awaiting text subsetting; exclude from final package",
+      "includeInFinalPackage": false
+    },
+    {
+      "file": "tools/font-temp/noto-serif-sc-500-full.ttf",
+      "family": "Noto Serif SC",
+      "weight": 500,
+      "variable": false,
+      "bytes": 14852636,
+      "sha256": "5a83383334e8ad8c830ea49e446d86fef02e4d0eaf781109d91d90b226d17741",
+      "copyright": "© 2017-2023 Adobe (http://www.adobe.com/).",
+      "postScriptName": "NotoSerifSC-Medium",
+      "status": "Full static temporary instance awaiting text subsetting; exclude from final package",
+      "includeInFinalPackage": false
+    }
+  ],
+  "fontLicense": {
+    "file": "Noto-OFL.txt",
+    "license": "SIL Open Font License 1.1",
+    "sourceUrls": [
+      "https://raw.githubusercontent.com/notofonts/noto-cjk/main/Sans/LICENSE",
+      "https://raw.githubusercontent.com/notofonts/noto-cjk/main/Serif/LICENSE"
+    ],
+    "sourceTextsIdentical": true,
+    "bytes": 4301,
+    "sha256": "6a73f9541c2de74158c0e7cf6b0a58ef774f5a780bf191f2d7ec9cc53efe2bf2",
+    "copyrightNotices": [
+      "© 2014-2021 Adobe (http://www.adobe.com/), with Reserved Font Name 'Source'.",
+      "© 2017-2023 Adobe (http://www.adobe.com/)."
+    ],
+    "includeInFinalPackage": true
+  },
+  "fontTooling": {
+    "pythonExecutable": "C:\\Users\\74755\\AppData\\Local\\Programs\\Python\\Python31318\\python.exe",
+    "pythonVersion": "3.13.18",
+    "fontToolsVersion": "4.68.0",
+    "subsetModuleAvailable": true,
+    "brotliInstalled": false,
+    "woff2Support": "Requires brotli; use TTF subsetting with current installed packages"
+  },
+  "finalFontSubsets": [
+    {
+      "file": "noto-sans-sc-500.ttf",
+      "derivedFrom": "tools/font-temp/noto-sans-sc-500-full.ttf",
+      "family": "Noto Sans SC",
+      "weight": 500,
+      "purpose": "Body copy, labels, explanations, and standard interface text",
+      "format": "TrueType",
+      "variable": false,
+      "bytes": 234316,
+      "sha256": "d966580e3627fad1b58153dc3a071faecbc77d6c56a66742a489a4485e139fce",
+      "requestedUniqueCharacters": 698,
+      "requestedHanCharacters": 580,
+      "supportedRequestedCharacters": 694,
+      "unicodeCmapEntries": 694,
+      "glyphCount": 1060,
+      "missingVisibleCharacters": [
+        {
+          "character": "₀",
+          "codepoint": "U+2080"
+        },
+        {
+          "character": "↺",
+          "codepoint": "U+21BA"
+        },
+        {
+          "character": "⛶",
+          "codepoint": "U+26F6"
+        }
+      ],
+      "missingWhitespace": [
+        "U+000A"
+      ],
+      "missingHanCharacters": [],
+      "license": "SIL Open Font License 1.1",
+      "licenseFile": "Noto-OFL.txt",
+      "nameTableLicensePreserved": {
+        "0": true,
+        "13": true,
+        "14": true
+      },
+      "copyright": "© 2014-2021 Adobe (http://www.adobe.com/), with Reserved Font Name 'Source'.",
+      "checks": {
+        "sourceAvailableRequestedCharactersRetained": true,
+        "noMissingHanCharacters": true,
+        "copyrightAndLicensePreserved": true,
+        "correctWeight": true,
+        "staticFont": true
+      },
+      "includeInFinalPackage": true
+    },
+    {
+      "file": "noto-sans-sc-700.ttf",
+      "derivedFrom": "tools/font-temp/noto-sans-sc-700-full.ttf",
+      "family": "Noto Sans SC",
+      "weight": 700,
+      "purpose": "Emphasis, key figures, and bold interface labels",
+      "format": "TrueType",
+      "variable": false,
+      "bytes": 235012,
+      "sha256": "c7108de16e55805ebd7cbd130335df7e71e860a1e61856df8ef51a294bd74c25",
+      "requestedUniqueCharacters": 698,
+      "requestedHanCharacters": 580,
+      "supportedRequestedCharacters": 694,
+      "unicodeCmapEntries": 694,
+      "glyphCount": 1060,
+      "missingVisibleCharacters": [
+        {
+          "character": "₀",
+          "codepoint": "U+2080"
+        },
+        {
+          "character": "↺",
+          "codepoint": "U+21BA"
+        },
+        {
+          "character": "⛶",
+          "codepoint": "U+26F6"
+        }
+      ],
+      "missingWhitespace": [
+        "U+000A"
+      ],
+      "missingHanCharacters": [],
+      "license": "SIL Open Font License 1.1",
+      "licenseFile": "Noto-OFL.txt",
+      "nameTableLicensePreserved": {
+        "0": true,
+        "13": true,
+        "14": true
+      },
+      "copyright": "© 2014-2021 Adobe (http://www.adobe.com/), with Reserved Font Name 'Source'.",
+      "checks": {
+        "sourceAvailableRequestedCharactersRetained": true,
+        "noMissingHanCharacters": true,
+        "copyrightAndLicensePreserved": true,
+        "correctWeight": true,
+        "staticFont": true
+      },
+      "includeInFinalPackage": true
+    },
+    {
+      "file": "noto-serif-sc-500.ttf",
+      "derivedFrom": "tools/font-temp/noto-serif-sc-500-full.ttf",
+      "family": "Noto Serif SC",
+      "weight": 500,
+      "purpose": "Serif display headings and selected editorial text",
+      "format": "TrueType",
+      "variable": false,
+      "bytes": 320068,
+      "sha256": "21ed63f640391f02ba827a58b440a3730e6309b6deece638a48a2f20befc8b84",
+      "requestedUniqueCharacters": 698,
+      "requestedHanCharacters": 580,
+      "supportedRequestedCharacters": 694,
+      "unicodeCmapEntries": 694,
+      "glyphCount": 1060,
+      "missingVisibleCharacters": [
+        {
+          "character": "₀",
+          "codepoint": "U+2080"
+        },
+        {
+          "character": "↺",
+          "codepoint": "U+21BA"
+        },
+        {
+          "character": "⛶",
+          "codepoint": "U+26F6"
+        }
+      ],
+      "missingWhitespace": [
+        "U+000A"
+      ],
+      "missingHanCharacters": [],
+      "license": "SIL Open Font License 1.1",
+      "licenseFile": "Noto-OFL.txt",
+      "nameTableLicensePreserved": {
+        "0": true,
+        "13": true,
+        "14": true
+      },
+      "copyright": "© 2017-2023 Adobe (http://www.adobe.com/).",
+      "checks": {
+        "sourceAvailableRequestedCharactersRetained": true,
+        "noMissingHanCharacters": true,
+        "copyrightAndLicensePreserved": true,
+        "correctWeight": true,
+        "staticFont": true
+      },
+      "includeInFinalPackage": true
+    }
+  ],
+  "fontCharacterSet": {
+    "file": "font-characters.txt",
+    "encoding": "UTF-8",
+    "uniqueCharacters": 698,
+    "hanCharacters": 580,
+    "sha256": "b4f0e4a962d910b6bcc2f3eb3aa1de272dd9162dd7540a945fcd046a73abe8a2",
+    "fallbackRequiredFor": [
+      "U+2080",
+      "U+21BA",
+      "U+26F6"
+    ],
+    "newlineNeedsNoGlyph": true,
+    "sourceFiles": [
+      {
+        "file": "src/deck.mjs",
+        "bytes": 19583,
+        "sha256": "69b90cf0cc794d557c51646bf32e675dd1c5069fc70bf74360267fe63c544755"
+      },
+      {
+        "file": "src/programs.mjs",
+        "bytes": 22805,
+        "sha256": "ea1b068a7ff74071bd0e64ba9533c8d3cb64f745d7c89fd648972ff1598a98f6"
+      },
+      {
+        "file": "src/diagrams.mjs",
+        "bytes": 19197,
+        "sha256": "01d52925036242fcb76ac615215bcc53c3506bb07c9294270698aff94114aa42"
+      },
+      {
+        "file": "src/sources.mjs",
+        "bytes": 8832,
+        "sha256": "cc075218f97e227eae7c82d31ff1cbcb1d405afe768cfaf74604bb892585d038"
+      }
+    ],
+    "extractionMethod": "Unique Unicode characters from all four complete UTF-8 source files, sorted by codepoint; includes source UI labels and scientific text.",
+    "textBytes": 1902
+  },
+  "fontSubsetMethod": {
+    "tool": "fontTools.subset",
+    "layoutFeatures": "*",
+    "nameIDs": "*",
+    "nameLanguages": "*",
+    "ignoreMissingUnicodes": true,
+    "notdefGlyph": true,
+    "notdefOutline": true,
+    "recommendedGlyphs": true,
+    "brotliInstalled": false,
+    "finalFormat": "TTF"
+  },
+  "generatedAssets": [
+    {
+      "file": "hero-surface.jpg",
+      "bytes": 441475,
+      "sha256": "99391181af2d9f191225fee99d6aa343f9a760acbd2c39d9a1c2e7aa08a57bc8",
+      "type": "image/jpeg",
+      "width": 1672,
+      "height": 941,
+      "titleZh": "开场海面与下潜情境插画",
+      "provenanceType": "AI-generated situational illustration",
+      "origin": "Generated in the current ChatGPT conversation for this artwork.",
+      "attributionZh": "本会话AI生成情境插画",
+      "sourceIdentityZh": "非科考照片；不对应真实物种、航次、拍摄地点或具名科研设备；不具有可核验的现场拍摄深度。",
+      "isScientificPhotograph": false,
+      "isFieldEvidence": false,
+      "realSpeciesIdentity": null,
+      "expeditionIdentity": null,
+      "captureLocation": null,
+      "captureDepthMeters": null,
+      "intendedUse": "Opening atmosphere and narrative illustration only.",
+      "licenseStatementZh": "本会话生成素材；未套用NOAA公共领域、CC或其他外部图库许可声明。",
+      "modifications": "This registry records the delivered JPEG. No documentary or species identity is asserted.",
+      "includeInFinalPackage": true
+    }
+  ],
+  "finalDeliveryFiles": [
+    {
+      "file": "hero-surface.jpg",
+      "bytes": 441475,
+      "sha256": "99391181af2d9f191225fee99d6aa343f9a760acbd2c39d9a1c2e7aa08a57bc8",
+      "kind": "ai-illustration",
+      "license": "Session-generated illustration; no NOAA/CC public-domain claim.",
+      "includeInFinalPackage": true
+    },
+    {
+      "file": "vent-black-smoker-noaa.jpg",
+      "bytes": 919963,
+      "sha256": "ce17169aae7f468a0255e6fb2be5fa452734ba7d98335bad9323f67b88eb642e",
+      "kind": "documentary-photograph",
+      "license": "Public domain; NOAA Ocean Exploration source policy.",
+      "includeInFinalPackage": true
+    },
+    {
+      "file": "jellyfish-crossota-noaa.jpg",
+      "bytes": 758381,
+      "sha256": "d4189ec25c48433d1008f369f1f24382d9bf093c5457464015f29cf154b9328b",
+      "kind": "documentary-photograph",
+      "license": "Public domain; NOAA Ocean Exploration source policy.",
+      "includeInFinalPackage": true
+    },
+    {
+      "file": "tubeworms-tempus-fugit-noaa.jpg",
+      "bytes": 1434418,
+      "sha256": "620a3d2a3eab9e0bc4bb5b3e97d29e6892005155f6eb7571f070d63bda9288a7",
+      "kind": "documentary-photograph",
+      "license": "Public domain; NOAA Ocean Exploration source policy.",
+      "includeInFinalPackage": true
+    },
+    {
+      "file": "rov-deep-discoverer-noaa.jpg",
+      "bytes": 490983,
+      "sha256": "b17800c65bb9632d1a85086dcc9826e8ad227aa73e802a3bdf081cbc9f30e4b0",
+      "kind": "documentary-photograph",
+      "license": "Public domain; NOAA Ocean Exploration source policy.",
+      "includeInFinalPackage": true
+    },
+    {
+      "file": "jellyfish-crossota-loop.mp4",
+      "bytes": 12258881,
+      "sha256": "57ca4e64019f1159f2ce47cad73f255af3bf300b220ba864157faf705b43423b",
+      "kind": "video-excerpt",
+      "license": "Public domain; NOAA Ocean Exploration source policy.",
+      "includeInFinalPackage": true
+    },
+    {
+      "file": "jellyfish-crossota-poster.jpg",
+      "bytes": 348081,
+      "sha256": "b3919f09d969be5494adeac209d1159837ffc40abba649b07fe88e93aa0e79a9",
+      "kind": "video-poster",
+      "license": "Public domain; NOAA Ocean Exploration source policy.",
+      "includeInFinalPackage": true
+    },
+    {
+      "file": "noto-sans-sc-500.ttf",
+      "bytes": 234316,
+      "sha256": "d966580e3627fad1b58153dc3a071faecbc77d6c56a66742a489a4485e139fce",
+      "kind": "font-subset",
+      "license": "SIL Open Font License 1.1",
+      "includeInFinalPackage": true
+    },
+    {
+      "file": "noto-sans-sc-700.ttf",
+      "bytes": 235012,
+      "sha256": "c7108de16e55805ebd7cbd130335df7e71e860a1e61856df8ef51a294bd74c25",
+      "kind": "font-subset",
+      "license": "SIL Open Font License 1.1",
+      "includeInFinalPackage": true
+    },
+    {
+      "file": "noto-serif-sc-500.ttf",
+      "bytes": 320068,
+      "sha256": "21ed63f640391f02ba827a58b440a3730e6309b6deece638a48a2f20befc8b84",
+      "kind": "font-subset",
+      "license": "SIL Open Font License 1.1",
+      "includeInFinalPackage": true
+    },
+    {
+      "file": "Noto-OFL.txt",
+      "bytes": 4301,
+      "sha256": "6a73f9541c2de74158c0e7cf6b0a58ef774f5a780bf191f2d7ec9cc53efe2bf2",
+      "kind": "font-license",
+      "license": "SIL Open Font License 1.1",
+      "includeInFinalPackage": true
+    }
+  ],
+  "deliveryPolicy": {
+    "runtimeMediaAllowlist": [
+      "hero-surface.jpg",
+      "vent-black-smoker-noaa.jpg",
+      "jellyfish-crossota-noaa.jpg",
+      "tubeworms-tempus-fugit-noaa.jpg",
+      "rov-deep-discoverer-noaa.jpg",
+      "jellyfish-crossota-loop.mp4",
+      "jellyfish-crossota-poster.jpg",
+      "noto-sans-sc-500.ttf",
+      "noto-sans-sc-700.ttf",
+      "noto-serif-sc-500.ttf",
+      "Noto-OFL.txt"
+    ],
+    "totalRuntimeMediaFiles": 11,
+    "totalRuntimeMediaBytes": 17445879,
+    "documentationFiles": [
+      "media-sources.json",
+      "ASSET-NOTES.md"
+    ],
+    "packagingNote": "Package the explicit runtimeMediaAllowlist and the two documentation files. Do not copy the entire media directory recursively.",
+    "provenanceOnly": [
+      {
+        "path": "jellyfish-crossota-noaa-original.mp4",
+        "reason": "Unmodified source video retained for provenance; the runtime uses the silent excerpt and poster."
+      },
+      {
+        "path": "font-characters.txt",
+        "reason": "Font build input and coverage evidence; not needed to render the completed artwork."
+      },
+      {
+        "path": "tools/",
+        "reason": "Temporary portable FFmpeg files, downloaded archive, full static fonts, processing scripts and verification output; exclude from the final artifact package."
+      }
+    ]
+  }
+}

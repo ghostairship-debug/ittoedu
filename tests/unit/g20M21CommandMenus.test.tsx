@@ -91,7 +91,7 @@ it('M21 the selection owner answers a right-click with the same commands as its 
     const revision = useEditorStore(state => state.courseView.snapshot?.revision ?? 0)
     const itemIds = useEditorStore(selectSelectedNodeIds)
     const locationId = useEditorStore(selectActiveCourseLocationId)
-    return <CourseEditorChromeContext.Provider value={{ documentId, mode: 'light', setMode() {} }}>
+    return <CourseEditorChromeContext.Provider value={{ documentId }}>
       <main data-testid="workspace"><NativeSelectionContext documentId={documentId} revision={revision} locationId={locationId} itemIds={itemIds} enabled bounds={() => ({ left: 200, top: 200, width: 120, height: 40 })} /></main>
     </CourseEditorChromeContext.Provider>
   }

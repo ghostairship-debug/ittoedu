@@ -9,7 +9,7 @@ import { applicationEventFacts, committedFact, contentApplyFact, currentSave, mo
 import { AgentFileMissingParent, agentFileMutationNames, agentFileTools, isAgentFileTool, type AgentFileContext, type AgentFileMutationName,
   type AgentFileOutcome, type AgentFileToolName } from '../../../core/tools/AgentFileTools'
 import { createCourseFromHtmlInputSchema, createCourseFromHtmlTool } from '../../../core/tools/HtmlImportTools'
-import { familyOfTool, toolRegistration } from '../../../core/tools/ToolCatalog'
+import { familyOfTool, projectTaskToolDefinition, toolCapabilityProfile, toolRegistration, type InitialToolProfile } from '../../../core/tools/ToolCatalog'
 import { workbenchServiceSchemas } from '../../../core/tools/WorkbenchServiceTools'
 import { isInsideRoot, permissionLabels, type ExecutionPermissionMode } from '../../../shared/workbench/executionPermission'
 import type { ExecutionEventInput } from '../../../shared/workbench/executionEvents'
@@ -19,7 +19,7 @@ import type { ModelToolCall, ToolResult } from '../../../shared/workbench/tools'
 import type { LocalToolRunIntent, LocalToolRunPreview } from '../../../shared/workbench/toolPorts'
 import type { ConversationStore } from '../conversations/ConversationStore'
 import { loadToolsDefinition, loadToolsSchema } from '../execution/ExecutionEngine'
-import { executionContextToolProfile } from '../execution/ExecutionContextProjection'
+import { executionContextCapabilityProfile, executionContextToolProfile } from '../execution/ExecutionContextProjection'
 import { continueDocumentTargets } from '../execution/continuationTargets'
 import { createCourseFromHtml } from '../htmlImport/CreateCourseFromHtml'
 import { McpProtocolError, ResidentMcpServer, type ResidentMcpCall, type ResidentMcpClientInfo, type ResidentMcpHandler } from './ResidentMcpServer'
@@ -27,6 +27,7 @@ import type { ResidentMcpSettingsStore } from './ResidentMcpSettings'
 import type { ExecutionEventPendingState } from '../execution/ExecutionEventStore'
 import type { AcpHandoffReadInput } from '../../../shared/workbench/acp'
 import type { TaskCapabilitySelection } from '../../../shared/workbench/taskCapabilities'
+import type { ExecutionStart } from '../../../shared/workbench/execution'
 import { acpHandoffReadSchema } from './acp/AcpHandoffFacts'
 import { mcpObjectInputSchema } from './mcpObjectInputSchema'
 
@@ -68,11 +69,18 @@ export interface ExternalMcpServiceOptions {
     readHandoff?(input: AcpHandoffReadInput): Promise<unknown>
   }
 }
-type ToolKind = 'gateway' | 'file' | 'course' | 'load' | 'service'
+/** Host-accepted task metadata; this is never an MCP tool input or a new permission source. */
+export type ManagedTaskPreparationInput = Partial<Pick<ExecutionStart, 'documents' | 'fileContext' | 'contentOutput' | 'skills' | 'capabilityProfile'>> & { taskId?: string }
+export interface ManagedTaskPreparationResult {
+  taskSkills: Awaited<ReturnType<DocumentToolGateway['prepareTaskSkills']>>
+  capabilityContext: string
+}
+type ToolKind = 'gateway' | 'file' | 'course' | 'load' | 'service' | 'bridge'
 interface HostTool { name: string; description: string; schema: Record<string, unknown>; read: boolean; label: string; kind: ToolKind }
 interface CallScope {
   runId: string; taskId: string; workspaceId: string; workspaceRoot: string; permission: ExecutionPermissionMode
   boundPaths: readonly string[]; boundDocumentIds: readonly string[]; children: Map<string, ToolResult>
+  toolProfile: InitialToolProfile; loadedHostFamilies: ReadonlySet<string>; loadedHostNames: ReadonlySet<string>
 }
 interface OperationScope { runId: string; workspaceId: string; workspaceRoot: string }
 interface OperationSummary {
@@ -104,6 +112,9 @@ interface Session {
   notices: string[]; listChanged: boolean
   /** Non-authoritative disclosure hint, frozen by the first precise workbench.state in this run; never a grant. */
   toolProfileFrozen: boolean
+  toolProfile: InitialToolProfile; loadedHostFamilies: Set<string>; loadedHostNames: Set<string>
+  /** A task can prepare its real run before the native client initializes MCP. */
+  awaitingClient?: boolean
   authority: Promise<void>; transitioning: boolean; boundDocumentIds: readonly string[]
 }
 
@@ -127,6 +138,12 @@ const serviceTools: HostTool[] = [
 // MCP requires an object root even when Zod represents object variants as oneOf.
 // Keep every branch and its strict validation; discovery must not reject the entire catalog.
 ].map(tool => ({ ...tool, kind: 'service' as const, schema: { ...z.toJSONSchema(serviceSchemas[tool.name as keyof typeof serviceSchemas]), type: 'object' } as Record<string, unknown> }))
+const toolCallSchema = z.object({ name: z.string().min(1), input: z.record(z.string(), z.unknown()) }).strict()
+const toolCallDefinition: HostTool = { name: 'tools.call', label: '调用已发现工具', kind: 'bridge', read: false,
+  description: '客户端不能新增工具或更新同名参数定义时，用 {name,input} 调用 tools.load 返回的规范工具：name 为工具名，input 为其 inputSchema 要求的参数。已提供的工具可直接调用。原权限、确认和操作票据不变；不能调用 tools.call 自身。',
+  schema: z.toJSONSchema(toolCallSchema) as Record<string, unknown> }
+const loadToolDefinition: HostTool = { name: loadToolsDefinition.name, label: '展开工具', read: true, kind: 'load',
+  schema: z.toJSONSchema(loadToolsSchema) as Record<string, unknown>, description: loadToolsDefinition.description }
 const fileLabels: Record<AgentFileToolName, string> = { 'file.list': '列出文件', 'file.search': '搜索文件', 'file.open': '打开文件', 'file.create': '新建文件',
   'file.observe': '比较磁盘版本', 'file.reconcile': '处理文件变化',
   'file.read': '读取文件', 'file.grep': '搜索正文', 'file.write': '写入文件', 'file.patch': '修改文件', 'file.mkdir': '新建文件夹', 'file.copy': '复制文件',
@@ -155,6 +172,7 @@ export class ExternalMcpService implements ResidentMcpHandler {
   readonly server: ResidentMcpServer
   private managedActive = false
   private managedGeneration = 0
+  private managedTask?: ManagedTaskPreparationInput
   private readonly managedRevocations = new Set<Promise<void>>()
   private readonly sessions = new Map<string, Session>()
   private readonly toolQueues = new Map<string, Promise<void>>()
@@ -261,17 +279,51 @@ export class ExternalMcpService implements ResidentMcpHandler {
 
   /** ACP prompts rotate real domain runs. Idle native sessions can list tools but cannot execute them. */
   activateManaged(): Promise<void> {
+    return this.activateManagedTask().then(() => undefined)
+  }
+  /** Prepare the same run the transport will use, even before its first initialize/tools/list. */
+  prepareManagedTask(input: ManagedTaskPreparationInput): Promise<ManagedTaskPreparationResult> {
+    return this.activateManagedTask(structuredClone(input)).then(result => result!)
+  }
+  private activateManagedTask(task?: ManagedTaskPreparationInput): Promise<ManagedTaskPreparationResult | undefined> {
     if (!this.options.managedConversation) return Promise.reject(new Error('不是宿主管理的 ACP 会话'))
     const generation = ++this.managedGeneration
+    this.managedActive = false
     return this.serial(async () => {
-      if (this.closing || generation !== this.managedGeneration) throw new Error('ACP 领域激活已被停止')
-      const settings = await this.options.settings.read()
-      for (const session of this.sessions.values()) {
-        if (session.stopped) continue
-        await this.rebind(session, session.workspaceId, settings.permission, true)
+      const assertCurrent = () => {
+        if (this.closing || generation !== this.managedGeneration) throw new Error('ACP 领域激活已被停止')
       }
-      if (this.closing || generation !== this.managedGeneration) throw new Error('ACP 领域激活已被停止')
-      this.managedActive = true
+      assertCurrent()
+      const settings = await this.options.settings.read()
+      assertCurrent()
+      this.managedTask = task
+      if (task && ![...this.sessions.values()].some(session => !session.stopped)) {
+        const prepared = this.newSession('ACP', settings.permission)
+        prepared.awaitingClient = true
+        this.sessions.set(prepared.sessionId, prepared)
+      }
+      const prepared: Session[] = []
+      let result: ManagedTaskPreparationResult | undefined
+      try {
+        for (const session of this.sessions.values()) {
+          if (session.stopped) continue
+          prepared.push(session)
+          await this.rebind(session, session.workspaceId || await this.currentWorkspace(), settings.permission, true)
+          assertCurrent()
+          if (task) {
+            const taskSkills = await this.options.gateway.prepareTaskSkills(session.runId)
+            assertCurrent()
+            const profile = this.options.gateway.runCapabilitySelection(session.runId).capabilityProfile ?? 'general'
+            result ??= { taskSkills, capabilityContext: `本轮已按任务装配 ${profile} 能力和显式指定的 Skill 正文。已有工具可直接调用；tools.load({}) 查看可用能力，按 names 或 families 取得所需定义。客户端固定工具表或旧参数时，用 tools.call({name,input}) 调用返回的规范工具。披露不增加权限。` }
+          }
+        }
+        assertCurrent()
+        this.managedActive = true
+        return result
+      } catch (error) {
+        await Promise.allSettled(prepared.filter(session => session.runId).map(session => this.stopRun(session.runId)))
+        throw error
+      }
     })
   }
   suspendManaged(): Promise<void> {
@@ -281,7 +333,7 @@ export class ExternalMcpService implements ResidentMcpHandler {
   revokeManaged(): Promise<void> {
     if (!this.options.managedConversation) return Promise.reject(new Error('不是宿主管理的 ACP 会话'))
     // Intake closes before any async wait, including the planning-to-commit window.
-    this.managedActive = false; this.managedGeneration++
+    this.managedActive = false; this.managedGeneration++; this.managedTask = undefined
     // stopRun installs each Gateway barrier synchronously before its settlement awaits.
     // The native process can now be cancelled even if a previously committed write is draining.
     for (const session of this.sessions.values()) {
@@ -325,6 +377,7 @@ export class ExternalMcpService implements ResidentMcpHandler {
   }
   private async closeSessions(): Promise<void> {
     this.sessionGeneration++
+    this.managedTask = undefined
     const sessions = [...this.sessions.values()]
     this.sessions.clear()
     await Promise.allSettled(sessions.map(session => this.stopRun(session.runId)))
@@ -358,22 +411,33 @@ export class ExternalMcpService implements ResidentMcpHandler {
     const root = worker?.cwd ?? await this.options.workspaceRoot(workspace.rootPath), runId = randomUUID(), previous = session.runId
     if (previous) this.assertActive(session, previous, force)
     if (!force && session.workspaceId === workspaceId && session.workspaceRoot === root && session.permission === permission && previous) return
-    const ui = worker ? null : await this.options.uiState().catch(() => null)
-    // Foreground identities come only from trusted host/renderer state, never client-supplied paths.
-    const boundDocumentIds = [...new Set([ui?.activeDocumentId, ui?.selection?.documentId].filter((id): id is string => !!id))]
+    const task = this.options.managedConversation ? this.managedTask : undefined
+    const ui = worker || task ? null : await this.options.uiState().catch(() => null)
+    // Explicit task references were accepted by Main. Worker copies never inherit parent documents.
+    const documents = worker ? [] : (task?.documents ?? []).map(document => ({ ...document,
+      writable: permission === 'read-only' ? [] : document.writable }))
+    const context = { ...worker?.capabilities, ...task, documents: worker ? [] : task?.documents ?? [] }
+    const documentKinds = this.options.registry.list().filter(snapshot => context.documents.some(document => document.documentId === snapshot.documentId)).map(snapshot => snapshot.model.kind)
+    const toolProfile = task || worker?.capabilities ? executionContextToolProfile(context, documentKinds) : 'general'
+    // Legacy MCP binds trusted foreground state; explicit tasks keep their original references.
+    const boundDocumentIds = [...new Set(task ? documents.map(document => document.documentId)
+      : [ui?.activeDocumentId, ui?.selection?.documentId].filter((id): id is string => !!id))]
     const boundPaths = Object.fromEntries(this.options.registry.list().filter(snapshot => boundDocumentIds.includes(snapshot.documentId)
       && snapshot.binding.kind === 'file').map(snapshot => [snapshot.documentId, snapshot.binding.kind === 'file' ? snapshot.binding.path : '']))
     session.transitioning = true
     try {
       if (previous) await this.stopRun(previous)
       if (session.stopped || previous && !this.sessions.has(session.sessionId)) throw new Error('外部会话已停止')
-      await this.options.gateway.beginRun({ runId, actor: 'agent', documents: [], fileAccess: { permission, workspaceRoot: root, boundPaths },
+      await this.options.gateway.beginRun({ runId, actor: 'agent', documents, fileAccess: { permission, workspaceRoot: root, boundPaths },
+        ...(task?.contentOutput && !worker && permission !== 'read-only' ? { contentOutput: task.contentOutput } : {}),
         ...(worker ? { delegatedBy: { runId: worker.parentRunId, jobId: worker.jobId } } : {}) })
-      if (worker?.capabilities) this.options.gateway.setInitialToolProfile(runId, worker.capabilities.capabilityProfile ?? 'general', worker.capabilities)
+      if (task || worker?.capabilities) this.options.gateway.setInitialToolProfile(runId, toolProfile,
+        { capabilityProfile: executionContextCapabilityProfile(context, documentKinds), ...(context.skills ? { skills: context.skills } : {}) })
       if (session.stopped || previous && !this.sessions.has(session.sessionId)) { await this.stopRun(runId); throw new Error('外部会话已停止') }
       session.conversation = undefined; session.conversationId = undefined
-      Object.assign(session, { runId, taskId: worker?.taskId ?? randomUUID(), workspaceId, workspaceRoot: root, permission,
-        workspaceName: workspaceName(root), listChanged: true, toolProfileFrozen: false, boundDocumentIds, children: new Map<string, ToolResult>() })
+      Object.assign(session, { runId, taskId: task?.taskId ?? worker?.taskId ?? randomUUID(), workspaceId, workspaceRoot: root, permission,
+        workspaceName: workspaceName(root), listChanged: true, toolProfileFrozen: !!task, toolProfile, boundDocumentIds,
+        loadedHostFamilies: new Set<string>(), loadedHostNames: new Set<string>(), children: new Map<string, ToolResult>() })
       this.lastWorkspaceId = workspaceId
     } catch (cause) {
       if (previous) session.stopped = true
@@ -388,15 +452,27 @@ export class ExternalMcpService implements ResidentMcpHandler {
     void pending.then(() => this.requests.delete(pending), () => this.requests.delete(pending))
     return pending
   }
+  private newSession(clientName: string, permission: ExecutionPermissionMode): Session {
+    return { sessionId: randomUUID(), clientName, permission,
+      connectedAt: this.now(), pending: 0, stopped: false, workspaceId: '', workspaceName: '', workspaceRoot: '', runId: '', taskId: randomUUID(),
+      operations: [], children: new Map(), notices: [], listChanged: false, toolProfileFrozen: false, toolProfile: 'general',
+      loadedHostFamilies: new Set(), loadedHostNames: new Set(), authority: Promise.resolve(), transitioning: false, boundDocumentIds: [] }
+  }
   private async openSession(client: ResidentMcpClientInfo, generation: number): Promise<{ sessionId: string; instructions: string }> {
     if (this.closing || this.state !== 'running') throw new McpProtocolError(-32001, '外部连接尚未启动或已停止')
+    const managedGeneration = this.managedGeneration
     const settings = await this.options.settings.read()
-    const session: Session = { sessionId: randomUUID(), clientName: client.title ?? client.name, permission: settings.permission,
-      connectedAt: this.now(), pending: 0, stopped: false, workspaceId: '', workspaceName: '', workspaceRoot: '', runId: '', taskId: randomUUID(),
-      operations: [], children: new Map(), notices: [], listChanged: false, toolProfileFrozen: false, authority: Promise.resolve(), transitioning: false, boundDocumentIds: [] }
-    await this.bind(session, await this.currentWorkspace())
+    const prepared = this.options.managedConversation && this.managedActive
+      ? [...this.sessions.values()].find(session => session.awaitingClient && !session.stopped) : undefined
+    const session = prepared ?? this.newSession(client.title ?? client.name, settings.permission)
+    if (prepared) { session.awaitingClient = false; session.clientName = client.title ?? client.name; session.connectedAt = this.now() }
+    else {
+      await this.bind(session, await this.currentWorkspace())
+      if (this.options.managedConversation && this.managedActive && this.managedTask) await this.options.gateway.prepareTaskSkills(session.runId)
+    }
     // Revocation while initialization awaits disk/workspace facts must not leave a late, live run behind.
-    if (generation !== this.sessionGeneration || this.state !== 'running') {
+    if (generation !== this.sessionGeneration || this.state !== 'running'
+      || this.options.managedConversation && managedGeneration !== this.managedGeneration) {
       await this.stopRun(session.runId)
       throw new McpProtocolError(-32001, '外部连接已停止或更新，请重新连接')
     }
@@ -406,7 +482,10 @@ export class ExternalMcpService implements ResidentMcpHandler {
       this.options.managedConversation
         ? `已连接到正在运行的果铃，本连接用于工作空间「${session.workspaceName}」（${session.workspaceRoot}）内的 ACP 任务。工具清单仅声明宿主已接通的能力；每轮工具调用仍受当前用户任务、权限和文档范围约束，空闲或撤权时不可执行。`
         : `已连接到正在运行的果铃。本会话绑定工作空间「${session.workspaceName}」（${session.workspaceRoot}），权限为「${permissionLabels[session.permission]}」，由果铃主进程执行。`,
-      '用 file.* 按路径在空间内打开、新建、读写文件与文档；打开后用返回的 target 句柄调用读取和编辑工具。宿主按当前文档接入可用能力；tools.load 可用于手动浏览其他工具族。',
+      '用 file.* 按路径在空间内打开、新建、读写文件与文档；打开后用返回的 target 句柄调用读取和编辑工具。tools.load({}) 发现可用能力，按 names 或 families 取得所需定义；固定工具表或旧参数的客户端可用 tools.call({name,input}) 调用规范工具。已有工具直接使用。',
+      this.options.managedConversation
+        ? '每轮以宿主随任务装配的指定 Skill 正文为准，无需再次读取；仅在正文缺少、读取错误、截断续页或需要链接方法时用 skills.read 补读。未指定 Skill 的可编辑创作，用 skills.read 读取 orchestrate-courseware 的入口并按阶段选读。'
+        : '创作可编辑作品时，用 skills.read 读取 orchestrate-courseware 的入口并按阶段选读。任务已指定 Skill 时，读取指定正文。',
       'workspace.list / workspace.switch 查看和切换空间；workbench.state 只读查看用户当前打开的文档与选中内容。',
       '操作票据由果铃自动编号，不需要填写 ticket。同一授权范围内，未送达修改可原样重发取回回执。切空间/调权后重试原操作须带原 ticket 与 _meta[guoling/operation]=operationScope；普通新调用在新范围执行。operation.recent 可核对最近事实。',
       ...(this.options.managedConversation?.readHandoff ? ['跨Agent或重启后的旧指令与执行事实用 handoff.read 回读；operation.read 的旧连接票据不能当作跨连接回执。先核对当前版本，不重放未知操作。'] : []),
@@ -429,7 +508,7 @@ export class ExternalMcpService implements ResidentMcpHandler {
     if (call.method === 'tools/list') {
       session.listChanged = false
       await session.authority
-      return { tools: (await this.catalog(this.scope(session, true), !!this.options.managedConversation)).map(tool => ({ name: tool.name, title: tool.label, description: tool.description,
+      return { tools: (await this.catalog(this.scope(session, true), !!this.options.managedConversation && !this.managedActive)).map(tool => ({ name: tool.name, title: tool.label, description: tool.description,
         inputSchema: mcpObjectInputSchema(tool.schema),
         ...(tool.read ? { annotations: { readOnlyHint: true } } : {}) })) }
     }
@@ -448,24 +527,41 @@ export class ExternalMcpService implements ResidentMcpHandler {
     return result
   }
 
-  /** Calls always use the current run's authority. ACP clients may freeze tools/list
-   * during initialization, before any task has a permission or document binding.
-   * For that discovery only, disclose connected capabilities without granting them;
-   * a later tools/call still resolves against its active run and the real owners. */
-  private async catalog(scope: CallScope, managedDiscovery = false): Promise<HostTool[]> {
-    const domain = managedDiscovery ? await this.options.gateway.describe() : await this.options.gateway.describeRun(scope.runId)
-    const families = managedDiscovery ? [] : await this.options.gateway.availableToolFamilies(scope.runId)
+  /** Disclosure follows the same run/profile as Engine. A fixed MCP map keeps the
+   * small discovery/call envelope, rather than every connected domain schema. */
+  private async catalog(scope: CallScope, managedIdle = false): Promise<HostTool[]> {
+    const services = serviceTools.filter(tool => tool.name !== 'handoff.read' || this.options.managedConversation?.readHandoff)
+    if (managedIdle) return [projectTaskToolDefinition(loadToolDefinition), toolCallDefinition, ...services]
+    const domain = await this.options.gateway.describeRun(scope.runId)
+    const selection = this.options.gateway.runCapabilitySelection(scope.runId)
+    const hostLoaded = (name: string) => scope.loadedHostNames.has(name)
+      || !!familyOfTool(name) && scope.loadedHostFamilies.has(familyOfTool(name)!)
+    const hostVisible = (name: string) => toolCapabilityProfile(name) === 'general'
+      || toolCapabilityProfile(name) === scope.toolProfile || hostLoaded(name)
     const tools: HostTool[] = domain.map(tool => ({ name: tool.name, description: tool.description, schema: tool.schema, read: tool.manual.group === 'read', label: tool.manual.label, kind: 'gateway' }))
     for (const tool of agentFileTools) {
       const mutation = (agentFileMutationNames as readonly string[]).includes(tool.name)
-      if (managedDiscovery || !mutation || scope.permission !== 'read-only') tools.push({ name: tool.name, description: tool.description, schema: tool.inputSchema, read: !mutation, label: fileLabels[tool.name], kind: 'file' })
+      if (hostVisible(tool.name) && (!mutation || scope.permission !== 'read-only')) tools.push(projectTaskToolDefinition({ name: tool.name,
+        description: tool.description, schema: tool.inputSchema, read: !mutation, label: fileLabels[tool.name], kind: 'file' as const }, selection.capabilityProfile, hostLoaded(tool.name)))
     }
-    if (managedDiscovery || scope.permission !== 'read-only') tools.push({ name: createCourseFromHtmlTool.name, description: createCourseFromHtmlTool.description,
+    if (scope.permission !== 'read-only' && hostVisible(createCourseFromHtmlTool.name)) tools.push({ name: createCourseFromHtmlTool.name, description: createCourseFromHtmlTool.description,
       schema: z.toJSONSchema(createCourseFromHtmlInputSchema) as Record<string, unknown>, read: false, label: createCourseFromHtmlTool.manual.label, kind: 'course' })
-    if (managedDiscovery || families.length) tools.push({ name: loadToolsDefinition.name, label: '展开工具', read: true, kind: 'load', schema: z.toJSONSchema(loadToolsSchema) as Record<string, unknown>,
-      description: managedDiscovery ? loadToolsDefinition.description
-        : `${loadToolsDefinition.description} 展开后请重新获取工具列表。当前可展开：${families.map(item => `${item.family} ${item.description}`).join('；')}。` })
-    return [...tools, ...serviceTools.filter(tool => tool.name !== 'handoff.read' || this.options.managedConversation?.readHandoff)]
+    return [...tools, projectTaskToolDefinition(loadToolDefinition, selection.capabilityProfile), toolCallDefinition, ...services]
+  }
+  /** A projected catalog is guidance, never a second parser or a load-before-use gate. */
+  private async resolveTool(scope: CallScope, name: string): Promise<HostTool | undefined> {
+    const service = serviceTools.find(tool => tool.name === name && (name !== 'handoff.read' || this.options.managedConversation?.readHandoff))
+    if (service) return service
+    if (name === loadToolsDefinition.name) return loadToolDefinition
+    const file = agentFileTools.find(tool => tool.name === name)
+    if (file && (scope.permission !== 'read-only' || !(agentFileMutationNames as readonly string[]).includes(name))) return { name, description: file.description, schema: file.inputSchema,
+      read: !(agentFileMutationNames as readonly string[]).includes(name), label: fileLabels[file.name], kind: 'file' }
+    if (file) return undefined
+    if (name === createCourseFromHtmlTool.name && scope.permission !== 'read-only') return { name, description: createCourseFromHtmlTool.description,
+      schema: z.toJSONSchema(createCourseFromHtmlInputSchema) as Record<string, unknown>, read: false, label: createCourseFromHtmlTool.manual.label, kind: 'course' }
+    const definition = await this.options.gateway.resolveRunTool(scope.runId, name)
+    return definition ? { name: definition.name, description: definition.description, schema: definition.schema,
+      read: definition.manual.group === 'read', label: definition.manual.label, kind: 'gateway' } : undefined
   }
 
   private async callTool(session: Session, call: ResidentMcpCall): Promise<unknown> {
@@ -474,9 +570,18 @@ export class ExternalMcpService implements ResidentMcpHandler {
     void call.delivery.catch(() => undefined)
     await session.authority
     const scope = this.scope(session)
-    const name = typeof call.params.name === 'string' ? call.params.name : ''
-    const input = call.params.arguments ?? {}
+    let name = typeof call.params.name === 'string' ? call.params.name : ''
+    let input = call.params.arguments ?? {}
     if (!record(input)) throw new McpProtocolError(-32602, '工具 arguments 必须是对象')
+    // Unwrap once, before identity, effects, confirmation and delivery tracking.
+    // Direct and bridged retries are consequently the same canonical operation.
+    if (name === toolCallDefinition.name) {
+      const envelope = toolCallSchema.safeParse(input)
+      if (!envelope.success) return this.reply(session, failure('invalid-tool-call', 'tools.call 需要 {name,input}，input 为规范工具参数对象；未执行。'))
+      if (envelope.data.name === toolCallDefinition.name) return this.reply(session, failure('invalid-tool-call', 'tools.call 不能调用自身；未执行。'))
+      name = envelope.data.name
+      input = envelope.data.input
+    }
     // Optional explicit replay identity is transport metadata, never part of a tool's input schema.
     const supplied = record(call.params._meta) ? call.params._meta['guoling/ticket'] : undefined
     // Client correlation text is not the host's operation identity. Non-string metadata carries no identity.
@@ -493,12 +598,7 @@ export class ExternalMcpService implements ResidentMcpHandler {
       await this.retryDelivery(prior, call.delivery)
       return this.reply(session, await prior.result!, prior.ticket, true, prior.tool, prior.runId, prior)
     }
-    let tool = (await this.catalog(scope)).find(item => item.name === name)
-    if (!tool) {
-      const definition = await this.options.gateway.resolveRunTool(scope.runId, name)
-      if (definition) tool = { name: definition.name, description: definition.description, schema: definition.schema,
-        read: definition.manual.group === 'read', label: definition.manual.label, kind: 'gateway' }
-    }
+    const tool = await this.resolveTool(scope, name)
     this.assertActive(session, scope.runId)
     if (!tool) {
       const tools = await this.catalog(scope)
@@ -644,7 +744,8 @@ export class ExternalMcpService implements ResidentMcpHandler {
     this.assertActive(session, session.runId, allowManagedIdle)
     const access = this.options.gateway.runFileAccess(session.runId)
     return { runId: session.runId, taskId: session.taskId, workspaceId: session.workspaceId, workspaceRoot: session.workspaceRoot,
-      permission: session.permission, boundPaths: Object.values(access?.boundPaths ?? {}), boundDocumentIds: [...session.boundDocumentIds], children: session.children }
+      permission: session.permission, boundPaths: Object.values(access?.boundPaths ?? {}), boundDocumentIds: [...session.boundDocumentIds], children: session.children,
+      toolProfile: session.toolProfile, loadedHostFamilies: session.loadedHostFamilies, loadedHostNames: session.loadedHostNames }
   }
   private assertActive(session: Session, runId: string, allowManagedIdle = false): void {
     if (!allowManagedIdle && this.options.managedConversation && !this.managedActive) throw new Error('ACP 任务已停止，领域操作未提交')
@@ -657,7 +758,11 @@ export class ExternalMcpService implements ResidentMcpHandler {
     const actions = new Set(names.map(name => name.split('.').at(-1)).filter(Boolean))
     return { catalog: { method: 'tools/list' }, tools: tools.filter(tool => tool.name === loadToolsDefinition.name
       || actions.has(tool.name) || actions.has(tool.name.split('.').at(-1)))
-      .map(tool => ({ name: tool.name, description: tool.description, inputSchema: tool.schema })) }
+      .map(tool => this.discoveredTool(tool)) }
+  }
+  private discoveredTool(tool: HostTool) {
+    return { name: tool.name, description: tool.description, inputSchema: mcpObjectInputSchema(tool.schema),
+      invocation: { name: toolCallDefinition.name, arguments: { name: tool.name, input: {} } } }
   }
   private async execute(session: Session, scope: CallScope, tool: HostTool, ticket: string, input: unknown): Promise<ToolResult> {
     const { runId } = scope
@@ -682,17 +787,32 @@ export class ExternalMcpService implements ResidentMcpHandler {
       if (tool.kind === 'service') return { kind: 'read', data: await this.service(session, scope, tool.name, input) }
       if (tool.kind === 'load') {
         const request = loadToolsSchema.parse(input), families = request.families ?? []
-        if (!families.length && !request.names?.length) throw new Error('请提供实际需要的names或families')
+        if (!families.length && !request.names?.length) {
+          const available = await this.options.gateway.availableToolFamilies(runId)
+          // Fixed clients may have initialized while idle, before even general
+          // file tools were disclosed. Discover actual ungrouped names here;
+          // their schemas remain an explicit names request, not another catalog.
+          const tools = (await this.catalog(scope)).filter(item => !familyOfTool(item.name)
+            && !['service', 'load', 'bridge'].includes(item.kind))
+            .map(item => ({ name: item.name, description: item.description.split('。', 1)[0]!.slice(0, 200) }))
+          this.assertActive(session, runId)
+          return { kind: 'read', data: { loaded: [], available, tools } }
+        }
         const available = await this.options.gateway.loadToolFamilies(runId, families, request.names)
+        this.assertActive(session, runId)
+        for (const family of families) session.loadedHostFamilies.add(family)
+        for (const name of request.names ?? []) session.loadedHostNames.add(name)
         const tools = await this.catalog(scope)
+        this.assertActive(session, runId)
         const unavailable = (request.names ?? []).filter(name => !tools.some(item => item.name === name))
           .map(name => ({ name, code: toolRegistration(name) ? 'service-unavailable' : 'unknown-tool',
             message: toolRegistration(name) ? '当前宿主服务未接通；有效工具已展开' : '未注册此工具名；有效工具已展开' }))
         session.listChanged = true
         return { kind: 'read', data: { loaded: families.filter(family => tools.some(item => familyOfTool(item.name) === family)),
-          ...(request.names ? { tools: tools.filter(item => request.names!.includes(item.name))
-            .map(item => ({ name: item.name, description: item.description, inputSchema: item.schema })), unavailable,
-          ...(unavailable.length ? { recovery: this.toolRecovery(unavailable.map(item => item.name), tools) } : {}) } : {}), available } }
+          tools: tools.filter(item => request.names?.includes(item.name) || !!familyOfTool(item.name) && families.includes(familyOfTool(item.name)!))
+            .map(item => this.discoveredTool(item)),
+          ...(request.names ? { unavailable } : {}),
+          ...(unavailable.length ? { recovery: this.toolRecovery(unavailable.map(item => item.name), tools) } : {}), available } }
       }
       const localIntent = tool.name === 'local.run' ? workbenchServiceSchemas['local.run'].parse(input) : undefined
       const local = localIntent ? await this.options.gateway.prepareLocalRun(runId, ticket, localIntent) : undefined
@@ -854,6 +974,7 @@ export class ExternalMcpService implements ResidentMcpHandler {
     this.assertActive(session, runId)
     if (!session.toolProfileFrozen && toolProfile && toolProfile !== 'general') {
       this.options.gateway.setInitialToolProfile(runId, toolProfile)
+      session.toolProfile = toolProfile
       session.toolProfileFrozen = true
     }
     return { workspace: { workspaceId: scope.workspaceId, name: session.workspaceName, rootPath: scope.workspaceRoot,

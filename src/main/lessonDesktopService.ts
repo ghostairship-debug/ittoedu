@@ -11,24 +11,40 @@ import { LessonWorkspaceService } from './lessonWorkspace'
 import { LessonProjectRegistry } from './lessonProjects'
 import { openSelectedProjectFile } from './fileDialogs'
 import { createBlankOfficeFile } from './workbench/office/createBlankOfficeFile'
+import { FileAccessQueue } from './workbench/FileAccessQueue'
 
 let workspaces: LessonWorkspaceService | undefined
 let projects: LessonProjectRegistry | undefined
 const workspacePicks = new WeakMap<BrowserWindow, Promise<LessonDesktopResult>>()
+const recentWorkspaceWrites = new FileAccessQueue()
 const recentSchema = z.object({ version: z.literal(1), directories: z.array(z.string().min(1)).max(20) }).strict()
+const recentWorkspacesPath = () => path.join(app.getPath('userData'), 'lesson-workspaces-v1.json')
+function workspacePathKey(directory: string): string {
+  const resolved = path.resolve(directory)
+  return process.platform === 'win32' ? resolved.toLowerCase() : resolved
+}
 async function recentWorkspaces(): Promise<string[]> {
-  try { return recentSchema.parse(JSON.parse(await fs.readFile(path.join(app.getPath('userData'), 'lesson-workspaces-v1.json'), 'utf8'))).directories }
+  try { return recentSchema.parse(JSON.parse(await fs.readFile(recentWorkspacesPath(), 'utf8'))).directories }
   catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []; throw new Error('最近工作空间记录不可用，请重新打开工作空间') }
 }
-async function openWorkspace(directory: string): Promise<string> {
-  const real = await fs.realpath(directory)
-  if (!(await fs.stat(real)).isDirectory()) throw new Error('请选择工作空间目录')
-  const directories = [real, ...(await recentWorkspaces()).filter(value => value !== real)].slice(0, 20)
-  const destination = path.join(app.getPath('userData'), 'lesson-workspaces-v1.json'), temporary = `${destination}.${randomUUID()}.tmp`
+async function writeRecentWorkspaces(directories: string[]): Promise<void> {
+  const destination = recentWorkspacesPath(), temporary = `${destination}.${randomUUID()}.tmp`
   try { await fs.writeFile(temporary, JSON.stringify({ version: 1, directories }), { flag: 'wx' }); await fs.rename(temporary, destination) }
   finally { await fs.rm(temporary, { force: true }) }
-  await authorizeWorkspaceFilesRoot(real)
-  return real
+}
+async function openWorkspace(directory: string, fromRecent: boolean): Promise<LessonDesktopResult> {
+  const real = await fs.realpath(directory)
+  if (!(await fs.stat(real)).isDirectory()) throw new Error('请选择工作空间目录')
+  return recentWorkspaceWrites.run(true, async () => {
+    const key = workspacePathKey(real)
+    const previous = await recentWorkspaces()
+    const remaining = previous.filter(value => workspacePathKey(value) !== key)
+    if (fromRecent && remaining.length === previous.length) throw new Error('请通过工作空间选择器授权新的目录')
+    const recent = [real, ...remaining].slice(0, 20)
+    await authorizeWorkspaceFilesRoot(real)
+    await writeRecentWorkspaces(recent)
+    return { directory: real, recent }
+  })
 }
 export async function operateLessonDesktop(window: BrowserWindow, request: unknown): Promise<LessonDesktopResult> {
   const input = lessonDesktopRequestSchema.parse(request)
@@ -67,13 +83,20 @@ export async function operateLessonDesktop(window: BrowserWindow, request: unkno
       return { projectFile: await openSelectedProjectFile(filename) }
     }
     case 'recent-workspaces': return { recent: await recentWorkspaces() }
+    case 'remove-workspace': return recentWorkspaceWrites.run(true, async () => {
+      const key = workspacePathKey(input.directory)
+      const previous = await recentWorkspaces()
+      const recent = previous.filter(value => workspacePathKey(value) !== key)
+      if (recent.length !== previous.length) await writeRecentWorkspaces(recent)
+      return { recent }
+    })
     case 'choose-workspace': {
       const existing = workspacePicks.get(window)
       if (existing) return existing
       const pick = Promise.resolve().then(async (): Promise<LessonDesktopResult> => {
         const result = await dialog.showOpenDialog(window, { title: input.create ? '新建工作空间：选择或创建目录' : '打开工作空间', properties: ['openDirectory', 'createDirectory'] })
         if (result.canceled || !result.filePaths[0]) return { cancelled: true }
-        return { directory: await openWorkspace(result.filePaths[0]) }
+        return openWorkspace(result.filePaths[0], false)
       }).finally(() => { if (workspacePicks.get(window) === pick) workspacePicks.delete(window) })
       workspacePicks.set(window, pick)
       return pick
@@ -84,12 +107,7 @@ export async function operateLessonDesktop(window: BrowserWindow, request: unkno
       if (result.canceled || !result.filePaths[0]) return { cancelled: true }
       return { directory: await fs.realpath(result.filePaths[0]) }
     }
-    case 'open-workspace': {
-      const real = await fs.realpath(input.directory)
-      const key = (value: string) => process.platform === 'win32' ? path.resolve(value).toLowerCase() : path.resolve(value)
-      if (!(await recentWorkspaces()).some(directory => key(directory) === key(real))) throw new Error('请通过工作空间选择器授权新的目录')
-      return { directory: await openWorkspace(real) }
-    }
+    case 'open-workspace': return openWorkspace(input.directory, true)
     case 'list-directory': {
       const directory = await fs.realpath(input.directory)
       const entries = await fs.readdir(directory, { withFileTypes: true })

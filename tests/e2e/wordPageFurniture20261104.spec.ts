@@ -48,7 +48,7 @@ test('native Word has direct paper header/footer, PAGE, format reuse and native 
     expect(stories).toContainEqual(expect.objectContaining({ kind: 'header', variant: 'default', text: '人工页眉 · 年度计划' }))
     expect(stories).toContainEqual(expect.objectContaining({ kind: 'footer', variant: 'default', text: '项目计划 · 第 ', pageNumber: true }))
     facts.phase = 'columns-and-history'
-    await editor.getByText('页眉页脚与分栏', { exact: true }).click()
+    await editor.getByRole('tab', { name: '页眉页脚与分栏', exact: true }).click()
     await editor.getByLabel('分栏数', { exact: true }).selectOption('2'); await editor.getByLabel('栏间距（毫米）', { exact: true }).fill('10')
     await editor.getByRole('button', { name: '应用分栏', exact: true }).click(); await idle()
     expect((await current()).inspection.sections![0].columns).toMatchObject({ count: 2 })

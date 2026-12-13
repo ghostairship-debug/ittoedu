@@ -49,15 +49,20 @@ function blockNode(block: DocumentBlock): PMNode {
   const attrs = { id, data }
   switch (block.type) {
     case 'table': {
-      const slots = documentVisibleTextSlots(block)
-      const firstCell = block.headerEnabled === false ? schema.nodes.table_cell : schema.nodes.table_header
-      const header = schema.nodes.table_row.create(null, slots.filter(slot => slot.tableCell?.rowId === null).map(slot => firstCell.create(null,
-        schema.nodes.slot.create({ key: slot.key }, inlineNodes(slot.content)))))
-      const rows = block.rows.map(row => schema.nodes.table_row.create(null, slots.filter(slot => slot.tableCell?.rowId === row.id).map(slot =>
-        schema.nodes.table_cell.create({ colspan: slot.tableCell!.columnSpan, rowspan: slot.tableCell!.rowSpan },
-          schema.nodes.slot.create({ key: slot.key }, inlineNodes(slot.content))))))
-      return schema.nodes.table_container.create(attrs, [...slots.filter(slot => !slot.tableCell).map(slot =>
-        schema.nodes.slot.create({ key: slot.key }, inlineNodes(slot.content))), schema.nodes.table.create(null, [...(block.headerEnabled === false ? [] : [header]), ...rows])])
+      const caption: PMNode[] = []
+      // Seed every declared row, including rows covered entirely by a merge.
+      const cells = new Map<string | null, PMNode[]>()
+      if (block.headerEnabled !== false) cells.set(null, [])
+      for (const row of block.rows) cells.set(row.id, [])
+      for (const { key, content, tableCell } of documentVisibleTextSlots(block)) {
+        const slot = schema.nodes.slot.create({ key }, inlineNodes(content))
+        if (!tableCell) { caption.push(slot); continue }
+        const { rowId, columnSpan, rowSpan } = tableCell
+        cells.get(rowId)!.push(rowId === null ? schema.nodes.table_header.create(null, slot)
+          : schema.nodes.table_cell.create({ colspan: columnSpan, rowspan: rowSpan }, slot))
+      }
+      const rows = Array.from(cells.values(), row => schema.nodes.table_row.create(null, row))
+      return schema.nodes.table_container.create(attrs, [...caption, schema.nodes.table.create(null, rows)])
     }
     case 'paragraph': case 'heading': return schema.nodes[block.type].create(attrs, inlineNodes(block.content))
     case 'formula': return schema.nodes.formula.create(attrs)
@@ -74,10 +79,6 @@ export const toEditorDocument = (content: DocumentContent): PMNode => schema.nod
 
 function setSlot(block: DocumentBlock, key: string, content: FlowTextContent): void {
   if (block.type === 'list' && key.startsWith('item:')) { block.items.find(i => i.id === key.slice(5))!.content = content; return }
-  if (block.type === 'table') {
-    if (key.startsWith('column:')) { block.columns.find(c => c.id === key.slice(7))!.header = content; return }
-    if (key.startsWith('cell:')) { const [r, c] = JSON.parse(key.slice(5)); block.rows.find(row => row.id === r)!.cells[c] = content; return }
-  }
   Object.assign(block, { [key]: content })
 }
 function readBlock(node: PMNode): DocumentBlock {
@@ -99,7 +100,18 @@ function readBlock(node: PMNode): DocumentBlock {
   if (block.type === 'callout') { block.body = { inlines: [] }; delete block.title }
   if (block.type === 'media') delete block.caption
   if (block.type === 'table') {
-    node.descendants(child => { if (child.type.name === 'slot') { setSlot(block, child.attrs.key, readInlines(child)); return false } })
+    const columns = new Map(block.columns.map(column => [column.id, column]))
+    const rows = new Map(block.rows.map(row => [row.id, row]))
+    node.descendants(child => {
+      if (child.type.name !== 'slot') return
+      const key: string = child.attrs.key, content = readInlines(child)
+      if (key.startsWith('column:')) columns.get(key.slice(7))!.header = content
+      else if (key.startsWith('cell:')) {
+        const [row, column] = JSON.parse(key.slice(5))
+        rows.get(row)!.cells[column] = content
+      } else setSlot(block, key, content)
+      return false
+    })
     return block
   }
   node.forEach(child => {
@@ -185,9 +197,19 @@ export function renewEditorIdentities(doc: PMNode, createId: () => string, copie
           const cells:PMNode[]=[]
           row.forEach((cell,cellOffset)=>{
             const rect=map.findCell(rowOffset+1+cellOffset),column=attrs.data.columns[rect.left]
-            if(!header && (cell.attrs.colspan>1 || cell.attrs.rowspan>1))merges.push({rowIds:attrs.data.rows.slice(rect.top-headerRows,rect.bottom-headerRows).map((row:{id:string})=>row.id),columnIds:attrs.data.columns.slice(rect.left,rect.right).map((column:{id:string})=>column.id)})
             const key=column && (header ? `column:${column.id}`:formalRow && `cell:${JSON.stringify([formalRow.id,column.id])}`)
             const slot=cell.firstChild
+            if (!header && (cell.attrs.colspan > 1 || cell.attrs.rowspan > 1)) {
+              const coveredRows = attrs.data.rows.slice(rect.top - headerRows, rect.bottom - headerRows)
+              const columnIds = attrs.data.columns.slice(rect.left, rect.right).map((column: { id: string }) => column.id)
+              merges.push({ rowIds: coveredRows.map((row: { id: string }) => row.id), columnIds })
+              // A covered cell has no PM slot to replace its old text, even
+              // when a pasted merge lands on the original anchor's slot key.
+              for (const target of coveredRows) for (const id of columnIds) {
+                if (target === formalRow && id === column.id) continue
+                if (target.cells[id].inlines.length) target.cells[id] = { inlines: [] }
+              }
+            }
             cells.push(key && slot ? cell.type.create(cell.attrs,schema.nodes.slot.create({key},slot.content),cell.marks):cell)
           })
           rows.push(row.type.create(row.attrs,cells,row.marks))

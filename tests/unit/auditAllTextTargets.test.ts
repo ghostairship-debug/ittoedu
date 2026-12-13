@@ -10,10 +10,14 @@ import { applyComponentOperation, captureComponentOperation } from '../../src/co
 import { containsTarget, flowTextSelectionTarget, formatCourseInstanceText, readEditableTargetContent } from '../../src/core/tools/ToolTargets'
 import { ElementChangeTracker } from '../../src/main/workbench/execution/ElementChangeTracker'
 import { createTextComponentData, textComponentDataSchema } from '../../src/components/text/data'
+import { DISCLOSURE_DEFINITION } from '../../src/components/disclosure'
+import { POPOVER_DEFINITION } from '../../src/components/popover'
+import { INPUT_DEFINITION } from '../../src/components/input/data'
+import { FEEDBACK_DEFINITION } from '../../src/components/input/behaviors'
 import { createTableData, parseTableData } from '../../src/components/table/data'
 import { plainDocumentText } from '../../src/shared/document/content'
 import { captureFlowSelection } from '../../src/renderer/workbench/SelectionContextController'
-import { createCourseProductivityPreview, planCourseProductivityEdits } from '../../src/core/course/courseProductivityEdits'
+import { createCourseProductivityPreview, inspectCourseTemplateFields, planCourseProductivityEdits, planCourseTemplateFieldEdits } from '../../src/core/course/courseProductivityEdits'
 import { courseObjectOrder, courseObjectOrderEdits } from '../../src/core/course/courseObjectEdits'
 import { prepareCourseObjectPaste } from '../../src/core/course/courseObjectEdits'
 import { createCourseDocumentClipboardContext,readCourseDocumentClipboardContext } from '../../src/renderer/document/documentClipboardContext'
@@ -36,6 +40,79 @@ function project(flow=false){const value=createBlankCourseProjectV10();if(flow){
   value.definitions.text={id:'text',role:'mixed',implementation:{kind:'builtin',key:'guoling.text'}}
   for(const [id,content] of [['a','TARGET tail'],['b','SUMMARY']])value.instances[id]={id,definitionId:'text',data:json(createTextComponentData(content))}
   testContainerInstance(value, 0).childIds=['a','b'];return value}
+
+it('fills separately formatted template text and keeps ordinary find/replace matching across those fields', () => {
+  const value = project()
+  const label = '展厅入口'
+  const firstLink = { style: { bold: true }, link: { href: '#east', title: '东侧' }, rangeIds: ['east-hotspot'] }
+  const otherLink = { style: { bold: true }, link: { href: '#west', title: '西侧' }, rangeIds: ['west-hotspot'] }
+  value.instances.a.name = label
+  value.instances.a.data = json({ ...createTextComponentData(''), content: { inlines: [
+    { type: 'text', text: '前往' },
+    { type: 'text', text: '东', ...firstLink },
+    { type: 'text', text: '展厅', ...firstLink },
+    { type: 'text', text: '西展厅', ...otherLink },
+  ] } })
+  const fields = inspectCourseTemplateFields(value).filter(field => field.label === label && field.property === '正文')
+  expect(fields.map(field => field.original)).toEqual(['前往', '东展厅', '西展厅'])
+  const observed = new Map(fields.map(field => [field.id, field]))
+  const edits = planCourseTemplateFieldEdits(value, observed, {
+    [fields[0]!.id]: '请看', [fields[1]!.id]: '陶器', [fields[2]!.id]: '青铜器',
+  })
+  expect(edits).toEqual([{ type: 'data.set', instanceId: 'a', path: ['content'], value: { inlines: [
+    { type: 'text', text: '请看' },
+    { type: 'text', text: '陶器', ...firstLink },
+    { type: 'text', text: '青铜器', ...otherLink },
+  ] } }])
+  const across = planCourseProductivityEdits(value, componentSurfaces(value)[0]!.id,
+    { kind: 'text', scope: 'page', find: '往东', replacement: '去北' })
+  expect(across.items.map(item => item.newValue)).toEqual(['前去北展厅西展厅'])
+  expect(across.edits).toEqual([{ type: 'data.set', instanceId: 'a', path: ['content'], value: { inlines: [
+    { type: 'text', text: '前去北' }, { type: 'text', text: '展厅', ...firstLink }, { type: 'text', text: '西展厅', ...otherLink },
+  ] } }])
+})
+
+it('fills visible interaction text including component defaults while preserving answers and feedback wiring', () => {
+  const value = project()
+  const controls = [
+    { id: 'disclosure', definition: DISCLOSURE_DEFINITION, data: { label: '展开', content: '原提示：查看观察记录', stateKey: 'notes-open' } },
+    { id: 'popover', definition: POPOVER_DEFINITION, data: { label: '线索', content: '原提示：比较滤片', stateKey: 'hint-open' } },
+    { id: 'input', definition: INPUT_DEFINITION, data: { label: '填写', placeholder: '回答', acceptedAnswers: ['琥珀'], stateKey: 'answer-result' } },
+    { id: 'feedback', definition: FEEDBACK_DEFINITION, data: { stateKey: 'answer-result', target: { kind: 'instance', instanceId: 'a' }, incorrect: '原提示：再想想' } },
+  ]
+  for (const { id, definition, data } of controls) {
+    value.definitions[definition.id] = definition
+    value.instances[id] = { id, name: id, definitionId: definition.id, data: json(data) }
+    testContainerInstance(value, 0).childIds.push(id)
+  }
+  const expected = [
+    ['disclosure', 'content', '原提示：查看观察记录', '检查两次测量。'],
+    ['popover', 'content', '原提示：比较滤片', '固定入射角。'],
+    ['popover', 'closeLabel', '关闭', '返回实验'],
+    ['input', 'submitLabel', '提交', '交卷'],
+    ['feedback', 'pending', '', '等待记录'],
+    ['feedback', 'correct', '回答正确', '观察一致'],
+    ['feedback', 'incorrect', '原提示：再想想', '再比较一遍'],
+    ['feedback', 'neutral', '已提交', '收到记录'],
+  ] as const
+  const fields = inspectCourseTemplateFields(value)
+  expect(fields.map(field => field.original)).not.toContain('琥珀')
+  expect(fields.map(field => field.property)).not.toContain('stateKey')
+  expect(fields.map(field => field.property)).not.toContain('instanceId')
+  const replacements = Object.fromEntries(expected.map(([id, property, original, replacement]) => {
+    const field = fields.find(item => item.label === id && item.property === property)
+    expect(field, id + '.' + property).toMatchObject({ original })
+    return [field!.id, replacement]
+  }))
+  const edits = planCourseTemplateFieldEdits(value, new Map(fields.map(field => [field.id, field])), replacements)
+  expect(edits).toHaveLength(expected.length)
+  for (const [instanceId, property, , replacement] of expected) {
+    expect(edits).toContainEqual({ type: 'data.set', instanceId, path: [property], value: replacement })
+  }
+  const ordinary = planCourseProductivityEdits(value, componentSurfaces(value)[0]!.id,
+    { kind: 'text', scope: 'page', find: '原提示', replacement: '新版标记' })
+  expect(ordinary.edits).toEqual([])
+})
 async function fixture(value=project(),writable?:ToolTarget[],options:DocumentToolGatewayOptions={}) {
   const driver=new CourseV10Driver(),registry=new DocumentRegistry({drivers:[driver],createId:()=>crypto.randomUUID(),bindingKey:binding=>binding.path,persistence:{async append(){},async save(){throw new Error('unused')}}})
   const session=await registry.create({kind:'course-v10',project:value,resources:{assets:{},components:{}}},'audit.h5lesson'),gateway=new DocumentToolGateway(registry,[driver],()=>crypto.randomUUID(),options),surfaceId=componentSurfaces(value)[0].id
@@ -48,6 +125,66 @@ async function fixture(value=project(),writable?:ToolTarget[],options:DocumentTo
   const target=(instanceId='a',extra:Record<string,unknown>={}):Extract<ToolTarget,{kind:'course-instance'}>=>({kind:'course-instance',surfaceId,instanceId,...extra})
   return {driver,session,gateway,surfaceId,issue,execute,read,human,model,target}
 }
+
+it('rejects an observed template field when an identically worded link replaces its position', () => {
+  const value = project()
+  const east = { type: 'text', text: '更多', link: { href: '#east' } }
+  const west = { type: 'text', text: '更多', link: { href: '#west' } }
+  const data = createTextComponentData('')
+  value.instances.a.data = json({ ...data, content: { inlines: [east, west] } })
+  const links = inspectCourseTemplateFields(value).filter(field => field.original === '更多')
+  expect(links).toHaveLength(2)
+  const observed = new Map([['f东', links[0]!], ['f西', links[1]!]])
+  value.instances.a.data = json({ ...data, content: { inlines: [west, east] } })
+  expect(() => planCourseTemplateFieldEdits(value, observed, { 'f东': '东厅展讯' })).toThrow('已改变')
+  expect(value.instances.a.data).toMatchObject({ content: { inlines: [west, east] } })
+})
+
+it('uses a document target for whole-course productivity and requires a page for page-scope requests', async () => {
+  const value = project()
+  value.designTokens = { fonts: [], colors: [{ id: 'ink', label: '深蓝', color: '#123456' }] }
+  const f = await fixture(value)
+  const target = await f.issue({ kind: 'document' })
+  const replaceText = { kind: 'text', find: 'TARGET', replacement: 'UPDATED' }
+  expect(await f.execute('course.productivity', { target, request: { ...replaceText, scope: 'page' } }))
+    .toMatchObject({ kind: 'error', code: 'invalid-target' })
+  expect(await f.execute('course.productivity', { target, request: { ...replaceText, scope: 'course' } }))
+    .toMatchObject({ kind: 'document-operation', result: { status: 'applied' } })
+  expect(plainDocumentText(textComponentDataSchema.parse(f.model().project.instances.a.data).content)).toBe('UPDATED tail')
+  expect(await f.execute('course.productivity', { target, request: { kind: 'color', scope: 'course', tokenId: 'ink', property: 'background' } }))
+    .toMatchObject({ kind: 'document-operation', result: { status: 'applied' } })
+  expect(f.model().project.background?.color).toBe('#123456')
+})
+
+it('applies the template table and the explicit project title in one public batch and undoes both edits together', async () => {
+  const value = project()
+  value.title = '深蓝之下'
+  const readRunTextFile = vi.fn(async () => [
+    '| 页 | 原文 | 导览文案 |', '|---|---|---|', '| 01 | TARGET tail | 谁给深海送食物？ |',
+  ].join('\n'))
+  const f = await fixture(value, undefined, { readRunTextFile })
+  const target = await f.issue({ kind: 'document' })
+  const result = await f.execute('batch', { target, operations: [
+    { name: 'course.productivity', input: { request: { kind: 'fields', scope: 'course', table: {
+      from: '编辑稿.md', columns: { page: '页', original: '原文', replacement: '导览文案' },
+    } } } },
+    { name: 'course.configure', input: { settings: { title: '海底寻食' } } },
+  ] })
+  expect(result, JSON.stringify(result)).toMatchObject({ kind: 'document-operation', result: { status: 'applied' },
+    templateRows: { matched: 1, total: 1, issues: [] } })
+  expect(readRunTextFile).toHaveBeenCalledOnce()
+  const titleAndText = () => {
+    const current = f.model().project
+    return [current.title, plainDocumentText(textComponentDataSchema.parse(current.instances.a.data).content)]
+  }
+  expect(titleAndText()).toEqual(['海底寻食', '谁给深海送食物？'])
+  const snapshot = f.session.read()
+  expect(snapshot.undoDepth).toBe(1)
+  expect(await f.session.execute({ documentId: snapshot.documentId, epoch: snapshot.epoch, baseRevision: snapshot.revision,
+    actor: 'human', operationId: crypto.randomUUID(), mutation: { type: 'undo' } })).toMatchObject({ status: 'applied' })
+  expect(titleAndText()).toEqual(['深蓝之下', 'TARGET tail'])
+})
+
 it('CA011 an exact range read survives human text appended outside it while an overlapping read blocks another write',async()=>{
   const value=project(),surfaceId=componentSurfaces(value)[0].id,range:ToolTarget={kind:'course-instance',surfaceId,instanceId:'a',dataPath:['content'],from:0,to:6},f=await fixture(value,[range,{kind:'course-instance',surfaceId,instanceId:'b'}])
   const handle=await f.issue(range);expect(await f.read(handle)).toMatchObject({kind:'read'})

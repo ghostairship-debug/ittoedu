@@ -1,0 +1,78 @@
+.document-canvas {
+  position: relative;
+  isolation: isolate;
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  overflow: clip;
+  background: var(--canvas-workspace);
+  touch-action: none;
+  cursor: grab;
+}
+.document-canvas[data-dragging] { cursor: grabbing; }
+.document-canvas-zoom {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  margin-left: auto;
+  padding-left: 8px;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+.document-canvas-zoom > span { min-width: 46px; text-align: center; }
+
+.document-toolbar-shell {
+  flex: none;
+  display: grid;
+  align-items: center;
+  grid-template-columns: minmax(0, 1fr);
+  min-height: 39px;
+  background: var(--panel-bg);
+  border-bottom: 1px solid var(--border);
+}
+.fit-row > .document-toolbar {
+  align-items: center;
+  padding: 5px 10px;
+  min-height: 40px;
+  gap: 4px;
+  color: var(--text-secondary);
+  font-size: 13px;
+  line-height: 1.4;
+}
+.document-toolbar > * { flex: none; }
+.document-toolbar :is(button, summary),
+.document-toolbar .file-save-pair > button:not(.primary-button) {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  gap: 4px;
+  min-width: 28px;
+  min-height: 29px;
+  padding: 4px 7px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  cursor: pointer;
+}
+.document-toolbar :is(button, summary):hover:not(:disabled) { background: var(--panel-bg-hover); color: var(--text-primary); }
+.document-toolbar button:disabled { cursor: default; opacity: .45; }
+.document-toolbar button[aria-pressed=true],
+.document-toolbar .file-save-pair > button:first-child {
+  color: var(--green-deep);
+  background: var(--accent-soft);
+}
+.document-toolbar button:has(> svg:only-child) { padding-inline: 5px; }
+.document-toolbar :is(label, .file-save-pair) { display: inline-flex; align-items: center; gap: 4px; }
+.document-toolbar input { accent-color: var(--accent); }
+.document-toolbar label > input[type=checkbox] { margin: 0; }
+.document-toolbar select {
+  height: 28px;
+  padding: 0 5px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-muted);
+  border: 1px solid var(--border);
+  color: var(--text-primary);
+}
+.document-toolbar__divider { width: 1px; height: 17px; margin-inline: 5px; background: var(--border); }

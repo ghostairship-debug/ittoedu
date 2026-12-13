@@ -21,6 +21,8 @@ import { resolveFileDocumentImage } from '../../shared/document/fileImageReferen
 import { cancelEditPreview, useEditPreviews } from '../workbench/EditPreviewProjection'
 import { mapMarkdownRange } from '../../core/tools/ToolTargets'
 import { Redo2, Undo2 } from 'lucide-react'
+import { FitRow } from '../ui/FitRow'
+import './documentCanvas.css'
 import { documentResourceReferences } from '../../shared/document/resources'
 import { buildNativeChartSvg } from '../../shared/nativeChartSvg'
 
@@ -318,14 +320,19 @@ export const LessonDocumentEditor = forwardRef<LessonDocumentEditorHandle, Lesso
       </div>
     </details>}
   </>
-  return <section className={isHtml ? 'lesson-document-editor--html' : isMarkdown ? 'lesson-document-editor--markdown' : undefined} aria-label={`教学文档 ${documentRefLabel(currentRef)}`} inert={state.closeSuspended || undefined} onCompositionStartCapture={() => session.setComposing(true)} onCompositionEndCapture={() => { queueMicrotask(() => session.setComposing(false)) }} onKeyDownCapture={event => {
+  return <section className={isHtml ? 'lesson-document-editor--html' : isMarkdown ? 'lesson-document-editor--markdown' : 'lesson-document-editor--text'} aria-label={`教学文档 ${documentRefLabel(currentRef)}`} inert={state.closeSuspended || undefined} onCompositionStartCapture={() => session.setComposing(true)} onCompositionEndCapture={() => { queueMicrotask(() => session.setComposing(false)) }} onKeyDownCapture={event => {
     const shortcut = editorShortcut(event.nativeEvent)
     if (shortcut === 'save' || shortcut === 'save-as') { event.preventDefault(); event.stopPropagation(); void (shortcut === 'save-as' ? saveAs() : flush()) }
   }}>
-    {!isHtml && <header><strong>{documentRefLabel(currentRef)}</strong>{documentActions}
-      {isTxt && <button type="button" aria-pressed={lightFormat} disabled={switchingView || state.composing || state.saving || state.conflictHunks.length > 0} onClick={() => { void switchTextView() }}>{lightFormat ? '查看纯文本' : '启用轻量格式'}</button>}
-      {lightFormat && onOpenMarkdownCopy && <button type="button" disabled={copyingMarkdown || state.composing || state.saving || state.conflictHunks.length > 0} onClick={() => { void saveMarkdownCopy() }}>另存为 Markdown</button>}
-      {isMarkdown && <div ref={setMarkdownToolbar} className="lesson-document-editor__markdown-toolbar" inert={state.conflictHunks.length > 0} />}
+    {!isHtml && <header className="lesson-document-editor__header">
+      <FitRow className="document-toolbar lesson-document-editor__actions">
+        {documentActions}
+        {isTxt && <button type="button" aria-pressed={lightFormat} disabled={switchingView || state.composing || state.saving || state.conflictHunks.length > 0} onClick={() => { void switchTextView() }}>{lightFormat ? '查看纯文本' : '启用轻量格式'}</button>}
+        {lightFormat && onOpenMarkdownCopy && <button type="button" disabled={copyingMarkdown || state.composing || state.saving || state.conflictHunks.length > 0} onClick={() => { void saveMarkdownCopy() }}>另存为 Markdown</button>}
+      </FitRow>
+      {isMarkdown && <FitRow className="lesson-document-editor__format">
+        <div ref={setMarkdownToolbar} className="lesson-document-editor__markdown-toolbar" inert={state.conflictHunks.length > 0} />
+      </FitRow>}
     </header>}
     {(error || state.error) && <div role="alert">{error ?? state.error}<button type="button" onClick={() => { void flush() }}>重试保存</button>{onClosed && <><button type="button" onClick={() => { void preserveAndClose().then(closed => { if (closed) onClosed() }) }}>保留恢复稿后关闭</button><button type="button" onClick={() => { void session.discardAndClose().then(closed => { if (closed) onClosed() }) }}>放弃未保存更改并关闭</button></>}</div>}
     {state.recovery && <aside role="alert">已找到未保存恢复稿，请比较后继续。{state.conflictHunks.length ? <span>请逐处处理下方冲突。</span> : <button type="button" onClick={() => { void session.resolveConflict('recovery') }}>保留恢复稿并保存</button>}</aside>}
@@ -338,7 +345,7 @@ export const LessonDocumentEditor = forwardRef<LessonDocumentEditorHandle, Lesso
       <button type="button" disabled={state.saving || state.composing || state.conflictHunks.length > 0} onClick={() => { void (state.conflict === 'deleted' ? saveAs() : session.resolveConflict('local')) }}>{state.conflict === 'deleted' ? '另存当前稿' : '保留当前稿并保存'}</button></>}
     </aside>}
     {isHtml && committed && <div className="lesson-document-editor__html-body" inert={state.conflictHunks.length > 0}><HtmlDocumentEditor ref={htmlEditor} active={active} tabId={htmlTabId} committed={committed} source={state.source} documents={port.documents} documentActions={documentActions} onPendingDraftChange={setHtmlPendingDraft} onDraft={source => { const ticket = ++draftTicket.current; queueMicrotask(() => { if (ticket === draftTicket.current) session.edit(source, operationGroup.current) }) }} onUndo={() => session.undo()} onRedo={() => session.redo()} onSave={() => { void flush() }} /></div>}
-    {isText && !isHtml && !lightFormat && committed && <div inert={state.conflictHunks.length > 0}><PlainTextDocumentEditor snapshot={committed} documentEpoch={committed.epoch} documentId={session.documentId ?? undefined} active={active} ref={textEditor} source={state.source} revision={committed.revision} onDraft={source => { const ticket = ++draftTicket.current; queueMicrotask(() => { if (ticket === draftTicket.current) session.edit(source, operationGroup.current) }) }} onUndo={() => session.undo()} onRedo={() => session.redo()} /></div>}
+    {isText && !isHtml && !lightFormat && committed && <div className="lesson-document-editor__text-body" inert={state.conflictHunks.length > 0}><PlainTextDocumentEditor snapshot={committed} documentEpoch={committed.epoch} documentId={session.documentId ?? undefined} active={active} ref={textEditor} source={state.source} revision={committed.revision} onDraft={source => { const ticket = ++draftTicket.current; queueMicrotask(() => { if (ticket === draftTicket.current) session.edit(source, operationGroup.current) }) }} onUndo={() => session.undo()} onRedo={() => session.redo()} /></div>}
     {committed && isMarkdown && parsedSource && <div className="lesson-document-editor__markdown-body" inert={state.conflictHunks.length > 0}><SharedDocumentEditor ref={editor} toolbarHost={markdownToolbar} compactDocumentToolbar lightTextFormatting={lightFormat} cardDocumentId={session.documentId ?? undefined} active={active} document={document} revision={state.source} sourceDraft={state.source} target="file" initialMode={parsedSource.status === 'valid' ? 'layout' : 'source'} resolveImage={resolveImage}
       projectionDiagnostics={parsedSource.diagnostics}
       sourceMap={parsedSource.status === 'valid' ? parsedSource.sourceMap : undefined}

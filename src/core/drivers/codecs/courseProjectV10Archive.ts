@@ -1,12 +1,14 @@
-import { strFromU8, strToU8 } from 'fflate'
+import { shouldStoreMedia } from '../../../shared/zipMedia'
+import { strFromU8, strToU8, zipSync, type Zippable } from 'fflate'
 import { courseProjectV10Schema } from '../../../shared/contracts/component-platform/schema'
 import { createWorkProjectMigrationMap, normalizeWorkProject, type WorkProjectMigrationMap } from '../../../shared/contracts/component-platform/workProjectMigration'
 import type { CourseProjectV10 } from '../../../shared/contracts/component-platform/project'
 import type { DocumentResources } from '../../../shared/workbench/document'
+import { fileResourceMime } from '../../../shared/document/fileResourceMime'
 import { assertSafeArchivePath } from './archivePath'
 import { validateDocumentResources } from '../resources'
 import { unzipFlatArchive, zipFlatArchive } from './flatArchive'
-import { normalizeWebAuthoring } from '../../components/authoring/normalizeWebAuthoring'
+import { normalizeOwnedWebAuthoring } from '../../components/authoring/normalizeWebAuthoring'
 import { createResourceContentIndex, resourceContentSha256 } from '../../../shared/resourceContent'
 
 const RESOURCE_INDEX_PATH = 'resource-index.json'
@@ -54,14 +56,29 @@ export function createCourseProjectV10Archive(data: CourseProjectV10ArchiveData)
   files['project.json'] = strToU8(JSON.stringify(data.project))
   const contents = createResourceContentIndex()
   const index: ArchiveResourceIndex = { format: 'guoling-resource-index', version: 1, paths: Object.create(null) }
-  const add = (path: string, bytes: Uint8Array) => { index.paths[path] = contents.add(bytes).sha256 }
-  for (const [id, asset] of Object.entries(data.project.assets)) add(asset.path, data.resources.assets[id])
+  const media = new Set<string>()
+  const add = (path: string, bytes: Uint8Array, mimeType = fileResourceMime(path)) => {
+    const digest = contents.add(bytes).sha256
+    index.paths[path] = digest
+    if (/^(audio|video)\//i.test(mimeType)) media.add(digest)
+  }
+  for (const [id, asset] of Object.entries(data.project.assets)) add(asset.path, data.resources.assets[id], asset.mimeType)
   for (const [id, component] of Object.entries(data.resources.components)) for (const [path, bytes] of Object.entries(component)) add(`components/${encodeURIComponent(id)}/${path}`, bytes)
   if (Object.keys(index.paths).length) {
     files[RESOURCE_INDEX_PATH] = strToU8(JSON.stringify(index))
     for (const content of contents.values()) files[resourceContentPath(content.sha256)] = content.bytes
   }
-  return zipFlatArchive(files)
+  // Stored video may contain ZIP signatures. Write sizes in local headers
+  // so the streaming reader never has to scan that payload for a descriptor.
+  // Only fixed GLX names and digests enter zipSync, never logical filenames.
+  let entries: Zippable | undefined
+  for (const digest of media) {
+    const name = resourceContentPath(digest), bytes = files[name]
+    if (!shouldStoreMedia(bytes)) continue
+    entries ??= { ...files }
+    entries[name] = [bytes, { level: 0 }]
+  }
+  return entries ? zipSync(entries) : zipFlatArchive(files)
 }
 
 /** Existing path-based packages remain readable. New packages expand to the same
@@ -87,10 +104,12 @@ function logicalArchiveFiles(files: Record<string, Uint8Array>, project: CourseP
     if (path === 'project.json' || typeof digest !== 'string' || !/^[0-9a-f]{64}$/.test(digest)) throw new Error(`工程资源索引无效：${path}`)
     const physicalPath = resourceContentPath(digest), bytes = files[physicalPath]
     if (!bytes) throw new Error(`工程资源实体缺失：${path}`)
-    if (!consumed.has(physicalPath) && resourceContentSha256(bytes) !== digest) throw new Error(`工程资源内容与索引不符：${path}`)
+    const hasLogicalOwner = consumed.has(physicalPath)
+    if (!hasLogicalOwner && resourceContentSha256(bytes) !== digest) throw new Error(`工程资源内容与索引不符：${path}`)
     consumed.add(physicalPath)
-    // Public archive results have independent mutable logical entries, as before.
-    logical[path] = Uint8Array.from(bytes)
+    // The inflater already owns a buffer per physical file. Transfer it to the
+    // first logical path, with separately mutable bytes for further aliases.
+    logical[path] = hasLogicalOwner ? Uint8Array.from(bytes) : bytes
   }
   for (const path of Object.keys(files)) if (!consumed.has(path) && !path.endsWith('/')) throw new Error(`工程包中存在未归属文件：${path}`)
   return logical
@@ -103,7 +122,8 @@ export function openCourseProjectV10Archive(bytes: Uint8Array, options: { identi
   const raw: unknown = JSON.parse(strFromU8(files['project.json']))
   if (!raw || typeof raw !== 'object' || !('schemaVersion' in raw) || raw.schemaVersion !== 10 && raw.schemaVersion !== 11) throw new Error('此入口支持 Project 11 及现行 V10 的单次读入转换；原件未改变')
   const identities = raw.schemaVersion === 10 ? createWorkProjectMigrationMap([raw], options.identities) : undefined
-  const project = normalizeWebAuthoring(normalizeWorkProject(raw, identities))
+  const project = normalizeWorkProject(raw, identities)
+  normalizeOwnedWebAuthoring(project)
   files = logicalArchiveFiles(files, project)
   const resources: DocumentResources = { assets: Object.create(null), components: Object.create(null) }
   const consumed = new Set(['project.json'])

@@ -24,7 +24,8 @@ it.each(['root-ready', 'dom-root', 'capture'] as const)('bounds a stalled %s and
       return undefined
     } }
   const bitmap = { getSize: () => ({ width: 640, height: 480 }), isEmpty: () => false, toPNG: () => new Uint8Array([1]) }
-  current.contents = { mainFrame: frame, isDestroyed: () => false, capturePage: async () => {
+  const endFrameSubscription = vi.fn()
+  current.contents = { mainFrame: frame, isDestroyed: () => false, beginFrameSubscription: vi.fn(), endFrameSubscription, capturePage: async () => {
     captures++
     return blocked && stage === 'capture' ? pending : bitmap
   } }
@@ -33,8 +34,10 @@ it.each(['root-ready', 'dom-root', 'capture'] as const)('bounds a stalled %s and
     identity: { documentId: 'doc', epoch: 'epoch', revision: 1, projectId: 'project', locationId: 'page', stateId: null, viewGeneration: 'view' } }
   const port = new HtmlActionDesktopPort(40)
   await expect(port.observeAndCapture(context, 'root')).rejects.toMatchObject({ code: 'observation-timeout', observationStage: stage })
+  expect(endFrameSubscription).toHaveBeenCalledTimes(1)
   blocked = false
   expect((await port.observeAndCapture(context, 'root')).state.title).toBe('current')
+  expect(endFrameSubscription).toHaveBeenCalledTimes(2)
   const count = captures
   release(stage === 'capture' ? bitmap : stage === 'dom-root' ? structuredClone(state) : undefined)
   await Promise.resolve(); await Promise.resolve()
@@ -44,7 +47,8 @@ it.each(['root-ready', 'dom-root', 'capture'] as const)('bounds a stalled %s and
 it('aborts an in-flight root readiness wait without waiting for its browser acknowledgement', async () => {
   const frame = { processId: 1, frameToken: 'root', url: 'courseware-editor://app/observation.html', detached: false,
     isDestroyed: () => false, frames: [], framesInSubtree: [], executeJavaScript: () => new Promise(() => {}) }
-  current.contents = { mainFrame: frame, isDestroyed: () => false }
+  const endFrameSubscription = vi.fn()
+  current.contents = { mainFrame: frame, isDestroyed: () => false, beginFrameSubscription: vi.fn(), endFrameSubscription }
   const context: PublishedActionAutomationContext = { kind: 'published', runId: 'run', webContentsId: 1,
     frameProcessId: 1, frameToken: 'root', url: frame.url,
     identity: { documentId: 'doc', epoch: 'epoch', revision: 1, projectId: 'project', locationId: 'page', stateId: null, viewGeneration: 'view' } }
@@ -52,6 +56,7 @@ it('aborts an in-flight root readiness wait without waiting for its browser ackn
   const observed = new HtmlActionDesktopPort().observeAndCapture(context, 'root', controller.signal)
   controller.abort()
   await expect(observed).rejects.toThrow()
+  expect(endFrameSubscription).toHaveBeenCalledOnce()
   expect(current.order).toEqual([])
 })
 

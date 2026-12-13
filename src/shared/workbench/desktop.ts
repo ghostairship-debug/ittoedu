@@ -2,7 +2,7 @@ import { z } from 'zod'
 import { ownRecordSchema } from '../ownRecordSchema'
 import { flowDocumentRecoverySchema } from '../flowDocumentRecovery'
 import { componentOperationBatchSchema, courseProjectV10Schema, jsonValueSchema } from '../contracts/component-platform/schema'
-import type { DocumentBinding, DocumentDispatchOptions, DocumentHostEvent, DocumentKind, DocumentModel, DocumentOperation, DocumentOperationResult, DocumentSnapshot } from './document'
+import type { DocumentBinding, DocumentDispatchOptions, DocumentHostEvent, DocumentKind, DocumentModel, DocumentOperation, DocumentOperationResult, DocumentSnapshot, DocumentSnapshotHead } from './document'
 export type { DocumentDispatchOptions } from './document'
 
 /** Recovery discovery is metadata. The model and its History are read only by restore. */
@@ -93,6 +93,7 @@ export const documentHostRequestSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('create'), model, suggestedName: id }).strict(),
   z.object({ type: z.literal('open'), path: z.string().min(1).max(32767) }).strict(),
   z.object({ type: z.literal('read'), documentId: id }).strict(),
+  z.object({ type: z.literal('read-head'), documentId: id }).strict(),
   z.object({ type: z.literal('reveal'), documentId: id }).strict(),
   z.object({ type: z.literal('rename'), documentId: id, epoch: id, name: z.string().trim().min(1).max(200).refine(value => !/[\\/:*?"<>|]/.test(value) && value !== '.' && value !== '..') }).strict(),
   z.object({ type: z.literal('read-authoring-drafts'), documentId: id }).strict(),
@@ -121,6 +122,7 @@ export interface DocumentHostAPI {
   create(model: DocumentModel, suggestedName: string): Promise<DocumentSnapshot>
   open(path: string): Promise<DocumentSnapshot>
   read(documentId: string): Promise<DocumentSnapshot>
+  readHead?(documentId: string): Promise<DocumentSnapshotHead>
   rename?(documentId: string, epoch: string, name: string): Promise<DocumentSnapshot>
   reveal?(documentId: string): Promise<void>
   readAuthoringDrafts(documentId: string): Promise<AuthoringDraftRecovery | null>

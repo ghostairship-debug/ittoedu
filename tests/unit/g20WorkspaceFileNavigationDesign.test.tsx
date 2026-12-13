@@ -3,18 +3,17 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { WorkspaceResources } from '../../src/renderer/lessonWorkspace/view/WorkspaceResources'
 import type { LessonWorkspaceViewProps } from '../../src/renderer/lessonWorkspace/view/lessonWorkspaceViewTypes'
 import { useWorkbenchLayoutPrefs } from '../../src/renderer/lessonWorkspace/view/useWorkbenchLayoutPrefs'
-import { WorkbenchSessionPortalProvider, useWorkbenchSessionDock } from '../../src/renderer/workbench/WorkbenchSessionPortal'
+import { WorkbenchSessionPortalProvider } from '../../src/renderer/workbench/WorkbenchSessionPortal'
 import type { WorkspaceFilesAPI, WorkspaceFilesRequest, WorkspaceListItem } from '../../src/shared/workbench/workspaceFiles'
 
 afterEach(() => { cleanup(); localStorage.clear() })
 
 function Navigation({ props }: { props: LessonWorkspaceViewProps }) {
   const layout = useWorkbenchLayoutPrefs()
-  const { scope } = useWorkbenchSessionDock()
-  return <><WorkspaceResources props={props} layout={layout} /><output aria-label="当前会话范围">{scope?.path ?? '全部会话'}</output></>
+  return <WorkspaceResources props={props} layout={layout} />
 }
 
-it('uses one named root for file navigation and keeps scope reset available to the existing read-only consumer', async () => {
+it('uses one named root for file navigation and resets the selected directory without binding conversations', async () => {
   const directory = 'C:\\教材\\自然科学'
   const root = { workspaceId: 'workspace', rootEntryId: 'root', resolvedPath: directory }
   const longName = '第一课-串联与并联电路的完整互动演示.html'
@@ -47,10 +46,10 @@ it('uses one named root for file navigation and keeps scope reset available to t
   expect(rootButton).toHaveAttribute('title', directory)
   expect(rootButton.querySelector('.lucide-folder')).toBeInTheDocument()
   fireEvent.click(await screen.findByRole('button', { name: '电学单元' }))
-  await waitFor(() => expect(screen.getByLabelText('当前会话范围')).toHaveTextContent('电学单元'))
+  expect(requests.some(request => request.type === 'resolve')).toBe(false)
   expect(onSaveDirectoryChange).toHaveBeenLastCalledWith({ workspaceId: 'workspace', directoryEntryId: 'unit' })
   fireEvent.click(rootButton)
-  expect(screen.getByLabelText('当前会话范围')).toHaveTextContent('全部会话')
+  expect(rootButton).toHaveAttribute('aria-pressed', 'true')
   expect(onSaveDirectoryChange).toHaveBeenLastCalledWith({ workspaceId: 'workspace', directoryEntryId: 'root' })
 
   const fileButton = screen.getByRole('button', { name: longName })
@@ -66,9 +65,9 @@ it('uses one named root for file navigation and keeps scope reset available to t
 
   rerender(view({ ...props, workspaceFiles: undefined }))
   fireEvent.click(await screen.findByRole('button', { name: '只读说明.md' }))
-  await waitFor(() => expect(screen.getByLabelText('当前会话范围')).toHaveTextContent('只读说明.md'))
+  await waitFor(() => expect(openFile).toHaveBeenLastCalledWith(expect.objectContaining({ name: '只读说明.md' })))
   expect(screen.getAllByRole('button', { name: '工作空间根目录' })).toHaveLength(1)
   expect(screen.getAllByText('自然科学')).toHaveLength(1)
   fireEvent.click(screen.getByRole('button', { name: '工作空间根目录' }))
-  expect(screen.getByLabelText('当前会话范围')).toHaveTextContent('全部会话')
+  expect(props.actions.setSelectedDirectory).toHaveBeenLastCalledWith(directory)
 })

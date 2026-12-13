@@ -290,6 +290,67 @@ describe('G20 durable document journal', () => {
   })
 })
 
+it.each([
+  { phase: 'initial', attachment: 'old.png' },
+  { phase: 'initial', attachment: 'new.png' },
+  ...(process.platform === 'win32' ? [{ phase: 'retry', attachment: 'new.png' }] : []),
+])('preserves external body edits during $phase verification of $attachment', async ({ phase, attachment }) => {
+  const { root, journal } = await fixture(), filename = path.join(root, 'lesson.md')
+  await fs.writeFile(filename, '![old](old.png)')
+  await fs.writeFile(path.join(root, 'old.png'), 'old image')
+  const binding = { kind: 'file' as const, path: filename, version: await readDocumentFileVersion(filename, 'markdown'), bindingVersion: 1 }
+  const source = '![new](new.png)', draft = model(source)
+  draft.resources.assets['new.png'] = bytes('new image')
+  await remember(journal, 'doc', 1, source)
+  const rename = fs.rename.bind(fs), readFile = fs.readFile.bind(fs)
+  let verifying = false, edited = false, replacements = 0
+  vi.spyOn(fs, 'rename').mockImplementation(async (from, to) => {
+    if (String(to) === filename && ++replacements === 1 && phase === 'retry') {
+      verifying = true
+      throw Object.assign(new Error('file in use'), { code: 'EPERM', syscall: 'rename' })
+    }
+    await rename(from, to)
+    if (phase === 'initial' && String(to).endsWith('.save-intent.json')) verifying = true
+  })
+  vi.spyOn(fs, 'readFile').mockImplementation((async (input: Parameters<typeof fs.readFile>[0], ...rest: unknown[]) => {
+    if (verifying && !edited && String(input) === path.join(root, attachment)) {
+      await fs.writeFile(filename, 'another writer')
+      edited = true
+    }
+    return (readFile as (...args: unknown[]) => Promise<unknown>)(input, ...rest)
+  }) as typeof fs.readFile)
+  await expect(journal.save({ documentId: 'doc', revision: 1, binding, model: draft, bytes: bytes(source) }))
+    .rejects.toMatchObject({ publication: 'not-published', code: 'file-conflict' })
+  expect(edited).toBe(true)
+  expect(replacements).toBe(phase === 'retry' ? 1 : 0)
+  expect(await readFile(filename, 'utf8')).toBe('another writer')
+  expect(await readFile(path.join(root, 'old.png'), 'utf8')).toBe('old image')
+  expect(await readFile(path.join(root, 'new.png'), 'utf8')).toBe('new image')
+})
+
+it.runIf(process.platform === 'win32').each(['released', 'modified', 'busy'] as const)(
+  'handles a Windows reader blocking file replacement (%s) without replaying a document save', async outcome => {
+    const { root, journal } = await fixture(), filename = path.join(root, 'lesson.md')
+    await fs.writeFile(filename, 'original')
+    const binding = { kind: 'file' as const, path: filename, version: await readDocumentFileVersion(filename, 'markdown'), bindingVersion: 1 }
+    await remember(journal, 'doc', 1, 'edited')
+    const replace = fs.rename.bind(fs), candidates: string[] = []
+    vi.spyOn(fs, 'rename').mockImplementation(async (from, to) => {
+      if (String(to) !== filename) return replace(from, to)
+      candidates.push(String(from))
+      if (candidates.length > 1 && outcome !== 'busy') return replace(from, to)
+      if (outcome === 'modified') await fs.writeFile(filename, 'another writer')
+      throw Object.assign(new Error('file in use'), { code: 'EPERM', syscall: 'rename' })
+    })
+    const saving = journal.save({ documentId: 'doc', revision: 1, binding, model: model('edited'), bytes: bytes('edited') })
+    if (outcome === 'released') await expect(saving).resolves.toMatchObject({ path: filename })
+    else await expect(saving).rejects.toMatchObject({ publication: 'not-published', code: outcome === 'modified' ? 'file-conflict' : 'EPERM' })
+    expect(candidates.length).toBe(outcome === 'modified' ? 1 : 2)
+    expect(new Set(candidates).size).toBe(1)
+    expect(await fs.readFile(filename, 'utf8')).toBe(outcome === 'released' ? 'edited' : outcome === 'modified' ? 'another writer' : 'original')
+  },
+)
+
 it('CA-126 rejects externally replaced publication bytes without acknowledging or replaying the save', async () => {
   const { root, directory, journal } = await fixture(), filename = path.join(root, 'lesson.md')
   await fs.writeFile(filename, 'original')

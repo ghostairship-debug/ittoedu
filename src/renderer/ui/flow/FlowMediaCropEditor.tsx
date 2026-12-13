@@ -24,11 +24,12 @@ export function FlowMediaCropEditor({ instance, imageData, url, onConfirm, onCan
     [instance.id, imageData.assetId, imageData.crop, imageData.cropX, imageData.cropY])
   const width = instance.frame?.width ?? 480, height = instance.frame?.height ?? width * natural.height / natural.width
   const geometry = cropGeometry({ ...imageData, ...draft, frame: { width, height }, source: natural }).whole
+  const crop = clampCrop(draft.crop)
   const filters = imageData.filters
   const confirm = async () => {
     if (confirming) return
     setConfirming(true); setError(null)
-    try { await onConfirm({ ...draft, crop: clampCrop(draft.crop) }) }
+    try { await onConfirm({ ...draft, crop }) }
     catch (failure) { setError(failure instanceof Error ? failure.message : String(failure)) }
     finally { setConfirming(false) }
   }
@@ -37,6 +38,7 @@ export function FlowMediaCropEditor({ instance, imageData, url, onConfirm, onCan
       filter: `brightness(${filters.brightness}) contrast(${filters.contrast}) saturate(${filters.saturation}) grayscale(${filters.grayscale}) blur(${filters.blur}px)` }}>
       <img src={url} alt={imageData.alt} draggable={false} onLoad={event => setNatural({ width: event.currentTarget.naturalWidth, height: event.currentTarget.naturalHeight })}
         style={{ position: 'absolute', maxWidth: 'none', left: `${geometry.x / width * 100}%`, top: `${geometry.y / height * 100}%`, width: `${geometry.width / width * 100}%`, height: `${geometry.height / height * 100}%`,
+          clipPath: `inset(${crop.top * 100}% ${crop.right * 100}% ${crop.bottom * 100}% ${crop.left * 100}%)`,
           transformOrigin: '0 0', transform: `translate(${imageData.flipX ? '100%' : '0'}, ${imageData.flipY ? '100%' : '0'}) scale(${imageData.flipX ? -1 : 1}, ${imageData.flipY ? -1 : 1})` }} />
     </div>
     {EDGES.map(({ key, label }) => <label key={key}>{label}<input aria-label={label} type="range" min={0} disabled={confirming}

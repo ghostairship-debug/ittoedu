@@ -1,12 +1,26 @@
 import { describe, expect, it } from 'vitest'
 import { documentTextLength, plainDocumentText, normalizeDocumentText } from '../../src/shared/document/content'
-import { documentTextRanges, markDocumentRange, replaceDocumentText, remapDocumentRanges, projectDataTextRanges, remapDocumentData, documentReplacementEdits } from '../../src/shared/document/textInteraction'
+import { allDocumentTextSlots, documentTextRanges, markDocumentRange, replaceDocumentText, remapDocumentRanges, projectDataTextRanges, remapDocumentData, documentReplacementEdits } from '../../src/shared/document/textInteraction'
 import { serializeDocumentMarkdown, parseDocumentMarkdown } from '../../src/shared/document/markdown'
 import { emptyDocumentResources } from '../../src/shared/document/resources'
 import { inlineHtml, parseFlowHtml } from '../../src/shared/document/html'
 
 const text = (value: string) => ({ inlines: [{ type: 'text' as const, text: value }] })
 describe('formal body ranges and inline atoms', () => {
+  it('finds nested text slots while preserving full validation of candidates', () => {
+    const data = { html: '<p>Authored source</p>', values: [null, false, 42, 'plain text'], blocks: [
+      { content: text('正文') },
+      { caption: { inlines: [] } },
+      { content: { inlines: [{ type: 'text', text: 42 }], fallback: text('嵌套正文') } },
+      { content: { ...text('额外字段使此对象无效'), extra: true, nested: text('严格校验后的正文') } },
+    ] }
+    expect(allDocumentTextSlots(data, ['data'])).toEqual([
+      { path: ['data', 'blocks', '0', 'content'], content: text('正文') },
+      { path: ['data', 'blocks', '1', 'caption'], content: { inlines: [] } },
+      { path: ['data', 'blocks', '2', 'content', 'fallback'], content: text('嵌套正文') },
+      { path: ['data', 'blocks', '3', 'content', 'nested'], content: text('严格校验后的正文') },
+    ])
+  })
   it('maps before/inside edits, full replacement and deletion with Unicode positions', () => {
     const body = markDocumentRange({ inlines: [{ type: 'text', text: '😀甲' }, { type: 'text', text: '乙丙', style: { bold: true }, link: { href: 'https://example.com' } }, { type: 'math', formulaId: 'math', latex: 'x', accessibleText: 'x' }, { type: 'text', text: '丁' }] }, 2, 4, 'range')
     const before = replaceDocumentText(body, 0, 0, text('前'))

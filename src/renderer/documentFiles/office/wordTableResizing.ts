@@ -7,7 +7,7 @@ import type { DocxTableColumnSizing } from '../../../shared/workbench/docxAdvanc
 const pixelsPerMillimeter = 96 / 25.4
 type ResizeActions = { resize(table: number, widths: number[], version: string): Promise<boolean>; version(): string; error(message: string): void }
 type Drag = { view: EditorView; document: ProseMirrorNode; table: ProseMirrorNode; dom: HTMLTableElement; colgroup: HTMLTableColElement;
-  tableIndex: number; column: number; widths: number[]; next: number; version: string; startX: number; zoom: number; cleanup(): void }
+  tableIndex: number; version: string; cleanup(): void }
 
 class WordTableView extends TableView {
   constructor(node: ProseMirrorNode, minimum: number) { super(node, minimum); this.describe(node) }
@@ -60,21 +60,22 @@ export function wordTableResizing(actions: ResizeActions) {
           if (!win) return true
           const widths = [...sizing.widths], rectangle = dom.getBoundingClientRect(), zoom = rectangle.width / Math.max(1, dom.offsetWidth)
           if (!Number.isFinite(zoom) || zoom <= 0) return true
-          const drag: Drag = { view, document: view.state.doc, table, dom, colgroup, tableIndex: Number(table.attrs.tableIndex), column, widths,
-            next: widths[column], version: actions.version(), startX: event.clientX, zoom, cleanup: () => undefined }
+          const drag: Drag = { view, document: view.state.doc, table, dom, colgroup, tableIndex: Number(table.attrs.tableIndex),
+            version: actions.version(), cleanup: () => undefined }
+          const startX = event.clientX, maximum = 558.8 - widths.reduce((total, value, index) => total + (index === column ? 0 : value), 0)
+          const widthAt = (x: number) => x === startX ? widths[column]
+            : Math.round(Math.max(5, Math.min(maximum, widths[column] + (x - startX) / zoom / pixelsPerMillimeter)) * 100) / 100
           const move = (next: MouseEvent) => {
             if (active !== drag) return
-            if (!valid(drag)) { cancel(); return }
-            if (!next.buttons) { cancel(); return }
-            const maximum = 558.8 - widths.reduce((total, value, index) => total + (index === column ? 0 : value), 0)
-            drag.next = Math.round(Math.max(5, Math.min(maximum, widths[column] + (next.clientX - drag.startX) / zoom / pixelsPerMillimeter)) * 100) / 100
-            updateColumnsOnResize(table, colgroup, dom, 50, column, drag.next * pixelsPerMillimeter)
+            if (!valid(drag) || !(next.buttons & 1)) { cancel(); return }
+            updateColumnsOnResize(table, colgroup, dom, 50, column, widthAt(next.clientX) * pixelsPerMillimeter)
           }
-          const finish = () => {
-            if (active !== drag) return
+          const finish = (release: MouseEvent) => {
+            if (active !== drag || release.button !== 0) return
             const accepted = valid(drag); active = null; drag.cleanup(); restore(drag); clearHandle(view)
-            if (!accepted || drag.next === widths[column]) return
-            const next = [...widths]; next[column] = drag.next
+            const width = widthAt(release.clientX)
+            if (!accepted || width === widths[column]) return
+            const next = [...widths]; next[column] = width
             void actions.resize(drag.tableIndex, next, drag.version).catch(error => actions.error(error instanceof Error ? error.message : String(error)))
           }
           const escape = (key: KeyboardEvent) => { if (key.key === 'Escape') { key.preventDefault(); key.stopPropagation(); cancel() } }

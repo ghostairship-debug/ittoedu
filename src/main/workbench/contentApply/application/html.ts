@@ -115,9 +115,23 @@ export function assemblyContentDraft(assembly: HtmlAssembly, resourceBindings: R
     definitions.set(id, definition)
     return definition
   }
-  const draft = (object: HtmlAssemblyObject): ContentObjectDraft => {
+  const draft = (object: HtmlAssemblyObject): ContentObjectDraft => makeDraft(object)
+  const makeDraft = (object: HtmlAssemblyObject, prepared?: ReturnType<typeof professionalHtmlDraft>): ContentObjectDraft => {
+    const source = object.retainedSource, slot = source?.nativeSlot
+    if (source && slot) {
+      const native = professionalHtmlDraft(slot.object, options.admittedResourceBindings ?? resourceBindings, options.createFormulaId, assembly.supportCss)
+      if (native?.kind === 'native') {
+        const body = documentBodyFrom(parse(source.html, { sourceCodeLocationInfo: true }))
+        const location = allElements(body).find(node => node.tagName === 'guoling-native')?.sourceCodeLocation
+        if (location) {
+          const html = source.html.slice(0, location.startOffset) + slot.placeholder + source.html.slice(location.endOffset)
+          const card = draft({ ...object, retainedSource: { html, reason: source.reason } })
+          return { ...card, children: [makeDraft(slot.object, native)] }
+        }
+      }
+    }
     const professionalObject = object.kind === 'group' && !object.sourceRegions.length ? { ...object, decorations: [] } : object
-    const professional = object.retainedSource ? undefined : professionalHtmlDraft(professionalObject, options.admittedResourceBindings ?? resourceBindings, options.createFormulaId, assembly.supportCss)
+    const professional = prepared ?? (object.retainedSource ? undefined : professionalHtmlDraft(professionalObject, options.admittedResourceBindings ?? resourceBindings, options.createFormulaId, assembly.supportCss))
     if (professional?.kind === 'native') {
       const ownDefinitions = new Map([...(professional.definitions ?? []), professional.definition].map(value => [value.id, value]))
       const definitionIds = new Map<string, string>()
@@ -159,23 +173,33 @@ export function assemblyContentDraft(assembly: HtmlAssembly, resourceBindings: R
       ? { ...originalContent, attributes: { ...originalContent.attributes, ...(originalContent.sourceStyle !== undefined ? { 'data-guoling-measured-root': '', ...(object.kind === 'group' ? { 'data-guoling-measured-group': '' } : {}) } : {}) },
         ...(object.kind === 'group' && originalContent.sourceStyle !== undefined ? { sourceStyle: measuredStyle } : {}),
         style: measuredFragmentBoxStyle(originalContent.style) } : originalContent
-    // Atomic Web source keeps its real CSS ancestor context. Detached group children
-    // remain separately owned objects and cannot be copied back into this source.
+    // An unmeasured child still uses its ancestor selectors (e.g. a zero-height
+    // image inside a padded frame). Keep that subtree only when it has one owner.
+    const ownsSubtree = !object.children.length && !object.decorations.some(decoration => decoration.interleaves)
+    const needsSourceScope = object.kind !== 'group' || object.sourceRegions.some(region => region.reason === 'not-laid-out')
     const localProgram = object === assembly.root && object.kind === 'program' && object.sourcePath.length > 0
+    const staticText = options.page && object.kind === 'text' && object.style['animation-name'] === 'none'
+    const singleLabel = staticText && originalContent?.kind === 'element'
+      && ['block', 'inline', 'inline-block'].includes(object.style.display ?? '')
+      && !['a', 'label', 'summary'].includes(originalContent.tagName)
+      && !['role', 'tabindex', 'contenteditable'].some(name => name in originalContent.attributes)
+      && originalContent.children.every(child => child.kind !== 'element')
     const sourceScope = localProgram
       ? retainedMeasurementScopeHtml(assembly.source, object.sourcePath, { programOrigin: { x: object.frame.transform[4], y: object.frame.transform[5], viewport: assembly.viewport } })
-      : !object.retainedSource && object.kind !== 'group'
-      && object.sourceStyle !== undefined && object.sourcePath.length && !object.children.length
-      ? retainedMeasurementScopeHtml(assembly.source, object.sourcePath) : undefined
+      : !object.retainedSource && ownsSubtree && needsSourceScope && object.sourceStyle !== undefined && object.sourcePath.length
+      ? retainedMeasurementScopeHtml(assembly.source, object.sourcePath,
+        staticText && (object.style.display === 'block' || singleLabel)
+          ? { measuredBlockFontSize: object.style['font-size'], singleLabel } : undefined) : undefined
     let html = object.retainedSource?.html ?? sourceScope ?? object.program?.html ?? (content ? contentHtml(content, serialization) : '')
-    const retained = backgroundDecorationHtml(object, serialization) + object.sourceRegions.map(region => region.html).join('')
+    const retained = sourceScope ? '' : backgroundDecorationHtml(object, serialization) + object.sourceRegions.map(region => region.html).join('')
     if (retained) {
       const closing = content?.kind === 'element' && !VOID.has(content.tagName) ? `</${content.tagName}>` : ''
       html = closing && html.endsWith(closing) ? html.slice(0, -closing.length) + retained + closing : html + retained
     }
     // Inspect the actual opaque output, including retained scopes and source
     // regions. A valid native request cannot become an empty custom element.
-    assertRetainedHtmlNativeDeclarations(html, object)
+    const alreadyDiagnosed = professional?.kind === 'web' && professional.diagnostic.code === 'html-professional-declaration-retained'
+    assertRetainedHtmlNativeDeclarations(html, object, alreadyDiagnosed ? undefined : issue => diagnostics.push(issue))
     const sourceCss = assembly.sourceCss
     const supportCss = object.sourcePath.length === 0 && object.kind === 'program'
       ? assembly.source.themeCss
@@ -200,7 +224,7 @@ export function assemblyContentDraft(assembly: HtmlAssembly, resourceBindings: R
     || ['top', 'right', 'bottom', 'left'].some(side => parseFloat(rootStyle[`border-${side}-width`] ?? '0') > 0 && rootStyle[`border-${side}-style`] !== 'none')
     || Number(rootStyle.opacity ?? '1') < 1 || Boolean(Object.keys(assembly.root.pseudoElements).length)
   if (options.flow && assembly.root.kind !== 'program' && (assembly.flowCoupled || complexRootPaint || !options.flowPage && hasColor)) {
-    assertRetainedHtmlNativeDeclarations(assembly.source.html, assembly.root)
+    assertRetainedHtmlNativeDeclarations(assembly.source.html, assembly.root, issue => diagnostics.push(issue))
     const definition = definitionFor(WEB_DEFINITIONS.find(value => value.id === 'guoling.web')!)
     // One responsive DOM owns the coupled CSS/disclosure layout. Do not turn its
     // descendants into a fixed free-frame stage or stamp used pixel heights into it.

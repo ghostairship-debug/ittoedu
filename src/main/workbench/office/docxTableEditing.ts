@@ -13,20 +13,60 @@ function ensure(parent: Element, name: string) {
   let element = child(parent, name)
   if (!element) {
     element = create(parent.ownerDocument, name)
-    const order = parent.localName === 'tcPr' ? 'cnfStyle tcW gridSpan hMerge vMerge tcBorders shd noWrap tcMar textDirection tcFitText vAlign hideMark headers cellIns cellDel cellMerge tcPrChange'.split(' ') : []
+    const order = parent.localName === 'tcPr' ? 'cnfStyle tcW gridSpan hMerge vMerge tcBorders shd noWrap tcMar textDirection tcFitText vAlign hideMark headers cellIns cellDel cellMerge tcPrChange'.split(' ')
+      : parent.localName === 'tcBorders' ? 'top start left bottom end right insideH insideV tl2br tr2bl'.split(' ')
+      : parent.localName === 'tr' ? ['tblPrEx', 'trPr', 'tc']
+      : parent.localName === 'trPr' ? 'cnfStyle divId gridBefore gridAfter wBefore wAfter cantSplit trHeight tblHeader tblCellSpacing jc hidden ins del trPrChange'.split(' ') : []
     const rank = order.indexOf(name), before = rank >= 0 ? children(parent, NS.word, '*').find(item => order.indexOf(item.localName) > rank) ?? null : name.endsWith('Pr') ? parent.firstChild : null
     parent.insertBefore(element, before)
   }
   return element
 }
+export function writeDocxTableCellWidth(cell: Element, twips: number) {
+  const width = ensure(ensure(cell, 'tcPr'), 'tcW')
+  width.setAttributeNS(NS.word, 'w:type', 'dxa')
+  width.setAttributeNS(NS.word, 'w:w', String(twips))
+}
+const sides = ['top', 'left', 'bottom', 'right'] as const
+type Side = typeof sides[number]
+type Border = NonNullable<DocxTableCellProperties['border']>
+// Keep existing logical and physical aliases in sync when a single side is edited.
+function cellBorderNames(borders: Element, side: Side, rtl: boolean) {
+  if (side === 'top' || side === 'bottom') return [side]
+  const logical = (side === 'left') !== rtl ? 'start' : 'end'
+  const names = [side, logical].filter(name => child(borders, name))
+  if (names.length) return names
+  return [child(borders, logical === 'start' ? 'end' : 'start') ? logical : side]
+}
+function readBorder(edge?: Element): Border | undefined {
+  const style = edge?.getAttributeNS(NS.word, 'val')
+  if (!edge || !(style === 'single' || style === 'dashed' || style === 'none' || style === 'nil')) return
+  return { style: style === 'nil' ? 'none' : style, color: edge.getAttributeNS(NS.word, 'color') || '000000', width: Number(edge.getAttributeNS(NS.word, 'sz') || 4) / 8 }
+}
+function sameBorder(a: Border | undefined, b: Border | undefined) {
+  return a && b && a.style === b.style && a.color === b.color && a.width === b.width
+}
+function readCellBorders(borders: Element, rtl: boolean, properties: DocxTableCellProperties) {
+  const values: Partial<Record<Side, Border>> = {}
+  for (const side of sides) {
+    const edges = cellBorderNames(borders, side, rtl).map(name => readBorder(child(borders, name)))
+    if (edges[0] && edges.every(edge => sameBorder(edge, edges[0]))) values[side] = edges[0]
+  }
+  if (sides.every(side => sameBorder(values[side], values.top))) properties.border = values.top
+  else if (Object.keys(values).length) properties.borders = values
+}
 type LayoutCell = { node: Element; row: number; column: number; properties: DocxTableCellProperties; owner?: LayoutCell }
 
 export function readDocxTableLayout(table: Element) {
   let simple = true, columns = -1
+  const tblPr = child(table, 'tblPr'), bidi = tblPr && child(tblPr, 'bidiVisual')
+  const rtl = !!bidi && !['0', 'off', 'false'].includes(bidi.getAttributeNS(NS.word, 'val') ?? '')
   const rows = children(table, NS.word, 'tr'), cells: LayoutCell[][] = [], properties: DocxTableCellProperties[][] = []
   let previousMerges = new Map<number, LayoutCell>()
   for (const [rowIndex, row] of rows.entries()) {
     let column = 0
+    const trPr = child(row, 'trPr'), height = trPr && child(trPr, 'trHeight')
+    const twips = Number(height?.getAttributeNS(NS.word, 'val')), rule = height?.getAttributeNS(NS.word, 'hRule') || 'atLeast'
     const rowCells: LayoutCell[] = [], nextMerges = new Map<number, LayoutCell>()
     for (const cell of children(row, NS.word, 'tc')) {
       const props = child(cell, 'tcPr'), spanNode = props && child(props, 'gridSpan'), colspan = Number(spanNode?.getAttributeNS(NS.word, 'val') ?? 1)
@@ -36,11 +76,14 @@ export function readDocxTableLayout(table: Element) {
       const entry: LayoutCell = { node: cell, row: rowIndex, column, properties: { colspan: Number.isInteger(colspan) && colspan > 0 ? colspan : 1, rowspan: 1 } }
       const fill = props && child(props, 'shd')?.getAttributeNS(NS.word, 'fill')
       if (fill && /^[0-9a-fA-F]{6}$/.test(fill)) entry.properties.fill = fill
-      const borders = props && child(props, 'tcBorders'), edges = borders ? ['top', 'left', 'bottom', 'right'].map(name => child(borders, name)) : []
-      if (edges.length && edges.every(edge => edge && ['single', 'none', 'nil'].includes(edge.getAttributeNS(NS.word, 'val') ?? ''))) {
-        const values = edges.map(edge => ({ style: ['none', 'nil'].includes(edge!.getAttributeNS(NS.word, 'val')!) ? 'none' as const : 'single' as const, color: edge!.getAttributeNS(NS.word, 'color') || '000000', width: Number(edge!.getAttributeNS(NS.word, 'sz') || 4) / 8 }))
-        if (values.every(value => JSON.stringify(value) === JSON.stringify(values[0]))) entry.properties.border = values[0]
+      if (Number.isInteger(twips) && twips > 0 && (rule === 'exact' || rule === 'atLeast')) {
+        entry.properties.height = Math.round(twips * 25.4 / 1440 * 100) / 100
+        entry.properties.heightRule = rule
       }
+      const align = props && child(props, 'vAlign')?.getAttributeNS(NS.word, 'val')
+      if (align === 'top' || align === 'center' || align === 'bottom') entry.properties.verticalAlign = align
+      const borders = props && child(props, 'tcBorders')
+      if (borders) readCellBorders(borders, rtl, entry.properties)
       const merge = props && child(props, 'vMerge')
       if (merge) {
         if (merge.getAttributeNS(NS.word, 'val') === 'restart') nextMerges.set(column, entry)
@@ -55,12 +98,11 @@ export function readDocxTableLayout(table: Element) {
     if (columns < 0) columns = column
     else if (columns !== column) simple = false
     if (hasOpaqueChildren(row, ['trPr', 'tblPrEx', 'tc'])) simple = false
-    const trPr = child(row, 'trPr')
     if (trPr && ['gridBefore', 'gridAfter', 'ins', 'del', 'trPrChange'].some(name => descendants(trPr, NS.word, name).length)) simple = false
     cells.push(rowCells); properties.push(rowCells.map(cell => cell.properties)); previousMerges = nextMerges
   }
   if (!rows.length || columns < 1 || hasOpaqueChildren(table, ['tblPr', 'tblGrid', 'tr'])) simple = false
-  return { simple, rows, cells, properties, columns }
+  return { simple, rows, cells, properties, columns, rtl }
 }
 
 function emptyCell(xml: Document, template?: Element) {
@@ -90,6 +132,22 @@ function protectRemoval(cells: Element[]) {
   const protectedNames = ['drawing', 'pict', 'object', 'sectPr', 'bookmarkStart', 'bookmarkEnd', 'commentRangeStart', 'commentRangeEnd', 'commentReference', 'footnoteReference', 'endnoteReference', 'fldChar', 'instrText', 'fldSimple', 'ins', 'del', 'moveFrom', 'moveTo', 'sdt']
   if (cells.some(cell => protectedNames.some(name => descendants(cell, NS.word, name).length))) throw docxEditError('所选单元格含图片、引用、域或修订；本次结构操作已停止，原件对象仍保留。')
 }
+/** A fixed table whose preferred width follows its grid can keep doing so after column edits. */
+export function readDocxTableGrid(table: Element, count: number) {
+  const grids = children(table, NS.word, 'tblGrid'), grid = grids[0]
+  const columns = grid ? children(grid, NS.word, 'gridCol') : []
+  const twips = columns.map(column => Number(column.getAttributeNS(NS.word, 'w')))
+  const complete = grids.length === 1 && columns.length === count && twips.every(width => Number.isInteger(width) && width > 0)
+  const total = twips.reduce((sum, width) => sum + width, 0)
+  const props = child(table, 'tblPr'), width = props && child(props, 'tblW')
+  const fixedWidth = complete && props && child(props, 'tblLayout')?.getAttributeNS(NS.word, 'type') === 'fixed' &&
+    width?.getAttributeNS(NS.word, 'type') === 'dxa' && Math.abs(Number(width.getAttributeNS(NS.word, 'w')) - total) <= 1 ? width : undefined
+  return { grid, columns, twips, complete, total, fixedWidth }
+}
+function cellWidthInTwips(cell: Element) {
+  const props = child(cell, 'tcPr'), width = props && child(props, 'tcW')
+  return width?.getAttributeNS(NS.word, 'type') === 'dxa' ? width : undefined
+}
 function gridColumns(table: Element, count: number) {
   let grid = child(table, 'tblGrid')
   if (!grid) { grid = create(table.ownerDocument, 'tblGrid'); table.insertBefore(grid, children(table, NS.word, 'tr')[0] ?? null) }
@@ -111,8 +169,8 @@ export function insertDocxTable(body: Element, edit: Extract<DocxAdvancedEdit, {
   properties.appendChild(borders); properties.appendChild(create(xml, 'tblLayout', { type: 'fixed' })); table.appendChild(properties)
   const grid = create(xml, 'tblGrid'); for (let column = 0; column < edit.columns; column++) grid.appendChild(create(xml, 'gridCol', { w: String(columnWidth) })); table.appendChild(grid)
   for (let row = 0; row < edit.rows; row++) { const element = create(xml, 'tr'); for (let column = 0; column < edit.columns; column++) {
-    const cell = emptyCell(xml), width = ensure(ensure(cell, 'tcPr'), 'tcW')
-    width.setAttributeNS(NS.word, 'w:type', 'dxa'); width.setAttributeNS(NS.word, 'w:w', String(columnWidth)); element.appendChild(cell)
+    const cell = emptyCell(xml)
+    writeDocxTableCellWidth(cell, columnWidth); element.appendChild(cell)
   } table.appendChild(element) }
   body.insertBefore(table, anchor ? anchor.nextSibling : body.firstChild)
 }
@@ -123,6 +181,7 @@ export function editDocxTableStructure(body: Element, edit: Extract<DocxAdvanced
   if (!target) throw docxEditError('目标单元格不存在或位于合并单元格内部。')
   const merged = cells.some(row => row.some(cell => cell.properties.colspan > 1 || cell.properties.rowspan > 1 || cell.properties.skip))
   if (edit.action !== 'splitCell' && merged) throw docxEditError('行列或合并操作需要规则单元格；请先拆分现有合并单元格。')
+  const { fixedWidth, total, twips, complete } = readDocxTableGrid(table, columns)
   if (edit.action === 'insertRow') {
     const row = create(xml, 'tr')
     for (const source of cells[edit.row]) row.appendChild(emptyCell(xml, source.node))
@@ -133,50 +192,75 @@ export function editDocxTableStructure(body: Element, edit: Extract<DocxAdvanced
     for (const row of cells) { const source = row[edit.column]; source.node.parentNode!.insertBefore(emptyCell(xml, source.node), source.node.nextSibling) }
     const grid = gridColumns(table, columns), source = children(grid, NS.word, 'gridCol')[edit.column]
     grid.insertBefore(source.cloneNode(true), source.nextSibling)
+    fixedWidth?.setAttributeNS(NS.word, 'w:w', String(total + twips[edit.column]))
   } else if (edit.action === 'deleteColumn') {
     protectRemoval(cells.map(row => row[edit.column].node))
     if (columns === 1) { removeTable(body, table); return }
     for (const row of cells) row[edit.column].node.parentNode!.removeChild(row[edit.column].node)
     const grid = gridColumns(table, columns), column = children(grid, NS.word, 'gridCol')[edit.column]; grid.removeChild(column)
+    fixedWidth?.setAttributeNS(NS.word, 'w:w', String(total - twips[edit.column]))
   } else if (edit.action === 'mergeCells') {
     const height = edit.rowCount ?? 1, width = edit.columnCount ?? 1
     if (height * width < 2 || edit.row + height > rows.length || edit.column + width > columns) throw docxEditError('请选择至少两个相邻的矩形单元格。')
     const selected = cells.slice(edit.row, edit.row + height).flatMap(row => row.slice(edit.column, edit.column + width)); protectRemoval(selected.map(cell => cell.node))
+    // Preferred widths can intentionally differ from the grid, especially in autofit tables.
+    const followsGrid = width > 1 && complete && selected.every(cell => Number(cellWidthInTwips(cell.node)?.getAttributeNS(NS.word, 'w')) === twips[cell.column])
+    const spanWidth = twips.slice(edit.column, edit.column + width).reduce((sum, value) => sum + value, 0)
     for (const cell of selected.slice(1)) for (const paragraph of children(cell.node, NS.word, 'p')) target.node.appendChild(paragraph)
     for (let row = edit.row; row < edit.row + height; row++) {
       const first = cells[row][edit.column].node, continuation = row === edit.row ? first : emptyCell(xml, first)
       if (continuation !== first) first.parentNode!.replaceChild(continuation, first)
       const properties = ensure(continuation, 'tcPr')
       if (width > 1) ensure(properties, 'gridSpan').setAttributeNS(NS.word, 'w:val', String(width))
+      if (followsGrid) cellWidthInTwips(continuation)?.setAttributeNS(NS.word, 'w:w', String(spanWidth))
       if (height > 1) ensure(properties, 'vMerge').setAttributeNS(NS.word, 'w:val', row === edit.row ? 'restart' : 'continue')
       for (const cell of cells[row].slice(edit.column + 1, edit.column + width)) cell.node.parentNode!.removeChild(cell.node)
     }
   } else {
     const { colspan: width, rowspan: height } = target.properties
     if (width * height === 1) throw docxEditError('此单元格未合并，无需拆分。')
+    const spanWidth = twips.slice(edit.column, edit.column + width).reduce((sum, value) => sum + value, 0)
     for (let row = edit.row; row < edit.row + height; row++) {
       const entry = cells[row].find(cell => cell.column === edit.column)
       if (!entry) throw docxEditError('合并单元格网格已变化，请刷新文档。')
       const properties = child(entry.node, 'tcPr')
       if (properties) for (const property of children(properties, NS.word, '*').filter(item => ['gridSpan', 'vMerge'].includes(item.localName))) properties.removeChild(property)
       let previous = entry.node
-      for (let column = 1; column < width; column++) { const inserted = emptyCell(xml, entry.node); previous.parentNode!.insertBefore(inserted, previous.nextSibling); previous = inserted }
+      const preferred = cellWidthInTwips(entry.node)
+      const followsGrid = width > 1 && complete && Number(preferred?.getAttributeNS(NS.word, 'w')) === spanWidth
+      if (followsGrid) preferred?.setAttributeNS(NS.word, 'w:w', String(twips[edit.column]))
+      for (let column = 1; column < width; column++) {
+        const inserted = emptyCell(xml, entry.node)
+        if (followsGrid) cellWidthInTwips(inserted)?.setAttributeNS(NS.word, 'w:w', String(twips[edit.column + column]))
+        previous.parentNode!.insertBefore(inserted, previous.nextSibling)
+        previous = inserted
+      }
     }
   }
 }
 
 export function styleDocxTableCells(body: Element, edit: Extract<DocxAdvancedEdit, { type: 'tableCellStyle' }>) {
-  const { cells, rows, columns } = tableAt(body, edit.table), height = edit.rowCount ?? 1, width = edit.columnCount ?? 1
+  const { cells, rows, columns, rtl } = tableAt(body, edit.table), height = edit.rowCount ?? 1, width = edit.columnCount ?? 1
   if (edit.row + height > rows.length || edit.column + width > columns) throw docxEditError('单元格样式范围不存在。')
+  if (edit.height !== undefined) for (const row of rows.slice(edit.row, edit.row + height)) {
+    const rowHeight = ensure(ensure(row, 'trPr'), 'trHeight')
+    rowHeight.setAttributeNS(NS.word, 'w:val', String(Math.round(edit.height * 1440 / 25.4)))
+    rowHeight.setAttributeNS(NS.word, 'w:hRule', edit.heightRule ?? 'atLeast')
+  }
+  if (edit.fill === undefined && !edit.verticalAlign && !edit.border) return
   for (const row of cells.slice(edit.row, edit.row + height)) for (const cell of row) {
     if (cell.column >= edit.column + width || cell.column + cell.properties.colspan <= edit.column) continue
     const owner = cell.owner ?? cell
     if (owner.column < edit.column || owner.column + owner.properties.colspan > edit.column + width || owner.row < edit.row || owner.row + owner.properties.rowspan > edit.row + height) throw docxEditError('请选择完整的合并单元格设置样式。')
     const properties = ensure(cell.node, 'tcPr')
+    if (edit.verticalAlign) ensure(properties, 'vAlign').setAttributeNS(NS.word, 'w:val', edit.verticalAlign)
     if (edit.fill !== undefined) { const shading = ensure(properties, 'shd'); shading.setAttributeNS(NS.word, 'w:val', 'clear'); shading.setAttributeNS(NS.word, 'w:fill', edit.fill ?? 'auto'); for (const key of ['themeFill', 'themeFillTint', 'themeFillShade']) shading.removeAttributeNS(NS.word, key) }
-    if (edit.border) for (const edge of ['top', 'left', 'bottom', 'right']) {
-      const border = ensure(ensure(properties, 'tcBorders'), edge); border.setAttributeNS(NS.word, 'w:val', edit.border.style); border.setAttributeNS(NS.word, 'w:sz', String(Math.round(edit.border.width * 8))); border.setAttributeNS(NS.word, 'w:color', edit.border.color)
-      for (const key of ['themeColor', 'themeTint', 'themeShade']) border.removeAttributeNS(NS.word, key)
+    if (edit.border) {
+      const borders = ensure(properties, 'tcBorders')
+      for (const side of edit.border.side ? [edit.border.side] : sides) for (const edge of cellBorderNames(borders, side, rtl)) {
+        const border = ensure(borders, edge); border.setAttributeNS(NS.word, 'w:val', edit.border.style); border.setAttributeNS(NS.word, 'w:sz', String(Math.round(edit.border.width * 8))); border.setAttributeNS(NS.word, 'w:color', edit.border.color)
+        for (const key of ['themeColor', 'themeTint', 'themeShade']) border.removeAttributeNS(NS.word, key)
+      }
     }
   }
 }

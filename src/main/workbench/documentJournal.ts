@@ -208,18 +208,36 @@ async function assertPublishedResources(root: string, publication?: DocumentSour
   }
 }
 
-/** Opening and saving use this same opaque version, including Markdown's local attachments. */
-export async function readDocumentFileVersion(filename: string, kind: DocumentKind, references?: readonly string[]): Promise<string | null> {
-  let bytes: Buffer
-  try { bytes = await fs.readFile(filename) } catch (error) { if (missing(error)) return null; throw error }
-  if (kind !== 'markdown') return digest(bytes)
-  const root = await fs.realpath(path.dirname(filename))
+async function readDocumentFileBytes(filename: string): Promise<Buffer | null> {
+  try { return await fs.readFile(filename) } catch (error) { if (missing(error)) return null; throw error }
+}
+
+/** Read the bytes used by the parser and the binding version from the same file observation. */
+export async function readVersionedBinaryDocument(filename: string): Promise<{ bytes: Buffer; version: string } | null> {
+  const bytes = await readDocumentFileBytes(filename)
+  return bytes ? { bytes, version: digest(bytes) } : null
+}
+
+async function markdownAttachmentVersions(root: string, references: readonly string[]): Promise<[string, string][]> {
   const attachments: [string, string][] = []
-  for (const relative of references ?? await markdownReferences(bytes.toString('utf8'))) {
+  for (const relative of references) {
     try { attachments.push([relative, await resourceVersion(root, relative)]) }
     catch (error) { if (!missing(error)) throw error; attachments.push([relative, 'missing']) }
   }
-  return digest(Buffer.from(JSON.stringify([digest(bytes), attachments])))
+  return attachments
+}
+
+function markdownVersion(bodyVersion: string, attachments: [string, string][]): string {
+  return digest(Buffer.from(JSON.stringify([bodyVersion, attachments])))
+}
+
+/** Opening and saving use this same opaque version, including Markdown's local attachments. */
+export async function readDocumentFileVersion(filename: string, kind: DocumentKind, references?: readonly string[]): Promise<string | null> {
+  const file = await readVersionedBinaryDocument(filename)
+  if (!file || kind !== 'markdown') return file?.version ?? null
+  const root = await fs.realpath(path.dirname(filename))
+  const attachments = await markdownAttachmentVersions(root, references ?? await markdownReferences(file.bytes.toString('utf8')))
+  return markdownVersion(file.version, attachments)
 }
 
 async function writeFlushed(filename: string, bytes: Uint8Array): Promise<void> {
@@ -234,7 +252,10 @@ async function saveFile(input: Parameters<DocumentPersistence['save']>[0],
   const root = await fs.realpath(path.dirname(path.resolve(binding.path)))
   const filename = path.join(root, path.basename(binding.path))
   // Reject symlinks: replacing a link must not silently change its meaning or writer identity.
-  try { if ((await fs.lstat(filename)).isSymbolicLink()) throw new Error('保存目标不能是符号链接') } catch (error) { if (!missing(error)) throw error }
+  const assertDirectTarget = async () => {
+    try { if ((await fs.lstat(filename)).isSymbolicLink()) throw new Error('保存目标不能是符号链接') } catch (error) { if (!missing(error)) throw error }
+  }
+  await assertDirectTarget()
   // The old target and the captured new source have different reference sets.
   // Parse the old target once; each check still rereads its bytes and versions.
   let targetReferences: readonly string[] | undefined
@@ -242,8 +263,14 @@ async function saveFile(input: Parameters<DocumentPersistence['save']>[0],
     try { targetReferences = await markdownReferences(await fs.readFile(filename, 'utf8')) }
     catch (error) { if (!missing(error)) throw error; targetReferences = [] }
   }
-  const assertCurrent = async () => {
-    if (await readDocumentFileVersion(filename, input.model.kind, targetReferences) !== binding.version) throw new DocumentJournalError('file-conflict', '磁盘文件或附件已改变，当前稿已保留')
+  const assertCurrent = async (publication?: DocumentSourcePublication) => {
+    // Sidecars are published without overwrite. Read the body we replace last,
+    // so an external save during either attachment scan is still observed.
+    const attachments = targetReferences && await markdownAttachmentVersions(root, targetReferences)
+    if (publication) await assertPublishedResources(root, publication)
+    const file = await readVersionedBinaryDocument(filename)
+    const version = file && attachments ? markdownVersion(file.version, attachments) : file?.version ?? null
+    if (version !== binding.version) throw new DocumentJournalError('file-conflict', '磁盘文件或附件已改变，当前稿已保留')
   }
   await assertCurrent()
   const staged: { temporary: string; target: string }[] = []
@@ -326,13 +353,26 @@ async function saveFile(input: Parameters<DocumentPersistence['save']>[0],
     const expectedVersion = await readDocumentFileVersion(temporary, input.model.kind, input.sourcePublication?.references)
     if (!expectedVersion) throw new Error('保存候选文件不可读取')
     await recordIntent({ kind: 'file', path: filename, version: binding.version, bindingVersion: binding.bindingVersion }, expectedVersion, await publicationIdentity(temporary))
-    await assertCurrent()
-    await assertPublishedResources(root, input.sourcePublication)
+    await assertCurrent(input.sourcePublication)
     publishing = true
     if (binding.version === null) {
       // New/Save As targets use exclusive creation, closing the check-then-create race.
       await publishNewFile(temporary, filename)
-    } else await fs.rename(temporary, filename)
+    } else {
+      try { await fs.rename(temporary, filename) }
+      catch (error) {
+        // On Windows even a short read can block replacement. Retry only the
+        // rejected rename of the same candidate, after checking for intervening edits.
+        const failure = error as NodeJS.ErrnoException
+        if (process.platform !== 'win32' || failure.code !== 'EPERM' || failure.syscall !== 'rename') throw error
+        publishing = false
+        await new Promise(resolve => setTimeout(resolve, 50))
+        await assertDirectTarget()
+        await assertCurrent(input.sourcePublication)
+        publishing = true
+        await fs.rename(temporary, filename)
+      }
+    }
     published = true
     await syncDirectory(root)
     const version = await readDocumentFileVersion(filename, input.model.kind, input.sourcePublication?.references)

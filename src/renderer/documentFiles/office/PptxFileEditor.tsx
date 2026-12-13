@@ -1,7 +1,13 @@
-import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react'
-import { CopyPlus, Trash2 } from 'lucide-react'
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState, type ReactNode } from 'react'
+import {
+  AlignCenter, AlignJustify, AlignLeft, AlignRight, ArrowBigRight, ArrowDown, ArrowUp, Bold, Circle,
+  ClipboardPaste, Copy, CopyPlus, Crop, Check, ImagePlus, PanelBottomClose, PanelRightClose, Eraser, ExternalLink, Group, Hand, Image, Italic, Layers, List, ListOrdered,
+  ListX, Minus, MousePointer2, Paintbrush, PanelsTopLeft, Play, Plus, Presentation, RectangleHorizontal,
+  Redo2, Save, SaveAll, Scan, Scissors, Search, SlidersHorizontal, Square, SquareDashedMousePointer,
+  SquareRoundCorner, Table2, TableCellsMerge, TableCellsSplit, TableColumnsSplit, TableRowsSplit, type LucideIcon, TextCursorInput, Trash2, Triangle, Underline, Undo2, Ungroup, X,
+} from 'lucide-react'
 import type { EditorSession, SelectionPane, SlideEditor } from '@web-ppt/editor'
-import type { Selection, SlideId, TextPosition } from '@web-ppt/edit-core'
+import { queryElementFill, type Selection, type SlideId, type TextPosition } from '@web-ppt/edit-core'
 import type { FileArtifactBinding } from '../../../shared/workbench/mediaFiles'
 import type { PptxPreviewSnapshot } from '../../../shared/workbench/officePreview'
 import type { OfficeEditorHandle } from './officeEditorHandle'
@@ -15,10 +21,15 @@ import type { PptxTableAction, PptxTextFormat } from './pptxCanvasCommands'
 import { QuickBarButton, QuickBarPopoverButton } from '../../editing/quickbar/SelectionQuickBar'
 import { unionBoxes } from '../../editing/quickbar/placeQuickBar'
 import { OfficeSelectionTools, type OfficeSelection } from './OfficeSelectionTools'
+import { pptxTableCellsLabel } from '../../workbench/officeFocus'
 import './pptxFileEditor.css'
 import { registerRegionShapes } from './pptxRegionShapes'
-import { PptxDesignTools } from './PptxDesignTools'
+import { colorHex, PptxDesignTools, PptxMotionTools } from './PptxDesignTools'
+import { OfficeRibbon, RibbonButton, RibbonGroup, RibbonRow } from './OfficeRibbon'
+import './pptxRibbon.css'
 import { PptxPageLabel } from './PptxPageLabel'
+import { FitRow } from '../../ui/FitRow'
+import { centerPptxViewport, fitPptxViewport, usePptxPan } from './pptxViewport'
 
 export interface PptxFileEditorProps {
   snapshot: PptxPreviewSnapshot
@@ -36,7 +47,7 @@ export interface PptxFileEditorProps {
   onDirtyChange(dirty: boolean): void
   onOpenExternal?(): Promise<void> | void
   onImportToCourse?(): Promise<void> | void
-  onFocusChange?(focus: { page: number; part?: string; shapeIds: string[] }): void
+  onFocusChange?(focus: ReturnType<typeof pptxFocus>): void
 }
 const sameBytes = (a: Uint8Array, b: Uint8Array) => a.length === b.length && a.every((v, i) => v === b[i])
 const sameBinding = (a: FileArtifactBinding, b: FileArtifactBinding) => a.path === b.path && a.bindingVersion === b.bindingVersion && a.fileVersion === b.fileVersion
@@ -86,19 +97,20 @@ export const PptxFileEditor = forwardRef<OfficeEditorHandle, PptxFileEditorProps
   const submitted = useRef<Uint8Array | null>(null), pending = useRef<Promise<boolean> | null>(null)
   const composing = useRef(false), pointerDown = useRef(false), sequence = useRef(0), alive = useRef(true)
   const rememberedPart = useRef<string | undefined>(undefined), rememberedIndex = useRef(0)
-  const rememberedShapes = useRef<string[]>([]), deferredSnapshot = useRef(false)
+  const rememberedSelection = useRef<ReturnType<typeof pptxFocus> | null>(null), deferredSnapshot = useRef(false)
   const unwatch = useRef<(() => void) | null>(null)
   const [ready, setReady] = useState(0), [slides, setSlides] = useState<SlideId[]>([])
   const [page, setPage] = useState<SlideId | null>(null), [selection, setSelection] = useState<Selection>({ kind: 'none' })
   const [dirty, setDirty] = useState(false), [saving, setSaving] = useState(false), [playing, setPlaying] = useState(false)
   const pageVersions = useRef(new Map<SlideId, number>())
   const [zoom, setZoom] = useState(0)
+  const pan = usePptxPan(viewport, ready > 0 && props.active !== false && !playing)
   const zoomRef = useRef(zoom); zoomRef.current = zoom
   const resizeCanvas = useRef<(() => void) | null>(null)
   const [converting, setConverting] = useState(false)
   useEffect(() => registerRegionShapes(surface.current, () => session.current?.editor, () => view.current?.slideId), [ready, playing])
   useEffect(() => { resizeCanvas.current?.() }, [zoom])
-  const [playbackStart, setPlaybackStart] = useState(0)
+  const [playbackIndex, setPlaybackIndex] = useState(0)
   const [error, setError] = useState<string | null>(null), [openError, setOpenError] = useState<string | null>(null)
   const [reload, setReload] = useState(0)
   const [propertyTarget, setPropertyTarget] = useState<{ part: string; shapeId: string } | null>(null)
@@ -121,7 +133,7 @@ export const PptxFileEditor = forwardRef<OfficeEditorHandle, PptxFileEditorProps
     const current = session.current?.editor, slide = view.current?.slideId
     if (!current || !slide) return
     const focus = pptxFocus(current, slide)
-    rememberedPart.current = focus.part; rememberedIndex.current = focus.page; rememberedShapes.current = focus.shapeIds
+    rememberedPart.current = focus.part; rememberedIndex.current = focus.page; rememberedSelection.current = focus
     latest.current.onFocusChange?.(focus)
   }
   const historyPending = useRef<Promise<boolean> | null>(null)
@@ -235,7 +247,9 @@ export const PptxFileEditor = forwardRef<OfficeEditorHandle, PptxFileEditorProps
         const doc = opened.editor.doc
         const chosen = doc.slideOrder.find(id => doc.slides[id]?.origin?.part === rememberedPart.current)
           ?? doc.slideOrder[Math.min(rememberedIndex.current, doc.slideOrder.length - 1)] ?? null
-        if (chosen) restorePptxSelection(opened.editor, chosen, rememberedShapes.current)
+        const previous = rememberedSelection.current
+        if (chosen && previous && previous.part === doc.slides[chosen]?.origin?.part)
+          restorePptxSelection(opened.editor, chosen, previous.shapeIds, previous.tableCells)
         setSlides([...doc.slideOrder]); setPage(chosen); setSelection(opened.editor.selection); reportDirty()
         unwatch.current = opened.editor.subscribe(change => {
           setSelection(change.selection)
@@ -262,10 +276,16 @@ export const PptxFileEditor = forwardRef<OfficeEditorHandle, PptxFileEditorProps
     if (!ready || !current || !container || !available || props.active === false || playing) return
     const initial = current.editor.doc.slideOrder.find(id => current.editor.doc.slides[id]?.origin?.part === rememberedPart.current)
       ?? current.editor.doc.slideOrder[Math.min(rememberedIndex.current, current.editor.doc.slideOrder.length - 1)]
+    // Canvas shortcuts and returning from playback can both bypass the page rail.
+    const showPage = (id: SlideId) => {
+      const part = current.editor.doc.slides[id]?.origin?.part
+      if (!propertyDraft.current) setPropertyTarget(target => target?.part === part ? target : null)
+      setPage(id)
+    }
     const mounted = current.mount(container, {
       mode: 'edit', slideId: initial, textMode: 'auto',
       onSlideChange: id => {
-        setPage(id); rememberedIndex.current = current.editor.doc.slideOrder.indexOf(id)
+        showPage(id); rememberedIndex.current = current.editor.doc.slideOrder.indexOf(id)
         rememberedPart.current = current.editor.doc.slides[id]?.origin?.part; publishFocus()
       },
       onLinkFollow: () => { setError('链接已保留。可在播放或外部应用中访问。'); return true },
@@ -273,13 +293,12 @@ export const PptxFileEditor = forwardRef<OfficeEditorHandle, PptxFileEditorProps
       onError: reason => setError(message(reason)),
     })
     view.current = mounted
-    setPage(mounted.slideId)
+    showPage(mounted.slideId)
     const unregister = toolbar.current ? mounted.registerTextUi(toolbar.current) : () => {}
     const fit = () => {
-      const { width, height } = current.editor.doc.meta
-      const scale = zoomRef.current || Math.min(Math.max(1, available.clientWidth - 48) / width, Math.max(1, available.clientHeight - 48) / height)
-      container.style.width = width * scale + 'px'; container.style.height = height * scale + 'px'
+      const scale = fitPptxViewport(available, container, current.editor.doc.meta, zoomRef.current)
       mounted.setZoom(scale)
+      centerPptxViewport(available)
     }
     resizeCanvas.current = fit
     const observer = new ResizeObserver(fit); observer.observe(available); fit(); publishFocus()
@@ -478,8 +497,14 @@ export const PptxFileEditor = forwardRef<OfficeEditorHandle, PptxFileEditorProps
   const tableHasCell = selection.kind === 'table' && selection.cells.length > 0 || selection.kind === 'text' && Boolean(selection.cell)
   const tableProperties = session.current && page ? queryPptxTableSelection(session.current.editor, page) : null
   const index = page ? slides.indexOf(page) : 0
-  const button = (label: string, title: string, action: () => void, disabled = false) =>
+  const button = (label: ReactNode, title: string, action: () => void, disabled = false) =>
     <button type="button" title={title} aria-label={title} disabled={!canEdit || disabled} onClick={action}>{label}</button>
+  const scales = [25, 50, 75, 100, 125, 150, 200, 300]
+  const changeZoom = (direction: 1 | -1) => {
+    const current = (view.current?.zoom ?? 1) * 100
+    const next = direction > 0 ? scales.find(value => value > current) : [...scales].reverse().find(value => value < current)
+    if (next) setZoom(next / 100)
+  }
   const arrangement = (value: string) => canvas((editor, slideId) => arrangePptxObjects(editor, slideId, value))
   const tableAction = (value: PptxTableAction) => canvas((editor, slideId) => editPptxTable(editor, slideId, value))
   function measureSelection() {
@@ -495,7 +520,7 @@ export const PptxFileEditor = forwardRef<OfficeEditorHandle, PptxFileEditorProps
       .map(node => node.getBoundingClientRect())) ?? root.getBoundingClientRect()
   }
   const editor = session.current?.editor
-  const focus = editor && page ? pptxFocus(editor, page) : null
+  const focus = editor && page ? pptxFocus(editor, page, tableProperties) : null
   const objectName = focus?.shapeIds.length === 1 ? props.snapshot.inspection?.slides.find(slide => slide.part === focus.part)
     ?.shapes.find(shape => shape.shapeId === focus.shapeIds[0])?.name : undefined
   const textSelection = selection.kind === 'text' && (selection.anchor.p !== selection.focus.p
@@ -504,17 +529,23 @@ export const PptxFileEditor = forwardRef<OfficeEditorHandle, PptxFileEditorProps
   const editableText = textSelection && !textSelection.cell && textObject?.kind === 'shape' && textObject.text
     ? capturePptxText(textSelection, textObject.text.paragraphs) : undefined
   const tableSelection = selection.kind === 'table' || selection.kind === 'text' && Boolean(selection.cell)
+  const tableCells = tableSelection ? focus?.tableCells : undefined
+  const selectionLabel = tableCells ? pptxTableCellsLabel(tableCells) + (textSelection ? ' · 所选文字' : '')
+    : textSelection ? '所选文字' : tableSelection ? '表格选区'
+    : selectedIds.length === 1 ? objectName || '所选对象' : `${selectedIds.length} 个对象`
   const hasObjectReference = Boolean(focus?.shapeIds.length && focus.shapeIds.length === selectedIds.length)
   const officeSelection: OfficeSelection | null = focus && focus.page >= 0 && selectedIds.length > 0 ? {
       scope: hasObjectReference ? 'object' : 'page', focus: hasObjectReference ? focus : { page: focus.page, part: focus.part },
-      label: `第 ${focus.page + 1} 页 · ${textSelection ? '所选文字' : tableSelection ? '表格选区' : selectedIds.length === 1 ? objectName || '所选对象' : `${selectedIds.length} 个对象`}`,
+      label: `第 ${focus.page + 1} 页 · ${selectionLabel}`,
       text: editableText?.selected,
       readText: textSelection ? () => {
         const native = window.getSelection()
         return native?.anchorNode && surface.current?.contains(native.anchorNode) ? native.toString() : undefined
       } : undefined,
-      editScope: focus.part && hasObjectReference && !tableSelection && (!textSelection || editableText)
-        ? { format: 'pptx', page: focus.page, part: focus.part, shapeIds: focus.shapeIds, ...(editableText ? { text: editableText.spans } : {}) }
+      // A substring inside a cell is narrower than a tableCell edit.
+      editScope: focus.part && hasObjectReference && (!tableSelection || tableCells) && (!textSelection || editableText)
+        ? { format: 'pptx', page: focus.page, part: focus.part, shapeIds: focus.shapeIds,
+          ...(tableCells ? { tableCells } : {}), ...(editableText ? { text: editableText.spans } : {}) }
         : undefined,
       readEditVersion: () => sequence.current,
       validatePrepared: binding => {
@@ -523,6 +554,11 @@ export const PptxFileEditor = forwardRef<OfficeEditorHandle, PptxFileEditorProps
         const slide = source.current.inspection?.slides.find(value => value.part === focus.part && value.index === focus.page)
         if (!slide || !focus.shapeIds.every(id => slide.shapes.some(shape => shape.shapeId === id))) {
           throw new Error('所选对象在草稿中找不到，请重新选择。')
+        }
+        if (tableCells) {
+          const table = slide.shapes.find(shape => shape.shapeId === focus.shapeIds[0])
+          if (!table?.editable.includes('tableCell') || !tableCells.every(({ row, column }) => table.cells?.[row]?.[column] !== undefined))
+            throw new Error('所选单元格在草稿中找不到，请重新选择。')
         }
         if (editableText) {
           const object = slide.shapes.find(shape => shape.shapeId === focus.shapeIds[0])
@@ -546,70 +582,212 @@ export const PptxFileEditor = forwardRef<OfficeEditorHandle, PptxFileEditorProps
     } catch (reason) { if (alive.current) setError(message(reason)) }
     finally { if (alive.current) setConverting(false) }
   }
-  return <div className="pptx-editor" ref={root} aria-label="PPT 原件编辑器"
-    onPointerDownCapture={event => { if (surface.current?.contains(event.target as Node)) pointerDown.current = true }}>
-    <div className="pptx-editor__toolbar" ref={toolbar} role="toolbar" aria-label="演示文稿编辑工具">
-      <strong title={props.name}>{props.name}</strong>
-      <span className="file-save-pair">
-        <button type="button" onClick={() => { void (props.onSave?.() ?? flushRef.current()) }} disabled={!ready || propertyDirty || saving}>保存</button>
-        {props.onSaveAs && <button type="button" disabled={!ready || propertyDirty || saving} onClick={() => void props.onSaveAs?.()}>另存为</button>}
-      </span>
-      {props.onAutoSaveChange && <label className="office-autosave-toggle"><input type="checkbox" role="switch" checked={props.autoSave ?? false}
-        onChange={event => props.onAutoSaveChange?.(event.target.checked)} />自动保存</label>}
-      <button type="button" title="撤销（Ctrl+Z）" disabled={!canEdit || saving || !dirty && !props.snapshot.history?.undoDepth}
-        onClick={() => { void history('undo') }}>撤销</button>
-      <button type="button" title="重做（Ctrl+Y）" disabled={!canEdit || saving || !props.snapshot.history?.redoDepth}
-        onClick={() => { void history('redo') }}>重做</button>
-      <span className="pptx-editor__divider" />
-      {button('文本框', '插入文本框', () => canvas((editor, slideId) => insertPptxShape(editor, slideId, 'rect', true)))}
-      <QuickBarPopoverButton label="插入对象" text="插入" disabled={!canEdit}>{close => <div className="office-selection-options" onClick={event => {
-        if ((event.target as HTMLElement).closest('button')) close()
-      }} onChange={() => close()}>
-      <select aria-label="插入形状" value="" disabled={!canEdit} onChange={event => {
-        const preset = event.target.value; if (preset) canvas((editor, slideId) => insertPptxShape(editor, slideId, preset))
-      }}><option value="">形状</option><option value="rect">矩形</option><option value="roundRect">圆角矩形</option>
-        <option value="ellipse">椭圆</option><option value="triangle">三角形</option><option value="rightArrow">箭头</option><option value="line">直线</option></select>
-      {button('图片', '插入图片', () => { void view.current?.chooseImage().catch(reason => setError(message(reason))) })}
-      {button('表格', '插入表格', () => { try { view.current?.insertTable(3,3) } catch (reason) { setError(message(reason)) } })}
-      </div>}</QuickBarPopoverButton>
-      <QuickBarPopoverButton label="页面操作" text="页面" disabled={!canEdit}>{close => <div className="office-selection-options" onClick={() => close()}>
-        {button('粘贴', '粘贴对象（Ctrl+V）', () => { void clipboard('paste') }, clipboardBusy)}
-        {button('全选', '全选本页对象（Ctrl+A）', () => canvas(selectAllPptxObjects))}
-      </div>}</QuickBarPopoverButton>
-      {ready > 0 && session.current && page && !playing && <PptxDesignTools key={page} editor={session.current.editor} page={page}
-        currentView={() => view.current} disabled={!canEdit} canvas={canvas} onError={reason => setError(message(reason))} />}
-      <button type="button" aria-label="对象选择窗格" aria-pressed={showObjects} disabled={!canEdit}
-        onClick={() => setShowObjects(value => !value)}>对象</button>
-      {button('查找', '查找或替换文字', () => view.current?.openTextSearch())}
-      {props.onEdit && <button type="button" disabled={!ready || playing || propertyDirty || !propertyTarget && selectedIds.length !== 1} onClick={() => { void (async () => {
-        if (propertyTarget) { setPropertyTarget(null); return }
-        const current = session.current, slideId = view.current?.slideId
-        if (!current || !slideId) return
-        const ids = pptxSelectionIds(current.editor, slideId)
-        if (!await flushRef.current()) return
-        if (session.current !== current || view.current?.slideId !== slideId || JSON.stringify(pptxSelectionIds(current.editor, slideId)) !== JSON.stringify(ids)) {
-          setError('保存期间选区已改变，请重新打开精细属性。'); return
-        }
-        const slide = current.editor.doc.slides[slideId]
-        const origin = ids.length === 1 ? current.editor.doc.elements[ids[0]]?.meta.origin : undefined
-        if (!slide?.origin?.part || !origin || origin.part !== slide.origin.part) { setError('请选择当前页中可编辑的对象。'); return }
-        setPropertyTarget({ part: slide.origin.part, shapeId: String(origin.spid) })
-      })() }}>{propertyTarget ? '收起属性' : '精细属性'}</button>}
-      {props.onImportToCourse && !playing && <button type="button" disabled={!canEdit || saving || converting}
-        title="用当前草稿新建可编辑的果铃演示工程，保留原件" onClick={() => void convertToSlides()}>{converting ? '正在转换…' : '转为 Slides'}</button>}
-      <span className="pptx-editor__status" role="status">{saving ? '正在处理…' : hasUnsavedChanges ? '未保存' : '已保存'}</span>
-      <button type="button" disabled={saving || !ready} onClick={() => { void (async () => {
-        if (playing) setPlaying(false)
-        else if (await flushRef.current()) { setPlaybackStart(rememberedIndex.current); setPlaying(true) }
-      })() }}>{playing ? '返回编辑' : '播放'}</button>
+  async function toggleProperties() {
+    if (propertyTarget) { setPropertyTarget(null); return }
+    const current = session.current, slideId = view.current?.slideId
+    if (!current || !slideId) return
+    const ids = pptxSelectionIds(current.editor, slideId)
+    if (!await flushRef.current()) return
+    if (session.current !== current || view.current?.slideId !== slideId || JSON.stringify(pptxSelectionIds(current.editor, slideId)) !== JSON.stringify(ids)) {
+      setError('保存期间选区已改变，请重新打开精细属性。'); return
+    }
+    const slide = current.editor.doc.slides[slideId]
+    const origin = ids.length === 1 ? current.editor.doc.elements[ids[0]]?.meta.origin : undefined
+    if (!slide?.origin?.part || !origin || origin.part !== slide.origin.part) { setError('请选择当前页中可编辑的对象。'); return }
+    setPropertyTarget({ part: slide.origin.part, shapeId: String(origin.spid) })
+  }
+  async function togglePlayback() {
+    if (playing) setPlaying(false)
+    else if (await flushRef.current()) { setPlaybackIndex(rememberedIndex.current); setPlaying(true) }
+  }
+  function groupObjects() {
+    canvas((editor, slideId) => editor.exec({ type: 'Group', ids: pptxObjectSelection(editor, slideId) }))
+  }
+  function ungroupObjects() {
+    canvas((editor, slideId) => {
+      const [id] = pptxObjectSelection(editor, slideId)
+      if (id) editor.exec({ type: 'Ungroup', id })
+    })
+  }
+  function formatParagraph(value: string) {
+    formatText(value === 'clear' ? { kind: 'clear' } : { kind: 'paragraph', props: value === 'bullet'
+      ? { bullet: { kind: 'char', char: '•' } } : value === 'number'
+        ? { bullet: { kind: 'autoNum', type: 'arabicPeriod' } } : value === 'noBullet'
+          ? { bullet: { kind: 'none' } } : { align: value as 'left' | 'center' | 'right' | 'justify' } })
+  }
+  const fontControls = <>
+    <select aria-label="字体" value={runProps?.font.value ?? ''} disabled={!canEdit || !runProps} onChange={event => formatText({ kind: 'run', props: { font: event.target.value } })}>
+      <option value="">{runProps?.font.mixed ? '混合字体' : '字体'}</option>
+      {[...new Set(['Microsoft YaHei','SimSun','Arial','Calibri','Times New Roman', ...(runProps?.font.value ? [runProps.font.value] : [])])].map(font => <option key={font} value={font}>{font === 'Microsoft YaHei' ? '微软雅黑' : font === 'SimSun' ? '宋体' : font}</option>)}
+    </select>
+    <select aria-label="字号" title="字号（磅）" value={fontSize} disabled={!canEdit || !runProps} onChange={event => {
+      const size = Number(event.target.value) / .75; if (size) formatText({ kind: 'run', props: { size } })
+    }}><option value="">{runProps?.size.mixed ? '混合字号' : '字号'}</option>{fontSizes.map(n => <option key={n} value={n}>{n}</option>)}</select>
+  </>
+  const fontColor = <label className="pptx-editor__color">字色<input type="color" aria-label="文字颜色" value={'#' + textColor} disabled={!canEdit || !runProps}
+    onChange={event => formatText({ kind: 'run', props: { color: event.target.value } })} /></label>
+  const objectArrangement = <select aria-label="排列对象" value="" disabled={!canEdit || !objectIds.length} onChange={event => arrangement(event.target.value)}>
+    <option value="">排列</option>
+    <optgroup label="层级"><option value="front">置于顶层</option><option value="forward">上移一层</option><option value="backward">下移一层</option><option value="back">置于底层</option></optgroup>
+    <optgroup label="对齐" disabled={objectIds.length < 2}><option value="left">左对齐</option><option value="center">水平居中</option><option value="right">右对齐</option><option value="top">顶部对齐</option><option value="middle">垂直居中</option><option value="bottom">底部对齐</option></optgroup>
+    <optgroup label="分布" disabled={objectIds.length < 3}><option value="horizontal">水平分布</option><option value="vertical">垂直分布</option></optgroup>
+    <optgroup label="旋转"><option value="rotate">旋转 15 度</option><option value="flipH">水平翻转</option><option value="flipV">垂直翻转</option></optgroup>
+  </select>
+  const shapeSelection = objectIds.length > 0 && objectIds.every(id => editor?.doc.elements[id]?.src.kind === 'shape')
+  const fill = editor && shapeSelection ? queryElementFill(editor.doc, objectIds) : null
+  const contextLabel = single?.src.kind === 'image' ? '图片' : single?.src.kind === 'table' ? '表格' : shapeSelection ? '形状' : null
+  function contextTools(ribbon: boolean) {
+    const command = (icon: LucideIcon, caption: string, label: string, action: () => void, disabled = false) =>
+      ribbon ? <RibbonButton icon={icon} label={label} caption={single?.src.kind === 'table' ? undefined : caption}
+        onClick={action} disabled={!canEdit || disabled} /> : button(caption, label, action, disabled)
+    return <>
+      {canEdit && single?.src.kind === 'image' && <div className="pptx-editor__tools" role="group" aria-label="图片工具">
+        <span>图片</span>{command(Crop, '裁剪', '裁剪选中图片', () => canvas(() => view.current?.startImageCrop()))}
+        {command(Check, '完成裁剪', '完成图片裁剪', () => view.current?.endImageCrop())}
+        {command(ImagePlus, '替换图片', '替换选中图片', () => { void view.current?.chooseReplacementImage().catch(reason => setError(message(reason))) })}
+      </div>}
+      {canEdit && shapeSelection && <div className="pptx-editor__tools" role="group" aria-label="形状工具">
+        <span>形状</span><label className="pptx-editor__color">{fill?.mixed ? '混合填充' : '填充'}<input type="color" aria-label="形状填充颜色"
+          value={colorHex(fill?.value?.type === 'solid' ? fill.value.color : undefined)}
+          onChange={event => { const color = event.target.value; canvas((editor, slideId) => editor.exec(...pptxObjectSelection(editor, slideId).map(id => ({ type: 'SetFill' as const, id, fill: { type: 'solid' as const, color } })))) }} /></label>
+        {command(Eraser, '无填充', '清除形状填充', () => canvas((editor, slideId) => editor.exec(...pptxObjectSelection(editor, slideId).map(id => ({ type: 'SetFill' as const, id, fill: { type: 'none' as const } })))))}
+      </div>}
+      {canEdit && single?.src.kind === 'table' && <div className="pptx-editor__tools" role="group" aria-label="表格工具">
+        <span>表格</span>{command(TableRowsSplit, '添加行', '表格添加行', () => tableAction('addRow'))}{command(TableColumnsSplit, '添加列', '表格添加列', () => tableAction('addColumn'))}
+        {command(PanelBottomClose, '删除行', '删除所选单元格所在行', () => tableAction('removeRow'), !tableHasCell)}
+        {command(PanelRightClose, '删除列', '删除所选单元格所在列', () => tableAction('removeColumn'), !tableHasCell)}
+        {command(TableCellsMerge, '合并', '合并所选单元格', () => tableAction('merge'), selection.kind !== 'table' || selection.cells.length < 2)}
+        {command(TableCellsSplit, '拆分', '拆分所选单元格', () => tableAction('split'), !tableHasCell)}
+      </div>}
+      {canEdit && tableProperties && <PptxTableTools key={tableProperties.id} selection={tableProperties}
+        onFormat={format => canvas((editor, slideId) => formatPptxTable(editor, slideId, format))} />}
+    </>
+  }
+  const design = ready && editor && page && !playing ? {
+    editor, page, disabled: !canEdit, currentView: () => view.current, canvas, onError: (reason: unknown) => setError(message(reason)),
+  } : null
+  const actions = <>
+    {props.onAutoSaveChange && <label className="office-autosave-toggle"><input type="checkbox" role="switch" checked={props.autoSave ?? false}
+      onChange={event => props.onAutoSaveChange?.(event.target.checked)} />自动保存</label>}
+    <span className="file-save-pair">
+      <RibbonButton icon={Save} label="保存" title="保存（Ctrl+S）" onClick={() => { void (props.onSave?.() ?? flushRef.current()) }}
+        disabled={!ready || propertyDirty || saving} />
+      {props.onSaveAs && <RibbonButton icon={SaveAll} label="另存为" disabled={!ready || propertyDirty || saving} onClick={() => void props.onSaveAs?.()} />}
+    </span>
+    <RibbonButton icon={Undo2} label="撤销" title="撤销（Ctrl+Z）" disabled={!canEdit || saving || !dirty && !props.snapshot.history?.undoDepth}
+      onClick={() => void history('undo')} />
+    <RibbonButton icon={Redo2} label="重做" title="重做（Ctrl+Y）" disabled={!canEdit || saving || !props.snapshot.history?.redoDepth}
+      onClick={() => void history('redo')} />
+    {playing ? <button type="button" className="pptx-editor__play" disabled={saving || !ready} onClick={() => void togglePlayback()}>
+      <Square size={14} />返回编辑
+    </button> : <RibbonButton icon={Play} label="播放" disabled={saving || !ready}
+      className="pptx-editor__play" onClick={() => void togglePlayback()} />}
+  </>
+  const objectTools = <>
+    <RibbonGroup label="排列">
+      <RibbonRow>{objectArrangement}</RibbonRow>
+      <RibbonRow>
+        <RibbonButton icon={Group} label="组合选中对象" disabled={!canEdit || objectIds.length < 2} onClick={groupObjects} />
+        <RibbonButton icon={Ungroup} label="解组" disabled={!canEdit || objectIds.length !== 1 || single?.src.kind !== 'group'} onClick={ungroupObjects} />
+        <RibbonButton icon={SquareDashedMousePointer} label="全选本页对象（Ctrl+A）" disabled={!canEdit} onClick={() => canvas(selectAllPptxObjects)} />
+      </RibbonRow>
+    </RibbonGroup>
+    <RibbonGroup label="编辑">
+      <RibbonButton icon={Search} label="查找或替换文字" caption="查找" disabled={!canEdit} onClick={() => view.current?.openTextSearch()} />
+      <RibbonButton icon={Layers} label="对象选择窗格" caption="对象" aria-pressed={showObjects} disabled={!canEdit} onClick={() => setShowObjects(value => !value)} />
+      {props.onEdit && <RibbonButton icon={SlidersHorizontal} label={propertyTarget ? '收起属性' : '精细属性'} caption="属性" aria-pressed={Boolean(propertyTarget)}
+        disabled={!canEdit || !propertyTarget && selectedIds.length !== 1} onClick={() => void toggleProperties()} />}
+    </RibbonGroup>
+  </>
+  const home = <>
+    <RibbonGroup label="画布">
+      <RibbonRow>
+        <RibbonButton icon={MousePointer2} label="选择对象" disabled={!ready || playing} aria-pressed={!pan.hand}
+          title="选择对象（Shift 多选，页内空白处框选）" onClick={() => pan.setHand(false)} />
+      </RibbonRow>
+      <RibbonRow>
+        <RibbonButton icon={Hand} label="平移画布" disabled={!ready || playing} aria-pressed={pan.hand}
+          title="平移画布（也可按住空格拖动）" onClick={() => pan.setHand(true)} />
+      </RibbonRow>
+    </RibbonGroup>
+    <RibbonGroup label="剪贴板">
+      <RibbonButton icon={ClipboardPaste} label="粘贴对象（Ctrl+V）" caption="粘贴" disabled={!canEdit || clipboardBusy} onClick={() => void clipboard('paste')} />
+      <div className="office-ribbon__stack">
+        <RibbonRow><RibbonButton icon={Scissors} label="剪切对象（Ctrl+X）" disabled={!canEdit || !objectIds.length || clipboardBusy} onClick={() => void clipboard('cut')} /></RibbonRow>
+        <RibbonRow><RibbonButton icon={Copy} label="复制对象（Ctrl+C）" disabled={!canEdit || !objectIds.length || clipboardBusy} onClick={() => void clipboard('copy')} /></RibbonRow>
+      </div>
+    </RibbonGroup>
+    <RibbonGroup label="字体">
+      <RibbonRow>{fontControls}</RibbonRow>
+      <RibbonRow>
+        {(['b','i','u'] as const).map((flag, at) => <RibbonButton key={flag} icon={[Bold, Italic, Underline][at]} label={['文字加粗','文字斜体','文字下划线'][at]}
+          disabled={!canEdit || !runProps} aria-pressed={runProps?.[flag].mixed ? 'mixed' : Boolean(runProps?.[flag].value)}
+          onClick={() => formatText({ kind: 'run', props: { [flag]: !runProps?.[flag].value } })} />)}
+        {fontColor}
+        <RibbonButton icon={Paintbrush} label="复制文字与对象格式" disabled={!canEdit || selectedIds.length !== 1}
+          onClick={() => canvas(() => view.current?.startFormatPainter())} />
+      </RibbonRow>
+    </RibbonGroup>
+    <RibbonGroup label="段落">
+      <RibbonRow>
+        {([['left', AlignLeft, '左对齐'], ['center', AlignCenter, '居中'], ['right', AlignRight, '右对齐'], ['justify', AlignJustify, '两端对齐']] as const)
+          .map(([value, icon, label]) => <RibbonButton key={value} icon={icon} label={label} disabled={!canEdit || !runProps} onClick={() => formatParagraph(value)} />)}
+      </RibbonRow>
+      <RibbonRow>
+        {([['bullet', List, '项目符号'], ['number', ListOrdered, '编号'], ['noBullet', ListX, '取消列表'], ['clear', Eraser, '清除字符格式']] as const)
+          .map(([value, icon, label]) => <RibbonButton key={value} icon={icon} label={label} disabled={!canEdit || !runProps} onClick={() => formatParagraph(value)} />)}
+      </RibbonRow>
+    </RibbonGroup>
+    {objectTools}
+  </>
+  const insert = <>
+    <RibbonGroup label="内容">
+      <RibbonButton icon={TextCursorInput} label="插入文本框" caption="文本框" disabled={!canEdit}
+        onClick={() => canvas((editor, slideId) => insertPptxShape(editor, slideId, 'rect', true))} />
+      <RibbonButton icon={Image} label="插入图片" caption="图片" disabled={!canEdit}
+        onClick={() => { void view.current?.chooseImage().catch(reason => setError(message(reason))) }} />
+      <RibbonButton icon={Table2} label="插入表格" caption="表格" disabled={!canEdit}
+        onClick={() => canvas(() => view.current?.insertTable(3, 3))} />
+    </RibbonGroup>
+    <RibbonGroup label="插入形状">
+      {([['rect', RectangleHorizontal, '矩形'], ['roundRect', SquareRoundCorner, '圆角矩形'], ['ellipse', Circle, '椭圆'],
+        ['triangle', Triangle, '三角形'], ['rightArrow', ArrowBigRight, '箭头'], ['line', Minus, '直线']] as const)
+        .map(([preset, icon, caption]) => <RibbonButton key={preset} icon={icon} label={'插入' + caption} caption={caption} disabled={!canEdit}
+          onClick={() => canvas((editor, slideId) => insertPptxShape(editor, slideId, preset))} />)}
+    </RibbonGroup>
+  </>
+  const show = <>
+    <RibbonGroup label="放映">
+      <RibbonButton icon={Presentation} label="从当前页播放" caption="从当前页" disabled={saving || !canEdit} onClick={() => void togglePlayback()} />
+    </RibbonGroup>
+    {design && <PptxMotionTools key={design.page} {...design} />}
+    {props.onImportToCourse && <RibbonGroup label="转换">
+      <RibbonButton icon={PanelsTopLeft} label={converting ? '正在转换…' : '转为 Slides'} caption={converting ? '正在转换…' : '转为 Slides'}
+        disabled={!canEdit || saving || converting} title="用当前草稿新建可编辑的果铃演示工程，保留原件" onClick={() => void convertToSlides()} />
+    </RibbonGroup>}
+  </>
+  return <div className="pptx-editor" ref={root} aria-label="PPT 原件编辑器">
+    <div className="pptx-editor__head" ref={toolbar} data-playing={playing || undefined}>
+      <OfficeRibbon label="演示文稿功能区" header={actions} tabs={[
+        { label: '开始', content: home, className: 'pptx-editor__toolbar', toolbarLabel: '演示文稿编辑工具' },
+        { label: '插入', content: insert, className: 'pptx-editor__toolbar' },
+        { label: '设计', content: design && <PptxDesignTools key={design.page} {...design} />, className: 'pptx-editor__toolbar' },
+        { label: '放映', content: show, className: 'pptx-editor__toolbar' },
+        ...(contextLabel && canEdit ? [{ label: contextLabel, className: 'pptx-editor__toolbar', content: <>
+          <RibbonGroup label={contextLabel + '格式'}>{contextTools(true)}</RibbonGroup>
+          {single?.src.kind !== 'table' && objectTools}
+        </> }] : []),
+      ]} />
     </div>
     {error && <div className="pptx-editor__notice" role="alert">{error}</div>}
+    {props.snapshot.history?.notice && <div className="pptx-editor__notice" role="status">{props.snapshot.history.notice}</div>}
     {openError ? <><div className="pptx-editor__notice" role="alert">{openError}</div>
       <PptxFilePreview bytes={props.snapshot.bytes} name={props.name} active={props.active}
         onOpenExternal={props.onOpenExternal} onImportToCourse={props.onImportToCourse}
         onReload={async () => { await props.onReload(); setReload(n => n + 1) }} /></>
-      : playing ? <PptxFilePreview bytes={source.current.bytes} name={props.name} active={props.active} initialSlide={playbackStart} startPlaying editorPlayback
+      : playing ? <PptxFilePreview bytes={source.current.bytes} name={props.name} active={props.active} initialSlide={playbackIndex} startPlaying editorPlayback
         onPageChange={at => {
+          setPlaybackIndex(at)
           rememberedIndex.current = at
           const editor = session.current?.editor, slideId = editor?.doc.slideOrder[at]
           rememberedPart.current = slideId ? editor?.doc.slides[slideId]?.origin?.part : undefined
@@ -618,9 +796,9 @@ export const PptxFileEditor = forwardRef<OfficeEditorHandle, PptxFileEditorProps
       : <div className="pptx-editor__body">
         <aside className="pptx-editor__pages" aria-label="幻灯片页面栏">
           <div className="pptx-editor__page-actions">
-            {button('+', '新增幻灯片', () => changeSlide('add'))}
-            {button('复制', '复制幻灯片', () => changeSlide('duplicate'))}
-            {button('删除', '删除幻灯片', () => changeSlide('delete'), slides.length < 2)}
+            {button(<Plus />, '新增幻灯片', () => changeSlide('add'))}
+            {button(<CopyPlus />, '复制幻灯片', () => changeSlide('duplicate'))}
+            {button(<Trash2 />, '删除幻灯片', () => changeSlide('delete'), slides.length < 2)}
           </div>
           <ol>{slides.map((id, at) => <li key={id}>
             <button type="button" className={page === id ? 'is-active' : ''} aria-current={page === id ? 'page' : undefined}
@@ -630,13 +808,14 @@ export const PptxFileEditor = forwardRef<OfficeEditorHandle, PptxFileEditorProps
             </button>
           </li>)}</ol>
           <div className="pptx-editor__page-actions">
-            {button('上移', '上移幻灯片', () => changeSlide('up'), index <= 0)}
-            {button('下移', '下移幻灯片', () => changeSlide('down'), index >= slides.length - 1)}
+            {button(<ArrowUp />, '上移幻灯片', () => changeSlide('up'), index <= 0)}
+            {button(<ArrowDown />, '下移幻灯片', () => changeSlide('down'), index >= slides.length - 1)}
           </div>
         </aside>
-        <div className="pptx-editor__viewport" ref={viewport} data-zoomed={zoom > 0}>
+        <div className="pptx-editor__viewport" ref={viewport} data-zoomed={zoom > 0} {...pan.events}>
           {!ready && <p role="status">正在打开可编辑文稿…</p>}
           <div ref={surface} className="pptx-editor__surface" data-testid="pptx-edit-surface" inert={propertyDirty || undefined}
+            onPointerDownCapture={() => { pointerDown.current = true }}
             onContextMenu={event => {
               const target = event.target as Element
               if (target.closest('[contenteditable="true"]')) return
@@ -644,8 +823,9 @@ export const PptxFileEditor = forwardRef<OfficeEditorHandle, PptxFileEditorProps
               showContextMenu(event.clientX, event.clientY, target.closest<HTMLElement>('[data-edit-id]')?.dataset.editId ?? null)
             }} />
         </div>
+        <div className="pptx-editor__inspector">
         {showObjects && <aside className="pptx-editor__objects" aria-label="对象选择窗格" inert={propertyDirty || undefined}>
-          <div className="pptx-editor__objects-heading"><strong>本页对象</strong><button type="button" aria-label="关闭对象选择窗格" onClick={() => setShowObjects(false)}>×</button></div>
+          <div className="pptx-editor__objects-heading"><strong>本页对象</strong><button type="button" aria-label="关闭对象选择窗格" onClick={() => setShowObjects(false)}><X /></button></div>
           <div ref={objectPane} className="pptx-editor__object-list" />
         </aside>}
         {propertyTarget && propertySlide && propertyObject && props.onEdit && <PptxObjectPanel
@@ -656,9 +836,10 @@ export const PptxFileEditor = forwardRef<OfficeEditorHandle, PptxFileEditorProps
             if (!sameBinding(source.current.binding, latest.current.snapshot.binding)) throw new Error('属性输入基于旧版本，未覆盖新内容。请取消输入并重新选择对象。')
             await latest.current.onEdit!(edits)
           }} />}
+        </div>
       </div>}
     <OfficeSelectionTools active={props.active !== false && !playing}
-      viewport={() => viewport.current} measure={measureSelection} aboveOffset={32} selectionKey={JSON.stringify([page, selection])} placementKey={sequence.current}
+      viewport={() => viewport.current} measure={measureSelection} aboveOffset={32} selectionKey={JSON.stringify([page, selection])} placementKey={sequence.current + '/' + zoom}
       suspended={!canEdit || Boolean(contextMenu) || composing.current}
       selection={officeSelection}>
       {runProps && (['b','i','u'] as const).map((flag, at) => <QuickBarButton key={flag} label={['加粗','斜体','下划线'][at]}
@@ -674,71 +855,42 @@ export const PptxFileEditor = forwardRef<OfficeEditorHandle, PptxFileEditorProps
         {button('复制', '复制对象（Ctrl+C）', () => { void clipboard('copy') }, !objectIds.length || clipboardBusy)}
         {button('剪切', '剪切对象（Ctrl+X）', () => { void clipboard('cut') }, !objectIds.length || clipboardBusy)}
         <span className="pptx-editor__divider" />
-        {button('组合', '组合选中对象', () => canvas((editor, slideId) => {
-          editor.exec({ type: 'Group', ids: pptxObjectSelection(editor, slideId) })
-        }), objectIds.length < 2)}
-        {button('解组', '解组', () => canvas((editor, slideId) => {
-          const [id] = pptxObjectSelection(editor, slideId); if (id) editor.exec({ type: 'Ungroup', id })
-        }), objectIds.length !== 1 || single?.src.kind !== 'group')}
-        <select aria-label="排列对象" value="" disabled={!canEdit || !objectIds.length} onChange={event => arrangement(event.target.value)}>
-          <option value="">排列</option>
-          <optgroup label="层级"><option value="front">置于顶层</option><option value="forward">上移一层</option><option value="backward">下移一层</option><option value="back">置于底层</option></optgroup>
-          <optgroup label="对齐" disabled={objectIds.length < 2}><option value="left">左对齐</option><option value="center">水平居中</option><option value="right">右对齐</option><option value="top">顶部对齐</option><option value="middle">垂直居中</option><option value="bottom">底部对齐</option></optgroup>
-          <optgroup label="分布" disabled={objectIds.length < 3}><option value="horizontal">水平分布</option><option value="vertical">垂直分布</option></optgroup>
-          <optgroup label="旋转"><option value="rotate">旋转 15 度</option><option value="flipH">水平翻转</option><option value="flipV">垂直翻转</option></optgroup>
-        </select>
+        {button('组合', '组合选中对象', groupObjects, objectIds.length < 2)}
+        {button('解组', '解组', ungroupObjects, objectIds.length !== 1 || single?.src.kind !== 'group')}
+        {objectArrangement}
         <span className="pptx-editor__divider" />
-        <select aria-label="字体" value={runProps?.font.value ?? ''} disabled={!canEdit || !runProps} onChange={event => formatText({ kind: 'run', props: { font: event.target.value } })}>
-          <option value="">{runProps?.font.mixed ? '混合字体' : '字体'}</option>
-          {[...new Set(['Microsoft YaHei','SimSun','Arial','Calibri','Times New Roman', ...(runProps?.font.value ? [runProps.font.value] : [])])].map(font => <option key={font} value={font}>{font === 'Microsoft YaHei' ? '微软雅黑' : font === 'SimSun' ? '宋体' : font}</option>)}
-        </select>
-        <select aria-label="字号" title="字号（磅）" value={fontSize} disabled={!canEdit || !runProps} onChange={event => {
-          const size = Number(event.target.value) / .75; if (size) formatText({ kind: 'run', props: { size } })
-        }}><option value="">{runProps?.size.mixed ? '混合字号' : '字号'}</option>{fontSizes.map(n => <option key={n} value={n}>{n}</option>)}</select>
-        <label className="pptx-editor__color">字色<input type="color" aria-label="文字颜色" value={'#' + textColor} disabled={!canEdit || !runProps}
-          onChange={event => formatText({ kind: 'run', props: { color: event.target.value } })} /></label>
-        <select aria-label="段落格式" value="" disabled={!canEdit || !runProps} onChange={event => {
-          const value = event.target.value
-          formatText(value === 'clear' ? { kind: 'clear' } : { kind: 'paragraph', props: value === 'bullet'
-            ? { bullet: { kind: 'char', char: '•' } } : value === 'number'
-              ? { bullet: { kind: 'autoNum', type: 'arabicPeriod' } } : value === 'noBullet'
-                ? { bullet: { kind: 'none' } } : { align: value as 'left' | 'center' | 'right' | 'justify' } })
-        }}><option value="">段落</option><option value="left">左对齐</option><option value="center">居中</option><option value="right">右对齐</option><option value="justify">两端对齐</option><option value="bullet">项目符号</option><option value="number">编号</option><option value="noBullet">取消列表</option><option value="clear">清除字符格式</option></select>
+        {fontControls}
+        {fontColor}
+        <select aria-label="段落格式" value="" disabled={!canEdit || !runProps} onChange={event => formatParagraph(event.target.value)}><option value="">段落</option><option value="left">左对齐</option><option value="center">居中</option><option value="right">右对齐</option><option value="justify">两端对齐</option><option value="bullet">项目符号</option><option value="number">编号</option><option value="noBullet">取消列表</option><option value="clear">清除字符格式</option></select>
         {button('格式刷', '复制文字与对象格式', () => canvas(() => view.current?.startFormatPainter()), selectedIds.length !== 1)}
       </div>
-      {canEdit && single?.src.kind === 'image' && <div className="pptx-editor__tools" role="group" aria-label="图片工具">
-        <span>图片</span>{button('裁剪', '裁剪选中图片', () => canvas(() => view.current?.startImageCrop()))}
-        {button('完成裁剪', '完成图片裁剪', () => view.current?.endImageCrop())}
-        {button('替换图片', '替换选中图片', () => { void view.current?.chooseReplacementImage().catch(reason => setError(message(reason))) })}
-      </div>}
-      {canEdit && objectIds.length > 0 && objectIds.every(id => session.current?.editor.doc.elements[id]?.src.kind === 'shape') && <div className="pptx-editor__tools" role="group" aria-label="形状工具">
-        <span>形状</span><label className="pptx-editor__color">填充<input type="color" aria-label="形状填充颜色" defaultValue="#719ed8"
-          onChange={event => { const color = event.target.value; canvas((editor, slideId) => editor.exec(...pptxObjectSelection(editor, slideId).map(id => ({ type: 'SetFill' as const, id, fill: { type: 'solid' as const, color } })))) }} /></label>
-        {button('无填充', '清除形状填充', () => canvas((editor, slideId) => editor.exec(...pptxObjectSelection(editor, slideId).map(id => ({ type: 'SetFill' as const, id, fill: { type: 'none' as const } })))))}
-      </div>}
-      {canEdit && single?.src.kind === 'table' && <div className="pptx-editor__tools" role="group" aria-label="表格工具">
-        <span>表格</span>{button('添加行', '表格添加行', () => tableAction('addRow'))}{button('添加列', '表格添加列', () => tableAction('addColumn'))}
-        {button('删除行', '删除所选单元格所在行', () => tableAction('removeRow'), !tableHasCell)}
-        {button('删除列', '删除所选单元格所在列', () => tableAction('removeColumn'), !tableHasCell)}
-        {button('合并', '合并所选单元格', () => tableAction('merge'), selection.kind !== 'table' || selection.cells.length < 2)}
-        {button('拆分', '拆分所选单元格', () => tableAction('split'), !tableHasCell)}
-      </div>}
-      {canEdit && tableProperties && <PptxTableTools key={tableProperties.id} selection={tableProperties}
-        onFormat={format => canvas((editor, slideId) => formatPptxTable(editor, slideId, format))} />}
+      {contextTools(false)}
       </div>}</QuickBarPopoverButton>
       <span ref={registerSelectionUi} />
     </OfficeSelectionTools>
-    <footer className="pptx-editor__footer">
-      <span>{slides.length ? '第 ' + (index + 1) + ' / ' + slides.length + ' 页' : ''}</span>
-      <span>{selectedIds.length ? '已选 ' + selectedIds.length + ' 个对象 · ' : ''}双击文字编辑 · Shift 多选 / 空白处框选 · Ctrl+D 创建副本</span>
-      {props.snapshot.history?.notice && <span>{props.snapshot.history.notice}</span>}
-      {!playing && ready > 0 && <label className="pptx-editor__zoom">
+    <footer className="pptx-editor__foot">
+    <FitRow className="pptx-editor__footer">
+      <strong title={props.name}>{props.name}</strong>
+      <span className="pptx-editor__status" role="status">{saving ? '正在处理…' : hasUnsavedChanges ? '未保存' : '已保存'}</span>
+      <span>{slides.length ? '第 ' + ((playing ? playbackIndex : index) + 1) + ' / ' + slides.length + ' 页' : ''}</span>
+      {!playing && ready > 0 && <span title="双击文字编辑 · Shift 多选 · 页内空白处框选 · Ctrl+D 创建副本">
+        {selectedIds.length ? '已选 ' + selectedIds.length + ' 个对象' : '双击文字编辑'} · 空格拖动画布
+      </span>}
+      <span className="pptx-editor__spacer" />
+      {!playing && ready > 0 && <div className="pptx-editor__zoom">
+        <button type="button" aria-label="缩小" title="缩小" disabled={zoom === .25} onClick={() => changeZoom(-1)}><Minus /></button>
         <select aria-label="幻灯片缩放" value={zoom} onChange={event => setZoom(Number(event.target.value))}>
           <option value={0}>适应窗口</option>
-          {[25,50,75,100,125,150,200,300].map(value => <option value={value/100} key={value}>{value}%</option>)}
+          {scales.map(value => <option value={value/100} key={value}>{value}%</option>)}
         </select>
-      </label>}
-      {props.onOpenExternal && <button type="button" onClick={() => { void props.onOpenExternal?.() }}>外部打开</button>}
+        <button type="button" aria-label="放大" title="放大" disabled={zoom === 3} onClick={() => changeZoom(1)}><Plus /></button>
+        <button type="button" aria-label="适应窗口并居中" title="适应窗口并居中" onClick={() => {
+          if (zoom) setZoom(0)
+          else if (viewport.current) centerPptxViewport(viewport.current)
+        }}><Scan /></button>
+      </div>}
+      {props.onOpenExternal && <button type="button" title="外部打开" aria-label="外部打开" onClick={() => { void props.onOpenExternal?.() }}><ExternalLink /></button>}
+    </FitRow>
     </footer>
     {contextMenu && <div className="pptx-editor__context-menu" role="menu" aria-label="对象快捷操作" style={{ left: contextMenu.x, top: contextMenu.y }}>
       {[

@@ -42,6 +42,6 @@ export function CourseNavigationControls({ canvasMode, onCanvasModeChange, navig
     {children}
   </div>
   if (!slots) return controls
-  const target = slots.targets[slots.mode]
+  const target = slots.target
   return target ? createPortal(controls, target) : null
 }

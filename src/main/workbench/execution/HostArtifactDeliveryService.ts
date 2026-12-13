@@ -101,7 +101,7 @@ async function verifyNoSymlinkDirectory(directory: string): Promise<string> {
 
 /** Preview a missing authorized parent without writing during approval. Creation
  * later uses the same no-link walk and checks the run before each new directory. */
-async function scopedArtifactParent(root: string, parent: string, create?: () => void): Promise<string> {
+export async function scopedArtifactParent(root: string, parent: string, create?: () => void): Promise<string> {
   const canonical = await verifyNoSymlinkDirectory(root)
   if (!inside(canonical, parent)) throw new Error('成果目标离开授权目录')
   let current = canonical

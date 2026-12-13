@@ -28,8 +28,7 @@ it('projects live generation into the same mounted canvas and navigation slot wi
   const navigate = vi.fn(async () => true), beforeNavigate = vi.fn(async () => true)
   function View() {
     const view = useSyncExternalStore(host.bridge.subscribe, host.bridge.read)
-    return <CourseEditorFrame lightTools={null} readOnly={view.snapshot?.humanEditingBlocked}>
-      <CourseNavigationToolbarHost mode="deep" />
+    return <CourseEditorFrame toolbar={<CourseNavigationToolbarHost />} readOnly={view.snapshot?.humanEditingBlocked}>
       <CourseNavigationControls canvasMode={view.snapshot?.humanEditingBlocked ? 'run' : 'edit'} onCanvasModeChange={() => {}}
         navigation={{ execute: navigate, subscribe: () => () => {}, read: () => ({}) } as unknown as import('../../src/shared/teacherControllerViewportGeometry').TeacherControllerDisplayPort} beforeNavigate={beforeNavigate} report={() => {}} />
       <input aria-label="保留中的输入" defaultValue="未提交文字" />

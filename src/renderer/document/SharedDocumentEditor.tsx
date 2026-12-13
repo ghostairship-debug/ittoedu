@@ -1386,8 +1386,8 @@ export const SharedDocumentEditor = forwardRef<SharedDocumentEditorHandle, Share
         {([['bold', '粗体'], ['italic', '斜体'], ['underline', '下划线']] as const).map(([key, label]) => <button key={key} type="button" onMouseDown={event => event.preventDefault()} aria-label={label} title={label} aria-pressed={format.flags[key]} onClick={() => toggleStyle(key)}>{key === 'bold' ? <Bold size={16} /> : key === 'italic' ? <Italic size={16} /> : <Underline size={16} />}</button>)}
         {typefaceControls}
         {!props.compactDocumentToolbar && <>
-          <PaletteButton label="文字颜色" text="颜色" onPick={color => { if (color) style({ color }) }} />
-          <PaletteButton label="高亮颜色" text="高亮" variant="highlight" onPick={highlightColor => style({ highlightColor })} />
+          <PaletteButton label="文字颜色" text="颜色" value={format.color} onPick={color => { if (color) style({ color }) }} />
+          <PaletteButton label="高亮颜色" text="高亮" variant="highlight" value={format.highlightColor} onPick={highlightColor => style({ highlightColor })} />
         </>}
         <QuickBarButton label="上标" icon={<Superscript size={16} />} onClick={() => style({ baseline: 0.35 })} />
         <QuickBarButton label="下标" icon={<Subscript size={16} />} onClick={() => style({ baseline: -0.25 })} />
@@ -1717,10 +1717,18 @@ export const SharedDocumentEditor = forwardRef<SharedDocumentEditorHandle, Share
       if (!block) return
       if (block.type === 'table') {
         event.preventDefault()
-        const view = layout.current.view, selected = resolveDocumentTableEditorTarget(view.state)
-        if (selected?.tableId !== id) {
+        const view = layout.current.view, { doc, selection } = view.state
+        const cell = (event.target as HTMLElement).closest('td,th')
+        const $cell = cell && target?.contains(cell) ? doc.resolve(view.posAtDOM(cell, 0)) : null
+        // A CellSelection has one range per cell. A text selection can span several cells.
+        const selectedCell = $cell
+          ? selection.ranges.some(({ $from, $to }) => $from.pos >= $cell.pos && $to.pos <= $cell.end())
+          : resolveDocumentTableEditorTarget(view.state)?.tableId === id
+        if (!selectedCell) {
           const hit = view.posAtCoords({ left: event.clientX, top: event.clientY })
-          if (hit) view.dispatch(view.state.tr.setSelection(TextSelection.near(view.state.doc.resolve(hit.pos))))
+          const position = $cell && (!hit || hit.pos <= $cell.pos || hit.pos >= $cell.end()) ? $cell : hit && doc.resolve(hit.pos)
+          const selectedText = position && selection instanceof TextSelection && selection.from <= position.pos && position.pos <= selection.to
+          if (position && !selectedText) view.dispatch(view.state.tr.setSelection(TextSelection.near(position)))
         }
         openObjectMenu({ x: event.clientX, y: event.clientY }, '表格操作', [...activeTableMenu(), ...clipboardMenu()])
         return

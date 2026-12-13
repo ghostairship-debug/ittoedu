@@ -1,9 +1,8 @@
 .pptx-design,.pptx-design__step{display:grid;gap:10px;min-width:0}
-.pptx-editor__toolbar .selection-quick-bar__popover:has(.pptx-design){z-index:65;border:1px solid var(--border);border-radius:var(--radius-md,8px);background:var(--panel-bg,#fff);box-shadow:var(--shadow-lg)}
-.pptx-design{width:min(318px,calc(100vw - 36px));padding:12px;font-size:12px;color:var(--text-primary,#262a33);box-sizing:border-box}
+.pptx-design{width:min(318px,calc(100vw - 36px));padding:12px;font-size:13px;color:var(--text-primary,#262a33);box-sizing:border-box}
 .pptx-design :is(label,button),.pptx-design__row{display:flex;align-items:center;gap:6px;min-width:0}
 .pptx-design :is(label,button){justify-content:center}
-.pptx-design :is(select,textarea,input[type=color]){min-width:0;flex:1;border-radius:var(--radius-sm,5px);border:1px solid var(--border,#ddd);color:inherit;background:var(--panel-bg,#fff);padding:6px;font:inherit}
+.pptx-design :is(select,textarea,input[type=color]){min-width:0;flex:1;border-radius:var(--radius-sm,5px);border:1px solid var(--border,#ddd);color:inherit;background:var(--panel-bg,#fff);padding:4px 6px;min-height:29px;font:inherit}
 .pptx-design input[type=color]{flex:none;width:31px;padding:2px;cursor:pointer}
 .pptx-design .pptx-design__notes{display:grid;grid-template-columns:1fr}
 .pptx-design textarea{resize:vertical;line-height:1.6}
@@ -12,12 +11,3 @@
 .pptx-design__row>span,.pptx-design__row>strong{flex:1;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .pptx-design__row>strong{margin:0}
 .pptx-design__step .pptx-design__row>button{padding:4px}
-.pptx-editor__viewport[data-zoomed=true]{overflow:auto;align-items:safe center;justify-content:safe center;overscroll-behavior:contain}
-.pptx-editor__viewport[data-zoomed=true] .pptx-editor__surface{overflow:clip}
-.pptx-editor__footer .pptx-editor__zoom{display:flex;align-items:center;gap:6px;margin-inline-start:auto}
-.pptx-editor__zoom select{font-size:11px;padding:3px 6px}
-.pptx-editor__pages .pptx-page-label{overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}
-.pptx-editor__pages .pptx-page-label[data-hidden=true]{text-decoration:line-through;opacity:.6}
-.pptx-editor__pages .pptx-page-label{flex:1;min-width:0}
-.pptx-editor__pages .pptx-page-label img{display:block;width:100%;height:auto;max-height:140px;object-fit:contain;border-radius:3px}
-.pptx-editor__pages .pptx-page-label small{display:block;font-size:10px}

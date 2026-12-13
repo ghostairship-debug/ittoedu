@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { compileCoursePlayback } from '../../src/core/publish/componentPlatform/compileCoursePlayback'
+import { mountCompiledCourse } from '../../src/player/componentPlatform/compiledPlayer'
 import type { PublishedCourseV4 } from '../../src/shared/contracts/component-platform/published'
 
 function fixture(): PublishedCourseV4 {
@@ -80,6 +81,45 @@ describe('Project11 compiled markup', () => {
     expect(root.querySelector<HTMLElement>('[data-compiled-root="left"]')!.hidden).toBe(false)
     expect(root.querySelector<HTMLElement>('[data-compiled-root="reading"]')!.hidden).toBe(true)
     expect(root.querySelectorAll('[data-compiled-runtime-root="left"]')).toHaveLength(1)
+  })
+
+  it.each([true, false])('only invalidates the full target carrier for real presentation changes (compiled index: %s)', async indexed => {
+    const payload = fixture()
+    payload.rootIds.push('other')
+    payload.instances.other = { id: 'other', definitionId: 'slide', data: {}, childIds: [], container: { kind: 'slide' } }
+    payload.instances.back = { id: 'back', definitionId: 'text', data: { text: 'Shared' } }
+    payload.global.underlay.push('back')
+    const artifact = await compile(payload)
+    if (!indexed) {
+      delete artifact.playbackIndex
+      artifact.html = artifact.html.replace(/ data-compiled-static-variant="[0-9]+"/g, '')
+    }
+    const root = document.createElement('main')
+    document.body.append(root)
+    const player = await mountCompiledCourse(artifact, root, { keyboardNavigation: false })
+    const left = () => root.querySelector('[data-compiled-node="left-text"] p')
+    const right = root.querySelector('[data-compiled-node="right-text"] p')
+    const background = root.querySelector('[data-compiled-node="back"] p')
+    const carrier = () => player.runtime.targetSnapshotTransport('full')
+    const start = carrier()
+    try {
+      expect(await player.go('other')).toBe(true)
+      expect(carrier()).toBe(start)
+      expect(await player.go('reading')).toBe(true)
+      expect(carrier()).toBe(start)
+      expect(await player.go('left', 'detail')).toBe(true)
+      const detail = carrier()
+      expect(detail).not.toBe(start)
+      expect(left()?.textContent).toBe('left detail')
+      expect(player.runtime.targetSnapshots().find(value => value.reference.kind === 'instance' && value.instanceId === 'left-text')?.value)
+        .toEqual({ text: 'left detail' })
+      expect(root.querySelector('[data-compiled-node="right-text"] p')).toBe(right)
+      expect(root.querySelector('[data-compiled-node="back"] p')).toBe(background)
+      expect(await player.go('other')).toBe(true)
+      expect(await player.go('reading')).toBe(true)
+      expect(carrier()).toBe(detail)
+      expect(left()?.textContent).toBe('left detail')
+    } finally { await player.dispose(); root.remove() }
   })
 
   it('keeps a pure HTML program as a viewport root with its real script', async () => {

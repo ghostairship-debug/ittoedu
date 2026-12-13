@@ -1,5 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { PdfPagePreview } from '../media/PdfPagePreview'
+import { FitRow } from '../../ui/FitRow'
+import { useWordPagePan } from './useWordPagePan'
 import './docxFilePreview.css'
 
 export interface DocxFilePreviewProps {
@@ -25,6 +27,7 @@ export interface DocxFilePreviewProps {
 export function DocxFilePreview({ bytes, name, pageCount, sourceSha256, engine, notices = [], active = true,
   dirty, autoSave, onAutoSaveChange, onSave, onSaveAs, onOpenExternal, onImportToCourse, onReload }: DocxFilePreviewProps) {
   const viewport = useRef<HTMLDivElement>(null)
+  const pagePan = useWordPagePan()
   const [index, setIndex] = useState(0)
   const [ready, setReady] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -61,7 +64,7 @@ export function DocxFilePreview({ bytes, name, pageCount, sourceSha256, engine, 
 
   return <section className="docx-file-preview" aria-label={`${name} Word 原件分页预览`} hidden={!active}
     data-source-sha256={sourceSha256} onKeyDown={keydown}>
-    <header className="docx-file-preview__toolbar">
+    <header><FitRow className="docx-file-preview__toolbar">
       <span className="docx-file-preview__identity"><strong title={name}>{name}</strong><span>{dirty ? '未保存稿 · 分页预览' : 'Word 文稿 · 分页预览'}</span></span>
       <div className="docx-file-preview__actions">
         {(onSave || onSaveAs) && <span className="file-save-pair">
@@ -74,8 +77,8 @@ export function DocxFilePreview({ bytes, name, pageCount, sourceSha256, engine, 
         {onOpenExternal && <button type="button" disabled={busy} onClick={() => void runAction(onOpenExternal)}>用系统应用打开</button>}
         {onReload && <button type="button" disabled={busy} onClick={() => void runAction(onReload, true)}>{busy ? '正在处理…' : '重新载入'}</button>}
       </div>
-    </header>
-    <div className="docx-file-preview__navigation" role="group" aria-label="Word 页面导航">
+    </FitRow></header>
+    <FitRow className="docx-file-preview__navigation" role="group" aria-label="Word 页面导航">
       <button type="button" disabled={!count || page === 0} onClick={() => navigate(page - 1)}>上一页</button>
       <span aria-live="polite">{count ? `第 ${page + 1} / ${count} 页` : 'Word 分页预览'}</span>
       <button type="button" disabled={!count || page === count - 1} onClick={() => navigate(page + 1)}>下一页</button>
@@ -84,12 +87,13 @@ export function DocxFilePreview({ bytes, name, pageCount, sourceSha256, engine, 
           const value = event.currentTarget.valueAsNumber
           if (Number.isFinite(value)) navigate(value - 1)
         }} /> 页</label>}
-    </div>
+    </FitRow>
     {(notices.length > 0 || actionError) && <div className="docx-file-preview__messages">
       {notices.map((notice, position) => <p role="status" key={`${position}:${notice}`}>{notice}</p>)}
       {actionError && <p role="alert">{actionError}</p>}
     </div>}
-    <div className="docx-file-preview__viewport" ref={viewport} tabIndex={0} aria-label="Word 分页画面；左右方向键翻页">
+    <div className="docx-file-preview__viewport" ref={viewport} tabIndex={0} {...pagePan}
+      aria-label="Word 分页画面；左右方向键翻页" title="拖动画面，按左右方向键翻页">
       {count > 0 ? <div className="docx-file-preview__paper" data-ready={ready} aria-busy={!ready}>
         {active && <PdfPagePreview bytes={bytes} page={page} onReady={setReady} />}
       </div> : <p role="alert">此文稿没有可显示的页面。</p>}

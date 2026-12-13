@@ -103,8 +103,11 @@ function TableCellInput({
   }, [value])
 
   return (
-    <input
+    <textarea
       className="form-input table-cell-input"
+      rows={draft.includes('\n') ? 2 : 1}
+      wrap="off"
+      style={{ height: 'auto', minHeight: 32, paddingBlock: 6, resize: 'none', overflowX: 'hidden' }}
       data-cell-key={cellKey(rowId, columnId)}
       aria-label={`单元格 第 ${rowIndex + 1} 行，第 ${columnIndex + 1} 列`}
       value={draft}
@@ -182,7 +185,7 @@ export function NativeTableProperties({
   commands: NativeTablePropertiesCommands
 }) {
   const gridRef = useRef<HTMLDivElement>(null)
-  const [activeCell, setActiveCell] = useState<CellRef | null>(null)
+  const [focusedCell, setFocusedCell] = useState<CellRef | null>(null)
   const pendingFocusRef = useRef<{ afterRowId: string; columnId: string } | null>(null)
 
   const rows = node.rows
@@ -194,7 +197,7 @@ export function NativeTableProperties({
   // the full binding key would clear the active cell and the pending focus
   // restore after each committed operation.
   useEffect(() => {
-    setActiveCell(null)
+    setFocusedCell(null)
     pendingFocusRef.current = null
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [node.id])
@@ -208,7 +211,7 @@ export function NativeTableProperties({
     if (!nextRow) return
     pendingFocusRef.current = null
     gridRef.current
-      ?.querySelector<HTMLInputElement>(
+      ?.querySelector<HTMLTextAreaElement>(
         `[data-cell-key="${cellKey(nextRow.id, pending.columnId)}"]`,
       )
       ?.focus()
@@ -216,7 +219,7 @@ export function NativeTableProperties({
 
   const focusCell = (rowId: string, columnId: string) => {
     gridRef.current
-      ?.querySelector<HTMLInputElement>(`[data-cell-key="${cellKey(rowId, columnId)}"]`)
+      ?.querySelector<HTMLTextAreaElement>(`[data-cell-key="${cellKey(rowId, columnId)}"]`)
       ?.focus()
   }
 
@@ -250,6 +253,11 @@ export function NativeTableProperties({
     focusCell(editable[flatIndex]!.rowId, editable[flatIndex]!.columnId)
   }
 
+  // A merge can cover the last focused cell. Resolve its visible owner from the
+  // current table so splitting or undoing the merge restores the original cell.
+  const region = focusedCell && node.merges?.find(merge =>
+    merge.rowIds.includes(focusedCell.rowId) && merge.columnIds.includes(focusedCell.columnId))
+  const activeCell = region ? { rowId: region.rowIds[0]!, columnId: region.columnIds[0]! } : focusedCell
   const activeRow = activeCell
     ? rows.find((row) => row.id === activeCell.rowId) ?? null
     : null
@@ -288,7 +296,7 @@ export function NativeTableProperties({
                 columnIndex={columnIndex}
                 value={cell.text}
                 onNavigate={navigate}
-                onActivate={setActiveCell}
+                onActivate={setFocusedCell}
               />
             )
           })

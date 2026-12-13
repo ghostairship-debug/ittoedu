@@ -92,9 +92,12 @@ export function remapDocumentData(before: unknown, next: unknown, facts?: { text
   return Object.fromEntries(Object.entries(next).map(([key, value]) => [key, remapDocumentData(before && typeof before === 'object' ? (before as any)[key] : undefined, value, facts, [...path, key])]))
 }
 export function allDocumentTextSlots(data: unknown, path: string[] = []): Array<{ path: string[]; content: FlowTextContent }> {
-  const text = documentTextContentSchema.safeParse(data)
-  if (text.success) return [{ path, content: text.data }]
   if (!data || typeof data !== 'object') return []
+  // Most component fields are not text slots; validate only possible candidates.
+  if (!Array.isArray(data) && 'inlines' in data) {
+    const text = documentTextContentSchema.safeParse(data)
+    if (text.success) return [{ path, content: text.data }]
+  }
   return Object.entries(data).flatMap(([key, value]) => allDocumentTextSlots(value, [...path, key]))
 }
 export function documentRangeElements(root: HTMLElement | undefined, rangeId: string, dataPath?: readonly string[]): HTMLElement[] {

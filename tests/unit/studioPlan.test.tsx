@@ -1,11 +1,56 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
-import { compileStudioPlan, freezeStudioPlan, studioInstruction } from '../../src/shared/workbench/studioPlan'
+import { compileStudioPlan, freezeStudioPlan, studioDeliverySelection, studioInstruction, type StudioPlan } from '../../src/shared/workbench/studioPlan'
+import { plannedWorkflowProduct } from '../../src/core/tools/WorkflowIntent'
 import { connect, readBoard, removeNode, researchPlan, template } from '../../src/renderer/workbench/studio/board'
 import WorkflowStudio from '../../src/renderer/workbench/studio/WorkflowStudio'
 import { createWorkflow, readyWorkflowNodes, resolveWorkflowInput, validateWorkflowDefinition } from '../../src/main/workbench/execution/workflowGraph'
 
 afterEach(() => { cleanup(); localStorage.clear() })
+
+it('keeps old Studio submissions replayable and binds publication only to this reviewed run', () => {
+  const plan: StudioPlan = { name: 'Demo', brief: '', nodes: [
+    { id: 'n1', kind: 'html', label: '示例', task: '制作示例', needs: [] },
+  ] }
+  const original = '/workflow Demo\n\n1. 示例（交互网页）\n制作示例\n\n按此工作流执行，汇总实际结果，列出来源和可用成果。'
+  expect(freezeStudioPlan(plan, original).nodes).toEqual([
+    { id: 'n1', label: '示例', needs: [], kind: 'worker', task: '制作示例\n请生成并验证候选文件 n1.html',
+      capabilityProfile: 'general', delegation: { outputs: ['n1.html'] } },
+  ])
+  const reviewed = { ...plan, delivery: studioDeliverySelection(plan)! }
+  expect(() => freezeStudioPlan(reviewed, original)).toThrow('不一致')
+  expect(() => readBoard({ ...template('blank'), plan: reviewed })).toThrow()
+  expect(() => compileStudioPlan({ ...reviewed, delivery: { ...reviewed.delivery, nodes: ['n2'] } })).toThrow('交付选择')
+  for (const [kind, count] of [['story', 3], ['report', 2], ['data', 1], ['app', 0]] as const) {
+    const board = template(kind).plan, run = { ...board, delivery: studioDeliverySelection(board) }
+    const graph = validateWorkflowDefinition(freezeStudioPlan(run, studioInstruction(run)))
+    expect(graph.nodes.filter(node => plannedWorkflowProduct(graph, node))).toHaveLength(count)
+  }
+})
+
+it('offers leaf files at review, shows the saved receipt and chooses a fresh name on another run', () => {
+  const onRun = vi.fn<(plan: StudioPlan) => void>()
+  const props = { workspaceId: 'delivery', draft: '', route: 'test', onClose: vi.fn(), onRun }
+  const view = render(<WorkflowStudio {...props}/>)
+  fireEvent.change(screen.getByLabelText('从模板新建'), { target: { value: 'story' } })
+  fireEvent.click(screen.getByText('运行流程'))
+  const word = screen.getByRole('checkbox', { name: /\.docx$/ })
+  expect(word).toBeChecked()
+  fireEvent.click(word)
+  fireEvent.click(screen.getByText('确认运行'))
+  const [first] = onRun.mock.calls[0]!
+  const workflow = createWorkflow(freezeStudioPlan(first, studioInstruction(first)))
+  const html = first.nodes.find(n => n.kind === 'html')!, docx = first.nodes.find(n => n.kind === 'docx')!
+  expect(workflow.nodes[docx.id + ':save']).toBeUndefined()
+  workflow.nodes[html.id]!.status = workflow.nodes[html.id + ':save']!.status = 'succeeded'
+  view.rerender(<WorkflowStudio {...props} runningPlan={first} workflow={workflow}/>)
+  expect(screen.getByText('已保存')).toBeVisible()
+  fireEvent.click(screen.getByText('运行流程'))
+  fireEvent.click(screen.getByText('确认运行'))
+  const [next] = onRun.mock.calls[1]!
+  expect(next.delivery!.key).not.toBe(first.delivery!.key)
+  expect(next.delivery!.nodes).toContain(docx.id)
+})
 
 it('validates actual host graphs, compiles independent searches and a result-consuming join', () => {
   for (const name of ['research','visual','data','story','app','report'] as const) {
@@ -64,6 +109,28 @@ it('keeps drafts isolated by workspace, persists edits and requires explicit rev
   fireEvent.click(screen.getByLabelText('将当前草稿加入共同要求一并发送'))
   fireEvent.click(screen.getByText('确认运行'))
   expect(props.onRun).toHaveBeenCalledWith(expect.objectContaining({ name: '甲的研究', brief: '自己的草稿' }))
+})
+
+it('keeps studio edits across conversations without carrying over a pending submission', () => {
+  const props = { workspaceId: 'alpha', draft: '甲', route: 'test', onClose: vi.fn(), onRun: vi.fn() }
+  const view = render(<WorkflowStudio {...props} conversationId="first"/>)
+  fireEvent.change(screen.getByLabelText('节点名称'), { target: { value: '已编辑节点' } })
+  fireEvent.click(screen.getByText('运行流程'))
+  fireEvent.click(screen.getByLabelText('将当前草稿加入共同要求一并发送'))
+  expect(screen.getByText('确认运行')).toBeEnabled()
+  view.rerender(<WorkflowStudio {...props} conversationId="first" draft="乙"/>)
+  expect(screen.getByText('确认运行')).toBeDisabled()
+  view.rerender(<WorkflowStudio {...props} conversationId="second" draft="乙"/>)
+  expect(screen.queryByRole('dialog')).toBeNull()
+  fireEvent.click(screen.getByText('批量调研'))
+  const prompt = '例如，比较多个市场或研究问题'
+  fireEvent.change(screen.getByPlaceholderText(prompt), { target: { value: '尚未完成的检索词' } })
+  view.rerender(<WorkflowStudio {...props} conversationId="first"/>)
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(screen.getByLabelText('节点名称')).toHaveValue('已编辑节点')
+  fireEvent.click(screen.getByText('批量调研'))
+  expect(screen.getByPlaceholderText(prompt)).toHaveValue('尚未完成的检索词')
+  expect(props.onRun).not.toHaveBeenCalled()
 })
 
 it('keeps the initial graph stable after reopening and does not overwrite another window', () => {

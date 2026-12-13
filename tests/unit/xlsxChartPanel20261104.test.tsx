@@ -23,6 +23,7 @@ describe('worksheet chart panel consumes the common draft', () => {
     const onEdit = vi.fn(), props = { name: 'chart.xlsx', onEdit, onUndo: vi.fn(), onRedo: vi.fn() }
     const { rerender } = render(<XlsxFileEditor {...props} snapshot={snapshot()} />)
     const grid = screen.getByRole('grid', { name: 'Data' }); expect(screen.queryByRole('complementary')).toBeNull()
+    fireEvent.click(screen.getByRole('tab', { name: '插入' }))
     fireEvent.click(screen.getByRole('button', { name: /^工作表图表/ }))
     const panel = screen.getByRole('complementary', { name: 'Data 工作表图表' }), table = within(panel).getByRole('table', { name: '图表 1 数据' })
     expect(screen.getByRole('grid', { name: 'Data' })).toBe(grid)
@@ -39,6 +40,7 @@ describe('worksheet chart panel consumes the common draft', () => {
 
   it('labels pending inputs and follows the current acknowledged snapshot while the grid preserves a local input baseline', () => {
     const props = { name: 'chart.xlsx', onEdit: vi.fn(), onUndo: vi.fn(), onRedo: vi.fn() }, { rerender } = render(<XlsxFileEditor {...props} snapshot={snapshot()} />)
+    fireEvent.click(screen.getByRole('tab', { name: '插入' }))
     fireEvent.click(screen.getByRole('button', { name: /^工作表图表/ }))
     const input = screen.getByRole('textbox', { name: /^Data!B2$/ }); fireEvent.mouseDown(input); fireEvent.change(input, { target: { value: '99' } })
     const panel = screen.getByRole('complementary'), table = within(panel).getByRole('table')

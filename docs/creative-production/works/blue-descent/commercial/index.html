@@ -1,0 +1,202 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#061320">
+  <title>深蓝之下 · 一次 4000 米的下潜</title>
+  <meta name="description" content="跟随一束光、一粒海洋雪与一段深海实录，追问阳光照不到的地方，生命怎样继续。">
+  <link rel="stylesheet" href="./experience.css">
+  <script defer src="./ocean.js"></script>
+  <script defer src="./fish.js"></script>
+  <script defer src="./sound.js"></script>
+  <script defer src="./experience.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#surface">跳到正文</a>
+  <header class="masthead">
+    <a class="wordmark" href="#surface" data-jump="surface"><span class="wordmark-icon" aria-hidden="true"></span>深蓝之下</a>
+    <nav class="chapter-nav" aria-label="观测航线">
+      <a href="#surface" data-jump="surface" aria-current="location">水面</a>
+      <a href="#fish" data-jump="fish">暮光</a>
+      <a href="#snow" data-jump="snow">海洋雪</a>
+      <a href="#vent" data-jump="vent">热泉</a>
+      <a href="#evidence" data-jump="evidence">证据</a>
+    </nav>
+    <a class="log-link" href="#evidence" data-jump="evidence">观测手记 <span class="log-count" id="log-count" aria-hidden="true">0</span></a>
+  </header>
+
+  <main class="dive-layout" id="dive">
+    <div class="stage" id="stage" data-chapter="surface">
+      <div class="stage-window" id="stage-window">
+        <canvas id="ocean" class="ocean-canvas" aria-hidden="true"></canvas>
+        <canvas id="fish-visual" class="fish-canvas" aria-hidden="true"></canvas>
+        <div id="fish-target" class="fish-target" role="slider" tabindex="0" aria-label="旋转鱼的观察视点" aria-valuemin="-100" aria-valuemax="100" aria-valuenow="-72" aria-valuetext="侧视" aria-describedby="fish-hint" hidden></div>
+        <button id="snow-target" class="snow-target" type="button" aria-label="追踪这粒海洋雪" hidden><span aria-hidden="true"></span></button>
+        <button id="plume-target" class="snow-target plume-target" type="button" aria-label="标记档案照片里可见的羽流" aria-pressed="false" hidden><span aria-hidden="true"></span></button>
+        <div id="archive-visual" class="archive-visual" hidden>
+          <img id="worms-photo" class="archive-photo" src="media/tubeworms-tempus-fugit-noaa.jpg" alt="黑色岩石上聚集的浅色管状动物" hidden>
+          <video id="jelly-video" class="archive-video" controls playsinline muted preload="none" poster="media/jellyfish-crossota-poster.jpg" aria-label="潜器照明下 Crossota 水母的无声档案选段" hidden>
+            <source src="media/crossota-dive.mp4" type="video/mp4">
+          </video>
+          <img id="rov-photo" class="archive-photo" src="media/rov-deep-discoverer-noaa.jpg" alt="潜器 Deep Discoverer 照亮深海断层壁" hidden>
+        </div>
+        <div class="viewport-label" aria-hidden="true"><span class="viewport-dot"></span><span id="viewport-title">海面 · 情境影像</span></div>
+        <div class="object-tag" id="object-tag" aria-hidden="true" hidden></div>
+        <div class="stage-annotation" id="stage-annotation" aria-hidden="true" hidden></div>
+        <div hidden>
+          <img id="surface-photo" src="media/water-surface.webp" alt="">
+          <img id="fish-photo" src="media/fish-reference.webp" alt="">
+          <img id="vent-photo" src="media/vent-black-smoker-noaa.jpg" alt="黑烟囱上方可见深色羽流">
+        </div>
+      </div>
+      <div class="stage-meta">
+        <div class="stage-reading"><span class="stage-coordinate">航线深度</span> <output class="depth-value" id="depth-value" for="dive-depth" aria-live="off"><span id="depth-number">0000</span> <span>m</span></output></div>
+        <span class="stage-zone" id="stage-zone">水面</span>
+        <button type="button" class="sound-toggle" id="sound-toggle" aria-pressed="false">音景：关</button>
+        <div class="depth-scale">
+          <input id="dive-depth" type="range" min="0" max="4000" step="10" value="0" aria-label="拖动调整观测深度，单位米" aria-describedby="dive-scale-labels">
+          <div id="dive-scale-labels" class="depth-labels" aria-hidden="true"><span>0</span><span>1000</span><span>2000</span><span>3000</span><span>4000 m</span></div>
+        </div>
+      </div>
+    </div>
+
+    <article class="field-log" aria-label="下潜正文">
+      <section class="chapter chapter-hero" data-chapter="surface" id="surface" aria-labelledby="surface-title">
+        <div class="chapter-body">
+          <p class="kicker">从水面到 4000 米</p>
+          <h1 class="title" id="surface-title">深蓝之下</h1>
+          <p class="lede hero-question">阳光照不到的地方，<br>生命怎样继续？</p>
+          <p>海面是旅程的起点。浮游植物用光把无机碳变成有机物，成为许多海洋食物网的起点。再往下，光线会逐渐变弱，一部分表层生产的物质仍能沉到深处。</p>
+          <a class="primary-action" href="#fish" data-jump="fish">沿光线下潜 <span aria-hidden="true">↓</span></a>
+          <p class="reading-note">也可以拖动深度尺，或向下继续阅读。</p>
+          <details class="field-note">
+            <summary>如何读这条航线</summary>
+            <p>0–4000 米是组合路线。沿途的模拟按场景标记，各段科考档案有自己的时间、深度和地点。约 200 米与 1000 米是常用教学边界，实际光线还随水体和季节变化。</p>
+            <p>海水每深约 10 米增加约一个大气压。4000 米总压约 40 MPa。高含水组织、少含气空腔，以及细胞膜和蛋白质的适应，都有助于某些动物在高压下生活。</p>
+          </details>
+        </div>
+      </section>
+
+      <section class="chapter" data-chapter="fish" id="fish" aria-labelledby="fish-title">
+        <div class="chapter-body">
+          <p class="kicker">暮光带 · 约 600 米</p>
+          <h2 id="fish-title">从下方看，<br>鱼可能会消失。</h2>
+          <p class="lede">仰头看，微弱的天光仍能勾出鱼的暗影。把视点绕到腹侧，再试着让腹部发光接近上方水层的亮度。</p>
+          <div class="experiment" aria-labelledby="fish-experiment-title">
+            <h3 id="fish-experiment-title">试着藏住这条鱼</h3>
+            <p class="interaction-hint" id="fish-hint">在窗中横向拖动鱼，或用下方控件换到腹视。</p>
+            <label class="range-field" for="fish-angle"><span class="range-header">观察视点 <output id="fish-angle-value" for="fish-angle">侧视</output></span><input id="fish-angle" type="range" min="-100" max="100" value="-72"><span class="range-ends" aria-hidden="true"><span>侧视</span><span>腹视</span></span></label>
+            <label class="range-field" for="top-light"><span class="range-header">上方残留光 <output id="top-light-value" for="top-light">58%</output></span><input id="top-light" type="range" min="0" max="100" value="58"></label>
+            <label class="range-field" for="belly-light"><span class="range-header">鱼腹发光 <output id="belly-light-value" for="belly-light">12%</output></span><input id="belly-light" type="range" min="0" max="100" value="12"></label>
+            <p class="readout" id="fish-readout" role="status">从侧面能辨认鱼体。请转到腹面，找一找上方光与鱼腹的亮度差。</p>
+            <button class="record-button" id="record-fish" type="button">记下这个光线对照</button>
+          </div>
+          <details class="field-note">
+            <summary>深水里为何很少见鲜红？</summary>
+            <p>红光通常先被水吸收。红色物体要有可反射的红光才显得红，科考灯也会改变镜头里动物的颜色。部分动物或共生微生物通过化学反应发光。荧光则需要先接受外来的光。</p>
+          </details>
+          <a class="continuation" href="#snow" data-jump="snow">追一粒从表层来的物质 <span aria-hidden="true">↓</span></a>
+        </div>
+      </section>
+
+      <section class="chapter" data-chapter="snow" id="snow" aria-labelledby="snow-title">
+        <div class="chapter-body">
+          <p class="kicker">暗海 · 约 1700 米</p>
+          <h2 id="snow-title">一粒雪，带来什么？</h2>
+          <p class="lede">这些颗粒由残体、排泄物和微生物等聚成。它们把表层的有机物带向深处，成为许多深海生物可利用的食物。</p>
+          <div class="experiment" aria-labelledby="snow-experiment-title">
+            <h3 id="snow-experiment-title">追踪同一粒海洋雪</h3>
+            <p class="interaction-hint">选择窗口里的标记，或者从这里开始追踪。再比较同一颗粒在三种条件下的去向。</p>
+            <button class="record-button" id="track-snow" type="button">锁定这一粒</button>
+            <div class="options" aria-label="海洋雪可能的去向">
+              <button type="button" data-fate="eat" aria-pressed="false">被动物吃掉</button>
+              <button type="button" data-fate="break" aria-pressed="false">被微生物分解</button>
+              <button type="button" data-fate="sink" aria-pressed="false">继续沉降</button>
+            </div>
+            <p class="readout" id="snow-readout" role="status">先锁定颗粒，再比较三种去向。</p>
+            <button class="record-button" id="pause-snow" type="button" aria-pressed="false" hidden>暂停轨迹</button>
+          </div>
+          <details class="field-note">
+            <summary>这粒颗粒能告诉我们什么？</summary>
+            <p>被动物吃掉或继续沉降的一部分有机物会进入深处的食物网。微生物也会消耗这些物质。三个实验都是定性示意，实际去向受粒径、水流、动物和微生物等影响。</p>
+          </details>
+          <a class="continuation" href="#vent" data-jump="vent">沿另一条食物路线，看热泉 <span aria-hidden="true">↓</span></a>
+        </div>
+      </section>
+
+      <section class="chapter" data-chapter="vent" id="vent" aria-labelledby="vent-title">
+        <div class="chapter-body">
+          <p class="kicker">热液环境 · 实录海底约 3290 米</p>
+          <h2 id="vent-title">岩缝里涌出<br>另一种可能。</h2>
+          <p class="lede">海水渗入裂隙，受热并与岩石反应。热液升回海底，与冷水混合时，析出的矿物形成深色羽流。</p>
+          <div class="experiment" aria-labelledby="vent-experiment-title">
+            <h3 id="vent-experiment-title">顺着海水流动</h3>
+            <div class="options step-options" aria-label="热液循环的三个环节">
+              <button type="button" data-vent-step="0" aria-pressed="true">下渗</button>
+              <button type="button" data-vent-step="1" aria-pressed="false">受热反应</button>
+              <button type="button" data-vent-step="2" aria-pressed="false">涌出混合</button>
+            </div>
+            <p class="readout" id="vent-readout" role="status">冷海水沿海底岩石的裂隙下渗。</p>
+            <button class="record-button" id="open-vent" type="button" aria-pressed="false">对照真实羽流</button>
+            <div id="vent-record" class="archive-record" hidden>
+              <p>羽流从烟囱顶部涌出。在观测窗中标记它。档案注记的 339°C 是这处喷口流体的温度，周围海水约 2°C。</p>
+              <button class="record-button" id="mark-plume" type="button" aria-pressed="false">标记可见的羽流</button>
+              <p class="media-credit"><a href="https://oceanexplorer.noaa.gov/multimedia/edu-themes-vents-and-volcanoes-media-multimedia-smoker/" target="_blank" rel="noopener noreferrer">黑烟囱原始档案 ↗</a><br>NOAA Ocean Exploration · 2016 Deepwater Exploration of the Marianas</p>
+            </div>
+          </div>
+          <div class="route-lines" aria-label="两条有机物来源">
+            <div><span>来自表层</span><p>光能 → 浮游植物生产有机物 → 一部分随海洋雪下沉</p></div>
+            <div><span>当地生产</span><p>化学反应释放能量 → 微生物将无机碳转成有机物 → 供给当地食物网</p></div>
+          </div>
+          <p>在某些热液环境，微生物可利用硫化氢等还原物与氧化剂反应释放的能量。海洋表层与热泉周围的食物网可以相遇。以这里为例，化能合成的反应还需要海水带来的氧。</p>
+          <details class="field-note" id="worms-note">
+            <summary>看看管虫与共生微生物</summary>
+            <p>成年的巨型管虫没有口与完整的消化道。体内的共生微生物可以生产有机物，为宿主提供营养。照片能展示管虫何处聚集，营养关系还要靠生理和样本证据。</p>
+            <button class="record-button" id="open-worms" type="button" aria-pressed="false">在观测窗查看管虫</button>
+            <p class="media-credit"><a href="https://oceanexplorer.noaa.gov/multimedia/daily-image-media-20200714/" target="_blank" rel="noopener noreferrer">管虫原始档案 ↗</a><br>NOAA Ocean Exploration · Galápagos Rift Expedition 2011 · 约 2560 米</p>
+          </details>
+          <a class="continuation" href="#evidence" data-jump="evidence">用档案检验自己的解释 <span aria-hidden="true">↓</span></a>
+        </div>
+      </section>
+
+      <section class="chapter chapter-end" data-chapter="evidence" id="evidence" aria-labelledby="evidence-title">
+        <div class="chapter-body">
+          <p class="kicker">潜航终点 · 4000 米</p>
+          <h2 id="evidence-title">镜头到这里，<br>解释从这里开始。</h2>
+          <p class="lede">观测窗里有档案。你的手记里是亲自选过、比较过的现象。决定下一步该测什么，才能把解释变成可检验的问题。</p>
+          <div class="archive-thumb" role="group" aria-label="深海档案">
+            <button class="record-button" type="button" data-evidence-archive="jelly" aria-pressed="false">打开 Crossota 水母片段</button>
+            <button class="record-button" type="button" data-evidence-archive="rov" aria-pressed="false">查看潜器照亮断层</button>
+            <p class="media-credit" id="evidence-credit">选择档案后，可在观测窗放大观看。</p>
+          </div>
+          <div class="evidence-board">
+            <h3>观测手记</h3>
+            <ul id="log-entries"><li>你的光线对照、海洋雪去向和羽流标记会出现在这里。可沿航线回采任何一项。</li></ul>
+          </div>
+          <fieldset class="experiment evidence-options">
+            <legend>如果想知道管虫的有机物从哪来，下一步做什么？</legend>
+            <label><input type="radio" name="evidence" value="image">再拍一张色彩更清晰的照片</label>
+            <label><input type="radio" name="evidence" value="flow">仅记录烟囱羽流高度</label>
+            <label><input type="radio" name="evidence" value="sample">采集管虫和周围水样，分析共生微生物与碳源</label>
+            <p class="readout" id="evidence-readout" role="status">选择一项，查看它能回答问题的哪一部分。</p>
+          </fieldset>
+          <p>这次下潜可以用三个问题带走：它在什么条件下生活？能量与物质从哪来？目前的证据能说明什么？</p>
+          <details class="field-note sources-note">
+            <summary>科学资料与影像署名</summary>
+            <ul>
+              <li><a href="https://oceanservice.noaa.gov/facts/light_travel.html" target="_blank" rel="noopener noreferrer">NOAA · 阳光在海水中的传播 ↗</a></li>
+              <li><a href="https://oceanexplorer.noaa.gov/ocean-fact/marinesnow/" target="_blank" rel="noopener noreferrer">NOAA Ocean Exploration · 海洋雪 ↗</a></li>
+              <li><a href="https://oceanexplorer.noaa.gov/ocean-fact/photochemo/" target="_blank" rel="noopener noreferrer">NOAA Ocean Exploration · 化能合成 ↗</a></li>
+              <li><a href="https://www.noaa.gov/stories/beauty-in-motion-jellyfish-thats-turning-heads" target="_blank" rel="noopener noreferrer">2016 马里亚纳 · Crossota 档案 ↗</a></li>
+              <li><a href="https://oceanexplorer.noaa.gov/multimedia/deep-discoverer/" target="_blank" rel="noopener noreferrer">2025 Beyond the Blue · Deep Discoverer 档案 ↗</a></li>
+            </ul>
+            <p>观测窗实录来自 NOAA Ocean Exploration。水面和鱼图为本作创作示意。其余过程图为定性解释，实际位置、光强和比例随条件而变。</p>
+          </details>
+          <a class="continuation" href="#surface" data-jump="surface">回到水面 <span aria-hidden="true">↑</span></a>
+        </div>
+      </section>
+    </article>
+  </main>
+</body>
+</html>

@@ -1,5 +1,6 @@
 import { AlertTriangle, Archive, FileDown } from 'lucide-react'
 import { useEffect, useRef } from 'react'
+import { FitRow } from './FitRow'
 
 interface ExportSizeWarningDialogProps {
   open: boolean
@@ -58,7 +59,7 @@ export function ExportSizeWarningDialog({
             </p>
           </div>
         </div>
-        <div className="modal__actions modal__actions--three">
+        <FitRow className="modal__actions modal__actions--three">
           <button type="button" className="secondary-button" onClick={onCancel}>
             取消
           </button>
@@ -79,7 +80,7 @@ export function ExportSizeWarningDialog({
             <Archive size={14} />
             导出网页包（推荐）
           </button>
-        </div>
+        </FitRow>
       </section>
     </div>
   )

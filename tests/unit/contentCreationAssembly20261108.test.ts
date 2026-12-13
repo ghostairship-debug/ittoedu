@@ -11,7 +11,7 @@ import { prepareCourseElementEdits } from '../../src/core/course/courseElementIn
 import { applyComponentOperation, captureComponentOperation } from '../../src/core/drivers/courseV10Operations'
 import { ContentApplyService } from '../../src/main/workbench/contentApply/applyService'
 import { planContentApply } from '../../src/main/workbench/contentApply/application/plan'
-import { typedProfessionalHtmlDraft } from '../../src/main/workbench/contentApply/application/typedProfessionalHtml'
+import { assertRetainedHtmlNativeDeclarations, typedProfessionalHtmlDraft } from '../../src/main/workbench/contentApply/application/typedProfessionalHtml'
 import type { ComponentFrame, ComponentInstance, JsonValue } from '../../src/shared/contracts/component-platform'
 import { testContainerInstance } from '../helpers/glxWorkFixture'
 import { planCourseElementInsertion } from '../../src/core/course/courseElementInsertPlan'
@@ -111,6 +111,17 @@ it('normalizes explicit data-native JSON through the same business owners and re
   expect(typedProfessionalHtmlDraft(invalid)).toMatchObject({ kind: 'web', diagnostic: {
     code: 'html-professional-declaration-retained', message: expect.stringContaining('correct:true'),
   } })
+})
+
+it('reports conflicting choice feedback in an opaque HTML region without replacing the author text', () => {
+  const value = { nativeType: 'choice', inputs: { choice: { options: [{ text: '甲', correct: true }, { text: '乙' }],
+    feedback: { success: '答案甲' } }, feedback: { success: '另一个答案' } } }
+  const content = declaration(value)
+  expect(typedProfessionalHtmlDraft(content)).toMatchObject({ kind: 'web', diagnostic: { code: 'html-professional-declaration-retained',
+    message: expect.stringContaining('inputs.feedback.success 与 inputs.choice.feedback.success 不一致') } })
+  const report = vi.fn()
+  assertRetainedHtmlNativeDeclarations(`<section>\n<guoling-native>${JSON.stringify(value)}</guoling-native></section>`, content, report)
+  expect(report).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ level: 'warning', code: 'html-professional-declaration-retained', line: 2, column: 1 }))
 })
 
 const overlaps = (a: ComponentFrame, b: ComponentFrame) => a.transform[4] < b.transform[4] + b.width && a.transform[4] + a.width > b.transform[4]

@@ -1,8 +1,7 @@
 import type { HostToolServices } from '../../src/core/tools/HostToolServices'
-import { materialListSchema } from '../../src/core/tools/MaterialTools'
 import type { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import type { AttachmentService } from '../../src/main/workbench/attachments/AttachmentService'
-import { dispatchMaterialTool, readMaterialImageSource } from '../../src/main/workbench/execution/MaterialReadTools'
+import { readRunMaterial, readMaterialImageSource } from '../../src/main/workbench/execution/MaterialReadTools'
 import type { ToolRunGrant } from '../../src/shared/workbench/tools'
 
 /** Main's material ports with the real attachment owner and task-frozen grants. */
@@ -26,25 +25,13 @@ export function attachmentHostToolServices(attachments: AttachmentService, host:
         for (const id of ids) { await attachments.readSnapshot(id); sources(runId).add(id) }
       },
       read: async (runId, name, raw) => {
-        const ids = sources(runId)
-        let input = raw
-        if (name === 'material.list') {
-          const requested = materialListSchema.parse(raw)
-          if (requested.path) {
-            const access = grants.get(runId)?.fileAccess
-            if (!access?.workspaceRoot) throw Object.assign(new Error('Task has no workspace file grant'), { code: 'not-authorized' })
-            const file = await host.agentFiles.readAuthorizedFile({ runId, workspaceRoot: access.workspaceRoot,
-              permission: access.permission, conversationHome: access.conversationHome,
-              conversationHomeRoot: access.conversationHomeRoot, boundPaths: Object.values(access.boundPaths ?? {}) }, requested.path)
-            const snapshot = await attachments.receiveBytes({ name: file.name, bytes: file.bytes,
-              source: { kind: 'workspace', authorizationId: runId, pathHint: file.path } }, { signal: controllers.get(runId)?.signal })
-            ids.add(snapshot.id)
-            input = { attachmentId: snapshot.id, offset: requested.offset, limit: requested.limit }
-          }
-        }
-        const result = await dispatchMaterialTool(attachments, ids, name, input, controllers.get(runId)?.signal)
-        if ('admittedSourceIds' in result) for (const id of result.admittedSourceIds ?? []) ids.add(id)
-        return { kind: 'read', data: result.data }
+        return readRunMaterial(attachments, sources(runId), runId, name, raw, source => {
+          const access = grants.get(runId)?.fileAccess
+          if (!access?.workspaceRoot) throw Object.assign(new Error('Task has no workspace file grant'), { code: 'not-authorized' })
+          return host.agentFiles.readAuthorizedFile({ runId, workspaceRoot: access.workspaceRoot,
+            permission: access.permission, conversationHome: access.conversationHome,
+            conversationHomeRoot: access.conversationHomeRoot, boundPaths: Object.values(access.boundPaths ?? {}) }, source)
+        }, controllers.get(runId)?.signal)
       },
       readResource: async ({ runId, resourceId }) => readMaterialImageSource(attachments, sources(runId), resourceId, controllers.get(runId)?.signal),
     },

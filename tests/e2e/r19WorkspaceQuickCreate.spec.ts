@@ -1,5 +1,5 @@
 import { expect, test, type ElectronApplication } from '@playwright/test'
-import { mkdirSync, readFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import { destroyEditor, launchEditor, revealWorkbench, runDirectory } from './r19ChatSpecSupport'
 
@@ -71,22 +71,20 @@ test('r19 V06 快速新建: ＋新建 MD/课件入口与标签关闭', async () 
   }
 })
 
-/**
- * V06 最近列表：可证的真值只有「主进程已持久化」与「跨启动左上切换器可见」。
- * 刻意不断言「同会话内弹层立即出现 B」—— 控制器只在挂载拉取 recent，openWorkspace 成功后不重取。
- */
-test('r19 V06 最近列表: 跨启动真值与顺序', async () => {
+test('r19 V06 最近列表: 跨启动顺序与删除工作空间', async () => {
   test.setTimeout(4 * 60_000)
   const directory = runDirectory('r19-v06-recent-')
   const workspace = join(directory, 'workspace'); mkdirSync(workspace)
   const other = join(directory, 'other'); mkdirSync(other)
+  const notes = join(other, 'notes.txt'); writeFileSync(notes, '保留本地文件')
   const profile = join(directory, 'profile')
   let app: ElectronApplication | undefined
   try {
     app = await launchEditor(profile)
     let page = await app.firstWindow()
     await chooseDirectory(app, workspace)
-    await page.getByRole('button', { name: '打开工作空间', exact: true }).first().click()
+    await page.getByLabel('切换工作空间').click()
+    await page.getByRole('button', { name: '选择其他工作空间文件夹…' }).click()
     await expect(page.locator('.lesson-workspace-switcher > summary strong')).toHaveText(basename(workspace))
     const firstRecent = await page.evaluate(async () => (await window.desktopAPI!.lesson!({ operation: 'recent-workspaces' })).recent ?? [])
     expect(firstRecent.map(normalize), '打开工作空间后主进程必须已持久化').toContain(normalize(workspace))
@@ -111,7 +109,20 @@ test('r19 V06 最近列表: 跨启动真值与顺序', async () => {
     expect(afterSwitch).toHaveLength(2)
     expect(normalize(afterSwitch[0]!), '切到 B 后 recent 首位必须是 B').toBe(normalize(other))
     expect(normalize(afterSwitch[1]!)).toBe(normalize(workspace))
-    console.log('V06 recent', JSON.stringify({ before: recent, after: afterSwitch }))
+
+    await page.getByLabel('切换工作空间').click()
+    const removePrevious = switcher.getByRole('button', { name: '删除工作空间 workspace' })
+    const removeCurrent = switcher.getByRole('button', { name: '删除工作空间 other' })
+    await expect(removeCurrent).toBeVisible()
+    await removePrevious.click()
+    await expect(removePrevious).toHaveCount(0)
+    await expect(page.locator('.lesson-workspace-switcher > summary strong')).toHaveText(basename(other))
+    await removeCurrent.click()
+    await expect(removeCurrent).toHaveCount(0)
+    await expect(page.locator('.lesson-workspace-switcher > summary strong')).toHaveText('选择工作空间')
+    expect(await page.evaluate(async () => (await window.desktopAPI!.lesson!({ operation: 'recent-workspaces' })).recent)).toEqual([])
+    expect(await page.evaluate(() => localStorage.getItem('guoling-last-workspace'))).toBeNull()
+    expect(readFileSync(notes, 'utf8')).toBe('保留本地文件')
   } finally {
     await destroyEditor(app, directory)
   }

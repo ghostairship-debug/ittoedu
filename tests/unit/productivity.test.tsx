@@ -21,8 +21,8 @@ function fixture(): CourseProjectV10 {
   ] }
   return createTestProjectFromLegacy({ schemaVersion: 10, id: 'productivity', revision: 0, title: '正文', definitions: {
     [TEXT_DEFINITION.id]: TEXT_DEFINITION, custom: { id: 'custom', role: 'content', implementation: { kind: 'source', language: 'javascript', source: 'export const text = "旧代码"' } },
-  }, instances: { mixed: { id: 'mixed', definitionId: TEXT_DEFINITION.id, data: json({ ...data, content }) },
-    neighbor: { id: 'neighbor', definitionId: TEXT_DEFINITION.id, data: json(createTextData('旧文')) },
+  }, instances: { mixed: { id: 'mixed', name: '题干', definitionId: TEXT_DEFINITION.id, data: json({ ...data, content }) },
+    neighbor: { id: 'neighbor', name: '解析', definitionId: TEXT_DEFINITION.id, data: json(createTextData('旧文')) },
     global: { id: 'global', definitionId: TEXT_DEFINITION.id, data: json(createTextData('旧文')) },
     code: { id: 'code', definitionId: 'custom', data: { label: '旧文' } } },
     surfaces: [{ id: 'flow', kind: 'flow', title: '正文', childIds: ['mixed', 'neighbor', 'code'] }],
@@ -81,7 +81,14 @@ it('applies checkbox selection from the visible dialog through the real writer a
     fireEvent.change(screen.getByLabelText('查找文字'), { target: { value: '旧文' } })
     fireEvent.change(screen.getByLabelText('替换文字'), { target: { value: '新文' } })
     fireEvent.click(screen.getByText('预览修改'))
-    fireEvent.click(screen.getByText('全不选')); fireEvent.click(screen.getAllByRole('checkbox')[3])
+    const first = screen.getAllByRole('checkbox')[0].closest('label')!
+    expect(Array.from(first.querySelectorAll('mark'), node => node.textContent)).toEqual(['旧文', '新文'])
+    expect(first).not.toHaveTextContent('(mixed)')
+    expect(first.title).toContain('(mixed)')
+    expect(first).toHaveTextContent('题干')
+    expect(screen.getByRole('checkbox', { name: /解析/ })).toBeChecked()
+    fireEvent.click(screen.getByText('全不选')); fireEvent.click(screen.getByRole('checkbox', { name: /解析/ }))
+    expect(screen.getByText('已选 1 / 4 项')).toBeVisible()
     await act(async () => { fireEvent.click(screen.getByText('应用勾选项')) })
     await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1))
     expect(h.model().project.instances.neighbor.data).toMatchObject({ content: { inlines: [{ type: 'text', text: '新文' }] } })

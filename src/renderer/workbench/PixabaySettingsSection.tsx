@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { FitRow } from '../ui/FitRow'
 import type { PixabaySettingsAPI, PixabaySettingsView } from '../../shared/workbench/pixabaySettingsDesktop'
 
 export function PixabaySettingsSection({ api = window.desktopAPI?.pixabaySettings }: { api?: PixabaySettingsAPI }) {
@@ -32,12 +33,12 @@ export function PixabaySettingsSection({ api = window.desktopAPI?.pixabaySetting
       <input type="password" aria-label="Pixabay 自有 API key" autoComplete="off" value={key}
         onChange={event => setKey(event.target.value)} placeholder={settings?.hasUserKey ? '已保存；留空保留现有 key' : '留空使用默认 key'} disabled={busy} />
     </label>
-    <div style={{ display: 'flex', gap: 8 }}>
+    <FitRow className="settings-actions">
       <button type="button" className="secondary-button" disabled={busy || !settings?.secureStorageAvailable || !key.trim()}
         onClick={() => void save(key)}>保存 Pixabay key</button>
       <button type="button" className="secondary-button" disabled={busy || !settings?.hasUserKey}
         onClick={() => void save(null)}>移除自有 key，使用默认</button>
-    </div>
+    </FitRow>
     {message && <small aria-live="polite">{message}</small>}
   </section>
 }

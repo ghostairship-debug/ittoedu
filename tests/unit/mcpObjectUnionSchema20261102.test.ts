@@ -38,6 +38,7 @@ describe('MCP object-union field discovery', () => {
     expect(output.properties).toHaveProperty('path')
     expect(output.anyOf).toBe(schema.anyOf)
     expect(output.$defs).toBe(schema.$defs)
+    expect(() => ListToolsResultSchema.parse({ tools: [{ name: 'object.insert', inputSchema: output }] })).not.toThrow()
   })
   it('preserves values accepted through patternProperties and leaves unevaluated roots alone', () => {
     const schema = { type: 'object', anyOf: [
@@ -97,6 +98,14 @@ describe('MCP object-union field discovery', () => {
     const scoped = { type: 'object', oneOf: [{ type: 'object', properties: { value: { $id: 'urn:local', type: 'string' } }, required: ['value'], additionalProperties: false }] }
     expect(mcpObjectInputSchema(scoped).properties).toEqual({ value: {} })
     expect(mcpObjectInputSchema(scoped).oneOf).toBe(scoped.oneOf)
+  })
+
+  it('does not infer an object root from a cyclic reference or a mixed union', () => {
+    const object = { type: 'object', properties: { value: { type: 'number' } } }
+    const cyclic = { anyOf: [object, { $ref: '#/$defs/loop' }], $defs: { loop: { oneOf: [{ $ref: '#/$defs/loop' }] } } }
+    const mixed = { anyOf: [object, { oneOf: [{ type: 'string' }] }] }
+    expect(mcpObjectInputSchema(cyclic)).toBe(cyclic)
+    expect(mcpObjectInputSchema(mixed)).toBe(mixed)
   })
 })
 

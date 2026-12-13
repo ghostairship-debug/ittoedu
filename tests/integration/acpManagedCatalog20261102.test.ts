@@ -20,7 +20,7 @@ const call = (name: string, args: Record<string, unknown> = {}): ResidentMcpCall
   params: { name, arguments: args }, delivery: Promise.resolve(true), notify: () => undefined })
 type Reply = { isError: boolean; structuredContent: { result: any } }
 
-it('announces managed capabilities before the prompt without granting read-only, stopped or revoked operations', async () => {
+it('keeps idle managed discovery small and canonical calls retain read-only, stopped and revoked boundaries', async () => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'acp-real-host-catalog-'))
   cleanups.push(async () => { await fs.rm(directory, { recursive: true, force: true, maxRetries: 8, retryDelay: 25 }) })
   const workspace = path.join(directory, 'workspace')
@@ -66,12 +66,13 @@ it('announces managed capabilities before the prompt without granting read-only,
   const withoutRootFields = catalog.tools.filter(tool => !(tool.inputSchema as Record<string, unknown>).properties).map(tool => tool.name)
   expect(withoutRootFields).toEqual([])
   const names = catalog.tools.map(tool => tool.name)
-  expect(names).toEqual(expect.arrayContaining(['file.open', 'file.write', 'project.read', 'project.apply', 'file.save', 'handoff.read']))
-  for (const name of ['file.write', 'project.apply', 'file.save']) expect(catalog.tools.find(tool => tool.name === name)?.inputSchema).toBeTruthy()
+  expect(names).toEqual(expect.arrayContaining(['tools.load', 'tools.call', 'workbench.state', 'operation.read', 'handoff.read']))
+  for (const name of ['file.open', 'file.write', 'project.read', 'project.apply', 'file.save', 'course.createFromHtml']) expect(names).not.toContain(name)
+  expect(catalog.tools.find(tool => tool.name === 'tools.call')).not.toHaveProperty('annotations.readOnlyHint', true)
   await expect(invoke('file.write', { mode: 'create', path: 'idle.txt', content: 'forbidden' })).rejects.toThrow('没有活动任务')
   await expect(fs.stat(path.join(workspace, 'idle.txt'))).rejects.toMatchObject({ code: 'ENOENT' })
 
-  await service.activateManaged()
+  await service.prepareManagedTask({ documents: [{ documentId: initial.documentId, writable: [{ kind: 'document' }] }], capabilityProfile: 'general' })
   const readOnlyOpen = await invoke('file.open', { path: 'lesson.glx' })
   expect(readOnlyOpen.isError).toBe(false)
   expect(readOnlyOpen.structuredContent.result.data.writable).toBe(false)
@@ -80,6 +81,7 @@ it('announces managed capabilities before the prompt without granting read-only,
   const readOnlyBefore = await host.internalAPI.read(initial.documentId)
   const content = JSON.stringify({ title: 'Workspace edit' })
   expect((await invoke('project.apply', { project: readTarget, path: 'project.json', content })).isError).toBe(true)
+  expect((await invoke('tools.call', { name: 'project.apply', input: { project: readTarget, path: 'project.json', content } })).isError).toBe(true)
   expect((await invoke('file.save', { target: readTarget })).isError).toBe(true)
   expect((await invoke('file.write', { mode: 'create', path: 'readonly.txt', content: 'forbidden' })).isError).toBe(true)
   expect(await host.internalAPI.read(initial.documentId)).toEqual(readOnlyBefore)
@@ -88,7 +90,13 @@ it('announces managed capabilities before the prompt without granting read-only,
 
   await service.suspendManaged()
   permission = 'workspace'
-  await service.activateManaged()
+  await service.prepareManagedTask({ documents: [], capabilityProfile: 'general' })
+  const activeCatalog = await service.request(sessionId, { ...call(''), method: 'tools/list' }) as { tools: Array<{ name: string; inputSchema: any }> }
+  expect(activeCatalog.tools.some(tool => tool.name === 'project.apply' || tool.name === 'course.createFromHtml')).toBe(false)
+  expect(activeCatalog.tools.find(tool => tool.name === 'file.create')!.inputSchema.properties.kind.enum).toEqual(['markdown', 'text', 'html'])
+  const discovery = await invoke('tools.load')
+  expect(discovery.isError).toBe(false)
+  expect(discovery.structuredContent.result.data).toMatchObject({ loaded: [], available: expect.any(Array) })
   const opened = await invoke('file.open', { path: 'lesson.glx' })
   expect(opened.isError).toBe(false)
   expect(opened.structuredContent.result.data.writable).toBe(true)
@@ -113,7 +121,7 @@ it('announces managed capabilities before the prompt without granting read-only,
   // A native client can refresh its fixed map between turns, after stop clears
   // the old Gateway run's scoped catalog. Discovery is not a new grant.
   const idleAgain = await service.request(sessionId, { ...call(''), method: 'tools/list' }) as { tools: Array<{ name: string }> }
-  expect(idleAgain.tools.map(tool => tool.name)).toEqual(expect.arrayContaining(['file.write', 'project.apply', 'file.save']))
+  expect(idleAgain.tools.map(tool => tool.name)).toEqual(names)
   await expect(invoke('file.write', { mode: 'create', path: 'revoked.txt', content: 'forbidden' })).rejects.toThrow('没有活动任务')
   await expect(fs.stat(path.join(workspace, 'revoked.txt'))).rejects.toMatchObject({ code: 'ENOENT' })
   expect(await fs.readFile(filename)).toEqual(savedBytes)

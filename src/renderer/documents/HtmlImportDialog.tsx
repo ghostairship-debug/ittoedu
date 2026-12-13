@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import './htmlImportDialog.css'
 
 export interface HtmlImportDestination {
   locationId: string
@@ -24,23 +25,25 @@ export function HtmlImportDialog({ sourceName, destinations, busy, error, onCanc
     return () => window.removeEventListener('keydown', escape)
   }, [busy, onCancel])
   return <div className="modal-backdrop" role="presentation" onMouseDown={() => { if (!busy) onCancel() }}>
-    <section role="dialog" aria-modal="true" aria-labelledby="html-import-title" className="modal" onMouseDown={event => event.stopPropagation()} style={{ width: 'min(560px, 92vw)', padding: 24 }}>
+    <section role="dialog" aria-modal="true" aria-labelledby="html-import-title" className="modal html-import-dialog" onMouseDown={event => event.stopPropagation()}>
       <h2 id="html-import-title">导入 HTML 页面</h2>
-      <p>{sourceName ? `来源：${sourceName}` : '选择本地 HTML 文件，导入为可运行的互动页。'}</p>
-      <label style={{ display: 'grid', gap: 6, marginBottom: 12 }}>目标页面
-        <select aria-label="导入目标页面" value={locationId} disabled={busy} onChange={event => { setLocationId(event.target.value); setAnchorBlockId('') }}>
-          {destinations.map(target => <option key={target.locationId} value={target.locationId}>
-            {target.surfaceType === 'slide' ? '演示页' : '流式布局'} · {target.label}
-          </option>)}
-        </select>
-      </label>
-      {selected?.surfaceType === 'flow' && <label style={{ display: 'grid', gap: 6, marginBottom: 12 }}>正文位置
-        <select aria-label="HTML 正文位置" value={anchorBlockId} disabled={busy} onChange={event => setAnchorBlockId(event.target.value)}>
-          <option value="">当前章节正文（自动）</option>
-          {selected.anchors?.map(anchor => <option key={anchor.blockId} value={anchor.blockId}>在「{anchor.label}」之后</option>)}
-        </select>
-      </label>}
-      {error && <p role="alert">{error}</p>}
+      <div className="html-import-dialog__fields">
+        <p>{sourceName ? `来源：${sourceName}` : '选择本地 HTML 文件，导入为可运行的互动页。'}</p>
+        <label>目标页面
+          <select aria-label="导入目标页面" value={locationId} disabled={busy} onChange={event => { setLocationId(event.target.value); setAnchorBlockId('') }}>
+            {destinations.map(target => <option key={target.locationId} value={target.locationId}>
+              {target.surfaceType === 'slide' ? '演示页' : '流式布局'} · {target.label}
+            </option>)}
+          </select>
+        </label>
+        {selected?.surfaceType === 'flow' && <label>正文位置
+          <select aria-label="HTML 正文位置" value={anchorBlockId} disabled={busy} onChange={event => setAnchorBlockId(event.target.value)}>
+            <option value="">当前章节正文（自动）</option>
+            {selected.anchors?.map(anchor => <option key={anchor.blockId} value={anchor.blockId}>在「{anchor.label}」之后</option>)}
+          </select>
+        </label>}
+        {error && <p role="alert">{error}</p>}
+      </div>
       <div className="modal__actions">
         <button type="button" className="secondary-button" disabled={busy} onClick={onCancel}>取消</button>
         <button type="button" className="primary-button" disabled={busy || !selected} onClick={() => selected && onImport({ locationId: selected.locationId,

@@ -27,6 +27,9 @@ it('starts the App light-editing port without a document and commits its page ac
     expect(port.captureObject()).toBeNull()
 
     await bridge.connect(api)
+    expect(port.capturePage()).toBeNull()
+    expect(port.readSelection()).toEqual({ page: null, object: null })
+    await bridge.create()
     const target = port.capturePage()!
     expect(target).toMatchObject({ kind: 'page', documentId: bridge.read().activeDocumentId })
     const before = await host.internalAPI.read(target.documentId)

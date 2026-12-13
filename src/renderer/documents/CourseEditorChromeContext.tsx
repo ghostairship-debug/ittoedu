@@ -1,50 +1,48 @@
-import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from 'react'
-export type CourseEditorMode = 'light' | 'deep'
+import { createContext, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+
 export interface CourseEditorChrome {
   documentId: string | null
-  mode: CourseEditorMode
-  setMode(mode: CourseEditorMode): void
-  workbench?: {
-    documentStatus: ReactNode
-  }
+  workbench?: { documentStatus: ReactNode }
 }
-export const CourseEditorChromeContext = createContext<CourseEditorChrome>({ documentId: null, mode: 'deep', setMode: () => {} })
+export const CourseEditorChromeContext = createContext<CourseEditorChrome>({ documentId: null })
 export const useCourseEditorChrome = () => useContext(CourseEditorChromeContext)
-/** View-only slots keep the surface's existing navigation owner in the active toolbar. */
-const CourseToolbarSlots = createContext<{
-  mode: CourseEditorMode
+
+/** Surface navigation stays with the runtime and renders in the single course toolbar. */
+const CourseToolbarSlot = createContext<{
   generating: boolean
-  targets: Partial<Record<CourseEditorMode, HTMLElement>>
-  register(mode: CourseEditorMode, element: HTMLElement | null): void
+  inlineView: boolean
+  target: HTMLSpanElement | null
+  register(element: HTMLSpanElement | null): void
 } | null>(null)
-export function CourseNavigationToolbarHost({ mode }: { mode: CourseEditorMode }) {
-  const slots = useContext(CourseToolbarSlots)
-  const register = slots?.register
-  const ref = useCallback((element: HTMLSpanElement | null) => register?.(mode, element), [mode, register])
-  return <span ref={ref} className="course-navigation-toolbar-host" data-toolbar-mode={mode} />
+export const useCourseNavigationToolbarSlot = () => useContext(CourseToolbarSlot)
+
+export function CourseNavigationToolbarHost() {
+  const slot = useCourseNavigationToolbarSlot()
+  return <span ref={slot?.register} className="course-navigation-toolbar-host" />
 }
-export const useCourseNavigationToolbarSlot = () => useContext(CourseToolbarSlots)
-export function CourseAdvancedChrome({ children }: { children: ReactNode }) {
-  const { mode } = useCourseEditorChrome()
-  return <div className="course-advanced-chrome" hidden={mode === 'light'}>{children}</div>
-}
-export function CourseEditorFrame({ children, lightTools, readOnly }: {
-  children: ReactNode; lightTools: ReactNode; readOnly?: boolean
+
+export function CourseEditorFrame({ children, toolbar, readOnly }: {
+  children: ReactNode; toolbar: ReactNode; readOnly?: boolean
 }) {
-  const { mode, documentId } = useCourseEditorChrome()
-  const [targets, setTargets] = useState<Partial<Record<CourseEditorMode, HTMLElement>>>({})
-  const register = useCallback((slot: CourseEditorMode, element: HTMLElement | null) => {
-    setTargets(current => {
-      if (current[slot] === element || !current[slot] && !element) return current
-      const next = { ...current }
-      if (element) next[slot] = element
-      else delete next[slot]
-      return next
-    })
+  const { documentId } = useCourseEditorChrome()
+  const frame = useRef<HTMLDivElement>(null)
+  const [inlineView, setInlineView] = useState(false)
+  const [target, register] = useState<HTMLSpanElement | null>(null)
+  // The file tree and docked assistant can resize the toolbar without a window resize.
+  useLayoutEffect(() => {
+    const element = frame.current
+    if (!element || typeof ResizeObserver === 'undefined') return
+    const update = () => setInlineView(element.clientWidth >= 1120)
+    const observer = new ResizeObserver(update)
+    observer.observe(element)
+    update()
+    return () => observer.disconnect()
   }, [])
-  const slots = useMemo(() => ({ mode, targets, register, generating: readOnly === true }), [mode, targets, register, readOnly])
-  return <CourseToolbarSlots.Provider value={slots}><div className={`app-shell course-editor-frame course-editor-frame--${mode}${readOnly ? ' course-editor-frame--generating' : ''}`} data-document-id={documentId ?? undefined} data-editor-mode={mode}>
-    <div hidden={mode !== 'light'}>{lightTools}</div>
-    {children}
-  </div></CourseToolbarSlots.Provider>
+  const slot = useMemo(() => ({ target, register, inlineView, generating: readOnly === true }), [target, inlineView, readOnly])
+  return <CourseToolbarSlot.Provider value={slot}>
+    <div ref={frame} className={`app-shell course-editor-frame${readOnly ? ' course-editor-frame--generating' : ''}`} data-document-id={documentId ?? undefined}>
+      {toolbar}
+      {children}
+    </div>
+  </CourseToolbarSlot.Provider>
 }

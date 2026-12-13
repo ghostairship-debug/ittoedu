@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><title>月面上的同一道痕</title><meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+/* editorial style */
+.match .archive-copy { position:absolute; top:119px; left:104px; width:529px }
+.match .archive-copy .credit { color:var(--soft) }
+.match h1 { font-size:85px; line-height:1.12; margin:36px 0 }
+.match .intro { line-height:1.58; max-width:507px; font-size:28px }
+.match .caption { max-width:453px; top:697px; left:105px; position:absolute; font-size:23px; line-height:1.55; color:var(--soft) }
+.match .comparison {
+  --split:52%; position:absolute; width:1083px; height:775px; top:95px; left:732px;
+  background:#141418; overflow:hidden; isolation:isolate; touch-action:none; cursor:ew-resize;
+}
+.match .plate { position:absolute; inset:0; pointer-events:none }
+.match .plate.historical { background:#24242a; clip-path:inset(0 calc(100% - var(--split)) 0 0) }
+.match .coordinates { position:absolute; width:1920px; height:1080px; transform:translate(-823.66px,-256.5px) scale(1.425); transform-origin:0 0 }
+.match .cloud { width:1920px; height:1080px }
+.match .archive-original { position:absolute; width:4113px; height:4140px; max-width:none; transform-origin:0 0; 
+  transform:matrix3d(.156048833,.0189887994,0,.0000435738861,.0210212536,.121951845,0,.0000161999486,0,0,1,0,731.017869,326.045105,0,1) }
+.match .divider { position:absolute; left:var(--split); inset-block:0; width:2px; background:#f7f6f2; box-shadow:0 0 19px #1616208c; pointer-events:none }
+.match .divider .handle { display:grid; place-items:center; position:absolute; top:45%; width:62px; height:54px; left:-30px; border-radius:31px; background:var(--paper); color:var(--ink); box-shadow:0 2px 16px #0005; font-size:27px; font-family:ui-monospace, monospace }
+.match .compare-note { position:absolute; left:732px; top:896px; display:flex; align-items:center; gap:34px; color:var(--soft) }
+.match .toggle-plate { font-size:19px; min-height:48px }
+.match .contrast { color:#eff0ff; position:absolute; padding:2px 0; pointer-events:none; text-shadow:0 1px 11px #000,0 0 12px #000 }
+.match .left-tag { top:19px; left:24px }
+.match .right-tag { top:19px; right:24px }
+.match .landmark { position:absolute; width:94px; height:78px; pointer-events:none; border:1px solid #f7f6f2a8; top:214px; left:620px; border-radius:45%; rotate:-4deg; box-shadow:0 0 24px #10101435 }
+.match .landmark-text { top:272px; left:738px; }
+.match .stage-link { position:absolute; left:105px; bottom:105px }
+.match .external { position:absolute; inset:0; background:#101014; color:var(--silver) }
+.match .external h2 { color:var(--silver); font-size:90px; line-height:1.12 }
+.match .external-copy { position:absolute; left:105px; width:432px; top:198px; z-index:1 }
+.match .external-copy p { margin-top:35px; font-size:27px; line-height:1.6; color:#d4d3d9 }
+.match .spacecraft-figure { position:absolute; top:166px; right:0; width:1392px; height:780px }
+.match .spacecraft-figure::after { content:""; position:absolute; inset:0; background:linear-gradient(90deg,#101014 0%,#10101400 13%); pointer-events:none; }
+.match .state-times { position:absolute; top:78px; right:101px; display:flex; gap:26px }
+.match .state-times button { color:#e6ecff; font:21px ui-monospace,monospace; opacity:.62 }
+.match .state-times button[aria-pressed="true"] { opacity:1 }
+.match .spacecraft-credit { position:absolute; bottom:68px; left:105px; color:#bebdc9 }
+.match .spacecraft-control { color:#e6ecff; right:106px; bottom:74px; position:absolute }
+.match .back-compare { position:absolute; top:79px; left:104px; color:#e6ecff }
+</style></head><body>
+<main class="stage match" aria-label="用月面底片和可见地貌重建飞船姿态">
+  <section class="comparison-state">
+    <header class="archive-copy">
+      <p class="credit">06　/　重建的依据</p>
+      <h1 class="serif">月面上的<br>同一道痕</h1>
+      <p class="intro">绕月时，另一台相机拍下连续的月面。把底片边缘和月球地图对齐，就能查出飞船怎样转动。</p>
+    </header>
+    <figure class="comparison" tabindex="0" role="slider" aria-label="拖动接缝比较历史底片和对应的月面重建" aria-valuemin="0" aria-valuemax="100" aria-valuenow="52">
+      <div class="plate"><div class="coordinates"><img class="cloud" src="media/recon-vertical-3601.jpg" alt="NASA SVS 月面重建，包含叠入的原底片" /></div></div>
+      <div class="plate historical"><div class="coordinates"><img class="archive-original" src="media/lunar-photo-as08-12-2141.jpg" alt="历史底片 AS08-12-2141，沿相同地貌投影对齐" /></div></div>
+      <p class="credit contrast left-tag">历史底片</p><p class="credit contrast right-tag">含底片的月面重建</p>
+      <span class="landmark" aria-hidden="true"></span><p class="credit contrast landmark-text">Meitner C</p>
+      <span class="divider" aria-hidden="true"><span class="handle">↔</span></span>
+    </figure>
+    <p class="caption">拖动图上的白色双箭头，确认两边的环形地貌是一处。研究者用这样的参照推回飞船的方向。</p>
+    <div class="compare-note" aria-label="对照快捷控制"><button type="button" class="link-control toggle-plate" data-cut="100">仅历史底片</button><button type="button" class="link-control toggle-plate" data-cut="52">并看</button><button type="button" class="link-control toggle-plate" data-cut="0">看重建</button><span class="credit">NASA Johnson / NASA SVS</span></div>
+    <button type="button" class="next stage-link" data-match-outside>看飞船姿态<span class="arrow" aria-hidden="true">↗</span></button>
+  </section>
+  <section class="external dark" hidden>
+    <figure class="spacecraft-figure">
+      <img class="layer" data-outside-frame="3541" src="media/recon-exterior-3541.jpg" alt="任务时刻 075:48:17 的飞船舱外重建，地球可见" />
+      <img class="layer" data-outside-frame="4224" src="media/recon-exterior-4224.jpg" alt="首幅彩照对应时刻的飞船舱外重建" hidden />
+    </figure>
+    <button type="button" class="link-control back-compare" data-match-return>←　月面对照</button>
+    <div class="state-times" role="group" aria-label="选择已证实的舱外画面">
+      <button type="button" class="link-control" data-outside="3541" aria-pressed="true">075:48:17</button>
+      <button type="button" class="link-control" data-outside="4224" aria-pressed="false">约 075:48:40</button>
+    </div>
+    <div class="external-copy">
+      <h2 class="serif">飞船在转</h2>
+      <p>月面底片提供了连续的方位线索。研究者据此还原飞船姿态，发现同一颗地球在不同窗框里的位置随着滚转改变。</p>
+    </div>
+    <p class="spacecraft-credit credit">NASA SVS · 舱外重建</p>
+    <button type="button" class="next spacecraft-control" data-nav-next="scene.next">回到那一张<span class="arrow" aria-hidden="true">↗</span></button>
+  </section>
+</main>
+<script>
+/* editorial runtime */
+const comparator = document.querySelector(".comparison");
+const historicalTag = comparator.querySelector(".left-tag");
+const reconstructionTag = comparator.querySelector(".right-tag");
+const study = document.querySelector(".comparison-state");
+const exterior = document.querySelector(".external");
+const outsideButton = document.querySelector("[data-match-outside]");
+const returnButton = document.querySelector("[data-match-return]");
+let divided = 52;
+let activePointer = null;
+let lastTime = "3541";
+let formalStates = false;
+function divide(value) {
+  divided = Math.max(0,Math.min(100,value));
+  comparator.setAttribute("aria-valuenow",Math.round(divided));
+  comparator.style.setProperty("--split",divided+"%");
+  historicalTag.hidden = divided < 17;
+  reconstructionTag.hidden = divided > 77;
+}
+function splitAt(event) {
+  const bounds = comparator.getBoundingClientRect();
+  divide(100*(event.clientX-bounds.left)/bounds.width);
+}
+comparator.addEventListener("pointerdown",event=>{activePointer=event.pointerId;comparator.setPointerCapture(activePointer);splitAt(event);});
+comparator.addEventListener("pointermove",event=>{ if (event.pointerId===activePointer) splitAt(event); });
+comparator.addEventListener("lostpointercapture",()=>{activePointer=null});
+comparator.addEventListener("keydown",event=>{
+  const values={ArrowLeft:divided-2,ArrowRight:divided+2,Home:0,End:100};
+  if (!(event.key in values)) return;
+  event.preventDefault();
+  divide(values[event.key]);
+});
+document.querySelectorAll("[data-cut]").forEach(control=>control.addEventListener("click",()=>divide(Number(control.dataset.cut))));
+document.querySelectorAll("[data-outside]").forEach(control=>control.addEventListener("click",()=>{
+  lastTime = control.dataset.outside;
+  document.querySelectorAll("[data-outside]").forEach(link=>link.setAttribute("aria-pressed",String(link.dataset.outside===lastTime)));
+  document.querySelectorAll("[data-outside-frame]").forEach(frame=>frame.hidden=frame.dataset.outsideFrame!==lastTime);
+}));
+function showExterior(value) {
+  study.hidden = value;
+  exterior.hidden = !value;
+  document.body.classList.toggle("dark",value);
+}
+outsideButton.addEventListener("click",()=>{ if (!formalStates) showExterior(true); });
+returnButton.addEventListener("click",()=>{ if (!formalStates) showExterior(false); });
+window.addEventListener("edition:navigation",({detail:nav})=>{
+  const scene=nav.read().scenes.find(entry=>entry.name.includes("怎样知道飞船在转"));
+  const transfer=scene?.targets?.find(entry=>entry.name==="飞船外视");
+  const reset=scene?.targets?.find(entry=>entry.name==="月面比对");
+  if (transfer?.action && reset?.action) {
+    formalStates=true;
+    nav.bindControl(outsideButton,transfer.action);
+    nav.bindControl(returnButton,reset.action);
+    const sync=()=>{ if (nav.readLocation()===scene.id) showExterior(nav.read().progress?.stepName==="飞船外视"); };
+    nav.subscribe(sync);
+    sync();
+  }
+});
+</script></body></html>

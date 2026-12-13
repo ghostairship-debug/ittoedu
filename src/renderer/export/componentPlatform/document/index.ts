@@ -11,6 +11,7 @@ import { componentBackgroundChain, resolveComponentBackground, resolveComponentS
 import { collectComponentAssetCredits } from '../../course/courseCredits'
 import { transformPoint } from '../../../../core/components/geometry'
 import { outputImageDimensions, outputImageGeometry, affineOutputPicture, isShearedOutputMatrix } from '../../outputImage'
+import { base64ToBytes } from '../../../../shared/base64'
 import { bytesToDataUrl } from '../../base64'
 import { flowCompositionPictureSlices } from '../../course/flowCompositionPictures'
 import { hasUnsupportedXmlText } from '../../xmlText'
@@ -80,7 +81,7 @@ export async function buildComponentDocx(document: ComponentExportDocument, opti
       if (capture && affine) {
         const frame = (block.outputFrame ?? block.instance.frame)!
         const picture = await affineOutputPicture(bytesToDataUrl(capture.bytes, capture.mimeType), frame, frame.transform)
-        capture = { bytes: Uint8Array.from(atob(picture.dataUrl.split(',')[1]!), character => character.charCodeAt(0)), mimeType: 'image/png', width: picture.bounds.width, height: picture.bounds.height }
+        capture = { bytes: base64ToBytes(picture.dataUrl.split(',')[1]!), mimeType: 'image/png', width: picture.bounds.width, height: picture.bounds.height }
         pictureFrames.set(block.instance.id, { width: picture.bounds.width, height: picture.bounds.height, transform: [1, 0, 0, 1, picture.bounds.x, picture.bounds.y] })
       }
       if (capture) await outputImageDimensions(capture.bytes, capture.mimeType)

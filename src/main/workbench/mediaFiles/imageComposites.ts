@@ -2,7 +2,7 @@ import { getImageDecoder } from '../imageDecoder'
 import type { MediaFileOperation } from '../../../shared/workbench/mediaFiles'
 
 type Placement = Extract<MediaFileOperation, { type: 'image.place' }>
-type Mosaic = Extract<MediaFileOperation, { type: 'image.mosaic' }>
+type Mosaic = Extract<MediaFileOperation, { type: 'image.mosaic' | 'image.mosaic-region' }>
 
 export async function placeImage(op: Placement, box: { width: number; height: number; left: number; top: number }) {
   const { width, height, left, top } = box
@@ -23,12 +23,16 @@ export async function placeImage(op: Placement, box: { width: number; height: nu
   return { input: await rendered.png().toBuffer(), left, top }
 }
 
-/** Downsample only the affected patch, then clip the pixels with a round pen mask. */
+/** Downsample only the affected patch, then clip to the pen or the selected mask. */
 export async function mosaicPatch(working: Buffer, width: number, height: number, op: Mosaic) {
   const sharp = getImageDecoder()
-  const stroke = Math.max(1, op.strokeWidth * Math.min(width, height)), radius = stroke / 2
+  const stroke = op.type === 'image.mosaic' ? Math.max(1, op.strokeWidth * Math.min(width, height)) : 0, radius = stroke / 2
   let left = width, right = 0, top = height, bottom = 0
-  for (const { x, y } of op.points) {
+  if (op.type === 'image.mosaic-region') for (const rect of op.rectangles) {
+    left = Math.min(left, rect.x * width); right = Math.max(right, (rect.x + rect.width) * width)
+    top = Math.min(top, rect.y * height); bottom = Math.max(bottom, (rect.y + rect.height) * height)
+  }
+  else for (const { x, y } of op.points) {
     left = Math.min(left, x * width - radius); right = Math.max(right, x * width + radius)
     top = Math.min(top, y * height - radius); bottom = Math.max(bottom, y * height + radius)
   }
@@ -36,11 +40,18 @@ export async function mosaicPatch(working: Buffer, width: number, height: number
   const w = Math.min(width, Math.ceil(right)) - left, h = Math.min(height, Math.ceil(bottom)) - top
   const mini = await sharp(working).extract({ left, top, width: w, height: h })
     .resize(Math.max(1, Math.round(w / op.block)), Math.max(1, Math.round(h / op.block)), { fit: 'fill' }).png().toBuffer()
-  const points = op.points.map(({ x, y }) => `${(x * width - left).toFixed(2)},${(y * height - top).toFixed(2)}`).join(' ')
-  const dot = op.points[0]!
-  const mask = Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}">
-    <polyline points="${points}" fill="none" stroke="white" stroke-width="${stroke}" stroke-linecap="round" stroke-linejoin="round"/>
-    <circle cx="${dot.x * width - left}" cy="${dot.y * height - top}" r="${radius}" fill="white"/></svg>`)
+  let shape: string
+  if (op.type === 'image.mosaic-region') {
+    const path = op.rectangles.map(rect =>
+      `M${rect.x * width - left},${rect.y * height - top}h${rect.width * width}v${rect.height * height}h-${rect.width * width}Z`).join('')
+    shape = `<path d="${path}" shape-rendering="crispEdges" fill="white"/>`
+  } else {
+    const points = op.points.map(({ x, y }) => `${(x * width - left).toFixed(2)},${(y * height - top).toFixed(2)}`).join(' ')
+    const dot = op.points[0]!
+    shape = `<polyline points="${points}" fill="none" stroke="white" stroke-width="${stroke}" stroke-linecap="round" stroke-linejoin="round"/>
+      <circle cx="${dot.x * width - left}" cy="${dot.y * height - top}" r="${radius}" fill="white"/>`
+  }
+  const mask = Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}">${shape}</svg>`)
   const input = await sharp(mini).resize(w, h, { fit: 'fill', kernel: 'nearest' }).ensureAlpha()
     .composite([{ input: mask, blend: 'dest-in' }]).png().toBuffer()
   return { input, left, top }

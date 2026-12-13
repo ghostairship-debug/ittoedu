@@ -273,6 +273,31 @@ it('workflow freezes raw text and intent through Main queue, restart, lost ACK a
   } finally { await restored.shutdown() }
 })
 
+it.each(['supported', 'unsupported'] as const)('sends a Studio object proposal without tools or a workspace grant (tools %s)', async tools => {
+  const requests: { messages: unknown[]; tools?: unknown[] }[] = []
+  const f = await fixture(async (_url, options) => {
+    const request = JSON.parse(String(options?.body)); requests.push(request)
+    return finalReplyResponse(request.model, '{"changes":[{"id":"title","patch":{"text":"潮汐"}}]}')
+  }, true)
+  try {
+    await configureConversation(f.settings, 'http://127.0.0.1:1/v1', tools)
+    const space = await f.service.operate({ type: 'workspace', root: f.workspace }) as { workspace: { workspaceId: string } }
+    const conversation = await f.service.operate({ type: 'create-conversation', workspaceId: space.workspace.workspaceId,
+      element: { kind: 'element', documentId: 'studio:' + randomUUID(), label: '设计图层' } }) as ConversationRecord
+    const sent = await f.service.operate({ type: 'send', workspaceId: conversation.workspaceId, conversationId: conversation.conversationId,
+      submissionId: randomUUID(), expectedRevision: conversation.revision, text: '请修改选中对象。\n{"instruction":"/workflow 改标题","items":[{"id":"title"}]}',
+      documents: [], permission: 'read-only' }) as ExecutionSendResult
+    const run = await f.service.engine.wait(sent.run!.runId)
+    expect(run.status).toBe('completed')
+    expect(run.input.workspaceRoot).toBeUndefined()
+    expect(run.workflow).toBeUndefined()
+    expect(requests).toHaveLength(1)
+    expect(requests[0]!.tools ?? []).toEqual([])
+    expect(JSON.stringify(requests[0]!.messages)).toContain('/workflow 改标题')
+    expect(run.messages.at(-1)?.content).toContain('潮汐')
+  } finally { await f.service.shutdown() }
+})
+
 it('workflow intent without an executed graph stays partial after a real Engine natural reply', async () => {
   const requests: Array<{ model: string; tools: Array<{ function: { name: string } }>; messages: unknown[] }> = []
   const transport: typeof fetch = async (_url, options) => {
@@ -423,10 +448,10 @@ it('NI01 startNext retains accepted selection baseline through a preceding queue
   expect(queuedPreview).toBe('provider')
   expect((await h.documents.internalAPI.read(h.document.documentId)).model).toMatchObject({ source: '123 before DONE\n' })
 })
-async function configureConversation(settings: ExecutionSettingsStore, baseURL: string) {
+async function configureConversation(settings: ExecutionSettingsStore, baseURL: string, tools: 'supported' | 'unsupported' = 'supported') {
   const saved = await settings.saveConnection({ apiKey: 'fixture-secret', connection: {
     provider: 'fixture', protocol: 'openai-chat', baseURL, accountId: 'fixture-account', authKind: 'api-key', billing: { kind: 'unknown' },
-    capabilities: { tools: 'supported', vision: 'unknown', stream: 'supported', reasoning: 'unknown' },
+    capabilities: { tools, vision: 'unknown', stream: 'supported', reasoning: 'unknown' },
   } })
   await settings.saveProfile({ expectedRevision: 0, roles: {
     conversation: { connectionId: saved.connection.id, model: 'fixture-model' }, vision: null, imageGenerate: null, imageEdit: null,

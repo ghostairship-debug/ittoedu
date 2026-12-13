@@ -1,4 +1,5 @@
 import type { PublishedCourseV2Payload } from '../../../shared/publishedCourseTypes'
+import { base64ToBytes } from '../../../shared/base64'
 import { capturePublishedCourseV2Stage } from '../playerCapture'
 import { publishedCourseV2Schema } from '../../../shared/contracts/published-course-v2/schema'
 import { courseSlideCanvas } from '../../../shared/slideCanvas'
@@ -60,7 +61,7 @@ export async function buildFlowDocxWithCharts(payload: PublishedCourseV2Payload,
     const dataUrl = await capturePublishedCourseV2Stage({ payload: capturePayload, locationId: location.id, surfaceId, layerItemId: item.layerItemId, includeGlobalLayerItems: true })
     const assetId = 'controller-capture:' + item.layerItemId
     if (!dataUrl.startsWith('data:image/png;base64,')) throw new Error('控制台捕获未返回 PNG')
-    capturedAssets.set(assetId, { bytes: Uint8Array.from(atob(dataUrl.slice(dataUrl.indexOf(',') + 1)), c => c.charCodeAt(0)), mimeType: 'image/png' })
+    capturedAssets.set(assetId, { bytes: base64ToBytes(dataUrl.slice(dataUrl.indexOf(',') + 1)), mimeType: 'image/png' })
     if (output === payload) output = structuredClone(payload)
     const target = output.globalLayerItems.find(e => e.item.layerItemId === item.layerItemId)!.item
     if (target.kind === 'component') target.staticFallbackAssetId = assetId

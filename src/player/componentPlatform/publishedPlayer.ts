@@ -1,3 +1,4 @@
+import { base64ToBytes } from '../../shared/base64'
 import { publishedCourseV3Schema, type PublishedImplementation } from '../../shared/contracts/component-platform/published'
 import { nanoid } from 'nanoid'
 import { spatialPlaybackPathId } from '../surfaces/spatial/componentPlatform/graph'
@@ -43,7 +44,7 @@ function embeddedAssetBytes(url: string): Uint8Array {
   if (comma < 0) throw new Error('内嵌资源缺少数据分隔符')
   const payload = url.slice(comma + 1)
   if (/;base64$/i.test(url.slice(5, comma))) {
-    return Uint8Array.from(atob(decodeURIComponent(payload)), character => character.charCodeAt(0))
+    return base64ToBytes(payload.includes('%') ? decodeURIComponent(payload) : payload)
   }
   // Percent escapes represent bytes, including binary values that are not UTF-8.
   const encoded = new TextEncoder().encode(payload), bytes = new Uint8Array(encoded.length)
@@ -200,7 +201,7 @@ export async function mountPublishedCourseV4(value: unknown, root: HTMLElement, 
       const compiled = (source as Extract<PublishedImplementation, { kind: 'source' }>).compiled
       if (!compiled) throw new Error('此源码未附可执行ESM；原始源码已保留')
       return prepareSandboxComponent({ format: 'esm', code: compiled.code, css: compiled.css ?? '', diagnostics: [] }, signal,
-        { state: () => player.runtime.stateSnapshot(), targetChanges: true, targets: profile => player.runtime.targetSnapshots(profile), teacherController,
+        { state: () => player.runtime.stateSnapshot(), targetChanges: true, targets: profile => player.runtime.targetSnapshots(profile),targetTransport: profile => player.runtime.targetSnapshotTransport(profile), teacherController,
           webInstance: instance => hasWebContentData(instance.data) ? resolveWebResourceBindings(instance, id => (player.runtime.contentAssetUrl(id) ?? publishedResourceUrls[id]) ? webRuntimeResourceAddress(id) : undefined, options.report, source.resourceBindings) : instance,
           authorHtml: instance => {
             const key = componentDefinitionBuiltinKey(model.project.definitions[instance.definitionId]), data = instance.data
@@ -211,7 +212,7 @@ export async function mountPublishedCourseV4(value: unknown, root: HTMLElement, 
           connectOrigins: () => model.project.logic?.network?.connectOrigins ?? [], themeCss: () => player.runtime.themeCss(), resources: () => ({ ...publishedResourceUrls, ...player.runtime.resourceUrls() }), resourceBindings: source.resourceBindings, bootstrap: options.componentBootstrap })
     },
     resolveBuiltin: async (_key, signal, instance) => ({ ...await prepareSandboxComponent({ format: 'esm', code: webContentRealmSource(), css: '', diagnostics: [] }, signal,
-      { builtinKey: _key, state: () => player.runtime.stateSnapshot(), targetChanges: true, targets: profile => player.runtime.targetSnapshots(profile), teacherController,
+      { builtinKey: _key, state: () => player.runtime.stateSnapshot(), targetChanges: true, targets: profile => player.runtime.targetSnapshots(profile),targetTransport: profile => player.runtime.targetSnapshotTransport(profile), teacherController,
         instance: instance => resolveWebResourceBindings(instance, id => (player.runtime.contentAssetUrl(id) ?? publishedResourceUrls[id]) ? webRuntimeResourceAddress(id) : undefined, options.report), htmlAuthoring: true,
         connectOrigins: () => model.project.logic?.network?.connectOrigins ?? [], themeCss: () => player.runtime.themeCss(), resources: () => ({ ...publishedResourceUrls, ...player.runtime.resourceUrls() }), bootstrap: options.componentBootstrap }), webModuleGraph: (instance.data as unknown as WebRuntimeData).moduleGraph }),
   })

@@ -280,6 +280,10 @@ export class HtmlActionDesktopPort implements HtmlActionFramePort {
   async frameToken(context: PageActionAutomationContext): Promise<string> { return frameFor(context).frame.frameToken }
 
   async observeAndCapture(context: PageActionAutomationContext, frameToken: string, signal?: AbortSignal): Promise<{ state: HtmlPageState; capture: HtmlActionCapture }> {
+    const contents = isPublishedActionContext(context) ? frameFor(context, frameToken).contents : undefined
+    // Keep the hidden Published window compositing while collecting this observation.
+    // Without a capturer Chromium can deliver its pending animation frames at 1 Hz.
+    contents?.beginFrameSubscription(true, () => {})
     const deadline = new ObservationDeadline(signal, this.observationTimeoutMs)
     try {
       const state = await this.readObservation(context, frameToken, deadline)
@@ -287,7 +291,10 @@ export class HtmlActionDesktopPort implements HtmlActionFramePort {
       const capture = await this.captureReady(context, frameToken, deadline)
       deadline.check('complete')
       return { state, capture }
-    } finally { deadline.dispose() }
+    } finally {
+      deadline.dispose()
+      if (contents && !contents.isDestroyed()) contents.endFrameSubscription()
+    }
   }
 
   async observe(context: PageActionAutomationContext, frameToken: string, signal?: AbortSignal): Promise<HtmlPageState> {

@@ -1,8 +1,10 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
-import { FileText, Folder, Paperclip, SlidersHorizontal, Shield, Plus, Sparkles, ChevronLeft } from 'lucide-react'
+import { AtSign, CircleAlert, FileText, Folder, MessageCircleQuestion, Paperclip, SlidersHorizontal, Shield, Plus, Sparkles, ChevronLeft } from 'lucide-react'
 import type { SkillCatalogEntry } from '../../shared/workbench/skillCatalogDesktop'
 import { parseExecutionCommand } from '../../shared/workbench/execution'
+import { useWorkbenchSurface } from '../lessonWorkspace/view/WorkbenchSurface'
+import { studioReferenceChoices } from './studioDraftReferences'
 import type { AttachmentActions } from './attachments/AttachmentComposer'
 import { composerTrigger, isLeadingComposerCommand, replaceComposerTrigger, type ComposerTrigger } from './composerTrigger'
 
@@ -12,6 +14,9 @@ interface Props {
   workspaceDirectory?: string; actions: Pick<AttachmentActions, 'addFiles' | 'canAdd' | 'referenceEntries' | 'canReference'>
   onKeyDown(event: KeyboardEvent<HTMLTextAreaElement>): void
   onCompositionStart(): void; onCompositionEnd(): void
+  mentionRef?: RefObject<HTMLButtonElement | null>
+  onStudioReference?(text: string): void
+  allowAttachments?: boolean
   onModel(): void; onPermission(): void; onNewConversation(): void; onReference(selection: boolean): void; onReferencePage?(): void; onReferenceObject?(): void
 }
 interface WorkspaceEntry { entryId: string; name: string; kind: 'file' | 'directory' }
@@ -20,6 +25,7 @@ interface Choice { id: string; label: string; detail?: string; group: string; ic
 
 /** Only transient candidate UI; draft, references and intake stay with their existing owners. */
 export function ConversationInput(props: Props) {
+  const surface = useWorkbenchSurface()
   const [trigger, setTrigger] = useState<ComposerTrigger | null>(null)
   const [active, setActive] = useState(0), [loading, setLoading] = useState(false), [error, setError] = useState('')
   const [skills, setSkills] = useState<readonly SkillCatalogEntry[]>([]), [warnings, setWarnings] = useState<readonly string[]>([])
@@ -31,7 +37,7 @@ export function ConversationInput(props: Props) {
   useEffect(() => { live.current = true; return () => { live.current = false; generation.current++ } }, [])
   const place = () => {
     const rect = props.inputRef.current?.getBoundingClientRect()
-    if (rect) { const width = Math.min(360, rect.width, window.innerWidth - 16); setPosition({ width, left: Math.max(8, Math.min(rect.left, window.innerWidth - width - 8)), bottom: Math.max(8, window.innerHeight - rect.top + 6) }) }
+    if (rect) { const width = Math.min(360, Math.max(240, rect.width), window.innerWidth - 16); setPosition({ width, left: Math.max(8, Math.min(rect.left, window.innerWidth - width - 8)), bottom: Math.max(8, window.innerHeight - rect.top + 6) }) }
   }
   const loadDirectory = async (id: string, trail: Directory[], selectedWorkspace = workspaceId, pageCursor?: string) => {
     const service = window.desktopAPI?.workspaceFiles
@@ -54,7 +60,9 @@ export function ConversationInput(props: Props) {
       catch (failure) { if (live.current && token === generation.current) setError(failure instanceof Error ? failure.message : 'Skill目录未能读取') }
       finally { if (live.current && token === generation.current) setLoading(false) }
     } else {
-      if (!props.workspaceDirectory || !window.desktopAPI?.workspaceFiles) { setEntries([]); setError('请先打开工作空间；当前文档和选区仍可引用。'); return }
+      setEntries([]); setDirectories([]); setCursor(undefined); setError('')
+      if (props.allowAttachments === false) return
+      if (!props.workspaceDirectory || !window.desktopAPI?.workspaceFiles) { setError(surface?.mode === 'studio' ? '' : '请先打开工作空间，当前文档和选区仍可引用。'); return }
       const token = ++generation.current
       try { const root = await window.desktopAPI.workspaceFiles({ type: 'root', directory: props.workspaceDirectory }); if (live.current && token === generation.current) await loadDirectory(root.rootEntryId, [{ id: root.rootEntryId, name: '工作空间' }], root.workspaceId) }
       catch (failure) { if (live.current && token === generation.current) setError(failure instanceof Error ? failure.message : '工作空间未能读取') }
@@ -66,9 +74,8 @@ export function ConversationInput(props: Props) {
     // A query filters already loaded metadata; it does not re-scan on every keystroke.
     // eslint-disable-next-line react-hooks/exhaustive-deps
     return () => { generation.current++ }
-  }, [trigger?.kind, props.workspaceDirectory])
+  }, [trigger?.kind, props.workspaceDirectory, props.allowAttachments])
   useEffect(() => { if (props.disabled || props.readOnly) setTrigger(null) }, [props.disabled, props.readOnly])
-  useEffect(() => { const node = props.inputRef.current; if (node) { node.style.height = 'auto'; node.style.height = `${Math.min(180, Math.max(68, node.scrollHeight))}px` } }, [props.value, props.inputRef])
   useEffect(() => {
     if (!trigger) return
     const dismiss = (event: PointerEvent) => { if (!popup.current?.contains(event.target as Node) && event.target !== props.inputRef.current) setTrigger(null) }
@@ -82,19 +89,38 @@ export function ConversationInput(props: Props) {
     props.onChange(next.text); setTrigger(null)
     if (restoreFocus) requestAnimationFrame(() => { props.inputRef.current?.focus(); props.inputRef.current?.setSelectionRange(next.caret, next.caret) })
   }
-  const command = (id: string, label: string, icon: Choice['icon'], action: () => void): Choice => ({ id, label, icon, group: '常用操作', select: () => { if (id === 'attach' && !props.actions.canAdd) { setError('附件正在处理，请稍后再添加。'); return }; consume('', false); action() } })
+  const command = (id: string, label: string, icon: Choice['icon'], action: () => void): Choice => ({ id, label, icon, group: '常用操作', select: () => {
+    if (id === 'attach' && !props.actions.canAdd) { setError('附件正在处理，请稍后再添加。'); return }
+    consume('', false)
+    action()
+  } })
+  const referenceChoices = (): Choice[] => {
+    if (surface?.mode !== 'studio') return surface?.mode === 'home' && !surface.hasDocument ? [] : [
+      { id: 'document', label: '当前文件', group: '当前上下文', icon: FileText, select: () => { consume(); props.onReference(false) } },
+      { id: 'selection', label: '当前选区', group: '当前上下文', icon: FileText, select: () => { consume(); props.onReference(true) } },
+      ...(props.onReferencePage ? [{ id: 'page', label: '当前页', group: '当前上下文', icon: FileText, select: () => { consume(); props.onReferencePage?.() } }] : []),
+      ...(props.onReferenceObject ? [{ id: 'object', label: '当前对象', group: '当前上下文', icon: FileText, select: () => { consume(); props.onReferenceObject?.() } }] : []),
+    ]
+    return studioReferenceChoices(surface).map(({ id, label, detail, source }) => ({
+      id, label, detail, group: '当前上下文', icon: FileText,
+      select: () => {
+        const snapshot = source.current?.()
+        if (!snapshot) { setError(label + '已变更，请重新选择。'); return }
+        if (props.onStudioReference) { consume(); props.onStudioReference(snapshot) }
+        else consume((trigger?.from ? '\n' : '') + snapshot + '\n')
+      },
+    }))
+  }
   const choices: Choice[] = trigger?.kind === '/' ? [
     ...(isLeadingComposerCommand(props.value, trigger) ? [{ id: 'workflow-command', label: '/workflow', detail: '本次任务使用 Workflow；请填写任务目标', group: '任务', icon: Sparkles, select: () => consume('/workflow ') }] : []),
     ...skills.map(skill => ({ id: skill.name, label: skill.name, detail: skill.description, group: 'Skill', icon: Sparkles, select: () => consume(`使用「${skill.name}」Skill：`) })),
-    command('attach', '添加附件', Paperclip, props.actions.addFiles), command('model', '选择模型', SlidersHorizontal, props.onModel),
+    ...(props.allowAttachments === false ? [] : [command('attach', '添加附件', Paperclip, props.actions.addFiles)]),
+    command('model', '选择模型', SlidersHorizontal, props.onModel),
     command('permission', '权限设置', Shield, props.onPermission), command('conversation', '新建会话', Plus, props.onNewConversation),
   ] : trigger?.kind === '@' ? [
+    ...referenceChoices(),
     ...entries.map(entry => ({ id: entry.entryId, label: entry.name, detail: directories.map(item => item.name).join('/'), group: '工作空间文件', icon: entry.kind === 'directory' ? Folder : FileText,
       select: () => { if (entry.kind === 'directory') { setActive(0); void loadDirectory(entry.entryId, [...directories, { id: entry.entryId, name: entry.name }]) } else if (props.actions.canReference) { consume(); props.actions.referenceEntries(workspaceId, [entry.entryId]) } else setError('附件正在处理，请稍后再引用文件。') } })),
-    { id: 'document', label: '当前文件', group: '当前上下文', icon: FileText, select: () => { consume(); props.onReference(false) } },
-    { id: 'selection', label: '当前选区', group: '当前上下文', icon: FileText, select: () => { consume(); props.onReference(true) } },
-    ...(props.onReferencePage ? [{ id: 'page', label: '当前页', group: '当前上下文', icon: FileText, select: () => { consume(); props.onReferencePage?.() } }] : []),
-    ...(props.onReferenceObject ? [{ id: 'object', label: '当前对象', group: '当前上下文', icon: FileText, select: () => { consume(); props.onReferenceObject?.() } }] : []),
   ] : []
   const query = trigger?.query.toLocaleLowerCase() ?? ''
   const filtered = choices.filter(choice => `${choice.label} ${choice.detail ?? ''} ${choice.id}`.toLocaleLowerCase().includes(query))
@@ -114,14 +140,36 @@ export function ConversationInput(props: Props) {
     props.onKeyDown(event)
   }
   return <>
+    {surface && <button type="button" className="execution-assistant__compact-status" title="展开对话查看详情" onClick={surface.expand}>
+      <span className="execution-assistant__compact-error" title="查看错误"><CircleAlert size={14} aria-label="出错" /><span>出错</span></span>
+      <span className="execution-assistant__compact-pending" title="查看待处理事项"><MessageCircleQuestion size={14} aria-label="待处理"/><span>待处理</span></span>
+    </button>}
     <textarea ref={props.inputRef} aria-label="给果铃AI发消息" aria-describedby="assistant-composer-hint" aria-expanded={Boolean(trigger)} aria-controls={trigger ? menuId : undefined}
       aria-activedescendant={trigger && filtered[selected] ? `${menuId}-${selected}` : undefined} data-attachment-paste-target value={props.value} disabled={props.disabled} readOnly={props.readOnly}
-      placeholder="描述你要讨论或完成的内容；/ 操作，@ 引用"
+      placeholder="问果铃 AI，或 @ 引用项目文件…" title="按 / 选择操作，按 @ 引用文件与选区"
       onFocus={props.onFocus} onBlur={props.onBlur} onKeyDown={keyDown}
       onCompositionStart={() => { composing.current = true; setTrigger(null); props.onCompositionStart() }}
       onCompositionEnd={event => { composing.current = false; props.onCompositionEnd(); setTrigger(composerTrigger(event.currentTarget.value, event.currentTarget.selectionStart)) }}
-      onChange={event => { props.onChange(event.target.value); if (!composing.current) { setActive(0); setTrigger(composerTrigger(event.target.value, event.target.selectionStart)) }; const node = event.currentTarget; node.style.height = 'auto'; node.style.height = `${Math.min(180, Math.max(68, node.scrollHeight))}px` }}
-      onSelect={event => { if (trigger && !composing.current) setTrigger(composerTrigger(event.currentTarget.value, event.currentTarget.selectionStart)) }} />
+      onChange={event => { props.onChange(event.target.value); if (!composing.current) { setActive(0); setTrigger(composerTrigger(event.target.value, event.target.selectionStart)) } }}
+      onSelect={event => {
+        if (!trigger || composing.current) return
+        const { value, selectionStart: caret } = event.currentTarget
+        // A click in the picker can report textarea selection on mouseup,
+        // before the option's click. Button-opened pickers have no typed @.
+        if (trigger.from === trigger.to) {
+          if (caret !== trigger.from) setTrigger({ ...trigger, from: caret, to: caret })
+        } else setTrigger(composerTrigger(value, caret))
+      }} />
+    <button ref={props.mentionRef} type="button" className="execution-assistant__mention" aria-label="引用文件与选区" title="引用文件与选区 (@)"
+      disabled={props.disabled || props.readOnly} aria-haspopup="listbox" aria-expanded={trigger?.kind === '@'}
+      onMouseDown={event => event.preventDefault()} onClick={() => {
+        const input = props.inputRef.current
+        if (!input || composing.current) return
+        input.focus()
+        // The picker button has no typed token to remove from the draft.
+        const caret = input.selectionStart
+        setTrigger({ kind: '@', query: '', from: caret, to: caret })
+      }}><AtSign size={16} /></button>
     {trigger && createPortal(<div ref={popup} className="execution-assistant__command-menu" style={position}>
       <header><strong>{trigger.kind === '/' ? 'Skill与常用操作' : '引用工作空间内容'}</strong><button type="button" aria-label="关闭候选" onClick={() => { setTrigger(null); props.inputRef.current?.focus() }}>×</button></header>
       {trigger.kind === '@' && directories.length > 1 && <button type="button" onMouseDown={event => event.preventDefault()} onClick={() => { const trail = directories.slice(0, -1); setActive(0); void loadDirectory(trail.at(-1)!.id, trail) }}><ChevronLeft size={14} />返回上一级 · {directories.at(-1)?.name}</button>}

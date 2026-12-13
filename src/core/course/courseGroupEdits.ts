@@ -27,6 +27,17 @@ function ungroupStyle(group: ComponentInstance): Record<string, JsonValue> {
   if(reason)throw new Error('此组仍承担 '+reason+' 的共同绘制；请先处理该效果再解除组合')
   return Object.fromEntries(Object.entries(style).filter(([key])=>inherited.test(key)))
 }
+function inheritedStyleChanges(id: string, style: ComponentInstance['style'], inheritedStyle: Record<string, JsonValue>) {
+  const childStyle = Object.fromEntries(Object.entries(style ?? {}).map(([name,value]) => [cssName(name),value]))
+  if ((inheritedStyle['font-size'] !== undefined || inheritedStyle.font !== undefined) && Object.entries(childStyle).some(([name,value])=> /^(font-size|font|line-height|letter-spacing|word-spacing)$/.test(name) && /(?:[\d.]|calc\().*(?:em|ex|ch|%)/.test(String(value))))
+    throw new Error('子对象仍使用依赖该组字体的相对排印，请先落实排印尺寸：'+id)
+  if (inheritedStyle.font !== undefined && Object.keys(childStyle).some(name=>name.startsWith('font-')||name==='line-height'))
+    throw new Error('该组字体简写与子对象排印存在组合关系，请先落实字体字段：'+id)
+  return Object.entries(inheritedStyle).filter(([name]) => {
+    const own = childStyle[name]
+    return own === undefined || own === 'inherit' || own === 'unset'
+  })
+}
 function assertUngroupReferences(project: CourseProjectV10, group: ComponentInstance): void {
   const effective = group.implementationOverride ?? project.definitions[group.definitionId]?.implementation
   if (effective?.kind !== 'builtin' || effective.key !== 'guoling.group' || !group.childIds?.length)
@@ -62,13 +73,31 @@ export function prepareCourseGroup(project: CourseProjectV10, requestedIds: read
   const owners = ids.map(id=>freeOwner(project,id)), first = owners[0]!
   const edits: ComponentEdit[] = [], selectedIds: string[] = []
   const presentations = new Map<string, NonNullable<NonNullable<ComponentInstance['container']>['presentation']>>()
-  const mapStateFrames = (children: readonly string[], oldParent: AffineMatrix, newParent: AffineMatrix) => {
+  const mapStateOverrides = (children: readonly string[], oldParent: AffineMatrix, newParent: AffineMatrix,
+    ungroup?: { group: ComponentInstance; inheritedStyle: Record<string, JsonValue> }) => {
     for(const instance of Object.values(project.instances)) {
-      const presentation=presentations.get(instance.id) ?? instance.container?.presentation
-      if(!presentation?.states.some(state=>children.some(id=>state.overrides[id]?.frame)))continue
-      const next=presentations.get(instance.id) ?? structuredClone(presentation)
-      for(const state of next.states)for(const id of children){const override=state.overrides[id];if(override?.frame){const mapped=reparentFrame(override.frame,oldParent,newParent);override.frame={...mapped,transform:[...mapped.transform]}}}
-      presentations.set(instance.id,next)
+      let next = presentations.get(instance.id)
+      const presentation = next ?? instance.container?.presentation
+      if (!presentation) continue
+      for (const [index, state] of presentation.states.entries()) for (const id of children) {
+        const current = state.overrides[id]
+        if (!current) continue
+        const override = { ...current }
+        if (current.frame) {
+          const mapped = reparentFrame(current.frame, oldParent, newParent)
+          override.frame = { ...mapped, transform: [...mapped.transform] }
+        }
+        if (ungroup) {
+          // State styles replace the entire base style. Only explicit visibility overrides can undo a hidden parent.
+          if (current.style) override.style = { ...current.style, ...Object.fromEntries(inheritedStyleChanges(id, current.style, ungroup.inheritedStyle)) }
+          if (ungroup.group.visible === false && current.visible === true) override.visible = false
+          if (ungroup.group.playbackInitialVisibility === 'hidden' && current.playbackInitialVisibility === 'inherit') override.playbackInitialVisibility = 'hidden'
+        }
+        if (equalComponentValue(current, override)) continue
+        next ??= structuredClone(presentation)
+        next.states[index].overrides[id] = override
+      }
+      if (next) presentations.set(instance.id, next)
     }
   }
   const appendPresentations=()=>{for(const [surfaceId,presentation] of presentations)edits.push({type:'surface.presentation.set',surfaceId,presentation})}
@@ -98,7 +127,7 @@ export function prepareCourseGroup(project: CourseProjectV10, requestedIds: read
       if (flowPlacement) edits.push({ type:'instance.flowPlacement.set',instanceId:id,flowPlacement:null })
       edits.push({type:'instance.move',instanceId:id,container:{kind:'instance',instanceId:groupId},index,frame:{...mapped,transform:[...mapped.transform]}})
     })
-    mapStateFrames(sorted,IDENTITY_MATRIX,frame.transform);appendPresentations()
+    mapStateOverrides(sorted,IDENTITY_MATRIX,frame.transform);appendPresentations()
     return {edits,selectedIds:[groupId]}
   }
   const projected = new Map<string,string[]>()
@@ -108,10 +137,15 @@ export function prepareCourseGroup(project: CourseProjectV10, requestedIds: read
     const inheritedStyle=ungroupStyle(group),key=JSON.stringify(owner)
     const siblings=projected.get(key) ?? [...containerChildIds(project,owner)],index=siblings.indexOf(group.id)
     const children=group.childIds!,decoration=groupPaintSplit(project,group,allocateId)
+    const hidden = {
+      ...(group.visible === false ? { visible: false } : {}),
+      ...(group.playbackInitialVisibility === 'hidden' ? { playbackInitialVisibility: 'hidden' as const } : {}),
+    }
     const backgroundIds:string[]=[]
     if(decoration){
       if(decoration.definition)edits.push({type:'definition.set',definition:decoration.definition})
       decoration.instance.frame={...group.frame!,transform:[...group.frame!.transform]}
+      Object.assign(decoration.instance, hidden)
       if (group.flowPlacement) decoration.instance.flowPlacement = group.flowPlacement
       edits.push({type:'instance.insert',container:owner,index,instances:[decoration.instance],rootIds:[decoration.instance.id]})
       backgroundIds.push(decoration.instance.id);selectedIds.push(decoration.instance.id)
@@ -119,22 +153,15 @@ export function prepareCourseGroup(project: CourseProjectV10, requestedIds: read
     for(const [offset,id] of children.entries()) {
       freeOwner(project,id)
       const child=project.instances[id]!
-      const childStyle=Object.fromEntries(Object.entries(child.style ?? {}).map(([name,value])=>[cssName(name),value]))
-      if ((inheritedStyle['font-size'] !== undefined || inheritedStyle.font !== undefined) && Object.entries(childStyle).some(([name,value])=> /^(font-size|font|line-height|letter-spacing|word-spacing)$/.test(name) && /(?:[\d.]|calc\().*(?:em|ex|ch|%)/.test(String(value))))
-        throw new Error('子对象仍使用依赖该组字体的相对排印，请先落实排印尺寸：'+id)
-      if(inheritedStyle.font!==undefined && Object.keys(childStyle).some(name=>name.startsWith('font-')||name==='line-height'))
-        throw new Error('该组字体简写与子对象排印存在组合关系，请先落实字体字段：'+id)
       const mapped=reparentFrame(child.frame!,group.frame!.transform,IDENTITY_MATRIX)
       edits.push({type:'instance.move',instanceId:id,container:owner,index:index+backgroundIds.length+offset,frame:{...mapped,transform:[...mapped.transform]}})
       if (group.flowPlacement) edits.push({ type:'instance.flowPlacement.set',instanceId:id,flowPlacement:group.flowPlacement })
-      for(const [name,value] of Object.entries(inheritedStyle)) {
-        const own=Object.entries(child.style ?? {}).find(([k])=>cssName(k)===name)?.[1]
-        if(own===undefined || own==='inherit' || own==='unset')edits.push({type:'style.set',instanceId:id,path:[name],value})
-      }
-      if(group.visible===false)edits.push({type:'instance.patch',instanceId:id,patch:{visible:false}})
+      for (const [name, value] of inheritedStyleChanges(id, child.style, inheritedStyle))
+        edits.push({type:'style.set',instanceId:id,path:[name],value})
+      if (nonEmpty(hidden)) edits.push({type:'instance.patch',instanceId:id,patch:hidden})
       selectedIds.push(id)
     }
-    mapStateFrames(children,group.frame!.transform,IDENTITY_MATRIX)
+    mapStateOverrides(children,group.frame!.transform,IDENTITY_MATRIX,{group,inheritedStyle})
     siblings.splice(index,1,...backgroundIds,...children);projected.set(key,siblings)
     edits.push({type:'instance.remove',instanceId:group.id})
   }

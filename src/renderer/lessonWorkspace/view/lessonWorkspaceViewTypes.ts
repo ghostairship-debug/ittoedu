@@ -6,6 +6,7 @@ import type { RecoverableDocumentFilePort } from '../../documentFiles/documentFi
 import type { SaveDirectoryContext } from '../../../shared/workbench/desktop'
 import type { DocumentTabsController, ActiveDocumentTarget } from '../controller/useDocumentTabsController'
 export interface LessonWorkspaceViewProps {
+  onActiveDocumentChange?: import('../LessonWorkspaceShell').LessonWorkspaceShellProps['onActiveDocumentChange']
   workspaceFiles?: WorkspaceFilesAPI;
   state: {
     workspace: string | null;
@@ -34,6 +35,7 @@ export interface LessonWorkspaceViewProps {
   actions: {
     run(action: () => Promise<void>): Promise<void>;
     openWorkspace(directory?: string, create?: boolean, onOpened?: () => void): Promise<void>;
+    removeWorkspace(directory: string): Promise<void>;
     activate(
       lesson: LessonWorkspace,
     ): Promise<void>;

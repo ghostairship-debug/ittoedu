@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { bindOfficeCardEdit, validateOfficeCardPath } from '../../src/main/workbench/execution/officeCardScope'
+import { bindOfficeCardEdit, officeCardProposal, validateOfficeCardPath } from '../../src/main/workbench/execution/officeCardScope'
 import type { OfficeCardTarget } from '../../src/shared/workbench/fileContext'
 
 const bind = (selection: NonNullable<OfficeCardTarget['selection']>) => ({
@@ -70,6 +70,28 @@ describe('Office AI card write scope', () => {
     ] } } }
     expect(() => bindOfficeCardEdit(bind({ format: 'xlsx', sheet: 'Data', ranges: ['A1:B3', 'C1:C3'] }), edit)).not.toThrow()
     expect(() => bindOfficeCardEdit(bind({ format: 'xlsx', sheet: 'Data', ranges: ['A1:C1', 'A3:C3', 'A2', 'C2'] }), edit)).toThrow('选区')
+  })
+
+  it('keeps PowerPoint table edits on the selected cells, including gaps and the owning table', () => {
+    const part = 'ppt/slides/slide1.xml', partVersion = 'a'.repeat(64)
+    const target = bind({ format: 'pptx', page: 0, part, shapeIds: ['7'], tableCells: [{ row: 0, column: 1 }, { row: 1, column: 0 }] })
+    const table = { slide: 0, part, partVersion, shapeId: '7' }
+    const cell = (row: number, column: number) => ({ ...table, type: 'tableCell', row, column, text: '新文字' })
+    const edit = (...edits: unknown[]) => ({ name: 'office.edit', input: { path: target.path, content: { format: 'pptx', edits } } })
+    expect(() => bindOfficeCardEdit(target, edit(cell(0, 1), cell(1, 0)))).not.toThrow()
+    const short = { type: 'tableCell', slide: 0, shapeId: '7', row: 0, column: 1, text: 'short' }
+    expect(() => bindOfficeCardEdit(target, edit(short))).not.toThrow()
+    expect(() => bindOfficeCardEdit(target, edit(short), true)).toThrow('选区')
+    expect(() => bindOfficeCardEdit(target, edit({ ...short, part, partVersion }), true)).not.toThrow()
+    expect(() => bindOfficeCardEdit(target, edit({ ...short, slide: 1 }))).toThrow('选区')
+    expect(() => bindOfficeCardEdit(target, edit({ ...short, part: 'ppt/slides/slide2.xml' }))).toThrow('选区')
+    expect(officeCardProposal(target, edit(cell(1, 0)))).toContain('第 2 行第 1 列改为\n新文字')
+    for (const invalid of [cell(0, 0), { ...cell(1, 0), shapeId: '8' }, { ...cell(0, 1), slide: 1 },
+      { ...table, type: 'transform', width: 300 }]) {
+      expect(() => bindOfficeCardEdit(target, edit(cell(0, 1), invalid))).toThrow('选区')
+    }
+    expect(() => bindOfficeCardEdit(target, { name: 'office.deepEdit', input: { path: target.path,
+      content: { format: 'pptx', target: table, edit: { path: [], xml: null } } } })).toThrow('所选范围')
   })
 
   it('preserves PowerPoint text outside the captured substring', () => {

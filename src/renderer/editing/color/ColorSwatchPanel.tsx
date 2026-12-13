@@ -1,5 +1,5 @@
 import { useContext, useEffect, useRef, useState } from 'react'
-import { COMMON_COLOR_PRESETS, ProjectColorPaletteContext, type ColorPreset } from '../../ui/ColorInput'
+import { COMMON_COLOR_PRESETS, normalizeOpaqueColor, ProjectColorPaletteContext, type ColorPreset } from '../../ui/ColorInput'
 import { readRecentColors, rememberRecentColor } from './recentColors'
 import './colorSwatch.css'
 
@@ -32,7 +32,7 @@ export interface ColorSwatchPanelProps {
 export function ColorSwatchPanel({ label, value, variant = 'color', onPick }: ColorSwatchPanelProps) {
   const projectColors = useContext(ProjectColorPaletteContext)
   const [recent, setRecent] = useState(() => readRecentColors(variant))
-  const [custom, setCustom] = useState(false)
+  const [custom, setCustom] = useState<'keyboard' | 'pointer' | null>(null)
   const picker = useRef<HTMLInputElement>(null)
   const current = normalized(value)
   const pick = (color: string | null) => {
@@ -68,7 +68,9 @@ export function ColorSwatchPanel({ label, value, variant = 'color', onPick }: Co
       <div className="color-swatch-panel__grid" role="radiogroup" aria-label="最近使用">{shownRecent.map(color => swatch({ name: color, value: color }, `recent-${color}`))}</div>
     </>}
     {custom
-      ? <label className="color-swatch-panel__custom">自定义<input ref={picker} type="color" aria-label="自定义颜色" defaultValue={current ?? (variant === 'highlight' ? '#fff3a3' : '#1f2937')} /></label>
-      : <button type="button" className="color-swatch-panel__more" onMouseDown={event => event.preventDefault()} onClick={() => setCustom(true)}>更多颜色…</button>}
+      ? <label className="color-swatch-panel__custom">自定义<input ref={picker} type="color" aria-label="自定义颜色" autoFocus={custom === 'keyboard'}
+          defaultValue={normalizeOpaqueColor(current ?? '') ?? (variant === 'highlight' ? '#fff3a3' : '#1f2937')} /></label>
+      : <button type="button" className="color-swatch-panel__more" onMouseDown={event => event.preventDefault()}
+          onClick={event => setCustom(event.currentTarget === document.activeElement ? 'keyboard' : 'pointer')}>更多颜色…</button>}
   </div>
 }

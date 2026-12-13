@@ -3,7 +3,7 @@ import { join, resolve } from 'node:path'
 
 export type LunaAcceptanceEffort = 'none' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'
 export type LunaAcceptanceConcurrency = number | 'owner'
-export type OAuthAcceptanceModel = 'gpt-6-luna' | 'gpt-6.1-sol'
+export type OAuthAcceptanceModel = 'gpt-6-luna' | 'gpt-6.1-sol' | 'gpt-6.2-sol'
 export type OAuthAcceptanceEffort = LunaAcceptanceEffort
 export type OAuthAcceptanceSelection = { model: OAuthAcceptanceModel; effort: OAuthAcceptanceEffort }
 export type OAuthAcceptanceLaunchOptions = { model?: OAuthAcceptanceModel; runtimeRoot?: string }

@@ -1,12 +1,19 @@
 // @vitest-environment jsdom
 import { createRef } from 'react'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import PptxGenJS from 'pptxgenjs'
 import type { EditorSession, SlideEditor, SlideEditorOptions } from '@web-ppt/editor'
 import type { PptxPreviewSnapshot } from '../../src/shared/workbench/officePreview'
 import type { OfficeEditorHandle } from '../../src/renderer/documentFiles/office/officeEditorHandle'
-import { inspectOfficeContent } from '../../src/main/workbench/office/OfficeContentService'
+import { applyOfficeContent, inspectOfficeContent } from '../../src/main/workbench/office/OfficeContentService'
+import { validateOfficeFileCandidate } from '../../src/main/workbench/office/officeFileCandidate'
+import { bindOfficeCardEdit } from '../../src/main/workbench/execution/officeCardScope'
+import { executionFileContextSchema, formatExecutionFileContext } from '../../src/shared/workbench/fileContext'
+import { OfficeSelectionHost } from '../../src/renderer/documentFiles/office/OfficeSelectionTools'
+import { elementCards } from '../../src/renderer/workbench/elementCards/elementCardController'
+import { officeFocus } from '../../src/renderer/workbench/officeFocus'
+import { fileFocusReference, fileReferenceLabel } from '../../src/renderer/workbench/composerFileReferences'
 import { PptxFileEditor } from '../../src/renderer/documentFiles/office/PptxFileEditor'
 import { copyPptxObjects, queryPptxTableSelection } from '../../src/renderer/documentFiles/office/pptxCanvasCommands'
 import type { PptxFilePreviewProps } from '../../src/renderer/documentFiles/office/PptxFilePreview'
@@ -50,7 +57,7 @@ beforeEach(() => {
   playback.props = null
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
 })
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks() })
+afterEach(() => { cleanup(); officeFocus.setOpenFiles([], null); vi.unstubAllGlobals(); vi.restoreAllMocks() })
 function props() {
   return { snapshot: original, name: 'canvas.pptx', onCommit: vi.fn(async (_binding, bytes: Uint8Array) => ({ ...original, bytes, binding: { ...original.binding, fileVersion: 'saved' } })),
     onUndo: vi.fn(async () => {}), onRedo: vi.fn(async () => {}), onReload: vi.fn(async () => {}), onEdit: vi.fn(async () => {}), onDirtyChange: vi.fn(), onFocusChange: vi.fn() }
@@ -67,6 +74,63 @@ async function ready() {
 }
 
 describe('PPT host draft, clipboard and focus boundaries', () => {
+  it('hands a single table cell to chat and the AI card and resumes manual work there after a draft edit', async () => {
+    const ppt = new PptxGenJS()
+    ppt.addSlide().addTable([[{ text: '相同' }, { text: '相同' }], [{ text: '下一行' }, { text: '保留' }]], { x: 1, y: 1, w: 6, h: 2 })
+    const bytes = await ppt.write({ outputType: 'uint8array' })
+    if (!(bytes instanceof Uint8Array)) throw new Error('PPT fixture expected')
+    const { path } = original.binding, callbacks = props(), openCard = vi.spyOn(elementCards, 'openOffice')
+    const ui = (data: Uint8Array, version: number) => {
+      const inspection = inspectOfficeContent(data, 'pptx')
+      if (inspection.format !== 'pptx') throw new Error('PPT inspection expected')
+      const binding = { path, bindingVersion: version, fileVersion: 'office-draft:table:' + version }
+      officeFocus.setOpenFiles([{ format: 'pptx', ...binding }], path)
+      return <OfficeSelectionHost.Provider value={{ path, prepare: async () => true }}>
+        <PptxFileEditor {...callbacks} snapshot={{ ...original, binding, bytes: data, inspection }}
+          onFocusChange={focus => officeFocus.updateLocation(path, focus)} />
+      </OfficeSelectionHost.Provider>
+    }
+    const screenView = render(ui(bytes, 1)), editor = await ready()
+    const id = editor.doc.slides[editor.doc.slideOrder[0]].children[0], cells = [{ r: 0, c: 1 }]
+    act(() => editor.select({ kind: 'table', id, cells }))
+    const reference = fileFocusReference(officeFocus.current())!
+    expect(fileReferenceLabel(reference)).toBe('第 1 页 · 表格第 1 行第 2 列')
+    fireEvent.click(await screen.findByRole('button', { name: 'AI 修改' }))
+    const restrict = screen.getByRole('checkbox', { name: '仅修改此选区' })
+    expect(restrict).toBeEnabled()
+    expect(restrict).not.toBeChecked()
+    const prepare = openCard.mock.calls[0][1]
+    expect((await prepare(false)).fileContext.officeCard?.restrictToSelection).toBe(false)
+    fireEvent.click(restrict)
+    const context = executionFileContextSchema.parse((await prepare(true)).fileContext), target = context.officeCard!
+    expect(context.references[0].focus).toEqual(reference.focus)
+    expect(formatExecutionFileContext(context)).toContain('cells[row][column]')
+    const selected = target.selection
+    if (selected?.format !== 'pptx') throw new Error('PPT cell selection expected')
+    expect(selected.tableCells).toEqual([{ row: 0, column: 1 }])
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '关闭 AI 卡' })) })
+    const inspection = inspectOfficeContent(bytes, 'pptx')
+    if (inspection.format !== 'pptx') throw new Error('PPT inspection expected')
+    const { part, partVersion } = inspection.slides[0]
+    const content = { format: 'pptx' as const, edits: [{ type: 'tableCell' as const, slide: selected.page, part, partVersion,
+      shapeId: selected.shapeIds[0], ...selected.tableCells![0], text: '修改后' }] }
+    bindOfficeCardEdit(target, { name: 'office.edit', input: { path, content } })
+    const result = await applyOfficeContent(bytes, { ...content, operation: 'edit' })
+    const plan = { format: 'pptx' as const, changes: [{ part, partVersion }] }
+    expect(validateOfficeFileCandidate(bytes, result.bytes, plan, selected).changedParts).toEqual([part])
+    const outside = await applyOfficeContent(bytes, { ...content, operation: 'edit', edits: [...content.edits, { ...content.edits[0], column: 0 }] })
+    expect(() => validateOfficeFileCandidate(bytes, outside.bytes, plan, selected)).toThrow('所选 PPT 单元格之外')
+    screenView.rerender(ui(result.bytes, 2))
+    await waitFor(() => expect(opened[1]?.editor.selection).toMatchObject({ kind: 'table', cells }))
+    const next = opened[1].editor, tableId = next.doc.slides[next.doc.slideOrder[0]].children[0]
+    act(() => next.exec({ type: 'EditText', id: tableId, cell: cells[0],
+      ops: [{ type: 'replace', from: { p: 0, r: 0, off: 3 }, to: { p: 0, r: 0, off: 3 }, text: '续写' }] }))
+    const table = next.effectiveElement(tableId)
+    if (table.kind !== 'table') throw new Error('table expected')
+    expect(table.rows.map(row => row.cells.map(cell => cell.text?.paragraphs[0].runs.map(run => run.text).join(''))))
+      .toEqual([['相同', '修改后续写'], ['下一行', '保留']])
+  })
+
   it('converts the flushed draft and reopens slide design, timings, object animations, jump and presenter notes', async () => {
     // jsdom supplies Node's TextEncoder but its own Uint8Array constructor.
     // The SDK validates serialized relationship parts with instanceof Uint8Array.
@@ -83,16 +147,17 @@ describe('PPT host draft, clipboard and focus boundaries', () => {
     fireEvent.click(screen.getByRole('button', { name: '幻灯片 1' }))
     const id = editor.doc.slides[first].children[0]
     act(() => editor.select({ kind: 'elements', ids: [id], enteredGroup: null }))
-    fireEvent.click(screen.getByRole('button', { name: '版式、背景和演讲者备注' }))
+    fireEvent.click(screen.getByRole('tab', { name: '设计' }))
     fireEvent.change(screen.getByLabelText('演讲者备注'), { target: { value: '开场\n请回答这个问题' } })
     fireEvent.change(screen.getByLabelText('当前页背景色'), { target: { value: '#f6ead3' } })
     fireEvent.change(screen.getByLabelText('点击对象跳转到幻灯片'), { target: { value: second } })
-    fireEvent.click(screen.getByRole('button', { name: '切换和动画' }))
+    fireEvent.click(screen.getByRole('tab', { name: '放映' }))
     fireEvent.change(screen.getByLabelText('幻灯片切换效果'), { target: { value: 'fade' } })
     fireEvent.change(screen.getByLabelText('切换时长'), { target: { value: '1500' } })
     fireEvent.click(screen.getByRole('button', { name: '将此切换应用到全部幻灯片' }))
     fireEvent.change(screen.getByLabelText('为选中对象添加动画'), { target: { value: 'entrance:fade' } })
     fireEvent.change(screen.getByLabelText('为选中对象添加动画'), { target: { value: 'emphasis:spin' } })
+    fireEvent.click(screen.getByRole('button', { name: '动画顺序和计时' }))
     fireEvent.change(screen.getByLabelText('动画延迟 2'), { target: { value: '250' } })
     fireEvent.change(screen.getByLabelText('动画触发 2'), { target: { value: 'afterPrev' } })
     fireEvent.click(screen.getByRole('button', { name: '转为 Slides' }))
@@ -121,8 +186,9 @@ describe('PPT host draft, clipboard and focus boundaries', () => {
     callbacks.onCommit.mockRejectedValueOnce(new Error('草稿已变化'))
     render(<PptxFileEditor {...callbacks} onImportToCourse={onImportToCourse} />)
     await ready()
-    fireEvent.click(screen.getByRole('button', { name: '版式、背景和演讲者备注' }))
+    fireEvent.click(screen.getByRole('tab', { name: '设计' }))
     fireEvent.click(screen.getByLabelText('放映时隐藏此页'))
+    fireEvent.click(screen.getByRole('tab', { name: '放映' }))
     fireEvent.click(screen.getByRole('button', { name: '转为 Slides' }))
     expect(await screen.findByText('草稿已变化')).toBeVisible()
     expect(onImportToCourse).not.toHaveBeenCalled()
@@ -146,8 +212,9 @@ describe('PPT host draft, clipboard and focus boundaries', () => {
     fireEvent.change(height, { target: { value: '2.5' } })
     expect(document.activeElement).toBe(height)
     expect(queryPptxTableSelection(editor, slideId)?.rows[0].height).toBeCloseTo(2.5 * 96 / 2.54)
-    fireEvent.change(screen.getByLabelText('单元格填充颜色'), { target: { value: '#147d91' } })
-    expect(screen.getByLabelText('单元格填充颜色')).toHaveValue('#147d91')
+    const quickTools = within(screen.getByRole('dialog', { name: '更多对象与文字操作' }))
+    fireEvent.change(quickTools.getByLabelText('单元格填充颜色'), { target: { value: '#147d91' } })
+    expect(quickTools.getByLabelText('单元格填充颜色')).toHaveValue('#147d91')
     fireEvent.change(screen.getByRole('combobox', { name: '单元格垂直对齐' }), { target: { value: 'middle' } })
     expect(queryPptxTableSelection(editor, slideId)?.vAlign).toBe('middle')
     await act(async () => { expect(await ref.current!.flush()).toBe(true) })
@@ -215,6 +282,7 @@ describe('PPT host draft, clipboard and focus boundaries', () => {
   it('routes object layer shortcuts through the same contiguous-selection commands as the toolbar', async () => {
     const callbacks = props(); render(<PptxFileEditor {...callbacks} />)
     const editor = await ready(), slideId = editor.doc.slideOrder[0]
+    fireEvent.click(screen.getByRole('tab', { name: '插入' }))
     fireEvent.click(screen.getByRole('button', { name: '插入文本框' }))
     const ids = [...editor.doc.slides[slideId].children]
     act(() => editor.select({ kind: 'elements', ids: ids.slice(0, 2), enteredGroup: null }))
@@ -259,7 +327,7 @@ describe('PPT host draft, clipboard and focus boundaries', () => {
     const editor = await ready(), slideId = editor.doc.slideOrder[0], ids = [...editor.doc.slides[slideId].children]
     act(() => editor.select({ kind: 'elements', ids: [ids[0]], enteredGroup: null }))
     fireEvent.click(await screen.findByRole('button', { name: '更多对象与文字操作' }))
-    fireEvent.click(screen.getByRole('button', { name: '剪切对象（Ctrl+X）' }))
+    fireEvent.click(within(screen.getByRole('dialog', { name: '更多对象与文字操作' })).getByRole('button', { name: '剪切对象（Ctrl+X）' }))
     expect(writeText).toHaveBeenCalledTimes(1)
     act(() => editor.select({ kind: 'elements', ids: [ids[1]], enteredGroup: null }))
     await act(async () => { finish(); await Promise.resolve() })
@@ -279,7 +347,6 @@ describe('PPT host draft, clipboard and focus boundaries', () => {
     const group = editor.selection.ids[0]
     act(() => editor.select({ kind: 'elements', ids: [ids[0]], enteredGroup: group }))
     const payload = JSON.stringify(copyPptxObjects(editor, slideId)), count = Object.keys(editor.doc.elements).length
-    fireEvent.click(screen.getByRole('button', { name: '页面操作' }))
     fireEvent.click(screen.getByRole('button', { name: '粘贴对象（Ctrl+V）' }))
     act(() => editor.select({ kind: 'elements', ids: [group], enteredGroup: null }))
     await act(async () => { finish(payload); await Promise.resolve() })
@@ -290,10 +357,11 @@ describe('PPT host draft, clipboard and focus boundaries', () => {
   it('formats a newly selected text box without a caret, commits once and publishes its current shape reference', async () => {
     const callbacks = props(), ref = createRef<OfficeEditorHandle>(); render(<PptxFileEditor ref={ref} {...callbacks} />)
     const editor = await ready(), slideId = editor.doc.slideOrder[0]
+    fireEvent.click(screen.getByRole('tab', { name: '插入' }))
     fireEvent.click(screen.getByRole('button', { name: '插入文本框' }))
     fireEvent.click(await screen.findByRole('button', { name: '更多对象与文字操作' }))
     expect(screen.getByRole('combobox', { name: '字号' })).toBeEnabled()
-    expect(screen.getByLabelText('文字颜色')).toHaveValue('#202124')
+    expect(within(screen.getByRole('dialog', { name: '更多对象与文字操作' })).getByLabelText('文字颜色')).toHaveValue('#202124')
     fireEvent.change(screen.getByRole('combobox', { name: '字号' }), { target: { value: '40' } })
     fireEvent.click(screen.getByRole('button', { name: '加粗' }))
     await act(async () => { expect(await ref.current!.flush()).toBe(true) })

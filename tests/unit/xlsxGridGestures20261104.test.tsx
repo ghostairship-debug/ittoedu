@@ -63,6 +63,30 @@ function Harness({ onEdit, initial = snapshot() }: { onEdit: OfficeLeafEditorPro
 }
 
 describe('Excel mouse selection and fill gestures', () => {
+  it('ignores a screenshot paste without clearing the cell and still accepts explicit empty text', () => {
+    const props = gridProps(); render(<XlsxCellGrid {...props} />)
+    const paste = (types: string[]) => fireEvent.paste(screen.getByRole('grid'), { clipboardData: { types, getData: () => '' } })
+    paste(['Files', 'image/png'])
+    expect(props.onPaste).not.toHaveBeenCalled()
+    expect(props.onNotice).toHaveBeenCalledWith(expect.stringContaining('文本'))
+    paste(['text/plain'])
+    expect(props.onPaste).toHaveBeenCalledWith('', 'A1', '')
+  })
+
+  it.each([['d', 'A3'], ['r', 'C1']] as const)('keeps hidden cells intact on Ctrl+%s', (key, end) => {
+    const initial = snapshot(), onEdit = vi.fn<OfficeLeafEditorProps['onEdit']>()
+    if (initial.inspection.format !== 'xlsx') throw new Error('Expected a spreadsheet')
+    const sheet = initial.inspection.sheets[0]
+    if (key === 'd') sheet.hiddenRows = [2]
+    else sheet.hiddenColumns = [{ min: 2, max: 2 }]
+    render(<Harness initial={initial} onEdit={onEdit} />)
+    down('A1'); move(end); up(end)
+    expect(status()).toHaveTextContent('A1:' + end)
+    fireEvent.keyDown(cell(end), { key, ctrlKey: true })
+    expect(onEdit).not.toHaveBeenCalled()
+    expect(screen.getByRole('alert')).toHaveTextContent('隐藏行或列')
+  })
+
   it('previews a rectangular selection without writing and publishes the release endpoint once', () => {
     const props = gridProps(); render(<XlsxCellGrid {...props} />)
     down('A1'); move('C3')

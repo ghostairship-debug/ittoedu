@@ -6,7 +6,7 @@ import { build } from 'esbuild'
 import { tmpdir } from 'node:os'
 import { expect, it } from 'vitest'
 
-it('repairs a real native workflow check through Chromium tools.call and retains stop, version, permissions and original side effects', async () => {
+async function runCarrier(extra: string[] = []) {
   const directory = await fs.mkdtemp(path.join(process.cwd(), 'output', 'workflow-check-repair-carrier-'))
   try {
     const entry = path.join(directory, 'main.cjs'), preload = path.join(directory, 'programmatic.cjs'), marker = path.join(directory, 'result.json')
@@ -15,20 +15,37 @@ it('repairs a real native workflow check through Chromium tools.call and retains
       banner: { js: "process.on('uncaughtException',error=>{console.error(error);process.exit(1)});process.on('unhandledRejection',error=>{console.error(error);process.exit(1)});" } })
     await build({ entryPoints: ['src/preload/programmatic.ts'], outfile: preload,
       bundle: true, platform: 'node', format: 'cjs', external: ['electron'], logLevel: 'silent' })
+    if (extra.includes('--presentation-delivery')) await build({ entryPoints: ['src/main/workbench/documentArchiveWorkerEntry.ts',
+      'src/main/workbench/htmlImport/htmlResourceAnalysisWorker.ts'], outdir: directory, entryNames: '[name]', outExtension: { '.js': '.cjs' },
+      bundle: true, platform: 'node', format: 'cjs', packages: 'external', logLevel: 'silent' })
     const executable = path.join(process.cwd(), 'node_modules', 'electron', 'dist', 'electron.exe')
     const result = await new Promise<{ code: number | null; output: string }>((resolve, reject) => {
       const env = { ...process.env }; delete env.ELECTRON_RUN_AS_NODE
-      const child = spawn(executable, [entry, preload, marker, `--user-data-dir=${path.join(directory, 'profile')}`],
+      const child = spawn(executable, [entry, preload, marker, ...extra, `--user-data-dir=${path.join(directory, 'profile')}`],
         { windowsHide: true, env, stdio: ['ignore', 'pipe', 'pipe'] })
       let output = ''
       child.stdout.on('data', value => { output += value }); child.stderr.on('data', value => { output += value })
       child.once('error', reject); child.once('close', code => resolve({ code, output }))
     })
     expect(result.code, result.output).toBe(0)
-    const evidence = JSON.parse(await fs.readFile(marker, 'utf8'))
-    expect(evidence.status).toBe('WORKFLOW_CHECK_REPAIR_OK')
-    expect(evidence.results.map((row: { mode: string }) => row.mode)).toEqual(['safe', 'write', 'unknown', 'stale', 'stop', 'permission'])
+    return JSON.parse(await fs.readFile(marker, 'utf8'))
   } finally { await fs.rm(directory, { recursive: true, force: true, maxRetries: 8, retryDelay: 25 }) }
+}
+
+it('repairs a real native workflow check through Chromium tools.call and retains stop, version, permissions and original side effects', async () => {
+  const evidence = await runCarrier()
+  expect(evidence.status).toBe('WORKFLOW_CHECK_REPAIR_OK')
+  expect(evidence.results.map((row: { mode: string }) => row.mode)).toEqual(['safe', 'write', 'unknown', 'stale', 'stop', 'permission'])
+}, 90_000)
+
+it('publishes the named presentation manuscript, adopts its pages into the authorized course and saves before the next parent turn', async () => {
+  expect(await runCarrier(['--presentation-delivery'])).toEqual({ pages: 2, commit: 'committed', usability: 'usable',
+    saved: 'saved', revision: 1, dirty: false, childRequests: 1, parentRequests: 2, humanEdit: 'applied' })
+}, 90_000)
+
+it('delivers the matched reveal frame and the later mismatched step to the parent for a targeted follow-up', async () => {
+  const evidence = await runCarrier(['--presentation-delivery', '--mismatched-destination'])
+  expect(evidence).toMatchObject({ revision: 1, parentRequests: 4, humanEdit: 'applied' })
 }, 90_000)
 
 async function cold(mode: string, directory: string) {

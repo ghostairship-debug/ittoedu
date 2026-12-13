@@ -31,6 +31,8 @@ export function TextFormatControls({ value, onStyle, onToggle, onStep, alignment
   const align = alignment?.value === 'mixed' ? 'left' : alignment?.value ?? 'left'
   const next = ALIGN_ORDER[(ALIGN_ORDER.indexOf(align) + 1) % ALIGN_ORDER.length]!
   const family = value.fontFamily ?? ''
+  const option = FONT_FAMILY_OPTIONS.find(item => item.family === family)
+  const fontLabel = family === 'mixed' ? '混合字体' : option?.label ?? (family || '默认字体')
   return <>
     {scope && <QuickBarLabel>{scope}</QuickBarLabel>}
     <QuickBarButton label="加粗" icon={<Bold size={14} />} pressed={value.bold} onClick={() => onToggle('bold')} />
@@ -41,10 +43,10 @@ export function TextFormatControls({ value, onStyle, onToggle, onStep, alignment
       placeholder={value.fontSize === 'mixed' ? '混合' : '默认'} style={{ width: 48 }}
       onChange={event => { const size = Number(event.target.value); if (event.target.value && size >= 8 && size <= 400) onStyle({ fontSize: size }) }} />
     <QuickBarButton label="增大字号" icon={<AArrowUp size={15} />} disabled={typeof value.fontSize === 'number' && value.fontSize >= 400} onClick={() => onStep(1)} />
-    <select aria-label="字体" value={family === 'mixed' ? '__mixed' : family} style={{ maxWidth: 112 }}
+    <select aria-label="字体" title={fontLabel} value={family === 'mixed' ? '__mixed' : family} style={{ width: 'auto', maxWidth: 132 }}
       onChange={event => { if (event.target.value && event.target.value !== '__mixed') onStyle({ fontFamily: event.target.value }) }}>
       <option value="">默认字体</option>{family === 'mixed' && <option value="__mixed">混合字体</option>}
-      {family && family !== 'mixed' && !FONT_FAMILY_OPTIONS.some(option => option.family === family) && <option value={family}>{family}</option>}
+      {family && family !== 'mixed' && !option && <option value={family}>{family}</option>}
       {FONT_FAMILY_OPTIONS.map(option => <option key={option.family} value={option.family}>{option.label}</option>)}
     </select>
     <QuickBarColorButton label="文字颜色" icon={<Baseline size={14} />} value={value.color} onPick={color => { if (color) onStyle({ color }) }} />

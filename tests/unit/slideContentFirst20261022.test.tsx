@@ -38,7 +38,7 @@ function fixture() {
   project.instances.text = { id: 'text', definitionId: TEXT_DEFINITION.id, data: JSON.parse(JSON.stringify(createTextData('原文'))), frame: { width: 200, height: 60, transform: [1, 0, 0, 1, 100, 60] } }
   project.instances.custom = { id: 'custom', definitionId: 'custom', data: { label: 'abcd' }, frame: { width: 200, height: 120, transform: [1, 0, 0, 1, 400, 60] } }
   root.childIds = ['text', 'custom']
-  let view: SlideWorkspaceSnapshot = { project, documentId: 'document', epoch: 'epoch', rootInstanceId: root.id, editingContainerId: root.id,
+  let view: SlideWorkspaceSnapshot = { project, resources: { assets: {}, components: {} }, documentId: 'document', epoch: 'epoch', rootInstanceId: root.id, editingContainerId: root.id,
     surfaceId: root.id, selectedInstanceIds: [], activeStateId: null, canvasMode: 'edit', contentEdit: null, drawTool: null, activation: 0, assetUrls: {} }
   const report = vi.fn(), select = vi.fn(), beginSpotEdit = vi.fn(async () => null), selectAuthorSpot = vi.fn(), commitTextEdit = vi.fn(async () => {})
   const ports: SlideWorkspacePorts = { read: () => view, capture: vi.fn(() => { throw new Error('A content hit must not capture the entire project') }),

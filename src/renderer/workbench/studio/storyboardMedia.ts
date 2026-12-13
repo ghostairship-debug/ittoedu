@@ -1,11 +1,12 @@
 import { maxSources, minSeconds, storyboardTypes, storyTimeline, type StoryProject, type StoryShot } from './storyboard'
+import { canvasTextLines } from './canvasText'
 
 type Source = HTMLImageElement | HTMLVideoElement
 type Decoded = { element: Source; release(): void }
-function eventReady(node: Source, event: string, signal: AbortSignal, change: () => void) {
+function eventReady(node: Source | MediaRecorder, event: string, signal: AbortSignal, change?: () => void) {
   signal.throwIfAborted()
   return new Promise<void>((resolve, reject) => {
-    const fail = () => done(new Error('素材解码失败，请使用本机可播放的图片或视频。'))
+    const fail = () => done(new Error(event === 'start' ? '无法启动 WebM 录制。' : '素材解码失败，请使用本机可播放的图片或视频。'))
     const cancel = () => done(signal.reason)
     const loaded = () => done()
     const timer = window.setTimeout(fail, 15000)
@@ -20,7 +21,7 @@ function eventReady(node: Source, event: string, signal: AbortSignal, change: ()
     node.addEventListener(event, loaded)
     node.addEventListener('error', fail)
     signal.addEventListener('abort', cancel)
-    try { change() } catch (error) { done(error) }
+    try { change?.() } catch (error) { done(error) }
   })
 }
 
@@ -84,31 +85,43 @@ export async function inspectShot(file: Blob, name: string, signal: AbortSignal)
 function renderer(canvas: HTMLCanvasElement, source: Source, shot: StoryShot) {
   const { width, height } = canvas
   const ctx = canvas.getContext('2d')!
-  let size = Math.round(Math.min(width, height) * .05), lines: string[]
-  do {
+  const caption = shot.caption.trim()
+  if (!caption) return () => { paintImage(canvas, source, shot.fit); return false }
+  const wrap = (size: number) => {
     ctx.font = '600 ' + size + 'px system-ui, sans-serif'
-    lines = ['']
-    for (const letter of Array.from(shot.caption.trim())) {
-      if (letter === '\n' || ctx.measureText(lines.at(-1)! + letter).width > width * .85) lines.push('')
-      if (letter !== '\n') lines[lines.length - 1] += letter
+    return [...canvasTextLines(ctx, caption, width * .85)]
+  }
+  let size = Math.round(Math.min(width, height) * .05), lines = wrap(size)
+  if (lines.length * size * 1.45 > height * .34) {
+    let low = 14, high = size - 1
+    while (low < high) {
+      const mid = Math.ceil((low + high) / 2)
+      if (wrap(mid).length * mid * 1.45 <= height * .34) low = mid
+      else high = mid - 1
     }
-    if (lines.length * size * 1.45 <= height * .34) break
-    size--
-  } while (size >= 14)
+    size = low
+    lines = wrap(size)
+  }
+  // Explicit line breaks may need more than the usual subtitle band. Keep both
+  // ends in the frame with matching 6% margins, including in recorded video.
+  const crowded = lines.length * size * 1.45 > height * .34
+  const row = Math.min(size * 1.45, height * .88 / lines.length)
+  size = row / 1.45
+  ctx.font = '600 ' + size + 'px system-ui, sans-serif'
+  ctx.textAlign = 'center'
+  ctx.textBaseline = 'middle'
+  const layout = lines.map((line, i) => ({
+    line, y: height * .94 - row * (lines.length - i - .5), w: ctx.measureText(line).width + size,
+  }))
   return () => {
     paintImage(canvas, source, shot.fit)
-    if (!shot.caption.trim()) return
-    ctx.textAlign = 'center'
-    ctx.textBaseline = 'middle'
-    const row = size * 1.45
-    lines.forEach((line, index) => {
-      const y = height * .94 - row * (lines.length - index - 0.5)
-      const textWidth = ctx.measureText(line).width + size
+    for (const { line, y, w } of layout) {
       ctx.fillStyle = 'rgba(8,12,18,.74)'
-      ctx.fillRect((width - textWidth) / 2, y - row / 2, textWidth, row)
+      ctx.fillRect((width - w) / 2, y - row / 2, w, row)
       ctx.fillStyle = '#fff'
       ctx.fillText(line, width / 2, y)
-    })
+    }
+    return crowded
   }
 }
 
@@ -119,8 +132,9 @@ export async function preparePreview(file: Blob, start: number, signal: AbortSig
   signal.addEventListener('abort', media.release, { once: true })
   return (canvas: HTMLCanvasElement, shot: StoryShot) => {
     signal.throwIfAborted()
-    renderer(canvas, media.element, shot)()
+    const crowded = renderer(canvas, media.element, shot)()
     canvas.dataset.rendered = shot.id
+    return crowded
   }
 }
 
@@ -163,11 +177,12 @@ export const webmSupported = () => typeof MediaRecorder !== 'undefined' && typeo
 export async function playStory(canvas: HTMLCanvasElement, project: StoryProject, from: number,
   record: boolean, progress: (seconds: number) => void, signal: AbortSignal) {
   const rows = storyTimeline(project.story.shots)
-  const stream = record ? canvas.captureStream(30) : undefined
+  const fps = 30, duration = (rows.at(-1)?.end ?? 0) - from
+  const stream = record ? canvas.captureStream(fps) : undefined
   const audio = record && rows.some(({ shot }) => shot.duration && !shot.muted) ? new AudioContext() : undefined
   const audioTrack = audio?.createMediaStreamDestination()
   let recorder: MediaRecorder | undefined, recording: Promise<void> | undefined, fault: Error | undefined
-  let bytes = 0
+  let bytes = 0, startedAt: number | undefined
   const chunks: Blob[] = []
   try {
     if (audioTrack) {
@@ -176,6 +191,7 @@ export async function playStory(canvas: HTMLCanvasElement, project: StoryProject
     }
     if (stream) {
       recorder = new MediaRecorder(stream, { mimeType: 'video/webm', videoBitsPerSecond: 4_000_000 })
+      recorder.onstart = () => { startedAt = performance.now() }
       recorder.ondataavailable = event => {
         bytes += event.data.size
         if (bytes > maxSources) fault = new Error('合成结果超过 128 MB，请缩短分镜后再试。')
@@ -209,10 +225,27 @@ export async function playStory(canvas: HTMLCanvasElement, project: StoryProject
           if (fault) throw fault
           progress(offset + time)
         }, signal, record)
-        if (recorder?.state === 'recording') recorder.pause()
+        if (recorder?.state === 'recording') {
+          if (end < rows.at(-1)!.end) recorder.pause()
+          else if (duration < minSeconds + 1 / fps) {
+            // Timestamp rounding can put the last frame of a 0.1 s story below
+            // the import minimum. Hold its final image for one capture interval.
+            await new Promise(resolve => window.setTimeout(resolve, 1000 / fps))
+            signal.throwIfAborted()
+            draw()
+          }
+        }
       } finally { connected?.disconnect(); decoded.release() }
     }
     if (recorder && recorder.state !== 'inactive') {
+      // Chromium can queue an entire short clip before its cold encoder starts.
+      // Pausing then blocks startup, and stopping on the start event itself
+      // produces a single frame. Let pending frames drain without drawing more.
+      await audio?.suspend()
+      if (startedAt === undefined) await eventReady(recorder, 'start', signal)
+      const remaining = 250 - (performance.now() - startedAt!)
+      if (remaining > 0) await new Promise(resolve => window.setTimeout(resolve, remaining))
+      signal.throwIfAborted()
       recorder.stop()
       await recording
       if (fault) throw fault

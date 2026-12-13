@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>查证三扇舷窗</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { width: 100%; height: 100%; margin: 0; }
+  body { background: #0b0d12; color: #f5f1e8; font-family: "Microsoft YaHei", "PingFang SC", sans-serif; overflow: hidden; }
+  .station { position: absolute; inset: 1px; display: grid; grid-template-columns: 31% 69%; grid-template-rows: minmax(0, 1fr); border: 1px solid #3c4149; background: #0e1117; }
+  .console { min-width: 0; padding: 29px 28px 20px; display: flex; flex-direction: column; background: radial-gradient(ellipse at 62% 22%, #232936, #10141d 69%); }
+  .label, .code { font: 18px/1.25 Consolas, monospace; letter-spacing: .065em; }
+  .label { color: #f1b668; }
+  .map { width: 100%; height: 182px; margin: 12px 0 9px; overflow: visible; }
+  .map .part { fill: #1c2330; stroke: #6c7888; stroke-width: 1.6; }
+  .map .window { fill: #171c26; stroke: #b7c0cb; stroke-width: 1.6; transition: fill 200ms, stroke 200ms; }
+  .map .window.current { fill: #f0b46c; stroke: #ffd9a8; }
+  .map text { fill: #dde3ec; font: 14px Consolas, monospace; text-anchor: middle; }
+  .hint { color: #c6ced9; font-size: 17px; margin: 0 0 14px; }
+  .windows { display: grid; gap: 9px; }
+  button { color: #e4e8ef; text-align: left; cursor: pointer; font: inherit; }
+  .windows button { min-height: 50px; display: flex; justify-content: space-between; align-items: center; padding: 9px 13px; background: #151b25; border: 1px solid #46505f; }
+  .windows button:hover, .windows button:focus-visible { border-color: #f1b668; outline: 2px solid transparent; }
+  .windows button[aria-pressed="true"] { color: #16191e; background: #f2b975; border-color: #f2b975; }
+  .windows button span { font-weight: 700; font-size: 22px; }
+  .windows button small { font-size: 17px; }
+  .spectacle { position: relative; min-width: 0; min-height: 0; background: #090b10; }
+  .matte { position: absolute; inset: 0 0 96px; overflow: hidden; background: #050609; }
+  .frame-image { display: block; width: 100%; height: 100%; object-fit: cover; }
+  .frame-image.projection { animation: optical-register 370ms cubic-bezier(.2,.7,.24,1) both; }
+  .frame-marker { position: absolute; inset: 16px 18px auto; pointer-events: none; display: flex; justify-content: space-between; color: #f8f2ea; text-shadow: 0 1px 10px #000; }
+  .mask { position: absolute; inset: 0; pointer-events: none; box-shadow: inset 0 0 44px 18px #0006; }
+  .mask::before, .mask::after { content: ""; position: absolute; width: 31px; height: 26px; border-top: 2px solid #facb8e; top: 17%; }
+  .mask::before { left: 8%; border-left: 2px solid #facb8e; }
+  .mask::after { right: 8%; border-right: 2px solid #facb8e; }
+  .status { position: absolute; inset: auto 0 0; height: 96px; border-top: 1px solid #3b424e; padding: 16px 22px; background: #0d1118; }
+  .status strong { color: #f3bc78; display: block; font-size: 26px; line-height: 1.15; }
+  .status p { margin: 8px 0 0; color: #d0d7e0; font-size: 18px; line-height: 1.32; }
+  @keyframes optical-register { from { opacity: .3; transform: scale(1.023); } to { opacity: 1; transform: scale(1); } }
+  @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+</style>
+</head>
+<body>
+  <section class="station" aria-label="阿波罗八号舷窗查证">
+    <div class="console">
+      <span class="label">指令舱 · 从舱外正面看</span>
+      <svg class="map" viewBox="0 0 340 172" aria-label="从舱外看，5 号窗在左，4 号窗靠中央，3 号窗在正中" role="img">
+        <defs><linearGradient id="shell" x2="0" y2="1"><stop stop-color="#374155"/><stop offset="1" stop-color="#161c27"/></linearGradient></defs>
+        <path d="M170 8 Q221 23 255 62 L304 142 Q250 160 170 161 Q90 160 36 142 L85 62 Q119 23 170 8Z" fill="url(#shell)" stroke="#98a5b7" stroke-width="1.7"/>
+        <path d="M170 26 Q205 43 229 71 L259 126 Q216 140 170 140 Q124 140 81 126 L111 71 Q135 43 170 26Z" class="part"/>
+        <path d="M154 72H186V135H154Z M170 8V62" fill="none" stroke="#68788b" stroke-dasharray="3 4"/>
+        <path id="mark5" class="window current" d="M84 76l22 7-4 26-26-10z"/><path id="mark4" class="window" d="M123 72l20 2-5 24-21-5z"/><path id="mark3" class="window" d="M161 91h18v23h-18z"/>
+        <path class="window" d="M197 74l20-2 6 21-21 5z M236 83l20-7 9 23-26 10z" opacity=".4"/>
+        <text x="91" y="120">5</text><text x="129" y="114">4</text><text x="170" y="130">3</text>
+      </svg>
+      <p class="hint">地球在哪扇窗重新出现？点一扇试试。</p>
+      <div class="windows" role="group" aria-label="切换记录">
+        <button data-window="5" aria-pressed="true"><span>05　右侧窗</span><small>075:48:17</small></button>
+        <button data-window="3" aria-pressed="false"><span>03　舱门窗</span><small>075:48:31</small></button>
+        <button data-window="4" aria-pressed="false"><span>04　右前窗</span><small>约 075:48:39</small></button>
+      </div>
+    </div>
+    <div class="spectacle">
+      <div class="matte">
+        <img class="frame-image" alt="5 号右侧窗视野重建">
+        <div class="mask"></div>
+        <div class="frame-marker code"><span id="windowMark">WINDOW 05</span><span id="clock">075:48:17 MET</span></div>
+      </div>
+      <div class="status" aria-live="polite"><strong id="finding">原来的窗，已经看不见地球</strong><p id="caption">换好彩色胶卷后，安德斯以为错过了。月球仍在眼前。</p></div>
+    </div>
+  </section>
+  <script>
+    const records = {
+      5: { source: '__WINDOW5__', time: '075:48:17', title: '原来的窗，已经看不见地球', note: '换好彩色胶卷后，安德斯以为错过了。月球仍在眼前。' },
+      3: { source: '__WINDOW3__', time: '075:48:31', title: '洛弗尔从舱门窗找回地球', note: '稍后，他在飞船中间的 3 号舱门窗看到地球。' },
+      4: { source: '__WINDOW4__', time: '约 075:48:39', title: '安德斯从右前方拍下彩照', note: '4 号窗更清楚。著名的彩色照片就在这个位置拍下。' },
+    };
+    const buttons = [...document.querySelectorAll('button[data-window]')];
+    const photo = document.querySelector('.frame-image');
+    photo.src = records[5].source;
+    for (const button of buttons) {
+      button.addEventListener('click', () => {
+        const id = button.dataset.window;
+        const record = records[id];
+        for (const item of buttons) {
+          const selected = item === button;
+          item.setAttribute('aria-pressed', selected);
+          document.getElementById('mark' + item.dataset.window).classList.toggle('current', selected);
+        }
+        photo.classList.remove('projection');
+        photo.src = record.source;
+        photo.alt = id + ' 号舷窗当时的 NASA 重建画面';
+        requestAnimationFrame(() => requestAnimationFrame(() => photo.classList.add('projection')));
+        document.getElementById('windowMark').textContent = 'WINDOW 0' + id;
+        document.getElementById('clock').textContent = record.time + ' MET';
+        document.getElementById('finding').textContent = record.title;
+        document.getElementById('caption').textContent = record.note;
+      });
+    }
+  </script>
+</body>
+</html>

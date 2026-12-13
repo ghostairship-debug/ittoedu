@@ -103,6 +103,21 @@ it('M20-T02 IME completion reconciles visible text against untouched mixed line 
   expect(ref.current?.flush()).toEqual({ ready: true, source: 'first\r\nsecond\nTHIRD\rrest' })
 })
 
+it('keeps the final IME replacement and never submits a partial draft against the pre-composition source', async () => {
+  const source = '首行\r\n正文\n末行', draft = vi.fn()
+  const ref = createRef<PlainTextDocumentEditorHandle>()
+  render(<PlainTextDocumentEditor ref={ref} source={source} revision={1} onDraft={draft} onUndo={vi.fn()} onRedo={vi.fn()} />)
+  const view = EditorView.findFromDOM(screen.getByRole('textbox', { name: '纯文本编辑' }))!
+  fireEvent.compositionStart(view.contentDOM)
+  act(() => view.dispatch({ changes: { from: 3, insert: 'zhong' } }))
+  fireEvent.compositionEnd(view.contentDOM)
+  // CodeMirror can deliver the final replacement just after compositionend.
+  act(() => view.dispatch({ changes: { from: 3, to: 8, insert: '中' } }))
+  await act(async () => {})
+  expect(draft.mock.calls).toEqual([['首行\r\n中正文\n末行']])
+  expect(ref.current?.flush()).toEqual({ ready: true, source: '首行\r\n中正文\n末行' })
+})
+
 it('loads optional JSON coloring without changing invalid JSON, BOM, CRLF or the pending draft', async () => {
   const source = '\ufeff{\r\n  // comment\r\n  "value": broken,\r\n}\r\n'
   const draft = vi.fn(), ref = createRef<PlainTextDocumentEditorHandle>()

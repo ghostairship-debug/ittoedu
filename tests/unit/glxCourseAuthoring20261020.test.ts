@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest'
 import { createBlankProgramProject } from '../../src/core/course/createCourseProjectV10'
 import { insertionContainer, prepareCourseElementEdits, prepareCourseTeacherControllerEdits } from '../../src/core/course/courseElementInsertion'
 import { flowPlacementEdits } from '../../src/core/course/courseFlowEdits'
-import { createCourseProductivityPreview, planCourseProductivityEdits } from '../../src/core/course/courseProductivityEdits'
+import { createCourseProductivityPreview, inspectCourseTemplateFields, planCourseProductivityEdits } from '../../src/core/course/courseProductivityEdits'
 import { courseLogicAuthoringView, executeCourseLogicAuthoringCommand } from '../../src/core/course/courseLogicAuthoringCommands'
 import { prepareCourseInteractionAction, prepareCourseInteractionRules, type CourseAuthoringReferences } from '../../src/core/course/courseAuthoringReferences'
 import { applyComponentOperation, captureComponentOperation, presentationComponentEdits } from '../../src/core/drivers/courseV10Operations'
@@ -95,6 +95,36 @@ describe('GLX canonical course authoring consumers', () => {
     const program = createBlankProgramProject()
     const inserted = prepareCourseElementEdits(program,null,null,'text',{ text: '程序中的文字' })
     expect(createCourseProductivityPreview(apply(program,inserted.edits),null,{ kind: 'text', scope: 'page', find: '文字', replacement: '正文' }).items).toHaveLength(1)
+  })
+
+  it('inherits editing locks through groups, local entry points and named states while preserving Flow body editing', () => {
+    const request = { kind: 'text', scope: 'course', find: '原文字', replacement: '修订' } as const
+    const project = fixture()
+    const textFields = () => inspectCourseTemplateFields(project).filter(field => field.original.includes(request.find))
+    expect(textFields()).toHaveLength(2)
+    project.instances.group.locked = true
+    expect(textFields()).toEqual([])
+    expect(planCourseProductivityEdits(project, null, request).edits).toEqual([])
+    project.instances.group.locked = false
+    project.instances.root.locked = true
+    expect(createCourseProductivityPreview(project, 'flow', { ...request, scope: 'page' }).items).toEqual([])
+    const flow = fixture(false)
+    flow.instances.root.locked = true
+    expect(createCourseProductivityPreview(flow, 'flow', { ...request, scope: 'page' }).items).toHaveLength(1)
+  })
+
+  it('writes only the chosen change and rejects stale or duplicated field selections', () => {
+    const project = fixture()
+    const request = { kind: 'text', scope: 'course', find: '原文字', replacement: '修订' } as const
+    const [base, state] = createCourseProductivityPreview(project, 'root', request).items
+    const plan = (selectedIds: string[]) => planCourseProductivityEdits(project, 'root', request, { selectedIds })
+    const result = plan([state.id])
+    expect(result.items).toEqual([state])
+    const changed = apply(project, result.edits)
+    expect(changed.instances.text).toEqual(project.instances.text)
+    expect(JSON.stringify(componentSurface(changed, 'flow')!.presentation)).toContain('修订（状态）')
+    expect(() => plan([base.id, base.id])).toThrow('选择项无效')
+    expect(() => plan(['missing'])).toThrow('选择项无效')
   })
 
   it('resolves local state tokens against the nearest or explicitly named container', () => {

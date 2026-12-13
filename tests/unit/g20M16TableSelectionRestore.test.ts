@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { EditorState, NodeSelection, TextSelection } from 'prosemirror-state'
 import { CellSelection } from 'prosemirror-tables'
 import { fromEditorDocument, toEditorDocument } from '../../src/renderer/document/documentAdapter'
-import { resolveDocumentTableEditorTarget } from '../../src/renderer/document/documentTableEditorPort'
+import { changeDocumentTableFromEditorState, resolveDocumentTableEditorTarget } from '../../src/renderer/document/documentTableEditorPort'
 import { restoreDocumentTableSelection } from '../../src/renderer/document/documentTableSelectionRestore'
 import type { DocumentContent } from '../../src/shared/document/content'
 import type { FlowTableBlock } from '../../src/shared/courseProjectTypes'
@@ -63,8 +63,67 @@ describe('M16 table selection restoration after one document replacement', () =>
     expect(rectangle.selected.selection).toBeInstanceOf(CellSelection)
     expect(rectangle.target).toMatchObject({ anchor: { cell: { rowId: 'r1', columnId: 'a' } }, head: { cell: { rowId: 'r3', columnId: 'c' } } })
     const collapsed = restore(before, { ...before, rows: [before.rows[0]!] }, key('r2', 'b'), key('r3', 'b'), false, true)
-    expect(collapsed.selected.selection).toBeInstanceOf(CellSelection)
+    expect(collapsed.selected.selection).toBeInstanceOf(TextSelection)
+    expect(collapsed.selected.selection.empty).toBe(true)
     expect(collapsed.target?.anchor).toEqual({ kind: 'cell', cell: { rowId: 'r1', columnId: 'b' } })
+  })
+
+  it.each([
+    ['delete-column', 'r1', 'a', 'r3', 'c', 'r1', 'b', ['r1', 'r2', 'r3'], ['b', 'c']],
+    ['delete-column', 'r3', 'c', 'r1', 'a', 'r3', 'b', ['r1', 'r2', 'r3'], ['a', 'b']],
+    ['delete-column', 'r1', 'b', 'r3', 'c', 'r1', 'c', ['r1', 'r2', 'r3'], ['c']],
+    ['delete-row', 'r2', 'c', 'r3', 'a', 'r3', 'c', ['r3'], ['a', 'b', 'c']],
+  ] as const)('can immediately merge only surviving cells after %s from %s/%s', (command, ar, ac, hr, hc, rowId, columnId, rowIds, columnIds) => {
+    const before = table(), original = toEditorDocument(content(before))
+    const anchor = key(ar, ac), head = key(hr, hc)
+    const selection = CellSelection.create(original, position(original, anchor), position(original, head))
+    const changed = changeDocumentTableFromEditorState(EditorState.create({ doc: original, selection }), command)
+    const { selected, target } = restore(before, changed.blocks[1] as FlowTableBlock, anchor, head, false, true)
+    expect(selected.selection).toBeInstanceOf(CellSelection)
+    expect(target).toMatchObject({ anchor: { cell: { rowId, columnId } }, head: { cell: { rowId: hr, columnId: hc } } })
+    const merged = changeDocumentTableFromEditorState(selected, 'merge-cells').blocks[1] as FlowTableBlock
+    expect(merged.merges).toEqual([{ rowIds, columnIds }])
+  })
+
+  it('keeps a single selected survivor without adding the unselected neighbor', () => {
+    const before = table()
+    const { selected, target } = restore(before, { ...before, rows: [before.rows[0]!, before.rows[2]!] }, key('r2', 'b'), key('r3', 'b'), false, true)
+    expect(selected.selection).toBeInstanceOf(CellSelection)
+    expect(target?.anchor).toEqual({ kind: 'cell', cell: { rowId: 'r3', columnId: 'b' } })
+    expect(target?.head).toEqual(target?.anchor)
+  })
+
+  it('keeps a surviving merged cell selected for the next split', () => {
+    const before = table()
+    before.merges = [{ rowIds: ['r1'], columnIds: ['b', 'c'] }]
+    before.rows[0]!.cells.c = { inlines: [] }
+    const after = { ...before, columns: before.columns.slice(1),
+      rows: before.rows.map(r => ({ ...r, cells: { b: r.cells.b!, c: r.cells.c! } })) }
+    const { selected } = restore(before, after, key('r1', 'a'), key('r1', 'b'), false, true)
+    expect(selected.selection).toBeInstanceOf(CellSelection)
+    const split = changeDocumentTableFromEditorState(selected, 'split-cell').blocks[1] as FlowTableBlock
+    expect(split.merges).toEqual([])
+    expect(split.rows[0]!.cells.b).toEqual(text('r1-b'))
+  })
+
+  it('keeps all surviving cells when a merge crosses the top of the selection', () => {
+    const before = table()
+    before.merges = [{ rowIds: ['r1', 'r2'], columnIds: ['b'] }]
+    before.rows[1]!.cells.b = { inlines: [] }
+    const after = { ...before, columns: before.columns.slice(1),
+      rows: before.rows.map(r => ({ ...r, cells: { b: r.cells.b!, c: r.cells.c! } })) }
+    const { selected } = restore(before, after, key('r2', 'a'), key('r3', 'c'), false, true)
+    expect(selected.selection.ranges.map(range => range.$from.parent.textContent).sort()).toEqual(['r2-c', 'r3-b', 'r3-c'])
+  })
+
+  it('never adds a neighbor when a merge crosses the right of the selection', () => {
+    const before = table()
+    before.merges = [{ rowIds: ['r1'], columnIds: ['b', 'c'] }]
+    before.rows[0]!.cells.c = { inlines: [] }
+    const after = { ...before, columns: before.columns.slice(1),
+      rows: before.rows.map(r => ({ ...r, cells: { b: r.cells.b!, c: r.cells.c! } })) }
+    const { selected } = restore(before, after, key('r1', 'a'), key('r2', 'b'), false, true)
+    expect(selected.selection.ranges.map(range => range.$from.parent.textContent)).not.toContain('r2-c')
   })
 
   it('locates a table inside a section, and uses the table node if its rows disappear', () => {

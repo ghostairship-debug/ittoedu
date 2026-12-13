@@ -1,0 +1,28 @@
+{
+  "sourceFiles": [
+    {
+      "file": "src/deck.mjs",
+      "bytes": 19584,
+      "sha256": "1cd10bf9e1dea02bc275bc66afd6dc044f06c89e15410bbded642aa50f2b29c3"
+    },
+    {
+      "file": "src/programs.mjs",
+      "bytes": 22275,
+      "sha256": "904191269cb0d95d0b94f1f56c03db13c0f21ce5cb1bdc9a3c1c70c98375a250"
+    },
+    {
+      "file": "src/diagrams.mjs",
+      "bytes": 19197,
+      "sha256": "8a600a079a3d8940bdbc5e7f1a9ef988d80631f6e8b2c4658efa2573f0dfa44e"
+    },
+    {
+      "file": "src/sources.mjs",
+      "bytes": 8832,
+      "sha256": "cc075218f97e227eae7c82d31ff1cbcb1d405afe768cfaf74604bb892585d038"
+    }
+  ],
+  "uniqueCharacters": 698,
+  "hanCharacters": 580,
+  "textBytes": 1902,
+  "extraction": "Unique Unicode characters from all four complete UTF-8 source files, sorted by codepoint; includes source UI labels and scientific text."
+}

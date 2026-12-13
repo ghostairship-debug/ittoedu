@@ -12,6 +12,7 @@ import { GROUP_DEFINITION } from './professionalGraphics'
 import { normalizeContentObjectSource } from '../../../../core/contentApply/planning/objectSource'
 import { professionalElementDefaultSize, professionalElementKind } from '../../../../core/course/professionalElementDefaults'
 import { courseInsertionFrame, courseInsertionUsesFlowBody, placeCourseInsertionFrames } from '../../../../core/course/courseInsertionGeometry'
+import { pageDraftRevealEdits } from './pageDraftReveals'
 export { cssStyleName, isOuterGeometryStyle } from '../../../../shared/componentStylePatch'
 
 /** The outer frame remains the sole geometry owner. Internal Web CSS is handled by its component. */
@@ -235,6 +236,10 @@ export function planContentApply(input: PlanContentApplyInput, options: ContentA
       insertedIds.unshift(target.id)
       // No frame edit: redo grants new internal content, not a move or resize of the selected object.
     } else if (placed.length) edits.push({ type: 'instance.insert', container, index, instances, rootIds: placed.map(draft => allocate(draft)) })
+    if (request.reveals?.length) {
+      const surface = container.kind === 'surface' ? componentSurface(project, container.surfaceId) : undefined
+      edits.push(...pageDraftRevealEdits(surface, instances, request.reveals, input.createId, diagnostics))
+    }
   } else if (request.intent === 'style') {
     if (request.source.kind !== 'style') throw new Error('样式意图需要明确的样式字段')
     const style = request.source.style

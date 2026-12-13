@@ -16,6 +16,7 @@ import {webProgramRequiresNativeDocument} from './nativeProgram'
 import {isContentProgramImplementation} from '../../../shared/contentProgramImplementation'
 
 import {compiledViewSignature,compiledProgramSignature,type CompiledCoursePlayback} from './compiledContract'
+import {createCompiledPlaybackIndex} from './compiledPlaybackIndex'
 export type {CompiledCoursePlayback} from './compiledContract'
 const staticKeys=new Set(['guoling.text','guoling.formula','guoling.document-block','guoling.group'])
 const assetToken=(id:string)=>`cw-delivery:${encodeURIComponent(id)}`
@@ -26,12 +27,23 @@ export async function compileCoursePlayback(payload:PublishedCourseV3,options:{d
   assets:Object.fromEntries(Object.entries(payload.assets).map(([id,asset])=>{const {url:_url,...metadata}=asset;return[id,{...metadata,path:`assets/${encodeURIComponent(id)}`}]}))},root=dom.createElement('div');root.dataset.compiledCourse=payload.id;root.style.cssText='position:relative;isolation:isolate;width:100%;height:100%'
  const tokenize=(html:string)=>{for(const [id,asset]of Object.entries(payload.assets))if(asset.url)html=html.split(asset.url).join(assetToken(id));return html}
  const versions=[project,...componentContainers(project).flatMap(surface=>(surface.presentation?.states??[]).map(state=>resolveComponentPresentation(project,surface.id,state.id)))]
+ artifact.playbackIndex=createCompiledPlaybackIndex(project)
+ const compiledSources=new Map<string,ReturnType<typeof compilePublishedScriptModule>>()
+ const sourceKeys=new Map<string,string>()
  const source=(implementation:PublishedImplementation,key:string,instanceId?:string)=>{
   if(implementation.kind!=='source')return
   if(implementation.compiled?.code){
-   const compiled=compilePublishedScriptModule(implementation.compiled.code,{routing:true})
-   if(!compiled.nativeReasons.length&&compiled.factorySource&&!stylesRequireNativeDocument(implementation.compiled.css??'')){artifact.sourceFactories[key]=compiled.factorySource;artifact.sourceStyles[key]=tokenize(implementation.compiled.css??'')}
-   else artifact.nativeSources![key]={code:implementation.compiled.code,css:tokenize(implementation.compiled.css??'')}
+   const {code,css=''}=implementation.compiled
+   const identity=JSON.stringify([code,css])
+   const shared=sourceKeys.get(identity)
+   if(shared)(artifact.sourceAliases??={})[key]=shared
+   else{
+    sourceKeys.set(identity,key)
+    const compiled=compiledSources.get(code)??compilePublishedScriptModule(code,{routing:true})
+    compiledSources.set(code,compiled)
+    if(!compiled.nativeReasons.length&&compiled.factorySource&&!stylesRequireNativeDocument(css)){artifact.sourceFactories[key]=compiled.factorySource;artifact.sourceStyles[key]=tokenize(css)}
+    else artifact.nativeSources![key]={code,css:tokenize(css)}
+   }
   }
   else artifact.diagnostics.push({code:'compiled-native-source-unavailable',message:'局部程序没有可交付的源码编译成品；原件保留在作者工程',instanceId})
   return {...implementation,source:key,workspace:undefined,dependencies:undefined,moduleBindings:undefined,compiled:undefined}
@@ -49,7 +61,7 @@ export async function compileCoursePlayback(payload:PublishedCourseV3,options:{d
  for(const version of versions)for(const [id,instance]of Object.entries(version.instances)){
   options.signal?.throwIfAborted()
   const definition=payload.definitions[instance.definitionId], implementation=instance.implementationOverride??definition.implementation
-  if(instance.implementationOverride?.kind==='source')artifact.course.instances[id].implementationOverride=source(implementation,`instance:${id}`,id)!
+  if(version===project&&instance.implementationOverride?.kind==='source')artifact.course.instances[id].implementationOverride=source(implementation,`instance:${id}`,id)!
   if(implementation.kind!=='builtin'||instance.container)continue
   if(['guoling.web','guoling.html-program'].includes(implementation.key)){
    // Each effective presentation is prepared below; private program state stays runtime-only.
@@ -91,7 +103,8 @@ export async function compileCoursePlayback(payload:PublishedCourseV3,options:{d
    outer.dataset.componentInstanceId=id;outer.dataset.componentObject=id;outer.dataset.compiledNode=id;content.dataset.compiledRuntimeRoot=id;children.dataset.compiledChildren=id;stage.dataset.compiledStage=id;outer.dataset.compiledPlacement=flow?'flow':'free';outer.dataset.componentPlacement=flow?'flow':'free'
    Object.assign(outer.style,componentPaintStyle(instance,definition),presentation.outerStyle);Object.assign(stage.style,presentation.stageStyle);Object.assign(content.style,presentation.contentStyle);Object.assign(children.style,presentation.childrenStyle)
    if(presentation.section)(stage as HTMLDetailsElement).open=presentation.section.open
-   const signature=compiledViewSignature(instance),markup=artifact.staticViews[id]?.find(view=>view.signature===signature)?.html;if(markup)content.innerHTML=markup
+   const views=artifact.staticViews[id],signature=views&&compiledViewSignature(instance),variant=views?.findIndex(view=>view.signature===signature)??-1
+   if(views&&variant>=0){content.innerHTML=views[variant].html;content.dataset.compiledStaticVariant=String(variant)}
    stage.append(content,children);outer.append(stage);parent.append(outer)
    const container=componentSurface(model,id)
    if(container){

@@ -21,7 +21,7 @@ import { applyDocumentBlockCommand } from '../../document/documentBlockCommands'
 import { documentBlockChildren, documentTextSlots } from '../../../shared/document/content'
 import { createTextComponentData, formatTextComponentRange } from '../../../components/text/data'
 import { flowRangeDataPath,flowTextStyleEdits,flowProfessionalTextStyleEdits } from '../../componentPlatform/surfaces/flow/documentSelection'
-import { insertCourseElement, type CourseElementKind, type CourseInsertionOptions } from '../../media/commitCourseMediaAuthoring'
+import { captureCourseInsertionTarget, insertCourseElement, type CourseElementKind, type CourseInsertionOptions } from '../../media/commitCourseMediaAuthoring'
 import { flowCanvasInsertionPlacement } from '../../ui/flow/flowMenuPaperPlacement'
 import { assertFlowStructureEditsAllowed } from '../../authoring/flowStructureEdits'
 export function createInitialFlowOwnedState(): FlowOwnedState {
@@ -62,7 +62,7 @@ export function createFlowAuthoringSlice(kernel: EditorStoreKernel, flow: FlowV1
       return { ok: true, historyEntry: true }
     } catch (error) { report(error); return { ok: false, reason: String(error), error: error instanceof Error ? error : new Error(String(error)), historyEntry: false } }
   }
-  const active = () => { const target = kernel.captureTarget(); if (!target.surfaceId || componentContainers(target.project).find(surface => surface.id === target.surfaceId)?.kind !== 'flow') throw new Error('当前表面不是讲义'); return target }
+  const active = (target = kernel.captureTarget()) => { if (!target.surfaceId || componentContainers(target.project).find(surface => surface.id === target.surfaceId)?.kind !== 'flow') throw new Error('当前表面不是讲义'); return target }
   const flush = (documentId = kernel.readView().activeDocumentId ?? '') => {
     const result = flushFlowWorkspace(documentId)
     if (!result.ok) return { ok: false as const, reason: result.reason ?? '正文草稿尚未完成' }
@@ -81,7 +81,7 @@ export function createFlowAuthoringSlice(kernel: EditorStoreKernel, flow: FlowV1
     return flowDocumentDraftSaveBlock(draft) ?? { ok: true as const }
   }
   const add = async (kind: CourseElementKind, options: CourseInsertionOptions = {}) => {
-    const target = active()
+    const target = active(captureCourseInsertionTarget(kernel))
     const placement = flowCanvasInsertionPlacement(target)
     if (!(await drain(target.documentId)).ok) return {ok:false,reason:'请完成当前正文输入',historyEntry:false}
     const insertion = flow.readEditingScope?.() === 'global'

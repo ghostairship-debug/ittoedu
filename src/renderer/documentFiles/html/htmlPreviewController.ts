@@ -9,7 +9,7 @@ import { readHtmlAuthoringRecords } from '../../../shared/html/htmlAuthoringReco
 import type { HtmlSourceAnalysis } from './htmlSourceAnalysis'
 
 export type HtmlTargetReport = z.infer<typeof htmlPreviewTargetReportSchema>
-export type HtmlSelectedTarget = { report: HtmlTargetReport; resolved: HtmlPreviewResolvedTarget }
+export type HtmlSelectedTarget = { report: HtmlTargetReport; resolved: HtmlPreviewResolvedTarget; intent?: 'select' | 'edit' }
 export type HtmlPreviewGesture = Extract<import('../../../shared/workbench/htmlPreview').HtmlPreviewPageMessage, { event: 'gesture' }>
 type HtmlSourceChange = Extract<HtmlPreviewRequest, { type: 'html-preview.edit' }>['change']
 type HtmlEditIntent = Exclude<HtmlSourceChange, { kind: 'image' }>
@@ -160,7 +160,10 @@ export class HtmlPreviewController {
     this.iframe.contentWindow?.postMessage({ type: 'html-preview.select-author', loadId: this.lease.loadId, authorKey }, '*')
     return true
   }
-  clearSelection(): void { this.select(null) }
+  clearSelection(): void {
+    this.requestSerial++
+    this.select(null)
+  }
   setContentEditing(editing: boolean): void {
     this.contentEditing = editing && this.selected?.resolved.status === 'editable'
     this.publishSelection()
@@ -229,11 +232,11 @@ export class HtmlPreviewController {
     this.iframe.contentWindow?.postMessage({ type: 'html-preview.selection', loadId: this.lease.loadId,
       handle: this.selected?.report.handle ?? null, editable: this.selected?.resolved.status === 'editable', editing: this.contentEditing }, '*')
   }
-  private select(value: HtmlSelectedTarget | null, issue?: string, intent?: 'select' | 'edit'): void {
+  private select(value: HtmlSelectedTarget | null, issue?: string): void {
     if (value?.report.handle !== this.selected?.report.handle || !value || value.resolved.status !== 'editable') this.contentEditing = false
     this.selected = value
     if (!value) { this.resolvingSelection = null; this.pendingGesture = null }
-    if (intent === 'edit' && value?.resolved.status === 'editable') this.contentEditing = true
+    if (value?.intent === 'edit' && value.resolved.status === 'editable') this.contentEditing = true
     this.publishSelection()
     this.events.onTarget(value, issue)
     this.events.onContentEditing?.(this.contentEditing)
@@ -305,17 +308,17 @@ export class HtmlPreviewController {
       if (selection.selection) report.selection = selection.selection
       const resolved = response.targets[0]
       if (!resolved) { this.select(null); return }
-      const next = { report, resolved }
+      const next = { report, resolved, intent }
       if (this.selected?.report.handle !== report.handle && this.events.beforeTargetChange
         && await this.events.beforeTargetChange(next) === false) return
       if (!this.active || serial !== this.requestSerial) return
       if (response.revision !== this.revision) { void this.resolve(targets, intent); return }
       this.resolvingSelection = null
       if (resolved.status !== 'editable') {
-        this.select({ report, resolved }, '不能直接修改这个位置；可以让 AI 修改本页 HTML 源码。')
+        this.select(next, '不能直接修改这个位置；可以让 AI 修改本页 HTML 源码。')
         return
       }
-      this.select(next, undefined, intent)
+      this.select(next)
       this.deliverGesture()
     } catch (error) { if (this.active && serial === this.requestSerial) this.select(null,
       error instanceof Error ? error.message : '未能读取此处编辑位置，可重新选择或在源码中继续。') }

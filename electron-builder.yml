@@ -33,7 +33,22 @@ extraResources:
       - creative-reference/README.md
       - creative-reference/design-choices.md
       - docs/creative-production/README.md
+      - docs/creative-production/editions/2026-12-13/README.md
+      - docs/creative-production/editions/2026-12-13/雾港夜报·闭版前二十分钟.glx
+      - docs/creative-production/editions/2026-12-13/雾港夜报·少了17班准点船.pptx
+      - docs/creative-production/editions/2026-12-13/雾港夜报·闭版桌（调查材料）.docx
+      - docs/creative-production/editions/2026-12-13/雾港夜报·闭版桌（主持人专用）.docx
+      - docs/creative-production/editions/2026-12-13/雾港夜报·听证席.docx
+      - docs/creative-production/editions/2026-12-13/雾港夜报·值班算台.xlsx
       - docs/creative-production/METHODOLOGY-2026-10-20.md
+      - docs/creative-production/templates/interactive-slides/README.md
+      - docs/creative-production/templates/interactive-slides/*/README.md
+      - docs/creative-production/templates/interactive-slides/*/*.glx
+      - docs/creative-production/templates/interactive-slides/continuous-stage-evidence/runtime.mjs
+      - docs/creative-production/templates/interactive-slides/same-moment-evidence/stage.mjs
+      - docs/creative-production/templates/interactive-slides/same-moment-evidence/stage-runtime.js
+      - docs/creative-production/templates/interactive-slides/controlled-experiment/instrument.html
+      - docs/creative-production/templates/interactive-slides/controlled-experiment/scenes.mjs
       - output/audit-remediation-20261027/benchmark/brief-story.md
       - output/audit-remediation-20261027/benchmark/brief-market.md
       - docs/creative-production/works/sound-shapes/README.md

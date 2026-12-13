@@ -57,6 +57,7 @@ test('Word preview exit 20261108: normal window quit settles an active native pr
     expect(facts.runtime.buildInfo.buildId).toBe(expectedBuild); expect(facts.runtime.closeAction).toBe('quit')
     await chooseM20Workspace(app, page, workspace); await m20Row(page, name).dblclick()
     const editor = page.locator('.office-word-editor').filter({ visible: true })
+    await editor.getByRole('tab', { name: '视图', exact: true }).click({ timeout: 45000 })
     await expect(editor.getByRole('button', { name: '版式预览', exact: true })).toBeEnabled({ timeout: 45000 })
     facts.initial = await page.evaluate(async path => {
       const snapshot = await window.desktopAPI.officeDocument!({ type: 'office-document.open', path, draft: true })

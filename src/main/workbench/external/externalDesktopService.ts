@@ -151,7 +151,7 @@ export async function createAcpDomainBinding(input: {
       args: [path.join(__dirname, 'acp', 'AcpMcpStdioEntry.js')],
       env: [{ name: 'ELECTRON_RUN_AS_NODE', value: '1' },
         { name: 'GUOLING_ACP_MCP_ENDPOINT', value: status.endpoint }, { name: 'GUOLING_ACP_MCP_TOKEN', value: token }] }],
-    activate: () => service.activateManaged(), revoke: () => service.revokeManaged(),
+    activate: task => service.prepareManagedTask(task ?? {}), revoke: () => service.revokeManaged(),
     settle: async () => {
       await service.settleManaged();
       input.pending(service.managedOperations().filter(operation => ['pending', 'running'].includes(operation.status) || operation.delivered === false)
@@ -179,7 +179,7 @@ export async function createAcpWorkerDomainBinding(request: AcpDelegationRequest
   const binding = await createAcpDomainBinding({ ...identity, segmentId: request.jobId,
     handoff: { ...emptyAcpHandoff(), goal: request.goal }, permission: () => request.permission,
     worker: { cwd: request.copyRoot, taskId: request.taskId, parentRunId: request.runId, jobId: request.jobId,
-      capabilities: { capabilityProfile: request.capabilityProfile ?? 'general', skills: request.skills ?? [] } }, pending: () => undefined,
+      capabilities: { capabilityProfile: request.capabilityProfile, skills: request.skills } }, pending: () => undefined,
     linkRun: async ({ runId, portId }) => {
       await options.onDomainRun?.(runId)
       for (;;) {
@@ -207,7 +207,12 @@ export async function createAcpWorkerDomainBinding(request: AcpDelegationRequest
         paths: [JSON.stringify({ kind: permission.toolCall.kind, locations: permission.toolCall.locations, input: permission.toolCall.rawInput })] })
     } })
   return { ...binding,
-    activate: async () => { options.signal?.throwIfAborted(); await binding.activate(); options.signal?.throwIfAborted(); active = true },
+    activate: async task => {
+      options.signal?.throwIfAborted()
+      const prepared = await binding.activate(task)
+      options.signal?.throwIfAborted(); active = true
+      return prepared
+    },
     revoke: reason => { active = false; return binding.revoke(reason) },
     permissionPolicy: (permission, signal) => active && !options.signal?.aborted ? policy(permission, signal) : undefined,
   }

@@ -1,4 +1,4 @@
-import { AlignHorizontalJustifyStart, Baseline, ChevronsDownUp, ChevronsUpDown, Crop, Eye, EyeOff, Film, ImageIcon, Lock, PaintBucket, Play, Repeat, Scan, Sigma, SlidersHorizontal, Square, Type, Unlock, VolumeX } from 'lucide-react'
+import { AlignHorizontalJustifyStart, Baseline, ChevronsDownUp, ChevronsUpDown, Crop, Eye, EyeOff, Film, ImageIcon, Lock, MessageSquarePlus, PaintBucket, Play, Repeat, Scan, Sigma, SlidersHorizontal, Square, Type, Unlock, VolumeX } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { isStrokeOnlyShapeType } from '../../shared/contracts/native-v1'
 import { useCourseEditorActions } from '../documents/CourseEditorActionsContext'
@@ -11,7 +11,7 @@ import { ImageCropOverlay } from '../editing/crop/ImageCropOverlay'
 import { SlideLightActions, slideLightMenuItems } from '../editing/quickbar/SlideLightActions'
 import type { SlideLightCommand } from '../editing/commands/slideLightCommands'
 import { ElementAiButton } from './elementCards/ElementAiCard'
-import { rotatedBoundingBox, unionBoxes, visibleBounds, type QuickBarBounds, type QuickBarRect } from '../editing/quickbar/placeQuickBar'
+import { placeQuickBar, rotatedBoundingBox, unionBoxes, visibleBounds, type QuickBarAnchor, type QuickBarBounds, type QuickBarRect } from '../editing/quickbar/placeQuickBar'
 import { QuickBarAiButton, QuickBarButton, QuickBarColorButton, QuickBarLabel, QuickBarMenu, QuickBarPopoverButton, QuickBarSeparator, SelectionQuickBar } from '../editing/quickbar/SelectionQuickBar'
 import { usePointerGesture } from '../editing/quickbar/usePointerGesture'
 import { usePropertiesContext } from '../ui/properties/PropertiesContextAdapter'
@@ -25,8 +25,8 @@ import { courseAuthorFieldTarget } from '../../core/tools/ToolTargets'
 import { useRuntimeLightEditView } from '../composition/runtime/runtimeLightEditCommands'
 import { RuntimePageTextList } from './RuntimePageText'
 import './selectionContext.css'
-import { useCourseEditorChrome } from '../documents/CourseEditorChromeContext'
 import { parentEditingGroup } from '../documents/containerEditingContext'
+import { courseAdjustmentDraft } from '../documents/courseAdjustment'
 import { useEditorStore } from '../store/editorStore'
 import { proEditorRailController } from '../ui/proEditorRailController'
 import { frameCorners, multiplyMatrices, type AffineMatrix } from '../../core/components/geometry'
@@ -64,8 +64,9 @@ function matchesFlowOverlay(context: PropertiesContext, itemIds: readonly string
 
 import { stepFontSize } from '../../shared/fontSizeStep'
 export { stepFontSize } from '../../shared/fontSizeStep'
-/** Canvas selections draw a rotation handle about 25px above the frame; the bar stays clear of it. */
+/** Usual clearance for a rotation handle above the frame. */
 const ROTATION_HANDLE_CLEARANCE = 34
+const OBJECT_BAR_ROW = { width: 0, height: 34 } // Fixed row height in quickBar.css, before measuring its width.
 
 function run(action: () => unknown, onError: (message: string) => void) {
   try { void Promise.resolve(action()).catch(error => onError(error instanceof Error ? error.message : String(error))) }
@@ -141,7 +142,6 @@ export function NativeSelectionContext({ documentId, revision, surfaceId, locati
   const selectedAuthor = authorSpot && selectionMatchesSpot(interaction, authorSpot) ? authorSpot : undefined
   const authorIdentity = selectedField ? authorFieldIdentity(selectedField.instanceId, selectedField) : ''
   const selectedFieldValue = selectedAuthor ?? selectedField
-  const chrome = useCourseEditorChrome()
   const marker = useRef<HTMLSpanElement>(null)
   const [root, setRoot] = useState<HTMLElement | null>(null)
   const actions = useCourseEditorActions()
@@ -160,12 +160,14 @@ export function NativeSelectionContext({ documentId, revision, surfaceId, locati
   const pinned = usePinnedSelection(documentId)
   const gesture = usePointerGesture(root)
   const [pinnedBoxes, setPinnedBoxes] = useState<Box[]>([])
-  const [anchor, setAnchor] = useState<QuickBarRect | null>(null)
+  const [{ anchor, rotationHandles }, setPlacement] = useState<{ anchor: QuickBarRect | null; rotationHandles: QuickBarRect[] }>({ anchor: null, rotationHandles: [] })
   const [view, setView] = useState<QuickBarBounds | null>(null)
   const [notice, setNotice] = useState('')
   // The image being cropped in place (M21); any change of selection ends it.
   const [cropping, setCropping] = useState<string | null>(null)
   const [imageEditing, setImageEditing] = useState(false)
+  const barSuspended = gesture || cropping !== null || imageEditing
+  const showBar = enabled && !textEditing && !hideQuickBar && !barSuspended
   useEffect(() => { onImageEditingChange?.(imageEditing); return () => onImageEditingChange?.(false) }, [imageEditing, onImageEditingChange])
   const ids = JSON.stringify(itemIds), sceneIds = JSON.stringify(sceneItemIds)
   const formatShortcut = useRef<{ identity?: string; toggle(key: TextFormatShortcut, fromInput: boolean): void } | null>(null)
@@ -235,6 +237,7 @@ export function NativeSelectionContext({ documentId, revision, surfaceId, locati
   useLayoutEffect(() => {
     if (!root) return
     const selectedPinned = pinned?.targets.filter(t => t.kind === 'course-instance' && t.surfaceId === locationId && (t.stateId ?? null) === (stateId ?? null)) ?? []
+    const handles = root.getElementsByClassName('teacher-controller-overlay__handle')
     const locate = (id: string): Box | null => {
       const explicit = bounds?.(id)
       if (explicit) return explicit
@@ -264,14 +267,24 @@ export function NativeSelectionContext({ documentId, revision, surfaceId, locati
       setPinnedBoxes(previous => JSON.stringify(previous) === JSON.stringify(nextPinned) ? previous : nextPinned)
       const fieldBox = selectedField ? authorBounds?.() ?? locateField(authorIdentity) : null
       const nextAnchor = selectedField ? fieldBox ? rotatedBoundingBox(fieldBox) : null : unionBoxes(itemIds.flatMap(id => { const box = locate(id); return box ? [rotatedBoundingBox(box)] : [] }))
-      setAnchor(previous => JSON.stringify(previous) === JSON.stringify(nextAnchor) ? previous : nextAnchor)
+      // Read the rendered handles alongside the selection only when the bar will flip below it.
+      const rotationHandles: QuickBarRect[] = []
+      if (nextAnchor && showBar && placeQuickBar(nextAnchor, nextView, OBJECT_BAR_ROW, 8, ROTATION_HANDLE_CLEARANCE).placement === 'below') {
+        for (const handle of handles) {
+          if (handle.getAttribute('data-handle') !== 'rotate') continue
+          const { left, top, width, height } = handle.getBoundingClientRect()
+          if (width && height) rotationHandles.push({ left, top, width, height })
+        }
+      }
+      const placement = { anchor: nextAnchor, rotationHandles }
+      setPlacement(previous => JSON.stringify(previous) === JSON.stringify(placement) ? previous : placement)
     }
     paint(); window.addEventListener('resize', paint); window.addEventListener('scroll', paint, true); root.addEventListener('playback-view-change', paint)
     const observer = new MutationObserver(paint); observer.observe(root, { childList: true, subtree: true })
     const resized = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(paint)
     resized?.observe(root)
     return () => { observer.disconnect(); resized?.disconnect(); window.removeEventListener('resize', paint); window.removeEventListener('scroll', paint, true); root.removeEventListener('playback-view-change', paint) }
-  }, [root, pinned, locationId, stateId, sceneIds, ids, bounds, authorBounds, authorIdentity])
+  }, [root, pinned, locationId, stateId, sceneIds, ids, bounds, authorBounds, authorIdentity, showBar])
   const selection = enabled && !selectedField && itemIds.length && matchesObjectProperties(context, itemIds) ? context : null
   const overlay = enabled && !selectedField && matchesFlowOverlay(context, itemIds) ? context : null
   const global = enabled && !selectedField && !overlay && matchesGlobalObject(context, itemIds) ? context : null
@@ -327,10 +340,27 @@ export function NativeSelectionContext({ documentId, revision, surfaceId, locati
   // One object has its own AI card (M15); several objects still go to the assistant as one request.
   let authorTarget: ReturnType<typeof courseAuthorFieldTarget> | undefined
   try { if (selectedFieldValue && locationId) authorTarget = courseAuthorFieldTarget(locationId, selectedFieldValue, stateId) } catch { /* Report the unavailable local address without widening to the object. */ }
-  const ai = selectedField && !authorTarget ? <QuickBarButton label="此处没有可编辑的精确作者地址" text="AI" disabled onClick={() => {}} /> : (selectedField || single) && documentId && locationId && itemIds.length === 1
+  const localAi = selectedField && !authorTarget ? <QuickBarButton label="此处没有可编辑的精确作者地址" text="AI" disabled onClick={() => {}} /> : (selectedField || single) && documentId && locationId && itemIds.length === 1
     ? <ElementAiButton documentId={documentId} target={authorTarget ?? { kind: 'course-instance', surfaceId: locationId, instanceId: itemIds[0]!, stateId: stateId ?? null }} label={selectedField ? selectedField.kind === 'text' ? '所选内部文字' : '所选内部图片' : elementLabel(single!.view)} capture={captureSelected} />
     : <QuickBarAiButton targetLabel={itemIds.length > 1 ? `所选 ${itemIds.length} 个对象` : '所选对象'}
       onSubmit={async instruction => { await workbenchSelection.request(await captureSelected(), instruction) }} />
+  const { snapshot, recentAdjustment } = courseView
+  const canReference = snapshot && snapshot.documentId === documentId && locationId && (!selectedField || authorTarget)
+  const sample = recentAdjustment && !courseView.pending && !courseView.error && !stateId && !selectedField
+    && recentAdjustment.surfaceId === locationId && itemIds.length === 1 && recentAdjustment.instanceId === itemIds[0] ? recentAdjustment : null
+  const addToDraft = (demonstrate = false) => run(() => {
+    if (!snapshot || !locationId) return
+    const capture = selectedFieldValue ? captureCourseAuthorField(snapshot, locationId, selectedFieldValue, stateId)
+      : captureCourseInstanceSelection(snapshot, locationId, itemIds, undefined, stateId)
+    const page = project?.rootIds.indexOf(locationId) ?? -1
+    const name = single ? project?.instances[single.view.id]?.name || elementLabel(single.view) : capture.label
+    const label = page >= 0 && !globalCount ? `第 ${page + 1} 页 · ${name}` : name
+    return workbenchSelection.addToDraft({ ...capture, label }, demonstrate && sample ? courseAdjustmentDraft(sample, label) : '')
+  }, report)
+  const ai = <>{localAi}
+    {canReference && <QuickBarButton label="加入对话" icon={<MessageSquarePlus size={15} />} onClick={() => addToDraft()} />}
+    {canReference && sample && <QuickBarButton label="把这次调整交给 AI" text="示范给 AI" onClick={() => addToDraft(true)} />}
+  </>
   let content: ReactNode = null
   // The selection's right-click menu: the whole list, from the same definitions as the bar's "⋯".
   let contextItems: MenuCommand[] = []
@@ -398,9 +428,10 @@ export function NativeSelectionContext({ documentId, revision, surfaceId, locati
     // Cropping and replacing a video are Slide-page tools for now (M21).
     const slidePage = selection?.kind === 'slide-native' && !selection.spatialMode
     const slideLight = slidePage && !single.disabledReason ? actions?.slideLight : undefined
-    const lightTarget = slideLight?.captureObject()
+    const lightSelection = slideLight?.readSelection()
+    const lightTarget = lightSelection?.object
     const lightView = lightTarget?.itemId === node.id ? slideLight?.viewObject(lightTarget) : null
-    const pageTarget = lightView ? slideLight?.capturePage() : null
+    const pageTarget = lightView ? lightSelection?.page : null
     const pageView = pageTarget ? slideLight?.viewPage(pageTarget) : null
     const lightCommands = lightView ? [...lightView.commands, ...(pageView?.commands ?? [])] : []
     const runLight = (command: SlideLightCommand) => {
@@ -540,15 +571,15 @@ export function NativeSelectionContext({ documentId, revision, surfaceId, locati
     source={{ bytes: cropSource.bytes, mimeType: cropSource.mimeType }}
     onCommit={result => { setCropping(null); cropPatch({ x: result.frame.x, y: result.frame.y, width: result.frame.width, height: result.frame.height, crop: result.crop, fit: 'stretch', cropX: .5, cropY: .5 }) }}
     onCancel={() => setCropping(null)} /> : null
+  const barAnchor: QuickBarAnchor | null = anchor && rotationHandles.length ? { ...anchor, rotationHandles } : anchor
   return <span ref={marker} className="native-selection-context" aria-hidden="true">
     {pinnedBoxes.map((box, index) => <span key={index} aria-hidden="true" data-pinned-object="true" className="native-selection-context__pinned"
       style={{ left: box.left, top: box.top, width: box.width, height: box.height, transform: box.rotation ? `rotate(${box.rotation}deg)` : undefined }} />)}
-    {content && !textEditing && !hideQuickBar && <SelectionQuickBar label="选中对象快捷工具" anchor={anchor} bounds={view} suspended={gesture || cropping !== null || imageEditing} selectionKey={`${documentId}:${locationId}:${stateId}:${ids}:${authorIdentity}`} aboveOffset={ROTATION_HANDLE_CLEARANCE}>
+    {content && !textEditing && !hideQuickBar && <SelectionQuickBar label="选中对象快捷工具" anchor={barAnchor} bounds={view} suspended={barSuspended} selectionKey={`${documentId}:${locationId}:${stateId}:${ids}:${authorIdentity}`} aboveOffset={ROTATION_HANDLE_CLEARANCE}>
       {globalNotice && <><QuickBarLabel>{globalNotice}</QuickBarLabel><QuickBarSeparator /></>}
       {content}
       {children}
       <QuickBarButton label="属性" icon={<SlidersHorizontal size={14} />} onClick={() => {
-        useEditorStore.getState().setActiveTab('properties')
         proEditorRailController.open('properties')
       }} />
       {notice && <span role="alert" className="selection-quick-bar__notice" title={notice}>{notice}</span>}

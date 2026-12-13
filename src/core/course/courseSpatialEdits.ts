@@ -29,11 +29,20 @@ export function reorderSpatialCameraFramesEdit(project: CourseProjectV10, surfac
     spatial.frames = frameIds.map(id => { const frame = spatial.frames.find(value => value.id === id); if (!frame) throw new Error('镜头已不存在'); return frame })
   })
 }
+// The creation panel sends instanceIds: [] even for camera paths. Once the last
+// camera is removed, that empty array would select the world-object editor.
+function preserveCameraPathType(path: GraphItem<'paths'>, previousStopCount: number) {
+  if (previousStopCount && !path.frameIds.length && path.instanceIds?.length === 0) delete path.instanceIds
+}
 export function deleteSpatialCameraFrameEdit(project: CourseProjectV10, surfaceId: string, frameId: string): ComponentEdit {
   return spatialAuthoringEdit(project, surfaceId, spatial => {
     if (!spatial.frames.some(value => value.id === frameId)) throw new Error('镜头已不存在')
     spatial.frames = spatial.frames.filter(value => value.id !== frameId)
-    for (const path of spatial.paths ?? []) path.frameIds = path.frameIds.filter(id => id !== frameId)
+    for (const path of spatial.paths ?? []) {
+      const count = path.frameIds.length
+      path.frameIds = path.frameIds.filter(id => id !== frameId)
+      preserveCameraPathType(path, count)
+    }
   })
 }
 export function setSpatialDefaultPathEdit(project: CourseProjectV10, surfaceId: string, pathId: string | null): ComponentEdit {
@@ -193,6 +202,7 @@ export function prepareSpatialSourceEdit(project: CourseProjectV10, surfaceId: s
     ...(value.semanticZoom ? { semanticZoom: value.semanticZoom.map(rule => ({ id: identity('semanticZoom', rule.ref), instanceIds: rule.objects.map(instanceId),
       minZoom: rule.minZoom, maxZoom: rule.maxZoom, visible: rule.visible })) } : {}),
   })
+  spatial.paths?.forEach((path, index) => preserveCameraPathType(path, value.paths![index]!.stops.length))
   let defaultPathId = prior?.defaultPathId
   if (value.defaultRoute !== undefined) {
     if (value.defaultRoute === 'frames') defaultPathId = null

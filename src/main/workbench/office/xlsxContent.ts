@@ -2,6 +2,7 @@ import path from 'node:path'
 import { strToU8 } from 'fflate'
 import { children, descendants, NS, OfficePackage, textOf } from './officePackage'
 import type { OfficeCalculation, OfficeCellValue, OfficeContentInspection, OfficeDiagnostic, OfficeRequest } from '../../../shared/workbench/officeFiles'
+import type { XlsxPrimitiveEdit } from '../../../shared/workbench/xlsxProductivity'
 import { calculateXlsxHeadless, type XlsxCalculationSheet } from './xlsxHeadlessCalculation'
 import { editXlsxObject } from './xlsxObjectCompiler'
 import { shiftA1Range, shiftAxisInterval, shiftFormulaReferences, type XlsxAxisChange } from './xlsxFormulaReferences'
@@ -39,14 +40,16 @@ export function address(value: string): { name: string; row: number; column: num
   if (column > 16384 || row > 1048576) throw new Error(`Excel 单元格超出格式范围：${value}`)
   return { name, row, column }
 }
-interface Sheet { name: string; part: string; xml: Document; node: Element; sheetId: string }
+interface Sheet { name: string; part: string; xml: Document; node: Element; sheetId: string; state?: 'hidden' | 'veryHidden' }
 export function sheets(pkg: OfficePackage): Sheet[] {
   const main = pkg.main(); const workbook = pkg.xml(main); const relationships = pkg.relationships(main)
   if (workbook.documentElement.namespaceURI !== NS.sheet) throw new Error('该文件不是支持的 XLSX 工作簿')
   return descendants(workbook, NS.sheet, 'sheet').map(sheet => {
     const part = relationships.get(sheet.getAttributeNS(NS.officeRelationship, 'id') ?? '')
     if (!part) throw new Error('Excel 工作表关系不存在')
-    return { name: sheet.getAttribute('name') ?? '', part, xml: pkg.xml(part), node: sheet, sheetId: sheet.getAttribute('sheetId') ?? '' }
+    const state = sheet.getAttribute('state')
+    return { name: sheet.getAttribute('name') ?? '', part, xml: pkg.xml(part), node: sheet, sheetId: sheet.getAttribute('sheetId') ?? '',
+      state: state === 'hidden' || state === 'veryHidden' ? state : undefined }
   })
 }
 function stringItems(pkg: OfficePackage): Element[] {
@@ -220,11 +223,11 @@ function remapSheetPositions(pkg: OfficePackage, previous: Sheet[], current: She
     if (!view.hasAttribute(attribute)) continue
     const owner = previous[Number(view.getAttribute(attribute))]
     const next = owner ? current.findIndex(sheet => sheet.part === owner.part) : -1
-    const fallback = current.findIndex(sheet => !['hidden', 'veryHidden'].includes(sheet.node.getAttribute('state') ?? ''))
+    const fallback = current.findIndex(sheet => !sheet.state)
     view.setAttribute(attribute, String(next < 0 ? Math.max(0, fallback) : next))
   }
 }
-function addSheet(pkg: OfficePackage, name: string) {
+function addSheet(pkg: OfficePackage, name: string, deletedSheetIds: ReadonlySet<number>) {
   const main = pkg.main(), workbook = pkg.xml(main), existing = sheets(pkg)
   validateSheetName(existing, name)
   const container = children(workbook.documentElement, NS.sheet, 'sheets')[0]
@@ -240,7 +243,9 @@ function addSheet(pkg: OfficePackage, name: string) {
   relation.setAttribute('Id', `rId${relationshipId}`); relation.setAttribute('Type', `${NS.officeRelationship}/worksheet`); relation.setAttribute('Target', path.posix.relative(path.posix.dirname(main), part))
   relations.documentElement.appendChild(relation); pkg.write(relationsName)
   const node = element(workbook, 'sheet'); node.setAttribute('name', name)
-  node.setAttribute('sheetId', String(Math.max(0, ...existing.map(sheet => Number(sheet.sheetId) || 0)) + 1)); node.setAttributeNS(NS.officeRelationship, 'r:id', `rId${relationshipId}`)
+  let sheetId = Math.max(0, ...existing.map(sheet => Number(sheet.sheetId) || 0)) + 1
+  while (deletedSheetIds.has(sheetId)) sheetId++
+  node.setAttribute('sheetId', String(sheetId)); node.setAttributeNS(NS.officeRelationship, 'r:id', `rId${relationshipId}`)
   container.appendChild(node); pkg.write(main)
   pkg.setBinary(part, strToU8(`<worksheet xmlns="${NS.sheet}"><dimension ref="A1"/><sheetViews><sheetView workbookViewId="0"/></sheetViews><sheetFormatPr defaultRowHeight="15"/><sheetData/></worksheet>`))
   const types = pkg.xml('[Content_Types].xml'), type = types.createElementNS(types.documentElement.namespaceURI!, 'Override')
@@ -326,8 +331,9 @@ function applyRangeStyle(pkg: OfficePackage, sheet: Sheet, edit: Extract<XlsxEdi
   // Explicit font names must opt out of the inherited theme scheme in native Excel.
   const font = [input.fontFamily === undefined ? '' : `<name val="${attribute(input.fontFamily)}"/><scheme val="none"/>`, input.fontSize === undefined ? '' : `<sz val="${input.fontSize}"/>`,
     input.bold === undefined ? '' : `<b val="${input.bold ? 1 : 0}"/>`, input.italic === undefined ? '' : `<i val="${input.italic ? 1 : 0}"/>`, input.underline === undefined ? '' : `<u val="${input.underline ? 'single' : 'none'}"/>`, input.fontColor ? `<color rgb="${rgb(input.fontColor)}"/>` : ''].join('')
+  const alignment = (input.horizontal ? ` horizontal="${input.horizontal}"` : '') + (input.wrapText === undefined ? '' : ` wrapText="${input.wrapText ? 1 : 0}"`)
   const style = { ...(font ? { font: `<font>${font}</font>` } : {}), ...(input.fillColor ? { fill: `<fill><patternFill patternType="solid"><fgColor rgb="${rgb(input.fillColor)}"/><bgColor indexed="64"/></patternFill></fill>` } : {}),
-    ...(input.horizontal ? { alignment: `<alignment horizontal="${input.horizontal}"/>` } : {}), ...(input.numberFormat !== undefined ? { numberFormat: input.numberFormat } : {}) }
+    ...(alignment ? { alignment: `<alignment${alignment}/>` } : {}), ...(input.numberFormat !== undefined ? { numberFormat: input.numberFormat } : {}) }
   // Each style is a pure patch of an existing xf and the requested border edges.
   // Compile identical combinations once, retaining the native compiler's merge rules.
   const writer = xlsxCellWriter(sheet), compiled = new Map<string, string>()
@@ -527,10 +533,13 @@ function editCells(sheet: Sheet, edits: readonly Extract<XlsxEdit, { cell: strin
     const point = address(edit.cell)
     const contains = (area: ReturnType<typeof cellRange>) => point.row >= area.first.row && point.row <= area.last.row && point.column >= area.first.column && point.column <= area.last.column
     const cell = writer.at(point.name)
-    if (children(cell, NS.sheet, 'f').some(formula => formula.hasAttribute('t') && formula.getAttribute('t') !== 'normal') || groups.some(contains))
+    const formulas = children(cell, NS.sheet, 'f')
+    if (formulas.some(formula => formula.hasAttribute('t') && formula.getAttribute('t') !== 'normal') || groups.some(contains))
       throw new Error(`目标位于共享或数组公式区域，须保持整组公式语义，不能单格改写：${edit.sheet}!${edit.cell}`)
     const merge = merges.find(contains)
     if (merge && (merge.first.row !== point.row || merge.first.column !== point.column)) throw new Error('合并单元格请修改左上角主单元格')
+    // Repeated fills can leave every calculation input unchanged. Keep this cell's cached result and type.
+    if (formulas.length && isFormula(edit.value) && formulas[0].textContent === normalizeFormula(edit.value.formula)) continue
     clearCellValue(cell, true)
     if (isFormula(edit.value)) cell.appendChild(element(sheet.xml, 'f', normalizeFormula(edit.value.formula)))
     else writeScalar(cell, edit.value)
@@ -538,7 +547,8 @@ function editCells(sheet: Sheet, edits: readonly Extract<XlsxEdit, { cell: strin
   updateDimension(sheet)
 }
 
-export function editXlsx(pkg: OfficePackage, request: OfficeRequest<'xlsx', 'edit'>) {
+export function editXlsx(pkg: OfficePackage, request: Omit<OfficeRequest<'xlsx', 'edit'>, 'edits'> & { edits: XlsxPrimitiveEdit[] },
+  deletedSheetIds = new Set<number>()) {
   for (let index = 0; index < request.edits.length; index++) {
     const edit = request.edits[index]
     const allSheets = sheets(pkg)
@@ -571,8 +581,9 @@ export function editXlsx(pkg: OfficePackage, request: OfficeRequest<'xlsx', 'edi
           assertSheetOperation(sheet, 'formatRows')
           if (edit.type === 'rowHidden') { const filter = children(sheet.xml.documentElement, NS.sheet, 'autoFilter')[0]; if (filter && includesCell(filter.getAttribute('ref') ?? '', columnLabel(cellRange(filter.getAttribute('ref') ?? '').first.column) + edit.row)) throw new Error('请先清除筛选，再手动隐藏或显示筛选区域中的行。') }
           const row = rowAt(sheet, edit.row)
-          if (edit.type === 'rowHeight') { row.setAttribute('ht', String(edit.height)); row.setAttribute('customHeight', '1') }
-          else row.setAttribute('hidden', edit.hidden ? '1' : '0')
+          if (edit.type === 'rowHidden') row.setAttribute('hidden', edit.hidden ? '1' : '0')
+          else if (edit.height === 'auto') { row.removeAttribute('ht'); row.removeAttribute('customHeight') }
+          else { row.setAttribute('ht', String(edit.height)); row.setAttribute('customHeight', '1') }
         }
         if (edit.type === 'mergeCells' || edit.type === 'unmergeCells') mergeCells(sheet, edit.range, edit.type === 'mergeCells')
         if (edit.type === 'rangeStyle') applyRangeStyle(pkg, sheet, edit)
@@ -581,7 +592,7 @@ export function editXlsx(pkg: OfficePackage, request: OfficeRequest<'xlsx', 'edi
         pkg.write(sheet.part); continue
       }
       assertWorkbookStructureEditable(pkg)
-      if (edit.type === 'sheetAdd') { addSheet(pkg, edit.name); continue }
+      if (edit.type === 'sheetAdd') { addSheet(pkg, edit.name, deletedSheetIds); continue }
       const sheet = allSheets.find(value => value.name === edit.sheet)
       if (!sheet) throw new Error(`Excel 工作表不存在：${edit.sheet}`)
       if (edit.type === 'sheetRename') {
@@ -597,8 +608,9 @@ export function editXlsx(pkg: OfficePackage, request: OfficeRequest<'xlsx', 'edi
         container.removeChild(sheet.node); container.insertBefore(sheet.node, remaining[edit.index]?.node ?? null)
         remapSheetPositions(pkg, allSheets, sheets(pkg))
       } else {
-        if (allSheets.length <= 1 || (!['hidden', 'veryHidden'].includes(sheet.node.getAttribute('state') ?? '') && allSheets.filter(value => !['hidden', 'veryHidden'].includes(value.node.getAttribute('state') ?? '')).length <= 1)) throw new Error('工作簿必须保留至少一张可见工作表。')
+        if (allSheets.length <= 1 || (!sheet.state && allSheets.filter(value => !value.state).length <= 1)) throw new Error('工作簿必须保留至少一张可见工作表。')
         assertSheetReferencesEditable(pkg, sheet, 'delete')
+        deletedSheetIds.add(Number(sheet.sheetId))
         const id = sheet.node.getAttributeNS(NS.officeRelationship, 'id')
         sheet.node.parentNode?.removeChild(sheet.node)
         const relationsName = relationPart(pkg.main()), relations = pkg.xml(relationsName)
@@ -716,7 +728,7 @@ export async function recalculateXlsx(pkg: OfficePackage): Promise<{ calculation
   return { calculation: { engine: 'univer', status: complete ? 'complete' : 'partial', values }, diagnostics }
 }
 
-function basicNumberDisplay(value: number, code: string, date1904 = false): string | undefined {
+function basicNumberDisplay(value: number, code: string, date1904: boolean, formula: boolean): string | undefined {
   // Keep complex native format codes intact and show the raw value when the preview cannot represent them.
   if (['yyyy-mm-dd', 'mm-dd-yy', 'm/d/yy', 'yyyy/m/d'].includes(code)) {
     const serial = Math.floor(value)
@@ -724,10 +736,17 @@ function basicNumberDisplay(value: number, code: string, date1904 = false): stri
     const date = new Date((date1904 ? Date.UTC(1904, 0, 1) : Date.UTC(1899, 11, 31)) + (serial - (!date1904 && serial >= 60 ? 1 : 0)) * 86400000)
     return Number.isFinite(date.getTime()) ? date.toISOString().slice(0, 10) : undefined
   }
-  const match = /^([$¥€£]?)(0|#,##0)(?:\.(0{1,20}))?(%)?$/.exec(code)
+  const signed = code === '+0.00;-0.00;0.00'
+  const match = /^([$¥€£]?)(0|#,##0)(?:\.(0{1,20}))?(%)?$/.exec(signed ? '0.00' : code)
   if (!match) return undefined
   const decimals = match[3]?.length ?? 0
-  return match[1] + value.toLocaleString('en-US', { style: match[4] ? 'percent' : 'decimal', useGrouping: match[2] === '#,##0', minimumFractionDigits: decimals, maximumFractionDigits: decimals })
+  // A formula can land just below a decimal tie (e.g. 78.625%). Remove binary
+  // noise only when the percent format leaves a guard digit within 15 significant digits.
+  const displayed = formula && match[4] && Math.abs(value) * 10 ** (decimals + 2) < 1e14
+    ? Number(value.toPrecision(15)) : value
+  // Excel selects the positive, negative or zero section before rounding.
+  const signDisplay = !signed ? 'auto' : value === 0 ? 'never' : 'always'
+  return match[1] + displayed.toLocaleString('en-US', { style: match[4] ? 'percent' : 'decimal', signDisplay, useGrouping: match[2] === '#,##0', minimumFractionDigits: decimals, maximumFractionDigits: decimals })
 }
 
 export function inspectXlsx(pkg: OfficePackage): Extract<OfficeContentInspection, { format: 'xlsx' }> {
@@ -744,7 +763,10 @@ export function inspectXlsx(pkg: OfficePackage): Extract<OfficeContentInspection
   const fonts = fontList ? children(fontList, NS.sheet, 'font') : [], fills = fillList ? children(fillList, NS.sheet, 'fill') : []
   const borderList = styleRoot && children(styleRoot, NS.sheet, 'borders')[0], borders = borderList ? children(borderList, NS.sheet, 'border') : []
   const date1904 = ['1', 'true', 'on'].includes(children(pkg.xml(pkg.main()).documentElement, NS.sheet, 'workbookPr')[0]?.getAttribute('date1904') ?? '')
-  return { format: 'xlsx', sheets: workbookSheets.map(sheet => { const rules = inspectXlsxRules(pkg, sheet), charts = inspectXlsxCharts(pkg, sheet, workbookSheets, cell => cellScalar(cell, strings)); return { name: sheet.name, part: sheet.part, sheetId: sheet.sheetId,
+  let errorCount = 0
+  const errorExamples: string[] = []
+  const inspectedSheets = workbookSheets.map(sheet => { const rules = inspectXlsxRules(pkg, sheet), charts = inspectXlsxCharts(pkg, sheet, workbookSheets, cell => cellScalar(cell, strings)); return { name: sheet.name, part: sheet.part, sheetId: sheet.sheetId,
+    ...(sheet.state ? { state: sheet.state } : {}),
     ...(charts.length ? { charts } : {}),
     ...(rules.dataValidations.length ? { dataValidations: rules.dataValidations } : {}), ...(rules.conditionalFormats.length ? { conditionalFormats: rules.conditionalFormats } : {}),
     columnWidths: descendants(sheet.xml, NS.sheet, 'col').filter(node => node.hasAttribute('width')).map(node => ({ min: Number(node.getAttribute('min')), max: Number(node.getAttribute('max')), width: Number(node.getAttribute('width')) })).filter(value => Number.isInteger(value.min) && Number.isInteger(value.max) && value.min >= 1 && value.max <= 16384 && value.max >= value.min && Number.isFinite(value.width) && value.width >= 0),
@@ -762,14 +784,15 @@ export function inspectXlsx(pkg: OfficePackage): Extract<OfficeContentInspection
     const feedback = rules.dataValidations.filter(rule => xlsxRuleContains(rule.ranges, point.name)).map(rule => xlsxValidationFeedback(value, rule, !!formula && (!children(cell, NS.sheet, 'v').length || cell.getAttribute('t') === 'e')))
     const validation = feedback.find(value => value.state === 'invalid') ?? feedback.find(value => value.state === 'unsupported') ?? feedback[0]
     const conditionalStyle = xlsxConditionalStyle(value, rules.conditionalFormats, point.name)
-    const display = typeof value === 'number' && numberFormat ? basicNumberDisplay(value, numberFormat, date1904) : undefined
+    const display = typeof value === 'number' && numberFormat ? basicNumberDisplay(value, numberFormat, date1904, !!formula) : undefined
     const font = fonts[Number(xf?.getAttribute('fontId') || 0)], fill = fills[Number(xf?.getAttribute('fillId') || 0)]
     const bold = font && children(font, NS.sheet, 'b')[0], italic = font && children(font, NS.sheet, 'i')[0]
     const fontFamily = font && children(font, NS.sheet, 'name')[0]?.getAttribute('val'), fontSize = Number(font && children(font, NS.sheet, 'sz')[0]?.getAttribute('val'))
     const underline = font && children(font, NS.sheet, 'u')[0]
     const rgb = (node?: Element) => { const value = node?.getAttribute('rgb'); return value && /^[a-f\d]{6,8}$/i.test(value) ? '#' + value.slice(-6) : undefined }
     const color = font && rgb(children(font, NS.sheet, 'color')[0]), pattern = fill && children(fill, NS.sheet, 'patternFill')[0], background = pattern?.getAttribute('patternType') === 'solid' ? rgb(children(pattern, NS.sheet, 'fgColor')[0]) : undefined
-    const horizontal = xf && children(xf, NS.sheet, 'alignment')[0]?.getAttribute('horizontal')
+    const alignment = xf && children(xf, NS.sheet, 'alignment')[0]
+    const horizontal = alignment?.getAttribute('horizontal')
     const borderNode = borders[Number(xf?.getAttribute('borderId') || 0)]
     const border: Partial<Record<'left' | 'right' | 'top' | 'bottom', { style: string; color?: string }>> = {}
     for (const edge of ['left', 'right', 'top', 'bottom'] as const) {
@@ -779,8 +802,14 @@ export function inspectXlsx(pkg: OfficePackage): Extract<OfficeContentInspection
     const style = { ...(bold ? { bold: !['0', 'false', 'off'].includes(bold.getAttribute('val') ?? '') } : {}), ...(italic ? { italic: !['0', 'false', 'off'].includes(italic.getAttribute('val') ?? '') } : {}), ...(color ? { color } : {}), ...(background ? { background } : {}),
       ...(fontFamily && fontFamily !== 'Calibri' ? { fontFamily } : {}), ...(Number.isFinite(fontSize) && fontSize > 0 && fontSize !== 11 ? { fontSize } : {}),
       ...(underline ? { underline: !['none', '0', 'false'].includes(underline.getAttribute('val') ?? '') } : {}), ...(Object.keys(border).length ? { border } : {}),
+      ...(alignment?.hasAttribute('wrapText') ? { wrapText: ['1', 'true', 'on'].includes(alignment.getAttribute('wrapText') ?? '') } : {}),
       ...(horizontal && ['left', 'center', 'right'].includes(horizontal) ? { horizontal: horizontal as 'left' | 'center' | 'right' } : {}) }
     const kind = cell.getAttribute('t')
+    // A successful calculation can return Excel errors. Text with the same spelling is still text.
+    if (formula && kind === 'e' && value) {
+      errorCount++
+      if (errorExamples.length < 3) errorExamples.push(`${sheet.name}!${point.name} ${value}`)
+    }
     const source = kind === 's' ? items[Number(children(cell, NS.sheet, 'v')[0]?.textContent)] : children(cell, NS.sheet, 'is')[0]
     const skipTextReplace = typeof value === 'string' && !formula &&
       (kind === 'd' || kind === 'e' || !!source && children(source, NS.sheet, '*').some(node => node.localName !== 't'))
@@ -788,5 +817,8 @@ export function inspectXlsx(pkg: OfficePackage): Extract<OfficeContentInspection
       ...(validation ? { validation } : {}), ...(conditionalStyle ? { conditionalStyle } : {}),
       ...(numberFormat ? { numberFormat } : {}), ...(numberFormatId !== undefined && Number.isInteger(numberFormatId) && numberFormatId >= 0 ? { numberFormatId } : {}),
       ...(display !== undefined ? { display } : {}), ...(Object.keys(style).length ? { style } : {}) }
-  }) } }) }
+  }) } })
+  return { format: 'xlsx', ...(errorCount ? { diagnostics: [{ code: 'formula-cache-errors',
+    message: `当前公式缓存中有 ${errorCount} 个错误值（${errorExamples.join('、')}${errorCount > errorExamples.length ? '等' : ''}）。` }] } : {}),
+    sheets: inspectedSheets }
 }

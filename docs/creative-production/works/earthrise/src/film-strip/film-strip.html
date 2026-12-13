@@ -1,0 +1,348 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>三张底片 · 接触印样</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --ink: #f5f1e8;
+      --muted: #c4baac;
+      --amber: #f3b45b;
+      --stage: #0b0d11;
+      --stock: #181618;
+      --edge: #393235;
+      --mono: "Cascadia Mono", Consolas, monospace;
+      font-family: "Microsoft YaHei UI", "PingFang SC", "Noto Sans CJK SC", sans-serif;
+    }
+
+    * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+
+    body {
+      margin: 0;
+      color: var(--ink);
+      background: var(--stage);
+    }
+
+    img {
+      display: block;
+      max-width: 100%;
+    }
+
+    button {
+      color: inherit;
+      font: inherit;
+      cursor: pointer;
+    }
+
+    button:focus-visible {
+      outline: 2px solid var(--amber);
+      outline-offset: 3px;
+    }
+
+    .exhibit {
+      display: grid;
+      grid-template-rows: minmax(0, 1fr) auto;
+      gap: clamp(10px, 1.9vh, 18px);
+      height: 100dvh;
+      padding: clamp(10px, 2.5vh, 25px) clamp(8px, 1.4vw, 22px);
+    }
+
+    .stage {
+      display: grid;
+      align-items: center;
+      min-height: 0;
+    }
+
+    .strip {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: clamp(5px, 0.9vw, 14px);
+      padding: clamp(6px, 1vw, 16px);
+      border-block: 1px solid var(--edge);
+      background: var(--stock);
+    }
+
+    .frame {
+      display: grid;
+      gap: clamp(4px, 0.65vw, 10px);
+      min-width: 0;
+      padding: 0;
+      border: 0;
+      background: transparent;
+      text-align: start;
+    }
+
+    .perforations {
+      display: block;
+      height: clamp(3px, 0.6vw, 9px);
+      color: #70665e;
+      background: repeating-linear-gradient(90deg, transparent 0 26%, currentColor 26% 74%, transparent 74% 100%) left center / clamp(12px, 2.05vw, 30px) 100% repeat-x;
+    }
+
+    .image-gate {
+      position: relative;
+      display: block;
+      overflow: hidden;
+      background: #030303;
+      border: 1px solid #514849;
+      transition: border-color 160ms ease;
+    }
+
+    .frame:hover .image-gate,
+    .frame:focus-visible .image-gate { border-color: var(--amber); }
+
+    .frame img {
+      width: 100%;
+      height: auto;
+      aspect-ratio: 16 / 9;
+      object-fit: contain;
+    }
+
+    .frame-caption {
+      display: flex;
+      align-items: center;
+      gap: clamp(4px, 0.7vw, 11px);
+      min-height: clamp(22px, 3vw, 46px);
+      padding-inline: clamp(2px, 0.55vw, 9px);
+      white-space: nowrap;
+    }
+
+    .frame-code {
+      color: var(--ink);
+      font: 600 clamp(11px, 1.48vw, 23px) var(--mono);
+      letter-spacing: -0.035em;
+    }
+
+    .medium {
+      color: var(--muted);
+      font-size: clamp(10px, 1.15vw, 17px);
+      font-weight: 500;
+    }
+
+    .zoom-icon {
+      flex: 0 0 auto;
+      width: clamp(10px, 1.52vw, 21px);
+      height: auto;
+      margin-inline-start: auto;
+      color: var(--muted);
+      transition: color 160ms ease;
+    }
+
+    .frame:hover .zoom-icon,
+    .frame:focus-visible .zoom-icon { color: var(--amber); }
+
+    .detail {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(130px, 23%);
+      align-items: center;
+      gap: clamp(10px, 2.5vw, 38px);
+      width: min(100%, 1160px);
+      height: 100%;
+      min-height: 0;
+      margin-inline: auto;
+    }
+
+    .detail-image {
+      width: 100%;
+      height: 100%;
+      min-width: 0;
+      min-height: 0;
+      object-fit: contain;
+    }
+
+    .detail-rail {
+      display: grid;
+      gap: clamp(8px, 2.1vh, 20px);
+      border-inline-start: 1px solid var(--edge);
+      padding-inline-start: clamp(8px, 1.8vw, 26px);
+    }
+
+    .back {
+      justify-self: start;
+      padding: clamp(4px, 0.9vh, 8px) clamp(6px, 0.9vw, 12px);
+      border: 1px solid #826341;
+      border-radius: 3px;
+      color: var(--amber);
+      background: #201915;
+      font-size: clamp(11px, 1.3vw, 19px);
+      font-weight: 600;
+    }
+
+    .back:hover { background: #31261c; }
+
+    .frame-picker {
+      display: grid;
+      gap: clamp(2px, 0.9vh, 8px);
+    }
+
+    .pick {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 0.15em 0.65em;
+      min-width: 0;
+      padding: clamp(3px, 0.9vh, 8px) clamp(5px, 0.75vw, 10px);
+      border: 1px solid transparent;
+      border-radius: 3px;
+      background: transparent;
+      text-align: start;
+    }
+
+    .pick:hover { background: var(--stock); }
+
+    .pick[aria-pressed="true"] {
+      border-color: #826341;
+      background: #201915;
+    }
+
+    .pick .frame-code {
+      font-size: clamp(10px, 1.37vw, 20px);
+    }
+
+    .pick[aria-pressed="true"] .frame-code { color: var(--amber); }
+
+    .notes {
+      display: flex;
+      justify-content: space-between;
+      gap: 0.5em 1.2em;
+      padding-inline: clamp(0px, 0.65vw, 10px);
+      color: var(--muted);
+      font-size: clamp(10px, 1.25vw, 18px);
+      line-height: 1.35;
+    }
+
+    .notes p { margin: 0; }
+    .hint { text-align: end; }
+
+    @media (max-width: 580px) {
+      .frame-caption { flex-wrap: wrap; }
+      .frame-code { flex-basis: 100%; }
+      .frame-caption .zoom-icon { margin-block-start: -2px; }
+      .pick .frame-code { flex-basis: auto; }
+    }
+
+    @media (max-height: 410px) and (min-aspect-ratio: 2 / 1) {
+      .strip { width: min(100%, calc(100dvh * 2.65)); margin-inline: auto; }
+      .frame-caption { min-height: 18px; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { transition: none !important; }
+    }
+  </style>
+</head>
+<body>
+  <main class="exhibit" aria-label="三张地出底片的对照">
+    <div class="stage">
+      <section id="strip" class="strip" aria-label="三张底片按拍摄顺序排列">
+        <button type="button" class="frame" aria-label="放大黑白底片 AS08-13-2329">
+          <span class="perforations" aria-hidden="true"></span>
+          <span class="image-gate"><img src="__FRAME_BW__" alt="月缘上方的地球，黑白影像。" width="3840" height="2160"></span>
+          <span class="frame-caption">
+            <span class="frame-code">AS08-13-2329</span>
+            <span class="medium">黑白</span>
+            <svg class="zoom-icon" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><path d="M3 8V3h5m4 0h5v5M3 12v5h5m4 0h5v-5M7 10h6m-3-3v6"/></svg>
+          </span>
+          <span class="perforations" aria-hidden="true"></span>
+        </button>
+        <button type="button" class="frame" aria-label="放大彩色底片 AS08-14-2383">
+          <span class="perforations" aria-hidden="true"></span>
+          <span class="image-gate"><img src="__FRAME_COLOR1__" alt="蓝色地球悬在灰色月缘上方。" width="3840" height="2160"></span>
+          <span class="frame-caption">
+            <span class="frame-code">AS08-14-2383</span>
+            <span class="medium">彩色</span>
+            <svg class="zoom-icon" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><path d="M3 8V3h5m4 0h5v5M3 12v5h5m4 0h5v-5M7 10h6m-3-3v6"/></svg>
+          </span>
+          <span class="perforations" aria-hidden="true"></span>
+        </button>
+        <button type="button" class="frame" aria-label="放大彩色底片 AS08-14-2384">
+          <span class="perforations" aria-hidden="true"></span>
+          <span class="image-gate"><img src="__FRAME_COLOR2__" alt="地球与月缘相隔一片黑色天空，彩色影像。" width="3840" height="2160"></span>
+          <span class="frame-caption">
+            <span class="frame-code">AS08-14-2384</span>
+            <span class="medium">彩色</span>
+            <svg class="zoom-icon" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><path d="M3 8V3h5m4 0h5v5M3 12v5h5m4 0h5v-5M7 10h6m-3-3v6"/></svg>
+          </span>
+          <span class="perforations" aria-hidden="true"></span>
+        </button>
+      </section>
+
+      <section id="detail" class="detail" aria-label="单张底片放大" hidden>
+        <img id="detail-image" class="detail-image" alt="">
+        <div class="detail-rail">
+          <button type="button" id="back" class="back">← 并看三张</button>
+          <div class="frame-picker" aria-label="选择放大的底片" role="group"></div>
+        </div>
+      </section>
+    </div>
+
+    <div class="notes">
+      <p>NASA SVS 配准版 · 同一视场</p>
+      <p id="hint" class="hint">点按底片放大</p>
+    </div>
+  </main>
+
+  <script>
+    const strip = document.getElementById('strip');
+    const detail = document.getElementById('detail');
+    const detailImage = document.getElementById('detail-image');
+    const back = document.getElementById('back');
+    const hint = document.getElementById('hint');
+    const picker = detail.querySelector('.frame-picker');
+    const frames = Array.from(strip.querySelectorAll('.frame'));
+    let origin;
+
+    const picks = frames.map(frame => {
+      const pick = document.createElement('button');
+      pick.type = 'button';
+      pick.className = 'pick';
+      pick.append(
+        frame.querySelector('.frame-code').cloneNode(true),
+        frame.querySelector('.medium').cloneNode(true),
+      );
+      picker.append(pick);
+      return pick;
+    });
+
+    function selectFrame(index) {
+      const thumbnail = frames[index].querySelector('img');
+      const code = frames[index].querySelector('.frame-code').textContent;
+      detailImage.alt = `${code}。${thumbnail.alt}`;
+      detailImage.src = thumbnail.src;
+      picks.forEach((pick, position) => {
+        pick.setAttribute('aria-pressed', String(position === index));
+      });
+    }
+
+    function closeDetail() {
+      detail.hidden = true;
+      strip.hidden = false;
+      hint.textContent = '点按底片放大';
+      origin.focus();
+    }
+
+    frames.forEach((frame, index) => {
+      frame.addEventListener('click', () => {
+        origin = frame;
+        selectFrame(index);
+        strip.hidden = true;
+        detail.hidden = false;
+        hint.textContent = 'Esc 返回三张并排';
+        back.focus();
+      });
+      picks[index].addEventListener('click', () => selectFrame(index));
+    });
+
+    back.addEventListener('click', closeDetail);
+    document.addEventListener('keydown', event => {
+      if (event.key === 'Escape' && !detail.hidden) {
+        event.preventDefault();
+        closeDetail();
+      }
+    });
+  </script>
+</body>
+</html>

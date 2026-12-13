@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { RightSidebar } from '@/renderer/ui/RightSidebar'
 import { useEditorStore } from '@/renderer/store/editorStore'
@@ -55,18 +55,25 @@ it('keeps the editor canvas space until a tool is requested and retains the moun
   expect(draft).toHaveValue('未提交输入')
 })
 
-it('uses one panel decision for tools, AI and workspace drawers', () => {
+it('keeps workspace controls out of the tool rail and follows editor commands only while open', () => {
   render(<RightSidebar onAddImage={() => {}} onReplaceImage={() => {}} onAddVideo={() => {}}
     onImportAudio={() => {}} onImportVideo={() => {}} />)
-  fireEvent.click(screen.getByRole('tab', { name: '图层' }))
+  expect(screen.queryByRole('button', { name: /AI|资源管理器|会话列表/ })).toBeNull()
+  expect(screen.getAllByRole('tab').map(tab => tab.textContent)).toEqual(['元素', '组件', '图层', '属性', '互动与动画', '开发'])
+  act(() => useEditorStore.getState().setActiveTab('properties'))
+  expect(screen.queryByRole('tab', { selected: true })).toBeNull()
+  const layers = screen.getByRole('tab', { name: '图层' })
+  fireEvent.click(layers)
   expect(proEditorRailController.getSnapshot().activePanel).toBe('layers')
-  fireEvent.click(screen.getByRole('button', { name: 'AI 助手' }))
-  expect(proEditorRailController.getSnapshot().activePanel).toBe('ai')
+  act(() => proEditorRailController.toggle('properties'))
+  expect(screen.getByText('属性面板')).toBeVisible()
+  act(() => useEditorStore.getState().setActiveTab('developer'))
+  expect(screen.getByText('开发面板')).toBeVisible()
+  act(() => proEditorRailController.toggle('structure'))
   expect(document.getElementById('pro-editor-tool-panel')).toHaveAttribute('hidden')
-  fireEvent.click(screen.getByRole('button', { name: '资源管理器' }))
-  expect(proEditorRailController.getSnapshot().activePanel).toBe('resources')
-  fireEvent.click(screen.getByRole('button', { name: '会话列表' }))
-  expect(proEditorRailController.getSnapshot().activePanel).toBe('conversations')
-  fireEvent.click(screen.getByRole('button', { name: '会话列表' }))
+  expect(proEditorRailController.getSnapshot().activePanel).toBe('structure')
+  fireEvent.click(layers)
+  fireEvent.keyDown(screen.getByText('图层面板'), { key: 'Escape' })
   expect(proEditorRailController.getSnapshot().activePanel).toBeNull()
+  expect(layers).toHaveFocus()
 })

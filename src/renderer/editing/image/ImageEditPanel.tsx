@@ -6,19 +6,19 @@ import './imageEditPanel.css'
 
 /** One control gesture makes one existing owner command; local input is not a second document draft. */
 function ImageNumber({ label, value, min, max, onCommit }: { label: string; value: number; min: number; max: number; onCommit(value: number): void }) {
-  const [draft, setDraft] = useState(String(Math.round(value * 100) / 100))
-  const focused = useRef(false)
-  useLayoutEffect(() => { if (!focused.current) setDraft(String(Math.round(value * 100) / 100)) }, [value])
+  const [draft, setDraft] = useState<string>()
   const commit = () => {
+    if (draft === undefined) return
+    setDraft(undefined)
     const number = Number(draft)
     if (draft.trim() && Number.isFinite(number)) {
       const next = Math.max(min, Math.min(max, number))
-      setDraft(String(next)); if (next !== value) onCommit(next)
-    } else setDraft(String(value))
+      if (next !== value) onCommit(next)
+    }
   }
-  return <label>{label}<input type="number" aria-label={label} min={min} max={max} value={draft}
-    onFocus={() => { focused.current = true }} onChange={event => setDraft(event.target.value)}
-    onBlur={() => { focused.current = false; commit() }} onKeyDown={event => {
+  return <label>{label}<input type="number" aria-label={label} min={min} max={max} value={draft ?? String(Math.round(value * 100) / 100)}
+    onChange={event => setDraft(event.target.value)}
+    onBlur={commit} onKeyDown={event => {
       if (event.key === 'Enter') { event.preventDefault(); event.currentTarget.blur() }
     }} /></label>
 }
@@ -30,7 +30,7 @@ export function ImageEditControls({ image, patch, replace, crop, cropDisabledRea
   canRotate?: boolean
 }) {
   return <>
-    <div className="image-edit-panel__heading"><strong>编辑图片</strong><button type="button" onClick={close}>完成</button></div>
+    <div className="image-edit-panel__heading"><strong>编辑图片</strong><button className="image-edit-panel__done" type="button" onClick={close}>完成</button></div>
     <div className="image-edit-panel__buttons">
       {replace && <button type="button" onClick={replace}>替换图片</button>}
       {crop && <button type="button" disabled={Boolean(cropDisabledReason)} title={cropDisabledReason ?? undefined} onClick={crop}>裁剪</button>}
@@ -85,7 +85,9 @@ export function ImageEditPanel({ anchor, bounds, children, close }: {
     return () => resize.disconnect()
   }, [anchor, bounds])
   return createPortal(<div ref={element} role="dialog" aria-label="图片简易编辑" tabIndex={-1} data-component-professional-editor=""
-    className="image-edit-panel" style={{ left: position.left, top: position.top }} onPointerDown={event => event.stopPropagation()}
+    className="image-edit-panel image-edit-panel--floating" style={{ left: position.left, top: position.top,
+      maxWidth: bounds ? bounds.right - bounds.left - 16 : undefined,
+      maxHeight: bounds ? bounds.bottom - bounds.top - 16 : 'calc(100dvh - 16px)' }} onPointerDown={event => event.stopPropagation()}
     onKeyDown={event => { if (event.key === 'Escape' && !event.nativeEvent.isComposing) { event.preventDefault(); event.stopPropagation(); close() } }}>
     {children}
   </div>, document.body)

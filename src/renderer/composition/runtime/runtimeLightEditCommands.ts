@@ -1,7 +1,8 @@
 import { useSyncExternalStore } from 'react'
 import { componentDefinitionBuiltinKey, resolveComponentPresentation, type ComponentAuthorSpot } from '../../../shared/contracts/component-platform'
-import { documentTextContentSchema, plainDocumentText } from '../../../shared/document/content'
-import { replaceCourseInstanceText } from '../../../core/tools/ToolTargets'
+import { documentTextContentSchema, plainDocumentText, type FlowTextContent } from '../../../shared/document/content'
+import { courseInstanceTextEdit } from '../../../core/tools/ToolTargets'
+import { replaceCourseRemixText } from '../../../core/course/courseProductivityEdits'
 import type { ComponentPlatformRuntime } from '../../../player/components/ComponentPlatformRuntime'
 import type { CapturedCourseTarget, CourseV10DocumentBridge } from '../../documents/CourseV10DocumentBridge'
 import { componentIsLocked } from '../crossSurfaceCommands'
@@ -54,6 +55,62 @@ function pageTextIdentity(spot: ComponentAuthorSpot): string {
     : spot.dataPath ? [spot.fieldScope ?? 'data', spot.dataPath]
       : spot.authorKey ? ['author', spot.authorKey] : ['spot', spot.id]
   return JSON.stringify([spot.instanceId, address])
+}
+
+/** Match complete labels in document order. Matching from both ends distinguishes
+ * two successive formulas with the same label from an extra plain-text copy. */
+function inlineLabelPositions(text: string, labels: string[]): number[] {
+  let cursor = 0
+  const positions = labels.map(label => {
+    const start = text.indexOf(label, cursor)
+    if (start < 0) throw new Error('请保留行内公式和组件的显示文字，草稿已保留。')
+    cursor = start + label.length
+    return start
+  })
+  cursor = text.length
+  for (let i = labels.length - 1; i >= 0; i--) {
+    cursor = text.lastIndexOf(labels[i], cursor - labels[i].length)
+    if (positions[i] !== cursor) positions[i] = -1
+  }
+  return positions
+}
+
+/** Keep the original atoms and remap only the text between their labels. */
+function editPageTextContent(content: FlowTextContent, text: string): FlowTextContent {
+  const labels = content.inlines.flatMap(inline => inline.type === 'text' ? [] : [inline.accessibleText])
+  if (!labels.length) return replaceCourseRemixText(content, text)
+  const original = plainDocumentText(content)
+  const before = inlineLabelPositions(original, labels), after = inlineLabelPositions(text, labels)
+  // A repeated label in ordinary text can still be located in an unchanged
+  // prefix or suffix. Require the reverse mapping to agree before using it.
+  let prefix = 0, suffix = 0
+  while (prefix < original.length && original[prefix] === text[prefix]) prefix++
+  while (suffix < original.length && original.at(-1 - suffix) === text.at(-1 - suffix)) suffix++
+  const unchanged = (start: number, size: number, source: string, target: string) => {
+    const left = start + size <= prefix, right = start >= source.length - suffix
+    if (left && right && source.length !== target.length) return -1
+    return left ? start : right ? start + target.length - source.length : -1
+  }
+  const inlines: FlowTextContent['inlines'] = []
+  let from = 0, nextFrom = 0, offset = 0, atom = 0
+  for (const [index, inline] of content.inlines.entries()) {
+    if (inline.type === 'text') { offset += inline.text.length; continue }
+    const size = inline.accessibleText.length
+    let start = after[atom]
+    if (before[atom] < 0 || start < 0) {
+      start = unchanged(offset, size, original, text)
+      if (size === original.length || unchanged(start, size, text, original) !== offset) start = -1
+    }
+    if (start < nextFrom) throw new Error('无法确定行内公式或组件的位置，草稿已保留。')
+    const segment = text.slice(nextFrom, start)
+    inlines.push(...replaceCourseRemixText({ inlines: content.inlines.slice(from, index) }, segment).inlines, inline)
+    offset += size
+    nextFrom = start + size
+    from = index + 1
+    atom++
+  }
+  inlines.push(...replaceCourseRemixText({ inlines: content.inlines.slice(from) }, text.slice(nextFrom)).inlines)
+  return { inlines }
 }
 
 function read(itemId: string, documentId = useEditorStore.getState().courseView.activeDocumentId): RuntimeLightEditView | null {
@@ -146,12 +203,13 @@ export const runtimeLightEditCommands = {
         if (JSON.stringify(authorSpotValue(owner, spot.dataPath)) !== JSON.stringify(spot.initialValue))
           throw new Error('此处可编辑内容已变化，请重新打开编辑')
       }
-      const edits = rich.success && spot.dataPath && !spot.sourceRegion
-        ? [replaceCourseInstanceText({ kind: 'course-v10', project: current.editingProject, resources: current.resources },
-          { kind: 'course-instance', surfaceId: target.surfaceId ?? '', instanceId: spot.instanceId, dataPath: spot.dataPath, ...(spot.fieldScope ? { fieldScope: spot.fieldScope } : {}) }, text)]
-        : authorSpotEdits(current.editingProject, spot, text, current.resources)
       const previous = rich.success ? plainDocumentText(rich.data) : spot.initialValue
       if (text === previous) return { ok: true, changed: false }
+      const edits = rich.success && spot.dataPath && !spot.sourceRegion
+        ? [courseInstanceTextEdit({ kind: 'course-v10', project: current.editingProject, resources: current.resources },
+          { kind: 'course-instance', surfaceId: target.surfaceId ?? '', instanceId: spot.instanceId, dataPath: spot.dataPath, ...(spot.fieldScope ? { fieldScope: spot.fieldScope } : {}) },
+          editPageTextContent(rich.data, text))]
+        : authorSpotEdits(current.editingProject, spot, text, current.resources)
       await bridge.editCaptured(bridge.capture(edits, current))
       return { ok: true, changed: true }
     } catch (error) { return { ok: false, reason: error instanceof Error ? error.message : '页面文字提交失败，草稿已保留' } }

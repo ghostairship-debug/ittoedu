@@ -32,6 +32,7 @@ function mount() {
   const props = { name: 'image-context.docx', onEdit, onUndo: vi.fn(), onRedo: vi.fn(), onFocusChange }
   const ui = (value = snapshot()) => <OfficeSelectionHost.Provider value={{ path, prepare }}><DocxFileEditor snapshot={value} {...props} /></OfficeSelectionHost.Provider>
   const rendered = render(ui())
+  fireEvent.click(screen.getByRole('tab', { name: '插入' }))
   return { get kernel() { return kernel }, onEdit, onFocusChange, prepare, rendered, ui }
 }
 async function clickPicture() {
@@ -88,6 +89,7 @@ describe('Word image context without an object write grant', () => {
     await clickPicture()
     expect(f.onFocusChange).toHaveBeenLastCalledWith({ image: 0, paragraph: 1, imageName, part })
     expect(screen.getByRole('combobox', { name: '文档图片' })).toHaveValue('0')
+    expect(screen.getByRole('tab', { name: '图片格式' })).toBeVisible()
     expect(wordImageContext(f.kernel.view.state)).toMatchObject({ scope: 'object', focus: { image: 0, paragraph: 1, imageName, part } })
     expect(wordImageContext(f.kernel.view.state)?.editScope).toBeUndefined()
     const bar = await screen.findByRole('toolbar', { name: '选中内容快捷工具' })
@@ -127,8 +129,13 @@ describe('Word image context without an object write grant', () => {
 
   it('clears image context on a version reset and requires reselection before reusing an index', async () => {
     const f = mount(); await clickPicture()
+    fireEvent.click(screen.getByRole('tab', { name: '图片格式' }))
+    expect(screen.getByRole('spinbutton', { name: '图片宽（毫米）' })).toBeVisible()
     const next = snapshot(2, { name: 'replacement.png', part: 'word/media/replacement.png' })
     act(() => f.rendered.rerender(f.ui(next)))
+    expect(screen.queryByRole('tab', { name: '图片格式' })).toBeNull()
+    expect(screen.getByRole('tab', { name: '开始' })).toHaveAttribute('aria-selected', 'true')
+    fireEvent.click(screen.getByRole('tab', { name: '插入' }))
     expect(f.onFocusChange.mock.lastCall?.[0].image).toBeUndefined()
     expect(screen.getByRole('combobox', { name: '文档图片' })).toHaveValue('')
     expect(wordImageContext(f.kernel.view.state)).toBeNull()

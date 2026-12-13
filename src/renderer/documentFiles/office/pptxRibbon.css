@@ -1,0 +1,55 @@
+.pptx-editor .pptx-editor__head { min-height: 0; border: 0; }
+.pptx-editor__head[data-playing] :is(.office-ribbon__tools, [role=tablist], .office-ribbon__head > button) { display: none; }
+.pptx-editor .office-ribbon--tabbed .office-ribbon__actions button.pptx-editor__play {
+  margin-left: 4px;
+  color: var(--on-accent);
+  background: var(--accent);
+}
+.pptx-editor .office-ribbon__actions button.pptx-editor__play:hover:not(:disabled) {
+  background: var(--accent-hover);
+  color: var(--on-accent);
+}
+.pptx-editor__toolbar select[aria-label="字体"] { width: 104px; }
+.pptx-editor__toolbar select[aria-label="字号"] { width: 58px; }
+.pptx-editor__toolbar select[aria-label="排列对象"] { width: 82px; }
+.pptx-editor__toolbar select[aria-label="当前页版式"] { width: 114px; }
+.pptx-editor__toolbar select[aria-label="点击对象跳转到幻灯片"] { width: 124px; }
+.pptx-editor__toolbar select[aria-label="为选中对象添加动画"] { width: 144px; }
+.pptx-editor__toolbar input[type=color] {
+  box-sizing: border-box;
+  width: 28px;
+  height: 24px;
+  padding: 1px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--panel-bg);
+  cursor: pointer;
+}
+.pptx-ribbon__notes {
+  box-sizing: border-box;
+  width: 194px;
+  height: 54px;
+  resize: none;
+  padding: 5px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  font: inherit;
+  line-height: 1.6;
+  color: var(--text-primary);
+  background: var(--surface-muted);
+}
+.pptx-ribbon__transition select { width: 84px; }
+.pptx-ribbon__readonly { width: 148px; white-space: normal; }
+.pptx-editor__toolbar .pptx-editor__tools > span:first-child { display: none; }
+.pptx-editor__toolbar .pptx-editor__tools[aria-label^="表格"] {
+  display: grid;
+  grid-template-rows: repeat(2, 26px);
+  grid-auto-flow: column;
+  gap: 2px;
+}
+.pptx-editor__toolbar .pptx-editor__tools + .pptx-editor__tools {
+  margin-left: 8px;
+  padding: 0 0 0 10px;
+  border-left: 1px solid var(--border);
+  border-top: none;
+}

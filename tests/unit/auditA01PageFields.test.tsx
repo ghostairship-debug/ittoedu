@@ -18,3 +18,18 @@ it('shows equal text at distinct author addresses and commits only the chosen fi
   expect(fixture.write).toHaveBeenCalledExactlyOnceWith({ id: 'caption' }, '只改说明')
   expect(title).toHaveValue('同文')
 })
+
+it('keeps the same field and its blank lines when a paste expands a one-line caption', async () => {
+  render(<RuntimePageTextList itemId="source" onError={() => {}} />)
+  const caption = screen.getByLabelText('作者字段 2：同文')
+  const pasted = '  标题\n\n保留空行  '
+  fireEvent.focus(caption)
+  fireEvent.input(caption, { inputType: 'insertFromPaste', target: { value: pasted } })
+  expect(screen.getByLabelText('作者字段 2：同文')).toBe(caption)
+  expect(caption).toHaveValue(pasted)
+  fireEvent.keyDown(caption, { key: 'Enter' })
+  expect(fixture.write).not.toHaveBeenCalled()
+  await act(async () => { fireEvent.keyDown(caption, { key: 'Enter', ctrlKey: true }) })
+  expect(fixture.write).toHaveBeenCalledExactlyOnceWith({ id: 'caption' }, pasted)
+  expect(screen.getByLabelText('作者字段 1：同文')).toHaveValue('同文')
+})

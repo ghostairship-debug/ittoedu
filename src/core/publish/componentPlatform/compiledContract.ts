@@ -19,13 +19,27 @@ export interface CompiledWebRuntimeImportPort {
 export interface CompiledWebModuleProgram {entries:readonly CompiledWebModuleActivation[];ready:Promise<unknown[]>;startAll(isActive:()=>boolean):Promise<unknown[]>;configureRuntimeImport?:(port:CompiledWebRuntimeImportPort)=>void}
 export interface CompiledWebInitialization {classicPrograms:readonly PreparedClassicProgram[];handlerFactories:readonly ((globals:Record<string,unknown>)=>unknown)[]}
 export type CompiledWebProgram=ReturnType<typeof compilePublishedWebProgram> & {declarations?:string[];fixedViewport?:boolean;fragment?:boolean;semanticData?:{data:WebRuntimeData;declarations?:string[]};nativeData?:WebRuntimeData}
+/** Derived from the immutable formal tree and effective authored data. */
+export interface CompiledPlaybackIndex {
+  roots: Record<string, string | null>
+  parents: Record<string, string>
+  members: Record<string, string[]>
+  globals: string[]
+  containers: Record<string, string[]>
+  presentationContainers: string[]
+  stateTargets: Record<string, Record<string, string[]>>
+  inline: Record<string, { base: string[]; authored: string[]; states: Record<string, Record<string, string[]>> }>
+}
 export interface CompiledCoursePlayback {
  format:'compiled-course-v2'; id:string; title:string; html:string
  course:PublishedCourseV3
+ playbackIndex?:CompiledPlaybackIndex
  staticViews:Record<string,Array<{signature:string;html:string}>>
  webPrograms:Record<string,Array<{signature:string;program:CompiledWebProgram}>>
  sourceStyles:Record<string,string>
  sourceFactories:Record<string,string>
+ /** Preserve the owner's existing source key while sharing identical code and CSS. */
+ sourceAliases?:Record<string,string>
  /** Custom source modules execute in a native content document, without local Window rewriting. */
  nativeSources?:Record<string,{code:string;css:string}>
  builtinFactories:Record<string,string>

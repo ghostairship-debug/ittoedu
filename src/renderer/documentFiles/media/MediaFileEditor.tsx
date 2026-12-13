@@ -1,10 +1,14 @@
-import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState, useSyncExternalStore, type PointerEvent } from 'react'
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type PointerEvent } from 'react'
 import type { FileArtifactBinding, MediaFileDraftInput, MediaFileEditorPort, MediaFileOperation, MediaFileSnapshot, MediaPoint, MediaRectangle } from '../../../shared/workbench/mediaFiles'
 import { useImageTools, type GestureMode } from './ImageTools'
 import { MediaFileDraft } from './mediaFileDraft'
+import { bindMediaRegion, mediaRegionTarget, type MediaRegionTarget } from './mediaRegionTarget'
 import { PdfPagePreview } from './PdfPagePreview'
 import { editorShortcut } from '../../../shared/editorShortcuts'
 import { isEditorTextInputEvent } from '../../course/editorActionRouting'
+import { Hand, Redo2, RefreshCw, RotateCw, Undo2 } from 'lucide-react'
+import { FitRow } from '../../ui/FitRow'
+import { useDocumentCanvas } from '../DocumentCanvas'
 import './mediaFileEditor.css'
 
 export interface MediaFileEditorProps {
@@ -46,7 +50,7 @@ export const MediaFileEditor = forwardRef<MediaFileEditorHandle, MediaFileEditor
   const [points, setPoints] = useState<MediaPoint[]>([])
   const [pdfReady, setPdfReady] = useState(false)
   const gesture = useRef<MediaPoint[]>([])
-  const activePointer = useRef<number | null>(null)
+  const [activePointer, setActivePointer] = useState<number | null>(null)
   const inkPreview = useRef<SVGPolylineElement>(null)
   const drawnPoints = useRef(0)
   const gestureFrame = useRef<number | null>(null)
@@ -58,7 +62,9 @@ export const MediaFileEditor = forwardRef<MediaFileEditorHandle, MediaFileEditor
   const lastPage = content.kind === 'pdf' ? content.pages.length - 1 : 0
   const currentPage = Math.min(page, Math.max(0, lastPage))
   const disabled = Boolean(state.busy) || !state.previewReady || !content.editable || content.kind === 'pdf' && !pdfReady
-  useEffect(() => () => draft.dispose(), [draft])
+  const mediaPage = useRef<HTMLDivElement>(null)
+  // StrictMode replays effects on the same retained draft. Release on real unmount.
+  useEffect(() => () => { queueMicrotask(() => { if (!mediaPage.current) draft.dispose() }) }, [draft])
   useEffect(() => () => { if (gestureFrame.current !== null) cancelAnimationFrame(gestureFrame.current) }, [])
   useEffect(() => { draft.rebind(snapshot.binding) }, [draft, snapshot.binding])
   useEffect(() => { onDirtyChange?.(state.operations.length > 0) }, [state.operations.length, onDirtyChange])
@@ -69,13 +75,47 @@ export const MediaFileEditor = forwardRef<MediaFileEditorHandle, MediaFileEditor
     return () => URL.revokeObjectURL(url)
   }, [content])
   const apply = (operation: MediaFileOperation) => { if (!closeSuspended.current) { setSavedMessage(''); void draft.apply(operation) } }
+  useLayoutEffect(() => {
+    const node = mediaPage.current
+    if (!node || disabled || activePointer !== null || closeInputSuspended) return
+    const target: MediaRegionTarget = {
+      kind: content.kind, page: currentPage, autoSave,
+      current: () => node.isConnected && !node.closest('[hidden]') && mediaRegionTarget(node) === target
+        && draft.read() === state && !closeSuspended.current && !gesture.current.length,
+      apply: operation => {
+        if (!target.current() || (operation.type === 'image.mosaic-region'
+          ? content.kind !== 'image' : content.kind !== 'pdf' || operation.page !== currentPage))
+          throw new Error('当前文件、页面或草稿已变化，请重新框选。')
+        apply(operation)
+      },
+    }
+    return bindMediaRegion(node, target)
+  }, [draft, state, content.kind, currentPage, autoSave, disabled, activePointer, closeInputSuspended])
   const imageTools = useImageTools(mode, setMode, color, disabled, apply)
   const drawingLine = mode === 'ink' || mode === 'mosaic'
-  const clearGesture = () => {
+  const clearGesture = useCallback(() => {
     if (gestureFrame.current !== null) cancelAnimationFrame(gestureFrame.current)
     gestureFrame.current = null; drawnPoints.current = 0
-    activePointer.current = null; gesture.current = []; setPoints([])
+    setActivePointer(null); gesture.current = []; setPoints([])
     inkPreview.current?.points.clear()
+  }, [])
+  // A drag belongs to the draft, page and tool on which it started. Undo can
+  // replace that draft before pointerup, even while the pointer is captured.
+  useLayoutEffect(() => {
+    if (gesture.current.length) clearGesture()
+  }, [state.operations, currentPage, mode, clearGesture])
+  // Tabs stay mounted. Chromium can deliver a captured pointerup to a hidden
+  // SVG with zero bounds, even if no further movement occurred on the image.
+  useLayoutEffect(() => {
+    if (gesture.current.length && mediaPage.current?.closest('[hidden]')) clearGesture()
+  })
+  useLayoutEffect(() => {
+    if (activePointer === null) return
+    window.addEventListener('blur', clearGesture)
+    return () => window.removeEventListener('blur', clearGesture)
+  }, [activePointer, clearGesture])
+  const cancelGesture = (event: PointerEvent<SVGSVGElement>) => {
+    if (activePointer === event.pointerId) clearGesture()
   }
   const drawGesture = () => {
     if (gestureFrame.current !== null) return
@@ -98,10 +138,9 @@ export const MediaFileEditor = forwardRef<MediaFileEditorHandle, MediaFileEditor
     })
     return draft.read().previewReady
   }
+  const canSave = () => !closeSuspended.current && !gesture.current.length
   const save = async () => {
-    if (closeSuspended.current) return false
-    if (!await drain()) return false
-    if (closeSuspended.current) return false
+    if (!canSave() || !await drain() || !canSave()) return false
     if (!draft.read().operations.length) return true
     const saved = await draft.save()
     if (!saved) return false
@@ -109,7 +148,7 @@ export const MediaFileEditor = forwardRef<MediaFileEditorHandle, MediaFileEditor
     return true
   }
   const saveAs = async () => {
-    if (!port.saveAs || closeSuspended.current || activePointer.current !== null || !await drain() || closeSuspended.current) return false
+    if (!port.saveAs || !canSave() || !await drain() || !canSave()) return false
     const saved = await draft.save(true)
     if (!saved) return false
     setSavedMessage('已另存并切换到新文件。'); onSaved?.(saved)
@@ -117,20 +156,20 @@ export const MediaFileEditor = forwardRef<MediaFileEditorHandle, MediaFileEditor
   }
   saveLatest.current = save
   useEffect(() => {
-    if (!autoSave || !state.operations.length || state.busy || state.error || !state.previewReady) return
+    if (!autoSave || activePointer !== null || !state.operations.length || state.busy || state.error || !state.previewReady) return
     const timer = setTimeout(() => { void saveLatest.current() }, 800)
     return () => clearTimeout(timer)
-  }, [autoSave, state.operations, state.busy, state.error, state.previewReady])
+  }, [autoSave, activePointer, state.operations, state.busy, state.error, state.previewReady])
   useImperativeHandle(ref, () => ({
     flush: save, saveAs, drain,
     binding: () => draft.read().base.binding,
     rebind: binding => draft.rebind(binding),
     captureCopyDraft: () => {
-      if (activePointer.current !== null || gesture.current.length) throw new Error('请完成当前媒体手势后再复制当前稿')
+      if (gesture.current.length) throw new Error('请完成当前媒体手势后再复制当前稿')
       return draft.captureCopyDraft()
     },
     suspendForClose: (mode = 'discard') => {
-      if (mode === 'finalize' && (activePointer.current !== null || gesture.current.length)) {
+      if (mode === 'finalize' && gesture.current.length) {
         setSavedMessage('请完成当前媒体编辑手势后再关闭。')
         return false
       }
@@ -154,7 +193,7 @@ export const MediaFileEditor = forwardRef<MediaFileEditorHandle, MediaFileEditor
     return { x: Math.max(0, Math.min(1, (event.clientX - bounds.left) / bounds.width)), y: Math.max(0, Math.min(1, (event.clientY - bounds.top) / bounds.height)) }
   }
   const finish = (event: PointerEvent<SVGSVGElement>) => {
-    if (activePointer.current !== event.pointerId) return
+    if (activePointer !== event.pointerId) return
     const next = gesture.current
     next.push(pointAt(event, event.currentTarget.getBoundingClientRect()))
     clearGesture()
@@ -178,6 +217,9 @@ export const MediaFileEditor = forwardRef<MediaFileEditorHandle, MediaFileEditor
   }
   const pendingRect = points.length ? rectBetween(points[0]!, points.at(-1)!) : null
   const dimensions = content.kind === 'image' ? content : content.pages[currentPage]
+  const canvas = useDocumentCanvas(dimensions, !imageTools.draw || disabled, activePointer !== null)
+  const status = state.busy === 'preview' ? '正在生成编辑预览…' : state.busy === 'reload' ? '正在重新读取…'
+    : savedMessage || (state.operations.length ? `${state.operations.length} 项编辑尚未保存` : content.kind === 'image' ? `${content.width} × ${content.height}` : `${content.pages.length} 页`)
   return <section className="media-file-editor" aria-label={content.kind === 'pdf' ? 'PDF 查看与编辑' : '图片查看与编辑'} inert={closeInputSuspended || undefined}
     onKeyDown={event => {
       if (event.defaultPrevented || isEditorTextInputEvent(event.nativeEvent)) return
@@ -186,47 +228,56 @@ export const MediaFileEditor = forwardRef<MediaFileEditorHandle, MediaFileEditor
       if (shortcut === 'save' || shortcut === 'save-as') { event.preventDefault(); void (shortcut === 'save-as' ? saveAs() : save()) }
       if (shortcut === 'undo' || shortcut === 'redo') { event.preventDefault(); void (shortcut === 'redo' ? draft.redo() : draft.undo()) }
     }}>
-    <div className="media-file-editor__toolbar" role="toolbar" aria-label="文件轻编辑">
-      <button type="button" disabled={!state.operations.length || state.busy === 'save' || state.busy === 'reload'} onClick={() => void draft.undo()}>撤销</button>
-      <button type="button" disabled={!state.redo.length || Boolean(state.busy)} onClick={() => void draft.redo()}>重做</button>
-      <span className="file-save-pair">
-        <button type="button" disabled={!state.operations.length || disabled} onClick={() => void save()}>{state.busy === 'save' ? '保存中…' : '保存'}</button>
-        {port.saveAs && <button type="button" disabled={Boolean(state.busy) || !state.previewReady} onClick={() => void saveAs()}>另存为</button>}
-      </span>
-      <label className="media-file-editor__autosave" title="自动保存当前文件"><input type="checkbox" role="switch" checked={autoSave} disabled={!content.editable} onChange={event => setAutoSave(event.currentTarget.checked)} />自动保存</label>
-      <span className="media-file-editor__divider" />
-      <button type="button" aria-pressed={mode === 'select'} onClick={() => setMode('select')}>浏览</button>
-      {content.kind === 'image' && <>
-        <button type="button" disabled={disabled} aria-pressed={mode === 'crop'} onClick={() => setMode('crop')}>框选裁剪</button>
-        <button type="button" disabled={disabled} aria-pressed={mode === 'rectangle'} onClick={() => setMode('rectangle')}>方框标注</button>
-        {imageTools.toolbar}
-      </>}
-      {content.kind === 'pdf' && <button type="button" disabled={disabled} aria-pressed={mode === 'highlight'} onClick={() => { setMode('highlight'); setColor('#f5c542') }}>高亮</button>}
-      <button type="button" disabled={disabled} aria-pressed={mode === 'ink'} onClick={() => setMode('ink')}>画笔</button>
-      <input type="color" aria-label="标注颜色" value={color} onChange={event => setColor(event.target.value)} disabled={disabled} />
-      <button type="button" disabled={disabled} onClick={() => apply(content.kind === 'image' ? { type: 'image.rotate', degrees: 90 } : { type: 'pdf.rotate-page', page: currentPage, degrees: 90 })}>顺时针旋转</button>
-      <button type="button" disabled={state.busy === 'save'} onClick={() => {
-        if (!state.operations.length || window.confirm('放弃尚未保存的编辑，重新读取原文件？')) { void draft.reload(); setSavedMessage('') }
-      }}>重新读取</button>
+    <div className="media-file-editor__bars">
+      <FitRow className="document-toolbar media-file-editor__toolbar" outerClassName="document-toolbar-shell" role="toolbar" aria-label="文件轻编辑">
+        <button type="button" aria-label="撤销" title="撤销" disabled={!state.operations.length || state.busy === 'save' || state.busy === 'reload'} onClick={() => void draft.undo()}><Undo2 size={16} /></button>
+        <button type="button" aria-label="重做" title="重做" disabled={!state.redo.length || Boolean(state.busy)} onClick={() => void draft.redo()}><Redo2 size={16} /></button>
+        <span className="file-save-pair">
+          <button type="button" disabled={!state.operations.length || disabled} onClick={() => void save()}>{state.busy === 'save' ? '保存中…' : '保存'}</button>
+          {port.saveAs && <button type="button" disabled={Boolean(state.busy) || !state.previewReady} onClick={() => void saveAs()}>另存为</button>}
+        </span>
+        <label className="media-file-editor__autosave" title="自动保存当前文件"><input type="checkbox" role="switch" checked={autoSave} disabled={!content.editable} onChange={event => setAutoSave(event.currentTarget.checked)} />自动保存</label>
+        <button type="button" aria-label="重新读取" title="重新读取" disabled={state.busy === 'save'} onClick={() => {
+          if (!state.operations.length || window.confirm('放弃尚未保存的编辑，重新读取原文件？')) { void draft.reload(); setSavedMessage('') }
+        }}><RefreshCw size={15} /></button>
+        <span className="document-toolbar__divider" />
+        <span role="status" className="media-file-editor__status">{status}</span>
+        {canvas.controls}
+      </FitRow>
+      <FitRow className="document-toolbar media-file-editor__tools" outerClassName="document-toolbar-shell" role="toolbar" aria-label={content.kind === 'image' ? '图片工具' : 'PDF 标注'}>
+        <button type="button" title="浏览 · 拖动画布" aria-pressed={mode === 'select'} onClick={() => setMode('select')}><Hand size={15} aria-hidden="true" />浏览</button>
+        <span className="document-toolbar__divider" />
+        {content.kind === 'image' && <>
+          <button type="button" disabled={disabled} aria-pressed={mode === 'crop'} onClick={() => setMode('crop')}>框选裁剪</button>
+          <button type="button" disabled={disabled} aria-pressed={mode === 'rectangle'} onClick={() => setMode('rectangle')}>方框标注</button>
+          {imageTools.toolbar}
+        </>}
+        {content.kind === 'pdf' && <button type="button" disabled={disabled} aria-pressed={mode === 'highlight'} onClick={() => { setMode('highlight'); setColor('#f5c542') }}>高亮</button>}
+        <button type="button" disabled={disabled} aria-pressed={mode === 'ink'} onClick={() => setMode('ink')}>画笔</button>
+        <input type="color" aria-label="标注颜色" value={color} onChange={event => setColor(event.target.value)} disabled={disabled} />
+        <button type="button" title="顺时针旋转" aria-label="顺时针旋转" disabled={disabled} onClick={() => apply(content.kind === 'image' ? { type: 'image.rotate', degrees: 90 } : { type: 'pdf.rotate-page', page: currentPage, degrees: 90 })}><RotateCw size={16} /></button>
+        {content.kind === 'pdf' && <div className="media-file-editor__pages" role="toolbar" aria-label="PDF 页操作">
+          <span className="document-toolbar__divider" />
+          <button type="button" disabled={currentPage === 0} onClick={() => setPage(currentPage - 1)}>上一页</button>
+          <label>第 <select aria-label="PDF 当前页" value={currentPage} onChange={event => setPage(Number(event.target.value))}>
+            {content.pages.map((_, index) => <option key={index} value={index}>{index + 1}</option>)}
+          </select> / {content.pages.length} 页</label>
+          <button type="button" disabled={currentPage >= lastPage} onClick={() => setPage(currentPage + 1)}>下一页</button>
+          <span className="document-toolbar__divider" />
+          <button type="button" disabled={disabled || currentPage === 0} onClick={() => { apply({ type: 'pdf.move-page', from: currentPage, to: currentPage - 1 }); setPage(currentPage - 1) }}>向前移一页</button>
+          <button type="button" disabled={disabled || currentPage >= lastPage} onClick={() => { apply({ type: 'pdf.move-page', from: currentPage, to: currentPage + 1 }); setPage(currentPage + 1) }}>向后移一页</button>
+          <button type="button" disabled={disabled || lastPage === 0} onClick={() => apply({ type: 'pdf.delete-page', page: currentPage })}>删除本页</button>
+        </div>}
+      </FitRow>
     </div>
     {content.kind === 'image' && imageTools.controls}
-    {content.kind === 'pdf' && <div className="media-file-editor__pages"  role="toolbar" aria-label="PDF 页操作">
-      <button type="button" disabled={currentPage === 0} onClick={() => setPage(currentPage - 1)}>上一页</button>
-      <label>第 <select aria-label="PDF 当前页" value={currentPage} onChange={event => setPage(Number(event.target.value))}>
-        {content.pages.map((_, index) => <option key={index} value={index}>{index + 1}</option>)}
-      </select> / {content.pages.length} 页</label>
-      <button type="button" disabled={currentPage >= lastPage} onClick={() => setPage(currentPage + 1)}>下一页</button>
-      <button type="button" disabled={disabled || currentPage === 0} onClick={() => { apply({ type: 'pdf.move-page', from: currentPage, to: currentPage - 1 }); setPage(currentPage - 1) }}>向前移一页</button>
-      <button type="button" disabled={disabled || currentPage >= lastPage} onClick={() => { apply({ type: 'pdf.move-page', from: currentPage, to: currentPage + 1 }); setPage(currentPage + 1) }}>向后移一页</button>
-      <button type="button" disabled={disabled || lastPage === 0} onClick={() => apply({ type: 'pdf.delete-page', page: currentPage })}>删除本页</button>
-    </div>}
     <p className="media-file-editor__notice">{content.kind === 'image' && !content.editable ? content.editReason
-      : '编辑暂存为草稿；保存后写入原文件。撤销仅作用于尚未保存的编辑。'}
+      : '保存会写入原文件。仅未保存的编辑可撤销。'}
       {mode === 'crop' && ' 在图片上拖出要保留的区域。'}{mode === 'ink' && ' 在画面上拖动画笔。'}{mode === 'highlight' && ' 在页面上拖出高亮区域。'}</p>
     {state.error && <p role="alert" className="media-file-editor__error">{state.error} 当前草稿已保留。</p>}
-    <div className="media-file-editor__scroll">
-      <div className="media-file-editor__page" style={{ aspectRatio: dimensions ? `${dimensions.width} / ${dimensions.height}` : undefined,
-        maxWidth: content.kind === 'image' ? `${Math.max(200, content.width)}px` : '960px' }}>
+    <div className="document-canvas media-file-editor__scroll" {...canvas.viewport}>
+      <div ref={mediaPage} className="media-file-editor__page" style={{ width: canvas.width * canvas.scale, height: canvas.height * canvas.scale,
+        left: canvas.left, top: canvas.top }}>
         {content.kind === 'image' ? imageUrl && <img src={imageUrl} alt="当前图片" draggable={false} />
           : <PdfPagePreview bytes={content.bytes} page={currentPage} onReady={setPdfReady} />}
         {content.kind === 'image' && imageTools.preview(pendingRect)}
@@ -234,27 +285,25 @@ export const MediaFileEditor = forwardRef<MediaFileEditorHandle, MediaFileEditor
           ? `0 0 ${content.width} ${content.height}` : '0 0 1 1'} preserveAspectRatio="none" aria-label="拖动选择编辑区域"
           style={{ pointerEvents: !imageTools.draw || disabled ? 'none' : 'auto' }}
           onPointerDown={event => {
-            if (disabled || !imageTools.draw || activePointer.current !== null || event.button !== 0) return
-            event.preventDefault(); clearGesture(); activePointer.current = event.pointerId
+            if (disabled || !imageTools.draw || activePointer !== null || event.button !== 0) return
+            event.preventDefault(); clearGesture(); setActivePointer(event.pointerId)
             gesture.current = [pointAt(event, event.currentTarget.getBoundingClientRect())]; drawGesture()
             event.currentTarget.setPointerCapture(event.pointerId)
           }}
           onPointerMove={event => {
-            if (activePointer.current !== event.pointerId) return
+            if (activePointer !== event.pointerId) return
             const bounds = event.currentTarget.getBoundingClientRect()
             if (drawingLine) {
               const samples = event.nativeEvent.getCoalescedEvents?.()
               for (const sample of samples?.length ? samples : [event]) gesture.current.push(pointAt(sample, bounds))
             } else gesture.current = [gesture.current[0]!, pointAt(event, bounds)]
             drawGesture()
-          }} onPointerUp={finish} onPointerCancel={clearGesture} onLostPointerCapture={event => { if (activePointer.current === event.pointerId) clearGesture() }}>
+          }} onPointerUp={finish} onPointerCancel={cancelGesture} onLostPointerCapture={cancelGesture}>
           {drawingLine ? <polyline ref={inkPreview} fill="none" stroke={mode === 'mosaic' ? '#64748b' : color} strokeLinecap="round" strokeLinejoin="round"
             strokeOpacity={mode === 'mosaic' ? .75 : 1} strokeWidth={(mode === 'mosaic' ? imageTools.mosaic.strokeWidth : .006) * (content.kind === 'image' ? Math.min(content.width, content.height) : 1)} />
             : mode !== 'place' && mode !== 'caption' && pendingRect && <rect {...pendingRect} fill={mode === 'highlight' ? color : 'rgba(68,130,245,.12)'} fillOpacity={0.35} stroke={color} strokeWidth="0.003" />}
         </svg>
       </div>
     </div>
-    <div role="status" className="media-file-editor__status">{state.busy === 'preview' ? '正在生成编辑预览…' : state.busy === 'reload' ? '正在重新读取…'
-      : savedMessage || (state.operations.length ? `${state.operations.length} 项编辑尚未保存` : content.kind === 'image' ? `${content.width} × ${content.height}` : `${content.pages.length} 页`)}</div>
   </section>
 })

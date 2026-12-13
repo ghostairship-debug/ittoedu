@@ -2,7 +2,10 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, expect, it, vi } from 'vitest'
 import { ExecutionAssistant, type ExecutionAssistantHandle } from '../../src/renderer/workbench/ExecutionAssistant'
 import { createRef } from 'react'
-import { WorkbenchSessionDock, WorkbenchSessionPortalProvider, useWorkbenchSessionDock } from '../../src/renderer/workbench/WorkbenchSessionPortal'
+import { WorkspaceResources } from '../../src/renderer/lessonWorkspace/view/WorkspaceResources'
+import { useWorkbenchLayoutPrefs } from '../../src/renderer/lessonWorkspace/view/useWorkbenchLayoutPrefs'
+import type { LessonWorkspaceViewProps } from '../../src/renderer/lessonWorkspace/view/lessonWorkspaceViewTypes'
+import { WorkbenchSessionPortalProvider } from '../../src/renderer/workbench/WorkbenchSessionPortal'
 import { ExecutionTimeline } from '../../src/renderer/workbench/ExecutionTimeline'
 import type { ConversationRecord, WorkspaceRecord } from '../../src/shared/workbench/conversations'
 import type { ExecutionRunRecord } from '../../src/shared/workbench/execution'
@@ -302,13 +305,15 @@ const settingsFixture = (configured: boolean): ExecutionSettingsAPI => ({
   oauthLoginStatus: vi.fn(async () => ({ loginId: 'login', status: 'pending' as const })), cancelOAuthLogin: vi.fn(async () => {}),
 })
 
-function ScopeControls() {
-  const dock = useWorkbenchSessionDock()
-  return <>
-    <button onClick={() => dock.setScope?.({ kind: 'folder', path: 'Unit', workspaceId: 'file-service-id' })}>筛选 Unit</button>
-    <button onClick={() => dock.setScope?.({ kind: 'file', path: 'Unit/a.md', workspaceId: 'file-service-id' })}>筛选 a.md</button>
-    <button onClick={() => dock.setScope?.(null)}>全部会话</button>
-  </>
+function TestResources() {
+  const layout = useWorkbenchLayoutPrefs()
+  const props = {
+    state: { workspace: 'C:/workspace', treeVersion: 0 },
+    actions: { setSelectedDirectory: vi.fn() },
+    operation: async ({ directory }: { directory: string }) => ({ entries: directory === 'C:/workspace'
+      ? [{ path: 'C:/workspace/Unit', kind: 'directory', name: 'Unit' }] : [] }),
+  } as unknown as LessonWorkspaceViewProps
+  return <WorkspaceResources props={props} layout={layout} />
 }
 
 it('observes automatic references without draining inputs, but prepares them when sending', async () => {
@@ -602,10 +607,10 @@ it('keeps sessions parallel in the workspace and preserves historical homes with
   const a = { ...conversation('a', '甲', '继续写'), home: { kind: 'file' as const, path: 'Unit/a.md', workspaceId: 'workspace' } }
   const b = { ...conversation('b', '乙'), home: { kind: 'folder' as const, path: 'Unit/Sub', workspaceId: 'workspace' } }
   const { api, state } = executionFixture([a, b, conversation('d', '根会话')])
-  render(<WorkbenchSessionPortalProvider><ScopeControls /><WorkbenchSessionDock /><ExecutionAssistant root="C:/workspace" api={api}
+  render(<WorkbenchSessionPortalProvider><TestResources /><ExecutionAssistant root="C:/workspace" api={api}
     settingsAPI={settingsFixture(false)} captureDocuments={async () => []} prepareSend={async () => true} /></WorkbenchSessionPortalProvider>)
   await waitFor(() => expect(screen.getByRole('button', { name: '甲' })).toHaveAttribute('aria-current', 'page'))
-  fireEvent.click(screen.getByRole('button', { name: '筛选 Unit' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Unit' }))
   expect(screen.getByRole('button', { name: '乙' })).toBeVisible()
   expect(screen.getByRole('button', { name: '根会话' })).toBeVisible()
   expect(screen.getByRole('textbox', { name: '给果铃AI发消息' })).toHaveValue('继续写')
@@ -1516,6 +1521,32 @@ it('runs the reviewed studio graph with an explicit draft, refuses a duplicate a
   expect(vi.mocked(api.send).mock.calls[1][0]).toMatchObject({ submissionId: request.submissionId, permission: 'workspace', studioPlan: request.studioPlan })
 })
 
+it('does not let a fresh Studio delivery filename bypass a missing acknowledgement', async () => {
+  localStorage.setItem('guoling.execution.permission.v1:workspace', 'workspace')
+  const { api } = executionFixture([conversation('a', '画布', '')])
+  vi.mocked(api.send).mockRejectedValueOnce(new Error('网络中断'))
+  api.submission = vi.fn(async () => { throw new Error('尚无法核实') })
+  render(<ExecutionAssistant root="C:/workspace" api={api} settingsAPI={settingsFixture(true)} captureDocuments={async () => []} prepareSend={async () => true} />)
+  await waitFor(() => expect(screen.getByLabelText('打开工作流画布')).toBeEnabled())
+  fireEvent.click(screen.getByLabelText('打开工作流画布'))
+  fireEvent.change(await screen.findByLabelText('从模板新建', {}, { timeout: 5000 }), { target: { value: 'data' } })
+  fireEvent.click(screen.getByText('运行流程'))
+  fireEvent.click(screen.getByText('确认运行'))
+  await screen.findByText('用同一提交确认')
+  const original = vi.mocked(api.send).mock.calls[0]![0]
+  expect(original.studioPlan?.delivery?.nodes).toHaveLength(1)
+  fireEvent.change(screen.getByRole('textbox', { name: '给果铃AI发消息' }), { target: { value: '' } })
+  fireEvent.click(screen.getByLabelText('打开工作流画布'))
+  fireEvent.click(await screen.findByText('运行流程'))
+  expect(screen.getByRole('checkbox', { name: /\.xlsx$/ }).parentElement?.textContent).not.toContain(original.studioPlan!.delivery!.key)
+  fireEvent.click(screen.getByText('确认运行'))
+  await screen.findByText(/此工作流还没有回执/)
+  expect(api.send).toHaveBeenCalledOnce()
+  fireEvent.click(screen.getByText('用同一提交确认'))
+  await waitFor(() => expect(api.send).toHaveBeenCalledTimes(2))
+  expect(vi.mocked(api.send).mock.calls[1]![0]).toMatchObject({ submissionId: original.submissionId, studioPlan: original.studioPlan })
+})
+
 it('keeps original studio composer input on document preparation failure', async () => {
   const { api } = executionFixture([conversation('a', '画布', '未完成草稿')])
   render(<ExecutionAssistant root="C:/workspace" api={api} settingsAPI={settingsFixture(true)} captureDocuments={async () => []} prepareSend={async () => false} />)
@@ -1613,6 +1644,26 @@ it('sends a text-only adjustment on the existing task without capturing temporar
   fireEvent.click(screen.getByRole('menuitemradio', { name: /只读/ }))
   expect(screen.getByRole('button', { name: '调整当前任务' })).toBeDisabled()
   expect(screen.getByRole('button', { name: '加入队列' })).toBeEnabled()
+})
+
+it('appends a hand-edit example to the main draft without submitting or losing the original input', async () => {
+  const { api } = executionFixture([{ ...conversation('sample', '示范'), inputDraft: '保留封面' }])
+  const target = { kind: 'markdown-range' as const, from: 0, to: 2 }
+  const selection = { documentId: 'example', epoch: 'current', revision: 1, targets: [target], label: '标题' }
+  const snapshot = { ...selection, model: { kind: 'markdown', source: '标题' } }
+  vi.stubGlobal('desktopAPI', { documents: { read: async () => snapshot, subscribe: () => () => {} } })
+  render(<ExecutionAssistant root="C:/workspace" api={api} settingsAPI={settingsFixture(false)} captureDocuments={async () => []} prepareSend={async () => true} />)
+  const input = await screen.findByDisplayValue('保留封面')
+  await act(async () => workbenchSelection.addToDraft(selection))
+  expect(input).toHaveValue('保留封面')
+  await act(async () => workbenchSelection.addToDraft(selection, '手改示范 · 标题左移 24 px'))
+  await waitFor(() => expect(input).toHaveFocus())
+  expect(input).toHaveValue('保留封面\n\n手改示范 · 标题左移 24 px')
+  expect(api.draft).toHaveBeenLastCalledWith(expect.objectContaining({
+    text: '保留封面\n\n手改示范 · 标题左移 24 px',
+    documents: [expect.objectContaining({ pinned: true, selection: [target] })],
+  }))
+  expect(api.send).not.toHaveBeenCalled()
 })
 
 it('removing the current automatic page drops dependent references while preserving the pin and canvas selection', async () => {

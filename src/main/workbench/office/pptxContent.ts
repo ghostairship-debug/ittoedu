@@ -187,20 +187,73 @@ function editTransform(object: PptxObject, edit: Extract<PptxObjectEdit, { type:
   return changed
 }
 
+function replaceRuns(runs: Element[], text: string): void {
+  const original = runs.map(run => textOf(run, NS.drawing))
+  if (original.join('') === text) return
+  // Keep unchanged runs on both sides, including their styles and click actions.
+  let first = 0, last = runs.length - 1
+  while (first < last && text.startsWith(original[first])) {
+    text = text.slice(original[first].length)
+    first++
+  }
+  while (last > first && text.endsWith(original[last])) {
+    text = text.slice(0, text.length - original[last].length)
+    last--
+  }
+  for (let index = first; index <= last; index++) {
+    const next = index === first ? text : ''
+    if (original[index] !== next) replaceTextRange(runs[index], NS.drawing, 0, original[index].length, next)
+  }
+}
+
+function replaceLine(paragraph: Element, runs: Element[], before: Element | null, text: string): void {
+  if (!runs.length) {
+    if (!text) return
+    const run = paragraph.ownerDocument.createElementNS(NS.drawing, 'a:r')
+    run.appendChild(paragraph.ownerDocument.createElementNS(NS.drawing, 'a:t'))
+    paragraph.insertBefore(run, before)
+    runs.push(run)
+  }
+  // Match only labels unique in both texts. Repeated labels can point to different slides.
+  const original = runs.map(run => textOf(run, NS.drawing)).join('')
+  if (original === text) return
+  let start = 0
+  for (let index = 1; index < runs.length - 1; index++) {
+    if (index === start || !descendants(runs[index], NS.drawing, 'hlinkClick').length) continue
+    const label = textOf(runs[index], NS.drawing)
+    const at = text.indexOf(label)
+    if (!label || at < 0 || at !== text.lastIndexOf(label) || original.indexOf(label) !== original.lastIndexOf(label)) continue
+    replaceRuns(runs.slice(start, index), text.slice(0, at))
+    start = index + 1
+    text = text.slice(at + label.length)
+  }
+  replaceRuns(runs.slice(start), text)
+}
+
 function replaceParagraphs(body: Element, paragraphs: Element[], text: string, singleParagraph: boolean): boolean {
   if (!paragraphs.length) throw new Error('PPT 目标没有可编辑文本段落')
   if (paragraphs.map(paragraphText).join('\n') === text.replace(/\r\n/g, '\n')) return false
   if (paragraphs.some(paragraph => descendants(paragraph, NS.drawing, 'fld').length)) throw new Error('目标含幻灯片自动域，不能用普通文本替换')
   const lines = text.split(/\r?\n/)
-  if (lines.length > paragraphs.length && singleParagraph) throw new Error('段落局部修改不能增加段落；请修改整个文本形状')
-  while (lines.length > paragraphs.length) {
+  // The panel presents both soft breaks and paragraph boundaries as newlines.
+  const keepBreaks = lines.length === paragraphs.reduce((total, p) => total + 1 + children(p, NS.drawing, 'br').length, 0)
+  if (!keepBreaks && lines.length > paragraphs.length && singleParagraph) throw new Error('段落局部修改不能增加段落；请修改整个文本形状')
+  while (!keepBreaks && lines.length > paragraphs.length) {
     const paragraph = paragraphs[paragraphs.length - 1].cloneNode(true) as Element
     body.appendChild(paragraph); paragraphs.push(paragraph)
   }
-  for (let index = 0; index < paragraphs.length; index++) {
-    const paragraph = paragraphs[index]
-    replaceTextRange(paragraph, NS.drawing, 0, textOf(paragraph, NS.drawing).length, lines[index] ?? '')
-    for (const br of children(paragraph, NS.drawing, 'br')) paragraph.removeChild(br)
+  let line = 0
+  for (const paragraph of paragraphs) {
+    let runs: Element[] = []
+    for (const node of children(paragraph, NS.drawing, '*')) {
+      if (node.localName === 'r') runs.push(node)
+      if (node.localName === 'br') {
+        if (!keepBreaks) { paragraph.removeChild(node); continue }
+        replaceLine(paragraph, runs, node, lines[line++])
+        runs = []
+      }
+    }
+    replaceLine(paragraph, runs, children(paragraph, NS.drawing, 'endParaRPr')[0] ?? null, lines[line++] ?? '')
   }
   return true
 }
@@ -315,8 +368,10 @@ function cropOf(object: PptxObject): PptxObjectInspection['crop'] {
     right: numericAttribute(crop, 'r') / 1000, bottom: numericAttribute(crop, 'b') / 1000 }
 }
 function editImage(pkg: OfficePackage, part: string, object: PptxObject, edit: Extract<PptxObjectEdit, { type: 'replaceImage' }>): boolean {
-  if (!/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(edit.image.base64)) throw new Error('图片内容不是有效的Base64')
-  const bytes = Uint8Array.from(Buffer.from(edit.image.base64, 'base64'))
+  // Repeating four-character groups exhausts the RegExp stack on ordinary multi-MB images.
+  const { base64 } = edit.image
+  if (base64.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(base64)) throw new Error('图片内容不是有效的Base64')
+  const bytes = Uint8Array.from(Buffer.from(base64, 'base64'))
   const mime = edit.image.contentType
   const valid = mime === 'image/png' ? [137, 80, 78, 71, 13, 10, 26, 10].every((value, index) => bytes[index] === value)
     : mime === 'image/jpeg' ? bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255

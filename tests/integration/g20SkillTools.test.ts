@@ -23,8 +23,8 @@ const cleanups: (() => Promise<unknown>)[] = []
 afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) await cleanup() })
 const skill = bundledSkills.manifest.skills.find(entry => entry.name === 'orchestrate-courseware' && entry.references.length > 0)!
 const files: Readonly<Record<string, string>> = bundledSkills.files
-const reference = skill.references[0]!
-const referencePath = reference.slice(`skills/${skill.name}/`.length)
+const referencePath = 'references/production.md'
+const reference = `skills/${skill.name}/${referencePath}`
 
 async function fixture() {
   const root = await mkdtemp(path.join(tmpdir(), 'g20-skill-tools-'))
@@ -108,9 +108,11 @@ describe('M24-T01 bundled Skill through real execution and MCP', () => {
       const systems = request.messages.filter((message: any) => message.role === 'system').map((message: any) => String(message.content)).join('\n')
       expect(systems).not.toContain(files[skill.path])
       const tool = request.tools.find((item: any) => item.function.parameters.properties.skill)
-      const capabilityProfile = index > ordinaryRequests.length ? 'glx' : 'general'
-      const disclosedSkills = bundledSkills.manifest.skills.filter(entry => taskSkillVisible(entry, { capabilityProfile }))
+      const capabilityProfile = index === ordinaryRequests.length + 2 ? 'glx' : 'general'
+      const skills = index > ordinaryRequests.length ? [skill.name] : []
+      const disclosedSkills = bundledSkills.manifest.skills.filter(entry => taskSkillVisible(entry, { capabilityProfile, skills }))
       expect(tool.function.description).toBe(skillReadTool(disclosedSkills).description)
+      expect(systems.includes('同一场景内可独立进入、回看和编辑的分支优先用原生命名状态')).toBe(capabilityProfile === 'glx')
       expect(tool.function.description).not.toContain(files[skill.path])
       expect(tool.function.description).not.toContain(files[reference])
       expect(tool.function.parameters).toEqual(z.toJSONSchema(skillReadInputSchema, { io: 'input' }))
@@ -127,7 +129,7 @@ describe('M24-T01 bundled Skill through real execution and MCP', () => {
     const reads = timeline.items.filter(item => item.type === 'tool' && item.data?.toolName === 'skills.read')
     expect(reads.length).toBeGreaterThanOrEqual(2)
     expect(reads.some(item => JSON.stringify(item.data).includes('SKILL.md') && JSON.stringify(item.data).includes(entryRead.version))).toBe(true)
-    expect(reads.some(item => JSON.stringify(item.data).includes(referencePath) && JSON.stringify(item.data).includes(referenceRead.version))).toBe(true)
+    expect(reads.some(item => item.data?.input?.includes(referencePath) && item.data?.status === 'completed')).toBe(true)
   })
 
   it('MCP tools/list exposes the same schema and tools/call returns the bundled read result', async () => {

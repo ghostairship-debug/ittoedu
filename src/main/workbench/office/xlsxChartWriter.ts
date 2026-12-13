@@ -50,15 +50,18 @@ function chartXml(edit: ChartEdit, { first, last }: ReturnType<typeof parseXlsxS
   const tag = round ? edit.kind === 'pie' ? 'pieChart' : 'doughnutChart' : edit.kind === 'line' ? 'lineChart' : 'barChart'
   const options = round ? '<c:varyColors val="1"/>' : edit.kind === 'line' ? '<c:grouping val="standard"/>'
     : `<c:barDir val="${horizontal ? 'bar' : 'col'}"/><c:grouping val="clustered"/>`
-  const labels = edit.dataLabels ? '<c:dLbls><c:showVal val="1"/></c:dLbls>' : ''
+  // Calc also prints the series, category and legend key when these flags are omitted.
+  const labels = edit.dataLabels ? `<c:dLbls><c:showLegendKey val="0"/><c:showVal val="1"/>
+    <c:showCatName val="0"/><c:showSerName val="0"/><c:showPercent val="0"/><c:showBubbleSize val="0"/></c:dLbls>` : ''
   const tail = round ? edit.kind === 'donut' ? '<c:holeSize val="55"/>' : '' : '<c:axId val="1"/><c:axId val="2"/>'
+  // Excel can hide the axes and draw a bottom legend over the bars if these defaults are implicit.
   const axes = round ? '' : `<c:catAx><c:axId val="1"/><c:scaling><c:orientation val="${horizontal ? 'maxMin' : 'minMax'}"/></c:scaling>
-    <c:axPos val="${horizontal ? 'l' : 'b'}"/><c:crossAx val="2"/><c:crosses val="autoZero"/></c:catAx>
+    <c:delete val="0"/><c:axPos val="${horizontal ? 'l' : 'b'}"/><c:crossAx val="2"/><c:crosses val="autoZero"/></c:catAx>
     <c:valAx><c:axId val="2"/><c:scaling><c:orientation val="minMax"/></c:scaling>
-    <c:axPos val="${horizontal ? 'b' : 'l'}"/><c:majorGridlines/><c:crossAx val="1"/><c:crosses val="${horizontal ? 'max' : 'autoZero'}"/></c:valAx>`
+    <c:delete val="0"/><c:axPos val="${horizontal ? 'b' : 'l'}"/><c:majorGridlines/><c:crossAx val="1"/><c:crosses val="${horizontal ? 'max' : 'autoZero'}"/></c:valAx>`
   return `<c:chartSpace xmlns:c="${chartNS}" xmlns:a="${NS.drawing}"><c:chart>${title}
     <c:plotArea><c:${tag}>${options}${series}${labels}${tail}</c:${tag}>${axes}</c:plotArea>
-    <c:legend><c:legendPos val="b"/></c:legend><c:plotVisOnly val="1"/><c:dispBlanksAs val="gap"/>
+    <c:legend><c:legendPos val="b"/><c:overlay val="0"/></c:legend><c:plotVisOnly val="1"/><c:dispBlanksAs val="gap"/>
     </c:chart></c:chartSpace>`
 }
 

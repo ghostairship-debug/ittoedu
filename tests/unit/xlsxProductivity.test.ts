@@ -37,6 +37,7 @@ describe('worksheet-native analysis and editing', () => {
       source = result.bytes
     }
     const charts = inspect(source)[0].charts!
+    const delivered = new OfficePackage(source), chartNS = 'http://schemas.openxmlformats.org/drawingml/2006/chart'
     expect(charts.map(item => item.content?.chartType)).toEqual(['bar', 'bar', 'line', 'pie', 'donut'])
     expect(new Set(charts.map(item => item.id)).size).toBe(5)
     expect(new Set(charts.map(item => item.anchor?.fromCell)).size).toBe(5)
@@ -44,6 +45,17 @@ describe('worksheet-native analysis and editing', () => {
     for (const chart of charts) {
       expect(chart.status).toBe('ready')
       expect(chart.content?.title).toBe(title)
+      // In Calc, omitted label flags can print the full category and series beside each value.
+      const xml = delivered.xml(chart.chartPart!)
+      const legend = descendants(xml, chartNS, 'legend')[0]
+      expect(children(legend, chartNS, 'overlay')[0]?.getAttribute('val')).toBe('0')
+      const axes = ['catAx', 'valAx'].flatMap(tag => descendants(xml, chartNS, tag))
+      const round = ['pie', 'donut'].includes(chart.content!.chartType)
+      expect(axes.map(axis => children(axis, chartNS, 'delete')[0]?.getAttribute('val'))).toEqual(round ? [] : ['0', '0'])
+      const labels = descendants(xml, chartNS, 'dLbls')[0]
+      expect(Object.fromEntries(children(labels, chartNS, '*').map(node => [node.localName, node.getAttribute('val')]))).toMatchObject({
+        showLegendKey: '0', showVal: '1', showCatName: '0', showSerName: '0', showPercent: '0', showBubbleSize: '0',
+      })
       expect(chart.sources).toContainEqual(expect.objectContaining({ role: 'values', formula: "'区域 ''甲'' & 乙'!$B$2:$B$4" }))
     }
     const changed = await edit(source, [{ sheet: name, cell: 'B2', value: 107 }])

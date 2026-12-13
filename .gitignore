@@ -72,3 +72,9 @@ docs/creative-production/works/coffee-journey/design/v07/authoring/*-project.jso
 
 # Keep revision exports locally; the editable work and final offline export are tracked.
 docs/creative-production/works/coffee-journey/design/v08/native/coffee-journey-v08-r*.html
+
+# Blue Descent uses the silent clip and JPG. Keep source footage and local conversion tools out of Git.
+/docs/creative-production/works/blue-descent/media/jellyfish-crossota-noaa-original.mp4
+/docs/creative-production/works/blue-descent/media/tools/ffmpeg.exe
+/docs/creative-production/works/blue-descent/media/tools/ffprobe.exe
+/docs/creative-production/works/blue-descent/media/tools/jellyfish-poster-frame.png

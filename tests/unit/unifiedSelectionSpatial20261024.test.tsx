@@ -19,6 +19,7 @@ const owner = vi.hoisted(() => ({
   objectDoubleClick: undefined as ((id: string, point: { x: number; y: number }) => void) | undefined,
 }))
 vi.mock('../../src/renderer/components/componentAuthorHit', () => ({ visibleComponentAuthorHit: (...args: unknown[]) => owner.hit(...args) }))
+vi.mock('../../src/renderer/components/CourseV10RuntimeView', () => ({ useCourseV10Runtime: () => ({ world: {} }) }))
 vi.mock('../../src/renderer/ui/workspaces/useSlideNativeTextEditor', () => ({ useSlideNativeTextEditor: () => ({ begin: owner.begin, capture: owner.capture, editor: null }) }))
 vi.mock('../../src/renderer/workbench/NativeSelectionContext', () => ({ NativeSelectionContext: () => null }))
 vi.mock('../../src/renderer/ui/workspaces/useComponentAuthorInteraction', () => ({ useComponentAuthorInteraction: (options: {
@@ -54,7 +55,7 @@ beforeEach(() => {
 afterEach(cleanup)
 afterAll(() => { vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
-function fixture(options: { locked?: boolean; draft?: boolean; grouped?: boolean; framelessGroup?: boolean; hud?: boolean } = {}) {
+function fixture(options: { locked?: boolean; draft?: boolean; grouped?: boolean; framelessGroup?: boolean; hud?: boolean; multi?: boolean } = {}) {
   const project = createTestProjectFromLegacy({ schemaVersion: 10, id: 'spatial-unified-selection', revision: 0, title: '空间', assets: {},
     definitions: { text: { id: 'text', role: 'content', implementation: { kind: 'builtin', key: 'guoling.text' } },
       group: { id: 'group', role: 'content', implementation: { kind: 'builtin', key: 'guoling.group' } } },
@@ -64,14 +65,20 @@ function fixture(options: { locked?: boolean; draft?: boolean; grouped?: boolean
         ...(options.framelessGroup ? {} : { frame: { width: 200, height: 100, transform: [1, 0, 0, 1, 0, 0] } }) } } : {}) },
     global: { underlay: [], overlay: options.hud ? ['text'] : [] }, surfaces: [{ id: 'world', title: '世界', kind: 'spatial', childIds: options.hud ? [] : [options.grouped ? 'group' : 'text'],
       designSize: { width: 800, height: 400 }, spatial: { home: { x: 0, y: 0, zoom: 1 }, frames: [] } }] })
+  if (options.multi) {
+    project.instances.other = { ...project.instances.text, id: 'other',
+      frame: { width: 80, height: 60, transform: [1, 0, 0, 1, 200, 0] } }
+    project.instances.world.childIds = ['text', 'other']
+  }
+  const selectionIds = options.multi ? ['text', 'other'] : [options.grouped ? 'group' : 'text']
   const captured: CapturedCourseTarget = { documentId: 'doc', epoch: 'epoch', project, editingProject: project,
-    resources: { assets: {}, components: {} }, surfaceId: 'world', activeStateId: null, instanceIds: ['text'], instanceId: 'text' }
+    resources: { assets: {}, components: {} }, surfaceId: 'world', activeStateId: null, instanceIds: selectionIds, instanceId: selectionIds[0] }
   let draft: SlideContentEdit | null = options.draft ? { instanceId: 'text', definitionId: 'text', target: captured, source: 'canvas', data: { text: 'draft' }, originalData: {}, composing: false } : null
   let accept!: () => void, reject!: () => void
   const ack = new Promise<void>((resolve, no) => { accept = () => { draft = null; resolve() }; reject = () => no(new Error('输入提交被拒绝')) })
   const edits = vi.fn(async (_edits: ComponentEdit[], _captured?: CapturedCourseTarget) => {}), select = vi.fn(), commit = vi.fn(() => ack), editContent = vi.fn(), business = vi.fn(), enterGroup = vi.fn()
   const props: SpatialLocationWorkspaceProps = { documentId: 'doc', project, surface: componentSurfaces(project)[0],
-    view: initialSpatialSurfaceView(), selectionIds: [options.grouped ? 'group' : 'text'], canvasMode: 'edit', renderInstance: id => <div data-component-instance={id} key={id}>
+    view: initialSpatialSurfaceView(), selectionIds, canvasMode: 'edit', renderInstance: id => <div data-component-instance={id} key={id}>
       <span data-testid="body">文字</span><input data-testid="runtime-input" /><button data-testid="runtime-button" onClick={business}>按钮</button><a data-testid="runtime-link" href="#jump" onClick={business}>链接</a>
       <div data-component-professional-editor=""><textarea data-testid="author-input" /></div>
     </div>, captureTarget: () => captured, onEdits: edits, onSelect: select, onCamera() {}, onActivateFrame() {}, onGraphSelect() {}, onCanvasModeChange() {}, onEditContent: editContent,
@@ -83,6 +90,27 @@ function fixture(options: { locked?: boolean; draft?: boolean; grouped?: boolean
     async down(target: Element = screen.getByTestId('body'), id = 7) { await act(async () => fireEvent.pointerDown(target, { pointerId: id, button: 0, clientX: 420, clientY: 220 })) },
     async up(x = 420, y = 220, id = 7) { await act(async () => fireEvent.pointerUp(stage, { pointerId: id, clientX: x, clientY: y })) } }
 }
+
+it('drags both selected objects from a member body and still selects just the clicked member', async () => {
+  const h = fixture({ multi: true })
+  const text = h.stage.querySelector('[data-component-instance="text"]')!
+  await h.down(text)
+  fireEvent.pointerMove(h.stage, { pointerId: 7, clientX: 470, clientY: 240, buttons: 1 })
+  fireEvent(window, new Event('blur'))
+  await h.up(470, 240)
+  expect(h.select).not.toHaveBeenCalled()
+  expect(h.edits).not.toHaveBeenCalled()
+  await h.down(text); await h.up(450, 230)
+  expect(h.select).not.toHaveBeenCalled()
+  expect(h.edits).toHaveBeenCalledTimes(1)
+  expect(h.edits.mock.calls[0][0]).toEqual([
+    expect.objectContaining({ type: 'frame.set', instanceId: 'text' }),
+    expect.objectContaining({ type: 'frame.set', instanceId: 'other' }),
+  ])
+  await h.down(text); await h.up()
+  expect(h.select).toHaveBeenLastCalledWith(['text'])
+  expect(h.edits).toHaveBeenCalledTimes(1)
+})
 
 it('selects native text on a single click and starts its existing input owner only on double click', async () => {
   const h = fixture()
@@ -209,25 +237,27 @@ it('shows only the exact field frame and routes field handles to its existing tr
   expect(h.edits).not.toHaveBeenCalled()
 })
 
-it('selects and moves the current group before double click enters its children', async () => {
+it('moves a group with its selection handle and edits a visible member directly', async () => {
   const h = fixture({ grouped: true })
-  await h.down(); await h.up(450)
-  expect(h.select).toHaveBeenLastCalledWith(['group'])
-  expect(h.edits.mock.calls[0][0][0]).toMatchObject({ type: 'frame.set', instanceId: 'group' })
+  const handle = h.stage.querySelector('[data-spatial-object-selection] [data-handle="move"]')!
+  await h.down(handle); await h.up(450)
+  expect(h.edits.mock.calls[0][0]).toEqual([expect.objectContaining({ type: 'frame.set', instanceId: 'group' })])
   expect(owner.capture).not.toHaveBeenCalled()
+  h.select.mockClear()
+  owner.hit.mockResolvedValueOnce({ instanceId: 'group', authorKey: null })
+  owner.capture.mockReturnValueOnce(null) // A group has no native text caret.
   await act(async () => fireEvent.contextMenu(screen.getByTestId('body'), { clientX: 420, clientY: 220 }))
-  expect(h.select).toHaveBeenLastCalledWith(['group']); expect(owner.capture).not.toHaveBeenCalled()
+  expect(h.select).toHaveBeenLastCalledWith(['group']); expect(owner.native).not.toHaveBeenCalled()
   await act(async () => fireEvent.doubleClick(screen.getByTestId('body'), { button: 0, clientX: 420, clientY: 220 }))
-  expect(h.enterGroup).toHaveBeenCalledWith('group'); expect(owner.capture).not.toHaveBeenCalled()
+  expect(h.enterGroup).not.toHaveBeenCalled(); expect(owner.native).toHaveBeenCalledWith('text', expect.any(Function))
   h.edits.mockClear()
-  h.ui.rerender(<SpatialLocationWorkspace {...h.props} activeGroupId="group" selectionIds={[]} />)
   await h.down(undefined, 8); await h.up(450, 220, 8)
   expect(h.select).toHaveBeenLastCalledWith(['text'])
   expect(h.edits.mock.calls[0][0][0]).toMatchObject({ type: 'frame.set', instanceId: 'text' })
   owner.hit.mockResolvedValueOnce(null)
   await h.down(h.stage, 9); await h.up(420, 220, 9)
   expect(h.select).toHaveBeenLastCalledWith([])
-  expect(h.enterGroup).toHaveBeenCalledTimes(1)
+  expect(h.enterGroup).not.toHaveBeenCalled()
 })
 
 it('routes a realm object gesture into the same frozen instance and final-point owner without another hit test', async () => {
@@ -243,29 +273,30 @@ it('routes a realm object gesture into the same frozen instance and final-point 
   expect(h.edits).toHaveBeenCalledTimes(1)
 })
 
-it('keeps realm backgrounds and fields at the current group level and shares the double-click owner', async () => {
+it('targets the painted realm member directly, inside or outside its group editing context', async () => {
   const h = fixture({ grouped: true })
-  expect(owner.resolveTarget!('text')).toBe('group')
+  expect(owner.resolveTarget!('text')).toBe('text')
   act(() => owner.objectPointer!({ instanceId: 'text', localPoint: { x: 0, y: 0 }, phase: 'start', pointerId: 20, button: 0, released: true }, { x: 420, y: 220 }))
   await act(async () => owner.objectPointer!({ instanceId: 'text', localPoint: { x: 30, y: 0 }, phase: 'end', pointerId: 20, button: 0, released: true }, { x: 450, y: 220 }))
-  expect(h.select).toHaveBeenLastCalledWith(['group'])
-  expect(h.edits.mock.calls[0][0][0]).toMatchObject({ type: 'frame.set', instanceId: 'group' })
+  expect(h.select).toHaveBeenLastCalledWith(['text'])
+  expect(h.edits.mock.calls[0][0]).toEqual([expect.objectContaining({ type: 'frame.set', instanceId: 'text' })])
   await act(async () => owner.objectDoubleClick!('text', { x: 420, y: 220 }))
-  expect(h.enterGroup).toHaveBeenCalledWith('group'); expect(owner.capture).not.toHaveBeenCalled()
+  expect(h.enterGroup).not.toHaveBeenCalled(); expect(owner.native).toHaveBeenCalledTimes(1)
   h.ui.rerender(<SpatialLocationWorkspace {...h.props} activeGroupId="group" selectionIds={[]} />)
   expect(owner.resolveTarget!('text')).toBe('text')
   await act(async () => owner.objectDoubleClick!('text', { x: 420, y: 220 }))
-  expect(owner.native).toHaveBeenCalledTimes(1)
+  expect(owner.native).toHaveBeenCalledTimes(2)
 })
 
-it('selects a group without a free frame, shows its real DOM boundary and enters it without moving its child', async () => {
+it('shows a frameless group boundary without moving its child and lets the child open directly', async () => {
   const h = fixture({ grouped: true, framelessGroup: true })
-  expect(owner.resolveTarget!('text')).toBe('group')
+  expect(owner.resolveTarget!('text')).toBe('text')
   expect(h.stage.querySelector('[data-spatial-frameless-selection="group"]')).not.toBeNull()
+  owner.hit.mockResolvedValueOnce({ instanceId: 'group', authorKey: null })
   await h.down(); await h.up(450)
   expect(h.select).toHaveBeenLastCalledWith(['group']); expect(h.edits).not.toHaveBeenCalled()
   await act(async () => owner.objectDoubleClick!('text', { x: 420, y: 220 }))
-  expect(h.enterGroup).toHaveBeenCalledWith('group'); expect(owner.native).not.toHaveBeenCalled()
+  expect(h.enterGroup).not.toHaveBeenCalled(); expect(owner.native).toHaveBeenCalledWith('text', expect.any(Function))
 })
 
 it('does not reacquire capture when an input ACK arrives after pointerup, and Escape cancels that deferred action', async () => {

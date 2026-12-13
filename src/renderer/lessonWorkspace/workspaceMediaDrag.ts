@@ -88,7 +88,16 @@ export async function resolveWorkspaceMediaDrag(raw: string, directory: string, 
 export async function readWorkspaceMediaDrag(raw: string, directory: string, files: WorkspaceFilesAPI): Promise<WorkspaceMediaFile[] | null> {
   const resolved = await resolveWorkspaceMediaDrag(raw, directory, files)
   if (!resolved) return null
-  const items = await Promise.all(resolved.map(entry => files({ type: 'read-media', workspaceId: entry.workspaceId, entryId: entry.entryId })))
+  const items = await Promise.all(resolved.map(async entry => {
+    try {
+      return await files({ type: 'read-media', workspaceId: entry.workspaceId, entryId: entry.entryId })
+    } catch (error) {
+      if (resolved.length === 1 || !(error instanceof Error)) throw error
+      const name = entry.resolvedPath.split(/[\\/]/).at(-1)
+      if (!name || error.message.includes(name)) throw error
+      throw new Error(`“${name}”：${error.message}`, { cause: error })
+    }
+  }))
   return items.map((item, index) => {
     const expected = resolved[index]
     if (item.workspaceId !== expected.workspaceId || item.entryId !== expected.entryId || item.mediaKind !== expected.mediaKind

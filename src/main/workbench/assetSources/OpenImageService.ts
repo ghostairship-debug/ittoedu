@@ -1,4 +1,5 @@
 import { getImageDecoder } from '../imageDecoder'
+import { imageThumbnail, PREVIEW_MAX_BYTES, PREVIEW_SIZE } from '../imageThumbnail'
 import type { AssetSource } from '../../../shared/contracts/media-v1'
 import type { HostImageInput } from '../../../core/tools/imageResource'
 import { LibraryUnavailableError, type AssetHttpPort, type ImageSearchInput, type ImageSearchPage, type OpenImageCandidate, type OpenLibrary } from './assetSourceTypes'
@@ -10,8 +11,6 @@ import { commonsRendition, searchCommons, readCommonsSourcePage } from './wikime
 
 /** 课件用图取宽约 1600 像素的版本，更大的原图在本机缩小。 */
 export const FETCH_WIDTH = 1600
-const PREVIEW_SIZE = 480
-const PREVIEW_MAX_BYTES = 20 * 1024 * 1024
 // Openverse 的缩略图接口只认含 */* 的 Accept（image/* 返回 406）。
 const IMAGE_ACCEPT = 'image/*,*/*;q=0.8'
 const libraryNames: Record<OpenLibrary, string> = { openverse: 'Openverse', 'wikimedia-commons': 'Wikimedia Commons', pixabay: 'Pixabay' }
@@ -230,14 +229,10 @@ export class OpenImageService {
       if (!candidate) return { image, reason: '候选句柄不属于本任务，请重新检索' }
       try {
         const normalized = await this.call(run, input.signal, async signal => {
-          const sharp = getImageDecoder()
           const url = candidate.previewUrl
             ?? (candidate.commonsTitle ? await commonsRendition(this.options.http, candidate.commonsTitle, PREVIEW_SIZE, signal) : candidate.fileUrl)
           const response = await this.options.http.getBytes(url, { signal, maxBytes: PREVIEW_MAX_BYTES, headers: { Accept: IMAGE_ACCEPT } })
-          const { data, info } = await sharp(response.bytes, { failOn: 'error' }).rotate()
-            .resize({ width: PREVIEW_SIZE, height: PREVIEW_SIZE, fit: 'inside', withoutEnlargement: true })
-            .flatten({ background: '#ffffff' }).jpeg({ quality: 78 }).toBuffer({ resolveWithObject: true })
-          return { bytes: new Uint8Array(data), width: info.width, height: info.height }
+          return imageThumbnail(response.bytes)
         })
         const resourceId = `preview-${run.next++}`
         run.previews.set(resourceId, { mimeType: 'image/jpeg', bytes: normalized.bytes })

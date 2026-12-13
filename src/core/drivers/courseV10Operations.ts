@@ -574,7 +574,8 @@ export function resizeComponentSurfacesEdits(project: CourseProjectV10, input: {
   })
   const edits: ComponentEdit[] = surfaces.filter(surface => !equalComponentValue(surface.designSize ?? null, input.designSize))
     .map(surface => ({ type: 'surface.designSize.set', surfaceId: surface.id, designSize: input.designSize }))
-  if (input.mode === 'preserve' || !surfaces.length) return edits
+  // The shared reference page can be outside the selection and retain its original size on reapply.
+  if (input.mode === 'preserve' || !edits.length) return edits
   const nextSize = input.designSize ?? DEFAULT_SLIDE_CANVAS
   const matrix = (surface: ComponentSurface): AffineMatrix => {
     const mapping = sharedSlideFrameMapping(surface.designSize ?? DEFAULT_SLIDE_CANVAS, nextSize)

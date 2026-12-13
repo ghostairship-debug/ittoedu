@@ -88,6 +88,15 @@ export function selectedFreeTargets(targets: readonly FreeObjectTarget[], ids: r
   return targets.filter(target => selected.has(target.instanceId) && !target.ancestors.some(id => selected.has(id)))
 }
 
+/** A press inside a movable selection is still a possible drag. A plain
+ * click can select the pressed member when the pointer is released. */
+export function multiSelectionDragTargets(targets: readonly FreeObjectTarget[], ids: readonly string[], hitId: string,
+  locked: (target: FreeObjectTarget) => boolean | undefined): FreeObjectTarget[] | undefined {
+  if (ids.length < 2 || !ids.includes(hitId)) return
+  const selected = selectedFreeTargets(targets, ids)
+  if (selected.length === ids.length && !selected.some(locked)) return selected
+}
+
 /** Explicit group scope is used by layer and marquee operations. */
 export function freeTargetAtEditingLevel(targets: readonly FreeObjectTarget[], instanceId: string, activeGroupId: string | null = null): FreeObjectTarget | null {
   const target = targets.find(value => value.instanceId === instanceId)

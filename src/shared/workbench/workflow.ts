@@ -9,7 +9,7 @@ export interface WorkflowCondition { node: string; path?: string[]; equals: Work
 export interface WorkflowOutputReference { $ref: { node: string; path?: string[] } }
 /** Named sealed output selection; callers never guess receipt array indices. */
 export interface WorkflowArtifactReference { $artifact: { node: string; name?: string } }
-export interface WorkflowProductContract { file: string; format?: 'json' | 'text'; requiredKeys?: string[] }
+export interface WorkflowProductContract { file: string; format?: 'json' | 'text'; requiredKeys?: string[]; portableHtml?: true }
 
 interface WorkflowNodeBase {
   id: string
@@ -29,6 +29,12 @@ export type WorkflowNode = WorkflowNodeBase & (
 )
 /** A reusable plan, not a permission grant or an alternative task record. */
 export interface WorkflowDefinition { schemaVersion: 1 | 2; name: string; nodes: WorkflowNode[] }
+
+/** Both the plan and the canvas publish the exact named artifact of this worker. */
+export function workflowSaveNode(id: string, label: string, product: WorkflowProductContract): WorkflowNode {
+  return { id: id + ':save', label: label + ' · 保存', kind: 'tool', needs: [id],
+    call: { name: 'artifact.save', input: { source: { $artifact: { node: id, name: product.file } }, destination: product.file } } }
+}
 
 export interface WorkflowNodeState {
   status: 'pending' | 'running' | 'succeeded' | 'failed' | 'skipped'

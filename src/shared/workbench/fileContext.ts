@@ -4,11 +4,15 @@ import { MAX_XLSX_SELECTION_AREAS, parseXlsxSelectionRange } from './xlsxSelecti
 const xlsxAreaSchema = z.string().min(1).max(32).refine(value => {
   try { parseXlsxSelectionRange(value); return true } catch { return false }
 }, '无效或越界的 Excel 选区。')
+const index = z.number().int().nonnegative()
+const pptxTableCells = z.array(z.strictObject({ row: index, column: index })).min(1)
+export type PptxTableCell = z.infer<typeof pptxTableCells>[number]
 
 /** Discovery and reference metadata. No field here is a write grant. */
 export const fileFocusSchema = z.object({
   page: z.number().int().nonnegative().optional(), part: z.string().min(1).optional(),
-  shapeIds: z.array(z.string().min(1)).optional(), sheet: z.string().min(1).optional(), range: z.string().min(1).optional(),
+  shapeIds: z.array(z.string().min(1)).optional(), tableCells: pptxTableCells.optional(),
+  sheet: z.string().min(1).optional(), range: z.string().min(1).optional(),
   ranges: z.array(xlsxAreaSchema).min(1).max(MAX_XLSX_SELECTION_AREAS).optional(),
   paragraphId: z.string().min(1).optional(), paragraph: z.number().int().nonnegative().optional(),
   image: z.number().int().nonnegative().optional(), imageName: z.string().min(1).optional(),
@@ -24,7 +28,6 @@ export const executionFileReferenceSchema = z.object({
   focus: fileFocusSchema.optional(), pinned: z.boolean(),
   fileVersion: z.string().min(1).optional(), bindingVersion: z.number().int().positive().optional(),
 }).strict()
-const index = z.number().int().nonnegative()
 const textPosition = z.object({ paragraph: index, offset: index }).strict()
 const officeCardSchema = z.object({
   path: z.string().min(1),
@@ -37,12 +40,15 @@ const officeCardSchema = z.object({
     z.object({ format: z.literal('xlsx'), sheet: z.string().min(1), range: xlsxAreaSchema.optional(),
       ranges: z.array(xlsxAreaSchema).min(1).max(MAX_XLSX_SELECTION_AREAS).optional() }).strict(),
     z.object({ format: z.literal('pptx'), page: index, part: z.string().min(1), shapeIds: z.array(z.string().min(1)).min(1),
+      tableCells: pptxTableCells.optional(),
       text: z.array(z.object({ paragraph: index, run: index, from: index, to: index, prefix: z.string(), suffix: z.string() }).strict()).min(1).optional() }).strict(),
   ]).optional(),
 }).strict().superRefine((value, context) => {
   const selection = value.selection
   if (selection?.format === 'xlsx' && (selection.range === undefined) === (selection.ranges === undefined))
     context.addIssue({ code: 'custom', path: ['selection'], message: 'Excel 选区必须且只能提供 range 或 ranges。' })
+  if (selection?.format === 'pptx' && selection.tableCells && (selection.shapeIds.length !== 1 || selection.text))
+    context.addIssue({ code: 'custom', path: ['selection'], message: 'PPT 表格选区须对应一张表格的单元格。' })
 })
 export const executionFileContextSchema = z.object({
   openFiles: z.array(openWorkbenchFileSchema), references: z.array(executionFileReferenceSchema),
@@ -65,6 +71,8 @@ export function formatExecutionFileContext(context: ExecutionFileContext | undef
     '用户在当前消息中明确指定的目标优先；否则优先采用 pinned=true 的固定引用，再采用自动焦点引用。打开文件清单仅用于发现，不代表都被引用。',
     ...(officeReference ? [
       '元数据的 page、paragraph、image 使用从 0 开始的索引；用户界面的序号从 1 开始。图片 image 是选择时版本的绘图索引，结构变化后需结合所属 paragraph、媒体 part 与 imageName 重新核实；part 与 shapeIds 是保存时的 OOXML 身份，修改前仍需核实。',
+      ...(context.references.some(reference => reference.focus?.tableCells) || context.officeCard?.selection?.format === 'pptx' && context.officeCard.selection.tableCells
+        ? ['PPT 的 tableCells 列出选中单元格的零基 row、column，合并格取左上角。用 office.inspect 核对对应表格的 cells[row][column]，改文字用 office.edit 的 tableCell。'] : []),
       'Excel focus.ranges 或 selection.ranges 表示同一工作表内多个独立矩形，区域之间的空隙不属于选区；不能用外接矩形代替。',
       '按需用 office.inspect 读取 PPTX/DOCX/XLSX 的目标页、对象、段落或单元格，其他格式使用现有文件/文档读取工具。写入仍遵守当前任务原有权限、文件版本及对象前置条件；不要把发现或读取范围当作写入授权。',
     ] : []),

@@ -1,13 +1,18 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { RecentProjectEntry } from '@/shared/ipcTypes'
-import { useEditorStore } from '@/renderer/store/editorStore'
+import { componentContainers } from '@/shared/contracts/component-platform/project'
+import { selectActiveCourseProjectDocument, useEditorStore } from '@/renderer/store/editorStore'
+import { CourseEditorChromeContext } from '@/renderer/documents/CourseEditorChromeContext'
+import { CourseLightToolbar } from '@/renderer/documents/CourseLightToolbar'
 import { utf8ByteLength } from '@/renderer/export/exportSize'
 import type { SingleHtmlExportMode } from '@/renderer/export/course/coursePackagePreflight'
 import { ExportSizeWarningDialog } from '@/renderer/ui/ExportSizeWarningDialog'
-import { TopToolbar, type ExportFormat } from '@/renderer/ui/TopToolbar'
+import { TopToolbar } from '@/renderer/ui/TopToolbar'
+import type { ExportFormat } from '@/renderer/ui/ExportMenu'
 import { createCourseDocumentHost } from '../helpers/courseDocumentHost'
 
+vi.mock('@/renderer/ui/properties/PropertiesContextAdapter', () => ({ usePropertiesContext: () => ({ kind: 'none' }) }))
 afterEach(() => { cleanup(); useEditorStore.getState().courseBridge.dispose() })
 
 let host: Awaited<ReturnType<typeof createCourseDocumentHost>>
@@ -28,25 +33,29 @@ function renderToolbar(
     onOpenRecent?: (path: string) => void
   } = {},
 ) {
-  render(
-    <TopToolbar
-      busy={busy}
-      onNew={() => undefined}
-      onOpen={() => undefined}
-      recentProjects={options.recentProjects ?? []}
-      onOpenRecent={options.onOpenRecent ?? (() => undefined)}
-      onSave={options.onSave ?? (() => undefined)}
-      healthSummary={{ error: 0, warning: 0, info: 0, total: 0, canExport: true }}
-      onOpenHealth={onOpenHealth}
-      onPreview={() => undefined}
-      onExport={onExport}
-    />,
-  )
+  function View() {
+    const project = useEditorStore(selectActiveCourseProjectDocument)
+    const documentId = useEditorStore(state => state.courseView.activeDocumentId)
+    return <CourseEditorChromeContext.Provider value={{ documentId }}>
+      <CourseLightToolbar documentId={documentId} isCurrentDocument={id => id === documentId}
+        projectMenu={<TopToolbar busy={busy} onOpen={() => undefined}
+          recentProjects={options.recentProjects ?? []} onOpenRecent={options.onOpenRecent ?? (() => undefined)}
+          healthSummary={{ error: 0, warning: 0, info: 0, total: 0, canExport: true }} onOpenHealth={onOpenHealth} />}
+        canUndo={false} canRedo={false} undo={() => {}} redo={() => {}}
+        save={() => options.onSave?.(false)} saveAs={() => options.onSave?.(true)} onReplaceImage={() => {}}
+        onAddText={() => {}} onAddImage={() => {}} onAddAudio={() => {}} onAddVideo={() => {}}
+        insertSurface="slide" editingScope="scene" spatialScope={null} mode="edit" busy={busy} reportError={() => {}}
+        hasFlowSurface={!!project && componentContainers(project).some(surface => surface.kind === 'flow')}
+        onExport={onExport} />
+    </CourseEditorChromeContext.Provider>
+  }
+  render(<View />)
 }
 
 describe('unified export menu', () => {
   it('renames the project inline and keeps the change undoable', async () => {
     renderToolbar(vi.fn())
+    fireEvent.click(screen.getByLabelText('课件'))
     fireEvent.click(screen.getByRole('button', { name: '重命名' }))
     const title = screen.getByRole('textbox', { name: '名称' })
     fireEvent.change(title, { target: { value: '雨中的苏轼' } })
@@ -59,7 +68,7 @@ describe('unified export menu', () => {
     expect(useEditorStore.getState().courseView.project!.title).toBe('initial')
   })
 
-  it('keeps Save As, project health, and recent projects directly visible', () => {
+  it('keeps Save As directly visible and groups project health and recent projects in the course menu', () => {
     const onOpenHealth = vi.fn()
     const onSave = vi.fn()
     const onOpenRecent = vi.fn()
@@ -73,16 +82,14 @@ describe('unified export menu', () => {
       }],
     })
 
-    expect(screen.queryByTitle('更多工程操作')).not.toBeInTheDocument()
-
     fireEvent.click(screen.getByRole('button', { name: '另存为' }))
     expect(onSave).toHaveBeenCalledWith(true)
 
-    fireEvent.click(screen.getByRole('button', {
-      name: '工程检查：未发现问题',
-    }))
+    fireEvent.click(screen.getByLabelText('课件'))
+    fireEvent.click(screen.getByRole('button', { name: /工程检查.*未发现问题/ }))
     expect(onOpenHealth).toHaveBeenCalledOnce()
 
+    fireEvent.click(screen.getByLabelText('课件'))
     fireEvent.click(screen.getByTitle('打开最近工程'))
     fireEvent.click(screen.getByRole('button', { name: /雨中的苏轼/ }))
     expect(onOpenRecent).toHaveBeenCalledWith('C:\\lessons\\rain.h5lesson')
@@ -97,20 +104,16 @@ describe('unified export menu', () => {
     renderToolbar(onExport)
 
     fireEvent.click(screen.getByLabelText('导出'))
-    expect(screen.getByRole('menuitem', { name: /离线便携单 HTML/ })).toBeInTheDocument()
-    expect(screen.getByRole('menuitem', { name: /在线单 HTML/ })).toBeInTheDocument()
+    expect(screen.getByRole('menuitem', { name: /单文件 HTML/ })).toBeInTheDocument()
+    expect(screen.getAllByRole('menuitem', { name: /HTML/ })).toHaveLength(1)
     expect(screen.getByRole('menuitem', { name: /网页包/ })).toBeInTheDocument()
     expect(screen.getByRole('menuitem', { name: /PowerPoint（PPTX）/ })).toBeInTheDocument()
     expect(screen.getByRole('menuitem', { name: /^PDF/ })).toBeInTheDocument()
     expect(screen.getByRole('menuitem', { name: /DOCX 讲义/ })).toBeDisabled()
     await act(async () => { await useEditorStore.getState().editComponents([{ type: 'surface.insert', index: 1, surface: { id: 'flow', kind: 'flow', title: '讲义', childIds: [] } }]) })
 
-    fireEvent.click(screen.getByRole('menuitem', { name: /离线便携单 HTML/ }))
+    fireEvent.click(screen.getByRole('menuitem', { name: /单文件 HTML/ }))
     expect(onExport).toHaveBeenLastCalledWith('single-html', 'offline-portable')
-
-    fireEvent.click(screen.getByLabelText('导出'))
-    fireEvent.click(screen.getByRole('menuitem', { name: /在线单 HTML/ }))
-    expect(onExport).toHaveBeenLastCalledWith('single-html', 'online-lightweight')
 
     fireEvent.click(screen.getByLabelText('导出'))
     fireEvent.click(screen.getByRole('menuitem', { name: /网页包/ }))

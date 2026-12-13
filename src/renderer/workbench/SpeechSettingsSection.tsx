@@ -38,12 +38,12 @@ export function SpeechSettingsSection({ settings, api, onSaved, disabled = false
     } catch (cause) { setError(cause instanceof Error ? cause.message : '语音配置未保存') }
     finally { setBusy(false) }
   }
-  return <section aria-label="语音 API（OpenAI兼容）" style={{ borderTop: '1px solid var(--border-color, #d0d5dd)', paddingTop: 12 }}>
+  return <section aria-label="语音 API（OpenAI兼容）" className="settings-service">
     <h3 style={{ fontSize: 14, margin: '0 0 8px' }}>语音 API（OpenAI兼容）</h3>
     <fieldset disabled={busy || disabled} style={{ border: 0, padding: 0, margin: 0, display: 'grid', gap: 10 }}>
       <label><input aria-label="启用语音 API" type="checkbox" checked={enabled} onChange={event => { setEnabled(event.target.checked); setStatus('') }} /> 启用语音 API</label>
       <small>默认未启用。请独立选择语音连接；模型角色和图片服务的选择不会启用此服务。</small>
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(min(220px,100%),1fr))', gap: 10 }}>
+      <div className="settings-service-fields">
         <label style={field}>语音 API 连接<select aria-label="语音 API 连接" value={draft.connectionId} disabled={!enabled}
           onChange={event => setDraft(current => ({ ...current, connectionId: event.target.value }))}>
           <option value="">未选择</option>

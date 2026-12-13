@@ -3,7 +3,7 @@ import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState
 import { createPortal } from 'react-dom'
 import type { ExecutionFileContext, ExecutionFileReference } from '../../../shared/workbench/fileContext'
 import type { FileArtifactBinding } from '../../../shared/workbench/mediaFiles'
-import { QuickBarButton, SelectionQuickBar } from '../../editing/quickbar/SelectionQuickBar'
+import { QuickBarButton, SelectionQuickBar, type SelectionQuickBarProps } from '../../editing/quickbar/SelectionQuickBar'
 import { visibleBounds, type QuickBarBounds, type QuickBarRect } from '../../editing/quickbar/placeQuickBar'
 import { usePointerGesture } from '../../editing/quickbar/usePointerGesture'
 import { ElementAiCard } from '../../workbench/elementCards/ElementAiCard'
@@ -63,7 +63,7 @@ export function OfficeSelectionTools({ active, selection, selectionKey, placemen
   measure(): QuickBarRect | null
   viewport(): HTMLElement | null
   suspended?: boolean
-  aboveOffset?: number
+  aboveOffset?: SelectionQuickBarProps['aboveOffset']
   children?: ReactNode
 }) {
   const host = useContext(OfficeSelectionHost)

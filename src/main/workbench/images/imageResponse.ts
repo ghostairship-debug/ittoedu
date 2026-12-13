@@ -4,7 +4,7 @@ const object = (value: unknown): value is ModelJsonObject => value !== null && t
 
 export function decodeImageBase64(payload: unknown): { bytes: Buffer; mimeType: 'image/png' | 'image/jpeg' | 'image/webp'; extension: string } {
   if (typeof payload !== 'string' || !payload.length
-    || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(payload)) throw new Error('invalid-image-base64')
+    || payload.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(payload)) throw new Error('invalid-image-base64')
   const bytes = Buffer.from(payload, 'base64')
   if (bytes.toString('base64') !== payload) throw new Error('noncanonical-image-base64')
   if (bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) return { bytes, mimeType: 'image/png', extension: 'png' }

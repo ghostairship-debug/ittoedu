@@ -14,9 +14,26 @@ export interface PreparedMeasurementDocument {
   originalElements: Map<string, { attributes: Record<string, string>; sourceHtml: string }>
 }
 
+/** Keep local images out of CSS token streams. Chromium drops an entire
+ * declaration using var() when its expanded image data is too large. */
+export function measurementImageSources(resources: Readonly<Record<string, string>> | undefined, origin: string) {
+  const images = new Map<string, { type: string; data: string }>()
+  const urls: Record<string, string> = Object.fromEntries(Object.entries(resources ?? {}).map(([key, source]) => {
+    const prefix = /^data:(image\/[\w.+-]+);base64,/i.exec(source)
+    if (!prefix) return [key, source]
+    const url = `${origin}/image/${images.size}`
+    images.set(url, { type: prefix[1]!, data: source.slice(prefix[0].length) })
+    return [key, url]
+  }))
+  return { urls, image(url: string) {
+    const image = images.get(url)
+    return image && { type: image.type, bytes: Buffer.from(image.data, 'base64') }
+  } }
+}
+
 /** A local semantic scope keeps author CSS/ancestor selectors; only outer placement moves to its frame. */
 export function retainedMeasurementScopeHtml(input: { html: string; themeCss?: string }, sourcePath: readonly number[],
-  options: { programOrigin?: { x: number; y: number; viewport: { width: number; height: number } } } = {}): string {
+  options: { programOrigin?: { x: number; y: number; viewport: { width: number; height: number } }; measuredBlockFontSize?: string; singleLabel?: boolean } = {}): string {
   if (!sourcePath.length) return input.html
   const document = parse(input.html, { sourceCodeLocationInfo: true })
   const documentKind = htmlDocumentKind(document)
@@ -67,10 +84,24 @@ body[data-guoling-program-viewport]{position:relative!important;left:${-x}px!imp
     current = parent
   }
   if (input.themeCss) appendStyle(input.themeCss, true)
+  // A detached static slide label loses flex/grid blockification and sees a
+  // smaller viewport. Keep its measured type while preserving its inner CSS.
+  if (options.measuredBlockFontSize && /^\d+(?:\.\d+)?px$/.test(options.measuredBlockFontSize)) {
+    const type = `display:block!important;font-size:${options.measuredBlockFontSize}!important`
+    if (options.singleLabel) {
+      // Its frame already includes the author's margin and baseline offset.
+      // Local overrides must also win over more specific !important selectors.
+      const style = scope.attrs.find(item => item.name === 'style')
+      const value = `${type};margin:0!important`
+      if (style) style.value += ';' + value
+      else scope.attrs.push({ name: 'style', value })
+    } else appendStyle(`[data-guoling-source-scope]{${type}}`)
+  }
   // The author's subtree and stylesheet rules remain live. These software-owned
   // declarations normalize only the source scope's external coordinate owner.
   appendStyle(`${measuredFragmentDocumentCss()}
 [data-guoling-source-ancestor]{display:contents!important;transform:none!important;translate:none!important;rotate:none!important;scale:none!important;zoom:1!important;opacity:1!important;filter:none!important}
+[data-guoling-source-ancestor]::before,[data-guoling-source-ancestor]::after{content:none!important}
 [data-guoling-source-scope]{position:relative!important;inset:auto!important;left:auto!important;right:auto!important;top:auto!important;bottom:auto!important;margin:0!important;transform:none!important;translate:none!important;rotate:none!important;scale:none!important;zoom:1!important;width:100%!important;height:100%!important;min-width:0!important;max-width:none!important;min-height:0!important;max-height:none!important;box-sizing:border-box!important;float:none!important}`)
   // The html/head/body nodes introduced by parsing a fragment are software
   // wrappers, not an authored quirks document. Keep its CSS and ancestor scope
@@ -79,7 +110,8 @@ body[data-guoling-program-viewport]{position:relative!important;left:${-x}px!imp
 }
 
 /** Resource preparation remains the existing resource owner's job; only supplied URL bindings are used. */
-export function prepareMeasurementDocument(input: { html: string; themeCss?: string; courseThemeCss?: string; resourceUrls?: Readonly<Record<string, string>> }): PreparedMeasurementDocument {
+export function prepareMeasurementDocument(input: { html: string; themeCss?: string; courseThemeCss?: string; resourceUrls?: Readonly<Record<string, string>> },
+  bundledFontStylesheet?: string): PreparedMeasurementDocument {
   const document = parse(input.html, { sourceCodeLocationInfo: true })
   const documentKind = htmlDocumentKind(document)
   const originalElements = new Map<string, { attributes: Record<string, string>; sourceHtml: string }>()
@@ -112,7 +144,8 @@ export function prepareMeasurementDocument(input: { html: string; themeCss?: str
   // Reuse the content permission boundary: no program, embedded navigation or file access during measurement.
   const fragmentDefaults = documentKind === 'fragment' ? '<style>html,body{width:100%;height:100%;margin:0}</style>' : ''
   const courseTheme = input.courseThemeCss ? `<style data-guoling-measurement-course-theme>${resource(input.courseThemeCss).replace(/<\/style/gi, '<\\/style')}</style>` : ''
-  const additions = parse(`<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline' data: https:; img-src data: blob: https:; font-src data: https:; media-src data: https:; script-src 'none'; frame-src 'none'">${fragmentDefaults}${courseTheme}${input.themeCss ? `<style>${resource(input.themeCss).replace(/<\/style/gi, '<\\/style')}</style>` : ''}`)
+  const faces = bundledFontStylesheet ? `<link rel="stylesheet" href="${bundledFontStylesheet}" data-guoling-measurement-fonts>` : ''
+  const additions = parse(`<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self' 'unsafe-inline' data: https:; img-src 'self' data: blob: https:; font-src 'self' data: https:; media-src data: https:; script-src 'none'; frame-src 'none'">${faces}${fragmentDefaults}${courseTheme}${input.themeCss ? `<style>${resource(input.themeCss).replace(/<\/style/gi, '<\\/style')}</style>` : ''}`)
   const addedHead = additions.childNodes.find(isElement)?.childNodes.find(node => isElement(node) && node.tagName === 'head') as HtmlElement
   head.childNodes.unshift(...addedHead.childNodes)
   addedHead.childNodes.forEach(node => { node.parentNode = head! })

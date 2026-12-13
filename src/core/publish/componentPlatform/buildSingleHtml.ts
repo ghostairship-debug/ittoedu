@@ -35,10 +35,32 @@ function singleHtml(payload: { title: string }, playerBundle: string, entry: str
   const bundle = playerBundle.replace(/<\/script/gi, '<\\/script')
   const fontScript = options.preparedFontScriptUrl ? `<script src="${escapeAttribute(options.preparedFontScriptUrl)}"></script>` : ''
   const preparesNativeAssets = entry === 'CoursewareCompiledPlayer.mountCompiledCourse'
-  const assetOption = options.preparedAssetScriptUrl ? `preparedAssetBytes:window.CoursewarePreparedAssetBytes,${preparesNativeAssets ? 'prepareAssetBytes:prepareAssetBytes,' : ''}` : ''
+  const assetOption = options.preparedAssetScriptUrl ? `preparedAssetBytes:window.CoursewarePreparedAssetBytes,${preparesNativeAssets ? 'prepareAssetBytes:function(){return prepareAssetBytes(course.course.assets);},' : ''}` : ''
   // HTTP uses cacheable package files. Only file:// needs the classic-script
   // byte carrier, because fetch cannot read beside an extracted local document.
-  const assetLoader = options.preparedAssetScriptUrl ? `var assetPreparation;function prepareAssetBytes(){if(window.CoursewarePreparedAssetBytes)return Promise.resolve(window.CoursewarePreparedAssetBytes);return assetPreparation||(assetPreparation=new Promise(function(resolve,reject){var script=document.createElement('script');script.src=${scriptLiteral(options.preparedAssetScriptUrl)};script.onload=function(){if(!window.CoursewarePreparedAssetBytes){reject(new Error('资源脚本没有提供素材字节'));return;}resolve(window.CoursewarePreparedAssetBytes);};script.onerror=function(){reject(new Error('离线资源脚本加载失败'));};document.head.appendChild(script);}));}` : ''
+  const assetLoader = options.preparedAssetScriptUrl ? `var assetPreparation;
+function loadAssetScript(){return new Promise(function(resolve,reject){
+  var script=document.createElement('script');script.src=${scriptLiteral(options.preparedAssetScriptUrl)};
+  script.onload=function(){if(!window.CoursewarePreparedAssetBytes){reject(new Error('资源脚本没有提供素材字节'));return;}resolve(window.CoursewarePreparedAssetBytes);};
+  script.onerror=function(){reject(new Error('离线资源脚本加载失败'));};document.head.appendChild(script);
+});}
+function prepareAssetBytes(assets){
+  if(window.CoursewarePreparedAssetBytes)return Promise.resolve(window.CoursewarePreparedAssetBytes);
+  if(assetPreparation)return assetPreparation;
+  if(location.protocol!=='file:'&&assets){
+    var content=new Map();
+    assetPreparation=Promise.all(Object.keys(assets).filter(function(id){return typeof assets[id].url==='string';}).map(function(id){
+      var url=new URL(assets[id].url,document.baseURI).href,pending=content.get(url);
+      if(!pending){pending=fetch(url).then(function(response){if(!response.ok)throw new Error('素材加载失败：'+url);return response.arrayBuffer();}).then(function(buffer){return new Uint8Array(buffer);});content.set(url,pending);}
+      return pending.then(function(bytes){return [id,bytes];});
+    })).then(function(entries){return window.CoursewarePreparedAssetBytes=Object.fromEntries(entries);}).catch(function(){
+      window.__coursePlaybackDiagnostic('独立素材读取失败，改用随包提供的兼容资源。',{severity:'warning',code:'package-asset-fallback'});
+      return loadAssetScript();
+    });
+    return assetPreparation;
+  }
+  return assetPreparation=loadAssetScript();
+}` : ''
   // The Published entry consumes bytes directly; retain that existing contract.
   // Compiled playback can prepare its native-directory bytes at first use.
   const prepared = options.preparedAssetScriptUrl ? preparesNativeAssets ? `location.protocol==='file:'?prepareAssetBytes():Promise.resolve()` : 'prepareAssetBytes()' : 'Promise.resolve()'

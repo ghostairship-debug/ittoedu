@@ -1,9 +1,12 @@
-.image-result-card { display: grid; gap: 8px; min-width: 0; padding: 12px; border: 1px solid var(--border-color, #ccd5df); border-radius: 10px; }
+.image-result-card { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; min-width: 0; padding: 10px; border-radius: var(--radius-md); color: var(--text-primary); background: var(--panel-bg); }
 .image-result-card header { display: flex; gap: 10px; flex-wrap: wrap; align-items: baseline; }
 .image-result-card p { margin: 0; overflow-wrap: anywhere; }
 .image-result-card label { display: grid; gap: 4px; }
-.image-result-card select, .image-result-card textarea { max-width: 100%; min-width: 0; }
-.image-result-card__preview { width: 100%; max-height: 360px; object-fit: contain; }
+.image-result-card :is(select, textarea, input) { max-width: 100%; min-width: 0; min-height: 30px; padding: 5px 7px; border: 1px solid var(--border); border-radius: var(--radius-sm); color: inherit; background: var(--surface-muted); font: inherit; }
+.image-result-card button { min-height: 30px; padding: 5px 9px; }
+.image-result-card > div { display: flex; gap: 5px; }
+.image-result-card [role=alert] { color: var(--danger); }
+.image-result-card__preview { width: 100%; max-height: 360px; object-fit: contain; border-radius: var(--radius-sm); }
 .image-result-card__placement { min-width: 0; }
 .image-result-card__placement summary { cursor: pointer; overflow-wrap: anywhere; }
 .image-result-card__frame-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 8px 0; }

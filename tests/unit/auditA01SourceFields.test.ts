@@ -38,7 +38,7 @@ it('deduplicates a repeated field, preserves same text at another address and wr
     surfaceId: surface.id, activeStateId: null, instanceId: 'source', instanceIds: ['source'] }
   const commit = vi.fn(async () => {})
   const bridge = { read: () => ({ views: [{ documentId: 'doc', model: { project } }] }), captureTarget: () => structuredClone(target),
-    capture: (edits: unknown) => edits, editCaptured: commit } as unknown as CourseV10DocumentBridge
+    captureOwnedTarget: () => target, capture: (edits: unknown) => edits, editCaptured: commit } as unknown as CourseV10DocumentBridge
   stop = registerRuntimeLightEditDocument('doc', { authorSpots: () => spots, subscribeAuthorSpots: () => () => {} } as unknown as ComponentPlatformRuntime, bridge)
   const view = runtimeLightEditCommands.read('source', 'doc')!
   expect(view.entries.map(entry => entry.spot.dataPath)).toEqual([['title'], ['caption']])

@@ -1,7 +1,8 @@
 import { componentSurface, componentDefinitionBuiltinKey } from '../../../shared/contracts/component-platform/project'
 import { componentSurfaces } from '../../../shared/contracts/component-platform/project'
 import type { TextRangeProjection } from '../../../shared/document/textInteraction'
-import { Hand, Maximize2, Minus, Plus } from 'lucide-react'
+import type { DocumentResources } from '../../../shared/workbench/document'
+import { CanvasViewControls, useCanvasHand, useCanvasViewBar } from './CanvasViewControls'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { resolveComponentBackground, resolveComponentSurfaceBackground, resolveComponentPresentation, isComponentVisibleAtSurface, type ComponentAuthorGeometry, type ComponentAuthorSpot, type ComponentEdit, type ComponentFrame, type CourseProjectV10 } from '../../../shared/contracts/component-platform'
 import { ComponentBackgroundPaint } from '../../components/ComponentBackgroundPaint'
@@ -32,6 +33,7 @@ import { useWorkspaceMediaSource } from '../../lessonWorkspace/workspaceMediaSou
 import { deliverWorkspaceMediaDrop, type WorkspaceMediaDropHandler } from '../../lessonWorkspace/workspaceMediaDrop'
 import { WORKSPACE_MEDIA_DRAG_TYPE } from '../../lessonWorkspace/workspaceMediaDrag'
 import { hasNativeMediaDrop } from '../../app/useMediaImport'
+import { courseInsertionViewPlacement, type CourseInsertionOptions } from '../../media/commitCourseMediaAuthoring'
 import type { ImportedImageAsset } from '../../project/assetManager'
 import { authorSpotEditCapabilities, authorSpotEdits, authorSpotGeometryEdits, authorSpotImageEdits } from '../../componentPlatform/surfaces/slide/authorSpots'
 import { createTeacherControllerHudGeometry, teacherControllerReferenceSize, isViewportComponent, projectTeacherControllerInstances, restoreTeacherControllerFrameEdits, type TeacherControllerDisplayPort } from '../../../shared/teacherControllerViewportGeometry'
@@ -53,6 +55,7 @@ export interface SlideLineDrawCommit {
 }
 export interface SlideWorkspaceSnapshot {
   project: CourseProjectV10 | null
+  resources: DocumentResources
   documentId: string | null
   epoch?: string
   rootInstanceId?: string | null
@@ -72,6 +75,8 @@ export interface SlideWorkspaceSnapshot {
 export interface SlideWorkspacePorts {
   read(): SlideWorkspaceSnapshot
   capture(documentId?: string): CapturedCourseTarget
+  /** Read-only gesture baseline. Media handoffs keep using detached capture. */
+  captureGestureTarget?(documentId?: string): CapturedCourseTarget
   commit(edits: ComponentEdit[], target: CapturedCourseTarget, group?: string): Promise<unknown>
   edit(edits: ComponentEdit[], group?: string): Promise<unknown>
   select(ids: readonly string[]): void
@@ -125,7 +130,7 @@ export interface SlideLocationWorkspaceProps {
   onAddVideo(x?: number, y?: number): void
   onSelectImageAsset(): Promise<ImportedImageAsset | null>
   onDropWorkspaceMedia?: WorkspaceMediaDropHandler
-  onDropNativeMedia?(files: readonly File[], at: GeometryPoint, target: CapturedCourseTarget): void
+  onDropNativeMedia?(files: readonly File[], at: GeometryPoint & Pick<CourseInsertionOptions, 'container'>, target: CapturedCourseTarget): void
 }
 
 /** One stable professional slot per instance; geometry is exclusively the authored affine frame. */
@@ -164,7 +169,7 @@ function SlideInstance({ id, project, surfaceId, preview, ports, renderRoots, cl
   </div>
 }
 const emptyPreview = (): SlideWorkspaceAuthoringResult => ({ preview: {}, guides: [], marquee: null })
-const controls = '.canvas-mode-switch,.canvas-view-controls,.canvas-label,.command-menu,.selection-quick-bar,.text-edit-overlay,.text-edit-toolbar,[data-component-professional-editor]'
+const controls = '.canvas-mode-switch,.canvas-view-bar,.command-menu,.selection-quick-bar,.text-edit-overlay,.text-edit-toolbar,[data-component-professional-editor]'
 const outsideStage = (target: EventTarget | null) => target instanceof Element && Boolean(target.closest(controls))
 const wholeNativeKey = (key: string | null | undefined) =>
   ['guoling.text', 'guoling.formula', 'guoling.table', 'guoling.chart', 'guoling.image'].includes(key ?? '')
@@ -182,6 +187,10 @@ interface NativeInlinePress {
 /** Original workspace chrome and event routes, with V10 replacing the former Phaser/V9 writer. */
 export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo, onSelectImageAsset, onDropWorkspaceMedia, onDropNativeMedia }: SlideLocationWorkspaceProps) {
   const latest = useRef({ snapshot, ports }); latest.current = { snapshot, ports }
+  const captureGestureTarget = (documentId?: string) => {
+    const current = latest.current.ports
+    return current.captureGestureTarget?.(documentId) ?? current.capture(documentId)
+  }
   const workspaceRef = useRef<HTMLElement>(null), stageViewportRef = useRef<HTMLDivElement>(null), stageRef = useRef<HTMLDivElement>(null)
   const renderRoots = useRef(new Map<string, HTMLElement>())
   const outlineHost = useCallback((id: string) => {
@@ -196,6 +205,8 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
   const [view, setView] = useState({ zoom: 1, x: 0, y: 0 })
   const viewRef = useRef(view); viewRef.current = view
   const [panning, setPanning] = useState(false), [mediaDragOver, setMediaDragOver] = useState(false)
+  const { hand, setHand } = useCanvasHand(snapshot.surfaceId, snapshot.canvasMode === 'edit', Boolean(snapshot.drawTool))
+  const viewBar = useCanvasViewBar()
   const [preview, setPreview] = useState(emptyPreview)
   const [drawPreview, setDrawPreview] = useState<{ start: GeometryPoint; end: GeometryPoint } | null>(null)
   const [linePreview, setLinePreview] = useState<{ instanceId: string; frame: ComponentFrame; geometry: NativeLineGeometry } | null>(null)
@@ -328,7 +339,7 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
       const original = latest.current.ports.read().project!, geometry = controllerGeometry.current
       gestureDisplay.current = { original, display: projectTeacherControllerInstances(original, geometry.viewport, geometry.port), geometry,
         offset: geometry.port?.placement?.() ?? { x: 0, y: 0 } }
-      return latest.current.ports.capture()
+      return captureGestureTarget()
     }, select: ids => latest.current.ports.select(ids),
     selectCanvas: (ids, groupId) => {
       const current = latest.current.ports
@@ -340,6 +351,12 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
         frozen.geometry.viewport, frozen.offset, frozen.geometry.port) : edits, target, group)
     }, report: message => latest.current.ports.report(message),
   })
+  const cancelCanvasDrag = () => {
+    cancelPreviewMove()
+    authoring.current?.cancelGesture()
+    pointer.current = null; deferredPointer.current = null; draw.current = null; line.current = null
+    setPreview(emptyPreview()); setDrawPreview(null); setLinePreview(null)
+  }
   useLayoutEffect(() => {
     const element = stageViewportRef.current
     if (!element) return
@@ -357,11 +374,11 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
       gestureContext.current = context
       return
     }
-    cancelHover(); cancelPreviewMove(); gestureContext.current = null; setHoveredSpot(null)
+    cancelHover(); cancelCanvasDrag(); gestureContext.current = null; setHoveredSpot(null)
     if (internalGesture.current) internalGesture.current.preview?.(internalGesture.current.value.spot.id, null)
-    authoring.current?.cancelGesture(); realmPointer.current = null; plainSpotPointer.current = null; hudGesture.current = null; internalGesture.current = null; setInternalPreview(null); pointer.current = null; deferredPointer.current = null; pan.current = null; draw.current = null; line.current = null
+    realmPointer.current = null; plainSpotPointer.current = null; hudGesture.current = null; internalGesture.current = null; setInternalPreview(null); pan.current = null
     ++inputIntent.current; nativeField.current = null
-    setPreview(emptyPreview()); setDrawPreview(null); setLinePreview(null); setPanning(false)
+    setPanning(false)
   }, [snapshot.documentId, snapshot.epoch, snapshot.rootInstanceId, snapshot.editingContainerId, snapshot.surfaceId, snapshot.activeStateId, snapshot.canvasMode, snapshot.editingScope, snapshot.activeGroupId])
   useLayoutEffect(() => {
     const saved = snapshot.surfaceId ? ports.containerViewState?.(snapshot.surfaceId) : undefined
@@ -380,19 +397,17 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
         space.current = event.type === 'keydown'
         if (space.current) event.preventDefault()
       }
-      if (event.key === 'Escape') { cancelPreviewMove(); realmPointer.current = null; plainSpotPointer.current = null; authoring.current?.cancelGesture(); gestureContext.current = null; if (pan.current) { pan.current = null; setPanning(false) } }
-      if (event.key === 'Escape' && pointer.current !== null) {
-        authoring.current?.cancelGesture(); pointer.current = null; deferredPointer.current = null; draw.current = null; line.current = null
-        setPreview(emptyPreview()); setDrawPreview(null); setLinePreview(null)
+      if (event.key === 'Escape') {
+        cancelCanvasDrag(); realmPointer.current = null; plainSpotPointer.current = null; gestureContext.current = null
+        if (pan.current) { pan.current = null; setPanning(false) }
+        hudGesture.current = null
       }
-      if (event.key === 'Escape' && hudGesture.current) { hudGesture.current = null; setPreview(emptyPreview()) }
       if (event.key === 'Escape' && internalGesture.current) { internalGesture.current.preview?.(internalGesture.current.value.spot.id, null); internalGesture.current = null; setInternalPreview(null); suppressSpotClick.current = true }
       if (event.key === 'Escape' && event.type === 'keydown' && latest.current.snapshot.drawTool) latest.current.ports.setDrawTool(null)
     }
     const blur = () => {
-      cancelPreviewMove(); space.current = false; pan.current = null; setPanning(false)
-      plainSpotPointer.current = null; realmPointer.current = null; pointer.current = null; deferredPointer.current = null; hudGesture.current = null
-      authoring.current?.cancelGesture(); setPreview(emptyPreview())
+      cancelCanvasDrag(); gestureContext.current = null; space.current = false; pan.current = null; setPanning(false)
+      plainSpotPointer.current = null; realmPointer.current = null; hudGesture.current = null
       if (internalGesture.current) internalGesture.current.preview?.(internalGesture.current.value.spot.id, null)
       internalGesture.current = null; setInternalPreview(null)
     }
@@ -485,10 +500,9 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
     ? [...spots.filter(spot => authorFieldIdentity(spot.instanceId, spot) !== authorFieldIdentity(nativeObservation.instanceId, nativeObservation)), nativeObservation] : spots
   const spotsByInstance = useMemo(() => {
     const grouped = new Map<string, ComponentAuthorSpot[]>()
-    if (!project || snapshot.canvasMode !== 'edit') return grouped
-    const resources = ports.capture().resources
+    if (!project || snapshot.canvasMode !== 'edit' || !observedSpots.length) return grouped
     for (const spot of observedSpots) {
-      const capability = authorSpotEditCapabilities(project, spot, resources)
+      const capability = authorSpotEditCapabilities(project, spot, snapshot.resources)
       if (!capability.content) continue
       const value = capability.geometry ? spot : { ...spot, geometry: undefined }
       const values = grouped.get(spot.instanceId)
@@ -496,7 +510,7 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
       else grouped.set(spot.instanceId, [value])
     }
     return grouped
-  }, [observedSpots, project, snapshot.canvasMode, ports.capture])
+  }, [observedSpots, project, snapshot.canvasMode, snapshot.resources])
   const spotTargets = listSlideWorkspaceHitTargets(state()).flatMap(target => (spotsByInstance.get(target.instanceId) ?? []).map(spot => ({
     spot, target, frame: { ...(spot.geometry?.frame ?? spot.localBounds), transform: [...frameToSpaceMatrix(spot.geometry?.frame ?? spot.localBounds,
       spot.geometry ? multiplyMatrices(frameToSpaceMatrix(target.frame, target.parentToSurface), spot.geometry.parentToInstance) : frameToSpaceMatrix(target.frame, target.parentToSurface))] as ComponentFrame['transform'] },
@@ -601,7 +615,7 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
     internalGesture.current = null; setInternalPreview(null); suppressSpotClick.current = gesture.moved
     if (!gesture.moved || !gesture.geometry || !Object.keys(gesture.geometry).length) { gesture.preview?.(gesture.value.spot.id, null); return }
     try {
-      const current = latest.current.ports.capture(gesture.captured.documentId)
+      const current = captureGestureTarget(gesture.captured.documentId)
       if (current.epoch !== gesture.captured.epoch || current.project.id !== gesture.captured.project.id) throw new Error('原文档会话已更换，本次手势已取消')
       const target: CapturedCourseTarget = { ...gesture.captured, project: current.project, resources: current.resources,
         editingProject: resolveComponentPresentation(current.project, gesture.captured.surfaceId, gesture.captured.activeStateId) }
@@ -739,7 +753,7 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
         if (candidate && !wholeNative && !start.additive && latest.current.ports.selectAuthorSpot) {
           latest.current.ports.selectAuthorSpot(candidate)
           if (candidate.geometry && !componentIsLocked(current.project!, id)) {
-            internalGesture.current = { pointerId, start: client, moved: false, captured: latest.current.ports.capture(),
+            internalGesture.current = { pointerId, start: client, moved: false, captured: captureGestureTarget(),
               instanceToSurface: frameToSpaceMatrix(raw.frame, raw.parentToSurface), preview: latest.current.ports.previewAuthorSpot,
               value: new AuthorSpotTransformGesture({ spot: candidate, mode: 'drag', instanceToSurface: frameToSpaceMatrix(raw.frame, raw.parentToSurface), surfaceToPointer: mapping(), pointer: client }) }
             next.advance = end => { if (end) finishInternalGesture(next.latest, { shift: next.latest.shiftKey, alt: next.latest.altKey }); else updateInternalGesture(next.latest, { shift: next.latest.shiftKey, alt: next.latest.altKey }); if (end) realmPointer.current = null }
@@ -771,7 +785,7 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
         }
         const value = new AuthorSpotTransformGesture({ spot, mode: 'drag', instanceToSurface: frameToSpaceMatrix(target.frame, target.parentToSurface),
           surfaceToPointer: [1, 0, 0, 1, 0, 0], pointer: { x: 0, y: 0 } }).update({ x: request.dx, y: request.dy })
-        const captured = latest.current.ports.capture()
+        const captured = captureGestureTarget()
         void latest.current.ports.commit(authorSpotGeometryEdits(captured.editingProject, spot, value.geometry), captured, crypto.randomUUID())
           .catch(error => latest.current.ports.report(String(error)))
         return
@@ -812,16 +826,19 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
     if (snapshot.canvasMode !== 'edit' || !project || !surface) return
     const at = readDropPoint(event.clientX, event.clientY)
     if (!at) { ports.report('请将媒体拖到画布内'); return }
-    if (onDropNativeMedia && hasNativeMediaDrop(event.dataTransfer)) {
-      onDropNativeMedia(Array.from(event.dataTransfer.files), at, ports.capture(snapshot.documentId ?? undefined))
-      return
-    }
-    if (event.dataTransfer.types.includes(WORKSPACE_MEDIA_DRAG_TYPE) && onDropWorkspaceMedia) {
+    const nativeDrop = onDropNativeMedia && hasNativeMediaDrop(event.dataTransfer) ? onDropNativeMedia : null
+    const workspaceDrop = event.dataTransfer.types.includes(WORKSPACE_MEDIA_DRAG_TYPE) ? onDropWorkspaceMedia : null
+    if (nativeDrop || workspaceDrop) {
+      const captured = ports.capture(snapshot.documentId ?? undefined)
+      // An empty selection cannot identify the global layer once file reads have started.
+      const placement = globalEditing
+        ? { ...courseInsertionViewPlacement(captured, { scope: 'global', plane: captured.editingPlane }), ...at }
+        : at
+      if (nativeDrop) { nativeDrop(Array.from(event.dataTransfer.files), placement, captured); return }
       const source = mediaSource
-      void deliverWorkspaceMediaDrop(event.dataTransfer.getData(WORKSPACE_MEDIA_DRAG_TYPE), source, { surface: 'slide', ...at },
-        { documentId: snapshot.documentId, projectId: project.id, revision: project.revision, locationId: surface.id, surfaceId: surface.id, sessionGeneration: snapshot.activation,
-          captured: ports.capture(snapshot.documentId ?? undefined) },
-        onDropWorkspaceMedia, () => mediaSourceRef.current.directory === source.directory && mediaSourceRef.current.files === source.files)
+      void deliverWorkspaceMediaDrop(event.dataTransfer.getData(WORKSPACE_MEDIA_DRAG_TYPE), source, { surface: 'slide', ...placement },
+        { documentId: snapshot.documentId, projectId: project.id, revision: project.revision, locationId: surface.id, surfaceId: surface.id, sessionGeneration: snapshot.activation, captured },
+        workspaceDrop!, () => mediaSourceRef.current.directory === source.directory && mediaSourceRef.current.files === source.files)
         .then(result => { if (!result.ok) ports.report(result.reason ?? '媒体未插入') })
       return
     }
@@ -899,7 +916,10 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
   const unframedSelection = !preciseSelection && snapshot.selectedInstanceIds.length === 1 && !selected.length
     ? workspaceRef.current?.querySelector<HTMLElement>(`[data-component-instance="${CSS.escape(snapshot.selectedInstanceIds[0])}"]`)?.getBoundingClientRect() : null
   const stop = (event: React.PointerEvent) => { event.preventDefault(); event.stopPropagation() }
-  return <main ref={workspaceRef} className={'workspace workspace--' + snapshot.canvasMode} aria-label="画布"
+  const caption = `${canvas.width} × ${canvas.height} · ${snapshot.editingScope === 'global'
+    ? `全局层 · ${project.global.underlay.length + project.global.overlay.length} 个元素`
+    : `${surface.title} · ${snapshot.activeStateId ? surface.presentation?.states.find(value => value.id === snapshot.activeStateId)?.title ?? '状态' : '母版'}`}`
+  return <main ref={workspaceRef} className={'workspace workspace--' + snapshot.canvasMode} aria-label="画布" data-pan-tool={hand || undefined}
     data-author-selection-ids={JSON.stringify(snapshot.selectedInstanceIds)} data-author-group={snapshot.activeGroupId ?? ''}
     onPointerLeave={cancelHover}
     style={snapshot.drawTool ? { cursor: 'crosshair' } : undefined}
@@ -915,7 +935,7 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
       plainSpotPointer.current = null
       nativeInlinePress.current = null
       if (outsideStage(event.target)) return
-      if (event.button === 1 || (event.button === 0 && space.current)) {
+      if (event.button === 1 || (event.button === 0 && (hand || space.current))) {
         cancelPreviewMove(); gestureContext.current = pointerContext(latest.current.ports.read())
         stop(event); pan.current = { id: event.pointerId, start: { x: event.clientX, y: event.clientY }, x: view.x, y: view.y }
         setPanning(true); event.currentTarget.setPointerCapture(event.pointerId); return
@@ -954,7 +974,7 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
               plainSpotPointer.current = null
               ports.select([hud.instanceId])
               if (componentIsLocked(project, hud.instanceId)) return
-              const captured = ports.capture(), geometry = controllerGeometry.current
+              const captured = captureGestureTarget(), geometry = controllerGeometry.current
               gestureDisplay.current = { original: project, display: displayProject!, geometry, offset: geometry.port?.placement?.() ?? { x: 0, y: 0 } }
               const value = new FreeTransformGesture({ mode: 'drag', targets: [hud], pointer: client, surfaceToPointer: hudPointerMatrix })
               if (pending.ended) {
@@ -978,7 +998,7 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
             if (spot && !wholeNative && target?.instanceId === leaf?.instanceId && !start.additive && ports.selectAuthorSpot) {
               ports.selectAuthorSpot?.(spot)
               if (spot.geometry && !componentIsLocked(project, spot.instanceId)) {
-                const instanceToSurface = frameToSpaceMatrix(leaf!.frame, leaf!.parentToSurface), captured = ports.capture()
+                const instanceToSurface = frameToSpaceMatrix(leaf!.frame, leaf!.parentToSurface), captured = captureGestureTarget()
                 internalGesture.current = { pointerId: pending.id, start: client, moved: false, captured, instanceToSurface, preview: ports.previewAuthorSpot,
                   value: new AuthorSpotTransformGesture({ spot, mode: 'drag', instanceToSurface, surfaceToPointer: mapping(), pointer: client }) }
                 if (pending.ended) finishInternalGesture(pending.latest, { shift: pending.latest.shiftKey, alt: pending.latest.altKey })
@@ -1007,7 +1027,7 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
           ports.selectAuthorSpot?.(hit.spot)
           event.currentTarget.setPointerCapture(event.pointerId)
           const handle = selectedHandle && event.target instanceof Element ? event.target.closest('[data-handle]')?.getAttribute('data-handle') as FreeResizeHandle | 'rotate' | 'move' | null : null
-          const instanceToSurface = frameToSpaceMatrix(hit.target.frame, hit.target.parentToSurface), captured = ports.capture()
+          const instanceToSurface = frameToSpaceMatrix(hit.target.frame, hit.target.parentToSurface), captured = captureGestureTarget()
           internalGesture.current = { pointerId: event.pointerId, start: { x: event.clientX, y: event.clientY }, moved: false, captured, instanceToSurface, preview: ports.previewAuthorSpot,
             value: new AuthorSpotTransformGesture({ spot: hit.spot, ...selectionHandleGesture(handle), instanceToSurface, surfaceToPointer: mapping(), pointer: { x: event.clientX, y: event.clientY } }) }
           return
@@ -1021,7 +1041,7 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
           if (!targets.length) { stop(event); return }
           stop(event); ports.select(ids); event.currentTarget.setPointerCapture(event.pointerId)
           const handle = event.target instanceof Element ? event.target.closest('[data-handle]')?.getAttribute('data-handle') as FreeResizeHandle | 'rotate' | 'move' | null : null
-          const captured = ports.capture(), geometry = controllerGeometry.current
+          const captured = captureGestureTarget(), geometry = controllerGeometry.current
           gestureDisplay.current = { original: project, display: displayProject!, geometry, offset: geometry.port?.placement?.() ?? { x: 0, y: 0 } }
           hudGesture.current = { pointerId: event.pointerId, start: { x: event.clientX, y: event.clientY }, hadMove: false, captured, edits: [], value: new FreeTransformGesture({
             ...selectionHandleGesture(handle),
@@ -1059,7 +1079,7 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
             const owner = listSlideWorkspaceHitTargets(state()).find(value => value.instanceId === id)
             if (candidate.geometry && owner && !componentIsLocked(original.project!, id!)) {
               const matrix = frameToSpaceMatrix(owner.frame, owner.parentToSurface)
-              internalGesture.current = { pointerId: pending.id, start: client, moved: false, captured: ports.capture(), instanceToSurface: matrix, preview: ports.previewAuthorSpot,
+              internalGesture.current = { pointerId: pending.id, start: client, moved: false, captured: captureGestureTarget(), instanceToSurface: matrix, preview: ports.previewAuthorSpot,
                 value: new AuthorSpotTransformGesture({ spot: candidate, mode: 'drag', instanceToSurface: matrix, surfaceToPointer: mapping(), pointer: client }) }
               if (pending.ended) finishInternalGesture(pending.latest, { shift: pending.latest.shiftKey, alt: pending.latest.altKey })
               else updateInternalGesture(pending.latest, { shift: pending.latest.shiftKey, alt: pending.latest.altKey })
@@ -1079,11 +1099,11 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
       }
       stop(event); pointer.current = event.pointerId; event.currentTarget.setPointerCapture(event.pointerId)
       const at = surfacePoint(event.clientX, event.clientY)
-      if (snapshot.drawTool) { const start = snapLine(at, event.altKey); draw.current = { start, type: snapshot.drawTool, target: ports.capture() }; setDrawPreview({ start, end: start }); return }
+      if (snapshot.drawTool) { const start = snapLine(at, event.altKey); draw.current = { start, type: snapshot.drawTool, target: captureGestureTarget() }; setDrawPreview({ start, end: start }); return }
       const handle = event.target instanceof Element ? event.target.closest('[data-handle]')?.getAttribute('data-handle') as FreeResizeHandle | 'rotate' | 'move' | null : null
       const lineHandle = event.target instanceof Element ? event.target.closest('[data-line-handle]')?.getAttribute('data-line-handle') as 'start' | 'end' | 'elbow' | null : null
       if (lineHandle && selected.length === 1 && lineGeometry) {
-        line.current = { target: ports.capture(), initial: selected[0], instanceId: selected[0].instanceId, handle: lineHandle,
+        line.current = { target: captureGestureTarget(), initial: selected[0], instanceId: selected[0].instanceId, handle: lineHandle,
           matrix: frameToSpaceMatrix(selected[0].frame, selected[0].parentToSurface), frame: selected[0].frame, geometry: lineGeometry }
         return
       }
@@ -1155,8 +1175,7 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
       }
       if ((hudGesture.current?.pointerId === event.pointerId || pan.current?.id === event.pointerId || pointer.current === event.pointerId)
         && gestureContext.current !== pointerContext(latest.current.ports.read())) {
-        stop(event); cancelPreviewMove(); authoring.current?.cancelGesture(); hudGesture.current = null; pan.current = null; pointer.current = null
-        deferredPointer.current = null; draw.current = null; line.current = null; setPreview(emptyPreview()); setDrawPreview(null); setLinePreview(null); setPanning(false)
+        stop(event); cancelCanvasDrag(); hudGesture.current = null; pan.current = null; setPanning(false)
         event.currentTarget.releasePointerCapture(event.pointerId); return
       }
       if (hudGesture.current?.pointerId === event.pointerId) {
@@ -1215,8 +1234,7 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
       if (internalGesture.current?.pointerId === event.pointerId) { internalGesture.current.preview?.(internalGesture.current.value.spot.id, null); internalGesture.current = null; setInternalPreview(null); suppressSpotClick.current = true; return }
       if (hudGesture.current?.pointerId === event.pointerId) { hudGesture.current = null; setPreview(emptyPreview()); return }
       if (pointer.current !== event.pointerId) return
-      pointer.current = null; deferredPointer.current = null; draw.current = null; line.current = null; authoring.current?.cancelGesture()
-      setPreview(emptyPreview()); setDrawPreview(null); setLinePreview(null)
+      cancelCanvasDrag()
     }}
     onLostPointerCapture={event => {
       // Releasing after pointerup is normal; a capture stolen during a press cancels its preview.
@@ -1229,8 +1247,7 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
       if (hudGesture.current?.pointerId === event.pointerId) { hudGesture.current = null; setPreview(emptyPreview()) }
       if (pan.current?.id === event.pointerId) { pan.current = null; setPanning(false) }
       if (pointer.current !== event.pointerId) return
-      cancelPreviewMove(); pointer.current = null; deferredPointer.current = null; draw.current = null; line.current = null
-      authoring.current?.cancelGesture(); setPreview(emptyPreview()); setDrawPreview(null); setLinePreview(null)
+      cancelCanvasDrag()
     }}
     onContextMenu={async event => {
       if (outsideStage(event.target) || snapshot.canvasMode !== 'edit' || snapshot.contentEdit || snapshot.drawTool) return
@@ -1299,7 +1316,7 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
         ? null : nativeInlinePress.current
     }}
     onDoubleClickCapture={async event => {
-      if (outsideStage(event.target) || snapshot.canvasMode !== 'edit' || snapshot.contentEdit?.composing || snapshot.drawTool) return
+      if (hand || outsideStage(event.target) || snapshot.canvasMode !== 'edit' || snapshot.contentEdit?.composing || snapshot.drawTool) return
       event.preventDefault(); event.stopPropagation()
       const owner = event.currentTarget
       const pending = captureInputIntent()
@@ -1373,22 +1390,20 @@ export function SlideLocationWorkspace({ snapshot, ports, onAddImage, onAddVideo
       }} />
     <CourseNavigationControls canvasMode={snapshot.canvasMode} onCanvasModeChange={ports.setCanvasMode}
       navigation={ports.teacherController} beforeNavigate={ports.commitTextEdit} resetPlayback={ports.resetPlayback} report={ports.report} />
-    {<div className="canvas-view-controls" role="group" aria-label="画布视图">
-      <button type="button" aria-label="缩小画布" onClick={() => setZoom(view.zoom - 0.1)}><Minus size={14} /></button>
-      <output aria-label="画布缩放比例">{Math.round(view.zoom * 100)}%</output>
-      <button type="button" aria-label="放大画布" onClick={() => setZoom(view.zoom + 0.1)}><Plus size={14} /></button>
-      <button type="button" aria-label="适合窗口" title="重置缩放与平移" onClick={resetView}><Maximize2 size={14} /></button>
-      <span title="Ctrl+滚轮缩放；按住空格或鼠标中键拖动画布"><Hand size={13} /></span>
-    </div>}
-    <div className={'canvas-label' + (snapshot.editingScope === 'global' ? ' canvas-label--global' : '')}>{canvas.width} × {canvas.height} · {snapshot.editingScope === 'global'
-      ? `全局层 · ${project.global.underlay.length + project.global.overlay.length} 个元素`
-      : `${surface.title} · ${snapshot.activeStateId ? surface.presentation?.states.find(value => value.id === snapshot.activeStateId)?.title ?? '状态' : '母版'}`}
-      {snapshot.canvasMode === 'edit' && hidden.length > 0 && <button type="button" className="canvas-label__hidden" onClick={event => {
-        const rect = event.currentTarget.getBoundingClientRect(); canvasMenu.open({ x: rect.left, y: rect.bottom + 4 }, '隐藏的对象', hiddenMenu())
-      }}>{hidden.length} 个隐藏对象</button>}
-    </div>
+    {viewBar.render(<div className="canvas-view-bar">
+      <div className={'canvas-label' + (snapshot.editingScope === 'global' ? ' canvas-label--global' : '')}>
+        <span title={caption}>{caption}</span>
+        {snapshot.canvasMode === 'edit' && hidden.length > 0 && <button type="button" className="canvas-label__hidden" onClick={event => {
+          const rect = event.currentTarget.getBoundingClientRect(); canvasMenu.open({ x: rect.left, y: rect.bottom + 4 }, '隐藏的对象', hiddenMenu())
+        }}>{hidden.length} 个隐藏对象</button>}
+      </div>
+      <CanvasViewControls hand={hand} drawing={Boolean(snapshot.drawTool)} setHand={value => {
+        if (snapshot.drawTool) ports.setDrawTool(null)
+        setHand(value)
+      }} zoom={view.zoom} changeZoom={delta => setZoom(view.zoom + delta)} reset={resetView} />
+    </div>)}
     <div ref={stageViewportRef} className="canvas-viewport" data-workspace-media-drop={mediaDragOver || undefined}
-      style={mediaDragOver ? { boxShadow: 'inset 0 0 0 3px #245b46' } : undefined}
+      style={{ ...viewBar.insets, boxShadow: mediaDragOver ? 'inset 0 0 0 3px #245b46' : undefined }}
       data-observation-source={snapshot.canvasMode === 'edit' ? 'authoring' : undefined} data-observation-project-id={project.id}
       data-observation-revision={project.revision} data-observation-surface-id={surface.id} data-observation-location-id={surface.id}
       data-observation-state-id={snapshot.activeStateId ?? ''} data-observation-ready="true">

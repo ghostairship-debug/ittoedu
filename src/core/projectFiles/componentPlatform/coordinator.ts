@@ -18,7 +18,7 @@ import { captureComponentOperation, componentValueAt, presentationComponentEdits
 import { equalComponentValue } from '../../../shared/componentValue'
 import { applyComponentStylePatch, cssStyleName } from '../../../shared/componentStylePatch'
 import { CourseV10Driver } from '../../drivers/CourseV10Driver'
-import type { ContentApplyDiagnostic, ContentApplyIntent, ContentApplyRequest, ContentApplyTarget, ContentApplyResult, ContentApplySource, SurfaceApplyRequest } from '../../contentApply/planning/types'
+import type { ContentApplyDiagnostic, ContentApplyIntent, ContentApplyRequest, ContentApplyTarget, ContentApplyResult, ContentApplySource, ContentChangeRequest, SurfaceApplyRequest } from '../../contentApply/planning/types'
 import { componentProjectApiReferencePath, componentProjectFiles, componentProjectFileSummary, componentProjectLayoutViewports, componentProjectScopeFiles, copyComponentProjectFile, prepareComponentProjectFileSource, type ComponentProjectFile, type ComponentProjectFileScope, type ComponentProjectFileState } from './projection'
 import { assetReferencePath, cssUrlReferences } from '../../../shared/composition/projectReferences'
 import { flowDocumentEdits } from '../../components/document/flowDocumentProjection'
@@ -34,6 +34,8 @@ import { owningContainer, componentDefinitionBuiltinKey, isComponentVisibleAtSur
 import { textComponentDataSchema } from '../../../components/text/data'
 import { plainDocumentText } from '../../../shared/document/content'
 import { parseFragment, type DefaultTreeAdapterTypes } from 'parse5'
+import { applyPageDraftStyle } from '../../../shared/html/pageDraftStyle'
+import { bindPresentationNavigation, parsePresentationScriptPages, type ScriptPage } from '../../../shared/html/presentationScriptPages'
 import { publicContentApplyReceipt, publicOperationReceipt } from '../../tools/publicWriteReceipt'
 import { MODEL_DELIVERY_BYTES, modelTextEnd, modelJsonBytes } from '../../tools/modelDeliveryBudget'
 import { loadBuiltinComponentSource } from '../../components/source/builtinSources'
@@ -42,6 +44,7 @@ import { componentModuleSpecifier } from '../../components/source/moduleSpecifie
 import { liveSourceOwners } from '../../components/compilation/liveSourceReferences'
 import { sourceModuleBindings } from '../../components/library/references'
 import { TaskSourceBindingError } from '../../../shared/workbench/taskSourceBindings'
+import { pagePlaybackChecks } from './pagePlaybackChecks'
 
 export type ComponentProjectSnapshot = DocumentSnapshot & { model: Extract<DocumentSnapshot['model'], { kind: 'course-v10' }> }
 export interface ComponentProjectFileInput {
@@ -80,7 +83,9 @@ export interface ComponentProjectFileHost {
     request: ContentApplyRequest): Promise<ContentApplyResult>
   applyBatch?(runId: string, operationId: string, requestDigest: string,
     operations: ComponentProjectFileBatchItem[]): Promise<ContentApplyResult[]>
-  source(runId: string, from: string, snapshot: ComponentProjectSnapshot, sourceHtml?: string): Promise<ComponentProjectFileInput>
+  source(runId: string, from: string, snapshot: ComponentProjectSnapshot, sourceHtml?: string, sharedCss?: string): Promise<ComponentProjectFileInput>
+  presentationScript?(runId: string, path: string): Promise<{ markdown: string; directory: string }>
+  inlinePage?(runId: string, assetBase: string, content: string): Promise<ComponentProjectFileInput>
   /** Existing Markdown/professional/image parsers can normalize real source formats without another writer. */
   prepareSource?(input: ComponentProjectFileInput, file: ComponentProjectFile, intent: ContentApplyIntent, runId: string): Promise<ContentApplySource>
   settings?(runId: string, snapshot: ComponentProjectSnapshot, settings: ReturnType<typeof componentProjectSettings>): Promise<ComponentEdit[]>
@@ -105,6 +110,8 @@ const textEditIntent = z.enum(['content', 'style']).optional().describe('edits�
 const region = componentFrameSchema.optional().describe('一次新内容放置范围；width/height 是局部测量视口，transform 将局部坐标映射到父容器。采用后由正式 frame 持有；已有对象 content/redo 保当前外框，改变外框用 object.update。省略时沿用当前目标和默认视口。')
 const common = { project: selector, path, region, intent: z.enum(['content', 'insert', 'style', 'redo', 'enhance']).optional() }
 const batchFileCommon = { path, region, intent: common.intent }
+const reveals = z.array(z.object({ title: z.string().trim(), show: z.array(z.string()) }).strict()).optional()
+const firstPage = path.optional().describe('可传 file.create 返回的首个空白页 path，用它承载第一个首稿；省略则所有页面均新增。首条类型须与该页一致。')
 const contentApplyFileSchema = z.union([
   z.object({ ...batchFileCommon, content: z.string() }).strict(), z.object({ ...batchFileCommon, from: z.string().min(1), content: z.string().optional() }).strict(),
   z.object({ path, region, intent: textEditIntent, edits: textEdits }).strict(),
@@ -123,9 +130,16 @@ export const componentProjectFileSchemas = {
     z.object({ ...common, content: z.string() }).strict(), z.object({ ...common, from: z.string().min(1), content: z.string().optional() }).strict(),
     z.object({ project: selector, path, region, intent: textEditIntent, edits: textEdits }).strict(),
     z.object({ project: selector, path: z.literal('pages'), intent: z.literal('surface.add').describe('总是新增页面，不替换同名页；续改使用回执中的现有内容路径。'),
-      kind: z.enum(['slide', 'flow', 'spatial']), title: z.string().optional(), before: path.optional(), content: z.string().optional(), from: z.string().min(1).optional(), region }).strict(),
-    z.object({ project: selector, path: z.literal('pages'), intent: z.literal('surface.add').describe('总是新增页面，不替换同名页；续改使用回执中的现有内容路径。'),
-      pages: z.array(z.object({ kind: z.enum(['slide', 'flow', 'spatial']), title: z.string().optional(), before: path.optional(), content: z.string().optional(), from: z.string().min(1).optional(), region }).strict()).min(1) }).strict(),
+      kind: z.enum(['slide', 'flow', 'spatial']), title: z.string().optional(), before: path.optional(), content: z.string().optional(), from: z.string().min(1).optional(), region, reveals }).strict(),
+    z.object({ project: selector, path: z.literal('pages'), intent: z.literal('surface.add').describe('按数组顺序准备正式页面及各页首稿，在同一次事务交回页面和内容目标。'),
+      firstPage,
+      sharedCss: z.string().optional().describe('本组 HTML 首稿共用的 CSS；每页仍可自由布局并用自己的规则覆盖。from HTML 中的相对资源沿该页源文件解析。'),
+      assetBase: path.optional().describe('内联页面 content 和 sharedCss 中图片、字体等相对资源的授权目录，可填工作区相对路径，如 assets。from 仍使用源文件所在目录。'),
+      pages: z.array(z.object({ kind: z.enum(['slide', 'flow', 'spatial']), title: z.string().optional(), before: path.optional(), content: z.string().optional(), from: z.string().min(1).optional(), region, reveals }).strict()).min(1) }).strict(),
+    z.object({ project: selector, path: z.literal('pages'), intent: z.literal('surface.add'), firstPage,
+      pagesFrom: path.describe('直接采用已授权 Markdown 呈现脚本。每个顶层 html 围栏是一张自由设计的 Slide，前面的 Markdown 标题命名该页，css 围栏供各页共用。围栏外为讲者说明。页内可给有 aria-label 的独立对象加 data-guoling-reveal="状态名"。'),
+      assetBase: path.optional().describe('画面引用相对素材时默认从呈现脚本所在目录读取；若本作使用其他已授权素材目录，在这里指定。'),
+    }).strict(),
     z.object({ project: selector, path, intent: z.literal('surface.move'), before: path.optional() }).strict(),
     z.object({ project: selector, path, intent: z.literal('surface.remove') }).strict(),
     z.object({ project: selector, path, intent: z.literal('surface.title'), title: z.string() }).strict(),
@@ -491,7 +505,7 @@ export class ComponentProjectFileCoordinator {
     }))
   }
 
-  private pageAddress(runId: string, snapshot: ComponentProjectSnapshot, file: ComponentProjectFile | undefined, selector?: string) {
+  private pageAddress(runId: string, snapshot: ComponentProjectSnapshot, file: ComponentProjectFile | undefined, selector?: string): { path?: string; target?: string } {
     if (!file) return {}
     const target = this.host.target?.(runId, snapshot, file, selector)
     target?.publish()
@@ -1008,39 +1022,61 @@ export class ComponentProjectFileCoordinator {
   /** New-page identities stay inside the existing sequential candidate batch. */
   private async addSurfaceDrafts(runId: string, operationId: string, requestDigest: string,
     baseline: ComponentProjectSnapshot, request: Extract<SurfaceApplyRequest, { intent: 'surface.add' }>,
-    drafts: { content?: string; from?: string; region?: ComponentFrame }[]): Promise<ContentApplyResult & {
+    drafts: { content?: string; from?: string; region?: ComponentFrame; reveals?: ContentChangeRequest['reveals']; navigation?: ScriptPage['navigation'] }[], options: { sharedCss?: string; assetBase?: string },
+    scriptDiagnostics?: Map<number | undefined, ContentApplyDiagnostic[]>): Promise<ContentApplyResult & {
       draftResults: { surfaceId: string; result: ContentApplyResult }[]
     }> {
     if (!this.host.applyBatch) throw new Error('当前宿主没有同批工程内容规划服务。')
     let surfaceIds: string[] = []
     const draftIndices: number[] = []
-    const operations: ComponentProjectFileBatchItem[] = [{ baseline, request,
-      acknowledge: command => { surfaceIds = command.edits.flatMap(edit => edit.type === 'surface.insert' ? [edit.surface.id] : []) } }]
+    const operations: ComponentProjectFileBatchItem[] = [{ baseline, request, required: true,
+      acknowledge: command => {
+        surfaceIds = command.edits.flatMap(edit => edit.type === 'surface.insert' ? [edit.surface.id] : [])
+        if ('firstPageId' in request && request.firstPageId !== undefined) surfaceIds.unshift(request.firstPageId)
+      } }]
     for (const [index, draft] of drafts.entries()) {
-      if (draft.content === undefined && draft.from === undefined) continue
+      const diagnostics = scriptDiagnostics?.get(index) ?? []
+      if (draft.content === undefined && draft.from === undefined && !draft.reveals?.length && !diagnostics.length) continue
       draftIndices.push(index)
       operations.push({ baseline, request: { intent: 'canonical', edits: [] }, candidateTarget: true,
         reprepare: async candidate => {
           const surfaceId = surfaceIds[index]
-          const file = authoringFiles(candidate).find(file => file.kind === 'structure' && surfaceIdOf(file) === surfaceId)
+          const file = authoringFiles(candidate, undefined, 'pages').find(file => file.kind === 'structure'
+            && file.target?.kind === 'container' && file.target.container.kind === 'surface' && file.target.container.surfaceId === surfaceId)
           if (!file?.target) throw new Error('本批新页面尚未准备，首稿未应用。')
+          if (draft.content === undefined && draft.from === undefined) {
+            if (diagnostics.length) return { baseline: candidate, request: { intent: 'canonical', target: file.target, edits: [], diagnostics } }
+            throw new Error('逐步揭示需要页面首稿 content 或 from，其中包含要显示的独立对象。')
+          }
           const preparationFile = draft.region ? { ...file, programViewport: { width: draft.region.width, height: draft.region.height } } : file
-          const actual = draft.from !== undefined ? await this.host.source(runId, draft.from, candidate, draft.content)
-            : { filename: file.path.replace(/\.json$/, '.html'), bytes: new TextEncoder().encode(draft.content ?? ''), text: draft.content ?? '' }
+          let actual: ComponentProjectFileInput
+          if (draft.from !== undefined) {
+            actual = await this.host.source(runId, draft.from, candidate, draft.content, options.sharedCss)
+          } else {
+            const text = applyPageDraftStyle(bindPresentationNavigation(draft, surfaceIds), options.sharedCss)
+            if (options.assetBase !== undefined && !text.trimStart().startsWith('{')) {
+              if (!this.host.inlinePage) throw new Error('当前宿主无法读取内联页面的素材目录。')
+              actual = await this.host.inlinePage(runId, options.assetBase, text)
+            } else {
+              actual = { filename: file.path.replace(/\.json$/, '.html'), bytes: new TextEncoder().encode(text), text }
+            }
+          }
           actual.assetContext = projectAssetContext(candidate, file)
           let source = this.host.prepareSource ? await this.host.prepareSource(actual, preparationFile, 'insert', runId)
             : actual.text !== undefined ? componentFileContentSource(file, actual.text, actual)
               : (() => { throw new Error('新页首稿需要可读取的内容源文。') })()
           if (draft.from === undefined && source.kind === 'html') { const { original: _original, ...literal } = source; source = literal }
           return { baseline: candidate, request: { intent: 'insert', target: file.target, source,
-            ...(actual.diagnostics?.length ? { diagnostics: actual.diagnostics } : {}), ...(draft.region ? { region: draft.region } : {}) } }
+            ...(draft.reveals?.length ? { reveals: draft.reveals } : {}),
+            diagnostics: [...diagnostics, ...actual.diagnostics ?? []], ...(draft.region ? { region: draft.region } : {}) } }
         } })
     }
     const results = await this.host.applyBatch(runId, operationId, requestDigest, operations)
     const first = results[0]!
-    return { ...first, diagnostics: results.flatMap(result => result.diagnostics),
+    const sharedDiagnostics = scriptDiagnostics?.get(undefined) ?? []
+    return { ...first, diagnostics: [...sharedDiagnostics, ...results.flatMap(result => result.diagnostics)],
       draftResults: results.slice(1).map((result, index) => ({ surfaceId: surfaceIds[draftIndices[index]!]!, result })),
-      usability: results.some(result => result.usability === 'unusable' || result.usability === 'partial') ? 'partial'
+      usability: sharedDiagnostics.length || results.some(result => result.usability === 'unusable' || result.usability === 'partial') ? 'partial'
         : results.some(result => result.usability === 'unverified') ? 'unverified' : 'usable' }
   }
 
@@ -1315,6 +1351,30 @@ export class ComponentProjectFileCoordinator {
             sharing: result.usability === 'unusable' ? '连接已保留为可修复作者输入；当前编译未通过，请按诊断修正，不代表可运行。'
               : '已连接正式共享 Source 定义；继续修改 components 共享入口会更新其全部引用，局部依赖编辑仍遵守原 COW。' } } : receipt
       }
+      let scriptDiagnostics: Map<number | undefined, ContentApplyDiagnostic[]> | undefined
+      if ('pagesFrom' in input) {
+        if (!this.host.presentationScript) return failure('service-unavailable', '当前宿主无法读取呈现脚本。')
+        const { pagesFrom, ...destination } = input
+        try {
+          const source = await this.host.presentationScript(runId, pagesFrom)
+          const { pages, sharedCss, issues } = parsePresentationScriptPages(source.markdown)
+          if (issues?.length) {
+            scriptDiagnostics = new Map()
+            for (const issue of issues) {
+              const index = issue.pageIndex
+              const diagnostics = scriptDiagnostics.get(index) ?? []
+              diagnostics.push({ level: issue.code ? 'warning' : 'error', code: issue.code ?? 'presentation-script-incomplete',
+                file: pagesFrom, message: issue.message, repairable: true })
+              scriptDiagnostics.set(index, diagnostics)
+            }
+          }
+          input = { ...destination, pages, sharedCss, assetBase: destination.assetBase ?? source.directory }
+        } catch (error) {
+          if (error instanceof ToolError) throw error
+          return failure('presentation-script-unresolved', `呈现脚本 ${pagesFrom}：${error instanceof Error ? error.message : String(error)}`,
+            { commit: 'not_committed', phase: 'preparation', inputField: 'pagesFrom', path: pagesFrom })
+        }
+      }
       if ('edits' in input) {
         if (!seen) return failure('file-not-observed', '局部替换需要已观察的工程文件；请先用 project.list 或 project.read 读取该路径。')
         if (seen.file.content === undefined) return failure('file-text-required', '该工程文件不是文本；请沿用 content 或授权工作区 from 修改原格式内容。')
@@ -1343,6 +1403,16 @@ export class ComponentProjectFileCoordinator {
         let request: SurfaceApplyRequest
         if (input.intent === 'surface.add') {
           if ('pages' in input) {
+            let firstPageId: string | undefined
+            if (input.firstPage !== undefined) {
+              const first = this.reads.get(runId)?.get(fileKey(current.documentId, input.firstPage, scope))
+              if (first?.unavailable || first && first.snapshot.epoch !== current.epoch)
+                return failure('target-not-found', 'firstPage 对应的原页面已不可用。请使用当前首个空白页路径。')
+              const firstFile = first?.file ?? authoringFiles(baseline, undefined, input.firstPage).find(value => value.path === input.firstPage)
+              firstPageId = firstFile?.kind === 'structure' ? surfaceIdOf(firstFile) : undefined
+              if (!firstPageId) return failure('target-not-found', 'firstPage 需要指向首个空白页的正式结构路径。')
+              if (first) baseline = first.snapshot
+            }
             const pages = input.pages.map(page => {
               const before = page.before === undefined ? undefined : this.reads.get(runId)?.get(fileKey(current.documentId, page.before, scope))
                 ?? { file: componentProjectFiles(baseline.model.project, baseline.model.resources).find(value => value.path === page.before) }
@@ -1350,7 +1420,7 @@ export class ComponentProjectFileCoordinator {
               if (page.before !== undefined && (!id || 'unavailable' in before! && before!.unavailable)) throw new Error(`没有这个页面位置：${page.before}`)
               return { kind: page.kind, title: page.title, ...(id ? { beforeSurfaceId: id } : {}) }
             })
-            request = { intent: input.intent, pages }
+            request = { intent: input.intent, pages, firstPageId }
           } else request = { intent: input.intent, kind: input.kind, title: input.title,
             ...(beforeSurfaceId !== undefined ? { beforeSurfaceId } : {}) }
         }
@@ -1364,8 +1434,8 @@ export class ComponentProjectFileCoordinator {
         }
         const drafts = input.intent === 'surface.add' ? ('pages' in input ? input.pages : [input]) : []
         const result: ContentApplyResult & { draftResults?: { surfaceId: string; result: ContentApplyResult }[] } =
-          request.intent === 'surface.add' && drafts.some(draft => draft.content !== undefined || draft.from !== undefined)
-          ? await this.addSurfaceDrafts(runId, operationId, requestDigest, baseline, request, drafts)
+          request.intent === 'surface.add' && drafts.some(draft => draft.content !== undefined || draft.from !== undefined || draft.reveals?.length)
+          ? await this.addSurfaceDrafts(runId, operationId, requestDigest, baseline, request, drafts, 'pages' in input ? input : {}, scriptDiagnostics)
           : await apply(runId, operationId, requestDigest, baseline, request)
         if (result.commit !== 'committed' && result.commit !== 'unchanged') return { kind: 'read', data: { path: input.path, ...publicContentApplyReceipt(result) } }
         try {
@@ -1381,7 +1451,9 @@ export class ComponentProjectFileCoordinator {
           if (request.intent === 'surface.add') {
             const observations = this.reads.get(runId)
             const targetFiles: ComponentProjectFile[] = []
-            const targets = result.insertedIds.map(surfaceId => {
+            const pageIds = 'firstPageId' in request && request.firstPageId !== undefined
+              ? [request.firstPageId, ...result.insertedIds] : result.insertedIds
+            const targets = pageIds.map(surfaceId => {
               const nextFile = files.find(value => value.kind === 'structure' && surfaceIdOf(value) === surfaceId)
               if (!nextFile) throw new Error(`新页面没有正式文件路径：${surfaceId}`)
               let resolvedPath = nextFile.path, suffix = 2
@@ -1396,10 +1468,14 @@ export class ComponentProjectFileCoordinator {
                 order: componentSurfaces(after.model.project).findIndex(value => value.id === surface.id),
                 ...(acknowledged ? this.pageAddress(runId, after, targetFile, input.project) : {}) }
             })
+            const pageDiagnostics: Array<ContentApplyDiagnostic & { surfaceId: string; path: string }> = []
             const contents = await Promise.all((result.draftResults ?? []).map(async draft => {
               const nextFile = files.find(value => value.kind === 'structure' && surfaceIdOf(value) === draft.surfaceId)
               if (!nextFile) throw new Error('首稿内容没有所属页面文件：' + draft.surfaceId)
               const path = targets.find(target => target.surfaceId === draft.surfaceId)?.path ?? nextFile.path
+              for (const diagnostic of draft.result.diagnostics) {
+                if (diagnostic.level !== 'info') pageDiagnostics.push({ ...diagnostic, surfaceId: draft.surfaceId, path })
+              }
               const content = await this.contentReceipt(runId, input.project, path, baseline, nextFile, draft.result, scope, undefined, after)
               if (content.kind !== 'read' || !content.data || typeof content.data !== 'object' || Array.isArray(content.data))
                 throw new Error('首稿内容没有正式回执')
@@ -1411,8 +1487,11 @@ export class ComponentProjectFileCoordinator {
             // A later page observation must not become evidence for unseen child
             // values when the original command ACK could not project them.
             this.remember(runId, after, targetFiles, acknowledged, scope)
+            const drafted = new Set(result.draftResults?.filter(draft => draft.result.commit === 'committed' || draft.result.commit === 'unchanged')
+              .map(draft => draft.surfaceId))
+            const playbackChecks = pagePlaybackChecks(after.model.project, acknowledged ? targets.filter(target => drafted.has(target.surfaceId)) : [], input.project)
             return { kind: 'read', data: { path: targets[0]?.path ?? input.path, ...publicContentApplyReceipt(result), targets,
-              ...(contents.length ? { contents } : {}) } }
+              playbackChecks, ...(pageDiagnostics.length ? { pageDiagnostics } : {}), ...(contents.length ? { contents } : {}) } }
           }
           const surfaceId = request.intent === 'surface.remove' ? undefined : request.surfaceId
           const nextFile = files.find(value => value.kind === 'structure' && surfaceIdOf(value) === surfaceId)

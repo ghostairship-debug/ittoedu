@@ -1,4 +1,5 @@
 import type { NativeLinearGradient, NativePathGeometry } from '../../shared/contracts/native-v1'
+import { parseDocumentColor } from '../../shared/document/color'
 
 export function drawingMlPathGeometryXml(geometry: NativePathGeometry): string {
   const extent = 1_000_000
@@ -24,7 +25,11 @@ export function drawingMlGradientStops(gradient: NativeLinearGradient, width: nu
   const minimum = Math.min(0, width * ux) + Math.min(0, height * uy)
   const span = Math.abs(width * ux) + Math.abs(height * uy)
   const start = gradient.start[0] * width * ux + gradient.start[1] * height * uy
-  const stops = gradient.stops.map(stop => ({ ...stop, offset: (start + stop.offset * length - minimum) / span }))
+  const stops = gradient.stops.map(stop => {
+    const color = parseDocumentColor(stop.color)
+    return { offset: (start + stop.offset * length - minimum) / span,
+      color: '#' + (color?.rgb ?? '000000'), opacity: stop.opacity * (color?.alpha ?? 1) }
+  })
   const at = (offset: number) => {
     const after = stops.findIndex(stop => stop.offset > offset)
     if (after === 0) return { ...stops[0], offset }

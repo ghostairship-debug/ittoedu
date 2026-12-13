@@ -14,7 +14,7 @@ import { BundledSkillService } from '../../src/main/workbench/skills/BundledSkil
 import { serializeModelPayload } from '../../src/main/workbench/providers/ModelProviderRouter'
 import type { ModelProvider, ModelRequest, ModelSelection } from '../../src/shared/workbench/modelProvider'
 
-it('the thin creation root reaches the real first model request and each stage source is readable through the same Gateway', async () => {
+it('delivers the presentation handoff and approval boundaries to real main requests with and without a preloaded creation skill', async () => {
   const projectRoot = path.resolve(__dirname, '../..')
   // Generate in memory: the integration owner publishes the shared bundles separately.
   const generated = await generateBundledSkillArtifacts(projectRoot)
@@ -39,7 +39,8 @@ it('the thin creation root reaches the real first model request and each stage s
   try {
     const rootText = await readFile(path.join(projectRoot, '.agents/skills/orchestrate-courseware/SKILL.md'), 'utf8')
     const version = `sha256:${createHash('sha256').update('skills/orchestrate-courseware/SKILL.md').update(rootText).digest('hex')}`
-    const run = await engine.start({ conversationId: 'planning', taskId: 'planning', instruction: '根据给定材料创作可继续编辑的学习作品。',
+    const ordinary = '根据给定材料创作一场可继续编辑的分页讲演。'
+    const run = await engine.start({ conversationId: 'planning', taskId: 'planning', instruction: ordinary,
       selection, documents: [], workspaceRoot: directory, permission: 'workspace', capabilityProfile: 'glx', skills: ['orchestrate-courseware'] })
     await sending
     const methods = requests[0]!.messages.filter(message => typeof message.content === 'string' && message.content.startsWith('本任务明确指定的 Skill（'))
@@ -56,7 +57,27 @@ it('the thin creation root reaches the real first model request and each stage s
         content: await readFile(path.join(projectRoot, '.agents/skills/orchestrate-courseware', resource), 'utf8'), truncated: false } })
     }
     release(); await engine.wait(run.runId)
-    expect(requests).toHaveLength(1)
+    const instructions = [ordinary, ordinary + '可以自动推进到制作和保存。', ordinary + '请先让我审阅内容策划。']
+    for (const [index, instruction] of instructions.slice(1).entries()) {
+      const next = await engine.start({ conversationId: `creation-${index}`, taskId: `creation-${index}`, instruction,
+        selection, documents: [], workspaceRoot: directory, permission: 'workspace' })
+      await engine.wait(next.runId)
+    }
+    expect(requests).toHaveLength(instructions.length)
+    for (const [index, request] of requests.entries()) {
+      expect(request.messages.some(message => message.role === 'user'
+        && JSON.stringify(message.content).includes(instructions[index]!))).toBe(true)
+      const system = request.messages.filter(message => message.role === 'system').map(message => message.content).join('\n')
+      expect(system).toMatch(/默认审阅策划.{0,35}自动推进授权.{0,35}ask_user/)
+      expect(system).toMatch(/内容策划.{0,12}呈现脚本.{0,12}正式制作/)
+      const handoff = request.messages.find(message => message.role === 'system' && String(message.content).includes('output.slides'))
+      const guidance = String(handoff?.content)
+      for (const meaning of [/呈现作者.{0,12}task/i, /每幕.{0,20}html.{0,12}自由构图/i, /上屏正文.{0,15}互动/,
+        /讲者.{0,15}围栏外/, /共用\s*CSS.{0,10}一次/i, /素材.{0,45}已核实的画面/,
+        /明确授权.{0,15}制作.{0,8}保存.{0,15}output\.slides/,
+        /output\.slides.{0,10}create:.{0,20}\.glx.{0,6}save:\s*true/, /稿件保存后.{0,12}装配.{0,8}保存工程/])
+        expect(guidance).toMatch(meaning)
+    }
   } finally {
     release(); await engine.shutdown()
     await rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 })

@@ -5,7 +5,7 @@
       "name": "orchestrate-workflow",
       "path": "skills/orchestrate-workflow/SKILL.md",
       "references": [],
-      "version": "ad42fb775b13f2834f2ca3490ae77acbfa16e734c053f93f0f6fdf27df9973d5"
+      "version": "843fc8c292151b7bd4585992604e5f11dc884fec7f8ae53d8182f7ec822017ef"
     },
     {
       "description": "创建和续写可编辑作品；完整新作按内容策划、呈现脚本和正式制作分层推进，按已有授权确认或自动继续。",
@@ -30,7 +30,7 @@
         "skills/orchestrate-courseware/references/web-composition-examples.md",
         "skills/orchestrate-courseware/scripts/assemble-html.mjs"
       ],
-      "version": "b3e8124d3465faaaa1ef33d6ceafc6a39b29f1aaee4edca3b314e400c9c2c665"
+      "version": "59429e4895b35cdeac404522208ba61448c781830131a241e29f2f2652b17035"
     },
     {
       "description": "将已有第三方或外来 HTML 保真导入可编辑课件；适用于 HTML 转课件，不承担新课创作与已有工程续改。",
@@ -55,14 +55,14 @@
       "name": "edit-content",
       "path": "skills/edit-content/SKILL.md",
       "references": [],
-      "version": "4321a9af551f947b4608772989ec9767904a965c35a3df0ac25a8da2f9f247cf"
+      "version": "124e1af2ae1b822b6cf3be8c142ee9e2e273befecc8919c1b49a799428686b1c"
     },
     {
       "description": "新建或局部修改 Word、Excel、PowerPoint 原格式文件；适用于 DOCX 报告与表格、XLSX 数据与公式、PPTX 幻灯片文字，不用于课件导入或软件代码开发。",
       "name": "office-content",
       "path": "skills/office-content/SKILL.md",
       "references": [],
-      "version": "e1917b0b8b7d39cfc8484b313e21718a8a83e68dba8190d5998abfa782d04b65"
+      "version": "305965e4a65f660fc15f370af74d6073abf969d1abdf0734e8b1d9840a608774"
     },
     {
       "description": "多来源研究并创作有可追溯引用的报告，支持材料阅读、网页核实和已有报告续写。",
@@ -91,7 +91,7 @@
         "skills/workbench-usage/references/selection-and-editing.md",
         "skills/workbench-usage/references/sources-and-continuation.md"
       ],
-      "version": "380a76d4dedcca6edd244c6407feeecffa267bede479dc7a48fd899592eb15d2"
+      "version": "6aace020d823a693453b437cd615da5c7cb1a81b2e464e49f6c8c1fbb44a5343"
     }
   ]
 }

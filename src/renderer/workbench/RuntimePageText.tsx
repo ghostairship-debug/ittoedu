@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { runtimeLightEditCommands, useRuntimeLightEditView, type RuntimePageTextResult } from '../composition/runtime/runtimeLightEditCommands'
 import { BufferedInput, PropertyDraftBoundary } from '../ui/properties/PropertyControls'
+import { editorText, reconcileEditorText } from '../documentFiles/plainTextSourceMapping'
 import { useEditorStore } from '../store/editorStore'
 
 /** Author fields use their own addresses; same-copy replacements remain a separate explicit action. */
@@ -14,7 +15,7 @@ export function RuntimePageTextList({ itemId, onError }: { itemId: string; onErr
   const binding = [view.documentId, courseView.snapshot?.epoch, courseView.surfaceId, courseView.activeStateId, itemId]
   return <div className="runtime-page-text" role="group" aria-label="页面文字">
     {entries.length > 0 && <section aria-label="逐字段修改">
-      <p className="runtime-page-text__hint">逐字段修改只影响对应作者字段；同文的不同字段分别保留。</p>
+      <p className="runtime-page-text__hint">只修改当前字段，其他位置的相同文字保持不变。</p>
       <ul className="runtime-page-text__list">
         {entries.map(({ id, spot, text }, index) => <li key={id ?? spot.id}>
           <PropertyDraftBoundary bindingKey={JSON.stringify([...binding, 'field', id ?? spot.id])}
@@ -53,9 +54,9 @@ function PageTextRow<Capture>({ label, original, current, regional = [], disable
   return <div className="runtime-page-text__row">
     {current !== original && <span className="runtime-page-text__original" title={original}>原文：{original}</span>}
     {regional.length > 0 && <span className="runtime-page-text__original">画面中已单独改为：{regional.join('、')}</span>}
-    <BufferedInput label={label} value={current} disabled={disabled || saving} allowEmpty onCommit={async text => {
+    <BufferedInput label={label} value={editorText(current)} disabled={disabled || saving} allowEmpty preserveWhitespace onCommit={async text => {
       setSaving(true)
-      try { const result = await onCommit(capture(), text); if (!result.ok) throw new Error(result.reason) }
+      try { const result = await onCommit(capture(), reconcileEditorText(current, text)); if (!result.ok) throw new Error(result.reason) }
       catch (error) { onError(error instanceof Error ? error.message : '页面文字提交失败，草稿已保留'); throw error }
       finally { setSaving(false) }
     }} />

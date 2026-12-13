@@ -2,18 +2,24 @@ import {installExistingLayoutSlots} from './measureExistingLayoutSlots'
 import type {ExistingLayoutSlot} from '../../../../core/course/existingObjectLayout'
 import { app, BrowserWindow, session } from 'electron'
 import { randomUUID } from 'node:crypto'
+import path from 'node:path'
 import { configureRestrictedSession, hardenWebContents } from '../../../security'
 import { HTML_PREVIEW_SCHEME } from '../../../protocols'
 import { assembleMeasuredHtml, confirmProgramRootSize, measuredHtmlKind, sourceProgramAssembly, type HtmlAssembly, type HtmlAssemblyDiagnostic, type HtmlDesignCapture } from '../../../../core/contentApply/assembly/htmlAssembly'
 import { captureHtmlDesignViewport } from './browserCapture'
-import { prepareMeasurementDocument, retainedMeasurementScopeHtml } from './prepareMeasurementDocument'
+import { measuredSlideTextDiagnostics } from './measuredSlideTextDiagnostics'
+import { measurementImageSources, prepareMeasurementDocument, retainedMeasurementScopeHtml } from './prepareMeasurementDocument'
 import { cssUsesViewport } from '../../../../components/web/measuredFragmentBox'
 import type { HtmlResourceSource } from '../../htmlImport/types'
+import { BundledFontRealmResources } from '../../htmlPreview/bundledFontRealmResources'
+
+let bundledFonts: BundledFontRealmResources | undefined
 
 export interface HtmlDesignMeasurementRequest {
   html: string
   layoutSlots?:readonly ExistingLayoutSlot[]
   viewport: { width: number; height: number }
+  slidePage?: boolean
   /** Software operation context may preserve an explicit whole-page redo. */
   framing?: 'viewport' | 'content'
   themeCss?: string
@@ -40,7 +46,10 @@ export async function measureHtmlAtDesignViewport(request: HtmlDesignMeasurement
   if (![width, height].every(value => Number.isSafeInteger(value) && value > 0)) throw new RangeError('Design viewport must have positive integer CSS-pixel dimensions')
   request.signal?.throwIfAborted()
   const source: HtmlAssembly['source'] = { html: request.html, ...(request.themeCss !== undefined ? { themeCss: request.themeCss } : {}) }
-  const prepared = prepareMeasurementDocument(request)
+  const origin = `${HTML_PREVIEW_SCHEME}://measurement-${randomUUID()}`
+  const stylesheet = `${origin}/bundled-fonts.css`
+  const media = measurementImageSources(request.resourceUrls, origin)
+  const prepared = prepareMeasurementDocument({ ...request, resourceUrls: media.urls }, stylesheet)
   const framing = request.framing ?? (prepared.documentKind === 'document' ? 'viewport' : 'content')
   if (prepared.documentProgramReason && framing === 'viewport') return sourceProgramAssembly(request.viewport, source, prepared.documentProgramReason, request.diagnostics)
   const resourceWaitMs = options.resourceWaitMs ?? 10_000, timeoutMs = options.timeoutMs ?? 30_000
@@ -69,11 +78,23 @@ export async function measureHtmlAtDesignViewport(request: HtmlDesignMeasurement
     webPreferences: { session: isolated, sandbox: true, contextIsolation: true, nodeIntegration: false,
       nodeIntegrationInWorker: false, webviewTag: false, webSecurity: true, backgroundThrottling: false } })
   worker.webContents.setZoomFactor(1)
-  // Keep document bytes out of Chromium's navigation URL. The private session serves only this passive entry.
-  const url = `${HTML_PREVIEW_SCHEME}://measurement-${randomUUID()}/index.html`
-  isolated.protocol.handle(HTML_PREVIEW_SCHEME, request => request.url === url
-    ? new Response(prepared.html, { headers: { 'Content-Type': 'text/html; charset=utf-8' } })
-    : new Response('Not found', { status: 404 }))
+  // Match the editor/player font metrics. Chromium fetches only the slices used
+  // by this author document; the stylesheet stays outside the assembled source.
+  const application = app.getAppPath()
+  const fonts = bundledFonts ??= new BundledFontRealmResources({ rendererDirectory: path.join(application, 'dist-renderer'),
+    dependencyDirectory: path.join(application, 'node_modules'), developmentOrigin: process.env.VITE_DEV_SERVER_URL || undefined })
+  const fontDocument = fonts.forDocument()
+  const url = `${origin}/index.html`
+  isolated.protocol.handle(HTML_PREVIEW_SCHEME, async request => {
+    if (request.url === url) return new Response(prepared.html, { headers: { 'Content-Type': 'text/html; charset=utf-8' } })
+    if (request.url === stylesheet) return new Response(fontDocument.css, { headers: { 'Content-Type': 'text/css; charset=utf-8' } })
+    const image = media.image(request.url)
+    if (image) return new Response(image.bytes, { headers: { 'Content-Type': image.type } })
+    const file = request.url.startsWith(origin + '/') && fontDocument.files.get(request.url.slice(origin.length + 1))
+    const bytes = file && await fonts.read(file)
+    if (bytes) return new Response(Uint8Array.from(bytes), { headers: { 'Content-Type': 'font/woff2' } })
+    return new Response('Not found', { status: 404 })
+  })
   hardenWebContents(worker.webContents, value => value === url)
   let timer!: ReturnType<typeof setTimeout>
   let cancel!: () => void
@@ -94,8 +115,9 @@ export async function measureHtmlAtDesignViewport(request: HtmlDesignMeasurement
       // a missing native view; logical CSS sizing must still be independent of window/DPI rounding.
       worker.webContents.enableDeviceEmulation({ screenPosition: 'desktop', screenSize: { width, height },
         viewPosition: { x: 0, y: 0 }, deviceScaleFactor: 1, viewSize: { width, height }, scale: 1 })
-      if(request.layoutSlots)await worker.webContents.executeJavaScript('('+installExistingLayoutSlots.toString()+')('+JSON.stringify(request.layoutSlots)+','+JSON.stringify(request.resourceUrls??{})+')')
-      return await worker.webContents.executeJavaScript(`(${captureHtmlDesignViewport.toString()})(${JSON.stringify(resourceWaitMs)},(${cssUsesViewport.toString()}),(${measuredHtmlKind.toString()}))`) as HtmlDesignCapture
+      if(request.layoutSlots)await worker.webContents.executeJavaScript('('+installExistingLayoutSlots.toString()+')('+JSON.stringify(request.layoutSlots)+','+JSON.stringify(media.urls)+')')
+      const slideText = request.slidePage ? measuredSlideTextDiagnostics.toString() : 'undefined'
+      return await worker.webContents.executeJavaScript(`(${captureHtmlDesignViewport.toString()})(${JSON.stringify(resourceWaitMs)},(${cssUsesViewport.toString()}),(${measuredHtmlKind.toString()}),(${slideText}))`) as HtmlDesignCapture
     })()])
     if (capture.viewport.width !== width || capture.viewport.height !== height) capture.diagnostics.push({
       level: 'warning', code: 'html-design-viewport',
@@ -121,7 +143,7 @@ export async function measureHtmlAtDesignViewport(request: HtmlDesignMeasurement
       request.signal?.throwIfAborted()
     }
     // Do not persist temporary browser URLs in an assembly style or resource diagnostic.
-    const references = Object.entries(request.resourceUrls ?? {}).map(([key, value]) => [value, key.startsWith('cw-resource:') ? key : /^[a-zA-Z0-9_.-]+$/.test(key) ? `cw-resource:${key}` : key] as const)
+    const references = Object.entries(media.urls).map(([key, value]) => [value, key.startsWith('cw-resource:') ? key : /^[a-zA-Z0-9_.-]+$/.test(key) ? `cw-resource:${key}` : key] as const)
       .sort(([left], [right]) => right.length - left.length)
     const restoreReference = (value: string): string => references.reduce((text, [url, reference]) => text.split(url).join(reference), value)
     const restoreStyles = (style: Record<string, string>) => Object.entries(style).forEach(([name, value]) => { style[name] = restoreReference(value) })
@@ -137,6 +159,7 @@ export async function measureHtmlAtDesignViewport(request: HtmlDesignMeasurement
     restoreStyles(capture.pageStyle)
     if(capture.sourceCss)capture.sourceCss=restoreReference(capture.sourceCss)
     if (capture.supportCss) capture.supportCss = restoreReference(capture.supportCss)
+    if (capture.documentData) capture.documentData = capture.documentData.map(restoreReference)
     for (const scope of capture.sourceScopes ?? []) {
       scope.html = retainedMeasurementScopeHtml(source, capture.elements[scope.index]!.sourcePath)
     }

@@ -142,6 +142,13 @@ export function validateWorkspaceEntryName(name: string): void {
   }
 }
 
+export function transferEntryName(source: string, sourceCount: number, copyName?: string): string {
+  if (copyName === undefined) return path.basename(source)
+  if (sourceCount !== 1) throw new WorkspaceFilesError('invalid-entry-name', '只有复制单个源时才能指定副本名称')
+  validateWorkspaceEntryName(copyName)
+  return copyName
+}
+
 export class WorkspaceFiles {
   private readonly roots = new Map<string, RootRecord>()
   private readonly rootsByPath = new Map<string, string>()
@@ -414,7 +421,8 @@ export class WorkspaceFiles {
     })
   }
 
-  copy(input: { operationId: string; workspaceId: string; sourceEntryIds: string[]; targetDirectoryId: string; overwrite?: boolean; resourcePolicy?: 'copy' | 'cancel'; sourceVersion?: 'disk' | 'current' }, beforeCommit?: () => void): Promise<WorkspaceOperationResult> {
+  copy(input: { operationId: string; workspaceId: string; sourceEntryIds: string[]; targetWorkspaceId?: string;
+    targetDirectoryId: string; name?: string; overwrite?: boolean; resourcePolicy?: 'copy' | 'cancel'; sourceVersion?: 'disk' | 'current' }, beforeCommit?: () => void): Promise<WorkspaceOperationResult> {
     return this.transferMany('copy', input, beforeCommit)
   }
 
@@ -460,18 +468,19 @@ export class WorkspaceFiles {
   }
 
   private async transferMany(kind: 'copy' | 'move', input: { operationId: string; workspaceId: string;
-    sourceEntryIds: string[]; targetWorkspaceId?: string; targetDirectoryId: string; overwrite?: boolean;
+    sourceEntryIds: string[]; targetWorkspaceId?: string; targetDirectoryId: string; name?: string; overwrite?: boolean;
     resourcePolicy?: 'copy' | 'cancel'; sourceVersion?: 'disk' | 'current' }, beforeCommit?: () => void): Promise<WorkspaceOperationResult> {
     const digest = stableDigest({ kind, ...input })
     return this.runOnce(input.operationId, digest, async () => {
-      const targetWorkspaceId = kind === 'move' ? input.targetWorkspaceId ?? input.workspaceId : input.workspaceId
+      const targetWorkspaceId = input.targetWorkspaceId ?? input.workspaceId
       const targetDirectory = await this.resolveEntry(targetWorkspaceId, input.targetDirectoryId)
       if (targetDirectory.kind !== 'directory') throw new WorkspaceFilesError('not-directory', '目标句柄不是目录')
       const items: WorkspaceItemResult[] = []
       for (const selected of await this.topLevelSources(input.workspaceId, input.sourceEntryIds)) {
         if (!selected.source) { items.push(selected.failure!); continue }
         const source = selected.source, sourceEntryId = selected.entryId
-        const target = await this.destination(targetWorkspaceId, targetDirectory.entryId, path.basename(source.resolvedPath))
+        const entryName = transferEntryName(source.resolvedPath, input.sourceEntryIds.length, kind === 'copy' ? input.name : undefined)
+        const target = await this.destination(targetWorkspaceId, targetDirectory.entryId, entryName)
         if (source.kind === 'directory' && this.isSameOrDescendant(target.resolvedDirectoryPath, source.resolvedPath)) {
           items.push(publicFailure(new WorkspaceFilesError('target-inside-source', '不能把目录移动或复制到自身后代'), {
             sourceEntryId, sourcePath: source.resolvedPath, targetPath: target.resolvedPath,
@@ -510,11 +519,11 @@ export class WorkspaceFiles {
       let rollbackResources: (() => Promise<void>) | undefined
       if (current.length) rollbackResources = await this.copyCurrentContent(source.resolvedPath, target.resolvedPath, source.kind, operationId, current, resourcePolicy, beforeCommit)
       else await this.copyVerified(source.resolvedPath, target.resolvedPath, source.kind, operationId, beforeCommit)
-      const copied = await this.provisionalEntry(workspaceId, target.resolvedPath, source.kind)
+      const copied = await this.provisionalEntry(target.workspaceId, target.resolvedPath, source.kind)
       return {
           result: { status: 'success', sourceEntryId: source.entryId, entryId: copied.entryId, sourcePath: source.resolvedPath,
             targetPath: target.resolvedPath, affectedPaths: [source.resolvedPath, target.resolvedPath], copied: current.length ? 'current-draft' : 'disk-version' },
-          rollback: async () => { await this.removePath(target.resolvedPath); await rollbackResources?.(); this.forgetTree(workspaceId, target.resolvedPath) },
+          rollback: async () => { await this.removePath(target.resolvedPath); await rollbackResources?.(); this.forgetTree(target.workspaceId, target.resolvedPath) },
         commit: () => this.remember(copied),
       }
     }, beforeCommit)

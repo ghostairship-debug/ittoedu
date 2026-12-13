@@ -23,21 +23,32 @@ function pageAt(document: PDFDocument, index: number): PDFPage {
   if (index >= document.getPageCount()) throw new Error('PDF 页码已改变，请重新查看')
   return document.getPage(index)
 }
-function annotate(document: PDFDocument, page: PDFPage, operation: Extract<MediaFileOperation, { type: 'pdf.highlight' | 'pdf.ink' }>) {
+function annotate(document: PDFDocument, page: PDFPage, operation: Extract<MediaFileOperation, { type: 'pdf.highlight' | 'pdf.highlight-region' | 'pdf.ink' }>) {
   const color = [1, 3, 5].map(index => parseInt(operation.color.slice(index, index + 2), 16) / 255)
   const box = page.getCropBox()
   const strokeWidth = operation.type === 'pdf.ink' ? operation.strokeWidth * Math.min(box.width, box.height) : 0
-  const rectangle = operation.type === 'pdf.highlight' ? operation.rectangle : null
-  const points = rectangle ? [
-    { x: rectangle.x, y: rectangle.y }, { x: rectangle.x + rectangle.width, y: rectangle.y },
-    { x: rectangle.x, y: rectangle.y + rectangle.height }, { x: rectangle.x + rectangle.width, y: rectangle.y + rectangle.height },
-  ] : operation.type === 'pdf.ink' ? operation.points : []
-  const coordinates = points.map(point => pdfPagePoint(page, point))
-  const xs = coordinates.map(point => point[0]), ys = coordinates.map(point => point[1])
-  const annotation = document.context.obj({ Type: 'Annot', Subtype: rectangle ? 'Highlight' : 'Ink',
-    Rect: [Math.min(...xs) - strokeWidth, Math.min(...ys) - strokeWidth, Math.max(...xs) + strokeWidth, Math.max(...ys) + strokeWidth],
+  const coordinates: number[] = []
+  let left = Infinity, bottom = Infinity, right = -Infinity, top = -Infinity
+  const append = (point: MediaPoint) => {
+    const [x, y] = pdfPagePoint(page, point)
+    coordinates.push(x, y)
+    left = Math.min(left, x); right = Math.max(right, x)
+    bottom = Math.min(bottom, y); top = Math.max(top, y)
+  }
+  if (operation.type === 'pdf.ink') operation.points.forEach(append)
+  else {
+    // Multiple quads keep gaps clear in one native, editable highlight.
+    const rectangles = operation.type === 'pdf.highlight' ? [operation.rectangle] : operation.rectangles
+    for (const { x, y, width, height } of rectangles) {
+      append({ x, y }); append({ x: x + width, y })
+      append({ x, y: y + height }); append({ x: x + width, y: y + height })
+    }
+  }
+  const ink = operation.type === 'pdf.ink'
+  const annotation = document.context.obj({ Type: 'Annot', Subtype: ink ? 'Ink' : 'Highlight',
+    Rect: [left - strokeWidth, bottom - strokeWidth, right + strokeWidth, top + strokeWidth],
     C: color, F: 4, Contents: PDFHexString.fromText(''),
-    ...(rectangle ? { QuadPoints: coordinates.flat(), CA: 0.35 } : { InkList: [coordinates.flat()], BS: { W: strokeWidth } }),
+    ...(ink ? { InkList: [coordinates], BS: { W: strokeWidth } } : { QuadPoints: coordinates, CA: 0.35 }),
   })
   page.node.addAnnot(document.context.register(annotation))
 }
@@ -59,7 +70,8 @@ export async function editPdfFile(bytes: Uint8Array, operations: readonly MediaF
     } else if (operation.type === 'pdf.rotate-page') {
       const page = pageAt(document, operation.page)
       page.setRotation(degrees((rotation(page) + operation.degrees) % 360))
-    } else if (operation.type === 'pdf.highlight' || operation.type === 'pdf.ink') annotate(document, pageAt(document, operation.page), operation)
+    } else if (operation.type === 'pdf.highlight' || operation.type === 'pdf.highlight-region' || operation.type === 'pdf.ink')
+      annotate(document, pageAt(document, operation.page), operation)
     else throw new Error('PDF 不能应用图片编辑操作')
   }
   signal?.throwIfAborted()

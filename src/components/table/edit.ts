@@ -4,7 +4,7 @@ import type { TableMergeRegion } from '../../shared/tableMerge'
 import { parseTableData, toNativeTableData, tableCellContent, type TableData } from './data'
 import type { NativeTableContent } from '../../shared/contracts/native-v1/types'
 import type { FlowTextContent } from '../../shared/document/content'
-import { normalizeDocumentText, plainDocumentText, sliceDocumentText } from '../../shared/document/content'
+import { documentTextLength, normalizeDocumentText, plainDocumentText, sliceDocumentText } from '../../shared/document/content'
 
 /** A plain canvas edit replaces only the changed span; untouched rich atoms survive. */
 export function editTableCellText(content: FlowTextContent, text: string): FlowTextContent {
@@ -93,7 +93,10 @@ export function editTableData(source: TableData, edit: TableEdit): TableData {
     const cells=edit.region.rowIds.flatMap(rowId=>edit.region.columnIds.map(columnId=>data.rows.find(row=>row.id===rowId)?.cells.find(cell=>cell.columnId===columnId))).filter((cell):cell is NonNullable<typeof cell>=>Boolean(cell))
     const rich=cells.some(cell=>cell.content)
     if(rich) {
-      const inlines=cells.flatMap((cell,index)=>[...(index ? [{type:'text' as const,text:'\n'}]:[]),...tableCellContent(cell).inlines])
+      const populated = cells.map(tableCellContent).filter(content => documentTextLength(content) > 0)
+      const inlines = populated.flatMap((content, index) => [
+        ...(index ? [{ type: 'text' as const, text: '\n' }] : []), ...content.inlines,
+      ])
       for(const row of restored.rows)for(const cell of row.cells)if(edit.region.rowIds.includes(row.id)&&edit.region.columnIds.includes(cell.columnId)) {
         delete cell.text;cell.content={inlines:row.id===edit.region.rowIds[0]&&cell.columnId===edit.region.columnIds[0] ? inlines:[]}
       }

@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest'
 import type { ExecutionRunRecord, ExecutionStart } from '../../src/shared/workbench/execution'
 import type { WorkflowNode } from '../../src/shared/workbench/workflow'
 import { createWorkflow } from '../../src/main/workbench/execution/workflowGraph'
-import { isolatedWorkflowHandoff, workflowOutputValue } from '../../src/main/workbench/execution/workflowExecution'
+import { isolatedWorkflowHandoff, workflowContextData, workflowOutputValue } from '../../src/main/workbench/execution/workflowExecution'
 import { NativeTaskRunner, type NativeExecutionEnginePort } from '../../src/main/workbench/delegation/NativeTaskRunner'
 import { createNativeTaskRequirementsSource } from '../../src/main/workbench/delegation/nativeTaskRequirements'
 
@@ -29,6 +29,57 @@ describe('isolated dependency projection', () => {
     worker.inputs = { $ref: { node: 'search', path: ['data', 'execution', 'connectionId'] } }
     expect(() => isolatedWorkflowHandoff(parent, worker, sources)).toThrow('output path unavailable')
     expect(workflowOutputValue(parent.workflow, 'search', sources)).toEqual(output)
+  })
+
+  it('preserves a partial Slides adoption and the location of its error in a bounded workflow result', () => {
+    const parent = record('parent', '装配页面'), id = 'task:demo:slides'
+    const call = { name: 'project.apply', input: { path: 'pages', intent: 'surface.add', pagesFrom: '脚本.md' } }
+    parent.workflow = createWorkflow({ schemaVersion: 2, name: '装配', nodes: [
+      { kind: 'tool', id, call }, { kind: 'tool', id: 'save', needs: [id], call: { name: 'file.save', input: {} } },
+    ] })
+    parent.workflow.nodes[id] = { status: 'succeeded', runId: 'parent', callId: 'adopt' }
+    const error = { level: 'error', code: 'presentation-script-incomplete', message: 'HTML 围栏未闭合', file: '脚本.md' }
+    const warnings = Array.from({ length: 90 }, (_, i) => ({ level: 'warning', path: 'pages/01.json', code: 'missing-image', message: `素材${i}.png` }))
+    const data = { commit: 'committed', usability: 'partial', delivery: 'not_requested', insertedIds: ['one', 'two'], targets: [{}, {}],
+      diagnostics: [{ level: 'info', code: 'content-design-viewport', message: '设计视口' }, error],
+      playbackChecks: { reveal: { available: true, mode: 'reveal', input: { target: 'page', steps: [{ action: 'click', target: { label: '展开' }, expect: { text: '依据' } }] } },
+        choice: { available: false } },
+      pageDiagnostics: [...warnings, { ...error, path: 'pages/02.json', surfaceId: 'two' }] }
+    parent.tools.push({ callId: 'adopt', providerCallId: 'adopt', requestId: 'workflow:1', state: 'returned', call, result: { kind: 'read', data } })
+    const sources = new Map([['parent', parent]])
+    const row = workflowContextData(parent, sources)!.results![id]
+    expect(row.sourceId).toBe('run:parent:tool:adopt')
+    expect(row.output).toMatchObject({ commit: 'committed', usability: 'partial', pageCount: 2, diagnosticCount: 91, errorCount: 1,
+      playbackChecks: { reveal: { available: true, mode: 'reveal' }, choice: { available: false } },
+      pageDiagnostics: expect.arrayContaining([expect.objectContaining({ code: error.code, path: 'pages/02.json' })]),
+      modelDelivery: { complete: false, sourceId: row.sourceId } })
+    expect(JSON.stringify(row.output)).not.toContain('insertedIds')
+    expect(row.output).not.toHaveProperty('playbackChecks.reveal.input')
+    expect(workflowContextData(parent, sources, false)!.results![id].output).toMatchObject({ playbackChecks: data.playbackChecks })
+    expect(workflowOutputValue(parent.workflow, id, sources)).toBe(parent.tools[0].result)
+  })
+
+  it('returns the actual failing playback step and keeps the successful save available to the parent', () => {
+    const parent = record('parent', '检查播放'), save = 'task:demo:save-slides', check = 'task:demo:check-reveal'
+    const input = { target: 'page', steps: [{ action: 'click', target: { label: '看依据' }, expect: { text: '依据已展开' } }] }
+    const observe = { name: 'view.check', input }
+    parent.workflow = createWorkflow({ schemaVersion: 2, name: '检查', nodes: [
+      { kind: 'tool', id: save, call: { name: 'file.save', input: { target: 'course' } } },
+      { kind: 'tool', id: check, needs: [save], call: observe },
+      { kind: 'tool', id: 'task:demo:check-choice', needs: [check], call: observe },
+    ] })
+    parent.workflow.nodes[save] = { status: 'succeeded', runId: parent.runId, callId: 'saved' }
+    parent.workflow.nodes[check] = { status: 'failed', runId: parent.runId, callId: 'check' }
+    parent.tools.push({ callId: 'saved', providerCallId: 'saved', requestId: 'wf:1', state: 'returned', call: { name: 'file.save', input: {} },
+      result: { kind: 'read', data: { status: 'saved', dirty: false, savedRevision: 1 } } },
+    { callId: 'check', providerCallId: 'check', requestId: 'wf:1', state: 'returned', call: observe, result: { kind: 'read', data: {
+      check: { status: 'failed', steps: [{ index: 0, target: { label: '看依据' }, expectation: { status: 'mismatch', actual: '仍然折叠' },
+        result: { kind: 'read', data: { fullObservation: 'full visual tree' } } }] } } } })
+    const results = workflowContextData(parent, new Map([[parent.runId, parent]]))!.results!
+    expect(results[save].output).toMatchObject({ data: { savedRevision: 1, dirty: false } })
+    expect(results[check]).toEqual({ sourceId: 'run:parent:tool:check', output: { status: 'failed',
+      steps: [{ index: 0, target: { label: '看依据' }, expectation: { status: 'mismatch', actual: '仍然折叠' } }] } })
+    expect(results).not.toHaveProperty('task:demo:check-choice')
   })
 
   it.each(['task.note', 'file.read'])('keeps source facts and explicit selectors while only dropping the ambient %s parent goal', name => {

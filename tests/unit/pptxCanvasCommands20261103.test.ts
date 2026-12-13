@@ -54,9 +54,10 @@ describe('PPT canvas helpers compose the actual 0.5 editor commands', () => {
     const lastCell = structuredClone(untouched.rows[2].cells[2])
     editor.select({ kind: 'table', id, cells: [{ r: 0, c: 0 }, { r: 0, c: 1 }] })
     editPptxTable(editor, slideId, 'merge')
-    editor.select({ kind: 'table', id, cells: [{ r: 0, c: 1 }, { r: 1, c: 0 }] })
+    editor.select({ kind: 'table', id, cells: [{ r: 0, c: 1 }, { r: 0, c: 0 }, { r: 1, c: 0 }] })
     const chosen = queryPptxTableSelection(editor, slideId)!
     expect(chosen.cells).toHaveLength(2)
+    expect(pptxFocus(editor, slideId).tableCells).toEqual([{ row: 0, column: 0 }, { row: 1, column: 0 }])
     expect(chosen.columns).toHaveLength(2)
     const changes: string[] = []; editor.subscribe(change => { if (change.source !== 'selection') changes.push(change.source) })
     formatPptxTable(editor, slideId, { kind: 'cells', props: { fill: { type: 'solid', color: '#147d91' }, vAlign: 'middle' } })

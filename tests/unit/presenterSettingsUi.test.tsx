@@ -25,6 +25,13 @@ describe('presenter settings editor', () => {
     render(<PropertiesTab onReplaceImage={vi.fn()} />)
 
     await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '添加或定位教师控制器' }))
+      await store().drainCourseDocument()
+    })
+    expect(Object.values(project().instances).some(instance => instance.definitionId === 'guoling.navigation')).toBe(true)
+    act(() => store().selectNode(null))
+
+    await act(async () => {
       fireEvent.change(screen.getByLabelText('导航控制方式'), {
         target: { value: 'none' },
       })
