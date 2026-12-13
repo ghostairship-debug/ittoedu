@@ -1,0 +1,52 @@
+[
+  {
+    "code": "print",
+    "subject": "上",
+    "origin": 44,
+    "ink": 5764,
+    "count": 47,
+    "variants": [
+      {
+        "at": 38,
+        "inside": 2872,
+        "seam": 185,
+        "others": 0
+      },
+      {
+        "at": 28,
+        "inside": 5764,
+        "seam": 0,
+        "others": 0
+      }
+    ],
+    "ms": 69.7999999821186
+  },
+  {
+    "code": "tide",
+    "subject": "汐",
+    "origin": 28,
+    "ink": 10113,
+    "count": 53,
+    "variants": [
+      {
+        "at": 49,
+        "inside": 4866,
+        "seam": 212,
+        "others": 0
+      },
+      {
+        "at": 0,
+        "inside": 10113,
+        "seam": 0,
+        "others": 35
+      }
+    ],
+    "ms": 65.89999997615814
+  },
+  {
+    "code": "overflow",
+    "words": "这行文字无处可放",
+    "result": "字块或轮廓不适合横向移动。",
+    "offers": 0
+  }
+]

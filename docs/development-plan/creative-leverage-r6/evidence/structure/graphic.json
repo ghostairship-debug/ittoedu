@@ -1,0 +1,23 @@
+{
+  "node": "curves #stage #dark",
+  "count": 131,
+  "pixels": 16618,
+  "results": [
+    {
+      "at": 56,
+      "dx": 112,
+      "inside": 8275,
+      "side": 8275,
+      "seam": 288,
+      "others": 0
+    },
+    {
+      "at": 10,
+      "dx": 20,
+      "inside": 0,
+      "side": 0,
+      "seam": 0,
+      "others": 0
+    }
+  ]
+}

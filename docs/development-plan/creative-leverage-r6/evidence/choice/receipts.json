@@ -1,0 +1,326 @@
+[
+  {
+    "origin": "round4/evidence/cobalt",
+    "focus": "title",
+    "before": [
+      {
+        "id": "title",
+        "text": "灯熄以后",
+        "x": 290,
+        "y": 230,
+        "bottom": 400
+      },
+      {
+        "id": "stamp",
+        "text": "城市自然馆  /  03",
+        "x": 992,
+        "y": 636,
+        "bottom": 688
+      },
+      {
+        "id": "instance_RNXvYP83RJ_vj7NQd0uBA",
+        "text": "夜蛾观察",
+        "x": 340,
+        "y": 156,
+        "bottom": 204
+      },
+      {
+        "id": "instance_gq3WhfSkH8xeCG0Pilv1z",
+        "text": "点击标题，揭晓观察任务",
+        "x": 340,
+        "y": 491,
+        "bottom": 543
+      }
+    ],
+    "after": [
+      {
+        "id": "title",
+        "text": "灯熄以后",
+        "x": 290,
+        "y": 230,
+        "bottom": 400
+      },
+      {
+        "id": "instance_k6QBQl9cWw4ZN-RM4aNQF",
+        "text": "先关掉手电，再看白布上停了几只蛾。",
+        "x": 290,
+        "y": 416,
+        "bottom": 472
+      },
+      {
+        "id": "stamp",
+        "text": "城市自然馆  /  03",
+        "x": 992,
+        "y": 636,
+        "bottom": 688
+      },
+      {
+        "id": "instance_RNXvYP83RJ_vj7NQd0uBA",
+        "text": "夜蛾观察",
+        "x": 340,
+        "y": 156,
+        "bottom": 204
+      },
+      {
+        "id": "instance_gq3WhfSkH8xeCG0Pilv1z",
+        "text": "点击标题，揭晓观察任务",
+        "x": 340,
+        "y": 491,
+        "bottom": 543
+      }
+    ],
+    "data": {
+      "点击对象": "灯熄以后",
+      "出现": [
+        "先关掉手电，再看白布上停了几只蛾。"
+      ],
+      "消失": [],
+      "仍显示": [
+        "城市自然馆  /  03",
+        "夜蛾观察",
+        "点击标题，揭晓观察任务"
+      ],
+      "首个新增框相对点击框": {
+        "纵向间隔": 16,
+        "跟随点击对象": "是"
+      }
+    },
+    "fullMs": 840.3078999999998,
+    "measurementMs": 8.159599999999955,
+    "bytes": 278
+  },
+  {
+    "origin": "round5/ablation",
+    "focus": "title",
+    "before": [
+      {
+        "id": "title",
+        "text": "灯熄以后",
+        "x": 290,
+        "y": 230,
+        "bottom": 400
+      },
+      {
+        "id": "stamp",
+        "text": "城市自然馆  /  03",
+        "x": 992,
+        "y": 636,
+        "bottom": 688
+      },
+      {
+        "id": "instance_RNXvYP83RJ_vj7NQd0uBA",
+        "text": "夜蛾观察",
+        "x": 340,
+        "y": 156,
+        "bottom": 204
+      },
+      {
+        "id": "instance_gq3WhfSkH8xeCG0Pilv1z",
+        "text": "点击标题，揭晓观察任务",
+        "x": 340,
+        "y": 491,
+        "bottom": 543
+      }
+    ],
+    "after": [
+      {
+        "id": "title",
+        "text": "灯熄以后",
+        "x": 290,
+        "y": 230,
+        "bottom": 400
+      },
+      {
+        "id": "instance_k6QBQl9cWw4ZN-RM4aNQF",
+        "text": "先关掉手电，再看白布上停了几只蛾。",
+        "x": 290,
+        "y": 416,
+        "bottom": 472
+      },
+      {
+        "id": "stamp",
+        "text": "城市自然馆  /  03",
+        "x": 992,
+        "y": 636,
+        "bottom": 688
+      },
+      {
+        "id": "instance_RNXvYP83RJ_vj7NQd0uBA",
+        "text": "夜蛾观察",
+        "x": 340,
+        "y": 156,
+        "bottom": 204
+      }
+    ],
+    "data": {
+      "点击对象": "灯熄以后",
+      "出现": [
+        "先关掉手电，再看白布上停了几只蛾。"
+      ],
+      "消失": [
+        "点击标题，揭晓观察任务"
+      ],
+      "仍显示": [
+        "城市自然馆  /  03",
+        "夜蛾观察"
+      ],
+      "首个新增框相对点击框": {
+        "纵向间隔": 16,
+        "跟随点击对象": "是"
+      }
+    },
+    "fullMs": 842.6163000000001,
+    "measurementMs": 6.7116000000000895,
+    "bytes": 277
+  },
+  {
+    "origin": "round5/edits/sand",
+    "focus": "title",
+    "before": [
+      {
+        "id": "title",
+        "text": "灯熄以后",
+        "x": 290,
+        "y": 230,
+        "bottom": 400
+      },
+      {
+        "id": "instance_419Wt5ORmiFpUGX_YGNnN",
+        "text": "点标题，开始观察  ·  CLICK TO REVEAL",
+        "x": 290,
+        "y": 194,
+        "bottom": 218
+      },
+      {
+        "id": "stamp",
+        "text": "城市自然馆  /  03",
+        "x": 992,
+        "y": 636,
+        "bottom": 688
+      }
+    ],
+    "after": [
+      {
+        "id": "title",
+        "text": "灯熄以后",
+        "x": 290,
+        "y": 230,
+        "bottom": 400
+      },
+      {
+        "id": "instance_419Wt5ORmiFpUGX_YGNnN",
+        "text": "点标题，开始观察  ·  CLICK TO REVEAL",
+        "x": 290,
+        "y": 194,
+        "bottom": 218
+      },
+      {
+        "id": "instance_pAtdo4QA5DzYat53iZ2Oy",
+        "text": "先关掉手电，再看白布上停了几只蛾。",
+        "x": 290,
+        "y": 416,
+        "bottom": 458
+      },
+      {
+        "id": "stamp",
+        "text": "城市自然馆  /  03",
+        "x": 992,
+        "y": 636,
+        "bottom": 688
+      }
+    ],
+    "data": {
+      "点击对象": "灯熄以后",
+      "出现": [
+        "先关掉手电，再看白布上停了几只蛾。"
+      ],
+      "消失": [],
+      "仍显示": [
+        "点标题，开始观察  ·  CLICK TO REVEAL",
+        "城市自然馆  /  03"
+      ],
+      "首个新增框相对点击框": {
+        "纵向间隔": 16,
+        "跟随点击对象": "是"
+      }
+    },
+    "fullMs": 845.2167000000004,
+    "measurementMs": 7.242899999999281,
+    "bytes": 275
+  },
+  {
+    "origin": "round5/edits/loam",
+    "focus": "title",
+    "before": [
+      {
+        "id": "title",
+        "text": "灯熄以后",
+        "x": 290,
+        "y": 230,
+        "bottom": 400
+      },
+      {
+        "id": "instance_419Wt5ORmiFpUGX_YGNnN",
+        "text": "点标题，开始观察  ·  CLICK TO REVEAL",
+        "x": 290,
+        "y": 194,
+        "bottom": 218
+      },
+      {
+        "id": "stamp",
+        "text": "城市自然馆  /  03",
+        "x": 992,
+        "y": 636,
+        "bottom": 688
+      }
+    ],
+    "after": [
+      {
+        "id": "title",
+        "text": "灯熄以后",
+        "x": 290,
+        "y": 230,
+        "bottom": 400
+      },
+      {
+        "id": "instance_419Wt5ORmiFpUGX_YGNnN",
+        "text": "点标题，开始观察  ·  CLICK TO REVEAL",
+        "x": 290,
+        "y": 194,
+        "bottom": 218
+      },
+      {
+        "id": "instance_pAtdo4QA5DzYat53iZ2Oy",
+        "text": "先关掉手电，再看白布上停了几只蛾。",
+        "x": 345,
+        "y": 454,
+        "bottom": 506
+      },
+      {
+        "id": "stamp",
+        "text": "城市自然馆  /  03",
+        "x": 992,
+        "y": 636,
+        "bottom": 688
+      }
+    ],
+    "data": {
+      "点击对象": "灯熄以后",
+      "出现": [
+        "先关掉手电，再看白布上停了几只蛾。"
+      ],
+      "消失": [],
+      "仍显示": [
+        "点标题，开始观察  ·  CLICK TO REVEAL",
+        "城市自然馆  /  03"
+      ],
+      "首个新增框相对点击框": {
+        "纵向间隔": 54,
+        "跟随点击对象": "未见直接跟随"
+      }
+    },
+    "fullMs": 841.7424000000001,
+    "measurementMs": 6.0702000000001135,
+    "bytes": 290
+  }
+]

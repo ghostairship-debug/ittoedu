@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>曲线上的笔触 · 两种局部</title>
+<style>
+  * {box-sizing:border-box}
+  body {margin:0 auto;max-width:888px;padding:30px 24px 68px;color:#272c36;background:#faf8f3;font:15px/24px system-ui,sans-serif}
+  h1 {font-size:25px;margin:0}
+  p {margin:.5rem 0;color:#625f59}
+  h2 {margin:32px 0 8px;font-size:17px}
+  section {border-top:1px solid #d1ccc0;margin-top:24px}
+  svg {width:100%;height:auto;display:block;margin:12px auto 8px}
+  #drift {max-width:450px}
+  input,select,button {font:inherit;color:inherit;border:1px solid #c6c1b6;background:white;border-radius:4px;padding:6px 12px}
+  input {font-family:Consolas,monospace;width:100%;display:block;margin:5px 0 10px}
+  button {cursor:pointer}
+  button:hover {background:#eeeae3}
+  output {margin-left:10px;font-size:14px;color:#625f59}
+</style>
+<h1>一条线，一组笔触</h1>
+<p>切换排法，对照同一个局部。改写下方路径或用「换一条线」，观察朝向和局部例外。原形、引导线和调用参数均在源码中保留。</p>
+<label>排法　<select id="mode"><option>along</option><option>单独手写循环</option><option>复用手写循环</option></select></label>
+
+<section>
+<h2>01　剧场脚灯</h2>
+<p>近处灯口更大。第 6 盏熄灭，第 14 盏多转 12°。</p>
+<svg id="stage" viewBox="0 0 840 290" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="fold" x2="1" y2="0">
+      <stop stop-color="#330e1a"/><stop offset=".35" stop-color="#8d2134"/>
+      <stop offset=".48" stop-color="#a52a34"/><stop offset=".91" stop-color="#4b1427"/>
+      <stop offset="1" stop-color="#330e1a"/>
+    </linearGradient>
+    <pattern id="velvet" width="103" height="320" patternUnits="userSpaceOnUse" patternTransform="rotate(6)">
+      <rect width="104" height="320" fill="url(#fold)"/>
+    </pattern>
+    <linearGradient id="wash" x2="0" y2="1">
+      <stop stop-color="#320c19" stop-opacity=".1"/><stop offset="1" stop-color="#170e1b"/>
+    </linearGradient>
+    <linearGradient id="brass">
+      <stop stop-color="#774122"/><stop offset=".23" stop-color="#ffdb81"/>
+      <stop offset=".46" stop-color="#a04c29"/><stop offset=".87" stop-color="#58321f"/>
+      <stop offset="1" stop-color="#e7983b"/>
+    </linearGradient>
+    <radialGradient id="bloom">
+      <stop stop-color="#fff4ac" stop-opacity=".78"/><stop offset=".42" stop-color="#ffb939" stop-opacity=".34"/>
+      <stop offset="1" stop-color="#ff7716" stop-opacity="0"/>
+    </radialGradient>
+    <g id="dark">
+      <path d="M-6 5v-22H6V5Z M-10 -6H10" fill="url(#brass)" stroke="#361a14" stroke-width="1.5"/>
+      <path d="M-8 -12L-14 -32H14L8 -12Z" fill="url(#brass)" stroke="#361a14" stroke-width="1.5"/>
+      <ellipse cy="-32" rx="14" ry="7" stroke="#ffd388" fill="#37152a" stroke-width="2"/>
+      <path d="M-8 -34Q-1 -38 8 -34" fill="none" stroke="#c2704f" stroke-width="2"/>
+    </g>
+    <g id="lamp">
+      <use href="#dark"/>
+      <ellipse cy="-43" rx="38" ry="57" fill="url(#bloom)"/>
+      <ellipse cy="-33" rx="13" ry="6" fill="#fff8cb"/>
+      <path d="M-7 -34Q0 -38 7 -34" stroke="white" fill="none" stroke-width="2.5"/>
+    </g>
+    <path id="rail" d="M43 185C193 43 334 258 502 186S680 100 789 166"/>
+  </defs>
+  <rect width="840" height="290" fill="url(#velvet)"/>
+  <rect width="840" height="290" fill="url(#wash)"/>
+  <g fill="none" stroke-linecap="round">
+    <use href="#rail" stroke="#190e17" stroke-width="26"/>
+    <use href="#rail" stroke="#ce823a" stroke-width="16"/>
+    <use href="#rail" stroke="#622a20" stroke-width="12"/>
+    <use href="#rail" stroke="#ffc35a" stroke-width="3"/>
+  </g>
+  <g data-marks=""></g>
+</svg>
+<label>引导线 <input aria-label="脚灯引导线"></label>
+<button data-next="M43 126C190 263 287 223 414 151S690 78 789 222">换一条线</button>
+<button>还原</button><output></output>
+</section>
+
+<section>
+<h2>02　海洋浮游生物习作</h2>
+<p>附肢随身体逐渐缩小。第 5 节留空，第 12 节放大并偏转。</p>
+<svg id="drift" viewBox="0 0 450 620" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <radialGradient id="water" fx=".45" fy=".12" r=".86">
+      <stop stop-color="#235d71"/><stop offset=".68" stop-color="#113350"/>
+      <stop offset="1" stop-color="#101c3b"/>
+    </radialGradient>
+    <linearGradient id="skin" x2="0" y2="1">
+      <stop stop-color="#a4f6eb" stop-opacity=".86"/><stop offset=".5" stop-color="#11c1c0" stop-opacity=".18"/>
+      <stop offset="1" stop-color="#8cf5ea" stop-opacity=".75"/>
+    </linearGradient>
+    <g id="limb">
+      <path d="M0 0C-10 -16 -12 -40 30 -82Q-3 -24 6 3C11 12 28 25 30 56Q19 33 6 23Q-8 16 0 0Z"
+        fill="url(#skin)" stroke="#79f6db" stroke-width=".85"/>
+      <path d="M3 0Q-4 -24 17 -61 M2 5Q11 17 19 31" stroke="#d8fff2" fill="none" stroke-width="1.1"/>
+      <circle cx="30" cy="-82" r="2.5" fill="#ffbc78"/>
+      <ellipse rx="6" ry="4" fill="#a0ffef" stroke="#128e9b"/>
+    </g>
+    <path id="spine" d="M198 116C228 193 338 230 253 348S120 500 243 585"/>
+  </defs>
+  <rect width="450" height="620" fill="url(#water)"/>
+  <g fill="none" stroke="#adf0e2" opacity=".36">
+    <circle cx="86" cy="190" r="8"/><circle cx="70" cy="219" r="3"/>
+    <circle cx="315" cy="444" r="5"/><circle cx="341" cy="410" r="11"/>
+    <circle cx="295" cy="464" r="2"/><circle cx="388" cy="76" r="4"/>
+    <circle cx="71" cy="534" r="6"/>
+  </g>
+  <g fill="none" stroke-linecap="round">
+    <use href="#spine" stroke="#73ddd4" stroke-opacity=".19" stroke-width="20"/>
+    <use href="#spine" stroke="#0a818d" stroke-width="7"/>
+    <use href="#spine" stroke="#ffbf9a" stroke-width="2"/>
+  </g>
+  <g data-marks=""></g>
+  <g transform="translate(198 116)">
+    <path d="M-45 0C-74 -91 66 -136 47 -10Q0 12 -45 0Z" fill="url(#skin)" stroke="#a9fff1" stroke-width="1.6"/>
+    <path d="M-45 0Q-20 -10 2 -5Q24 0 47 -10M-8 -2Q-25 -55 15 -77Q40 -49 14 -3"
+      stroke="#c4ffec" fill="none" stroke-width="1.4"/>
+    <path d="M-32 -8Q-43 -68 14 -77Q51 -73 36 -7" fill="none" stroke="#8fdcea" stroke-width="1.3"/>
+    <ellipse cy="-17" rx="10" ry="12" fill="#ffb781"/><ellipse cx="-2" cy="-21" rx="5" ry="6" fill="#ffebbf"/>
+  </g>
+</svg>
+<label>引导线 <input aria-label="浮游生物引导线"></label>
+<button data-next="M198 116C165 211 89 268 199 348S380 452 243 585">换一条线</button>
+<button>还原</button><output></output>
+</section>
+
+<script src="along.js"></script>
+<script src="calls.js"></script>
+<script src="loops.js"></script>
+<script src="shared.js"></script>
+<script>
+  const mode = document.querySelector('#mode')
+  function demo(name, guide, methods) {
+    const svg = document.getElementById(name)
+    const path = document.getElementById(guide)
+    const initial = path.getAttribute('d')
+    const marks = svg.querySelector('[data-marks]')
+    const field = svg.parentElement.querySelector('input')
+    const [next, reset] = svg.parentElement.querySelectorAll('button')
+    function draw(d) {
+      field.value = d
+      path.setAttribute('d', d)
+      marks.innerHTML = path.getTotalLength() ? methods[mode.selectedIndex](path) : ''
+      svg.parentElement.querySelector('output').textContent =
+        '弧长 ' + path.getTotalLength().toFixed(1) + '　' + marks.childElementCount + ' 个笔触'
+    }
+    field.onchange = () => draw(field.value)
+    next.onclick = () => draw(next.dataset.next)
+    reset.onclick = () => draw(initial)
+    mode.addEventListener('change', () => draw(field.value))
+    draw(initial)
+  }
+  demo('stage', 'rail', [stage, loopStage, traceStage])
+  demo('drift', 'spine', [drift, loopDrift, traceDrift])
+</script>
+</html>

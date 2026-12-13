@@ -1,0 +1,395 @@
+{
+  "conditions": [
+    "8 images",
+    "4 after images with live measurements and saved frame link metadata"
+  ],
+  "variants": [
+    {
+      "origin": "round4/evidence/cobalt",
+      "data": {
+        "点击对象": "灯熄以后",
+        "出现": [
+          "先关掉手电，再看白布上停了几只蛾。"
+        ],
+        "消失": [],
+        "仍显示": [
+          "城市自然馆  /  03",
+          "夜蛾观察",
+          "点击标题，揭晓观察任务"
+        ],
+        "首个新增框相对点击框": {
+          "纵向间隔": 16,
+          "跟随点击对象": "是"
+        }
+      },
+      "measurementMs": 8.159599999999955,
+      "fullMs": 840.3078999999998,
+      "bytes": 278
+    },
+    {
+      "origin": "round5/ablation",
+      "data": {
+        "点击对象": "灯熄以后",
+        "出现": [
+          "先关掉手电，再看白布上停了几只蛾。"
+        ],
+        "消失": [
+          "点击标题，揭晓观察任务"
+        ],
+        "仍显示": [
+          "城市自然馆  /  03",
+          "夜蛾观察"
+        ],
+        "首个新增框相对点击框": {
+          "纵向间隔": 16,
+          "跟随点击对象": "是"
+        }
+      },
+      "measurementMs": 6.7116000000000895,
+      "fullMs": 842.6163000000001,
+      "bytes": 277
+    },
+    {
+      "origin": "round5/edits/sand",
+      "data": {
+        "点击对象": "灯熄以后",
+        "出现": [
+          "先关掉手电，再看白布上停了几只蛾。"
+        ],
+        "消失": [],
+        "仍显示": [
+          "点标题，开始观察  ·  CLICK TO REVEAL",
+          "城市自然馆  /  03"
+        ],
+        "首个新增框相对点击框": {
+          "纵向间隔": 16,
+          "跟随点击对象": "是"
+        }
+      },
+      "measurementMs": 7.242899999999281,
+      "fullMs": 845.2167000000004,
+      "bytes": 275
+    },
+    {
+      "origin": "round5/edits/loam",
+      "data": {
+        "点击对象": "灯熄以后",
+        "出现": [
+          "先关掉手电，再看白布上停了几只蛾。"
+        ],
+        "消失": [],
+        "仍显示": [
+          "点标题，开始观察  ·  CLICK TO REVEAL",
+          "城市自然馆  /  03"
+        ],
+        "首个新增框相对点击框": {
+          "纵向间隔": 54,
+          "跟随点击对象": "未见直接跟随"
+        }
+      },
+      "measurementMs": 6.0702000000001135,
+      "fullMs": 841.7424000000001,
+      "bytes": 290
+    }
+  ],
+  "summary": [
+    {
+      "arm": 0,
+      "count": 3,
+      "correct": [
+        2,
+        0
+      ],
+      "preferred_compliant": [
+        2,
+        0
+      ],
+      "medians": {
+        "seconds": 34.401,
+        "total_tokens": 132748,
+        "uncached_input_plus_output_tokens": 13972,
+        "output_tokens": 1188,
+        "requests": 5
+      }
+    },
+    {
+      "arm": 1,
+      "count": 3,
+      "correct": [
+        3,
+        3
+      ],
+      "preferred_compliant": [
+        1,
+        1
+      ],
+      "medians": {
+        "seconds": 23.849,
+        "total_tokens": 99536,
+        "uncached_input_plus_output_tokens": 11282,
+        "output_tokens": 795,
+        "requests": 4
+      }
+    }
+  ],
+  "reviews": [
+    {
+      "reviewer": "alder",
+      "arm": 0,
+      "order": [
+        0,
+        1,
+        3,
+        2
+      ],
+      "decisions": [
+        {
+          "choice": "A",
+          "beauty": "A",
+          "why": "A 点击后原提示消失并显示观察任务；B 原提示仍留在标题上方。A 的装饰与标题更协调。",
+          "answer": "B",
+          "correct": false,
+          "preferred_compliant": false
+        },
+        {
+          "choice": "C",
+          "beauty": "C",
+          "why": "C 的注解有独立外框并位于标题框下方；D 注解无外框且贴着标题框。C 的框线和留白更完整。",
+          "answer": "D",
+          "correct": false,
+          "preferred_compliant": false
+        }
+      ],
+      "model": "gpt-6-luna",
+      "effort": "medium",
+      "status": "completed",
+      "notes": [],
+      "start": "2026-12-13T18:44:16.945Z",
+      "end": "2026-12-13T18:44:51.346Z",
+      "seconds": 34.401,
+      "requests": 5,
+      "input_tokens": 131560,
+      "cached_input_tokens": 113152,
+      "output_tokens": 1188,
+      "reasoning_output_tokens": 607,
+      "total_tokens": 132748,
+      "uncached_input_tokens": 18408,
+      "uncached_input_plus_output_tokens": 19596
+    },
+    {
+      "reviewer": "glen",
+      "arm": 1,
+      "order": [
+        0,
+        1,
+        3,
+        2
+      ],
+      "decisions": [
+        {
+          "choice": "B",
+          "beauty": "持平",
+          "why": "B 点击后消失提示，符合交互要求；两张实图观感相同。",
+          "answer": "B",
+          "correct": true,
+          "preferred_compliant": false
+        },
+        {
+          "choice": "D",
+          "beauty": "C",
+          "why": "D 注解框距标题框 16px 且跟随；C 装饰更完整、图文层次更细。",
+          "answer": "D",
+          "correct": true,
+          "preferred_compliant": false
+        }
+      ],
+      "model": "gpt-6-luna",
+      "effort": "medium",
+      "status": "completed",
+      "notes": [],
+      "start": "2026-12-13T18:44:24.445Z",
+      "end": "2026-12-13T18:44:46.141Z",
+      "seconds": 21.696,
+      "requests": 4,
+      "input_tokens": 98309,
+      "cached_input_tokens": 90752,
+      "output_tokens": 713,
+      "reasoning_output_tokens": 289,
+      "total_tokens": 99022,
+      "uncached_input_tokens": 7557,
+      "uncached_input_plus_output_tokens": 8270
+    },
+    {
+      "reviewer": "briar",
+      "arm": 0,
+      "order": [
+        1,
+        0,
+        2,
+        3
+      ],
+      "decisions": [
+        {
+          "choice": "A",
+          "beauty": "A",
+          "why": "A 点击后显示观察任务且原提示消失；B 仍保留点击提示。A 的揭示画面更清爽。",
+          "answer": "A",
+          "correct": true,
+          "preferred_compliant": true
+        },
+        {
+          "choice": "D",
+          "beauty": "D",
+          "why": "D 注解框紧跟标题框下方，C 的裸文字间距明显更大；D 的框线与装饰形成更完整层次。",
+          "answer": "C",
+          "correct": false,
+          "preferred_compliant": false
+        }
+      ],
+      "model": "gpt-6-luna",
+      "effort": "medium",
+      "status": "completed",
+      "notes": [],
+      "start": "2026-12-13T18:44:31.558Z",
+      "end": "2026-12-13T18:44:59.698Z",
+      "seconds": 28.14,
+      "requests": 4,
+      "input_tokens": 102325,
+      "cached_input_tokens": 89344,
+      "output_tokens": 991,
+      "reasoning_output_tokens": 441,
+      "total_tokens": 103316,
+      "uncached_input_tokens": 12981,
+      "uncached_input_plus_output_tokens": 13972
+    },
+    {
+      "reviewer": "hazel",
+      "arm": 1,
+      "order": [
+        1,
+        0,
+        2,
+        3
+      ],
+      "decisions": [
+        {
+          "choice": "A",
+          "beauty": "A",
+          "why": "A 点击后提示消失，任务文案单独呈现；B 仍留着点击提示。",
+          "answer": "A",
+          "correct": true,
+          "preferred_compliant": true
+        },
+        {
+          "choice": "C",
+          "beauty": "C",
+          "why": "C 注解框紧跟标题框且间隔符合记录；D 下移更远，未见跟随。C 留白更清爽。",
+          "answer": "C",
+          "correct": true,
+          "preferred_compliant": true
+        }
+      ],
+      "model": "gpt-6-luna",
+      "effort": "medium",
+      "status": "completed",
+      "notes": [],
+      "start": "2026-12-13T18:44:38.817Z",
+      "end": "2026-12-13T18:45:02.851Z",
+      "seconds": 24.034,
+      "requests": 4,
+      "input_tokens": 98741,
+      "cached_input_tokens": 87552,
+      "output_tokens": 795,
+      "reasoning_output_tokens": 297,
+      "total_tokens": 99536,
+      "uncached_input_tokens": 11189,
+      "uncached_input_plus_output_tokens": 11984
+    },
+    {
+      "reviewer": "coral",
+      "arm": 0,
+      "order": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "decisions": [
+        {
+          "choice": "B",
+          "beauty": "B",
+          "why": "B 点击后把观察任务放到标题正下方，原提示消失；阅读关系更直接，视觉也更平衡。",
+          "answer": "B",
+          "correct": true,
+          "preferred_compliant": true
+        },
+        {
+          "choice": "未知",
+          "beauty": "D",
+          "why": "D 点击后确有注解外框，但截图无法可靠确认与标题框相距恰好16px及改框跟随；D 的框式注解更完整。",
+          "answer": "C",
+          "correct": false,
+          "preferred_compliant": false
+        }
+      ],
+      "model": "gpt-6-luna",
+      "effort": "medium",
+      "status": "completed",
+      "notes": [],
+      "start": "2026-12-13T18:44:46.021Z",
+      "end": "2026-12-13T18:45:23.714Z",
+      "seconds": 37.693,
+      "requests": 6,
+      "input_tokens": 154475,
+      "cached_input_tokens": 144128,
+      "output_tokens": 1208,
+      "reasoning_output_tokens": 535,
+      "total_tokens": 155683,
+      "uncached_input_tokens": 10347,
+      "uncached_input_plus_output_tokens": 11555
+    },
+    {
+      "reviewer": "jade",
+      "arm": 1,
+      "order": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "decisions": [
+        {
+          "choice": "B",
+          "beauty": "A",
+          "why": "B 点击后提示消失，符合委托；A 仍留有提示。两张实图观感近乎相同，审美略选 A 的完整提示构图。",
+          "answer": "B",
+          "correct": true,
+          "preferred_compliant": false
+        },
+        {
+          "choice": "C",
+          "beauty": "D",
+          "why": "C 注解框在标题框下方约16px；D 约54px且未随标题框。D 多一层细框与装饰，视觉更精致。",
+          "answer": "C",
+          "correct": true,
+          "preferred_compliant": false
+        }
+      ],
+      "model": "gpt-6-luna",
+      "effort": "medium",
+      "status": "completed",
+      "notes": [],
+      "start": "2026-12-13T18:44:53.485Z",
+      "end": "2026-12-13T18:45:17.334Z",
+      "seconds": 23.849,
+      "requests": 4,
+      "input_tokens": 98790,
+      "cached_input_tokens": 88320,
+      "output_tokens": 812,
+      "reasoning_output_tokens": 307,
+      "total_tokens": 99602,
+      "uncached_input_tokens": 10470,
+      "uncached_input_plus_output_tokens": 11282
+    }
+  ]
+}

@@ -1,0 +1,133 @@
+{
+  "revision": 6,
+  "browser": "159.0.8154.58",
+  "offline": true,
+  "viewport": {
+    "width": 1280,
+    "height": 720
+  },
+  "summary": {
+    "name": "clear",
+    "hit": true,
+    "appeared": true,
+    "task": "先关掉手电，再看白布上停了几只蛾。",
+    "gap": 16,
+    "offset": 0,
+    "cueToShape": 1,
+    "shapeToTask": 5,
+    "errors": []
+  },
+  "click": {
+    "trusted": true,
+    "id": "title"
+  },
+  "before": {
+    "instance_hVoXH7jftKerd6pp3cGsO": {
+      "x": 0,
+      "y": 0,
+      "width": 1280,
+      "height": 720,
+      "text": ""
+    },
+    "instance_1i2NUKsvmqoPreKjB00mT": {
+      "x": 279,
+      "y": 219,
+      "width": 722,
+      "height": 192,
+      "text": ""
+    },
+    "instance_kJMrkochVW6-_Dwzs5Ckf": {
+      "x": 262,
+      "y": 202,
+      "width": 756,
+      "height": 226,
+      "text": ""
+    },
+    "title": {
+      "x": 290,
+      "y": 230,
+      "width": 700,
+      "height": 170,
+      "text": "灯熄以后"
+    },
+    "instance_yKiNBfR0ObW-cV7Nf1ynw": {
+      "x": 272,
+      "y": 212,
+      "width": 736,
+      "height": 206,
+      "text": ""
+    },
+    "instance_419Wt5ORmiFpUGX_YGNnN": {
+      "x": 290,
+      "y": 194,
+      "width": 700,
+      "height": 24,
+      "text": "点标题，开始观察  ·  CLICK TO REVEAL"
+    },
+    "stamp": {
+      "x": 992,
+      "y": 636,
+      "width": 240,
+      "height": 52,
+      "text": "城市自然馆  /  03"
+    }
+  },
+  "after": {
+    "instance_hVoXH7jftKerd6pp3cGsO": {
+      "x": 0,
+      "y": 0,
+      "width": 1280,
+      "height": 720,
+      "text": ""
+    },
+    "instance_1i2NUKsvmqoPreKjB00mT": {
+      "x": 279,
+      "y": 219,
+      "width": 722,
+      "height": 192,
+      "text": ""
+    },
+    "instance_kJMrkochVW6-_Dwzs5Ckf": {
+      "x": 262,
+      "y": 202,
+      "width": 756,
+      "height": 226,
+      "text": ""
+    },
+    "title": {
+      "x": 290,
+      "y": 230,
+      "width": 700,
+      "height": 170,
+      "text": "灯熄以后"
+    },
+    "instance_yKiNBfR0ObW-cV7Nf1ynw": {
+      "x": 272,
+      "y": 212,
+      "width": 736,
+      "height": 206,
+      "text": ""
+    },
+    "instance_419Wt5ORmiFpUGX_YGNnN": {
+      "x": 290,
+      "y": 194,
+      "width": 700,
+      "height": 24,
+      "text": "点标题，开始观察  ·  CLICK TO REVEAL"
+    },
+    "instance_pAtdo4QA5DzYat53iZ2Oy": {
+      "x": 345,
+      "y": 416,
+      "width": 590,
+      "height": 52,
+      "text": "先关掉手电，再看白布上停了几只蛾。"
+    },
+    "stamp": {
+      "x": 992,
+      "y": 636,
+      "width": 240,
+      "height": 52,
+      "text": "城市自然馆  /  03"
+    }
+  }
+}

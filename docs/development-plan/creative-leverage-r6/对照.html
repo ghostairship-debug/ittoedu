@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="zh-CN"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>让作者保留选择 · 果铃创作研究 06</title>
+<style>
+:root{--paper:#f6f3eb;--ink:#132f36;--sub:#496165;--line:#b2c0b9;--red:#a03720}
+*{box-sizing:border-box}body{margin:auto;color:var(--ink);background:var(--paper);font:16px/1.75 "Microsoft YaHei",sans-serif}
+main{max-width:1460px;margin:auto;padding:0 clamp(18px,5vw,78px) 3em}header,footer,.actions,.ribbon{display:flex;flex-wrap:wrap;align-items:center;gap:10px 20px}
+header,footer{justify-content:space-between;padding:20px 0;border-bottom:1px solid var(--ink);font-size:14px}
+header b{letter-spacing:.13em}a{color:var(--ink);text-decoration-thickness:1px;text-underline-offset:5px}a:hover{color:var(--red)}
+section{padding:clamp(28px,4vw,58px) 0;border-bottom:1px solid var(--line)}
+h1,h2,h3{font:600 clamp(32px,4.4vw,64px)/1.23 "STZhongsong",SimSun,serif;letter-spacing:.015em;margin:0 0 .38em}
+h2{font-size:clamp(26px,3vw,42px)}h3{font-size:25px}p{margin:.5em 0 1em}p,figcaption{color:var(--sub)}strong{color:var(--ink)}
+sup,.idx{font:bold 13px/2 Consolas,monospace;letter-spacing:.14em;color:var(--red);display:block;margin:0 0 1em}
+.pair{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(315px,1fr);align-items:center;gap:clamp(20px,3.5vw,62px)}
+.even{grid-template-columns:repeat(2,minmax(0,1fr))}
+figure{margin:0;min-width:0}figure>a{display:block}img{display:block;width:100%;height:auto}figcaption{font-size:14px;padding-top:10px;font-variant-numeric:tabular-nums}
+.action,button{font:inherit;line-height:1.4;color:var(--ink);background:none;padding:9px 16px;border:1px solid var(--line);text-decoration:none;cursor:pointer}
+button[aria-pressed=true],.action{background:var(--ink);color:white;border-color:var(--ink)}.action:hover,button:hover{background:var(--red);color:white;border-color:var(--red)}
+.ribbon{gap:6px;margin-top:16px;font-size:14px}.actions{font-size:15px;margin:18px 0 0}
+aside{max-width:770px}.wide{margin:0 0 1.4em;font-size:18px;max-width:49em}
+table{width:100%;border-collapse:collapse;color:var(--ink);font:15px/1.6 "Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums}
+td,th{text-align:right;border-bottom:1px solid var(--line);padding:11px 3px}td:first-child,th:first-child{text-align:left}
+#notes{line-height:1.8;min-height:5.4em;margin:1em 0}footer{border:none;color:var(--sub)}small{font-size:14px}
+@media(max-width:950px){.pair{grid-template-columns:1fr}aside{max-width:none}#intro aside{grid-row:1}.action,button{padding:9px 12px}#notes{min-height:unset}}
+@media(max-width:500px){body{font-size:15px}.wide{font-size:16px}table{font-size:13px}.ribbon{font-size:13px}.actions{font-size:14px}header{gap:3px}#intro{padding-top:24px}}
+</style></head>
+<body><main>
+<header><b>果铃工作台　／　创作研究 06</b><nav class="actions" style="margin:0"><a href="#choice">选稿</a><a href="#retain">改稿</a><a href="#transfer">迁移</a><a href="README.md">报告</a></nav></header>
+<section class="pair" id="intro">
+<figure><a href="evidence/structure/print-0.png"><img id="hero" alt="纸上回旋，轮廓穿过上字" src="evidence/structure/print-0.png"></a>
+<div class="ribbon" id="heroBtns"><button aria-pressed="true">切过「上」</button><button aria-pressed="false">避开「上」</button></div>
+<figcaption id="caption">在形内的「上」字墨迹占 49.8%。画幅、字号、轮廓不动，整行外伸 38%。</figcaption></figure>
+<aside><span class="idx">01　/　作者与软件</span>
+<h1>一笔从哪里<br>穿过去？</h1>
+<p>作者画轮廓，选出要强调的字。软件测出笔画，在 47 个可见位置里找出两个不同的切法。左移还是右移，由作者看画面决定。</p>
+<div class="actions"><a class="action" href="../../../scripts/research/creative-leverage-r6/structure/index.html#shape-study">换个字试排 ↗</a><a href="ink.md">实测记录</a></div>
+<p><small>独立样件 · 未并入果铃 · 刷新后复原</small></p></aside></section>
+<section id="choice">
+<span class="idx">02　/　六位 LUNA 的选择</span>
+<h2>五位更喜欢 Loam，只有 Sand 会跟随</h2>
+<p class="wide">同一份委托，两份作者原稿。要求点标题后出现的注解框距标题框 16 像素，改框后继续跟随。可见边线容易让人误判。</p>
+<div class="pair even">
+<figure><a href="evidence/retain/sand.png"><img src="evidence/retain/sand.png" alt="Sand 点击后实图"></a><figcaption><strong>Sand</strong>　对象框距 16 px，直接跟随。审美偏好 1 票。</figcaption></figure>
+<figure><a href="evidence/retain/original-after.png"><img src="evidence/retain/original-after.png" alt="Loam 点击后实图"></a><figcaption><strong>Loam</strong>　对象框距 54 px，未见直接跟随。审美偏好 5 票。</figcaption></figure>
+</div>
+<div class="pair even" style="margin-top:2em">
+<table><thead><tr><th>观察方式</th><th>提示退场</th><th>改框跟随</th><th>中位秒</th></tr></thead>
+<tbody><tr><td>前后八张图</td><td>2 / 3</td><td>0 / 3</td><td>34.40</td></tr>
+<tr><td>四张图和实测</td><td>3 / 3</td><td>3 / 3</td><td>23.85</td></tr></tbody></table>
+<aside><p>两道旧题分开计。第二题有一位只看图的评审答未知。模型知道事实后，仍然可以喜欢另一稿。表中只计评审会话，含加载等待的四次页面重放另耗 3.37 秒。</p>
+<a href="choice.md">查看全部选择与 Token</a></aside></div></section>
+<section id="retain" class="pair">
+<figure><a href="evidence/retain/clear-after.png"><img src="evidence/retain/clear-after.png" alt="Loam 收窄衬底后，任务保持居中" id="edit"></a><figcaption>点击图片查看全幅。三份修订均从同一原稿派生。</figcaption></figure>
+<aside><span class="idx">03　/　保留作者的选择</span><h2>只借来一条关系</h2>
+<div class="ribbon" id="editBtns"><button aria-pressed="false">原稿</button><button aria-pressed="false">补跟随</button><button aria-pressed="true">让开衬底</button><button aria-pressed="false">放大标题</button></div>
+<p id="notes" aria-live="polite">外扩从 24 收回到 11 px，原有上提示与衬底空出 1 px，衬底与任务卡空出 5 px。卡中文字仍偏下。</p>
+<div class="actions"><a class="action" href="evidence/retain/clear.html">实点标题 ↗</a><a href="evidence/retain/clear.glx" download>可编辑 GLX</a><a href="retain.md">冷开记录</a></div>
+<p><small>研究脚本经内部文档事务另存。保留所有对象 ID 和交互规则。未对修后稿重评审美。</small></p></aside></section>
+<section id="transfer"><span class="idx">04　/　同一算法换输入</span>
+<h2>边界知道哪里有墨，作者知道哪里有意义</h2>
+<div class="pair even">
+<figure><img src="evidence/structure/tide-picks.png" alt="潮汐线，两处建议"><figcaption>换形和文字，选「汐」。避开这个字时，轮廓碰到了「潮」的左侧。</figcaption></figure>
+<figure><img src="evidence/structure/graphic.png" alt="矢量剧场脚灯与背景边缘相交或分离"><figcaption>同一算法直接读取灯座图形，在 131 处位置比较穿过与让开。</figcaption></figure>
+</div></section>
+<section class="pair">
+<figure><img id="lamps" src="evidence/curves/stage-before.png" alt="沿弯曲舞台排布的脚灯"><div class="ribbon" id="lampBtns"><button aria-pressed="true">原曲线 · 19 盏</button><button aria-pressed="false">改曲线 · 20 盏</button></div></figure>
+<aside><span class="idx">05　/　保留反例</span><h2>能少写多少？</h2><p>剧场脚灯和浮游生物共用沿线排布。把美术、接口说明和调用都算上，软件预供函数只比作者自行复用少 3.57% 的输入字节。作者还要自带函数时，反而多写 212 字节。</p>
+<div class="actions"><a href="../../../scripts/research/creative-leverage-r6/curves/index.html">亲自改曲线 ↗</a><a href="curves.md">成本分解</a></div></aside></section>
+<footer><span>2026.12.14　·　离线研究样件　·　未合并</span><a href="validation.md">什么证据足以改变合并决定</a></footer>
+</main>
+<script>
+function viewer(buttons,id,base,files,labels,caption){
+ const all=Array.from(document.querySelectorAll('#'+buttons+' button')), img=document.getElementById(id)
+ all.forEach((b,i)=>b.onclick=()=>{
+   const src='evidence/'+base+'/'+files[i]+'.png'
+   img.src=src; img.alt=b.innerText
+   if(img.parentElement.tagName==='A')img.parentElement.setAttribute('href',src)
+   if(caption)document.getElementById(caption).textContent=labels[i]
+   all.forEach(t=>t.setAttribute('aria-pressed',String(t===b)))
+ })
+}
+viewer('heroBtns','hero','structure',['print-0','print-1'],['在形内的「上」字墨迹占 49.8%。画幅、字号、轮廓不动，整行外伸 38%。','「上」字墨迹全部进入形内。整行外伸 28%，边缘从字缝通过。'],'caption')
+viewer('editBtns','edit','retain',['original-after','linked-after','clear-after','clear-resized-after'],[
+'原稿任务卡在标题框下方 54 px。注解有完整底色和细边框，上方提示被衬底边线穿过。',
+'补入 16 px 跟随，保留原来 590 px 的宽度与水平居中。位置满足要求，卡片却与衬底重叠 8 px。',
+'外扩从 24 收回到 11 px，原有上提示与衬底空出 1 px，衬底与任务卡空出 5 px。卡中文字仍偏下。',
+'标题由 700 × 170 改为 732 × 202。冷开后实点，任务卡右移 16 px、下移 32 px，居中偏差仍为零。'],'notes')
+viewer('lampBtns','lamps','curves',['stage-before','stage-after'])
+</script></body></html>

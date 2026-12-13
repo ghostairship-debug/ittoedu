@@ -1,0 +1,207 @@
+{
+  "name": "clear",
+  "edits": [
+    {
+      "type": "instance.patch",
+      "instanceId": "instance_1i2NUKsvmqoPreKjB00mT",
+      "patch": {
+        "frameLink": {
+          "anchorId": "title",
+          "relation": "behind",
+          "padding": 11
+        }
+      }
+    }
+  ],
+  "planned": [
+    {
+      "type": "instance.patch",
+      "instanceId": "instance_1i2NUKsvmqoPreKjB00mT",
+      "patch": {
+        "frameLink": {
+          "anchorId": "title",
+          "relation": "behind",
+          "padding": 11
+        }
+      }
+    },
+    {
+      "type": "frame.set",
+      "instanceId": "instance_1i2NUKsvmqoPreKjB00mT",
+      "frame": {
+        "width": 722,
+        "height": 192,
+        "transform": [
+          1,
+          0,
+          0,
+          1,
+          279,
+          219
+        ]
+      }
+    }
+  ],
+  "receipt": {
+    "status": "applied",
+    "documentId": "23a4d338-b869-4268-b0d2-12caccea8fc0",
+    "operationId": "3fd05c90-e472-4ef6-823b-c78f0759cefd",
+    "beforeRevision": 5,
+    "revision": 6,
+    "persistence": "recoverable",
+    "appliedChanges": {
+      "changes": [
+        {
+          "path": [
+            "instances",
+            "instance_1i2NUKsvmqoPreKjB00mT",
+            "frameLink"
+          ],
+          "exists": true,
+          "value": {
+            "anchorId": "title",
+            "relation": "behind",
+            "padding": 11
+          }
+        },
+        {
+          "path": [
+            "instances",
+            "instance_1i2NUKsvmqoPreKjB00mT",
+            "frame"
+          ],
+          "exists": true,
+          "value": {
+            "width": 722,
+            "height": 192,
+            "transform": [
+              1,
+              0,
+              0,
+              1,
+              279,
+              219
+            ]
+          }
+        }
+      ],
+      "affectedTargets": [
+        "instance_1i2NUKsvmqoPreKjB00mT"
+      ]
+    }
+  },
+  "before": {
+    "revision": 5,
+    "gap": 16,
+    "offset": 0,
+    "anchor": {
+      "width": 700,
+      "height": 170,
+      "transform": [
+        1,
+        0,
+        0,
+        1,
+        290,
+        230
+      ]
+    },
+    "target": {
+      "width": 590,
+      "height": 52,
+      "transform": [
+        1,
+        0,
+        0,
+        1,
+        345,
+        416
+      ]
+    },
+    "link": {
+      "anchorId": "title",
+      "relation": "below",
+      "gap": 16,
+      "align": "center"
+    },
+    "shape": {
+      "width": 748,
+      "height": 218,
+      "transform": [
+        1,
+        0,
+        0,
+        1,
+        266,
+        206
+      ]
+    },
+    "padding": 24,
+    "ruleId": "f65d2882-14a5-43b8-8d85-6581846225d1"
+  },
+  "cold": {
+    "revision": 6,
+    "gap": 16,
+    "offset": 0,
+    "anchor": {
+      "width": 700,
+      "height": 170,
+      "transform": [
+        1,
+        0,
+        0,
+        1,
+        290,
+        230
+      ]
+    },
+    "target": {
+      "width": 590,
+      "height": 52,
+      "transform": [
+        1,
+        0,
+        0,
+        1,
+        345,
+        416
+      ]
+    },
+    "link": {
+      "anchorId": "title",
+      "relation": "below",
+      "gap": 16,
+      "align": "center"
+    },
+    "shape": {
+      "width": 722,
+      "height": 192,
+      "transform": [
+        1,
+        0,
+        0,
+        1,
+        279,
+        219
+      ]
+    },
+    "padding": 11,
+    "ruleId": "f65d2882-14a5-43b8-8d85-6581846225d1"
+  },
+  "retainedOnOpen": true,
+  "savedClean": true,
+  "undoDepth": 1,
+  "sameIds": true,
+  "sameRule": true,
+  "sameResources": true,
+  "changed": [
+    {
+      "id": "instance_1i2NUKsvmqoPreKjB00mT",
+      "name": "标题衬底",
+      "fields": [
+        "frame",
+        "frameLink"
+      ]
+    }
+  ]
+}

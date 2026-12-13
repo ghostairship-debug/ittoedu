@@ -1,0 +1,230 @@
+<!doctype html>
+<html lang="zh">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>形与字之间 · 果铃研究样件</title>
+<style>
+*{box-sizing:border-box}body{background:#e9e7df;color:#1c282c;margin:auto;padding:28px clamp(14px,4vw,68px);max-width:1660px;font:14px/1.55 "Microsoft YaHei",sans-serif}
+header,nav,main,label,.flex{display:flex;align-items:center;gap:10px}header{justify-content:space-between;flex-wrap:wrap;margin-bottom:22px}
+h1{font:600 27px 'STZhongsong',SimSun,serif;margin:0 0 2px}small{font-size:12px;color:#566663}button,input,select,textarea{font:inherit;color:inherit;min-width:0;accent-color:#215a58}
+button,select{border:1px solid #b7b9af;padding:8px 15px;background:none;cursor:pointer}button:hover{border-color:#215a58}
+button[aria-pressed=true],#reveal{background:#193d3e;color:#fff;border-color:#193d3e}nav{gap:6px;flex-wrap:wrap}
+main{align-items:flex-start;gap:28px}section{flex:1;min-width:0}figure{margin:0;overflow:hidden;box-shadow:0 8px 19px #2c28221a}
+svg{display:block;width:100%;height:auto}aside{flex:0 0 288px;border-top:1px solid #364b49}aside>label,.flex{margin:12px 0}label{justify-content:space-between}
+input[type=text],textarea,select{border:1px solid #c1c3ba;background:#f9f8f288;padding:6px;width:192px}input[type=range]{margin:0;width:142px}
+output{width:38px;text-align:right;font-variant-numeric:tabular-nums}summary{cursor:pointer}textarea{display:block;width:100%;font:13px/1.5 monospace;margin:8px 0}p{margin:7px 0}details{margin-top:12px;padding:14px 0;border-top:1px solid #b7b9af}
+#info{font-size:13px}#info.bad{color:#a43317;font-weight:bold}#reveal{margin-left:auto;white-space:nowrap}
+@media(max-width:950px){main{display:block}aside{max-width:430px}input[type=range]{width:50%}}
+</style>
+<header>
+<div><h1>形与字之间</h1><small>研究样件　/　同一条手绘轮廓，同一行原文</small></div>
+<nav aria-label="关系试稿">
+<button data-n="0">01　围合</button><button data-n="1">02　穿行</button><button data-n="2">03　留白揭晓</button><button data-n="3">反例　容不下</button>
+</nav>
+</header>
+<main>
+<section>
+<figure><svg id="art" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 680" role="img" aria-label="抽象版画与可改文字">
+<defs>
+  <path id="outline"/>
+  <clipPath id="cut"><use href="#outline"/></clipPath>
+  <g id="type" font-family="STZhongsong, SimSun, serif" font-weight="bold" paint-order="stroke" stroke-linejoin="round"></g>
+  <filter id="grain"><feTurbulence type="fractalNoise" baseFrequency=".72" numOctaves="3" stitchTiles="stitch"/></filter>
+  <radialGradient id="fade"><stop offset="0" stop-color="black"/><stop offset=".48" stop-color="#111"/><stop offset="1" stop-color="white"/></radialGradient>
+  <mask id="quiet" maskUnits="userSpaceOnUse" x="0" y="0" width="1120" height="680">
+    <rect width="1120" height="680" fill="white"/><ellipse id="zone" fill="url(#fade)"/>
+  </mask>
+</defs>
+<rect id="ground" width="1120" height="680"/>
+<g id="outside" mask="url(#quiet)"></g>
+<use id="paperText" href="#type"/>
+<g clip-path="url(#cut)">
+  <rect id="body" width="1120" height="680"/>
+  <g id="inside" mask="url(#quiet)"></g>
+  <use id="bodyText" href="#type"/>
+</g>
+<rect width="1120" height="680" filter="url(#grain)" opacity=".17" style="mix-blend-mode:overlay;pointer-events:none"/>
+<g id="guide" fill="none" stroke="#dc4615" stroke-width="2" stroke-dasharray="7 5"></g>
+</svg></figure>
+<div class="flex"><div><p id="intent"></p><p id="info" aria-live="polite"></p></div><button id="reveal" hidden>揭晓</button></div>
+</section>
+<aside>
+<label>原文<input type="text" id="words" value="纸上回旋"></label>
+<label>文字落点<select id="seat"><option value="inside">留在形内</option><option value="left">穿过左缘</option><option value="right">穿过右缘</option></select></label>
+<label>字号<input id="size" type="range" min="46" max="235"><output></output></label>
+<label>每行字数<input id="wrap" type="range" min="1" max="12"><output></output></label>
+<label>目标高度<input id="level" type="range" min="10" max="90"><output></output></label>
+<label><span id="xLabel">内侧对齐</span><input id="at" type="range" min="0" max="100"><output></output></label>
+<label><span id="gapLabel">留边</span><input id="gap" type="range" min="0" max="86"><output></output></label>
+<label>形体旋转<input id="angle" type="range" min="-180" max="180"><output></output></label>
+<label>形体大小<input id="zoom" type="range" min="45" max="220"><output></output></label>
+<label>左右移形<input id="offset" type="range" min="-40" max="40"><output></output></label>
+<div class="flex"><label><input type="checkbox" id="negative">反白</label><label><input type="checkbox" id="wait">揭晓</label><label><input type="checkbox" id="simple">素形</label><label><input type="checkbox" id="debug">边界</label></div>
+<details><summary>更换 SVG 路径与配色</summary>
+<small>粘贴闭合路径的 d 值。坐标范围不限，浏览器按轮廓重新取样。</small>
+<textarea id="d" rows="5">M16 250 C129 54 257 199 459 58 C626 -59 797 28 740 145 C683 262 869 226 1010 89 C1000 330 890 653 555 545 C411 499 278 703 95 520 C6 431 174 279 16 250 Z</textarea>
+<div class="flex"><label>墨<input id="ink" type="color" value="#0e3346"></label><label>纸<input id="paper" type="color" value="#ffefd0"></label><label>套色<input id="red" type="color" value="#ed592e"></label></div>
+</details>
+<small>切换试稿仅改关系参数，保留当前文字、路径和颜色。画面未保存，刷新还原。</small>
+</aside>
+</main>
+<script>
+const $ = id => document.getElementById(id)
+const W=1120, H=680, NS='http://www.w3.org/2000/svg'
+const sheet = document.createElement('canvas')
+sheet.width=W; sheet.height=H
+const g = sheet.getContext('2d',{willReadFrequently:true})
+const attrs = (node,values) => {for(const [k,v] of Object.entries(values)) node.setAttribute(k,v)}
+const trials=[
+  {seat:'inside',size:142,wrap:12,level:50,at:50,gap:32,angle:4,zoom:103,offset:0,negative:false,wait:false},
+  {seat:'left',size:168,wrap:12,level:53,at:44,gap:22,angle:-56,zoom:159,offset:16,negative:false,wait:false},
+  {seat:'inside',size:147,wrap:2,level:48,at:6,gap:28,angle:19,zoom:138,offset:9,negative:true,wait:true},
+  {seat:'inside',size:211,wrap:12,level:50,at:50,gap:32,angle:4,zoom:103,offset:0,negative:false,wait:false}
+]
+let revealed=false
+function choose(i) {
+  for (const [id,value] of Object.entries(trials[i])) {
+    const control=$(id)
+    if(control.type==='checkbox') control.checked=value
+    else control.value=value
+  }
+  document.querySelectorAll('nav button').forEach((b,j)=>b.setAttribute('aria-pressed',i===j))
+  revealed=false
+  draw()
+}
+function transformShape() {
+  // The SVG path is shared by the print, the text clip and the raster measurement.
+  const d=$('d').value, outline=$('outline')
+  outline.setAttribute('d',d)
+  const b=outline.getBBox()
+  if(!b.width || !b.height) return
+  const matrix=new DOMMatrix().translate(W*(.5+ +$('offset').value/100),H/2)
+    .rotate(+$('angle').value).scale(Math.min(W*.94/b.width,H*.92/b.height)*$('zoom').value/100)
+    .translate(-b.x-b.width/2,-b.y-b.height/2)
+  outline.setAttribute('transform',matrix.toString())
+  outline.setAttribute('vector-effect','non-scaling-stroke')
+  g.save();g.clearRect(0,0,W,H);g.setTransform(matrix);g.fill(new Path2D(d));g.restore()
+  return g.getImageData(0,0,W,H).data
+}
+function lettering() {
+  const size=+$('size').value, wrap=+$('wrap').value, letters=Array.from($('words').value)
+  const type=$('type')
+  type.replaceChildren()
+  attrs(type,{'font-size':size,'letter-spacing':size*.065})
+  for(let i=0; i<letters.length;i+=wrap) {
+    const line=document.createElementNS(NS,'text')
+    line.textContent=letters.slice(i,i+wrap).join('')
+    line.setAttribute('y',i/wrap*size*1.09)
+    type.append(line)
+  }
+  return type.getBBox()
+}
+// Intersect every occupied row through the height of the text (including its margin).
+// Choose the nearest possible seat. In an impossible case keep the widest real strip.
+function findBand(alpha,w,h,desired,crossing) {
+  const span=crossing ? 1 : Math.max(1,Math.ceil(h))
+  const count=new Uint16Array(W)
+  let best
+  for(let y=0;y<H;y++) {
+    const end=y*W*4+3
+    for(let x=0;x<W;x++){
+      const p=end+x*4
+      count[x]+=(alpha[p]>=128)-(y>=span && alpha[p-span*W*4]>=128)
+    }
+    if(y<span-1) continue
+    let x=0
+    while(x<W){
+      if(count[x]!==span){x++;continue}
+      const l=x
+      while(x<W && count[x]===span) x++
+      const cy=y+1-span/2, width=x-l
+      const missing=crossing ? 0 : Math.max(0,w-width)
+      const distance=Math.abs(cy-desired)
+      if (!best || missing<best.missing || missing===best.missing &&
+        (distance<best.distance || distance===best.distance && width>best.width))
+        best={l,r:x,cy,width,missing,distance}
+    }
+  }
+  return best
+}
+// Print study. Each impression reuses the same outline. The quiet zone follows live text.
+function impressions(b,x,y,gap) {
+  const ink=$('ink').value, paper=$('paper').value, red=$('red').value, neg=$('negative').checked
+  const back=neg ? ink : paper, front=neg ? paper : ink
+  $('ground').setAttribute('fill',back)
+  $('body').setAttribute('fill',front)
+  const offset=W*$('offset').value/100
+  const cx=W*.42+offset, cy=H*.54
+  let bands='',outer=''
+  const detailed=!$('simple').checked
+  for(let i=0;detailed&&i<62;i++){
+    const scale=1-i*.0135
+    const move=`translate(${cx} ${cy}) rotate(${i*.85}) scale(${scale}) translate(${-cx} ${-cy})`
+    const stroke=i<9||i>48 ? red : neg ? ink : '#56b5ad'
+    const weight=i<7?8-i*.88:i%8===1 ? 4 : 1.3
+    bands+=`<use href="#outline" transform="${move}" fill="none" stroke="${stroke}" stroke-width="${weight}" vector-effect="non-scaling-stroke" opacity="${neg?.74:1}"/>`
+  }
+  for(let i=1;detailed&&i<=12;i++){
+    const move=`translate(${cx} ${cy}) rotate(${-i*.65}) scale(${1+i*.014}) translate(${-cx} ${-cy})`
+    outer+=`<use href="#outline" transform="${move}" fill="none" stroke="${i===4 ? red : front}" stroke-width="${i===4?3:1}" opacity="${i===4?.96:.46}"/>`
+  }
+  $('inside').innerHTML=bands
+  $('outside').innerHTML=outer
+  attrs($('zone'),{cx:x+b.width/2,cy:y+b.height/2,rx:b.width*.95+gap,ry:b.height*.96+gap})
+  const show=!$('wait').checked||revealed
+  const pos=`translate(${x-b.x} ${y-b.y})`
+  for(const [node,color,bg] of [[$('paperText'),front,back],[$('bodyText'),back,front]]){
+    attrs(node,{transform:pos,fill:color,stroke:bg,'stroke-width':7,opacity:show?1:0})
+  }
+}
+function draw() {
+  document.querySelectorAll('input[type=range]').forEach(input=>{
+    input.nextElementSibling.value=input.id==='wrap' && input.value>=$('words').value.length ? '单行' :
+      input.value+({angle:'°',level:'%',at:'%',zoom:'%',offset:'%'}[input.id]||'')
+  })
+  const b=lettering(), pixels=transformShape()
+  const seat=$('seat').value, cross=seat!=='inside', side=seat==='left'?'左':'右'
+  const gap=+$('gap').value, at=+$('at').value/100, h=b.height+2*gap, w=b.width+2*gap
+  $('xLabel').textContent=cross?'伸出形外':'内侧对齐'
+  $('gapLabel').textContent=cross?'纹理退让':'留边'
+  $('reveal').hidden=!$('wait').checked
+  $('reveal').textContent=revealed?'收起文字':'揭晓文字'
+  const band=pixels && findBand(pixels,w,h,H*$('level').value/100,cross)
+  const edge=band && (seat==='left'?band.l:band.r)
+  let x=(W-b.width)/2, y=(H-b.height)/2
+  if(band){
+    y=band.cy-b.height/2
+    x=cross ? edge-b.width*(seat==='left'?at:1-at) : band.l+gap+(band.width-w)*at
+  }
+  const visible=x>=0&&y>=0&&x+b.width<=W&&y+b.height<=H
+  const issue=!pixels?'没有可测的闭合轮廓。': !band?'没有贯穿整段字高的空间。':
+    band.missing>0 ? `最宽可用 ${band.width}，还缺 ${Math.ceil(band.missing)}。${visible?'已保留原字号。':'文字超出画布。'}` :
+    !visible?'文字超出画布。':cross&&(edge===0||edge===W||band.width<b.width*(1-at))?'穿过画框或对侧边缘，未达到指定比例。':''
+  $('intent').textContent=cross? `让标题穿过形体${side}缘，沿文字中线向外伸 ${Math.round(at*100)}%。交点两侧自动反色。` :
+    `让轮廓包住${ $('type').childElementCount }行文字，四周留 ${gap}。${$('wait').checked?'先露出留白，按下按钮显示原文。':''}`
+  $('info').textContent=(cross ? `交点横坐标为 ${edge??'—'}。` :
+    `文字连留边需要 ${Math.ceil(w)} × ${Math.ceil(h)}。`) +
+    (issue || (cross?'':`采用的连续宽度为 ${band.width}。`))
+  $('info').className=issue?'bad':''
+  impressions(b,x,y,gap)
+  const guide=$('guide')
+  guide.replaceChildren()
+  if($('debug').checked&&band){
+    const available=cross ? `<circle cx="${edge}" cy="${band.cy}" r="8" fill="#e45122" stroke="white" stroke-dasharray="none"/>` :
+      `<rect x="${band.l}" y="${y-gap}" width="${band.width}" height="${h}" stroke="#179c96" stroke-dasharray="none" stroke-width="5"/>`
+    guide.innerHTML=available+`<rect x="${cross?x:x-gap}" y="${cross?y:y-gap}" width="${cross?b.width:w}" height="${cross?b.height:h}" stroke-width="3"/>`
+    if(!cross)$('info').textContent+=' 青框是可用范围，橙框是需求。'
+  }
+}
+document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>choose(+b.dataset.n))
+$('reveal').onclick=()=>{revealed=!revealed;draw()}
+document.querySelector('aside').oninput=ev=>{
+  if(ev.target===$('wait'))revealed=false
+  if(ev.target.id in trials[0])document.querySelectorAll('nav button').forEach(b=>b.setAttribute('aria-pressed',false))
+  draw()
+}
+choose(0)
+</script>
+<script src="boundary.js"></script>
+<script src="ink.js"></script>
+</html>

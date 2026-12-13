@@ -1,0 +1,1 @@
+along(path,{brush,step,size:[头倍率,尾倍率],at:{序号:{use,turn,k}}}) 返回 SVG 片段。path 是一条原生路径，brush 是以原点为锚、向右为切线的图形 ID。沿弧长每 step 排一个。at 可省，从 0 编号，null 跳过，use 换图，turn 加角度，k 乘倍率。

@@ -1,0 +1,143 @@
+{
+  "fixture": "output/amp-r6/fixtures/round5",
+  "totals": {
+    "before_first_call_seconds": 571.431,
+    "complete_seconds": 1014.529,
+    "before_first_call_requests": 18,
+    "requests": 59,
+    "before_first_call_output_tokens": 21837,
+    "before_first_call_reasoning_tokens": 5068,
+    "output_tokens": 31823,
+    "reasoning_output_tokens": 8523,
+    "input_tokens": 1955876,
+    "cached_input_tokens": 1844864,
+    "document_calls": 43,
+    "document_ms": 2303,
+    "failed_renders": 3,
+    "failed_render_ms": 38765
+  },
+  "authors": {
+    "oak": {
+      "first_call_at": "2026-12-13T17:50:33.111Z",
+      "before_first_call_seconds": 273.168,
+      "complete_seconds": 396.472,
+      "before_first_call_requests": 8,
+      "requests": 17,
+      "before_first_call_output_tokens": 10540,
+      "before_first_call_reasoning_tokens": 2574,
+      "output_tokens": 13956,
+      "reasoning_output_tokens": 4372,
+      "input_tokens": 568405,
+      "cached_input_tokens": 543232,
+      "document_calls": 18,
+      "document_ms": 962,
+      "failed_renders": 0,
+      "failed_render_ms": 0
+    },
+    "shale": {
+      "first_call_at": "2026-12-13T17:46:46.015Z",
+      "before_first_call_seconds": 38.096,
+      "complete_seconds": 67.308,
+      "before_first_call_requests": 2,
+      "requests": 6,
+      "before_first_call_output_tokens": 1532,
+      "before_first_call_reasoning_tokens": 319,
+      "output_tokens": 2222,
+      "reasoning_output_tokens": 552,
+      "input_tokens": 153644,
+      "cached_input_tokens": 124928,
+      "document_calls": 6,
+      "document_ms": 251,
+      "failed_renders": 0,
+      "failed_render_ms": 0
+    },
+    "bay": {
+      "first_call_at": "2026-12-13T17:53:29.762Z",
+      "before_first_call_seconds": 223.564,
+      "complete_seconds": 453.79,
+      "before_first_call_requests": 6,
+      "requests": 29,
+      "before_first_call_output_tokens": 8386,
+      "before_first_call_reasoning_tokens": 2070,
+      "output_tokens": 12336,
+      "reasoning_output_tokens": 3226,
+      "input_tokens": 1051246,
+      "cached_input_tokens": 1031680,
+      "document_calls": 15,
+      "document_ms": 810,
+      "failed_renders": 3,
+      "failed_render_ms": 38765
+    },
+    "flint": {
+      "first_call_at": "2026-12-13T17:50:30.087Z",
+      "before_first_call_seconds": 36.603,
+      "complete_seconds": 96.959,
+      "before_first_call_requests": 2,
+      "requests": 7,
+      "before_first_call_output_tokens": 1379,
+      "before_first_call_reasoning_tokens": 105,
+      "output_tokens": 3309,
+      "reasoning_output_tokens": 373,
+      "input_tokens": 182581,
+      "cached_input_tokens": 145024,
+      "document_calls": 4,
+      "document_ms": 280,
+      "failed_renders": 0,
+      "failed_render_ms": 0
+    }
+  },
+  "scripts_at_first_call": [
+    {
+      "file": "evidence/oak/source/first-1.txt",
+      "bytes": 16963,
+      "sections": [
+        {
+          "name": "drawing",
+          "lines": [
+            2,
+            226
+          ],
+          "bytes": 14268
+        },
+        {
+          "name": "moonMoth",
+          "lines": [
+            44,
+            190
+          ],
+          "bytes": 9839
+        }
+      ]
+    },
+    {
+      "file": "evidence/bay/source/first-2.txt",
+      "bytes": 13432,
+      "sections": [
+        {
+          "name": "drawing",
+          "lines": [
+            2,
+            177
+          ],
+          "bytes": 12006
+        },
+        {
+          "name": "moth",
+          "lines": [
+            22,
+            115
+          ],
+          "bytes": 6142
+        },
+        {
+          "name": "tile",
+          "lines": [
+            164,
+            177
+          ],
+          "bytes": 924
+        }
+      ]
+    }
+  ]
+}
