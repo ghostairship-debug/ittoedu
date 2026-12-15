@@ -1,8 +1,4 @@
-# 通用作品与容器能力交接
-
-2026-10-20。供下一轮开发和创作接续使用；本页记录本轮已实现的能力及证据边界。P0—P7结果和主目录集成事实见 [IMPLEMENTATION_RESULT.md](IMPLEMENTATION_RESULT.md)。
-
-正式目录为 `D:\果铃工作台`，隔离验证候选和原失败证据保留于 `C:\Users\74755\.codex\worktrees\glx-work-containers\果铃工作台`。本轮未 commit、push、打包发行或调用收费创作服务，原有效构建有本地备份。
+# 通用作品与容器能力
 
 ## 作品现在怎样承载
 
@@ -59,22 +55,6 @@ await spatialNav.execute({ type: 'camera.present', containerId: spatialContainer
 
 现有 14 个基础条目覆盖三种容器、程序、展示、镜头、两类可执行背景、转场及混合模板等用途。两类背景真实接收前景参数或状态，继续使用原生输入、Source 生命周期与清理；没有另建背景注册平台。相关实现：[库插入](../../../src/core/components/library/insert.ts)、[来源更新](../../../src/core/components/library/updateSource.ts)、[基础条目](../../../src/core/components/library/workAssets.ts)。聚焦验证见 [库闭包](../../../tests/unit/glxWorkLibrary20261020.test.ts)、[库更新](../../../tests/unit/glxLibraryUpdate20261020.test.ts)、[更新回归](../../../tests/unit/glxLibraryReviewRegression20261020.test.ts)。
 
-## 已有实证与下一轮边界
 
-| 属性 | 当前有效证据 |
-| --- | --- |
-| 既有作品的实际编辑、Undo/Redo、保存、新进程冷开和断网互动 | [V1 facts](../../../output/glx-work-containers-20261020/final-ui/v1-PSIZQD/facts.json)；[断网事实](../../../output/glx-work-containers-20261020/final-ui/v1-PSIZQD/offline-facts.json)。实际鼠标打开专业文字编辑，目标外实例和布局保留；新进程可继续编辑；断网反馈、音频和正式翻页可用 |
-| 完整程序局改后继续输入、动态绘制、保存冷开和离线输出 | [V2 facts](../../../output/glx-work-containers-20261020/final-ui/v2/run-rOXBWm/facts.json)。真实 UI 撤销后实例恢复局改前、重做后恢复局改后；编辑、冷开、断网均有真实输入及 rAF 增长；最终断网无公网请求、无 pageerror。屏幕外窗口造成的早期输入失败已另留现场 |
-| 两类可执行背景与生命周期 | [A07 真实运行证据](../../../output/glx-work-containers-20261020/background-facts/A07-evidence.md)。实际库插入、GLX 保存冷读、Published sandbox 与 compiled HTML 两种载体；前景可输入，离开取消动画，返回只有一份 Canvas/rAF，最终释放 |
-| 局部读取不会随无关工程展开 | [A14 数字及复现命令](../evidence/glx-local-read-facts-20261020.json)。1 根/1 实例与 500 根/501 实例，同一局部正文与 Source 各返回 128 字符，总长分别 831/834，续读位置均 128，局部目录均同 9 条；未带入无关根正文。显式 full 分页继续保持首次捕获快照，人工续改后报告 stale，不拼接不同版本 |
-| Source 深改后继续专业编辑 | [A17 分层证据](../../../output/glx-work-containers-20261020/professional-variant-facts/A17-evidence.md)。实际 PropertiesTab/Session 改色，真实 Source Canvas 蓝→红→Undo蓝→保存新Host/profile冷读红→同面板续改绿；Source private、兄弟、frame及非空图片资源保全。面板是JSDOM实际React，运行是真实Chromium |
-| 同对象共同正文与单状态布局 | [实际Bridge/Session验证](../../../tests/unit/glxSharedContentStates20261020.test.ts)，共同正文与detail frame分别修改、切换、Undo/Redo及GLX保存读回，身份和同伴保全 |
-| 公共静态导出 | [实际导出事实](../../../output/glx-work-containers-20261020/final-static/run-6mo7po/facts.json)、[制品检查](../../../output/glx-work-containers-20261020/final-static/run-6mo7po/artifact-facts.json)。实际 Main 公共入口导出 PDF/PPTX，正式 Flow 保存后导 DOCX；PDF 代表图面已目视，PPTX 原生文字与内嵌图、DOCX 标题/表格/公式已核。格式固有限制和诊断保留 |
 
-V3 混合工程完整链见 [最终facts](../../../output/glx-work-containers-20261020/final-ui/v3/run-JqNi7M/facts.json)：Flow/Slide/Spatial同工程，Source与原生控件交替操作同一局部状态和镜头，程序自管Canvas变换独立；专业编辑、Undo/Redo、UI保存、新PID/新profile冷开及断网导出均通过。当前overview编辑只写该状态的left-note覆盖，保基础值、其他状态、frame和同伴。
-
-A06 [实际导出facts](../../../output/glx-work-containers-20261020/final-ui/v3/a06-agIo0E/facts.json)：左旧fade取消并保持overview，右独立fade正常到detail，Source与原生动作各只执行一次、无剩余动画；断网无公网请求或pageerror。[完整技术索引](../../../output/glx-work-containers-20261020/final-ui/MIXED_ACCEPTANCE.md)保留失败与最终证据。
-
-本轮技术载体证明软件入口、局改、保存冷开及上述运行/输出属性；不证明新作品的内容质量、真实模型创作效率、速度或 token/费用收益，也不替代独立 EXE、设备/云端及 Owner 签收。下一轮创作仍需在同一正式作品中完成内容、互动和交付验收；不因本页重启历史收费验证或发行。
-
-保存保留作者初态、源码、资源和状态定义；观看进度及任意程序内存不等于持久化游戏存档。复杂程序继续通过参数与源码修改，不承诺每个内部对象都有人工专业面板。Office输出沿其既有适用范围，程序互动的实际交付载体是HTML/Web。
+当前验收范围见[开发状态](../CURRENT_STATUS.md)。历史实测记录见[归档提交](../../archive/README.md)。

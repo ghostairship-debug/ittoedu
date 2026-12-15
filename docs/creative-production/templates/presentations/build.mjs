@@ -6,7 +6,8 @@ import { withOfficialHost } from '../../works/blue-descent/src/gateway.mjs';
 import { canvas, earthriseSlides, oceanSlides } from './scenes.mjs';
 
 const out = path.resolve('output/commercial-works-20261121/讲演模板');
-const buildRoot = path.join(out, 'build');
+const buildRoot = path.join(process.env.AI_SCRATCH || out, 'build');
+await mkdir(out, { recursive: true });
 await mkdir(buildRoot, { recursive: true });
 const workspace = await mkdtemp(path.join(buildRoot, 'session-'));
 const evidence = path.join(workspace, '.evidence');

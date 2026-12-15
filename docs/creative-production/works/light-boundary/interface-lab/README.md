@@ -20,7 +20,7 @@ node docs/creative-production/works/light-boundary/interface-lab/build.mjs outpu
 node docs/creative-production/works/light-boundary/interface-lab/assemble.mjs output/commercial-works-20261121/glass-source/interface-lab.html output/commercial-works-20261121/glass-new
 ```
 
-第一条命令生成可直接离线打开的单 HTML。第二条通过正式工作台入口，在新的目标目录生成 GLX 和工作台离线 HTML。GLX 的连续装置从正式 `entry.html` 源文档编辑，试验数据保留在当前浏览会话。[本作交付文件](../../../../../output/commercial-works-20261121/glass-v3/) · [原生交互模板《偏振片对照》](template/index.html) · [模板修改说明](template/README.md)
+第一条命令生成可直接离线打开的单 HTML。第二条通过正式工作台入口，在新的目标目录生成 GLX 和工作台离线 HTML。GLX 的连续装置从正式 `entry.html` 源文档编辑，试验数据保留在当前浏览会话。使用上方命令可在指定目录重新生成交付文件。 · [原生交互模板《偏振片对照》](template/index.html) · [模板修改说明](template/README.md)
 
 ## 参考
 

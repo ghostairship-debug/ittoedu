@@ -1,1 +1,0 @@
-{"reviewer":"completion_audit","scope":"只读本轮合同与定点修复diff，不运行模型/UI/测试","result":"未发现必须修项","facts":["repair只在project.apply、实际field=intent、intent=edits且edits数组时给inputChanges:{intent:content}","不改path/old/new、不代替模型提交；严格parser、唯一命中和CAS仍在","modelToolResult错误投影保留inputChanges，批量operationIndex/path保持","无需给read回执叠加重复策略，当前schema/工具描述/Skill/定点修复已覆盖已知来源"]}

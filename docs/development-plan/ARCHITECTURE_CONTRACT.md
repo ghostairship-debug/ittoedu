@@ -68,4 +68,4 @@
 
 ## 6. 技术细节按需追溯
 
-表格合并/专业导出、PPTX导入、既有导航动作、Flow宽度等细节保留在 [整理前合同](../archive/20261027-development-governance/ARCHITECTURE_CONTRACT.before.md)，用于定位对应源合同与消费者。其中旧版本、旧“尚待实现”和阶段门按历史时点解释；受支持用户能力仍须保全。修改这些细节时核当前源码和有效行为证据，不重新引入旧 writer、旧排期或额外治理层。
+表格合并/专业导出、PPTX导入、既有导航动作、Flow宽度等细节保留在 [归档提交](../archive/README.md)中的 `docs/archive/20261027-development-governance/ARCHITECTURE_CONTRACT.before.md`，用于定位对应源合同与消费者。其中旧版本、旧“尚待实现”和阶段门按历史时点解释；受支持用户能力仍须保全。修改这些细节时核当前源码和有效行为证据，不重新引入旧 writer、旧排期或额外治理层。

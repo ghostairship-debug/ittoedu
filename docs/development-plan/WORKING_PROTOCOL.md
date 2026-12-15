@@ -1,6 +1,6 @@
 # 开发操作参考
 
-治理原则统一见 [DEVELOPMENT](../../DEVELOPMENT.md)。本页只在实际动作需要时读取；历史完整协议见 [整理前快照](../archive/20261027-development-governance/WORKING_PROTOCOL.before.md)，不恢复旧流程。
+治理原则统一见 [DEVELOPMENT](../../DEVELOPMENT.md)。本页只在实际动作需要时读取；历史版本按[归档索引](../archive/README.md)查询。
 
 <a id="refactor-evidence-and-preserved-behavior"></a>
 <a id="core-journey-selection"></a>

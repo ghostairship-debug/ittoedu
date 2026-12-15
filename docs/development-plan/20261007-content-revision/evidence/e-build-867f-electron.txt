@@ -1,3 +1,0 @@
-Command: node scripts/build-electron.mjs
-Exit code: 0
-Stdout/stderr: empty.
