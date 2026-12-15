@@ -10,6 +10,7 @@ import { editChartData, type ChartEdit } from '../../components/chart/edit'
 import { editTableData, type TableEdit } from '../../components/table/edit'
 import { parseTableData, tableContentInputSchema } from '../../components/table/data'
 import { replaceTableContentData } from '../../components/table/content'
+import { setTableTrial } from './tableTrial'
 import { shapeDataSchema } from '../../components/shape/data'
 import { switchShapeType } from '../../components/shape/authoring'
 
@@ -86,6 +87,15 @@ export function componentDataEdits(project: CourseProjectV10, target: ComponentD
   const builtinKey = componentDefinitionBuiltinKey(effective.definitions[instance.definitionId])
   let fields = change.kind === 'fields' ? [...change.fields] : change.kind === 'patch'
     ? componentDataPropertyFields(instance.data, change.data, builtinKey) : [{ path: [], value: change.data }]
+  // A professional patch can select one existing workbook result. The agent
+  // need not reproduce formula outputs, cell IDs or the rest of the series.
+  if (builtinKey === 'guoling.table' && change.kind === 'patch' && record(change.data)
+    && record(change.data.trial) && Object.keys(change.data.trial).length === 1
+    && typeof change.data.trial.value === 'number') {
+    if (Object.hasOwn(change.data, 'rows')) throw new Error('请分别调整试算输入和表格行。')
+    const projected = setTableTrial(parseTableData(instance.data), change.data.trial.value)
+    fields = [{ path: [], value: json(projected) }, ...fields.filter(field => field.path[0] !== 'trial')]
+  }
   let next = componentDataWithFields(instance.data, fields)
   if (builtinKey === 'guoling.table' && record(next) && Array.isArray(next.rows) && next.rows.some(Array.isArray)) {
     const headerSupplied = change.kind === 'fields'

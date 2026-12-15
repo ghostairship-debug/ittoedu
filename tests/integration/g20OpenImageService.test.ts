@@ -72,19 +72,24 @@ describe('open image service', () => {
     expect(await empty.search({ runId: 'run', query: 'tilt' })).toMatchObject({ status: 'results', candidates: [], hint: expect.stringContaining('英文') })
   })
 
-  it('prepares small JPEG previews that only this run can read', async () => {
+  it('retains transparency and compact photos in previews that only this run can read', async () => {
     const { open, getBytes } = service({ 'https://upload.wikimedia.org/thumb/axial-500.png': await raster(1000, 500, 'png', true),
       'https://api.openverse.org/v1/images/flickr-1/thumb/': await raster(600, 400, 'jpeg') })
     open.beginRun('run')
     await open.search({ runId: 'run', query: 'tilt' })
     const result = await open.preview({ runId: 'run', images: ['img1', 'img2', 'img9'] })
     expect(result).toMatchObject({ status: 'prepared', previews: [
-      { image: 'img1', mimeType: 'image/jpeg', width: 480, height: 240 }, { image: 'img2', mimeType: 'image/jpeg', width: 480, height: 320 },
+      { image: 'img1', mimeType: 'image/png', width: 480, height: 240 }, { image: 'img2', mimeType: 'image/jpeg', width: 480, height: 320 },
     ], failures: [{ image: 'img9', reason: expect.stringContaining('重新检索') }] })
     expect(getBytes.mock.calls[0]![1]).toMatchObject({ headers: { Accept: expect.stringContaining('image/') } })
     if (result.status !== 'prepared') throw new Error('expected previews')
-    const bytes = open.readPreview('run', result.previews[0]!.resourceId).bytes
-    expect((await sharp(bytes).metadata()).format).toBe('jpeg')
+    const diagram = open.readPreview('run', result.previews[0]!.resourceId)
+    expect(diagram.mimeType).toBe('image/png')
+    expect(await sharp(diagram.bytes).metadata()).toMatchObject({ format: 'png', hasAlpha: true })
+    expect((await sharp(diagram.bytes).raw().toBuffer())[3]).toBe(128)
+    const photo = open.readPreview('run', result.previews[1]!.resourceId)
+    expect(photo.mimeType).toBe('image/jpeg')
+    expect((await sharp(photo.bytes).metadata()).format).toBe('jpeg')
     open.beginRun('other')
     expect(() => open.readPreview('other', result.previews[0]!.resourceId)).toThrow('不属于本任务')
     open.stopRun('run')

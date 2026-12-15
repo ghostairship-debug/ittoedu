@@ -16,6 +16,8 @@ import type { ExecutionTimelineEntryPage } from '../../src/shared/workbench/exec
 import type { ExecutionSettingsView } from '../../src/shared/workbench/executionSettings'
 import type { ExecutionSettingsAPI } from '../../src/shared/workbench/executionSettingsDesktop'
 import { workbenchSelection } from '../../src/renderer/workbench/SelectionContextController'
+import { XlsxChartSourceTabs } from '../../src/renderer/documentFiles/html/useXlsxChartSources'
+import { officeFocus } from '../../src/renderer/workbench/officeFocus'
 import { executionInputMessages } from '../../src/shared/workbench/executionInputMessages'
 
 afterEach(() => { cleanup(); localStorage.clear(); sessionStorage.clear(); vi.unstubAllGlobals() })
@@ -1560,6 +1562,115 @@ it('keeps original studio composer input on document preparation failure', async
   expect(api.send).not.toHaveBeenCalled()
 })
 
+it('puts only the selected Excel display values into the normal message text', async () => {
+  const path = 'C:/workspace/报名.xlsx'
+  const { api } = executionFixture([conversation('a', '网页', '生成一页报名简报')])
+  officeFocus.setOpenFiles([{ path, format: 'xlsx' }], path)
+  officeFocus.updateLocation(path, { sheet: '原表', range: 'A1:B2' })
+  try {
+    const view = render(<XlsxChartSourceTabs value={[{ id: 'sheet', kind: 'spreadsheet', name: '报名.xlsx', path, dirty: false, lesson: null,
+      officeSnapshot: { binding: { path, bindingVersion: 1, fileVersion: 'v1' }, bytes: new Uint8Array(),
+        history: { undoDepth: 0, redoDepth: 0, entries: [] },
+        inspection: { format: 'xlsx', sheets: [{ name: '原表', part: 'xl/worksheets/sheet1.xml', cells: [
+          { cell: 'A1', value: '班级' }, { cell: 'B1', value: '报名率' }, { cell: 'A2', value: '乙班' },
+          { cell: 'B2', formula: 'C2/60', value: 0.7, display: '70.0%' }, { cell: 'C2', value: 42 },
+        ] }] } } }]}>
+      <ExecutionAssistant root="C:/workspace" api={api} settingsAPI={settingsFixture(true)} prepareSend={async () => true} captureDocuments={async () => []} />
+    </XlsxChartSourceTabs>)
+    const input = await screen.findByRole('textbox', { name: '给果铃AI发消息' })
+    await waitFor(() => expect(input).toHaveValue('生成一页报名简报'))
+    fireEvent.click(screen.getByRole('button', { name: '添加' }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: '把 Excel 选区数值放入消息' }))
+    expect(api.send).not.toHaveBeenCalled()
+    expect((input as HTMLTextAreaElement).value).toContain('乙班\t70.0%')
+    fireEvent.click(screen.getByRole('button', { name: '发送' }))
+    await waitFor(() => expect(api.send).toHaveBeenCalledOnce())
+    const page = vi.mocked(api.send).mock.calls[0][0]
+    expect(page.text.replaceAll('\r\n', '\n')).toBe('生成一页报名简报\n\n报名.xlsx · 原表!A1:B2\n班级\t报名率\n乙班\t70.0%')
+    expect(page.documents).toEqual([])
+    expect(page.fileContext?.references).toMatchObject([{ path, scope: 'range', focus: { sheet: '原表', range: 'A1:B2' } }])
+    view.unmount()
+  } finally { officeFocus.setOpenFiles([], null) }
+})
+
+it('attaches a chosen workspace image result to a message only after selection, with the original and normal preview and removal', async () => {
+  const original = conversation('a', '新网页', '用选好的图做一页展览介绍')
+  const { api, state } = executionFixture([original])
+  const ref = { kind: 'job', workspaceId: 'workspace', conversationId: 'previous', runId: 'run', jobId: 'job', resourceId: 'pic' }
+  const choices = vi.fn(async () => [{ kind: 'generate', ref, width: 1280, height: 720 }])
+  const full = deferred<{ bytes: Uint8Array; mimeType: string }>()
+  const bytes = Uint8Array.of(4, 5, 6)
+  const readChoice = vi.fn(async (_ref: typeof ref, thumbnail: boolean) => thumbnail ? { bytes: Uint8Array.of(1), mimeType: 'image/jpeg' } : full.promise)
+  const snapshot = { id: '11111111-1111-4111-8111-111111111111', name: '图片成果 1280×720.png', source: { kind: 'file' }, gaps: [],
+    representations: [{ id: 'image', kind: 'image', mediaType: 'image/png' }] }
+  const receive = vi.fn(async () => snapshot)
+  const readRepresentation = vi.fn(async () => ({ bytes }))
+  vi.stubGlobal('URL', class extends URL { static createObjectURL = () => 'blob:image'; static revokeObjectURL = vi.fn() })
+  vi.stubGlobal('desktopAPI', {
+    imageResults: { choices, readChoice, subscribe: () => () => {}, list: async () => [] },
+    attachments: { receive, readRepresentation, snapshot: async () => snapshot, cancel: async () => {} },
+  })
+  render(<ExecutionAssistant root="C:/workspace" api={api} settingsAPI={settingsFixture(true)} captureDocuments={async () => []} prepareSend={async () => true} />)
+  const input = await screen.findByRole('textbox', { name: '给果铃AI发消息' })
+  await waitFor(() => expect(input).toHaveValue(original.inputDraft))
+  const openPicker = async () => {
+    fireEvent.click(screen.getByRole('button', { name: '添加' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: '从图片成果添加' }))
+    return screen.findByRole('button', { name: '使用生成图 1' })
+  }
+  expect(choices).not.toHaveBeenCalled()
+  const option = await openPicker()
+  expect(choices).toHaveBeenCalledWith('workspace')
+  await waitFor(() => expect(readChoice.mock.calls).toEqual([[ref, true]]))
+  expect(receive).not.toHaveBeenCalled()
+  fireEvent.click(option)
+  expect(readChoice).toHaveBeenCalledWith(ref, false)
+  const send = screen.getByRole('button', { name: '发送' })
+  expect(send).toBeDisabled()
+  await act(async () => full.resolve({ bytes, mimeType: 'image/png' }))
+  await waitFor(() => expect(state.get('a')!.inputAttachments).toHaveLength(1))
+  expect(receive).toHaveBeenCalledWith(expect.objectContaining({ bytes, mediaType: 'image/png', source: 'file', name: snapshot.name }))
+  fireEvent.click(screen.getByText(snapshot.name))
+  fireEvent.click(screen.getByRole('button', { name: '预览材料内容' }))
+  await screen.findByRole('dialog', { name: '附件预览：' + snapshot.name })
+  expect(readRepresentation).toHaveBeenCalledWith(snapshot.id, 'image')
+  fireEvent.click(screen.getByRole('button', { name: '关闭预览' }))
+  fireEvent.click(screen.getByRole('button', { name: '移除附件 ' + snapshot.name }))
+  await waitFor(() => expect(state.get('a')!.inputAttachments).toEqual([]))
+  fireEvent.click(await openPicker())
+  await waitFor(() => expect(state.get('a')!.inputAttachments).toHaveLength(1))
+  await waitFor(() => expect(send).toBeEnabled())
+  expect(api.send).not.toHaveBeenCalled()
+  fireEvent.click(send)
+  await waitFor(() => expect(api.send).toHaveBeenCalledOnce())
+  expect(vi.mocked(api.send).mock.calls[0][0]).toMatchObject({ text: original.inputDraft, documents: [],
+    attachments: [{ attachmentId: snapshot.id, representationId: 'image', role: 'reference', delivery: 'inline' }] })
+})
+
+it('keeps a single normal send action for webpage requests with an active document and image', async () => {
+  const original = conversation('a', '新网页', '  生成网页介绍展览\n用这张照片  ')
+  original.inputAttachments = [{ attachmentId: '11111111-1111-4111-8111-111111111111', representationId: 'image', delivery: 'inline', role: 'reference' }]
+  const { api } = executionFixture([original])
+  const prepareSend = vi.fn(async () => true)
+  render(<ExecutionAssistant root="C:/workspace" api={api} settingsAPI={settingsFixture(true)} prepareSend={prepareSend}
+    captureDocuments={async () => [{ documentId: 'active', epoch: 'epoch', revision: 2, writable: [{ kind: 'document' }] }]} />)
+  await screen.findByLabelText('本条消息的引用')
+  expect(screen.queryByRole('button', { name: '生成网页' })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: '发送' }))
+  await waitFor(() => expect(api.send).toHaveBeenCalledOnce())
+  const request = vi.mocked(api.send).mock.calls[0][0]
+  expect(request).toMatchObject({ text: original.inputDraft, attachments: original.inputAttachments, documents: [{ documentId: 'active' }], mode: 'queue' })
+  expect(request).not.toHaveProperty('directOutput')
+  expect(prepareSend).toHaveBeenCalledOnce()
+  const composer = screen.getByRole('textbox', { name: '给果铃AI发消息' })
+  await waitFor(() => expect(composer).toHaveValue(''))
+  fireEvent.change(composer, { target: { value: '接着普通聊天' } })
+  fireEvent.keyDown(composer, { key: 'Enter' })
+  await waitFor(() => expect(api.send).toHaveBeenCalledTimes(2))
+  expect(vi.mocked(api.send).mock.calls[1][0]).not.toHaveProperty('directOutput')
+  expect(vi.mocked(api.send).mock.calls[1][0].documents[0]?.documentId).toBe('active')
+})
+
 it('workflow send preserves the original text, attachments, document references and permission without making the next input a mode', async () => {
   localStorage.setItem('guoling.execution.permission.v1:workspace', 'read-only')
   const original = conversation('a', 'Workflow 材料', '/workflow 根据材料整理方案')
@@ -1569,6 +1680,7 @@ it('workflow send preserves the original text, attachments, document references 
   const { api } = executionFixture([original])
   render(<ExecutionAssistant root="C:/workspace" api={api} settingsAPI={settingsFixture(true)} captureDocuments={async () => []} prepareSend={async () => true} />)
   await waitFor(() => expect(screen.getByRole('button', { name: '发送' })).toBeEnabled())
+  expect(screen.queryByRole('button', { name: '生成网页' })).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: '发送' }))
   await waitFor(() => expect(api.send).toHaveBeenCalledOnce())
   expect(vi.mocked(api.send).mock.calls[0][0]).toMatchObject({ text: original.inputDraft, orchestration: 'workflow', permission: 'read-only',
@@ -1606,6 +1718,7 @@ it('workflow refuses the ACP branch before submitAcp and keeps its draft without
   const prepare = vi.fn(async () => true)
   render(<ExecutionAssistant root="C:/workspace" api={api} settingsAPI={settingsFixture(false)} captureDocuments={async () => []} prepareSend={prepare} />)
   await waitFor(() => expect(screen.getByRole('button', { name: '发送' })).toBeEnabled())
+  expect(screen.queryByRole('button', { name: '生成网页' })).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: '发送' }))
   await screen.findByText('/workflow 需要果铃内置入口；请切回果铃内置后发送，当前草稿已保留。')
   expect(api.sendAcp).not.toHaveBeenCalled(); expect(api.send).not.toHaveBeenCalled(); expect(prepare).not.toHaveBeenCalled()

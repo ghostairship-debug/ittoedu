@@ -18,6 +18,8 @@ const block = z.number().int().min(2).max(160)
 const rectangles = z.array(rectangle).min(1)
 export const maxPlacedImageBytes = 24 * 1024 * 1024
 export const mediaFileOperationSchema = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('glb.move'), node: z.number().int().nonnegative(),
+    translation: z.tuple([z.number().finite(), z.number().finite(), z.number().finite()]) }).strict(),
   z.object({ type: z.literal('image.crop'), rectangle }).strict(),
   z.object({ type: z.literal('image.rotate'), degrees: quarterTurn }).strict(),
   z.object({ type: z.literal('image.flip'), direction: z.enum(['horizontal', 'vertical']) }).strict(),
@@ -40,12 +42,13 @@ export const mediaFileOperationSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('pdf.ink'), page: pageIndex, points: z.array(point).min(2), color,
     strokeWidth: z.number().finite().positive().max(0.1) }).strict(),
 ])
-/** Coordinates refer to the visible image/page after all preceding draft operations. */
+/** Image and page coordinates follow preceding edits. GLB positions are absolute in the node's parent space. */
 export type MediaFileOperation = z.infer<typeof mediaFileOperationSchema>
 export type MediaPoint = z.infer<typeof point>
 export type MediaRectangle = z.infer<typeof rectangle>
 
 export type MediaFileContent =
+  | { kind: 'glb'; bytes: Uint8Array; mimeType: 'model/gltf-binary'; editable: true }
   | { kind: 'image'; bytes: Uint8Array; mimeType: string; width: number; height: number; editable: boolean; editReason?: string }
   | { kind: 'pdf'; bytes: Uint8Array; mimeType: 'application/pdf'; pages: Array<{ width: number; height: number; rotation: number }>; editable: true }
 export interface MediaFileSnapshot { binding: FileArtifactBinding; content: MediaFileContent }

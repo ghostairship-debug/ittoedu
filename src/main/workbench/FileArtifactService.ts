@@ -257,6 +257,7 @@ export class FileArtifactService {
           for (const [token, current] of this.issued) if (current === previous) this.issued.delete(token)
           this.bindings.set(this.key(binding.path), saved)
           this.issued.set(this.token(saved), saved)
+          this.host.fileCoordinator.acknowledgeSourceWrite(binding.path, binding.fileVersion, saved.fileVersion)
           return { ...saved }
         } catch (cause) {
           throw new AgentFileOutcomeUnknown(`文件已写入，但保存回执未确认；请重新读取原件后继续：${cause instanceof Error ? cause.message : String(cause)}`)

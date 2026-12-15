@@ -2,10 +2,14 @@ import { randomBytes, randomUUID } from 'node:crypto'
 import { documentOperationDigest } from '../../../core/documents/documentDigest'
 import type { HtmlSourceEditOutcome } from '../../../shared/html/sourceEditCommands'
 import { scanHtmlSource } from '../../../shared/html/htmlSourceScanner'
+import { projectSiteEntry } from '../htmlImport/siteEntry'
+import { LocalDevelopment, readViteDevScript, type ConfirmDevelopment } from './localDevelopment'
+import { developmentEntry, developmentResource } from './developmentPreview'
 import { decorateHtmlFrameAuthoring, type HtmlFrameSources } from '../../../shared/html/htmlFrameAuthoring'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
-import type { DocumentSnapshot } from '../../../shared/workbench/document'
+import type { DocumentBinding, DocumentSnapshot } from '../../../shared/workbench/document'
+import { htmlPreviewBindingVersion } from '../../../shared/workbench/htmlPreview'
 import type { ComponentBootstrapInput, ComponentBootstrapLease } from '../../../shared/ipcTypes'
 import type {
   HtmlPreviewEditOutcome, HtmlPreviewHost, HtmlPreviewLease, HtmlPreviewRequest,
@@ -13,13 +17,14 @@ import type {
 } from '../../../shared/workbench/htmlPreview'
 import { mainPreviewNetworkPolicy, type PreviewNetworkDocumentOwner, type PreviewNetworkPolicy } from '../../previewNetworkPolicy'
 import { registerHtmlPreviewFrameEntry } from '../../security'
-import { HTML_PREVIEW_AGENT_PATH, htmlPreviewFileUrl, htmlPreviewOrigin, isContainedPath, parseHtmlPreviewProtocolUrl } from './htmlPreviewProtocol'
+import { HTML_PREVIEW_AGENT_PATH, htmlPreviewFileUrl, htmlPreviewOrigin, isContainedPath, parseHtmlPreviewProtocolUrl, siteRootTarget } from './htmlPreviewProtocol'
 import { htmlPreviewResponse } from './htmlPreviewResponse'
+import { sourceDocumentFormat } from '../documentSourceResources'
 import type { HtmlResourceSource } from '../htmlImport/types'
 import { BundledFontRealmResources, type BundledFontRealmFile } from './bundledFontRealmResources'
 import { projectCompiledHtmlPreviewAssets, type CompiledHtmlPreviewAsset } from './compiledHtmlPreviewAssets'
 import {
-  createHtmlPreviewResourceCollector, htmlPreviewContentType, normalizeCssPreviewMediaReferences,
+  createDraftHtmlPreviewResources, createHtmlPreviewResourceCollector, htmlPreviewContentType, normalizeCssPreviewMediaReferences,
   normalizeHtmlPreviewMediaReferences, resolveHtmlPreviewResource,
 } from './htmlPreviewResources'
 
@@ -38,6 +43,7 @@ export interface HtmlPreviewMainFrame {
 export interface HtmlPreviewEditContext {
   lease: HtmlPreviewLease
   tabId: string
+  /** All three paths are empty for untitled documents. They have no disk root. */
   rootRealPath: string
   entryRealPath: string
   bindingPath: string
@@ -71,7 +77,9 @@ export interface HtmlPreviewEditPort {
 }
 
 export interface HtmlPreviewServiceOptions {
+  confirmDevelopment?: ConfirmDevelopment
   readDocument(documentId: string): Promise<DocumentSnapshot>
+  readOpenedSource?(filename: string): Promise<DocumentSnapshot | undefined>
   readDocumentIdentity?(documentId: string): Promise<Pick<DocumentSnapshot, 'documentId' | 'epoch' | 'revision' | 'binding'> & { kind: DocumentSnapshot['model']['kind'] }>
   readCapturedHtmlPreviewSources?(documentId: string, source: string, rootRealPath: string): Promise<{
     sources: HtmlResourceSource[]; dependencies: ReadonlyMap<string, string>
@@ -87,6 +95,8 @@ export interface HtmlPreviewServiceOptions {
 }
 
 interface ActiveLease {
+  development?: LocalDevelopment
+  developmentModels?: Map<string, string>
   public: HtmlPreviewLease
   token: string
   tabId: string
@@ -94,10 +104,12 @@ interface ActiveLease {
   owner: PreviewNetworkDocumentOwner
   rootRealPath: string
   entryRealPath: string
-  bindingPath: string
+  binding: DocumentBinding
   entryName: string
   resourceSources: HtmlResourceSource[]
-  collectResources: ReturnType<typeof createHtmlPreviewResourceCollector>
+  collectResources(source: string, snapshot: DocumentSnapshot): Promise<HtmlResourceSource[]>
+  readDraftResource?(snapshot: DocumentSnapshot, relativePath: string): Uint8Array | undefined
+  openedSources?: ReadonlyMap<string, Uint8Array>
   frameSources: HtmlFrameSources
   snapshot: DocumentSnapshot
   snapshotRead?: { identity: string; promise: Promise<DocumentSnapshot> }
@@ -122,6 +134,12 @@ interface ActiveBootstrapLease {
 
 function sameOwner(a: PreviewNetworkDocumentOwner, b: PreviewNetworkDocumentOwner | null): boolean {
   return b !== null && a.processId === b.processId && a.frameToken === b.frameToken && a.documentToken === b.documentToken
+}
+
+function sameBinding(a: DocumentBinding, b: DocumentBinding): boolean {
+  return a.kind === 'file'
+    ? b.kind === 'file' && a.path === b.path && a.bindingVersion === b.bindingVersion
+    : b.kind === 'untitled' && a.suggestedName === b.suggestedName
 }
 
 function ownerMatchesFrame(owner: PreviewNetworkDocumentOwner | null, frame: HtmlPreviewMainFrame | null): owner is PreviewNetworkDocumentOwner {
@@ -193,9 +211,8 @@ export class HtmlPreviewService implements HtmlPreviewHost {
       let snapshot: DocumentSnapshot
       if (identity && identity.documentId === cached.documentId && identity.epoch === cached.epoch
         && identity.revision === cached.revision && identity.kind === cached.model.kind
-        && identity.binding.kind === 'file' && cached.binding.kind === 'file'
-        && identity.binding.path === cached.binding.path && identity.binding.bindingVersion === cached.binding.bindingVersion
-        && identity.binding.version === cached.binding.version) snapshot = cached
+        && sameBinding(identity.binding, cached.binding)
+        && (identity.binding.kind === 'untitled' || (cached.binding.kind === 'file' && identity.binding.version === cached.binding.version))) snapshot = cached
       else if (identity) {
         const key = JSON.stringify([identity.documentId, identity.epoch, identity.revision, identity.kind,
           identity.binding.kind, ...(identity.binding.kind === 'file'
@@ -207,12 +224,14 @@ export class HtmlPreviewService implements HtmlPreviewHost {
         }
         snapshot = await reading.promise
       } else snapshot = await this.options.readDocument(lease.public.documentId)
-      if (snapshot.epoch !== lease.public.epoch || snapshot.model.kind !== 'text' || snapshot.binding.kind !== 'file'
-        || snapshot.binding.bindingVersion !== lease.public.bindingVersion || !/\.html?$/i.test(snapshot.binding.path)) return null
-      const root = await fs.realpath(path.dirname(snapshot.binding.path))
-      const entry = await fs.realpath(snapshot.binding.path)
-      if (root !== lease.rootRealPath || entry !== lease.entryRealPath) return null
-      if (!(await fs.stat(entry)).isFile()) return null
+      if (snapshot.documentId !== lease.public.documentId || snapshot.epoch !== lease.public.epoch
+        || snapshot.model.kind !== 'text' || !sameBinding(snapshot.binding, lease.binding)) return null
+      if (snapshot.binding.kind === 'file') {
+        const root = await fs.realpath(path.dirname(snapshot.binding.path))
+        const entry = await fs.realpath(snapshot.binding.path)
+        if (root !== lease.rootRealPath || entry !== lease.entryRealPath) return null
+        if (!(await fs.stat(entry)).isFile()) return null
+      }
       if (this.leases.get(lease.public.leaseId) !== lease || !sameOwner(lease.owner, this.options.networkOwner())) return null
       if (snapshot !== cached && (!reading || lease.snapshotRead === reading) && snapshot.revision >= lease.snapshot.revision) lease.snapshot = snapshot
       return snapshot
@@ -226,6 +245,7 @@ export class HtmlPreviewService implements HtmlPreviewHost {
 
   private removeLease(lease: ActiveLease): void {
     if (this.leases.get(lease.public.leaseId) !== lease) return
+    void lease.development?.stop().catch(error => console.warn('关闭网页时未能停止项目服务', error))
     this.leases.delete(lease.public.leaseId)
     this.byToken.delete(lease.token)
     this.editPort?.releaseLease?.(lease.public.leaseId, lease.public.loadId)
@@ -284,30 +304,52 @@ export class HtmlPreviewService implements HtmlPreviewHost {
     const current = this.currentOwner()
     if (!current) throw new Error('HTML preview main document is not active')
     const snapshot = await this.options.readDocument(request.documentId)
+    const binding = { ...snapshot.binding }
     if (snapshot.documentId !== request.documentId || snapshot.epoch !== request.epoch
-      || snapshot.model.kind !== 'text' || snapshot.binding.kind !== 'file'
-      || snapshot.binding.bindingVersion !== request.expectedBindingVersion
-      || !/\.html?$/i.test(snapshot.binding.path)) throw new Error('HTML preview document binding changed')
-    const rootRealPath = await fs.realpath(path.dirname(snapshot.binding.path))
-    const entryRealPath = await fs.realpath(snapshot.binding.path)
-    const stat = await fs.stat(entryRealPath)
-    if (!stat.isFile() || !isContainedPath(rootRealPath, entryRealPath)) throw new Error('HTML preview entry is outside its folder')
-    const entryName = path.basename(snapshot.binding.path)
-    const collectResources = createHtmlPreviewResourceCollector((source, root) =>
-      this.options.readCapturedHtmlPreviewSources?.(snapshot.documentId, source, root) ?? Promise.resolve(undefined))
-    const resourceSources = await collectResources(snapshot.model.source, rootRealPath)
+      || snapshot.model.kind !== 'text' || sourceDocumentFormat(snapshot.model, binding) !== 'html'
+      || htmlPreviewBindingVersion(binding) !== request.expectedBindingVersion) throw new Error('HTML preview document binding changed')
+    let rootRealPath = '', entryRealPath = ''
+    let collectResources: ActiveLease['collectResources'], readDraftResource: ActiveLease['readDraftResource']
+    const openedSources = new Map<string, Uint8Array>()
+    let readLocalModels: ReturnType<typeof createHtmlPreviewResourceCollector>['localModels'] | undefined
+    if (binding.kind === 'file') {
+      rootRealPath = await fs.realpath(path.dirname(binding.path))
+      entryRealPath = await fs.realpath(binding.path)
+      const stat = await fs.stat(entryRealPath)
+      if (!stat.isFile() || !isContainedPath(rootRealPath, entryRealPath)) throw new Error('HTML preview entry is outside its folder')
+      const collect = createHtmlPreviewResourceCollector((source, root) =>
+        this.options.readCapturedHtmlPreviewSources?.(snapshot.documentId, source, root) ?? Promise.resolve(undefined),
+        this.options.readOpenedSource && { read: this.options.readOpenedSource, files: openedSources })
+      collectResources = source => collect(source, rootRealPath)
+      readLocalModels = collect.localModels
+    } else {
+      const draft = createDraftHtmlPreviewResources()
+      collectResources = draft.collect
+      readDraftResource = draft.read
+    }
+    const entryName = path.basename(binding.kind === 'file' ? binding.path : binding.suggestedName)
+    const previous = Array.from(this.leases.values()).find(old => old.tabId === request.tabId
+      && old.webContentsId === current.frame.webContentsId && sameOwner(old.owner, current.owner)
+      && old.public.documentId === snapshot.documentId && old.public.epoch === snapshot.epoch
+      && sameBinding(old.binding, binding) && old.rootRealPath === rootRealPath && old.entryRealPath === entryRealPath)
+    const development = previous?.development ?? (rootRealPath && entryName.toLowerCase() === 'index.html' && this.options.confirmDevelopment
+      && await readViteDevScript(rootRealPath) ? new LocalDevelopment(rootRealPath, this.options.confirmDevelopment) : undefined)
+    if (development?.starting) await development.starting
+    const resourceSources = await collectResources(snapshot.model.source, snapshot)
+    const localModels = development?.status.running ? undefined : await readLocalModels?.()
     const resourceUrls = [...new Set(resourceSources.map(source => source.url))]
     const ownerNow = this.currentOwner()
     const snapshotNow = await this.options.readDocument(request.documentId)
     if (!ownerNow || !sameOwner(current.owner, ownerNow.owner) || current.frame.webContentsId !== ownerNow.frame.webContentsId
-      || snapshotNow.epoch !== snapshot.epoch || snapshotNow.revision !== snapshot.revision
-      || snapshotNow.binding.kind !== 'file' || snapshotNow.binding.bindingVersion !== snapshot.binding.bindingVersion
-      || snapshotNow.binding.path !== snapshot.binding.path) throw new Error('HTML preview changed while opening')
+      || snapshotNow.documentId !== snapshot.documentId || snapshotNow.epoch !== snapshot.epoch || snapshotNow.revision !== snapshot.revision
+      || snapshotNow.model.kind !== 'text' || !sameBinding(snapshotNow.binding, binding)) throw new Error('HTML preview changed while opening')
     const token = randomBytes(32).toString('hex')
     const lease: HtmlPreviewLease = {
       leaseId: randomUUID(), documentId: snapshot.documentId, epoch: snapshot.epoch,
-      revision: snapshot.revision, bindingVersion: snapshot.binding.bindingVersion,
+      revision: snapshot.revision, bindingVersion: htmlPreviewBindingVersion(binding),
       loadId: randomUUID(), url: htmlPreviewFileUrl(token, entryName),
+      ...(localModels?.length && { localModels }),
+      ...(development && { development: development.status }),
     }
     this.policy.replacePreviewLease({ leaseId: lease.leaseId, connectOrigins: [], remoteAssetUrls: resourceUrls }, current.owner)
     let unregisterFrame: () => void
@@ -323,15 +365,39 @@ export class HtmlPreviewService implements HtmlPreviewHost {
       try { this.policy.releasePreviewLease(lease.leaseId, current.owner) } catch { /* Navigation cleared the owner. */ }
       throw new Error('HTML preview main document changed while opening')
     }
-    const active: ActiveLease = { public: lease, token, tabId: request.tabId, webContentsId: current.frame.webContentsId,
-      owner: current.owner, rootRealPath, entryRealPath, bindingPath: snapshot.binding.path, entryName,
-      resourceSources, collectResources, frameSources: {}, snapshot: snapshotNow, embeddedAssets: new Map(), unregisterFrame }
+    const active: ActiveLease = { public: lease, development, token, tabId: request.tabId, webContentsId: current.frame.webContentsId,
+      developmentModels: lease.development?.running ? new Map() : undefined,
+      owner: current.owner, rootRealPath, entryRealPath, binding, entryName,
+      resourceSources, collectResources, readDraftResource, openedSources, frameSources: {}, snapshot: snapshotNow, embeddedAssets: new Map(), unregisterFrame }
     for (const old of this.leases.values()) {
-      if (old.tabId === request.tabId && old.webContentsId === current.frame.webContentsId) this.removeLease(old)
+      if (old.tabId === request.tabId && old.webContentsId === current.frame.webContentsId) {
+        if (old.development === development) delete old.development
+        this.removeLease(old)
+      }
     }
     this.leases.set(lease.leaseId, active)
     this.byToken.set(token, active)
     return lease
+  }
+
+  async development(request: Extract<HtmlPreviewRequest, { type: 'html-preview.development' }>) {
+    const lease = this.leases.get(request.leaseId)
+    const session = lease?.development
+    if (!lease || !session || lease.tabId !== request.tabId || !sameOwner(lease.owner, this.options.networkOwner())) {
+      return { running: false, issue: '当前项目预览已关闭或已切换，请重新加载。' }
+    }
+    // An external rename must not prevent the tab from stopping its process.
+    if (request.action === 'stop') return session.stop()
+    if (!await this.snapshotFor(lease)) {
+      if (lease.development === session) await session.stop()
+      this.removeLease(lease)
+      return { running: false, issue: '网页入口已变化，开发服务已停止。请重新打开项目。' }
+    }
+    if (request.action === 'start') return session.start(async () => Boolean(await this.snapshotFor(lease)))
+    const status = session.status
+    if (status.running && lease.developmentModels?.size)
+      status.localModels = Array.from(lease.developmentModels, ([path, name]) => ({ name, path }))
+    return status
   }
 
   async release(request: ReleaseRequest): Promise<{ released: boolean }> {
@@ -351,9 +417,7 @@ export class HtmlPreviewService implements HtmlPreviewHost {
     const kind = 'model' in snapshot ? snapshot.model.kind : snapshot.kind
     for (const lease of this.leases.values()) {
       if (lease.public.documentId !== snapshot.documentId) continue
-      if (snapshot.epoch !== lease.public.epoch || kind !== 'text'
-        || snapshot.binding.kind !== 'file' || snapshot.binding.bindingVersion !== lease.public.bindingVersion
-        || snapshot.binding.path !== lease.bindingPath) this.removeLease(lease)
+      if (snapshot.epoch !== lease.public.epoch || kind !== 'text' || !sameBinding(snapshot.binding, lease.binding)) this.removeLease(lease)
     }
   }
 
@@ -373,7 +437,7 @@ export class HtmlPreviewService implements HtmlPreviewHost {
     const snapshot = await this.snapshotFor(lease)
     if (!snapshot) { this.removeLease(lease); return null }
     return { lease: lease.public, tabId: lease.tabId, rootRealPath: lease.rootRealPath,
-      entryRealPath: lease.entryRealPath, bindingPath: lease.bindingPath, snapshot,
+      entryRealPath: lease.entryRealPath, bindingPath: lease.binding.kind === 'file' ? lease.binding.path : '', snapshot,
       frameSources: { ...lease.frameSources } }
   }
 
@@ -388,7 +452,7 @@ export class HtmlPreviewService implements HtmlPreviewHost {
     if (lease.public.revision !== revision || snapshot.revision !== revision)
       throw new Error('HTML 源码版本已变化，请重新打开预览并观察')
     return { lease: lease.public, tabId: lease.tabId, webContentsId: lease.webContentsId,
-      bindingPath: lease.bindingPath }
+      bindingPath: lease.binding.kind === 'file' ? lease.binding.path : '' }
   }
 
   /** Select only an unambiguous, already mounted preview for a frozen document. */
@@ -458,10 +522,20 @@ export class HtmlPreviewService implements HtmlPreviewHost {
   readonly handleProtocolRequest = async (request: Request): Promise<Response> => {
     const method = request.method.toUpperCase()
     if (method !== 'GET' && method !== 'HEAD') return htmlPreviewResponse('Method not allowed', { status: 405, method })
-    const target = parseHtmlPreviewProtocolUrl(request.url)
+    let target = parseHtmlPreviewProtocolUrl(request.url) ?? siteRootTarget(request.url)
     if (!target) return notFound(method)
     const lease = this.byToken.get(target.token)
     if (!lease) return notFound(method)
+    if (target.kind === 'site') {
+      if ('entryHtml' in lease) return notFound(method)
+      if (lease.development && lease.public.development?.running) {
+        if (!await this.snapshotFor(lease)) return notFound(method)
+        return developmentResource(lease.development, target.path, request, lease.resourceSources, lease.developmentModels)
+      }
+      if (!/\.(?:json|csv|txt|glb)$/i.test(target.path.split('?', 1)[0])) return notFound(method)
+      target = parseHtmlPreviewProtocolUrl(`${htmlPreviewOrigin(lease.token)}/${lease.token}/file${target.path}`)
+      if (!target || target.kind !== 'file') return notFound(method)
+    }
     if ('entryHtml' in lease) {
       const current = this.currentOwner()
       if (!current || current.frame.webContentsId !== lease.webContentsId || !sameOwner(lease.owner, current.owner)) {
@@ -498,12 +572,13 @@ export class HtmlPreviewService implements HtmlPreviewHost {
       } catch { return notFound(method) }
     }
     const isEntry = target.relativePath === lease.entryName
+    const development = lease.public.development?.running ? lease.development : undefined
     if (isEntry && target.hasQuery) return notFound(method)
     if (isEntry) {
       const source = snapshot.model.kind === 'text' ? snapshot.model.source : ''
       // The entry always comes from the canonical source. Its media grants must
       // follow that same revision when an edit adds or removes a remote asset.
-      const resourceSources = await lease.collectResources(source, lease.rootRealPath)
+      const resourceSources = await lease.collectResources(source, snapshot)
       const resourceUrls = [...new Set(resourceSources.map(source => source.url))]
       const current = await this.snapshotFor(lease)
       if (!current || current.revision !== snapshot.revision || current.model.kind !== 'text'
@@ -513,13 +588,14 @@ export class HtmlPreviewService implements HtmlPreviewHost {
       } catch { return notFound(method) }
       lease.resourceSources = resourceSources
       let projected = lease.entryProjection
-      if (!projected || projected.source !== source || projected.resourceUrls.length !== resourceUrls.length
+      if (development || !projected || projected.source !== source || projected.resourceUrls.length !== resourceUrls.length
         || projected.resourceUrls.some((url, index) => url !== resourceUrls[index])) {
         const script = this.options.agentBundlePath
           ? `<script src="/${lease.token}/_agent/${HTML_PREVIEW_AGENT_PATH}"></script>` : ''
         const assets = projectCompiledHtmlPreviewAssets(source, id =>
           `${htmlPreviewOrigin(lease.token)}/${lease.token}/_embedded/asset-${encodeURIComponent(id)}`)
-        const normalized = normalizeHtmlPreviewMediaReferences(assets.source, resourceUrls)
+        const entry = development ? await developmentEntry(development, assets.source) : projectSiteEntry(assets.source)
+        const normalized = normalizeHtmlPreviewMediaReferences(entry, resourceUrls)
         projected = { source, resourceUrls, assets: assets.assets,
           body: script ? injectEarlyPreviewAgent(decorateHtmlFrameAuthoring(normalized), script) : normalized }
         lease.entryProjection = projected
@@ -528,11 +604,17 @@ export class HtmlPreviewService implements HtmlPreviewHost {
       if (!(await this.snapshotFor(lease))) return notFound(method)
       return htmlPreviewResponse(projected.body, { contentType: 'text/html; charset=utf-8', method, resourceSources: lease.resourceSources })
     }
-    const filename = await resolveHtmlPreviewResource(lease.rootRealPath, target.relativePath)
+    if (development) {
+      const url = new URL(request.url)
+      return developmentResource(development, url.pathname.slice(`/${lease.token}/file`.length) + url.search, request, lease.resourceSources, lease.developmentModels)
+    }
+    const filename = lease.readDraftResource ? target.relativePath : await resolveHtmlPreviewResource(lease.rootRealPath, target.relativePath)
     const contentType = filename && htmlPreviewContentType(filename)
     if (!filename || !contentType) return notFound(method)
     try {
-      let bytes: Uint8Array | null = method === 'HEAD' ? null : new Uint8Array(await fs.readFile(filename))
+      const held = lease.readDraftResource?.(snapshot, target.relativePath) ?? lease.openedSources?.get(filename)
+      if (lease.readDraftResource && !held) return notFound(method)
+      let bytes: Uint8Array | null = method === 'HEAD' ? null : held ?? new Uint8Array(await fs.readFile(filename))
       if (bytes && contentType.startsWith('text/css')) {
         try {
           const original = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
@@ -549,9 +631,9 @@ export class HtmlPreviewService implements HtmlPreviewHost {
           bytes = new TextEncoder().encode(decorateHtmlFrameAuthoring(source))
         } catch { /* Unsupported encodings keep their original response bytes. */ }
       }
-      if (!(await this.snapshotFor(lease))) return notFound(method)
-      const targetNow = await resolveHtmlPreviewResource(lease.rootRealPath, target.relativePath)
-      if (targetNow !== filename) return notFound(method)
+      const current = await this.snapshotFor(lease)
+      if (!current || (lease.readDraftResource && current.revision !== snapshot.revision)) return notFound(method)
+      if (!lease.readDraftResource && await resolveHtmlPreviewResource(lease.rootRealPath, target.relativePath) !== filename) return notFound(method)
       return htmlPreviewResponse(bytes, { contentType, method, resourceSources: lease.resourceSources })
     } catch { return notFound(method) }
   }

@@ -1,10 +1,10 @@
-import { componentContainers, componentSurfaces } from '../../../shared/contracts/component-platform/project'
+import { componentContainers, componentRootInstance, componentSurfaces } from '../../../shared/contracts/component-platform/project'
 import type { EditorStoreKernel } from '../editorStoreKernel'
 import type { ComponentEdit } from '../../../shared/contracts/component-platform/operations'
 import type { CapturedComponentOperation } from '../../documents/CourseV10DocumentBridge'
 import type { CourseEditorDropdownAction, CourseEditorPrimaryAction } from '../../course/courseEditorLayout'
 import type { SlideCanvasSize } from '../../../shared/slideCanvas'
-import { assertCourseSurfaceRemoval, createCourseSurface, duplicateSurfaceEdits, LAST_COURSE_PAGE_REASON } from '../../../core/course/courseSurfaceStructure'
+import { assertCourseSurfaceRemoval, createCourseSurface, duplicateCourseLocationEdits } from '../../../core/course/courseSurfaceStructure'
 import { surfaceSettingsEdits } from '../../../core/course/courseSemanticEdits'
 
 export type CourseStructureResult = { readonly ok: boolean; readonly reason?: string; readonly activatedLocationId?: string }
@@ -16,12 +16,10 @@ export function createCourseStructureSlice(kernel: EditorStoreKernel, ports: Cou
     kernel.setFeedback({ errorMessage: reason, statusMessage: null })
     return { ok: false, reason }
   }
-  const commit = async (edits: ComponentEdit[], message: string, activatedLocationId?: string, captured?: CapturedComponentOperation): Promise<CourseStructureResult> => {
+  const commit = async (operation: ComponentEdit[] | CapturedComponentOperation, message: string, activatedLocationId?: string): Promise<CourseStructureResult> => {
     try {
-      if (edits.length) {
-        if (captured) await kernel.editCaptured(captured)
-        else await kernel.edit(edits)
-      }
+      if (!Array.isArray(operation)) await kernel.editCaptured(operation)
+      else if (operation.length) await kernel.edit(operation)
       kernel.setFeedback({ errorMessage: null, statusMessage: message })
       return { ok: true, activatedLocationId }
     } catch (error) {
@@ -29,15 +27,28 @@ export function createCourseStructureSlice(kernel: EditorStoreKernel, ports: Cou
       return failure(reason)
     }
   }
+  const captureCourseSurfaceDelete = (surfaceId: string): CapturedComponentOperation => {
+    const target = kernel.captureTarget()
+    assertCourseSurfaceRemoval(target.project, surfaceId)
+    if (target.project.instances[surfaceId]?.container) return kernel.capture([{ type: 'surface.remove', surfaceId }], target)
+    if (!componentRootInstance(target.project, surfaceId)) throw new Error('页面已经不存在')
+    // The driver removes descendants and selects a surviving entry in the same history operation.
+    return kernel.capture([{ type: 'instance.remove', instanceId: surfaceId }], target)
+  }
   return {
     async addCourseContent(action: CourseEditorPrimaryAction | CourseEditorDropdownAction, options: { surfaceId?: string } = {}): Promise<CourseStructureResult> {
       const project = kernel.readDocument()
       const kind = action === 'flow-page' ? 'flow' : action === 'spatial-page' ? 'spatial' : 'slide'
-      const current = componentContainers(project).find(surface => surface.id === options.surfaceId)
-      const surface = createCourseSurface(project, { kind, referenceSurfaceId: current?.id })
-      const pages = componentSurfaces(project), currentIndex = pages.findIndex(page => page.id === current?.id)
+      const surface = createCourseSurface(project, { kind, referenceSurfaceId: options.surfaceId })
+      const pages = componentSurfaces(project), currentIndex = pages.findIndex(page => page.id === options.surfaceId)
       const index = action === 'scene' && currentIndex >= 0 ? currentIndex + 1 : pages.length
-      return commit([{ type: 'surface.insert', surface, index }], '已新增页面', surface.id)
+      const edits: ComponentEdit[] = [{ type: 'surface.insert', surface, index }]
+      // surface.insert counts container pages. A program can sit between two such pages.
+      if (action === 'scene' && currentIndex >= 0) {
+        const next = project.rootIds.indexOf(pages[currentIndex].id) + 1
+        if (project.rootIds[next] !== pages[index]?.id) edits.push({ type: 'instance.move', instanceId: surface.id, container: { kind: 'project' }, index: next })
+      }
+      return commit(edits, '已新增页面', surface.id)
     },
     addScene(): Promise<CourseStructureResult> {
       const project = kernel.readDocument()
@@ -46,36 +57,39 @@ export function createCourseStructureSlice(kernel: EditorStoreKernel, ports: Cou
     },
     reorderCourseSurfaces(surfaceIds: string[]): Promise<CourseStructureResult> {
       const project = kernel.readDocument()
-      if (surfaceIds.length !== componentSurfaces(project).length || new Set(surfaceIds).size !== surfaceIds.length || surfaceIds.some(id => !componentContainers(project).some(s => s.id === id))) return Promise.resolve(failure('页面顺序已改变，请重新拖动'))
-      const containers = new Set(surfaceIds), requested = [...surfaceIds]
-      const desired = project.rootIds.map(id => containers.has(id) ? requested.shift()! : id)
+      // A container-only caller reorders just its slots. Both directory UIs supply the complete root order.
+      const requested = new Set(surfaceIds)
+      const expected = surfaceIds.length === project.rootIds.length ? project.rootIds : componentSurfaces(project).map(page => page.id)
+      if (requested.size !== surfaceIds.length || expected.length !== surfaceIds.length || expected.some(id => !requested.has(id)))
+        return Promise.resolve(failure('页面顺序已改变，请重新拖动'))
+      let slot = 0
+      const desired = project.rootIds.map(id => requested.has(id) ? surfaceIds[slot++] : id)
       const order = [...project.rootIds]
       const edits: ComponentEdit[] = []
       desired.forEach((id, index) => { const previous = order.indexOf(id); if (previous !== index) { edits.push({ type: 'instance.move', instanceId: id, container: { kind: 'project' }, index }); order.splice(previous, 1); order.splice(index, 0, id) } })
       return commit(edits, '已调整页面顺序')
     },
-    captureCourseSurfaceDelete(surfaceId: string): CapturedComponentOperation {
-      const target = kernel.captureTarget()
-      assertCourseSurfaceRemoval(target.project, surfaceId)
-      return kernel.capture([{ type: 'surface.remove', surfaceId }], target)
-    },
-    deleteCourseSurface(surfaceId: string, captured?: CapturedComponentOperation): Promise<CourseStructureResult> {
-      if (!captured) {
-        try { assertCourseSurfaceRemoval(kernel.readDocument(), surfaceId) }
-        catch { return Promise.resolve(failure(LAST_COURSE_PAGE_REASON)) }
-      }
-      return commit([{ type: 'surface.remove', surfaceId }], '已删除页面', undefined, captured)
+    captureCourseSurfaceDelete,
+    async deleteCourseSurface(surfaceId: string, captured?: CapturedComponentOperation): Promise<CourseStructureResult> {
+      try {
+        const operation = captured ?? captureCourseSurfaceDelete(surfaceId)
+        const program = operation.edits.some(edit => edit.type === 'instance.remove' && edit.instanceId === surfaceId)
+        return commit(operation, program ? '已删除程序' : '已删除页面')
+      } catch (error) { return failure(error instanceof Error ? error.message : '页面删除失败') }
     },
     deleteCourseLocation(surfaceId: string, captured?: CapturedComponentOperation): Promise<CourseStructureResult> { return this.deleteCourseSurface(surfaceId, captured) },
     async duplicateCourseLocation(surfaceId: string): Promise<CourseStructureResult> {
       try {
-        const target = kernel.captureTarget(), copy = duplicateSurfaceEdits(target.project, surfaceId)
-        return await commit(copy.edits, '已复制页面', copy.surfaceId, kernel.capture(copy.edits, { ...target, activeStateId: null }, copy.readPaths))
+        const target = kernel.captureTarget(), copy = duplicateCourseLocationEdits(target.project, surfaceId)
+        return await commit(kernel.capture(copy.edits, { ...target, activeStateId: null }, copy.readPaths), copy.surface ? '已复制页面' : '已复制程序', copy.surfaceId)
       } catch (error) { return failure(error instanceof Error ? error.message : '页面复制失败') }
     },
     renameCourseLocation(surfaceId: string, title: string): Promise<CourseStructureResult> { return this.renameCourseSurface(surfaceId, title) },
     renameCourseSurface(surfaceId: string, title: string): Promise<CourseStructureResult> {
-      return commit(surfaceSettingsEdits(kernel.readDocument(), surfaceId, { title: title.trim() }), '已重命名')
+      const project = kernel.readDocument(), root = componentRootInstance(project, surfaceId)
+      if (root && !root.container) return commit([{ type: 'instance.patch', instanceId: surfaceId, patch: { name: title.trim() } }], '已重命名')
+      if (!project.instances[surfaceId]?.container) return Promise.resolve(failure('页面已经不存在'))
+      return commit(surfaceSettingsEdits(project, surfaceId, { title: title.trim() }), '已重命名')
     },
     resizeSlideCanvas(designSize: SlideCanvasSize): Promise<CourseStructureResult> {
       const edits: ComponentEdit[] = componentSurfaces(kernel.readDocument()).filter(surface => surface.kind === 'slide').map(surface => ({ type: 'surface.designSize.set', surfaceId: surface.id, designSize }))

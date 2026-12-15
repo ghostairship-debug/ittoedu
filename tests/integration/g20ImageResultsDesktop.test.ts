@@ -14,7 +14,8 @@ import { ImageResultsDesktopService } from '../../src/main/workbench/images/Imag
 import { imageProvenance } from '../../src/main/workbench/images/ChatGPTImageProvider'
 import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
 import type { ImageModelSelection, ImageGenerationRequest } from '../../src/shared/workbench/images'
-import type { ImageResultView } from '../../src/shared/workbench/imageResultsDesktop'
+import type { ImageResultView, WorkspaceImageChoice } from '../../src/shared/workbench/imageResultsDesktop'
+import { documentDigest } from '../../src/core/documents/documentDigest'
 
 const roots: string[] = [], services: ImageResultsDesktopService[] = []
 afterEach(async () => { for (const service of services.splice(0)) { await service.flush(); service.dispose() }; for (const root of roots.splice(0)) await fs.rm(root, { recursive: true, force: true }) })
@@ -47,6 +48,54 @@ async function fixture() {
   return { root, options, service, conversations, documents, snapshot, model, images, events, original, edited, requests, references, owner, request, resourceId: generated.resources[0]!.resourceId,
     waitForLate: () => new Promise<void>(resolve => { entered = resolve }), release: () => release!() }
 }
+
+it('lists completed generated, edited and downloaded images for the current workspace without requesting new output', async () => {
+  const h = await fixture()
+  await h.service.operate({ type: 'edit', ...h.owner, actionId: crypto.randomUUID(), resourceId: h.resourceId, prompt: 'fixture edit' })
+  const workspaceId = h.owner.workspaceId
+  const resourceId = await h.images.registerWorkspaceResource(`workspace:${documentDigest({ root: h.root })}`,
+    { filename: 'sample.png', mimeType: 'image/png', bytes: h.original }, { kind: 'open-library', title: '样图' })
+  await h.conversations.registerWorkspace({ workspaceId: 'elsewhere', rootPath: path.join(h.root, 'other'), managed: false, authorization: 'user-selected' })
+  const choices = await h.service.operate({ type: 'choices', workspaceId }) as WorkspaceImageChoice[]
+  expect(choices.map(item => item.kind).sort()).toEqual(['edit', 'generate', 'search'])
+  const search = choices.find(item => item.kind === 'search')!
+  expect(search).toMatchObject({ ref: { kind: 'workspace', workspaceId, resourceId }, source: { title: '样图' }, width: 32, height: 24 })
+  await expect(h.service.operate({ type: 'read-choice', ref: search.ref, thumbnail: true })).resolves.toMatchObject({ width: 32, height: 24 })
+  for (const choice of choices) {
+    const image = await h.service.operate({ type: 'read-choice', ref: choice.ref, thumbnail: false }) as { bytes: Uint8Array }
+    const pixel = await sharp(image.bytes).raw().toBuffer()
+    expect([...pixel.subarray(0, 3)]).toEqual(choice.kind === 'edit' ? [204, 136, 0] : [171, 205, 255])
+    await expect(h.service.operate({ type: 'read-choice', ref: { ...choice.ref, workspaceId: 'elsewhere' }, thumbnail: false })).rejects.toThrow()
+  }
+  await expect(h.service.operate({ type: 'choices', workspaceId: 'elsewhere' })).resolves.toEqual([])
+  expect(h.requests).toHaveLength(2)
+})
+
+it('keeps images from files created or opened after an empty start and isolates a stale job in the picker', async () => {
+  const h = await fixture()
+  const { workspaceId, conversationId } = h.owner, runId = 'empty-start'
+  const current = (await h.conversations.readConversation(h.owner))!
+  await h.conversations.updateConversation({ workspaceId, conversationId, expectedRevision: current.revision,
+    patch: { runIndex: { ...current.runIndex, builtinRunIds: [runId] } } })
+  await h.options.execution.runs.save({ schemaVersion: 1, runId, version: 1, status: 'completed', createdAt: 1, updatedAt: 2,
+    input: { conversationId, taskId: 'task', instruction: '创建课件并配图', documents: [], workspaceRoot: h.root,
+      selection: { connection: selection.connection, model: 'fixture' } },
+    messages: [], initialMessageCount: 0, requests: [],
+    tools: ['created', 'opened', 'failed'].map(documentId => ({
+      requestId: 'request', callId: documentId, providerCallId: documentId, state: 'returned' as const,
+      call: { name: documentId === 'opened' ? 'file.open' : 'file.create', input: {} },
+      result: { kind: 'read' as const, data: { documentId, path: path.join(h.root, documentId + '.glx'),
+        operation: { status: documentId === 'failed' ? 'failed' : 'success' } } },
+    })) })
+  for (const documentId of ['created', 'opened', 'failed']) await h.images.run({ ...h.request(documentId), runId, documentId })
+  await h.images.registerWorkspaceResource(`workspace:${documentDigest({ root: h.root })}`,
+    { filename: 'sample.png', mimeType: 'image/png', bytes: h.original }, { kind: 'open-library' })
+  const choices = await h.service.operate({ type: 'choices', workspaceId }) as WorkspaceImageChoice[]
+  expect(choices.map(({ ref }) => ref.kind === 'job' ? ref.jobId : 'download').sort()).toEqual(['created', 'download', 'opened', 'original'])
+  const created = choices.find(({ ref }) => ref.kind === 'job' && ref.jobId === 'created')!
+  await expect(h.service.operate({ type: 'read-choice', ref: created.ref, thumbnail: false })).resolves.toMatchObject({ mimeType: 'image/png' })
+  await expect(h.service.read({ ...h.owner, runId, jobId: 'failed' })).rejects.toThrow('不属于')
+})
 
 it('S14 results enforce conversation/job/resource ownership and retain real stopped-late bytes without model calls on preview', async () => {
   const h = await fixture()

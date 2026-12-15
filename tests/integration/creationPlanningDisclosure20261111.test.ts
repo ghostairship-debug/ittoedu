@@ -72,6 +72,8 @@ it('delivers the presentation handoff and approval boundaries to real main reque
       expect(system).toMatch(/内容策划.{0,12}呈现脚本.{0,12}正式制作/)
       const handoff = request.messages.find(message => message.role === 'system' && String(message.content).includes('output.slides'))
       const guidance = String(handoff?.content)
+      expect(guidance).toContain('program:{create:"作品名.glx",save:true}')
+      expect(guidance).toContain('默认交付原生 .glx')
       for (const meaning of [/呈现作者.{0,12}task/i, /每幕.{0,20}html.{0,12}自由构图/i, /上屏正文.{0,15}互动/,
         /讲者.{0,15}围栏外/, /共用\s*CSS.{0,10}一次/i, /素材.{0,45}已核实的画面/,
         /明确授权.{0,15}制作.{0,8}保存.{0,15}output\.slides/,

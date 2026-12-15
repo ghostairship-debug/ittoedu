@@ -51,13 +51,17 @@ export class ImageGenerationService {
   subscribe(listener: (job: ImageJobSnapshot) => void): () => void { this.listeners.add(listener); return () => { this.listeners.delete(listener) } }
   subscribeSettled(listener: () => void): () => void { this.settledListeners.add(listener); return () => { this.settledListeners.delete(listener) } }
   private publish(job: StoredImageJob) { for (const listener of this.listeners) { try { listener(expose(job)) } catch { /* Views never change a durable result. */ } } }
-  async list(): Promise<ImageJobSnapshot[]> {
+  async list(filter?: 'completed'): Promise<ImageJobSnapshot[]> {
     let names: string[]
     try { names = await fs.readdir(path.join(this.directory, 'jobs')) } catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []; throw error }
     const results: ImageJobSnapshot[] = []
     for (const name of names.filter(value => /^[a-f0-9]{64}\.json$/.test(value))) {
       const stored = await this.load(path.join(this.directory, 'jobs', name))
-      if (stored) results.push(await this.read(stored.jobId))
+      if (!stored) continue
+      if (filter === 'completed') {
+        // A picker only observes completed jobs. Do not reconcile interrupted requests here.
+        if (stored.status === 'ready' && !stored.stopped || stored.status === 'unapplied') results.push(expose(stored))
+      } else results.push(await this.read(stored.jobId))
     }
     return results
   }
@@ -360,6 +364,27 @@ export class ImageGenerationService {
     })
     this.maintenance = work.then(() => undefined, () => undefined)
     return work
+  }
+  /** Enumerate downloaded originals in this workspace, never ephemeral search previews. */
+  async listWorkspaceResources(scope: string) {
+    await this.maintenance
+    const root = path.join(this.directory, 'resources')
+    const entries: { resourceId: string; source: AssetSource; width: number; height: number; time: number }[] = []
+    let names: string[]
+    try { names = await fs.readdir(root) }
+    catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return entries; throw error }
+    for (const name of names) {
+      if (!/^[a-f0-9]{64}\.json$/.test(name)) continue
+      const filename = path.join(root, name)
+      try {
+        const record = JSON.parse(await fs.readFile(filename, 'utf8')) as ImageResourceReference & { workspaceSources?: Record<string, AssetSource> }
+        const source = record.workspaceSources?.[scope]
+        if (!source || record.resourceId !== `image_${name.slice(0, -5)}`) continue
+        entries.push({ resourceId: `workspace-image:${scope.slice('workspace:'.length)}:${record.resourceId}`,
+          source: assetSourceSchema.parse(source), width: record.width, height: record.height, time: (await fs.stat(filename)).mtimeMs })
+      } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error }
+    }
+    return entries
   }
   async readWorkspaceResource(scope: string, resource: string): Promise<HostImageInput> {
     const match = /^workspace-image:([a-f0-9]{64}):(image_[a-f0-9]{64})$/.exec(resource)

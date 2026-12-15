@@ -10,6 +10,7 @@ import { OfficeFileService } from '../../src/main/workbench/office/OfficeFileSer
 import { applyOfficeContent, inspectOfficeContent } from '../../src/main/workbench/office/OfficeContentService'
 import type { OfficeContentRequest } from '../../src/shared/workbench/officeFiles'
 import type { FileArtifactSaveAsRequest } from '../../src/shared/workbench/fileArtifactSaveAs'
+import { makeGlb } from './fixtures/makeGlb'
 
 const desktop = vi.hoisted(() => ({
   host: undefined as DocumentHostService | undefined,
@@ -70,4 +71,25 @@ it('copies an edited image at native size while leaving its source untouched', a
     kind: 'media', binding, openPaths: [source], operations: [{ type: 'image.rotate', degrees: 90 }],
   })).resolves.toMatchObject({ kind: 'media', snapshot: { binding: { path: target }, content: { width: 40, height: 80 } } })
   await expect(sharp(source).metadata()).resolves.toMatchObject({ width: 80, height: 40 })
+})
+
+it('saves a moved GLB node to a separate editable copy and supplies the missing extension', async () => {
+  const { directory, host } = await workspace()
+  const source = path.join(directory, '双翼.GLB'), target = path.join(directory, '移动副本')
+  await fs.writeFile(source, makeGlb())
+  const binding = await host.artifacts.bind(source)
+  desktop.showSaveDialog.mockResolvedValueOnce({ canceled: false, filePath: target })
+  const result = await saveFileArtifactAs({} as never, {
+    kind: 'media', binding, openPaths: [source], operations: [{ type: 'glb.move', node: 1, translation: [1, 2, 0] }],
+  })
+  if (result?.kind !== 'media') throw new Error('expected a media copy')
+  expect(result.snapshot).toMatchObject({ binding: { path: target + '.glb' }, content: { kind: 'glb', mimeType: 'model/gltf-binary' } })
+  const inspectNodes = async (file: string) => {
+    const bytes = await fs.readFile(file)
+    return JSON.parse(bytes.toString('utf8', 20, 20 + bytes.readUInt32LE(12))).nodes
+  }
+  await host.artifacts.media.save(result.snapshot.binding, [{ type: 'glb.move', node: 0, translation: [-1, 0, 1] }])
+  const [original, copy] = await Promise.all([inspectNodes(source), inspectNodes(target + '.glb')])
+  expect(original).toMatchObject([{ translation: [-2.5, 0, 1] }, { translation: [3, 1.25, 0] }])
+  expect(copy).toMatchObject([{ translation: [-1, 0, 1] }, { translation: [1, 2, 0] }])
 })

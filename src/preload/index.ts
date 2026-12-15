@@ -26,6 +26,7 @@ const IPC_CHANNELS = {
   workspaceFiles: 'workspace-files:operate',
   skillCatalog: 'skills:catalog',
   officeDocument: 'office-document:operate',
+  xlsxTrialSeries: 'office-document:xlsx-trial-series',
   pptxPreview: 'pptx-preview:read',
   docxPreview: 'docx-preview:read',
   docxPreviewCancel: 'docx-preview:cancel',
@@ -75,6 +76,8 @@ const IPC_CHANNELS = {
   deleteComponentCatalogHtmlComponent: 'component-catalog:delete-html-component',
   peekProjectArchive: 'project:peek-archive',
   exportHtml: 'export:write-html',
+  htmlBuildStarted: 'export:html-build-started',
+  cancelHtmlBuild: 'export:cancel-html-build',
   exportWebPackage: 'export:write-web-package',
   exportBinary: 'export:write-binary',
   exportPdf: 'export:write-pdf',
@@ -218,6 +221,8 @@ const desktopAPI = Object.freeze<DesktopAPI>({
     cancel: requestId => invoke(IPC_CHANNELS.attachments, { type: 'cancel', requestId }),
   },
   imageResults: {
+    choices: workspaceId => invoke(IPC_CHANNELS.imageResults, { type: 'choices', workspaceId }),
+    readChoice: (ref, thumbnail) => invoke(IPC_CHANNELS.imageResults, { type: 'read-choice', ref, thumbnail }),
     list: input => invoke(IPC_CHANNELS.imageResults, { type: 'list', ...input }),
     read: input => invoke(IPC_CHANNELS.imageResults, { type: 'read', ...input }),
     stop: input => invoke(IPC_CHANNELS.imageResults, { type: 'stop', ...input }),
@@ -279,6 +284,7 @@ const desktopAPI = Object.freeze<DesktopAPI>({
     timelineWindow: input => invoke(IPC_CHANNELS.execution, { ...input, type: 'timeline-window' }),
     timelineGroup: input => invoke(IPC_CHANNELS.execution, { ...input, type: 'timeline-group' }),
     timelineBody: input => invoke(IPC_CHANNELS.execution, { ...input, type: 'timeline-body' }),
+    openReplyHtml: input => invoke(IPC_CHANNELS.execution, { ...input, type: 'open-reply-html' }),
     releaseTimeline: (conversationId, consumerId) => invoke(IPC_CHANNELS.execution, { type: 'release-timeline', conversationId, consumerId }),
     blob: (conversationId, ref) => invoke(IPC_CHANNELS.execution, { type: 'blob', conversationId, ref }),
     edits: documentId => invoke(IPC_CHANNELS.execution, { type: 'edits', documentId }),
@@ -370,6 +376,7 @@ const desktopAPI = Object.freeze<DesktopAPI>({
   workspaceFiles: input => invoke(IPC_CHANNELS.workspaceFiles, input),
   skillCatalog: input => invoke(IPC_CHANNELS.skillCatalog, input),
   officeDocument: input => invoke(IPC_CHANNELS.officeDocument, input),
+  xlsxTrialSeries: input => invoke(IPC_CHANNELS.xlsxTrialSeries, input),
   pptxPreview: input => invoke(IPC_CHANNELS.pptxPreview, input),
   docxPreview: input => invoke(IPC_CHANNELS.docxPreview, input),
   cancelDocxPreview: input => invoke(IPC_CHANNELS.docxPreviewCancel, input),
@@ -432,6 +439,12 @@ const desktopAPI = Object.freeze<DesktopAPI>({
   installComponentLibraryEntry: input => invoke(IPC_CHANNELS.installComponentLibraryEntry, input),
   deleteComponentCatalogPackage: input => invoke(IPC_CHANNELS.deleteComponentCatalogPackage, input),
   exportHtml: (input) => invoke(IPC_CHANNELS.exportHtml, input),
+  onHtmlBuildStarted: handler => {
+    const receive = (_event: Electron.IpcRendererEvent, value: { documentId: string; requestId: string }) => handler(value)
+    ipcRenderer.on(IPC_CHANNELS.htmlBuildStarted, receive)
+    return () => ipcRenderer.removeListener(IPC_CHANNELS.htmlBuildStarted, receive)
+  },
+  cancelHtmlBuild: requestId => invoke(IPC_CHANNELS.cancelHtmlBuild, requestId),
   exportWebPackage: (input) => invoke(IPC_CHANNELS.exportWebPackage, input),
   exportBinary: (input) => invoke(IPC_CHANNELS.exportBinary, input),
   exportPdf: (input) => invoke(IPC_CHANNELS.exportPdf, input),

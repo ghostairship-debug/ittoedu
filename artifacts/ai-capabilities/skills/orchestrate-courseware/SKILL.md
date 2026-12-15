@@ -17,6 +17,8 @@ description: 创建和续写可编辑作品；完整新作按内容策划、呈�
 | 呈现脚本 | 将内容变成完整的画面、声音、动作、推进与反馈；交代设计意图、必要共同决定和局部自主空间。默认保存为 `<作品名>/02-呈现脚本.md` | [呈现脚本](references/presentation-script.md)，selector：`orchestrate-courseware#references/presentation-script.md` |
 | 正式制作 | 采用前两轮成果、当前工程与必要能力，完成可编辑内容、主要体验和本次交付 | [制作与交付](references/production.md)；制作组接收本单元相关内容、脚本和依赖 |
 
+可继续编辑的互动作品默认交付 GLX。已有构思或分镜足以制作时，直接承接，不为补齐阶段另写计划。原生内容、分页讲演与连续互动按作品实际需要组合。连续程序可直接采用 HTML、CSS、SVG、脚本及原素材，见[制作与交付](references/production.md)。用户指定网页或其他格式时遵循原要求。
+
 ## 保持每一轮的注意力
 
 新写内容策划时，优先用现有通用 `workflow.plan` 的独立文字任务，只传用户需求、受众、相关材料、已有内容与必要限制，在 `tasks[].skills` 指定 `orchestrate-courseware#references/creation-plan.md`。不要把完整创作 Skill、制作工具说明、视觉规范或父会话技术历史一起传入。核心活动、人物选择、因果和游戏规则仍属于内容策划。

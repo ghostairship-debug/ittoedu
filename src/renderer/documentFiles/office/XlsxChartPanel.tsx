@@ -1,13 +1,18 @@
 import { useMemo, type ReactNode } from 'react'
 import { buildNativeChartSvg } from '../../../shared/nativeChartSvg'
 import type { XlsxChartInspection } from '../../../shared/workbench/xlsxCharts'
+import { xlsxNumberDisplay } from '../../../shared/workbench/xlsxNumberDisplay'
 import './xlsxChartPanel.css'
 
 const chartNames = { bar: '柱状图', line: '折线图', area: '面积图', pie: '饼图', donut: '圆环图' }
 function Chart({ chart }: { chart: XlsxChartInspection }) {
   const content = chart.status === 'ready' ? chart.content : undefined
   // Rebuild only from the current inspection. No separate data cache or chart owner.
-  const svg = useMemo(() => content ? buildNativeChartSvg(content, 660, 410, chart.id) : '', [content, chart.id])
+  const { valueAxisFormat, pointLabels } = chart
+  const svg = useMemo(() => content ? buildNativeChartSvg(content, 660, 410, chart.id, {
+    formatTick: valueAxisFormat ? value => xlsxNumberDisplay(value, valueAxisFormat, true) ?? String(value) : undefined,
+    pointLabels,
+  }) : '', [content, chart.id, valueAxisFormat, pointLabels])
   const type = content?.chartType === 'bar' && content.style.barDirection === 'horizontal' ? '条形图' : content ? chartNames[content.chartType] : '暂不支持的图表'
   const sources = [...new Set(chart.sources.filter(source => source.origin === 'worksheet').map(source => `${source.sheet}!${source.range}`))]
   const fixedData = [...new Set(chart.sources.filter(source => source.origin === 'literal' && (source.role === 'values' || source.role === 'categories')).map(source => source.role === 'values' ? '数值' : '分类'))]
@@ -18,7 +23,12 @@ function Chart({ chart }: { chart: XlsxChartInspection }) {
       <div className="office-xlsx-chart__table"><table aria-label={`${chart.name} 数据`}>
         <caption>{content.title || chart.name} · 当前数据</caption>
         <thead><tr><th scope="col">分类</th>{content.series.map(series => <th scope="col" key={series.id}>{series.name}</th>)}</tr></thead>
-        <tbody>{content.categories.map(category => <tr key={category.id}><th scope="row">{category.label}</th>{content.series.map(series => <td key={series.id} data-chart-category={category.label} data-chart-series={series.name}>{series.points.find(point => point.categoryId === category.id)?.value}</td>)}</tr>)}</tbody>
+        <tbody>{content.categories.map(category => <tr key={category.id}><th scope="row">{category.label}</th>{content.series.map(series => {
+          const point = series.points.find(item => item.categoryId === category.id)
+          const display = point && pointLabels?.[point.id]
+          return <td key={series.id} data-chart-category={category.label} data-chart-series={series.name}
+            title={display !== undefined ? String(point?.value) : undefined}>{display ?? point?.value}</td>
+        })}</tr>)}</tbody>
       </table></div>
     </> : <p className="office-xlsx-chart__unsupported" role="status">{chart.message ?? '此图表暂不能可靠显示。'} 原件图表已保留。</p>}
     {chart.warnings.map(warning => <p key={warning} className="office-xlsx-chart__notice">{warning}</p>)}

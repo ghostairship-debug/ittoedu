@@ -1,0 +1,157 @@
+// @vitest-environment node
+import { existsSync } from 'node:fs'
+import path from 'node:path'
+import { chromium } from 'playwright'
+import { expect, it, vi } from 'vitest'
+import { createServer } from 'vite'
+import type { ProgramLocation } from '../../src/renderer/course/programDiscovery'
+import { observedScene, projectLocations } from '../../src/renderer/course/programLocations'
+import type { ComponentAuthorRecord } from '../../src/shared/contracts/component-platform/runtime'
+
+vi.mock('../../src/renderer/composition/runtime/runtimeLightEditCommands', () => ({}))
+vi.mock('../../src/renderer/store/editorStore', () => ({}))
+vi.mock('../../src/renderer/course/programSections', () => ({}))
+
+const branch = `<!doctype html><body><p id="message"></p><aside id="detail"></aside>
+<div id="choices"></div><footer><button id="again">Reset</button></footer>
+<script>
+const get = id => document.getElementById(id), options = get('choices')
+function option(title, callback) {
+  const button = document.createElement('button')
+  button.textContent = title
+  button.onclick = callback
+  options.append(button)
+}
+function show(key) {
+  options.innerHTML = ''
+  get('detail').textContent = ''
+  if (!key) {
+    get('message').textContent = 'First decision'
+    option('North', () => show('n'))
+    option('South', () => show('s'))
+  } else {
+    get('message').textContent = key === 'n' ? 'High mountain' : 'Low valley'
+    get('detail').textContent = key === 'n' ? 'Same copy' : 'Same copy'
+    option('Turn left', () => finish('left'))
+    option('Turn right', () => finish('right'))
+  }
+  function finish(direction) {
+    options.innerHTML = ''
+    get('message').innerHTML = '<strong>' + key + ' ' + direction + '</strong>'
+  }
+}
+get('again').onclick = () => show('')
+show('')
+</script>`
+
+const collection = `<!doctype html><body><section>
+<button data-key="a">A</button><button data-key="b">B</button><button data-key="c">C</button>
+</section><h2 id="card">Pick</h2><span id="progress"></span><p hidden id="summary">All visited</p>
+<footer><button id="clear">Clear</button></footer><script>
+const get = id => document.getElementById(id), visited = new Set()
+function display(title) {
+  get('card').textContent = title
+  get('progress').textContent = visited.size + ' of 3'
+  get('summary').hidden = visited.size < 3
+}
+document.querySelectorAll('[data-key]').forEach(button => button.addEventListener('click', () => {
+  visited.add(button.dataset.key)
+  display(button.textContent)
+}))
+get('clear').onclick = () => { visited.clear(); display('Pick') }
+display('Pick')
+</script>`
+
+it('follows reversible choices in an isolated frame, traces real shared literals and collapses collection progress', async () => {
+  const server = await createServer({
+    appType: 'custom', configFile: false, logLevel: 'error',
+    cacheDir: path.resolve(process.env.AI_SCRATCH ?? 'node_modules/.vite', 'program-discovery'),
+    optimizeDeps: { noDiscovery: true, include: ['acorn', 'parse5'] },
+    server: { host: '127.0.0.1', port: 0, hmr: false, watch: null },
+  })
+  server.middlewares.use('/fixture', (_request, response) => {
+    response.setHeader('Content-Type', 'text/html; charset=utf-8')
+    response.end(`<!doctype html><body><button id="unrelated">Editor</button><script type="module">
+      import { discoverProgramLocations } from "/src/renderer/course/programDiscovery.ts"
+      import { createDomAuthoring } from "/src/components/web/authoringDom.ts"
+      import { authorRouteForSource, revealWebAuthorLocation } from "/src/components/web/authoringLocation.ts"
+      Object.assign(window, { discover: discoverProgramLocations, createDomAuthoring, authorRouteForSource, revealWebAuthorLocation })
+    </script>`)
+  })
+  const chrome = 'C:/Program Files/Google/Chrome/Application/chrome.exe'
+  const browser = await chromium.launch({ executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || (existsSync(chrome) ? chrome : undefined) })
+  try {
+    await server.listen()
+    const address = server.httpServer!.address()
+    if (!address || typeof address === 'string') throw new Error('Missing fixture port')
+    const page = await browser.newPage()
+    await page.goto('http://127.0.0.1:' + address.port + '/fixture')
+    const discover = (html: string): Promise<ProgramLocation[]> => page.evaluate(source => Reflect.get(window, 'discover')(source), html)
+    const routes = await discover(branch)
+    expect(routes.map(r => r.id)).toEqual(['start', 'start/n', 'start/s', 'start/n/left', 'start/n/right', 'start/s/left', 'start/s/right'])
+    expect(routes.every(r => r.stable)).toBe(true)
+    expect(routes[5]!.expected.text).toBe('s left')
+    const field = routes[1]!.texts.find(t => t.text === 'Turn left')!
+    expect(field.sharedWith).toEqual(['start/s'])
+    expect(branch.slice(field.source!.from, field.source!.to)).toBe("'Turn left'")
+    expect(routes[1]!.texts.find(t => t.text === 'Same copy')?.sharedWith).toEqual(['start/n/left', 'start/n/right'])
+    expect(routes[1]!.texts.find(t => t.text === 'High mountain')).toMatchObject({ elementPath: [0], textIndex: 0 })
+    const cards = await discover(collection)
+    expect(cards.map(c => c.title)).toEqual(['开场', 'A', 'B', 'C', '收束'])
+    expect(cards[4]!.expected.text).toBe('All visited')
+    expect(cards[4]!.steps.map(s => s.label)).toEqual(['A', 'B', 'C'])
+    expect(await discover(branch.replace("show('n')", "window.open('about:blank')"))).toEqual([])
+    expect(await discover(branch.replace("show('n')", "fetch('/side-effect')"))).toEqual([])
+    expect(await discover(branch.replace("show('')", "show('s')"))).toEqual([])
+    expect(await page.locator('body').innerText()).toBe('Editor')
+    expect(await page.locator('iframe').count()).toBe(0)
+    const result = await page.evaluate(async source => {
+      const scenes = await Reflect.get(window, 'discover')(source) as ProgramLocation[]
+      const parsed = new DOMParser().parseFromString(source, 'text/html')
+      document.body.innerHTML = parsed.body.innerHTML
+      const script = document.createElement('script')
+      script.textContent = parsed.querySelector('script')!.textContent
+      document.body.append(script)
+      let records: Record<string, ComponentAuthorRecord> = {}
+      const mount = () => Reflect.get(window, 'createDomAuthoring')(document.documentElement, { records: () => records })
+      let dom = mount()
+      const go = async (scene: ProgramLocation) => {
+        const route = Reflect.get(window, 'authorRouteForSource')(source, scene)
+        if (!await Reflect.get(window, 'revealWebAuthorLocation')({ route }, dom, (button: HTMLButtonElement) => button.click()))
+          throw new Error('Could not reach ' + scene.id)
+      }
+      await go(scenes[1]!)
+      for (const [selector, text] of [['#detail', 'North only'], ['#choices button', 'Both routes'], ['#message', 'Low valley']] as const) {
+        const { authorKey, record } = dom.describe(document.querySelector(selector)!.firstChild!)
+        records[authorKey] = { ...record, overrides: { text } }
+      }
+      dom.refresh()
+      const edited = document.getElementById('detail')!.textContent
+      dom.dispose()
+      records = JSON.parse(JSON.stringify(records))
+      dom = mount()
+      const shown = []
+      for (const scene of scenes.slice(1)) {
+        await go(scene)
+        const message = document.getElementById('message')!
+        shown.push({ detail: document.getElementById('detail')!.textContent, option: document.querySelector('#choices button')?.textContent,
+          baseline: dom.describe(message.querySelector('strong')?.firstChild ?? message.firstChild).record.binding.baseline })
+      }
+      dom.dispose()
+      return { edited, records, shown }
+    }, branch)
+    expect(result.edited).toBe('North only')
+    expect(result.shown.map(r => r.detail)).toEqual(['North only', 'Same copy', 'North only', 'North only', 'Same copy', 'Same copy'])
+    expect(result.shown.slice(0, 2).map(r => r.option)).toEqual(['Both routes', 'Both routes'])
+    expect(result.shown.slice(0, 2).map(r => r.baseline)).toEqual(['High mountain', 'Low valley'])
+    const projected = projectLocations(routes, { id: 'a', definitionId: 'p', data: {}, authoring: { records: result.records } })
+    expect(projected.filter(p => p.texts.includes('North only')).map(p => p.id)).toEqual(['start/n', 'start/n/left', 'start/n/right'])
+    const places = projectLocations(cards, { id: 'a', definitionId: 'p', data: {} })
+    const visible = [cards[3]!, cards[4]!].flatMap(card => card.texts.map(t => ({ kind: 'text' as const,
+      binding: { kind: 'dom' as const, path: t.elementPath!.map(index => ({ tag: 'p', index })), baseline: t.text, textIndex: t.textIndex } })))
+    expect(observedScene(places, visible)?.title).toBe('收束')
+  } finally {
+    await browser.close()
+    await server.close()
+  }
+}, 20_000)

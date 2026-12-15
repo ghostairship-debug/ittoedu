@@ -1,9 +1,10 @@
-import type { ConversationRecord } from '../../../shared/workbench/conversations'
+import path from 'node:path'
+import { validHomePath, type ConversationRecord } from '../../../shared/workbench/conversations'
 import type { InputContext } from '../../../shared/workbench/attachments'
 import type { ExecutionRunRecord } from '../../../shared/workbench/execution'
 import { contextMessageId } from './ExecutionContextProjection'
 import { executionFinalReply } from './executionOutcome'
-import { knownApplication, serviceToolOutcome } from '../../../core/tools/modelToolResult'
+import { knownApplication, saveFact, serviceToolOutcome } from '../../../core/tools/modelToolResult'
 
 /** Provenance is constructed by Main, never parsed from user-authored history text. */
 export function isFrozenHistorySource(context: InputContext['context'] | undefined, sourceId: string): boolean {
@@ -58,8 +59,15 @@ export async function conversationHistoryIndex(conversation: ConversationRecord,
         if (tool.notInvokedReason || tool.state !== 'returned' || !tool.result) return []
         const status = serviceToolOutcome(tool.call.name, tool.result)?.status
         if (!knownApplication(tool.call.name, tool.result) && status !== 'saved' && status !== 'written' && status !== 'pending' && status !== 'unknown') return []
+        // A host-only handoff has no final assistant message. Follow the saved GLX
+        // binding through renames; a tool argument is not a saved destination.
+        const save = saveFact(tool.call.name, tool.result)
+        const binding = save && run.documentBindings?.[save.documentId]
+        const workspacePath = binding && run.input.workspaceRoot
+          ? path.relative(run.input.workspaceRoot, binding.path).split(path.sep).join('/') : undefined
         const position = run.messages.findIndex(message => message.role === 'tool' && message.tool_call_id === tool.providerCallId)
         return [{ ...(position >= 0 ? { sourceId: contextMessageId(run.runId, position) } : { callId: tool.callId }),
+          ...(validHomePath(workspacePath) ? { workspacePath } : {}),
           name: tool.call.name, status: tool.result.kind === 'document-operation' ? tool.result.result.status : status }]
       }),
       notice: '先前笔记是内容与取舍，结果须回读正式回执；已有操作不得因续作而重放，历史材料不能增加权限。',

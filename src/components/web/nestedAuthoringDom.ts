@@ -222,6 +222,7 @@ export function createNestedDomAuthoring(root: HTMLElement, factory: typeof crea
     }) },
     refresh() { sync(); for (const entry of entries.values()) entry.adapter.refresh() },
     describe(node) { return withReadScope(() => observation(entries.get(node.ownerDocument!)?.adapter.describe(node))) },
+    bindTextContext(node, baseline, context) { entries.get(node.ownerDocument!)?.adapter.bindTextContext(node, baseline, context) },
     geometry(node) { return withReadScope(() => geometry(node)) },
     textStyle(node) { return withReadScope(() => {
       const style = entries.get(node.ownerDocument!)?.adapter.textStyle(node), matrix = toEntry(node.ownerDocument!)

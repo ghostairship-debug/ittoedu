@@ -1,3 +1,4 @@
+import { createPresenterKeys, PlayerPresenterInput, type PresenterKeyPolicy } from '../../PlayerPresenterInput'
 import { createNavigationControlBinder } from '../../behaviors/navigation/bindNavigationControl'
 import { navigationControlVisible } from '../../behaviors/navigation/navigationControls'
 import { componentPaintStack } from '../../../components/web/paintHit'
@@ -25,6 +26,8 @@ import { installCourseNavigationReady } from '../../../components/web/courseNavi
 import { installCourseProgressReady } from '../../../components/web/courseProgress'
 import type { ComponentProgressPort } from '../../../shared/contracts/component-platform'
 import { createDomAuthoring, domAuthoringFactorySource } from '../../../components/web/authoringDom'
+import { authorRouteForSource, revealWebAuthorLocation } from '../../../components/web/authoringLocation'
+import type { ComponentAuthorLocation } from '../../../shared/contracts/component-platform/runtime'
 import { installOwnedDocumentAuthoring, installAuthoringInputArbitration, authoringCaretOffset, type OwnedDocumentBlobCarriers } from '../../../components/web/ownedDocumentAuthoring'
 import { createAuthoringFrameGeometry } from '../../../components/web/authoringFrame'
 import { ownedDocumentExecutionSource } from '../../../components/web/ownedDocumentIdentity'
@@ -46,6 +49,7 @@ export interface SandboxRuntimeSnapshots { state(): Record<string, JsonValue>; t
   /** Complete authorized table for direct realms. Static child documents keep their parser-time string transport. */
   resourceTransport?(): SandboxResourceTable
   resourceThemeCss?(): string
+  authorRouteSource?(): Promise<boolean>
 }
 
 export interface SandboxRuntimeHostAdapter {
@@ -62,7 +66,7 @@ export function componentAuthorPaintAtPoint(root: Element, x: number, y: number)
 }
 
 /** Serialized trusted bridge only. Author code arrives through its dedicated port. */
-function contentRealmBridge(nonce: string, fragmentBox: { restoreResources: typeof restoreSerializedResourcePool; navigationBinder: typeof createNavigationControlBinder; resourceFactory: typeof createWebResourceUrlLease; navigationReady: typeof installCourseNavigationReady; progressReady: typeof installCourseProgressReady; isMeasured: typeof isMeasuredWebFragmentBox; extent: typeof measuredFragmentExtent; refreshResources: typeof refreshWebResourceReferences; fragments: typeof createComponentFragmentProjection; authoring: typeof createDomAuthoring; paintAt: typeof componentAuthorPaintAtPoint; clientMatrix: typeof componentClientMatrix; ownedAuthoring: typeof installOwnedDocumentAuthoring; input: typeof installAuthoringInputArbitration; caret: typeof authoringCaretOffset; frameGeometry: typeof createAuthoringFrameGeometry; textOverrides(roots: readonly Node[], rules: readonly LightEditTextOverride[]): DomTextOverrideController }, authoredDocument?: { release(): void; resourceLease?: ReturnType<typeof createWebResourceUrlLease>; blobCarriers?: OwnedDocumentBlobCarriers; transportFragment?: boolean; setActivity?(value: { active: boolean; visible: boolean; playing: boolean }): void; onDiagnostic?(listener: (message: string) => void): () => void }) {
+function contentRealmBridge(nonce: string, fragmentBox: { presenterKeys: typeof createPresenterKeys; restoreResources: typeof restoreSerializedResourcePool; navigationBinder: typeof createNavigationControlBinder; resourceFactory: typeof createWebResourceUrlLease; navigationReady: typeof installCourseNavigationReady; progressReady: typeof installCourseProgressReady; isMeasured: typeof isMeasuredWebFragmentBox; extent: typeof measuredFragmentExtent; refreshResources: typeof refreshWebResourceReferences; fragments: typeof createComponentFragmentProjection; authoring: typeof createDomAuthoring; reveal: typeof revealWebAuthorLocation; paintAt: typeof componentAuthorPaintAtPoint; clientMatrix: typeof componentClientMatrix; ownedAuthoring: typeof installOwnedDocumentAuthoring; input: typeof installAuthoringInputArbitration; caret: typeof authoringCaretOffset; frameGeometry: typeof createAuthoringFrameGeometry; textOverrides(roots: readonly Node[], rules: readonly LightEditTextOverride[]): DomTextOverrideController }, authoredDocument?: { release(): void; resourceLease?: ReturnType<typeof createWebResourceUrlLease>; blobCarriers?: OwnedDocumentBlobCarriers; transportFragment?: boolean; setActivity?(value: { active: boolean; visible: boolean; playing: boolean }): void; onDiagnostic?(listener: (message: string) => void): () => void }) {
   let resourceLease = authoredDocument?.resourceLease ?? fragmentBox.resourceFactory(window)
   const retiredResourceLeases = new Set<ReturnType<typeof createWebResourceUrlLease>>()
   const navigationReady = fragmentBox.navigationReady(window)
@@ -81,6 +85,7 @@ function contentRealmBridge(nonce: string, fragmentBox: { restoreResources: type
   let port: MessagePort, implementation: { document?: 'web'; mount(context: unknown): unknown }, mounted: { update(instance: unknown): unknown; updatePlacement?(frame: unknown): unknown; suspend?(): void | Promise<void>; resume?(): void | Promise<void>; dispose(): unknown } | undefined
   let controller: AbortController, instance: ComponentInstance, active = false, generation = 0
   let activity: { active: boolean; visible: boolean; playing: boolean } | undefined
+  let stopPresenterKeys: (() => void) | undefined
   let mountedRunning = true, activityTail: Promise<void> = Promise.resolve()
   const activitySnapshot = () => activity && { ...activity }
   if (!authoredDocument) Object.defineProperty(window, '__guolingRuntimeActivity', { configurable: true, get: activitySnapshot })
@@ -273,12 +278,13 @@ function contentRealmBridge(nonce: string, fragmentBox: { restoreResources: type
       shiftKey: pointer.shiftKey, altKey: pointer.altKey, ctrlKey: pointer.ctrlKey, metaKey: pointer.metaKey }
   }
   let hoveredAuthorKey: string | undefined
+  let routeEvent: MouseEvent | undefined
   const installInput = () => {
     // document.open removes listeners while Chromium may retain the same
     // Document object. Every real parser bootstrap installs a fresh owner.
     releaseInput()
     releaseInput = fragmentBox.input(document, {
-      editing: () => active && observeHtml && activity?.active === true && activity.visible && !activity.playing,
+      editing: event => (!routeEvent || event !== routeEvent) && active && observeHtml && activity?.active === true && activity.visible && !activity.playing,
       contentEditing: point => editingAuthorKey !== undefined && hitAuthor(point.x, point.y) === editingAuthorKey,
       select: (point, event) => {
         const authorKey = hitAuthor(point.x, point.y), caretOffset = caretAuthor(point.x, point.y, authorKey)
@@ -355,6 +361,7 @@ function contentRealmBridge(nonce: string, fragmentBox: { restoreResources: type
   const cancel = () => {
     if (!active) return
     active = false; controller.abort()
+    stopPresenterKeys?.(); stopPresenterKeys = undefined
     releaseInput()
     for (const cleanup of cleanups) { try { cleanup() } catch {} }
     cleanups.clear(); listeners.clear(); layoutListeners.clear(); pendingStateWrites.clear()
@@ -565,7 +572,7 @@ function contentRealmBridge(nonce: string, fragmentBox: { restoreResources: type
             scope.events.emit('component.diagnostic', { instanceId: instance.id, message: '原 HTML 使用兼容排版模式；当前内容环境使用标准模式，原源码已保留' })
         }
         if (root) {
-          const clicked = () => send({ type: 'interaction.clicked' })
+          const clicked = (event?: Event) => { if (!event || event !== routeEvent) send({ type: 'interaction.clicked' }) }
           const clickRoot = sourceViewport ? document : root
           clickRoot.addEventListener('click', clicked, true); cleanups.add(() => clickRoot.removeEventListener('click', clicked, true))
           const ownedClick = (event: MessageEvent) => {
@@ -912,6 +919,9 @@ function contentRealmBridge(nonce: string, fragmentBox: { restoreResources: type
           cleanups.add(() => { layoutListeners.delete(fragments.apply); fragments.dispose() })
         }
         if (root && (observeHtml || measuredTransportScope)) {
+          const scroll = message.authorScroll as PreparedComponentRuntime['authorScroll']
+          if (documentRoot && observeHtml && !activity?.playing && scroll && (scroll.left || scroll.top))
+            window.scrollTo({ ...scroll, behavior: 'instant' })
           const handles = new WeakMap<Node, string>(); let sequence = 0, queued = false
           const pathFor = (element: Element) => {
             const path: { name: string; index: number }[] = []
@@ -963,14 +973,14 @@ function contentRealmBridge(nonce: string, fragmentBox: { restoreResources: type
                 const rect = range.getBoundingClientRect()
                 let handle = handles.get(node); if (!handle) { handle = `html:${++sequence}`; handles.set(node, handle) }
                 reported.add(node)
-                reports.push({ handle, kind: 'text', domPath: pathFor(original), sectionOrder: sectionOrder(original), rawText,
+                reports.push({ handle, kind: 'text', domPath: pathFor(original), sectionOrder: sectionOrder(original), rawText, displayText: node.textContent,
                   attributeName: null, scriptCreated: false, rect: { x: rect.x - origin.x, y: rect.y - origin.y, width: rect.width, height: rect.height } })
               }
               if (visible && live.localName === 'img' && live.getAttribute('src') === bound.getAttribute('src')) {
                 const rect = live.getBoundingClientRect()
                 let handle = handles.get(live); if (!handle) { handle = `html:${++sequence}`; handles.set(live, handle) }
                 reported.add(live)
-                reports.push({ handle, kind: 'image', domPath: pathFor(original), sectionOrder: sectionOrder(original), rawText: original.getAttribute('src') ?? '',
+                reports.push({ handle, kind: 'image', domPath: pathFor(original), sectionOrder: sectionOrder(original), rawText: original.getAttribute('src') ?? '', displayText: live.getAttribute('alt') ?? '',
                   attributeName: 'src', scriptCreated: false, rect: { x: rect.x - origin.x, y: rect.y - origin.y, width: rect.width, height: rect.height } })
               }
               const originals = Array.from(original.children).filter(element => element.localName !== 'script')
@@ -1000,6 +1010,7 @@ function contentRealmBridge(nonce: string, fragmentBox: { restoreResources: type
                 if (index !== -1) reports.splice(index, 1)
               }
               reports.push({ handle, kind: record.kind, domPath: pathFor(element), sectionOrder: sectionOrder(element), rawText: initialValue,
+                displayText: node.nodeType === 3 ? node.textContent ?? '' : element.getAttribute('alt') ?? '',
                 attributeName: record.kind === 'image' ? 'src' : null, scriptCreated: !reported.has(node),
                 authoring: { authorKey, record }, bindingStatus, ...(geometry ? { geometry } : {}), ...(textStyle ? { textStyle } : {}), rect: { x: rect.x - origin.x, y: rect.y - origin.y, width: rect.width, height: rect.height } })
             }
@@ -1023,7 +1034,8 @@ function contentRealmBridge(nonce: string, fragmentBox: { restoreResources: type
               && liveElement.style.margin === '0px' && liveElement.style.boxSizing === 'border-box'
               ? fragmentBox.extent(liveElement, layoutInput ? { width: layoutInput.inlineSize,
                 height: layoutInput.mode === 'flow-content' ? 0 : layoutInput.blockSize } : instance.frame, layoutInput?.mode) : null
-            send({ type: 'authoring.observe', reports, contentExtent })
+            send({ type: 'authoring.observe', reports, contentExtent,
+              ...(documentRoot && !activity?.playing ? { scrollLeft: window.scrollX, scrollTop: window.scrollY } : {}) })
           }
           const enqueue = () => { if (!queued) { queued = true; queueMicrotask(() => { queued = false; collectHtml() }) } }
           const observer = new MutationObserver(enqueue); observer.observe(documentRoot ? document.documentElement : root, { childList: true, characterData: true, attributes: true, subtree: true })
@@ -1041,6 +1053,21 @@ function contentRealmBridge(nonce: string, fragmentBox: { restoreResources: type
           })
           collectHtml()
         }
+      } else if (message.type === 'authoring.reveal') {
+        const location = message.location as ComponentAuthorLocation
+        let revealed = false
+        if (active && observeHtml && contentAuthoring && generation === message.generation && activity?.active && !activity.playing) {
+          // Only the specific event for an analyzed display step passes through
+          // editor capture. Do not invoke browser defaults or host interactions.
+          revealed = await fragmentBox.reveal(location, contentAuthoring, button => {
+            routeEvent = new MouseEvent('click', { bubbles: true, cancelable: true })
+            routeEvent.preventDefault()
+            try { button.dispatchEvent(routeEvent) } finally { routeEvent = undefined }
+          })
+          if (!revealed && !location.route && location.authorKey) revealed = await ownedAuthoring?.reveal(location.authorKey) === location.authorKey
+          collectHtml()
+        }
+        reply(message.id, undefined, { revealed }); return
       } else if (message.type === 'authoring.hit-test') {
         const x = Number(message.x) - measuredPaintOrigin.left, y = Number(message.y) - measuredPaintOrigin.top
         const authorKey = await ownedAuthoring?.hit(x, y) ?? hitAuthor(x, y)
@@ -1126,6 +1153,14 @@ function contentRealmBridge(nonce: string, fragmentBox: { restoreResources: type
           for (const listener of listeners.get(`state:${message.name}`) ?? []) listener(snapshotValue(message.value))
         if (pending.eventNotified || corrected)
           for (const listener of listeners.get('event:__runtime.state') ?? []) listener({ name: message.name, value: snapshotValue(message.value) })
+        return
+      } else if (message.type === 'presenter.policy') {
+        if (!active || generation !== message.generation) return
+        stopPresenterKeys?.()
+        const policy = message.policy as PresenterKeyPolicy | null
+        stopPresenterKeys = policy ? fragmentBox.presenterKeys(policy).listen(window,
+          event => event.isTrusted && activity?.active === true && activity.visible && activity.playing && layoutInput?.mode !== 'program-viewport',
+          (_, { key, altKey, ctrlKey, shiftKey, metaKey }) => send({ type: 'presenter.key', key, altKey, ctrlKey, shiftKey, metaKey })) : undefined
         return
       } else if (message.type === 'resources.snapshot') {
         if (resourceTable) resourceUrls = resourceLease.update(resourceTable)
@@ -1251,7 +1286,7 @@ export async function preparePublishedNativeComponent(artifact: CompiledComponen
   // The author module still arrives over a dedicated port and is loaded by the child.
   const realmClientMatrix = componentClientMatrixRealmSource()
   const bridge = (programs?: import('../../../components/web/authoredDocumentBootstrap').AuthoredDocumentPrograms) =>
-    `(function(){${programs ? `const authored=${authoredDocumentProgramsSource(programs)};` : ''}(${contentRealmBridge.toString()})(${JSON.stringify(nonce)}, {restoreResources:(${restoreSerializedResourcePool.toString()}),navigationBinder:(${createNavigationControlBinder.toString()}),resourceFactory:(${createWebResourceUrlLease.toString()}),navigationReady:(${installCourseNavigationReady.toString()}),progressReady:(${installCourseProgressReady.toString()}),isMeasured:(${isMeasuredWebFragmentBox.toString()}),extent:(${measuredFragmentExtent.toString()}),fragments:${componentFragmentProjectionSource()},refreshResources:(${refreshWebResourceReferences.toString()}),authoring:${domAuthoringFactorySource()},paintAt:(root,x,y)=>(${componentPaintStack.toString()})(root,x,y).length>0,clientMatrix:${realmClientMatrix},ownedAuthoring:(${installOwnedDocumentAuthoring.toString()}),input:(${installAuthoringInputArbitration.toString()}),caret:(${authoringCaretOffset.toString()}),frameGeometry:(${createAuthoringFrameGeometry.toString()}),textOverrides:(roots,rules)=>{${domTextOverrideRealmSource()}return createPageTextOverrides(roots,rules)}}${programs ? ',authored' : ''})})()`
+    `(function(){${programs ? `const authored=${authoredDocumentProgramsSource(programs)};` : ''}(${contentRealmBridge.toString()})(${JSON.stringify(nonce)}, {presenterKeys:(${createPresenterKeys.toString()}),restoreResources:(${restoreSerializedResourcePool.toString()}),navigationBinder:(${createNavigationControlBinder.toString()}),resourceFactory:(${createWebResourceUrlLease.toString()}),navigationReady:(${installCourseNavigationReady.toString()}),progressReady:(${installCourseProgressReady.toString()}),isMeasured:(${isMeasuredWebFragmentBox.toString()}),extent:(${measuredFragmentExtent.toString()}),fragments:${componentFragmentProjectionSource()},refreshResources:(${refreshWebResourceReferences.toString()}),authoring:${domAuthoringFactorySource()},reveal:(${revealWebAuthorLocation.toString()}),paintAt:(root,x,y)=>(${componentPaintStack.toString()})(root,x,y).length>0,clientMatrix:${realmClientMatrix},ownedAuthoring:(${installOwnedDocumentAuthoring.toString()}),input:(${installAuthoringInputArbitration.toString()}),caret:(${authoringCaretOffset.toString()}),frameGeometry:(${createAuthoringFrameGeometry.toString()}),textOverrides:(roots,rules)=>{${domTextOverrideRealmSource()}return createPageTextOverrides(roots,rules)}}${programs ? ',authored' : ''})})()`
   let runtimeBuiltinKey = snapshots.builtinKey, sourceWebDocument = false
   let useResourceTransport = false
   let deliveredResources: SandboxResourceTable | undefined
@@ -1291,10 +1326,12 @@ export async function preparePublishedNativeComponent(artifact: CompiledComponen
   const channel = new MessageChannel(), port = channel.port1
   let scope: ComponentRuntimeScope | undefined, authoring: ComponentRuntimeContext['authoring'], layoutPort: ComponentLayoutPort | undefined, disposed = false, sequence = 0
   let activity: { active: boolean; visible: boolean; playing: boolean } | undefined
+  let presenterKeys: ReturnType<typeof PlayerPresenterInput.connectSandbox> | undefined
   let runtimeTeacherController = snapshots.teacherController
   let teacherPointer: { x: number; y: number; matrix: readonly number[] } | undefined
   let sourceViewport: { left: number; top: number; right: number; bottom: number; width: number; height: number } | undefined
   let authorInstance: ComponentInstance | undefined
+  const authorScroll = snapshots.htmlAuthoring ? { left: 0, top: 0 } : undefined
   let authorRoot: HTMLElement | undefined
   let inlinePort: ComponentRuntimeContext['inline'], inlineOverlay: HTMLElement | undefined
   type InlinePlacement = { matrix: AffineMatrix | null; width: number; height: number; visible: boolean; clip: { left: number; top: number; right: number; bottom: number } }
@@ -1346,7 +1383,8 @@ export async function preparePublishedNativeComponent(artifact: CompiledComponen
   const ready = new Promise<void>((resolve, reject) => { readyResolve = resolve; readyReject = reject })
   // Preparation can be cancelled before mount starts waiting for the handshake.
   void ready.catch(() => undefined)
-  const pending = new Map<number, { resolve(value?: { document?: 'web'; fontFaceCss?: string }): void; reject(error: Error): void }>()
+  type RealmReply = { document?: 'web'; fontFaceCss?: string; revealed?: boolean }
+  const pending = new Map<number, { resolve(value?: RealmReply): void; reject(error: Error): void }>()
   const subscriptions = new Map<string, () => void>()
   const navigationControls=new Map<number,{visible:boolean;off():void}>()
   const authorSpots = new Map<number, () => void>()
@@ -1494,6 +1532,10 @@ export async function preparePublishedNativeComponent(artifact: CompiledComponen
       return
     }
     if (!scope?.isActive() || message?.generation !== scope.generation) return
+    if (message.type === 'presenter.key') {
+      if (activity?.active && activity.visible && activity.playing) presenterKeys?.receive(message)
+      return
+    }
     if (message.type === 'progress.request' && Number.isSafeInteger(message.requestId) && message.requestId > 0) {
       const currentScope = scope
       void (async () => {
@@ -1783,6 +1825,10 @@ export async function preparePublishedNativeComponent(artifact: CompiledComponen
         }
       }
       if (!snapshots.htmlAuthoring || !authoring || !Array.isArray(message.reports)) return
+      if (authorScroll && !activity?.playing && Number.isFinite(message.scrollLeft) && Number.isFinite(message.scrollTop)) {
+        authorScroll.left = message.scrollLeft
+        authorScroll.top = message.scrollTop
+      }
       const html = readAuthorHtml(authorInstance)
       const present = new Set<string>()
       for (const report of message.reports) {
@@ -1796,6 +1842,7 @@ export async function preparePublishedNativeComponent(artifact: CompiledComponen
         const source = stored === undefined && resolved?.status === 'editable' && resolved.locator.valueSpan ? resolved.locator.valueSpan : undefined
         if (!source && (!observed || !record || record.kind !== kind || record.binding?.kind !== 'dom')) continue
         const input: ComponentAuthorSpotInput = { kind, initialValue: rawText,
+          ...(parsed.data.displayText !== undefined ? { displayText: parsed.data.displayText } : {}),
           ...(parsed.data.textStyle ? { textStyle: parsed.data.textStyle } : {}),
           ...(observed && record ? { authorKey: observed.authorKey, scope: record.scope, binding: record.binding, bindingStatus: parsed.data.bindingStatus ?? 'bound' as const } : {}),
           ...(parsed.data.geometry ? { geometry: parsed.data.geometry } : {}),
@@ -1907,13 +1954,13 @@ export async function preparePublishedNativeComponent(artifact: CompiledComponen
   }
   port.start(); window.addEventListener('message', handshake)
   signal.addEventListener('abort', release, { once: true })
-  const request = (type: string, values: object = {}) => new Promise<{ document?: 'web'; fontFaceCss?: string } | undefined>((resolve, reject) => {
+  const request = (type: string, values: object = {}) => new Promise<RealmReply | undefined>((resolve, reject) => {
     if (disposed) { reject(new Error('组件运行已取消')); return }
     const id = ++sequence; pending.set(id, { resolve, reject }); port.postMessage({ type, id, ...values })
   })
   try {
     if (signal.aborted) release()
-    return { release, isWebDocument: () => sourceWebDocument || ['guoling.web', 'guoling.html-program'].includes(runtimeBuiltinKey ?? ''), artifactIdentity: JSON.stringify([
+    return { release, authorScroll, isWebDocument: () => sourceWebDocument || ['guoling.web', 'guoling.html-program'].includes(runtimeBuiltinKey ?? ''), artifactIdentity: JSON.stringify([
       artifact.format, artifact.code, artifact.css,
       Object.entries(artifact.modules ?? {}).sort(([a], [b]) => a.localeCompare(b)),
     ]), implementation: {
@@ -2061,10 +2108,16 @@ export async function preparePublishedNativeComponent(artifact: CompiledComponen
           layout: layoutPort?.read(),
           sourceViewport,
           fragmentStateKey: componentFragmentStateKey(context.instance.id), themeCss: readThemeCss(), ...resourceMessage(), resourceBindings: snapshots.resourceBindings,
-          authorHtml, documentKind, builtinKey: runtimeBuiltinKey,
+          authorHtml, authorScroll, documentKind, builtinKey: runtimeBuiltinKey,
           measuredWebFragment: snapshots.builtinKey === 'guoling.web' && authorDocumentKind === 'fragment',
           resourceCss: typeof data?.css === 'string' ? data.css : undefined })
         targetMountSent = true
+        if (web && context.root) {
+          presenterKeys = PlayerPresenterInput.connectSandbox(iframe, policy => {
+            port.postMessage({ type: 'presenter.policy', generation: context.scope.generation, policy })
+          })
+          subscriptions.set('presenter-keys', presenterKeys.dispose)
+        }
         await mount
         if (!scope.isActive()) throw new Error('组件挂载已取消')
         return { update: async instance => {
@@ -2077,6 +2130,15 @@ export async function preparePublishedNativeComponent(artifact: CompiledComponen
           updateFramePointer(instance); const projected = await projectInstance(instance); return request('update', { instance: projected, preserveHtml, state: snapshots.state(), ...targetMessageFor(projected), themeCss: readThemeCss(), ...resourceMessage(), interaction: interactionSnapshot(),
             resourceCss: instance.data && typeof instance.data === 'object' && !Array.isArray(instance.data) && typeof instance.data.css === 'string' ? instance.data.css : undefined,
             authorHtml: readAuthorHtml(instance) }).then(() => undefined) },
+          async revealAuthorLocation(location) {
+            if (location.route && sourceWebDocument && !await snapshots.authorRouteSource?.()) return false
+            if (!scope?.isActive() || !authoring || !snapshots.htmlAuthoring || !activity?.active || activity.playing) return false
+            const { elementId, authorKey, tag, index, text } = location
+            const route = location.route && authorRouteForSource(readAuthorHtml(authorInstance), location.route)
+            if (location.route && (!route || !web)) return false
+            const result = await request('authoring.reveal', { generation: scope.generation, location: { elementId, authorKey, tag, index, text, route } })
+            return scope.isActive() && !activity.playing && result?.revealed === true
+          },
           updatePlacement: frame => {
             if (authorInstance) authorInstance = { ...authorInstance, frame }
             refreshSourceViewport()

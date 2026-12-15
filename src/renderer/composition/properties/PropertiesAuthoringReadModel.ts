@@ -44,7 +44,9 @@ export function selectPropertiesAuthoringReadModel(state: EditorState): Properti
   const selectedField = view.interactionSelection?.kind === 'author-field' ? view.interactionSelection : null
   const inputs = [view.project, view.editingProject, view.activeDocumentId, view.snapshot?.epoch, view.rootInstanceId,
     view.surfaceId, view.activeStateId, view.presentationStates, view.selectedInstanceIds, selectedField, draft,
-    editingGlobal, resources, view.error, state.flowContextSelection]
+    editingGlobal, resources, view.error, state.flowContextSelection,
+    view.activeDocumentId && view.surfaceId && !view.selectedInstanceIds.length
+      ? state.spatialViewStates?.[view.activeDocumentId]?.[view.surfaceId] : undefined]
   const cacheKey = view.editingProject ?? view.project ?? view
   const cached = cache.get(cacheKey)
   if (cached && cached.inputs.length === inputs.length && inputs.every((value, index) => Object.is(value, cached.inputs[index]))) return cached.read

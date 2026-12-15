@@ -4,14 +4,16 @@ import { scanHtmlSource } from '../../../shared/html/htmlSourceScanner'
 import { escapeHtmlAttribute } from '../../../shared/html/htmlSourceEscaping'
 import { mapSrcsetUrls } from '../../../shared/html/responsiveImage'
 import type { HtmlFrameSources } from '../../../shared/html/htmlFrameAuthoring'
+import type { DocumentResources } from '../../../shared/workbench/document'
 import { captureHtmlClosure } from '../htmlImport/readHtmlClosure'
-import { readSourceResource } from '../documentSourceResources'
+import { readSourceResource, sourceResourceFiles } from '../documentSourceResources'
 import { isContainedPath } from './htmlPreviewProtocol'
 
 /** A saved opaque srcdoc cannot fetch file: CSS or images. Carry only its
  * referenced passive files through the existing authorized resource closure. */
-export async function prepareHtmlFramePassiveResources(sources: HtmlFrameSources, root: string): Promise<HtmlFrameSources> {
+export async function prepareHtmlFramePassiveResources(sources: HtmlFrameSources, root: string | DocumentResources): Promise<HtmlFrameSources> {
   if (!Object.keys(sources).length) return sources
+  const held = typeof root === 'string' ? undefined : sourceResourceFiles(root)
   const pending = new Map<string, Promise<string | undefined>>()
   const portable = (key: string, css: boolean) => {
     const identity = `${css ? 'css' : 'media'}:${key}`
@@ -20,7 +22,8 @@ export async function prepareHtmlFramePassiveResources(sources: HtmlFrameSources
       work = (async () => {
         const result = await captureHtmlClosure({
           html: css ? `<link rel="stylesheet" href="${escapeHtmlAttribute(key, '"')}">` : `<img src="${escapeHtmlAttribute(key, '"')}">`,
-          readRelative: async reference => {
+          siblingFiles: held,
+          readRelative: typeof root !== 'string' ? undefined : async reference => {
             try { const resource = await readSourceResource(root, reference); return resource.kind === 'file' ? resource.bytes : undefined }
             catch { return undefined }
           },
@@ -44,7 +47,10 @@ export async function prepareHtmlFramePassiveResources(sources: HtmlFrameSources
   const prepared: HtmlFrameSources = {}
   for (const [name, source] of Object.entries(sources)) {
     const tokens = scanHtmlSource(source.html).tokens
-    let base = pathToFileURL(path.resolve(root, source.base))
+    // A draft has no filesystem base. Resolve nested URLs within its own resource map.
+    const draftBase = new URL('cw-draft:///resources/')
+    let base = typeof root === 'string' ? pathToFileURL(path.resolve(root, source.base))
+      : new URL(source.base.split('/').map(encodeURIComponent).join('/'), draftBase)
     const authoredBase = tokens.find(token => token.kind === 'start-tag' && token.name === 'base')
       ?.attributes?.find(attribute => attribute.name === 'href')?.decodedValue
     try { if (authoredBase) base = new URL(authoredBase, base) } catch { /* Keep the original unresolved reference. */ }
@@ -52,6 +58,10 @@ export async function prepareHtmlFramePassiveResources(sources: HtmlFrameSources
     const add = (value: string, css = false) => {
       try {
         const url = new URL(value, base)
+        if (typeof root !== 'string') {
+          if (url.href.startsWith(draftBase.href)) wanted.set(decodeURIComponent(url.pathname.slice(draftBase.pathname.length)), css)
+          return
+        }
         if (url.protocol !== 'file:') return
         const filename = fileURLToPath(url)
         if (!isContainedPath(root, filename)) return

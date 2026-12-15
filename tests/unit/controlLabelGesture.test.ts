@@ -1,0 +1,248 @@
+// @vitest-environment node
+import { afterAll, beforeAll, expect, it } from 'vitest'
+import { chromium, type Browser, type Page } from 'playwright'
+import { createBlankProgramProject } from '../../src/core/course/createCourseProjectV10'
+import { prepareBuiltinComponentSources } from '../../src/core/components/source/builtinSources'
+import { domAuthoringFactorySource, type createDomAuthoring } from '../../src/components/web/authoringDom'
+import { installOwnedDocumentAuthoring } from '../../src/components/web/ownedDocumentAuthoring'
+import { createAuthoringFrameGeometry } from '../../src/components/web/authoringFrame'
+import { authorSpotEdits, authorSpotGeometryEdits } from '../../src/core/components/authoring/componentAuthorEdits'
+import { IDENTITY_MATRIX } from '../../src/core/components/geometry'
+import { applyComponentOperation, captureComponentOperation } from '../../src/core/drivers/courseV10Operations'
+import { CourseV10Driver } from '../../src/core/drivers/CourseV10Driver'
+import { LocalAuthorTransformGesture } from '../../src/renderer/componentPlatform/surfaces/slide/freeTransformGesture'
+import { componentAuthorGeometryObservationSchema } from '../../src/shared/contracts/component-platform/schema'
+import type { ComponentAuthorRecord, ComponentAuthorSpot } from '../../src/shared/contracts/component-platform/runtime'
+
+let browser: Browser
+beforeAll(() => prepareBuiltinComponentSources(['guoling.html-program']))
+async function openPage() {
+  browser ??= await chromium.launch({ executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || undefined })
+  return browser.newPage({ viewport: { width: 800, height: 600 } })
+}
+afterAll(async () => { await browser?.close() })
+
+const html = `<!doctype html><style>
+body{margin:0} main{position:relative;width:100%;aspect-ratio:2}
+button,a{position:absolute;left:25%;top:25%;transform:translate(-50%,-50%);height:40px;width:40px;
+  box-sizing:border-box;border:2px solid;padding:0;border-radius:50%;background:orange}
+.label{position:absolute;left:110%;white-space:nowrap;top:10px;pointer-events:none;background:#ddd}
+a{left:75%} #ambiguous{top:80%;width:110px}
+</style><main>
+<button id="marker"><span aria-hidden="true">✦</span><span class="label">月亮</span></button>
+<a href="#end"><svg width="16" height="16"><circle cx="8" cy="8" r="7"/></svg><span class="label">船</span></a>
+<button id="ambiguous"><span>查看</span><span>详情</span></button></main>
+<script>document.querySelector('button').onclick = () => document.body.dataset.clicked='yes'</script>`
+
+type Records = Record<string, ComponentAuthorRecord>
+type Harness = Window & typeof globalThis & { adapter: ReturnType<typeof createDomAuthoring>; records: Records }
+async function mount(page: Page, source = html, records: Records = {}) {
+  await page.setContent(source)
+  await page.addScriptTag({ content: `window.records=${JSON.stringify(records)};window.adapter=${domAuthoringFactorySource()}(document.documentElement,{records:()=>window.records})` })
+  return page.evaluate(() => {
+    const { adapter } = window as Harness
+    const labels = adapter.scan().map(({ authorKey, initialValue, geometry, record, bindingStatus }) => ({ authorKey, initialValue, geometry, record, bindingStatus }))
+    const tag = document.querySelector('#marker .label')!.getBoundingClientRect()
+    return { labels, hits: [[200, 100], [200, 81], [tag.left+tag.width/2, tag.top+tag.height/2], [590, 96]].map(([x,y]) => adapter.hit(x!, y!)?.initialValue) }
+  })
+}
+async function center(page: Page, selector = '#marker') {
+  return page.locator(selector).evaluate(el => {
+    const rect = el.getBoundingClientRect()
+    return [rect.left + rect.width / 2, rect.top + rect.height / 2]
+  })
+}
+
+type Label = Awaited<ReturnType<typeof mount>>['labels'][number]
+function dragAndReopen(field: Label) {
+  const geometry = componentAuthorGeometryObservationSchema.parse(field.geometry)
+  expect(geometry.frame.width).toBe(40)
+  const gesture = new LocalAuthorTransformGesture({ geometry, kind: 'text', mode: 'drag', rootToSurface: IDENTITY_MATRIX,
+    surfaceToPointer: IDENTITY_MATRIX, pointer: { x: 200, y: 100 } })
+  const delta = gesture.update({ x: 400, y: 200 }).geometry
+  expect(delta).toEqual({ control: true, fractionX: .25, fractionY: .25 })
+  const key = field.authorKey
+  const project = createBlankProgramProject('Control'), instanceId = project.rootIds[0]!
+  project.instances[instanceId]!.data = { html }
+  const start = html.indexOf('月亮')
+  const spot: ComponentAuthorSpot = { id: 'spot', instanceId, mountGeneration: 1, kind: 'text', initialValue: field.initialValue,
+    authorKey: key, geometry, localBounds: geometry.frame, binding: field.record.binding, bindingStatus: field.bindingStatus, scope: field.record.scope,
+    sourceRegion: { kind: 'data', path: ['html'], start, end: start + 2, encoding: 'html-text' } }
+  const moved = applyComponentOperation(project, captureComponentOperation(project, authorSpotGeometryEdits(project, spot, delta)))
+  const renamed = applyComponentOperation(moved, captureComponentOperation(moved, authorSpotEdits(moved, spot, '新月', { assets: {}, components: {} })))
+  const driver = new CourseV10Driver()
+  const cold = driver.load(driver.serialize({ kind: 'course-v10', project: renamed, resources: { assets: {}, components: {} } }))
+  if (cold.kind !== 'course-v10') throw new Error('Expected course')
+  const instance = cold.project.instances[instanceId]!
+  const source = (instance.data as { html: string }).html
+  expect(source).toBe(html.replace('月亮', '新月'))
+  return { delta, key, instance, source }
+}
+
+it('persists the same control anchor through native gesture, text edit and GLX serialization', () => {
+  const { instance, key, delta } = dragAndReopen({
+    initialValue: '月亮', authorKey: 'label', bindingStatus: 'bound',
+    record: { kind: 'text', binding: { kind: 'dom', path: [{ tag: 'body', index: 1 }, { tag: 'main', index: 0 },
+      { tag: 'button', index: 0, attributes: { id: 'marker' } }, { tag: 'span', index: 1, attributes: { class: 'label' } }],
+      textIndex: 0, baseline: '月亮' }, overrides: {} },
+    geometry: { control: { width: 800, height: 400 }, frame: { width: 40, height: 40, transform: [1,0,0,1,180,80] },
+      author: {}, parentToInstance: [1,0,0,1,0,0], boxInsets: { width: 0, height: 0 } },
+  })
+  expect(instance.authoring!.records![key]).toMatchObject({ binding: { baseline: '新月' }, overrides: { geometry: delta } })
+})
+
+it('moves the interactive control, edits only its label and preserves percentage anchoring on resize and GLX reload', async () => {
+  const page = await openPage()
+  try {
+    const { labels, hits } = await mount(page)
+    expect(hits).toEqual(['月亮', '月亮', '月亮', '船'])
+    expect(labels.find(value => value.initialValue === '查看')?.geometry?.control).toBeUndefined()
+    expect(labels.find(value => value.initialValue === '船')?.geometry?.control).toEqual({ width: 800, height: 400 })
+    const field = labels.find(value => value.initialValue === '月亮')!
+    const { key, delta, instance, source } = dragAndReopen(field)
+    const [x, y] = await center(page, '#marker span:first-child')
+    await page.evaluate(({ key, delta }) => (window as Harness).adapter.previewGeometry(key, delta), { key, delta })
+    expect(await center(page)).toEqual([400, 200])
+    expect(await center(page, '#marker span:first-child')).toEqual([x + 200, y + 100])
+    expect(await page.evaluate(() => (window as Harness).adapter.hit(200,100)?.authorKey)).toBeUndefined()
+    await page.evaluate(key => (window as Harness).adapter.previewGeometry(key, null), key)
+    expect(await center(page)).toEqual([200, 100])
+
+    await page.reload()
+    const reopened = await mount(page, source, instance.authoring!.records!)
+    expect(reopened.labels.find(value => value.initialValue === '新月')?.authorKey).toBe(key)
+    expect(await center(page)).toEqual([400, 200])
+    await page.mouse.click(200, 100)
+    expect(await page.locator('body').getAttribute('data-clicked')).toBeNull()
+    await page.mouse.click(400, 200)
+    expect(await page.locator('body').getAttribute('data-clicked')).toBe('yes')
+    await page.setViewportSize({ width: 390, height: 844 })
+    await expect.poll(() => center(page)).toEqual([195, 97.5])
+    await page.evaluate(() => { const w = window as Harness; w.records = {}; w.adapter.refresh() })
+    expect(await center(page)).toEqual([97.5, 48.75])
+  } finally { await page.close() }
+}, 20000)
+
+it('anchors an icon-only button at the control edge and moves its hit area with the painted icon', async () => {
+  const page = await openPage()
+  try {
+    const source = html.replace(/<button id="marker">.*?<\/button>/,
+      '<button id="marker" aria-label="探索月亮" style="border:0;background:transparent;display:grid;place-items:center">'
+      + '<span class="label" aria-hidden="true" style="position:static;pointer-events:auto">✦</span></button>')
+    const { labels, hits } = await mount(page, source)
+    expect(hits.slice(0, 3)).toEqual(['✦', '✦', '✦'])
+    const icon = labels.find(value => value.initialValue === '✦')!
+    expect(icon.geometry?.control).toEqual({ width: 800, height: 400 })
+    const [x, y] = await center(page, '#marker .label')
+    const gesture = new LocalAuthorTransformGesture({ geometry: icon.geometry!, kind: 'text', mode: 'drag',
+      rootToSurface: IDENTITY_MATRIX, surfaceToPointer: IDENTITY_MATRIX, pointer: { x: 200, y: 81 } })
+    const delta = gesture.update({ x: 400, y: 181 }).geometry
+    await page.evaluate(({ key, delta }) => (window as Harness).adapter.previewGeometry(key, delta), { key: icon.authorKey, delta })
+    expect(await center(page)).toEqual([400, 200])
+    expect(await center(page, '#marker .label')).toEqual([x + 200, y + 100])
+    expect(await page.evaluate(() => [200, 400].map((x, i) => (window as Harness).adapter.hit(x, 81 + i * 100)?.authorKey)))
+      .toEqual([undefined, icon.authorKey])
+    await page.mouse.click(200, 81)
+    expect(await page.locator('body').getAttribute('data-clicked')).toBeNull()
+    await page.mouse.click(400, 181)
+    expect(await page.locator('body').getAttribute('data-clicked')).toBe('yes')
+    expect(await page.locator('#marker').getAttribute('aria-label')).toBe('探索月亮')
+  } finally { await page.close() }
+})
+
+it('keeps pre-existing leaf geometry on the leaf and does not widen ambiguous controls or pierce an overlay', async () => {
+  const page = await openPage()
+  try {
+    const { labels } = await mount(page)
+    const label = labels.find(value => value.initialValue === '月亮')!
+    const records = { [label.authorKey]: { ...label.record, overrides: { geometry: { translateX: 36 } } } }
+    await page.reload()
+    const cold = await mount(page, html, records)
+    expect(cold.labels.find(value => value.initialValue === '月亮')?.geometry?.control).toBeUndefined()
+    expect(await center(page)).toEqual([200, 100])
+    expect(await page.locator('#marker .label').evaluate(el => getComputedStyle(el).translate)).toBe('36px')
+    await page.addStyleTag({ content: 'main::after{content:"";position:absolute;inset:0;background:black}' })
+    expect(await page.evaluate(() => (window as Harness).adapter.hit(200,100)?.initialValue)).toBeUndefined()
+  } finally { await page.close() }
+})
+
+it('reports settled geometry when restoring a saved position starts a CSS transition', async () => {
+  const page = await openPage()
+  try {
+    const { labels } = await mount(page, html.replace('</style>', '#marker{transition:translate .15s linear}</style>'))
+    const field = labels.find(item => item.initialValue === '月亮')!
+    await page.addScriptTag({ content: `
+      window.owner=(${installOwnedDocumentAuthoring.toString()})('test','',${domAuthoringFactorySource()},{
+        observe:true,records:()=>window.records,onChange:()=>{
+          window.outlineX=window.adapter.scan().find(item=>item.initialValue==='月亮').geometry.frame.transform[4]
+        }
+      },(${createAuthoringFrameGeometry.toString()}))
+    ` })
+    const result = await page.evaluate(async field => {
+      const w = window as Harness & { owner: ReturnType<typeof installOwnedDocumentAuthoring>; outlineX: number }
+      const marker = document.querySelector('#marker')!
+      const before = marker.getBoundingClientRect().x
+      w.records = { [field.authorKey]: { ...field.record, overrides: { geometry: { control: true, translateX: 48 } } } }
+      w.adapter.refresh()
+      const transitions = marker.getAnimations()
+      await Promise.all(transitions.map(animation => animation.finished))
+      await new Promise(requestAnimationFrame)
+      w.owner.dispose()
+      return { before, transitions: transitions.length, final: marker.getBoundingClientRect().x, reported: w.outlineX }
+    }, field)
+    expect(result.transitions).toBe(1)
+    expect(result.final).toBeCloseTo(result.before + 48)
+    expect(result.reported).toBeCloseTo(result.final)
+  } finally { await page.close() }
+})
+
+it('moves a positioned multiline button from any text run, keeping each run editable and old leaf changes local', async () => {
+  const page = await openPage()
+  const source = html.replace('</main>', '<button id="note" style="left:40%;top:50%;width:166px;height:104px;'
+    + 'cursor:pointer;transform:rotate(-8deg);border-radius:0" onclick="this.dataset.clicked=1">'
+    + '<b style="display:block">标题</b><span>第一行<br>第二行</span></button></main>')
+  try {
+    const { labels } = await mount(page, source)
+    const fields = ['标题', '第一行', '第二行'].map(text => labels.find(value => value.initialValue === text)!)
+    const [title, , last] = fields
+    expect(fields.map(field => field.geometry?.textBlock?.authorKey)).toEqual(Array(3).fill(title!.authorKey))
+    expect(await page.evaluate(() => {
+      const adapter = (window as Harness).adapter
+      return adapter.scan().filter(field => document.querySelector('#note')!.contains(field.node)).map(({ node }) => {
+        const range = document.createRange()
+        range.selectNodeContents(node)
+        const r = range.getBoundingClientRect()
+        return adapter.hit(r.left + r.width / 2, r.top + r.height / 2)?.initialValue
+      })
+    })).toEqual(['标题', '第一行', '第二行'])
+    const geometry = componentAuthorGeometryObservationSchema.parse(last!.geometry)
+    expect(geometry.frame.width).toBe(166)
+    const gesture = new LocalAuthorTransformGesture({ geometry, kind: 'text', mode: 'drag', rootToSurface: IDENTITY_MATRIX,
+      surfaceToPointer: IDENTITY_MATRIX, pointer: { x: 400, y: 270 } })
+    const delta = gesture.update({ x: 448, y: 228 }).geometry
+    expect(delta.textBlock).toBe(true)
+    const boxes = () => Promise.all(['#note', '#note b', '#note span'].map(selector => center(page, selector)))
+    const before = await boxes()
+    await page.evaluate(({ key, delta }) => (window as Harness).adapter.previewGeometry(key, delta), { key: last!.authorKey, delta })
+    for (const [index, [x, y]] of (await boxes()).entries()) {
+      expect(x - before[index]![0]!).toBeCloseTo(48)
+      expect(y - before[index]![1]!).toBeCloseTo(-42)
+    }
+    await page.evaluate(({ title, last, delta }) => {
+      const w = window as Harness
+      w.records = {
+        [title.authorKey]: { ...title.record, overrides: { geometry: delta } },
+        [last.authorKey]: { ...last.record, overrides: { text: '只改末行' } },
+      }
+      w.adapter.previewGeometry(last.authorKey, null)
+    }, { title: title!, last: last!, delta })
+    expect(await page.locator('#note').textContent()).toBe('标题第一行只改末行')
+    await page.locator('#note').click()
+    expect(await page.locator('#note').getAttribute('data-clicked')).toBe('1')
+    await page.reload()
+    const legacy = await mount(page, source, { [title!.authorKey]: { ...title!.record, overrides: { geometry: { translateX: 18 } } } })
+    expect(legacy.labels.find(field => field.initialValue === '第二行')?.geometry?.textBlock).toBeUndefined()
+    expect(await center(page, '#note')).toEqual(before[0])
+    expect(await page.locator('#note b').evaluate(el => getComputedStyle(el).translate)).toBe('18px')
+  } finally { await page.close() }
+})

@@ -24,8 +24,9 @@ function ImageNumber({ label, value, min, max, onCommit }: { label: string; valu
 }
 
 /** Reuses native picture properties. Exact source fields can expose their supported subset. */
-export function ImageEditControls({ image, patch, replace, crop, cropDisabledReason, close, children, canRotate = true }: {
+export function ImageEditControls({ image, patch, replace, resultPicker, crop, cropDisabledReason, close, children, canRotate = true }: {
   image?: PropertiesImageView; patch?(patch: PropertiesPatch): void; replace?(): void
+  resultPicker?: ReactNode
   crop?(): void; cropDisabledReason?: string | null; close(): void; children?: ReactNode
   canRotate?: boolean
 }) {
@@ -33,6 +34,7 @@ export function ImageEditControls({ image, patch, replace, crop, cropDisabledRea
     <div className="image-edit-panel__heading"><strong>编辑图片</strong><button className="image-edit-panel__done" type="button" onClick={close}>完成</button></div>
     <div className="image-edit-panel__buttons">
       {replace && <button type="button" onClick={replace}>替换图片</button>}
+      {resultPicker}
       {crop && <button type="button" disabled={Boolean(cropDisabledReason)} title={cropDisabledReason ?? undefined} onClick={crop}>裁剪</button>}
       {image && patch && <>
         {canRotate && <button type="button" onClick={() => patch({ rotation: image.rotation - 90 })}>向左旋转90°</button>}

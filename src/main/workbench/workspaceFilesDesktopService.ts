@@ -142,6 +142,7 @@ export class WorkspaceFilesDesktopService {
       if (!host) throw new UserFacingError('HTML 预览未就绪', '预览服务尚未连接。', '请稍后重试；若持续失败请反馈。')
       switch (input.type) {
         case 'html-preview.open': return await host.open(input)
+        case 'html-preview.development': return await host.development(input)
         case 'html-preview.release': return await host.release(input)
         case 'html-preview.resolve-target': return await host.resolveTarget(input)
         case 'html-preview.edit': return await host.edit(input)

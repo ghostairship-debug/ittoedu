@@ -221,7 +221,8 @@ export function NativeSelectionContext({ documentId, revision, surfaceId, locati
       if (owner.courseView.activeDocumentId !== documentId) return
       if (current?.kind === 'author-field') {
         let target: ReturnType<typeof courseAuthorFieldTarget> | undefined
-        try { if (owner.courseView.surfaceId) target = courseAuthorFieldTarget(owner.courseView.surfaceId, { ...current.field, instanceId: current.instanceId }, owner.courseView.activeStateId) } catch { return }
+        const rootId = owner.courseView.surfaceId ?? owner.courseView.rootInstanceId
+        try { if (rootId) target = courseAuthorFieldTarget(rootId, { ...current.field, instanceId: current.instanceId }, owner.courseView.activeStateId) } catch { return }
         if (!targets || target && targets.some(value => JSON.stringify(value) === JSON.stringify(target))) owner.courseBridge.selectInteraction(documentId, null)
         return
       }
@@ -384,7 +385,7 @@ export function NativeSelectionContext({ documentId, revision, surfaceId, locati
     const patchLocal = (patch: PropertiesPatch | TextFormatShortcut, spot = selectedAuthor) => run(async () => {
       const owner = useEditorStore.getState(), target = owner.courseKernel.captureTarget(documentId!)
       if (!spot || owner.courseView.activeDocumentId !== documentId || target.epoch !== courseView.snapshot?.epoch
-        || target.surfaceId !== locationId || target.activeStateId !== (stateId ?? null) || target.instanceId !== spot.instanceId
+        || (target.surfaceId ?? target.rootInstanceId) !== locationId || target.activeStateId !== (stateId ?? null) || target.instanceId !== spot.instanceId
         || target.selectionIdentity !== authorIdentity || interactionSelectionIdentity(owner.courseView.interactionSelection) !== authorIdentity)
         throw new Error('当前文字选择已改变，请重新选择')
       if (componentIsLocked(target.editingProject, spot.instanceId)) throw new Error('对象已锁定')

@@ -1,5 +1,6 @@
 import { ZodError } from 'zod'
 import { UserFacingError } from '../shared/errors'
+import { DocumentSaveFailure } from '../shared/workbench/documentSave'
 import { diagnosticLog } from './diagnosticLog'
 import { diagnosticFailureDetails } from './diagnosticPrivacy'
 
@@ -94,6 +95,15 @@ export function normalizeDesktopError(
 
   const code = systemErrorCode(error)
   recordDesktopError(error, fallback.code)
+
+  if (error instanceof DocumentSaveFailure && code === 'resource-conflict' && error.publication === 'not-published') {
+    return {
+      code: 'DOCUMENT_RESOURCE_CONFLICT',
+      title: '关联文件冲突，正文未保存',
+      message: error.message,
+      suggestion: '如果改过关联文件，请先保存它，再保存正文。要保留两个版本，可将正文另存到空文件夹。',
+    }
+  }
 
   if (code === 'ENOSPC') {
     return {

@@ -8,6 +8,7 @@ import type { AgentFileContext, AgentFileOutcome } from '../../../core/tools/Age
 import { TextDriver } from '../../../core/drivers/TextDriver'
 import { isSourceDocumentModel, type DocumentSnapshot } from '../../../shared/workbench/document'
 import { sourceFileKind } from '../../../shared/workbench/sourceFileKind'
+import { reconcileHtmlRewrite } from '../../../shared/html/htmlRewrite'
 import { isInsideRoot } from '../../../shared/workbench/executionPermission'
 
 type Page = { runId: string; filename: string; version: string; offset: number; time: number }
@@ -151,11 +152,12 @@ export class AgentFileText {
       return { data: { path: filename, operationId, status: result.status, documentResult: result,
         beforeVersion: current.version, ...(result.status === 'applied' || result.status === 'unchanged'
           ? { afterVersion: `document:${snapshot.documentId}:${snapshot.epoch}:${result.revision}` } : {}),
-        saved: false, dirty: true } }
+        ...(receipt.advisories?.length ? { advisories: receipt.advisories } : {}), saved: false, dirty: true } }
     }
     if (current.source === next) return { data: { path: filename, operationId, status: 'unchanged', beforeVersion: current.version,
       afterVersion: current.version, saved: true, dirty: false } }
-    const bytes = Buffer.from(next, 'utf8'), temporary = path.join(path.dirname(filename), `.${path.basename(filename)}.${randomUUID()}.tmp`)
+    const rewritten = /\.html?$/i.test(filename) ? reconcileHtmlRewrite(current.source, next) : undefined
+    const bytes = Buffer.from(rewritten?.source ?? next, 'utf8'), temporary = path.join(path.dirname(filename), `.${path.basename(filename)}.${randomUUID()}.tmp`)
     const originalStat = await fs.lstat(filename)
     if (!originalStat.isFile() || originalStat.isSymbolicLink()) throw new Error('目标不是普通文件')
     if (!samePath(await fs.realpath(path.dirname(filename)), path.dirname(filename)))
@@ -176,6 +178,7 @@ export class AgentFileText {
       this.host.fileCoordinator.acknowledgeSourceWrite(filename, current.version, hash(bytes))
     } finally { await fs.rm(temporary, { force: true }).catch(() => {}) }
     return { data: { path: filename, operationId, status: 'written', beforeVersion: current.version,
+      ...(rewritten?.notice ? { advisories: [{ code: 'authoring-preserved', message: rewritten.notice }] } : {}),
       afterVersion: hash(bytes), saved: true, dirty: false } }
   }
 

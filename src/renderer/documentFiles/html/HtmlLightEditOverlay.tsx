@@ -2,8 +2,10 @@ import { ImageEditControls } from '../../editing/image/ImageEditPanel'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { DocumentSnapshot } from '../../../shared/workbench/document'
 import type { HtmlPreviewEditOutcome, HtmlPreviewLease } from '../../../shared/workbench/htmlPreview'
+import type { WorkspaceImageChoice } from '../../../shared/workbench/imageResultsDesktop'
 import type { HtmlSelectedTarget } from './htmlPreviewController'
-
+import { useWorkspaceMediaSource } from '../../lessonWorkspace/workspaceMediaSourceContext'
+import { HtmlImageResults } from './HtmlImageResults'
 import { HtmlTargetAiButton } from './HtmlTargetAiButton'
 
 export interface HtmlLightEditOverlayProps {
@@ -26,6 +28,19 @@ export function HtmlLightEditOverlay({ target, committed, position, value, onVal
   const [issue, setIssue] = useState<string | null>(null)
   const [lineHeight, setLineHeight] = useState('')
   const [width, setWidth] = useState('')
+  const { directory } = useWorkspaceMediaSource()
+  const [choosing, setChoosing] = useState(false)
+  const imageSelection = useRef(0)
+  const imageResults = window.desktopAPI?.imageResults
+  const canChoose = target.resolved.status === 'editable' && window.desktopAPI?.execution && imageResults?.choices && imageResults.readChoice
+  useLayoutEffect(() => {
+    if (target.report.kind !== 'image') return
+    setChoosing(false)
+    setBusy(false)
+    // A file dialog or a full-size image read can outlive both the hit and its preview.
+    return () => { imageSelection.current++ }
+  }, [directory, committed.documentId, committed.epoch, committed.revision, lease?.leaseId, lease?.loadId,
+    target.report.kind, target.report.handle, target.report.rawText, target.resolved.status])
   useLayoutEffect(() => {
     const element = overlay.current
     if (!element) return
@@ -52,20 +67,26 @@ export function HtmlLightEditOverlay({ target, committed, position, value, onVal
     return () => observer.disconnect()
   }, [position.left, position.top])
   useEffect(() => { setIssue(null) }, [target.report.handle, target.report.rawText])
-  const submit = async () => {
+  const submit = async (choice?: WorkspaceImageChoice) => {
+    const captured = imageSelection.current
     setBusy(true); setIssue(null)
     try {
       let result: HtmlPreviewEditOutcome
       if (target.report.kind === 'text') result = await onText(value)
       else {
-        const image = await window.desktopAPI.selectImage()
-        if (!image) return
+        const image = choice
+          ? await imageResults!.readChoice!(choice.ref, false).then(value => ({ ...value,
+            name: `图片成果.${value.mimeType === 'image/jpeg' ? 'jpg' : value.mimeType.slice(6)}` }))
+          : await window.desktopAPI.selectImage()
+        if (!image || imageSelection.current !== captured || !overlay.current || overlay.current.closest('[hidden]')) return
         result = await onImage({ name: image.name, mimeType: image.mimeType, bytes: image.bytes })
       }
+      if (captured !== imageSelection.current) return
       if (result.status === 'rejected') setIssue('源码或文件位置已变化，请重新选择。')
       else if (target.report.kind === 'text') onClose()
-    } catch (error) { setIssue(error instanceof Error ? error.message : String(error)) }
-    finally { setBusy(false) }
+      else setChoosing(false)
+    } catch (error) { if (captured === imageSelection.current) setIssue(error instanceof Error ? error.message : String(error)) }
+    finally { if (captured === imageSelection.current) setBusy(false) }
   }
   return <div ref={overlay} role="dialog" tabIndex={-1} aria-label={target.report.kind === 'text' ? '编辑 HTML 文字' : '图片简易编辑'}
     onKeyDown={event => {
@@ -76,7 +97,12 @@ export function HtmlLightEditOverlay({ target, committed, position, value, onVal
       event.preventDefault(); event.stopPropagation(); onClose()
     }}
     className={`html-preview-light-edit${target.report.kind === 'image' ? ' image-edit-panel' : ''}`} style={{ left: placed.left, top: placed.top }}>
-    {target.report.kind === 'image' ? <ImageEditControls replace={target.resolved.status === 'editable' && !busy ? () => { void submit() } : undefined} close={onClose}><p>此处保留HTML布局，支持替换图片及下方已有尺寸属性。</p></ImageEditControls> : <div className="html-preview-light-edit__heading">编辑文字</div>}
+    {target.report.kind === 'image' ? <ImageEditControls replace={target.resolved.status === 'editable' && !busy ? () => { void submit() } : undefined}
+      resultPicker={canChoose && <button type="button" aria-expanded={choosing} disabled={busy} onClick={() => setChoosing(!choosing)}>从图片成果选择</button>}
+      close={onClose}>
+      {choosing && canChoose && <HtmlImageResults directory={directory} busy={busy} choose={item => { void submit(item) }} />}
+      <p>换图保留原有 HTML 布局和尺寸属性。</p>
+    </ImageEditControls> : <div className="html-preview-light-edit__heading">编辑文字</div>}
     {target.resolved.status !== 'editable' && <p>这个位置暂时无法定位，请重新选择要修改的文字或图片。</p>}
     {target.report.kind === 'text' && target.resolved.status === 'editable' && <textarea aria-label="HTML 文字" value={value} disabled={busy}
       onChange={event => onValue(event.target.value)} rows={Math.min(8, Math.max(2, value.split('\n').length))} />}

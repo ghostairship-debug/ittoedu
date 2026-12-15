@@ -112,6 +112,6 @@ function movedIds(items: readonly { id: string }[], id: string, direction: -1 | 
 }
 function restoreRich(source:TableData,native:NativeTableContent):TableData {
   const cells=new Map(source.rows.flatMap(row=>row.cells).map(cell=>[cell.id,cell]))
-  return {...native,...(source.caption ? {caption:source.caption}:{}),...(source.headerEnabled!==undefined ? {headerEnabled:source.headerEnabled}:{}),columns:native.columns.map(column=>({...column,...(source.columns.find(value=>value.id===column.id)?.header ? {header:source.columns.find(value=>value.id===column.id)!.header}:{})})),
+  return {...native,...(source.trial ? {trial:source.trial}:{}),...(source.caption ? {caption:source.caption}:{}),...(source.headerEnabled!==undefined ? {headerEnabled:source.headerEnabled}:{}),columns:native.columns.map(column=>({...column,...(source.columns.find(value=>value.id===column.id)?.header ? {header:source.columns.find(value=>value.id===column.id)!.header}:{})})),
     rows:native.rows.map(row=>({...row,cells:row.cells.map(cell=>{const original=cells.get(cell.id);if(!original?.content)return cell;const {text:_text,...fields}=cell;return {...fields,content:original.content}})}))}
 }

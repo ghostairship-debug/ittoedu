@@ -19,6 +19,7 @@ import { renderImageNodeCanvas } from '../../shared/imageEffects'
 import type { ImageNode } from '../../shared/contracts/native-v1/types'
 import { useEditorStore } from '../store/editorStore'
 import { retainAssetObjectUrls, useAssetObjectUrls } from './useAssetObjectUrls'
+import { webSceneThumbnail } from './webSceneThumbnail'
 import { elementTextFontRequests, prepareTextFonts } from '../../shared/fonts/ensureBundledFonts'
 
 const EMPTY_FILES: Record<string, Uint8Array> = {}
@@ -196,6 +197,13 @@ export function SceneThumbnail({ locationId }: { locationId?: string; scene?: ob
           }
           image.onerror = () => { if (!disposed) label(content, instance, '图片预览无法解码') }
           image.src = url
+        } else if (implementation.key === 'guoling.web' || implementation.key === 'guoling.html-program') {
+          const image = webSceneThumbnail(dom, instance, width, height)
+          if (!image) label(content, instance, '没有静态内容；实际效果见预览')
+          else {
+            image.onerror = () => { if (!disposed) label(content, instance, '网页缩略图无法解码') }
+            content.append(image)
+          }
         } else if (implementation.key !== 'guoling.group') label(content, instance, '此组件的静态缩略图；实际效果见预览')
       } catch (error) { label(content, instance, error instanceof Error ? error.message : '组件预览失败') }
       instance.childIds?.forEach(child => paint(child, wrapper, toSurface))

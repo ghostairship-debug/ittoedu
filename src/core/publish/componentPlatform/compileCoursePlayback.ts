@@ -51,7 +51,10 @@ export async function compileCoursePlayback(payload:PublishedCourseV3,options:{d
  // Match Published's effective implementation selection; overridden templates have no runtime consumer.
  const effectiveDefinitions=new Set(versions.flatMap(version=>Object.values(version.instances).filter(instance=>!instance.implementationOverride).map(instance=>instance.definitionId)))
  for(const [id,definition]of Object.entries(artifact.course.definitions))if(effectiveDefinitions.has(id)&&definition.implementation.kind==='source')definition.implementation=source(payload.definitions[id].implementation,`definition:${id}`)!
- const staticInstance=(instance:PublishedInstance,key:string)=>staticKeys.has(key)&&!allDocumentTextSlots(instance.data).some(slot=>inlineComponentIds(slot.content).length)
+ const readerTables=new Set(versions.flatMap(version=>Object.values(version.instances).filter(instance=>
+  (instance.data as {trial?:{readerLabel?:string}} | null)?.trial?.readerLabel).map(instance=>instance.id)))
+ const staticInstance=(instance:PublishedInstance,key:string)=>staticKeys.has(key)&&!(instance.tableLink&&readerTables.has(instance.tableLink.tableId))
+  &&!allDocumentTextSlots(instance.data).some(slot=>inlineComponentIds(slot.content).length)
  const hasContainerProgram=(instance:PublishedInstance,model:CourseProjectV10)=>isContentProgramImplementation(instance.implementationOverride??model.definitions[instance.definitionId]?.implementation)
  // A program may place its existing native children through inline.mount. Their
  // professional runtime must move with the shared World, rather than leaving

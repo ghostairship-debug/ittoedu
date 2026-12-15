@@ -7,7 +7,7 @@ import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate'
 import { useState } from 'react'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { AttachmentComposer } from '../../src/renderer/workbench/attachments/AttachmentComposer'
+import { AttachmentComposer, type AttachmentActions } from '../../src/renderer/workbench/attachments/AttachmentComposer'
 import { AttachmentService } from '../../src/main/workbench/attachments/AttachmentService'
 import { WorkspaceFiles } from '../../src/main/workbench/WorkspaceFiles'
 import { WorkspaceFilesDesktopService } from '../../src/main/workbench/workspaceFilesDesktopService'
@@ -55,6 +55,106 @@ it('keeps screenshot bytes path-free, deduplicates mixed HTML paste, and leaves 
   expect(fireEvent.paste(screen.getByLabelText('正文'), { clipboardData: { files: [image], items: [], getData: () => '' } })).toBe(true)
   expect(f.api.clipboardFiles).not.toHaveBeenCalled(); expect(refs).toHaveLength(1)
 })
+it('commits the summary before its UTF-8 page and leaves no standalone retry on failure or cancellation', async () => {
+  const { api, store } = await fixture()
+  const source = '<!doctype html>\r\n<p>试算图表</p>\n'
+  const changed = vi.fn<(value: InputAttachmentReference[]) => void>()
+  const ready = vi.fn()
+  let add!: AttachmentActions['addHtmlResource']
+  render(<AttachmentComposer api={api} value={[]} onChange={changed}>
+    {actions => { add = actions.addHtmlResource; return null }}
+  </AttachmentComposer>)
+  await act(async () => {
+    await add('试算.html', source, ready)
+    expect(ready).toHaveBeenCalledWith('试算.html')
+    expect(ready).toHaveBeenCalledBefore(changed)
+    expect(changed).toHaveBeenCalledOnce()
+  })
+  const [reference] = changed.mock.calls[0][0]
+  expect(reference).toMatchObject({ role: 'reference', delivery: 'source' })
+  const snapshot = await store.readSnapshot(reference.attachmentId)
+  expect(snapshot.name).toBe('试算.html')
+  const saved = await store.readRepresentation(reference.attachmentId, reference.representationId)
+  expect(new TextDecoder().decode(saved.bytes)).toEqual(source)
+
+  const receive = vi.spyOn(api, 'receive').mockRejectedValueOnce(new Error('保存失败'))
+  await act(async () => { await expect(add('失败.html', source, ready)).rejects.toThrow('保存失败') })
+  expect(screen.queryByLabelText('附件准备：失败.html')).toBeNull()
+  let release!: () => void
+  receive.mockImplementationOnce(async () => {
+    await new Promise<void>(resolve => { release = resolve })
+    return snapshot
+  })
+  let pending!: Promise<void>
+  act(() => { pending = add('取消.html', source, ready) })
+  fireEvent.click(within(screen.getByLabelText('附件准备：取消.html')).getByRole('button', { name: '取消处理' }))
+  await expect(pending).rejects.toThrow('取消')
+  await act(async () => { release() })
+  expect(api.cancel).toHaveBeenCalledOnce()
+  expect(ready).toHaveBeenCalledOnce()
+  expect(changed).toHaveBeenCalledOnce()
+  expect(screen.queryByRole('button', { name: '重试' })).toBeNull()
+})
+
+it('discards a late HTML attachment when the trial has closed or another conversation owns the input', async () => {
+  const { api } = await fixture()
+  const receive = api.receive
+  let release!: () => void
+  api.receive = async input => {
+    await new Promise<void>(resolve => { release = resolve })
+    return receive(input)
+  }
+  let add!: AttachmentActions['addHtmlResource']
+  const drafts = [{ text: '原会话', refs: [] as InputAttachmentReference[] }, { text: '新会话', refs: [] as InputAttachmentReference[] }]
+  let active = 0
+  const view = () => <AttachmentComposer api={api} value={drafts[active].refs} disabled={active !== 0}
+    onChange={refs => { drafts[active].refs = refs }}>
+    {actions => { add = actions.addHtmlResource; return null }}
+  </AttachmentComposer>
+  const mounted = render(view())
+  let pending!: Promise<void>
+  act(() => {
+    pending = add('试算-C3.html', '<p>原试算</p>', name => {
+      if (active !== 0) throw new Error('试算已关闭')
+      drafts[active].text += name
+    })
+  })
+  active = 1
+  mounted.rerender(view())
+  await act(async () => {
+    release()
+    await expect(pending).rejects.toThrow('试算已关闭')
+  })
+  active = 0
+  mounted.rerender(view())
+  expect(drafts).toEqual([{ text: '原会话', refs: [] }, { text: '新会话', refs: [] }])
+  expect(screen.queryByLabelText('附件准备：试算-C3.html')).toBeNull()
+})
+
+it('uses the same distinct names for repeated trial summaries and pages in the draft and intake queue', async () => {
+  const { api, store } = await fixture()
+  let add!: AttachmentActions['addHtmlResource']
+  const summaries: string[] = []
+  let refs: InputAttachmentReference[] = []
+  function TrialDraft() {
+    const [value, setValue] = useState<InputAttachmentReference[]>([])
+    return <AttachmentComposer api={api} value={value} onChange={next => { refs = next; setValue(next) }}>
+      {actions => { add = actions.addHtmlResource; return null }}
+    </AttachmentComposer>
+  }
+  render(<TrialDraft />)
+  const trial = (text: string) => add('试算-C3.html', '<p>' + text + '</p>', name => { summaries.push(text + ' ' + name) })
+  await act(async () => { await trial('甲') })
+  await act(async () => { await Promise.all([trial('乙'), trial('丙')]) })
+  expect(summaries).toEqual(expect.arrayContaining(['甲 试算-C3.html', '乙 试算-C3-2.html', '丙 试算-C3-3.html']))
+  const pages = await Promise.all(refs.map(async ref => {
+    const snapshot = await store.readSnapshot(ref.attachmentId)
+    const saved = await store.readRepresentation(ref.attachmentId, ref.representationId)
+    return new TextDecoder().decode(saved.bytes).slice(3, -4) + ' ' + snapshot.name
+  }))
+  expect(pages).toEqual(summaries)
+})
+
 it('preserves successful same-name snapshots across a retry and cancelled late result, and references real workspace files through the same intake', async () => {
   const f = await fixture(); let refs: InputAttachmentReference[] = [], failed = false, release!: () => void
   const original = f.api.receive

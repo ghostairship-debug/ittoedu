@@ -12,11 +12,13 @@ import { componentOperationBatchSchema, componentAuthoringSchema, componentInsta
 import { componentInteractionDataSchema } from '../../shared/componentInteractionData'
 import type { ComponentFrame } from '../../shared/contracts/component-platform/frame'
 import { frameLinkOrder, resolveLinkedFrame } from '../../shared/contracts/component-platform/frameLink'
-import type { ComponentPresentation } from '../../shared/contracts/component-platform/project'
+import type { BehaviorAttachment, ComponentPresentation } from '../../shared/contracts/component-platform/project'
 import { DEFAULT_SLIDE_CANVAS, sharedSlideFrameMapping } from '../../shared/slideCanvas'
 import { IDENTITY_MATRIX, multiplyMatrices, type AffineMatrix } from '../components/geometry'
 import { isNativeFlowLayoutGroup } from '../../shared/flowNativeLayout'
 import { documentOperationDigest } from '../documents/documentDigest'
+import { planTableLinkEdits } from './tableLinkEdits'
+import { preserveWebRevealContent } from './webRevealEdits'
 
 /** The formal parent chain defines coordinates for every authoring entry. */
 export function componentParentMatrix(project: CourseProjectV10, id: string): AffineMatrix {
@@ -136,8 +138,12 @@ function descendantIds(project: CourseProjectV10, instanceId: string): string[] 
 }
 
 
+function referencesRemovedInstance({ instanceId, target }: BehaviorAttachment, removed: ReadonlySet<string>): boolean {
+  return removed.has(instanceId) || (target.kind !== 'project' && removed.has(target.kind === 'surface' ? target.surfaceId : target.instanceId))
+}
+
 /** Only references actually touched by deletion join its captured baseline. */
-function removalReferencePaths(project: CourseProjectV10, removed: ReadonlySet<string>, removedSurface?: string): string[][] {
+function removalReferencePaths(project: CourseProjectV10, removed: ReadonlySet<string>): string[][] {
   const paths: string[][] = []
   for (const change of deletedObjectInteractionData(project, removed)) {
     paths.push(change.path)
@@ -154,9 +160,10 @@ function removalReferencePaths(project: CourseProjectV10, removed: ReadonlySet<s
   }
   for (const instance of Object.values(project.instances)) {
     if (instance.flowPlacement?.paragraphAnchor && removed.has(instance.flowPlacement.paragraphAnchor.blockId)) paths.push(['instances', instance.id, 'flowPlacement'])
-    if (removedSurface && instance.visibility?.surfaceIds.includes(removedSurface)) paths.push(['instances', instance.id, 'visibility'])
+    if (instance.visibility?.surfaceIds.some(id => removed.has(id))) paths.push(['instances', instance.id, 'visibility'])
+    if (instance.attachments?.some(attachment => referencesRemovedInstance(attachment, removed))) paths.push(['instances', instance.id, 'attachments'])
   }
-  if (removedSurface && project.logic?.navigationGuards.some(guard => guard.fromSurfaceIds?.includes(removedSurface) || guard.toSurfaceIds.includes(removedSurface))) paths.push(['logic'])
+  if (project.logic?.navigationGuards.some(guard => guard.fromSurfaceIds?.some(id => removed.has(id)) || guard.toSurfaceIds.some(id => removed.has(id)))) paths.push(['logic'])
   return paths
 }
 
@@ -483,10 +490,7 @@ function componentPlan(project: CourseProjectV10, edits: ComponentEdit[]) {
       const surface = componentContainers(structure).find(value => value.id === edit.surfaceId)
       const removed = new Set(surface ? descendantIds(structure, surface.id) : [])
       for (const id of removed) paths.push(['instances', id])
-      for (const id of removed) if (structure.instances[id]?.container) paths.push(...removalReferencePaths(project, removed, id))
-      for (const instance of Object.values(project.instances)) if (instance.attachments?.some(attachment => removed.has(attachment.instanceId)
-        || (attachment.target.kind === 'instance' || attachment.target.kind === 'text-range') && removed.has(attachment.target.instanceId)
-        || attachment.target.kind === 'surface' && attachment.target.surfaceId === edit.surfaceId)) paths.push(['instances', instance.id, 'attachments'])
+      paths.push(...removalReferencePaths(project, removed))
       const owner = owningContainer(structure, edit.surfaceId)
       if (owner) { const ids = children(owner); ids.splice(ids.indexOf(edit.surfaceId), 1) }
       for (const id of removed) delete structure.instances[id]
@@ -562,9 +566,6 @@ function componentPlan(project: CourseProjectV10, edits: ComponentEdit[]) {
         if (removed.has(structure.entry?.rootInstanceId ?? '')) paths.push(['entry'], ['rootIds'])
         for (const id of removed) paths.push(['instances', id])
         paths.push(...removalReferencePaths(project, removed))
-        for (const id of removed) if (structure.instances[id]?.container) paths.push(...removalReferencePaths(project, removed, id))
-        for (const instance of Object.values(project.instances)) if (instance.attachments?.some(attachment => removed.has(attachment.instanceId)
-          || (attachment.target.kind === 'instance' || attachment.target.kind === 'text-range') && removed.has(attachment.target.instanceId))) paths.push(['instances', instance.id, 'attachments'])
         const sourceChildren = children(source)
         sourceChildren.splice(sourceChildren.indexOf(edit.instanceId), 1)
         for (const id of removed) delete structure.instances[id]
@@ -574,7 +575,8 @@ function componentPlan(project: CourseProjectV10, edits: ComponentEdit[]) {
   const links = planLinkedFrames(project, structure, edits, paths)
   if (links?.detached.size) preserveDetachedFrames(project, links.view, links.detached, edits, links.extra, paths)
   const prepared = links?.extra.length ? [...edits, ...links.extra] : edits
-  return { edits: prepared, paths: [...new Map(paths.map(path => [JSON.stringify(path), path])).values()] }
+  const derived = planTableLinkEdits(project, structure, prepared, paths, writeField)
+  return { edits: derived.length ? [...prepared, ...derived] : prepared, paths: [...new Map(paths.map(path => [JSON.stringify(path), path])).values()] }
 }
 
 export function prepareComponentTextRelationships(project: CourseProjectV10, edits: ComponentEdit[], options: TextRelationshipPlanOptions = {}): ComponentEdit[] {
@@ -668,6 +670,7 @@ export function prepareComponentTextRelationships(project: CourseProjectV10, edi
 
 export function captureComponentOperation(project: CourseProjectV10, edits: ComponentEdit[], readPaths: readonly string[][] = [],
   options: { deferTextRelationships?: boolean; resources?: DocumentResources } = {}): ComponentOperationBatch {
+  edits = preserveWebRevealContent(project, edits)
   const initial = componentPlan(project, options.deferTextRelationships ? edits : prepareComponentTextRelationships(project, edits))
   const bounds = expandFreeGroupBounds(project, initial.edits)
   const prepared = bounds.edits === initial.edits ? initial : componentPlan(project, bounds.edits)
@@ -700,6 +703,7 @@ export function checkComponentExpectations(project: CourseProjectV10, command: C
   }
   // Never add an unapproved write after a command has crossed the Gateway.
   const missing = plan.edits[command.edits.length]
+  if (missing?.type === 'data.set') throw new ComponentOperationConflict(['instances', missing.instanceId, 'tableLink'], '表格关联已变化，请重新应用操作')
   if (missing?.type === 'surface.presentation.set') throw new ComponentOperationConflict(['@surface', missing.surfaceId, 'presentation'])
   if (missing && 'instanceId' in missing) throw new ComponentOperationConflict(['instances', missing.instanceId, 'frameLink'], '跟随关系已变化，请重新应用操作')
 }
@@ -1119,9 +1123,7 @@ function applyComponentOperationCandidate(project: CourseProjectV10, raw: Compon
         const siblings = containerChildIds(next, owner)
         siblings.splice(siblings.indexOf(instance.id), 1)
         for (const id of removed) { delete next.instances[id]; removedInBatch.add(id) }
-        for (const other of Object.values(next.instances)) if (other.attachments) other.attachments = other.attachments.filter(attachment => !removed.has(attachment.instanceId)
-          && !((attachment.target.kind === 'instance' || attachment.target.kind === 'text-range') && removed.has(attachment.target.instanceId))
-          && !(attachment.target.kind === 'surface' && attachment.target.surfaceId === edit.surfaceId))
+        for (const other of Object.values(next.instances)) if (other.attachments) other.attachments = other.attachments.filter(attachment => !referencesRemovedInstance(attachment, removed))
       }
       continue
     }
@@ -1210,8 +1212,10 @@ function applyComponentOperationCandidate(project: CourseProjectV10, raw: Compon
     }
     else if (edit.type === 'frame.set') { if (edit.frame === null) delete instance.frame; else instance.frame = structuredClone(edit.frame) }
     else if (edit.type === 'instance.patch') {
-      const { visibility, name, viewportPinned, stateBindings, frameLink, ...patch } = edit.patch
+      const { visibility, name, viewportPinned, stateBindings, frameLink, tableLink, ...patch } = edit.patch
       Object.assign(instance, patch)
+      if (tableLink === null) delete instance.tableLink
+      else if (tableLink !== undefined) instance.tableLink = structuredClone(tableLink)
       if (frameLink === null) delete instance.frameLink
       else if (frameLink !== undefined) instance.frameLink = structuredClone(frameLink)
       if (stateBindings === null) delete instance.stateBindings
@@ -1253,13 +1257,13 @@ function applyComponentOperationCandidate(project: CourseProjectV10, raw: Compon
       } else {
         const removed = new Set(descendantIds(next, edit.instanceId))
         for (const id of removed) { delete next.instances[id]; removedInBatch.add(id) }
-        for (const other of Object.values(next.instances)) if (other.attachments) other.attachments = other.attachments.filter(attachment => !removed.has(attachment.instanceId)
-          && !((attachment.target.kind === 'instance' || attachment.target.kind === 'text-range') && removed.has(attachment.target.instanceId)))
+        for (const other of Object.values(next.instances)) if (other.attachments) other.attachments = other.attachments.filter(attachment => !referencesRemovedInstance(attachment, removed))
       }
     }
   }
   const removed = new Set([...removedInBatch, ...Object.keys(project.instances).filter(id => !next.instances[id])].filter(id => !next.instances[id]))
-  const removedSurfaces = new Set(componentContainers(project).filter(surface => !componentContainers(next).some(value => value.id === surface.id)).map(surface => surface.id))
+  const removedSurfaces = new Set(componentContainers(project).filter(surface => !next.instances[surface.id]?.container).map(surface => surface.id))
+  for (const id of project.rootIds) if (removed.has(id)) removedSurfaces.add(id)
   if (removed.size || removedSurfaces.size) removeDeletedReferences(next, removed, removedSurfaces)
   for (const surface of componentContainers(project)) {
     const current = componentContainers(next).find(value => value.id === surface.id)

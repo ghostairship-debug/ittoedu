@@ -17,6 +17,7 @@ type HtmlEditIntent = Exclude<HtmlSourceChange, { kind: 'image' }>
 export interface HtmlPreviewControllerEvents {
   onTarget(target: HtmlSelectedTarget | null, issue?: string): void
   onReady(sectionCount: number, ambiguous: boolean): void
+  onDiagnostics?(messages: string[]): void
   onEditModeReady(enabled: boolean): void
   onEditModeError?(message: string): void
   onPage(index: number, scroll: number): void
@@ -92,6 +93,7 @@ export class HtmlPreviewController {
     if (message.event !== 'ready') this.lastSeq = message.seq
     if (message.event === 'ready') { this.lastSeq = -1; this.reloading = false; this.events.onReady(message.sectionCount, message.sectionsAmbiguous) }
     if (message.event === 'element-probes') this.inspections.get(message.requestId)?.(message.probes)
+    if (message.event === 'diagnostics') this.events.onDiagnostics?.(message.messages)
     if (message.event === 'page') this.events.onPage(message.pageIndex, message.perPageScroll)
     if (message.event === 'card-targets') {
       this.cardTargets.clear()
@@ -199,10 +201,10 @@ export class HtmlPreviewController {
     this.init()
   }
 
-  setVisibility(visible: boolean): void {
+  setVisibility(visible: boolean, bottomInset?: number): void {
     this.visible = visible
     if (!visible) { this.cancelInspections(); this.requestSerial++; this.pendingConfirmation = null }
-    this.iframe.contentWindow?.postMessage({ type: 'html-preview.visibility', loadId: this.lease.loadId, active: visible }, '*')
+    this.iframe.contentWindow?.postMessage({ type: 'html-preview.visibility', loadId: this.lease.loadId, active: visible, bottomInset }, '*')
   }
 
   navigate(index: number): void {

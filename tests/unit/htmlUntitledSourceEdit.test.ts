@@ -1,0 +1,127 @@
+// @vitest-environment node
+import { expect, it } from 'vitest'
+import { JSDOM } from 'jsdom'
+import { DocumentSession } from '../../src/core/documents/DocumentSession'
+import { TextDriver } from '../../src/core/drivers/TextDriver'
+import { captureDocumentHtml } from '../../src/main/workbench/documentSourceResources'
+import { preparePortableHtml } from '../../src/main/workbench/htmlImport/preparePortableHtml'
+import type { HtmlPreviewEditContext } from '../../src/main/workbench/htmlPreview/HtmlPreviewService'
+import { HtmlSourceEditService } from '../../src/main/workbench/htmlPreview/HtmlSourceEditService'
+import { extractHtmlAuthoringRecords, readHtmlAuthoringRecords } from '../../src/shared/html/htmlAuthoringRecords'
+import type { DocumentResources } from '../../src/shared/workbench/document'
+
+const identity = { documentId: 'draft', epoch: 'epoch', leaseId: 'lease', loadId: 'load', bindingVersion: 0 }
+const paragraph = { handle: 'p', kind: 'text' as const, rawText: '原文', sectionOrder: null, scriptCreated: false,
+  domPath: [{ name: 'html', index: 0 }, { name: 'body', index: 1 }, { name: 'p', index: 0 }],
+  attributeName: null, rect: { x: 0, y: 0, width: 80, height: 30 } }
+const svg = new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg"></svg>')
+const svgUrl = `data:image/svg+xml;base64,${Buffer.from(svg).toString('base64')}`
+
+async function draft(source: string, resources: DocumentResources = { assets: {}, components: {} }) {
+  const session = await DocumentSession.create({ documentId: identity.documentId, epoch: identity.epoch,
+    model: { kind: 'text', source, resources }, binding: { kind: 'untitled', suggestedName: '未命名.html' } },
+  new TextDriver(), { async append() {}, async save() { throw new Error('Unexpected save') } })
+  const service = new HtmlSourceEditService({ async readDocument() { return session.read() },
+    execute: operation => session.execute(operation), withFileAccess() { throw new Error('Unexpected file access') } })
+  const context = (): HtmlPreviewEditContext => ({ lease: { ...identity, revision: 0, url: 'https://preview.invalid' },
+    tabId: 'tab', rootRealPath: '', entryRealPath: '', bindingPath: '', snapshot: session.read() })
+  const current = () => {
+    const { model } = session.read()
+    if (model.kind !== 'text') throw new Error('Expected text')
+    return model.source
+  }
+  const edit = async (target: Parameters<typeof service.resolveTarget>[0]['targets'][number],
+    change: Parameters<typeof service.edit>[0]['change'], preview = context()) => {
+    const revision = preview.snapshot.revision
+    await service.resolveTarget({ type: 'html-preview.resolve-target', leaseId: 'lease', loadId: 'load',
+      revision, targets: [target] }, preview)
+    return service.edit({ ...identity, type: 'html-preview.edit', target: target.handle, baseRevision: revision,
+      operationId: `edit-${revision}`, change }, preview)
+  }
+  return { session, context, service, current, edit }
+}
+
+it('edits text, styles, geometry and images in one untitled HTML session and undoes each change', async () => {
+  const source = '<html><body><p>原文</p><img src="old.svg"></body></html>'
+  const { session, current, edit } = await draft(source)
+  const history = [source]
+  expect(await edit(paragraph, { kind: 'text', value: '新文字' })).toMatchObject({ status: 'applied', revision: 1 })
+  expect(current()).toBe(source.replace('原文', '新文字'))
+  history.push(current())
+  const updated = { ...paragraph, rawText: '新文字' }
+  expect(await edit(updated, { kind: 'style', patch: { color: 'teal' } })).toMatchObject({ status: 'applied' })
+  expect(current()).toMatch(/color:\s*teal/)
+  history.push(current())
+  const geometry = { translateX: 15, translateY: -5 }
+  const authoring = { authorKey: 'title', record: { kind: 'text' as const, overrides: {},
+    binding: { kind: 'dom' as const, path: [{ tag: 'body', index: 1 }, { tag: 'p', index: 0 }], textIndex: 0, baseline: updated.rawText } } }
+  expect(await edit({ ...updated, authoring }, { kind: 'geometry', geometry })).toMatchObject({ status: 'applied' })
+  expect(readHtmlAuthoringRecords(current()).title!.overrides.geometry).toEqual(geometry)
+  history.push(current())
+  const image = { ...paragraph, kind: 'image' as const, handle: 'img', attributeName: 'src', rawText: 'old.svg',
+    domPath: [...paragraph.domPath.slice(0, 2), { name: 'img', index: 1 }] }
+  expect(await edit(image, { kind: 'image', name: '图片.svg', bytes: svg, mimeType: 'image/svg+xml' }))
+    .toMatchObject({ status: 'applied', patch: { value: svgUrl } })
+  expect(current()).toContain(`<img src="${svgUrl}">`)
+  expect(session.read()).toMatchObject({ binding: { kind: 'untitled' }, undoDepth: 4, dirty: true })
+  for (const expected of history.reverse()) {
+    const { documentId, epoch, revision } = session.read()
+    await session.execute({ documentId, epoch, baseRevision: revision, operationId: `undo-${revision}`,
+      actor: 'human', mutation: { type: 'undo' } })
+    expect(current()).toBe(expected)
+  }
+})
+
+it('applies source commands only to the current draft version and epoch', async () => {
+  const source = '<p>原文</p>'
+  const { service, context, current } = await draft(source)
+  const request = { ...identity, type: 'html-preview.edit-source' as const, baseRevision: 0, operationId: 'rewrite',
+    command: { type: 'text' as const, target: { kind: 'text' as const, from: 3, to: 5 }, text: '已编辑' } }
+  for (const mismatch of [{ epoch: 'old' }, { bindingVersion: 1 }]) {
+    expect(await service.editSource({ ...request, ...mismatch }, context())).toMatchObject({ status: 'rejected' })
+  }
+  expect(await service.editSource(request, context())).toMatchObject({ status: 'applied', reload: true })
+  expect(await service.editSource(request, context())).toMatchObject({ status: 'rejected', reason: 'stale-revision' })
+  expect(current()).toBe('<p>已编辑</p>')
+})
+
+it('keeps the moved and resized image bound when the offline page embeds its relative URL', async () => {
+  const src = 'assets/a.png?v=1#icon'
+  const { session, edit, current } = await draft(`<html><body><img src="${src}"><img src="${src}"></body></html>`,
+    { assets: { 'assets/a.png': Uint8Array.of(1, 2, 3) }, components: {} })
+  const authoring = { authorKey: 'photo', record: { kind: 'image' as const, overrides: {},
+    binding: { kind: 'dom' as const, path: [{ tag: 'body', index: 1 }, { tag: 'img', index: 1 }], baseline: src } } }
+  const image = { ...paragraph, kind: 'image' as const, handle: 'img', attributeName: 'src', rawText: src, authoring,
+    domPath: [...paragraph.domPath.slice(0, 2), { name: 'img', index: 1 }] }
+  expect(await edit(image, { kind: 'geometry', geometry: { translateX: 23, width: 123 } })).toMatchObject({ status: 'applied' })
+  const { model, binding } = session.read()
+  if (model.kind !== 'text') throw new Error('Expected text')
+  const closure = await captureDocumentHtml(model, binding)
+  const bytes = await preparePortableHtml({ filename: 'page.html', text: model.source, closure },
+    { async compile() { throw new Error('Unexpected module') } })
+  const { window } = new JSDOM(bytes, { runScripts: 'dangerously' })
+  try {
+    const [other, edited] = window.document.images
+    expect(edited!.getAttribute('src')).toBe('data:image/png;base64,AQID#icon')
+    expect(edited!.style.width).toBe('123px')
+    expect(edited!.style.translate).toContain('23px')
+    expect(other!.style.width).toBe('')
+    expect(readHtmlAuthoringRecords(current()).photo!.binding.baseline).toBe(src)
+  } finally { window.close() }
+})
+
+it('keeps nested frame resources from the draft when editing a child page', async () => {
+  const html = '<p>原文</p><img src="../图片.svg"><img src="missing.svg">'
+  const { context, current, edit } = await draft('<iframe src="pages/child.html"></iframe>', {
+    assets: { '图片.svg': svg }, components: { pages: { 'child.html': new TextEncoder().encode(html) } },
+  })
+  const authoring = { authorKey: 'nested', record: { kind: 'text' as const, overrides: {},
+    scope: { 'html:sources': '["pages/child.html"]' },
+    binding: { kind: 'dom' as const, path: [{ tag: 'p', index: 0 }], textIndex: 0, baseline: paragraph.rawText } } }
+  const frameSources = { 'pages/child.html': { html, base: 'pages/child.html' } }
+  expect(await edit({ ...paragraph, scriptCreated: true, authoring }, { kind: 'text', value: '子页' },
+    { ...context(), frameSources })).toMatchObject({ status: 'applied' })
+  const edited = extractHtmlAuthoringRecords(current())
+  expect(edited.authoringRecords.nested!.overrides.text).toBe('子页')
+  expect(edited.frameSources['pages/child.html']!.resources).toEqual({ '图片.svg': svgUrl })
+})

@@ -5,7 +5,7 @@
       "name": "orchestrate-workflow",
       "path": "skills/orchestrate-workflow/SKILL.md",
       "references": [],
-      "version": "843fc8c292151b7bd4585992604e5f11dc884fec7f8ae53d8182f7ec822017ef"
+      "version": "16966b4a7044d5dd93720ebdc64282d1282332b56de6e652402c6c5aebe5602e"
     },
     {
       "description": "创建和续写可编辑作品；完整新作按内容策划、呈现脚本和正式制作分层推进，按已有授权确认或自动继续。",
@@ -30,7 +30,7 @@
         "skills/orchestrate-courseware/references/web-composition-examples.md",
         "skills/orchestrate-courseware/scripts/assemble-html.mjs"
       ],
-      "version": "1734db52f605a1120ec37f4c73fec15c481fe917d8e716e923a47f5c9f6173ad"
+      "version": "1b7bc2324da3393db9a8fc6332a564a4ac6745436134b42956b5cfa7813c1bd5"
     },
     {
       "description": "将已有第三方或外来 HTML 保真导入可编辑课件；适用于 HTML 转课件，不承担新课创作与已有工程续改。",

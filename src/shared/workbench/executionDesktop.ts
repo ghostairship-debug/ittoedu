@@ -4,7 +4,7 @@ import { acpDesktopRequestSchema, type AcpDesktopRequest, type AcpDesktopResult,
 import { documentSlotSchema } from '../document/selectionSchema'
 import { z } from 'zod'
 import { validHomePath, executionAdvancementModeSchema, type ExecutionAdvancementMode, type ConversationElementScope, type ConversationRecord, type WorkspaceRecord } from './conversations'
-import type { ExecutionContentOutput, ExecutionOrchestration, ExecutionRunRecord } from './execution'
+import { executionDirectOutputs, type ExecutionDirectOutput, type ExecutionContentOutput, type ExecutionOrchestration, type ExecutionRunRecord } from './execution'
 import type { ExecutionEventSearchInput, ExecutionEventSearchPage, ExecutionBlobRef, ExecutionEvent, ExecutionEventPage, ExecutionProjection } from './executionEvents'
 import type { EditEvent, EditSessionSnapshot } from './editSession'
 import { inputAttachmentReferenceSchema, type InputAttachmentReference } from './attachments'
@@ -113,12 +113,13 @@ export const executionDesktopRequestSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('set-conversation-home'), ...identity, home: conversationHomeSchema.nullable() }).strict(),
   z.object({ type: z.literal('set-advancement-mode'), ...identity, advancementMode: executionAdvancementModeSchema }).strict(),
   z.object({ type: z.literal('conversation'), ...identity }).strict(),
+  z.object({ type: z.literal('open-reply-html'), ...identity, runId: id, source: z.string().min(1) }).strict(),
   z.object({ type: z.literal('prepare-documents'), ...identity, documents: z.array(executionDocumentReferenceSchema), permission: executionPermissionModeSchema.optional() }).strict(),
   z.object({ type: z.literal('draft'), ...identity, expectedRevision: index, text: z.string(), documents: z.array(executionDocumentReferenceSchema), attachments: z.array(inputAttachmentReferenceSchema).default([]) }).strict(),
   z.object({ type: z.literal('rename-conversation'), ...identity, expectedRevision: index, title: z.string().min(1) }).strict(),
   z.object({ type: z.literal('delete-conversation'), ...identity, expectedRevision: index }).strict(),
   z.object({ type: z.literal('send'), ...identity, submissionId: z.uuid(), expectedRevision: index, text: z.string(), documents: z.array(executionDocumentReferenceSchema), attachments: z.array(inputAttachmentReferenceSchema).default([]), mode: executionSubmissionModeSchema.default('queue'), retryOfRunId: id.optional(), disclosedSettings: disclosedSettingsSchema.optional(), permission: executionPermissionModeSchema.optional(),
-    orchestration: z.literal('workflow').optional(), studioPlan: studioPlanSchema.optional(),
+    orchestration: z.literal('workflow').optional(), studioPlan: studioPlanSchema.optional(), directOutput: z.enum(executionDirectOutputs).optional(),
     advancementMode: executionAdvancementModeSchema.optional(), contentOutput: executionContentOutputSchema.optional(),
     materials: executionMaterialsSchema.optional(), webAuthorization: webTaskAuthorizationSchema.optional(), fileContext: executionFileContextSchema.optional(),
     clientTiming: z.object({ click: rendererTimingStampSchema, invoke: rendererTimingStampSchema }).strict().optional() }).strict(),
@@ -164,6 +165,7 @@ export const executionDesktopRequestSchema = z.discriminatedUnion('type', [
 ])
 export interface ExecutionWorkspace { workspace: WorkspaceRecord; conversations: ConversationRecord[]; recoveryIssues?: string[] }
 export interface ExecutionSendInput {
+  directOutput?: ExecutionDirectOutput
   studioPlan?: StudioPlan
   workspaceId: string
   conversationId: string
@@ -189,6 +191,7 @@ export interface ExecutionSendInput {
   permission?: ExecutionPermissionMode
 }
 export interface ExecutionSubmissionRecord {
+  directOutput?: ExecutionDirectOutput
   studioPlan?: StudioPlan
   /** Accepted steering remains attached to the existing run and its journal. */
   steeringRunId?: string
@@ -249,6 +252,8 @@ export interface ExecutionTimelineViewInput {
   workspaceId: string; conversationId: string; consumerId: string; userHistoryRevision: number; userHistoryOffset?: number
 }
 export interface ExecutionDesktopAPI {
+  openReplyHtml?(input: { workspaceId: string; conversationId: string; runId: string; source: string }):
+    Promise<{ documentId: string; missing: string[] }>
   acp?(request: AcpDesktopRequest): Promise<AcpDesktopResult>
   sendAcp?(input: AcpSendInput): Promise<AcpDesktopResult>
   subscribeAcp?(listener: (event: AcpSnapshotEvent) => void): () => void
@@ -260,7 +265,7 @@ export interface ExecutionDesktopAPI {
   setConversationHome?(input: { workspaceId: string; conversationId: string; home: ConversationHomeInput | null }): Promise<ConversationRecord>
   setAdvancementMode?(input: { workspaceId: string; conversationId: string; advancementMode: ExecutionAdvancementMode }): Promise<ConversationRecord>
   conversation(workspaceId: string, conversationId: string): Promise<ConversationRecord | null>
-  draft(input: Omit<ExecutionSendInput, 'submissionId' | 'mode' | 'advancementMode' | 'orchestration'>): Promise<ConversationRecord>
+  draft(input: Omit<ExecutionSendInput, 'submissionId' | 'mode' | 'advancementMode' | 'orchestration' | 'directOutput'>): Promise<ConversationRecord>
   renameConversation(input: { workspaceId: string; conversationId: string; expectedRevision: number; title: string }): Promise<ConversationRecord>
   deleteConversation(input: { workspaceId: string; conversationId: string; expectedRevision: number }): Promise<void>
   prepareDocuments?(input: Pick<ExecutionSendInput, 'workspaceId' | 'conversationId' | 'documents' | 'permission'>): Promise<ExecutionDocumentReference[]>

@@ -211,6 +211,7 @@ export function extractComponentLibraryEntry(project: CourseProjectV10, resource
   const referencedStateKeys = new Set<string>()
   for (const instance of Object.values(instances)) {
     if (instance.frameLink && !instances[instance.frameLink.anchorId]) delete instance.frameLink
+    if (instance.tableLink && !instances[instance.tableLink.tableId]) delete instance.tableLink
     for (const key of componentLibraryStateReferences(instance, definitions[instance.definitionId])) referencedStateKeys.add(key)
     for (const surface of surfaces) for (const state of surface.presentation?.states ?? []) if (state.overrides[instance.id]?.data !== undefined)
       for (const key of componentLibraryStateReferences({ ...instance, data: state.overrides[instance.id]!.data! }, definitions[instance.definitionId])) referencedStateKeys.add(key)

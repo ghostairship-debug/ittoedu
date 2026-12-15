@@ -114,14 +114,44 @@ describe('native XLSX charts read only the current package and preserve the orig
     expect(pkg.changed.size).toBe(0); expect(pkg.save()).toEqual(bytes)
   })
 
-  it('refuses percent axis scaling but retains ordinary decimal and grouping formats', () => {
-    const bytes = fixture(), pkg = new OfficePackage(bytes), xml = pkg.xml(chartPart), axis = descendants(xml, chartNS, 'valAx')[0], format = xml.createElementNS(chartNS, 'c:numFmt')
+  it('reads percentage ticks and point labels without rescaling live values or literal percent signs', () => {
+    const pkg = new OfficePackage(fixture()), xml = pkg.xml(chartPart), axis = descendants(xml, chartNS, 'valAx')[0], format = xml.createElementNS(chartNS, 'c:numFmt')
     format.setAttribute('formatCode', '0.0%'); format.setAttribute('sourceLinked', '1'); axis.appendChild(format)
     children(cell(pkg, 'B2'), NS.sheet, 'v')[0].textContent = '0.2'
+    children(cell(pkg, 'B3'), NS.sheet, 'v')[0].textContent = '-0.1234'
     const result = chart(pkg)
-    expect(result).toMatchObject({ status: 'unsupported', message: expect.stringContaining('百分比刻度') }); expect(result.content).toBeUndefined()
+    expect(result).toMatchObject({ status: 'ready', valueAxisFormat: '0.0%', pointLabels: { 'point-0-0': '20.0%', 'point-0-1': '-12.3%' } })
+    expect(result.content!.series[0].points.map(point => point.value)).toEqual([0.2, -0.1234])
+    const dataLabels = xml.createElementNS(chartNS, 'c:dLbls'), override = xml.createElementNS(chartNS, 'c:numFmt')
+    override.setAttribute('formatCode', '0.00%')
+    dataLabels.appendChild(override); descendants(xml, chartNS, 'ser')[0].appendChild(dataLabels)
+    expect(chart(pkg)).toMatchObject({ valueAxisFormat: '0.0%', pointLabels: { 'point-0-1': '-12.34%' } })
+    dataLabels.removeChild(override)
+    for (const code of ['0.00"%"', '0.00\\%']) {
+      format.setAttribute('formatCode', code)
+      expect(chart(pkg).pointLabels?.['point-0-0']).toBe('0.20%')
+    }
     format.setAttribute('formatCode', '#,##0.00')
-    expect(chart(pkg).status).toBe('ready'); expect(chart(pkg).content!.series[0].points[0].value).toBe(0.2)
-    expect(pkg.changed.size).toBe(0); expect(pkg.save()).toEqual(bytes)
+    expect(chart(pkg)).toMatchObject({ status: 'ready', pointLabels: { 'point-0-0': '0.20' } })
+    expect(pkg.changed.size).toBe(0)
+  })
+
+  it('uses percentage source cells for a chart created from a range and refreshes the readout after an edit', async () => {
+    const sheet = '比率'
+    const created = await applyOfficeContent(undefined, { operation: 'create', format: 'xlsx', sheets: [
+      { name: sheet, rows: [['季度', '比率'], ['一', 0.213], ['二', 0.487]] },
+    ] })
+    const added = await applyOfficeContent(created.bytes, { operation: 'edit', format: 'xlsx', edits: [
+      { type: 'rangeStyle', sheet, range: 'B2:B3', style: { numberFormat: '0.0%' } },
+      { type: 'chartAdd', sheet, range: 'A1:B3', kind: 'bar', dataLabels: true },
+    ] })
+    const inspected = inspectXlsx(new OfficePackage(added.bytes)).sheets[0]
+    const first = inspected.charts![0]
+    expect(first.valueAxisFormat).toBe('0.0%')
+    expect(first.content!.series[0].points.map(point => first.pointLabels![point.id])).toEqual(['21.3%', '48.7%'])
+    const edited = await applyOfficeContent(added.bytes, { operation: 'edit', format: 'xlsx', edits: [{ sheet, cell: 'B2', value: 0.375 }] })
+    const updated = inspectXlsx(new OfficePackage(edited.bytes)).sheets[0]
+    expect(updated.charts![0].pointLabels?.['point-0-0']).toBe('37.5%')
+    expect(updated.cells.find(cell => cell.cell === 'B2')).toMatchObject({ value: 0.375, display: '37.5%' })
   })
 })

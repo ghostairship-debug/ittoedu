@@ -85,9 +85,32 @@ it('only uses a resolved result from a preceding image and never accepts arbitra
   expect(() => resolveWorkflowInput(second.call.input, () => undefined)).toThrow()
   expect(() => connect(board, graph.nodes[1].id, graph.nodes[0].id)).toThrow('循环')
   expect(() => readBoard({ ...board, plan: { ...board.plan, nodes: board.plan.nodes.map((n, i) =>
-    i === 1 ? { ...n, kind: 'html' } : n) } })).toThrow('图片结果')
+    i === 1 ? { ...n, kind: 'worker' } : n) } })).toThrow('图片结果')
   expect(removeNode(board, graph.nodes[0].id).plan.nodes.every(n => !n.needs.length)).toBe(true)
   expect(() => readBoard({ ...board, permission: 'full' })).toThrow()
+})
+
+it('gives HTML only the first result of each directly connected image in connection order', () => {
+  const onRun = vi.fn<(plan: StudioPlan) => void>()
+  render(<WorkflowStudio workspaceId="html-images" draft="" route="test" onClose={vi.fn()} onRun={onRun}/>)
+  fireEvent.change(screen.getByLabelText('从模板新建'), { target: { value: 'visual' } })
+  fireEvent.click(screen.getByText('添加节点'))
+  fireEvent.click(screen.getByRole('button', { name: '交互网页' }))
+  fireEvent.change(screen.getByLabelText('任务内容'), { target: { value: '用两张配图制作网页' } })
+  for (const name of ['黄昏 · 竖版', '清晨 · 横版']) fireEvent.click(screen.getByRole('checkbox', { name }))
+  fireEvent.click(screen.getByText('运行流程'))
+  fireEvent.click(screen.getByText('确认运行'))
+  const [plan] = onRun.mock.calls[0]!
+  const graph = validateWorkflowDefinition(freezeStudioPlan(plan, studioInstruction(plan)))
+  const [original, morning, evening, page] = graph.nodes
+  if (page?.kind !== 'worker') throw new Error('expected HTML worker')
+  expect(page.needs).toEqual([evening!.id, morning!.id])
+  const resolve = (id: string) => ({ kind: 'read', data: { snapshot: { resources: [{ source: id }, { source: 'other' }] } } })
+  expect(resolveWorkflowInput(page.delegation, resolve)).toEqual({
+    outputs: [page.product!.file], sources: [evening!.id, morning!.id],
+  })
+  expect(plannedWorkflowProduct(graph, graph.nodes[4]!)).toEqual({ file: page.product!.file, portableHtml: true })
+  expect(() => resolveWorkflowInput(page.delegation, id => id === original!.id ? resolve(id) : undefined)).toThrow()
 })
 
 it('keeps drafts isolated by workspace, persists edits and requires explicit review before sending', () => {

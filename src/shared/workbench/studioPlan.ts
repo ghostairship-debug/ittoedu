@@ -26,6 +26,12 @@ export const studioLabels: Record<StudioKind, string> = {
 export const isStudioSource = (kind: StudioKind) => kind === 'files' || kind === 'search' || kind === 'webpage'
 export const isStudioFile = (kind: StudioKind) => ['html', 'docx', 'xlsx', 'pptx'].includes(kind)
 
+export function acceptsStudioInput(kind: StudioKind, upstream: StudioKind): boolean {
+  if (isStudioSource(kind)) return false
+  if (upstream === 'image') return kind === 'image' || kind === 'html'
+  return kind !== 'image'
+}
+
 export function studioDeliverySelection(plan: StudioPlan): StudioPlan['delivery'] {
   const files = plan.nodes.filter(node => isStudioFile(node.kind))
   if (!files.length) return undefined
@@ -46,11 +52,9 @@ export function studioLevels(nodes: StudioNode[]): Map<string, number> {
   if (pending.size !== nodes.length) throw new Error('节点标识重复')
   for (const node of nodes) {
     if (new Set(node.needs).size !== node.needs.length || node.needs.some(id => !pending.has(id))) throw new Error('存在重复或失效的连线')
-    if (node.kind === 'image' && node.needs.some(id => pending.get(id)?.kind !== 'image'))
-      throw new Error('图片节点只能连接上游图片作为参考图')
-    if (node.kind !== 'image' && node.needs.some(id => pending.get(id)?.kind === 'image'))
-      throw new Error('图片结果目前只能连接到图片创作节点，请将成品另存后作为附件引用')
     if (node.needs.length && isStudioSource(node.kind)) throw new Error('检索节点必须是起点')
+    if (node.needs.some(id => !acceptsStudioInput(node.kind, pending.get(id)!.kind)))
+      throw new Error(node.kind === 'image' ? '图片节点只能连接上游图片作为参考图' : '图片结果只能连接到图片创作或交互网页节点')
   }
   while (pending.size) {
     const before = pending.size
@@ -73,6 +77,7 @@ export function compileStudioPlan(value: StudioPlan): WorkflowDefinition {
   if (delivery && plan.nodes.filter(node => isStudioFile(node.kind) && delivery.nodes.includes(node.id)).length !== delivery.nodes.length)
     throw new Error('交付选择包含重复或失效的文件节点，请重新核对。')
   const saves: WorkflowNode[] = []
+  const images = new Set(plan.nodes.filter(node => node.kind === 'image').map(node => node.id))
   const nodes = plan.nodes.map((node, index): WorkflowNode => {
     const task = node.task.trim(), label = node.label.trim()
     if (!task || !label) throw new Error('请补全第 ' + (index + 1) + ' 个节点的名称和内容')
@@ -88,9 +93,11 @@ export function compileStudioPlan(value: StudioPlan): WorkflowDefinition {
     if (node.kind === 'search' || node.kind === 'files') return {
       ...common, kind: 'tool', call: { name: node.kind === 'search' ? 'web.search' : 'file.search', input: { query: task } },
     }
+    // Only direct image edges select the first result. The canvas carries no resource handles.
+    const references = node.needs.filter(id => images.has(id))
+      .map(id => ({ $ref: { node: id, path: ['data', 'snapshot', 'resources', '0', 'source'] } }))
     if (node.kind === 'image') {
       const prompt = [plan.brief.trim(), task].filter(Boolean).join('\n')
-      const references = node.needs.map(id => ({ $ref: { node: id, path: ['data', 'snapshot', 'resources', '0', 'source'] } }))
       return { ...common, kind: 'tool', call: references.length
         ? { name: 'image.edit', input: { prompt, references } }
         : { name: 'image.generate', input: { prompt } } }
@@ -103,7 +110,8 @@ export function compileStudioPlan(value: StudioPlan): WorkflowDefinition {
     return { ...common, kind: 'worker', task: !delivery && output ? task + '\n请生成并验证候选文件 ' + output : task,
       ...(plan.brief.trim() ? { shared: plan.brief.trim() } : {}),
       capabilityProfile: ['docx', 'xlsx', 'pptx'].includes(node.kind) ? 'office' : 'general',
-      delegation: output ? { outputs: [output] } : { delivery: 'text' }, ...(product ? { product } : {}) }
+      delegation: output ? { outputs: [output], ...(references.length ? { sources: references } : {}) } : { delivery: 'text' },
+      ...(product ? { product } : {}) }
   })
   return { schemaVersion: 2, name: plan.name.trim(), nodes: [...nodes, ...saves] }
 }

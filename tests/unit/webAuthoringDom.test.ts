@@ -2,12 +2,17 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { createElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { flushSync } from 'react-dom'
-import { createDomAuthoring } from '@/components/web/authoringDom'
+import { createDomAuthoring, domAuthoringFactorySource } from '@/components/web/authoringDom'
 import type { ComponentAuthorRecord } from '@/shared/contracts/component-platform/runtime'
 
 const cleanups: Array<() => void> = []
 afterEach(() => { for (const cleanup of cleanups.splice(0).reverse()) cleanup(); document.body.replaceChildren() })
 const flush = async () => { await Promise.resolve(); await Promise.resolve() }
+// jsdom gives even mounted images an empty rect. Supply the visible image
+// geometry required by scan() without changing the production hit filter.
+function showImages(root: HTMLElement) {
+  for (const image of root.querySelectorAll('img')) image.getBoundingClientRect = () => new DOMRect(0, 0, 60, 40)
+}
 
 describe('persistent local DOM authoring', () => {
   it('previews only the selected mount and clears to the latest canonical geometry and content', () => {
@@ -40,6 +45,82 @@ describe('persistent local DOM authoring', () => {
     consumer.refresh()
     expect([...root.querySelectorAll('p')].map(node => node.textContent)).toEqual(['same', 'same'])
   })
+  it('follows one item in its own region across a wrapped redraw and preserves the edit through conflicts', async () => {
+    const root = document.createElement('div'); document.body.append(root)
+    const row = (id: string, value = '蓝柄伞', wrap = true) => `<button data-id="${id}">${wrap
+      ? `<span><strong>${value}</strong></span>` : `<strong>${value}</strong>`}</button>`
+    const render = (main: string) => {
+      root.innerHTML = `<section id="main">${main}</section><section id="aside">${row('42')}</section>`
+    }
+    const titles = () => [...root.querySelectorAll('strong')].map(node => node.textContent)
+    render(row('42', '蓝柄伞', false) + row('17'))
+    const records: Record<string, ComponentAuthorRecord> = {}
+    const statuses: string[] = []
+    const options = { records: () => records, report: (_key: string, status: string) => statuses.push(status) }
+    let consumer = createDomAuthoring(root, options)
+    cleanups.push(() => consumer.dispose())
+    const selected = consumer.describe(root.querySelector('strong')!.firstChild!)!
+    records[selected.authorKey] = { ...selected.record, overrides: { text: '改过的伞', geometry: { translateX: 21 } } }
+    consumer.refresh()
+    const reordered = `<div class="left">${row('17')}</div><div class="right">${row('42')}</div>`
+    render(reordered); await flush()
+    expect(titles()).toEqual(['蓝柄伞', '改过的伞', '蓝柄伞'])
+    const moved = root.querySelector<HTMLElement>('#main .right strong')!
+    expect(moved.style.translate).toContain('21px')
+    expect(root.querySelector<HTMLElement>('#aside strong')!.style.translate).toBe('')
+    expect(consumer.describe(moved.firstChild!)).toMatchObject({ authorKey: selected.authorKey, bindingStatus: 'bound' })
+    render(row('42', '程序新值')); consumer.refresh()
+    expect(titles()).toEqual(['程序新值', '蓝柄伞'])
+    expect(statuses.at(-1)).toBe('unresolved')
+    render(row('42', '蓝柄伞', false) + row('42', '另一条')); consumer.refresh()
+    expect(titles()).toEqual(['蓝柄伞', '另一条', '蓝柄伞'])
+    expect(statuses.at(-1)).toBe('unresolved')
+    render(''); consumer.refresh()
+    expect(titles()).toEqual(['蓝柄伞'])
+    expect(statuses.at(-1)).toBe('unmounted')
+    consumer.dispose()
+    render(reordered)
+    const reopen = new Function(`return ${domAuthoringFactorySource()}`)() as typeof createDomAuthoring
+    consumer = reopen(root, { records: () => JSON.parse(JSON.stringify(records)) })
+    expect(titles()).toEqual(['蓝柄伞', '改过的伞', '蓝柄伞'])
+    expect(root.querySelector<HTMLElement>('#main .right strong')!.style.translate).toContain('21px')
+  })
+
+  it('requires a unique ordinary item id even if only one copy still has the old layout and value', () => {
+    const root = document.createElement('div'); document.body.append(root)
+    const row = '<button id="item42"><strong>蓝柄伞</strong></button>'
+    root.innerHTML = row
+    const records: Record<string, ComponentAuthorRecord> = {}
+    const consumer = createDomAuthoring(root, { records: () => records })
+    cleanups.push(() => consumer.dispose())
+    const selected = consumer.describe(root.querySelector('strong')!.firstChild!)!
+    records[selected.authorKey] = { ...selected.record, overrides: { text: '改过的伞' } }
+    root.innerHTML = row + `<div>${row.replace('蓝柄伞', '另一条')}</div>`
+    consumer.refresh()
+    expect(root.textContent).toBe('蓝柄伞另一条')
+    root.innerHTML = `<div>${row}</div>`
+    consumer.refresh()
+    expect(root.textContent).toBe('改过的伞')
+  })
+
+  it('retains React item keys within each data-key region when layout wrappers change', () => {
+    const root = document.createElement('div'); document.body.append(root)
+    const react = createRoot(root)
+    const render = (wrapped: boolean) => flushSync(() => react.render(['primary', 'secondary'].map(region =>
+      createElement('section', { 'data-key': region, key: region }, (wrapped ? ['b', 'a'] : ['a', 'b']).map(id => {
+        const label = createElement('strong', null, 'same')
+        return createElement('button', { key: id }, wrapped ? createElement('span', null, label) : label)
+      })))))
+    render(false)
+    const records: Record<string, ComponentAuthorRecord> = {}
+    const consumer = createDomAuthoring(root, { records: () => records })
+    cleanups.push(() => { consumer.dispose(); flushSync(() => react.unmount()) })
+    const selected = consumer.describe(root.querySelector('strong')!.firstChild!)!
+    records[selected.authorKey] = { ...selected.record, overrides: { text: 'changed' } }
+    render(true); consumer.refresh()
+    expect([...root.querySelectorAll('strong')].map(node => node.textContent)).toEqual(['same', 'changed', 'same', 'same'])
+  })
+
   it('keeps keyed duplicate React text and image edits through state changes, reorder, undo and a cold mount', async () => {
     let records: Record<string, ComponentAuthorRecord> = {}
     const container = document.createElement('div'); document.body.append(container)
@@ -50,6 +131,7 @@ describe('persistent local DOM authoring', () => {
     let react: Root = createRoot(container)
     const render = (id: string, reverse = false) => flushSync(() => react.render(createElement(View, { conversation: { id }, reverse })))
     render('conversation-1')
+    showImages(container)
     let consumer = createDomAuthoring(container, { records: () => records, resolveResource: ref => ref === 'cw-resource:new' ? 'new.png' : ref })
     cleanups.push(() => { consumer.dispose(); flushSync(() => react.unmount()) })
     const text = consumer.scan().find(value => value.node === container.querySelector('article:last-child p')!.firstChild)!
@@ -83,6 +165,7 @@ describe('persistent local DOM authoring', () => {
   it('restores responsive images and local styles, applies updated effective values, and diagnoses missing content', async () => {
     const root = document.createElement('div'); document.body.append(root)
     root.innerHTML = '<p id="title" style="transform:rotate(5deg)">Before</p><picture><source srcset="wide.png 2x"><img src="small.png" srcset="small.png 1x"></picture>'
+    showImages(root)
     let records: Record<string, ComponentAuthorRecord> = {}
     const statuses: string[] = []
     const consumer = createDomAuthoring(root, { records: () => records, report: (key, status) => statuses.push(`${key}:${status}`) })

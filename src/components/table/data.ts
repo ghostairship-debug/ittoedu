@@ -6,7 +6,26 @@ import { nanoid } from 'nanoid'
 export type TableCell = Omit<NativeTableCell,'text'> & ({text:string;content?:never}|{content:FlowTextContent;text?:never})
 export type TableColumn = NativeTableColumn & {header?:FlowTextContent}
 export type TableRow = Omit<NativeTableRow,'cells'> & {cells:TableCell[]}
-export type TableData = Omit<NativeTableContent,'rows'|'columns'> & {rows:TableRow[];columns:TableColumn[];caption?:FlowTextContent;headerEnabled?:boolean}
+export const TABLE_TRIAL_STATE = 'table.trial:'
+/** Only the visible results selected by the author. Workbook files and paths stay outside GLX. */
+const tableTrialSchema = z.object({
+  input: z.string().regex(/^[A-Z]{1,3}[1-9]\d*$/),
+  readerLabel: z.string().trim().min(1).optional(),
+  minimum: z.number().int(), maximum: z.number().int(), original: z.number().int(), value: z.number().int(),
+  fixed: z.array(z.object({ id: z.string().min(1), text: z.string().max(20_000) }).strict()).max(20_000).optional(),
+  cells: z.array(z.object({
+    id: z.string().min(1), values: z.array(z.string().max(20_000)).min(2).max(101),
+  }).strict()).min(1).max(20_000),
+}).strict().refine(trial => trial.maximum > trial.minimum && trial.maximum - trial.minimum <= 100
+  && [trial.original, trial.value].every(n => n >= trial.minimum && n <= trial.maximum)
+  && trial.cells.every(cell => cell.values.length === trial.maximum - trial.minimum + 1)
+  && tableTrialCellIds(trial).size === trial.cells.length + (trial.fixed?.length ?? 0),
+  '工作簿试算范围或结果不完整。')
+export type TableTrial = z.infer<typeof tableTrialSchema>
+export function tableTrialCellIds(trial: { cells: { id: string }[]; fixed?: { id: string }[] }) {
+  return new Set([...trial.cells, ...(trial.fixed ?? [])].map(cell => cell.id))
+}
+export type TableData = Omit<NativeTableContent,'rows'|'columns'> & {rows:TableRow[];columns:TableColumn[];caption?:FlowTextContent;headerEnabled?:boolean;trial?:TableTrial}
 /** Plain author content; row, column and cell identities are assigned by the table owner. */
 export const tableContentInputSchema = z.object({
   rows: z.array(z.array(z.string().max(20_000)).min(1).max(100)).min(1).max(1000),
@@ -66,12 +85,30 @@ export function toNativeTableData(data:TableData, includeHeaders=true):NativeTab
   if(headers) rows.unshift({id:'flow_table_header',height:40,cells:data.columns.map(column=>({id:`flow_header_${column.id}`,columnId:column.id,text:plainDocumentText(column.header ?? {inlines:[]})}))})
   return {columns:data.columns.map(({header,...column})=>column),rows,headerRowCount:headers ? data.headerRowCount+1 : data.headerRowCount,style:data.style,...(data.merges ? {merges:data.merges}:{})}
 }
-export const tableDataSchema=z.object({...native.shape,columns:z.array(native.shape.columns.element.extend({header:documentTextContentSchema.optional()}).strict()).min(1).max(100),
+export const tableDataSchema=z.object({...native.shape,trial:tableTrialSchema.optional(),columns:z.array(native.shape.columns.element.extend({header:documentTextContentSchema.optional()}).strict()).min(1).max(100),
   rows:z.array(native.shape.rows.element.extend({cells:z.array(tableCellSchema).min(1).max(100)}).strict()).max(1000),caption:documentTextContentSchema.optional(),headerEnabled:z.boolean().optional()}).strict().superRefine((data,ctx)=>{
   // The synthetic column header is a view row, outside the authored body capacity.
   const projectionSchema=tableNativeContentObjectSchema.safeExtend({rows:z.array(native.shape.rows.element).min(0).max(1001)})
   const result=projectionSchema.safeParse(toNativeTableData(data as TableData))
   if(!result.success)for(const issue of result.error.issues)ctx.addIssue({code:'custom',message:issue.message,path:issue.path})
+  if (data.trial) {
+    const trial = data.trial
+    const byId = new Map((data as TableData).rows.flatMap(row => row.cells.map(cell => [cell.id, cell] as const)))
+    for (const { id, text } of trial.fixed ?? []) {
+      const cell = byId.get(id)
+      if (!cell || plainDocumentText(tableCellContent(cell)) !== text) {
+        ctx.addIssue({ code: 'custom', path: ['trial'], message: '单项试算的其他条件已固定。请修改原工作簿后刷新，或先解除试算。' })
+        break
+      }
+    }
+    for (const { id, values } of trial.cells) {
+      const cell = byId.get(id)
+      if (!cell || plainDocumentText(tableCellContent(cell)) !== values[trial.value - trial.minimum]) {
+        ctx.addIssue({ code: 'custom', path: ['trial'], message: '此格随工作簿试算变化，请修改试算输入或先解除试算。' })
+        break
+      }
+    }
+  }
 })
 export function parseTableData(value:unknown):TableData{return tableDataSchema.parse(value) as TableData}
 export function createTableData(options:{rows?:number;columns?:number;idFactory?:()=>string}={}):TableData {

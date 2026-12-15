@@ -1,8 +1,11 @@
+import { HTML_DRAFT_COMMIT_ITEM_ID } from '../../shared/workbench/executionEvents'
 import { componentContainers } from '../../shared/contracts/component-platform/project'
 import { DocumentSaveFailure, type DocumentSaveFact, type DocumentSaveIdentity, type DocumentSourcePublication, type SavedCourseIdentity } from '../../shared/workbench/documentSave'
 import type { SaveReceipt } from '../../shared/workbench/toolPorts'
 import { documentDigest } from '../../core/documents/documentDigest'
 import { sourceFileKind } from '../../shared/workbench/sourceFileKind'
+import { analyzeHtmlAuthoringRecords, patchHtmlAuthoringRecords } from '../../shared/html/htmlAuthoringRecords'
+import { reconcileHtmlRewrite } from '../../shared/html/htmlRewrite'
 import { randomUUID } from 'node:crypto'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
@@ -13,11 +16,11 @@ import { createMarkdownDriver } from '../../core/drivers/MarkdownDriver'
 import { createTextDriver, TextEncodingError } from '../../core/drivers/TextDriver'
 import { createDocumentArchiveDriver, loadDocumentArchive } from './documentArchiveWorker'
 import type { WorkProjectMigrationMap } from '../../shared/contracts/component-platform/workProjectMigration'
-import { isSourceDocumentModel, type DocumentDispatchOptions, type DocumentDriver, type DocumentEvent, type DocumentKind, type DocumentModel, type DocumentSnapshot, type DocumentOperation, type DocumentOperationResult } from '../../shared/workbench/document'
+import { isSourceDocumentModel, type DocumentDispatchOptions, type DocumentDriver, type DocumentEvent, type DocumentKind, type DocumentModel, type DocumentResources, type DocumentSnapshot, type DocumentOperation, type DocumentOperationResult } from '../../shared/workbench/document'
 import { DesktopOperationError } from '../errors'
 import { authoringDraftRecoverySchema, documentHostRequestSchema, type AuthoringDraftRecovery, type AuthoringDraftWrite, type AuthoringRecoveryClaim, type DocumentHostRequest, type DocumentHostAPI, type DocumentFileObservation, type DocumentRecoverySummary, type ReconcileDocumentFile } from '../../shared/workbench/desktop'
 import { createDocumentJournal, readDocumentFileVersion, readVersionedBinaryDocument, type PublishedSourceObservation } from './documentJournal'
-import { captureDocumentSaveModel, prepareDocumentSave, readSourceResource } from './documentSourceResources'
+import { captureDocumentHtml, captureDocumentSaveModel, prepareDocumentSave, readSourceResource } from './documentSourceResources'
 import type { HtmlResourceSource } from './htmlImport/types'
 import { readHtmlMediaDirectory } from './htmlImport/readHtmlClosure'
 import { DocumentToolGateway, type DocumentToolGatewayOptions } from '../../core/tools/DocumentToolGateway'
@@ -102,7 +105,7 @@ export class DocumentHostService {
       ?? (typeof app?.getPath === 'function' ? path.join(app.getPath('userData'), 'flow-document-recovery', 'v1') : undefined))
     this.drivers = [createMarkdownDriver(), createTextDriver(), createDocumentArchiveDriver()]
     this.journal = createDocumentJournal({ directory, isLive: documentId => this.registry?.has(documentId) ?? false,
-      currentSource: (filename, heldVersion) => this.currentSource(filename, heldVersion),
+      currentSource: this.currentResource,
       observeSourcePublication: documentId => {
         if (!this.registry.has(documentId)) return
         const session = this.registry.get(documentId), epoch = session.readIdentity().epoch
@@ -182,7 +185,7 @@ export class DocumentHostService {
           if (snapshot.binding.kind !== 'file' || canonicalKey(snapshot.binding.path) !== canonicalKey(observed.binding.path)) throw new Error('复制期间当前稿文件位置已变化')
           const driver = this.drivers.find(driver => driver.kind === snapshot.model.kind)
           if (!driver) throw new Error('当前稿格式没有可用的保存编码器')
-          const copyModel = await captureDocumentSaveModel(snapshot.model, snapshot.binding, { currentSource: (filename, heldVersion) => this.currentSource(filename, heldVersion) })
+          const copyModel = await captureDocumentSaveModel(snapshot.model, snapshot.binding, { currentSource: this.currentResource })
           captured.push({ sourcePath: snapshot.binding.path, relativePath: kind === 'file' ? '' : relative,
             bytes: await driver.serialize(copyModel), ...(snapshot.model.kind === 'markdown'
               ? { markdown: { source: snapshot.model.source, resources: copyModel.resources } } : {}) })
@@ -306,6 +309,28 @@ export class DocumentHostService {
     stopRun: (documentId, runId) => this.registry.get(documentId).stopRun(runId),
   }
 
+  /** A direct submission or an explicit human import gets its own undoable untitled draft. */
+  async createHtmlDraft(source: string, resources: DocumentResources, runId: string | undefined, isCurrent: () => boolean): Promise<DocumentSnapshot> {
+    const assertCurrent = () => { if (!isCurrent()) throw new Error('任务已停止，未创建网页草稿') }
+    assertCurrent()
+    const blank = await this.internalAPI.create({ kind: 'text', source: '', resources: { assets: {}, components: {} } }, '未命名.html')
+    const { documentId, epoch, revision } = blank
+    try {
+      // Creating the session awaits its journal. Recheck before enqueueing the edit.
+      assertCurrent()
+      const author = runId
+        ? { operationId: this.tools.operationIdentity(runId, HTML_DRAFT_COMMIT_ITEM_ID), actor: 'agent' as const, runId }
+        : { operationId: randomUUID(), actor: 'human' as const }
+      const result = await this.dispatch({ documentId, epoch, baseRevision: revision, ...author,
+        mutation: { type: 'command', command: { type: 'markdown.replace', source, resources } } })
+      if (result.status !== 'applied') throw new Error('message' in result ? result.message : '网页草稿没有内容')
+    } catch (error) {
+      await this.closeDocument(documentId, true, { epoch, revision })
+      throw error
+    }
+    return this.internalAPI.read(documentId)
+  }
+
   private attach(session: DocumentSession): DocumentSnapshot {
     if (!this.subscribed.has(session.documentId)) {
       this.subscribed.add(session.documentId)
@@ -415,10 +440,45 @@ export class DocumentHostService {
     return snapshot
   }
 
-  private async currentSource(filename: string, heldVersion?: string): Promise<string | undefined> {
+  private async currentSource(filename: string): Promise<string | undefined> {
     const snapshot = await this.readOpenedSource(filename)
-    if (snapshot && isSourceDocumentModel(snapshot.model)) return snapshot.model.source
+    return snapshot && isSourceDocumentModel(snapshot.model) ? snapshot.model.source : undefined
+  }
+
+  /** Open source drafts are text. A saved dependency may be an opaque binary file. */
+  private readonly currentResource = async (filename: string, heldVersion?: string): Promise<Uint8Array | undefined> => {
+    const source = await this.currentSource(filename)
+    if (source !== undefined) return new TextEncoder().encode(source)
     return heldVersion === undefined ? undefined : this.fileCoordinator.acknowledgedSource(filename, heldVersion)
+  }
+
+  captureHtmlExport(input: import('../../shared/workbench/htmlDocumentExport').HtmlDocumentExportRequest, confirmedBuild?: string) {
+    return this.fileCoordinator.withFileAccess(async () => {
+      const { model, binding, epoch, revision } = await this.registry.get(input.documentId).drain()
+      const filename = binding.kind === 'file' ? path.basename(binding.path) : path.basename(binding.suggestedName)
+      if (epoch !== input.epoch || revision !== input.revision
+        || (binding.kind === 'file' ? binding.bindingVersion : null) !== input.bindingVersion)
+        throw new Error('网页内容或文件位置已变化，请重新导出。')
+      if (model.kind !== 'text' || !/\.html?$/i.test(filename)) throw new Error('请从 HTML 文档导出离线网页。')
+      if (confirmedBuild && binding.kind === 'file') {
+        // The build owns its code and assets. Replace any previously built editor
+        // wrapper with the current entry's records, without opening or saving dist.
+        const built = analyzeHtmlAuthoringRecords((await readUtf8File(confirmedBuild)).text).source
+        if (!built.trim()) throw new Error('已有构建的 dist/index.html 为空，请检查构建结果。')
+        const { source: text, notice } = reconcileHtmlRewrite(model.source, built)
+        // Analyze only the site's code. The editor's replay script is added after
+        // resource rewriting so it cannot trigger warnings about dynamic app code.
+        const closure = await captureDocumentHtml({ kind: 'text', source: built, resources: { assets: {}, components: {} } },
+          { ...binding, path: confirmedBuild })
+        if (text !== built) {
+          const { authoringRecords, frameSources } = analyzeHtmlAuthoringRecords(text)
+          closure.html = patchHtmlAuthoringRecords(closure.html, authoringRecords, { sources: frameSources })
+        }
+        return { filename, sourcePath: binding.path, text, closure, notice }
+      }
+      const closure = await captureDocumentHtml(model, binding, { currentSource: this.currentResource })
+      return { filename, sourcePath: binding.kind === 'file' ? binding.path : undefined, text: model.source, closure }
+    })
   }
 
   /** Replan only known local reads; Session still performs the final CAS and durable commit. */

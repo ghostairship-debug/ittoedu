@@ -1,0 +1,53 @@
+import { expect, it } from 'vitest'
+import { workflowTaskIdentity } from '../../src/core/tools/WorkflowIntent'
+import { inlineProgramStart, resolveWorkflowDefinition, workflowAdvancedInputSchema, workflowInputSchema, workflowTool } from '../../src/core/tools/WorkflowTools'
+import { createWorkflow, readyWorkflowNodes, resolveWorkflowInput } from '../../src/main/workbench/execution/workflowGraph'
+
+const create = '互动/展品.glx'
+const html = '\n<html><img src="原图.png"><button>查看</button><script>const state = { "$ref": 1 }</script></html>\n'
+const start = { action: 'start', program: { create, html, finish: true } }
+
+it('turns a single author submission into the same guarded GLX operations without a worker or workspace HTML', () => {
+  const id = workflowTaskIdentity(create)
+  const state = createWorkflow(resolveWorkflowDefinition(start)!)
+  const [creation, assembly, save] = state.definition.nodes
+  expect(state.definition.nodes.map(node => node.id)).toEqual([id + ':create-program', id + ':program', id + ':save-program'])
+  const output = (node: string) => node === creation!.id ? { kind: 'read', data: { target: 'new-project' } } : undefined
+  expect(readyWorkflowNodes(state, output).ready).toEqual([creation])
+  expect(creation).toMatchObject({ kind: 'tool', call: { name: 'file.create',
+    input: { kind: 'course-v10', path: '互动', name: '展品.glx', prepareParent: true } } })
+  if (assembly?.kind !== 'tool' || save?.kind !== 'tool') throw Error('Expected host operations')
+  state.nodes[creation!.id]!.status = 'succeeded'
+  expect(readyWorkflowNodes(state, output).ready).toEqual([assembly])
+  expect(assembly.call.name).toBe('project.apply')
+  expect(resolveWorkflowInput(assembly.call.input, output)).toEqual({
+    project: 'new-project', path: 'entry.html', intent: 'program.set', content: html,
+  })
+  state.nodes[assembly.id]!.status = 'succeeded'
+  expect(readyWorkflowNodes(state, output).ready).toEqual([save])
+  expect(save.call.name).toBe('file.save')
+  expect(resolveWorkflowInput(save.call.input, output)).toEqual({ target: 'new-project' })
+  expect(resolveWorkflowDefinition({ action: 'start', program: { create, html } })).toEqual(state.definition)
+})
+
+it('preserves sealed program sources and waits for the original worker', () => {
+  const id = workflowTaskIdentity('作者')
+  const plan = { tasks: [{ name: '作者', task: '制作交互', output: { path: 'entry.html', program: { create, save: true } } }] }
+  const graph = createWorkflow(resolveWorkflowDefinition({ action: 'start', plan })!)
+  expect(graph.definition.nodes.map(node => node.id)).toEqual([id, id + ':create-program', id + ':program', id + ':save-program'])
+  expect(graph.definition.nodes[1]?.needs).toEqual([id])
+  expect(graph.definition.nodes[2]).toMatchObject({ call: { input: { from: { $artifact: { node: id, name: 'entry.html' } } } } })
+})
+
+it('exposes the same new-project contract in the small and full schemas without accepting an existing target', () => {
+  expect(inlineProgramStart.parse(start)).toEqual(workflowInputSchema.parse(start))
+  expect(workflowInputSchema.parse({ action: 'describe', detail: 'graph' })).toEqual({ action: 'describe', detail: 'graph' })
+  for (const schema of [workflowTool.inputSchema, workflowAdvancedInputSchema]) {
+    expect(schema).toMatchObject({ anyOf: expect.arrayContaining([expect.objectContaining({
+      properties: expect.objectContaining({ program: expect.objectContaining({ required: ['create', 'html'] }) }),
+    })]) })
+  }
+  for (const invalid of [{ create: '../原件.glx' }, { create: '展品.html' }, { html: '  ' }, { target: 'prior' }, { finish: false }]) {
+    expect(workflowInputSchema.safeParse({ action: 'start', program: { ...start.program, ...invalid } }).success).toBe(false)
+  }
+})

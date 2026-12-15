@@ -8,6 +8,7 @@ import { shapeDataSchema, type ShapeData } from '../../components/shape/data'
 import { TABLE_DEFINITION } from '../../components/table/adapters'
 import { createTableData, type TableContentInput } from '../../components/table/data'
 import { createTableContentData } from '../../components/table/content'
+import { bindTableTrial, type TableTrialSource } from './tableTrial'
 import { CHART_DEFINITION } from '../../components/chart'
 import { chartTableDataSchema, createChartData, type ChartData } from '../../components/chart/data'
 import { changeChartType, replaceChartTableData, type ChartCandidateData } from '../../components/chart/contentOperations'
@@ -22,6 +23,7 @@ export interface ProfessionalElementOptions {
   text?: string
   textAppearance?: Partial<TextAppearance>
   table?: TableContentInput
+  tableTrial?: TableTrialSource
   chart?: ChartCandidateData
   lineGeometry?: NativeLineGeometry
 }
@@ -72,7 +74,11 @@ export function prepareProfessionalElement(kind: CourseElementKind, options: Pro
   } else if (kind === 'shape') {
     definition = SHAPE_DEFINITION
     data = shapeDataSchema.parse({ ...defaultShapeData(options.shapeType), ...(options.lineGeometry ? { lineGeometry: options.lineGeometry } : {}) })
-  } else if (kind === 'table') { definition = TABLE_DEFINITION; data = options.table ? createTableContentData(options.table) : createTableData() }
+  } else if (kind === 'table') {
+    definition = TABLE_DEFINITION
+    const table = options.table ? createTableContentData(options.table) : createTableData()
+    data = options.tableTrial ? bindTableTrial(table, options.tableTrial) : table
+  }
   else if (kind === 'input') { definition = INPUT_DEFINITION; data = createInputData() }
   else {
     definition = CHART_DEFINITION

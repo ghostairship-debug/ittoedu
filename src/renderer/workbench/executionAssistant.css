@@ -502,6 +502,11 @@
 .execution-assistant__config-panel :is(.acp-agent-selector, .acp-configuration-picker) > button { flex: 1; padding-inline: 0 9px; font-size: 14px; font-weight: 400; }
 .execution-assistant__config-panel .execution-assistant__agent-switch > span { padding-right: 9px; }
 .execution-assistant__reference-panel { max-width: calc(100vw - 16px); gap: 6px; overflow-wrap: anywhere; }
+.execution-assistant__trial { display: grid; grid-template-columns: minmax(0,1fr); gap: 10px; padding: 5px 8px 8px; }
+.execution-assistant__trial label { display: flex; align-items: center; gap: 7px; }
+.execution-assistant__trial select, .execution-assistant__trial input[type="text"] { flex: 1; min-width: 0; padding: 4px; border-radius: 5px; color: inherit; background: var(--panel-bg); border: 1px solid var(--border); }
+.execution-assistant__trial small { font-size: 12px; color: var(--text-secondary); }
+.execution-assistant__trial [role=alert] { color: var(--danger, #b22c2c); }
 .execution-assistant__reference-panel > header { display: flex; align-items: center; justify-content: space-between; padding-left: 6px; font-weight: 600; }
 .execution-assistant__reference-panel > header button { display: grid; place-items: center; padding: 5px; border: 0; color: inherit; background: transparent; }
 .execution-assistant__reference-panel > header button:hover { background: var(--surface-muted); }

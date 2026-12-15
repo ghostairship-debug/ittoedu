@@ -268,6 +268,7 @@ export function prepareComponentLibraryInsertion(project: CourseProjectV10, inpu
   const copyInstance = (original: ComponentInstance): ComponentInstance => {
     let instance: ComponentInstance = { ...structuredClone(original), data: rebindData(original), id: identities.instances.get(original.id)!, definitionId: identities.definitions.get(original.definitionId)! }
     rebindCopiedFrameLink(instance, identities.instances)
+    professionalCopy.rebindTableLink(instance)
     if (original.stateBindings) instance.stateBindings = Object.fromEntries(Object.entries(original.stateBindings).map(([alias, key]) => [alias, stateKeys.get(key) ?? key]))
     if (!instance.definitionId) throw new Error(`库条目缺少定义：${original.definitionId}`)
     const key=componentDefinitionBuiltinKey(entry.definitions[original.definitionId])

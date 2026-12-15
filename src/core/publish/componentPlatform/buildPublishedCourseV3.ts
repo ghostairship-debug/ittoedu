@@ -1,6 +1,6 @@
 import {createComponentReferenceCapture} from '../../components/library/references'
 import { componentBackgroundAssetIds } from '../../../shared/componentBackgroundPaint'
-import { resolveComponentPresentation, resolveComponentBackground } from '../../../shared/contracts/component-platform/project'
+import { componentDefinitionBuiltinKey, resolveComponentPresentation, resolveComponentBackground } from '../../../shared/contracts/component-platform/project'
 import type { ComponentAsset, ComponentImplementation, ComponentInstance, CourseProjectV10, JsonObject } from '../../../shared/contracts/component-platform/project'
 import type { PublishedCourseV4, PublishedDefinition, PublishedImplementation, PublishedInstance } from '../../../shared/contracts/component-platform/published'
 import { publishedCourseV4Schema } from '../../../shared/contracts/component-platform/published'
@@ -114,6 +114,14 @@ export async function buildPublishedCourseV4(
   }
   async function prepareWebInstance(instance: CourseProjectV10['instances'][string], dataPath: Array<string | number>) {
     const effective = instance.implementationOverride ?? project.definitions[instance.definitionId]?.implementation
+    // Scenarios stay private unless the author enabled the visible range for readers.
+    if (componentDefinitionBuiltinKey(project.definitions[instance.definitionId]) === 'guoling.table' && instance.data
+      && typeof instance.data === 'object' && !Array.isArray(instance.data) && instance.data.trial) {
+      const { trial: _trial, ...data } = instance.data
+      if (typeof _trial === 'object' && !Array.isArray(_trial)
+        && typeof _trial.readerLabel === 'string' && _trial.readerLabel.trim()) return instance
+      return { ...instance, data }
+    }
     let runtimeInstance = instance
     if (isContentProgramImplementation(effective) && hasWebContentData(instance.data)) {
       try {

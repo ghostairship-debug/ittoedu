@@ -16,6 +16,7 @@ import type { XlsxCreationSheet } from '../../../shared/workbench/xlsxCreation'
 import { translateFormula } from '../../../shared/workbench/xlsxRelativeReferences'
 import { xlsxFormulaReader } from './xlsxFormulaReader'
 import { isXlsxTime, isXlsxTimeFormat, xlsxTimeFormat, xlsxTimeSerial } from '../../../shared/workbench/xlsxTime'
+import { xlsxNumberDisplay } from '../../../shared/workbench/xlsxNumberDisplay'
 
 // Expand the service's parsed copy once. Both layout passes then see the same
 // ordinary, individually editable formulas, including rows omitted by the caller.
@@ -751,7 +752,8 @@ function removeCalculationChain(pkg: OfficePackage) {
   }
 }
 
-export async function recalculateXlsx(pkg: OfficePackage, creation?: OfficeRequest<'xlsx', 'create'>): Promise<{ calculation: OfficeCalculation; diagnostics: OfficeDiagnostic[] }> {
+/** Build the in-memory model without carrying over any cached formula results. */
+export function projectXlsxCalculation(pkg: OfficePackage) {
   const allSheets = sheets(pkg), strings = sharedStrings(pkg)
   const workbook = pkg.xml(pkg.main())
   const date1904 = ['1', 'true', 'on'].includes(children(workbook.documentElement, NS.sheet, 'workbookPr')[0]?.getAttribute('date1904') ?? '')
@@ -797,10 +799,15 @@ export async function recalculateXlsx(pkg: OfficePackage, creation?: OfficeReque
   const settings = children(workbook.documentElement, NS.sheet, 'calcPr')[0]
   if (formulas.length && ['0', 'false', 'off'].includes(settings?.getAttribute('fullPrecision') ?? '')) diagnostics.push({ code: 'formula-precision-not-supported', message: '保留原公式：该工作簿要求按显示精度计算，当前计算路径不能完整复现该设置。' })
   if (formulas.length && ['1', 'true', 'on'].includes(settings?.getAttribute('iterate') ?? '')) diagnostics.push({ code: 'formula-iteration-not-supported', message: '保留原公式：该工作簿启用了迭代计算，当前计算路径不能完整复现其迭代次数与收敛设置。' })
+  return { allSheets, formulas, diagnostics, input: { sheets: model, names, date1904 } }
+}
+
+export async function recalculateXlsx(pkg: OfficePackage, creation?: OfficeRequest<'xlsx', 'create'>): Promise<{ calculation: OfficeCalculation; diagnostics: OfficeDiagnostic[] }> {
+  const { allSheets, formulas, diagnostics, input } = projectXlsxCalculation(pkg)
   let results = new Map<string, { value: string | number | boolean; error: boolean }>()
   if (!diagnostics.length && formulas.length) {
     try {
-      const result = await calculateXlsxHeadless({ sheets: model, names, date1904 })
+      const result = await calculateXlsxHeadless(input)
       diagnostics.push(...result.issues)
       results = new Map(result.cells.map(cell => [`${cell.sheetId}:${cell.row}:${cell.column}`, cell]))
     } catch (error) {
@@ -850,14 +857,14 @@ export async function recalculateXlsx(pkg: OfficePackage, creation?: OfficeReque
   return { calculation: { engine: 'univer', status: complete ? 'complete' : 'partial', values }, diagnostics }
 }
 
-function basicNumberDisplay(value: number, code: string, date1904: boolean, formula: boolean): string | undefined {
+export function basicNumberDisplay(value: number, code: string, date1904: boolean, formula: boolean): string | undefined {
   // Keep complex native format codes intact and show the raw value when the preview cannot represent them.
   if (isXlsxTimeFormat(code) && value >= 0) {
     // The minute is rounded for display only. Comparisons use the stored value.
     const minute = Math.round((value % 1) * 1440) % 1440
     return String(Math.floor(minute / 60)).padStart(code === 'hh:mm' ? 2 : 1, '0') + ':' + String(minute % 60).padStart(2, '0')
   }
-  if (code.includes('"')) {
+  if (code.includes('"') && code.includes(';')) {
     // A three-section format may put the sign into a label and use a literal for zero.
     const sections = code.split(';')
     if (sections.length !== 3) return undefined
@@ -875,17 +882,7 @@ function basicNumberDisplay(value: number, code: string, date1904: boolean, form
     const date = new Date((date1904 ? Date.UTC(1904, 0, 1) : Date.UTC(1899, 11, 31)) + (serial - (!date1904 && serial >= 60 ? 1 : 0)) * 86400000)
     return Number.isFinite(date.getTime()) ? date.toISOString().slice(0, 10) : undefined
   }
-  const signed = code === '+0.00;-0.00;0.00'
-  const match = /^([$¥€£]?)(0|#,##0)(?:\.(0{1,20}))?(%)?$/.exec(signed ? '0.00' : code)
-  if (!match) return undefined
-  const decimals = match[3]?.length ?? 0
-  // A formula can land just below a decimal tie (e.g. 78.625%). Remove binary
-  // noise only when the percent format leaves a guard digit within 15 significant digits.
-  const displayed = formula && match[4] && Math.abs(value) * 10 ** (decimals + 2) < 1e14
-    ? Number(value.toPrecision(15)) : value
-  // Excel selects the positive, negative or zero section before rounding.
-  const signDisplay = !signed ? 'auto' : value === 0 ? 'never' : 'always'
-  return match[1] + displayed.toLocaleString('en-US', { style: match[4] ? 'percent' : 'decimal', signDisplay, useGrouping: match[2] === '#,##0', minimumFractionDigits: decimals, maximumFractionDigits: decimals })
+  return xlsxNumberDisplay(value, code, formula)
 }
 
 export function inspectXlsx(pkg: OfficePackage): Extract<OfficeContentInspection, { format: 'xlsx' }> {
@@ -904,7 +901,8 @@ export function inspectXlsx(pkg: OfficePackage): Extract<OfficeContentInspection
   const date1904 = ['1', 'true', 'on'].includes(children(pkg.xml(pkg.main()).documentElement, NS.sheet, 'workbookPr')[0]?.getAttribute('date1904') ?? '')
   let errorCount = 0
   const errorExamples: string[] = []
-  const inspectedSheets = workbookSheets.map(sheet => { const rules = inspectXlsxRules(pkg, sheet), charts = inspectXlsxCharts(pkg, sheet, workbookSheets, cell => cellScalar(cell, strings))
+  const inspectedSheets = workbookSheets.map(sheet => { const rules = inspectXlsxRules(pkg, sheet)
+    const charts = inspectXlsxCharts(pkg, sheet, workbookSheets, cell => cellScalar(cell, strings), cell => styleCodes[Number(cell.getAttribute('s') || 0)])
     const readFormula = xlsxFormulaReader(sheet.xml)
     return { name: sheet.name, part: sheet.part, sheetId: sheet.sheetId,
     ...(sheet.state ? { state: sheet.state } : {}),

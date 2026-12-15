@@ -31,6 +31,19 @@ export function authoringMutationRoots(records: readonly MutationRecord[]): Node
   }).map(record => record.target)
 }
 
+export function splitCssAxes(value: string) {
+  const result: string[] = []; let start = 0, depth = 0
+  for (let index = 0; index < value.length; index++) {
+    if (value[index] === '(') depth++
+    else if (value[index] === ')') depth--
+    else if (!depth && /\s/.test(value[index]!)) {
+      if (index > start) result.push(value.slice(start, index)); start = index + 1
+    }
+  }
+  if (start < value.length) result.push(value.slice(start))
+  return result
+}
+
 export interface DomAuthorObservation {
   node: Text | HTMLImageElement
   authorKey: string
@@ -59,14 +72,18 @@ export function createDomAuthoring(root: HTMLElement, options: {
   /** Early HTML bootstrap may retain closed roots without changing their mode. */
   shadowRoot?(host: Element): ShadowRoot | null | undefined
   report?(authorKey: string, status: 'bound' | 'unmounted' | 'unresolved'): void
-}, paintStack: typeof componentPaintStack = componentPaintStack, mutationRoots = authoringMutationRoots) {
+}, paintStack: typeof componentPaintStack = componentPaintStack, mutationRoots = authoringMutationRoots, cssAxes = splitCssAxes) {
   type Target = Text | HTMLImageElement
   type Container = Element | ShadowRoot
   type Path = ComponentAuthorBinding['path']
   type Property = { original: string | null; applied: string | null; priority?: string; computed?: string }
-  type Applied = { node: Target; content?: Property; attributes: Map<Element, Map<string, Property>>; styles: Map<string, Property> }
+  type Styles = Map<string, Property>
+  type Styled = HTMLElement | SVGElement
+  type Applied = { node: Target; element: Styled; content?: Property; attributes: Map<Element, Map<string, Property>>; styles: Styles;
+    control?: { element: Styled; styles: Styles }; basis?: Element; resize?: ResizeObserver }
   type ValueIndex = Map<string, Target[]>
   type ScanLookup = { elements: Map<string, Container[]>; scopes: WeakMap<Element, ComponentAuthorScope>;
+    keyedFields?: Map<string, Element[]>;
     paths: WeakMap<Container, Path>; indices: WeakMap<Element, number>; indexedParents: WeakSet<Container>;
     values: Map<string, ValueIndex>; nodeIndexes: WeakMap<Target, Set<ValueIndex>>; contexts: WeakMap<Container, string | null> }
   let lookup: ScanLookup | undefined
@@ -83,13 +100,14 @@ export function createDomAuthoring(root: HTMLElement, options: {
     if (paintScope) return read()
     const current: PaintScope = { prepared: new Map(), restore: [], paint: new Map(), shown: new Map() }
     paintScope = current
-    try { return read() } finally {
+    try { return withLookup(read) } finally {
       try { for (const restore of current.restore.reverse()) restore() } finally { paintScope = undefined }
     }
   }
   const descriptions = new WeakMap<Node, { scope: string; observation: DomAuthorObservation }>()
   const observedNodes = new Map<string, Target>()
   const previews = new Map<string, { node: Target; record: ComponentAuthorRecord; geometry: ComponentAuthorGeometry }>()
+  const previewOwners = new Map<string, string>()
   const active = new Map<string, Applied>(), statuses = new Map<string, string>()
   let disposed = false, queued = false, refreshing = false, observationActive = true, dirty = false
   let explicitActive = true, runtimeActive = true
@@ -121,18 +139,6 @@ export function createDomAuthoring(root: HTMLElement, options: {
   const valueOf = (node: Target) => node.nodeType === 3 ? node.nodeValue ?? '' : (node as HTMLImageElement).getAttribute('src') ?? ''
   const authorValueOf = (node: Target) => node.nodeType === 3 ? options.originalText?.(node as Text) ?? valueOf(node)
     : options.resourceReference?.(valueOf(node)) ?? valueOf(node)
-  const cssAxes = (value: string) => {
-    const result: string[] = []; let start = 0, depth = 0
-    for (let index = 0; index < value.length; index++) {
-      if (value[index] === '(') depth++
-      else if (value[index] === ')') depth--
-      else if (!depth && /\s/.test(value[index]!)) {
-        if (index > start) result.push(value.slice(start, index)); start = index + 1
-      }
-    }
-    if (start < value.length) result.push(value.slice(start))
-    return result
-  }
   const visibleBounds = (node: Node) => {
     if (node.nodeType !== 1 && node.nodeType !== 3) return null
     const element = elementOf(node as Target), style = win.getComputedStyle(element)
@@ -268,9 +274,14 @@ export function createDomAuthoring(root: HTMLElement, options: {
     return value
   }
   const readContextValue = (element: Container) => {
-    if (!options.originalText) return element.textContent
     const walker = doc.createTreeWalker(element, 4), values: string[] = []
-    for (let node = walker.nextNode(); node; node = walker.nextNode()) values.push(authorValueOf(node as Text))
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      // The anchor itself is editable. A renamed heading is still the
+      // original scene, including in standalone adapters without page rules.
+      const key = descriptions.get(node)?.observation.authorKey, state = key ? active.get(key) : undefined
+      values.push(state?.node === node && state.content && node.nodeValue === state.content.applied
+        ? state.content.original ?? '' : authorValueOf(node as Text))
+    }
     return values.join('')
   }
   const eligible = (node: Node): node is Target => node.nodeType === 1 && (node as Element).localName === 'img'
@@ -278,6 +289,61 @@ export function createDomAuthoring(root: HTMLElement, options: {
       && !elementOf(node as Text).closest('script,style,noscript,template,textarea,title,option,[contenteditable],[data-html-preview-edit-markers]')
   const targets = () => {
     return nodesWithin(root).filter(eligible)
+  }
+  // A control's unique label remains the content address. Its ring, ornament
+  // and click area share the actual control's frame, never a copied DOM tree.
+  const controlSelector = 'button,a[href],[role="button"],[role="link"]'
+  const inlineType = /^(?:span|em|strong|b|i|u|small|s|mark|sub|sup|code)$/
+  // A positioned block of typography can itself be a button. Keep each run
+  // addressable, but never promote a paragraph to its panel or swallow a child control.
+  const textBlockOf = (field: Element) => {
+    let box: Element | null = field
+    while (box && inlineType.test(box.localName)) box = box.parentElement
+    if (!(box instanceof win.HTMLElement) || box === root || !within(box) || !box.children.length) return
+    const button = box.localName === 'button'
+    if (button ? box.closest('[contenteditable]') || box.parentElement?.closest(controlSelector)
+      : !/^(?:div|p|blockquote|h[1-6])$/.test(box.localName) || box.closest(controlSelector + ',[contenteditable],[tabindex],[onclick]') || box.onclick) return
+    const css = win.getComputedStyle(box)
+    if (css.position !== 'absolute' || css.display !== 'block' || !box.offsetParent || shadowOf(box)) return
+    for (const child of box.querySelectorAll('*')) {
+      if (!(child instanceof win.HTMLElement) || !(child.localName === 'br' || inlineType.test(child.localName))
+        || child.matches('[role],[contenteditable],[tabindex],[onclick]') || child.onclick || shadowOf(child)) return
+      const style = win.getComputedStyle(child)
+      if (style.position !== 'static' || style.float !== 'none' || style.display !== 'inline' && !(button && style.display === 'block')
+        || style.cursor === 'pointer' && (!button || css.cursor !== 'pointer')) return
+    }
+    return box
+  }
+  const controlOf = (element: Element) => {
+    const owner = element.closest(controlSelector)
+    return owner instanceof win.HTMLElement && owner !== root && within(owner) ? owner : undefined
+  }
+  // SVG transforms belong to <text>. A tspan can own the style of its run,
+  // but may move the whole label only when there are no neighbouring runs.
+  const svgLabelOf = (field: Element) => {
+    if (field.namespaceURI !== 'http://www.w3.org/2000/svg' || !/^(text|tspan)$/.test(field.localName)) return
+    const label = field.closest('text')
+    if (label && within(label) && nodesWithin(label).filter(eligible).length === 1) return label
+  }
+  const labelOf = (owner: HTMLElement) => {
+    if (owner.querySelector(controlSelector + ',input,select,textarea,[contenteditable]')) return
+    const fields = nodesWithin(owner).filter(eligible)
+    const content = fields.filter(node => {
+      const element = elementOf(node)
+      return !element.closest('[aria-hidden="true"]') && !(element.localName === 'img' && element.getAttribute('alt') === '')
+    })
+    // An icon can be the control's only painted text. aria-hidden excludes
+    // it from the accessible name, but it still anchors the shared frame.
+    const labels = !content.length && fields.length === 1 ? fields
+      : content.length > 1 ? content.filter(node => node.nodeType !== 3 || !/^[\s\p{S}\uFE0F]+$/u.test(node.nodeValue ?? '')) : content
+    if (labels.length !== 1 || labels[0]!.nodeType !== 3) return
+    // Do not reinterpret an old saved leaf translation as a button move.
+    for (const field of fields) {
+      const key = descriptions.get(field)?.observation.authorKey
+      const previous = key && options.records()[key]?.overrides.geometry
+      if (previous && !previous.control && Object.keys(previous).length) return
+    }
+    return labels[0]
   }
   const ordered = (scope: ComponentAuthorScope) => JSON.stringify(Object.entries(scope).sort(([a], [b]) => a.localeCompare(b)))
   const newKey = () => {
@@ -391,59 +457,109 @@ export function createDomAuthoring(root: HTMLElement, options: {
     return candidates
   }
   const sameScope = (element: Container, scope?: ComponentAuthorScope) => ordered(scopeOf(element.nodeType === 11 ? (element as ShadowRoot).host : element as Element)) === ordered(scope ?? {})
-  const resolve = (key: string, record: ComponentAuthorRecord, previous?: Applied): { node?: Target; status: 'bound' | 'unmounted' | 'unresolved' } => {
-    if (lookup) {
-      const path = record.binding.path.map(({ tag, attributes }) => ({ tag, attributes }))
-      const group = JSON.stringify([path, ordered(record.scope ?? {}), record.kind, record.binding.textIndex ?? 0])
-      let values = lookup.values.get(group)
-      if (!values) {
-        const candidates = elementsAt(record.binding.path).filter(element => sameScope(element, record.scope))
-        if (!candidates.length) return { status: 'unmounted' }
-        values = new Map()
-        for (const element of candidates) {
-          const node = record.kind === 'image' ? (element as Element).localName === 'img' ? element as HTMLImageElement : undefined
-            : [...element.childNodes].filter(node => node.nodeType === 3)[record.binding.textIndex ?? 0] as Text | undefined
-          if (!node) continue
-          const value = node.nodeType === 3 ? authorValueOf(node) : valueOf(node)
-          const bucket = values.get(value) ?? []; bucket.push(node); values.set(value, bucket)
-          const indexes = lookup.nodeIndexes.get(node) ?? new Set<ValueIndex>()
-          indexes.add(values); lookup.nodeIndexes.set(node, indexes)
-        }
-        lookup.values.set(group, values)
+  // DOM scope depths refer to the original tree. Attach each fact to its own
+  // path step before dropping layout wrappers, keeping the region and item in order.
+  const fieldIdentity = (path: Path, scope: ComponentAuthorScope = {}) => {
+    if (!path.length || path.some(step => step.tag === '#shadow-root' || step.attributes?.['data-cw-author-key'])) return
+    const facts = new Map<number, ComponentAuthorScope>(), ambient: ComponentAuthorScope = {}
+    let keyed = false
+    for (const [name, value] of Object.entries(scope)) {
+      const dom = /^dom:(\d+):(.+)$/.exec(name)
+      if (dom) {
+        const depth = Number(dom[1])
+        const local = facts.get(depth) ?? {}
+        local[dom[2]!] = value; facts.set(depth, local)
+        if (value && /-(id|key)$/.test(dom[2]!)) keyed = true
+      } else {
+        ambient[name] = value
+        if (value && name.startsWith('react:key:')) keyed = true
       }
-      const override = record.kind === 'text' ? record.overrides.text : record.overrides.src
-      const resolvedOverride = record.kind === 'image' && override ? options.resolveResource?.(override) ?? override : override
-      const baseline = record.kind === 'image' ? options.resolveResource?.(record.binding.baseline) ?? record.binding.baseline : record.binding.baseline
-      const nodes = new Set([...(values.get(baseline) ?? []), ...(resolvedOverride !== undefined ? values.get(resolvedOverride) ?? [] : [])])
-      if (record.kind === 'image' && options.matchesResource) for (const [value, candidates] of values)
-        if (options.matchesResource(record.binding.baseline, value) || override !== undefined && options.matchesResource(override, value))
-          for (const node of candidates) nodes.add(node)
-      if (previous && lookup.nodeIndexes.get(previous.node)?.has(values) && valueOf(previous.node) === previous.content?.applied) nodes.add(previous.node)
-      if (record.binding.context?.some(context => { const anchors = elementsAt(context.path); return anchors.length !== 1 || contextValueOf(anchors[0]!) !== context.value })) return { status: 'unresolved' }
-      return nodes.size === 1 ? { node: [...nodes][0], status: 'bound' } : { status: 'unresolved' }
     }
-    const candidates = elementsAt(record.binding.path).filter(element => sameScope(element, record.scope))
-    if (!candidates.length) return { status: 'unmounted' }
-    const nodes = candidates.flatMap(element => {
-      const node = record.kind === 'image' ? (element as Element).localName === 'img' ? element as HTMLImageElement : undefined
-        : [...element.childNodes].filter(node => node.nodeType === 3)[record.binding.textIndex ?? 0] as Text | undefined
-      if (!node) return []
-      const value = node.nodeType === 3 ? authorValueOf(node) : valueOf(node), override = record.kind === 'text' ? record.overrides.text : record.overrides.src
-      const resolvedOverride = record.kind === 'image' && override ? options.resolveResource?.(override) ?? override : override
-      const baseline = record.kind === 'image' ? options.resolveResource?.(record.binding.baseline) ?? record.binding.baseline : record.binding.baseline
-      if (value !== baseline && value !== resolvedOverride
-        && !(record.kind === 'image' && (options.matchesResource?.(record.binding.baseline, value)
-          || override !== undefined && options.matchesResource?.(override, value)))
-        && !(previous?.node === node && value === previous.content?.applied)) return []
-      if (record.binding.context?.some(context => {
-        const anchors = elementsAt(context.path)
-        return anchors.length !== 1 || contextValueOf(anchors[0]!) !== context.value
-      })) return []
-      return [node]
+    if (!keyed && !path.some(step => step.attributes?.id)) return
+    const identity = path.flatMap(({ tag, attributes }, index) => {
+      const depth = path.length - 1 - index, local = facts.get(depth)
+      const { id, role, name, 'aria-label': label } = attributes ?? {}
+      if (depth && !local && !id && !role && !name && !label && (tag === 'div' || tag === 'span')) return []
+      return [[tag, id, role, name, label, local && ordered(local), depth ? undefined : attributes?.class]]
     })
-    if (nodes.length === 1) return { node: nodes[0], status: 'bound' }
-    return { status: 'unresolved' }
+    return { address: JSON.stringify([ordered(ambient), ordered(facts.get(path.length) ?? {}), identity]), keyed }
   }
+  const keyedFields = (scan: ScanLookup) => {
+    if (scan.keyedFields) return scan.keyedFields
+    const fields = new Map<string, Element[]>()
+    for (const node of nodesWithin(root)) {
+      if (node.nodeType !== 1) continue
+      const element = node as Element
+      if (element.localName !== 'img' && ![...element.childNodes].some(child => child.nodeType === 3)) continue
+      const identity = fieldIdentity(pathFor(element), scopeOf(element))
+      if (!identity) continue
+      const bucket = fields.get(identity.address) ?? []
+      bucket.push(element); fields.set(identity.address, bucket)
+    }
+    scan.keyedFields = fields
+    return fields
+  }
+  type Resolution = { node?: Target; status: 'bound' | 'unmounted' | 'unresolved' }
+  const resolve = (record: ComponentAuthorRecord, previous?: Applied): Resolution => withLookup<Resolution>(() => {
+    const scan = lookup!
+    const path = record.binding.path.map(({ tag, attributes }) => ({ tag, attributes }))
+    const group = JSON.stringify([path, ordered(record.scope ?? {}), record.kind, record.binding.textIndex ?? 0])
+    let values = scan.values.get(group)
+    if (!values) {
+      const identity = fieldIdentity(record.binding.path, record.scope)
+      const fields = identity && keyedFields(scan).get(identity.address)
+      // The original value may match just one duplicate. It cannot prove
+      // which copy owns the edit when the item identity itself is repeated.
+      if (identity && fields && fields.length > 1) {
+        const owner = fields[0]!.closest('[id]')
+        if (identity.keyed || fields.some(element => element.closest('[id]') !== owner)) return { status: 'unresolved' }
+      }
+      const candidates = identity && (identity.keyed || fields?.length === 1) ? fields ?? []
+        : elementsAt(record.binding.path).filter(element => sameScope(element, record.scope))
+      if (!candidates.length) return { status: 'unmounted' }
+      values = new Map()
+      for (const element of candidates) {
+        const node = record.kind === 'image' ? (element as Element).localName === 'img' ? element as HTMLImageElement : undefined
+          : [...element.childNodes].filter(node => node.nodeType === 3)[record.binding.textIndex ?? 0] as Text | undefined
+        if (!node) continue
+        const value = node.nodeType === 3 ? authorValueOf(node) : valueOf(node)
+        const bucket = values.get(value) ?? []; bucket.push(node); values.set(value, bucket)
+        const indexes = scan.nodeIndexes.get(node) ?? new Set<ValueIndex>()
+        indexes.add(values); scan.nodeIndexes.set(node, indexes)
+      }
+      scan.values.set(group, values)
+    }
+    const override = record.kind === 'text' ? record.overrides.text : record.overrides.src
+    const resolvedOverride = record.kind === 'image' && override ? options.resolveResource?.(override) ?? override : override
+    const baseline = record.kind === 'image' ? options.resolveResource?.(record.binding.baseline) ?? record.binding.baseline : record.binding.baseline
+    // A fresh text node displaying the result of an edit elsewhere is still
+    // owned by its own original. Retain our painted node via previous below.
+    const nodes = new Set([...(values.get(baseline) ?? []), ...(record.kind === 'image' && resolvedOverride !== undefined ? values.get(resolvedOverride) ?? [] : [])])
+    // Chart scripts replace a readout's text node when the value changes.
+    // Its unique id still owns presentation, never a stale content override.
+    if (!nodes.size && record.kind === 'text' && override === undefined && (record.overrides.geometry || record.overrides.style)
+      && path.at(-1)?.attributes?.id && values.size === 1) {
+      const matches = [...values.values()][0]!
+      if (matches.length === 1 && svgLabelOf(elementOf(matches[0]!))) nodes.add(matches[0]!)
+    }
+    if (record.kind === 'image' && options.matchesResource) for (const [value, candidates] of values)
+      if (options.matchesResource(record.binding.baseline, value) || override !== undefined && options.matchesResource(override, value))
+        for (const node of candidates) nodes.add(node)
+    if (previous && scan.nodeIndexes.get(previous.node)?.has(values) && valueOf(previous.node) === previous.content?.applied) nodes.add(previous.node)
+    if (record.binding.context?.length) {
+      // One source can remain visible in several successive scenes. Values
+      // of the same anchor are alternatives, distinct anchors must all match.
+      const accepted = new Map<Container, Set<string>>()
+      for (const { path, value } of record.binding.context) {
+        const anchors = elementsAt(path)
+        if (anchors.length !== 1) return { status: anchors.length ? 'unresolved' : 'unmounted' }
+        const anchor = anchors[0]!, values = accepted.get(anchor) ?? new Set<string>()
+        accepted.set(anchor, values.add(value))
+      }
+      for (const [anchor, values] of accepted) if (!values.has(contextValueOf(anchor) ?? '')) return { status: 'unmounted' }
+    }
+    return nodes.size === 1 ? { node: [...nodes][0], status: 'bound' } : { status: 'unresolved' }
+  })
   const status = (key: string, value: 'bound' | 'unmounted' | 'unresolved') => {
     if (statuses.get(key) !== value) { statuses.set(key, value); options.report?.(key, value) }
   }
@@ -451,6 +567,13 @@ export function createDomAuthoring(root: HTMLElement, options: {
     if (element.getAttribute(name) === value) return
     if (value === null) element.removeAttribute(name)
     else element.setAttribute(name, value)
+  }
+  const restoreStyles = (element: Styled, styles: Styles) => {
+    for (const [name, property] of styles) if (element.style.getPropertyValue(name) === property.applied) {
+      if (property.original) element.style.setProperty(name, property.original, property.priority)
+      else element.style.removeProperty(name)
+    }
+    styles.clear()
   }
   const restore = (state: Applied) => {
     if (state.content && valueOf(state.node) === state.content.applied) {
@@ -460,14 +583,12 @@ export function createDomAuthoring(root: HTMLElement, options: {
     if (state.node.nodeType === 3) options.claimText?.(state.node as Text, null)
     for (const [element, attributes] of state.attributes) for (const [name, property] of attributes)
       if (element.getAttribute(name) === property.applied) setAttribute(element, name, property.original)
-    const element = elementOf(state.node) as HTMLElement
-    for (const [name, property] of state.styles) if (element.style.getPropertyValue(name) === property.applied) {
-      if (property.original) element.style.setProperty(name, property.original, property.priority)
-      else element.style.removeProperty(name)
-    }
+    restoreStyles(state.element, state.styles)
+    if (state.control) restoreStyles(state.control.element, state.control.styles)
+    state.resize?.disconnect()
   }
   const apply = (record: ComponentAuthorRecord, state: Applied) => {
-    const element = elementOf(state.node) as HTMLElement
+    const element = state.element
     const value = record.kind === 'text' ? record.overrides.text : record.overrides.src
     const content = value === undefined ? undefined : record.kind === 'image' ? options.resolveResource?.(value) ?? value : value
     if (content !== undefined) {
@@ -506,32 +627,55 @@ export function createDomAuthoring(root: HTMLElement, options: {
         if (target.getAttribute(name) === property.applied) setAttribute(target, name, property.original)
       state.attributes.clear()
     }
-    const styles = { ...record.overrides.style }, geometry = record.overrides.geometry
+    const geometry = record.overrides.geometry
+    const control = geometry?.control ? controlOf(element) : geometry?.textBlock ? textBlockOf(element) : geometry && svgLabelOf(element)
+    if (state.control && control !== state.control.element) {
+      restoreStyles(state.control.element, state.control.styles)
+      state.control = undefined
+    }
+    const basis = control instanceof win.HTMLElement && (geometry?.fractionX !== undefined || geometry?.fractionY !== undefined)
+      ? control.offsetParent ?? undefined : undefined
+    if (state.basis !== basis) {
+      state.resize?.disconnect()
+      state.basis = basis
+      if (basis && win.ResizeObserver) {
+        state.resize ??= new win.ResizeObserver(enqueue)
+        state.resize.observe(basis)
+      }
+    }
+    if (control && control !== element) {
+      state.control ??= { element: control, styles: new Map() }
+      applyStyles(control, state.control.styles, {}, geometry, record.kind)
+    }
+    applyStyles(element, state.styles, { ...record.overrides.style }, (control || geometry?.control || geometry?.textBlock) && control !== element ? undefined : geometry, record.kind)
+  }
+  const applyStyles = (element: Styled, properties: Styles, styles: Record<string, string>,
+    geometry: ComponentAuthorGeometry | undefined, kind: ComponentAuthorRecord['kind']) => {
     const baseStyle = (name: string) => {
-      const previous = state.styles.get(name), current = element.style.getPropertyValue(name)
+      const previous = properties.get(name), current = element.style.getPropertyValue(name)
       return previous && current === previous.applied ? previous.computed ?? previous.original ?? ''
         : win.getComputedStyle(element).getPropertyValue(name) || current
     }
     const applyStyle = (name: string, value: string) => {
-      const current = element.style.getPropertyValue(name), previous = state.styles.get(name)
+      const current = element.style.getPropertyValue(name), previous = properties.get(name)
       const original = previous && current === previous.applied ? previous.original : current
       const priority = previous && current === previous.applied ? previous.priority : element.style.getPropertyPriority(name)
       const computed = previous && current === previous.applied ? previous.computed : win.getComputedStyle(element).getPropertyValue(name)
       const declaration = doc.createElement('span').style
       declaration.setProperty(name, value)
       if (current !== declaration.getPropertyValue(name)) element.style.setProperty(name, value)
-      state.styles.set(name, { original, priority, computed, applied: element.style.getPropertyValue(name) })
+      properties.set(name, { original, priority, computed, applied: element.style.getPropertyValue(name) })
     }
     if (geometry) {
       if (geometry.width !== undefined) styles.width = `${geometry.width}px`
       if (geometry.height !== undefined) styles.height = `${geometry.height}px`
-      if (record.kind === 'text' && (geometry.width !== undefined || geometry.height !== undefined)
+      if (kind === 'text' && (geometry.width !== undefined || geometry.height !== undefined)
         && baseStyle('display') === 'inline') styles.display = 'inline-block'
       // A percentage origin belongs to the new box, including when a rotated
       // text box is resized again. Keep the same restoration bookkeeping.
       for (const name of ['display', 'width', 'height']) if (styles[name] !== undefined) applyStyle(name, styles[name]!)
       const changesLinear = geometry.scaleX !== undefined || geometry.scaleY !== undefined || geometry.rotation !== undefined
-      if (geometry.translateX !== undefined || geometry.translateY !== undefined || changesLinear) {
+      if (geometry.translateX !== undefined || geometry.translateY !== undefined || geometry.fractionX !== undefined || geometry.fractionY !== undefined || changesLinear) {
         const base = cssAxes(baseStyle('translate') || '0px 0px')
         // Individual transforms share the source's transform-origin. Keep that
         // pivot for its existing transform and compensate only the author delta:
@@ -539,8 +683,9 @@ export function createDomAuthoring(root: HTMLElement, options: {
         const origin = win.getComputedStyle(element).transformOrigin.split(/\s+/).map(value => parseFloat(value) || 0)
         const angle = (geometry.rotation ?? 0) * Math.PI / 180, cosine = Math.cos(angle), sine = Math.sin(angle)
         const x = (origin[0] ?? 0) * (geometry.scaleX ?? 1), y = (origin[1] ?? 0) * (geometry.scaleY ?? geometry.scaleX ?? 1)
-        const dx = (geometry.translateX ?? 0) + cosine * x - sine * y - (origin[0] ?? 0)
-        const dy = (geometry.translateY ?? 0) + sine * x + cosine * y - (origin[1] ?? 0)
+        const basis = element instanceof win.HTMLElement && (geometry.control || geometry.textBlock) && (geometry.fractionX !== undefined || geometry.fractionY !== undefined) ? element.offsetParent : null
+        const dx = (geometry.translateX ?? 0) + (geometry.fractionX ?? 0) * (basis?.clientWidth ?? 0) + cosine * x - sine * y - (origin[0] ?? 0)
+        const dy = (geometry.translateY ?? 0) + (geometry.fractionY ?? 0) * (basis?.clientHeight ?? 0) + sine * x + cosine * y - (origin[1] ?? 0)
         styles.translate = `calc(${base[0] === 'none' ? '0px' : base[0]} + ${dx}px) calc(${base[1] ?? '0px'} + ${dy}px)`
       }
       if (geometry.scaleX !== undefined || geometry.scaleY !== undefined) {
@@ -552,12 +697,12 @@ export function createDomAuthoring(root: HTMLElement, options: {
         styles.rotate = `calc(${!source || source === 'none' ? '0deg' : source} + ${geometry.rotation}deg)`
       }
     }
-    for (const [name, property] of state.styles) if (!(name in styles)) {
+    for (const [name, property] of properties) if (!(name in styles)) {
       if (element.style.getPropertyValue(name) === property.applied) {
         if (property.original) element.style.setProperty(name, property.original, property.priority)
         else element.style.removeProperty(name)
       }
-      state.styles.delete(name)
+      properties.delete(name)
     }
     for (const [name, value] of Object.entries(styles)) applyStyle(name, value)
   }
@@ -576,11 +721,12 @@ export function createDomAuthoring(root: HTMLElement, options: {
       for (const [key, state] of active) if (!records[key]) { restore(state); active.delete(key); statuses.delete(key) }
       for (const [key, record] of Object.entries(records)) {
         const previous = active.get(key), preview = previews.get(key)
-        const result = preview && within(preview.node) && sameScope(elementOf(preview.node), preview.record.scope)
-          ? { node: preview.node, status: 'bound' as const } : resolve(key, record, previous)
-        if (previous && result.node !== previous.node) { restore(previous); active.delete(key) }
+        const result = preview && !fieldIdentity(record.binding.path, record.scope)
+          && within(preview.node) && sameScope(elementOf(preview.node), preview.record.scope)
+          ? { node: preview.node, status: 'bound' as const } : resolve(record, previous)
+        if (previous && (!result.node || result.node !== previous.node || elementOf(result.node) !== previous.element)) { restore(previous); active.delete(key) }
         if (result.node) {
-          const state = active.get(key) ?? { node: result.node, attributes: new Map(), styles: new Map() }
+          const state = active.get(key) ?? { node: result.node, element: elementOf(result.node) as Styled, attributes: new Map(), styles: new Map() }
           const oldValue = result.node.nodeType === 3 ? authorValueOf(result.node) : valueOf(result.node)
           active.set(key, state); apply(record, state)
           const nextValue = result.node.nodeType === 3 ? authorValueOf(result.node) : valueOf(result.node)
@@ -591,7 +737,7 @@ export function createDomAuthoring(root: HTMLElement, options: {
           }
           if (oldValue !== nextValue) for (let parent: Element | null = elementOf(result.node); parent && within(parent); parent = parentOf(parent)) lookup?.contexts.delete(parent)
           observedNodes.set(key, result.node)
-          descriptions.set(result.node, { scope: ordered(record.scope ?? {}), observation: {
+          descriptions.set(result.node, { scope: ordered(scopeOf(elementOf(result.node))), observation: {
             node: result.node, authorKey: key, record, initialValue: record.kind === 'image' ? record.overrides.src ?? authorValueOf(result.node) : valueOf(result.node),
             bindingStatus: 'bound',
           } })
@@ -606,9 +752,10 @@ export function createDomAuthoring(root: HTMLElement, options: {
     const previous = descriptions.get(node)
     if (previous?.scope === scopeKey) {
       const record = options.records()[previous.observation.authorKey]
-      if (record || previous.observation.record.binding.baseline === authorValueOf(node)) return { ...previous.observation,
+      const resolved = resolve(record ?? previous.observation.record, active.get(previous.observation.authorKey))
+      if (resolved.status !== 'unmounted' && (record || previous.observation.record.binding.baseline === authorValueOf(node))) return { ...previous.observation,
         record: record ?? { ...previous.observation.record, overrides: {} },
-        bindingStatus: resolve(previous.observation.authorKey, record ?? previous.observation.record, active.get(previous.observation.authorKey)).node === node ? 'bound' : 'unresolved',
+        bindingStatus: resolved.node === node ? 'bound' : 'unresolved',
         initialValue: record?.kind === 'image' ? record.overrides.src ?? authorValueOf(node)
           : record?.overrides.text ?? authorValueOf(node) }
     }
@@ -618,12 +765,30 @@ export function createDomAuthoring(root: HTMLElement, options: {
     const observation: DomAuthorObservation = { node, authorKey: newKey(),
       record: { kind: node.nodeType === 3 ? 'text' : 'image', binding, ...(Object.keys(scope).length ? { scope } : {}), overrides: {} },
       initialValue: authorValueOf(node), bindingStatus: 'bound' }
-    if (resolve(observation.authorKey, observation.record).node !== node) observation.bindingStatus = 'unresolved'
+    if (resolve(observation.record).node !== node) observation.bindingStatus = 'unresolved'
     descriptions.set(node, { scope: scopeKey, observation })
     observedNodes.set(observation.authorKey, node)
     return observation
   }
   type Matrix = ComponentAuthorGeometryObservation['parentToInstance']
+  const blockAnchor = (field: Element) => withLookup(() => {
+    const element = textBlockOf(field)
+    if (!element || elementsAt(pathFor(element)).length !== 1) return
+    const runs = nodesWithin(element).filter(eligible)
+    if (runs.length < 2) return
+    let first: DomAuthorObservation | undefined, existing: DomAuthorObservation | undefined
+    for (const run of runs) {
+      const observation = describe(run)
+      if (!observation || observation.bindingStatus !== 'bound' || !sameScope(field, observation.record.scope)) return
+      first ??= observation
+      const geometry = observation.record.overrides.geometry
+      if (!geometry || !Object.keys(geometry).length) continue
+      // An older run-level edit must never become a shared block transform.
+      if (!geometry.textBlock || existing) return
+      existing = observation
+    }
+    return { element, anchor: existing ?? first! }
+  })
   const multiply = (a: Matrix, b: Matrix): Matrix => [a[0] * b[0] + a[2] * b[1], a[1] * b[0] + a[3] * b[1],
     a[0] * b[2] + a[2] * b[3], a[1] * b[2] + a[3] * b[3], a[0] * b[4] + a[2] * b[5] + a[4], a[1] * b[4] + a[3] * b[5] + a[5]]
   const linearTransform = (target: HTMLElement): Matrix | undefined => {
@@ -650,14 +815,18 @@ export function createDomAuthoring(root: HTMLElement, options: {
   }
   const geometry = (node: Node): ComponentAuthorGeometryObservation | undefined => {
     if (!eligible(node) || !within(node) || !win.DOMMatrix) return undefined
-    const element = elementOf(node)
+    const field = elementOf(node), owner = node.nodeType === 3 ? controlOf(field) : undefined
+    const label = owner && labelOf(owner)
+    const control = label === node ? owner : undefined
+    const block = !label && node.nodeType === 3 ? blockAnchor(field) : undefined
+    const element = control ?? block?.element ?? field
     const parentElement = parentOf(element)
     // The runtime viewport is not an independently transformable text field.
     if (element === root || element === doc.body || element === doc.documentElement) return undefined
-    if (!(element instanceof win.HTMLElement) || !(parentElement instanceof win.HTMLElement) || node.parentNode?.nodeType === 11) return undefined
+    if (node.parentNode?.nodeType === 11) return undefined
     // A text run with siblings is part of its parent's rich content, not an
     // independently resizable element. Its content is still directly editable.
-    if (node.nodeType === 3 && [...element.childNodes].filter(child => child.nodeType === 1 || child.textContent?.trim()).length !== 1) return undefined
+    if (!control && !block && element instanceof win.HTMLElement && node.nodeType === 3 && [...element.childNodes].filter(child => child.nodeType === 1 || child.textContent?.trim()).length !== 1) return undefined
     const invert = (m: Matrix): Matrix | undefined => {
       const determinant = m[0] * m[3] - m[1] * m[2]
       return Math.abs(determinant) < 1e-10 ? undefined : [m[3] / determinant, -m[1] / determinant, -m[2] / determinant, m[0] / determinant,
@@ -681,20 +850,42 @@ export function createDomAuthoring(root: HTMLElement, options: {
       return { width, height, matrix, boxInsets: { width: computed.boxSizing === 'border-box' ? 0 : horizontal, height: computed.boxSizing === 'border-box' ? 0 : vertical } }
     }
     try {
-      const measured = box(element), parent = box(parentElement)
-      if (!measured || !parent) return undefined
-      const inverseParent = invert(parent.matrix)
       const documentRoot = root === doc.body || root === doc.documentElement
       const rootBox = documentRoot ? undefined : box(root)
       const toInstance: Matrix | undefined = documentRoot ? [1, 0, 0, 1, 0, 0] : rootBox && invert(rootBox.matrix)
-      if (!inverseParent || !toInstance) return undefined
-      const observation = describe(node)
+      if (!toInstance) return undefined
+      if (!(element instanceof win.HTMLElement)) {
+        const label = svgLabelOf(element)
+        if (!label || !(label.parentElement instanceof win.SVGGraphicsElement)) return
+        const parent = label.parentElement.getScreenCTM(), screen = label.getScreenCTM()
+        const { x, y, width, height } = label.getBBox()
+        if (!parent || !screen || !(width > 0 && height > 0)) return
+        // getBBox includes glyph positioning (x/y, text-anchor and tspans).
+        // Keep viewBox, group transforms and any HTML zoom out of the record.
+        const matrix = (m: DOMMatrix): Matrix => [m.a, m.b, m.c, m.d, m.e, m.f]
+        const transform = matrix(parent.inverse().multiply(screen).translate(x, y))
+        if (!transform.every(Number.isFinite) || !invert(transform)) return
+        const author = describe(node)?.record.overrides.geometry ?? {}
+        // Scaling/rotation acts on the drawing's origin, not its top left.
+        // Remove any earlier gesture before computing the pivot compensation.
+        const source = new win.DOMMatrix().translate(author.translateX, author.translateY).rotate(author.rotation)
+          .scale(author.scaleX, author.scaleY).inverse().multiply(new win.DOMMatrix(transform))
+        return { frame: { width, height, transform }, parentToInstance: multiply(toInstance, matrix(parent)), author,
+          resizeMode: 'scale', boxInsets: { width: 0, height: 0 },
+          sourceOffset: { current: { x: source.e, y: source.f }, widthDelta: { x: 0, y: 0 }, heightDelta: { x: 0, y: 0 } } }
+      }
+      if (!(parentElement instanceof win.HTMLElement)) return
+      const measured = box(element), parent = box(parentElement)
+      if (!measured || !parent) return undefined
+      const inverseParent = invert(parent.matrix)
+      if (!inverseParent) return undefined
+      const observation = block?.anchor ?? describe(node)
       // CSSOM has resolved the origin's percentages to pixels. Typed OM keeps
       // their size dependence so a text-box resize can preserve the requested
       // corner even when the source rotates about its default centre.
       const style = win.getComputedStyle(element), sourceState = observation && active.get(observation.authorKey)
       const sourceValue = (name: string) => {
-        const previous = sourceState?.styles.get(name)
+        const previous = (sourceState?.control?.element === element ? sourceState.control.styles : sourceState?.styles)?.get(name)
         return previous && element.style.getPropertyValue(name) === previous.applied
           ? previous.computed ?? previous.original ?? '' : style.getPropertyValue(name)
       }
@@ -747,10 +938,19 @@ export function createDomAuthoring(root: HTMLElement, options: {
           y: ty.fraction + individual[1] * transformHeight.x + individual[3] * transformHeight.y + (1 - source[3]) * originY.fraction },
       }
       const zoom = parseFloat(style.zoom) || 1
+      const basis = (control || block) && style.position === 'absolute' ? element.offsetParent : null
+      const author = observation?.record.overrides.geometry ?? {}
+      const follows = (a: string, b: string) => [a, b].some(name => String(typed.get(name)).includes('%'))
+      const axes = {
+        ...(basis?.clientWidth && (author.fractionX !== undefined || follows('left', 'right')) ? { width: basis.clientWidth } : {}),
+        ...(basis?.clientHeight && (author.fractionY !== undefined || follows('top', 'bottom')) ? { height: basis.clientHeight } : {}),
+      }
       // CSS translations live before the element's own zoom. Factor that unit map
       // into the observation's parent coordinate map so gesture deltas stay CSS px.
       return { frame: { width: measured.width, height: measured.height, transform: multiply([1 / zoom, 0, 0, 1 / zoom, 0, 0], multiply(inverseParent, measured.matrix)) },
-        parentToInstance: multiply(multiply(toInstance, parent.matrix), [zoom, 0, 0, zoom, 0, 0]), author: observation?.record.overrides.geometry ?? {}, boxInsets: measured.boxInsets, sourceOffset }
+        parentToInstance: multiply(multiply(toInstance, parent.matrix), [zoom, 0, 0, zoom, 0, 0]), author,
+        ...(control ? { control: axes } : block ? { textBlock: { ...axes, authorKey: block.anchor.authorKey,
+          binding: block.anchor.record.binding, scope: block.anchor.record.scope } } : {}), boxInsets: measured.boxInsets, sourceOffset }
     } catch { return undefined }
   }
   const enqueue = () => {
@@ -815,6 +1015,14 @@ export function createDomAuthoring(root: HTMLElement, options: {
       'text-transform', 'white-space', 'direction', 'unicode-bidi', 'writing-mode', 'text-orientation', 'tab-size', 'word-break', 'overflow-wrap', 'hyphens', 'fill'].map(name => [name, style.getPropertyValue(name)]))
     const linear = element instanceof win.HTMLElement ? linearTransform(element) : undefined
     if (linear) { result.transform = `matrix(${linear.join(',')})`; result['transform-origin'] = '0 0' }
+    if (element.namespaceURI === 'http://www.w3.org/2000/svg') {
+      const matrix = (element as SVGGraphicsElement).getScreenCTM?.()
+      if (matrix) {
+        result.transform = `matrix(${matrix.a},${matrix.b},${matrix.c},${matrix.d},0,0)`
+        result['transform-origin'] = '0 0'
+      }
+      if (style.fill && win.CSS?.supports('color', style.fill)) result.color = style.fill
+    }
     const siblings = [...element.childNodes].filter(child => child.nodeType === 1 || child.textContent?.trim())
     if (element instanceof win.HTMLElement && siblings.length === 1 && style.display !== 'inline' && style.display !== 'contents') {
       const width = element.clientWidth - (parseFloat(style.paddingLeft) || 0) - (parseFloat(style.paddingRight) || 0)
@@ -842,15 +1050,30 @@ export function createDomAuthoring(root: HTMLElement, options: {
       return (scope === root ? nodesWithin(root) : [scope, ...nodesWithin(scope)]).filter(eligible)
     },
     describe,
+    bindTextContext(node: Node, baseline: string, context: NonNullable<ComponentAuthorBinding['context']>) {
+      const current = describe(node)
+      if (!current || current.record.binding.baseline !== baseline || options.records()[current.authorKey]) return
+      const record = { ...current.record, binding: { ...current.record.binding, context } }
+      if (resolve(record).node !== node) return
+      descriptions.set(node, { scope: ordered(record.scope ?? {}), observation: { ...current, record } })
+    },
     geometry,
     suppressText,
     previewGeometry(authorKey: string, value: ComponentAuthorGeometry | null) {
       if (disposed) return
-      if (value === null) previews.delete(authorKey)
+      if (value === null) {
+        previews.delete(previewOwners.get(authorKey) ?? authorKey)
+        previewOwners.delete(authorKey)
+      }
       else {
-        const node = observedNodes.get(authorKey), observation = node && describe(node)
-        if (!node || !observation) return
-        previews.set(authorKey, { node, record: observation.record, geometry: value })
+        const node = observedNodes.get(authorKey)
+        if (!node) return
+        const observation = value.textBlock ? blockAnchor(elementOf(node))?.anchor : describe(node)
+        if (!observation) return
+        const key = observation.authorKey
+        if (value.textBlock && (previewOwners.get(authorKey) ?? key) !== key) return
+        if (value.textBlock) previewOwners.set(authorKey, key)
+        previews.set(key, { node: observation.node, record: observation.record, geometry: value })
       }
       refresh()
     },
@@ -864,6 +1087,15 @@ export function createDomAuthoring(root: HTMLElement, options: {
     hit(x: number, y: number): DomAuthorObservation | undefined {
       return withReadScope(() => {
       const element = paintStack(root, x, y, paintIgnore, shadowOf, paintScope)[0]
+      const direct = doc.elementFromPoint?.(x, y)
+      const control = element && controlOf(element) || direct && (!element || element.contains(direct)) && controlOf(direct)
+      if (control) {
+        const label = labelOf(control)
+        if (label && visible(label)) {
+          const observation = describe(label)
+          if (observation) return observation
+        }
+      }
       // A transparent paragraph body has no paint at the caret's empty area,
       // so paintStack may return only its background ancestor. Preserve that
       // native caret hit, but reject any independent foreground paint first.
@@ -871,8 +1103,11 @@ export function createDomAuthoring(root: HTMLElement, options: {
       const caret = (doc as Document & { caretRangeFromPoint?(x: number, y: number): Range | null }).caretRangeFromPoint?.(x, y)
       const text = position?.offsetNode ?? caret?.startContainer
       if (text?.nodeType === 3 && eligible(text) && within(text) && visible(text)) {
-        const parent = elementOf(text), native = doc.elementFromPoint?.(x, y)
-        if ((!element || element === parent || element.contains(parent)) && native?.contains(text)) {
+        const parent = elementOf(text), textControl = controlOf(parent)
+        // A caret may snap to the nearest glyph of a button that has already
+        // moved away. The empty parent at that point must not select it.
+        const block = textBlockOf(parent)
+        if ((!textControl || textControl === control) && (!block || block.contains(direct)) && (!element || element === parent || element.contains(parent)) && direct?.contains(text)) {
           const observation = describe(text); if (observation) return observation
         }
       }
@@ -894,7 +1129,8 @@ export function createDomAuthoring(root: HTMLElement, options: {
         }
         const observation = describe(node); if (observation) return observation
       }
-      return undefined
+      const block = blockAnchor(element)
+      return block && visible(block.anchor.node) ? block.anchor : undefined
       })
     },
     paintedElementAt(x: number, y: number): Element | undefined { return withReadScope(() => paintStack(root, x, y, paintIgnore, shadowOf, paintScope)[0]) },
@@ -904,5 +1140,5 @@ export function createDomAuthoring(root: HTMLElement, options: {
 
 /** Keep the embedded and in-process consumers on the same paint reader. */
 export function domAuthoringFactorySource(): string {
-  return `((root,options)=>(${createDomAuthoring.toString()})(root,options,(${componentPaintStack.toString()}),(${authoringMutationRoots.toString()})))`
+  return `((root,options)=>(${createDomAuthoring.toString()})(root,options,(${componentPaintStack.toString()}),(${authoringMutationRoots.toString()}),(${splitCssAxes.toString()})))`
 }

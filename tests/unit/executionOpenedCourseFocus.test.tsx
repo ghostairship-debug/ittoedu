@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { ExecutionAssistant } from '../../src/renderer/workbench/ExecutionAssistant'
 import type { ConversationRecord, WorkspaceRecord } from '../../src/shared/workbench/conversations'
 import type { ExecutionDesktopAPI } from '../../src/shared/workbench/executionDesktop'
-import { emptyExecutionProjection, foldExecutionEvents, type ExecutionEvent } from '../../src/shared/workbench/executionEvents'
+import { HTML_DRAFT_COMMIT_ITEM_ID, emptyExecutionProjection, foldExecutionEvents, type ExecutionEvent } from '../../src/shared/workbench/executionEvents'
 
 afterEach(() => { cleanup(); localStorage.clear(); vi.restoreAllMocks() })
 
@@ -52,6 +52,30 @@ async function switchConversation(title: string) {
   fireEvent.click(screen.getByRole('button', { name: title }))
   await waitFor(() => expect(screen.getByRole('button', { name: title })).toHaveAttribute('aria-current', 'page'))
 }
+
+it('opens a live webpage draft once and offers the same document from history without claiming a save', async () => {
+  const draft = (sequence: number, id: string) => resultEvent(sequence, '', null, {
+    type: 'document.commit', runId: id, itemId: HTML_DRAFT_COMMIT_ITEM_ID,
+    data: { applicationStatus: 'applied', status: 'applied', documentId: id, label: '网页草稿已创建', documentName: id + '.html',
+      text: id === '展览' ? '网页缺少本地资源：照片.jpg' : '可继续编辑，尚未保存。' },
+  })
+  const value = fixture([draft(1, '先前')])
+  await mount(value)
+  await screen.findByRole('button', { name: '打开草稿：先前.html' })
+  expect(value.locate).not.toHaveBeenCalled()
+  const live = draft(3, '展览')
+  act(() => {
+    value.emit({ ...draft(2, '外部'), source: 'external-mcp' })
+    value.emit(live)
+    value.emit(live)
+  })
+  const open = await screen.findByRole('button', { name: '打开草稿：展览.html' })
+  expect(value.locate.mock.calls).toEqual([['展览']])
+  expect(screen.getByText('网页缺少本地资源：照片.jpg')).toBeVisible()
+  expect(screen.queryByText(/已保存/)).toBeNull()
+  fireEvent.click(open)
+  expect(value.locate.mock.calls).toEqual([['展览'], ['展览']])
+})
 
 it('shows a newly created formal course, and an explicit live open of the same course, through the existing document locator', async () => {
   const value = fixture()

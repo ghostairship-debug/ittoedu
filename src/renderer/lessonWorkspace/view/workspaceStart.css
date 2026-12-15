@@ -11,7 +11,7 @@
 }
 .workspace-start .workspace-start__create > button { font-weight: 550; color: var(--text-primary); font-size: 14px; }
 .workspace-start .workspace-start__create svg { color: var(--accent); }
-.workspace-start__files { margin-top: 8px; }
+.workspace-start__files { margin-top: 8px; flex-wrap: wrap; }
 .workspace-start__recent { margin-top: 12px; }
 .workspace-start__recent button { min-width: 0; max-width: 45%; }
 .workspace-start__recent span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

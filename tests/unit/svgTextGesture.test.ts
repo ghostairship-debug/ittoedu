@@ -1,0 +1,98 @@
+// @vitest-environment node
+import { afterAll, beforeAll, expect, it } from 'vitest'
+import { chromium, type Browser, type Page } from 'playwright'
+import { domAuthoringFactorySource, type createDomAuthoring } from '../../src/components/web/authoringDom'
+import { IDENTITY_MATRIX, frameToSpaceMatrix, transformPoint } from '../../src/core/components/geometry'
+import { LocalAuthorTransformGesture } from '../../src/renderer/componentPlatform/surfaces/slide/freeTransformGesture'
+import { componentAuthorGeometryObservationSchema } from '../../src/shared/contracts/component-platform/schema'
+import type { ComponentAuthorRecord } from '../../src/shared/contracts/component-platform/runtime'
+
+type Harness = Window & typeof globalThis & { adapter: ReturnType<typeof createDomAuthoring>; records: Record<string, ComponentAuthorRecord> }
+let browser: Browser
+beforeAll(async () => { browser = await chromium.launch({ executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || undefined }) })
+afterAll(async () => { await browser?.close() })
+
+async function mount(page: Page) {
+  await page.setContent(`<svg width="720" height="360" viewBox="0 0 360 180">
+    <g transform="translate(21 7) rotate(9)" fill="navy">
+      <text x="120" y="40" text-anchor="end" transform="rotate(-12 120 40)"><tspan id="title">标注</tspan></text>
+      <text x="100" y="90" id="value">45%</text>
+      <text x="100" y="130">共享<tspan>布局</tspan></text>
+    </g></svg>`)
+  await page.addScriptTag({ content: `window.records={};window.adapter=${domAuthoringFactorySource()}(document.documentElement,{records:()=>window.records})` })
+  return page.evaluate(() => {
+    const { adapter } = window as Harness
+    return adapter.scan().map(({ authorKey, initialValue, record, geometry, node }) => {
+      const r = node.parentElement!.getBoundingClientRect(), x = r.x + r.width / 2, y = r.y + r.height / 2
+      return { authorKey, initialValue, record, geometry, x, y, hit: adapter.hit(x, y)?.authorKey }
+    })
+  })
+}
+
+it('moves and scales an SVG label in the group coordinate system while keeping the tspan style local', async () => {
+  const page = await browser.newPage()
+  try {
+    const [title, value, prefix, suffix] = await mount(page)
+    expect(title!.hit).toBe(title!.authorKey)
+    expect(prefix!.geometry).toBeUndefined()
+    expect(suffix!.geometry).toBeUndefined()
+    const geometry = componentAuthorGeometryObservationSchema.parse(title!.geometry)
+    const map = frameToSpaceMatrix(geometry.frame, geometry.parentToInstance)
+    const anchor = transformPoint(map, { x: 0, y: 0 })
+    const tip = (k: number) => transformPoint(map, { x: geometry.frame.width * k, y: geometry.frame.height * k })
+    const start = { geometry, kind: 'text' as const, rootToSurface: IDENTITY_MATRIX, surfaceToPointer: IDENTITY_MATRIX }
+    const move = new LocalAuthorTransformGesture({ ...start, mode: 'drag', pointer: tip(1) })
+    const delta = move.update({ x: tip(1).x + 23, y: tip(1).y - 8 }).geometry
+    const measure = () => page.evaluate(() => {
+      const read = (id: string) => {
+        const element = document.querySelector<SVGGraphicsElement>(id)!, r = element.getBoundingClientRect()
+        const box = element.getBBox(), point = new DOMPoint(box.x, box.y).matrixTransform(element.getScreenCTM()!)
+        return { x: r.x + r.width / 2, y: r.y + r.height / 2, ax: point.x, ay: point.y, fill: getComputedStyle(element).fill }
+      }
+      return { title: read('#title'), value: read('#value') }
+    })
+    const before = await measure()
+    await page.evaluate(({ key, delta }) => (window as Harness).adapter.previewGeometry(key, delta), { key: title!.authorKey, delta })
+    const moved = await measure()
+    expect(moved.title.x).toBeCloseTo(title!.x + 23)
+    expect(moved.title.y).toBeCloseTo(title!.y - 8)
+    expect(moved.value.x).toBeCloseTo(value!.x)
+    const resize = new LocalAuthorTransformGesture({ ...start, mode: 'resize', pointer: tip(1), handle: 'se' })
+    const patch = resize.update(tip(1.5)).geometry
+    expect(patch.scaleX).toBeCloseTo(1.5)
+    expect(patch.scaleY).toBeCloseTo(1.5)
+    expect(patch.width).toBeUndefined()
+    await page.evaluate(({ key, record, patch }) => {
+      const host = window as Harness
+      host.records[key] = { ...record, overrides: { geometry: patch, style: { fill: 'red' } } }
+      host.adapter.previewGeometry(key, null)
+    }, { key: title!.authorKey, record: title!.record, patch })
+    const resized = await measure()
+    expect(resized.title.ax).toBeCloseTo(anchor.x, 0)
+    expect(resized.title.ay).toBeCloseTo(anchor.y, 0)
+    expect(resized.title.fill).toBe('rgb(255, 0, 0)')
+    expect(resized.value).toEqual(before.value)
+    await page.evaluate(() => { const host = window as Harness; host.records = {}; host.adapter.refresh() })
+    expect(await measure()).toEqual(before)
+  } finally { await page.close() }
+})
+
+it('keeps presentation on a keyed live SVG readout without forcing the old number back', async () => {
+  const page = await browser.newPage()
+  try {
+    const [, value] = await mount(page)
+    const result = await page.evaluate(({ authorKey, record }) => {
+      const host = window as Harness, label = document.querySelector('#value')!
+      host.records[authorKey] = { ...record, overrides: { geometry: { translateX: 12 }, style: { fill: 'red' } } }
+      host.adapter.refresh()
+      label.textContent = '70%'
+      host.adapter.refresh()
+      const current = host.adapter.describe(label.firstChild!)!
+      const styled = getComputedStyle(label).translate
+      host.records[authorKey]!.overrides.text = '固定值'
+      host.adapter.refresh()
+      return { key: current.authorKey, value: current.initialValue, styled, after: label.textContent, cleared: getComputedStyle(label).translate }
+    }, value!)
+    expect(result).toEqual({ key: value!.authorKey, value: '70%', styled: '12px', after: '70%', cleared: 'none' })
+  } finally { await page.close() }
+})

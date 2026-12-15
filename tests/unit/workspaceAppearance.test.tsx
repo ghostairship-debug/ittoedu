@@ -42,17 +42,17 @@ it('the home actions reuse document and import handlers and only reveal files af
   const host = {
     state: { workspace: null, recent: ['D:/课例', 'D:/资料'], busy: false },
     actions: { run: (work: () => Promise<void>) => work(), openWorkspace: vi.fn(), newCourse: vi.fn() },
-    tabs: { createMarkdown: vi.fn(), createText: vi.fn() },
+    tabs: { createMarkdown: vi.fn(), createText: vi.fn(), createHtml: vi.fn() },
     onImportFlow: vi.fn(), onImportHtml: vi.fn(),
   } as unknown as LessonWorkspaceViewProps
   const revealFiles = vi.fn(), pickPptx = vi.fn(), openStudio = vi.fn()
   const start = () => <WorkspaceStart host={host} revealFiles={revealFiles} pickPptx={pickPptx} openStudio={openStudio} />
   const view = render(start())
   const home = within(screen.getByRole('region', { name: '没有打开的文件' }))
-  for (const name of ['工作流画布', '新建 果铃工程', '新建 MD 文档', '新建 TXT 文档']) {
+  for (const name of ['工作流画布', '新建 果铃工程', '新建 MD 文档', '新建 TXT 文档', '新建 HTML 网页']) {
     fireEvent.click(home.getByRole('button', { name }))
   }
-  for (const action of [openStudio, host.actions.newCourse, host.tabs.createMarkdown, host.tabs.createText]) expect(action).toHaveBeenCalledOnce()
+  for (const action of [openStudio, host.actions.newCourse, host.tabs.createMarkdown, host.tabs.createText, host.tabs.createHtml]) expect(action).toHaveBeenCalledOnce()
   fireEvent.click(home.getByLabelText('导入'))
   fireEvent.click(home.getByRole('menuitem', { name: /PowerPoint/ }))
   expect(pickPptx).toHaveBeenCalledOnce()

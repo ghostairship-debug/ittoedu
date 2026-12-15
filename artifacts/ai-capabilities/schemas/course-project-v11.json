@@ -761,6 +761,26 @@
           "authoring": {
             "additionalProperties": false,
             "properties": {
+              "programBookmarks": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "id": {
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "title"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
               "records": {
                 "additionalProperties": {
                   "additionalProperties": false,
@@ -879,6 +899,16 @@
                         "geometry": {
                           "additionalProperties": false,
                           "properties": {
+                            "control": {
+                              "const": true,
+                              "type": "boolean"
+                            },
+                            "fractionX": {
+                              "type": "number"
+                            },
+                            "fractionY": {
+                              "type": "number"
+                            },
                             "height": {
                               "exclusiveMinimum": 0,
                               "type": "number"
@@ -893,6 +923,10 @@
                             "scaleY": {
                               "exclusiveMinimum": 0,
                               "type": "number"
+                            },
+                            "textBlock": {
+                              "const": true,
+                              "type": "boolean"
                             },
                             "translateX": {
                               "type": "number"
@@ -1295,6 +1329,26 @@
                               "authoring": {
                                 "additionalProperties": false,
                                 "properties": {
+                                  "programBookmarks": {
+                                    "items": {
+                                      "additionalProperties": false,
+                                      "properties": {
+                                        "id": {
+                                          "minLength": 1,
+                                          "type": "string"
+                                        },
+                                        "title": {
+                                          "type": "string"
+                                        }
+                                      },
+                                      "required": [
+                                        "id",
+                                        "title"
+                                      ],
+                                      "type": "object"
+                                    },
+                                    "type": "array"
+                                  },
                                   "records": {
                                     "additionalProperties": {
                                       "additionalProperties": false,
@@ -1413,6 +1467,16 @@
                                             "geometry": {
                                               "additionalProperties": false,
                                               "properties": {
+                                                "control": {
+                                                  "const": true,
+                                                  "type": "boolean"
+                                                },
+                                                "fractionX": {
+                                                  "type": "number"
+                                                },
+                                                "fractionY": {
+                                                  "type": "number"
+                                                },
                                                 "height": {
                                                   "exclusiveMinimum": 0,
                                                   "type": "number"
@@ -1427,6 +1491,10 @@
                                                 "scaleY": {
                                                   "exclusiveMinimum": 0,
                                                   "type": "number"
+                                                },
+                                                "textBlock": {
+                                                  "const": true,
+                                                  "type": "boolean"
                                                 },
                                                 "translateX": {
                                                   "type": "number"
@@ -2397,6 +2465,67 @@
               "type": "string"
             },
             "type": "object"
+          },
+          "tableLink": {
+            "oneOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "kind": {
+                    "const": "chart",
+                    "type": "string"
+                  },
+                  "points": {
+                    "additionalProperties": {
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "propertyNames": {
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "type": "object"
+                  },
+                  "tableId": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "unit": {
+                    "const": "%",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "tableId",
+                  "points"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "cellId": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "kind": {
+                    "const": "readout",
+                    "type": "string"
+                  },
+                  "tableId": {
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "tableId",
+                  "cellId"
+                ],
+                "type": "object"
+              }
+            ]
           },
           "viewportPinned": {
             "type": "boolean"

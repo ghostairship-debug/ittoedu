@@ -9,7 +9,7 @@
  *    resolves the file path and the text model from the open document session,
  *    so a renderer cannot name a root directory or an arbitrary file.
  * 2. Page messages are a separate strict envelope from Main requests. They
- *    report targets, geometry, pagination intent and key intent only — never a
+ *    report observations, diagnostics, pagination intent and key intent only — never a
  *    document write command, never replacement body text, never a save request.
  *    The value written always originates from the workbench's own edit input
  *    and its real commit action.
@@ -18,12 +18,18 @@ import { z } from 'zod'
 import { htmlSourceEditCommandSchema, type HtmlSourceEditOutcome } from '../html/sourceEditCommands'
 import { componentAuthorGeometryObservationSchema, componentAuthorRecordSchema, componentAuthorRecordsSchema } from '../contracts/component-platform/schema'
 import type { ComponentAuthorRecord } from '../contracts/component-platform/runtime'
+import type { DocumentBinding } from './document'
 
 const id = z.string().min(1)
 const revision = z.number().int().nonnegative()
-const bindingVersion = z.number().int().positive()
+const bindingVersion = z.number().int().nonnegative()
 const coordinate = z.number().finite()
 const extent = z.number().finite().nonnegative()
+
+/** Preview-only identity. The first save replaces 0 with the host's file binding version. */
+export function htmlPreviewBindingVersion(binding: DocumentBinding): number {
+  return binding.kind === 'file' ? binding.bindingVersion : 0
+}
 
 /** Bounded number of targets one page report may carry. */
 export const HTML_PREVIEW_TARGET_MAX = 64
@@ -49,6 +55,10 @@ export const htmlElementProbeSchema = z.object({
   directText: z.string().max(160),
   dynamic: z.boolean(),
   styles: z.array(z.tuple([z.string().max(50), z.string().max(160)])).max(32),
+  drag: z.object({
+    authorKey: id,
+    parentToViewport: z.tuple([coordinate, coordinate, coordinate, coordinate, coordinate, coordinate]),
+  }).strict().optional(),
 }).strict()
 export type HtmlElementProbe = z.infer<typeof htmlElementProbeSchema>
 export type HtmlPointProbeRequest = {
@@ -72,6 +82,7 @@ export const htmlPreviewTargetReportSchema = z.object({
   sectionOrder: z.number().int().nonnegative().nullable(),
   /** Raw (entity-encoded) source text or attribute value the page displayed. */
   rawText: text,
+  displayText: z.string().optional(),
   attributeName: z.string().nullable(),
   rect,
   /** True when the page created this node at runtime rather than parsing it. */
@@ -84,6 +95,10 @@ export const htmlPreviewTargetReportSchema = z.object({
 }).strict()
 
 export const htmlPreviewRequestSchema = z.discriminatedUnion('type', [
+  z.object({
+    type: z.literal('html-preview.development'), leaseId: id, tabId: id,
+    action: z.enum(['start', 'stop', 'status']),
+  }).strict(),
   z.object({ type: z.literal('html-preview.edit-source'), operationId: id, documentId: id, epoch: id, baseRevision: revision, bindingVersion, leaseId: id, loadId: id, command: htmlSourceEditCommandSchema }).strict(),
   /** Open a preview lease for an already-open HTML document in a given tab. */
   z.object({
@@ -152,7 +167,16 @@ export type HtmlPreviewResolvedTarget =
   | { handle: string; status: 'editable'; locator: HtmlPreviewSourceLocator }
   | { handle: string; status: 'not-editable'; reason: 'script-created' | 'not-unique' | 'source-changed' | 'unsupported-target' }
 
+export interface HtmlDevelopmentStatus {
+  running: boolean
+  origin?: string
+  issue?: string
+  localModels?: Array<{ name: string; path: string }>
+}
+
 export interface HtmlPreviewLease {
+  localModels?: HtmlDevelopmentStatus['localModels']
+  development?: HtmlDevelopmentStatus
   leaseId: string
   documentId: string
   epoch: string
@@ -169,6 +193,7 @@ export type HtmlPreviewEditOutcome =
 
 export type HtmlPreviewResponse<T extends HtmlPreviewRequest> =
   T extends { type: 'html-preview.open' } ? HtmlPreviewLease
+  : T extends { type: 'html-preview.development' } ? HtmlDevelopmentStatus
   : T extends { type: 'html-preview.release' } ? { released: boolean }
   : T extends { type: 'html-preview.resolve-target' } ? { revision: number; targets: HtmlPreviewResolvedTarget[] }
   : T extends { type: 'html-preview.edit-source' } ? HtmlSourceEditOutcome
@@ -179,6 +204,8 @@ export type HtmlPreviewResponse<T extends HtmlPreviewRequest> =
  * untrusted page output that only ever produces editor-side UI state.
  */
 export const htmlPreviewPageMessageSchema = z.discriminatedUnion('event', [
+  z.object({ event: z.literal('diagnostics'), protocol: z.literal(1), leaseId: id, loadId: id,
+    seq: z.number().int().nonnegative(), messages: z.array(z.string().min(1).max(180)).max(3) }).strict(),
   z.object({ event: z.literal('element-probes'), protocol: z.literal(1), leaseId: id, loadId: id,
     seq: z.number().int().nonnegative(), requestId: id, probes: z.array(htmlElementProbeSchema).max(HTML_PREVIEW_TARGET_MAX) }).strict(),
   z.object({ event: z.literal('selection'), protocol: z.literal(1), leaseId: id, loadId: id, seq: z.number().int().nonnegative(),
@@ -280,12 +307,13 @@ type HtmlPreviewEditRequest = Extract<HtmlPreviewRequest, { type: 'html-preview.
 
 /**
  * Main-side preview port, implemented by the preview service (B2). The
- * `workspaceFiles` channel routes the four preview requests here after the
+ * `workspaceFiles` channel routes preview requests here after the
  * strict union parse; the port owns leases, token validation, the readable file
  * closure and the edit transaction. Until a host is injected, preview requests
  * fail closed rather than falling back to any workspace mutation path.
  */
 export interface HtmlPreviewHost {
+  development(request: Extract<HtmlPreviewRequest, { type: 'html-preview.development' }>): Promise<HtmlDevelopmentStatus>
   open(request: HtmlPreviewOpenRequest): Promise<HtmlPreviewLease>
   release(request: HtmlPreviewReleaseRequest): Promise<{ released: boolean }>
   resolveTarget(request: HtmlPreviewResolveRequest): Promise<{ revision: number; targets: HtmlPreviewResolvedTarget[] }>

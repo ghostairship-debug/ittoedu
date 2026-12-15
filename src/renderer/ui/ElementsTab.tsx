@@ -1,5 +1,6 @@
 import { componentContainers } from '../../shared/contracts/component-platform/project'
 import { FitRow } from './FitRow'
+import { InsertXlsxTable } from '../composition/XlsxCourseTables'
 import {
   AreaChart,
   BarChart3,
@@ -703,6 +704,9 @@ export function ElementsTab({
           </div>
           </>
         )}
+
+        {surfaceKind === 'slide' && editingScope === 'scene' && (showTable || searching && matchesSearch('table', 'Excel 选区')) &&
+          <InsertXlsxTable />}
 
           {showAssets && onImportAudio && onImportVideo && (
             <MediaTab

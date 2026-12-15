@@ -1,0 +1,197 @@
+import { useEffect, useMemo, useSyncExternalStore } from 'react'
+import { componentDefinitionBuiltinKey, type ComponentInstance, type ProgramBookmark } from '../../shared/contracts/component-platform/project'
+import type { ComponentAuthorBinding, ComponentAuthorLocation, ComponentAuthorSpot } from '../../shared/contracts/component-platform/runtime'
+import { readRuntimeAuthorSpots, runtimeAuthorWorld, useRuntimeAuthorSpots } from '../composition/runtime/runtimeLightEditCommands'
+import { useEditorStore } from '../store/editorStore'
+import { programSections } from './programSections'
+import { programBookmarkEdit, readProgramBookmarks } from './programBookmarks'
+import type { ProgramLocation, ProgramLocationText } from './programDiscovery'
+
+export interface ProgramPlace {
+  id: string
+  title: string
+  kind: 'section' | 'scene' | 'bookmark' | 'trial'
+  texts: readonly string[]
+  parentId?: string
+  stable?: boolean
+  detail?: string
+}
+interface Target extends ProgramPlace { location: ComponentAuthorLocation; scene?: ProgramLocation }
+const norm = (s: string) => s.trim().replace(/\s+/g, ' ').toLowerCase()
+const address = (path?: number[]) => path?.join('.')
+const bindingAddress = (binding: ComponentAuthorBinding) => {
+  const body = binding.path.findIndex(s => s.tag === 'body')
+  return binding.path.slice(body + 1).map(s => s.index).join('.') + ':' + (binding.textIndex ?? 0)
+}
+const textAddress = (field: ProgramLocationText) => address(field.elementPath) + ':' + (field.textIndex ?? 0)
+
+function sourceOf(item?: ComponentInstance) {
+  const data = item?.data
+  return data && typeof data === 'object' && !Array.isArray(data) && typeof data.html === 'string' ? data.html : ''
+}
+
+export function projectLocations(raw: readonly ProgramLocation[], item: ComponentInstance): Target[] {
+  // A saved dynamic field can keep its original JS literal. Join by owner, path
+  // and original value, never by a global find/replace on the visible label.
+  const changes = new Map<string, string>()
+  const key = (address: string, text: string, context?: ComponentAuthorBinding['context']) =>
+    JSON.stringify([address, text, context?.length ? context : null])
+  for (const record of Object.values(item.authoring?.records ?? {})) {
+    if (record.kind !== 'text' || record.overrides.text == null || record.scope?.['document:path']) continue
+    changes.set(key(bindingAddress(record.binding), record.binding.baseline, record.binding.context), record.overrides.text)
+  }
+  // Earlier records without a context still own every matching occurrence.
+  const value = (x: ProgramLocationText) => changes.get(key(textAddress(x), x.text, x.context))
+    ?? changes.get(key(textAddress(x), x.text)) ?? x.text
+  return raw.map(scene => {
+    const own = scene.titlePath && scene.texts.find(x => x.text.trim() === scene.title && address(x.path) === address(scene.titlePath))
+    const parent = scene.parentId && raw.find(r => r.id === scene.parentId)
+    const titleField = own || (scene.titlePath && parent && parent.texts.find(x => address(x.path) === address(scene.titlePath)))
+    const title = titleField ? value(titleField) : scene.title
+    return { id: scene.id, parentId: scene.parentId, stable: scene.stable, kind: 'scene', title,
+      texts: scene.texts.map(value), location: { route: scene }, scene }
+  })
+}
+
+// One observed directory for the tree, filmstrip and canvas. It is a view,
+// not author data. Closing the last consumer releases the program and probes.
+function directory() {
+  const listeners = new Set<() => void>()
+  let snapshot = { html: '', busy: false, currentId: null as string | null,
+    sections: [] as Target[], scenes: [] as ProgramLocation[] }
+  let controller: AbortController | undefined
+  const change = (patch: Partial<typeof snapshot>) => {
+    snapshot = { ...snapshot, ...patch }
+    for (const listener of listeners) listener()
+  }
+  return {
+    subscribe(fn: () => void) { listeners.add(fn); return () => { listeners.delete(fn) } },
+    get: () => snapshot,
+    select(id: string | null) { if (id !== snapshot.currentId) change({ currentId: id }) },
+    dispose() { controller?.abort() },
+    hasReaders: () => listeners.size > 0,
+    load(html: string) {
+      if (snapshot.html === html) return
+      controller?.abort()
+      const signal = (controller = new AbortController()).signal
+      const sections = programSections(html)
+      const busy = /<script\b/i.test(html) && /<button\b/i.test(html)
+      change({ html, sections, scenes: [], busy })
+      if (busy) void import('./programDiscovery').then(m => m.discoverProgramLocations(html, signal))
+        .then(scenes => { if (!signal.aborted) change({ busy: false, scenes }) })
+        .catch(() => { if (!signal.aborted) change({ busy: false }) })
+    },
+  }
+}
+const directories = new Map<string, ReturnType<typeof directory>>()
+function shared(key: string) {
+  let entry = directories.get(key)
+  if (!entry) { entry = directory(); directories.set(key, entry) }
+  return entry
+}
+
+export function scrollToProgramSpot(documentId: string, spot: ComponentAuthorSpot) {
+  const world = runtimeAuthorWorld(documentId)
+  if (!spot.authorKey || !world) return
+  void world.revealAuthorLocation(spot.instanceId, { authorKey: spot.authorKey }).catch(() => {
+    if (runtimeAuthorWorld(documentId) === world) useEditorStore.getState().setError('画面已变化，未能滚动到该字段。')
+  })
+}
+
+export function observedScene(places: Target[], spots: readonly Pick<ComponentAuthorSpot, 'kind' | 'binding' | 'scope'>[]) {
+  const current = new Set(spots.flatMap(spot => spot.kind === 'text' && spot.binding && !spot.scope?.['document:path']
+    ? [bindingAddress(spot.binding) + ':' + spot.binding.baseline] : []))
+  let best: Target | undefined, score = 0
+  for (const place of places) {
+    const scene = place.scene
+    if (!scene) continue
+    const count = scene.texts.filter(t => current.has(textAddress(t) + ':' + t.text)).length
+    // Completion contains only newly visible content. The final visited
+    // card may remain completely visible underneath it.
+    if (scene.completion && count) return place
+    const rank = count && count / scene.texts.length + count / (1 + count) * .01
+    if (rank > score) { best = place; score = rank }
+  }
+  return best
+}
+
+export function useProgramLocations(documentId: string | null, rootInstanceId: string | null) {
+  const root = rootInstanceId ?? ''
+  const item = useEditorStore(s => {
+    const v = s.courseView, p = v.editingProject
+    const r = p?.instances[root]
+    return documentId && v.activeDocumentId === documentId && v.rootInstanceId === root && r && p &&
+      componentDefinitionBuiltinKey(p.definitions[r.definitionId]) === 'guoling.html-program' ? r : undefined
+  })
+  const key = JSON.stringify([documentId, root])
+  const entry = useMemo(() => shared(key), [key])
+  const cache = useSyncExternalStore(entry.subscribe, entry.get)
+  const live = useRuntimeAuthorSpots(documentId, root)
+  const html = sourceOf(item)
+  useEffect(() => {
+    if (html) entry.load(html)
+    return () => queueMicrotask(() => {
+      if (!entry.hasReaders() && directories.get(key) === entry) { entry.dispose(); directories.delete(key) }
+    })
+  }, [entry, html, key])
+  const places = useMemo<Target[]>(() => !item || html !== cache.html ? [] :
+    [...cache.sections, ...projectLocations(cache.scenes, item)], [item, html, cache.sections, cache.scenes, cache.html])
+  const observed = useMemo(() => observedScene(places, live), [places, live])
+  const current = places.find(p => p.id === cache.currentId)
+  const currentId = current?.kind === 'scene' || !current ? observed?.id ?? current?.id ?? null : current.id
+  const marks = item ? readProgramBookmarks(item) : []
+  const setMarks = async (next: readonly ProgramBookmark[]) => {
+    const state = useEditorStore.getState()
+    await state.navigateCourseView(async doc => {
+      const v = state.courseBridge.read(), instance = v.editingProject?.instances[root]
+      if (doc !== documentId || v.rootInstanceId !== root || !instance || !item ||
+        JSON.stringify(readProgramBookmarks(instance)) !== JSON.stringify(marks)) throw new Error('讲解路线已变化，请重新打开。')
+      await state.courseBridge.edit([programBookmarkEdit(instance, next)], undefined, doc)
+    })
+  }
+  const activate = async (id: string, query?: string) => {
+    const place = places.find(p => p.id === id)
+    if (!place || !item || !documentId || cache.busy) return
+    const state = useEditorStore.getState()
+    await state.navigateCourseView(async doc => {
+      const world = runtimeAuthorWorld(doc)
+      const active = () => {
+        const view = state.courseBridge.read()
+        return doc === documentId && view.rootInstanceId === root && runtimeAuthorWorld(doc) === world
+          && useEditorStore.getState().canvasMode === 'edit' && sourceOf(view.editingProject?.instances[root]) === html
+      }
+      if (!world || !active()) return
+      if (!await world.revealAuthorLocation(root, place.location))
+        throw new Error('当前画面无法直接到达该位置，请在试运行中查看。')
+      if (!active()) return
+      entry.select(id)
+      const needle = norm(query || place.title)
+      const trial = place.kind === 'trial'
+      const spots = readRuntimeAuthorSpots(doc, root).filter(spot => spot.kind === 'text'
+        && (!trial || spot.scope?.['document:path']))
+      const value = (spot: ComponentAuthorSpot) => norm(spot.displayText ?? String(spot.initialValue))
+      const matches = spots.filter(x => value(x).includes(needle))
+      const exact = matches.filter(x => value(x) === needle)
+      // A trial's single readout may span several table cells. Prefer the
+      // matching readout. Never grab an unrelated column header as a proxy.
+      const rows = trial && query ? place.texts.map(norm).filter(row => row.includes(needle)) : []
+      const readings = matches.filter(x => rows.some(row => row.endsWith(value(x)) && value(x) !== needle))
+      const field = matches.length === 1 ? matches[0] : readings.length === 1 ? readings[0] :
+        exact.length === 1 ? exact[0] : undefined
+      if (field) {
+        state.courseBridge.selectAuthorSpot(doc, field)
+        if (query && place.kind !== 'trial') scrollToProgramSpot(doc, field)
+      } else state.courseBridge.selectInstances(doc, place.kind === 'trial' ? [root] : [])
+    })
+  }
+  const sharedPlaces = (spot: ComponentAuthorSpot | undefined | null) => {
+    if (!observed || !spot?.binding || spot.instanceId !== root || spot.kind !== 'text') return []
+    const binding = spot.binding, key = bindingAddress(binding)
+    const text = observed?.scene?.texts.find(f => textAddress(f) === key && f.text === binding.baseline)
+    if (!text) return []
+    if (text.context && !binding.context?.length)
+      return places.filter(p => p.scene?.texts.some(f => textAddress(f) === key && f.text === binding.baseline))
+    return places.filter(place => place.id === observed.id || text.sharedWith.includes(place.id))
+  }
+  return { places: places as readonly ProgramPlace[], currentId, busy: cache.busy, activate, marks, setMarks, sharedPlaces }
+}

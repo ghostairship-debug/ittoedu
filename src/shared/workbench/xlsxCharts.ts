@@ -25,4 +25,7 @@ export interface XlsxChartInspection {
   warnings: string[]
   sources: XlsxChartDataSource[]
   content?: NativeChartContent
+  /** Worksheet display projection. Point values and axis bounds remain in workbook units. */
+  valueAxisFormat?: string
+  pointLabels?: Record<string, string>
 }

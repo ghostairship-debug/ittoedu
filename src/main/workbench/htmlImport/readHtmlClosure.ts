@@ -5,6 +5,7 @@ import { validateHtmlImport } from './validateHtmlImport'
 import type { ExtractHtmlResourcesInput, ExtractHtmlResourcesResult } from './types'
 
 export interface ReadHtmlClosureInput {
+  portableData?: boolean
   htmlPath: string
   rootDir?: string
   sourceHtml?: string
@@ -66,6 +67,7 @@ export async function resolveSourceInputPath(filename: string): Promise<{ filena
  * missing files. This is also usable after the source file itself disappeared. */
 export async function captureHtmlClosure(input: {
   html: string
+  portableData?: boolean
   siblingFiles?: ReadonlyMap<string, Uint8Array>
   readRelative?(reference: string): Promise<Uint8Array | undefined>
   readRelativeDirectory?(reference: string): Promise<ReadonlyMap<string, Uint8Array>>
@@ -78,7 +80,7 @@ export async function captureHtmlClosure(input: {
   const attempted = new Set<string>()
   const closedDirectories = new Set<string>()
   const extract = input.extractResources ?? extractHtmlResources
-  const extractInput = () => ({ html: input.html, siblingFiles: files, closedDirectories,
+  const extractInput = () => ({ html: input.html, siblingFiles: files, closedDirectories, portableData: input.portableData,
     javascriptAnalysisCache: input.javascriptAnalysisCache, onJavaScriptAnalysis: input.onJavaScriptAnalysis })
   let result = await extract(extractInput())
   for (;;) {
@@ -126,7 +128,7 @@ export async function captureHtmlClosure(input: {
 export async function readHtmlClosure(input: ReadHtmlClosureInput): Promise<ReadHtmlClosureResult> {
   if (!isAbsolute(input.htmlPath)) {
     if (input.sourceHtml === undefined || input.rootDir) throw new Error('未绑定 HTML 只能从当前正文导入自包含资源')
-    return captureHtmlClosure({ html: input.sourceHtml, javascriptAnalysisCache: input.javascriptAnalysisCache,
+    return captureHtmlClosure({ html: input.sourceHtml, portableData: input.portableData, javascriptAnalysisCache: input.javascriptAnalysisCache,
       onJavaScriptAnalysis: input.onJavaScriptAnalysis })
   }
   const selected = await resolveSourceInputPath(input.htmlPath), htmlFile = selected.filename
@@ -148,10 +150,10 @@ export async function readHtmlClosure(input: ReadHtmlClosureInput): Promise<Read
 /** Capture a source string and its relative files using the caller's resolved directory and resource root. */
 export async function captureHtmlDirectoryClosure(input: {
   html: string; base: string; root: string
-} & Pick<ReadHtmlClosureInput, 'currentSource' | 'readFile' | 'javascriptAnalysisCache' | 'onJavaScriptAnalysis'>): Promise<ReadHtmlClosureResult> {
+} & Pick<ReadHtmlClosureInput, 'currentSource' | 'readFile' | 'javascriptAnalysisCache' | 'onJavaScriptAnalysis' | 'portableData'>): Promise<ReadHtmlClosureResult> {
   const { base, root } = input
   const readBytes = input.readFile ?? readFile
-  return captureHtmlClosure({ html: input.html, javascriptAnalysisCache: input.javascriptAnalysisCache,
+  return captureHtmlClosure({ html: input.html, portableData: input.portableData, javascriptAnalysisCache: input.javascriptAnalysisCache,
     onJavaScriptAnalysis: input.onJavaScriptAnalysis,
     readRelativeDirectory: reference => readHtmlMediaDirectory(base, root, reference, readBytes), readRelative: async reference => {
     const filename = resolve(base, reference)

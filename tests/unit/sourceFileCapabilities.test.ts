@@ -35,3 +35,9 @@ it('keeps SVG preview and source editing as two capabilities of the same file', 
   expect(fileCapabilities('diagram.svg')).toEqual({ openKind: 'media', sourceKind: 'text', externalOpenAllowed: true })
   expect(sourceFileKind('diagram.svg')).toBe('text')
 })
+
+it('routes binary GLB files to the media editor and keeps glTF JSON editable as text', () => {
+  expect(fileCapabilities('C:\\模型\\双翼.GLB')).toEqual({ openKind: 'media', sourceKind: null, externalOpenAllowed: true })
+  expect(() => sourceFileKind('双翼.glb')).toThrow('不能按 UTF-8 源文编辑')
+  expect(sourceFileKind('双翼.gltf')).toBe('text')
+})

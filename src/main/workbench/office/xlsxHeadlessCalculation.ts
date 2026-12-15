@@ -15,6 +15,7 @@ const excelErrors = new Set(['#NULL!', '#DIV/0!', '#VALUE!', '#REF!', '#NAME?', 
 // This adapter intentionally projects calculation data, not file-system identity,
 // full styling or pivot definitions. A registered executor alone cannot supply it.
 const requiresUnprojectedContext = new Set(['CELL', 'INFO', 'GETPIVOTDATA'])
+const timeOrRandomFunctions = new Set(['NOW', 'TODAY', 'RAND', 'RANDARRAY', 'RANDBETWEEN'])
 
 /** Strip strings and quoted sheet names before checking functions. Quoted text can
  * contain function-looking words, and doubled quotes are literal characters. */
@@ -36,7 +37,7 @@ function calculationFormula(formula: string): string {
 
 /** Only an in-memory calculation projection crosses this boundary. The result is
  * returned after its own instance finishes; no callback owns an OfficePackage. */
-export async function calculateXlsxHeadless(input: XlsxCalculationInput): Promise<{ cells: XlsxCalculatedCell[]; issues: XlsxCalculationIssue[] }> {
+export async function calculateXlsxHeadless(input: XlsxCalculationInput, options?: { offlineTrial: boolean }): Promise<{ cells: XlsxCalculatedCell[]; issues: XlsxCalculationIssue[] }> {
   // Keep the CommonJS boundary used by the verified Node-only runtime. No render,
   // browser, network workbook loader, or commercial import/export plugin is loaded.
   const { Univer, LocaleType, DateSystem, CellValueType } = require('@univerjs/core') as typeof import('@univerjs/core')
@@ -83,6 +84,7 @@ export async function calculateXlsxHeadless(input: XlsxCalculationInput): Promis
         const token = (xlsxFutureFunctionName(match[1]) ?? match[1]).toUpperCase()
         if (!functions.hasExecutor(token)) issues.push({ location, code: 'formula-function-not-supported', message: `保留原公式：计算引擎不支持函数 ${match[1]}。` })
         else if (requiresUnprojectedContext.has(token)) issues.push({ location, code: 'formula-context-not-supported', message: `保留原公式：函数 ${match[1]} 依赖尚未完整投影的文件、样式或透视表上下文。` })
+        else if (options?.offlineTrial && timeOrRandomFunctions.has(token)) issues.push({ location, code: 'formula-volatile', message: `函数 ${match[1]} 依赖时间或随机数，无法用于离线试算。` })
         if (['SUBTOTAL', 'AGGREGATE'].includes(token) && input.sheets.some(sheet => sheet.visibilityUnsupported)) issues.push({ location, code: 'formula-filter-not-supported', message: '保留原公式：当前筛选规则不能可靠投影到隐藏行敏感的计算。' })
       }
     }

@@ -130,11 +130,18 @@ export function createSpatialAuthoringSlice(kernel: EditorStoreKernel, ports: {
       patchView(id, { activeCameraFrameId: frameId, camera: { ...pose }, playbackStepIndex: null, graphSelection: null }, frozen.documentId)
     },
     activateCameraFrame(frameId: string) { actions.activateSpatialCameraFrame(surfaceId(), frameId) },
-    addSpatialCameraFrameFromSession(id = surfaceId(), captured?: CapturedCourseTarget) {
-      const frozen = target(captured), edit = addSpatialCameraFrameEdit(frozen.project, id, read(id, frozen.documentId).camera)
-      const frameId = edit.type === 'spatial.set' ? edit.spatial?.frames.at(-1)?.id : undefined
+    addSpatialCameraFrameFromSession(id = surfaceId(), captured?: CapturedCourseTarget, follow?: { instanceId: string; title: string }) {
+      const frozen = target(captured), view = read(id, frozen.documentId)
+      const edit = addSpatialCameraFrameEdit(frozen.project, id, view.camera, follow?.title, follow?.instanceId)
+      const frame = edit.type === 'spatial.set' ? edit.spatial.frames.at(-1) : undefined
+      if (frame?.targetInstanceId) {
+        // Detaching the target should keep this first close-up, not the previous overview.
+        const size = componentSurface(frozen.project, id)?.designSize ?? { width: 1280, height: 720 }
+        frame.pose = spatialFramePose(frame, size, spatialWorldTargets(frozen.project, id))
+      }
       return apply([edit], frozen, '已添加镜头').then(result => {
-        patchView(id, { showCameraFrames: true, activeCameraFrameId: frameId ?? null }, frozen.documentId)
+        patchView(id, { showCameraFrames: true, activeCameraFrameId: frame?.id ?? null, playbackStepIndex: null,
+          ...(frame?.targetInstanceId ? { camera: { ...frame.pose } } : {}) }, frozen.documentId)
         return result
       })
     },

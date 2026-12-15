@@ -43,6 +43,7 @@ import type {
   WritingMode,
 } from '../../../shared/contracts/native-v1'
 import { SharedShapeProperties } from './SharedShapeProperties'
+import { TrialFigureProperties, type TrialFigureContext } from './TrialFigureProperties'
 import { NativeColorPreviewContext } from './NativeColorPreview'
 import { SlideInputProperties, type SlideInputPropertiesCommands, type SlideInputPropertiesView } from './SlideInputProperties'
 import { FORMULA_SLOT, formulaAstToAccessibleText } from '../../../shared/formulaLinear'
@@ -186,6 +187,11 @@ export interface SlideNativePropertiesContext {
   readonly flowOrSpatial: boolean
   readonly editingScopeGlobal: boolean
   readonly frameEditingEnabled?: boolean
+  readonly trialFigure?: TrialFigureContext
+  readonly tableLink?: {
+    readonly source: string
+    readonly detach?: () => void
+  }
   readonly frameLink?: {
     readonly anchorName: string
     readonly relation: ComponentFrameLink['relation']
@@ -222,6 +228,18 @@ export interface SlideNativePropertiesContext {
     readonly input?: SlideInputPropertiesCommands | null
   }
   readonly onFeedback: (feedback: { kind: 'error' | 'status'; message: string }) => void
+}
+
+export function TableLinkNotice({ link, locked }: { link: NonNullable<SlideNativePropertiesContext['tableLink']>; locked: boolean }) {
+  return <section className="property-section" aria-label="关联表格">
+    <div className="property-subsection-header">
+      <strong>数据来源</strong>
+      {link.detach && <button type="button" className="text-button" disabled={locked}
+        title={locked ? '请先解锁图层' : '解除关联并保留当前数值'} onClick={link.detach}>解除关联</button>}
+    </div>
+    <div>{link.source}</div>
+    <p className="property-hint">数值随原表更新。{link.detach ? '解除关联后可单独修改。' : '请切回母版解除关联。'}</p>
+  </section>
 }
 
 export function CommonNodeProperties({
@@ -338,11 +356,13 @@ export function TextProperties({
   node,
   update,
   contentEditingEnabled = true,
+  linked = false,
   textCommands,
 }: {
   node: TextNode
   update(patch: PropertiesPatch): void
   contentEditingEnabled?: boolean
+  linked?: boolean
   textCommands: SlideNativeTextCommands
 }) {
   const style = node.style
@@ -371,7 +391,7 @@ export function TextProperties({
   return (
     <section className="property-section" onSelectCapture={captureSelection}>
       <h3 className="property-title"><Type size={14} />文本</h3>
-      {contentEditingEnabled ? (
+      {linked ? <div className="form-field"><label>当前读数</label><div className="readonly-value">{node.text}</div></div> : contentEditingEnabled ? (
         <>
           <TextContentTextarea
             label="文字内容"
@@ -917,6 +937,7 @@ export function SlideNativeTypeFields({
   node,
   update,
   contentEditingEnabled,
+  linked,
   spatialMode,
   flowLayoutEditingEnabled = false,
   videoDiagnostics,
@@ -934,6 +955,7 @@ export function SlideNativeTypeFields({
   node: PropertiesItemView
   update(patch: PropertiesPatch): void
   contentEditingEnabled: boolean
+  linked?: boolean
   spatialMode: boolean
   flowLayoutEditingEnabled?: boolean
   videoDiagnostics: readonly string[]
@@ -970,6 +992,7 @@ export function SlideNativeTypeFields({
         <TextProperties
           node={node}
           update={update}
+          linked={linked}
           contentEditingEnabled={contentEditingEnabled}
           textCommands={textCommands}
         />
@@ -1002,6 +1025,7 @@ export function SlideNativeTypeFields({
         <ChartProperties
           node={node}
           bindingKey={draftBindingKey}
+          linked={linked}
           commands={chartCommands}
         />
       )}
@@ -1091,6 +1115,8 @@ export function SlideNativePropertiesPanel({
         notices={notices}
         onClearPresentationOverride={commands.clearPresentationOverride}
       />
+      {context.trialFigure && <TrialFigureProperties trial={context.trialFigure} />}
+      {context.tableLink && <TableLinkNotice link={context.tableLink} locked={node.locked} />}
       <CommonNodeProperties node={node} frameLink={context.frameLink} update={update} showGeometryFields={context.frameEditingEnabled !== false}
         showDimensions={(context.frameDimensionsEditingEnabled ?? context.frameEditingEnabled) !== false} />
       {animation && <ComponentMotionProperties context={animation} />}
@@ -1102,6 +1128,7 @@ export function SlideNativePropertiesPanel({
       <SlideNativeTypeFields
         node={node}
         update={update}
+        linked={Boolean(context.tableLink)}
         contentEditingEnabled={contentEditingEnabled}
         spatialMode={spatialMode}
         flowLayoutEditingEnabled={context.flowLayoutEditingEnabled}

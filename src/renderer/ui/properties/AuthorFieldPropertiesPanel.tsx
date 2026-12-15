@@ -1,4 +1,6 @@
 import { ImageIcon, Layers3, Type } from 'lucide-react'
+import { TrialFigureProperties, type TrialFigureContext } from './TrialFigureProperties'
+import { PropertyDraftBoundary } from './PropertyControls'
 
 export interface AuthorFieldPropertiesContext {
   readonly kind: 'author-field'
@@ -7,6 +9,7 @@ export interface AuthorFieldPropertiesContext {
   readonly label: string
   readonly ownerName: string
   readonly disabledReason: string | null
+  readonly trialFigure?: TrialFigureContext
   readonly commands: { edit(): void; selectOwner(): void }
 }
 
@@ -14,6 +17,9 @@ export interface AuthorFieldPropertiesContext {
 export function AuthorFieldPropertiesPanel({ context }: { context: AuthorFieldPropertiesContext }) {
   const Icon = context.fieldKind === 'text' ? Type : ImageIcon
   return <div className="properties-scroll" data-testid="properties-tab">
+    {context.trialFigure && <PropertyDraftBoundary bindingKey={context.draftBindingKey} onStale={context.trialFigure.onStale}>
+      <TrialFigureProperties trial={context.trialFigure} />
+    </PropertyDraftBoundary>}
     <section className="property-section" data-testid="author-field-properties-context">
       <h3 className="property-title"><Icon size={14} />{context.label}</h3>
       <button type="button" className="secondary-button" disabled={Boolean(context.disabledReason)} onClick={context.commands.edit}>

@@ -57,6 +57,13 @@
   background: var(--apricot-soft);
   font-size: 13px;
 }
+.html-preview-pane__diagnostics {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  overflow-wrap: anywhere;
+}
+.html-preview-pane__diagnostics button { flex: none; margin-left: auto; color: inherit; }
 .html-preview-light-edit {
   position: absolute;
   box-sizing: border-box;

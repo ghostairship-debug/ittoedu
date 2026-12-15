@@ -33,6 +33,8 @@ export interface ImportDiagnostic {
 }
 
 export interface ExtractHtmlResourcesInput {
+  /** Standalone webpages can carry literal reads of local data alongside scripts. */
+  portableData?: boolean
   /** Pure syntax/proof only, scoped by the caller to one authorized capture. */
   javascriptAnalysisCache?: import('./extractHtmlResources').JavaScriptAnalysisCache
   onJavaScriptAnalysis?(cacheHit: boolean): void

@@ -659,22 +659,39 @@ function suggestedExportPath(suggestedName: string, extension: string, projectPa
 export async function writeHtmlFile(
   window: BrowserWindow,
   suggestedName: string,
-  html: string,
+  html: string | { bytes: Uint8Array; sourcePaths: string[]; existingBuildRoot?: string },
   projectPath?: string,
 ): Promise<{ path: string } | null> {
+  const offline = typeof html !== 'string'
   const result = await dialog.showSaveDialog(window, {
-    title: '导出单 HTML',
+    title: offline ? '导出离线网页' : '导出单 HTML',
     defaultPath: suggestedExportPath(suggestedName, '.html', projectPath),
-    filters: [{ name: 'HTML 文件', extensions: ['html'] }],
+    filters: [{ name: 'HTML 文件', extensions: offline ? ['html', 'htm'] : ['html'] }],
     properties: ['showOverwriteConfirmation', 'dontAddToRecent'],
   })
   if (result.canceled || !result.filePath) return null
 
   try {
-    const targetPath = ensureExtension(result.filePath, '.html')
-    await atomicWrite(targetPath, html)
+    const targetPath = offline && /\.htm$/i.test(result.filePath) ? result.filePath : ensureExtension(result.filePath, '.html')
+    if (offline) {
+      const target = await fs.realpath(targetPath).catch(async error => {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+        return path.join(await fs.realpath(path.dirname(targetPath)), path.basename(targetPath))
+      })
+      if (html.existingBuildRoot && canonicalPath(target).startsWith(canonicalPath(html.existingBuildRoot) + path.sep)
+        && await fs.stat(target).then(() => true, error => { if (error.code !== 'ENOENT') throw error; return false }))
+        throw new DesktopOperationError('HTML_EXPORT_SOURCE', '未能导出离线网页',
+          '不能覆盖原构建目录中的文件。', '请另选文件名或保存到其他位置。')
+      if (html.sourcePaths.some(source => canonicalPath(source) === canonicalPath(target)))
+        throw new DesktopOperationError('HTML_EXPORT_SOURCE', '未能导出离线网页',
+          '导出文件不能覆盖原网页、它引用的文件或正在编辑的文档。', '请选择其他文件名。')
+    }
+    await atomicWrite(targetPath, offline ? html.bytes : html, !offline || targetPath === result.filePath)
     return { path: targetPath }
   } catch (error) {
+    if (error instanceof DesktopOperationError) throw error
+    if ((error as NodeJS.ErrnoException).code === 'EEXIST') throw new DesktopOperationError(
+      'HTML_EXPORT_TARGET_EXISTS', '未能导出离线网页', '补全扩展名后的文件已存在。', '请重新选择要覆盖的文件或使用新文件名。')
     throw new DesktopOperationError(
       'HTML_EXPORT_FAILED',
       'HTML 导出失败',

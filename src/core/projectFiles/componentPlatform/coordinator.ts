@@ -35,7 +35,7 @@ import { textComponentDataSchema } from '../../../components/text/data'
 import { plainDocumentText } from '../../../shared/document/content'
 import { parseFragment, type DefaultTreeAdapterTypes } from 'parse5'
 import { applyPageDraftStyle } from '../../../shared/html/pageDraftStyle'
-import { bindPresentationNavigation, parsePresentationScriptPages, type ScriptPage } from '../../../shared/html/presentationScriptPages'
+import { bindPresentationNavigation, pageFromHtml, parsePresentationScriptPages, type ScriptIssue, type ScriptPage } from '../../../shared/html/presentationScriptPages'
 import { publicContentApplyReceipt, publicOperationReceipt } from '../../tools/publicWriteReceipt'
 import { MODEL_DELIVERY_BYTES, modelTextEnd, modelJsonBytes } from '../../tools/modelDeliveryBudget'
 import { loadBuiltinComponentSource } from '../../components/source/builtinSources'
@@ -86,6 +86,8 @@ export interface ComponentProjectFileHost {
   source(runId: string, from: string, snapshot: ComponentProjectSnapshot, sourceHtml?: string, sharedCss?: string): Promise<ComponentProjectFileInput>
   presentationScript?(runId: string, path: string): Promise<{ markdown: string; directory: string }>
   inlinePage?(runId: string, assetBase: string, content: string): Promise<ComponentProjectFileInput>
+  /** Inline programs and slides use only the referenced files from this submission. */
+  inlineProgramFiles?(runId: string, html: string): Promise<ComponentProjectFileInput['siblingFiles']>
   /** Existing Markdown/professional/image parsers can normalize real source formats without another writer. */
   prepareSource?(input: ComponentProjectFileInput, file: ComponentProjectFile, intent: ContentApplyIntent, runId: string): Promise<ContentApplySource>
   settings?(runId: string, snapshot: ComponentProjectSnapshot, settings: ReturnType<typeof componentProjectSettings>): Promise<ComponentEdit[]>
@@ -97,6 +99,8 @@ export interface ComponentProjectFileBatchItem {
   reprepare?(candidate: ComponentProjectSnapshot): Promise<{ baseline: ComponentProjectSnapshot; request: ContentApplyRequest }>
   /** Only a target created by an earlier item uses the batch candidate as its read basis. */
   candidateTarget?: boolean
+  /** Guard a host-created blank project through source preparation and final commit. */
+  requireBaselineRevision?: boolean
   /** A newly established source owner and its initial content cannot commit separately. */
   required?: boolean
   acknowledge?(command: ComponentOperationBatch): void
@@ -1023,19 +1027,19 @@ export class ComponentProjectFileCoordinator {
   private async addSurfaceDrafts(runId: string, operationId: string, requestDigest: string,
     baseline: ComponentProjectSnapshot, request: Extract<SurfaceApplyRequest, { intent: 'surface.add' }>,
     drafts: { content?: string; from?: string; region?: ComponentFrame; reveals?: ContentChangeRequest['reveals']; navigation?: ScriptPage['navigation'] }[], options: { sharedCss?: string; assetBase?: string },
-    scriptDiagnostics?: Map<number | undefined, ContentApplyDiagnostic[]>): Promise<ContentApplyResult & {
+    scriptDiagnostics: Map<number | undefined, ContentApplyDiagnostic[]>, requireBaselineRevision: boolean): Promise<ContentApplyResult & {
       draftResults: { surfaceId: string; result: ContentApplyResult }[]
     }> {
     if (!this.host.applyBatch) throw new Error('当前宿主没有同批工程内容规划服务。')
     let surfaceIds: string[] = []
     const draftIndices: number[] = []
-    const operations: ComponentProjectFileBatchItem[] = [{ baseline, request, required: true,
+    const operations: ComponentProjectFileBatchItem[] = [{ baseline, request, required: true, requireBaselineRevision,
       acknowledge: command => {
         surfaceIds = command.edits.flatMap(edit => edit.type === 'surface.insert' ? [edit.surface.id] : [])
         if ('firstPageId' in request && request.firstPageId !== undefined) surfaceIds.unshift(request.firstPageId)
       } }]
     for (const [index, draft] of drafts.entries()) {
-      const diagnostics = scriptDiagnostics?.get(index) ?? []
+      const diagnostics = scriptDiagnostics.get(index) ?? []
       if (draft.content === undefined && draft.from === undefined && !draft.reveals?.length && !diagnostics.length) continue
       draftIndices.push(index)
       operations.push({ baseline, request: { intent: 'canonical', edits: [] }, candidateTarget: true,
@@ -1058,7 +1062,8 @@ export class ComponentProjectFileCoordinator {
               if (!this.host.inlinePage) throw new Error('当前宿主无法读取内联页面的素材目录。')
               actual = await this.host.inlinePage(runId, options.assetBase, text)
             } else {
-              actual = { filename: file.path.replace(/\.json$/, '.html'), bytes: new TextEncoder().encode(text), text }
+              const siblingFiles = text.trimStart().startsWith('{') ? undefined : await this.host.inlineProgramFiles?.(runId, text)
+              actual = { filename: file.path.replace(/\.json$/, '.html'), bytes: new TextEncoder().encode(text), text, siblingFiles }
             }
           }
           actual.assetContext = projectAssetContext(candidate, file)
@@ -1073,7 +1078,7 @@ export class ComponentProjectFileCoordinator {
     }
     const results = await this.host.applyBatch(runId, operationId, requestDigest, operations)
     const first = results[0]!
-    const sharedDiagnostics = scriptDiagnostics?.get(undefined) ?? []
+    const sharedDiagnostics = scriptDiagnostics.get(undefined) ?? []
     return { ...first, diagnostics: [...sharedDiagnostics, ...results.flatMap(result => result.diagnostics)],
       draftResults: results.slice(1).map((result, index) => ({ surfaceId: surfaceIds[draftIndices[index]!]!, result })),
       usability: sharedDiagnostics.length || results.some(result => result.usability === 'unusable' || result.usability === 'partial') ? 'partial'
@@ -1083,7 +1088,7 @@ export class ComponentProjectFileCoordinator {
   /** Establish the program owner, then let the existing HTML/resource planner fill it in the same transaction. */
   private async setProgramEntry(runId: string, operationId: string, requestDigest: string,
     baseline: ComponentProjectSnapshot, input: { project?: string; content?: string; from?: string },
-    scope: ComponentProjectFileScope = { kind: 'document' }): Promise<ToolResult> {
+    scope: ComponentProjectFileScope = { kind: 'document' }, requireBaselineRevision = false): Promise<ToolResult> {
     const project = baseline.model.project, entry = project.entry && project.instances[project.entry.rootInstanceId]
     const isProgram = entry && !entry.container && componentDefinitionBuiltinKey(project.definitions[entry.definitionId]) === 'guoling.html-program'
     if (scope.kind !== 'document' && (!isProgram || scope.kind !== 'instance' || scope.instanceId !== entry.id))
@@ -1116,12 +1121,14 @@ export class ComponentProjectFileCoordinator {
         edits.push({ type: 'instance.remove', instanceId: placeholder.id })
         factoryEmptyRootId = placeholder.id
       }
-      operations.push({ baseline, request: { intent: 'canonical', edits }, required: true })
+      operations.push({ baseline, request: { intent: 'canonical', edits }, required: true, requireBaselineRevision })
     }
+    const siblings = input.from === undefined && input.content
+      ? await this.host.inlineProgramFiles?.(runId, input.content) : undefined
     const prepare = async (candidate: ComponentProjectSnapshot): Promise<{ baseline: ComponentProjectSnapshot; request: ContentApplyRequest }> => {
       const file: ComponentProjectFile = { path: 'entry.html', kind: 'html', target: { kind: 'instance', instanceId } }
       const actual = input.from !== undefined ? await this.host.source(runId, input.from, candidate, input.content)
-        : { filename: 'entry.html', bytes: new TextEncoder().encode(input.content ?? ''), text: input.content ?? '' }
+        : { filename: 'entry.html', bytes: new TextEncoder().encode(input.content ?? ''), text: input.content ?? '', siblingFiles: siblings }
       actual.assetContext = projectAssetContext(candidate, file)
       let source = this.host.prepareSource ? await this.host.prepareSource(actual, file, 'content', runId)
         : actual.text !== undefined ? componentFileContentSource(file, actual.text, actual)
@@ -1261,7 +1268,7 @@ export class ComponentProjectFileCoordinator {
       let baseline = seen?.snapshot ?? current
       let file = seen?.file ?? componentProjectScopeFiles(current.model.project, authoringFiles(current, scope?.state, input.path), scope ?? { kind: 'document' }).find(file => file.path === input.path)
       await prepareComponentProjectFileSource(file)
-      if (input.intent === 'program.set') return this.setProgramEntry(runId, operationId, requestDigest, baseline, input, scope)
+      if (input.intent === 'program.set') return this.setProgramEntry(runId, operationId, requestDigest, baseline, input, scope, preparedDocument !== undefined)
       if (input.path === 'pages' && input.intent === 'surface.title') {
         const pages = authoringFiles(current).filter(file => file.kind === 'structure' && surfaceIdOf(file))
         const currentPage = componentSurfaces(current.model.project).length === 1 ? componentSurfaces(current.model.project)[0] : undefined
@@ -1351,29 +1358,39 @@ export class ComponentProjectFileCoordinator {
             sharing: result.usability === 'unusable' ? '连接已保留为可修复作者输入；当前编译未通过，请按诊断修正，不代表可运行。'
               : '已连接正式共享 Source 定义；继续修改 components 共享入口会更新其全部引用，局部依赖编辑仍遵守原 COW。' } } : receipt
       }
-      let scriptDiagnostics: Map<number | undefined, ContentApplyDiagnostic[]> | undefined
+      const scriptDiagnostics = new Map<number | undefined, ContentApplyDiagnostic[]>()
+      function recordPageIssues(issues: ScriptIssue[], file?: string): void {
+        for (const issue of issues) {
+          const diagnostics = scriptDiagnostics.get(issue.pageIndex) ?? []
+          diagnostics.push({ level: issue.code ? 'warning' : 'error', code: issue.code ?? 'presentation-script-incomplete',
+            ...(file ? { file } : {}), message: issue.message, repairable: true })
+          scriptDiagnostics.set(issue.pageIndex, diagnostics)
+        }
+      }
       if ('pagesFrom' in input) {
         if (!this.host.presentationScript) return failure('service-unavailable', '当前宿主无法读取呈现脚本。')
         const { pagesFrom, ...destination } = input
         try {
           const source = await this.host.presentationScript(runId, pagesFrom)
           const { pages, sharedCss, issues } = parsePresentationScriptPages(source.markdown)
-          if (issues?.length) {
-            scriptDiagnostics = new Map()
-            for (const issue of issues) {
-              const index = issue.pageIndex
-              const diagnostics = scriptDiagnostics.get(index) ?? []
-              diagnostics.push({ level: issue.code ? 'warning' : 'error', code: issue.code ?? 'presentation-script-incomplete',
-                file: pagesFrom, message: issue.message, repairable: true })
-              scriptDiagnostics.set(index, diagnostics)
-            }
-          }
+          if (issues) recordPageIssues(issues, pagesFrom)
           input = { ...destination, pages, sharedCss, assetBase: destination.assetBase ?? source.directory }
         } catch (error) {
           if (error instanceof ToolError) throw error
           return failure('presentation-script-unresolved', `呈现脚本 ${pagesFrom}：${error instanceof Error ? error.message : String(error)}`,
             { commit: 'not_committed', phase: 'preparation', inputField: 'pagesFrom', path: pagesFrom })
         }
+      } else if ('pages' in input) {
+        // Use the same author navigation and reveal bindings as Markdown pages.
+        // Explicit batch metadata wins, and a source file keeps its own parser.
+        const issues: ScriptIssue[] = []
+        const pages = input.pages.map((draft, index, batch) => {
+          if (draft.kind !== 'slide' || draft.from !== undefined || !draft.content?.trimStart().startsWith('<')) return draft
+          const page = pageFromHtml(draft.content, draft.title ?? '', index, batch.length, issues, 'inline')
+          return { ...draft, title: page.title, navigation: page.navigation, reveals: draft.reveals ?? page.reveals }
+        })
+        input = { ...input, pages }
+        recordPageIssues(issues)
       }
       if ('edits' in input) {
         if (!seen) return failure('file-not-observed', '局部替换需要已观察的工程文件；请先用 project.list 或 project.read 读取该路径。')
@@ -1435,7 +1452,7 @@ export class ComponentProjectFileCoordinator {
         const drafts = input.intent === 'surface.add' ? ('pages' in input ? input.pages : [input]) : []
         const result: ContentApplyResult & { draftResults?: { surfaceId: string; result: ContentApplyResult }[] } =
           request.intent === 'surface.add' && drafts.some(draft => draft.content !== undefined || draft.from !== undefined || draft.reveals?.length)
-          ? await this.addSurfaceDrafts(runId, operationId, requestDigest, baseline, request, drafts, 'pages' in input ? input : {}, scriptDiagnostics)
+          ? await this.addSurfaceDrafts(runId, operationId, requestDigest, baseline, request, drafts, 'pages' in input ? input : {}, scriptDiagnostics, preparedDocument !== undefined)
           : await apply(runId, operationId, requestDigest, baseline, request)
         if (result.commit !== 'committed' && result.commit !== 'unchanged') return { kind: 'read', data: { path: input.path, ...publicContentApplyReceipt(result) } }
         try {

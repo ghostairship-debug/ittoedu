@@ -108,7 +108,7 @@ export function installOwnedDocumentBlobCarriers(win: Window & typeof globalThis
 /** Installed before authored listeners. Selection and geometry intent stay in
  * the existing trusted host; only an active content input extends text ranges. */
 export function installAuthoringInputArbitration(doc: Document, options: {
-  editing(): boolean
+  editing(event?: Event): boolean
   contentEditing?(point: { x: number; y: number }, event: Event): boolean
   select(point: { x: number; y: number }, event: Event, word?: boolean): void
   edit?(point: { x: number; y: number }, event: Event): void
@@ -130,7 +130,7 @@ export function installAuthoringInputArbitration(doc: Document, options: {
     if (current.pointerId !== undefined) try { doc.documentElement.releasePointerCapture(current.pointerId) } catch { /* Capture may already have been lost. */ }
   }
   const receive = (event: Event) => {
-    if (!options.editing()) { finish(event, 'cancel'); pointerSelected = false; return }
+    if (!options.editing(event)) { finish(event, 'cancel'); pointerSelected = false; return }
     const pointer = event as PointerEvent, point = { x: pointer.clientX, y: pointer.clientY }
     const pointerMatches = press && (press.pointerId === undefined || pointer.pointerId === press.pointerId)
     if (event.type === 'pointermove' || event.type === 'mousemove') {
@@ -198,6 +198,7 @@ interface OwnedAuthorReport {
   domPath: []
   sectionOrder: null
   rawText: string
+  displayText?: string
   attributeName: 'src' | null
   scriptCreated: true
   authoring: { authorKey: string; record: ComponentAuthorRecord }
@@ -317,7 +318,8 @@ export function installOwnedDocumentAuthoring(token: string, documentPath: strin
       const rect = node.nodeType === 3 ? (() => { const range = document.createRange(); range.selectNodeContents(node); return range.getBoundingClientRect() })() : (node as Element).getBoundingClientRect()
       if (!rect.width || !rect.height) continue
       result.push({ handle: `owned:${documentPath}:${authorKey}`, kind: record.kind, domPath: [], sectionOrder: null,
-        rawText: initialValue, attributeName: record.kind === 'image' ? 'src' : null, scriptCreated: true,
+        rawText: initialValue, displayText: node.nodeType === 3 ? node.textContent ?? '' : (node as HTMLImageElement).alt,
+        attributeName: record.kind === 'image' ? 'src' : null, scriptCreated: true,
         authoring: { authorKey, record }, bindingStatus: documentPath.split('/').some(part => part.startsWith('ambiguous:')) ? 'unresolved' : bindingStatus,
         ...(geometry ? { geometry } : {}), ...(textStyle ? { textStyle } : {}),
         rect: { x: rect.x, y: rect.y, width: rect.width, height: rect.height } })
@@ -383,6 +385,23 @@ export function installOwnedDocumentAuthoring(token: string, documentPath: strin
     }
     return consumer?.hit(x, y)?.authorKey
   }
+  const reveal = async (authorKey: string): Promise<string | undefined> => {
+    if (ended || !state.observe) return
+    const frame = frames().find(frame => children.get(frame)?.reports.some(report => report.authoring.authorKey === authorKey))
+    if (frame) {
+      frame.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' })
+      return new Promise(resolve => {
+        const requestId = ++sequence; pending.set(requestId, { frame, resolve })
+        post(frame, { type: 'guoling.authoring.reveal', requestId, authorKey })
+      })
+    }
+    const node = consumer?.withReadScope(() => consumer?.targets().find(node => consumer?.describe(node)?.authorKey === authorKey))
+    const element = node instanceof Element ? node : node?.parentElement
+    if (!element) return
+    element.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' })
+    publish()
+    return authorKey
+  }
   const preview = (authorKey: string, geometry: ComponentAuthorGeometry | null) => {
     consumer?.previewGeometry(authorKey, geometry)
     for (const frame of frames()) post(frame, { type: 'guoling.authoring.preview', authorKey, geometry })
@@ -415,6 +434,9 @@ export function installOwnedDocumentAuthoring(token: string, documentPath: strin
       else if (data.type === 'guoling.authoring.hit') void hit(Number(data.x), Number(data.y)).then(authorKey => {
         if (!ended) parentMessage({ type: 'guoling.authoring.hit-result', requestId: data.requestId, authorKey })
       })
+      else if (data.type === 'guoling.authoring.reveal') void reveal(data.authorKey).then(authorKey => {
+        if (!ended) parentMessage({ type: 'guoling.authoring.reveal-result', requestId: data.requestId, authorKey })
+      })
       else if (data.type === 'guoling.authoring.preview') preview(data.authorKey, data.geometry)
       else if (data.type === 'guoling.authoring.input') input(typeof data.authorKey === 'string' ? data.authorKey : undefined)
       return
@@ -426,7 +448,7 @@ export function installOwnedDocumentAuthoring(token: string, documentPath: strin
     if (data.type === 'guoling.authoring.ready') sendState(frame)
     else if (data.type === 'guoling.authoring.observe' && Array.isArray(data.reports)) {
       children.set(frame, { reports: data.reports, width: data.width, height: data.height }); enqueue()
-    } else if (data.type === 'guoling.authoring.hit-result') {
+    } else if (data.type === 'guoling.authoring.hit-result' || data.type === 'guoling.authoring.reveal-result') {
       const request = pending.get(data.requestId)
       if (request?.frame === frame) { pending.delete(data.requestId); request.resolve(typeof data.authorKey === 'string' ? data.authorKey : undefined) }
     } else if (data.type === 'guoling.authoring.pointer' || data.type === 'guoling.authoring.double-click') {
@@ -461,6 +483,11 @@ export function installOwnedDocumentAuthoring(token: string, documentPath: strin
     prune(); enqueue()
   })
   const resize = new ResizeObserver(enqueue)
+  // A saved transform can start a CSS transition. Its final position produces
+  // neither a DOM mutation nor a resize, so refresh the editor's field bounds.
+  const settled = (event: TransitionEvent) => {
+    if (state.observe && !event.pseudoElement && /^(translate|rotate|scale|transform|width|height)$/.test(event.propertyName)) enqueue()
+  }
   let releaseCarriers: (() => void) | undefined
   const ready = () => {
     if (ended) return
@@ -493,13 +520,15 @@ export function installOwnedDocumentAuthoring(token: string, documentPath: strin
     for (const request of pending.values()) request.resolve()
     pending.clear(); window.removeEventListener('message', receive); window.removeEventListener('load', loaded, true)
     window.removeEventListener('scroll', enqueue, true); window.removeEventListener('resize', enqueue)
+    window.removeEventListener('transitionend', settled, true)
     document.removeEventListener('DOMContentLoaded', ready); document.removeEventListener('dblclick', dblclick, true)
     document.fonts.removeEventListener('loadingdone', enqueue); window.removeEventListener('pagehide', dispose)
   }
   window.addEventListener('message', receive); window.addEventListener('load', loaded, true)
   window.addEventListener('scroll', enqueue, true); window.addEventListener('resize', enqueue)
+  window.addEventListener('transitionend', settled, true)
   if (documentPath) document.addEventListener('dblclick', dblclick, true)
   window.addEventListener('pagehide', dispose, { once: true })
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', ready, { once: true }); else ready()
-  return { update, reports, hit, preview, input, dispose, pointer }
+  return { update, reports, hit, reveal, preview, input, dispose, pointer }
 }

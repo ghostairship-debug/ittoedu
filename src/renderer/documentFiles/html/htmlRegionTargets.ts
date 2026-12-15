@@ -2,6 +2,8 @@ import type { HtmlElementProbe } from '../../../shared/workbench/htmlPreview'
 import type { HtmlSourceNode } from '../../../shared/html/htmlSourceStructure'
 import type { HtmlSourceAnalysis } from './htmlSourceAnalysis'
 import type { HtmlPreviewController } from './htmlPreviewController'
+import { splitCssAxes } from '../../../components/web/authoringDom'
+import { invertMatrix, transformVector } from '../../../core/components/geometry'
 
 type Point = { x: number; y: number }
 interface Owner {
@@ -62,6 +64,50 @@ export async function inspectHtmlAt(frame: HTMLIFrameElement, points: Point[], a
   const probes = await owner.broker.inspect(local, ancestors)
   if (owners.get(frame) !== owner) return []
   return probes.map(probe => ({ probe, node: resolveHtmlProbe(owner.analysis, probe) }))
+}
+
+/** The host chooses the exact static source range. The page supplies only the
+ * live local axes and the transient preview key for the object under the drag. */
+export async function beginElementDrag(frame: HTMLIFrameElement, start: Point, selected?: HtmlSourceNode) {
+  const owner = owners.get(frame)
+  if (!owner) return
+  const hits = await inspectHtmlAt(frame, [start], true)
+  const explicit = selected && hits.find(hit => hit.node === selected && hit.probe.drag)
+  // Keep a control and its hit area together even if the paint is a label or
+  // SVG icon. An explicitly picked layer always wins over this default.
+  const picked = explicit ?? (hits[0]?.probe.dynamic ? undefined
+    : hits.find(hit => hit.probe.drag && (hit.node?.name === 'button' || hit.node?.name === 'a' || hit.node?.attributes.role === 'button'))
+      ?? hits.find(hit => hit.node?.name === 'g' && hit.probe.path.some(step => step.name === 'svg'))
+      ?? hits[0])
+  if (!picked?.node || !picked.probe.drag) return
+  const { node, probe } = picked
+  const { authorKey, parentToViewport } = picked.probe.drag
+  const inverse = invertMatrix(parentToViewport)
+  const inline = document.createElement('span').style
+  inline.cssText = node.attributes.style ?? ''
+  const computed = probe.styles.find(([name]) => name === 'translate')?.[1] ?? 'none'
+  // Preserve relative units from inline CSS. Where an author override exists,
+  // the committed source absorbs the visible offset as the old override exits.
+  const base = inline.translate && !node.attributes['data-cw-author-key'] && !/^(initial|inherit|unset|revert(-layer)?)$/.test(inline.translate)
+    ? inline.translate : computed
+  const axes = !base || base === 'none' ? [] : splitCssAxes(base)
+  const offset = (value: string | undefined, delta: number) =>
+    value ? `calc(${value} + ${delta}px)` : `${delta}px`
+  return {
+    node, probe,
+    preview(delta: Point) {
+      const { x, y } = transformVector(inverse, delta)
+      owner.broker.previewGeometry(authorKey, { translateX: x, translateY: y })
+    },
+    clear() { owner.broker.previewGeometry(authorKey, null) },
+    style(delta: Point) {
+      const { x, y } = transformVector(inverse, delta)
+      const css = document.createElement('span').style
+      css.translate = [offset(axes[0], x), offset(axes[1], y), ...axes.slice(2)].join(' ')
+      if (!css.translate) throw new Error('无法保留元素原有位移，请在源码中调整。')
+      return { translate: css.translate + (inline.getPropertyPriority('translate') ? ' !important' : '') }
+    },
+  }
 }
 
 export async function inspectHtmlPreview(frame: HTMLIFrameElement, points: Point[]): Promise<Array<{

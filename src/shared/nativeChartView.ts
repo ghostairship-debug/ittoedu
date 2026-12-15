@@ -59,6 +59,7 @@ export interface NativeChartGridLineView {
   readonly x: number
   readonly y: number
   readonly value: number
+  readonly label?: string
 }
 
 export interface NativeChartLegendItem {
@@ -96,7 +97,13 @@ export interface NativeChartView {
   readonly innerRadius?: number
 }
 
-export interface BuildNativeChartViewOptions {
+/** Display text only. Geometry always uses the original numeric values. */
+export interface NativeChartLabels {
+  readonly formatTick?: (value: number) => string
+  readonly pointLabels?: Readonly<Record<string, string>>
+}
+
+export interface BuildNativeChartViewOptions extends NativeChartLabels {
   readonly width?: number
   readonly height?: number
 }
@@ -129,7 +136,7 @@ const DEFAULT_SERIES_COLORS = [
 /**
  * Generates an accessible, human-readable summary of the chart.
  */
-export function describeNativeChart(chart: NativeChartViewContent): string {
+export function describeNativeChart(chart: NativeChartViewContent, pointLabels?: NativeChartLabels['pointLabels']): string {
   const typeNames: Record<NativeChartContent['chartType'], string> = {
     bar: chart.chartType === 'bar' && chart.style.barDirection === 'horizontal' ? '横向条形图' : '柱状图',
     line: '折线图',
@@ -147,7 +154,7 @@ export function describeNativeChart(chart: NativeChartViewContent): string {
     const pointsSummary = chart.categories
       .map((cat, idx) => {
         const pt = singleSeries.points.find((p) => p.categoryId === cat.id) ?? singleSeries.points[idx]
-        return `${cat.label}：${pt?.value ?? 0}`
+        return `${cat.label}：${pt ? pointLabels?.[pt.id] ?? pt.value : 0}`
       })
       .join('；')
     return `${titlePrefix}，包含分类：${catNames}。数据项：${pointsSummary}。`
@@ -158,7 +165,7 @@ export function describeNativeChart(chart: NativeChartViewContent): string {
       const vals = chart.categories
         .map((cat, idx) => {
           const pt = s.points.find((p) => p.categoryId === cat.id) ?? s.points[idx]
-          return `${cat.label} ${pt?.value ?? 0}`
+          return `${cat.label} ${pt ? pointLabels?.[pt.id] ?? pt.value : 0}`
         })
         .join('，')
       return `系列“${s.name}”（${vals}）`
@@ -178,7 +185,7 @@ export function buildNativeChartView(
   const width = options.width !== undefined && options.width > 0 ? options.width : 600
   const height = options.height !== undefined && options.height > 0 ? options.height : 400
 
-  const accessibleDescription = describeNativeChart(chart)
+  const accessibleDescription = describeNativeChart(chart, options.pointLabels)
   const fonts = nativeChartFontSizes(chart.style.fontSize)
   const horizontal = chart.chartType === 'bar' && chart.style.barDirection === 'horizontal'
   let minVal = 0, maxVal = 1
@@ -189,8 +196,11 @@ export function buildNativeChartView(
     maxVal = chart.style.valueMax !== undefined ? chart.style.valueMax : Math.max(1, ...values)
     if (minVal >= maxVal) maxVal = minVal + 1
   }
-  const valueLabelWidths = Array.from({ length: 5 }, (_, index) =>
-    String(Math.round((minVal + (maxVal - minVal) * index / 4) * 100) / 100).length * fonts.label * 0.65)
+  const tickLabels = Array.from({ length: 5 }, (_, index) => {
+    const value = minVal + (maxVal - minVal) * index / 4
+    return options.formatTick?.(value) ?? String(Math.round(value * 100) / 100)
+  })
+  const valueLabelWidths = tickLabels.map(label => label.length * fonts.label * 0.65)
   const valueLabelWidth = Math.max(...valueLabelWidths)
   const valueAxis = 'showValueAxis' in chart.style && chart.style.showValueAxis
   const legendColumnWidth = Math.max(80, fonts.legend * 6 + 18)
@@ -351,7 +361,8 @@ export function buildNativeChartView(
   for (const i of tickIndices) {
     const val = minVal + (valRange * i) / 4
     const y = plotY + plotH - (plotH * (val - minVal)) / valRange
-    gridLines.push({ x: plotX + plotW * i / 4, y, value: Math.round(val * 100) / 100 })
+    gridLines.push({ x: plotX + plotW * i / 4, y, value: Math.round(val * 100) / 100,
+      ...(options.formatTick ? { label: tickLabels[i] } : {}) })
   }
 
   // Category slots

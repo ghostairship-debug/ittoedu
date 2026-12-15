@@ -4,6 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
+import { normalizeDesktopError } from '../../src/main/errors'
 import { createDocumentJournal, type DocumentJournal } from '../../src/main/workbench/documentJournal'
 import { readHtmlClosure } from '../../src/main/workbench/htmlImport/readHtmlClosure'
 import type { DocumentResources } from '../../src/shared/workbench/document'
@@ -118,6 +119,25 @@ describe('current source capture and exact publication', () => {
     expect(saved.warnings.some(message => message.includes('missing.png'))).toBe(true)
     expect(await fs.readFile(f.target, 'utf8')).toBe(source)
     await expect(fs.access(path.join(f.destination, 'missing.png'))).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+
+  it('names the conflicting stylesheet and saves the page after an explicit stylesheet save', async () => {
+    const markup = '<link rel="stylesheet" href="theme.css"><h1>草稿</h1>'
+    const f = await fixture(markup, { 'theme.css': 'h1{color:red}' })
+    const pathToCss = path.join(f.original, 'theme.css')
+    const css = await f.host.open(pathToCss)
+    await edit({ ...f, documentId: css.documentId }, 'h1{color:blue}')
+    await edit(f, markup.replace('草稿', '讲义'))
+    const fallback = { code: 'DOCUMENT_OPERATION_FAILED', message: '失败', title: '文档操作未完成', suggestion: '请重试' }
+    const problem = await f.host.saveToPath(f.documentId).catch(error => normalizeDesktopError(error, fallback))
+    expect(problem).toMatchObject({ code: 'DOCUMENT_RESOURCE_CONFLICT', message: expect.stringContaining('theme.css'),
+      suggestion: expect.stringContaining('请先保存它') })
+    expect(await fs.readFile(pathToCss, 'utf8')).toBe('h1{color:red}')
+    expect(await fs.readFile(f.filename, 'utf8')).toBe(markup)
+    await f.host.saveToPath(css.documentId)
+    await f.host.saveToPath(f.documentId)
+    expect(await fs.readFile(pathToCss, 'utf8')).toBe('h1{color:blue}')
+    expect(await fs.readFile(f.filename, 'utf8')).toContain('讲义')
   })
 
   it('keeps the real target resource conflict and leaves the current draft and target bytes intact', async () => {

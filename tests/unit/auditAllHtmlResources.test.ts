@@ -3,6 +3,7 @@ import { parse as parseHtml, type DefaultTreeAdapterTypes } from 'parse5'
 import { parse as parseJavaScript } from 'acorn'
 import { extractHtmlResources, htmlResourceSources } from '../../src/main/workbench/htmlImport/extractHtmlResources'
 import { readHtmlClosure } from '../../src/main/workbench/htmlImport/readHtmlClosure'
+import { projectSiteEntry } from '../../src/main/workbench/htmlImport/siteEntry'
 import { readComponentSourceClosure } from '../../src/main/workbench/projectFiles/componentSourceClosure'
 import { htmlPreviewContentSecurityPolicy } from '../../src/main/workbench/htmlPreview/htmlPreviewResponse'
 import { authoredDocumentBootstrap, installAuthoredDocumentPrograms, type AuthoredDocumentPrograms } from '../../src/components/web/authoredDocumentBootstrap'
@@ -15,6 +16,15 @@ import { tmpdir } from 'node:os'
 const bytes = (text: string) => new TextEncoder().encode(text)
 const svg = bytes('<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"></svg>')
 const extract = (html: string, files: Record<string, Uint8Array> = {}) => extractHtmlResources({ html, siblingFiles: new Map(Object.entries(files)) })
+it('resolves site entry scripts and styles without changing page navigation, remote bases or script literals', () => {
+  const links = '<script type="module" src="/build/main.js?v=2"></script><link rel="stylesheet" href="/public/main.css">'
+  const other = '<a href="/docs.html">文档</a><script src="//static.example/lib.js"></script>'
+    + '<script>const example = \'<link rel="stylesheet" href="/example.css">\'</script>'
+  expect(projectSiteEntry(links + other)).toBe(links.replaceAll('="/', '="./') + other)
+  const remote = links + '<base href="https://static.example/app/">'
+  expect(projectSiteEntry(remote)).toBe(remote)
+})
+
 function elements(html: string, tag: string) {
   const result: DefaultTreeAdapterTypes.Element[] = []
   const visit = (node: DefaultTreeAdapterTypes.Node) => { if ('tagName' in node && node.tagName === tag) result.push(node); if ('childNodes' in node) node.childNodes.forEach(visit) }

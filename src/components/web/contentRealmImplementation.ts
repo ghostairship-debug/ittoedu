@@ -241,6 +241,17 @@ export async function mountWebContent(context: ComponentRuntimeContext<WebRuntim
   }
   scope.cleanup(dispose)
   await render()
+  // Editing the master and taking a static capture both need the complete layout.
+  // Named states supply their own per-step visibility and never use this fallback.
+  if (instance.data.css?.includes('--guoling-reveal-preview')) {
+    const rootStyle = document.documentElement.style
+    const off = scope.events.subscribe('__runtime.activity', activity => {
+      if (!activity || typeof activity !== 'object' || Array.isArray(activity)) return
+      if (activity.playing === false) rootStyle.setProperty('--guoling-reveal-preview', 'visible')
+      else rootStyle.removeProperty('--guoling-reveal-preview')
+    })
+    scope.cleanup(() => { off(); rootStyle.removeProperty('--guoling-reveal-preview') })
+  }
   // The helper owns only derived DOM/CSS in this mount generation, never author data.
   // Adopt the parser's initial projection with the actual layout port at mount.
   if (!disposed && scope.isActive() && !scope.signal.aborted) stageLayout = stageLayoutFactory(root, { layout: () => context.layout?.read(),

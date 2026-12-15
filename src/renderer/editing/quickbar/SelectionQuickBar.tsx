@@ -14,6 +14,8 @@ interface QuickBarState {
   maxHeight: number
 }
 const QuickBarContext = createContext<QuickBarState | null>(null)
+/** A retained editor can be hidden while its selection still exists. Body portals do not inherit hidden. */
+export const QuickBarHostVisible = createContext(true)
 
 const stop = (event: SyntheticEvent) => event.stopPropagation()
 /** Keep the document's text selection and the canvas selection while the bar is used. */
@@ -39,7 +41,11 @@ export interface SelectionQuickBarProps {
  * next to the selection, never part of layout. Pointer, mouse, touch and key events stop here so the canvas under
  * it does not select, drag or delete anything.
  */
-export function SelectionQuickBar({ anchor, bounds, label, suspended = false, selectionKey, aboveOffset, children }: SelectionQuickBarProps) {
+export function SelectionQuickBar(props: SelectionQuickBarProps) {
+  return useContext(QuickBarHostVisible) ? <FloatingQuickBar {...props} /> : null
+}
+
+function FloatingQuickBar({ anchor, bounds, label, suspended = false, selectionKey, aboveOffset, children }: SelectionQuickBarProps) {
   const [open, setOpen] = useState<string | null>(null)
   const [size, setSize] = useState<{ width: number; height: number } | null>(null)
   const container = useRef<HTMLDivElement | null>(null)

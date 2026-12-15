@@ -1,4 +1,3 @@
-import { componentContainers } from '../../shared/contracts/component-platform/project'
 import {
   DndContext,
   KeyboardSensor,
@@ -50,8 +49,10 @@ import {
   Zap,
   MessageSquare,
 } from 'lucide-react'
-import { containerChildIds, owningContainer, type ComponentFlowPlacement } from '../../shared/contracts/component-platform/project'
+import { componentSurface, containerChildIds, owningContainer, type ComponentFlowPlacement } from '../../shared/contracts/component-platform/project'
 import { componentIsLocked } from '../composition/crossSurfaceCommands'
+import { resolveWorkspaceRoute } from './workspaces/WorkspaceRouteContext'
+import { ProgramLayers } from './ProgramLayers'
 import { componentDefinitionPresentation, componentInstanceDisplayName } from './properties/componentDefinitionPresentation'
 import { flowBodyIds } from '../componentPlatform/surfaces/flow/documentProjection'
 import {
@@ -99,6 +100,7 @@ interface NodesTabRowNode {
 interface SortableNodeProps {
   node: NodesTabRowNode
   selected: boolean
+  children?: ReactNode
   dragDisabled?: boolean
   sourceLabel?: string
   impactLabel?: string
@@ -115,6 +117,7 @@ interface SortableNodeProps {
 function SortableNode({
   node,
   selected,
+  children,
   dragDisabled,
   sourceLabel,
   impactLabel,
@@ -148,15 +151,14 @@ function SortableNode({
     setEditing(false)
   }
 
-  return (
+  const sortable = {
+    ref: setNodeRef,
+    style: { transform: CSS.Transform.toString(transform), transition, opacity: isDragging ? 0.55 : 1 },
+  }
+  const row = (
     <div
-      ref={setNodeRef}
+      {...(children ? {} : sortable)}
       className={`node-item${selected ? ' node-item--selected' : ''}${bodyPlane ? ' node-item--flow-plane' : ''}`}
-      style={{
-        transform: CSS.Transform.toString(transform),
-        transition,
-        opacity: isDragging ? 0.55 : 1,
-      }}
       data-testid={`node-item-${node.id}`}
     >
       <button
@@ -283,6 +285,8 @@ function SortableNode({
       </button>
     </div>
   )
+  // Fields move with their owner and never become separate drag targets.
+  return children ? <div {...sortable}>{row}{children}</div> : row
 }
 
 const FLOW_BODY_BOUNDARY_ID = 'flow-body-boundary'
@@ -318,10 +322,16 @@ export function NodesTab() {
   const updateNode = useEditorStore(state => state.updateNode)
   const reorderNodes = useEditorStore(state => state.reorderNodes)
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }), useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }))
-  const project=view.editingProject, surface=(project == null ? undefined : componentContainers(project).find(value=>value.id===view.surfaceId))
-  if(!project || !surface) return <div className="nodes-tree" data-testid="nodes-tab"><div className="empty-state">当前没有可编辑页面</div></div>
-  const flowPage=surface.kind==='flow'&&scope!=='global'
-  const flowOverlays=(plane:'overlay'|'underlay')=>surface.childIds.filter(id=>project.instances[id]?.flowPlacement?.plane===plane)
+  const project = view.editingProject
+  const route = resolveWorkspaceRoute({ project, surfaceId: view.surfaceId, rootInstanceId: view.rootInstanceId })
+  const program = route.kind === 'program' ? project?.instances[route.rootInstanceId] : undefined
+  const surface = project && view.surfaceId ? componentSurface(project, view.surfaceId) : undefined
+  if (!project || (!surface && !program)) return <div className="nodes-tree" data-testid="nodes-tab"><div className="empty-state">当前没有可编辑页面</div></div>
+  const title = surface?.title ?? program?.name ?? project.title
+  const showProgram = program && scope !== 'global'
+  const flowPage = surface?.kind === 'flow' && scope !== 'global'
+  const flowOverlays = (plane: 'overlay' | 'underlay') =>
+    surface?.childIds.filter(id => project.instances[id]?.flowPlacement?.plane === plane) ?? []
   const flowBody=flowPage?flowBodyIds(project,surface.id):[]
   const groups = [
     {id:'global-overlay',label:'全局 Overlay',ids:project.global.overlay},
@@ -329,7 +339,10 @@ export function NodesTab() {
       {id:'surface-overlay',label:'正文上方',ids:flowOverlays('overlay')},
       {id:'flow-body',label:'正文',ids:flowBody},
       {id:'surface-underlay',label:'正文下方',ids:flowOverlays('underlay')},
-    ]:[{id:'surface',label:surface.title,ids:surface.childIds}]),
+    ] : surface ? [{ id: 'surface', label: title, ids: surface.childIds }] : [
+      { id: 'program', label: '程序内容', ids: [] },
+      { id: 'program-children', label: '程序中的组件', ids: program?.childIds ?? [] },
+    ]),
     {id:'global-underlay',label:'全局 Underlay',ids:project.global.underlay},
   ]
   const allIds=groups.filter(group=>group.id!=='flow-body').flatMap(group=>group.ids)
@@ -354,26 +367,31 @@ export function NodesTab() {
     const next=arrayMove(visual,visual.indexOf(String(active.id)),visual.indexOf(String(over.id))).reverse()
     reorderNodes(next)
   }
-  const renderItem=(id:string,depth=0):ReactNode=>{
+  const renderItem=(id:string,depth:number,slideContent:boolean):ReactNode=>{
     const item=project.instances[id]
     if(!item) return null
     const definition=project.definitions[item.definitionId]
     const presentation=componentDefinitionPresentation(definition)
     const node={id,name:item.name??presentation.title,displayName:componentInstanceDisplayName(item,definition),type:presentation.iconType,
       typeLabel:`${presentation.title} · ${presentation.category}`,visible:item.visible!==false,locked:item.locked===true}
+    const showFields = slideContent && node.visible &&
+      (presentation.builtinKey === 'guoling.web' || presentation.builtinKey === 'guoling.html-program')
     return <div key={id} style={depth?{paddingLeft:depth*16}:undefined}>
       <SortableNode node={node} dragDisabled={componentIsLocked(project,id)} selected={view.interactionSelection?.kind!=='author-field'&&view.selectedInstanceIds.includes(id)} sourceLabel={depth?'编组内对象':item.flowPlacement?.space==='viewport'?'钉在视口':item.flowPlacement?'跟随稿纸':undefined}
         {...(flowPage&&item.flowPlacement?{bodyPlane:item.flowPlacement.plane,onMoveAcrossBody:()=>updatePlacement(id,item.flowPlacement!.plane==='overlay'?'underlay':'overlay')}:{})}
         onSelect={additive=>{selectNode(id,additive);if(additive)setActiveTab('layers')}}
         onDelete={()=>deleteNode(id)} onDuplicate={()=>duplicateNode(id)} onRename={name=>updateNode(id,{name})}
-        onToggleVisible={()=>updateNode(id,{visible:!node.visible})} onToggleLocked={()=>updateNode(id,{locked:!node.locked})}/>
-      {item.childIds?.slice().reverse().map(child=>renderItem(child,depth+1))}
+        onToggleVisible={()=>updateNode(id,{visible:!node.visible})} onToggleLocked={()=>updateNode(id,{locked:!node.locked})}>
+        {showFields && <ProgramLayers key={view.activeDocumentId} itemId={id}
+          nested={{ name: node.displayName, defaultExpanded: surface?.childIds.length === 1 && !depth }} />}
+      </SortableNode>
+      {item.childIds?.slice().reverse().map(child=>renderItem(child,depth+1,slideContent && node.visible && !item.container))}
     </div>
   }
   const selectBody=(id:string,additive:boolean)=>{
     selectNode(id,additive)
     if(additive)setActiveTab('layers')
-    const root=[...document.querySelectorAll<HTMLElement>('[data-flow-project-id]')].find(element=>element.dataset.flowProjectId===project.id&&element.dataset.flowSurfaceId===surface.id)
+    const root=[...document.querySelectorAll<HTMLElement>('[data-flow-project-id]')].find(element=>element.dataset.flowProjectId===project.id&&element.dataset.flowSurfaceId===view.surfaceId)
     const target=root&&[...root.querySelectorAll<HTMLElement>('[data-flow-block-id],[data-component-instance]')].find(element=>element.dataset.flowBlockId===id||element.dataset.componentInstance===id)
     target?.scrollIntoView?.({block:'nearest',inline:'nearest'})
   }
@@ -396,17 +414,25 @@ export function NodesTab() {
     </div>
   }
   return <div className="nodes-tree" data-testid="nodes-tab">
-    <div className="tree-root" onClick={()=>selectNode(null)}><ChevronDown size={14}/><Layers3 size={15}/><span>{scope==='global'?'全局元素':surface.title}</span>
+    <div className="tree-root" onClick={()=>selectNode(null)}><ChevronDown size={14}/><Layers3 size={15}/><span>{scope==='global'?'全局元素':title}</span>
       {view.selectedInstanceIds.length>0&&<span className="tree-selection-count">已选 {view.selectedInstanceIds.length}</span>}</div>
-    {!allIds.length&&!flowPage?<div className="empty-state">当前还没有对象<br/>从“元素”面板加入内容</div>:<DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={onDragEnd}>
+    {!allIds.length&&!flowPage&&!showProgram?<div className="empty-state">当前还没有对象<br/>从“元素”面板加入内容</div>:<DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={onDragEnd}>
       <SortableContext items={sortableIds} strategy={verticalListSortingStrategy}>
-        <div className="nodes-list">{groups.filter(group=>group.ids.length||group.id==='flow-body').map(group=>group.id==='flow-body'?<section key={group.id} className="nodes-layer-group" data-testid="nodes-layer-group-flow-body">
-          <FlowBodyBoundaryRow/><div role="tree" aria-label="Flow 正文内容">{group.ids.map(id=>renderBodyItem(id))}</div>
-        </section>:<section key={group.id} className="nodes-layer-group" data-testid={`nodes-layer-group-${group.id}`}>
-          <h3 className="nodes-layer-group__title">{group.label}</h3>{group.ids.slice().reverse().map(id=>renderItem(id))}
-        </section>)}</div>
+        <div className="nodes-list">{groups.map(group => {
+          if (group.id === 'program' && program) {
+            return <ProgramLayers key={JSON.stringify([view.activeDocumentId, program.id])} itemId={program.id} />
+          }
+          if (group.id === 'flow-body') return <section key={group.id} className="nodes-layer-group" data-testid="nodes-layer-group-flow-body">
+            <FlowBodyBoundaryRow/><div role="tree" aria-label="Flow 正文内容">{group.ids.map(id=>renderBodyItem(id))}</div>
+          </section>
+          if (!group.ids.length) return null
+          return <section key={group.id} className="nodes-layer-group" data-testid={`nodes-layer-group-${group.id}`}>
+            <h3 className="nodes-layer-group__title">{group.label}</h3>
+            {group.ids.slice().reverse().map(id=>renderItem(id, 0, group.id === 'surface' && route.kind === 'slide'))}
+          </section>
+        })}</div>
       </SortableContext>
     </DndContext>}
-    <div className="tree-order-note">{flowPage?'正文内部顺序在稿纸中编辑；浮层可移到正文上方或下方，同一定位和平面内可拖动排序。':'列表最上方就是同一归属的最上层；隐藏对象仍可从这里显示，锁定对象仍可选择。'}</div>
+    {!showProgram && <div className="tree-order-note">{flowPage?'正文内部顺序在稿纸中编辑；浮层可移到正文上方或下方，同一定位和平面内可拖动排序。':'列表最上方就是同一归属的最上层；隐藏对象仍可从这里显示，锁定对象仍可选择。'}</div>}
   </div>
 }

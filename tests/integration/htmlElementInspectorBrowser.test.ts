@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { build } from 'esbuild'
-import { chromium } from 'playwright'
+import { chromium, type Page } from 'playwright'
 import { expect, it } from 'vitest'
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
@@ -9,8 +9,11 @@ import { randomUUID } from 'node:crypto'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { HtmlSourceEditService } from '../../src/main/workbench/htmlPreview/HtmlSourceEditService'
 import type { HtmlPreviewRequest } from '../../src/shared/workbench/htmlPreview'
+import type { DocumentSnapshot } from '../../src/shared/workbench/document'
 
-it('applies inspected links, hands the updated element to a visible AI card and preserves a runnable program across history and cold open', async () => {
+async function withInspector(source: string, test: (input: {
+  page: Page; filename: string; root: string; host: DocumentHostService; initial: DocumentSnapshot; read(): Promise<DocumentSnapshot>
+}) => Promise<void>) {
   const [bundle, agent] = await Promise.all(['tests/helpers/htmlShortcutBrowserHarness.tsx', 'src/player/htmlPreview/htmlPreviewAgent.ts']
     .map((file, i) => build({ entryPoints: [path.resolve(file)], bundle: true, format: 'iife', platform: 'browser',
       globalName: i ? undefined : 'HtmlShortcutFixture', target: 'es2022', write: false, outfile: 'fixture.js',
@@ -23,9 +26,6 @@ it('applies inspected links, hands the updated element to a visible AI card and 
     page.on('pageerror', error => errors.push(error.message))
     page.setDefaultTimeout(6000)
     const filename = path.join(root, 'inspect.html')
-    const script = '<script>const tip = document.createElement("p");tip.id="daily";tip.textContent="Live";document.body.append(tip)</script>'
-    const source = '<html><head><style>.action{display:block;width:180px;padding:18px;background:#eef}</style></head><body>' +
-      '<main><a class="action" href="#start">Go</a><a class="action" href="#keep">Go</a></main>' + script + '</body></html>'
     await fs.writeFile(filename, source)
     const host = new DocumentHostService(path.join(root, 'journal')), initial = await host.open(filename)
     if (initial.binding.kind !== 'file') throw new Error('Expected HTML file')
@@ -56,6 +56,19 @@ it('applies inspected links, hands the updated element to a visible AI card and 
     await page.evaluate(({ initial, lease }) => {
       ;(window as any).htmlInspector = (window as any).HtmlShortcutFixture.mountHtmlShortcutHarness(document.getElementById('editor'), initial, lease, true)
     }, mountInput)
+    await test({ page, host, initial, read, root, filename })
+    expect(errors).toEqual([])
+  } finally {
+    await browser.close()
+    await fs.rm(root, { recursive: true, force: true, maxRetries: 3 })
+  }
+}
+
+it('applies inspected links, hands the updated element to a visible AI card and preserves a runnable program across history and cold open', async () => {
+  const script = '<script>const tip = document.createElement("p");tip.id="daily";tip.textContent="Live";document.body.append(tip)</script>'
+  const source = '<html><head><style>.action{display:block;width:180px;padding:18px;background:#eef}</style></head><body>' +
+    '<main><a class="action" href="#start">Go</a><a class="action" href="#keep">Go</a></main>' + script + '</body></html>'
+  await withInspector(source, async ({ page, host, initial, read, root, filename }) => {
     const frame = page.frameLocator('iframe[title="HTML 预览"]')
     const pick = async (selector: string) => {
       const box = await frame.locator(selector).boundingBox()
@@ -117,9 +130,70 @@ it('applies inspected links, hands the updated element to a visible AI card and 
     expect(cold.model.source).toContain('border-radius: 14px;')
     expect(cold.model.source).toContain('Go &amp; Read')
     expect(cold.model.source).toContain(script)
-    expect(errors).toEqual([])
-  } finally {
-    await browser.close()
-    await fs.rm(root, { recursive: true, force: true, maxRetries: 3 })
-  }
+  })
+}, 60000)
+
+it('moves the nearest SVG group and transformed HTML box in pointer coordinates, with cancel and editable SVG text', async () => {
+  const source = '<html><body><svg width="540" height="320" viewBox="0 0 270 160">' +
+    '<g transform="rotate(15 100 80)"><g id="group" transform="translate(40 40) scale(1.2)" style="translate:2% -3px">' +
+    '<rect width="58" height="30" fill="teal"/><text x="2" y="52">Original</text></g></g></svg>' +
+    '<div style="scale:1.2;transform-origin:0 0"><button id="box" onclick="this.dataset.hit=1" ' +
+    'style="width:150px;height:55px;background:orange;transform:rotate(4deg);translate:10% 0"><span>Box</span></button></div></body></html>'
+  await withInspector(source, async ({ page, read }) => {
+    const frame = page.frameLocator('iframe[title="HTML 预览"]')
+    const picker = page.getByRole('button', { name: '拾取元素' })
+    const box = async (selector: string) => (await frame.locator(selector).boundingBox())!
+    const start = async (selector: string) => {
+      const { x, y, width, height } = await box(selector)
+      await page.mouse.move(x + width / 2, y + height / 2)
+      await page.mouse.down()
+      await page.mouse.move(x + width / 2 + 64, y + height / 2 + 28, { steps: 3 })
+    }
+    const moved = async (selector: string, from: { x: number; y: number }) => {
+      await expect.poll(async () => Math.round((await box(selector)).x - from.x)).toBe(64)
+      expect(Math.round((await box(selector)).y - from.y)).toBe(28)
+    }
+    await picker.click()
+    const rect = await box('rect'), label = await box('text')
+    await start('rect')
+    await moved('text', label)
+    expect((await read()).undoDepth).toBe(0)
+    await page.keyboard.press('Escape')
+    await page.mouse.up()
+    await expect.poll(async () => (await box('text')).x).toBe(label.x)
+    await start('rect')
+    await page.mouse.up()
+    await expect.poll(async () => (await read()).undoDepth).toBe(1)
+    await frame.locator('#group[style*="calc"]').waitFor()
+    await moved('rect', rect)
+    await moved('text', label)
+    expect(await frame.locator('#group').getAttribute('transform')).toBe('translate(40 40) scale(1.2)')
+    await picker.click()
+    const text = await box('text')
+    await page.mouse.click(text.x + text.width / 2, text.y + text.height / 2)
+    await page.getByLabel('文字', { exact: true }).fill('New & longer')
+    await start('rect')
+    await page.mouse.up()
+    await page.getByRole('alert').filter({ hasText: '请先应用或重置当前属性' }).waitFor()
+    expect(await page.getByLabel('文字', { exact: true }).inputValue()).toBe('New & longer')
+    await page.getByRole('button', { name: '应用到元素' }).click()
+    await frame.getByText('New & longer').waitFor()
+    await picker.click()
+    const html = await box('#box')
+    await page.mouse.click(html.x + html.width / 2, html.y + html.height / 2)
+    await page.getByLabel('元素属性与定位').waitFor()
+    await start('#box')
+    await moved('#box', html)
+    await page.mouse.up()
+    await frame.locator('#box[style*="calc"]').waitFor()
+    await moved('#box', html)
+    await frame.getByText('Box').click()
+    expect(await frame.locator('#box').getAttribute('data-hit')).toBe('1')
+    const result = await read()
+    expect(result.undoDepth).toBe(3)
+    if (result.model.kind !== 'text') throw new Error('Expected HTML')
+    expect(result.model.source).toContain('transform:rotate(4deg)')
+    expect(result.model.source).toContain('New &amp; longer')
+    expect(result.model.source).toContain('calc(10%')
+  })
 }, 60000)

@@ -135,6 +135,7 @@ export interface DesktopAPI {
   workspaceFiles?: import('./workbench/workspaceFiles').WorkspaceFilesAPI
   skillCatalog?: import('./workbench/skillCatalogDesktop').SkillCatalogAPI
   officeDocument?(input: import('./workbench/officeDocument').OfficeDocumentRequest): Promise<import('./workbench/officeDocument').OfficeDocumentSnapshot | undefined>
+  xlsxTrialSeries?(input: import('./workbench/xlsxTrialSeries').XlsxTrialRequest): Promise<import('./workbench/xlsxTrialSeries').XlsxTrialSeries>
   pptxPreview?(input: import('./workbench/officePreview').PptxPreviewRequest): Promise<import('./workbench/officePreview').PptxPreviewSnapshot>
   docxPreview?(input: import('./workbench/officePreview').DocxPreviewRequest): Promise<import('./workbench/officePreview').DocxPreviewSnapshot>
   cancelDocxPreview?(input: { requestId: string }): Promise<void>
@@ -190,11 +191,13 @@ export interface DesktopAPI {
     sourceId: string
     entry: string
   }): Promise<ComponentCatalogSnapshot>
+  onHtmlBuildStarted?(handler: (input: { documentId: string; requestId: string }) => void): () => void
+  cancelHtmlBuild?(requestId: string): Promise<void>
   exportHtml(input: {
     suggestedName: string
     html: string
     projectPath?: string
-  }): Promise<{ path: string } | null>
+  } | import('./workbench/htmlDocumentExport').HtmlDocumentExportRequest): Promise<{ path: string; warning?: string } | null>
   exportWebPackage(input: {
     suggestedName: string
     bytes: Uint8Array
@@ -263,6 +266,7 @@ export const IPC_CHANNELS = {
   workspaceFiles: 'workspace-files:operate',
   skillCatalog: 'skills:catalog',
   officeDocument: 'office-document:operate',
+  xlsxTrialSeries: 'office-document:xlsx-trial-series',
   pptxPreview: 'pptx-preview:read',
   docxPreview: 'docx-preview:read',
   docxPreviewCancel: 'docx-preview:cancel',
@@ -305,6 +309,8 @@ export const IPC_CHANNELS = {
   deleteComponentCatalogHtmlComponent: 'component-catalog:delete-html-component',
   peekProjectArchive: 'project:peek-archive',
   exportHtml: 'export:write-html',
+  htmlBuildStarted: 'export:html-build-started',
+  cancelHtmlBuild: 'export:cancel-html-build',
   exportWebPackage: 'export:write-web-package',
   exportBinary: 'export:write-binary',
   exportPdf: 'export:write-pdf',

@@ -168,7 +168,7 @@ export async function readComponentProjectFileInput(input: {
   if (html) {
     const styled = applyPageDraftStyle(text!, input.sharedCss)
     const closure = await readHtmlClosure({ htmlPath: filename, rootDir: resourceRoot,
-      sourceHtml: styled, currentSource: input.currentSource })
+      sourceHtml: styled, portableData: true, currentSource: input.currentSource })
     signal?.throwIfAborted()
     return { filename, bytes, text: styled, siblingFiles: closure.siblingFiles, diagnostics: closure.diagnostics.map(issue => ({ ...issue, repairable: true })) }
   }

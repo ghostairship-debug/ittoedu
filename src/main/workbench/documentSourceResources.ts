@@ -113,7 +113,7 @@ export function sourceDocumentFormat(model: DocumentModel, binding: DocumentBind
 
 export interface CaptureDocumentSourceOptions {
   /** Settled source snapshots, or a confirmed disk-write successor of heldVersion; never a new file grant. */
-  currentSource?(filename: string, heldVersion?: string): Promise<string | undefined>
+  currentSource?(filename: string, heldVersion?: string): Promise<Uint8Array | undefined>
   /** The caller selects the source format once, before any temporary path exists. */
   format?: DocumentSourcePublication['format']
   /** First report the read attempt (including missing directories), then the
@@ -131,11 +131,8 @@ function missingResourceReader(binding: DocumentBinding, options: CaptureDocumen
     safeSourceRelative(relative)
     if (binding.kind !== 'file') return undefined
     const directory = path.dirname(path.resolve(binding.path))
-    const current = await options.currentSource?.(path.join(directory, relative))
-    if (current !== undefined) {
-      const bytes = new TextEncoder().encode(current)
-      return { kind: 'file', bytes, version: digest(bytes) }
-    }
+    const bytes = await options.currentSource?.(path.join(directory, relative))
+    if (bytes !== undefined) return { kind: 'file', bytes, version: digest(bytes) }
     root ??= fs.realpath(directory).catch(error => { if (missing(error)) return undefined; throw error })
     const actualRoot = await root
     if (!actualRoot) return undefined
@@ -153,6 +150,32 @@ function retainPackage(resources: DocumentResources, held: DocumentResources, re
   return directory
 }
 
+/** Saving and offline export resolve the same current source and retained dependencies. */
+export async function captureDocumentHtml(model: Extract<DocumentModel, { kind: 'text' | 'markdown' }>,
+  binding: DocumentBinding, options: CaptureDocumentSourceOptions = {}) {
+  const held = sourceResourceFiles(model.resources)
+  if (binding.kind === 'file' && options.currentSource) for (const [relative, bytes] of held) {
+    const current = await options.currentSource(path.resolve(path.dirname(binding.path), relative), digest(bytes))
+    if (current !== undefined) held.set(relative, current)
+  }
+  const read = missingResourceReader(binding, options)
+  return captureHtmlClosure({ html: model.source, portableData: true, siblingFiles: held, extractResources: analyzeHtmlResources,
+    readRelativeDirectory: async relative => {
+      options.onDependencyDirectory?.(relative)
+      // Untitled documents already provided every member in held. The analyzer
+      // still reports a missing directory when it contains no usable images.
+      if (binding.kind === 'untitled') return new Map<string, Uint8Array>()
+      const root = await fs.realpath(path.dirname(binding.path))
+      const files = await readHtmlMediaDirectory(root, root, relative)
+      options.onDependencyDirectory?.(relative, files)
+      return files
+    },
+    readRelative: async relative => {
+      const resource = await read(relative)
+      return resource?.kind === 'file' ? resource.bytes : undefined
+    } })
+}
+
 /** Formats keep their real parsers. Current source sessions and exact acknowledged
  * disk-write successors precede held snapshots; unknown disk changes do not. */
 export async function prepareDocumentSave(model: DocumentModel, binding: DocumentBinding,
@@ -160,27 +183,10 @@ export async function prepareDocumentSave(model: DocumentModel, binding: Documen
   const format = options.format ?? sourceDocumentFormat(model, binding)
   if (!format || model.kind !== 'text' && model.kind !== 'markdown') return { model }
   const resources: DocumentResources = { assets: Object.create(null), components: Object.create(null) }
-  const read = missingResourceReader(binding, options)
   const diagnostics: Diagnostic[] = []
   let references: string[]
   if (format === 'html') {
-    const held = sourceResourceFiles(model.resources)
-    if (binding.kind === 'file' && options.currentSource) for (const [relative, bytes] of held) {
-      const current = await options.currentSource(path.resolve(path.dirname(binding.path), relative), digest(bytes))
-      if (current !== undefined) held.set(relative, new TextEncoder().encode(current))
-    }
-    const closure = await captureHtmlClosure({ html: model.source, siblingFiles: held, extractResources: analyzeHtmlResources,
-      readRelativeDirectory: binding.kind === 'file' ? async relative => {
-        options.onDependencyDirectory?.(relative)
-        const root = await fs.realpath(path.dirname(binding.path))
-        const files = await readHtmlMediaDirectory(root, root, relative)
-        options.onDependencyDirectory?.(relative, files)
-        return files
-      } : undefined,
-      readRelative: async relative => {
-        const resource = await read(relative)
-        return resource?.kind === 'file' ? resource.bytes : undefined
-      } })
+    const closure = await captureDocumentHtml(model, binding, options)
     options.onHtmlResourceSources?.(htmlResourceSources(closure.remoteReferences))
     diagnostics.push(...closure.diagnostics)
     references = closure.localReferences
@@ -193,6 +199,7 @@ export async function prepareDocumentSave(model: DocumentModel, binding: Documen
       else resources.assets[relative] = bytes
     }
   } else {
+    const read = missingResourceReader(binding, options)
     references = await markdownReferences(model.source)
     for (const relative of references) {
       const directory = retainPackage(resources, model.resources, relative)

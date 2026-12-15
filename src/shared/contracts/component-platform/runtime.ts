@@ -121,6 +121,12 @@ export interface ComponentAuthorBinding {
 }
 /** Author increments compose with the program's own transform; width/height resize its content box. */
 export interface ComponentAuthorGeometry {
+  /** Only new gestures on a unique control label move its owning control.
+   * Fractional deltas follow the containing block of a percentage anchor. */
+  control?: true
+  /** Shared frame of an absolutely positioned inline text block. */
+  textBlock?: true
+  fractionX?: number; fractionY?: number
   translateX?: number; translateY?: number; scaleX?: number; scaleY?: number
   width?: number; height?: number; rotation?: number
 }
@@ -132,6 +138,11 @@ export interface ComponentAuthorRecord {
 }
 /** Observed border box in its actual DOM parent; the parent map excludes the object itself. */
 export interface ComponentAuthorGeometryObservation {
+  /** SVG lettering scales as artwork, without an HTML content box to reflow. */
+  resizeMode?: 'scale'
+  control?: { width?: number; height?: number }
+  /** Geometry binds once per block. The selected run keeps its own content address. */
+  textBlock?: { authorKey: string; binding: ComponentAuthorBinding; scope?: ComponentAuthorScope; width?: number; height?: number }
   frame: ComponentFrame
   parentToInstance: AffineTransform
   author: ComponentAuthorGeometry
@@ -144,6 +155,8 @@ export interface ComponentAuthorGeometryObservation {
 /** Ephemeral observations carry the persistent record needed to commit a first local edit. */
 export interface ComponentAuthorSpotInput {
   kind: 'text' | 'image'
+  /** Painted text or image alt for discovery. The author address and initialValue retain their source semantics. */
+  displayText?: string
   /** Current computed CSS for the local text tools; never persisted as author data. */
   textStyle?: Partial<Record<'font-family' | 'font-size' | 'color' | 'fill' | 'font-weight' | 'font-style'
     | 'font-stretch' | 'font-variant' | 'font-kerning' | 'font-feature-settings' | 'font-variation-settings'
@@ -166,6 +179,22 @@ export interface ComponentAuthorSpot extends ComponentAuthorSpotInput {
   id: string
   instanceId: string
   mountGeneration: number
+}
+/** Ephemeral, source-specific author navigation. Paths count childNodes from body. */
+export interface ComponentAuthorRouteStep { path: number[]; label: string; labelPath?: number[] }
+export interface ComponentAuthorRoute {
+  reset: ComponentAuthorRouteStep
+  steps: ComponentAuthorRouteStep[]
+  expected: { path: number[]; text: string }
+}
+export interface ComponentAuthorLocation {
+  elementId?: string
+  authorKey?: string
+  tag?: string
+  /** Zero-based among elements of this tag. */
+  index?: number
+  text?: string
+  route?: ComponentAuthorRoute
 }
 /** Ephemeral author input facts; geometry and edits remain owned by the host. */
 export type ComponentAuthorPointerPhase = 'start' | 'update' | 'end' | 'cancel'
@@ -238,6 +267,7 @@ export interface ComponentRuntimeActivity {
 
 export interface MountedComponent<Data = JsonValue> {
   update(instance: ComponentInstance<Data>): void | Promise<void>
+  revealAuthorLocation?(location: ComponentAuthorLocation): Promise<boolean>
   updatePlacement?(frame: ComponentFrame | undefined): void
   /** Cooperative offscreen pause; retains this mount and its local state. */
   suspend?(): void | Promise<void>
