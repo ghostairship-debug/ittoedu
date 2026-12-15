@@ -30,6 +30,23 @@ function tabFixture() {
   return { port, courses }
 }
 
+it('creates untitled HTML as a text document and opens another recovered draft of the same name by id', async () => {
+  const { port } = tabFixture()
+  const create = vi.spyOn(port.documents!, 'create')
+  const hook = renderHook(() => useDocumentTabsController({ documentPort: port }))
+  await act(async () => { await hook.result.current.createHtml() })
+  expect(create).toHaveBeenCalledWith(expect.objectContaining({ kind: 'text' }), '未命名 HTML 网页.html')
+  await act(async () => { await hook.result.current.createHtml('演示.HTM') })
+  expect(create).toHaveBeenLastCalledWith(expect.objectContaining({ kind: 'text' }), '演示.HTM')
+  port.documents!.read = async id => ({ ...snapshot(id, create.mock.calls[1]![0]),
+    binding: { kind: 'untitled', suggestedName: '演示.HTM' }, dirty: true, recovered: true })
+  await act(async () => { await hook.result.current.focusDocument('restored') })
+  expect(hook.result.current.activeTab).toBe('restored')
+  expect(hook.result.current.tabs.filter(tab => tab.name === '演示.HTM')).toMatchObject([
+    { id: 'file-2', path: '' }, { id: 'restored', path: '', dirty: true },
+  ])
+})
+
 it('keeps an HTML tab during background course publication but honors an explicit course selection', async () => {
   const f = tabFixture()
   const hook = renderHook(({ courses }) => useDocumentTabsController({ documentPort: f.port, courseDocuments: courses }), { initialProps: { courses: f.courses } })

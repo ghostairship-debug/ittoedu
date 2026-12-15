@@ -10,14 +10,17 @@ import { ImageResultCard } from './ImageResultCard'
 import type { ConversationMessage } from '../../shared/workbench/conversations'
 import { captureRendererTiming, type RendererTimingStamp } from '../../shared/workbench/executionDesktop'
 import { ExecutionReplyContent, ReplyLink } from './ExecutionReplyContent'
+import { ExecutionHtmlReplyAction, type HtmlReplyTarget } from './ExecutionHtmlReplyAction'
 import { ExecutionDelegationCard, type ExecutionDelegationTimeline } from './ExecutionDelegationChildren'
-import { isExecutionDelegationItem } from '../../shared/workbench/executionTimelineReadModel'
+import { htmlDraftDocumentId, isExecutionDelegationItem } from '../../shared/workbench/executionTimelineReadModel'
+import { useWorkbenchSurface } from '../lessonWorkspace/view/WorkbenchSurface'
 
 export interface ExecutionTimelineProps {
   projection: ExecutionProjection
   readBlob?(ref: ExecutionBlobRef): Promise<string>
   onLocateDocument?(documentId: string): void
   onOpenSavedFile?(runId: string, itemId: string): void
+  onOpenHtmlReply?(runId: string, source: string): Promise<void>
   imageResults?: ImageResultsDesktopAPI
   searchEvents?(input: { query: string; after?: number; limit?: number }): Promise<ExecutionEventSearchPage>
   workspaceId?: string
@@ -56,29 +59,32 @@ const statusLabel = (status?: string) => ({
   saved: '已保存', written: '已写入', generated: '已生成',
 }[status ?? ''] ?? status ?? '')
 
-function ReplyCopyAction({ text, readText, version }: { text?: string; readText?(): Promise<string>; version?: number }) {
+function ReplyCopyAction({ text, readText, version, more, target }: {
+  text: string; readText?(): Promise<string>; version?: number; more?: boolean; target?: HtmlReplyTarget
+}) {
   const [result, setResult] = useState<'idle' | 'copied' | 'failed'>('idle')
   useEffect(() => { setResult('idle') }, [text, version])
   const copy = async () => {
     setResult('idle')
-    try { await navigator.clipboard.writeText(readText ? await readText() : text ?? ''); setResult('copied') }
+    try { await navigator.clipboard.writeText(readText ? await readText() : text); setResult('copied') }
     catch { setResult('failed') }
   }
   return <div className="execution-reply__actions">
     <button type="button" aria-label="复制内容" title="复制这段已收到的完整内容" onClick={() => void copy()}><Copy size={14} /></button>
+    {target && <ExecutionHtmlReplyAction key={version} target={target} shown={text} readMore={more ? readText : undefined} />}
     {result === 'copied' && <small role="status">已复制</small>}
     {result === 'failed' && <small role="alert">复制失败，请重试。</small>}
   </div>
 }
-function TextContent({ text, reply = false }: { text: string; reply?: boolean }) {
+function TextContent({ text, reply = false, target }: { text: string; reply?: boolean; target?: HtmlReplyTarget }) {
   const [limit, setLimit] = useState(TEXT_PAGE)
   const safe = useMemo(() => reply ? text : readableExecutionText(text), [text, reply])
   return <>
     {reply ? <ExecutionReplyContent text={safe.slice(0, limit)} /> : <pre className="execution-timeline__content">{safe.slice(0, limit)}</pre>}
     {safe.length > limit && <button type="button" onClick={() => setLimit(value => value + TEXT_PAGE)}>继续读取内容（剩余 {safe.length - limit} 字符）</button>}
-    {reply && safe.length > 0 && <ReplyCopyAction text={safe} />}</>
+    {reply && safe.length > 0 && <ReplyCopyAction text={safe.slice(0, limit)} readText={async () => safe} more={safe.length > limit} target={target} />}</>
 }
-function BlobContent({ content, readBlob, reply = false }: { content: Extract<ExecutionContent, { kind: 'blob' }>; readBlob?: (ref: ExecutionBlobRef) => Promise<string>; reply?: boolean }) {
+function BlobContent({ content, readBlob, reply = false, target }: { content: Extract<ExecutionContent, { kind: 'blob' }>; readBlob?: (ref: ExecutionBlobRef) => Promise<string>; reply?: boolean; target?: HtmlReplyTarget }) {
   const [text, setText] = useState<string | null>(null), [error, setError] = useState(''), [busy, setBusy] = useState(false)
   const generation = useRef(0)
   useEffect(() => { ++generation.current; setText(null); setError(''); setBusy(false); return () => { ++generation.current } }, [content.ref.id])
@@ -90,13 +96,18 @@ function BlobContent({ content, readBlob, reply = false }: { content: Extract<Ex
     catch { if (ticket === generation.current) setError('完整内容暂不可读取，可以重试。') }
     finally { if (ticket === generation.current) setBusy(false) }
   }
-  if (text !== null) return <TextContent text={text} reply={reply} />
+  if (text !== null) return <TextContent text={text} reply={reply} target={target} />
   return <div className="execution-timeline__blob">
     <button type="button" onClick={() => void load()} disabled={!readBlob || busy}>{busy ? '读取中…' : `读取完整内容（${content.ref.bytes} 字节）`}</button>
     {error && <span role="alert">{error}</span>}
   </div>
 }
-function WindowTextContent({ item, part, readBody, snapshotVersion }: { item: DisplayItem; part: Extract<ExecutionTimelineBodyWindow['parts'][number], { kind: 'text' }>; readBody: ReadBody; snapshotVersion?: object }) {
+async function completeText(item: DisplayItem, part: number, readBody: ReadBody) {
+  const page = await readBody({ runId: item.runId, itemId: item.itemId, part, complete: true })
+  if (page.hasMore || page.offset !== 0 || page.text.length !== page.total) throw new Error('回复未读取完整，请重试。')
+  return page.text
+}
+function WindowTextContent({ item, part, readBody, snapshotVersion, target }: { item: DisplayItem; part: Extract<ExecutionTimelineBodyWindow['parts'][number], { kind: 'text' }>; readBody: ReadBody; snapshotVersion?: object; target?: HtmlReplyTarget }) {
   const [limit, setLimit] = useState(TEXT_PAGE), [loaded, setLoaded] = useState<ExecutionTimelineBodyPage | null>(null), [error, setError] = useState('')
   const ticket = useRef(0), sequence = useRef(item.sequence), snapshot = useRef(snapshotVersion), loadedSnapshot = useRef(snapshotVersion)
   sequence.current = item.sequence; snapshot.current = snapshotVersion
@@ -115,17 +126,21 @@ function WindowTextContent({ item, part, readBody, snapshotVersion }: { item: Di
     {reply ? <ExecutionReplyContent text={shown.text} /> : <pre className="execution-timeline__content">{shown.text}</pre>}
     {shown.hasMore && <button type="button" onClick={() => setLimit(value => value + TEXT_PAGE)}>继续读取内容（剩余 {shown.total - shown.offset - shown.text.length} 字符）</button>}
     {error && <p role="alert">{error}</p>}
-    {reply && shown.total > 0 && <ReplyCopyAction version={item.sequence} readText={async () => {
-      const page = await readBody({ runId: item.runId, itemId: item.itemId, part: part.part, complete: true })
-      return page.text
-    }} />}</>
+    {reply && shown.total > 0 && <ReplyCopyAction version={item.sequence} target={target} text={shown.text}
+      more={shown.hasMore || shown.offset !== 0} readText={() => completeText(item, part.part, readBody)} />}</>
 }
-function WindowBodyContent({ item, body, readBody, readBlob, snapshotVersion }: { item: DisplayItem; body: ExecutionTimelineBodyWindow; readBody: ReadBody; snapshotVersion?: object } & Pick<ExecutionTimelineProps, 'readBlob'>) {
-  return <>{body.parts.map((part, index) => part.kind === 'text' ? <WindowTextContent key={part.part} item={item} part={part} readBody={readBody} snapshotVersion={snapshotVersion} />
-    : <BlobContent key={`${index}:${part.ref.id}`} content={part} readBlob={readBlob} reply={item.type === 'text'} />)}</>
+function WindowBodyContent({ item, body, readBody, readBlob, snapshotVersion, onOpenHtmlReply }: { item: DisplayItem; body: ExecutionTimelineBodyWindow; readBody: ReadBody; snapshotVersion?: object } & Pick<ExecutionTimelineProps, 'readBlob' | 'onOpenHtmlReply'>) {
+  const target: HtmlReplyTarget | undefined = onOpenHtmlReply && { runId: item.runId, open: onOpenHtmlReply }
+  if (target && body.parts.length > 1) target.readWhole = async () => (await Promise.all(body.parts.map(part => {
+    if (part.kind === 'text') return completeText(item, part.part, readBody)
+    if (!readBlob) throw new Error('完整回复暂不可读取，请重试。')
+    return readBlob(part.ref)
+  }))).join('')
+  return <>{body.parts.map((part, index) => part.kind === 'text' ? <WindowTextContent key={part.part} item={item} part={part} readBody={readBody} snapshotVersion={snapshotVersion} target={target} />
+    : <BlobContent key={`${index}:${part.ref.id}`} content={part} readBlob={readBlob} reply={item.type === 'text'} target={target} />)}</>
 }
-const ItemContent = memo(function ItemContent({ item, readBlob, readBody, snapshotVersion }: Pick<ExecutionTimelineProps, 'readBlob'> & { item: DisplayItem; readBody?: ReadBody; snapshotVersion?: object }) {
-  if ('body' in item && readBody) return <WindowBodyContent item={item} body={item.body} readBody={readBody} readBlob={readBlob} snapshotVersion={snapshotVersion} />
+const ItemContent = memo(function ItemContent({ item, readBlob, readBody, snapshotVersion, onOpenHtmlReply }: Pick<ExecutionTimelineProps, 'readBlob' | 'onOpenHtmlReply'> & { item: DisplayItem; readBody?: ReadBody; snapshotVersion?: object }) {
+  if ('body' in item && readBody) return <WindowBodyContent item={item} body={item.body} readBody={readBody} readBlob={readBlob} snapshotVersion={snapshotVersion} onOpenHtmlReply={onOpenHtmlReply} />
   return null
 })
 const detailLabels = { input: '参数', output: '工具输出', diff: '实际差异', error: '错误详情' } as const
@@ -148,13 +163,34 @@ function QuestionRecord({ item, ended }: { item: DisplayItem; ended: boolean }) 
     {item.data.error && item.data.status !== 'answered' && <p>{readableExecutionData(item.data.error)}</p>}
   </article>
 }
-const TimelineItemCard = memo(function TimelineItemCard({ item, conversationId, facts, ended, endStatus, parentLabel, runCommitSequence, readBlob, readBody, onLocateDocument, onOpenSavedFile, imageResults, workspaceId, expanded, onExpanded, snapshotVersion, delegation }: Omit<ExecutionTimelineProps, 'projection'> & {
+function OpenDraftButton({ documentId, name, onLocateDocument }: Pick<ExecutionTimelineProps, 'onLocateDocument'> & { documentId: string; name?: string }) {
+  const surface = useWorkbenchSurface()
+  const [failed, setFailed] = useState(false)
+  return <>
+    <button type="button" className="execution-timeline__file-result" title={name} disabled={!onLocateDocument} onClick={async () => {
+      setFailed(false)
+      try {
+        await onLocateDocument?.(documentId)
+        // The same tab may already be active behind the conversation.
+        surface?.showDocument()
+      } catch { setFailed(true) }
+    }}><FileText size={15} /><span>打开草稿{name ? `：${readableExecutionData(name)}` : ''}</span><ArrowRight size={14} /></button>
+    {failed && <p role="alert">无法打开这份网页草稿，请检查它是否已关闭。</p>}
+  </>
+}
+const TimelineItemCard = memo(function TimelineItemCard({ item, conversationId, facts, ended, endStatus, parentLabel, runCommitSequence, readBlob, readBody, onLocateDocument, onOpenSavedFile, onOpenHtmlReply, imageResults, workspaceId, expanded, onExpanded, snapshotVersion, delegation }: Omit<ExecutionTimelineProps, 'projection'> & {
   item: DisplayItem; expanded: boolean; onExpanded(open: boolean): void; conversationId: string; readBody?: ReadBody; snapshotVersion?: object
   facts: Pick<ExecutionTimelineItemFact, 'documentId' | 'application' | 'save'>; ended: boolean; endStatus?: string; parentLabel?: string; runCommitSequence?: number
 }) {
   const source = item.source === 'external-mcp' ? '外部 MCP · 仅显示实际工具事实' : ''
   if (item.type === 'tool' && item.source === 'builtin' && item.data.question) return <QuestionRecord item={item} ended={ended} />
   const incompleteAfterEnd = Boolean(ended && ['running', 'executing', 'pending', 'queued', 'stopping', 'waiting', 'approval'].includes(item.data.status ?? ''))
+  const draftId = htmlDraftDocumentId(item)
+  if (draftId) return <article data-execution-item={`${item.runId}:${item.itemId}`} className="execution-timeline__card execution-timeline__card--document-commit" aria-label="网页草稿">
+    <header><strong>{readableExecutionData(item.data.label || '网页草稿已创建')}</strong></header>
+    <ItemContent item={item} readBlob={readBlob} readBody={readBody} snapshotVersion={snapshotVersion} />
+    <OpenDraftButton documentId={draftId} name={item.data.documentName} onLocateDocument={onLocateDocument} />
+  </article>
   const displayedStatus = item.type === 'text' ? '' : ['run.state', 'run.end'].includes(item.type) && (endStatus ?? item.data.status) === 'completed' ? '本轮已结束'
     : item.type === 'run.state' && ended && !item.data.label ? statusLabel(endStatus) : incompleteAfterEnd ? '任务已结束' : statusLabel(item.data.status)
   const operationItem = item.type === 'tool' || item.type === 'document.commit' || item.type === 'document.save'
@@ -167,7 +203,7 @@ const TimelineItemCard = memo(function TimelineItemCard({ item, conversationId, 
     {item.type === 'image' && item.data.jobId && imageResults && workspaceId && conversationId
       ? <ImageResultCard api={imageResults} refreshVersion={runCommitSequence}
         owner={{ workspaceId, conversationId, runId: item.runId, jobId: item.data.jobId }} />
-      : <ItemContent item={item} readBlob={readBlob} readBody={readBody} snapshotVersion={snapshotVersion} />}
+      : <ItemContent item={item} readBlob={readBlob} readBody={readBody} snapshotVersion={snapshotVersion} onOpenHtmlReply={onOpenHtmlReply} />}
     {item.data.webSources?.length ? <ul aria-label="搜索来源">{item.data.webSources.map(source =>
       <li key={source.url}><ReplyLink href={source.url}>{source.title || source.url}</ReplyLink></li>)}</ul> : null}
     {operationItem && <dl className="execution-timeline__facts">
@@ -219,6 +255,7 @@ const TimelineItemCard = memo(function TimelineItemCard({ item, conversationId, 
   && previous.readBlob === next.readBlob
   && previous.onLocateDocument === next.onLocateDocument
   && previous.onOpenSavedFile === next.onOpenSavedFile
+  && previous.onOpenHtmlReply === next.onOpenHtmlReply
   && previous.imageResults === next.imageResults
   && previous.workspaceId === next.workspaceId
   && (!isExecutionDelegationItem(next.item) || previous.delegation === next.delegation))
@@ -289,7 +326,7 @@ function useLayoutVersion(values: readonly unknown[]): object {
 function timelineItems(node: HTMLElement): HTMLElement[] {
   return [...node.querySelectorAll<HTMLElement>('[data-execution-item]')].filter(item => item.closest('.execution-timeline') === node)
 }
-function ControlledTimeline({ window: control, readBlob, onLocateDocument, onOpenSavedFile, imageResults, workspaceId, latestRequest,
+function ControlledTimeline({ window: control, readBlob, onLocateDocument, onOpenSavedFile, onOpenHtmlReply, imageResults, workspaceId, latestRequest,
   searchEvents, historySearchOpen, onHistorySearchClose, onFirstVisible, readings, snapshotVersion, delegation }: ExecutionTimelineWindowProps & { readings: Map<string, ReadingState>; snapshotVersion?: object }) {
   const page = control.page
   const groupEpoch = useMemo(() => ({}), [snapshotVersion, page.userHistoryRevision, page.userHistoryOffset])
@@ -337,7 +374,7 @@ function ControlledTimeline({ window: control, readBlob, onLocateDocument, onOpe
   // public snapshots additionally carry a local epoch, since they need not use it.
   // Compare only mounted content/facts and rendered page controls, never the cursor.
   const layoutValues: unknown[] = [snapshotVersion, page.start, page.end, page.total, following, error, activityText,
-    historySearchOpen ?? localSearchOpen, Boolean(onOpenSavedFile), Boolean(onLocateDocument), imageResults, workspaceId,
+    historySearchOpen ?? localSearchOpen, Boolean(onOpenSavedFile), Boolean(onOpenHtmlReply), Boolean(onLocateDocument), imageResults, workspaceId,
     delegation?.interaction.selected[page.conversationId]]
   const itemLayout = (item: ExecutionTimelineWindowItem) => {
     const fact = facts.get(JSON.stringify([item.runId, item.itemId]))!
@@ -464,11 +501,17 @@ function ControlledTimeline({ window: control, readBlob, onLocateDocument, onOpe
       if (frames) { cancelAnimationFrame(frames.first); if (frames.second !== undefined) cancelAnimationFrame(frames.second) }
     }
   }, [layoutVersion, Boolean(onFirstVisible)])
+  const draftRuns = new Set(visibleEntries.flatMap(entry => entry.kind === 'item' && htmlDraftDocumentId(entry.item) ? [entry.item.runId] : []))
   const card = (item: ExecutionTimelineWindowItem) => {
     const key = `${item.runId}:${item.itemId}`, fact = facts.get(JSON.stringify([item.runId, item.itemId]))!
+    const answer = item.type === 'text' && item.source === 'builtin' && fact.endStatus === 'completed'
+      && !item.parentItemId && !draftRuns.has(item.runId)
+      && (!item.data.label || item.data.label === '最终回答' || item.data.label === '回复')
+      && (!item.data.status || item.data.status === 'completed')
     return <TimelineItemCard key={key} item={item} conversationId={page.conversationId} facts={fact} ended={fact.ended} endStatus={fact.endStatus}
       parentLabel={fact.parent ? readableExecutionData(fact.parent.label || titles[fact.parent.type]) : undefined} runCommitSequence={fact.runCommitSequence}
       readBlob={readBlob} readBody={control.readBody} onLocateDocument={onLocateDocument} onOpenSavedFile={onOpenSavedFile}
+      onOpenHtmlReply={answer ? onOpenHtmlReply : undefined}
       imageResults={imageResults} workspaceId={workspaceId} expanded={expanded.has(key)} onExpanded={open => toggle(key, open)} snapshotVersion={snapshotVersion}
       delegation={isExecutionDelegationItem(item) ? delegation : undefined} />
   }

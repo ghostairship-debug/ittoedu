@@ -3,6 +3,9 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { promises as fs } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
+import { HostToolCoordinator, type HostToolServices } from '../../src/core/tools/HostToolServices'
+import { delegationArtifactSource } from '../../src/core/tools/HostArtifactTools'
+import { createNativeTaskRequirementsSource } from '../../src/main/workbench/delegation/nativeTaskRequirements'
 import { DelegationJobService } from '../../src/main/workbench/delegation/DelegationJobService'
 import { NativeTaskRunner, type NativeExecutionEnginePort } from '../../src/main/workbench/delegation/NativeTaskRunner'
 import { workbenchServiceSchemas } from '../../src/core/tools/WorkbenchServiceTools'
@@ -20,11 +23,11 @@ const input = { runId: 'parent', jobId: 'native-text', taskId: 'text-delivery', 
 const result: DelegationExecutionResult = { taskId: input.taskId, status: 'verified', artifacts: [],
   candidateComplete: true, childRunId: 'child', summary: 'A compact summary is not a final deliverable.',
   reason: 'child completed', externalChangesPossible: true }
-async function fixture(run: NativeTaskRunner['run']) {
+async function fixture(run: NativeTaskRunner['run'], requirements?: NativeTaskRunner['requirements']) {
   const root = await fs.mkdtemp(path.join(tmpdir(), 'guoling-text-delivery-'))
   roots.push(root)
   const locations = { directory: path.join(root, 'jobs'), copyRootBase: path.join(root, 'copies') }
-  const options = { ...locations, nativeRunner: { run, available: () => true, message: async () => {} } }
+  const options = { ...locations, nativeRunner: { run, requirements, available: () => true, message: async () => {} } }
   const service = new DelegationJobService(options)
   services.push(service)
   return { service, options }
@@ -66,6 +69,39 @@ it('seals the full final body with incomplete status and keeps a frozen report.m
   const sealed = await restored.readArtifact('parent', input.jobId, 'report.md')
   expect(Buffer.from(sealed.bytes).toString()).toBe(text)
   expect(sealed.candidateComplete).toBe(false)
+})
+
+it.each(['pages/index.html', 'report.md'])('carries referenced originals with the sealed %s body to a downstream reader', async entry => {
+  const image = 'jobs/delegate-photos/assets/原图 1.png'
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=', 'base64')
+  const relative = path.posix.relative(path.posix.dirname(entry), image)
+  const url = relative.replace(' ', '%20')
+  const text = entry === 'report.md' ? `![原图](${url})` : `<img src="${url}"><img src="../../outside.png">`
+  let workspace = ''
+  const { service, options } = await fixture(async request => {
+    workspace = request.copyRoot
+    return { ...result, textDelivery: { text, complete: true } }
+  }, entry === 'report.md' ? undefined : async runId => createNativeTaskRequirementsSource({ runId, input: { instruction: '' } },
+    { context: { mode: 'isolated' }, current: { id: 'page', task: '制作网页', textProduct: entry } }))
+  const jobId = 'delegate-page'
+  await service.startNative({ ...input, jobId, sources: [image, 'unused.png'].map(name => ({ name, bytes: png,
+    source: delegationArtifactSource('delegate-photos', name), mimeType: 'image/png', version: 'frozen' })) })
+  const ready = await service.wait(input.runId, jobId, 5000)
+  expect(ready).toMatchObject({ status: 'ready', outputNames: [entry], artifacts: [{ name: entry }, { name: image }] })
+  await fs.unlink(path.join(workspace, image))
+
+  const restored = new DelegationJobService(options)
+  const status: NonNullable<HostToolServices['jobs']>['status'] = async ref => {
+    const snapshot = await restored.status(ref.runId, ref.jobId)
+    return { kind: 'delegation', jobId: ref.jobId, status: snapshot.status, terminal: snapshot.terminal, snapshot }
+  }
+  const host = new HostToolCoordinator({ jobs: { status, wait: status, logs: vi.fn(), cancel: vi.fn() },
+    delegation: { availability: vi.fn(), startManaged: vi.fn(), cancel: vi.fn(), cancelRun: vi.fn(),
+      readArtifact: (...args) => restored.readArtifact(...args) } }, {} as never, {} as never)
+  await host.beginRun({ runId: input.runId, actor: 'agent', documents: [], fileAccess: { permission: 'workspace', workspaceRoot: workspace } })
+  const group = await host.readArtifactGroup(input.runId, delegationArtifactSource(jobId, entry))
+  expect(group?.text).toEqual(text)
+  expect(group?.siblingFiles?.get(relative)).toEqual(new Uint8Array(png))
 })
 
 it('does not seal a progress summary when the executor has no authoritative final text', async () => {

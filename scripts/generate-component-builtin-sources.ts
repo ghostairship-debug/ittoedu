@@ -18,6 +18,8 @@ export async function generateComponentBuiltinSources(root = projectRoot): Promi
     if (source === undefined) {
       const result = await build({
         absWorkingDir: root,
+        // A worktree can share node_modules via a junction. Keep source comments relative to this project.
+        preserveSymlinks: true,
         entryPoints: [path.join(root, 'src/components/builtin-source', entry)],
         outfile: 'component.js',
         bundle: true, platform: 'browser', format: 'esm', target: compatibility.target,

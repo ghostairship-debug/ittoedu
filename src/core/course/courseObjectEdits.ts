@@ -505,6 +505,7 @@ function prepareCourseObjectPasteWithExtraction(source: CourseObjectClipboardSou
   const instances = copiedIds.map(id => {
     const item = structuredClone(source.project.instances[id])
     rebindCopiedFrameLink(item, idMap)
+    professionalCopy.rebindTableLink(item)
     if (rangePopovers.has(id)) item.attachments = structuredClone(rangePopovers.get(id)!)
     return { ...item, id: mapId(id), data: professionalKey(id) === 'guoling.interactions'
       ? rebindRules(item.data, id)

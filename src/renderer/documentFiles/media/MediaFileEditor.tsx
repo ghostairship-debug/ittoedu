@@ -1,4 +1,4 @@
-import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type PointerEvent } from 'react'
+import { forwardRef, lazy, Suspense, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type PointerEvent } from 'react'
 import type { FileArtifactBinding, MediaFileDraftInput, MediaFileEditorPort, MediaFileOperation, MediaFileSnapshot, MediaPoint, MediaRectangle } from '../../../shared/workbench/mediaFiles'
 import { useImageTools, type GestureMode } from './ImageTools'
 import { MediaFileDraft } from './mediaFileDraft'
@@ -10,6 +10,8 @@ import { Hand, Redo2, RefreshCw, RotateCw, Undo2 } from 'lucide-react'
 import { FitRow } from '../../ui/FitRow'
 import { useDocumentCanvas } from '../DocumentCanvas'
 import './mediaFileEditor.css'
+
+const GlbModelEditor = lazy(() => import('./GlbModelEditor'))
 
 export interface MediaFileEditorProps {
   snapshot: MediaFileSnapshot
@@ -50,6 +52,19 @@ export const MediaFileEditor = forwardRef<MediaFileEditorHandle, MediaFileEditor
   const [points, setPoints] = useState<MediaPoint[]>([])
   const [pdfReady, setPdfReady] = useState(false)
   const gesture = useRef<MediaPoint[]>([])
+  const modelGesture = useRef(false)
+  const pendingPosition = useRef<HTMLInputElement | null>(null)
+  const [typingPosition, setTypingPosition] = useState(false)
+  const onInputDraft = useCallback((input: HTMLInputElement | null) => {
+    pendingPosition.current = input
+    setTypingPosition(Boolean(input))
+  }, [])
+  const [movingModel, setMovingModel] = useState(false)
+  const setModelGesture = useCallback((active: boolean) => {
+    modelGesture.current = active
+    setMovingModel(active)
+  }, [])
+  const hasGesture = () => gesture.current.length > 0 || modelGesture.current
   const [activePointer, setActivePointer] = useState<number | null>(null)
   const inkPreview = useRef<SVGPolylineElement>(null)
   const drawnPoints = useRef(0)
@@ -63,11 +78,12 @@ export const MediaFileEditor = forwardRef<MediaFileEditorHandle, MediaFileEditor
   const currentPage = Math.min(page, Math.max(0, lastPage))
   const disabled = Boolean(state.busy) || !state.previewReady || !content.editable || content.kind === 'pdf' && !pdfReady
   const mediaPage = useRef<HTMLDivElement>(null)
+  const editor = useRef<HTMLElement>(null)
   // StrictMode replays effects on the same retained draft. Release on real unmount.
-  useEffect(() => () => { queueMicrotask(() => { if (!mediaPage.current) draft.dispose() }) }, [draft])
+  useEffect(() => () => { queueMicrotask(() => { if (!editor.current) draft.dispose() }) }, [draft])
   useEffect(() => () => { if (gestureFrame.current !== null) cancelAnimationFrame(gestureFrame.current) }, [])
   useEffect(() => { draft.rebind(snapshot.binding) }, [draft, snapshot.binding])
-  useEffect(() => { onDirtyChange?.(state.operations.length > 0) }, [state.operations.length, onDirtyChange])
+  useEffect(() => { onDirtyChange?.(state.operations.length > 0 || typingPosition) }, [state.operations.length, typingPosition, onDirtyChange])
   useEffect(() => {
     if (content.kind !== 'image') { setImageUrl(null); return }
     const url = URL.createObjectURL(new Blob([content.bytes.slice().buffer], { type: content.mimeType }))
@@ -77,7 +93,7 @@ export const MediaFileEditor = forwardRef<MediaFileEditorHandle, MediaFileEditor
   const apply = (operation: MediaFileOperation) => { if (!closeSuspended.current) { setSavedMessage(''); void draft.apply(operation) } }
   useLayoutEffect(() => {
     const node = mediaPage.current
-    if (!node || disabled || activePointer !== null || closeInputSuspended) return
+    if (!node || disabled || content.kind === 'glb' || activePointer !== null || closeInputSuspended) return
     const target: MediaRegionTarget = {
       kind: content.kind, page: currentPage, autoSave,
       current: () => node.isConnected && !node.closest('[hidden]') && mediaRegionTarget(node) === target
@@ -133,12 +149,13 @@ export const MediaFileEditor = forwardRef<MediaFileEditorHandle, MediaFileEditor
     })
   }
   const drain = async () => {
+    pendingPosition.current?.blur()
     if (draft.read().busy) await new Promise<void>(resolve => {
       const unsubscribe = draft.subscribe(() => { if (!draft.read().busy) { unsubscribe(); resolve() } })
     })
     return draft.read().previewReady
   }
-  const canSave = () => !closeSuspended.current && !gesture.current.length
+  const canSave = () => !closeSuspended.current && !hasGesture()
   const save = async () => {
     if (!canSave() || !await drain() || !canSave()) return false
     if (!draft.read().operations.length) return true
@@ -156,20 +173,21 @@ export const MediaFileEditor = forwardRef<MediaFileEditorHandle, MediaFileEditor
   }
   saveLatest.current = save
   useEffect(() => {
-    if (!autoSave || activePointer !== null || !state.operations.length || state.busy || state.error || !state.previewReady) return
+    if (!autoSave || activePointer !== null || movingModel || typingPosition || !state.operations.length || state.busy || state.error || !state.previewReady) return
     const timer = setTimeout(() => { void saveLatest.current() }, 800)
     return () => clearTimeout(timer)
-  }, [autoSave, activePointer, state.operations, state.busy, state.error, state.previewReady])
+  }, [autoSave, activePointer, movingModel, typingPosition, state.operations, state.busy, state.error, state.previewReady])
   useImperativeHandle(ref, () => ({
     flush: save, saveAs, drain,
     binding: () => draft.read().base.binding,
     rebind: binding => draft.rebind(binding),
     captureCopyDraft: () => {
-      if (gesture.current.length) throw new Error('请完成当前媒体手势后再复制当前稿')
+      if (hasGesture()) throw new Error('请完成当前媒体手势后再复制当前稿')
+      pendingPosition.current?.blur()
       return draft.captureCopyDraft()
     },
     suspendForClose: (mode = 'discard') => {
-      if (mode === 'finalize' && gesture.current.length) {
+      if (mode === 'finalize' && hasGesture()) {
         setSavedMessage('请完成当前媒体编辑手势后再关闭。')
         return false
       }
@@ -185,7 +203,7 @@ export const MediaFileEditor = forwardRef<MediaFileEditorHandle, MediaFileEditor
     preserveDraft: async () => {
       if (!await drain()) return false
       if (!draft.read().operations.length) return true
-      setSavedMessage('当前图片或 PDF 编辑尚未保存，请先保存或撤销后再关闭应用。')
+      setSavedMessage(content.kind === 'glb' ? '当前模型尚未保存，请先保存或撤销后再关闭应用。' : '当前图片或 PDF 编辑尚未保存，请先保存或撤销后再关闭应用。')
       return false
     },
   }))
@@ -216,11 +234,13 @@ export const MediaFileEditor = forwardRef<MediaFileEditorHandle, MediaFileEditor
     if (mode === 'crop') setMode('select')
   }
   const pendingRect = points.length ? rectBetween(points[0]!, points.at(-1)!) : null
-  const dimensions = content.kind === 'image' ? content : content.pages[currentPage]
+  const dimensions = content.kind === 'image' ? content : content.kind === 'pdf' ? content.pages[currentPage] : undefined
   const canvas = useDocumentCanvas(dimensions, !imageTools.draw || disabled, activePointer !== null)
   const status = state.busy === 'preview' ? '正在生成编辑预览…' : state.busy === 'reload' ? '正在重新读取…'
-    : savedMessage || (state.operations.length ? `${state.operations.length} 项编辑尚未保存` : content.kind === 'image' ? `${content.width} × ${content.height}` : `${content.pages.length} 页`)
-  return <section className="media-file-editor" aria-label={content.kind === 'pdf' ? 'PDF 查看与编辑' : '图片查看与编辑'} inert={closeInputSuspended || undefined}
+    : savedMessage || (state.operations.length ? `${state.operations.length} 项编辑尚未保存` : content.kind === 'image' ? `${content.width} × ${content.height}`
+      : content.kind === 'pdf' ? `${content.pages.length} 页` : 'GLB 三维模型')
+  return <section className="media-file-editor" ref={editor}
+    aria-label={content.kind === 'glb' ? '三维模型编辑' : content.kind === 'pdf' ? 'PDF 查看与编辑' : '图片查看与编辑'} inert={closeInputSuspended || undefined}
     onKeyDown={event => {
       if (event.defaultPrevented || isEditorTextInputEvent(event.nativeEvent)) return
       if (event.key === 'Escape') { event.preventDefault(); clearGesture(); setMode('select'); return }
@@ -228,12 +248,12 @@ export const MediaFileEditor = forwardRef<MediaFileEditorHandle, MediaFileEditor
       if (shortcut === 'save' || shortcut === 'save-as') { event.preventDefault(); void (shortcut === 'save-as' ? saveAs() : save()) }
       if (shortcut === 'undo' || shortcut === 'redo') { event.preventDefault(); void (shortcut === 'redo' ? draft.redo() : draft.undo()) }
     }}>
-    <div className="media-file-editor__bars">
+    <div className={content.kind === 'glb' ? 'media-file-editor__model-bar' : 'media-file-editor__bars'}>
       <FitRow className="document-toolbar media-file-editor__toolbar" outerClassName="document-toolbar-shell" role="toolbar" aria-label="文件轻编辑">
         <button type="button" aria-label="撤销" title="撤销" disabled={!state.operations.length || state.busy === 'save' || state.busy === 'reload'} onClick={() => void draft.undo()}><Undo2 size={16} /></button>
         <button type="button" aria-label="重做" title="重做" disabled={!state.redo.length || Boolean(state.busy)} onClick={() => void draft.redo()}><Redo2 size={16} /></button>
-        <span className="file-save-pair">
-          <button type="button" disabled={!state.operations.length || disabled} onClick={() => void save()}>{state.busy === 'save' ? '保存中…' : '保存'}</button>
+        <span className="file-save-pair" onMouseDown={event => { if (pendingPosition.current) event.preventDefault() }}>
+          <button type="button" disabled={(!state.operations.length && !typingPosition) || disabled} onClick={() => void save()}>{state.busy === 'save' ? '保存中…' : '保存'}</button>
           {port.saveAs && <button type="button" disabled={Boolean(state.busy) || !state.previewReady} onClick={() => void saveAs()}>另存为</button>}
         </span>
         <label className="media-file-editor__autosave" title="自动保存当前文件"><input type="checkbox" role="switch" checked={autoSave} disabled={!content.editable} onChange={event => setAutoSave(event.currentTarget.checked)} />自动保存</label>
@@ -242,9 +262,9 @@ export const MediaFileEditor = forwardRef<MediaFileEditorHandle, MediaFileEditor
         }}><RefreshCw size={15} /></button>
         <span className="document-toolbar__divider" />
         <span role="status" className="media-file-editor__status">{status}</span>
-        {canvas.controls}
+        {content.kind !== 'glb' && canvas.controls}
       </FitRow>
-      <FitRow className="document-toolbar media-file-editor__tools" outerClassName="document-toolbar-shell" role="toolbar" aria-label={content.kind === 'image' ? '图片工具' : 'PDF 标注'}>
+      {content.kind !== 'glb' && <FitRow className="document-toolbar media-file-editor__tools" outerClassName="document-toolbar-shell" role="toolbar" aria-label={content.kind === 'image' ? '图片工具' : 'PDF 标注'}>
         <button type="button" title="浏览 · 拖动画布" aria-pressed={mode === 'select'} onClick={() => setMode('select')}><Hand size={15} aria-hidden="true" />浏览</button>
         <span className="document-toolbar__divider" />
         {content.kind === 'image' && <>
@@ -268,14 +288,17 @@ export const MediaFileEditor = forwardRef<MediaFileEditorHandle, MediaFileEditor
           <button type="button" disabled={disabled || currentPage >= lastPage} onClick={() => { apply({ type: 'pdf.move-page', from: currentPage, to: currentPage + 1 }); setPage(currentPage + 1) }}>向后移一页</button>
           <button type="button" disabled={disabled || lastPage === 0} onClick={() => apply({ type: 'pdf.delete-page', page: currentPage })}>删除本页</button>
         </div>}
-      </FitRow>
+      </FitRow>}
     </div>
     {content.kind === 'image' && imageTools.controls}
-    <p className="media-file-editor__notice">{content.kind === 'image' && !content.editable ? content.editReason
+    {content.kind !== 'glb' && <p className="media-file-editor__notice">{content.kind === 'image' && !content.editable ? content.editReason
       : '保存会写入原文件。仅未保存的编辑可撤销。'}
-      {mode === 'crop' && ' 在图片上拖出要保留的区域。'}{mode === 'ink' && ' 在画面上拖动画笔。'}{mode === 'highlight' && ' 在页面上拖出高亮区域。'}</p>
+      {mode === 'crop' && ' 在图片上拖出要保留的区域。'}{mode === 'ink' && ' 在画面上拖动画笔。'}{mode === 'highlight' && ' 在页面上拖出高亮区域。'}</p>}
     {state.error && <p role="alert" className="media-file-editor__error">{state.error} 当前草稿已保留。</p>}
-    <div className="document-canvas media-file-editor__scroll" {...canvas.viewport}>
+    {content.kind === 'glb' ? <Suspense fallback={<p role="status">正在加载三维视图…</p>}>
+      <GlbModelEditor bytes={content.bytes} disabled={disabled || closeInputSuspended} apply={apply}
+        onGesture={setModelGesture} onInputDraft={onInputDraft} />
+    </Suspense> : <div className="document-canvas media-file-editor__scroll" {...canvas.viewport}>
       <div ref={mediaPage} className="media-file-editor__page" style={{ width: canvas.width * canvas.scale, height: canvas.height * canvas.scale,
         left: canvas.left, top: canvas.top }}>
         {content.kind === 'image' ? imageUrl && <img src={imageUrl} alt="当前图片" draggable={false} />
@@ -304,6 +327,6 @@ export const MediaFileEditor = forwardRef<MediaFileEditorHandle, MediaFileEditor
             : mode !== 'place' && mode !== 'caption' && pendingRect && <rect {...pendingRect} fill={mode === 'highlight' ? color : 'rgba(68,130,245,.12)'} fillOpacity={0.35} stroke={color} strokeWidth="0.003" />}
         </svg>
       </div>
-    </div>
+    </div>}
   </section>
 })

@@ -137,6 +137,31 @@
 .bottom-scene-card__children:empty { display: none; }
 .bottom-scene-card__state-list { flex: 1; height: 100%; }
 .bottom-scene-card__state-actions { flex: none; gap: 1px; }
+.bottom-scene-card--program:has(.bottom-scene-card__locations) {
+  flex-basis: min(342px, 100%);
+}
+.bottom-scene-card--program:has(.bottom-scene-card__location-picker ~ .bottom-scene-card__location-picker) {
+  flex-basis: min(400px, 100%);
+}
+.bottom-scene-card__locations {
+  display: flex;
+  flex: 1 0 min(236px, 100%);
+  gap: 4px;
+  min-width: 0;
+  height: 100%;
+  cursor: default;
+}
+.bottom-scene-card__location-picker {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+.bottom-scene-card__locations .bottom-scene-card__state-list:empty { display: none; }
+.bottom-scene-card__locations .bottom-scene-card__state-list svg {
+  flex: none;
+  margin-top: 4px;
+  color: var(--text-secondary);
+}
 .bottom-scene-card :is(.bottom-scene-card__delete, .bottom-scene-card__tool) {
   display: grid;
   place-items: center;

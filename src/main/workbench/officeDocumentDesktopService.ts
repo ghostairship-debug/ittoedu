@@ -6,6 +6,25 @@ import { OfficeFileService } from './office/OfficeFileService'
 import { OfficeDraftUpdatedError } from './office/OfficeDrafts'
 import type { OfficeFormat } from '../../shared/workbench/officeFiles'
 import type { FileArtifactBinding } from '../../shared/workbench/mediaFiles'
+import type { XlsxTrialRequest } from '../../shared/workbench/xlsxTrialSeries'
+import { calculateXlsxTrialSeriesOffThread } from './office/officeContentWorker'
+import { UserFacingError } from '../../shared/errors'
+
+export async function prepareXlsxTrialSeries({ binding, ...selection }: XlsxTrialRequest) {
+  const host = documentHost()
+  const service = new OfficeFileService(host)
+  const filename = await assertAuthorizedWorkspacePath(host.artifacts.resolveBinding(service.baseBinding(binding)).path)
+  if (path.extname(filename).toLowerCase() !== '.xlsx') throw new Error('请使用 Excel 工作簿中的选区。')
+  try {
+    const result = await calculateXlsxTrialSeriesOffThread(await service.readWorking(binding), selection)
+    // The worker can take several seconds. Don't attach its results to a newer draft.
+    await service.readWorking(binding)
+    return result
+  } catch (error) {
+    throw new UserFacingError('未能生成试算', error instanceof Error ? error.message : '工作簿暂时不可用。',
+      '请核对工作簿和选区，也可取消试算后单独插入图表。')
+  }
+}
 
 /** Thin IPC adapter; existing OfficeFileService owns transformations and all writes/history. */
 export async function operateOfficeDocument(request: OfficeDocumentRequest, hasTaskReferences: (filename: string) => boolean = () => false): Promise<OfficeDocumentSnapshot | undefined> {

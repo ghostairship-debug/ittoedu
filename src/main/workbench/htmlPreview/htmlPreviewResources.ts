@@ -2,8 +2,11 @@ import { promises as fs } from 'node:fs'
 import { createHash } from 'node:crypto'
 import path from 'node:path'
 import { scanHtmlSource } from '../../../shared/html/htmlSourceScanner'
+import type { DocumentSnapshot } from '../../../shared/workbench/document'
+import { sourceResourceFiles } from '../documentSourceResources'
 import { htmlResourceSources } from '../htmlImport/extractHtmlResources'
 import { analyzeHtmlResources } from '../htmlImport/htmlResourceAnalysis'
+import { captureHtmlClosure } from '../htmlImport/readHtmlClosure'
 import type { HtmlResourceSource } from '../htmlImport/types'
 import { isContainedPath } from './htmlPreviewProtocol'
 
@@ -16,6 +19,7 @@ const TYPES: Record<string, string> = {
   '.mp4': 'video/mp4', '.webm': 'video/webm', '.ogv': 'video/ogg', '.mov': 'video/quicktime',
   '.woff': 'font/woff', '.woff2': 'font/woff2', '.ttf': 'font/ttf', '.otf': 'font/otf',
   '.txt': 'text/plain; charset=utf-8', '.wasm': 'application/wasm',
+  '.csv': 'text/csv; charset=utf-8', '.glb': 'model/gltf-binary',
 }
 
 export function htmlPreviewContentType(filename: string): string | null {
@@ -70,6 +74,7 @@ export function normalizeCssPreviewMediaReferences(source: string, mediaUrls: re
 
 /** The lexical check is followed by a fresh realpath on every resource read. */
 export async function resolveHtmlPreviewResource(rootRealPath: string, relativePath: string): Promise<string | null> {
+  if (!rootRealPath) return null
   const target = path.resolve(rootRealPath, ...relativePath.split('/'))
   if (!isContainedPath(rootRealPath, target)) return null
   try {
@@ -81,64 +86,113 @@ export async function resolveHtmlPreviewResource(rootRealPath: string, relativeP
 }
 
 const resourceDigest = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex')
-type ResourceCollection = { sources: HtmlResourceSource[]; dependencies: ReadonlyMap<string, string> }
+type ResourceCollection = { sources: HtmlResourceSource[]; dependencies: ReadonlyMap<string, string>; localReferences?: readonly string[] }
 
-/** Follow the existing realpath-closed local CSS reads; never fetch remote stylesheets to guess their dependencies. */
-async function collectResourceSources(source: string, rootRealPath: string): Promise<ResourceCollection> {
-  const files = new Map<string, Uint8Array>()
-  const dependencies = new Map<string, string>()
-  let result = await analyzeHtmlResources({ html: source, siblingFiles: files })
-  for (;;) {
-    let added = false
-    for (const diagnostic of result.diagnostics) {
-      if (diagnostic.code !== 'missing-relative-resource' || !diagnostic.reference || !/\.css$/i.test(diagnostic.reference)) continue
-      const key = diagnostic.reference
-      if (files.has(key)) continue
-      dependencies.set(key, 'missing')
-      const target = await resolveHtmlPreviewResource(rootRealPath, key)
-      if (!target) continue
-      try {
-        const bytes = new Uint8Array(await fs.readFile(target))
-        files.set(key, bytes)
-        dependencies.set(key, resourceDigest(bytes))
-        added = true
-      } catch { /* A disappearing stylesheet cannot grant network access. */ }
+/** An untitled lease has no directory. Resource-only edits advance the same
+ * revision as source edits, so its file map and remote grants advance together. */
+export function createDraftHtmlPreviewResources() {
+  let current: { revision: number; files: Map<string, Uint8Array>; sources?: Promise<HtmlResourceSource[]> } | undefined
+  function forSnapshot(snapshot: DocumentSnapshot) {
+    if (current?.revision !== snapshot.revision) {
+      current = { revision: snapshot.revision, files: sourceResourceFiles(snapshot.model.resources) }
     }
-    if (!added) break
-    result = await analyzeHtmlResources({ html: source, siblingFiles: files })
+    return current
   }
-  return { sources: htmlResourceSources(result.remoteReferences), dependencies }
+  return {
+    read: (snapshot: DocumentSnapshot, relativePath: string) => forSnapshot(snapshot).files.get(relativePath),
+    collect(source: string, snapshot: DocumentSnapshot) {
+      const draft = forSnapshot(snapshot)
+      return draft.sources ??= analyzeHtmlResources({ html: source, siblingFiles: draft.files })
+        .then(result => htmlResourceSources(result.remoteReferences))
+    },
+  }
+}
+
+type OpenedDependencies = {
+  read(filename: string): Promise<DocumentSnapshot | undefined>
+  files: Map<string, Uint8Array>
+}
+type ReadCurrent = (relative: string, filename: string) => Promise<Uint8Array | undefined>
+
+const isSource = (filename: string) => /\.(?:css|m?js|html?|svg|json|csv|txt)$/i.test(filename)
+
+/** Follow local source references only. The same HTML parser resolves nested CSS, scripts and frames for export. */
+async function collectResourceSources(source: string, root: string, current?: ReadCurrent): Promise<ResourceCollection> {
+  const dependencies = new Map<string, string>()
+  const result = await captureHtmlClosure({ html: source, portableData: true, extractResources: analyzeHtmlResources,
+    readRelative: async relative => {
+      if (current ? !isSource(relative) : !/\.css$/i.test(relative)) return
+      dependencies.set(relative, 'missing')
+      const target = await resolveHtmlPreviewResource(root, relative)
+      if (!target) return
+      const bytes = await current?.(relative, target) ?? new Uint8Array(await fs.readFile(target))
+      dependencies.set(relative, resourceDigest(bytes))
+      return bytes
+    } })
+  return { sources: htmlResourceSources(result.remoteReferences), dependencies, localReferences: result.localReferences }
 }
 
 export async function collectHtmlPreviewResourceSources(source: string, rootRealPath: string): Promise<HtmlResourceSource[]> {
   return (await collectResourceSources(source, rootRealPath)).sources
 }
 
-/** One preview lease retains its source analysis while local stylesheets still follow disk changes. */
+/** Refresh the selected draft bytes and their media grants together on each entry load. */
 export function createHtmlPreviewResourceCollector(
   captured?: (source: string, rootRealPath: string) => Promise<ResourceCollection | undefined>,
-): typeof collectHtmlPreviewResourceSources {
+  opened?: OpenedDependencies,
+) {
   let retained: { source: string; root: string; collection: ResourceCollection } | undefined
   let running: { source: string; root: string; promise: Promise<HtmlResourceSource[]> } | undefined
-  return (source, root) => {
+  const collect = (source: string, root: string) => {
     if (running?.source === source && running.root === root) return running.promise
-    const promise = Promise.resolve().then(async () => {
+    const promise: Promise<HtmlResourceSource[]> = Promise.resolve().then(async () => {
+      const drafts = new Map<string, { filename: string; bytes: Uint8Array }>()
+      const current: ReadCurrent | undefined = opened && (async (relative, filename) => {
+        const held = drafts.get(relative)
+        if (held?.filename === filename) return held.bytes
+        const snapshot = await opened.read(filename)
+        if (snapshot?.model.kind !== 'text') return
+        const bytes = new TextEncoder().encode(snapshot.model.source)
+        drafts.set(relative, { filename, bytes })
+        return bytes
+      })
       const previous = retained?.source === source && retained.root === root ? retained.collection : undefined
-      let unchanged = Boolean(previous)
-      if (previous) for (const [relative, expected] of previous.dependencies) {
+      let collection = previous ?? await captured?.(source, root)
+      if (collection) for (const [relative, expected] of collection.dependencies) {
+        // Session already checked the captured disk files. Its view can still differ from open editors.
+        const checkDraft = isSource(relative) ? current : undefined
+        if (!previous && !checkDraft) continue
         const target = await resolveHtmlPreviewResource(root, relative)
+        const bytes = target ? await checkDraft?.(relative, target) : undefined
+        if (!previous && !bytes) continue
         let actual = 'missing'
-        try { if (target) actual = resourceDigest(await fs.readFile(target)) } catch { /* A removed stylesheet no longer grants its resources. */ }
-        if (actual !== expected) { unchanged = false; break }
+        try { if (target) actual = resourceDigest(bytes ?? await fs.readFile(target)) } catch { /* Removed dependency. */ }
+        if (actual !== expected) { collection = undefined; break }
       }
-      const collection = unchanged && previous ? previous : await captured?.(source, root) ?? await collectResourceSources(source, root)
-      retained = { source, root, collection }
+      collection ??= await collectResourceSources(source, root, current)
+      if (running?.promise === promise) {
+        retained = { source, root, collection }
+        opened?.files.clear()
+        for (const [key, { filename, bytes }] of drafts) if (collection.dependencies.has(key)) opened?.files.set(filename, bytes)
+      }
       return collection.sources.map(value => ({ ...value }))
     })
     running = { source, root, promise }
     void promise.finally(() => { if (running?.promise === promise) running = undefined }).catch(() => {})
     return promise
   }
+  // A captured disk observation already lists the whole dependency closure.
+  // A fresh draft analysis tracks only text for invalidation, but also knows
+  // which binary references were reached. Never enumerate the project folder.
+  async function localModels() {
+    if (!retained) return []
+    const { root, collection } = retained
+    const references = collection.localReferences ?? collection.dependencies.keys()
+    const names = Array.from(references).filter(name => /\.glb$/i.test(name))
+    const files = await Promise.all(names.map(name => resolveHtmlPreviewResource(root, name)))
+    return files.flatMap((file, i) => file && /\.glb$/i.test(file) ? [{ name: names[i], path: file }] : [])
+  }
+  return Object.assign(collect, { localModels })
 }
 
 /** Existing media-only callers keep the same grant scope. New consumers use the typed source declaration. */

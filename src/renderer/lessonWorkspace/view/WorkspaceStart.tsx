@@ -1,4 +1,4 @@
-import { Clapperboard, FileText, FolderOpen, Folder, LayoutTemplate, PanelsTopLeft, Text, Workflow } from 'lucide-react'
+import { Clapperboard, FileCode2, FileText, FolderOpen, Folder, LayoutTemplate, PanelsTopLeft, Text, Workflow } from 'lucide-react'
 import type { LessonWorkspaceViewProps } from './lessonWorkspaceViewTypes'
 import { CourseImportMenu } from '../../ui/CourseImportMenu'
 import { OfficeCreateMenu } from './OfficeCreateMenu'
@@ -29,6 +29,7 @@ export function WorkspaceStart({ host, pickPptx, openStudio, revealFiles }: {
       <OfficeCreateMenu busy={state.busy} onCreate={format => void actions.run(async () => { await actions.createOffice(format) })} />
       <button type="button" aria-label="新建 MD 文档" onClick={() => void actions.run(() => tabs.createMarkdown())} disabled={state.busy}><FileText size={15}/>Markdown</button>
       <button type="button" aria-label="新建 TXT 文档" onClick={() => void actions.run(() => tabs.createText())} disabled={state.busy}><Text size={15}/>纯文本</button>
+      <button type="button" aria-label="新建 HTML 网页" onClick={() => void actions.run(() => tabs.createHtml())} disabled={state.busy}><FileCode2 size={15}/>HTML 网页</button>
       <CourseImportMenu busy={state.busy} label="导入内容" onPptx={pickPptx}
         onFlow={host.onImportFlow ? () => host.onImportFlow?.() : undefined}
         onHtml={host.onImportHtml ? () => host.onImportHtml?.() : undefined} />

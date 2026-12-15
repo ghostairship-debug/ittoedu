@@ -41,10 +41,14 @@ export function trustedRunDocumentIds(record: ExecutionRunRecord): string[] {
 /** Responses can put commentary and the final answer in the same completed
  * request. History retains both; a text artifact uses only the manuscript. */
 export function textDeliveryBody(message: ModelChatMessage): string | null {
+  // A refusal may have been included in the adapter's visible text. It isn't an authored edit.
+  if (typeof message.refusal === 'string' && message.refusal.trim()) return null
   const native = message.nativeResponses
   if (native && typeof native === 'object' && !Array.isArray(native) && Array.isArray(native.output)) {
     const messages = native.output.filter((item): item is ModelJsonObject =>
       !!item && typeof item === 'object' && !Array.isArray(item) && item.type === 'message')
+    if (messages.some(item => Array.isArray(item.content) && item.content.some(part =>
+      part && typeof part === 'object' && !Array.isArray(part) && part.type === 'refusal'))) return null
     if (messages.some(item => item.phase === 'commentary' || item.phase === 'final_answer')) {
       const parts = messages.filter(item => item.phase === 'final_answer')
         .flatMap(item => Array.isArray(item.content) ? item.content : [])

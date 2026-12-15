@@ -183,10 +183,12 @@ function validateDraft(draft: ChartDataDraft, chartType: ChartType): DraftValida
 export function ChartProperties({
   node,
   bindingKey,
+  linked = false,
   commands,
 }: {
   node: ChartPropertiesView
   bindingKey: string
+  linked?: boolean
   commands: ChartPropertiesCommands
 }) {
   const chartType = node.chartType as ChartType
@@ -635,7 +637,7 @@ export function ChartProperties({
       <div className="property-subsection-header">
         <div>
           <strong>数据表</strong>
-          <small>完成输入后自动应用，可撤回；未完成的数据保留待修正。</small>
+          <small>{linked ? '数值在原表修改，分类和系列名称可单独编辑。' : '完成输入后自动应用，可撤回；未完成的数据保留待修正。'}</small>
         </div>
       </div>
       <div
@@ -694,7 +696,7 @@ export function ChartProperties({
               type="button"
               className="icon-button"
               aria-label={`删除系列 ${series.name || series.key}`}
-              disabled={draft.series.length <= 1 || circular}
+              disabled={linked || draft.series.length <= 1 || circular}
               title={circular ? '饼图/环形图只支持一个系列' : undefined}
               onClick={() => removeSeries(series.key)}
             >
@@ -729,8 +731,9 @@ export function ChartProperties({
                     inputMode="decimal"
                     value={series.values[categoryIndex] ?? ''}
                     aria-invalid={error ? true : undefined}
-                    onPaste={event => pasteValues(event, categoryIndex, seriesIndex)}
-                    onChange={(event) => patchValue(series.key, categoryIndex, event.currentTarget.value)}
+                    readOnly={linked}
+                    onPaste={linked ? undefined : event => pasteValues(event, categoryIndex, seriesIndex)}
+                    onChange={linked ? undefined : event => patchValue(series.key, categoryIndex, event.currentTarget.value)}
                   />
                   {error && (
                     <small className="chart-data-grid__error" role="alert">{error}</small>
@@ -742,7 +745,7 @@ export function ChartProperties({
               type="button"
               className="icon-button"
               aria-label={`删除分类 ${category.label || categoryIndex + 1}`}
-              disabled={draft.categories.length <= 1}
+              disabled={linked || draft.categories.length <= 1}
               onClick={() => removeCategory(category.key)}
             >
               ×
@@ -750,7 +753,7 @@ export function ChartProperties({
           </div>
         ))}
       </div>
-      <div className="button-row">
+      {!linked && <div className="button-row">
         <button type="button" className="secondary-button" onClick={addCategory}>添加分类</button>
         <button
           type="button"
@@ -761,7 +764,7 @@ export function ChartProperties({
         >
           添加系列
         </button>
-      </div>
+      </div>}
       {validation.formErrors.map((message) => (
         <p key={message} className="property-hint chart-data-grid__error" role="alert">{message}</p>
       ))}

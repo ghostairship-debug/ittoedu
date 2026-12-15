@@ -9,13 +9,51 @@ import { saveDocumentWithDialog } from '../../src/main/workbench/documentSaveDia
 import { explorerContextCommands, type ExplorerCommandPorts } from '../../src/renderer/lessonWorkspace/view/explorerCommands'
 import { HtmlDocumentEditor, type HtmlDocumentEditorHandle } from '../../src/renderer/documentFiles/html/HtmlDocumentEditor'
 import { WorkspaceFilesTree } from '../../src/renderer/lessonWorkspace/view/WorkspaceFilesTree'
-import type { WorkspaceFilesAPI, WorkspaceFilesRequest } from '../../src/shared/workbench/workspaceFiles'
+import { workspaceFilesRequestSchema, type WorkspaceFilesAPI, type WorkspaceFilesRequest } from '../../src/shared/workbench/workspaceFiles'
 import { EditorView } from '@codemirror/view'
 
 const native = vi.hoisted(() => ({ showSaveDialog: vi.fn() }))
 vi.mock('electron', () => ({ app: { getPath: () => '/tmp' }, dialog: { showSaveDialog: native.showSaveDialog } }))
 beforeEach(() => { vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} }) })
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
+
+it('opens a restored HTML draft without a path and carries its page into the first file preview', async () => {
+  const source = '<section>第一页</section><section>第二页</section>'
+  const committed: DocumentSnapshot = { documentId: 'doc', epoch: 'epoch', revision: 2, dirty: true,
+    saving: false, recoverable: true, recovered: true, undoDepth: 1, redoDepth: 0,
+    model: { kind: 'text', source, resources: { assets: {}, components: {} } },
+    binding: { kind: 'untitled', suggestedName: '演示.htm' } }
+  const workspaceFiles = vi.fn(async (input: WorkspaceFilesRequest) => {
+    const request = workspaceFilesRequestSchema.parse(input)
+    if (request.type !== 'html-preview.open') return { released: true }
+    const { expectedBindingVersion: bindingVersion, documentId, epoch } = request
+    return { documentId, epoch, bindingVersion, revision: 2, leaseId: `lease-${bindingVersion}`, loadId: `load-${bindingVersion}`,
+      url: `courseware-preview://preview-${bindingVersion}.app/page.htm` }
+  })
+  Object.defineProperty(window, 'desktopAPI', { configurable: true, value: { workspaceFiles } })
+  const props = { tabId: 'tab', committed, source, onDraft: vi.fn(), onUndo: vi.fn(), onRedo: vi.fn() }
+  const mounted = render(createElement(HtmlDocumentEditor, props))
+  const send = (frame: HTMLIFrameElement, version: number, body: object) => act(() => {
+    window.dispatchEvent(new MessageEvent('message', { source: frame.contentWindow,
+      data: { protocol: 1, leaseId: `lease-${version}`, loadId: `load-${version}`, ...body } }))
+  })
+  const ready = { event: 'ready', sectionCount: 2, sectionsAmbiguous: false }
+  const draft = await screen.findByTitle<HTMLIFrameElement>('HTML 预览')
+  expect(workspaceFiles).toHaveBeenCalledWith({ type: 'html-preview.open', tabId: 'tab', documentId: 'doc', epoch: 'epoch', expectedBindingVersion: 0 })
+  send(draft, 0, ready)
+  send(draft, 0, { event: 'page', seq: 1, pageIndex: 1, perPageScroll: 34 })
+  mounted.rerender(createElement(HtmlDocumentEditor, { ...props, active: false }))
+  mounted.rerender(createElement(HtmlDocumentEditor, props))
+  expect(screen.getByTitle('HTML 预览')).toBe(draft)
+  mounted.rerender(createElement(HtmlDocumentEditor, { ...props, committed: { ...committed, dirty: false,
+    binding: { kind: 'file', path: '/lesson/演示.htm', version: 'v1', bindingVersion: 1 } } }))
+  const saved = await screen.findByTitle<HTMLIFrameElement>('HTML 预览')
+  expect(workspaceFiles).toHaveBeenCalledWith({ type: 'html-preview.release', tabId: 'tab', leaseId: 'lease-0' })
+  expect(saved.getAttribute('src')).toBe('courseware-preview://preview-1.app/page.htm')
+  const messages = vi.spyOn(saved.contentWindow!, 'postMessage').mockImplementation(() => {})
+  send(saved, 1, ready)
+  expect(messages).toHaveBeenCalledWith({ type: 'html-preview.restore', loadId: 'load-1', index: 1, scroll: 34 }, '*')
+})
 
 it('starts HTML in an isolated preview and keeps its iframe when switching to source', async () => {
   const workspaceFiles = vi.fn(async (request: { type: string }) => request.type === 'html-preview.open'

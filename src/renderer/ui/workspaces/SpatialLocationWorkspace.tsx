@@ -26,7 +26,7 @@ import { deliverWorkspaceMediaDrop, type WorkspaceMediaDropHandler } from '../..
 import { WORKSPACE_MEDIA_DRAG_TYPE } from '../../lessonWorkspace/workspaceMediaDrag'
 import { hasNativeMediaDrop } from '../../app/useMediaImport'
 import { useSlideNativeTextEditor } from './useSlideNativeTextEditor'
-import { componentDefinitionPresentation } from '../properties/componentDefinitionPresentation'
+import { componentDefinitionPresentation, componentInstanceDisplayName } from '../properties/componentDefinitionPresentation'
 import type { SlideContentEdit, SlideContentLayoutReady } from '../../store/slices/slideAuthoringSlice'
 import { resolveComponentBackground, resolveComponentSurfaceBackground } from '../../../shared/contracts/component-platform'
 import { mergeComponentBackground } from '../../../shared/componentBackgroundPaint'
@@ -59,6 +59,7 @@ export interface SpatialLocationWorkspaceProps {
   onSelectCanvas?(ids: readonly string[], groupId: string | null): void
   onCamera(camera: SpatialSurfaceViewState['camera']): void
   onActivateFrame(frameId: string | null): void
+  onAddFollowFrame?(instanceId: string, title: string): void
   onGraphSelect(selection: SpatialGraphSelection): void
   onCanvasModeChange(mode: 'edit' | 'run'): void
   onResetPlayback?(playing: boolean): Promise<void>
@@ -602,6 +603,9 @@ export function SpatialLocationWorkspace(props: SpatialLocationWorkspaceProps) {
   const editTarget = props.contentEdit && scopeTargets.find(target => target.instanceId === props.contentEdit!.instanceId)
   const editorMatrix = editTarget && isGlobalTarget(editTarget) ? hudMatrix : matrix
   const currentFrame = spatial?.frames.find(frame => frame.id === props.view.activeCameraFrameId)
+  const followTarget = props.canvasMode === 'edit' && !globalEditing && !props.contentEdit && !authorInteraction.selectedSpot
+    && props.selectionIds.length === 1 && visibleWorldTargets.some(target => target.instanceId === props.selectionIds[0])
+    ? props.project.instances[props.selectionIds[0]!] : undefined
   const cameraFrameCorners = (pose: SpatialSurfaceViewState['camera']) => {
     const cameraBox = composeMatrices(translationMatrix(pose.x, pose.y), rotationMatrix((pose.rotation ?? 0) * Math.PI / 180),
       scaleMatrix(1 / pose.zoom), translationMatrix(-design.width / 2, -design.height / 2))
@@ -620,6 +624,11 @@ export function SpatialLocationWorkspace(props: SpatialLocationWorkspaceProps) {
     {viewBar.render(<div className="canvas-view-bar">
       <div className={`canvas-label${props.view.scope === 'global' ? ' canvas-label--global' : ''}`}>
         <span title={caption}>{caption}</span>
+        {followTarget && props.onAddFollowFrame && <button type="button" className="canvas-label__hidden"
+          title="为选中的对象添加镜头，移动对象后镜头也会跟随"
+          onClick={() => props.onAddFollowFrame?.(followTarget.id, componentInstanceDisplayName(followTarget, props.project.definitions[followTarget.definitionId]))}>
+          添加跟随镜头
+        </button>}
         {hidden.length > 0 && <button type="button" className="canvas-label__hidden" onClick={event => { const box = event.currentTarget.getBoundingClientRect(); menu.open({ x: box.left, y: box.bottom + 4 }, '隐藏的对象', hiddenMenu()) }}>隐藏 {hidden.length}</button>}
       </div>
       <CanvasViewControls {...panTool} zoom={props.view.camera.zoom} changeZoom={zoom}

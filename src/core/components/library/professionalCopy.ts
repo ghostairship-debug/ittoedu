@@ -1,4 +1,4 @@
-import type { JsonValue } from '../../../shared/contracts/component-platform/project'
+import type { ComponentInstance, JsonValue } from '../../../shared/contracts/component-platform/project'
 import { documentTextSlots, type DocumentBlock, type FlowTextContent } from '../../../shared/document/content'
 
 /** The native professional consumer owns inner formulas, list items and table row/column/cell identities. */
@@ -20,6 +20,8 @@ if(inline.type==='math'){if(collect)professionalId(inline.formulaId);else inline
       for(const row of value.rows){const old=row.id;if(collect)professionalId(old);else row.id=professionalId(old)
         for(const cell of row.cells){if(collect)professionalId(cell.id);else {cell.id=professionalId(cell.id);cell.columnId=professionalId(cell.columnId)};if(cell.content)professionalText(cell.content,collect)}}
       if(value.caption)professionalText(value.caption,collect)
+      if(!collect)for(const output of value.trial?.cells ?? [])output.id=professionalId(output.id)
+      if(!collect)for(const fixed of value.trial?.fixed ?? [])fixed.id=professionalId(fixed.id)
       if(!collect)for(const merge of value.merges ?? []){merge.rowIds=merge.rowIds.map(professionalId);merge.columnIds=merge.columnIds.map(professionalId)}
     } else if(key==='guoling.document-block') {
       const block={...value,id, ...(value.type==='section'?{blocks:[]}: {})} as DocumentBlock
@@ -34,6 +36,16 @@ if(inline.type==='math'){if(collect)professionalId(inline.formulaId);else inline
     }
     return data
   }
-  return Object.assign(professionalData, { identity: professionalId, identities: professionalIds, sourceIdentities, path: (path: readonly string[]) => path.map(value => professionalIds.get(value) ?? value) })
+  /** The chart/readout already holds its displayed values. Only a copied table supplies a new binding. */
+  const rebindTableLink = (copy: ComponentInstance) => {
+    const link = copy.tableLink
+    if (!link) return
+    const tableId = idMap.get(link.tableId)
+    if (tableId === undefined) { delete copy.tableLink; return }
+    link.tableId = tableId
+    if (link.kind === 'readout') link.cellId = professionalId(link.cellId)
+    else link.points = Object.fromEntries(Object.entries(link.points).map(([pointId, cellId]) => [pointId, professionalId(cellId)]))
+  }
+  return Object.assign(professionalData, { rebindTableLink, identity: professionalId, identities: professionalIds, sourceIdentities, path: (path: readonly string[]) => path.map(value => professionalIds.get(value) ?? value) })
 }
 

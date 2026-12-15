@@ -26,7 +26,7 @@ export interface PresenterInputFeedback {
 }
 
 export interface PlayerPresenterInputOptions {
-  /** The playback stage. Keys are heard on its window and inside the same-origin frames it contains. */
+  /** The playback stage, including its same-origin frames and managed component sandboxes. */
   root: HTMLElement
   keyboardNavigation: boolean
   presenter: Readonly<ProjectPresenterSettings>
@@ -47,87 +47,16 @@ interface ResolvedInput {
   signature: string
 }
 
-function exactModifiers(
-  event: KeyboardEvent,
-  binding: Pick<
-    PresenterKeyBinding,
-    'altKey' | 'ctrlKey' | 'shiftKey' | 'metaKey'
-  >,
-): boolean {
-  return event.altKey === binding.altKey &&
-    event.ctrlKey === binding.ctrlKey &&
-    event.shiftKey === binding.shiftKey &&
-    event.metaKey === binding.metaKey
-}
-
-function noModifiers(event: KeyboardEvent): boolean {
-  return !event.altKey && !event.ctrlKey && !event.shiftKey && !event.metaKey
-}
-
-/** ←/→ step, Shift+←/→ scene, Home/End first/last page. Every other modifier combination is left alone. */
-function keyboardCommand(event: KeyboardEvent): PlaybackKeyCommand | null {
-  if (event.altKey || event.ctrlKey || event.metaKey) return null
-  if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') {
-    return { kind: event.shiftKey ? 'scene' : 'step', direction: event.key === 'ArrowRight' ? 'next' : 'previous' }
-  }
-  if (event.shiftKey) return null
-  if (event.key === 'Home') return { kind: 'edge', edge: 'first' }
-  if (event.key === 'End') return { kind: 'edge', edge: 'last' }
-  return null
-}
-
 function rejectedMessage(command: PlaybackKeyCommand): string {
   if (command.kind === 'edge') return command.edge === 'first' ? '已在第一页或当前无法跳转' : '已在最后一页或当前无法跳转'
   if (command.kind === 'scene') return command.direction === 'next' ? '已是最后一个场景或当前无法继续' : '已是第一个场景或当前无法返回'
   return command.direction === 'next' ? '已到整课末尾或当前无法继续' : '已到整课开头或当前无法返回'
 }
 
-function inputSignature(event: KeyboardEvent): string {
-  return [
-    event.key,
-    event.altKey,
-    event.ctrlKey,
-    event.shiftKey,
-    event.metaKey,
-  ].join('\0')
-}
-
-const KEYBOARD_CAPTURE = '[data-courseware-keyboard-capture="true"]'
-
-// Element checks avoid instanceof: a key typed inside a page or component frame comes from another window.
-function isKeyboardOwnedTarget(target: EventTarget | null): boolean {
-  const element = target as Element | null
-  if (!element || element.nodeType !== 1) return false
-
-  if (
-    element.tagName === 'INPUT' ||
-    element.tagName === 'TEXTAREA' ||
-    element.tagName === 'SELECT' ||
-    (element as HTMLElement).isContentEditable ||
-    element.getAttribute('role') === 'slider'
-  ) {
-    return true
-  }
-
-  return Boolean(element.closest([
-    '[contenteditable=""]',
-    '[contenteditable="true"]',
-    '[contenteditable="plaintext-only"]',
-    '[role="slider"]',
-    KEYBOARD_CAPTURE,
-  ].join(', ')))
-}
-
-function isKeyboardOwnedEvent(event: KeyboardEvent): boolean {
-  // Events leaving a shadow root are retargeted to its host. The composed path
-  // retains the actual editable/control node and is therefore authoritative.
-  return event.composedPath().some(isKeyboardOwnedTarget)
-}
-
 /** A frame placed inside content that keeps the keyboard for itself. */
 function insideKeyboardCapture(element: Element): boolean {
   for (let node: Node | null = element; node; node = node.parentNode ?? (node as ShadowRoot).host ?? null) {
-    if (node.nodeType === 1 && (node as Element).matches(KEYBOARD_CAPTURE)) return true
+    if (node.nodeType === 1 && (node as Element).getAttribute('data-courseware-keyboard-capture') === 'true') return true
   }
   return false
 }
@@ -160,20 +89,138 @@ function normalizeResult(
     : { accepted: false, message: fallbackMessage }
 }
 
-/**
- * Hears keydown on a window after every listener its content registered, even
- * ones added later: content decides first whether a key is its own.
- */
-function listenAfterContent(view: Window, handler: (event: KeyboardEvent) => void): () => void {
-  const queue = () => {
-    view.removeEventListener('keydown', handler)
-    view.addEventListener('keydown', handler)
+export type PresenterKeyPolicy = Pick<PlayerPresenterInputOptions, 'keyboardNavigation' | 'presenter'>
+type PresenterKey = Pick<KeyboardEvent, 'key' | 'altKey' | 'ctrlKey' | 'shiftKey' | 'metaKey'>
+
+/** Self-contained for the opaque component realm. Decide ownership and cancel
+ * browser scrolling in the event's own window, before any asynchronous hop. */
+export function createPresenterKeys(policy: PresenterKeyPolicy) {
+  function exactModifiers(
+    event: PresenterKey,
+    binding: Pick<
+      PresenterKeyBinding,
+      'altKey' | 'ctrlKey' | 'shiftKey' | 'metaKey'
+    >,
+  ): boolean {
+    return event.altKey === binding.altKey &&
+      event.ctrlKey === binding.ctrlKey &&
+      event.shiftKey === binding.shiftKey &&
+      event.metaKey === binding.metaKey
   }
-  view.addEventListener('keydown', queue, true)
-  return () => {
-    view.removeEventListener('keydown', queue, true)
-    view.removeEventListener('keydown', handler)
+
+  function noModifiers(event: PresenterKey): boolean {
+    return !event.altKey && !event.ctrlKey && !event.shiftKey && !event.metaKey
   }
+
+  /** ←/→ step, Shift+←/→ scene, Home/End first/last page. Every other modifier combination is left alone. */
+  function keyboardCommand(event: PresenterKey): PlaybackKeyCommand | null {
+    if (event.altKey || event.ctrlKey || event.metaKey) return null
+    if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') {
+      return { kind: event.shiftKey ? 'scene' : 'step', direction: event.key === 'ArrowRight' ? 'next' : 'previous' }
+    }
+    if (event.shiftKey) return null
+    if (event.key === 'Home') return { kind: 'edge', edge: 'first' }
+    if (event.key === 'End') return { kind: 'edge', edge: 'last' }
+    return null
+  }
+
+  function inputSignature(event: PresenterKey): string {
+    return [
+      event.key,
+      event.altKey,
+      event.ctrlKey,
+      event.shiftKey,
+      event.metaKey,
+    ].join('\0')
+  }
+
+  const KEYBOARD_CAPTURE = '[data-courseware-keyboard-capture="true"]'
+
+  // Element checks avoid instanceof: a key typed inside a page or component frame comes from another window.
+  function isKeyboardOwnedTarget(target: EventTarget | null): boolean {
+    const element = target as Element | null
+    if (!element || element.nodeType !== 1) return false
+
+    if (
+      element.tagName === 'INPUT' ||
+      element.tagName === 'TEXTAREA' ||
+      element.tagName === 'SELECT' ||
+      (element as HTMLElement).isContentEditable ||
+      element.getAttribute('role') === 'slider'
+    ) {
+      return true
+    }
+
+    return Boolean(element.closest([
+      '[contenteditable=""]',
+      '[contenteditable="true"]',
+      '[contenteditable="plaintext-only"]',
+      '[role="slider"]',
+      '[role="radiogroup"]',
+      '[role="radio"]',
+      '[role="listbox"]',
+      '[role="combobox"]',
+      '[role="tablist"]',
+      '[role="spinbutton"]',
+      KEYBOARD_CAPTURE,
+    ].join(', ')))
+  }
+
+  function isKeyboardOwnedEvent(event: KeyboardEvent): boolean {
+    // Events leaving a shadow root are retargeted to its host. The composed path
+    // retains the actual editable/control node and is therefore authoritative.
+    return event.composedPath().some(isKeyboardOwnedTarget)
+  }
+
+  function resolve(event: PresenterKey): ResolvedInput | null {
+    const signature = inputSignature(event)
+    if (policy.presenter.enabled) {
+      if (noModifiers(event) && (event.key === 'PageDown' || event.key === 'PageUp')) {
+        const direction = event.key === 'PageDown' ? 'next' : 'previous'
+        return { command: { kind: 'step', direction }, presenterCommand: direction, source: 'presenter-standard', signature }
+      }
+      const binding = policy.presenter.additionalBindings.find(
+        (candidate) => candidate.key === event.key && exactModifiers(event, candidate),
+      )
+      if (binding) {
+        return {
+          command: { kind: 'step', direction: binding.command },
+          presenterCommand: binding.command,
+          source: 'presenter-additional',
+          signature,
+        }
+      }
+    }
+
+    const command = policy.keyboardNavigation ? keyboardCommand(event) : null
+    return command ? { command, source: 'keyboard-navigation', signature } : null
+  }
+
+  /**
+   * Hears keydown on a window after every listener its content registered, even
+   * ones added later: content decides first whether a key is its own.
+   */
+  function listen(view: Window, enabled: (event: KeyboardEvent) => boolean, dispatch: (input: ResolvedInput, event: KeyboardEvent) => void) {
+    const handler = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.isComposing || isKeyboardOwnedEvent(event) || !enabled(event)) return
+      const input = resolve(event)
+      if (!input) return
+      // Even on a repeat, rejected command or bounce the page itself must not scroll.
+      event.preventDefault()
+      if (!event.repeat) dispatch(input, event)
+    }
+    const queue = () => {
+      view.removeEventListener('keydown', handler)
+      view.addEventListener('keydown', handler)
+    }
+    view.addEventListener('keydown', queue, true)
+    return () => {
+      view.removeEventListener('keydown', queue, true)
+      view.removeEventListener('keydown', handler)
+    }
+  }
+
+  return { listen, resolve }
 }
 
 interface BridgedFrame {
@@ -195,8 +242,9 @@ interface BridgedFrame {
 export class PlayerPresenterInput {
   private readonly root: HTMLElement
   private readonly window: Window
-  private readonly keyboardNavigation: boolean
-  private readonly presenter: Readonly<ProjectPresenterSettings>
+  private static readonly stages = new WeakMap<Node, PlayerPresenterInput>()
+  private readonly policy: PresenterKeyPolicy
+  private readonly keys: ReturnType<typeof createPresenterKeys>
   private readonly navigate: PlayerPresenterInputOptions['navigate']
   private readonly onAuthoredCommand: PlayerPresenterInputOptions['onAuthoredCommand']
   private readonly onFeedback: PlayerPresenterInputOptions['onFeedback']
@@ -214,47 +262,29 @@ export class PlayerPresenterInput {
     if (!view) throw new Error('播放按键需要已挂载的播放舞台')
     this.root = options.root
     this.window = view
-    this.keyboardNavigation = options.keyboardNavigation
-    this.presenter = options.presenter
+    this.policy = { keyboardNavigation: options.keyboardNavigation, presenter: options.presenter }
+    this.keys = createPresenterKeys(this.policy)
     this.navigate = options.navigate
     this.onAuthoredCommand = options.onAuthoredCommand
     this.onFeedback = options.onFeedback
     this.now = options.now ?? (() => performance.now())
     this.dedupeMs = Math.max(0, options.dedupeMs ?? DEFAULT_DEDUPE_MS)
-    this.stopKeys = listenAfterContent(view, this.handleKeyDown)
+    this.stopKeys = this.listen(view, null)
     this.watchFocus(view)
+    PlayerPresenterInput.stages.set(this.root, this)
+    this.root.ownerDocument.dispatchEvent(new Event('course-presenter-change'))
   }
 
   destroy(): void {
     if (this.destroyed) return
     this.destroyed = true
+    if (PlayerPresenterInput.stages.get(this.root) === this) {
+      PlayerPresenterInput.stages.delete(this.root)
+      this.root.ownerDocument.dispatchEvent(new Event('course-presenter-change'))
+    }
     this.stopKeys()
     this.unwatchFocus(this.window)
     for (const frame of this.frames.splice(0)) frame.dispose()
-  }
-
-  private resolveInput(event: KeyboardEvent): ResolvedInput | null {
-    const signature = inputSignature(event)
-    if (this.presenter.enabled) {
-      if (noModifiers(event) && (event.key === 'PageDown' || event.key === 'PageUp')) {
-        const direction = event.key === 'PageDown' ? 'next' : 'previous'
-        return { command: { kind: 'step', direction }, presenterCommand: direction, source: 'presenter-standard', signature }
-      }
-      const binding = this.presenter.additionalBindings.find(
-        (candidate) => candidate.key === event.key && exactModifiers(event, candidate),
-      )
-      if (binding) {
-        return {
-          command: { kind: 'step', direction: binding.command },
-          presenterCommand: binding.command,
-          source: 'presenter-additional',
-          signature,
-        }
-      }
-    }
-
-    const command = this.keyboardNavigation ? keyboardCommand(event) : null
-    return command ? { command, source: 'keyboard-navigation', signature } : null
   }
 
   /** Keys belong to the course only while its stage is live: shown, not inert and not behind another modal dialog. */
@@ -266,8 +296,29 @@ export class PlayerPresenterInput {
     return false
   }
 
-  private readonly handleKeyDown = (event: KeyboardEvent): void => {
-    this.handle(event, null)
+  // The component can mount before playback starts, or join an already running stage.
+  static connectSandbox(frame: HTMLIFrameElement, configure: (policy: PresenterKeyPolicy | null) => void) {
+    let owner: PlayerPresenterInput | undefined
+    const sync = () => {
+      let stage: PlayerPresenterInput | undefined
+      for (let node: Node | null = frame; node && !stage; node = node.parentNode ?? (node as ShadowRoot).host ?? null) {
+        stage = PlayerPresenterInput.stages.get(node)
+      }
+      if (owner === stage) return
+      owner = stage
+      configure(owner?.policy ?? null)
+    }
+    frame.ownerDocument.addEventListener('course-presenter-change', sync)
+    sync()
+    return {
+      dispose: () => frame.ownerDocument.removeEventListener('course-presenter-change', sync),
+      receive(key: PresenterKey) {
+        if (!owner || owner.destroyed || owner.blocked() || insideKeyboardCapture(frame)
+          || focusedFrame(frame.ownerDocument) !== frame || !composedContains(owner.root, frame)) return
+        const input = owner.keys.resolve(key)
+        if (input) owner.dispatch(input)
+      },
+    }
   }
 
   /**
@@ -281,26 +332,13 @@ export class PlayerPresenterInput {
     return element.localName === 'body' || element.localName === 'html' || element.localName === 'button'
   }
 
-  private handle(event: KeyboardEvent, frame: Element | null): void {
-    if (
-      this.destroyed ||
-      event.defaultPrevented ||
-      event.isComposing ||
-      isKeyboardOwnedEvent(event) ||
-      (frame === null ? !this.fromStage(event) : insideKeyboardCapture(frame)) ||
-      this.blocked()
-    ) {
-      return
-    }
+  private listen(view: Window, frame: Element | null) {
+    return this.keys.listen(view,
+      event => !this.destroyed && !this.blocked() && (frame ? !insideKeyboardCapture(frame) : this.fromStage(event)),
+      input => this.dispatch(input))
+  }
 
-    const input = this.resolveInput(event)
-    if (!input) return
-
-    // Recognized navigation keys must not scroll the document even when a
-    // long press, hardware bounce, boundary, or navigation guard rejects them.
-    event.preventDefault()
-    if (event.repeat) return
-
+  private dispatch(input: ResolvedInput): void {
     const now = this.now()
     if (
       input.signature === this.lastSignature &&
@@ -312,7 +350,7 @@ export class PlayerPresenterInput {
     this.lastAcceptedAt = now
 
     const request = ++this.requestSequence
-    const authored = input.presenterCommand && this.presenter.strategy === 'authored-command'
+    const authored = input.presenterCommand && this.policy.presenter.strategy === 'authored-command'
     const fallback = authored ? input.presenterCommand === 'next' ? '当前场景没有可执行的“前进”规则' : '当前场景没有可执行的“后退”规则'
       : rejectedMessage(input.command)
     const report = (value: boolean | PresenterInputResult) => {
@@ -367,7 +405,7 @@ export class PlayerPresenterInput {
       if (!current) entry.dispose()
       return current
     })
-    const stopKeys = listenAfterContent(view, event => this.handle(event, frame))
+    const stopKeys = this.listen(view, frame)
     this.watchFocus(view)
     this.frames.push({
       frame,

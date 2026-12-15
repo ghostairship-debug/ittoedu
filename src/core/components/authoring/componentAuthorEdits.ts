@@ -34,14 +34,33 @@ export function authorSpotEditCapabilities(project: CourseProjectV10, spot: Comp
   try { authorSpotEdits(project, spot, spot.initialValue, resources) } catch { return { content: false, geometry: false } }
   if (!spot.geometry) return { content: true, geometry: false }
   try {
-    authorSpotPresentationEdits(project, spot, { geometry: spot.geometry.author })
+    authorSpotPresentationEdits(project, geometryOwner(spot), { geometry: spot.geometry.author })
     return { content: true, geometry: true }
   } catch { return { content: true, geometry: false } }
+}
+
+/** A block gesture may start on any line. Only the block's bound record owns
+ * its frame, even when a different text run is still being edited. */
+function geometryOwner(spot: ComponentAuthorSpot): ComponentAuthorSpot {
+  const anchor = spot.geometry?.textBlock
+  if (!anchor) return spot
+  const blockPath = (path: ComponentAuthorRecord['binding']['path']) => {
+    let end = path.length
+    while (end && /^(?:span|em|strong|b|i|u|small|s|mark|sub|sup|code)$/.test(path[end - 1]!.tag)) end--
+    return path.slice(0, end)
+  }
+  const owner = blockPath(anchor.binding.path)
+  if (!spot.binding || spot.kind !== 'text' || spot.bindingStatus !== 'bound' || !owner.length
+    || !equalComponentValue(blockPath(spot.binding.path), owner) || !equalComponentValue(spot.scope ?? {}, anchor.scope ?? {}))
+    throw new Error('此处文字与排版块未能唯一对应，请重新选择')
+  return { ...spot, authorKey: anchor.authorKey, binding: anchor.binding, scope: anchor.scope,
+    sourceRegion: undefined, dataPath: undefined, initialValue: anchor.binding.baseline }
 }
 
 export function authorSpotGeometryEdits(project: CourseProjectV10, spot: ComponentAuthorSpot, geometry: ComponentAuthorGeometry,
   originalProject: CourseProjectV10 = project): ComponentEdit[] {
   if (!Object.keys(geometry).length) return []
+  spot = geometryOwner(spot)
   if (spot.geometry && spot.authorKey) {
     const current = project.instances[spot.instanceId]?.authoring?.records?.[spot.authorKey]?.overrides.geometry
     const values = current && typeof current === 'object' && !Array.isArray(current) ? current as ComponentAuthorGeometry : {}
@@ -106,7 +125,7 @@ export function authorSpotIsSvgText(spot: Pick<ComponentAuthorSpot, 'binding'>):
 export function authorSpotStyleEdits(project: CourseProjectV10, spot: ComponentAuthorSpot, style: Record<string, string>): ComponentEdit[] {
   if (!Object.keys(style).length) return []
   if (spot.kind !== 'text') throw new Error('此处不是可格式化文字')
-  if (spot.geometry) return authorSpotPresentationEdits(project, spot, { style })
+  if (spot.geometry && !spot.geometry.textBlock) return authorSpotPresentationEdits(project, spot, { style })
   const region = authorSpotStyleSourceRegion(project, spot)
   // A text node sharing its DOM parent must not format neighboring text or elements.
   // Wrap its exact static HTML source, then let the original runtime parse that source.
@@ -249,7 +268,7 @@ export function dataWithSpotEdit(data: JsonValue, edit: Extract<ComponentEdit, {
   return next
 }
 
-export function authorSpotImageEdits(project: CourseProjectV10, spot: ComponentAuthorSpot, imported: { meta: ComponentAsset; bytes: Uint8Array }, resources: DocumentResources = { assets: {}, components: {} }): ComponentEdit[] {
+export function authorSpotImageEdits(project: CourseProjectV10, spot: ComponentAuthorField & { instanceId: string }, imported: { meta: ComponentAsset; bytes: Uint8Array }, resources: DocumentResources = { assets: {}, components: {} }): ComponentEdit[] {
   const edits: ComponentEdit[] = [{ type: 'asset.add', asset: imported.meta, bytes: imported.bytes }]
   const region = spot.sourceRegion
   if (usesRecordOwner(project, spot) || region?.kind === 'data' && region.encoding === 'html-attribute' && region.path?.length === 1 && region.path[0] === 'html') {

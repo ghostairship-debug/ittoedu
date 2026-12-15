@@ -15,7 +15,8 @@ import type { ExecutionEvent, ExecutionEventInput } from '../../../shared/workbe
 import type { EditEvent } from '../../../shared/workbench/editSession'
 import type { ModelChatMessage, ModelSelection } from '../../../shared/workbench/modelProvider'
 import type { InputContext } from '../../../shared/workbench/attachments'
-import { parseExecutionCommand, type ExecutionRunRecord, type ExecutionStart } from '../../../shared/workbench/execution'
+import { directOutputIssue, parseExecutionCommand, type ExecutionRunRecord, type ExecutionStart } from '../../../shared/workbench/execution'
+import { collectPageFiles, directHtmlRepresentation } from './directHtml'
 import { conversationHistoryIndex } from './ConversationHistoryIndex'
 import { PayloadCompiler } from '../../../core/execution/PayloadCompiler'
 import { AttachmentError, AttachmentService, type AttachmentLiveConversation } from '../attachments/AttachmentService'
@@ -44,7 +45,7 @@ import { terminalModelFailure } from './executionOutcome'
 import { continueDocumentTargets } from './continuationTargets'
 import { ElementChangeTracker } from './ElementChangeTracker'
 import { diagnosticLog } from '../../diagnosticLog'
-import { isCourseInstanceRange, readTarget } from '../../../core/tools/ToolTargets'
+import { containsTarget, isCourseInstanceRange, readTarget } from '../../../core/tools/ToolTargets'
 import { matchesSavedDocument } from './savedDocumentBinding'
 import { isSourceDocumentModel } from '../../../shared/workbench/document'
 import type { ElementChangeView, ElementRevertResult } from '../../../shared/workbench/executionDesktop'
@@ -53,7 +54,7 @@ import type { DelegationJobService, DelegationJobSnapshot } from '../delegation/
 import type { ExecutionDelegationChildIdentity, ExecutionDelegationChildView } from '../../../shared/workbench/delegation'
 import { emptyExecutionProjection } from '../../../shared/workbench/executionEvents'
 import { taskTargetDeclaration } from '../../../shared/workbench/taskTargetContext'
-import { componentFrameSchema } from '../../../shared/contracts/component-platform'
+import { componentFrameSchema, componentRootInstance } from '../../../shared/contracts/component-platform'
 import { freezeSpeechSelection } from '../speechSelection'
 
 export interface ExecutionDesktopServiceOptions {
@@ -200,6 +201,7 @@ export class ExecutionDesktopService {
       provider, observation: { readResource: input => options.documents.tools.readObservationResource(input.runId, input.resourceId) },
     })
     this.engine = new ExecutionEngine({ registry: options.documents.registry, gateway: options.documents.tools, runs: this.runs, events: this.events,
+      createHtmlDraft: (source, resources, runId, isCurrent) => options.documents.createHtmlDraft(source, resources, runId, isCurrent),
       subscribeSaves: listener => options.documents.subscribeSaves(listener),
       subscribeDocumentEvents: listener => options.documents.subscribeEvents(listener),
       subscribeFileRelocations: listener => options.documents.fileCoordinator.subscribeRelocations(listener),
@@ -629,6 +631,7 @@ export class ExecutionDesktopService {
       retryOfRunId: input.retryOfRunId ?? null, permission: input.permission ?? DEFAULT_PERMISSION_MODE,
       ...(input.studioPlan ? { studioPlan: input.studioPlan } : {}),
       ...(input.orchestration ? { orchestration: input.orchestration } : {}),
+      ...(input.directOutput ? { directOutput: input.directOutput } : {}),
       ...(input.contentOutput ? { contentOutput: input.contentOutput } : {}),
       ...(input.materials ? { materials: input.materials } : {}),
       ...(input.fileContext ? { fileContext: input.fileContext } : {}),
@@ -699,6 +702,8 @@ export class ExecutionDesktopService {
             || (error as NodeJS.ErrnoException)?.code === 'ENOENT') throw executionInputError('attachment-unavailable', error)
           throw error
         })
+        if (input.directOutput === 'html' && !directHtmlRepresentation(source, reference))
+          throw refused('新建网页支持直接附上的原图和以参考文件保留的 UTF-8 网页（.html 或 .htm）。其他材料请贴入说明或作为普通任务发送。')
         if (reference.delivery === 'source') {
           if (!source.representations.some(rep => rep.id === reference.representationId)) throw executionInputError('attachment-unavailable')
           continue
@@ -726,6 +731,15 @@ export class ExecutionDesktopService {
       let snapshot: DocumentSnapshot
       try { snapshot = await this.options.documents.registry.get(reference.documentId).drain() }
       catch (error) { throw executionInputError('document-session-changed', error) }
+      if (input.directOutput === 'text') {
+        const target = input.contentOutput?.target
+        if (target?.kind === 'course-instance') {
+          const root = snapshot.model.kind === 'course-v10' && componentRootInstance(snapshot.model.project, target.instanceId)
+          if (!root || root.container) throw refused('请在独立程序中重新选择需要改写的文字。')
+        } else if (snapshot.model.kind !== 'text'
+          || !/\.html?$/i.test(snapshot.binding.kind === 'file' ? snapshot.binding.path : snapshot.binding.suggestedName))
+          throw refused('请在网页中重新选择需要改写的文字。')
+      }
       if (snapshot.epoch !== reference.epoch && !reference.pinned) throw executionInputError('document-session-changed')
       if (snapshot.binding.kind === 'file') boundReadPaths.push(snapshot.binding.path)
       if (reference.pinned || snapshot.revision !== reference.revision) {
@@ -751,11 +765,13 @@ export class ExecutionDesktopService {
       if (!documents.some(document => document.documentId === output.documentId
         && document.selection?.some(target => JSON.stringify(target) === JSON.stringify(output.target))))
         throw refused('正文改写目标与本次固定选区不一致，请重新选择。')
+      if (input.directOutput === 'text' && !documents[0]!.writable.some(target => containsTarget(target, output.target)))
+        throw refused('本次选区没有修改权限，请重新选择可写的文字。')
     }
     const selectedMaterials = !frozenContext && input.materials ? await snapshotSelectedLessonMaterials(input.materials,
       { workspaceRoot: space.rootPath, boundPaths: boundReadPaths, permission,
         onBoundPath: filename => { if (!boundReadPaths.includes(filename)) boundReadPaths.push(filename) } }) : []
-    const context = frozenContext ? structuredClone(frozenContext) : [
+    const context = input.directOutput ? [] : frozenContext ? structuredClone(frozenContext) : [
       ...(await conversationHistoryIndex(current, runId => this.engine.read(runId))).context,
       ...selectedMaterials.map((message, index) => ({ message,
         provenance: { kind: 'selection' as const, id: `${input.submissionId}:material:${index}` } })),
@@ -775,7 +791,7 @@ export class ExecutionDesktopService {
       throw error
     })
     let selection = await select('conversation')
-    const speechSelection = freezeSpeechSelection(await this.options.settings.read())
+    const speechSelection = input.directOutput ? undefined : freezeSpeechSelection(await this.options.settings.read())
     const nativeConcurrencyLimit = selection.nativeConcurrencyLimit
     if (input.disclosedSettings && !matchesDisclosedSelection(input.disclosedSettings, selection)) throw executionInputError('disclosed-settings-changed')
     let selectionReason = '使用接受提交时配置的会话角色'
@@ -794,13 +810,15 @@ export class ExecutionDesktopService {
     }
     let visionSelection: ModelSelection | undefined
     let visionUnavailableReason: string | undefined
-    if (selection.role === 'vision') visionSelection = selection
-    else if ((await this.options.settings.read()).profile.roles.vision) {
-      try { visionSelection = await select('vision') }
-      catch (error) { visionUnavailableReason = error instanceof Error ? error.message : '视觉模型连接不可用' }
-    } else visionUnavailableReason = '任务接受时未配置视觉模型角色'
+    if (!input.directOutput) {
+      if (selection.role === 'vision') visionSelection = selection
+      else if ((await this.options.settings.read()).profile.roles.vision) {
+        try { visionSelection = await select('vision') }
+        catch (error) { visionUnavailableReason = error instanceof Error ? error.message : '视觉模型连接不可用' }
+      } else visionUnavailableReason = '任务接受时未配置视觉模型角色'
+    }
     let compressionSelection: ModelSelection | undefined, compressionUnavailableReason: string | undefined
-    if ((await this.options.settings.read()).profile.roles.compression) {
+    if (!input.directOutput && (await this.options.settings.read()).profile.roles.compression) {
       try {
         compressionSelection = await this.options.settings.snapshot('compression')
       } catch (error) { compressionUnavailableReason = error instanceof Error ? error.message : '压缩模型连接不可用' }
@@ -812,6 +830,7 @@ export class ExecutionDesktopService {
     return { schemaVersion: 1, submissionId: input.submissionId, workspaceId: input.workspaceId, conversationId: input.conversationId,
       state: 'queued', mode: input.mode ?? 'queue', text: input.text, advancementMode: input.advancementMode, documents: structuredClone(input.documents), attachments: structuredClone(attachments), permission,
       ...(input.orchestration ? { orchestration: input.orchestration } : {}),
+      ...(input.directOutput ? { directOutput: input.directOutput } : {}),
       ...(input.studioPlan ? { studioPlan: structuredClone(input.studioPlan) } : {}),
       ...(input.contentOutput ? { contentOutput: structuredClone(input.contentOutput) } : {}),
       ...(input.materials ? { materials: structuredClone(input.materials) } : {}),
@@ -821,6 +840,7 @@ export class ExecutionDesktopService {
       createdAt: now, updatedAt: now, digest, attachmentIds,
       start: { conversationId: current.conversationId, taskId: input.submissionId, instruction, advancementMode: input.advancementMode, selection, documents,
         ...(input.orchestration ? { orchestration: input.orchestration, originalInstruction: input.text } : {}),
+        ...(input.directOutput ? { directOutput: input.directOutput } : {}),
         ...(workflow ? { workflow } : {}),
         nativeConcurrencyLimit, speechSelection,
         ...(compressionSelection ? { compressionSelection } : {}), ...(compressionUnavailableReason ? { compressionUnavailableReason } : {}),
@@ -901,7 +921,7 @@ export class ExecutionDesktopService {
       if (latest && terminalModelFailure(latest)) return
     }
     for (const next of records.filter(record => record.state === 'queued')) {
-      const continuation = previous ? this.continuation(previous) : next.continuation
+      const continuation = previous && !next.directOutput ? this.continuation(previous) : next.continuation
       const started = await this.startSubmission(next, continuation)
       // A local failure before any run exists cannot leave another independent input waiting for run.end.
       if (started.state !== 'failed' || started.runId) return
@@ -986,6 +1006,7 @@ export class ExecutionDesktopService {
     const existing = await this.submissions.read(input.submissionId)
     // Confirmation uses the already accepted intent, including historical ordinary messages.
     if (existing?.orchestration && input.orchestration === undefined) input = { ...input, orchestration: existing.orchestration }
+    if (existing?.directOutput && input.directOutput === undefined) input = { ...input, directOutput: existing.directOutput }
     let digest = this.digest(existing && input.permission === undefined
       ? { ...input, permission: recordedPermissionMode(existing.permission) } : input)
     if (existing) {
@@ -1006,6 +1027,7 @@ export class ExecutionDesktopService {
         throw refused('原任务尚不可继续，请先核对运行状态')
       if (input.text !== source.text || JSON.stringify(input.documents) !== JSON.stringify(source.documents)
         || input.orchestration !== undefined && input.orchestration !== source.orchestration
+        || input.directOutput !== undefined && input.directOutput !== source.directOutput
         || JSON.stringify(input.studioPlan ?? null) !== JSON.stringify(source.studioPlan ?? null)
         || JSON.stringify(input.contentOutput ?? null) !== JSON.stringify(source.contentOutput ?? null)
         || JSON.stringify(input.materials ?? null) !== JSON.stringify(source.start.materials ?? null)
@@ -1014,7 +1036,7 @@ export class ExecutionDesktopService {
         || JSON.stringify(input.attachments ?? []) !== JSON.stringify(source.attachments)
         || (input.permission ?? recordedPermissionMode(source.permission)) !== recordedPermissionMode(source.permission))
         throw refused('继续运行必须使用原任务冻结的文字、目标和附件')
-      input = { ...input, permission: recordedPermissionMode(source.permission), orchestration: source.orchestration }
+      input = { ...input, permission: recordedPermissionMode(source.permission), orchestration: source.orchestration, directOutput: source.directOutput }
       digest = this.digest(input)
       const child = (await this.submissions.list()).find(record => record.retryOfRunId === previous!.runId
         && (record.state !== 'failed' || Boolean(record.runId)))
@@ -1034,9 +1056,15 @@ export class ExecutionDesktopService {
     // Continuations have already recovered the original task's permission at this point.
     if (input.studioPlan && input.permission === 'read-only' && studioRequiresWrite(input.studioPlan))
       throw refused('只读模式下画布只能执行网页检索和查找文件。请调整节点或权限后再运行。')
+    const issue = directOutputIssue(input)
+    if (issue) throw refused(issue)
     const current = await this.required(input.workspaceId, input.conversationId)
     if (current.revision !== input.expectedRevision) throw executionInputError('conversation-draft-changed')
+    if (input.directOutput && current.element && (current.element.documentId.startsWith('studio:')
+      || current.element.documentId !== input.contentOutput?.documentId))
+      throw refused('当前编辑卡与目标不一致，请从原选区改写正文，或从会话新建网页。')
     const adjustmentRun = !previous && input.mode === 'adjust' ? await this.activeRun(current) : null
+    if (adjustmentRun?.input.directOutput) throw refused('网页正在生成或改写，请将新要求加入队列。')
     if (adjustmentRun) return this.steerSubmission(input, current, digest, adjustmentRun)
     if (previous && await this.activeRun(current)) throw refused('当前会话仍有运行中的任务，请等待结束后继续原任务')
     if (previous && (current.inputDraft && current.inputDraft !== input.text
@@ -1070,8 +1098,6 @@ export class ExecutionDesktopService {
         if (input.contentOutput) record.contentOutput = structuredClone(input.contentOutput)
         record.retryOfRunId = previous.runId
         record.continuation = { ...this.continuation(previous), sameTask: true }
-        if (previous.input.inputContext && record.start.inputContext)
-          record.start.inputContext.context = structuredClone(previous.input.inputContext.context)
         record.start.workspaceRoot = previous.input.workspaceRoot
         record.start.speechSelection = structuredClone(previous.input.speechSelection ?? { unavailableReason: '任务接受时未配置GPT语音' })
         record.start.boundReadPaths = [...new Set([...(record.start.boundReadPaths ?? []), ...(previous.input.boundReadPaths ?? [])])]
@@ -1347,10 +1373,21 @@ export class ExecutionDesktopService {
         case 'set-advancement-mode': return await this.serial(input.conversationId, async () => {
           const current = await this.required(input.workspaceId, input.conversationId)
           const active = await this.activeRun(current)
-          if (active) await this.engine.steer(active.runId, randomUUID(), `用户在输入区选择推进方式：${input.advancementMode}。`, input.advancementMode)
+          if (active && !active.input.directOutput) await this.engine.steer(active.runId, randomUUID(), `用户在输入区选择推进方式：${input.advancementMode}。`, input.advancementMode)
           return this.conversations.setAdvancementMode(input)
         })
         case 'conversation': return await this.serial(input.conversationId, () => this.conversations.readConversation(input))
+        case 'open-reply-html': return await this.serial(input.conversationId, async () => {
+          const conversation = await this.required(input.workspaceId, input.conversationId)
+          if (!conversation.runIndex.builtinRunIds.includes(input.runId)) throw refused('请在回复所属的会话中打开网页。')
+          const run = await this.engine.read(input.runId)
+          if (!run || run.input.conversationId !== input.conversationId || run.status !== 'completed')
+            throw refused('这条回复已不可用或尚未完成。')
+          const page = await collectPageFiles(input.source, run.input.inputContext?.attachments ?? [], this.attachments, true)
+          const draft = await this.options.documents.createHtmlDraft(page.source, page.resources, undefined,
+            () => !this.closing && (timelineClient?.isCurrent() ?? true))
+          return { documentId: draft.documentId, missing: page.missing }
+        })
         case 'prepare-documents': return await this.serial(input.conversationId, () => this.prepareDocuments(input))
         case 'draft': return await this.serial('attachment-lifecycle', () => this.serial(input.conversationId, async () => {
           const snapshots = new Map<string, ReturnType<AttachmentService['readSnapshot']>>()
@@ -1406,7 +1443,7 @@ export class ExecutionDesktopService {
           if (active) {
             const stopped = await this.engine.stop(active.runId)
             if (!stopped || ['queued', 'running', 'stopping'].includes(stopped.status)) throw refused('当前任务尚未停止，排队消息仍保留')
-            record = await this.submissions.update(record.submissionId, { continuation: this.continuation(stopped), updatedAt: Date.now() })
+            if (!record.directOutput) record = await this.submissions.update(record.submissionId, { continuation: this.continuation(stopped), updatedAt: Date.now() })
           }
           // The accepted payload and identity are reused. The user's newer composer draft is not touched.
           return this.submissionResult(await this.startSubmission(record, record.continuation))

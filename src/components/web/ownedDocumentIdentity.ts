@@ -45,7 +45,8 @@ export function ownedDocumentExecutionSource(source: string): string {
  * iframe chain. Only those start tags/srcdoc attributes change; author content
  * remains in its original parser documents and the caller owns the transaction.
  */
-export function anchorOwnedDocumentAuthoring(source: string, observedPath: string): { html: string; documentPath: string } {
+export function anchorOwnedDocumentAuthoring(source: string, observedPath: string,
+  editDocument?: (child: string) => string): { html: string; documentPath: string } {
   const parts = observedPath.split('/'), stable: string[] = []
   const quote = (value: string) => value.replace(/&/g, '&amp;').replace(/"/g, '&quot;')
   const anchor = (html: string, depth: number): string => {
@@ -58,15 +59,15 @@ export function anchorOwnedDocumentAuthoring(source: string, observedPath: strin
     if (!frame || matching.length > 1 || currentKey && currentKey !== key || matching.length === 1 && matching[0] !== frame)
       throw new Error('子文档身份已变化，作者修改已保留，请重新选择')
     const srcdoc = frame.attrs.find(attribute => attribute.name === 'srcdoc'), location = frame.sourceCodeLocation
-    if (!location?.startTag || depth + 1 < parts.length && (!srcdoc || !location.attrs?.srcdoc)) throw new Error('原子文档源码已不存在，请重新选择')
+    if (!location?.startTag || (depth + 1 < parts.length || editDocument) && (!srcdoc || !location.attrs?.srcdoc)) throw new Error('原子文档源码已不存在，请重新选择')
     stable.push(`key:${encodeURIComponent(key)}`)
     const edits: Array<{ start: number; end: number; value: string }> = []
     if (!currentKey) {
       const end = location.startTag.endOffset, at = end - (html.slice(end - 2, end) === '/>' ? 2 : 1)
       edits.push({ start: at, end: at, value: ` ${ownedDocumentKeyAttribute}="${quote(key)}"` })
     }
-    if (depth + 1 < parts.length) {
-      const child = anchor(srcdoc!.value, depth + 1)
+    if (depth + 1 < parts.length || editDocument) {
+      const child = depth + 1 < parts.length ? anchor(srcdoc!.value, depth + 1) : editDocument!(srcdoc!.value)
       if (child !== srcdoc!.value) edits.push({ start: location.attrs!.srcdoc!.startOffset, end: location.attrs!.srcdoc!.endOffset,
         value: `srcdoc="${quote(child)}"` })
     }

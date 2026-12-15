@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ComponentAuthorSpot } from '../../src/shared/contracts/component-platform/runtime'
 import { useComponentAuthorInteraction } from '../../src/renderer/ui/workspaces/useComponentAuthorInteraction'
 import { authorFieldIdentity } from '../../src/renderer/documents/interactionSelection'
+import { createTestProjectFromLegacy } from '../helpers/glxWorkFixture'
 
 const h = vi.hoisted(() => ({ view: {} as any, state: {} as any, runtime: {} as any, hit: vi.fn(), visible: vi.fn() }))
 vi.mock('../../src/renderer/components/CourseV10RuntimeView', () => ({ useCourseV10Runtime: () => h.runtime }))
@@ -44,7 +45,11 @@ beforeEach(() => {
   }
   h.view = { activeDocumentId: 'doc', snapshot: { epoch: 'epoch' }, surfaceId: 'surface', rootInstanceId: 'surface', editingContainerId: null, activeStateId: null }
   h.state = { courseBridge: bridge, courseView: h.view, slideContentEdit: null, commitSlideContentEdit: vi.fn(async () => undefined), beginSlideSpotEdit: vi.fn(async () => ({})) }
-  h.runtime = { project: { instances: { a: {}, b: {} }, definitions: {} }, world: {
+  const project = createTestProjectFromLegacy({ schemaVersion: 10, id: 'interaction', title: 'Fields', revision: 0, assets: {},
+    definitions: { program: { id: 'program', role: 'mixed', implementation: { kind: 'builtin', key: 'guoling.html-program' } } },
+    instances: Object.fromEntries(fields.map(({ instanceId: id }) => [id, { id, definitionId: 'program', data: { title: id } }])),
+    surfaces: [{ id: 'surface', kind: 'slide', title: 'Fields', childIds: ['a', 'b'] }], global: { underlay: [], overlay: [] } })
+  h.runtime = { project, resources: { assets: {}, components: {} }, world: {
     authorSpots: () => fields, subscribeAuthorSpots: () => () => undefined, contentElement: (id: string) => elements.get(id),
   } }
   h.hit.mockReset()

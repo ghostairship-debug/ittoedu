@@ -4,6 +4,7 @@ import { candidateSummary, regionSummary, type VisualRegion } from '../../../sha
 import { AttachmentThumbnail } from './AttachmentThumbnail'
 import { readAttachmentFile, type IntakeJob } from './attachmentIntake'
 import type { AttachmentIntakeFile, AttachmentsDesktopAPI } from '../../../shared/workbench/attachmentsDesktop'
+import type { WorkspaceImageChoice } from '../../../shared/workbench/imageResultsDesktop'
 
 export interface AttachmentComposerProps {
   api?: AttachmentsDesktopAPI
@@ -16,7 +17,18 @@ export interface AttachmentComposerProps {
   /** A function child receives the add actions for a "+" menu; plain children keep the inline buttons. */
   children?: ReactNode | ((actions: AttachmentActions) => ReactNode)
 }
-export interface AttachmentActions { addRegion(bytes: Uint8Array, region: VisualRegion): void; addFiles(): void; referenceWorkspace(): void; referenceEntries(workspaceId: string, entryIds: string[]): void; canAdd: boolean; canReference: boolean }
+export interface AttachmentActions {
+  addRegion(bytes: Uint8Array, region: VisualRegion): void
+  addImageResult(item: WorkspaceImageChoice): void
+  /** Insert the accompanying draft text synchronously, or throw if the selection is no longer active. */
+  addHtmlResource(name: string, source: string, onReady: (name: string) => void): Promise<void>
+  addFiles(): void
+  referenceWorkspace(): void
+  referenceEntries(workspaceId: string, entryIds: string[]): void
+  canAdd: boolean
+  canReference: boolean
+}
+type ComposerJob = IntakeJob & { draft?: { onReady(name: string): void; resolve(): void; reject(reason: unknown): void } }
 const references = (snapshot: AttachmentSnapshot): InputAttachmentReference[] => snapshot.representations.map(representation => ({ attachmentId: snapshot.id, representationId: representation.id, role: 'reference', delivery: !snapshot.derivedFrom && representation.kind === 'image' ? 'inline' : 'source' }))
 const htmlImage = /<img\b[^>]*\bsrc\s*=\s*(["'])(data:image\/(png|jpeg|webp|gif);base64,([^"']+))\1/gi
 
@@ -60,8 +72,8 @@ export function AttachmentComposer({ api = window.desktopAPI?.attachments, value
   const [snapshots, setSnapshots] = useState<Record<string, AttachmentSnapshot>>({})
   const snapshotReads = useMemo(() => new Map<string, Promise<AttachmentSnapshot>>(), [api])
   const ids = useMemo(() => [...new Set(value.map(ref => ref.attachmentId))], [value])
-  const [jobs, setJobs] = useState<IntakeJob[]>([])
-  const jobsRef = useRef<IntakeJob[]>([]), pending = useRef(new Map<string, { controller: AbortController; requestId: string }>())
+  const [jobs, setJobs] = useState<ComposerJob[]>([])
+  const jobsRef = useRef<ComposerJob[]>([]), pending = useRef(new Map<string, { controller: AbortController; requestId: string }>())
   const [referencing, setReferencing] = useState(false), [workspaceEntries, setWorkspaceEntries] = useState<{ id: string; name: string; kind: 'file' | 'directory' }[]>([]), [workspace, setWorkspace] = useState<{ workspaceId: string; directoryId: string; rootId: string }>()
   const [error, setError] = useState(''), [operations, setOperations] = useState(0)
   const busy = operations > 0
@@ -73,20 +85,37 @@ export function AttachmentComposer({ api = window.desktopAPI?.attachments, value
   const [preview, setPreview] = useState<{ name: string; text?: string; url?: string } | null>(null)
   const current = useRef(value), change = useRef(onChange), live = useRef(true), request = useRef<string | null>(null), previewURL = useRef<string | null>(null), composing = useRef(false)
   current.current = value; change.current = onChange
-  useEffect(() => { live.current = true; return () => { live.current = false; if (request.current) void api?.cancel(request.current).catch(() => undefined); for (const pendingJob of pending.current.values()) { pendingJob.controller.abort(); void api?.cancel(pendingJob.requestId).catch(() => undefined) }; const grants = jobsRef.current.flatMap(job => job.authorizationId ? [job.authorizationId] : []); for (let offset = 0; offset < grants.length; offset += 200) void api?.release(grants.slice(offset, offset + 200)).catch(() => undefined); if (previewURL.current) URL.revokeObjectURL(previewURL.current) } }, [api])
+  useEffect(() => {
+    live.current = true
+    return () => {
+      live.current = false
+      if (request.current) void api?.cancel(request.current).catch(() => undefined)
+      for (const job of jobsRef.current) job.draft?.reject(new Error('附件处理已取消'))
+      for (const pendingJob of pending.current.values()) {
+        pendingJob.controller.abort()
+        void api?.cancel(pendingJob.requestId).catch(() => undefined)
+      }
+      const grants = jobsRef.current.flatMap(job => job.authorizationId ? [job.authorizationId] : [])
+      for (let offset = 0; offset < grants.length; offset += 200) void api?.release(grants.slice(offset, offset + 200)).catch(() => undefined)
+      if (previewURL.current) URL.revokeObjectURL(previewURL.current)
+    }
+  }, [api])
   const preparing = jobs.some(job => job.state === 'queued' || job.state === 'reading' || job.state === 'preparing')
   useEffect(() => { onBusyChange?.(busy || preparing) }, [busy, preparing, onBusyChange])
+  const readSnapshot = (id: string) => {
+    let read = snapshotReads.get(id)
+    if (!read) {
+      read = api!.snapshot(id).finally(() => snapshotReads.delete(id))
+      snapshotReads.set(id, read)
+    }
+    return read
+  }
   useEffect(() => {
     if (!api) return
     let active = true
     void Promise.all(ids.filter(id => !snapshots[id]).map(async id => {
       try {
-        let read = snapshotReads.get(id)
-        if (!read) {
-          read = api.snapshot(id).finally(() => snapshotReads.delete(id))
-          snapshotReads.set(id, read)
-        }
-        const snapshot = await read
+        const snapshot = await readSnapshot(id)
         if (active) setSnapshots(previous => ({ ...previous, [id]: snapshot }))
       }
       catch (failure) { if (active) setSnapshotErrors(previous => ({ ...previous, [id]: failure instanceof Error ? failure.message : '附件快照未能读取' })) }
@@ -111,7 +140,7 @@ export function AttachmentComposer({ api = window.desktopAPI?.attachments, value
       }
     }
   }
-  const updateJobs = (update: (jobs: IntakeJob[]) => IntakeJob[]) => { jobsRef.current = update(jobsRef.current); if (live.current) setJobs([...jobsRef.current]) }
+  const updateJobs = (update: (jobs: ComposerJob[]) => ComposerJob[]) => { jobsRef.current = update(jobsRef.current); if (live.current) setJobs([...jobsRef.current]) }
   useEffect(() => api?.subscribeProgress?.(({ requestId, loaded, total, unit }) => {
     if (unit === 'pages' && request.current === requestId) { setExtracting(value => value ? { ...value, loaded, total } : value); return }
     const active = [...pending.current.entries()].find(([, operation]) => operation.requestId === requestId)
@@ -132,12 +161,37 @@ export function AttachmentComposer({ api = window.desktopAPI?.attachments, value
         if (currentJob()) updateJobs(jobs => jobs.map(item => item.id === job.id && (item.state === 'reading' || item.state === 'preparing')
           ? { ...item, state: total > 0 && loaded >= total ? 'preparing' : 'reading', progress: total > 0 ? Math.min(1, loaded / total) : undefined } : item))
       }, requestId)
-        .then(snapshot => { if (currentJob() && live.current && jobsRef.current.some(item => item.id === job.id)) { append(snapshot, job.region); updateJobs(jobs => jobs.filter(item => item.id !== job.id)); if (job.authorizationId) void api.release([job.authorizationId]).catch(() => undefined) } })
-        .catch(failure => { if (currentJob()) updateJobs(jobs => jobs.map(item => item.id === job.id ? { ...item, state: 'failed', error: failure instanceof Error ? failure.message : '附件处理失败' } : item)) })
+        .then(snapshot => {
+          if (!currentJob() || !live.current || !jobsRef.current.some(item => item.id === job.id)) return
+          // The owner captures text and references together in onChange. Do not
+          // yield between applying the summary and appending its resource.
+          job.draft?.onReady(snapshot.name)
+          append(snapshot, job.region)
+          updateJobs(jobs => jobs.filter(item => item.id !== job.id))
+          job.draft?.resolve()
+          if (job.authorizationId) void api.release([job.authorizationId]).catch(() => undefined)
+        })
+        .catch(failure => {
+          if (!currentJob()) return
+          if (job.draft) {
+            // Retrying the resource alone would omit its summary.
+            updateJobs(jobs => jobs.filter(item => item.id !== job.id))
+            job.draft.reject(failure)
+            return
+          }
+          updateJobs(jobs => jobs.map(item => item.id === job.id ? { ...item, state: 'failed', error: failure instanceof Error ? failure.message : '附件处理失败' } : item))
+        })
         .finally(() => { if (pending.current.get(job.id)?.requestId === requestId) { pending.current.delete(job.id); updateJobs(jobs => [...jobs]); pump() } })
     }
   }
-  const enqueue = (newJobs: IntakeJob[]) => { if (disabled || !api) return; updateJobs(jobs => [...jobs, ...newJobs]); pump() }
+  const enqueue = (newJobs: ComposerJob[]) => {
+    if (disabled || !api || !live.current) {
+      for (const job of newJobs) job.draft?.reject(new Error('当前无法添加附件，请重新选择。'))
+      return
+    }
+    updateJobs(jobs => [...jobs, ...newJobs])
+    pump()
+  }
   const addRegion = (bytes: Uint8Array, region: VisualRegion) => {
     const name = `画面选区 ${region.crop.width}×${region.crop.height}.png`
     enqueue([{ id: crypto.randomUUID(), name, region, state: 'queued',
@@ -146,6 +200,38 @@ export function AttachmentComposer({ api = window.desktopAPI?.attachments, value
         return api!.receive({ requestId, name, bytes, source: 'paste', mediaType: 'image/png' })
       } }])
   }
+  const addImageResult = (item: WorkspaceImageChoice) => {
+    const name = item.source?.title?.trim() || `图片成果 ${item.width}×${item.height}`
+    enqueue([{ id: crypto.randomUUID(), name, state: 'queued',
+      run: async (signal, _progress, requestId) => {
+        const read = window.desktopAPI?.imageResults?.readChoice
+        if (!read) throw new Error('无法读取图片成果，请重新选择。')
+        const { bytes, mimeType } = await read(item.ref, false)
+        signal.throwIfAborted()
+        const extension = mimeType === 'image/jpeg' ? 'jpg' : mimeType.slice('image/'.length)
+        const filename = name.replace(/\.(png|jpe?g|gif|webp)$/i, '') + '.' + extension
+        return api!.receive({ requestId, name: filename, bytes, source: 'file', mediaType: mimeType })
+      } }])
+  }
+  const addHtmlResource = (name: string, source: string, onReady: (name: string) => void) => new Promise<void>((resolve, reject) => {
+    const id = crypto.randomUUID()
+    enqueue([{ id, name, state: 'queued', draft: { onReady, resolve, reject },
+      run: async (signal, _progress, requestId) => {
+        const existing = [...new Set(current.current.map(ref => ref.attachmentId))]
+        const files = existing.length ? await Promise.all(existing.map(key => snapshots[key] ?? readSnapshot(key))) : []
+        signal.throwIfAborted()
+        const used = new Set(files.map(file => file.name.toLowerCase()))
+        for (const job of jobsRef.current) {
+          if (job.id === id) break
+          used.add(job.name.toLowerCase())
+        }
+        const stem = name.replace(/\.html$/i, '')
+        let filename = name
+        for (let n = 2; used.has(filename.toLowerCase()); n++) filename = stem + '-' + n + '.html'
+        if (filename !== name) updateJobs(jobs => jobs.map(job => job.id === id ? { ...job, name: filename } : job))
+        return api!.receive({ requestId, name: filename, bytes: new TextEncoder().encode(source), source: 'file', mediaType: 'text/html' })
+      } }])
+  })
   const receive = (files: File[], source: 'paste' | 'drop') => {
     enqueue(files.map(file => ({ id: crypto.randomUUID(), name: file.name || '粘贴图片.png', state: 'queued', run: async (signal, progress, requestId) => {
       const bytes = await readAttachmentFile(file, signal, progress); signal.throwIfAborted()
@@ -159,10 +245,11 @@ export function AttachmentComposer({ api = window.desktopAPI?.attachments, value
     if (!source.authorizationId) throw new Error(source.error ?? '附件文件尚未获得读取授权')
     return api!.receiveGranted({ authorizationId: source.authorizationId, requestId })
   } })))
-  const stopJob = (job: IntakeJob, remove = false) => {
+  const stopJob = (job: ComposerJob, remove = false) => {
+    job.draft?.reject(new Error('附件处理已取消'))
     const active = pending.current.get(job.id)
     if (active) { pending.current.delete(job.id); active.controller.abort(); void api?.cancel(active.requestId).catch(() => undefined) }
-    updateJobs(jobs => remove ? jobs.filter(item => item.id !== job.id) : jobs.map(item => item.id === job.id ? { ...item, state: 'cancelled' } : item))
+    updateJobs(jobs => remove || job.draft ? jobs.filter(item => item.id !== job.id) : jobs.map(item => item.id === job.id ? { ...item, state: 'cancelled' } : item))
     if (remove && job.authorizationId) void api?.release([job.authorizationId]).catch(() => undefined)
     pump()
   }
@@ -334,7 +421,7 @@ export function AttachmentComposer({ api = window.desktopAPI?.attachments, value
       error: Boolean(error || jobs.some(job => job.state === 'failed') || ids.some(id => snapshotErrors[id] && !snapshots[id])),
       preparing: busy || preparing,
     }, details) : details}
-    {typeof children === 'function' && children({ addRegion, addFiles: () => void work(async () => { granted(await api!.select()) }), referenceWorkspace: () => void startReference(),
+    {typeof children === 'function' && children({ addRegion, addImageResult, addHtmlResource, addFiles: () => void work(async () => { granted(await api!.select()) }), referenceWorkspace: () => void startReference(),
       referenceEntries: (workspaceId, entryIds) => void work(async () => { granted(await api!.workspaceFiles({ workspaceId, entryIds })) }),
       canAdd: Boolean(api) && !disabled && !busy, canReference: Boolean(api) && !disabled && !busy && Boolean(workspaceDirectory) })}
   </div>

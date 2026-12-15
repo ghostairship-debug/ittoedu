@@ -40,6 +40,7 @@ export interface SpatialCameraPanelProps {
   readonly onFitWorldContent?: (scope?: 'visible' | 'all') => void
   readonly onPlaybackPathIdChange?: (pathId: string | null) => void
   readonly onDefaultPathIdChange?: (pathId: string | null) => void
+  readonly onEditPath?: (pathId: string) => void
   readonly onAddSemanticZoomRule: (rule: {
     instanceIds: string[]
     minZoom: number
@@ -89,6 +90,7 @@ export function SpatialCameraPanel({
   onFitWorldContent,
   onPlaybackPathIdChange,
   onDefaultPathIdChange,
+  onEditPath,
   onAddSemanticZoomRule,
   onUpdateSemanticZoomRule,
   onDeleteSemanticZoomRule,
@@ -115,6 +117,9 @@ export function SpatialCameraPanel({
     return data && typeof data === 'object' && !Array.isArray(data) && typeof data.title === 'string' ? data.title : instanceId
   }
 
+  const defaultPath = paths.find(path => path.id === defaultPathId)
+  const routeLabels = defaultPath?.instanceIds?.length ? defaultPath.instanceIds.map(layerLabel)
+    : defaultPath?.frameIds.map(id => frames.find(frame => frame.id === id)?.title ?? id)
   const parsedRuleMinZoom = Number(ruleMinZoom)
   const parsedRuleMaxZoom = Number(ruleMaxZoom)
   const canAddRule = ruleLayerItemIds.length > 0
@@ -138,7 +143,7 @@ export function SpatialCameraPanel({
     <section className="property-section" aria-label="镜头调度">
       <h3 className="property-title">镜头调度</h3>
       <p className="property-hint">
-        「{surfaceTitle}」的工程镜头会随课程保存；画面平移和缩放只在本次编辑中生效，不会写入课程。
+        「{surfaceTitle}」的镜头随课程保存。平移和缩放只影响当前画面。选中画布上的对象，可以直接添加跟随镜头。
       </p>
       {sessionCameraLabel && (
         <p className="property-hint">当前会话画面：{sessionCameraLabel}</p>
@@ -166,7 +171,12 @@ export function SpatialCameraPanel({
           <option value="">按镜头顺序</option>
           {paths.map(path => <option value={path.id} key={path.id}>{path.title ?? path.id}</option>)}
         </select>
-        <p className="property-hint">保存到工程，试运行、预览和导出都从这条路线进入。</p>
+        {defaultPath && <>
+          <p className="property-hint">{routeLabels?.join(' → ') || '这条路线还没有停靠点'}</p>
+          {onEditPath && <button type="button" className="secondary-button" disabled={disabled}
+            onClick={() => onEditPath(defaultPath.id)}>编辑默认路线</button>}
+        </>}
+        <p className="property-hint">试运行和预览使用这条路线。</p>
       </div>
       <div className="form-field">
         <label htmlFor="spatial-playback-path">临时查看路径（仅编辑）</label>
@@ -203,7 +213,13 @@ export function SpatialCameraPanel({
           将当前画面保存为固定镜头
         </button>
       )}
-      {onFitWorldContent && <>
+      <button type="button" className="secondary-button" disabled={disabled || !sessionCamera} onClick={onSetHome}>
+        将当前画面设为初始视图
+      </button>
+      <p className="property-hint">
+        初始自由视图　x {Math.round(home.x)} y {Math.round(home.y)} · {Math.round(home.zoom * 100)}%{home.rotation ? ` · 旋转 ${Math.round(home.rotation)}°` : ''}。不改变播放路线。
+      </p>
+      {onFitWorldContent && <div className="button-row">
         <button
           type="button"
           className="secondary-button"
@@ -220,9 +236,9 @@ export function SpatialCameraPanel({
         >
           适配全部内容
         </button>
-      </>}
+      </div>}
 
-      <p className="property-hint">全部镜头顺序；命名路径的成员顺序在路径属性中单独调整。</p>
+      <p className="property-hint">全部镜头 · 上移和下移不改变命名路线的顺序。</p>
       {frames.map((frame) => (
         <div className="form-field" key={frame.id} data-frame-id={frame.id}>
           {editingFrameId === frame.id ? (
@@ -251,9 +267,9 @@ export function SpatialCameraPanel({
             </button>
           )}
           <p className="property-hint">
-            x {Math.round(frame.pose.x)} y {Math.round(frame.pose.y)} · {Math.round(frame.pose.zoom * 100)}%
+            {frame.targetInstanceId ? '固定画面备份　' : ''}x {Math.round(frame.pose.x)} y {Math.round(frame.pose.y)} · {Math.round(frame.pose.zoom * 100)}%
             {frame.pose.rotation ? ` · 旋转 ${Math.round(frame.pose.rotation)}°` : ''}
-            {frame.targetInstanceId ? ' · 跟随对象' : ' · 固定画面'}
+            {!frame.targetInstanceId && ' · 固定画面'}
           </p>
           {onUpdateFrameTarget && <label className="form-field">
             <span>跟随对象</span>
@@ -263,56 +279,22 @@ export function SpatialCameraPanel({
               {worldInstances.map(instance => <option key={instance.id} value={instance.id}>{layerLabel(instance.id)}</option>)}
             </select>
           </label>}
-          <button
-            type="button"
-            className="secondary-button"
-            disabled={disabled}
-            aria-label={`重命名镜头 ${(frame.title ?? frame.id)}`}
-            onClick={() => setEditingFrameId(frame.id)}
-          >
-            重命名
-          </button>
-          <button
-            type="button"
-            className="secondary-button"
-            disabled={disabled || frame.id === frames[0]?.id}
-            aria-label={`上移镜头 ${(frame.title ?? frame.id)}`}
-            onClick={() => moveFrameToward(frame.id, -1)}
-          >
-            上移
-          </button>
-          <button
-            type="button"
-            className="secondary-button"
-            disabled={disabled || frame.id === frames[frames.length - 1]?.id}
-            aria-label={`下移镜头 ${(frame.title ?? frame.id)}`}
-            onClick={() => moveFrameToward(frame.id, 1)}
-          >
-            下移
-          </button>
-          <button
-            type="button"
-            className="secondary-button"
-            disabled={disabled || !sessionCamera}
-            onClick={onSetHome}
-          >
-            设为初始视图
-          </button>
-          <button
-            type="button"
-            className="secondary-button secondary-button--danger"
-            disabled={disabled}
-            aria-label={`删除镜头 ${(frame.title ?? frame.id)}`}
-            onClick={() => onDeleteFrame(frame.id)}
-          >
-            <Trash2 size={14} />
-          </button>
+          <div className="button-row">
+            <button type="button" className="secondary-button" disabled={disabled}
+              aria-label={`重命名镜头 ${frame.title ?? frame.id}`}
+              onClick={() => setEditingFrameId(frame.id)}>重命名</button>
+            <button type="button" className="secondary-button secondary-button--danger" disabled={disabled}
+              aria-label={`删除镜头 ${frame.title ?? frame.id}`}
+              onClick={() => onDeleteFrame(frame.id)}><Trash2 size={14} />删除</button>
+            <button type="button" className="secondary-button" disabled={disabled || frame.id === frames[0]?.id}
+              aria-label={`上移镜头 ${frame.title ?? frame.id}`}
+              onClick={() => moveFrameToward(frame.id, -1)}>上移</button>
+            <button type="button" className="secondary-button" disabled={disabled || frame.id === frames[frames.length - 1]?.id}
+              aria-label={`下移镜头 ${frame.title ?? frame.id}`}
+              onClick={() => moveFrameToward(frame.id, 1)}>下移</button>
+          </div>
         </div>
       ))}
-
-      <p className="property-hint">
-        初始自由视图：x {Math.round(home.x)} y {Math.round(home.y)} · {Math.round(home.zoom * 100)}%{home.rotation ? ` · 旋转 ${Math.round(home.rotation)}°` : ''}。
-      </p>
 
       <details className="simple-advanced-properties">
         <summary>语义缩放</summary>

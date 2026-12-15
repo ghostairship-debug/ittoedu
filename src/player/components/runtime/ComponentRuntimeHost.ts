@@ -3,7 +3,7 @@ import { ownedDocumentExecutionSource } from '../../../components/web/ownedDocum
 import type {
   ComponentDefinition, ComponentImplementation, ComponentInstance, ComponentRuntimeImplementation,
   ComponentRuntimeScope, ComponentRuntimeTarget, JsonValue, MountedComponent,
-  ComponentRuntimeContext, ComponentLayoutPort,
+  ComponentRuntimeContext, ComponentLayoutPort, ComponentAuthorLocation,
 } from '../../../shared/contracts/component-platform'
 import type { WebModuleGraph } from '../../../components/web/moduleGraph'
 import type { ComponentRuntimeIssue, ComponentRuntimeObservation } from '../../../shared/componentRuntimeObservation'
@@ -28,6 +28,8 @@ export interface ComponentRuntimeNavigationPort {
 /** A transient loaded module, not a second author definition or source store. */
 export interface PreparedComponentRuntime {
   implementation: ComponentRuntimeImplementation
+  /** Body viewport of this one editor realm. Never serialized as a learner position. */
+  authorScroll?: { left: number; top: number }
   /** Web's prepared executable closure, separate from its complete author modules. */
   webModuleGraph?: WebModuleGraph
   /** Observed after the real Source import; never inferred from professional author identity. */
@@ -45,6 +47,7 @@ export interface ComponentRuntimeHostOptions {
     | Promise<ComponentRuntimeImplementation | PreparedComponentRuntime>
   ports(runScopeId: string, instanceId: string, signal: AbortSignal): ComponentRuntimePorts
   authoring?(runScopeId: string, instanceId: string, generation: number): ComponentRuntimeContext['authoring']
+  retainAuthorScroll?(): boolean
   layout?(runScopeId: string, instance: ComponentInstance, generation: number): ComponentLayoutPort | undefined
   resources?: ComponentRuntimeContext['resources']
   inline?(scope: ComponentRuntimeScope): ComponentRuntimeContext['inline']
@@ -78,6 +81,7 @@ export interface ComponentRuntimeHandle {
 }
 
 interface RuntimeRecord extends ComponentRuntimeHandle {
+  authorScroll?: PreparedComponentRuntime['authorScroll']
   inputId: number
   localIssues: Map<string, ComponentRuntimeIssue>
   updateFailed?: boolean
@@ -213,6 +217,17 @@ export class ComponentRuntimeHost {
 
   observations(runScopeId: string): ComponentRuntimeObservation[] {
     return [...this.scopes.get(runScopeId)?.keys() ?? []].flatMap(id => this.projection(runScopeId, id) ?? [])
+  }
+
+  /** Follow the live mount after its queued author changes, without preparing another generation. */
+  async revealAuthorLocation(runScopeId: string, instanceId: string, location: ComponentAuthorLocation): Promise<boolean> {
+    const slot = this.scopes.get(runScopeId)?.get(instanceId)
+    if (slot?.preparing) await slot.preparing.promise
+    const record = slot?.active
+    if (!record) return false
+    await record.updates
+    if (!record.scope.isActive() || record.updateFailed) return false
+    return record.mounted?.revealAuthorLocation?.(location) ?? false
   }
 
   private applied(record: RuntimeRecord, request: ComponentRuntimeRequest): void {
@@ -383,6 +398,14 @@ export class ComponentRuntimeHost {
 
       // A genuinely changed loaded module stops old host calls before any new lifecycle starts.
       if (previous) {
+        // HTML edits, including an embedded trial's srcdoc, replace the parser.
+        // Hand the current position directly to its successor, never to a
+        // different page, reset, playback generation or newly opened project.
+        if (previous.webDocument && previous.authorScroll && prepared.authorScroll && this.options.retainAuthorScroll?.()
+          && previous.request.root === pending.request.root
+          && this.documentHtml(previous.request.instance) !== this.documentHtml(pending.request.instance)) {
+          Object.assign(prepared.authorScroll, previous.authorScroll)
+        }
         slot.active = undefined
         previous.cancel()
         this.notifyCapabilities(pending.request)
@@ -405,6 +428,7 @@ export class ComponentRuntimeHost {
       // Record the author input actually supplied to mount. Later same-source
       // input remains distinguishable after an asynchronous mount completes.
       record = this.record(mountRequest, pending.signature, readySignature, controller, releasePrepared)
+      record.authorScroll = prepared.authorScroll
       pending.record = record
       if (record.root) pending.request.root!.append(record.root)
       const authoring = this.options.authoring?.(record.scope.runScopeId, record.scope.instanceId, record.scope.generation)

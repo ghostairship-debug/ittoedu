@@ -57,6 +57,7 @@ export interface DocumentTabsController {
   isCourseActive: boolean
   createMarkdown(name?: string): Promise<void>
   createText(name?: string): Promise<void>
+  createHtml(name?: string): Promise<void>
   tabs: LessonFileTab[]
   activeTab: string
   /** Reads the existing navigation request identity without starting a navigation. */
@@ -195,7 +196,7 @@ export function useDocumentTabsController({ documentPort, courseDocuments, media
   }
   const requestMediaFiles = async (request: MediaFilesRequest) => {
     const api = mediaFilesRef.current ?? window.desktopAPI?.mediaFiles
-    if (!api) throw new Error('图片和 PDF 文件服务尚未连接')
+    if (!api) throw new Error('媒体文件服务尚未连接')
     return api(request)
   }
   const [, updateSelection] = useState(0)
@@ -341,18 +342,21 @@ export function useDocumentTabsController({ documentPort, courseDocuments, media
     setTabs(current => current.some(item => item.id === id) ? current : [...current, opened])
     if (ticket === navigation.current) setActive(id)
   }
-  async function createSource(name: string, kind: 'markdown' | 'text') {
+  async function createSource(name: string, format: 'markdown' | 'text' | 'html') {
     const api = documentPort.documents
     if (!api) throw new Error('文档服务尚未连接')
     const ticket = ++navigation.current
-    const extension = kind === 'markdown' ? '.md' : '.txt'
-    const title = name.toLowerCase().endsWith(extension) ? name : `${name || '未命名文档'}${extension}`
+    const kind = format === 'html' ? 'text' : format
+    const extension = format === 'markdown' ? '.md' : format === 'html' ? '.html' : '.txt'
+    const hasExtension = format === 'html' ? /\.html?$/i.test(name) : name.toLowerCase().endsWith(extension)
+    const title = hasExtension ? name : `${name || '未命名文档'}${extension}`
     const snapshot = await api.create({ kind, source: '', resources: { assets: {}, components: {} } }, title)
     setTabs(current => [...current, { id: snapshot.documentId, documentId: snapshot.documentId, path: '', name: title, kind: 'document', dirty: snapshot.dirty, lesson: null }])
     if (ticket === navigation.current) setActive(snapshot.documentId)
   }
   const createMarkdown = (name = '未命名 MD 文档') => createSource(name, 'markdown')
   const createText = (name = '未命名 TXT 文档') => createSource(name, 'text')
+  const createHtml = (name = '未命名 HTML 网页') => createSource(name, 'html')
   async function focusDocument(documentId: string) {
     const api = documentPort.documents
     if (!api) throw new Error('文档服务尚未连接')
@@ -897,7 +901,7 @@ export function useDocumentTabsController({ documentPort, courseDocuments, media
     }
     return drafts
   }
-  return { tabs, activeTab, setDocumentVisible(visible) { documentVisible.current = visible }, captureNavigationIdentity: () => String(navigation.current), cancelNavigation, showCurrentCourse, isCourseActive: tabs.some(tab => tab.id === activeTab && tab.kind === 'course'), createMarkdown, createText, setActiveTab, focusDocument, openTab, closeTab, removeTab, registerEditor, editorRef, mediaEditorRef, mediaFiles: requestMediaFiles, updateMediaSnapshot, reloadPptx, editPptx, commitPptx, officeEditorRef, movePptxHistory, reloadDocx, reloadOffice, editOffice, moveOfficeHistory, updateDirty, flushAll, prepareOfficeFiles, captureOfficeForImport, saveOffice, saveOfficeAs, setOfficeAutoSave, resolveOfficeClose, saveActiveDocument, drainAll, captureMediaDrafts, preserveAll, hasDirtyInputs, suspendForClose, resumeAfterCloseCancelled, closeAll, disposeDocuments, activeDocumentTarget, selectionChanged, sendContextualCommand }
+  return { tabs, activeTab, setDocumentVisible(visible) { documentVisible.current = visible }, captureNavigationIdentity: () => String(navigation.current), cancelNavigation, showCurrentCourse, isCourseActive: tabs.some(tab => tab.id === activeTab && tab.kind === 'course'), createMarkdown, createText, createHtml, setActiveTab, focusDocument, openTab, closeTab, removeTab, registerEditor, editorRef, mediaEditorRef, mediaFiles: requestMediaFiles, updateMediaSnapshot, reloadPptx, editPptx, commitPptx, officeEditorRef, movePptxHistory, reloadDocx, reloadOffice, editOffice, moveOfficeHistory, updateDirty, flushAll, prepareOfficeFiles, captureOfficeForImport, saveOffice, saveOfficeAs, setOfficeAutoSave, resolveOfficeClose, saveActiveDocument, drainAll, captureMediaDrafts, preserveAll, hasDirtyInputs, suspendForClose, resumeAfterCloseCancelled, closeAll, disposeDocuments, activeDocumentTarget, selectionChanged, sendContextualCommand }
 }
 
 function isOfficeTab(tab: LessonFileTab) {

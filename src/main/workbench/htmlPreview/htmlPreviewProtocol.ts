@@ -7,6 +7,13 @@ export function htmlPreviewOrigin(token: string): string {
 }
 export const HTML_PREVIEW_AGENT_PATH = 'html-preview-agent.iife.js'
 
+/** The site's own root-relative requests keep the same private origin. */
+export function siteRootTarget(url: string) {
+  const match = /^courseware-preview:\/\/([a-f0-9]{32})\.([a-f0-9]{32})\.app(\/[^#]*)$/i.exec(url)
+  if (!match || /^\/[a-f0-9]{64}\//i.test(match[3])) return null
+  return { kind: 'site' as const, token: match[1] + match[2], path: match[3] }
+}
+
 export type HtmlPreviewProtocolTarget =
   | { kind: 'file'; token: string; relativePath: string; hasQuery: boolean }
   | { kind: 'agent'; token: string }

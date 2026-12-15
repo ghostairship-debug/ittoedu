@@ -58,6 +58,7 @@ import {
   TextProperties,
   VideoProperties,
   SlideNativePropertiesPanel,
+  TableLinkNotice,
   type SlideNativePropertiesContext,
   type PropertiesPatch,
   type SlideNativeTextCommands,
@@ -425,6 +426,7 @@ function FlowBlockProperties({ context }: { context: FlowPropertiesContext }) {
 
   return (
     <div className="properties-scroll" data-testid="properties-tab">
+      {context.native?.tableLink && <TableLinkNotice link={context.native.tableLink} locked={context.native.view.locked} />}
       <section className="property-section" data-testid="flow-block-properties">
         <h3 className="property-title"><Type size={14} />块结构</h3>
         {block.type === 'heading' || block.type === 'paragraph' || block.type === 'quote' ? (

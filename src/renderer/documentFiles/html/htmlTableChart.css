@@ -1,0 +1,26 @@
+.html-table-chart {
+  width: min(420px, 90vw);
+  max-height: 88vh;
+  padding: 20px;
+  border-radius: 14px;
+  background: var(--panel-bg, white);
+  color: var(--text-primary, #22302d);
+  border: 1px solid var(--border, #d7e1db);
+  box-shadow: 0 16px 60px #11221c30;
+  font-size: 14px;
+}
+.html-table-chart::backdrop { background: #13292146; }
+.html-table-chart form { display: grid; gap: 14px; grid-template-columns: minmax(0, 1fr); }
+.html-table-chart :is(header, footer, .html-table-chart__header) { display: flex; align-items: center; gap: 8px; }
+.html-table-chart header { justify-content: space-between; font-size: 16px; }
+.html-table-chart label { display: grid; gap: 6px; min-width: 0; }
+.html-table-chart :is(select, textarea, button:not(.icon-button)) { border: 1px solid var(--border, #d7e1db); background: var(--panel-bg-elevated, white); color: inherit; font: inherit; border-radius: 7px; padding: 8px; min-width: 0; }
+.html-table-chart__refresh { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 13px; overflow-wrap: anywhere; }
+.html-table-chart__refresh span { width: 100%; }
+.html-table-chart__refresh button { flex: none; }
+.html-table-chart__columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.html-table-chart p { font-size: 13px; margin: 0; line-height: 1.6; }
+.html-table-chart [role=alert] { color: var(--danger, #bc3831); }
+.html-table-chart footer { justify-content: flex-end; }
+.html-table-chart footer button[type=submit] { background: var(--green-deep, #13604e); color: white; padding-inline: 14px; }
+.html-table-chart button:disabled { opacity: .55; }

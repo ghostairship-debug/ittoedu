@@ -1,4 +1,5 @@
 import { parseHtmlStartTag, readHtmlRawText } from '../../../shared/html/htmlSourceScanner'
+import { projectSiteEntry } from './siteEntry'
 import { createHash } from 'node:crypto'
 import { parse } from 'acorn'
 import { parse as parseHtml, type DefaultTreeAdapterTypes } from 'parse5'
@@ -37,6 +38,8 @@ export function htmlResourceSources(references: readonly RemoteReference[]): Htm
 type Context = ExtractedResourceOrigin['context']
 type Usage = Remote['usage']
 type Sink = {
+  /** Only portable captures bind fetch. Its relative URLs use the document, even in external scripts. */
+  fetchBase?: string
   javascriptAnalysisCache?: JavaScriptAnalysisCache
   onJavaScriptAnalysis?: ExtractHtmlResourcesInput['onJavaScriptAnalysis']
   resources: Map<string, ExtractedResource>
@@ -80,7 +83,9 @@ const MEDIA_TYPES: Record<string, string> = {
   webm: 'video/webm', ogv: 'video/ogg', mov: 'video/quicktime', m4v: 'video/mp4', woff: 'font/woff', woff2: 'font/woff2',
   ttf: 'font/ttf', otf: 'font/otf', eot: 'application/vnd.ms-fontobject', css: 'text/css', js: 'text/javascript',
   mjs: 'text/javascript', json: 'application/json', wasm: 'application/wasm', txt: 'text/plain', html: 'text/html', htm: 'text/html',
+  csv: 'text/csv', glb: 'model/gltf-binary',
 }
+const FETCH_DATA_TYPES = new Set(['application/json', 'text/csv', 'text/plain', 'model/gltf-binary'])
 const RAW_TEXT = new Set(['title', 'textarea', 'noscript'])
 /** Diagnostics of an unproven script that still reach the import result. */
 const reportedReference = (item: ImportDiagnostic) => item.level === 'error' || item.code === 'missing-relative-resource'
@@ -264,6 +269,12 @@ function resolveRelative(baseDir: string, reference: string): string | null {
     out.push(part)
   }
   return out.join('/')
+}
+
+function siteDataPath(base: string, reference: string): string | null {
+  if (reference.startsWith('//') || reference.includes('\\')) return null
+  const key = reference.startsWith('/') ? resolveRelative('', reference.slice(1)) : resolveRelative(base, reference)
+  return key && key !== '..' && !key.startsWith('../') ? key : null
 }
 
 function rewriteRelative(reference: string, context: Context, baseDir: string, sink: Sink, siblings: Map<string, Uint8Array>): { value: string; changed: boolean } {
@@ -714,7 +725,6 @@ function rewriteJavaScript(code: string, sourceType: 'script' | 'module', baseDi
     return code
   }
   const { root, inertPolyfills, closureProof } = analysis
-  if (closureProof.networkCalls.length) addDiagnostic(sink, 'warning', 'unsupported-network-sink', '脚本网络调用已保留；fetch/EventSource/WebSocket 仅可连接工程声明的精确 HTTPS/WSS 源，本地相对数据不会打包，远程脚本/模块/Worker 被 CSP 阻止；请内联本地数据或使用已声明的连接源')
   const preserveScript = closureProof.frameworkError || closureProof.capabilityErrors.length > 0
   const outputSink = sink
   if (preserveScript) {
@@ -877,6 +887,46 @@ function rewriteJavaScript(code: string, sourceType: 'script' | 'module', baseDi
     handled.add(value)
     addEdit({ start: value.start, end: value.end, value: jsString(next) })
   }
+  // With a relative public base, Vite can wrap a module asset URL in another
+  // URL constructor and stringify both arguments with an empty prefix.
+  const unstringify = (node: Node): Node => node.type === 'BinaryExpression' && node.operator === '+'
+    && staticString(node.left as Node) === '' ? node.right as Node : node
+  const moduleUrlLiteral = (value: Node): Node | undefined => {
+    if (sourceType !== 'module' || mutableMetaUrl || declarations.has('URL') || ambiguous.has('URL')) return
+    let node = value
+    for (;;) {
+      if (node.type === 'MemberExpression' && memberName(node) === 'href') node = node.object as Node
+      if (node.type !== 'NewExpression' || (node.callee as Node)?.type !== 'Identifier' || (node.callee as Node).name !== 'URL') return
+      const args = node.arguments as Node[]
+      if (args.length !== 2 || !isMetaUrl(unstringify(args[1]))) return
+      node = unstringify(args[0])
+      if (staticString(node) !== null) return node
+    }
+  }
+  const capturedFetch = new Set<Node>()
+  const captureFetch = (call: Node, callee: Node): boolean => {
+    if (sink.fetchBase === undefined || call.type !== 'CallExpression') return false
+    const args = call.arguments as Node[]
+    if (args.length !== 1) return false
+    const receiver = callee.type === 'MemberExpression' ? callee.object as Node : callee
+    const name = String(receiver.name)
+    if (receiver.type !== 'Identifier' || receiver !== callee && !['window', 'self', 'globalThis'].includes(name)
+      || declarations.has(name) || ambiguous.has(name)) return false
+    const moduleAsset = moduleUrlLiteral(args[0])
+    const target = moduleAsset ?? args[0]
+    const reference = staticString(target)?.trim()
+    if (!reference) return false
+    // A previously exported page already carries the complete response.
+    const embedded = /^data:([^;,]+);base64,/i.exec(reference)
+    if (embedded && FETCH_DATA_TYPES.has(embedded[1].toLowerCase())) return true
+    const key = siteDataPath(moduleAsset ? baseDir : sink.fetchBase, reference)
+    if (!key || !FETCH_DATA_TYPES.has(mediaTypeForPath(key))) return false
+    const bytes = siblingResource(sink, siblings, key)
+    if (bytes) writeString(target, placeholder(addResource(sink, bytes, mediaTypeForPath(key),
+      { kind: 'relative', context: 'js-string', reference })))
+    else addDiagnostic(sink, 'warning', 'missing-relative-resource', `找不到本地数据文件 ${key}，已保留原请求`, key)
+    return true
+  }
   const preserveDynamicHtml = (name: string) => addDiagnostic(sink, 'warning', 'dynamic-html-preserved',
     `${name} 的动态内容保留原代码执行；运行时生成的资源未作静态收集`)
   const embeddedSink = (value: Node, kind: 'css' | 'html', name: string) => {
@@ -920,11 +970,8 @@ function rewriteJavaScript(code: string, sourceType: 'script' | 'module', baseDi
     return rewriteSingleUrl(url, 'js-string', baseDir, sink, siblings, false, usage).value
   }
   const moduleMediaUrl = (value: Node): boolean => {
-    const node = value.type === 'MemberExpression' && memberName(value) === 'href' ? value.object as Node : value
-    if (sourceType !== 'module' || mutableMetaUrl || declarations.has('URL') || ambiguous.has('URL')
-      || node.type !== 'NewExpression' || (node.callee as Node)?.type !== 'Identifier' || (node.callee as Node).name !== 'URL') return false
-    const args = node.arguments as Node[], first = args[0]
-    if (!first || !isMetaUrl(args[1])) return false
+    const first = moduleUrlLiteral(value)
+    if (!first) return false
     const reference = staticString(first)
     if (reference === null) return false
     const relative = resolveRelative(baseDir, reference)
@@ -1093,7 +1140,8 @@ function rewriteJavaScript(code: string, sourceType: 'script' | 'module', baseDi
       const name = callee?.type === 'Identifier' ? String(callee.name) : callee ? memberName(callee) : null
       if (name && ['fetch', 'importScripts', 'WebSocket', 'EventSource', 'Worker', 'SharedWorker', 'XMLHttpRequest', 'sendBeacon'].includes(name)) {
         const modulepreloadPolyfill = name === 'fetch' && withinInertPolyfill
-        if (!modulepreloadPolyfill) addDiagnostic(sink, 'warning', 'unsupported-network-sink', `脚本网络/动态调用保留原样执行: ${name}；本地相对数据不会打包，fetch/EventSource/WebSocket 仅允许工程声明的精确 HTTPS/WSS 源，远程脚本/模块/Worker 被 CSP 阻止；请内联数据或使用已声明源`)
+        if (name === 'fetch' && !modulepreloadPolyfill && callee && captureFetch(node, callee)) capturedFetch.add(callee)
+        else if (!modulepreloadPolyfill) addDiagnostic(sink, 'warning', 'unsupported-network-sink', `脚本网络/动态调用保留原样执行: ${name}；本地相对数据不会打包，fetch/EventSource/WebSocket 仅允许工程声明的精确 HTTPS/WSS 源，远程脚本/模块/Worker 被 CSP 阻止；请内联数据或使用已声明源`)
       }
       if (node.type === 'NewExpression' && name === 'Audio' && (node.arguments as Node[])[0]) urlSink((node.arguments as Node[])[0], 'Audio', declarations.has('Audio') ? 'unknown' : 'media')
       if (name === 'setAttribute') {
@@ -1122,6 +1170,7 @@ function rewriteJavaScript(code: string, sourceType: 'script' | 'module', baseDi
     }
   }
   visit(root)
+  if (closureProof.networkCalls.some(node => !capturedFetch.has(node))) addDiagnostic(sink, 'warning', 'unsupported-network-sink', '脚本网络调用已保留；fetch/EventSource/WebSocket 仅可连接工程声明的精确 HTTPS/WSS 源，本地相对数据不会打包，远程脚本/模块/Worker 被 CSP 阻止；请内联本地数据或使用已声明的连接源')
   if (dynamicUrls.size) {
     const insertion = (root.body as Node[]).find(statement => !statement.directive)?.start ?? code.length
     addEdit({ start: insertion, end: insertion, value: `function ${dynamicResolver}(__cwUrl){switch(__cwUrl){${[...dynamicUrls]
@@ -1293,6 +1342,8 @@ function keptStyleAttributes(attrs: ParsedAttr[]): ParsedAttr[] {
 }
 
 function transformHtml(html: string, sink: Sink, siblings: Map<string, Uint8Array>, baseDir = '', embedded = false): string {
+  const priorFetchBase = sink.fetchBase
+  if (!embedded && priorFetchBase !== undefined) sink.fetchBase = baseDir
   // HTML's first base applies to references before it too. Parse only markup,
   // skipping raw text so a string in a program cannot change the resource root.
   let localBase = false
@@ -1308,6 +1359,10 @@ function transformHtml(html: string, sink: Sink, siblings: Map<string, Uint8Arra
     const href = attributeBy(tag.attrs, 'href')
     if (!href?.hasValue) continue
     const reference = decodeEntities(href.rawValue).trim()
+    if (sink.fetchBase !== undefined && reference && !/^[?#]/.test(reference)) {
+      const target = siteDataPath(sink.fetchBase, reference.endsWith('/') ? reference + '__document.html' : reference)
+      sink.fetchBase = target ? directoryOf(target) : undefined
+    }
     const base = resolveRelative(baseDir, reference.endsWith('/') ? `${reference}__document.html` : reference)
     if (/^https?:\/\//i.test(reference)) { baseDir = new URL(reference).href; localBase = true }
     else if (base) { baseDir = directoryOf(base); localBase = true }
@@ -1551,19 +1606,20 @@ function transformHtml(html: string, sink: Sink, siblings: Map<string, Uint8Arra
     parts.push(tag.attrs.some(attribute => attribute.changed || attribute.drop) ? rebuildStart(tag, tag.selfClosing) : html.slice(tagStart, tag.end))
     i = tag.end
   }
-  sink.domElements = priorDom; sink.moduleAliases = priorAliases
+  sink.domElements = priorDom; sink.moduleAliases = priorAliases; sink.fetchBase = priorFetchBase
   return parts.join('')
 }
 
 /** 把 HTML 中的内嵌资源和同级文件抽成按内容去重的受管资源，不访问网络或磁盘。 */
 export function extractHtmlResources(input: ExtractHtmlResourcesInput): ExtractHtmlResourcesResult {
   const sink = createSink()
+  if (input.portableData) sink.fetchBase = ''
   sink.resourceReferences = input.resourceReferences
   sink.closedDirectories = input.closedDirectories
   sink.javascriptAnalysisCache = input.javascriptAnalysisCache
   sink.onJavaScriptAnalysis = input.onJavaScriptAnalysis
   const siblings = siblingMap(input.siblingFiles)
-  const html = transformHtml(input.html, sink, siblings)
+  const html = transformHtml(projectSiteEntry(input.html), sink, siblings)
   return { html, ...(sink.modules.size ? { modules: Object.fromEntries(sink.modules) } : {}), resources: [...sink.resources.values()],
     remoteReferences: sink.remoteReferences, diagnostics: sink.diagnostics, localReferences: [...sink.localReferences] }
 }

@@ -94,10 +94,29 @@ export function readCourseAuthorField(model: DocumentModel, target: CourseInstan
   if (!value.exists) throw new Error('作者字段已不存在')
   return { ...context, value: value.value }
 }
+/** The selected image, its handle and its final write must resolve the same resource.
+ * Keep absent binding leaves too: a later local override can redirect an unchanged URL. */
+export function courseAuthorImageBinding({ project, instance, value }: ReturnType<typeof courseInstanceContext>) {
+  if (typeof value !== 'string') return undefined
+  const paths: string[][] = []
+  const localBindings = instance.authoring?.resourceBindings
+  const local = localBindings && Object.hasOwn(localBindings, value) ? localBindings[value] : undefined
+  const token = /^cw-resource:[a-zA-Z0-9_.-]+$/.test(value)
+  if (token || local !== undefined) paths.push(['instances', instance.id, 'authoring', 'resourceBindings', value])
+  const key = componentDefinitionBuiltinKey(project.definitions[instance.definitionId])
+  if (token && (key === 'guoling.web' || key === 'guoling.html-program')) {
+    const path = ['instances', instance.id, 'data', 'resourceBindings', value]
+    paths.push(path)
+    const original = componentValueAt(project, path).value
+    return { assetId: local ?? (typeof original === 'string' ? original : value), paths }
+  }
+  return { assetId: local ?? value, paths }
+}
 /** Current narrow identity dependencies become the final transaction CAS. */
 export function courseAuthorFieldReadPaths(model: DocumentModel, target: CourseInstanceTarget): string[][] {
-  const { instance } = readCourseAuthorField(model, target), field = target.authorField!
+  const context = readCourseAuthorField(model, target), { instance } = context, field = target.authorField!
   const base = ['instances', instance.id], paths = [[...base, 'definitionId'], ['@owner', instance.id]]
+  if (field.kind === 'image') paths.push(...courseAuthorImageBinding(context)?.paths ?? [])
   if (field.sourceRegion?.kind === 'implementation') {
     paths.push([...base, 'implementationOverride'])
     if (!instance.implementationOverride) paths.push(['definitions', instance.definitionId, 'implementation'])
@@ -859,7 +878,8 @@ export function targetFootprint(model: DocumentModel, target: ToolTarget): strin
       const sourceIdentity = !field.sourceRegion && field.binding && typeof (context.instance.data as any)?.html === 'string'
         ? htmlAuthorFieldSourceIdentity((context.instance.data as any).html, { kind: 'html-author-field', authorKey: field.authorKey!, field: field.kind === 'text' ? 'text' : 'src', record: { kind: field.kind, scope: field.scope, binding: field.binding, overrides: {} } }) : undefined
       return documentDigest({ definitionId: context.instance.definitionId, owner: context.owner, stateId: target.stateId ?? null,
-        identity: authorFieldIdentity(field), sourceIdentity, value: context.value })
+        identity: authorFieldIdentity(field), sourceIdentity, value: context.value,
+        ...(field.kind === 'image' ? { assetId: courseAuthorImageBinding(context)?.assetId } : {}) })
     }
     const tableField=target.fieldScope!=='flowLayout' && target.dataPath && componentDefinitionBuiltinKey(context.project.definitions[context.instance.definitionId])==='guoling.table' && tableCellTextField(context.instance.data,target.dataPath)
     const selected=isCourseInstanceRange(target) ? readTarget(model,target):undefined

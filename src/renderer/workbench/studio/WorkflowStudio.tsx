@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom'
 import { useWorkbenchSurface } from '../../lessonWorkspace/view/WorkbenchSurface'
 import { StudioToolbar } from './StudioToolbar'
 import { PanelRight, Copy, Download, FilePlus2, ListPlus, Play, Plus, Redo2, Trash2, Undo2, Upload, X } from 'lucide-react'
-import { compileStudioPlan, isStudioFile, isStudioSource, studioDeliveryName, studioDeliverySelection, studioNodeSchema,
+import { acceptsStudioInput, compileStudioPlan, isStudioFile, isStudioSource, studioDeliveryName, studioDeliverySelection, studioNodeSchema,
   studioPlanSchema, studioInstruction, studioKinds, studioLabels, studioRequiresWrite, type StudioNode, type StudioPlan } from '../../../shared/workbench/studioPlan'
 import type { WorkflowState } from '../../../shared/workbench/workflow'
 import { FitRow } from '../../ui/FitRow'
@@ -228,8 +228,10 @@ export default function WorkflowStudio(props: Props) {
     {node.kind === 'webpage' && <small>输入完整的 HTTP 或 HTTPS 公开网址，不使用浏览器登录状态。</small>}
     {node.kind === 'files' && <small>下游接收文件路径等检索信息，不会自动取得文件内容。</small>}
     {node.kind === 'image' && <small>每张上游图片的首个结果会作为参考图。无上游时生成新图。</small>}
+    {node.kind === 'html' && plan.nodes.some(other => other.kind === 'image') &&
+      <small>每个相连图片节点的首张原图都可用于网页。交付时会嵌入网页实际引用的图片。</small>}
     {!isStudioSource(node.kind) && plan.nodes.length > 1 && <fieldset>
-      <legend>接收上游结果</legend>{plan.nodes.filter(other => other !== node && ((node.kind === 'image') === (other.kind === 'image'))).map(other =>
+      <legend>接收上游结果</legend>{plan.nodes.filter(other => other !== node && acceptsStudioInput(node.kind, other.kind)).map(other =>
         <label key={other.id}><input type="checkbox" checked={node.needs.includes(other.id)} onChange={() => {
           try { change(connect(board, other.id, node.id)) } catch (e) { fail(e) }
         }}/>{other.label}</label>)}

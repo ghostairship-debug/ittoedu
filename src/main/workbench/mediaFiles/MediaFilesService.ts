@@ -1,6 +1,7 @@
 import { mediaFileOperationSchema, type FileArtifactBinding, type MediaFileContent, type MediaFileOperation, type MediaFileSnapshot } from '../../../shared/workbench/mediaFiles'
 import { editImageFile, inspectImageFile, ImageFileEditSession } from './imageFileEditing'
 import { editPdfFile, inspectPdfFile } from './pdfFileEditing'
+import { isGlb, prepareGlbFile } from './glbFileEditing'
 
 /** The existing file owner supplies authorization, binding/version checks, stopped-run checks and atomic publication. */
 export interface MediaFileOwner {
@@ -8,11 +9,16 @@ export interface MediaFileOwner {
   replace(binding: FileArtifactBinding, bytes: Uint8Array, signal?: AbortSignal): Promise<FileArtifactBinding>
 }
 function isPdf(bytes: Uint8Array): boolean { return Buffer.from(bytes.subarray(0, 1024)).includes(Buffer.from('%PDF-')) }
-async function inspect(bytes: Uint8Array): Promise<MediaFileContent> { return isPdf(bytes) ? inspectPdfFile(bytes) : inspectImageFile(bytes) }
-export async function prepareMediaFileContent(bytes: Uint8Array, operations: readonly MediaFileOperation[], signal?: AbortSignal): Promise<MediaFileContent> {
-  const parsed = operations.map(operation => mediaFileOperationSchema.parse(operation))
+export async function prepareMediaFileContent(bytes: Uint8Array, operations: readonly MediaFileOperation[], signal?: AbortSignal,
+  imageSession?: () => ImageFileEditSession): Promise<MediaFileContent> {
   signal?.throwIfAborted()
-  const content = parsed.length ? isPdf(bytes) ? await editPdfFile(bytes, parsed, signal) : await editImageFile(bytes, parsed, signal) : await inspect(bytes)
+  const parsed = operations.map(operation => mediaFileOperationSchema.parse(operation))
+  if (isGlb(bytes)) return prepareGlbFile(bytes, parsed)
+  if (parsed.some(op => op.type === 'glb.move')) throw new Error('只有 GLB 模型可以移动三维节点。')
+  let content: MediaFileContent
+  if (isPdf(bytes)) content = parsed.length ? await editPdfFile(bytes, parsed, signal) : await inspectPdfFile(bytes)
+  else if (!parsed.length) content = await inspectImageFile(bytes)
+  else content = imageSession ? await imageSession().prepare(parsed, signal) : await editImageFile(bytes, parsed, signal)
   signal?.throwIfAborted()
   return content
 }
@@ -28,23 +34,17 @@ export class MediaFilesService {
     this.images.delete(key)
   }
   async open(binding: FileArtifactBinding, signal?: AbortSignal): Promise<MediaFileSnapshot> {
-    signal?.throwIfAborted()
-    const content = await inspect(await this.owner.read(binding, signal))
-    signal?.throwIfAborted()
-    return { binding, content }
+    return this.preview(binding, [], signal)
   }
   async preview(binding: FileArtifactBinding, operations: readonly MediaFileOperation[], signal?: AbortSignal): Promise<MediaFileSnapshot> {
     signal?.throwIfAborted()
     const bytes = await this.owner.read(binding, signal)
-    const parsed = operations.map(operation => mediaFileOperationSchema.parse(operation))
-    let content: MediaFileContent
-    if (isPdf(bytes) || !parsed.length) content = await prepareMediaFileContent(bytes, parsed, signal)
-    else {
+    const content = await prepareMediaFileContent(bytes, operations, signal, () => {
       const key = this.key(binding)
       let editor = this.images.get(key)
       if (!editor) { editor = new ImageFileEditSession(bytes); this.images.set(key, editor) }
-      content = await editor.prepare(parsed, signal)
-    }
+      return editor
+    })
     signal?.throwIfAborted()
     return { binding, content }
   }

@@ -6,8 +6,7 @@ import type { DocumentRegistry } from '../../core/documents/DocumentRegistry'
 import type { createDocumentJournal } from './documentJournal'
 import type { WorkspaceAroundMutation, WorkspaceMutationAction } from './WorkspaceFiles'
 import { FileAccessQueue } from './FileAccessQueue'
-import { readDocumentFileVersion } from './documentJournal'
-import { readUtf8File } from './readUtf8File'
+import { readDocumentFileVersion, readVersionedBinaryDocument } from './documentJournal'
 
 type FileBinding = Extract<DocumentBinding, { kind: 'file' }>
 interface BindingIntent { schemaVersion: 1; operationId: string; source: string; target?: string; kind: 'rename' | 'move' | 'trash'; action?: WorkspaceMutationAction;
@@ -67,14 +66,14 @@ export class DocumentFileCoordinator {
   }
 
   /** Save/copy already holds the file-access lease. Unknown external edits never replace held bytes. */
-  async acknowledgedSource(filename: string, heldVersion: string): Promise<string | undefined> {
+  async acknowledgedSource(filename: string, heldVersion: string): Promise<Uint8Array | undefined> {
     const written = this.sourceWrites.get(key(filename))
     if (!written?.bases.has(heldVersion.replace(/^sha256:/, ''))) return undefined
     try {
       const stat = await fs.lstat(filename)
       if (!stat.isFile() || stat.isSymbolicLink() || key(await fs.realpath(path.dirname(filename))) !== key(path.dirname(filename))) return undefined
-      const current = await readUtf8File(filename)
-      return current.version === `sha256:${written.version}` ? current.text : undefined
+      const current = await readVersionedBinaryDocument(filename)
+      return current?.version === written.version ? current.bytes : undefined
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined
       throw error

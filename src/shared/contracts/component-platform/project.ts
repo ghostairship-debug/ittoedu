@@ -59,11 +59,20 @@ export interface BehaviorAttachment {
   target: ComponentTarget
 }
 
+/** A place in the owning program, resolved from its current source on each visit. */
+export type ProgramBookmark = { id: string; title: string }
+
 /** Persistent author changes belong to the instance, independently of its business data or renderer. */
 export interface ComponentAuthoring {
   records?: Record<string, ComponentAuthorRecord>
   resourceBindings?: Record<string, string>
+  programBookmarks?: ProgramBookmark[]
 }
+
+/** Each key in points is a chart point ID. Values always refer to native table cells by ID. */
+export type ComponentTableLink =
+  | { kind: 'chart'; tableId: string; points: Record<string, string>; unit?: '%' }
+  | { kind: 'readout'; tableId: string; cellId: string }
 
 export interface ComponentInstance<Data = JsonValue> {
   readonly id: string
@@ -85,6 +94,7 @@ export interface ComponentInstance<Data = JsonValue> {
   frame?: ComponentFrame
   /** Geometry follows a sibling. Ownership and stacking still come from the parent. */
   frameLink?: ComponentFrameLink
+  tableLink?: ComponentTableLink
   /** The sole ownership and ordering relation; parent indexes are derived. */
   childIds?: string[]
   /** Container authoring belongs to this same instance; surfaces are derived views. */

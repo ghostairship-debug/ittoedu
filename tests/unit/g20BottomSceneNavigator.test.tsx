@@ -5,9 +5,11 @@ import { componentSurfaces } from '../../src/shared/contracts/component-platform
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { useEditorStore } from '../../src/renderer/store/editorStore'
+import * as locations from '../../src/renderer/course/programLocations'
 import { registerFlowWorkspaceDrain } from '../../src/renderer/document/flowWorkspaceRegistry'
 import { BottomSceneNavigator, CourseBottomNavigation, buildBottomSceneCards } from '../../src/renderer/ui/BottomSceneNavigator'
 import { createCourseDocumentHost } from '../helpers/courseDocumentHost'
+import { createV10StoreHost } from '../helpers/courseV10StoreHost'
 import { createBlankProgramProject } from '../../src/core/course/createCourseProjectV10'
 vi.mock('../../src/renderer/ui/SceneThumbnail', () => ({ SceneThumbnail: () => <span aria-hidden="true">缩略图</span> }))
 const store = () => useEditorStore.getState()
@@ -118,6 +120,23 @@ it('keeps one collapsible page rail and navigates states and cameras without wri
   }
   expect(h.session.read()).toEqual(before)
 })
+it('moves a camera from its own menu without moving the page or switching the active camera', async () => {
+  const { documentId, session, spatialId } = await fixture()
+  await store().addSpatialCameraFrameFromSession(spatialId)
+  const ids = () => store().courseView.project!.instances[spatialId].container!.spatial!.frames.map(frame => frame.id)
+  const [first, second] = ids(), before = session.read(), roots = store().courseView.project!.rootIds
+  render(<BottomSceneNavigator documentId={documentId} />)
+  fireEvent.click(screen.getByRole('button', { name: '镜头操作' }))
+  expect(screen.getByRole('menuitem', { name: '后移镜头' })).toHaveAttribute('aria-disabled', 'true')
+  await act(async () => { fireEvent.click(screen.getByRole('menuitem', { name: '前移镜头' })); await store().courseBridge.drain() })
+  expect(ids()).toEqual([second, first])
+  expect(store().readSpatialView(spatialId).activeCameraFrameId).toBe(second)
+  expect(store().courseView.project!.rootIds).toEqual(roots)
+  expect(session.read().undoDepth).toBe(before.undoDepth + 1)
+  await act(async () => { await store().courseBridge.undo(documentId) })
+  expect(ids()).toEqual([first, second])
+})
+
 it('manages initial and thumbnail states from the page card, including a return to the master', async () => {
   const h = await fixture()
   render(<CourseBottomNavigation documentId={h.documentId} />)
@@ -226,5 +245,113 @@ it('keeps Source roots in the same directory and navigates between program and n
   const onlyProgram = screen.getByTestId(`bottom-program-${programId}`)
   expect(within(onlyProgram).getByRole('button', { name: '程序 1：保留程序' })).toBeInTheDocument()
   fireEvent.contextMenu(onlyProgram)
-  expect(within(screen.getByRole('menu', { name: '程序操作' })).getByRole('menuitem', { name: '删除程序' })).toHaveAttribute('aria-disabled', 'true')
+  const programMenu = within(screen.getByRole('menu', { name: '程序操作' }))
+  expect(programMenu.getByRole('menuitem', { name: '删除程序' })).toHaveAttribute('aria-disabled', 'true')
+  const depth = session.read().undoDepth
+  await act(async () => { fireEvent.click(programMenu.getByRole('menuitem', { name: '创建副本' })); await store().courseBridge.drain() })
+  const copied = store().courseView.project!, copyId = copied.rootIds[1]
+  expect(copied.rootIds).toEqual([programId, copyId])
+  expect(store().courseView.rootInstanceId).toBe(copyId)
+  expect(copied.instances[copyId].data).toEqual(program.instances[programId].data)
+  expect(session.read().undoDepth).toBe(depth + 1)
+  await act(async () => { await store().courseBridge.undo(documentId) })
+  expect(store().courseView.project!.rootIds).toEqual([programId])
+})
+
+it('opens program destinations on demand and follows the shared route without turning steps into page commands', async () => {
+  const project = createBlankProgramProject('雨天')
+  const host = await createV10StoreHost(project, undefined, false)
+  await store().connectCourseDocuments(host.api)
+  const documentId = store().courseView.activeDocumentId!, before = host.first.read()
+  const activate = vi.fn(async (_id: string) => {})
+  const shared: ReturnType<typeof locations.useProgramLocations> = {
+    busy: false, activate, currentId: 'start', marks: [], setMarks: vi.fn(), sharedPlaces: () => [],
+    places: [
+      { id: 'start', title: '开场', kind: 'scene', texts: [] },
+      { id: 'window', title: '敲值班窗', kind: 'scene', parentId: 'start', texts: [] },
+      { id: 'end', title: '灯下的回信', kind: 'scene', parentId: 'window', texts: [] },
+    ],
+  }
+  const hook = vi.spyOn(locations, 'useProgramLocations').mockReturnValue(shared)
+  try {
+    const view = render(<BottomSceneNavigator documentId={documentId} />)
+    expect(hook).toHaveBeenCalledWith(documentId, project.rootIds[0])
+    expect(screen.getAllByRole('listitem')).toHaveLength(1)
+    expect(screen.queryByText(/灯下的回信/)).toBeNull()
+    const picker = screen.getByRole('button', { name: '展开程序位置' })
+    fireEvent.click(picker)
+    const menu = within(screen.getByRole('menu', { name: '程序位置' }))
+    fireEvent.click(menu.getByRole('menuitem', { name: '开场 → 敲值班窗 → 灯下的回信' }))
+    expect(activate).toHaveBeenCalledWith('end')
+    expect(screen.getByRole('button', { name: '开场' })).toHaveAttribute('aria-current', 'location')
+    hook.mockReturnValue({ ...shared, currentId: 'end' })
+    view.rerender(<BottomSceneNavigator documentId={documentId} />)
+    const ending = screen.getByRole('button', { name: '灯下的回信' })
+    expect(ending).toHaveAttribute('aria-current', 'location')
+    expect(ending.closest('[draggable=true]')).toBeNull()
+    fireEvent.contextMenu(ending)
+    expect(screen.queryByRole('menu', { name: '程序操作' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: '敲值班窗' }))
+    expect(activate).toHaveBeenLastCalledWith('window')
+    fireEvent.click(screen.getByRole('button', { name: '收起页面导航' }))
+    expect(picker).not.toBeInTheDocument()
+    expect(host.first.read()).toEqual(before)
+  } finally { hook.mockRestore() }
+})
+
+it('edits one occurrence of a repeated talk destination and never rebinds a missing one by title', async () => {
+  const open = { id: 'id:start', title: '开场' }, missing = { id: 'id:lost', title: '开场' }
+  const project = createBlankProgramProject('复习'), rootId = project.rootIds[0]
+  project.instances[rootId].data = { html: '<h2 id="start">开场</h2><h2>临时</h2><h2>临时</h2>', css: '' }
+  project.instances[rootId].authoring = { programBookmarks: [open, missing] }
+  const host = await createV10StoreHost(project, undefined, false)
+  await store().connectCourseDocuments(host.api)
+  const documentId = store().courseView.activeDocumentId!
+  const marks = () => host.model().project.instances[rootId].authoring?.programBookmarks
+  const useLocations = locations.useProgramLocations
+  let current = 0
+  const activate = vi.fn(async (_id: string) => {})
+  const hook = vi.spyOn(locations, 'useProgramLocations').mockImplementation((...args) => {
+    const result = useLocations(...args)
+    return { ...result, activate, currentId: result.places[current]?.id ?? null }
+  })
+  try {
+    const view = render(<BottomSceneNavigator documentId={documentId} />)
+    const choose = async (name: string, picker = '讲解路线') => {
+      fireEvent.click(screen.getByRole('button', { name: '展开' + picker }))
+      await act(async () => { fireEvent.click(screen.getByRole('menuitem', { name })); await store().courseBridge.drain() })
+    }
+    await choose('加入讲解路线', '程序位置')
+    expect(marks()).toEqual([open, missing, open])
+    await choose('重命名讲解位置')
+    const input = screen.getByRole('textbox', { name: '讲解位置名称' })
+    fireEvent.change(input, { target: { value: '回顾' } })
+    await act(async () => { fireEvent.keyDown(input, { key: 'Enter' }); await store().courseBridge.drain() })
+    const recap = { ...open, title: '回顾' }
+    expect(marks()).toEqual([open, missing, recap])
+    await choose('前移讲解位置')
+    expect(marks()).toEqual([open, recap, missing])
+    await choose('3 · 开场')
+    expect(activate).not.toHaveBeenCalled()
+    expect(screen.getByText('原位置已无法定位')).toBeInTheDocument()
+    await act(async () => { fireEvent.click(screen.getByRole('menuitem', { name: '移除失效位置 3 · 开场' })); await store().courseBridge.drain() })
+    expect(marks()).toEqual([open, recap])
+    await choose('1 · 开场')
+    expect(activate).toHaveBeenCalledWith('id:start')
+    const next = screen.getByRole('button', { name: '下一个讲解位置' })
+    expect(next).toHaveAttribute('title', '下一个讲解位置 · 回顾')
+    fireEvent.click(next)
+    expect(next).toBeDisabled()
+    expect(screen.getByRole('button', { name: '展开讲解路线' })).toHaveTextContent('2/2')
+    fireEvent.click(screen.getByRole('button', { name: '上一个讲解位置' }))
+    expect(marks()).toEqual([open, recap])
+    await choose('移出讲解路线')
+    expect(marks()).toEqual([recap])
+    await act(async () => { await store().courseBridge.undo(documentId) })
+    expect(marks()).toEqual([open, recap])
+    current = 1
+    view.rerender(<BottomSceneNavigator documentId={documentId} />)
+    fireEvent.click(screen.getByRole('button', { name: '展开程序位置' }))
+    expect(screen.getByRole('menuitem', { name: '加入讲解路线' })).toHaveAttribute('aria-disabled', 'true')
+  } finally { hook.mockRestore() }
 })

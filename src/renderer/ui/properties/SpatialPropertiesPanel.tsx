@@ -64,6 +64,7 @@ export interface SpatialPropertiesCommands {
   readonly updateRelationKind: (relationId: string, kind: SpatialRelationKind) => void
   readonly deleteRelation: (relationId: string) => void
   readonly selectPath: (pathId: string) => void
+  readonly clearGraphSelection?: () => void
   readonly selectRelation: (relationId: string) => void
   readonly reportError: (message: string) => void
 }
@@ -149,23 +150,7 @@ function SpatialPageProperties({ context }: { context: SpatialPropertiesContext 
   const effective = view.effectiveBackground
   return (
     <>
-      <SharedBackgroundProperties
-        key={`spatial-surface-background:${view.surfaceId}`}
-        ownerLabel="无限画布"
-        color={view.backgroundColor}
-        assetId={view.backgroundAssetId}
-        assets={context.assets}
-        effective={effective}
-        mode={{
-          value: view.backgroundMode,
-          onChange: (backgroundMode) => commands.updateBackground({ backgroundMode }),
-        }}
-        onTransparent={() => commands.updateBackground({ backgroundMode: 'own', backgroundColor: 'transparent', backgroundAssetId: null })}
-        onColorChange={(backgroundColor) => commands.updateBackground({ backgroundColor })}
-        onPreviewColorChange={commands.previewBackground ? (backgroundColor) => commands.previewBackground!({ backgroundColor }) : undefined}
-        onAssetChange={(backgroundAssetId) => commands.updateBackground({ backgroundAssetId })}
-        testId="spatial-surface-background-properties"
-      />
+      <SpatialPathRelationFields context={context} pageSection />
       <SpatialCameraPanel
         surfaceTitle={view.surfaceTitle}
         frames={view.spatial.frames}
@@ -195,11 +180,28 @@ function SpatialPageProperties({ context }: { context: SpatialPropertiesContext 
         onFitWorldContent={commands.fitWorldContent}
         onPlaybackPathIdChange={commands.setPlaybackPathId}
         onDefaultPathIdChange={commands.setDefaultPathId}
+        onEditPath={commands.selectPath}
         onAddSemanticZoomRule={commands.addSemanticZoomRule}
         onUpdateSemanticZoomRule={commands.updateSemanticZoomRule}
         onDeleteSemanticZoomRule={commands.deleteSemanticZoomRule}
       />
-      <SpatialPathRelationFields context={context} pageSection />
+      <SharedBackgroundProperties
+        key={`spatial-surface-background:${view.surfaceId}`}
+        ownerLabel="无限画布"
+        color={view.backgroundColor}
+        assetId={view.backgroundAssetId}
+        assets={context.assets}
+        effective={effective}
+        mode={{
+          value: view.backgroundMode,
+          onChange: (backgroundMode) => commands.updateBackground({ backgroundMode }),
+        }}
+        onTransparent={() => commands.updateBackground({ backgroundMode: 'own', backgroundColor: 'transparent', backgroundAssetId: null })}
+        onColorChange={(backgroundColor) => commands.updateBackground({ backgroundColor })}
+        onPreviewColorChange={commands.previewBackground ? (backgroundColor) => commands.previewBackground!({ backgroundColor }) : undefined}
+        onAssetChange={(backgroundAssetId) => commands.updateBackground({ backgroundAssetId })}
+        testId="spatial-surface-background-properties"
+      />
     </>
   )
 }
@@ -207,7 +209,9 @@ function SpatialPageProperties({ context }: { context: SpatialPropertiesContext 
 export function SpatialPropertiesPanel({ context }: { context: SpatialPropertiesContext }) {
   if (context.kind === 'spatial-graph') {
     return (
-      <div className="properties-scroll" data-testid="properties-tab">
+      <div key="graph" className="properties-scroll" data-testid="properties-tab">
+        {context.commands.clearGraphSelection && <button type="button" className="secondary-button"
+          onClick={context.commands.clearGraphSelection}>返回镜头调度</button>}
         <SpatialPathRelationFields context={context} />
         {context.professionalInteraction && (
           <FlowSpatialInteractionUnavailableSection {...context.professionalInteraction} />

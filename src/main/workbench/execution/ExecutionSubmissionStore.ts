@@ -4,7 +4,7 @@ import { executionFileContextSchema } from '../../../shared/workbench/fileContex
 import { createHash, randomUUID } from 'node:crypto'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
-import { parseExecutionCommand, type ExecutionStart } from '../../../shared/workbench/execution'
+import { directOutputIssue, parseExecutionCommand, type ExecutionStart } from '../../../shared/workbench/execution'
 import type { ExecutionSubmissionRecord } from '../../../shared/workbench/executionDesktop'
 import { executionContentOutputSchema } from '../../../shared/workbench/executionDesktop'
 import { restoreStoredContentOutput } from './storedContentOutput'
@@ -94,6 +94,10 @@ export class ExecutionSubmissionStore {
     }
     if (record.contentOutput) record.contentOutput = restored ? restoreStoredContentOutput(record.contentOutput) : executionContentOutputSchema.parse(record.contentOutput)
     if (record.start.contentOutput) record.start.contentOutput = restored ? restoreStoredContentOutput(record.start.contentOutput) : executionContentOutputSchema.parse(record.start.contentOutput)
+    if (record.directOutput !== record.start.directOutput || record.directOutput !== undefined
+      && (record.mode !== 'queue' || record.permission !== record.start.permission || record.text !== record.start.instruction
+        || parseExecutionCommand(record.text).orchestration || directOutputIssue(record.start)))
+      throw new Error('网页操作与冻结的任务、目标或权限不一致，未启动任务')
     if (record.fileContext) record.fileContext = executionFileContextSchema.parse(record.fileContext)
     if (record.start.fileContext) record.start.fileContext = executionFileContextSchema.parse(record.start.fileContext)
     if (JSON.stringify(record.fileContext ?? null) !== JSON.stringify(record.start.fileContext ?? null))

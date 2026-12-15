@@ -1,8 +1,13 @@
-import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import type { DocumentSnapshot } from '../../../shared/workbench/document'
-import type { HtmlPreviewLease } from '../../../shared/workbench/htmlPreview'
+import { htmlPreviewBindingVersion, type HtmlDevelopmentStatus, type HtmlPreviewLease } from '../../../shared/workbench/htmlPreview'
 import { PlainTextDocumentEditor, type PlainTextDocumentEditorHandle } from '../PlainTextDocumentEditor'
 import { HtmlPreviewPane } from './HtmlPreviewPane'
+import { useHtmlDevelopmentService } from './HtmlDevelopmentService'
+import { useHtmlPortableExport } from './HtmlPortableExport'
+import { HtmlTableChart } from './HtmlTableChart'
+import { hasAnimationControls, setAnimationControls } from './htmlAnimationControls'
+import { commitHtmlSource } from './commitHtmlSource'
 import { HtmlTextDrafts } from './htmlTextDrafts'
 import { htmlTargetNode, type HtmlEditingTarget, type HtmlSourceSelection } from './htmlEditingTarget'
 import { HtmlSourceAnalysis } from './htmlSourceAnalysis'
@@ -23,6 +28,7 @@ export interface HtmlDocumentEditorProps {
   documentActions?: ReactNode
   onTargetSource?(target: HtmlSourceSelection | null): void
   documents?: DocumentHostAPI
+  onOpenModel?(path: string): Promise<void>
 }
 
 export interface HtmlDocumentEditorHandle extends PlainTextDocumentEditorHandle {
@@ -31,12 +37,12 @@ export interface HtmlDocumentEditorHandle extends PlainTextDocumentEditorHandle 
 }
 
 /** HTML is still one canonical text document. The preview lease is a view of its committed source. */
-export const HtmlDocumentEditor = forwardRef<HtmlDocumentEditorHandle, HtmlDocumentEditorProps>(function HtmlDocumentEditor({ tabId, active = true, committed, source, onDraft, onUndo, onRedo, onSave, onPendingDraftChange, documentActions, onTargetSource, documents }, ref) {
+export const HtmlDocumentEditor = forwardRef<HtmlDocumentEditorHandle, HtmlDocumentEditorProps>(function HtmlDocumentEditor({ tabId, active = true, committed, source, onDraft, onUndo, onRedo, onSave, onPendingDraftChange, documentActions, onTargetSource, documents, onOpenModel }, ref) {
   const committedSource = committed.model.kind === 'text' ? committed.model.source : ''
   const latestSource = useRef(source); latestSource.current = source
   const latestCommittedSource = useRef(committedSource); latestCommittedSource.current = committedSource
   const [mode, setMode] = useState<'preview' | 'source'>('preview')
-  const [lease, setLease] = useState<HtmlPreviewLease | null>(null)
+  const [previewLease, setLease] = useState<HtmlPreviewLease | null>(null)
   const [previewError, setPreviewError] = useState<string | null>(null)
   const [viewIssue, setViewIssue] = useState<string | null>(null)
   const [recoveryIssue, setRecoveryIssue] = useState<string | null>(null)
@@ -114,11 +120,24 @@ export const HtmlDocumentEditor = forwardRef<HtmlDocumentEditorHandle, HtmlDocum
   const documentId = committed.documentId
   const epoch = committed.epoch
   const revision = committed.revision
-  const bindingVersion = binding.kind === 'file' ? binding.bindingVersion : null
-  const filename = binding.kind === 'file' ? binding.path : null
+  const bindingVersion = htmlPreviewBindingVersion(binding)
+  const filename = binding.kind === 'file' ? binding.path : binding.suggestedName
+  const lease = previewLease?.documentId === documentId && previewLease.epoch === epoch && previewLease.bindingVersion === bindingVersion
+    ? previewLease : null
+  const deferredReload = useRef<string | null>(null)
+  const serviceChanged = useCallback((development: HtmlDevelopmentStatus) => {
+    if (!lease) return
+    setLease(current => current?.leaseId === lease.leaseId ? { ...current, development } : current)
+    // An unexpected exit can arrive during IME composition. Keep the live editor until its final input.
+    if (composing.current) deferredReload.current = lease.leaseId
+    else reloadPreview.current?.()
+  }, [lease])
+  const service = useHtmlDevelopmentService(lease, tabId, active, composing, serviceChanged)
+  // First save replaces the preview lease, but the document and its reading position survive.
+  const viewPosition = useMemo(() => ({ current: { index: 0, scroll: 0 } }), [documentId, epoch])
   useEffect(() => {
     const files = window.desktopAPI?.workspaceFiles
-    if (!filename || bindingVersion === null || !files) { setLease(null); setPreviewError('HTML 预览服务尚未就绪，可切换到源码继续编辑。'); return }
+    if (!files) { setLease(null); setPreviewError('HTML 预览服务尚未就绪，可切换到源码继续编辑。'); return }
     let live = true
     let opened: HtmlPreviewLease | null = null
     let opening = false
@@ -166,17 +185,60 @@ export const HtmlDocumentEditor = forwardRef<HtmlDocumentEditorHandle, HtmlDocum
     setViewIssue(null)
     setMode('preview')
   }
+  const [changingBar, setChangingBar] = useState(false)
+  const playback = useMemo(() => hasAnimationControls(committedSource), [committedSource])
+  const offerPlayback = useMemo(() => playback || /@(?:-webkit-)?keyframes\b|\banimation(?:-name)?\s*:|<link\b[^>]*\bstylesheet\b/i.test(committedSource),
+    [committedSource, playback])
+  async function togglePlayback() {
+    if (changingBar) return
+    setChangingBar(true)
+    setViewIssue(null)
+    try { await commitHtmlSource(committed, setAnimationControls(committedSource, !playback), documents) }
+    catch (error) { setViewIssue(error instanceof Error ? error.message : String(error)) }
+    finally { setChangingBar(false) }
+  }
+  const portable = useHtmlPortableExport(committed)
+  const [selectedModel, setSelectedModel] = useState('')
+  const models = (lease?.development?.running ? service?.models : lease?.localModels) ?? []
+  const model = models.find(item => item.path === selectedModel) ?? models[0]
+  async function openModel() {
+    if (!onOpenModel || !model) return
+    setViewIssue(null)
+    try { await onOpenModel(model.path) }
+    catch (error) { setViewIssue(error instanceof Error ? error.message : '无法打开引用的模型。') }
+  }
   const viewControls = <>
     {documentActions}
+    {service?.button}
+    {onOpenModel && model && <>
+      {models.length > 1 && <select aria-label="网页引用的模型" style={{ maxWidth: '14em' }}
+        value={model.path} onChange={event => setSelectedModel(event.target.value)}>
+        {models.map(item => <option key={item.path} value={item.path}>{item.name}</option>)}
+      </select>}
+      <button type="button" onClick={() => void openModel()}
+        title={`打开 ${model.name}。保存模型后，可在“更多”中重新加载预览。`}>编辑模型</button>
+    </>}
+    <HtmlTableChart key={epoch} committed={committed} analysis={analysis} documents={documents} />
+    {offerPlayback && <button type="button" disabled={changingBar} onClick={() => void togglePlayback()}
+      title={playback ? '移除播放条，保留网页原有动画' : '为打开时自动播放且有结束时间的 CSS 动画添加暂停、拖看与倒放。没有这类动画时不显示播放条。'}>
+      {playback ? '移除播放条' : '添加播放条'}
+    </button>}
+    {portable.button}
     <div className="html-document-editor__views" role="group" aria-label="HTML 视图">
       <button type="button" aria-pressed={mode === 'preview'} onClick={showPreview}>预览</button>
       <button type="button" aria-pressed={mode === 'source'} onClick={() => { setViewIssue(null); setMode('source') }}>源码</button>
     </div>
   </>
   return <div className="html-document-editor" onCompositionStartCapture={() => { composing.current = true }}
-    onCompositionEndCapture={() => { composing.current = false; setViewIssue(null) }}>
+    onCompositionEndCapture={() => {
+      composing.current = false; setViewIssue(null)
+      if (deferredReload.current === lease?.leaseId) reloadPreview.current?.()
+      deferredReload.current = null
+    }}>
     {(mode === 'source' || !lease) && <FitRow role="toolbar" aria-label="HTML 文档工具" outerClassName="document-toolbar-shell" className="document-toolbar html-document-editor__toolbar">{viewControls}</FitRow>}
+    {portable.notice}
     {viewIssue && <p role="alert">{viewIssue}</p>}
+    {service?.issue && <p className="html-preview-pane__notice" role="alert">{service.issue}</p>}
     {recoveryIssue && <p role="alert">{recoveryIssue}<button type="button" onClick={() => { void recovery.persist().catch(() => {}) }}>重试保全原稿</button></p>}
     {retained.length > 0 && <details open={retained.some(draft => Boolean(draft.issue))} style={{ flex: '0 0 auto', maxHeight: '35%', overflow: 'auto' }}>
       <summary>{retained.length} 处文字稿尚未应用；当前内容可继续编辑{retained.some(draft => Boolean(draft.issue)) ? '，原稿单独保留' : '，保存时可合并的输入一并应用'}</summary>
@@ -189,7 +251,7 @@ export const HtmlDocumentEditor = forwardRef<HtmlDocumentEditorHandle, HtmlDocum
       </label>)}
     </details>}
     <div className="html-document-editor__preview" hidden={mode !== 'preview'}>
-      {lease ? <HtmlPreviewPane lease={lease} committed={committed} analysis={analysis} tabId={tabId} textDrafts={textDrafts} active={active && mode === 'preview'}
+      {lease ? <HtmlPreviewPane lease={lease} committed={committed} analysis={analysis} tabId={tabId} textDrafts={textDrafts} active={active && mode === 'preview'} viewPosition={viewPosition}
         target={target} onTargetChange={selectTarget}
         onRevealSource={address => { selectTarget({ revision, source: address }); setViewIssue(null); setMode('source') }}
         onUndo={onUndo} onRedo={onRedo} onSave={onSave} toolbarLeading={viewControls}

@@ -13,6 +13,10 @@ import type { ComponentFrame, CourseProjectV10 } from '../../shared/contracts/co
 import { useCourseV10Runtime } from '../components/CourseV10RuntimeView'
 import { visibleComponentAuthorHit } from '../components/componentAuthorHit'
 import { useComponentAuthorInteraction } from './workspaces/useComponentAuthorInteraction'
+import { authorFieldIdentity } from '../documents/interactionSelection'
+import { useProgramLocations } from '../course/programLocations'
+import { useContextMenu } from '../editing/commands/CommandMenu'
+import type { ComponentAuthorSpot } from '../../shared/contracts/component-platform/runtime'
 import { NativeSelectionContext } from '../workbench/NativeSelectionContext'
 import { IDENTITY_MATRIX, invertMatrix, multiplyMatrices, translationMatrix, type AffineMatrix, type GeometryPoint } from '../../core/components/geometry'
 import { FreeTransformGesture, hitFreeGroupEdge, type FreeObjectTarget, type FreeResizeHandle } from '../componentPlatform/surfaces/slide'
@@ -108,6 +112,28 @@ export function Workspace({
       onDropWorkspaceMedia={onDropWorkspaceMedia}
     />
   )
+}
+
+function ProgramEditHint({ documentId, rootId, spot }: {
+  documentId: string; rootId: string; spot?: ComponentAuthorSpot | null
+}) {
+  const { sharedPlaces, activate, currentId, places } = useProgramLocations(documentId, rootId)
+  const menu = useContextMenu()
+  const shared = sharedPlaces(spot)
+  if (shared.length > 1 && spot) return <>
+    <button type="button" className="program-edit-hint" data-testid="program-shared-scope"
+      aria-haspopup="menu" aria-expanded={menu.isOpen} title="查看共用位置，点击可跳转"
+      onClick={event => {
+        const rect = event.currentTarget.getBoundingClientRect()
+        menu.open({ x: rect.left, y: rect.bottom + 4 }, '共用这段文字的位置', shared.map(place => {
+          const parent = places.find(p => p.id === place.parentId)
+          return { id: place.id, label: (parent ? parent.title + ' → ' : '') + place.title + (place.id === currentId ? '（当前）' : ''),
+            run: () => void activate(place.id, spot.displayText ?? String(spot.initialValue)) }
+        }))
+      }}>这段文字由 {shared.length} 个位置共用，修改会同步生效 ▾</button>
+    {menu.element}
+  </>
+  return <span role="status" className="program-edit-hint">单击选中，拖动对象，双击编辑，按 Esc 完成编辑</span>
 }
 
 /** A program consumes the actual workspace viewport and the existing component runtime. */
@@ -339,7 +365,7 @@ function ProgramWorkspace({ rootInstanceId, onSelectImageAsset }: { rootInstance
       })
     } }}
     style={{ display: 'flex', flexDirection: 'column', alignItems: 'stretch', minWidth: 0, minHeight: 0, flex: 1 }}>
-    <NativeSelectionContext documentId={runtime.documentId} revision={runtime.project.revision} surfaceId={runtime.surfaceId}
+    <NativeSelectionContext documentId={runtime.documentId} revision={runtime.project.revision} surfaceId={runtime.surfaceId ?? rootInstanceId}
       itemIds={runtime.selectedInstanceIds} enabled={canvasMode === 'edit'} textEditing={Boolean(contentDraft)}
       authorSpot={authorInteraction.selectedSpot} authorBounds={authorInteraction.authorBounds} bounds={id => {
         const rect = targetElement(id)?.getBoundingClientRect(); return rect ? { left: rect.left, top: rect.top, width: rect.width, height: rect.height } : null
@@ -353,7 +379,7 @@ function ProgramWorkspace({ rootInstanceId, onSelectImageAsset }: { rootInstance
         await runtime.resetPlayback(playing)
       }} report={message => state().setError(message)}>
       <button type="button" onClick={() => runtime.selectInstances([rootInstanceId])}>选择程序</button>
-      {canvasMode === 'edit' && <span role="status" className="program-edit-hint">单击选中，拖动对象，双击编辑，按 Esc 完成编辑</span>}
+      {canvasMode === 'edit' && <ProgramEditHint documentId={runtime.documentId} rootId={rootInstanceId} spot={authorInteraction.selectedSpot} />}
     </CourseNavigationControls>
     <div ref={viewport} data-program-viewport="" style={{ position: 'relative', flex: 1, minWidth: 0, minHeight: 0, overflow: 'hidden' }}>
       {runtime.project.global.underlay.map(id => runtime.renderInstance(id, shownProject, 'free'))}
@@ -364,6 +390,11 @@ function ProgramWorkspace({ rootInstanceId, onSelectImageAsset }: { rootInstance
         targets={Object.keys(runtime.project.instances).flatMap(id => { const target = nativeTarget(id); return target ? [target] : [] })}
         selection={view.interactionSelection} />}
       {canvasMode === 'edit' && nativeText.editor}
+      {/* The field lives in a child realm. Its AI card follows the same
+          measured selection as the handles, never the viewport-sized root. */}
+      {canvasMode === 'edit' && !contentDraft && authorBounds && authorInteraction.selectedSpot &&
+        <span aria-hidden="true" data-author-field-identity={authorFieldIdentity(authorInteraction.selectedSpot.instanceId, authorInteraction.selectedSpot)}
+          style={{ position: 'fixed', ...authorBounds, pointerEvents: 'none' }} />}
       {canvasMode === 'edit' && (authorTarget ? <SlideLayerSelectionOverlay targets={[authorTarget]} scale={1} surfaceToPointer={IDENTITY_MATRIX}
         movable={fieldTransformable} resizable={fieldTransformable} rotatable={fieldTransformable} />
         : authorBounds ? <div data-program-field-selection="" aria-hidden="true" style={{ position: 'fixed', ...authorBounds, border: '1px solid var(--accent)', pointerEvents: 'none' }} />

@@ -7,6 +7,8 @@ import { FrozenDocumentExportService } from './workbench/delivery/FrozenDocument
 import { builtComponentDeliverySchema, frozenDeliveryBuildSchema, frozenDeliveryCancelSchema } from '../shared/workbench/frozenDelivery'
 import { ImageResultsDesktopService } from './workbench/images/ImageResultsDesktopService'
 import { HtmlImportDesktopService } from './workbench/htmlImport/HtmlImportDesktopService'
+import { exportHtmlDocument } from './workbench/htmlImport/exportHtmlDocument'
+import { htmlDocumentExportSchema } from '../shared/workbench/htmlDocumentExport'
 import { importFlowDocumentOffThread as importFlowDocument } from './workbench/office/officeContentWorker'
 import { importWordDraft } from './workbench/office/importWordDraft'
 import { flowImportRequestSchema } from '../shared/workbench/flowImportDesktop'
@@ -19,7 +21,8 @@ import { operateMediaFiles } from './workbench/mediaFilesDesktopService'
 import { fileArtifactSaveAsRequestSchema } from '../shared/workbench/fileArtifactSaveAs'
 import { saveFileArtifactAs } from './workbench/fileArtifactSaveAs'
 import { officeDocumentRequestSchema } from '../shared/workbench/officeDocument'
-import { operateOfficeDocument } from './workbench/officeDocumentDesktopService'
+import { operateOfficeDocument, prepareXlsxTrialSeries } from './workbench/officeDocumentDesktopService'
+import { xlsxTrialSeriesRequest } from '../shared/workbench/xlsxTrialSeries'
 import { docxPreviewCancelSchema, docxPreviewRequestSchema, pptxPreviewRequestSchema } from '../shared/workbench/officePreview'
 import { WordPreviewError } from './workbench/office/WordPreviewError'
 import { UserFacingError } from '../shared/errors'
@@ -340,6 +343,7 @@ export async function shutdownDocxPreviews(): Promise<void> {
   await Promise.all(jobs.map(job => job.settled))
 }
 const pdfExportJobs = new Map<string, AbortController>()
+const htmlBuildJobs = new Map<string, AbortController>()
 let htmlPreview: HtmlPreviewService | undefined
 let htmlPreviewClosedCleanup: (() => void) | undefined
 export function releaseAllHtmlPreviewLeases(): void { htmlPreview?.releaseAll() }
@@ -567,8 +571,21 @@ export function registerIpcHandlers(context: IpcContext): void {
   htmlPreviewClosedCleanup?.()
   htmlPreview?.dispose()
   const preview = new HtmlPreviewService({
+    confirmDevelopment: async ({ root, script, command }) => {
+      const { response } = await dialog.showMessageBox(requireWindow(context), {
+        type: 'question', title: '启动开发服务', message: '允许在这台电脑上运行该项目的开发服务吗？',
+        detail: [
+          `项目目录　${root}`, `执行命令　${command}`, `项目脚本　${script}`, '',
+          '项目的配置和插件会以你的本机权限运行。只启动你信任的项目。',
+          '可随时停止，关闭此标签页也会停止。果铃不会自动安装依赖或运行构建。',
+        ].join('\n'),
+        buttons: ['取消', '启动开发服务'], defaultId: 0, cancelId: 0, noLink: true,
+      })
+      return response === 1
+    },
     readDocument: documentId => documents.registry.get(documentId).drain(),
     readDocumentIdentity: documentId => documents.registry.get(documentId).drainIdentity(),
+    readOpenedSource: filename => documents.readOpenedSource(filename),
     readCapturedHtmlPreviewSources: (documentId, source, root) => documents.readCapturedHtmlPreviewSources(documentId, source, root),
     networkOwner: () => mainPreviewNetworkPolicy.currentDocumentOwner(),
     currentMainFrame: () => {
@@ -712,6 +729,10 @@ export function registerIpcHandlers(context: IpcContext): void {
     code: 'COMPONENT_COMPILE_FAILED', title: '组件源码未能编译',
     message: '源码和参数已保留。', suggestion: '请查看组件诊断并修复源码。',
   }, async (_event, args) => documents.compilation.compile(componentCompilationInputSchema.parse(requireSingleArgument(args))))
+  registerSafeHandler(IPC_CHANNELS.xlsxTrialSeries, context, {
+    code: 'XLSX_TRIAL_FAILED', title: '试算未完成',
+    message: '未能从当前工作簿生成试算结果。', suggestion: '请检查原公式和输入范围，也可以只插入图表和读数。',
+  }, (_event, args) => prepareXlsxTrialSeries(xlsxTrialSeriesRequest.parse(requireSingleArgument(args))))
   registerSafeHandler(IPC_CHANNELS.officeDocument, context, {
     code: 'OFFICE_EDIT_FAILED', title: 'Office 编辑未完成',
     message: '当前输入仍保留。', suggestion: '请核对原件版本和具体提示。',
@@ -1195,11 +1216,38 @@ export function registerIpcHandlers(context: IpcContext): void {
       message: '无法写出 HTML。',
       suggestion: '请改存到有足够空间且可写的位置。',
     },
-    async (_event, args) => {
-      const input = htmlSchema.parse(requireSingleArgument(args))
-      return writeHtmlFile(requireWindow(context), input.suggestedName, input.html, input.projectPath)
+    async (event, args) => {
+      const input = htmlDocumentExportSchema.or(htmlSchema).parse(requireSingleArgument(args))
+      const window = requireWindow(context)
+      if (!('type' in input)) return writeHtmlFile(window, input.suggestedName, input.html, input.projectPath)
+      const requestId = randomUUID(), key = `${event.sender.id}:${requestId}`
+      const controller = new AbortController(), abort = () => controller.abort()
+      const unsubscribe = documents.subscribeClosed(id => { if (id === input.documentId) abort() })
+      window.once('closed', abort)
+      event.sender.once('destroyed', abort)
+      try {
+        return await exportHtmlDocument(window, documents, input, {
+          signal: controller.signal,
+          started() {
+            htmlBuildJobs.set(key, controller)
+            event.sender.send(IPC_CHANNELS.htmlBuildStarted, { documentId: input.documentId, requestId })
+          },
+        })
+      } finally {
+        htmlBuildJobs.delete(key)
+        unsubscribe()
+        window.removeListener('closed', abort)
+        event.sender.removeListener('destroyed', abort)
+      }
     },
   )
+
+  registerSafeHandler(IPC_CHANNELS.cancelHtmlBuild, context, {
+    code: 'HTML_BUILD_CANCEL_FAILED', title: '未能取消构建', message: '未能停止本次构建。', suggestion: '请检查项目状态。',
+  }, (event, args) => {
+    const requestId = z.string().uuid().parse(requireSingleArgument(args))
+    htmlBuildJobs.get(`${event.sender.id}:${requestId}`)?.abort()
+  })
 
   registerSafeHandler(
     IPC_CHANNELS.exportBinary,
@@ -1409,6 +1457,8 @@ export function unregisterIpcHandlers(): void {
   docxPreviewJobs.clear()
   for (const controller of pdfExportJobs.values()) controller.abort(new Error('PDF 导出服务已关闭'))
   pdfExportJobs.clear()
+  for (const controller of htmlBuildJobs.values()) controller.abort()
+  htmlBuildJobs.clear()
   stopExportBuildListeners?.(); stopExportBuildListeners = undefined
   disposeWorkbenchExportPort()
   htmlPreviewClosedCleanup?.(); htmlPreviewClosedCleanup = undefined

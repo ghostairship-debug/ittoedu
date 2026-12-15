@@ -4,6 +4,8 @@ import { useWorkbenchLayoutPrefs } from './useWorkbenchLayoutPrefs'
 import { WorkspaceChrome } from './WorkspaceChrome'
 import { WorkspaceResources } from './WorkspaceResources'
 import { WorkspaceContentHost } from './WorkspaceContentHost'
+import { XlsxChartSourceTabs } from '../../documentFiles/html/useXlsxChartSources'
+import { XlsxCourseTables } from '../../composition/XlsxCourseTables'
 import { WorkspaceSessionHost } from './WorkspaceSessionHost'
 import { WorkspaceGrid } from './WorkspaceGrid'
 import { WorkbenchSessionPortalProvider } from '../../workbench/WorkbenchSessionPortal'
@@ -105,6 +107,7 @@ export function LessonWorkspaceView(props: LessonWorkspaceViewProps) {
       revealFiles={() => { layout.setExplorerOpen(true); actions.setMobilePane('navigation') }} />,
   }
   return <WorkspaceMediaSourceProvider directory={state.workspace} files={props.workspaceFiles}>
+    <XlsxChartSourceTabs value={tabs.tabs}>
     <WorkbenchSessionPortalProvider><WorkbenchSurfaceContext.Provider value={surface}>
     <div className="lesson-workspace-shell" data-execution={true} data-surface={mode}>
       <WorkspaceChrome props={props} layout={layout} pickPptx={pptx.pick} />
@@ -118,10 +121,13 @@ export function LessonWorkspaceView(props: LessonWorkspaceViewProps) {
           {studioTabs.includes('board') && <div className="studio studio-side-host" hidden={section !== 'board'} ref={mountBoard} />}
         </>}
         resources={<WorkspaceResources props={props} layout={layout} />}
-        content={<WorkspaceContentHost props={props} layout={layout} />}
+        content={<XlsxCourseTables tabs={tabs.tabs} workspace={state.workspace}>
+          <WorkspaceContentHost props={props} layout={layout} />
+        </XlsxCourseTables>}
         assistant={<WorkspaceSessionHost props={props} />} />
       <ElementTextCardLayer />
     </div>
     </WorkbenchSurfaceContext.Provider></WorkbenchSessionPortalProvider>
+    </XlsxChartSourceTabs>
   </WorkspaceMediaSourceProvider>
 }

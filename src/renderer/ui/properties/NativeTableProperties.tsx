@@ -20,19 +20,25 @@ import {
 import type { PropertiesItemBase } from './SlideNativePropertiesPanel'
 import { tableCellSpan, type TableMergeRegion } from '../../../shared/tableMerge'
 import { TableMergeControls } from './TableMergeControls'
+import type { planTableLinkInsertion } from '../../../core/course/insertTableLink'
 
 export type NativeTablePropertiesView = PropertiesItemBase & {
   type: 'table'
 } & NativeTableContent
 
 export interface NativeTablePropertiesCommands {
+  readonly trial?: { input: string; minimum: number; maximum: number; original: number; value: number
+    cellIds: ReadonlySet<string>; change(value: number | null): void
+    readerLabel?: string; setReaderLabel(label: string | null): void }
+  readonly xlsxSource?: { label: string; refresh(): Promise<string>; forget(): Promise<void> }
+  readonly insertLinked?: (choice: Parameters<typeof planTableLinkInsertion>[3]) => void
   readonly mergeCells: (region: TableMergeRegion) => void
   readonly splitCells: (rowId: string, columnId: string) => void
   readonly beginCellEdit: (cellId: string) => void
   readonly updateCellDraft: (cellId: string, text: string, composing: boolean) => void
   readonly cancelCellEdit: (cellId: string) => void
-  readonly commitCellText: (cellId: string, text: string) => void
-  readonly commitLastCellAndAppendRow: (cellId: string, text: string) => void
+  readonly commitCellText: (cellId: string, text: string) => void | Promise<void>
+  readonly commitLastCellAndAppendRow: (cellId: string, text: string) => void | Promise<void>
   readonly patchStyle: (patch: Partial<NativeTableStyle>) => void
   readonly patchCellStyle: (cellId: string, patch: Partial<NativeTableCellStyle>) => void
   readonly setRowHeight: (rowId: string, height: number) => void
@@ -72,10 +78,13 @@ function TableCellInput({
   rowIndex: number
   columnIndex: number
   value: string
-  onNavigate: (from: CellRef, direction: 1 | -1, text: string) => void
+  onNavigate: (from: CellRef, direction: 1 | -1, text: string) => void | Promise<void>
   onActivate: (ref: CellRef) => void
 }) {
-  const [draft, setDraft] = useState(value)
+  // Only an active input owns raw text. Once finished, even a rejected change
+  // whose original prop never changed must display the projected cell again.
+  const [input, setDraft] = useState<string | null>(null)
+  const draft = input ?? value
   const editingRef = useRef(false)
   const composingRef = useRef(false)
   const pendingBlurRef = useRef(false)
@@ -85,26 +94,31 @@ function TableCellInput({
   const targetRef = useRef(bindingKey)
   const draftRef = useRef(draft)
   draftRef.current = draft
+  const pending = useRef<Promise<boolean> | undefined>(undefined)
   const stale = () => editingRef.current && targetRef.current !== bindingKey
-  usePropertyDraftFlush(() => {
-    if (!editingRef.current) return true
-    if (composingRef.current || pendingBlurRef.current || stale()) return false
-    commands.commitCellText(cellId, draftRef.current)
+  const finish = (write: () => void | Promise<void>) => {
     editingRef.current = false
-    baselineRef.current = draftRef.current
-    return true
+    setDraft(null)
+    const result = write()
+    if (!result) return true
+    const ack = result.then(() => true, () => false)
+    pending.current = ack
+    void ack.then(() => { if (pending.current === ack) pending.current = undefined })
+    return ack
+  }
+  const blur = (text: string) => finish(() => text === baselineRef.current
+    ? commands.cancelCellEdit(cellId) : commands.commitCellText(cellId, text))
+  usePropertyDraftFlush(() => {
+    if (!editingRef.current) return pending.current ?? true
+    if (composingRef.current || pendingBlurRef.current || stale()) return false
+    return finish(() => commands.commitCellText(cellId, draftRef.current))
   }, undefined, () => composingRef.current || pendingBlurRef.current)
-
-  useEffect(() => {
-    if (!editingRef.current) {
-      baselineRef.current = value
-      setDraft(value)
-    }
-  }, [value])
 
   return (
     <textarea
       className="form-input table-cell-input"
+      readOnly={commands.trial?.cellIds.has(cellId)}
+      title={commands.trial?.cellIds.has(cellId) ? '请修改上方试算输入，或解除试算后编辑。' : undefined}
       rows={draft.includes('\n') ? 2 : 1}
       wrap="off"
       style={{ height: 'auto', minHeight: 32, paddingBlock: 6, resize: 'none', overflowX: 'hidden' }}
@@ -122,6 +136,12 @@ function TableCellInput({
       }}
       onChange={(event) => {
         if (stale()) return
+        if (!editingRef.current) {
+          // Saving can end the previous edit without moving focus.
+          editingRef.current = true
+          baselineRef.current = value
+          targetRef.current = bindingKey
+        }
         setDraft(event.currentTarget.value)
         commands.updateCellDraft(cellId, event.currentTarget.value, composingRef.current)
       }}
@@ -139,40 +159,59 @@ function TableCellInput({
         commands.updateCellDraft(cellId, event.currentTarget.value, false)
         if (pendingBlurRef.current) {
           pendingBlurRef.current = false
-          editingRef.current = false
-          if (event.currentTarget.value === baselineRef.current) commands.cancelCellEdit(cellId)
-          else commands.commitCellText(cellId, event.currentTarget.value)
+          blur(event.currentTarget.value)
         }
       }}
       onBlur={() => {
         if (stale()) return
         if (!editingRef.current) return
         if (composingRef.current) { pendingBlurRef.current = true; return }
-        editingRef.current = false
-        if (draft === baselineRef.current) commands.cancelCellEdit(cellId)
-        else commands.commitCellText(cellId, draft)
-        baselineRef.current = draft
+        blur(draft)
       }}
       onKeyDown={(event) => {
         if (composingRef.current || event.nativeEvent.isComposing) return
         if (event.key === 'Enter' || event.key === 'Tab') {
           if (stale()) return
           event.preventDefault()
-          editingRef.current = false
-          baselineRef.current = draft
-          onNavigate({ rowId, columnId }, event.shiftKey ? -1 : 1, draft)
+          finish(() => onNavigate({ rowId, columnId }, event.shiftKey ? -1 : 1, draft))
         } else if (event.key === 'Escape') {
           event.preventDefault()
           editingRef.current = false
           if (targetRef.current === bindingKey) commands.cancelCellEdit(cellId)
           else baselineRef.current = value
           targetRef.current = bindingKey
-          setDraft(baselineRef.current)
+          setDraft(null)
           event.currentTarget.blur()
         }
       }}
     />
   )
+}
+
+function RefreshXlsxTable({ source }: { source: NonNullable<NativeTablePropertiesCommands['xlsxSource']> }) {
+  const [busy, setBusy] = useState(false)
+  const [message, setMessage] = useState(''), [error, setError] = useState('')
+  async function run(action: 'refresh' | 'forget') {
+    if (busy) return
+    setBusy(true)
+    setMessage('')
+    setError('')
+    try {
+      if (action === 'refresh') setMessage(await source.refresh())
+      else await source.forget()
+    }
+    catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)) }
+    finally { setBusy(false) }
+  }
+  return <>
+    <p className="property-hint" style={{ overflowWrap: 'anywhere' }}>{source.label}</p>
+    <div className="button-row">
+      <button type="button" className="secondary-button" disabled={busy} onClick={() => void run('refresh')}>从原选区刷新</button>
+      <button type="button" className="secondary-button" disabled={busy} onClick={() => void run('forget')}>取消本机关联</button>
+    </div>
+    <p className="property-hint">取消关联只会清除本机记住的 Excel 来源和比对值，讲演中的表格与内容会保留。</p>
+    {error ? <p role="alert">{error}</p> : message && <p role="status">{message}</p>}
+  </>
 }
 
 export function NativeTableProperties({
@@ -186,6 +225,7 @@ export function NativeTableProperties({
 }) {
   const gridRef = useRef<HTMLDivElement>(null)
   const [focusedCell, setFocusedCell] = useState<CellRef | null>(null)
+  const [valueColumnId, setValueColumnId] = useState<string>()
   const pendingFocusRef = useRef<{ afterRowId: string; columnId: string } | null>(null)
 
   const rows = node.rows
@@ -198,6 +238,7 @@ export function NativeTableProperties({
   // restore after each committed operation.
   useEffect(() => {
     setFocusedCell(null)
+    setValueColumnId(undefined)
     pendingFocusRef.current = null
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [node.id])
@@ -231,15 +272,6 @@ export function NativeTableProperties({
     if (!cell) return
     const editable = rows.flatMap(row => columns.filter(column => !tableCellSpan(node, row.id, column.id).covered).map(column => ({ rowId: row.id, columnId: column.id })))
     const flatIndex = editable.findIndex(entry => entry.rowId === from.rowId && entry.columnId === from.columnId) + direction
-    if (flatIndex < editable.length) {
-      // The live projection can already contain this draft. Equality here does
-      // not mean the edit was cancelled; the cell owner settles same-value commits.
-      commands.commitCellText(cell.id, text)
-    }
-    if (flatIndex < 0) {
-      focusCell(rows[0]!.id, columns[0]!.id)
-      return
-    }
     if (flatIndex >= editable.length) {
       // Tab past the last cell is the explicit append-row action: one history
       // transaction, then focus lands on the same column of the new row.
@@ -247,10 +279,14 @@ export function NativeTableProperties({
       const firstColumnId = columns[0]?.id
       if (!lastRow || !firstColumnId) return
       pendingFocusRef.current = { afterRowId: lastRow.id, columnId: firstColumnId }
-      commands.commitLastCellAndAppendRow(cell.id, text)
-      return
+      const result = commands.commitLastCellAndAppendRow(cell.id, text)
+      if (result) void result.catch(() => { pendingFocusRef.current = null })
+      return result
     }
-    focusCell(editable[flatIndex]!.rowId, editable[flatIndex]!.columnId)
+    const result = commands.commitCellText(cell.id, text)
+    const next = editable[Math.max(0, flatIndex)]!
+    focusCell(next.rowId, next.columnId)
+    return result
   }
 
   // A merge can cover the last focused cell. Resolve its visible owner from the
@@ -267,10 +303,51 @@ export function NativeTableProperties({
   const activeCellData = activeRow && activeColumn && activeCell
     ? activeRow.cells.find((cell) => cell.columnId === activeCell.columnId) ?? null
     : null
+  const values = columns.slice(1)
+  const trial = commands.trial
+  const valueColumn = values.find(column => column.id === valueColumnId) ?? values[0]
 
   return (
     <section className="property-section" data-testid="table-properties">
       <h3 className="property-title">表格</h3>
+      {commands.xlsxSource && <RefreshXlsxTable key={bindingKey} source={commands.xlsxSource} />}
+      {trial && <>
+        <label className="form-field">试算输入 {trial.input}
+          <select className="form-input" value={trial.value} onChange={event => trial.change(Number(event.target.value))}>
+            {Array.from({ length: trial.maximum - trial.minimum + 1 }, (_, i) => trial.minimum + i)
+              .map(value => <option value={value} key={value}>{value}</option>)}
+          </select>
+        </label>
+        <div className="button-row">
+          <button type="button" className="secondary-button" disabled={trial.original === trial.value}
+            onClick={() => trial.change(trial.original)}>恢复原值 {trial.original}</button>
+          <button type="button" className="secondary-button" onClick={() => trial.change(null)}>解除试算</button>
+        </div>
+        <label><input type="checkbox" checked={!!trial.readerLabel}
+          onChange={event => trial.setReaderLabel(event.target.checked ? trial.input : null)} />允许读者试算</label>
+        {trial.readerLabel && <>
+          <BufferedInput label="读者看到的输入名称" value={trial.readerLabel}
+            onCommit={label => trial.setReaderLabel(label.trim() || trial.input)} />
+          <p className="property-hint">读者从上方选定的数值开始试算，操作只在本次播放中生效，不改动工程和原表。</p>
+        </>}
+        <p className="property-hint">仅可试算 {trial.input} 的整数 {trial.minimum} 到 {trial.maximum}。原选区的数据已固定，可改样式。
+          其他条件请在原工作簿中修改后{commands.xlsxSource ? '刷新' : '重新插入'}。解除试算会保留当前结果。</p>
+      </>}
+      {commands.insertLinked && <>
+        {valueColumn && <SelectField label="柱图数值列" value={valueColumn.id} onChange={setValueColumnId}
+          options={values.map((column, index) => {
+            const header = rows.slice(0, node.headerRowCount).map(row => row.cells.find(cell => cell.columnId === column.id)?.text.trim()).filter(Boolean).join(' / ')
+            return { value: column.id, label: `第 ${index + 2} 列${header ? ' · ' + header : ''}` }
+          })} />}
+        <div className="button-row">
+          <button type="button" className="secondary-button" disabled={!valueColumn}
+            onClick={() => commands.insertLinked?.({ kind: 'chart', categoryColumnId: columns[0]!.id, valueColumnId: valueColumn!.id })}>生成柱图</button>
+          <button type="button" className="secondary-button" disabled={!activeCellData}
+            onClick={() => commands.insertLinked?.({ kind: 'readout', cellId: activeCellData!.id })}>生成读数</button>
+        </div>
+        <p className="property-hint">{valueColumn ? '柱图以首列为分类。' : '柱图至少需要两列。'}
+          {activeRow && activeColumn ? `读数取自第 ${rows.indexOf(activeRow) + 1} 行，第 ${columns.indexOf(activeColumn) + 1} 列。` : '点选下方单元格可生成读数。'}</p>
+      </>}
       <TableMergeControls table={node} onMerge={commands.mergeCells} onSplit={commands.splitCells} />
       <div
         className="table-cell-grid"

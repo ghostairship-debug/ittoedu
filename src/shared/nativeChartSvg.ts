@@ -1,4 +1,4 @@
-import { buildNativeChartView, nativeChartFontSizes, type NativeChartViewContent } from './nativeChartView'
+import { buildNativeChartView, nativeChartFontSizes, type NativeChartLabels, type NativeChartViewContent } from './nativeChartView'
 
 function escape(value: unknown): string {
   return String(value).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
@@ -19,8 +19,8 @@ function insideBarLabelColor(color: string, fontSize: number): Record<string, un
   return { fill: 1.05 / (luminance + 0.05) >= (luminance + 0.05) / 0.05 ? '#ffffff' : '#000000' }
 }
 /** One SVG painter for editor, Player, print and static Word pictures. */
-export function buildNativeChartSvg(chart: NativeChartViewContent, width: number, height: number, id = ''): string {
-  const view = buildNativeChartView(chart, { width, height })
+export function buildNativeChartSvg(chart: NativeChartViewContent, width: number, height: number, id = '', labels?: NativeChartLabels): string {
+  const view = buildNativeChartView(chart, { width, height, ...labels })
   const area = view.plotArea
   const fonts = nativeChartFontSizes(chart.style.fontSize)
   const text = (value: unknown, attrs: Record<string, unknown>) => element('text', {
@@ -31,7 +31,7 @@ export function buildNativeChartSvg(chart: NativeChartViewContent, width: number
   if (view.title) content += text(view.title, { x: width / 2, y: Math.max(24, chart.style.fontSize + 4), 'text-anchor': 'middle', 'font-size': chart.style.fontSize, 'font-weight': 'bold', 'data-chart-text': 'title' })
   if (view.cartesianSeries && (chart.chartType === 'bar' || chart.chartType === 'line' || chart.chartType === 'area')) {
     if (chart.style.showGridLines) for (const line of view.gridLines ?? []) content += element('line', { x1: view.horizontal ? line.x : area.x, y1: view.horizontal ? area.y : line.y, x2: view.horizontal ? line.x : area.x + area.width, y2: view.horizontal ? area.y + area.height : line.y, stroke: '#e5e7eb', 'stroke-width': 1 })
-    if (chart.style.showValueAxis) for (const tick of view.gridLines ?? []) content += text(tick.value, { x: view.horizontal ? tick.x : area.x - 8, y: view.horizontal ? area.y + area.height + fonts.label + 4 : tick.y + fonts.label * 0.35, 'text-anchor': view.horizontal ? 'middle' : 'end', 'data-chart-value-tick': 'true' })
+    if (chart.style.showValueAxis) for (const tick of view.gridLines ?? []) content += text(tick.label ?? tick.value, { x: view.horizontal ? tick.x : area.x - 8, y: view.horizontal ? area.y + area.height + fonts.label + 4 : tick.y + fonts.label * 0.35, 'text-anchor': view.horizontal ? 'middle' : 'end', 'data-chart-value-tick': 'true' })
     let plot = ''
     for (const series of view.cartesianSeries) {
       for (const bar of series.bars ?? []) plot += element('rect', { x: bar.x, y: bar.y, width: bar.width, height: bar.height, fill: bar.color })
@@ -40,12 +40,13 @@ export function buildNativeChartSvg(chart: NativeChartViewContent, width: number
       for (const point of series.points) {
         if (chart.style.showDataLabels && (view.horizontal ? point.x >= area.x && point.x <= area.x + area.width : point.y >= area.y && point.y <= area.y + area.height)) {
           const bar = series.bars?.find(item => item.categoryId === point.categoryId)
+          const label = labels?.pointLabels?.[point.id] ?? String(point.value)
           let x = bar ? bar.x + bar.width / 2 : point.x
           let y = Math.max(area.y + fonts.label, point.y - 7)
           let anchor = 'middle', labelColor: Record<string, unknown> = {}
           if (bar && view.horizontal) {
             const negative = point.value < 0, edge = negative ? bar.x : bar.x + bar.width
-            const labelWidth = String(point.value).length * fonts.label * 0.65
+            const labelWidth = label.length * fonts.label * 0.65
             const room = negative ? edge - area.x : area.x + area.width - edge
             y = bar.y + bar.height / 2 + fonts.label * 0.35
             if (room >= labelWidth + 6) {
@@ -62,7 +63,7 @@ export function buildNativeChartSvg(chart: NativeChartViewContent, width: number
               : negative ? edge - 5 : edge + fonts.label * 0.85 + 5
             if (!outside) labelColor = insideBarLabelColor(bar.color, fonts.label)
           }
-          plot += text(point.value, { x, y, 'text-anchor': anchor, ...labelColor, 'data-chart-data-label': 'true' })
+          plot += text(label, { x, y, 'text-anchor': anchor, ...labelColor, 'data-chart-data-label': 'true' })
         }
         if (chart.chartType !== 'bar') plot += element('circle', { cx: point.x, cy: point.y, r: 4, fill: series.color, stroke: '#ffffff', 'stroke-width': 1.5 })
       }

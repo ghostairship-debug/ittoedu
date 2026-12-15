@@ -2,6 +2,7 @@
 import { promises as fs } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
+import sharp from 'sharp'
 import { expect, it, vi } from 'vitest'
 import { DelegationJobService } from '../../src/main/workbench/delegation/DelegationJobService'
 import { NativeTaskRunner, type NativeExecutionEnginePort } from '../../src/main/workbench/delegation/NativeTaskRunner'
@@ -12,6 +13,47 @@ import { AgentFileService } from '../../src/main/workbench/execution/AgentFileSe
 import type { ExecutionRunRecord, ExecutionStart } from '../../src/shared/workbench/execution'
 import type { ModelProvider, ModelSelection } from '../../src/shared/workbench/modelProvider'
 import type { PreparedTaskSource } from '../../src/shared/workbench/toolPorts'
+
+it('shows the web author only directly linked generated images, paired with their frozen relative paths on the first request', async () => {
+  const selection: ModelSelection = { model: 'web-fixture', connection: { id: 'fixture', revision: 1, provider: 'fixture',
+    protocol: 'openai-chat', baseURL: 'https://fixture.invalid', accountId: 'unused',
+    auth: { kind: 'api-key', credentialRef: 'unused' }, billing: { kind: 'unknown' },
+    capabilities: { tools: 'supported', vision: 'supported', stream: 'supported', reasoning: 'unknown' } } }
+  const parent: ExecutionRunRecord = { schemaVersion: 1, version: 1, runId: 'parent', status: 'running', createdAt: 1, updatedAt: 1,
+    messages: [], initialMessageCount: 0, requests: [], tools: [], input: { conversationId: 'parent', taskId: 'parent',
+      instruction: '使用连线图片制作网页', selection, documents: [], permission: 'workspace' } }
+  let child!: ExecutionRunRecord
+  const start = vi.fn<NativeExecutionEnginePort['start']>(async (input, _continuation, prepared) => {
+    child = { ...parent, runId: 'child', input }
+    await prepared?.(child)
+    return child
+  })
+  const engine: NativeExecutionEnginePort = { start, resume: vi.fn(), read: async () => parent,
+    wait: async () => ({ ...child, status: 'completed' }), stop: async () => null, subscribe: () => () => {}, message: vi.fn() }
+  const runner = new NativeTaskRunner({ engine: () => engine })
+  const bytes = await sharp({ create: { width: 960, height: 640, channels: 4, background: '#33669980' } }).png().toBuffer()
+  const image = 'job-a@image_' + 'a'.repeat(64), other = 'job-b@image_' + 'b'.repeat(64)
+  const sources = [image, other, 'photo.png'].map((source, i) => ({ source, name: 'assets/image-' + (i + 1) + '.png',
+    bytes, mimeType: 'image/png' }))
+  async function open(output: string, references: string[]) {
+    await runner.run({ runId: 'parent', jobId: 'job', taskId: 'task', copyRoot: path.resolve('candidate'),
+      permission: 'workspace', intent: { goal: '写稿', outputs: [output], sources: references }, sources })
+    return child.input
+  }
+  const first = await open('page.html', ['photo.png', image, image])
+  expect(start).toHaveBeenCalledOnce()
+  expect(first.context).toMatchObject([{ role: 'user', content: [
+    { type: 'text' }, { type: 'text', text: JSON.stringify({ path: 'assets/image-1.png', width: 480, height: 320 }) },
+    { type: 'image_url', image_url: { url: expect.stringMatching(/^data:image\/png;base64,/) } },
+  ] }])
+  expect((await open('page.html', ['photo.png'])).context).toBeUndefined()
+  expect((await open('notes.md', [image])).context).toBeUndefined()
+  selection.connection.capabilities.vision = 'unsupported'
+  const plain = await open('page.html', [image])
+  expect(plain.context).toBeUndefined()
+  expect(plain.instruction).toContain('assets/image-1.png')
+  expect(start).toHaveBeenCalledTimes(4)
+})
 
 it('starts native long-source reads at the first page while preserving complete provenance and target context', async () => {
   const root = await fs.mkdtemp(path.join(tmpdir(), 'native-task-brief-'))

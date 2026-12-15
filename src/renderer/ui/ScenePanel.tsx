@@ -15,6 +15,7 @@ import { selectEditingScope, selectHasDirtyCourseContentDraft, useEditorStore, t
 import { AddCourseContentMenu } from './AddCourseContentMenu'
 import { ConfirmDialog } from './ConfirmDialog'
 import { changeCourseEditingScope } from './courseEditingScope'
+import { ProgramDirectory } from './ProgramDirectory'
 
 /** Navigation rows derive from formal surfaces and real component/camera targets. */
 export interface CourseTreeNode {
@@ -116,6 +117,8 @@ function CourseTreeNodeRow({ node, depth, activeSurfaceId, selectedInstanceId, a
   const menu = useContextMenu()
   const isPage = node.kind.endsWith('-page')
   const isProgram = node.kind === 'program-root'
+  const deleteBlocked = (isPage || isProgram) && project?.rootIds.length === 1
+    ? isProgram ? '这是最后一项作品内容，不能删除' : LAST_COURSE_PAGE_REASON : null
   const presentation = project ? componentSurface(project, node.surfaceId)?.presentation : undefined
   const thumbnailStateId = presentation?.thumbnailStateId ?? presentation?.initialStateId
   const thumbnailStateName = node.kind === 'slide-page' ? presentation?.states.find(state => state.id === thumbnailStateId)?.title ?? '母版' : null
@@ -134,31 +137,24 @@ function CourseTreeNodeRow({ node, depth, activeSurfaceId, selectedInstanceId, a
     if (!title || title === node.label) return
     const state = live()
     if (!state) return
-    if (isProgram || node.kind === 'container') void state.courseBridge.edit([{ type: 'instance.patch', instanceId: node.surfaceId, patch: { name: title } }])
-    else if (isPage) void state.renameCourseSurface(node.surfaceId, title)
+    if (isProgram || isPage) void state.renameCourseLocation(node.surfaceId, title)
+    else if (node.kind === 'container') void state.courseBridge.edit([{ type: 'instance.patch', instanceId: node.surfaceId, patch: { name: title } }])
     else if (node.frameId) void state.renameSpatialCameraFrame(node.surfaceId, node.frameId, title)
     else if (node.instanceId) void state.renameFlowHeading(node.instanceId, title)
   }
   const commands = (): MenuCommand[] => {
     if (!project || authorBlocked) return []
-    if (isProgram) return [
-      { id: 'program.rename', label: '重命名', run: startRename },
-      { id: 'program.delete', label: '删除程序', danger: true, disabledReason: project.rootIds.length <= 1 ? '这是最后一项作品内容，不能删除' : null, run: () => onDelete(node) },
-    ]
     if (node.kind === 'container') return [{ id: 'container.enter', label: '进入容器编辑', run: () => onActivate(node) }]
-    if (isPage) {
+    if (isPage || isProgram) {
       const ids = project.rootIds, index = ids.indexOf(node.surfaceId)
-      return pageCardCommands({ kind: node.kind === 'slide-page' ? 'scene' : 'page', index, count: ids.length,
-        deleteBlocked: ids.length <= 1 ? LAST_COURSE_PAGE_REASON : null }, {
-        addScene: () => { const state = live(); if (state) void state.addCourseContent('scene', { surfaceId: node.surfaceId }).then(result => { if (result.ok && result.activatedLocationId) state.courseBridge.selectSurface(documentId!, result.activatedLocationId) }) },
-        duplicate: () => { const state = live(); if (state) void state.duplicateCourseLocation(node.surfaceId).then(result => { if (result.ok && result.activatedLocationId) state.courseBridge.selectSurface(documentId!, result.activatedLocationId) }) },
+      return pageCardCommands({ kind: isProgram ? 'program' : node.kind === 'slide-page' ? 'scene' : 'page', index, count: ids.length, deleteBlocked }, {
+        addScene: () => { void live()?.addCourseContent('scene', { surfaceId: node.surfaceId }) },
+        duplicate: () => { void live()?.duplicateCourseLocation(node.surfaceId) },
         rename: startRename, remove: () => onDelete(node),
         move: delta => {
           const to = index + delta, state = live()
           if (!state || to < 0 || to >= ids.length) return
-          const order = arrayMove(ids, index, to)
-          if (ids.some(id => !project.instances[id]?.container)) void state.courseBridge.edit(order.map((instanceId, index) => ({ type: 'instance.move', instanceId, container: { kind: 'project' }, index })))
-          else void state.reorderCourseSurfaces(order)
+          void state.reorderCourseSurfaces(arrayMove(ids, index, to))
         },
       })
     }
@@ -181,12 +177,14 @@ function CourseTreeNodeRow({ node, depth, activeSurfaceId, selectedInstanceId, a
   const row = <><button type="button" className={'course-page-tree__label' + (active ? ' is-active' : '') + (node.instanceId ? ' course-page-tree__label--heading' : '')}
     aria-current={active ? 'page' : undefined} data-testid={node.kind === 'flow-page' ? 'flow-page-' + node.surfaceId : node.instanceId ? 'flow-heading-' + node.instanceId : node.frameId ? 'spatial-camera-' + node.id : 'scene-item-' + node.id}
     data-heading-level={node.kind === 'flow-heading' ? 1 : node.kind === 'flow-section' ? 2 : undefined} onClick={() => onActivate(node)}
-    onDoubleClick={startRename} onContextMenu={event => { const items = commands(); if (items.length) { event.preventDefault(); menu.open({ x: event.clientX, y: event.clientY }, isPage ? '页面操作' : '位置操作', items) } }}>
+    onDoubleClick={startRename} onContextMenu={event => { const items = commands(); if (items.length) { event.preventDefault(); menu.open({ x: event.clientX, y: event.clientY }, isProgram ? '程序操作' : isPage ? '页面操作' : '位置操作', items) } }}>
     {(isPage || isProgram || node.kind === 'container') && <FileText size={15} />}<span className="course-page-tree__identity">{label}{thumbnailStateName && <small title={thumbnailStateName}>缩略图 · {thumbnailStateName}</small>}</span></button>{menu.element}
     {(isPage || isProgram || node.frameId) && <button type="button" className="icon-button icon-button--danger" aria-label={'删除' + (isProgram ? '程序' : isPage ? '页面' : '镜头') + '“' + node.label + '”'}
-      title={(isPage || isProgram) && (project?.rootIds.length ?? 0) === 1 ? isProgram ? '这是最后一项作品内容，不能删除' : LAST_COURSE_PAGE_REASON : '删除'} disabled={authorBlocked || (isPage || isProgram) && (project?.rootIds.length ?? 0) === 1}
+      title={deleteBlocked ?? '删除'} disabled={authorBlocked || !!deleteBlocked}
       onClick={event => { event.stopPropagation(); onDelete(node) }}><Trash2 size={14} /></button>}</>
-  if (isPage || isProgram || node.frameId) return <SortableCourseTreeNode node={node} depth={depth} row={row} nested={nested} />
+  if (isPage || isProgram || node.frameId) return <SortableCourseTreeNode node={node} depth={depth} row={row} nested={<>{nested}
+    {isProgram && active && <ProgramDirectory key={documentId} documentId={documentId} rootInstanceId={node.id} />}
+  </>} />
   return <div className="course-page-tree__node" data-kind={node.kind} style={{ marginLeft: depth * 14 }}><div className="course-page-tree__row">{row}</div>{nested}</div>
 }
 
@@ -222,21 +220,14 @@ export function ScenePanel() {
   const add = (action: 'scene' | 'slide-page' | 'flow-page' | 'spatial-page') => {
     const state = useEditorStore.getState()
     if (state.canvasMode === 'run' || state.courseView.snapshot?.humanEditingBlocked) return
-    void state.addCourseContent(action, { surfaceId: view.surfaceId ?? undefined }).then(result => {
-      if (result.ok && result.activatedLocationId && state.courseView.activeDocumentId === documentId) state.courseBridge.selectSurface(documentId, result.activatedLocationId)
-    })
+    void state.addCourseContent(action, { surfaceId: view.rootInstanceId ?? view.surfaceId ?? undefined })
   }
   const requestDelete = (node: CourseTreeNode) => {
     const state = useEditorStore.getState()
     if (state.canvasMode === 'run' || state.courseView.snapshot?.humanEditingBlocked) return
     if (selectHasDirtyCourseContentDraft(state)) { state.setError('请先完成当前输入，再删除页面或镜头。'); return }
     try {
-      const target = state.courseBridge.captureTarget(documentId)
-      if (node.kind === 'program-root' && target.project.rootIds.length <= 1) throw new Error('这是最后一项作品内容，不能删除')
-      const captured = node.kind === 'program-root' ? state.courseBridge.capture([
-        ...(target.project.entry?.rootInstanceId === node.surfaceId ? [{ type: 'project.entry.set' as const, entry: target.project.rootIds.find(id => id !== node.surfaceId) ? { rootInstanceId: target.project.rootIds.find(id => id !== node.surfaceId)! } : null }] : []),
-        { type: 'instance.remove', instanceId: node.surfaceId },
-      ], target) : node.frameId ? target : state.captureCourseSurfaceDelete(node.surfaceId)
+      const captured = node.frameId ? state.courseBridge.captureTarget(documentId) : state.captureCourseSurfaceDelete(node.surfaceId)
       setPendingDelete({ node, captured, contentEdit: state.slideContentEdit })
     }
     catch (error) { state.setError(error instanceof Error ? error.message : '删除目标已改变') }
@@ -248,9 +239,8 @@ export function ScenePanel() {
     if (!plan) return
     const state = useEditorStore.getState()
     if (state.courseView.activeDocumentId !== documentId) return
-    if (plan.kind === 'roots') void state.courseBridge.edit(plan.surfaceIds.map((instanceId, index) => ({ type: 'instance.move', instanceId, container: { kind: 'project' }, index })))
-    else if (plan.kind === 'surfaces') void state.reorderCourseSurfaces(plan.surfaceIds)
-    else if (plan.kind === 'cameras') void state.reorderSpatialCameraFrames(plan.surfaceId, plan.frameIds)
+    if (plan.kind === 'cameras') void state.reorderSpatialCameraFrames(plan.surfaceId, plan.frameIds)
+    else void state.reorderCourseSurfaces(plan.surfaceIds)
   }
   const globalLayerCount = project.global.underlay.length + project.global.overlay.length
   return <aside className="panel scene-panel" aria-label="课程结构">
@@ -278,9 +268,7 @@ export function ScenePanel() {
           state.setError('删除目标或当前输入已改变，请完成输入后重新确认。')
           return
         }
-        const operation = pending.node.kind === 'program-root'
-          ? state.courseBridge.editCaptured(pending.captured as CapturedComponentOperation)
-          : pending.node.frameId
+        const operation = pending.node.frameId
           ? state.deleteSpatialCameraFrame(pending.node.surfaceId, pending.node.frameId, pending.captured as CapturedCourseTarget)
           : state.deleteCourseSurface(pending.node.surfaceId, pending.captured as CapturedComponentOperation)
         void operation.catch(error => state.setError(error instanceof Error ? error.message : '删除失败，原内容已保留。'))

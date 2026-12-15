@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from 'react'
+import { useMemo, useSyncExternalStore } from 'react'
 import { componentDefinitionBuiltinKey, resolveComponentPresentation, type ComponentAuthorSpot } from '../../../shared/contracts/component-platform'
 import { documentTextContentSchema, plainDocumentText, type FlowTextContent } from '../../../shared/document/content'
 import { courseInstanceTextEdit } from '../../../core/tools/ToolTargets'
@@ -27,6 +27,20 @@ export function registerRuntimeLightEditDocument(documentId: string, world: Comp
   const stop = world.subscribeAuthorSpots(changed)
   changed()
   return () => { stop(); if (documents.get(documentId) === entry) { documents.delete(documentId); changed() } }
+}
+
+export function runtimeAuthorWorld(documentId: string): ComponentPlatformRuntime | undefined {
+  return documents.get(documentId)?.world
+}
+
+/** Read mounted fields only. Finding a layer does not require scanning program source for bulk replacements. */
+export function readRuntimeAuthorSpots(documentId: string, itemId: string): readonly ComponentAuthorSpot[] {
+  return runtimeAuthorWorld(documentId)?.authorSpots().filter(spot => spot.instanceId === itemId) ?? []
+}
+
+export function useRuntimeAuthorSpots(documentId: string | null, itemId: string): readonly ComponentAuthorSpot[] {
+  const revision = useSyncExternalStore(subscribe, () => version)
+  return useMemo(() => documentId ? readRuntimeAuthorSpots(documentId, itemId) : [], [documentId, itemId, revision])
 }
 
 export interface RuntimePageTextEntry { id: string; spot: ComponentAuthorSpot; text: string }
@@ -120,8 +134,8 @@ function read(itemId: string, documentId = useEditorStore.getState().courseView.
   const target = entry.bridge.captureOwnedTarget(documentId), project = target.editingProject
   if (!project.instances[itemId]) return null
   const seen = new Set<string>()
-  const entries = entry.world.authorSpots().flatMap(spot => {
-    if (spot.instanceId !== itemId || spot.kind !== 'text') return []
+  const entries = readRuntimeAuthorSpots(documentId, itemId).flatMap(spot => {
+    if (spot.kind !== 'text') return []
     const rich = documentTextContentSchema.safeParse(spot.initialValue)
     const text = typeof spot.initialValue === 'string' ? spot.initialValue : rich.success ? plainDocumentText(rich.data) : null
     if (text === null) return []

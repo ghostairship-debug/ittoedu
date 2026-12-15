@@ -990,6 +990,36 @@ export class HostToolCoordinator {
     if (!this.services.delegation?.startSnapshot) return this.serviceUnavailable('Workflow 候选封存尚未接入原作业服务')
     return this.startTaskJob(runId, this.services.delegation.startSnapshot({ ...this.delegationIdentity(runId, operationId), sources }))
   }
+  private nativeTaskSourcePreparation(runId: string, intent: NativeDelegationIntent, resumeContext?: unknown,
+    hostTaskTargets?: readonly unknown[]) {
+    // Only an explicit HTML input selects a generated original. Never interpret a
+    // failed image read as a disk path or expand it to the rest of the image job.
+    const images = new Map<string, string>()
+    if (intent.outputs?.some(name => /\.html?$/i.test(name))) for (const source of intent.sources ?? []) {
+      const image = this.parseStandaloneImageReference(source)
+      if (image && !resolveJobArtifactSource(source)) images.set(source, image.resourceId.slice('image_'.length))
+    }
+    const sources = (intent.sources ?? []).filter(source => !images.has(source))
+    if (!this.services.taskInputs && sources.some(source => !resolveJobArtifactSource(source))) return
+    const prepare = this.taskSourcePreparation(runId, sources, intent.sourceVersion, intent.target, resumeContext, false, hostTaskTargets)
+    if (!images.size) return prepare
+    return async (signal: AbortSignal): Promise<readonly PreparedTaskSource[]> => {
+      const frozen = [...await prepare(signal)]
+      const occupied = new Set(frozen.map(file => file.name.split('/')[0]!.toLowerCase()))
+      let directory = 'assets', index = 0
+      for (let n = 2; occupied.has(directory); n++) directory = 'assets-' + n
+      for (const [source, version] of images) {
+        signal.throwIfAborted()
+        const file = await this.readGeneratedImageReference(runId, source)
+        signal.throwIfAborted()
+        const format = file && /^image\/(jpeg|png|webp)$/.exec(file.mimeType)?.[1]
+        if (!file || !format) throw new Error(`第 ${index + 1} 张网页配图不可用，请检查上游图片结果。`)
+        const name = `${directory}/image-${++index}.${format === 'jpeg' ? 'jpg' : format}`
+        frozen.push({ source, name, version, mimeType: file.mimeType, bytes: file.bytes })
+      }
+      return frozen
+    }
+  }
   async runNativeDelegate(runId: string, operationId: string, intent: NativeDelegationIntent, hostTaskTargets?: readonly unknown[]): Promise<ToolResult> {
     if (hostTaskTargets !== undefined) {
       if (intent.delivery !== 'document') throw new ToolError('invalid-host-task-targets', '宿主页面身份只可用于正式页面委派')
@@ -997,14 +1027,14 @@ export class HostToolCoordinator {
     }
     const permission = this.nativePermission(runId, operationId)
     if (!this.services.delegation?.startNative) return this.serviceUnavailable('原生子任务尚未接入现有执行引擎')
-    if (intent.sources?.some(source => !resolveJobArtifactSource(source)) && !this.services.taskInputs) return this.serviceUnavailable('任务输入读取服务尚未接入')
+    const prepareSources = this.nativeTaskSourcePreparation(runId, intent, undefined, hostTaskTargets)
+    if (!prepareSources) return this.serviceUnavailable('任务输入读取服务尚未接入')
     const documentGrant = intent.delivery === 'document'
       ? await this.authority.prepareNativeDocument?.(runId, intent.target, hostTaskTargets) : undefined
     if (intent.delivery === 'document' && !documentGrant) return this.serviceUnavailable('正式页面委派尚未接通')
     this.writableRun(runId)
     return this.startTaskJob(runId, this.services.delegation.startNative({ ...this.delegationIdentity(runId, operationId),
-      permission, intent, ...(documentGrant ? { documentGrant } : {}),
-      prepareSources: this.taskSourcePreparation(runId, intent.sources ?? [], intent.sourceVersion, intent.target, undefined, false, hostTaskTargets) }))
+      permission, intent, ...(documentGrant ? { documentGrant } : {}), prepareSources }))
   }
   async delegationModels(runId: string): Promise<ToolResult> {
     this.builtInRun(runId)
@@ -1028,15 +1058,15 @@ export class HostToolCoordinator {
     const intent = { ...requested, ...(!requested.target && inheritedTarget ? { target: inheritedTarget } : {}) }
     const resumeContext = !requested.target && !inheritedTarget
       ? taskTargetDeclaration(previous.targetContext) ? previous.targetContext : null : undefined
-    if (intent.sources?.some(source => !resolveJobArtifactSource(source)) && !this.services.taskInputs) return this.serviceUnavailable('任务输入读取服务尚未接入')
+    const prepareSources = this.nativeTaskSourcePreparation(runId, intent, resumeContext, originalTargets)
+    if (!prepareSources) return this.serviceUnavailable('任务输入读取服务尚未接入')
     const documentGrant = intent.delivery === 'document'
       ? await this.authority.prepareNativeDocument?.(runId, intent.target!, originalTargets) : undefined
     if (intent.delivery === 'document' && !documentGrant) return this.serviceUnavailable('正式页面委派尚未接通')
     this.writableRun(runId)
     return this.startTaskJob(runId, this.services.delegation.resumeNative({ ...this.delegationIdentity(runId, operationId),
       permission, ...(documentGrant ? { documentGrant } : {}),
-      sourceRunId: source.runId, sourceJobId: source.jobId, intent,
-      prepareSources: this.taskSourcePreparation(runId, intent.sources ?? [], intent.sourceVersion, intent.target, resumeContext, false, originalTargets) }))
+      sourceRunId: source.runId, sourceJobId: source.jobId, intent, prepareSources }))
   }
   async messageNativeDelegate(runId: string, operationId: string, input: NativeDelegationMessageIntent): Promise<ToolResult> {
     this.builtInRun(runId)

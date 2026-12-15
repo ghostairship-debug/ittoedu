@@ -13,8 +13,12 @@ export function spatialAuthoringEdit(project: CourseProjectV10, surfaceId: strin
   return { type: 'spatial.set', surfaceId, spatial }
 }
 
-export function addSpatialCameraFrameEdit(project: CourseProjectV10, surfaceId: string, pose: ComponentSpatialPose, title?: string): ComponentEdit {
-  return spatialAuthoringEdit(project, surfaceId, spatial => spatial.frames.push({ id: crypto.randomUUID(), title: title ?? `镜头 ${spatial.frames.length + 1}`, pose: { ...pose } }))
+export function addSpatialCameraFrameEdit(project: CourseProjectV10, surfaceId: string, pose: ComponentSpatialPose, title?: string, targetInstanceId?: string): ComponentEdit {
+  if (targetInstanceId && !spatialWorldInstance(project, surfaceId, targetInstanceId)) throw new Error('镜头跟随对象已不在当前世界中')
+  return spatialAuthoringEdit(project, surfaceId, spatial => spatial.frames.push({
+    id: crypto.randomUUID(), title: title ?? `镜头 ${spatial.frames.length + 1}`, pose: { ...pose },
+    ...(targetInstanceId ? { targetInstanceId } : {}),
+  }))
 }
 export function renameSpatialCameraFrameEdit(project: CourseProjectV10, surfaceId: string, frameId: string, title: string): ComponentEdit {
   return spatialAuthoringEdit(project, surfaceId, spatial => {

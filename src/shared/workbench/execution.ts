@@ -1,8 +1,8 @@
 import type { ExecutionFileContext } from './fileContext'
 import type { ModelChatMessage, ModelFailure, ModelSelection } from './modelProvider'
 import type { ModelToolCall, ToolResult, ToolTarget } from './tools'
-import type { InputContext, PayloadManifest } from './attachments'
-import type { DisclosedExecutionSettings, ExecutionMaterials, WebTaskAuthorization } from './executionDesktop'
+import type { InputAttachmentReference, InputContext, PayloadManifest } from './attachments'
+import type { DisclosedExecutionSettings, ExecutionMaterials, ExecutionSendInput, WebTaskAuthorization } from './executionDesktop'
 import type { ExecutionPermissionMode } from './executionPermission'
 import type { ConversationHome, ExecutionAdvancementMode } from './conversations'
 import type { EditTarget } from './editSession'
@@ -13,6 +13,10 @@ import type { FrozenReviewIdentity } from './toolPorts'
 
 /** A per-submission request for the existing graph runtime; it grants no additional capability. */
 export type ExecutionOrchestration = 'workflow'
+
+/** A host action selected in the UI. No model message or tool call can choose a destination. */
+export const executionDirectOutputs = ['html', 'text'] as const
+export type ExecutionDirectOutput = typeof executionDirectOutputs[number]
 
 /** Only a complete command at the beginning of a message carries execution intent. */
 export function parseExecutionCommand(text: string): { instruction: string; orchestration?: ExecutionOrchestration } {
@@ -31,6 +35,7 @@ export interface ExecutionContentOutput {
 
 /** Main freezes this from the user's action; model output never supplies authority. */
 export interface ExecutionStart extends TaskCapabilitySelection {
+  directOutput?: ExecutionDirectOutput
   /** Local Studio drafts accept a proposal through the owning editor, without tools. */
   studioProposal?: true
   /** Explicit user intent frozen for this task, independent of an already compiled workflow. */
@@ -78,6 +83,43 @@ export interface ExecutionStart extends TaskCapabilitySelection {
   /** Canonical root containing conversationHome, which may differ after an in-app cross-space move. */
   conversationHomeRoot?: string
 }
+
+/** Main also checks the frozen original's filename and representation before launch. */
+export function isDirectHtmlPageReference(item: InputAttachmentReference) {
+  return item.delivery === 'source' && item.role === 'reference' && item.representationId === 'original-text' && !item.region
+}
+
+/** A standalone program uses its own instance as the editing scope. Main verifies the live root. */
+export function isProgramTextField(target: ToolTarget | null | undefined): boolean {
+  if (target?.kind !== 'course-instance' || target.surfaceId !== target.instanceId || target.dataPath || target.authorField?.kind !== 'text') return false
+  const field = target.authorField
+  return Boolean(field.sourceRegion || field.authorKey && field.binding && field.bindingStatus !== 'unresolved' && field.bindingStatus !== 'source-required')
+}
+
+/** Check the same action before accepting a draft, restoring its queue entry and starting a run. */
+export function directOutputIssue(input: ExecutionSendInput | ExecutionStart): string | undefined {
+  if (input.directOutput === undefined) return
+  if (input.permission === 'read-only') return '只读模式下不能新建网页或改写正文。请先切换修改权限。'
+  const start = 'instruction' in input
+  if (input.orchestration || (start ? input.workflow || input.studioProposal : input.studioPlan || input.mode === 'adjust'))
+    return '新建网页和正文改写需要独立提交，不能作为工作流、画布建议或当前任务的调整。'
+  if (input.materials || input.fileContext || input.webAuthorization)
+    return '本次操作无法读取工作区引用、课程材料或使用网页授权。请移除这些引用，或作为普通任务发送。'
+  const attachments = start ? input.inputContext?.attachments : input.attachments
+  if (input.directOutput === 'html') {
+    if (input.documents.length || input.contentOutput) return '新建网页会创建独立草稿，请移除已有文档和选区引用。'
+    if (attachments?.some(item => item.role === 'target' || item.region || item.delivery === 'source' && !isDirectHtmlPageReference(item)))
+      return '新建网页可直接发送整张参考图片，也可将完整 HTML 网页作为参考文件附上。请取消区域选择。'
+    return
+  }
+  const output = input.contentOutput, document = input.documents[0]
+  if (input.directOutput !== 'text' || input.documents.length !== 1 || !document || document.selection?.length !== 1
+    || !output || output.htmlElement || output.documentId !== document.documentId
+    || !(output.target.kind === 'html-author-field' && output.target.field === 'text' && output.target.record.kind === 'text' || isProgramTextField(output.target))
+    || JSON.stringify(document.selection[0]) !== JSON.stringify(output.target))
+    return '请只选择一处网页或程序中的文字进行改写。修改图片、样式或其他属性请使用普通任务。'
+  if (attachments?.length) return '正文改写只使用所选文字和本次要求。请移除附件，或作为普通任务发送。'
+}
 export type ExecutionStatus = 'queued' | 'running' | 'stopping' | 'stopped' | 'partial' | 'completed' | 'failed' | 'interrupted'
 /** Original frozen-review identity and bounds, not a reusable preview or write grant. */
 export interface FrozenReviewRunIdentity extends FrozenReviewIdentity {
@@ -105,6 +147,8 @@ export interface ExecutionToolRecord {
   rejectedCreationPath?: string
   /** Canonical authored fields captured before dispatch; absent means the host cannot prove coverage. */
   writeScopes?: Array<{ documentId: string; epoch: string; paths: string[][] }>
+  /** The initial file version is immutable even if later saves update the run's path binding. */
+  hostCreatedCourse?: Pick<SavedCourseIdentity, 'fileVersion' | 'projectId' | 'savedRevision'>
   /** A host creation gate's captured version, kept outside the public model tool arguments. */
   hostExpectedDocument?: { documentId: string; epoch: string; revision: number }
   /** Original checked scopes narrow host-created repair jobs; model input cannot supply these facts. */

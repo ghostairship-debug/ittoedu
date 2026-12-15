@@ -91,8 +91,9 @@ function directTextTokens(
 function prepareSource(source: string) {
   const scan = scanHtmlSource(source)
   const index = indexHtmlElements(source, scan.tokens)
+  const tags = new Map(scan.tokens.filter(token => token.kind === 'start-tag').map(token => [token.span.start, token]))
   let tree: RenderedElement | null | undefined
-  return { scan, index, tree: () => {
+  return { scan, index, tags, tree: () => {
     if (tree === undefined) tree = renderedSourceTree(source, scan.tokens, index.elements)
     return tree
   } }
@@ -105,6 +106,8 @@ export function createHtmlSourceLocator(source: string) {
   return {
     locateTarget: (report: HtmlPreviewTargetReport, identity: HtmlSourceIdentity) => locateTarget(source, report, identity, read),
     locateAuthorRecord: (record: ComponentAuthorRecord, authorKey: string, afterEdit = false) => locateAuthorRecord(source, record, authorKey, afterEdit, read),
+    locateRewritten: (record: ComponentAuthorRecord, key: string, id?: string) =>
+      locateAuthorRecord(source, record, key, true, read, { id }),
   }
 }
 
@@ -172,22 +175,30 @@ export function locateHtmlAuthorRecordSource(source: string, record: ComponentAu
 }
 
 function locateAuthorRecord(source: string, record: ComponentAuthorRecord, authorKey: string, afterEdit: boolean,
-  read: () => ReturnType<typeof prepareSource>) {
+  read: () => ReturnType<typeof prepareSource>, rewrite?: { id?: string }) {
   // A nested document's path describes its own DOM, never an equal-looking
   // path in this source document. Its existing scoped record remains intact.
   if (record.scope?.['html:frame']) return null
   const parsed = read(), { scan, index } = parsed, root = parsed.tree()
   if (!root) return null
-  const attrs = (node: RenderedElement) => node.sourceIndex === null ? {} : Object.fromEntries((scan.tokens.find(token =>
-    token.kind === 'start-tag' && token.span.start === index.elements[node.sourceIndex!]!.startTag.start)?.attributes ?? [])
+  const attrs = (node: RenderedElement) => node.sourceIndex === null ? {} : Object.fromEntries((parsed.tags.get(index.elements[node.sourceIndex]!.startTag.start)?.attributes ?? [])
     .map(attribute => [attribute.name, attribute.decodedValue ?? '']))
   const all = (node: RenderedElement): RenderedElement[] => [node, ...node.children.flatMap(all)]
   let target: RenderedElement | null = null
   {
     const last = record.binding.path.at(-1), id = last?.attributes?.id
-    const anchored = all(root).filter(node => attrs(node)['data-cw-author-key'] === authorKey)
+    const anchor = last?.attributes?.['data-cw-author-key'] || authorKey
+    const anchored = all(root).filter(node => attrs(node)['data-cw-author-key'] === anchor)
     if (anchored.length === 1) target = anchored[0]!
-    else if (last?.attributes?.['data-cw-author-key'] === authorKey) return null
+    else if (rewrite) {
+      // An AI rewrite can drop a software anchor. A unique original HTML id is
+      // still usable. Position, order and matching content are not identities.
+      if (anchored.length || !rewrite.id) return null
+      const sameId = all(root).filter(node => attrs(node).id === rewrite.id)
+      if (sameId.length !== 1 || attrs(sameId[0]!)['data-cw-author-key']) return null
+      target = sameId[0]!
+    }
+    else if (last?.attributes?.['data-cw-author-key']) return null
     else if (id) {
       const identified = all(root).filter(node => node.name === last!.tag && attrs(node).id === id)
       if (identified.length === 1) target = identified[0]!
@@ -214,7 +225,7 @@ function locateAuthorRecord(source: string, record: ComponentAuthorRecord, autho
       node = node.parent
     }
   }
-  if (!target || target.sourceIndex === null) return null
+  if (!target || target.sourceIndex === null || (rewrite && target.name !== record.binding.path.at(-1)?.tag)) return null
   const element = index.elements[target.sourceIndex]!
   let valueSpan: { start: number; end: number } | null = null
   let value = ''

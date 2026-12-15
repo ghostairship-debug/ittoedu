@@ -8,6 +8,7 @@ import type { OfficeObjectEdit, OfficeObjectSourceInspection, OfficeObjectSource
 import { OfficeDraftMergeConflict } from './officeDraftMergeError'
 import type { OfficeCandidateContent } from '../../../shared/workbench/officeCandidate'
 import type { OfficeCardTarget } from '../../../shared/workbench/fileContext'
+import type { XlsxTrialSelection, XlsxTrialSeries } from '../../../shared/workbench/xlsxTrialSeries'
 
 import type { FlowImportResult } from '../../../shared/workbench/flowImportDesktop'
 
@@ -17,6 +18,7 @@ export type OfficeContentWorkerRequest =
   | { type: 'applyObject'; bytes: Uint8Array; request: OfficeObjectEdit }
   | { type: 'inspectObject'; bytes: Uint8Array; request: OfficeObjectSourceTarget }
   | { type: 'inspect'; bytes: Uint8Array; format: OfficeFormat }
+  | { type: 'xlsxTrialSeries'; bytes: Uint8Array; selection: XlsxTrialSelection }
   | { type: 'merge'; base: Uint8Array; proposed: OfficeContentResult; latest: Uint8Array; objectEdit?: OfficeObjectEdit }
   | { type: 'candidate'; base: Uint8Array; bytes: Uint8Array; plan: OfficeCandidateContent; selection?: OfficeCardTarget['selection'] }
 export interface OfficeContentWorkerError {
@@ -24,7 +26,7 @@ export interface OfficeContentWorkerError {
   mergeConflict?: { location: string; reason: string }
 }
 export type OfficeContentWorkerReply =
-  | { ok: true; result: OfficeContentResult | OfficeContentInspection | OfficeObjectSourceInspection | FlowImportResult }
+  | { ok: true; result: OfficeContentResult | OfficeContentInspection | OfficeObjectSourceInspection | FlowImportResult | XlsxTrialSeries }
   | { ok: false; error: OfficeContentWorkerError }
 
 function createWorker(): Worker {
@@ -94,6 +96,9 @@ export function inspectOfficeObjectSourceOffThread(bytes: Uint8Array, request: O
 }
 export function inspectOfficeContentOffThread(bytes: Uint8Array, format: OfficeFormat, signal?: AbortSignal): Promise<OfficeContentInspection> {
   return run<OfficeContentInspection>({ type: 'inspect', bytes, format }, signal)
+}
+export function calculateXlsxTrialSeriesOffThread(bytes: Uint8Array, selection: XlsxTrialSelection): Promise<XlsxTrialSeries> {
+  return run<XlsxTrialSeries>({ type: 'xlsxTrialSeries', bytes, selection })
 }
 export function mergeOfficeDraftOffThread(base: Uint8Array, proposed: OfficeContentResult, latest: Uint8Array,
   signal?: AbortSignal, objectEdit?: OfficeObjectEdit): Promise<OfficeContentResult> {

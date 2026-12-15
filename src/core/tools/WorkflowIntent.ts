@@ -1,9 +1,11 @@
 import { z } from 'zod'
 import { documentDigest } from '../documents/documentDigest'
 import { coursewarePlanningStage, taskCapabilitySelectionSchema } from '../../shared/workbench/taskCapabilities'
-import { workflowSaveNode, type WorkflowDefinition, type WorkflowNode, type WorkflowProductContract } from '../../shared/workbench/workflow'
+import { workflowSaveNode, type WorkflowArtifactReference, type WorkflowDefinition, type WorkflowNode, type WorkflowProductContract } from '../../shared/workbench/workflow'
 import type { AcpWorkerExecutor } from '../../shared/workbench/acp'
 import { fileSaveInputSchema } from './DocumentDeliveryTools'
+import { independentHtmlSlides } from '../../shared/html/independentHtmlSlides'
+import { markSlideStepReveals } from '../../shared/html/slideStepReveals'
 
 const text = z.string().trim().min(1)
 export const workflowWorkerExecutorSchema = z.object({
@@ -13,6 +15,12 @@ export const workflowWorkerExecutorSchema = z.object({
 const relativePath = text.refine(value => !/^(?:[a-z]:|[\\/])/i.test(value)
   && !value.replace(/\\/g, '/').split('/').some(part => !part || part === '.' || part === '..')
   && !value.includes(':') && !value.includes('\0'), 'Use an explicit relative output file without traversal')
+const inlineHtml = z.string().refine(value => value.trim().length > 0)
+export const inlineProgramSchema = z.object({
+  create: relativePath.regex(/\.glx$/i).describe('工作空间中要新建的 .glx 相对路径。'),
+  html: z.union([inlineHtml, z.array(inlineHtml).min(1)]).describe('完整 HTML 或按页排列的 HTML 数组，可含样式与脚本。'),
+  finish: z.literal(true).optional().describe('本次任务全部要求止于交付该工程时设 true，软件按保存回执结束。若还需导出、验证等则省略。'),
+}).strict()
 export const workflowProductSchema = z.object({
   file: relativePath,
   format: z.enum(['json', 'text']).optional(),
@@ -32,7 +40,9 @@ export const workflowPlanSchema = z.object({
     after: z.array(text).optional().describe('Names of business tasks whose validated outputs this task needs.'),
     materials: z.array(text).optional().describe('Override shared materials for this task; [] passes none. Dependency results are automatic.'),
     output: z.object({
-      path: relativePath.describe('The relative file to deliver to the parent workspace. Software supplies candidate identity and saves the sealed original bytes.'),
+      path: relativePath.describe('工作文件的相对路径。指定 program 时为封存组内的 HTML 入口，只在父工作区交付对应 GLX。'),
+      program: z.object({ create: relativePath, save: z.literal(true) }).strict().optional()
+        .describe('经授权新建、保存可连续运行的 GLX，create 填 .glx 相对路径。按入口引用装配同组文件，无需分页。'),
       format: z.enum(['json', 'text']).optional(),
       requiredKeys: z.array(text).optional().describe('Optional top-level JSON keys; business correctness still needs its own evidence.'),
       slides: z.union([z.object({
@@ -60,6 +70,41 @@ function savedSlideOutputs(id: string): string[] {
   return [id + ':save-slides', ...slidePlaybackChecks.map(kind => id + ':check-' + kind)]
 }
 
+function newProjectNode(id: string, label: string, destination: string, kind: 'program' | 'slides', after?: string): WorkflowNode {
+  const parts = destination.replace(/\\/g, '/').split('/'), name = parts.pop()!
+  if (!/\.glx$/i.test(name)) throw new WorkflowIntentError(kind === 'program' ? 'program.create 需要新作品的 .glx 文件名。' : 'slides.create 需要新讲演的 .glx 文件名。')
+  return { id: id + ':create-' + kind, label: label + (kind === 'program' ? ' · 新建互动作品' : ' · 新建讲演'),
+    kind: 'tool', ...(after ? { needs: [after] } : {}),
+    call: { name: 'file.create', input: { kind: 'course-v10', path: parts.join('/') || '.', name, ...(parts.length ? { prepareParent: true } : {}) } } }
+}
+
+// Inline authors and sealed workers share the same guarded create → apply → save receipts.
+function newWorkNodes(id: string, label: string, destination: string,
+  source: { content: string } | { from: WorkflowArtifactReference } | { slides: string[] }): WorkflowNode[] {
+  const kind = 'slides' in source ? 'slides' : 'program'
+  const name = kind === 'slides' ? '讲演' : '互动作品'
+  const creation = newProjectNode(id, label, destination, kind, 'from' in source ? source.from.$artifact.node : undefined)
+  const created = (...path: string[]) => ({ $ref: { node: creation.id, path: ['data', ...path] } })
+  const project = created('target')
+  const input = 'slides' in source
+    ? { project, path: 'pages', intent: 'surface.add', firstPage: created('course', 'surfaces', '0', 'path'),
+      pages: source.slides.map(content => ({ kind: 'slide', content })) }
+    : { project, path: 'entry.html', intent: 'program.set', ...source }
+  return [
+    creation,
+    { id: id + ':' + kind, label: label + ' · 装配' + name, kind: 'tool', needs: [creation.id],
+      call: { name: 'project.apply', input } },
+    { id: id + ':save-' + kind, label: label + ' · 保存' + name, kind: 'tool', needs: [id + ':' + kind],
+      call: { name: 'file.save', input: { target: project } } },
+  ]
+}
+
+export function compileInlineProgram({ create, html }: z.infer<typeof inlineProgramSchema>, instruction = ''): WorkflowDefinition {
+  const content = typeof html === 'string' ? independentHtmlSlides(html) ?? html : html
+  return { schemaVersion: 2, name: create, nodes: newWorkNodes(workflowTaskIdentity(create), create, create,
+    typeof content === 'string' ? { content } : { slides: markSlideStepReveals(content, instruction) }) }
+}
+
 /** Compile once into the existing graph. This owns no execution state or permissions. */
 export function compileWorkflowPlan(raw: WorkflowPlan, previous?: WorkflowDefinition, supportsSlidePlayback = true): WorkflowDefinition {
   const plan = workflowPlanSchema.parse(raw)
@@ -67,19 +112,22 @@ export function compileWorkflowPlan(raw: WorkflowPlan, previous?: WorkflowDefini
   const priorTasks = new Map((previous?.nodes ?? []).filter(node => node.kind === 'worker' && node.label
     && node.id === workflowTaskIdentity(node.label)).map(node => [node.label!, node]))
   if (tasks.size !== plan.tasks.length) throw new WorkflowIntentError('Task names must be unique')
-  const outputs = plan.tasks.flatMap(({ output }) => !output ? [] : output.slides && 'create' in output.slides
-    ? [output.path, output.slides.create] : [output.path]).map(file => file.replace(/\\/g, '/').toLowerCase())
+  const outputs = plan.tasks.flatMap(({ output }) => !output ? [] : output.program ? [output.program.create]
+    : output.slides && 'create' in output.slides ? [output.path, output.slides.create] : [output.path])
+    .map(file => file.replace(/\\/g, '/').toLowerCase())
   if (new Set(outputs).size !== outputs.length) throw new WorkflowIntentError('Independent tasks cannot deliver to the same output path')
   const previousIds = new Set(previous?.nodes.map(node => node.id))
   const deliveryIds = (name: string): string[] => {
     const task = tasks.get(name), id = workflowTaskIdentity(name)
     if (task) {
       if (task.check) return [id + ':check']
+      if (task.output?.program) return [id + ':save-program']
       if (task.output?.slides) return !task.output.slides.save ? [id + ':slides']
         : supportsSlidePlayback ? savedSlideOutputs(id) : [id + ':save-slides']
       return task.output ? [id + ':save'] : []
     }
     if (previousIds.has(id + ':check')) return [id + ':check']
+    if (previousIds.has(id + ':save-program')) return [id + ':save-program']
     if (previousIds.has(id + ':save-slides')) return savedSlideOutputs(id).filter(nodeId => previousIds.has(nodeId))
     return [id + ':slides', id + ':save'].filter(nodeId => previousIds.has(nodeId)).slice(0, 1)
   }
@@ -104,15 +152,18 @@ export function compileWorkflowPlan(raw: WorkflowPlan, previous?: WorkflowDefini
     const materials = [...new Set(task.materials ?? plan.materials ?? [])]
     const output = task.output
     const file = output?.path.replace(/\\/g, '/')
-    const slides = output?.slides
+    const slides = output?.slides, program = output?.program
     const format = output?.format ?? (slides ? 'text' : file?.toLowerCase().endsWith('.json') ? 'json' : undefined)
+    if (program && (slides || format === 'json' || !file || !/\.html?$/i.test(file)))
+      throw new WorkflowIntentError('output.program 需要独立的 HTML 入口，不能同时指定 slides 或 JSON。')
     if (slides && (format !== 'text' || !file || !/\.(?:md|markdown)$/i.test(file)))
       throw new WorkflowIntentError('output.slides 需要 .md 或 .markdown 呈现脚本，可省略 format 或使用 text。')
     if (output?.requiredKeys?.length && format !== 'json') throw new WorkflowIntentError('requiredKeys requires a JSON output')
     const product: WorkflowProductContract | undefined = file ? { file, ...(format ? { format } : {}),
       ...(output?.requiredKeys ? { requiredKeys: output.requiredKeys } : {}) } : undefined
-    const manuscript = product?.format === 'text' && (slides !== undefined || coursewarePlanningStage(task) !== undefined)
+    const manuscript = !program && product?.format === 'text' && (slides !== undefined || coursewarePlanningStage(task) !== undefined)
     const contract = manuscript ? '\n最终回复直接交付完整稿件正文。宿主按原路径“' + product.file + '”封存并保存；取材后即可交稿，无需另写文件或复读自检。'
+      : product && program ? '\n将完整互动源码写入 ' + product.file + '，素材按实际相对路径引用。宿主从同组文件装配 GLX。'
       : product ? '\n交付文件：' + product.file + (format === 'json' ? '。写入完整有效 JSON，不含 Markdown 围栏。' : '。')
       + (product.requiredKeys?.length ? 'JSON 顶层必须是对象并含字段：' + product.requiredKeys.join('、') + '。' : '')
       + '宿主已预备声明路径的父目录。写好候选文件后结束本项，宿主封存、验证并保存到父工作区。' : ''
@@ -127,18 +178,23 @@ export function compileWorkflowPlan(raw: WorkflowPlan, previous?: WorkflowDefini
       delegation: { ...(product && !manuscript ? { delivery: 'files', outputs: [product.file] } : { delivery: 'text' }), sources: materials },
       ...(product ? { product } : {}),
     })
-    if (product) nodes.push(workflowSaveNode(id, task.name, product))
-    let delivered = product ? id + ':save' : id
+    let delivered = id
+    if (product && !program) {
+      nodes.push(workflowSaveNode(id, task.name, product))
+      delivered = id + ':save'
+    }
+    if (program && product) {
+      // Use the sealed entry and its own dependencies, never a same-named workspace draft.
+      nodes.push(...newWorkNodes(id, task.name, program.create, { from: { $artifact: { node: id, name: product.file } } }))
+      delivered = id + ':save-program'
+    }
     if (slides && product) {
-      const createId = id + ':create-slides'
       if ('create' in slides) {
-        const parts = slides.create.replace(/\\/g, '/').split('/'), name = parts.pop()!
-        if (!/\.glx$/i.test(name)) throw new WorkflowIntentError('slides.create 需要新讲演的 .glx 文件名。')
-        nodes.push({ id: createId, label: task.name + ' · 新建讲演', kind: 'tool', needs: [delivered],
-          call: { name: 'file.create', input: { kind: 'course-v10', path: parts.join('/') || '.', name, ...(parts.length ? { prepareParent: true } : {}) } } })
-        delivered = createId
+        const creation = newProjectNode(id, task.name, slides.create, 'slides', delivered)
+        nodes.push(creation)
+        delivered = creation.id
       }
-      const created = (...path: string[]) => ({ $ref: { node: createId, path: ['data', ...path] } })
+      const created = (...path: string[]) => ({ $ref: { node: delivered, path: ['data', ...path] } })
       const project = 'create' in slides ? created('target') : slides.project
       const firstPage = 'create' in slides ? created('course', 'surfaces', '0', 'path') : slides.firstPage
       nodes.push({ id: id + ':slides', label: task.name + ' · 装配 Slides', kind: 'tool', needs: [delivered],

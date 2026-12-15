@@ -1,6 +1,7 @@
 import path from 'node:path'
 import type { NativeChartContent, NativeChartSeries } from '../../../shared/contracts/native-v1/types'
 import type { XlsxChartDataSource, XlsxChartInspection } from '../../../shared/workbench/xlsxCharts'
+import { xlsxChartNumberFormat, xlsxNumberDisplay } from '../../../shared/workbench/xlsxNumberDisplay'
 import { children, descendants, NS, type OfficePackage } from './officePackage'
 
 const CHART = 'http://schemas.openxmlformats.org/drawingml/2006/chart'
@@ -8,6 +9,7 @@ const DRAWING = 'http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDra
 const palette = ['#4472c4', '#ed7d31', '#a5a5a5', '#ffc000', '#5b9bd5', '#70ad47']
 type Sheet = { name: string; part: string; xml: Document }
 type Scalar = string | number | boolean | null
+type NumberSource = { format?: string; formula?: boolean }
 const child = (node: Element | undefined, name: string) => node ? children(node, CHART, name)[0] : undefined
 const value = (node: Element | undefined) => node?.getAttribute('val') ?? undefined
 const enabled = (node: Element | undefined, fallback = false) => node ? !['0', 'false', 'off'].includes(value(node) ?? '1') : fallback
@@ -52,9 +54,16 @@ function cache(node: Element | undefined): string[] | undefined {
   return result.length === count && Array.from({ length: count }, (_, index) => result[index]).every(entry => entry !== undefined) ? result : undefined
 }
 
+function numberFormat(node: Element | undefined, source?: string, fallback?: string) {
+  const explicit = xlsxChartNumberFormat(node?.getAttribute('formatCode'))
+  const linked = !node || ['1', 'true', 'on'].includes(node.getAttribute('sourceLinked') ?? '')
+  return linked ? source ?? explicit ?? fallback : explicit
+}
+
 /** Read-only projection: formulas are resolved against this exact package's current cells.
  * A reference that cannot be resolved never falls back to its potentially stale chart cache. */
-export function inspectXlsxCharts(pkg: OfficePackage, sheet: Sheet, workbookSheets: Sheet[], readScalar: (cell: Element) => Scalar): XlsxChartInspection[] {
+export function inspectXlsxCharts(pkg: OfficePackage, sheet: Sheet, workbookSheets: Sheet[], readScalar: (cell: Element) => Scalar,
+  readNumberFormat?: (cell: Element) => string | null | undefined): XlsxChartInspection[] {
   const drawings = children(sheet.xml.documentElement, NS.sheet, 'drawing')
   if (!drawings.length) return []
   const sheetData = new Map<string, { cells: Map<string, Element | null>; hiddenRows: Set<number>; hiddenColumns: Element[] }>()
@@ -70,7 +79,7 @@ export function inspectXlsxCharts(pkg: OfficePackage, sheet: Sheet, workbookShee
     }
     return data
   }
-  function readRange(formula: string, visibleOnly: boolean): { values: Scalar[]; sheet: string; range: string } {
+  function readRange(formula: string, visibleOnly: boolean, formats?: NumberSource[]): { values: Scalar[]; sheet: string; range: string } {
     const match = /^=?\s*(?:'((?:[^']|'')+)'|([^'!\[\]:]+))!\$?([A-Z]{1,3})\$?([1-9]\d*)(?::\$?([A-Z]{1,3})\$?([1-9]\d*))?\s*$/i.exec(formula)
     if (!match) return reject('图表引用不是可可靠读取的本工作簿连续 A1 范围；未使用旧图表缓存。')
     const name = (match[1]?.replace(/''/g, "'") ?? match[2]).toLocaleLowerCase()
@@ -89,6 +98,7 @@ export function inspectXlsxCharts(pkg: OfficePackage, sheet: Sheet, workbookShee
       const scalar = cell ? readScalar(cell) : null
       if (typeof scalar === 'number' && !Number.isFinite(scalar)) return reject(`图表引用 ${source.name}!${ref} 的数值无效。`)
       values.push(scalar)
+      formats?.push(cell ? { format: xlsxChartNumberFormat(readNumberFormat?.(cell)), formula: !!children(cell, NS.sheet, 'f').length } : {})
     }
     const start = columnName(first.column) + first.row, end = columnName(last.column) + last.row
     return { values, sheet: source.name, range: start === end ? start : `${start}:${end}` }
@@ -104,7 +114,8 @@ export function inspectXlsxCharts(pkg: OfficePackage, sheet: Sheet, workbookShee
       if (color && /^[0-9a-f]{6}$/i.test(color)) theme.set(node.localName, '#' + color)
     }
   } catch { /* Missing theme is a presentation fallback, not a data fallback. */ }
-  function parse(part: string, sources: XlsxChartDataSource[], warnings: string[]): NativeChartContent {
+  function parse(part: string, item: XlsxChartInspection): NativeChartContent {
+    const { sources, warnings } = item
     const root = pkg.xml(part).documentElement
     if (root.namespaceURI !== CHART || root.localName !== 'chartSpace') return reject('此图表格式暂不支持显示。')
     const chart = child(root, 'chart'), plot = child(chart, 'plotArea')
@@ -113,16 +124,11 @@ export function inspectXlsxCharts(pkg: OfficePackage, sheet: Sheet, workbookShee
     if (kinds.length !== 1 || !['barChart', 'lineChart', 'pieChart', 'doughnutChart'].includes(kinds[0].localName)) return reject('暂不显示组合图、三维图或此特殊图表；原件图表保持不变。')
     const kind = kinds[0], chartType = kind.localName === 'barChart' ? 'bar' : kind.localName === 'lineChart' ? 'line' : kind.localName === 'pieChart' ? 'pie' : 'donut'
     const grouping = value(child(kind, 'grouping'))
-    if (grouping && !['standard', 'clustered'].includes(grouping)) return reject('堆叠与百分比图表暂不支持显示。')
+    if (grouping && !['standard', 'clustered'].includes(grouping)) return reject('堆叠和百分比堆积图表暂不支持显示。')
     if (['logBase', 'trendline', 'errBars', 'upDownBars', 'hiLowLines', 'view3D'].some(name => descendants(root, CHART, name).length) || descendants(kind, CHART, 'smooth').some(node => enabled(node)) || descendants(kind, CHART, 'explosion').some(node => Number(value(node)) !== 0)) return reject('此图表包含尚未支持的轴、趋势线、平滑或数据效果。')
     const axes = children(plot, CHART, '*').filter(node => /^(cat|val|date|ser)Ax$/.test(node.localName))
     const categoryAxis = axes.find(node => node.localName === 'catAx'), valueAxis = axes.find(node => node.localName === 'valAx')
     if (child(valueAxis, 'dispUnits')) return reject('图表数值轴使用千、万等显示单位，当前图表面板尚不能准确呈现该单位；原件图表保持不变。')
-    const axisNumberFormat = child(valueAxis, 'numFmt')?.getAttribute('formatCode') ?? ''
-    // The shared SVG painter outputs raw ticks. An active percent token rescales
-    // the reading, unlike ordinary decimal places or grouping separators.
-    const activeNumberFormat = axisNumberFormat.replace(/"(?:[^"]|"")*"|\\.|_.|\*.|\[[^\]]*\]/g, '')
-    if (activeNumberFormat.includes('%')) return reject('图表数值轴使用百分比格式，当前图表面板尚不能准确呈现百分比刻度；原件图表保持不变。')
     const horizontal = chartType === 'bar' && value(child(kind, 'barDir')) === 'bar'
     if (axes.length > 2 || axes.filter(node => node.localName === 'valAx').length > 1 || axes.some(node => ['dateAx', 'serAx'].includes(node.localName)) || axes.some(node => value(child(child(node, 'scaling'), 'orientation')) === 'maxMin' && !(horizontal && node === categoryAxis))) return reject('日期轴、次轴或逆序数值轴暂不支持显示。')
     if (chartType === 'bar' || chartType === 'line') {
@@ -130,20 +136,22 @@ export function inspectXlsxCharts(pkg: OfficePackage, sheet: Sheet, workbookShee
       if (!categoryAxis || !valueAxis || ids.length !== 2 || ids.some(id => !id) || new Set(ids).size !== 2 || !axes.every(axis => ids.includes(value(child(axis, 'axId'))))) return reject('图表轴关系不完整，暂不猜测其坐标含义。')
     }
     const visibleOnly = enabled(child(chart, 'plotVisOnly'), true), blanks = value(child(chart, 'dispBlanksAs')) ?? 'gap'
-    function values(node: Element | undefined, numeric: boolean, role: XlsxChartDataSource['role'], seriesIndex?: number): Array<string | number> {
+    function values(node: Element | undefined, numeric: boolean, role: XlsxChartDataSource['role'], seriesIndex?: number, formats?: NumberSource[]): Array<string | number> {
       if (!node || child(node, 'multiLvlStrRef')) return reject('多层分类或缺失的图表数据暂不支持显示。')
       const references = children(node, CHART, '*').filter(entry => ['strRef', 'numRef'].includes(entry.localName)), literals = children(node, CHART, '*').filter(entry => ['strLit', 'numLit'].includes(entry.localName))
       let raw: Scalar[], cached: string[] | undefined, fromWorksheet = false
       if (references.length === 1 && literals.length === 0) {
         const reference = references[0], formula = child(reference, 'f')?.textContent?.trim()
         if (!formula) return reject('图表引用缺少公式；未使用旧图表缓存。')
-        const current = readRange(formula, visibleOnly)
+        const current = readRange(formula, visibleOnly, formats)
         sources.push({ role, ...(seriesIndex === undefined ? {} : { seriesIndex }), origin: 'worksheet', formula, sheet: current.sheet, range: current.range })
         raw = current.values; fromWorksheet = true
         cached = cache(child(reference, numeric ? 'numCache' : 'strCache') ?? child(reference, 'numCache'))
       } else if (literals.length === 1 && references.length === 0) {
         const fixed = cache(literals[0])
         if (!fixed) return reject('图表内固定数据不完整。')
+        const format = xlsxChartNumberFormat(child(literals[0], 'formatCode')?.textContent)
+        formats?.push(...fixed.map(() => ({ format })))
         raw = fixed; sources.push({ role, ...(seriesIndex === undefined ? {} : { seriesIndex }), origin: 'literal' })
       } else return reject('图表数据包含无法唯一解释的引用；未使用旧图表缓存。')
       const normalized = raw.map(item => {
@@ -182,8 +190,9 @@ export function inspectXlsxCharts(pkg: OfficePackage, sheet: Sheet, workbookShee
     const order = (source: Element) => Number(value(child(source, 'order')))
     if (sourceSeries.every(source => Number.isFinite(order(source)))) sourceSeries.sort((a, b) => order(a) - order(b))
     let labels: string[] | undefined
+    const formats: NumberSource[][] = sourceSeries.map(() => [])
     const series: NativeChartSeries[] = sourceSeries.map((source, index) => {
-      const points = values(child(source, 'val'), true, 'values', index) as number[]
+      const points = values(child(source, 'val'), true, 'values', index, formats[index]) as number[]
       const categorySource = child(source, 'cat')
       if (categorySource) {
         const categories = values(categorySource, false, 'categories', index).map(String)
@@ -196,6 +205,22 @@ export function inspectXlsxCharts(pkg: OfficePackage, sheet: Sheet, workbookShee
     // The category axis is shared. Number it only when no series supplies labels.
     const categories = (labels ?? series[0].points.map((_, point) => String(point + 1))).map((label, index) => ({ id: `category-${index}`, label }))
     if (series.some(entry => entry.points.length !== categories.length)) return reject('图表系列之间的分类或数据点数量不一致。')
+    if (valueAxis) {
+      const codes = formats.flat().map(source => source.format)
+      const common = codes.every(code => code === codes[0]) ? codes[0] : undefined
+      const axisFormat = numberFormat(child(valueAxis, 'numFmt'), common)
+      if (axisFormat) item.valueAxisFormat = axisFormat
+      const chartLabels = child(child(kind, 'dLbls'), 'numFmt')
+      series.forEach((entry, index) => {
+        const labels = child(child(sourceSeries[index], 'dLbls'), 'numFmt') ?? chartLabels
+        entry.points.forEach((point, pointIndex) => {
+          const source = formats[index][pointIndex]
+          const code = numberFormat(labels, source.format, axisFormat)
+          const display = code && xlsxNumberDisplay(point.value, code, source.formula)
+          if (display !== undefined) (item.pointLabels ??= {})[point.id] = display
+        })
+      })
+    }
     if (horizontal && value(child(child(categoryAxis, 'scaling'), 'orientation')) !== 'maxMin') { categories.reverse(); series.forEach(entry => entry.points.reverse()) }
     const title = label(child(child(chart, 'title'), 'tx'), 'title'), legend = child(chart, 'legend'), legendPosition = value(child(legend, 'legendPos')) ?? 'r'
     const style = { backgroundColor: '#ffffff', backgroundOpacity: 1, fontFamily: 'Microsoft YaHei, Noto Sans SC, sans-serif', fontSize: 20, textColor: '#1f2937', showLegend: !!legend,
@@ -230,7 +255,7 @@ export function inspectXlsxCharts(pkg: OfficePackage, sheet: Sheet, workbookShee
         try {
           if (references.length !== 1) reject('此图表使用尚未支持的扩展或复合图表格式。')
           item.chartPart = relationship(pkg, drawingPart, id, 'chart')
-          item.content = parse(item.chartPart, item.sources, item.warnings); item.status = 'ready'
+          item.content = parse(item.chartPart, item); item.status = 'ready'
           item.warnings = [...new Set(item.warnings)]
         } catch (error) { item.message = error instanceof Error ? error.message : '图表无法可靠显示。'; item.content = undefined }
         result.push(item)

@@ -21,7 +21,7 @@ import { workbenchSelection } from '../../workbench/SelectionContextController'
 import { htmlNodePath, htmlTargetFromPreview, htmlTargetNode, type HtmlEditingTarget } from './htmlEditingTarget'
 import { CanvasPlainTextEditor, type CanvasPlainTextEditorHandle, type PlainTextSelectionIntent } from '../../ui/CanvasPlainTextEditor'
 import { HtmlSelectionToolbar, type HtmlSelectionToolbarHandle } from './HtmlSelectionToolbar'
-import { Hand } from 'lucide-react'
+import { Hand, Smartphone } from 'lucide-react'
 import { FitRow } from '../../ui/FitRow'
 import { useDocumentCanvas } from '../DocumentCanvas'
 
@@ -56,6 +56,7 @@ export interface HtmlPreviewPaneProps {
   committed: DocumentSnapshot
   analysis?: HtmlSourceAnalysis
   tabId: string
+  viewPosition?: { current: { index: number; scroll: number } }
   textDrafts: HtmlTextDrafts
   onUndo(): void
   onRedo(): void
@@ -74,7 +75,7 @@ export interface HtmlPreviewPaneProps {
 }
 
 /** Keeps one sandbox frame mounted across canonical text revisions. */
-export function HtmlPreviewPane({ lease, committed, analysis: providedAnalysis, textDrafts, onUndo, onRedo, onSave, active = true, toolbarLeading,
+export function HtmlPreviewPane({ lease, committed, analysis: providedAnalysis, viewPosition, textDrafts, onUndo, onRedo, onSave, active = true, toolbarLeading,
   pendingSourceDraft = false, preserveTextDrafts, onReloadRequest, reloadIssue, target, onTargetChange, onRevealSource }: HtmlPreviewPaneProps) {
   const retainedDrafts = useSyncExternalStore(textDrafts.subscribe, textDrafts.read)
   const frame = useRef<HTMLIFrameElement>(null)
@@ -94,12 +95,14 @@ export function HtmlPreviewPane({ lease, committed, analysis: providedAnalysis, 
   const latestAnalysis = useRef(analysis)
   const history = useRef<ChangeRecord[]>([])
   const pendingEdit = useRef<{ beforeSource: string; observedSource?: string; observedRevision?: number } | null>(null)
-  const view = useRef({ index: 0, scroll: 0 })
-  const restoreAfterLoad = useRef<{ index: number; scroll: number } | null>(null)
+  const localView = useRef({ index: 0, scroll: 0 })
+  const view = viewPosition ?? localView
+  const restoreAfterLoad = useRef<{ index: number; scroll: number } | null>(view.current.index || view.current.scroll ? view.current : null)
   const editModeRef = useRef(false)
   const [selected, setSelected] = useState<HtmlSelectedTarget | null>(null)
   const [issue, setIssue] = useState<string | null>(null)
   const [responsiveNotice, setResponsiveNotice] = useState<string | null>(null)
+  const [diagnostics, setDiagnostics] = useState<string[]>([])
   const [hand, setHand] = useState(false)
   const [page, setPage] = useState(0)
   const [pageCount, setPageCount] = useState(0)
@@ -177,7 +180,9 @@ export function HtmlPreviewPane({ lease, committed, analysis: providedAnalysis, 
   const transform = useRef<{ pointerId: number; authorKey: string; broker: HtmlPreviewController; gesture: LocalAuthorTransformGesture;
     target: HtmlSelectedTarget; origin: { x: number; y: number }; started: boolean; frame: ComponentFrame | null; geometry: ComponentAuthorGeometry | null } | null>(null)
   const transformFrame = useRef(0)
-  const canvas = useDocumentCanvas(undefined, hand, contentEditing || inspecting || !!transform.current)
+  const [phone, setPhone] = useState(false)
+  const canvasBusy = contentEditing || inspecting || !!transform.current
+  const canvas = useDocumentCanvas(phone ? { width: 390, height: 844 } : undefined, hand, canvasBusy)
   const transformPointIntent = useRef<{ x: number; y: number; shift: boolean; alt: boolean } | null>(null)
   const cancelTransform = () => {
     if (transformFrame.current) cancelAnimationFrame(transformFrame.current)
@@ -353,6 +358,7 @@ export function HtmlPreviewPane({ lease, committed, analysis: providedAnalysis, 
         if (target && changed && (focused === iframe || !isEditorTextInputTarget(focused))) container.current?.focus({ preventScroll: true })
       },
       onReady(count, isAmbiguous) {
+        setDiagnostics([])
         instance.setVisibility(activeRef.current)
         setPageCount(count); setAmbiguous(isAmbiguous); setStale(false)
         setFrameReady(true)
@@ -361,6 +367,7 @@ export function HtmlPreviewPane({ lease, committed, analysis: providedAnalysis, 
         const restore = restoreAfterLoad.current
         if (restore) { restoreAfterLoad.current = null; instance.restore(restore.index, restore.scroll) }
       },
+      onDiagnostics: setDiagnostics,
       onEditModeReady(enabled) {
         if (enabled !== editModeRef.current) return
         setEditMode(enabled)
@@ -460,7 +467,11 @@ export function HtmlPreviewPane({ lease, committed, analysis: providedAnalysis, 
     instance.updateCommitted(committed, analysis)
   }, [committed, source, active])
 
-  useEffect(() => { controller.current?.setVisibility(active) }, [active, lease.leaseId, lease.loadId])
+  useEffect(() => {
+    const element = frame.current
+    const inset = element && active ? parseFloat(getComputedStyle(element).getPropertyValue('--assistant-clearance')) : 0
+    controller.current?.setVisibility(active, inset > 0 && canvas.scale > 0 ? Math.ceil(inset / canvas.scale) : 0)
+  }, [active, frameReady, lease.leaseId, lease.loadId, canvas.width, canvas.scale])
   useEffect(() => {
     const instance = controller.current
     if (!active || !target) { locatedTarget.current = null; return }
@@ -650,11 +661,18 @@ export function HtmlPreviewPane({ lease, committed, analysis: providedAnalysis, 
         <details className="html-preview-pane__more"><summary aria-label="预览更多操作">更多</summary>
           <button type="button" title="重新加载当前源码；页面内运行状态将重置，文档和未发送输入保持不变" onClick={event => { event.currentTarget.closest('details')?.removeAttribute('open'); refreshPreservingView() }}>重新加载预览</button>
         </details>
+        <button type="button" aria-label="手机尺寸预览" aria-pressed={phone} disabled={canvasBusy}
+          title={phone ? '返回桌面尺寸' : '手机尺寸预览（390 × 844）'}
+          onClick={() => {
+            controller.current?.clearSelection()
+            canvas.fitToWindow()
+            setPhone(value => !value)
+          }}><Smartphone size={16} /></button>
         {canvas.controls}
       </FitRow>
     </div>
     {editMode && <span role="status" className="html-preview-pane__edit-hint">
-      {hand ? '拖动画布，按 Esc 返回编辑' : inspecting ? '点击元素查看样式与源码，按 Esc 退出' : '单击选中，拖动对象，双击编辑，按 Esc 完成编辑'}
+      {hand ? '拖动画布，按 Esc 返回编辑' : inspecting ? '拖动元素或图组，单击查看属性，按 Esc 退出' : '单击选中，拖动对象，双击编辑，按 Esc 完成编辑'}
     </span>}
     {ambiguous && <span className="html-preview-pane__notice" role="status">分页结构不明确，按连续页面预览。</span>}
     {responsiveNotice && <p role="status" className="html-preview-pane__notice">{responsiveNotice}</p>}
@@ -666,6 +684,10 @@ export function HtmlPreviewPane({ lease, committed, analysis: providedAnalysis, 
       <button type="button" onClick={refreshPreservingView}>重试预览</button></p>}
     {stale && <div role="status" className="html-preview-pane__notice">
       源码已从其他编辑入口变化。<button type="button" onClick={refreshPreservingView}>刷新预览</button>
+    </div>}
+    {frameReady && !stale && diagnostics.length > 0 && <div className="html-preview-pane__notice html-preview-pane__diagnostics">
+      <span role="status">预览提示　{diagnostics.join(' · ')}</span>
+      <button type="button" aria-label="关闭预览提示" onClick={() => setDiagnostics([])}>关闭</button>
     </div>}
     <div className="html-preview-pane__workspace">
       <div className="html-preview-pane__body document-canvas" {...canvas.viewport}>

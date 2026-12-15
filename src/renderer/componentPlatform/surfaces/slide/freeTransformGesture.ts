@@ -144,7 +144,7 @@ export function authorSpotGeometryFromFrame(observation: ComponentAuthorGeometry
   const changed = (a: number, b: number) => Math.abs(a - b) > 0.000001
   if (changed(start.transform[4], next.transform[4])) result.translateX = (author.translateX ?? 0) + next.transform[4] - start.transform[4]
   if (changed(start.transform[5], next.transform[5])) result.translateY = (author.translateY ?? 0) + next.transform[5] - start.transform[5]
-  if (mode === 'resize' && kind === 'text') {
+  if (mode === 'resize' && kind === 'text' && observation.resizeMode !== 'scale') {
     if (changed(start.width, next.width)) result.width = Math.max(1, next.width - boxInsets.width)
     if (changed(start.height, next.height)) result.height = Math.max(1, next.height - boxInsets.height)
   } else if (mode === 'resize') {
@@ -171,6 +171,22 @@ export function authorSpotGeometryFromFrame(observation: ComponentAuthorGeometry
     if (changed(y, 0)) result.translateY = (author.translateY ?? 0) + y
     else delete result.translateY
   }
+  // Convert deltas only after undoing the host and original pivot transforms.
+  // The frozen observation keeps the same coordinate basis throughout a drag.
+  const anchor = observation.control ?? observation.textBlock
+  if (anchor && Object.keys(result).length) {
+    if (observation.control) result.control = true
+    else result.textBlock = true
+    const { width, height } = anchor
+    if (width && result.translateX !== undefined) {
+      result.fractionX = (author.fractionX ?? 0) + (result.translateX - (author.translateX ?? 0)) / width
+      delete result.translateX
+    }
+    if (height && result.translateY !== undefined) {
+      result.fractionY = (author.fractionY ?? 0) + (result.translateY - (author.translateY ?? 0)) / height
+      delete result.translateY
+    }
+  }
   return result
 }
 
@@ -183,11 +199,12 @@ export class LocalAuthorTransformGesture {
   constructor(start: { geometry: ComponentAuthorGeometryObservation; kind: ComponentAuthorSpot['kind']; mode: FreeGestureStart['mode']; handle?: FreeResizeHandle;
     rootToSurface: AffineMatrix; surfaceToPointer: AffineMatrix; pointer: GeometryPoint }) {
     this.observation = structuredClone(start.geometry); this.mode = start.mode; this.kind = start.kind
-    this.gesture = new FreeTransformGesture({ ...start, allowReflection: false, resizeMode: start.kind === 'text' ? 'box' : 'scale',
+    const scale = start.kind === 'image' || this.observation.resizeMode === 'scale'
+    this.gesture = new FreeTransformGesture({ ...start, allowReflection: false, resizeMode: scale ? 'scale' : 'box',
       minimumBoxSize: { width: this.observation.boxInsets.width + 1, height: this.observation.boxInsets.height + 1 },
       targets: [{ instanceId: 'transient-local-geometry', frame: this.observation.frame,
         parentToSurface: multiplyMatrices(start.rootToSurface, this.observation.parentToInstance),
-        parent: { kind: 'surface', surfaceId: 'transient-local-geometry' }, ancestors: [], preserveAspectRatio: start.kind === 'image' }] })
+        parent: { kind: 'surface', surfaceId: 'transient-local-geometry' }, ancestors: [], preserveAspectRatio: scale }] })
   }
   update(pointer: GeometryPoint, modifiers: { shift?: boolean; alt?: boolean } = {}, surfaceToPointer?: AffineMatrix) {
     const update = this.gesture.update(pointer, modifiers, surfaceToPointer), edit = update.edits[0]

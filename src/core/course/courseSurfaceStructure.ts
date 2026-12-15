@@ -1,4 +1,4 @@
-import { componentContainerForInstance, componentContainers, componentSurface, componentSurfaces, containerChildIds, owningContainer } from '../../shared/contracts/component-platform/project'
+import { componentContainerForInstance, componentContainers, componentRootInstance, componentSurface, componentSurfaces, containerChildIds, owningContainer } from '../../shared/contracts/component-platform/project'
 import { createProfessionalDocumentIdentityCopy } from '../components/library/professionalCopy'
 import { rebindCopiedFrameLink } from '../components/library/references'
 import type { ComponentInstance, ComponentSurface, CourseProjectV10 } from '../../shared/contracts/component-platform/project'
@@ -34,10 +34,18 @@ export function assertCourseSurfaceRemoval(project: CourseProjectV10, surfaceId?
 
 export interface CourseSurfaceCopyOptions { title?: string; placement?: 'after-reference' | 'end' }
 
-/** Copies the owned graph once. Definitions/assets remain shared; internal targets follow the copy. */
-export function duplicateSurfaceEdits(project: CourseProjectV10, surfaceId: string, createId: () => string = () => crypto.randomUUID(), options: CourseSurfaceCopyOptions = {}): { edits: ComponentEdit[]; surface: ComponentSurface; surfaceId: string; ids: ReadonlyMap<string, string>; readPaths: string[][] } {
+/** Container-only callers also need the resulting page configuration. */
+export function duplicateSurfaceEdits(project: CourseProjectV10, surfaceId: string, createId?: () => string, options?: CourseSurfaceCopyOptions) {
+  if (!project.instances[surfaceId]?.container) throw new Error('页面已经不存在')
+  const copy = duplicateCourseLocationEdits(project, surfaceId, createId, options)
+  return { ...copy, surface: copy.surface! }
+}
+
+/** Copies a container or a whole program root. Definitions/assets remain shared; internal targets follow the copy. */
+export function duplicateCourseLocationEdits(project: CourseProjectV10, surfaceId: string, createId: () => string = () => crypto.randomUUID(), options: CourseSurfaceCopyOptions = {}): { edits: ComponentEdit[]; surface?: ComponentSurface; surfaceId: string; ids: ReadonlyMap<string, string>; readPaths: string[][] } {
   const source = componentSurface(project, surfaceId)
-  if (!source) throw new Error('页面已经不存在')
+  if (!source && !componentRootInstance(project, surfaceId)) throw new Error('页面已经不存在')
+  const sourceStates = source?.presentation?.states ?? []
   const ids = new Map<string, string>()
   const visit = (id: string) => {
     if (ids.has(id)) return
@@ -48,7 +56,7 @@ export function duplicateSurfaceEdits(project: CourseProjectV10, surfaceId: stri
   }
   visit(surfaceId)
   const selected = new Set(ids.keys())
-  const snapshots = [associatedComponentInteractionRules(project, selected), ...(source.presentation?.states ?? []).map(state =>
+  const snapshots = [associatedComponentInteractionRules(project, selected), ...sourceStates.map(state =>
     associatedComponentInteractionRules(project, selected, new Set(), Object.fromEntries(Object.entries(state.overrides)
       .flatMap(([id, override]) => override.data === undefined ? [] : [[id, override.data]]))))]
   const external = new Map(snapshots.flat().filter(family => !selected.has(family.instance.id)).map(family => [family.instance.id, family]))
@@ -57,9 +65,9 @@ export function duplicateSurfaceEdits(project: CourseProjectV10, surfaceId: stri
   for (const id of localExternalIds) ids.set(id, createId())
   const familyRules = (id: string, stateIndex = -1) => snapshots[stateIndex + 1].find(family => family.instance.id === id)?.rules ?? []
   const copiedSurfaceId = ids.get(surfaceId)!
-  const copiedSurfaces = new Map([...ids].filter(([id]) => !!project.instances[id].container))
-  const states = new Map((source.presentation?.states ?? []).map(state => [state.id, createId()]))
-  const frames = new Map((source.spatial?.frames ?? []).map(frame => [frame.id, createId()]))
+  const copiedSurfaces = new Map([...ids].filter(([id]) => id === surfaceId || !!project.instances[id].container))
+  const states = new Map(sourceStates.map(state => [state.id, createId()]))
+  const frames = new Map((source?.spatial?.frames ?? []).map(frame => [frame.id, createId()]))
   const stateId = (id: string) => states.get(id) ?? frames.get(id) ?? id
   // Interaction actions already carry the copied container ID. Inferred scopes and navigation buttons still use the source.
   const stateIdAt = (scopeId: string | undefined, id: string) => scopeId === surfaceId || scopeId === copiedSurfaceId ? stateId(id) : id
@@ -80,10 +88,10 @@ export function duplicateSurfaceEdits(project: CourseProjectV10, surfaceId: stri
   for (const id of ids.keys()) if (professionalKey(project.instances[id]!) === 'guoling.interactions') {
     ruleIdentities(external.has(id) ? { rules: familyRules(id) } as unknown as ComponentInstance['data'] : project.instances[id]!.data)
     for (const state of ownedStates) if (state.overrides[id]?.data !== undefined) ruleIdentities(state.overrides[id]!.data!)
-    for (const [index] of (source.presentation?.states ?? []).entries()) if (external.has(id)) ruleIdentities({ rules: familyRules(id, index) } as unknown as ComponentInstance['data'])
+    for (const [index] of sourceStates.entries()) if (external.has(id)) ruleIdentities({ rules: familyRules(id, index) } as unknown as ComponentInstance['data'])
   }
   for (const [id, family] of external) if (family.target.kind === 'project') {
-    for (let index = -1; index < (source.presentation?.states.length ?? 0); index++) ruleIdentities({ rules: familyRules(id, index) } as unknown as ComponentInstance['data'])
+    for (let index = -1; index < sourceStates.length; index++) ruleIdentities({ rules: familyRules(id, index) } as unknown as ComponentInstance['data'])
   }
   const rebindInput = (instance: ComponentInstance) => remapComponentInputData(instance.data, {
     fromInstanceId: instance.id, toInstanceId: ids.get(instance.id) ?? instance.id, rules, stateKeys,
@@ -135,6 +143,7 @@ export function duplicateSurfaceEdits(project: CourseProjectV10, surfaceId: stri
   const instances: ComponentInstance[] = [...ids].map(([id, copiedId]) => {
     const copy = structuredClone(project.instances[id]!)
     rebindCopiedFrameLink(copy, ids)
+    professionalCopy.rebindTableLink(copy)
     if (external.has(id)) copy.data = { rules: familyRules(id) } as unknown as ComponentInstance['data']
     return { ...copy, id: copiedId, data: professionalCopy(rebindData(copy), professionalKey(copy), copy.id),
       ...(copy.container ? { container: rebindCourseContainerCopy(copy.container, ids, (id, data) => project.instances[id]
@@ -152,8 +161,11 @@ export function duplicateSurfaceEdits(project: CourseProjectV10, surfaceId: stri
       })) } : {}),
     }
   })
-  const surface: ComponentSurface = { ...structuredClone(source), id: copiedSurfaceId, title: options.title === undefined ? source.title + ' 副本' : options.title.trim(), childIds: [...source.childIds, ...localExternalIds].map(id => ids.get(id)!) }
-  if (surface.presentation) surface.presentation = { ...surface.presentation,
+  const root = instances.find(instance => instance.id === copiedSurfaceId)!
+  root.name = options.title?.trim() ?? (source?.title ?? root.name ?? project.title) + ' 副本'
+  if (localExternalIds.length) root.childIds = [...(root.childIds ?? []), ...localExternalIds.map(id => ids.get(id)!)]
+  const surface: ComponentSurface | undefined = source && { ...structuredClone(source), id: copiedSurfaceId, title: root.name, childIds: root.childIds ?? [] }
+  if (surface?.presentation) surface.presentation = { ...surface.presentation,
     ...(surface.presentation.initialStateId ? { initialStateId: stateId(surface.presentation.initialStateId) } : {}),
     ...(surface.presentation.thumbnailStateId ? { thumbnailStateId: stateId(surface.presentation.thumbnailStateId) } : {}),
     states: surface.presentation.states.map((state, stateIndex) => ({ ...state, id: states.get(state.id)!,
@@ -165,15 +177,15 @@ export function duplicateSurfaceEdits(project: CourseProjectV10, surfaceId: stri
           : professionalCopy(rebindData({ ...project.instances[id], data: override.data }), professionalKey(project.instances[id]), id) } : {}) }])),
       ...(state.order ? { order: state.order.map(id => ids.get(id) ?? id) } : {}),
     })) }
-  for (const [stateIndex, state] of (source.presentation?.states ?? []).entries()) for (const [id, family] of external) {
+  for (const [stateIndex, state] of sourceStates.entries()) for (const [id, family] of external) {
     if (state.overrides[id]?.data !== undefined || JSON.stringify(familyRules(id, stateIndex)) === JSON.stringify(familyRules(id))) continue
     const rebound = interactionRules({ ...family.instance, data: rebindData({ ...family.instance,
       data: { rules: familyRules(id, stateIndex) } as unknown as ComponentInstance['data'] }) })
-    const copiedState = surface.presentation!.states[stateIndex], targetId = ids.get(id) ?? id
+    const copiedState = surface!.presentation!.states[stateIndex], targetId = ids.get(id) ?? id
     copiedState.overrides[targetId] = { ...copiedState.overrides[targetId], data: JSON.parse(JSON.stringify({ rules: family.target.kind === 'project'
       ? [...interactionRules(family.instance), ...rebound] : rebound })) as ComponentInstance['data'] }
   }
-  if (surface.spatial) {
+  if (surface?.spatial) {
     const instanceId = (id: string) => ids.get(id) ?? id
     surface.spatial.frames = surface.spatial.frames.map(frame => ({ ...frame, id: frameIds.get(frame.id)!,
       ...(frame.targetInstanceId ? { targetInstanceId: instanceId(frame.targetInstanceId) } : {}) }))
@@ -184,9 +196,10 @@ export function duplicateSurfaceEdits(project: CourseProjectV10, surfaceId: stri
     surface.spatial.relations = surface.spatial.relations?.map(relation => ({ ...relation, id: createId(), sourceInstanceId: instanceId(relation.sourceInstanceId), targetInstanceId: instanceId(relation.targetInstanceId) }))
     surface.spatial.semanticZoom = surface.spatial.semanticZoom?.map(rule => ({ ...rule, id: createId(), instanceIds: rule.instanceIds.map(instanceId) }))
   }
-  const root = instances.find(instance => instance.id === copiedSurfaceId)!
-  const { id: _id, title: _title, childIds: _children, ...configuration } = surface
-  root.name = surface.title; root.childIds = surface.childIds; root.container = configuration
+  if (surface) {
+    const { id: _id, title: _title, childIds, ...configuration } = surface
+    root.childIds = childIds; root.container = configuration
+  }
   const owner = owningContainer(project, surfaceId)
   if (!owner) throw new Error('容器归属已经不存在')
   const edits: ComponentEdit[] = [{ type: 'instance.insert', container: owner,
@@ -218,6 +231,6 @@ export function duplicateSurfaceEdits(project: CourseProjectV10, surfaceId: stri
     }
     edits.push({ type: 'project.logic.set', logic })
   }
-  return { edits, surface, surfaceId: copiedSurfaceId, ids, readPaths: [['@surface', surfaceId],
+  return { edits, surface, surfaceId: copiedSurfaceId, ids, readPaths: [...(source ? [['@surface', surfaceId]] : []),
     ...[...selected].map(id => ['instances', id]), ...[...external.keys()].flatMap(id => [['instances', id, 'data'], ['instances', id, 'attachments'], ['@owner', id]])] }
 }

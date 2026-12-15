@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type RefObject } from 'react'
+import { useEffect, useMemo, useRef, useState, type RefObject, type PointerEvent } from 'react'
 import { Copy, X } from 'lucide-react'
 import type { DocumentSnapshot } from '../../../shared/workbench/document'
 import type { HtmlPreviewLease } from '../../../shared/workbench/htmlPreview'
@@ -7,7 +7,7 @@ import { elementAttributeLabels, elementAttributeNames, elementTextNode, htmlEle
 import { prepareExecutionContentOutput } from '../../../core/tools/ToolTargets'
 import { captureSelection, workbenchSelection } from '../../workbench/SelectionContextController'
 import { TextAiButton } from '../../workbench/elementCards/ElementTextCards'
-import { inspectHtmlAt, probeLabel, probeSelector } from './htmlRegionTargets'
+import { beginElementDrag, inspectHtmlAt, probeLabel, probeSelector } from './htmlRegionTargets'
 import { htmlSourceClues, lineAt } from './htmlSourceClues'
 import type { HtmlSourceAnalysis } from './htmlSourceAnalysis'
 import './htmlElementInspector.css'
@@ -57,7 +57,14 @@ function SourceAction({ committed, analysis, reveal, address, label, applyFirst,
   </div>
 }
 
-function ElementProperties({ hit, analysis, committed, lease, reveal, close, select, continueWithAi }: Omit<InspectorProps, 'frame' | 'view'> & { hit: Hit }) {
+function applyElement(committed: DocumentSnapshot, lease: HtmlPreviewLease, command: ReturnType<typeof htmlElementCommand>) {
+  return window.desktopAPI.workspaceFiles!({ type: 'html-preview.edit-source', operationId: crypto.randomUUID(),
+    documentId: committed.documentId, epoch: committed.epoch, baseRevision: committed.revision,
+    bindingVersion: lease.bindingVersion, leaseId: lease.leaseId, loadId: lease.loadId, command })
+}
+
+function ElementProperties({ hit, analysis, committed, lease, reveal, close, select, continueWithAi, onPending }: Omit<InspectorProps, 'frame' | 'view'>
+  & { hit: Hit; onPending(value: boolean): void }) {
   const { probe, node } = hit
   const label = probeLabel(probe)
   const computed = Object.fromEntries(probe.styles)
@@ -77,6 +84,7 @@ function ElementProperties({ hit, analysis, committed, lease, reveal, close, sel
     catch { setError('复制失败，可在下方选择元素路径。') }
   }
   const hasEdits = Object.keys(edits).length > 0
+  useEffect(() => { onPending(hasEdits || busy); return () => onPending(false) }, [hasEdits, busy, onPending])
   const apply = async (openAi = false) => {
     if (busy || !node?.address) return
     setBusy(true); setError('')
@@ -95,10 +103,8 @@ function ElementProperties({ hit, analysis, committed, lease, reveal, close, sel
         }
       }
       const changed = nextText !== undefined || Object.keys(attrs).length || Object.keys(style).length
-      const outcome = changed ? await window.desktopAPI.workspaceFiles!({ type: 'html-preview.edit-source', operationId: crypto.randomUUID(),
-        documentId: committed.documentId, epoch: committed.epoch, baseRevision: committed.revision,
-        bindingVersion: lease.bindingVersion, leaseId: lease.leaseId, loadId: lease.loadId,
-        command: htmlElementCommand(node, { text: nextText, attributes: attrs, style }) }) : { status: 'unchanged' as const, revision: committed.revision }
+      const outcome = changed ? await applyElement(committed, lease, htmlElementCommand(node, { text: nextText, attributes: attrs, style }))
+        : { status: 'unchanged' as const, revision: committed.revision }
       if (outcome.status === 'rejected') setError(outcome.message ?? '文档已改变，属性未写入。请重新拾取。')
       else if (openAi && continueWithAi) continueWithAi(outcome.revision, probe)
       else if (outcome.status === 'unchanged') setStatus('没有需要应用的修改')
@@ -156,12 +162,20 @@ function ElementProperties({ hit, analysis, committed, lease, reveal, close, sel
   </>
 }
 
+type Drag = {
+  id: number; x: number; y: number; delta: { x: number; y: number }
+  target?: Awaited<ReturnType<typeof beginElementDrag>>; ended?: boolean; moving?: boolean
+}
+
 /** This surface intercepts only an explicit pick. The untrusted page cannot open a card or request a write. */
 export function HtmlElementInspector({ frame, view = { left: 0, top: 0, scale: 1 }, ...props }: InspectorProps) {
   const [hits, setHits] = useState<Hit[]>([]), [index, setIndex] = useState(0)
   const [left, setLeft] = useState(false), [error, setError] = useState('')
-  const serial = useRef(0)
-  useEffect(() => () => { serial.current++ }, [])
+  const serial = useRef(0), drag = useRef<Drag | null>(null), suppressClick = useRef(false)
+  const [moving, setMoving] = useState<Hit['probe']['rect']>()
+  const [pendingProperties, setPendingProperties] = useState(false)
+  const cancel = () => { drag.current?.target?.clear(); drag.current = null; setMoving(undefined) }
+  useEffect(() => () => { serial.current++; drag.current?.target?.clear(); drag.current = null }, [])
   const pick = async (x: number, y: number) => {
     const iframe = frame.current
     if (!iframe) return
@@ -173,21 +187,71 @@ export function HtmlElementInspector({ frame, view = { left: 0, top: 0, scale: 1
     setError(results.length ? '' : '这里没有可定位的元素，请重新拾取。')
   }
   const hit = hits[index]
+  const update = async (current: Drag) => {
+    const { target, delta } = current
+    if (!target) return
+    const { rect } = target.probe
+    setMoving({ ...rect, x: rect.x + delta.x, y: rect.y + delta.y })
+    target.preview(delta)
+    if (!current.ended) return
+    try {
+      if (!delta.x && !delta.y) return
+      const command = htmlElementCommand(target.node, { style: target.style(delta) })
+      const outcome = await applyElement(props.committed, props.lease, command)
+      if (outcome.status === 'rejected') setError(outcome.message ?? '文档已变化，请重新拾取。')
+      else props.close()
+    } catch (error) { setError(error instanceof Error ? error.message : String(error)) }
+    finally { if (drag.current === current) cancel() }
+  }
+  const move = (event: PointerEvent<HTMLDivElement>, end = false) => {
+    const current = drag.current, iframe = frame.current
+    if (!current || current.id !== event.pointerId || current.ended || !iframe) return
+    const dx = event.clientX - current.x, dy = event.clientY - current.y
+    if (!current.moving && Math.hypot(dx, dy) < 4) { if (end) drag.current = null; return }
+    current.delta = { x: dx / view.scale, y: dy / view.scale }
+    current.ended = end
+    if (current.moving) { void update(current); return }
+    current.moving = true; suppressClick.current = true; setError('')
+    if (pendingProperties) { cancel(); setError('请先应用或重置当前属性，再拖动元素。'); return }
+    // A quick drop can precede the asynchronous hit report. Keep the final
+    // pointer sample, and only commit if this same gesture is still current.
+    void beginElementDrag(iframe, current, hit?.node).then(target => {
+      if (drag.current !== current) return
+      if (!target) { cancel(); setError('这里没有可拖动的静态元素，请单击查看属性或选择上层容器。'); return }
+      current.target = target
+      return update(current)
+    }).catch(() => { if (drag.current === current) { cancel(); setError('未能定位元素，请重新拾取。') } })
+  }
+  const outline = moving ?? hit?.probe.rect
   return <div className="html-inspector" onKeyDown={event => {
-    if (event.key === 'Escape' && !event.nativeEvent.isComposing) { event.preventDefault(); event.stopPropagation(); props.close() }
+    if (event.key === 'Escape' && !event.nativeEvent.isComposing) {
+      event.preventDefault(); event.stopPropagation()
+      if (drag.current) cancel()
+      else props.close()
+    }
   }}>
     <div className="html-inspector__picker" tabIndex={0} ref={el => { if (el && !hits.length) el.focus({ preventScroll: true }) }}
-      onClick={event => void pick(event.clientX, event.clientY)} aria-label="从预览拾取元素">
-      {!hit && <span role="status">{error || '点击元素查看样式与源码，按 Esc 退出'}</span>}
-      {hit && <div className="html-inspector__outline" style={{ left: view.left + hit.probe.rect.x * view.scale, top: view.top + hit.probe.rect.y * view.scale,
-        width: hit.probe.rect.width * view.scale, height: hit.probe.rect.height * view.scale }} />}
+      data-dragging={moving ? '' : undefined}
+      onPointerDown={event => {
+        if (event.button !== 0 || !event.isPrimary || drag.current) return
+        event.currentTarget.setPointerCapture(event.pointerId)
+        suppressClick.current = false
+        drag.current = { id: event.pointerId, x: event.clientX, y: event.clientY, delta: { x: 0, y: 0 } }
+      }}
+      onPointerMove={event => move(event)} onPointerUp={event => move(event, true)}
+      onLostPointerCapture={event => { if (drag.current?.id === event.pointerId && !drag.current.ended) cancel() }}
+      onPointerCancel={cancel}
+      onClick={event => { if (!suppressClick.current) void pick(event.clientX, event.clientY) }} aria-label="从预览拾取元素">
+      {error ? <span role="alert">{error}</span> : !hit && !moving && <span role="status">拖动元素或图组，单击查看属性，按 Esc 退出</span>}
+      {outline && <div className="html-inspector__outline" style={{ left: view.left + outline.x * view.scale, top: view.top + outline.y * view.scale,
+        width: outline.width * view.scale, height: outline.height * view.scale }} />}
     </div>
-    {hit && <aside aria-label="元素属性与定位" style={left ? { left: 10 } : { right: 10 }}>
+    {hit && <aside aria-label="元素属性与定位" hidden={!!moving} style={left ? { left: 10 } : { right: 10 }}>
       {hits.length > 1 && <nav aria-label="元素层级">
         {hits.map(({ probe, node }, i) => <button key={i} type="button" aria-pressed={i === index}
           onClick={() => { setIndex(i); props.select(node?.address ?? null) }}>{probeLabel(probe)}</button>)}
       </nav>}
-      <ElementProperties key={serial.current + ':' + index} {...props} hit={hit} />
+      <ElementProperties key={serial.current + ':' + index} {...props} hit={hit} onPending={setPendingProperties} />
     </aside>}
   </div>
 }

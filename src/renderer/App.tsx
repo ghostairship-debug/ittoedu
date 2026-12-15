@@ -15,11 +15,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps 
 import { createPortal } from 'react-dom'
 import { LessonWorkspaceHost } from './app/LessonWorkspaceHost'
 import type { LessonWorkspaceShellHandle } from './lessonWorkspace/LessonWorkspaceShell'
-import {
-  APP_EXECUTABLE_NAME,
-  RECOMMENDED_PROJECT_SCENES,
-  RECOMMENDED_SCENE_NODES,
-} from '../shared/constants'
+import { APP_EXECUTABLE_NAME } from '../shared/constants'
 import { toUserMessage, UserFacingError } from '../shared/errors'
 import { formatPageInsets, WINDOW_PAGE_INSETS } from '../shared/pageFrame'
 import { collectComponentProjectHealth } from '../core/components/componentProjectHealth'
@@ -59,6 +55,7 @@ import {
   selectSelectedNodeIds, selectHasUnsavedCourseChanges, selectHasUnsavedCourseDocuments, useEditorStore,
 } from './store/editorStore'
 import { ConfirmDialog } from './ui/ConfirmDialog'
+import { CourseStatus } from './ui/CourseStatus'
 import { CopyableSummaryDialog } from './ui/CopyableSummaryDialog'
 import { ExportSizeWarningDialog } from './ui/ExportSizeWarningDialog'
 import { ExportPreflightDialog } from './ui/ExportPreflightDialog'
@@ -286,24 +283,11 @@ export default function App() {
   const preservedInputDrafts = useMemo(() => courseInputs.readDrafts(), [courseInputs, localDraftVersion, courseConnection.documents])
   const preservedInputCount = preservedInputDrafts.reduce((count, input) => count + input.advanced.length + input.properties.length, 0)
   const [retainedFlowOpen, setRetainedFlowOpen] = useState(false)
-  const selectedItemName = useEditorStore(state => {
-    const project = state.courseView.project
-    const item = project?.instances[state.courseView.selectedInstanceId ?? '']
-    if (!item || !project) return null
-    const data = item.data && typeof item.data === 'object' && !Array.isArray(item.data) ? item.data : {}
-    return typeof data.name === 'string' ? data.name : typeof data.text === 'string' ? data.text.slice(0, 60) : project.definitions[item.definitionId]?.title ?? item.id
-  })
-  const selectedNodeIds = useEditorStore(selectSelectedNodeIds)
   const editingScope = useEditorStore(selectEditingScope)
   const insertSurface = (activeCourseDocument == null ? undefined : componentContainers(activeCourseDocument).find(surface => surface.id === courseConnection.surfaceId)?.kind) ?? null
   const spatialInsertScope = useEditorStore(state => (state.courseView.project == null ? undefined : componentContainers(state.courseView.project).find(surface => surface.id === state.courseView.surfaceId)?.kind) === 'spatial'
     ? state.readSpatialView(state.courseView.surfaceId ?? '', state.courseView.activeDocumentId ?? '').scope : null)
   const activeTab = useEditorStore(state => state.activeTab)
-  const editingItemCount = editingScope === 'global'
-    ? (activeCourseDocument?.global.underlay.length ?? 0) + (activeCourseDocument?.global.overlay.length ?? 0)
-    : (activeCourseDocument == null ? undefined : componentContainers(activeCourseDocument).find(surface => surface.id === courseConnection.surfaceId)?.childIds.length) ?? 0
-  const activeScene = (activeCourseDocument == null ? undefined : componentContainers(activeCourseDocument).find(surface => surface.id === courseConnection.surfaceId))
-  const slideSceneCount = (activeCourseDocument == null ? undefined : componentSurfaces(activeCourseDocument).filter(surface => surface.kind === 'slide').length) ?? 0
   const errorMessage = useEditorStore((state) => state.errorMessage)
   const statusMessage = useEditorStore((state) => state.statusMessage)
   const courseProjectHealthDiagnostics = useMemo(
@@ -1237,20 +1221,7 @@ export default function App() {
         {courseDelivery.exportProgress === 'generating' && <button type="button" onClick={courseDelivery.cancelExport}>取消导出</button>}
         {courseDelivery.exportProgress === 'saving' && <span>正在准备保存，可在保存对话框取消</span>}
         <span className="status-bar__spacer" />
-        <span>{editingScope === 'global' ? '全局层' : activeScene?.title ?? '未打开课程'}</span>
-        <span>·</span>
-        <span>{editingScope === 'global' ? `${editingItemCount} 个全局元素` : `${editingItemCount} 个节点`}</span>
-        {(slideSceneCount > RECOMMENDED_PROJECT_SCENES ||
-          editingItemCount > RECOMMENDED_SCENE_NODES) && (
-          <>
-            <span>·</span>
-            <span className="status-bar__warning" title="大型 果铃工程建议使用网页包导出，以减少启动和内存压力">
-              大型 果铃工程 · 建议网页包
-            </span>
-          </>
-        )}
-        <span>·</span>
-        <span>{selectedNodeIds.length > 1 ? `已选 ${selectedNodeIds.length} 个图层` : selectedItemName ? `已选：${selectedItemName}` : editingScope === 'global' ? '未选择全局元素' : '未选择节点'}</span>
+        <CourseStatus view={courseConnection} scope={editingScope} />
         <span>·</span>
         <span>{projectPath ? '工程已命名' : '尚未保存'}</span>
       </footer>

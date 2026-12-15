@@ -1,15 +1,15 @@
 import { componentSurfaces, componentContainers, componentIsLocked } from '../../../shared/contracts/component-platform/project'
-import { useRef } from 'react'
+import { useMemo, useRef } from 'react'
 import { backgroundImportHandler } from '../../ui/properties/SharedBackgroundProperties'
 import type { ComponentEdit } from '../../../shared/contracts/component-platform/operations'
 import type { ComponentInstance, JsonValue } from '../../../shared/contracts/component-platform/project'
 import { resolveComponentPresentation } from '../../../shared/contracts/component-platform'
 import { mergeComponentBackground } from '../../../shared/componentBackgroundPaint'
 import type { CapturedCourseTarget } from '../../documents/CourseV10DocumentBridge'
-import { isCourseComponentInputFailure, settleCourseComponentInput } from '../../documents/CourseV10DocumentBridge'
+import { capturedCourseViewIsCurrent, isCourseComponentInputFailure, settleCourseComponentInput } from '../../documents/CourseV10DocumentBridge'
 import type { TextRunEdit } from '../../../shared/textRuns'
 import { formatTextComponentRange, replaceTextComponentRange, textComponentDataSchema, type TextComponentData } from '../../../components/text/data'
-import { parseTableData, tableCellContent } from '../../../components/table/data'
+import { parseTableData, tableCellContent, tableTrialCellIds } from '../../../components/table/data'
 import type { TableEdit } from '../../../components/table/edit'
 import { createChartPropertiesCommands } from '../../ui/properties/chartPropertiesCommands'
 import type { AssetMeta } from '../../../shared/contracts/media-v1'
@@ -29,6 +29,11 @@ import { applyValidatedComponentOperation, beginComponentOperationPlanning, capt
 import { surfaceSettingsEdits } from '../../../core/course/courseSemanticEdits'
 import { coursePresentationEdits } from '../../../core/tools/coursePresentationEdits'
 import { componentDataEdits, componentTableDataEdits } from '../../../core/course/componentDataEdits'
+import { planTableLinkInsertion } from '../../../core/course/insertTableLink'
+import { setTableTrial } from '../../../core/course/tableTrial'
+import { useCourseTableSources } from '../XlsxCourseTables'
+import { readGlxTrialFigure, editGlxTrialFigure } from '../../documentFiles/html/glxTrialFigure'
+import { planXlsxTableRefresh, refreshTableTrial } from '../xlsxTableRefresh'
 import { inspectComponentInputRules, configureComponentInputRules } from '../../../components/input/authoring'
 import { chartDataSchema } from '../../../components/chart/data'
 import { useCourseEditorActions } from '../../documents/CourseEditorActionsContext'
@@ -41,6 +46,22 @@ import { requestAuthorFieldAction } from '../../editing/commands/objectContextMe
 
 const json = (value: unknown): JsonValue => JSON.parse(JSON.stringify(value)) as JsonValue
 const STALE = '属性草稿对应的编辑目标已经改变，请按 Esc 放弃草稿后重试。'
+
+function programHtml(instance?: ComponentInstance | null) {
+  const data = instance?.data
+  return data && typeof data === 'object' && !Array.isArray(data) && typeof data.html === 'string' ? data.html : undefined
+}
+
+function linkedTableSource(table: ComponentInstance, link: NonNullable<ComponentInstance['tableLink']>): string {
+  const data = parseTableData(table.data)
+  const cellId = link.kind === 'readout' ? link.cellId : Object.values(link.points)[0]
+  const row = data.rows.findIndex(item => item.cells.some(cell => cell.id === cellId))
+  const cell = data.rows[row]?.cells.find(item => item.id === cellId)
+  const column = data.columns.findIndex(item => item.id === cell?.columnId)
+  const name = `「${table.name || '表格'}」`
+  if (column < 0) return name
+  return name + (link.kind === 'readout' ? `第 ${row + 1} 行，第 ${column + 1} 列` : `第 ${column + 1} 列`)
+}
 
 interface TextPropertySession {
   key: string
@@ -67,9 +88,14 @@ export function usePropertiesAuthoringBinding({ onReplaceImage }: { readonly onR
   const read = useEditorStore(selectPropertiesAuthoringReadModel)
   const kernel = useEditorStore(state => state.courseKernel)
   const actions = useCourseEditorActions()
+  const sources = useCourseTableSources()
+  const fieldPath = read.selectedField?.field.scope?.['document:path']
+  const trialOwner = read.selectedField ? fieldPath && read.project?.instances[read.selectedField.instanceId] : read.selectedInstance
+  const html = trialOwner ? programHtml(trialOwner) : undefined
+  const figure = useMemo(() => html ? readGlxTrialFigure(html, fieldPath ?? '') : undefined, [html, fieldPath])
   const textSession = useRef<TextPropertySession | null>(null)
   const cellSession = useRef<{ key: string; cellId: string; baseline: string; baselineContent: ReturnType<typeof tableCellContent>;
-    group: string; composing: boolean; sharedDraft: boolean } | null>(null)
+    group: string; composing: boolean; sharedDraft: boolean; pending?: { text: string; ack: Promise<void> } } | null>(null)
   const key = JSON.stringify([read.documentId, read.epoch, read.rootInstanceId, read.surface?.id, read.activeStateId, read.selectedInstanceIds, read.editingGlobal,
     interactionSelectionIdentity(read.selectedField)])
   const feedback = (value: { kind: 'error' | 'status'; message: string }) => kernel.setFeedback(value.kind === 'error'
@@ -176,11 +202,23 @@ export function usePropertiesAuthoringBinding({ onReplaceImage }: { readonly onR
     if (!instance) throw new Error('所选组件已不存在。')
     return submit(componentPropertiesEdits(instance, target.project.definitions[instance.definitionId], value), target)
   })
+  // The selected child and its whole program share a single editable source and history.
+  const trialFigure: SlideNativePropertiesContext['trialFigure'] = figure && trialOwner && read.project && !read.error
+    && !componentIsLocked(read.project, trialOwner.id) ? {
+      ...figure, workspace: sources?.workspace, onStale: () => report(STALE),
+      change: fields => commit(() => {
+        const target = liveTarget(), instanceId = trialOwner.id
+        const current = programHtml(editingInstance(target, instanceId))
+        if (!current || componentIsLocked(target.editingProject, instanceId)) throw new Error(STALE)
+        const value = editGlxTrialFigure(current, fieldPath ?? '', figure.id, fields)
+        return submit([{ type: 'data.set', instanceId, path: ['html'], value }], target)
+      }),
+    } : undefined
   if (read.selectedField) {
     const selected = read.selectedField
     const instance = read.project?.instances[selected.instanceId]
     const disabledReason = read.error ?? (instance && read.project && componentIsLocked(read.project, instance.id) ? '所选内容已锁定，请先选择整体解锁。' : null)
-    return { kind: 'author-field', draftBindingKey: key, fieldKind: selected.field.kind,
+    return { kind: 'author-field', draftBindingKey: key, fieldKind: selected.field.kind, trialFigure,
       label: selected.field.kind === 'image' ? '所选内部图片' : '所选内部文字',
       ownerName: instance?.name ?? (instance ? read.project?.definitions[instance.definitionId]?.title : undefined) ?? '包含它的组件',
       disabledReason,
@@ -312,10 +350,10 @@ export function usePropertiesAuthoringBinding({ onReplaceImage }: { readonly onR
     }),
   }
   const node = read.selectedView, selected = read.selectedInstance
-  const tableChange = (edit: TableEdit) => run(() => {
+  const tableChange = (edit: TableEdit) => commit(() => {
     const target = liveTarget(), instanceId = target.instanceId
-    if (!instanceId) return
-    submit(componentTableDataEdits(target.project, { surfaceId: target.surfaceId, instanceId, stateId: target.activeStateId }, edit), target)
+    if (!instanceId) throw new Error('表格已不存在。')
+    return submit(componentTableDataEdits(target.project, { surfaceId: target.surfaceId, instanceId, stateId: target.activeStateId }, edit), target)
   })
   const tableCell = (cellId: string) => {
     const target = liveTarget(), instanceId = target.instanceId
@@ -339,7 +377,71 @@ export function usePropertiesAuthoringBinding({ onReplaceImage }: { readonly onR
     })?.style
     return replaceTextComponentRange(data, edit.start, edit.end, { inlines: edit.replacement ? [{ type: 'text', text: edit.replacement, ...(style ? { style } : {}) }] : [] }).content
   }
+  const origin = node?.type === 'table' && read.documentId && read.epoch
+    ? sources?.get(read.documentId, read.epoch, node.id) : undefined
+  const trial = node?.type === 'table' && selected?.data && typeof selected.data === 'object' && 'trial' in selected.data
+    ? parseTableData(selected.data).trial : undefined
   const table: SlideNativePropertiesContext['commands']['table'] = node?.type === 'table' ? {
+    trial: trial && {
+      input: trial.input, minimum: trial.minimum, maximum: trial.maximum, original: trial.original, value: trial.value,
+      cellIds: tableTrialCellIds(trial),
+      readerLabel: trial.readerLabel,
+      setReaderLabel: label => run(() => {
+        const target = liveTarget(), instance = editingInstance(target, node.id)
+        const current = instance && parseTableData(instance.data).trial
+        if (!current || current.input !== trial.input) throw new Error(STALE)
+        const { readerLabel: _old, ...rest } = current
+        return submit([{ type: 'data.set', instanceId: node.id, path: ['trial'], value: json(label ? { ...rest, readerLabel: label } : rest) }], target)
+      }),
+      change: value => run(() => {
+        const target = liveTarget(), instance = editingInstance(target, node.id)
+        if (!instance) throw new Error(STALE)
+        const current = parseTableData(instance.data)
+        if (current.trial?.input !== trial.input) throw new Error(STALE)
+        return submit([{ type: 'data.set', instanceId: node.id, path: [], value: json(setTableTrial(current, value)) }], target)
+      }),
+    },
+    xlsxSource: origin && sources ? {
+      label: origin.label,
+      async forget() {
+        const target = liveTarget()
+        await sources.forget(target.documentId, target.epoch, node.id)
+      },
+      async refresh() {
+        const before = liveTarget()
+        if (before.activeStateId) throw new Error('请切回母版再刷新表格。')
+        const incoming = sources.excel.read(origin.id)
+        const calculation = trial && sources.excel.trials(origin.id).find(item => item.input === trial.input)
+        if (trial && !calculation) throw new Error('工作簿试算输入已变化，原试算已保留。')
+        const series = await calculation?.calculate()
+        await useEditorStore.getState().drainCourseDocument(before.documentId)
+        const target = liveTarget()
+        const current = parseTableData(target.project.instances[node.id].data)
+        if (current.trial?.input !== trial?.input) throw new Error(STALE)
+        if (series) {
+          const next = refreshTableTrial(current, origin, incoming, series)
+          await submit([{ type: 'data.set', instanceId: node.id, path: [], value: json(next) }], target)
+          sources.remember(target.documentId, target.epoch, node.id, { ...origin, label: incoming.label, rows: incoming.rows })
+          return '已按当前工作簿重新计算。'
+        }
+        const { edits, rows, conflicts } = planXlsxTableRefresh(node.id, current, origin, incoming.rows, incoming.coordinates)
+        await submit(edits, target)
+        sources.remember(target.documentId, target.epoch, node.id, { ...origin, label: incoming.label, rows })
+        const summary = edits.length ? `已更新 ${edits.length} 个单元格。` : '没有更新单元格。'
+        return conflicts.length ? summary + '已保留未匹配或手改的内容。' + conflicts.join('、') : summary
+      },
+    } : undefined,
+    insertLinked: read.selectedIsGlobal || !read.surface ? undefined : choice => run(async () => {
+      let target = liveTarget()
+      if (target.activeStateId) throw new Error('请切回母版后从表格生成柱图或读数。')
+      if (sharedDraftFor(target)?.instanceId === node.id) {
+        await useEditorStore.getState().commitSlideContentEdit()
+        target = liveTarget()
+      }
+      const { edits, instanceIds } = planTableLinkInsertion(target.project, target.surfaceId, node.id, choice)
+      await kernel.editCaptured(kernel.capture(edits, target, [['instances', node.id, 'data']]))
+      if (capturedCourseViewIsCurrent(kernel.readView(), target)) kernel.selectInstances(instanceIds, target.surfaceId, target.documentId)
+    }),
     beginCellEdit: cellId => run(() => {
       const cell = tableCell(cellId)
       if (cellSession.current?.key !== key || cellSession.current.cellId !== cellId) cellSession.current = {
@@ -351,14 +453,22 @@ export function usePropertiesAuthoringBinding({ onReplaceImage }: { readonly onR
       if (cellSession.current?.key !== key || cellSession.current.cellId !== cellId) table!.beginCellEdit(cellId)
       const session = cellSession.current!
       const value = cell.rich ? json(nextCellContent(cell.content, text)) : text
-      if (session.sharedDraft) { useEditorStore.getState().setSlideTextEditComposing(composing); session.composing = composing;
-        submit([{ type: 'data.set', instanceId: cell.instanceId, path: cell.path, value }], cell.target, session.group); return }
-      if (composing && !session.composing) { kernel.bridge.beginComposition(cell.instanceId, cell.path, cell.target.documentId); session.composing = true }
-      if (session.composing) {
-        void kernel.bridge.updateComposition(value, cell.target.documentId).then(() => {
+      if (session.sharedDraft) {
+        useEditorStore.getState().setSlideTextEditComposing(composing)
+        session.composing = composing
+      } else if (composing && !session.composing) {
+        kernel.bridge.beginComposition(cell.instanceId, cell.path, cell.target.documentId)
+        session.composing = true
+      }
+      if (!session.sharedDraft && session.composing) {
+        const ack = kernel.bridge.updateComposition(value, cell.target.documentId).then(() => {
           if (!composing) { session.composing = false; return kernel.bridge.endComposition(cell.target.documentId) }
-        }).catch(report)
-      } else submit([{ type: 'data.set', instanceId: cell.instanceId, path: cell.path, value }], cell.target, session.group)
+        })
+        void ack.catch(report)
+        session.pending = { text, ack }
+      } else session.pending = { text, ack: commit(() => submit([
+        { type: 'data.set', instanceId: cell.instanceId, path: cell.path, value },
+      ], cell.target, session.group)) }
     }),
     cancelCellEdit: cellId => run(() => {
       const session = cellSession.current
@@ -369,13 +479,21 @@ export function usePropertiesAuthoringBinding({ onReplaceImage }: { readonly onR
         cellSession.current = null
       }
     }),
-    commitCellText: (cellId, text) => run(() => {
+    commitCellText: (cellId, text) => commit(() => {
       const cell = tableCell(cellId)
-      if (cell.value !== text) submit([{ type: 'data.set', instanceId: cell.instanceId, path: cell.path,
-        value: cell.rich ? json(nextCellContent(cell.content, text)) : text }], cell.target, cellSession.current?.group)
-      cellSession.current = null
+      const session = cellSession.current
+      const same = session?.key === key && session.cellId === cellId
+      if (same) cellSession.current = null
+      // The live edit already owns this submission, including a rejected value.
+      if (same && session.pending?.text === text) return session.pending.ack
+      if (cell.value === text) return Promise.resolve()
+      return submit([{ type: 'data.set', instanceId: cell.instanceId, path: cell.path,
+        value: cell.rich ? json(nextCellContent(cell.content, text)) : text }], cell.target, same ? session.group : undefined)
     }),
-    commitLastCellAndAppendRow: (cellId, text) => tableChange({ kind: 'last-cell-append', cellId, content: nextCellContent(tableCell(cellId).content, text) }),
+    commitLastCellAndAppendRow: (cellId, text) => commit(() => {
+      cellSession.current = null
+      return tableChange({ kind: 'last-cell-append', cellId, content: nextCellContent(tableCell(cellId).content, text) })
+    }),
     mergeCells: region => tableChange({ kind: 'merge', region }),
     splitCells: (rowId, columnId) => tableChange({ kind: 'split', rowId, columnId }),
     patchStyle: stylePatch => tableChange({ kind: 'table-style', stylePatch }),
@@ -411,9 +529,17 @@ export function usePropertiesAuthoringBinding({ onReplaceImage }: { readonly onR
   // A state-specific frame suppresses the link in the editing projection only.
   const frameLink = selected && (read.baseProject?.instances[selected.id]?.frameLink ?? selected.frameLink)
   const anchor = frameLink && read.project?.instances[frameLink.anchorId]
+  const tableLink = selected?.tableLink
+  const linkedTable = tableLink && read.project?.instances[tableLink.tableId]
   const statePlacement = read.activeStateId && !read.selectedIsGlobal
   const selectedContext: SlideNativePropertiesContext | null = node && selected ? {
-    kind: 'slide-native', draftBindingKey: key, view: node, target: { layerItemId: selected.id },
+    kind: 'slide-native', draftBindingKey: key, view: node, target: { layerItemId: selected.id }, trialFigure,
+    tableLink: tableLink ? {
+      source: linkedTable ? linkedTableSource(linkedTable, tableLink) : '已移除的表格',
+      detach: statePlacement ? undefined : () => run(() => {
+        submit([{ type: 'instance.patch', instanceId: selected.id, patch: { tableLink: null } }], liveTarget())
+      }),
+    } : undefined,
     frameLink: frameLink ? {
       anchorName: anchor ? componentInstanceDisplayName(anchor, read.project?.definitions[anchor.definitionId]) : '已移除的对象',
       relation: frameLink.relation,

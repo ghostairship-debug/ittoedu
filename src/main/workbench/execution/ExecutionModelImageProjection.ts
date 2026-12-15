@@ -41,7 +41,7 @@ export class ExecutionModelImageProjection {
     runId: string
     originals: readonly ModelChatMessage[]
     signal?: AbortSignal
-    /** Explicit context.read/imageIndexes messages bypass compression this round. */
+    /** Explicit first-send attachments and full-detail reads bypass compression this round. */
     originalMessages?: ReadonlySet<ModelChatMessage>
   }): Promise<ModelChatMessage[]> {
     input.signal?.throwIfAborted()

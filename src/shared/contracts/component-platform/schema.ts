@@ -20,12 +20,14 @@ export const componentAuthorRecordSchema = z.object({ kind: z.enum(['text', 'ima
     baseline: z.string(), context: z.array(z.object({ path: z.array(authorBindingStepSchema), value: z.string() }).strict()).optional() }).strict(),
   overrides: z.object({ text: z.string().optional(), src: z.string().optional(), style: ownRecordSchema(z.string(), z.string()).optional(),
     geometry: z.object({ translateX: z.number().finite().optional(), translateY: z.number().finite().optional(),
+      control: z.literal(true).optional(), textBlock: z.literal(true).optional(), fractionX: finite.optional(), fractionY: finite.optional(),
       scaleX: z.number().finite().positive().optional(), scaleY: z.number().finite().positive().optional(),
       width: z.number().finite().positive().optional(), height: z.number().finite().positive().optional(),
       rotation: z.number().finite().optional() }).strict().optional() }).strict(),
 }).strict() satisfies z.ZodType<ComponentAuthorRecord>
 export const componentAuthorRecordsSchema = ownRecordSchema(z.string().min(1), componentAuthorRecordSchema)
 export const componentAuthoringSchema = z.object({ records: componentAuthorRecordsSchema.optional(),
+  programBookmarks: z.array(z.object({ id, title: z.string() }).strict()).optional(),
   resourceBindings: ownRecordSchema(z.string(), id).optional() }).strict()
 
 export const componentFrameSchema = z.object({
@@ -37,7 +39,15 @@ export const componentFrameLinkSchema = z.object({
   gap: finite.optional(), padding: finite.nonnegative().optional(),
   align: z.enum(['start', 'center', 'end', 'stretch']).optional(),
 }).strict()
+export const componentTableLinkSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('chart'), tableId: id, points: ownRecordSchema(id, id), unit: z.literal('%').optional() }).strict(),
+  z.object({ kind: z.literal('readout'), tableId: id, cellId: id }).strict(),
+])
 export const componentAuthorGeometryObservationSchema = z.object({ frame: componentFrameSchema,
+  resizeMode: z.literal('scale').optional(),
+  control: z.object({ width: finite.positive().optional(), height: finite.positive().optional() }).strict().optional(),
+  textBlock: z.object({ authorKey: id, binding: componentAuthorRecordSchema.shape.binding, scope: componentAuthorRecordSchema.shape.scope,
+    width: finite.positive().optional(), height: finite.positive().optional() }).strict().optional(),
   parentToInstance: componentFrameSchema.shape.transform,
   author: componentAuthorRecordSchema.shape.overrides.shape.geometry.unwrap(),
   boxInsets: z.object({ width: finite.nonnegative(), height: finite.nonnegative() }).strict(),
@@ -101,7 +111,7 @@ export const componentVisibilitySchema = z.object({ mode: z.enum(['all', 'includ
 export const componentStateBindingsSchema = ownRecordSchema(id, id)
 export const componentInstanceSchema = z.object({
   id, definitionId: id, data: jsonValueSchema, authoring: componentAuthoringSchema.optional(),
-  stateBindings: componentStateBindingsSchema.optional(),
+  stateBindings: componentStateBindingsSchema.optional(), tableLink: componentTableLinkSchema.optional(),
   name: z.string().optional(), visible: z.boolean().optional(), locked: z.boolean().optional(), viewportPinned: z.boolean().optional(),
   visibility: componentVisibilitySchema.optional(),
   playbackInitialVisibility: z.enum(['inherit', 'hidden']).optional(), flowPlacement: componentFlowPlacementSchema.optional(), flowLayout: componentFlowBodyLayoutSchema.optional(),
@@ -324,7 +334,7 @@ export const componentOperationBatchSchema: z.ZodType<ComponentOperationBatch> =
     z.object({ type: z.literal('authoring.set'), instanceId: id, path: dataPath, value: jsonValueSchema }).strict(),
     z.object({ type: z.literal('style.set'), instanceId: id, path: dataPath, value: jsonValueSchema }).strict(),
     z.object({ type: z.literal('frame.set'), instanceId: id, frame: componentFrameSchema.nullable() }).strict(),
-    z.object({ type: z.literal('instance.patch'), instanceId: id, patch: z.object({ name: z.string().nullable().optional(), visible: z.boolean().optional(), locked: z.boolean().optional(), viewportPinned: z.boolean().nullable().optional(), playbackInitialVisibility: z.enum(['inherit', 'hidden']).optional(), visibility: componentVisibilitySchema.nullable().optional(), stateBindings: componentStateBindingsSchema.nullable().optional(), frameLink: componentFrameLinkSchema.nullable().optional() }).strict() }).strict(),
+    z.object({ type: z.literal('instance.patch'), instanceId: id, patch: z.object({ name: z.string().nullable().optional(), visible: z.boolean().optional(), locked: z.boolean().optional(), viewportPinned: z.boolean().nullable().optional(), playbackInitialVisibility: z.enum(['inherit', 'hidden']).optional(), visibility: componentVisibilitySchema.nullable().optional(), stateBindings: componentStateBindingsSchema.nullable().optional(), frameLink: componentFrameLinkSchema.nullable().optional(), tableLink: componentTableLinkSchema.nullable().optional() }).strict() }).strict(),
     z.object({ type: z.literal('instance.definition.set'), instanceId: id, definitionId: id }).strict(),
     z.object({ type: z.literal('instance.flowLayout.set'), instanceId: id, flowLayout: componentFlowBodyLayoutSchema.nullable() }).strict(),
     z.object({ type: z.literal('instance.flowPlacement.set'), instanceId: id, flowPlacement: componentFlowPlacementSchema.nullable() }).strict(),

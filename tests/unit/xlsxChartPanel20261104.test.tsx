@@ -19,6 +19,24 @@ function chart(value = 10): XlsxChartInspection {
 function snapshot(value = 10, version = 1): OfficeDocumentSnapshot { return { binding: { path: 'C:/chart.xlsx', fileVersion: 'file', bindingVersion: version }, bytes: new Uint8Array(), history: { undoDepth: version - 1, redoDepth: 0, entries: [] }, inspection: { format: 'xlsx', sheets: [{ name: 'Data', part: 'xl/worksheets/sheet2.xml', charts: [chart(value)], cells: [{ cell: 'B2', value }, { cell: 'B3', value: value + 5, formula: 'SUM(B2,5)' }] }] } } }
 
 describe('worksheet chart panel consumes the common draft', () => {
+  it('formats fractional ticks before rounding and shares the displayed values with labels, description and table', () => {
+    const current = chart(0.0025)
+    current.content!.series[0].points[1].value = 0.0075
+    Object.assign(current.content!.style, { valueMin: 0, valueMax: 0.01, showDataLabels: true })
+    current.valueAxisFormat = '0.00%'
+    current.pointLabels = { p1: '0.250%', p2: '0.750%' }
+    render(<XlsxChartPanel sheetName="Data" charts={[current]} pendingInput={false} onClose={vi.fn()} />)
+    const svg = screen.getByRole('img').querySelector('svg')!
+    const values = (attr: string) => Array.from(svg.querySelectorAll(attr), node => node.textContent)
+    expect(values('[data-chart-value-tick]')).toEqual(['0.00%', '0.25%', '0.50%', '0.75%', '1.00%'])
+    expect(values('[data-chart-data-label]')).toEqual(['0.250%', '0.750%'])
+    expect(svg.querySelector('desc')).toHaveTextContent('Base 0.250%，Result 0.750%')
+    expect(screen.getByRole('table')).toHaveTextContent('Base0.250%Result0.750%')
+    expect(screen.getByRole('cell', { name: '0.250%' })).toHaveAttribute('title', '0.0025')
+    const bars = svg.querySelector('svg')!.querySelectorAll('rect')
+    expect(Number(bars[1].getAttribute('height'))).toBeCloseTo(Number(bars[0].getAttribute('height')) * 3)
+  })
+
   it('shows native SVG, full labels and values, then changes with new snapshots and History without writing', () => {
     const onEdit = vi.fn(), props = { name: 'chart.xlsx', onEdit, onUndo: vi.fn(), onRedo: vi.fn() }
     const { rerender } = render(<XlsxFileEditor {...props} snapshot={snapshot()} />)

@@ -1,8 +1,20 @@
 import { z } from 'zod'
 import type { ImageJobSnapshot } from './images'
 import type { DocumentOperationResult } from './document'
+import type { AssetSource } from '../contracts/media-v1'
 const id = z.string().min(1).max(512), index = z.number().int().nonnegative()
 const owner = { workspaceId: id, conversationId: id, runId: id, jobId: id }
+const choiceRef = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('job'), ...owner, resourceId: id }).strict(),
+  z.object({ kind: z.literal('workspace'), workspaceId: id, resourceId: id }).strict(),
+])
+export interface WorkspaceImageChoice {
+  ref: z.infer<typeof choiceRef>
+  kind: ImageJobSnapshot['operation'] | 'search'
+  width: number
+  height: number
+  source?: AssetSource
+}
 export const imageApplyTargetSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('course-surface'), surfaceId: id }).strict(),
   z.object({ kind: z.literal('course-instance'), surfaceId: id.optional(), instanceId: id, stateId: id.nullable().optional() }).strict(),
@@ -15,6 +27,8 @@ export const imageInsertionFrameSchema = z.object({
 }).strict()
 export type ImageInsertionFrame = z.infer<typeof imageInsertionFrameSchema>
 export const imageResultsRequestSchema = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('choices'), workspaceId: id }).strict(),
+  z.object({ type: z.literal('read-choice'), ref: choiceRef, thumbnail: z.boolean() }).strict(),
   z.object({ type: z.literal('list'), workspaceId: id, conversationId: id }).strict(),
   z.object({ type: z.literal('read'), ...owner }).strict(),
   z.object({ type: z.literal('stop'), ...owner }).strict(),
@@ -26,6 +40,8 @@ export type ImageResultOwner = Omit<Extract<z.infer<typeof imageResultsRequestSc
 export interface ImageResultEvent { workspaceId: string; conversationId: string; runId: string; job: ImageJobSnapshot; source: 'builtin' | 'external-mcp'; userRequested?: boolean }
 export interface ImageResultView extends ImageResultEvent { applications: { actionId: string; documentId: string; result: DocumentOperationResult }[] }
 export interface ImageResultsDesktopAPI {
+  choices?(workspaceId: string): Promise<WorkspaceImageChoice[]>
+  readChoice?(ref: WorkspaceImageChoice['ref'], thumbnail: boolean): Promise<{ bytes: Uint8Array; mimeType: string }>
   list(input: Pick<ImageResultOwner, 'workspaceId' | 'conversationId'>): Promise<ImageResultView[]>
   read(input: ImageResultOwner): Promise<ImageResultView>
   stop(input: ImageResultOwner): Promise<ImageResultView>

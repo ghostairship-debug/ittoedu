@@ -11,7 +11,7 @@ export interface ScriptPage {
   navigation?: (HtmlSpan & { target: 'step.next' | 'step.previous' | number })[]
 }
 
-interface ScriptIssue { pageIndex?: number; message: string; code?: 'unsupported-page-navigation' | 'isolated-page-storage' }
+export interface ScriptIssue { pageIndex?: number; message: string; code?: 'unsupported-page-navigation' | 'isolated-page-storage' }
 
 /** Resolve one-based script references only after this batch has allocated its page identities. */
 export function bindPresentationNavigation(page: Pick<ScriptPage, 'content' | 'navigation'>, surfaceIds: readonly string[]): string {
@@ -55,26 +55,36 @@ function customButtonHandlers(script: string) {
   }
 }
 
-function pageFromHtml(content: string, heading: string, pageIndex: number, pageCount: number, issues: ScriptIssue[]): ScriptPage {
+export function pageFromHtml(content: string, heading: string, pageIndex: number, pageCount: number, issues: ScriptIssue[], origin: 'script' | 'inline' = 'script'): ScriptPage {
   const number = pageIndex + 1
-  const context = heading ? `呈现脚本第 ${number} 页“${heading}”` : `呈现脚本第 ${number} 页`
+  const context = (origin === 'script' ? '呈现脚本' : '') + `第 ${number} 页` + (heading ? `“${heading}”` : '')
   const page: ScriptPage = { kind: 'slide', title: heading || `第 ${number} 页` }
   const { tokens, diagnostics } = scanHtmlSource(content)
   for (const diagnostic of diagnostics)
-    issues.push({ pageIndex, message: `${context}的 HTML 有${diagnostic.message}，已保留围栏内原文供装配。` })
+    issues.push({ pageIndex, message: `${context}的 HTML 有${diagnostic.message}，已保留${origin === 'script' ? '围栏内' : ''}原文供装配。` })
   if (!tokens.some(token => token.kind === 'start-tag'
     || token.kind === 'text' && content.slice(token.span.start, token.span.end).trim())) {
-    issues.push({ pageIndex, message: `${context}的 html 围栏里没有页面内容。` })
+    issues.push({ pageIndex, message: `${context}${origin === 'script' ? '的 html 围栏里' : ''}没有页面内容。` })
     return page
   }
 
   if (!heading) {
-    const first = indexHtmlElements(content, tokens).elements.find(element => /^h[1-6]$/.test(element.name))
-    if (first) {
-      const title = decodeHtmlEntities(tokens.filter(token => token.kind === 'text'
-        && token.span.start >= first.content.start && token.span.end <= first.content.end)
+    const elements = indexHtmlElements(content, tokens).elements
+    // A styled page title often precedes h2s inside cards or exercises.
+    // Prefer a semantic h1, then read heading candidates in document order.
+    const titles = new Set(tokens.filter(token => token.attributes?.some(attribute =>
+      attribute.name === 'class' && attribute.decodedValue?.split(/\s+/).some(name => /^(?:slide-|page-)?title$/i.test(name))
+      || attribute.name === 'role' && attribute.decodedValue === 'heading')).map(token => token.span.start))
+    const candidates = [
+      ...elements.filter(element => element.name === 'h1'),
+      ...elements.filter(element => /^h[2-6]$/.test(element.name) || titles.has(element.startTag.start)),
+      ...(origin === 'inline' ? elements.filter(element => element.name === 'title') : []),
+    ]
+    for (const element of candidates) {
+      const title = decodeHtmlEntities(tokens.filter(token => (token.kind === 'text' || token.rawKind === 'rcdata')
+        && token.span.start >= element.content.start && token.span.end <= element.content.end)
         .map(token => content.slice(token.span.start, token.span.end)).join('')).trim()
-      if (title) page.title = title
+      if (title) { page.title = title; break }
     }
   }
   const steps = new Map<string, string[]>()

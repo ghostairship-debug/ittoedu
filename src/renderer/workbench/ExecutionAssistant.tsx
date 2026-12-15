@@ -1,4 +1,7 @@
 import { focusPathKey, officeFocus } from './officeFocus'
+import { useXlsxChartSources } from '../documentFiles/html/useXlsxChartSources'
+import { HtmlImageResults } from '../documentFiles/html/HtmlImageResults'
+import { serializeTsv } from '../documentFiles/office/xlsxGridModel'
 import { captureFileContext, refreshFileContextVersions, fileFocusReference, fileReferenceIdentity, fileReferenceLabel, fileReferenceLocation, fileScopeOptions, type FileReferenceChoice } from './composerFileReferences'
 import type { ExecutionFileReference } from '../../shared/workbench/fileContext'
 import { AcpAgentSelector, AcpConfigurationPicker, AcpPermissionRequests, findAcpConfigurationControl } from '../components/AcpAgentSelector'
@@ -9,7 +12,7 @@ import { elementCards } from './elementCards/elementCardController'
 import './selectionContext.css'
 import { lazy, Suspense, forwardRef, useCallback, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent } from 'react'
 import { createPortal } from 'react-dom'
-import { Workflow, File, Folder, Plus, MoreHorizontal, Sparkles, Pin, PinOff, X, Paperclip, Send, MessageSquare, Square, ListPlus, Pencil, Pause, Monitor, Hand, Play, Settings, ChevronDown, ChevronRight, SlidersHorizontal, PanelRight, PanelBottom, History, Box, Zap, Shield, Bot, MousePointer2, FileText, Plug } from 'lucide-react'
+import { Workflow, File, Folder, Plus, MoreHorizontal, Sparkles, Pin, PinOff, X, Paperclip, Images, Send, MessageSquare, Square, ListPlus, Pencil, Pause, Monitor, Hand, Play, Settings, ChevronDown, ChevronRight, SlidersHorizontal, PanelRight, PanelBottom, History, Box, Zap, Shield, Bot, MousePointer2, FileText, Plug } from 'lucide-react'
 import { ConversationInput } from './ConversationInput'
 import { studioDraftReferences, studioReferenceChoices } from './studioDraftReferences'
 import { dispatchRevealInExplorer } from './revealInExplorer'
@@ -38,7 +41,7 @@ import { ExecutionChangeReview, type ExecutionChangeReviewProps } from './Execut
 import type { UserCheckpointIndex } from '../../shared/workbench/executionReview'
 import { ExecutionQuestionCard } from './ExecutionQuestionCard'
 import { ExecutionApprovalCard } from './ExecutionApprovalCard'
-import { pendingApproval, pendingQuestion } from './executionTimelineModel'
+import { htmlDraftDocumentId, pendingApproval, pendingQuestion } from './executionTimelineModel'
 import { DEFAULT_PERMISSION_MODE, recordedPermissionMode, executionPermissionModes, permissionDescriptions, permissionLabels, permissionShortLabels, type ExecutionPermissionMode } from '../../shared/workbench/executionPermission'
 import { VisualRegionButton } from './regions/VisualRegionButton'
 import { AttachmentComposer } from './attachments/AttachmentComposer'
@@ -61,6 +64,7 @@ import { ReferenceFilename, ReferenceScopePicker } from './ReferenceScopePicker'
 import { isStudioInstruction, studioInstruction, type StudioPlan } from '../../shared/workbench/studioPlan'
 import { StudioClock, StudioSchedule } from './studio/StudioSchedule'
 const WorkflowStudio = lazy(() => import('./studio/WorkflowStudio'))
+const ExcelTrialAttachment = lazy(() => import('./ExcelTrialAttachment'))
 const StudioDesign = lazy(() => import('./studio/StudioDesign').then(module => ({ default: module.StudioDesign })))
 const StudioStoryboard = lazy(() => import('./studio/StudioStoryboard').then(module => ({ default: module.StudioStoryboard })))
 const StudioLibrary = lazy(() => import('./studio/StudioLibrary').then(module => ({ default: module.StudioLibrary })))
@@ -262,7 +266,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
   const [reviewCheckpoint, setReviewCheckpoint] = useState<UserCheckpointIndex | null>(null)
   const [checkpointBusy, setCheckpointBusy] = useState(false)
   const [forkAdvisory, setForkAdvisory] = useState<{ conversationId: string; remaining: string[] } | null>(null)
-  type Popup = 'references' | 'plus' | 'config' | 'permission' | 'native' | 'model' | 'effort' | 'dock' | 'sessions'
+  type Popup = 'references' | 'plus' | 'images' | 'trial' | 'config' | 'permission' | 'native' | 'model' | 'effort' | 'dock' | 'sessions'
   const [popup, setPopup] = useState<Popup | null>(null)
   const modelMenuOpen = popup === 'model', effortMenuOpen = popup === 'effort'
   const plusOpen = popup === 'plus', permissionOpen = popup === 'permission', configOpen = popup === 'config'
@@ -308,7 +312,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
   const generation = useRef(0), capturePromise = useRef<Promise<ExecutionDocumentReference[]> | null>(null)
   const fileOpenTicket = useRef(0)
   const locateDocumentRef = useRef(onLocateDocument); locateDocumentRef.current = onLocateDocument
-  const observedCourseOpens = useRef(new Set<string>())
+  const observedDocumentOpens = useRef(new Set<string>())
   const documentsByConversation = useRef(new Map<string, ExecutionDocumentReference[]>())
   const frozenByConversation = useRef(new Map<string, boolean>())
   const activeRef = useRef<ConversationRecord | null>(null), draftRef = useRef('')
@@ -326,6 +330,13 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
   const captureFiles = () => captureFileContext(officeFocus.capture(), filePinsRef.current, removedFileAutomatic.current)
   const openFiles = officeFocus.capture()
   const currentFile = openFiles.find(file => file.active)
+  const excel = useXlsxChartSources()
+  const selectedRange = excel.sources.find(item => item.active)
+  const trialChoices = useMemo(() => {
+    if ((!plusOpen && popup !== 'trial') || !selectedRange || selectedRange.disabledReason) return []
+    try { return excel.trials(selectedRange.id) }
+    catch { return [] }
+  }, [excel, selectedRange, plusOpen, popup])
   const currentFileScopes = currentFile && !currentFile.documentId ? fileScopeOptions(currentFile.path, currentFile) : undefined
   const fileReferences = captureFileContext(openFiles, filePins, removedFileAutomatic.current).references
   const beginNextInput = () => { removedAutomatic.current.clear(); removedFileAutomatic.current.clear(); setReferenceTurn(value => value + 1) }
@@ -801,22 +812,27 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
         .finally(() => { catchingUp = false; if (catchUpPending && !disposed) catchUp(false) })
     }
     const runReads = new Map<string, boolean>()
-    let openedCourseSequence = 0
-    const focusOpenedCourse = async (event: ExecutionEvent) => {
-      if (event.source !== 'builtin' || event.type !== 'tool' || !['completed', 'written'].includes(event.data.status ?? '')
-        || event.data.toolName !== 'file.create' || !locateDocumentRef.current) return
+    let openedDocumentSequence = 0
+    const focusCreatedDocument = async (event: ExecutionEvent) => {
+      if (event.source !== 'builtin' || !locateDocumentRef.current) return
+      const draftId = htmlDraftDocumentId(event)
+      if (!draftId && (event.type !== 'tool' || !['completed', 'written'].includes(event.data.status ?? '') || event.data.toolName !== 'file.create')) return
       const key = JSON.stringify([event.runId, event.itemId])
-      if (observedCourseOpens.current.has(key)) return
-      observedCourseOpens.current.add(key)
+      if (observedDocumentOpens.current.has(key)) return
+      observedDocumentOpens.current.add(key)
       try {
-        const output = event.data.output ?? (event.data.outputRef ? await api.blob(conversationId, event.data.outputRef) : undefined)
-        if (disposed || activeRef.current?.conversationId !== conversationId || event.sequence <= openedCourseSequence || output === undefined) return
-        const documentId = createdCourseDocumentId(output)
-        if (!documentId) return
-        openedCourseSequence = event.sequence
+        let documentId: string | null | undefined = draftId
+        if (!documentId) {
+          const output = event.data.output ?? (event.data.outputRef ? await api.blob(conversationId, event.data.outputRef) : undefined)
+          if (output === undefined) return
+          documentId = createdCourseDocumentId(output)
+        }
+        if (!documentId || disposed || activeRef.current?.conversationId !== conversationId || event.sequence <= openedDocumentSequence) return
+        openedDocumentSequence = event.sequence
         await locateDocumentRef.current?.(documentId)
       } catch {
-        if (!disposed && activeRef.current?.conversationId === conversationId) setError('工程已打开，但暂时无法显示。请在项目文件中打开。')
+        if (!disposed && activeRef.current?.conversationId === conversationId) setError(draftId
+          ? '网页草稿已创建，暂时无法显示。请在任务记录中点击“打开草稿”。' : '工程已打开，但暂时无法显示。请在项目文件中打开。')
       }
     }
     let submissionsTicket = 0
@@ -843,8 +859,8 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
       if (event.conversationId !== conversationId) return
       if (event.data.delegationChild || event.data.delegationPublishedFiles) { catchUp(false); return }
       // Only new results received by the selected built-in conversation navigate.
-      // Loading a timeline or catching up history must never reopen an old course.
-      void focusOpenedCourse(event)
+      // Loading a timeline or catching up history must never reopen an old document.
+      void focusCreatedDocument(event)
       if (windowed && event.type === 'run.end') observeEndedRun(event.runId)
       catchUp()
       if (event.type === 'run.end' || event.type === 'run.state' || runRef.current?.runId !== event.runId) {
@@ -1318,7 +1334,10 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
     } catch (failure) { setError(failure instanceof Error ? failure.message : '原生 Agent 消息未确认，请核对原提交；当前输入保留。') }
     finally { submittingRef.current = false; setBusy(false) }
   }
-  const submit = async (mode: ExecutionSubmissionMode = 'queue', retry?: ExecutionSubmissionRecord, continueRun?: ExecutionRunRecord, permissionOverride?: ExecutionPermissionMode, contentOutput?: ExecutionContentOutput, studioPlan?: StudioPlan) => {
+  const submit = async (mode: ExecutionSubmissionMode = 'queue', options: {
+    retry?: ExecutionSubmissionRecord; continueRun?: ExecutionRunRecord; contentOutput?: ExecutionContentOutput; studioPlan?: StudioPlan
+  } = {}) => {
+    const { retry, continueRun, contentOutput, studioPlan } = options
     const clicked = !retry ? captureRendererTiming() : undefined
     const selected = activeRef.current
     if (!api || !selected || submittingRef.current || attachmentBusy || !retry && !continueRun && !studioPlan && !draftRef.current.trim() && attachmentsRef.current.length === 0) return
@@ -1340,6 +1359,10 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
       if (!studioPlan) { setError('该草稿来自工作流画布，请打开画布核对并重新运行。'); return }
     }
     const command = !retry && !continueRun ? parseExecutionCommand(submittedText) : undefined
+    if ((retry?.directOutput === 'html' || continueRun?.input.directOutput === 'html') && permission === 'read-only') {
+      setError('只读模式无法新建网页草稿，输入和附件已保留。')
+      return
+    }
     if (command?.orchestration) {
       const reason = !command.instruction ? '请在 /workflow 后填写任务目标。'
         : mode === 'adjust' ? '/workflow 用于新任务；请使用“加入队列”提交，当前草稿已保留。'
@@ -1348,7 +1371,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
     }
     if (readPendingAcp(selected)) { setError('上一条原生消息尚未确认，请先核对原提交；新输入已保留。'); return }
     if (acpExternal) {
-      if (mode === 'adjust' || retry || continueRun || contentOutput) { setError('这些操作属于原内置任务；请先切回果铃内置。'); return }
+      if (mode === 'adjust' || retry || continueRun || contentOutput) { setError('请先切回果铃内置助手再进行此操作。'); return }
       await submitAcp(); return
     }
     if (api.acp && !acpState) { setError('正在确认所选 Agent，请稍后再发送。'); return }
@@ -1361,6 +1384,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
       if (retry) request = { workspaceId: retry.workspaceId, conversationId: retry.conversationId, submissionId: retry.submissionId,
         expectedRevision: selected.revision, text: retry.text, documents: structuredClone(retry.documents), attachments: structuredClone(retry.attachments),
         mode: retry.mode, ...(retry.retryOfRunId ? { retryOfRunId: retry.retryOfRunId } : {}), ...(retry.permission ? { permission: retry.permission } : {}), ...(retry.contentOutput ? { contentOutput: retry.contentOutput } : {}),
+        ...(retry.directOutput ? { directOutput: retry.directOutput } : {}),
         ...(retry.advancementMode ? { advancementMode: retry.advancementMode } : {}),
         ...(retry.studioPlan ? { studioPlan: retry.studioPlan } : {}),
         ...(retry.orchestration ? { orchestration: retry.orchestration } : {}),
@@ -1387,6 +1411,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
           ...(source.studioPlan ? { studioPlan: source.studioPlan } : {}),
           ...(source.orchestration ? { orchestration: source.orchestration } : {}),
           permission: recordedPermissionMode(source.permission), ...(source.contentOutput ? { contentOutput: source.contentOutput } : {}),
+          ...(source.directOutput ? { directOutput: source.directOutput } : {}),
           ...(source.materials ? { materials: structuredClone(source.materials) } : {}), ...(source.fileContext ? { fileContext: structuredClone(source.fileContext) } : {}) }
       }
       else if (mode === 'adjust') {
@@ -1406,7 +1431,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
         const ready = await prepareSend(capturedReferences, fileCapture.references.map(file => file.path))
         if (!ready) { setError('引用文档的输入尚未同步；请处理对应文档后重试。'); return }
         const preparedDocuments = api.prepareDocuments ? await api.prepareDocuments({ workspaceId: selected.workspaceId,
-          conversationId: selected.conversationId, documents: capturedReferences, permission: permissionOverride ?? permission }) : capturedReferences
+          conversationId: selected.conversationId, documents: capturedReferences, permission }) : capturedReferences
         if (studioPlan) {
           if (activeRef.current?.conversationId !== selected.conversationId || beforeSend !== draftRef.current)
             throw new Error('会话或草稿已更新，请在画布中重新确认。')
@@ -1418,9 +1443,8 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
         if (!current || !persisted || current.conversationId !== selected.conversationId || persisted.conversationId !== selected.conversationId) throw new Error('会话已切换，消息没有发送。')
         if (studioPlan && draftRef.current !== submittedText) throw new Error('当前草稿已改变，工作流没有发送。')
         const captured = preparedDocuments
-        const level = permissionOverride ?? permission
         request = { workspaceId: current.workspaceId, conversationId: current.conversationId, submissionId: crypto.randomUUID(),
-          expectedRevision: current.revision, text: draftRef.current, documents: documentsForPermission(captured, level), attachments: structuredClone(attachmentsRef.current), mode, permission: level, ...(contentOutput ? { contentOutput } : {}),
+          expectedRevision: current.revision, text: draftRef.current, documents: documentsForPermission(captured, permission), attachments: structuredClone(attachmentsRef.current), mode, permission, ...(contentOutput ? { contentOutput } : {}),
           ...(studioPlan ? { studioPlan } : {}),
           ...(parseExecutionCommand(draftRef.current).orchestration ? { orchestration: 'workflow' as const } : {}),
           ...(materials ? { materials: structuredClone(materials) } : {}), fileContext: refreshFileContextVersions(fileCapture, officeFocus.capture()) }
@@ -1442,6 +1466,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
           ...(request.studioPlan ? { studioPlan: request.studioPlan } : {}),
           ...(request.orchestration ? { orchestration: request.orchestration } : {}),
           ...(request.contentOutput ? { contentOutput: request.contentOutput } : {}),
+          ...(request.directOutput ? { directOutput: request.directOutput } : {}),
           ...(request.advancementMode ? { advancementMode: request.advancementMode } : {}),
           ...(request.materials ? { materials: structuredClone(request.materials) } : {}),
           ...(request.fileContext ? { fileContext: structuredClone(request.fileContext) } : {}),
@@ -1495,6 +1520,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
           ...(request.studioPlan ? { studioPlan: request.studioPlan } : {}),
           ...(request.orchestration ? { orchestration: request.orchestration } : {}),
           ...(request.contentOutput ? { contentOutput: request.contentOutput } : {}),
+          ...(request.directOutput ? { directOutput: request.directOutput } : {}),
           ...(request.advancementMode ? { advancementMode: request.advancementMode } : {}),
           ...(request.materials ? { materials: structuredClone(request.materials) } : {}),
           ...(request.fileContext ? { fileContext: structuredClone(request.fileContext) } : {}),
@@ -1537,7 +1563,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
     pinDraftContext(activeRef.current.conversationId, refs)
     capturePromise.current = null
     draftRef.current = request.instruction; setDraft(request.instruction)
-    void submit('queue', undefined, undefined, undefined, request.contentOutput)
+    void submit('queue', { contentOutput: request.contentOutput })
   }
   useEffect(() => workbenchSelection.onRequest(request => contextualHandler.current(request)), [])
   /** "+" menu: reference the current document, or its current selection, for this message. */
@@ -1733,6 +1759,16 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
     ? ref => api.blob(active.conversationId, ref) : undefined, [api, active?.conversationId])
   const searchTimelineEvents = useMemo<ExecutionTimelineProps['searchEvents']>(() => api && active
     ? input => api.searchEvents({ conversationId: active.conversationId, ...input }) : undefined, [api, active?.conversationId])
+  const openHtmlReply = useMemo<ExecutionTimelineProps['onOpenHtmlReply']>(() =>
+    api?.openReplyHtml && active && onLocateDocument ? async (runId, source) => {
+      const { workspaceId, conversationId } = active
+      const ticket = ++fileOpenTicket.current
+      const result = await api.openReplyHtml!({ workspaceId, conversationId, runId, source })
+      if (ticket !== fileOpenTicket.current || activeRef.current?.conversationId !== conversationId) return
+      await locateDocumentRef.current?.(result.documentId)
+      if (result.missing.length) setError('网页已打开。缺少本地文件 ' + result.missing.join('、'))
+      surface?.showDocument()
+    } : undefined, [api, active?.conversationId, active?.workspaceId, !!onLocateDocument, surface?.showDocument])
   const openSavedFile = useMemo<ExecutionTimelineProps['onOpenSavedFile']>(() => api && active ? (runId, itemId) => {
     const conversationId = active.conversationId, ticket = generation.current, openTicket = ++fileOpenTicket.current
     void api.run(runId).then(record => {
@@ -1823,7 +1859,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
         onRun={plan => {
           if (!active || activeRef.current?.conversationId !== active.conversationId || draft !== draftRef.current || submittingRef.current) return
           if (surface) surface.expand(); else closeStudio()
-          void submit('queue', undefined, undefined, undefined, undefined, plan)
+          void submit('queue', { studioPlan: plan })
         }}
         library={<StudioLibrary workspaceId={workspaceId} onInsert={insertStudioDraft}/>}
         design={<StudioDesign workspaceId={workspaceId} onInsert={insertStudioDraft}/>}
@@ -1831,6 +1867,9 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
         schedule={<StudioSchedule workspaceId={workspaceId} api={api} settingsAPI={settingsAPI} onCreated={refreshScheduledConversations}/>} />
     </Suspense>
   const displayDraft = useMemo(() => studioDraftReferences(draft), [draft])
+  const sendDisabled = !active || busy || Boolean(acpState && ['installing', 'switching', 'authenticating'].includes(acpState.phase))
+    || Boolean(pendingAcp) || attachmentBusy || Boolean(api?.acp && !acpState) || acpExternal && acpState?.phase !== 'ready'
+    || (!draft.trim() && attachments.length === 0)
   const updateText = (value: string) => { setDraft(value); draftRef.current = value }
   const firstDocument = documents[0]
   const firstFile = fileReferences[0]
@@ -2090,6 +2129,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
           </header>
         </section>}
         <ExecutionTimeline {...(timelineWindow ? { window: timelineWindow } : { projection, userMessages: userHistory.messages })} readingStates={timelineReadings.current} latestRequest={latestRequest} imageResults={active?.conversationId === (selectedTimelinePage?.conversationId ?? projection.conversationId) ? window.desktopAPI?.imageResults : undefined} workspaceId={active?.workspaceId} onLocateDocument={onLocateDocument} onOpenSavedFile={openSavedFile} readBlob={readTimelineBlob} searchEvents={searchTimelineEvents} historySearchOpen={historySearchOpen} onHistorySearchClose={() => setHistorySearchOpen(false)}
+          onOpenHtmlReply={openHtmlReply}
           delegation={delegationTimeline?.ownerConversationId === (selectedTimelinePage?.conversationId ?? projection.conversationId) ? delegationTimeline : undefined}
           onFirstVisible={api?.timing ? (taskId, itemId, stamp) => {
             const owner = timedSubmissions.current.get(taskId)
@@ -2115,7 +2155,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
         </section>}
         {connectionFailure(run) && <div className="execution-assistant__submission-note" role="alert">
           <p>{connectionFailure(run)}</p>
-          <button type="button" disabled={busy || !submissions.some(item => item.runId === run!.runId)} onClick={() => void submit('queue', undefined, run!)}>连接恢复后继续此任务</button>
+          <button type="button" disabled={busy || !submissions.some(item => item.runId === run!.runId)} onClick={() => void submit('queue', { continueRun: run! })}>连接恢复后继续此任务</button>
         </div>}
 
         {submissions.filter(item => item.state !== 'accepted' && item.state !== 'cancelled').map(item => <article className={`execution-assistant__submission execution-assistant__submission--${item.state}`} key={item.submissionId} aria-label="待处理消息">
@@ -2128,7 +2168,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
           <div className="execution-assistant__submission-actions">
             {item.state === 'queued' && <button type="button" onClick={() => void runQueuedNow(item)} disabled={busy}>立即执行（先停止当前任务）</button>}
             {item.state === 'queued' && <button type="button" onClick={() => void removeQueued(item)} disabled={busy}>删除排队消息</button>}
-            {(item.state === 'starting' || item.failure?.code === 'ack-unconfirmed') && <button type="button" onClick={() => void submit(item.mode, item)} disabled={busy}>用同一提交确认</button>}
+            {(item.state === 'starting' || item.failure?.code === 'ack-unconfirmed') && <button type="button" onClick={() => void submit(item.mode, { retry: item })} disabled={busy}>用同一提交确认</button>}
             {(item.state === 'failed' || item.state === 'starting' && item.failure) && <button type="button" onClick={() => restoreSubmission(item)} disabled={busy}>恢复到输入框</button>}
           </div>
         </article>)}
@@ -2193,12 +2233,15 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
           })} onChange={(value, previous) => changeOwnedAttachments(owner.conversation, previous, value)}>
           {actions => owner.conversation.conversationId !== active?.conversationId ? null : <div className="execution-assistant__input-row">
             <div className="execution-assistant__plus">
-              <button type="button" className="execution-assistant__plus-button" aria-label="添加" title="添加材料与引用" aria-haspopup="menu" aria-expanded={plusOpen}
+              <button type="button" className="execution-assistant__plus-button" aria-label="添加" title="添加材料与引用" aria-haspopup="menu" aria-expanded={plusOpen || popup === 'images'}
                 disabled={!active || busy} onClick={event => togglePopup('plus', event.currentTarget)}><Plus size={20}/></button>
               {createPortal(<div ref={plusOpen ? popupRef : null} className="execution-assistant__popup execution-assistant__add-menu"
                 role="menu" aria-label="添加内容" hidden={!plusOpen} style={popupPosition}>
                 {!acpExternal && <>
                   <button type="button" role="menuitem" disabled={!actions.canAdd} onClick={() => { setPopup(null); actions.addFiles() }}><Paperclip size={16}/>添加附件（图片或文档）</button>
+                  {window.desktopAPI?.imageResults?.choices && window.desktopAPI.imageResults.readChoice &&
+                    <button type="button" role="menuitem" aria-haspopup="dialog" disabled={!actions.canAdd}
+                      onClick={() => setPopup('images')}><Images size={16}/>从图片成果添加</button>}
                   <button type="button" role="menuitem" disabled={!actions.canReference} onClick={() => { setPopup(null); mentionButton.current?.click() }}><Folder size={16}/>引用工作空间文件</button>
                 </>}
                 {surface?.mode === 'studio' ? studioReferenceChoices(surface).map(({ id, label, detail, source }) => <button key={id} type="button" role="menuitem" title={detail} onClick={() => {
@@ -2209,6 +2252,16 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
                 }}>{id === 'studio-canvas' ? <FileText size={16}/> : <MousePointer2 size={16}/>}引用{label}</button>) : (!surface || surface.hasDocument) && <>
                   <button type="button" role="menuitem" onClick={() => void changeFocusedReference('file')}><FileText size={16}/>{currentFileScopes ? '引用当前文件' : '引用当前文档'}</button>
                   <button type="button" role="menuitem" onClick={() => void changeFocusedReference('focus')}><MousePointer2 size={16}/>引用当前选区</button>
+                  {selectedRange && !acpExternal && <button type="button" role="menuitem"
+                    title={selectedRange.label + '，将可见值放入输入框，发送前可以修改'} onClick={() => {
+                      setPopup(null)
+                      try {
+                        const { rows, label } = excel.read(selectedRange.id)
+                        insertStudioDraft(label + '\n' + serializeTsv(rows))
+                      } catch (error) { setError((error as Error).message) }
+                    }}><FileText size={16}/>把 Excel 选区数值放入消息</button>}
+                  {!acpExternal && trialChoices.length > 0 && <button type="button" role="menuitem"
+                    onClick={() => setPopup('trial')}><FileText size={16}/>添加 Excel 试算</button>}
                   {currentFileScopes?.filter(option => option.id !== 'file').map(option => <button key={option.id} type="button" role="menuitem"
                     disabled={!option.available} onClick={() => void changeFocusedReference(option.id)}><FileText size={16}/>引用{option.label}</button>)}
                 </>}
@@ -2216,6 +2269,21 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
                   <div onClick={() => setPopup(null)}><VisualRegionButton documents={currentDocuments} allowMediaEdit={permission !== 'read-only'} disabled={!actions.canAdd || busy || attachmentBusy}
                     report={setError} add={(bytes, region) => { actions.addRegion(bytes, region); requestAnimationFrame(() => composerRef.current?.focus()) }} /></div>}
                 <p>{acpExternal ? '原生助手支持文字和当前内容。添加本地材料请切回果铃内置助手。' : '也可以直接粘贴或拖入图片、文档。'}</p>
+              </div>, document.body)}
+              {popup === 'trial' && selectedRange && trialChoices.length > 0 && createPortal(
+                <div ref={popupRef} className="execution-assistant__popup execution-assistant__reference-panel"
+                  role="dialog" aria-label="添加 Excel 试算" style={{ ...popupPosition, width: 'min(310px, calc(100vw - 16px))' }}>
+                  <header>添加 Excel 试算<button type="button" aria-label="关闭试算" onClick={closePopup}><X size={15}/></button></header>
+                  <Suspense fallback={<p role="status">正在读取选区…</p>}>
+                    <ExcelTrialAttachment key={selectedRange.id} workspace={owner.directory} range={selectedRange} excel={excel} choices={trialChoices}
+                      actions={actions} insert={text => { insertStudioDraft(text); setPopup(null) }} />
+                  </Suspense>
+                </div>, document.body)}
+              {popup === 'images' && createPortal(<div ref={popupRef} className="execution-assistant__popup execution-assistant__reference-panel"
+                role="dialog" aria-label="从图片成果添加" style={popupPosition}>
+                <header>添加图片成果<button type="button" aria-label="关闭图片成果" onClick={closePopup}><X size={15}/></button></header>
+                <HtmlImageResults workspaceId={owner.conversation.workspaceId} busy={!actions.canAdd}
+                  choose={item => { actions.addImageResult(item); closePopup() }} />
               </div>, document.body)}
             </div>
             <ConversationInput inputRef={composerRef} mentionRef={mentionButton} value={panelControls ? displayDraft.body : draft} disabled={!active} readOnly={busy}
@@ -2257,16 +2325,16 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
                 {taskBrowser.state === 'human' ? <Play size={15} /> : <Hand size={15} />}</button></>}
             {!acpExternal && run && ['queued', 'running', 'stopping'].includes(run.status) && <button type="button" aria-label={run.status === 'stopping' ? '正在停止…' : '停止当前'} title="停止当前" onClick={() => void stop()} disabled={busy || run.status === 'stopping'}><Square size={15} /></button>}
             {!acpExternal && run?.status === 'running' && submissions.some(item => item.state === 'queued') && <button type="button" aria-label="停止并暂停后续" title="停止并暂停后续" disabled={busy} onClick={() => void stop(true)}><Pause size={15} /></button>}
-            {!acpExternal && run && ['queued', 'running'].includes(run.status) && <button type="button" onClick={() => { composerRef.current?.focus(); void submit('adjust') }}
+            {!acpExternal && run && !run.input.directOutput && ['queued', 'running'].includes(run.status) && <button type="button" onClick={() => { composerRef.current?.focus(); void submit('adjust') }}
               disabled={!active || busy || attachmentBusy || !draft.trim() || attachments.length > 0 || permission !== recordedPermissionMode(run.input.permission)}
               aria-label="调整当前任务" title="在原任务的范围内继续；新增材料或权限请加入队列。"><Pencil size={15} /></button>}
-            <button type="button" className="primary-button" aria-label={!acpExternal && run && ['queued', 'running', 'stopping'].includes(run.status) ? '加入队列' : '发送'} title={!acpExternal && run && ['queued', 'running', 'stopping'].includes(run.status) ? '加入队列' : '发送'} onClick={() => { composerRef.current?.focus(); void submit('queue') }} disabled={!active || busy || Boolean(acpState && ['installing', 'switching', 'authenticating'].includes(acpState.phase)) || Boolean(pendingAcp) || attachmentBusy || Boolean(api?.acp && !acpState) || acpExternal && acpState?.phase !== 'ready' || (!draft.trim() && attachments.length === 0)}>{!acpExternal && run && ['queued', 'running', 'stopping'].includes(run.status) ? <ListPlus size={16} /> : <Send size={17} />}</button>
+            <button type="button" className="primary-button" aria-label={!acpExternal && run && ['queued', 'running', 'stopping'].includes(run.status) ? '加入队列' : '发送'} title={!acpExternal && run && ['queued', 'running', 'stopping'].includes(run.status) ? '加入队列' : '发送'} onClick={() => { composerRef.current?.focus(); void submit('queue') }} disabled={sendDisabled}>{!acpExternal && run && ['queued', 'running', 'stopping'].includes(run.status) ? <ListPlus size={16} /> : <Send size={17} />}</button>
           </div>}
           </div>}
         </AttachmentComposer></div>)}
         {panelControls ? <>
           <button ref={configButton} type="button" className="execution-assistant__config" aria-label="配置" title="配置助手、模型和权限"
-            aria-haspopup="dialog" aria-expanded={Boolean(popup && !plusOpen && popup !== 'references')} onClick={event => togglePopup('config', event.currentTarget)}>
+            aria-haspopup="dialog" aria-expanded={Boolean(popup && !plusOpen && popup !== 'images' && popup !== 'references')} onClick={event => togglePopup('config', event.currentTarget)}>
             <SlidersHorizontal size={17}/><span>配置</span>
           </button>
           {createPortal(<div ref={configOpen ? popupRef : null} className="execution-assistant__popup execution-assistant__config-panel"

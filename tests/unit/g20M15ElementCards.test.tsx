@@ -1,15 +1,16 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { SelectionQuickBar } from '../../src/renderer/editing/quickbar/SelectionQuickBar'
+import { HtmlTargetAiButton } from '../../src/renderer/documentFiles/html/HtmlTargetAiButton'
 import { ElementTextCardLayer } from '../../src/renderer/workbench/elementCards/ElementTextCards'
 import { ElementAiButton } from '../../src/renderer/workbench/elementCards/ElementAiCard'
 import { ElementCardIndicator } from '../../src/renderer/workbench/elementCards/ElementCardIndicator'
 import { ElementCardController, elementCardKey, elementCards, type ElementCardView } from '../../src/renderer/workbench/elementCards/elementCardController'
-import type { SelectionCapture } from '../../src/renderer/workbench/SelectionContextController'
+import { workbenchSelection, type SelectionCapture } from '../../src/renderer/workbench/SelectionContextController'
 import type { ConversationElementScope, ConversationRecord } from '../../src/shared/workbench/conversations'
 import type { DocumentHostAPI } from '../../src/shared/workbench/desktop'
 import type { DocumentSnapshot } from '../../src/shared/workbench/document'
-import type { ExecutionRunRecord } from '../../src/shared/workbench/execution'
+import { directOutputIssue, type ExecutionRunRecord } from '../../src/shared/workbench/execution'
 import { executionDesktopRequestSchema, type ElementChangeView, type ElementRevertResult, type ExecutionDesktopAPI, type ExecutionSelectionTarget, type ExecutionSendInput, type ExecutionSubmissionRecord } from '../../src/shared/workbench/executionDesktop'
 import type { ExecutionEvent } from '../../src/shared/workbench/executionEvents'
 import type { ExecutionSettingsView } from '../../src/shared/workbench/executionSettings'
@@ -506,6 +507,94 @@ it('M15 the card undoes and redoes its latest request, and asks before overwriti
     act(() => d.close('doc'))
     window.desktopAPI = undefined as unknown as typeof window.desktopAPI
   }
+})
+
+it('sends a selected HTML heading as plain text only for the explicit click and retains normal editing and undo', async () => {
+  const f = executionFixture(), previous = window.desktopAPI
+  window.desktopAPI = { execution: f.execution, executionSettings: settings() } as unknown as typeof window.desktopAPI
+  elementCards.setWorkspace('html-workspace')
+  const snapshot = { documentId: 'doc', epoch: 'epoch', revision: 1, model: { kind: 'text', source: '<h1>旧标题</h1>' } } as DocumentSnapshot
+  const unregister = workbenchSelection.register('doc', async () => snapshot)
+  const heading = { kind: 'html-author-field' as const, authorKey: 'heading', field: 'text' as const, source: { from: 4, to: 7 },
+    record: { kind: 'text' as const, binding: { kind: 'dom' as const, path: [{ tag: 'h1', index: 0 }], textIndex: 0, baseline: '旧标题' }, overrides: {} } }
+  try {
+    render(<><ElementTextCardLayer /><HtmlTargetAiButton committed={snapshot} target={{
+      report: { kind: 'text', handle: 'heading', domPath: [], rawText: '旧标题', sectionOrder: null, attributeName: null,
+        rect: { x: 0, y: 0, width: 30, height: 12 }, scriptCreated: false, authoring: { authorKey: heading.authorKey, record: heading.record } },
+      resolved: { handle: 'heading', status: 'editable', locator: { documentId: 'doc', epoch: 'epoch', revision: 1, bindingVersion: 1,
+        targetKind: 'text', elementSpan: { start: 0, end: 12 }, valueSpan: { start: 4, end: 7 }, expectedRaw: '旧标题', attributeName: null } },
+    }} /></>)
+    fireEvent.click(screen.getByRole('button', { name: 'AI 修改' }))
+    const card = within(await screen.findByRole('dialog', { name: 'AI 修改：“旧标题”' }))
+    const input = card.getByRole('textbox', { name: 'AI 修改要求' })
+    act(() => elementCards.setPermission('read-only'))
+    expect(card.queryByRole('button', { name: '只改文字' })).toBeNull()
+    act(() => elementCards.setPermission('full'))
+    fireEvent.change(input, { target: { value: '改成新标题' } })
+    fireEvent.click(card.getByRole('button', { name: '只改文字' }))
+    await waitFor(() => expect(f.api.send).toHaveBeenCalledOnce())
+    const first = f.api.send.mock.calls[0]![0]
+    expect(first).toMatchObject({ text: '改成新标题', directOutput: 'text', contentOutput: { kind: 'content', documentId: 'doc', target: heading },
+      documents: [{ selection: [heading], writable: [heading] }] })
+    expect(directOutputIssue(first)).toBeUndefined()
+    const change = { fields: ['文字'], target: heading, epoch: 'epoch', revision: 2, content: '新标题' }
+    act(() => { f.finish('c1', 'run-1', { ...change, state: 'applied' }) })
+    const undo = card.getByRole('button', { name: '撤销这张卡的 AI 修改' })
+    await waitFor(() => expect(undo).toBeEnabled())
+    const undone = { ...change, submissionId: first.submissionId, state: 'undone' as const, revision: 3, content: '旧标题' }
+    f.changes.set(first.submissionId, undone)
+    f.reverts.push({ status: 'applied', change: undone })
+    fireEvent.click(undo)
+    await waitFor(() => expect(card.getByRole('button', { name: '重做这张卡的 AI 修改' })).toBeEnabled())
+    fireEvent.change(input, { target: { value: '标题加粗' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    await waitFor(() => expect(f.api.send).toHaveBeenCalledTimes(2))
+    const normal = f.api.send.mock.calls[1]![0]
+    expect(normal).not.toHaveProperty('directOutput')
+    expect(normal).toMatchObject({ text: '标题加粗', contentOutput: first.contentOutput, documents: [{ revision: 3, writable: [{ kind: 'document' }] }] })
+  } finally {
+    act(() => { elementCards.forgetDocument('doc'); elementCards.setWorkspace(null); elementCards.setPermission('full') })
+    unregister(); window.desktopAPI = previous
+  }
+})
+
+it('offers explicit direct text only for the selected standalone program field without changing ordinary sends', async () => {
+  const f = executionFixture(), cards = new ElementCardController({ execution: () => f.execution, settings: () => settings() })
+  cards.setWorkspace('workspace')
+  const root = { kind: 'course-instance' as const, instanceId: 'program', surfaceId: 'program' }
+  const field = { ...root, authorField: { kind: 'text' as const, initialValue: '✦', authorKey: 'marker', bindingStatus: 'bound' as const,
+    binding: { kind: 'dom' as const, path: [{ tag: 'button', index: 0 }], textIndex: 0, baseline: '✦' } } }
+  const ensure = (target: ExecutionSelectionTarget) => cards.ensure({ documentId: 'doc', target, label: '所选内部文字' })
+  for (const other of [root, { ...field, surfaceId: 'slide' }, { ...field, authorField: { ...field.authorField, kind: 'image' as const } }])
+    expect(cards.view(ensure(other))?.canDirectText).toBe(false)
+  const key = ensure(field)
+  cards.setPermission('read-only')
+  expect(cards.view(key)?.canDirectText).toBe(false)
+  cards.setPermission('workspace')
+  expect(cards.view(key)?.canDirectText).toBe(true)
+  await cards.send(key, '改为月', textCapture(field, 3), 'text')
+  const direct = f.api.send.mock.calls[0]![0]
+  expect(directOutputIssue(direct)).toBeUndefined()
+  expect(direct).toMatchObject({ directOutput: 'text', contentOutput: { kind: 'content', documentId: 'doc', target: field },
+    documents: [{ revision: 3, selection: [field], writable: [field] }] })
+  await cards.send(key, '调整样式', textCapture(field, 3))
+  const normal = f.api.send.mock.calls[1]![0]
+  expect(normal).not.toHaveProperty('directOutput')
+  expect(normal).not.toHaveProperty('contentOutput')
+  expect(normal.documents[0]!.writable).toEqual([{ kind: 'document' }])
+})
+
+it('does not offer direct text output for an HTML image or a field without a content target', () => {
+  const cards = new ElementCardController({ execution: () => undefined, settings: () => undefined })
+  const image = { kind: 'html-author-field' as const, field: 'src' as const, authorKey: 'photo',
+    record: { kind: 'image' as const, binding: { kind: 'dom' as const, path: [{ tag: 'img', index: 0 }], baseline: 'a.png' }, overrides: {} } }
+  const location = { documentId: 'doc', label: '图片', anchor: { left: 0, top: 0 } }
+  const key = cards.openText({ ...location, target: image, capture: textCapture(image, 1), content: 'a.png',
+    contentOutput: { kind: 'content', documentId: 'doc', target: image } })
+  expect(cards.view(key)?.canDirectText).toBe(false)
+  const text = { ...image, field: 'text' as const, record: { ...image.record, kind: 'text' as const } }
+  cards.rebindText(key, { ...location, target: text, capture: textCapture(text, 2), content: '标题' })
+  expect(cards.view(key)?.canDirectText).toBe(false)
 })
 
 it('M15 a text card sends to where its text is now, waits for the previous request, and ends when closed', async () => {

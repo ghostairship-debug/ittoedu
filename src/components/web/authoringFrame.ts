@@ -12,6 +12,27 @@ export function createAuthoringFrameGeometry() {
     const xs = corners.map(value => value.x), ys = corners.map(value => value.y)
     return { x: Math.min(...xs), y: Math.min(...ys), width: Math.max(...xs) - Math.min(...xs), height: Math.max(...ys) - Math.min(...ys) }
   }
+  const viewportLinearMatrix = (element: Element): Matrix | undefined => {
+    const view = element.ownerDocument.defaultView
+    if (!view?.DOMMatrix) return
+    const MatrixClass = view.DOMMatrix
+    let linear: Matrix = [1, 0, 0, 1, 0, 0]
+    for (let node: Element | null = element; node; node = node.parentElement ?? (node.getRootNode() as ShadowRoot).host ?? null) {
+      const style = view.getComputedStyle(node)
+      if (style.display === 'none' || style.opacity !== '' && Number(style.opacity) === 0) return
+      const transform = new MatrixClass(style.transform === 'none' || !style.transform ? undefined : style.transform)
+      if (!transform.is2D) return
+      const rotate = style.rotate && style.rotate !== 'none' ? /^(?:z\s+)?(-?[\d.]+)(deg|rad|turn)$/.exec(style.rotate) : undefined
+      if (style.rotate && style.rotate !== 'none' && !rotate) return
+      const angle = rotate ? Number(rotate[1]) * (rotate[2] === 'deg' ? Math.PI / 180 : rotate[2] === 'turn' ? Math.PI * 2 : 1) : 0
+      const scale = style.scale && style.scale !== 'none' ? style.scale.split(/\s+/).map(Number) : [1, 1]
+      if (scale.some(value => !Number.isFinite(value)) || scale.length > 2) return
+      const zoom = parseFloat(style.zoom) || 1, x = scale[0]! * zoom, y = (scale[1] ?? scale[0])! * zoom
+      linear = multiply(multiply([Math.cos(angle) * x, Math.sin(angle) * x, -Math.sin(angle) * y, Math.cos(angle) * y, 0, 0],
+        [transform.a, transform.b, transform.c, transform.d, 0, 0]), linear)
+    }
+    return linear
+  }
   const frameMatrix = (frame: HTMLIFrameElement, childSize?: { width: number; height: number }): Matrix | undefined => {
     const view = frame.ownerDocument.defaultView, rect = frame.getBoundingClientRect()
     if (!view || !rect.width || !rect.height) return
@@ -26,23 +47,8 @@ export function createAuthoringFrameGeometry() {
     const width = !MatrixClass && frame.offsetWidth || (Number.isFinite(cssWidth) ? cssWidth + (css.boxSizing === 'border-box' ? 0 : paddingX + borderX) : frame.offsetWidth || frame.clientWidth || rect.width)
     const height = !MatrixClass && frame.offsetHeight || (Number.isFinite(cssHeight) ? cssHeight + (css.boxSizing === 'border-box' ? 0 : paddingY + borderY) : frame.offsetHeight || frame.clientHeight || rect.height)
     if (!(width > 0 && height > 0)) return
-    let linear: Matrix = [1, 0, 0, 1, 0, 0]
-    if (MatrixClass) {
-      for (let node: Element | null = frame; node; node = node.parentElement ?? (node.getRootNode() as ShadowRoot).host ?? null) {
-        const style = view.getComputedStyle(node)
-        if (style.display === 'none' || style.opacity !== '' && Number(style.opacity) === 0) return
-        const transform = new MatrixClass(style.transform === 'none' || !style.transform ? undefined : style.transform)
-        if (!transform.is2D) return
-        const rotate = style.rotate && style.rotate !== 'none' ? /^(?:z\s+)?(-?[\d.]+)(deg|rad|turn)$/.exec(style.rotate) : undefined
-        if (style.rotate && style.rotate !== 'none' && !rotate) return
-        const angle = rotate ? Number(rotate[1]) * (rotate[2] === 'deg' ? Math.PI / 180 : rotate[2] === 'turn' ? Math.PI * 2 : 1) : 0
-        const scale = style.scale && style.scale !== 'none' ? style.scale.split(/\s+/).map(Number) : [1, 1]
-        if (scale.some(value => !Number.isFinite(value)) || scale.length > 2) return
-        const zoom = number(style.zoom) || 1, x = scale[0]! * zoom, y = (scale[1] ?? scale[0])! * zoom
-        linear = multiply(multiply([Math.cos(angle) * x, Math.sin(angle) * x, -Math.sin(angle) * y, Math.cos(angle) * y, 0, 0],
-          [transform.a, transform.b, transform.c, transform.d, 0, 0]), linear)
-      }
-    } else linear = [rect.width / width, 0, 0, rect.height / height, 0, 0]
+    const linear: Matrix | undefined = MatrixClass ? viewportLinearMatrix(frame) : [rect.width / width, 0, 0, rect.height / height, 0, 0]
+    if (!linear) return
     const bounds = transformRect({ x: 0, y: 0, width, height }, linear)
     linear[4] = rect.left - bounds.x; linear[5] = rect.top - bounds.y
     const contentWidth = Math.max(0, width - borderX - paddingX), contentHeight = Math.max(0, height - borderY - paddingY)
@@ -59,5 +65,5 @@ export function createAuthoringFrameGeometry() {
     const combined = multiply([matrix[0], matrix[1], matrix[2], matrix[3], 0, 0], local)
     return { ...style, transform: `matrix(${combined.join(',')})`, 'transform-origin': '0 0' }
   }
-  return { frameMatrix, transformTextStyle, multiply, transformRect }
+  return { frameMatrix, transformTextStyle, multiply, transformRect, viewportLinearMatrix }
 }

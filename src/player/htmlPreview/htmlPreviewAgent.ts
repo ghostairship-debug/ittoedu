@@ -1,10 +1,11 @@
 import { indexHtmlElements } from '../../shared/html/htmlSourceScanner'
 import { mountPagination, type HtmlPreviewPagination } from './htmlPreviewPagination'
 import { mountPlaceholders } from './htmlPreviewPlaceholders'
+import { watchHtmlPreviewDiagnostics } from './htmlPreviewDiagnostics'
 import { HTML_PREVIEW_TARGET_MAX, htmlPreviewTargetReportSchema } from '../../shared/workbench/htmlPreview'
 import type { z } from 'zod'
 import type { HtmlPointProbeRequest } from '../../shared/workbench/htmlPreview'
-import { probeHtmlElements } from './probeHtmlElements'
+import { createElementDragPreview, probeHtmlElements } from './probeHtmlElements'
 import { authoringMutationRoots, createDomAuthoring } from '../../components/web/authoringDom'
 import { createNestedDomAuthoring } from '../../components/web/nestedAuthoringDom'
 import { installHtmlFrameAuthoring } from '../../shared/html/htmlFrameAuthoring'
@@ -20,7 +21,7 @@ type Patch = { type: 'html-preview.patch'; loadId: string; handle: string; kind:
 type Navigate = { type: 'html-preview.navigate'; loadId: string; index: number }
 type Restore = { type: 'html-preview.restore'; loadId: string; index: number; scroll: number }
 type EditMode = { type: 'html-preview.edit-mode'; loadId: string; requestId: string; enabled: boolean }
-type Visibility = { type: 'html-preview.visibility'; loadId: string; active: boolean }
+type Visibility = { type: 'html-preview.visibility'; loadId: string; active: boolean; bottomInset?: number }
 type ConfirmTargets = { type: 'html-preview.confirm-targets'; loadId: string; scanId: string; handles: string[] }
 type RefreshTargets = { type: 'html-preview.refresh-targets'; loadId: string }
 type Selection = { type: 'html-preview.selection'; loadId: string; handle: string | null; editable: boolean; editing?: boolean }
@@ -146,9 +147,11 @@ function editableText(node: Text): boolean {
 /** Runs inside the sandboxed HTML document. It reports observations only and never writes project files. */
 type PreviewInputOwner = { options: Parameters<typeof installAuthoringInputArbitration>[1]; release(): void }
 
-export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: RuntimeNodeTracking, inheritedInput?: PreviewInputOwner): () => void {
+export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: RuntimeNodeTracking, inheritedInput?: PreviewInputOwner,
+  earlyDiagnostics?: ReturnType<typeof watchHtmlPreviewDiagnostics>): () => void {
   const win = doc.defaultView
   if (!win || !doc.body) return () => {}
+  const diagnostics = earlyDiagnostics ?? watchHtmlPreviewDiagnostics(doc)
   const tracking = inheritedTracking ?? trackScriptMutations(doc)
   const inputOptions: PreviewInputOwner['options'] = inheritedInput?.options ?? { editing: () => false, select: () => {} }
   const releaseInput = inheritedInput?.release ?? installAuthoringInputArbitration(doc, inputOptions)
@@ -467,7 +470,7 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
   }
   const observer = new MutationObserver(records => {
     const roots = mutationRoots(records)
-    if (roots.length) { pruneDisconnected(); scheduleDiscovery(true, roots) }
+    if (roots.length) { pruneDisconnected(); scheduleDiscovery(true, roots); diagnostics.layoutChanged() }
   })
   observer.observe(doc.body, { subtree: true, childList: true, characterData: true, attributes: true, attributeOldValue: true })
   const onViewportChange = () => scheduleDiscovery(false)
@@ -483,6 +486,7 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
   const setVisible = (value: boolean) => {
     if (visible === value) return
     visible = value
+    diagnostics.setActive(value)
     authoring.setActive?.(value)
     frameBridge.setVisibility(value)
     if (!visible) { hovered = null; authoring.suppressText(); resetCursors(); drawMarkers() }
@@ -657,6 +661,7 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
   }
   syncDocuments()
   doc.addEventListener('load', childLoaded, true)
+  const elementDrag = createElementDragPreview()
   const onMessage = (event: MessageEvent<Command>) => {
     if (event.source !== win.parent || !event.data || typeof event.data !== 'object') return
     const message = event.data
@@ -665,13 +670,14 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
       leaseId = message.leaseId
       loadId = message.loadId
       send({ event: 'ready', sectionCount: pagination.pageCount, sectionsAmbiguous: indexed.sectionsAmbiguous })
+      diagnostics.connect(messages => send({ event: 'diagnostics', messages }))
       return
     }
     if (!loadId || message.loadId !== loadId) return
     if (message.type === 'html-preview.inspect-points' && visible) {
       if (typeof message.requestId !== 'string' || !Array.isArray(message.points) || message.points.length > HTML_PREVIEW_TARGET_MAX) return
       const probes = readAuthoring(() => probeHtmlElements(doc, message.points, message.includeAncestors === true, tracking.isRuntimeNode,
-        typeof doc.elementsFromPoint === 'function' && doc.adoptedStyleSheets ? (x, y) => authoring.paintedElementAt(x, y) : undefined))
+        typeof doc.elementsFromPoint === 'function' && doc.adoptedStyleSheets ? (x, y) => authoring.paintedElementAt(x, y) : undefined, elementDrag))
       send({ event: 'element-probes', requestId: message.requestId, probes })
       return
     }
@@ -710,6 +716,7 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
     if (message.type === 'html-preview.authoring-preview') {
       if (typeof message.authorKey !== 'string' || message.geometry !== null && (!message.geometry || typeof message.geometry !== 'object'
         || Object.values(message.geometry).some(value => typeof value !== 'number' || !Number.isFinite(value)))) return
+      if (elementDrag.preview(message.authorKey, message.geometry)) return
       tracking.withoutTracking(() => authoring.previewGeometry(message.authorKey, message.geometry))
       frameBridge.previewGeometry(message.authorKey, message.geometry)
       drawMarkers()
@@ -724,7 +731,17 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
       scheduleDiscovery()
       return
     }
-    if (message.type === 'html-preview.visibility' && typeof message.active === 'boolean') { setVisible(message.active); return }
+    if (message.type === 'html-preview.visibility' && typeof message.active === 'boolean') {
+      setVisible(message.active)
+      // The editor's floating assistant covers part of the iframe. Keep this
+      // inset in the preview only, so standalone playback uses the whole page.
+      if (message.active && message.bottomInset !== undefined && Number.isFinite(message.bottomInset)
+        && doc.querySelector('script[data-cw-animation-controls]')) {
+        const inset = Math.max(12, message.bottomInset)
+        tracking.withoutTracking(() => doc.documentElement.style.setProperty('--cw-playback-bottom', inset + 'px'))
+      }
+      return
+    }
     if (message.type === 'html-preview.edit-mode' && typeof message.enabled === 'boolean'
       && typeof message.requestId === 'string' && message.requestId.length > 0 && message.requestId.length <= 256) {
       const previousMode = editMode
@@ -868,6 +885,7 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
     releaseInput()
     if (inputWindow.__cwHtmlPreviewInputOwner === inputOptions) Reflect.deleteProperty(inputWindow, '__cwHtmlPreviewInputOwner')
     stopFrameTargets()
+    elementDrag.clear()
     if (frameWindow.__cwHtmlFrameAuthoring === frameBridge) {
       if (ownsFrameBridge) frameBridge.dispose(); else frameBridge.setEditMode(false)
     }
@@ -893,6 +911,7 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
     win.removeEventListener('message', onMessage)
     pagination.destroy()
     placeholders.destroy()
+    diagnostics.dispose()
     nodes.clear()
     intersection?.disconnect(); intersecting.clear(); nodesByElement.clear(); discoveredNodes.clear(); dirtyRoots.clear(); markerByHandle.clear()
     if (!inheritedConsumer) {
@@ -904,10 +923,11 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
 }
 
 if (typeof document !== 'undefined' && document.currentScript) {
+  const diagnostics = watchHtmlPreviewDiagnostics(document)
   const tracking = trackScriptMutations(document)
   const inputOptions: PreviewInputOwner['options'] = { editing: () => false, select: () => {} }
   const release = installAuthoringInputArbitration(document, inputOptions)
-  const mount = () => { mountHtmlPreviewAgent(document, tracking, { options: inputOptions, release }) }
+  const mount = () => { mountHtmlPreviewAgent(document, tracking, { options: inputOptions, release }, diagnostics) }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', mount, { once: true })
   else mount()
 }

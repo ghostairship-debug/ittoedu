@@ -1,0 +1,129 @@
+// @vitest-environment node
+import { randomUUID } from 'node:crypto'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, expect, it } from 'vitest'
+import { createDomAuthoring } from '../../src/components/web/authoringDom'
+import { mapAcknowledgedRange, type SourceSplice } from '../../src/core/tools/ToolReadCoverage'
+import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
+import { HTML_AUTHORING_CONSUMER_ID, patchHtmlAuthoringRecords, readHtmlAuthoringRecords } from '../../src/shared/html/htmlAuthoringRecords'
+import type { DocumentOperation, DocumentSnapshot } from '../../src/shared/workbench/document'
+
+const { JSDOM } = require('jsdom') as { JSDOM: new (html: string) => { window: { document: Document; close(): void } } }
+const roots: string[] = []
+afterEach(async () => {
+  for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 25 })
+})
+const page = (body: string) => `<!doctype html><html><head></head><body>${body}</body></html>`
+const original = page('<h1 id="title">旧标题</h1>')
+const geometry = { translateX: 42, translateY: 8 }, style = { color: 'teal' }
+// Static dragging persists just the software anchor in the binding. The actual id stays in the HTML.
+const authored = patchHtmlAuthoringRecords(original.replace('id="title"', 'id="title" data-cw-author-key="heading"'), {
+  heading: { kind: 'text', binding: { kind: 'dom', path: [{ tag: 'body', index: 1 },
+    { tag: 'h1', index: 0, attributes: { 'data-cw-author-key': 'heading' } }], textIndex: 0, baseline: '旧标题' },
+    overrides: { text: '老师的标题', geometry, style } },
+})
+
+async function fixture(source: string) {
+  const root = await mkdtemp(join(tmpdir(), 'html-rewrite-'))
+  roots.push(root)
+  const workspaceRoot = join(root, 'workspace'), path = join(workspaceRoot, 'lesson.html')
+  await mkdir(workspaceRoot)
+  await writeFile(path, source)
+  const host = new DocumentHostService(join(root, 'journal'))
+  const context = { runId: randomUUID(), workspaceRoot, permission: 'workspace' as const }
+  return { host, path, context }
+}
+
+function headings(source: string) {
+  const dom = new JSDOM(source), records = readHtmlAuthoringRecords(source)
+  const consumer = createDomAuthoring(dom.window.document.documentElement, { records: () => records })
+  try {
+    expect(dom.window.document.getElementById(HTML_AUTHORING_CONSUMER_ID)).toBeTruthy()
+    return [...dom.window.document.querySelectorAll('h1')].map(node => ({
+      text: node.textContent, color: node.style.color, translate: node.style.translate,
+    }))
+  } finally { consumer.dispose(); dom.window.close() }
+}
+function sourceOf(snapshot: DocumentSnapshot) {
+  if (snapshot.model.kind !== 'text') throw new Error('Expected HTML source')
+  return snapshot.model.source
+}
+function expectRewritten(source: string) {
+  const record = readHtmlAuthoringRecords(source).heading
+  expect(record).toMatchObject({ binding: { baseline: '新标题 & 问题' }, overrides: { geometry, style } })
+  expect(record.overrides).not.toHaveProperty('text')
+  expect(headings(source)).toEqual([{ text: '新标题 & 问题', color: 'teal', translate: expect.stringMatching(/42px.*8px/) }])
+}
+
+it('keeps the unsaved position and style through an open-file rewrite, undo and redo', async () => {
+  const { host, path, context } = await fixture(original)
+  const { documentId } = await host.open(path)
+  const session = host.registry.get(documentId)
+  const human = async (mutation: DocumentOperation['mutation']) => {
+    const { epoch, revision } = session.read()
+    expect(await session.execute({ documentId, epoch, baseRevision: revision, operationId: randomUUID(), actor: 'human', mutation }))
+      .toMatchObject({ status: 'applied' })
+  }
+  await human({ type: 'command', command: { type: 'markdown.replace', source: authored } })
+  await host.tools.beginRun({ runId: context.runId, actor: 'agent', documents: [{ documentId, writable: [{ kind: 'document' }] }] })
+  const result = await host.agentFiles.execute(context, 'file.write', { path, mode: 'replace',
+    content: page('<p>先思考</p><h1 id="title">新标题 &amp; 问题</h1>') }, randomUUID())
+  expect(result.data).toMatchObject({ saved: false, dirty: true })
+  expect(session.read().undoDepth).toBe(2)
+  expectRewritten(sourceOf(session.read()))
+  expect(await readFile(path, 'utf8')).toBe(original)
+  await human({ type: 'undo' })
+  expect(headings(sourceOf(session.read()))).toEqual([{ text: '老师的标题', color: 'teal', translate: expect.stringMatching(/42px.*8px/) }])
+  await human({ type: 'redo' })
+  expectRewritten(sourceOf(session.read()))
+})
+
+it('refreshes the existing title binding when file.patch changes just the closed page text', async () => {
+  const { host, path, context } = await fixture(authored)
+  const result = await host.agentFiles.execute(context, 'file.patch', { path, oldText: '>旧标题</h1>', newText: '>新标题 &amp; 问题</h1>' }, randomUUID())
+  expect(result.data).toMatchObject({ saved: true, dirty: false })
+  expectRewritten(sourceOf(await host.open(path)))
+})
+
+it('maps the open title range through both its local patch and the regenerated author records', async () => {
+  const { host, path, context } = await fixture(authored)
+  const { documentId } = await host.open(path)
+  const session = host.registry.get(documentId)
+  await host.tools.beginRun({ runId: context.runId, actor: 'agent', documents: [{ documentId, writable: [{ kind: 'document' }] }] })
+  const oldText = '旧标题', newText = '新标题 &amp; 问题'
+  const from = authored.indexOf(`>${oldText}</h1>`) + 1, range = { from, to: from + oldText.length }
+  const changes: SourceSplice[] = []
+  const off = session.subscribeCommits(({ operation }) => changes.push(...operation.textChanges?.source ?? []))
+  try {
+    await host.agentFiles.execute(context, 'file.patch', { path, oldText, newText, range }, randomUUID())
+  } finally { off() }
+  const updated = sourceOf(session.read())
+  expectRewritten(updated)
+  expect(session.read().undoDepth).toBe(1)
+  const mapped = mapAcknowledgedRange(range, changes)
+  expect(updated.slice(mapped.from, mapped.to)).toBe(newText)
+})
+
+it('retains the region, class and data identity after an ordinary id replaces a software anchor', async () => {
+  const heading = readHtmlAuthoringRecords(authored).heading
+  const source = patchHtmlAuthoringRecords(page('<main id="news"><h1 id="title" class="big" data-id="q1" data-cw-author-key="heading">旧标题</h1></main>'), {
+    heading: { ...heading, scope: { 'dom:0:data-id': 'q1' }, binding: { ...heading.binding,
+      path: [{ tag: 'body', index: 1 }, { tag: 'main', index: 0 }, heading.binding.path[1]] } },
+  })
+  const { host, path, context } = await fixture(source)
+  const content = page('<main id="news"><div><h1 id="title" class="big" data-id="q1">新标题 &amp; 问题</h1></div></main>')
+  await host.agentFiles.execute(context, 'file.write', { path, mode: 'replace', content }, randomUUID())
+  expectRewritten(await readFile(path, 'utf8'))
+})
+
+it('retains the missing title record without applying it to either lookalike', async () => {
+  const { host, path, context } = await fixture(authored)
+  const content = page('<h1>旧标题</h1><h1>旧标题</h1>')
+  await host.agentFiles.execute(context, 'file.write', { path, mode: 'replace', content }, randomUUID())
+  const saved = await readFile(path, 'utf8')
+  expect(readHtmlAuthoringRecords(saved).heading).toEqual(readHtmlAuthoringRecords(authored).heading)
+  const plain = { text: '旧标题', color: '', translate: '' }
+  expect(headings(saved)).toEqual([plain, plain])
+})

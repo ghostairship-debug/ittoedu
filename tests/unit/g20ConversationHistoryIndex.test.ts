@@ -1,4 +1,5 @@
 // @vitest-environment node
+import path from 'node:path'
 import { expect, it } from 'vitest'
 import { conversationHistoryIndex, isFrozenHistorySource } from '../../src/main/workbench/execution/ConversationHistoryIndex'
 import { executionDesktopRequestSchema } from '../../src/shared/workbench/executionDesktop'
@@ -45,6 +46,29 @@ it('drops extra operation grants when the history wrapper is replaced by an arch
   expect(JSON.parse(String(archived.context[1]!.message.content))).toMatchObject({ archived: true })
   expect(isFrozenHistorySource(archived.context, 'run:r:1')).toBe(false)
   expect(isFrozenHistorySource(archived.context, 'run:r:0')).toBe(true)
+})
+
+it('locates a host-delivered GLX in the next turn by its saved workspace binding, without a model reply', async () => {
+  const workspaceRoot = path.resolve('workspace')
+  const run = { runId: 'r', input: { conversationId: 'c', workspaceRoot }, initialUserMessageIndex: 0,
+    messages: [{ role: 'user', content: '保存作品' }],
+    documentBindings: {
+      saved: { kind: 'course-v10', path: path.join(workspaceRoot, '作品', '重命名.glx') },
+      outside: { kind: 'course-v10', path: path.resolve('workspace-copy', '外部.glx') },
+    },
+    tools: ['saved', 'outside', 'unbound'].map(documentId => ({ call: { name: 'file.save' }, callId: documentId,
+      origin: 'host', state: 'returned', result: { kind: 'read', data: { status: 'saved', documentId,
+        path: path.join(workspaceRoot, '原名.glx'), savedRevision: 1, currentRevision: 1, dirty: false } } })),
+  } as unknown as ExecutionRunRecord
+  const current = conversation([{ messageId: 'u', role: 'user', text: '保存作品', attachmentIds: [], runId: 'r', createdAt: 0 }])
+  const indexed = await conversationHistoryIndex(current, async () => run)
+  const entry = indexed.context[0]!
+  expect(JSON.parse(String(entry.message.content)).continuity.completedOperations).toEqual([
+    { name: 'file.save', status: 'saved', callId: 'saved', workspacePath: '作品/重命名.glx' },
+    { name: 'file.save', status: 'saved', callId: 'outside' },
+    { name: 'file.save', status: 'saved', callId: 'unbound' },
+  ])
+  expect(entry.provenance.historySourceIds).toBeUndefined()
 })
 
 it('does not accept caller-provided history provenance through the formal send IPC', () => {

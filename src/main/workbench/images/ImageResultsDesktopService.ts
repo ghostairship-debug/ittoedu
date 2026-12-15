@@ -3,9 +3,11 @@ import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import type { DocumentHostService } from '../DocumentHostService'
 import type { ExecutionDesktopService } from '../execution/ExecutionDesktopService'
+import { trustedRunDocumentIds } from '../execution/executionOutcome'
 import type { ImageGenerationService } from './ImageGenerationService'
 import type { ImageJobSnapshot, ImageModelSelection } from '../../../shared/workbench/images'
-import { imageResultsRequestSchema, type ImageResultEvent, type ImageResultOwner, type ImageResultView } from '../../../shared/workbench/imageResultsDesktop'
+import { imageResultsRequestSchema, type ImageResultEvent, type ImageResultOwner, type ImageResultView, type WorkspaceImageChoice } from '../../../shared/workbench/imageResultsDesktop'
+import { imageThumbnail } from '../imageThumbnail'
 import type { DocumentOperationResult } from '../../../shared/workbench/document'
 import type { ModelToolCall, ToolResult } from '../../../shared/workbench/tools'
 import { documentDigest } from '../../../core/documents/documentDigest'
@@ -129,10 +131,10 @@ export class ImageResultsDesktopService {
     if (!conversation) throw new Error('图片所属会话已不存在')
     if (conversation.runIndex.builtinRunIds.includes(job.runId)) {
       const run = await this.options.execution.runs.read(job.runId)
-      const ownsWorkspace = Boolean(run?.input.workspaceRoot
-        && job.documentId === `workspace:${documentDigest({ root: run.input.workspaceRoot })}`)
-      if (!run || run.input.conversationId !== owner.conversationId
-        || !ownsWorkspace && !run.input.documents.some(value => value.documentId === job.documentId)) throw new Error('图片运行不属于该会话文档')
+      const owned = run && run.input.conversationId === owner.conversationId && (job.documentId.startsWith('workspace:')
+        ? run.input.workspaceRoot && job.documentId === `workspace:${documentDigest({ root: run.input.workspaceRoot })}`
+        : trustedRunDocumentIds(run).includes(job.documentId))
+      if (!owned) throw new Error('图片运行不属于该会话文档')
       return 'builtin'
     }
     if (conversation.runIndex.externalRunIds.includes(job.runId)) return 'external-mcp'
@@ -160,6 +162,11 @@ export class ImageResultsDesktopService {
       const owner = { workspaceId: workspace.workspaceId, conversationId: conversation.conversationId, runId: job.runId, jobId: job.jobId }
       await this.ownership(owner, job); this.ownerCache.set(job.jobId, owner); return owner
     }
+  }
+  /** An unavailable historical owner excludes only its job. Direct reads still verify the owner. */
+  private async listedOwner(job: ImageJobSnapshot) {
+    try { return await this.locate(job) }
+    catch (error) { this.report(error); return undefined }
   }
   private async publish(job: ImageJobSnapshot) {
     const owner = await this.locate(job)
@@ -207,7 +214,7 @@ export class ImageResultsDesktopService {
     if (!await this.options.execution.conversations.readConversation(owner)) throw new Error('会话已不存在')
     const results: ImageResultView[] = []
     for (const job of await this.options.images.list()) {
-      const located = await this.locate(job)
+      const located = await this.listedOwner(job)
       if (located?.workspaceId === owner.workspaceId && located.conversationId === owner.conversationId) { results.push(await this.read(located)); this.enqueue(() => this.publish(job)) }
     }
     return results
@@ -219,8 +226,44 @@ export class ImageResultsDesktopService {
       sourceRunId: view.job.runId, sourceDocumentId: view.job.documentId, resourceId: resource.resourceId })
     return { bytes: image.bytes, mimeType: image.mimeType, width: resource.width, height: resource.height }
   }
+  private async workspaceScope(workspaceId: string) {
+    const workspace = await this.options.execution.conversations.readWorkspace(workspaceId)
+    if (!workspace) throw new Error('当前工作空间不存在')
+    return `workspace:${documentDigest({ root: workspace.rootPath })}`
+  }
+  /** Read-only image picker. Do not publish timeline events or start tools. */
+  private async choices(workspaceId: string): Promise<WorkspaceImageChoice[]> {
+    const scope = await this.workspaceScope(workspaceId)
+    const [jobs, downloaded] = await Promise.all([
+      this.options.images.list('completed'), this.options.images.listWorkspaceResources(scope),
+    ])
+    const entries: Array<{ time: number; item: WorkspaceImageChoice }> = []
+    for (const job of jobs) {
+      const owner = await this.listedOwner(job)
+      if (owner?.workspaceId !== workspaceId || this.deleting.has(this.deletionKey(owner))) continue
+      for (const { resourceId, width, height } of job.resources) {
+        entries.push({ time: Date.parse(job.updatedAt), item: {
+          ref: { kind: 'job', workspaceId, conversationId: owner.conversationId, runId: job.runId, jobId: job.jobId, resourceId },
+          kind: job.operation, width, height,
+        } })
+      }
+    }
+    for (const { resourceId, source, width, height, time } of downloaded) {
+      entries.push({ time, item: { ref: { kind: 'workspace', workspaceId, resourceId }, kind: 'search', source, width, height } })
+    }
+    return entries.sort((a, b) => b.time - a.time).map(entry => entry.item)
+  }
+  private async readChoice(ref: WorkspaceImageChoice['ref'], thumbnail: boolean) {
+    const image = ref.kind === 'workspace'
+      ? await this.options.images.readWorkspaceResource(await this.workspaceScope(ref.workspaceId), ref.resourceId)
+      : await this.preview(ref)
+    if (thumbnail) return imageThumbnail(image.bytes)
+    return { bytes: image.bytes, mimeType: image.mimeType }
+  }
   async operate(raw: unknown): Promise<unknown> {
     const input = imageResultsRequestSchema.parse(raw)
+    if (input.type === 'choices') return this.choices(input.workspaceId)
+    if (input.type === 'read-choice') return this.readChoice(input.ref, input.thumbnail)
     if (input.type === 'list') return this.list(input)
     if (input.type === 'read') return this.read(input)
     if (input.type === 'stop') { await this.read(input); await this.options.images.stop(input.jobId); return this.read(input) }

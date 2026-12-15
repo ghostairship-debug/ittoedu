@@ -2,6 +2,8 @@ import { Component, createContext, useCallback, useContext, useEffect, useLayout
 import { resolveComponentContainerSizing } from '../../shared/componentPresentation'
 import type { DocumentModel } from '../../shared/workbench/document'
 import type { ComponentCompilationInput, ComponentCompilationResult } from '../../core/components/compilation/types'
+import { loadBuiltinComponentSource } from '../../core/components/source/builtinSources'
+import { componentRuntimeSourceIdentity } from '../../shared/componentRegistryIdentity'
 import type { ComponentPlatformRuntime } from '../../player/components/ComponentPlatformRuntime'
 import { createV10ModelPlayer, type ComponentModelPlayer, type ComponentProjectionCommit } from '../../player/componentPlatform/ModelPlayer'
 import { prepareSandboxComponent } from './SandboxComponentImplementation'
@@ -25,6 +27,14 @@ import { mountPlaybackNavigationChrome } from '../../player/componentPlatform/pl
 import { createComponentModelProjection } from '../../player/componentPlatform/modelProjection'
 import type { ComponentPlayerProjection } from '../../player/componentPlatform/ModelPlayer'
 import { reportRendererDiagnostic } from '../diagnostics/installRendererDiagnostics'
+
+// Projects embed the actual Web module. Adding programBookmarks to its bundled
+// schema changed that module, while the earlier built-in has the same handlers.
+const previousWebModule = 'e7b4d7b33c61febaf514d6927a2c769aaa7cddcda1bba3dcc339c7b62d4ae5d3'
+async function builtinWebRouteSource(source?: string) {
+  if (!source) return false
+  return source === (await loadBuiltinComponentSource('guoling.web'))?.source || componentRuntimeSourceIdentity(source) === previousWebModule
+}
 
 /** Temporary reading/observation state for an editor scope, never author content. */
 export interface ContainerEditorViewState {
@@ -208,7 +218,11 @@ export function CourseV10RuntimeView(props: CourseV10RuntimeViewProps) {
         const compilation = await compileSource(input, signal)
         if (signal.aborted) throw new Error('组件源码准备已取消')
         if (compilation.status === 'failed') throw new Error(compilation.diagnostics.map(value => `${value.file ?? ''}:${value.line ?? ''} ${value.message}`).join('\n'))
+        let routeSource: Promise<boolean> | undefined
         return prepareSandboxComponent(compilation.artifact, signal, { htmlAuthoring: true,
+          // The directory verified the HTML. A custom Source wrapper could
+          // install other handlers on the very same buttons.
+          authorRouteSource: () => routeSource ??= builtinWebRouteSource(implementation.source),
           webInstance: async value => hasWebContentData(value.data) ? resolveWebResourceBindings(value.data.moduleGraph ? value : await projectWebModuleGraph(value, input => window.desktopAPI.compileComponent(input), diagnostic), resourceAddress, diagnostic, implementation.resourceBindings) : value, state: () => runtime.stateSnapshot(), targetChanges: true, targets: profile => runtime.targetSnapshots(profile),targetTransport: profile => runtime.targetSnapshotTransport(profile), teacherController,
           authorHtml: instance => {
             const key = componentDefinitionBuiltinKey(current.current.project.definitions[instance.definitionId]), data = instance.data

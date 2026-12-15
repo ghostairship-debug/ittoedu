@@ -19,7 +19,7 @@ import { nativeFlowMediaBlockSize } from '../../shared/flowNativeLayout'
 import { createComponentCompilationInputReader } from '../../core/components/compilation/componentCompilationInput'
 import type { ComponentCompilationInput } from '../../core/components/compilation/types'
 import { flowObjectExtent } from '../../core/components/geometry/flowObjectExtent'
-import type { ComponentLayoutInput, ComponentLayoutPort, ComponentInstance, ComponentRuntimeActivity } from '../../shared/contracts/component-platform'
+import type { ComponentLayoutInput, ComponentLayoutPort, ComponentInstance, ComponentRuntimeActivity, ComponentAuthorLocation } from '../../shared/contracts/component-platform'
 import type { RuntimeTargetProfile } from '../../components/web/moduleGraph'
 import { allDocumentTextSlots,inlineComponentIds,documentTextAt,documentTextRanges,documentRangeElements,documentRangeAt } from '../../shared/document/textInteraction'
 import { isGlobalTeacherController } from '../../shared/teacherControllerViewportGeometry'
@@ -27,6 +27,8 @@ import { instanceContainerId, instanceWorkRootId, isWithinContainer, runtimeInst
 import { measureComponentGeometry } from './runtime/componentGeometry'
 import { isContentProgramImplementation } from '../../shared/contentProgramImplementation'
 import { ComponentProgressStore } from './runtime/ComponentProgressStore'
+import { TABLE_TRIAL_STATE } from '../../components/table/data'
+import { projectReaderTrials } from '../../core/course/tableTrial'
 import type { ComponentRuntimeObservation } from '../../shared/componentRuntimeObservation'
 import { createResourcePoolSerializer, restoreSerializedResourcePool, type SerializedResourcePool } from '../../shared/serializedResourcePool'
 
@@ -117,6 +119,7 @@ export class ComponentRuntimeWorld {
   private readonly projectionManaged: boolean
   private readonly onProjectionCommit?: () => void
   private projectionTargetsChanged = false
+  // Unmodified author/presentation input. Reader trial values live only in state.
   private targetProject?: CourseProjectV10
   private visibilityTopology?: CourseProjectV10
   private readonly targetSnapshotCache = new Map<RuntimeTargetProfile, TargetSnapshotTransport>()
@@ -206,6 +209,7 @@ export class ComponentRuntimeWorld {
       media: scope => this.media.port(scope),
       interactions: context => this.interactions.ports(context),
       authoring: options.authoring===false?undefined:(_scope, instanceId, generation) => ({ register: (spot, callbacks) => this.registerAuthorSpot(instanceId, generation, spot, callbacks) }),
+      retainAuthorScroll: () => this.mode === 'edit' && this.authoringEnabled && !this.playing,
       layout: (_scope, instance, generation) => this.layoutPort(instance, generation),
       inline: scope => ({ mount: (id,root) => {
         const project = this.project, owner = project?.instances[scope.instanceId]
@@ -574,6 +578,10 @@ export class ComponentRuntimeWorld {
     return true
   }
   private notifySpots(): void { for (const listener of this.spotListeners) listener() }
+  revealAuthorLocation = async (instanceId: string, location: ComponentAuthorLocation): Promise<boolean> => {
+    if (!this.authoringEnabled || this.mode !== 'edit' || this.playing || !this.instanceActive(instanceId)) return false
+    return this.host.revealAuthorLocation(this.runScopeId, instanceId, location)
+  }
   authorSpots(): readonly ComponentAuthorSpot[] { return [...this.spots.values()].map(spot => structuredClone(spot)) }
   subscribeAuthorSpots = (listener: () => void): (() => void) => { this.spotListeners.add(listener); return () => { this.spotListeners.delete(listener) } }
 
@@ -989,7 +997,10 @@ export class ComponentRuntimeWorld {
       || previousResources !== resources || previousProject?.assets !== project.assets
     // A sync establishes the current author/presentation input before any
     // target-change listener or asynchronous mount reads its snapshot.
-    this.project = project; this.documentResources = resources
+    const projection = this.playing ? projectReaderTrials(project, this.state) : undefined
+    this.project = projection?.project ?? project; this.documentResources = resources
+    if (incremental && projection) for (const id of projection.changed)
+      if (!incremental.instanceIds.has(id)) instanceIds.push(id)
     if (!incremental) this.visibilityTopology = project
     if (prepareResources) this.prepareResources(project, resources)
     const snapshotChanged = incremental
@@ -1148,10 +1159,23 @@ export class ComponentRuntimeWorld {
   targetElement(id: string): HTMLElement | undefined { return this.targetElements.get(id) ?? this.projectionRoots.get(id)?.parentElement ?? undefined }
   contentElement(id: string): HTMLElement | undefined { return this.projectionRoots.get(id) }
   getState(name: string): JsonValue | undefined { return snapshotValue(this.state.get(name)) }
+  private refreshReaderTrials(): void {
+    if (!this.targetProject || !this.project || this.retired) return
+    const before = this.project
+    const next = this.playing ? projectReaderTrials(this.targetProject, this.state).project : this.targetProject
+    if (before === next) return
+    this.project = next
+    this.targetSnapshotCache.clear()
+    this.emit('__runtime.targets.changed', null)
+    if (this.eventListeners.get('__runtime.targets')?.size) this.emit('__runtime.targets', this.targetSnapshots('full') as unknown as JsonValue)
+    for (const id of Object.keys(next.instances)) if (before.instances[id] !== next.instances[id])
+      void this.syncInstance(id).catch(error => this.report(String(error)))
+  }
   setState(name: string, value: JsonValue): void {
     if ((value === null || typeof value !== 'object') && Object.is(this.state.get(name), value)) return
     const stored = snapshotValue(value)
     this.state.set(name, stored)
+    if (name.startsWith(TABLE_TRIAL_STATE)) this.refreshReaderTrials()
     for (const listener of this.stateListeners.get(name) ?? []) listener(snapshotValue(stored))
     this.emit('__runtime.state', { name, value: stored })
     // Runtime state is delivered to its exact subscribers and interaction rules
@@ -1193,6 +1217,10 @@ export class ComponentRuntimeWorld {
       if (this.retired || !this.project) return
       this.synced.clear(); this.pendingSync.clear()
       this.spots.clear(); this.spotPreviews.clear(); this.notifySpots(); this.state.clear()
+      if (this.targetProject && this.targetProject !== this.project) {
+        this.project = this.targetProject
+        this.targetSnapshotCache.clear()
+      }
       for (const declaration of this.project.logic?.courseState ?? []) this.setState(declaration.key, declaration.defaultValue)
       if (resetEpoch === this.playbackEpoch) this.playing = playing
       if (this.playing) { this.resumeMedia?.(); this.resumeMedia = undefined }
@@ -1224,6 +1252,7 @@ export class ComponentRuntimeWorld {
     }
     if (active === this.playing) return
     this.playing = active
+    if (this.mode === 'edit') this.refreshReaderTrials()
     if (active) {
       this.resumeMedia?.(); this.resumeMedia = undefined; this.interactions.applyAllVisibility(); this.emit('__runtime.playing', true)
       void Promise.allSettled(Object.keys(this.project?.instances ?? {}).map(id => this.syncInstance(id)))

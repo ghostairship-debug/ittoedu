@@ -14,6 +14,7 @@ import { EditSessionService } from '../../src/main/workbench/execution/EditSessi
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
+import { DelegationJobService } from '../../src/main/workbench/delegation/DelegationJobService'
 import { ExecutionDesktopService } from '../../src/main/workbench/execution/ExecutionDesktopService'
 import { ExecutionSettingsStore } from '../../src/main/workbench/providers/ExecutionSettingsStore'
 import type { ExecutionStart } from '../../src/shared/workbench/execution'
@@ -341,12 +342,16 @@ describe('U01 explicit bound content output', () => {
       return new Response(`data: ${JSON.stringify({ id: `reply-${at}`, model: 'fixture', choices: [{ index: 0,
         delta, finish_reason: at !== 2 ? 'stop' : 'tool_calls' }] })}\n\ndata: [DONE]\n\n`, { headers: { 'Content-Type': 'text/event-stream' } })
     }
-    const service = new ExecutionDesktopService({ directory: path.join(root, 'desktop'), documents, settings, fetch, authorizeWorkspaceRoot: async wanted => ({ resolvedPath: wanted }) })
+    const delegation = new DelegationJobService({ directory: path.join(root, 'jobs'), copyRootBase: path.join(root, 'copies') })
+    const service = new ExecutionDesktopService({ directory: path.join(root, 'desktop'), documents, settings, delegation, fetch, authorizeWorkspaceRoot: async wanted => ({ resolvedPath: wanted }) })
     const space = await service.operate({ type: 'workspace', root }) as { workspace: { workspaceId: string } }
     let conversation = await service.operate({ type: 'create-conversation', workspaceId: space.workspace.workspaceId }) as ConversationRecord
     const common = { workspaceId: conversation.workspaceId, conversationId: conversation.conversationId }
     const first = await service.operate({ type: 'send', ...common, submissionId: randomUUID(), expectedRevision: conversation.revision, text: '普通问题', documents: [] }) as ExecutionSendResult
-    await entered.promise
+    expect(first.run, first.submission.failure?.message).toBeDefined()
+    const firstFinished = service.engine.wait(first.run!.runId)
+    // A preparation failure ends the run without ever entering the transport.
+    expect(await Promise.race([entered.promise, firstFinished.then(result => result.failure ?? result.status)])).toBeUndefined()
     conversation = await service.operate({ type: 'conversation', ...common }) as ConversationRecord
     const target = { kind: 'markdown-range' as const, from: 0, to: 5 }
     const output = { kind: 'content' as const, documentId: document.documentId, target }
@@ -356,7 +361,7 @@ describe('U01 explicit bound content output', () => {
     expect(queued.submission).toMatchObject({ state: 'queued', contentOutput: output })
     expect((await service.submissions.read(input.submissionId))?.start.contentOutput).toEqual(output)
     await expect(service.operate({ ...input, contentOutput: undefined })).rejects.toThrow('同一提交编号')
-    release.resolve(); await service.engine.wait(first.run!.runId)
+    release.resolve(); await firstFinished
     let second = await service.submissions.read(input.submissionId)
     for (let attempt = 0; !second?.runId && attempt < 100; attempt++) {
       await new Promise(resolve => setTimeout(resolve, 10)); second = await service.submissions.read(input.submissionId)
@@ -366,5 +371,6 @@ describe('U01 explicit bound content output', () => {
     expect(result.status, JSON.stringify(result)).toBe('completed')
     expect(documents.registry.get(document.documentId).read().model).toMatchObject({ source: '队列改写正文' })
     expect(result.messages.some(message => message.role === 'tool')).toBe(true)
+    await service.shutdown()
   })
 })

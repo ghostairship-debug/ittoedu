@@ -26,6 +26,7 @@ port.once('message', (request: OfficeContentWorkerRequest) => {
         : request.type === 'inspectObject' ? (require('./officeObjectCompiler') as typeof import('./officeObjectCompiler')).inspectOfficeObjectSource(request.bytes, request.request)
         : request.type === 'merge' ? await (require('./officeDraftMerge') as typeof import('./officeDraftMerge')).mergeOfficeContent(request.base, request.proposed, request.latest, request.objectEdit)
         : request.type === 'candidate' ? await (require('./officeFileCandidate') as typeof import('./officeFileCandidate')).prepareOfficeFileCandidate(request.base, request.bytes, request.plan, request.selection)
+        : request.type === 'xlsxTrialSeries' ? await (require('./xlsxTrialSeries') as typeof import('./xlsxTrialSeries')).calculateXlsxTrialSeries(new OfficePackage(request.bytes), request.selection)
         : request.format === 'docx' ? (require('./docxContent') as typeof import('./docxContent')).inspectDocx(new OfficePackage(request.bytes))
         : request.format === 'xlsx' ? (require('./xlsxContent') as typeof import('./xlsxContent')).inspectXlsx(new OfficePackage(request.bytes))
         : (require('./pptxContent') as typeof import('./pptxContent')).inspectPptx(new OfficePackage(request.bytes))

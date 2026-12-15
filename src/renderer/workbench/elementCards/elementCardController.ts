@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from 'react'
 import type { ConversationRecord } from '../../../shared/workbench/conversations'
 import type { DocumentHostAPI } from '../../../shared/workbench/desktop'
-import type { ExecutionRunRecord } from '../../../shared/workbench/execution'
+import { isProgramTextField, type ExecutionRunRecord } from '../../../shared/workbench/execution'
 import { disclosedExecutionSettings, type ElementChangeView, type ElementRevertResult, type ExecutionDesktopAPI, type ExecutionSelectionTarget, type ExecutionSendInput, type ExecutionSendResult, type ExecutionSubmissionRecord } from '../../../shared/workbench/executionDesktop'
 import { emptyExecutionProjection, foldExecutionEvents, type ExecutionEvent, type ExecutionProjection } from '../../../shared/workbench/executionEvents'
 import { DEFAULT_PERMISSION_MODE, type ApprovalDecision, type ExecutionPermissionMode } from '../../../shared/workbench/executionPermission'
@@ -56,6 +56,7 @@ interface ElementCardViewFields {
   refreshError: string
   draft: string
   restrictToSelection: boolean
+  canDirectText: boolean
   closing: boolean
   unconfirmed: boolean
   undo: ElementCardStep | null
@@ -185,7 +186,16 @@ export class ElementCardController {
       && (this.focus.documentId === null || this.focus.documentId === card.documentId)
       && (!surfaceId || !this.focus.surfaceId || surfaceId === this.focus.surfaceId)
   }
-  setPermission(mode: ExecutionPermissionMode) { this.permission = mode }
+  setPermission(mode: ExecutionPermissionMode) {
+    if (this.permission === mode) return
+    this.permission = mode; this.notify()
+  }
+  private canDirectText(card: CardRecord) {
+    if (this.permission === 'read-only') return false
+    if (card.kind === 'element') return isProgramTextField(card.target)
+    return card.kind === 'text' && card.target?.kind === 'html-author-field'
+      && card.target.field === 'text' && Boolean(card.contentOutput)
+  }
   setSelectionRestriction(key: string, restricted: boolean) {
     const card = this.cards.get(key)
     if (card) { card.restrictToSelection = restricted; this.notify() }
@@ -199,7 +209,7 @@ export class ElementCardController {
     const view: AnyElementCardView = {
       ...(card.kind === 'office' || card.kind === 'studio' ? { kind: card.kind, target: null } as const : { kind: card.kind, target: card.target! }),
       key, dismissed: Boolean(card.dismissed), anchor: card.anchor, textLost: card.kind === 'text' && card.content === null ? TEXT_LOST : null, documentId: card.documentId, workspaceId: card.workspaceId, epoch: card.capture?.epoch, label: card.label,
-      entries: card.entries, projection: card.projection, restrictToSelection: card.restrictToSelection === true,
+      entries: card.entries, projection: card.projection, restrictToSelection: card.restrictToSelection === true, canDirectText: this.canDirectText(card),
       busy: Boolean(card.sends.size || card.closing || card.unconfirmed || card.entries.some(entry => entry.state === 'sending' || entry.state === 'queued' || entry.state === 'running')),
       question: pendingQuestion(card.projection), approval: pendingApproval(card.projection), error: card.error, refreshError: card.refreshError ?? '', draft: card.draft, closing: card.closing, unconfirmed: Boolean(card.unconfirmed), ...steps(card.entries),
     }
@@ -405,7 +415,7 @@ export class ElementCardController {
   }
 
   /** All asynchronous preparation stays inside the card's cancellation lifetime. */
-  async send(key: string, instruction: string, selected?: SelectionCapture | (() => Promise<SelectionCapture>)): Promise<void> {
+  async send(key: string, instruction: string, selected?: SelectionCapture | (() => Promise<SelectionCapture>), directOutput?: 'text'): Promise<void> {
     const card = this.cards.get(key), text = instruction.trim(), api = this.ports.execution()
     const workspaceId = card?.workspaceId ?? this.workspace?.workspaceId
     if (!card || !text) return
@@ -419,7 +429,7 @@ export class ElementCardController {
     // never write files or run a node on the user's behalf from this card.
     const permission = card.kind === 'studio' ? 'read-only' as const : this.permission
     const studioContext = card.studioContext?.(submissionId, text)
-    const restrictToSelection = card.restrictToSelection === true
+    const restrictToSelection = directOutput === 'text' || card.restrictToSelection === true
     let settle!: () => void
     const done = new Promise<void>(resolve => { settle = resolve })
     const pending: PendingSend = { cancelled: false, invoked: false, done, settle }
@@ -444,6 +454,7 @@ export class ElementCardController {
       if (card.kind === 'studio' ? !studioContext : card.kind === 'office' ? !office : !document || document.documentId !== card.documentId || document.targets.length !== 1
         || card.kind === 'element' && elementCardKey(document.documentId, document.targets[0]!) !== key)
         throw new Error('选中的对象已改变，请重新选择后发送。')
+      if (directOutput && !this.canDirectText(card)) throw new Error('只改文字需要选中一处可编辑的文字。')
       const settings = await this.ports.settings()?.read(); alive()
       const role = settings?.profile.roles.conversation
       const connection = settings?.connections.find(value => value.connection.id === role?.connectionId)
@@ -458,12 +469,15 @@ export class ElementCardController {
         card.conversation = current
         card.projection = emptyExecutionProjection(current.conversationId); this.listen(api); alive()
       }
-      const contentOutput = card.kind === 'text' ? document?.contentOutput : undefined
+      const contentOutput = card.kind === 'text' ? document?.contentOutput
+        : directOutput === 'text' && document?.targets[0]?.kind === 'course-instance'
+          ? { kind: 'content' as const, documentId: document.documentId, target: document.targets[0] } : undefined
       const request = { workspaceId, conversationId: current.conversationId, submissionId,
         text: studioContext ?? [text, office?.selectionInstruction].filter(Boolean).join('\n\n'),
         documents: document ? [selectionReference(document, permission !== 'read-only', restrictToSelection)] : [], attachments: [], mode: 'queue' as const,
         ...(office ? { fileContext: office.fileContext } : {}),
         ...(contentOutput ? { contentOutput } : {}),
+        ...(directOutput ? { directOutput } : {}),
         permission, disclosedSettings: disclosedExecutionSettings(settings) }
       let result: ExecutionSendResult
       for (let attempt = 0; ; attempt++) {

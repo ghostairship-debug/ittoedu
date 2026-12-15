@@ -2,7 +2,8 @@ import { promises as fs } from 'node:fs'
 import { createHash } from 'node:crypto'
 import path from 'node:path'
 import { marked } from 'marked'
-import { readHtmlClosure } from '../htmlImport/readHtmlClosure'
+import { captureHtmlDirectoryClosure, readHtmlClosure } from '../htmlImport/readHtmlClosure'
+import { fileResourceMime } from '../../../shared/document/fileResourceMime'
 import type { ImportDiagnostic } from '../htmlImport/types'
 import { readComponentSourceClosure, type ComponentSourceAnalysisCache } from '../projectFiles/componentSourceClosure'
 import { decodeHtmlSource } from '../../../shared/html/sourceEncoding'
@@ -15,6 +16,25 @@ const SOURCE = new Set(['.js', '.mjs', '.cjs', '.ts', '.tsx', '.jsx'])
 const inside = (root: string, target: string) => {
   const relative = path.relative(root, target)
   return relative === '' || relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative)
+}
+
+/** A final reply has a logical entry path but no file. Never overwrite a source
+ * with that name to discover its relative images. */
+export async function delegationTextImages(root: string, entry: string, text: string, signal: AbortSignal) {
+  const base = path.dirname(path.join(root, entry))
+  let html = text
+  if (/\.(?:md|markdown)$/i.test(entry)) {
+    const renderer = new marked.Renderer()
+    renderer.code = ({ lang, text }) => lang === 'html' ? text : lang === 'css' ? `<style>${text}</style>` : ''
+    html = marked.parse(text, { async: false, renderer })
+  }
+  const closure = await captureHtmlDirectoryClosure({ root, base, html, portableData: true, readFile: filename => fs.readFile(filename, { signal }) })
+  const images = new Map<string, Uint8Array>()
+  for (const [relative, bytes] of closure.siblingFiles) {
+    const name = path.relative(root, path.resolve(base, relative)).split(path.sep).join('/')
+    if (fileResourceMime(name).startsWith('image/')) images.set(name, bytes)
+  }
+  return { images, diagnostics: closure.diagnostics }
 }
 
 /** Follow actual supported relative consumers from declared entries, never enumerate the workspace. */
@@ -83,7 +103,8 @@ export async function delegationArtifactClosure(copyRoot: string, entries: reado
       const filename = await fs.realpath(path.resolve(root, name))
       if (!inside(root, filename)) { diagnostics.add(`${name}：成果依赖离开当前候选副本，保留入口及其他可用文件`); continue }
       const bytes = bound?.bytes ?? await readBytes(filename)
-      const text = extension === '.html' || extension === '.htm' ? decodeHtmlSource(bytes).text
+      const html = extension === '.html' || extension === '.htm'
+      const text = html ? decodeHtmlSource(bytes).text
         : new TextDecoder('utf-8', { fatal: true }).decode(bytes)
       if (SOURCE.has(extension)) {
         const closure = await readComponentSourceClosure({ filename, rootDir: root, bytes, text, signal, analysisCache, boundModule, readFile: readBytes,
@@ -101,7 +122,7 @@ export async function delegationArtifactClosure(copyRoot: string, entries: reado
       } else {
         const sourceHtml = extension === '.css' ? `<style>${text.replace(/<\/style/gi, '<\\/style')}</style>`
           : extension === '.md' || extension === '.markdown' ? await marked.parse(text, { async: false }) : text
-        const closure = await readHtmlClosure({ htmlPath: filename, rootDir: root, sourceHtml, readFile: readBytes,
+        const closure = await readHtmlClosure({ htmlPath: filename, rootDir: root, sourceHtml, readFile: readBytes, portableData: html,
           javascriptAnalysisCache: mediaAnalysisCache, onJavaScriptAnalysis: metrics?.mediaAnalysis })
         for (const relative of closure.siblingFiles.keys()) add(path.resolve(path.dirname(filename), relative))
         for (const diagnostic of closure.diagnostics)

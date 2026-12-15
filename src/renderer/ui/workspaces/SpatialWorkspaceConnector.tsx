@@ -85,6 +85,8 @@ export function SpatialWorkspaceConnector({ onDropWorkspaceMedia, onSelectImageA
     onSelectCanvas={(ids, groupId) => state().courseBridge.selectInstances(runtime.documentId, ids, surface.id, groupId)}
     onCamera={pose => state().setSpatialSessionCamera(pose, surface.id, runtime.documentId)}
     onActivateFrame={id => state().activateSpatialCameraFrame(surface.id, id)}
+    onAddFollowFrame={(instanceId, title) => safe(state().addSpatialCameraFrameFromSession(surface.id,
+      state().courseKernel.captureTarget(runtime.documentId), { instanceId, title }))}
     onGraphSelect={selection => {
       state().setSpatialGraphSelection(selection, surface.id)
       if (selection) proEditorRailController.open('properties')

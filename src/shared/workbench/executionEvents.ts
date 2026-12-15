@@ -3,6 +3,7 @@ import { userAnswerSchema, userQuestionViewSchema } from './userQuestion'
 import { approvalDecisionSchema, approvalViewSchema } from './executionPermission'
 import { delegationPublishedFileSchema, executionDelegationChildViewSchema } from './delegation'
 
+export const HTML_DRAFT_COMMIT_ITEM_ID = 'html-draft:commit'
 const id = z.string().min(1)
 const count = z.number().int().nonnegative()
 export const executionBlobRefSchema = z.object({ id: z.string().regex(/^[a-f0-9]{64}$/), bytes: count, mime: z.literal('text/plain;charset=utf-8') }).strict()

@@ -1,0 +1,37 @@
+.html-image-results {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+.html-image-results__item {
+  display: grid;
+  align-content: start;
+  min-width: 0;
+  padding: 4px;
+  background: var(--surface-muted);
+  color: var(--text-primary);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  font: inherit;
+}
+.html-image-results__item:is(:hover, :focus-visible):not(:disabled) {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+.html-image-results__item :is(img, span) {
+  width: 100%;
+  height: 72px;
+  object-fit: contain;
+  align-content: center;
+}
+.html-image-results__item small {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.html-image-results__pages {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}

@@ -75,7 +75,8 @@ it('S08-T02 sends two distinct image cards as decoded image bytes while read sta
   const identity = { workspaceId: conversation.workspaceId, conversationId: conversation.conversationId }
 
   const firstBytes = await sharp({ create: { width: 4, height: 5, channels: 4, background: '#e42336' } }).png().toBuffer()
-  const secondBytes = await sharp({ create: { width: 7, height: 3, channels: 4, background: '#2362db' } }).png().toBuffer()
+  // A compressible reference must still occupy its original, labelled slot on first send.
+  const secondBytes = await sharp({ create: { width: 2304, height: 240, channels: 4, background: '#2362db' } }).png({ compressionLevel: 1 }).toBuffer()
   const first = await service.attachments.receiveBytes({ name: '红色截图.png', bytes: firstBytes, source: { kind: 'paste' } })
   const second = await service.attachments.receiveBytes({ name: '蓝色参考.png', bytes: secondBytes, source: { kind: 'drop' } })
   const attachments: InputAttachmentReference[] = [first, second].map(snapshot => ({ attachmentId: snapshot.id, representationId: 'original-image', role: 'reference' }))
@@ -114,8 +115,8 @@ it('S08-T02 sends two distinct image cards as decoded image bytes while read sta
     const actual = Buffer.from(match![1]!, 'base64'), expected = [firstBytes, secondBytes][index]!
     expect(actual).toEqual(expected)
     const decoded = await sharp(actual, { failOn: 'warning' }).raw().toBuffer({ resolveWithObject: true })
-    expect(decoded.info.width).toBe([4, 7][index])
-    expect(decoded.info.height).toBe([5, 3][index])
+    expect(decoded.info.width).toBe([4, 2304][index])
+    expect(decoded.info.height).toBe([5, 240][index])
   }
   expect(JSON.stringify(user)).not.toContain('pathHint')
 

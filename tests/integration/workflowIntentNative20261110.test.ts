@@ -8,6 +8,7 @@ import { chromium } from 'playwright'
 import sharp from 'sharp'
 import { afterEach, expect, it, vi } from 'vitest'
 import { PayloadCompiler } from '../../src/core/execution/PayloadCompiler'
+import { captureComponentOperation } from '../../src/core/drivers/courseV10Operations'
 import { compileWorkflowPlan, workflowTaskIdentity, type WorkflowPlan } from '../../src/core/tools/WorkflowIntent'
 import { freezeStudioPlan, studioDeliveryName, studioDeliverySelection, studioInstruction, type StudioPlan } from '../../src/shared/workbench/studioPlan'
 import { preparePortableHtml } from '../../src/main/workbench/htmlImport/preparePortableHtml'
@@ -19,6 +20,7 @@ import { inspectOfficeContent } from '../../src/main/workbench/office/OfficeCont
 import { AgentFileService } from '../../src/main/workbench/execution/AgentFileService'
 import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
 import { LangGraphWorkflowHost } from '../../src/main/workbench/execution/LangGraphWorkflowHost'
+import { workflowContextData } from '../../src/main/workbench/execution/workflowExecution'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
 import { DocumentDeliveryService } from '../../src/main/workbench/delivery/DocumentDeliveryService'
@@ -31,7 +33,8 @@ import { HostJobService } from '../../src/main/workbench/jobs/HostJobService'
 import { serializeModelPayload } from '../../src/main/workbench/providers/ModelProviderRouter'
 import { BundledSkillService } from '../../src/main/workbench/skills/BundledSkillService'
 import bundledSkills from '../../src/shared/generated/bundledSkills.json'
-import type { ImageGenerationService } from '../../src/main/workbench/images/ImageGenerationService'
+import { ImageGenerationService } from '../../src/main/workbench/images/ImageGenerationService'
+import { imageProvenance } from '../../src/main/workbench/images/imageRoute'
 import type { ModelChatMessage, ModelEvent, ModelProvider, ModelRequest, ModelSelection } from '../../src/shared/workbench/modelProvider'
 import type { ModelToolCall, ToolRunGrant } from '../../src/shared/workbench/tools'
 import type { ExecutionRunRecord, ExecutionStart } from '../../src/shared/workbench/execution'
@@ -89,8 +92,8 @@ function latestResult(request: ModelRequest) {
 
 /** Real Engine, Gateway, file/source owners, native child, job sealing and durable artifact writer. Only the provider is deterministic. */
 async function fixture(childStep: (request: ModelRequest, brief: Brief, turn: number) => Reply | Promise<Reply>,
-  options: { office?: boolean; skills?: SkillServicePort; initialCompiler?: PayloadCompiler; parent?: Pick<ExecutionStart, 'instruction' | 'context'>; maxChildTurns?: number;
-    childVision?: ModelSelection['connection']['capabilities']['vision'] } = {}) {
+  options: { openingCall?: ModelToolCall; inlineProgram?: { create: string; html: string | string[]; finish: true }; office?: boolean; skills?: SkillServicePort; initialCompiler?: PayloadCompiler; parent?: Pick<ExecutionStart, 'instruction' | 'context'>; maxChildTurns?: number;
+    childVision?: ModelSelection['connection']['capabilities']['vision']; imageFixture?: Uint8Array } = {}) {
   const directory = await fs.mkdtemp(path.join(tmpdir(), 'workflow-intent-native-'))
   cleanups.push(() => fs.rm(directory, { recursive: true, force: true, maxRetries: 8, retryDelay: 25 }))
   const workspaceRoot = path.join(directory, 'workspace'); await fs.mkdir(workspaceRoot)
@@ -121,7 +124,10 @@ async function fixture(childStep: (request: ModelRequest, brief: Brief, turn: nu
         capabilities: { ...parent.connection.capabilities, vision: options.childVision! } } }),
     } : {}) }) })
   const readArtifact = vi.spyOn(delegation, 'readArtifact')
-  const jobs = new HostJobService({ delegation, images: {} as ImageGenerationService })
+  const images = options.imageFixture && new ImageGenerationService({ directory: path.join(directory, 'images'),
+    provider: { generate: async request => ({ status: 'completed', provenance: imageProvenance(request),
+      images: [{ bytes: options.imageFixture!, mimeType: 'image/png', filename: 'fixture.png' }] }) } })
+  const jobs = new HostJobService({ delegation, images: images ?? {} as ImageGenerationService })
   const deliveries = new DocumentDeliveryService({
     documents: { read: id => host.registry.get(id).drain(), saveWithFact: (...args) => host.saveWithFact(...args),
       lookupSave: (...args) => host.lookupSave(...args),
@@ -143,6 +149,11 @@ async function fixture(childStep: (request: ModelRequest, brief: Brief, turn: nu
       } }
   }
   host.tools.configureHostServices({ jobs, deliveries, ...(options.skills ? { skills: options.skills } : {}),
+    ...(images ? { images: {
+      selection: () => ({ imageModel: 'fixture-image', connection: { ...selection.connection, baseURL: 'https://fixture.invalid', imageProtocol: 'openai-images' as const } }),
+      run: images.run.bind(images), read: images.read.bind(images), stop: images.stop.bind(images),
+      readResource: images.readResource.bind(images), readReadyResourceFromJob: images.readReadyResourceFromJob.bind(images),
+    } } : {}),
     office: options.office ? { execute: async ({ grant, operationId, name, input, candidateBytes, approvedPaths, readImage }) => {
       const result = await files.executeOffice({ ...fileContext(grant.runId), approvedOutsidePaths: approvedPaths },
         name, input, operationId, candidateBytes, readImage)
@@ -192,7 +203,7 @@ async function fixture(childStep: (request: ModelRequest, brief: Brief, turn: nu
       const studio = 'nodes' in plan ? { instruction: studioInstruction(plan), orchestration: 'workflow' as const } : undefined
       const definition = throughTool ? undefined : 'nodes' in plan ? freezeStudioPlan(plan, studio!.instruction) : compileWorkflowPlan(plan)
       parentTurn = 0
-      parentStep = throughTool ? (request, turn) => turn === 1 ? { calls: [{ name: 'workflow', input: { action: 'start', plan } }] }
+      parentStep = throughTool ? (request, turn) => turn === 1 ? { calls: [options.openingCall ?? { name: 'workflow', input: options.inlineProgram ? { action: 'start', program: options.inlineProgram } : { action: 'start', plan } }] }
         : follow?.(request, turn - 1) ?? {} : undefined
       const unsubscribe = onQuestion && engine.subscribe(event => {
         if (event.type !== 'tool' || event.data.toolName !== 'ask_user' || event.data.status !== 'waiting') return
@@ -413,6 +424,7 @@ const planningPath = '最后一帧/01-创作策划.md'
 const planningText = '# 最后一帧\n\n玩家第一次选择后，镜头停在窗边。\n'
 it.each(['unknown', 'unsupported'] as const)('sends only named image thumbnails on the first presentation request with child vision %s', async vision => {
   const photo = await sharp({ create: { width: 960, height: 480, channels: 3, background: 'navy' } }).png().toBuffer()
+  const overlay = await sharp({ create: { width: 64, height: 32, channels: 4, background: '#33669980' } }).png().toBuffer()
   const names = ['b.png', 'a.png', 'bad.png', 'c.png', 'd.png', 'e.png', 'f.png']
   const h = await fixture(async (request, brief, turn) => {
     expect(turn).toBe(1)
@@ -423,15 +435,19 @@ it.each(['unknown', 'unsupported'] as const)('sends only named image thumbnails 
       expect(images).toHaveLength(5)
       const paths = images.map(image => JSON.parse((parts[parts.indexOf(image) - 1] as { text: string }).text).path)
       expect(paths).toEqual(['b.png', 'a.png', 'c.png', 'd.png', 'e.png'])
-      const url = (images[0] as { image_url: { url: string } }).image_url.url
-      expect(await sharp(Buffer.from(url.split(',')[1]!, 'base64')).metadata()).toMatchObject({ format: 'jpeg', width: 480, height: 240 })
+      const urls = images.map(image => (image as { image_url: { url: string } }).image_url.url)
+      expect(urls[0]).toMatch(/^data:image\/jpeg;base64,/)
+      expect(await sharp(Buffer.from(urls[0]!.split(',')[1]!, 'base64')).metadata()).toMatchObject({ format: 'jpeg', width: 480, height: 240 })
+      expect(urls[1]).toMatch(/^data:image\/png;base64,/)
+      expect(await sharp(Buffer.from(urls[1]!.split(',')[1]!, 'base64')).metadata()).toMatchObject({ format: 'png', hasAlpha: true })
     }
     expect(brief.sources.map(item => item.path)).toEqual(expect.arrayContaining([...names, 'folder/inside.png']))
     return { content: planningText }
   }, { childVision: vision, initialCompiler: new PayloadCompiler({
     attachments: { readRepresentation: async () => { throw new Error('Not an attachment') } }, serializePayload: serializeModelPayload }) })
   await fs.mkdir(path.join(h.workspaceRoot, 'folder'))
-  for (const name of [...names, 'folder/inside.png']) await fs.writeFile(path.join(h.workspaceRoot, name), name === 'bad.png' ? 'broken' : photo)
+  for (const name of [...names, 'folder/inside.png'])
+    await fs.writeFile(path.join(h.workspaceRoot, name), name === 'bad.png' ? 'broken' : name === 'a.png' ? overlay : photo)
   const ended = await h.run({ materials: ['folder', ...names], tasks: [
     { name: '策划', task: 'CONTENT_PLAN', output: { path: planningPath, format: 'text' },
       skills: ['orchestrate-courseware#references/creation-plan.md'] },
@@ -1004,6 +1020,49 @@ it('Studio passes a candidate to its reviewer without requiring a parent save or
   expect(h.parentRequests).toBe(1)
 }, 25_000)
 
+it('Studio delivers the original linked image in HTML after showing the web author its thumbnail and path', async () => {
+  const plan: StudioPlan = { name: '图文', brief: '', nodes: [
+    { id: 'n1', label: '配图', task: '固定测试图片', needs: [], kind: 'image' },
+    { id: 'n2', label: '页面', task: '引用上游配图', needs: ['n1'], kind: 'html' },
+  ] }
+  plan.delivery = studioDeliverySelection(plan)
+  const file = studioDeliveryName(plan.nodes[1]!, 1, plan.delivery!.key)
+  const original = await sharp({ create: { width: 960, height: 480, channels: 4, background: '#3699cc80' } }).png().toBuffer()
+  const h = await fixture((request, brief, turn) => {
+    assertNoToolFailure(request)
+    if (turn !== 1) return {}
+    expect(brief.outputs).toEqual([file])
+    const image = brief.sources.find(source => source.source.includes('@image_'))!
+    expect(image).toMatchObject({ path: 'assets/image-1.png', version: createHash('sha256').update(original).digest('hex') })
+    const parts = request.messages.flatMap(message => Array.isArray(message.content) ? message.content : [])
+    expect(parts).toContainEqual({ type: 'text', text: JSON.stringify({ path: image.path, width: 480, height: 240 }) })
+    expect(parts.filter(part => part && typeof part === 'object' && !Array.isArray(part) && part.type === 'image_url'))
+      .toMatchObject([{ image_url: { url: expect.stringMatching(/^data:image\//) } }])
+    return { calls: [
+      { name: 'file.write', input: { path: 'items.json', mode: 'create', content: JSON.stringify({ title: '原图说明' }) } },
+      { name: 'file.write', input: { path: file, mode: 'create',
+        content: `<!doctype html><img alt="配图" src="${image.path}"><output></output>
+          <script>fetch('./items.json').then(r => r.json()).then(item => document.querySelector('output').textContent = item.title)</script>` } },
+    ] }
+  }, { childVision: 'supported', imageFixture: original, initialCompiler: new PayloadCompiler({
+    attachments: { readRepresentation: async () => { throw new Error('Not an attachment') } }, serializePayload: serializeModelPayload }) })
+  const ended = await h.run(plan)
+  expect(ended.status, JSON.stringify(ended.workflow)).toBe('completed')
+  expect(ended.workflow!.nodes['n2:save']!.status).toBe('succeeded')
+  expect(h.requests).toHaveLength(2)
+  const html = await h.text(file)
+  expect(html).toContain('data:image/png;base64,' + original.toString('base64'))
+  expect(await h.exists('assets/image-1.png')).toBe(false)
+  expect(await h.exists('items.json')).toBe(false)
+  const browser = await chromium.launch({ headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH })
+  try {
+    const page = await browser.newPage({ offline: true })
+    await page.goto(pathToFileURL(path.join(h.workspaceRoot, file)).href)
+    await expect.poll(() => page.locator('output').textContent()).toBe('原图说明')
+    expect(await page.locator('img').evaluate(element => (element as HTMLImageElement).naturalWidth)).toBe(960)
+  } finally { await browser.close() }
+}, 25_000)
+
 it('Studio opens a single published HTML with its sealed styles, image, deferred script and ES modules offline', async () => {
   const plan: StudioPlan = { name: '独立页面', brief: '', nodes: [
     { id: 'n1', label: '离线演示', task: '制作页面', needs: [], kind: 'html' },
@@ -1061,10 +1120,152 @@ it('Studio reports the missing local script and never publishes an incomplete HT
   expect(await h.exists(file)).toBe(false)
 }, 25_000)
 
-it.each(['created', 'assembled', 'replaced'] as const)('continues the original Slides project after a workflow interruption (%s)', async stage => {
-  const h = await fixture(() => ({ content: ['## 开场', '```html', '<h1>来自原稿</h1>', '```'].join('\n') }))
-  const id = workflowTaskIdentity('讲演'), filename = '原课件.glx', file = path.join(h.workspaceRoot, filename)
-  const boundary = id + (stage === 'assembled' ? ':slides' : ':create-slides')
+it('keeps an ordinary source lookup scoped to requested tools until a document opens', async () => {
+  const h = await fixture(() => { throw new Error('Unexpected worker') }, {
+    openingCall: { name: 'tools.load', input: { names: ['file.search'] } },
+    initialCompiler: new PayloadCompiler({ attachments: { readRepresentation: async () => { throw new Error('No attachments') } },
+      serializePayload: serializeModelPayload }),
+  })
+  const result = await h.run({ tasks: [] }, true, (request, turn) => {
+    const names = request.tools!.map(tool => tool.name)
+    expect(names).toContain('file.search')
+    expect(names).not.toContain('delegate.agent')
+    expect(names).toContain('workflow')
+    if (turn === 1) return { calls: [{ name: 'tools.load', input: { names: ['workflow'] } }] }
+    expect(JSON.stringify(request.tools!.find(t => t.name === 'workflow')!.inputSchema)).toContain('plan')
+    return { calls: [{ name: 'workflow', input: { action: 'start', program: {
+      create: '山路.glx', html: '<main>山路</main>', finish: true } } }] }
+  })
+  expect(result.status).toBe('completed')
+  expect(h.parentRequests).toBe(3)
+  expect(await h.exists('山路.glx')).toBe(true)
+}, 20000)
+
+it.runIf(process.env.GLX_REPLAY_PAGES && process.env.GLX_REPLAY_OUTPUT && process.env.GLX_REPLAY_PROMPT)(
+  'reassembles a recorded independent slide draft without another model call', async () => {
+    const html: string[] = JSON.parse(await fs.readFile(process.env.GLX_REPLAY_PAGES!, 'utf8'))
+    const output = process.env.GLX_REPLAY_OUTPUT!, create = path.basename(output)
+    const h = await fixture(() => { throw new Error('Unexpected worker') }, {
+      parent: { instruction: process.env.GLX_REPLAY_PROMPT! },
+      inlineProgram: { create, html, finish: true },
+      initialCompiler: new PayloadCompiler({ attachments: { readRepresentation: async () => { throw new Error('No attachments') } },
+        serializePayload: serializeModelPayload }),
+    })
+    const result = await h.run({ tasks: [] }, true)
+    expect(result.status, JSON.stringify(result.remainingGoal ?? result.failure)).toBe('completed')
+    expect(h.parentRequests).toBe(1)
+    const file = path.join(h.workspaceRoot, create), cold = await h.host.internalAPI.open(file)
+    if (cold.model.kind !== 'course-v10') throw new Error('Missing course')
+    const pages = componentSurfaces(cold.model.project)
+    expect(pages).toHaveLength(html.length)
+    console.log(pages.map(p => ({ title: p.title, states: p.presentation?.states.map(s => s.title) })))
+    await fs.writeFile(output, await fs.readFile(file), { flag: 'wx' })
+  }, 25_000)
+
+it('assembles and saves independent slides from a single ordinary reply with no follow-up authoring turn', async () => {
+  const h = await fixture(() => { throw new Error('Unexpected worker') }, {
+    inlineProgram: { create: '课堂.glx', html: [
+      '<html><body><h1>猜一猜</h1><button onclick="this.textContent=42">揭晓</button></body></html>',
+      '<html><body><button onclick="this.textContent=24">试一试</button></body></html>',
+    ], finish: true },
+    initialCompiler: new PayloadCompiler({ attachments: { readRepresentation: async () => { throw new Error('No attachments') } },
+      serializePayload: serializeModelPayload }),
+  })
+  const result = await h.run({ tasks: [] }, true)
+  expect(result.status, JSON.stringify(result.workflow?.nodes ?? result.failure)).toBe('completed')
+  expect(h.parentRequests).toBe(1)
+  expect(result.tools.map(t => t.call.name)).toEqual(['workflow','file.create','project.apply','file.save'])
+  const file = await h.host.internalAPI.open(path.join(h.workspaceRoot, '课堂.glx'))
+  if (file.model.kind !== 'course-v10') throw new Error('Missing course')
+  const { project } = file.model
+  expect(project.rootIds.map(id => project.instances[id]?.container?.kind)).toEqual(['slide','slide'])
+}, 25_000)
+
+it('hands off a fresh inline GLX on its save receipt without a second model request', async () => {
+  const h = await fixture(() => { throw new Error('Unexpected worker') }, {
+    inlineProgram: {create:'乐园.glx',html:'<main><button>打开</button></main>',finish:true},
+    initialCompiler: new PayloadCompiler({ attachments: { readRepresentation: async () => { throw new Error('No attachments') } },
+      serializePayload: serializeModelPayload }),
+  })
+  const result = await h.run({ tasks: [] }, true)
+  expect(result.status, JSON.stringify(result.workflow?.nodes ?? result.failure)).toBe('completed')
+  expect(result.tools.map(tool => [tool.call.name,tool.result?.kind === 'error' ? tool.result.message : 'ok'])).toEqual([
+    ['workflow','ok'],['file.create','ok'],['project.apply','ok'],['file.save','ok']])
+  expect(await h.exists('乐园.glx')).toBe(true)
+  expect(h.parentRequests).toBe(1)
+}, 20000)
+
+it('assembles a continuous GLX program from sealed HTML, script and frozen artwork without publishing or reading a workspace HTML', async () => {
+  const entry = 'scene.html', filename = '成品/晚班船.glx', id = workflowTaskIdentity('互动作品')
+  const original = await sharp({ create: { width: 240, height: 120, channels: 4, background: '#375f9b' } }).png().toBuffer()
+  const h = await fixture((request, brief, turn) => {
+    assertNoToolFailure(request)
+    if (turn !== 1) return {}
+    expect(brief.outputs).toEqual([entry])
+    const image = brief.sources.find(item => item.path.endsWith('harbor.png'))!
+    const html = `<!doctype html><html><body><img src="${image.path}"><button><span>☾</span>月亮</button><output></output>
+      <script type="module" src="./route.js"></script></body></html>`
+    return { calls: [
+      { name: 'file.write', input: { path: entry, mode: 'create', content: html } },
+      { name: 'file.write', input: { path: 'route.js', mode: 'create',
+        content: 'document.querySelector("button").onclick=()=>document.querySelector("output").textContent="已登船"' } },
+    ] }
+  })
+  await fs.writeFile(path.join(h.workspaceRoot, 'harbor.png'), original)
+  await h.seed(entry, '保留同名手稿')
+  const result = await h.run({ materials: ['harbor.png'], tasks: [{ name: '互动作品', task: '用原图制作可继续编辑的互动作品',
+    output: { path: entry, program: { create: filename, save: true } } }] }, true)
+  expect(result.status, JSON.stringify(result.workflow?.nodes)).toBe('completed')
+  const worker = result.workflow!.nodes[id]!
+  expect(result.tools.filter(tool => tool.call.name === 'project.apply').map(tool => tool.call.input)).toMatchObject([
+    { path: 'entry.html', intent: 'program.set', from: delegationArtifactSource(worker.jobId!, entry) },
+  ])
+  expect(result.tools.some(tool => ['artifact.save', 'course.createFromHtml'].includes(tool.call.name))).toBe(false)
+  expect(result.tools.filter(tool => tool.call.name === 'file.save')).toHaveLength(1)
+  const receipt = workflowContextData(result, new Map([[result.runId, result]]), false)
+  expect(receipt?.results?.[id + ':program']?.output).toMatchObject({
+    path: 'entry.html', commit: 'committed', rootCount: 1, containerCount: 0, replacedFactoryEmptyRoot: true,
+  })
+  expect(await h.text(entry)).toBe('保留同名手稿')
+  expect(await h.exists('route.js')).toBe(false)
+  expect(await fs.readFile(path.join(h.workspaceRoot, 'harbor.png'))).toEqual(original)
+  const cold = await new DocumentHostService(path.join(h.directory, 'cold')).open(path.join(h.workspaceRoot, filename))
+  if (cold.model.kind !== 'course-v10') throw new Error('Expected saved GLX')
+  const { project, resources } = cold.model
+  expect(componentSurfaces(project)).toEqual([])
+  expect(project.rootIds).toEqual([project.entry!.rootInstanceId])
+  const program = project.instances[project.entry!.rootInstanceId]!
+  expect(program.data).toMatchObject({ html: expect.stringContaining('月亮') })
+  expect(JSON.stringify(program.data)).toContain('已登船')
+  expect(Object.values(resources.assets).some(bytes => Buffer.from(bytes).equals(original))).toBe(true)
+}, 30_000)
+
+it('preserves an existing GLX when creating a new program at the same path', async () => {
+  const h = await fixture((_request, _brief, turn) => turn === 1 ? { calls: [
+    { name: 'file.write', input: { path: 'scene.html', mode: 'create', content: '<main>新作品</main>' } },
+  ] } : {})
+  await h.seed('原件.glx', '原有文件')
+  const ended = await h.run({ tasks: [{ name: '作品', task: '创建互动作品',
+    output: { path: 'scene.html', program: { create: '原件.glx', save: true } } }] }, true)
+  expect(ended.status).toBe('partial')
+  expect(ended.tools.some(tool => ['project.apply', 'file.save', 'artifact.save'].includes(tool.call.name))).toBe(false)
+  expect(await h.text('原件.glx')).toBe('原有文件')
+  expect(await h.exists('scene.html')).toBe(false)
+}, 25_000)
+
+it.each([
+  ['slides', 'created'], ['slides', 'assembled'], ['slides', 'replaced'],
+  ['program', 'created'], ['program', 'assembled'], ['program', 'replaced'],
+  ['program', 'dirty'], ['program', 'changed-on-disk'], ['program', 'edited-after-assembly'],
+] as const)('continues the original %s project after a workflow interruption (%s)', async (kind, stage) => {
+  const h = await fixture((_request, _brief, turn) => kind === 'slides'
+    ? { content: ['## 开场', '```html', '<h1>来自原稿</h1>', '```'].join('\n') }
+    : turn === 1 ? { calls: [
+      { name: 'file.write', input: { path: '原稿.html', mode: 'create', content: '<main>来自原稿</main>' } },
+    ] } : {})
+  const id = workflowTaskIdentity(kind), filename = '原课件.glx', file = path.join(h.workspaceRoot, filename)
+  const assembled = stage === 'assembled' || stage === 'edited-after-assembly'
+  const boundary = id + (assembled ? ':' : ':create-') + kind
   // Interrupt only after the real host has persisted the node receipt, before the next node starts.
   const run = LangGraphWorkflowHost.prototype.run
   vi.spyOn(LangGraphWorkflowHost.prototype, 'run').mockImplementationOnce(async function (this: LangGraphWorkflowHost, options) {
@@ -1075,17 +1276,29 @@ it.each(['created', 'assembled', 'replaced'] as const)('continues the original S
     } })
     throw new Error('Fixture interrupted at ' + boundary)
   })
-  const first = await h.run({ tasks: [{ name: '讲演', task: '制作讲演',
-    output: { path: '原稿.md', slides: { create: filename, save: true } } }] }, true)
+  const first = await h.run({ tasks: [{ name: kind, task: '制作可编辑作品', output: kind === 'slides'
+    ? { path: '原稿.md', slides: { create: filename, save: true } }
+    : { path: '原稿.html', program: { create: filename, save: true } } }] }, true)
   expect(first.workflow?.nodes[boundary]?.status).toBe('succeeded')
-  expect(first.workflow?.nodes[id + ':save-slides']?.status).toBe('pending')
+  expect(first.workflow?.nodes[id + ':save-' + kind]?.status).toBe('pending')
   const original = first.tools.find(tool => tool.call.name === 'file.create')!
   if (original.result?.kind !== 'read') throw new Error('Missing creation receipt')
   const created = original.result.data as { documentId: string; target: string }
   const binding = first.documentBindings![created.documentId]!
-  if (stage !== 'assembled') {
+  if (!assembled && stage !== 'dirty') {
     const current = h.host.registry.get(created.documentId).read()
     expect(await h.host.closeIdleDocument(created.documentId, current, false, () => false)).toBe(true)
+  }
+  const dirty = stage === 'dirty' || stage === 'edited-after-assembly'
+  if (dirty || stage === 'changed-on-disk') {
+    const editor = dirty ? h.host : new DocumentHostService(path.join(h.directory, 'external-editor'))
+    const current = dirty ? await editor.internalAPI.read(created.documentId) : await editor.open(file)
+    if (current.model.kind !== 'course-v10') throw new Error('Expected original GLX')
+    expect(await editor.internalAPI.dispatch({ documentId: current.documentId, epoch: current.epoch, baseRevision: current.revision,
+      actor: 'human', operationId: 'edit-before-resume', mutation: { type: 'command',
+        command: captureComponentOperation(current.model.project, [{ type: 'project.title.set', title: '人工改稿' }]) } }))
+      .toMatchObject({ status: 'applied' })
+    if (stage === 'changed-on-disk') await editor.internalAPI.save(current.documentId)
   }
   if (stage === 'replaced') {
     const { createBlankCourseProjectV10 } = await import('../../src/core/course/createCourseProjectV10')
@@ -1097,10 +1310,19 @@ it.each(['created', 'assembled', 'replaced'] as const)('continues the original S
   expect(ended.tools.some(tool => ['delegate.agent', 'file.create', 'artifact.save'].includes(tool.call.name))).toBe(false)
   const cold = await new DocumentHostService(path.join(h.directory, 'verify')).open(file)
   if (cold.model.kind !== 'course-v10') throw new Error('Expected GLX')
-  if (stage === 'replaced') {
+  if (stage === 'replaced' || dirty || stage === 'changed-on-disk') {
     expect(ended.status).toBe('partial')
     expect(ended.tools.some(tool => ['project.apply', 'file.save'].includes(tool.call.name))).toBe(false)
-    expect(cold.model.project.id).not.toBe(binding.projectId)
+    if (stage === 'replaced') expect(cold.model.project.id).not.toBe(binding.projectId)
+    else {
+      expect(cold.model.project.id).toBe(binding.projectId)
+      if (dirty) {
+        expect(cold.model.project.title).not.toBe('人工改稿')
+        expect(await h.host.internalAPI.read(created.documentId)).toMatchObject({
+          dirty: true, undoDepth: assembled ? 2 : 1, model: { project: { title: '人工改稿' } },
+        })
+      } else expect(cold.model.project.title).toBe('人工改稿')
+    }
     expect(JSON.stringify(cold.model.project.instances)).not.toContain('来自原稿')
     return
   }
@@ -1110,6 +1332,78 @@ it.each(['created', 'assembled', 'replaced'] as const)('continues the original S
   expect(saves).toHaveLength(1)
   expect((saves[0]!.call.input as { target: string }).target).not.toBe(created.target)
   expect(cold.model.project.id).toBe(binding.projectId)
-  expect(componentSurfaces(cold.model.project).map(page => page.title)).toEqual(['开场'])
+  expect(componentSurfaces(cold.model.project).map(page => page.title)).toEqual(kind === 'slides' ? ['开场'] : [])
   expect(JSON.stringify(cold.model.project.instances)).toContain('来自原稿')
 }, 25_000)
+
+it('does not automatically save a concurrent writer’s revision after GLX program assembly', async () => {
+  const h = await fixture((_request, _brief, turn) => turn === 1 ? { calls: [
+    { name: 'file.write', input: { path: 'index.html', mode: 'create', content: '<button>开始</button>' } },
+  ] } : {})
+  const run = LangGraphWorkflowHost.prototype.run
+  let documentId = ''
+  let editResult: unknown
+  vi.spyOn(LangGraphWorkflowHost.prototype, 'run').mockImplementationOnce(async function (this: LangGraphWorkflowHost, options) {
+    return run.call(this, { ...options, executeNode: async (node, signal) => {
+      await options.executeNode(node, signal)
+      if (!node.id.endsWith(':program')) return
+      const current = h.host.registry.list().find(s => s.model.kind === 'course-v10' && s.dirty)!
+      if (current.model.kind !== 'course-v10') throw new Error('Expected an assembled course')
+      documentId = current.documentId
+      editResult = await h.host.internalAPI.dispatch({ documentId, epoch: current.epoch, baseRevision: current.revision,
+        actor: 'agent', operationId: 'after-assembly', mutation: { type: 'command',
+          command: captureComponentOperation(current.model.project, [{ type: 'project.title.set', title: '人工未存' }]) } })
+    } })
+  })
+  const ended = await h.run({ tasks: [{ name: '连续', task: '制作可编辑作品',
+    output: { path: 'index.html', program: { create: '连续.glx', save: true } } }] }, true)
+  expect(documentId).toBeTruthy()
+  expect(editResult).toMatchObject({ status: 'applied' })
+  expect(ended.status).toBe('partial')
+  expect(ended.tools.some(tool => ['file.save', 'task.delivery'].includes(tool.call.name))).toBe(false)
+  expect(await h.host.internalAPI.read(documentId)).toMatchObject({ dirty: true, model: { project: { title: '人工未存' } } })
+  const cold = await new DocumentHostService(path.join(h.directory, 'cold')).open(path.join(h.workspaceRoot, '连续.glx'))
+  expect(JSON.stringify(cold.model)).not.toContain('人工未存')
+}, 30_000)
+
+it('protects the GLX program when the project changes during sealed source preparation', async () => {
+  const h = await fixture((_request, _brief, turn) => turn === 1 ? { calls: [
+    { name: 'file.write', input: { path: 'entry.html', mode: 'create', content: '<button>观察</button>' } },
+  ] } : {})
+  const read = DelegationJobService.prototype.readArtifact.bind(h.delegation)
+  let documentId = ''
+  let mutation: unknown
+  h.readArtifact.mockImplementation(async (...args) => {
+    const current = h.host.registry.list().find(s => s.model.kind === 'course-v10')
+    if (!documentId && current?.model.kind === 'course-v10') {
+      documentId = current.documentId
+      mutation = await h.host.internalAPI.dispatch({ documentId, epoch: current.epoch, baseRevision: current.revision,
+        actor: 'agent', operationId: 'concurrent-edit', mutation: { type: 'command',
+          command: captureComponentOperation(current.model.project, [{ type: 'project.title.set', title: '并发修改' }]) } })
+    }
+    return read(...args)
+  })
+  const ended = await h.run({ tasks: [{ name: '观察', task: '制作可编辑作品',
+    output: { path: 'entry.html', program: { create: '观察.glx', save: true } } }] }, true)
+  expect(mutation).toMatchObject({ status: 'applied' })
+  expect(ended.status).toBe('partial')
+  expect(ended.tools.some(t => t.call.name === 'file.save' || t.call.name === 'task.delivery')).toBe(false)
+  expect(await h.host.internalAPI.read(documentId)).toMatchObject({
+    dirty: true, undoDepth: 1, model: { project: { title: '并发修改' } },
+  })
+}, 30_000)
+
+it('uses only the delivered GLX program as a publication and binds later tasks to the save', () => {
+  const task = (name: string, create: string) => ({ name, task: '制作', output: { path: 'index.html', program: { create, save: true as const } } })
+  const first = task('甲', '成品/甲.glx'), other = task('乙', '乙.glx')
+  const dependent = { name: '丙', task: '核实', after: ['甲'] }
+  const id = workflowTaskIdentity('甲')
+  const graph = compileWorkflowPlan({ tasks: [first, other, dependent] })
+  for (const plan of [graph, compileWorkflowPlan({ tasks: [dependent] }, graph)]) {
+    expect(plan.nodes.find(node => node.id === workflowTaskIdentity('丙'))?.needs).toEqual([id, id + ':save-program'])
+  }
+  expect(() => compileWorkflowPlan({ tasks: [first, task('乙', '成品/甲.GLX')] })).toThrow(/same output/)
+  for (const output of [{ ...first.output, path: 'index.md' }, { ...first.output, format: 'json' as const },
+    { ...first.output, slides: { create: '讲演.glx', save: true as const } }, { ...task('甲', '成品.html').output }])
+    expect(() => compileWorkflowPlan({ tasks: [{ ...first, output }] })).toThrow()
+})

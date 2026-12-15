@@ -235,8 +235,10 @@ export class OpenImageService {
           return imageThumbnail(response.bytes)
         })
         const resourceId = `preview-${run.next++}`
-        run.previews.set(resourceId, { mimeType: 'image/jpeg', bytes: normalized.bytes })
-        return { image, resourceId, mimeType: 'image/jpeg', byteLength: normalized.bytes.byteLength, width: normalized.width, height: normalized.height }
+        const { bytes, mimeType, width, height } = normalized
+        run.previews.set(resourceId, { mimeType, bytes })
+        const preview: OpenImagePreview = { image, resourceId, mimeType, byteLength: bytes.byteLength, width, height }
+        return preview
       } catch (cause) { return { image, reason: reasonOf(cause, '预览图下载失败') } }
     }))
     if (run.stopped) return { status: 'rejected', reason: '任务已停止' }

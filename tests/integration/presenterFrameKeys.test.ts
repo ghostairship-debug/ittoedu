@@ -2,13 +2,17 @@
 import { build } from 'esbuild'
 import { chromium } from 'playwright'
 import { expect, it } from 'vitest'
+import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
+import { buildPublishedCourseV4 } from '../../src/core/publish/componentPlatform/buildPublishedCourseV3'
+import type { mountPublishedCourseV4 } from '../../src/player/componentPlatform/publishedPlayer'
+import { setRootContainers } from '../helpers/glxWorkFixture'
 
 it('course keys typed inside page, component and Runtime frames reach the course unless the frame keeps them', async () => {
   const bundle = (await build({
     stdin: { contents: `export {PlayerPresenterInput} from './src/player/PlayerPresenterInput';`, resolveDir: process.cwd(), loader: 'ts' },
     bundle: true, write: false, platform: 'browser', format: 'iife', globalName: 'CourseKeys',
   })).outputFiles[0]!.text
-  const browser = await chromium.launch({ headless: true })
+  const browser = await chromium.launch({ executablePath: process.env.GUOLING_TEST_CHROMIUM_EXECUTABLE })
   try {
     const page = await browser.newPage({ viewport: { width: 900, height: 700 } })
     const frameDocument = `<p id="text" tabindex="0">页面文字</p><input id="answer"><div id="game" tabindex="0">小游戏</div>
@@ -91,3 +95,56 @@ it('course keys typed inside page, component and Runtime frames reach the course
     await browser.close()
   }
 }, 60_000)
+
+it('advances from a focused sandboxed answer while leaving nested exercises and authored keys alone', async () => {
+  const project = createBlankCourseProjectV10()
+  const designSize = { width: 800, height: 600 }
+  setRootContainers(project, [
+    { id: 'quiz', title: '选择', kind: 'slide', childIds: ['question'], designSize },
+    { id: 'result', title: '观察', kind: 'slide', childIds: ['sheet'], designSize },
+  ])
+  const definitionId = 'guoling.html-program'
+  const placement = { ...designSize, transform: [1, 0, 0, 1, 0, 0] as [number, number, number, number, number, number] }
+  project.definitions[definitionId] = { id: definitionId, role: 'content', implementation: { kind: 'builtin', key: definitionId } }
+  project.instances.question = { id: 'question', definitionId, frame: placement, data: { html: `<!doctype html><body>
+    <input><div role="radiogroup"><button id="radio" role="radio">选择</button></div>
+    <div data-courseware-keyboard-capture="true"><button id="game">游戏</button></div>
+    <button id="answer">答题</button><iframe srcdoc="<button>内嵌练习</button>"></iframe></body>` } }
+  project.instances.sheet = { id: 'sheet', definitionId, frame: placement, data: { html: '<!doctype html><button>观察记录</button>' } }
+  project.playback!.presenter.additionalBindings.push({
+    id: 'back', key: 'b', command: 'previous', ctrlKey: false, altKey: false, shiftKey: false, metaKey: false,
+  })
+  const { payload } = await buildPublishedCourseV4({ project, assetBytes: {} })
+  const bundle = await build({ entryPoints: ['src/player/componentPlatform/publishedPlayer.ts'], platform: 'browser',
+    format: 'iife', bundle: true, write: false, target: 'es2022', globalName: 'testPlayer' })
+  type Fixture = Window & { testPlayer: { mountPublishedCourseV4: typeof mountPublishedCourseV4 }; player: Awaited<ReturnType<typeof mountPublishedCourseV4>> }
+  const browser = await chromium.launch({ executablePath: process.env.GUOLING_TEST_CHROMIUM_EXECUTABLE })
+  try {
+    const page = await browser.newPage({ viewport: designSize, offline: true })
+    page.setDefaultTimeout(5000)
+    await page.setContent('<!doctype html><body style="margin:0"><main style="width:800px;height:600px"></main>')
+    await page.addScriptTag({ content: bundle.outputFiles[0]!.text })
+    await page.evaluate<void, unknown>(async payload => {
+      const fixture = window as unknown as Fixture
+      fixture.player = await fixture.testPlayer.mountPublishedCourseV4(payload, document.querySelector('main')!)
+    }, payload)
+    const current = () => page.evaluate(() => (window as unknown as Fixture).player.navigation.read().locationId)
+    const frame = page.frameLocator('iframe:visible')
+    for (const control of [frame.locator('input'), frame.locator('#radio'), frame.locator('#game'), frame.frameLocator('iframe').locator('button')]) {
+      await control.focus()
+      await page.keyboard.press('ArrowRight')
+    }
+    const answer = frame.locator('#answer')
+    await answer.click()
+    await answer.evaluate(button => button.ownerDocument.defaultView!.addEventListener('keydown', event => {
+      if (event.key === 'ArrowRight') event.preventDefault()
+    }, { once: true }))
+    await page.keyboard.press('ArrowRight')
+    expect(await current()).toBe('quiz')
+    await page.keyboard.press('ArrowRight')
+    await expect.poll(current).toBe('result')
+    await frame.getByText('观察记录').click()
+    await page.keyboard.press('b')
+    await expect.poll(current).toBe('quiz')
+  } finally { await browser.close() }
+}, 30_000)

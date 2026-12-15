@@ -94,6 +94,7 @@ export function buildSpatialPropertiesOwner(input: {
       updateRelationKind: (relationId, kind) => run(() => actions.updateSpatialRelation(surface.id, relationId, { kind }, input.liveTarget())),
       deleteRelation: relationId => run(() => actions.deleteSpatialRelation(surface.id, relationId, input.liveTarget())), reportError: input.report,
       selectPath: id => actions.setSpatialGraphSelection({ kind: 'path', id }, surface.id),
+      clearGraphSelection: () => actions.setSpatialGraphSelection(null, surface.id),
       selectRelation: id => actions.setSpatialGraphSelection({ kind: 'relation', id }, surface.id),
     },
   }

@@ -83,6 +83,9 @@ export function WorkspaceCreateMenu({ props, layout, pickPptx }: {
         <button type="button" disabled={busy} onClick={() => create(() => tabs.createText(filename))}>
           <Text size={16} aria-hidden="true" />新建 TXT 文档
         </button>
+        <button type="button" disabled={busy} onClick={() => create(() => tabs.createHtml(filename))}>
+          <FileCode2 size={16} aria-hidden="true" />新建 HTML 网页
+        </button>
         <OfficeCreateButtons busy={busy} onCreate={format => create(() => actions.createOffice(format, filename))} />
       </div>
       <div className="workspace-new-tools">

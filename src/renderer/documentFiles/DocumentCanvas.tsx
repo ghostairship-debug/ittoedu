@@ -67,11 +67,12 @@ export function useDocumentCanvas(page: Size | undefined, hand: boolean, busy = 
     setOffset({ x: x * next / zoom, y: y * next / zoom })
     setZoom(next)
   }
+  const fitToWindow = () => { setZoom(1); setOffset(origin) }
   const controls = <div className="document-canvas-zoom" role="group" aria-label="画布缩放" onMouseDown={event => event.preventDefault()}>
     <button type="button" aria-label="缩小画布" title="缩小画布" disabled={busy || zoom <= .25} onClick={() => zoomBy(.8)}><Minus size={15} /></button>
     <span>{Math.max(1, Math.round(scale * 100))}%</span>
     <button type="button" aria-label="放大画布" title="放大画布" disabled={busy || zoom >= 8} onClick={() => zoomBy(1.25)}><Plus size={15} /></button>
-    <button type="button" aria-label="适应窗口" title="适应窗口并居中" disabled={busy} onClick={() => { setZoom(1); setOffset(origin) }}><Scan size={16} /></button>
+    <button type="button" aria-label="适应窗口" title="适应窗口并居中" disabled={busy} onClick={fitToWindow}><Scan size={16} /></button>
   </div>
-  return { viewport, controls, width, height, scale, left, top }
+  return { viewport, controls, width, height, scale, left, top, fitToWindow }
 }

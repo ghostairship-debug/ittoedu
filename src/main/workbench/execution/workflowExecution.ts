@@ -38,6 +38,16 @@ export function workflowOutputValue(state: WorkflowState, id: string, sources: R
   return node.messageIndex !== undefined ? source?.messages[node.messageIndex]?.content : undefined
 }
 
+function programAdoptionSummary(receipt?: ToolResult) {
+  if (receipt?.kind === 'error') return { kind: 'error', code: receipt.code, message: receipt.message }
+  const apply = contentApplyFact('project.apply', receipt)
+  if (!apply || receipt?.kind !== 'read') return undefined
+  const { path, rootCount, containerCount, replacedFactoryEmptyRoot } = receipt.data as {
+    path: string; rootCount?: number; containerCount?: number; replacedFactoryEmptyRoot?: boolean }
+  return { path, rootCount, containerCount, replacedFactoryEmptyRoot, commit: apply.commit, usability: apply.usability,
+    diagnostics: apply.diagnostics.filter(issue => issue.level !== 'info').map(({ lineText: _source, ...issue }) => issue) }
+}
+
 function slideAdoptionSummary(receipt: ToolResult | undefined, includeCheckInputs: boolean, budget: number) {
   if (receipt?.kind === 'error') return { kind: 'error', code: receipt.code, message: receipt.message,
     ...(receipt.data && typeof receipt.data === 'object' && 'commit' in receipt.data ? { commit: receipt.data.commit } : {}) }
@@ -213,14 +223,17 @@ export function workflowContextData(record: ExecutionRunRecord, sources: Readonl
     ...(state.definition.schemaVersion === 2 ? { results: Object.fromEntries(state.definition.nodes.flatMap(node => {
       const status = state.nodes[node.id], sourceId = workflowOutputSource(status)
       const slides = node.kind === 'tool' && node.id.endsWith(':slides') && node.call.name === 'project.apply'
-        && node.call.input && typeof node.call.input === 'object' && 'pagesFrom' in node.call.input
+        && node.call.input && typeof node.call.input === 'object' && ('pagesFrom' in node.call.input || 'pages' in node.call.input)
+      const program = node.kind === 'tool' && node.id.endsWith(':program') && node.call.name === 'project.apply'
+        && node.call.input && typeof node.call.input === 'object' && 'intent' in node.call.input && node.call.input.intent === 'program.set'
       const playback = node.kind === 'tool' && node.call.name === 'view.check' && /:check-(?:reveal|choice)$/.test(node.id)
-      const save = node.kind === 'tool' && node.call.name === 'file.save' && node.id.endsWith(':save-slides')
-      if (status.status !== 'succeeded' && !((slides || playback || save) && status.status === 'failed')) return []
-      if (!slides && !playback && !save && node.kind !== 'worker' && state.definition.nodes.some(other => other.needs?.includes(node.id))) return []
+      const save = node.kind === 'tool' && node.call.name === 'file.save' && /:save-(?:slides|program)$/.test(node.id)
+      if (status.status !== 'succeeded' && !((slides || program || playback || save) && status.status === 'failed')) return []
+      if (!slides && !program && !playback && !save && node.kind !== 'worker' && state.definition.nodes.some(other => other.needs?.includes(node.id))) return []
       const budget = Math.max(1024, Math.floor(12000 / state.definition.nodes.length))
       const value = slides ? slideAdoptionSummary(workflowToolReceipt(status, sources),
         !state.nodes[node.id.replace(/:slides$/, ':check-reveal')], projectOutput ? budget : Infinity)
+        : program ? programAdoptionSummary(workflowToolReceipt(status, sources))
         : playback ? slidePlaybackSummary(workflowToolReceipt(status, sources))
           : save ? workflowToolReceipt(status, sources) : workflowOutputValue(state, node.id, sources)
       return [[node.id, { sourceId, output: projectOutput && sourceId

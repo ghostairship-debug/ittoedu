@@ -1,5 +1,5 @@
 import type { ExecutionItem, ExecutionProjection } from './executionEvents'
-import { emptyExecutionProjection, executionProjectionChange, executionProjectionToken, type ExecutionProjectionPlan } from './executionEvents'
+import { HTML_DRAFT_COMMIT_ITEM_ID, emptyExecutionProjection, executionProjectionChange, executionProjectionToken, type ExecutionProjectionPlan } from './executionEvents'
 import { ExecutionTimelineBody } from './executionTimelineBody'
 import type { ExecutionTimelineBodyRequest, ExecutionTimelineEntryPage, ExecutionTimelineGroupPage,
   ExecutionTimelineGroupRequest, ExecutionTimelineItemFact, ExecutionTimelinePageRequest, ExecutionTimelineWindowItem } from './executionTimelineWindow'
@@ -129,9 +129,15 @@ export function isExecutionDelegationItem(item: Pick<ExecutionItem, 'type' | 'so
     || item.data.toolName === 'workflow.interaction-review')
 }
 
+/** The new draft is a document session. It has no saved-file receipt or path. */
+export function htmlDraftDocumentId(item: Pick<ExecutionItem, 'source' | 'type' | 'itemId' | 'data'>): string | undefined {
+  return item.source === 'builtin' && item.type === 'document.commit' && item.itemId === HTML_DRAFT_COMMIT_ITEM_ID
+    && (item.data.applicationStatus ?? item.data.status) === 'applied' ? item.data.documentId : undefined
+}
+
 function timelineGroupable(item: ExecutionItem, ends: ReadonlyMap<string, ExecutionItem>): boolean {
   const failedEnd = ['partial', 'failed', 'interrupted'].includes(ends.get(item.runId)?.data.status ?? '')
-  return !isExecutionDelegationItem(item) && !item.data.question && !item.data.approval && !(failedEnd && item.data.status === 'failed')
+  return !isExecutionDelegationItem(item) && !htmlDraftDocumentId(item) && !item.data.question && !item.data.approval && !(failedEnd && item.data.status === 'failed')
     && ['tool', 'edit', 'build', 'usage', 'document.commit', 'document.save', 'run.state', 'run.end'].includes(item.type)
 }
 
@@ -421,6 +427,7 @@ export class ExecutionTimelineReadModel {
       const retryShape = attemptPattern.test(item.itemId) && (!previous || previous.data.status !== item.data.status)
       const groupShape = previous && (Boolean(previous.data.question) !== Boolean(item.data.question) || Boolean(previous.data.approval) !== Boolean(item.data.approval)
         || isExecutionDelegationItem(previous) !== isExecutionDelegationItem(item)
+        || Boolean(htmlDraftDocumentId(previous)) !== Boolean(htmlDraftDocumentId(item))
         || (previous.data.status === 'failed') !== (item.data.status === 'failed'))
       const failedEnd = (status?: string) => ['partial', 'failed', 'interrupted'].includes(status ?? '')
       if (retryShape || groupShape || item.type === 'run.end' && failedEnd(previous?.data.status) !== failedEnd(item.data.status)

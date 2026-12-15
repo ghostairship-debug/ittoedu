@@ -94,6 +94,7 @@ export function duplicateFreeObjects(project: CourseProjectV10, targets: readonl
     const instance = structuredClone(project.instances[id]!)
     const { id: _oldId, ...fields } = instance
     const clone: ComponentInstance = { ...fields, id: nextId, data: professionalCopy(fields.data, componentDefinitionBuiltinKey(project.definitions[instance.definitionId]), id) }
+    professionalCopy.rebindTableLink(clone)
     if (clone.childIds) clone.childIds = clone.childIds.map(child => ids.get(child)!)
     if (clone.attachments) clone.attachments = clone.attachments.map(attachment => ({ ...attachment,
       instanceId: ids.get(attachment.instanceId) ?? attachment.instanceId,

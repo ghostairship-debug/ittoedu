@@ -13,7 +13,7 @@ import type { NativeTaskRunner, NativeTaskRequest } from './NativeTaskRunner'
 import type { LocalToolRunIntent, LocalToolRunPreview, ReadonlyDelegationIntent, NativeDelegationIntent, PreparedTaskSource, FrozenReviewGrant, FrozenReviewIdentity } from '../../../shared/workbench/toolPorts'
 import { documentDigest } from '../../../core/documents/documentDigest'
 import { delegationArtifactSource } from '../../../core/tools/HostArtifactTools'
-import { delegationArtifactClosure } from './delegationArtifactClosure'
+import { delegationArtifactClosure, delegationTextImages } from './delegationArtifactClosure'
 import { taskTargetDeclaration } from '../../../shared/workbench/taskTargetContext'
 import { DEFAULT_NATIVE_CONCURRENCY_LIMIT, MAX_NATIVE_CONCURRENCY_LIMIT } from '../../../shared/workbench/executionSettings'
 import { NativeTaskCapacity } from './NativeTaskCapacity'
@@ -1301,7 +1301,22 @@ export class DelegationJobService {
       if (!result.textDelivery?.text.trim())
         throw new DelegationJobError('text-delivery-missing', '原生文字子任务没有可封存的最终正文；未采用进度消息或摘要代替成果')
       result.candidateComplete = result.textDelivery.complete
-      artifacts.push(await this.snapshotArtifactBytes(jobId, expectedArtifacts[0]!, new TextEncoder().encode(result.textDelivery.text)))
+      const entry = artifactName(expectedArtifacts[0]!)
+      artifacts.push(await this.snapshotArtifactBytes(jobId, entry, new TextEncoder().encode(result.textDelivery.text)))
+      if (!this.active.get(jobId)?.frozenReview && /\.(?:html?|md|markdown)$/i.test(entry)) {
+        try {
+          const closure = await delegationTextImages(await this.scopedCopy(copyRoot), entry, result.textDelivery.text, signal)
+          for (const diagnostic of closure.diagnostics) diagnostics.push(`${entry}：${diagnostic.message}`)
+          for (const [name, bytes] of closure.images) {
+            signal.throwIfAborted()
+            try { artifacts.push(await this.snapshotArtifactBytes(jobId, artifactName(name), bytes)) }
+            catch (error) { diagnostics.push(`${name}：图片未能封存（${error instanceof Error ? error.message : String(error)}）`) }
+          }
+        } catch (error) {
+          signal.throwIfAborted()
+          diagnostics.push(`${entry}：未能读取正文图片（${error instanceof Error ? error.message : String(error)}），已保留正文`)
+        }
+      }
     } else if (!result.documentDelivery) {
       const frozenBindings = (await this.load(jobId))?.frozenModuleBindings?.entries ?? []
       const metrics = this.active.get(jobId)?.snapshotMetrics
@@ -1360,7 +1375,8 @@ export class DelegationJobService {
       job.reason = '宿主重启后外部执行结果未知；未自动重试或应用副本变化。'
       await this.save(job); return
     }
-    const active: Active = { runId: job.runId, kind: 'native', controller: new AbortController(), work: Promise.resolve() }
+    const active: Active = { runId: job.runId, kind: 'native', controller: new AbortController(), work: Promise.resolve(),
+      frozenReview: !!job.frozenReview }
     this.active.set(job.jobId, active)
     active.work = (async () => {
       let result: DelegationExecutionResult | undefined

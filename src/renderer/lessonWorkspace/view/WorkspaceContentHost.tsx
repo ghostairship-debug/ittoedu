@@ -1,4 +1,5 @@
 import { CourseEditorChromeContext } from '../../documents/CourseEditorChromeContext'
+import { QuickBarHostVisible } from '../../editing/quickbar/SelectionQuickBar'
 import { useLayoutEffect, useState } from 'react'
 import { officeFocus } from '../../workbench/officeFocus'
 import type { LessonWorkspaceViewProps } from './lessonWorkspaceViewTypes'
@@ -30,6 +31,7 @@ export function WorkspaceContentHost({ props, layout }: {
   const [layoutPreview, setLayoutPreview] = useState<string | null>(null);
   const surface = useWorkbenchSurface()
   const visible = !surface || surface.mode === 'document'
+  const courseVisible = visible && tabs.isCourseActive
   const activeFileTab =
     tabs.tabs.find((tab) => tab.id === tabs.activeTab) ?? null;
   useLayoutEffect(() => {
@@ -109,8 +111,8 @@ export function WorkspaceContentHost({ props, layout }: {
           )}
         </div>
       )}
-      <div className="lesson-course-tab" hidden={!visible || !tabs.isCourseActive}>
-        {props.children}
+      <div className="lesson-course-tab" hidden={!courseVisible}>
+        <QuickBarHostVisible.Provider value={courseVisible}>{props.children}</QuickBarHostVisible.Provider>
       </div>
       {tabs.tabs.filter(tab => tab.kind !== "course").map((tab) => (
         <div
@@ -134,6 +136,7 @@ export function WorkspaceContentHost({ props, layout }: {
                 port={props.documentPort}
                 onClosed={() => tabs.removeTab(tab.id)}
                 onOpenMarkdownCopy={(path) => tabs.openTab({ kind: 'document', name: path.split(/[\\/]/).at(-1) ?? path, path, lesson: null })}
+                onOpenModel={path => tabs.openTab({ kind: 'media', name: path.split(/[\\/]/).at(-1) ?? path, path, lesson: null })}
                 onDirtyChange={(dirty) => tabs.updateDirty(tab.id, dirty)}
                 onSelectionChange={() => tabs.selectionChanged(tab.id)}
                 onContextualCommand={(instruction, target) => tabs.sendContextualCommand(tab.id, instruction, target)}
@@ -148,6 +151,7 @@ export function WorkspaceContentHost({ props, layout }: {
                 port={props.documentPort}
                 onClosed={() => tabs.removeTab(tab.id)}
                 onOpenMarkdownCopy={(path) => tabs.openTab({ kind: 'document', name: path.split(/[\\/]/).at(-1) ?? path, path, lesson: null })}
+                onOpenModel={path => tabs.openTab({ kind: 'media', name: path.split(/[\\/]/).at(-1) ?? path, path, lesson: null })}
                 onDirtyChange={(dirty) => tabs.updateDirty(tab.id, dirty)}
                 onSelectionChange={() => tabs.selectionChanged(tab.id)}
                 onContextualCommand={(instruction, target) => tabs.sendContextualCommand(tab.id, instruction, target)}

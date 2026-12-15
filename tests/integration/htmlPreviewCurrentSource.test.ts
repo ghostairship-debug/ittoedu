@@ -1,0 +1,97 @@
+// @vitest-environment node
+import { promises as fs } from 'node:fs'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+import { expect, it, onTestFinished } from 'vitest'
+import { PreviewNetworkPolicy } from '../../src/main/previewNetworkPolicy'
+import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
+import { HtmlPreviewService } from '../../src/main/workbench/htmlPreview/HtmlPreviewService'
+import { preparePortableHtml } from '../../src/main/workbench/htmlImport/preparePortableHtml'
+
+async function fixture() {
+  const root = await fs.mkdtemp(path.join(tmpdir(), 'html-current-source-'))
+  const host = new DocumentHostService(path.join(root, 'journal'))
+  const owner = { processId: 4, frameToken: 'main', documentToken: 'active' }
+  const policy = new PreviewNetworkPolicy()
+  policy.activateDocument(owner)
+  const preview = new HtmlPreviewService({
+    readDocument: id => host.registry.get(id).drain(),
+    readDocumentIdentity: id => host.registry.get(id).drainIdentity(),
+    readOpenedSource: filename => host.readOpenedSource(filename),
+    readCapturedHtmlPreviewSources: (id, html, directory) => host.readCapturedHtmlPreviewSources(id, html, directory),
+    networkPolicy: policy, networkOwner: () => owner, currentMainFrame: () => ({ ...owner, webContentsId: 7 }),
+    registerFrameEntry: () => () => {},
+  })
+  onTestFinished(async () => { preview.dispose(); await fs.rm(root, { recursive: true, force: true }) })
+  const file = (name: string) => path.join(root, name)
+  async function edit(name: string, change: (source: string) => string) {
+    const { documentId, epoch, revision, model } = await host.open(file(name))
+    if (model.kind !== 'text') throw new Error('Expected text')
+    const source = change(model.source)
+    expect((await host.internalAPI.dispatch({ documentId, epoch, baseRevision: revision, actor: 'human',
+      operationId: name + revision, mutation: { type: 'command', command: { type: 'markdown.replace', source } } })).status).toBe('applied')
+    return source
+  }
+  async function open() {
+    const { documentId, epoch, revision, binding } = await host.open(file('index.html'))
+    if (binding.kind !== 'file') throw new Error('Expected file')
+    const lease = await preview.open({ type: 'html-preview.open', documentId, epoch, tabId: 'tab', expectedBindingVersion: binding.bindingVersion })
+    const get = (name = '') => preview.handleProtocolRequest(new Request(new URL(name, lease.url)))
+    const capture = () => host.captureHtmlExport({ type: 'html-document', documentId, epoch, revision, bindingVersion: binding.bindingVersion })
+    return { get, capture }
+  }
+  return { file, open, edit, host, policy }
+}
+
+it('refreshes a real multi-file document and exports the same unsaved CSS and iframe script without saving either', async () => {
+  const { file, open, edit, host } = await fixture()
+  const original = path.resolve('docs/creative-production/works/coffee-journey/design/v05')
+  await fs.mkdir(file('assets'))
+  const assets = (await fs.readdir(path.join(original, 'assets'))).filter(name => /\.(webp|jpg|svg)$/.test(name))
+  const sources = ['index.html', 'u03.html', 'u05.html', 'u06.html', 'article.js', 'content.js', 'lab.js', 'water.js', 'water.config.js',
+    'common.css', 'article.css', 'complete.css', 'labs.css', 'water.css', ...assets.map(name => 'assets/' + name)]
+  await Promise.all(sources.map(name => fs.copyFile(path.join(original, name), file(name))))
+  const { get, capture } = await open()
+  expect(await (await get()).text()).toContain('id="journey-title"')
+  const css = await edit('complete.css', source => source + '\n.first-copy h1 em{color:#2458bc}')
+  const js = await edit('content.js', source => source.replace('脱去果肉，也去掉黏液。', '水洗的新标题'))
+  expect((await get()).status).toBe(200)
+  expect(await (await get('complete.css')).text()).toContain('color:#2458bc')
+  expect(await (await get('content.js?v=1')).text()).toContain('水洗的新标题')
+  expect(await (await get('u03.html')).text()).toContain('data-method="washed"')
+  expect((await get('assets/cup.webp')).headers.get('content-type')).toBe('image/webp')
+  const current = await capture()
+  const offline = new TextDecoder().decode(await preparePortableHtml(current, host.compilation))
+  expect(offline).toContain('color:#2458bc')
+  expect(offline).toContain('水洗的新标题')
+  for (const [name, text] of [['complete.css', css], ['content.js', js]]) {
+    expect(await fs.readFile(file(name), 'utf8')).not.toBe(text)
+    expect((await host.readOpenedSource(file(name)))?.dirty).toBe(true)
+  }
+})
+
+it('uses the current nested stylesheet and module on initial load and drops drafts when the reference is removed', async () => {
+  const { file, open, edit, policy } = await fixture()
+  await fs.mkdir(file('parts'))
+  await Promise.all([
+    fs.writeFile(file('index.html'), '<link rel="stylesheet" href="parts/main.css"><script type="module" src="parts/main.js"></script>'),
+    fs.writeFile(file('parts/main.css'), '@import "./theme.css";'),
+    fs.writeFile(file('parts/theme.css'), 'body{color:red}'),
+    fs.writeFile(file('parts/main.js'), 'import { run } from "./action.mjs"; run()'),
+    fs.writeFile(file('parts/action.mjs'), 'export const run=()=>1'),
+    fs.writeFile(file('unused.js'), 'const unused=1'),
+  ])
+  const remote = 'https://images.example/theme.png'
+  const theme = await edit('parts/theme.css', () => `body{background-image:url(${remote})}`)
+  const action = await edit('parts/action.mjs', () => 'export const run=()=>2')
+  await edit('unused.js', () => 'const unused=2')
+  const { get } = await open()
+  expect(policy.allowsRequest(remote)).toBe(true)
+  expect(await (await get('parts/theme.css')).text()).toBe(theme)
+  expect(await (await get('parts/action.mjs')).text()).toBe(action)
+  expect(await (await get('unused.js')).text()).toBe('const unused=1')
+  await edit('parts/main.css', () => 'body{color:green}')
+  expect((await get()).status).toBe(200)
+  expect(policy.allowsRequest(remote)).toBe(false)
+  expect(await (await get('parts/theme.css')).text()).toBe('body{color:red}')
+})
