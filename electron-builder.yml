@@ -68,8 +68,8 @@ extraResources:
       - docs/creative-production/templates/interactive-slides/same-moment-evidence/stage-runtime.js
       - docs/creative-production/templates/interactive-slides/controlled-experiment/instrument.html
       - docs/creative-production/templates/interactive-slides/controlled-experiment/scenes.mjs
-      - output/audit-remediation-20261027/benchmark/brief-story.md
-      - output/audit-remediation-20261027/benchmark/brief-market.md
+      - docs/creative-production/briefs/brief-story.md
+      - docs/creative-production/briefs/brief-market.md
       - docs/creative-production/works/sound-shapes/README.md
       - docs/creative-production/works/sound-shapes/DELIVERY.json
       - docs/creative-production/works/sound-shapes/听见形状.glx
