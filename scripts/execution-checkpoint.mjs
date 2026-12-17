@@ -4,8 +4,9 @@ import crypto from 'node:crypto'
 import { spawn, spawnSync, execFileSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { goalSummary, mergeGoals, requireTaskEvidence, validateGoals } from './execution-goals.mjs'
+import { publishVerifiedTask } from './execution-task-git.mjs'
 
-// Development recovery only. This never owns product state or replays a command.
+// Development state only. Recovery never replays commands or publishes changes.
 const script = fileURLToPath(import.meta.url)
 const argv = process.argv.slice(2)
 const rootFlag = argv.indexOf('--root')
@@ -95,10 +96,11 @@ async function update(change) {
 
 function workspace() {
   try {
+    const gitOptions = { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true }
     return {
       checkedAt: now(),
-      head: execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim(),
-      status: execFileSync('git', ['-c', 'core.quotepath=false', 'status', '--porcelain=v1', '-z'], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 8 * 1024 * 1024 }).split('\0').filter(Boolean),
+      head: execFileSync('git', ['rev-parse', 'HEAD'], gitOptions).trim(),
+      status: execFileSync('git', ['-c', 'core.quotepath=false', 'status', '--porcelain=v1', '-z'], { ...gitOptions, maxBuffer: 8 * 1024 * 1024 }).split('\0').filter(Boolean),
     }
   } catch (error) { return { checkedAt: now(), unavailable: String(error.message).slice(0, 500) } }
 }
@@ -284,16 +286,29 @@ try {
     const patch = json(path.resolve(root, input))
     if (!patch.id || !states.has(patch.status)) throw new Error('Task patch needs id and pending/in_progress/verified/blocked status.')
     if (patch.status === 'verified') requireTaskEvidence(root, patch.evidence)
+    let firstVerification = false
     const state = await update(state => {
       if (patch.status === 'verified' && Object.values(state.runs).some(r => r.taskId === patch.id && ['starting', 'running', 'orphaned'].includes(r.status))) throw new Error('Cannot verify with an unresolved process.')
       if (state.goals && !patch.supportOnly && !(patch.goalRefs ?? state.tasks[patch.id]?.goalRefs)?.length) throw new Error('New task updates must preserve linked goals, or explicitly declare supportOnly.')
-      Object.assign(task(state, patch.id), patch, { updatedAt: now() })
+      const item = task(state, patch.id)
+      firstVerification = patch.status === 'verified' && item.status !== 'verified'
+      Object.assign(item, patch, { updatedAt: now() })
       if (state.goals) validateGoals(state, root, { evidence: false })
       state.workspace = workspace()
       if (patch.status === 'verified') state.lastSuccessfulOperation = { taskId: patch.id, status: 'verified', at: now(), evidence: patch.evidence }
       return state
     })
-    console.log(JSON.stringify({ task: state.tasks[patch.id], lastSavedAt: state.lastSavedAt }))
+    // Persist the acceptance result and release the checkpoint lock before network I/O.
+    const item = state.tasks[patch.id]
+    const result = { task: item, lastSavedAt: state.lastSavedAt }
+    if (firstVerification) {
+      try { result.git = publishVerifiedTask(root, patch, item) }
+      catch (error) {
+        console.log(JSON.stringify({ ...result, git: { status: 'failed' } }))
+        throw new Error('Task verified and saved. Git publication failed: ' + error.message)
+      }
+    }
+    console.log(JSON.stringify(result))
   } else if (command === 'goals') {
     const state = await update(state => mergeGoals(state, json(path.resolve(root, input)), root))
     console.log(JSON.stringify(goalSummary(state)))

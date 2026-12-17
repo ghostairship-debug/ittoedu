@@ -55,7 +55,17 @@ Windows worktree 的共享依赖若为 junction/symlink，清理只移除本轮�
 
 结果只记录一处：改好了什么、直接证据、仍未完成什么、下一步。状态页只在交接或重要变化时写短摘要，计划不复制日志。代码候选、实际用户体验、作品合格与用户验收分别说明。
 
-提交、push、打包发行、部署、新凭据/采购与收费渠道沿当前用户授权，不因旧计划或治理整理自动获得。未经授权不把已有费用范围扩大；开发模型配置不改产品默认。当前有效账号/渠道和限制见 [当前状态](CURRENT_STATUS.md) 的授权参考。
+用户已授权在本仓库按已验收的开发任务提交推送。打包发行、部署、新凭据、采购与收费渠道仍按当次授权执行。开发模型配置不改产品默认。当前有效账号和限制见[当前状态](CURRENT_STATUS.md)。
+
+<a id="task-git"></a>
+### 任务验收后自动提交推送
+
+本地开关为 `git config --local guoling.autoPush origin/main`，只在跟踪该目标的 `main` 上使用。新克隆默认关闭。用 `git config --local --unset guoling.autoPush` 关闭本机当前仓库的自动提交和推送。
+
+1. 主 Agent 集成并验收一个独立任务后，照常执行 `node scripts/execution-checkpoint.mjs task <patch.json>`。本次 `verified` 补丁列出 `evidence`、`modifiedFiles`，保留任务原有目标关联。用 `commitMessage` 指定提交标题，省略时取首条变更说明或任务 ID。
+2. 默认按本次 `modifiedFiles` 的仓库相对路径逐文件提交，增删改都可包含。清单含目录、产物或不属于本次提交的文件时，另给 `gitFiles` 替代清单。仅列完整归属本任务的文件，同一文件混有其他工作时先分开。不要带入凭据、个人资料和本地日志。检查点仅在确需交接且检查过内容时明确列入。
+3. `gitFiles: []` 跳过本次 Git 操作。无文件和 `supportOnly` 的辅助任务默认跳过，后者可显式提供 `gitFiles`。仅从其他状态进入 `verified` 时触发，不沿用旧清单。单项测试通过、重复登记、恢复检查点和审计均不触发。
+4. 检查命令回执中的 `git.status`。只有 `pushed` 表示已读回远端提交号，核对 `target`、`commit` 和 `files`。未改变文件不制造空提交。若部分暂存、分支不符或本地已有未同步提交，保留现场。推送失败会返回非零并保留本地提交与验收结果。先查 `git status -sb` 和 `git ls-remote origin refs/heads/main`，确认尚未收到且历史可快进后按报错中的精确提交号补推。不要强推、盲重放或把失败报成已同步。
 
 ## 8. 中断恢复
 
