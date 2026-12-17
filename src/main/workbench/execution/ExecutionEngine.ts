@@ -351,6 +351,7 @@ const SELECTION_PREVIEW_CHARS = 4000
 // unrelated definition. Keep newly created web and GLX drafts in this context.
 const draftProjectTools = ['project.list', 'project.read', 'project.apply', 'document.export']
 const openingTools = new Set([LOAD_TOOLS, 'file.list', 'file.search', 'file.read', 'file.mkdir', 'file.write', 'file.patch', 'file.open',
+  'image.generate', 'image.edit', 'image.status', 'image.preview', 'image.search', 'image.fetch',
   'file.create', 'file.copy', 'file.trash', 'context.read', 'task.note', 'text.replace', ...draftProjectTools,
   'material.read', 'material.list', 'skills.read', 'skills.list', 'programmatic.execute', 'programmatic.read',
   'compute.run', 'job.status', 'job.wait', 'job.logs', 'job.cancel', 'artifact.save', 'file.save'])
@@ -366,7 +367,12 @@ function workspaceOpeningTools(tools: ModelToolDefinition[], imageHint: string, 
     for (const tool of tools) if (isHtmlActionTool(tool.name) || project && isViewObservationTool(tool.name)) quick.add(tool.name)
   }
   if (attachments?.some(item => item.delivery === 'source')) quick.add('material.read')
-  if (active?.record.tools.some(tool => tool.call.name === 'compute.run' && tool.result?.kind === 'read')) {
+  const imageJob = active?.record.tools.some(tool => ['image.generate', 'image.edit'].includes(tool.call.name) && tool.result?.kind === 'read')
+  if (imageJob) {
+    quick.add('image.preview')
+    quick.add('artifact.save')
+  }
+  if (imageJob || active?.record.tools.some(tool => tool.call.name === 'compute.run' && tool.result?.kind === 'read')) {
     for (const name of ['job.wait', 'job.status', 'job.cancel']) quick.add(name)
   }
   const requested = (name: string) => active?.loadedHostNames?.has(name) || active?.loadedHostFamilies?.has(familyOfTool(name) ?? '')
@@ -3996,6 +4002,7 @@ export class ExecutionEngine {
       return result
     }
     const fits = (value: { bytes: number; tokens: number }) => value.tokens <= inputLimit
+    const underPressure = (value: { tokens: number }) => value.tokens > inputLimit * .85
     let initialPrefix = projection.messages.slice(0, record.initialMessageCount)
     const projectedHistory = (coverage: NonNullable<ExecutionRunRecord['compacted']>['history']) => {
       if (!coverage || !coverage.sourceIds.every(id => [...historySources.values()].includes(id))) return initialPrefix
@@ -4009,6 +4016,13 @@ export class ExecutionEngine {
     }
     if (record.compacted?.history) initialPrefix = projectedHistory(record.compacted.history)
     let rawWithHistory = [...initialPrefix, ...projection.messages.slice(record.initialMessageCount)]
+    // Let go of longer source reads before they would cause an extra summary or displace history.
+    if (projection.sourceExcerpts.size && (force || underPressure(measure(rawWithHistory)))) {
+      for (const [index, excerpt] of projection.sourceExcerpts) {
+        if (!boundedThrough || index >= boundedThrough) projection.messages[index] = excerpt
+      }
+      rawWithHistory = [...initialPrefix, ...projection.messages.slice(record.initialMessageCount)]
+    }
     if (historySources.size && (!fits(measure(rawWithHistory)) || force)) {
       const indices = [...historySources.keys()]
       const assistantStarts = indices.filter(index => record.messages[index]?.role === 'assistant')
@@ -4050,7 +4064,7 @@ export class ExecutionEngine {
       && previousStart! < projection.messages.length && projection.messages[previousStart!]!.role === 'assistant'
     const current = hasBoundary ? [...await prefix(), ...projection.messages.slice(previousStart!)] : rawWithHistory
     const currentSize = measure(current)
-    const softPressure = currentSize.tokens > inputLimit * .85
+    const softPressure = underPressure(currentSize)
     if (fits(currentSize) && !force && (!softPressure || starts.length < 3)) return currentSize
     if (record.tools.some(tool => tool.origin !== 'host' && tool.state !== 'returned')) throw new Error('待处理工具尚未收拢，不能压缩它的上下文')
     if (record.messages.length === record.initialMessageCount) throw new Error('初始输入超过模型可用窗口；原指令与附件已保留，请用材料引用或核对模型窗口配置')

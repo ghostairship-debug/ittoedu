@@ -11,6 +11,31 @@ const pixels = (id: number) => `data:image/png;base64,${Buffer.from(`purpose-cre
 const picture = (id: number): ModelChatMessage => ({ role: 'user', content: [{ type: 'text', text: `capture ${id}` }, { type: 'image_url', image_url: { url: pixels(id) } }] })
 const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex')
 
+it('keeps a complete source available across unrelated operations until its own commit or context pressure', () => {
+  const messages: ModelChatMessage[] = []
+  const pair = (name: string, data: object) => {
+    const id = String(messages.length)
+    messages.push({ role: 'assistant', content: '', tool_calls: [{ type: 'function', id,
+      function: { name: modelToolWireName(name), arguments: '{}' } }] },
+    { role: 'tool', tool_call_id: id, content: JSON.stringify({ kind: 'read', data }) })
+  }
+  const path = 'roots/page.program/guide.js', receipt = { documentId: 'a' }
+  pair('project.read', { type: 'source', path, documentId: 'a', revision: 8, basis: 'current',
+    programMember: { path: 'guide.js' }, complete: true, content: 'x'.repeat(10000) })
+  pair('project.apply', { receipt, path: 'workbooks/source.xlsx', commit: 'committed' })
+  pair('project.apply', { receipt: { documentId: 'b' }, path, commit: 'committed' })
+  pair('project.apply', { receipt, path, commit: 'rejected' })
+  const full = projectExecutionContext('r', messages, 0)
+  expect(full.messages[1]).toBe(messages[1])
+  expect(full.sourceExcerpts.get(1)?.content).toContain('archivedContext')
+  expect(projectExecutionContext('r', messages, 0, 0, 2000).messages[1]?.content).not.toBe(messages[1]?.content)
+  pair('project.apply', { receipt, path, commit: 'committed' })
+  expect(projectExecutionContext('r', messages, 0).messages[1]?.content).toContain('archivedContext')
+  messages.splice(-2)
+  pair('project.apply', { receipt, targets: [{ path, commit: 'committed' }] })
+  expect(projectExecutionContext('r', messages, 0).messages[1]?.content).toContain('archivedContext')
+})
+
 it('projects catalog discovery as a source-backed delta while retaining current outcomes and full original receipts', () => {
   const available = [
     { family: 'layout', description: '布局合同与真实工具。'.repeat(80), count: 12 },

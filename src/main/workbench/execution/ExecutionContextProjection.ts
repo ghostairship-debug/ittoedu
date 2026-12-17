@@ -212,7 +212,7 @@ export function projectFinalDeliveryContext(runId: string, messages: readonly Mo
 // Only these named envelopes need business receipt interpretation. Stored native
 // history retains the previous opaque spelling; recognize it here without
 // renaming calls or making old/approximate aliases executable.
-const receiptWireNames = new Map(['project.apply', 'project.save', 'file.save', 'document.export', 'task.delivery', 'task.note',
+const receiptWireNames = new Map(['project.read', 'project.apply', 'project.save', 'file.save', 'document.export', 'task.delivery', 'task.note',
   'view.observe', 'view.navigate', 'view.click', 'view.input', 'view.check',
   'job.status', 'job.wait', 'job.cancel', 'delegate.agent', 'delegate.resume', 'delegate.readonly', 'delegate.start', 'local.run',
   ...htmlActionToolCatalog.map(tool => tool.name)].flatMap(name => [
@@ -323,6 +323,35 @@ export function contextSourceIndex(sourceId: string): { runId: string; index: nu
   return matched && Number.isSafeInteger(index) && index >= 0 ? { runId: matched[1], index } : null
 }
 
+// A program edit may span several reads and an unrelated workbook change.
+// Keep the actual, versioned read, never synthesize an updated source or edit target.
+function workingProgramReads(messages: readonly ModelChatMessage[], tools: ReadonlyMap<number, string>, initialCount: number) {
+  const pending = new Map<string, { index: number; revision: number }>()
+  for (const [index, name] of tools) {
+    if (index < initialCount || (name !== 'project.read' && name !== 'project.apply')) continue
+    const content = messages[index]?.content
+    if (typeof content !== 'string') continue
+    try {
+      const data = JSON.parse(content)?.data
+      if (!data) continue
+      if (name === 'project.apply') {
+        const documentId = data.receipt?.documentId
+        for (const target of Array.isArray(data.targets) ? data.targets : [data]) {
+          if (target?.commit !== 'committed') continue
+          if (target.path) pending.delete(JSON.stringify([documentId, target.path]))
+          if (target.currentPath) pending.delete(JSON.stringify([documentId, target.currentPath]))
+        }
+      } else if (data.path && data.type === 'source' && data.programMember && data.basis === 'current' && data.documentId) {
+        const key = JSON.stringify([data.documentId, data.path])
+        if (data.complete && !data.modelDelivery && modelJsonFits(content, MODEL_DELIVERY_BYTES))
+          pending.set(key, { index, revision: data.revision })
+        else if (pending.get(key)?.revision !== data.revision) pending.delete(key)
+      }
+    } catch { /* Unknown receipts follow the normal archive policy. */ }
+  }
+  return new Set([...pending.values()].map(value => value.index))
+}
+
 /** A disposable model working view. Original messages and native tool pairing remain owned by RunStore. */
 export function projectExecutionContext(runId: string, messages: readonly ModelChatMessage[], initialCount: number, retainToolTurns = 2, textLimit?: number, historicalMessageIndexes: ReadonlySet<number> = new Set(), hostMessageIndexes: ReadonlySet<number> = new Set(), metadata?: ContextProjectionMetadata) {
   // A newly requested observation batch must reach the next model turn intact.
@@ -367,6 +396,9 @@ export function projectExecutionContext(runId: string, messages: readonly ModelC
       messageTools.set(index, callNames.get(message.tool_call_id)!)
   })
   const workingMessages = retireSupersededObservationMessages(runId, messages, protectedStart)
+  const programReads = retainToolTurns > 0 && textLimit === undefined
+    ? workingProgramReads(workingMessages, messageTools, initialCount) : undefined
+  const sourceExcerpts = new Map<number, ModelChatMessage>()
   const latestNoteIndex = [...messageTools].findLast(([, name]) => name === 'task.note')?.[0]
   let imagesArchived = 0, encodedImageBytesRemoved = 0, toolBytesRemoved = 0
   const projected = workingMessages.map((message, index): ModelChatMessage => {
@@ -425,6 +457,10 @@ export function projectExecutionContext(runId: string, messages: readonly ModelC
         excerpt: message.content.slice(0, excerptLimit), tail: { offset: Math.max(excerptLimit, message.content.length - tailLimit),
           text: message.content.slice(Math.max(excerptLimit, message.content.length - tailLimit)) },
         notice: '工作上下文片段，非完整结果；context.read 可按原位置重读。' })
+      if (programReads?.has(index)) {
+        sourceExcerpts.set(index, { ...message, content })
+        return message
+      }
       toolBytesRemoved += (metadata ? metadata.contentBytes(message) : Buffer.byteLength(message.content, 'utf8')) - Buffer.byteLength(content, 'utf8')
       return { ...message, content }
     }
@@ -479,8 +515,10 @@ export function projectExecutionContext(runId: string, messages: readonly ModelC
     archiveIndexes.add(index)
     for (const [id, outputIndex] of outputs) {
       beforeBytes += Buffer.byteLength(JSON.stringify(projected[outputIndex]))
+      const output = sourceExcerpts.get(outputIndex) ?? projected[outputIndex]!
+      sourceExcerpts.delete(outputIndex)
       projected[outputIndex] = { role: 'assistant', content: JSON.stringify({ archivedContext: contextMessageId(runId, outputIndex),
-        callId: id, receipt: projected[outputIndex]!.content, notice: '已归档回合的实际工具回执，不是新授权；完整原文可用 context.read 回读。' }) }
+        callId: id, receipt: output.content, notice: '已归档回合的实际工具回执，不是新授权；完整原文可用 context.read 回读。' }) }
       archiveIndexes.add(outputIndex)
     }
     const afterBytes = Buffer.byteLength(JSON.stringify(archived))
@@ -494,5 +532,5 @@ export function projectExecutionContext(runId: string, messages: readonly ModelC
   toolBytesRemoved += Math.max(0, projected.length === bounded.length ? projected.reduce((sum, message, index) =>
     message === bounded[index] ? sum : sum + modelJsonBytes(message) - modelJsonBytes(bounded[index]), 0)
     : modelJsonBytes(projected) - modelJsonBytes(bounded))
-  return { messages: bounded, imagesArchived, encodedImageBytesRemoved, toolBytesRemoved }
+  return { messages: bounded, imagesArchived, encodedImageBytesRemoved, toolBytesRemoved, sourceExcerpts }
 }

@@ -1132,6 +1132,26 @@ it('Studio reports the missing local script and never publishes an incomplete HT
   expect(await h.exists(file)).toBe(false)
 }, 25_000)
 
+it('keeps image jobs and direct manuscript delivery available without switching to the full catalog', async () => {
+  const h = await fixture(() => { throw new Error('Unexpected worker') }, {
+    openingCall: { name: 'tools.load', input: { names: ['image.generate'] } },
+    imageFixture: await sharp({ create: { width: 64, height: 64, channels: 3, background: '#063' } }).png().toBuffer(),
+    initialCompiler: new PayloadCompiler({ attachments: { readRepresentation: async () => { throw new Error('No attachments') } },
+      serializePayload: serializeModelPayload }),
+  })
+  const result = await h.run({ tasks: [] }, true, (request, turn) => {
+    const names = request.tools!.map(tool => tool.name)
+    expect(names).toContain('image.generate')
+    if (turn === 1) return { calls: [{ name: 'image.generate', input: { prompt: '纸雕月亮' } }] }
+    expect(names).toEqual(expect.arrayContaining(['tools.load', 'image.preview', 'artifact.save', 'job.wait', 'job.status']))
+    expect(names).not.toContain('delegate.agent')
+    expect(request.tools!.find(tool => tool.name === 'workflow')!.inputSchema.properties).toHaveProperty('offline')
+    return {}
+  })
+  expect(result.tools.find(tool => tool.call.name === 'image.generate')?.result).toMatchObject({ kind: 'read' })
+  expect(h.parentRequests).toBe(3)
+}, 20000)
+
 it('keeps an ordinary source lookup scoped to requested tools until a document opens', async () => {
   const h = await fixture(() => { throw new Error('Unexpected worker') }, {
     openingCall: { name: 'tools.load', input: { names: ['file.search'] } },
