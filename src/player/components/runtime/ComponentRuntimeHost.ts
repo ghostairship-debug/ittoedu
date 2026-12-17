@@ -1,5 +1,6 @@
 import { hasWebContentData } from '../../../components/web/sourcePreparation'
 import { ownedDocumentExecutionSource } from '../../../components/web/ownedDocumentIdentity'
+import { workbookReadings } from '../../../shared/workbench/workbookRuntime'
 import type {
   ComponentDefinition, ComponentImplementation, ComponentInstance, ComponentRuntimeImplementation,
   ComponentRuntimeScope, ComponentRuntimeTarget, JsonValue, MountedComponent,
@@ -125,7 +126,7 @@ interface RuntimeSlot {
 function webSource(request: ComponentRuntimeRequest, preparing = true, sourceWeb = false): unknown {
   const implementation = request.instance.implementationOverride ?? request.definition.implementation
   const data = request.instance.data
-  const workbook = request.instance.authoring?.workbookProgram?.values ?? request.instance.authoring?.workbookSnapshot
+  const workbook = workbookReadings(request.instance.authoring)
   // HTML and local modules jointly own their iframe generation. Source replacement
   // retires old globals, timers and pending module evaluation through the existing realm lifecycle.
   return hasWebContentData(data) && (implementation.kind === 'source' ? preparing || sourceWeb : ['guoling.web', 'guoling.html-program'].includes(implementation.key))
@@ -177,7 +178,7 @@ function requestSignature(request: ComponentRuntimeRequest, slot: RuntimeSlot): 
   if (hasWebContentData(data) && (data.modules !== undefined || data.moduleGraph !== undefined)) return implementationSignature(request)
   const source = implementation.kind === 'source' ? implementation.source : undefined
   const html = hasWebContentData(data) ? data.html : undefined
-  const workbook = request.instance.authoring?.workbookProgram?.values ?? request.instance.authoring?.workbookSnapshot
+  const workbook = workbookReadings(request.instance.authoring)
   const metadata = JSON.stringify([request.definition.id, request.definition.version,
     implementation.kind === 'source' ? { ...implementation, source: undefined } : implementation,
     request.environmentSignature, request.preparationSignature])

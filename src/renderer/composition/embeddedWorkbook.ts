@@ -84,11 +84,11 @@ export async function setWorkbookView(kernel: EditorStoreKernel, instanceId: str
 }
 
 export async function bindWorkbookProgram(kernel: EditorStoreKernel, instanceId: string, programId: string,
-  selection: WorkbookProgramSelection | null, read: string[]) {
+  selection: WorkbookProgramSelection | null, read: string[], append = false) {
   const target = capture(kernel)
-  const edits = selection ? await planWorkbookBinding(target, instanceId, programId, selection, read, run)
-    : planWorkbookUnbinding(target, instanceId, programId)
-  if (!edits.length) return
   const source = embeddedSource(target, instanceId)
+  const edits = selection ? await planWorkbookBinding(target, instanceId, programId, selection, read, run, append)
+    : planWorkbookUnbinding(target, { assetId: source.id }, programId)
+  if (!edits.length) return
   await kernel.editCaptured(kernel.capture(edits, target, [['assets', source.id], ['instances', instanceId, 'authoring', 'workbook']]))
 }

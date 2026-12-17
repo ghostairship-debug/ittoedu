@@ -35,7 +35,9 @@ export function originalTarget(model: Model, file: ComponentProjectFile) {
     const anchor = kind === 'office' ? 'officeView' : kind === 'design' ? 'designView'
       : model.project.instances[instanceId]?.authoring?.workbook ? 'workbook' : 'workbookProgram'
     readPaths.push(['instances', instanceId, 'authoring', anchor])
-    return { address: instanceId, readPaths }
+    // An instance alone identifies only its primary workbook. Keep the observed
+    // program as the edit anchor, and resolve the requested XLSX by its own id.
+    return { address: anchor === 'workbookProgram' ? { assetId } : instanceId, readPaths }
   }
   if (!file.original.viaField) return
   readPaths.push(['@sourceReaders', assetId])

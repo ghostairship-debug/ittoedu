@@ -92,6 +92,11 @@ export function embeddedSourceId(authoring: ComponentInstance['authoring']) {
   return (authoring?.workbook ?? authoring?.workbookProgram ?? authoring?.officeView ?? authoring?.designView)?.assetId
 }
 
+export function embeddedSourceIds(authoring: ComponentInstance['authoring']): string[] {
+  const primary = embeddedSourceId(authoring)
+  return primary ? [primary, ...authoring?.workbookProgram?.others?.map(link => link.assetId) ?? []] : []
+}
+
 export type WorkbookProgramSelection =
   | { sheet: string; input: string; range: string }
   | { sheet: string; input?: undefined; range?: undefined }
@@ -104,6 +109,19 @@ export type WorkbookProgram = WorkbookProgramSelection & {
   values: string
 }
 
+/** Keep the original single-workbook representation on disk. Each reader owns
+ * exactly one workbook's cells, aliases and trial results. */
+export function programWorkbooks(authoring: ComponentInstance['authoring']): WorkbookProgram[] {
+  const link = authoring?.workbookProgram
+  if (!link?.others) return link ? [link] : []
+  const { others, ...first } = link
+  return [first, ...others]
+}
+
+export function workbookProgramLinks([first, ...others]: WorkbookProgram[]) {
+  return others.length ? { ...first, others } : first
+}
+
 /** Persistent author changes belong to the instance, independently of its business data or renderer. */
 export interface ComponentAuthoring {
   records?: Record<string, ComponentAuthorRecord>
@@ -111,7 +129,7 @@ export interface ComponentAuthoring {
   programBookmarks?: ProgramBookmark[]
   programCameras?: ProgramCamera[]
   workbook?: WorkbookView
-  workbookProgram?: WorkbookProgram
+  workbookProgram?: WorkbookProgram & { others?: WorkbookProgram[] }
   /** An unlinked program keeps its previously visible readings without retaining a source. */
   workbookSnapshot?: string
   /** Editable HTML is independent of any workbook the program also reads. */

@@ -35,6 +35,8 @@ export const componentAuthorRecordsSchema = ownRecordSchema(z.string().min(1), c
 const workbookView = z.object({ assetId: id, sheet: id, range: id }).strict()
 const workbookProgram = z.strictObject({ assetId: id, sheet: id, read: z.array(id).min(1), values: z.string(),
   aliases: ownRecordSchema(z.string(), id).optional(), sheetAlias: id.optional() })
+const trialProgram = workbookProgram.extend({ input: id, range: id, read: z.array(id) })
+const otherPrograms = z.array(z.union([trialProgram, workbookProgram])).optional()
 const workspaceSourceLink = z.strictObject({ path: documentRelativePathSchema, mode: z.enum(['live', 'manual', 'pinned']),
   version: id, commit: id.optional() })
 const programCamera = { id, title: z.string(), zoom: finite.positive() }
@@ -49,7 +51,7 @@ export const componentAuthoringSchema = z.object({ records: componentAuthorRecor
     z.strictObject({ assetId: id, format: z.literal('docx'), start: z.number().int().positive().optional(), end: z.number().int().positive().optional() }),
     z.strictObject({ assetId: id, format: z.literal('pptx'), slidePart: id }),
   ]).optional(),
-  workbookProgram: z.union([workbookProgram.extend({ input: id, range: id, read: z.array(id) }), workbookProgram]).optional(),
+  workbookProgram: z.union([trialProgram.extend({ others: otherPrograms }), workbookProgram.extend({ others: otherPrograms })]).optional(),
   workbookSnapshot: z.string().optional(),
   programBookmarks: z.array(z.object({ id, title: z.string() }).strict()).optional(),
   programCameras: z.array(z.discriminatedUnion('kind', [

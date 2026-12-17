@@ -369,8 +369,12 @@
               },
               "workbook": {
                 "additionalProperties": false,
-                "description": "单一程序可内嵌 Excel 原件。用附件 attachmentId 或工作空间相对路径 from，指定 sheet 与 read（如 [\"B2\",\"另一表!C3\"]）。网页分别用 workbook.sheet(\"表名\").cell(\"B2\")、workbook.sheet(\"另一表\").cell(\"C3\") 读取，原表改动后会重算。仅开放选定读数。",
+                "description": "内嵌 Excel 用附件 attachmentId 或工作空间相对路径 from，指定 sheet 与本工作簿的 read（如 [\"B2\",\"另一表!C3\"]）。网页用 workbook.sheet(\"表名\").cell(\"B2\") 读取，原表改动后会重算。另加一本用 project.apply，关联参数加 append:true。",
                 "properties": {
+                  "append": {
+                    "description": "给已有程序另加一本时设为 true，保留已关联工作簿。",
+                    "type": "boolean"
+                  },
                   "attachmentId": {
                     "minLength": 1,
                     "type": "string"

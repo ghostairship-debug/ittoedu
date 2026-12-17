@@ -11,7 +11,7 @@ import { describeWorkbookCells } from '../../shared/workbench/workbookRuntime'
 import { workbookAreas, workspaceFormatMatches, workspaceSourceName, type WorkspaceSourceFormat } from '../../shared/workbench/workspaceLinks'
 import { officeSourceLabel } from '../../shared/workbench/officeFields'
 import { courseProjectV10Schema } from '../../shared/contracts/component-platform/schema'
-import { embeddedSourceVersion, type EmbeddedWorkbookOrigin } from '../../shared/contracts/component-platform/project'
+import { embeddedSourceVersion, programWorkbooks, type EmbeddedWorkbookOrigin } from '../../shared/contracts/component-platform/project'
 import type { WorkspaceProgramSource, WorkspaceLinkInspection, WorkspaceLinksRequest, WorkspaceReference, WorkspaceOfficeSource } from '../../shared/workbench/workspaceLinks'
 import type { WorkspaceFiles } from './WorkspaceFiles'
 import { inspectOfficeFieldsOffThread } from './office/officeContentWorker'
@@ -146,25 +146,28 @@ export async function workspaceSourceUses(name: string, bytes: Uint8Array): Prom
         refs.push({ source: program.path, placement, location: (instance.name || '网页') + ' · HTML 程序',
           mode: program.mode, adopted: program.version, commit: program.commit, paths: program.paths, locallyEdited })
       }
-      const book = instance.authoring?.workbook ?? instance.authoring?.workbookProgram
-      const office = instance.authoring?.officeView
+      const { workbook, officeView: office, designView } = instance.authoring ?? {}
       const image = imageSourceAssetId(project, instance)
-      const assetId = image ?? (book ?? office ?? instance.authoring?.designView)?.assetId
-      if (!assetId) return refs
-      const asset = project.assets[assetId], link = asset?.workspaceLink
-      if (!link) return refs
-      placed.add(assetId)
-      if (image && files['resource-index.json']) versions ??= JSON.parse(strFromU8(files['resource-index.json'])).paths
-      const local = image ? versions?.[asset.path] : embeddedSourceVersion(asset)
-      const area = image ? '图片' : book ? book.range ? book.sheet + '!' + book.range : describeWorkbookCells(instance.authoring!.workbookProgram!)
-        : !office ? '分层画板'
-        : office.format === 'docx' ? (office.start || office.end ? '第 ' + (office.start ?? 1) + ' 至 ' + (office.end ?? '末') + ' 段' : '全文')
-        : '幻灯片 · ' + path.posix.basename(office.slidePart, '.xml')
-      const position = instance.name || asset.filename || (image ? path.posix.basename(link.path) : '网页')
-      return [...refs, { source: link.path, placement, mode: link.mode, adopted: link.version, commit: link.commit,
-        ...(book && { areas: workbookAreas(book), adoptedBook: { projectId: project.id, assetId } }),
-        ...(link.embedded && { embedded: link.embedded }),
-        locallyEdited: local !== undefined && local !== link.version, location: position + ' · ' + area }]
+      const view = image ? { assetId: image } : workbook ?? office ?? designView
+      for (const source of view ? [view] : programWorkbooks(instance.authoring)) {
+        const { assetId } = source
+        const asset = project.assets[assetId], link = asset?.workspaceLink
+        if (!link) continue
+        placed.add(assetId)
+        if (image && files['resource-index.json']) versions ??= JSON.parse(strFromU8(files['resource-index.json'])).paths
+        const local = image ? versions?.[asset.path] : embeddedSourceVersion(asset)
+        const book = 'sheet' in source ? source : undefined
+        const area = image ? '图片' : book ? 'read' in book && !book.range ? describeWorkbookCells(book) : book.sheet + '!' + book.range
+          : !office ? '分层画板'
+          : office.format === 'docx' ? (office.start || office.end ? '第 ' + (office.start ?? 1) + ' 至 ' + (office.end ?? '末') + ' 段' : '全文')
+          : '幻灯片 · ' + path.posix.basename(office.slidePart, '.xml')
+        const position = instance.name || asset.filename || (image ? path.posix.basename(link.path) : '网页')
+        refs.push({ source: link.path, placement, mode: link.mode, adopted: link.version, commit: link.commit,
+          ...(book && { areas: workbookAreas(book), adoptedBook: { projectId: project.id, assetId } }),
+          ...(link.embedded && { embedded: link.embedded }),
+          locallyEdited: local !== undefined && local !== link.version, location: position + ' · ' + area })
+      }
+      return refs
     })
     // A PPT paragraph can read an unplaced Word document, which itself
     // consumes a workbook. Include both in lookup and version collection.

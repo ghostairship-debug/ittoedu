@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { nanoid } from 'nanoid'
-import { embeddedSourceId, embeddedSourceVersion as sourceVersion, type ComponentAsset, type ComponentInstance,
+import { embeddedSourceIds, embeddedSourceVersion as sourceVersion, type ComponentAsset, type ComponentInstance,
   type EmbeddedWorkbookOrigin, type WorkspaceSourceLink } from '../../shared/contracts/component-platform/project'
 import { workspaceFormatMatches, type WorkspaceSourceFormat as SourceFormat } from '../../shared/workbench/workspaceLinks'
 import type { DocumentSnapshot } from '../../shared/workbench/document'
@@ -70,7 +70,7 @@ const pageComparisonKey = (instance: ComponentInstance, version: string) =>
 const sourceFormat = (asset: ComponentAsset): Exclude<SourceFormat, 'html'> =>
   asset.designVersion ? 'design.json' : asset.workbookVersion ? 'xlsx' : !asset.officeVersion ? 'image' :
     /\.pptx$/i.test(asset.path) ? 'pptx' : 'docx'
-const changeSource = (format: Exclude<SourceFormat, 'html'>) => format === 'xlsx' ? changeWorkbookLink :
+const changeSource = (format: Exclude<SourceFormat, 'html' | 'xlsx'>) =>
   format === 'design.json' ? changeDesignLink : format === 'image' ? changeImageLink : changeOfficeLink
 
 function inWorkspace(binding: DocumentSnapshot['binding'] | undefined, directory?: string | null) {
@@ -264,14 +264,12 @@ export function useEmbeddedWorkbookLinks() {
           notice(key, '来源已更新，完成编辑后再检查。')
           return
         }
-        const instance = page ?? Object.values(target.project.instances).find(item => format === 'image'
-          ? imageSourceAssetId(target.project, item) === id : embeddedSourceId(item.authoring) === id)
         const applicable = () => current() && !editing.current.has(key) &&
           !useEditorStore.getState().courseInputs.isSuspended(documentId) && canFollow(documentId, epoch, item)
         let applied: boolean, report = ''
         if (format === 'html') {
-          if (!instance || !files || !workspaceId) return
-          const prepared = await readProgram(files, workspaceId, path, instance, target.resources.assets)
+          if (!page || !files || !workspaceId) return
+          const prepared = await readProgram(files, workspaceId, path, page, target.resources.assets)
           if (prepared.version !== source.version) {
             if (current()) void check(path)
             return
@@ -281,11 +279,16 @@ export function useEmbeddedWorkbookLinks() {
         } else if ('bytes' in source) {
           const input = { action: 'refresh' as const, bytes: source.bytes, version: source.version,
             workbookChanges: source.workbookChanges, workbookMoves: source.workbookMoves }
-          if (instance) applied = await changeSource(format)(kernel, target, instance.id, input, applicable, historyGroup)
-          else if (format === 'xlsx' || format === 'docx') {
-            const change = format === 'xlsx' ? changeWorkbookLink : changeOfficeLink
-            applied = await change(kernel, target, { assetId: id }, input, applicable, historyGroup)
-          } else return
+          // A program can read several workbooks. Its instance alone cannot
+          // identify the original whose external source just changed.
+          if (format === 'xlsx') applied = await changeWorkbookLink(kernel, target, { assetId: id }, input, applicable, historyGroup)
+          else {
+            const instance = Object.values(target.project.instances).find(item => format === 'image'
+              ? imageSourceAssetId(target.project, item) === id : embeddedSourceIds(item.authoring).includes(id))
+            if (instance) applied = await changeSource(format)(kernel, target, instance.id, input, applicable, historyGroup)
+            else if (format === 'docx') applied = await changeOfficeLink(kernel, target, { assetId: id }, input, applicable, historyGroup)
+            else return
+          }
         } else return
         if (applied && session.active) {
           session.trusted.set(key, { address, version: source.version, moves })
@@ -396,7 +399,7 @@ export function useEmbeddedWorkbookLinks() {
       // have been removed while this panel was open.
       const id = instanceId
         ? format === 'image' ? imageSourceAssetId(target.project, target.project.instances[instanceId])
-          : embeddedSourceId(target.project.instances[instanceId]?.authoring)
+          : asset && embeddedSourceIds(target.project.instances[instanceId]?.authoring).includes(asset.id) ? asset.id : undefined
         : asset && (format === 'xlsx' || format === 'docx') && usedOriginalIds(target.project).has(asset.id)
           ? asset.id : undefined
       if (!asset || id !== asset.id ||
@@ -518,7 +521,7 @@ export function useEmbeddedWorkbookLinks() {
         }
         try {
           const applicable = () => session.active && !editing.current.has(key) && (choice.action === 'unlink' || canFollow(documentId, epoch, origin))
-          const applied = instanceId
+          const applied = instanceId && format !== 'xlsx'
             ? await changeSource(format)(kernel, target, instanceId, input, applicable)
             : await (format === 'xlsx' ? changeWorkbookLink : changeOfficeLink)(kernel, target, { assetId }, input, applicable)
           if (session.active && choice.action !== 'pause') {

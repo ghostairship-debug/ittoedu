@@ -17,7 +17,7 @@ import { encodePortableHtml } from '../../shared/html/sourceEncoding'
 import { applyPageDraftStyle } from '../../shared/html/pageDraftStyle'
 import type { HtmlSourceEditLeafCommand } from '../../shared/html/sourceEditCommands'
 import { resourceContentSha256Async } from '../../shared/resourceContent'
-import { portableWorkbookHtml } from '../../shared/workbench/workbookRuntime'
+import { portableWorkbookHtml, workbookReadings } from '../../shared/workbench/workbookRuntime'
 import { programRelativePath } from '../../shared/workbench/embeddedProgramFiles'
 import type { RegisteredWorkspaceRoot, WorkspaceFilesAPI } from '../../shared/workbench/workspaceFiles'
 import type { CapturedCourseTarget } from '../documents/CourseV10DocumentBridge'
@@ -196,7 +196,7 @@ export async function packProgramWithCanvas(target: ProgramTarget, id: string) {
     html = patchHtmlAuthoringRecords(html, records)
     if (remaining) notices.push(remaining + ' 处修改随网页编辑记录运行，请在浏览器核对。')
   }
-  const readings = instance.authoring?.workbookProgram?.values ?? instance.authoring?.workbookSnapshot
+  const readings = workbookReadings(instance.authoring)
   if (readings) {
     const exported = portableWorkbookHtml(html, readings)
     html = exported.html

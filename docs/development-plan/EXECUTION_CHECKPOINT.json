@@ -26959,6 +26959,381 @@
         "output/execution-checkpoints/1797527785411-7a0ed6bd/command.log"
       ],
       "gitFiles": []
+    },
+    "GLXR18-loom-glx3": {
+      "id": "GLXR18-loom-glx3",
+      "status": "blocked",
+      "modifiedFiles": [],
+      "changes": [],
+      "tests": [
+        {
+          "jobId": "1797528173086-ae1a6e1b",
+          "taskId": "GLXR18-loom-glx3",
+          "label": "同条件布巷·巡展 glx 普通委托，保留首试及完整回执",
+          "status": "failed",
+          "exitCode": 1,
+          "signal": null,
+          "finishedAt": "2026-12-17T17:31:40.212Z",
+          "log": "output/execution-checkpoints/1797528173086-ae1a6e1b/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "Inspect output/execution-checkpoints/1797528173086-ae1a6e1b/command.log; reconcile effects before a retry.",
+      "updatedAt": "2026-12-17T17:31:40.341Z"
+    },
+    "GLXR18-loom-raw3": {
+      "id": "GLXR18-loom-raw3",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [
+        "同条件布巷·巡展 raw 普通委托，保留首试及完整回执。只登记此项执行回执。"
+      ],
+      "tests": [
+        {
+          "jobId": "1797528173933-674a4774",
+          "taskId": "GLXR18-loom-raw3",
+          "label": "同条件布巷·巡展 raw 普通委托，保留首试及完整回执",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-17T17:31:17.053Z",
+          "log": "output/execution-checkpoints/1797528173933-674a4774/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "交由对应父项核对操作和收益。",
+      "updatedAt": "2026-12-17T17:37:45.445Z",
+      "supportOnly": true,
+      "goalRefs": [
+        "G20",
+        "G21"
+      ],
+      "evidence": [
+        "output/execution-checkpoints/1797528173933-674a4774/result.json",
+        "output/execution-checkpoints/1797528173933-674a4774/command.log"
+      ],
+      "gitFiles": []
+    },
+    "GLXR18-books-integration": {
+      "id": "GLXR18-books-integration",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [
+        "两本原表更新、解绑、单本兼容、属性和工程使用处。只登记此项执行回执。"
+      ],
+      "tests": [
+        {
+          "jobId": "1797528656602-a4ee2d5b",
+          "taskId": "GLXR18-books-integration",
+          "label": "两本原表更新、解绑、单本兼容、属性和工程使用处",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-17T17:31:25.415Z",
+          "log": "output/execution-checkpoints/1797528656602-a4ee2d5b/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "交由对应父项核对操作和收益。",
+      "updatedAt": "2026-12-17T17:37:45.712Z",
+      "supportOnly": true,
+      "goalRefs": [
+        "G20",
+        "G21"
+      ],
+      "evidence": [
+        "output/execution-checkpoints/1797528656602-a4ee2d5b/result.json",
+        "output/execution-checkpoints/1797528656602-a4ee2d5b/command.log"
+      ],
+      "gitFiles": []
+    },
+    "GLXR18-books-types": {
+      "id": "GLXR18-books-types",
+      "status": "blocked",
+      "modifiedFiles": [],
+      "changes": [],
+      "tests": [
+        {
+          "jobId": "1797528657605-4d754819",
+          "taskId": "GLXR18-books-types",
+          "label": "核对跨层工作簿与公开工具类型",
+          "status": "failed",
+          "exitCode": 1,
+          "signal": null,
+          "finishedAt": "2026-12-17T17:31:16.608Z",
+          "log": "output/execution-checkpoints/1797528657605-4d754819/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "Inspect output/execution-checkpoints/1797528657605-4d754819/command.log; reconcile effects before a retry.",
+      "updatedAt": "2026-12-17T17:31:16.785Z"
+    },
+    "GLXR18-books-tsfix": {
+      "id": "GLXR18-books-tsfix",
+      "status": "blocked",
+      "modifiedFiles": [],
+      "changes": [],
+      "tests": [
+        {
+          "jobId": "1797528744159-b7b16ac5",
+          "taskId": "GLXR18-books-tsfix",
+          "label": "修复多表试算类型和沙箱文字热改的读数比较",
+          "status": "failed",
+          "exitCode": 1,
+          "signal": null,
+          "finishedAt": "2026-12-17T17:32:29.907Z",
+          "log": "output/execution-checkpoints/1797528744159-b7b16ac5/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "Inspect output/execution-checkpoints/1797528744159-b7b16ac5/command.log; reconcile effects before a retry.",
+      "updatedAt": "2026-12-17T17:32:30.097Z"
+    },
+    "GLXR18-books-capabilities": {
+      "id": "GLXR18-books-capabilities",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [
+        "刷新工作簿工具公开合同。只登记此项执行回执。"
+      ],
+      "tests": [
+        {
+          "jobId": "1797528745112-18795cd2",
+          "taskId": "GLXR18-books-capabilities",
+          "label": "刷新工作簿工具公开合同",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-17T17:32:29.850Z",
+          "log": "output/execution-checkpoints/1797528745112-18795cd2/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "交由对应父项核对操作和收益。",
+      "updatedAt": "2026-12-17T17:37:45.972Z",
+      "supportOnly": true,
+      "goalRefs": [
+        "G20",
+        "G21"
+      ],
+      "evidence": [
+        "output/execution-checkpoints/1797528745112-18795cd2/result.json",
+        "output/execution-checkpoints/1797528745112-18795cd2/command.log"
+      ],
+      "gitFiles": []
+    },
+    "GLXR18-books-types-final": {
+      "id": "GLXR18-books-types-final",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [
+        "用明确的试算输入区分普通读数和试算。只登记此项执行回执。"
+      ],
+      "tests": [
+        {
+          "jobId": "1797528766925-027b65f8",
+          "taskId": "GLXR18-books-types-final",
+          "label": "用明确的试算输入区分普通读数和试算",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-17T17:32:51.076Z",
+          "log": "output/execution-checkpoints/1797528766925-027b65f8/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "交由对应父项核对操作和收益。",
+      "updatedAt": "2026-12-17T17:37:46.225Z",
+      "supportOnly": true,
+      "goalRefs": [
+        "G20",
+        "G21"
+      ],
+      "evidence": [
+        "output/execution-checkpoints/1797528766925-027b65f8/result.json",
+        "output/execution-checkpoints/1797528766925-027b65f8/command.log"
+      ],
+      "gitFiles": []
+    },
+    "GLXR18-books-build": {
+      "id": "GLXR18-books-build",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [
+        "双簿正式开发版，含更新后的播放、独立导出、桌面和公开主创工具。只登记此项执行回执。"
+      ],
+      "tests": [
+        {
+          "jobId": "1797528767954-2f8fbb6d",
+          "taskId": "GLXR18-books-build",
+          "label": "双簿正式开发版，含更新后的播放、独立导出、桌面和公开主创工具",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-17T17:33:07.866Z",
+          "log": "output/execution-checkpoints/1797528767954-2f8fbb6d/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "交由对应父项核对操作和收益。",
+      "updatedAt": "2026-12-17T17:37:46.498Z",
+      "supportOnly": true,
+      "goalRefs": [
+        "G20",
+        "G21"
+      ],
+      "evidence": [
+        "output/execution-checkpoints/1797528767954-2f8fbb6d/result.json",
+        "output/execution-checkpoints/1797528767954-2f8fbb6d/command.log"
+      ],
+      "gitFiles": []
+    },
+    "GLXR18-loom-glx3b": {
+      "id": "GLXR18-loom-glx3b",
+      "status": "in_progress",
+      "modifiedFiles": [],
+      "changes": [],
+      "tests": [],
+      "blockers": [],
+      "nextAction": "Observe output/execution-checkpoints/1797528824101-59db8335/result.json; do not replay this command before resolving its outcome.",
+      "updatedAt": "2026-12-17T17:33:44.131Z"
+    },
+    "GLXR18-books-final-apply": {
+      "id": "GLXR18-books-final-apply",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [
+        "补验工具从未放置的原件直接联动与读回、跨源读取冷开。只登记此项执行回执。"
+      ],
+      "tests": [
+        {
+          "jobId": "1797528886156-b63b2a62",
+          "taskId": "GLXR18-books-final-apply",
+          "label": "补验工具从未放置的原件直接联动与读回、跨源读取冷开",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-17T17:35:04.665Z",
+          "log": "output/execution-checkpoints/1797528886156-b63b2a62/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "交由对应父项核对操作和收益。",
+      "updatedAt": "2026-12-17T17:37:46.794Z",
+      "supportOnly": true,
+      "goalRefs": [
+        "G20",
+        "G21"
+      ],
+      "evidence": [
+        "output/execution-checkpoints/1797528886156-b63b2a62/result.json",
+        "output/execution-checkpoints/1797528886156-b63b2a62/command.log"
+      ],
+      "gitFiles": []
+    },
+    "GLXR18-BOOKS": {
+      "id": "GLXR18-BOOKS",
+      "status": "verified",
+      "modifiedFiles": [
+        "artifacts/ai-capabilities/discovery-data.json",
+        "artifacts/ai-capabilities/discovery.json",
+        "artifacts/ai-capabilities/index.json",
+        "artifacts/ai-capabilities/protocols/component-api5.json",
+        "artifacts/ai-capabilities/schemas/course-project-v11.json",
+        "artifacts/ai-capabilities/schemas/published-course-v4.json",
+        "artifacts/ai-capabilities/tools/project.apply.json",
+        "artifacts/ai-capabilities/tools/workflow.json",
+        "docs/development-plan/EXECUTION_CHECKPOINT.json",
+        "docs/development-plan/TASK_BOARD.md",
+        "docs/development-plan/tasks/glxr/GLXR-L5.md",
+        "src/core/components/library/references.ts",
+        "src/core/course/embeddedSourceLink.ts",
+        "src/core/course/embeddedWorkbook.ts",
+        "src/core/drivers/courseV10Operations.ts",
+        "src/core/projectFiles/componentPlatform/coordinator.ts",
+        "src/core/projectFiles/componentPlatform/projection.ts",
+        "src/core/projectFiles/componentPlatform/workspaceOriginal.ts",
+        "src/core/tools/ProjectFileTools.ts",
+        "src/core/tools/WorkflowIntent.ts",
+        "src/main/workbench/workspaceCourseDiff.ts",
+        "src/main/workbench/workspaceEmbeddedReferences.ts",
+        "src/main/workbench/workspaceLinks.ts",
+        "src/player/components/runtime/ComponentRuntimeHost.ts",
+        "src/player/components/runtime/SandboxComponentRuntime.ts",
+        "src/renderer/composition/embeddedWorkbook.ts",
+        "src/renderer/composition/embeddedWorkbookLinks.ts",
+        "src/renderer/composition/programOriginal.ts",
+        "src/renderer/composition/properties/usePropertiesAuthoringBinding.tsx",
+        "src/renderer/documents/ProgramWorkbookSettings.tsx",
+        "src/renderer/ui/ProgramRootPanel.tsx",
+        "src/renderer/ui/properties/EmbeddedWorkbookProperties.tsx",
+        "src/shared/contracts/component-platform/project.ts",
+        "src/shared/contracts/component-platform/schema.ts",
+        "src/shared/generated/componentBuiltinSources/web.ts",
+        "src/shared/generated/courseAgentCapabilities.json",
+        "src/shared/workbench/workbookRuntime.ts",
+        "tests/integration/glxWorkbookProgramTools.test.ts",
+        "tests/integration/workbookProgramReadings.test.ts"
+      ],
+      "changes": [
+        "同一 HTML 可另加 Excel 原件。读数按原件更新，独立解除、工作区保存、来源反查、运行与源码共用可见读数。保留替换语义。"
+      ],
+      "tests": [],
+      "blockers": [],
+      "nextAction": "返回周末同稿巡展的普通委托、实际交付与累计收益裁决。",
+      "goalRefs": [
+        "G21"
+      ],
+      "gitFiles": [
+        "artifacts/ai-capabilities/discovery-data.json",
+        "artifacts/ai-capabilities/discovery.json",
+        "artifacts/ai-capabilities/index.json",
+        "artifacts/ai-capabilities/protocols/component-api5.json",
+        "artifacts/ai-capabilities/schemas/course-project-v11.json",
+        "artifacts/ai-capabilities/schemas/published-course-v4.json",
+        "artifacts/ai-capabilities/tools/project.apply.json",
+        "artifacts/ai-capabilities/tools/workflow.json",
+        "docs/development-plan/EXECUTION_CHECKPOINT.json",
+        "docs/development-plan/TASK_BOARD.md",
+        "docs/development-plan/tasks/glxr/GLXR-L5.md",
+        "src/core/components/library/references.ts",
+        "src/core/course/embeddedSourceLink.ts",
+        "src/core/course/embeddedWorkbook.ts",
+        "src/core/drivers/courseV10Operations.ts",
+        "src/core/projectFiles/componentPlatform/coordinator.ts",
+        "src/core/projectFiles/componentPlatform/projection.ts",
+        "src/core/projectFiles/componentPlatform/workspaceOriginal.ts",
+        "src/core/tools/ProjectFileTools.ts",
+        "src/core/tools/WorkflowIntent.ts",
+        "src/main/workbench/workspaceCourseDiff.ts",
+        "src/main/workbench/workspaceEmbeddedReferences.ts",
+        "src/main/workbench/workspaceLinks.ts",
+        "src/player/components/runtime/ComponentRuntimeHost.ts",
+        "src/player/components/runtime/SandboxComponentRuntime.ts",
+        "src/renderer/composition/embeddedWorkbook.ts",
+        "src/renderer/composition/embeddedWorkbookLinks.ts",
+        "src/renderer/composition/programOriginal.ts",
+        "src/renderer/composition/properties/usePropertiesAuthoringBinding.tsx",
+        "src/renderer/documents/ProgramWorkbookSettings.tsx",
+        "src/renderer/ui/ProgramRootPanel.tsx",
+        "src/renderer/ui/properties/EmbeddedWorkbookProperties.tsx",
+        "src/shared/contracts/component-platform/project.ts",
+        "src/shared/contracts/component-platform/schema.ts",
+        "src/shared/generated/componentBuiltinSources/web.ts",
+        "src/shared/generated/courseAgentCapabilities.json",
+        "src/shared/workbench/workbookRuntime.ts",
+        "tests/integration/glxWorkbookProgramTools.test.ts",
+        "tests/integration/workbookProgramReadings.test.ts"
+      ],
+      "updatedAt": "2026-12-17T17:38:05.645Z",
+      "evidence": [
+        "output/glx-recursive-1218/audit/双簿.md",
+        "output/glx-recursive-1218/tour/panel/README.md",
+        "output/glx-recursive-1218/audit/links/README.md",
+        "output/glx-recursive-1218/audit/多簿续审.md",
+        "output/execution-checkpoints/1797528886156-b63b2a62/command.log"
+      ],
+      "commitMessage": "Keep multiple workbook sources live in a single editable web program"
     }
   },
   "runs": {
@@ -43332,31 +43707,233 @@
       "exitCode": 0,
       "signal": null,
       "finishedAt": "2026-12-17T17:16:50.160Z"
+    },
+    "1797528173086-ae1a6e1b": {
+      "jobId": "1797528173086-ae1a6e1b",
+      "taskId": "GLXR18-loom-glx3",
+      "label": "同条件布巷·巡展 glx 普通委托，保留首试及完整回执",
+      "status": "failed",
+      "requestedAt": "2026-12-17T17:22:53.117Z",
+      "specFile": "output/execution-checkpoints/1797528173086-ae1a6e1b/spec.json",
+      "log": "output/execution-checkpoints/1797528173086-ae1a6e1b/command.log",
+      "statusFile": "output/execution-checkpoints/1797528173086-ae1a6e1b/result.json",
+      "supervisorPid": 32356,
+      "childPid": 64180,
+      "startedAt": "2026-12-17T17:22:53.303Z",
+      "lastHeartbeatAt": "2026-12-17T17:31:40.341Z",
+      "exitCode": 1,
+      "signal": null,
+      "finishedAt": "2026-12-17T17:31:40.212Z"
+    },
+    "1797528173933-674a4774": {
+      "jobId": "1797528173933-674a4774",
+      "taskId": "GLXR18-loom-raw3",
+      "label": "同条件布巷·巡展 raw 普通委托，保留首试及完整回执",
+      "status": "passed",
+      "requestedAt": "2026-12-17T17:22:53.964Z",
+      "specFile": "output/execution-checkpoints/1797528173933-674a4774/spec.json",
+      "log": "output/execution-checkpoints/1797528173933-674a4774/command.log",
+      "statusFile": "output/execution-checkpoints/1797528173933-674a4774/result.json",
+      "supervisorPid": 13060,
+      "childPid": 52932,
+      "startedAt": "2026-12-17T17:22:54.143Z",
+      "lastHeartbeatAt": "2026-12-17T17:31:17.201Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-17T17:31:17.053Z"
+    },
+    "1797528656602-a4ee2d5b": {
+      "jobId": "1797528656602-a4ee2d5b",
+      "taskId": "GLXR18-books-integration",
+      "label": "两本原表更新、解绑、单本兼容、属性和工程使用处",
+      "status": "passed",
+      "requestedAt": "2026-12-17T17:30:56.632Z",
+      "specFile": "output/execution-checkpoints/1797528656602-a4ee2d5b/spec.json",
+      "log": "output/execution-checkpoints/1797528656602-a4ee2d5b/command.log",
+      "statusFile": "output/execution-checkpoints/1797528656602-a4ee2d5b/result.json",
+      "supervisorPid": 49568,
+      "childPid": 39456,
+      "startedAt": "2026-12-17T17:30:56.769Z",
+      "lastHeartbeatAt": "2026-12-17T17:31:25.552Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-17T17:31:25.415Z"
+    },
+    "1797528657605-4d754819": {
+      "jobId": "1797528657605-4d754819",
+      "taskId": "GLXR18-books-types",
+      "label": "核对跨层工作簿与公开工具类型",
+      "status": "failed",
+      "requestedAt": "2026-12-17T17:30:57.642Z",
+      "specFile": "output/execution-checkpoints/1797528657605-4d754819/spec.json",
+      "log": "output/execution-checkpoints/1797528657605-4d754819/command.log",
+      "statusFile": "output/execution-checkpoints/1797528657605-4d754819/result.json",
+      "supervisorPid": 59080,
+      "childPid": 84656,
+      "startedAt": "2026-12-17T17:30:57.855Z",
+      "lastHeartbeatAt": "2026-12-17T17:31:16.785Z",
+      "exitCode": 1,
+      "signal": null,
+      "finishedAt": "2026-12-17T17:31:16.608Z"
+    },
+    "1797528744159-b7b16ac5": {
+      "jobId": "1797528744159-b7b16ac5",
+      "taskId": "GLXR18-books-tsfix",
+      "label": "修复多表试算类型和沙箱文字热改的读数比较",
+      "status": "failed",
+      "requestedAt": "2026-12-17T17:32:24.189Z",
+      "specFile": "output/execution-checkpoints/1797528744159-b7b16ac5/spec.json",
+      "log": "output/execution-checkpoints/1797528744159-b7b16ac5/command.log",
+      "statusFile": "output/execution-checkpoints/1797528744159-b7b16ac5/result.json",
+      "supervisorPid": 76224,
+      "childPid": 32892,
+      "startedAt": "2026-12-17T17:32:24.326Z",
+      "lastHeartbeatAt": "2026-12-17T17:32:30.097Z",
+      "exitCode": 1,
+      "signal": null,
+      "finishedAt": "2026-12-17T17:32:29.907Z"
+    },
+    "1797528745112-18795cd2": {
+      "jobId": "1797528745112-18795cd2",
+      "taskId": "GLXR18-books-capabilities",
+      "label": "刷新工作簿工具公开合同",
+      "status": "passed",
+      "requestedAt": "2026-12-17T17:32:25.145Z",
+      "specFile": "output/execution-checkpoints/1797528745112-18795cd2/spec.json",
+      "log": "output/execution-checkpoints/1797528745112-18795cd2/command.log",
+      "statusFile": "output/execution-checkpoints/1797528745112-18795cd2/result.json",
+      "supervisorPid": 67212,
+      "childPid": 13964,
+      "startedAt": "2026-12-17T17:32:25.341Z",
+      "lastHeartbeatAt": "2026-12-17T17:32:29.991Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-17T17:32:29.850Z"
+    },
+    "1797528766925-027b65f8": {
+      "jobId": "1797528766925-027b65f8",
+      "taskId": "GLXR18-books-types-final",
+      "label": "用明确的试算输入区分普通读数和试算",
+      "status": "passed",
+      "requestedAt": "2026-12-17T17:32:46.958Z",
+      "specFile": "output/execution-checkpoints/1797528766925-027b65f8/spec.json",
+      "log": "output/execution-checkpoints/1797528766925-027b65f8/command.log",
+      "statusFile": "output/execution-checkpoints/1797528766925-027b65f8/result.json",
+      "supervisorPid": 80224,
+      "childPid": 34656,
+      "startedAt": "2026-12-17T17:32:47.137Z",
+      "lastHeartbeatAt": "2026-12-17T17:32:51.213Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-17T17:32:51.076Z"
+    },
+    "1797528767954-2f8fbb6d": {
+      "jobId": "1797528767954-2f8fbb6d",
+      "taskId": "GLXR18-books-build",
+      "label": "双簿正式开发版，含更新后的播放、独立导出、桌面和公开主创工具",
+      "status": "passed",
+      "requestedAt": "2026-12-17T17:32:47.991Z",
+      "specFile": "output/execution-checkpoints/1797528767954-2f8fbb6d/spec.json",
+      "log": "output/execution-checkpoints/1797528767954-2f8fbb6d/command.log",
+      "statusFile": "output/execution-checkpoints/1797528767954-2f8fbb6d/result.json",
+      "supervisorPid": 8340,
+      "childPid": 67312,
+      "startedAt": "2026-12-17T17:32:48.215Z",
+      "lastHeartbeatAt": "2026-12-17T17:33:08.012Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-17T17:33:07.866Z"
+    },
+    "1797528824101-59db8335": {
+      "jobId": "1797528824101-59db8335",
+      "taskId": "GLXR18-loom-glx3b",
+      "label": "同条件布巷·巡展 glx 普通委托，保留首试及完整回执",
+      "status": "running",
+      "requestedAt": "2026-12-17T17:33:44.131Z",
+      "specFile": "output/execution-checkpoints/1797528824101-59db8335/spec.json",
+      "log": "output/execution-checkpoints/1797528824101-59db8335/command.log",
+      "statusFile": "output/execution-checkpoints/1797528824101-59db8335/result.json",
+      "supervisorPid": 46708,
+      "childPid": 52540,
+      "startedAt": "2026-12-17T17:33:44.314Z",
+      "lastHeartbeatAt": "2026-12-17T17:38:04.562Z"
+    },
+    "1797528886156-b63b2a62": {
+      "jobId": "1797528886156-b63b2a62",
+      "taskId": "GLXR18-books-final-apply",
+      "label": "补验工具从未放置的原件直接联动与读回、跨源读取冷开",
+      "status": "passed",
+      "requestedAt": "2026-12-17T17:34:46.189Z",
+      "specFile": "output/execution-checkpoints/1797528886156-b63b2a62/spec.json",
+      "log": "output/execution-checkpoints/1797528886156-b63b2a62/command.log",
+      "statusFile": "output/execution-checkpoints/1797528886156-b63b2a62/result.json",
+      "supervisorPid": 72068,
+      "childPid": 54160,
+      "startedAt": "2026-12-17T17:34:46.371Z",
+      "lastHeartbeatAt": "2026-12-17T17:35:04.807Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-17T17:35:04.665Z"
     }
   },
   "lastSuccessfulOperation": {
-    "taskId": "GLXR-L4",
+    "taskId": "GLXR18-BOOKS",
     "status": "verified",
-    "at": "2026-12-17T17:22:45.475Z",
+    "at": "2026-12-17T17:38:05.647Z",
     "evidence": [
-      "output/glx-recursive-1218/audit/layer-4.json",
-      "output/glx-recursive-1218/audit/第四层裁决.md",
-      "output/glx-recursive-1218/audit/收益独审.md"
+      "output/glx-recursive-1218/audit/双簿.md",
+      "output/glx-recursive-1218/tour/panel/README.md",
+      "output/glx-recursive-1218/audit/links/README.md",
+      "output/glx-recursive-1218/audit/多簿续审.md",
+      "output/execution-checkpoints/1797528886156-b63b2a62/command.log"
     ]
   },
   "workspace": {
-    "checkedAt": "2026-12-17T17:22:45.329Z",
-    "head": "e1a96f67faf8664b1c69e39b11f4cc4a706f272b",
+    "checkedAt": "2026-12-17T17:38:05.506Z",
+    "head": "202dc1d170bacce8d20e6a0a9963f06d8926569f",
     "status": [
-      " M docs/development-plan/CURRENT_STATUS.md",
+      " M artifacts/ai-capabilities/discovery-data.json",
+      " M artifacts/ai-capabilities/discovery.json",
+      " M artifacts/ai-capabilities/index.json",
+      " M artifacts/ai-capabilities/protocols/component-api5.json",
+      " M artifacts/ai-capabilities/schemas/course-project-v11.json",
+      " M artifacts/ai-capabilities/schemas/published-course-v4.json",
+      " M artifacts/ai-capabilities/tools/project.apply.json",
+      " M artifacts/ai-capabilities/tools/workflow.json",
       " M docs/development-plan/EXECUTION_CHECKPOINT.json",
-      " M docs/development-plan/NEXT_EXECUTION.md",
       " M docs/development-plan/TASK_BOARD.md",
-      " D docs/development-plan/tasks/glxr/GLXR-L4.md",
-      "?? docs/development-plan/tasks/glxr/GLXR-L5.md"
+      " M docs/development-plan/tasks/glxr/GLXR-L5.md",
+      " M src/core/components/library/references.ts",
+      " M src/core/course/embeddedSourceLink.ts",
+      " M src/core/course/embeddedWorkbook.ts",
+      " M src/core/drivers/courseV10Operations.ts",
+      " M src/core/projectFiles/componentPlatform/coordinator.ts",
+      " M src/core/projectFiles/componentPlatform/projection.ts",
+      " M src/core/projectFiles/componentPlatform/workspaceOriginal.ts",
+      " M src/core/tools/ProjectFileTools.ts",
+      " M src/core/tools/WorkflowIntent.ts",
+      " M src/main/workbench/workspaceCourseDiff.ts",
+      " M src/main/workbench/workspaceEmbeddedReferences.ts",
+      " M src/main/workbench/workspaceLinks.ts",
+      " M src/player/components/runtime/ComponentRuntimeHost.ts",
+      " M src/player/components/runtime/SandboxComponentRuntime.ts",
+      " M src/renderer/composition/embeddedWorkbook.ts",
+      " M src/renderer/composition/embeddedWorkbookLinks.ts",
+      " M src/renderer/composition/programOriginal.ts",
+      " M src/renderer/composition/properties/usePropertiesAuthoringBinding.tsx",
+      " M src/renderer/documents/ProgramWorkbookSettings.tsx",
+      " M src/renderer/ui/ProgramRootPanel.tsx",
+      " M src/renderer/ui/properties/EmbeddedWorkbookProperties.tsx",
+      " M src/shared/contracts/component-platform/project.ts",
+      " M src/shared/contracts/component-platform/schema.ts",
+      " M src/shared/generated/componentBuiltinSources/web.ts",
+      " M src/shared/generated/courseAgentCapabilities.json",
+      " M src/shared/workbench/workbookRuntime.ts",
+      " M tests/integration/glxWorkbookProgramTools.test.ts",
+      " M tests/integration/workbookProgramReadings.test.ts"
     ]
   },
-  "lastSavedAt": "2026-12-17T17:22:45.475Z",
+  "lastSavedAt": "2026-12-17T17:38:05.647Z",
   "goals": {
     "G01": {
       "id": "G01",
@@ -52984,7 +53561,7 @@
             },
             {
               "path": "src/renderer/composition/programOriginal.ts",
-              "sha256": "fb05f0395e3ea24529df90e62877924dcf8ceeb79342b959349acafcbc83ceef"
+              "sha256": "b29da39bb1b853b69d538fe35dc772234de56b57b1ed621bd34989ce10b255aa"
             },
             {
               "path": "src/components/web/authoringDom.ts",
@@ -53045,6 +53622,22 @@
             {
               "path": "output/glx-recursive-1218/hit/recheck.json",
               "sha256": "d2be54c29bdd89c2bc5f8b2e6373cf5e453319dd6b4104c9769af5e90b42fb1d"
+            },
+            {
+              "path": "output/glx-recursive-1218/audit/图位映射续审.md",
+              "sha256": "8a970d5b05b868154953396643b6160172f22e65a3788a997ceb9e465b7d19c1"
+            },
+            {
+              "path": "src/shared/workbench/workbookRuntime.ts",
+              "sha256": "39ee70f311fd0fa15ecf479633af3634f5f0f39dff562c2957c5016542e3c927"
+            },
+            {
+              "path": "tests/integration/workbookProgramReadings.test.ts",
+              "sha256": "99d2b05acaea3222fde67665a333072856d1695d45d1a73f7c1ee9e217159582"
+            },
+            {
+              "path": "output/execution-checkpoints/1797528656602-a4ee2d5b/result.json",
+              "sha256": "1cce3e28b7ef0b3d0eb51f20c21a2873dec27d140d02f2dcfeea280e0f16f21c"
             }
           ],
           "evidence": [
@@ -53076,7 +53669,7 @@
                 },
                 {
                   "path": "src/renderer/composition/programOriginal.ts",
-                  "sha256": "fb05f0395e3ea24529df90e62877924dcf8ceeb79342b959349acafcbc83ceef"
+                  "sha256": "b29da39bb1b853b69d538fe35dc772234de56b57b1ed621bd34989ce10b255aa"
                 },
                 {
                   "path": "src/components/web/authoringDom.ts",
@@ -53137,11 +53730,27 @@
                 {
                   "path": "output/glx-recursive-1218/hit/recheck.json",
                   "sha256": "d2be54c29bdd89c2bc5f8b2e6373cf5e453319dd6b4104c9769af5e90b42fb1d"
+                },
+                {
+                  "path": "output/glx-recursive-1218/audit/图位映射续审.md",
+                  "sha256": "8a970d5b05b868154953396643b6160172f22e65a3788a997ceb9e465b7d19c1"
+                },
+                {
+                  "path": "src/shared/workbench/workbookRuntime.ts",
+                  "sha256": "39ee70f311fd0fa15ecf479633af3634f5f0f39dff562c2957c5016542e3c927"
+                },
+                {
+                  "path": "tests/integration/workbookProgramReadings.test.ts",
+                  "sha256": "99d2b05acaea3222fde67665a333072856d1695d45d1a73f7c1ee9e217159582"
+                },
+                {
+                  "path": "output/execution-checkpoints/1797528656602-a4ee2d5b/result.json",
+                  "sha256": "1cce3e28b7ef0b3d0eb51f20c21a2873dec27d140d02f2dcfeea280e0f16f21c"
                 }
               ],
               "review": {
-                "path": "output/glx-recursive-1218/audit/图位映射续审.md",
-                "sha256": "8a970d5b05b868154953396643b6160172f22e65a3788a997ceb9e465b7d19c1"
+                "path": "output/glx-recursive-1218/audit/多簿续审.md",
+                "sha256": "17c3d162571661eb2ff9754f49a1862c35c58fcfe34ca285c3b4d135116d0a86"
               }
             }
           ],
@@ -53295,7 +53904,7 @@
             },
             {
               "path": "src/renderer/composition/properties/usePropertiesAuthoringBinding.tsx",
-              "sha256": "3dd2ec1f3810dd6a7f2a0a7b2778e399064394717af716bceff302de807d6f0d"
+              "sha256": "bcac2469daf0c768f4f4ee3796e56a0451832b8d70fea4399addfc46ad5197f0"
             },
             {
               "path": "output/glx-recursive-1217/legacy/run-9xHNda/receipt.json",
@@ -53332,6 +53941,18 @@
             {
               "path": "output/glx-recursive-1218/panel/panel-V3IinW/report.json",
               "sha256": "1dd019e23ff1c303bd7adc45384da0cfcb31a1ba30aa7798e8c5296cdc0265ca"
+            },
+            {
+              "path": "output/glx-recursive-1218/audit/面板镜头续审.md",
+              "sha256": "1e25db5cd1428e0ad239b853a8af8b9f23720e306925462d3af6637a87d73232"
+            },
+            {
+              "path": "tests/integration/glxWorkbookProgramTools.test.ts",
+              "sha256": "88b8038a6fc956e7a193e600fa05d91214ba2eda686ef904cfa5cb60626c6426"
+            },
+            {
+              "path": "output/execution-checkpoints/1797528656602-a4ee2d5b/result.json",
+              "sha256": "1cce3e28b7ef0b3d0eb51f20c21a2873dec27d140d02f2dcfeea280e0f16f21c"
             }
           ],
           "evidence": [
@@ -53359,7 +53980,7 @@
                 },
                 {
                   "path": "src/renderer/composition/properties/usePropertiesAuthoringBinding.tsx",
-                  "sha256": "3dd2ec1f3810dd6a7f2a0a7b2778e399064394717af716bceff302de807d6f0d"
+                  "sha256": "bcac2469daf0c768f4f4ee3796e56a0451832b8d70fea4399addfc46ad5197f0"
                 },
                 {
                   "path": "output/glx-recursive-1217/legacy/run-9xHNda/receipt.json",
@@ -53396,11 +54017,23 @@
                 {
                   "path": "output/glx-recursive-1218/panel/panel-V3IinW/report.json",
                   "sha256": "1dd019e23ff1c303bd7adc45384da0cfcb31a1ba30aa7798e8c5296cdc0265ca"
+                },
+                {
+                  "path": "output/glx-recursive-1218/audit/面板镜头续审.md",
+                  "sha256": "1e25db5cd1428e0ad239b853a8af8b9f23720e306925462d3af6637a87d73232"
+                },
+                {
+                  "path": "tests/integration/glxWorkbookProgramTools.test.ts",
+                  "sha256": "88b8038a6fc956e7a193e600fa05d91214ba2eda686ef904cfa5cb60626c6426"
+                },
+                {
+                  "path": "output/execution-checkpoints/1797528656602-a4ee2d5b/result.json",
+                  "sha256": "1cce3e28b7ef0b3d0eb51f20c21a2873dec27d140d02f2dcfeea280e0f16f21c"
                 }
               ],
               "review": {
-                "path": "output/glx-recursive-1218/audit/面板镜头续审.md",
-                "sha256": "1e25db5cd1428e0ad239b853a8af8b9f23720e306925462d3af6637a87d73232"
+                "path": "output/glx-recursive-1218/audit/多簿续审.md",
+                "sha256": "17c3d162571661eb2ff9754f49a1862c35c58fcfe34ca285c3b4d135116d0a86"
               }
             }
           ],

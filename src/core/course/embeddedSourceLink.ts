@@ -1,5 +1,5 @@
 import type { ComponentEdit } from '../../shared/contracts/component-platform/operations'
-import { embeddedSourceId, embeddedSourceVersion, type ComponentAsset, type CourseProjectV10, type EmbeddedWorkbookOrigin,
+import { embeddedSourceIds, embeddedSourceVersion, type ComponentAsset, type CourseProjectV10, type EmbeddedWorkbookOrigin,
   type WorkspaceSourceLink } from '../../shared/contracts/component-platform/project'
 import { workspaceFormatMatches, type WorkspaceSourceFormat } from '../../shared/workbench/workspaceLinks'
 import { sameWorkbookMoves } from '../../shared/workbench/workbookStructure'
@@ -12,8 +12,7 @@ export type EmbeddedSourceAddress = string | { assetId: string }
 export function usedOriginalIds(project: CourseProjectV10): Set<string> {
   const placed = new Set<string>()
   for (const instance of Object.values(project.instances)) {
-    const id = embeddedSourceId(instance.authoring)
-    if (id) placed.add(id)
+    for (const id of embeddedSourceIds(instance.authoring)) placed.add(id)
   }
   return includeAssetDependencies(placed, project.assets)
 }

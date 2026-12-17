@@ -4,7 +4,7 @@ import ExcelJS from 'exceljs'
 import { expect, it } from 'vitest'
 import { WEB_DEFINITION } from '../../src/components/web/data'
 import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
-import { planEmbeddedWorkbookEdit, planWorkbookBinding, planWorkbookInsertion, planWorkbookLink, planWorkbookUnbinding } from '../../src/core/course/embeddedWorkbook'
+import { planEmbeddedWorkbookEdit, planProgramWorkbook, planWorkbookBinding, planWorkbookInsertion, planWorkbookLink, planWorkbookUnbinding } from '../../src/core/course/embeddedWorkbook'
 import { CourseV10Driver } from '../../src/core/drivers/CourseV10Driver'
 import { captureComponentOperation } from '../../src/core/drivers/courseV10Operations'
 import { buildPublishedCourseV4 } from '../../src/core/publish/componentPlatform/buildPublishedCourseV3'
@@ -42,11 +42,32 @@ async function example(trial = false) {
   return { model, page, view }
 }
 
-function runtime(instance: ComponentInstance) {
+function runtime(instance: ComponentInstance, name = sheet) {
   const html = (projectWorkbookRuntime(instance).data as { html: string }).html
   const script = /<script>(.*?)<\/script>/s.exec(html)![1]
-  return runInNewContext(script + ';window.workbook.sheet("活动")', { window: {} })
+  return runInNewContext(script + ';window.workbook.sheet(' + JSON.stringify(name) + ')', { window: {} })
 }
+
+it('detaches only the chosen workbook and refuses ambiguous sheet names before replacing readings', async () => {
+  const { model, view } = await example()
+  const one = apply(model, await planWorkbookBinding(model, view, 'reader', { sheet }, ['B1'], run))
+  const source = { name: '行程.xlsx', bytes: await workbook('码头') }
+  await expect(planProgramWorkbook(one, source, 'reader', { sheet }, ['B1'], run, true)).rejects.toThrow('工作表名')
+  const route = new ExcelJS.Workbook()
+  route.addWorksheet('路线').getCell('B1').value = '码头'
+  source.bytes = new Uint8Array(await route.xlsx.writeBuffer())
+  const both = apply(one, await planProgramWorkbook(one, source, 'reader', { sheet: '路线' }, ['B1'], run, true))
+  const second = { assetId: both.project.instances.reader.authoring!.workbookProgram!.others![0].assetId }
+  const detached = apply(both, planWorkbookUnbinding(both, view, 'reader'))
+  const edited = await planEmbeddedWorkbookEdit(detached, second, { format: 'xlsx', edits: [{ sheet: '路线', cell: 'B1', value: '书亭' }] }, run)
+  const current = apply(detached, edited.edits)
+  expect(runtime(current.project.instances.reader, '路线').cell('B1')).toBe('书亭')
+  expect(runtime(current.project.instances.reader).cell('B1')).toBe('北门')
+  const frozen = apply(current, planWorkbookUnbinding(current, second, 'reader'))
+  expect(frozen.project.instances.reader.authoring?.workbookProgram).toBeUndefined()
+  expect(runtime(frozen.project.instances.reader).cell('B1')).toBe('北门')
+  expect(runtime(frozen.project.instances.reader, '路线').cell('B1')).toBe('书亭')
+})
 
 it('keeps standalone readings usable, then supersedes the exported snapshot when relinked to a different range', () => {
   const markup = '<!doctype html><!-- <head> --><html><head><meta charset="utf-8"><title>活动</title></head><body>演示</body></html>'

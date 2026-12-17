@@ -2,7 +2,7 @@ import { describeWorkbookCells } from '../../shared/workbench/workbookRuntime'
 import { openCourseProjectV10Archive, type CourseProjectV10ArchiveData } from '../../core/drivers/codecs/courseProjectV10Archive'
 import { imageSourceAssetId } from '../../core/course/embeddedImage'
 import { equalComponentValue as equal } from '../../shared/componentValue'
-import { componentDefinitionBuiltinKey, embeddedSourceId, embeddedSourceVersion, hasEmbeddedDocumentView,
+import { componentDefinitionBuiltinKey, embeddedSourceIds, embeddedSourceVersion, hasEmbeddedDocumentView, programWorkbooks,
   type ComponentAsset, type ComponentInstance, type CourseProjectV10, type JsonObject, type OfficeInternalReference } from '../../shared/contracts/component-platform/project'
 import { lightEditOverrideKey, lightEditTextOverridesSchema } from '../../shared/contracts/runtime/lightEdit'
 import { documentTextContentSchema, plainDocumentText } from '../../shared/document/content'
@@ -204,11 +204,14 @@ function compareSources(before: CourseProjectV10ArchiveData, after: CourseProjec
   }
 }
 
+function originalNames(project: CourseProjectV10, sources: string[]) {
+  return sources.map(id => assetName(project.assets[id])).join('、')
+}
+
 function placement(project: CourseProjectV10) {
   const names = new Map<string, string>(), parents = new Map<string, string>()
   for (const item of Object.values(project.instances)) {
-    const asset = project.assets[embeddedSourceId(item.authoring) ?? '']
-    names.set(item.id, item.name || (asset && assetName(asset)) || project.definitions[item.definitionId]?.title || '对象')
+    names.set(item.id, item.name || originalNames(project, embeddedSourceIds(item.authoring)) || project.definitions[item.definitionId]?.title || '对象')
     for (const id of item.childIds ?? []) parents.set(id, item.id)
   }
   // Retain both objects when a page has several text boxes with the same name.
@@ -240,14 +243,20 @@ function frame({ frame }: ComponentInstance) {
   return position + ' · 变换 ' + [a,b,c,d].join(', ')
 }
 
-function range({ authoring }: ComponentInstance) {
+function range({ authoring }: ComponentInstance, project: CourseProjectV10) {
   const office = authoring?.officeView
   if (office?.format === 'docx') return !office.start && !office.end ? '全文' : '第 ' + (office.start ?? 1) + ' 至 ' + (office.end ?? '末') + ' 段'
   if (office?.format === 'pptx') return '幻灯片 · ' + office.slidePart.split('/').pop()
-  const program = authoring?.workbookProgram, view = authoring?.workbook ?? program
-  if (!view) return authoring?.workbookSnapshot ? '保留断开时的表格读数' : ''
-  if (program && !program.input) return '读取 ' + describeWorkbookCells(program)
-  return view.sheet + '!' + view.range + (program ? ' · 输入 ' + program.input + ' · 读取 ' + program.read.join('、') : '')
+  const view = authoring?.workbook
+  if (view) return view.sheet + '!' + view.range
+  const bindings = programWorkbooks(authoring)
+  if (!bindings.length) return authoring?.workbookSnapshot ? '保留断开时的表格读数' : ''
+  return bindings.map(program => {
+    const name = bindings.length > 1 ? assetName(project.assets[program.assetId]) + ' · ' : ''
+    return name + (program.input
+      ? program.sheet + '!' + program.range + ' · 输入 ' + program.input + ' · 读取 ' + program.read.join('、')
+      : '读取 ' + describeWorkbookCells(program))
+  }).join(' / ')
 }
 
 function htmlChange(a: string, b: string, label: string, record: RecordChange) {
@@ -351,12 +360,12 @@ export function compareWorkspaceCourses(before: Uint8Array, after: Uint8Array): 
     record(label, '显示', left.visible === false ? '隐藏' : '显示', right.visible === false ? '隐藏' : '显示')
     record(label, '锁定', left.locked ? '锁定' : '可编辑', right.locked ? '锁定' : '可编辑')
     if (!equal(left.style ?? {}, right.style ?? {})) record(label, '对象样式', '原样式', '已调整')
-    const old = embeddedSourceId(left.authoring), next = embeddedSourceId(right.authoring)
-    if (old !== next) {
-      const beforeName = old ? assetName(a.assets[old]) : '无', afterName = next ? assetName(b.assets[next]) : '无'
+    const old = embeddedSourceIds(left.authoring), next = embeddedSourceIds(right.authoring)
+    if (!equal(old, next)) {
+      const beforeName = originalNames(a, old) || '无', afterName = originalNames(b, next) || '无'
       record(label, '使用原件', beforeName, beforeName === afterName ? afterName + '（另一份）' : afterName)
     }
-    record(label, '显示或取值范围', range(left), range(right))
+    record(label, '显示或取值范围', range(left, a), range(right, b))
     const oldImage = imageSourceAssetId(a, left), nextImage = imageSourceAssetId(b, right)
     if (oldImage || nextImage) {
       const prior = oldImage ? a.assets[oldImage] : undefined

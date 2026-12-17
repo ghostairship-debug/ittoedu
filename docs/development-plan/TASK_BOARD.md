@@ -6,4 +6,4 @@ Tasks: 1 · active: 1
 
 | Task | Status | Owner | Write locks | Outcome |
 |---|---|---|---|---|
-| [GLXR-L5](tasks/glxr/GLXR-L5.md) | active | GLXR18 主集成者 | ai-session | G21 已签收交接、人工参与、联动和迁移。沿周末两份原稿继续巡展，核清同质交付的等待、消耗、补救与后续维护。 |
+| [GLXR-L5](tasks/glxr/GLXR-L5.md) | active | GLXR18 主集成者 | ai-session, props-shared, published-interaction | G21 已签收交接、人工参与、联动和迁移。沿周末两份原稿继续巡展，核清同质交付的等待、消耗、补救与后续维护。 |

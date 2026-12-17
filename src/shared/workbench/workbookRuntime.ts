@@ -1,9 +1,10 @@
-import type { ComponentInstance } from '../contracts/component-platform/project'
+import { programWorkbooks, type ComponentInstance } from '../contracts/component-platform/project'
 import { scanHtmlSource } from '../html/htmlSourceScanner'
 
-type SheetReadings = { name: string; originalName?: string; cells: Record<string, unknown> }
-type Readings = SheetReadings & { additional?: SheetReadings[] }
+type Sheet = { name: string; originalName?: string; cells: Record<string, unknown> }
 type Trial = { input: string; minimum: number; maximum: number; original: number; columns: Record<string, string[]> }
+type SheetReadings = Sheet & (Trial | { input?: undefined })
+type Readings = SheetReadings & { additional?: SheetReadings[] }
 
 /** Only the A1 coordinate is case-insensitive. Keep the spelling of worksheet names. */
 export function splitWorkbookAddress(ref: string, primary: string) {
@@ -36,10 +37,57 @@ export function describeWorkbookCells({ sheet, read }: { sheet: string; read: st
   return [...groups].map(([name, cells]) => workbookAddress(name, cells.join('、'))).join('，')
 }
 
+function unpack({ additional = [], ...first }: Readings): SheetReadings[] {
+  return [first, ...additional]
+}
+
+function pack([first, ...additional]: SheetReadings[]): string {
+  return JSON.stringify(additional.length ? { ...first, additional } : first)
+}
+
+const sheetNames = (sheet: Sheet) => sheet.originalName ? [sheet.name, sheet.originalName] : [sheet.name]
+
+function remainingSheets(snapshot: string | undefined, names: Set<string>) {
+  return snapshot ? unpack(JSON.parse(snapshot)).filter(sheet => !sheetNames(sheet).some(name => names.has(name))) : []
+}
+
+/** Remove replaced frozen sheets on rebind so a later rename cannot revive them. */
+export function remainingWorkbookSnapshot(snapshot: string | undefined, values: string): string | undefined {
+  if (!snapshot) return
+  const kept = remainingSheets(snapshot, new Set(unpack(JSON.parse(values)).flatMap(sheetNames)))
+  return kept.length ? pack(kept) : undefined
+}
+
+export function freezeWorkbookReadings(snapshot: string | undefined, values: string): string {
+  if (!snapshot) return values
+  const sheets = unpack(JSON.parse(values))
+  return pack([...sheets, ...remainingSheets(snapshot, new Set(sheets.flatMap(sheetNames)))])
+}
+
+/** Merge only the published cells and trial outputs. A page addresses sheets by
+ * name, so two different workbooks cannot claim the same name or alias. */
+export function workbookReadings(authoring: ComponentInstance['authoring']): string | undefined {
+  const snapshot = authoring?.workbookSnapshot
+  if (!authoring?.workbookProgram) return snapshot
+  if (!authoring.workbookProgram.others?.length && !snapshot) return authoring.workbookProgram.values
+  const names = new Set<string>(), sheets: SheetReadings[] = []
+  for (const link of programWorkbooks(authoring)) {
+    const values = JSON.parse(link.values)
+    if (values.error) return link.values
+    const group = unpack(values)
+    for (const name of new Set(group.flatMap(sheetNames))) {
+      if (names.has(name)) return JSON.stringify({ error: '多本工作簿共用工作表名「' + name + '」，请检查表名和原表名。' })
+      names.add(name)
+    }
+    sheets.push(...group)
+  }
+  return pack([...sheets, ...remainingSheets(snapshot, names)])
+}
+
 /** Executed in the Web document itself. It receives only the declared, visible outputs. */
-function openWorkbook(source: Readings | (Readings & Trial)) {
+function openWorkbook(source: Readings) {
   return { sheet(name: string) {
-    const sheets = [source, ...(source.additional ?? [])]
+    const sheets: SheetReadings[] = [source, ...(source.additional ?? [])]
     const current = sheets.find(item => item.originalName === name) ?? sheets.find(item => item.name === name)
     if (!current) throw new Error('没有关联工作表 ' + name)
     const reader = {
@@ -49,14 +97,14 @@ function openWorkbook(source: Readings | (Readings & Trial)) {
         return current.cells[key]
       },
     }
-    if (current !== source || !('input' in source)) return reader
-    const { minimum, maximum, original, input } = source
+    if (current.input === undefined) return reader
+    const { minimum, maximum, original, input, columns } = current
     return { ...reader, minimum, maximum, original, input,
       trial(values: Record<string, number>) {
         const value = values[input]
         if (!Number.isInteger(value) || value < minimum || value > maximum || Object.keys(values).length !== 1)
           throw new RangeError(input + ' 需要 ' + minimum + ' 到 ' + maximum + ' 之间的整数')
-        return Object.fromEntries(Object.entries(source.columns).map(([key, column]) => [key, column[value - minimum]]))
+        return Object.fromEntries(Object.entries(columns).map(([key, column]) => [key, column[value - minimum]]))
       },
     }
   } }
@@ -96,7 +144,7 @@ function injectReadings(source: string, values: Readings, portable = false) {
 
 export function portableWorkbookHtml(html: string, readings: string) {
   const values = JSON.parse(readings)
-  if (values.error) return { html: withoutSnapshot(html), notice: '工作表联动需要修复，已保留源码，无法带出当前读数。' }
+  if (values.error) return { html: withoutSnapshot(html), notice: '工作表联动需要修复，已保留源码，无法带出当前读数。' + values.error }
   return { html: injectReadings(html, values, true),
     notice: '源码附带当前已开放读数和试算结果的快照，不含工作簿原件。继续联动原表请使用 GLX。' }
 }
@@ -104,7 +152,7 @@ export function portableWorkbookHtml(html: string, readings: string) {
 /** Retain the original program as written. Inject the same data only on the way
  * to a running document or a delivery copy. No archive paths or Office bytes. */
 export function projectWorkbookRuntime(instance: ComponentInstance): ComponentInstance {
-  const readings = instance.authoring?.workbookProgram?.values ?? instance.authoring?.workbookSnapshot
+  const readings = workbookReadings(instance.authoring)
   if (!readings && !instance.authoring?.workbook && !instance.authoring?.officeView &&
     !instance.authoring?.designView && !instance.authoring?.programLink && !instance.authoring?.programOriginal) return instance
   const { workbook: _view, workbookProgram: _program, workbookSnapshot: _snapshot, officeView: _office, designView: _design,

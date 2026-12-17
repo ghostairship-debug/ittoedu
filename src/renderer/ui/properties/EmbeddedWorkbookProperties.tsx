@@ -12,7 +12,8 @@ import type { WorkbookSourcePanel } from '../../composition/embeddedWorkbookLink
 import { WorkbookCellPicker, worksheetChoices } from '../../documentFiles/office/WorkbookCellPicker'
 import { EmbeddedWorkbookPropertiesSource } from './EmbeddedWorkbookPropertiesSource'
 
-type Program = { id: string; name: string; binding?: WorkbookProgram; snapshot: boolean; locked: boolean }
+type Program = { id: string; name: string; bindings: WorkbookProgram[]; snapshot: boolean; locked: boolean }
+const linkedWorkbook = (program: Program, assetId: string) => program.bindings.find(item => item.assetId === assetId)
 export interface EmbeddedWorkbookContext {
   name: string
   view: WorkbookView
@@ -22,7 +23,7 @@ export interface EmbeddedWorkbookContext {
   inspect(): Promise<OfficeDocumentSnapshot>
   extract(): Promise<boolean>
   display(view: { sheet: string; range: string }): Promise<void>
-  bind(program: string, selection: WorkbookProgramSelection | null, cells: string[]): Promise<void>
+  bind(program: string, selection: WorkbookProgramSelection | null, cells: string[], append?: boolean): Promise<void>
 }
 
 const address = (value: string) => value.trim().replaceAll('$', '').toUpperCase()
@@ -107,12 +108,15 @@ function CellPicker({ sheet, refs, add, disabled }: {
 export function ProgramSettings({ context, sheets, program }: {
   context: Pick<EmbeddedWorkbookContext, 'view' | 'bind'>; sheets: Worksheet[]; program: Program
 }) {
-  const linked = program.binding?.assetId === context.view.assetId ? program.binding : undefined
+  const linked = linkedWorkbook(program, context.view.assetId)
+  const count = program.bindings.length
+  const canAppend = !linked && (count > 0 || program.snapshot)
   const [area, setArea] = useState({ sheet: linked?.sheet ?? context.view.sheet, range: linked?.range ?? context.view.range })
   const [input, select] = useState(linked?.input ?? '')
   const [cells, read] = useState(linked?.read.join(', ') ?? '')
   const [picker, pickSheet] = useState('')
-  const [busy, wait] = useState(false)
+  const [pending, wait] = useState<'bind' | 'append' | 'detach'>()
+  const busy = !!pending
   const [issue, report] = useState('')
   const sheet = sheets.find(item => item.name === area.sheet)
   const choices = useMemo(() => sheet ? xlsxTrialInputs(sheet) : [], [sheet])
@@ -155,20 +159,26 @@ export function ProgramSettings({ context, sheets, program }: {
       })?.cell
     } catch { /* Keep the range editable while typing. */ }
   }, [trial, sheet, range])
-  async function apply(detach = false) {
-    wait(true)
+  const cannotApply = busy || !sheet || !!warning || !!unchanged && !problem || (trial ? !range || !selected : !refs.length)
+  const bindLabel = unchanged ? (problem ? '重新计算' : '已联动')
+    : linked ? '更新联动' : count > 1 ? '替换全部工作簿联动' : count ? '替换原工作簿联动' : '联动网页'
+  async function apply(action: 'bind' | 'append' | 'detach') {
+    wait(action)
     report('')
     try {
-      if (detach) await context.bind(program.id, null, [])
-      else if (!trial) await context.bind(program.id, { sheet: area.sheet }, refs)
-      else if (selected) await context.bind(program.id, { sheet: area.sheet, range, input: selected.input }, refs)
+      if (action === 'detach') await context.bind(program.id, null, [])
+      else if (!trial) await context.bind(program.id, { sheet: area.sheet }, refs, action === 'append')
+      else if (selected) await context.bind(program.id, { sheet: area.sheet, range, input: selected.input }, refs, action === 'append')
     } catch (e) { report(explain(e)) }
-    finally { wait(false) }
+    finally { wait(undefined) }
   }
   if (program.locked) return <p className="property-hint">先解锁这段网页程序，再调整联动。</p>
   return <>
     {problem && <p role="alert" className="property-hint">{problem}</p>}
-    {program.snapshot && <p className="property-hint">已解除联动。网页保留上次的读数和已开放的试算，不再随工作簿更新。</p>}
+    {program.snapshot && <p className="property-hint">{count
+      ? '网页还保留了已解除联动的读数快照。'
+      : '已解除联动。网页保留上次的读数和已开放的试算，不再随工作簿更新。'}</p>}
+    {linked && count > 1 && <p className="property-hint">网页联动了 {count} 本工作簿。更新或解除只影响当前工作簿。</p>}
     <label className="form-field">联动方式
       <select className="form-input" disabled={busy} value={trial ? 'trial' : 'read'}
         onChange={e => { setTrial(e.target.value === 'trial'); report('') }}>
@@ -216,14 +226,22 @@ export function ProgramSettings({ context, sheets, program }: {
         {trial && selected && <>s.trial({'{ ' + reference(selected.input) + ': ' + selected.original + ' }'}){output && '.' + reference(output)}</>}
       </code>}
       {!trial && linked?.input && <p className="property-hint">更新后将停止提供试算结果。请核对网页是否仍在调用 s.trial()。</p>}
-      <button type="button" className="secondary-button"
-        disabled={busy || !sheet || !!warning || !!unchanged && !problem || (trial ? !range || !selected : !refs.length)}
-        onClick={() => void apply()}>{busy ? '正在处理…' : unchanged ? problem ? '重新计算' : '已联动' :
-          linked ? '更新联动' : program.binding ? '替换原工作簿联动' : '联动网页'}</button>
+      {canAppend && <>
+        <p className="property-hint">
+          {count > 0 && <>网页已联动 {count} 本工作簿。添加会保留已有联动，替换后只联动这一本。</>}
+          {program.snapshot && <>添加会保留其他工作表的快照，「{bindLabel}」会清除旧快照。</>}
+        </p>
+        <button type="button" className="secondary-button" disabled={cannotApply}
+          onClick={() => void apply('append')}>{pending === 'append' ? '正在添加…' : '添加工作簿联动'}</button>
+      </>}
+      <button type="button" className="secondary-button" disabled={cannotApply}
+        onClick={() => void apply('bind')}>{pending === 'bind' ? '正在处理…' : bindLabel}</button>
     </>}
     {linked && <>
-      <p className="property-hint">解除后网页会保留当前读数和已开放的试算，后续不再自动更新。</p>
-      <button type="button" className="secondary-button" disabled={busy} onClick={() => void apply(true)}>解除网页联动</button>
+      <p className="property-hint">解除后网页会保留这本工作簿的当前读数和已开放的试算，后续不再随它更新。</p>
+      <button type="button" className="secondary-button" disabled={busy} onClick={() => void apply('detach')}>
+        {pending === 'detach' ? '正在解除…' : count > 1 ? '解除当前工作簿联动' : '解除网页联动'}
+      </button>
     </>}
     {issue && <p role="alert" className="property-hint">{issue}</p>}
   </>
@@ -236,8 +254,9 @@ export function EmbeddedWorkbookProperties({ context }: { context: EmbeddedWorkb
   const [issue, report] = useState('')
   const [extracting, wait] = useState(false)
   const { view, programs, inspect } = context
-  const linked = programs.filter(item => item.binding?.assetId === view.assetId)
+  const linked = programs.filter(item => linkedWorkbook(item, view.assetId))
   const program = programs.find(item => item.id === selection) ?? linked[0] ?? programs[0]
+  const binding = program && linkedWorkbook(program, view.assetId)
   useEffect(() => {
     if (!expanded) return
     let active = true
@@ -272,12 +291,11 @@ export function EmbeddedWorkbookProperties({ context }: { context: EmbeddedWorkb
             <label className="form-field">网页程序
               <select className="form-input" value={program.id} onChange={e => select(e.target.value)}>
                 {programs.map((item, index) => <option key={item.id} value={item.id}>
-                  {index + 1} · {item.name}{item.binding?.assetId === view.assetId && '（已关联）'}
+                  {index + 1} · {item.name}{linked.includes(item) && '（已关联）'}
                 </option>)}
               </select>
             </label>
-            <ProgramSettings key={JSON.stringify([view.assetId, program.id, program.binding?.assetId, program.binding?.sheet,
-              program.binding?.range, program.binding?.read, program.binding?.input])}
+            <ProgramSettings key={JSON.stringify([view.assetId, program.id, binding?.sheet, binding?.range, binding?.read, binding?.input])}
               context={context} program={program} sheets={sheets} />
           </> : <p className="property-hint">添加 HTML 程序后，可在这里关联单元格读数或试算结果。</p>}
         </> : !issue && <p className="property-hint">正在读取工作簿…</p>)}

@@ -1,4 +1,4 @@
-import { componentContainers, componentSurfaces } from '../../../shared/contracts/component-platform/project'
+import { componentContainers, componentSurfaces, programWorkbooks, type WorkbookProgram } from '../../../shared/contracts/component-platform/project'
 import { defaultTreeAdapter, parse, serializeOuter, type DefaultTreeAdapterTypes } from 'parse5'
 import type { ComponentImplementation, ComponentInstance, CourseProjectV10 } from '../../../shared/contracts/component-platform'
 import type { DocumentModel, DocumentResources } from '../../../shared/workbench/document'
@@ -366,8 +366,10 @@ export function selectedWorkbookSource(model: DocumentModel, instanceId: string,
   if (!('read' in source)) return { path, sheet: source.sheet, range: source.range }
   const program = (files ?? componentProjectFiles(model.project, model.resources, path)).find(file =>
     file.kind === 'html' && file.target?.kind === 'instance' && file.target.instanceId === instanceId)?.path
-  const { sheet, read, input, range, aliases, sheetAlias } = source
-  return { path, sheet, read, program, input, range, aliases, sheetAlias }
+  const describe = ({ assetId, sheet, read, input, range, aliases, sheetAlias }: WorkbookProgram) =>
+    ({ path: model.project.assets[assetId]?.path, sheet, read, program, input, range, aliases, sheetAlias })
+  const others = programWorkbooks(owner).slice(1).map(describe)
+  return { ...describe(source), ...(others.length && { others }) }
 }
 
 export function componentProjectFiles(project: CourseProjectV10, resources: DocumentResources,
@@ -541,12 +543,14 @@ export function componentProjectFiles(project: CourseProjectV10, resources: Docu
       const note = `Excel 显示范围 ${view.sheet}!${view.range}。原位改表请读写 ${project.assets[view.assetId]?.path}，表格和已关联网页一起更新。`
       entry = files[firstFile] = copyComponentProjectFile(entry, { note, contentEditUnavailable: note })
     } else if (program) {
-      if (!workbookViews.has(program.assetId)) workbookViews.set(program.assetId, id)
-      const ref = (cell: string) => program.aliases?.[cell] ?? cell
-      const read = [...new Set((program.input ? [...program.read, program.input] : program.read).map(ref))]
-      const note = `引用 ${project.assets[program.assetId]?.path} 的 ${program.sheet}${program.range ? '!' + program.range : ''}。运行时提供 workbook.sheet(${JSON.stringify(program.sheetAlias ?? program.sheet)})，用 .cell(地址) 取读数（${read.join('、')}）。` +
-        (read.some(cell => cell.includes('!')) ? '表名!地址表示改用 workbook.sheet(该表名).cell(地址)。' : '') +
-        (program.input ? `用 .trial({${ref(program.input)}:整数}) 取各公式格的显示值。` : '') + '修改程序保留联动。'
+      const note = programWorkbooks(instance.authoring).map(link => {
+        if (!workbookViews.has(link.assetId)) workbookViews.set(link.assetId, id)
+        const ref = (cell: string) => link.aliases?.[cell] ?? cell
+        const read = [...new Set((link.input ? [...link.read, link.input] : link.read).map(ref))]
+        return `引用 ${project.assets[link.assetId]?.path} 的 ${link.sheet}${link.range ? '!' + link.range : ''}。运行时提供 workbook.sheet(${JSON.stringify(link.sheetAlias ?? link.sheet)})，用 .cell(地址) 取读数（${read.join('、')}）。` +
+          (read.some(cell => cell.includes('!')) ? '表名!地址表示改用 workbook.sheet(该表名).cell(地址)。' : '') +
+          (link.input ? `用 .trial({${ref(link.input)}:整数}) 取各公式格的显示值。` : '')
+      }).join('') + '修改程序保留联动。另加一本时在新工作簿的关联参数中加 append:true，工作表名须可区分。'
       entry = files[firstFile] = copyComponentProjectFile(entry, { note })
     } else if (instance.authoring?.workbookSnapshot) {
       entry = files[firstFile] = copyComponentProjectFile(entry, {
@@ -673,7 +677,7 @@ export function componentProjectFiles(project: CourseProjectV10, resources: Docu
     files.push(deferredFile({ path, kind: 'asset', bytes, mimeType: asset.mimeType, binding: { kind: 'asset', assetId: asset.id },
       ...(asset.workbookVersion || workbook ? { original: { kind: 'workbook' as const, instanceId: workbook, viaField }, name: asset.filename,
         note: workbook || viaField ? '内嵌 Excel。project.read 读取工程当前单元格、公式、输入范围和关联程序，可编辑原表或连接网页。'
-          : '内嵌 Excel 原件。可直接读取单元格和引用。请先在页面 insert 时用此路径作为 from 复用原表，再编辑。' }
+          : '内嵌 Excel 原件。可直接读取单元格和引用。请先连接网页或在页面 insert 时用此路径作为 from 复用原表，再编辑。' }
         : asset.officeVersion ? { original: { kind: 'office' as const, instanceId: officeViews.get(asset.id), viaField }, name: asset.filename,
           note: officeViews.has(asset.id) || viaField ? '内嵌 Office 原件。project.read 读取正文、对象及字段。project.apply 修改原件并更新所有视图。'
             : '内嵌 Office 原件尚未使用。请先在页面 insert 时用此路径作为 from 复用原件，再编辑。' }

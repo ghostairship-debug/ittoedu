@@ -4,7 +4,7 @@ import { navigationControlVisible } from '../../behaviors/navigation/navigationC
 import { componentPaintStack } from '../../../components/web/paintHit'
 import { hasWebContentData } from '../../../components/web/sourcePreparation'
 import { localFormMeta } from '../../../shared/html/localForms'
-import { projectWorkbookRuntime } from '../../../shared/workbench/workbookRuntime'
+import { projectWorkbookRuntime, workbookReadings } from '../../../shared/workbench/workbookRuntime'
 import { nanoid } from 'nanoid'
 import { splitInstalledBundledFontFaceCss } from '../../../shared/fonts/installedBundledFontFaceCss'
 import type { CompiledComponentModule } from '../../../core/components/compilation/types'
@@ -2333,11 +2333,10 @@ export async function preparePublishedNativeComponent(artifact: CompiledComponen
             restore: destination => { if (!disposed) port.postMessage({ type: 'lesson.restore', destination }) },
           }))
         }
-        const readings = (item?: ComponentInstance) => item?.authoring?.workbookProgram?.values ?? item?.authoring?.workbookSnapshot
         const update = async (instance: ComponentInstance, authorText?: { handle: string; before: string; encoded: string }) => {
           const previousData = authorInstance?.data, nextData = instance.data
           const preserveHtml = !!authorText || (sourceWebDocument || ['guoling.web', 'guoling.html-program'].includes(runtimeBuiltinKey ?? ''))
-            && readings(authorInstance) === readings(instance)
+            && workbookReadings(authorInstance?.authoring) === workbookReadings(instance.authoring)
             && hasWebContentData(previousData) && hasWebContentData(nextData)
             && ownedDocumentExecutionSource(previousData.html) === ownedDocumentExecutionSource(nextData.html)
           const previousInstance = authorInstance
@@ -2356,7 +2355,8 @@ export async function preparePublishedNativeComponent(artifact: CompiledComponen
           tryUpdateAuthorText: web && authoring && snapshots.htmlAuthoring && snapshots.hostAdapter?.locateTarget
             ? async (instance: ComponentInstance) => {
               const before = readAuthorHtml(authorInstance), after = readAuthorHtml(instance)
-              if (!before || !after || activity?.playing || readings(authorInstance) !== readings(instance)) return false
+              if (!before || !after || activity?.playing ||
+                workbookReadings(authorInstance?.authoring) !== workbookReadings(instance.authoring)) return false
               // The same source locator used for editing proves the exact
               // interval. Anything outside it still takes the parser path.
               let first = 0

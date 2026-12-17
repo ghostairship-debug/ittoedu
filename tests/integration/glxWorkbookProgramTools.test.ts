@@ -16,6 +16,7 @@ import { createEsbuildComponentCompiler } from '../../src/main/workbench/content
 import { currentEmbeddedSources } from '../../src/main/workbench/workspaceEmbeddedReferences'
 import { packProgramWithCanvas } from '../../src/renderer/composition/programOriginal'
 import type { DocumentSnapshot } from '../../src/shared/workbench/document'
+import { projectWorkbookRuntime } from '../../src/shared/workbench/workbookRuntime'
 
 function model(snapshot: DocumentSnapshot) {
   if (snapshot.model.kind !== 'course-v10') throw new Error('Expected GLX')
@@ -116,6 +117,64 @@ it('embeds a workbook directly in a continuous program without placing a table o
     expect(output).not.toMatch(/私人名单|内部备注|排期\.xlsx|workbooks\//)
   }
 }, 30000)
+
+it('appends a second XLSX to one HTML program, edits it by path and keeps both readings after reopening', async ({ onTestFinished }) => {
+  const root = await mkdtemp(join(tmpdir(), 'glx-program-two-books-'))
+  onTestFinished(() => rm(root, { recursive: true, force: true }))
+  for (const [name, width] of [['织片', 48], ['展位', 106], ['巡展', 90]] as const) {
+    const book = new ExcelJS.Workbook()
+    book.addWorksheet(name).addRows([['名称', '宽度'], [name, width]])
+    await book.xlsx.writeFile(join(root, name + '.xlsx'))
+  }
+  const host = new DocumentHostService(join(root, 'state'))
+  const initial = await host.internalAPI.create({ kind: 'course-v10', project: createBlankCourseProjectV10(),
+    resources: { assets: {}, components: {} } }, '试摆.glx')
+  const { tool, current, stop } = await author(host, initial, root)
+  onTestFinished(stop)
+  const path = 'entry.html'
+  await tool('project.apply', { path, intent: 'program.set',
+    content: '<h1>试摆</h1><script>window.widthOf = name => window.workbook.sheet(name).cell("B2")</script>' })
+  const connect = async (sheet: string, append?: boolean) => {
+    await tool('project.read', { path })
+    return (await tool('project.apply', { path, intent: 'insert', from: sheet + '.xlsx',
+      content: JSON.stringify({ sheet, read: ['B2'], append }) })).workbook
+  }
+  const reader = (snapshot: DocumentSnapshot): ((sheet: string) => number) => {
+    const { project } = model(snapshot)
+    const entry = project.instances[project.entry!.rootInstanceId]!
+    const { html } = projectWorkbookRuntime(entry).data as { html: string }
+    const code = Array.from(html.matchAll(/<script[^>]*>(.*?)<\/script>/gs), match => match[1]).join('\n')
+    return runInNewContext(code + ';window.widthOf', { window: {} })
+  }
+  const inspect = async (workbook: string, sheet: string, width: number) => {
+    const data = JSON.parse((await tool('project.read', { path: workbook, refresh: true })).content)
+    expect(data.programs).toEqual([expect.objectContaining({ sheet, read: ['B2'] })])
+    expect(data.sheets[0].name).toBe(sheet)
+    expect(data.sheets[0].cells).toContainEqual(expect.objectContaining({ cell: 'B2', value: width }))
+  }
+  const cloth = await connect('织片')
+  expect(reader(await current())('织片')).toBe(48)
+  const hall = await connect('展位', true)
+  expect(hall).not.toBe(cloth)
+  await inspect(cloth, '织片', 48)
+  await inspect(hall, '展位', 106)
+  expect(['织片', '展位'].map(reader(await current()))).toEqual([48, 106])
+  await tool('project.apply', { path: hall, content: JSON.stringify({ edits: [{ sheet: '展位', cell: 'B2', value: 95 }] }) })
+  await inspect(cloth, '织片', 48)
+  await inspect(hall, '展位', 95)
+  expect(['织片', '展位'].map(reader(await current()))).toEqual([48, 95])
+  const saved = join(root, '双表.glx')
+  await host.internalAPI.save(initial.documentId, saved)
+  const cold = await new DocumentHostService(join(root, 'cold')).internalAPI.open(saved)
+  expect(['织片', '展位'].map(reader(cold))).toEqual([48, 95])
+
+  // Omitting append keeps the original replacement behavior.
+  await connect('巡展')
+  const replaced = reader(await current())
+  expect(replaced('巡展')).toBe(90)
+  expect(() => replaced('织片')).toThrow()
+  expect(() => replaced('展位')).toThrow()
+}, 30_000)
 
 it('shares visible cells without trial inputs and preserves the program and its readings when disconnected', async ({ onTestFinished }) => {
   const root = await mkdtemp(join(tmpdir(), 'glx-direct-readings-'))

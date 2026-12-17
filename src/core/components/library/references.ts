@@ -1,7 +1,7 @@
 import type { ComponentAsset, ComponentDefinition, ComponentImplementation, ComponentInstance, CourseProjectV10, JsonValue } from '../../../shared/contracts/component-platform/project'
 import type { DocumentResources } from '../../../shared/workbench/document'
 import { liveSourceOwners, parseSourceSyntax, type SourceSyntaxNode } from '../compilation/liveSourceReferences'
-import { componentContainers, componentDefinitionBuiltinKey, componentIsLocked } from '../../../shared/contracts/component-platform/project'
+import { componentContainers, componentDefinitionBuiltinKey, componentIsLocked, programWorkbooks, workbookProgramLinks } from '../../../shared/contracts/component-platform/project'
 import { componentInteractionDataSchema, remapComponentInteractionData } from '../../../shared/componentInteractionData'
 import type { LibraryIdentityMap } from './types'
 import { isWebDocumentDeclaration } from '../source/sourceDocumentDeclaration'
@@ -184,7 +184,7 @@ function isWebInstance(instance: ComponentInstance, definition: ComponentDefinit
 export function authoringAssetIds(authoring: ComponentInstance['authoring']): string[] {
   const ids = Object.values(authoring?.resourceBindings ?? {})
   if (authoring?.workbook) ids.push(authoring.workbook.assetId)
-  if (authoring?.workbookProgram) ids.push(authoring.workbookProgram.assetId)
+  for (const link of programWorkbooks(authoring)) ids.push(link.assetId)
   if (authoring?.officeView) ids.push(authoring.officeView.assetId)
   if (authoring?.designView) ids.push(authoring.designView.assetId)
   if (authoring?.programOriginal) for (const file of authoring.programOriginal.files) ids.push(file.assetId)
@@ -198,7 +198,7 @@ export function rebindAuthoringAssets(authoring: ComponentInstance['authoring'],
     .map(([token, id]) => [token, identities.assets.get(id) ?? id]))
   const rebind = <T extends { assetId: string }>(link: T) => ({ ...link, assetId: identities.assets.get(link.assetId) ?? link.assetId })
   if (authoring.workbook) result.workbook = rebind(authoring.workbook)
-  if (authoring.workbookProgram) result.workbookProgram = rebind(authoring.workbookProgram)
+  if (authoring.workbookProgram) result.workbookProgram = workbookProgramLinks(programWorkbooks(authoring).map(rebind))
   if (authoring.officeView) result.officeView = rebind(authoring.officeView)
   if (authoring.designView) result.designView = rebind(authoring.designView)
   if (authoring.programOriginal) result.programOriginal = { ...authoring.programOriginal,

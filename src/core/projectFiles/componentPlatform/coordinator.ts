@@ -12,6 +12,7 @@ import { ToolError } from '../../tools/ToolError'
 import { componentProjectApplyReceiptFiles, sameComponentProjectFile as sameFile } from './applyReceiptFiles'
 import { observeSpatialSource, prepareSpatialSourceEdit, prepareSpatialGraphSourceEdit } from '../../course/courseSpatialEdits'
 import type { ComponentSpatialPose } from '../../../shared/contracts/component-platform'
+import { programWorkbooks, type WorkbookProgram } from '../../../shared/contracts/component-platform/project'
 import type { DocumentSnapshot } from '../../../shared/workbench/document'
 import type { ToolResult } from '../../../shared/workbench/tools'
 import { componentDefinitionSchema, componentFrameSchema, jsonValueSchema, resolveComponentPresentation, type ComponentAsset, type ComponentEdit, type ComponentFrame, type ComponentOperationBatch, type CourseProjectV10 } from '../../../shared/contracts/component-platform'
@@ -136,14 +137,21 @@ export interface ComponentProjectFileBatchItem {
 }
 const selector = z.string().min(1).optional(), path = z.string().min(1)
 const workbookCells = z.array(z.string().trim().min(1))
-const readings = z.strictObject({ sheet: path, read: workbookCells.min(1, '请指定至少一个可见单元格。') })
-const trials = xlsxTrialSeriesRequest.omit({ binding: true }).extend({ read: workbookCells.default([]) })
+const append = z.boolean().optional()
+const readings = z.strictObject({ sheet: path, read: workbookCells.min(1, '请指定至少一个可见单元格。'), append })
+const trials = xlsxTrialSeriesRequest.omit({ binding: true }).extend({ read: workbookCells.default([]), append })
 const workbookLink = z.union([
   readings.extend({ program: path }),
   trials.extend({ program: path }),
   z.strictObject({ program: path, unlink: z.literal(true) }),
 ])
 const workbookView = z.strictObject({ sheet: path.optional(), range: path.optional() })
+const workbookReadHint = 'sheet 填本工作簿的一张表名，同本跨表用 read:["B2","另一表!C3"]。另加一本请在另一本的工程路径提交 {"program":"同一网页路径","sheet":"新表名","read":["B2"],"append":true}。工作空间新文件则向网页路径用 intent:"insert" 和 from 插入，content 同上省略 program。各本开放的表名须可区分。'
+function multipleWorkbookSyntax(change: { sheet?: unknown; sheets?: unknown; read?: unknown }) {
+  const external = (ref: unknown) => typeof ref === 'string' && /^\s*'?\[[^\]]+\.xlsx\]/i.test(ref)
+  return Array.isArray(change.sheet) || change.sheets !== undefined || external(change.sheet)
+    || Array.isArray(change.read) && change.read.some(external)
+}
 function workbookProgramError(values: string) {
   const result = JSON.parse(values)
   return typeof result.error === 'string' ? result.error as string : undefined
@@ -163,21 +171,25 @@ async function inspectWorkbook(snapshot: ComponentProjectSnapshot, file: Compone
   }))
   const programs = componentProjectScopeFiles(snapshot.model.project, authoringFiles(snapshot), scope).flatMap(candidate => {
     if (candidate.kind !== 'html' || candidate.target?.kind !== 'instance' || candidate.path === 'entry.html') return []
-    const link = snapshot.model.project.instances[candidate.target.instanceId]?.authoring?.workbookProgram
-    if (!link || link.assetId !== id) return []
+    const links = programWorkbooks(snapshot.model.project.instances[candidate.target.instanceId]?.authoring)
+    const link = links.find(item => item.assetId === id)
+    if (!link) return []
     return [{ program: candidate.path, sheet: link.sheet, input: link.input, range: link.range, read: link.read, error: workbookProgramError(link.values),
+      ...(links.length > 1 && { otherWorkbooks: links.filter(item => item !== link).map(item => snapshot.model.project.assets[item.assetId]?.path) }),
+      ...(link.sheetAlias && { sheetAlias: link.sheetAlias }),
       ...(link.aliases && Object.keys(link.aliases).length && { aliases: link.aliases }) }]
   })
   const usage = 'project.apply 同一路径，content 传 JSON 字符串。改表用 {"edits":[{"sheet":"表名","cell":"A1","value":12}]}，公式值为 {"formula":"SUM(B2:B5)"}。' +
     '网页取可见读数用 {"program":"网页的 .content.html 路径","sheet":"表名","read":["B2"]}，网页用 workbook.sheet("表名").cell("B2")。' +
-    (sheets.length > 1 ? '跨表在同一次 read 中加入“另一表!C3”，网页用 workbook.sheet("另一表").cell("C3")。' : '') +
+    workbookReadHint + '同本重设请带齐该本读数。新工作簿省略 append 会替换原关联。' +
     (sheets.some(sheet => sheet.inputs.length) ? '要试算时同时加 input（从 inputs 选整数输入格）和 range（公式区域），用 .trial({输入格:整数}) 取公式格的显示值，以及 .minimum、.maximum、.original。' : '') +
-    '解除用 {"program":"网页的 .content.html 路径","unlink":true}，保留读数快照。重新连接会替换快照。向页面 insert 时，from 用此路径可复用同一工作簿，content 给 {"sheet":"表名","range":"A1:C3"}。'
+    '解除本工作簿用 {"program":"网页的 .content.html 路径","unlink":true}，保留读数快照。向页面 insert 时，from 用此路径可复用同一工作簿，content 给 {"sheet":"表名","range":"A1:C3"}。'
   const office = scope.kind === 'document' && !scope.state ? Object.values(snapshot.model.project.assets).flatMap(asset =>
     Object.entries(asset.officeCells ?? {}).flatMap(([field, ref]) => ref.assetId === id && 'cell' in ref
       ? [{ document: asset.path, field, sheet: ref.sheet, cell: ref.cell }] : [])) : []
   return { ...file, content: JSON.stringify({ programs, ...(office.length && { office }), sheets, diagnostics: current.diagnostics }),
-    note: originalTarget(snapshot.model, file) ? usage : '此表暂无使用位置。用 project.apply 向页面结构路径提交 intent:"insert"，from 取此表路径，content 可传 {"sheet":"表名","range":"A1:C3"}。复用后再编辑同一原表。' }
+    note: originalTarget(snapshot.model, file) ? usage : '此表暂无使用位置。可在本路径用 project.apply 的 content 传 JSON 字符串连接网页。' +
+      workbookReadHint + '也可向页面结构路径提交 intent:"insert"，from 取此表路径。复用后可编辑原表。' }
 }
 
 const textEdits = z.array(z.object({
@@ -1351,7 +1363,7 @@ export class ComponentProjectFileCoordinator {
         if (scope.kind !== 'document' || scope.state) return failure('document-required', '向程序内嵌原表需要整件工程范围。')
         const run = this.host.embeddedWorkbook
         if (!run) return failure('service-unavailable', '当前宿主无法内嵌工作簿。')
-        const { from, attachmentId, sheet, read } = input.workbook
+        const { from, attachmentId, sheet, read, append } = input.workbook
         const source = from ? { name: from.split(/[\\/]/).at(-1)!, bytes: (await this.host.source(runId, from, baseline)).bytes }
           : await this.host.workbookAttachment?.(runId, attachmentId!)
         if (!source) return failure('service-unavailable', '当前宿主无法读取工作簿附件。')
@@ -1359,7 +1371,7 @@ export class ComponentProjectFileCoordinator {
         // open program keeps the workbook link observed before the request.
         const bind = async (candidate: ComponentProjectSnapshot) => ({
           baseline: candidate, request: { intent: 'canonical' as const,
-            edits: await planProgramWorkbook(candidate.model, source, instanceId, { sheet }, read, run) },
+            edits: await planProgramWorkbook(candidate.model, source, instanceId, { sheet }, read, run, append) },
         })
         operations.push(isProgram ? { ...await bind(baseline), required: true }
           : { baseline, request: { intent: 'canonical', edits: [] }, candidateTarget: true, required: true, reprepare: bind })
@@ -1945,15 +1957,17 @@ export class ComponentProjectFileCoordinator {
         if (!this.host.embeddedWorkbook) return failure('service-unavailable', '当前宿主无法编辑工程内工作簿。')
         if (scope && (scope.kind !== 'document' || scope.state))
           return failure('document-required', '工作簿可能在多处使用，请在整件工程范围内更新原件。')
-        const original = originalTarget(baseline.model, file)
-        if (!original) return failure('workbook-view-required', '请在页面结构路径用 intent:"insert"，from 取此工作簿路径，复用原表后再编辑。')
+        const original = originalTarget(baseline.model, file), assetId = file.binding.assetId
         if ('from' in input || input.intent && input.intent !== 'content' || projectionEdit || !input.content)
           return failure('workbook-edit-required', '请用 project.read 查看原表，再用 content 提交 Excel edits 或程序关联，原件保持不变。')
         const change = JSON.parse(input.content)
-        const { address, readPaths } = original
+        if (!original && (change?.program === undefined || change.unlink))
+          return failure('workbook-view-required', '请先连接网页，或在页面结构路径用 intent:"insert" 和 from 复用此工作簿，再编辑原表。' + workbookReadHint)
+        const readPaths = original?.readPaths ?? [['assets', assetId]]
         let edits: ComponentEdit[]
         const diagnostics: ContentApplyDiagnostic[] = []
         if (change?.program !== undefined) {
+          if (multipleWorkbookSyntax(change)) return failure('workbook-program-required', workbookReadHint)
           if ((change.input === undefined) !== (change.range === undefined))
             return failure('workbook-program-required', '试算需要同时提供 input 和 range。只读可见单元格时省略两者，用 read 指定地址。')
           const link = workbookLink.parse(change)
@@ -1962,24 +1976,29 @@ export class ComponentProjectFileCoordinator {
             return failure('workbook-program-required', '请选择网页程序的 .content.html 路径。')
           const programId = target.target.instanceId
           if ('unlink' in link) {
-            edits = planWorkbookUnbinding(baseline.model, address, programId)
+            edits = planWorkbookUnbinding(baseline.model, original!.address, programId)
           } else {
-            const { program: _path, read, ...selection } = link
-            edits = await planWorkbookBinding(baseline.model, address, programId, selection, read, this.host.embeddedWorkbook)
-            if (baseline.model.project.instances[programId]?.authoring?.workbookSnapshot)
+            const { program: _path, read, append, ...selection } = link
+            edits = original
+              ? await planWorkbookBinding(baseline.model, original.address, programId, selection, read, this.host.embeddedWorkbook, append)
+              : await planProgramWorkbook(baseline.model, { assetId }, programId, selection, read, this.host.embeddedWorkbook, append)
+            const snapshot = baseline.model.project.instances[programId]?.authoring?.workbookSnapshot
+            if (snapshot && edits.some(edit => edit.type === 'authoring.set' && !edit.path.length && edit.value
+              && typeof edit.value === 'object' && !Array.isArray(edit.value) && edit.value.workbookSnapshot !== snapshot))
               diagnostics.push({ level: 'info', code: 'workbook-snapshot-replaced', instanceId: programId,
-                message: '重新连接工作簿会替换此网页断开时保留的读数快照。' })
+                message: '重新连接工作簿已更新此网页保留的读数快照。' })
           }
         } else {
           const content = officeEditContentSchema.parse({ format: 'xlsx', ...change })
           if (content.format !== 'xlsx') return failure('workbook-edit-required', '内嵌工作簿使用 Excel 编辑操作。')
-          const plan = await planEmbeddedWorkbookEdit(baseline.model, address, content, this.host.embeddedWorkbook, undefined, this.host)
+          const plan = await planEmbeddedWorkbookEdit(baseline.model, original!.address, content, this.host.embeddedWorkbook, undefined, this.host)
           edits = plan.edits
           for (const item of plan.snapshot.diagnostics ?? []) diagnostics.push({ level: 'warning', code: item.code, message: item.message })
           for (const edit of edits) {
             if (edit.type !== 'authoring.set' || edit.path[0] !== 'workbookProgram' || !edit.value
               || typeof edit.value !== 'object' || Array.isArray(edit.value) || typeof edit.value.values !== 'string') continue
-            const message = workbookProgramError(edit.value.values)
+            const link = programWorkbooks({ workbookProgram: edit.value as WorkbookProgram }).find(item => item.assetId === assetId)
+            const message = link && workbookProgramError(link.values)
             if (message) diagnostics.push({ level: 'warning', code: 'workbook-program-unavailable',
               instanceId: edit.instanceId, message, repairable: true })
           }
@@ -2083,11 +2102,11 @@ export class ComponentProjectFileCoordinator {
           if (scope && (scope.kind !== 'document' || scope.state))
             return failure('document-required', '向程序内嵌原表需要整件工程范围。')
           const binding = z.union([readings, trials]).safeParse(options)
-          if (!binding.success) return failure('workbook-program-required',
-            '向网页开放读数，content 用 {"sheet":"表名","read":["B2"]}，试算另给 input 和 range。需要显示表格请插入页面结构路径。')
-          const { read, ...selection } = binding.data
+          if (!binding.success || multipleWorkbookSyntax(binding.data)) return failure('workbook-program-required',
+            '向网页开放读数，content 用 {"sheet":"表名","read":["B2"]}，试算另给 input 和 range。' + workbookReadHint + '需要显示表格请插入页面结构路径。')
+          const { read, append, ...selection } = binding.data
           edits = await planProgramWorkbook(baseline.model, existing ? { assetId: existing } : { name, bytes: actual!.bytes },
-            file.target.instanceId, selection, read, this.host.embeddedWorkbook)
+            file.target.instanceId, selection, read, this.host.embeddedWorkbook, append)
         } else {
           if (!surfaceId || scope?.state) return failure('surface-required', '请把工作簿插入目标页的基础画布，或向网页程序开放读数。')
           const view = workbookView.parse(options)

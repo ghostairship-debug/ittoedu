@@ -13,7 +13,7 @@ import { componentOperationBatchSchema, componentAuthoringSchema, componentInsta
 import { componentInteractionDataSchema } from '../../shared/componentInteractionData'
 import type { ComponentFrame } from '../../shared/contracts/component-platform/frame'
 import { frameLinkOrder, resolveLinkedFrame } from '../../shared/contracts/component-platform/frameLink'
-import { embeddedSourceId, type BehaviorAttachment, type ComponentPresentation } from '../../shared/contracts/component-platform/project'
+import { embeddedSourceIds, type BehaviorAttachment, type ComponentPresentation } from '../../shared/contracts/component-platform/project'
 import { DEFAULT_SLIDE_CANVAS, sharedSlideFrameMapping } from '../../shared/slideCanvas'
 import { IDENTITY_MATRIX, multiplyMatrices, type AffineMatrix } from '../components/geometry'
 import { isNativeFlowLayoutGroup } from '../../shared/flowNativeLayout'
@@ -111,8 +111,7 @@ export function componentValueAt(project: CourseProjectV10, path: string[], reso
     const fields = path[0] === '@sourceReaders' ? officeFieldReaders(project, path[1]) : []
     const sources = new Set([path[1], ...fields.map(([id]) => id)])
     const views = Object.values(project.instances).filter(({ authoring }) => {
-      const id = embeddedSourceId(authoring)
-      return id && sources.has(id)
+      return embeddedSourceIds(authoring).some(id => sources.has(id))
     }).map(instance => instance.id).sort()
     return { exists: true, value: [...views, ...fields] }
   }
@@ -576,8 +575,7 @@ function componentPlan(project: CourseProjectV10, edits: ComponentEdit[]) {
     if (edit.type === 'instance.insert') {
       paths.push(containerPath(project, edit.container))
       for (const { authoring } of edit.instances) {
-        const id = embeddedSourceId(authoring)
-        if (id) paths.push(['assets', id])
+        for (const id of embeddedSourceIds(authoring)) paths.push(['assets', id])
       }
       for (const instance of edit.instances) paths.push(['instances', instance.id], ['definitions', instance.definitionId])
       for (const instance of edit.instances) Object.defineProperty(structure.instances, instance.id,

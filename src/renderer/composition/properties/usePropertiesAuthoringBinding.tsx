@@ -1,4 +1,4 @@
-import { componentSurfaces, componentContainers, componentIsLocked, excelReferences, hasEmbeddedDocumentView } from '../../../shared/contracts/component-platform/project'
+import { componentSurfaces, componentContainers, componentIsLocked, excelReferences, hasEmbeddedDocumentView, programWorkbooks } from '../../../shared/contracts/component-platform/project'
 import { useMemo, useRef } from 'react'
 import { backgroundImportHandler } from '../../ui/properties/SharedBackgroundProperties'
 import type { ComponentEdit } from '../../../shared/contracts/component-platform/operations'
@@ -707,13 +707,13 @@ export function usePropertiesAuthoringBinding({ onReplaceImage }: { readonly onR
         if (hasEmbeddedDocumentView(item) || programHtml(item) === undefined ||
           !isContentProgramImplementation(item.implementationOverride ?? definition?.implementation)) return []
         return [{ id: item.id, name: item.name || definition?.title || item.id,
-          binding: item.authoring?.workbookProgram, snapshot: !!item.authoring?.workbookSnapshot,
+          bindings: programWorkbooks(item.authoring), snapshot: !!item.authoring?.workbookSnapshot,
           locked: componentIsLocked(project, item.id) }]
       }),
       display: view => { requireLiveSelection(); return setWorkbookView(kernel, selected.id, view) },
-      bind: (program, selection, cells) => {
+      bind: (program, selection, cells, append) => {
         requireLiveSelection()
-        return bindWorkbookProgram(kernel, selected.id, program, selection, cells)
+        return bindWorkbookProgram(kernel, selected.id, program, selection, cells, append)
       },
     } : undefined,
     tableLink: tableLink ? {

@@ -2,7 +2,7 @@ import { nanoid } from 'nanoid'
 import { WEB_DEFINITION } from '../../components/web/data'
 import { hasWebContentData } from '../../components/web/sourcePreparation'
 import type { ComponentEdit } from '../../shared/contracts/component-platform/operations'
-import { hasEmbeddedDocumentView, type ComponentAsset, type ComponentInstance, type CourseProjectV10,
+import { hasEmbeddedDocumentView, programWorkbooks, workbookProgramLinks, type ComponentAsset, type ComponentInstance, type CourseProjectV10,
   type WorkbookProgram, type WorkbookProgramSelection, type WorkbookView } from '../../shared/contracts/component-platform/project'
 import type { DocumentResources } from '../../shared/workbench/document'
 import { shiftEmbeddedWorkbookRef, shiftEmbeddedWorkbookSelection, type EmbeddedWorkbookRequest, type EmbeddedWorkbookResult } from '../../shared/workbench/embeddedWorkbook'
@@ -13,7 +13,8 @@ import type { Worksheet } from '../../shared/workbench/xlsxProductivity'
 import type { XlsxTrialSelection } from '../../shared/workbench/xlsxTrialSeries'
 import { cellName, position } from '../../shared/workbench/xlsxCoordinates'
 import { parseXlsxSelectionRange } from '../../shared/workbench/xlsxSelection'
-import { normalizeWorkbookAddress, splitWorkbookAddress, workbookAddress } from '../../shared/workbench/workbookRuntime'
+import { freezeWorkbookReadings, normalizeWorkbookAddress, remainingWorkbookSnapshot, splitWorkbookAddress, workbookAddress,
+  workbookReadings } from '../../shared/workbench/workbookRuntime'
 import { courseInsertionFrame, hasExplicitCourseInsertionPosition, placeCourseInsertionFrames } from './courseInsertionGeometry'
 import { courseAuthorData, definitionInsertionEdits, resolveCourseInsertionPlacement, type CourseInsertionOptions } from './courseElementInsertion'
 import { adoptSource, insertedSourceLink, planSourceLink, requireUsedOriginal, usedOriginalIds,
@@ -186,9 +187,8 @@ function programValues(link: WorkbookProgram, result: EmbeddedWorkbookResult) {
     input: originalName(link.input), minimum: series.minimum, maximum: series.maximum, original: series.original })
 }
 
-function programEdit(instanceId: string, value: WorkbookProgram): ComponentEdit {
-  const { input, range: _range, ...reader } = value
-  return { type: 'authoring.set', instanceId, path: ['workbookProgram'], value: input === undefined ? reader : value }
+function programEdit(instanceId: string, links: WorkbookProgram[]): ComponentEdit {
+  return { type: 'authoring.set', instanceId, path: ['workbookProgram'], value: courseAuthorData(workbookProgramLinks(links)) }
 }
 
 function trialSelection(link: WorkbookProgramSelection): XlsxTrialSelection | undefined {
@@ -197,40 +197,52 @@ function trialSelection(link: WorkbookProgramSelection): XlsxTrialSelection | un
 }
 
 export async function planWorkbookBinding(model: Model, address: EmbeddedSourceAddress, programId: string, selection: WorkbookProgramSelection,
-  read: string[], run: WorkbookRunner): Promise<ComponentEdit[]> {
-  return planProgramWorkbook(model, { assetId: embeddedSource(model, address).id }, programId, selection, read, run)
+  read: string[], run: WorkbookRunner, append = false): Promise<ComponentEdit[]> {
+  return planProgramWorkbook(model, { assetId: embeddedSource(model, address).id }, programId, selection, read, run, append)
 }
 
 /** A program can be the only consumer. Keep the editable XLSX and its
  * selected readings together without putting a grid on the reader page. */
 export async function planProgramWorkbook(model: Model, source: { assetId: string } | { name: string; bytes: Uint8Array },
-  programId: string, selection: WorkbookProgramSelection, read: string[], run: WorkbookRunner): Promise<ComponentEdit[]> {
+  programId: string, selection: WorkbookProgramSelection, read: string[], run: WorkbookRunner, append = false): Promise<ComponentEdit[]> {
   const program = model.project.instances[programId]
   if (!program || hasEmbeddedDocumentView(program) || !hasWebContentData(program.data)) throw new Error('请选择要联动的 HTML 程序。')
-  const previous = program.authoring?.workbookProgram
+  const current = programWorkbooks(program.authoring)
   const trial = trialSelection(selection)
   if (!trial && !read.length) throw new Error('请至少选择一个供网页读取的单元格。')
   const { id, edits, result } = await prepareWorkbook(model, source, run, trial)
-  const same = previous && previous.assetId === id && previous.sheet === selection.sheet
+  const previous = current.find(item => item.assetId === id)
+  const same = previous && previous.sheet === selection.sheet
   const link: WorkbookProgram = { assetId: id, ...(trial ?? { sheet: selection.sheet }),
     read: [...new Set(read.map(ref => normalizeWorkbookAddress(ref, selection.sheet)))],
     ...(same && previous.aliases && { aliases: previous.aliases }),
     ...(same && previous.sheetAlias && { sheetAlias: previous.sheetAlias }), values: '' }
   link.values = programValues(link, result)
+  const links = previous ? current.map(item => item === previous ? link : item) : append ? [...current, link] : [link]
+  const workbookProgram = workbookProgramLinks(links)
+  if (links.length > 1) {
+    const { error } = JSON.parse(workbookReadings({ workbookProgram })!)
+    if (error) throw new Error(error)
+  }
   if (program.authoring?.workbookSnapshot) {
-    const { workbookSnapshot: _snapshot, ...rest } = program.authoring
-    edits.push({ type: 'authoring.set', instanceId: programId, path: [], value: courseAuthorData({ ...rest, workbookProgram: link }) })
-  } else edits.push(programEdit(programId, link))
+    const { workbookSnapshot: old, ...rest } = program.authoring
+    const workbookSnapshot = previous || append ? remainingWorkbookSnapshot(old, link.values) : undefined
+    edits.push({ type: 'authoring.set', instanceId: programId, path: [], value: courseAuthorData({ ...rest, workbookProgram, workbookSnapshot }) })
+  } else edits.push(programEdit(programId, links))
   return edits
 }
 
 /** Freeze only what the program could already read. Its HTML and source folder stay editable. */
 export function planWorkbookUnbinding(model: Model, address: EmbeddedSourceAddress, programId: string): ComponentEdit[] {
   const source = embeddedSource(model, address)
-  const { workbookProgram, ...rest } = model.project.instances[programId]?.authoring ?? {}
-  if (workbookProgram?.assetId !== source.id) throw new Error('这段网页已不再关联所选工作簿。')
-  if (JSON.parse(workbookProgram.values).error) throw new Error('当前读数不可用，请先修复工作簿联动再保留读数。')
-  return [{ type: 'authoring.set', instanceId: programId, path: [], value: courseAuthorData({ ...rest, workbookSnapshot: workbookProgram.values }) }]
+  const authoring = model.project.instances[programId]?.authoring
+  const links = programWorkbooks(authoring)
+  const link = links.find(item => item.assetId === source.id)
+  if (!link) throw new Error('这段网页已不再关联所选工作簿。')
+  if (JSON.parse(link.values).error) throw new Error('当前读数不可用，请先修复工作簿联动再保留读数。')
+  const workbookSnapshot = freezeWorkbookReadings(authoring?.workbookSnapshot, link.values)
+  const workbookProgram = workbookProgramLinks(links.filter(item => item !== link))
+  return [{ type: 'authoring.set', instanceId: programId, path: [], value: courseAuthorData({ ...authoring, workbookProgram, workbookSnapshot }) }]
 }
 
 function shiftProgram(link: WorkbookProgram, content: OfficeEditContent): WorkbookProgram {
@@ -311,9 +323,11 @@ async function planWorkbookRevision(model: Model, source: Source, run: WorkbookR
   const references: OfficeEditContent | undefined = structure?.length ? { format: 'xlsx', edits: structure } : content
   const instances = Object.values(model.project.instances)
   const programs = instances.flatMap(instance => {
-    const link = instance.authoring?.workbookProgram
-    if (!link || link.assetId !== source.id) return []
-    return [{ id: instance.id, link: references ? shiftProgram(link, references) : { ...link } }]
+    const links = programWorkbooks(instance.authoring)
+    const link = links.find(item => item.assetId === source.id)
+    if (!link) return []
+    const next = references ? shiftProgram(link, references) : { ...link }
+    return [{ id: instance.id, link: next, links: links.map(item => item === link ? next : item) }]
   })
   const firstTrial = programs.find(program => program.link.input !== undefined)
   const first = firstTrial && trialSelection(firstTrial.link)
@@ -344,7 +358,7 @@ async function planWorkbookRevision(model: Model, source: Source, run: WorkbookR
     edits.push(...viewEdits(current.id, { assetId: source.id, ...target }, workbookViewHtml(snapshot, target)))
   }
   const calculated = new Map([[JSON.stringify(first), result]])
-  for (const { id, link } of programs) {
+  for (const { id, link, links } of programs) {
     const request = trialSelection(link), key = JSON.stringify(request)
     let trial = request ? calculated.get(key) : result
     if (!trial) {
@@ -365,7 +379,7 @@ async function planWorkbookRevision(model: Model, source: Source, run: WorkbookR
       if (!content) throw error
       link.values = JSON.stringify({ error: error instanceof Error ? error.message : String(error) })
     }
-    edits.push(programEdit(id, link))
+    edits.push(programEdit(id, links))
   }
   const used = usedOriginalIds(model.project)
   const assets = Object.fromEntries(Object.entries(model.project.assets).filter(([id]) => used.has(id)))

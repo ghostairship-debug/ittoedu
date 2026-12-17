@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react'
 import { nanoid } from 'nanoid'
 import { planProgramWorkbook, planWorkbookUnbinding } from '../../core/course/embeddedWorkbook'
-import { componentIsLocked, type ComponentInstance, type CourseProjectV10 } from '../../shared/contracts/component-platform/project'
+import { componentIsLocked, programWorkbooks, type ComponentInstance, type CourseProjectV10 } from '../../shared/contracts/component-platform/project'
 import type { Worksheet } from '../../shared/workbench/xlsxProductivity'
 import { splitWorkbookAddress } from '../../shared/workbench/workbookRuntime'
 import { commitEmbeddedEdits } from '../composition/embeddedOffice'
@@ -22,11 +22,14 @@ export function ProgramWorkbookSettings({ instance, project, disabled, capture, 
   const { workbookTabs } = useWorkspaceMediaSource()
   const [book, setBook] = useState<Book>()
   const [issue, report] = useState('')
-  const binding = instance.authoring?.workbookProgram
-  const current = binding && project.assets[binding.assetId]
-  const readSheets = binding && new Set([...binding.read, ...(binding.input ? [binding.input] : [])]
-    .map(ref => splitWorkbookAddress(ref, binding.sheet).sheet))
+  const bindings = programWorkbooks(instance.authoring)
+  const first = bindings[0]
+  const current = first && project.assets[first.assetId]
+  const readSheets = first && new Set([...first.read, ...(first.input ? [first.input] : [])]
+    .map(ref => splitWorkbookAddress(ref, first.sheet).sheet))
   const books = Object.values(project.assets).filter(asset => asset.workbookVersion)
+  const assetId = book && 'assetId' in book.source ? book.source.assetId : ''
+  const binding = book ? bindings.find(item => item.assetId === assetId) : bindings.length === 1 ? first : undefined
   const locked = componentIsLocked(project, instance.id)
   async function choose(file: string | File) {
     report(''); setBook(undefined)
@@ -46,36 +49,34 @@ export function ProgramWorkbookSettings({ instance, project, disabled, capture, 
     } catch (error) { report(error instanceof Error ? error.message : String(error)) }
     finally { pending('') }
   }
-  const bind: EmbeddedWorkbookContext['bind'] = async (id, selection, read) => {
+  const bind: EmbeddedWorkbookContext['bind'] = async (id, selection, read, append) => {
     if (!book || disabled) return
     const { kernel, target } = capture(), { source } = book
     if (componentIsLocked(target.project, id)) throw new Error('请先解锁这段网页程序。')
     pending('正在更新工作簿联动…')
     try {
-      const edits = selection ? await planProgramWorkbook(target, source, id, selection, read, window.desktopAPI.embeddedWorkbook!)
-        : planWorkbookUnbinding(target, id, id)
+      const edits = selection ? await planProgramWorkbook(target, source, id, selection, read, window.desktopAPI.embeddedWorkbook!, append)
+        : planWorkbookUnbinding(target, { assetId }, id)
       await commitEmbeddedEdits(kernel, { ...target, activeStateId: null }, edits, 'assetId' in source ? [['assets', source.assetId]] : [])
       setBook(undefined)
       await onApplied(selection ? '已向网页开放「' + book.name + '」的所选读数。可在工程原件中编辑工作簿。'
-        : '已解除联动。网页保留本次读数快照。')
+        : '已解除「' + book.name + '」的联动。网页保留这本工作簿的读数快照。')
     } finally { pending('') }
   }
-  const assetId = book && 'assetId' in book.source ? book.source.assetId : ''
   return <details className="controller-property-details"
     onToggle={e => { if (e.currentTarget.open && current && !book && !disabled && !locked) void choose(current.id) }}>
-    <summary>网页读取 Excel{current && ' · ' + current.filename}
-      {readSheets && readSheets.size > 1 && ' · ' + readSheets.size + ' 张表'}</summary>
+    <summary>网页读取 Excel{bindings.length > 1 ? ' · ' + bindings.length + ' 本工作簿' : current && ' · ' + current.filename}
+      {bindings.length === 1 && readSheets && readSheets.size > 1 && ' · ' + readSheets.size + ' 张表'}</summary>
     <fieldset disabled={disabled || locked} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
       <p className="property-hint">{locked ? '请先解锁这段网页程序。' :
         '整本表保存在工程中。只有选定的读数和试算结果会交给读者。网页需在脚本中读取这些值，原有文案保持不变。'}</p>
-      {current && binding && <p className="property-hint" style={{ overflowWrap: 'anywhere' }}>
-        当前主表「{binding.sheet}」{binding.read.length > 0 && '，已开放 ' + binding.read.join('、')}
-        {binding.input && '，试算 ' + binding.input + ' → ' + binding.range}。
-      </p>}
+      {!locked && bindings.length > 0 && <p className="property-hint">选择已联动的工作簿可调整读数。另选一本后，可添加或替换联动。</p>}
       {!!books.length && <label className="form-field">工程内工作簿
         <select className="form-input" value={assetId} onChange={e => void choose(e.target.value)}>
           <option value="">选择共享原件</option>
-          {books.map((asset, i) => <option key={asset.id} value={asset.id}>{i + 1} · {asset.filename}</option>)}
+          {books.map((asset, i) => <option key={asset.id} value={asset.id}>
+            {i + 1} · {asset.filename}{bindings.some(link => link.assetId === asset.id) && '（已联动）'}
+          </option>)}
         </select>
       </label>}
       <button type="button" onClick={() => input.current?.click()}>从 XLSX 文件嵌入</button>
@@ -86,10 +87,14 @@ export function ProgramWorkbookSettings({ instance, project, disabled, capture, 
           if (file) void choose(file)
         }} />
       {issue && <p role="alert">{issue}</p>}
+      {binding && <p className="property-hint" style={{ overflowWrap: 'anywhere' }}>
+        当前主表「{binding.sheet}」{binding.read.length > 0 && '，已开放 ' + binding.read.join('、')}
+        {binding.input && '，试算 ' + binding.input + ' → ' + binding.range}。
+      </p>}
       {book && <>
         {!assetId && <p>将嵌入「{book.name}」的副本，外部文件保持原样。</p>}
         <ProgramSettings key={assetId} context={{ bind, view: { assetId, sheet: book.sheets[0].name, range: '' } }}
-          sheets={book.sheets} program={{ id: instance.id, name: instance.name ?? '网页', binding,
+          sheets={book.sheets} program={{ id: instance.id, name: instance.name ?? '网页', bindings,
             snapshot: !!instance.authoring?.workbookSnapshot, locked }} />
       </>}
     </fieldset>

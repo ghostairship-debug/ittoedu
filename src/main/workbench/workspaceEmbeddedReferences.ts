@@ -1,14 +1,14 @@
 import { strFromU8, unzipSync } from 'fflate'
 import { imageSourceAssetId } from '../../core/course/embeddedImage'
 import { usedOriginalIds } from '../../core/course/embeddedSourceLink'
-import { componentDefinitionBuiltinKey, type ComponentAsset, type ComponentInstance,
+import { componentDefinitionBuiltinKey, programWorkbooks, type ComponentAsset, type ComponentInstance,
   type CourseProjectV10, type EmbeddedWorkbookOrigin, type OfficeInternalReference, type WorkspaceSourceLink } from '../../shared/contracts/component-platform/project'
 import { courseProjectV10Schema } from '../../shared/contracts/component-platform/schema'
 import { resourceContentSha256 } from '../../shared/resourceContent'
 import { readDesignArchive } from '../../shared/workbench/designArchive'
 import type { DocumentModel, DocumentResources } from '../../shared/workbench/document'
 import type { EmbeddedOfficeField } from '../../shared/workbench/embeddedOffice'
-import { describeWorkbookCells } from '../../shared/workbench/workbookRuntime'
+import { describeWorkbookCells, workbookAddress } from '../../shared/workbench/workbookRuntime'
 import { workbookAreas, type WorkspaceEmbeddedSource, type WorkspaceSourceFormat } from '../../shared/workbench/workspaceLinks'
 import { wordTargetKey } from '../../shared/workbench/workspaceOfficeLinks'
 import { wordSources } from '../../shared/workbench/wordSources'
@@ -197,15 +197,18 @@ export function projectWorkbookChoices(bytes: Uint8Array) {
   const project = savedProject(bytes, false)?.project
   if (!project) return []
   const active = usedOriginalIds(project)
-  const hints = new Map<string, string>()
+  const hints = new Map<string, string>(), readers = new Map<string, string>()
   for (const [id, location] of placements(project)) {
     const item = project.instances[id], view = item.authoring?.workbook
+    for (const book of programWorkbooks(item.authoring)) {
+      if (!readers.has(book.assetId)) readers.set(book.assetId, (item.name || location) + ' · ' + book.sheet)
+    }
     if (!view || hints.has(view.assetId)) continue
     const title = item.name && item.name !== project.assets[view.assetId]?.filename ? item.name : location
     hints.set(view.assetId, title + ' · ' + viewDetail(item))
   }
   return Object.values(project.assets).flatMap(asset => asset.workbookVersion && active.has(asset.id)
-    ? [{ embedded: { projectId: project.id, assetId: asset.id, name: originalName(asset) }, hint: hints.get(asset.id) }] : [])
+    ? [{ embedded: { projectId: project.id, assetId: asset.id, name: originalName(asset) }, hint: hints.get(asset.id) ?? readers.get(asset.id) }] : [])
 }
 
 /** A workspace file and a Git revision use the same exact saved workbook.
@@ -262,20 +265,28 @@ function embeddedSources(project: CourseProjectV10, read: ReadOriginals): Source
       }
       continue
     }
-    const program = authoring?.workbookProgram, link = authoring?.programLink
-    if (!program && !link && !authoring?.workbookSnapshot && !authoring?.programOriginal &&
+    const bindings = programWorkbooks(authoring), link = authoring?.programLink
+    if (!bindings.length && !link && !authoring?.workbookSnapshot && !authoring?.programOriginal &&
       componentDefinitionBuiltinKey(project.definitions[instance.definitionId]) !== 'guoling.html-program') continue
     const name = instance.name || link?.path.split('/').at(-1) || '网页程序'
     const page = source(instanceId, name, 'html', link)
-    const book = program && assets.get(program.assetId)
-    page.views.push({ instanceId, location, ...(program && { areas: workbookAreas(program) }), detail: book ? '读取 ' + book.name :
-      authoring?.workbookSnapshot ? '保留断开时的表格读数' : 'HTML 程序' })
-    programs.push(page)
-    if (program && book) {
+    // One program has one canvas location. Search all its ranges there, but
+    // retain only the corresponding cells on each workbook's reader.
+    const names: string[] = []
+    const areas = bindings.length ? { sheet: bindings[0].sheet, ranges: [] as string[] } : undefined
+    for (const program of bindings) {
+      const book = assets.get(program.assetId)
+      if (!book) continue
+      names.push(book.name)
+      const cells = workbookAreas(program)
+      for (const ref of cells.ranges) areas?.ranges.push(ref.includes('!') ? ref : workbookAddress(cells.sheet, ref, areas.sheet))
       const fields = program.input ? ['试算 ' + program.sheet + '!' + program.input + ' → ' + program.range] : []
       if (program.read.length) fields.unshift('读取 ' + describeWorkbookCells(program))
-      book.readers.push({ id: instanceId, name, format: 'html', location, fields, areas: workbookAreas(program) })
+      book.readers.push({ id: instanceId, name, format: 'html', location, fields, areas: cells })
     }
+    page.views.push({ instanceId, location, ...(areas && { areas }), detail: names.length ? '读取 ' + names.join('、') :
+      authoring?.workbookSnapshot ? '保留断开时的表格读数' : 'HTML 程序' })
+    programs.push(page)
   }
   for (const item of assets.values()) {
     const { id, name, format, views } = item
