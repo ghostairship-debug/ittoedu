@@ -443,16 +443,14 @@ export class HostToolCoordinator {
       if (text.includes('\0')) throw new ToolError('workflow-product-contract', '声明的文本成果含有 NUL，原成果保留')
       validateWorkflowProduct({ ...product, format }, text)
     }
-    return { kind: 'read', data: await service.save({ grant: run.grant, operationId, source: resolved, bytes: source.bytes,
-      ...(product ? { prepareParent: true } : {}),
+    return { kind: 'read', data: await service.save({ grant: run.grant, operationId, source: resolved, bytes: source.bytes, prepareParent: true,
       approvedPaths: this.approvedPaths.get(operationId)?.paths, assertActive: () => { this.writableRun(runId) } }) }
   }
-  async preflightArtifactSave(runId: string, input: HostArtifactSaveInput, prepareParent = false) {
+  async preflightArtifactSave(runId: string, input: HostArtifactSaveInput, normalizeRelative = false) {
     const run = this.writableRun(runId)
     if (!this.services.artifacts?.preflight) throw new Error('成果文件保存服务尚未接入路径预检')
-    const resolved = await this.artifactSaveInput(runId, input, prepareParent)
-    const result = await this.services.artifacts.preflight({ grant: run.grant, destination: resolved.destination,
-      ...(prepareParent ? { prepareParent } : {}) })
+    const resolved = await this.artifactSaveInput(runId, input, normalizeRelative)
+    const result = await this.services.artifacts.preflight({ grant: run.grant, destination: resolved.destination, prepareParent: true })
     this.writableRun(runId)
     return result
   }

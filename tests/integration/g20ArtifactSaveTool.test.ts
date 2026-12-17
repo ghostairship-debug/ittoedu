@@ -83,7 +83,7 @@ it('saves the returned ready speech source through its media owner and rejects u
   }
 })
 
-it('cold opens a saved document and saves its ready image through public artifact.save without generating again, preserving source and grant boundaries', async () => {
+it('preflights without writing, then saves a cold-opened ready image to a new workspace folder without regeneration or overwrite', async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'g20-artifact-save-tool-'))
   try {
     const journalDirectory = path.join(root, 'documents'), filename = path.join(root, 'source.h5lesson')
@@ -116,10 +116,13 @@ it('cold opens a saved document and saves its ready image through public artifac
       stop: images.stop.bind(images), readResource: images.readResource.bind(images),
       readReadyResourceFromJob: images.readReadyResourceFromJob.bind(images) },
       artifacts: { lookup: (runId, operationId) => currentHost.artifactDeliveries.lookup(operationId, runId),
-        save: ({ grant, operationId, source, bytes: supplied, assertActive }) => currentHost.artifactDeliveries.deliver({
+        preflight: ({ grant, destination, prepareParent }) => currentHost.artifactDeliveries.preflight({
+          workspaceRoot: requireWorkspaceRoot(grant.fileAccess), permission: grant.fileAccess!.permission, destination, prepareParent,
+        }),
+        save: ({ grant, operationId, source, bytes: supplied, prepareParent, assertActive }) => currentHost.artifactDeliveries.deliver({
           runId: grant.runId, operationId, workspaceRoot: requireWorkspaceRoot(grant.fileAccess), permission: grant.fileAccess!.permission,
           destination: source.destination, ...artifactDeliverySource(source),
-          bytes: supplied, assertActive,
+          bytes: supplied, prepareParent, assertActive,
         }) },
     })
     const begin = (currentHost: DocumentHostService, runId: string, documentId?: string, permission: 'workspace' | 'read-only' = 'workspace') => currentHost.tools.beginRun({
@@ -143,12 +146,21 @@ it('cold opens a saved document and saves its ready image through public artifac
     expect(recovered).toMatchObject({ status: 'ready', documentId: currentDocumentId,
       resources: [{ resourceId: ready.resources[0]!.resourceId }] })
     const source = { source: recovered.resources[0].source }
-    const saved = data(await host.tools.execute('current', 'save-ready', {
-      name: 'artifact.save', input: { ...source, destination: 'result.png' },
-    }))
-    expect(saved).toMatchObject({ status: 'written', sourceKind: 'image', path: path.join(root, 'result.png') })
+    const input = { ...source, destination: '制作素材/纸雕舞台.png' }
+    const target = path.join(root, input.destination)
+    expect(await host.tools.preflightArtifactSave('current', input))
+      .toMatchObject({ path: target, parent: path.dirname(target), outsideWorkspace: false, approvalRequired: false })
+    await expect(fs.stat(path.dirname(target))).rejects.toMatchObject({ code: 'ENOENT' })
+    expect(await host.tools.preflightArtifactSave('current', { ...source, destination: '../outside.png' }))
+      .toMatchObject({ outsideWorkspace: true, approvalRequired: true })
+    const saved = data(await host.tools.execute('current', 'save-ready', { name: 'artifact.save', input }))
+    expect(saved).toMatchObject({ status: 'written', sourceKind: 'image', path: target })
     const pixels = await sharp(await fs.readFile(saved.path)).raw().toBuffer({ resolveWithObject: true })
     expect(pixels).toEqual(await sharp(bytes).raw().toBuffer({ resolveWithObject: true }))
+    await fs.writeFile(target, 'user edit')
+    expect(data(await host.tools.execute('current', 'save-again', { name: 'artifact.save', input })))
+      .toMatchObject({ status: 'conflict', path: target })
+    expect(await fs.readFile(target, 'utf8')).toBe('user edit')
     const current = await host.internalAPI.read(currentDocumentId)
     if (current.model.kind !== 'course-v10') throw new Error('Expected course')
     expect(current.model.project.title).toBe('Ready image delivery')
@@ -171,7 +183,7 @@ it('cold opens a saved document and saves its ready image through public artifac
       .toMatchObject({ kind: 'error', message: expect.stringContaining('已完成任务') })
     await begin(host, 'read-only', currentDocumentId, 'read-only')
     expect(await host.tools.execute('read-only', 'deny-write', { name: 'artifact.save',
-      input: { ...source, destination: 'denied-write.png' } })).toMatchObject({ kind: 'error' })
+      input: { ...source, destination: 'denied-write/image.png' } })).toMatchObject({ kind: 'error' })
     const clonePath = path.join(root, 'clone.h5lesson')
     await fs.copyFile(filename, clonePath)
     await openRun(host, 'other-path', clonePath)
@@ -190,7 +202,7 @@ it('cold opens a saved document and saves its ready image through public artifac
     expect(await replacementHost.tools.execute('other-project', 'deny-project', { name: 'artifact.save',
       input: { ...source, destination: 'denied-project.png' } }))
       .toMatchObject({ kind: 'error', message: expect.stringContaining('已授权文档') })
-    for (const name of ['denied-document.png', 'denied-source.png', 'denied-write.png', 'denied-path.png', 'denied-project.png'])
+    for (const name of ['denied-document.png', 'denied-source.png', 'denied-write', 'denied-path.png', 'denied-project.png'])
       await expect(fs.stat(path.join(root, name))).rejects.toMatchObject({ code: 'ENOENT' })
     expect(generate).not.toHaveBeenCalled()
     expect(await images.read(ready.jobId)).toMatchObject({ runId: 'source-run', documentId: document.documentId, status: 'ready', stopped: false })
