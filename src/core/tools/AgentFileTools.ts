@@ -9,7 +9,7 @@ import type { ToolResult } from '../../shared/workbench/tools'
 import type { ExecutionFileContext } from '../../shared/workbench/fileContext'
 import { toolRegistrationFor } from './ToolRegistration'
 
-export const fileReadDescription = '读取工作空间普通 UTF-8 文件，打开时取未保存稿。正文在 data.text，整份可给 limit=64000。将 nextCursor 传给 cursor 续页，修改后重新读取。工程内虚拟路径用 project.read。'
+export const fileReadDescription = '读取工作空间普通 UTF-8 文件，打开时取未保存稿。正文在 data.text，整份可给 limit=64000。HTML 可选 view:"author" 只读创作源码和手改信息，略去果铃运行脚本。将 nextCursor 传给 cursor 续页，修改后重新读取。工程内虚拟路径用 project.read。'
 const path = z.string().min(1).max(32767)
 const version = z.string().min(1)
 const content = z.string()
@@ -25,7 +25,7 @@ export const agentFileSchemas = {
   'file.reconcile': z.object({ path, choice: z.enum(['disk', 'local']), expectedVersion: version.nullable().optional() }).strict(),
   'file.create': z.object({ path: path.optional(), name: z.string().min(1), kind: z.enum(['markdown', 'text', 'html', 'course-v10']).optional(),
     prepareParent: z.literal(true).optional().describe('在工作区内按需创建目标父目录。') }).strict(),
-  'file.read': z.object({ path, cursor: z.string().min(1).optional(), limit: z.number().int().min(1).optional() }).strict(),
+  'file.read': z.object({ path, cursor: z.string().min(1).optional(), limit: z.number().int().min(1).optional(), view: z.literal('author').optional() }).strict(),
   'file.grep': z.object({ path: path.optional(), query: z.string().min(1), cursor: z.string().uuid().optional(), limit: z.number().int().min(1).optional() }).strict(),
   'file.write': z.discriminatedUnion('mode', [
     z.object({ mode: z.literal('create'), path, content }).strict(),

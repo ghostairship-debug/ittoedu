@@ -6,6 +6,7 @@ import { expect, it } from 'vitest'
 import { loadBuiltinComponentSource } from '../../src/core/components/source/builtinSources'
 import { createBlankProgramProject } from '../../src/core/course/createCourseProjectV10'
 import { PayloadCompiler } from '../../src/core/execution/PayloadCompiler'
+import { captureComponentOperation } from '../../src/core/drivers/courseV10Operations'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { continueDocumentTargets } from '../../src/main/workbench/execution/continuationTargets'
 import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
@@ -31,14 +32,21 @@ function field(id: string, index: number): ComponentAuthorField {
     binding: { kind: 'dom', baseline: '出发', textIndex: 0, path: [{ tag: 'body', index: 1 },
       { tag: 'button', index, attributes: { id, class: 'caption' } }] } }
 }
-it.each(['text', 'style', 'named'] as const)('prepares a writable first request for a standalone program (%s)', async mode => {
+const routed = html + `<script>
+const pages=[{id:"a",title:"集合"},{id:"c",title:"归队"},{id:"b",title:"小溪"}]
+let at=0, people=1
+function go(i){ if(people<2) return; at=i }
+const next=()=>go(at+1), fixed=()=>go(2), view=()=>pages[at]
+</script>`
+it.each(['text', 'style', 'named', 'routes', 'changed'] as const)('prepares a writable first request for a standalone program (%s)', async mode => {
   const root = await mkdtemp(join(tmpdir(), 'program-focus-'))
   await loadBuiltinComponentSource('guoling.html-program')
   const host = new DocumentHostService(join(root, 'documents'))
   const project = createBlankProgramProject(), instanceId = project.rootIds[0]!
-  project.instances[instanceId]!.data = { html }
+  const structural = mode === 'routes' || mode === 'changed'
+  project.instances[instanceId]!.data = { html: structural ? routed : html }
   const snapshot = await host.internalAPI.create({ kind: 'course-v10', project, resources: { components: {}, assets: {} } }, '徒步.glx')
-  const manual = mode === 'named' ? null : captureCourseAuthorFields(snapshot, instanceId,
+  const manual = mode === 'named' || mode === 'routes' ? null : captureCourseAuthorFields(snapshot, instanceId,
     { instanceId, fields: mode === 'style' ? [field('east', 1), field('west', 2)] : [field('west', 2)] })
   const chips = splitComposerReferences([captureDocumentReference(snapshot, true, null, manual)])
   expect(chips[0]?.selection).toBeUndefined()
@@ -55,7 +63,22 @@ it.each(['text', 'style', 'named'] as const)('prepares a writable first request 
     expect(text).not.toContain('下一次集合安排')
     const [ref] = JSON.parse(text.slice(text.indexOf('[')))
     let input
-    if (mode === 'named') {
+    if (structural) {
+      expect(ref.routes.pages.map((page: { id: string }) => page.id)).toEqual(['a', 'c', 'b'])
+      expect(ref.routes.fixed[0].target).toBe('b')
+      const { key, value } = ref.routes.conditions[0]
+      expect(value).toBe(2)
+      if (!turn && mode === 'changed') {
+        const fresh = session.read()
+        if (fresh.model.kind !== 'course-v10') throw new Error('Expected GLX')
+        const command = captureComponentOperation(fresh.model.project, [
+          { type: 'data.set', instanceId, path: ['html'], value: routed.replace('people<2', 'people<5') },
+        ])
+        expect(await host.internalAPI.dispatch({ documentId: fresh.documentId, epoch: fresh.epoch, actor: 'human',
+          operationId: crypto.randomUUID(), baseRevision: fresh.revision, mutation: { type: 'command', command } })).toMatchObject({ status: 'applied' })
+      }
+      input = { routes: [{ kind: 'condition', key, value: 3 }], finish: true }
+    } else if (mode === 'named') {
       expect(ref.related[0]).toMatchObject({ path: 'entry.html', text: expect.stringContaining('春日徒步') })
       input = { path: ref.related[0].path, edits: [{ old: '春日徒步', new: '春日郊游' }], finish: true }
     } else {
@@ -79,17 +102,23 @@ it.each(['text', 'style', 'named'] as const)('prepares a writable first request 
     initialCompiler: new PayloadCompiler({ attachments: { readRepresentation: async () => { throw new Error('No attachments') } }, serializePayload: serializeModelPayload }) })
   try {
     const started = await engine.start({ conversationId: mode, taskId: mode, selection, permission: 'workspace', workspaceRoot: root,
-      instruction: mode === 'named' ? '把春日徒步改成春日郊游' : mode === 'style' ? '把这两个按钮的字换成蓝色' : '把这处改成启程',
+      instruction: structural ? '保持我调过的页序，改成至少三人才能出发' :
+        mode === 'named' ? '把春日徒步改成春日郊游' : mode === 'style' ? '把这两个按钮的字换成蓝色' : '把这处改成启程',
       documents: [{ documentId: snapshot.documentId, epoch: snapshot.epoch, revision: snapshot.revision, selection: targets,
         writable: [{ kind: 'document' }, ...targets] }] })
     const ended = await engine.wait(started.runId)
-    expect(ended.status, JSON.stringify(ended.failure ?? ended.tools[0]?.result)).toBe('completed')
+    expect(ended.status, JSON.stringify(ended.failure ?? ended.tools[0]?.result)).toBe(mode === 'changed' ? 'partial' : 'completed')
     expect(ended.tools).toHaveLength(1)
-    expect(ended.requests, JSON.stringify(ended.tools[0]?.result)).toHaveLength(mode === 'style' ? 2 : 1)
+    expect(ended.requests, JSON.stringify(ended.tools[0]?.result)).toHaveLength(mode === 'style' || mode === 'changed' ? 2 : 1)
     const current = session.read()
     expect(current.undoDepth, JSON.stringify(ended.tools[0]?.result)).toBe(1)
     if (current.model.kind !== 'course-v10') throw new Error('Expected GLX')
-    expect(current.model.project.instances[instanceId]?.data).toMatchObject({ html: mode === 'text' ? html.replace('class="caption">出发</button>\n', 'class="caption">启程</button>\n')
+    if (mode === 'changed') expect(ended.tools[0]?.result).toMatchObject({ kind: 'error', code: 'target-conflict' })
+    if (mode === 'routes') expect(ended.tools[0]?.result).toMatchObject({ data: {
+      verification: { source: { routeChanges: [expect.stringContaining('people<3')] } },
+    } })
+    expect(current.model.project.instances[instanceId]?.data).toMatchObject({ html: structural ? routed.replace('people<2', mode === 'routes' ? 'people<3' : 'people<5')
+      : mode === 'text' ? html.replace('class="caption">出发</button>\n', 'class="caption">启程</button>\n')
       : mode === 'style' ? html.replace('color:green', 'color:blue') : html.replace('春日徒步', '春日郊游') })
   } finally {
     await engine.shutdown()

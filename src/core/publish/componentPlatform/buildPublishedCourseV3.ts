@@ -1,4 +1,5 @@
-import {createComponentReferenceCapture} from '../../components/library/references'
+import { componentAssetIds, createComponentReferenceCapture } from '../../components/library/references'
+import { builtinWebRouteSource } from '../../components/source/builtinSources'
 import { componentBackgroundAssetIds } from '../../../shared/componentBackgroundPaint'
 import { componentDefinitionBuiltinKey, resolveComponentPresentation, resolveComponentBackground } from '../../../shared/contracts/component-platform/project'
 import type { ComponentAsset, ComponentImplementation, ComponentInstance, CourseProjectV10, JsonObject } from '../../../shared/contracts/component-platform/project'
@@ -255,6 +256,7 @@ export async function buildPublishedCourseV4(
   const assetIds=new Set<string>()
   const resources={assets:{...sources.assetBytes},components:sources.componentFiles??{}}
   const references=createComponentReferenceCapture(project,resources)
+  const boundWebSources = new Map<ComponentImplementation, boolean>()
   // Presentation projections share unchanged instances, definitions and assets.
   // Only the references are reusable: ancestor geometry can change in each state.
   const runtimeAssets = new Map<ComponentInstance, string[]>()
@@ -264,7 +266,18 @@ export async function buildPublishedCourseV4(
       // overrides (including restore-original image references) from the container.
       const current = instance.container?.presentation ? { ...instance, container: { ...instance.container, presentation: undefined } } : instance
       const definition = version.definitions[current.definitionId]
-      const ids = runtimeImageAssetIds(current, definition, references.componentAssetIds(current, definition, version))
+      const effective = current.implementationOverride ?? definition.implementation
+      const key = componentDefinitionBuiltinKey(definition)
+      if (effective.kind === 'source' && effective.source && (key === 'guoling.html-program' || key === 'guoling.web')
+        && !boundWebSources.has(effective)) {
+        boundWebSources.set(effective, await builtinWebRouteSource(effective.source))
+      }
+      // The bundled Web host resolves only declared bindings. Treating its
+      // generated context.resources.url call as arbitrary user code would ship
+      // the entire author asset pool, including previous drafts, to readers.
+      const assets = boundWebSources.get(effective)
+        ? componentAssetIds(current, definition) : references.componentAssetIds(current, definition, version)
+      const ids = runtimeImageAssetIds(current, definition, assets)
       runtimeAssets.set(instance, ids)
       for (const id of ids) assetIds.add(id)
     }

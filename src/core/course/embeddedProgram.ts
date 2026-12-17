@@ -31,6 +31,17 @@ export function isLinkableProgram(project: CourseProjectV10, instance: Component
     !!instance.data && typeof instance.data === 'object' && !Array.isArray(instance.data) && typeof instance.data.html === 'string'
 }
 
+/** Ordinary HTML manuscripts own a root. File-tree imports can instead
+ * occupy one slide. Only the sole program has an unambiguous file focus. */
+export function singleProgramInstance(project: CourseProjectV10) {
+  const root = project.entry && project.instances[project.entry.rootInstanceId]
+  if (!root || project.rootIds.length !== 1 || project.rootIds[0] !== root.id) return
+  const item = root.container ? root.childIds?.length === 1 && project.instances[root.childIds[0]!] : root
+  if (!item || item.authoring?.programLink || !isLinkableProgram(project, item)) return
+  if (root.container && componentDefinitionBuiltinKey(project.definitions[item.definitionId]) !== 'guoling.html-program') return
+  return item
+}
+
 export function boundAssets(instance: ComponentInstance, assets: Record<string, Uint8Array>) {
   const data = instance.data as WebData
   const ids = new Set([...Object.values(data.resourceBindings ?? {}), ...Object.values(instance.authoring?.resourceBindings ?? {})])

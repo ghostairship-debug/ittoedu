@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it, onTestFinished } from 'vitest'
 import { loadBuiltinComponentSource } from '../../src/core/components/source/builtinSources'
-import { createBlankProgramProject } from '../../src/core/course/createCourseProjectV10'
+import { createBlankCourseProjectV10, createBlankProgramProject } from '../../src/core/course/createCourseProjectV10'
 import { captureComponentOperation } from '../../src/core/drivers/courseV10Operations'
 import { PayloadCompiler } from '../../src/core/execution/PayloadCompiler'
 import { courseAuthorFieldTarget } from '../../src/core/tools/ToolTargets'
@@ -25,12 +25,13 @@ const selection: ModelSelection = { model: 'fixture', connection: { id: 'fixture
   billing: { kind: 'unknown' }, capabilities: { tools: 'supported', stream: 'supported', vision: 'unsupported', reasoning: 'unknown' } } }
 const html = `<!doctype html><html><head><style>.seat{color:navy}.seat:hover{color:blue}</style></head><body>
 <h1>合奏厅</h1><button class="seat" id="left">试听</button><button class="seat" id="right">试听</button>
+<button class="seat" id="back">试听</button>
 <script>document.getElementById('right').onclick=e=>e.target.disabled=true</script></body></html>`
 const selected = { text: '开始体验', style: 'color:teal; &:hover{color:olive} @media(max-width:600px){padding:1rem}' }
 
 // Exercise the normal provider boundary, source writer, History and actual save path.
 // The deterministic layout port checks integration. Browser measurements are tested separately.
-it.each(['draft', 'deliver', 'conflict', 'moved', 'overlap', 'source'] as const)('edits an existing program from its opening selection (%s)', async mode => {
+it.each(['draft', 'deliver', 'conflict', 'moved', 'overlap', 'source', 'multi', 'multi-conflict', 'imported'] as const)('edits an existing program from its opening selection (%s)', async mode => {
   await loadBuiltinComponentSource('guoling.html-program')
   const dir = await mkdtemp(join(tmpdir(), 'program-takeover-')), workspaceRoot = join(dir, 'workspace')
   onTestFinished(() => rm(dir, { recursive: true, force: true, maxRetries: 5 }))
@@ -46,7 +47,15 @@ it.each(['draft', 'deliver', 'conflict', 'moved', 'overlap', 'source'] as const)
     build: { build: async () => { throw new Error('No export requested') } }, writer: workbenchExportWriter,
   })
   host.tools.configureHostServices({ deliveries })
-  const project = createBlankProgramProject(), instanceId = project.rootIds[0]!
+  const program = createBlankProgramProject(), instanceId = program.rootIds[0]!
+  const project = mode === 'imported' ? createBlankCourseProjectV10() : program
+  const surfaceId = project.rootIds[0]!
+  if (mode === 'imported') {
+    Object.assign(project.definitions, program.definitions)
+    project.instances[surfaceId]!.childIds = [instanceId]
+    project.instances[instanceId] = { ...program.instances[instanceId]!,
+      frame: { width: 1280, height: 720, transform: [1, 0, 0, 1, 0, 0] } }
+  }
   project.instances[instanceId]!.data = { html }
   const { documentId, epoch } = await host.internalAPI.create({ kind: 'course-v10', project, resources: { components: {}, assets: {} } }, '音乐厅.glx')
   const session = host.registry.get(documentId)
@@ -63,12 +72,16 @@ it.each(['draft', 'deliver', 'conflict', 'moved', 'overlap', 'source'] as const)
   }
   const manual = html.replace('合奏厅', '露天音乐会')
   await human(manual)
-  const before = session.read(), start = manual.lastIndexOf('试听')
-  const field = courseAuthorFieldTarget(instanceId, { instanceId, kind: 'text', initialValue: '试听', authorKey: 'right',
-    sourceRegion: { kind: 'data', path: ['html'], start, end: start + 2, encoding: 'html-text' },
-    bindingStatus: 'bound', binding: { kind: 'dom', baseline: '试听', textIndex: 0,
-      path: [{ tag: 'body', index: 1 }, { tag: 'button', index: 2, attributes: { id: 'right', class: 'seat' } }] } })
-  const handoff = mode !== 'draft' && mode !== 'source'
+  const before = session.read(), multi = mode === 'multi' || mode === 'multi-conflict' || mode === 'imported'
+  const fields = (multi ? ['right', 'left'] : ['right']).map(id => {
+    const start = manual.indexOf('试听', manual.indexOf('id="' + id + '"'))
+    return courseAuthorFieldTarget(surfaceId, { instanceId, kind: 'text', initialValue: '试听', authorKey: id,
+      sourceRegion: { kind: 'data', path: ['html'], start, end: start + 2, encoding: 'html-text' },
+      bindingStatus: 'bound', binding: { kind: 'dom', baseline: '试听', textIndex: 0,
+        path: [{ tag: 'body', index: 1 }, { tag: 'button', index: id === 'right' ? 2 : 1, attributes: { id, class: 'seat' } }] } })
+  })
+  const handoff = mode !== 'draft' && mode !== 'source' && mode !== 'multi'
+  const independent = manual.replace('露天音乐会', '湖畔露天音乐会')
   const late = manual.replace('id="right">试听', 'id="right">现场体验')
   // Move the old, uniquely matching source into a comment. A stale literal patch
   // would succeed against the comment and style a button whose text it never changed.
@@ -80,12 +93,16 @@ it.each(['draft', 'deliver', 'conflict', 'moved', 'overlap', 'source'] as const)
     if (!turn++) {
       const brief = String(request.messages.find(m => String(m.content).includes('"webEntry"'))?.content)
       const [ref] = JSON.parse(brief.slice(brief.indexOf('[')))
-      expect(JSON.stringify(request.tools?.find(t => t.name === 'project.apply')?.inputSchema)).toContain('"selected"')
-      if (mode === 'conflict') await human(late)
+      const objects = ref.selection.filter((item: { kind: string }) => item.kind === 'course-instance')
+      expect(JSON.stringify(request.tools?.find(t => t.name === 'project.apply')?.inputSchema), brief).toContain('"selected"')
+      if (mode === 'conflict' || mode === 'multi-conflict') await human(late)
+      if (mode === 'multi' || mode === 'imported') await human(independent)
       if (mode === 'moved') calls.push({ id: 'move', name: 'project.apply',
         argumentsText: JSON.stringify({ path: ref.selection[0].focus.element.path, edits: [move] }) })
       const edit = mode === 'source' ? { path: ref.selection[0].focus.element.path, edits: [{ old: 'disabled=true', new: 'hidden=true' }] }
-        : { selected }
+        // Handles, not selection order or duplicate labels, determine each destination.
+        : multi ? { selected: [{ ...selected, text: '试听左声道', target: objects[1].writableTarget },
+          { ...selected, text: '试听右声道', target: objects[0].writableTarget }] } : { selected }
       calls.push({ id: 'edit', name: 'project.apply', argumentsText: JSON.stringify({ ...edit, ...(!handoff && { finish: true }) }) })
       if (handoff) calls.push({ id: 'deliver', name: 'workflow', argumentsText: JSON.stringify({
         action: 'start', delivery: { target: ref.target, saveAs: '公演.glx' } }) })
@@ -98,7 +115,7 @@ it.each(['draft', 'deliver', 'conflict', 'moved', 'overlap', 'source'] as const)
       assistant: { role: 'assistant', content: calls.length ? '' : '以已返回的结果为准。', ...(calls.length ? { tool_calls: calls.map(call => ({
         id: call.id, type: 'function' as const, function: { name: call.name, arguments: call.argumentsText } })) } : {}) } }
   } }
-  const checked: [string, number, number][] = []
+  const checked: [string | string[], number, number][] = []
   const engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, files: host.agentFiles, provider,
     runs: new ExecutionRunStore(join(dir, 'runs')), events: new ExecutionEventStore({ directory: join(dir, 'events') }),
     checkProgramLayout: async request => {
@@ -109,15 +126,18 @@ it.each(['draft', 'deliver', 'conflict', 'moved', 'overlap', 'source'] as const)
       serializePayload: serializeModelPayload }) })
   onTestFinished(() => engine.shutdown())
   const started = await engine.start({ conversationId: mode, taskId: mode, selection, permission: 'workspace', workspaceRoot,
-    instruction: mode === 'source' ? '点击时把按钮隐藏。' : '只调整这个按钮的文字和样式，保留标题。' + (handoff ? '另存为公演.glx。' : ''),
-    documents: [{ documentId, epoch, revision: before.revision, selection: [field], writable: [{ kind: 'document' }, field] }] })
+    instruction: mode === 'source' ? '点击时把按钮隐藏。' :
+      (multi ? '仅选中的两个按钮分别写试听左声道和试听右声道，统一为青色。' : '只调整这个按钮的文字和样式，保留标题。') + (handoff ? '另存为公演.glx。' : ''),
+    documents: [{ documentId, epoch, revision: before.revision,
+      selection: mode === 'imported' ? [{ kind: 'course-surface', surfaceId }, ...fields] : fields,
+      writable: multi ? [{ kind: 'document' }] : [{ kind: 'document' }, ...fields] }] })
   const ended = await engine.wait(started.runId)
   expect(ended.failure).toBeUndefined()
-  if (mode === 'conflict' || mode === 'moved' || mode === 'overlap') {
+  if (mode === 'conflict' || mode === 'multi-conflict' || mode === 'moved' || mode === 'overlap') {
     expect(ended.tools.find(t => t.call.name === 'workflow')?.result).toMatchObject({ kind: 'error' })
     expect(ended.tools.some(t => t.call.name === 'file.save')).toBe(false)
     expect(await readdir(workspaceRoot)).toEqual([])
-    if (mode === 'conflict' || mode === 'moved') {
+    if (mode !== 'overlap') {
       if (mode === 'moved') {
         expect(ended.requests).toHaveLength(2)
         expect(ended.tools[0]?.result).toMatchObject({ kind: 'read', data: { commit: 'committed' } })
@@ -137,21 +157,27 @@ it.each(['draft', 'deliver', 'conflict', 'moved', 'overlap', 'source'] as const)
   expect(ended.status, JSON.stringify(ended.tools)).toBe('completed')
   expect(ended.requests).toHaveLength(1)
   expect(ended.tools.map(t => t.call.name)).toEqual(handoff ? ['project.apply', 'workflow', 'file.save'] : ['project.apply'])
-  expect(session.read().undoDepth).toBe(before.undoDepth + 1)
+  expect(session.read().undoDepth).toBe(before.undoDepth + (multi ? 2 : 1))
   if (mode === 'source') {
     expect(source()).toBe(manual.replace('disabled=true', 'hidden=true'))
     expect(checked).toEqual([])
     return
   }
   const changed = source()
-  expect(changed).toContain('<h1>露天音乐会</h1><button class="seat" id="left">试听</button><button class="seat" id="right">开始体验</button>')
+  if (multi) {
+    expect(changed).toContain('<h1>湖畔露天音乐会</h1><button class="seat" id="left">试听左声道</button><button class="seat" id="right">试听右声道</button>')
+    expect(changed).toContain('<button class="seat" id="back">试听</button>')
+    expect(changed).toMatch(/#left\s*\{\s*color:\s*teal/)
+    expect(changed.match(/data-guoling-local/g)).toHaveLength(2)
+  } else expect(changed).toContain('<h1>露天音乐会</h1><button class="seat" id="left">试听</button><button class="seat" id="right">开始体验</button>')
   expect(changed).toContain("document.getElementById('right').onclick=e=>e.target.disabled=true")
   expect(changed).toMatch(/#right\s*\{\s*color:\s*teal/)
   expect(changed).toContain('olive')
   expect(changed).toContain('600px')
-  expect(checked).toEqual([['#right', before.revision, before.revision + 1]])
+  const beforeRevision = before.revision + (multi ? 1 : 0)
+  expect(checked).toEqual([[multi ? ['#right', '#left'] : '#right', beforeRevision, beforeRevision + 1]])
   expect(ended.tools[0]?.result).toMatchObject({ kind: 'read', data: { commit: 'committed', verification: {
-    source: { beforeRevision: before.revision, revision: before.revision + 1, selectedText: [selected.text],
+    source: { beforeRevision, revision: beforeRevision + 1, selectedText: multi ? ['试听右声道', '试听左声道'] : [selected.text],
       unchanged: expect.arrayContaining(['标题源码', '脚本源码', '未选同标签元素源码']) }, layout: { status: 'measured' } } } })
   if (handoff) {
     const recipient = new DocumentHostService(join(dir, 'recipient'))
@@ -161,7 +187,7 @@ it.each(['draft', 'deliver', 'conflict', 'moved', 'overlap', 'source'] as const)
     for (const type of ['undo', 'redo'] as const) {
       expect(await host.internalAPI.dispatch({ documentId, epoch, baseRevision: session.read().revision, actor: 'human',
         operationId: randomUUID(), mutation: { type } })).toMatchObject({ status: 'applied' })
-      expect(source()).toBe(type === 'undo' ? manual : changed)
+      expect(source()).toBe(type === 'undo' ? multi ? independent : manual : changed)
     }
   }
 }, 20_000)

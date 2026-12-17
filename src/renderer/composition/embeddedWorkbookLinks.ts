@@ -29,7 +29,7 @@ type LinkChoice =
   | { action: 'relocate'; to: string }
   | { action: 'pause' }
   | { action: 'refresh'; overwrite?: boolean; confirmView?: string; expectedSourceVersion?: string }
-  | ({ action: 'link'; mode: WorkspaceSourceLink['mode']; confirmView?: string; expectedSourceVersion?: string } & SourceSelection)
+  | ({ action: 'link'; mode: WorkspaceSourceLink['mode']; confirmView?: string; expectedSourceVersion?: string; matchCurrentProgram?: boolean } & SourceSelection)
 
 export interface WorkspaceSourcePanel {
   key: string
@@ -467,7 +467,8 @@ export function useEmbeddedWorkbookLinks() {
         const target = capture()
         const expected = 'expectedSourceVersion' in choice ? choice.expectedSourceVersion : undefined
         if (format === 'html') {
-          const instance = currentPage(target, expected !== undefined)
+          const checkout = choice.action === 'link' && choice.matchCurrentProgram
+          const instance = currentPage(target, checkout || expected !== undefined)
           const apply = (change: Parameters<typeof changeProgramLink>[3]) =>
             changeProgramLink(kernel, target, instance.id, change, () => session.active &&
               (choice.action === 'unlink' || canFollow(documentId, epoch)))
@@ -484,7 +485,12 @@ export function useEmbeddedWorkbookLinks() {
           if (!input) throw new Error('网页关联已解除。')
           const source = await readPage(target, instance, { path: input.path, commit: input.commit, overwrite: choice.overwrite })
           checkComparedSource(expected, source.version)
-          const changed = await apply({ action: 'adopt', input, source, overwrite: choice.overwrite })
+          // A checkout may include unsaved code. Its former import version is
+          // stale by design. Only link if the files just read from disk produce
+          // the current program with no data, asset or author-record changes.
+          if (checkout && source.edits?.length !== 0)
+            throw new Error('展开后的源码与当前网页不同。请查看差异后再关联，工程内的修改已保留。')
+          const changed = await apply({ action: 'adopt', input, source, overwrite: checkout || choice.overwrite })
           session.moved.delete(key)
           if (source.notices.length) kernel.setFeedback({ statusMessage: source.notices.join(' ') })
           notice(key, '')

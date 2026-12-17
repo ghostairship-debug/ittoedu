@@ -18,6 +18,7 @@ import type { AgentFileContext } from '../../src/core/tools/AgentFileTools'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { projectEntryDirectory } from '../../src/core/projectFiles/componentPlatform'
 import { inspectOfficeContent } from '../../src/main/workbench/office/OfficeContentService'
+import { createXlsx } from '../../src/main/workbench/office/xlsxContent'
 import { AgentFileService } from '../../src/main/workbench/execution/AgentFileService'
 import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
 import { LangGraphWorkflowHost } from '../../src/main/workbench/execution/LangGraphWorkflowHost'
@@ -1213,6 +1214,38 @@ it('keeps the direct GLX handoff after opening a web draft and still saves a sep
   expect(await h.exists('邀请-2.glx')).toBe(true)
   expect(await h.exists('邀请-2.html')).toBe(true)
 }, 20000)
+
+it('binds an editable XLSX and the program as one first draft before saving and exporting', async () => {
+  const html = '<title>晚场余位</title><output></output><script>document.querySelector("output").value=workbook.sheet("场次").cell("C2")</script>'
+  const workbook = { from: '场次.xlsx', sheet: '场次', read: ['C2'] }
+  let exported: unknown
+  const h = await fixture(() => { throw new Error('Unexpected worker') }, {
+    openingCall: { name: 'workflow', input: { html, workbook, offline: true } },
+    onExport: async ({ snapshot }) => {
+      if (snapshot.model.kind !== 'course-v10') throw new Error('Expected GLX')
+      const { project } = snapshot.model
+      exported = project.instances[project.rootIds[0]].authoring?.workbookProgram
+    },
+    initialCompiler: new PayloadCompiler({ attachments: { readRepresentation: async () => { throw new Error('No attachments') } },
+      serializePayload: serializeModelPayload }),
+  })
+  const bytes = await createXlsx({ format: 'xlsx', operation: 'create',
+    sheets: [{ name: '场次', rows: [['计划', '已报', '余位'], [20, 18, { formula: 'A2-B2' }]] }] })
+  await fs.writeFile(path.join(h.workspaceRoot, workbook.from), bytes)
+  const result = await h.run({ tasks: [] }, true)
+  expect(result.status, JSON.stringify(result.workflow?.nodes ?? result.failure)).toBe('completed')
+  expect(h.parentRequests).toBe(1)
+  expect(result.tools.map(t => t.call.name)).toEqual(['workflow','file.create','project.apply','file.save','document.export'])
+  const file = await h.host.internalAPI.open(path.join(h.workspaceRoot, '晚场余位.glx'))
+  if (file.model.kind !== 'course-v10') throw new Error('Expected GLX')
+  const { project } = file.model
+  expect(Object.keys(project.instances)).toEqual(project.rootIds)
+  const program = project.instances[project.rootIds[0]].authoring!.workbookProgram!
+  expect(exported).toEqual(program)
+  expect(JSON.parse(program.values)).toEqual({ name: '场次', cells: { C2: 2 } })
+  expect(project.assets[program.assetId].filename).toBe('场次.xlsx')
+  expect(await h.exists('晚场余位.html')).toBe(true)
+}, 25000)
 
 it('accepts just the manuscript from opening chat and saves next to an existing namesake', async () => {
   const h = await fixture(() => { throw new Error('Unexpected worker') }, {

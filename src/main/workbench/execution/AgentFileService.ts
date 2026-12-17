@@ -717,7 +717,7 @@ export class AgentFileService implements AgentFilePort {
     if (name === 'file.reconcile') return this.reconcileFile(context, raw)
     if (name === 'file.read') {
       const input = agentFileSchemas[name].parse(raw), filename = await this.filename(context, input.path)
-      return this.text.read(context, filename, input.limit, input.cursor, operationId)
+      return this.text.read(context, filename, input.limit, input.cursor, operationId, input.view)
     }
     if (name === 'file.grep') {
       const input = agentFileSchemas[name].parse(raw)

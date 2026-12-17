@@ -357,14 +357,14 @@ export function componentProjectLayoutViewports(project: CourseProjectV10) {
 /** Only an explicit view or program binding identifies a workbook. The
  * displayed number is not an address. Keep trial rows and source bytes out
  * of the initial request; project.read can inspect the linked sheet. */
-export function selectedWorkbookSource(model: DocumentModel, instanceId: string) {
+export function selectedWorkbookSource(model: DocumentModel, instanceId: string, files?: ComponentProjectFile[]) {
   if (model.kind !== 'course-v10') return
   const owner = model.project.instances[instanceId]?.authoring
   const source = owner?.workbook ?? owner?.workbookProgram
   const path = source && model.project.assets[source.assetId]?.path
   if (!source || !path) return
   if (!('read' in source)) return { path, sheet: source.sheet, range: source.range }
-  const program = componentProjectFiles(model.project, model.resources, path).find(file =>
+  const program = (files ?? componentProjectFiles(model.project, model.resources, path)).find(file =>
     file.kind === 'html' && file.target?.kind === 'instance' && file.target.instanceId === instanceId)?.path
   const { sheet, read, input, range, aliases, sheetAlias } = source
   return { path, sheet, read, program, input, range, aliases, sheetAlias }
@@ -606,7 +606,8 @@ export function componentProjectFiles(project: CourseProjectV10, resources: Docu
   const entryHtml = entry && webHtmlSource(project, entry)
   if (entry && entryHtml !== undefined) files.push(deferredFile({ path: 'entry.html', kind: 'html',
     target: { kind: 'instance', instanceId: entry.id },
-    note: '当前作品入口的完整 HTML；它与 roots 对象文件指向同一正式实例。content/edits 修改当前程序，program.set 建立或更新完整程序入口。' },
+    note: '当前作品入口的完整 HTML；它与 roots 对象文件指向同一正式实例。content/edits 修改当前程序，program.set 建立或更新完整程序入口。' +
+      (objectEntries.get(entry.id)?.note ?? '') },
     { content: () => webHtml(project, entry) }))
   for (const plane of ['underlay', 'overlay'] as const) {
     const base = `global/${plane}`

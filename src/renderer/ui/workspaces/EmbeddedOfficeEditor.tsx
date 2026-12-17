@@ -12,13 +12,27 @@ import { useEditorStore } from '../../store/editorStore'
 import { usePropertyDraftFlush } from '../properties/PropertyControls'
 import { EmbeddedOfficeEditorFrame } from './EmbeddedOfficeEditorFrame'
 import { EmbeddedOfficeEditorDesign, type DesignTarget } from './EmbeddedOfficeEditorDesign'
-import { EmbeddedWorkbookEditor, workbookTarget } from './EmbeddedWorkbookEditor'
+import { EmbeddedWorkbookEditor, workbookTarget, type OriginalWorkbookTarget } from './EmbeddedWorkbookEditor'
 
 const Word = lazy(async () => ({ default: (await import('../../documentFiles/office/DocxFileEditor')).DocxFileEditor }))
 const Slides = lazy(async () => ({ default: (await import('../../documentFiles/office/PptxFileEditor')).PptxFileEditor }))
 
 type OfficeTarget = { instanceId: string; host: HTMLElement; view: OfficeView }
 type Target = { context: string; owner: EmbeddedOfficeOwner } & (OfficeTarget | DesignTarget | ReturnType<typeof workbookTarget>)
+
+/** A shared original has the same edit restrictions whether opened from a placement or from the file list. */
+export function embeddedEditorBlockReason(assetId: string) {
+  const { activeStateId, snapshot, project, views } = useEditorStore.getState().courseView
+  if (activeStateId) return '请回到母版编辑内嵌原件。'
+  if (snapshot?.humanEditingBlocked) return '当前工程正在生成，暂时无法编辑。'
+  if (!project || !snapshot) return '请先打开工程。'
+  const resources = views.find(item => item.documentId === snapshot.documentId)?.model.resources
+  const locked = lockedAssetReader(project, assetId, createComponentReferenceCapture(project, resources))
+  if (!locked) return
+  const surface = componentContainerForInstance(project, locked.id)
+  const label = [surface?.title, locked.name || locked.id].filter(Boolean).join(' / ')
+  return '“' + label + '”使用这份原件且已锁定。请先解锁该对象或所在分组，再编辑原件。'
+}
 
 /** The visible markup is a projection. One click selects the whole placement,
  * and only an explicit edit enters the professional editor for its source. */
@@ -30,20 +44,13 @@ export function useEmbeddedOfficeEditor(hostFor: (id: string) => HTMLElement | n
     const host = hostFor(instance.id), view = instance.authoring?.officeView, design = instance.authoring?.designView
     if (!host || (!view && !design && !instance.authoring?.workbook)) return
     const { courseView, setStatus } = useEditorStore.getState()
-    if (courseView.activeStateId) return setStatus('请回到母版编辑内嵌原件。')
-    if (courseView.snapshot?.humanEditingBlocked) return setStatus('当前工程正在生成，暂时无法编辑。')
-    if (!courseView.project || !courseView.snapshot) return
+    if (!courseView.snapshot) return
     const { documentId, epoch } = courseView.snapshot
+    const assetId = embeddedSourceId(instance.authoring)!
+    const blocked = embeddedEditorBlockReason(assetId)
+    if (blocked) return setStatus(blocked)
     const placement = view ? { host, instanceId: instance.id, view }
       : design ? { host, instanceId: instance.id, design, point } : { ...workbookTarget(instance, host, point), ...address }
-    const assetId = embeddedSourceId(instance.authoring)!
-    const resources = courseView.views.find(item => item.documentId === documentId)?.model.resources
-    const locked = lockedAssetReader(courseView.project, assetId, createComponentReferenceCapture(courseView.project, resources))
-    if (locked) {
-      const surface = componentContainerForInstance(courseView.project, locked.id)
-      const label = [surface?.title, locked.name || locked.id].filter(Boolean).join(' / ')
-      return setStatus('“' + label + '”使用这份原件且已锁定。请先解锁该对象或所在分组，再编辑原件。')
-    }
     const next = { context, owner: { documentId, epoch, assetId }, ...placement }
     // A failed flush (e.g. an unapplied slide property) retains the old editor.
     setTarget(previous => previous ?? next)
@@ -65,7 +72,7 @@ export function useEmbeddedOfficeEditor(hostFor: (id: string) => HTMLElement | n
   return { open, editor: target?.context === context && <OfficeSession key={target.instanceId} target={target} close={close} /> }
 }
 
-function OfficeSession({ target, close }: { target: Target; close(): void }) {
+export function OfficeSession({ target, close }: { target: Target | OriginalWorkbookTarget; close(): void }) {
   const enterEditor = useCourseTableSources()?.workbooks.enterEditor
   useLayoutEffect(() => {
     const { documentId, epoch, assetId } = target.owner

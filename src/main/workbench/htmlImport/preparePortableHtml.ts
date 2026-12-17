@@ -12,6 +12,12 @@ import type { ExtractHtmlResourcesResult } from './types'
 
 type OfflineDocument = { filename: string; text: string; closure: ExtractHtmlResourcesResult }
 
+export function portableHtmlWarnings(closure: ExtractHtmlResourcesResult): string[] {
+  return closure.diagnostics.some(issue => ['unsupported-dynamic-url-sink', 'unsupported-framework-resource-input',
+    'dynamic-html-preserved', 'unresolved-module-reference', 'unsupported-html-capability'].includes(issue.code))
+    ? ['部分动态内容无法预先检查，请断网打开导出的文件确认。'] : []
+}
+
 /** The saved consumer matches images by both DOM identity and src. Move only a
  * proven source binding to the same placeholder as its rewritten img. */
 function relocateAuthorImages(source: string, rewritten: string): string {

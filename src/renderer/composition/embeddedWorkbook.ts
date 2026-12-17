@@ -32,12 +32,12 @@ export async function insertEmbeddedWorkbook(kernel: EditorStoreKernel, target: 
   return instanceId
 }
 
-export async function readEmbeddedWorkbook(kernel: EditorStoreKernel, instanceId: string) {
+export async function readEmbeddedWorkbook(kernel: EditorStoreKernel, instanceId: EmbeddedSourceAddress) {
   const target = captureCourseInsertionTarget(kernel)
   return (await run(embeddedSource(target, instanceId))).snapshot
 }
 
-export async function editEmbeddedWorkbook(kernel: EditorStoreKernel, instanceId: string, binding: FileArtifactBinding, content: OfficeEditContent) {
+export async function editEmbeddedWorkbook(kernel: EditorStoreKernel, instanceId: EmbeddedSourceAddress, binding: FileArtifactBinding, content: OfficeEditContent) {
   const target = capture(kernel)
   const { edits, snapshot } = await planEmbeddedWorkbookEdit(target, instanceId, content, run, binding.fileVersion, linkedSources)
   await kernel.editCaptured(kernel.capture(edits, target))
@@ -62,7 +62,7 @@ export async function changeWorkbookLink(kernel: EditorStoreKernel, target: Capt
   }
 }
 
-export async function extractEmbeddedWorkbook(kernel: EditorStoreKernel, instanceId: string) {
+export async function extractEmbeddedWorkbook(kernel: EditorStoreKernel, instanceId: EmbeddedSourceAddress) {
   const target = captureCourseInsertionTarget(kernel), source = embeddedSource(target, instanceId)
   if (!await flushPropertiesDrafts(target.documentId)) throw new Error('请先完成工作簿中的输入。')
   const current = kernel.captureTarget(target.documentId)

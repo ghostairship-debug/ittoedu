@@ -16,3 +16,13 @@ export type EmbeddedProgramRequest = z.infer<typeof embeddedProgramFilesSchema>
 export type EmbeddedProgramRunner = (input: EmbeddedProgramRequest) => Promise<WorkspaceProgramSource & {
   diagnostics?: { level: 'info' | 'warning' | 'error'; code: string; message: string; reference?: string }[]
 }>
+
+// A new ../ dependency can add an ancestor directory to an embedded folder.
+// Resolve member names from the HTML entry, independently of that folder.
+export function programRelativePath(entry: string, file: string) {
+  if (entry === file) return ''
+  const base = entry.split('/').slice(0, -1), parts = file.split('/')
+  let i = 0
+  while (i < base.length && base[i] === parts[i]) i++
+  return '../'.repeat(base.length - i) + parts.slice(i).join('/')
+}

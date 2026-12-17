@@ -12476,6 +12476,1505 @@
         "docs/development-plan/WORKING_PROTOCOL.md"
       ],
       "updatedAt": "2026-12-17T07:29:18.024Z"
+    },
+    "GLX-FREE-1217": {
+      "id": "GLX-FREE-1217",
+      "status": "verified",
+      "modifiedFiles": [
+        "docs/development-plan/CURRENT_STATUS.md",
+        "docs/development-plan/EXECUTION_CHECKPOINT.json",
+        "docs/development-plan/NEXT_EXECUTION.md",
+        "src/core/components/source/builtinSources.ts",
+        "src/core/course/embeddedProgram.ts",
+        "src/core/course/embeddedWorkbook.ts",
+        "src/core/execution/PayloadCompiler.ts",
+        "src/core/projectFiles/componentPlatform/coordinator.ts",
+        "src/core/projectFiles/componentPlatform/projection.ts",
+        "src/core/publish/componentPlatform/buildPublishedCourseV3.ts",
+        "src/core/tools/AgentFileTools.ts",
+        "src/core/tools/DocumentDeliveryTools.ts",
+        "src/core/tools/DocumentToolGateway.ts",
+        "src/core/tools/ProjectFileTools.ts",
+        "src/core/tools/ToolInputDiagnostic.ts",
+        "src/core/tools/WorkbenchServiceTools.ts",
+        "src/core/tools/WorkflowIntent.ts",
+        "src/main/workbench/admittedImageResource.ts",
+        "src/main/workbench/attachments/AttachmentService.ts",
+        "src/main/workbench/delivery/DocumentDeliveryService.ts",
+        "src/main/workbench/execution/AgentFileService.ts",
+        "src/main/workbench/execution/AgentFileText.ts",
+        "src/main/workbench/execution/ExecutionEngine.ts",
+        "src/main/workbench/execution/directHtml.ts",
+        "src/main/workbench/execution/programEditProof.ts",
+        "src/main/workbench/execution/programEditVerification.ts",
+        "src/main/workbench/execution/programSelectionContext.ts",
+        "src/main/workbench/execution/programSelectionEdit.ts",
+        "src/main/workbench/htmlImport/exportHtmlDocument.ts",
+        "src/main/workbench/htmlImport/preparePortableHtml.ts",
+        "src/main/workbench/observation/programLayout.ts",
+        "src/main/workbench/workbenchToolServices.ts",
+        "src/renderer/components/CourseV10RuntimeView.tsx",
+        "src/renderer/composition/embeddedWorkbook.ts",
+        "src/renderer/composition/embeddedWorkbookLinks.ts",
+        "src/renderer/composition/programOriginal.ts",
+        "src/renderer/documents/CourseOriginalsDialog.tsx",
+        "src/renderer/lessonWorkspace/view/programComparison.ts",
+        "src/renderer/ui/ProgramRoutePanel.tsx",
+        "src/renderer/ui/properties/EmbeddedWorkbookProperties.tsx",
+        "src/renderer/ui/workspaces/EmbeddedOfficeEditor.tsx",
+        "src/renderer/ui/workspaces/EmbeddedOfficeEditorFrame.tsx",
+        "src/renderer/ui/workspaces/EmbeddedWorkbookEditor.tsx",
+        "src/renderer/ui/workspaces/embeddedWorkbookEditor.css",
+        "src/shared/html/programDataRows.ts",
+        "src/shared/workbench/attachments.ts",
+        "src/shared/workbench/embeddedProgramFiles.ts",
+        "src/shared/workbench/htmlDocumentExport.ts",
+        "tests/e2e/programLayout.spec.ts",
+        "tests/integration/embeddedProgramFiles.test.ts",
+        "tests/integration/glxInlineProgramAttachments.test.ts",
+        "tests/integration/glxWorkbookProgramTools.test.ts",
+        "tests/integration/htmlRewritePreservation.test.ts",
+        "tests/integration/programSelectionRequest.test.ts",
+        "tests/integration/programTakeover.test.ts",
+        "tests/integration/projectComputeScript.test.ts",
+        "tests/integration/workflowIntentNative20261110.test.ts",
+        "tests/unit/courseOriginalsHiddenLinks.test.tsx",
+        "tests/unit/directHtml.test.ts",
+        "tests/unit/embeddedWorkbookPanel.test.tsx",
+        "tests/unit/programDataRows.test.ts",
+        "tests/unit/programRoutePanel.test.tsx",
+        "tests/unit/programSelectionEdit.test.ts",
+        "tests/unit/programWorkspaceCheckout.test.ts",
+        "tests/unit/publishedSourceDelivery20261101.test.ts",
+        "tests/unit/toolInputDiagnostic20261105.test.ts",
+        "docs/development-plan/GLX_FREE_PAGE_RESULTS.md",
+        "src/core/tools/htmlAuthorRead.ts",
+        "src/main/workbench/delivery/htmlDocumentDelivery.ts",
+        "src/main/workbench/execution/programRouteEdit.ts",
+        "src/renderer/documents/ProgramWorkbookSettings.tsx",
+        "tests/integration/htmlDocumentDelivery.test.ts"
+      ],
+      "changes": [
+        "连续程序自由编辑包 6f705e0d1b4bd874c18125e2b13da03bb60689a7 的 41 个文件已抵远端，默认 TLS 回读中断后经 schannel 核对相符。本包完成选区并发与交接、图片信息和作业等待、作者视图、内嵌原表、共享数据编辑、源码和离线交付。晚风灯社以新编 XLSX、Word 及灯图实作，保留未存手改，经过两次整稿改版、独立源码改动、单 GLX 重开及断网交互。G1、G2 原自动交付失败，已修复并从工程补交，保留失败记录。G3 合格等待 195.440 秒，R3 为 287.963 秒。计入同文三组，GPT-6.3 Astra High 已传输 155 次，5,578,315 tokens，金额未知。完整生产耗时未知，未替换安装版或发行。"
+      ],
+      "tests": [],
+      "blockers": [],
+      "nextAction": "软件与自动化整件验收已完成。真人独立发现和交接、实体触屏、Microsoft Office 或 WPS 重存、完整生产与费用仍需相应条件。后续先用保留副本，勿重复计费。G04 历史证据失配，G02 原候选和 G16 弱模型条件继续单列。",
+      "goalRefs": [
+        "G02",
+        "G12",
+        "G15",
+        "G16"
+      ],
+      "owner": "root",
+      "updatedAt": "2026-12-17T08:23:12.076Z",
+      "evidence": [
+        "docs/development-plan/GLX_FREE_PAGE_RESULTS.md",
+        "output/glx-free-1217/交付/从这里开始.html",
+        "output/glx-free-1217/果铃工作台-自由页面与同稿改版.zip",
+        "output/glx-free-1217/live/measurements.json",
+        "output/glx-free-1217/judge/RESULT.md",
+        "output/glx-free-1217/abc/measurements.json",
+        "output/glx-free-1217/live/runs/Night1/observations.json",
+        "output/glx-free-1217/delivery/G3-IGQ6xV/report.json",
+        "output/glx-free-1217/delivery/原表-gXJHDQ/report.json",
+        "output/glx-free-1217/reader-scan.json",
+        "output/glx-free-1217/production/README.md",
+        "output/execution-checkpoints/1797495284361-962ddafa/result.json",
+        "output/execution-checkpoints/1797495433873-6efb1388/result.json",
+        "output/execution-checkpoints/1797495434594-7a337ace/result.json",
+        "output/execution-checkpoints/1797494316008-3c7a8bb7/result.json"
+      ],
+      "gitFiles": [
+        "docs/development-plan/CURRENT_STATUS.md",
+        "docs/development-plan/EXECUTION_CHECKPOINT.json",
+        "docs/development-plan/NEXT_EXECUTION.md",
+        "src/core/components/source/builtinSources.ts",
+        "src/core/course/embeddedProgram.ts",
+        "src/core/course/embeddedWorkbook.ts",
+        "src/core/execution/PayloadCompiler.ts",
+        "src/core/projectFiles/componentPlatform/coordinator.ts",
+        "src/core/projectFiles/componentPlatform/projection.ts",
+        "src/core/publish/componentPlatform/buildPublishedCourseV3.ts",
+        "src/core/tools/AgentFileTools.ts",
+        "src/core/tools/DocumentDeliveryTools.ts",
+        "src/core/tools/DocumentToolGateway.ts",
+        "src/core/tools/ProjectFileTools.ts",
+        "src/core/tools/ToolInputDiagnostic.ts",
+        "src/core/tools/WorkbenchServiceTools.ts",
+        "src/core/tools/WorkflowIntent.ts",
+        "src/main/workbench/admittedImageResource.ts",
+        "src/main/workbench/attachments/AttachmentService.ts",
+        "src/main/workbench/delivery/DocumentDeliveryService.ts",
+        "src/main/workbench/execution/AgentFileService.ts",
+        "src/main/workbench/execution/AgentFileText.ts",
+        "src/main/workbench/execution/ExecutionEngine.ts",
+        "src/main/workbench/execution/directHtml.ts",
+        "src/main/workbench/execution/programEditProof.ts",
+        "src/main/workbench/execution/programEditVerification.ts",
+        "src/main/workbench/execution/programSelectionContext.ts",
+        "src/main/workbench/execution/programSelectionEdit.ts",
+        "src/main/workbench/htmlImport/exportHtmlDocument.ts",
+        "src/main/workbench/htmlImport/preparePortableHtml.ts",
+        "src/main/workbench/observation/programLayout.ts",
+        "src/main/workbench/workbenchToolServices.ts",
+        "src/renderer/components/CourseV10RuntimeView.tsx",
+        "src/renderer/composition/embeddedWorkbook.ts",
+        "src/renderer/composition/embeddedWorkbookLinks.ts",
+        "src/renderer/composition/programOriginal.ts",
+        "src/renderer/documents/CourseOriginalsDialog.tsx",
+        "src/renderer/lessonWorkspace/view/programComparison.ts",
+        "src/renderer/ui/ProgramRoutePanel.tsx",
+        "src/renderer/ui/properties/EmbeddedWorkbookProperties.tsx",
+        "src/renderer/ui/workspaces/EmbeddedOfficeEditor.tsx",
+        "src/renderer/ui/workspaces/EmbeddedOfficeEditorFrame.tsx",
+        "src/renderer/ui/workspaces/EmbeddedWorkbookEditor.tsx",
+        "src/renderer/ui/workspaces/embeddedWorkbookEditor.css",
+        "src/shared/html/programDataRows.ts",
+        "src/shared/workbench/attachments.ts",
+        "src/shared/workbench/embeddedProgramFiles.ts",
+        "src/shared/workbench/htmlDocumentExport.ts",
+        "tests/e2e/programLayout.spec.ts",
+        "tests/integration/embeddedProgramFiles.test.ts",
+        "tests/integration/glxInlineProgramAttachments.test.ts",
+        "tests/integration/glxWorkbookProgramTools.test.ts",
+        "tests/integration/htmlRewritePreservation.test.ts",
+        "tests/integration/programSelectionRequest.test.ts",
+        "tests/integration/programTakeover.test.ts",
+        "tests/integration/projectComputeScript.test.ts",
+        "tests/integration/workflowIntentNative20261110.test.ts",
+        "tests/unit/courseOriginalsHiddenLinks.test.tsx",
+        "tests/unit/directHtml.test.ts",
+        "tests/unit/embeddedWorkbookPanel.test.tsx",
+        "tests/unit/programDataRows.test.ts",
+        "tests/unit/programRoutePanel.test.tsx",
+        "tests/unit/programSelectionEdit.test.ts",
+        "tests/unit/programWorkspaceCheckout.test.ts",
+        "tests/unit/publishedSourceDelivery20261101.test.ts",
+        "tests/unit/toolInputDiagnostic20261105.test.ts",
+        "docs/development-plan/GLX_FREE_PAGE_RESULTS.md",
+        "src/core/tools/htmlAuthorRead.ts",
+        "src/main/workbench/delivery/htmlDocumentDelivery.ts",
+        "src/main/workbench/execution/programRouteEdit.ts",
+        "src/renderer/documents/ProgramWorkbookSettings.tsx",
+        "tests/integration/htmlDocumentDelivery.test.ts"
+      ],
+      "commitMessage": "Connect GLX coediting, workbook and source handoff, and offline delivery"
+    },
+    "GLX-FREE-G1": {
+      "id": "GLX-FREE-G1",
+      "status": "blocked",
+      "modifiedFiles": [],
+      "changes": [
+        "原试次自动交付未通过，成果已另行补交。"
+      ],
+      "tests": [
+        {
+          "jobId": "1797493057293-aa0e00f5",
+          "taskId": "GLX-FREE-G1",
+          "label": "普通工作台三份附件首创，Astra 6.3 High",
+          "status": "failed",
+          "exitCode": 1,
+          "signal": null,
+          "finishedAt": "2026-12-17T07:47:26.479Z",
+          "log": "output/execution-checkpoints/1797493057293-aa0e00f5/command.log"
+        }
+      ],
+      "blockers": [
+        "原网页携带旧稿，主按钮曾失效，修正后因实验上限未自动重交。"
+      ],
+      "nextAction": "作为失败试次保留，补导出已通过，勿再次发送。",
+      "updatedAt": "2026-12-17T08:18:43.300Z",
+      "supportOnly": true,
+      "gitFiles": [],
+      "evidence": [
+        "output/execution-checkpoints/1797493057293-aa0e00f5/result.json",
+        "docs/development-plan/GLX_FREE_PAGE_RESULTS.md"
+      ]
+    },
+    "GLX-FREE-R1": {
+      "id": "GLX-FREE-R1",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [
+        "已核对本条命令与对应证据。"
+      ],
+      "tests": [
+        {
+          "jobId": "1797493088175-5282fedc",
+          "taskId": "GLX-FREE-R1",
+          "label": "真实委托 R1 Astra 6.3 High",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-17T07:47:39.887Z",
+          "log": "output/execution-checkpoints/1797493088175-5282fedc/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "已并入 GLX-FREE-1217，无须重放。",
+      "updatedAt": "2026-12-17T08:18:43.522Z",
+      "supportOnly": true,
+      "gitFiles": [],
+      "evidence": [
+        "output/execution-checkpoints/1797493088175-5282fedc/result.json",
+        "docs/development-plan/GLX_FREE_PAGE_RESULTS.md"
+      ]
+    },
+    "GLX-FREE-source": {
+      "id": "GLX-FREE-source",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [
+        "已核对本条命令与对应证据。"
+      ],
+      "tests": [
+        {
+          "jobId": "1797493263783-3fd25325",
+          "taskId": "GLX-FREE-source",
+          "label": "内置组件源更新",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-17T07:41:07.181Z",
+          "log": "output/execution-checkpoints/1797493263783-3fd25325/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "已并入 GLX-FREE-1217，无须重放。",
+      "updatedAt": "2026-12-17T08:18:43.742Z",
+      "supportOnly": true,
+      "gitFiles": [],
+      "evidence": [
+        "output/execution-checkpoints/1797493263783-3fd25325/result.json",
+        "docs/development-plan/GLX_FREE_PAGE_RESULTS.md"
+      ]
+    },
+    "GLX-FREE-route-agent": {
+      "id": "GLX-FREE-route-agent",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [
+        "原失败记录保留，已定向修正并复测。"
+      ],
+      "tests": [
+        {
+          "jobId": "1797493265124-991ccce2",
+          "taskId": "GLX-FREE-route-agent",
+          "label": "普通会话读取页序、当前稿条件提交和并发保留",
+          "status": "failed",
+          "exitCode": 1,
+          "signal": null,
+          "finishedAt": "2026-12-17T07:41:16.506Z",
+          "log": "output/execution-checkpoints/1797493265124-991ccce2/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "已并入 GLX-FREE-1217，无须重放。",
+      "updatedAt": "2026-12-17T08:18:43.958Z",
+      "supportOnly": true,
+      "gitFiles": [],
+      "evidence": [
+        "output/execution-checkpoints/1797493265124-991ccce2/result.json",
+        "output/execution-checkpoints/1797494130538-b025d806/result.json",
+        "docs/development-plan/GLX_FREE_PAGE_RESULTS.md"
+      ]
+    },
+    "GLX-FREE-route-agent2": {
+      "id": "GLX-FREE-route-agent2",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [
+        "原失败记录保留，已定向修正并复测。"
+      ],
+      "tests": [
+        {
+          "jobId": "1797493333903-d24e3209",
+          "taskId": "GLX-FREE-route-agent2",
+          "label": "同稿条件冲突复核",
+          "status": "failed",
+          "exitCode": 1,
+          "signal": null,
+          "finishedAt": "2026-12-17T07:42:20.833Z",
+          "log": "output/execution-checkpoints/1797493333903-d24e3209/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "已并入 GLX-FREE-1217，无须重放。",
+      "updatedAt": "2026-12-17T08:18:44.210Z",
+      "supportOnly": true,
+      "gitFiles": [],
+      "evidence": [
+        "output/execution-checkpoints/1797493333903-d24e3209/result.json",
+        "output/execution-checkpoints/1797494130538-b025d806/result.json",
+        "docs/development-plan/GLX_FREE_PAGE_RESULTS.md"
+      ]
+    },
+    "GLX-FREE-trial1": {
+      "id": "GLX-FREE-trial1",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [
+        "已核对本条命令与对应证据。"
+      ],
+      "tests": [
+        {
+          "jobId": "1797493464386-59b0b879",
+          "taskId": "GLX-FREE-trial1",
+          "label": "隔离集成构建 renderer",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-17T07:44:35.497Z",
+          "log": "output/execution-checkpoints/1797493464386-59b0b879/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "已并入 GLX-FREE-1217，无须重放。",
+      "updatedAt": "2026-12-17T08:18:44.435Z",
+      "supportOnly": true,
+      "gitFiles": [],
+      "evidence": [
+        "output/execution-checkpoints/1797493464386-59b0b879/result.json",
+        "docs/development-plan/GLX_FREE_PAGE_RESULTS.md"
+      ]
+    },
+    "GLX-FREE-trial-main1": {
+      "id": "GLX-FREE-trial-main1",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [
+        "原失败记录保留，已定向修正并复测。"
+      ],
+      "tests": [
+        {
+          "jobId": "1797493573960-6c50dfc9",
+          "taskId": "GLX-FREE-trial-main1",
+          "label": "隔离集成构建 electron",
+          "status": "failed",
+          "exitCode": 1,
+          "signal": null,
+          "finishedAt": "2026-12-17T07:46:28.307Z",
+          "log": "output/execution-checkpoints/1797493573960-6c50dfc9/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "已并入 GLX-FREE-1217，无须重放。",
+      "updatedAt": "2026-12-17T08:18:44.650Z",
+      "supportOnly": true,
+      "gitFiles": [],
+      "evidence": [
+        "output/execution-checkpoints/1797493573960-6c50dfc9/result.json",
+        "output/execution-checkpoints/1797493697880-8651bc52/result.json",
+        "docs/development-plan/GLX_FREE_PAGE_RESULTS.md"
+      ]
+    },
+    "GLX-FREE-route-agent3": {
+      "id": "GLX-FREE-route-agent3",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [
+        "原失败记录保留，已定向修正并复测。"
+      ],
+      "tests": [
+        {
+          "jobId": "1797493574944-84bdedf1",
+          "taskId": "GLX-FREE-route-agent3",
+          "label": "程序授权与手调后冲突回归",
+          "status": "failed",
+          "exitCode": 1,
+          "signal": null,
+          "finishedAt": "2026-12-17T07:46:24.571Z",
+          "log": "output/execution-checkpoints/1797493574944-84bdedf1/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "已并入 GLX-FREE-1217，无须重放。",
+      "updatedAt": "2026-12-17T08:18:44.861Z",
+      "supportOnly": true,
+      "gitFiles": [],
+      "evidence": [
+        "output/execution-checkpoints/1797493574944-84bdedf1/result.json",
+        "output/execution-checkpoints/1797494130538-b025d806/result.json",
+        "docs/development-plan/GLX_FREE_PAGE_RESULTS.md"
+      ]
+    },
+    "GLX-FREE-trial-main2": {
+      "id": "GLX-FREE-trial-main2",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [
+        "原失败记录保留，已定向修正并复测。"
+      ],
+      "tests": [
+        {
+          "jobId": "1797493645863-3b2e30e6",
+          "taskId": "GLX-FREE-trial-main2",
+          "label": "隔离集成构建 electron",
+          "status": "failed",
+          "exitCode": 1,
+          "signal": null,
+          "finishedAt": "2026-12-17T07:47:42.127Z",
+          "log": "output/execution-checkpoints/1797493645863-3b2e30e6/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "已并入 GLX-FREE-1217，无须重放。",
+      "updatedAt": "2026-12-17T08:18:45.151Z",
+      "supportOnly": true,
+      "gitFiles": [],
+      "evidence": [
+        "output/execution-checkpoints/1797493645863-3b2e30e6/result.json",
+        "output/execution-checkpoints/1797493697880-8651bc52/result.json",
+        "docs/development-plan/GLX_FREE_PAGE_RESULTS.md"
+      ]
+    },
+    "GLX-FREE-route-agent4": {
+      "id": "GLX-FREE-route-agent4",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [
+        "原失败记录保留，已定向修正并复测。"
+      ],
+      "tests": [
+        {
+          "jobId": "1797493646854-e280a9d7",
+          "taskId": "GLX-FREE-route-agent4",
+          "label": "当前稿导入与冲突回归",
+          "status": "failed",
+          "exitCode": 1,
+          "signal": null,
+          "finishedAt": "2026-12-17T07:47:41.121Z",
+          "log": "output/execution-checkpoints/1797493646854-e280a9d7/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "已并入 GLX-FREE-1217，无须重放。",
+      "updatedAt": "2026-12-17T08:18:45.364Z",
+      "supportOnly": true,
+      "gitFiles": [],
+      "evidence": [
+        "output/execution-checkpoints/1797493646854-e280a9d7/result.json",
+        "output/execution-checkpoints/1797494130538-b025d806/result.json",
+        "docs/development-plan/GLX_FREE_PAGE_RESULTS.md"
+      ]
+    },
+    "GLX-FREE-trial2": {
+      "id": "GLX-FREE-trial2",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [
+        "已核对本条命令与对应证据。"
+      ],
+      "tests": [
+        {
+          "jobId": "1797493697880-8651bc52",
+          "taskId": "GLX-FREE-trial2",
+          "label": "隔离集成构建 renderer electron",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-17T07:48:40.144Z",
+          "log": "output/execution-checkpoints/1797493697880-8651bc52/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "已并入 GLX-FREE-1217，无须重放。",
+      "updatedAt": "2026-12-17T08:18:45.574Z",
+      "supportOnly": true,
+      "gitFiles": [],
+      "evidence": [
+        "output/execution-checkpoints/1797493697880-8651bc52/result.json",
+        "docs/development-plan/GLX_FREE_PAGE_RESULTS.md"
+      ]
+    },
+    "GLX-FREE-route-agent5": {
+      "id": "GLX-FREE-route-agent5",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [
+        "已核对本条命令与对应证据。"
+      ],
+      "tests": [
+        {
+          "jobId": "1797493706161-9129c257",
+          "taskId": "GLX-FREE-route-agent5",
+          "label": "核实冲突有提示且不覆盖",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-17T07:48:35.595Z",
+          "log": "output/execution-checkpoints/1797493706161-9129c257/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "已并入 GLX-FREE-1217，无须重放。",
+      "updatedAt": "2026-12-17T08:18:45.786Z",
+      "supportOnly": true,
+      "gitFiles": [],
+      "evidence": [
+        "output/execution-checkpoints/1797493706161-9129c257/result.json",
+        "docs/development-plan/GLX_FREE_PAGE_RESULTS.md"
+      ]
+    },
+    "GLX-FREE-desktop1": {
+      "id": "GLX-FREE-desktop1",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [
+        "已核对本条命令与对应证据。"
+      ],
+      "tests": [
+        {
+          "jobId": "1797493729309-75420875",
+          "taskId": "GLX-FREE-desktop1",
+          "label": "工作台主目录集成构建",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-17T07:49:08.213Z",
+          "log": "output/execution-checkpoints/1797493729309-75420875/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "已并入 GLX-FREE-1217，无须重放。",
+      "updatedAt": "2026-12-17T08:18:45.993Z",
+      "supportOnly": true,
+      "gitFiles": [],
+      "evidence": [
+        "output/execution-checkpoints/1797493729309-75420875/result.json",
+        "docs/development-plan/GLX_FREE_PAGE_RESULTS.md"
+      ]
+    },
+    "GLX-FREE-main-type1": {
+      "id": "GLX-FREE-main-type1",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [
+        "原失败记录保留，已定向修正并复测。"
+      ],
+      "tests": [
+        {
+          "jobId": "1797493790272-f36855b5",
+          "taskId": "GLX-FREE-main-type1",
+          "label": "集成类型检查 main",
+          "status": "failed",
+          "exitCode": 1,
+          "signal": null,
+          "finishedAt": "2026-12-17T07:50:05.580Z",
+          "log": "output/execution-checkpoints/1797493790272-f36855b5/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "已并入 GLX-FREE-1217，无须重放。",
+      "updatedAt": "2026-12-17T08:18:46.204Z",
+      "supportOnly": true,
+      "gitFiles": [],
+      "evidence": [
+        "output/execution-checkpoints/1797493790272-f36855b5/result.json",
+        "output/execution-checkpoints/1797494316813-8fed1d08/result.json",
+        "docs/development-plan/GLX_FREE_PAGE_RESULTS.md"
+      ]
+    },
+    "GLX-FREE-C1": {
+      "id": "GLX-FREE-C1",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [
+        "已核对本条命令与对应证据。"
+      ],
+      "tests": [
+        {
+          "jobId": "1797493829251-1e4a1ddf",
+          "taskId": "GLX-FREE-C1",
+          "label": "白鹭湾同稿 C1 Astra 6.3 High",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-17T07:52:11.340Z",
+          "log": "output/execution-checkpoints/1797493829251-1e4a1ddf/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "已并入 GLX-FREE-1217，无须重放。",
+      "updatedAt": "2026-12-17T08:18:46.413Z",
+      "supportOnly": true,
+      "gitFiles": [],
+      "evidence": [
+        "output/execution-checkpoints/1797493829251-1e4a1ddf/result.json",
+        "docs/development-plan/GLX_FREE_PAGE_RESULTS.md"
+      ]
+    },
+    "GLX-FREE-A1": {
+      "id": "GLX-FREE-A1",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [
+        "已核对本条命令与对应证据。"
+      ],
+      "tests": [
+        {
+          "jobId": "1797493830128-fcdb8e1d",
+          "taskId": "GLX-FREE-A1",
+          "label": "白鹭湾同稿 A1 Astra 6.3 High",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-17T07:52:13.288Z",
+          "log": "output/execution-checkpoints/1797493830128-fcdb8e1d/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "已并入 GLX-FREE-1217，无须重放。",
+      "updatedAt": "2026-12-17T08:18:46.622Z",
+      "supportOnly": true,
+      "gitFiles": [],
+      "evidence": [
+        "output/execution-checkpoints/1797493830128-fcdb8e1d/result.json",
+        "docs/development-plan/GLX_FREE_PAGE_RESULTS.md"
+      ]
+    },
+    "GLX-FREE-B1": {
+      "id": "GLX-FREE-B1",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [
+        "已核对本条命令与对应证据。"
+      ],
+      "tests": [
+        {
+          "jobId": "1797493831132-b70a5fcb",
+          "taskId": "GLX-FREE-B1",
+          "label": "白鹭湾同稿 B1 Astra 6.3 High",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-17T07:52:24.846Z",
+          "log": "output/execution-checkpoints/1797493831132-b70a5fcb/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "已并入 GLX-FREE-1217，无须重放。",
+      "updatedAt": "2026-12-17T08:18:46.832Z",
+      "supportOnly": true,
+      "gitFiles": [],
+      "evidence": [
+        "output/execution-checkpoints/1797493831132-b70a5fcb/result.json",
+        "docs/development-plan/GLX_FREE_PAGE_RESULTS.md"
+      ]
+    },
+    "GLX-FREE-desktop2": {
+      "id": "GLX-FREE-desktop2",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [
+        "已核对本条命令与对应证据。"
+      ],
+      "tests": [
+        {
+          "jobId": "1797493995550-6501a50f",
+          "taskId": "GLX-FREE-desktop2",
+          "label": "含 HTML 独立交付、计算回执和主创目录的桌面构建",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-17T07:53:34.065Z",
+          "log": "output/execution-checkpoints/1797493995550-6501a50f/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "已并入 GLX-FREE-1217，无须重放。",
+      "updatedAt": "2026-12-17T08:18:47.041Z",
+      "supportOnly": true,
+      "gitFiles": [],
+      "evidence": [
+        "output/execution-checkpoints/1797493995550-6501a50f/result.json",
+        "docs/development-plan/GLX_FREE_PAGE_RESULTS.md"
+      ]
+    },
+    "GLX-FREE-G2": {
+      "id": "GLX-FREE-G2",
+      "status": "blocked",
+      "modifiedFiles": [],
+      "changes": [
+        "原试次自动交付未通过，成果已另行补交。"
+      ],
+      "tests": [
+        {
+          "jobId": "1797494022513-c3bd4540",
+          "taskId": "GLX-FREE-G2",
+          "label": "普通助手在未保存的人工调整后整稿改版，Astra 6.3 High",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-17T08:00:14.341Z",
+          "log": "output/execution-checkpoints/1797494022513-c3bd4540/command.log"
+        }
+      ],
+      "blockers": [
+        "原网页携带旧稿。"
+      ],
+      "nextAction": "作为失败试次保留，补导出已通过，勿再次发送。",
+      "updatedAt": "2026-12-17T08:18:47.247Z",
+      "supportOnly": true,
+      "gitFiles": [],
+      "evidence": [
+        "output/execution-checkpoints/1797494022513-c3bd4540/result.json",
+        "docs/development-plan/GLX_FREE_PAGE_RESULTS.md"
+      ]
+    },
+    "GLX-FREE-R2": {
+      "id": "GLX-FREE-R2",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [
+        "已核对本条命令与对应证据。"
+      ],
+      "tests": [
+        {
+          "jobId": "1797494023274-b073bc2f",
+          "taskId": "GLX-FREE-R2",
+          "label": "真实委托 R2 Astra 6.3 High",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-17T07:59:45.226Z",
+          "log": "output/execution-checkpoints/1797494023274-b073bc2f/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "已并入 GLX-FREE-1217，无须重放。",
+      "updatedAt": "2026-12-17T08:18:47.460Z",
+      "supportOnly": true,
+      "gitFiles": [],
+      "evidence": [
+        "output/execution-checkpoints/1797494023274-b073bc2f/result.json",
+        "docs/development-plan/GLX_FREE_PAGE_RESULTS.md"
+      ]
+    },
+    "GLX-FREE-route-readback": {
+      "id": "GLX-FREE-route-readback",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [
+        "已核对本条命令与对应证据。"
+      ],
+      "tests": [
+        {
+          "jobId": "1797494130538-b025d806",
+          "taskId": "GLX-FREE-route-readback",
+          "label": "结构改动的实际回执与手改保护",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-17T07:55:38.711Z",
+          "log": "output/execution-checkpoints/1797494130538-b025d806/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "已并入 GLX-FREE-1217，无须重放。",
+      "updatedAt": "2026-12-17T08:18:47.670Z",
+      "supportOnly": true,
+      "gitFiles": [],
+      "evidence": [
+        "output/execution-checkpoints/1797494130538-b025d806/result.json",
+        "docs/development-plan/GLX_FREE_PAGE_RESULTS.md"
+      ]
+    },
+    "GLX-FREE-main-type2": {
+      "id": "GLX-FREE-main-type2",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [
+        "原失败记录保留，已定向修正并复测。"
+      ],
+      "tests": [
+        {
+          "jobId": "1797494239717-2e80d101",
+          "taskId": "GLX-FREE-main-type2",
+          "label": "集成类型检查 main",
+          "status": "failed",
+          "exitCode": 1,
+          "signal": null,
+          "finishedAt": "2026-12-17T07:57:30.068Z",
+          "log": "output/execution-checkpoints/1797494239717-2e80d101/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "已并入 GLX-FREE-1217，无须重放。",
+      "updatedAt": "2026-12-17T08:18:47.888Z",
+      "supportOnly": true,
+      "gitFiles": [],
+      "evidence": [
+        "output/execution-checkpoints/1797494239717-2e80d101/result.json",
+        "output/execution-checkpoints/1797494316813-8fed1d08/result.json",
+        "docs/development-plan/GLX_FREE_PAGE_RESULTS.md"
+      ]
+    },
+    "GLX-FREE-resize1": {
+      "id": "GLX-FREE-resize1",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [
+        "已核对本条命令与对应证据。"
+      ],
+      "tests": [
+        {
+          "jobId": "1797494291439-853e52e0",
+          "taskId": "GLX-FREE-resize1",
+          "label": "离线触屏模拟缩窄放宽与已选场次热区",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-17T07:58:15.723Z",
+          "log": "output/execution-checkpoints/1797494291439-853e52e0/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "已并入 GLX-FREE-1217，无须重放。",
+      "updatedAt": "2026-12-17T08:18:48.124Z",
+      "supportOnly": true,
+      "gitFiles": [],
+      "evidence": [
+        "output/execution-checkpoints/1797494291439-853e52e0/result.json",
+        "docs/development-plan/GLX_FREE_PAGE_RESULTS.md"
+      ]
+    },
+    "GLX-FREE-e2e-type1": {
+      "id": "GLX-FREE-e2e-type1",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [
+        "已核对本条命令与对应证据。"
+      ],
+      "tests": [
+        {
+          "jobId": "1797494316008-3c7a8bb7",
+          "taskId": "GLX-FREE-e2e-type1",
+          "label": "集成类型检查 e2e",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-17T07:58:43.905Z",
+          "log": "output/execution-checkpoints/1797494316008-3c7a8bb7/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "已并入 GLX-FREE-1217，无须重放。",
+      "updatedAt": "2026-12-17T08:18:48.335Z",
+      "supportOnly": true,
+      "gitFiles": [],
+      "evidence": [
+        "output/execution-checkpoints/1797494316008-3c7a8bb7/result.json",
+        "docs/development-plan/GLX_FREE_PAGE_RESULTS.md"
+      ]
+    },
+    "GLX-FREE-main-type3": {
+      "id": "GLX-FREE-main-type3",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [
+        "已核对本条命令与对应证据。"
+      ],
+      "tests": [
+        {
+          "jobId": "1797494316813-8fed1d08",
+          "taskId": "GLX-FREE-main-type3",
+          "label": "集成类型检查 main",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-17T07:58:43.382Z",
+          "log": "output/execution-checkpoints/1797494316813-8fed1d08/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "已并入 GLX-FREE-1217，无须重放。",
+      "updatedAt": "2026-12-17T08:18:48.539Z",
+      "supportOnly": true,
+      "gitFiles": [],
+      "evidence": [
+        "output/execution-checkpoints/1797494316813-8fed1d08/result.json",
+        "docs/development-plan/GLX_FREE_PAGE_RESULTS.md"
+      ]
+    },
+    "GLX-FREE-UI-1217": {
+      "id": "GLX-FREE-UI-1217",
+      "status": "verified",
+      "modifiedFiles": [
+        "src/components/web/authoringDom.ts",
+        "src/components/web/authoringLocation.ts",
+        "src/components/web/nestedAuthoringDom.ts",
+        "src/components/web/ownedDocumentAuthoring.ts",
+        "src/components/web/paintHit.ts",
+        "src/components/web/programCamera.ts",
+        "src/player/componentPlatform/compiledPlayer.ts",
+        "src/player/components/runtime/SandboxComponentRuntime.ts",
+        "src/renderer/components/CourseV10RuntimeView.tsx",
+        "src/renderer/course/programDiscovery.ts",
+        "src/renderer/course/programDiscoveryProbe.ts",
+        "src/renderer/course/programLocations.ts",
+        "src/renderer/course/programSections.ts",
+        "src/renderer/course/currentPageProgram.ts",
+        "src/renderer/course/programCameras.ts",
+        "src/renderer/course/programRouteChapters.ts",
+        "src/renderer/course/programRouteCommands.ts",
+        "src/renderer/ui/BottomSceneNavigator.tsx",
+        "src/renderer/ui/ProgramDirectory.tsx",
+        "src/renderer/ui/ScenePanel.tsx",
+        "src/renderer/ui/Workspace.tsx",
+        "src/renderer/ui/programDirectory.css",
+        "src/renderer/ui/ProgramCameraPanel.tsx",
+        "src/renderer/ui/ProgramRoutePanel.tsx",
+        "src/renderer/ui/programCamera.css",
+        "src/renderer/ui/programRoutePanel.css",
+        "src/shared/contracts/component-platform/project.ts",
+        "src/shared/contracts/component-platform/schema.ts",
+        "src/shared/generated/componentBuiltinSources/web.ts",
+        "src/shared/html/programDataRows.ts",
+        "src/shared/html/programRouteDispatch.ts",
+        "src/shared/html/programRouteSyntax.ts",
+        "src/shared/html/programRoutes.ts",
+        "tests/integration/programCamera.test.ts",
+        "tests/integration/programDiscovery.test.ts",
+        "tests/unit/offscreenSandbox20261013.test.ts",
+        "tests/unit/visiblePaintHit20261022.test.ts",
+        "tests/unit/webAuthoringLocation.test.ts",
+        "tests/unit/programDataRows.test.ts",
+        "tests/unit/programRoutePanel.test.tsx",
+        "tests/unit/programRoutes.test.ts"
+      ],
+      "changes": [
+        "连续程序实际调序、章节、反馈、数据行、镜头、无副作用定位、边缘框选与保态。独审后修复固定页边界、跨表索引与草稿冲突。"
+      ],
+      "tests": [],
+      "blockers": [],
+      "nextAction": "继续 GLX-FREE-1217 实际整稿改版、独立交接、生产收益和剩余问题。",
+      "goalRefs": [
+        "G12",
+        "G15"
+      ],
+      "owner": "root",
+      "gitFiles": [
+        "src/components/web/authoringDom.ts",
+        "src/components/web/authoringLocation.ts",
+        "src/components/web/nestedAuthoringDom.ts",
+        "src/components/web/ownedDocumentAuthoring.ts",
+        "src/components/web/paintHit.ts",
+        "src/components/web/programCamera.ts",
+        "src/player/componentPlatform/compiledPlayer.ts",
+        "src/player/components/runtime/SandboxComponentRuntime.ts",
+        "src/renderer/components/CourseV10RuntimeView.tsx",
+        "src/renderer/course/programDiscovery.ts",
+        "src/renderer/course/programDiscoveryProbe.ts",
+        "src/renderer/course/programLocations.ts",
+        "src/renderer/course/programSections.ts",
+        "src/renderer/course/currentPageProgram.ts",
+        "src/renderer/course/programCameras.ts",
+        "src/renderer/course/programRouteChapters.ts",
+        "src/renderer/course/programRouteCommands.ts",
+        "src/renderer/ui/BottomSceneNavigator.tsx",
+        "src/renderer/ui/ProgramDirectory.tsx",
+        "src/renderer/ui/ScenePanel.tsx",
+        "src/renderer/ui/Workspace.tsx",
+        "src/renderer/ui/programDirectory.css",
+        "src/renderer/ui/ProgramCameraPanel.tsx",
+        "src/renderer/ui/ProgramRoutePanel.tsx",
+        "src/renderer/ui/programCamera.css",
+        "src/renderer/ui/programRoutePanel.css",
+        "src/shared/contracts/component-platform/project.ts",
+        "src/shared/contracts/component-platform/schema.ts",
+        "src/shared/generated/componentBuiltinSources/web.ts",
+        "src/shared/html/programDataRows.ts",
+        "src/shared/html/programRouteDispatch.ts",
+        "src/shared/html/programRouteSyntax.ts",
+        "src/shared/html/programRoutes.ts",
+        "tests/integration/programCamera.test.ts",
+        "tests/integration/programDiscovery.test.ts",
+        "tests/unit/offscreenSandbox20261013.test.ts",
+        "tests/unit/visiblePaintHit20261022.test.ts",
+        "tests/unit/webAuthoringLocation.test.ts",
+        "tests/unit/programDataRows.test.ts",
+        "tests/unit/programRoutePanel.test.tsx",
+        "tests/unit/programRoutes.test.ts"
+      ],
+      "evidence": [
+        "output/glx-free-1217/route-trial/README.md",
+        "output/glx-free-1217/route-trial/read-bsLU8I/trace.json",
+        "output/glx-free-1217/discovery/desktop-hCmWV5/result.json",
+        "output/glx-free-1217/camera/result-CMph61/result.json",
+        "output/glx-free-1217/canvas/README.md",
+        "output/glx-free-1217/live/runs/G2/manual.json",
+        "output/glx-free-1217/judge/RESULT.md",
+        "output/glx-free-1217/judge/resizeG1-qJixdI/observations.json"
+      ],
+      "commitMessage": "Edit program routes, chapters, data and camera views on the GLX canvas",
+      "updatedAt": "2026-12-17T07:59:54.999Z"
+    },
+    "GLX-FREE-trial3": {
+      "id": "GLX-FREE-trial3",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [
+        "已核对本条命令与对应证据。"
+      ],
+      "tests": [
+        {
+          "jobId": "1797494538950-23834223",
+          "taskId": "GLX-FREE-trial3",
+          "label": "隔离集成构建 renderer electron",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-17T08:02:35.268Z",
+          "log": "output/execution-checkpoints/1797494538950-23834223/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "已并入 GLX-FREE-1217，无须重放。",
+      "updatedAt": "2026-12-17T08:18:48.761Z",
+      "supportOnly": true,
+      "gitFiles": [],
+      "evidence": [
+        "output/execution-checkpoints/1797494538950-23834223/result.json",
+        "docs/development-plan/GLX_FREE_PAGE_RESULTS.md"
+      ]
+    },
+    "GLX-FREE-R3": {
+      "id": "GLX-FREE-R3",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [
+        "已核对本条命令与对应证据。"
+      ],
+      "tests": [
+        {
+          "jobId": "1797494570918-d1db1c21",
+          "taskId": "GLX-FREE-R3",
+          "label": "真实整稿接手 R3 Astra 6.3 High",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-17T08:08:39.336Z",
+          "log": "output/execution-checkpoints/1797494570918-d1db1c21/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "已并入 GLX-FREE-1217，无须重放。",
+      "updatedAt": "2026-12-17T08:18:48.969Z",
+      "supportOnly": true,
+      "gitFiles": [],
+      "evidence": [
+        "output/execution-checkpoints/1797494570918-d1db1c21/result.json",
+        "docs/development-plan/GLX_FREE_PAGE_RESULTS.md"
+      ]
+    },
+    "GLX-FREE-desktop3": {
+      "id": "GLX-FREE-desktop3",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [
+        "已核对本条命令与对应证据。"
+      ],
+      "tests": [
+        {
+          "jobId": "1797494776018-2c6af77d",
+          "taskId": "GLX-FREE-desktop3",
+          "label": "正式离线资产与作者文件导出修复后集成构建",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-17T08:06:33.979Z",
+          "log": "output/execution-checkpoints/1797494776018-2c6af77d/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "已并入 GLX-FREE-1217，无须重放。",
+      "updatedAt": "2026-12-17T08:18:49.181Z",
+      "supportOnly": true,
+      "gitFiles": [],
+      "evidence": [
+        "output/execution-checkpoints/1797494776018-2c6af77d/result.json",
+        "docs/development-plan/GLX_FREE_PAGE_RESULTS.md"
+      ]
+    },
+    "GLX-FREE-main-type4": {
+      "id": "GLX-FREE-main-type4",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [
+        "已核对本条命令与对应证据。"
+      ],
+      "tests": [
+        {
+          "jobId": "1797494777029-2e165fb2",
+          "taskId": "GLX-FREE-main-type4",
+          "label": "集成类型检查 main",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-17T08:06:29.105Z",
+          "log": "output/execution-checkpoints/1797494777029-2e165fb2/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "已并入 GLX-FREE-1217，无须重放。",
+      "updatedAt": "2026-12-17T08:18:49.395Z",
+      "supportOnly": true,
+      "gitFiles": [],
+      "evidence": [
+        "output/execution-checkpoints/1797494777029-2e165fb2/result.json",
+        "docs/development-plan/GLX_FREE_PAGE_RESULTS.md"
+      ]
+    },
+    "GLX-FREE-G3": {
+      "id": "GLX-FREE-G3",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [
+        "已核对本条命令与对应证据。"
+      ],
+      "tests": [
+        {
+          "jobId": "1797494808402-41fb21c2",
+          "taskId": "GLX-FREE-G3",
+          "label": "第二次整稿改版，单独 GLX 加新排期，Astra 6.3 High",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-17T08:10:48.783Z",
+          "log": "output/execution-checkpoints/1797494808402-41fb21c2/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "已并入 GLX-FREE-1217，无须重放。",
+      "updatedAt": "2026-12-17T08:18:49.615Z",
+      "supportOnly": true,
+      "gitFiles": [],
+      "evidence": [
+        "output/execution-checkpoints/1797494808402-41fb21c2/result.json",
+        "docs/development-plan/GLX_FREE_PAGE_RESULTS.md"
+      ]
+    },
+    "GLX-FREE-CameraExport": {
+      "id": "GLX-FREE-CameraExport",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [
+        "已核对本条命令与对应证据。"
+      ],
+      "tests": [
+        {
+          "jobId": "1797494809140-4b3cd7d3",
+          "taskId": "GLX-FREE-CameraExport",
+          "label": "按真正运行素材重新导出镜头副本",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-17T08:07:05.108Z",
+          "log": "output/execution-checkpoints/1797494809140-4b3cd7d3/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "已并入 GLX-FREE-1217，无须重放。",
+      "updatedAt": "2026-12-17T08:18:49.834Z",
+      "supportOnly": true,
+      "gitFiles": [],
+      "evidence": [
+        "output/execution-checkpoints/1797494809140-4b3cd7d3/result.json",
+        "docs/development-plan/GLX_FREE_PAGE_RESULTS.md"
+      ]
+    },
+    "GLX-FREE-guide": {
+      "id": "GLX-FREE-guide",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [
+        "原失败记录保留，已定向修正并复测。"
+      ],
+      "tests": [
+        {
+          "jobId": "1797494883318-4d81acff",
+          "taskId": "GLX-FREE-guide",
+          "label": "检查体验册两种宽度并从入口体验补导出的跟随视角",
+          "status": "failed",
+          "exitCode": 1,
+          "signal": null,
+          "finishedAt": "2026-12-17T08:08:13.970Z",
+          "log": "output/execution-checkpoints/1797494883318-4d81acff/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "已并入 GLX-FREE-1217，无须重放。",
+      "updatedAt": "2026-12-17T08:18:50.045Z",
+      "supportOnly": true,
+      "gitFiles": [],
+      "evidence": [
+        "output/execution-checkpoints/1797494883318-4d81acff/result.json",
+        "output/execution-checkpoints/1797494920352-5ed949a6/result.json",
+        "docs/development-plan/GLX_FREE_PAGE_RESULTS.md"
+      ]
+    },
+    "GLX-FREE-guide2": {
+      "id": "GLX-FREE-guide2",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [
+        "已核对本条命令与对应证据。"
+      ],
+      "tests": [
+        {
+          "jobId": "1797494920352-5ed949a6",
+          "taskId": "GLX-FREE-guide2",
+          "label": "从独立网页播放器所在帧操作跟随镜头",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-17T08:08:44.279Z",
+          "log": "output/execution-checkpoints/1797494920352-5ed949a6/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "已并入 GLX-FREE-1217，无须重放。",
+      "updatedAt": "2026-12-17T08:18:50.252Z",
+      "supportOnly": true,
+      "gitFiles": [],
+      "evidence": [
+        "output/execution-checkpoints/1797494920352-5ed949a6/result.json",
+        "docs/development-plan/GLX_FREE_PAGE_RESULTS.md"
+      ]
+    },
+    "GLX-FREE-trial4": {
+      "id": "GLX-FREE-trial4",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [
+        "已核对本条命令与对应证据。"
+      ],
+      "tests": [
+        {
+          "jobId": "1797494990456-13109d8c",
+          "taskId": "GLX-FREE-trial4",
+          "label": "隔离集成构建 renderer electron",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-17T08:10:06.454Z",
+          "log": "output/execution-checkpoints/1797494990456-13109d8c/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "已并入 GLX-FREE-1217，无须重放。",
+      "updatedAt": "2026-12-17T08:18:50.468Z",
+      "supportOnly": true,
+      "gitFiles": [],
+      "evidence": [
+        "output/execution-checkpoints/1797494990456-13109d8c/result.json",
+        "docs/development-plan/GLX_FREE_PAGE_RESULTS.md"
+      ]
+    },
+    "GLX-FREE-diagnosis": {
+      "id": "GLX-FREE-diagnosis",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [
+        "已核对本条命令与对应证据。"
+      ],
+      "tests": [
+        {
+          "jobId": "1797495129399-278a5b56",
+          "taskId": "GLX-FREE-diagnosis",
+          "label": "实际整稿改版缺字段及其它联合输入诊断",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-17T08:12:14.479Z",
+          "log": "output/execution-checkpoints/1797495129399-278a5b56/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "已并入 GLX-FREE-1217，无须重放。",
+      "updatedAt": "2026-12-17T08:18:50.680Z",
+      "supportOnly": true,
+      "gitFiles": [],
+      "evidence": [
+        "output/execution-checkpoints/1797495129399-278a5b56/result.json",
+        "docs/development-plan/GLX_FREE_PAGE_RESULTS.md"
+      ]
+    },
+    "GLX-FREE-commonfields": {
+      "id": "GLX-FREE-commonfields",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [
+        "已核对本条命令与对应证据。"
+      ],
+      "tests": [
+        {
+          "jobId": "1797495276971-4c99fae6",
+          "taskId": "GLX-FREE-commonfields",
+          "label": "原声明、局部例外、UI 修改作用范围",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-17T08:14:43.374Z",
+          "log": "output/execution-checkpoints/1797495276971-4c99fae6/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "已并入 GLX-FREE-1217，无须重放。",
+      "updatedAt": "2026-12-17T08:18:50.895Z",
+      "supportOnly": true,
+      "gitFiles": [],
+      "evidence": [
+        "output/execution-checkpoints/1797495276971-4c99fae6/result.json",
+        "docs/development-plan/GLX_FREE_PAGE_RESULTS.md"
+      ]
+    },
+    "GLX-FREE-main-type5": {
+      "id": "GLX-FREE-main-type5",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [
+        "已核对本条命令与对应证据。"
+      ],
+      "tests": [
+        {
+          "jobId": "1797495277685-ccfcd7c2",
+          "taskId": "GLX-FREE-main-type5",
+          "label": "集成类型检查 main",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-17T08:14:48.298Z",
+          "log": "output/execution-checkpoints/1797495277685-ccfcd7c2/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "已并入 GLX-FREE-1217，无须重放。",
+      "updatedAt": "2026-12-17T08:18:51.116Z",
+      "supportOnly": true,
+      "gitFiles": [],
+      "evidence": [
+        "output/execution-checkpoints/1797495277685-ccfcd7c2/result.json",
+        "docs/development-plan/GLX_FREE_PAGE_RESULTS.md"
+      ]
+    },
+    "GLX-FREE-desktop4": {
+      "id": "GLX-FREE-desktop4",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [
+        "已核对本条命令与对应证据。"
+      ],
+      "tests": [
+        {
+          "jobId": "1797495284361-962ddafa",
+          "taskId": "GLX-FREE-desktop4",
+          "label": "终稿数据共享字段与独立作者源码桌面构建",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-17T08:15:00.332Z",
+          "log": "output/execution-checkpoints/1797495284361-962ddafa/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "已并入 GLX-FREE-1217，无须重放。",
+      "updatedAt": "2026-12-17T08:18:51.322Z",
+      "supportOnly": true,
+      "gitFiles": [],
+      "evidence": [
+        "output/execution-checkpoints/1797495284361-962ddafa/result.json",
+        "docs/development-plan/GLX_FREE_PAGE_RESULTS.md"
+      ]
+    },
+    "GLX-FREE-same-image": {
+      "id": "GLX-FREE-same-image",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [
+        "已核对本条命令与对应证据。"
+      ],
+      "tests": [
+        {
+          "jobId": "1797495420895-d03b172a",
+          "taskId": "GLX-FREE-same-image",
+          "label": "验证重复素材路径不猜写与单图手改位置",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-17T08:17:04.426Z",
+          "log": "output/execution-checkpoints/1797495420895-d03b172a/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "已并入 GLX-FREE-1217，无须重放。",
+      "updatedAt": "2026-12-17T08:18:51.540Z",
+      "supportOnly": true,
+      "gitFiles": [],
+      "evidence": [
+        "output/execution-checkpoints/1797495420895-d03b172a/result.json",
+        "docs/development-plan/GLX_FREE_PAGE_RESULTS.md"
+      ]
+    },
+    "GLX-FREE-final-renderer": {
+      "id": "GLX-FREE-final-renderer",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [
+        "已核对本条命令与对应证据。"
+      ],
+      "tests": [
+        {
+          "jobId": "1797495433873-6efb1388",
+          "taskId": "GLX-FREE-final-renderer",
+          "label": "合入同图多路径的提示并更新开发版",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-17T08:17:20.586Z",
+          "log": "output/execution-checkpoints/1797495433873-6efb1388/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "已并入 GLX-FREE-1217，无须重放。",
+      "updatedAt": "2026-12-17T08:18:51.757Z",
+      "supportOnly": true,
+      "gitFiles": [],
+      "evidence": [
+        "output/execution-checkpoints/1797495433873-6efb1388/result.json",
+        "docs/development-plan/GLX_FREE_PAGE_RESULTS.md"
+      ]
+    },
+    "GLX-FREE-main-final": {
+      "id": "GLX-FREE-main-final",
+      "status": "verified",
+      "modifiedFiles": [],
+      "changes": [
+        "已核对本条命令与对应证据。"
+      ],
+      "tests": [
+        {
+          "jobId": "1797495434594-7a337ace",
+          "taskId": "GLX-FREE-main-final",
+          "label": "集成类型检查 main",
+          "status": "passed",
+          "exitCode": 0,
+          "signal": null,
+          "finishedAt": "2026-12-17T08:17:16.813Z",
+          "log": "output/execution-checkpoints/1797495434594-7a337ace/command.log"
+        }
+      ],
+      "blockers": [],
+      "nextAction": "已并入 GLX-FREE-1217，无须重放。",
+      "updatedAt": "2026-12-17T08:18:51.967Z",
+      "supportOnly": true,
+      "gitFiles": [],
+      "evidence": [
+        "output/execution-checkpoints/1797495434594-7a337ace/result.json",
+        "docs/development-plan/GLX_FREE_PAGE_RESULTS.md"
+      ]
     }
   },
   "runs": {
@@ -19839,33 +21338,807 @@
       "exitCode": 0,
       "signal": null,
       "finishedAt": "2026-12-17T06:19:37.752Z"
+    },
+    "1797493057293-aa0e00f5": {
+      "jobId": "1797493057293-aa0e00f5",
+      "taskId": "GLX-FREE-G1",
+      "label": "普通工作台三份附件首创，Astra 6.3 High",
+      "status": "failed",
+      "requestedAt": "2026-12-17T07:37:37.310Z",
+      "specFile": "output/execution-checkpoints/1797493057293-aa0e00f5/spec.json",
+      "log": "output/execution-checkpoints/1797493057293-aa0e00f5/command.log",
+      "statusFile": "output/execution-checkpoints/1797493057293-aa0e00f5/result.json",
+      "supervisorPid": 52536,
+      "childPid": 16660,
+      "startedAt": "2026-12-17T07:37:37.404Z",
+      "lastHeartbeatAt": "2026-12-17T07:47:26.494Z",
+      "exitCode": 1,
+      "signal": null,
+      "finishedAt": "2026-12-17T07:47:26.479Z"
+    },
+    "1797493088175-5282fedc": {
+      "jobId": "1797493088175-5282fedc",
+      "taskId": "GLX-FREE-R1",
+      "label": "真实委托 R1 Astra 6.3 High",
+      "status": "passed",
+      "requestedAt": "2026-12-17T07:38:08.195Z",
+      "specFile": "output/execution-checkpoints/1797493088175-5282fedc/spec.json",
+      "log": "output/execution-checkpoints/1797493088175-5282fedc/command.log",
+      "statusFile": "output/execution-checkpoints/1797493088175-5282fedc/result.json",
+      "supervisorPid": 42996,
+      "childPid": 15824,
+      "startedAt": "2026-12-17T07:38:08.289Z",
+      "lastHeartbeatAt": "2026-12-17T07:47:39.948Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-17T07:47:39.887Z"
+    },
+    "1797493263783-3fd25325": {
+      "jobId": "1797493263783-3fd25325",
+      "taskId": "GLX-FREE-source",
+      "label": "内置组件源更新",
+      "status": "passed",
+      "requestedAt": "2026-12-17T07:41:03.817Z",
+      "specFile": "output/execution-checkpoints/1797493263783-3fd25325/spec.json",
+      "log": "output/execution-checkpoints/1797493263783-3fd25325/command.log",
+      "statusFile": "output/execution-checkpoints/1797493263783-3fd25325/result.json",
+      "supervisorPid": 15488,
+      "childPid": 9044,
+      "startedAt": "2026-12-17T07:41:03.974Z",
+      "lastHeartbeatAt": "2026-12-17T07:41:07.204Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-17T07:41:07.181Z"
+    },
+    "1797493265124-991ccce2": {
+      "jobId": "1797493265124-991ccce2",
+      "taskId": "GLX-FREE-route-agent",
+      "label": "普通会话读取页序、当前稿条件提交和并发保留",
+      "status": "failed",
+      "requestedAt": "2026-12-17T07:41:05.157Z",
+      "specFile": "output/execution-checkpoints/1797493265124-991ccce2/spec.json",
+      "log": "output/execution-checkpoints/1797493265124-991ccce2/command.log",
+      "statusFile": "output/execution-checkpoints/1797493265124-991ccce2/result.json",
+      "supervisorPid": 88888,
+      "childPid": 42164,
+      "startedAt": "2026-12-17T07:41:05.315Z",
+      "lastHeartbeatAt": "2026-12-17T07:41:16.525Z",
+      "exitCode": 1,
+      "signal": null,
+      "finishedAt": "2026-12-17T07:41:16.506Z"
+    },
+    "1797493333903-d24e3209": {
+      "jobId": "1797493333903-d24e3209",
+      "taskId": "GLX-FREE-route-agent2",
+      "label": "同稿条件冲突复核",
+      "status": "failed",
+      "requestedAt": "2026-12-17T07:42:13.923Z",
+      "specFile": "output/execution-checkpoints/1797493333903-d24e3209/spec.json",
+      "log": "output/execution-checkpoints/1797493333903-d24e3209/command.log",
+      "statusFile": "output/execution-checkpoints/1797493333903-d24e3209/result.json",
+      "supervisorPid": 67564,
+      "childPid": 30668,
+      "startedAt": "2026-12-17T07:42:14.028Z",
+      "lastHeartbeatAt": "2026-12-17T07:42:20.848Z",
+      "exitCode": 1,
+      "signal": null,
+      "finishedAt": "2026-12-17T07:42:20.833Z"
+    },
+    "1797493464386-59b0b879": {
+      "jobId": "1797493464386-59b0b879",
+      "taskId": "GLX-FREE-trial1",
+      "label": "隔离集成构建 renderer",
+      "status": "passed",
+      "requestedAt": "2026-12-17T07:44:24.408Z",
+      "specFile": "output/execution-checkpoints/1797493464386-59b0b879/spec.json",
+      "log": "output/execution-checkpoints/1797493464386-59b0b879/command.log",
+      "statusFile": "output/execution-checkpoints/1797493464386-59b0b879/result.json",
+      "supervisorPid": 90192,
+      "childPid": 82452,
+      "startedAt": "2026-12-17T07:44:24.507Z",
+      "lastHeartbeatAt": "2026-12-17T07:44:35.510Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-17T07:44:35.497Z"
+    },
+    "1797493573960-6c50dfc9": {
+      "jobId": "1797493573960-6c50dfc9",
+      "taskId": "GLX-FREE-trial-main1",
+      "label": "隔离集成构建 electron",
+      "status": "failed",
+      "requestedAt": "2026-12-17T07:46:13.982Z",
+      "specFile": "output/execution-checkpoints/1797493573960-6c50dfc9/spec.json",
+      "log": "output/execution-checkpoints/1797493573960-6c50dfc9/command.log",
+      "statusFile": "output/execution-checkpoints/1797493573960-6c50dfc9/result.json",
+      "supervisorPid": 33340,
+      "childPid": 88512,
+      "startedAt": "2026-12-17T07:46:14.083Z",
+      "lastHeartbeatAt": "2026-12-17T07:46:28.332Z",
+      "exitCode": 1,
+      "signal": null,
+      "finishedAt": "2026-12-17T07:46:28.307Z"
+    },
+    "1797493574944-84bdedf1": {
+      "jobId": "1797493574944-84bdedf1",
+      "taskId": "GLX-FREE-route-agent3",
+      "label": "程序授权与手调后冲突回归",
+      "status": "failed",
+      "requestedAt": "2026-12-17T07:46:14.967Z",
+      "specFile": "output/execution-checkpoints/1797493574944-84bdedf1/spec.json",
+      "log": "output/execution-checkpoints/1797493574944-84bdedf1/command.log",
+      "statusFile": "output/execution-checkpoints/1797493574944-84bdedf1/result.json",
+      "supervisorPid": 36772,
+      "childPid": 66332,
+      "startedAt": "2026-12-17T07:46:15.099Z",
+      "lastHeartbeatAt": "2026-12-17T07:46:24.597Z",
+      "exitCode": 1,
+      "signal": null,
+      "finishedAt": "2026-12-17T07:46:24.571Z"
+    },
+    "1797493645863-3b2e30e6": {
+      "jobId": "1797493645863-3b2e30e6",
+      "taskId": "GLX-FREE-trial-main2",
+      "label": "隔离集成构建 electron",
+      "status": "failed",
+      "requestedAt": "2026-12-17T07:47:25.887Z",
+      "specFile": "output/execution-checkpoints/1797493645863-3b2e30e6/spec.json",
+      "log": "output/execution-checkpoints/1797493645863-3b2e30e6/command.log",
+      "statusFile": "output/execution-checkpoints/1797493645863-3b2e30e6/result.json",
+      "supervisorPid": 54152,
+      "childPid": 74936,
+      "startedAt": "2026-12-17T07:47:25.997Z",
+      "lastHeartbeatAt": "2026-12-17T07:47:42.147Z",
+      "exitCode": 1,
+      "signal": null,
+      "finishedAt": "2026-12-17T07:47:42.127Z"
+    },
+    "1797493646854-e280a9d7": {
+      "jobId": "1797493646854-e280a9d7",
+      "taskId": "GLX-FREE-route-agent4",
+      "label": "当前稿导入与冲突回归",
+      "status": "failed",
+      "requestedAt": "2026-12-17T07:47:26.876Z",
+      "specFile": "output/execution-checkpoints/1797493646854-e280a9d7/spec.json",
+      "log": "output/execution-checkpoints/1797493646854-e280a9d7/command.log",
+      "statusFile": "output/execution-checkpoints/1797493646854-e280a9d7/result.json",
+      "supervisorPid": 74732,
+      "childPid": 44644,
+      "startedAt": "2026-12-17T07:47:26.994Z",
+      "lastHeartbeatAt": "2026-12-17T07:47:41.202Z",
+      "exitCode": 1,
+      "signal": null,
+      "finishedAt": "2026-12-17T07:47:41.121Z"
+    },
+    "1797493697880-8651bc52": {
+      "jobId": "1797493697880-8651bc52",
+      "taskId": "GLX-FREE-trial2",
+      "label": "隔离集成构建 renderer electron",
+      "status": "passed",
+      "requestedAt": "2026-12-17T07:48:17.918Z",
+      "specFile": "output/execution-checkpoints/1797493697880-8651bc52/spec.json",
+      "log": "output/execution-checkpoints/1797493697880-8651bc52/command.log",
+      "statusFile": "output/execution-checkpoints/1797493697880-8651bc52/result.json",
+      "supervisorPid": 48776,
+      "childPid": 83188,
+      "startedAt": "2026-12-17T07:48:18.073Z",
+      "lastHeartbeatAt": "2026-12-17T07:48:40.161Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-17T07:48:40.144Z"
+    },
+    "1797493706161-9129c257": {
+      "jobId": "1797493706161-9129c257",
+      "taskId": "GLX-FREE-route-agent5",
+      "label": "核实冲突有提示且不覆盖",
+      "status": "passed",
+      "requestedAt": "2026-12-17T07:48:26.192Z",
+      "specFile": "output/execution-checkpoints/1797493706161-9129c257/spec.json",
+      "log": "output/execution-checkpoints/1797493706161-9129c257/command.log",
+      "statusFile": "output/execution-checkpoints/1797493706161-9129c257/result.json",
+      "supervisorPid": 15636,
+      "childPid": 65032,
+      "startedAt": "2026-12-17T07:48:26.354Z",
+      "lastHeartbeatAt": "2026-12-17T07:48:35.616Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-17T07:48:35.595Z"
+    },
+    "1797493729309-75420875": {
+      "jobId": "1797493729309-75420875",
+      "taskId": "GLX-FREE-desktop1",
+      "label": "工作台主目录集成构建",
+      "status": "passed",
+      "requestedAt": "2026-12-17T07:48:49.330Z",
+      "specFile": "output/execution-checkpoints/1797493729309-75420875/spec.json",
+      "log": "output/execution-checkpoints/1797493729309-75420875/command.log",
+      "statusFile": "output/execution-checkpoints/1797493729309-75420875/result.json",
+      "supervisorPid": 88176,
+      "childPid": 17148,
+      "startedAt": "2026-12-17T07:48:49.427Z",
+      "lastHeartbeatAt": "2026-12-17T07:49:08.231Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-17T07:49:08.213Z"
+    },
+    "1797493790272-f36855b5": {
+      "jobId": "1797493790272-f36855b5",
+      "taskId": "GLX-FREE-main-type1",
+      "label": "集成类型检查 main",
+      "status": "failed",
+      "requestedAt": "2026-12-17T07:49:50.291Z",
+      "specFile": "output/execution-checkpoints/1797493790272-f36855b5/spec.json",
+      "log": "output/execution-checkpoints/1797493790272-f36855b5/command.log",
+      "statusFile": "output/execution-checkpoints/1797493790272-f36855b5/result.json",
+      "supervisorPid": 13504,
+      "childPid": 61012,
+      "startedAt": "2026-12-17T07:49:50.391Z",
+      "lastHeartbeatAt": "2026-12-17T07:50:05.595Z",
+      "exitCode": 1,
+      "signal": null,
+      "finishedAt": "2026-12-17T07:50:05.580Z"
+    },
+    "1797493829251-1e4a1ddf": {
+      "jobId": "1797493829251-1e4a1ddf",
+      "taskId": "GLX-FREE-C1",
+      "label": "白鹭湾同稿 C1 Astra 6.3 High",
+      "status": "passed",
+      "requestedAt": "2026-12-17T07:50:29.269Z",
+      "specFile": "output/execution-checkpoints/1797493829251-1e4a1ddf/spec.json",
+      "log": "output/execution-checkpoints/1797493829251-1e4a1ddf/command.log",
+      "statusFile": "output/execution-checkpoints/1797493829251-1e4a1ddf/result.json",
+      "supervisorPid": 54340,
+      "childPid": 38280,
+      "startedAt": "2026-12-17T07:50:29.372Z",
+      "lastHeartbeatAt": "2026-12-17T07:52:11.357Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-17T07:52:11.340Z"
+    },
+    "1797493830128-fcdb8e1d": {
+      "jobId": "1797493830128-fcdb8e1d",
+      "taskId": "GLX-FREE-A1",
+      "label": "白鹭湾同稿 A1 Astra 6.3 High",
+      "status": "passed",
+      "requestedAt": "2026-12-17T07:50:30.151Z",
+      "specFile": "output/execution-checkpoints/1797493830128-fcdb8e1d/spec.json",
+      "log": "output/execution-checkpoints/1797493830128-fcdb8e1d/command.log",
+      "statusFile": "output/execution-checkpoints/1797493830128-fcdb8e1d/result.json",
+      "supervisorPid": 35252,
+      "childPid": 29528,
+      "startedAt": "2026-12-17T07:50:30.283Z",
+      "lastHeartbeatAt": "2026-12-17T07:52:13.304Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-17T07:52:13.288Z"
+    },
+    "1797493831132-b70a5fcb": {
+      "jobId": "1797493831132-b70a5fcb",
+      "taskId": "GLX-FREE-B1",
+      "label": "白鹭湾同稿 B1 Astra 6.3 High",
+      "status": "passed",
+      "requestedAt": "2026-12-17T07:50:31.156Z",
+      "specFile": "output/execution-checkpoints/1797493831132-b70a5fcb/spec.json",
+      "log": "output/execution-checkpoints/1797493831132-b70a5fcb/command.log",
+      "statusFile": "output/execution-checkpoints/1797493831132-b70a5fcb/result.json",
+      "supervisorPid": 84824,
+      "childPid": 16128,
+      "startedAt": "2026-12-17T07:50:31.272Z",
+      "lastHeartbeatAt": "2026-12-17T07:52:24.860Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-17T07:52:24.846Z"
+    },
+    "1797493995550-6501a50f": {
+      "jobId": "1797493995550-6501a50f",
+      "taskId": "GLX-FREE-desktop2",
+      "label": "含 HTML 独立交付、计算回执和主创目录的桌面构建",
+      "status": "passed",
+      "requestedAt": "2026-12-17T07:53:15.568Z",
+      "specFile": "output/execution-checkpoints/1797493995550-6501a50f/spec.json",
+      "log": "output/execution-checkpoints/1797493995550-6501a50f/command.log",
+      "statusFile": "output/execution-checkpoints/1797493995550-6501a50f/result.json",
+      "supervisorPid": 87920,
+      "childPid": 34204,
+      "startedAt": "2026-12-17T07:53:15.668Z",
+      "lastHeartbeatAt": "2026-12-17T07:53:34.085Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-17T07:53:34.065Z"
+    },
+    "1797494022513-c3bd4540": {
+      "jobId": "1797494022513-c3bd4540",
+      "taskId": "GLX-FREE-G2",
+      "label": "普通助手在未保存的人工调整后整稿改版，Astra 6.3 High",
+      "status": "passed",
+      "requestedAt": "2026-12-17T07:53:42.539Z",
+      "specFile": "output/execution-checkpoints/1797494022513-c3bd4540/spec.json",
+      "log": "output/execution-checkpoints/1797494022513-c3bd4540/command.log",
+      "statusFile": "output/execution-checkpoints/1797494022513-c3bd4540/result.json",
+      "supervisorPid": 42604,
+      "childPid": 37172,
+      "startedAt": "2026-12-17T07:53:42.633Z",
+      "lastHeartbeatAt": "2026-12-17T08:00:14.354Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-17T08:00:14.341Z"
+    },
+    "1797494023274-b073bc2f": {
+      "jobId": "1797494023274-b073bc2f",
+      "taskId": "GLX-FREE-R2",
+      "label": "真实委托 R2 Astra 6.3 High",
+      "status": "passed",
+      "requestedAt": "2026-12-17T07:53:43.293Z",
+      "specFile": "output/execution-checkpoints/1797494023274-b073bc2f/spec.json",
+      "log": "output/execution-checkpoints/1797494023274-b073bc2f/command.log",
+      "statusFile": "output/execution-checkpoints/1797494023274-b073bc2f/result.json",
+      "supervisorPid": 86884,
+      "childPid": 31100,
+      "startedAt": "2026-12-17T07:53:43.398Z",
+      "lastHeartbeatAt": "2026-12-17T07:59:45.240Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-17T07:59:45.226Z"
+    },
+    "1797494130538-b025d806": {
+      "jobId": "1797494130538-b025d806",
+      "taskId": "GLX-FREE-route-readback",
+      "label": "结构改动的实际回执与手改保护",
+      "status": "passed",
+      "requestedAt": "2026-12-17T07:55:30.568Z",
+      "specFile": "output/execution-checkpoints/1797494130538-b025d806/spec.json",
+      "log": "output/execution-checkpoints/1797494130538-b025d806/command.log",
+      "statusFile": "output/execution-checkpoints/1797494130538-b025d806/result.json",
+      "supervisorPid": 65484,
+      "childPid": 83636,
+      "startedAt": "2026-12-17T07:55:30.676Z",
+      "lastHeartbeatAt": "2026-12-17T07:55:38.724Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-17T07:55:38.711Z"
+    },
+    "1797494239717-2e80d101": {
+      "jobId": "1797494239717-2e80d101",
+      "taskId": "GLX-FREE-main-type2",
+      "label": "集成类型检查 main",
+      "status": "failed",
+      "requestedAt": "2026-12-17T07:57:19.740Z",
+      "specFile": "output/execution-checkpoints/1797494239717-2e80d101/spec.json",
+      "log": "output/execution-checkpoints/1797494239717-2e80d101/command.log",
+      "statusFile": "output/execution-checkpoints/1797494239717-2e80d101/result.json",
+      "supervisorPid": 45012,
+      "childPid": 14568,
+      "startedAt": "2026-12-17T07:57:19.841Z",
+      "lastHeartbeatAt": "2026-12-17T07:57:30.085Z",
+      "exitCode": 1,
+      "signal": null,
+      "finishedAt": "2026-12-17T07:57:30.068Z"
+    },
+    "1797494291439-853e52e0": {
+      "jobId": "1797494291439-853e52e0",
+      "taskId": "GLX-FREE-resize1",
+      "label": "离线触屏模拟缩窄放宽与已选场次热区",
+      "status": "passed",
+      "requestedAt": "2026-12-17T07:58:11.551Z",
+      "specFile": "output/execution-checkpoints/1797494291439-853e52e0/spec.json",
+      "log": "output/execution-checkpoints/1797494291439-853e52e0/command.log",
+      "statusFile": "output/execution-checkpoints/1797494291439-853e52e0/result.json",
+      "supervisorPid": 13696,
+      "childPid": 87960,
+      "startedAt": "2026-12-17T07:58:11.655Z",
+      "lastHeartbeatAt": "2026-12-17T07:58:15.746Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-17T07:58:15.723Z"
+    },
+    "1797494316008-3c7a8bb7": {
+      "jobId": "1797494316008-3c7a8bb7",
+      "taskId": "GLX-FREE-e2e-type1",
+      "label": "集成类型检查 e2e",
+      "status": "passed",
+      "requestedAt": "2026-12-17T07:58:36.029Z",
+      "specFile": "output/execution-checkpoints/1797494316008-3c7a8bb7/spec.json",
+      "log": "output/execution-checkpoints/1797494316008-3c7a8bb7/command.log",
+      "statusFile": "output/execution-checkpoints/1797494316008-3c7a8bb7/result.json",
+      "supervisorPid": 78412,
+      "childPid": 80632,
+      "startedAt": "2026-12-17T07:58:36.138Z",
+      "lastHeartbeatAt": "2026-12-17T07:58:43.917Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-17T07:58:43.905Z"
+    },
+    "1797494316813-8fed1d08": {
+      "jobId": "1797494316813-8fed1d08",
+      "taskId": "GLX-FREE-main-type3",
+      "label": "集成类型检查 main",
+      "status": "passed",
+      "requestedAt": "2026-12-17T07:58:36.835Z",
+      "specFile": "output/execution-checkpoints/1797494316813-8fed1d08/spec.json",
+      "log": "output/execution-checkpoints/1797494316813-8fed1d08/command.log",
+      "statusFile": "output/execution-checkpoints/1797494316813-8fed1d08/result.json",
+      "supervisorPid": 51824,
+      "childPid": 76524,
+      "startedAt": "2026-12-17T07:58:36.941Z",
+      "lastHeartbeatAt": "2026-12-17T07:58:43.396Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-17T07:58:43.382Z"
+    },
+    "1797494538950-23834223": {
+      "jobId": "1797494538950-23834223",
+      "taskId": "GLX-FREE-trial3",
+      "label": "隔离集成构建 renderer electron",
+      "status": "passed",
+      "requestedAt": "2026-12-17T08:02:18.969Z",
+      "specFile": "output/execution-checkpoints/1797494538950-23834223/spec.json",
+      "log": "output/execution-checkpoints/1797494538950-23834223/command.log",
+      "statusFile": "output/execution-checkpoints/1797494538950-23834223/result.json",
+      "supervisorPid": 89936,
+      "childPid": 44808,
+      "startedAt": "2026-12-17T08:02:19.066Z",
+      "lastHeartbeatAt": "2026-12-17T08:02:35.282Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-17T08:02:35.268Z"
+    },
+    "1797494570918-d1db1c21": {
+      "jobId": "1797494570918-d1db1c21",
+      "taskId": "GLX-FREE-R3",
+      "label": "真实整稿接手 R3 Astra 6.3 High",
+      "status": "passed",
+      "requestedAt": "2026-12-17T08:02:50.944Z",
+      "specFile": "output/execution-checkpoints/1797494570918-d1db1c21/spec.json",
+      "log": "output/execution-checkpoints/1797494570918-d1db1c21/command.log",
+      "statusFile": "output/execution-checkpoints/1797494570918-d1db1c21/result.json",
+      "supervisorPid": 13464,
+      "childPid": 25448,
+      "startedAt": "2026-12-17T08:02:51.041Z",
+      "lastHeartbeatAt": "2026-12-17T08:08:39.363Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-17T08:08:39.336Z"
+    },
+    "1797494776018-2c6af77d": {
+      "jobId": "1797494776018-2c6af77d",
+      "taskId": "GLX-FREE-desktop3",
+      "label": "正式离线资产与作者文件导出修复后集成构建",
+      "status": "passed",
+      "requestedAt": "2026-12-17T08:06:16.319Z",
+      "specFile": "output/execution-checkpoints/1797494776018-2c6af77d/spec.json",
+      "log": "output/execution-checkpoints/1797494776018-2c6af77d/command.log",
+      "statusFile": "output/execution-checkpoints/1797494776018-2c6af77d/result.json",
+      "supervisorPid": 64092,
+      "childPid": 54068,
+      "startedAt": "2026-12-17T08:06:16.421Z",
+      "lastHeartbeatAt": "2026-12-17T08:06:34.001Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-17T08:06:33.979Z"
+    },
+    "1797494777029-2e165fb2": {
+      "jobId": "1797494777029-2e165fb2",
+      "taskId": "GLX-FREE-main-type4",
+      "label": "集成类型检查 main",
+      "status": "passed",
+      "requestedAt": "2026-12-17T08:06:17.050Z",
+      "specFile": "output/execution-checkpoints/1797494777029-2e165fb2/spec.json",
+      "log": "output/execution-checkpoints/1797494777029-2e165fb2/command.log",
+      "statusFile": "output/execution-checkpoints/1797494777029-2e165fb2/result.json",
+      "supervisorPid": 34188,
+      "childPid": 22384,
+      "startedAt": "2026-12-17T08:06:17.155Z",
+      "lastHeartbeatAt": "2026-12-17T08:06:29.130Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-17T08:06:29.105Z"
+    },
+    "1797494808402-41fb21c2": {
+      "jobId": "1797494808402-41fb21c2",
+      "taskId": "GLX-FREE-G3",
+      "label": "第二次整稿改版，单独 GLX 加新排期，Astra 6.3 High",
+      "status": "passed",
+      "requestedAt": "2026-12-17T08:06:48.428Z",
+      "specFile": "output/execution-checkpoints/1797494808402-41fb21c2/spec.json",
+      "log": "output/execution-checkpoints/1797494808402-41fb21c2/command.log",
+      "statusFile": "output/execution-checkpoints/1797494808402-41fb21c2/result.json",
+      "supervisorPid": 748,
+      "childPid": 39392,
+      "startedAt": "2026-12-17T08:06:48.527Z",
+      "lastHeartbeatAt": "2026-12-17T08:10:48.799Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-17T08:10:48.783Z"
+    },
+    "1797494809140-4b3cd7d3": {
+      "jobId": "1797494809140-4b3cd7d3",
+      "taskId": "GLX-FREE-CameraExport",
+      "label": "按真正运行素材重新导出镜头副本",
+      "status": "passed",
+      "requestedAt": "2026-12-17T08:06:49.159Z",
+      "specFile": "output/execution-checkpoints/1797494809140-4b3cd7d3/spec.json",
+      "log": "output/execution-checkpoints/1797494809140-4b3cd7d3/command.log",
+      "statusFile": "output/execution-checkpoints/1797494809140-4b3cd7d3/result.json",
+      "supervisorPid": 81968,
+      "childPid": 55364,
+      "startedAt": "2026-12-17T08:06:49.286Z",
+      "lastHeartbeatAt": "2026-12-17T08:07:05.124Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-17T08:07:05.108Z"
+    },
+    "1797494883318-4d81acff": {
+      "jobId": "1797494883318-4d81acff",
+      "taskId": "GLX-FREE-guide",
+      "label": "检查体验册两种宽度并从入口体验补导出的跟随视角",
+      "status": "failed",
+      "requestedAt": "2026-12-17T08:08:03.348Z",
+      "specFile": "output/execution-checkpoints/1797494883318-4d81acff/spec.json",
+      "log": "output/execution-checkpoints/1797494883318-4d81acff/command.log",
+      "statusFile": "output/execution-checkpoints/1797494883318-4d81acff/result.json",
+      "supervisorPid": 66704,
+      "childPid": 56012,
+      "startedAt": "2026-12-17T08:08:03.459Z",
+      "lastHeartbeatAt": "2026-12-17T08:08:13.993Z",
+      "exitCode": 1,
+      "signal": null,
+      "finishedAt": "2026-12-17T08:08:13.970Z"
+    },
+    "1797494920352-5ed949a6": {
+      "jobId": "1797494920352-5ed949a6",
+      "taskId": "GLX-FREE-guide2",
+      "label": "从独立网页播放器所在帧操作跟随镜头",
+      "status": "passed",
+      "requestedAt": "2026-12-17T08:08:40.371Z",
+      "specFile": "output/execution-checkpoints/1797494920352-5ed949a6/spec.json",
+      "log": "output/execution-checkpoints/1797494920352-5ed949a6/command.log",
+      "statusFile": "output/execution-checkpoints/1797494920352-5ed949a6/result.json",
+      "supervisorPid": 44868,
+      "childPid": 18204,
+      "startedAt": "2026-12-17T08:08:40.468Z",
+      "lastHeartbeatAt": "2026-12-17T08:08:44.295Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-17T08:08:44.279Z"
+    },
+    "1797494990456-13109d8c": {
+      "jobId": "1797494990456-13109d8c",
+      "taskId": "GLX-FREE-trial4",
+      "label": "隔离集成构建 renderer electron",
+      "status": "passed",
+      "requestedAt": "2026-12-17T08:09:50.477Z",
+      "specFile": "output/execution-checkpoints/1797494990456-13109d8c/spec.json",
+      "log": "output/execution-checkpoints/1797494990456-13109d8c/command.log",
+      "statusFile": "output/execution-checkpoints/1797494990456-13109d8c/result.json",
+      "supervisorPid": 34656,
+      "childPid": 50912,
+      "startedAt": "2026-12-17T08:09:50.579Z",
+      "lastHeartbeatAt": "2026-12-17T08:10:06.473Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-17T08:10:06.454Z"
+    },
+    "1797495129399-278a5b56": {
+      "jobId": "1797495129399-278a5b56",
+      "taskId": "GLX-FREE-diagnosis",
+      "label": "实际整稿改版缺字段及其它联合输入诊断",
+      "status": "passed",
+      "requestedAt": "2026-12-17T08:12:09.551Z",
+      "specFile": "output/execution-checkpoints/1797495129399-278a5b56/spec.json",
+      "log": "output/execution-checkpoints/1797495129399-278a5b56/command.log",
+      "statusFile": "output/execution-checkpoints/1797495129399-278a5b56/result.json",
+      "supervisorPid": 58264,
+      "childPid": 45804,
+      "startedAt": "2026-12-17T08:12:09.653Z",
+      "lastHeartbeatAt": "2026-12-17T08:12:14.495Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-17T08:12:14.479Z"
+    },
+    "1797495276971-4c99fae6": {
+      "jobId": "1797495276971-4c99fae6",
+      "taskId": "GLX-FREE-commonfields",
+      "label": "原声明、局部例外、UI 修改作用范围",
+      "status": "passed",
+      "requestedAt": "2026-12-17T08:14:36.999Z",
+      "specFile": "output/execution-checkpoints/1797495276971-4c99fae6/spec.json",
+      "log": "output/execution-checkpoints/1797495276971-4c99fae6/command.log",
+      "statusFile": "output/execution-checkpoints/1797495276971-4c99fae6/result.json",
+      "supervisorPid": 42032,
+      "childPid": 89724,
+      "startedAt": "2026-12-17T08:14:37.095Z",
+      "lastHeartbeatAt": "2026-12-17T08:14:43.390Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-17T08:14:43.374Z"
+    },
+    "1797495277685-ccfcd7c2": {
+      "jobId": "1797495277685-ccfcd7c2",
+      "taskId": "GLX-FREE-main-type5",
+      "label": "集成类型检查 main",
+      "status": "passed",
+      "requestedAt": "2026-12-17T08:14:37.713Z",
+      "specFile": "output/execution-checkpoints/1797495277685-ccfcd7c2/spec.json",
+      "log": "output/execution-checkpoints/1797495277685-ccfcd7c2/command.log",
+      "statusFile": "output/execution-checkpoints/1797495277685-ccfcd7c2/result.json",
+      "supervisorPid": 84268,
+      "childPid": 86644,
+      "startedAt": "2026-12-17T08:14:37.815Z",
+      "lastHeartbeatAt": "2026-12-17T08:14:48.315Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-17T08:14:48.298Z"
+    },
+    "1797495284361-962ddafa": {
+      "jobId": "1797495284361-962ddafa",
+      "taskId": "GLX-FREE-desktop4",
+      "label": "终稿数据共享字段与独立作者源码桌面构建",
+      "status": "passed",
+      "requestedAt": "2026-12-17T08:14:44.383Z",
+      "specFile": "output/execution-checkpoints/1797495284361-962ddafa/spec.json",
+      "log": "output/execution-checkpoints/1797495284361-962ddafa/command.log",
+      "statusFile": "output/execution-checkpoints/1797495284361-962ddafa/result.json",
+      "supervisorPid": 89964,
+      "childPid": 48648,
+      "startedAt": "2026-12-17T08:14:44.485Z",
+      "lastHeartbeatAt": "2026-12-17T08:15:00.362Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-17T08:15:00.332Z"
+    },
+    "1797495420895-d03b172a": {
+      "jobId": "1797495420895-d03b172a",
+      "taskId": "GLX-FREE-same-image",
+      "label": "验证重复素材路径不猜写与单图手改位置",
+      "status": "passed",
+      "requestedAt": "2026-12-17T08:17:00.924Z",
+      "specFile": "output/execution-checkpoints/1797495420895-d03b172a/spec.json",
+      "log": "output/execution-checkpoints/1797495420895-d03b172a/command.log",
+      "statusFile": "output/execution-checkpoints/1797495420895-d03b172a/result.json",
+      "supervisorPid": 71396,
+      "childPid": 32744,
+      "startedAt": "2026-12-17T08:17:01.023Z",
+      "lastHeartbeatAt": "2026-12-17T08:17:04.442Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-17T08:17:04.426Z"
+    },
+    "1797495433873-6efb1388": {
+      "jobId": "1797495433873-6efb1388",
+      "taskId": "GLX-FREE-final-renderer",
+      "label": "合入同图多路径的提示并更新开发版",
+      "status": "passed",
+      "requestedAt": "2026-12-17T08:17:13.903Z",
+      "specFile": "output/execution-checkpoints/1797495433873-6efb1388/spec.json",
+      "log": "output/execution-checkpoints/1797495433873-6efb1388/command.log",
+      "statusFile": "output/execution-checkpoints/1797495433873-6efb1388/result.json",
+      "supervisorPid": 73504,
+      "childPid": 27456,
+      "startedAt": "2026-12-17T08:17:14.000Z",
+      "lastHeartbeatAt": "2026-12-17T08:17:20.614Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-17T08:17:20.586Z"
+    },
+    "1797495434594-7a337ace": {
+      "jobId": "1797495434594-7a337ace",
+      "taskId": "GLX-FREE-main-final",
+      "label": "集成类型检查 main",
+      "status": "passed",
+      "requestedAt": "2026-12-17T08:17:14.619Z",
+      "specFile": "output/execution-checkpoints/1797495434594-7a337ace/spec.json",
+      "log": "output/execution-checkpoints/1797495434594-7a337ace/command.log",
+      "statusFile": "output/execution-checkpoints/1797495434594-7a337ace/result.json",
+      "supervisorPid": 85040,
+      "childPid": 24680,
+      "startedAt": "2026-12-17T08:17:14.725Z",
+      "lastHeartbeatAt": "2026-12-17T08:17:16.829Z",
+      "exitCode": 0,
+      "signal": null,
+      "finishedAt": "2026-12-17T08:17:16.813Z"
     }
   },
   "lastSuccessfulOperation": {
-    "taskId": "DEV-TASK-GIT-1217",
+    "taskId": "GLX-FREE-1217",
     "status": "verified",
-    "at": "2026-12-17T07:29:18.125Z",
+    "at": "2026-12-17T08:23:12.180Z",
     "evidence": [
-      "scripts/tests/execution-task-git.test.mjs",
-      "scripts/execution-task-git.mjs",
-      "docs/development-plan/WORKING_PROTOCOL.md"
+      "docs/development-plan/GLX_FREE_PAGE_RESULTS.md",
+      "output/glx-free-1217/交付/从这里开始.html",
+      "output/glx-free-1217/果铃工作台-自由页面与同稿改版.zip",
+      "output/glx-free-1217/live/measurements.json",
+      "output/glx-free-1217/judge/RESULT.md",
+      "output/glx-free-1217/abc/measurements.json",
+      "output/glx-free-1217/live/runs/Night1/observations.json",
+      "output/glx-free-1217/delivery/G3-IGQ6xV/report.json",
+      "output/glx-free-1217/delivery/原表-gXJHDQ/report.json",
+      "output/glx-free-1217/reader-scan.json",
+      "output/glx-free-1217/production/README.md",
+      "output/execution-checkpoints/1797495284361-962ddafa/result.json",
+      "output/execution-checkpoints/1797495433873-6efb1388/result.json",
+      "output/execution-checkpoints/1797495434594-7a337ace/result.json",
+      "output/execution-checkpoints/1797494316008-3c7a8bb7/result.json"
     ]
   },
   "workspace": {
-    "checkedAt": "2026-12-17T07:29:18.026Z",
-    "head": "8a5958a6d636b302146b20e9e0a56ebc91a25625",
+    "checkedAt": "2026-12-17T08:23:12.078Z",
+    "head": "6f705e0d1b4bd874c18125e2b13da03bb60689a7",
     "status": [
-      " M AGENTS.md",
-      " M docs/development-plan/GLX_COMPLEX_EDITING_HANDOFF.md",
+      " M docs/development-plan/CURRENT_STATUS.md",
+      " M docs/development-plan/EXECUTION_CHECKPOINT.json",
       " M docs/development-plan/NEXT_EXECUTION.md",
-      " M docs/development-plan/WORKING_PROTOCOL.md",
-      " M scripts/execution-checkpoint.mjs",
+      " M src/core/components/source/builtinSources.ts",
+      " M src/core/course/embeddedProgram.ts",
+      " M src/core/course/embeddedWorkbook.ts",
+      " M src/core/execution/PayloadCompiler.ts",
+      " M src/core/projectFiles/componentPlatform/coordinator.ts",
+      " M src/core/projectFiles/componentPlatform/projection.ts",
+      " M src/core/publish/componentPlatform/buildPublishedCourseV3.ts",
+      " M src/core/tools/AgentFileTools.ts",
+      " M src/core/tools/DocumentDeliveryTools.ts",
+      " M src/core/tools/DocumentToolGateway.ts",
+      " M src/core/tools/ProjectFileTools.ts",
+      " M src/core/tools/ToolInputDiagnostic.ts",
+      " M src/core/tools/WorkbenchServiceTools.ts",
+      " M src/core/tools/WorkflowIntent.ts",
+      " M src/main/workbench/admittedImageResource.ts",
+      " M src/main/workbench/attachments/AttachmentService.ts",
+      " M src/main/workbench/delivery/DocumentDeliveryService.ts",
+      " M src/main/workbench/execution/AgentFileService.ts",
+      " M src/main/workbench/execution/AgentFileText.ts",
+      " M src/main/workbench/execution/ExecutionEngine.ts",
+      " M src/main/workbench/execution/directHtml.ts",
+      " M src/main/workbench/execution/programEditProof.ts",
+      " M src/main/workbench/execution/programEditVerification.ts",
+      " M src/main/workbench/execution/programSelectionContext.ts",
+      " M src/main/workbench/execution/programSelectionEdit.ts",
+      " M src/main/workbench/htmlImport/exportHtmlDocument.ts",
+      " M src/main/workbench/htmlImport/preparePortableHtml.ts",
+      " M src/main/workbench/observation/programLayout.ts",
+      " M src/main/workbench/workbenchToolServices.ts",
+      " M src/renderer/components/CourseV10RuntimeView.tsx",
+      " M src/renderer/composition/embeddedWorkbook.ts",
+      " M src/renderer/composition/embeddedWorkbookLinks.ts",
+      " M src/renderer/composition/programOriginal.ts",
+      " M src/renderer/documents/CourseOriginalsDialog.tsx",
+      " M src/renderer/lessonWorkspace/view/programComparison.ts",
+      " M src/renderer/ui/ProgramRoutePanel.tsx",
+      " M src/renderer/ui/properties/EmbeddedWorkbookProperties.tsx",
+      " M src/renderer/ui/workspaces/EmbeddedOfficeEditor.tsx",
+      " M src/renderer/ui/workspaces/EmbeddedOfficeEditorFrame.tsx",
+      " M src/renderer/ui/workspaces/EmbeddedWorkbookEditor.tsx",
+      " M src/renderer/ui/workspaces/embeddedWorkbookEditor.css",
+      " M src/shared/html/programDataRows.ts",
+      " M src/shared/workbench/attachments.ts",
+      " M src/shared/workbench/embeddedProgramFiles.ts",
+      " M src/shared/workbench/htmlDocumentExport.ts",
+      " M tests/e2e/programLayout.spec.ts",
+      " M tests/integration/embeddedProgramFiles.test.ts",
+      " M tests/integration/glxInlineProgramAttachments.test.ts",
+      " M tests/integration/glxWorkbookProgramTools.test.ts",
+      " M tests/integration/htmlRewritePreservation.test.ts",
+      " M tests/integration/programSelectionRequest.test.ts",
+      " M tests/integration/programTakeover.test.ts",
+      " M tests/integration/projectComputeScript.test.ts",
+      " M tests/integration/workflowIntentNative20261110.test.ts",
+      " M tests/unit/courseOriginalsHiddenLinks.test.tsx",
+      " M tests/unit/directHtml.test.ts",
+      " M tests/unit/embeddedWorkbookPanel.test.tsx",
+      " M tests/unit/programDataRows.test.ts",
+      " M tests/unit/programRoutePanel.test.tsx",
+      " M tests/unit/programSelectionEdit.test.ts",
+      " M tests/unit/programWorkspaceCheckout.test.ts",
+      " M tests/unit/publishedSourceDelivery20261101.test.ts",
+      " M tests/unit/toolInputDiagnostic20261105.test.ts",
       "?? docs/development-plan/EXECUTION_CHECKPOINT.json.lock",
-      "?? scripts/execution-task-git.mjs",
-      "?? scripts/tests/execution-task-git.test.mjs"
+      "?? docs/development-plan/GLX_FREE_PAGE_RESULTS.md",
+      "?? src/core/tools/htmlAuthorRead.ts",
+      "?? src/main/workbench/delivery/htmlDocumentDelivery.ts",
+      "?? src/main/workbench/execution/programRouteEdit.ts",
+      "?? src/renderer/documents/ProgramWorkbookSettings.tsx",
+      "?? tests/integration/htmlDocumentDelivery.test.ts"
     ]
   },
-  "lastSavedAt": "2026-12-17T07:29:18.125Z",
+  "lastSavedAt": "2026-12-17T08:23:12.180Z",
   "goals": {
     "G01": {
       "id": "G01",

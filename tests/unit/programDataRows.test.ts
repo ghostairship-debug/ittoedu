@@ -72,3 +72,35 @@ it('keeps a parallel column paired with each row while allowing independent fiel
   const html = '<script>' + base + 'rows.map((row,i)=>rows[i].name);fee.map((f,i)=>fee[i])</script>'
   expect(inspectProgramDataRows(html)[0].orderIssue).toBeUndefined()
 })
+
+it('writes const spread values at their declaration, preserving other readers and local overrides', () => {
+  const html = `<script>const extra={room:"hall",fee:8}</script>
+<script>const dates=[{name:"A",...extra,fee:2},{name:"B",fee:3,...extra}].map(d=>({...d,total:10+d.fee}))
+const options=dates.map(d=>[d.name,d.total]),pick=()=>extra.fee</script>`
+  const [list] = inspectProgramDataRows(html)
+  const [a, b] = list.rows
+  expect(a.fields.find(f => f.key === 'fee')).toEqual({ key: 'fee', value: 2 })
+  expect(b.fields.find(f => f.key === 'fee')).toEqual({ key: 'fee', value: 8, source: 'extra.fee' })
+  const changed = applyProgramDataEdit(html, { kind: 'field', group: list.key, id: b.id, key: 'fee', value: 12 })!
+  expect(changed).toBe(html.replace('fee:8', 'fee:12'))
+  const [next] = inspectProgramDataRows(changed)
+  const moved = applyProgramDataEdit(changed, { kind: 'order', group: next.key, ids: next.rows.map(row => row.id).reverse() })!
+  const ui = play(moved)
+  expect(ui.options).toEqual([['B', 22], ['A', 12]])
+  expect(ui.pick()).toBe(12)
+  expect(moved).toContain('{name:"B",fee:3,...extra}')
+})
+
+it('keeps editable local fields around getters and uncertain spreads without writing masked values', () => {
+  for (const init of ['const settings={get fee(){throw Error()}}', 'const settings={fee:3}; settings.fee=4',
+    'const settings={fee:2}; Object.assign(settings, load())', 'const settings=load()']) {
+    const html = '<script>' + init + ';const dates=[{name:"A",fee:8},{fee:1,...settings,name:"B"}];dates.map(s=>s.name)</script>'
+    const [list] = inspectProgramDataRows(html)
+    expect(list.orderIssue).toBeTruthy()
+    expect(list.rows[0].fields.find(f => f.key === 'fee')?.value).toBe(8)
+    expect(list.rows[1].fields).toEqual([{ key: 'name', value: 'B' }])
+    const field = { kind: 'field', group: list.key, id: list.rows[1].id } as const
+    expect(applyProgramDataEdit(html, { ...field, key: 'fee', value: 100 })).toBeUndefined()
+    expect(applyProgramDataEdit(html, { ...field, key: 'name', value: 'C' })).toBe(html.replace('"B"', '"C"'))
+  }
+})

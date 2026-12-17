@@ -1,8 +1,9 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { EmbeddedOfficeEditorFrame } from './EmbeddedOfficeEditorFrame'
 import { invertMatrix, transformPoint, type GeometryPoint } from '../../../core/components/geometry'
+import { usedOriginalIds } from '../../../core/course/embeddedSourceLink'
 import { componentClientMatrix } from '../../../player/components/runtime/componentClientMatrix'
-import type { ComponentInstance } from '../../../shared/contracts/component-platform/project'
+import type { ComponentInstance, CourseProjectV10 } from '../../../shared/contracts/component-platform/project'
 import { scanHtmlSource } from '../../../shared/html/htmlSourceScanner'
 import { position } from '../../../shared/workbench/xlsxCoordinates'
 import type { OfficeDocumentSnapshot } from '../../../shared/workbench/officeDocument'
@@ -38,22 +39,32 @@ export function workbookTarget(instance: ComponentInstance, host: HTMLElement, p
   return { instanceId: instance.id, host, sheet: view.sheet, assetId: view.assetId, cell: position(cell) ? cell : 'A1' }
 }
 
-export function EmbeddedWorkbookEditor({ target, close }: { target: ReturnType<typeof workbookTarget> & { owner: EmbeddedOfficeOwner }; close(): void }) {
-  const { instanceId, host, assetId, sheet, cell, owner } = target
+export type OriginalWorkbookTarget = { owner: EmbeddedOfficeOwner; instanceId?: never; host: null; sheet: string; cell: string }
+
+type WorkbookTarget = (ReturnType<typeof workbookTarget> & { owner: EmbeddedOfficeOwner }) | OriginalWorkbookTarget
+function currentWorkbook(project: CourseProjectV10 | null, { instanceId, owner: { assetId } }: WorkbookTarget) {
+  if (!project) return false
+  return instanceId ? project.instances[instanceId]?.authoring?.workbook?.assetId === assetId
+    : !!project.assets[assetId]?.workbookVersion && usedOriginalIds(project).has(assetId)
+}
+
+export function EmbeddedWorkbookEditor({ target, close }: { target: WorkbookTarget; close(): void }) {
+  const { instanceId, host, sheet, cell, owner } = target
+  const { assetId } = owner
+  const address = instanceId ?? { assetId }
   const kernel = useEditorStore(state => state.courseKernel)
   const course = useEditorStore(state => state.courseView.snapshot)
   const source = useEditorStore(state => state.courseView.project?.assets[assetId])
-  const instance = useEditorStore(state => state.courseView.project?.instances[instanceId])
+  const project = useEditorStore(state => state.courseView.project)
   const [snapshot, setSnapshot] = useState<OfficeDocumentSnapshot>()
   const [applying, setApplying] = useState(false)
   const [error, setError] = useState('')
   const editor = useRef<OfficeEditorHandle>(null)
-  const active = course && course.documentId === owner.documentId && course.epoch === owner.epoch
-    && instance?.authoring?.workbook?.assetId === assetId
+  const active = course && course.documentId === owner.documentId && course.epoch === owner.epoch && currentWorkbook(project, target)
   const requireCurrentView = () => {
     const current = kernel.readView()
     if (current.activeDocumentId !== owner.documentId || current.snapshot?.epoch !== owner.epoch ||
-      current.project?.instances[instanceId]?.authoring?.workbook?.assetId !== assetId)
+      !currentWorkbook(current.project, target))
       throw new Error('编辑的工作簿已切换，请回到原工程后重试。')
   }
   const finish = async () => {
@@ -64,18 +75,18 @@ export function EmbeddedWorkbookEditor({ target, close }: { target: ReturnType<t
     if (!active) { close(); return }
     if (applying || snapshot && source?.workbookVersion === snapshot.binding.fileVersion) return
     let cancelled = false
-    void readEmbeddedWorkbook(kernel, instanceId).then(result => {
+    void readEmbeddedWorkbook(kernel, address).then(result => {
       if (!cancelled) { setError(''); setSnapshot(result) }
     }, reason => { if (!cancelled) report(reason) })
     return () => { cancelled = true }
-  }, [kernel, active, instanceId, applying, source?.workbookVersion])
+  }, [kernel, active, instanceId, assetId, applying, source?.workbookVersion])
   if (!active) return null
-  const name = source?.filename ?? instance.name ?? '工作簿'
+  const name = source?.filename ?? (instanceId && project?.instances[instanceId]?.name) ?? '工作簿'
   const extract = async () => {
     try {
       if (!await editor.current?.flush()) return
       requireCurrentView()
-      await extractEmbeddedWorkbook(kernel, instanceId)
+      await extractEmbeddedWorkbook(kernel, address)
     } catch (reason) { report(reason) }
   }
   const save = async () => {
@@ -84,7 +95,8 @@ export function EmbeddedWorkbookEditor({ target, close }: { target: ReturnType<t
   }
   const refreshing = !applying && source?.workbookVersion && source.workbookVersion !== snapshot?.binding.fileVersion
   const loading = <p role="status">正在打开内嵌工作簿…</p>
-  return <EmbeddedOfficeEditorFrame host={host} format="xlsx" name={name} finish={finish} extract={snapshot ? extract : undefined} error={error}>
+  return <EmbeddedOfficeEditorFrame host={host} format="xlsx" name={name} finish={finish} extract={snapshot ? extract : undefined} error={error}
+    save={host ? undefined : save}>
     <Suspense fallback={loading}>
       {refreshing && snapshot && !error && loading}
       {snapshot ? <XlsxFileEditor ref={editor} name={name} active={!refreshing} embedded={{ sheet, cell,
@@ -94,7 +106,7 @@ export function EmbeddedWorkbookEditor({ target, close }: { target: ReturnType<t
           requireCurrentView()
           setApplying(true)
           try {
-            const result = await editEmbeddedWorkbook(kernel, instanceId, binding, content)
+            const result = await editEmbeddedWorkbook(kernel, address, binding, content)
             setSnapshot(result)
             return result
           } finally { setApplying(false) }

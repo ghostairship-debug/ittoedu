@@ -91,14 +91,28 @@ function defaultRange(sheet: Worksheet) {
   return 'A1:' + cellName({ row: Math.min(12, row), column: Math.min(8, column) })
 }
 
+async function prepareWorkbook({ project, resources }: Model, options: WorkbookInsertOptions, run: WorkbookRunner, selection?: XlsxTrialSelection) {
+  const id = options.assetId ?? 'xlsx_' + nanoid()
+  const existing = options.assetId && project.assets[id]
+  if (options.assetId && (!existing || !existing.workbookVersion || !resources.assets[id])) throw new Error('要复用的工作簿已移除。')
+  const name = (existing && existing.filename) || options.name || '工作簿.xlsx'
+  const result = await run({ id, name, bytes: existing ? resources.assets[id] : options.bytes, selection })
+  const { snapshot } = result
+  const edits: ComponentEdit[] = []
+  const origin = options.workspaceLink?.embedded && options.workbookMoves?.length
+    ? { ...options, workspaceLink: { ...options.workspaceLink, workbookBase: { moves: options.workbookMoves, localCount: 0 } } }
+    : options
+  if (!existing) edits.push({ type: 'asset.add', bytes: snapshot.bytes, asset: { id, filename: name,
+    ...insertedSourceLink(origin, snapshot.binding.fileVersion, 'xlsx'),
+    workbookVersion: snapshot.binding.fileVersion, path: 'workbooks/' + id + '.xlsx', byteLength: snapshot.bytes.byteLength,
+    mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' } })
+  return { id, name, result, edits }
+}
+
 export async function planWorkbookInsertion(model: Model, surfaceId: string, options: WorkbookInsertOptions, run: WorkbookRunner) {
   const { project } = model
   if (project.instances[surfaceId]?.container?.kind === 'flow') throw new Error('请在演示页或空间画布插入可双击编辑的工作簿。正文仍可插入 Excel 选区表格。')
-  const id = options.assetId ?? 'xlsx_' + nanoid()
-  const existing = options.assetId && project.assets[id]
-  if (options.assetId && (!existing || !model.resources.assets[id])) throw new Error('要复用的工作簿已移除。')
-  const name = (existing && existing.filename) || options.name || '工作簿.xlsx'
-  const { snapshot } = await run({ id, name, bytes: existing ? model.resources.assets[id] : options.bytes })
+  const { id, name, result: { snapshot }, edits: originals } = await prepareWorkbook(model, options, run)
   const sheet = options.sheet ? visibleSheet(snapshot, options.sheet) : snapshot.inspection.sheets.find(tab => !tab.state)
   if (!sheet) throw new Error('工作簿没有可显示的工作表。')
   const workbook = { assetId: id, sheet: sheet.name, range: options.range || defaultRange(sheet) }
@@ -107,13 +121,7 @@ export async function planWorkbookInsertion(model: Model, surfaceId: string, opt
     data: { html: workbookViewHtml(snapshot, workbook) }, authoring: { workbook },
     frame: courseInsertionFrame(target, 620, 310, options) }
   const edits: ComponentEdit[] = definitionInsertionEdits(target, WEB_DEFINITION)
-  const origin = options.workspaceLink?.embedded && options.workbookMoves?.length
-    ? { ...options, workspaceLink: { ...options.workspaceLink, workbookBase: { moves: options.workbookMoves, localCount: 0 } } }
-    : options
-  if (!existing) edits.push({ type: 'asset.add', bytes: snapshot.bytes, asset: { id, filename: name,
-    ...insertedSourceLink(origin, snapshot.binding.fileVersion, 'xlsx'),
-    workbookVersion: snapshot.binding.fileVersion, path: 'workbooks/' + id + '.xlsx', byteLength: snapshot.bytes.byteLength,
-    mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' } })
+  edits.push(...originals)
   const placement = resolveCourseInsertionPlacement(target, options, [instanceId])
   instance.frame = placeCourseInsertionFrames(project, placement.container, [
     { frame: instance.frame, automatic: !hasExplicitCourseInsertionPosition(options) },
@@ -168,22 +176,30 @@ function trialSelection(link: WorkbookProgramSelection): XlsxTrialSelection | un
 
 export async function planWorkbookBinding(model: Model, address: EmbeddedSourceAddress, programId: string, selection: WorkbookProgramSelection,
   read: string[], run: WorkbookRunner): Promise<ComponentEdit[]> {
-  const source = embeddedSource(model, address), program = model.project.instances[programId]
+  return planProgramWorkbook(model, { assetId: embeddedSource(model, address).id }, programId, selection, read, run)
+}
+
+/** A program can be the only consumer. Keep the editable XLSX and its
+ * selected readings together without putting a grid on the reader page. */
+export async function planProgramWorkbook(model: Model, source: { assetId: string } | { name: string; bytes: Uint8Array },
+  programId: string, selection: WorkbookProgramSelection, read: string[], run: WorkbookRunner): Promise<ComponentEdit[]> {
+  const program = model.project.instances[programId]
   if (!program || hasEmbeddedDocumentView(program) || !hasWebContentData(program.data)) throw new Error('请选择要联动的 HTML 程序。')
   const previous = program.authoring?.workbookProgram
   const trial = trialSelection(selection)
   if (!trial && !read.length) throw new Error('请至少选择一个供网页读取的单元格。')
-  const same = previous && previous.assetId === source.id && previous.sheet === selection.sheet
-  const link: WorkbookProgram = { assetId: source.id, ...(trial ?? { sheet: selection.sheet }),
+  const { id, edits, result } = await prepareWorkbook(model, source, run, trial)
+  const same = previous && previous.assetId === id && previous.sheet === selection.sheet
+  const link: WorkbookProgram = { assetId: id, ...(trial ?? { sheet: selection.sheet }),
     read: [...new Set(read.map(ref => ref.trim().replaceAll('$', '').toUpperCase()))],
     ...(same && previous.aliases && { aliases: previous.aliases }),
     ...(same && previous.sheetAlias && { sheetAlias: previous.sheetAlias }), values: '' }
-  link.values = programValues(link, await run({ ...source, selection: trial }))
+  link.values = programValues(link, result)
   if (program.authoring?.workbookSnapshot) {
     const { workbookSnapshot: _snapshot, ...rest } = program.authoring
-    return [{ type: 'authoring.set', instanceId: programId, path: [], value: courseAuthorData({ ...rest, workbookProgram: link }) }]
-  }
-  return [programEdit(programId, link)]
+    edits.push({ type: 'authoring.set', instanceId: programId, path: [], value: courseAuthorData({ ...rest, workbookProgram: link }) })
+  } else edits.push(programEdit(programId, link))
+  return edits
 }
 
 /** Freeze only what the program could already read. Its HTML and source folder stay editable. */

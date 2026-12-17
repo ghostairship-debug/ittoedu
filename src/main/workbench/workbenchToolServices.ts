@@ -27,6 +27,7 @@ import type { ProgramLayoutInput, ProgramLayoutReport } from './observation/prog
 import type { PublishedActionPreviewPort } from './observation/HtmlActionService'
 import { ObservationImageStore } from './observation/ObservationImageStore'
 import { DocumentDeliveryService } from './delivery/DocumentDeliveryService'
+import { buildHtmlDocumentDelivery } from './delivery/htmlDocumentDelivery'
 import { ExecutionRunStore } from './execution/ExecutionRunStore'
 import { DocumentDeliveryOperationStore } from './delivery/DocumentDeliveryOperationStore'
 import { DocumentExportPort } from './delivery/DocumentExportPort'
@@ -372,7 +373,8 @@ export function installWorkbenchToolServices(context: { getMainWindow(): Browser
       readRevision: (documentId, revision) => host.registry.get(documentId).readRevision(revision),
       prepareDrafts: async (documentId, epoch) => {
         const snapshot = await host.registry.get(documentId).drain()
-        if (snapshot.epoch !== epoch || snapshot.model.kind !== 'course-v10') throw new Error('导出目标已关闭或重开')
+        if (snapshot.epoch !== epoch) throw new Error('导出目标已关闭或重开')
+        if (snapshot.model.kind !== 'course-v10') return // source drafts already drained by currentDeliveryDocument
         // This branch exists only on the dedicated Main host, never an attachment to GUI.
         if (context.headless) return
         const reply = await currentExportPort().build({ requestId: randomUUID(), phase: 'drain', format: 'html-offline', snapshot,
@@ -390,7 +392,9 @@ export function installWorkbenchToolServices(context: { getMainWindow(): Browser
     resolveSaveDestination: ({ runId, snapshot, requested }) => resolveSaveDestination(runId, snapshot, requested, id => host.tools.runFileAccess(id)),
     resolveExportDestination: ({ runId, snapshot, requested, format, suggestedName }) =>
       resolveExportDestination(runId, snapshot, requested, suggestedName, format, id => host.tools.runFileAccess(id)),
-    build: { build: (request, signal) => buildWorkbenchDocumentExport(request, signal) },
+    build: { build: (request, signal) => buildWorkbenchDocumentExport(request, signal),
+      html: (runId, snapshot) => buildHtmlDocumentDelivery(host, snapshot,
+        runGrants.get(runId)?.fileAccess?.workspaceRoot ? fileContext(runId) : undefined) },
     renderPdf: async (html, signal) => {
       signal?.throwIfAborted()
       const bytes = await renderPdfFromHtml(html, context.getMainWindow() ?? undefined, signal)

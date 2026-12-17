@@ -1,10 +1,12 @@
 import { componentProjectFiles, type projectEntryDirectory } from '../../../core/projectFiles/componentPlatform'
 import { literalTextMatches } from '../../../core/tools/literalTextSearch'
 import { webAuthorText } from '../../../core/course/webAuthorContent'
+import { singleProgramInstance } from '../../../core/course/embeddedProgram'
 import { anchorOwnedDocumentAuthoring } from '../../../components/web/ownedDocumentIdentity'
 import { createHtmlSourceLocator } from '../../../shared/html/htmlSourceLocator'
 import { authorInlineGraphic } from '../../../shared/html/inlineGraphic'
 import { scanHtmlSource } from '../../../shared/html/htmlSourceScanner'
+import { inspectProgramRoutes } from '../../../shared/html/programRoutes'
 import { scanPageText, type PageTextScanInput } from '../../../shared/runtimeText/scanPageText'
 import type { DocumentModel } from '../../../shared/workbench/document'
 import type { ToolTarget } from '../../../shared/workbench/tools'
@@ -28,8 +30,9 @@ export interface ProgramEditAnchor {
 export function programSelectionContext(model: DocumentModel, entry: WebEntry, selection: readonly ToolTarget[], instruction: string) {
   if (model.kind !== 'course-v10') return
   const { project, resources } = model
-  const id = project.entry?.rootInstanceId, instance = id && project.instances[id]
-  if (!instance || instance.authoring?.programLink) return
+  const instance = singleProgramInstance(project)
+  if (!instance) return
+  const id = instance.id
   const original = entry.original && 'directory' in entry.original ? entry.original : undefined
   const path = original ? original.directory + original.entry : entry.path
   const files = componentProjectFiles(project, resources, path)
@@ -173,5 +176,8 @@ export function programSelectionContext(model: DocumentModel, entry: WebEntry, s
       nearby(file, hit.start, hit.end)
     }
   }
-  return { focus, anchors, observed: [...observed], related: related.length ? related : undefined, styles: styles.length ? styles : undefined }
+  const routes = inspectProgramRoutes(source)
+  if (routes) observed.add(path)
+  return { focus, anchors, observed: [...observed], related: related.length ? related : undefined, styles: styles.length ? styles : undefined,
+    routeBase: routes && { path, source, routes } }
 }

@@ -2,11 +2,19 @@
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { runInNewContext } from 'node:vm'
 import ExcelJS from 'exceljs'
 import { expect, it } from 'vitest'
+import { strFromU8, unzipSync } from 'fflate'
+import { InMemoryComponentCompilation } from '../../src/core/components/compilation/InMemoryComponentCompilation'
 import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
 import { captureComponentOperation } from '../../src/core/drivers/courseV10Operations'
+import { projectEntryDirectory } from '../../src/core/projectFiles/componentPlatform'
+import { buildPublishedCourseV4 } from '../../src/core/publish/componentPlatform/buildPublishedCourseV3'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
+import { createEsbuildComponentCompiler } from '../../src/main/workbench/contentApply/compilation/esbuildComponentCompiler'
+import { currentEmbeddedSources } from '../../src/main/workbench/workspaceEmbeddedReferences'
+import { packProgramWithCanvas } from '../../src/renderer/composition/programOriginal'
 import type { DocumentSnapshot } from '../../src/shared/workbench/document'
 
 function model(snapshot: DocumentSnapshot) {
@@ -50,6 +58,62 @@ async function author(host: DocumentHostService, initial: DocumentSnapshot, root
   return { tool, log, current: () => host.internalAPI.read(initial.documentId),
     stop: () => host.tools.stop(runId) }
 }
+
+it('embeds a workbook directly in a continuous program without placing a table on the reader page', async ({ onTestFinished }) => {
+  const root = await mkdtemp(join(tmpdir(), 'glx-program-book-'))
+  onTestFinished(() => rm(root, { recursive: true, force: true }))
+  const book = new ExcelJS.Workbook(), sheet = book.addWorksheet('报名')
+  sheet.addRows([['计划', '已报', '剩余', '内部备注'], [20, 14, { formula: 'A2-B2', result: -1 }, '私人名单']])
+  await book.xlsx.writeFile(join(root, '排期.xlsx'))
+  const host = new DocumentHostService(join(root, 'state'))
+  const initial = await host.internalAPI.create({ kind: 'course-v10', project: createBlankCourseProjectV10(),
+    resources: { assets: {}, components: {} } }, '导览.glx')
+  const { tool, current, stop } = await author(host, initial, root)
+  onTestFinished(stop)
+  const path = 'entry.html'
+  const html = '<!doctype html><h1>预约</h1><output></output><script>document.querySelector("output").value=workbook.sheet("报名").cell("C2")</script>'
+  await tool('project.apply', { path, intent: 'program.set', content: html })
+  await tool('project.read', { path })
+  const before = await current()
+  const { workbook } = await tool('project.apply', { path, intent: 'insert', from: '排期.xlsx',
+    content: JSON.stringify({ sheet: '报名', read: ['C2'] }) })
+  const after = await current(), id = model(after).project.entry!.rootInstanceId
+  expect(after.undoDepth).toBe(before.undoDepth + 1)
+  expect(projectEntryDirectory(after.model)?.workbook).toMatchObject({ path: workbook, sheet: '报名', read: ['C2'] })
+  expect(Object.keys(model(after).project.instances)).toEqual([id])
+  const originals = currentEmbeddedSources(model(after))
+  expect(originals.find(item => item.format === 'xlsx')).toMatchObject({ name: '排期.xlsx', views: [], readers: [{ id }] })
+  const history = async (type: 'undo' | 'redo') => {
+    expect(await host.internalAPI.dispatch({ documentId: initial.documentId, epoch: initial.epoch, actor: 'human',
+      baseRevision: (await current()).revision, operationId: type, mutation: { type } })).toMatchObject({ status: 'applied' })
+  }
+  await history('undo')
+  expect(currentEmbeddedSources(model(await current())).some(item => item.format === 'xlsx')).toBe(false)
+  await history('redo')
+  expect((await tool('project.read', { path })).note).toContain(workbook)
+  const sheetData = JSON.parse((await tool('project.read', { path: workbook })).content)
+  expect(sheetData.programs).toHaveLength(1)
+  expect(sheetData.sheets[0].cells).toContainEqual(expect.objectContaining({ cell: 'C2', value: 6, formula: 'A2-B2' }))
+  await tool('project.apply', { path: workbook, content: JSON.stringify({ edits: [{ sheet: '报名', cell: 'B2', value: 18 }] }) })
+  const saved = join(root, '当前稿.glx')
+  await host.internalAPI.save(initial.documentId, saved)
+  const cold = model(await new DocumentHostService(join(root, 'cold')).internalAPI.open(saved))
+  const entry = cold.project.instances[id]
+  expect(JSON.parse(entry.authoring!.workbookProgram!.values)).toEqual({ name: '报名', cells: { C2: 2 } })
+  expect(entry.data).toMatchObject({ html })
+  const files = unzipSync((await packProgramWithCanvas(cold, id)).bytes)
+  expect(Object.keys(files)).toEqual(['index.html'])
+  const { payload } = await buildPublishedCourseV4({ project: cold.project, assetBytes: cold.resources.assets },
+    { compilation: new InMemoryComponentCompilation(createEsbuildComponentCompiler()) })
+  expect(payload.assets).toEqual({})
+  for (const output of [strFromU8(files['index.html']), (payload.instances[id].data as { html: string }).html]) {
+    const script = /<script[^>]*>(.*?)<\/script>/s.exec(output)![1]
+    const reader = runInNewContext(script + ';window.workbook.sheet("报名")', { window: {} })
+    expect(reader.cell('C2')).toBe(2)
+    expect(() => reader.cell('D2')).toThrow('没有开放')
+    expect(output).not.toMatch(/私人名单|内部备注|排期\.xlsx|workbooks\//)
+  }
+}, 30000)
 
 it('shares visible cells without trial inputs and preserves the program and its readings when disconnected', async ({ onTestFinished }) => {
   const root = await mkdtemp(join(tmpdir(), 'glx-direct-readings-'))

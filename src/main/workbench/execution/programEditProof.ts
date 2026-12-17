@@ -1,7 +1,9 @@
 import { equalComponentValue } from '../../../shared/componentValue'
+import { singleProgramInstance } from '../../../core/course/embeddedProgram'
 import { programCanvasEntry, programMemberText } from '../../../core/course/embeddedProgramFiles'
 import { createHtmlSourceLocator, hasHtmlItemAddress } from '../../../shared/html/htmlSourceLocator'
 import { indexHtmlElements, scanHtmlSource, type HtmlSpan } from '../../../shared/html/htmlSourceScanner'
+import { inspectProgramRoutes } from '../../../shared/html/programRoutes'
 import type { DocumentSnapshot } from '../../../shared/workbench/document'
 import type { ToolTarget } from '../../../shared/workbench/tools'
 
@@ -13,6 +15,7 @@ export interface ProgramEditProof {
   changed: string[]
   unchanged: string[]
   selectedText?: string[]
+  routeChanges?: string[]
   unverified?: string[]
   members?: { changed: string[]; totalChanged: number; unchanged: number }
 }
@@ -20,12 +23,9 @@ export interface ProgramEditProof {
 function page(snapshot: DocumentSnapshot) {
   if (snapshot.model.kind !== 'course-v10') return
   const { project } = snapshot.model
-  const id = project.entry?.rootInstanceId
-  if (!id || project.rootIds.length !== 1) return
-  const instance = project.instances[id], data = instance?.data
-  if (!instance || !data || typeof data !== 'object' || Array.isArray(data) || typeof data.html !== 'string'
-    || instance.authoring?.programLink) return
-  const source = data.html, { tokens } = scanHtmlSource(source)
+  const instance = singleProgramInstance(project), data = instance?.data
+  if (!instance || !data || typeof data !== 'object' || Array.isArray(data) || typeof data.html !== 'string') return
+  const id = instance.id, source = data.html, { tokens } = scanHtmlSource(source)
   const read = (span: HtmlSpan) => source.slice(span.start, span.end)
   const { elements } = indexHtmlElements(source, tokens)
   const markup = (match: RegExp) => elements.filter(el => match.test(el.name)).map(el => read(el.full))
@@ -57,9 +57,33 @@ function page(snapshot: DocumentSnapshot) {
     overrides: Object.fromEntries(Object.entries(records).filter(([, record]) => record.overrides.style)
       .map(([key, record]) => [key, record.overrides.style])),
   }
-  return { id, locator: createHtmlSourceLocator(source), records, elements, read, members,
+  return { id, source, locator: createHtmlSourceLocator(source), records, elements, read, members,
     headings: markup(/^(?:title|h[1-6])$/), scripts: markup(/^script$/), handlers, modules: data.modules,
     styles }
+}
+
+/** Report only differences grounded in the published source of these two
+ * revisions. An address in a changed script is not a portable action ID. */
+function describeRoutes(before: string, after: string) {
+  const a = inspectProgramRoutes(before), b = a && inspectProgramRoutes(after)
+  if (!a || !b || a.name !== b.name) return []
+  const lines: string[] = []
+  const ids = new Set(a.pages.map(p => p.id))
+  if (ids.size === b.pages.length && b.pages.every(p => ids.has(p.id))
+    && b.pages.some((p, i) => p.id !== a.pages[i]?.id))
+    lines.push('当前页序为「' + b.pages.map(p => p.title).join(' → ') + '」。')
+  for (const condition of b.conditions) {
+    const prior = a.conditions.find(item => item.key === condition.key)
+    if (prior && prior.value !== condition.value)
+      lines.push('当前条件为「' + (condition.description ?? condition.label) + '」。')
+  }
+  for (const action of b.fixed) {
+    const prior = a.fixed.find(item => item.key === action.key)
+    const target = b.pages.find(p => p.id === action.target)
+    if (prior && target && prior.target !== action.target)
+      lines.push('「' + action.label + '」当前指向「' + target.title + '」。')
+  }
+  return lines
 }
 
 /** Whether a style or its source selector inputs changed. This decides when
@@ -87,6 +111,8 @@ export function programEditProof(before: DocumentSnapshot, after: DocumentSnapsh
   parts('标题源码', a.headings, b.headings)
   parts('脚本源码', a.scripts, b.scripts)
   parts('事件属性', a.handlers, b.handlers)
+  const routeChanges = changed.includes('脚本源码') || changed.includes('事件属性')
+    ? describeRoutes(a.source, b.source) : []
   if (a.modules || b.modules) compare('程序模块', a.modules, b.modules)
   const stylesChanged = !equalComponentValue(a.styles, b.styles)
   if (stylesChanged) changed.push('样式或选择器属性')
@@ -171,6 +197,7 @@ export function programEditProof(before: DocumentSnapshot, after: DocumentSnapsh
     parts('未选同标签元素源码', peers(a, oldTargets), peers(b, newTargets))
   }
   return { beforeRevision: before.revision, revision: after.revision, stylesChanged, changed, unchanged,
+    ...(routeChanges.length && { routeChanges }),
     ...(names.size > 1 && { members: { changed: changedFiles.slice(0, 6), totalChanged: changedFiles.length, unchanged: unchangedFiles } }),
     ...(selectedText.length && { selectedText }), ...(unverified.size && { unverified: [...unverified] }) }
 }

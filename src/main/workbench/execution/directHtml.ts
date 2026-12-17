@@ -26,13 +26,13 @@ export const webManuscript = z.object({
 export async function prepareWebManuscript(input: unknown, workspace: string) {
   const parsed = webManuscript.safeParse(input)
   if (!parsed.success) return input // advanced workflow or a previous client
-  const { html, from, title, offline, continueAfterSave } = parsed.data
+  const { html, from, workbook, title, offline, continueAfterSave } = parsed.data
   const head = typeof html === 'string' ? html : html?.[0] ?? ''
   const label = title?.trim() || (from ? win32.parse(from).name : decodeHtmlEntities(/<title\b[^>]*>([^<]+)<\/title\s*>/i.exec(head)?.[1] ?? ''))
   const stem = assetName((label.replace(/\s+/g, ' ').trim().slice(0, 80) || '互动作品') + '.glx').slice(0, -4)
   const names = await availableProgramNames(workspace, stem + '.glx', offline ? stem + '.html' : undefined)
   return { action: 'start', program: { create: names.saveAs!, ...(from ? { from } : { html }), ...(offline && { offline: names.offline! }),
-    ...(!continueAfterSave && { finish: true }) } }
+    ...(workbook && { workbook }), ...(!continueAfterSave && { finish: true }) } }
 }
 
 /** Source webpages are host-held files. Only original images are delivered inline. */
@@ -114,11 +114,13 @@ function chatAssets(assets: Awaited<ReturnType<typeof selectedAssets>>) {
 }
 
 export async function linkedWebPages(attachments: InputContext['attachments'], materials?: AttachmentService) {
-  if (!attachments.some(isDirectHtmlPageReference)) return
-  const pages = chatAssets(await selectedAssets(attachments, materials, true))
-    .filter(file => isDirectHtmlPageReference(file.reference) && !/[<>"?#%&\x00-\x1f]/.test(file.name))
-  return pages.length ? new Map(pages.map(({ name, reference }) => [reference.attachmentId,
-    '可用的本地成品 <iframe src="' + name + '"></iframe>。直接引用即可离线运行并保留原件关联，无需先读源码。'])) : undefined
+  if (!attachments.some(ref => isDirectHtmlPageReference(ref) || ref.representationId === 'original-image')) return
+  const files = chatAssets(await selectedAssets(attachments, materials, true))
+    .filter(file => file.name.trim() === file.name && !/[<>"?#%&\x00-\x1f]/.test(file.name))
+  return files.length ? new Map(files.map(({ name, reference }) => [reference.attachmentId,
+    isDirectHtmlPageReference(reference)
+      ? '可用的本地成品 <iframe src="' + name + '"></iframe>。直接引用即可离线运行并保留原件关联，无需先读源码。'
+      : 'GLX 内联网页可用 <img src="assets/' + name + '">，交稿时自动收录原图。'])) : undefined
 }
 
 function isHtml(source: string) {

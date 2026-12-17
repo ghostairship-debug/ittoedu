@@ -3,6 +3,15 @@ import { z } from 'zod'
 import { projectFileToolSchemas } from '../../src/core/tools/ProjectFileTools'
 import { compactToolInputError } from '../../src/core/tools/ToolInputDiagnostic'
 
+it('reports the missing replacement inside a supplied edit instead of asking for a workspace link', () => {
+  const input = { path: 'roots/guide.program/index.html', edits: [{ old: 'room:"大厅"', 'room:"剧场"': '' }] }
+  const parsed = projectFileToolSchemas['project.apply'].safeParse(input)
+  if (parsed.success) throw new Error('A malformed patch cannot be applied')
+  const result = compactToolInputError(parsed.error, { name: 'project.apply', input })
+  expect(result.data).toMatchObject({ inputField: 'edits.0.new' })
+  expect(result.message).not.toContain('workspaceLink')
+})
+
 it.each([false, true])('repairs the mistaken edits intent in place, batched=%s', batched => {
   const patch = { path: 'pages/02/choice.data.json', intent: 'edits', edits: [{ old: '基数不同。', new: '基数不同。先查漏，再节电。' }] }
   const input = batched ? { operations: [patch] } : patch, call = { name: 'project.apply', input }

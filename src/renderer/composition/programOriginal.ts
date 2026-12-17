@@ -17,6 +17,7 @@ import { applyPageDraftStyle } from '../../shared/html/pageDraftStyle'
 import type { HtmlSourceEditLeafCommand } from '../../shared/html/sourceEditCommands'
 import { resourceContentSha256Async } from '../../shared/resourceContent'
 import { portableWorkbookHtml } from '../../shared/workbench/workbookRuntime'
+import { programRelativePath } from '../../shared/workbench/embeddedProgramFiles'
 import type { RegisteredWorkspaceRoot, WorkspaceFilesAPI } from '../../shared/workbench/workspaceFiles'
 import type { CapturedCourseTarget } from '../documents/CourseV10DocumentBridge'
 import { bytesToDataUrl } from '../export/base64'
@@ -92,6 +93,10 @@ export async function packProgramWithCanvas(target: ProgramTarget, id: string) {
   const name = original?.name ?? '网页源码', entry = original?.entry ?? 'index.html'
   const records: HtmlAuthoringRecords = structuredClone(instance.authoring?.records ?? {})
   const notices: string[] = []
+  if (instance.authoring?.programCameras?.length)
+    notices.push('源码包不含工作台镜头。请用 GLX 或离线网页播放镜头路线。')
+  if (instance.authoring?.programBookmarks?.length)
+    notices.push('源码包不含讲解书签。请在 GLX 中查看。')
   const urls = new Map<string, string>()
   const assetUrl = (id: string) => {
     const bytes = target.resources.assets[id], mime = target.project.assets[id]?.mimeType
@@ -126,6 +131,13 @@ export async function packProgramWithCanvas(target: ProgramTarget, id: string) {
   // for a pre-existing translate declaration or a percentage anchor.
   const hasTranslate = /\btranslate\s*:/i.test(data.html + '\n' + (data.css ?? ''))
   const live = createHtmlSourceLocator(data.html)
+  const relativeImages = new Map<string, string | null>()
+  for (const file of instance.authoring?.programOriginal?.files ?? []) {
+    const digest = target.project.assets[file.assetId]?.programFileVersion
+    if (!digest || file.path === entry) continue
+    const token = 'cw-resource:' + digest
+    relativeImages.set(token, relativeImages.has(token) ? null : programRelativePath(entry, file.path))
+  }
   for (const [key, record] of Object.entries(records)) {
     const { binding, overrides } = record
     if (binding.path[0]?.tag !== 'body' && binding.path[0]?.tag !== 'head')
@@ -136,7 +148,13 @@ export async function packProgramWithCanvas(target: ProgramTarget, id: string) {
     const located = location && original && equalComponentValue(location.path, original.path) &&
       equalComponentValue(original.scope, record.scope ?? {}) ? original : undefined
     if (record.kind === 'image') {
-      binding.baseline = located ? located.value : resourceUrl(binding.baseline, true)
+      // A script-created image has no static <img> slot to patch. Its DOM
+      // still reads the original relative src from the extracted directory.
+      // Match that value so the portable record can reapply a move or swap.
+      const relative = relativeImages.get(binding.baseline)
+      if (!located && relative === null)
+        notices.push('动态图片有多份相同内容的源文件，无法确认原路径。源码包保留修改记录，请在浏览器核对图片位置与替换结果。')
+      binding.baseline = located ? located.value : relative ?? resourceUrl(binding.baseline, true)
       if (overrides.src) overrides.src = resourceUrl(overrides.src, true)
     }
     if (!located) continue
@@ -189,8 +207,15 @@ export async function packProgramWithCanvas(target: ProgramTarget, id: string) {
 }
 
 export async function expandProgramOriginal(target: ProgramTarget, id: string, files: WorkspaceFilesAPI,
-  root: RegisteredWorkspaceRoot): Promise<{ path: string; count: number }> {
+  root: RegisteredWorkspaceRoot): Promise<{ path: string; count: number; projected?: boolean }> {
   const original = await readProgramOriginal(target, id)
+  // Use the same editable files the source editor sees. Keep dynamic canvas
+  // overrides and workbook bindings in GLX; exporting a portable snapshot here
+  // would bake those changes into a second owner.
+  const changed = programCanvasEntry(target.project.instances[id], target.resources.assets, 'materialize')?.changed
+  for (const [path, text] of changed ?? []) {
+    original.files[path] = new TextEncoder().encode(programMemberWithBom(original.files[path], text))
+  }
   const inputs = Object.entries(original.files).map(([name, bytes]) => ({ name, bytes: Uint8Array.from(bytes) }))
   const { workspaceId, rootEntryId } = root
   // Only a successful, exclusive mkdir gives us the destination. Never merge with a listed directory.
@@ -211,6 +236,6 @@ export async function expandProgramOriginal(target: ProgramTarget, id: string, f
       throw new Error('网页源码未完整展开，未关联此目录。已写入的副本保留在「' + name + '」。' +
         (error instanceof Error ? error.message : String(error)), { cause: error })
     }
-    return { path: name + '/' + original.entry, count: inputs.length }
+      return { path: name + '/' + original.entry, count: inputs.length, ...(changed?.size && { projected: true }) }
   }
 }

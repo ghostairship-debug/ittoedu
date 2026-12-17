@@ -51,7 +51,8 @@ it('offers original webpages by iframe path and retains only referenced cards an
   const programGuide = [...(await linkedWebPages(files, materials))!.values()].join('\n')
   expect(programGuide).toContain('<iframe src="试算-2.html"></iframe>')
   expect(programGuide).toContain('离线运行')
-  expect(programGuide).not.toMatch(/路演|试算\.html|题#目|keepLocal|小狗|attachmentId/)
+  expect(programGuide).toContain('<img src="assets/小狗.png">')
+  expect(programGuide).not.toMatch(/路演|试算\.html|题#目|keepLocal|attachmentId/)
   expect(await linkedWebPages(pages.slice(0, 2), materials)).toBeUndefined()
   expect(guide).not.toMatch(/路演|keepLocal|本地试算程序|附件正文|attachmentId/)
   expect(read).not.toHaveBeenCalled()
@@ -101,6 +102,8 @@ it('accepts HTML only as a whole original reference and never broadens regular s
 
 it('keeps original bytes for the referenced frozen images without claiming other files of the same name', async () => {
   const { materials, attachments, red, blue, read } = await imageFixture()
+  const links = await linkedWebPages(attachments, materials)
+  expect([...links!.keys()]).toEqual([attachments[3]!.attachmentId, attachments[5]!.attachmentId])
   expect((await directHtmlFiles(attachments, materials)).map(item => item.path)).toEqual([
     'assets/小狗.png', 'assets/小狗-3.png', 'assets/小狗-2.png', 'assets/图_1-2.png', 'assets/图_1.png',
   ])

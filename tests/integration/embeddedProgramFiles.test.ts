@@ -122,6 +122,46 @@ it('uses the actual canvas text in the editable entry, subsequent script changes
   expect(strFromU8(files[code])).toContain('finish=7')
 })
 
+it('does not guess a dynamic image path from two identical assets', async () => {
+  const model = await sample(`<main></main><script>
+    document.querySelector("main").innerHTML='<img src="../图/地图.svg"><img src="../图/备用.svg">'
+  </script>`, { '图/备用.svg': svg('red') })
+  card(model).authoring!.records = {
+    map: { kind: 'image', binding: { kind: 'dom', path: [{ tag: 'main', index: 0 }, { tag: 'img', index: 0 }],
+      baseline: 'cw-resource:' + resourceContentSha256(raw(model, map)) }, overrides: { geometry: { translateY: -8 } } },
+  }
+  const portable = await packProgramWithCanvas(model, 'card')
+  expect(portable.notices.join('')).toContain('无法确认原路径')
+  const url = readHtmlAuthoringRecords(strFromU8(unzipSync(portable.bytes)[entry])).map.binding.baseline
+  expect(url).toMatch(/^data:image\//)
+})
+
+it('reconnects a moved script-created image to its editable relative file in the portable source', async () => {
+  const model = await sample('<main></main><script>document.querySelector("main").innerHTML=\'<img src="../图/地图.svg">\'</script>')
+  const image = 'cw-resource:' + resourceContentSha256(raw(model, map))
+  expect((card(model).data as WebData).html).toContain(image)
+  card(model).authoring!.records = {
+    map: { kind: 'image', binding: { kind: 'dom', path: [{ tag: 'main', index: 0 }, { tag: 'img', index: 0 }], baseline: image },
+      overrides: { geometry: { translateY: -8 } } },
+  }
+  const source = strFromU8(unzipSync((await packProgramWithCanvas(model, 'card')).bytes)[entry])
+  expect(readHtmlAuthoringRecords(source).map).toMatchObject({ binding: { baseline: '../图/地图.svg' }, overrides: { geometry: { translateY: -8 } } })
+  expect(card(model).authoring!.records!.map.binding.baseline).toBe(image)
+})
+
+it('explains camera and bookmark omissions only for the authored features absent from portable source', async () => {
+  const model = await sample()
+  const author = card(model).authoring!
+  author.programBookmarks = [{ id: 'intro', title: '讲解起点' }]
+  const marks = await packProgramWithCanvas(model, 'card')
+  expect(marks.notices.join('')).toMatch(/不含讲解书签.*GLX/)
+  expect(marks.notices.join('')).not.toContain('镜头')
+  author.programCameras = [{ id: 'overview', title: '路线全景', kind: 'overview', zoom: 1 }]
+  const both = await packProgramWithCanvas(model, 'card')
+  expect(both.notices.join('')).toMatch(/不含工作台镜头.*GLX.*离线网页.*不含讲解书签/)
+  expect(strFromU8(unzipSync(both.bytes)[entry])).not.toMatch(/讲解起点|路线全景/)
+})
+
 it('retains the exact duplicate chosen for a drag and a cleared caption over an inlined stylesheet', async () => {
   const added = await sample('<link rel="stylesheet" href="site.css"><p>左</p><p>相同</p><p>相同</p>' + html)
   const source = (card(added).data as WebData).html, start = source.lastIndexOf('相同')

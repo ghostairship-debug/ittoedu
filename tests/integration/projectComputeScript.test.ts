@@ -2,10 +2,12 @@
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
+import sharp from 'sharp'
 import { expect, it, vi } from 'vitest'
 import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
 import { PayloadCompiler } from '../../src/core/execution/PayloadCompiler'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
+import { AttachmentService } from '../../src/main/workbench/attachments/AttachmentService'
 import type { ComputeBackend } from '../../src/main/workbench/compute/ComputeBackend'
 import { ComputeJobService } from '../../src/main/workbench/compute/ComputeJobService'
 import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
@@ -18,6 +20,67 @@ import { serializeModelPayload } from '../../src/main/workbench/providers/ModelP
 import type { ModelProvider, ModelSelection } from '../../src/shared/workbench/modelProvider'
 
 const script = 'tools/boundary.py'
+
+it('gives the opening author the image geometry and returns a standalone calculation without a model polling turn', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'opening-compute-'))
+  const host = new DocumentHostService(path.join(root, 'documents'))
+  const materials = new AttachmentService({ directory: path.join(root, 'materials') })
+  const bytes = await sharp({ create: { width: 10, height: 6, channels: 4, background: '#ffbb3301' } })
+    .extend({ left: 3, top: 2, bottom: 1, right: 4, background: '#00000000' }).png({ palette: true }).toBuffer()
+  const image = await materials.receiveBytes({ name: '玩具.png', bytes, source: { kind: 'paste' } })
+  const start = vi.fn<ComputeBackend['start']>(async () => ({
+    done: Promise.resolve({ exitCode: 0, stdout: 'seats=42', stderr: '', truncated: false, cancelled: false }),
+    cancel: async () => true,
+  }))
+  const compute = new ComputeJobService({ directory: path.join(root, 'jobs'),
+    backend: { kind: 'native-python', availability: async () => ({ available: true }), start } })
+  const images = new ImageGenerationService({ directory: path.join(root, 'images'),
+    provider: { generate: async () => { throw new Error('no images') } } })
+  host.tools.configureHostServices({ jobs: new HostJobService({ images, compute }), compute })
+  const selection: ModelSelection = { model: 'fixture', connection: { id: 'fixture', revision: 1, provider: 'fixture',
+    protocol: 'openai-chat', baseURL: 'https://fixture.invalid', accountId: 'fixture', auth: { kind: 'api-key', credentialRef: 'fixture' },
+    billing: { kind: 'unknown' }, capabilities: { tools: 'supported', stream: 'supported', vision: 'supported', reasoning: 'unknown' } } }
+  let turn = 0
+  const provider: ModelProvider = { async *stream(request) {
+    const current = ++turn
+    if (current === 1) {
+      const parts = request.messages.find(m => m.role === 'user' && Array.isArray(m.content))?.content
+      expect(parts).toEqual(expect.arrayContaining([
+        { type: 'text', text: expect.stringContaining('原图 image/png，17×9 px，' + bytes.length + ' 字节') },
+        { type: 'text', text: expect.stringContaining('非透明范围 {"x":3,"y":2,"width":10,"height":6}') },
+        { type: 'text', text: expect.stringContaining('<img src="assets/玩具.png">') },
+        { type: 'image_url', image_url: { url: 'data:image/png;base64,' + bytes.toString('base64') } },
+      ]))
+    }
+    if (current === 3) expect(JSON.stringify(request.messages)).toContain('seats=42')
+    const calls = current === 1 ? [{ id: 'discover', name: 'tools.load', argumentsText: '{"names":["compute.run"]}' }]
+      : current === 2 ? [{ id: 'calculate', name: 'compute.run', argumentsText: JSON.stringify({ code: 'print("seats=42")' }) }] : []
+    yield { type: 'response.completed', requestId: request.requestId, sequence: 1, actualModel: 'fixture', responseId: request.requestId,
+      nativeResponse: {}, finishReason: calls.length ? 'tool_calls' : 'stop', toolCalls: calls,
+      assistant: { role: 'assistant', content: calls.length ? '' : '共42个座位', ...(calls.length ? { tool_calls: calls.map(call => ({
+        id: call.id, type: 'function' as const, function: { name: call.name, arguments: call.argumentsText } })) } : {}) } }
+  } }
+  const engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, provider, files: host.agentFiles, materials,
+    runs: new ExecutionRunStore(path.join(root, 'runs')), events: new ExecutionEventStore({ directory: path.join(root, 'events') }),
+    initialCompiler: new PayloadCompiler({ attachments: materials, serializePayload: serializeModelPayload }) })
+  try {
+    const instruction = '根据图片和资料统计座位数。'
+    const opened = await engine.start({ conversationId: 'author', taskId: 'seats', selection, instruction, permission: 'workspace',
+      workspaceRoot: root, documents: [], inputContext: { id: 'images', capturedAt: Date.now(), instruction, context: [],
+        attachments: [{ attachmentId: image.id, representationId: 'original-image', role: 'reference', delivery: 'inline' }] } })
+    const ended = await engine.wait(opened.runId)
+    expect(ended.status, JSON.stringify(ended.failure)).toBe('completed')
+    expect(ended.requests).toHaveLength(3)
+    expect(ended.tools.map(t => t.call.name)).toEqual(['tools.load', 'compute.run', 'job.wait'])
+    expect(ended.tools[2]).toMatchObject({ origin: 'host', result: { kind: 'read', data: { status: 'ready',
+      output: { entries: [{ stream: 'stdout', message: 'seats=42' }] } } } })
+    expect(start).toHaveBeenCalledOnce()
+  } finally {
+    await engine.shutdown()
+    await rm(root, { recursive: true, force: true, maxRetries: 4 })
+  }
+})
+
 const code = `# /// script
 # dependencies = [
 #     "openpyxl>=3.1,<4",  # workbook

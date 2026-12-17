@@ -5,7 +5,7 @@ import { createBlankProgramProject } from '../../src/core/course/createCoursePro
 import { readTrialAuthorField } from '../../src/core/course/trialAuthorField'
 import { createTrialPresentation } from '../../src/core/course/trialPresentation'
 import { programSelectionContext } from '../../src/main/workbench/execution/programSelectionContext'
-import { compileProgramEdit, prepareProgramEdit, refreshProgramEdit } from '../../src/main/workbench/execution/programSelectionEdit'
+import { compileProgramEdit, compileProgramSelection, prepareProgramEdit, refreshProgramEdit, refreshProgramSelection } from '../../src/main/workbench/execution/programSelectionEdit'
 import type { ToolTarget } from '../../src/shared/workbench/tools'
 
 beforeAll(async () => { await loadBuiltinComponentSource('guoling.html-program') })
@@ -32,6 +32,33 @@ function apply(html: string, edits: { old: string; new: string }[]) {
   }
   return html
 }
+
+it('uses each enclosing item key for identical buttons across successive multi-edits without requiring author IDs', () => {
+  const item = (key: string) => '<section data-key="' + key + '"><button class="join">报名</button></section>'
+  const html = '<style>.join{color:navy}</style>' + ['north', 'south', 'west'].map(item).join('')
+  const initial = model(html)
+  const selection = ['north', 'south'].map((key, index) => ({
+    writableTarget: 'handle-' + key,
+    base: selected(initial, { ...target, authorField: { kind: 'text', authorKey: key, initialValue: '报名',
+      scope: { 'dom:1:data-key': key }, binding: { kind: 'dom', baseline: '报名', path: [
+        { tag: 'body', index: 1 }, { tag: 'section', index }, { tag: 'button', index: 0, attributes: { class: 'join' } },
+      ] } } }),
+  }))
+  const edits = [{ target: 'handle-south', text: '南场', style: 'color:teal' },
+    { target: 'handle-north', text: '北场', style: 'color:teal' }]
+  expect(() => compileProgramSelection(selection, [...edits, edits[0]!], initial)).toThrow(/同一对象/)
+  expect(() => compileProgramSelection(selection, [...edits, { target: 'handle-west', text: '误改' }], initial)).toThrow(/writableTarget/)
+  const first = apply(html, compileProgramSelection(selection, edits, initial).edits)
+  expect(first).toContain(item('north').replace('报名', '北场') + item('south').replace('报名', '南场') + item('west'))
+  const next = refreshProgramSelection(selection, model(first))!
+  expect(next.map(({ base }) => [base.text, base.style])).toEqual([['北场', 'color:teal'], ['南场', 'color:teal']])
+  const second = apply(first, compileProgramSelection(next, [
+    { target: 'handle-north', style: '' }, { target: 'handle-south', style: 'color:maroon' },
+  ], model(first)).edits)
+  expect(second.match(/data-guoling-local/g)).toHaveLength(1)
+  expect(second).toContain('[data-key="south"] .join {\ncolor:maroon')
+  expect(second).toContain(item('west'))
+})
 
 it('patches the selected text node and native nested CSS in one ordinary file edit, then reopens and removes the local rule', () => {
   const base = selected()

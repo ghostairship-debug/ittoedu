@@ -16,9 +16,16 @@ const relativePath = text.refine(value => !/^(?:[a-z]:|[\\/])/i.test(value)
   && !value.replace(/\\/g, '/').split('/').some(part => !part || part === '.' || part === '..')
   && !value.includes(':') && !value.includes('\0'), 'Use an explicit relative output file without traversal')
 const inlineHtml = z.string().refine(value => value.trim().length > 0)
+export const programWorkbookSchema = z.strictObject({
+  attachmentId: text.optional(),
+  from: relativePath.regex(/\.xlsx$/i).optional(),
+  sheet: text,
+  read: z.array(text).min(1),
+}).refine(value => !!value.from !== !!value.attachmentId, '请选择已提供的 XLSX 附件或工作空间路径之一。')
 export const manuscriptSource = {
   html: z.union([inlineHtml, z.array(inlineHtml).min(1)]).optional().describe('完整 HTML 或按页排列的 HTML 数组。与 from 二选一。'),
   from: relativePath.regex(/\.html?$/i).optional().describe('已有多文件网页只交工作空间中的 HTML 入口相对路径，连同引用文件保存为可编辑工程。'),
+  workbook: programWorkbookSchema.optional().describe('单一程序可内嵌 Excel 原件。用附件 attachmentId 或工作空间相对路径 from，指定 sheet 与 read（如 ["B2"]）。网页用 workbook.sheet("表名").cell("B2") 读取，原表改动后会重算。仅开放选定读数。'),
 }
 export const hasOneManuscript = ({ html, from }: { html?: string | string[]; from?: string }) =>
   (html === undefined) !== (from === undefined)
@@ -28,6 +35,7 @@ export const inlineProgramSchema = z.object({
   offline: relativePath.regex(/\.html$/i).optional().describe('用户同时要离线网页时，填写要另存的 .html 相对路径。'),
   finish: z.literal(true).optional().describe('只需交付工程和已选的离线网页时设 true，软件按实际回执结束。仍需其他操作或验证时省略。'),
 }).strict().refine(hasOneManuscript, '请提交 html 或 from 之一。')
+  .refine(value => !value.workbook || !Array.isArray(value.html), '工作簿联动需提交一个完整 HTML 程序或入口文件。')
 export const existingDeliverySchema = z.object({
   target: fileSaveInputSchema.shape.target,
   saveAs: z.union([z.literal(true), relativePath.regex(/\.glx$/i)]).optional()
@@ -96,7 +104,8 @@ function newProjectNode(id: string, label: string, destination: string, kind: 'p
 
 // Inline authors and sealed workers share the same guarded create → apply → save receipts.
 function newWorkNodes(id: string, label: string, destination: string,
-  source: { content: string } | { from: WorkflowArtifactReference | string } | { slides: string[] }): WorkflowNode[] {
+  source: { content: string } | { from: WorkflowArtifactReference | string } | { slides: string[] },
+  workbook?: z.infer<typeof programWorkbookSchema>): WorkflowNode[] {
   const kind = 'slides' in source ? 'slides' : 'program'
   const name = kind === 'slides' ? '讲演' : '互动作品'
   const creation = newProjectNode(id, label, destination, kind, 'from' in source && typeof source.from !== 'string' ? source.from.$artifact.node : undefined)
@@ -105,7 +114,7 @@ function newWorkNodes(id: string, label: string, destination: string,
   const input = 'slides' in source
     ? { project, path: 'pages', intent: 'surface.add', firstPage: created('course', 'surfaces', '0', 'path'),
       pages: source.slides.map(content => ({ kind: 'slide', content })) }
-    : { project, path: 'entry.html', intent: 'program.set', ...source }
+    : { project, path: 'entry.html', intent: 'program.set', ...source, ...(workbook && { workbook }) }
   return [
     creation,
     { id: id + ':' + kind, label: label + ' · 装配' + name, kind: 'tool', needs: [creation.id],
@@ -115,11 +124,11 @@ function newWorkNodes(id: string, label: string, destination: string,
   ]
 }
 
-export function compileInlineProgram({ create, html, from, offline }: z.infer<typeof inlineProgramSchema>, instruction = ''): WorkflowDefinition {
-  const content = typeof html === 'string' ? independentHtmlSlides(html) ?? html : html
+export function compileInlineProgram({ create, html, from, workbook, offline }: z.infer<typeof inlineProgramSchema>, instruction = ''): WorkflowDefinition {
+  const content = typeof html === 'string' && !workbook ? independentHtmlSlides(html) ?? html : html
   const id = workflowTaskIdentity(create)
   const nodes = newWorkNodes(id, create, create, content === undefined ? { from: from! }
-    : typeof content === 'string' ? { content } : { slides: markSlideStepReveals(content, instruction) })
+    : typeof content === 'string' ? { content } : { slides: markSlideStepReveals(content, instruction) }, workbook)
   if (offline) {
     const kind = Array.isArray(content) ? 'slides' : 'program'
     nodes.push({ id: id + ':export-' + kind, label: create + ' · 导出离线网页', kind: 'tool', needs: [id + ':save-' + kind],

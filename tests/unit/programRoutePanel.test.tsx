@@ -102,6 +102,21 @@ it('exposes editable data separately from navigation and keeps derived calculati
   expect(host.first.read().undoDepth).toBe(2)
 })
 
+it('identifies shared fields before a write and leaves the row overrides intact', async () => {
+  const { host, source } = await setup(`<script>
+    const common={price:25}
+    const trips=[{name:'东岸',...common},{name:'西岸',...common,price:30}]
+    document.body.textContent=trips.map(t=>t.name+t.price).join('/')
+  </script>`)
+  fireEvent.click(screen.getByLabelText('编辑数据「东岸」'))
+  expect(screen.getByText(/来自 common.price/)).toBeVisible()
+  fireEvent.change(screen.getByLabelText('价格'), { target: { value: '28' } })
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: '应用' })) })
+  expect(source().html).toContain('common={price:28}')
+  expect(source().html).toContain("name:'西岸',...common,price:30")
+  expect(host.first.read().undoDepth).toBe(1)
+})
+
 it('retains an unapplied list field across a moved script and the removal of the entire data group', async () => {
   const input = `<main></main><script>
     const trips=[{name:'湖畔',capacity:14},{name:'林间',capacity:16}]

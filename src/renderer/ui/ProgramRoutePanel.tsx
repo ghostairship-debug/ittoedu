@@ -85,11 +85,13 @@ function ProgramRouteEditor({ source, multiple, draft, setDraft }: {
   // never inherits its offsets or silently adopts a same-named target.
   function control(id: string, label: string, initial: string, edit: (value: string) => ProgramStructureEdit | undefined,
     input: (props: { 'aria-label': string; value: string; disabled: boolean; onChange(event: { target: { value: string } }): void }) => ReactNode,
-    caption = label) {
+    caption = label, sharedField?: string) {
     const pending = draft?.id === id && draft.html === html
     const proposal = pending ? edit(draft.value) : undefined
     return <div key={id} className="program-route__control">
-      <label title={caption === label ? undefined : label}><span>{caption}</span>{input({ 'aria-label': label, value: pending ? draft.value : initial, disabled: !!draft && !pending,
+      <label title={caption === label ? undefined : label}><span>{caption}</span>
+        {sharedField && <small>来自 {sharedField}，改动会同步到所有引用处。</small>}
+        {input({ 'aria-label': label, value: pending ? draft.value : initial, disabled: !!draft && !pending,
         onChange: event => {
           const value = event.target.value
           setDraft(value === initial ? undefined : { id, label, value, html })
@@ -120,14 +122,18 @@ function ProgramRouteEditor({ source, multiple, draft, setDraft }: {
       </DndContext>
       {current && <div className="program-route__fields">
         <strong>{current.title}</strong>
-        {current.fields.map(({ key, value }) => control('field:' + key, fieldLabel(key), String(value),
+        {current.fields.map(field => {
+          const { key, value } = field
+          return control('field:' + key, fieldLabel(key), String(value),
           input => {
             if (!list) return { kind: 'field', id: current.id, key, value: input }
             if (typeof value === 'number' && (!input || !Number.isFinite(Number(input)))) return
             return { kind: 'field', group: list.key, id: current.id, key,
               value: typeof value === 'number' ? Number(input) : typeof value === 'boolean' ? input === 'true' : input }
           }, props => typeof value === 'boolean' ? <select {...props}><option value="true">是</option><option value="false">否</option></select>
-            : typeof value === 'number' ? <input {...props} type="number" step="any" /> : <textarea {...props} rows={2} />))}
+            : typeof value === 'number' ? <input {...props} type="number" step="any" /> : <textarea {...props} rows={2} />,
+          fieldLabel(key), 'source' in field && typeof field.source === 'string' ? field.source : undefined)
+        })}
       </div>}
       {fixed && !sortable && fixed.length > 1
         ? <details className="program-route__links"><summary>固定跳转 · {fixed.length} 个按钮</summary>{fixed}</details>

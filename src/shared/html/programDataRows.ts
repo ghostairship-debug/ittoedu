@@ -2,7 +2,8 @@ import type { AnyNode } from 'acorn'
 import { isFunction, number, property, scripts, string, syntax, type Syntax } from './programRouteSyntax'
 
 type Scalar = string | number | boolean
-type Field = { key: string; value: Scalar }
+type Field = { key: string; value: Scalar; source?: string }
+type Span = { start: number; end: number }
 export interface ProgramDataRows {
   name: string
   key: string
@@ -110,36 +111,94 @@ function checkOrder(binding: string, ast: Syntax) {
   return iterated ? undefined : '未找到按当前顺序展示此列表的代码。'
 }
 
+/** A const binding alone does not make an object immutable. Follow only
+ * literal declarations whose uses are reads or object spreads. */
+function spreadSources(ast: Syntax) {
+  const sources = new Map<string, Extract<AnyNode, { type: 'ObjectExpression' }>>()
+  for (const node of ast.nodes) {
+    if (node.type !== 'VariableDeclarator' || node.init?.type !== 'ObjectExpression' || ast.script(node).attribute) continue
+    const declaration = ast.parent(node), id = ast.ref(node.id)
+    if (id && declaration?.type === 'VariableDeclaration' && declaration.kind === 'const') sources.set(id, node.init)
+  }
+  for (const node of ast.nodes) {
+    if (node.type !== 'Identifier') continue
+    const id = ast.ref(node)
+    if (!id || !sources.has(id)) continue
+    const use = ast.parent(node)
+    if (use?.type === 'VariableDeclarator' && use.id === node ||
+      use?.type === 'Property' && !use.computed && use.key === node && !use.shorthand ||
+      use?.type === 'SpreadElement' && ast.parent(use)?.type === 'ObjectExpression') continue
+    if (use?.type === 'MemberExpression') {
+      if (use.property === node && !use.computed) continue
+      const operation = ast.parent(use)
+      if (!(operation?.type === 'AssignmentExpression' && operation.left === use ||
+        operation?.type === 'UpdateExpression' || operation?.type === 'UnaryExpression' && operation.operator === 'delete' ||
+        operation?.type === 'CallExpression' && operation.callee === use)) continue
+    }
+    sources.delete(id)
+  }
+  return sources
+}
+
 function inspect(html: string, pageName?: string) {
   const ast = syntax(scripts(html).inputs)
-  const groups: { model: ProgramDataRows; nodes: AnyNode[]; values: Map<string, AnyNode>[]; offset: number }[] = []
+  const sources = spreadSources(ast)
+  const groups: { model: ProgramDataRows; nodes: AnyNode[]; values: Map<string, Span>[]; offset: number }[] = []
   for (const node of ast.nodes) {
     if (node.type !== 'ArrayExpression' || !node.elements.length || ast.script(node).attribute) continue
     const list = owner(node, ast)
     if (!list || list.name === pageName) continue
-    const rows: ProgramDataRows['rows'] = [], nodes: AnyNode[] = [], values: Map<string, AnyNode>[] = []
+    const rows: ProgramDataRows['rows'] = [], nodes: AnyNode[] = [], values: Map<string, Span>[] = []
+    let unresolved = false
     for (const row of node.elements) {
       if (row?.type !== 'ObjectExpression') break
-      const fields: Field[] = [], entries = new Map<string, AnyNode>()
-      for (const item of row.properties) {
-        if (item.type !== 'Property' || item.kind !== 'init' || item.computed) break
-        const key = property(item.key, false), value = scalar(item.value)
-        if (!key || value === undefined || entries.has(key)) break
-        fields.push({ key, value })
-        entries.set(key, item.value)
+      const editable = new Map<string, Field>(), entries = new Map<string, Span>()
+      const add = (key: string, value: Scalar, node: AnyNode, source?: string) => {
+        const offset = ast.script(node).offset
+        editable.set(key, { key, value, ...(source && { source }) })
+        entries.set(key, { start: offset + node.start, end: offset + node.end })
       }
-      if (fields.length !== row.properties.length || !fields.length) break
+      // JavaScript applies properties left to right. An unknown spread can
+      // mask earlier values, never later explicit overrides.
+      for (const item of row.properties) {
+        if (item.type === 'SpreadElement') {
+          const object = sources.get(ast.ref(item.argument) ?? '')
+          if (!object) { unresolved = true; editable.clear(); continue }
+          const keys = new Set<string>()
+          const pure = object.properties.every(p => {
+            if (p.type !== 'Property' || p.computed || p.kind !== 'init' || scalar(p.value) === undefined) return false
+            const key = property(p.key, false)
+            if (!key || key === '__proto__' || keys.has(key)) return false
+            keys.add(key)
+            return true
+          })
+          if (!pure) unresolved = true
+          for (const p of object.properties) {
+            const key = p.type === 'Property' && property(p.key, p.computed)
+            if (!key || p.type !== 'Property') editable.clear()
+            else if (pure) add(key, scalar(p.value)!, p.value, ast.source(item.argument) + '.' + key)
+            else editable.delete(key)
+          }
+          continue
+        }
+        const key = property(item.key, item.computed), value = scalar(item.value)
+        if (!key) { unresolved = true; editable.clear() }
+        else if (value === undefined || item.kind !== 'init' || key === '__proto__') { unresolved = true; editable.delete(key) }
+        else add(key, value, item.value)
+      }
+      const fields = [...editable.values()]
       const label = ['title', 'name', 'label', 'caption'].map(key => fields.find(f => f.key === key)?.value).find(Boolean)
       const identity = fields.find(f => /^(id|key|slug|code)$/i.test(f.key))
       // When there is no business key, the caller pins the whole source
       // revision. The address refers to the literal, never to a displayed row.
       const id = identity ? identity.key + ':' + JSON.stringify(identity.value) : '@' + ast.key(row)
-      rows.push({ id, title: String(label ?? identity?.value ?? fields[0].value), fields: fields.filter(f => f !== identity) })
+      rows.push({ id, title: String(label ?? identity?.value ?? fields[0]?.value ?? '由程序生成'), fields: fields.filter(f => f !== identity) })
       nodes.push(row)
       values.push(entries)
     }
-    if (rows.length !== node.elements.length || new Set(rows.map(row => row.id)).size !== rows.length) continue
-    const orderIssue = list.orderIssue || checkOrder(list.binding, ast)
+    if (rows.length !== node.elements.length || new Set(rows.map(row => row.id)).size !== rows.length ||
+      unresolved && !rows.some(row => row.fields.length)) continue
+    const orderIssue = list.orderIssue || (unresolved ? '有些字段由程序生成。请在源码中核对顺序。' : checkOrder(list.binding, ast))
     const model = { name: list.name, key: ast.key(node), rows, orderIssue }
     groups.push({ model, nodes, values, offset: ast.script(node).offset })
   }
@@ -162,7 +221,7 @@ export function applyProgramDataEdit(html: string, edit: ProgramDataEdit): strin
     const span = values[index]?.get(edit.key)
     if (!field || !span || typeof field.value !== typeof edit.value ||
         typeof edit.value === 'number' && !Number.isFinite(edit.value)) return
-    return html.slice(0, offset + span.start) + JSON.stringify(edit.value).replace(/</g, '\\u003c') + html.slice(offset + span.end)
+    return html.slice(0, span.start) + JSON.stringify(edit.value).replace(/</g, '\\u003c') + html.slice(span.end)
   }
   if (model.orderIssue || edit.ids.length !== nodes.length || new Set(edit.ids).size !== nodes.length) return
   const source = new Map(model.rows.map((row, i) => [row.id, html.slice(offset + nodes[i].start, offset + nodes[i].end)]))

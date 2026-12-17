@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
-import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
+import { loadBuiltinComponentSource } from '../../src/core/components/source/builtinSources'
+import { createBlankCourseProjectV10, createBlankProgramProject } from '../../src/core/course/createCourseProjectV10'
 import { applyOfficeContent } from '../../src/main/workbench/office/OfficeContentService'
 import { projectEmbeddedOffice } from '../../src/main/workbench/office/embeddedOfficeProjection'
 import { projectEmbeddedWorkbook } from '../../src/main/workbench/office/embeddedWorkbookProjection'
@@ -29,6 +30,61 @@ async function notice(text: string) {
     type: 'bind', id: 'count', start: text.indexOf('20'), text: '20', value: '20', paragraphId: 'p0',
   } })
 }
+
+it('edits a workbook behind a program root, including undo, redo and saving the focused cell with no table placement', async ({ onTestFinished }) => {
+  Object.assign(HTMLDialogElement.prototype, {
+    showModal(this: HTMLDialogElement) { this.open = true }, close(this: HTMLDialogElement) { this.open = false },
+  })
+  if (!HTMLElement.prototype.scrollIntoView) {
+    Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { configurable: true, value() {} })
+    onTestFinished(() => { Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView') })
+  }
+  vi.stubGlobal('desktopAPI', { embeddedWorkbook: projectEmbeddedWorkbook })
+  await loadBuiltinComponentSource('guoling.html-program')
+  const project = createBlankProgramProject('夜游')
+  const id = project.rootIds[0], sheet = '场次'
+  const { bytes } = await applyOfficeContent(undefined, { format: 'xlsx', operation: 'create',
+    sheets: [{ name: sheet, rows: [['场次', '名额'], ['夜场', 18]] }] })
+  project.assets.book = { id: 'book', path: 'workbooks/book.xlsx', filename: '报名.xlsx', workbookVersion: resourceContentSha256(bytes) }
+  project.assets.unused = { ...project.assets.book, id: 'unused', path: 'workbooks/unused.xlsx', filename: '旧表.xlsx' }
+  const html = '<main>人工标题</main><script>document.querySelector("main").append(workbook.sheet("场次").cell("B2"))</script>'
+  project.instances[id].data = { html }
+  project.instances[id].authoring = { workbookProgram: {
+    assetId: 'book', sheet, read: ['B2'], values: JSON.stringify({ name: sheet, cells: { B2: 18 } }),
+  } }
+  const host = await createV10StoreHost(project, { assets: { book: bytes, unused: bytes }, components: {} }, false)
+  await useEditorStore.getState().connectCourseDocuments(host.api)
+  const inspect = async () => ({ projectId: project.id, revision: host.first.read().revision, internal: currentEmbeddedSources(host.model()) })
+  const value = () => JSON.parse(host.model().project.instances[id].authoring!.workbookProgram!.values).cells.B2
+  render(<XlsxCourseTables><CourseOriginalsDialog documentId={host.first.documentId} epoch={host.first.read().epoch}
+    inspect={inspect} place={false} close={vi.fn()} /></XlsxCourseTables>)
+  fireEvent.click(await screen.findByRole('button', { name: '编辑工作簿' }))
+  const input = await screen.findByLabelText('单元格内容或公式', {}, { timeout: 5000 })
+  expect(input).toHaveValue('18')
+  fireEvent.change(input, { target: { value: '23' } })
+  fireEvent.keyDown(input, { key: 'Enter' })
+  await waitFor(() => expect(value()).toBe(23))
+  expect(host.first.read().undoDepth).toBe(1)
+  fireEvent.keyDown(input, { key: 'z', ctrlKey: true })
+  await waitFor(() => expect(input).toHaveValue('18'))
+  expect(value()).toBe(18)
+  fireEvent.keyDown(input, { key: 'y', ctrlKey: true })
+  await waitFor(() => expect(input).toHaveValue('23'))
+  fireEvent.change(input, { target: { value: '27' } })
+  fireEvent.keyDown(input, { key: 's', ctrlKey: true })
+  await waitFor(() => expect(host.disk.has('saved.glx')).toBe(true))
+  const saved = host.driver.load(host.disk.get('saved.glx')!)
+  if (saved.kind !== 'course-v10') throw new Error('Expected GLX')
+  expect(Object.keys(saved.project.instances)).toEqual([id])
+  const root = saved.project.instances[id]
+  expect(root.data).toMatchObject({ html })
+  expect(JSON.parse(root.authoring!.workbookProgram!.values).cells.B2).toBe(27)
+  const original = await projectEmbeddedWorkbook({ id: 'book', bytes: saved.resources.assets.book })
+  expect(original.snapshot.inspection.sheets[0].cells).toContainEqual(expect.objectContaining({ cell: 'B2', value: 27 }))
+  fireEvent.click(screen.getByRole('button', { name: '完成编辑' }))
+  await waitFor(() => expect(screen.queryByTestId('embedded-workbook')).toBeNull())
+  expect(await screen.findByRole('button', { name: '编辑工作簿' })).toBeEnabled()
+}, 15000)
 
 it('manages unplaced workbook and Word sources in the originals dialog without exposing an orphan to edits', async () => {
   Object.assign(HTMLDialogElement.prototype, {

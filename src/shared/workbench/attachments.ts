@@ -22,7 +22,11 @@ export type AttachmentProvenance = z.infer<typeof attachmentProvenanceSchema>
 const representation = { id: z.string().min(1), mediaType: z.string().min(1), blobRef: attachmentBlobRefSchema, provenance: attachmentProvenanceSchema }
 export const attachmentRepresentationSchema = z.discriminatedUnion('kind', [
   z.object({ ...representation, kind: z.literal('file') }).strict(),
-  z.object({ ...representation, kind: z.literal('image'), width: z.number().int().positive(), height: z.number().int().positive() }).strict(),
+  z.object({ ...representation, kind: z.literal('image'), width: z.number().int().positive(), height: z.number().int().positive(),
+    /** Original stationary pixels. Absent on older snapshots and animated images. */
+    alphaBounds: z.union([z.literal('opaque'), z.literal('empty'),
+      z.object({ x: nonnegative, y: nonnegative, width: nonnegative, height: nonnegative }).strict()]).optional(),
+  }).strict(),
   z.object({ ...representation, kind: z.literal('text'), characters: nonnegative }).strict(),
 ])
 export const attachmentSnapshotSchema = z.object({

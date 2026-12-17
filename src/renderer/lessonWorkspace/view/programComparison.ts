@@ -1,5 +1,6 @@
 import type { WebData } from '../../../components/web/data'
 import type { ComponentAuthorRecord } from '../../../shared/contracts/component-platform/runtime'
+import { programRelativePath } from '../../../shared/workbench/embeddedProgramFiles'
 import type { WorkspaceSourceComparison } from '../../composition/workspaceSourceComparison'
 
 export type ProgramComparison = Extract<WorkspaceSourceComparison, { format: 'html' }>
@@ -16,21 +17,11 @@ function sameBytes(a?: Uint8Array, b?: Uint8Array) {
   return true
 }
 
-// The original folder may gain an ancestor when a new ../ dependency is used.
-// Pair the two entry points, then name each other file from its own entry.
-function relativePath(entry: string, file: string) {
-  if (entry === file) return ''
-  const base = entry.split('/').slice(0, -1), parts = file.split('/')
-  let i = 0
-  while (i < base.length && base[i] === parts[i]) i++
-  return '../'.repeat(base.length - i) + parts.slice(i).join('/')
-}
-
 export function originalFiles({ current, assets, incoming }: ProgramComparison) {
   const old = current.authoring?.programOriginal, next = incoming.original
   if (!old || !next) return
-  const left = new Map(old.files.map(file => [relativePath(old.entry, file.path), assets[file.assetId]]))
-  const right = new Map(next.files.map(file => [relativePath(next.entry, file.path), file.bytes]))
+  const left = new Map(old.files.map(file => [programRelativePath(old.entry, file.path), assets[file.assetId]]))
+  const right = new Map(next.files.map(file => [programRelativePath(next.entry, file.path), file.bytes]))
   const changes: ProgramFileChange[] = []
   let same = 0
   for (const key of new Set([...left.keys(), ...right.keys()])) {

@@ -5,19 +5,26 @@ import './embeddedWorkbookEditor.css'
 
 /** The slide and spatial canvas can be scaled or rotated. Native editors need
  * screen coordinates, anchored to their placement and bounded by the canvas. */
-export function EmbeddedOfficeEditorFrame({ host, format, name, finish, extract, error, children }: {
-  host: HTMLElement
+export function EmbeddedOfficeEditorFrame({ host, format, name, finish, extract, save, error, children }: {
+  host: HTMLElement | null
   format: 'xlsx' | 'docx' | 'pptx' | 'design'
   name: string
   finish(): Promise<void>
   extract?: () => Promise<void>
+  save?: () => Promise<boolean>
   error: string
   children: ReactNode
 }) {
   const panel = useRef<HTMLDivElement>(null)
+  const modal = useRef<HTMLDialogElement>(null)
   const latest = useRef(finish); latest.current = finish
   const grid = format === 'xlsx'
   useLayoutEffect(() => {
+    if (!host) {
+      const dialog = modal.current!
+      dialog.showModal()
+      return () => dialog.close()
+    }
     const element = panel.current, canvas = host.closest('.canvas-viewport')
     if (!element || !canvas) return
     const place = () => {
@@ -48,11 +55,16 @@ export function EmbeddedOfficeEditorFrame({ host, format, name, finish, extract,
       window.removeEventListener('pointerdown', outside, true); window.removeEventListener('resize', place)
     }
   }, [host, grid])
-  return createPortal(<div ref={panel} tabIndex={-1} data-component-professional-editor="" data-office-format={format}
+  const editor = <div ref={panel} tabIndex={-1} data-component-professional-editor="" data-office-format={format}
     data-testid={grid ? 'embedded-workbook' : 'embedded-' + format} className={grid ? 'embedded-office embedded-workbook' : 'embedded-office'}
     onPointerDown={event => event.stopPropagation()} onDoubleClick={event => event.stopPropagation()}
     onKeyDown={event => {
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') return
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
+        if (save && !event.shiftKey && !event.altKey && !event.defaultPrevented && !event.nativeEvent.isComposing) {
+          event.preventDefault(); event.stopPropagation(); void save()
+        }
+        return
+      }
       event.stopPropagation()
       if (event.key === 'Escape' && !event.defaultPrevented && !event.nativeEvent.isComposing) {
         event.preventDefault(); void finish()
@@ -67,5 +79,8 @@ export function EmbeddedOfficeEditorFrame({ host, format, name, finish, extract,
     </div>
     {error && <p role="alert" className="office-leaf-message">{error}</p>}
     {children}
-  </div>, host.ownerDocument.body)
+  </div>
+  return host ? createPortal(editor, host.ownerDocument.body) : createPortal(
+    <dialog ref={modal} className="embedded-office-modal" aria-label={'编辑原件 ' + name}
+      onCancel={event => { event.preventDefault(); void finish() }}>{editor}</dialog>, document.body)
 }

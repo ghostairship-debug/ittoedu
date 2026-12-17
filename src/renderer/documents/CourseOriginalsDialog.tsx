@@ -10,11 +10,14 @@ import { useEditorStore } from '../store/editorStore'
 import { captureOfficePlacement, useCourseTableSources } from '../composition/XlsxCourseTables'
 import type { WorkspaceSourcePanel } from '../composition/embeddedWorkbookLinks'
 import { EmbeddedOfficeSource } from '../ui/properties/EmbeddedWorkbookPropertiesSource'
+import { embeddedEditorBlockReason, OfficeSession } from '../ui/workspaces/EmbeddedOfficeEditor'
+import type { OriginalWorkbookTarget } from '../ui/workspaces/EmbeddedWorkbookEditor'
 import { checkLinkTarget } from '../composition/workspaceLinkTarget'
 import { extractExistingOriginal, placeExistingOriginal } from '../composition/placeExistingOriginal'
 import { expandProgramOriginal, packProgramOriginal, packProgramWithCanvas } from '../composition/programOriginal'
 import { commitEmbeddedEdits } from '../composition/embeddedOffice'
 import { ProgramFilesDialog } from './ProgramFilesDialog'
+import { ProgramWorkbookSettings } from './ProgramWorkbookSettings'
 import { originalImageExtension } from '../../shared/document/fileResourceMime'
 import { EmbeddedSources, matchesSource } from '../lessonWorkspace/view/WorkspaceLinksDialog'
 import { useWorkspaceMediaSource } from '../lessonWorkspace/workspaceMediaSourceContext'
@@ -38,6 +41,7 @@ export function CourseOriginalsDialog({ documentId, epoch, inspect, place, close
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState('all')
   const [bundle, setBundle] = useState<OfficeBundleStart>()
+  const [workbook, setWorkbook] = useState<OriginalWorkbookTarget>()
   const [programFiles, setProgramFiles] = useState<{ target: OfficeBundleStart['target']; instanceId: string }>()
   const { directory, files } = useWorkspaceMediaSource()
   const links = useCourseTableSources()?.workbooks
@@ -61,16 +65,28 @@ export function CourseOriginalsDialog({ documentId, epoch, inspect, place, close
     return () => { active = false }
   }, [documentId, epoch, inspect, reload])
 
-  async function act(source: WorkspaceEmbeddedSource, action: 'place' | 'extract' | 'reveal' | 'expand' | 'edit' | 'canvas') {
+  function capture() {
+    const current = captureOfficePlacement()
+    const { target } = current
+    if (target.documentId !== documentId || target.epoch !== epoch || target.project.id !== inventory?.projectId || stale)
+      throw new Error('当前稿已变化，请刷新原件列表。')
+    return current
+  }
+
+  async function act(source: WorkspaceEmbeddedSource, action: 'place' | 'extract' | 'reveal' | 'expand' | 'edit' | 'canvas' | 'workbook') {
     if (pending || !inventory) return
     setIssue(''); setNotice('')
     setPending(action === 'place' ? '正在放置原件…' : action === 'extract' || action === 'canvas' ? '正在取出原件…'
       : action === 'expand' ? '正在展开网页源码…' : '正在查找来源…')
     try {
-      const { kernel, target, placement } = captureOfficePlacement()
-      if (target.documentId !== documentId || target.epoch !== epoch || target.project.id !== inventory.projectId || stale)
-        throw new Error('当前稿已变化，请刷新原件列表。')
-      if (action === 'edit') {
+      const { kernel, target, placement } = capture()
+      if (action === 'workbook') {
+        const blocked = embeddedEditorBlockReason(source.id)
+        if (blocked) throw new Error(blocked)
+        const area = source.readers.find(reader => reader.areas)?.areas ?? source.views[0]?.areas
+        setWorkbook({ host: null, owner: { documentId, epoch, assetId: source.id },
+          sheet: area?.sheet ?? '', cell: area?.ranges[0]?.split(':')[0].replaceAll('$', '') || 'A1' })
+      } else if (action === 'edit') {
         setProgramFiles({ target, instanceId: source.id })
       } else if (action === 'expand') {
         const panel = panels.get(source.id), folder = target.project.instances[source.id]?.authoring?.programOriginal
@@ -78,10 +94,11 @@ export function CourseOriginalsDialog({ documentId, epoch, inspect, place, close
           throw new Error('请在当前工作空间选择一份未关联的网页源码。')
         const root = await files({ type: 'root', directory })
         await checkLinkTarget(kernel, target, files, root, panel.workspaceId)
-        const { path, count } = await expandProgramOriginal(target, source.id, files, root)
+        const { path, count, projected } = await expandProgramOriginal(target, source.id, files, root)
         dispatchRevealInExplorer({ workspaceId: root.workspaceId, path, kind: 'file' })
         try {
-          const changed = await panel.apply({ action: 'link', mode: 'live', path, expectedSourceVersion: folder.version })
+          const changed = await panel.apply({ action: 'link', mode: 'live', path,
+            ...(projected ? { matchCurrentProgram: true } : { expectedSourceVersion: folder.version }) })
           if (changed !== true) throw new Error('请在工作空间关联中确认来源。')
           setNotice('已展开 ' + count + ' 个文件并实时关联「' + path + '」。请保存工程。撤销关联会保留目录。')
         } catch (reason) {
@@ -171,9 +188,7 @@ export function CourseOriginalsDialog({ documentId, epoch, inspect, place, close
   function openBundle() {
     if (!inventory || stale || pending) return
     try {
-      const { target } = captureOfficePlacement()
-      if (target.documentId !== documentId || target.epoch !== epoch || target.project.id !== inventory.projectId)
-        throw new Error('当前稿已变化，请刷新原件列表。')
+      const { target } = capture()
       setIssue(''); setNotice('')
       setBundle({ target, documents: linkedDocuments })
     } catch (reason) { setIssue(reason instanceof Error ? reason.message : String(reason)) }
@@ -202,6 +217,9 @@ export function CourseOriginalsDialog({ documentId, epoch, inspect, place, close
           <button type="button" disabled={disabled} onClick={() => void act(source, 'reveal')}><FolderOpen size={14} />在文件树定位</button>}
       </div>}
       {original && <div>
+        {source.format === 'xlsx' && used?.has(source.id) && window.desktopAPI?.embeddedWorkbook &&
+          <button type="button" disabled={disabled} title="编辑工程里的原表，已关联的读数一起更新。"
+            onClick={() => void act(source, 'workbook')}>编辑工作簿</button>}
         {place && <button type="button" disabled={disabled} title={source.format === 'pptx' ? '从第一页开始，可在属性中切换' : '新视图共用这一份原件'}
           onClick={() => void act(source, 'place')}>放到当前页</button>}
         <button type="button" disabled={disabled} onClick={() => void act(source, 'extract')}>取出原件</button>
@@ -214,9 +232,16 @@ export function CourseOriginalsDialog({ documentId, epoch, inspect, place, close
         <button type="button" disabled={disabled} onClick={() => void act(source, 'canvas')}
           title="取出独立副本，包含网页内部改字、拖动等修改。工作簿联动请交付 GLX 或读者网页。">取出含画布修改的源码</button>
         {folder && panel?.workspaceId && !panel.link && <button type="button" disabled={disabled}
-          title="在工作空间新建源码目录。保存源码会重载网页，互动进度可能重置。撤销关联不会删除目录。"
+          title="在工作空间展开当前可对应的源码。画布局部覆盖与工作簿联动保留在工程中。保存源码会重载网页，互动进度可能重置。撤销关联不会删除目录。"
           onClick={() => void act(source, 'expand')}>展开并实时关联</button>}
       </div>}
+      {program && project && isLinkableProgram(project, program) && window.desktopAPI?.embeddedWorkbook &&
+        <ProgramWorkbookSettings instance={program} project={project} disabled={disabled} capture={capture} pending={setPending}
+          onApplied={async text => {
+            setNotice(text)
+            try { setInventory(await inspect(documentId, epoch)) }
+            catch { setIssue('联动已更新，请刷新原件列表。') }
+          }} />}
       {source.format === 'image' && <div>
         <button type="button" disabled={disabled} onClick={() => void act(source, 'extract')}>取出原图</button>
         {!source.origin && source.views.length > 1 && <span>多处共用原图。先定位到要关联的图片，再在属性中选择来源。</span>}
@@ -227,7 +252,7 @@ export function CourseOriginalsDialog({ documentId, epoch, inspect, place, close
     </div>
   }
   return createPortal(<dialog ref={dialog} className="workspace-links course-originals" aria-label="工程原件与关联"
-    onKeyDown={event => event.stopPropagation()} onCancel={event => { event.preventDefault(); if (!pending) close() }}>
+    onKeyDown={event => event.stopPropagation()} onCancel={event => { event.preventDefault(); if (!pending && !workbook) close() }}>
     <header>
       <Files size={18} aria-hidden="true" /><h2>工程原件与关联</h2>
       {!!linkedDocuments.length && <button type="button" disabled={!!pending || stale} onClick={openBundle}>
@@ -257,6 +282,10 @@ export function CourseOriginalsDialog({ documentId, epoch, inspect, place, close
         : !issue && <span>重新放置使用同一份原件。取出的文件可单独编辑。</span>}
     </footer>
     {programFiles && <ProgramFilesDialog {...programFiles} apply={editProgramFiles} close={() => setProgramFiles(undefined)} />}
+    {workbook && <OfficeSession target={workbook} close={() => {
+      setWorkbook(undefined)
+      if (inventory?.revision !== useEditorStore.getState().courseView.snapshot?.revision) setReload(value => value + 1)
+    }} />}
     {bundle && <OfficeBundleDialog start={bundle} changed={stale} close={path => {
       setBundle(undefined)
       if (path) setNotice('已取出至「' + path + '」。解压到空文件夹，再将该文件夹作为工作空间打开。')

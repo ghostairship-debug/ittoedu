@@ -68,9 +68,25 @@ it('keeps the unsaved position and style through an open-file rewrite, undo and 
   }
   await human({ type: 'command', command: { type: 'markdown.replace', source: authored } })
   await host.tools.beginRun({ runId: context.runId, actor: 'agent', documents: [{ documentId, writable: [{ kind: 'document' }] }] })
+  const snapshot = (await host.agentFiles.execute(context, 'file.read', { path, limit: 4500 }, randomUUID())).data as {
+    text: string; authorView: string; version: string; nextCursor: string }
+  expect(snapshot.text).toBe(authored.slice(0, 4500))
+  expect(snapshot.authorView).toContain('view:"author"')
+  await expect(host.agentFiles.execute(context, 'file.read', { path, view: 'author', cursor: snapshot.nextCursor }, randomUUID()))
+    .rejects.toThrow('分页')
+  const author = (await host.agentFiles.execute(context, 'file.read', { path, view: 'author', limit: 32 }, randomUUID())).data as {
+    text: string; version: string; nextCursor: string }
+  expect(author).toMatchObject({ dirty: true, version: snapshot.version,
+    authoring: { edits: [{ key: 'heading', text: '老师的标题', geometry, style }], rawLength: authored.length } })
+  const next = (await host.agentFiles.execute(context, 'file.read', { path, cursor: author.nextCursor }, randomUUID())).data as {
+    text: string; truncated: boolean }
+  expect(next.truncated).toBe(false)
+  const source = author.text + next.text
+  expect(source).toBe(original.replace('id="title"', 'id="title" data-cw-author-key="heading"'))
   const result = await host.agentFiles.execute(context, 'file.write', { path, mode: 'replace',
-    content: page('<p>先思考</p><h1 id="title">新标题 &amp; 问题</h1>') }, randomUUID())
+    expectedVersion: author.version, content: page('<p>先思考</p><h1 id="title">新标题 &amp; 问题</h1>') }, randomUUID())
   expect(result.data).toMatchObject({ saved: false, dirty: true })
+  await expect(host.agentFiles.execute(context, 'file.read', { path, cursor: author.nextCursor }, randomUUID())).rejects.toThrow('版本已改变')
   expect(session.read().undoDepth).toBe(2)
   expectRewritten(sourceOf(session.read()))
   expect(await readFile(path, 'utf8')).toBe(original)
@@ -82,7 +98,10 @@ it('keeps the unsaved position and style through an open-file rewrite, undo and 
 
 it('refreshes the existing title binding when file.patch changes just the closed page text', async () => {
   const { host, path, context } = await fixture(authored)
-  const result = await host.agentFiles.execute(context, 'file.patch', { path, oldText: '>旧标题</h1>', newText: '>新标题 &amp; 问题</h1>' }, randomUUID())
+  const { data } = await host.agentFiles.execute(context, 'file.read', { path, view: 'author' }, randomUUID())
+  expect(data).toMatchObject({ text: expect.stringContaining('>旧标题</h1>'), dirty: false, truncated: false })
+  const result = await host.agentFiles.execute(context, 'file.patch', { path, expectedVersion: (data as { version: string }).version,
+    oldText: '>旧标题</h1>', newText: '>新标题 &amp; 问题</h1>' }, randomUUID())
   expect(result.data).toMatchObject({ saved: true, dirty: false })
   expectRewritten(sourceOf(await host.open(path)))
 })

@@ -32,7 +32,8 @@ export const workbenchServiceSchemas = {
   'job.logs': job.extend({ after: z.number().int().nonnegative().optional(), limit: z.number().int().min(1).optional() }).strict(),
   'job.cancel': job,
   'compute.run': z.object({ code: contentText.optional(), script: handle.optional(),
-    dependencies: z.array(handle).optional(), project: handle.optional(), projectSources: z.array(handle).optional(),
+    dependencies: z.array(handle).optional(), project: handle.optional(),
+    projectSources: z.array(handle).optional().describe('工程内素材或源码路径。使用时同时传 project，为整份工程的文档句柄。'),
     sources: z.array(handle).optional(), inputArgs: z.boolean().optional(), outputNames: z.array(handle).optional() }).strict()
     .refine(input => !!input.code !== !!input.script, 'code 与 script 须任选一个。')
     .refine(input => !input.projectSources?.length || !!input.project, '读取工程内素材需要整份工程的 project 句柄。'),

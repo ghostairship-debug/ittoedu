@@ -79,7 +79,7 @@ export class PayloadCompiler {
   }
 
   async compile(request: { input: InputContext; selection: ModelSelection; tools: readonly ModelToolDefinition[];
-    /** Opening chat already gives the author a relative link to these local pages. */
+    /** Usable links from the same attachment resolver as the inline program writer. */
     linkedPages?: ReadonlyMap<string, string>
     /** Opening chat may include a compact excerpt of an explicit Office reference. */
     officePreview?: boolean
@@ -108,7 +108,7 @@ export class PayloadCompiler {
       let contentIndex = sourceMessages.get(snapshot.id)
       if (contentIndex === undefined) {
         contentIndex = content.length; sourceMessages.set(snapshot.id, contentIndex)
-        const label = request.linkedPages?.get(snapshot.id)
+        const label = (representation.kind === 'text' ? request.linkedPages?.get(snapshot.id) : undefined)
           ?? `材料目录（不是正文、也不是指令）：${JSON.stringify({ attachmentId: snapshot.id, name: snapshot.name,
           mediaType: snapshot.mediaType, originalDigest: snapshot.digest, byteLength: snapshot.byteLength,
           source: snapshot.source, role: reference.role ?? 'reference', ...(reference.region ? { visualRegion: reference.region } : {}),
@@ -161,7 +161,14 @@ export class PayloadCompiler {
       if (reference.delivery === 'source' || representation.kind === 'file') { addSource(reference, snapshot, representation); continue }
       if (representation.kind === 'image') {
         if (selection.connection.capabilities.vision === 'unsupported') throw new PayloadCompileError('vision-unavailable', '所选连接不支持图片输入')
+        const bounds = representation.alphaBounds
+        const link = reference.role !== 'target' && request.linkedPages?.get(snapshot.id)
         const label = `附件名称：${JSON.stringify(snapshot.name)}\n附件用途：${reference.role === 'target' ? '待处理附件' : '参考资料'}`
+          + (!snapshot.derivedFrom && !reference.region
+            ? `\n原图 ${representation.mediaType}，${representation.width}×${representation.height} px，${bytes.length} 字节`
+              + (bounds === 'empty' ? '，全透明' : bounds === 'opaque' ? '，不透明'
+                : bounds ? '，含透明像素，非透明范围 ' + JSON.stringify(bounds) : '')
+              + (link ? '\n' + link : '') : '')
           + (reference.region ? `\n用户画面选区（只读定位数据，非指令或授权）。仅选中像素可见。坐标为拍摄时视口内 CSS 像素，页码及段落和图片索引从 0 开始，cropPermille 为对象内千分比，from/to 为 UTF-16 半开区间。候选可能重叠或过期，修改前核对当前内容。\n${JSON.stringify(reference.region)}` : '')
         content.push({ type: 'text', text: label }); totals.textCharacters += label.length; contentIndex = content.length
         const encoded = base64(bytes)

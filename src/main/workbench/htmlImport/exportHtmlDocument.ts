@@ -5,7 +5,7 @@ import type { HtmlDocumentExportRequest } from '../../../shared/workbench/htmlDo
 import { writeHtmlFile } from '../../fileDialogs'
 import type { DocumentHostService } from '../DocumentHostService'
 import { captureViteExport, type HtmlBuildControl } from './viteExport'
-import { preparePortableHtml } from './preparePortableHtml'
+import { portableHtmlWarnings, preparePortableHtml } from './preparePortableHtml'
 
 export async function exportHtmlDocument(window: BrowserWindow, documents: DocumentHostService,
   input: HtmlDocumentExportRequest, control?: HtmlBuildControl) {
@@ -36,8 +36,6 @@ export async function exportHtmlDocument(window: BrowserWindow, documents: Docum
   }, sourcePath)
   if (!result) return null
   const warnings = captured.notice ? [(build?.fresh ? '新构建中' : '已有构建中') + captured.notice] : []
-  if (closure.diagnostics.some(issue => ['unsupported-dynamic-url-sink', 'unsupported-framework-resource-input',
-    'dynamic-html-preserved', 'unresolved-module-reference', 'unsupported-html-capability'].includes(issue.code)))
-    warnings.push('部分动态内容无法预先检查，请断网打开导出的文件确认。')
+  warnings.push(...portableHtmlWarnings(closure))
   return warnings.length ? { ...result, warning: warnings.join(' ') } : result
 }

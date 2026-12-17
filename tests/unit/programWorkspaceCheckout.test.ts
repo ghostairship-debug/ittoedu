@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { expect, it, onTestFinished } from 'vitest'
 import { HTML_PROGRAM_DEFINITION } from '../../src/components/web/data'
 import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
+import { localProgramVersion } from '../../src/core/course/embeddedProgram'
 import { WorkspaceFiles, type WorkspaceFilesDependencies } from '../../src/main/workbench/WorkspaceFiles'
 import { WorkspaceFilesDesktopService } from '../../src/main/workbench/workspaceFilesDesktopService'
 import { expandProgramOriginal } from '../../src/renderer/composition/programOriginal'
@@ -72,4 +73,19 @@ it('validates every retained source before creating a folder', async () => {
   target.resources.assets.image = Uint8Array.of(0)
   await expect(expand()).rejects.toThrow(/缺少完整的「地图\/插图\/地图.png」/)
   expect(await readdir(directory)).toEqual([])
+})
+
+it('checks out a script corrected in the GLX while preserving the adopted author files', async () => {
+  const { directory, target, expand } = await fixture()
+  const instance = target.project.instances.web
+  const before = '<h1>活动</h1><script>const next=1</script>'
+  const corrected = before.replace('next=1', 'proceed=2')
+  const bytes = target.resources.assets.entry = new TextEncoder().encode('\uFEFF' + before)
+  target.project.assets.entry.programFileVersion = resourceContentSha256(bytes)
+  instance.authoring!.programOriginal!.adopted = localProgramVersion({ ...instance, data: { html: before } }, {})
+  instance.data = { html: corrected }
+  const result = await expand()
+  expect(result.projected).toBe(true)
+  expect(await readFile(join(directory, result.path), 'utf8')).toBe('\uFEFF' + corrected)
+  expect(new TextDecoder().decode(target.resources.assets.entry)).toBe(before)
 })

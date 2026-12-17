@@ -96,8 +96,8 @@ function CellPicker({ sheet, refs, add, disabled }: {
   </>
 }
 
-function ProgramSettings({ context, sheets, program }: {
-  context: EmbeddedWorkbookContext; sheets: Worksheet[]; program: Program
+export function ProgramSettings({ context, sheets, program }: {
+  context: Pick<EmbeddedWorkbookContext, 'view' | 'bind'>; sheets: Worksheet[]; program: Program
 }) {
   const linked = program.binding?.assetId === context.view.assetId ? program.binding : undefined
   const [area, setArea] = useState({ sheet: linked?.sheet ?? context.view.sheet, range: linked?.range ?? context.view.range })

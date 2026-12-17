@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type { BrowserWindow } from 'electron'
+import { singleProgramInstance } from '../../../core/course/embeddedProgram'
 import type { DocumentSnapshot } from '../../../shared/workbench/document'
 import type { ObservationViewport } from '../../../shared/workbench/toolPorts'
 import type { ViewObservationSnapshot } from '../../../shared/workbench/viewObservation'
@@ -10,7 +11,7 @@ export interface ProgramLayoutInput {
   before: DocumentSnapshot
   after: DocumentSnapshot
   /** A selector derived from the selected author node. Never replay a click to find it. */
-  selector: string
+  selector: string | string[]
   signal?: AbortSignal
 }
 
@@ -26,16 +27,23 @@ interface Sample extends Metrics {
 }
 export interface ProgramLayoutReport {
   status: 'measured' | 'partial' | 'unavailable'
-  viewports: (Metrics & { peersCompared: number; peersChanged: number })[]
+  viewports: (Metrics & { selector?: string; peersCompared: number; peersChanged: number })[]
   issues: string[]
   note?: string
 }
 
-/** Executed inside the isolated component frame. Do not include author text or HTML in the model report. */
-export function measureSelectedElement(selector: string): Sample | null {
-  const nodes = document.querySelectorAll(selector)
-  if (nodes.length !== 1) return null
-  const target = nodes[0]!
+/** Both functions run in the same isolated frame, without replaying a click.
+ * Do not include author text or HTML in the model report. */
+function measureSelection(selectors: string[], measure: typeof measureSelectedElement) {
+  const targets = selectors.map(selector => {
+    const nodes = document.querySelectorAll(selector)
+    return nodes.length === 1 ? nodes[0]! : null
+  })
+  const selected = new Set(targets)
+  return targets.map(target => target && measure(target, selected))
+}
+
+function measureSelectedElement(target: Element, selected: ReadonlySet<Element | null>): Sample | null {
   const visible = (node: Element) => node.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })
   const box = target.getBoundingClientRect()
   if (!visible(target) || box.width <= 0 || box.height <= 0) return null
@@ -66,7 +74,7 @@ export function measureSelectedElement(selector: string): Sample | null {
   // Compare CSS even for peers in closed dialogs without opening them. Their dimensions are unknown.
   const peers: Sample['peers'] = []
   for (const peer of document.getElementsByTagName(target.localName)) {
-    if (peer === target || !(target.classList.length ? [...target.classList].some(cls => peer.classList.contains(cls)) : control)) continue
+    if (selected.has(peer) || !(target.classList.length ? [...target.classList].some(cls => peer.classList.contains(cls)) : control)) continue
     const css = getComputedStyle(peer)
     peers.push({ key: peer.id ? '#' + peer.id : '=' + peer.textContent?.trim(),
       style: JSON.stringify([css.display, css.backgroundColor, css.color, css.boxShadow, css.border, css.borderRadius,
@@ -114,10 +122,10 @@ type OpenLayoutHost = (model: ViewObservationSnapshot['model'], target: {
 
 const sizes = [{ width: 390, height: 844 }, { width: 1280, height: 720 }] as const
 async function sampleViews(open: OpenLayoutHost, model: ViewObservationSnapshot['model'], locationId: string,
-  selector: string, deadline: ObservationDeadline) {
+  selectors: string[], deadline: ObservationDeadline) {
   const host = await deadline.wait('layout-open', () => open(model, { locationId, viewport: sizes[0], signal: deadline.signal }),
     late => late.close())
-  const samples: (Sample | null)[] = []
+  const samples: (Sample | null)[][] = []
   try {
     const contents = host.worker.webContents
     contents.beginFrameSubscription(true, () => {})
@@ -129,12 +137,12 @@ async function sampleViews(open: OpenLayoutHost, model: ViewObservationSnapshot[
       const root = contents.mainFrame
       const frames = root.framesInSubtree.filter(frame => !frame.detached &&
         frame.url.startsWith('courseware-editor://app/_observation/' + host.token + '/bootstrap/'))
-      if (frames.length !== 1) { samples.push(null); continue }
+      if (frames.length !== 1) { samples.push([]); continue }
       const frame = frames[0]!
       await waitForCaptureFramePaint(root, randomUUID(), [root, frame], deadline)
-      const sample = await deadline.wait('layout-measure', () => frame.executeJavaScript(
-        '(' + measureSelectedElement.toString() + ')(' + JSON.stringify(selector) + ')')) as Sample | null
-      samples.push(sample?.width === size.width && sample.height === size.height ? sample : null)
+      const view = await deadline.wait('layout-measure', () => frame.executeJavaScript(
+        '(' + measureSelection.toString() + ')(' + JSON.stringify(selectors) + ',' + measureSelectedElement.toString() + ')')) as (Sample | null)[]
+      samples.push(view.map(sample => sample?.width === size.width && sample.height === size.height ? sample : null))
     }
     return samples
   } finally {
@@ -145,31 +153,38 @@ async function sampleViews(open: OpenLayoutHost, model: ViewObservationSnapshot[
 
 export async function measureProgramLayout(input: ProgramLayoutInput, open: OpenLayoutHost): Promise<ProgramLayoutReport> {
   const { before, after, selector } = input
+  const selectors = Array.isArray(selector) ? [...new Set(selector)] : [selector]
   const report: ProgramLayoutReport = { status: 'unavailable', viewports: [], issues: [] }
-  if (!selector || before.model.kind !== 'course-v10' || after.model.kind !== 'course-v10' ||
+  if (!selectors.length || !selectors[0] || before.model.kind !== 'course-v10' || after.model.kind !== 'course-v10' ||
     before.documentId !== after.documentId || before.epoch !== after.epoch) return { ...report, note: '没有同一工程的可比较选区' }
-  const id = before.model.project.entry?.rootInstanceId
-  if (!id || id !== after.model.project.entry?.rootInstanceId) return { ...report, note: '程序入口已改变' }
+  // An imported page can own the program as its child. The player navigates
+  // to the containing root while source identity belongs to the child.
+  const id = singleProgramInstance(before.model.project)?.id
+  const location = before.model.project.entry?.rootInstanceId
+  if (!id || id !== singleProgramInstance(after.model.project)?.id || !location ||
+    location !== after.model.project.entry?.rootInstanceId) return { ...report, note: '程序入口已改变' }
   const deadline = new ObservationDeadline(input.signal)
   try {
     const [oldViews, newViews] = await Promise.all([
-      sampleViews(open, before.model, id, selector, deadline), sampleViews(open, after.model, id, selector, deadline),
+      sampleViews(open, before.model, location, selectors, deadline), sampleViews(open, after.model, location, selectors, deadline),
     ])
-    for (const [index, current] of newViews.entries()) {
-      const old = oldViews[index]
+    for (const [index, view] of newViews.entries()) for (const [item, current] of view.entries()) {
+      const old = oldViews[index]?.[item]
       if (!old || !current) continue
       const { peers, control, ...metrics } = current
       const comparison = comparePeers(old, current)
       if (comparison.peersCompared !== peers.length || comparison.peersCompared !== old.peers.length)
         report.note = '部分同类元素无法配对'
-      report.viewports.push({ ...metrics, ...comparison })
+      const target = selectors.length > 1 ? selectors[item] : undefined
+      report.viewports.push({ ...metrics, ...comparison, ...(target && { selector: target }) })
       // Intentional layered artwork is common in free HTML. Flag only new, measurable control regressions.
       if (!control || !old.control) continue
       const minGap = (view: Sample) => Math.min(0, ...(view.gapPx ?? []))
-      if (minGap(current) < minGap(old) - 1) report.issues.push(current.width + 'px 控件图文矩形相交 ' + -minGap(current) + 'px')
-      if (current.overflowPx > old.overflowPx + 1) report.issues.push(current.width + 'px 控件内容超出边界 ' + current.overflowPx + 'px')
+      const label = (target ? target + ' ' : '') + current.width + 'px 控件'
+      if (minGap(current) < minGap(old) - 1) report.issues.push(label + '图文矩形相交 ' + -minGap(current) + 'px')
+      if (current.overflowPx > old.overflowPx + 1) report.issues.push(label + '内容超出边界 ' + current.overflowPx + 'px')
     }
-    if (report.viewports.length < sizes.length) report.note = '部分视口未能唯一定位可见选区或实际尺寸不符'
+    if (report.viewports.length < sizes.length * selectors.length) report.note = '部分视口未能唯一定位可见选区或实际尺寸不符'
     report.status = !report.viewports.length ? 'unavailable' : report.note ? 'partial' : 'measured'
   } catch {
     report.note = deadline.signal.aborted ? '布局观察已停止或超时' : '隔离预览未能完成布局观察'

@@ -203,12 +203,13 @@ export class AttachmentService implements AttachmentReader {
     if (mediaType) {
       if (declared && declared !== mediaType && declared !== 'application/octet-stream') throw new AttachmentError('media-type-mismatch', '图片声明类型与真实字节不匹配')
       let admitted: Awaited<ReturnType<typeof prepareImageResource>>
-      try { admitted = await prepareImageResource({ bytes, mimeType: mediaType, filename: name }, randomUUID) }
+      try { admitted = await prepareImageResource({ bytes, mimeType: mediaType, filename: name }, randomUUID, true) }
       catch (cause) {
         if (cause instanceof ImageDecoderUnavailableError) throw new AttachmentError(cause.code, cause.message, { cause })
         throw new AttachmentError('invalid-image', '附件图片无法完整解码', { cause })
       }
-      representations.push({ id: 'original-image', kind: 'image', mediaType, blobRef, width: admitted.meta.width!, height: admitted.meta.height!, provenance: { ...provenance, producer: 'sharp-verified-v1' } })
+      representations.push({ id: 'original-image', kind: 'image', mediaType, blobRef, width: admitted.meta.width!, height: admitted.meta.height!,
+        ...(admitted.alphaBounds && { alphaBounds: admitted.alphaBounds }), provenance: { ...provenance, producer: 'sharp-verified-v1' } })
     } else if (declared?.startsWith('image/') || /\.(png|jpe?g|gif|webp)$/i.test(name)) {
       throw new AttachmentError('invalid-image', '附件没有有效的图片字节')
     } else if (bytes.toString('ascii', 0, 5) === '%PDF-' || bytes.subarray(0, 2).equals(Buffer.from('PK'))) {

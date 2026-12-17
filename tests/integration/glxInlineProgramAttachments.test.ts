@@ -8,6 +8,40 @@ import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseP
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { AttachmentService } from '../../src/main/workbench/attachments/AttachmentService'
 import { collectPageFiles } from '../../src/main/workbench/execution/directHtml'
+import { createXlsx } from '../../src/main/workbench/office/xlsxContent'
+
+it('uses the selected Excel attachment and never a namesake or another task’s workbook', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'inline-workbook-'))
+  const host = new DocumentHostService(join(root, 'session'))
+  try {
+    const materials = new AttachmentService({ directory: join(root, 'materials') })
+    const books = await Promise.all([4, 12].map(async value => materials.receiveBytes({ name: '余位.xlsx', source: { kind: 'paste' },
+      bytes: await createXlsx({ operation: 'create', format: 'xlsx', sheets: [{ name: '活动', rows: [[value]] }] }) })))
+    const initial = await host.internalAPI.create({ kind: 'course-v10', project: createBlankCourseProjectV10(),
+      resources: { assets: {}, components: {} } }, '活动.glx')
+    const reads: string[] = []
+    await host.tools.beginRun({ runId: 'book', actor: 'agent', documents: [{ documentId: initial.documentId, writable: [{ kind: 'document' }] }],
+      materialIds: [books[0].id], fileAccess: { permission: 'workspace', workspaceRoot: root } }, undefined,
+    async id => { reads.push(id); return materials.readOriginal(id) })
+    const apply = (attachmentId: string) => host.tools.execute('book', attachmentId, { name: 'project.apply', input: {
+      path: 'entry.html', intent: 'program.set', content: '<script>document.title=workbook.sheet("活动").cell("A1")</script>',
+      workbook: { attachmentId, sheet: '活动', read: ['A1'] },
+    } })
+    expect(await apply(books[1].id)).toMatchObject({ kind: 'error', code: 'not-authorized' })
+    expect((await host.internalAPI.read(initial.documentId)).revision).toBe(initial.revision)
+    expect(await apply(books[0].id)).toMatchObject({ kind: 'read', data: { commit: 'committed' } })
+    const after = await host.internalAPI.read(initial.documentId)
+    if (after.model.kind !== 'course-v10') throw new Error('Expected GLX')
+    expect(after.undoDepth).toBe(1)
+    expect(reads).toEqual([books[0].id])
+    const { project } = after.model
+    const link = project.instances[project.rootIds[0]].authoring!.workbookProgram!
+    expect(JSON.parse(link.values).cells.A1).toBe(4)
+  } finally {
+    await host.tools.stop('book')
+    await rm(root, { recursive: true, force: true })
+  }
+})
 
 it('admits only referenced, unambiguous attachments to an inline GLX program and saves them with the source', async () => {
   const root = await mkdtemp(join(tmpdir(), 'inline-program-'))

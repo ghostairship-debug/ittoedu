@@ -21,7 +21,7 @@ import { equalComponentValue } from '../../../shared/componentValue'
 import { applyComponentStylePatch, cssStyleName } from '../../../shared/componentStylePatch'
 import { CourseV10Driver } from '../../drivers/CourseV10Driver'
 import type { ContentApplyDiagnostic, ContentApplyIntent, ContentApplyRequest, ContentApplyTarget, ContentApplyResult, ContentApplySource, ContentChangeRequest, SurfaceApplyRequest } from '../../contentApply/planning/types'
-import { componentProjectApiReferencePath, componentProjectFiles, componentProjectFileSummary, componentProjectLayoutViewports, componentProjectScopeFiles, copyComponentProjectFile, prepareComponentProjectFileSource, type ComponentProjectFile, type ComponentProjectFileScope, type ComponentProjectFileState } from './projection'
+import { componentProjectApiReferencePath, componentProjectFiles, componentProjectFileSummary, componentProjectLayoutViewports, componentProjectScopeFiles, copyComponentProjectFile, prepareComponentProjectFileSource, selectedWorkbookSource, type ComponentProjectFile, type ComponentProjectFileScope, type ComponentProjectFileState } from './projection'
 import { assetReferencePath, cssUrlReferences } from '../../../shared/composition/projectReferences'
 import { flowDocumentEdits } from '../../components/document/flowDocumentProjection'
 import { parseDocumentMarkdown } from '../../../shared/document/markdown'
@@ -48,8 +48,9 @@ import { sourceModuleBindings } from '../../components/library/references'
 import { TaskSourceBindingError } from '../../../shared/workbench/taskSourceBindings'
 import { pagePlaybackChecks } from './pagePlaybackChecks'
 import { webAuthorChanges } from '../../course/webAuthorContent'
-import { planEmbeddedWorkbookEdit, planWorkbookBinding, planWorkbookInsertion, planWorkbookUnbinding, type WorkbookRunner } from '../../course/embeddedWorkbook'
+import { planEmbeddedWorkbookEdit, planProgramWorkbook, planWorkbookBinding, planWorkbookInsertion, planWorkbookUnbinding, type WorkbookRunner } from '../../course/embeddedWorkbook'
 import { planProgramMemberEdit, programMemberText } from '../../course/embeddedProgramFiles'
+import { singleProgramInstance } from '../../course/embeddedProgram'
 import type { EmbeddedProgramRunner } from '../../../shared/workbench/embeddedProgramFiles'
 import type { OfficeRunner, OfficeRenderer } from '../../course/embeddedOffice'
 import type { EmbeddedOfficeSnapshot } from '../../../shared/workbench/embeddedOffice'
@@ -60,6 +61,7 @@ import { xlsxTrialInputs, xlsxTrialSeriesRequest } from '../../../shared/workben
 import { officeEditContentSchema, type OfficeAgentEditContent, type OfficeEditContent } from '../../../shared/workbench/officeFiles'
 import { isProjectPythonScript } from '../../tools/projectPythonScript'
 import { resolveJobArtifactSource } from '../../tools/HostArtifactTools'
+import { programWorkbookSchema } from '../../tools/WorkflowIntent'
 
 export type ComponentProjectSnapshot = DocumentSnapshot & { model: Extract<DocumentSnapshot['model'], { kind: 'course-v10' }> }
 export interface ComponentProjectFileInput {
@@ -113,6 +115,7 @@ export interface ComponentProjectFileHost {
   inlinePage?(runId: string, assetBase: string, content: string): Promise<ComponentProjectFileInput>
   /** Inline programs and slides use only the referenced files from this submission. */
   inlineProgramFiles?(runId: string, html: string): Promise<ComponentProjectFileInput['siblingFiles']>
+  workbookAttachment?(runId: string, id: string): Promise<{ name: string; bytes: Uint8Array }>
   /** Existing Markdown/professional/image parsers can normalize real source formats without another writer. */
   prepareSource?(input: ComponentProjectFileInput, file: ComponentProjectFile, intent: ContentApplyIntent, runId: string): Promise<ContentApplySource>
   settings?(runId: string, snapshot: ComponentProjectSnapshot, settings: ReturnType<typeof componentProjectSettings>): Promise<ComponentEdit[]>
@@ -132,9 +135,11 @@ export interface ComponentProjectFileBatchItem {
 }
 const selector = z.string().min(1).optional(), path = z.string().min(1)
 const workbookCells = z.array(z.string().trim().min(1))
+const readings = z.strictObject({ sheet: path, read: workbookCells.min(1, '请指定至少一个可见单元格。') })
+const trials = xlsxTrialSeriesRequest.omit({ binding: true }).extend({ read: workbookCells.default([]) })
 const workbookLink = z.union([
-  z.strictObject({ program: path, sheet: path, read: workbookCells.min(1, '请指定至少一个可见单元格。') }),
-  xlsxTrialSeriesRequest.omit({ binding: true }).extend({ program: path, read: workbookCells.default([]) }),
+  readings.extend({ program: path }),
+  trials.extend({ program: path }),
   z.strictObject({ program: path, unlink: z.literal(true) }),
 ])
 const workbookView = z.strictObject({ sheet: path.optional(), range: path.optional() })
@@ -156,7 +161,7 @@ async function inspectWorkbook(snapshot: ComponentProjectSnapshot, file: Compone
     cells: sheet.cells.map(({ cell, value, formula, display }) => ({ cell, value, formula, display })),
   }))
   const programs = componentProjectScopeFiles(snapshot.model.project, authoringFiles(snapshot), scope).flatMap(candidate => {
-    if (candidate.kind !== 'html' || candidate.target?.kind !== 'instance') return []
+    if (candidate.kind !== 'html' || candidate.target?.kind !== 'instance' || candidate.path === 'entry.html') return []
     const link = snapshot.model.project.instances[candidate.target.instanceId]?.authoring?.workbookProgram
     if (!link || link.assetId !== id) return []
     return [{ program: candidate.path, sheet: link.sheet, input: link.input, range: link.range, read: link.read, error: workbookProgramError(link.values),
@@ -192,8 +197,8 @@ export const componentProjectFileSchemas = {
   'project.read': z.object({ project: selector, path, query: z.string().min(1).optional(), refresh: z.boolean().optional(), full: z.boolean().optional(), offset: z.number().int().nonnegative().optional(), limit: z.number().int().positive().optional() }).strict(),
   'project.apply': z.union([
     z.strictObject({ project: selector, path, workspaceLink: projectWorkspaceLink }),
-    z.object({ project: selector, path: z.literal('entry.html'), intent: z.literal('program.set'), content: z.string() }).strict(),
-    z.object({ project: selector, path: z.literal('entry.html'), intent: z.literal('program.set'), from: z.string().min(1), content: z.string().optional() }).strict(),
+    z.object({ project: selector, path: z.literal('entry.html'), intent: z.literal('program.set'), content: z.string(), workbook: programWorkbookSchema.optional() }).strict(),
+    z.object({ project: selector, path: z.literal('entry.html'), intent: z.literal('program.set'), from: z.string().min(1), content: z.string().optional(), workbook: programWorkbookSchema.optional() }).strict(),
     z.object({ project: selector, operations: z.array(contentApplyFileSchema).min(1) }).strict(),
     z.object({ project: selector, path, intent: z.literal('source.imports'),
       imports: z.record(z.string().min(1), z.string().min(1).nullable()).refine(value => Object.keys(value).length > 0,
@@ -291,10 +296,12 @@ function programOriginalInfo(instance: CourseProjectV10['instances'][string], fi
 export function projectEntryDirectory(model: DocumentSnapshot['model']) {
   if (model.kind !== 'course-v10') return
   const { project, resources } = model
-  const id = project.entry?.rootInstanceId, instance = id && project.instances[id]
-  if (!instance || project.rootIds.length !== 1 || instance.authoring?.programLink) return
+  const instance = singleProgramInstance(project)
+  if (!instance) return
   const files = componentProjectFiles(project, resources, 'entry.html')
-  const entry = files.find(file => file.path === 'entry.html')
+  const entry = instance.id === project.entry?.rootInstanceId ? files.find(file => file.path === 'entry.html')
+    : files.find(file => file.kind === 'html' && file.target?.kind === 'instance' && file.target.instanceId === instance.id
+      && !file.webModule && !file.programMember && !file.authorSource)
   if (!entry) return
   const original = programOriginalInfo(instance, files)
   const modules = original ? [] : files.filter(file => file.webModule &&
@@ -309,7 +316,8 @@ export function projectEntryDirectory(model: DocumentSnapshot['model']) {
     const last = record.binding.path.at(-1)
     return [{ tag: last?.tag, id: last?.attributes?.id, geometry: record.overrides.geometry }]
   })
-  return { path: entry.path, ...(original && { original }),
+  const workbook = selectedWorkbookSource(model, instance.id, files)
+  return { path: entry.path, ...(original && { original }), ...(workbook && { workbook }),
     ...(authorPath && { authorPath, ...(placement.length && { imageOverrides: placement.slice(0, 8) }) }),
     ...(modules.length && { modules: modules.slice(0, 8), ...(modules.length > 8 && { moreModules: modules.length - 8 }) }) }
 }
@@ -1277,7 +1285,7 @@ export class ComponentProjectFileCoordinator {
 
   /** Establish the program owner, then let the existing HTML/resource planner fill it in the same transaction. */
   private async setProgramEntry(runId: string, operationId: string, requestDigest: string,
-    baseline: ComponentProjectSnapshot, input: { project?: string; content?: string; from?: string },
+    baseline: ComponentProjectSnapshot, input: { project?: string; content?: string; from?: string; workbook?: z.infer<typeof programWorkbookSchema> },
     scope: ComponentProjectFileScope = { kind: 'document' }, requireBaselineRevision = false): Promise<ToolResult> {
     const project = baseline.model.project, entry = project.entry && project.instances[project.entry.rootInstanceId]
     const isProgram = entry && !entry.container && componentDefinitionBuiltinKey(project.definitions[entry.definitionId]) === 'guoling.html-program'
@@ -1330,9 +1338,32 @@ export class ComponentProjectFileCoordinator {
       return { baseline: candidate, request: { intent: 'content', target: file.target!, source,
         ...(actual.diagnostics?.length ? { diagnostics: actual.diagnostics } : {}) } }
     }
-    const results = isProgram ? [await this.host.apply(runId, operationId, requestDigest, baseline, (await prepare(baseline)).request)]
-      : await this.host.applyBatch!(runId, operationId, requestDigest,
-        [...operations, { baseline, request: { intent: 'canonical', edits: [] }, candidateTarget: true, required: true, reprepare: prepare }])
+    let results: ContentApplyResult[]
+    if (isProgram && !input.workbook) {
+      results = [await this.host.apply(runId, operationId, requestDigest, baseline, (await prepare(baseline)).request)]
+    } else {
+      if (!this.host.applyBatch) throw new Error('当前宿主没有同批工程内容规划服务。')
+      operations.push(isProgram ? { ...await prepare(baseline), required: true, requireBaselineRevision }
+        : { baseline, request: { intent: 'canonical', edits: [] }, candidateTarget: true, required: true, reprepare: prepare })
+      if (input.workbook) {
+        if (scope.kind !== 'document' || scope.state) return failure('document-required', '向程序内嵌原表需要整件工程范围。')
+        const run = this.host.embeddedWorkbook
+        if (!run) return failure('service-unavailable', '当前宿主无法内嵌工作簿。')
+        const { from, attachmentId, sheet, read } = input.workbook
+        const source = from ? { name: from.split(/[\\/]/).at(-1)!, bytes: (await this.host.source(runId, from, baseline)).bytes }
+          : await this.host.workbookAttachment?.(runId, attachmentId!)
+        if (!source) return failure('service-unavailable', '当前宿主无法读取工作簿附件。')
+        // Bind to the admitted HTML, not the factory placeholder. A previously
+        // open program keeps the workbook link observed before the request.
+        const bind = async (candidate: ComponentProjectSnapshot) => ({
+          baseline: candidate, request: { intent: 'canonical' as const,
+            edits: await planProgramWorkbook(candidate.model, source, instanceId, { sheet }, read, run) },
+        })
+        operations.push(isProgram ? { ...await bind(baseline), required: true }
+          : { baseline, request: { intent: 'canonical', edits: [] }, candidateTarget: true, required: true, reprepare: bind })
+      }
+      results = await this.host.applyBatch(runId, operationId, requestDigest, operations)
+    }
     const first = results[0]!
     const result = { ...first, insertedIds: isProgram ? first.insertedIds : first.commit === 'committed' ? [instanceId] : [],
       diagnostics: results.flatMap(item => item.diagnostics),
@@ -1658,7 +1689,7 @@ export class ComponentProjectFileCoordinator {
         if (seen.file.content === undefined) return failure('file-text-required', '该工程文件不是文本；请沿用 content 或授权工作区 from 修改原格式内容。')
         let content = seen.file.content
         const programSource = seen.file.programMember || seen.file.webModule || seen.file.kind === 'html'
-          && seen.file.target?.kind === 'instance' && seen.file.target.instanceId === baseline.model.project.entry?.rootInstanceId
+          && seen.file.target?.kind === 'instance' && seen.file.target.instanceId === singleProgramInstance(baseline.model.project)?.id
         const latest = programSource && baseline.revision !== current.revision
           ? authoringFiles(current, scope?.state, seen.file).find(candidate => sameFile(seen.file, candidate)) : undefined
         let rebased = latest?.content
@@ -2042,13 +2073,27 @@ export class ComponentProjectFileCoordinator {
       if (intent === 'insert' && (existing || actual && /\.xlsx$/i.test(actual.filename))) {
         if (!this.host.embeddedWorkbook) return failure('service-unavailable', '当前宿主无法内嵌工作簿。')
         const surfaceId = surfaceIdOf(file)
-        if (!surfaceId || scope?.state) return failure('surface-required', '请把工作簿插入目标页的基础画布。')
-        const view = input.content ? workbookView.parse(JSON.parse(input.content)) : {}
-        const { edits } = await planWorkbookInsertion(baseline.model, surfaceId, {
-          assetId: existing, name: actual?.filename.split(/[\\/]/).at(-1), bytes: actual?.bytes, ...view,
-          ...(input.region && { width: input.region.width, height: input.region.height,
-            x: input.region.transform[4], y: input.region.transform[5] }),
-        }, this.host.embeddedWorkbook)
+        const name = actual?.filename.split(/[\\/]/).at(-1) || '工作簿.xlsx'
+        const options = input.content ? JSON.parse(input.content) : {}
+        let edits: ComponentEdit[]
+        if (file.kind === 'html' && file.target.kind === 'instance' && !file.projection && !input.region) {
+          if (scope && (scope.kind !== 'document' || scope.state))
+            return failure('document-required', '向程序内嵌原表需要整件工程范围。')
+          const binding = z.union([readings, trials]).safeParse(options)
+          if (!binding.success) return failure('workbook-program-required',
+            '向网页开放读数，content 用 {"sheet":"表名","read":["B2"]}，试算另给 input 和 range。需要显示表格请插入页面结构路径。')
+          const { read, ...selection } = binding.data
+          edits = await planProgramWorkbook(baseline.model, existing ? { assetId: existing } : { name, bytes: actual!.bytes },
+            file.target.instanceId, selection, read, this.host.embeddedWorkbook)
+        } else {
+          if (!surfaceId || scope?.state) return failure('surface-required', '请把工作簿插入目标页的基础画布，或向网页程序开放读数。')
+          const view = workbookView.parse(options)
+          edits = (await planWorkbookInsertion(baseline.model, surfaceId, {
+            assetId: existing, name, bytes: actual?.bytes, ...view,
+            ...(input.region && { width: input.region.width, height: input.region.height,
+              x: input.region.transform[4], y: input.region.transform[5] }),
+          }, this.host.embeddedWorkbook)).edits
+        }
         const result = await apply(runId, operationId, requestDigest, baseline, { intent: 'canonical', edits, ...fileWriteContext(file),
           ...(existing && { readPaths: [['assets', existing]] }) })
         const receipt = captureApply ? { kind: 'read' as const, data: publicContentApplyReceipt(result) }

@@ -2,8 +2,7 @@ import { Component, createContext, useCallback, useContext, useEffect, useLayout
 import { resolveComponentContainerSizing } from '../../shared/componentPresentation'
 import type { DocumentModel } from '../../shared/workbench/document'
 import type { ComponentCompilationInput, ComponentCompilationResult } from '../../core/components/compilation/types'
-import { loadBuiltinComponentSource } from '../../core/components/source/builtinSources'
-import { componentRuntimeSourceIdentity } from '../../shared/componentRegistryIdentity'
+import { builtinWebRouteSource } from '../../core/components/source/builtinSources'
 import type { ComponentPlatformRuntime } from '../../player/components/ComponentPlatformRuntime'
 import { createV10ModelPlayer, type ComponentModelPlayer, type ComponentProjectionCommit } from '../../player/componentPlatform/ModelPlayer'
 import { prepareSandboxComponent } from './SandboxComponentImplementation'
@@ -27,17 +26,6 @@ import { mountPlaybackNavigationChrome } from '../../player/componentPlatform/pl
 import { createComponentModelProjection } from '../../player/componentPlatform/modelProjection'
 import type { ComponentPlayerProjection } from '../../player/componentPlatform/ModelPlayer'
 import { reportRendererDiagnostic } from '../diagnostics/installRendererDiagnostics'
-
-// These embedded Web modules predate the bookmark and camera schema fields.
-// Their handlers are unchanged. Do not extend this to arbitrary user modules.
-const previousWebModules = new Set([
-  'e7b4d7b33c61febaf514d6927a2c769aaa7cddcda1bba3dcc339c7b62d4ae5d3',
-  '96042ef0c9a1e6067e05572735be472ea3e307b1c5980bd14a541f17984590af',
-])
-async function builtinWebRouteSource(source?: string) {
-  if (!source) return false
-  return source === (await loadBuiltinComponentSource('guoling.web'))?.source || previousWebModules.has(componentRuntimeSourceIdentity(source))
-}
 
 /** Temporary reading/observation state for an editor scope, never author content. */
 export interface ContainerEditorViewState {

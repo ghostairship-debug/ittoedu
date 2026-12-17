@@ -1,6 +1,7 @@
 import type { ComponentImplementation } from '../../../shared/contracts/component-platform/project'
 import { BUILTIN_SOURCE_ENTRIES } from '../../../components/builtin-source/entries'
 import { builtinComponentSourceLoaders } from '../../../shared/generated/componentBuiltinSourceLoaders'
+import { componentRuntimeSourceIdentity } from '../../../shared/componentRegistryIdentity'
 
 export type SourceImplementation = Extract<ComponentImplementation, { kind: 'source' }>
 const entries: Readonly<Record<string, string>> = BUILTIN_SOURCE_ENTRIES
@@ -49,3 +50,14 @@ export function getBuiltinComponentSource(key: string): SourceImplementation | u
 }
 
 export const builtinComponentSourceKeys: readonly string[] = Object.freeze(Object.keys(entries))
+
+// These embedded Web modules predate the bookmark and camera schema fields.
+// Their handlers are unchanged. Do not extend this to arbitrary user modules.
+const previousWebModules = new Set([
+  'e7b4d7b33c61febaf514d6927a2c769aaa7cddcda1bba3dcc339c7b62d4ae5d3',
+  '96042ef0c9a1e6067e05572735be472ea3e307b1c5980bd14a541f17984590af',
+])
+export async function builtinWebRouteSource(source?: string) {
+  if (!source) return false
+  return source === (await loadBuiltinComponentSource('guoling.web'))?.source || previousWebModules.has(componentRuntimeSourceIdentity(source))
+}

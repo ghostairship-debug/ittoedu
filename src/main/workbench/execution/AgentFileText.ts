@@ -5,17 +5,24 @@ import path from 'node:path'
 import { readUtf8File } from '../readUtf8File'
 import type { DocumentHostService } from '../DocumentHostService'
 import type { AgentFileContext, AgentFileOutcome } from '../../../core/tools/AgentFileTools'
+import { htmlAuthorRead, htmlAuthorReadHint } from '../../../core/tools/htmlAuthorRead'
 import { TextDriver } from '../../../core/drivers/TextDriver'
 import { isSourceDocumentModel, type DocumentSnapshot } from '../../../shared/workbench/document'
 import { sourceFileKind } from '../../../shared/workbench/sourceFileKind'
 import { reconcileHtmlRewrite } from '../../../shared/html/htmlRewrite'
 import { isInsideRoot } from '../../../shared/workbench/executionPermission'
 
-type Page = { runId: string; filename: string; version: string; offset: number; time: number }
+type Page = { runId: string; filename: string; version: string; offset: number; time: number; view?: 'author' }
 type Source = { source: string; version: string; dirty: boolean; snapshot?: DocumentSnapshot }
 const hash = (bytes: Uint8Array) => `sha256:${createHash('sha256').update(bytes).digest('hex')}`
 const samePath = (a: string, b: string) => process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b
 const textDriver = new TextDriver()
+
+function liveSource(snapshot: DocumentSnapshot): Source {
+  if (!isSourceDocumentModel(snapshot.model)) throw new Error('当前文档不是普通源文件')
+  return { source: snapshot.model.source, version: `document:${snapshot.documentId}:${snapshot.epoch}:${snapshot.revision}`,
+    dirty: snapshot.dirty, snapshot }
+}
 
 /** Ordinary UTF-8 source operations. Open document writes use their existing canonical session. */
 export class AgentFileText {
@@ -30,22 +37,23 @@ export class AgentFileText {
   private async source(filename: string): Promise<Source> {
     if (sourceFileKind(filename) === 'course-v10') throw new Error('果铃工程须通过正式文档工具读取，不能按普通 UTF-8 源文处理')
     const snapshot = await this.host.readOpenedSource(filename)
-    if (snapshot) {
-      if (!isSourceDocumentModel(snapshot.model)) throw new Error('当前文档不是普通源文件')
-      return { source: snapshot.model.source, version: `document:${snapshot.documentId}:${snapshot.epoch}:${snapshot.revision}`,
-        dirty: snapshot.dirty, snapshot }
-    }
+    if (snapshot) return liveSource(snapshot)
     const current = await readUtf8File(filename)
     return { source: current.text, version: current.version, dirty: false }
   }
 
-  async read(context: AgentFileContext, filename: string, limit = 8_000, cursor?: string, _operationId: string = randomUUID()): Promise<AgentFileOutcome> {
+  async read(context: AgentFileContext, filename: string, limit = 8_000, cursor?: string,
+    _operationId: string = randomUUID(), view?: 'author'): Promise<AgentFileOutcome> {
     if (sourceFileKind(filename) === 'course-v10') throw new Error('果铃工程须通过正式文档工具读取')
-    const opened = await this.host.readOpenedSource(filename)
-    if (!opened) {
-      const position = cursor ? this.pages.get(cursor) : undefined
-      if (cursor && (!position || position.runId !== context.runId || !samePath(position.filename, filename))) throw new Error('文件分页不属于本次读取')
-      const offset = position?.offset ?? 0
+    const position = cursor ? this.pages.get(cursor) : undefined
+    if (cursor && (!position || position.runId !== context.runId || !samePath(position.filename, filename)
+      || view && view !== position.view)) throw new Error('文件分页不属于本次读取')
+    view ??= position?.view
+    const html = /\.html?$/i.test(filename)
+    if (view && !html) throw new Error('作者视图只用于 HTML 文件。')
+    const offset = position?.offset ?? 0
+    const opened = view ? undefined : await this.host.readOpenedSource(filename)
+    if (!opened && !view) {
       const current = await readUtf8File(filename, { from: offset, limit: limit + 1 })
       if (position && position.version !== current.version) throw new Error('文件版本已改变，请从当前版本重新读取')
       if (this.live(filename)) throw new Error('文件已在工作台打开，请重新读取当前文档')
@@ -56,27 +64,24 @@ export class AgentFileText {
       const nextCursor = truncated ? randomUUID() : undefined
       if (nextCursor) this.pages.set(nextCursor, { runId: context.runId, filename, version: current.version, offset: end, time: Date.now() })
       return { data: { path: filename, text: current.text.slice(0, length), offset, total: current.total,
+        ...(html && !offset && htmlAuthorReadHint(current.text)),
         version: current.version, dirty: false, truncated, ...(nextCursor ? { nextCursor } : {}) } }
     }
-    const snapshot = opened
-    if (!isSourceDocumentModel(snapshot.model)) throw new Error('当前文档不是普通源文件')
-    const current = { source: snapshot.model.source, version: `document:${snapshot.documentId}:${snapshot.epoch}:${snapshot.revision}`, dirty: snapshot.dirty }
-    let offset = 0
-    if (cursor) {
-      const page = this.pages.get(cursor)
-      if (!page || page.runId !== context.runId || !samePath(page.filename, filename) || page.version !== current.version)
-        throw new Error('文件分页已失效或版本已改变，请从首页重新读取')
-      offset = page.offset
-    }
-    let end = Math.min(offset + limit, current.source.length)
-    if (end < current.source.length && /[\uD800-\uDBFF]/u.test(current.source[end - 1] ?? '') && /[\uDC00-\uDFFF]/u.test(current.source[end] ?? '')) end--
-    if (end === offset && offset < current.source.length) end = Math.min(offset + 2, current.source.length)
-    const truncated = end < current.source.length
-    const data = { path: filename, text: current.source.slice(offset, end), offset, total: current.source.length,
+    const current = opened ? liveSource(opened) : await this.source(filename)
+    if (position && position.version !== current.version) throw new Error('文件分页已失效或版本已改变，请从首页重新读取')
+    const author = view ? htmlAuthorRead(current.source) : undefined
+    const text = author?.source ?? current.source
+    let end = Math.min(offset + limit, text.length)
+    if (end < text.length && /[\uD800-\uDBFF]/u.test(text[end - 1] ?? '') && /[\uDC00-\uDFFF]/u.test(text[end] ?? '')) end--
+    if (end === offset && offset < text.length) end = Math.min(offset + 2, text.length)
+    const truncated = end < text.length
+    const data = { path: filename, text: text.slice(offset, end), offset, total: text.length,
+      ...(view ? { view, ...(!offset && author?.authoring && { authoring: author.authoring }) }
+        : html && !offset && htmlAuthorReadHint(text)),
       version: current.version, dirty: current.dirty, truncated } as Record<string, unknown>
     if (truncated) {
       const nextCursor = randomUUID()
-      this.pages.set(nextCursor, { runId: context.runId, filename, version: current.version, offset: end, time: Date.now() })
+      this.pages.set(nextCursor, { runId: context.runId, filename, version: current.version, offset: end, time: Date.now(), view })
       data.nextCursor = nextCursor
     }
     context.assertActive?.()

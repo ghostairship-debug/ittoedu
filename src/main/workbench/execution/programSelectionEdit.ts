@@ -1,4 +1,6 @@
 import { cssLanguage } from '@codemirror/lang-css'
+import { z } from 'zod'
+import { singleProgramInstance } from '../../../core/course/embeddedProgram'
 import { readTrialAuthorField } from '../../../core/course/trialAuthorField'
 import { componentProjectFiles } from '../../../core/projectFiles/componentPlatform/projection'
 import { escapeHtmlAttribute, escapeHtmlText } from '../../../shared/html/htmlSourceEscaping'
@@ -22,6 +24,19 @@ export interface ProgramEditBase {
   valueSpan?: HtmlSpan
   style?: string
   styleSpan: HtmlSpan
+}
+
+export type ProgramEditSelection = { base: ProgramEditBase; writableTarget: string }[]
+type LocalEdit = { text?: string; style?: string }
+type TargetEdit = LocalEdit & { target: string }
+
+export function selectionApply(selection: ProgramEditSelection) {
+  const style = z.string().optional().describe('仅当前对象的完整局部 CSS 规则体。可写声明、&:hover、子选择器和 @media，不含外层选择器。')
+  const text = z.string().optional()
+  const selected = selection.length > 1
+    ? z.array(z.strictObject({ target: z.string().min(1).describe('该项的 writableTarget'), text, style })).min(1)
+    : selection[0]?.base.text === undefined ? z.strictObject({ style }) : z.strictObject({ text, style })
+  return z.strictObject({ selected, finish: z.boolean().optional() })
 }
 
 const marker = 'data-guoling-local'
@@ -56,9 +71,9 @@ function localStyle(source: string, selector: string) {
 export function prepareProgramEdit(model: DocumentModel, target: ToolTarget, anchor: ProgramEditAnchor): ProgramEditBase | undefined {
   const { selector, path, valueSpan } = anchor
   if (!selector || model.kind !== 'course-v10' || target.kind !== 'course-instance'
-    || target.instanceId !== model.project.entry?.rootInstanceId || target.stateId || target.from !== undefined || target.to !== undefined) return
-  const field = target.authorField, instance = model.project.instances[target.instanceId]
-  if (!instance || instance.authoring?.programLink || !field?.authorKey || !field.binding
+    || target.stateId || target.from !== undefined || target.to !== undefined) return
+  const field = target.authorField, instance = singleProgramInstance(model.project)
+  if (!instance || instance.id !== target.instanceId || !field?.authorKey || !field.binding
     || field.bindingStatus && field.bindingStatus !== 'bound' || field.scope?.['document:path'] || field.scope?.['html:frame']) return
   const file = componentProjectFiles(model.project, model.resources, path).find(item => item.path === path)
   if (file?.target?.kind !== 'instance' || file.target.instanceId !== instance.id || !file.content) return
@@ -79,7 +94,7 @@ export function prepareProgramEdit(model: DocumentModel, target: ToolTarget, anc
  * Never substitute a same-looking label found elsewhere in the file. */
 export function refreshProgramEdit(base: ProgramEditBase, model: DocumentModel): ProgramEditBase | undefined {
   const { target, path, selector } = base, field = target.authorField!
-  if (model.kind !== 'course-v10' || target.instanceId !== model.project.entry?.rootInstanceId) return
+  if (model.kind !== 'course-v10' || target.instanceId !== singleProgramInstance(model.project)?.id) return
   const source = componentProjectFiles(model.project, model.resources, path).find(item => item.path === path)?.content
   if (!source) return
   const overrides = model.project.instances[target.instanceId]?.authoring?.records?.[field.authorKey!]?.overrides ?? {}
@@ -91,6 +106,16 @@ export function refreshProgramEdit(base: ProgramEditBase, model: DocumentModel):
     { path, selector, elementSpan: found.elementSpan, valueSpan: found.valueSpan ?? undefined })
   // A new source baseline cannot prove the runtime caption became static.
   return refreshed && base.text === undefined ? { ...refreshed, text: undefined, valueSpan: undefined } : refreshed
+}
+
+export function refreshProgramSelection(selection: ProgramEditSelection, model: DocumentModel): ProgramEditSelection | undefined {
+  const next: ProgramEditSelection = []
+  for (const item of selection) {
+    const base = refreshProgramEdit(item.base, model)
+    if (!base) return
+    next.push({ base, writableTarget: item.writableTarget })
+  }
+  return next
 }
 
 function selectedRule(selector: string, style: string) {
@@ -118,7 +143,7 @@ function selectedRule(selector: string, style: string) {
 
 /** Widen a duplicate literal only as far as needed for project.apply's exact
  * source check. The coordinator still owns rebase, conflict and atomic commit. */
-function uniqueEdit(source: string, span: HtmlSpan, replacement: string) {
+export function uniqueEdit(source: string, span: HtmlSpan, replacement: string) {
   let start = span.start, end = span.end
   if (start === end) end = Math.min(source.length, end + 7)
   for (let margin = 16; ; margin *= 2) {
@@ -130,11 +155,11 @@ function uniqueEdit(source: string, span: HtmlSpan, replacement: string) {
   }
 }
 
-export function compileProgramEdit(base: ProgramEditBase, input: { text?: string; style?: string }, latestModel?: DocumentModel) {
+function checkEdit(base: ProgramEditBase, input: LocalEdit, latestModel?: DocumentModel) {
   if (input.text === undefined && input.style === undefined) throw new Error('请提交所选文案或局部样式。')
   if (latestModel) {
     const latest = refreshProgramEdit(base, latestModel)
-    const conflict = (message: string) => Object.assign(new Error(message + '已保留当前稿。'), { code: 'target-conflict' })
+    const conflict = (message: string) => Object.assign(new Error(base.selector + ' ' + message + '本次修改未写入，已保留当前稿。'), { code: 'target-conflict' })
     if (!latest) throw conflict('无法唯一确认当前选区，请核对最新来源。')
     if (input.text !== undefined && latest.text !== base.text)
       throw conflict('选区文字已由「' + base.text?.slice(0, 160) + '」改为「' + (latest.text?.slice(0, 160) ?? '动态或覆盖值')
@@ -142,14 +167,18 @@ export function compileProgramEdit(base: ProgramEditBase, input: { text?: string
     if (input.style !== undefined && (latest.style !== base.style || JSON.stringify(latest.overrides) !== JSON.stringify(base.overrides)))
       throw conflict('选区样式已有改动，请核对最新样式。')
   }
-  const edits: { old: string; new: string }[] = []
-  let source = base.source
+}
+
+interface Patch { span: HtmlSpan; replacement: string }
+function patchesFor(base: ProgramEditBase, input: LocalEdit): Patch[] {
+  const { source } = base
+  const patches: Patch[] = []
   const tag = base.startTag
   // Pin the element even when only the stylesheet changes. Keep the delimiters
   // as rebase neighbours so an independent caption change can still coexist.
   const guardTag = () => {
     const span = { start: tag.start + 1, end: tag.end - 1 }
-    edits.push(uniqueEdit(source, span, source.slice(span.start, span.end)))
+    patches.push({ span, replacement: source.slice(span.start, span.end) })
   }
   if (input.text !== undefined) {
     if (!base.valueSpan || base.text === undefined) throw new Error('当前选区不是可直接写回的静态文字，请使用可写文字句柄或实际数据源。')
@@ -159,16 +188,61 @@ export function compileProgramEdit(base: ProgramEditBase, input: { text?: string
     const start = value.start - tag.end > 512 ? value.start : tag.start
     if (start === value.start) guardTag()
     const encoded = input.text === base.text ? source.slice(value.start, value.end) : escapeHtmlText(input.text)
-    const edit = uniqueEdit(source, { start, end: value.end }, source.slice(start, value.start) + encoded)
-    edits.push(edit)
-    source = source.replace(edit.old, () => edit.new)
+    patches.push({ span: { start, end: value.end }, replacement: source.slice(start, value.start) + encoded })
   }
   if (input.style !== undefined) {
     const style = input.style.trim()
     if (input.text === undefined) guardTag()
-    // The head precedes the selected body text, so that edit cannot shift
-    // the style location. Match against the actual intermediate source.
-    edits.push(uniqueEdit(source, base.styleSpan, style ? selectedRule(base.selector, style) : ''))
+    patches.push({ span: base.styleSpan, replacement: style ? selectedRule(base.selector, style) : '' })
   }
-  return { path: base.path, edits }
+  return patches
+}
+
+/** The project writer applies exact edits in order to one candidate. Work
+ * backwards so earlier source offsets survive, widening each literal against
+ * that candidate. Styles inserted at the same head boundary share one patch. */
+function compileEdits(changes: { base: ProgramEditBase; input: LocalEdit }[], latestModel?: DocumentModel) {
+  const first = changes[0]?.base
+  if (!first) throw new Error('请指定要修改的选区。')
+  const patches: Patch[] = []
+  const selectors = new Set<string>()
+  for (const { base, input } of changes) {
+    if (base.path !== first.path || base.source !== first.source) throw new Error('请对同一份当前稿提交选区修改。')
+    if (selectors.has(base.selector)) throw new Error('同一对象请合并到一项修改中。')
+    selectors.add(base.selector)
+    checkEdit(base, input, latestModel)
+    patches.push(...patchesFor(base, input))
+  }
+  let source = first.source
+  const edits: { old: string; new: string }[] = []
+  const ordered = changes.length === 1 ? patches : patches.sort((a, b) => b.span.end - a.span.end || b.span.start - a.span.start)
+  for (let i = 0; i < ordered.length; i++) {
+    const { span } = ordered[i]!
+    let replacement = ordered[i]!.replacement
+    if (span.start === span.end) {
+      while (ordered[i + 1]?.span.start === span.start && ordered[i + 1]?.span.end === span.end)
+        replacement += ordered[++i]!.replacement
+    }
+    const edit = uniqueEdit(source, span, replacement)
+    edits.push(edit)
+    source = source.slice(0, span.start) + replacement + source.slice(span.end)
+  }
+  return { path: first.path, edits }
+}
+
+export function compileProgramEdit(base: ProgramEditBase, input: LocalEdit, latestModel?: DocumentModel) {
+  return compileEdits([{ base, input }], latestModel)
+}
+
+export function compileProgramSelection(selection: ProgramEditSelection, input: LocalEdit | TargetEdit[], latestModel: DocumentModel) {
+  if (!Array.isArray(input)) {
+    if (selection.length !== 1) throw new Error('多选时请按每项的 writableTarget 提交修改。')
+    return compileProgramEdit(selection[0]!.base, input, latestModel)
+  }
+  const byHandle = new Map(selection.map(item => [item.writableTarget, item.base]))
+  return compileEdits(input.map(edit => {
+    const base = byHandle.get(edit.target)
+    if (!base || byHandle.size !== selection.length) throw new Error('请使用选中对象各自的 writableTarget。')
+    return { base, input: edit }
+  }), latestModel)
 }

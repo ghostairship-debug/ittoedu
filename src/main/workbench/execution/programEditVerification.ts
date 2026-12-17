@@ -15,7 +15,7 @@ interface ProgramVerification {
 /** Only compare the two revisions actually covered by this receipt. A late
  * observation must never convert a successful write into a retryable failure. */
 export async function verifyProgramEdit(tool: ExecutionToolRecord, before: DocumentSnapshot,
-  current: () => DocumentSnapshot, selection: readonly ToolTarget[], selector: string | undefined,
+  current: () => DocumentSnapshot, selection: readonly ToolTarget[], selector: ProgramLayoutInput['selector'] | undefined,
   measure: ProgramLayoutCheck | undefined, signal: AbortSignal) {
   const result = tool.result
   const receipt = committedFact(tool.call.name, result)
@@ -63,11 +63,12 @@ export function programVerificationSummary(tool?: ExecutionToolRecord) {
     lines.push('已更新 ' + changed.join('、') + (totalChanged > changed.length ? ' 等 ' + totalChanged + ' 份作者文件' : '')
       + (unchanged ? '，另有 ' + unchanged + ' 份作者文件未改动' : '') + '。')
   }
-  if (source?.unchanged.length) lines.push('已核对' + source.unchanged.join('、') + '未变。')
+  if (source?.routeChanges?.length) lines.push(...source.routeChanges)
+  else if (source?.unchanged.length) lines.push('已核对' + source.unchanged.join('、') + '未变。')
   if (layout) {
     const widths = layout.viewports.map(v => {
       const gaps = v.gapPx?.map(x => Math.round(x * 10) / 10)
-      return v.width + 'px 视口' + (gaps?.length ? '图文间距 ' + gaps.join(' / ') + 'px' : '')
+      return (v.selector ? v.selector + ' ' : '') + v.width + 'px 视口' + (gaps?.length ? '图文间距 ' + gaps.join(' / ') + 'px' : '')
         + (v.peersCompared ? '，' + v.peersCompared + ' 个同类元素中'
           + (v.peersChanged ? v.peersChanged + ' 个基础样式有变化' : '基础样式均未变') : '')
     })

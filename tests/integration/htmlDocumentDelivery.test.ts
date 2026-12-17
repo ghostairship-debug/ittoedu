@@ -1,0 +1,83 @@
+// @vitest-environment node
+import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { chromium } from 'playwright'
+import sharp from 'sharp'
+import { expect, it } from 'vitest'
+import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
+import { DocumentDeliveryService } from '../../src/main/workbench/delivery/DocumentDeliveryService'
+import { DocumentDeliveryOperationStore } from '../../src/main/workbench/delivery/DocumentDeliveryOperationStore'
+import { buildHtmlDocumentDelivery } from '../../src/main/workbench/delivery/htmlDocumentDelivery'
+import { resolveExportDestination, workbenchExportWriter } from '../../src/main/workbench/workbenchDeliveryAdapters'
+
+it('exports an opened HTML draft with its picture through the ordinary document target, preserving the source', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'html-delivery-'))
+  const workspaceRoot = path.join(root, 'workspace')
+  await mkdir(workspaceRoot)
+  const host = new DocumentHostService(path.join(root, 'documents'))
+  const gateway = host.tools, access = (runId: string) => gateway.runFileAccess(runId)
+  const service = new DocumentDeliveryService({
+    documents: { read: host.internalAPI.read, saveWithFact: host.saveWithFact.bind(host),
+      withFileLease: (id, work) => host.registry.get(id).withFileLease(lease => work(() => lease.read())) },
+    operations: new DocumentDeliveryOperationStore(path.join(root, 'receipts')),
+    authorize: async () => {}, resolveSaveDestination: async () => { throw new Error('No save was requested') },
+    resolveExportDestination: ({ runId, snapshot, requested, suggestedName, format }) =>
+      resolveExportDestination(runId, snapshot, requested, suggestedName, format, access),
+    assertExportTarget: async filename => {
+      const open = host.registry.findOpenFile(filename)
+      if (open) await open.drain()
+    },
+    build: { build: async () => { throw new Error('No GLX conversion required') },
+      html: (runId, snapshot) => buildHtmlDocumentDelivery(host, snapshot, { runId, ...fileAccess }) }, writer: workbenchExportWriter,
+  })
+  gateway.configureHostServices({ deliveries: service })
+  const fileAccess = { permission: 'workspace' as const, workspaceRoot }
+  const filename = path.join(workspaceRoot, '活动.html')
+  const source = '<img src="toy.png"><button onclick="this.textContent=42">查看</button>'
+  try {
+    await writeFile(filename, source)
+    const picture = await sharp({ create: { width: 23, height: 19, channels: 3, background: 'red' } }).png().toBuffer()
+    await writeFile(path.join(workspaceRoot, 'toy.png'), picture)
+    const runId = 'opening'
+    await gateway.beginRun({ runId, actor: 'agent', documents: [], fileAccess })
+    gateway.setInitialToolProfile(runId, 'general')
+    expect((await gateway.describeRun(runId)).map(t => t.name)).not.toContain('document.export')
+    const file = await host.agentFiles.execute({ runId, ...fileAccess }, 'file.open', { path: '活动.html' }, 'open')
+    const opened = await gateway.completeOpenedDocument(runId, file.opened!, { selection: 'select' })
+    expect((await gateway.describeRun(runId)).map(t => t.name)).toContain('document.export')
+    const { documentId, target } = opened, { epoch, revision } = await host.internalAPI.read(documentId)
+    await host.internalAPI.dispatch({ actor: 'human', documentId, epoch, operationId: 'change', baseRevision: revision,
+      mutation: { type: 'command', command: { type: 'markdown.replace', source: source.replace('查看', '看余座') } } })
+    const call = { name: 'document.export', input: { target, destination: '家长.html' } }
+    expect(await gateway.execute(runId, 'same-name', { ...call, input: { target, destination: '活动.html' } }))
+      .toMatchObject({ kind: 'error', code: 'delivery-rejected', message: expect.stringContaining('不能覆盖当前原稿') })
+    const delivery = await gateway.execute(runId, 'publish', call)
+    const destination = path.join(workspaceRoot, '家长.html')
+    expect(delivery).toMatchObject({ kind: 'read', data: { status: 'written', path: destination, exportedRevision: revision + 1 } })
+    expect(await gateway.execute(runId, 'publish', call)).toEqual(delivery)
+    expect(await readFile(filename, 'utf8')).toBe(source)
+    expect((await host.internalAPI.read(documentId)).dirty).toBe(true)
+    const portable = path.join(root, 'reader.html')
+    await writeFile(portable, await readFile(destination))
+    const browser = await chromium.launch({ headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH })
+    try {
+      const page = await browser.newPage({ offline: true })
+      await page.goto(pathToFileURL(portable).href)
+      expect(await page.locator('img').evaluate(image => (image as HTMLImageElement).naturalWidth)).toBe(23)
+      await page.getByRole('button', { name: '看余座' }).click({ timeout: 3000 })
+      expect(await page.locator('button').innerText()).toBe('42')
+    } finally { await browser.close() }
+    const current = await host.internalAPI.read(documentId)
+    const external = { runId, permission: 'workspace' as const, workspaceRoot: path.join(root, 'documents') }
+    await expect(buildHtmlDocumentDelivery(host, current, { ...external, boundPaths: [filename] })).rejects.toThrow(/toy.png/)
+    const authorized = await buildHtmlDocumentDelivery(host, current, { ...external, boundPaths: [filename, path.join(workspaceRoot, 'toy.png')] })
+    expect(new TextDecoder().decode(authorized.bytes)).toContain('data:image/png;base64,')
+    expect(await gateway.execute(runId, 'pptx', { name: 'document.export', input: { target, format: 'pptx' } }))
+      .toMatchObject({ kind: 'error', code: 'delivery-rejected' })
+  } finally {
+    await gateway.stop('opening')
+    await rm(root, { recursive: true, force: true, maxRetries: 5 })
+  }
+}, 25000)

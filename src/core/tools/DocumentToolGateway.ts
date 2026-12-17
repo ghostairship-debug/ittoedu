@@ -82,14 +82,17 @@ import { coursewarePlanningStage, profileSkillNames, selectedTaskSkill, skillCap
 import { ComponentProjectFileCoordinator, componentProjectSettings, componentProjectFileSchemas, componentProjectFiles, prepareComponentProjectFileSource, componentProjectSurfaceId, componentFileContentSource, canonicalComponentFileEdits, type ComponentProjectSnapshot, type ComponentProjectFileInput, type ComponentProjectFile, type ComponentProjectFileScope } from '../projectFiles/componentPlatform'
 import type { ContentApplyRequest, ContentApplyResult, ContentApplySource, ContentApplyIntent, ContentApplyDiagnostic, ContentApplyPlan, ContentApplyPlanOptions } from '../contentApply/planning/types'
 import { readHtmlAuthoringRecords } from '../../shared/html/htmlAuthoringRecords'
+import { htmlAuthorReadHint } from './htmlAuthorRead'
 import { reconcileHtmlRewrite } from '../../shared/html/htmlRewrite'
 import { htmlElementCommand, selectedHtmlElement } from '../../shared/html/htmlElementProperties'
+import { isHtmlDocument } from '../../shared/workbench/htmlDocumentExport'
 import { prepareHtmlSourceEdit } from '../../shared/html/htmlSourceEdits'
 import { applyPageDraftStyle } from '../../shared/html/pageDraftStyle'
 import { planAggregateMarkdownTextEdit } from '../../shared/document/aggregateTextEdit'
 import type { SpatialViewportCapture } from '../../shared/workbench/spatialViewport'
 import { courseInteractionRuleReference, type CourseAuthoringReference } from '../course/courseAuthoringReferences'
 import type { ComponentProjectFileBatchItem } from '../projectFiles/componentPlatform/coordinator'
+import { singleProgramInstance } from '../course/embeddedProgram'
 import type { SavedWorkspaceRead, SavedWorkspaceReader } from '../projectFiles/componentPlatform/workspaceOriginal'
 import { UnfulfilledNativeDeclarationError } from '../contentApply/planning/UnfulfilledNativeDeclarationError'
 import { planCreationSceneLinks, type CreationLinkOperation } from './creationSceneLinks'
@@ -99,6 +102,7 @@ import { formalCreationScopeChanged } from './creationReviewScope'
 interface Run {
   grant: ToolRunGrant
   inlineProgramFiles?: (html: string) => Promise<ReadonlyMap<string, Uint8Array>>
+  readWorkbookAttachment?: (id: string) => Promise<{ snapshot: { name: string }; bytes: Uint8Array }>
   stopBarrier?: Promise<void>
   stopCleanup?: Promise<void>
   /** Temporary ranges of the existing Workflow check; no persisted lock owner. */
@@ -372,7 +376,7 @@ export class DocumentToolGateway implements ToolGateway {
         // The program's exact source is already captured by the file owner.
         // A second whole-instance data footprint would block disjoint edits.
         if (run.coeditBasis?.documentId === snapshot.documentId && file.kind === 'html' && file.target?.kind === 'instance'
-          && file.target.instanceId === snapshot.model.project.entry?.rootInstanceId) return
+          && file.target.instanceId === singleProgramInstance(snapshot.model.project)?.id) return
         if (file.target?.kind === 'instance' && (file.kind === 'data' || file.kind === 'html'))
           this.recordContentRead(runId, snapshot, this.componentAssetPlacement(snapshot, file).target)
       },
@@ -415,6 +419,15 @@ export class DocumentToolGateway implements ToolGateway {
         const files = await run.inlineProgramFiles?.(html)
         if (run.stopped) throw new ToolError('run-stopped', '任务已停止')
         return files
+      },
+      workbookAttachment: async (runId, id) => {
+        const run = this.run(runId)
+        if (run.stopped || !run.grant.materialIds?.includes(id) || !run.readWorkbookAttachment)
+          throw new ToolError('not-authorized', '请选择本次委托已提供的 Excel 附件。')
+        const { snapshot, bytes } = await run.readWorkbookAttachment(id)
+        if (run.stopped) throw new ToolError('run-stopped', '任务已停止')
+        if (!/\.xlsx$/i.test(snapshot.name)) throw new Error('请选择 XLSX 工作簿原件。')
+        return { name: snapshot.name, bytes }
       },
       prepareSource: this.options.componentContent?.prepareSource ? (input, file, intent, runId) => this.options.componentContent!.prepareSource!(input, file, intent,
         { readImage: source => this.hostTools.readImageReference(runId, source) }) : undefined,
@@ -868,10 +881,13 @@ export class DocumentToolGateway implements ToolGateway {
       } : tool), names: new Set(names), allowed: new Set(names), availableFamilies: [] }
     }
     const scopes: RunToolScope[] = []
+    let htmlExport = false
     for (const doc of run.grant.documents) {
       const snapshot = await this.registry.get(doc.documentId).drain()
       this.authorizeDocument(run, snapshot)
-      scopes.push(this.runScope(snapshot.model, run.authorizedTargets.get(doc.documentId) ?? []))
+      const scope = this.runScope(snapshot.model, run.authorizedTargets.get(doc.documentId) ?? [])
+      scopes.push(scope)
+      if (scope.wholeDocumentWritable && isHtmlDocument(snapshot)) htmlExport = true
     }
     const standaloneImage = run.grant.actor === 'agent' && !!run.grant.fileAccess?.workspaceRoot
       && run.grant.fileAccess.permission !== 'read-only'
@@ -892,7 +908,11 @@ export class DocumentToolGateway implements ToolGateway {
     const planning = !!run.taskCapabilities && !!coursewarePlanningStage(run.taskCapabilities)
     const initial = new Set(visibleRunToolNames(selectRunToolNames(scopes, { standaloneImage, projectFiles }, support),
       new Set(), profile).filter(name => !planning || !deferredPlanningTool(name)))
-    const names = visibleRunToolNames(allowed, run.loadedFamilies, profile, run.loadedNames)
+    // The general catalog hides GLX build tools. An open HTML document has
+    // its own offline export through the same document writer.
+    if (htmlExport && !planning && run.grant.fileAccess?.permission !== 'read-only') initial.add('document.export')
+    const names = visibleRunToolNames(allowed, run.loadedFamilies, profile,
+      initial.has('document.export') ? new Set([...run.loadedNames, 'document.export']) : run.loadedNames)
       .filter(name => initial.has(name) || run.loadedNames.has(name)
         || !!familyOfTool(name) && run.loadedFamilies.has(familyOfTool(name)!))
       .filter(name => name !== 'image.status' || !support.jobs || run.loadedNames.has(name))
@@ -1035,7 +1055,7 @@ export class DocumentToolGateway implements ToolGateway {
     }
   }
 
-  async beginRun(input: ToolRunGrant, inlineProgramFiles?: Run['inlineProgramFiles']): Promise<void> {
+  async beginRun(input: ToolRunGrant, inlineProgramFiles?: Run['inlineProgramFiles'], readWorkbookAttachment?: Run['readWorkbookAttachment']): Promise<void> {
     if (!input.runId || this.runs.has(input.runId) || this.startingRuns.has(input.runId)) throw new Error('任务编号已存在或无效')
     if (this.revokedRuns.has(input.runId)) throw new ToolError('run-stopped', '任务已停止，未发布新写权限')
     if (input.documents.some(doc => this.registry.isClosing(doc.documentId)))
@@ -1066,10 +1086,10 @@ export class DocumentToolGateway implements ToolGateway {
           courses.push(doc.documentId)
           if (doc.writable.some(target => target.kind === 'document')) writableCourses.push(doc.documentId)
           if (grant.coeditProgram && grant.documents.length === 1 && !grant.delegatedBy) {
-            const id = snapshot.model.project.entry?.rootInstanceId
+            const project = snapshot.model.project, id = singleProgramInstance(project)?.id
             if (id && doc.writable.some(target => target.kind === 'document')
               && doc.selection?.some(target => target.kind === 'course-instance' && target.instanceId === id
-                && target.surfaceId === id && !!target.authorField))
+                && target.surfaceId === project.entry?.rootInstanceId && !!target.authorField))
               coeditBasis = { documentId: doc.documentId, revision: snapshot.revision }
           }
         }
@@ -1091,7 +1111,7 @@ export class DocumentToolGateway implements ToolGateway {
       hostAttempted = true
       await this.hostTools.beginRun(grant)
       const run: Run = { grant, inlineProgramFiles, toolScopes, authorizedTargets: new Map(grant.documents.map(doc => [doc.documentId, structuredClone(doc.writable)])), loadedFamilies: new Set(), loadedNames: new Set(), epochs, sources, rangeFootprints, componentSubtrees,
-        coeditBasis, currentDocumentId: grant.documents.length === 1 ? grant.documents[0]!.documentId : undefined,
+        coeditBasis, readWorkbookAttachment, currentDocumentId: grant.documents.length === 1 ? grant.documents[0]!.documentId : undefined,
         currentCourseDocumentId: courses.length === 1 ? courses[0] : writableCourses.length === 1 ? writableCourses[0] : undefined,
         documentLeases: new Map(grant.documents.map(doc => [doc.documentId, grant.runId])),
         stopped: false, history: new Map(), watches: new Map(), contentReads: new Map() }
@@ -1194,6 +1214,7 @@ export class DocumentToolGateway implements ToolGateway {
     const preview = isSourceDocumentModel(snapshot.model)
       ? this.previewSnapshot(runId, snapshot, { kind: 'document' }, options.sourcePreviewChars ?? 4000) : null
     const source = preview ? { content: preview.text, truncated: preview.truncated,
+      ...(isHtmlDocument(snapshot) && htmlAuthorReadHint(preview.text)),
       ...(preview.nextCursor ? { nextCursor: preview.nextCursor } : {}),
       ...(writable ? { writableTarget: this.capture(runId, snapshot,
         { kind: 'markdown-range', from: 0, to: preview.total }, true) } : {}) } : undefined
@@ -1820,6 +1841,7 @@ export class DocumentToolGateway implements ToolGateway {
       if (!run || run.stopBarrier) continue
       run.stopped = true
       run.inlineProgramFiles = undefined
+      run.readWorkbookAttachment = undefined
       run.creationReviews?.clear()
       const leases = [...run.documentLeases]
       run.documentLeases.clear()

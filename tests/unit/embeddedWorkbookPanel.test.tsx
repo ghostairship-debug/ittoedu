@@ -1,9 +1,12 @@
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react'
 import ExcelJS from 'exceljs'
 import { afterEach, expect, it, vi } from 'vitest'
-import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
+import { loadBuiltinComponentSource } from '../../src/core/components/source/builtinSources'
+import { createBlankCourseProjectV10, createBlankProgramProject } from '../../src/core/course/createCourseProjectV10'
 import { WEB_DEFINITION } from '../../src/components/web/data'
 import { projectEmbeddedWorkbook } from '../../src/main/workbench/office/embeddedWorkbookProjection'
+import { currentEmbeddedSources } from '../../src/main/workbench/workspaceEmbeddedReferences'
+import { CourseOriginalsDialog } from '../../src/renderer/documents/CourseOriginalsDialog'
 import { editEmbeddedWorkbook, insertEmbeddedWorkbook, readEmbeddedWorkbook } from '../../src/renderer/composition/embeddedWorkbook'
 import { hasNativeMediaDrop, insertNativeMediaDrop, useMediaImport, type MediaImportPorts } from '../../src/renderer/app/useMediaImport'
 import { usePropertiesAuthoringBinding } from '../../src/renderer/composition/properties/usePropertiesAuthoringBinding'
@@ -29,6 +32,39 @@ afterEach(() => {
 function Inspector() {
   return <PropertiesPanelRouter context={usePropertiesAuthoringBinding({ onReplaceImage() {} })} />
 }
+
+it('connects a continuous HTML program to a file through the originals dialog without inserting a worksheet view', async () => {
+  Object.assign(HTMLDialogElement.prototype, { showModal(this: HTMLDialogElement) { this.open = true }, close() {} })
+  vi.stubGlobal('desktopAPI', { embeddedWorkbook: projectEmbeddedWorkbook })
+  await loadBuiltinComponentSource('guoling.html-program')
+  const project = createBlankProgramProject('预约'), id = project.rootIds[0]
+  const html = '<h1>用户标题</h1><output></output><script>document.querySelector("output").value=workbook.sheet("报名").cell("B2")</script>'
+  project.instances[id].data = { html }
+  const host = await createV10StoreHost(project, undefined, false)
+  await state().connectCourseDocuments(host.api)
+  const inspect = async () => ({ projectId: project.id, revision: host.first.read().revision, internal: currentEmbeddedSources(host.model()) })
+  const book = new ExcelJS.Workbook(), table = book.addWorksheet('报名')
+  table.addRows([['地区', '人数'], ['东岸', 18]])
+  const file = new File([], '活动.xlsx')
+  file.arrayBuffer = async () => new Uint8Array(await book.xlsx.writeBuffer()).buffer
+  render(<CourseOriginalsDialog documentId={host.first.documentId} epoch={host.first.read().epoch} inspect={inspect} place={false} close={vi.fn()} />)
+  const settings = await screen.findByText('网页读取 Excel')
+  fireEvent.click(settings.parentElement!.parentElement!.closest('details')!.querySelector('summary')!)
+  fireEvent.click(settings)
+  fireEvent.change(screen.getByLabelText('选择网页读取的 XLSX'), { target: { files: [file] } })
+  fireEvent.change(await screen.findByLabelText('从表中添加单元格'), { target: { value: 'B2' } })
+  expect(host.first.read().undoDepth).toBe(0)
+  fireEvent.click(screen.getByRole('button', { name: '联动网页' }))
+  expect(await screen.findByRole('button', { name: '编辑工作簿' })).toBeVisible()
+  expect(host.first.read().undoDepth).toBe(1)
+  const model = host.model()
+  expect(Object.keys(model.project.instances)).toEqual([id])
+  const program = model.project.instances[id]
+  expect(program.data).toMatchObject({ html })
+  expect(JSON.parse(program.authoring!.workbookProgram!.values)).toEqual({ name: '报名', cells: { B2: 18 } })
+  await act(async () => { await state().courseBridge.undo() })
+  expect(currentEmbeddedSources(host.model()).map(item => item.format)).toEqual(['html'])
+})
 
 it('selects plain visible cells, preserves the last readings on detach and switches to and from trial mode', async () => {
   Object.assign(HTMLDialogElement.prototype, { showModal(this: HTMLDialogElement) { this.open = true }, close() {} })
