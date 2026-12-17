@@ -32,6 +32,16 @@ export function matchesSource(item: WorkspaceEmbeddedSource, keyword: string, de
     item.views.some(view => matchesArea(view, keyword)) || item.readers.some(reader => matchesArea(reader, keyword))
 }
 
+function sourceUsage(source: WorkspaceEmbeddedSource) {
+  const views = source.views.length
+  if (source.format === 'xlsx') {
+    const readers = [...new Set(source.readers.map(reader => formats[reader.format]))]
+    if (readers.length) return readers.join('、') + '正在读取' + (views ? ' · ' + views + ' 个视图' : '')
+    if (!views) return '本工程内暂无引用'
+  }
+  return views > 1 ? views + ' 个视图共享' : views ? '1 个视图' : '未单独展示'
+}
+
 export function EmbeddedSources({ sources, locate, actions, filtered = sources, status }: {
   sources: WorkspaceEmbeddedSource[]
   locate?(id: string): void
@@ -50,7 +60,7 @@ export function EmbeddedSources({ sources, locate, actions, filtered = sources, 
     {!filtered.length && <p>没有匹配的原件。可以更换关键词或筛选条件。</p>}
     {filtered.map(source => <details key={source.id} open={!!source.readers.length || !!actions && !source.views.length}>
       <summary><span>{formats[source.format]}</span> {source.name}
-        <small>{source.views.length > 1 ? source.views.length + ' 个视图共享' : source.views.length ? '1 个视图' : '未单独展示'}
+        <small>{sourceUsage(source)}
           {' · '}{source.origin ? modeLabel[source.origin.mode] : '独立内嵌'}
           {repeatedNames.has(source.name) && source.views[0] && ' · ' + source.views[0].detail}
           {status?.(source) && <b className="workspace-links__notice">{status(source)}</b>}</small>

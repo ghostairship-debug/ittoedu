@@ -260,7 +260,7 @@ export function CourseOriginalsDialog({ documentId, epoch, inspect, place, close
       <button type="button" title="刷新原件列表" aria-label="刷新原件列表" disabled={!!pending} onClick={() => setReload(value => value + 1)}><RotateCw size={16} /></button>
       <button type="button" aria-label="关闭工程原件" disabled={!!pending} onClick={close}><X size={17} /></button>
     </header>
-    <p>当前稿包含已确认的未保存修改。展开原件可管理来源或定位使用处。</p>
+    <p>这里按当前稿显示引用关系。展开原件可管理来源或定位使用处。</p>
     {!!sources.length && <div className="course-originals__filter">
       <input type="search" className="form-input" aria-label="查找工程原件" placeholder="搜索名称、来源路径、页名或单元格"
         value={query} disabled={!!pending} onChange={e => setQuery(e.target.value)} />
