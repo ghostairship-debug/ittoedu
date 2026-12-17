@@ -384,6 +384,10 @@
                     "pattern": "\\.xlsx$",
                     "type": "string"
                   },
+                  "live": {
+                    "description": "以后靠原表更新时，用工作空间中已保存的 from 路径并设为 true。只跟随保存，不写回。",
+                    "type": "boolean"
+                  },
                   "read": {
                     "items": {
                       "minLength": 1,

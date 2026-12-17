@@ -132,6 +132,34 @@ describe('persistent local DOM authoring', () => {
     moon!.className = 'different-action'; offline.refresh()
     expect(moon!.style.translate).toBe('')
   })
+  it('keeps a moved button when its contents change without moving the same button in another venue', () => {
+    const root = document.createElement('div'); document.body.append(root)
+    root.innerHTML = '<style>.desk > * { position:static; float:none; display:block }</style>' +
+      '<div class="map" aria-label="馆内展厅平面图"><button class="zone desk" data-slot="2" aria-label="触摸台 · 选布" ' +
+      'style="position:absolute;right:11%;display:flex"><b id="ta">触摸台</b><small id="taW">42 厘米</small><span></span></button></div>'
+    const map = root.querySelector<HTMLElement>('.map')!, desk = root.querySelector('button')!
+    // jsdom has no layout. Use the map width that the original drag was measured against.
+    Object.defineProperty(desk, 'offsetParent', { value: map })
+    Object.defineProperty(map, 'clientWidth', { value: 575 })
+    const records: Record<string, ComponentAuthorRecord> = {}
+    const live = createDomAuthoring(root, { records: () => records })
+    cleanups.push(() => live.dispose())
+    const title = live.describe(desk.querySelector('#ta')!.firstChild!)!
+    records[title.authorKey] = { ...title.record, overrides: { geometry: { textBlock: true, fractionX: -10 / 575 } } }
+    live.refresh()
+    expect(desk.style.translate).toContain('-10px')
+
+    desk.setAttribute('aria-label', '触摸台 · 小猫脚印')
+    desk.querySelector('span')!.innerHTML = '<span aria-hidden="true" style="position:relative;display:inline-block"><svg><path/></svg></span>小猫脚印'
+    live.refresh()
+    expect(desk.style.translate).toContain('-10px')
+    map.setAttribute('aria-label', '树下书亭看展顺序')
+    live.refresh()
+    expect(desk.style.translate).toBe('')
+    map.setAttribute('aria-label', '馆内展厅平面图')
+    live.refresh()
+    expect(desk.style.translate).toContain('-10px')
+  })
   it('follows one item in its own region across a wrapped redraw and preserves the edit through conflicts', async () => {
     const root = document.createElement('div'); document.body.append(root)
     const row = (id: string, value = '蓝柄伞', wrap = true) => `<button data-id="${id}">${wrap

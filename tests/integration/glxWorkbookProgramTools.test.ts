@@ -118,6 +118,44 @@ it('embeds a workbook directly in a continuous program without placing a table o
   }
 }, 30000)
 
+function runEntry(snapshot: DocumentSnapshot) {
+  const { project } = model(snapshot)
+  const entry = project.instances[project.entry!.rootInstanceId]!
+  const { html } = projectWorkbookRuntime(entry).data as { html: string }
+  const code = Array.from(html.matchAll(/<script[^>]*>(.*?)<\/script>/gs), match => match[1]).join('\n')
+  return runInNewContext(code + ';window', { window: {} })
+}
+
+it('creates a program with an explicitly live XLSX in one apply and keeps the link and script on reopen', async ({ onTestFinished }) => {
+  const root = await mkdtemp(join(tmpdir(), 'glx-program-live-book-'))
+  onTestFinished(() => rm(root, { recursive: true, force: true }))
+  const book = new ExcelJS.Workbook()
+  book.addWorksheet('报名').addRows([['计划', '已报', '剩余'], [20, 14, { formula: 'A2-B2', result: -1 }]])
+  await book.xlsx.writeFile(join(root, '排期.xlsx'))
+  const host = new DocumentHostService(join(root, 'state'))
+  const initial = await host.internalAPI.create({ kind: 'course-v10', project: createBlankCourseProjectV10(),
+    resources: { assets: {}, components: {} } }, '报名.glx')
+  const { tool, current, stop } = await author(host, initial, root)
+  onTestFinished(stop)
+  const html = '<h1>余位</h1><script>window.remaining = window.workbook.sheet("报名").cell("C2")</script>'
+  await tool('project.apply', { path: 'entry.html', intent: 'program.set', content: html,
+    workbook: { from: '排期.xlsx', sheet: '报名', read: ['C2'], live: true } })
+  const check = (snapshot: DocumentSnapshot) => {
+    const { project } = model(snapshot)
+    const entry = project.instances[project.entry!.rootInstanceId]!
+    const link = entry.authoring!.workbookProgram!
+    expect(project.assets[link.assetId].workspaceLink).toMatchObject({ path: '排期.xlsx', mode: 'live' })
+    expect(entry.data).toMatchObject({ html })
+    expect(runEntry(snapshot).remaining).toBe(6)
+  }
+  const after = await current()
+  expect(after.undoDepth).toBe(initial.undoDepth + 1)
+  check(after)
+  const saved = join(root, '报名.glx')
+  await host.internalAPI.save(initial.documentId, saved)
+  check(await new DocumentHostService(join(root, 'cold')).internalAPI.open(saved))
+}, 30_000)
+
 it('appends a second XLSX to one HTML program, edits it by path and keeps both readings after reopening', async ({ onTestFinished }) => {
   const root = await mkdtemp(join(tmpdir(), 'glx-program-two-books-'))
   onTestFinished(() => rm(root, { recursive: true, force: true }))
@@ -134,18 +172,12 @@ it('appends a second XLSX to one HTML program, edits it by path and keeps both r
   const path = 'entry.html'
   await tool('project.apply', { path, intent: 'program.set',
     content: '<h1>试摆</h1><script>window.widthOf = name => window.workbook.sheet(name).cell("B2")</script>' })
-  const connect = async (sheet: string, append?: boolean) => {
+  const connect = async (sheet: string, options?: { append?: boolean; live?: boolean }) => {
     await tool('project.read', { path })
     return (await tool('project.apply', { path, intent: 'insert', from: sheet + '.xlsx',
-      content: JSON.stringify({ sheet, read: ['B2'], append }) })).workbook
+      content: JSON.stringify({ sheet, read: ['B2'], ...options }) })).workbook
   }
-  const reader = (snapshot: DocumentSnapshot): ((sheet: string) => number) => {
-    const { project } = model(snapshot)
-    const entry = project.instances[project.entry!.rootInstanceId]!
-    const { html } = projectWorkbookRuntime(entry).data as { html: string }
-    const code = Array.from(html.matchAll(/<script[^>]*>(.*?)<\/script>/gs), match => match[1]).join('\n')
-    return runInNewContext(code + ';window.widthOf', { window: {} })
-  }
+  const reader = (snapshot: DocumentSnapshot): ((sheet: string) => number) => runEntry(snapshot).widthOf
   const inspect = async (workbook: string, sheet: string, width: number) => {
     const data = JSON.parse((await tool('project.read', { path: workbook, refresh: true })).content)
     expect(data.programs).toEqual([expect.objectContaining({ sheet, read: ['B2'] })])
@@ -154,8 +186,11 @@ it('appends a second XLSX to one HTML program, edits it by path and keeps both r
   }
   const cloth = await connect('织片')
   expect(reader(await current())('织片')).toBe(48)
-  const hall = await connect('展位', true)
+  const hall = await connect('展位', { append: true, live: true })
   expect(hall).not.toBe(cloth)
+  const assets = Object.values(model(await current()).project.assets)
+  expect(assets.find(asset => asset.path === cloth)!.workspaceLink).toBeUndefined()
+  expect(assets.find(asset => asset.path === hall)!.workspaceLink).toMatchObject({ path: '展位.xlsx', mode: 'live' })
   await inspect(cloth, '织片', 48)
   await inspect(hall, '展位', 106)
   expect(['织片', '展位'].map(reader(await current()))).toEqual([48, 106])

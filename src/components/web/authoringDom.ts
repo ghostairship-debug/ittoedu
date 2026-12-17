@@ -72,6 +72,13 @@ export function textBlockAddress(binding: ComponentAuthorBinding, scope: Compone
   let end = binding.path.length
   while (end && /^(?:span|em|strong|b|i|u|small|s|mark|sub|sup|code|time)$/.test(binding.path[end - 1]!.tag)) end--
   const path = binding.path.slice(0, end), normalized: ComponentAuthorScope = {}
+  // Compare lines of the same button by its structural position. Its spoken
+  // summary may already reflect the next selection when a second drag starts.
+  const block = path.at(-1)
+  if (block?.tag === 'button' && block.attributes?.['aria-label']) {
+    const { 'aria-label': _, ...attributes } = block.attributes
+    path[end - 1] = { ...block, attributes: Object.keys(attributes).length ? attributes : undefined }
+  }
   for (const [key, value] of Object.entries(scope)) {
     const fact = /^dom:(\d+):(.+)$/.exec(key)
     if (!fact) { normalized[key] = value; continue }
@@ -360,6 +367,11 @@ readoutTail = webReadoutTail, blockAddress = textBlockAddress, authorClasses = h
     if (css.position !== 'absolute' && !((prose || button) && /^(static|relative)$/.test(css.position))
       || css.display !== 'block' && !flex && !(button && css.display === 'grid') || !box.offsetParent || shadowOf(box)) return
     for (const child of box.querySelectorAll('*')) {
+      // A decorative swatch inside a button can include its own SVG or IMG.
+      // Check every descendant so a nested action still disqualifies the block.
+      if (button && box.contains(child.closest('[aria-hidden="true"]'))
+        && (child instanceof win.SVGElement || child instanceof win.HTMLElement && (inlineType.test(child.localName) || child.localName === 'img'))
+        && !child.matches('a,text,foreignObject,[role],[contenteditable],[tabindex],[onclick]') && !child.onclick && !shadowOf(child)) continue
       // A decorative flourish travels with its heading. Do not swallow SVG
       // labels, links or interactive targets into the text frame.
       if (child instanceof win.SVGElement && child.closest('svg[aria-hidden="true"]')
@@ -623,7 +635,8 @@ readoutTail = webReadoutTail, blockAddress = textBlockAddress, authorClasses = h
     if (record.kind === 'image' && record.binding.imageSource?.unresolved) return { status: 'unresolved' }
     const scan = lookup!
     const path = record.binding.path.map(({ tag, attributes }) => ({ tag, attributes }))
-    const group = JSON.stringify([path, ordered(record.scope ?? {}), record.kind, record.binding.textIndex ?? 0])
+    const buttonAnchor = record.kind === 'text' && record.overrides.geometry?.textBlock && !!path.at(-1)?.attributes?.id
+    const group = JSON.stringify([path, ordered(record.scope ?? {}), record.kind, record.binding.textIndex ?? 0, buttonAnchor])
     let values = scan.values.get(group)
     if (!values) {
       const identity = fieldIdentity(record.binding.path, record.scope)
@@ -634,8 +647,19 @@ readoutTail = webReadoutTail, blockAddress = textBlockAddress, authorClasses = h
         const owner = fields[0]!.closest('[id]')
         if (identity.keyed || fields.some(element => element.closest('[id]') !== owner)) return { status: 'unresolved' }
       }
-      const candidates = identity && (identity.keyed || fields?.length === 1) ? fields ?? []
+      let candidates = identity && (identity.keyed || fields?.length === 1) ? fields ?? []
         : elementsAt(record.binding.path).filter(element => sameScope(element, record.scope))
+      // An identified caption can anchor a moved button as its accessible
+      // summary changes. Keep the containing scene and all other facts exact.
+      if (!candidates.length && buttonAnchor && path.some(step => step.tag === 'button' && step.attributes?.['aria-label'])) {
+        const stable = record.binding.path.map(step => {
+          if (step.tag !== 'button' || !step.attributes) return step
+          const { 'aria-label': _, ...attributes } = step.attributes
+          return { ...step, attributes }
+        })
+        candidates = elementsAt(stable).filter(element => sameScope(element, record.scope))
+        if (candidates.length > 1) return { status: 'unresolved' }
+      }
       if (!candidates.length) return { status: 'unmounted' }
       values = new Map()
       for (const element of candidates) {

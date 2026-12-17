@@ -203,7 +203,7 @@ export async function planWorkbookBinding(model: Model, address: EmbeddedSourceA
 
 /** A program can be the only consumer. Keep the editable XLSX and its
  * selected readings together without putting a grid on the reader page. */
-export async function planProgramWorkbook(model: Model, source: { assetId: string } | { name: string; bytes: Uint8Array },
+export async function planProgramWorkbook(model: Model, source: { assetId: string } | { name: string; bytes: Uint8Array; workspaceLink?: WorkbookInsertOptions['workspaceLink'] },
   programId: string, selection: WorkbookProgramSelection, read: string[], run: WorkbookRunner, append = false): Promise<ComponentEdit[]> {
   const program = model.project.instances[programId]
   if (!program || hasEmbeddedDocumentView(program) || !hasWebContentData(program.data)) throw new Error('请选择要联动的 HTML 程序。')

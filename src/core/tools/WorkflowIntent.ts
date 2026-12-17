@@ -19,10 +19,12 @@ const inlineHtml = z.string().refine(value => value.trim().length > 0)
 export const programWorkbookSchema = z.strictObject({
   attachmentId: text.optional(),
   from: relativePath.regex(/\.xlsx$/i).optional(),
+  live: z.boolean().optional().describe('以后靠原表更新时，用工作空间中已保存的 from 路径并设为 true。只跟随保存，不写回。'),
   sheet: text,
   read: z.array(text).min(1),
   append: z.boolean().optional().describe('给已有程序另加一本时设为 true，保留已关联工作簿。'),
 }).refine(value => !!value.from !== !!value.attachmentId, '请选择已提供的 XLSX 附件或工作空间路径之一。')
+  .refine(value => !value.live || !!value.from, '实时跟随需要指定工作空间中的 XLSX 相对路径 from，附件仅作独立副本。')
 export const manuscriptSource = {
   html: z.union([inlineHtml, z.array(inlineHtml).min(1)]).optional().describe('完整 HTML 或按页排列的 HTML 数组。与 from 二选一。'),
   from: relativePath.regex(/\.html?$/i).optional().describe('已有多文件网页只交工作空间中的 HTML 入口相对路径，连同引用文件保存为可编辑工程。'),

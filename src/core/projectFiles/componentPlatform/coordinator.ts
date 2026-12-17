@@ -146,6 +146,22 @@ const workbookLink = z.union([
   z.strictObject({ program: path, unlink: z.literal(true) }),
 ])
 const workbookView = z.strictObject({ sheet: path.optional(), range: path.optional() })
+const live = z.boolean().optional()
+const insertWorkbookReader = z.union([readings.extend({ live }), trials.extend({ live })])
+
+/** Keep the active draft as the import. Following a saved workbook additionally
+ * requires the ordinary workspace grant and the matching revision at insertion. */
+async function programWorkbookSource(host: ComponentProjectFileHost, runId: string, baseline: ComponentProjectSnapshot,
+  from: string, follow = false, actual?: ComponentProjectFileInput) {
+  const { bytes } = actual ?? await host.source(runId, from, baseline)
+  const path = from.replaceAll('\\', '/')
+  const name = path.split('/').at(-1)!
+  if (!follow) return { name, bytes }
+  if (!host.savedWorkspaceReader) throw new Error('当前宿主无法关联工作空间原表。')
+  const saved = await host.savedWorkspaceReader(runId, baseline)({ action: 'read', path })
+  if (!('bytes' in saved)) throw new Error('请选择已保存的工作空间原表。')
+  return { name, bytes, workspaceLink: { path, mode: 'live' as const, version: saved.version } }
+}
 const workbookReadHint = 'sheet 填本工作簿的一张表名，同本跨表用 read:["B2","另一表!C3"]。另加一本请在另一本的工程路径提交 {"program":"同一网页路径","sheet":"新表名","read":["B2"],"append":true}。工作空间新文件则向网页路径用 intent:"insert" 和 from 插入，content 同上省略 program。各本开放的表名须可区分。'
 function multipleWorkbookSyntax(change: { sheet?: unknown; sheets?: unknown; read?: unknown }) {
   const external = (ref: unknown) => typeof ref === 'string' && /^\s*'?\[[^\]]+\.xlsx\]/i.test(ref)
@@ -1363,8 +1379,8 @@ export class ComponentProjectFileCoordinator {
         if (scope.kind !== 'document' || scope.state) return failure('document-required', '向程序内嵌原表需要整件工程范围。')
         const run = this.host.embeddedWorkbook
         if (!run) return failure('service-unavailable', '当前宿主无法内嵌工作簿。')
-        const { from, attachmentId, sheet, read, append } = input.workbook
-        const source = from ? { name: from.split(/[\\/]/).at(-1)!, bytes: (await this.host.source(runId, from, baseline)).bytes }
+        const { from, attachmentId, sheet, read, append, live } = input.workbook
+        const source = from ? await programWorkbookSource(this.host, runId, baseline, from, live)
           : await this.host.workbookAttachment?.(runId, attachmentId!)
         if (!source) return failure('service-unavailable', '当前宿主无法读取工作簿附件。')
         // Bind to the admitted HTML, not the factory placeholder. A previously
@@ -2071,7 +2087,8 @@ export class ComponentProjectFileCoordinator {
         return failure('project-changed', '复用的工作簿已变化，请重新读取。')
       const documentAsset = seenSource?.file.original && !existing && seenSource.file.binding?.kind === 'asset'
         ? seenSource.file.binding.assetId : undefined
-      const actual = !existing && !documentAsset && 'from' in input ? await this.host.source(runId, input.from, baseline, input.content) : undefined
+      const sourcePath = !existing && !documentAsset && 'from' in input ? input.from : undefined
+      const actual = sourcePath ? await this.host.source(runId, sourcePath, baseline, input.content) : undefined
       if (intent === 'insert' && (documentAsset || actual && /\.(docx|pptx|design\.json)$/i.test(actual.filename))) {
         const surfaceId = surfaceIdOf(file)
         if (!surfaceId || scope?.state) return failure('surface-required', '请把文稿插入目标页的基础画布。')
@@ -2101,12 +2118,14 @@ export class ComponentProjectFileCoordinator {
         if (file.kind === 'html' && file.target.kind === 'instance' && !file.projection && !input.region) {
           if (scope && (scope.kind !== 'document' || scope.state))
             return failure('document-required', '向程序内嵌原表需要整件工程范围。')
-          const binding = z.union([readings, trials]).safeParse(options)
+          const binding = insertWorkbookReader.safeParse(options)
           if (!binding.success || multipleWorkbookSyntax(binding.data)) return failure('workbook-program-required',
             '向网页开放读数，content 用 {"sheet":"表名","read":["B2"]}，试算另给 input 和 range。' + workbookReadHint + '需要显示表格请插入页面结构路径。')
-          const { read, append, ...selection } = binding.data
-          edits = await planProgramWorkbook(baseline.model, existing ? { assetId: existing } : { name, bytes: actual!.bytes },
-            file.target.instanceId, selection, read, this.host.embeddedWorkbook, append)
+          const { read, append, live, ...selection } = binding.data
+          if (existing && live) return failure('workbook-source-required', '关联已有工程原表，请在原件路径用 workspaceLink 指定外部来源。')
+          const source = existing ? { assetId: existing }
+            : await programWorkbookSource(this.host, runId, baseline, sourcePath!, live, actual)
+          edits = await planProgramWorkbook(baseline.model, source, file.target.instanceId, selection, read, this.host.embeddedWorkbook, append)
         } else {
           if (!surfaceId || scope?.state) return failure('surface-required', '请把工作簿插入目标页的基础画布，或向网页程序开放读数。')
           const view = workbookView.parse(options)
