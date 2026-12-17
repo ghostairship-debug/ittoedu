@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { assetSourceSchema } from '../contracts/media-v1'
 
 const id = z.string().min(1)
 const finite = z.number().finite()
@@ -18,7 +19,7 @@ const layerShape = z.object({
   gradient: color.optional(), gradientAngle: finite.min(-360).max(360).optional(),
   border: color.optional(), borderWidth: finite.min(0).max(200).optional(),
   text: z.string(), fontSize: finite.positive(), bold: z.boolean(), align: z.enum(['left', 'center', 'right']),
-  image: z.instanceof(Blob).optional(), fit: z.enum(['cover', 'contain', 'fill']),
+  image: z.instanceof(Blob).optional(), source: assetSourceSchema.optional(), fit: z.enum(['cover', 'contain', 'fill']),
 }).strict()
 const hasImage = (layer: { type: LayerKind; image?: unknown }) => (layer.type === 'image') === (layer.image !== undefined)
 const layerSchema = layerShape.refine(hasImage)

@@ -4,6 +4,9 @@ import { expect, it } from 'vitest'
 import { createProfessionalTrialFigure } from '../../src/renderer/documentFiles/html/professionalTrialFigure'
 import { editGlxTrialFigure, readGlxTrialFigure, refreshGlxTrialFigure, trialFeedbackForField } from '../../src/core/course/trialFigure'
 import { editTrialText, trialTextFields } from '../../src/core/course/trialFigureText'
+import { applyTrialFieldEdit } from '../../src/core/course/trialAuthorField'
+import { xlsxTrialDecision } from '../../src/shared/workbench/xlsxTrialDecision'
+import { parseXlsxSelectionRange } from '../../src/shared/workbench/xlsxSelection'
 import { xlsxTrialDataScript } from '../../src/shared/workbench/xlsxTrialData'
 import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
 import { WEB_DEFINITION } from '../../src/components/web/data'
@@ -32,6 +35,28 @@ const original = createProfessionalTrialFigure(table, {
 const frame = (html: string) => '<iframe data-cw-author-key="selected" srcdoc="' +
   html.replaceAll('&', '&amp;').replaceAll('"', '&quot;') + '"></iframe>'
 const unwrap = (html: string) => JSDOM.fragment(html).querySelector('iframe')!.getAttribute('srcdoc')!
+
+it('uses declared units on the referenced input, without treating a caption or a drawn tick as data', () => {
+  const decision = (heading: string) => xlsxTrialDecision({ name: '物资', part: 'sheet1.xml', cells: [
+    { cell: 'B4', value: '总数' }, { cell: 'C4', value: heading }, { cell: 'D4', value: '袋（单位：箱）' },
+    { cell: 'B5', value: 20 }, { cell: 'C5', value: 18 }, { cell: 'B6', value: 40 }, { cell: 'C6', value: 23 },
+    { cell: 'J4', value: '等待', formula: 'IF(J7>=F4,"已达标","等待")' }, { cell: 'F4', value: .7 },
+    { cell: 'J7', value: 41 / 60, formula: 'SUM(C5:C6)/SUM(B5:B6)', numberFormat: '0.0%' },
+  ] }, parseXlsxSelectionRange('I4:J7'), results())?.facts
+  expect(decision('发放量（暂估）')?.unit).toBeUndefined()
+  const facts = decision('发放量（单位：份）')!
+  expect(facts).toMatchObject({ unit: '份', unitCell: 'C4', numerator: [41, 42, 43, 44, 45] })
+  const updated = refreshGlxTrialFigure(original, '', 'chart-x', table,
+    { ...results(), decision: { ...facts, achieved: results().decision.achieved } }).html
+  const dom = new JSDOM(updated, { runScripts: 'dangerously' })
+  try { expect(dom.window.document.getElementById('trial-gap')?.textContent).toBe('还差 1份') }
+  finally { dom.window.close() }
+  expect(() => applyTrialFieldEdit(updated, { kind: 'text', authorKey: 'tick', initialValue: '50%',
+    scope: { 'dom:4:data-id': 'chart-x' }, binding: { kind: 'dom', baseline: '50%', path: [
+      { tag: 'div', index: 1, attributes: { id: 'trial-chart' } }, { tag: 'svg', index: 0 },
+      { tag: 'text', index: 2, attributes: { 'data-chart-value-tick': 'true' } },
+    ] } }, '42%')).toThrow('数值轴')
+})
 
 it('distinguishes a changed condition from a new color while an embedded explanation is being rewritten', () => {
   const project = createBlankCourseProjectV10('判断')

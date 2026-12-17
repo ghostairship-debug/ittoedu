@@ -5,6 +5,10 @@ import { UserFacingError } from '../../../shared/errors'
 import { children, descendants, NS, type OfficePackage } from './officePackage'
 import { address, cellScalar, sharedStrings, sheets, xlsxStylePart } from './xlsxContent'
 import { xlsxBarBound } from '../../../shared/workbench/xlsxCreation'
+import { shiftA1Range, type XlsxAxisChange } from '../../../shared/workbench/xlsxReferenceSyntax'
+import { shiftEmbeddedWorkbookRef } from '../../../shared/workbench/embeddedWorkbook'
+import { structuralWorkbookEdits } from '../../../shared/workbench/workbookStructure'
+import type { OfficeEditContent } from '../../../shared/workbench/officeFiles'
 import { xlsxConditionalFormatRuleSchema, xlsxDataValidationRuleSchema, xlsxRuleContains, xlsxRuleRange, xlsxValidationDescription, xlsxValidationFeedback,
   type XlsxConditionalFormatRule, type XlsxConditionalInspection, type XlsxDataValidationRule, type XlsxRuleEdit, type XlsxRuleScalar, type XlsxValidationInspection } from '../../../shared/workbench/xlsxRules'
 
@@ -44,6 +48,30 @@ function validation(node: Element, index: number): XlsxValidationInspection {
   }
   return { id: `validation-${index}`, ranges: refs, supported: !!rule, enforce, ...(rule ? { rule } : {}),
     message: rule ? xlsxValidationDescription(rule) : '此区域保留了原件中的复杂数据验证；当前无法可靠解释该规则。' }
+}
+
+/** The supported list and numeric bounds are literals. Only their target ranges
+ * move. Keep the actual XML so prompts, stop behaviour and blanks survive. */
+export function shiftXlsxValidations(sheet: Sheet, change: XlsxAxisChange) {
+  const root = sheet.xml.documentElement
+  const containers = descendants(sheet.xml, NS.sheet, 'dataValidations')
+  if (!containers.length) return
+  const [container] = containers
+  if (containers.length !== 1 || container.parentNode !== root || !ordinaryValidationContainer(container))
+    throw new Error('工作表包含扩展数据验证，当前无法随行列移动。')
+  for (const [index, node] of children(container, NS.sheet, 'dataValidation').entries()) {
+    const current = validation(node, index)
+    if (!current.supported)
+      throw new Error(`${sheet.name}!${current.ranges.join(' ')} 包含复杂数据验证，当前无法随行列移动。`)
+    const next = current.ranges.map(ref => shiftA1Range(ref, change))
+    if (!change.deleting && next.includes('#REF!')) throw new Error('插入会把数据验证区域移出工作表边界。')
+    const kept = next.filter(ref => ref !== '#REF!')
+    if (kept.length) node.setAttribute('sqref', kept.join(' '))
+    else container.removeChild(node)
+  }
+  const count = children(container, NS.sheet, 'dataValidation').length
+  if (count) container.setAttribute('count', String(count))
+  else root.removeChild(container)
 }
 
 function conditionFormula(rule: XlsxConditionalFormatRule, anchor: string): string {
@@ -244,12 +272,20 @@ function assertRuleValue(sheet: string, rules: XlsxValidationInspection[], cell:
 
 /** Validate changed inputs only, after this candidate's calculation. Rule creation
  * may reveal existing invalid values; it must not silently erase those values. */
-export function assertXlsxValidationChanges(before: OfficePackage, after: OfficePackage): void {
+export function assertXlsxValidationChanges(before: OfficePackage, after: OfficePackage, changes?: OfficeEditContent): void {
   const previousSheets = new Map(sheets(before).map(sheet => [sheet.part, sheet])), oldStrings = sharedStrings(before), strings = sharedStrings(after)
+  const moves = changes && structuralWorkbookEdits(changes)
   for (const sheet of sheets(after)) {
     const rules = inspectXlsxRules(after, sheet).dataValidations
     if (!rules.some(rule => rule.enforce)) continue
-    const previous = previousSheets.get(sheet.part), previousCells = new Map(previous ? descendants(previous.xml, NS.sheet, 'c').map(cell => [cell.getAttribute('r') ?? '', cell]) : [])
+    const previous = previousSheets.get(sheet.part), previousCells = new Map<string, Element>()
+    // Compare the same logical cell. A new, invalid value can be identical to
+    // the old occupant of its address when a row moves in the same batch.
+    if (previous) for (const cell of descendants(previous.xml, NS.sheet, 'c')) {
+      const range = cell.getAttribute('r') ?? ''
+      const ref = moves?.length ? shiftEmbeddedWorkbookRef({ sheet: previous.name, range }, { format: 'xlsx', edits: moves })?.range : range
+      if (ref) previousCells.set(ref, cell)
+    }
     const nextCells = new Map(descendants(sheet.xml, NS.sheet, 'c').map(cell => [cell.getAttribute('r') ?? '', cell]))
     const signature = (cell: Element | undefined, pool: string[]) => { const formula = cell && children(cell, NS.sheet, 'f')[0]; return formula ? JSON.stringify({ formula: formula.textContent, attributes: Array.from(formula.attributes).map(attr => [attr.name, attr.value]) }) : JSON.stringify(cell ? cellScalar(cell, pool) : null) }
     for (const ref of new Set([...previousCells.keys(), ...nextCells.keys()])) {

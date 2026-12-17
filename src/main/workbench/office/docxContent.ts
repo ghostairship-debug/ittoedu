@@ -7,7 +7,9 @@ import { applyDocxParagraphFormatting, applyDocxRunStyle, readDocxNumbering, rea
 import { applyDocxHyperlink, applyDocxPageSetup, readDocxHyperlink, readDocxSections } from './docxLinksAndPages'
 import { editDocxTableStructure, insertDocxTable, readDocxTableLayout, resizeDocxTableRow, styleDocxTableCells } from './docxTableEditing'
 import { readDocxTableColumnSizing, resizeDocxTableColumns } from './docxTableSizing'
-import { inspectDocxImages, insertDocxImage, resizeDocxImage } from './docxImages'
+import { inspectDocxImages, insertDocxImage, resizeDocxImage, inlinePosition } from './docxImages'
+import { OMML_NAMESPACE } from '../../../shared/document/omml'
+import { importOmmlMath } from './ommlImport'
 import { moveDocxImage } from './docxImageMove'
 import { applyDocxSectionColumns, applyDocxSectionStory, readDocxPageFurniture } from './docxPageFurniture'
 import { readDocxOutline } from './docxOutline'
@@ -473,12 +475,21 @@ export function inspectDocx(pkg: OfficePackage): Extract<OfficeContentInspection
     paragraphs: paragraphs.map((paragraph, index) => {
       const paraId = paragraph.getAttributeNS('http://schemas.microsoft.com/office/word/2010/wordml', 'paraId')
       const notice = editNotice(paragraph)
+      const equations = descendants(paragraph, OMML_NAMESPACE, 'oMath').flatMap(node => {
+        // A text box's nested paragraph has its own projection.
+        let owner = node.parentNode as Element | null
+        while (owner && !(owner.namespaceURI === NS.word && owner.localName === 'p')) owner = owner.parentNode as Element | null
+        if (owner !== paragraph) return []
+        const anchor = inlinePosition(paragraph, node)
+        try { return [{ ...anchor, ...importOmmlMath(node) }] }
+        catch { return [{ ...anchor, accessibleText: '此公式请在 Word 原件中查看' }] }
+      })
       const runs = descendants(paragraph, NS.word, 'r').map(run => {
         const hyperlink = readDocxHyperlink(pkg, run)
         return { text: textOf(run, NS.word), style: runStyle(run), ...(hyperlink ? { hyperlink } : {}) }
       })
       return { index, ...(paraId && { paraId }), text: textOf(paragraph, NS.word), ...paragraphStyle(paragraph, runs.map(run => run.style), resolveList, defaultStyle), editable: !notice, structureEditable: structureEditable(paragraph), paginationSafe: pagination.get(paragraph) === true, ...(images.has(paragraph) ? { images: images.get(paragraph) } : {}),
-        runs, ...(notice ? { notice } : {}) }
+        runs, ...(equations.length ? { equations } : {}), ...(notice ? { notice } : {}) }
     }),
     tables: tables.map(table => children(table, NS.word, 'tr').map(row => children(row, NS.word, 'tc').map(cellText))),
     body: inspectBody(body, paragraphs, tables), sections: readDocxSections(body).map((section, index) => ({ ...section, ...furniture[index] })),

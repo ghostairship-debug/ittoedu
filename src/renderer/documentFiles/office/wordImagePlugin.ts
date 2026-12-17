@@ -1,10 +1,13 @@
 import { Plugin, PluginKey, TextSelection, type EditorState } from 'prosemirror-state'
 import { Decoration, DecorationSet, type EditorView } from 'prosemirror-view'
 import type { DocxInlineImage } from '../../../shared/workbench/docxAdvancedEditing'
+import type { DocxEquation } from '../../../shared/workbench/officeFiles'
+import { wordEquation } from './wordEquation'
 import { wordParagraphs } from './wordEditorModel'
 
 type ImagePosition = { pos: number; image: DocxInlineImage }
-type ImageState = { images: ImagePosition[]; decorations: DecorationSet; selected: number | null }
+type EquationPosition = { pos: number; equation: DocxEquation }
+type ImageState = { images: ImagePosition[]; equations: EquationPosition[]; decorations: DecorationSet; selected: number | null }
 const key = new PluginKey<ImageState>('word-inline-images')
 const dragCleanup = new WeakMap<Node, () => void>()
 export type WordImageActions = { select?(index: number): void; resize?(image: number, width: number, height: number): Promise<boolean>; editable?(): boolean }
@@ -88,16 +91,27 @@ export function wordImagePlugin(actions: WordImageActions) {
     const key = JSON.stringify([image.index, image.part, image.name, image.alt, image.width, image.height, image.dataUrl.length, first >>> 0, second >>> 0])
     imageKeys.set(image, key); return key
   }
-  const build = (doc: Parameters<typeof wordParagraphs>[0], images: ImagePosition[]): ImageState => ({ images, selected: null,
+  // Siblings with the same w:t offset retain their relative order. All precede newly typed text.
+  const side = (order = 0) => -1 / (1 + order)
+  const build = (doc: Parameters<typeof wordParagraphs>[0], images: ImagePosition[], equations: EquationPosition[]): ImageState => ({ images, equations, selected: null,
     decorations: DecorationSet.create(doc, images.map(({ pos, image }) => Decoration.widget(pos, (view, getPos) => imageWidget(view, getPos, image, actions), {
-      side: -1, key: imageKey(image), ignoreSelection: true,
+      side: side(image.order), key: imageKey(image), ignoreSelection: true,
       destroy: node => dragCleanup.get(node)?.(),
       stopEvent: event => event.type.startsWith('pointer') || event.type === 'mousedown' || event.type === 'click',
-    }))),
+    })).concat(equations.map(({ pos, equation }) => Decoration.widget(pos, view => wordEquation(view.dom.ownerDocument, equation), {
+      side: side(equation.order), key: JSON.stringify(equation), ignoreSelection: true,
+    })))),
   })
   return new Plugin<ImageState>({ key,
     state: {
-      init: (_, state) => build(state.doc, wordParagraphs(state.doc).flatMap(paragraph => (paragraph.node.attrs.images as DocxInlineImage[]).map(image => ({ image, pos: paragraph.from + Math.min(image.offset, paragraph.node.content.size) })))),
+      init: (_, state) => {
+        const images: ImagePosition[] = [], equations: EquationPosition[] = []
+        for (const { node, from } of wordParagraphs(state.doc)) {
+          for (const image of node.attrs.images as DocxInlineImage[]) images.push({ image, pos: from + Math.min(image.offset, node.content.size) })
+          for (const equation of node.attrs.equations as DocxEquation[]) equations.push({ equation, pos: from + Math.min(equation.offset, node.content.size) })
+        }
+        return build(state.doc, images, equations)
+      },
       // Text deletion leaves the original drawing in place. Keep its widget at the
       // mapped boundary instead of dropping it with deleted text decorations.
       apply: (transaction, previous) => {
@@ -107,7 +121,7 @@ export function wordImagePlugin(actions: WordImageActions) {
           const image = selected === null ? undefined : previous.images.find(item => item.image.index === selected)
           return { ...previous, selected: image && transaction.selection.empty && transaction.selection.from === image.pos ? selected : null }
         }
-        return build(transaction.doc, previous.images.map(item => {
+        const rebase = <T extends ImagePosition | EquationPosition>(item: T) => {
           let pos = item.pos
           for (const map of transaction.mapping.maps) {
             let atStart = false
@@ -117,7 +131,8 @@ export function wordImagePlugin(actions: WordImageActions) {
             pos = map.map(pos, atStart ? -1 : 1)
           }
           return { ...item, pos: Math.min(transaction.doc.content.size, pos) }
-        }))
+        }
+        return build(transaction.doc, previous.images.map(rebase), previous.equations.map(rebase))
       },
     },
     props: { decorations: state => key.getState(state)?.decorations,

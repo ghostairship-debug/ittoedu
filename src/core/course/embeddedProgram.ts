@@ -8,6 +8,7 @@ import { componentBackgroundAssetIds } from '../../shared/componentBackgroundPai
 import { resourceContentSha256 } from '../../shared/resourceContent'
 import type { WorkspaceProgramSource } from '../../shared/workbench/workspaceLinks'
 import type { DocumentResources } from '../../shared/workbench/document'
+import type { ToolTarget } from '../../shared/workbench/tools'
 import { createComponentReferenceCapture } from '../components/library/references'
 import { SourceLinkConflict } from './embeddedSourceLink'
 
@@ -31,11 +32,21 @@ export function isLinkableProgram(project: CourseProjectV10, instance: Component
     !!instance.data && typeof instance.data === 'object' && !Array.isArray(instance.data) && typeof instance.data.html === 'string'
 }
 
-/** Ordinary HTML manuscripts own a root. File-tree imports can instead
- * occupy one slide. Only the sole program has an unambiguous file focus. */
-export function singleProgramInstance(project: CourseProjectV10) {
+/** A captured field belongs to its own program even on a mixed page.
+ * Never substitute the entry for a missing, linked or ambiguous selection. */
+export function singleProgramInstance(project: CourseProjectV10, selection: readonly ToolTarget[] = []) {
+  const ids = new Set(selection.flatMap(target => target.kind === 'course-instance' ? [target.instanceId] : []))
+  if (ids.size) {
+    if (ids.size !== 1) return
+    const selected = project.instances[[...ids][0]!]
+    if (!selected || selected.authoring?.programLink || !isLinkableProgram(project, selected)) return
+    if (selected.id !== project.entry?.rootInstanceId &&
+      componentDefinitionBuiltinKey(project.definitions[selected.definitionId]) !== 'guoling.html-program') return
+    return selected
+  }
   const root = project.entry && project.instances[project.entry.rootInstanceId]
   if (!root || project.rootIds.length !== 1 || project.rootIds[0] !== root.id) return
+  if (!root.container && root.childIds?.length) return
   const item = root.container ? root.childIds?.length === 1 && project.instances[root.childIds[0]!] : root
   if (!item || item.authoring?.programLink || !isLinkableProgram(project, item)) return
   if (root.container && componentDefinitionBuiltinKey(project.definitions[item.definitionId]) !== 'guoling.html-program') return

@@ -72,7 +72,7 @@ export function prepareProgramEdit(model: DocumentModel, target: ToolTarget, anc
   const { selector, path, valueSpan } = anchor
   if (!selector || model.kind !== 'course-v10' || target.kind !== 'course-instance'
     || target.stateId || target.from !== undefined || target.to !== undefined) return
-  const field = target.authorField, instance = singleProgramInstance(model.project)
+  const field = target.authorField, instance = singleProgramInstance(model.project, [target])
   if (!instance || instance.id !== target.instanceId || !field?.authorKey || !field.binding
     || field.bindingStatus && field.bindingStatus !== 'bound' || field.scope?.['document:path'] || field.scope?.['html:frame']) return
   const file = componentProjectFiles(model.project, model.resources, path).find(item => item.path === path)
@@ -94,7 +94,7 @@ export function prepareProgramEdit(model: DocumentModel, target: ToolTarget, anc
  * Never substitute a same-looking label found elsewhere in the file. */
 export function refreshProgramEdit(base: ProgramEditBase, model: DocumentModel): ProgramEditBase | undefined {
   const { target, path, selector } = base, field = target.authorField!
-  if (model.kind !== 'course-v10' || target.instanceId !== singleProgramInstance(model.project)?.id) return
+  if (model.kind !== 'course-v10' || target.instanceId !== singleProgramInstance(model.project, [target])?.id) return
   const source = componentProjectFiles(model.project, model.resources, path).find(item => item.path === path)?.content
   if (!source) return
   const overrides = model.project.instances[target.instanceId]?.authoring?.records?.[field.authorKey!]?.overrides ?? {}

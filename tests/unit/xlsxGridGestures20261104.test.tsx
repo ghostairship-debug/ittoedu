@@ -1,5 +1,6 @@
 import { createRef, useState } from 'react'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { XlsxCellGrid, type XlsxCellGridHandle } from '../../src/renderer/documentFiles/office/XlsxCellGrid'
 import { XlsxFileEditor } from '../../src/renderer/documentFiles/office/XlsxFileEditor'
@@ -63,6 +64,47 @@ function Harness({ onEdit, initial = snapshot() }: { onEdit: OfficeLeafEditorPro
 }
 
 describe('Excel mouse selection and fill gestures', () => {
+  it('replaces a selected percentage on first typing but preserves the subsequent decimal digits', async () => {
+    const user = userEvent.setup(), initial = snapshot(), onEdit = vi.fn(async () => snapshot(2))
+    if (initial.inspection.format !== 'xlsx') throw new Error('Expected a spreadsheet')
+    initial.inspection.sheets[0].cells.push({ cell: 'F1', value: 0.75, display: '75%' })
+    render(<XlsxFileEditor name="报名.xlsx" snapshot={initial} onEdit={onEdit} onUndo={vi.fn()} onRedo={vi.fn()}
+      embedded={{ bindingKey: 'signup', sheet: 'Data', cell: 'F1' }} />)
+    await nextFrame()
+    expect(cell('F1')).toHaveFocus()
+    expect(cell('F1')).toHaveValue('75%')
+    await user.keyboard('0.8{Enter}')
+    expect(onEdit).toHaveBeenCalledWith(initial.binding, { format: 'xlsx', edits: [{ sheet: 'Data', cell: 'F1', value: 0.8 }] })
+  })
+
+  it('retains a formula draft focused before the embedded grid opens and continues editing in the cell', async () => {
+    const user = userEvent.setup(), onEdit = vi.fn()
+    render(<XlsxFileEditor name="报名.xlsx" snapshot={snapshot()} onEdit={onEdit} onUndo={vi.fn()} onRedo={vi.fn()}
+      embedded={{ bindingKey: 'signup', sheet: 'Data', cell: 'B1' }} />)
+    const bar = screen.getByLabelText('单元格内容或公式')
+    bar.focus()
+    fireEvent.change(bar, { target: { value: '=A1*3' } })
+    await nextFrame()
+    expect(bar).toHaveFocus()
+    clickSequence('B1')
+    cell('B1').setSelectionRange(5, 5)
+    await user.keyboard('0')
+    expect(bar).toHaveValue('=A1*30')
+    expect(onEdit).not.toHaveBeenCalled()
+  })
+
+  it('keeps a partial F2 selection in a standalone formula instead of overwriting the whole cell', async () => {
+    const user = userEvent.setup(), onEdit = vi.fn()
+    render(<Harness onEdit={onEdit} />)
+    clickSequence('B1')
+    await user.keyboard('{F2}'); await nextFrame()
+    expect(cell('B1')).toHaveValue('=A1*2')
+    cell('B1').setSelectionRange(4, 5)
+    await user.keyboard('30')
+    expect(cell('B1')).toHaveValue('=A1*30')
+    expect(onEdit).not.toHaveBeenCalled()
+  })
+
   it('ignores a screenshot paste without clearing the cell and still accepts explicit empty text', () => {
     const props = gridProps(); render(<XlsxCellGrid {...props} />)
     const paste = (types: string[]) => fireEvent.paste(screen.getByRole('grid'), { clipboardData: { types, getData: () => '' } })

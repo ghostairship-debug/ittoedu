@@ -35,7 +35,7 @@ function marksStyle(marks: readonly { type: { name: string }; attrs: Record<stri
   return Object.fromEntries([...flags.map(key => [key, marks.some(mark => mark.type.name === key)]),
     ...valueKeys.flatMap(key => { const mark = marks.find(item => item.type.name === key); return mark ? [[key, mark.attrs.value]] : [] })]) as DocxTextStyle
 }
-const paragraphAttrs = { index: { default: 0 }, style: { default: {} }, numbering: { default: null }, images: { default: [] }, outlineLevel: { default: null }, sectionBreakAfter: { default: null }, paginationSafe: { default: false }, editable: { default: true }, structureEditable: { default: true }, notice: { default: null } }
+const paragraphAttrs = { index: { default: 0 }, style: { default: {} }, numbering: { default: null }, images: { default: [] }, equations: { default: [] }, outlineLevel: { default: null }, sectionBreakAfter: { default: null }, paginationSafe: { default: false }, editable: { default: true }, structureEditable: { default: true }, notice: { default: null } }
 function cellBorderCSS(border: NonNullable<DocxTableCellProperties['border']>) {
   if (border.style === 'none') return 'none'
   const color = /^[0-9a-fA-F]{6}$/.test(border.color) ? `#${border.color}` : 'currentColor'
@@ -100,7 +100,7 @@ export function toWordEditorDocument(inspection: WordInspection): ProseMirrorNod
     if (!value) throw new Error(`Word 段落投影不存在：${index}`)
     const runs = value.runs ?? [{ text: value.text, style: value.style ?? {} }]
     return wordEditorSchema.nodes.paragraph.create({ index, numbering: value.numbering ?? null, style: Object.fromEntries(docxParagraphPropertyKeys.filter(key => value.style?.[key] !== undefined).map(key => [key, value.style![key]])),
-      images: value.images ?? [], outlineLevel: outline.get(index) ?? null, sectionBreakAfter: sectionEnds.get(index) ?? null, paginationSafe: value.paginationSafe === true, editable: value.editable !== false, structureEditable: value.structureEditable === true, notice: value.notice ?? null },
+      images: value.images ?? [], equations: value.equations ?? [], outlineLevel: outline.get(index) ?? null, sectionBreakAfter: sectionEnds.get(index) ?? null, paginationSafe: value.paginationSafe === true, editable: value.editable !== false, structureEditable: value.structureEditable === true, notice: value.notice ?? null },
     runs.filter(run => run.text.length).map(run => wordEditorSchema.text(run.text, [...textMarks(run.style), ...('hyperlink' in run && run.hyperlink ? [wordEditorSchema.marks.hyperlink.create({ href: run.hyperlink })] : [])])))
   }
   const blocks = (inspection.body ?? inspection.paragraphs.map(item => ({ type: 'paragraph' as const, index: item.index }))).map(block => {

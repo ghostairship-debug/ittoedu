@@ -30,13 +30,13 @@ export interface ProgramEditAnchor {
 export function programSelectionContext(model: DocumentModel, entry: WebEntry, selection: readonly ToolTarget[], instruction: string) {
   if (model.kind !== 'course-v10') return
   const { project, resources } = model
-  const instance = singleProgramInstance(project)
+  const instance = singleProgramInstance(project, selection)
   if (!instance) return
   const id = instance.id
   const original = entry.original && 'directory' in entry.original ? entry.original : undefined
   const path = original ? original.directory + original.entry : entry.path
   const files = componentProjectFiles(project, resources, path)
-  const source = files.find(file => file.path === path)?.content
+  const source = files.find(file => file.path === path && file.target?.kind === 'instance' && file.target.instanceId === id)?.content
   if (!source) return
   const html: PageTextScanInput = { path, kind: 'html', text: source }
   const modules = files.flatMap<PageTextScanInput>(file => {

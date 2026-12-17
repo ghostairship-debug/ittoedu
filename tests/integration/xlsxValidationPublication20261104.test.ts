@@ -40,3 +40,48 @@ it('validates a delayed input against the human rule that survived three-way mer
   const current = inspectOfficeContent(human.bytes, 'xlsx')
   expect(current.format === 'xlsx' && current.sheets[0].dataValidations?.[0].rule).toMatchObject({ maximum: 40 })
 })
+
+it('moves validation and dependent formulas with their cells even when a new value matches the previous occupant', async () => {
+  const sheet = 'Data', edit = { format: 'xlsx', operation: 'edit' } as const
+  const source = await applyOfficeContent(await fixture(), { ...edit, edits: [
+    { sheet, cell: 'A2', value: 150 }, { sheet, cell: 'C1', value: { formula: 'A1+1' } },
+    { type: 'dataValidation', sheet, range: 'B1:B3', rule: { kind: 'list', values: ['Keep', 'Next'] } },
+  ] })
+  const insert = { type: 'insertRows', sheet, index: 1, count: 1 } as const
+  await expect(applyOfficeContent(source.bytes, { ...edit, edits: [insert, { sheet, cell: 'A2', value: 150 }] }))
+    .rejects.toThrow('Data!A2')
+  const shifted = await applyOfficeContent(source.bytes, { ...edit, edits: [
+    insert, { type: 'insertColumns', sheet, index: 1, count: 1 }, { sheet, cell: 'B2', value: 27 },
+  ] })
+  const result = inspectOfficeContent(shifted.bytes, 'xlsx')
+  if (result.format !== 'xlsx') throw new Error('Expected XLSX')
+  expect(result.sheets[0].dataValidations).toMatchObject([
+    { ranges: ['B2'], enforce: true, rule: { maximum: 100, allowBlank: false } },
+    { ranges: ['C2:C4'], rule: { values: ['Keep', 'Next'] } },
+  ])
+  expect(result.sheets[0].cells.find(c => c.cell === 'D2')).toMatchObject({ formula: 'B2+1', value: 28 })
+  const removed = await applyOfficeContent(shifted.bytes, { ...edit, edits: [{ type: 'deleteRows', sheet, index: 2, count: 1 }] })
+  expect(inspectOfficeContent(removed.bytes, 'xlsx')).toMatchObject({ sheets: [{ dataValidations: [{ ranges: ['C2:C3'] }] }] })
+})
+
+it('keeps a formula-driven validation out of unsupported axis changes', async () => {
+  const pkg = new OfficePackage(await fixture()), part = 'xl/worksheets/sheet1.xml'
+  descendants(pkg.xml(part), NS.sheet, 'formula2')[0].textContent = '$D$1'
+  pkg.write(part)
+  await expect(applyOfficeContent(pkg.save(), { format: 'xlsx', operation: 'edit',
+    edits: [{ type: 'insertRows', sheet: 'Data', index: 1, count: 1 }] })).rejects.toThrow('复杂数据验证')
+})
+
+it('keeps validation inside alternate XML markup protected during structural edits', async () => {
+  const pkg = new OfficePackage(await fixture()), part = 'xl/worksheets/sheet1.xml', xml = pkg.xml(part)
+  const rules = descendants(xml, NS.sheet, 'dataValidations')[0]
+  const ns = 'http://schemas.openxmlformats.org/markup-compatibility/2006'
+  const alternate = xml.createElementNS(ns, 'mc:AlternateContent')
+  const fallback = xml.createElementNS(ns, 'mc:Fallback')
+  xml.documentElement.replaceChild(alternate, rules)
+  alternate.appendChild(fallback)
+  fallback.appendChild(rules)
+  pkg.write(part)
+  await expect(applyOfficeContent(pkg.save(), { format: 'xlsx', operation: 'edit',
+    edits: [{ type: 'insertRows', sheet: 'Data', index: 1, count: 1 }] })).rejects.toThrow('扩展数据验证')
+})

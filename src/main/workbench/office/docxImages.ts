@@ -2,6 +2,7 @@ import { docxEditError } from './docxEditErrors'
 import path from 'node:path'
 import { strToU8 } from 'fflate'
 import type { DocxAdvancedEdit, DocxInlineImage } from '../../../shared/workbench/docxAdvancedEditing'
+import { OMML_NAMESPACE } from '../../../shared/document/omml'
 import { children, descendants, NS, OfficePackage } from './officePackage'
 
 const WP = 'http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing'
@@ -23,16 +24,18 @@ function inlinePicture(drawing: Element) {
   const inline = descendants(drawing, WP, 'inline')[0], pictures = descendants(drawing, PIC, 'pic'), blips = descendants(drawing, NS.drawing, 'blip')
   return inline && !descendants(drawing, WP, 'anchor').length && pictures.length === 1 && blips.length === 1 ? { inline, picture: pictures[0], blip: blips[0] } : undefined
 }
-function offsetOf(paragraph: Element, drawing: Element) {
-  let offset = 0, found = false
+export function inlinePosition(paragraph: Element, object: Element) {
+  let offset = 0, order = 0, found = false
   const walk = (parent: Element) => { for (const child of Array.from(parent.childNodes)) {
-    if (child === drawing) { found = true; return }
+    if (child === object) { found = true; return }
     if (found || child.nodeType !== 1) continue
     const element = child as Element
+    if (element.namespaceURI === NS.word && element.localName === 'drawing' ||
+        element.namespaceURI === OMML_NAMESPACE && element.localName === 'oMath') order++
     if (element.namespaceURI === NS.word && element.localName === 't') offset += element.textContent?.length ?? 0
     else walk(element)
   } }
-  walk(paragraph); return offset
+  walk(paragraph); return { offset, order }
 }
 export function inspectDocxImages(pkg: OfficePackage, body: Element) {
   const drawings = descendants(body, NS.word, 'drawing'), relationships = pkg.relationships(pkg.main()), result = new Map<Element, DocxInlineImage[]>()
@@ -47,7 +50,7 @@ export function inspectDocxImages(pkg: OfficePackage, body: Element) {
     const width = Number(extent?.getAttribute('cx')) / 36000, height = Number(extent?.getAttribute('cy')) / 36000
     if (!bytes || !mime || !Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) continue
     const image: DocxInlineImage = { index, name: docPr?.getAttribute('name') || path.posix.basename(part!), part, width: Math.round(width * 100) / 100, height: Math.round(height * 100) / 100,
-      offset: offsetOf(paragraph, drawing), dataUrl: `data:${mime};base64,${Buffer.from(bytes).toString('base64')}`, ...(docPr?.getAttribute('descr') ? { alt: docPr.getAttribute('descr')! } : {}) }
+      ...inlinePosition(paragraph, drawing), dataUrl: `data:${mime};base64,${Buffer.from(bytes).toString('base64')}`, ...(docPr?.getAttribute('descr') ? { alt: docPr.getAttribute('descr')! } : {}) }
     result.set(paragraph, [...result.get(paragraph) ?? [], image])
   }
   return result

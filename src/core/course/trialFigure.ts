@@ -20,6 +20,8 @@ export interface GlxTrialFigure {
   chart?: ChartData
   feedback?: ReturnType<typeof trialFeedback>
   threshold?: XlsxTrialDecision['threshold']
+  unit?: string
+  unitCell?: string
   showThreshold?: boolean
   readings?: TrialReading[]
 }
@@ -60,6 +62,7 @@ function professionalTrial(html: string, figure: HtmlSourceNode) {
     input: series.input, minimum, maximum, original, value, label: view.label, color: view.series.color, accent: view.accent,
     chart: checkedTrialChart(view, series), feedback: trialFeedback(view, series),
     threshold: series.decision.threshold, showThreshold: view.showThreshold, readings: trialReadings(view, series),
+    unit: series.decision.unit, unitCell: series.decision.unitCell,
   }
   function update(next?: XlsxTrialSeries) {
     const { label, ...display } = view

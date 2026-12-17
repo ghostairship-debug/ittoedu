@@ -182,7 +182,11 @@ function createMediaRuntimeImplementation(kind: MediaKind, options: MediaRuntime
         delete media.dataset.mediaDiagnostic
         applyMediaPresentation(media, data, options.resolveAssetUrl)
         media.autoplay = false; syncLoop()
-        try { media.playbackRate = data.playbackRate }
+        try {
+          // Loading or replacing src resets playbackRate to defaultPlaybackRate.
+          media.defaultPlaybackRate = data.playbackRate
+          media.playbackRate = data.playbackRate
+        }
         catch (error) { report('media-playback-rate-unavailable', `浏览器不支持当前播放速度：${error instanceof Error ? error.message : String(error)}`) }
         if (kind === 'video' && options.audioManager && !videoRegistration) videoRegistration = options.audioManager.registerPlaybackVideo(playback, { nodeId: instance.id, volume: data.volume, muted: data.muted })
         if (kind === 'audio' && options.audioManager && !audioRegistration && 'channel' in data) audioRegistration = options.audioManager.registerPlaybackAudio(playback, { nodeId: instance.id, soundId: instance.id, channel: data.channel, volume: data.volume, muted: data.muted })

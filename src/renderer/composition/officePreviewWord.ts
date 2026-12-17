@@ -1,6 +1,8 @@
 import { DOMSerializer } from 'prosemirror-model'
 import type { OfficeView } from '../../shared/contracts/component-platform/project'
 import type { DocxInlineImage } from '../../shared/workbench/docxAdvancedEditing'
+import type { DocxEquation } from '../../shared/workbench/officeFiles'
+import { wordEquation } from '../documentFiles/office/wordEquation'
 import { createDocxListCounter } from '../../shared/workbench/docxFormatting'
 import { toWordEditorDocument, wordEditorSchema, type WordInspection } from '../documentFiles/office/wordEditorModel'
 import { readWordHtmlHyperlink } from '../documentFiles/office/wordHtmlFormatting'
@@ -15,21 +17,25 @@ table{border-collapse:collapse;table-layout:fixed;width:100%;margin:1em 0}td,th{
 .office-word-list-decimal:before{content:attr(data-word-number) "."}
 </style>`
 
-/** Word places inline images at UTF-16 text offsets. The editor uses widgets
- * for them, so they are absent from ProseMirror's serialized text. */
-function insertImages(p: HTMLElement, images: DocxInlineImage[]) {
+/** Insert from the end so that generated MathML never counts as Word text. */
+function insertObjects(p: HTMLElement, objects: (DocxInlineImage | DocxEquation)[], report?: (notice: string) => void) {
   const doc = p.ownerDocument
-  for (const image of images.slice().reverse()) {
-    const img = doc.createElement('img')
-    img.src = image.dataUrl
-    img.alt = image.alt || image.name
-    img.style.width = image.width + 'mm'
-    img.style.aspectRatio = image.width + ' / ' + image.height
+  for (const object of objects.sort((a, b) => a.offset - b.offset || (a.order ?? 0) - (b.order ?? 0)).reverse()) {
+    let content: HTMLElement
+    if ('dataUrl' in object) {
+      const img = doc.createElement('img')
+      img.src = object.dataUrl
+      img.alt = object.alt || object.name
+      img.style.width = object.width + 'mm'
+      img.style.aspectRatio = object.width + ' / ' + object.height
+      content = img
+    } else content = wordEquation(doc, object, report)
+    if (!object.offset) { p.prepend(content); continue }
     const walker = doc.createTreeWalker(p, NodeFilter.SHOW_TEXT)
-    let remaining = image.offset, run = walker.nextNode() as Text | null
+    let remaining = object.offset, run = walker.nextNode() as Text | null
     while (run && remaining > run.length) { remaining -= run.length; run = walker.nextNode() as Text | null }
-    if (!run) p.prepend(img)
-    else run.splitText(remaining).before(img)
+    if (!run) p.append(content)
+    else run.splitText(remaining).before(content)
   }
 }
 
@@ -44,7 +50,7 @@ export function wordBodyHtml(inspection: WordInspection, view: Extract<OfficeVie
   const counter = createDocxListCounter()
   for (const node of doc.body.querySelectorAll<HTMLElement>('[data-paragraph-index]')) {
     const index = Number(node.dataset.paragraphIndex)
-    const { images, style, numbering } = paragraphs[index]
+    const { images, equations, style, numbering } = paragraphs[index]
     // Count preceding list items even when their text will not be published.
     if (style?.list && style.list !== 'none') {
       const level = style.listLevel ?? 0
@@ -54,7 +60,7 @@ export function wordBodyHtml(inspection: WordInspection, view: Extract<OfficeVie
     }
     if (index < first || index > last) { node.remove(); continue }
     for (const attr of ['role', 'contenteditable', 'aria-readonly', 'aria-label', 'aria-multiline', 'title', 'data-section-break']) node.removeAttribute(attr)
-    if (images?.length) insertImages(node, images)
+    if (images?.length || equations?.length) insertObjects(node, [...images ?? [], ...equations ?? []], report)
   }
   for (const link of doc.body.querySelectorAll<HTMLElement>('[data-hyperlink]')) {
     const href = readWordHtmlHyperlink(link.dataset.hyperlink ?? null)

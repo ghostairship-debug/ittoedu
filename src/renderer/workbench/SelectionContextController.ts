@@ -15,6 +15,7 @@ export interface SelectionCapture {
   epoch: string
   revision: number
   targets: ExecutionSelectionTarget[]
+  programRoot?: boolean
   label: string
   /** Explicit user restriction, independent of the captured focus. */
   restrictToSelection?: boolean
@@ -29,7 +30,11 @@ export function captureSelection(snapshot: DocumentSnapshot, targets: readonly E
     if ((target.kind === 'markdown-range' || target.kind === 'flow-range' || isCourseInstanceRange(target)) && target.from >= target.to) throw new Error('选区为空，不会扩大到整份文档。')
     readTarget(snapshot.model, target)
   }
-  return { documentId: snapshot.documentId, epoch: snapshot.epoch, revision: snapshot.revision, targets: structuredClone([...targets]), label, ...(source !== undefined ? { source } : {}) }
+  const { model } = snapshot
+  const programRoot = model.kind === 'course-v10' && targets.every(target => target.kind === 'course-instance'
+    && model.project.rootIds.includes(target.surfaceId) && !model.project.instances[target.surfaceId]?.container)
+  return { documentId: snapshot.documentId, epoch: snapshot.epoch, revision: snapshot.revision, targets: structuredClone([...targets]), label,
+    ...(programRoot && { programRoot }), ...(source !== undefined ? { source } : {}) }
 }
 /** The host owner determines whether an object can carry a named scene state. */
 export function captureCourseObjectSelection(snapshot: DocumentSnapshot, locationId: string, itemIds: readonly string[], stateId?: string | null): SelectionCapture {
@@ -246,15 +251,17 @@ export function usePinnedSelection(documentId: string | null | undefined) {
 }
 export function selectionReference(value: SelectionCapture, writable: boolean, restrictToSelection = value.restrictToSelection === true): ExecutionDocumentReference {
   return { documentId: value.documentId, epoch: value.epoch, revision: value.revision, selection: structuredClone(value.targets),
+    ...(value.programRoot && { programRoot: true }),
     writable: writable ? restrictToSelection ? structuredClone(value.targets) : [{ kind: 'document' }] : [] }
 }
 
 export function captureDocumentReference(snapshot: DocumentSnapshot, writable: boolean, surfaceId?: string | null,
   manual = workbenchSelection.getManual(snapshot.documentId)): ExecutionDocumentReference {
-  const selection = manual && manual.epoch === snapshot.epoch && manual.revision === snapshot.revision
-    ? structuredClone(manual.targets) : surfaceId ? [{ kind: 'course-surface' as const, surfaceId }] : undefined
+  const current = manual && manual.epoch === snapshot.epoch && manual.revision === snapshot.revision ? manual : undefined
+  const selection = current ? structuredClone(current.targets) : surfaceId ? [{ kind: 'course-surface' as const, surfaceId }] : undefined
   if (selection) for (const target of selection) readTarget(snapshot.model, target)
   return { documentId: snapshot.documentId, epoch: snapshot.epoch, revision: snapshot.revision,
+    ...(current?.programRoot && { programRoot: true }),
     writable: writable ? [{ kind: 'document' }] : [], ...(selection ? { selection } : {}) }
 }
 /** Freeze the visible focus before draining pending edits; it is context, not a narrower write grant. */
@@ -268,6 +275,7 @@ export async function captureCourseDocumentReference(focus: { documentId: string
   // fresh page target would silently discard the user's selected text/object.
   if (manual && manual.documentId === documentId && manual.epoch === snapshot.epoch && manual.revision < snapshot.revision)
     return { documentId, epoch: manual.epoch, revision: manual.revision, selection: structuredClone(manual.targets),
+      ...(manual.programRoot && { programRoot: true }),
       writable: writable ? [{ kind: 'document' }] : [] }
   return captureDocumentReference(snapshot, writable, surfaceId, manual)
 }

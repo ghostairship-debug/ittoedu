@@ -721,6 +721,26 @@ it('stays disabled until explicitly enabled and uses tokenless SDK initializatio
   expect((await callTool(client, 'file.read', { path: 'notes.md' })).isError).toBe(false)
 })
 
+it('keeps the first read and the approved edit in one timeline after rebinding the same connection', async () => {
+  const f = await fixture({ permission: 'read-only' }), client = await f.connect('authority-rotation')
+  const id = (await f.service.status()).sessions[0]!.sessionId
+  expect((await callTool(client, 'file.read', { path: 'notes.md' })).isError).toBe(false)
+  await f.service.configureSession(id, 'ask')
+  const opened = data(await callTool(client, 'file.open', { path: 'notes.md' }))
+  const range = data(await callTool(client, 'listChildren', { target: opened.target }))[0].target
+  const applied = await callTool(client, 'text.replace', { target: range, content: '共同记录' })
+  expect(applied.structuredContent.result).toMatchObject({ kind: 'document-operation', result: { status: 'applied' } })
+  expect(f.approvals.at(-1)?.reason).toBe('ask')
+  const [conversation] = await f.conversations.listConversations('space')
+  expect(conversation!.runIndex.externalRunIds).toHaveLength(2)
+  expect(conversation!.runIndex.externalPortIds).toEqual([id])
+  const timeline = await f.events.snapshot(conversation!.conversationId)
+  expect(timeline.items.some(item => item.type === 'tool' && item.data.toolName === 'file.read')).toBe(true)
+  expect(timeline.items.filter(item => item.type === 'document.commit')).toMatchObject([
+    { runId: conversation!.runIndex.externalRunIds[1], data: { documentId: opened.documentId, revision: 1 } },
+  ])
+})
+
 it('changes the same live connection across all four permissions, including real full outside reads and writes', async () => {
   const f = await fixture({ permission: 'read-only' }), client = await f.connect('same-live-connection')
   const id = (await f.service.status()).sessions[0]!.sessionId

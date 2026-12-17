@@ -155,13 +155,15 @@ function TrialChart({ trial }: { trial: EditableTrial }) {
   const point = chart.series.flatMap(item => item.points).find(item => selectedId === 'trial-point-' + item.id)
   const label = category ? '分类 · ' + category.label : series ? '系列 · ' + series.name
     : point ? '读数 · ' + chart.categories.find(item => item.id === point.categoryId)?.label
-      : selectedId === 'trial-title' ? '图表标题' : selectedId === 'trial-reading' ? '重点读数' : ''
+      : selectedId === 'trial-title' ? '图表标题' : selectedId === 'trial-reading' ? '重点读数'
+      : selectedId === 'trial-value-axis' ? '数值轴' : ''
   return <details className="controller-property-details" open={!!label}>
     <summary>{label || '图表、系列与坐标轴'}</summary>
     {issue && <p className="property-hint" role="alert">{issue}</p>}
     {/* The enclosing preview belongs to the whole Web program, not this chart. */}
     <NativeColorPreviewContext.Provider value={undefined}>
-      <ChartProperties node={{ id: trial.id, type: 'chart', ...chart }} bindingKey={key} linked commands={commands} />
+      <ChartProperties node={{ id: trial.id, type: 'chart', ...chart }} bindingKey={key} linked commands={commands}
+        selectedPart={selectedId === 'trial-value-axis' ? 'value-axis' : series ? 'legend' : undefined} />
     </NativeColorPreviewContext.Provider>
   </details>
 }
@@ -185,6 +187,12 @@ export function TrialFigureProperties({ trial }: { trial: TrialFigureContext }) 
   const apply = (patch: GlxTrialFigurePatch) => { void trial.change(patch).catch(() => { /* Reported by the binding. */ }) }
   return <section className="property-section" data-testid="glx-trial-properties">
     <h3 className="property-title">Excel 试算</h3>
+    {trial.selectedId === 'trial-threshold' && trial.threshold && <p className="property-hint">
+      参考线 · 原表 {trial.threshold.cell}。改格后刷新，判定和虚线一起更新。下方开关只控制虚线。
+    </p>}
+    {(trial.selectedId === 'trial-gap' || trial.selectedId === 'trial-facts') && trial.readings?.some(item => item.key === 'numerator') && <p className="property-hint">
+      差额单位 · {trial.unit || '未标明'}。可在原表{trial.unitCell ? ' ' + trial.unitCell + ' ' : '实报列'}标题末尾写明单位，如“（单位：位）”，再刷新。数值不换算。
+    </p>}
     <TrialSource key={trial.id} trial={trial} />
     <label className="form-field">开场 · {trial.label} {trial.input === trial.label ? '' : trial.input}
       <select className="form-input" aria-label={'试算输入 ' + trial.input} value={trial.value}

@@ -20,10 +20,10 @@ export interface ProgramEditProof {
   members?: { changed: string[]; totalChanged: number; unchanged: number }
 }
 
-function page(snapshot: DocumentSnapshot) {
+function page(snapshot: DocumentSnapshot, selection?: readonly ToolTarget[]) {
   if (snapshot.model.kind !== 'course-v10') return
   const { project } = snapshot.model
-  const instance = singleProgramInstance(project), data = instance?.data
+  const instance = singleProgramInstance(project, selection), data = instance?.data
   if (!instance || !data || typeof data !== 'object' || Array.isArray(data) || typeof data.html !== 'string') return
   const id = instance.id, source = data.html, { tokens } = scanHtmlSource(source)
   const read = (span: HtmlSpan) => source.slice(span.start, span.end)
@@ -99,7 +99,7 @@ export function programStylesChanged(before: DocumentSnapshot, after: DocumentSn
 export function programEditProof(before: DocumentSnapshot, after: DocumentSnapshot,
   selection: readonly ToolTarget[]): ProgramEditProof | undefined {
   if (before.documentId !== after.documentId || before.epoch !== after.epoch || before.revision > after.revision) return
-  const a = page(before), b = page(after)
+  const a = page(before, selection), b = page(after, selection)
   if (!a || !b || a.id !== b.id) return
   const changed: string[] = [], unchanged: string[] = [], selectedText: string[] = []
   const unverified = new Set<string>()

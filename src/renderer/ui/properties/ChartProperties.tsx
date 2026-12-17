@@ -184,11 +184,13 @@ export function ChartProperties({
   node,
   bindingKey,
   linked = false,
+  selectedPart,
   commands,
 }: {
   node: ChartPropertiesView
   bindingKey: string
   linked?: boolean
+  selectedPart?: 'value-axis' | 'legend'
   commands: ChartPropertiesCommands
 }) {
   const chartType = node.chartType as ChartType
@@ -581,9 +583,72 @@ export function ChartProperties({
     setDraft({ ...current, series })
   }
 
+  const legend = <>
+    <ToggleRow
+      label="显示图例"
+      checked={style.showLegend}
+      onChange={(showLegend) => commands.patchStyle({ showLegend })}
+    />
+    <SelectField<NativeChartCommonStyle['legendPosition']>
+      label="图例位置"
+      value={style.legendPosition}
+      disabled={!style.showLegend}
+      options={[
+        { value: 'top', label: '顶部' },
+        { value: 'right', label: '右侧' },
+        { value: 'bottom', label: '底部' },
+        { value: 'left', label: '左侧' },
+      ]}
+      onChange={(legendPosition) => commands.patchStyle({ legendPosition })}
+    />
+  </>
+  const axis = cartesian && 'showValueAxis' in style && <>
+    <ToggleRow
+      label="显示数值轴"
+      checked={style.showValueAxis}
+      onChange={(showValueAxis) => commands.patchStyle({ showValueAxis })}
+    />
+    <ToggleRow
+      label="显示网格线"
+      checked={style.showGridLines}
+      onChange={(showGridLines) => commands.patchStyle({ showGridLines })}
+    />
+    <BufferedInput
+      label="数值轴最小值（留空自动）"
+      value={style.valueMin ?? ''}
+      allowEmpty
+      validate={raw => !raw || Number.isFinite(Number(raw)) ? null : '请输入完整的有效数值，或留空使用自动范围。'}
+      onCommit={(raw) => {
+        const trimmed = raw.trim()
+        if (!trimmed) {
+          if (style.valueMin !== undefined) return commands.patchStyle({ valueMin: undefined })
+          return
+        }
+        const parsed = Number(trimmed)
+        if (Number.isFinite(parsed)) return commands.patchStyle({ valueMin: parsed })
+      }}
+    />
+    <BufferedInput
+      label="数值轴最大值（留空自动）"
+      value={style.valueMax ?? ''}
+      allowEmpty
+      validate={raw => !raw || Number.isFinite(Number(raw)) ? null : '请输入完整的有效数值，或留空使用自动范围。'}
+      onCommit={(raw) => {
+        const trimmed = raw.trim()
+        if (!trimmed) {
+          if (style.valueMax !== undefined) return commands.patchStyle({ valueMax: undefined })
+          return
+        }
+        const parsed = Number(trimmed)
+        if (Number.isFinite(parsed)) return commands.patchStyle({ valueMax: parsed })
+      }}
+    />
+  </>
   return (
     <section className="property-section" data-testid="chart-properties">
       <h3 className="property-title">图表</h3>
+      {selectedPart === 'value-axis' && axis}
+      {selectedPart === 'legend' && legend}
       <BufferedInput
         label="图表标题"
         value={node.title}
@@ -797,23 +862,7 @@ export function ChartProperties({
       <div className="property-subsection-header">
         <div><strong>图表样式</strong></div>
       </div>
-      <ToggleRow
-        label="显示图例"
-        checked={style.showLegend}
-        onChange={(showLegend) => commands.patchStyle({ showLegend })}
-      />
-      <SelectField<NativeChartCommonStyle['legendPosition']>
-        label="图例位置"
-        value={style.legendPosition}
-        disabled={!style.showLegend}
-        options={[
-          { value: 'top', label: '顶部' },
-          { value: 'right', label: '右侧' },
-          { value: 'bottom', label: '底部' },
-          { value: 'left', label: '左侧' },
-        ]}
-        onChange={(legendPosition) => commands.patchStyle({ legendPosition })}
-      />
+      {selectedPart !== 'legend' && legend}
       <ToggleRow
         label="显示数据标签"
         checked={style.showDataLabels}
@@ -832,46 +881,7 @@ export function ChartProperties({
             checked={style.showCategoryAxis}
             onChange={(showCategoryAxis) => commands.patchStyle({ showCategoryAxis })}
           />
-          <ToggleRow
-            label="显示数值轴"
-            checked={style.showValueAxis}
-            onChange={(showValueAxis) => commands.patchStyle({ showValueAxis })}
-          />
-          <ToggleRow
-            label="显示网格线"
-            checked={style.showGridLines}
-            onChange={(showGridLines) => commands.patchStyle({ showGridLines })}
-          />
-          <BufferedInput
-            label="数值轴最小值（留空自动）"
-            value={style.valueMin ?? ''}
-            allowEmpty
-            validate={raw => !raw || Number.isFinite(Number(raw)) ? null : '请输入完整的有效数值，或留空使用自动范围。'}
-            onCommit={(raw) => {
-              const trimmed = raw.trim()
-              if (!trimmed) {
-                if (style.valueMin !== undefined) return commands.patchStyle({ valueMin: undefined })
-                return
-              }
-              const parsed = Number(trimmed)
-              if (Number.isFinite(parsed)) return commands.patchStyle({ valueMin: parsed })
-            }}
-          />
-          <BufferedInput
-            label="数值轴最大值（留空自动）"
-            value={style.valueMax ?? ''}
-            allowEmpty
-            validate={raw => !raw || Number.isFinite(Number(raw)) ? null : '请输入完整的有效数值，或留空使用自动范围。'}
-            onCommit={(raw) => {
-              const trimmed = raw.trim()
-              if (!trimmed) {
-                if (style.valueMax !== undefined) return commands.patchStyle({ valueMax: undefined })
-                return
-              }
-              const parsed = Number(trimmed)
-              if (Number.isFinite(parsed)) return commands.patchStyle({ valueMax: parsed })
-            }}
-          />
+          {selectedPart !== 'value-axis' && axis}
         </>
       )}
       {chartType === 'donut' && 'holeSize' in style && (

@@ -18,6 +18,7 @@ export interface XlsxTrialDecision {
   numerator?: number[]
   denominator?: number
   unit?: string
+  unitCell?: string
   inputLabel?: string
 }
 export type XlsxTrialSeries = IntegerInput & {

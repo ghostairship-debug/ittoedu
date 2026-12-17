@@ -212,8 +212,10 @@ export interface PptxObjectInspection {
   autoFields?: Array<{ paragraph: number; field: number; id: string; type: string; text: string; xml: string; path: Array<{ name: string; index: number }> }>
   editable: Array<'text' | 'runText' | 'replacePhrase' | 'transform' | 'textStyle' | 'shapeStyle' | 'layer' | 'replaceImage' | 'imageCrop' | 'tableCell'>
 }
+/** Word equations occupy an inline slot but do not contribute to w:t edit offsets. */
+export type DocxEquation = { offset: number; order: number; latex?: string; accessibleText: string }
 export type OfficeContentInspection =
-  | { format: 'docx'; workspaceFields?: OfficeField[]; paragraphs: Array<{ index: number; paraId?: string; text: string; style?: DocxParagraphStyle; readonly numbering?: DocxListNumbering; runs?: Array<{ text: string; style: DocxTextStyle; hyperlink?: string }>; images?: DocxInlineImage[]; editable?: boolean; structureEditable?: boolean; paginationSafe?: boolean; notice?: string }>; tables: string[][][]; body?: DocxBodyBlock[]; sections?: DocxSectionSettings[]; outline?: Array<{ index: number; level: number }> }
+  | { format: 'docx'; workspaceFields?: OfficeField[]; paragraphs: Array<{ index: number; paraId?: string; text: string; style?: DocxParagraphStyle; readonly numbering?: DocxListNumbering; runs?: Array<{ text: string; style: DocxTextStyle; hyperlink?: string }>; images?: DocxInlineImage[]; equations?: DocxEquation[]; editable?: boolean; structureEditable?: boolean; paginationSafe?: boolean; notice?: string }>; tables: string[][][]; body?: DocxBodyBlock[]; sections?: DocxSectionSettings[]; outline?: Array<{ index: number; level: number }> }
   | { format: 'xlsx'; diagnostics?: OfficeDiagnostic[]; sheets: Array<{ name: string; part?: string; sheetId?: string; state?: 'hidden' | 'veryHidden'; mergedRanges?: string[];
       columnWidths?: Array<{ min: number; max: number; width: number }>; rowHeights?: Array<{ row: number; height: number }>;
       hiddenRows?: number[]; hiddenColumns?: Array<{ min: number; max: number }>;

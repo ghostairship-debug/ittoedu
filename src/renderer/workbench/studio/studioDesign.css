@@ -111,6 +111,8 @@
 .design-panel input[type=range] { flex: 1; padding: 0; }
 .design-panel label > select { flex: 1; }
 .studio .design-panel button { height: 28px; padding: 3px 5px; gap: 4px; }
+.studio .design-panel .html-image-results__item { height: auto; grid-template-columns: minmax(0, 1fr); }
+.design-image-source > div { white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; color: var(--text-secondary); }
 .design-row { justify-content: space-between; gap: 4px; }
 .design-row > button, .design-row > label:only-child { flex: 1 0 auto; }
 .design-row > label:has(input[type=number]) { flex: 1; }

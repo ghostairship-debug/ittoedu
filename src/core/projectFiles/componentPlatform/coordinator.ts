@@ -50,7 +50,8 @@ import { pagePlaybackChecks } from './pagePlaybackChecks'
 import { webAuthorChanges } from '../../course/webAuthorContent'
 import { planEmbeddedWorkbookEdit, planProgramWorkbook, planWorkbookBinding, planWorkbookInsertion, planWorkbookUnbinding, type WorkbookRunner } from '../../course/embeddedWorkbook'
 import { planProgramMemberEdit, programMemberText } from '../../course/embeddedProgramFiles'
-import { singleProgramInstance } from '../../course/embeddedProgram'
+import { isLinkableProgram, singleProgramInstance } from '../../course/embeddedProgram'
+import type { ToolTarget } from '../../../shared/workbench/tools'
 import type { EmbeddedProgramRunner } from '../../../shared/workbench/embeddedProgramFiles'
 import type { OfficeRunner, OfficeRenderer } from '../../course/embeddedOffice'
 import type { EmbeddedOfficeSnapshot } from '../../../shared/workbench/embeddedOffice'
@@ -293,10 +294,10 @@ function programOriginalInfo(instance: CourseProjectV10['instances'][string], fi
 
 /** For a single web work, expose the same paths as project.read without reading
  * the page, capturing an edit basis or expanding the source into the prompt. */
-export function projectEntryDirectory(model: DocumentSnapshot['model']) {
+export function projectEntryDirectory(model: DocumentSnapshot['model'], selection?: readonly ToolTarget[]) {
   if (model.kind !== 'course-v10') return
   const { project, resources } = model
-  const instance = singleProgramInstance(project)
+  const instance = singleProgramInstance(project, selection)
   if (!instance) return
   const files = componentProjectFiles(project, resources, 'entry.html')
   const entry = instance.id === project.entry?.rootInstanceId ? files.find(file => file.path === 'entry.html')
@@ -1688,8 +1689,9 @@ export class ComponentProjectFileCoordinator {
         if (!seen) return failure('file-not-observed', '局部替换需要已观察的工程文件；请先用 project.list 或 project.read 读取该路径。')
         if (seen.file.content === undefined) return failure('file-text-required', '该工程文件不是文本；请沿用 content 或授权工作区 from 修改原格式内容。')
         let content = seen.file.content
+        const owner = seen.file.target?.kind === 'instance' && baseline.model.project.instances[seen.file.target.instanceId]
         const programSource = seen.file.programMember || seen.file.webModule || seen.file.kind === 'html'
-          && seen.file.target?.kind === 'instance' && seen.file.target.instanceId === singleProgramInstance(baseline.model.project)?.id
+          && owner && !owner.authoring?.programLink && isLinkableProgram(baseline.model.project, owner)
         const latest = programSource && baseline.revision !== current.revision
           ? authoringFiles(current, scope?.state, seen.file).find(candidate => sameFile(seen.file, candidate)) : undefined
         let rebased = latest?.content

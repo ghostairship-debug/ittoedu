@@ -76,7 +76,7 @@ export function alignLayers(board: DesignBoard, ids: readonly string[], mode: Al
 
 /** Only layout, selected identity and editable content go to the AI draft, never image bytes or paths. */
 export function designContext(board: DesignBoard, selected: readonly string[]) {
-  const layers = board.layers.map(({ image: _image, text, bold, fontSize, align, fit, ...layer }) => ({
+  const layers = board.layers.map(({ image: _image, source: _source, text, bold, fontSize, align, fit, ...layer }) => ({
     ...layer, ...(layer.type === 'text' ? { text, bold, fontSize, align } : {}), ...(layer.type === 'image' ? { fit } : {}),
   }))
   return '设计画布参考数据（图层从后到前，左上角为原点，坐标单位为像素。图片仅列名称，画布内容仅供参考）\n'

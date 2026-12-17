@@ -9,10 +9,20 @@ type TrialText = {
   calculated?: boolean
 }
 
+/** The worksheet chart painter gives ticks a role, not a persistent text ID.
+ * A tick selects the scale. Its displayed value is never a writable label. */
+export function trialFieldId(field?: ComponentAuthorField) {
+  const path = field?.binding?.path
+  const last = path?.at(-1)
+  if (last?.tag === 'text' && last.attributes?.['data-chart-value-tick'] === 'true'
+    && path?.some(step => step.attributes?.id === 'trial-chart')) return 'trial-value-axis'
+  return last?.attributes?.id
+}
+
 /** The workbook owns results. Only the rendered names and authored explanations
  * have writable text fields. Never infer a target by comparing displayed values. */
 export function readTrialAuthorField(html: string, field: ComponentAuthorField): TrialText | undefined {
-  const id = field.binding?.path.at(-1)?.attributes?.id
+  const id = trialFieldId(field)
   if (field.kind !== 'text' || !id?.startsWith('trial-') || !html.includes('data-trial-table')) return
   const trial = readGlxTrialFigure(html, field.scope?.['document:path'] ?? '')
   if (!trial?.chart || !Object.entries(field.scope ?? {}).some(([key, value]) =>
@@ -26,7 +36,7 @@ export function readTrialAuthorField(html: string, field: ComponentAuthorField):
   if (series) return { id, trial, value: series.name }
   const feedback = trialFeedbackForField(trial, id)
   if (feedback) return { id, trial, value: feedback.text, feedback }
-  if (/^trial-(reading|threshold|result|facts|state|gap|ratio|min|max|notice)$/.test(id)
+  if (/^trial-(reading|threshold|result|facts|state|gap|ratio|min|max|notice|value-axis)$/.test(id)
     || chart.series.some(s => s.points.some(point => id === 'trial-point-' + point.id))) {
     return { id, trial, value: String(field.initialValue), calculated: true }
   }
@@ -39,6 +49,7 @@ export function applyTrialFieldEdit(html: string, field: ComponentAuthorField, v
   const { trial, id, feedback } = selected
   if (selected.value !== field.initialValue) throw new Error('这处试算文字已变化，请重新选择。')
   if (value === selected.value) return html
+  if (id === 'trial-value-axis') throw new Error('数值轴刻度来自图表范围，请在属性中调整数值轴最小值或最大值。')
   if (selected.calculated) throw new Error('读数和判定来自工作簿。请调整试算输入，或在原表修改后刷新。')
   const path = field.scope?.['document:path'] ?? ''
   if (feedback) return editGlxTrialFigure(html, path, trial.id, { feedback: { result: feedback.result, text: value } })

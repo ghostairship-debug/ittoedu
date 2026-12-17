@@ -91,7 +91,7 @@ import { creationExperienceFlowFacts, creationExperienceObservations, mergeExper
 import { existingDeliveryStart, existingDeliveryTool, inlineProgramStart, workflowTool, workflowInputSchema, workflowAdvancedInputSchema, resolveWorkflowDefinition } from '../../../core/tools/WorkflowTools'
 import { creationSceneLinksSchema } from '../../../core/tools/CreationWorkflowInput'
 import { planCreationEntryCheck, type CreationLinkOperation } from '../../../core/tools/creationSceneLinks'
-import { plannedWorkflowProduct, validateWorkflowProduct, workflowProductValidatedOnSave, workflowTextProduct } from '../../../core/tools/WorkflowIntent'
+import { plannedWorkflowProduct, validateWorkflowProduct, workflowProductValidatedOnSave, workflowTaskIdentity, workflowTextProduct } from '../../../core/tools/WorkflowIntent'
 import { buildCreationWorkflow, captureCreationCandidate, currentCreationScopes, evaluateCreationReview, recoverCreationCandidate, validateCreationDelivery,
   creationCandidateValue, creationReviewGoal, creationReviewSources, creationTaskContract, validateCreationTaskContract,
   type CreationCandidateInput, type CreationDeliveryGateInput, type CreationReviewGateInput,
@@ -1373,7 +1373,8 @@ export class ExecutionEngine {
       // earlier preflight refusal has no such proof and must go through save.
       const delivered = planned && rejected?.status === 'rejected' && rejected.version
         ? await this.existingWorkflowPublication(record, planned, rejected.version, sources) : undefined
-      const missingReader = definition.id === 'existing:export' && retryableOfflineExport(receipt)
+      const missingReader = retryableOfflineExport(receipt) && (definition.id === 'existing:export'
+        || !!this.inlineExportSubmission(sources.get(state.runtime?.ownerRunId ?? record.runId), definition.id))
       if (!delivered && !publication && !missingReader && (definition.kind === 'worker' || definition.kind === 'tool' && !isIndependentReadTool(definition.call.name)))
         throw new Error('只可重试纯读取节点或已确认未发布的声明成果。修改和作业节点须先核对原回执')
       if (receipt?.state === 'executing' || executionCompletionIssues(await this.settlementRecord(record)).some(issue => issue.status === 'unknown'))
@@ -1580,6 +1581,16 @@ export class ExecutionEngine {
     this.options.gateway.releaseCreationReview(active.record.runId)
     const failed = results.find(result => result.status === 'rejected')
     if (failed?.status === 'rejected') throw failed.reason
+  }
+
+  /** Only the accepted manuscript can authorize a retry of its companion export. */
+  private inlineExportSubmission(owner: ExecutionRunRecord | undefined, nodeId: string) {
+    const submission = owner?.tools.find(tool => tool.origin !== 'host' && tool.call.name === 'workflow'
+      && tool.result?.kind === 'read' && (tool.call.input as { program?: unknown })?.program)
+    const parsed = inlineProgramStart.safeParse(submission?.call.input)
+    if (!parsed.success || !parsed.data.program.offline) return
+    const id = workflowTaskIdentity(parsed.data.program.create)
+    if (nodeId === id + ':export-program' || nodeId === id + ':export-slides') return parsed
   }
 
   private isInlineSlideAssembly(state: NonNullable<ExecutionRunRecord['workflow']>, taskId: string) {
@@ -2533,7 +2544,7 @@ export class ExecutionEngine {
         && recordedPermissionMode(frozen.permission) !== 'read-only'
         && (single.selection ?? []).every(scope => scope.kind === 'course-surface' && !scope.stateId
           || scope.kind === 'course-instance' && scope.authorField && !scope.stateId)
-        && projectEntryDirectory(this.options.registry.get(single.documentId).read().model))
+        && projectEntryDirectory(this.options.registry.get(single.documentId).read().model, single.selection))
       await this.options.gateway.beginRun({ runId, actor: 'agent', documents: frozen.documents, searchSelection: frozen.selection,
         holdHumanEditing: !frozen.directOutput,
         ...(ordinaryProgram && { coeditProgram: true }),
@@ -2583,7 +2594,7 @@ export class ExecutionEngine {
           writable.push({ kind: scope.kind, target: handle }); writableByScope.set(JSON.stringify(scope), handle)
         }
         const webEntry = frozen.documents.length === 1 && !continuation && toolProfile === 'glx'
-          && permission !== 'read-only' && writable.some(entry => entry.kind === 'document') ? projectEntryDirectory(snapshot.model) : undefined
+          && permission !== 'read-only' && writable.some(entry => entry.kind === 'document') ? projectEntryDirectory(snapshot.model, document.selection) : undefined
         const source = ordinaryProgram && webEntry
           ? programSelectionContext(snapshot.model, webEntry, document.selection ?? [], frozen.instruction) : undefined
         if (ordinaryProgram && webEntry) initialProgramFacts = new Map([[snapshot.documentId, JSON.stringify(documentSnapshotFacts(snapshot))]])
@@ -5413,8 +5424,10 @@ export class ExecutionEngine {
     const submission = record.tools.findLast(t => t.origin !== 'host')
     if (!submission || submission.call.name !== 'workflow' || submission.result?.kind !== 'read'
       || record.steering?.length || record.delegatedBy || record.taskContinuedFrom) return false
-    const parsed = inlineProgramStart.safeParse(submission.call.input)
-    if (!parsed.success) {
+    const action = submission.call.input as { action: string; node: string }
+    const parsed = action.action === 'retry' ? this.inlineExportSubmission(record, action.node)
+      : inlineProgramStart.safeParse(submission.call.input)
+    if (!parsed?.success) {
       const settled = await this.settlementRecord(record)
       const text = existingDeliverySummary(settled, submission)
       if (!text || executionExitDecision(settled).remaining.length) return false

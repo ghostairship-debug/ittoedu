@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import { AlignCenterHorizontal, AlignCenterVertical, AlignEndHorizontal, AlignEndVertical, AlignStartHorizontal, AlignStartVertical, ArrowDown, ArrowUp, Check, ChevronDown, ChevronRight, Circle, Copy, Download, Ellipsis, Eye, EyeOff, FileDown, FileUp, Focus, Group, Hand, ImagePlus, Layers, Lock, LockOpen, MessageSquarePlus, Minus, MousePointer2, Plus, Redo2, Sparkles, Square, Trash2, Type, Undo2, Ungroup, X } from 'lucide-react'
 import { placeQuickBar, rotatedBoundingBox, unionBoxes } from '../../editing/quickbar/placeQuickBar'
 import { WorkspaceImagePicker } from '../../editing/image/WorkspaceImagePicker'
+import { assetSourceDetail } from '../../../shared/contracts/media-v1'
 import { useWorkbenchSurface } from '../../lessonWorkspace/view/WorkbenchSurface'
 import { StudioPopover, StudioToolbar } from './StudioToolbar'
 import { useStudioViewport } from './StudioViewport'
@@ -290,7 +291,7 @@ function DesignEditor({ local, embedded }: { local: Props; embedded?: never } | 
         entries.push(imageLayer(file.name, image, decoded.naturalWidth, decoded.naturalHeight, i))
       }
       setImages(cache)
-      if (replace) layers(board.layers.map(layer => layer.id === replace ? { ...layer, image: entries[0].image } : layer))
+      if (replace) layers(board.layers.map(layer => layer.id === replace ? { ...layer, image: entries[0].image, source: undefined } : layer))
       else append(entries)
     } catch (reason) { setError(message(reason)) }
     finally { setBusy(false) }
@@ -508,9 +509,13 @@ function DesignEditor({ local, embedded }: { local: Props; embedded?: never } | 
         label={single ? '从图片成果替换此图层' : '从图片成果插入图层'} apply={({ bytes, meta }) => {
           if (busy || gesture.current) throw new Error('请先结束当前设计操作。')
           const image = new Blob([Uint8Array.from(bytes)], { type: meta.mimeType })
-          if (single) patch({ image })
-          else append([imageLayer(meta.filename, image, meta.width!, meta.height!)])
+          if (single) patch({ image, source: meta.source })
+          else append([{ ...imageLayer(meta.filename, image, meta.width!, meta.height!), source: meta.source }])
         }} />}
+      {single?.type === 'image' && single.source && <details className="design-image-source">
+        <summary>图片来源</summary>
+        <div>{assetSourceDetail(single.source)}</div>
+      </details>}
       {!chosen.length && <>
         <input aria-label="设计名称" {...textField('board', board.name, name => update({ name }, 'name'))}/>
         <div className="design-grid">

@@ -36,7 +36,7 @@ export async function applyOfficeContent(bytes: Uint8Array | undefined, input: O
   // inputs. Direct formatting and dimensions keep their existing cached values.
   const calculation = request.format === 'xlsx' && (created || previousInputs !== inputProjection!(pkg))
     ? await recalculateXlsx(pkg, request.operation === 'create' ? request : undefined) : undefined
-  if (previous) assertXlsxValidationChanges(previous, pkg)
+  if (previous && request.operation === 'edit') assertXlsxValidationChanges(previous, pkg, request)
   return {
     format: request.format, bytes: pkg.save(), changedParts: created ? Object.keys(pkg.parts) : [...pkg.changed],
     ...(xlsxProductivity ? { xlsxProductivity } : {}),

@@ -114,7 +114,7 @@ export const XlsxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
   const cellPresentation = (cell: string) => {
     const pending = drafts.current.get(draftKey(sheet?.name ?? '', cell)), original = cells.get(cell), input = pending ? parseInput(cell, pending.text) : original?.value ?? null
     const conditional = typeof input === 'object' && input !== null ? undefined : xlsxConditionalStyle(input, sheet?.conditionalFormats ?? [], cell)
-    return { display: displayText(cell), editor: editorText(cell), formula: pending ? typeof input === 'object' && input !== null : original?.formula !== undefined,
+    return { display: displayText(cell), editor: editorText(cell), draft: !!pending, formula: pending ? typeof input === 'object' && input !== null : original?.formula !== undefined,
       style: { ...original?.style, ...conditional }, dataBar: pending ? undefined : barBackgrounds.get(cell), validation: validationFeedback(cell) }
   }
   const selectedValidation = sheet?.dataValidations?.find(rule => xlsxRuleContains(rule.ranges, selectedCell)), selectedCondition = sheet?.conditionalFormats?.find(rule => xlsxRuleContains(rule.ranges, selectedCell))
@@ -202,7 +202,10 @@ export const XlsxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
   }, [busy])
   useEffect(() => {
     if (!embedded) return
-    const frame = requestAnimationFrame(() => grid.current?.jump(embedded.cell))
+    const frame = requestAnimationFrame(() => {
+      // The user may have already started editing in the formula bar.
+      if (!document.activeElement?.closest('.office-sheet-editor')) grid.current?.jump(embedded.cell)
+    })
     return () => cancelAnimationFrame(frame)
   }, [])
   async function history(action: () => Promise<void>) {

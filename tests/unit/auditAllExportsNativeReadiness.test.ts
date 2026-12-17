@@ -29,7 +29,7 @@ beforeAll(async () => {
     export {applyComponentPaintStyle} from './src/player/components/componentPlacementStyle';
     export {ComponentRuntimeWorld} from './src/player/components/ComponentRuntimeWorld';`, resolveDir: process.cwd() },
     bundle: true, write: false, format: 'iife', globalName: 'auditNative', platform: 'browser' })).outputFiles[0]!.text
-  browser = await chromium.launch({ headless: true })
+  browser = await chromium.launch({ headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH })
 })
 afterAll(async () => { await browser?.close() })
 
@@ -230,6 +230,33 @@ it('Spatial runtime measures the actual padded content box while preserving form
     expect(result.childOffset).toBeCloseTo(14, 3)
     expect(result.camera).toEqual({ x: 300, y: 290, zoom: 1280 / 460 }); expect(result.unchanged).toBe(true)
     expect(result.events).toContainEqual(expect.objectContaining({ width: 460, height: 210 }))
+  } finally { await page.close() }
+})
+
+it('keeps the authored speed on initial video load and when replacing the source', async () => {
+  const page = await browser.newPage()
+  try {
+    await page.addScriptTag({ content: bundle })
+    const urls = ['motion', 'motion-blue'].map(name =>
+      'data:video/webm;base64,' + readFileSync(`tests/fixtures/r18CommonTasks/materials/${name}.webm`).toString('base64'))
+    const speeds = await page.evaluate(async ({ data, urls }) => {
+      const api = (window as unknown as { auditNative: ProbeApi }).auditNative
+      const scope: ComponentRuntimeScope = { instanceId: 'video', generation: 1, runScopeId: 'probe', signal: new AbortController().signal,
+        isActive: () => true, cleanup() {}, target: () => null, state: { get: () => undefined, set() {}, subscribe: () => () => {} },
+        events: { emit() {}, subscribe: () => () => {} } }
+      const implementation = api.createVideoRuntimeImplementation({ resolveAssetUrl: id => urls[Number(id)] })
+      const instance = { id: 'video', definitionId: 'video', data: { ...data, playbackRate: .5 } }
+      const mounted = await implementation.mount({ instance, scope, root: document.body })
+      try {
+        const video = document.querySelector('video')!
+        await api.waitForPublishedObservationReady(document.body)
+        const initial = video.playbackRate
+        await mounted.update({ ...instance, data: { ...data, assetId: '1', playbackRate: 1.5 } })
+        await api.waitForPublishedObservationReady(document.body)
+        return [initial, video.playbackRate]
+      } finally { await mounted.dispose() }
+    }, { data: createVideoData('0'), urls })
+    expect(speeds).toEqual([.5, 1.5])
   } finally { await page.close() }
 })
 

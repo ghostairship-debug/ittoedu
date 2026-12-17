@@ -107,6 +107,31 @@ describe('persistent local DOM authoring', () => {
     adapter.refresh()
     expect(root.textContent).toBe('预约')
   })
+  it('keeps a moved hotspot in its authored position when visited and reset, including an older saved visited path', () => {
+    const root = document.createElement('div'); document.body.append(root)
+    root.innerHTML = '<button data-key="moon" class="spot"><span>灯</span></button><button data-key="ship" class="spot"><span>灯</span></button>'
+    const records: Record<string, ComponentAuthorRecord> = {}
+    const live = createDomAuthoring(root, { records: () => records })
+    cleanups.push(() => live.dispose())
+    const selected = live.scan()[0]!, [moon, ship] = root.querySelectorAll('button')
+    records[selected.authorKey] = { ...selected.record, overrides: { geometry: { control: true, translateX: -128 } } }
+    live.refresh()
+    expect(moon!.style.translate).toContain('-128px')
+    moon!.classList.add('visited'); live.refresh()
+    expect(moon!.style.translate).toContain('-128px')
+    expect(live.scan()[0]!.authorKey).toBe(selected.authorKey)
+    expect(ship!.style.translate).toBe('')
+    live.dispose()
+    const legacy = JSON.parse(JSON.stringify(records)) as typeof records
+    legacy[selected.authorKey]!.binding.path[0]!.attributes!.class = 'spot visited'
+    moon!.classList.remove('visited')
+    const reopen = new Function(`return ${domAuthoringFactorySource()}`)() as typeof createDomAuthoring
+    const offline = reopen(root, { records: () => legacy })
+    cleanups.push(() => offline.dispose())
+    expect(moon!.style.translate).toContain('-128px')
+    moon!.className = 'different-action'; offline.refresh()
+    expect(moon!.style.translate).toBe('')
+  })
   it('follows one item in its own region across a wrapped redraw and preserves the edit through conflicts', async () => {
     const root = document.createElement('div'); document.body.append(root)
     const row = (id: string, value = '蓝柄伞', wrap = true) => `<button data-id="${id}">${wrap

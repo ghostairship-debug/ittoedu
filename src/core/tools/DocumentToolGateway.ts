@@ -120,7 +120,7 @@ interface Run {
   loadedSkills?: Set<string>
   courseAuthoring?: boolean
   currentCourseDocumentId?: string
-  coeditBasis?: { documentId: string; revision: number }
+  coeditBasis?: { documentId: string; revision: number; instanceId: string }
   currentHtmlDocumentId?: string
   currentObservationCarrier?: 'html' | 'course'
   currentDocumentId?: string
@@ -376,7 +376,7 @@ export class DocumentToolGateway implements ToolGateway {
         // The program's exact source is already captured by the file owner.
         // A second whole-instance data footprint would block disjoint edits.
         if (run.coeditBasis?.documentId === snapshot.documentId && file.kind === 'html' && file.target?.kind === 'instance'
-          && file.target.instanceId === singleProgramInstance(snapshot.model.project)?.id) return
+          && file.target.instanceId === run.coeditBasis.instanceId) return
         if (file.target?.kind === 'instance' && (file.kind === 'data' || file.kind === 'html'))
           this.recordContentRead(runId, snapshot, this.componentAssetPlacement(snapshot, file).target)
       },
@@ -1086,11 +1086,11 @@ export class DocumentToolGateway implements ToolGateway {
           courses.push(doc.documentId)
           if (doc.writable.some(target => target.kind === 'document')) writableCourses.push(doc.documentId)
           if (grant.coeditProgram && grant.documents.length === 1 && !grant.delegatedBy) {
-            const project = snapshot.model.project, id = singleProgramInstance(project)?.id
+            const project = snapshot.model.project, id = singleProgramInstance(project, doc.selection)?.id
             if (id && doc.writable.some(target => target.kind === 'document')
               && doc.selection?.some(target => target.kind === 'course-instance' && target.instanceId === id
                 && target.surfaceId === project.entry?.rootInstanceId && !!target.authorField))
-              coeditBasis = { documentId: doc.documentId, revision: snapshot.revision }
+              coeditBasis = { documentId: doc.documentId, revision: snapshot.revision, instanceId: id }
           }
         }
         for (const target of doc.writable) {

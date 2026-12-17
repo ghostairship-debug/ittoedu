@@ -1003,7 +1003,9 @@ export class ExternalMcpService implements ResidentMcpHandler {
       const existing = (await this.options.conversations.listConversations(workspaceId)).find(item => item.title === title)
       const created = existing ?? await this.options.conversations.createConversation({ workspaceId, title })
       const updated = await this.options.conversations.updateConversation({ workspaceId, conversationId: created.conversationId, expectedRevision: created.revision,
-        patch: { runIndex: { ...created.runIndex, externalRunIds: [...created.runIndex.externalRunIds, runId], externalPortIds: [...created.runIndex.externalPortIds, session.sessionId] } } })
+        // Rebinding permissions starts a new run on the same live connection.
+        patch: { runIndex: { ...created.runIndex, externalRunIds: [...created.runIndex.externalRunIds, runId],
+          externalPortIds: [...new Set([...created.runIndex.externalPortIds, session.sessionId])] } } })
       if (session.workspaceId === workspaceId && session.runId === runId) session.conversationId = updated.conversationId
       return updated.conversationId
     })().catch(cause => { if (session.conversation === pending) session.conversation = undefined; throw cause })

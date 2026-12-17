@@ -42,7 +42,7 @@ import { imageSourceAssetId } from '../embeddedImage'
 import { readGlxTrialFigure, editGlxTrialFigure, refreshGlxTrialFigure } from '../../documentFiles/html/glxTrialFigure'
 import { editTrialText } from '../../../core/course/trialFigureText'
 import { readTrialDataSource, refreshTrialDataSource } from '../../../core/course/trialDataSource'
-import { rebaseTrialPatch } from '../../../core/course/trialAuthorField'
+import { rebaseTrialPatch, trialFieldId } from '../../../core/course/trialAuthorField'
 import { planXlsxTableRefresh, refreshTableTrial } from '../xlsxTableRefresh'
 import { inspectComponentInputRules, configureComponentInputRules } from '../../../components/input/authoring'
 import { chartDataSchema } from '../../../components/chart/data'
@@ -103,7 +103,7 @@ export function usePropertiesAuthoringBinding({ onReplaceImage }: { readonly onR
   const actions = useCourseEditorActions()
   const sources = useCourseTableSources()
   const fieldPath = read.selectedField?.field.scope?.['document:path']
-  const fieldId = read.selectedField?.field.binding?.path.at(-1)?.attributes?.id
+  const fieldId = trialFieldId(read.selectedField?.field)
   const trialOwner = read.selectedField ? (fieldPath || fieldId?.startsWith('trial-')) && read.project?.instances[read.selectedField.instanceId] : read.selectedInstance
   const html = trialOwner ? programHtml(trialOwner) : undefined
   const figure = useMemo(() => html ? readGlxTrialFigure(html, fieldPath ?? '') : undefined, [html, fieldPath])

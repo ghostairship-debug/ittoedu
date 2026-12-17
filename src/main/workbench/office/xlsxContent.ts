@@ -7,7 +7,7 @@ import { calculateXlsxHeadless, mapXlsxFunctionNames, xlsxFutureFunctionName, ty
 import { editXlsxObject } from './xlsxObjectCompiler'
 import { shiftFormulaReferences } from './xlsxFormulaReferences'
 import { shiftA1Range, shiftAxisInterval, xlsxAxisChange, type XlsxAxisChange } from '../../../shared/workbench/xlsxReferenceSyntax'
-import { editXlsxRules, inspectXlsxRules } from './xlsxRuleEngine'
+import { editXlsxRules, inspectXlsxRules, shiftXlsxValidations } from './xlsxRuleEngine'
 import { xlsxConditionalStyle, xlsxRuleContains, xlsxValidationFeedback } from '../../../shared/workbench/xlsxRules'
 import { transferXlsxRange } from './xlsxRangeTransfer'
 import { inspectXlsxCharts } from './xlsxChartInspection'
@@ -548,7 +548,7 @@ function changeSheetAxis(pkg: OfficePackage, sheet: Sheet, change: XlsxAxisChang
   assertSheetOperation(sheet, `${change.deleting ? 'delete' : 'insert'}${change.axis === 'row' ? 'Rows' : 'Columns'}`)
   const limit = change.axis === 'row' ? 1048576 : 16384
   if (change.index + change.count - 1 > limit) throw new Error('行列操作超出工作表边界。')
-  if (['autoFilter', 'tableParts', 'dataValidations', 'conditionalFormatting', 'hyperlinks', 'drawing', 'legacyDrawing', 'oleObjects', 'controls', 'rowBreaks', 'colBreaks', 'extLst'].some(name => descendants(sheet.xml, NS.sheet, name).length) ||
+  if (['autoFilter', 'tableParts', 'conditionalFormatting', 'hyperlinks', 'drawing', 'legacyDrawing', 'oleObjects', 'controls', 'rowBreaks', 'colBreaks', 'extLst'].some(name => descendants(sheet.xml, NS.sheet, name).length) ||
     Object.keys(pkg.parts).some(part => /^xl\/(?:charts|drawings|tables|pivotTables|pivotCache|externalLinks|comments|threadedComments)\//.test(part) || /^xl\/comments\d*\.xml$/.test(part)))
     throw new Error('工作簿包含筛选、表格、对象或区域规则依赖，当前不能安全插入或删除行列。')
   const allSheets = sheets(pkg), formulas: { part: string; node: Element; value: string }[] = []
@@ -562,6 +562,7 @@ function changeSheetAxis(pkg: OfficePackage, sheet: Sheet, change: XlsxAxisChang
   }
   const sourceCells = descendants(sheet.xml, NS.sheet, 'c')
   if (!change.deleting && sourceCells.some(cell => { const point = address(cell.getAttribute('r') ?? ''); return point[change.axis] >= change.index && point[change.axis] + change.count > limit })) throw new Error('插入会把现有单元格移出工作表边界，请先移动末尾数据。')
+  shiftXlsxValidations(sheet, change)
   for (const value of formulas) if (value.node.textContent !== value.value) { value.node.textContent = value.value; pkg.write(value.part) }
   if (change.axis === 'row') {
     for (const row of descendants(sheet.xml, NS.sheet, 'row')) {

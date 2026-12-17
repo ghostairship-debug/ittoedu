@@ -8,7 +8,7 @@ it('embeds repeated imports once while retaining independent layers and distinct
   const white = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/vS8AAAAASUVORK5CYII='
   const board = newDesign()
   board.layers = [
-    newLayer('image', { image: png(black), x: 10 }),
+    newLayer('image', { image: png(black), x: 10, source: { kind: 'agent-result', title: '原始插图' } }),
     newLayer('image', { image: png(black), x: 20, hidden: true, locked: true }),
     newLayer('image', { image: png(white), x: 30 }),
   ]
@@ -18,5 +18,7 @@ it('embeds repeated imports once while retaining independent layers and distinct
   expect(layers.map(l => l.x)).toEqual([10, 20, 30])
   expect(layers[1]).toMatchObject({ hidden: true, locked: true })
   expect(layers[0].image).toBe(layers[1].image)
+  expect(layers[0].source).toEqual({ kind: 'agent-result', title: '原始插图' })
+  expect(layers[1].source).toBeUndefined()
   expect(layers[2].image).not.toBe(layers[0].image)
 })

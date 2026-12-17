@@ -38,15 +38,23 @@ let at=0, people=1
 function go(i){ if(people<2) return; at=i }
 const next=()=>go(at+1), fixed=()=>go(2), view=()=>pages[at]
 </script>`
-it.each(['text', 'style', 'named', 'routes', 'changed', 'removePage'] as const)('prepares a writable first request for a standalone program (%s)', async mode => {
+it.each(['text', 'style', 'named', 'routes', 'changed', 'removePage', 'embedded'] as const)('uses the current program for the first writable request (%s)', async mode => {
   const root = await mkdtemp(join(tmpdir(), 'program-focus-'))
   await loadBuiltinComponentSource('guoling.html-program')
   const host = new DocumentHostService(join(root, 'documents'))
-  const project = createBlankProgramProject(), instanceId = project.rootIds[0]!
-  const structural = mode === 'routes' || mode === 'changed' || mode === 'removePage'
+  const project = createBlankProgramProject(), rootId = project.rootIds[0]!
+  const instanceId = mode === 'embedded' ? 'guide' : rootId
+  if (mode === 'embedded') {
+    const outer = project.instances[rootId]!
+    outer.data = { html: routed.replace('people<2', 'people<8') }
+    outer.childIds = [instanceId]
+    project.instances[instanceId] = { id: instanceId, definitionId: outer.definitionId, data: {},
+      frame: { transform: [1, 0, 0, 1, 10, 10], width: 350, height: 300 } }
+  }
+  const structural = mode === 'routes' || mode === 'changed' || mode === 'removePage' || mode === 'embedded'
   project.instances[instanceId]!.data = { html: structural ? routed : html }
   const snapshot = await host.internalAPI.create({ kind: 'course-v10', project, resources: { components: {}, assets: {} } }, '徒步.glx')
-  const manual = mode === 'named' || mode === 'routes' || mode === 'removePage' ? null : captureCourseAuthorFields(snapshot, instanceId,
+  const manual = mode === 'named' || mode === 'routes' || mode === 'removePage' ? null : captureCourseAuthorFields(snapshot, rootId,
     { instanceId, fields: mode === 'style' ? [field('east', 1), field('west', 2)] : [field('west', 2)] })
   const chips = splitComposerReferences([captureDocumentReference(snapshot, true, null, manual)])
   expect(chips[0]?.selection).toBeUndefined()
@@ -64,6 +72,10 @@ it.each(['text', 'style', 'named', 'routes', 'changed', 'removePage'] as const)(
     const [ref] = JSON.parse(text.slice(text.indexOf('[')))
     let input
     if (structural) {
+      if (mode === 'embedded') {
+        expect(ref.webEntry.path).toMatch(/\.content\.html$/)
+        expect(ref.selection.at(-1).focus.element.path).toBe(ref.webEntry.path)
+      }
       expect(ref.routes.pages.map((page: { id: string }) => page.id)).toEqual(['a', 'c', 'b'])
       expect(ref.routes.fixed[0].target).toBe('b')
       const { key, value } = ref.routes.conditions[0]
@@ -115,11 +127,12 @@ it.each(['text', 'style', 'named', 'routes', 'changed', 'removePage'] as const)(
     expect(current.undoDepth, JSON.stringify(ended.tools[0]?.result)).toBe(1)
     if (current.model.kind !== 'course-v10') throw new Error('Expected GLX')
     if (mode === 'changed') expect(ended.tools[0]?.result).toMatchObject({ kind: 'error', code: 'target-conflict' })
-    if (mode === 'routes') expect(ended.tools[0]?.result).toMatchObject({ data: {
+    if (mode === 'embedded') expect(current.model.project.instances[rootId]?.data).toEqual({ html: routed.replace('people<2', 'people<8') })
+    if (mode === 'routes' || mode === 'embedded') expect(ended.tools[0]?.result).toMatchObject({ data: {
       verification: { source: { routeChanges: [expect.stringContaining('people<3')] } },
     } })
     expect(current.model.project.instances[instanceId]?.data).toMatchObject({ html: mode === 'removePage' ? routed.replace(',{id:"b",title:"小溪"}', '').replace('go(2)', 'go(0)')
-      : structural ? routed.replace('people<2', mode === 'routes' ? 'people<3' : 'people<5')
+      : structural ? routed.replace('people<2', mode === 'changed' ? 'people<5' : 'people<3')
       : mode === 'text' ? html.replace('class="caption">出发</button>\n', 'class="caption">启程</button>\n')
       : mode === 'style' ? html.replace('color:green', 'color:blue') : html.replace('春日徒步', '春日郊游') })
   } finally {

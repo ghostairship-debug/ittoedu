@@ -1431,6 +1431,40 @@ it.each(['pair', 'retry', 'rejected-edit', 'early-delivery', 'dynamic', 'remote'
     binding: { path: path.join(h.workspaceRoot, '夜读-改版-2.glx') } })
 }, 20_000)
 
+it.each(['program', 'slides', 'continue'] as const)('retries only a rejected offline export for a new GLX (%s)', async mode => {
+  const create = '读书会.glx', offline = '读书会.html'
+  const html = mode === 'slides' ? ['<main>读书会</main>', '<main>来信</main>'] : '<main>读书会</main>'
+  const builds: number[] = []
+  const h = await fixture(() => { throw new Error('Unexpected worker') }, {
+    openingCall: { name: 'workflow', input: mode === 'program' ? { html: '<title>读书会</title>' + html, offline: true } : { action: 'start',
+      program: { create, html, offline, ...(mode !== 'continue' && { finish: true }) } } },
+    initialCompiler: new PayloadCompiler({ attachments: { readRepresentation: async () => { throw new Error('No attachments') } },
+      serializePayload: serializeModelPayload }),
+    onExport: async ({ identity }) => {
+      builds.push(identity.revision)
+      if (builds.length === 1) throw new Error('导出暂时不可用，尚未写盘')
+    },
+  })
+  const result = await h.run({ tasks: [] }, true, async (request, turn) => {
+    if (turn !== 1) return { content: '按原结果结束。' }
+    expect(await h.exists(create)).toBe(true)
+    expect(await h.exists(offline)).toBe(false)
+    expect(JSON.stringify(request.tools?.find(tool => tool.name === 'workflow')?.inputSchema)).toContain('"retry"')
+    const message = request.messages.map(messageText).find(text => text.startsWith('当前 Workflow 结果'))!
+    const { nodes } = JSON.parse(message.slice(message.indexOf('\n') + 1)) as { nodes: { id: string; status: string }[] }
+    const node = nodes.find(value => value.status === 'failed')!.id
+    return { calls: [{ name: 'workflow', input: { action: 'retry', node, reason: '只补未写盘的离线网页' } }] }
+  })
+  const history = result.tools.map(tool => [tool.call.name, tool.result?.kind === 'error' ? tool.result.code : 'ok'])
+  expect(history).toEqual([['workflow', 'ok'], ['file.create', 'ok'], ['project.apply', 'ok'], ['file.save', 'ok'],
+    ['document.export', 'delivery-rejected'], ['workflow', 'ok'], ['document.export', 'ok']])
+  const saved = result.tools.find(tool => tool.call.name === 'file.save')!.hostExpectedDocument!
+  expect(builds).toEqual([saved.revision, saved.revision])
+  expect(await h.text(offline)).toBe('r' + saved.revision)
+  expect(result.status, JSON.stringify(result.remainingGoal ?? result.failure)).toBe('completed')
+  expect(h.parentRequests).toBe(mode === 'continue' ? 3 : 2)
+}, 20_000)
+
 it('delivers the saved pair once and leaves a concurrent writer’s edits during its offline build unsaved', async () => {
   let id = ''
   const h = await fixture(() => { throw new Error('Unexpected worker') }, {

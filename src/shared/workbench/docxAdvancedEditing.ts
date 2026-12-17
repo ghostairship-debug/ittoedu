@@ -67,4 +67,4 @@ export type DocxTableColumnSizing = { widths: number[]; editable: boolean; conve
 export type DocxSectionStory = { kind: 'header' | 'footer'; variant: 'default' | 'first' | 'even'; text: string; pageNumber: boolean; present: boolean; inherited: boolean; editable: boolean; active: boolean; message?: string }
 export type DocxSectionColumns = { count: number; space: number; separator: boolean; editable: boolean; message?: string }
 export type DocxSectionSettings = { index: number; width: number; height: number; orientation: 'portrait' | 'landscape'; margins: { top: number; bottom: number; left: number; right: number }; columns?: DocxSectionColumns; stories?: DocxSectionStory[]; startParagraph?: number; endParagraph?: number; startType?: string }
-export type DocxInlineImage = { index: number; name: string; part?: string; alt?: string; width: number; height: number; offset: number; dataUrl: string }
+export type DocxInlineImage = { index: number; name: string; part?: string; alt?: string; width: number; height: number; offset: number; order?: number; dataUrl: string }

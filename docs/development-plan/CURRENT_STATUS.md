@@ -1,5 +1,15 @@
 # 开发状态
 
+## 同稿续改与专业原件 · 2026-12-17
+
+[潮间带手记](../../output/glx-recursive-1217/mixed/office/回接-Ww2lYh/潮间带手记.glx) · [读者网页](../../output/glx-recursive-1217/mixed/office/回接-Ww2lYh/观察.html) · [局部程序源码](../../output/glx-recursive-1217/mixed/office/回接-Ww2lYh/程序源码.zip) · [第二层接续复核](../../output/glx-recursive-1217/第二层接续复核.md)。第二层 5 项技术与收益判据在记录范围内有证据，仍缺目标使用者自主操作。
+
+修复了嵌入程序的虚假页面引用和错认外层入口。普通助手读到未存第 21 版的南礁队名，改成三人才能换站并保存第 22 版。Astra 6.3 High [8 次请求](../../output/glx-recursive-1217/live/runs/coast-edit/summary.json)共 104,652 tokens，点击发送到结束 72.908 秒，用户操作由自动化代行。取出源码续改后显式合入页脚，冷开、断网均为一人差二位、二人差一位，三人相对到石缝、固定到沙滩。原表合计 16 及固定、跟随镜头保留。近景会挡部分非目标页眉。另修复[雾港晚班船](../../output/glx-recursive-1217/migration/验收.md)标为已访问后丢手调位置。
+
+[周五春游说明会](../../output/glx-recursive-1217/pro/joint/move-MA7Tb3/周五春游说明会.glx) · [离线试算](../../output/glx-recursive-1217/pro/joint/read-hO97N6/周五春游说明会.html) · [独立复核](../../output/glx-recursive-1217/pro/独立复核.md)。严格大于的比较词由人修订，拖图下移 24 像素、改表至 80%、撤销仅退表，重做后[单工程交接](../../output/glx-recursive-1217/pro/joint/README.md)实测 48 暂缓、49 成行。此稿用自绘图。另行[专业图](../../output/glx-recursive-1217/pro/chart/README.md)能改系列、轴与图例、反查参考线和单位。它采用了未保存的表格草稿，不能和 70% 的磁盘表配套交付。
+
+提前完成的独立修复另见 [Word 公式](../../output/glx-recursive-1217/pro/word/实测.md)、[选格键入](../../output/glx-recursive-1217/pro/trial/README.md)、[行列与文件跟随](../../output/glx-recursive-1217/pro/links/README.md)、[媒体倍速](../../output/glx-recursive-1217/pro/media/验收.md)、[设计素材来源](../../output/glx-recursive-1217/assist/images/实测.md)、[协作回执](../../output/glx-recursive-1217/assist/collab/README.md)和[显式补导](../../output/glx-recursive-1217/assist/handoff.md)。Word 流动正文公式目前只读，带复杂规则的工作表仍须单独处理。受控提供方不能证明自然采用。
+
 ## 五层实施 · 同页编辑与播放 · 2026-12-17
 
 第二层技术包已完成[独立复核](../../output/glx-recursive-1217/第二层复核.md)。空白页、旧稿与程序都能直接加入正文、浮动标题、空间区和局部程序。满页仍需手动安排。[跨父移动](../../output/glx-recursive-1217/cross/实测.md)在缩放下保持原位置，阅读顺序单独管理。[同一张图](../../output/glx-recursive-1217/image-step/README.md)可区分共用与逐步位置，用于能确认当前步骤的程序。

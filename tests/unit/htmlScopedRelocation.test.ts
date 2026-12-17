@@ -27,6 +27,15 @@ it('keeps the chosen action inside its own nested item after a reorder and an ex
   expect(match?.path.at(-2)?.attributes).toEqual({ class: 'invite' })
 })
 
+it('relocates a saved visited button without using the transient state as its source address', () => {
+  const previous = JSON.parse(JSON.stringify(invite)) as ComponentAuthorRecord
+  previous.binding.path[3]!.attributes!.class = 'invite visited'
+  const source = group(card('late', button('details visited') + button('invite')))
+  expect(locateHtmlAuthorRecordSource(source, previous, 'invitation')?.valueSpan?.start).toBe(source.lastIndexOf('预约'))
+  const restored = locateHtmlAuthorRecordSource(group(card('late', button('invite is-visited'))), invite, 'invitation')
+  expect(restored?.path.at(-2)?.attributes).toEqual({ class: 'invite' })
+})
+
 it.each([
   ['lost key', group(card('early'))],
   ['duplicate key', group(card('late') + card('late'))],

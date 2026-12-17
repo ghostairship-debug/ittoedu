@@ -25,7 +25,7 @@ export function splitComposerReferences(captured: readonly ExecutionDocumentRefe
     const surface = targets.find(target => target.kind === 'course-surface')
       // A standalone HTML program uses the root instance itself as its
       // authoring scope. It has no parent page to add to the submission.
-      ?? targets.flatMap(target => target.kind === 'course-instance' && target.surfaceId === target.instanceId ? []
+      ?? targets.flatMap(target => target.kind === 'course-instance' && (reference.programRoot || target.surfaceId === target.instanceId) ? []
         : 'surfaceId' in target ? [{ kind: 'course-surface' as const, surfaceId: target.surfaceId }]
         : target.kind === 'course-object' ? [{ kind: 'course-surface' as const, surfaceId: target.locationId }] : [])[0]
     const page = { ...structuredClone(reference), selection: surface ? [surface] : undefined, pinned: false,
@@ -44,7 +44,7 @@ function respectPinnedScopes(references: ExecutionDocumentReference[]) {
   // A pinned field of a standalone program already references that document.
   // Keep its existing grants, and always retain an explicit whole-file pin.
   const programs = new Set(references.filter(item => item.pinned && item.selection?.some(target =>
-    target.kind === 'course-instance' && target.surfaceId === target.instanceId && target.authorField)
+    target.kind === 'course-instance' && (item.programRoot || target.surfaceId === target.instanceId) && target.authorField)
     && item.writable.some(scope => scope.kind === 'document')).map(item => item.documentId))
   return references.filter(item => item.pinned || !restricted.has(item.documentId)
     && (item.selection?.length || !programs.has(item.documentId)))

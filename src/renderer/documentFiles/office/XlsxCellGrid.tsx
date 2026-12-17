@@ -10,7 +10,7 @@ import type { Worksheet } from '../../../shared/workbench/xlsxProductivity'
 import 'react-data-grid/lib/styles.css'
 import './xlsxCellGrid.css'
 
-export interface XlsxCellPresentation { display: string; editor: string; formula: boolean; validation?: XlsxCellValidationFeedback; style?: Worksheet['cells'][number]['style']; dataBar?: string }
+export interface XlsxCellPresentation { display: string; editor: string; formula: boolean; draft?: boolean; validation?: XlsxCellValidationFeedback; style?: Worksheet['cells'][number]['style']; dataBar?: string }
 type CellField = HTMLInputElement | HTMLTextAreaElement
 const isCellField = (target: EventTarget | null): target is CellField => target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement
 export interface XlsxCellGridHandle {
@@ -396,7 +396,7 @@ export const XlsxCellGrid = forwardRef<XlsxCellGridHandle, Props>(function XlsxC
         if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'v') plainPaste.current = event.shiftKey
         if (!args.column || args.column.key === 'row') return
         if (composing.current || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) { event.preventGridDefault(); return }
-        const cell = args.column.key + args.row, point = position(cell)!, field = isCellField(event.target)
+        const cell = args.column.key + args.row, point = position(cell)!, field = isCellField(event.target) ? event.target : null
         const arrow = { ArrowLeft: [0, -1], ArrowRight: [0, 1], ArrowUp: [-1, 0], ArrowDown: [1, 0] }[event.key]
         const nextVisible = (rowOffset: number, columnOffset: number) => cellName({ row: rows[Math.max(0, Math.min(rows.length - 1, (rowIndex(point.row) ?? 0) + rowOffset))] ?? point.row,
           column: visibleColumns[Math.max(0, Math.min(visibleColumns.length - 1, (columnIndexes.get(point.column) ?? 1) - 1 + columnOffset))] ?? point.column })
@@ -409,7 +409,14 @@ export const XlsxCellGrid = forwardRef<XlsxCellGridHandle, Props>(function XlsxC
         if (event.key === 'Escape') { props.onCancelCut(); setRawCell(null); setSelection(singleXlsxGridSelection(cell)); if (nonContiguous) props.onNotice('已恢复单个单元格选择。') }
         if (nonContiguous && !event.ctrlKey && !event.metaKey && !event.altKey && (event.key.length === 1 || event.key === 'Backspace' || event.key === 'Delete')) { event.preventDefault(); event.preventGridDefault(); props.onNotice('多区域暂仅支持格式修改；请先单击恢复单区，再编辑或清空内容。'); return }
         if (field && ['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) { event.preventGridDefault(); return }
-        if (!field && !props.busy && !event.ctrlKey && !event.metaKey && !event.altKey && (event.key.length === 1 || event.key === 'Backspace' || event.key === 'Delete')) {
+        if (!props.busy && !event.ctrlKey && !event.metaKey && !event.altKey && (event.key.length === 1 || event.key === 'Backspace' || event.key === 'Delete')) {
+          if (field) {
+            // In selection mode the input contains a formatted display (e.g. 75%).
+            // Replace it with the first keystroke, leaving native caret editing to F2 and drafts.
+            if (rawCell !== cell && !props.cell(cell).draft && !field.readOnly) field.select()
+            event.preventGridDefault()
+            return
+          }
           const merge = merged(cell)
           if (merge && cellName(merge.first) !== cell) return
           event.preventDefault(); event.preventGridDefault(); setRawCell(cell); props.onDraft(cell, event.key.length === 1 ? event.key : '')

@@ -1,5 +1,6 @@
 import type { ComponentAuthorBinding, ComponentAuthorRecord, ComponentAuthorScope, ComponentAuthorGeometryObservation, ComponentAuthorGeometry, ComponentAuthorSpotInput } from '../../shared/contracts/component-platform/runtime'
 import { componentPaintStack } from './paintHit'
+import { htmlAuthorClasses } from '../../shared/html/htmlAuthorClasses'
 
 /** Author-content invalidation shared by the adapter and the HTML observer.
  * A synchronous paint read can temporarily override inline pointer-events;
@@ -104,7 +105,7 @@ export function createDomAuthoring(root: HTMLElement, options: {
   shadowRoot?(host: Element): ShadowRoot | null | undefined
   report?(authorKey: string, status: 'bound' | 'unmounted' | 'unresolved'): void
 }, paintStack: typeof componentPaintStack = componentPaintStack, mutationRoots = authoringMutationRoots, cssAxes = splitCssAxes,
-readoutTail = webReadoutTail, blockAddress = textBlockAddress) {
+readoutTail = webReadoutTail, blockAddress = textBlockAddress, authorClasses = htmlAuthorClasses) {
   type Target = DomAuthorObservation['node']
   type Container = Element | ShadowRoot
   type Path = ComponentAuthorBinding['path']
@@ -488,12 +489,13 @@ readoutTail = webReadoutTail, blockAddress = textBlockAddress) {
       if (value) attributes[name] = value
     }
     if (element.localName === 'button' && element.getAttribute('value')) attributes.value = element.getAttribute('value')!
+    if (element.matches('text[data-chart-value-tick="true"]') && element.closest('figure[data-trial-table][data-id] #trial-chart'))
+      attributes['data-chart-value-tick'] = 'true'
     const href = element.localName === 'a' && element.getAttribute('href')
     if (href && href.startsWith('#') && href.length > 1) attributes.href = href
     // Structural classes help distinguish local regions, but UI state classes
     // must not retire an address whenever the selected line changes.
-    const classes = [...element.classList].filter(value => !/^(?:(?:is|has)-)?(?:active|selected|playing|paused|hidden|open|closed|focused|hovered|disabled)$/.test(value)
-      && !(element.localName === 'button' && /^(?:is-)?(?:current|done)$/.test(value)))
+    const classes = authorClasses(element.localName, element.classList.value)
     if (classes.length) attributes.class = classes.join(' ')
     return attributes
   }
@@ -525,7 +527,7 @@ readoutTail = webReadoutTail, blockAddress = textBlockAddress) {
   }
   const matches = (element: Element, step: Path[number]) => element.localName === step.tag
     && Object.entries(step.attributes ?? {}).every(([name, value]) => name === 'class'
-      ? value.split(/\s+/).every(token => element.classList.contains(token)) : element.getAttribute(name) === value)
+      ? authorClasses(step.tag, value).every(token => element.classList.contains(token)) : element.getAttribute(name) === value)
   const elementsAt = (path: Path): Container[] => {
     const key = JSON.stringify(path.map(({ tag, attributes }) => ({ tag, attributes })))
     const cached = lookup?.elements.get(key)
@@ -587,7 +589,10 @@ readoutTail = webReadoutTail, blockAddress = textBlockAddress) {
       const values = control && attributes && [attributes.value, attributes.href, attributes['aria-controls'], attributes['aria-labelledby']]
       const action = values && values.some(Boolean) ? values : undefined
       if (depth && !local && !id && !role && !name && !label && !action && (tag === 'div' || tag === 'span')) return []
-      return [[tag, id, role, name, label, local && ordered(local), !depth || tag === 'button' || tag === 'a' ? attributes?.class : undefined, action]]
+      // Earlier projects may have captured an action while it was visited.
+      const classes = attributes?.class && (!depth || tag === 'button' || tag === 'a')
+        ? authorClasses(tag, attributes.class).join(' ') || undefined : undefined
+      return [[tag, id, role, name, label, local && ordered(local), classes, action]]
     })
     return { address: JSON.stringify([ordered(ambient), ordered(facts.get(path.length) ?? {}), identity]), keyed, control }
   }
@@ -1378,6 +1383,18 @@ readoutTail = webReadoutTail, blockAddress = textBlockAddress) {
         }
         const observation = describe(node); if (observation) return observation
       }
+      // In a worksheet figure the reference mark and the legend swatch have
+      // existing visible labels. Select those owners, not a copy of the ink.
+      if (element.matches('line[data-chart-reference], [data-chart-legend] > rect')) {
+        const chart = element.closest('figure[data-trial-table][data-id] #trial-chart')
+        const owner = chart?.closest('figure')
+        if (owner && owner.getAttribute('data-trial-table') === owner.getAttribute('data-id')) {
+          const label = element.localName === 'line' ? owner.querySelector('#trial-threshold')
+            : element.nextElementSibling?.matches('text[data-chart-series-id], text[data-chart-category-id]') ? element.nextElementSibling : null
+          const text = label?.firstChild
+          if (text?.nodeType === 3 && eligible(text) && visible(text)) return describe(text) ?? undefined
+        }
+      }
       // A painted SVG path belongs to the outer drawing. A nested text run
       // already won above and keeps its own direct editing gesture.
       const drawing = element.closest('svg')
@@ -1397,5 +1414,5 @@ readoutTail = webReadoutTail, blockAddress = textBlockAddress) {
 
 /** Keep the embedded and in-process consumers on the same paint reader. */
 export function domAuthoringFactorySource(): string {
-  return `((root,options)=>(${createDomAuthoring.toString()})(root,options,(${componentPaintStack.toString()}),(${authoringMutationRoots.toString()}),(${splitCssAxes.toString()}),(${webReadoutTail.toString()}),(${textBlockAddress.toString()})))`
+  return `((root,options)=>(${createDomAuthoring.toString()})(root,options,(${componentPaintStack.toString()}),(${authoringMutationRoots.toString()}),(${splitCssAxes.toString()}),(${webReadoutTail.toString()}),(${textBlockAddress.toString()}),(${htmlAuthorClasses.toString()})))`
 }

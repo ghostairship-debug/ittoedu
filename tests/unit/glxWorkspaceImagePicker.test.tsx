@@ -11,7 +11,7 @@ import { requestImageEdit } from '../../src/renderer/editing/commands/objectCont
 import { useEditorStore } from '../../src/renderer/store/editorStore'
 import type { ComponentAuthorSpot } from '../../src/shared/contracts/component-platform/runtime'
 import { StudioDesign } from '../../src/renderer/workbench/studio/StudioDesign'
-import { newDesign, newLayer } from '../../src/renderer/workbench/studio/designBoard'
+import { designContext, newDesign, newLayer } from '../../src/renderer/workbench/studio/designBoard'
 import { loadDesign, saveDesign } from '../../src/renderer/workbench/studio/designStorage'
 
 vi.mock('../../src/renderer/workbench/studio/designStorage', () => ({ loadDesign: vi.fn(), saveDesign: vi.fn(async () => {}) }))
@@ -76,8 +76,12 @@ it('replaces only the selected design layer image, preserving its name, position
   fireEvent.click(await ui.findByRole('button', { name: /使用原生 Agent 图片/ }))
   await waitFor(() => expect(saveDesign).toHaveBeenCalledTimes(1))
   const saved = () => vi.mocked(saveDesign).mock.calls.at(-1)![2].boards[0]!.layers[0]!
-  expect(saved()).toEqual({ ...layer, image: expect.any(Blob) })
+  expect(saved()).toEqual({ ...layer, image: expect.any(Blob), source: { kind: 'agent-result', title: '春游.png' } })
   expect(saved().image!.size).toBe(bytes.length)
+  fireEvent.click(ui.getByText('图片来源'))
+  expect(ui.getByText(/标题：春游.png/)).toBeVisible()
+  expect(designContext({ ...board, layers: [saved()] }, [layer.id])).not.toContain('春游.png')
   fireEvent.click(ui.getByLabelText('撤销设计'))
   expect(saved().image).toBe(layer.image)
+  expect(saved().source).toBeUndefined()
 })

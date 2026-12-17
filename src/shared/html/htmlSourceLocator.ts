@@ -1,5 +1,6 @@
 import type { DefaultTreeAdapterTypes } from 'parse5'
 import { parseHtmlSourceDocument } from './htmlSourceParser'
+import { htmlAuthorClasses } from './htmlAuthorClasses'
 import { authorInlineGraphic } from './inlineGraphic'
 import {
   decodeHtmlEntities, indexHtmlElements, scanHtmlSource,
@@ -202,9 +203,7 @@ function pathAttributes(tag: string, raw: Record<string, string>) {
   const attributes = Object.fromEntries(Object.entries(raw).filter(([name, value]) =>
     ['id', 'role', 'aria-label', 'name', 'class', 'data-cw-author-key'].includes(name) || controlIdentity(tag, name, value)))
   if (attributes.class !== undefined) {
-    attributes.class = attributes.class.split(/\s+/).filter(value => value &&
-      !/^(?:(?:is|has)-)?(?:active|selected|playing|paused|hidden|open|closed|focused|hovered|disabled)$/.test(value)
-      && !(tag === 'button' && /^(?:is-)?(?:current|done)$/.test(value))).join(' ')
+    attributes.class = htmlAuthorClasses(tag, attributes.class).join(' ')
     if (!attributes.class) delete attributes.class
   }
   return attributes
@@ -212,7 +211,7 @@ function pathAttributes(tag: string, raw: Record<string, string>) {
 
 function matchesAttributes(node: RenderedElement, attributes: Record<string, string> = {}) {
   return Object.entries(attributes).every(([name, value]) => name === 'class'
-    ? value.split(/\s+/).every(token => (node.attributes.class ?? '').split(/\s+/).includes(token))
+    ? htmlAuthorClasses(node.name, value).every(token => (node.attributes.class ?? '').split(/\s+/).includes(token))
     : node.attributes[name] === value)
 }
 

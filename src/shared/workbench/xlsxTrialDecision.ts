@@ -74,7 +74,12 @@ export function xlsxTrialDecision(sheet: Worksheet, area: CellRange, trial: Tria
   facts.denominator = denominator
   const heading = text(top.first.row - 1, top.first.column)
   const denominatorHeading = text(top.first.row - 1, bottom.first.column)
-  if (denominatorHeading === '人数' || /人数$|[（(]人[）)]$/.test(heading)) facts.unit = '人'
+  // The validated sum above identifies the actual input column. Only an
+  // explicit unit declaration should override the original count convention.
+  const unit = /[（(]\s*单位\s*[:：]\s*([^（）()\n]+)[）)]$/.exec(heading)?.[1].trim()
+  if (heading) facts.unitCell = cellName({ row: top.first.row - 1, column: top.first.column })
+  if (unit) facts.unit = unit
+  else if (denominatorHeading === '人数' || /人数$|[（(]人[）)]$/.test(heading)) facts.unit = '人'
   const inputRow = position(trial.input)!.row
   const category = text(inputRow, Math.min(top.first.column, bottom.first.column) - 1)
   const group = category && sheet.cells.some(item => item.value === category && !item.formula
