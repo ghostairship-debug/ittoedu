@@ -124,7 +124,7 @@ export function observedScene(places: Target[], spots: readonly Pick<ComponentAu
 }
 
 function activeProgram(view: CourseV10ViewState, id: string) {
-  return !!view.editingProject && !!view.rootInstanceId && currentPageProgram(view.editingProject, view.rootInstanceId, view.selectedInstanceId) === id
+  return !!view.editingProject && !!view.rootInstanceId && currentPageProgram(view.editingProject, view.surfaceId ?? view.rootInstanceId, view.selectedInstanceId) === id
 }
 
 export function useProgramLocations(documentId: string | null, rootInstanceId: string | null) {

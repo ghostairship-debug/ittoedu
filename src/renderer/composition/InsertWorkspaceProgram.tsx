@@ -5,7 +5,7 @@ import type { CapturedCourseTarget } from '../documents/CourseV10DocumentBridge'
 import { useWorkspaceMediaSource } from '../lessonWorkspace/workspaceMediaSourceContext'
 import { captureCourseInsertionTarget, mediaAuthoringError, type CourseInsertionOptions } from '../media/commitCourseMediaAuthoring'
 import type { EditorStoreKernel } from '../store/editorStoreKernel'
-import { insertWorkspaceProgram } from './embeddedProgram'
+import { insertWorkspaceProgram, workspaceProgramPlacement } from './embeddedProgram'
 
 const message = (reason: unknown) => reason instanceof Error ? reason.message : String(reason)
 
@@ -102,19 +102,28 @@ export function WorkspaceProgramDialog({ kernel, target, selected, placement, in
   </dialog>, document.body)
 }
 
-export function InsertWorkspaceProgram({ kernel }: { kernel: EditorStoreKernel }) {
+export function useWorkspaceProgramInsertion(kernel: EditorStoreKernel, initialMode: 'embed' | 'live' = 'live') {
   const { directory } = useWorkspaceMediaSource()
-  const [target, setTarget] = useState<CapturedCourseTarget>()
+  const [offer, setOffer] = useState<{ target: CapturedCourseTarget; placement: CourseInsertionOptions }>()
   function open() {
-    try { setTarget(captureCourseInsertionTarget(kernel)) }
+    try {
+      const target = captureCourseInsertionTarget(kernel)
+      setOffer({ target, placement: workspaceProgramPlacement(target) })
+    }
     catch (reason) { mediaAuthoringError(kernel, reason) }
   }
+  return { open, dialog: offer && <WorkspaceProgramDialog key={directory} kernel={kernel} {...offer}
+    initialMode={initialMode} close={() => setOffer(undefined)} /> }
+}
+
+export function InsertWorkspaceProgram({ kernel }: { kernel: EditorStoreKernel }) {
+  const { open, dialog } = useWorkspaceProgramInsertion(kernel)
   return <>
     <button type="button" className="element-card element-card--primary element-card--workspace-page" aria-haspopup="dialog"
       title="选择工作空间中的 HTML 文件，实时跟随或手动刷新" onClick={open}>
       <span className="element-icon"><Globe2 size={20} /></span>
       关联网页
     </button>
-    {target && <WorkspaceProgramDialog key={directory} kernel={kernel} target={target} close={() => setTarget(undefined)} />}
+    {dialog}
   </>
 }

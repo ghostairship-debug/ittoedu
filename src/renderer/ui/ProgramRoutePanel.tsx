@@ -3,7 +3,7 @@ import { SortableContext, arrayMove, sortableKeyboardCoordinates, useSortable, v
 import { CSS } from '@dnd-kit/utilities'
 import { ChevronDown, ChevronRight, GripVertical, ListOrdered } from 'lucide-react'
 import { useMemo, useRef, useState, type ReactNode } from 'react'
-import { changeProgramRoute, programRouteSources, type ProgramRouteSource, type ProgramStructureEdit } from '../course/programRouteCommands'
+import { changeProgramRoute, focusProgramSource, programRouteSources, type ProgramRouteSource, type ProgramStructureEdit } from '../course/programRouteCommands'
 import { useEditorStore } from '../store/editorStore'
 import { proEditorRailController } from './proEditorRailController'
 import './programRoutePanel.css'
@@ -50,12 +50,14 @@ function PageRow({ page, index, sortable, disabled, expanded, data, toggle }: {
 }
 
 type Draft = { html: string; id: string; label: string; value: string }
+type Removal = { html: string; id: string; redirect: string }
 function ProgramRouteEditor({ source, multiple, draft, setDraft }: {
   source: ProgramRouteSource; multiple: boolean; draft?: Draft; setDraft(next?: Draft): void
 }) {
   const view = useEditorStore(state => state.courseView)
   const blocked = useEditorStore(state => state.canvasMode === 'run' || state.courseView.snapshot?.humanEditingBlocked === true)
   const [selected, select] = useState<string>()
+  const [remove, setRemove] = useState<Removal>()
   const [busy, setBusy] = useState(false)
   const dragging = useRef<string | undefined>(undefined)
   const { html, routes, list } = source
@@ -65,13 +67,18 @@ function ProgramRouteEditor({ source, multiple, draft, setDraft }: {
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }))
   const current = pages.find(page => page.id === selected)
+  const route = routes?.pages.find(page => page.id === selected)
+  const incoming = routes?.fixed.filter(action => action.target === selected && action.pageId !== selected) ?? []
+  const removing = remove && remove.id === selected && remove.html === html ? remove : undefined
   const ids = pages.map(page => page.id)
   const write = async (edit: ProgramStructureEdit) => {
     setBusy(true)
     try {
       if (await changeProgramRoute(view, source, edit)) {
         setDraft(undefined)
-        if (list || edit.kind === 'order') select(undefined)
+        setRemove(undefined)
+        if (edit.kind === 'duplicate') select(route?.copyId)
+        else if (list || edit.kind === 'order' || edit.kind === 'delete') select(undefined)
       }
     } finally { setBusy(false) }
   }
@@ -108,6 +115,9 @@ function ProgramRouteEditor({ source, multiple, draft, setDraft }: {
     </select>, title ? '固定跳转 · ' + title : undefined))
   return <section className="program-route" aria-label={title} aria-busy={busy}>
     <strong title={list?.name}>{title}{multiple && source.name ? ' · ' + source.name : ''}{list && ' · ' + pages.length + ' 项'}</strong>
+    {(multiple || view.rootInstanceId !== source.instanceId) && <button type="button" className="secondary-button"
+      disabled={blocked || busy} aria-pressed={view.selectedInstanceId === source.instanceId}
+      onClick={() => void focusProgramSource(view, source)}>{view.selectedInstanceId === source.instanceId ? '已选中画布中的程序' : '在画布中选中程序'}</button>}
     {source.locked ? <small>程序已锁定，请先解锁。</small> : <>
       <small>{list ? list.orderIssue || '拖动改变列表顺序。此处只改程序中的数据，原表保持不变。'
         : routes.relative ? '拖动改变下一步，固定跳转保留原目标。' : routes.orderIssue || '此程序由源码控制跳转顺序。'}</small>
@@ -117,11 +127,35 @@ function ProgramRouteEditor({ source, multiple, draft, setDraft }: {
       <DndContext sensors={sensors} collisionDetection={closestCenter} onDragStart={() => { dragging.current = html }} onDragEnd={drop}>
         <SortableContext items={ids} strategy={verticalListSortingStrategy}>
           {pages.map((page, index) => <PageRow key={page.id} page={page} index={index} data={!!list} sortable={sortable}
-            disabled={!!draft || source.locked || blocked || busy} expanded={current === page} toggle={() => select(current === page ? undefined : page.id)} />)}
+            disabled={!!draft || source.locked || blocked || busy} expanded={current === page} toggle={() => {
+              setRemove(undefined)
+              select(current === page ? undefined : page.id)
+            }} />)}
         </SortableContext>
       </DndContext>
       {current && <div className="program-route__fields">
         <strong>{current.title}</strong>
+        {route && routes && (route.copyId ? <>
+          {removing ? <div className="program-route__control">
+            {incoming.length ? <label><span>「{incoming.map(link => link.title || link.label).join('」「')}」指向此页。删除后跳转改到</span>
+              <select aria-label="跳转改到" value={removing.redirect} disabled={!!draft}
+                onChange={event => setRemove({ ...removing, redirect: event.target.value })}>
+                <option value="">选择保留的页面</option>
+                {routes.pages.map((p, i) => p !== route && <option key={p.id} value={p.id}>{i + 1} · {p.title}</option>)}
+              </select></label> : <small>删除后，前后两页将直接相接。</small>}
+            <div className="program-route__actions">
+              <button type="button" className="secondary-button" onClick={() => setRemove(undefined)}>取消</button>
+              <button type="button" className="danger-button" disabled={!!draft || !!incoming.length && !removing.redirect}
+                onClick={() => void write({ kind: 'delete', id: route.id, redirect: removing.redirect || undefined })}>确认删除</button>
+            </div>
+          </div> : <div className="program-route__actions">
+            <button type="button" className="secondary-button" disabled={!!draft}
+              onClick={() => void write({ kind: 'duplicate', id: route.id })}>复制此页</button>
+            <button type="button" className="secondary-button" disabled={!!draft || !!route.deleteIssue}
+              onClick={() => setRemove({ html, id: route.id, redirect: '' })}>删除此页</button>
+          </div>}
+          {route.deleteIssue && <small>{route.deleteIssue}</small>}
+        </> : routes.structureIssue && <small>{routes.structureIssue}</small>)}
         {current.fields.map(field => {
           const { key, value } = field
           return control('field:' + key, fieldLabel(key), String(value),

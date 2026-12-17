@@ -316,7 +316,8 @@ export function ElementsTab({
   const showWord = canEmbed && (searching ? matchesSearch('docx', 'Word 文档 内嵌 DOCX') : activeCategory === 'common')
   const showPpt = canEmbed && (searching ? matchesSearch('pptx', 'PPT 幻灯片 演示稿 内嵌 PPTX PowerPoint') : activeCategory === 'common')
   const showDesign = canEmbed && (searching ? matchesSearch('design', '分层设计 画板 图层 内嵌 果铃设计 设计稿 JSON') : activeCategory === 'common')
-  const showWebProgram = canEmbed && (searching ? matchesSearch('html', '关联网页 工作空间 HTML HTM 网页程序 实时跟随') : activeCategory === 'common')
+  const showWebProgram = Boolean(surfaceKind || view.rootInstanceId) &&
+    (searching ? matchesSearch('html', '关联网页 局部网页 工作空间 HTML HTM 网页程序 实时跟随') : activeCategory === 'common')
   const matchingCharts = useMemo(() => {
     if (!searching) return []
     return CHART_ITEMS.filter((item) =>
@@ -357,6 +358,7 @@ export function ElementsTab({
       <label className="add-search"><Search size={15} aria-hidden="true"/><input type="search" value={searchQuery}
         placeholder="搜索元素、图形或素材" aria-label="搜索元素内容" onChange={event=>setSearchQuery(event.currentTarget.value)}/></label>
       <FlowInsertMenu onInsert={command => onFlowInsert(command)} query={searchQuery} />
+      {showWebProgram && <div className="element-grid element-grid--primary"><InsertWorkspaceProgram kernel={kernel} /></div>}
       {(!searching||matchesSearch('navigation'))&&<section aria-label="导航组件"><h3>导航组件</h3><div className="element-grid">{navigationChoices}</div></section>}
       {showCharts&&<div className="element-grid element-grid--primary">
         <button type="button" aria-label="图表"

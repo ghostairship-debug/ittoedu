@@ -1,4 +1,4 @@
-import type { ComponentAuthorRecord, ComponentAuthorField } from '../../shared/contracts/component-platform/runtime'
+import type { ComponentAuthorRecord, ComponentAuthorField, ComponentAuthorSpot } from '../../shared/contracts/component-platform/runtime'
 import type { ComponentEdit } from '../../shared/contracts/component-platform/operations'
 import type { CourseProjectV10, JsonValue } from '../../shared/contracts/component-platform/project'
 import { webAuthoringRecordSchema, webAuthoringRecordsSchema } from './data'
@@ -9,6 +9,42 @@ export function assertAuthorRecordBinding(previous: ComponentAuthorRecord | unde
   if (previous && (previous.kind !== spot.kind || !equalComponentValue(previous.scope ?? {}, spot.scope ?? {})
     || !equalComponentValue(previous.binding, spot.binding)))
     throw new Error('此处对象绑定已变化，修改内容已保留，请重新选择')
+}
+
+export function sharedStepImage(project: CourseProjectV10, spot: ComponentAuthorSpot) {
+  if (spot.kind !== 'image' || !spot.binding?.context?.length) return
+  const { context: _, ...common } = spot.binding
+  return Object.entries(project.instances[spot.instanceId]?.authoring?.records ?? {}).find(([key, record]) =>
+    key !== spot.authorKey && record.kind === 'image' && equalComponentValue(record.binding, common)
+      && equalComponentValue(record.scope ?? {}, spot.scope ?? {}))?.[0]
+}
+
+/** Restrict the existing image record without changing the program's navigation or shared source file. */
+export function prepareWebImageScopeEdits(project: CourseProjectV10, spot: ComponentAuthorSpot, local: boolean): ComponentEdit[] {
+  const { authorKey, binding, instanceId } = spot
+  const step = spot.geometry?.imageStep
+  if (spot.kind !== 'image' || !authorKey || !binding || !step || spot.sourceRegion || spot.bindingStatus !== 'bound')
+    throw new Error('当前步骤或图片已变化，请重新选择图片。')
+  const authoring = project.instances[instanceId]?.authoring
+  const previous = authoring?.records?.[authorKey]
+  assertAuthorRecordBinding(previous, spot)
+  if (Boolean(binding.context?.length) === local) return []
+  const { context: _, ...common } = binding
+  const next = local ? { ...common, context: [step] } : common
+  if (!previous) return prepareWebAuthoringRecordEdits(project, { ...spot, binding: next }, {})
+  // Restoring an existing shared position drops the exception. Never promote
+  // two competing records to the same owner. Follow cameras keep their target.
+  const shared = sharedStepImage(project, spot)
+  if (shared) {
+    const { [authorKey]: _removed, ...records } = authoring!.records!
+    const edits: ComponentEdit[] = [{ type: 'authoring.set', instanceId, path: ['records'], value: records as unknown as JsonValue }]
+    const cameras = authoring!.programCameras
+    if (cameras?.some(c => c.kind === 'follow' && c.authorKey === authorKey))
+      edits.push({ type: 'authoring.set', instanceId, path: ['programCameras'],
+        value: cameras.map(c => c.kind === 'follow' && c.authorKey === authorKey ? { ...c, authorKey: shared } : c) })
+    return edits
+  }
+  return [{ type: 'authoring.set', instanceId, path: ['records', authorKey, 'binding'], value: next as unknown as JsonValue }]
 }
 
 /** Widen only the presentation of an identified readout. The program

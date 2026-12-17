@@ -93,6 +93,14 @@ export function mountProgramCamera(root: HTMLElement, read: () => readonly Progr
     const controls = doc.createElement('div')
     controls.setAttribute('role', 'group')
     controls.setAttribute('aria-label', '讲解镜头')
+    // In an embedded program the expanded controls can cover the very
+    // object being centred. Keep the middle half clear for the close-up.
+    const position = () => {
+      if (!host) return
+      const compact = controls.offsetWidth + 8 > viewport.clientWidth / 4
+      host.style.top = compact ? '8px' : '50%'
+      host.style.transform = compact ? 'none' : 'translateY(-50%)'
+    }
     const button = (title: string, label: string, click: () => void) => {
       const item = doc.createElement('button')
       item.type = 'button'
@@ -126,8 +134,9 @@ export function mountProgramCamera(root: HTMLElement, read: () => readonly Progr
     for (const event of ['pointerdown', 'pointerup', 'click', 'keydown', 'change']) controls.addEventListener(event, e => e.stopPropagation())
     shadow.append(style, controls)
     viewport.append(host)
-    resize = new win.ResizeObserver(schedule)
+    resize = new win.ResizeObserver(() => { position(); schedule() })
     resize.observe(viewport)
+    resize.observe(controls)
     changes = new win.MutationObserver(() => {
       if (frames.some(frame => frame.id === active && frame.kind === 'follow')) schedule()
     })

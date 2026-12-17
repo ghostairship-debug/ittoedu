@@ -6,6 +6,7 @@ import { Fragment, useEffect, useMemo, useRef, useState, type DragEvent as React
 import type { ComponentSurface, CourseProjectV10 } from '../../shared/contracts/component-platform/project'
 import type { CapturedComponentOperation, CapturedCourseTarget } from '../documents/CourseV10DocumentBridge'
 import { useProgramLocations } from '../course/programLocations'
+import { currentPageProgram } from '../course/currentPageProgram'
 import { ContextMenu, useContextMenu, type MenuCommand, type MenuPoint } from '../editing/commands/CommandMenu'
 import { newPageCommands, pageCardCommands, type NewPageKind } from '../editing/commands/pageCommands'
 import { useEditorStore } from '../store/editorStore'
@@ -289,6 +290,8 @@ export function BottomSceneNavigator({ documentId }: { documentId: string | null
     {cards.map(card => {
       const active = (view.rootInstanceId ?? view.surfaceId) === card.key && editingScope !== 'global'
       const localActive = view.surfaceId === card.key && editingScope !== 'global'
+      const programId = card.kind === 'program' && active && !view.editingContainerId && canvasMode !== 'run'
+        ? currentPageProgram(project, card.key, view.selectedInstanceId) : undefined
       const renamingCard = renaming === card.key
       const draggable = !authorBlocked && !renamingCard
       const children = card.kind === 'flow' || card.kind === 'program' ? card.page.children : card.page.children.flatMap(group => group.children)
@@ -323,8 +326,7 @@ export function BottomSceneNavigator({ documentId }: { documentId: string | null
           </button>}
         </div>
         {!collapsed && (slideId ? <SceneStateButtons key={slideId} documentId={documentId} surfaceId={slideId} nested={!!nestedSlide} /> : <div className="bottom-scene-card__children" role="group" aria-label={card.page.label + '的' + (card.kind === 'flow' ? '标题与章节' : card.kind === 'program' ? '位置与容器' : '镜头')}>
-          {card.kind === 'program' && active && !view.editingContainerId && canvasMode !== 'run' &&
-            <ProgramLocationButtons key={documentId} documentId={documentId} rootId={card.key} />}
+          {programId && <ProgramLocationButtons key={JSON.stringify([documentId, programId])} documentId={documentId} rootId={programId} />}
           {card.kind === 'spatial' && <>
             <button type="button" className="bottom-scene-card__tool" aria-label="从当前画面添加镜头" title="从当前画面添加镜头" disabled={authorBlocked || !localActive} onClick={() => {
               const target = captureCamera(card.key)

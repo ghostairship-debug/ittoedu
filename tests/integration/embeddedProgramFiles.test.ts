@@ -211,10 +211,15 @@ it('explains camera and bookmark omissions only for the authored features absent
   const marks = await packProgramWithCanvas(model, 'card')
   expect(marks.notices.join('')).toMatch(/不含讲解书签.*GLX/)
   expect(marks.notices.join('')).not.toContain('镜头')
+  expect(marks.notices.join('')).not.toContain('子对象')
+  const child = model.project.instances.caption = { id: 'caption', definitionId: card(model).definitionId,
+    data: { html: '<b>同页独立注释</b>' } }
+  card(model).childIds = [child.id]
   author.programCameras = [{ id: 'overview', title: '路线全景', kind: 'overview', zoom: 1 }]
   const both = await packProgramWithCanvas(model, 'card')
+  expect(both.notices.join('')).toContain('子对象')
   expect(both.notices.join('')).toMatch(/不含工作台镜头.*GLX.*离线网页.*不含讲解书签/)
-  expect(strFromU8(unzipSync(both.bytes)[entry])).not.toMatch(/讲解起点|路线全景/)
+  expect(strFromU8(unzipSync(both.bytes)[entry])).not.toMatch(/讲解起点|路线全景|同页独立注释/)
 })
 
 it('retains the exact duplicate chosen for a drag and a cleared caption over an inlined stylesheet', async () => {

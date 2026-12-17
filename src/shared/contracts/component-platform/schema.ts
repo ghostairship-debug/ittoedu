@@ -73,6 +73,7 @@ export const componentTableLinkSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('readout'), tableId: id, cellId: id }).strict(),
 ])
 export const componentAuthorGeometryObservationSchema = z.object({ frame: componentFrameSchema,
+  imageStep: z.object({ path: z.array(authorBindingStepSchema), value: z.string() }).strict().optional(),
   resizeMode: z.literal('scale').optional(),
   control: z.object({ width: finite.positive().optional(), height: finite.positive().optional() }).strict().optional(),
   textBlock: z.object({ authorKey: id, binding: componentAuthorRecordSchema.shape.binding, scope: componentAuthorRecordSchema.shape.scope,

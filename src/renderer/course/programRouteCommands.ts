@@ -1,4 +1,4 @@
-import { isLinkableProgram } from '../../core/course/embeddedProgram'
+import { pagePrograms } from './currentPageProgram'
 import { componentIsLocked } from '../../shared/contracts/component-platform/project'
 import { applyProgramRouteEdit, inspectProgramRoutes, type ProgramRouteEdit, type ProgramRoutes } from '../../shared/html/programRoutes'
 import { applyProgramDataEdit, inspectProgramDataRows, type ProgramDataRows, type ProgramDataEdit } from '../../shared/html/programDataRows'
@@ -24,11 +24,10 @@ export function programRouteSources(view: CourseV10ViewState): ProgramRouteSourc
   const project = view.editingProject, owner = view.surfaceId ?? view.rootInstanceId
   if (!project || !owner) return []
   const result: ProgramRouteSource[] = []
-  function visit(id: string) {
-    const item = project!.instances[id]
-    if (!item || (id !== owner && item.container)) return
+  for (const id of pagePrograms(project, owner)) {
+    const item = project.instances[id]
     const data = item.data
-    if (data && typeof data === 'object' && !Array.isArray(data) && typeof data.html === 'string' && isLinkableProgram(project!, item)) {
+    if (data && typeof data === 'object' && !Array.isArray(data) && typeof data.html === 'string') {
       const html = data.html
       let read = inspected.get(data)
       if (read?.html !== html) {
@@ -37,14 +36,25 @@ export function programRouteSources(view: CourseV10ViewState): ProgramRouteSourc
         inspected.set(data, read)
       }
       const source = { instanceId: id, name: item.name, html,
-        linked: !!item.authoring?.programLink, locked: componentIsLocked(project!, id) }
+        linked: !!item.authoring?.programLink, locked: componentIsLocked(project, id) }
       if (read.routes) result.push({ ...source, routes: read.routes })
       for (const list of read.lists) result.push({ ...source, list })
     }
-    item.childIds?.forEach(visit)
   }
-  visit(owner)
   return result
+}
+
+/** Select the actual owner without triggering a business action or entering another page. */
+export function focusProgramSource(view: CourseV10ViewState, source: ProgramRouteSource) {
+  return useEditorStore.getState().navigateCourseView(documentId => {
+    const state = useEditorStore.getState(), live = state.courseBridge.read()
+    if (documentId !== view.activeDocumentId || live.snapshot?.epoch !== view.snapshot?.epoch ||
+      live.rootInstanceId !== view.rootInstanceId || live.surfaceId !== view.surfaceId || live.activeStateId !== view.activeStateId ||
+      state.canvasMode !== 'edit' || state.editingScope === 'global' ||
+      !programRouteSources(live).some(item => item.instanceId === source.instanceId))
+      throw new Error('程序或编辑位置已变化，请按当前页面重新选择。')
+    state.courseBridge.selectInstances(documentId, [source.instanceId], live.surfaceId)
+  })
 }
 
 /** Address keys are scoped to the exact script that produced the controls.

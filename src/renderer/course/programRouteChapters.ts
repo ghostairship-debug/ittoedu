@@ -65,7 +65,7 @@ export function reorderProgramChapter(view: CourseV10ViewState, instanceId: stri
     const current = item?.data
     if (documentId !== view.activeDocumentId || live.snapshot?.epoch !== view.snapshot?.epoch || !live.rootInstanceId ||
       live.rootInstanceId !== view.rootInstanceId || live.surfaceId !== view.surfaceId || live.activeStateId !== view.activeStateId ||
-      currentPageProgram(target.editingProject, live.rootInstanceId, live.selectedInstanceId) !== instanceId ||
+      currentPageProgram(target.editingProject, live.surfaceId ?? live.rootInstanceId, live.selectedInstanceId) !== instanceId ||
       state.canvasMode !== 'edit' || state.editingScope === 'global' || live.snapshot?.humanEditingBlocked || componentIsLocked(target.project, instanceId) ||
       typeof html !== 'string' || !current || typeof current !== 'object' || Array.isArray(current) || current.html !== html)
       throw new Error('章节或编辑位置已变化，请重新拖动。')

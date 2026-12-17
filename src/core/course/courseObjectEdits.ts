@@ -57,7 +57,8 @@ export function courseObjectOrder(project: CourseProjectV10, id: string, move: '
   return ids
 }
 
-export function courseObjectMoveEdits(project: CourseProjectV10, instanceId: string, container: ComponentContainer, index: number): ComponentEdit[] {
+export function courseObjectMoveEdits(project: CourseProjectV10, instanceId: string, container: ComponentContainer, index: number,
+  observed?: { from: AffineMatrix; to: AffineMatrix }): ComponentEdit[] {
   const item = project.instances[instanceId]
   if (!item) throw new Error('目标图层已不存在')
   if (componentIsLocked(project, instanceId)) throw new Error('对象已锁定')
@@ -66,10 +67,20 @@ export function courseObjectMoveEdits(project: CourseProjectV10, instanceId: str
   const destinationId = container.kind === 'instance' ? container.instanceId : container.kind === 'surface' ? container.surfaceId : undefined
   const parentMatrix = (view: CourseProjectV10) => destinationId ? composeMatrices(componentParentMatrix(view, destinationId),
     view.instances[destinationId]?.frame?.transform ?? IDENTITY_MATRIX) : IDENTITY_MATRIX
-  const frame = item.frame ? reparentFrame(item.frame, componentParentMatrix(project, instanceId), parentMatrix(project)) as ComponentFrame : undefined
+  // A visible nested surface has a camera or a scroll offset outside its authored
+  // frame. Only the resulting local frame belongs in the document and history.
+  const frame = item.frame ? reparentFrame(item.frame, observed?.from ?? componentParentMatrix(project, instanceId),
+    observed?.to ?? parentMatrix(project)) as ComponentFrame : undefined
   const edits: ComponentEdit[] = [{ type: 'instance.move', instanceId, container, index, ...(frame ? { frame } : {}) }]
   const surface = componentContainerForInstance(project, instanceId)
-  if (surface?.presentation) {
+  if (observed) {
+    // Moving between layout scopes must not silently strand a local override.
+    if (surface?.presentation) {
+      const moved = courseObjectDescendants(project, [instanceId], false)
+      if (surface.presentation.states.some(state => moved.some(id => state.overrides[id] || state.order?.includes(id))))
+        throw new Error('对象仍由原区域的演示状态控制，请先处理该状态中的修改或顺序。')
+    }
+  } else if (surface?.presentation) {
     const presentation = structuredClone(surface.presentation)
     for (const state of presentation.states) {
       const view = resolveComponentPresentation(project, surface.id, state.id), current = view.instances[instanceId].frame

@@ -145,6 +145,8 @@ export interface ComponentAuthorRecord {
 }
 /** Observed border box in its actual DOM parent; the parent map excludes the object itself. */
 export interface ComponentAuthorGeometryObservation {
+  /** A named step explicitly marked current by the program. Only saved when the author opts in. */
+  imageStep?: { path: ComponentAuthorBindingStep[]; value: string }
   /** SVG lettering scales as artwork, without an HTML content box to reflow. */
   resizeMode?: 'scale'
   control?: { width?: number; height?: number }

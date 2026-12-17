@@ -1,13 +1,14 @@
 import { nanoid } from 'nanoid'
 import { HTML_PROGRAM_DEFINITION } from '../../components/web/data'
-import { courseInsertionFrame, hasExplicitCourseInsertionPosition, placeCourseInsertionFrames } from '../../core/course/courseInsertionGeometry'
-import { insertionContainer } from '../../core/course/courseElementInsertion'
+import { placeCourseRegion } from './insertCourseRegion'
 import { boundAssets, planProgramAdoption, planProgramLink, type ProgramLinkChoice } from '../../core/course/embeddedProgram'
 import { componentSurface, type ComponentInstance } from '../../shared/contracts/component-platform/project'
 import type { WorkspaceFilesAPI } from '../../shared/workbench/workspaceFiles'
 import { priorProgramFiles } from '../../shared/workbench/workspaceLinks'
 import { checkLinkTarget } from './workspaceLinkTarget'
 import type { CapturedCourseTarget } from '../documents/CourseV10DocumentBridge'
+import { captureFlowMenuPage } from '../document/flowWorkspaceRegistry'
+import { resolveFlowMenuInsertionOptions } from '../ui/flow/flowInsertCommands'
 import { commitCourseInsertion, courseInsertionViewPlacement, type CourseInsertionOptions } from '../media/commitCourseMediaAuthoring'
 import { selectEditingScope, useEditorStore } from '../store/editorStore'
 import type { EditorStoreKernel } from '../store/editorStoreKernel'
@@ -21,10 +22,27 @@ export async function readProgram(files: WorkspaceFilesAPI, workspaceId: string,
     ...(instance && { instance, assetVersions: boundAssets(instance, assets), ...priorProgramFiles(instance, assets) }) } })
 }
 
+/** A menu adds a reading block below the selected paragraph. A direct drop
+ * supplies its own placement on the paper, leaving the reading order alone. */
+export function workspaceProgramPlacement(target: CapturedCourseTarget): CourseInsertionOptions {
+  const state = useEditorStore.getState(), scope = selectEditingScope(state)
+  const surface = target.surfaceId && componentSurface(target.project, target.surfaceId)
+  if (scope !== 'global' && surface && surface.kind === 'flow') {
+    const page = captureFlowMenuPage()
+    if (page.ok && page.documentId === target.documentId && page.surfaceId === target.surfaceId && (!page.epoch || page.epoch === target.epoch))
+      return resolveFlowMenuInsertionOptions({ ...target, flowMenuPage: page }, { destination: 'document', kind: 'component', label: '局部网页' })
+    return { destination: 'document' }
+  }
+  const camera = scope !== 'global' && target.surfaceId && surface && surface.kind === 'spatial'
+    ? state.readSpatialView(target.surfaceId, target.documentId).camera : null
+  return courseInsertionViewPlacement(target, { scope, plane: target.editingPlane, camera })
+}
+
 export async function insertWorkspaceProgram(kernel: EditorStoreKernel, target: CapturedCourseTarget,
   input: { workspaceId: string; directory: string; path: string; mode: 'live' | 'manual' | 'embed'; placement?: CourseInsertionOptions }) {
   const files = window.desktopAPI?.workspaceFiles
-  if (!files || !target.surfaceId || target.activeStateId) throw new Error('请打开工作空间并选择画布母版。')
+  if (!files || (!target.surfaceId && !target.rootInstanceId) || target.activeStateId) throw new Error('请打开工作空间并选择画布母版。')
+  const placement = input.placement ?? workspaceProgramPlacement(target)
   const { directory, workspaceId, path } = input
   const root = await files({ type: 'root', directory })
   if (input.mode === 'embed') {
@@ -37,17 +55,14 @@ export async function insertWorkspaceProgram(kernel: EditorStoreKernel, target: 
     input: input.mode === 'embed' ? undefined : { path, mode: input.mode }, source,
   })
   const additions = edits.filter(edit => edit.type === 'asset.add')
-  const state = useEditorStore.getState(), scope = selectEditingScope(state)
-  const surface = componentSurface(target.project, target.surfaceId)
-  const camera = scope !== 'global' && surface?.kind === 'spatial' ? state.readSpatialView(target.surfaceId, target.documentId).camera : null
-  const placement = input.placement ?? courseInsertionViewPlacement(target, { scope, plane: target.editingPlane, camera })
+  const surface = target.surfaceId ? componentSurface(target.project, target.surfaceId) : undefined
   const size = surface?.designSize ?? { width: 1280, height: 720 }
-  const width = Math.min(960, size.width * .85, size.height * .85 * 16 / 9)
-  const frame = courseInsertionFrame(target, width, width * 9 / 16, placement)
-  instance.frame = placeCourseInsertionFrames(target.project, insertionContainer(target, placement),
-    [{ frame, automatic: !hasExplicitCourseInsertionPosition(placement) }]).frames[0]
+  const width = Math.min(surface && surface.kind !== 'flow' ? 960 : 480, size.width * .85, size.height * .85 * 16 / 9)
+  const { frame, notice } = placeCourseRegion(target, placement, width, width * 9 / 16)
+  instance.frame = frame
   await commitCourseInsertion(kernel, target, HTML_PROGRAM_DEFINITION, [instance], placement, additions)
-  if (source.notices.length) kernel.setFeedback({ statusMessage: source.notices.join(' ') })
+  const notices = notice ? [...source.notices, notice] : source.notices
+  if (notices.length) kernel.setFeedback({ statusMessage: notices.join(' ') })
   return id
 }
 

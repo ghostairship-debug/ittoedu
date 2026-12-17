@@ -1,12 +1,16 @@
 import type { ImportedImageAsset } from '../project/assetManager'
 import type { MediaImportItem } from '../app/useMediaImport'
-import type { WorkspaceMediaDropHandler } from '../lessonWorkspace/workspaceMediaDrop'
+import { deliverWorkspaceMediaDrop, type WorkspaceMediaDropHandler } from '../lessonWorkspace/workspaceMediaDrop'
+import { WORKSPACE_MEDIA_DRAG_TYPE } from '../lessonWorkspace/workspaceMediaDrag'
+import { useWorkspaceMediaSource } from '../lessonWorkspace/workspaceMediaSourceContext'
+import { courseInsertionViewPlacement } from '../media/commitCourseMediaAuthoring'
 import { FlowWorkspaceConnector } from './workspaces/FlowWorkspaceConnector'
+import { ProgramImageScope } from './ProgramImageScope'
 import { SlideWorkspaceConnector } from './workspaces/SlideWorkspaceConnector'
 import { SpatialWorkspaceConnector } from './workspaces/SpatialWorkspaceConnector'
 import { useWorkspaceRoute } from './workspaces/WorkspaceRouteContext'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { selectActiveSlideContentEdit, useEditorStore } from '../store/editorStore'
+import { selectActiveSlideContentEdit, selectEditingScope, useEditorStore } from '../store/editorStore'
 import { containerEditingPath, globalContainerEditingLocation, isOrdinaryEditingGroup, resolveGroupSelectionIntent } from '../documents/containerEditingContext'
 import { componentDefinitionBuiltinKey, componentIsLocked, componentSurface, isComponentVisibleAtSurface, owningContainer } from '../../shared/contracts/component-platform/project'
 import type { ComponentFrame, CourseProjectV10 } from '../../shared/contracts/component-platform'
@@ -18,7 +22,7 @@ import { useProgramLocations } from '../course/programLocations'
 import { useContextMenu } from '../editing/commands/CommandMenu'
 import type { ComponentAuthorSpot } from '../../shared/contracts/component-platform/runtime'
 import { NativeSelectionContext } from '../workbench/NativeSelectionContext'
-import { frameCorners, IDENTITY_MATRIX, invertMatrix, multiplyMatrices, translationMatrix, type AffineMatrix, type GeometryPoint } from '../../core/components/geometry'
+import { frameCorners, IDENTITY_MATRIX, invertMatrix, multiplyMatrices, transformPoint, translationMatrix, type AffineMatrix, type GeometryPoint } from '../../core/components/geometry'
 import { authorSpotEditCapabilities } from '../componentPlatform/surfaces/slide/authorSpots'
 import { FreeTransformGesture, hitFreeGroupEdge, type FreeObjectTarget, type FreeResizeHandle } from '../componentPlatform/surfaces/slide'
 import { selectedRoots } from '../../core/course/courseObjectEdits'
@@ -103,7 +107,7 @@ export function Workspace({
       </main>
     )
   }
-  if (route.kind === 'program') return frame(<ProgramWorkspace rootInstanceId={route.rootInstanceId} onSelectImageAsset={onSelectImageAsset} />)
+  if (route.kind === 'program') return frame(<ProgramWorkspace rootInstanceId={route.rootInstanceId} onSelectImageAsset={onSelectImageAsset} onDropWorkspaceMedia={onDropWorkspaceMedia} />)
   if (route.kind === 'flow') return frame(<FlowWorkspaceConnector onDropWorkspaceMedia={onDropWorkspaceMedia} onSelectImageAsset={onSelectImageAsset} onSelectMediaAsset={onSelectMediaAsset} />)
   if (route.kind === 'spatial') return frame(<SpatialWorkspaceConnector onDropWorkspaceMedia={onDropWorkspaceMedia} onSelectImageAsset={onSelectImageAsset} />)
   return frame(
@@ -137,7 +141,7 @@ function ProgramEditHint({ documentId, rootId, spot }: {
   </>
   if (authorInlineGraphic(spot)) return <span role="status" className="program-edit-hint">拖动整图，拉动角点缩放，切到试运行操作图形</span>
   if (spot?.kind === 'image' && spot.binding?.kind === 'dom' && !spot.sourceRegion)
-    return <span role="status" className="program-edit-hint">拖动移位，双击换图。其他画面若复用同一对象，位置也会同步</span>
+    return <ProgramImageScope documentId={documentId} spot={spot} />
   if (spot?.geometry?.textBlock) return <span role="status" className="program-edit-hint">拖动整块，双击只改这一处文字，按 Esc 完成编辑</span>
   return <span role="status" className="program-edit-hint">从空白处拖动框选，拖动对象移位，双击编辑，按 Esc 完成编辑</span>
 }
@@ -149,11 +153,30 @@ function programBox(points: readonly GeometryPoint[]) {
 }
 
 /** A program consumes the actual workspace viewport and the existing component runtime. */
-function ProgramWorkspace({ rootInstanceId, onSelectImageAsset }: { rootInstanceId: string; onSelectImageAsset(): Promise<ImportedImageAsset | null> }) {
+function ProgramWorkspace({ rootInstanceId, onSelectImageAsset, onDropWorkspaceMedia }: { rootInstanceId: string } & Pick<WorkspaceProps, 'onSelectImageAsset' | 'onDropWorkspaceMedia'>) {
   const runtime = useCourseV10Runtime()
   const canvasMode = useEditorStore(state => state.canvasMode)
   const view = useEditorStore(state => state.courseView), bridge = useEditorStore(state => state.courseBridge)
   const root = useRef<HTMLElement>(null), viewport = useRef<HTMLDivElement>(null)
+  const source = useWorkspaceMediaSource(), latestSource = useRef(source)
+  latestSource.current = source
+  // A program's full-size iframe owns its own drag events. Keep the drop on
+  // this page only while the file tree is dragging a supported source.
+  const [receivingMedia, setReceivingMedia] = useState(false)
+  const acceptsMedia = canvasMode === 'edit' && !!onDropWorkspaceMedia
+  useEffect(() => {
+    if (!acceptsMedia) return
+    const start = (event: DragEvent) => setReceivingMedia(!!event.dataTransfer?.types.includes(WORKSPACE_MEDIA_DRAG_TYPE))
+    const end = () => setReceivingMedia(false)
+    document.addEventListener('dragstart', start)
+    // Keep the target mounted through React's bubbling drop handler.
+    document.addEventListener('dragend', end, true)
+    return () => {
+      document.removeEventListener('dragstart', start)
+      document.removeEventListener('dragend', end, true)
+      end()
+    }
+  }, [acceptsMedia])
   const contentDraft = useEditorStore(selectActiveSlideContentEdit)
   const [preview, setPreview] = useState<Record<string, ComponentFrame>>({})
   const [marquee, setMarquee] = useState<ReturnType<typeof programBox> | null>(null)
@@ -447,10 +470,29 @@ function ProgramWorkspace({ rootInstanceId, onSelectImageAsset }: { rootInstance
       <button type="button" onClick={() => runtime.selectInstances([rootInstanceId])}>选择程序</button>
       {canvasMode === 'edit' && <ProgramEditHint documentId={runtime.documentId} rootId={rootInstanceId} spot={authorInteraction.selectedSpot} />}
     </CourseNavigationControls>
-    <div ref={viewport} data-program-viewport="" style={{ position: 'relative', flex: 1, minWidth: 0, minHeight: 0, overflow: 'hidden' }}>
+    <div ref={viewport} data-program-viewport="" style={{ position: 'relative', flex: 1, minWidth: 0, minHeight: 0, overflow: 'hidden' }}
+      onDragOver={event => {
+        if (canvasMode !== 'edit' || !onDropWorkspaceMedia || !event.dataTransfer.types.includes(WORKSPACE_MEDIA_DRAG_TYPE)) return
+        event.preventDefault(); event.dataTransfer.dropEffect = 'copy'
+      }}
+      onDrop={event => {
+        if (canvasMode !== 'edit' || !onDropWorkspaceMedia || !event.dataTransfer.types.includes(WORKSPACE_MEDIA_DRAG_TYPE)) return
+        event.preventDefault(); event.stopPropagation()
+        const matrix = flowContentClientMatrix(event.currentTarget)
+        if (!matrix) { state().setError('暂时无法读取当前画布位置'); return }
+        const point = transformPoint(invertMatrix(matrix), { x: event.clientX, y: event.clientY })
+        const captured = bridge.captureOwnedTarget(runtime.documentId)
+        const { container } = courseInsertionViewPlacement(captured, { scope: selectEditingScope(state()), plane: captured.editingPlane })
+        void deliverWorkspaceMediaDrop(event.dataTransfer.getData(WORKSPACE_MEDIA_DRAG_TYPE), source, { surface: 'program', ...point, container },
+          { captured, documentId: runtime.documentId, projectId: captured.project.id, revision: captured.project.revision,
+            locationId: rootInstanceId, surfaceId: captured.surfaceId, sessionGeneration: view.activation }, onDropWorkspaceMedia,
+          () => source.directory === latestSource.current.directory && source.files === latestSource.current.files)
+          .then(result => { if (!result.ok) state().setError(result.reason ?? '文件未插入') })
+      }}>
       {runtime.project.global.underlay.map(id => runtime.renderInstance(id, shownProject, 'free'))}
       {runtime.renderInstance(rootInstanceId, shownProject, 'program')}
       {runtime.project.global.overlay.map(id => runtime.renderInstance(id, shownProject, 'free'))}
+      {acceptsMedia && receivingMedia && <div aria-hidden="true" style={{ position: 'absolute', inset: 0, zIndex: 1000 }} />}
       {canvasMode === 'edit' && <CanvasEditableOutlines project={runtime.project} surfaceId={runtime.surfaceId ?? rootInstanceId}
         outlineHost={targetElement} surfaceElement={viewport}
         targets={Object.keys(runtime.project.instances).flatMap(id => { const target = nativeTarget(id); return target ? [target] : [] })}

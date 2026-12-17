@@ -7,15 +7,18 @@ import { escapeHtmlAttribute } from './htmlSourceEscaping'
  * are source addresses in this revision, never persisted navigation state. */
 export interface ProgramRoutes {
   name: string
-  pages: { id: string; title: string; fields: { key: string; value: string }[] }[]
-  fixed: { key: string; label: string; target: string; title?: string }[]
+  pages: { id: string; title: string; fields: { key: string; value: string }[]; copyId?: string; deleteIssue?: string }[]
+  fixed: { key: string; label: string; target: string; title?: string; pageId?: string }[]
   conditions: { key: string; label: string; value: number; description?: string }[]
   relative: boolean
   orderIssue?: string
+  structureIssue?: string
 }
 
 export type ProgramRouteEdit =
   | { kind: 'order'; ids: string[] }
+  | { kind: 'duplicate'; id: string; title?: string }
+  | { kind: 'delete'; id: string; redirect?: string }
   | { kind: 'fixed'; key: string; target: string }
   | { kind: 'field'; id: string; key: string; value: string }
   | { kind: 'condition'; key: string; value: number }
@@ -27,9 +30,16 @@ export interface Page {
   title: string
   node: AnyNode
   fields: { key: string; value: string; node: AnyNode }[]
+  identityNode?: AnyNode
+  titleNode?: AnyNode
+  copyId?: string
+  deleteIssue?: string
 }
 
 type FixedAction = ProgramRoutes['fixed'][number] & { node: AnyNode; numeric: boolean }
+function insidePage(page: Page, node: AnyNode, ast: Syntax) {
+  return ast.script(page.node) === ast.script(node) && page.node.start < node.start && node.end <= page.node.end
+}
 type Condition = ProgramRoutes['conditions'][number] & { node: AnyNode }
 export interface RoutePlan {
   name: string
@@ -37,19 +47,21 @@ export interface RoutePlan {
   fixed: FixedAction[]
   conditions: Condition[]
   orderIssue?: string
+  structureIssue?: string
+  lastIndex?: AnyNode[]
   pinned: Map<AnyNode, string>
 }
 const identity = ['id', 'key', 'slug', 'code', 'route']
 const names = ['title', 'heading', 'label', 'name', 'caption']
 const copy = /(?:title|heading|label|name|caption|text|body|description|desc|hint|note|feedback|success|error|failure|message|answer|wrong|correct|prompt|question|summary|detail|subtitle|help|tip|intro|explanation|content|task)$/i
 function pagesOf(list: VariableDeclarator, syntax: Syntax, lookupField?: string) {
-  if (list.init?.type !== 'ArrayExpression' || list.init.elements.length < 2) return
+  if (list.init?.type !== 'ArrayExpression' || !list.init.elements.length) return
   const pages: Page[] = []
   let identityField: string | undefined
   for (const node of list.init.elements) {
     if (!node) return
     const fields: Page['fields'] = []
-    let id = string(node), field = id ? '' : undefined
+    let id = string(node), field = id ? '' : undefined, identityNode: AnyNode | undefined
     if (node.type === 'ObjectExpression') {
       const values = new Map<string, AnyNode>()
       for (const item of node.properties) {
@@ -61,13 +73,14 @@ function pagesOf(list: VariableDeclarator, syntax: Syntax, lookupField?: string)
         if (value != null && copy.test(key) && !/[<>]/.test(value)) fields.push({ key, value, node: item.value })
       }
       field = lookupField ?? identity.find(name => values.has(name))
-      if (field) id = string(values.get(field))
+      if (field) { identityNode = values.get(field); id = string(identityNode) }
       else if (fields.length) id = '@' + syntax.key(node) // current syntax only, never a stored page ID
     }
     if (!id || !id.trim() || pages.length && field !== identityField || pages.some(page => page.id === id)) return
     identityField = field
-    const title = names.map(name => fields.find(f => f.key === name)?.value).find(Boolean) || fields[0]?.value || id
-    pages.push({ id, title, node, fields: fields.filter(f => f.key !== field) })
+    const heading = names.map(name => fields.find(f => f.key === name)).find(f => f?.value)
+    const title = heading?.value || fields[0]?.value || id
+    pages.push({ id, title, node, identityNode, titleNode: heading?.node, fields: fields.filter(f => f.key !== field) })
   }
   return { pages, identityField }
 }
@@ -232,6 +245,8 @@ function analyze(html: string) {
       const { pages, identityField } = records
       const fixed: FixedAction[] = []
       const pinned = new Map<AnyNode, string>()
+      const lastIndex: AnyNode[] = []
+      let structureIssue: string | undefined
       const conditions: Condition[] = []
       const scopes = new Set<AnyNode>()
       let issue: string | undefined
@@ -248,7 +263,8 @@ function analyze(html: string) {
         const index = indexOf(target)
         const id = numeric ? index === undefined ? undefined : pages[index]?.id : string(target)
         if (id && pages.some(page => page.id === id)) {
-          fixed.push({ key: key(target), ...actionLabel(action, ast, labels), target: id, node: target, numeric })
+          fixed.push({ key: key(target), ...actionLabel(action, ast, labels), target: id, node: target, numeric,
+            pageId: pages.find(page => insidePage(page, target, ast))?.id })
           if (numeric) pin(target)
           return true
         }
@@ -306,6 +322,7 @@ function analyze(html: string) {
           }
         }
         if (indexed) issue = '有跳转的页码由程序动态计算'
+        else structureIssue = '跳转目标由 ' + source(expr) + ' 决定，无法核对所有入链。请在源码中增删。'
       }
       for (const write of writes) {
         if (write.type === 'AssignmentExpression' && write.operator === '=') route(write, write.right)
@@ -347,7 +364,10 @@ function analyze(html: string) {
           if (['===', '!==', '==', '!='].includes(node.operator)) {
             const edge = comparedRef === cursor && edgeComparison(node, indexOf(value)!, pages.length, movements, ast)
             if (edge === 'ambiguous') issue = '无法确认 ' + source(node) + ' 判断的是页面还是前后边界'
+            else if (edge && indexOf(value) === pages.length - 1) lastIndex.push(value)
             else if (!edge) pin(value)
+          } else if (['<', '>', '<=', '>='].includes(node.operator) && indexOf(value)! > 0) {
+            structureIssue = '页码范围由 ' + source(node) + ' 决定，请在源码中调整页数。'
           }
           continue
         }
@@ -360,7 +380,35 @@ function analyze(html: string) {
           description: conditionDescription(node, owner, ast) })
       }
       if (!relative) issue = '未找到相对前进或后退'
-      candidates.push({ name: source(list.id), fixed, conditions, pinned, pages, orderIssue: issue })
+      // Inserting a row changes the array length. It is only independent if
+      // the page owns its data and no parallel table relies on that ordinal.
+      if (!issue && !structureIssue) {
+        const other = nodes.find(node => node.type === 'MemberExpression' && node.computed
+          && destinations.has(ref(node.property) ?? '') && ref(node.object) !== identity)
+        const alias = nodes.find(n => n.type === 'VariableDeclarator' && n.init && ref(n.init) === identity
+          || n.type === 'AssignmentExpression' && ref(n.right) === identity)
+        const initial = nodes.find(n => n.type === 'VariableDeclarator' && ref(n.id) === cursor)
+        const shared = other ?? alias
+        if (shared) structureIssue = '页面还与 ' + source(shared) + ' 共用位置，请在源码中调整页数。'
+        else if (initial?.type !== 'VariableDeclarator' || !initial.init || indexOf(initial.init) === undefined)
+          structureIssue = '初始页由程序计算，请在源码中调整页数。'
+        else if (pages.some(p => !p.identityNode || !p.titleNode || p.titleNode === p.identityNode))
+          structureIssue = '页面缺少独立的标识或标题，请在源码中增删。'
+        else {
+          if (indexOf(initial.init)) pin(initial.init)
+          const actions = new Set(fixed.map(f => f.node))
+          const used = new Set(pages.map(p => p.id))
+          for (const page of pages) {
+            let id = page.id + '-copy', number = 2
+            while (used.has(id)) id = page.id + '-copy-' + number++
+            page.copyId = id
+            const dependency = [...pinned].find(([node, id]) => id === page.id && !actions.has(node) && !insidePage(page, node, ast))
+            if (pages.length === 1) page.deleteIssue = '这是最后一页。'
+            else if (dependency) page.deleteIssue = '源码中的 ' + source(parent(dependency[0]) ?? dependency[0]) + ' 仍依赖此页。请先修改该处。'
+          }
+        }
+      }
+      candidates.push({ name: source(list.id), fixed, conditions, pinned, pages, orderIssue: issue, structureIssue, lastIndex })
     }
   }
   candidates.push(...dispatchRoutes(ast))
@@ -372,10 +420,12 @@ export function inspectProgramRoutes(html: string): ProgramRoutes | undefined {
   if (!plan) return
   return {
     name: plan.name,
-    pages: plan.pages.map(({ id, title, fields }) => ({ id, title, fields: fields.map(({ key, value }) => ({ key, value })) })),
-    fixed: plan.fixed.map(({ key, label, target, title }) => ({ key, label, target, title })),
+    pages: plan.pages.map(({ id, title, fields, copyId, deleteIssue }) => ({
+      id, title, fields: fields.map(({ key, value }) => ({ key, value })), copyId, deleteIssue,
+    })),
+    fixed: plan.fixed.map(({ key, label, target, title, pageId }) => ({ key, label, target, title, pageId })),
     conditions: plan.conditions.map(({ key, label, value, description }) => ({ key, label, value, description })),
-    relative: !plan.orderIssue, orderIssue: plan.orderIssue,
+    relative: !plan.orderIssue, orderIssue: plan.orderIssue, structureIssue: plan.structureIssue,
   }
 }
 
@@ -407,14 +457,15 @@ export function applyProgramRouteEdits(html: string, edits: readonly ProgramRout
   const patches: Patch[] = []
   const attributes = new Map<Script, Patch[]>()
   const orders = edits.filter(edit => edit.kind === 'order')
+  const resize = edits.find(edit => edit.kind === 'duplicate' || edit.kind === 'delete')
   const ids = orders[0]?.ids ?? pages.map(page => page.id)
   if (orders.length && (orders.length !== 1 || orderIssue || ids.length !== pages.length
     || new Set(ids).size !== pages.length || pages.some(page => !ids.includes(page.id)))) return
   const children = new Map<Page, Patch[]>()
+  let duplicate: { page: Page; at: number; indent: string; changes: Patch[] } | undefined
   const replace = (node: AnyNode, text: string) => {
     const script = ast.script(node)
-    const owner = orders.length && pages.find(page => ast.script(page.node) === script
-      && page.node.start < node.start && node.end <= page.node.end)
+    const owner = (orders.length || resize) && pages.find(page => insidePage(page, node, ast))
     if (owner) {
       const inside = children.get(owner) ?? []
       inside.push({ start: node.start - owner.node.start, end: node.end - owner.node.start, text })
@@ -425,8 +476,45 @@ export function applyProgramRouteEdits(html: string, edits: readonly ProgramRout
       attributes.set(script, inside)
     } else patches.push({ start: script.offset + node.start, end: script.offset + node.end, text })
   }
+  if (resize) {
+    // One size change per source snapshot. Keep sibling comments, whitespace
+    // and unrelated code intact; literal offsets are local to this revision.
+    const index = ids.indexOf(resize.id), page = pages[index]
+    if (edits.length !== 1 || orderIssue || plan.structureIssue || !page?.copyId || !page.identityNode || !page.titleNode) return
+    const script = ast.script(page.node)
+    if (script.attribute) return
+    const { start, end } = page.node
+    if (resize.kind === 'duplicate') {
+      const title = resize.title?.trim() ?? page.title + ' 副本'
+      if (!title || /[<>]/.test(title)) return
+      const local = (node: AnyNode, value: string) => ({ start: node.start - start, end: node.end - start, text: literal(value) })
+      const indent = /\r?\n[\t ]*$/.exec(script.code.slice(0, start))?.[0] ?? ' '
+      duplicate = { page, at: script.offset + end, indent, changes: [local(page.identityNode, page.copyId), local(page.titleNode, title)] }
+      ids.splice(index + 1, 0, page.copyId)
+    } else {
+      if (page.deleteIssue) return
+      ids.splice(index, 1)
+      const incoming = fixed.filter(action => action.target === resize.id && action.pageId !== resize.id)
+      for (const node of pinned.keys()) if (insidePage(page, node, ast)) pinned.delete(node)
+      if (incoming.length && !resize.redirect || resize.redirect !== undefined && !ids.includes(resize.redirect)) return
+      for (const action of incoming) {
+        pinned.delete(action.node)
+        replace(action.node, action.numeric ? String(ids.indexOf(resize.redirect!)) : literal(resize.redirect!))
+      }
+      const next = pages[index + 1]
+      const left = next ? end : pages[index - 1].node.end, right = next ? next.node.start : start
+      const separator = script.code.slice(left, right)
+      const comma = /^(?:\s|\/\*[\s\S]*?\*\/|\/\/[^\n]*)*,/.exec(separator)
+      if (!comma) return
+      const at = script.offset + left
+      if (/^\s*,\s*$/.test(separator)) patches.push({ start: at, end: script.offset + right, text: '' })
+      else patches.push({ start: at + comma[0].length - 1, end: at + comma[0].length, text: '' })
+      replace(page.node, '')
+    }
+    for (const node of plan.lastIndex ?? []) replace(node, String(ids.length - 1))
+  }
   for (const edit of edits) switch (edit.kind) {
-    case 'order': break
+    case 'duplicate': case 'delete': case 'order': break
     case 'field': {
       const field = pages.find(p => p.id === edit.id)?.fields.find(f => f.key === edit.key)
       if (!field || typeof edit.value !== 'string') return
@@ -449,13 +537,26 @@ export function applyProgramRouteEdits(html: string, edits: readonly ProgramRout
     }
     default: return
   }
-  if (orders.length) {
+  if (orders.length || resize) {
     for (const [node, id] of pinned) {
       const index = ids.indexOf(id)
+      if (index < 0) return
       if (index !== pages.findIndex(page => page.id === id)) replace(node, String(index))
     }
-    for (const [index, id] of ids.entries()) {
+  }
+  // A copied handler keeps the same destinations as the original. Translate
+  // the page-local uses first, then give the copy its own title and identity.
+  if (duplicate) {
+    const { page, at, indent, changes } = duplicate
+    const clone = splice(ast.source(page.node), [...changes, ...(children.get(page) ?? [])])
+    if (!clone) return
+    patches.push({ start: at, end: at, text: ',' + indent + clone })
+  }
+  if (orders.length || children.size) {
+    const sequence = orders.length ? ids : pages.map(page => page.id)
+    for (const [index, id] of sequence.entries()) {
       const page = pages.find(p => p.id === id)!
+      if (resize?.kind === 'delete' && resize.id === page.id) continue
       if (pages[index] === page && !children.has(page)) continue
       const text = splice(ast.source(page.node), children.get(page) ?? [])
       if (text === undefined) return
@@ -468,5 +569,12 @@ export function applyProgramRouteEdits(html: string, edits: readonly ProgramRout
     const attribute = script.attribute!
     patches.push({ ...attribute.valueSpan!, text: escapeHtmlAttribute(value, attribute.quote) })
   }
-  return splice(html, patches)
+  const result = splice(html, patches)
+  if (resize && result) {
+    // Parenthesized expressions can use a comma as an operator instead of
+    // separating array rows. Confirm the resulting identities before writing.
+    const next = analyze(result)
+    if (!next || next.pages.length !== ids.length || next.pages.some((page, i) => page.id !== ids[i])) return
+  }
+  return result
 }

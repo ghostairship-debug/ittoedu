@@ -7,6 +7,7 @@ import { reorderProgramChapter } from '../../src/renderer/course/programRouteCha
 import { programSections } from '../../src/renderer/course/programSections'
 import { useEditorStore } from '../../src/renderer/store/editorStore'
 import { buildCourseTreeView, planCourseTreeReorder, ScenePanel } from '../../src/renderer/ui/ScenePanel'
+import { BottomSceneNavigator } from '../../src/renderer/ui/BottomSceneNavigator'
 import { DOCUMENT_BLOCK_DEFINITION } from '../../src/components/document-block'
 import { TEXT_DEFINITION } from '../../src/components/text/adapters'
 import { createTextComponentData } from '../../src/components/text/data'
@@ -79,6 +80,51 @@ it('preserves a pending suggestion when another writer changes its source', asyn
   expect(screen.getByLabelText('编辑页面「取票台」')).toBeEnabled()
   expect(host.first.read().undoDepth).toBe(1)
   expect(source().html).toBe(value)
+})
+
+it('shows incoming links, duplicates and renames the copy, then deletes and redirects in one undoable step', async () => {
+  const { host, source } = await setup()
+  const click = (name: string) => act(async () => { fireEvent.click(screen.getByRole('button', { name })) })
+  await click('编辑页面「售票处」')
+  await click('复制此页')
+  expect(source().routes?.pages.map(p => p.id)).toEqual(['a', 'b', 'b-copy', 'c'])
+  expect(screen.getByLabelText('标题')).toHaveValue('售票处 副本')
+  fireEvent.change(screen.getByLabelText('标题'), { target: { value: '复查' } })
+  await click('应用')
+  await click('编辑页面「售票处」')
+  await click('删除此页')
+  expect(screen.getByRole('button', { name: '确认删除' })).toBeDisabled()
+  expect(screen.getByText(/move\(1\).*指向此页/)).toBeVisible()
+  fireEvent.change(screen.getByLabelText('跳转改到'), { target: { value: 'b-copy' } })
+  await click('确认删除')
+  expect(source().routes?.fixed[0].target).toBe('b-copy')
+  expect(host.first.read().undoDepth).toBe(3)
+  await act(async () => { await store().courseBridge.undo(host.first.documentId) })
+  expect(source().routes?.fixed[0].target).toBe('b')
+  expect(source().routes?.pages.map(p => p.title)).toEqual(['入口','售票处','复查','展厅'])
+})
+
+it('selects an embedded program under a program root and only changes the chosen source', async () => {
+  const project = createBlankProgramProject('原程序'), id = project.rootIds[0], root = project.instances[id]
+  root.data = { html }
+  project.instances.visit = { ...root, id: 'visit', name: '展厅程序', data: {
+    html: html.replace('售票处', '取票处').replace('<main>', '<main><h2 id="child">展厅路线</h2>'),
+  },
+    frame: { width: 400, height: 280, transform: [1,0,0,1,100,80] } }
+  root.childIds = ['visit']
+  const host = await createV10StoreHost(project, undefined, false)
+  await store().connectCourseDocuments(host.api)
+  render(<><ScenePanel /><BottomSceneNavigator documentId={host.first.documentId} /></>)
+  await act(async () => { fireEvent.click(screen.getAllByRole('button', { name: '在画布中选中程序' }).at(-1)!) })
+  expect(store().courseView.selectedInstanceId).toBe('visit')
+  expect(host.first.read().undoDepth).toBe(0)
+  expect(screen.getByLabelText('展开程序位置')).toBeEnabled()
+  expect(screen.getByTestId('program-directory')).toHaveTextContent('展厅路线')
+  fireEvent.click(screen.getByLabelText('编辑页面「取票处」'))
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: '复制此页' })) })
+  expect(host.model().project.instances[id].data).toMatchObject({ html })
+  expect(screen.getByLabelText('编辑页面「取票处 副本」')).toBeEnabled()
+  expect(host.first.read().undoDepth).toBe(1)
 })
 
 it('exposes editable data separately from navigation and keeps derived calculations in the script', async () => {

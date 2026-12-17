@@ -14,6 +14,7 @@ import { proEditorRailController, useProEditorRailState } from '../ui/proEditorR
 import { FitRow } from '../ui/FitRow'
 import { ElementCardIndicator, type ElementCardNavigation } from '../workbench/elementCards/ElementCardIndicator'
 import { FlowInsertMenu } from '../ui/flow/FlowInsertMenu'
+import { useWorkspaceProgramInsertion } from '../composition/InsertWorkspaceProgram'
 import type { FlowInsertCommand } from '../ui/flow/flowInsertCommands'
 import './courseEditorChrome.css'
 import '../ui/courseToolbar.css'
@@ -34,6 +35,7 @@ export interface CourseLightToolbarProps {
   setAutoSave?(enabled: boolean): void
   onReplaceImage(): void
   onAddText(): void
+  onAddRegion?(kind: 'flow' | 'spatial'): void
   onAddImage(): void
   onAddVideo(): void
   onAddAudio(): void
@@ -45,7 +47,7 @@ export interface CourseLightToolbarProps {
   onAddFormula?(): void
   /** Flow page insertion is routed by destination and kind through one current-document port. */
   flowInsertMenu?: { readonly onInsert: (command: FlowInsertCommand) => void; readonly disabledReason?: string }
-  insertSurface: 'slide' | 'flow' | 'spatial' | null
+  insertSurface: 'slide' | 'flow' | 'spatial' | 'program' | null
   editingScope: 'scene' | 'global'
   spatialScope: 'world' | 'surface' | 'global' | null
   mode: 'edit' | 'run'
@@ -100,6 +102,7 @@ export function CourseLightToolbar(props: CourseLightToolbarProps) {
   const inspect = window.desktopAPI?.documents?.inspectCourseSources
   const [originals, setOriginals] = useState<{ documentId: string; epoch: string }>()
   const { directory } = useWorkspaceMediaSource()
+  const program = useWorkspaceProgramInsertion(useEditorStore(state => state.courseKernel), 'embed')
   const originalsKind = useEditorStore(state => {
     const assets = Object.values(state.courseView.project?.assets ?? {})
     if (assets.some(asset => asset.officeVersion)) return 'office'
@@ -161,6 +164,7 @@ export function CourseLightToolbar(props: CourseLightToolbarProps) {
     ] : []),
   ]
   return <FitRow className="course-light-tools" data-testid="top-toolbar" aria-label="常用工具">
+    {program.dialog}
     {originals && inspect && originals.documentId === props.documentId && <CourseOriginalsDialog
       {...originals} inspect={inspect} close={() => setOriginals(undefined)}
       place={!unavailable && (props.insertSurface === 'slide' || props.insertSurface === 'spatial')} />}
@@ -188,6 +192,17 @@ export function CourseLightToolbar(props: CourseLightToolbarProps) {
       <div className="course-light-tools__insert" ref={insertRef}>
         <button type="button" aria-label="插入" aria-expanded={insertOpen} aria-controls={insertMenuId} disabled={props.busy || !editing} title={editing ? '插入' : '运行状态下不能插入内容'} data-flow-preserve-caret={flowInsertMenu ? true : undefined} onMouseDown={flowInsertMenu ? event => event.preventDefault() : undefined} onClick={() => setInsertOpen(open => !open)}><Plus size={18} /></button>
         {insertOpen && editing && <div id={insertMenuId} className="course-light-tools__insert-menu" aria-label="插入内容">
+          {props.onAddRegion && !unavailable && props.editingScope === 'scene' && <>
+            <button type="button" aria-label="插入正文区" onClick={() => insert(() => props.onAddRegion!('flow'))}>
+              <span>正文区</span><small>同页排版，文字随宽度换行</small>
+            </button>
+            <button type="button" aria-label="插入空间区" onClick={() => insert(() => props.onAddRegion!('spatial'))}>
+              <span>空间区</span><small>可平移、缩放和设置镜头</small>
+            </button>
+            {directory && <button type="button" aria-label="插入局部网页" onClick={() => insert(program.open)}>
+              <span>局部网页…</span><small>从工作空间选择 HTML 程序</small>
+            </button>}
+          </>}
           {flowInsertMenu ? <FlowInsertMenu disabled={Boolean(flowInsertMenu.disabledReason)} onInsert={command => insert(() => flowInsertMenu.onInsert(command))} /> : <>
           <button type="button" aria-label="添加文字" disabled={Boolean(unavailable)} title={unavailable ?? undefined} onClick={() => insert(props.onAddText)}>
             <span>文字</span><small>{props.insertSurface === 'flow' ? '当前文档页的段落' : props.insertSurface === 'spatial' ? '世界文本' : '自由文本'}</small>

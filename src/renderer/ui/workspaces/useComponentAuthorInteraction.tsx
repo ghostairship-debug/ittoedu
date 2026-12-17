@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
 import type { ComponentAuthorPointerEventDetail, ComponentAuthorSpot } from '../../../shared/contracts/component-platform/runtime'
 import { componentDefinitionBuiltinKey, componentIsLocked, isComponentVisibleAtSurface } from '../../../shared/contracts/component-platform/project'
-import { frameContainsPoint, frameCorners, frameToSpaceMatrix, IDENTITY_MATRIX, invertMatrix, multiplyMatrices, transformPoint, type GeometryPoint } from '../../../core/components/geometry'
+import { frameContainsPoint, frameCorners, frameToSpaceMatrix, IDENTITY_MATRIX, invertMatrix, multiplyMatrices, transformPoint, type GeometryPoint, type AffineMatrix } from '../../../core/components/geometry'
 import { componentParentMatrix } from '../../../core/drivers/courseV10Operations'
 import { useCourseV10Runtime } from '../../components/CourseV10RuntimeView'
 import { requestComponentAuthorHit, visibleComponentAuthorHit, type VisibleComponentAuthorHit } from '../../components/componentAuthorHit'
@@ -18,7 +18,7 @@ import { AUTHOR_FIELD_ACTION_EVENT, requestImageEdit, requestObjectContextMenu, 
 import { nativeTextClientRect, nativeTextSpotFromElement } from '../../authoring/professionalContentFields'
 import { authorSpotValue } from '../../../core/components/authoring/componentAuthorEdits'
 import type { PlainTextSelectionIntent } from '../CanvasPlainTextEditor'
-import { authorSpotIsWholeNative } from './CanvasEditableOutlines'
+import { authorSpotIsWholeNative, fieldViewportClip } from './CanvasEditableOutlines'
 import { authorInlineGraphic } from '../../../shared/html/inlineGraphic'
 import { freeSurfaceTargets } from '../../componentPlatform/surfaces/slide/targets'
 
@@ -92,7 +92,8 @@ export function useComponentAuthorInteraction({ root, documentId, surfaceId, ena
       const localMatrices = new Map<HTMLElement, ReturnType<typeof flowContentClientMatrix>>()
       const selection = bridge.read().interactionSelection, registered = current.runtime.world.authorSpots()
       const objects = new Map((current.surfaceId ? freeSurfaceTargets(current.runtime.project, current.surfaceId) : []).map(target => [target.instanceId, target]))
-      const mark = (element: HTMLElement, id: string, points: readonly GeometryPoint[], kind: string, restricted: boolean, active = false) => {
+      const mark = (element: HTMLElement, id: string, points: readonly GeometryPoint[], kind: string, restricted: boolean, active = false,
+        viewportMatrix?: AffineMatrix) => {
         const xs = points.map(point => point.x), ys = points.map(point => point.y)
         const left = Math.min(...xs), top = Math.min(...ys), right = Math.max(...xs), bottom = Math.max(...ys)
         if (right <= left || bottom <= top || left >= outer.right || top >= outer.bottom || right <= outer.left || bottom <= outer.top) return
@@ -118,6 +119,8 @@ export function useComponentAuthorInteraction({ root, documentId, surfaceId, ena
         let value = marks.get(id)
         if (!value) { value = owner.ownerDocument.createElementNS('http://www.w3.org/2000/svg', 'polygon'); value.setAttribute('class', 'author-field-affordance'); value.setAttribute('fill', 'none'); value.setAttribute('vector-effect', 'non-scaling-stroke'); marks.set(id, value) }
         if (value.parentNode !== layer) layer.append(value)
+        const clip = viewportMatrix ? fieldViewportClip(element, multiplyMatrices(local, viewportMatrix)) : ''
+        if (value.style.clipPath !== clip) value.style.clipPath = clip
         value.dataset.hovered = String(active); value.dataset.authorAffordance = kind; value.dataset.restricted = String(restricted)
         value.setAttribute('points', points.map(point => { const { x, y } = transformPoint(local, point); return `${x},${y}` }).join(' '))
       }
@@ -142,7 +145,8 @@ export function useComponentAuthorInteraction({ root, documentId, surfaceId, ena
         if (!element || !owner.contains(element) || !matrix) continue
         const points = capability.geometry && spot.geometry && !block ? frameCorners(spot.geometry.frame, multiplyMatrices(matrix, spot.geometry.parentToInstance)) : frameCorners(spot.localBounds, matrix)
         const active = selectedRun || hovered?.instanceId === spot.instanceId && hovered.authorKey === spot.authorKey
-        mark(element, `field:${spot.id}`, points, spot.kind, componentIsLocked(current.runtime.project, spot.instanceId), active)
+        mark(element, `field:${spot.id}`, points, spot.kind, componentIsLocked(current.runtime.project, spot.instanceId), active,
+          spot.binding?.kind === 'dom' ? matrix : undefined)
       }
       for (const [id, mark] of marks) if (!shown.has(id)) { mark.remove(); marks.delete(id) }
       for (const [host, layer] of layers) if (!layer.childElementCount) {

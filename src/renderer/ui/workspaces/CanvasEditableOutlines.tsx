@@ -14,7 +14,14 @@ export function authorSpotIsWholeNative(project: CourseProjectV10, spot: Compone
     || key === 'guoling.formula' && spot.dataPath?.[0] === 'formula'
 }
 
-interface OutlineMark { id: string; kind: 'object' | 'field'; points: string; locked: boolean; stroke: string }
+/** Fields inside an HTML viewport can remain registered below its scroll
+ * fold. Clip the guide in its own SVG coordinates, never the live content. */
+export function fieldViewportClip(element: HTMLElement, matrix: AffineMatrix) {
+  const corners = frameCorners({ width: element.clientWidth, height: element.clientHeight, transform: IDENTITY_MATRIX }, matrix)
+  return 'polygon(' + corners.map(({ x, y }) => x + 'px ' + y + 'px').join(',') + ')'
+}
+
+interface OutlineMark { id: string; kind: 'object' | 'field'; points: string; locked: boolean; stroke: string; clip?: string }
 interface OutlineLayer { svg: SVGSVGElement; marks: Map<string, SVGPolygonElement> }
 
 /** Compose each passive outline with its target, using the browser's paint order and alpha. */
@@ -38,7 +45,7 @@ export function CanvasEditableOutlines({ project, surfaceId, targets, fields = [
     const visible = (id: string) => Boolean(project.instances[id] && isComponentVisibleAtSurface(project.instances[id], surfaceId))
     const wholeField = selection?.kind === 'author-field' ? fields.find(value => selectionMatchesSpot(selection, value.spot) && authorSpotIsWholeNative(project, value.spot))?.spot.instanceId : undefined
     const outlines = new Map<HTMLElement, { local: AffineMatrix; marks: OutlineMark[] }>()
-    const mark = (instanceId: string, id: string, frame: ComponentFrame, matrix: AffineMatrix, kind: 'object' | 'field', hovered: boolean) => {
+    const mark = (instanceId: string, id: string, frame: ComponentFrame, matrix: AffineMatrix, kind: 'object' | 'field', hovered: boolean, clipped = false) => {
       const host = outlineHost(instanceId)
       if (!surfaceToClient || !host || !surface?.contains(host) || host === surface) return
       let draw = outlines.get(host)
@@ -52,6 +59,7 @@ export function CanvasEditableOutlines({ project, surfaceId, targets, fields = [
       const points = frameCorners(frame, matrix).map(point => transformPoint(draw.local, point))
       const locked = componentIsLocked(project, instanceId)
       draw.marks.push({ id, kind, points: points.map(point => `${point.x},${point.y}`).join(' '), locked,
+        clip: clipped ? fieldViewportClip(host, IDENTITY_MATRIX) : undefined,
         stroke: hovered ? 'rgba(37,99,235,.55)' : locked ? 'rgba(100,116,139,.4)' : 'rgba(37,99,235,.26)' })
     }
     for (const target of targets) {
@@ -63,7 +71,8 @@ export function CanvasEditableOutlines({ project, surfaceId, targets, fields = [
     for (const { spot, frame, parentToSurface } of fields) {
       const selectedRun = selectionMatchesSpot(selection, spot)
       if (!visible(spot.instanceId) || authorSpotIsWholeNative(project, spot) || selectedRun && !spot.geometry?.textBlock) continue
-      mark(spot.instanceId, `field:${spot.id}`, frame, parentToSurface ?? IDENTITY_MATRIX, 'field', selectedRun || spot.id === hoveredFieldId)
+      mark(spot.instanceId, `field:${spot.id}`, frame, parentToSurface ?? IDENTITY_MATRIX, 'field', selectedRun || spot.id === hoveredFieldId,
+        spot.binding?.kind === 'dom')
     }
 
     for (const [host, { marks }] of outlines) {
@@ -91,6 +100,7 @@ export function CanvasEditableOutlines({ project, surfaceId, targets, fields = [
         }
         if (mark.locked) polygon.dataset.restricted = 'true'
         else delete polygon.dataset.restricted
+        if (polygon.style.clipPath !== (mark.clip ?? '')) polygon.style.clipPath = mark.clip ?? ''
         if (polygon.getAttribute('points') !== mark.points) polygon.setAttribute('points', mark.points)
         if (polygon.getAttribute('stroke') !== mark.stroke) polygon.setAttribute('stroke', mark.stroke)
       }

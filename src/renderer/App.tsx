@@ -41,6 +41,7 @@ import { flowBodyIds } from './componentPlatform/surfaces/flow/documentProjectio
 import { capturedCourseViewIsCurrent, isCourseComponentInputFailure, settleCourseComponentInput, type CapturedCourseTarget, type CourseUnconfirmedInputIdentity } from './documents/CourseV10DocumentBridge'
 import { exportPdfWithSignal } from './export/pdfExportClient'
 import { captureCourseInsertionTarget, courseInsertionViewPlacement } from './media/commitCourseMediaAuthoring'
+import { insertCourseRegion } from './composition/insertCourseRegion'
 import type { ComponentLibraryEntry } from '../shared/contracts/component-platform/library'
 import { createComponentElementCardNavigation } from './workbench/elementCards/ElementCardIndicator'
 import type { FlowDeepInsertPayload } from './ui/RightSidebar'
@@ -1098,6 +1099,14 @@ export default function App() {
       } else after.beginTextEdit(id, 'canvas')
     })().catch(error => setError(readableError(error, '文字插入尚未确认。'))) }}
     onImportHtml={() => { void openHtmlImport() }}
+    onAddRegion={kind => {
+      const state = useEditorStore.getState()
+      void state.navigateCourseView(async documentId => {
+        const target = captureCourseInsertionTarget(state.courseKernel)
+        if (target.documentId !== documentId) return
+        await insertCourseRegion(state.courseKernel, target, kind, captureInsertionPlacement(target))
+      }).catch(error => setError(readableError(error, '区域插入尚未确认。')))
+    }}
     onImportFlow={() => { void openFlowImport() }} onImportPptx={() => openDesignTool('pptx')}
     onAddImage={() => { void mediaImport.selectAndImportImage('add') }}
     onAddVideo={() => { void mediaImport.selectAndImportVideo('add') }}
@@ -1114,7 +1123,9 @@ export default function App() {
     onAddShape={shapeType => useEditorStore.getState().addShapeNode(shapeType)}
     onAddFormula={() => useEditorStore.getState().addFormulaNode()}
     flowInsertMenu={{ onInsert: command => insertFlowMenu(command) }}
-    insertSurface={insertSurface} editingScope={editingScope} spatialScope={spatialInsertScope}
+    insertSurface={insertSurface ?? (courseConnection.rootInstanceId && activeCourseDocument?.instances[courseConnection.rootInstanceId]
+      && !activeCourseDocument.instances[courseConnection.rootInstanceId].container ? 'program' : null)}
+    editingScope={editingScope} spatialScope={spatialInsertScope}
     mode={courseCanvasMode}
     busy={busy || courseSnapshot?.humanEditingBlocked} hasFlowSurface={hasFlowSurface}
     onPreview={courseDelivery.openPreview} onExport={courseDelivery.exportCourse} onExportSettings={courseDelivery.openExportSettings}

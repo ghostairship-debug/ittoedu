@@ -3,10 +3,12 @@ import {
   KeyboardSensor,
   PointerSensor,
   closestCenter,
+  pointerWithin,
   useDroppable,
   useSensor,
   useSensors,
   type DragEndEvent,
+  type CollisionDetection,
 } from '@dnd-kit/core'
 import {
   SortableContext,
@@ -51,6 +53,7 @@ import {
 } from 'lucide-react'
 import { componentSurface, containerChildIds, owningContainer, type ComponentFlowPlacement } from '../../shared/contracts/component-platform/project'
 import { componentIsLocked } from '../composition/crossSurfaceCommands'
+import { isOrdinaryEditingGroup } from '../documents/containerEditingContext'
 import { resolveWorkspaceRoute } from './workspaces/WorkspaceRouteContext'
 import { ProgramLayers } from './ProgramLayers'
 import { componentDefinitionPresentation, componentInstanceDisplayName } from './properties/componentDefinitionPresentation'
@@ -104,6 +107,7 @@ interface SortableNodeProps {
   dragDisabled?: boolean
   sourceLabel?: string
   impactLabel?: string
+  dropTarget?: ReactNode
   bodyPlane?: ComponentFlowPlacement['plane']
   onMoveAcrossBody?: () => void
   onSelect(additive: boolean): void
@@ -121,6 +125,7 @@ function SortableNode({
   dragDisabled,
   sourceLabel,
   impactLabel,
+  dropTarget,
   bodyPlane,
   onMoveAcrossBody,
   onSelect,
@@ -193,7 +198,7 @@ function SortableNode({
           }}
         />
       ) : (
-        <div className={`node-label${sourceLabel ? ' node-label--with-source' : ''}`}>
+        <div className={`node-label${sourceLabel || dropTarget ? ' node-label--with-source' : ''}`}>
           <span
             className="node-name"
             title={`${node.displayName}（双击改名，Ctrl / Shift 单击可多选）`}
@@ -227,12 +232,12 @@ function SortableNode({
           >
             {node.displayName}
           </span>
-          {sourceLabel ? (
+          {dropTarget ?? (sourceLabel ? (
             <small className="node-source" data-testid={`node-source-${node.id}`}>
               {sourceLabel}
               {impactLabel ? ` · ${impactLabel}` : ''}
             </small>
-          ) : null}
+          ) : null)}
         </div>
       )}
       <button
@@ -291,6 +296,26 @@ function SortableNode({
 
 const FLOW_BODY_BOUNDARY_ID = 'flow-body-boundary'
 
+// Keep the ordinary row as a sorting target. Only a deliberate drop on the
+// smaller label changes owners, including inside an empty container.
+function LayerDestination({ id, label }: { id: string; label: string }) {
+  const { setNodeRef, isOver } = useDroppable({ id: 'layer-into-' + id, data: { into: id } })
+  return <span ref={setNodeRef} data-testid={'layer-into-' + id}
+    title="拖入图层，保持当前画面位置"
+    style={{ display: 'inline-block', padding: '3px 5px', borderRadius: 4, fontSize: 11, fontWeight: 500,
+      background: isOver ? 'var(--accent)' : 'var(--accent-soft)', color: isOver ? 'white' : 'var(--accent)' }}>
+    {label}
+  </span>
+}
+
+const layerCollision: CollisionDetection = args => {
+  if (args.pointerCoordinates) {
+    const into = pointerWithin({ ...args, droppableContainers: args.droppableContainers.filter(item => item.data.current?.into) })
+    if (into.length) return into
+  }
+  return closestCenter({ ...args, droppableContainers: args.droppableContainers.filter(item => !item.data.current?.into) })
+}
+
 function FlowBodyBoundaryRow() {
   const { isOver, setNodeRef } = useDroppable({ id: FLOW_BODY_BOUNDARY_ID })
   return (
@@ -346,7 +371,13 @@ export function NodesTab() {
     {id:'global-underlay',label:'全局 Underlay',ids:project.global.underlay},
   ]
   const allIds=groups.filter(group=>group.id!=='flow-body').flatMap(group=>group.ids)
-  const sortableIds=allIds.flatMap(function collect(id:string):string[]{ return [id,...(project.instances[id]?.childIds??[]).flatMap(collect)] })
+  // A nested reading region has the same stacking contract as a top-level
+  // document. Keep reading peers in reading order, without layer drag targets.
+  const freeChildren = (id: string) => {
+    const item = project.instances[id], ids = item?.childIds ?? []
+    return item?.container?.kind === 'flow' ? ids.filter(child => project.instances[child]?.flowPlacement) : ids
+  }
+  const sortableIds=allIds.flatMap(function collect(id:string):string[]{ return [id,...freeChildren(id).flatMap(collect)] })
   const updatePlacement=(id:string,plane:'underlay'|'overlay')=>{
     const state=useEditorStore.getState(),target=state.courseKernel.captureTarget(),item=target.project.instances[id]
     if(!item?.flowPlacement) return
@@ -354,20 +385,31 @@ export function NodesTab() {
   }
   const onDragEnd=({active,over}:DragEndEvent)=>{
     if(!over || active.id===over.id) return
+    const into = over.data.current?.into
+    if (into) {
+      if (active.id !== into) useEditorStore.getState().moveCandidateLayerOwner(String(active.id), into, true)
+      return
+    }
     const owner = owningContainer(project,String(active.id))
     const from=project.instances[String(active.id)],to=project.instances[String(over.id)]
     if(flowPage&&from?.flowPlacement && String(over.id)==='flow-body-boundary') {
       updatePlacement(String(active.id),from.flowPlacement.plane==='overlay'?'underlay':'overlay');return
     }
-    if(flowPage&&(from?.flowPlacement?.plane!==to?.flowPlacement?.plane||from?.flowPlacement?.space!==to?.flowPlacement?.space)) { useEditorStore.getState().setError('不同正文平面或定位的浮层需要分别调整'); return }
-    const ids = owner ? containerChildIds(project,owner).filter(id=>!flowPage || (project.instances[id]?.flowPlacement?.plane===from?.flowPlacement?.plane&&project.instances[id]?.flowPlacement?.space===from?.flowPlacement?.space)) : []
-    const group={ids}
-    if(!group || !group.ids.includes(String(over.id))) { useEditorStore.getState().setError('只能在同一归属和平面内调整层级'); return }
-    const visual=[...group.ids].reverse()
+    if (!owner || !from || !to) return
+    if (!containerChildIds(project, owner).includes(to.id)) {
+      if (to.flowPlacement && (to.flowPlacement.plane !== 'overlay' || to.flowPlacement.space !== 'paper')) {
+        useEditorStore.getState().setError('跨区移动请拖到正文上方。')
+        return
+      }
+      useEditorStore.getState().moveCandidateLayerOwner(from.id, to.id)
+      return
+    }
+    if(from.flowPlacement?.plane!==to.flowPlacement?.plane||from.flowPlacement?.space!==to.flowPlacement?.space) { useEditorStore.getState().setError('不同正文平面或定位的浮层需要分别调整'); return }
+    const visual=containerChildIds(project,owner).filter(id=>project.instances[id]?.flowPlacement?.plane===from.flowPlacement?.plane&&project.instances[id]?.flowPlacement?.space===from.flowPlacement?.space).reverse()
     const next=arrayMove(visual,visual.indexOf(String(active.id)),visual.indexOf(String(over.id))).reverse()
     reorderNodes(next)
   }
-  const renderItem=(id:string,depth:number,slideContent:boolean):ReactNode=>{
+  const renderItem=(id:string,depth:number,slideContent:boolean,reading=false):ReactNode=>{
     const item=project.instances[id]
     if(!item) return null
     const definition=project.definitions[item.definitionId]
@@ -376,8 +418,14 @@ export function NodesTab() {
       typeLabel:`${presentation.title} · ${presentation.category}`,visible:item.visible!==false,locked:item.locked===true}
     const showFields = slideContent && node.visible &&
       (presentation.builtinKey === 'guoling.web' || presentation.builtinKey === 'guoling.html-program')
+    const dropLabel = item.container ? item.container.kind === 'flow' ? '移入正文上方' : '移入区域'
+      : isOrdinaryEditingGroup(project, id) ? '移入编组' : undefined
+    const children = freeChildren(id).slice().reverse()
+    const nestedFlow = item.container?.kind === 'flow'
+    const childLayer = (child:string) => renderItem(child,depth+1,slideContent && node.visible && !item.container,reading)
     return <div key={id} style={depth?{paddingLeft:depth*16}:undefined}>
-      <SortableNode node={node} dragDisabled={componentIsLocked(project,id)} selected={view.interactionSelection?.kind!=='author-field'&&view.selectedInstanceIds.includes(id)} sourceLabel={depth?'编组内对象':item.flowPlacement?.space==='viewport'?'钉在视口':item.flowPlacement?'跟随稿纸':undefined}
+      <SortableNode node={node} dragDisabled={reading || componentIsLocked(project,id)} selected={view.interactionSelection?.kind!=='author-field'&&view.selectedInstanceIds.includes(id)} sourceLabel={reading?'随文内容':item.flowPlacement?.space==='viewport'?'钉在视口':item.flowPlacement?'跟随稿纸':depth?'内部对象':undefined}
+        dropTarget={dropLabel && !reading && scope !== 'global' && !componentIsLocked(project,id) ? <LayerDestination id={id} label={dropLabel}/> : undefined}
         {...(flowPage&&item.flowPlacement?{bodyPlane:item.flowPlacement.plane,onMoveAcrossBody:()=>updatePlacement(id,item.flowPlacement!.plane==='overlay'?'underlay':'overlay')}:{})}
         onSelect={additive=>{selectNode(id,additive);if(additive)setActiveTab('layers')}}
         onDelete={()=>deleteNode(id)} onDuplicate={()=>duplicateNode(id)} onRename={name=>updateNode(id,{name})}
@@ -385,7 +433,11 @@ export function NodesTab() {
         {showFields && <ProgramLayers key={view.activeDocumentId} itemId={id}
           nested={{ name: node.displayName, defaultExpanded: surface?.childIds.length === 1 && !depth }} />}
       </SortableNode>
-      {item.childIds?.slice().reverse().map(child=>renderItem(child,depth+1,slideContent && node.visible && !item.container))}
+      {nestedFlow ? <>
+        {children.filter(child=>project.instances[child].flowPlacement?.plane === 'overlay').map(childLayer)}
+        {flowBodyIds(project,id).map(child=>renderItem(child,depth+1,false,true))}
+        {children.filter(child=>project.instances[child].flowPlacement?.plane === 'underlay').map(childLayer)}
+      </> : children.map(childLayer)}
     </div>
   }
   const selectBody=(id:string,additive:boolean)=>{
@@ -416,7 +468,9 @@ export function NodesTab() {
   return <div className="nodes-tree" data-testid="nodes-tab">
     <div className="tree-root" onClick={()=>selectNode(null)}><ChevronDown size={14}/><Layers3 size={15}/><span>{scope==='global'?'全局元素':title}</span>
       {view.selectedInstanceIds.length>0&&<span className="tree-selection-count">已选 {view.interactionSelection?.kind === 'author-fields' ? view.interactionSelection.fields.length : view.selectedInstanceIds.length}</span>}</div>
-    {!allIds.length&&!flowPage&&!showProgram?<div className="empty-state">当前还没有对象<br/>从“元素”面板加入内容</div>:<DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={onDragEnd}>
+    {!allIds.length&&!flowPage&&!showProgram?<div className="empty-state">当前还没有对象<br/>从“元素”面板加入内容</div>:<DndContext sensors={sensors} collisionDetection={layerCollision} onDragEnd={onDragEnd}>
+      {scope !== 'global' && sortableIds.length > allIds.length &&
+        <LayerDestination id={surface?.id ?? program!.id} label={flowPage ? '移到当前页正文上方' : '移到当前页顶层'} />}
       <SortableContext items={sortableIds} strategy={verticalListSortingStrategy}>
         <div className="nodes-list">{groups.map(group => {
           if (group.id === 'program' && program) {

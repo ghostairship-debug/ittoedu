@@ -115,6 +115,7 @@ readoutTail = webReadoutTail, blockAddress = textBlockAddress) {
     control?: { element: Styled; styles: Styles }; basis?: Element; resize?: ResizeObserver }
   type ValueIndex = Map<string, Target[]>
   type ScanLookup = { elements: Map<string, Container[]>; scopes: WeakMap<Element, ComponentAuthorScope>;
+    imageStep?: NonNullable<ComponentAuthorGeometryObservation['imageStep']> | null;
     keyedFields?: Map<string, Element[]>;
     paths: WeakMap<Container, Path>; indices: WeakMap<Element, number>; indexedParents: WeakSet<Container>;
     values: Map<string, ValueIndex>; nodeIndexes: WeakMap<Target, Set<ValueIndex>>; contexts: WeakMap<Container, string | null> }
@@ -537,6 +538,23 @@ readoutTail = webReadoutTail, blockAddress = textBlockAddress) {
     return candidates
   }
   const sameScope = (element: Container, scope?: ComponentAuthorScope) => ordered(scopeOf(element.nodeType === 11 ? (element as ShadowRoot).host : element as Element)) === ordered(scope ?? {})
+  // Reuse the program's own current page or step, independently of its order
+  // and of badges or counters inside the navigation control.
+  const currentImageStep = () => {
+    if (lookup?.imageStep !== undefined) return lookup.imageStep ?? undefined
+    if (lookup) lookup.imageStep = null
+    const markers = root.querySelectorAll('[aria-current="step"],[aria-current="page"]')
+    const marker = markers.length === 1 && markers[0]
+    if (!marker || !marker.closest('nav,[role="navigation"]')) return
+    const path = pathFor(marker).map(({ tag, index, attributes }): Path[number] => {
+      const { id, href, 'aria-label': label } = attributes ?? {}
+      return { tag, index, ...(id || href || label ? { attributes: id ? { id } : href ? { href } : { 'aria-label': label! } } : {}) }
+    })
+    if (!path.at(-1)?.attributes || elementsAt(path).length !== 1) return
+    const step = { path, value: marker.getAttribute('aria-current')! }
+    if (lookup) lookup.imageStep = step
+    return step
+  }
   // DOM scope depths refer to the original tree. Attach each fact to its own
   // path step before dropping layout wrappers, keeping the region and item in order.
   const fieldIdentity = (path: Path, scope: ComponentAuthorScope = {}, legacy = false) => {
@@ -650,6 +668,11 @@ readoutTail = webReadoutTail, blockAddress = textBlockAddress) {
       for (const { path, value } of record.binding.context) {
         const anchors = elementsAt(path)
         if (anchors.length !== 1) return { status: anchors.length ? 'unresolved' : 'unmounted' }
+        if (record.kind === 'image' && (value === 'step' || value === 'page')) {
+          const current = currentImageStep()
+          if (!current || current.value !== value || elementsAt(current.path)[0] !== anchors[0]) return { status: 'unmounted' }
+          continue
+        }
         const anchor = anchors[0]!, values = accepted.get(anchor) ?? new Set<string>()
         accepted.set(anchor, values.add(value))
       }
@@ -862,11 +885,25 @@ readoutTail = webReadoutTail, blockAddress = textBlockAddress) {
       }
       if (pendingBatch) for (const key of previousBatch) detached.delete(key)
       for (const [key, state] of active) if (!records[key]) { restore(state); active.delete(key); statuses.delete(key) }
+      // A program may keep one <img> mounted while changing the step. Release
+      // the previous step before painting the next, regardless of record order.
+      // A later shared move must not stack on an explicit local move.
+      const localImages = new Map<Target, string>()
+      for (const [key, record] of Object.entries(records)) if (record.kind === 'image' && record.binding.context?.length) {
+        const previous = active.get(key), { node } = resolve(record, previous)
+        if (node) localImages.set(node, key)
+        if (previous && previous.node !== node) { restore(previous); active.delete(key) }
+      }
+      if (localImages.size) for (const [key, state] of active) {
+        const local = localImages.get(state.node)
+        if (local && local !== key) { restore(state); active.delete(key) }
+      }
       for (const [key, record] of Object.entries(records)) {
         const previous = active.get(key), preview = previews.get(key)
-        const result: Resolution = preview && !fieldIdentity(record.binding.path, record.scope)
+        let result: Resolution = preview && !fieldIdentity(record.binding.path, record.scope)
           && within(preview.node) && sameScope(elementOf(preview.node), preview.record.scope)
           ? { node: preview.node, status: 'bound' as const } : resolve(record, previous)
+        if (result.node && localImages.has(result.node) && localImages.get(result.node) !== key) result = { status: 'unmounted' }
         if (previous && (!result.node || result.node !== previous.node || elementOf(result.node) !== previous.element)) { restore(previous); active.delete(key) }
         if (result.node) {
           const state = active.get(key) ?? { node: result.node, element: elementOf(result.node) as Styled, attributes: new Map(), styles: new Map() }
@@ -913,8 +950,15 @@ readoutTail = webReadoutTail, blockAddress = textBlockAddress) {
           : resolved.status === 'bound' ? record?.overrides.text ?? (record?.binding.textSlot ? record.binding.baseline : authorValueOf(node)) : authorValueOf(node) }
     }
     const container = containerOf(node)
-    const binding: ComponentAuthorBinding = { kind: 'dom', path: pathFor(container), baseline: authorValueOf(node),
+    let binding: ComponentAuthorBinding = { kind: 'dom', path: pathFor(container), baseline: authorValueOf(node),
       ...(node.nodeType === 3 ? { textIndex: [...container.childNodes].filter(child => child.nodeType === 3).indexOf(node) } : {}) }
+    // A second step may decorate that same image with an extra class. Keep
+    // the proven common address when creating the shared fallback there.
+    if (node instanceof win.HTMLImageElement) for (const other of Object.values(options.records())) {
+      if (other.kind !== 'image' || !other.binding.context?.length || other.binding.baseline !== binding.baseline) continue
+      const { context: _, ...common } = other.binding
+      if (resolve({ ...other, binding: common, overrides: {} }).node === node) { binding = common; break }
+    }
     const observation: DomAuthorObservation = { node, authorKey: newKey(),
       record: { kind: node.nodeType === 3 ? 'text' : 'image', binding, ...(Object.keys(scope).length ? { scope } : {}), overrides: {} },
       initialValue: authorValueOf(node), bindingStatus: 'bound' }
@@ -1107,7 +1151,9 @@ readoutTail = webReadoutTail, blockAddress = textBlockAddress) {
       }
       // CSS translations live before the element's own zoom. Factor that unit map
       // into the observation's parent coordinate map so gesture deltas stay CSS px.
+      const imageStep = node instanceof win.HTMLImageElement && currentImageStep()
       return { frame: { width: measured.width, height: measured.height, transform: multiply([1 / zoom, 0, 0, 1 / zoom, 0, 0], multiply(inverseParent, measured.matrix)) },
+        ...(imageStep ? { imageStep } : {}),
         parentToInstance: multiply(multiply(toInstance, parent.matrix), [zoom, 0, 0, zoom, 0, 0]), author,
         ...(control ? { control: axes } : block ? { textBlock: { ...axes, authorKey: block.anchor.authorKey, runIndex: block.runs.indexOf(node),
           binding: block.anchor.record.binding, scope: block.anchor.record.scope } } : {}), boxInsets: measured.boxInsets, sourceOffset }

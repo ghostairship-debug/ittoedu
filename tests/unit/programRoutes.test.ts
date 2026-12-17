@@ -174,3 +174,73 @@ it('retains the source order when another reference can also call the page sette
   ui.jump()
   expect([ui.view().key, ui.view().feedback]).toEqual(['b', '已收到'])
 })
+
+it('copies a page in the authored list and retargets an incoming button only on explicit deletion', () => {
+  const original = source.replace('if(to===1 && score<2)', 'if(score<2)').replace('stops[1].title', 'stops[at].title')
+    .replace('show(at+1)', '{ if(at===2)return; show(at+1) }')
+  const reordered = applyProgramRouteEdit(original, { kind: 'order', ids: ['a', 'c', 'b'] })!
+  const copy = applyProgramRouteEdit(reordered, { kind: 'duplicate', id: 'c' })!
+  const first = play(copy)
+  first.scoreTo(2)
+  first.next(); first.next()
+  expect(first.view()).toMatchObject({ key: 'c-copy', title: '丙 副本' })
+  first.next(); first.next()
+  expect(first.view().key).toBe('b')
+  first.home(); first.jump()
+  expect(first.view().key).toBe('b')
+  expect(applyProgramRouteEdit(copy, { kind: 'delete', id: 'b' })).toBeUndefined()
+  expect(applyProgramRouteEdit(copy, { kind: 'delete', id: 'b', redirect: 'b' })).toBeUndefined()
+  const changed = applyProgramRouteEdit(copy, { kind: 'delete', id: 'b', redirect: 'c-copy' })!
+  const second = play(changed)
+  second.scoreTo(2); second.jump(); second.next()
+  expect(second.view().key).toBe('c-copy')
+  expect(inspectProgramRoutes(changed)?.pages.map(p => p.id)).toEqual(['a', 'c', 'c-copy'])
+  const another = applyProgramRouteEdit(changed, { kind: 'duplicate', id: 'c', title: '替换内容' })!
+  expect(inspectProgramRoutes(another)?.pages[2]).toMatchObject({ id: 'c-copy-2', title: '替换内容' })
+})
+
+it('does not delete a page used in a guard or resize a parallel lookup; still allows a title edit', () => {
+  expect(inspectProgramRoutes(source)?.pages[1].deleteIssue).toContain('仍依赖')
+  expect(applyProgramRouteEdit(source, { kind: 'delete', id: 'b', redirect: 'c' })).toBeUndefined()
+  const parallel = source.replace('count++', 'count++; states[at]++')
+  expect(inspectProgramRoutes(parallel)?.structureIssue).toContain('states[at]')
+  expect(applyProgramRouteEdit(parallel, { kind: 'duplicate', id: 'b' })).toBeUndefined()
+  expect(applyProgramRouteEdit(parallel, { kind: 'field', id: 'b', key: 'title', value: '新标题' })).toContain('新标题')
+})
+
+it('keeps fixed names attached and refuses to leave a dynamic named route pointing at a deleted page', () => {
+  const template = '<script>const scenes=[{id:"a",title:"门厅"},{id:"b",title:"走廊"},{id:"c",title:"屋顶"}];' +
+    'let i=0;const read=()=>scenes[i], next=()=>i++, jump=()=>i=scenes.findIndex(p=>p.id==="b")</script>'
+  const remove = { kind: 'delete', id: 'b', redirect: 'c' } as const
+  expect(applyProgramRouteEdit(template, remove)).toContain('p.id==="c"')
+  const dynamic = template.replace('==="b"', '===input.value')
+  expect(inspectProgramRoutes(dynamic)?.relative).toBe(true)
+  expect(inspectProgramRoutes(dynamic)?.structureIssue).toContain('input.value')
+  expect(applyProgramRouteEdit(dynamic, remove)).toBeUndefined()
+})
+
+it('translates a page-owned jump and lookup in both copies, and discards outgoing uses with a removed page', () => {
+  const original = '<script>const pages=[{id:"a",title:"甲",jump:()=>go(1),read:()=>pages[1].title},{id:"b",title:"乙"}];' +
+    'let at=0;function go(i){at=i}const next=()=>go(at+1),view=()=>pages[at]</script>'
+  const run = (html: string) => Function(html.split('<script>')[1].split('</script>')[0] +
+    ';return {pages,view,next,go}')()
+  const copy = applyProgramRouteEdit(original, { kind: 'duplicate', id: 'a' })!
+  const runtime = run(copy)
+  for (const page of runtime.pages.slice(0, 2)) {
+    runtime.go(0)
+    page.jump()
+    expect(runtime.view().id).toBe('b')
+    expect(page.read()).toBe('乙')
+  }
+  const removed = applyProgramRouteEdit(copy, { kind: 'delete', id: 'a' })!
+  const remaining = run(removed)
+  expect(remaining.view().id).toBe('a-copy')
+  remaining.view().jump()
+  expect(remaining.view().id).toBe('b')
+  const self = original.replace('jump:()=>go(1)', 'jump:()=>go(0)')
+  expect(run(applyProgramRouteEdit(self, { kind: 'delete', id: 'a' })!).view().id).toBe('b')
+  const incoming = original.replace(',read:()=>pages[1].title', '')
+  const redirected = run(applyProgramRouteEdit(incoming, { kind: 'delete', id: 'b', redirect: 'a' })!)
+  redirected.view().jump()
+  expect(redirected.view().id).toBe('a')
+})

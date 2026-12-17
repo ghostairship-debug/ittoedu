@@ -55,7 +55,7 @@ function containingSurfaceId(project: CourseProjectV10, instanceId: string): str
   return owner?.kind === 'surface' ? owner.surfaceId : undefined
 }
 
-function surfaceDefinitionId(project: CourseProjectV10, kind: ComponentSurface['kind']): string {
+export function surfaceDefinitionId(project: CourseProjectV10, kind: ComponentSurface['kind']): string {
   const key = componentContainerBuiltinKey(kind)
   const existing = Object.values(project.definitions).find(definition => definition.implementation.kind === 'builtin' && definition.implementation.key === key)
   if (existing) return existing.id

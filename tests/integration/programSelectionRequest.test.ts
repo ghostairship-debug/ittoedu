@@ -38,15 +38,15 @@ let at=0, people=1
 function go(i){ if(people<2) return; at=i }
 const next=()=>go(at+1), fixed=()=>go(2), view=()=>pages[at]
 </script>`
-it.each(['text', 'style', 'named', 'routes', 'changed'] as const)('prepares a writable first request for a standalone program (%s)', async mode => {
+it.each(['text', 'style', 'named', 'routes', 'changed', 'removePage'] as const)('prepares a writable first request for a standalone program (%s)', async mode => {
   const root = await mkdtemp(join(tmpdir(), 'program-focus-'))
   await loadBuiltinComponentSource('guoling.html-program')
   const host = new DocumentHostService(join(root, 'documents'))
   const project = createBlankProgramProject(), instanceId = project.rootIds[0]!
-  const structural = mode === 'routes' || mode === 'changed'
+  const structural = mode === 'routes' || mode === 'changed' || mode === 'removePage'
   project.instances[instanceId]!.data = { html: structural ? routed : html }
   const snapshot = await host.internalAPI.create({ kind: 'course-v10', project, resources: { components: {}, assets: {} } }, '徒步.glx')
-  const manual = mode === 'named' || mode === 'routes' ? null : captureCourseAuthorFields(snapshot, instanceId,
+  const manual = mode === 'named' || mode === 'routes' || mode === 'removePage' ? null : captureCourseAuthorFields(snapshot, instanceId,
     { instanceId, fields: mode === 'style' ? [field('east', 1), field('west', 2)] : [field('west', 2)] })
   const chips = splitComposerReferences([captureDocumentReference(snapshot, true, null, manual)])
   expect(chips[0]?.selection).toBeUndefined()
@@ -77,7 +77,8 @@ it.each(['text', 'style', 'named', 'routes', 'changed'] as const)('prepares a wr
         expect(await host.internalAPI.dispatch({ documentId: fresh.documentId, epoch: fresh.epoch, actor: 'human',
           operationId: crypto.randomUUID(), baseRevision: fresh.revision, mutation: { type: 'command', command } })).toMatchObject({ status: 'applied' })
       }
-      input = { routes: [{ kind: 'condition', key, value: 3 }], finish: true }
+      input = mode === 'removePage' ? { routes: [{ kind: 'delete', id: 'b', redirect: 'a' }], finish: true }
+        : { routes: [{ kind: 'condition', key, value: 3 }], finish: true }
     } else if (mode === 'named') {
       expect(ref.related[0]).toMatchObject({ path: 'entry.html', text: expect.stringContaining('春日徒步') })
       input = { path: ref.related[0].path, edits: [{ old: '春日徒步', new: '春日郊游' }], finish: true }
@@ -102,7 +103,7 @@ it.each(['text', 'style', 'named', 'routes', 'changed'] as const)('prepares a wr
     initialCompiler: new PayloadCompiler({ attachments: { readRepresentation: async () => { throw new Error('No attachments') } }, serializePayload: serializeModelPayload }) })
   try {
     const started = await engine.start({ conversationId: mode, taskId: mode, selection, permission: 'workspace', workspaceRoot: root,
-      instruction: structural ? '保持我调过的页序，改成至少三人才能出发' :
+      instruction: mode === 'removePage' ? '删除小溪，指向小溪的按钮改到集合' : structural ? '保持我调过的页序，改成至少三人才能出发' :
         mode === 'named' ? '把春日徒步改成春日郊游' : mode === 'style' ? '把这两个按钮的字换成蓝色' : '把这处改成启程',
       documents: [{ documentId: snapshot.documentId, epoch: snapshot.epoch, revision: snapshot.revision, selection: targets,
         writable: [{ kind: 'document' }, ...targets] }] })
@@ -117,7 +118,8 @@ it.each(['text', 'style', 'named', 'routes', 'changed'] as const)('prepares a wr
     if (mode === 'routes') expect(ended.tools[0]?.result).toMatchObject({ data: {
       verification: { source: { routeChanges: [expect.stringContaining('people<3')] } },
     } })
-    expect(current.model.project.instances[instanceId]?.data).toMatchObject({ html: structural ? routed.replace('people<2', mode === 'routes' ? 'people<3' : 'people<5')
+    expect(current.model.project.instances[instanceId]?.data).toMatchObject({ html: mode === 'removePage' ? routed.replace(',{id:"b",title:"小溪"}', '').replace('go(2)', 'go(0)')
+      : structural ? routed.replace('people<2', mode === 'routes' ? 'people<3' : 'people<5')
       : mode === 'text' ? html.replace('class="caption">出发</button>\n', 'class="caption">启程</button>\n')
       : mode === 'style' ? html.replace('color:green', 'color:blue') : html.replace('春日徒步', '春日郊游') })
   } finally {

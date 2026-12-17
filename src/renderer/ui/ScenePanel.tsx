@@ -126,6 +126,7 @@ function CourseTreeNodeRow({ node, depth, activeSurfaceId, selectedInstanceId, a
 }) {
   const project = useEditorStore(state => state.courseView.project)
   const documentId = useEditorStore(state => state.courseView.activeDocumentId)
+  const editingSurface = useEditorStore(state => state.courseView.surfaceId)
   const authorBlocked = useEditorStore(state => state.canvasMode === 'run' || state.courseView.snapshot?.humanEditingBlocked === true)
   const editingScope = useEditorStore(selectEditingScope)
   const [editing, setEditing] = useState(false)
@@ -140,8 +141,8 @@ function CourseTreeNodeRow({ node, depth, activeSurfaceId, selectedInstanceId, a
   const thumbnailStateName = node.kind === 'slide-page' ? presentation?.states.find(state => state.id === thumbnailStateId)?.title ?? '母版' : null
   const active = editingScope !== 'global' && activeSurfaceId === node.surfaceId
     && (node.instanceId ? selectedInstanceId === node.instanceId : node.frameId ? activeCameraFrameId === node.frameId : true)
-  const programId = active && isPage && project ? currentPageProgram(project, node.id, selectedInstanceId)
-    : active && isProgram ? node.id : undefined
+  const owner = editingSurface ?? node.id
+  const programId = active && (isPage || isProgram) && project ? currentPageProgram(project, owner, selectedInstanceId) : undefined
   const live = () => {
     const state = useEditorStore.getState()
     if (state.courseView.activeDocumentId !== documentId) { state.setError('文档已切换，请重新选择页面。'); return null }
@@ -204,7 +205,7 @@ function CourseTreeNodeRow({ node, depth, activeSurfaceId, selectedInstanceId, a
     {node.kind === 'flow-page' ? <SortableContext items={node.children.filter(child => child.sectionGroup).map(child => child.id)}
       strategy={verticalListSortingStrategy}>{nested}</SortableContext> : nested}
     {(isPage || isProgram) && active && <ProgramRoutePanel key={'routes:' + documentId} />}
-    {(isPage || isProgram) && active && <ProgramCameraPanel key={'cameras:' + documentId} documentId={documentId} rootInstanceId={node.id} />}
+    {(isPage || isProgram) && active && <ProgramCameraPanel key={'cameras:' + documentId} documentId={documentId} rootInstanceId={owner} />}
     {programId && <ProgramDirectory key={JSON.stringify([documentId, programId])} documentId={documentId} rootInstanceId={programId} />}
   </>} />
   return <div className="course-page-tree__node" data-kind={node.kind} style={{ marginLeft: depth * 14 }}><div className="course-page-tree__row">{row}</div>{nested}</div>

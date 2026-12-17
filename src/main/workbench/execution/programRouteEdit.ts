@@ -9,6 +9,10 @@ export interface ProgramRouteBase { path: string; source: string; routes: Progra
 export const routeApply = z.strictObject({
   routes: z.array(z.discriminatedUnion('kind', [
     z.strictObject({ kind: z.literal('order'), ids: z.array(z.string()) }),
+    z.strictObject({ kind: z.literal('duplicate'), id: z.string(), title: z.string().optional() })
+      .describe('仅限有 copyId 的页面。单独提交一次复制，副本在原页后面。'),
+    z.strictObject({ kind: z.literal('delete'), id: z.string(), redirect: z.string().optional() })
+      .describe('仅限有 copyId 且无 deleteIssue 的页面。单独提交一次删除，已有固定跳转时 redirect 必须指定保留页。'),
     z.strictObject({ kind: z.literal('fixed'), key: z.string(), target: z.string() }),
     z.strictObject({ kind: z.literal('field'), id: z.string(), key: z.string(), value: z.string() }),
     z.strictObject({ kind: z.literal('condition'), key: z.string(), value: z.number() }),

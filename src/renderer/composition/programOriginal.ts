@@ -94,6 +94,8 @@ export async function packProgramWithCanvas(target: ProgramTarget, id: string) {
   const name = original?.name ?? '网页源码', entry = original?.entry ?? 'index.html'
   const records: HtmlAuthoringRecords = structuredClone(instance.authoring?.records ?? {})
   const notices: string[] = []
+  if (instance.childIds?.length)
+    notices.push('此源码包仅包含当前网页程序。要保留同页的正文、空间或其他子对象，请交付 GLX 或整件网页。')
   if (instance.authoring?.programCameras?.length)
     notices.push('源码包不含工作台镜头。请用 GLX 或离线网页播放镜头路线。')
   if (instance.authoring?.programBookmarks?.length)

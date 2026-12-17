@@ -17,6 +17,7 @@ import { insertEmbeddedImage } from './embeddedImage'
 import { inspectEmbeddedOffice, insertEmbeddedOffice } from './embeddedOffice'
 import { insertEmbeddedWorkbook } from './embeddedWorkbook'
 import { WorkspaceProgramDialog } from './InsertWorkspaceProgram'
+import { workspaceProgramPlacement } from './embeddedProgram'
 import { checkLinkTarget, workspaceRelativeName } from './workspaceLinkTarget'
 import { captureOfficePlacement } from './XlsxCourseTables'
 
@@ -52,13 +53,15 @@ export function useWorkspaceOriginalPlacement(directory: string | null, files: W
     try {
       const captured = drop ? { kernel, ...drop } : captureOfficePlacement()
       const { target } = captured
-      if (!target.surfaceId || target.activeStateId || componentSurface(target.project, target.surfaceId)?.kind === 'flow')
-        throw new Error('请在演示页或空间画布的母版中放入原件。')
       const [root, entry] = await Promise.all([files({ type: 'root', directory }), files({ type: 'resolve', workspaceId, entryId })])
       if (request !== ticket.current || !capturedCourseViewIsCurrent(kernel.readView(), target)) return
       const format = embedded && /\.glx$/i.test(entry.resolvedPath) ? 'xlsx' : workspaceSourceType(entry.resolvedPath)
       if (workspaceId !== root.workspaceId || entry.kind !== 'file' || !format) throw new Error('来源已改变，请重新选择文件。')
+      if (target.activeStateId) throw new Error('请切换到画布母版后放入原件。')
+      if (format !== 'html' && (!target.surfaceId || componentSurface(target.project, target.surfaceId)?.kind === 'flow'))
+        throw new Error('请在演示页或空间画布的母版中放入此原件。')
       setOffer({ ...captured, root, files, directory, workspaceId, format, dropped: !!drop, embedded,
+        ...(!drop && format === 'html' && { placement: workspaceProgramPlacement(target) }),
         path: workspaceRelativeName(root, entry.resolvedPath), filename: entry.resolvedPath })
     } catch (reason) { if (request === ticket.current) mediaAuthoringError(kernel, reason) }
   }

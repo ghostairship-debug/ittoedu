@@ -1,5 +1,11 @@
 # 开发状态
 
+## 五层实施 · 同页编辑与播放 · 2026-12-17
+
+第二层技术包已完成[独立复核](../../output/glx-recursive-1217/第二层复核.md)。空白页、旧稿与程序都能直接加入正文、浮动标题、空间区和局部程序。满页仍需手动安排。[跨父移动](../../output/glx-recursive-1217/cross/实测.md)在缩放下保持原位置，阅读顺序单独管理。[同一张图](../../output/glx-recursive-1217/image-step/README.md)可区分共用与逐步位置，用于能确认当前步骤的程序。
+
+[海岸观察工程](../../output/glx-recursive-1217/mixed/续编-UIDEOn/带镜头.glx)和[读者版](../../output/glx-recursive-1217/mixed/续编-tTWFl0/观察.html)用于工程验收。调序后人数不足仍受限，满足条件后相对跳到石缝、固定到沙滩，标题移动后固定和跟随镜头不同。[混排与冷开](../../output/glx-recursive-1217/mixed/续编-tTWFl0/report.json)和[程序根复制、删除及入链改向](../../output/glx-recursive-1217/routes/run-C87dPU/trace.json)分别实测。绕排已在[原稿副本](../../output/glx-recursive-1217/wrap/review.md)复核，窄窗保留显式比例时滚动较长。待验助手接手、陌生程序迁移及真人自主操作，当前不签第二层完成。
+
 ## 五层实施 · 同一份作品与事实 · 2026-12-17
 
 [同稿工程](../../output/glx-recursive-1217/joint/联合-S9S3MV/河畔灯会.glx) · [读者网页](../../output/glx-recursive-1217/joint/联合-S9S3MV/直接交付.html) · [含手改源码](../../output/glx-recursive-1217/joint/联合-S9S3MV/含手改源码.zip) · [开发者再交付](../../output/glx-recursive-1217/joint/联合-S9S3MV/续改再导出.html) · [旧报名稿](../../output/glx-recursive-1217/legacy/run-3urkqY/单工程/春游报名.glx) · [逐项复核](../../output/glx-recursive-1217/独立复核.md)。

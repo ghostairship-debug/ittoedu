@@ -55,14 +55,17 @@ export function courseInsertionUsesFlowBody(project: CourseProjectV10, destinati
 
 /** Free-frame insertion owner. Reserve explicit/measured positions and move only unpositioned new objects. */
 export function placeCourseInsertionFrames(project: CourseProjectV10, container: ComponentContainer,
-  items: readonly { frame?: ComponentFrame; automatic?: boolean }[], options: { flowPaper?: boolean } = {}): {
+  items: readonly { frame?: ComponentFrame; automatic?: boolean }[], options: {
+    flowPaper?: boolean
+    viewport?: { width: number; height: number }
+  } = {}): {
     frames: (ComponentFrame | undefined)[]; diagnostics: CourseInsertionDiagnostic[]
   } {
   const surface = container.kind === 'surface' ? componentSurface(project, container.surfaceId)
     : container.kind === 'instance' ? componentSurface(project, container.instanceId) : undefined
   // Reading order owns Flow body placement. Paper overlays are a distinct free-frame plane.
   if (!options.flowPaper && courseInsertionUsesFlowBody(project, container)) return { frames: items.map(item => item.frame), diagnostics: [] }
-  const size = surface?.designSize ?? (container.kind === 'instance' ? project.instances[container.instanceId]?.frame : undefined)
+  const size = options.viewport ?? surface?.designSize ?? (container.kind === 'instance' ? project.instances[container.instanceId]?.frame : undefined)
   const occupied = containerChildIds(project, container).flatMap(id => {
     const instance = project.instances[id]
     return instance?.frame && (!options.flowPaper || instance.flowPlacement?.space === 'paper' && instance.flowPlacement.plane === 'overlay') ? [bounds(instance.frame)] : []

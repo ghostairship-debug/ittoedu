@@ -58,6 +58,7 @@ import { componentDataEdits } from '../../core/course/componentDataEdits'
 import { courseGeometryEdits } from '../../core/course/courseGeometryEdits'
 import { insertionContainer } from '../../core/course/courseElementInsertion'
 import { requestMixedGlobalGeometry } from '../ui/workspaces/mixedGlobalGeometry'
+import { reparentVisibleLayer } from './layerReparent'
 import { flowCanvasInsertionPlacement } from '../ui/flow/flowMenuPaperPlacement'
 import { captureFlowMenuPage } from '../document/flowWorkspaceRegistry'
 export { prepareCourseObjectPaste, type CourseObjectClipboardSource, type CourseObjectPasteDestination, type CourseObjectPastePlan } from '../../core/course/courseObjectEdits'
@@ -391,12 +392,18 @@ export function createCrossSurfaceCommands(ports: CrossSurfaceCommandPorts) {
       const target = commandTarget()
       await write(courseObjectOrderEdits(target.editingProject, ids), target)
     }) },
-    moveCandidateLayerOwner(id: string, targetId: string) { run(async () => {
-      const target = commandTarget(), owner = owningContainer(target.project,targetId)
+    moveCandidateLayerOwner(id: string, targetId: string, into = false) { run(async () => {
+      const target = commandTarget()
+      const owner: ComponentContainer | null = into ? { kind: 'instance', instanceId: targetId } : owningContainer(target.project,targetId)
       if (!owner) throw new Error('目标图层已不存在')
-      const reparent = !sameContainer(owningContainer(target.project, id), owner), project = reparent ? target.project : target.editingProject
-      await write(courseObjectMoveEdits(project, id, owner, containerChildIds(project, owner).indexOf(targetId)),
-        reparent ? { ...target, activeStateId: null, editingProject: target.project } : target)
+      const children = containerChildIds(target.project, owner)
+      const index = into ? children.length : children.indexOf(targetId)
+      if (sameContainer(owningContainer(target.project, id), owner)) {
+        if (!into) await write(courseObjectMoveEdits(target.editingProject, id, owner, index), target)
+        return
+      }
+      const edits = reparentVisibleLayer(target, id, owner, index)
+      await write(edits, { ...target, activeStateId: null, editingProject: target.project })
     }) },
     createLiveEditorSelectionSnapshot(focus?: EditorFocusKind | EventTarget | null): EditorSelectionSnapshot | null {
       const view=kernel.readView(), project=view.editingProject, active=(project == null ? undefined : componentContainers(project).find(value=>value.id===view.surfaceId))

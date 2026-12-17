@@ -4,6 +4,7 @@ import { chromium, type Browser, type Page } from 'playwright'
 import { createBlankProgramProject } from '../../src/core/course/createCourseProjectV10'
 import { prepareBuiltinComponentSources } from '../../src/core/components/source/builtinSources'
 import { domAuthoringFactorySource, type createDomAuthoring } from '../../src/components/web/authoringDom'
+import { prepareWebImageScopeEdits } from '../../src/components/web/authoringRecords'
 import { installOwnedDocumentAuthoring } from '../../src/components/web/ownedDocumentAuthoring'
 import { createAuthoringFrameGeometry } from '../../src/components/web/authoringFrame'
 import { authorSpotEdits, authorSpotGeometryEdits } from '../../src/core/components/authoring/componentAuthorEdits'
@@ -55,6 +56,61 @@ async function center(page: Page, selector = '#marker') {
 }
 
 type Label = Awaited<ReturnType<typeof mount>>['labels'][number]
+it('keeps a local image move on its named program step through a reorder, temporary removal and edits to the other step', async () => {
+  const page = await openPage()
+  const source = html.replace('</main>', '<nav><button aria-current="step" aria-label="出发">1</button><button aria-label="到达">2</button></nav>'
+    + '<img width="42" height="42" src="lamp.png"></main>')
+  try {
+    const { labels } = await mount(page, source)
+    const field = labels.find(value => value.record.kind === 'image')!
+    const project = createBlankProgramProject(), instanceId = project.rootIds[0]!
+    project.instances[instanceId].data = { html: source }
+    const spot: ComponentAuthorSpot = { id: field.authorKey, instanceId, mountGeneration: 1, kind: 'image',
+      initialValue: field.initialValue, authorKey: field.authorKey, binding: field.record.binding,
+      bindingStatus: field.bindingStatus, geometry: componentAuthorGeometryObservationSchema.parse(field.geometry),
+      localBounds: field.geometry!.frame }
+    const move = authorSpotGeometryEdits(project, spot, { translateY: -8 })
+    const shared = applyComponentOperation(project, captureComponentOperation(project, move))
+    const local = applyComponentOperation(shared, captureComponentOperation(shared, prepareWebImageScopeEdits(shared, spot, true)))
+    const records = local.instances[instanceId].authoring!.records!
+    const { binding } = records[field.authorKey]
+    const reset = prepareWebImageScopeEdits(local, { ...spot, binding }, false)
+    expect(applyComponentOperation(local, captureComponentOperation(local, reset)).instances[instanceId].authoring)
+      .toEqual(shared.instances[instanceId].authoring)
+    const result = await page.evaluate(records => {
+      const w = window as Harness, nav = document.querySelector('nav')!, img = document.querySelector('img')!
+      w.records = records
+      const delta = () => getComputedStyle(img).translate
+      const steps = (first: string, second: string) => {
+        nav.innerHTML = '<button aria-current="step" aria-label="' + first + '">1</button><button aria-label="' + second + '">2</button>'
+        w.adapter.refresh()
+        return delta()
+      }
+      const current = steps('出发', '到达'), next = steps('到达', '出发')
+      const peer = w.adapter.describe(img)!
+      w.records[peer.authorKey] = { ...peer.record, overrides: { geometry: { translateY: 12 } } }
+      const changed = steps('到达', '出发')
+      nav.innerHTML = ''
+      w.adapter.refresh()
+      nav.innerHTML = '<button aria-label="到达">1</button><button aria-current="step" aria-label="出发">2</button>'
+      w.adapter.refresh()
+      const afterReorder = delta()
+      const ambiguous = steps('出发', '出发')
+      return { current, next, changed, afterReorder, ambiguous, records: w.records }
+    }, records)
+    // Only the shared edit applies if the original step is absent or ambiguous.
+    expect(result).toMatchObject({ current: '0px -8px', next: 'none', changed: '0px 12px', afterReorder: '0px -8px', ambiguous: '0px 12px' })
+    const both = structuredClone(local)
+    both.instances[instanceId].authoring!.records = result.records
+    both.instances[instanceId].authoring!.programCameras = [{ id: 'close', title: '看灯', kind: 'follow', zoom: 2, authorKey: field.authorKey }]
+    const restore = prepareWebImageScopeEdits(both, { ...spot, binding }, false)
+    const restored = applyComponentOperation(both, captureComponentOperation(both, restore))
+    const { records: final, programCameras } = restored.instances[instanceId].authoring!
+    expect(Object.values(final!).map(r => r.overrides.geometry?.translateY)).toEqual([12])
+    expect(programCameras![0]).toMatchObject({ authorKey: Object.keys(final!)[0] })
+  } finally { await page.close() }
+})
+
 it('reuses the selected time across a keyed redraw and lists the changed row in current DOM order', async () => {
   const page = await openPage()
   const row = (key: string, time: string) => `<button style="display:grid;position:static;width:120px;height:70px;transform:none" data-id="${key}"><span>夜读</span><time>${time}</time></button>`
